@@ -1718,13 +1718,14 @@ fn as_canvas_ref(ctrl: &Box<dyn Control>) -> Option<&controls::canvas::Canvas> {
     control::cast_ref(ctrl, ControlKind::Canvas)
 }
 
-/// Enable or disable interactive mode (mouse move fires EVENT_CHANGE).
+/// Bit 0 enables mouse tracking. Bit 1 reserves Tab for the focused canvas.
 #[no_mangle]
-pub extern "C" fn anyui_canvas_set_interactive(id: ControlId, enabled: u32) {
+pub extern "C" fn anyui_canvas_set_interactive(id: ControlId, flags: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(cv) = as_canvas(ctrl) {
-            cv.interactive = enabled != 0;
+            cv.interactive = flags & 1 != 0;
+            cv.capture_tab = flags & 2 != 0;
         }
     }
 }

@@ -1859,8 +1859,15 @@ pub fn run_once() -> u32 {
                     }
 
                     if !handled {
-                        // Tab / Shift+Tab: cycle focus forward / backward
-                        if keycode == control::KEY_TAB {
+                        // Remote consoles need Tab for their own focus traversal.
+                        // Decide before queuing callbacks so a following Space
+                        // in the same event batch cannot activate a host button.
+                        if keycode == control::KEY_TAB
+                            && !focused
+                                .and_then(|id| control::find_idx(&st.controls, id))
+                                .and_then(|idx| crate::as_canvas_ref(&st.controls[idx]))
+                                .is_some_and(|canvas| canvas.capture_tab)
+                        {
                             let reverse = modifiers & control::MOD_SHIFT != 0;
                             cycle_focus(st, win_id, &mut pending_cbs, reverse);
                         }

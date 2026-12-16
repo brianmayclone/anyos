@@ -684,6 +684,9 @@ fn copy_pixels_to(&self, dst: &mut [u32]) -> usize
 
 // Interactive mode (for drag-drawing)
 fn set_interactive(&self, enabled: bool)
+// For VM displays and remote consoles. Keep Tab and Shift+Tab in the
+// focused canvas and track mouse motion. set_interactive restores traversal.
+fn set_console_input(&self)
 fn get_mouse(&self) -> (i32, i32, u32)   // (x, y, button_state)
 
 // Events

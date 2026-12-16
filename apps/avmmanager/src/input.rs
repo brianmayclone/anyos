@@ -45,7 +45,7 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
         }
     });
     win.on_blur(|_| app().release_input());
-    screen.set_interactive(true);
+    screen.set_console_input();
     screen.on_mouse_move(|x, y| app().mouse(x, y, None));
     screen.on_mouse_down(move |x, y, b| {
         screen.focus();

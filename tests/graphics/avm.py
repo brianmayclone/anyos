@@ -108,6 +108,13 @@ def exercise(guest, click, args):
         click(421, 410)
         guest.key("a")
         guest.wait(rb"AVM key pass", 10)
+        # Tab must stay inside the guest, even when followed by a key
+        # that would activate the next focusable host control.
+        for key in ("tab", "shift-tab"):
+            guest.key(key)
+            guest.wait(rb"AVM tab pass", 10)
+            guest.key("spc")
+            guest.wait(rb"AVM space pass", 10)
         click(626, 439)
         status = guest.wait(rb"AVM mouse 09 00 00", 10)
         packets = re.findall(rb"AVM mouse 28 (..) (..)", status)

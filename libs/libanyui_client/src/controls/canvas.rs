@@ -65,6 +65,13 @@ impl Canvas {
         (lib().canvas_set_interactive)(self.ctrl.id, enabled as u32);
     }
 
+    /// Track mouse motion and forward Tab and Shift+Tab to the focused
+    /// console without moving focus to another control in the same window.
+    /// Call set_interactive to return to regular keyboard navigation.
+    pub fn set_console_input(&self) {
+        (lib().canvas_set_interactive)(self.ctrl.id, 3);
+    }
+
     /// Get the last mouse position and button state.
     pub fn get_mouse(&self) -> (i32, i32, u32) {
         let mut x = 0i32;

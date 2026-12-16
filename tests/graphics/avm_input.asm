@@ -34,10 +34,24 @@ poll_input:
     test al, 0x20
     jnz mouse
     in al, 0x60
+    cmp al, 0x0f             ; Tab make code
+    je .tab
+    cmp al, 0x39             ; Space must not activate AVM's Stop button
+    je .space
     cmp al, 0x1e             ; A make code
     jne poll_input
     mov si, keylabel
     mov di, 640
+    call show
+    jmp poll_input
+.tab:
+    mov si, tablabel
+    mov di, 960
+    call show
+    jmp poll_input
+.space:
+    mov si, spacelabel
+    mov di, 1120
     call show
     jmp poll_input
 
@@ -105,6 +119,8 @@ digit:
 
 ready: db 'AVM input ready',10,0
 keylabel: db 'AVM key pass',10,0
+tablabel: db 'AVM tab pass',10,0
+spacelabel: db 'AVM space pass',10,0
 mouselabel: db 'AVM mouse ',0
 times 510-($-$$) db 0
 dw 0xaa55

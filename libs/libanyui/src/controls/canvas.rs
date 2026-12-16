@@ -30,6 +30,8 @@ pub struct Canvas {
     pub last_wheel_dz: i32,
     /// When true, handle_mouse_move fires EVENT_CHANGE for drag-drawing.
     pub interactive: bool,
+    /// Keep Tab and Shift+Tab in a focused guest or remote console.
+    pub capture_tab: bool,
 }
 
 impl Canvas {
@@ -45,6 +47,7 @@ impl Canvas {
             mouse_button: 0,
             last_wheel_dz: 0,
             interactive: false,
+            capture_tab: false,
         };
         canvas.resize_pixels(canvas.base.w, canvas.base.h);
         canvas
