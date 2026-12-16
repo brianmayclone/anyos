@@ -1,0 +1,143 @@
+//! AVM reserves FF for PS/2 scan bytes and FE for relative mouse samples.
+//! Convert anyUI's virtual keys back to their set-1 physical positions. The
+//! compositor passes printable keys through as scan codes, irrespective of
+//! the active host keyboard layout.
+use crate::{app, App};
+use libanyui_client as ui;
+
+fn scan(code: u32) -> Option<u8> {
+    Some(match code {
+        ui::KEY_ENTER => 0x1c,
+        ui::KEY_BACKSPACE => 0x0e,
+        ui::KEY_TAB => 0x0f,
+        ui::KEY_ESCAPE => 0x01,
+        ui::KEY_SPACE => 0x39,
+        ui::KEY_UP => 0xc8,
+        ui::KEY_DOWN => 0xd0,
+        ui::KEY_LEFT => 0xcb,
+        ui::KEY_RIGHT => 0xcd,
+        ui::KEY_DELETE => 0xd3,
+        ui::KEY_HOME => 0xc7,
+        ui::KEY_END => 0xcf,
+        ui::KEY_PAGE_UP => 0xc9,
+        ui::KEY_PAGE_DOWN => 0xd1,
+        ui::KEY_F1..=ui::KEY_F10 => (code - ui::KEY_F1 + 0x3b) as u8,
+        ui::KEY_F11 => 0x57,
+        ui::KEY_F12 => 0x58,
+        1..=0x7f => code as u8,
+        _ => return None,
+    })
+}
+
+pub fn register(win: &ui::Window, screen: ui::Canvas) {
+    win.on_key_down(|e| {
+        if let Some(sc) = scan(e.keycode) {
+            app().key(sc, true);
+        }
+    });
+    win.on_key_up(|e| {
+        if let Some(sc) = scan(e.keycode) {
+            app().key(sc, false);
+        }
+    });
+    win.on_blur(|_| app().release_input());
+    screen.set_interactive(true);
+    screen.on_mouse_move(|x, y| app().mouse(x, y, None));
+    screen.on_mouse_down(move |x, y, b| {
+        screen.focus();
+        let mask = match b {
+            1 => 1,
+            3 => 2,
+            _ => return,
+        };
+        app().mouse(x, y, Some(mask));
+    });
+    screen.on_mouse_up(|x, y, _| app().mouse(x, y, Some(0)));
+    screen.on_mouse_leave(|_| app().release_pointer());
+}
+
+impl App {
+    fn key(&mut self, scan: u8, down: bool) {
+        if !self.console.viewing {
+            return;
+        }
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let Some(d) = s.display.as_ref() else {
+            return;
+        };
+        if !down && !d.keys[scan as usize] {
+            return;
+        }
+        // Bit 7 in our table indicates an E0-prefixed key.
+        let packet = [
+            0xff,
+            0xe0,
+            0xff,
+            (scan & 0x7f) | if down { 0 } else { 0x80 },
+        ];
+        if s.send(&packet[if scan >= 128 { 0 } else { 2 }..]) {
+            s.display.as_mut().unwrap().keys[scan as usize] = down;
+        }
+    }
+
+    pub fn secure_attention(&mut self) {
+        self.release_input();
+        for code in [0x1d, 0x38, 0xd3] {
+            self.key(code, true);
+        }
+        for code in [0xd3, 0x38, 0x1d] {
+            self.key(code, false);
+        }
+        self.console.screen.focus();
+    }
+
+    fn mouse(&mut self, x: i32, y: i32, buttons: Option<u8>) {
+        if !self.console.viewing {
+            return;
+        }
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let Some(d) = s.display.as_ref() else {
+            return;
+        };
+        let (px, py) = d.pointer.unwrap_or((x, y));
+        let mask = buttons.unwrap_or(d.buttons);
+        let delta = |a: i32, b: i32| a.saturating_sub(b).clamp(-127, 127) as i8 as u8;
+        if (px == x && py == y && mask == d.buttons)
+            || s.send(&[0xfe, mask, delta(x, px), delta(y, py)])
+        {
+            let d = s.display.as_mut().unwrap();
+            d.pointer = Some((x, y));
+            d.buttons = mask;
+        }
+    }
+
+    fn release_pointer(&mut self) {
+        if let Some(d) = self.session.as_mut().and_then(|s| s.display.as_mut()) {
+            if let Some((x, y)) = d.pointer.take() {
+                self.mouse(x, y, Some(0));
+            }
+        }
+        if let Some(d) = self.session.as_mut().and_then(|s| s.display.as_mut()) {
+            d.pointer = None;
+        }
+    }
+
+    pub fn release_input(&mut self) {
+        if !self.console.viewing {
+            return;
+        }
+        self.release_pointer();
+        if let Some(d) = self.session.as_ref().and_then(|s| s.display.as_ref()) {
+            let held = d.keys;
+            for (code, pressed) in held.iter().enumerate() {
+                if *pressed {
+                    self.key(code as u8, false);
+                }
+            }
+        }
+    }
+}

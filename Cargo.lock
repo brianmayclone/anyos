@@ -374,6 +374,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "avmmanager"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libconf_schema",
+]
+
+[[package]]
 name = "awk"
 version = "0.1.0"
 dependencies = [

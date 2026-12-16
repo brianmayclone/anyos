@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<defs>
+ <linearGradient id="sky" x2="0.5" y2="1"><stop stop-color="#6ce2fd"/><stop offset="0.4" stop-color="#3979f1"/><stop offset="1" stop-color="#4632ba"/></linearGradient>
+ <linearGradient id="glass" x2="0.4" y2="1"><stop stop-color="#fbfeff"/><stop offset="1" stop-color="#aed6ff"/></linearGradient>
+</defs>
+<rect x="4" y="4" width="120" height="120" rx="31" fill="url(#sky)"/>
+<rect x="20" y="27" width="70" height="56" rx="10" fill="#222287" opacity=".4"/>
+<rect x="20" y="25" width="70" height="54" rx="10" fill="#c7edff"/>
+<rect x="26" y="31" width="58" height="42" rx="5" fill="#295bbf"/>
+<path d="M26 57Q45 57 65 31H79Q84 31 84 36V68Q84 73 79 73H31Q26 73 26 68" fill="#1fb6ea"/>
+<rect x="36" y="49" width="74" height="58" rx="11" fill="#222287" opacity=".4"/>
+<rect x="36" y="46" width="74" height="57" rx="11" fill="url(#glass)"/>
+<rect x="42" y="52" width="62" height="45" rx="6" fill="#212169"/>
+<path d="M65 64Q65 60 69 62L86 72Q90 74 86 77L69 87Q65 89 65 85Z" fill="#fff"/>
+</svg>

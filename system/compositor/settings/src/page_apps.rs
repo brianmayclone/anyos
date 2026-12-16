@@ -28,6 +28,7 @@ const CAP_DEVICE: u32 = 1 << 4;
 const CAP_PROCESS: u32 = 1 << 5;
 const CAP_COMPOSITOR: u32 = 1 << 9;
 const CAP_SYSTEM: u32 = 1 << 10;
+const CAP_HYPERVISOR: u32 = 1 << 15;
 
 struct PermGroup {
     mask: u32,
@@ -58,6 +59,10 @@ const PERM_GROUPS: &[PermGroup] = &[
     PermGroup {
         mask: CAP_PROCESS | CAP_SYSTEM,
         name: "System",
+    },
+    PermGroup {
+        mask: CAP_HYPERVISOR,
+        name: "Hardware virtualization",
     },
 ];
 
@@ -218,10 +223,11 @@ fn open_details_window(
     app_id: &str,
     version: &str,
     category: &str,
-    _capabilities: &str,
+    capabilities: &str,
 ) {
     let title = format!("{} — {}", i18n::t("App Details"), name);
-    let win = ui::Window::new(&title, -1, -1, 400, 450);
+    let hypervisor = capabilities.split(',').any(|cap| cap.trim() == "hypervisor");
+    let win = ui::Window::new(&title, -1, -1, 400, if hypervisor { 490 } else { 450 });
     let win_id = win.id();
 
     let root = ui::View::new();
@@ -267,6 +273,9 @@ fn open_details_window(
     let current_granted = if granted == u32::MAX { 0u32 } else { granted };
 
     for (gi, group) in PERM_GROUPS.iter().enumerate() {
+        if group.mask == CAP_HYPERVISOR && !hypervisor {
+            continue;
+        }
         let row = ui::View::new();
         row.set_dock(ui::DOCK_TOP);
         row.set_size(336, 40);

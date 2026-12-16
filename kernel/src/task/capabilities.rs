@@ -51,12 +51,14 @@ pub const CAP_SENSITIVE: CapSet = CAP_FILESYSTEM
     | CAP_DEVICE
     | CAP_PROCESS
     | CAP_SYSTEM
+    | CAP_HYPERVISOR
     | CAP_COMPOSITOR;
 
 /// Parse a comma-separated capability string into a bitmask.
 ///
 /// Recognized names: `all`, `filesystem`, `network`, `audio`, `display`, `device`,
-/// `process`, `pipe`, `shm`, `event`, `compositor`, `system`, `dll`, `thread`.
+/// `process`, `pipe`, `shm`, `event`, `compositor`, `system`, `dll`, `thread`,
+/// `manage_perms`, `debug`, `hypervisor`.
 /// Unknown names are silently ignored.
 pub fn parse_capabilities(s: &str) -> CapSet {
     let mut caps: CapSet = 0;

@@ -1240,10 +1240,11 @@ fn load_and_run_with_args_abi_stdio(
             declared
         } else if crate::task::scheduler::current_thread_capabilities()
             == crate::task::capabilities::CAP_ALL
+            && declared & CAP_HYPERVISOR == 0
         {
-            // Parent is fully privileged (compositor, sessionhost, etc.) —
-            // grant all declared caps directly without requiring stored
-            // permissions.  The trust boundary is the parent process.
+            // Preserve the privileged-launcher behavior for ordinary apps.
+            // A virtualizer must instead honor the user's selections below,
+            // even when launched by the privileged desktop session broker.
             declared
         } else {
             // Intersect declared caps with stored user permissions:

@@ -54,11 +54,11 @@ fn main() {
     };
 
     // ── Determine which permission groups the app actually requests ──
-    let mut active_groups: [(usize, bool); 6] = [(0, false); 6];
+    let mut active_groups = [0usize; PERM_GROUPS.len()];
     let mut num_active = 0usize;
     for (i, group) in PERM_GROUPS.iter().enumerate() {
         if declared_caps & group.mask != 0 {
-            active_groups[num_active] = (i, true);
+            active_groups[num_active] = i;
             num_active += 1;
         }
     }
@@ -145,10 +145,10 @@ fn main() {
     win.add(&hdiv);
 
     // ── Permission rows ──
-    let mut cb_ids = [0u32; 6];
+    let mut cb_ids = [0u32; PERM_GROUPS.len()];
 
     for i in 0..num_active {
-        let group = &PERM_GROUPS[active_groups[i].0];
+        let group = &PERM_GROUPS[active_groups[i]];
         let row_y = header_h + (i as i32 * ROW_H);
 
         // Checkbox with group name — checked by default
@@ -219,7 +219,7 @@ fn main() {
         let mut granted: u32 = 0;
         for i in 0..num_active {
             if ui::Control::from_id(cb_ids_snap[i]).get_state() != 0 {
-                granted |= PERM_GROUPS[active_groups_snap[i].0].mask;
+                granted |= PERM_GROUPS[active_groups_snap[i]].mask;
             }
         }
         ipc::pipe_close(lock_pipe);

@@ -1,0 +1,171 @@
+//! rustc --edition 2021 --test tests/avm_manager.rs -o /tmp/avm-manager && /tmp/avm-manager
+extern crate alloc;
+
+#[path = "../apps/avmmanager/src/model.rs"]
+mod model;
+use model::*;
+
+fn direct() -> Machine {
+    Machine {
+        name: "Küche α : + 2".into(),
+        medium: "/Boot/vmlinuz".into(),
+        initrd: "/Boot/Test image.cpio".into(),
+        append: "root=/dev/sda1 console=ttyS0,115200".into(),
+        ..Machine::new()
+    }
+}
+fn installer() -> Machine {
+    Machine {
+        source: Source::Windows,
+        name: "Windows".into(),
+        medium: "/Volumes/disk1/Installer.iso".into(),
+        iso_first: true,
+        disk: "/Lab/System.avm/Disk.avmdisk".into(),
+        disk2: "/Lab/Data.img".into(),
+        ram: 2048,
+        cpus: 4,
+        ..Machine::new()
+    }
+}
+
+#[test]
+fn saved_settings_round_trip_utf8() {
+    let machines = vec![direct(), installer()];
+    let data = encode(&machines);
+    assert!(data.is_ascii() && !data.contains(' '));
+    assert_eq!(decode(&data), Some(machines));
+    assert_eq!(decode("avm1"), Some(vec![]));
+}
+
+#[test]
+fn corrupted_settings_fail_closed() {
+    let data = encode(&[direct()]);
+    for bad in [
+        "old".into(),
+        format!("{data}/"),
+        format!("{data}:"),
+        format!("{data}0"),
+        data.replace("avm1/0:", "avm1/3:"),
+        data.replace(":256:", ":42:"),
+        data.replace(":1:0:", ":1:3:"),
+        data.replace("4b", "xx"),
+    ] {
+        assert_eq!(decode(&bad), None, "{bad}");
+    }
+    assert!(decode(&encode(&vec![direct(); MAX_MACHINES + 1])).is_none());
+}
+
+#[test]
+fn boot_profiles_preserve_all_choices() {
+    let mut vm = installer();
+    assert_eq!(vm.source.label(), "Windows");
+    assert_eq!(vm.boot_config().unwrap(),
+        "memory=2048\ncpus=4\ndisk=/Lab/System.avm/Disk.avmdisk\ndisk2=/Lab/Data.img\nboot=iso\niso=/Volumes/disk1/Installer.iso\n");
+    vm.iso_first = false;
+    assert!(vm
+        .boot_config()
+        .unwrap()
+        .ends_with("boot=disk\niso=/Volumes/disk1/Installer.iso\n"));
+    vm.medium.clear();
+    assert!(vm.boot_config().unwrap().ends_with("boot=disk\n"));
+    vm.disk.clear();
+    assert!(vm.boot_config().is_err());
+    vm.source = Source::Linux;
+    vm.medium = "/Test.iso".into();
+    vm.iso_first = true;
+    assert!(vm.boot_config().is_err()); // secondary without primary
+    vm.disk2.clear();
+    assert!(vm.boot_config().is_ok()); // a live ISO can run diskless
+    assert_eq!(direct().boot_config().unwrap(),
+        "memory=256\ncpus=1\nkernel=/Boot/vmlinuz\ninitrd=/Boot/Test image.cpio\nappend=root=/dev/sda1 console=ttyS0,115200\n");
+}
+
+#[test]
+fn invalid_options_never_launch() {
+    for cpus in [0, 17, u32::MAX] {
+        assert!(Machine {
+            cpus,
+            ..installer()
+        }
+        .boot_config()
+        .is_err());
+    }
+    for ram in [0, 127, 2049, u32::MAX] {
+        assert!(Machine { ram, ..direct() }.boot_config().is_err());
+    }
+    for path in [
+        "relative",
+        "/dev/disk1",
+        "/x/../y",
+        "//test",
+        "/test\ncpus=8",
+        "/test\0",
+        "/test\r",
+    ] {
+        assert!(Machine {
+            medium: path.into(),
+            ..direct()
+        }
+        .boot_config()
+        .is_err());
+    }
+    for path in ["/Lab/DATA.img", "/file.iso", "/notes.txt", "/etc/passwd"] {
+        assert!(Machine {
+            disk: path.into(),
+            ..installer()
+        }
+        .boot_config()
+        .is_err());
+    }
+    assert!(Machine {
+        append: "\ncpus=5".into(),
+        ..direct()
+    }
+    .boot_config()
+    .is_err());
+    assert!(Machine {
+        initrd: "/RAM".into(),
+        ..installer()
+    }
+    .boot_config()
+    .is_err());
+    assert!(Machine {
+        iso_first: true,
+        ..direct()
+    }
+    .boot_config()
+    .is_err());
+}
+
+#[test]
+fn sparse_disk_layout() {
+    for gib in [1, 32, 64, 128] {
+        let header = disk_header(gib).unwrap();
+        assert_eq!(&header[..8], b"AVMDISK1");
+        assert_eq!(&header[8..16], &((gib as u64) << 30).to_le_bytes());
+        assert_eq!(header.len(), 512);
+        assert!(header[16..].iter().all(|b| *b == 0));
+    }
+    for gib in [0, 129, u32::MAX] {
+        assert_eq!(disk_header(gib), None);
+    }
+}
+
+#[test]
+fn installer_paths() {
+    assert_eq!(
+        installer_destination("/Volumes/disk1/", "My Linux.ISO").unwrap(),
+        "/Volumes/disk1/My Linux.ISO"
+    );
+    assert_eq!(
+        installer_destination("/", "Linux.iso").unwrap(),
+        "/Linux.iso"
+    );
+    for bad in ["/dev", "..", "/a/../b", "/a\nb", "/a\"b", ""] {
+        assert!(installer_destination(bad, "x.iso").is_err());
+    }
+    for bad in ["", "a.txt", ".iso", "a/b.iso", "x\".iso"] {
+        assert!(installer_destination("/", bad).is_err());
+    }
+    assert!(installer_destination("/", &format!("{}.iso", "x".repeat(230))).is_err());
+}

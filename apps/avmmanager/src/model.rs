@@ -1,0 +1,260 @@
+//! Saved machines contain only configuration. Disks and boot media are external.
+use alloc::{format, string::String, vec::Vec};
+use core::fmt::Write;
+
+pub const MAX_MACHINES: usize = 32;
+pub const RAM: [u32; 5] = [128, 256, 512, 1024, 2048];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Source {
+    Kernel,
+    Linux,
+    Windows,
+}
+
+impl Source {
+    pub fn from_index(index: u32) -> Option<Source> {
+        match index {
+            0 => Some(Self::Kernel),
+            1 => Some(Self::Linux),
+            2 => Some(Self::Windows),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Kernel => "Linux",
+            Self::Linux => "Linux ISO",
+            Self::Windows => "Windows",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Machine {
+    pub source: Source,
+    pub name: String,
+    pub medium: String,
+    pub initrd: String,
+    pub disk: String,
+    pub disk2: String,
+    pub append: String,
+    pub ram: u32,
+    pub cpus: u32,
+    pub iso_first: bool,
+}
+
+impl Machine {
+    pub fn new() -> Self {
+        Self {
+            source: Source::Kernel,
+            name: String::from("Linux"),
+            medium: String::new(),
+            initrd: String::new(),
+            disk: String::new(),
+            disk2: String::new(),
+            append: String::new(),
+            ram: 256,
+            cpus: 1,
+            iso_first: false,
+        }
+    }
+
+    pub fn paths(&self) -> [&str; 4] {
+        [&self.medium, &self.initrd, &self.disk, &self.disk2]
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.name.trim().is_empty() || self.name.len() > 64 || !clean(&self.name) {
+            return Err("Choose a shorter machine name.");
+        }
+        if !RAM.contains(&self.ram) || !(1..=16).contains(&self.cpus) {
+            return Err("Choose memory and 1 to 16 processors.");
+        }
+        if self.append.len() > 192 || !clean(&self.append) {
+            return Err("Check the kernel arguments.");
+        }
+        let paths = self.paths();
+        for (i, p) in paths.iter().enumerate() {
+            if p.is_empty() {
+                continue;
+            }
+            if p.len() > 255
+                || !p.starts_with('/')
+                || !clean(p)
+                || p.trim() != *p
+                || p.split('/').skip(1).any(|s| matches!(s, "" | "." | ".."))
+                || p.starts_with("/dev/")
+            {
+                return Err("Choose regular files using absolute paths.");
+            }
+            if i >= 2
+                && ![".avmdisk", ".raw", ".img"].iter().any(|ext| {
+                    p.get(p.len().saturating_sub(ext.len())..)
+                        .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+                })
+            {
+                return Err("Choose a dedicated .avmdisk, .img or .raw image.");
+            }
+            if paths[..i].iter().any(|other| p.eq_ignore_ascii_case(other)) {
+                return Err("Choose a different file for each drive.");
+            }
+        }
+        if !self.disk2.is_empty() && self.disk.is_empty() {
+            return Err("Select a system disk first.");
+        }
+        if self.source == Source::Kernel {
+            if self.medium.is_empty() {
+                return Err("Choose a Linux kernel.");
+            }
+            if self.iso_first {
+                return Err("Check the boot order.");
+            }
+        } else {
+            if !self.initrd.is_empty() || !self.append.is_empty() {
+                return Err("Check the installation media.");
+            }
+            if self.iso_first && self.medium.is_empty() {
+                return Err("Choose an installation ISO.");
+            }
+            if !self.iso_first && self.disk.is_empty() {
+                return Err("Choose a boot disk or start from ISO.");
+            }
+        }
+        Ok(())
+    }
+
+    /// The CLI consumes a line-oriented UTF-8 snapshot. It never interprets a shell command.
+    pub fn boot_config(&self) -> Result<String, &'static str> {
+        self.validate()?;
+        let mut out = format!("memory={}\ncpus={}\n", self.ram, self.cpus);
+        for (key, value) in [("disk", &self.disk), ("disk2", &self.disk2)] {
+            if !value.is_empty() {
+                let _ = writeln!(out, "{}={}", key, value);
+            }
+        }
+        if self.source == Source::Kernel {
+            let _ = writeln!(out, "kernel={}", self.medium);
+            if !self.initrd.is_empty() {
+                let _ = writeln!(out, "initrd={}", self.initrd);
+            }
+            if !self.append.is_empty() {
+                let _ = writeln!(out, "append={}", self.append);
+            }
+        } else {
+            let _ = writeln!(out, "boot={}", if self.iso_first { "iso" } else { "disk" });
+            if !self.medium.is_empty() {
+                let _ = writeln!(out, "iso={}", self.medium);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn clean(s: &str) -> bool {
+    !s.chars().any(|c| c.is_control())
+}
+
+// Hex encoding keeps delimiters unambiguous in the versioned library
+// snapshot and preserves arbitrary UTF-8 paths, including spaces.
+pub fn encode(vms: &[Machine]) -> String {
+    let mut s = String::from("avm1");
+    for vm in vms {
+        let _ = write!(
+            s,
+            "/{}:{}:{}:{}",
+            vm.source as u32, vm.ram, vm.cpus, vm.iso_first as u8
+        );
+        for field in [
+            &vm.name, &vm.medium, &vm.initrd, &vm.disk, &vm.disk2, &vm.append,
+        ] {
+            s.push(':');
+            for byte in field.as_bytes() {
+                let _ = write!(s, "{:02x}", byte);
+            }
+        }
+    }
+    s
+}
+
+fn unhex(field: &str) -> Option<String> {
+    if field.len() > 510 || !field.is_ascii() || field.len() % 2 != 0 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    for i in (0..field.len()).step_by(2) {
+        bytes.push(u8::from_str_radix(&field[i..i + 2], 16).ok()?);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+pub fn decode(s: &str) -> Option<Vec<Machine>> {
+    let mut iter = s.split('/');
+    if iter.next()? != "avm1" {
+        return None;
+    }
+    let mut vms = Vec::new();
+    for line in iter {
+        if vms.len() >= MAX_MACHINES {
+            return None;
+        }
+        let mut f = line.split(':');
+        let vm = Machine {
+            source: Source::from_index(f.next()?.parse().ok()?)?,
+            ram: f.next()?.parse().ok()?,
+            cpus: f.next()?.parse().ok()?,
+            iso_first: match f.next()? {
+                "1" => true,
+                "0" => false,
+                _ => return None,
+            },
+            name: unhex(f.next()?)?,
+            medium: unhex(f.next()?)?,
+            initrd: unhex(f.next()?)?,
+            disk: unhex(f.next()?)?,
+            disk2: unhex(f.next()?)?,
+            append: unhex(f.next()?)?,
+        };
+        if f.next().is_some() || vm.validate().is_err() {
+            return None;
+        }
+        vms.push(vm);
+    }
+    Some(vms)
+}
+
+pub fn disk_header(gib: u32) -> Option<[u8; 512]> {
+    if !(1..=128).contains(&gib) {
+        return None;
+    }
+    let mut bytes = [0; 512];
+    bytes[..8].copy_from_slice(b"AVMDISK1");
+    bytes[8..16].copy_from_slice(&((gib as u64) << 30).to_le_bytes());
+    Some(bytes)
+}
+
+/// Validate before creating an argv line or a cancellation marker. The worker
+/// creates a private ".download" directory and verifies the published file.
+pub fn installer_destination(dir: &str, name: &str) -> Result<String, &'static str> {
+    if name.starts_with('.')
+        || name.contains(['/', ':'])
+        || !name.to_ascii_lowercase().ends_with(".iso")
+    {
+        return Err("Choose a file name ending in .iso.");
+    }
+    let path = format!("{}/{}", dir.trim_end_matches('/'), name);
+    if !dir.starts_with('/')
+        || path.len() > 230
+        || path.contains(['"', '\\'])
+        || !clean(&path)
+        || path
+            .split('/')
+            .skip(1)
+            .any(|s| matches!(s, "" | "." | ".."))
+        || path.starts_with("/dev/")
+    {
+        return Err("Choose a shorter, absolute path.");
+    }
+    Ok(path)
+}
