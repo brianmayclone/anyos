@@ -43,6 +43,12 @@ Clock still uses fixed UTC offsets. Physical Bluetooth, network and
 audio devices and long device lists remain untested. Local captures
 are in `p2finalsmall`, `p2finalstack`, `p2final150`, `p2clock200` and `p2tray`.
 
+The LXE first-run prompt now scrolls its explanation while keeping the
+buttons visible. At 640 × 480 with 200% scale, Page Down, starting the
+bootstrapper, reporting the offline error and dismissing it all worked.
+The prompt also fit at 800 × 600 with 150% and 1024 × 768 with 100% and
+200%. See `lxe01`, `lxe05` through `lxe08`.
+
 [AVM](avm-control-center.md) was added after the 51-bundle audit. Its
 separate checks covered the German interface at 100% and 150%, a live
 appearance change, keyboard and relative pointer input.

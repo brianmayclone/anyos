@@ -5,6 +5,8 @@ profiles for the current anyOS user. The older CoreVM application uses a
 separate library. AVM is experimental. A successful hardware test verifies
 the processor path. Installing a particular guest also requires firmware,
 storage and virtual devices supported by that guest.
+See the [AVM hardware and command-line guide](avm.md) for boot profiles,
+the guest device model and the display protocol.
 
 ![The new machine assistant in anyOS](avm/assistant.png)
 
@@ -120,8 +122,11 @@ after interruption. Each finished file was read back from its own exFAT
 test volume. Both file systems passed `fsck.exfat -n`. The SHA-256 values
 matched [Canonical's list](https://releases.ubuntu.com/26.04/SHA256SUMS)
 and a separate copy of the Microsoft download respectively. The AVM
-assistant then attached the local files from those volumes. The graphical
-starts above have not been reliable across repeated boots.
+assistant then attached the local files from those volumes. In the Ubuntu
+test, the kernel brought up both processors and detected the system disk
+and DVD. The live system mounted its compressed file systems and started
+systemd. A separate Windows test used the keyboard to select Standard
+Evaluation with Desktop Experience and stopped at the license screen.
 
 The AMD-V guest ran under KVM with nested virtualization. A self-test executed
 instructions, wrote memory, performed port I/O and halted. The test installer
@@ -149,6 +154,18 @@ python3 tests/storage/avm_media.py
 python3 tests/storage/avm_media.py --restart
 python3 tests/storage/avm_media.py --full linux --output build/check-ubuntu
 python3 tests/storage/avm_media.py --full windows --output build/check-windows
+```
+
+The following offline tests reuse those two volumes on disposable snapshots.
+The wizard creates a new boot profile with the default hardware. For Ubuntu,
+the harness temporarily selects the serial console in GRUB and checks for
+the live system reaching systemd without lost interrupts. For Windows, it
+checks the language selectors in the graphical installer. Neither test
+installs to disk or accepts license terms.
+
+```sh
+python3 tests/graphics/avm_installers.py --linux build/check-ubuntu/data.img --output build/boot-ubuntu
+python3 tests/graphics/avm_installers.py --windows build/check-windows/data.img --output build/boot-windows
 ```
 
 To exercise keyboard and mouse delivery, assemble the small test guest

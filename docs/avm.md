@@ -66,6 +66,13 @@ exists, the next boot prefers that disk while the ISO stays attached. Set
 A reset only changes the current session. A guest ACPI power-off ends the
 session and releases the VM.
 
+The virtual I/O APIC uses the guest's physical or logical destination for
+each device interrupt. An edge can be queued in a parked CPU's local APIC
+until that CPU is ready to accept it. The ATA disk and ATAPI DVD have
+independent interrupt lines. For legacy PIC operation the boot CPU still
+receives unmasked device interrupts. The platform exposes a 24-bit ACPI
+power management timer to calibrate the guest clock.
+
 ## Direct Linux boot
 
 ```sh
@@ -134,10 +141,9 @@ The nested AMD-V run booted an Ubuntu 7.0.0-48-generic kernel into the
 test initramfs and reached the German Microsoft Windows Server evaluation
 installer. PS/2 keyboard input navigated the Windows Server 2022 Standard
 Evaluation desktop edition to the license dialog. Some Windows boots
-produced a system thread exception before the first dialog. Two further
+produced a system thread exception before the first dialog. Four further
 runs with a higher-resolution ACPI clock reached Setup. The fixture
-proves disk writes,
-reset and independent disk boot. A full desktop OS installation and stable
+proves disk writes, reset and independent disk boot. A full desktop OS installation and stable
 long-running Windows workloads need additional validation.
 
 A single userspace scheduler rotates between hardware vCPUs. The guest can
