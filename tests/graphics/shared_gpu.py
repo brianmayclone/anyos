@@ -78,14 +78,13 @@ def qwen(guest, path, coder):
     prompt = "what is the capital of france answer with one word"
     for mode in ("--cpu", "--gpu"):
         command = f"ai infer {mode} {path} 8 {prompt}"
-        print(command, flush=True)
-        guest.enter(command)
-        status = guest.wait(rb"lxe exit: tid=\d+ parent=\d+ code=\d+ ", 180)
+        # Match only this terminal's child and allow the shell to regain
+        # focus before entering the next command, as for the longer prompt.
+        status = guest.command(command, 180)
         lines = status.replace(b"\r", b"").splitlines()
         for line in lines:
             if line.startswith(b"ai: "):
                 print(line.decode(errors="replace"))
-        check(status.endswith(b"code=0 "), "Qwen inference failed")
         check(b"ai: output=Paris" in lines and b"ai: generated=1 " in status,
               "Qwen2.5 chat result differs from the greedy reference")
         counts = re.search(rb"gpu_projections=(\d+) eligible=(\d+)", status)

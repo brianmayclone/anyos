@@ -567,8 +567,6 @@ impl<'a> Vocabulary<'a> {
     }
 }
 
-/// A GGUF model borrows its complete weight mapping. Each generation starts
-/// with an empty KV cache and returns only the newly decoded continuation.
 enum Tokenizer<'a> {
     SentencePiece(Vocabulary<'a>),
     Qwen {
@@ -624,6 +622,8 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
+/// A GGUF model borrows its complete weight mapping. Each generation starts
+/// with an empty KV cache and returns only the newly decoded continuation.
 pub struct Model<'a> {
     backend: Backend<'a>,
     vocab: Tokenizer<'a>,

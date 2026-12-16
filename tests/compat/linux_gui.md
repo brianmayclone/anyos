@@ -28,6 +28,13 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   and GID across exec, the x86-64 file descriptor ABI, discarding private
   anonymous memory after a protection change and rejection of unsupported
   namespace flags. Revisit the reservation test when PT_LOAD becomes lazy.
+* The mapped-file checks exercise `pwrite` visibility after `mremap`
+  and the lifetime of an unlinked shared memory object. For the optional
+  [SQLite regression](linux_sqlite.c), install the static SQLite development
+  library on the build host and add `--sqlite-test` when creating the image.
+  Run it with the same option on replay. The guest runs with and without
+  file mapping, reopens each database and requires `PRAGMA integrity_check`
+  to return `ok`.
 * `linux_namespace.c` runs without a Chrome package. It verifies
   unprivileged user and PID scopes, one-time UID/GID mappings, rejection
   of remapping, capability drops, a shared sealed root, waitid, Unix
@@ -93,10 +100,13 @@ handshake, the Zygote helper, profile initialization and connection
 to the LXE X11 display. With `LXE_X11_TRACE=1` at build time, the guest
 log records CreateWindow, MapWindow, first presentation of a 1004 × 748
 window titled `Untitled - Google Chrome`, ConfigureWindow and SetInputFocus.
-Its canvas remained white. Chrome reported six GPU subprocess launch
-failures with `error_code=1002` and then terminated. This guest used
-standard VGA. Earlier runs also observed a Chrome worker fault in the
-history/download database path, sometimes before presentation.
+The version, namespace and SQLite checks passed in subsequent runs. The
+window still lacked page content. The GPU subprocess reached ANGLE, which
+reported a missing `libGL.so.1` on the standard VGA test image. A separate
+failure during channel creation coincided with exhaustion of all 64
+anonymous pipes. An isolated socket-pair test reproduced that ceiling at
+32 duplex pairs. These observations refer to the guest with the original
+64-pipe table.
 The GUI test **still fails**. It checks crash reports even
 after the compositor first presents and requires rendered content plus
 keyboard interaction. Full Linux sandbox compatibility remains unverified.

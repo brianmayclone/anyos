@@ -26,7 +26,10 @@ für geeignete Matrix-Vektor-Produkte mit CPU-Berechnungen.
 | Coder 1.5B, Paris | 8 GiB | 1.641 ms | 4.890 ms | 4.202 / 4.202 |
 | Coder 1.5B, 24 Tokens einer Rust-Antwort | 8 GiB | 5.107 ms | 14.783 ms | 7.024 / 7.024 |
 
-Die Ausgaben stimmten jeweils überein. Bei diesen kurzen Anfragen war
+Die Ausgaben stimmten jeweils überein. Eine Wiederholung auf dem
+Stand `cd702b3bf` bestätigte alle 7.024 Projektionen der längeren
+Antwort und die 24 Referenz-Tokens. Dabei benötigte die CPU 3.292 ms
+und der gemischte Pfad 7.704 ms. Bei diesen kurzen Anfragen war
 die CPU schneller. Die Messung erlaubt keine Aussage über den Durchsatz
 bei langen Antworten oder dauerhaft geladenen Gewichten.
 
