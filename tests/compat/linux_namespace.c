@@ -62,6 +62,30 @@ static int child(void *p) {
     return 0;
 }
 
+// Every duplex channel consumes two independent directions. Repeatedly
+// exceed the old global cap of 32 pairs and wrap the slot index.
+static int channel_capacity(void) {
+    enum { PAIRS = 96 };
+    int pair[PAIRS][2];
+    for (int round = 0; round < 4; round++) {
+        for (int i = 0; i < PAIRS; i++) {
+            CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair[i]) == 0);
+            unsigned char payload[] = {round, i};
+            CHECK(write(pair[i][0], payload, sizeof(payload)) == 2);
+        }
+        for (int i = PAIRS - 1; i >= 0; i--) {
+            unsigned char payload[2];
+            CHECK(close(pair[i][0]) == 0);
+            CHECK(read(pair[i][1], payload, sizeof(payload)) == 2);
+            CHECK(payload[0] == round && payload[1] == i);
+            CHECK(read(pair[i][1], payload, sizeof(payload)) == 0);
+            CHECK(close(pair[i][1]) == 0);
+        }
+    }
+    puts("UNIX CHANNEL CAPACITY PASS");
+    return 0;
+}
+
 static int rights_socket(void) {
     int sockets[2], pipefd[2];
     CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets) == 0);
@@ -301,6 +325,7 @@ int main(void) {
     CHECK(local_socket() == 0);
     CHECK(credential_socket() == 0);
     CHECK(rights_socket() == 0);
+    CHECK(channel_capacity() == 0);
     CHECK(threaded_memory() == 0);
     CHECK(timing() == 0);
     puts("NAMESPACE PASS");

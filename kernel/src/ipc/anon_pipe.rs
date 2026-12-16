@@ -10,11 +10,14 @@
 //! - Never hold the lock during `serial_println!` or `schedule()`.
 
 use crate::sync::spinlock::Spinlock;
-use alloc::collections::VecDeque;
+use alloc::{collections::VecDeque, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 
-/// Maximum number of concurrent anonymous pipes system-wide.
-const MAX_PIPES: usize = 64;
+/// One direction per endpoint of up to 128 Linux socket pairs, plus
+/// capacity for the original 64 native pipes. The two share a hard cap.
+const MAX_PIPES: usize = 256 + 64;
+/// Bound the ancillary graph walk independently of the pipe table.
+const MAX_RIGHTS_VISITS: usize = 64;
 
 /// Pipe buffer capacity in bytes.
 pub const PIPE_BUF_SIZE: usize = 4096;
@@ -22,7 +25,19 @@ pub const PIPE_BUF_SIZE: usize = 4096;
 /// Maximum blocked TIDs per side (readers or writers).
 const MAX_BLOCKED: usize = 64;
 
+// End the generation on slot zero. Thus LAST_ID -> 1 advances exactly
+// one slot even when MAX_PIPES does not divide 2^32.
+const LAST_ID: u32 = u32::MAX - u32::MAX % MAX_PIPES as u32;
 static NEXT_PIPE_ID: AtomicU32 = AtomicU32::new(1);
+
+const fn successor(id: u32) -> u32 {
+    if id == LAST_ID { 1 } else { id + 1 }
+}
+
+const _: () = {
+    assert!(LAST_ID % MAX_PIPES as u32 == 0);
+    assert!(successor(LAST_ID) == 1);
+};
 
 /// Packet metadata moves under the same lock as its payload. The sender
 /// is captured by the syscall layer, never supplied by user memory.
@@ -50,14 +65,16 @@ struct AnonPipe {
     /// Number of open write-end FDs referencing this pipe.
     write_refs: u32,
     /// TIDs blocked waiting to read (pipe was empty).
-    blocked_readers: [u32; MAX_BLOCKED],
+    blocked_readers: Vec<u32>,
     blocked_reader_count: usize,
     /// TIDs blocked waiting to write (pipe was full).
-    blocked_writers: [u32; MAX_BLOCKED],
+    blocked_writers: Vec<u32>,
     blocked_writer_count: usize,
 }
 
-/// Fixed-size table of anonymous pipes. No heap allocation for the table itself.
+/// Waiter storage and payloads exist only for live pipes. Keep the static
+/// table under 64 KiB, including its bounded per-slot queue metadata.
+const _: () = assert!(core::mem::size_of::<[Option<AnonPipe>; MAX_PIPES]>() <= 64 * 1024);
 static PIPES: Spinlock<[Option<AnonPipe>; MAX_PIPES]> = Spinlock::new([const { None }; MAX_PIPES]);
 
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
@@ -66,28 +83,48 @@ pub fn create() -> u32 {
 }
 
 pub fn create_with_mode(packet: bool) -> u32 {
-    let id = NEXT_PIPE_ID.fetch_add(1, Ordering::Relaxed);
-    let pipe = AnonPipe {
-        id,
-        buffer: VecDeque::with_capacity(PIPE_BUF_SIZE),
-        stream_rights: VecDeque::new(),
-        packets: packet.then(|| VecDeque::with_capacity(MAX_PACKETS)),
-        read_refs: 1,
-        write_refs: 1,
-        blocked_readers: [0; MAX_BLOCKED],
-        blocked_reader_count: 0,
-        blocked_writers: [0; MAX_BLOCKED],
-        blocked_writer_count: 0,
-    };
-
+    // Allocate before taking PIPES. A failed reservation releases the
+    // other buffers and follows the same error path as a full table.
+    let mut buffer = VecDeque::new();
+    let mut packets = VecDeque::new();
+    let mut readers = Vec::new();
+    let mut writers = Vec::new();
+    if buffer.try_reserve_exact(PIPE_BUF_SIZE).is_err()
+        || (packet && packets.try_reserve_exact(MAX_PACKETS).is_err())
+        || readers.try_reserve_exact(MAX_BLOCKED).is_err()
+        || writers.try_reserve_exact(MAX_BLOCKED).is_err()
+    {
+        return 0;
+    }
+    readers.resize(MAX_BLOCKED, 0);
+    writers.resize(MAX_BLOCKED, 0);
     let mut guard = PIPES.lock();
-    for slot in guard.iter_mut() {
+    // ID encodes the slot, but the complete ID must still match. A stale
+    // descriptor never addresses a later occupant of the same slot.
+    // PIPES serializes allocation. Only publish the next generation on
+    // success, including when a full table would otherwise burn 320 IDs.
+    let mut id = NEXT_PIPE_ID.load(Ordering::Relaxed);
+    for _ in 0..MAX_PIPES {
+        let slot = &mut guard[id as usize % MAX_PIPES];
         if slot.is_none() {
-            *slot = Some(pipe);
+            *slot = Some(AnonPipe {
+                id,
+                buffer,
+                packets: packet.then_some(packets),
+                stream_rights: VecDeque::new(),
+                read_refs: 1,
+                write_refs: 1,
+                blocked_readers: readers,
+                blocked_reader_count: 0,
+                blocked_writers: writers,
+                blocked_writer_count: 0,
+            });
+            NEXT_PIPE_ID.store(successor(id), Ordering::Relaxed);
             return id;
         }
+        id = successor(id);
     }
-    0 // table full
+    0
 }
 
 /// Increment the read-end reference count (for fork/dup).
@@ -328,7 +365,7 @@ pub const RIGHTS_LIMIT: u32 = u32::MAX - 2;
 fn can_queue_rights(pipes: &[Option<AnonPipe>], source: u32, info: &PacketInfo) -> bool {
     let Some(rights) = info.rights.as_ref() else { return true };
     if rights.dependencies().is_empty() { return true; }
-    let mut pending = [0u32; MAX_PIPES];
+    let mut pending = [0u32; MAX_RIGHTS_VISITS];
     let mut head = 0;
     let mut tail = 0;
     let mut budget = 8192usize;
@@ -347,7 +384,7 @@ fn can_queue_rights(pipes: &[Option<AnonPipe>], source: u32, info: &PacketInfo) 
     while head < tail {
         let id = pending[head];
         head += 1;
-        if let Some(pipe) = pipes.iter().flatten().find(|p| p.id == id) {
+        if let Some(pipe) = pipes[id as usize % MAX_PIPES].as_ref().filter(|p| p.id == id) {
             let q = pipe.packets.as_ref().unwrap_or(&pipe.stream_rights);
             for packet in q {
                 let deps = packet.rights.as_ref().map_or(&[][..], |r| r.dependencies());
@@ -484,14 +521,10 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
 /// "empty but more data may arrive" from "empty and at EOF".
 pub fn bytes_available(pipe_id: u32) -> u32 {
     let guard = PIPES.lock();
-    guard
-        .iter()
-        .find_map(|slot| {
-            slot.as_ref()
-                .filter(|p| p.id == pipe_id)
-                .map(|p| p.buffer.len() as u32)
-        })
-        .unwrap_or(0)
+    guard[pipe_id as usize % MAX_PIPES]
+        .as_ref()
+        .filter(|p| p.id == pipe_id)
+        .map_or(0, |p| p.buffer.len() as u32)
 }
 
 pub fn has_data(pipe_id: u32) -> bool {
@@ -507,27 +540,19 @@ pub fn has_data(pipe_id: u32) -> bool {
 /// to report `POLLHUP`.
 pub fn is_write_closed(pipe_id: u32) -> bool {
     let guard = PIPES.lock();
-    guard
-        .iter()
-        .find_map(|slot| {
-            slot.as_ref()
-                .filter(|p| p.id == pipe_id)
-                .map(|p| p.write_refs == 0)
-        })
-        .unwrap_or(true) // pipe not found → treat as closed
+    guard[pipe_id as usize % MAX_PIPES]
+        .as_ref()
+        .filter(|p| p.id == pipe_id)
+        .map_or(true, |p| p.write_refs == 0) // pipe not found → treat as closed
 }
 
 /// Return true if the read end of the pipe has been fully closed.
 pub fn is_read_closed(pipe_id: u32) -> bool {
     let guard = PIPES.lock();
-    guard
-        .iter()
-        .find_map(|slot| {
-            slot.as_ref()
-                .filter(|p| p.id == pipe_id)
-                .map(|p| p.read_refs == 0)
-        })
-        .unwrap_or(true)
+    guard[pipe_id as usize % MAX_PIPES]
+        .as_ref()
+        .filter(|p| p.id == pipe_id)
+        .map_or(true, |p| p.read_refs == 0)
 }
 
 // ---- Internal helpers ----
@@ -536,21 +561,18 @@ fn find_pipe<'a>(
     slots: &'a mut [Option<AnonPipe>; MAX_PIPES],
     id: u32,
 ) -> Option<&'a mut AnonPipe> {
-    slots
-        .iter_mut()
-        .find_map(|slot| slot.as_mut().filter(|p| p.id == id))
+    slots[id as usize % MAX_PIPES].as_mut().filter(|p| p.id == id)
 }
 
 fn find_pipe_slot<'a>(
     slots: &'a mut [Option<AnonPipe>; MAX_PIPES],
     id: u32,
 ) -> Option<&'a mut Option<AnonPipe>> {
-    slots
-        .iter_mut()
-        .find(|slot| slot.as_ref().map_or(false, |p| p.id == id))
+    let slot = &mut slots[id as usize % MAX_PIPES];
+    slot.as_ref().is_some_and(|p| p.id == id).then_some(slot)
 }
 
-fn remove_waiter(waiters: &mut [u32; MAX_BLOCKED], count: &mut usize, tid: u32) {
+fn remove_waiter(waiters: &mut [u32], count: &mut usize, tid: u32) {
     if let Some(i) = waiters[..*count].iter().position(|&w| w == tid) {
         *count -= 1;
         waiters[i] = waiters[*count];
@@ -558,7 +580,7 @@ fn remove_waiter(waiters: &mut [u32; MAX_BLOCKED], count: &mut usize, tid: u32) 
     }
 }
 
-fn add_waiter(waiters: &mut [u32; MAX_BLOCKED], count: &mut usize, tid: u32) -> bool {
+fn add_waiter(waiters: &mut [u32], count: &mut usize, tid: u32) -> bool {
     if tid == 0 {
         return true;
     }
@@ -576,7 +598,7 @@ fn add_waiter(waiters: &mut [u32; MAX_BLOCKED], count: &mut usize, tid: u32) -> 
 }
 
 fn drain_waiters(
-    waiters: &mut [u32; MAX_BLOCKED],
+    waiters: &mut [u32],
     count: &mut usize,
     out: &mut [u32; MAX_BLOCKED],
 ) -> usize {

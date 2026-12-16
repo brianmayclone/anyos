@@ -40,7 +40,10 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   of remapping, capability drops, a shared sealed root, waitid, Unix
   stream sockets, packet credentials, transfer of live descriptors,
   control-message truncation, decommit from a second thread, CPU clocks
-  and absolute futex timeouts. Fresh images run it automatically.
+  and absolute futex timeouts. The channel capacity test opens 96 concurrent
+  Unix stream pairs, writes a distinct two-byte payload to each, then closes
+  and drains them in reverse order. It repeats this four times to exercise
+  slot reuse. Fresh images run it automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.
 * `inotify.c` checks directory and one-shot watches, readiness and a shared
@@ -107,6 +110,14 @@ failure during channel creation coincided with exhaustion of all 64
 anonymous pipes. An isolated socket-pair test reproduced that ceiling at
 32 duplex pairs. These observations refer to the guest with the original
 64-pipe table.
+
+The updated kernel has a shared limit of 320 directions. The four rounds
+of 96 simultaneous pairs passed. A separate three-round saturation test
+held 101 ordinary pipes open while a child created 109 duplex pairs. An
+attempt to allocate one more pair failed, and the final single pipe still
+succeeded. After cleanup the parent opened 126 new pairs in each round.
+The first Chrome retest with the larger table timed out waiting for the
+colored page marker.
 The GUI test **still fails**. It checks crash reports even
 after the compositor first presents and requires rendered content plus
 keyboard interaction. Full Linux sandbox compatibility remains unverified.

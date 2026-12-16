@@ -1,6 +1,6 @@
 # anyOS auf x86-64
 
-Stand der lokalen Revision vom 16. Dezember 2026 auf Basis von `36f395b`.
+Testbericht vom 16. Dezember 2026 für die Änderungen seit `36f395b`.
 Die Messungen stammen aus mehreren Entwicklungsständen. Alle Gastläufe
 verwendeten QEMU. Das Testsystem hat 32 Hardware-Threads. Ergebnisse mit
 64 virtuellen CPUs enthalten Wartezeit auf die Einplanung durch den Host.
@@ -314,6 +314,14 @@ nach 30 Aufwärmbildern im 800×600-Fenster. Der neue Mitschnitt
 `forger-revision.mp4` zeigt den Wechsel zu 1024×768, Inventar, Handwerk,
 Abbau und eine Fackel. Er stammt von VirGL mit llvmpipe auf der Host-CPU.
 
+Ein weiterer [Forger-Lauf auf der geteilten RTX 5090](../tests/graphics/forger.md#recorded-showcase-on-a-shared-rtx-5090)
+nutzte VirGL und den NVIDIA-EGL-Kontext des Hosts. Für die Reflexionen
+im Wasser meldete der Gast den Fragmentshader des Treibers. Die 15
+Einzelmessungen im Fenster und im Vollbild lagen bei 60 bis 62 FPS,
+jeweils mit einem Median von 62 FPS. Der Mitschnitt tastete mit 60 Hz
+ab. Die Messung belegt weder die Nutzung dedizierter Raytracing-Einheiten
+noch die maximale Bildrate ohne Begrenzung.
+
 **Offener Fehler auf AMD.** Bei einem früheren VirGL-Lauf der GL Demo
 kam es beim Abschalten der Schatten mit aktiven Reflexionen zu einem
 automatischen Reset der Host-GPU. Der korrigierte Ablauf wurde auf
@@ -325,6 +333,24 @@ verwenden Grafikshader. Der [Plan für externe Treiber](externe-treiber.md)
 belässt die Privilegstufen unverändert.
 
 ## Kernel
+
+### Anonyme Pipes und Unix-Sockets
+
+Beim Chrome-Start unter LXE waren die 64 Einträge der alten Pipe-Tabelle
+belegt. Ein separater Test erreichte in vier Runden jeweils 32 verbundene
+Socketpaare. Jedes Paar braucht zwei Übertragungsrichtungen. Der Kernel
+verwaltet jetzt bis zu 320 Richtungen in einer gemeinsamen Tabelle.
+Puffer und Wartelisten werden nur für belegte Plätze angelegt. Eine
+vollständige ID-Prüfung beim Tabellenzugriff unterscheidet nacheinander
+vergebene Einträge desselben Platzes.
+
+Der [LXE-Gasttest](../tests/compat/linux_namespace.c) baut in vier Runden
+jeweils 96 Socketpaare gleichzeitig auf. Er prüft für jedes Paar den
+Inhalt, das Dateiende nach Schließen des Senders und die Wiederverwendung
+der freigegebenen Plätze. Der [Chrome-Test](../tests/compat/linux_gui.md)
+verlangt zusätzlich sichtbaren Seiteninhalt und eine Reaktion auf Eingaben.
+
+### Speicher und Scheduling
 
 * Die [x86-Topologie](architecture.md#x86-64-processor-topology) umfasst bis
   zu 64 logische CPUs, NUMA-Zuordnung per SRAT, Entfernungen per SLIT,
@@ -411,7 +437,7 @@ Wine-10-Ausgaben von Notepad und WordPad und einen separaten Win32-Rechner.
 Die Tests prüfen Dialoge, Eingaben, Speichern von Text und einfache Rechnungen.
 Die Microsoft-Originalprogramme sind ungeprüft. Die getestete Textbearbeitung
 ist auf 64 KiB begrenzt. Die nativen Dialoge für Öffnen und Speichern
-unter unterstützen UTF-16, Abbruch, Dateifilter, Standarderweiterung und
+unterstützen UTF-16, Abbruch, Dateifilter, Standarderweiterung und
 Rückfrage vor dem Überschreiben. Der gemeinsame Gastlauf prüfte beide
 Editoren, lange Dateien, UTF-16-Rundlauf und den Rechner. RTF-Bearbeitung,
 OLE und die vollständige Windows-API bleiben offen.
