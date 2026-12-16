@@ -1214,6 +1214,12 @@ unsafe fn handle_cpuid_exit(cpuid_table: &[Option<CpuidEntry>], vcpu: &mut VmxVc
         vcpu.guest_gprs.rdx = edx as u64;
     }
 
+    // Keep RDSEED hidden on every backend, including custom CPUID tables.
+    // AVM does not expose a guest microcode manager.
+    if leaf == 7 && subleaf == 0 {
+        vcpu.guest_gprs.rbx &= !(1 << 18);
+    }
+
     // Advance guest RIP past CPUID instruction (2 bytes: 0F A2)
     let rip = vmread(GUEST_RIP);
     let instr_len = vmread(VM_EXIT_INSTR_LEN);

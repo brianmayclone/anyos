@@ -1097,6 +1097,12 @@ unsafe fn handle_cpuid_exit(
     }
     vmcb.state.rax = gprs.rax;
 
+    // Keep RDSEED hidden on every backend, including custom CPUID tables.
+    // AVM does not expose a guest microcode manager.
+    if leaf == 7 && subleaf == 0 {
+        gprs.rbx &= !(1 << 18);
+    }
+
     // Advance RIP past CPUID (2 bytes)
     vmcb.state.rip += 2;
 }

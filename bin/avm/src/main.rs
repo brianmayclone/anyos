@@ -77,8 +77,14 @@ fn probe() -> Result<AvmBackendInfo> {
 fn self_test() -> Result<()> {
     let mut machine = Machine::new(0x20_0000)?;
     let cpu = machine.cpu()?;
-    // Real mode: MOV AL,21; ADD AL,21; MOV [2000h],AL; OUT E9h,AL; HLT.
-    let bytes = [0xb0, 21, 0x04, 21, 0xa2, 0, 0x20, 0xe6, 0xe9, 0xf4];
+    // Real-mode side effects, feature masking and a final halt.
+    let bytes = [
+        0xb0, 21, 0x04, 21, // MOV AL,21 and ADD AL,21
+        0xa2, 0, 0x20, 0xe6, 0xe9, // MOV [2000h],AL and OUT E9h,AL
+        0x66, 0xb8, 7, 0, 0, 0, // MOV EAX,7
+        0x66, 0x31, 0xc9, // XOR ECX,ECX
+        0x0f, 0xa2, 0xf4, // CPUID, HLT
+    ];
     machine.memory()[0x1000..0x1000 + bytes.len()].copy_from_slice(&bytes);
     let mut s = cpu.sregs().map_err(|_| "cannot read CPU state")?;
     s.cs_selector = 0;
@@ -86,6 +92,7 @@ fn self_test() -> Result<()> {
     s.rip = 0x1000;
     cpu.set_sregs(&s).map_err(|_| "cannot initialize CPU")?;
     let mut io = false;
+    let mut cpuid = false;
     for _ in 0..64 {
         let mut exit = AvmExitInfo::default();
         cpu.run(&mut exit).map_err(|_| "VM entry failed")?;
@@ -102,8 +109,14 @@ fn self_test() -> Result<()> {
                 cpu.set_sregs(&s).map_err(|_| "cannot resume CPU")?;
                 io = true;
             }
-            12 | 0x105 if io && machine.memory()[0x2000] == 42 => {
-                println!("AVM TEST PASS  RAM=42 OUT=42 HLT");
+            0x104 if io && !cpuid => {
+                if cpu.regs().map_err(|_| "cannot read CPUID")?.rbx & (1 << 18) != 0 {
+                    return Err("guest unexpectedly advertises RDSEED");
+                }
+                cpuid = true;
+            }
+            12 | 0x105 if io && cpuid && machine.memory()[0x2000] == 42 => {
+                println!("AVM TEST PASS  RAM=42 OUT=42 RDSEED=off HLT");
                 return Ok(());
             }
             _ => {

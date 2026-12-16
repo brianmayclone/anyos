@@ -1,0 +1,147 @@
+# Anywhere Virtual Machine
+
+AVM runs x86 guests inside anyOS. The `avm` process owns a machine and its
+guest RAM. See the [control center guide](avm-control-center.md) for
+desktop configuration. The command-line tool talks to the anyOS kernel through `libavm` and uses the same
+Rust device code as ASL. The graphical front end launches this process with
+a boot profile and exchanges frames and input without a second hypervisor.
+
+## Requirements
+
+Use an x86-64 anyOS build with hardware virtualization enabled in firmware.
+When booting anyOS inside KVM, expose the host CPU and enable nested
+virtualization. Check the actual guest with these commands in anyOS.
+
+```sh
+avm info
+avm test
+```
+
+The test runs 16-bit guest instructions that add 21 and 21, write the result
+to RAM and an I/O port, check CPUID and halt. `AVM TEST PASS` requires
+the port value, RAM value, masked RDSEED bit and final halt to match. The hardware regression run uses AMD-V and
+nested paging. Intel VT-x requires separate hardware validation.
+
+## Boot profiles
+
+```sh
+avm boot --config "/VMs/Test machine.vm"
+```
+
+Each UTF-8 line contains one key and one value separated by the first
+equals sign. Paths can contain spaces. Leave the values unquoted. Empty
+lines and lines starting with `#` are ignored. Duplicate or unknown keys
+are rejected. An example installer profile follows.
+
+```ini
+memory=2048
+cpus=1
+boot=iso
+iso=/Images/Installer.iso
+disk=/VMs/System.avmdisk
+disk2=/VMs/Data.avmdisk
+```
+
+| Key | Meaning |
+| --- | --- |
+| `memory` | 128 to 2048 MiB of guest RAM, default 256. Allow additional memory for the desktop, hypervisor and video. |
+| `cpus` | 1 to 16 virtual processors, default 1. Start with one for an untested OS. |
+| `boot` | `disk` by default, or `iso` for the first boot from optical media. |
+| `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |
+| `disk` and `disk2` | Writable system and optional data images. Use private files and keep a backup. |
+| `kernel` | A Linux bzImage. Specifying this selects direct boot and bypasses firmware. |
+| `initrd` and `append` | Optional initramfs and extra kernel arguments for direct boot. |
+| `display_shm` | Optional video buffer allocated by the graphical front end. |
+
+The virtual PC has SeaBIOS, a VGA option ROM, a PIIX IDE controller, two
+ATA disks, an ATAPI DVD, ACPI power control, PS/2 input and a serial port.
+Use a raw disk image or a dynamically growing AVMDISK1 image created by the
+graphical front end. Keep the two disks distinct and never share a writable
+image between running machines. The guest can repartition an entire image.
+
+Installer resets through the chipset, fast reset port or i8042 close the
+disks, tear down the current VM and start a fresh one. When a system disk
+exists, the next boot prefers that disk while the ISO stays attached. Set
+`boot=disk` and remove the `iso` line for future launches from disk alone.
+A reset only changes the current session. A guest ACPI power-off ends the
+session and releases the VM.
+
+## Direct Linux boot
+
+```sh
+avm linux --kernel /vmlinuz --initrd /initrd --memory 256
+```
+
+This command uses one vCPU, serial console and an optional read-only
+`--disk`. Put `--append` last. The default kernel arguments target a
+self-contained initramfs with `/init`, the legacy PIC and a TSC clock.
+ACPI, PCI and XSAVE are disabled on this diagnostic path. Use a profile to
+test SMP. Linux gets an Intel MP table and individual local APICs.
+
+```ini
+memory=256
+cpus=2
+kernel=/vmlinuz
+initrd=/initrd
+```
+
+## Front end protocol
+
+The front end maps a shared region of at least `16 + 1920*1080*4` bytes.
+The first four little-endian 32-bit words contain the sequence, width,
+height and a reserved word. A tightly packed ARGB8888 frame follows.
+The producer sets the sequence to an odd value while writing and publishes
+an even value with a release store. Readers acquire the counter before and
+after a bounded copy, accepting only matching even nonzero values.
+
+The child receives a byte stream on standard input. `ff` followed by a
+set-1 scancode supplies keyboard input. `fe`, button mask, signed delta X
+and signed delta Y encode relative mouse movement. An unframed `03`
+stops the VM. Remaining input goes to COM1. Output contains guest console
+data and diagnostic messages. Guest output never controls shared memory.
+
+## Reproducing the hardware regression
+
+The host needs QEMU with KVM and OVMF, NASM, xorriso, Python 3 and a built
+anyOS UEFI image. The optional Linux stage also needs a trusted x86-64
+bzImage, a static C toolchain, cpio and gzip. Use a fresh staging directory
+and a private copy of the image. Never stage test disks over existing VM
+images.
+
+```sh
+run=$(mktemp -d)
+tests/compat/avm/fixtures.sh "$run/files" /path/to/vmlinuz
+cp --reflink=auto --sparse=always build/anyos-uefi.img "$run/test.img"
+build/buildsystem/mkimage --uefi --bootloader build/bootx64.efi \
+  --kernel build/kernel/x86_64-anyos/release/anyos_kernel.elf \
+  --output "$run/test.img" --image-size 4096 --sysroot "$run/files"
+python3 tests/compat/avm/check.py --image "$run/test.img" \
+  --output "$run/logs" --linux >"$run/test.log" 2>&1
+cat "$run/test.log"
+```
+
+Match the image size to the source build. Omit the bzImage argument and
+`--linux` together for the firmware-only run. The harness boots an offline
+QEMU snapshot. All AVM commands execute in anyOS. The test CD writes a
+boot sector to a disposable system disk and a marker above 2 GiB on a second
+disk. It requests a chipset reset and verifies both disks after reboot. A
+second independent AVM launch repeats the read. The Linux stage requires
+both a message from PID 1 and confirmation that two processors started.
+
+## Validation scope
+
+The nested AMD-V run booted an Ubuntu 7.0.0-48-generic kernel into the
+test initramfs and reached the German Microsoft Windows Server evaluation
+installer. PS/2 keyboard input navigated the Windows Server 2022 Standard
+Evaluation desktop edition to the license dialog. Some Windows boots
+produced a system thread exception before the first dialog. Two further
+runs with a higher-resolution ACPI clock reached Setup. The fixture
+proves disk writes,
+reset and independent disk boot. A full desktop OS installation and stable
+long-running Windows workloads need additional validation.
+
+A single userspace scheduler rotates between hardware vCPUs. The guest can
+run multiple processors, but they share one execution thread. The foreground
+machine has no network broker, accelerated GPU, USB redirection or PCI
+passthrough. UEFI-only guests require additional firmware support. Use
+trusted guests and disposable images while this backend is experimental.
