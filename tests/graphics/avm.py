@@ -3,6 +3,7 @@
 
 Start from a fresh image. --media also expects /t.iso (El Torito serial
 marker AVM MBR PASS), /vmlinuz and /initrd (marker AVM LINUX PASS).
+--input boots /key.img assembled from tests/graphics/avm_input.asm.
 The default run is offline. --download explicitly enables guest networking
 to test cancelling and restarting Ubuntu on a disposable exFAT volume.
 """
@@ -92,6 +93,40 @@ def exercise(guest, click, args):
     click(840, 621)
     guest.wait(rb"avmmanager: library saved, 1 machines", 15)
 
+    if args.input:
+        click(819, 196)
+        click(230, 515)
+        click(837, 628)
+        click(492, 283)
+        click(442, 354)
+        write(guest, "/key.img")
+        click(841, 622)
+        guest.wait(rb"avmmanager: library saved, 2 machines", 15)
+        click(575, 518)
+        guest.wait(rb"AVM input ready", 40)
+        time.sleep(1)
+        click(421, 410)
+        guest.key("a")
+        guest.wait(rb"AVM key pass", 10)
+        click(626, 439)
+        status = guest.wait(rb"AVM mouse 09 00 00", 10)
+        packets = re.findall(rb"AVM mouse 28 (..) (..)", status)
+        # 205 x 29 desktop units at a 722x451 logical canvas correspond
+        # to 182 x 26 guest pixels. The i8042 reports an inverted Y axis.
+        dx = sum(int(x, 16) for x, _ in packets)
+        dy = sum(256 - int(y, 16) for _, y in packets)
+        assert abs(dx - 182) <= 2 and abs(dy - 26) <= 2, (dx, dy)
+        guest.wait(rb"AVM mouse 08 00 00", 10)
+        guest.screenshot("input")
+        click(832, 178)
+        guest.wait(rb"avmmanager: Guest exited 0", 20)
+        click(834, 622)
+        # Remove the temporary entry before exercising the ISO workflow.
+        click(443, 518)
+        click(182, 624)
+        click(784, 472)
+        guest.wait(rb"avmmanager: library saved, 1 machines", 15)
+
     if args.media:
         click(819, 196)
         click(230, 515)
@@ -137,6 +172,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser, "build/diagnose/avm-manager")
     parser.add_argument("--media", action="store_true")
+    parser.add_argument("--input", action="store_true")
     parser.add_argument("--download", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:

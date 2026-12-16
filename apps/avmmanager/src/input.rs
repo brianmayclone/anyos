@@ -2,7 +2,11 @@
 //! Convert anyUI's virtual keys back to their set-1 physical positions. The
 //! compositor passes printable keys through as scan codes, irrespective of
 //! the active host keyboard layout.
-use crate::{app, App};
+use crate::{
+    app,
+    viewport::{mouse_packets, PACKET_BYTES},
+    App,
+};
 use libanyui_client as ui;
 
 fn scan(code: u32) -> Option<u8> {
@@ -103,26 +107,29 @@ impl App {
         let Some(d) = s.display.as_ref() else {
             return;
         };
-        let (px, py) = d.pointer.unwrap_or((x, y));
+        let Some(viewport) = d.viewport else {
+            return;
+        };
+        let pos = viewport.position(x, y);
+        let prev = d.pointer.unwrap_or(pos);
         let mask = buttons.unwrap_or(d.buttons);
-        let delta = |a: i32, b: i32| a.saturating_sub(b).clamp(-127, 127) as i8 as u8;
-        if (px == x && py == y && mask == d.buttons)
-            || s.send(&[0xfe, mask, delta(x, px), delta(y, py)])
+        let mut bytes = [0; PACKET_BYTES];
+        if (pos == prev && mask == d.buttons) || s.send(mouse_packets(&mut bytes, prev, pos, mask))
         {
             let d = s.display.as_mut().unwrap();
-            d.pointer = Some((x, y));
+            d.pointer = Some(pos);
             d.buttons = mask;
         }
     }
 
     fn release_pointer(&mut self) {
-        if let Some(d) = self.session.as_mut().and_then(|s| s.display.as_mut()) {
-            if let Some((x, y)) = d.pointer.take() {
-                self.mouse(x, y, Some(0));
+        if let Some(s) = self.session.as_mut() {
+            if let Some(d) = s.display.as_mut() {
+                d.pointer = None;
+                if d.buttons != 0 && s.send(&[0xfe, 0, 0, 0]) {
+                    s.display.as_mut().unwrap().buttons = 0;
+                }
             }
-        }
-        if let Some(d) = self.session.as_mut().and_then(|s| s.display.as_mut()) {
-            d.pointer = None;
         }
     }
 

@@ -169,3 +169,62 @@ fn installer_paths() {
     }
     assert!(installer_destination("/", &format!("{}.iso", "x".repeat(230))).is_err());
 }
+
+#[path = "../apps/avmmanager/src/viewport.rs"]
+mod viewport;
+
+#[test]
+fn guest_pixels_use_the_visible_area() {
+    use viewport::{Viewport, HEIGHT, WIDTH};
+    // The logical canvas fits the image. anyUI scales to physical pixels.
+    for (w, h) in [
+        (640, 400),
+        (800, 600),
+        (1024, 768),
+        (1280, 720),
+        (1920, 1080),
+        (600, 900),
+    ] {
+        let v = Viewport::fit(w, h).unwrap();
+        let (left, top) = v.origin();
+        assert!((WIDTH - v.width).abs_diff(2 * left as u32) <= 1);
+        assert!((HEIGHT - v.height).abs_diff(2 * top as u32) <= 1);
+        assert!((v.width * h).abs_diff(v.height * w) <= w.max(h) / 2);
+        assert_eq!(v.position(-1, -1), (0, 0));
+        assert_eq!(
+            v.position(v.width as i32 - 1, v.height as i32 - 1),
+            ((w - 1) as i32, (h - 1) as i32)
+        );
+        assert_eq!(v.position(3000, 3000), ((w - 1) as i32, (h - 1) as i32));
+        let p = v.position(v.width as i32 / 2, v.height as i32 / 2);
+        assert!(p.0.abs_diff((w / 2) as i32) <= 1);
+        assert!(p.1.abs_diff((h / 2) as i32) <= 1);
+    }
+    for (w, h) in [
+        (0, 1),
+        (1, 0),
+        (1921, 1080),
+        (1920, 1081),
+        (u32::MAX, u32::MAX),
+    ] {
+        assert!(Viewport::fit(w, h).is_none());
+    }
+}
+
+#[test]
+fn fast_mouse_drags_keep_distance_and_buttons() {
+    use viewport::{mouse_packets, PACKET_BYTES};
+    let mut buffer = [0; PACKET_BYTES];
+    for (x, y) in [(0, 0), (1, -1), (-128, 10), (1919, -1079), (-1919, 1079)] {
+        let packets = mouse_packets(&mut buffer, (0, 0), (x, y), 3);
+        let mut dx = 0;
+        let mut dy = 0;
+        assert!(packets.len() >= 4);
+        for packet in packets.chunks_exact(4) {
+            assert_eq!(packet[..2], [0xfe, 3]);
+            dx += packet[2] as i8 as i32;
+            dy += packet[3] as i8 as i32;
+        }
+        assert_eq!((dx, dy), (x, y));
+    }
+}

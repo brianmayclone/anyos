@@ -84,7 +84,9 @@ avmfetch linux --resume /Volumes/disk1/ubuntu.iso
   `avm boot --config` a temporary UTF-8 snapshot. The display is shared
   memory owned by the application. When a frame arrives, **Screen**
   and **Serial** switch between video with PS/2 input and the serial
-  console. Direct Linux boot initially shows serial output.
+  console. Direct Linux boot initially shows serial output. The display
+  preserves the guest aspect ratio at the desktop scale. Mouse input is
+  relative. The guest operating system may apply its own acceleration.
 * **Stop** requests worker shutdown over its input pipe and waits for exit.
   This can interrupt guest writes. Shut down the guest through its own
   operating system whenever possible.
@@ -134,3 +136,10 @@ python3 tests/storage/avm_media.py --restart
 python3 tests/storage/avm_media.py --full linux --output build/check-ubuntu
 python3 tests/storage/avm_media.py --full windows --output build/check-windows
 ```
+
+To exercise keyboard and mouse delivery, assemble the small test guest
+with `nasm -f bin tests/graphics/avm_input.asm -o key.img`. Include
+`/key.img` in the disposable test image, then run
+`python3 tests/graphics/avm.py --input`. The test confirms the A key,
+left button press and release, and the total PS/2 movement after a motion
+longer than a single packet can encode.

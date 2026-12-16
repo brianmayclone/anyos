@@ -1,19 +1,19 @@
 //! Single-producer display mapped for the lifetime of an avm child.
 //! Header words are sequence (zero = idle, odd = writing), width, height and
 //! reserved. The worker stores a tightly packed 32-bit image after the header.
+use crate::viewport::{Viewport, MAX_HEIGHT, MAX_WIDTH};
 use anyos_std::{ipc, Vec};
 use core::sync::atomic::{fence, AtomicU32, Ordering};
 use libanyui_client::Canvas;
 
-const WIDTH: usize = 1920;
-const HEIGHT: usize = 1080;
-const SIZE: u32 = (16 + 4 * WIDTH * HEIGHT) as u32;
+const SIZE: u32 = 16 + 4 * MAX_WIDTH * MAX_HEIGHT;
 
 pub struct Display {
     pub id: u32,
     base: *const u32,
     last: u32,
     pixels: Vec<u32>,
+    pub viewport: Option<Viewport>,
     pub pointer: Option<(i32, i32)>,
     pub buttons: u8,
     pub keys: [bool; 256],
@@ -40,6 +40,7 @@ impl Display {
             base,
             last: 0,
             pixels: Vec::new(),
+            viewport: None,
             pointer: None,
             buttons: 0,
             keys: [false; 256],
@@ -61,50 +62,48 @@ impl Display {
         }
         let (w, h) = unsafe {
             (
-                self.base.add(1).read_volatile() as usize,
-                self.base.add(2).read_volatile() as usize,
+                self.base.add(1).read_volatile(),
+                self.base.add(2).read_volatile(),
             )
         };
-        if !(1..=WIDTH).contains(&w) || !(1..=HEIGHT).contains(&h) {
+        let Some(viewport) = Viewport::fit(w, h) else {
             return;
-        }
-        let cw = canvas.get_stride() as usize;
-        let ch = canvas.get_height() as usize;
-        if cw == 0 || ch == 0 {
-            return;
-        }
-        let dw = cw.min(w * ch / h).max(1);
-        let dh = ch.min(h * cw / w).max(1);
-        let left = (cw - dw) / 2;
-        let top = (ch - dh) / 2;
-        self.pixels.resize(dw * dh, 0);
-        for y in 0..dh {
-            let start = 4 + (y * h / dh) * w;
-            for x in 0..dw {
-                self.pixels[y * dw + x] =
-                    unsafe { self.base.add(start + x * w / dw).read_volatile() } | 0xff00_0000;
-            }
+        };
+        let count = (w * h) as usize;
+        self.pixels.resize(count, 0);
+        let source = unsafe { self.base.add(4) };
+        for (i, pixel) in self.pixels.iter_mut().enumerate() {
+            *pixel = unsafe { source.add(i).read_volatile() } | 0xff00_0000;
         }
         fence(Ordering::Acquire);
         if seq.load(Ordering::Relaxed) != frame {
             return;
         }
-        canvas.clear(0xff000000);
+        if self.viewport != Some(viewport) {
+            // Preserve the full source image. anyUI samples it directly
+            // into physical pixels, including after a desktop DPI change.
+            if !canvas.set_pixel_size(w, h) {
+                return;
+            }
+            let (x, y) = viewport.origin();
+            canvas.set_position(x, y);
+            canvas.set_size(viewport.width, viewport.height);
+            self.viewport = Some(viewport);
+            self.pointer = None;
+        }
+        if canvas.get_stride() != w || canvas.get_height() != h {
+            return;
+        }
         let dest = canvas.get_buffer();
         if dest.is_null() {
             return;
         }
-        for y in 0..dh {
-            // The canvas backing is stable between UI calls. Both dimensions
-            // were bounded by the current backing above.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    self.pixels.as_ptr().add(y * dw),
-                    dest.add((y + top) * cw + left),
-                    dw,
-                );
-            }
+        // No UI calls between reading the backing pointer and copying.
+        unsafe {
+            core::ptr::copy_nonoverlapping(self.pixels.as_ptr(), dest, count);
         }
+        // A state change invalidates this canvas without blanking it first.
+        canvas.set_state(frame);
         self.last = frame;
     }
 }

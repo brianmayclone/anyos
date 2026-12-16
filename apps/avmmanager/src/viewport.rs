@@ -1,0 +1,81 @@
+//! Video is in guest pixels. Layout and mouse callbacks are in logical
+//! desktop coordinates. anyUI applies the desktop scale exactly once.
+pub const WIDTH: u32 = 822;
+pub const HEIGHT: u32 = 451;
+pub const MAX_WIDTH: u32 = 1920;
+pub const MAX_HEIGHT: u32 = 1080;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Viewport {
+    pub guest_width: u32,
+    pub guest_height: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Viewport {
+    pub fn fit(w: u32, h: u32) -> Option<Self> {
+        if !(1..=MAX_WIDTH).contains(&w) || !(1..=MAX_HEIGHT).contains(&h) {
+            return None;
+        }
+        let width = WIDTH.min((w * HEIGHT + h / 2) / h).max(1);
+        let height = HEIGHT.min((h * WIDTH + w / 2) / w).max(1);
+        Some(Self {
+            guest_width: w,
+            guest_height: h,
+            width,
+            height,
+        })
+    }
+
+    pub fn origin(self) -> (i32, i32) {
+        (
+            ((WIDTH - self.width) / 2) as i32,
+            ((HEIGHT - self.height) / 2) as i32,
+        )
+    }
+
+    // Map endpoints before subtracting. Slow motions accumulate exactly
+    // instead of repeatedly rounding sub-pixel deltas to zero.
+    pub fn position(self, x: i32, y: i32) -> (i32, i32) {
+        fn coordinate(value: i32, span: u32, pixels: u32) -> i32 {
+            let value = value.clamp(0, span as i32 - 1) as u32;
+            let last = span.saturating_sub(1).max(1);
+            ((value * (pixels - 1) + last / 2) / last) as i32
+        }
+        (
+            coordinate(x, self.width, self.guest_width),
+            coordinate(y, self.height, self.guest_height),
+        )
+    }
+}
+
+/// A fast drag can cross the whole image between callbacks. PS/2 uses
+/// signed bytes, so break up large movements without losing distance.
+pub const PACKET_BYTES: usize = 4 * MAX_WIDTH.div_ceil(127) as usize;
+pub fn mouse_packets(
+    buf: &mut [u8; PACKET_BYTES],
+    old: (i32, i32),
+    new: (i32, i32),
+    buttons: u8,
+) -> &[u8] {
+    let (dx, dy) = (new.0 - old.0, new.1 - old.1);
+    let count = dx
+        .unsigned_abs()
+        .max(dy.unsigned_abs())
+        .div_ceil(127)
+        .max(1);
+    let mut previous = (0, 0);
+    for step in 1..=count as i32 {
+        let at = (dx * step / count as i32, dy * step / count as i32);
+        let i = (step - 1) as usize * 4;
+        buf[i..i + 4].copy_from_slice(&[
+            0xfe,
+            buttons,
+            (at.0 - previous.0) as u8,
+            (at.1 - previous.1) as u8,
+        ]);
+        previous = at;
+    }
+    &buf[..count as usize * 4]
+}

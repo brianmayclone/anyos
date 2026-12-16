@@ -9,6 +9,7 @@ mod download;
 mod input;
 mod io;
 mod model;
+mod viewport;
 mod views;
 
 use anyos_std::{format, i18n::t, String, Vec};
@@ -86,6 +87,7 @@ fn main() {
     unsafe {
         STATE = Some(state);
     }
+    bind_theme(&win);
     win.on_close_request(|_| app().end(true));
     app().library(false);
     if anyos_std::process::get_capabilities() & (1 << 15) != 0 {
@@ -133,6 +135,11 @@ impl App {
 
     fn choose_page(&mut self, choose: bool) {
         self.choosing = choose || self.vms.is_empty();
+        // The soft card shadows extend past the controls themselves. Damage
+        // the page when changing the number or placement of visible cards.
+        self.lib
+            .root
+            .set_state((self.offset as u32) << 1 | u32::from(self.choosing));
         let pages = self.vms.len().div_ceil(3);
         self.offset = self.offset.min(pages.saturating_sub(1) * 3);
         self.lib.title.set_text(t(if self.choosing {
@@ -201,7 +208,7 @@ impl App {
             vm.name = String::from(match vm.source {
                 Source::Windows => "Windows",
                 Source::Linux => "Linux",
-                Source::Kernel => "Linux kernel",
+                Source::Kernel => t("Linux kernel"),
             });
             let base = vm.name.clone();
             let mut n = 2;
@@ -237,7 +244,7 @@ impl App {
         } else {
             "Choose boot media"
         }));
-        media.platform.set_text(vm.source.label());
+        media.platform.set_text(t(vm.source.label()));
         media.note.set_text(t(if direct {
             "Direct boot · x86-64"
         } else {
@@ -312,7 +319,7 @@ impl App {
             self.hw.order.set_state(1);
         }
         self.show(self.hw.root);
-        self.hw.platform.set_text(&clip(&name, 20));
+        title_text(self.hw.platform, &name, 18);
         self.hw.note.set_text(t("Guests can write to disk images."));
     }
 
@@ -381,7 +388,7 @@ impl App {
 
     fn confirm_remove(&self) {
         if let Some(i) = self.index {
-            self.confirm_name.set_text(&self.vms[i].name);
+            title_text(self.confirm_name, &self.vms[i].name, 23);
             self.show(self.confirm);
         }
     }
@@ -404,8 +411,7 @@ impl App {
                 if task != Task::Probe {
                     self.show(self.console.root);
                     let title = vm.map_or(t("Hardware test"), |v| &v.name);
-                    self.console.title.set_text(&clip(title, 20));
-                    self.console.title.set_tooltip(title);
+                    title_text(self.console.title, title, 20);
                     self.console.status.set_text(t(if vm.is_some() {
                         "Starting virtual machine…"
                     } else {

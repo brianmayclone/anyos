@@ -3,7 +3,8 @@ use crate::{
     io::Task,
     model::{Machine, Source},
 };
-use anyos_std::{i18n::t, String};
+use anyos_std::{i18n::t, String, Vec};
+use core::cell::Cell;
 use libanyui_client::{self as ui, theme::colors};
 
 pub const W: u32 = 846;
@@ -17,9 +18,57 @@ pub fn attach(p: &ui::Container, c: &ui::Control, x: i32, y: i32, w: u32, h: u32
     p.add(c);
 }
 
+// Shared builders also cover the download page. Record custom colors only
+// during construction, then move them to the window callback. The default
+// window, title, card and divider colors follow the theme automatically.
+enum Paint {
+    Muted(ui::Label),
+    DangerText(ui::Control),
+    Action(ui::Button),
+    DangerAction(ui::Button),
+    Disk(ui::ImageView),
+}
+
+impl Paint {
+    fn apply(&self) {
+        let tc = colors();
+        match self {
+            Paint::Muted(label) => label.set_text_color(tc.text_secondary),
+            Paint::DangerText(ctrl) => ctrl.set_text_color(tc.destructive),
+            Paint::Action(btn) => btn.set_color(tc.accent),
+            Paint::DangerAction(btn) => btn.set_color(tc.destructive),
+            Paint::Disk(icon) => {
+                let size = 140;
+                if let Some(pic) =
+                    ui::Icon::system("database", ui::IconType::Outline, tc.accent, size)
+                {
+                    icon.set_pixels(&pic.pixels, pic.width, pic.height);
+                }
+            }
+        }
+    }
+}
+
+// The application creates its entire control tree synchronously before
+// entering the event loop. No controls are added or removed afterwards.
+static mut PAINT: Vec<Paint> = Vec::new();
+fn paint(binding: Paint) {
+    binding.apply();
+    unsafe {
+        (*core::ptr::addr_of_mut!(PAINT)).push(binding);
+    }
+}
+pub fn bind_theme(win: &ui::Window) {
+    let controls = unsafe { core::mem::take(&mut *core::ptr::addr_of_mut!(PAINT)) };
+    win.on_theme_changed(move |_| {
+        for binding in &controls {
+            binding.apply();
+        }
+    });
+}
+
 pub fn panel(win: &ui::Window) -> ui::View {
     let p = ui::View::new();
-    p.set_color(colors().window_bg);
     attach(win, &p, 0, 0, W, H);
     p
 }
@@ -36,7 +85,11 @@ pub fn label(
     let c = ui::Label::new(text);
     c.set_font_size(size);
     c.set_color(0);
-    c.set_text_color(color);
+    if color == colors().text_secondary {
+        paint(Paint::Muted(c));
+    } else if color == colors().destructive {
+        paint(Paint::DangerText(*c));
+    }
     if size >= 16 {
         c.set_font(1);
     }
@@ -45,8 +98,7 @@ pub fn label(
 }
 
 pub fn line(p: &ui::Container, x: i32, y: i32, w: u32) {
-    let c = ui::View::new();
-    c.set_color(colors().separator);
+    let c = ui::Divider::new();
     attach(p, &c, x, y, w, 1);
 }
 
@@ -62,7 +114,7 @@ pub fn btn(
     let b = ui::Button::new(text);
     b.set_font_size(13);
     if primary {
-        b.set_color(colors().accent);
+        paint(Paint::Action(b));
         b.set_text_color(0xffffffff);
     }
     attach(p, &b, x, y, w, 33);
@@ -118,17 +170,33 @@ pub fn image(p: &ui::Container, x: i32, y: i32) -> ui::ImageView {
     iv
 }
 
-pub fn clip(s: &str, n: usize) -> String {
-    let mut t: String = s.chars().take(n).collect();
-    if t.len() < s.len() {
-        t.push('…');
+/// Machine names can contain wide Unicode glyphs. Shorten against the
+/// actual shaped text width, preserving the original in the tooltip.
+pub fn title_text(label: ui::Label, text: &str, size: u32) {
+    let scale = ui::theme::get_scale_factor().clamp(100, 300);
+    let width = label.get_size().0.saturating_sub(4) * scale / 100;
+    let font = ((size * scale + 50) / 100) as u16;
+    let fits = |s: &str| ui::measure_text(s, 1, font).0 <= width;
+    label.set_tooltip(text);
+    if fits(text) {
+        label.set_text(text);
+        return;
     }
-    t
+    let mut prefix = String::from(text);
+    while prefix.pop().is_some() {
+        prefix.push('…');
+        if fits(&prefix) {
+            break;
+        }
+        prefix.pop();
+    }
+    label.set_text(&prefix);
 }
 
 pub struct Tile {
     pub card: ui::Card,
     art: ui::ImageView,
+    drawn: Cell<Option<Source>>,
     title: ui::Label,
     description: ui::Label,
     state: ui::Label,
@@ -139,7 +207,6 @@ pub struct Tile {
 impl Tile {
     pub fn new(parent: &ui::View, i: usize) -> Self {
         let c = ui::Card::new();
-        c.set_color(colors().card_bg);
         c.set_style(ui::STYLE_RADIUS, 13);
         attach(parent, &c, 26 + 270 * i as i32, 119, 254, 286);
         let art = image(&c, 12, 12);
@@ -154,6 +221,7 @@ impl Tile {
         Self {
             card: c,
             art,
+            drawn: Cell::new(None),
             title,
             description,
             state,
@@ -163,14 +231,15 @@ impl Tile {
     }
     pub fn draw(&self, source: Source, vm: Option<&Machine>, status: &str) {
         self.card.set_visible(true);
-        artwork(&self.art, source);
+        if self.drawn.replace(Some(source)) != Some(source) {
+            artwork(&self.art, source);
+        }
         self.configure.set_visible(vm.is_some());
         if let Some(vm) = vm {
-            self.title.set_text(&clip(&vm.name, 20));
-            self.title.set_tooltip(&vm.name);
+            title_text(self.title, &vm.name, 17);
             self.description.set_text(&anyos_std::format!(
                 "{}  ·  {} CPU  ·  {} MiB",
-                source.label(),
+                t(source.label()),
                 vm.cpus,
                 vm.ram
             ));
@@ -347,7 +416,7 @@ impl SourcePage {
         let remove = btn(&p, 28, 464, 163, t("Remove…"), false, || {
             app().confirm_remove()
         });
-        remove.set_text_color(colors().destructive);
+        paint(Paint::DangerText(*remove));
         btn(&p, 564, 464, 112, t("Cancel"), false, || {
             app().library(false)
         });
@@ -465,10 +534,7 @@ impl Disk {
         label(&p, 28, 22, 650, t("New virtual disk"), 23, colors().text);
         line(&p, 28, 77, 790);
         let icon = ui::ImageView::new(70, 70);
-        if let Some(pic) = ui::Icon::system("database", ui::IconType::Outline, colors().accent, 70)
-        {
-            icon.set_pixels(&pic.pixels, 70, 70);
-        }
+        paint(Paint::Disk(icon));
         attach(&p, &icon, 96, 164, 70, 70);
         label(&p, L, 96, 520, t("Disk name"), 14, colors().text);
         let name = field(&p, L, 126, 532, "", 64);
@@ -522,6 +588,7 @@ pub struct Console {
     pub root: ui::View,
     pub title: ui::Label,
     pub status: ui::Label,
+    backdrop: ui::View,
     pub screen: ui::Canvas,
     pub switch: ui::SegmentedControl,
     pub cad: ui::Button,
@@ -543,8 +610,12 @@ impl Console {
         let cad = btn(&p, 505, 15, 156, t("Ctrl + Alt + Del"), false, || {
             app().secure_attention()
         });
-        let screen = ui::Canvas::new(822, 451);
-        attach(&p, &screen, 12, 65, 822, 451);
+        use crate::viewport::{HEIGHT, WIDTH};
+        let backdrop = ui::View::new();
+        backdrop.set_color(0xff000000);
+        attach(&p, &backdrop, 12, 65, WIDTH, HEIGHT);
+        let screen = ui::Canvas::new(WIDTH, HEIGHT);
+        attach(&backdrop, &screen, 0, 0, WIDTH, HEIGHT);
         crate::input::register(win, screen);
         let status = label(&p, 28, 50, 770, "", 13, colors().text_secondary);
         let output = ui::TextArea::new();
@@ -564,6 +635,7 @@ impl Console {
             input,
             send,
             action,
+            backdrop,
             screen,
             switch,
             cad,
@@ -577,7 +649,7 @@ impl Console {
         self.status.set_visible(!display);
         self.input.set_visible(!display && running);
         self.send.set_visible(!display && running);
-        self.screen.set_visible(display);
+        self.backdrop.set_visible(display);
         self.cad.set_visible(display && running);
         self.switch.set_state(if display { 0 } else { 1 });
         self.action
@@ -612,7 +684,7 @@ pub fn removal(win: &ui::Window) -> (ui::View, ui::Label) {
     btn(&p, 493, 310, 126, t("Cancel"), false, || {
         app().source_page()
     });
-    let confirm = btn(&p, 631, 310, 134, t("Remove"), true, || app().remove());
-    confirm.set_color(colors().destructive);
+    let confirm = btn(&p, 631, 310, 134, t("Remove"), false, || app().remove());
+    paint(Paint::DangerAction(confirm));
     (p, title)
 }
