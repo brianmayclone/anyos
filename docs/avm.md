@@ -44,7 +44,7 @@ disk2=/VMs/Data.avmdisk
 
 | Key | Meaning |
 | --- | --- |
-| `memory` | 128 to 2048 MiB of guest RAM, default 256. Allow additional memory for the desktop, hypervisor and video. |
+| `memory` | 128 to 3072 MiB of guest RAM, default 256. Allow additional memory for the desktop, hypervisor and video. |
 | `cpus` | 1 to 16 virtual processors, default 1. Start with one for an untested OS. |
 | `boot` | `disk` by default, or `iso` for the first boot from optical media. |
 | `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |

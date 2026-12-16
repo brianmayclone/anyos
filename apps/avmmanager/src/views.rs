@@ -462,7 +462,7 @@ impl Hardware {
         let p = panel(win);
         let (_, art, platform, note) = form(&p, t("Hardware"), t("2 of 2  ·  Resources"));
         label(&p, L, 93, 260, t("Memory (MiB)"), 14, colors().text);
-        let ram = ui::SegmentedControl::new("128|256|512|1024|2048");
+        let ram = ui::SegmentedControl::new(&crate::model::ram_choices());
         attach(&p, &ram, L, 122, 396, 32);
         label(&p, 698, 93, 120, t("Processors"), 14, colors().text);
         let cpus = field(&p, 698, 122, 120, "1–16", 2);

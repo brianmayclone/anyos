@@ -55,6 +55,16 @@ fn saved_settings_round_trip_utf8() {
 }
 
 #[test]
+fn memory_choices_round_trip_through_saved_profiles() {
+    assert_eq!(ram_choices(), "128|256|512|1024|2048|3072");
+    for ram in RAM {
+        let vm = Machine { ram, ..installer() };
+        assert!(vm.boot_config().unwrap().starts_with(&format!("memory={ram}\n")));
+        assert_eq!(decode(&encode(&[vm.clone()])), Some(vec![vm]));
+    }
+}
+
+#[test]
 fn corrupted_settings_fail_closed() {
     let data = encode(&[direct()]);
     for bad in [

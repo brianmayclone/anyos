@@ -3,7 +3,18 @@ use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
 pub const MAX_MACHINES: usize = 32;
-pub const RAM: [u32; 5] = [128, 256, 512, 1024, 2048];
+pub const RAM: [u32; 6] = [128, 256, 512, 1024, 2048, 3072];
+
+pub fn ram_choices() -> String {
+    let mut choices = String::new();
+    for size in RAM {
+        if !choices.is_empty() {
+            choices.push('|');
+        }
+        let _ = write!(choices, "{size}");
+    }
+    choices
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source {

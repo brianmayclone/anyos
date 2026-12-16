@@ -158,8 +158,8 @@ fn linux(input: &str) -> Result<()> {
             _ => return Err("unknown option"),
         }
     }
-    if kernel.is_empty() || !(128..=2048).contains(&memory) {
-        return Err("specify --kernel and 128 to 2048 MiB RAM");
+    if kernel.is_empty() || !profile::MEMORY_MIB.contains(&memory) {
+        return Err("specify --kernel and 128 to 3072 MiB RAM");
     }
     start(
         MachineOptions {

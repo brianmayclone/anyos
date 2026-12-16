@@ -1,5 +1,9 @@
 //! Saved boot profiles deliberately take one UTF-8 field per line. This
 //! preserves exact paths without shell interpolation or an argv size limit.
+// Keep the upper GiB of the 32-bit physical address space available for
+// PCI MMIO and firmware until the machine maps high RAM above 4 GiB.
+pub const MEMORY_MIB: core::ops::RangeInclusive<u32> = 128..=3072;
+
 #[derive(Debug)]
 pub struct Profile<'a> {
     pub memory: u32,
@@ -92,8 +96,8 @@ impl<'a> Profile<'a> {
             }
             seen |= bit;
         }
-        if !(128..=2048).contains(&profile.memory) || !(1..=16).contains(&profile.cpus) {
-            return Err("select 128 to 2048 MiB RAM and 1 to 16 CPUs");
+        if !MEMORY_MIB.contains(&profile.memory) || !(1..=16).contains(&profile.cpus) {
+            return Err("select 128 to 3072 MiB RAM and 1 to 16 CPUs");
         }
         if profile.kernel.is_empty() {
             if profile.boot_iso && profile.iso.is_empty() {
@@ -126,6 +130,12 @@ mod tests {
         assert_eq!(p.append, "root=/dev/sda quiet");
         assert_eq!(p.cpus, 2);
         assert!(p.boot_iso);
+    }
+    #[test]
+    fn accepts_three_gib_but_keeps_mmio_space_reserved() {
+        let p = Profile::parse("memory=3072\nboot=iso\niso=/ubuntu.iso").unwrap();
+        assert_eq!(p.memory, 3072);
+        assert!(Profile::parse("memory=3073\ndisk=/system.img").is_err());
     }
     #[test]
     fn invalid_boot_inputs() {
