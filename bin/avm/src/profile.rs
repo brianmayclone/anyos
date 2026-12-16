@@ -1,0 +1,143 @@
+//! Saved boot profiles deliberately take one UTF-8 field per line. This
+//! preserves exact paths without shell interpolation or an argv size limit.
+#[derive(Debug)]
+pub struct Profile<'a> {
+    pub memory: u32,
+    pub cpus: u32,
+    pub display_shm: u32,
+    pub kernel: &'a str,
+    pub initrd: &'a str,
+    pub append: &'a str,
+    pub disk: &'a str,
+    pub disk2: &'a str,
+    pub iso: &'a str,
+    pub boot_iso: bool,
+}
+
+impl<'a> Profile<'a> {
+    pub fn parse(raw: &'a str) -> Result<Self, &'static str> {
+        let mut profile = Self {
+            memory: 256,
+            cpus: 1,
+            display_shm: 0,
+            kernel: "",
+            initrd: "",
+            append: "",
+            disk: "",
+            disk2: "",
+            iso: "",
+            boot_iso: false,
+        };
+        let mut seen = 0u32;
+        for line in raw
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        {
+            let (key, value) = line
+                .split_once('=')
+                .ok_or("expected key=value in profile")?;
+            if value.as_bytes().contains(&0) {
+                return Err("invalid NUL in profile");
+            }
+            let bit = match key.trim() {
+                "memory" => {
+                    profile.memory = value.parse().map_err(|_| "invalid memory")?;
+                    1
+                }
+                "cpus" => {
+                    profile.cpus = value.parse().map_err(|_| "invalid CPU count")?;
+                    2
+                }
+                "kernel" => {
+                    profile.kernel = value;
+                    4
+                }
+                "initrd" => {
+                    profile.initrd = value;
+                    8
+                }
+                "append" => {
+                    profile.append = value;
+                    16
+                }
+                "disk" => {
+                    profile.disk = value;
+                    32
+                }
+                "disk2" => {
+                    profile.disk2 = value;
+                    64
+                }
+                "iso" => {
+                    profile.iso = value;
+                    128
+                }
+                "boot" => {
+                    profile.boot_iso = match value {
+                        "iso" => true,
+                        "disk" => false,
+                        _ => return Err("boot must be disk or iso"),
+                    };
+                    256
+                }
+                "display_shm" => {
+                    profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;
+                    512
+                }
+                _ => return Err("unknown profile key"),
+            };
+            if seen & bit != 0 {
+                return Err("duplicate profile key");
+            }
+            seen |= bit;
+        }
+        if !(128..=2048).contains(&profile.memory) || !(1..=16).contains(&profile.cpus) {
+            return Err("select 128 to 2048 MiB RAM and 1 to 16 CPUs");
+        }
+        if profile.kernel.is_empty() {
+            if profile.boot_iso && profile.iso.is_empty() {
+                return Err("missing ISO");
+            }
+            if !profile.boot_iso && profile.disk.is_empty() {
+                return Err("missing boot disk");
+            }
+        }
+        for (disk, other) in [
+            (profile.disk, profile.disk2),
+            (profile.disk, profile.iso),
+            (profile.disk2, profile.iso),
+        ] {
+            if !disk.is_empty() && disk == other {
+                return Err("repeated disk path");
+            }
+        }
+        Ok(profile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unicode_paths_and_guest_arguments() {
+        let p=Profile::parse("memory=512\ncpus=2\nboot=iso\niso=/Images/Línux Desktop.iso\nappend=root=/dev/sda quiet\n").unwrap();
+        assert_eq!(p.iso, "/Images/Línux Desktop.iso");
+        assert_eq!(p.append, "root=/dev/sda quiet");
+        assert_eq!(p.cpus, 2);
+        assert!(p.boot_iso);
+    }
+    #[test]
+    fn invalid_boot_inputs() {
+        for raw in [
+            "boot=iso",
+            "disk=/a\ndisk2=/a",
+            "kernel=/v\ncpus=0",
+            "kernel=/v\ncpus=2\ncpus=3",
+            "kernel=/v\nmemory=4096",
+            "disk=abc\nno_such_arg=yes",
+        ] {
+            assert!(Profile::parse(raw).is_err());
+        }
+    }
+}

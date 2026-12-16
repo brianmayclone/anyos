@@ -37,16 +37,19 @@ pub(super) struct ApicMmioAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ApicState {
-    lapic: LocalApicState,
+    pub(super) lapic: LocalApicState,
     ioapic: IoApicState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct LocalApicState {
+pub(super) struct LocalApicState {
+    pub(super) id: u32,
     tpr: u32,
+    irr: [u32; 8],
+    isr: [u32; 8],
     svr: u32,
     icr_low: u32,
-    icr_high: u32,
+    pub(super) icr_high: u32,
     lvt_timer: u32,
     lvt_lint0: u32,
     lvt_lint1: u32,
@@ -84,7 +87,10 @@ impl Default for ApicState {
 impl Default for LocalApicState {
     fn default() -> Self {
         Self {
+            id: 0,
             tpr: 0,
+            irr: [0; 8],
+            isr: [0; 8],
             svr: 0xff,
             icr_low: 0,
             icr_high: 0,
@@ -123,7 +129,15 @@ impl IoApicRedirectionEntry {
 
 impl ApicState {
     pub(super) fn irq_vector(&self, irq: u8) -> Option<u8> {
-        self.ioapic.irq_vector(irq)
+        // The PC chipset wires the PIT to pin 2. Accept identity mappings
+        // too when no override is installed by the guest.
+        if irq == 0 {
+            self.ioapic
+                .irq_vector(2)
+                .or_else(|| self.ioapic.irq_vector(0))
+        } else {
+            self.ioapic.irq_vector(irq)
+        }
     }
 
     pub(super) fn pending_local_irq(&mut self) -> Option<u8> {
@@ -178,10 +192,12 @@ fn lapic_mmio_action(state: &mut LocalApicState, offset: u64, exit: &VmExitInfo)
 
 fn lapic_read(state: &LocalApicState, reg: u32) -> u32 {
     match reg {
-        LAPIC_ID => 0,
+        LAPIC_ID => state.id << 24,
         LAPIC_VERSION => 0x14 | (5 << 16),
         LAPIC_TPR => state.tpr,
         LAPIC_EOI => 0,
+        0x100..=0x170 => state.isr[((reg - 0x100) >> 4) as usize],
+        0x200..=0x270 => state.irr[((reg - 0x200) >> 4) as usize],
         LAPIC_SVR => state.svr,
         LAPIC_ICR_LOW => state.icr_low,
         LAPIC_ICR_HIGH => state.icr_high,
@@ -199,7 +215,7 @@ fn lapic_read(state: &LocalApicState, reg: u32) -> u32 {
 fn lapic_write(state: &mut LocalApicState, reg: u32, value: u32) {
     match reg {
         LAPIC_TPR => state.tpr = value,
-        LAPIC_EOI => {}
+        LAPIC_EOI => state.eoi(),
         LAPIC_SVR => state.svr = value,
         LAPIC_ICR_LOW => state.icr_low = value,
         LAPIC_ICR_HIGH => state.icr_high = value,
@@ -220,6 +236,35 @@ fn lapic_write(state: &mut LocalApicState, reg: u32, value: u32) {
 }
 
 impl LocalApicState {
+    pub(super) fn raise(&mut self, vector: u8) {
+        self.irr[(vector / 32) as usize] |= 1u32 << (vector % 32);
+    }
+    pub(super) fn accept(&mut self, vector: u8) {
+        self.irr[(vector / 32) as usize] &= !(1u32 << (vector % 32));
+        self.isr[(vector / 32) as usize] |= 1u32 << (vector % 32);
+    }
+    pub(super) fn eligible(&self, vector: u8, cr8: u8) -> bool {
+        let priority = (self.tpr as u8 >> 4)
+            .max(cr8)
+            .max(Self::highest(&self.isr).unwrap_or(0) >> 4);
+        vector >> 4 > priority
+    }
+    pub(super) fn pending_ipi(&self) -> Option<u8> {
+        Self::highest(&self.irr)
+    }
+    fn highest(map: &[u32; 8]) -> Option<u8> {
+        map.iter()
+            .enumerate()
+            .rev()
+            .find(|(_, word)| **word != 0)
+            .map(|(i, w)| i as u8 * 32 + 31 - w.leading_zeros() as u8)
+    }
+    fn eoi(&mut self) {
+        if let Some(v) = Self::highest(&self.isr) {
+            self.isr[(v / 32) as usize] &= !(1u32 << (v % 32));
+        }
+    }
+
     fn program_timer_count(&mut self, value: u32, now_ms: u32) {
         self.timer_initial_count = value;
         self.rearm_timer(now_ms);

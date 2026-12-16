@@ -63,6 +63,8 @@ pub(super) fn seabios_sregs(layout: &crate::boot::SeaBiosLayout) -> GuestSregs {
     const CR0_RESET: u64 = 0x6000_0030;
 
     GuestSregs {
+        cr8: 0,
+        interrupt_shadow: 0,
         cs_selector: 0xf000,
         cs_base: 0xf0000,
         cs_limit: 0xffff,
@@ -123,6 +125,8 @@ pub(super) fn direct_linux_sregs(layout: &crate::boot::DirectLinuxLayout) -> Gue
     const SEGMENT_LIMIT: u32 = 0xFFFF_FFFF;
 
     GuestSregs {
+        cr8: 0,
+        interrupt_shadow: 0,
         cs_selector: BOOT_CS,
         cs_base: 0,
         cs_limit: SEGMENT_LIMIT,
@@ -184,6 +188,8 @@ pub(super) fn bootstrap_sregs(layout: &BootstrapLayout) -> GuestSregs {
     const SEGMENT_LIMIT: u32 = 0xFFFF_FFFF;
 
     GuestSregs {
+        cr8: 0,
+        interrupt_shadow: 0,
         cs_selector: 0x08,
         cs_base: 0,
         cs_limit: SEGMENT_LIMIT,
@@ -232,12 +238,12 @@ pub(super) fn bootstrap_sregs(layout: &BootstrapLayout) -> GuestSregs {
 
 #[cfg(not(target_os = "linux"))]
 pub(super) fn configure_direct_linux_vcpu(
-    config: &DistroConfig,
+    plan: &crate::boot::BootPlan,
     vcpu: &libavm::AvmVcpu,
     guest_memory: *mut u8,
     guest_memory_size: usize,
 ) -> Result<(), AsldError> {
-    let layout = crate::boot::prepare_direct_linux_boot(config, guest_memory, guest_memory_size)?;
+    let layout = crate::boot::prepare_linux_plan(plan, guest_memory, guest_memory_size)?;
     let regs = direct_linux_gprs(&layout);
     let sregs = direct_linux_sregs(&layout);
     crate::log::info(

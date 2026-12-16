@@ -125,7 +125,18 @@ struct VmcbStateSave {
     rsp: u64, // 0x1D8
     _reserved5: [u8; 0x1F8 - 0x1E0],
     rax: u64, // 0x1F8
-    _reserved6: [u8; 0x0C00 - 0x200],
+    star: u64,
+    lstar: u64,
+    cstar: u64,
+    sfmask: u64,
+    kernel_gs_base: u64,
+    sysenter_cs: u64,
+    sysenter_esp: u64,
+    sysenter_eip: u64,
+    cr2: u64,
+    _reserved6: [u8; 0x268 - 0x248],
+    pat: u64,
+    _reserved7: [u8; 0x0C00 - 0x270],
 }
 
 /// Full VMCB (4KB aligned).
@@ -154,6 +165,8 @@ const DIRTY_LOG_WORDS_PER_SLOT: usize = 64;
 const DIRTY_LOG_TOTAL_WORDS: usize = DIRTY_LOG_SLOTS * DIRTY_LOG_WORDS_PER_SLOT;
 
 struct SvmVcpu {
+    host_vmcb_phys: u64,
+    running: bool,
     vmcb_phys: u64,
     /// Non-RAX GPRs (RAX is in the VMCB state-save area).
     guest_gprs: GuestGprs,
@@ -165,6 +178,7 @@ struct SvmVcpu {
 }
 
 struct SvmVm {
+    owner: u64,
     id: u32,
     active: bool,
     vcpus: [Option<SvmVcpu>; MAX_VCPUS_PER_VM],
@@ -242,6 +256,7 @@ pub fn create_vm() -> u32 {
     };
 
     let vm = SvmVm {
+        owner: super::current_owner(),
         id,
         active: true,
         vcpus: [const { None }; MAX_VCPUS_PER_VM],
@@ -259,17 +274,34 @@ pub fn create_vm() -> u32 {
             return id;
         }
     }
+    super::ept::destroy_npt(npt_root);
     0
 }
 
 pub fn destroy_vm(vm_id: u32) -> bool {
+    destroy_owned(super::current_owner(), Some(vm_id))
+}
+
+/// Called after the last thread left the address space, before its pages
+/// are returned to the allocator. Handles forced termination as well as
+/// callers that exited without closing a device handle.
+pub(super) fn release_process(pd: u64) {
+    destroy_owned(pd, None);
+}
+
+fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
     let mut vms = VMS.lock();
+    let mut released = false;
     for slot in vms.iter_mut() {
         if let Some(vm) = slot {
-            if vm.id == vm_id {
+            if vm.owner == owner && id.is_none_or(|id| id == vm.id) {
+                if id.is_some() && vm.vcpus.iter().flatten().any(|c| c.running) {
+                    return false;
+                }
                 for vcpu_opt in vm.vcpus.iter_mut() {
                     if let Some(vcpu) = vcpu_opt.take() {
                         free_page(vcpu.vmcb_phys);
+                        free_page(vcpu.host_vmcb_phys);
                         if vcpu.iopm_phys != 0 {
                             bitmap::free_pages(vcpu.iopm_phys, 3);
                         }
@@ -280,11 +312,11 @@ pub fn destroy_vm(vm_id: u32) -> bool {
                 }
                 super::ept::destroy_npt(vm.npt_root);
                 *slot = None;
-                return true;
+                released = true;
             }
         }
     }
-    false
+    released
 }
 
 /// Register a userspace memory slot without assuming the backing host pages are
@@ -332,8 +364,6 @@ pub fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u64) -> bool 
 
     super::ept::npt_map_range(vm.npt_root, gpa, hpa, size, true, true);
 
-    flush_npt_tlb();
-
     true
 }
 
@@ -343,23 +373,10 @@ pub fn map_page_in_npt(vm_id: u32, gpa: u64, hpa: u64) -> bool {
     let mut vms = VMS.lock();
     if let Some(vm) = find_vm_mut(&mut vms, vm_id) {
         super::ept::npt_map_range(vm.npt_root, gpa, hpa, 0x1000, true, true);
-        flush_npt_tlb();
-        true
+
+        super::ept::npt_translate(vm.npt_root, gpa) == Some(hpa)
     } else {
         false
-    }
-}
-
-fn flush_npt_tlb() {
-    // Flush stale nested-page TLB entries via INVLPGA. Using address=0 and
-    // ASID=0xFFFF_FFFF flushes all entries for all ASIDs.
-    unsafe {
-        core::arch::asm!(
-            "invlpga rax, ecx",
-            in("rax") 0u64,
-            in("ecx") 0xFFFF_FFFFu32,
-            options(nostack, preserves_flags),
-        );
     }
 }
 
@@ -418,6 +435,13 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             }
         };
 
+        let Some(host_vmcb_phys) = alloc_page_zeroed() else {
+            free_page(vmcb_phys);
+            bitmap::free_pages(iopm_phys, 3);
+            bitmap::free_pages(msrpm_phys, 2);
+            return false;
+        };
+
         // Initialize VMCB
         let vmcb = &mut *(super::phys_to_virt(vmcb_phys) as *mut Vmcb);
 
@@ -440,9 +464,12 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
         vmcb.control.intercepts_low = intercepts as u32;
         vmcb.control.intercepts_high = (intercepts >> 32) as u32;
         vmcb.control.intercept_exceptions = exception::FATAL_INTERCEPTS;
-        vmcb.control.intercept_cr_writes = cr::CR_WRITE_INTERCEPTS;
+        // NPT and V_INTR_MASKING virtualize CR0/3/4 and CR8 (V_TPR).
+        vmcb.control.intercept_cr_writes = 0;
         vmcb.control.iopm_base_pa = iopm_phys;
         vmcb.control.msrpm_base_pa = msrpm_phys;
+        vmcb.control.vintr = 1 << 24; // Host IRQs are independent of guest IF.
+        vmcb.state.pat = 0x0007_0406_0007_0406;
         vmcb.control.guest_asid = 1; // Must be non-zero
         vmcb.control.np_enable = 1; // Enable nested paging
         vmcb.control.ncr3 = vm.npt_root;
@@ -522,6 +549,8 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
 
         vm.vcpus[idx] = Some(SvmVcpu {
             vmcb_phys,
+            host_vmcb_phys,
+            running: false,
             guest_gprs: GuestGprs::default(),
             guest_fpu: GuestFpuState::default(),
             iopm_phys,
@@ -542,7 +571,7 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
     let vcpu = vm.vcpus[idx].as_mut()?;
 
     // Refuse to enter a paused or halted vCPU.
-    if vcpu.paused || vcpu.mp_state == VcpuMpState::Halted {
+    if vcpu.running || vcpu.paused || vcpu.mp_state == VcpuMpState::Halted {
         return None;
     }
 
@@ -556,22 +585,31 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         vmcb.state.rax = vcpu.guest_gprs.rax;
         vmcb.control.clean_bits = 0;
 
-        let gprs_ptr = &mut vcpu.guest_gprs as *mut GuestGprs;
+        // ASID 1 can have belonged to another vCPU on this physical CPU.
+        vmcb.control.tlb_control = 1;
+        vcpu.running = true;
+        let mut gprs = vcpu.guest_gprs;
+        let mut fpu = vcpu.guest_fpu;
+        let host_vmcb = vcpu.host_vmcb_phys;
 
         // Drop lock before VMRUN
         drop(vms);
 
         // VMRUN: RAX = physical address of VMCB
         // We save/restore non-RAX GPRs around VMRUN.
-        svm_vmrun(vmcb_phys, gprs_ptr);
+        svm_vmrun(vmcb_phys, &mut gprs, host_vmcb, &mut fpu);
 
         // Re-acquire lock
         let mut vms = VMS.lock();
         let vm = find_vm_mut(&mut vms, vm_id)?;
+        let cpus = vm.vcpus.iter().flatten().count() as u32;
         let vcpu = vm.vcpus[idx].as_mut()?;
 
         let vmcb = &mut *(super::phys_to_virt(vmcb_phys) as *mut Vmcb);
 
+        vcpu.running = false;
+        vcpu.guest_fpu = fpu;
+        vcpu.guest_gprs = gprs;
         // Save RAX back from VMCB
         vcpu.guest_gprs.rax = vmcb.state.rax;
         vcpu.guest_gprs.rsp = vmcb.state.rsp;
@@ -631,22 +669,62 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
                 vmcb.state.cr4,
                 vmcb.state.efer
             );
-        } else if !matches!(exit_code, VMEXIT_CPUID | VMEXIT_HLT | VMEXIT_PAUSE) {
-            crate::serial_println!(
-                "[svm] vmexit: code={:#x} info1={:#x} info2={:#x} rip={:#x} cs.base={:#x}",
-                exit_code,
-                exit_info1,
-                exit_info2,
-                vmcb.state.rip,
-                vmcb.state.cs.base
-            );
+        }
+
+        // VMLOAD and VMSAVE switch this state. Keep architectural MSRs in
+        // the VMCB so SWAPGS and SYSCALL see the guest's current values.
+        if exit_code == VMEXIT_MSR {
+            let state = &mut vmcb.state;
+            let msr = match vcpu.guest_gprs.rcx as u32 {
+                0xc000_0080 => Some(&mut state.efer),
+                0xc000_0081 => Some(&mut state.star),
+                0xc000_0082 => Some(&mut state.lstar),
+                0xc000_0083 => Some(&mut state.cstar),
+                0xc000_0084 => Some(&mut state.sfmask),
+                0xc000_0100 => Some(&mut state.fs.base),
+                0xc000_0101 => Some(&mut state.gs.base),
+                0xc000_0102 => Some(&mut state.kernel_gs_base),
+                0x174 => Some(&mut state.sysenter_cs),
+                0x175 => Some(&mut state.sysenter_esp),
+                0x176 => Some(&mut state.sysenter_eip),
+                _ => None,
+            };
+            if let Some(msr) = msr {
+                let efer = vcpu.guest_gprs.rcx as u32 == MSR_EFER;
+                if exit_info1 == 0 {
+                    let val = if efer { svm_efer_to_avm(*msr) } else { *msr };
+                    vcpu.guest_gprs.rax = val as u32 as u64;
+                    state.rax = vcpu.guest_gprs.rax;
+                    vcpu.guest_gprs.rdx = val >> 32;
+                } else {
+                    let val = (vcpu.guest_gprs.rdx << 32) | (state.rax as u32 as u64);
+                    *msr = if efer {
+                        avm_efer_to_svm((val & 0x901) | (*msr & 0x400))
+                    } else {
+                        val
+                    };
+                }
+                state.rip = state.rip.wrapping_add(instr_len as u64);
+                return Some(VmExitInfo {
+                    reason: super::exit_reason::MSR_EMULATED,
+                    hw_reason: exit_code as u32,
+                    instruction_len: instr_len,
+                    ..Default::default()
+                });
+            }
         }
 
         // Handle CPUID internally — fill registers, advance RIP, return synthetic reason.
         if exit_code == VMEXIT_CPUID {
             let cpuid_function = vmcb.state.rax as u32;
             let cpuid_index = vcpu.guest_gprs.rcx as u32;
-            handle_cpuid_exit(&vm.cpuid_table[..vm.cpuid_count], vcpu, vmcb_phys);
+            handle_cpuid_exit(
+                &vm.cpuid_table[..vm.cpuid_count],
+                vcpu,
+                vmcb_phys,
+                vcpu_id,
+                cpus,
+            );
             return Some(VmExitInfo {
                 reason: super::exit_reason::CPUID_EMULATED,
                 hw_reason: exit_code as u32,
@@ -825,10 +903,31 @@ fn svm_exit_instruction_len(exit_code: u64, vmcb: &Vmcb) -> u32 {
 }
 
 /// VMRUN with GPR save/restore.
-unsafe fn svm_vmrun(vmcb_phys: u64, gprs: *mut GuestGprs) {
+unsafe fn svm_vmrun(
+    vmcb_phys: u64,
+    gprs: *mut GuestGprs,
+    host_vmcb: u64,
+    guest_fpu: &mut GuestFpuState,
+) {
+    let mut host_fpu = GuestFpuState::default();
     core::arch::asm!(
         "pushfq",
         "cli",
+        "clgi",
+        // VMRUN itself does not switch FS/GS, TSS, LDTR or syscall MSRs.
+        // Save these and the FP environment before loading guest state.
+        // Preserve the host lazy-FPU TS bit while switching x87/SSE.
+        "push rax",
+        "mov rax, cr0",
+        "xchg [rsp], rax",
+        "clts",
+        "fxsave64 [rcx]",
+        "fxrstor64 [rdx]",
+        "push rax",
+        "mov rax, rdi",
+        "vmsave",
+        "pop rax",
+        "vmload",
 
         // Save callee-saved
         "push rbx",
@@ -865,7 +964,12 @@ unsafe fn svm_vmrun(vmcb_phys: u64, gprs: *mut GuestGprs) {
         "mov rsi, [rsi + 0x20]", // guest rsi
 
         // rax = VMCB physical address (already in rax from input)
+        "sti",
         "vmrun",
+        "cli",
+        "vmsave",
+        "mov rax, [rsp + 56]", // saved rdi = host VMCB
+        "vmload",
         "cld",
 
         // After VMRUN: guest state saved in VMCB, host restored
@@ -903,12 +1007,19 @@ unsafe fn svm_vmrun(vmcb_phys: u64, gprs: *mut GuestGprs) {
         "pop r12",
         "pop rbp",
         "pop rbx",
+        "fxsave64 [rdx]",
+        "fxrstor64 [rcx]",
+        "pop rax",
+        "mov cr0, rax",
         "stgi",
         "popfq",
         "cld",
 
         inout("rax") vmcb_phys => _,
         in("rsi") gprs,
+        in("rdi") host_vmcb,
+        in("rdx") guest_fpu,
+        in("rcx") &mut host_fpu,
     );
 }
 
@@ -917,6 +1028,8 @@ unsafe fn handle_cpuid_exit(
     cpuid_table: &[Option<CpuidEntry>],
     vcpu: &mut SvmVcpu,
     vmcb_phys: u64,
+    id: u32,
+    cpus: u32,
 ) {
     let vmcb = &mut *(super::phys_to_virt(vmcb_phys) as *mut Vmcb);
     let leaf = vmcb.state.rax as u32;
@@ -946,6 +1059,37 @@ unsafe fn handle_cpuid_exit(
         vcpu.guest_gprs.rcx = ecx as u64;
         vcpu.guest_gprs.rdx = edx as u64;
     }
+
+    // Physical APIC IDs and topology belong to the virtual machine, even
+    // when the thread driving VMRUN migrates between different host CPUs.
+    let gprs = &mut vcpu.guest_gprs;
+    match leaf {
+        1 => {
+            gprs.rbx = (gprs.rbx & 0xffff) | ((cpus as u64) << 16) | ((id as u64) << 24);
+            gprs.rdx = (gprs.rdx & !(1 << 28)) | (((cpus > 1) as u64) << 28);
+        }
+        0xb | 0x1f => {
+            let (shift, count, kind) = match subleaf {
+                0 => (0, 1, 1),
+                1 => (cpus.next_power_of_two().trailing_zeros(), cpus, 2),
+                _ => (0, 0, 0),
+            };
+            gprs.rax = shift as u64;
+            gprs.rbx = count as u64;
+            gprs.rcx = ((kind << 8) | (subleaf & 0xff)) as u64;
+            gprs.rdx = id as u64;
+        }
+        0x80000001 => gprs.rcx &= !(1 << 22), // topology extensions
+        0x80000008 => gprs.rcx = (cpus - 1) as u64,
+        0x8000001e => {
+            gprs.rax = id as u64;
+            gprs.rbx = id as u64;
+            gprs.rcx = 0;
+            gprs.rdx = 0;
+        }
+        _ => {}
+    }
+    vmcb.state.rax = gprs.rax;
 
     // Advance RIP past CPUID (2 bytes)
     vmcb.state.rip += 2;
@@ -986,11 +1130,15 @@ fn vcpu_index(vcpu_id: u32) -> Option<usize> {
 }
 
 fn find_vm(vms: &[Option<SvmVm>; MAX_VMS], vm_id: u32) -> Option<&SvmVm> {
-    vms.iter()
-        .find_map(|slot| slot.as_ref().filter(|vm| vm.id == vm_id))
+    vms.iter().find_map(|slot| {
+        slot.as_ref()
+            .filter(|vm| vm.id == vm_id && vm.owner == super::current_owner())
+    })
 }
 
 fn find_vm_mut(vms: &mut [Option<SvmVm>; MAX_VMS], vm_id: u32) -> Option<&mut SvmVm> {
-    vms.iter_mut()
-        .find_map(|slot| slot.as_mut().filter(|vm| vm.id == vm_id))
+    vms.iter_mut().find_map(|slot| {
+        slot.as_mut()
+            .filter(|vm| vm.id == vm_id && vm.owner == super::current_owner())
+    })
 }

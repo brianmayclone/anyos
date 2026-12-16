@@ -121,6 +121,9 @@ pub struct AvmRegs {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AvmSregs {
     pub cs_selector: u16,
+    /// Read-only interrupt state in the original alignment gap before cs_base.
+    pub cr8: u8,
+    pub interrupt_shadow: u8,
     pub cs_base: u64,
     pub cs_limit: u32,
     pub cs_ar: u32,
@@ -185,7 +188,7 @@ pub struct AvmDirtyLog {
     pub bitmap_size: u64,
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AvmFpuState {
     pub fxsave: [u8; 512],
@@ -427,7 +430,7 @@ fn avm_ioctl(handle: u64, request: u32, arg: u64, flags: u64) -> Result<u64, Avm
         arg,
         flags,
     );
-    if rc == u64::MAX {
+    if rc == u64::MAX || rc == u32::MAX as u64 {
         Err(AvmError::KernelError)
     } else {
         Ok(rc)

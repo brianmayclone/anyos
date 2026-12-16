@@ -25,7 +25,8 @@ pub(super) fn io_string_info(exit: &VmExitInfo) -> Option<IoStringInfo> {
         0x7b => (
             (exit.qualification & (1 << 2)) != 0,
             (exit.qualification & (1 << 3)) != 0,
-            (exit.qualification >> 7) & 0x7,
+            // SVM encodes 16/32/64 as one-hot bits.
+            ((exit.qualification >> 7) & 0x7).trailing_zeros() as u64,
         ),
         _ => (false, false, 0),
     };
@@ -67,16 +68,24 @@ pub(super) fn read_guest_bytes(
     guest_linear: u64,
     bytes: &mut [u8],
 ) -> Result<(), AsldError> {
-    let gpa = vcpu
-        .translate(guest_linear)
-        .map_err(|_| AsldError::BackendUnavailable("avm translate failed"))?
-        .unwrap_or(guest_linear);
-    read_guest_physical_checked(
-        instance.guest_memory_addr,
-        instance.guest_memory_size,
-        gpa,
-        bytes,
-    )
+    let mut guest_linear = guest_linear;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        let len = (4096 - (guest_linear as usize & 4095)).min(bytes.len() - pos);
+        let gpa = vcpu
+            .translate(guest_linear)
+            .map_err(|_| AsldError::BackendUnavailable("avm translate failed"))?
+            .unwrap_or(guest_linear);
+        read_guest_physical_checked(
+            instance.guest_memory_addr,
+            instance.guest_memory_size,
+            gpa,
+            &mut bytes[pos..pos + len],
+        )?;
+        guest_linear = guest_linear.wrapping_add(len as u64);
+        pos += len;
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -86,16 +95,24 @@ pub(super) fn write_guest_bytes(
     guest_linear: u64,
     bytes: &[u8],
 ) -> Result<(), AsldError> {
-    let gpa = vcpu
-        .translate(guest_linear)
-        .map_err(|_| AsldError::BackendUnavailable("avm translate failed"))?
-        .unwrap_or(guest_linear);
-    write_guest_physical_checked(
-        instance.guest_memory_addr,
-        instance.guest_memory_size,
-        gpa,
-        bytes,
-    )
+    let mut guest_linear = guest_linear;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        let len = (4096 - (guest_linear as usize & 4095)).min(bytes.len() - pos);
+        let gpa = vcpu
+            .translate(guest_linear)
+            .map_err(|_| AsldError::BackendUnavailable("avm translate failed"))?
+            .unwrap_or(guest_linear);
+        write_guest_physical_checked(
+            instance.guest_memory_addr,
+            instance.guest_memory_size,
+            gpa,
+            &bytes[pos..pos + len],
+        )?;
+        guest_linear = guest_linear.wrapping_add(len as u64);
+        pos += len;
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]

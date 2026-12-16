@@ -192,6 +192,7 @@ struct VmxVcpu {
     guest_gprs: GuestGprs,
     guest_fpu: GuestFpuState,
     launched: bool,
+    running: bool,
     paused: bool,
     mp_state: VcpuMpState,
     msr_bitmap_phys: u64,
@@ -202,6 +203,7 @@ struct VmxVcpu {
 static NEXT_VPID: AtomicU32 = AtomicU32::new(1);
 
 struct VmxVm {
+    owner: u64,
     id: u32,
     active: bool,
     vcpus: [Option<VmxVcpu>; MAX_VCPUS_PER_VM],
@@ -347,6 +349,7 @@ pub fn create_vm() -> u32 {
     };
 
     let vm = VmxVm {
+        owner: super::current_owner(),
         id,
         active: true,
         vcpus: [const { None }; MAX_VCPUS_PER_VM],
@@ -366,15 +369,31 @@ pub fn create_vm() -> u32 {
     }
 
     // No free slot
+    super::ept::destroy_ept(ept_root);
     0
 }
 
 /// Destroy a VM, freeing all resources.
 pub fn destroy_vm(vm_id: u32) -> bool {
+    destroy_owned(super::current_owner(), Some(vm_id))
+}
+
+/// Called after the last thread left the address space, before its pages
+/// are returned to the allocator. Handles forced termination as well as
+/// callers that exited without closing a device handle.
+pub(super) fn release_process(pd: u64) {
+    destroy_owned(pd, None);
+}
+
+fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
     let mut vms = VMS.lock();
+    let mut released = false;
     for slot in vms.iter_mut() {
         if let Some(vm) = slot {
-            if vm.id == vm_id {
+            if vm.owner == owner && id.is_none_or(|id| id == vm.id) {
+                if id.is_some() && vm.vcpus.iter().flatten().any(|c| c.running) {
+                    return false;
+                }
                 // Free vCPU resources
                 for vcpu_opt in vm.vcpus.iter_mut() {
                     if let Some(vcpu) = vcpu_opt.take() {
@@ -390,11 +409,11 @@ pub fn destroy_vm(vm_id: u32) -> bool {
                 // Free EPT
                 super::ept::destroy_ept(vm.ept_root);
                 *slot = None;
-                return true;
+                released = true;
             }
         }
     }
-    false
+    released
 }
 
 /// Register a userspace memory slot without assuming the backing host pages are
@@ -464,7 +483,7 @@ pub fn map_page_in_ept(vm_id: u32, gpa: u64, hpa: u64) -> bool {
         unsafe {
             super::ept::invept_all_context();
         }
-        true
+        super::ept::ept_translate(vm.ept_root, gpa) == Some(hpa)
     } else {
         false
     }
@@ -591,6 +610,7 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             guest_gprs: GuestGprs::default(),
             guest_fpu: GuestFpuState::default(),
             launched: false,
+            running: false,
             paused: false,
             mp_state: VcpuMpState::Runnable,
             msr_bitmap_phys,
@@ -928,7 +948,7 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
     let vcpu = vm.vcpus[idx].as_mut()?;
 
     // Refuse to enter a paused or halted vCPU.
-    if vcpu.paused || vcpu.mp_state == VcpuMpState::Halted {
+    if vcpu.running || vcpu.paused || vcpu.mp_state == VcpuMpState::Halted {
         return None;
     }
 
@@ -940,18 +960,21 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         // via VMWRITE with the exact RSP value at that point.
 
         let launched = vcpu.launched;
-        let gprs_ptr = &mut vcpu.guest_gprs as *mut GuestGprs;
+        vcpu.running = true;
+        let mut gprs = vcpu.guest_gprs;
 
         // Drop the lock before entering the guest
         drop(vms);
 
-        let result = vmx_vcpu_run(gprs_ptr, launched as u8);
+        let result = vmx_vcpu_run(&mut gprs, launched as u8);
 
         // Re-acquire lock to update state
         let mut vms = VMS.lock();
         let vm = find_vm_mut(&mut vms, vm_id)?;
         let vcpu = vm.vcpus[idx].as_mut()?;
 
+        vcpu.running = false;
+        vcpu.guest_gprs = gprs;
         if result == 0 {
             vcpu.launched = true;
 
@@ -1381,6 +1404,8 @@ pub fn get_sregs(vm_id: u32, vcpu_id: u32) -> Option<GuestSregs> {
     unsafe {
         vmptrld(vcpu.vmcs_phys);
         Some(GuestSregs {
+            cr8: 0,
+            interrupt_shadow: (vmread(0x4824) & 3) as u8,
             cs_selector: vmread(GUEST_CS_SELECTOR) as u16,
             cs_base: vmread(GUEST_CS_BASE),
             cs_limit: vmread(GUEST_CS_LIMIT) as u32,
@@ -1821,11 +1846,15 @@ fn vcpu_index(vcpu_id: u32) -> Option<usize> {
 }
 
 fn find_vm(vms: &[Option<VmxVm>; MAX_VMS], vm_id: u32) -> Option<&VmxVm> {
-    vms.iter()
-        .find_map(|slot| slot.as_ref().filter(|vm| vm.id == vm_id))
+    vms.iter().find_map(|slot| {
+        slot.as_ref()
+            .filter(|vm| vm.id == vm_id && vm.owner == super::current_owner())
+    })
 }
 
 fn find_vm_mut(vms: &mut [Option<VmxVm>; MAX_VMS], vm_id: u32) -> Option<&mut VmxVm> {
-    vms.iter_mut()
-        .find_map(|slot| slot.as_mut().filter(|vm| vm.id == vm_id))
+    vms.iter_mut().find_map(|slot| {
+        slot.as_mut()
+            .filter(|vm| vm.id == vm_id && vm.owner == super::current_owner())
+    })
 }

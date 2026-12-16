@@ -46,6 +46,8 @@ impl Default for PciBus {
         };
         bus.devices.push(PciDevice::host_bridge());
         bus.devices.push(PciDevice::isa_bridge());
+        bus.devices.push(PciDevice::piix_ide());
+        bus.devices.push(PciDevice::power_management());
         bus.devices.push(PciDevice::bochs_vga());
         bus.devices.push(PciDevice::e1000());
         bus.devices.push(PciDevice::virtio_gpu());
@@ -79,7 +81,7 @@ impl PciBus {
         };
         let value = self
             .find_device(bus, device, function)
-            .map(|dev| dev.read_config(offset))
+            .map(|dev| dev.read_config(offset) >> ((offset & 3) * 8))
             .unwrap_or(PCI_VENDOR_INVALID);
         mask_width(value, access_size)
     }
@@ -145,6 +147,37 @@ impl PciDevice {
         dev.write_ro8(0x08, 0x00);
         dev.write_ro8(0x0a, 0x01);
         dev.write_ro8(0x0b, 0x06);
+        dev.write_ro8(0x0e, 0x80);
+        dev
+    }
+
+    fn piix_ide() -> Self {
+        // Both channels always decode the compatibility-mode ports.
+        // Leave the bus-master bit clear. Transfers use PIO only.
+        let mut dev = Self::new(0, 1, 1);
+        dev.write_ro16(0, 0x8086);
+        dev.write_ro16(2, 0x7010);
+        dev.write_rw16(4, 1, 1);
+        dev.write_ro8(0x0a, 1);
+        dev.write_ro8(0x0b, 1);
+        dev.write_rw16(0x40, 0x8000, 0xffff);
+        dev.write_rw16(0x42, 0x8000, 0xffff);
+        dev
+    }
+
+    fn power_management() -> Self {
+        // PIIX4 ACPI PM function. The firmware programs PMBA during POST.
+        let mut dev = Self::new(0, 1, 3);
+        dev.write_ro16(0, 0x8086);
+        dev.write_ro16(2, 0x7113);
+        dev.write_rw16(4, 1, 1);
+        dev.write_ro8(8, 3);
+        dev.write_ro8(0x0a, 0x80);
+        dev.write_ro8(0x0b, 6);
+        dev.write_ro8(0x3c, 9);
+        dev.write_ro8(0x3d, 1);
+        dev.write_rw32(0x40, 0xb001, 0xffc0);
+        dev.write_rw16(0x80, 1, 1);
         dev
     }
 

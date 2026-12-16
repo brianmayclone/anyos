@@ -164,6 +164,14 @@ pub fn prepare_direct_linux_boot(
     guest_memory_size: usize,
 ) -> Result<DirectLinuxLayout, AsldError> {
     let plan = build_boot_plan(config);
+    prepare_linux_plan(&plan, guest_memory, guest_memory_size)
+}
+
+pub(crate) fn prepare_linux_plan(
+    plan: &BootPlan,
+    guest_memory: *mut u8,
+    guest_memory_size: usize,
+) -> Result<DirectLinuxLayout, AsldError> {
     if plan.mode != "direct-linux" {
         return Err(AsldError::InvalidState("not a direct Linux boot plan"));
     }
@@ -176,7 +184,11 @@ pub fn prepare_direct_linux_boot(
 
     let kernel = read_file_bytes(&plan.kernel_path)?;
     let image = parse_direct_linux_image(&kernel)?;
-    let initrd = read_file_bytes(&plan.initrd_path)?;
+    let initrd = if plan.initrd_path.is_empty() {
+        Vec::new()
+    } else {
+        read_file_bytes(&plan.initrd_path)?
+    };
     let layout =
         build_direct_linux_layout(&image, plan.cmdline.len(), initrd.len(), guest_memory_size)?;
     write_direct_linux_guest_memory(
@@ -343,7 +355,9 @@ fn write_direct_linux_guest_memory(
     let memory = unsafe { core::slice::from_raw_parts_mut(guest_memory, guest_memory_size) };
     memory.fill(0);
 
-    let setup_len = image.protected_mode_offset.min(LINUX_BOOT_PARAMS_SIZE);
+    // Only the setup header belongs in the zero page. Executable setup
+    // code beyond it aliases setup_data, EDD and other boot parameters.
+    let setup_len = (0x202 + kernel[0x201] as usize).min(image.protected_mode_offset);
     let params = slice_mut(memory, layout.boot_params_addr, LINUX_BOOT_PARAMS_SIZE)?;
     params[LINUX_SETUP_HEADER_START..setup_len]
         .copy_from_slice(&kernel[LINUX_SETUP_HEADER_START..setup_len]);

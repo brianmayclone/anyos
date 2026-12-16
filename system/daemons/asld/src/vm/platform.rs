@@ -18,10 +18,22 @@ const PIT_DEFAULT_PERIOD_MS: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PlatformIoState {
+    pub(super) ps2: super::ps2::Controller,
     pic1: PicChip,
     pic2: PicChip,
     pit: PitState,
     cmos_index: u8,
+    rtc_deadline: u32,
+    rtc_pending: bool,
+    cmos: [u8; 128],
+    speaker: u8,
+    power_control: u16,
+    pm_enable: u16,
+    pub(super) powered_off: bool,
+    channel2_low: Option<u8>,
+    channel2_reload: u16,
+    channel2_start: u32,
+    channel2_high: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,15 +88,58 @@ impl PicChip {
 impl Default for PlatformIoState {
     fn default() -> Self {
         Self {
+            ps2: Default::default(),
             pic1: PicChip::new(0x08),
             pic2: PicChip::new(0x70),
             pit: PitState::default(),
             cmos_index: 0,
+            rtc_deadline: 0,
+            rtc_pending: false,
+            cmos: [0; 128],
+            speaker: 0,
+            power_control: 1,
+            pm_enable: 0,
+            powered_off: false,
+            channel2_low: None,
+            channel2_reload: 0,
+            channel2_start: 0,
+            channel2_high: false,
         }
     }
 }
 
 impl PlatformIoState {
+    pub(super) fn setup(&mut self, ram_mb: u32, cpus: u32, boot_iso: bool) {
+        self.cmos[0x0a] = 0x26;
+        self.cmos[0x0b] = 2;
+        self.cmos[7] = 1;
+        self.cmos[8] = 1;
+        self.cmos[9] = 0x26;
+        self.cmos[0x32] = 0x20;
+        self.cmos[0x14] = 0x06;
+        self.cmos[0x15..0x17].copy_from_slice(&640u16.to_le_bytes());
+        let ext = (ram_mb.saturating_sub(1) * 1024).min(65535) as u16;
+        self.cmos[0x17..0x19].copy_from_slice(&ext.to_le_bytes());
+        self.cmos[0x30..0x32].copy_from_slice(&ext.to_le_bytes());
+        let ext64k = (ram_mb.saturating_sub(16) * 16).min(65535) as u16;
+        self.cmos[0x34..0x36].copy_from_slice(&ext64k.to_le_bytes());
+        self.cmos[0x38] = 1;
+        self.cmos[0x3d] = if boot_iso { 0x23 } else { 0x32 };
+        self.cmos[0x5f] = cpus.saturating_sub(1) as u8;
+    }
+
+    fn count2(&self) -> u16 {
+        let ticks = anyos_std::sys::uptime_ms().wrapping_sub(self.channel2_start) as u64
+            * PIT_INPUT_HZ
+            / 1000;
+        let reload = if self.channel2_reload == 0 {
+            65536u64
+        } else {
+            self.channel2_reload as u64
+        };
+        reload.saturating_sub(ticks) as u16
+    }
+
     pub(super) fn irq_vector(&self, irq: u8) -> Option<u8> {
         match irq {
             0..=7 => {
@@ -108,12 +163,42 @@ impl PlatformIoState {
         }
     }
 
+    fn rtc_period(&self) -> u32 {
+        let rate = match self.cmos[10] & 15 {
+            0 => return 0,
+            1 => 8,
+            2 => 9,
+            v => v,
+        };
+        (((1u32 << (rate - 1)) * 1000 + 16384) / 32768).max(1)
+    }
+    fn rtc_tick(&mut self, now: u32) {
+        let ms = self.rtc_period();
+        if self.cmos[11] & 0x40 != 0 && ms != 0 && time_due(now, self.rtc_deadline) {
+            self.rtc_deadline = now.wrapping_add(ms);
+            if self.cmos[12] & 0x80 == 0 {
+                self.cmos[12] |= 0xc0;
+                self.rtc_pending = true;
+            }
+        }
+    }
     pub(super) fn pending_irq(&mut self) -> Option<u8> {
-        self.pit.refresh(anyos_std::sys::uptime_ms());
-        self.pit.pending_irq()
+        let now = anyos_std::sys::uptime_ms();
+        self.pit.refresh(now);
+        self.rtc_tick(now);
+        if self.rtc_pending {
+            return Some(8);
+        }
+        self.ps2.pending().or_else(|| self.pit.pending_irq())
     }
 
     pub(super) fn ack_irq(&mut self, irq: u8) {
+        if irq == 8 {
+            self.rtc_pending = false;
+        }
+        if irq == 1 || irq == 12 {
+            self.ps2.ack();
+        }
         if irq == 0 {
             self.pit.ack_irq();
         }
@@ -141,70 +226,144 @@ pub(super) fn platform_io_action(
 
     let value = (exit.io_data & 0xff) as u8;
     match exit.io_port {
+        0xb2 => match value {
+            0xf1 => state.power_control |= 1,
+            0xf0 => state.power_control &= !1,
+            _ => {}
+        },
+        0xb002 => state.pm_enable = exit.io_data as u16,
+        0xb004 => {
+            state.power_control = exit.io_data as u16;
+            if state.power_control & 0x3c00 == 0x2000 {
+                state.powered_off = true;
+            }
+        }
         IO_PORT_PIC1_CMD => state.pic1.command_write(value),
         IO_PORT_PIC1_DATA => state.pic1.data_write(value),
         IO_PORT_PIC2_CMD => state.pic2.command_write(value),
         IO_PORT_PIC2_DATA => state.pic2.data_write(value),
         IO_PORT_PIT_CH0 => state.pit.write_channel0(value, anyos_std::sys::uptime_ms()),
         IO_PORT_PIT_CH1 => state.pit.write_unused_channel(1, value),
-        IO_PORT_PIT_CH2 => state.pit.write_unused_channel(2, value),
+        IO_PORT_PIT_CH2 => {
+            if let Some(low) = state.channel2_low.take() {
+                state.channel2_reload = u16::from_le_bytes([low, value]);
+                state.channel2_start = anyos_std::sys::uptime_ms();
+            } else {
+                state.channel2_low = Some(value);
+            }
+        }
+        0x61 => {
+            if state.speaker & 1 == 0 && value & 1 != 0 {
+                state.channel2_start = anyos_std::sys::uptime_ms();
+            }
+            state.speaker = value & 3;
+        }
+        IO_PORT_CMOS_DATA => {
+            let index = state.cmos_index as usize;
+            if !matches!(index, 12 | 13) {
+                state.cmos[index] = value;
+            }
+            if matches!(index, 10 | 11) {
+                state.rtc_deadline = anyos_std::sys::uptime_ms().wrapping_add(state.rtc_period());
+                if state.cmos[11] & 0x40 == 0 {
+                    state.rtc_pending = false;
+                }
+            }
+        }
         IO_PORT_PIT_CMD => state.pit.write_command(value, anyos_std::sys::uptime_ms()),
         IO_PORT_CMOS_INDEX => state.cmos_index = value & 0x7f,
-        IO_PORT_POST_DELAY | IO_PORT_CMOS_DATA | IO_PORT_KBD_DATA | IO_PORT_KBD_STATUS => {}
+        IO_PORT_KBD_DATA => state.ps2.data(value),
+        IO_PORT_KBD_STATUS => state.ps2.command(value),
+        IO_PORT_POST_DELAY => {}
         _ => {}
     }
     Some(PlatformIoAction { read_value: None })
 }
 
-fn platform_io_read(state: &PlatformIoState, port: u16) -> u32 {
+fn platform_io_read(state: &mut PlatformIoState, port: u16) -> u32 {
     match port {
+        0xb002 => state.pm_enable as u32,
+        0xb004 => state.power_control as u32,
+        0xb008 => ((anyos_std::sys::uptime_ms() as u64 * 3_579_545 / 1000) as u32) & 0xffffff,
         IO_PORT_PIC1_CMD => state.pic1.command as u32,
         IO_PORT_PIC1_DATA => state.pic1.data_read() as u32,
         IO_PORT_PIC2_CMD => state.pic2.command as u32,
         IO_PORT_PIC2_DATA => state.pic2.data_read() as u32,
         IO_PORT_PIT_CH0 => state.pit.read_channel(0) as u32,
         IO_PORT_PIT_CH1 => state.pit.read_channel(1) as u32,
-        IO_PORT_PIT_CH2 => state.pit.read_channel(2) as u32,
+        IO_PORT_PIT_CH2 => {
+            let count = state.count2();
+            state.channel2_high = !state.channel2_high;
+            if state.channel2_high {
+                count as u8 as u32
+            } else {
+                (count >> 8) as u32
+            }
+        }
+        0x61 => {
+            state.speaker ^= 0x10;
+            state.speaker as u32 | if state.count2() == 0 { 0x20 } else { 0 }
+        }
         IO_PORT_PIT_CMD => state.pit.command as u32,
         IO_PORT_CMOS_INDEX => state.cmos_index as u32,
-        IO_PORT_CMOS_DATA => cmos_read(state.cmos_index),
-        IO_PORT_KBD_DATA => 0,
-        IO_PORT_KBD_STATUS => 0x10,
+        IO_PORT_CMOS_DATA => cmos_read(state, state.cmos_index),
+        IO_PORT_KBD_DATA => state.ps2.read() as u32,
+        IO_PORT_KBD_STATUS => state.ps2.status() as u32,
+        0x92 => 2,
         IO_PORT_POST_DELAY => 0,
         _ => 0,
     }
 }
 
-fn cmos_read(index: u8) -> u32 {
+fn cmos_read(state: &mut PlatformIoState, index: u8) -> u32 {
     match index {
-        0x0a => 0x26,
-        0x0b => 0x02,
-        0x0c => 0,
+        0 | 2 | 4 | 6..=9 | 0x32 if state.cmos[0x0b] & 0x80 == 0 => {
+            let mut t = [0; 8];
+            anyos_std::sys::time(&mut t);
+            let year = u16::from_le_bytes([t[0], t[1]]);
+            let value = match index {
+                0 => t[6],
+                2 => t[5],
+                4 => t[4],
+                6 => 1,
+                7 => t[3],
+                8 => t[2],
+                9 => (year % 100) as u8,
+                _ => (year / 100) as u8,
+            };
+            if state.cmos[0xb] & 4 == 0 {
+                (((value / 10) << 4) | (value % 10)) as u32
+            } else {
+                value as u32
+            }
+        }
+        0x0a => state.cmos[0x0a] as u32 & 0x7f,
+        0x0c => {
+            state.rtc_pending = false;
+            core::mem::take(&mut state.cmos[12]) as u32
+        }
         0x0d => 0x80,
-        0x15 => 0,
-        0x16 => 0,
-        0x17 => 0,
-        0x18 => 0,
-        _ => 0,
+        _ => state.cmos[index as usize] as u32,
     }
 }
 
 fn is_platform_io_port(port: u16) -> bool {
     matches!(
         port,
-        IO_PORT_POST_DELAY
-            | IO_PORT_PIC1_CMD
-            | IO_PORT_PIC1_DATA
-            | IO_PORT_PIC2_CMD
-            | IO_PORT_PIC2_DATA
-            | IO_PORT_PIT_CH0
-            | IO_PORT_PIT_CH1
-            | IO_PORT_PIT_CH2
-            | IO_PORT_PIT_CMD
-            | IO_PORT_CMOS_INDEX
-            | IO_PORT_CMOS_DATA
-            | IO_PORT_KBD_DATA
-            | IO_PORT_KBD_STATUS
+        IO_PORT_POST_DELAY | 0x61 | 0x92 | 0xb2 | 0xb3 | 0xb000
+            ..=0xb03f
+                | IO_PORT_PIC1_CMD
+                | IO_PORT_PIC1_DATA
+                | IO_PORT_PIC2_CMD
+                | IO_PORT_PIC2_DATA
+                | IO_PORT_PIT_CH0
+                | IO_PORT_PIT_CH1
+                | IO_PORT_PIT_CH2
+                | IO_PORT_PIT_CMD
+                | IO_PORT_CMOS_INDEX
+                | IO_PORT_CMOS_DATA
+                | IO_PORT_KBD_DATA
+                | IO_PORT_KBD_STATUS
     )
 }
 

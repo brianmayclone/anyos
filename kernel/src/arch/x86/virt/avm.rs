@@ -69,13 +69,6 @@ pub struct AvmUserspaceMemoryRegion {
     pub userspace_addr: u64,
 }
 
-#[repr(C)]
-struct RawMemoryRegion {
-    guest_phys: u64,
-    size: u64,
-    host_phys: u64,
-}
-
 pub fn sys_avm_ioctl(handle: u64, request: u32, arg: u64, flags: u64) -> u64 {
     match request {
         AVMIO_GET_API_VERSION if handle == AVM_SYSTEM_HANDLE => AVM_API_VERSION as u64,
@@ -166,20 +159,17 @@ fn create_vcpu(vm_id: u32, vcpu_id: u32) -> u64 {
 }
 
 fn set_user_memory_region(vm_id: u32, arg: u64) -> u64 {
-    if arg == 0 {
+    if !super::syscalls::user_object::<AvmUserspaceMemoryRegion>(arg) {
         return u64::MAX;
     }
-    let region = unsafe { &*(arg as *const AvmUserspaceMemoryRegion) };
-    if region.memory_size == 0 || region.userspace_addr == 0 {
-        return u64::MAX;
-    }
-    let raw = RawMemoryRegion {
-        guest_phys: region.guest_phys_addr,
-        size: region.memory_size,
-        host_phys: region.userspace_addr,
-    };
-    super::syscalls::sys_vm_set_memory(vm_id, region.slot, (&raw as *const RawMemoryRegion) as u64)
-        as u64
+    let region = unsafe { (arg as *const AvmUserspaceMemoryRegion).read() };
+    super::syscalls::set_memory(
+        vm_id,
+        region.slot,
+        region.guest_phys_addr,
+        region.memory_size,
+        region.userspace_addr,
+    ) as u64
 }
 
 fn set_cpuid(vm_id: u32, arg: u64, count: u32) -> u64 {
@@ -188,7 +178,7 @@ fn set_cpuid(vm_id: u32, arg: u64, count: u32) -> u64 {
 }
 
 fn write_backend_info(arg: u64) -> u64 {
-    if arg == 0 {
+    if !super::syscalls::user_object::<AvmBackendInfo>(arg) {
         return u64::MAX;
     }
     let backend_kind = match super::virt_type() {
@@ -200,7 +190,7 @@ fn write_backend_info(arg: u64) -> u64 {
         api_version: AVM_API_VERSION,
         backend_kind,
         feature_bits: feature_bits(),
-        max_vcpus: 64,
+        max_vcpus: if backend_kind == 0 { 0 } else { 16 },
         exit_info_size: core::mem::size_of::<super::VmExitInfo>() as u32,
         regs_size: core::mem::size_of::<GuestGprs>() as u32,
         sregs_size: core::mem::size_of::<GuestSregs>() as u32,

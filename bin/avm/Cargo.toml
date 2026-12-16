@@ -1,0 +1,9 @@
+[package]
+name = "avm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+libavm = { path = "../../libs/libavm" }
+asld = { path = "../../system/daemons/asld" }

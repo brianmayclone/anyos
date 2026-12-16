@@ -223,6 +223,7 @@ pub mod exit_reason {
     pub const HLT_EMULATED: u32 = 0x105;
     /// Internal control-register access handled by the kernel.
     pub const CR_ACCESS_EMULATED: u32 = 0x106;
+    pub const MSR_EMULATED: u32 = 0x107;
 }
 
 /// Information returned to userspace after a VM-exit.
@@ -301,6 +302,9 @@ pub struct GuestGprs {
 #[repr(C)]
 pub struct GuestSregs {
     pub cs_selector: u16,
+    /// Read-only interrupt state in the original alignment gap before cs_base.
+    pub cr8: u8,
+    pub interrupt_shadow: u8,
     pub cs_base: u64,
     pub cs_limit: u32,
     pub cs_ar: u32,
@@ -439,86 +443,39 @@ pub struct DirtyLogRequest {
 
 // ── Page allocation helper ───────────────────────────────────────────────
 
-// ── Phys→Virt lookup table for virt-subsystem pages ─────────────────────
-//
-// EPT/NPT page-table walkers store physical addresses in entries (required by
-// hardware) but need virtual addresses for kernel pointer access.  We maintain
-// a small static lookup table so `phys_to_virt(phys)` can resolve any page
-// allocated by `alloc_page_zeroed`.
-//
-// Maximum entries: 64 VMs × ~16 NPT/EPT pages + VMCS/VMCB/bitmaps ≈ 2048.
-// Each entry is 2 × u64 = 16 bytes → 32 KiB total — negligible.
-
-const VPAGE_TABLE_SIZE: usize = 2048;
-
-#[derive(Copy, Clone)]
-struct VPageEntry {
-    phys: u64,
-    virt: u64,
-}
-
-static VPAGE_TABLE: crate::sync::spinlock::Spinlock<[VPageEntry; VPAGE_TABLE_SIZE]> =
-    crate::sync::spinlock::Spinlock::new(
-        [const { VPageEntry { phys: 0, virt: 0 } }; VPAGE_TABLE_SIZE],
-    );
-
-fn vpage_insert(phys: u64, virt: u64) {
-    let mut tbl = VPAGE_TABLE.lock();
-    for entry in tbl.iter_mut() {
-        if entry.phys == 0 {
-            entry.phys = phys;
-            entry.virt = virt;
-            return;
-        }
-    }
-    // Table full — should never happen with VPAGE_TABLE_SIZE = 2048
-    crate::serial_println!("[virt] WARNING: vpage table full, phys={:#x}", phys);
-}
-
-fn vpage_remove(phys: u64) {
-    let mut tbl = VPAGE_TABLE.lock();
-    for entry in tbl.iter_mut() {
-        if entry.phys == phys {
-            entry.phys = 0;
-            entry.virt = 0;
-            return;
-        }
-    }
-}
-
-/// Translate a physical address (allocated by `alloc_page_zeroed`) to its
-/// kernel virtual address for pointer access.
+/// The kernel physical map covers all VM control pages and the backing
+/// frames of guest RAM. NPT page-table walks may use both kinds of frames.
+#[inline]
 pub(crate) fn phys_to_virt(phys: u64) -> u64 {
-    let tbl = VPAGE_TABLE.lock();
-    for entry in tbl.iter() {
-        if entry.phys == phys {
-            return entry.virt;
-        }
-    }
-    // Fallback: identity mapping (for pages allocated before this mechanism
-    // was in place, or pages in the first 128 MiB). If phys < 128 MiB, the
-    // identity map makes phys == virt.
-    phys
+    crate::memory::physmap::phys_to_virt_or_identity(crate::memory::address::PhysAddr::new(phys))
+        as u64
 }
 
-/// Allocate a zeroed 4KB-aligned page suitable for VMCS/VMCB/EPT/NPT tables.
-/// Returns the physical address. Use `phys_to_virt(phys)` to get the kernel VA.
-///
-/// Allocates any physical frame, maps it into permanent kernel virtual address
-/// space, zeros it via the virtual address, and registers the phys→virt mapping
-/// in the lookup table so EPT/NPT walkers can dereference entries by phys.
 pub(crate) fn alloc_page_zeroed() -> Option<u64> {
     let phys = crate::memory::physical::alloc_frame()?;
-    let virt = crate::memory::virtual_mem::map_kernel_phys_page(phys)?;
+    let Some(virt) = crate::memory::physmap::phys_to_virt(phys) else {
+        crate::memory::physical::free_frame(phys);
+        return None;
+    };
     unsafe {
-        core::ptr::write_bytes(virt.as_u64() as *mut u8, 0, 4096);
+        core::ptr::write_bytes(virt, 0, 4096);
     }
-    vpage_insert(phys.as_u64(), virt.as_u64());
     Some(phys.as_u64())
 }
 
-/// Free a page previously allocated with `alloc_page_zeroed`.
 pub(crate) fn free_page(phys: u64) {
-    vpage_remove(phys);
     crate::memory::physical::free_frame(crate::memory::address::PhysAddr::new(phys));
+}
+
+#[inline]
+fn current_owner() -> u64 {
+    crate::memory::virtual_mem::current_cr3() & 0x000f_ffff_ffff_f000
+}
+
+pub fn release_process(pd: u64) {
+    match virt_type() {
+        VirtType::Svm => svm::release_process(pd),
+        VirtType::Vmx => vmx::release_process(pd),
+        VirtType::None => {}
+    }
 }

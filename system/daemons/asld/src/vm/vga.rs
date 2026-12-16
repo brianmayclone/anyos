@@ -22,8 +22,8 @@ const BGA_REG_COUNT: usize = 16;
 
 const BGA_ID: u16 = 0xb0c5;
 const BGA_ENABLE: u16 = 0x0001;
-const MAX_WIDTH: u16 = 1024;
-const MAX_HEIGHT: u16 = 768;
+const MAX_WIDTH: u16 = 1920;
+const MAX_HEIGHT: u16 = 1080;
 const PREVIEW_MAX_W: usize = 40;
 const PREVIEW_MAX_H: usize = 30;
 
@@ -122,6 +122,17 @@ impl GuestFramebuffer {
 
     fn read_selected_reg(&self) -> u16 {
         let index = self.index as usize;
+        if index == 10 {
+            return (VGA_FB_SIZE / 65536) as u16;
+        }
+        if self.regs[BGA_INDEX_ENABLE] & 2 != 0 {
+            match index {
+                BGA_INDEX_XRES => return MAX_WIDTH,
+                BGA_INDEX_YRES => return MAX_HEIGHT,
+                BGA_INDEX_BPP => return 32,
+                _ => {}
+            }
+        }
         if index < self.regs.len() {
             self.regs[index]
         } else {
@@ -132,7 +143,11 @@ impl GuestFramebuffer {
     fn write_selected_reg(&mut self, value: u16) {
         let index = self.index as usize;
         match index {
-            BGA_INDEX_ID => self.regs[BGA_INDEX_ID] = BGA_ID,
+            BGA_INDEX_ID => {
+                if (0xb0c0..=BGA_ID).contains(&value) {
+                    self.regs[BGA_INDEX_ID] = value;
+                }
+            }
             BGA_INDEX_XRES => self.regs[BGA_INDEX_XRES] = value.clamp(1, MAX_WIDTH),
             BGA_INDEX_YRES => self.regs[BGA_INDEX_YRES] = value.clamp(1, MAX_HEIGHT),
             BGA_INDEX_BPP => self.regs[BGA_INDEX_BPP] = normalize_bpp(value),
@@ -298,7 +313,7 @@ fn finish_vga_action(
         }
     }
     super::vcpu::advance_guest_rip(vcpu, instruction_len)?;
-    if action.publish {
+    if action.publish && instance.direct_console.is_none() {
         let (w, h, pixels) = instance.display.preview_rgb565();
         let _ =
             crate::broker::write_console_framebuffer_preview(&instance.distro_name, w, h, &pixels);
@@ -371,4 +386,86 @@ mod tests {
         let (_, _, pixels) = fb.preview_rgb565();
         assert_eq!(pixels[0], 0x3333);
     }
+}
+
+impl super::VmInstance {
+    /// Returns the current tightly packed ARGB image. The calling thread
+    /// owns all vCPU execution while a frame is copied.
+    #[cfg(not(target_os = "linux"))]
+    pub fn render_frame(&self, pixels: &mut [u32]) -> Option<(usize, usize)> {
+        if self.guest_memory_addr == 0
+            || self.allocation_size < self.guest_memory_size + 4096 + VGA_FB_SIZE as usize
+        {
+            return None;
+        }
+        let ram = self.guest_memory_addr as *const u8;
+        let display = &self.display;
+        if display.regs[BGA_INDEX_ENABLE] & 1 == 0 {
+            let text = unsafe { core::slice::from_raw_parts(ram.add(0xb8000), 4000) };
+            text_mode(text, pixels.get_mut(..640 * 400)?);
+            return Some((640, 400));
+        }
+        let (w, h) = (display.width() as usize, display.height() as usize);
+        let bpp = display.bytes_per_pixel();
+        let stride = usize::from(display.regs[BGA_INDEX_VIRT_WIDTH]).max(w) * bpp;
+        let x = usize::from(display.regs[BGA_INDEX_X_OFFSET]) * bpp;
+        let y = usize::from(display.regs[BGA_INDEX_Y_OFFSET]);
+        let vram = unsafe {
+            core::slice::from_raw_parts(
+                ram.add(self.guest_memory_size + 4096),
+                VGA_FB_SIZE as usize,
+            )
+        };
+        for (row, dst) in pixels.get_mut(..w * h)?.chunks_exact_mut(w).enumerate() {
+            let offset = (row + y) * stride + x;
+            let src = vram.get(offset..offset + w * bpp)?;
+            for (p, s) in dst.iter_mut().zip(src.chunks_exact(bpp)) {
+                *p = 0xff000000
+                    | match bpp {
+                        4 | 3 => u32::from_le_bytes([s[0], s[1], s[2], 0]),
+                        2 => {
+                            let raw = u16::from_le_bytes([s[0], s[1]]) as u32;
+                            let g6 = display.regs[BGA_INDEX_BPP] == 16;
+                            let g = if g6 {
+                                ((raw >> 5) & 63) * 255 / 63
+                            } else {
+                                ((raw >> 5) & 31) * 255 / 31
+                            };
+                            let r = (raw >> (10 + g6 as u32)) & 31;
+                            (r * 255 / 31) << 16 | g << 8 | (raw & 31) * 255 / 31
+                        }
+                        _ => s[0] as u32 * 0x010101,
+                    };
+            }
+        }
+        Some((w, h))
+    }
+}
+
+fn text_mode(text: &[u8], pixels: &mut [u32]) {
+    const FONT: &[u8] = include_bytes!("../../../../../kernel/src/graphics/font_8x16.bin");
+    const COLORS: [u32; 16] = [
+        0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xaa5500, 0xaaaaaa, 0x555555,
+        0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55, 0xffffff,
+    ];
+    for (i, pair) in text.chunks_exact(2).take(2000).enumerate() {
+        let start = (i / 80) * 16 * 640 + (i % 80) * 8;
+        let fg = COLORS[(pair[1] & 15) as usize] | 0xff000000;
+        let bg = COLORS[(pair[1] >> 4) as usize] | 0xff000000;
+        let code = pair[0].saturating_sub(32) as usize;
+        for row in 0..16 {
+            let mask = FONT.get(code * 16 + row).copied().unwrap_or(0);
+            for x in 0..8 {
+                pixels[start + row * 640 + x] = if mask & (128 >> x) != 0 { fg } else { bg };
+            }
+        }
+    }
+}
+
+#[test]
+fn text_glyph_uses_vga_attributes() {
+    let mut image = alloc::vec![0;640*400];
+    text_mode(&[b'A', 0x1e], &mut image);
+    assert!(image.contains(&0xffffff55));
+    assert!(image.contains(&0xff0000aa));
 }

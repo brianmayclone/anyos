@@ -1,0 +1,282 @@
+#![no_std]
+#![no_main]
+
+use anyos_std::{println, process};
+use libavm::*;
+anyos_std::entry!(main);
+
+mod display;
+mod profile;
+use asld::vm::MachineOptions;
+type Result<T> = core::result::Result<T, &'static str>;
+
+struct Machine {
+    vm: AvmVm,
+    ram: *mut u8,
+    size: usize,
+}
+
+impl Machine {
+    fn new(size: usize) -> Result<Self> {
+        let vm = Avm::new().create_vm().map_err(|_| "could not create VM")?;
+        let ram = process::mmap_large(size);
+        let machine = Machine { vm, ram, size };
+        if ram.is_null() {
+            return Err("not enough memory");
+        }
+        let region = AvmUserspaceMemoryRegion {
+            memory_size: size as u64,
+            userspace_addr: ram as u64,
+            ..Default::default()
+        };
+        vm.set_user_memory_region(&region)
+            .map_err(|_| "could not map guest RAM")?;
+        Ok(machine)
+    }
+
+    fn memory(&mut self) -> &mut [u8] {
+        unsafe { core::slice::from_raw_parts_mut(self.ram, self.size) }
+    }
+
+    fn cpu(&self) -> Result<AvmVcpu> {
+        self.vm.create_vcpu(0).map_err(|_| "could not create CPU")
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        if self.vm.destroy().is_ok() && !self.ram.is_null() {
+            process::munmap_large(self.ram, self.size);
+        }
+    }
+}
+
+fn probe() -> Result<AvmBackendInfo> {
+    let avm = Avm::new();
+    avm.require_api_version()
+        .map_err(|_| "AVM unavailable or incompatible")?;
+    let info = avm.backend_info().map_err(|_| "could not query CPU")?;
+    if info.exit_info_size != core::mem::size_of::<AvmExitInfo>() as u32
+        || info.regs_size != core::mem::size_of::<AvmRegs>() as u32
+        || info.sregs_size != core::mem::size_of::<AvmSregs>() as u32
+    {
+        return Err("AVM register layout mismatch");
+    }
+    let backend = match info.backend_kind {
+        1 => "Intel VT-x",
+        2 => "AMD-V",
+        _ => "unavailable",
+    };
+    println!(
+        "AVM API {}  {}  max_vcpus={}",
+        info.api_version, backend, info.max_vcpus
+    );
+    Ok(info)
+}
+
+fn self_test() -> Result<()> {
+    let mut machine = Machine::new(0x20_0000)?;
+    let cpu = machine.cpu()?;
+    // Real mode: MOV AL,21; ADD AL,21; MOV [2000h],AL; OUT E9h,AL; HLT.
+    let bytes = [0xb0, 21, 0x04, 21, 0xa2, 0, 0x20, 0xe6, 0xe9, 0xf4];
+    machine.memory()[0x1000..0x1000 + bytes.len()].copy_from_slice(&bytes);
+    let mut s = cpu.sregs().map_err(|_| "cannot read CPU state")?;
+    s.cs_selector = 0;
+    s.cs_base = 0;
+    s.rip = 0x1000;
+    cpu.set_sregs(&s).map_err(|_| "cannot initialize CPU")?;
+    let mut io = false;
+    for _ in 0..64 {
+        let mut exit = AvmExitInfo::default();
+        cpu.run(&mut exit).map_err(|_| "VM entry failed")?;
+        let mut s = cpu.sregs().map_err(|_| "cannot read CPU state")?;
+        match exit.reason {
+            1 | 52 => continue,
+            30 if !io
+                && exit.io_port == 0xe9
+                && exit.is_read == 0
+                && exit.io_data as u8 == 42
+                && s.rip == 0x1007 =>
+            {
+                s.rip += 2;
+                cpu.set_sregs(&s).map_err(|_| "cannot resume CPU")?;
+                io = true;
+            }
+            12 | 0x105 if io && machine.memory()[0x2000] == 42 => {
+                println!("AVM TEST PASS  RAM=42 OUT=42 HLT");
+                return Ok(());
+            }
+            _ => {
+                println!(
+                    "VM exit reason={} hw={:#x} rip={:#x}",
+                    exit.reason, exit.hw_reason, s.rip
+                );
+                return Err("unexpected guest state");
+            }
+        }
+    }
+    Err("self-test timed out")
+}
+
+fn linux(input: &str) -> Result<()> {
+    let mut kernel = "";
+    let mut initrd = "";
+    let mut memory = 256;
+    let mut disk = "";
+    let mut cmd = anyos_std::String::new();
+    let tokens = anyos_std::args::tokenize(input);
+    let mut args = tokens.iter().skip(1).map(|v| v.as_str());
+    while let Some(opt) = args.next() {
+        let value = args.next().ok_or("missing value")?;
+        match opt {
+            "--kernel" => kernel = value,
+            "--initrd" => initrd = value,
+            "--disk" => disk = value,
+            "--memory" => memory = value.parse::<u32>().map_err(|_| "invalid memory size")?,
+            "--append" => {
+                cmd.push(' ');
+                cmd.push_str(value);
+                for word in args {
+                    cmd.push(' ');
+                    cmd.push_str(word);
+                }
+                break;
+            }
+            _ => return Err("unknown option"),
+        }
+    }
+    if kernel.is_empty() || !(128..=2048).contains(&memory) {
+        return Err("specify --kernel and 128 to 2048 MiB RAM");
+    }
+    start(
+        MachineOptions {
+            memory_mb: memory,
+            cpus: 1,
+            kernel,
+            initrd,
+            disk,
+            cmdline: &cmd,
+            read_only: true,
+            ..Default::default()
+        },
+        0,
+    )
+}
+
+fn boot(input: &str) -> Result<()> {
+    let tokens = anyos_std::args::tokenize(input);
+    if tokens.len() != 3 || tokens[1] != "--config" {
+        return Err("usage: avm boot --config PATH");
+    }
+    let raw =
+        anyos_std::fs::read_to_string(&tokens[2]).map_err(|_| "cannot read machine profile")?;
+    let profile = profile::Profile::parse(&raw)?;
+    let opts = MachineOptions {
+        memory_mb: profile.memory,
+        cpus: profile.cpus,
+        kernel: profile.kernel,
+        initrd: profile.initrd,
+        cmdline: profile.append,
+        disk: profile.disk,
+        disk2: profile.disk2,
+        iso: profile.iso,
+        boot_iso: profile.boot_iso,
+        read_only: false,
+    };
+    start(opts, profile.display_shm)
+}
+
+fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
+    let mut screen = display::Display::open(display)?;
+    let uniprocessor = if opts.cpus > 1 { "" } else { "nolapic nosmp" };
+    let mut frequency = 0;
+    if !opts.kernel.is_empty() {
+        let start = anyos_std::sys::uptime_ms();
+        let ticks = unsafe { core::arch::x86_64::_rdtsc() };
+        process::sleep(40);
+        let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
+        frequency =
+            unsafe { core::arch::x86_64::_rdtsc() }.wrapping_sub(ticks) / elapsed.max(1) as u64;
+    }
+    let cmd=anyos_std::format!("console=ttyS0,115200 earlycon=uart,io,0x3f8,115200n8 panic=-1 rdinit=/init nokaslr noapic {uniprocessor} acpi=off pci=off noxsave clocksource=tsc tsc=reliable tsc_early_khz={frequency} {}",opts.cmdline);
+    println!(
+        "AVM START  cpus={} memory={} MiB boot={}",
+        opts.cpus,
+        opts.memory_mb,
+        if !opts.kernel.is_empty() {
+            "linux"
+        } else if opts.boot_iso {
+            "iso"
+        } else {
+            "disk"
+        }
+    );
+    let mut inst = asld::vm::start_machine(MachineOptions {
+        cmdline: &cmd,
+        ..opts
+    })
+    .map_err(|e| {
+        println!("{}", e.message());
+        "cannot initialize VM"
+    })?;
+    let result = drive(&mut inst, &mut screen);
+    let stopped = asld::vm::stop_vm(&inst);
+    stopped.map_err(|_| "could not stop VM")?;
+    result
+}
+
+fn drive(inst: &mut asld::vm::VmInstance, screen: &mut Option<display::Display>) -> Result<()> {
+    let mut parser = display::Input::default();
+    anyos_std::fs::set_fd_nonblock(0, true);
+    let mut bytes = [0; 128];
+    loop {
+        let n = anyos_std::fs::read_nonblock(0, &mut bytes);
+        if n > 0 && !parser.consume(inst, &bytes[..n as usize]) {
+            return Ok(());
+        }
+        if let Some(display) = screen {
+            display.update(inst);
+        }
+        if let Some(event) = asld::vm::poll_runtime(inst).map_err(|e| {
+            println!("{}", e.message());
+            "machine error"
+        })? {
+            println!("VM stopped {}", event.summary);
+            return Err("unsupported device or CPU state");
+        }
+        if let Some(output) = inst.console_bytes() {
+            if !output.is_empty() {
+                anyos_std::fs::write(1, output);
+                output.clear();
+            }
+        }
+        if inst.powered_off() {
+            return Ok(());
+        }
+    }
+}
+fn run() -> Result<()> {
+    let mut args = [0; 1024];
+    let input = process::args(&mut args);
+    let cmd = input.split_whitespace().next().unwrap_or("");
+    let info = probe()?;
+    if cmd == "info" {
+        return Ok(());
+    }
+    if info.backend_kind == 0 {
+        return Err("enable hardware virtualization");
+    }
+    match cmd {
+        "test"=>self_test(),
+        "linux"=>linux(input),
+        "boot"=>boot(input),
+        _=>Err("usage: avm info | test | boot --config PATH | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),
+    }
+}
+
+fn main() {
+    if let Err(message) = run() {
+        println!("AVM ERROR {}", message);
+        process::exit(1);
+    }
+}

@@ -21,13 +21,18 @@ pub(super) fn sanitize(
 ) -> (u32, u32, u32, u32) {
     match leaf {
         1 => {
+            // This VMM currently switches x87 and SSE via FXSAVE.
+            ecx &= !((1 << 12) | (1 << 26) | (1 << 27) | (1 << 28) | (1 << 29));
             ecx &= !(1 << 5); // VMX
             ecx &= !(1 << 21); // x2APIC
             ecx &= !(1 << 24); // TSC deadline timer
             ecx |= 1 << 31; // hypervisor present
         }
         7 if subleaf == 0 => {
-            ebx &= !(1 << 18); // RDSEED
+            eax = 0;
+            ebx &= (1 << 3) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 20) | (1 << 23) | (1 << 29);
+            ecx = 0;
+            edx = 0;
         }
         LEAF_EXT_MAX => {
             if eax > LEAF_EXT_ADDR_SIZE {
@@ -38,7 +43,19 @@ pub(super) fn sanitize(
             ecx &= !(1 << 2); // SVM
             edx &= !(1 << 27); // RDTSCP
         }
-        LEAF_AMD_MEM_ENCRYPTION | LEAF_AMD_EXT_FEATURES_21 | LEAF_AMD_EXT_FEATURES_22 => {
+        // Do not leak an outer KVM/Hyper-V clock or paravirtual interface.
+        0x4000_0000 => {
+            eax = 0x4000_0000;
+            ebx = u32::from_le_bytes(*b"anyO");
+            ecx = u32::from_le_bytes(*b"S AV");
+            edx = u32::from_le_bytes(*b"M   ");
+        }
+        0x4000_0001..=0x4fff_ffff
+        | 0xd
+        | 7
+        | LEAF_AMD_MEM_ENCRYPTION
+        | LEAF_AMD_EXT_FEATURES_21
+        | LEAF_AMD_EXT_FEATURES_22 => {
             eax = 0;
             ebx = 0;
             ecx = 0;

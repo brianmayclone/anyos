@@ -33,3 +33,4 @@ pub const IRQ_WINDOW: u32 = 0x103;
 pub const CPUID_EMULATED: u32 = 0x104;
 pub const HLT_EMULATED: u32 = 0x105;
 pub const CR_ACCESS_EMULATED: u32 = 0x106;
+pub const MSR_EMULATED: u32 = 0x107;

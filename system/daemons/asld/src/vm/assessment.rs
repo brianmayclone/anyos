@@ -25,6 +25,7 @@ pub(super) fn assess_boot_exit(exit: &VmExitInfo) -> ExitAssessment {
             summary: format!("guest bootstrap reached halt ({})", describe_exit(exit)),
         },
         exit_reason::CPUID_EMULATED
+        | exit_reason::MSR_EMULATED
         | exit_reason::CR_ACCESS_EMULATED
         | exit_reason::EXTERNAL_INTERRUPT
         | exit_reason::CPUID
@@ -78,6 +79,7 @@ pub(super) fn assess_boot_exit(exit: &VmExitInfo) -> ExitAssessment {
 pub(super) fn assess_runtime_exit(exit: &VmExitInfo) -> RuntimeExitAssessment {
     match exit.reason {
         exit_reason::CPUID_EMULATED
+        | exit_reason::MSR_EMULATED
         | exit_reason::CR_ACCESS_EMULATED
         | exit_reason::EXTERNAL_INTERRUPT
         | exit_reason::CPUID

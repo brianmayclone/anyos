@@ -1,0 +1,100 @@
+//! Optional shared-memory video link to the desktop application.
+use anyos_std::{ipc, sys, Vec};
+use asld::vm::VmInstance;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+const PIXELS: usize = 1920 * 1080;
+
+pub struct Display {
+    id: u32,
+    address: usize,
+    seq: u32,
+    last: u32,
+    frame: Vec<u32>,
+}
+
+impl Display {
+    pub fn open(id: u32) -> super::Result<Option<Self>> {
+        if id == 0 {
+            return Ok(None);
+        }
+        let base = ipc::shm_map(id);
+        if matches!(base, 0 | u32::MAX) {
+            return Err("cannot map display");
+        }
+        if (ipc::shm_size(id) as usize) < 16 + 4 * PIXELS {
+            ipc::shm_unmap(id);
+            return Err("display region too small");
+        }
+        let mut frame = Vec::with_capacity(PIXELS);
+        frame.resize(PIXELS, 0);
+        Ok(Some(Self {
+            id,
+            address: base as usize,
+            seq: 0,
+            last: 0,
+            frame,
+        }))
+    }
+
+    pub fn update(&mut self, inst: &VmInstance) {
+        let now = sys::uptime_ms();
+        if now.wrapping_sub(self.last) < 50 {
+            return;
+        }
+        self.last = now;
+        if let Some((w, h)) = inst.render_frame(&mut self.frame) {
+            // The producer owns the counter. Never trust dimensions or
+            // pointers read from the consumer's shared region.
+            unsafe {
+                let base = self.address as *mut u32;
+                let seq = &*(base as *const AtomicU32);
+                seq.swap(self.seq.wrapping_add(1), Ordering::AcqRel);
+                base.add(1).write_volatile(w as u32);
+                base.add(2).write_volatile(h as u32);
+                core::ptr::copy_nonoverlapping(self.frame.as_ptr(), base.add(4), w * h);
+                self.seq = self.seq.wrapping_add(2);
+                seq.store(self.seq, Ordering::Release);
+            }
+        }
+    }
+}
+impl Drop for Display {
+    fn drop(&mut self) {
+        ipc::shm_unmap(self.id);
+    }
+}
+
+/// Input can arrive in fragments. A prefix consumes every byte of its
+/// packet, including embedded Ctrl-C bytes, before normal parsing resumes.
+#[derive(Default)]
+pub struct Input {
+    pending: [u8; 4],
+    len: usize,
+}
+impl Input {
+    pub fn consume(&mut self, inst: &mut VmInstance, bytes: &[u8]) -> bool {
+        for b in bytes.iter().copied() {
+            if self.len == 0 {
+                match b {
+                    3 => return false,
+                    0xff | 0xfe => {}
+                    _ => {
+                        inst.console_input(&[b]);
+                        continue;
+                    }
+                }
+            }
+            self.pending[self.len] = b;
+            self.len += 1;
+            if self.pending[0] == 0xff && self.len == 2 {
+                inst.key_input(b);
+                self.len = 0;
+            } else if self.len == 4 {
+                inst.mouse_input(self.pending[1], self.pending[2] as i8, b as i8);
+                self.len = 0;
+            }
+        }
+        true
+    }
+}

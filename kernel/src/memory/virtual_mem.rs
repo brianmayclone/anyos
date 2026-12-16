@@ -2330,6 +2330,7 @@ pub fn set_page_flags_in_pd(pd_phys: PhysAddr, virt: VirtAddr, flags: u64) -> bo
 pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
     debug_assert_ne!(current_cr3() & ADDR_MASK, pml4_phys.as_u64());
     crate::drivers::gpu::release_process(pml4_phys.as_u64());
+    crate::arch::x86::virt::release_process(pml4_phys.as_u64());
     let mut batch = physical::FrameRelease::new();
     let table = |phys: PhysAddr| {
         physmap::phys_to_virt(phys).expect("user page table outside RAM").cast::<u64>()

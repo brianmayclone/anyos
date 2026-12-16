@@ -49,6 +49,8 @@ pub fn get_sregs(vm_id: u32, vcpu_id: u32) -> Option<GuestSregs> {
     unsafe {
         let vmcb = &*(super::super::phys_to_virt(vcpu.vmcb_phys) as *const Vmcb);
         Some(GuestSregs {
+            cr8: (vmcb.control.vintr & 15) as u8,
+            interrupt_shadow: (vmcb.control.interrupt_shadow & 1) as u8,
             cs_selector: vmcb.state.cs.selector,
             cs_base: vmcb.state.cs.base,
             cs_limit: vmcb.state.cs.limit,
@@ -169,6 +171,11 @@ pub fn set_sregs(vm_id: u32, vcpu_id: u32, sregs: &GuestSregs) -> bool {
         vmcb.state.cr3 = sregs.cr3;
         vmcb.state.cr4 = sregs.cr4;
         vmcb.state.efer = avm_efer_to_svm(sregs.efer);
+        // Emulating an intercepted instruction completes the STI/MOV SS
+        // shadow just as native execution of that instruction would.
+        if vmcb.state.rip != sregs.rip {
+            vmcb.control.interrupt_shadow &= !1;
+        }
         vmcb.state.rip = sregs.rip;
         vmcb.state.rsp = sregs.rsp;
         vmcb.state.rflags = sregs.rflags;
@@ -318,6 +325,10 @@ pub fn set_fpu(vm_id: u32, vcpu_id: u32, fpu: &GuestFpuState) -> bool {
         Some(v) => v,
         None => return false,
     };
+    // FXRSTOR faults on reserved MXCSR bits.
+    if u32::from_le_bytes(fpu.data[24..28].try_into().unwrap()) & !0xffbf != 0 {
+        return false;
+    }
     vcpu.guest_fpu = *fpu;
     true
 }

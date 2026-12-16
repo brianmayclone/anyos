@@ -28,6 +28,9 @@ pub(super) struct SerialPortState {
     scratch: u8,
     rx: Vec<u8>,
     tx_count: u64,
+    tx_ready: bool,
+    delivered: bool,
+    divisor: [u8; 2],
 }
 
 impl SerialPortState {
@@ -37,7 +40,13 @@ impl SerialPortState {
     }
 
     pub(super) fn pending_irq(&self) -> bool {
-        self.ier & UART_IER_RX_AVAILABLE != 0 && !self.rx.is_empty()
+        !self.delivered
+            && (self.ier & UART_IER_RX_AVAILABLE != 0 && !self.rx.is_empty()
+                || self.ier & 2 != 0 && self.tx_ready)
+    }
+
+    pub(super) fn ack_irq(&mut self) {
+        self.delivered = true;
     }
 
     pub(super) fn output_bytes(&self) -> u64 {
@@ -71,13 +80,24 @@ pub(super) fn serial_io_action(
     match exit.io_port {
         UART_RBR_THR_DLL => {
             if state.lcr & UART_LCR_DLAB == 0 {
+                state.tx_ready = true;
                 output.push(value);
                 state.tx_count = state.tx_count.wrapping_add(1);
+            } else {
+                state.divisor[0] = value;
             }
         }
         UART_IER_DLM => {
             if state.lcr & UART_LCR_DLAB == 0 {
-                state.ier = value;
+                if value & 2 != 0 && state.ier & 2 == 0 {
+                    state.tx_ready = true;
+                }
+                state.ier = value & 15;
+                if value == 0 {
+                    state.delivered = false;
+                }
+            } else {
+                state.divisor[1] = value;
             }
         }
         UART_LCR => state.lcr = value,
@@ -107,19 +127,23 @@ fn serial_read(state: &mut SerialPortState, port: u16) -> u32 {
                     state.rx.remove(0) as u32
                 }
             } else {
-                0
+                state.divisor[0] as u32
             }
         }
         UART_IER_DLM => {
             if state.lcr & UART_LCR_DLAB == 0 {
                 state.ier as u32
             } else {
-                0
+                state.divisor[1] as u32
             }
         }
         UART_IIR_FCR => {
-            if state.pending_irq() {
+            state.delivered = false;
+            if state.ier & 1 != 0 && !state.rx.is_empty() {
                 UART_IIR_RX_AVAILABLE
+            } else if state.ier & 2 != 0 && state.tx_ready {
+                state.tx_ready = false;
+                2
             } else {
                 UART_IIR_NO_INTERRUPT
             }
