@@ -28,6 +28,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 /// I/O handler override for a specific disk.
 pub(crate) struct DeviceIoHandler {
     pub disk_id: u8,
+    // True only for a permanent AHCI port whose PolledSlot serializes
+    // commands and owns a private DMA buffer, including cache flushes.
+    private_ahci_slot: bool,
     pub read_fn: fn(u8, u32, u32, &mut [u8]) -> bool, // (disk_id, lba, count, buf)
     pub write_fn: fn(u8, u32, u32, &[u8]) -> bool,    // (disk_id, lba, count, buf)
 }
@@ -40,8 +43,18 @@ pub fn register_device_io(
     read_fn: fn(u8, u32, u32, &mut [u8]) -> bool,
     write_fn: fn(u8, u32, u32, &[u8]) -> bool,
 ) {
+    register_io_handler(disk_id, read_fn, write_fn, false);
+}
+
+fn register_io_handler(
+    disk_id: u8,
+    read_fn: fn(u8, u32, u32, &mut [u8]) -> bool,
+    write_fn: fn(u8, u32, u32, &[u8]) -> bool,
+    private_ahci_slot: bool,
+) {
     IO_OVERRIDES.lock().push(DeviceIoHandler {
         disk_id,
+        private_ahci_slot,
         read_fn,
         write_fn,
     });
@@ -500,7 +513,11 @@ fn io_lock_release() {
 
 fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
     if disk_id != 0 {
-        return true;
+        // An unrelated disk must not stall behind a long cache barrier.
+        // USB, legacy drivers and unrecognized devices retain IO_LOCK.
+        return !IO_OVERRIDES.lock().iter()
+            .find(|h| h.disk_id == disk_id)
+            .is_some_and(|h| h.private_ahci_slot);
     }
     if !matches!(
         op_kind,
@@ -1141,7 +1158,7 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
         return true;
     }
 
-    let use_legacy_lock = disk_id != 0;
+    let use_legacy_lock = disk_id != 0 && io_lock_required(disk_id, IO_OP_FLUSH);
     if use_legacy_lock {
         io_lock_acquire(IoLockOp::new(IO_OP_FLUSH, disk_id, 0, 0));
     }

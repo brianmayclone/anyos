@@ -3477,9 +3477,12 @@ impl ExFatFs {
         let cluster = self.alloc_cluster()?;
         let cs = self.cluster_size() as usize;
         let zeros = vec![0u8; cs];
-        self.write_cluster(cluster, &zeros)?;
-        if let Err(err) = self.create_entry(parent_cluster, name, true, cluster, 0, false) {
-            let _ = self.free_chain(cluster, true, 0);
+        // Even an empty directory owns one full cluster. A zero DataLength
+        // coupled with an allocated first cluster is invalid on exFAT.
+        if let Err(err) = self.write_cluster(cluster, &zeros).and_then(|_| {
+            self.create_entry(parent_cluster, name, true, cluster, cs as u64, false)
+        }) {
+            let _ = self.free_chain(cluster, false, cs as u64);
             return Err(err);
         }
         Ok(cluster)

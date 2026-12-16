@@ -1317,6 +1317,8 @@ unsafe fn issue_command_on_port(
             let timeout_ms = command_timeout_ms(command) as u32;
             let timeout_ticks = (timeout_ms * hz / 1000).max(1);
             let start = crate::arch::hal::timer_current_ticks();
+            let mut spins = 0usize;
+            let mut backoff_attempts = 0u32;
             loop {
                 let ci = port_read(mmio_base, port, PORT_CI);
                 if ci & 1 == 0 {
@@ -1337,7 +1339,14 @@ unsafe fn issue_command_on_port(
                     );
                     break; // timeout — will retry
                 }
-                core::hint::spin_loop();
+                // Match primary-port polling. A slow FLUSH CACHE can take
+                // hundreds of milliseconds. Keep the port lease across yields.
+                spins = spins.wrapping_add(1);
+                if spins % AHCI_POLL_YIELD_EVERY == 0 && crate::task::scheduler::current_tid() > 0 {
+                    crate::task::scheduler::contention_backoff(&mut backoff_attempts);
+                } else {
+                    core::hint::spin_loop();
+                }
             }
         } else {
             // Timer not yet running (early boot) — use iteration count
@@ -2273,7 +2282,7 @@ pub fn init_and_register(pci: &PciDevice) {
                     EXTRA_DISK_MAP[i] = (disk_id, extra_port, extra_total_sectors);
                 }
             }
-            super::register_device_io(disk_id, extra_disk_read, extra_disk_write);
+            super::register_io_handler(disk_id, extra_disk_read, extra_disk_write, true);
 
             // Register in blockdev
             use super::blockdev;
@@ -2453,7 +2462,7 @@ fn init_secondary_controller(pci: &PciDevice) {
         SECONDARY_AHCI_COUNT = sec_idx + 1;
 
         // Register I/O override and blockdev
-        super::register_device_io(disk_id, secondary_ahci_read, secondary_ahci_write);
+        super::register_io_handler(disk_id, secondary_ahci_read, secondary_ahci_write, true);
 
         use super::blockdev;
         blockdev::register_device(blockdev::BlockDevice {
