@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Build a reproducible update payload. The publisher separately signs its manifest."""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+
+
+def package(root, kernel, dest, version):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
+        raise ValueError("Invalid version")
+    files = []
+    for tree in ("Applications", "Libraries", "System"):
+        for path in (root / tree).rglob("*"):
+            rel = path.relative_to(root)
+            if path.is_symlink() or not path.is_file() or any(p.startswith(".") for p in rel.parts):
+                continue
+            if tree == "System" and rel.parts[1] in {
+                "etc", "users", "settings", "var", "sysdb", "env", "krnl64", "kernel.bin"
+            }:
+                continue
+            if tree == "Libraries" and rel.parts[1] == "sources":
+                continue
+            name = "/" + rel.as_posix()
+            if not name.isascii() or not name.isprintable() or len(name) > 232 or "\\" in name:
+                raise ValueError(f"Unrepresentable path {name!r}")
+            files.append((name, path))
+    files.sort()
+    files.append(("/System/krnl64", kernel))
+    dest.mkdir(exist_ok=True, parents=True)
+    records = []
+    names = set()
+    with (dest / "anyos-x86_64.payload").open("wb") as target:
+        for name, path in files:
+            if name.lower() in names:
+                raise ValueError(f"Case collision for {name}")
+            names.add(name.lower())
+            content = path.read_bytes()
+            records.append(f"{hashlib.sha256(content).hexdigest()}\t{len(content)}\t{name}\n")
+            target.write(content)
+        size = target.tell()
+    if size > 2**31 - 1 or not kernel.stat().st_size:
+        raise ValueError("Invalid payload size or missing kernel")
+    header = f"ANYOS-1\tx86_64\t{version}\t{size}\n"
+    (dest / "anyos-x86_64.manifest").write_bytes((header + "".join(records)).encode("ascii"))
+    print(f"Packaged {len(files)} files ({size} bytes) for anyOS {version}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("root", "kernel", "dest"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("version")
+    package(**vars(parser.parse_args()))

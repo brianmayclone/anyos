@@ -1524,13 +1524,15 @@ list(APPEND SYSTEM_BINS ${SYSROOT_DIR}/System/compositor/dock)
 # Sysroot overlay and user provisioning
 # ============================================================
 # Copy any extra sysroot files from tools/sysroot
+file(GLOB PROFILE_ART CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sysroot/System/media/avatars/*.png")
 add_custom_command(
   OUTPUT ${SYSROOT_DIR}/.stamp
   COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/sysroot
     ${SYSROOT_DIR}
   COMMAND ${CMAKE_COMMAND} -E touch ${SYSROOT_DIR}/.stamp
-  DEPENDS ${CMAKE_SOURCE_DIR}/sysroot
+  DEPENDS ${CMAKE_SOURCE_DIR}/sysroot ${PROFILE_ART}
+          ${CMAKE_SOURCE_DIR}/sysroot/System/translations/de.json
           ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/sfpro.ttf
           ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/sfpro-bold.ttf
           ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/sfpro-thin.ttf
@@ -1616,25 +1618,26 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/defaults/System/etc/asl/toolchains/README.md")
 endif()
 
 # FTP public share directory with a test file for download verification.
-file(MAKE_DIRECTORY "${SYSROOT_DIR}/Users/shared/ftp")
-if(NOT EXISTS "${SYSROOT_DIR}/Users/shared/ftp/README.txt")
+file(MAKE_DIRECTORY "${SYSROOT_DIR}/Users/Shared/ftp")
+if(NOT EXISTS "${SYSROOT_DIR}/Users/Shared/ftp/README.txt")
   file(COPY "${CMAKE_SOURCE_DIR}/defaults/Users/shared/ftp/README.txt"
-       DESTINATION "${SYSROOT_DIR}/Users/shared/ftp")
+       DESTINATION "${SYSROOT_DIR}/Users/Shared/ftp")
 endif()
 
 # User provisioning from config/users.conf
 set(PROVISION_DEPS "")
-if(EXISTS "${CMAKE_SOURCE_DIR}/config/users.conf")
+set(ANYOS_USERS_CONF "${CMAKE_SOURCE_DIR}/config/users.conf" CACHE FILEPATH "User provisioning file")
+if(EXISTS "${ANYOS_USERS_CONF}")
   add_custom_command(
     OUTPUT ${SYSROOT_DIR}/System/users/.provisioned
     COMMAND ${CMAKE_COMMAND}
-      -DUSERS_CONF=${CMAKE_SOURCE_DIR}/config/users.conf
+      -DUSERS_CONF=${ANYOS_USERS_CONF}
       -DCONFIG_DIR=${CMAKE_SOURCE_DIR}/config
       -DSYSROOT_DIR=${SYSROOT_DIR}
       -P ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
     COMMAND ${CMAKE_COMMAND} -E touch ${SYSROOT_DIR}/System/users/.provisioned
     DEPENDS
-      ${CMAKE_SOURCE_DIR}/config/users.conf
+      ${ANYOS_USERS_CONF}
       ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
       ${SYSROOT_DIR}/.stamp
     COMMENT "Provisioning Users from config/users.conf"

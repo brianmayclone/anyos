@@ -17,7 +17,8 @@
 /* ── Constants ───────────────────────────────────────────────────────────── */
 
 #define MAX_ISO_DIRS  256
-#define MAX_ISO_FILES 1024
+#define MAX_ISO_FILES 4096
+#define MAX_DIR_FILES 512
 
 /* El Torito boot image occupies 16 sectors (32 KiB). */
 #define BOOT_IMAGE_SECTORS 16
@@ -31,7 +32,7 @@ typedef struct {
     char path[256];         /* e.g. "/", "/bin", "/System" */
     char children[64][64];  /* child directory names */
     int  nchildren;
-    char files[128][64];    /* file names in this dir */
+    char files[MAX_DIR_FILES][64];    /* file names in this dir */
     int  nfiles;
     uint32_t lba;           /* assigned LBA */
     uint32_t extent_size;   /* actual directory extent size in bytes (set after building extents) */
@@ -229,7 +230,8 @@ static void collect_sysroot(const char *host_path, const char *iso_path,
     while ((ent = readdir(dp)) != NULL) {
         if (ent->d_name[0] == '.')
             continue;
-        if (nent < MAX_ENTRIES) {
+        if (nent == MAX_ENTRIES) fatal("too many entries: %s", iso_path);
+        {
             strncpy(enames[nent], ent->d_name, 255);
             enames[nent][255] = '\0';
             nent++;
@@ -276,7 +278,10 @@ static void collect_sysroot(const char *host_path, const char *iso_path,
 
             if (S_ISDIR(st.st_mode)) {
                 /* Register as a child directory */
-                if (dirs[didx].nchildren < 64) {
+                if (should_skip_iso_dir(child_iso)) continue;
+                if (dirs[didx].nchildren >= 64 || strlen(enames[e]) > 63)
+                    fatal("cannot represent ISO directory: %s", child_iso);
+                {
                     strncpy(dirs[didx].children[dirs[didx].nchildren],
                             enames[e], 63);
                     dirs[didx].children[dirs[didx].nchildren][63] = '\0';
@@ -287,7 +292,9 @@ static void collect_sysroot(const char *host_path, const char *iso_path,
 
             } else if (S_ISREG(st.st_mode)) {
                 /* Register file in this directory */
-                if (dirs[didx].nfiles < 128) {
+                if (dirs[didx].nfiles >= MAX_DIR_FILES || strlen(enames[e]) > 63)
+                    fatal("cannot represent ISO file: %s", child_iso);
+                {
                     strncpy(dirs[didx].files[dirs[didx].nfiles],
                             enames[e], 63);
                     dirs[didx].files[dirs[didx].nfiles][63] = '\0';
@@ -550,7 +557,9 @@ void create_iso_image(const Args *args)
     {
         int sys_idx = find_or_add_dir(dirs, &ndirs, "/System");
         /* Add "krnl64" to the directory's file list */
-        if (dirs[sys_idx].nfiles < 128) {
+        if (dirs[sys_idx].nfiles >= MAX_DIR_FILES || nfiles >= MAX_ISO_FILES)
+            fatal("no room for kernel in ISO directory");
+        {
             strncpy(dirs[sys_idx].files[dirs[sys_idx].nfiles], "krnl64", 63);
             dirs[sys_idx].nfiles++;
         }
@@ -646,18 +655,25 @@ void create_iso_image(const Args *args)
             if (!d) continue;
             d->lba = next_lba;
 
-            /* Estimate extent size: "." + ".." + children + files.
-             * Each ISO 9660 record = 33 + name_len, rounded up to even.
-             * File names get ";1" suffix and uppercase conversion.
-             * Use 42 bytes as conservative average per record.
-             * A record cannot span a sector boundary, so we lose some space
-             * at each boundary — add ~10% overhead. */
-            int n_entries = 2 + d->nchildren + d->nfiles;
-            uint32_t est_bytes = (uint32_t)n_entries * 42;
-            est_bytes = est_bytes + est_bytes / 10;  /* +10% for boundary padding */
-            uint32_t n_sectors = (est_bytes + ISO_BLOCK_SIZE - 1) / ISO_BLOCK_SIZE;
-            if (n_sectors < 1) n_sectors = 1;
-            next_lba += n_sectors;
+            /* Account for padding at each sector boundary, including the
+             * extension and version suffix emitted by iso_file_name. */
+            uint32_t used = 2 * 34;  /* dot and dotdot */
+            for (int k = 0; k < d->nchildren + d->nfiles; ++k) {
+                char encoded[256];
+                const char *name;
+                if (k < d->nchildren) {
+                    name = d->children[k];
+                } else {
+                    iso_file_name(d->files[k - d->nchildren], encoded);
+                    name = encoded;
+                }
+                uint32_t len = (34 + (uint32_t)strlen(name)) & ~1u;
+                if (used % ISO_BLOCK_SIZE + len > ISO_BLOCK_SIZE)
+                    used = ALIGN_UP(used, ISO_BLOCK_SIZE);
+                used += len;
+            }
+            d->extent_size = ALIGN_UP(used, ISO_BLOCK_SIZE);
+            next_lba += d->extent_size / ISO_BLOCK_SIZE;
         }
     }
 
@@ -755,23 +771,25 @@ void create_iso_image(const Args *args)
             /* "." entry */
             {
                 uint8_t dot = 0x00;
-                APPEND_REC(d->lba, ISO_BLOCK_SIZE, 0x02, &dot, 1);
+                APPEND_REC(d->lba, d->extent_size, 0x02, &dot, 1);
             }
 
             /* ".." entry */
             {
                 char parent[256];
                 parent_iso_path(dpath, parent, sizeof(parent));
-                uint32_t parent_lba = d->lba;  /* fallback */
+                uint32_t parent_lba = d->lba;
+                uint32_t parent_size = d->extent_size;
                 int k;
                 for (k = 0; k < ndirs; k++) {
                     if (strcmp(dirs[k].path, parent) == 0) {
                         parent_lba = dirs[k].lba;
+                        parent_size = dirs[k].extent_size;
                         break;
                     }
                 }
                 uint8_t dotdot = 0x01;
-                APPEND_REC(parent_lba, ISO_BLOCK_SIZE, 0x02, &dotdot, 1);
+                APPEND_REC(parent_lba, parent_size, 0x02, &dotdot, 1);
             }
 
             /* Child directories */
@@ -787,14 +805,8 @@ void create_iso_image(const Args *args)
                         snprintf(child_iso, sizeof(child_iso), "%s/%s",
                                  dpath, d->children[c]);
 
-                    uint32_t child_lba = 0;
-                    int k;
-                    for (k = 0; k < ndirs; k++) {
-                        if (strcmp(dirs[k].path, child_iso) == 0) {
-                            child_lba = dirs[k].lba;
-                            break;
-                        }
-                    }
+                    IsoDir *child = FIND_DIR(child_iso);
+                    if (!child) fatal("missing ISO directory: %s", child_iso);
 
                     /* ISO 9660 dir name: uppercase */
                     char uname[64];
@@ -805,7 +817,7 @@ void create_iso_image(const Args *args)
                             (unsigned char)d->children[c][m]);
                     uname[nl < 63 ? nl : 63] = '\0';
 
-                    APPEND_REC(child_lba, ISO_BLOCK_SIZE, 0x02,
+                    APPEND_REC(child->lba, child->extent_size, 0x02,
                                (const uint8_t *)uname, (int)strlen(uname));
                 }
             }
@@ -855,91 +867,8 @@ void create_iso_image(const Args *args)
             dir_extents[i]      = ext;
             dir_extent_sizes[i] = pos;
 
-            /* Store extent size in IsoDir for child-record patching */
-            if (d)
-                d->extent_size = (uint32_t)pos;
-        }
-    }
-
-    /* ── Patch child directory records with correct extent sizes ───────────
-     *
-     * During the first pass above, child directory data-lengths were set to
-     * ISO_BLOCK_SIZE (2048) because the child extent hadn't been built yet.
-     * Now that all extents are known, walk every directory extent and fix up
-     * directory records whose data_length != actual child extent_size.
-     */
-    {
-        int i;
-        for (i = 0; i < nsorted; i++) {
-            if (!dir_extents[i]) continue;
-            uint8_t *ext = dir_extents[i];
-            size_t   esize = dir_extent_sizes[i];
-            size_t   p = 0;
-            while (p < esize) {
-                uint8_t rec_len = ext[p];
-                if (rec_len == 0) {
-                    /* Skip to next sector boundary */
-                    size_t next = ((p / ISO_BLOCK_SIZE) + 1) * ISO_BLOCK_SIZE;
-                    if (next >= esize) break;
-                    p = next;
-                    continue;
-                }
-                uint8_t flags = ext[p + 25];
-                if (flags & 0x02) {
-                    /* This is a directory record — check if we need to patch */
-                    uint8_t name_len = ext[p + 32];
-                    if (name_len == 1 && ext[p + 33] == 0x00) {
-                        /* "." entry — patch with own extent size */
-                        const char *own_path = sorted_dirs[i];
-                        int k;
-                        for (k = 0; k < ndirs; k++) {
-                            if (strcmp(dirs[k].path, own_path) == 0 && dirs[k].extent_size > 0) {
-                                both_endian_u32(ext + p + 10, dirs[k].extent_size);
-                                break;
-                            }
-                        }
-                    } else if (name_len >= 1 && ext[p + 33] != 0x01) {
-                        /* Extract the uppercase name */
-                        char rname[256];
-                        memcpy(rname, ext + p + 33, name_len);
-                        rname[name_len] = '\0';
-
-                        /* Find the child IsoDir by building its ISO path */
-                        const char *parent_path = sorted_dirs[i];
-                        char child_path[512];
-                        {
-                            /* Convert uppercase ISO name back to original case
-                             * by searching the dirs array. */
-                            size_t pplen = strlen(parent_path);
-                            int k;
-                            for (k = 0; k < ndirs; k++) {
-                                /* Check if dirs[k].path starts with parent_path
-                                 * and the remaining component matches rname (case-insensitive) */
-                                if (strncmp(dirs[k].path, parent_path, pplen) != 0)
-                                    continue;
-                                const char *tail = dirs[k].path + pplen;
-                                if (*tail == '/') tail++;
-                                if (*tail == '\0') continue;
-                                /* tail should be just the directory name, no further slashes */
-                                if (strchr(tail, '/') != NULL) continue;
-                                /* Case-insensitive compare */
-                                char utail[256];
-                                size_t tl = strlen(tail);
-                                size_t m;
-                                for (m = 0; m < tl && m < 255; m++)
-                                    utail[m] = (char)toupper((unsigned char)tail[m]);
-                                utail[tl < 255 ? tl : 255] = '\0';
-                                if (strcmp(utail, rname) == 0 && dirs[k].extent_size > 0) {
-                                    /* Patch the data_length fields (both-endian at offset 10) */
-                                    both_endian_u32(ext + p + 10, dirs[k].extent_size);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                p += rec_len;
-            }
+            if (pos != d->extent_size)
+                fatal("inconsistent ISO extent: %s", dpath);
         }
     }
 
