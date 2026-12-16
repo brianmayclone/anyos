@@ -1,6 +1,7 @@
 use crate::errors::AsldError;
 
 use super::msr::{MsrState, MSR_IA32_EFER, MSR_IA32_FS_BASE, MSR_IA32_GS_BASE};
+use super::registers::{complete_msr_read, complete_port_read};
 
 pub(super) fn write_io_read_value(
     vcpu: &libavm::AvmVcpu,
@@ -10,13 +11,7 @@ pub(super) fn write_io_read_value(
     let mut regs = vcpu
         .regs()
         .map_err(|_| AsldError::BackendUnavailable("avm get_regs failed"))?;
-    let mask = match access_size {
-        1 => 0xffu64,
-        2 => 0xffffu64,
-        4 => 0xffff_ffffu64,
-        _ => 0xffu64,
-    };
-    regs.rax = (regs.rax & !mask) | ((value as u64) & mask);
+    complete_port_read(&mut regs, access_size, value)?;
     vcpu.set_regs(&regs)
         .map_err(|_| AsldError::BackendUnavailable("avm set_regs failed"))
 }
@@ -25,8 +20,7 @@ pub(super) fn write_msr_read_value(vcpu: &libavm::AvmVcpu, value: u64) -> Result
     let mut regs = vcpu
         .regs()
         .map_err(|_| AsldError::BackendUnavailable("avm get_regs failed"))?;
-    regs.rax = (regs.rax & !0xffff_ffffu64) | (value & 0xffff_ffffu64);
-    regs.rdx = (regs.rdx & !0xffff_ffffu64) | ((value >> 32) & 0xffff_ffffu64);
+    complete_msr_read(&mut regs, value);
     vcpu.set_regs(&regs)
         .map_err(|_| AsldError::BackendUnavailable("avm set_regs failed"))
 }

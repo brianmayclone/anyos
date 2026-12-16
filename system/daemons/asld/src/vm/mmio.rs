@@ -1,5 +1,6 @@
 use crate::errors::AsldError;
 
+use super::registers::merge_register_value;
 use super::VmExitInfo;
 #[cfg(not(target_os = "linux"))]
 use super::{memory::read_guest_bytes, VmInstance};
@@ -410,15 +411,6 @@ fn write_register(regs: &mut libavm::AvmRegs, reg: Register, width: u8, value: u
             };
             *slot = (*slot & !0xff00) | ((value & 0xff) << 8);
         }
-    }
-}
-
-fn merge_register_value(original: u64, width: u8, value: u64) -> u64 {
-    match width {
-        1 => (original & !0xff) | (value & 0xff),
-        2 => (original & !0xffff) | (value & 0xffff),
-        4 => value & 0xffff_ffff,
-        _ => value,
     }
 }
 

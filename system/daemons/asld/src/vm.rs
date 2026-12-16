@@ -19,6 +19,7 @@ mod msr;
 mod pci;
 mod platform;
 mod ps2;
+mod registers;
 mod runtime_io;
 mod serial;
 mod smp;
