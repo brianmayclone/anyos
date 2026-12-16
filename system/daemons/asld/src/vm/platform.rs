@@ -35,6 +35,48 @@ pub(super) struct PlatformIoState {
     channel2_reload: u16,
     channel2_start: u32,
     channel2_high: bool,
+    pm_clock: PmTimer,
+}
+
+// ACPI PM_TMR is a free-running 24-bit, 3.579545 MHz counter. The
+// usual millisecond timer is too coarse for guest hardware calibration.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PmTimer {
+    ticks_per_ms: u64,
+    epoch: u64,
+}
+impl PmTimer {
+    const HZ: u64 = 3_579_545;
+
+    fn ticks(elapsed: u64, ticks_per_ms: u64) -> u32 {
+        if ticks_per_ms == 0 {
+            return 0;
+        }
+        let value = (elapsed as u128 * Self::HZ as u128) / (ticks_per_ms as u128 * 1000);
+        value as u32 & 0xff_ffff
+    }
+
+    fn read(&mut self) -> u32 {
+        #[cfg(all(target_arch = "x86_64", not(target_os = "linux")))]
+        {
+            if self.ticks_per_ms == 0 {
+                let start = anyos_std::sys::uptime_ms();
+                self.epoch = unsafe { core::arch::x86_64::_rdtsc() };
+                anyos_std::process::sleep(24);
+                let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
+                self.ticks_per_ms = (unsafe { core::arch::x86_64::_rdtsc() }
+                    .wrapping_sub(self.epoch)
+                    / elapsed.max(1) as u64)
+                    .max(1);
+            }
+            return Self::ticks(
+                unsafe { core::arch::x86_64::_rdtsc() }.wrapping_sub(self.epoch),
+                self.ticks_per_ms,
+            );
+        }
+        #[cfg(any(not(target_arch = "x86_64"), target_os = "linux"))]
+        Self::ticks(anyos_std::sys::uptime_ms() as u64, 1)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +148,7 @@ impl Default for PlatformIoState {
             channel2_reload: 0,
             channel2_start: 0,
             channel2_high: false,
+            pm_clock: PmTimer::default(),
         }
     }
 }
@@ -289,7 +332,7 @@ fn platform_io_read(state: &mut PlatformIoState, port: u16) -> u32 {
     match port {
         0xb002 => state.pm_enable as u32,
         0xb004 => state.power_control as u32,
-        0xb008 => ((anyos_std::sys::uptime_ms() as u64 * 3_579_545 / 1000) as u32) & 0xffffff,
+        0xb008 => state.pm_clock.read(),
         IO_PORT_PIC1_CMD => state.pic1.command as u32,
         IO_PORT_PIC1_DATA => state.pic1.data_read() as u32,
         IO_PORT_PIC2_CMD => state.pic2.command as u32,
@@ -557,6 +600,16 @@ mod tests {
         assert_eq!(state.irq_vector(0), Some(0x20));
     }
 
+    #[test]
+    fn pm_counter_has_fractional_millisecond_precision_and_wraps() {
+        use super::PmTimer;
+        assert_eq!(PmTimer::ticks(300_000, 3_000_000), 357);
+        assert_eq!(PmTimer::ticks(3_000_000_000, 3_000_000), 3_579_545);
+        assert_eq!(
+            PmTimer::ticks(15_000_000_000, 3_000_000),
+            5 * 3_579_545 - 0x1000000
+        );
+    }
     #[test]
     fn guest_reset_and_power_are_distinct() {
         for (port, preparation, reset) in [(0xcf9, 2, 6), (0x92, 2, 3), (0x64, 0x20, 0xfe)] {
