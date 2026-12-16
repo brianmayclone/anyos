@@ -284,7 +284,7 @@ impl IdeController {
     pub(super) fn pending_irqs(&self) -> [Option<u8>; 2] {
         [
             (self.irq && self.control & 2 == 0).then_some(14),
-            self.cd.irq.then_some(15),
+            self.cd.pending_irq().then_some(15),
         ]
     }
 

@@ -15,6 +15,7 @@ pub(super) struct Atapi {
     pub(super) media: IdeStorage,
     registers: [u8; 8],
     control: u8,
+    identify: bool,
     packet: Vec<u8>,
     phase: Vec<u8>,
     cached: Vec<u8>,
@@ -33,6 +34,7 @@ impl Atapi {
             media,
             registers: [0; 8],
             control: 0,
+            identify: false,
             packet: Vec::new(),
             phase: Vec::new(),
             cached: Vec::new(),
@@ -48,6 +50,7 @@ impl Atapi {
         cd
     }
     fn reset(&mut self) {
+        self.identify = false;
         self.cached.clear();
         self.packet.clear();
         self.phase.clear();
@@ -62,8 +65,15 @@ impl Atapi {
     fn selected(&self) -> bool {
         self.registers[6] & 0x10 == 0 && self.blocks() > 0
     }
+
+    // nIEN masks the line while retaining the completion. The regular
+    // status register consumes the request. Alternate status preserves it.
+    pub(super) fn pending_irq(&self) -> bool {
+        self.irq && self.control & 2 == 0
+    }
+
     fn signal(&mut self) {
-        self.irq = self.control & 2 == 0;
+        self.irq = true;
     }
     pub(super) fn read(&mut self, port: u16, width: usize) -> u32 {
         if port == DATA + 6 {
@@ -101,7 +111,14 @@ impl Atapi {
             self.index += n;
             out = &mut out[n..];
             if self.index == self.phase.len() {
-                self.next_phase();
+                if self.identify {
+                    // IDENTIFY PACKET DEVICE uses ordinary ATA PIO data-in.
+                    // Only PACKET commands have a separate status phase.
+                    self.identify = false;
+                    self.registers[7] = STATUS_DRDY;
+                } else {
+                    self.next_phase();
+                }
             }
         }
         out.fill(0);
@@ -113,9 +130,6 @@ impl Atapi {
                 self.reset();
             }
             self.control = byte;
-            if byte & 2 != 0 {
-                self.irq = false;
-            }
             return;
         }
         if port == DATA + 6 {
@@ -139,6 +153,7 @@ impl Atapi {
         } else if port == DATA + 7 {
             self.irq = false;
             self.registers[1] = 0;
+            self.identify = byte == 0xa1;
             self.remaining = 0;
             match byte {
                 0x08 | 0x90 => self.reset(),
@@ -335,6 +350,39 @@ mod tests {
             drive.write(DATA, u16::from_le_bytes(pair.try_into().unwrap()) as u32, 2);
         }
     }
+    #[test]
+    fn mask_does_not_discard_packet_completion() {
+        let mut d = drive();
+        d.write(CONTROL, 2, 1);
+        packet(&mut d, [0; 12], 2048);
+        assert!(!d.pending_irq());
+        assert_eq!(d.read(CONTROL, 1), STATUS_DRDY as u32);
+        d.write(CONTROL, 0, 1);
+        assert!(d.pending_irq());
+        d.write(CONTROL, 2, 1);
+        assert_eq!(d.read(DATA + 7, 1), STATUS_DRDY as u32);
+        d.write(CONTROL, 0, 1);
+        assert!(!d.pending_irq());
+    }
+
+    #[test]
+    fn identify_signals_once_but_packet_has_a_final_status_irq() {
+        let mut d = drive();
+        d.write(DATA + 7, 0xa1, 1);
+        assert!(d.pending_irq());
+        d.read(DATA + 7, 1);
+        d.read_data(&mut [0; 512]);
+        assert!(!d.pending_irq());
+        assert_eq!(d.read(CONTROL, 1), STATUS_DRDY as u32);
+        packet(&mut d, [0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2048);
+        assert!(d.pending_irq());
+        d.read(DATA + 7, 1);
+        assert!(!d.pending_irq());
+        d.read_data(&mut [0; 8]);
+        assert!(d.pending_irq());
+        assert_eq!(d.read(DATA + 2, 1), 3);
+    }
+
     #[test]
     fn reset_identify_inquiry_capacity() {
         let mut d = drive();
