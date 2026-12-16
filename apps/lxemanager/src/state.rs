@@ -32,6 +32,7 @@ impl Operation {
 
 pub struct App {
     pub win: ui::Window,
+    pub details: ui::ScrollView,
     pub icon: ui::ImageView,
     pub title: ui::Label,
     pub body: ui::Label,

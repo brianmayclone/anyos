@@ -4,60 +4,75 @@ use core::sync::atomic::Ordering;
 use libanyui_client as ui;
 use ui::Widget;
 
-const MARGIN: i32 = 24;
-const WIDTH: u32 = WIN_W - 2 * MARGIN as u32;
+const TITLE_BAR: u32 = 28;
+const SCROLLBAR: u32 = 14;
 
-fn label(win: &ui::Window, x: i32, y: i32, size: u32) -> ui::Label {
+struct Placement {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl Placement {
+    fn current(offer: bool) -> Self {
+        let (x, y, w, h) = ui::work_area();
+        let width = WIN_W.min(w.saturating_sub(12)).max(1);
+        let height = WIN_H.min(h.saturating_sub(TITLE_BAR + 12)).max(1);
+        let dx = w.saturating_sub(width);
+        let dy = h.saturating_sub(height + TITLE_BAR);
+        // Keep the first-launch offer near the top right without taking
+        // keyboard focus from the application the user is already using.
+        Self {
+            x: (x + if offer { dx - 18.min(dx / 2) } else { dx / 2 }) as i32,
+            y: (y + if offer { 18.min(dy / 2) } else { dy / 2 }) as i32,
+            width,
+            height,
+        }
+    }
+}
+
+fn label(details: &ui::ScrollView, size: u32) -> ui::Label {
     let l = ui::Label::new("");
-    l.set_position(x, y);
-    l.set_size(WIN_W - x as u32 - MARGIN as u32, size + 10);
     l.set_font_size(size);
     l.set_color(0);
     if size >= 18 {
         l.set_font(1);
     }
-    win.add(&l);
+    details.add(&l);
     l
 }
 
-fn button(win: &ui::Window, x: i32, width: u32) -> ui::Button {
+fn button(win: &ui::Window) -> ui::Button {
     let b = ui::Button::new("");
-    b.set_position(x, WIN_H as i32 - 58);
-    b.set_size(width, 34);
     win.add(&b);
     b
 }
 
 pub fn build(installation: Installation, offer: bool) {
     let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
-    let (x, y) = if offer {
+    if offer {
         flags |= ui::WIN_FLAG_NO_ACTIVATE | ui::WIN_FLAG_NO_MINIMIZE;
-        let (x, y, w, _) = ui::work_area();
-        (
-            (x + w.saturating_sub(WIN_W + 18)) as i32,
-            (y + 18).max(44) as i32,
-        )
-    } else {
-        (-1, -1)
-    };
-    let win = ui::Window::new_with_flags("LXE Manager", x, y, WIN_W, WIN_H, flags);
+    }
+    let p = Placement::current(offer);
+    let win = ui::Window::new_with_flags("LXE Manager", p.x, p.y, p.width, p.height, flags);
+    let details = ui::ScrollView::new();
+    win.add(&details);
     let icon = ui::ImageView::new(36, 36);
-    icon.set_position(MARGIN, 24);
-    win.add(&icon);
-    let title = label(&win, 74, 28, 21);
-    let body = label(&win, MARGIN, 77, 14);
-    let hint = label(&win, MARGIN, 101, 14);
-    let status = label(&win, MARGIN, 139, 13);
+    details.add(&icon);
+    let title = label(&details, 21);
+    let body = label(&details, 14);
+    let hint = label(&details, 14);
+    let status = label(&details, 13);
     let bar = ui::ProgressBar::new(0);
-    bar.set_position(MARGIN, 118);
-    bar.set_size(WIDTH, 11);
-    win.add(&bar);
-    let primary = button(&win, 276, 130);
-    let secondary = button(&win, 158, 108);
-    let remove = button(&win, MARGIN, 110);
+    details.add(&bar);
+    let primary = button(&win);
+    let secondary = button(&win);
+    let remove = button(&win);
     remove.set_text(t("Remove…"));
     set_app(App {
         win,
+        details,
         icon,
         title,
         body,
@@ -80,21 +95,128 @@ pub fn build(installation: Installation, offer: bool) {
     a.secondary.on_click(|_| app().secondary());
     a.remove.on_click(|_| app().confirm());
     a.win.on_close_request(|_| app().close());
+    a.win.on_resize(|_| {
+        // A scale change can leave the logical client size unchanged while
+        // the previous physical origin is now outside the work area.
+        let a = app();
+        let p = Placement::current(a.offer);
+        a.win.resize(p.width, p.height);
+        a.win.move_to(p.x, p.y);
+        a.layout();
+    });
     a.win.on_theme_changed(|_| app().apply_palette());
-    a.win.on_key_down(|key| {
-        if key.keycode == ui::KEY_ESCAPE {
+    a.win.on_key_down(|key| match key.keycode {
+        ui::KEY_PAGE_DOWN | ui::KEY_PAGE_UP => {
+            let details = app().details;
+            let (_, y) = details.scroll_offsets();
+            let step = details.get_size().1.saturating_sub(16).max(1) as i32;
+            let dy = if key.keycode == ui::KEY_PAGE_DOWN {
+                step
+            } else {
+                -step
+            };
+            details.set_scroll_offsets(0, y + dy);
+        }
+        ui::KEY_ESCAPE => {
             if app().mode == ScreenMode::Confirm {
                 app().home();
             } else {
                 app().close();
             }
         }
+        _ => {}
     });
     a.home();
     anyos_std::println!("lxemanager: ui ready (welcome={})", offer);
 }
 
+// Labels render explicit line breaks. Reflow the existing copy on a mode
+// change without re-running a page action or restarting the installer.
+fn paragraph(label: ui::Label, x: i32, y: i32, width: u32, size: u32) -> i32 {
+    let mut buf = [0; 512];
+    let len = label.get_text(&mut buf) as usize;
+    let original = core::str::from_utf8(&buf[..len.min(buf.len())]).unwrap_or("");
+    let text = original.replace('\n', " ");
+    let mut rest = text.as_str();
+    let mut lines = String::new();
+    let mut height = 0;
+    while !rest.is_empty() {
+        let (line, next) = fit(rest, width);
+        if line.is_empty() {
+            break;
+        }
+        if height > 0 {
+            lines.push('\n');
+        }
+        lines.push_str(line);
+        height += size + 2;
+        rest = next;
+    }
+    if original != lines {
+        label.set_text(&lines);
+    }
+    label.set_position(x, y);
+    label.set_size(width, height + 5);
+    y + height as i32
+}
+
 impl App {
+    fn layout(&self) {
+        let (w, h) = self.win.get_size();
+        let compact = w < WIN_W || h < WIN_H;
+        let pad = if compact { 12 } else { 24 };
+        let narrow = w < 394;
+        let action_y = h as i32 - pad - 34;
+        let extra_row = narrow && self.mode == ScreenMode::Manage;
+        let footer_top = action_y - if extra_row { 42 } else { 0 };
+        let primary_w = 130.min((w.saturating_sub(2 * pad as u32)) * 55 / 100);
+        let primary_x = w as i32 - pad - primary_w as i32;
+        let secondary_w = (primary_x - pad - 10).clamp(1, 108);
+        self.primary.set_position(primary_x, action_y);
+        self.primary.set_size(primary_w, 34);
+        self.secondary
+            .set_position(primary_x - 10 - secondary_w, action_y);
+        self.secondary.set_size(secondary_w as u32, 34);
+        self.remove.set_position(pad, footer_top);
+        self.remove.set_size(110, 34);
+
+        // Only the explanatory copy scrolls. A short display must never hide
+        // either choice or put it under the Dock.
+        let progress = self.mode == ScreenMode::Progress;
+        let bottom = if progress { h as i32 } else { footer_top - 6 };
+        self.details.set_size(w, bottom.max(1) as u32);
+        let mut width = w.saturating_sub(2 * pad as u32);
+        if compact {
+            width = width.saturating_sub(SCROLLBAR);
+        }
+        let show_icon = width >= 328 && h >= 140;
+        self.icon.set_visible(show_icon);
+        self.icon.set_position(pad, pad);
+        let indent = if show_icon { 50 } else { 0 };
+        self.title
+            .set_position(pad + indent, if h < 140 { 6 } else { pad + 4 });
+        self.title.set_size(width.saturating_sub(indent as u32), 32);
+        self.title.set_font_size(if compact { 17 } else { 21 });
+        let y = if !compact {
+            77
+        } else if show_icon {
+            56
+        } else if h < 140 {
+            30
+        } else {
+            46
+        };
+        let y = paragraph(self.body, pad, y, width, 14) + 8;
+        self.bar.set_position(pad, y + 8);
+        self.bar.set_size(width, 11);
+        let y = if progress {
+            y + 32
+        } else {
+            paragraph(self.hint, pad, y, width, 14) + if compact { 8 } else { 22 }
+        };
+        paragraph(self.status, pad, y, width, 13);
+    }
+
     // Recolor in place so a live theme change keeps the current step,
     // confirmation, worker status and progress text intact.
     fn apply_palette(&self) {
@@ -133,6 +255,7 @@ impl App {
 
     fn page(&mut self, mode: ScreenMode) {
         self.mode = mode;
+        self.details.set_scroll_offsets(0, 0);
         self.status_error = false;
         self.apply_palette();
         let progress = mode == ScreenMode::Progress;
@@ -193,6 +316,7 @@ impl App {
             self.body
                 .set_text(t("A Linux shell is available through Terminal."));
         }
+        self.layout();
     }
 
     fn confirm(&mut self) {
@@ -207,6 +331,7 @@ impl App {
             .set_text(t("and files stored inside it. Downloaded packages stay."));
         self.primary.set_text(t("Remove LXE"));
         self.secondary.set_text(t("Cancel"));
+        self.layout();
     }
 
     fn decide(&mut self, choice: &str) -> bool {
@@ -216,6 +341,7 @@ impl App {
                 self.status.set_text_color(ui::theme::colors().destructive);
                 self.status
                     .set_text(t("Couldn’t save your choice. Try again."));
+                self.layout();
                 return false;
             }
             self.offer = false;
@@ -245,6 +371,7 @@ impl App {
                     self.start(Operation::Repair);
                 } else if process::launch_app(path, "") == u32::MAX {
                     self.status.set_text(t("Couldn’t open LXE Shell."));
+                    self.layout();
                 } else {
                     ui::quit();
                 }
@@ -277,6 +404,7 @@ impl App {
         self.status
             .set_text(t("You can keep working while this runs."));
         self.bar.set_state(0);
+        self.layout();
         worker::spawn(op);
         self.timer_id = ui::set_timer(175, || app().poll());
     }
@@ -288,10 +416,8 @@ impl App {
             self.page(ScreenMode::Done);
             if WORKER_ERROR.load(Ordering::Acquire) {
                 self.title.set_text(t("LXE setup stopped"));
-                let err = ERROR.read();
-                let (first, rest) = fit(&err, WIDTH);
-                self.body.set_text(first);
-                self.hint.set_text(fit(rest, WIDTH).0);
+                self.body.set_text(&ERROR.read());
+                self.hint.set_text("");
                 self.status.set_text(t("Reopen LXE Manager to try again."));
             } else {
                 if self.active_operation == Operation::Delete {
@@ -308,6 +434,7 @@ impl App {
                 }
             }
             self.primary.set_text(t("Done"));
+            self.layout();
             return;
         }
         let seq = PROGRESS_SEQ.load(Ordering::Acquire);
@@ -323,10 +450,14 @@ impl App {
         }
         self.last_seq = seq;
         self.bar.set_state(pct);
-        self.body
-            .set_text(&format!("{}%  ·  {}", pct, fit(&phase, WIDTH - 65).0));
+        let width = self.bar.get_size().0;
+        self.body.set_text(&format!(
+            "{}%  ·  {}",
+            pct,
+            fit(&phase, width.saturating_sub(65)).0
+        ));
         self.status.set_text(if eta.is_empty() {
-            fit(&detail, WIDTH).0
+            fit(&detail, width).0
         } else {
             &eta
         });
