@@ -1123,43 +1123,60 @@ fn inject_pending_device_irqs(
     instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
 ) -> Result<bool, AsldError> {
+    // Latch routed edges before considering the running CPU's IF and
+    // priority. Linux may assign the two IDE channels to different CPUs.
+    let [timer, ps2, rtc] = instance
+        .platform_io
+        .pending_irqs(anyos_std::sys::uptime_ms());
+    let [ata, cd] = instance.ide.pending_irqs();
+    let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
+    let net = instance.e1000.interrupt_pending().then_some(E1000_IRQ);
+    let gpu = instance
+        .virtio_gpu
+        .irq_pending
+        .then_some(virtio::VIRTIO_GPU_IRQ);
+    let mut pic = None;
+    for line in [timer, ps2, rtc, serial, ata, cd, net, gpu]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(route) = instance.apic.route(line) {
+            if smp::route_device(
+                instance.vcpu_id as usize,
+                &mut instance.apic.lapic,
+                &mut instance.processors,
+                route,
+            ) {
+                ack_device_irq(instance, line);
+            }
+        } else if instance.vcpu_id == 0 && pic.is_none() {
+            pic = instance
+                .platform_io
+                .irq_vector(line)
+                .map(|vector| (line, vector));
+        }
+    }
     if inject_pending_local_apic_irq(instance, vcpu)? {
         return Ok(true);
     }
-    if instance.vcpu_id != 0 {
-        return Ok(false);
-    }
-    if inject_pending_serial_irq(instance, vcpu)? {
-        return Ok(true);
-    }
-    if inject_pending_platform_irq(instance, vcpu)? {
-        return Ok(true);
-    }
-    if let Some(line) = instance.ide.pending_irq() {
-        if inject_device_irq(instance, vcpu, line)? {
-            instance.ide.ack_irq(line);
+    if let Some((line, vector)) = pic {
+        if deliver_interrupt(instance, vcpu, vector, false)? {
+            ack_device_irq(instance, line);
             return Ok(true);
         }
-    }
-    if instance.e1000.interrupt_pending() {
-        return inject_device_irq(instance, vcpu, E1000_IRQ);
     }
     Ok(false)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn inject_pending_serial_irq(
-    instance: &mut VmInstance,
-    vcpu: &libavm::AvmVcpu,
-) -> Result<bool, AsldError> {
-    if !instance.serial.pending_irq() {
-        return Ok(false);
+fn ack_device_irq(instance: &mut VmInstance, line: u8) {
+    match line {
+        SERIAL_IRQ => instance.serial.ack_irq(),
+        14 | 15 => instance.ide.ack_irq(line),
+        virtio::VIRTIO_GPU_IRQ => instance.virtio_gpu.irq_pending = false,
+        E1000_IRQ => {} // Level set by the NIC until the guest reads ICR.
+        _ => instance.platform_io.ack_irq(line),
     }
-    let ok = inject_device_irq(instance, vcpu, SERIAL_IRQ)?;
-    if ok {
-        instance.serial.ack_irq();
-    }
-    Ok(ok)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1175,36 +1192,6 @@ fn inject_pending_local_apic_irq(
         return Ok(false);
     };
     deliver_interrupt(instance, vcpu, vector, true)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn inject_pending_platform_irq(
-    instance: &mut VmInstance,
-    vcpu: &libavm::AvmVcpu,
-) -> Result<bool, AsldError> {
-    let lines = instance.platform_io.pending_irqs(anyos_std::sys::uptime_ms());
-    for irq in lines.into_iter().flatten() {
-        if inject_device_irq(instance, vcpu, irq)? {
-            instance.platform_io.ack_irq(irq);
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn inject_device_irq(
-    instance: &mut VmInstance,
-    vcpu: &libavm::AvmVcpu,
-    irq: u8,
-) -> Result<bool, AsldError> {
-    if let Some(vector) = instance.apic.irq_vector(irq) {
-        return deliver_interrupt(instance, vcpu, vector, true);
-    }
-    if let Some(vector) = instance.platform_io.irq_vector(irq) {
-        return deliver_interrupt(instance, vcpu, vector, false);
-    }
-    Ok(false)
 }
 
 #[cfg(not(target_os = "linux"))]

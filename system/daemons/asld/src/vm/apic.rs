@@ -9,6 +9,8 @@ const LAPIC_ID: u32 = 0x20;
 const LAPIC_VERSION: u32 = 0x30;
 const LAPIC_TPR: u32 = 0x80;
 const LAPIC_EOI: u32 = 0xb0;
+const LAPIC_LDR: u32 = 0xd0;
+const LAPIC_DFR: u32 = 0xe0;
 const LAPIC_SVR: u32 = 0xf0;
 const LAPIC_ICR_LOW: u32 = 0x300;
 const LAPIC_ICR_HIGH: u32 = 0x310;
@@ -44,6 +46,8 @@ pub(super) struct ApicState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LocalApicState {
     pub(super) id: u32,
+    logical_id: u8,
+    flat_destinations: bool,
     tpr: u32,
     irr: [u32; 8],
     isr: [u32; 8],
@@ -70,7 +74,7 @@ struct IoApicState {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-struct IoApicRedirectionEntry {
+pub(super) struct IoApicRedirectionEntry {
     low: u32,
     high: u32,
 }
@@ -88,6 +92,8 @@ impl Default for LocalApicState {
     fn default() -> Self {
         Self {
             id: 0,
+            logical_id: 0,
+            flat_destinations: true,
             tpr: 0,
             irr: [0; 8],
             isr: [0; 8],
@@ -119,6 +125,36 @@ impl Default for IoApicState {
 }
 
 impl IoApicRedirectionEntry {
+    pub(super) fn vector(self) -> u8 {
+        self.low as u8
+    }
+
+    pub(super) fn lowest_priority(self) -> bool {
+        (self.low >> 8) & 7 == 1
+    }
+
+    pub(super) fn targets(self, cpu: &LocalApicState) -> bool {
+        let dest = (self.high >> 24) as u8;
+        if dest == 0xff {
+            return true;
+        }
+        if self.low & (1 << 11) == 0 {
+            return cpu.id == dest as u32;
+        }
+        if cpu.flat_destinations {
+            cpu.logical_id & dest != 0
+        } else {
+            cpu.logical_id >> 4 == dest >> 4 && cpu.logical_id & dest & 0x0f != 0
+        }
+    }
+
+    // Level-triggered lines may remain asserted until the guest driver
+    // services the device. Wait for EOI before presenting the same level.
+    pub(super) fn awaiting_eoi(self, cpu: &LocalApicState) -> bool {
+        let vector = self.vector() as usize;
+        self.low & (1 << 15) != 0 && cpu.isr[vector / 32] & (1 << (vector % 32)) != 0
+    }
+
     const fn masked() -> Self {
         Self {
             low: IOAPIC_REDIR_MASKED,
@@ -128,16 +164,19 @@ impl IoApicRedirectionEntry {
 }
 
 impl ApicState {
-    pub(super) fn irq_vector(&self, irq: u8) -> Option<u8> {
+    pub(super) fn route(&self, irq: u8) -> Option<IoApicRedirectionEntry> {
         // The PC chipset wires the PIT to pin 2. Accept identity mappings
         // too when no override is installed by the guest.
         if irq == 0 {
-            self.ioapic
-                .irq_vector(2)
-                .or_else(|| self.ioapic.irq_vector(0))
+            self.ioapic.route(2).or_else(|| self.ioapic.route(0))
         } else {
-            self.ioapic.irq_vector(irq)
+            self.ioapic.route(irq)
         }
+    }
+
+    #[cfg(test)]
+    fn irq_vector(&self, irq: u8) -> Option<u8> {
+        self.route(irq).map(IoApicRedirectionEntry::vector)
     }
 
     pub(super) fn pending_local_irq(&mut self) -> Option<u8> {
@@ -196,6 +235,14 @@ fn lapic_read(state: &LocalApicState, reg: u32) -> u32 {
         LAPIC_VERSION => 0x14 | (5 << 16),
         LAPIC_TPR => state.tpr,
         LAPIC_EOI => 0,
+        LAPIC_LDR => (state.logical_id as u32) << 24,
+        LAPIC_DFR => {
+            if state.flat_destinations {
+                u32::MAX
+            } else {
+                0x0fff_ffff
+            }
+        }
         0x100..=0x170 => state.isr[((reg - 0x100) >> 4) as usize],
         0x200..=0x270 => state.irr[((reg - 0x200) >> 4) as usize],
         LAPIC_SVR => state.svr,
@@ -216,6 +263,8 @@ fn lapic_write(state: &mut LocalApicState, reg: u32, value: u32) {
     match reg {
         LAPIC_TPR => state.tpr = value,
         LAPIC_EOI => state.eoi(),
+        LAPIC_LDR => state.logical_id = (value >> 24) as u8,
+        LAPIC_DFR => state.flat_destinations = value >> 28 == 15,
         LAPIC_SVR => state.svr = value,
         LAPIC_ICR_LOW => state.icr_low = value,
         LAPIC_ICR_HIGH => state.icr_high = value,
@@ -243,11 +292,11 @@ impl LocalApicState {
         self.irr[(vector / 32) as usize] &= !(1u32 << (vector % 32));
         self.isr[(vector / 32) as usize] |= 1u32 << (vector % 32);
     }
+    pub(super) fn priority(&self) -> u8 {
+        (self.tpr as u8 >> 4).max(Self::highest(&self.isr).unwrap_or(0) >> 4)
+    }
     pub(super) fn eligible(&self, vector: u8, cr8: u8) -> bool {
-        let priority = (self.tpr as u8 >> 4)
-            .max(cr8)
-            .max(Self::highest(&self.isr).unwrap_or(0) >> 4);
-        vector >> 4 > priority
+        vector >> 4 > self.priority().max(cr8)
     }
     pub(super) fn pending_ipi(&self) -> Option<u8> {
         Self::highest(&self.irr)
@@ -432,17 +481,12 @@ impl IoApicState {
         }
     }
 
-    fn irq_vector(&self, irq: u8) -> Option<u8> {
+    fn route(&self, irq: u8) -> Option<IoApicRedirectionEntry> {
         let entry = self.redir.get(irq as usize)?;
-        if entry.low & IOAPIC_REDIR_MASKED != 0 {
+        if entry.low & IOAPIC_REDIR_MASKED != 0 || (entry.low >> 8) & 7 > 1 {
             return None;
         }
-        let vector = (entry.low & 0xff) as u8;
-        if vector == 0 {
-            None
-        } else {
-            Some(vector)
-        }
+        (entry.vector() >= 16).then_some(*entry)
     }
 
     fn redir_index(&self, reg: u8) -> Option<(usize, bool)> {
@@ -509,6 +553,37 @@ mod tests {
 
         mmio_write(&mut state, IOAPIC_MMIO_BASE, 0x10 + 11 * 2);
         assert_eq!(mmio_read(&mut state, IOAPIC_MMIO_BASE + 0x10), 0x2b);
+    }
+
+    #[test]
+    fn ioapic_logical_destinations_respect_flat_and_cluster_modes() {
+        let mut state = ApicState::default();
+        mmio_write(&mut state, LAPIC_MMIO_BASE + 0xd0, 0x42000000);
+        mmio_write(&mut state, IOAPIC_MMIO_BASE, 0x13);
+        mmio_write(&mut state, IOAPIC_MMIO_BASE + 0x10, 0x02000000);
+        mmio_write(&mut state, IOAPIC_MMIO_BASE, 0x12);
+        mmio_write(&mut state, IOAPIC_MMIO_BASE + 0x10, 0x921);
+        let entry = state.route(1).unwrap();
+        assert!(entry.lowest_priority() && entry.targets(&state.lapic));
+        mmio_write(&mut state, LAPIC_MMIO_BASE + 0xe0, 0);
+        assert!(!entry.targets(&state.lapic));
+        mmio_write(&mut state, IOAPIC_MMIO_BASE, 0x13);
+        mmio_write(&mut state, IOAPIC_MMIO_BASE + 0x10, 0x43000000);
+        assert!(state.route(1).unwrap().targets(&state.lapic));
+    }
+
+    #[test]
+    fn level_irq_waits_for_eoi_while_an_edge_can_latch() {
+        let mut state = ApicState::default();
+        mmio_write(&mut state, IOAPIC_MMIO_BASE, 0x10 + 11 * 2);
+        mmio_write(&mut state, IOAPIC_MMIO_BASE + 0x10, 0x802b);
+        let level = state.route(11).unwrap();
+        state.lapic.accept(0x2b);
+        assert!(level.awaiting_eoi(&state.lapic));
+        mmio_write(&mut state, IOAPIC_MMIO_BASE + 0x10, 0x2b);
+        assert!(!state.route(11).unwrap().awaiting_eoi(&state.lapic));
+        mmio_write(&mut state, LAPIC_MMIO_BASE + 0xb0, 0);
+        assert!(!level.awaiting_eoi(&state.lapic));
     }
 
     #[test]

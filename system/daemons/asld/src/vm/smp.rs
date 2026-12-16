@@ -46,6 +46,50 @@ fn destination(icr: u32, high: u32, from: u32, to: u32) -> bool {
     }
 }
 
+/// The current CPU's LAPIC lives in ApicState while the others are parked
+/// in Processor. Queue the edge even when IF is clear or the target is halted.
+pub(super) fn route_device(
+    current: usize,
+    active: &mut LocalApicState,
+    processors: &mut [Processor],
+    route: super::apic::IoApicRedirectionEntry,
+) -> bool {
+    let mut best = None;
+    let mut delivered = false;
+    for (id, cpu) in processors.iter_mut().enumerate() {
+        if cpu.waiting_for_sipi {
+            continue;
+        }
+        let lapic = if id == current {
+            &mut *active
+        } else {
+            &mut cpu.lapic
+        };
+        if !route.targets(lapic) || route.awaiting_eoi(lapic) {
+            continue;
+        }
+        if route.lowest_priority() {
+            let candidate = (lapic.priority(), id);
+            if best.is_none_or(|old| candidate < old) {
+                best = Some(candidate);
+            }
+        } else {
+            lapic.raise(route.vector());
+            delivered = true;
+        }
+    }
+    if let Some((_, id)) = best {
+        let lapic = if id == current {
+            active
+        } else {
+            &mut processors[id].lapic
+        };
+        lapic.raise(route.vector());
+        delivered = true;
+    }
+    delivered
+}
+
 #[cfg(not(target_os = "linux"))]
 pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), AsldError> {
     let mode = (icr >> 8) & 7;
@@ -113,6 +157,53 @@ pub(super) fn schedule(vm: &mut VmInstance) {
         vm.vcpu_handle = vm.processors[next].handle;
         break;
     }
+}
+
+#[test]
+fn ioapic_edges_follow_parked_and_active_cpus() {
+    use super::{apic::*, exit_reason, VmExitInfo};
+    let mut apic = ApicState::default();
+    let mut cpus = [0, 1].map(|id| {
+        let mut lapic = LocalApicState::default();
+        lapic.id = id;
+        Processor {
+            handle: id as u64,
+            lapic,
+            msrs: MsrState::default(),
+            waiting_for_sipi: false,
+            halted: true,
+        }
+    });
+    let mut write = |address, value| {
+        apic_mmio_action(
+            &mut apic,
+            &VmExitInfo {
+                reason: exit_reason::EPT_VIOLATION,
+                guest_phys_addr: address,
+                io_data: value,
+                access_size: 4,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    // Linux may steer the ATAPI IRQ 15 to the application processor.
+    write(IOAPIC_MMIO_BASE, 0x2f);
+    write(IOAPIC_MMIO_BASE + 0x10, 1 << 24);
+    write(IOAPIC_MMIO_BASE, 0x2e);
+    write(IOAPIC_MMIO_BASE + 0x10, 0x23);
+    let route = apic.route(15).unwrap();
+    cpus[1].waiting_for_sipi = true;
+    assert!(!route_device(0, &mut apic.lapic, &mut cpus, route));
+    cpus[1].waiting_for_sipi = false;
+    assert!(route_device(0, &mut apic.lapic, &mut cpus, route));
+    assert_eq!(apic.lapic.pending_ipi(), None);
+    assert_eq!(cpus[1].lapic.pending_ipi(), Some(0x23));
+    core::mem::swap(&mut cpus[1].lapic, &mut apic.lapic);
+    apic.lapic.accept(0x23);
+    assert!(route_device(1, &mut apic.lapic, &mut cpus, route));
+    assert_eq!(apic.lapic.pending_ipi(), Some(0x23));
+    assert_eq!(cpus[1].lapic.pending_ipi(), None);
 }
 
 #[test]

@@ -35,7 +35,7 @@ const COMMON_QUEUE_USED_HI: u64 = 0x34;
 const VIRTIO_F_VERSION_1: u64 = 1 << 32;
 const QUEUE_COUNT: usize = 2;
 const QUEUE_SIZE: u16 = 64;
-const VIRTIO_GPU_IRQ: u8 = 10;
+pub(super) const VIRTIO_GPU_IRQ: u8 = 10;
 
 const VIRTQ_DESC_F_NEXT: u16 = 1;
 const VIRTQ_DESC_F_WRITE: u16 = 2;
@@ -62,6 +62,7 @@ pub(super) struct VirtioGpuDevice {
     status: u8,
     queue_select: u16,
     isr_status: u8,
+    pub(super) irq_pending: bool,
     queues: [VirtQueueState; QUEUE_COUNT],
     resources: Vec<GpuResource>,
     scanout_resource_id: u32,
@@ -116,6 +117,7 @@ impl Default for VirtioGpuDevice {
             status: 0,
             queue_select: 0,
             isr_status: 0,
+            irq_pending: false,
             queues: [VirtQueueState {
                 size: QUEUE_SIZE,
                 enabled: false,
@@ -176,6 +178,7 @@ impl VirtioGpuDevice {
         if offset == ISR_OFFSET {
             let status = self.isr_status as u32;
             self.isr_status = 0;
+            self.irq_pending = false;
             return status;
         }
         if (DEVICE_OFFSET..DEVICE_OFFSET + 0x10).contains(&offset) {
@@ -609,9 +612,7 @@ pub(super) fn handle_virtio_gpu_exit(
         super::mmio::complete_mmio_read(vcpu, &prepared, value)?;
     }
     super::vcpu::advance_guest_rip(vcpu, prepared.instruction_len())?;
-    if action.interrupt {
-        let _ = super::inject_device_irq(instance, vcpu, VIRTIO_GPU_IRQ)?;
-    }
+    instance.virtio_gpu.irq_pending |= action.interrupt;
     Ok(true)
 }
 

@@ -281,14 +281,16 @@ impl IdeController {
     #[cfg(target_os = "linux")]
     pub(super) fn close(&self) {}
 
-    pub(super) fn pending_irq(&self) -> Option<u8> {
-        if self.irq && self.control & 2 == 0 {
-            Some(14)
-        } else if self.cd.irq {
-            Some(15)
-        } else {
-            None
-        }
+    pub(super) fn pending_irqs(&self) -> [Option<u8>; 2] {
+        [
+            (self.irq && self.control & 2 == 0).then_some(14),
+            self.cd.irq.then_some(15),
+        ]
+    }
+
+    #[cfg(test)]
+    fn pending_irq(&self) -> Option<u8> {
+        self.pending_irqs().into_iter().flatten().next()
     }
     pub(super) fn ack_irq(&mut self, line: u8) {
         if line == 14 {
@@ -1006,6 +1008,18 @@ mod tests {
             }
             _ => panic!("expected memory disk"),
         }
+    }
+
+    #[test]
+    fn primary_disk_and_cd_edges_are_independent() {
+        let mut d = IdeController::disabled();
+        d.irq = true;
+        d.cd.irq = true;
+        assert_eq!(d.pending_irqs(), [Some(14), Some(15)]);
+        d.ack_irq(15);
+        assert_eq!(d.pending_irqs(), [Some(14), None]);
+        d.ack_irq(14);
+        assert_eq!(d.pending_irqs(), [None, None]);
     }
 
     #[test]
