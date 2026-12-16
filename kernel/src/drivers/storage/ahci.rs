@@ -2240,9 +2240,12 @@ pub fn init_and_register(pci: &PciDevice) {
                 );
             }
 
-            // Enable interrupts on this port too
-            let port_ie = (1u32 << 0) | (1 << 30) | (1 << 31);
-            port_write(mmio_base, extra_port, PORT_IE, port_ie);
+            // The extra port is polled. IDENTIFY can leave DHRS pending
+            // before the port has been published in extra_disks. Enabling
+            // DHRE there traps the boot CPU in a repeated MSI interrupt.
+            port_write(mmio_base, extra_port, PORT_IE, 0);
+            port_write(mmio_base, extra_port, PORT_IS, u32::MAX);
+            mmio_write32(mmio_base, REG_IS, 1 << extra_port);
 
             // Store in controller state
             if let Some(ahci) = AHCI.as_mut() {
@@ -2424,16 +2427,13 @@ fn init_secondary_controller(pci: &PciDevice) {
             );
         }
 
-        // Enable interrupts (MSI for this device)
-        let port_ie = (1u32 << 0) | (1 << 30) | (1 << 31);
-        port_write(mmio_base, port, PORT_IE, port_ie);
+        // A secondary controller also uses only polled command slots.
+        // The primary HBA interrupt handler cannot acknowledge this HBA.
+        port_write(mmio_base, port, PORT_IE, 0);
+        port_write(mmio_base, port, PORT_IS, u32::MAX);
+        mmio_write32(mmio_base, REG_IS, 1 << port);
         let ghc2 = mmio_read32(mmio_base, REG_GHC);
-        mmio_write32(mmio_base, REG_GHC, ghc2 | GHC_IE);
-        let msi_vector = crate::drivers::pci_msi::enable_msi(pci);
-        if let Some(vec) = msi_vector {
-            crate::drivers::pci_msi::register_msi_handler(vec, ahci_msi_handler);
-            crate::serial_println!("  AHCI secondary: MSI vector {} registered", vec);
-        }
+        mmio_write32(mmio_base, REG_GHC, ghc2 & !GHC_IE);
 
         // Assign disk_id: primary=0, extras on primary controller use 1+, so
         // secondary controllers start after the primary's extra disks.

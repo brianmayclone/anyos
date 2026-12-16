@@ -27,7 +27,7 @@
 //!
 //! All DMA structures are allocated from contiguous physical pages.
 //! The controller is mapped into virtual address space at
-//! [`XHCI_MMIO_BASE`] (16 pages = 64 KiB).
+//! a dynamically allocated uncacheable mapping (16 pages = 64 KiB).
 //!
 //! ## Ring layout (per-slot, per-endpoint)
 //!
@@ -53,15 +53,11 @@
 use super::*;
 use crate::arch::x86::pit::delay_ms;
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
-use crate::memory::address::{PhysAddr, VirtAddr};
+use crate::memory::address::PhysAddr;
 use crate::memory::{physical, virtual_mem};
 
 // ── MMIO virtual address ──────────────────────────────────────────────────────
 
-/// Virtual address for xHCI MMIO registers.
-/// Placed after the kdrv extern region at 0xFFFF_FFFF_D00A_0000,
-/// before VMMDev at 0xFFFF_FFFF_D012_0000.
-const XHCI_MMIO_BASE: u64 = 0xFFFF_FFFF_D010_0000;
 const XHCI_MMIO_PAGES: usize = 16; // 64 KiB
 
 // ── Capability register offsets (from MMIO base) ─────────────────────────────
@@ -1047,17 +1043,16 @@ pub fn init_controller(pci: &PciDevice) {
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
     pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
 
-    // Map MMIO
-    for i in 0..XHCI_MMIO_PAGES {
-        let virt = XHCI_MMIO_BASE + (i as u64) * 4096;
-        let phys = phys_base + (i as u64) * 4096;
-        virtual_mem::map_page(VirtAddr(virt), PhysAddr(phys), 0x03);
-    }
-    let mmio_base = XHCI_MMIO_BASE;
-
-    // ── Read capability registers ─────────────────────────────────
-    let caplength = rd8(mmio_base, CAP_CAPLENGTH) as u32;
-    let hciversion = rd32(mmio_base, CAP_HCIVERSION) >> 16;
+    // A fixed address here previously replaced the LAPIC mapping, so
+    // starting the first AP failed as soon as an xHCI device was present.
+    let Some(mmio) = virtual_mem::map_mmio(PhysAddr::new(phys_base), XHCI_MMIO_PAGES) else {
+        crate::serial_println!("  xHCI: MMIO allocation failed");
+        return;
+    };
+    let mmio_base=mmio.as_u64();
+    let cap_header=rd32(mmio_base,CAP_CAPLENGTH);
+    let caplength=cap_header & 0xff;
+    let hciversion=cap_header>>16;
     let hcsparams1 = rd32(mmio_base, CAP_HCSPARAMS1);
     let hcsparams2 = rd32(mmio_base, CAP_HCSPARAMS2);
     let hccparams1 = rd32(mmio_base, CAP_HCCPARAMS1);
