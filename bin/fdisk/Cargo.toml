@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libvolume = { path = "../../libs/libvolume" }
 anyos_std = { path = "../../libs/stdlib" }
 
 [profile.dev]

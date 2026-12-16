@@ -722,6 +722,7 @@ dependencies = [
  "anyos_std",
  "corefs-core",
  "libcorefs-tools",
+ "libvolume",
 ]
 
 [[package]]
@@ -1004,6 +1005,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libvolume",
 ]
 
 [[package]]
@@ -1116,6 +1118,7 @@ name = "fdisk"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libvolume",
 ]
 
 [[package]]
@@ -1858,6 +1861,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libvolume"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "corefs-core",
+]
+
+[[package]]
 name = "libwebview"
 version = "0.1.0"
 dependencies = [
@@ -2070,6 +2081,7 @@ dependencies = [
  "anyos_std",
  "corefs-core",
  "libcorefs-tools",
+ "libvolume",
 ]
 
 [[package]]
@@ -2077,6 +2089,7 @@ name = "mkfs_exfat"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libvolume",
 ]
 
 [[package]]

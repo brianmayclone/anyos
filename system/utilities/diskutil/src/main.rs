@@ -1,1529 +1,720 @@
-//! Disk Utility — GParted-style partition manager for anyOS.
-
+//! Native disk and volume manager. Reads inventory on the UI thread, but
+//! delegates both preview and execution to the same offline editor as the
+//! terminal. A preview is tied to one immutable selection and command.
 #![no_std]
 #![no_main]
 
-use anyos_std::partition::partition_type_name;
-use anyos_std::sys;
-use anyos_std::{format, i18n, vec, String, Vec};
+use anyos_std::{format, fs, ipc, process, vec, String, Vec};
 use libanyui_client as ui;
-use ui::{ColumnDef, Widget, ALIGN_LEFT, ALIGN_RIGHT, DOCK_BOTTOM, DOCK_FILL, DOCK_LEFT, DOCK_TOP};
+use libvolume::{
+    guest::{inventory, probe, Raw},
+    table::Table,
+    Device, Result,
+};
+use ui::Widget;
 
 anyos_std::entry!(main);
 
-const WIN_W: u32 = 900;
-const WIN_H: u32 = 600;
-const SIDEBAR_W: u32 = 200;
-const BAR_H: u32 = 80;
-
-const COL_EXFAT: u32 = 0xFF5856D6;
-const COL_FAT32: u32 = 0xFF34C759;
-const COL_FAT16: u32 = 0xFFFF9500;
-const COL_LINUX: u32 = 0xFFFF3B30;
-const COL_ESP: u32 = 0xFFFFCC00;
-const COL_FREE: u32 = 0xFF6E6E73;
-const COL_NTFS: u32 = 0xFF30B0C7;
-const COL_SWAP: u32 = 0xFFAF52DE;
-const ACCENT: u32 = 0xFF007AFF;
-
-const MAX_SIDEBAR_DISKS: usize = 8;
-const MAX_MOUNTS: usize = 32;
-
-// ── Data ────────────────────────────────────────────────────────────────────
-
-fn read_u64_le(buf: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes([
-        buf[off],
-        buf[off + 1],
-        buf[off + 2],
-        buf[off + 3],
-        buf[off + 4],
-        buf[off + 5],
-        buf[off + 6],
-        buf[off + 7],
-    ])
-}
-
-fn type_color(t: u8) -> u32 {
-    match t {
-        0x07 => COL_EXFAT,
-        0x0B | 0x0C => COL_FAT32,
-        0x04 | 0x06 | 0x0E => COL_FAT16,
-        0x83 => COL_LINUX,
-        0x82 => COL_SWAP,
-        0xEF => COL_ESP,
-        0x00 => COL_FREE,
-        _ => 0xFF8E8E93,
-    }
-}
-
-/// Convert disk_id to Linux-style device letter: 0 → 'a', 1 → 'b', …
-fn disk_letter(disk_id: u8) -> char {
-    if disk_id < 26 {
-        (b'a' + disk_id) as char
-    } else {
-        '?'
-    }
-}
-
-fn format_size(sectors: u64) -> String {
-    let bytes = sectors * 512;
-    if bytes >= 1024 * 1024 * 1024 {
-        let g = bytes / (1024 * 1024 * 1024);
-        let f = (bytes % (1024 * 1024 * 1024)) * 10 / (1024 * 1024 * 1024);
-        format!("{}.{} GB", g, f)
-    } else if bytes >= 1024 * 1024 {
-        let m = bytes / (1024 * 1024);
-        let f = (bytes % (1024 * 1024)) * 10 / (1024 * 1024);
-        format!("{}.{} MB", m, f)
-    } else if bytes >= 1024 {
-        format!("{} KB", bytes / 1024)
-    } else {
-        format!("{} B", bytes)
-    }
-}
-
-fn format_size_short(sectors: u64) -> String {
-    let bytes = sectors * 512;
-    if bytes >= 1024 * 1024 * 1024 {
-        let g = bytes / (1024 * 1024 * 1024);
-        let f = (bytes % (1024 * 1024 * 1024)) * 10 / (1024 * 1024 * 1024);
-        format!("{}.{} G", g, f)
-    } else if bytes >= 1024 * 1024 {
-        format!("{} M", bytes / (1024 * 1024))
-    } else {
-        format!("{} K", bytes / 1024)
-    }
-}
-
-#[derive(Clone)]
-struct DiskInfo {
-    disk_id: u8,
-    total_sectors: u64,
-}
-
-#[derive(Clone)]
-struct PartInfo {
-    index: u8,
-    ptype: u8,
-    bootable: bool,
-    start_lba: u64,
-    size_sectors: u64,
-}
-
-/// A display row — either a real partition or an unallocated gap.
-struct DisplayRow {
-    name: String,
-    fs_type: String,
-    ptype: u8,
-    mount_point: String,
-    flags: String,
-    start_lba: u64,
-    end_lba: u64,
-    size_sectors: u64,
-    is_free: bool,
-    part_index: Option<u8>,
-}
-
-fn load_disks() -> Vec<DiskInfo> {
-    let mut buf = [0u8; 32 * 16];
-    let count = sys::disk_list(&mut buf);
-    let mut disks = Vec::new();
-    for i in 0..count as usize {
-        let off = i * 32;
-        if buf[off + 2] == 0xFF {
-            disks.push(DiskInfo {
-                disk_id: buf[off + 1],
-                total_sectors: read_u64_le(&buf, off + 12),
-            });
-        }
-    }
-    disks
-}
-
-fn load_partitions(disk_id: u32) -> Vec<PartInfo> {
-    let mut buf = [0u8; 32 * 8];
-    let count = sys::disk_partitions(disk_id, &mut buf);
-    let mut parts = Vec::new();
-    if count == u32::MAX || count == 0 {
-        return parts;
-    }
-    for i in 0..count as usize {
-        let off = i * 32;
-        parts.push(PartInfo {
-            index: buf[off],
-            ptype: buf[off + 1],
-            bootable: buf[off + 2] != 0,
-            start_lba: read_u64_le(&buf, off + 4),
-            size_sectors: read_u64_le(&buf, off + 12),
-        });
-    }
-    parts.sort_by_key(|p| p.start_lba);
-    parts
-}
-
-/// Load current mounts as (mount_path, fs_type_str) pairs.
-fn load_mounts() -> Vec<(String, String)> {
-    let mut buf = [0u8; 4096];
-    let n = anyos_std::fs::list_mounts(&mut buf);
-    let mut mounts = Vec::new();
-    if n == 0 || n == u32::MAX {
-        return mounts;
-    }
-    let text = core::str::from_utf8(&buf[..n as usize]).unwrap_or("");
-    for line in text.split('\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let mut parts = line.splitn(3, '\t');
-        let path = parts.next().unwrap_or("");
-        let fs = parts.next().unwrap_or("");
-        if !path.is_empty() {
-            mounts.push((String::from(path), String::from(fs)));
-        }
-    }
-    mounts
-}
-
-/// Build display rows: partitions + unallocated gaps between them.
-fn build_display_rows(
-    disk: &DiskInfo,
-    parts: &[PartInfo],
-    mounts: &[(String, String)],
-) -> Vec<DisplayRow> {
-    let mut rows = Vec::new();
-    let total = disk.total_sectors;
-    // Start cursor at the first partition's start or standard 2048 alignment
-    let first_usable: u64 = if !parts.is_empty() {
-        parts[0].start_lba.min(2048)
-    } else {
-        2048
-    };
-    let mut cursor = first_usable;
-
-    for p in parts {
-        // Gap before this partition?
-        if p.start_lba > cursor {
-            let gap = p.start_lba - cursor;
-            rows.push(DisplayRow {
-                name: String::from("unallocated"),
-                fs_type: String::from("unallocated"),
-                ptype: 0x00,
-                mount_point: String::new(),
-                flags: String::new(),
-                start_lba: cursor,
-                end_lba: p.start_lba - 1,
-                size_sectors: gap,
-                is_free: true,
-                part_index: None,
-            });
-        }
-
-        // The partition itself
-        let part_name = format!("sd{}{}", disk_letter(disk.disk_id), p.index + 1);
-        let dev_path = format!("/dev/sd{}{}", disk_letter(disk.disk_id), p.index + 1);
-
-        // Find mount point
-        let mp = mounts
-            .iter()
-            .find(|(_, _)| {
-                // Simple heuristic: check if any mount contains our device name
-                // Real implementation would match device to mount
-                false
-            })
-            .map(|(p, _)| p.clone())
-            .unwrap_or_default();
-
-        let mut flags = String::new();
-        if p.bootable {
-            flags = String::from("boot");
-        }
-
-        rows.push(DisplayRow {
-            name: part_name,
-            fs_type: String::from(partition_type_name(p.ptype)),
-            ptype: p.ptype,
-            mount_point: mp,
-            flags,
-            start_lba: p.start_lba,
-            end_lba: p.start_lba + p.size_sectors - 1,
-            size_sectors: p.size_sectors,
-            is_free: false,
-            part_index: Some(p.index),
-        });
-
-        cursor = p.start_lba + p.size_sectors;
-    }
-
-    // Trailing free space
-    if cursor < total {
-        let gap = total - cursor;
-        rows.push(DisplayRow {
-            name: String::from("unallocated"),
-            fs_type: String::from("unallocated"),
-            ptype: 0x00,
-            mount_point: String::new(),
-            flags: String::new(),
-            start_lba: cursor,
-            end_lba: total - 1,
-            size_sectors: gap,
-            is_free: true,
-            part_index: None,
-        });
-    }
-
-    rows
-}
-
-fn find_free_space(disk: &DiskInfo, parts: &[PartInfo]) -> Option<(u64, u64)> {
-    let start: u64 = 2048;
-    let end = disk.total_sectors;
-    let mut used: Vec<(u64, u64)> = parts
-        .iter()
-        .map(|p| (p.start_lba, p.start_lba + p.size_sectors))
-        .collect();
-    used.sort_by_key(|&(s, _)| s);
-    let mut c = start;
-    for &(s, e) in &used {
-        if c < s {
-            return Some((c, s - c));
-        }
-        if e > c {
-            c = e;
-        }
-    }
-    if c < end {
-        Some((c, end - c))
-    } else {
-        None
-    }
-}
-
-// ── Draw ────────────────────────────────────────────────────────────────────
-
-fn draw_bar(canvas: &ui::Canvas, w: u32, h: u32, disk: &DiskInfo, rows: &[DisplayRow]) {
-    let tc = ui::theme::colors();
-    canvas.clear(tc.window_bg);
-    if rows.is_empty() {
-        canvas.fill_rect(4, 4, w - 8, h - 8, COL_FREE);
-        canvas.draw_text(
-            (w / 2 - 40) as i32,
-            (h / 2 - 6) as i32,
-            0xFFCCCCCC,
-            0,
-            11,
-            "No partitions",
-        );
-        return;
-    }
-    let total = disk.total_sectors.max(1);
-    let m = 4u32;
-    let iw = (w - m * 2) as u64;
-    let ih = h - m * 2;
-    let gap_px = 2u32; // gap between segments
-
-    for (i, row) in rows.iter().enumerate() {
-        let px = m as i32 + (row.start_lba * iw / total) as i32;
-        let mut pw = ((row.size_sectors * iw / total) as u32).max(8);
-        // Leave gap between segments
-        if i + 1 < rows.len() && pw > gap_px * 2 {
-            pw -= gap_px;
-        }
-
-        let color = type_color(row.ptype);
-        canvas.fill_rect(px, m as i32, pw, ih, color);
-
-        // Draw border for better separation
-        if !row.is_free {
-            let darker = darken_color(color, 30);
-            canvas.draw_rect(px, m as i32, pw, ih, darker, 1);
-        }
-
-        // Draw label on segment if wide enough
-        if pw > 60 {
-            let label = if row.is_free {
-                format!("unallocated\n{}", format_size_short(row.size_sectors))
+fn capacity(n: u64) -> String {
+    for (unit, scale) in [
+        ("TiB", 1u64 << 31),
+        ("GiB", 1 << 21),
+        ("MiB", 1 << 11),
+        ("KiB", 2),
+    ] {
+        if n >= scale {
+            let frac = (n % scale) * 10 / scale;
+            return if frac == 0 {
+                format!("{} {}", n / scale, unit)
             } else {
-                format!("{}\n{}", row.name, format_size_short(row.size_sectors))
+                format!("{}.{} {}", n / scale, frac, unit)
             };
-            // Split into two lines
-            let line1_end = label.find('\n').unwrap_or(label.len());
-            let line1 = &label[..line1_end];
-            let line2 = if line1_end < label.len() {
-                &label[line1_end + 1..]
-            } else {
-                ""
-            };
-
-            let text_color = if row.is_free { 0xFFAAAAAA } else { 0xFFFFFFFF };
-            let tx = px + 6;
-            let ty = m as i32 + (ih as i32 / 2) - 12;
-            canvas.draw_text(tx, ty, text_color, 0, 11, line1);
-            if !line2.is_empty() {
-                canvas.draw_text(tx, ty + 14, text_color, 2, 10, line2);
-            }
-        } else if pw > 30 {
-            // Just show size
-            let text_color = if row.is_free { 0xFFAAAAAA } else { 0xFFFFFFFF };
-            canvas.draw_text(
-                px + 4,
-                m as i32 + (ih as i32 / 2) - 5,
-                text_color,
-                2,
-                9,
-                &format_size_short(row.size_sectors),
-            );
         }
     }
+    format!("{} B", n * 512)
+}
+fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() && *c != '|')
+        .take(32)
+        .collect()
+}
+struct Row {
+    dev: Option<Device>,
+    start: u64,
+    sectors: u64,
+    max: u64,
+    system: bool,
+    active: bool,
+    format: &'static str,
 }
 
-fn darken_color(c: u32, amount: u32) -> u32 {
-    let a = c & 0xFF000000;
-    let r = ((c >> 16) & 0xFF).saturating_sub(amount);
-    let g = ((c >> 8) & 0xFF).saturating_sub(amount);
-    let b = (c & 0xFF).saturating_sub(amount);
-    a | (r << 16) | (g << 8) | b
+struct Job {
+    tid: u32,
+    pipe: u32,
+    result: Vec<u8>,
+    command: String,
+    apply: bool,
+}
+struct Window {
+    devices: Vec<Device>,
+    rows: Vec<Row>,
+    disk: Option<Device>,
+    gpt: bool,
+    editable: bool,
+    mounted: bool,
+    disk_picker: ui::DropDown,
+    refresh: ui::Button,
+    header: ui::Label,
+    capacity: ui::Label,
+    summary: ui::Label,
+    bar: ui::Canvas,
+    grid: ui::DataGrid,
+    selected: ui::Label,
+    detail: ui::Label,
+    size: ui::TextField,
+    resize: ui::Button,
+    format: ui::DropDown,
+    erase: ui::Button,
+    remove: ui::Button,
+    mount: ui::Button,
+    boot: ui::Button,
+    status: ui::Label,
+    confirm: ui::Button,
+    cancel: ui::Button,
+    preview: Option<String>,
+    job: Option<Job>,
+    ticks: u32,
+    theme: u32,
+}
+static mut WINDOW: Option<Window> = None;
+fn app() -> &'static mut Window {
+    unsafe { WINDOW.as_mut().unwrap() }
 }
 
-fn add_legend(row: &ui::FlowPanel, name: &str, color: u32) {
-    let dot = ui::View::new();
-    dot.set_size(10, 10);
-    dot.set_color(color);
-    dot.set_margin(0, 3, 4, 0);
-    row.add(&dot);
-    let lbl = ui::Label::new(name);
-    lbl.set_size(60, 14);
-    lbl.set_font_size(10);
-    lbl.set_color(ui::theme::colors().text_secondary);
-    lbl.set_margin(0, 2, 10, 0);
-    row.add(&lbl);
+fn place<T: Widget>(parent: &impl Widget, widget: T, x: i32, y: i32, width: u32, height: u32) -> T {
+    let c = ui::Control::from_id(widget.id());
+    c.set_position(x, y);
+    c.set_size(width, height);
+    ui::Control::from_id(parent.id()).add_child(widget.id());
+    widget
 }
-
-fn write_le32_buf(b: &mut [u8], o: usize, v: u32) {
-    b[o] = v as u8;
-    b[o + 1] = (v >> 8) as u8;
-    b[o + 2] = (v >> 16) as u8;
-    b[o + 3] = (v >> 24) as u8;
-}
-fn write_le16_buf(b: &mut [u8], o: usize, v: u16) {
-    b[o] = v as u8;
-    b[o + 1] = (v >> 8) as u8;
-}
-fn write_le64_buf(b: &mut [u8], o: usize, v: u64) {
-    for i in 0..8 {
-        b[o + i] = (v >> (i * 8)) as u8;
+fn label(
+    parent: &impl Widget,
+    text: &str,
+    x: i32,
+    y: i32,
+    width: u32,
+    size: u32,
+    bold: bool,
+) -> ui::Label {
+    let l = place(parent, ui::Label::new(text), x, y, width, size + 9);
+    l.set_font_size(size);
+    if bold {
+        l.set_font(1);
     }
+    l.set_text_color(if bold {
+        ui::theme::colors().text
+    } else {
+        ui::theme::colors().text_secondary
+    });
+    l
 }
-
-// ── Main ────────────────────────────────────────────────────────────────────
-
 fn main() {
     if !ui::init() {
         return;
     }
-    i18n::init();
-    let tc = ui::theme::colors();
-    let win = ui::Window::new("Disk Utility", -1, -1, WIN_W, WIN_H);
-
-    // ── Menu ──
-    let mut mb = ui::MenuBarBuilder::new()
-        .menu("File")
-        .item(1, "Refresh", 0)
-        .separator()
-        .item(2, "Quit", 0)
-        .end_menu()
-        .menu("Partition")
-        .item(10, "New...", 0)
-        .item(11, "Delete", 0)
-        .separator()
-        .item(12, "Format as exFAT", 0)
-        .item(13, "Format as FAT32", 0)
-        .separator()
-        .item(14, "Set Boot Flag", 0)
-        .item(15, "Clear Boot Flag", 0)
-        .end_menu()
-        .menu("Device")
-        .item(20, "Rescan Disks", 0)
-        .end_menu();
-    let menu = ui::MenuBar::set(win.id(), mb.build());
-
-    // ── Toolbar ──
-    let toolbar = ui::Toolbar::new();
-    toolbar.set_dock(DOCK_TOP);
-    toolbar.set_size(WIN_W, 46);
-    toolbar.set_color(ui::theme::darken(tc.window_bg, 10));
-    toolbar.set_padding(8, 6, 8, 6);
-    win.add(&toolbar);
-
-    let btn_rescan = toolbar.add_icon_button("");
-    btn_rescan.set_size(34, 34);
-    btn_rescan.set_system_icon("refresh", ui::IconType::Outline, 0xFFCCCCCC, 20);
-    btn_rescan.set_tooltip("Rescan disks");
-    toolbar.add_separator();
-
-    let btn_new = toolbar.add_icon_button("");
-    btn_new.set_size(34, 34);
-    btn_new.set_system_icon("circle-plus", ui::IconType::Outline, 0xFFCCCCCC, 20);
-    btn_new.set_tooltip("New partition");
-
-    let btn_delete = toolbar.add_icon_button("");
-    btn_delete.set_size(34, 34);
-    btn_delete.set_system_icon("trash", ui::IconType::Outline, 0xFFFF6B6B, 20);
-    btn_delete.set_tooltip("Delete partition");
-
-    toolbar.add_separator();
-
-    let btn_format = toolbar.add_icon_button("");
-    btn_format.set_size(34, 34);
-    btn_format.set_system_icon("device-floppy", ui::IconType::Outline, 0xFFCCCCCC, 20);
-    btn_format.set_tooltip("Format partition");
-
-    toolbar.add_separator();
-
-    let btn_boot = toolbar.add_icon_button("");
-    btn_boot.set_size(34, 34);
-    btn_boot.set_system_icon("flag", ui::IconType::Outline, 0xFFCCCCCC, 20);
-    btn_boot.set_tooltip("Toggle boot flag");
-
-    toolbar.add_separator();
-
-    let btn_info = toolbar.add_icon_button("");
-    btn_info.set_size(34, 34);
-    btn_info.set_system_icon("info-circle", ui::IconType::Outline, 0xFFCCCCCC, 20);
-    btn_info.set_tooltip("Partition info");
-
-    // ── Sidebar: disk list ──
-    let sidebar = ui::View::new();
-    sidebar.set_dock(DOCK_LEFT);
-    sidebar.set_size(SIDEBAR_W, WIN_H);
-    sidebar.set_color(ui::theme::darken(tc.window_bg, 12));
-    win.add(&sidebar);
-
-    let side_title = ui::Label::new("Disks");
-    side_title.set_position(14, 8);
-    side_title.set_size(170, 20);
-    side_title.set_font_size(13);
-    side_title.set_color(ui::theme::darken(tc.window_bg, 12));
-    side_title.set_text_color(0xFF888888);
-    sidebar.add(&side_title);
-
-    let side_div = ui::Divider::new();
-    side_div.set_position(10, 30);
-    side_div.set_size(SIDEBAR_W - 20, 1);
-    sidebar.add(&side_div);
-
-    // Disk entries — each has a button (name) + label (size + partition count)
-    let mut disk_buttons: [ui::Button; MAX_SIDEBAR_DISKS] =
-        core::array::from_fn(|_| ui::Button::new(""));
-    let mut disk_info_labels: [ui::Label; MAX_SIDEBAR_DISKS] =
-        core::array::from_fn(|_| ui::Label::new(""));
-
-    let sidebar_bg = ui::theme::darken(tc.window_bg, 12);
-    let selected_bg = ui::theme::darken(tc.window_bg, 2);
-
-    for i in 0..MAX_SIDEBAR_DISKS {
-        let y = 38 + i as i32 * 52;
-        let ref btn = disk_buttons[i];
-        btn.set_position(6, y);
-        btn.set_size(SIDEBAR_W - 12, 46);
-        btn.set_color(sidebar_bg);
-        btn.set_text_color(0xFFFFFFFF);
-        btn.set_font_size(13);
-        btn.set_visible(false);
-        sidebar.add(btn);
-
-        let ref lbl = disk_info_labels[i];
-        lbl.set_position(14, y + 26);
-        lbl.set_size(SIDEBAR_W - 24, 16);
-        lbl.set_font_size(10);
-        lbl.set_color(sidebar_bg);
-        lbl.set_text_color(0xFF999999);
-        lbl.set_visible(false);
-        sidebar.add(lbl);
-    }
-
-    // ── Status bar ──
-    let status_bar = ui::View::new();
-    status_bar.set_dock(DOCK_BOTTOM);
-    status_bar.set_size(WIN_W, 26);
-    status_bar.set_color(ui::theme::darken(tc.window_bg, 6));
-    win.add(&status_bar);
-    let info_label = ui::Label::new("");
-    info_label.set_position(12, 5);
-    info_label.set_size(680, 16);
-    info_label.set_font_size(11);
-    info_label.set_color(ui::theme::darken(tc.window_bg, 6));
-    info_label.set_text_color(0xFF999999);
-    status_bar.add(&info_label);
-
-    // ── Main content ──
-    let content = ui::View::new();
-    content.set_dock(DOCK_FILL);
-    content.set_color(tc.window_bg);
-    win.add(&content);
-
-    let cw = WIN_W - SIDEBAR_W;
-
-    // Partition bar (visual representation)
-    let bar_card = ui::Card::new();
-    bar_card.set_position(12, 10);
-    bar_card.set_size(cw - 24, BAR_H + 8);
-    content.add(&bar_card);
-    let canvas = ui::Canvas::new(cw - 32, BAR_H);
-    canvas.set_position(4, 4);
-    bar_card.add(&canvas);
-
-    // Legend row
-    let legend = ui::FlowPanel::new();
-    legend.set_position(12, (BAR_H + 24) as i32);
-    legend.set_size(cw - 24, 18);
-    content.add(&legend);
-    add_legend(&legend, "exFAT", COL_EXFAT);
-    add_legend(&legend, "NTFS", COL_NTFS);
-    add_legend(&legend, "FAT32", COL_FAT32);
-    add_legend(&legend, "FAT16", COL_FAT16);
-    add_legend(&legend, "Linux", COL_LINUX);
-    add_legend(&legend, "swap", COL_SWAP);
-    add_legend(&legend, "EFI", COL_ESP);
-    add_legend(&legend, "Free", COL_FREE);
-
-    // Partition grid (table)
-    let grid_top = BAR_H + 48;
-    let grid_card = ui::Card::new();
-    grid_card.set_position(12, grid_top as i32);
-    grid_card.set_size(cw - 24, WIN_H - 46 - 26 - grid_top - 16);
-    content.add(&grid_card);
-
-    let grid_h = WIN_H - 46 - 26 - grid_top - 28;
-    let grid = ui::DataGrid::new(cw - 34, grid_h);
-    grid.set_position(5, 5);
-    grid.set_row_height(24);
-    grid.set_header_height(28);
+    let w = ui::Window::new_with_flags(
+        "Disk Utility",
+        -1,
+        -1,
+        808,
+        548,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
+    );
+    w.set_color(ui::theme::colors().window_bg);
+    let header = label(&w, "Storage", 22, 17, 260, 22, true);
+    let disk_picker = place(&w, ui::DropDown::new("No disks"), 302, 16, 374, 32);
+    let refresh = place(&w, ui::Button::new("Refresh"), 686, 16, 100, 32);
+    let overview = place(&w, ui::Card::new(), 20, 62, 768, 102);
+    let capacity = label(&overview, "", 18, 11, 266, 16, true);
+    let summary = label(&overview, "", 280, 13, 468, 13, false);
+    summary.set_text_align(ui::TEXT_ALIGN_RIGHT);
+    let bar = place(&overview, ui::Canvas::new(730, 46), 19, 42, 730, 46);
+    let grid = place(&w, ui::DataGrid::new(768, 158), 20, 178, 768, 158);
     grid.set_columns(&[
-        ColumnDef::new("Partition").width(110).align(ALIGN_LEFT),
-        ColumnDef::new("File System").width(100).align(ALIGN_LEFT),
-        ColumnDef::new("Mount Point").width(100).align(ALIGN_LEFT),
-        ColumnDef::new("Flags").width(60).align(ALIGN_LEFT),
-        ColumnDef::new("Size").width(90).align(ALIGN_RIGHT),
-        ColumnDef::new("Start LBA").width(90).align(ALIGN_RIGHT),
-        ColumnDef::new("End LBA").width(90).align(ALIGN_RIGHT),
+        ui::ColumnDef::new("Volume").width(176),
+        ui::ColumnDef::new("Format").width(94),
+        ui::ColumnDef::new("Capacity").width(106),
+        ui::ColumnDef::new("Available").width(114),
+        ui::ColumnDef::new("Location").width(275),
     ]);
-    grid_card.add(&grid);
-
-    // Context menu for grid rows
-    let ctx_menu = ui::ContextMenu::new(
-        "New Partition...|Format as exFAT|Format as FAT32|Delete Partition|Toggle Boot Flag|Partition Info"
+    grid.set_row_height(32);
+    grid.set_header_height(28);
+    let controls = place(&w, ui::Card::new(), 20, 350, 768, 126);
+    let selected = label(&controls, "", 18, 11, 476, 16, true);
+    let detail = label(&controls, "", 18, 38, 478, 12, false);
+    let mount = place(&controls, ui::Button::new("Mount"), 618, 16, 132, 32);
+    let boot = place(&controls, ui::Button::new("Boot flag"), 506, 16, 102, 32);
+    let size = place(&controls, ui::TextField::new(), 18, 76, 108, 32);
+    size.set_max_length(9);
+    size.set_placeholder("Size");
+    label(&controls, "MiB", 133, 82, 32, 12, false);
+    let resize = place(&controls, ui::Button::new("Resize…"), 166, 76, 112, 32);
+    let format = place(
+        &controls,
+        ui::DropDown::new("exFAT|CoreFS"),
+        316,
+        76,
+        128,
+        32,
     );
-    grid.set_context_menu(&ctx_menu);
-
-    // ── Create Partition Panel (hidden by default, overlays grid) ──
-    let create_panel = ui::View::new();
-    create_panel.set_position(12, grid_top as i32);
-    create_panel.set_size(cw - 24, WIN_H - 46 - 26 - grid_top - 16);
-    create_panel.set_color(tc.window_bg);
-    create_panel.set_visible(false);
-    content.add(&create_panel);
-
-    let cp_title = ui::Label::new("Create New Partition");
-    cp_title.set_position(16, 12);
-    cp_title.set_size(300, 24);
-    cp_title.set_font_size(15);
-    cp_title.set_color(tc.window_bg);
-    cp_title.set_text_color(0xFFFFFFFF);
-    create_panel.add(&cp_title);
-
-    let cp_free_label = ui::Label::new("Free space: --");
-    cp_free_label.set_position(16, 42);
-    cp_free_label.set_size(400, 16);
-    cp_free_label.set_font_size(12);
-    cp_free_label.set_color(tc.window_bg);
-    cp_free_label.set_text_color(0xFF999999);
-    create_panel.add(&cp_free_label);
-
-    // Size slider
-    let cp_size_label = ui::Label::new("Partition size:");
-    cp_size_label.set_position(16, 76);
-    cp_size_label.set_size(120, 16);
-    cp_size_label.set_font_size(12);
-    cp_size_label.set_color(tc.window_bg);
-    cp_size_label.set_text_color(0xFFCCCCCC);
-    create_panel.add(&cp_size_label);
-
-    let cp_slider = ui::Slider::new(100);
-    cp_slider.set_position(16, 100);
-    cp_slider.set_size(cw - 220, 20);
-    create_panel.add(&cp_slider);
-
-    let cp_size_value = ui::Label::new("-- MB");
-    cp_size_value.set_position((cw - 190) as i32, 100);
-    cp_size_value.set_size(160, 18);
-    cp_size_value.set_font_size(13);
-    cp_size_value.set_color(tc.window_bg);
-    cp_size_value.set_text_color(0xFFFFFFFF);
-    create_panel.add(&cp_size_value);
-
-    // Size text input
-    let cp_size_input = ui::TextField::new();
-    cp_size_input.set_position(16, 136);
-    cp_size_input.set_size(140, 28);
-    cp_size_input.set_placeholder("Size in MB");
-    create_panel.add(&cp_size_input);
-
-    let cp_mb_label = ui::Label::new("MB");
-    cp_mb_label.set_position(162, 142);
-    cp_mb_label.set_size(30, 16);
-    cp_mb_label.set_font_size(12);
-    cp_mb_label.set_color(tc.window_bg);
-    cp_mb_label.set_text_color(0xFFCCCCCC);
-    create_panel.add(&cp_mb_label);
-
-    // Type selector
-    let cp_type_label = ui::Label::new("Filesystem type:");
-    cp_type_label.set_position(220, 136);
-    cp_type_label.set_size(120, 16);
-    cp_type_label.set_font_size(12);
-    cp_type_label.set_color(tc.window_bg);
-    cp_type_label.set_text_color(0xFFCCCCCC);
-    create_panel.add(&cp_type_label);
-
-    let cp_type_seg = ui::SegmentedControl::new("exFAT|FAT32|Linux");
-    cp_type_seg.set_position(220, 156);
-    cp_type_seg.set_size(220, 28);
-    create_panel.add(&cp_type_seg);
-
-    // Buttons
-    let cp_btn_create = ui::Button::new("Create");
-    cp_btn_create.set_position((cw - 24 - 190) as i32, 205);
-    cp_btn_create.set_size(86, 32);
-    create_panel.add(&cp_btn_create);
-
-    let cp_btn_cancel = ui::Button::new("Cancel");
-    cp_btn_cancel.set_position((cw - 24 - 96) as i32, 205);
-    cp_btn_cancel.set_size(86, 32);
-    create_panel.add(&cp_btn_cancel);
-
-    // ── IDs for cross-closure access ──
-    let create_panel_id = Widget::id(&create_panel);
-    let grid_card_id = Widget::id(&grid_card);
-    let cp_free_label_id = Widget::id(&cp_free_label);
-    let cp_size_value_id = Widget::id(&cp_size_value);
-    let cp_slider_id = Widget::id(&cp_slider);
-
-    // ── State ──
-    static mut DISK_IDX: usize = 0;
-    static mut DISKS: Option<Vec<DiskInfo>> = None;
-    static mut PARTS: Option<Vec<PartInfo>> = None;
-    static mut DISPLAY_ROWS: Option<Vec<DisplayRow>> = None;
-    static mut FREE_START: u64 = 0;
-    static mut FREE_SECTORS: u64 = 0;
-
-    let disks = load_disks();
-    let parts = if !disks.is_empty() {
-        load_partitions(disks[0].disk_id as u32)
-    } else {
-        Vec::new()
-    };
-    let mounts = load_mounts();
-    let bar_w = cw - 32;
-
-    update_sidebar(
-        &disk_buttons,
-        &disk_info_labels,
-        &disks,
-        &parts,
-        0,
-        sidebar_bg,
-        selected_bg,
-    );
-    let drows = if !disks.is_empty() {
-        build_display_rows(&disks[0], &parts, &mounts)
-    } else {
-        Vec::new()
-    };
-    update_ui(
-        &info_label,
-        &canvas,
-        &grid,
-        bar_w,
-        BAR_H,
-        &disks,
-        0,
-        &parts,
-        &drows,
-    );
-
+    format.set_selected_index(0);
+    let erase = place(&controls, ui::Button::new("Format…"), 454, 76, 112, 32);
+    let remove = place(&controls, ui::Button::new("Delete…"), 618, 76, 132, 32);
+    let status = label(&w, "", 23, 502, 760, 13, false);
+    let cancel = place(&w, ui::Button::new("Cancel"), 586, 494, 88, 34);
+    let confirm = place(&w, ui::Button::new("Apply"), 684, 494, 102, 34);
     unsafe {
-        DISKS = Some(disks);
-        PARTS = Some(parts);
-        DISPLAY_ROWS = Some(drows);
-    }
-
-    // ── Sidebar disk click handlers ──
-    for i in 0..MAX_SIDEBAR_DISKS {
-        disk_buttons[i].on_click(move |_| unsafe {
-            let d = DISKS.as_ref().unwrap();
-            if i < d.len() {
-                DISK_IDX = i;
-                let p = load_partitions(d[i].disk_id as u32);
-                let m = load_mounts();
-                let drows = build_display_rows(&d[i], &p, &m);
-                update_sidebar(
-                    &disk_buttons,
-                    &disk_info_labels,
-                    d,
-                    &p,
-                    i,
-                    sidebar_bg,
-                    selected_bg,
-                );
-                update_ui(&info_label, &canvas, &grid, bar_w, BAR_H, d, i, &p, &drows);
-                DISPLAY_ROWS = Some(drows);
-                PARTS = Some(p);
-            }
+        WINDOW = Some(Window {
+            devices: Vec::new(),
+            rows: Vec::new(),
+            disk: None,
+            gpt: false,
+            editable: false,
+            mounted: false,
+            disk_picker,
+            refresh,
+            header,
+            capacity,
+            summary,
+            bar,
+            grid,
+            selected,
+            detail,
+            size,
+            resize,
+            format,
+            erase,
+            remove,
+            mount,
+            boot,
+            status,
+            confirm,
+            cancel,
+            preview: None,
+            job: None,
+            ticks: 0,
+            theme: 0,
         });
     }
-
-    // ── Rescan ──
-    let rescan = move || unsafe {
-        let new = load_disks();
-        if DISK_IDX >= new.len() {
-            DISK_IDX = 0;
-        }
-        let p = if !new.is_empty() {
-            sys::partition_rescan(new[DISK_IDX].disk_id as u32);
-            load_partitions(new[DISK_IDX].disk_id as u32)
-        } else {
-            Vec::new()
-        };
-        let m = load_mounts();
-        let drows = if !new.is_empty() {
-            build_display_rows(&new[DISK_IDX], &p, &m)
-        } else {
-            Vec::new()
-        };
-        DISKS = Some(new);
-        let d = DISKS.as_ref().unwrap();
-        update_sidebar(
-            &disk_buttons,
-            &disk_info_labels,
-            d,
-            &p,
-            DISK_IDX,
-            sidebar_bg,
-            selected_bg,
-        );
-        update_ui(
-            &info_label,
-            &canvas,
-            &grid,
-            bar_w,
-            BAR_H,
-            d,
-            DISK_IDX,
-            &p,
-            &drows,
-        );
-        DISPLAY_ROWS = Some(drows);
-        PARTS = Some(p);
-    };
-    btn_rescan.on_click(move |_| {
-        rescan();
-    });
-
-    // ── New partition: show create panel ──
-    let show_create_panel = move || unsafe {
-        let disks = DISKS.as_ref().unwrap();
-        let parts = PARTS.as_ref().unwrap();
-        if disks.is_empty() {
+    let a = app();
+    w.on_close(|_| ui::quit());
+    a.disk_picker.on_selection_changed(|e| {
+        let a = app();
+        if a.busy() {
             return;
         }
-        if parts.len() >= 4 {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Warning,
-                "Maximum 4 partitions (MBR limit).",
-                None,
-            );
-            return;
-        }
-        let disk = &disks[DISK_IDX];
-        match find_free_space(disk, parts) {
-            Some((start, size)) => {
-                FREE_START = start;
-                FREE_SECTORS = size;
-                let mb = size * 512 / (1024 * 1024);
-                ui::marshal_set_text(
-                    cp_free_label_id,
-                    &format!(
-                        "Free space: {} (starting at LBA {})",
-                        format_size(size),
-                        start
-                    ),
-                );
-                ui::marshal_set_text(cp_size_value_id, &format!("{} MB", mb));
-                ui::marshal_set_state(cp_slider_id, 100);
-                cp_size_input.set_text(&format!("{}", mb));
-                ui::marshal_set_visible(grid_card_id, false);
-                ui::marshal_set_visible(create_panel_id, true);
-            }
-            None => {
-                ui::MessageBox::show(
-                    ui::MessageBoxType::Warning,
-                    "No free space available on this disk.",
-                    None,
-                );
-            }
-        }
-    };
-    btn_new.on_click(move |_| {
-        show_create_panel();
+        a.disk = a
+            .devices
+            .iter()
+            .filter(|d| d.index.is_none())
+            .nth(e.index as usize)
+            .cloned();
+        a.show_disk();
     });
-
-    // ── Slider changes update size display ──
-    cp_slider.on_value_changed(move |e| unsafe {
-        let max_mb = FREE_SECTORS * 512 / (1024 * 1024);
-        let mb = (max_mb as u64 * e.value as u64 / 100).max(1);
-        ui::marshal_set_text(cp_size_value_id, &format!("{} MB", mb));
-        cp_size_input.set_text(&format!("{}", mb));
-    });
-
-    // ── Create button ──
-    cp_btn_create.on_click(move |_| {
-        unsafe {
-            let disks = DISKS.as_ref().unwrap();
-            if disks.is_empty() {
-                return;
-            }
-            let disk = &disks[DISK_IDX];
-
-            let mut input_buf = [0u8; 32];
-            let input_len = cp_size_input.get_text(&mut input_buf);
-            let input_str = core::str::from_utf8(&input_buf[..input_len as usize]).unwrap_or("");
-            let mb: u64 = input_str.trim().parse().unwrap_or(0);
-            if mb == 0 {
-                ui::MessageBox::show(
-                    ui::MessageBoxType::Warning,
-                    "Enter a valid size in MB.",
-                    None,
-                );
-                return;
-            }
-
-            let sectors = (mb * (1024 * 1024) / 512).min(FREE_SECTORS);
-            if sectors == 0 {
-                return;
-            }
-
-            let ptype: u8 = match cp_type_seg.get_state() {
-                1 => 0x0C, // FAT32
-                2 => 0x83, // Linux
-                _ => 0x07, // exFAT/NTFS
-            };
-
-            // Find first free MBR slot (0-3)
-            let parts = PARTS.as_ref().unwrap();
-            let mut used_slots = [false; 4];
-            for p in parts.iter() {
-                if (p.index as usize) < 4 {
-                    used_slots[p.index as usize] = true;
-                }
-            }
-            let slot = match used_slots.iter().position(|&u| !u) {
-                Some(s) => s as u8,
-                None => {
-                    ui::MessageBox::show(
-                        ui::MessageBoxType::Warning,
-                        "No free MBR partition slots (max 4).",
-                        None,
-                    );
-                    return;
-                }
-            };
-
-            let mut entry = [0u8; 16];
-            entry[0] = slot; // partition index (0-3)
-            entry[1] = ptype; // filesystem type
-            entry[2] = 0x01; // bootable flag (1=yes, kernel checks != 0)
-            write_le32_buf(&mut entry, 4, FREE_START as u32);
-            write_le32_buf(&mut entry, 8, sectors as u32);
-            sys::partition_create(disk.disk_id as u32, &entry);
-            sys::partition_rescan(disk.disk_id as u32);
-
-            let p = load_partitions(disk.disk_id as u32);
-            let m = load_mounts();
-            let drows = build_display_rows(disk, &p, &m);
-
-            ui::marshal_set_visible(create_panel_id, false);
-            ui::marshal_set_visible(grid_card_id, true);
-
-            let d = DISKS.as_ref().unwrap();
-            update_ui(
-                &info_label,
-                &canvas,
-                &grid,
-                bar_w,
-                BAR_H,
-                d,
-                DISK_IDX,
-                &p,
-                &drows,
-            );
-            DISPLAY_ROWS = Some(drows);
-            PARTS = Some(p);
+    a.grid.on_selection_changed(|_| {
+        let a = app();
+        if !a.busy() {
+            a.select();
         }
     });
-
-    // ── Cancel button ──
-    cp_btn_cancel.on_click(move |_| {
-        ui::marshal_set_visible(create_panel_id, false);
-        ui::marshal_set_visible(grid_card_id, true);
+    a.refresh.on_click(|_| app().reload(true));
+    a.mount.on_click(|_| app().request("mount"));
+    a.resize.on_click(|_| app().request("resize"));
+    a.erase.on_click(|_| app().request("format"));
+    a.remove.on_click(|_| app().request("delete"));
+    a.boot.on_click(|_| app().request("boot"));
+    a.cancel.on_click(|_| {
+        let a = app();
+        a.preview = None;
+        a.select();
+        a.notice("Preview discarded. No changes were made.", false);
     });
-
-    // ── Delete partition ──
-    let do_delete = move || unsafe {
-        let disks = DISKS.as_ref().unwrap();
-        let parts = PARTS.as_ref().unwrap();
-        let drows = DISPLAY_ROWS.as_ref().unwrap();
-        if disks.is_empty() || parts.is_empty() {
-            return;
+    a.confirm.on_click(|_| {
+        let a = app();
+        if let Some(cmd) = a.preview.take() {
+            a.start(cmd, true);
         }
-        let disk = &disks[DISK_IDX];
-        let sel = grid.selected_row();
-        if sel == u32::MAX || (sel as usize) >= drows.len() {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Warning,
-                "Select a partition to delete.",
-                None,
-            );
-            return;
-        }
-        let row = &drows[sel as usize];
-        if row.is_free {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Warning,
-                "Cannot delete unallocated space.",
-                None,
-            );
-            return;
-        }
-        let pidx = match row.part_index {
-            Some(i) => i,
-            None => return,
-        };
-
-        let msg = format!(
-            "Delete partition {} ({})?\n\nAll data will be permanently lost!",
-            row.name,
-            format_size(row.size_sectors)
-        );
-        ui::MessageBox::show(ui::MessageBoxType::Warning, &msg, Some("Delete"));
-
-        sys::partition_delete(disk.disk_id as u32, pidx as u32);
-        sys::partition_rescan(disk.disk_id as u32);
-
-        let p = load_partitions(disk.disk_id as u32);
-        let m = load_mounts();
-        let dr = build_display_rows(disk, &p, &m);
-        let d = DISKS.as_ref().unwrap();
-        update_ui(
-            &info_label,
-            &canvas,
-            &grid,
-            bar_w,
-            BAR_H,
-            d,
-            DISK_IDX,
-            &p,
-            &dr,
-        );
-        DISPLAY_ROWS = Some(dr);
-        PARTS = Some(p);
-    };
-    btn_delete.on_click(move |_| {
-        do_delete();
     });
-
-    // ── Format partition ──
-    let do_format_exfat = move || unsafe {
-        let disks = DISKS.as_ref().unwrap();
-        let drows = DISPLAY_ROWS.as_ref().unwrap();
-        if disks.is_empty() {
-            return;
-        }
-        let disk = &disks[DISK_IDX];
-        let sel = grid.selected_row();
-        if sel == u32::MAX || (sel as usize) >= drows.len() {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Warning,
-                "Select a partition to format.",
-                None,
-            );
-            return;
-        }
-        let row = &drows[sel as usize];
-        if row.is_free {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Warning,
-                "Cannot format unallocated space. Create a partition first.",
-                None,
-            );
-            return;
-        }
-        let msg = format!(
-            "Format {} ({}) as exFAT?\n\nAll data on this partition will be permanently erased!",
-            row.name,
-            format_size(row.size_sectors)
-        );
-        ui::MessageBox::show(ui::MessageBoxType::Warning, &msg, Some("Format as exFAT"));
-        format_partition_exfat(disk.disk_id, row.start_lba as u32, row.size_sectors as u32);
+    if ui::set_timer_raw(125, poll, 0) == 0 {
         ui::MessageBox::show(
-            ui::MessageBoxType::Info,
-            "Partition formatted successfully as exFAT.",
-            None,
+            ui::MessageBoxType::Warning,
+            "Could not start the disk monitor.",
+            Some("Disk Utility"),
         );
-    };
-    btn_format.on_click(move |_| {
-        do_format_exfat();
-    });
-
-    // ── Toggle boot flag ──
-    let do_toggle_boot = move || {
-        unsafe {
-            let disks = DISKS.as_ref().unwrap();
-            let parts = PARTS.as_ref().unwrap();
-            let drows = DISPLAY_ROWS.as_ref().unwrap();
-            if disks.is_empty() {
-                return;
-            }
-            let disk = &disks[DISK_IDX];
-            let sel = grid.selected_row();
-            if sel == u32::MAX || (sel as usize) >= drows.len() {
-                ui::MessageBox::show(ui::MessageBoxType::Warning, "Select a partition.", None);
-                return;
-            }
-            let row = &drows[sel as usize];
-            if row.is_free {
-                return;
-            }
-            let pidx = match row.part_index {
-                Some(i) => i,
-                None => return,
-            };
-
-            // Read MBR, toggle boot flag on partition entry, write back
-            let mut mbr = [0u8; 512];
-            sys::disk_read(disk.disk_id as u32, 0, 1, &mut mbr);
-            let entry_off = 0x1BE + (pidx as usize) * 16;
-            if entry_off + 16 <= 512 {
-                mbr[entry_off] = if mbr[entry_off] == 0x80 { 0x00 } else { 0x80 };
-                sys::disk_write(disk.disk_id as u32, 0, 1, &mbr);
-            }
-            sys::partition_rescan(disk.disk_id as u32);
-
-            let p = load_partitions(disk.disk_id as u32);
-            let m = load_mounts();
-            let dr = build_display_rows(disk, &p, &m);
-            let d = DISKS.as_ref().unwrap();
-            update_ui(
-                &info_label,
-                &canvas,
-                &grid,
-                bar_w,
-                BAR_H,
-                d,
-                DISK_IDX,
-                &p,
-                &dr,
-            );
-            DISPLAY_ROWS = Some(dr);
-            PARTS = Some(p);
-        }
-    };
-    btn_boot.on_click(move |_| {
-        do_toggle_boot();
-    });
-
-    // ── Info button ──
-    btn_info.on_click(move |_| {
-        unsafe {
-            let disks = DISKS.as_ref().unwrap();
-            let drows = DISPLAY_ROWS.as_ref().unwrap();
-            if disks.is_empty() { return; }
-            let disk = &disks[DISK_IDX];
-            let sel = grid.selected_row();
-            if sel == u32::MAX || (sel as usize) >= drows.len() {
-                ui::MessageBox::show(ui::MessageBoxType::Info,
-                    &format!("Disk sd{}\nTotal: {}\nSectors: {}",
-                        disk_letter(disk.disk_id), format_size(disk.total_sectors), disk.total_sectors),
-                    None);
-                return;
-            }
-            let row = &drows[sel as usize];
-            let msg = if row.is_free {
-                format!("Unallocated Space\n\nStart LBA: {}\nEnd LBA: {}\nSize: {} ({} sectors)",
-                    row.start_lba, row.end_lba, format_size(row.size_sectors), row.size_sectors)
-            } else {
-                format!("{}\n\nFile System: {}\nFlags: {}\nMount: {}\nStart LBA: {}\nEnd LBA: {}\nSize: {} ({} sectors)",
-                    row.name, row.fs_type,
-                    if row.flags.is_empty() { "none" } else { row.flags.as_str() },
-                    if row.mount_point.is_empty() { "not mounted" } else { row.mount_point.as_str() },
-                    row.start_lba, row.end_lba, format_size(row.size_sectors), row.size_sectors)
-            };
-            ui::MessageBox::show(ui::MessageBoxType::Info, &msg, None);
-        }
-    });
-
-    // ── Context menu handler ──
-    ctx_menu.on_item_click(move |e| {
-        match e.index {
-            0 => show_create_panel(), // New Partition
-            1 => do_format_exfat(),   // Format as exFAT
-            2 => {
-                // Format as FAT32
-                // TODO: Implement FAT32 formatting
-                ui::MessageBox::show(
-                    ui::MessageBoxType::Info,
-                    "FAT32 formatting is not yet implemented.",
-                    None,
-                );
-            }
-            3 => do_delete(),      // Delete Partition
-            4 => do_toggle_boot(), // Toggle Boot Flag
-            5 => {
-                // Partition Info
-                unsafe {
-                    let disks = DISKS.as_ref().unwrap();
-                    let drows = DISPLAY_ROWS.as_ref().unwrap();
-                    if disks.is_empty() {
-                        return;
-                    }
-                    let disk = &disks[DISK_IDX];
-                    let sel = grid.selected_row();
-                    if sel == u32::MAX || (sel as usize) >= drows.len() {
-                        return;
-                    }
-                    let row = &drows[sel as usize];
-                    let msg = if row.is_free {
-                        format!(
-                            "Unallocated Space\n\nStart: {}\nEnd: {}\nSize: {}",
-                            row.start_lba,
-                            row.end_lba,
-                            format_size(row.size_sectors)
-                        )
-                    } else {
-                        format!(
-                            "{}\nType: {}\nFlags: {}\nStart: {} End: {}\nSize: {}",
-                            row.name,
-                            row.fs_type,
-                            if row.flags.is_empty() {
-                                "none"
-                            } else {
-                                row.flags.as_str()
-                            },
-                            row.start_lba,
-                            row.end_lba,
-                            format_size(row.size_sectors)
-                        )
-                    };
-                    ui::MessageBox::show(ui::MessageBoxType::Info, &msg, None);
-                }
-            }
-            _ => {}
-        }
-    });
-
-    // ── Menu handler ──
-    menu.on_item(move |e| {
-        match e.item_id {
-            1 | 20 => rescan(),
-            2 => anyos_std::process::exit(0),
-            10 => show_create_panel(),
-            11 => do_delete(),
-            12 => do_format_exfat(),
-            13 => {
-                ui::MessageBox::show(
-                    ui::MessageBoxType::Info,
-                    "FAT32 formatting is not yet implemented.",
-                    None,
-                );
-            }
-            14 => do_toggle_boot(),
-            15 => do_toggle_boot(), // same handler toggles
-            _ => {}
-        }
-    });
-
-    ui::run();
-}
-
-// ── Sidebar update ──────────────────────────────────────────────────────────
-
-fn update_sidebar(
-    buttons: &[ui::Button; MAX_SIDEBAR_DISKS],
-    info_labels: &[ui::Label; MAX_SIDEBAR_DISKS],
-    disks: &[DiskInfo],
-    parts: &[PartInfo],
-    selected: usize,
-    normal_bg: u32,
-    sel_bg: u32,
-) {
-    for i in 0..MAX_SIDEBAR_DISKS {
-        if i < disks.len() {
-            let d = &disks[i];
-            let bg = if i == selected { sel_bg } else { normal_bg };
-            buttons[i].set_color(bg);
-            buttons[i].set_text(&format!("  sd{}", disk_letter(d.disk_id)));
-            buttons[i].set_visible(true);
-
-            // Show size and partition count for selected disk
-            let pcount = if i == selected { parts.len() } else { 0 };
-            let info_text = if i == selected {
-                format!(
-                    "{} \u{2022} {} partition(s)",
-                    format_size(d.total_sectors),
-                    pcount
-                )
-            } else {
-                format_size(d.total_sectors)
-            };
-            info_labels[i].set_text(&info_text);
-            info_labels[i].set_color(bg);
-            info_labels[i].set_visible(true);
-        } else {
-            buttons[i].set_visible(false);
-            info_labels[i].set_visible(false);
-        }
-    }
-}
-
-// ── Update main UI ──────────────────────────────────────────────────────────
-
-fn update_ui(
-    info: &ui::Label,
-    canvas: &ui::Canvas,
-    grid: &ui::DataGrid,
-    bar_w: u32,
-    bar_h: u32,
-    disks: &[DiskInfo],
-    idx: usize,
-    parts: &[PartInfo],
-    display_rows: &[DisplayRow],
-) {
-    if disks.is_empty() {
-        canvas.clear(ui::theme::colors().window_bg);
-        canvas.draw_text(10, 30, 0xFF999999, 0, 13, "No disks detected");
-        grid.set_data(&[]);
-        info.set_text("No disks detected");
         return;
     }
-
-    let disk = &disks[idx];
-    draw_bar(canvas, bar_w, bar_h, disk, display_rows);
-
-    // Build grid data from display rows (partitions + unallocated)
-    let cols = 7usize;
-    let mut rows: Vec<[String; 7]> = Vec::new();
-    for r in display_rows {
-        rows.push([
-            r.name.clone(),
-            r.fs_type.clone(),
-            if r.mount_point.is_empty() {
-                String::new()
+    a.reload(true);
+    ui::run();
+}
+impl Window {
+    fn busy(&self) -> bool {
+        self.preview.is_some() || self.job.is_some()
+    }
+    fn notice(&self, msg: &str, error: bool) {
+        let t = ui::theme::colors();
+        self.status.set_text_color(if error {
+            t.destructive
+        } else {
+            t.text_secondary
+        });
+        self.status.set_text(msg);
+    }
+    fn reload(&mut self, force: bool) {
+        if self.job.is_some() {
+            return;
+        }
+        let (mut current, error) = match inventory() {
+            Ok(list) => (list, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        current.sort_by_key(|d| (d.disk, d.index));
+        if !force && current == self.devices && self.theme == ui::theme::colors().window_bg {
+            return;
+        }
+        self.theme = ui::theme::colors().window_bg;
+        self.preview = None;
+        self.devices = current;
+        let disks: Vec<_> = self.devices.iter().filter(|d| d.index.is_none()).collect();
+        let pos = disks
+            .iter()
+            .position(|d| Some(d.disk) == self.disk.as_ref().map(|x| x.disk))
+            .or_else(|| {
+                disks.iter().position(|d| {
+                    !self
+                        .devices
+                        .iter()
+                        .any(|v| v.disk == d.disk && v.mount.as_deref() == Some("/"))
+                })
+            })
+            .unwrap_or(0);
+        let mut names = String::new();
+        for d in &disks {
+            if !names.is_empty() {
+                names.push('|');
+            }
+            let model = clean(&d.label);
+            let name = if d.removable {
+                "USB / SD"
+            } else if model.is_empty() {
+                "Disk"
             } else {
-                r.mount_point.clone()
-            },
-            r.flags.clone(),
-            format_size(r.size_sectors),
-            format!("{}", r.start_lba),
-            format!("{}", r.end_lba),
-        ]);
+                model.as_str()
+            };
+            names.push_str(&format!(
+                "{}    {}    {}",
+                d.name(),
+                name,
+                capacity(d.sectors)
+            ));
+        }
+        self.disk_picker.set_items(if names.is_empty() {
+            "No disks detected"
+        } else {
+            &names
+        });
+        self.disk_picker.set_selected_index(pos as u32);
+        self.disk = disks.get(pos).map(|d| (*d).clone());
+        self.show_disk();
+        if let Some(e) = error {
+            self.notice(e, true);
+        }
     }
-    let refs: Vec<Vec<&str>> = rows
-        .iter()
-        .map(|r| r.iter().map(|s| s.as_str()).collect())
-        .collect();
-    grid.set_data(&refs);
 
-    // Color coding: type color in column 1, gray text for unallocated rows
-    let row_count = display_rows.len();
-    let mut text_colors = vec![0u32; row_count * cols];
-    let mut bg_colors = vec![0u32; row_count * cols];
-
-    for (i, r) in display_rows.iter().enumerate() {
-        // File system type column gets the type color
-        text_colors[i * cols + 1] = type_color(r.ptype);
-
-        if r.is_free {
-            // Gray out all columns for unallocated rows
-            for c in 0..cols {
-                text_colors[i * cols + c] = 0xFF6E6E73;
+    fn show_disk(&mut self) {
+        self.rows.clear();
+        self.editable = false;
+        self.gpt = false;
+        self.mounted = false;
+        let mut data = Vec::new();
+        let t = ui::theme::colors();
+        self.bar.clear(t.card_bg);
+        self.capacity.set_text("");
+        self.summary.set_text("");
+        self.header.set_text("Storage");
+        if let Some(d) = &self.disk {
+            let table = Raw::from_disk(d).and_then(|raw| Table::load(&raw)).ok();
+            self.gpt = table.as_ref().is_some_and(|t| t.is_gpt());
+            self.editable = table.is_some() && process::getuid() == 0;
+            self.header.set_text(if d.removable {
+                "Removable storage"
+            } else {
+                "Storage"
+            });
+            self.capacity
+                .set_text(&format!("{} capacity", capacity(d.sectors)));
+            for v in self.devices.iter().filter(|v| v.disk == d.disk) {
+                self.mounted |= v.mount.is_some();
+                if let Some(i) = v.index {
+                    let p = table.as_ref().and_then(|t| t.part(i).ok());
+                    let max = p
+                        .and_then(|p| table.as_ref().map(|t| t.space(p)))
+                        .unwrap_or(v.sectors);
+                    self.rows.push(Row {
+                        dev: Some(v.clone()),
+                        start: v.start,
+                        sectors: v.sectors,
+                        max,
+                        system: p.is_none_or(|p| p.protected),
+                        active: p.is_some_and(|p| p.active),
+                        format: probe(v),
+                    });
+                }
             }
-            // Subtle darker background for unallocated
-            for c in 0..cols {
-                bg_colors[i * cols + c] = 0xFF2A2A2E;
+            let volumes = self.rows.len();
+            let allocated = self
+                .rows
+                .iter()
+                .fold(0u64, |sum, r| sum.saturating_add(r.sectors));
+            if let Some(table) = table {
+                for (start, sectors) in table.gaps() {
+                    self.rows.push(Row {
+                        dev: None,
+                        start,
+                        sectors,
+                        max: sectors,
+                        system: false,
+                        active: false,
+                        format: "",
+                    });
+                }
+            }
+            if self.rows.is_empty() {
+                self.rows.push(Row {
+                    dev: Some(d.clone()),
+                    start: 0,
+                    sectors: d.sectors,
+                    max: d.sectors,
+                    system: true,
+                    active: false,
+                    format: probe(d),
+                });
+            }
+            self.rows.sort_by_key(|r| r.start);
+            let scheme = if self.gpt {
+                "GPT"
+            } else if self.editable {
+                "MBR"
+            } else {
+                "Read only"
+            };
+            self.summary.set_text(&format!(
+                "{}    ·    {} partition{}    ·    {} allocated",
+                scheme,
+                volumes,
+                if volumes == 1 { "" } else { "s" },
+                capacity(allocated)
+            ));
+            self.bar.fill_rect(0, 0, 730, 16, t.separator);
+            for r in &self.rows {
+                let (name, free, path) = if let Some(v) = &r.dev {
+                    let label = clean(&v.label);
+                    let name = if label.is_empty() {
+                        v.name()
+                    } else {
+                        format!("{}  {}", v.name(), label)
+                    };
+                    let path = v
+                        .mount
+                        .as_deref()
+                        .map(clean)
+                        .unwrap_or_else(|| String::from("Not mounted"));
+                    let free = v
+                        .mount
+                        .as_ref()
+                        .and_then(|m| fs::statfs(m))
+                        .map(|s| capacity(s.free_bytes / 512))
+                        .unwrap_or_else(|| String::from("—"));
+                    let x = (r.start.saturating_mul(730) / d.sectors.max(1)).min(729) as i32;
+                    let width =
+                        (r.sectors.saturating_mul(730) / d.sectors.max(1)).clamp(2, 730) as u32;
+                    self.bar
+                        .fill_rect(x, 0, width - 1, 16, volume_color(r.format));
+                    (name, free, path)
+                } else {
+                    (
+                        String::from("Unallocated"),
+                        capacity(r.sectors),
+                        String::new(),
+                    )
+                };
+                data.push(vec![
+                    name,
+                    String::from(r.format),
+                    capacity(r.sectors),
+                    free,
+                    path,
+                ]);
+            }
+            for (x, name) in [
+                (0, "exFAT"),
+                (128, "CoreFS"),
+                (266, "Other"),
+                (402, "Unallocated"),
+            ] {
+                let color = if name == "Unallocated" {
+                    t.separator
+                } else {
+                    volume_color(name)
+                };
+                self.bar.fill_circle(x + 6, 35, 5, color);
+                self.bar
+                    .draw_text(x + 20, 27, t.text_secondary, 0, 12, name);
+            }
+        }
+        let refs: Vec<Vec<&str>> = data
+            .iter()
+            .map(|r| r.iter().map(String::as_str).collect())
+            .collect();
+        self.grid.set_data(&refs);
+        self.grid
+            .set_selected_row(if refs.is_empty() { u32::MAX } else { 0 });
+        self.select();
+    }
+    fn row(&self) -> Option<&Row> {
+        self.rows.get(self.grid.selected_row() as usize)
+    }
+    fn select(&self) {
+        let mut status = "Select a partition or an unallocated range.";
+        let r = self.row();
+        if let Some(r) = r {
+            self.size.set_text(&format!("{}", r.sectors / 2048));
+            if let Some(d) = &r.dev {
+                self.selected.set_text(&format!(
+                    "{}    ·    {}    ·    {}",
+                    d.name(),
+                    r.format,
+                    capacity(r.sectors)
+                ));
+                self.detail.set_text(&format!(
+                    "First sector {}    ·    Maximum size {} MiB{}",
+                    r.start,
+                    r.max / 2048,
+                    if r.active { "    ·    Bootable" } else { "" }
+                ));
+                self.resize.set_text("Resize…");
+                self.mount.set_text(if d.mount.is_some() {
+                    "Unmount"
+                } else {
+                    "Mount"
+                });
+                status = "Preview changes before applying them. Keep a backup of important files.";
+                if r.system || r.active {
+                    status = "This partition is protected.";
+                }
+            } else {
+                self.selected.set_text("New partition");
+                self.detail.set_text(&format!(
+                    "Up to {} MiB available here. Format the new partition separately.",
+                    r.sectors / 2048
+                ));
+                self.resize.set_text("Create…");
+                self.mount.set_text("Mount");
+                status = "Enter a size to preview a new unformatted partition.";
+            }
+        } else {
+            self.selected.set_text("No selection");
+            self.detail.set_text("");
+            self.size.set_text("");
+        }
+        if self.mounted {
+            status = "Unmount all volumes on this disk before editing partitions.";
+        }
+        if !self.editable {
+            status = "Read only. Check disk layout and administrator access.";
+        }
+        self.buttons();
+        self.notice(status, false);
+    }
+    fn buttons(&self) {
+        let ready = !self.busy();
+        let r = self.row();
+        let d = r.and_then(|r| r.dev.as_ref());
+        let target = d.is_some_and(|d| d.index.is_some());
+        let writable = ready && self.editable && !self.mounted && r.is_some_and(|r| !r.system);
+        let edit = writable && r.is_some_and(|r| !r.active);
+        let resize = edit && (!target || r.is_some_and(|r| matches!(r.format, "exFAT" | "CoreFS")));
+        self.disk_picker.set_enabled(ready);
+        self.refresh.set_enabled(ready);
+        self.grid.set_enabled(ready);
+        self.size.set_enabled(resize);
+        self.resize.set_enabled(resize);
+        self.format.set_enabled(edit && target);
+        self.erase.set_enabled(edit && target);
+        self.remove.set_enabled(edit && target);
+        self.boot.set_enabled(writable && target && !self.gpt);
+        self.mount.set_enabled(
+            ready
+                && target
+                && d.is_some_and(|d| !matches!(d.mount.as_deref(), Some("/" | "/boot")))
+                && r.is_some_and(|r| r.format != "Unknown"),
+        );
+        self.confirm.set_visible(self.preview.is_some());
+        self.cancel.set_visible(self.preview.is_some());
+        self.status
+            .set_size(if self.preview.is_some() { 554 } else { 760 }, 26);
+    }
+    fn request(&mut self, action: &str) {
+        if self.busy() {
+            return;
+        }
+        let Some(r) = self.row() else {
+            return;
+        };
+        let Some(d) = r.dev.as_ref().or(self.disk.as_ref()) else {
+            return;
+        };
+        let name = d.name();
+        let cmd = match action {
+            "resize" => {
+                let mut buf = [0; 32];
+                let len = self.size.get_text(&mut buf) as usize;
+                let Some(mib) = buf
+                    .get(..len)
+                    .and_then(|b| core::str::from_utf8(b).ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .filter(|n| *n > 0 && *n <= r.max / 2048)
+                else {
+                    self.notice(
+                        "Enter a positive whole number of MiB within the available space.",
+                        true,
+                    );
+                    return;
+                };
+                if r.dev.is_some() {
+                    format!("resize {} {}M", name, mib)
+                } else {
+                    format!("create {} {} {}M", name, r.start, mib)
+                }
+            }
+            "format" => format!(
+                "format {} {}",
+                name,
+                if self.format.selected_index() == 1 {
+                    "corefs"
+                } else {
+                    "exfat"
+                }
+            ),
+            "mount" if d.mount.is_some() => format!("unmount {}", name),
+            _ => format!("{} {}", action, name),
+        };
+        self.start(
+            format!("{} --expect {}", cmd, d.identity()),
+            action == "mount",
+        );
+    }
+    fn start(&mut self, command: String, apply: bool) {
+        if self.job.is_some() {
+            return;
+        }
+        let args = format!("fdisk {}{}", command, if apply { " --apply" } else { "" });
+        let pipe = ipc::pipe_create(&format!("diskutil-{}", process::getpid()));
+        if pipe != 0 && pipe != u32::MAX {
+            let tid = process::spawn_piped("/System/sbin/fdisk", &args, pipe);
+            if tid > 0 && tid < process::STOPPED {
+                if apply {
+                    process::detach(tid);
+                }
+                self.job = Some(Job {
+                    tid,
+                    pipe,
+                    command,
+                    apply,
+                    result: Vec::new(),
+                });
+                self.buttons();
+                self.notice(
+                    if apply {
+                        "Applying changes. Keep this disk connected."
+                    } else {
+                        "Checking volume layout and available space…"
+                    },
+                    false,
+                );
+                return;
+            }
+            ipc::pipe_close(pipe);
+        }
+        self.buttons();
+        self.notice("Could not start the disk editor.", true);
+    }
+    fn done(&mut self, job: Job, code: u32) {
+        ipc::pipe_close(job.pipe);
+        let text = String::from_utf8_lossy(&job.result);
+        let message = text
+            .lines()
+            .filter_map(|s| s.strip_prefix("VOLUME "))
+            .last()
+            .unwrap_or("");
+        if code == 0 && !job.apply && message.starts_with("PLAN ") {
+            let danger = job.command.starts_with("format ") || job.command.starts_with("delete ");
+            self.preview = Some(job.command);
+            self.confirm.set_color(if danger {
+                ui::theme::colors().destructive
+            } else {
+                ui::theme::colors().accent
+            });
+            self.confirm
+                .set_text(if danger { "Erase" } else { "Apply" });
+            self.buttons();
+            self.notice(&message[5..], danger);
+        } else {
+            self.reload(true);
+            if job.apply && code == 0 && message.starts_with("OK ") {
+                self.notice("Changes applied. The disk list has been refreshed.", false);
+            } else {
+                self.notice(
+                    message.strip_prefix("ERROR ").unwrap_or(
+                        "Could not verify the operation. Check the disk before continuing.",
+                    ),
+                    true,
+                );
             }
         }
     }
-    grid.set_cell_colors(&text_colors);
-    grid.set_cell_bg_colors(&bg_colors);
-
-    // Status bar
-    let used: u64 = parts.iter().map(|p| p.size_sectors).sum();
-    let free = disk.total_sectors.saturating_sub(used);
-    info.set_text(&format!(
-        "sd{} \u{2022} Total: {} \u{2022} Used: {} \u{2022} Free: {} \u{2022} {} partition(s)",
-        disk_letter(disk.disk_id),
-        format_size(disk.total_sectors),
-        format_size(used),
-        format_size(free),
-        parts.len()
-    ));
 }
-
-// ── ExFAT formatting ────────────────────────────────────────────────────────
-
-const SECTOR_SIZE: u32 = 512;
-const FAT_OFFSET: u32 = 32;
-const SPC: u32 = 8;
-const SPC_SHIFT: u8 = 3;
-
-fn disk_write(disk_id: u8, lba: u32, data: &[u8; 512]) {
-    sys::disk_write(disk_id as u32, lba as u64, 1, data);
-}
-fn write_cluster_data(disk_id: u8, fs_start: u32, heap_off: u32, cluster: u32, data: &[u8]) {
-    let lba = fs_start + heap_off + (cluster - 2) * SPC;
-    let sectors = (data.len() as u32 + SECTOR_SIZE - 1) / SECTOR_SIZE;
-    for s in 0..sectors.min(SPC) {
-        let off = (s * SECTOR_SIZE) as usize;
-        let mut sector = [0u8; 512];
-        let end = (off + 512).min(data.len());
-        sector[..end - off].copy_from_slice(&data[off..end]);
-        disk_write(disk_id, lba + s, &sector);
+fn volume_color(fs: &str) -> u32 {
+    match fs {
+        "exFAT" => 0xff3686ef,
+        "CoreFS" => 0xff22af93,
+        _ => 0xff9574e2,
     }
 }
-
-fn format_partition_exfat(disk_id: u8, fs_start: u32, fs_sectors: u32) {
-    let est_c = (fs_sectors - FAT_OFFSET) / SPC;
-    let fl = ((est_c + 2) * 4 + SECTOR_SIZE - 1) / SECTOR_SIZE;
-    let ho = FAT_OFFSET + fl;
-    let cc = (fs_sectors - ho) / SPC;
-    let fl = ((cc + 2) * 4 + SECTOR_SIZE - 1) / SECTOR_SIZE;
-    let ho = FAT_OFFSET + fl;
-    let rc: u32 = 4;
-
-    let mut vbr = [0u8; 512];
-    vbr[0] = 0xEB;
-    vbr[1] = 0x76;
-    vbr[2] = 0x90;
-    vbr[3..11].copy_from_slice(b"EXFAT   ");
-    write_le64_buf(&mut vbr, 64, fs_start as u64);
-    write_le64_buf(&mut vbr, 72, fs_sectors as u64);
-    write_le32_buf(&mut vbr, 80, FAT_OFFSET);
-    write_le32_buf(&mut vbr, 84, fl);
-    write_le32_buf(&mut vbr, 88, ho);
-    write_le32_buf(&mut vbr, 92, cc);
-    write_le32_buf(&mut vbr, 96, rc);
-    write_le32_buf(&mut vbr, 100, 0x414E594F);
-    write_le16_buf(&mut vbr, 104, 0x0100);
-    vbr[108] = 9;
-    vbr[109] = SPC_SHIFT;
-    vbr[110] = 1;
-    vbr[111] = 0x80;
-    vbr[112] = 0xFF;
-    vbr[510] = 0x55;
-    vbr[511] = 0xAA;
-
-    let mut ext = [0u8; 512];
-    ext[510] = 0x55;
-    ext[511] = 0xAA;
-    let oem = [0u8; 512];
-    let res = [0u8; 512];
-
-    let mut ck: u32 = 0;
-    let regs: [&[u8; 512]; 11] = [
-        &vbr, &ext, &ext, &ext, &ext, &ext, &ext, &ext, &ext, &oem, &res,
-    ];
-    for (si, sec) in regs.iter().enumerate() {
-        for (bi, &b) in sec.iter().enumerate() {
-            let a = si * 512 + bi;
-            if a == 106 || a == 107 || a == 112 {
-                continue;
+extern "C" fn poll(_: u32, _: u32, _: u64) {
+    let a = app();
+    if let Some(j) = a.job.as_mut() {
+        let status = process::try_waitpid(j.tid);
+        let mut buf = [0; 512];
+        for _ in 0..8 {
+            let n = ipc::pipe_read(j.pipe, &mut buf) as usize;
+            if n == 0 || n > buf.len() {
+                break;
             }
-            ck = ck.rotate_right(1).wrapping_add(b as u32);
+            if j.result.len() < 8192 {
+                j.result.extend_from_slice(&buf[..n]);
+            }
         }
-    }
-    let mut cs = [0u8; 512];
-    for i in 0..128 {
-        write_le32_buf(&mut cs, i * 4, ck);
-    }
-
-    for base in [0u32, 12] {
-        disk_write(disk_id, fs_start + base, &vbr);
-        for i in 0..8u32 {
-            disk_write(disk_id, fs_start + base + 1 + i, &ext);
+        if status != process::STILL_RUNNING && status != process::STOPPED {
+            let job = a.job.take().unwrap();
+            a.done(job, status);
         }
-        disk_write(disk_id, fs_start + base + 9, &oem);
-        disk_write(disk_id, fs_start + base + 10, &res);
-        disk_write(disk_id, fs_start + base + 11, &cs);
-    }
-
-    let fa = fs_start + FAT_OFFSET;
-    {
-        let mut s = [0u8; 512];
-        write_le32_buf(&mut s, 0, 0xFFFFFFF8);
-        write_le32_buf(&mut s, 4, 0xFFFFFFFF);
-        write_le32_buf(&mut s, 8, 0xFFFFFFFF);
-        write_le32_buf(&mut s, 12, 0xFFFFFFFF);
-        write_le32_buf(&mut s, 16, 0xFFFFFFFF);
-        disk_write(disk_id, fa, &s);
-    }
-    {
-        let n = (1u32 + 32).min(fl);
-        let zb = [0u8; 32 * 512];
-        if n > 1 {
-            sys::disk_write(
-                disk_id as u32,
-                (fa + 1) as u64,
-                n - 1,
-                &zb[..((n - 1) as usize * 512)],
-            );
+    } else {
+        a.ticks += 1;
+        if a.ticks == 12 {
+            a.ticks = 0;
+            a.reload(false);
         }
-    }
-
-    let csz = (SPC * SECTOR_SIZE) as usize;
-    let mut up = vec![0u8; csz];
-    for i in 0u16..128 {
-        let u = if i >= 0x61 && i <= 0x7A { i - 0x20 } else { i };
-        write_le16_buf(&mut up, i as usize * 2, u);
-    }
-    let ul: u32 = 256;
-    let mut uc: u32 = 0;
-    for i in 0..ul as usize {
-        uc = uc.rotate_right(1).wrapping_add(up[i] as u32);
-    }
-    write_cluster_data(disk_id, fs_start, ho, 3, &up);
-
-    let mut root = vec![0u8; csz];
-    let bms = (cc + 7) / 8;
-    root[0] = 0x81;
-    write_le32_buf(&mut root, 20, 2);
-    write_le64_buf(&mut root, 24, bms as u64);
-    root[32] = 0x82;
-    write_le32_buf(&mut root, 36, uc);
-    write_le32_buf(&mut root, 52, 3);
-    write_le64_buf(&mut root, 56, ul as u64);
-    root[64] = 0x83;
-    root[65] = 5;
-    for (i, &c) in b"anyOS".iter().enumerate() {
-        write_le16_buf(&mut root, 66 + i * 2, c as u16);
-    }
-    write_cluster_data(disk_id, fs_start, ho, 4, &root);
-
-    let mut bm = vec![0u8; csz];
-    bm[0] = 0x07;
-    write_cluster_data(disk_id, fs_start, ho, 2, &bm);
-
-    let zero = [0u8; 512];
-    for s in 24..FAT_OFFSET {
-        disk_write(disk_id, fs_start + s, &zero);
     }
 }

@@ -1,15 +1,13 @@
 // Copyright (c) 2026 Mike Strathmann
 // SPDX-License-Identifier: MIT
 
-//! `corefs-resize` — grow a CoreFS volume to a new capacity.
+//! `corefs-resize` — resize an offline CoreFS volume inside its partition.
 //!
 //! ```text
 //! corefs-resize --device <id> --capacity <bytes> --new-size <bytes> [--json]
 //! ```
 //!
-//! Ruft [`corefs_core::storage::ondisk::resize::grow_device`] auf. Shrink
-//! wird bewusst nicht angeboten — dafür müsste zunächst Dateninhalt aus
-//! dem obersten Volume-Bereich evakuiert werden (separates Feature).
+//! Use fdisk resize to adjust the partition and filesystem together.
 
 #![no_std]
 #![no_main]
@@ -18,11 +16,13 @@ use alloc::format;
 use alloc::string::String;
 
 use corefs_core::storage::ondisk::layout::BLOCK_SIZE;
-use corefs_core::storage::ondisk::resize::grow_device;
 use libcorefs_tools::args;
-use libcorefs_tools::block_device::AnyOsBlockDevice;
-use libcorefs_tools::error::{exit_code_for, ExitCode};
+use libcorefs_tools::error::ExitCode;
 use libcorefs_tools::report::{JsonBuilder, Report};
+use libvolume::{
+    guest::{inventory, offline},
+    Result,
+};
 
 anyos_std::entry!(main);
 
@@ -32,23 +32,23 @@ fn usage() {
     );
 }
 
-struct GrowReportView {
+struct ResizeReport {
     old_total_blocks: u64,
     new_total_blocks: u64,
     added_blocks: u64,
     new_size_bytes: u64,
 }
 
-impl Report for GrowReportView {
+impl Report for ResizeReport {
     fn summary(&self) -> String {
         format!(
-            "grow: {} -> {} blocks (+{} blocks, {} bytes)",
+            "resize: {} -> {} blocks ({} added, {} bytes)",
             self.old_total_blocks, self.new_total_blocks, self.added_blocks, self.new_size_bytes
         )
     }
     fn render_text(&self) -> String {
         format!(
-            "volume grow\n-----------\n\
+            "volume resize\n-----------\n\
              old total blocks : {}\n\
              new total blocks : {}\n\
              added blocks     : {}\n\
@@ -103,35 +103,31 @@ fn main() -> u32 {
         );
         return ExitCode::InvalidArgument.as_u32();
     }
-    let new_capacity_blocks = new_size / BLOCK_SIZE;
-
-    // Open device spanning the full target capacity so grow_device can
-    // address blocks beyond the current (logical) volume size.
-    let target_capacity = core::cmp::max(capacity, new_size);
-    let mut device = match AnyOsBlockDevice::open(device_id, target_capacity) {
-        Ok(d) => d,
-        Err(e) => {
-            anyos_std::println!("corefs-resize: cannot open device {}: {}", device_id, e);
-            return exit_code_for(&e).as_u32();
-        }
-    };
-
-    match grow_device(&mut device, new_capacity_blocks) {
+    match resize(device_id, capacity, new_size) {
         Ok(report) => {
-            libcorefs_tools::report::print_report(
-                &GrowReportView {
-                    old_total_blocks: report.old_total_blocks,
-                    new_total_blocks: report.new_total_blocks,
-                    added_blocks: report.added_blocks,
-                    new_size_bytes: new_size,
-                },
-                json,
-            );
+            libcorefs_tools::report::print_report(&report, json);
             ExitCode::Success.as_u32()
         }
         Err(e) => {
-            anyos_std::println!("corefs-resize: grow failed: {}", e);
-            exit_code_for(&e).as_u32()
+            anyos_std::println!("corefs-resize: {}", e);
+            1
         }
     }
+}
+
+fn resize(id: u32, capacity: u64, new_size: u64) -> Result<ResizeReport> {
+    let d = inventory()?
+        .into_iter()
+        .find(|d| d.id as u32 == id)
+        .ok_or("Device not found.")?;
+    let disk = offline(&d)?;
+    let index = d.index.ok_or("Choose a CoreFS partition.")?;
+    let plan = libvolume::prepare_corefs(&disk, index, capacity, new_size)?;
+    plan.apply(&mut offline(&d)?)?;
+    Ok(ResizeReport {
+        old_total_blocks: capacity / BLOCK_SIZE,
+        new_total_blocks: new_size / BLOCK_SIZE,
+        added_blocks: new_size.saturating_sub(capacity) / BLOCK_SIZE,
+        new_size_bytes: new_size,
+    })
 }

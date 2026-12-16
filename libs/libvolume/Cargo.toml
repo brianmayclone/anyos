@@ -1,0 +1,10 @@
+[package]
+name = "libvolume"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+corefs-core = { path = "../../../corefs/corefs-core", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+anyos_std = { path = "../stdlib" }

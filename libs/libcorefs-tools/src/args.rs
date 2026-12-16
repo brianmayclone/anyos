@@ -51,7 +51,9 @@ impl LongArgs {
 
     /// Parse a `u32` option (`--device 0`).
     pub fn get_u32(&self, name: &str) -> Option<u32> {
-        self.get(name).and_then(parse_u64).map(|n| n as u32)
+        self.get(name)
+            .and_then(parse_u64)
+            .and_then(|n| n.try_into().ok())
     }
 
     /// Parse a `u64` option (`--capacity 16777216`).

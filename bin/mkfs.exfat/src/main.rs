@@ -50,10 +50,11 @@ fn main() -> u32 {
 
 fn run() -> Result<(), &'static str> {
     let cfg = parse_args()?;
-    let sectors = match cfg.sectors {
-        Some(value) => value,
-        None => device_size_sectors(cfg.device_id)?,
-    };
+    let target = libvolume::guest::format_target(cfg.device_id, 7)?;
+    let sectors = cfg.sectors.unwrap_or(target.sectors);
+    if sectors > target.sectors {
+        return Err("--sectors exceeds the selected device.");
+    }
     let layout = compute_layout(sectors)?;
 
     zero_reserved_area(cfg.device_id)?;
@@ -61,7 +62,8 @@ fn run() -> Result<(), &'static str> {
     write_bitmap(cfg.device_id, &layout)?;
     let upcase_checksum = write_upcase(cfg.device_id, &layout)?;
     write_root(cfg.device_id, &layout, upcase_checksum, &cfg.label)?;
-    write_boot_regions(cfg.device_id, &layout)?;
+    write_boot_regions(cfg.device_id, &layout, target.start)?;
+    libvolume::guest::finish_format(&target, 0x07)?;
 
     if cfg.json {
         println!(
@@ -106,7 +108,7 @@ fn parse_args() -> Result<Config, &'static str> {
                 if i >= argv.len() {
                     return Err("--sectors braucht einen Wert");
                 }
-                sectors = parse_u64(argv[i].as_str());
+                sectors = Some(parse_u64(argv[i].as_str()).ok_or("Invalid --sectors")?);
             }
             "--label" => {
                 i += 1;
@@ -124,7 +126,7 @@ fn parse_args() -> Result<Config, &'static str> {
                 device_id = resolve_device_arg(&argv[i][9..]);
             }
             _ if argv[i].starts_with("--sectors=") => {
-                sectors = parse_u64(&argv[i][10..]);
+                sectors = Some(parse_u64(&argv[i][10..]).ok_or("Invalid --sectors")?);
             }
             _ if argv[i].starts_with("--label=") => {
                 label = sanitize_label(&argv[i][8..]);
@@ -246,22 +248,6 @@ fn parse_storage_name(name: &str) -> Option<(u8, Option<u8>)> {
         return Some((disk_id as u8, None));
     }
     None
-}
-
-fn device_size_sectors(device_id: u32) -> Result<u64, &'static str> {
-    let mut buf = [0u8; DISK_TABLE];
-    let count = sys::disk_list(&mut buf);
-    if count == u32::MAX {
-        return Err("disk_list fehlgeschlagen");
-    }
-    let n = (count as usize).min(buf.len() / DISK_RECORD);
-    for idx in 0..n {
-        let base = idx * DISK_RECORD;
-        if buf[base] as u32 == device_id {
-            return Ok(read_le64(&buf, base + 16));
-        }
-    }
-    Err("device nicht gefunden")
 }
 
 fn compute_layout(fs_sectors: u64) -> Result<Layout, &'static str> {
@@ -390,7 +376,10 @@ fn write_upcase(device_id: u32, layout: &Layout) -> Result<u32, &'static str> {
     }
 
     let mut checksum = 0u32;
-    for b in &upcase[..256] {
+    // An identity run completes the UTF-16 mapping above ASCII.
+    write_le16(&mut upcase, 256, 0xffff);
+    write_le16(&mut upcase, 258, 0xff80);
+    for b in &upcase[..260] {
         checksum = checksum.rotate_right(1).wrapping_add(*b as u32);
     }
     write_cluster(device_id, layout, layout.upcase_cluster, &upcase)?;
@@ -414,7 +403,7 @@ fn write_root(
     root[upcase] = 0x82;
     write_le32(&mut root, upcase + 4, upcase_checksum);
     write_le32(&mut root, upcase + 20, layout.upcase_cluster);
-    write_le64(&mut root, upcase + 24, 256);
+    write_le64(&mut root, upcase + 24, 260);
 
     let label_entry = 64usize;
     let label_bytes = label.as_bytes();
@@ -427,9 +416,10 @@ fn write_root(
     write_cluster(device_id, layout, layout.root_cluster, &root)
 }
 
-fn write_boot_regions(device_id: u32, layout: &Layout) -> Result<(), &'static str> {
+fn write_boot_regions(device_id: u32, layout: &Layout, start: u64) -> Result<(), &'static str> {
     let mut sectors = vec![0u8; 12 * SECTOR_SIZE as usize];
     build_main_boot_sector(&mut sectors[..SECTOR_SIZE as usize], layout);
+    write_le64(&mut sectors, 64, start);
 
     for idx in 1..=8usize {
         sectors[idx * 512 + 510] = 0x55;
@@ -458,7 +448,7 @@ fn build_main_boot_sector(sector: &mut [u8], layout: &Layout) {
     sector[1] = 0x76;
     sector[2] = 0x90;
     sector[3..11].copy_from_slice(b"EXFAT   ");
-    write_le64(sector, 64, 0);
+
     write_le64(sector, 72, layout.fs_sectors);
     write_le32(sector, 80, FAT_OFFSET);
     write_le32(sector, 84, layout.fat_length);
@@ -518,14 +508,6 @@ fn write_sector(device_id: u32, lba: u64, sector: &[u8; 512]) -> Result<(), &'st
 
 fn div_ceil(n: u32, d: u32) -> u32 {
     (n + d - 1) / d
-}
-
-fn read_le64(buf: &[u8], off: usize) -> u64 {
-    let mut value = 0u64;
-    for i in 0..8 {
-        value |= (buf[off + i] as u64) << (i * 8);
-    }
-    value
 }
 
 fn write_le16(buf: &mut [u8], off: usize, val: u16) {

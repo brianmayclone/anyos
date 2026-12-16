@@ -96,63 +96,6 @@ fn usage() {
     );
 }
 
-/// If `device_id` refers to a partition, update its MBR type byte to 0xCF
-/// (CoreFS) so that fdisk and the kernel recognise the filesystem.
-fn set_partition_type_corefs(device_id: u32) {
-    const COREFS_MBR_TYPE: u8 = 0xCF;
-    const ENTRY: usize = 64;
-    let mut buf = [0u8; ENTRY * 16];
-    let count = anyos_std::sys::disk_list(&mut buf);
-    if count == 0 || count == u32::MAX {
-        return;
-    }
-    for i in 0..count as usize {
-        let base = i * ENTRY;
-        if base + ENTRY > buf.len() {
-            break;
-        }
-        let id = buf[base];
-        if id as u32 != device_id {
-            continue;
-        }
-        let disk_id = buf[base + 1];
-        let part = buf[base + 2];
-        if part == 0xFF {
-            return;
-        } // whole disk, nothing to set
-        let start_lba = u64::from_le_bytes([
-            buf[base + 8],
-            buf[base + 9],
-            buf[base + 10],
-            buf[base + 11],
-            buf[base + 12],
-            buf[base + 13],
-            buf[base + 14],
-            buf[base + 15],
-        ]);
-        let size_sectors = u64::from_le_bytes([
-            buf[base + 16],
-            buf[base + 17],
-            buf[base + 18],
-            buf[base + 19],
-            buf[base + 20],
-            buf[base + 21],
-            buf[base + 22],
-            buf[base + 23],
-        ]);
-        // Build the 16-byte MBR entry expected by partition_create.
-        let mut entry = [0u8; 16];
-        entry[0] = part; // partition index (0-based)
-        entry[1] = COREFS_MBR_TYPE; // type byte
-        entry[2] = 0; // not bootable
-        entry[4..8].copy_from_slice(&(start_lba as u32).to_le_bytes());
-        entry[8..12].copy_from_slice(&(size_sectors as u32).to_le_bytes());
-        anyos_std::sys::partition_create(disk_id as u32, &entry);
-        anyos_std::sys::partition_rescan(disk_id as u32);
-        return;
-    }
-}
-
 fn main() -> u32 {
     let mut buf = [0u8; 256];
     let raw = anyos_std::process::args(&mut buf);
@@ -169,6 +112,20 @@ fn main() -> u32 {
         return ExitCode::InvalidArgument.as_u32();
     };
 
+    let target = match libvolume::guest::format_target(device_id, 0xcf) {
+        Ok(d) => d,
+        Err(e) => {
+            anyos_std::println!("mkfs.corefs: {}", e);
+            return ExitCode::InvalidArgument.as_u32();
+        }
+    };
+    if args.has("capacity")
+        && args::parse_capacity(&args)
+            .is_none_or(|n| n == 0 || n % 4096 != 0 || n > target.sectors * 512)
+    {
+        anyos_std::println!("mkfs.corefs: invalid capacity for this device");
+        return ExitCode::InvalidArgument.as_u32();
+    }
     let label = args.get("label").unwrap_or("corefs").to_string();
     let json = args::flag_present(&args, "json");
 
@@ -225,7 +182,16 @@ fn main() -> u32 {
         };
 
     // If the device is a partition, set its MBR type to 0xCF (CoreFS).
-    set_partition_type_corefs(device_id);
+    // Block zero is reserved. A previous exFAT VBR would take precedence
+    // over the new superblock in filesystem detection.
+    if anyos_std::sys::disk_write(device_id, 0, 1, &[0; 512]) != 1 {
+        anyos_std::println!("mkfs.corefs: failed to clear old boot signature");
+        return 1;
+    }
+    if let Err(e) = libvolume::guest::finish_format(&target, 0xcf) {
+        anyos_std::println!("mkfs.corefs: {}", e);
+        return 1;
+    }
 
     let out = MkfsReport {
         device_id,

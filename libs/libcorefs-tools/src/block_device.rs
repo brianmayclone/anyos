@@ -30,8 +30,7 @@ use corefs_core::storage::block_device::{
 /// Tests substitute [`MockBackend`] to exercise the adapter without a
 /// real kernel.
 pub trait DiskBackend: Send + fmt::Debug {
-    /// Returns `0` on success, `u32::MAX` on I/O error (same contract
-    /// as `anyos_std::sys::disk_read`).
+    /// Returns `0` on success, `u32::MAX` on I/O error or a short transfer.
     fn read(&self, device_id: u32, lba: u64, count: u32, buf: &mut [u8]) -> u32;
     /// Returns `0` on success, `u32::MAX` on I/O error.
     fn write(&mut self, device_id: u32, lba: u64, count: u32, buf: &[u8]) -> u32;
@@ -48,10 +47,22 @@ pub struct SyscallBackend;
 #[cfg(target_os = "none")]
 impl DiskBackend for SyscallBackend {
     fn read(&self, device_id: u32, lba: u64, count: u32, buf: &mut [u8]) -> u32 {
-        anyos_std::sys::disk_read(device_id, lba, count, buf)
+        if lba <= (1u64 << 32) - u64::from(count)
+            && anyos_std::sys::disk_read(device_id, lba, count, buf) == count
+        {
+            0
+        } else {
+            u32::MAX
+        }
     }
     fn write(&mut self, device_id: u32, lba: u64, count: u32, buf: &[u8]) -> u32 {
-        anyos_std::sys::disk_write(device_id, lba, count, buf)
+        if lba <= (1u64 << 32) - u64::from(count)
+            && anyos_std::sys::disk_write(device_id, lba, count, buf) == count
+        {
+            0
+        } else {
+            u32::MAX
+        }
     }
 }
 
@@ -199,18 +210,19 @@ pub fn query_device_capacity(_device_id: u32) -> Option<u64> {
 ///   [0]      id (u8)
 ///   [1]      disk_id (u8)
 ///   [2]      partition (0xFF = whole disk, else index)
-///   [3..8]   reserved
+///   [3]      flags
+///   [4..8]   reserved
 ///   [8..16]  start_lba (u64 LE)
 ///   [16..24] size_sectors (u64 LE)
-///   [24..32] reserved
+///   [24..64] label
 /// ```
 #[cfg(target_os = "none")]
 pub fn query_device_capacity(device_id: u32) -> Option<u64> {
     // 64 bytes per entry (kernel sends 64-byte entries when buffer is
     // large enough, which includes the 40-byte device label).
-    let mut buf = [0u8; 64 * 16];
+    let mut buf = [0u8; 64 * 256];
     let count = anyos_std::sys::disk_list(&mut buf);
-    if count == 0 || count == u32::MAX {
+    if count == 0 || count > 256 {
         return None;
     }
     let entry_size: usize = 64;

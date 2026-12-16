@@ -1,0 +1,70 @@
+# Disk Utility and fdisk
+
+Disk Utility lists physical disks, partition sizes, free ranges and mount
+points. Select a partition or an unallocated range to see applicable actions.
+The size field takes whole MiB. Changes open a preview. Cancel discards it.
+The app launches the same editor as the terminal and refreshes the inventory
+on completion or when a device appears or disappears.
+
+## Offline editing
+
+Back up files first. Editing requires administrator access and **every**
+volume on the target disk to be unmounted. Keep the disk connected and
+do not run another editor, mount or use the disk during the operation.
+Use a live system to edit a disk containing the running OS.
+
+Example using a disposable secondary disk. Confirm the actual device in
+the inventory before entering any command. The first command lists disks.
+The remaining commands only preview changes. To perform one step append
+`--apply` to that command. Check the resulting layout before the next step.
+
+```text
+fdisk -l
+fdisk create sdb 1M 64M
+fdisk format sdb1 exfat
+fdisk resize sdb1 32M
+fdisk resize sdb1 78M
+fdisk mount sdb1
+fdisk unmount sdb1
+```
+
+Bare sizes and offsets are 512-byte sectors. K, M and G denote binary
+units. A resize takes an absolute final size. Growth uses free space directly
+after the partition. Creation only allocates an extent. Formatting erases
+the selected volume. The standalone mkfs tools still execute immediately.
+`fdisk sdb` opens the interactive editor. Enter `h` for help, `w` to write the
+one current preview or `q` to discard it.
+
+## Supported layouts and limits
+
+- Primary MBR and mirrored GPT on 512-byte sector disks from 2 MiB to 2 TiB.
+  Blank media use MBR. GPT edits are restricted to ordinary basic data
+  partitions. MBR type changes and boot flags use the existing MBR entry.
+  Hybrid or extended layouts and protected system partitions are refused.
+- exFAT with one FAT, 512-byte sectors, clusters up to 128 KiB and at most
+  4,194,304 clusters. The editor checks both boot regions, directory sets,
+  stream chains and the allocation bitmap. It can relocate file data and
+  directories and grow the FAT. The scan budget covers 65,536 streams and
+  16 MiB of directory and system file contents.
+- Clean single-group CoreFS with unchanged bitmap geometry and three valid
+  superblocks. A resize stops if the new boundary or backup superblocks
+  would overwrite live data. CoreFS does not relocate file blocks.
+  `corefs-resize` changes the logical filesystem inside its current partition.
+- The editor stages up to 64 MiB of changed sectors, rechecks targets and
+  verifies each write. It attempts to restore original sectors after a
+  write failure. This in-memory recovery cannot protect against power loss,
+  device removal, concurrent access or process termination. Formatting
+  does not support rollback.
+
+## Regression tests
+
+The host tests use memory images and a private temporary file. The optional
+exFAT case requires exfatprogs. The x86-64 guest tests use a snapshot of the
+boot image and a newly created secondary image. They need KVM, sfdisk,
+exfatprogs and the two-drive desktop fixture.
+
+```sh
+cargo test -p libvolume --target x86_64-unknown-linux-gnu -- --include-ignored
+python3 tests/storage/volumes.py --gui
+python3 tests/storage/volumes.py --gui --gpt
+```
