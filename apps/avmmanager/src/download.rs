@@ -9,35 +9,49 @@ use crate::{
 };
 use anyos_std::{format, fs, i18n::t, String};
 use libanyui_client::{self as ui, theme::colors};
+use libavm::media::{Medium, UBUNTU, WINDOWS};
 
-struct Release {
-    label: &'static str,
-    path: &'static str,
-    size: u64,
-    argument: &'static str,
-}
-
-fn release(kind: Source) -> Release {
+fn release(kind: Source) -> &'static Medium {
     if kind == Source::Windows {
-        Release {
-            label: "Windows Server 2022 Evaluation · de-DE",
-            path: "Windows-Server-2022.iso",
-            size: 5_091_317_760,
-            argument: "windows",
-        }
+        &WINDOWS
     } else {
-        Release {
-            label: "Ubuntu Desktop 26.04.1 LTS · x64",
-            path: "Ubuntu-Desktop-26.04.1.iso",
-            size: 6_482_409_472,
-            argument: "linux",
-        }
+        &UBUNTU
     }
 }
 
 fn gib(n: u64) -> String {
     let hundredths = n.saturating_mul(100) / (1 << 30);
     format!("{}.{:02} GiB", hundredths / 100, hundredths % 100)
+}
+
+// Stat has a 32-bit length. Use seek for multi-gigabyte partial images.
+fn partial_size(target: &str, media: &Medium) -> Option<u64> {
+    let staging = format!("{}.download", target);
+    let marker = format!("{}/source", staging);
+    let data = format!("{}/media.part", staging);
+    for (p, ty) in [(&staging, 1), (&marker, 0), (&data, 0)] {
+        let mut st = [0; 7];
+        if fs::lstat(p, &mut st) != 0 || st[0] != ty || st[2] & 1 != 0 {
+            return None;
+        }
+    }
+    let mut digest = [0; 65];
+    let fd = fs::open(&marker, 0);
+    if fd == u32::MAX {
+        return None;
+    }
+    let n = fs::read(fd, &mut digest);
+    fs::close(fd);
+    if n != 64 || &digest[..64] != media.digest.as_bytes() {
+        return None;
+    }
+    let fd = fs::open(&data, 0);
+    if fd == u32::MAX {
+        return None;
+    }
+    let size = fs::lseek64(fd, 0, fs::SEEK_END);
+    fs::close(fd);
+    size.filter(|&n| n <= media.size)
 }
 
 fn free_bytes(dir: &str) -> Option<u64> {
@@ -70,6 +84,7 @@ pub struct Download {
     cancel: ui::Button,
     start: ui::Button,
     path: String,
+    resume: bool,
 }
 
 impl Download {
@@ -126,11 +141,16 @@ impl Download {
             cancel,
             start,
             path: String::new(),
+            resume: false,
         }
     }
 
     pub fn progress(&self, log: &str) {
         for line in log.lines().rev() {
+            if line.starts_with("AVMFETCH VERIFY ") {
+                self.status.set_text(t("Checking saved download…"));
+                break;
+            }
             if let Some(rest) = line.strip_prefix("AVMFETCH PROGRESS ") {
                 let mut split = rest.split_whitespace();
                 let mut number = || split.next().and_then(|v| v.parse::<u64>().ok());
@@ -193,6 +213,8 @@ impl App {
         fetch.start.set_enabled(false);
         fetch.status.set_text("");
         fetch.path.clear();
+        fetch.resume = false;
+        fetch.start.set_text(t("Download"));
         fetch.bar.set_state(0);
         let rel = release(self.kind);
         let dir = value(fetch.folder);
@@ -212,9 +234,11 @@ impl App {
             fetch.space.set_text(t("Could not check free space."));
             return;
         };
+        let partial = partial_size(&target, rel);
+        let required = rel.size - partial.unwrap_or(0) + (16 << 20);
         fetch.space.set_text(&format!(
             "{} {}   ·   {} {}",
-            gib(rel.size + (16 << 20)),
+            gib(required),
             t("required"),
             gib(free),
             t("free")
@@ -223,21 +247,31 @@ impl App {
             fetch
                 .status
                 .set_text(t("Enable network access for AVM in Settings."));
-        } else if free < rel.size + (16 << 20) {
+        } else if free < required {
             fetch
                 .status
                 .set_text(t("Choose a volume with more free space."));
-        } else if ["", ".download", ".cancel"]
-            .iter()
-            .any(|suffix| fs::lstat(&format!("{}{}", target, suffix), &mut [0; 7]) == 0)
+        } else if (partial.is_none()
+            && fs::lstat(&format!("{}.download", target), &mut [0; 7]) == 0)
+            || ["", ".cancel"]
+                .iter()
+                .any(|suffix| fs::lstat(&format!("{}{}", target, suffix), &mut [0; 7]) == 0)
         {
             fetch
                 .status
                 .set_text(t("A file already exists. Use Browse to attach it."));
         } else {
-            fetch
-                .status
-                .set_text(t("Includes 16 MiB of free space for the download."));
+            if let Some(size) = partial {
+                fetch.resume = true;
+                fetch.start.set_text(t("Resume"));
+                fetch
+                    .status
+                    .set_text(&format!("{} {}", gib(size), t("already downloaded")));
+            } else {
+                fetch
+                    .status
+                    .set_text(t("Includes 16 MiB of free space for the download."));
+            }
             fetch.start.set_enabled(true);
             fetch.path = target;
         }
@@ -252,8 +286,9 @@ impl App {
             return;
         }
         let args = format!(
-            "avmfetch {} \"{}\"",
+            "avmfetch {} {}\"{}\"",
             release(self.kind).argument,
+            if self.fetch.resume { "-r " } else { "" },
             self.fetch.path
         );
         match Session::fetch(&args) {
@@ -306,11 +341,13 @@ impl App {
         } else if s.stopping {
             self.source_page();
         } else {
+            self.check_destination();
             self.fetch.status.set_text(
                 s.log
                     .lines()
                     .rev()
                     .find_map(|l| l.strip_prefix("AVMFETCH ERROR "))
+                    .map(t)
                     .unwrap_or(t("Could not download the installer.")),
             );
         }

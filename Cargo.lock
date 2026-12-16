@@ -380,6 +380,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libavm",
  "libconf_schema",
 ]
 

@@ -29,7 +29,7 @@ bootet nicht ueber einen Kernel-Loader im Kernel, sondern ueber `asld` als
 Userspace-VMM:
 
 - SeaBIOS wird im Quellbaum unter `third_party/seabios/seabios.bin`
-  versioniert und vom Build nach `/System/var/asl/firmware/seabios.bin`
+  versioniert und vom Build nach `/System/firmware/avm/seabios.bin`
   installiert
 - `asld` prueft dieses Artefakt im Bootplan und meldet es in der Diagnose als
   `boot_firmware`
@@ -67,7 +67,7 @@ aslctl create <name> <image-ref> <owner> --kernel-profile seabios-x86_64
 - SeaBIOS allein reicht nicht fuer vollstaendige PC-Images; `asld` braucht
   noch ein tragfaehiges Geraetemodell fuer Block, Netzwerk, Timer und Konsole
 - das SeaBIOS-Artefakt muss beim Systembau oder bei der Installation nach
-  `/System/var/asl/firmware/seabios.bin` gelangen
+  `/System/firmware/avm/seabios.bin` gelangen
 - echte Hardwaretests muessen bestaetigen, dass der gesetzte Real-Mode
   vCPU-Zustand von AVM/VMX akzeptiert und stabil ausgefuehrt wird
 

@@ -49,7 +49,7 @@ file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/Drivers/input")
 file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/Drivers/audio")
 file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/Drivers/bus")
 file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/Drivers/system")
-file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/var/asl/firmware")
+file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/firmware/avm")
 
 # Copy buildsystem tool sources to sysroot for self-hosting on anyOS
 add_custom_command(
@@ -1240,12 +1240,12 @@ add_rust_user_program(aslobsd)
 # ownership: AVM provides virtualization primitives, asld provides firmware.
 if(NOT ANYOS_ARCH STREQUAL "arm64")
   set(_ASL_VGA_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/vgabios-stdvga.bin")
-  set(_ASL_VGA_SYSROOT "${SYSROOT_DIR}/System/var/asl/firmware/vgabios-stdvga.bin")
+  set(_ASL_VGA_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/vgabios-stdvga.bin")
   set(_ASL_SEABIOS_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/seabios.bin")
-  set(_ASL_SEABIOS_SYSROOT "${SYSROOT_DIR}/System/var/asl/firmware/seabios.bin")
+  set(_ASL_SEABIOS_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/seabios.bin")
   add_custom_command(
     OUTPUT ${_ASL_SEABIOS_SYSROOT} ${_ASL_VGA_SYSROOT}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${SYSROOT_DIR}/System/var/asl/firmware
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${SYSROOT_DIR}/System/firmware/avm
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${_ASL_SEABIOS_SOURCE}
       ${_ASL_SEABIOS_SYSROOT}

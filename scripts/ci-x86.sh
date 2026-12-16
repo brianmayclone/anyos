@@ -9,7 +9,7 @@ if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; the
     exit 1
 fi
 mkdir -p build/ci-tests dist
-for file in tests/{compositor_pixels,anyui_controls,anyui_damage,graphics/render_alpha,desktop_components,desktop_files,system_update}.rs \
+for file in tests/{compositor_pixels,anyui_controls,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update}.rs \
             tests/compat/{virpipe,x11_protocol,linux_glx_transform}.rs \
             system/utilities/taskmanager/tests/metrics.rs libs/libgpu_abi/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"

@@ -7,7 +7,7 @@ use crate::model::{DistroConfig, DISTRO_IMAGES_ROOT};
 
 pub const SMOKE_TEST_KERNEL_PROFILE: &str = "avm-smoke-test";
 pub const SEABIOS_KERNEL_PROFILE: &str = "seabios-x86_64";
-pub const SEABIOS_FIRMWARE_PATH: &str = "/System/var/asl/firmware/seabios.bin";
+pub const SEABIOS_FIRMWARE_PATH: &str = "/System/firmware/avm/seabios.bin";
 pub const LINUX_BOOT_PARAMS_ADDR: usize = 0x7000;
 pub const LINUX_BOOT_GDT_ADDR: usize = 0x8000;
 pub const LINUX_CMDLINE_ADDR: usize = 0x20_000;

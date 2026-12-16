@@ -929,5 +929,12 @@
   "Virtual machines": "Virtuelle Maschinen",
   "Virtualization permission denied": "Virtualisierung nicht erlaubt",
   "Windows Server evaluation": "Windows Server als Testversion",
+  "Checking saved download…": "Gespeicherten Download prüfen…",
+  "already downloaded": "bereits geladen",
+  "Another download is using this location.": "Hier läuft bereits ein Download.",
+  "No matching partial download.": "Kein passender Download vorhanden.",
+  "The installer checksum does not match.": "Die Prüfsumme des Installationsmediums stimmt nicht überein.",
+  "Could not read the installation image. Check your connection.": "Download unterbrochen. Prüfe deine Verbindung.",
+  "Could not save the installation image.": "Das Installationsmedium konnte nicht gespeichert werden.",
   "required": "erforderlich"
 }

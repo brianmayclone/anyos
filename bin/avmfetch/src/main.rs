@@ -2,14 +2,13 @@
 //! response bounded while supporting content offsets and image sizes >4 GiB.
 #![no_std]
 #![no_main]
-use anyos_std::{format, fs, println, process, Vec};
+use anyos_std::{format, fs, println, process, vec, Vec};
+use libavm::media::{by_argument, Medium};
 use libtls::crypto::sha256::Sha256;
 anyos_std::entry!(main);
 
 type Result<T> = core::result::Result<T, &'static str>;
 const CHUNK: u64 = 4 * 1024 * 1024;
-
-use libavm::media::{by_argument, Medium};
 
 fn exists(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
@@ -65,10 +64,40 @@ fn check_space(path: &str, bytes: u64) -> Result<()> {
     }
 }
 
-fn save(m: &Medium, fd: u32, cancel: &str) -> Result<()> {
+fn save(m: &Medium, fd: u32, cancel: &str, path: &str, resume: bool) -> Result<()> {
     let mut offset = 0;
     let mut hash = Sha256::new();
-    println!("AVMFETCH PROGRESS 0 {}", m.size);
+    let saved =
+        fs::lseek64(fd, 0, fs::SEEK_END).ok_or("Could not measure the partial download.")?;
+    if saved > m.size || (saved > 0 && !resume) {
+        return Err("Unexpected partial file.");
+    }
+    check_space(path, m.size - saved)?;
+    if saved > 0 {
+        // Re-hash all existing bytes. Do not rely on a separately saved SHA
+        // state or the truncated 32-bit size returned by the old stat ABI.
+        println!("AVMFETCH VERIFY {}", saved);
+        if fs::lseek64(fd, 0, fs::SEEK_SET) != Some(0) {
+            return Err("Could not rewind partial file.");
+        }
+        let mut buf = vec![0u8; 128 * 1024];
+        while offset < saved {
+            if exists(cancel) {
+                return Err("Download cancelled.");
+            }
+            let want = (saved - offset).min(buf.len() as u64) as usize;
+            let n = fs::read(fd, &mut buf[..want]) as usize;
+            if n == 0 || n > want {
+                return Err("Could not read the partial download.");
+            }
+            if offset == 0 && get_range(m, 0, n as u64)?.as_slice() != &buf[..n] {
+                return Err("This partial file belongs to a different installer.");
+            }
+            hash.update(&buf[..n]);
+            offset += n as u64;
+        }
+    }
+    println!("AVMFETCH PROGRESS {} {}", offset, m.size);
     while offset < m.size {
         if exists(cancel) {
             return Err("Download cancelled.");
@@ -82,6 +111,9 @@ fn save(m: &Medium, fd: u32, cancel: &str) -> Result<()> {
         }
         hash.update(&chunk);
         offset += n;
+        if offset % (64 << 20) < n && !fs::fsync(fd as i32) {
+            return Err("Could not flush the installation image.");
+        }
         println!("AVMFETCH PROGRESS {} {}", offset, m.size);
     }
     if !digest_matches(hash.finalize(), m.digest) {
@@ -93,7 +125,7 @@ fn save(m: &Medium, fd: u32, cancel: &str) -> Result<()> {
     Ok(())
 }
 
-fn install(m: &Medium, path: &str) -> Result<()> {
+fn install(m: &Medium, path: &str, resume: bool) -> Result<()> {
     if path.chars().any(|c| c.is_control())
         || !path.starts_with('/')
         || path.len() > 230
@@ -109,21 +141,65 @@ fn install(m: &Medium, path: &str) -> Result<()> {
     let cancel = format!("{}.cancel", path);
     let lock = format!("{}.download", path);
     let temp = format!("{}/media.part", lock);
-    check_space(path, m.size)?;
+    let marker = format!("{}/source", lock);
     if exists(&cancel) {
         return Err("A cancellation file already exists at this location.");
     }
-    if fs::mkdir(&lock) != 0 {
+    let mut sha = Sha256::new();
+    sha.update(path.to_ascii_lowercase().as_bytes());
+    let id = u64::from_le_bytes(sha.finalize()[..8].try_into().unwrap());
+    // Separate the runtime lock from persistent progress. /tmp is cleared
+    // during boot, so a loss of power cannot strand the next download.
+    let active = format!("/tmp/avmfetch-{:016x}", id);
+    if fs::mkdir(&active) != 0 {
         return Err("Another download is using this location.");
     }
+    let mut owned = false;
     let result = (|| {
-        let fd = fs::open(&temp, fs::O_CREATE | fs::O_WRITE);
+        if resume {
+            for (p, ty) in [(&lock, 1), (&temp, 0), (&marker, 0)] {
+                let mut st = [0; 7];
+                if fs::lstat(p, &mut st) != 0 || st[0] != ty || st[2] & 1 != 0 {
+                    return Err("No matching partial download.");
+                }
+            }
+            let mut proof = [0; 65];
+            let fd = fs::open(&marker, 0);
+            if fd == u32::MAX {
+                return Err("No matching partial download.");
+            }
+            let n = fs::read(fd, &mut proof);
+            fs::close(fd);
+            if n != 64 || &proof[..64] != m.digest.as_bytes() {
+                return Err("No matching partial download.");
+            }
+            owned = true;
+        } else {
+            check_space(path, m.size)?;
+            if fs::mkdir(&lock) != 0 {
+                return Err("This location is already in use.");
+            }
+            owned = true;
+            fs::write_bytes(&marker, m.digest.as_bytes())
+                .map_err(|_| "Could not save the download details.")?;
+        }
+        let fd = fs::open(
+            &temp,
+            if resume {
+                fs::O_WRITE
+            } else {
+                fs::O_CREATE | fs::O_WRITE
+            },
+        );
         if fd == u32::MAX {
             return Err("Could not create the download file.");
         }
-        let result = save(m, fd, &cancel);
-        fs::close(fd);
+        let result = save(m, fd, &cancel, path, resume);
+        let closed = fs::close(fd) == 0;
         result?;
+        if !closed {
+            return Err("Could not close the download file.");
+        }
         if exists(&cancel) {
             return Err("Download cancelled.");
         }
@@ -132,13 +208,18 @@ fn install(m: &Medium, path: &str) -> Result<()> {
         }
         Ok(())
     })();
-    if result.is_err() {
+    let cancelled = result == Err("Download cancelled.");
+    if cancelled || (owned && result == Err("The installer checksum does not match.")) {
         fs::unlink(&temp);
     }
-    fs::unlink(&lock);
-    if exists(&cancel) {
+    if result.is_ok() || cancelled || (owned && !exists(&temp)) {
+        fs::unlink(&marker);
+        fs::unlink(&lock);
+    }
+    if owned && exists(&cancel) {
         fs::unlink(&cancel);
     }
+    fs::unlink(&active);
     result
 }
 
@@ -146,7 +227,7 @@ fn run() -> Result<()> {
     let mut buf = [0; 512];
     let (kind, target) = process::args(&mut buf)
         .split_once(' ')
-        .ok_or("Usage: avmfetch linux|windows /path/to/media.iso")?;
+        .ok_or("Usage: avmfetch linux|windows [--resume] /path/to/media.iso")?;
     let m = by_argument(kind).ok_or("Unknown installer.")?;
     let path = target.trim();
     if !libhttp_client::init() {
@@ -160,11 +241,19 @@ fn run() -> Result<()> {
         println!("AVMFETCH PROBE {:02x?}", hash.finalize());
         return Ok(());
     }
+    let (resume, path) = match path
+        .strip_prefix("--resume ")
+        .or_else(|| path.strip_prefix("-r "))
+    {
+        Some(target) => (true, target.trim()),
+        None => (false, path),
+    };
     install(
         m,
         path.strip_prefix('"')
             .and_then(|v| v.strip_suffix('"'))
             .unwrap_or(path),
+        resume,
     )
 }
 fn main() {
