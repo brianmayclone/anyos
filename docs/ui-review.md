@@ -25,12 +25,27 @@ The observations below describe the baseline. I rebuilt the affected programs, c
 
 | Change | Result |
 | --- | --- |
-| Live appearance | The new [window event](libanyui/anyui-api.md#window) refreshes app-defined colors when the compositor publishes the palette. The LXE invitation remained readable behind other windows. Settings sidebar, page and selection switched together in both directions. See `p1-desktop_theme/invitation-light`, `p1normal/light` and `p1trays/toggled`. Clock still needs its own color changes. |
+| Live appearance | The new [window event](libanyui/anyui-api.md#window) refreshes app-defined colors when the compositor publishes the palette. The LXE invitation remained readable behind other windows. Settings sidebar, page and selection switched together in both directions. See `p1-desktop_theme/invitation-light`, `p1normal/light` and `p1trays/toggled`. Clock received a separate follow-up below. |
 | Menus | At 150% and 200%, the logo, titles and dropdowns have separate measured areas. Keyboard navigation selected Settings past a separator. Clicking Settings from the logo menu launched it. Calculator had one title and retained its own commands (`p1mid/app`, `p1mid/system`, `p1scaled/choice`, `p1scaled/app`, `p1scaled/file`, `p1trays/settings`, `p1normal/menu`). The unimplemented Sleep command is disabled. Tile Windows now follows the English system menu. Full localization remains open. |
-| Tray | The four panels opened below the 48-pixel menu bar. Sound used light colors and Escape dismissed it. See `p1trays/input`, `bt`, `net`, `sound` and `gone` in the same set. The raw panel contents still use fixed pixel sizes. Live resizing and dismissal during simultaneous panel changes need further work. |
-| Updates | General and Dashboard agree on 0.4.1426. Launching Software Update opened [Settings → Update](system-updates.md) and started `/System/bin/sysupdate`. The no-network result offered a retry (`p1normal/general`, `p1normal/launched`, `p1-desktop_theme/guest.log`). No release was installed. The legacy mirror client remains available explicitly. The launcher still prompts for its bundle permissions on first run. |
+| Tray | The four panels opened below the 48-pixel menu bar. Sound used light colors and Escape dismissed it. See `p1trays/input`, `bt`, `net`, `sound` and `gone` in the same set. The first pass exposed fixed pixel sizes in panel contents. Live resizing and dismissal during simultaneous panel changes still need testing. |
+| Updates | General and Dashboard agree on 0.4.1426. Launching Software Update opened [Settings → Update](system-updates.md) and started `/System/bin/sysupdate`. The no-network result offered a retry (`p1normal/general`, `p1normal/launched`, `p1-desktop_theme/guest.log`). A separate [online installation](system-updates.md#settings) verified the public release after this offline check. The legacy mirror client remains available explicitly. The launcher still prompts for its bundle permissions on first run. |
 
 [Desktop appearance](../tests/graphics/desktop_theme.py), [window chrome](../tests/graphics/window_chrome.py), [Terminal tabs](../tests/graphics/terminal_tabs.py) and [file dialogs](../tests/graphics/dialogs.py) passed at 1024 × 768. Run each with Python 3 from the repository root against a fresh development image. The appearance test expects the first-run LXE invitation and uses an offline snapshot.
+
+### Small displays and HiDPI
+
+The second pass covered Clock and four status panels at 640 × 480 and
+1024 × 768 with 100% scale, 800 × 600 with 150%, and 2560 × 1440 with
+150% and 200%. All eight world clocks were reachable by scrolling.
+Start, pause and reset worked in Timer. The input menu switched from
+German to US at 200%. The panel buffers now use the display scale.
+Clock still uses fixed UTC offsets. Physical Bluetooth, network and
+audio devices and long device lists remain untested. Local captures
+are in `p2finalsmall`, `p2finalstack`, `p2final150`, `p2clock200` and `p2tray`.
+
+[AVM](avm-control-center.md) was added after the 51-bundle audit. Its
+separate checks covered the German interface at 100% and 150%, a live
+appearance change, keyboard and relative pointer input.
 
 ## Baseline findings in priority order
 

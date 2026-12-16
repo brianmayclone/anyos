@@ -20,6 +20,14 @@ Save open work. Log in as administrator to install. The installer checks
 the version again and stops if the release changed after the check.
 Installation continues if Settings is closed. Restart after completion.
 
+![Settings planning the first public anyOS update](../assets/screenshots/anyos-update.png)
+
+In the online test, Settings downloaded the plan for
+[0.4.1426](https://github.com/brianmayclone/anyos/releases/tag/v0.4.1426)
+from an installation running 0.4.1425. The plan listed 315 files to
+replace and a 115.8 MiB download. A cold boot after installation reported
+0.4.1426 and the next check found the system up to date.
+
 The old mirror client remains available through the Software Update
 application's explicit `--legacy` argument. It uses a different manifest
 and does not perform the signed release check described here.

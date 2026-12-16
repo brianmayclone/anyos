@@ -85,10 +85,14 @@ evaluation ISO or browse for a local ISO. The wizard lets you select a save
 location, set RAM and processor count and attach up to two virtual disks.
 Use a separate volume for the installers on a default 4 GiB system image.
 
-In nested AMD-V tests AVM booted a Linux kernel with two virtual processors
-and a small initramfs. A separate bootable test ISO wrote to two virtual
-disks and the guest restarted from the first disk. Full Windows and Ubuntu
-Desktop installations are still being tested.
+| Ubuntu Desktop · Boot splash | Windows Server · Setup |
+|:---:|:---:|
+| [![Ubuntu Desktop starting in AVM](docs/avm/ubuntu-boot.png)](docs/avm/ubuntu-boot.png) | [![German Windows Setup in AVM](docs/avm/windows-setup.png)](docs/avm/windows-setup.png) |
+
+Both installer images were downloaded and verified in anyOS. The captures
+show nested AMD-V test runs. Startup is still intermittent. Neither
+capture establishes a complete installation. A separate test ISO wrote
+to two virtual disks and restarted from the first disk.
 
 ## Desktop and storage
 

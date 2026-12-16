@@ -21,8 +21,9 @@ them.
    Evaluation. **Linux kernel** accepts a local x86-64 kernel image and
    optional initrd and kernel parameters for direct boot.
 2. On Hardware, choose RAM and the requested processor count. The profile
-   carries 128, 256, 512, 1024 or 2048 MiB and 1 to 16 vCPUs. The worker and
-   host determine which configurations run. Start with one vCPU.
+   carries 128, 256, 512, 1024 or 2048 MiB and 1 to 16 vCPUs. The Ubuntu
+   Desktop preset starts with two vCPUs and Windows with one. Both start
+   with 2048 MiB. The host needs additional memory for anyOS.
 3. Choose **New** beside System disk for an installation target. Optionally
    attach a second disk. Select ISO first for an installer or live system.
    Leave the ISO field empty to start from a bootable disk.
@@ -108,6 +109,19 @@ guest networking, creates a temporary sparse exFAT volume, starts the
 Ubuntu download twice and verifies cleanup after both cancellations.
 
 ## Test coverage
+
+| Installer | Downloaded bytes | Observed boot stage |
+| --- | ---: | --- |
+| Ubuntu Desktop 26.04.1 LTS | 6,482,409,472 | [Graphical startup](avm/ubuntu-boot.png) with two vCPUs and a 32 GiB sparse disk |
+| Windows Server 2022 Evaluation | 5,091,317,760 | [German Setup language selection](avm/windows-setup.png) with one vCPU and a 64 GiB sparse disk |
+
+Both transfers used the native worker and resumed in the anyOS terminal
+after interruption. Each finished file was read back from its own exFAT
+test volume. Both file systems passed `fsck.exfat -n`. The SHA-256 values
+matched [Canonical's list](https://releases.ubuntu.com/26.04/SHA256SUMS)
+and a separate copy of the Microsoft download respectively. The AVM
+assistant then attached the local files from those volumes. The graphical
+starts above have not been reliable across repeated boots.
 
 The AMD-V guest ran under KVM with nested virtualization. A self-test executed
 instructions, wrote memory, performed port I/O and halted. The test installer
