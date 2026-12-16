@@ -33,6 +33,9 @@ pub(super) fn init_storage_and_userspace(
     drivers::storage::async_io::init();
     maybe_mount_cdrom_root();
     try_mount_corefs_partitions();
+    if !SETUP_MODE.load(Ordering::Relaxed) {
+        drivers::storage::blockdev::mount_secondary_disks();
+    }
     crate::boot::reset_root_tmp_dir_or_halt();
 
     drivers::kdrv::probe_external_drivers();

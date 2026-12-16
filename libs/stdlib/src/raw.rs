@@ -226,6 +226,7 @@ pub(crate) const SYS_ADDGROUP: u32 = 229;
 pub(crate) const SYS_DELGROUP: u32 = 230;
 pub(crate) const SYS_LISTGROUPS: u32 = 231;
 pub(crate) const SYS_GETUSERNAME: u32 = 232;
+pub(crate) const SYS_GETHOMEDIR: u32 = 235;
 pub(crate) const SYS_SET_IDENTITY: u32 = 233;
 pub(crate) const SYS_CHPASSWD: u32 = 234;
 

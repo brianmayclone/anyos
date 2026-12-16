@@ -257,7 +257,7 @@ fn readahead_slot_bytes(lease: &mut ReadaheadLease, len: usize) -> &mut [u8] {
 ///
 /// Wert `0` bedeutet "unbekannt" — der Readahead-Pfad verzichtet dann auf
 /// Readahead statt ein potenziell ungültiges Read auszulösen.
-const MAX_DISKS: usize = 16;
+const MAX_DISKS: usize = 32;
 static DISK_SECTORS: [AtomicU64; MAX_DISKS] = {
     // Keine `AtomicU64::new` in const context für Array-Initialisierung —
     // deshalb der `[const { ... }; N]` Trick.
@@ -322,6 +322,9 @@ fn disk_limit_for_backend_io(disk_id: u8) -> u64 {
 }
 
 fn check_backend_io_bounds(disk_id: u8, lba: u32, count: u32, op: &str) -> bool {
+    if blockdev::is_removable(disk_id) && !has_io_override(disk_id) {
+        return false;
+    }
     let limit = disk_limit_for_backend_io(disk_id);
     if limit == 0 {
         return true;
@@ -930,6 +933,11 @@ fn read_sectors_raw_for_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) 
             drop(overrides);
             return f(disk_id, lba, count, buf);
         }
+        // A physically removed disk has no handler. It must never alias
+        // the primary controller, even after an outstanding I/O was queued.
+        if blockdev::is_removable(disk_id) {
+            return false;
+        }
     }
     match unsafe { BACKEND } {
         StorageBackend::Ata => {
@@ -1037,6 +1045,11 @@ fn write_sectors_raw_for_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> 
             drop(overrides);
             return f(disk_id, lba, count, buf);
         }
+        // A physically removed disk has no handler. It must never alias
+        // the primary controller, even after an outstanding I/O was queued.
+        if blockdev::is_removable(disk_id) {
+            return false;
+        }
     }
     match unsafe { BACKEND } {
         StorageBackend::Ata => {
@@ -1115,6 +1128,10 @@ pub fn flush_disk(disk_id: u8) {
 }
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
+    if blockdev::is_removable(disk_id) {
+        return crate::drivers::usb::storage::flush(disk_id)
+            .unwrap_or_else(|| has_io_override(disk_id));
+    }
     if !matches!(unsafe { BACKEND }, StorageBackend::Ahci) {
         return true;
     }

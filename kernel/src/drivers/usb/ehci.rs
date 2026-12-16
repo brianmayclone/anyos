@@ -11,11 +11,10 @@ use crate::memory::address::PhysAddr;
 use crate::memory::physical;
 use crate::memory::virtual_mem;
 
-// ── EHCI MMIO Virtual Address ──────────────────
-// After AHCI at 0xFFFF_FFFF_D006_0000 (8 pages)
-// After E1000 at 0xFFFF_FFFF_D000_0000 (32 pages)
-// After SVGA FIFO at 0xFFFF_FFFF_D002_0000 (64 pages)
-const EHCI_MMIO_BASE: u64 = 0xFFFF_FFFF_D008_0000;
+fn dma_ptr<T>(address: u64) -> *mut T {
+    crate::memory::physmap::phys_to_virt_or_identity(PhysAddr::new(address)).cast()
+}
+
 const EHCI_MMIO_PAGES: usize = 16; // 64 KiB
 
 /// EHCI spec: N_PORTS is a 4-bit field → hardware maximum is 15 ports per controller.
@@ -126,10 +125,6 @@ fn mmio_write32(base: u64, offset: u32, val: u32) {
     unsafe { core::ptr::write_volatile((base + offset as u64) as *mut u32, val) }
 }
 
-fn mmio_read8(base: u64, offset: u32) -> u8 {
-    unsafe { core::ptr::read_volatile((base + offset as u64) as *const u8) }
-}
-
 // ── QH Characteristics Builder ─────────────────
 
 fn make_qh_chars(dev_addr: u8, endpoint: u8, speed: UsbSpeed, max_packet: u16) -> u32 {
@@ -178,6 +173,9 @@ fn control_transfer(
     data_in: bool,
     data_len: u16,
 ) -> Result<usize, &'static str> {
+    if max_packet == 0 || data_len > 4096 - 64 || data_len.div_ceil(max_packet) > 118 {
+        return Err("EHCI control transfer exceeds descriptor capacity");
+    }
     let qh_phys = ctrl.async_qh_phys;
     let td_base = ctrl.td_pool_phys;
     let data_buf = ctrl.data_buf_phys;
@@ -186,7 +184,7 @@ fn control_transfer(
     let setup_bytes: [u8; 8] = unsafe { core::mem::transmute_copy(setup) };
     let setup_buf_phys = data_buf;
     unsafe {
-        core::ptr::write_volatile(setup_buf_phys as *mut [u8; 8], setup_bytes);
+        core::ptr::write_volatile(dma_ptr::<[u8; 8]>(setup_buf_phys), setup_bytes);
     }
 
     // Data buffer at offset 64
@@ -199,7 +197,7 @@ fn control_transfer(
     let setup_qtd = td_base;
     let next_qtd = td_base + 32;
     unsafe {
-        let qtd = setup_qtd as *mut EhciQtd;
+        let qtd = dma_ptr::<EhciQtd>(setup_qtd);
         (*qtd).next_qtd = next_qtd as u32;
         (*qtd).alt_next_qtd = LP_T;
         (*qtd).token = make_qtd_token(QTD_PID_SETUP, 0, 8);
@@ -223,7 +221,7 @@ fn control_transfer(
         let next = td_base + ((td_idx + 1) as u64) * 32;
 
         unsafe {
-            let qtd = this_qtd as *mut EhciQtd;
+            let qtd = dma_ptr::<EhciQtd>(this_qtd);
             (*qtd).next_qtd = next as u32;
             (*qtd).alt_next_qtd = LP_T;
             (*qtd).token = make_qtd_token(pid, toggle, chunk);
@@ -246,7 +244,7 @@ fn control_transfer(
     let status_pid = if data_in { QTD_PID_OUT } else { QTD_PID_IN };
     let status_qtd = td_base + (td_idx as u64) * 32;
     unsafe {
-        let qtd = status_qtd as *mut EhciQtd;
+        let qtd = dma_ptr::<EhciQtd>(status_qtd);
         (*qtd).next_qtd = LP_T;
         (*qtd).alt_next_qtd = LP_T;
         (*qtd).token = make_qtd_token(status_pid, 1, 0) | QTD_IOC;
@@ -261,7 +259,7 @@ fn control_transfer(
     // Set up async QH to point to the first qTD
     let mps = if max_packet == 0 { 8 } else { max_packet };
     unsafe {
-        let qh = qh_phys as *mut EhciQh;
+        let qh = dma_ptr::<EhciQh>(qh_phys);
         (*qh).characteristics = make_qh_chars(dev_addr, 0, speed, mps);
         (*qh).capabilities = make_qh_caps(speed);
         (*qh).current_qtd = 0;
@@ -285,7 +283,7 @@ fn control_transfer(
 
     loop {
         let token = unsafe {
-            let qtd = status_qtd as *mut EhciQtd;
+            let qtd = dma_ptr::<EhciQtd>(status_qtd);
             core::ptr::read_volatile(&(*qtd).token)
         };
 
@@ -299,7 +297,7 @@ fn control_transfer(
         if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
             // Deactivate by clearing QH overlay
             unsafe {
-                let qh = qh_phys as *mut EhciQh;
+                let qh = dma_ptr::<EhciQh>(qh_phys);
                 (*qh).next_qtd = LP_T;
                 (*qh).token = 0;
             }
@@ -311,7 +309,7 @@ fn control_transfer(
 
     // Deactivate QH
     unsafe {
-        let qh = qh_phys as *mut EhciQh;
+        let qh = dma_ptr::<EhciQh>(qh_phys);
         (*qh).next_qtd = LP_T;
         (*qh).token = 0;
     }
@@ -328,7 +326,7 @@ fn read_transfer_data(ctrl: &EhciController, buf: &mut [u8], len: usize) {
     let data_phys = ctrl.data_buf_phys + 64;
     let to_copy = len.min(buf.len());
     unsafe {
-        core::ptr::copy_nonoverlapping(data_phys as *const u8, buf.as_mut_ptr(), to_copy);
+        core::ptr::copy_nonoverlapping(dma_ptr::<u8>(data_phys), buf.as_mut_ptr(), to_copy);
     }
 }
 
@@ -363,7 +361,14 @@ fn bulk_transfer_inner(
 
     // Max qTDs: (4096 - 256) / 32 = 120
     let max_tds: usize = 120;
-    let num_tds = ((len + max_pkt - 1) / max_pkt).min(max_tds);
+    let num_tds = len.div_ceil(max_pkt);
+    if num_tds > max_tds
+        || data_phys
+            .checked_add(len as u64 - 1)
+            .is_none_or(|v| v > u32::MAX as u64)
+    {
+        return Err("EHCI bulk transfer exceeds DMA capacity");
+    }
 
     // Build qTD chain
     for i in 0..num_tds {
@@ -387,7 +392,7 @@ fn bulk_transfer_inner(
         }
 
         unsafe {
-            let qtd = this_qtd as *mut EhciQtd;
+            let qtd = dma_ptr::<EhciQtd>(this_qtd);
             (*qtd).next_qtd = next_link;
             (*qtd).alt_next_qtd = LP_T;
             (*qtd).token = token;
@@ -404,7 +409,7 @@ fn bulk_transfer_inner(
     // Configure QH for this endpoint
     let mps = if max_packet == 0 { 8 } else { max_packet };
     unsafe {
-        let qh = qh_phys as *mut EhciQh;
+        let qh = dma_ptr::<EhciQh>(qh_phys);
         // Keep H=1, DTC=1, set endpoint, device address, speed, max packet
         (*qh).characteristics = make_qh_chars(dev_addr, ep_num, speed, mps);
         (*qh).capabilities = make_qh_caps(speed);
@@ -430,7 +435,7 @@ fn bulk_transfer_inner(
 
     loop {
         let token = unsafe {
-            let qtd = last_qtd as *mut EhciQtd;
+            let qtd = dma_ptr::<EhciQtd>(last_qtd);
             core::ptr::read_volatile(&(*qtd).token)
         };
 
@@ -438,7 +443,7 @@ fn bulk_transfer_inner(
             if token & QTD_ERR_MASK != 0 {
                 // Deactivate QH
                 unsafe {
-                    let qh = qh_phys as *mut EhciQh;
+                    let qh = dma_ptr::<EhciQh>(qh_phys);
                     (*qh).next_qtd = LP_T;
                     (*qh).token = 0;
                 }
@@ -449,7 +454,7 @@ fn bulk_transfer_inner(
 
         if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
             unsafe {
-                let qh = qh_phys as *mut EhciQh;
+                let qh = dma_ptr::<EhciQh>(qh_phys);
                 (*qh).next_qtd = LP_T;
                 (*qh).token = 0;
             }
@@ -461,7 +466,7 @@ fn bulk_transfer_inner(
 
     // Deactivate QH
     unsafe {
-        let qh = qh_phys as *mut EhciQh;
+        let qh = dma_ptr::<EhciQh>(qh_phys);
         (*qh).next_qtd = LP_T;
         (*qh).token = 0;
     }
@@ -471,7 +476,7 @@ fn bulk_transfer_inner(
     for i in 0..num_tds {
         let qtd_phys = td_base + (i as u64) * 32;
         let token = unsafe {
-            let qtd = qtd_phys as *mut EhciQtd;
+            let qtd = dma_ptr::<EhciQtd>(qtd_phys);
             core::ptr::read_volatile(&(*qtd).token)
         };
         if token & QTD_ACTIVE != 0 {
@@ -512,7 +517,7 @@ pub fn bulk_transfer(
 
 // ── Device Enumeration ─────────────────────────
 
-fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
+fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) -> Option<UsbDevice> {
     let mps = match speed {
         UsbSpeed::High => 64u16,
         _ => 8u16,
@@ -531,7 +536,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
         Ok(n) if n >= 8 => {}
         Ok(_) => {
             crate::serial_verbose_println!("  EHCI: port {} — short device descriptor", port);
-            return;
+            return None;
         }
         Err(e) => {
             crate::serial_verbose_println!(
@@ -539,7 +544,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
                 port,
                 e
             );
-            return;
+            return None;
         }
     }
 
@@ -560,7 +565,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
 
     if let Err(e) = control_transfer(ctrl, 0, speed, max_packet, &setup_addr, false, 0) {
         crate::serial_verbose_println!("  EHCI: port {} — SET_ADDRESS failed: {}", port, e);
-        return;
+        return None;
     }
     delay_ms(2);
 
@@ -581,7 +586,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
                 new_addr,
                 n
             );
-            return;
+            return None;
         }
         Err(e) => {
             crate::serial_verbose_println!(
@@ -589,7 +594,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
                 new_addr,
                 e
             );
-            return;
+            return None;
         }
     }
 
@@ -617,7 +622,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
                 "  EHCI: device {} — config descriptor header failed",
                 new_addr
             );
-            return;
+            return None;
         }
     };
 
@@ -649,7 +654,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
                 "  EHCI: device {} — full config descriptor failed",
                 new_addr
             );
-            return;
+            return None;
         }
     }
 
@@ -671,7 +676,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
             new_addr,
             e
         );
-        return;
+        return None;
     }
 
     let dev_class = if dev_desc.b_device_class != 0 {
@@ -708,7 +713,7 @@ fn enumerate_device(ctrl: &EhciController, port: u8, speed: UsbSpeed) {
         config_raw: config_buf[..config_len as usize].to_vec(),
     };
 
-    register_device(usb_dev);
+    Some(usb_dev)
 }
 
 // ── Port Reset + Scan ──────────────────────────
@@ -751,26 +756,6 @@ fn reset_port(ctrl: &EhciController, port_idx: u8) -> Option<UsbSpeed> {
     }
 }
 
-fn scan_ports(ctrl: &EhciController) {
-    for i in 0..ctrl.n_ports {
-        let port_offset = OP_PORTSC_BASE + (i as u32) * 4;
-        let portsc = mmio_read32(ctrl.op_base, port_offset);
-
-        if portsc & PORTSC_CCS == 0 {
-            crate::serial_verbose_println!("  EHCI: port {} — no device", i + 1);
-            continue;
-        }
-
-        crate::serial_verbose_println!("  EHCI: port {} — device connected, resetting...", i + 1);
-
-        if let Some(speed) = reset_port(ctrl, i) {
-            crate::serial_verbose_println!("  EHCI: port {} — enabled (High-Speed)", i + 1);
-            delay_ms(10);
-            enumerate_device(ctrl, i + 1, speed);
-        }
-    }
-}
-
 // ── Controller Init ────────────────────────────
 
 pub fn init_controller(pci: &PciDevice) {
@@ -779,26 +764,23 @@ pub fn init_controller(pci: &PciDevice) {
         crate::serial_verbose_println!("  EHCI: BAR0 is zero, cannot initialize");
         return;
     }
-    let phys_base = (bar0 & 0xFFFFF000) as u64;
-
-    crate::serial_verbose_println!(
-        "  EHCI: controller at phys {:#010x}, IRQ {}",
-        phys_base,
-        pci.interrupt_line
-    );
-
-    // Map MMIO pages
-    use crate::memory::address::VirtAddr;
-    for i in 0..EHCI_MMIO_PAGES {
-        let virt = EHCI_MMIO_BASE + (i as u64) * 4096;
-        let phys = phys_base + (i as u64) * 4096;
-        virtual_mem::map_page(VirtAddr(virt), PhysAddr(phys), 0x03);
+    if EHCI_CTRL.lock().is_some() {
+        crate::serial_println!("  EHCI: secondary controller left untouched");
+        return;
     }
-
-    let mmio_base = EHCI_MMIO_BASE;
-
-    // Read capability length
-    let caplength = mmio_read8(mmio_base, CAP_CAPLENGTH) as u64;
+    let base = (bar0 & !0xf) as u64
+        | if bar0 & 6 == 4 {
+            (pci.bars[1] as u64) << 32
+        } else {
+            0
+        };
+    let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
+    pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
+    let Some(mmio) = virtual_mem::map_mmio(PhysAddr::new(base & !4095), EHCI_MMIO_PAGES) else {
+        return;
+    };
+    let mmio_base = mmio.as_u64() + (base & 4095);
+    let caplength = (mmio_read32(mmio_base, CAP_CAPLENGTH) & 0xff) as u64;
     let op_base = mmio_base + caplength;
 
     // Read structural parameters
@@ -806,10 +788,6 @@ pub fn init_controller(pci: &PciDevice) {
     let n_ports = ((hcsparams & 0x0F) as u8).min(EHCI_MAX_PORTS as u8);
 
     crate::serial_verbose_println!("  EHCI: CAPLENGTH={}, {} port(s)", caplength, n_ports);
-
-    // Enable bus mastering + memory space
-    let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
-    pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
 
     // Take ownership from BIOS (EECP/USBLEGSUP)
     let hccparams = mmio_read32(mmio_base, CAP_HCCPARAMS);
@@ -893,7 +871,7 @@ pub fn init_controller(pci: &PciDevice) {
 
     // Initialize async QH (self-linked, head of reclamation list)
     unsafe {
-        let qh = async_qh_phys as *mut EhciQh;
+        let qh = dma_ptr::<EhciQh>(async_qh_phys);
         core::ptr::write_bytes(qh, 0, 1);
         (*qh).horiz_link = (async_qh_phys as u32) | QH_TYPE_QH; // circular
         (*qh).characteristics = (1 << 15) | (64 << 16); // H=1, MaxPacket=64
@@ -904,7 +882,7 @@ pub fn init_controller(pci: &PciDevice) {
 
     // Initialize periodic frame list (all terminate)
     unsafe {
-        let fl = frame_list_phys as *mut u32;
+        let fl = dma_ptr::<u32>(frame_list_phys);
         for i in 0..1024 {
             *fl.add(i) = LP_T;
         }
@@ -912,7 +890,7 @@ pub fn init_controller(pci: &PciDevice) {
 
     // Zero data buffer
     unsafe {
-        core::ptr::write_bytes(data_buf_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(dma_ptr::<u8>(data_buf_phys), 0, 4096);
     }
 
     // Set periodic frame list base
@@ -947,7 +925,7 @@ pub fn init_controller(pci: &PciDevice) {
 
     crate::serial_verbose_println!("  EHCI: controller running");
 
-    let mut ctrl = EhciController {
+    let ctrl = EhciController {
         mmio_base,
         op_base,
         n_ports,
@@ -957,28 +935,21 @@ pub fn init_controller(pci: &PciDevice) {
         port_connected: [false; EHCI_MAX_PORTS],
     };
 
-    scan_ports(&ctrl);
-
-    // Record which ports have devices connected
-    for i in 0..n_ports as usize {
-        let port_offset = OP_PORTSC_BASE + (i as u32) * 4;
-        let portsc = mmio_read32(op_base, port_offset);
-        ctrl.port_connected[i] = portsc & PORTSC_CCS != 0;
-    }
-
-    // Store controller state for hot-plug polling
+    // Class probes issue control and bulk requests. Publish the controller
+    // before probing and use the same path for cold-plug and hot-plug.
     *EHCI_CTRL.lock() = Some(ctrl);
+    poll_ports();
 }
 
-/// Poll EHCI ports for hot-plug events. Called periodically from the USB poll thread.
 pub fn poll_ports() {
-    let mut guard = EHCI_CTRL.lock();
-    let ctrl = match guard.as_mut() {
-        Some(c) => c,
-        None => return,
-    };
-
-    for i in 0..ctrl.n_ports as usize {
+    for i in 0..EHCI_MAX_PORTS {
+        let mut guard = EHCI_CTRL.lock();
+        let Some(ctrl) = guard.as_mut() else {
+            return;
+        };
+        if i >= ctrl.n_ports as usize {
+            break;
+        }
         let port_offset = OP_PORTSC_BASE + (i as u32) * 4;
         let portsc = mmio_read32(ctrl.op_base, port_offset);
         let connected = portsc & PORTSC_CCS != 0;
@@ -994,7 +965,11 @@ pub fn poll_ports() {
 
             if let Some(speed) = reset_port(ctrl, i as u8) {
                 delay_ms(10);
-                enumerate_device(ctrl, (i + 1) as u8, speed);
+                let device = enumerate_device(ctrl, (i + 1) as u8, speed);
+                drop(guard);
+                if let Some(device) = device {
+                    register_device(device);
+                }
             }
         } else if !connected && was_connected {
             // Device disconnected
@@ -1007,6 +982,7 @@ pub fn poll_ports() {
             // Clear status change bits
             mmio_write32(ctrl.op_base, port_offset, portsc | PORTSC_CSC | PORTSC_PEC);
 
+            drop(guard);
             // Clean up class drivers and USB device registry
             let port_num = (i + 1) as u8;
             super::hub::disconnect(port_num, super::ControllerType::Ehci);

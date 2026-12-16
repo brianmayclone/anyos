@@ -388,6 +388,7 @@ pub(crate) fn dispatch_inner(
         SYS_DELGROUP => handlers::sys_delgroup(arg1 as u32),
         SYS_LISTGROUPS => handlers::sys_listgroups(arg1, arg2 as u32),
         SYS_GETUSERNAME => handlers::sys_getusername(arg1 as u32, arg2, arg3 as u32),
+        SYS_GETHOMEDIR => handlers::sys_gethomedir(arg1 as u32, arg2, arg3 as u32),
         SYS_SET_IDENTITY => handlers::sys_set_identity(arg1 as u32),
         SYS_CHPASSWD => handlers::sys_chpasswd(arg1),
 
@@ -427,9 +428,15 @@ pub(crate) fn dispatch_inner(
         SYS_DISK_PARTITIONS => handlers::sys_disk_partitions(arg1 as u32, arg2, arg3 as u32),
         SYS_DISK_EJECT => handlers::sys_disk_eject(arg1 as u32),
         SYS_DISK_READ => {
+            if arg1 > u8::MAX as u64 || arg2 > u32::MAX as u64 || arg3 > u32::MAX as u64 {
+                return u32::MAX;
+            }
             handlers::sys_disk_read(arg1 as u32, arg2 as u32, arg3 as u32, arg4, arg5 as u32)
         }
         SYS_DISK_WRITE => {
+            if arg1 > u8::MAX as u64 || arg2 > u32::MAX as u64 || arg3 > u32::MAX as u64 {
+                return u32::MAX;
+            }
             handlers::sys_disk_write(arg1 as u32, arg2 as u32, arg3 as u32, arg4, arg5 as u32)
         }
         SYS_PARTITION_CREATE => handlers::sys_partition_create(arg1 as u32, arg2, arg3 as u32),

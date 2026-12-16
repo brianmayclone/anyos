@@ -225,7 +225,6 @@ const EXFAT_BAD: u32 = 0xFFFFFFF7;
 const EXFAT_FREE: u32 = 0x00000000;
 const APPEND_PREALLOC_MIN_BYTES: usize = 64 * 1024;
 const APPEND_PREALLOC_SMALL_WRITE_MIN_BYTES: usize = 16 * 1024;
-const APPEND_PREALLOC_CLUSTERS: u32 = 16;
 
 // Directory entry type codes (bit 7 = InUse)
 const ENTRY_FILE: u8 = 0x85;
@@ -839,7 +838,7 @@ impl ExFatFs {
         }
 
         // Parse VBR fields
-        let _volume_length =
+        let volume_length =
             u64::from_le_bytes(buf[72..80].try_into().map_err(|_| FsError::IoError)?);
         let fat_offset = u32::from_le_bytes(buf[80..84].try_into().map_err(|_| FsError::IoError)?);
         let fat_length = u32::from_le_bytes(buf[84..88].try_into().map_err(|_| FsError::IoError)?);
@@ -851,13 +850,31 @@ impl ExFatFs {
             u32::from_le_bytes(buf[96..100].try_into().map_err(|_| FsError::IoError)?);
         let bytes_per_sector_shift = buf[108];
         let sectors_per_cluster_shift = buf[109];
-        let _number_of_fats = buf[110];
+        let number_of_fats = buf[110];
 
         if bytes_per_sector_shift != 9 {
             crate::serial_verbose_println!(
                 "  exFAT: Unsupported sector size shift: {} (only 9 supported)",
                 bytes_per_sector_shift
             );
+            return Err(FsError::IoError);
+        }
+
+        // A newly attached volume may have been only partially formatted.
+        // Confirm that both tables and the heap fit before caching the FAT.
+        if sectors_per_cluster_shift > 16
+            || !(1..=2).contains(&number_of_fats)
+            || fat_offset < 24
+            || cluster_count == 0
+            || fat_offset as u64 + fat_length as u64 * number_of_fats as u64
+                > cluster_heap_offset as u64
+            || fat_length as u64 * 128 < cluster_count as u64 + 2
+            || root_cluster < 2
+            || root_cluster - 2 >= cluster_count
+            || cluster_heap_offset as u64 + ((cluster_count as u64) << sectors_per_cluster_shift)
+                > volume_length
+            || volume_length > (1u64 << 32) - partition_start_lba as u64
+        {
             return Err(FsError::IoError);
         }
 
@@ -872,12 +889,16 @@ impl ExFatFs {
             "  exFAT: FAT at sector +{}, data at sector +{}, {} FATs",
             fat_offset,
             cluster_heap_offset,
-            _number_of_fats
+            number_of_fats
         );
 
         // Cache the entire FAT table in memory
         let fat_cache_bytes = (fat_length as usize) * 512;
-        let mut fat_cache = vec![0u8; fat_cache_bytes];
+        let mut fat_cache = Vec::new();
+        fat_cache
+            .try_reserve_exact(fat_cache_bytes)
+            .map_err(|_| FsError::IoError)?;
+        fat_cache.resize(fat_cache_bytes, 0u8);
         let abs_fat_lba = partition_start_lba + fat_offset;
         crate::debug_println!(
             "  [exFAT] new: caching FAT table abs_lba={} sectors={} ({} KB)",
@@ -1653,15 +1674,11 @@ impl ExFatFs {
         Ok(first)
     }
 
+    /// Allocate the whole write in a single run, but never link speculative
+    /// clusters past DataLength. Other exFAT implementations treat excess
+    /// links on a closed file as corruption.
     fn append_alloc_count(&self, data_len: usize, cs: u32) -> u32 {
-        let data_clusters = ((data_len as u32) + cs - 1) / cs;
-        if data_clusters == 0 {
-            1
-        } else if data_len >= cs as usize {
-            data_clusters.max(APPEND_PREALLOC_CLUSTERS)
-        } else {
-            data_clusters
-        }
+        data_len.div_ceil(cs as usize).max(1) as u32
     }
 
     /// Convert an on-disk NoFatChain extent into explicit FAT links before a
@@ -3718,7 +3735,17 @@ impl ExFatFs {
             if current_inode < 2 {
                 return Err(FsError::IoError);
             }
+            let keep = new_size.div_ceil(self.cluster_size() as u64);
+            let mut last = current_inode;
+            for _ in 1..keep {
+                last = self.next_cluster(last).ok_or(FsError::IoError)?;
+            }
+            // Publish the shorter stream before returning clusters to the allocator.
             self.update_entry(parent_cluster, name, new_size, current_inode)?;
+            if let Some(tail) = self.next_cluster(last) {
+                self.write_fat_entry(last, EXFAT_EOC)?;
+                self.free_chain(tail, false, 0)?;
+            }
             return Ok(current_inode);
         }
 

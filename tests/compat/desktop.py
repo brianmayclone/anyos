@@ -20,7 +20,7 @@ def options(parser, output):
 
 @contextmanager
 def desktop(args, *, extra_devices=(), reboot=False, memory_mib=2048, vga="std",
-            login=True, snapshot=True, network=False, record=False):
+            login=True, snapshot=True, network=False, record=False, extra_drives=()):
     args.output.mkdir(parents=True, exist_ok=True)
     log = args.output.resolve() / "guest.log"
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as sock:
@@ -34,6 +34,8 @@ def desktop(args, *, extra_devices=(), reboot=False, memory_mib=2048, vga="std",
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off"]
         if record:
             cmd.extend(["-monitor", f"unix:{work}/capture,server=on,wait=off"])
+        for drive in extra_drives:
+            cmd.extend(["-drive", drive])
         for device in extra_devices:
             cmd.extend(["-device", device])
         with subprocess.Popen(cmd) as proc:

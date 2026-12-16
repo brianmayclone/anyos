@@ -376,6 +376,7 @@ These syscalls require prior `register_compositor()` call (first caller wins).
 | 230 | `delgroup` | gid | 0 or error | Delete group by GID. Root only |
 | 231 | `listgroups` | buf_ptr, buf_len | bytes_written | List all groups |
 | 232 | `getusername` | uid, buf_ptr, buf_len | bytes_written | Get username for UID |
+| 235 | `gethomedir` | uid, buf_ptr, buf_len | bytes or -1 | Read the entire configured absolute home path, without a terminator |
 | 233 | `set_identity` | uid | 0 or error | Set uid/gid on calling process. Root only |
 | 234 | `chpasswd` | data_ptr | 0 or error | Change password. data_ptr: 3 u64 pointers [username, old_pass, new_pass] |
 

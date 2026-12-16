@@ -537,6 +537,17 @@ pub fn getusername(uid: u16, buf: &mut [u8]) -> u32 {
     )
 }
 
+/// Get the absolute home directory configured for a user. Returns its byte
+/// length without a terminator or u32::MAX if unavailable or too long.
+pub fn gethomedir(uid: u16, buf: &mut [u8]) -> u32 {
+    syscall3(
+        SYS_GETHOMEDIR,
+        uid as u64,
+        buf.as_mut_ptr() as u64,
+        buf.len() as u64,
+    )
+}
+
 /// Root-only: Set the calling process's identity to the given uid.
 /// The kernel looks up the gid from the user database.
 /// Returns 0 on success, u32::MAX on failure.

@@ -38,7 +38,7 @@ const RANGE_SCAN_THRESHOLD: u32 = 1024;
 /// insert if that window is all dirty.
 const CLEAN_INSERT_SCAN_LIMIT: usize = 128;
 
-const MAX_DISKS: usize = 16;
+const MAX_DISKS: usize = 32;
 const KEY_SEAL: u64 = 0xB10C_CACE_D15C_5AFE;
 
 static WRITE_RANGE_START: [AtomicU64; MAX_DISKS] = {

@@ -1,60 +1,18 @@
-//! xHCI (eXtensible Host Controller Interface) driver — USB 3.x / 2.0 / 1.x.
+//! Polled xHCI root-port driver for control and bulk transfers.
 //!
-//! xHCI replaces UHCI, OHCI and EHCI on all modern hardware.  A single
-//! controller handles all USB speeds:
-//!   - SuperSpeed (5 Gbps, USB 3.0)
-//!   - SuperSpeed+ (10 Gbps, USB 3.1 Gen 2) — treated as SuperSpeed here
-//!   - High-Speed (480 Mbps, USB 2.0)
-//!   - Full-Speed (12 Mbps, USB 1.1)
-//!   - Low-Speed (1.5 Mbps, USB 1.0)
-//!
-//! # Implementation scope
-//!
-//! This driver implements the minimum viable subset needed to enumerate and
-//! operate USB devices through the existing class-driver infrastructure
-//! (HID, Mass Storage, CDC-ECM, CDC-ACM, Hub):
-//!
-//! - Controller initialisation (reset, capability/operational register setup)
-//! - Device Slot allocation and `Enable Slot` / `Address Device` commands
-//! - Control transfers (Setup → Data → Status via the command ring)
-//! - Bulk transfers (via transfer rings on non-EP0 endpoints)
-//! - Port scanning and hot-plug detection
-//! - BIOS hand-off (XHCI_USBLEGSUP)
-//!
-//! Isochronous transfers and streams are not implemented.
-//!
-//! # Memory layout
-//!
-//! All DMA structures are allocated from contiguous physical pages.
-//! The controller is mapped into virtual address space at
-//! a dynamically allocated uncacheable mapping (16 pages = 64 KiB).
-//!
-//! ## Ring layout (per-slot, per-endpoint)
-//!
-//! Each transfer ring is [`RING_SIZE`] TRBs × 16 bytes = 1 page.
-//! The command ring and event ring each occupy one page as well.
-//!
-//! ```text
-//! Page 0  : Device Context Base Address Array (DCBAA) + scratchpad ptr
-//! Page 1  : Command Ring  (256 TRBs)
-//! Page 2  : Event Ring    (256 TRBs)
-//! Page 3  : Event Ring Segment Table (1 entry)
-//! Page 4  : Input Context for slot 1
-//! Page 5  : Device Context for slot 1
-//! Page 6  : EP0 Transfer Ring for slot 1
-//! Page 7  : Data buffer (for control transfers)
-//! Pages 8+ : EP1..EP31 transfer rings (allocated on demand, per-slot)
-//! ```
-//!
-//! Currently only a **single slot** (slot 1) is used at a time for the
-//! enumeration / control-transfer path.  Future work can extend to per-device
-//! slot management.
+//! The single controller serializes one command or transfer at a time.
+//! Each slot and endpoint keeps its own DMA context and producer cycle across
+//! requests. Slot IDs are assigned by hardware, USB addresses by the USB core.
+//! Class probes and removals run outside the controller lock. No streams,
+//! downstream hub routing, interrupt endpoints or isochronous transfers.
 
 use super::*;
-use crate::arch::x86::pit::delay_ms;
+use crate::arch::x86::pit::{delay_ms, get_ticks};
 use crate::drivers::pci::{pci_config_read32, pci_config_write32, PciDevice};
 use crate::memory::address::PhysAddr;
+use crate::memory::physmap;
 use crate::memory::{physical, virtual_mem};
+use core::sync::atomic::{fence, Ordering};
 
 // ── MMIO virtual address ──────────────────────────────────────────────────────
 
@@ -63,9 +21,8 @@ const XHCI_MMIO_PAGES: usize = 16; // 64 KiB
 // ── Capability register offsets (from MMIO base) ─────────────────────────────
 
 const CAP_CAPLENGTH: u32 = 0x00; // u8  — length of capability registers
-const CAP_HCIVERSION: u32 = 0x02; // u16 — interface version
 const CAP_HCSPARAMS1: u32 = 0x04; // u32 — MaxSlots, MaxIntrs, MaxPorts
-const CAP_HCSPARAMS2: u32 = 0x08; // u32 — Scratchpad buffer count in bits [9:5]+[25:21]
+const CAP_HCSPARAMS2: u32 = 0x08; // u32 — Scratchpad buffer count in bits [25:21] and [31:27]
 const CAP_HCCPARAMS1: u32 = 0x10; // u32 — Context Size (CSZ), 64-bit addressing
 const CAP_DBOFF: u32 = 0x14; // u32 — Doorbell array offset
 const CAP_RTSOFF: u32 = 0x18; // u32 — Runtime register space offset
@@ -84,8 +41,6 @@ const OP_PORTSC_BASE: u32 = 0x400; // PORTSC[0] starts here; each port = 16 byte
 // USBCMD bits
 const CMD_RUN: u32 = 1 << 0;
 const CMD_HCRST: u32 = 1 << 1;
-const CMD_INTE: u32 = 1 << 2; // Interrupter enable (we keep this clear — polled)
-const CMD_HSEE: u32 = 1 << 3; // Host System Error Enable
 
 // USBSTS bits
 const STS_HCH: u32 = 1 << 0; // Host Controller Halted
@@ -95,7 +50,6 @@ const STS_CNR: u32 = 1 << 11; // Controller Not Ready
 const PORTSC_CCS: u32 = 1 << 0; // Current Connect Status
 const PORTSC_PED: u32 = 1 << 1; // Port Enabled/Disabled
 const PORTSC_PR: u32 = 1 << 4; // Port Reset
-const PORTSC_PLS_MASK: u32 = 0xF << 5; // Port Link State
 const PORTSC_PP: u32 = 1 << 9; // Port Power
 const PORTSC_CSC: u32 = 1 << 17; // Connect Status Change  (W1C)
 const PORTSC_PRC: u32 = 1 << 21; // Port Reset Change      (W1C)
@@ -112,7 +66,6 @@ const PSI_SUPER: u32 = 4; // SuperSpeed  (USB 3.x)
 // ── Runtime register offsets (from rt_base = MMIO + RTSOFF) ──────────────────
 
 const RT_IMAN0: u32 = 0x20; // Interrupter 0 management
-const RT_IMOD0: u32 = 0x24; // Interrupter 0 moderation
 const RT_ERSTSZ0: u32 = 0x28; // Event Ring Segment Table Size
 const RT_ERSTBA0: u32 = 0x30; // u64 — Event Ring Segment Table Base Address
 const RT_ERDP0: u32 = 0x38; // u64 — Event Ring Dequeue Pointer
@@ -133,33 +86,23 @@ const TRB_DISABLE_SLOT: u32 = 10;
 const TRB_ADDRESS_DEVICE: u32 = 11;
 const TRB_CONFIG_ENDPOINT: u32 = 12;
 const TRB_EVALUATE_CONTEXT: u32 = 13;
-const TRB_NOOP_CMD: u32 = 23;
 
 // Event TRB types
 const TRB_TRANSFER_EVENT: u32 = 32;
 const TRB_CMD_COMPLETION: u32 = 33;
-const TRB_PORT_STATUS: u32 = 34;
 
 // TRB flags
 const TRB_C: u32 = 1 << 0; // Cycle bit
-const TRB_ENT: u32 = 1 << 1; // Evaluate Next TRB
 const TRB_ISP: u32 = 1 << 2; // Interrupt on Short Packet
-const TRB_NS: u32 = 1 << 3; // No Snoop
 const TRB_CH: u32 = 1 << 4; // Chain bit (linked TRBs)
 const TRB_IOC: u32 = 1 << 5; // Interrupt On Completion
 const TRB_IDT: u32 = 1 << 6; // Immediate Data (setup stage)
-const TRB_BEI: u32 = 1 << 9; // Block Event Interrupt
 
 // Data Stage direction
 const TRB_DIR_IN: u32 = 1 << 16;
-const TRB_DIR_OUT: u32 = 0;
 
 // Completion codes (in event TRB status[31:24])
 const CC_SUCCESS: u8 = 1;
-const CC_DATA_BUFFER: u8 = 2;
-const CC_BABBLE: u8 = 3;
-const CC_USB_TRANS_ERR: u8 = 4;
-const CC_TRB_ERROR: u8 = 5;
 const CC_STALL: u8 = 6;
 const CC_SHORT_PACKET: u8 = 13;
 
@@ -183,42 +126,6 @@ struct Trb {
     ctrl: u32,
 }
 
-// ── Controller state ──────────────────────────────────────────────────────────
-
-struct XhciController {
-    mmio_base: u64,
-    op_base: u64,
-    rt_base: u64,
-    db_base: u64,
-    n_ports: u8,
-    ctx_size: usize, // 32 or 64 bytes per context entry
-
-    // Command ring
-    cmd_ring_phys: u64,
-    cmd_enqueue: usize, // index of next TRB to write
-    cmd_cycle: u32,     // current producer cycle bit
-
-    // Event ring
-    evt_ring_phys: u64,
-    evt_erst_phys: u64, // Event Ring Segment Table
-    evt_dequeue: usize, // index of next event TRB to read
-    evt_cycle: u32,     // current consumer cycle bit
-
-    // Per-slot DMA pages (slot 1 only for now)
-    input_ctx_phys: u64,
-    device_ctx_phys: u64,
-    ep0_ring_phys: u64,
-
-    // General-purpose data buffer (control transfer payloads)
-    data_buf_phys: u64,
-
-    // DCBAA (Device Context Base Address Array)
-    dcbaa_phys: u64,
-
-    // Per-port connection tracking for hot-plug
-    port_connected: [bool; 32],
-}
-
 static XHCI_CTRL: crate::sync::spinlock::Spinlock<Option<XhciController>> =
     crate::sync::spinlock::Spinlock::new(None);
 
@@ -235,795 +142,639 @@ fn wr32(base: u64, off: u32, v: u32) {
 }
 
 #[inline]
-fn rd64(base: u64, off: u32) -> u64 {
-    unsafe { core::ptr::read_volatile((base + off as u64) as *const u64) }
-}
-
-#[inline]
 fn wr64(base: u64, off: u32, v: u64) {
     unsafe { core::ptr::write_volatile((base + off as u64) as *mut u64, v) }
 }
-
-#[inline]
-fn rd8(base: u64, off: u32) -> u8 {
-    unsafe { core::ptr::read_volatile((base + off as u64) as *const u8) }
-}
-
-// ── Port PORTSC offset ────────────────────────────────────────────────────────
 
 #[inline]
 fn portsc_off(port_idx: u8) -> u32 {
     OP_PORTSC_BASE + (port_idx as u32) * 0x10
 }
 
-// ── TRB ring helpers ──────────────────────────────────────────────────────────
+type ResultHC<T> = Result<T, &'static str>;
 
-/// Write a TRB into a ring at `index`, setting the cycle bit from `cycle`.
-unsafe fn ring_write(ring_phys: u64, index: usize, mut trb: Trb, cycle: u32) {
-    trb.ctrl = (trb.ctrl & !TRB_C) | cycle;
-    let ptr = (ring_phys + (index * 16) as u64) as *mut Trb;
-    core::ptr::write_volatile(ptr, trb);
-}
+/// Controller-owned memory. CPU accesses go through the higher-half direct
+/// map, including when a user process issues a filesystem call.
+struct Page(u64);
 
-/// Build a Link TRB that wraps the ring back to `ring_phys` and toggles cycle.
-fn make_link_trb(ring_phys: u64, cycle: u32) -> Trb {
-    Trb {
-        param: ring_phys,
-        status: 0,
-        ctrl: (TRB_LINK << 10) | TRB_C | (1 << 1) /* TC */ | cycle,
-    }
-}
-
-// ── Command ring ─────────────────────────────────────────────────────────────
-
-/// Enqueue one command TRB and ring the host-controller doorbell (DB[0]).
-/// Blocks until the matching Command Completion Event arrives.
-fn send_command(ctrl: &mut XhciController, trb: Trb) -> Result<u32, &'static str> {
-    let idx = ctrl.cmd_enqueue;
-
-    // Detect ring-full: leave one slot for the Link TRB
-    if idx >= RING_SIZE - 1 {
-        return Err("xHCI: command ring full");
+impl Page {
+    fn new() -> ResultHC<Self> {
+        let p = Self(
+            physical::alloc_frame_low()
+                .ok_or("no xHCI DMA frame")?
+                .as_u64(),
+        );
+        p.clear();
+        Ok(p)
     }
 
-    unsafe {
-        ring_write(ctrl.cmd_ring_phys, idx, trb, ctrl.cmd_cycle);
+    fn ptr(&self) -> *mut u8 {
+        physmap::phys_to_virt_or_identity(PhysAddr::new(self.0))
     }
-    ctrl.cmd_enqueue = idx + 1;
 
-    // If we've reached the last slot before the Link TRB, insert it and wrap
-    if ctrl.cmd_enqueue == RING_SIZE - 1 {
-        let link = make_link_trb(ctrl.cmd_ring_phys, ctrl.cmd_cycle);
+    fn clear(&self) {
         unsafe {
-            ring_write(ctrl.cmd_ring_phys, RING_SIZE - 1, link, ctrl.cmd_cycle);
+            self.ptr().write_bytes(0, 4096);
         }
-        ctrl.cmd_enqueue = 0;
-        ctrl.cmd_cycle ^= 1;
     }
 
-    // Ring HC doorbell 0 (command ring)
-    wr32(ctrl.db_base, 0, 0);
-
-    // Wait for Command Completion Event
-    let timeout_ms = 2000u32;
-    let start = crate::arch::x86::pit::get_ticks();
-
-    loop {
-        if let Some(cc) = poll_event(ctrl, TRB_CMD_COMPLETION) {
-            // cc = completion code in bits [31:24] of status
-            let code = ((cc >> 24) & 0xFF) as u8;
-            return match code {
-                CC_SUCCESS => Ok(cc),
-                CC_SHORT_PACKET => Ok(cc),
-                _ => Err("xHCI: command completion error"),
-            };
+    fn put32(&self, offset: usize, value: u32) {
+        debug_assert!(offset <= 4092 && offset % 4 == 0);
+        unsafe {
+            (self.ptr().add(offset) as *mut u32).write_volatile(value);
         }
+    }
 
-        if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout_ms {
-            return Err("xHCI: command timeout");
+    fn put64(&self, offset: usize, value: u64) {
+        debug_assert!(offset <= 4088 && offset % 8 == 0);
+        unsafe {
+            (self.ptr().add(offset) as *mut u64).write_volatile(value);
         }
-
-        core::hint::spin_loop();
     }
 }
 
-// ── Event ring ────────────────────────────────────────────────────────────────
-
-/// Poll the event ring for the next event of `expected_type`.
-/// Returns the `status` field of the event TRB, or `None` if no matching event.
-/// Advances the dequeue pointer so the controller can reuse the slot.
-fn poll_event(ctrl: &mut XhciController, expected_type: u32) -> Option<u32> {
-    let ptr = (ctrl.evt_ring_phys + (ctrl.evt_dequeue * 16) as u64) as *const Trb;
-    let trb = unsafe { core::ptr::read_volatile(ptr) };
-
-    // Cycle bit must match consumer cycle to be a valid event
-    if (trb.ctrl & TRB_C) != ctrl.evt_cycle {
-        return None;
+impl Drop for Page {
+    fn drop(&mut self) {
+        physical::free_frame(PhysAddr::new(self.0));
     }
-
-    let trb_type = (trb.ctrl >> 10) & 0x3F;
-    if trb_type != expected_type {
-        // Consume the event anyway to keep the ring moving
-        advance_event_ring(ctrl);
-        return None;
-    }
-
-    let status = trb.status;
-    advance_event_ring(ctrl);
-    Some(status)
 }
 
-fn advance_event_ring(ctrl: &mut XhciController) {
-    ctrl.evt_dequeue += 1;
-    if ctrl.evt_dequeue >= RING_SIZE {
-        ctrl.evt_dequeue = 0;
-        ctrl.evt_cycle ^= 1;
-    }
-    // Update ERDP so the controller knows we have consumed the event
-    let erdp = ctrl.evt_ring_phys + (ctrl.evt_dequeue * 16) as u64;
-    wr64(ctrl.rt_base, RT_ERDP0, erdp | (1 << 3)); // EHB = clear busy
-}
-
-// ── Slot / device context helpers ────────────────────────────────────────────
-
-/// Returns a pointer to the n-th 32-byte (or 64-byte) entry in a context page.
-#[inline]
-fn ctx_entry(base_phys: u64, index: usize, ctx_size: usize) -> *mut u32 {
-    (base_phys + (index * ctx_size) as u64) as *mut u32
-}
-
-/// Write a 32-bit field at `offset` within a context entry.
-#[inline]
-unsafe fn ctx_write(base_phys: u64, entry: usize, offset: usize, val: u32, ctx_size: usize) {
-    let ptr = (base_phys + (entry * ctx_size + offset) as u64) as *mut u32;
-    core::ptr::write_volatile(ptr, val);
-}
-
-// ── Enable Slot + Address Device ─────────────────────────────────────────────
-
-/// Allocate device slot 1 and send Address Device command.
-/// Returns the slot ID (always 1 in our single-slot implementation).
-fn enable_and_address_device(
-    ctrl: &mut XhciController,
-    port_idx: u8,
-    speed: UsbSpeed,
-    new_addr: u8,
-) -> Result<u8, &'static str> {
-    // ── Enable Slot ──────────────────────────────────────────────
-    let enable_slot = Trb {
-        param: 0,
-        status: 0,
-        ctrl: TRB_ENABLE_SLOT << 10,
-    };
-    send_command(ctrl, enable_slot)?;
-    // In a full implementation we would read the slot ID from the event TRB.
-    // Since we allocate only one slot, we assume slot 1.
-    let slot_id: u8 = 1;
-
-    // ── Prepare Input Context ─────────────────────────────────────
-    // Clear Input Context
-    unsafe {
-        core::ptr::write_bytes(ctrl.input_ctx_phys as *mut u8, 0, 4096);
-    }
-
-    let cs = ctrl.ctx_size;
-
-    // Input Control Context (entry 0): A1 = 1, A0 = 1 (Slot + EP0)
-    unsafe {
-        ctx_write(ctrl.input_ctx_phys, 0, 4, 0b11, cs); // Add Context flags: A1|A0
-    }
-
-    // Slot Context (entry 1):
-    //   Route String = 0 (root hub port)
-    //   Speed field [19:16]
-    //   Context Entries = 1 (only EP0)
-    //   Root Hub Port Number [23:16] in dword 1
-    let speed_field: u32 = match speed {
-        UsbSpeed::Low => 2,
-        UsbSpeed::Full => 1,
-        UsbSpeed::High => 3,
-        UsbSpeed::Super => 4,
-    };
-    let slot_dw0: u32 = (1 << 27) /* Context Entries = 1 */
-        | (speed_field << 20);
-    let slot_dw1: u32 = ((port_idx as u32 + 1) << 16); // Root Hub Port Number (1-based)
-    unsafe {
-        ctx_write(ctrl.input_ctx_phys, 1, 0, slot_dw0, cs);
-        ctx_write(ctrl.input_ctx_phys, 1, 4, slot_dw1, cs);
-    }
-
-    // EP0 Context (entry 2):
-    //   EP Type = 4 (Control Bidirectional)
-    //   Max Packet Size
-    //   Max Burst Size = 0
-    //   Dequeue Pointer = ep0_ring_phys | DCS=1
-    let max_packet: u32 = match speed {
-        UsbSpeed::Low => 8,
-        UsbSpeed::Full => 8,
-        UsbSpeed::High => 64,
-        UsbSpeed::Super => 512,
-    };
-    let ep_dw1: u32 = (max_packet << 16)  // Max Packet Size
-        | (4 << 3); // EP Type = Control Bidir
-    let ep_dq_lo: u32 = (ctrl.ep0_ring_phys as u32) | 1; // DCS = 1
-    let ep_dq_hi: u32 = (ctrl.ep0_ring_phys >> 32) as u32;
-    unsafe {
-        ctx_write(ctrl.input_ctx_phys, 2, 4, ep_dw1, cs);
-        ctx_write(ctrl.input_ctx_phys, 2, 8, ep_dq_lo, cs);
-        ctx_write(ctrl.input_ctx_phys, 2, 12, ep_dq_hi, cs);
-    }
-
-    // ── Address Device command ────────────────────────────────────
-    let addr_dev = Trb {
-        param: ctrl.input_ctx_phys,
-        status: 0,
-        ctrl: ((slot_id as u32) << 24) | (TRB_ADDRESS_DEVICE << 10),
-    };
-    send_command(ctrl, addr_dev)?;
-
-    Ok(slot_id)
-}
-
-// ── EP0 Transfer Ring (control transfers) ────────────────────────────────────
-
-struct Ep0Ring {
-    phys: u64,
+struct Ring {
+    page: Page,
     enqueue: usize,
     cycle: u32,
 }
 
-impl Ep0Ring {
-    fn new(phys: u64) -> Self {
-        // Ensure ring is zeroed and Link TRB is set up
-        unsafe {
-            core::ptr::write_bytes(phys as *mut u8, 0, 4096);
-            // Link TRB at last slot wraps ring with toggle-cycle
-            let link_off = ((RING_SIZE - 1) * 16) as u64;
-            let ptr = (phys + link_off) as *mut Trb;
-            core::ptr::write_volatile(
-                ptr,
-                Trb {
-                    param: phys,
-                    status: 0,
-                    ctrl: (TRB_LINK << 10) | TRB_C | (1 << 1), // TC=1, C=1
-                },
-            );
-        }
-        Self {
-            phys,
+impl Ring {
+    fn new() -> ResultHC<Self> {
+        Ok(Self {
+            page: Page::new()?,
             enqueue: 0,
             cycle: 1,
-        }
+        })
     }
 
-    fn push(&mut self, mut trb: Trb) {
-        trb.ctrl = (trb.ctrl & !TRB_C) | self.cycle;
-        unsafe {
-            let ptr = (self.phys + (self.enqueue * 16) as u64) as *mut Trb;
-            core::ptr::write_volatile(ptr, trb);
-        }
-        self.enqueue += 1;
-        if self.enqueue >= RING_SIZE - 1 {
-            // Toggle cycle bit in the link TRB and wrap
-            unsafe {
-                let link_ptr = (self.phys + ((RING_SIZE - 1) * 16) as u64) as *mut Trb;
-                let mut link = core::ptr::read_volatile(link_ptr);
-                link.ctrl = (link.ctrl & !TRB_C) | self.cycle;
-                core::ptr::write_volatile(link_ptr, link);
+    fn next_ptr(&self) -> u64 {
+        self.page.0 + self.enqueue as u64 * 16
+    }
+
+    /// Keep the first TRB unavailable to hardware until the entire TD is
+    /// ready. The last entry links back and toggles the producer cycle.
+    fn submit(&mut self, requests: &[Trb]) -> u64 {
+        debug_assert!(!requests.is_empty() && requests.len() < RING_SIZE);
+        let first = self.enqueue * 16;
+        let commit = requests[0].ctrl | self.cycle;
+        for (i, t) in requests.iter().enumerate() {
+            let at = self.enqueue * 16;
+            self.page.put64(at, t.param);
+            self.page.put32(at + 8, t.status);
+            if i != 0 {
+                self.page.put32(at + 12, t.ctrl | self.cycle);
             }
-            self.enqueue = 0;
-            self.cycle ^= 1;
+            self.enqueue += 1;
+            if self.enqueue == RING_SIZE - 1 {
+                let link = self.enqueue * 16;
+                self.page.put64(link, self.page.0);
+                self.page.put32(
+                    link + 12,
+                    (TRB_LINK << 10) | (1 << 1) | self.cycle | (t.ctrl & TRB_CH),
+                );
+                self.enqueue = 0;
+                self.cycle ^= TRB_C;
+            }
         }
+        fence(Ordering::Release);
+        self.page.put32(first + 12, commit);
+        self.page.0 + first as u64
     }
 }
 
-// ── Control transfer ─────────────────────────────────────────────────────────
+struct Slot {
+    id: u8,
+    addr: u8,
+    port_idx: u8,
+    context: Page,
+    endpoints: [Option<Ring>; 32],
+}
 
-/// Execute a USB control transfer on EP0 of slot `slot_id`.
-/// Returns the number of bytes received (for IN transfers).
-fn control_transfer(
-    ctrl: &mut XhciController,
-    slot_id: u8,
-    setup: &SetupPacket,
-    data_in: bool,
-    data_len: u16,
-) -> Result<usize, &'static str> {
-    let mut ring = Ep0Ring::new(ctrl.ep0_ring_phys);
+struct XhciController {
+    op_base: u64,
+    rt_base: u64,
+    db_base: u64,
+    n_ports: u8,
+    ctx_size: usize,
+    cmd: Ring,
+    event: Page,
+    evt_dequeue: usize,
+    evt_cycle: u32,
+    dcbaa: Page,
+    erst: Page,
+    _scratchpads: Vec<Page>,
+    input: Page,
+    data: Page,
+    slots: Vec<Slot>,
+    connected: [bool; 32],
+    halted: bool,
+}
 
-    // Encode setup packet as 8-byte immediate data in param field
-    let setup_bytes: u64 = unsafe { core::mem::transmute_copy(setup) };
-
-    // ── Setup Stage TRB ──────────────────────────────────────────
-    let trt: u32 = if data_len == 0 {
-        0 // No data stage
-    } else if data_in {
-        3 // IN data stage
-    } else {
-        2 // OUT data stage
-    };
-    ring.push(Trb {
-        param: setup_bytes,
-        status: 8, // TRB Transfer Length = 8 (always for setup)
-        ctrl: (TRB_SETUP_STAGE << 10) | TRB_IDT | TRB_IOC | (trt << 16),
-    });
-
-    // ── Data Stage TRB(s) ─────────────────────────────────────────
-    if data_len > 0 {
-        let dir = if data_in { TRB_DIR_IN } else { TRB_DIR_OUT };
-        ring.push(Trb {
-            param: ctrl.data_buf_phys,
-            status: data_len as u32,
-            ctrl: (TRB_DATA_STAGE << 10) | dir | TRB_IOC | TRB_ISP,
-        });
+impl XhciController {
+    fn new(
+        op_base: u64,
+        rt_base: u64,
+        db_base: u64,
+        n_ports: u8,
+        ctx_size: usize,
+        scratchpads: u32,
+    ) -> ResultHC<Self> {
+        let dcbaa = Page::new()?;
+        let mut pages = Vec::new();
+        if scratchpads > 0 {
+            if scratchpads > 512 {
+                return Err("scratchpad count exceeds one pointer page");
+            }
+            let table = Page::new()?;
+            for i in 0..scratchpads {
+                let p = Page::new()?;
+                table.put64(i as usize * 8, p.0);
+                pages.push(p);
+            }
+            dcbaa.put64(0, table.0);
+            pages.push(table);
+        }
+        let event = Page::new()?;
+        let erst = Page::new()?;
+        erst.put64(0, event.0);
+        erst.put32(8, RING_SIZE as u32);
+        Ok(Self {
+            op_base,
+            rt_base,
+            db_base,
+            n_ports: n_ports.min(32),
+            ctx_size,
+            cmd: Ring::new()?,
+            event,
+            evt_dequeue: 0,
+            evt_cycle: 1,
+            dcbaa,
+            erst,
+            _scratchpads: pages,
+            input: Page::new()?,
+            data: Page::new()?,
+            slots: Vec::new(),
+            connected: [false; 32],
+            halted: false,
+        })
     }
 
-    // ── Status Stage TRB ─────────────────────────────────────────
-    // Direction is opposite of data stage (IN data → OUT status, etc.)
-    let status_dir = if data_in || data_len == 0 {
-        TRB_DIR_OUT
-    } else {
-        TRB_DIR_IN
-    };
-    ring.push(Trb {
-        param: 0,
-        status: 0,
-        ctrl: (TRB_STATUS_STAGE << 10) | status_dir | TRB_IOC,
-    });
+    fn slot(&self, addr: u8) -> ResultHC<usize> {
+        self.slots
+            .iter()
+            .position(|s| s.addr == addr && addr != 0)
+            .ok_or("xHCI: device disconnected")
+    }
 
-    // Persist updated ring state
-    ctrl.ep0_ring_phys = ring.phys;
+    fn doorbell(&self, id: u8, dci: u32) {
+        fence(Ordering::Release);
+        wr32(self.db_base, 4 * id as u32, dci);
+    }
 
-    // Ring the doorbell for slot, endpoint index 1 (EP0 = dci 1)
-    let db_off = (slot_id as u32) * 4;
-    wr32(ctrl.db_base, db_off, 1); // target = EP0 = dci 1
+    fn next_event(&mut self) -> Option<Trb> {
+        let p = unsafe { (self.event.ptr() as *const Trb).add(self.evt_dequeue) };
+        let ctrl = unsafe { core::ptr::addr_of!((*p).ctrl).read_volatile() };
+        if ctrl & TRB_C != self.evt_cycle {
+            return None;
+        }
+        fence(Ordering::Acquire);
+        let event = unsafe { p.read_volatile() };
+        self.evt_dequeue += 1;
+        if self.evt_dequeue == RING_SIZE {
+            self.evt_dequeue = 0;
+            self.evt_cycle ^= TRB_C;
+        }
+        wr64(
+            self.rt_base,
+            RT_ERDP0,
+            (self.event.0 + self.evt_dequeue as u64 * 16) | 8,
+        );
+        Some(event)
+    }
 
-    // Wait for Transfer Event (from Status Stage)
-    let timeout_ms = 500u32;
-    let start = crate::arch::x86::pit::get_ticks();
-    loop {
-        if let Some(status) = poll_event(ctrl, TRB_TRANSFER_EVENT) {
-            let cc = ((status >> 24) & 0xFF) as u8;
-            return match cc {
-                CC_SUCCESS | CC_SHORT_PACKET => Ok(data_len as usize),
-                _ => Err("xHCI: control transfer error"),
+    /// PORTSC retains connection changes independently of its event.
+    /// Before TSC calibration interrupts may be masked, so retain an
+    /// iteration bound as a fallback as well as a wall-clock timeout.
+    fn wait_event(&mut self, accept: impl Fn(&Trb) -> bool) -> ResultHC<Trb> {
+        let start = get_ticks();
+        for i in 0..32_000_000 {
+            if let Some(ev) = self.next_event() {
+                if accept(&ev) {
+                    return Ok(ev);
+                }
+            } else {
+                core::hint::spin_loop();
+            }
+            if i & 0xff == 0 && get_ticks().wrapping_sub(start) >= 1000 {
+                break;
+            }
+        }
+        Err("xHCI: completion timeout")
+    }
+
+    fn command(&mut self, kind: u32, id: u8, param: u64) -> ResultHC<u8> {
+        if self.halted {
+            return Err("xHCI: halted");
+        }
+        let at = self.cmd.submit(&[Trb {
+            param,
+            status: 0,
+            ctrl: (id as u32) << 24 | kind << 10,
+        }]);
+        self.doorbell(0, 0);
+        let event =
+            self.wait_event(|e| (e.ctrl >> 10) & 63 == TRB_CMD_COMPLETION && e.param == at)?;
+        let cc = (event.status >> 24) as u8;
+        if cc != CC_SUCCESS {
+            crate::serial_println!("  xHCI: command {} slot {} completion {}", kind, id, cc);
+            return Err("xHCI: command failed");
+        }
+        Ok((event.ctrl >> 24) as u8)
+    }
+
+    /// The caller owns the transfer buffer and may reuse it immediately
+    /// after return. Disable the slot before abandoning a timed out TD.
+    fn disable(&mut self, idx: usize) {
+        let id = self.slots[idx].id;
+        self.slots[idx].addr = 0;
+        if self.command(TRB_DISABLE_SLOT, id, 0).is_ok() {
+            self.dcbaa.put64(id as usize * 8, 0);
+            self.slots.swap_remove(idx);
+        } else {
+            // Keep DMA memory pinned if the controller does not respond.
+            self.halted = true;
+            wr32(self.op_base, OP_USBCMD, 0);
+            for _ in 0..100_000 {
+                if rd32(self.op_base, OP_USBSTS) & STS_HCH != 0 {
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+            crate::serial_println!("  xHCI: controller stopped after Disable Slot failed");
+        }
+    }
+
+    fn transfer(&mut self, idx: usize, dci: usize, td: &[Trb], len: usize) -> ResultHC<usize> {
+        if self.halted {
+            return Err("xHCI: halted");
+        }
+        let slot = &mut self.slots[idx];
+        let id = slot.id;
+        let ring = slot.endpoints[dci]
+            .as_mut()
+            .ok_or("xHCI: endpoint not configured")?;
+        let base = ring.page.0;
+        let first = ring.enqueue;
+        ring.submit(td);
+        self.doorbell(id, dci as u32);
+        let mut bytes = len;
+        loop {
+            let event = self.wait_event(|e| {
+                (e.ctrl >> 10) & 63 == TRB_TRANSFER_EVENT
+                    && (e.ctrl >> 24) as u8 == id
+                    && ((e.ctrl >> 16) & 31) as usize == dci
+                    && (base..base + 4096).contains(&e.param)
+            });
+            let e = match event {
+                Ok(e) => e,
+                Err(err) => {
+                    self.disable(idx);
+                    return Err(err);
+                }
             };
+            let offset = ((e.param - base) / 16) as usize;
+            let pos = (offset + RING_SIZE - 1 - first) % (RING_SIZE - 1);
+            if pos >= td.len() {
+                continue;
+            }
+            let cc = (e.status >> 24) as u8;
+            match cc {
+                CC_SUCCESS if pos + 1 == td.len() => return Ok(bytes),
+                CC_SUCCESS => continue,
+                CC_SHORT_PACKET => {
+                    let residual = (e.status & 0xff_ffff) as usize;
+                    if dci == 1 {
+                        // An IN data stage short packet precedes the
+                        // separate Status Stage completion for EP0.
+                        bytes = len.saturating_sub(residual);
+                        if pos + 1 < td.len() {
+                            continue;
+                        }
+                        return Ok(bytes);
+                    }
+                    let submitted: usize = td[..=pos]
+                        .iter()
+                        .map(|t| (t.status & 0x1ffff) as usize)
+                        .sum();
+                    return Ok(submitted.saturating_sub(residual));
+                }
+                _ => {
+                    crate::serial_verbose_println!(
+                        "  xHCI: slot {} endpoint {} completion {}",
+                        id,
+                        dci,
+                        cc
+                    );
+                    return Err(if cc == CC_STALL {
+                        "xHCI: endpoint stalled"
+                    } else {
+                        "xHCI: transfer failed"
+                    });
+                }
+            }
         }
-        if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout_ms {
-            return Err("xHCI: control transfer timeout");
+    }
+
+    /// The shared control buffer is serialized by XHCI_CTRL. Setup uses
+    /// immediate data, and only the Status Stage requests completion.
+    fn control(&mut self, idx: usize, setup: &SetupPacket) -> ResultHC<&[u8]> {
+        let n = setup.w_length as usize;
+        if n > 4096 || (n > 0 && setup.bm_request_type & DIR_DEVICE_TO_HOST == 0) {
+            return Err("xHCI: unsupported control data stage");
         }
-        core::hint::spin_loop();
+        let mut td = [Trb::default(); 3];
+        td[0] = Trb {
+            param: unsafe { core::ptr::read_unaligned(setup as *const _ as *const u64) },
+            status: 8,
+            ctrl: TRB_SETUP_STAGE << 10 | TRB_IDT | if n > 0 { 3 << 16 } else { 0 },
+        };
+        let mut status = 1;
+        if n > 0 {
+            td[1] = Trb {
+                param: self.data.0,
+                status: n as u32,
+                ctrl: TRB_DATA_STAGE << 10 | TRB_DIR_IN | TRB_ISP,
+            };
+            status = 2;
+        }
+        td[status].ctrl = TRB_STATUS_STAGE << 10 | TRB_IOC | if n == 0 { TRB_DIR_IN } else { 0 };
+        let got = self.transfer(idx, 1, &td[..=status], n)?;
+        Ok(unsafe { core::slice::from_raw_parts(self.data.ptr(), got) })
+    }
+
+    fn descriptor(&mut self, idx: usize, kind: u16, n: u16) -> ResultHC<&[u8]> {
+        let data = self.control(
+            idx,
+            &SetupPacket {
+                bm_request_type: DIR_DEVICE_TO_HOST,
+                b_request: REQ_GET_DESCRIPTOR,
+                w_value: kind,
+                w_index: 0,
+                w_length: n,
+            },
+        )?;
+        if data.len() < n as usize || data.len() < 2 || data[1] != (kind >> 8) as u8 {
+            return Err("xHCI: invalid USB descriptor");
+        }
+        Ok(data)
+    }
+
+    /// Input context entry zero contains Drop/Add flags. Slot is at
+    /// entry one and endpoint contexts are indexed by DCI + 1.
+    fn slot_input(&self, idx: usize, psi: u32, highest: usize, flags: u32) {
+        self.input.put32(4, flags | 1);
+        self.input
+            .put32(self.ctx_size, ((highest as u32) << 27) | (psi << 20));
+        self.input.put32(
+            self.ctx_size + 4,
+            (self.slots[idx].port_idx as u32 + 1) << 16,
+        );
+    }
+
+    fn endpoint_input(&self, idx: usize, dci: usize, kind: u32, mps: u16) {
+        let p = (dci + 1) * self.ctx_size;
+        let ring = self.slots[idx].endpoints[dci].as_ref().unwrap();
+        self.input
+            .put32(p + 4, ((mps as u32) << 16) | (kind << 3) | (3 << 1));
+        self.input.put64(p + 8, ring.next_ptr() | ring.cycle as u64);
+        self.input
+            .put32(p + 16, if dci == 1 { 8 } else { mps as u32 });
+    }
+
+    fn configure_bulk(
+        &mut self,
+        idx: usize,
+        psi: u32,
+        interfaces: &[UsbInterface],
+    ) -> ResultHC<()> {
+        self.input.clear();
+        let mut flags = 0u32;
+        let mut highest = 1;
+        for ep in interfaces.iter().flat_map(|i| &i.endpoints) {
+            if ep.attributes & 3 != 2 {
+                continue;
+            }
+            let dci = bulk_dci(ep.address)?;
+            let mps = ep.max_packet_size & 0x7ff;
+            if mps == 0 || mps > 1024 {
+                return Err("xHCI: invalid bulk packet size");
+            }
+            if flags & (1 << dci) != 0 {
+                continue;
+            }
+            self.slots[idx].endpoints[dci] = Some(Ring::new()?);
+            self.endpoint_input(idx, dci, if dci & 1 == 1 { 6 } else { 2 }, mps);
+            flags |= 1 << dci;
+            highest = highest.max(dci);
+        }
+        if flags != 0 {
+            self.slot_input(idx, psi, highest, flags);
+            self.command(TRB_CONFIG_ENDPOINT, self.slots[idx].id, self.input.0)?;
+        }
+        Ok(())
+    }
+
+    fn enumerate(&mut self, port_idx: u8, psi: u32) -> ResultHC<UsbDevice> {
+        let (speed, initial) = match psi {
+            PSI_LOW => (UsbSpeed::Low, 8),
+            PSI_FULL => (UsbSpeed::Full, 8),
+            PSI_HIGH => (UsbSpeed::High, 64),
+            PSI_SUPER..=15 => (UsbSpeed::Super, 512),
+            _ => return Err("xHCI: unknown port speed"),
+        };
+        let addr = alloc_address();
+        if self.slot(addr).is_ok() {
+            return Err("xHCI: USB address exhausted");
+        }
+        let context = Page::new()?;
+        let mut endpoints = core::array::from_fn(|_| None);
+        endpoints[1] = Some(Ring::new()?);
+        let id = self.command(TRB_ENABLE_SLOT, 0, 0)?;
+        if id == 0 {
+            return Err("xHCI: invalid slot ID");
+        }
+        let idx = self.slots.len();
+        self.slots.push(Slot {
+            id,
+            addr,
+            port_idx,
+            context,
+            endpoints,
+        });
+        self.dcbaa.put64(id as usize * 8, self.slots[idx].context.0);
+
+        // Address Device with BSR clear performs SET_ADDRESS on the bus.
+        // Our USB address is only a key for looking up this hardware slot.
+        self.input.clear();
+        self.slot_input(idx, psi, 1, 1 << 1);
+        self.endpoint_input(idx, 1, 4, initial);
+        self.command(TRB_ADDRESS_DEVICE, id, self.input.0)?;
+
+        let head = self.descriptor(idx, DESC_DEVICE, 8)?;
+        let mps = match (speed, head[7]) {
+            (UsbSpeed::Super, 9) => 512,
+            (UsbSpeed::High, 64) => 64,
+            (UsbSpeed::Low, 8) => 8,
+            (UsbSpeed::Full, n @ (8 | 16 | 32 | 64)) => n as u16,
+            _ => return Err("xHCI: invalid control packet size"),
+        };
+        if mps != initial {
+            self.input.clear();
+            self.input.put32(4, 1 << 1);
+            self.endpoint_input(idx, 1, 4, mps);
+            self.command(TRB_EVALUATE_CONTEXT, id, self.input.0)?;
+        }
+        let raw = self.descriptor(idx, DESC_DEVICE, 18)?;
+        let desc = unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const DeviceDescriptor) };
+        let head = self.descriptor(idx, DESC_CONFIG, 9)?;
+        let total = u16::from_le_bytes([head[2], head[3]]);
+        if total < 9 || head[5] == 0 {
+            return Err("xHCI: invalid configuration");
+        }
+        let value = head[5] as u16;
+        let config_raw = self.descriptor(idx, DESC_CONFIG, total)?.to_vec();
+        let interfaces = parse_config(&config_raw);
+        self.configure_bulk(idx, psi, &interfaces)?;
+        self.control(
+            idx,
+            &SetupPacket {
+                bm_request_type: DIR_HOST_TO_DEVICE,
+                b_request: REQ_SET_CONFIGURATION,
+                w_value: value,
+                w_index: 0,
+                w_length: 0,
+            },
+        )?;
+        let mut class = desc.b_device_class;
+        let mut subclass = desc.b_device_sub_class;
+        let mut protocol = desc.b_device_protocol;
+        if let Some(iface) = interfaces.first() {
+            if class == 0 {
+                class = iface.class;
+            }
+            if subclass == 0 {
+                subclass = iface.subclass;
+            }
+            if protocol == 0 {
+                protocol = iface.protocol;
+            }
+        }
+        crate::serial_verbose_println!(
+            "  xHCI: port {} {} slot {} device {}",
+            port_idx + 1,
+            speed_name(speed),
+            id,
+            addr
+        );
+        Ok(UsbDevice {
+            address: addr,
+            speed,
+            port: port_idx + 1,
+            controller: ControllerType::Xhci,
+            max_packet_size: mps,
+            vendor_id: desc.id_vendor,
+            product_id: desc.id_product,
+            class,
+            subclass,
+            protocol,
+            num_configs: desc.b_num_configurations,
+            interfaces,
+            config_raw,
+        })
     }
 }
 
-fn read_data_buf(ctrl: &XhciController, buf: &mut [u8], len: usize) {
-    let to_copy = len.min(buf.len());
-    unsafe {
-        core::ptr::copy_nonoverlapping(ctrl.data_buf_phys as *const u8, buf.as_mut_ptr(), to_copy);
+fn bulk_dci(address: u8) -> ResultHC<usize> {
+    if address & 15 == 0 || address & 0x70 != 0 {
+        return Err("xHCI: invalid endpoint address");
     }
+    Ok(((address & 15) * 2 + (address >> 7)) as usize)
 }
 
-// ── Bulk transfer ─────────────────────────────────────────────────────────────
-
-/// Execute a bulk transfer on endpoint `endpoint` of slot `slot_id`.
-///
-/// `endpoint`: standard USB endpoint address (bit 7 = IN direction).
-/// `toggle`:   data toggle state; updated on return (xHCI manages toggle
-///             internally, this parameter is accepted for API compatibility
-///             with UHCI/EHCI).
-/// `data_phys`: physical address of a DMA-accessible buffer.
+/// xHCI tracks data toggles in its endpoint contexts. A bulk request
+/// crossing a 64 KiB DMA boundary must use two chained Normal TRBs.
 pub fn bulk_transfer(
     dev_addr: u8,
     _speed: UsbSpeed,
     endpoint: u8,
     max_packet: u16,
-    toggle: &mut u8,
+    _toggle: &mut u8,
     data_phys: u64,
     len: usize,
-) -> Result<usize, &'static str> {
-    let _ = (dev_addr, max_packet, toggle); // xHCI manages these internally
-
-    let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
-
+) -> ResultHC<usize> {
+    let dci = bulk_dci(endpoint)?;
     if len == 0 {
         return Ok(0);
     }
-
-    let is_in = (endpoint & 0x80) != 0;
-    let ep_num = endpoint & 0x0F;
-    // xHCI endpoint index (DCI): OUT = ep*2+1, IN = ep*2+2  (for ep >= 1)
-    let dci: u32 = if is_in {
-        ep_num as u32 * 2 + 2
-    } else {
-        ep_num as u32 * 2 + 1
-    };
-
-    // We reuse the EP0 ring page as a single-shot bulk ring for simplicity.
-    // In production code each endpoint would have its own persistent ring.
-    let ring_phys = ctrl.ep0_ring_phys + 4096; // page just after EP0 ring
-    unsafe {
-        core::ptr::write_bytes(ring_phys as *mut u8, 0, 4096);
+    if max_packet == 0 || len > 65536 || data_phys.checked_add(len as u64).is_none() {
+        return Err("xHCI: invalid bulk transfer size");
     }
-
-    let max_pkt = (max_packet as usize).max(1);
-    let num_trbs = ((len + max_pkt - 1) / max_pkt).min(RING_SIZE - 2);
-    let mut total_enqueued = 0usize;
-    let mut cycle: u32 = 1;
-    let mut enqueue: usize = 0;
-
-    for i in 0..num_trbs {
-        let offset = i * max_pkt;
-        let chunk = (len - offset).min(max_pkt);
-        let last = i + 1 == num_trbs;
-        let ctrl_field =
-            (TRB_NORMAL << 10) | (cycle & TRB_C) | if last { TRB_IOC } else { TRB_CH } | TRB_ISP;
-        unsafe {
-            let ptr = (ring_phys + (enqueue * 16) as u64) as *mut Trb;
-            core::ptr::write_volatile(
-                ptr,
-                Trb {
-                    param: data_phys + offset as u64,
-                    status: chunk as u32,
-                    ctrl: ctrl_field,
-                },
-            );
-        }
-        total_enqueued += chunk;
-        enqueue += 1;
-        if enqueue >= RING_SIZE - 1 {
-            // Insert Link TRB and wrap
-            unsafe {
-                let link_ptr = (ring_phys + ((RING_SIZE - 1) * 16) as u64) as *mut Trb;
-                core::ptr::write_volatile(
-                    link_ptr,
-                    Trb {
-                        param: ring_phys,
-                        status: 0,
-                        ctrl: (TRB_LINK << 10) | (1 << 1) | cycle,
-                    },
-                );
-            }
-            enqueue = 0;
-            cycle ^= 1;
-        }
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let idx = ctrl.slot(dev_addr)?;
+    let first = len.min(65536 - (data_phys & 0xffff) as usize);
+    let common = TRB_NORMAL << 10 | if endpoint & 0x80 != 0 { TRB_ISP } else { 0 };
+    let mut td = [Trb {
+        param: data_phys,
+        status: first as u32,
+        ctrl: common | TRB_IOC,
+    }; 2];
+    let mut count = 1;
+    if first < len {
+        let packets = len.div_ceil(max_packet as usize) - first / max_packet as usize;
+        td[0].status |= (packets.min(31) as u32) << 17;
+        td[0].ctrl = common | TRB_CH;
+        td[1].param += first as u64;
+        td[1].status = (len - first) as u32;
+        count = 2;
     }
-
-    // Point the endpoint's dequeue pointer to our new ring.
-    // This requires an Evaluate Context or Configure Endpoint command; for
-    // simplicity we update the Device Context directly (works when the
-    // endpoint is already configured).
-    let cs = ctrl.ctx_size;
-    let ep_entry = 2 + (dci as usize - 1); // entry index in device context
-    let dq_lo = (ring_phys as u32) | 1; // DCS = 1
-    let dq_hi = (ring_phys >> 32) as u32;
-    unsafe {
-        ctx_write(ctrl.device_ctx_phys, ep_entry, 8, dq_lo, cs);
-        ctx_write(ctrl.device_ctx_phys, ep_entry, 12, dq_hi, cs);
-    }
-
-    // Ring endpoint doorbell
-    let db_off = 4u32; // slot 1 doorbell
-    wr32(ctrl.db_base, db_off, dci);
-
-    // Wait for Transfer Event
-    let timeout_ms = 5000u32;
-    let start = crate::arch::x86::pit::get_ticks();
-    loop {
-        if let Some(status) = poll_event(ctrl, TRB_TRANSFER_EVENT) {
-            let cc = ((status >> 24) & 0xFF) as u8;
-            let residual = (status & 0x00FF_FFFF) as usize;
-            return match cc {
-                CC_SUCCESS | CC_SHORT_PACKET => Ok(total_enqueued.saturating_sub(residual)),
-                _ => Err("xHCI: bulk transfer error"),
-            };
-        }
-        if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout_ms {
-            return Err("xHCI: bulk transfer timeout");
-        }
-        core::hint::spin_loop();
-    }
+    ctrl.transfer(idx, dci, &td[..count], len)
 }
 
-// ── Device enumeration ────────────────────────────────────────────────────────
-
-fn enumerate_device(ctrl: &mut XhciController, port_idx: u8, speed: UsbSpeed) {
-    // Reset EP0 ring
-    unsafe {
-        core::ptr::write_bytes(ctrl.ep0_ring_phys as *mut u8, 0, 4096);
+pub fn hid_control_transfer(
+    dev_addr: u8,
+    _speed: UsbSpeed,
+    _max_packet: u16,
+    setup: &SetupPacket,
+    data_in: bool,
+    data_len: u16,
+) -> ResultHC<Vec<u8>> {
+    if setup.w_length != data_len || (data_len != 0 && !data_in) {
+        return Err("xHCI: control length mismatch");
     }
-
-    // Enable slot and address device
-    let new_addr = alloc_address();
-    if let Err(e) = enable_and_address_device(ctrl, port_idx, speed, new_addr) {
-        crate::serial_verbose_println!(
-            "  xHCI: port {} — enable/address failed: {}",
-            port_idx + 1,
-            e
-        );
-        return;
-    }
-
-    let mps: u16 = match speed {
-        UsbSpeed::Low => 8,
-        UsbSpeed::Full => 8,
-        UsbSpeed::High => 64,
-        UsbSpeed::Super => 512,
-    };
-
-    // ── Step 1: GET_DESCRIPTOR (first 8 bytes) at address 0 ──────
-    let setup = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 8,
-    };
-    match control_transfer(ctrl, 1, &setup, true, 8) {
-        Ok(_) => {}
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  xHCI: port {} — GET_DESCRIPTOR(8) failed: {}",
-                port_idx + 1,
-                e
-            );
-            return;
-        }
-    }
-
-    let mut desc_buf = [0u8; 18];
-    read_data_buf(ctrl, &mut desc_buf, 8);
-    let real_mps = if desc_buf[7] > 0 {
-        desc_buf[7] as u16
-    } else {
-        mps
-    };
-
-    // ── Step 2: SET_ADDRESS ───────────────────────────────────────
-    let setup_addr = SetupPacket {
-        bm_request_type: DIR_HOST_TO_DEVICE,
-        b_request: REQ_SET_ADDRESS,
-        w_value: new_addr as u16,
-        w_index: 0,
-        w_length: 0,
-    };
-    if let Err(e) = control_transfer(ctrl, 1, &setup_addr, false, 0) {
-        crate::serial_verbose_println!("  xHCI: port {} — SET_ADDRESS failed: {}", port_idx + 1, e);
-        return;
-    }
-    delay_ms(2);
-
-    // ── Step 3: GET_DESCRIPTOR (full 18 bytes) ────────────────────
-    let setup_full = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_DEVICE,
-        w_index: 0,
-        w_length: 18,
-    };
-    match control_transfer(ctrl, 1, &setup_full, true, 18) {
-        Ok(_) => {}
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  xHCI: device {} — GET_DESCRIPTOR(18) failed: {}",
-                new_addr,
-                e
-            );
-            return;
-        }
-    }
-    read_data_buf(ctrl, &mut desc_buf, 18);
-    let dev_desc: DeviceDescriptor =
-        unsafe { core::ptr::read_unaligned(desc_buf.as_ptr() as *const _) };
-
-    // ── Step 4: GET_DESCRIPTOR (config header) ────────────────────
-    let setup_cfg = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_CONFIG,
-        w_index: 0,
-        w_length: 9,
-    };
-    let total_len = match control_transfer(ctrl, 1, &setup_cfg, true, 9) {
-        Ok(_) => {
-            let mut hdr = [0u8; 9];
-            read_data_buf(ctrl, &mut hdr, 9);
-            u16::from_le_bytes([hdr[2], hdr[3]])
-        }
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  xHCI: device {} — config hdr failed: {}",
-                new_addr,
-                e
-            );
-            return;
-        }
-    };
-
-    // ── Step 5: GET_DESCRIPTOR (full config) ──────────────────────
-    let config_len = total_len.min(256);
-    let setup_cfg_full = SetupPacket {
-        bm_request_type: DIR_DEVICE_TO_HOST,
-        b_request: REQ_GET_DESCRIPTOR,
-        w_value: DESC_CONFIG,
-        w_index: 0,
-        w_length: config_len,
-    };
-    let mut config_buf = [0u8; 256];
-    match control_transfer(ctrl, 1, &setup_cfg_full, true, config_len) {
-        Ok(_) => {
-            read_data_buf(ctrl, &mut config_buf, config_len as usize);
-        }
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  xHCI: device {} — full config failed: {}",
-                new_addr,
-                e
-            );
-            return;
-        }
-    }
-    let interfaces = parse_config(&config_buf[..config_len as usize]);
-
-    // ── Step 6: SET_CONFIGURATION ─────────────────────────────────
-    let config_val = config_buf[5];
-    let setup_setcfg = SetupPacket {
-        bm_request_type: DIR_HOST_TO_DEVICE,
-        b_request: REQ_SET_CONFIGURATION,
-        w_value: config_val as u16,
-        w_index: 0,
-        w_length: 0,
-    };
-    if let Err(e) = control_transfer(ctrl, 1, &setup_setcfg, false, 0) {
-        crate::serial_verbose_println!(
-            "  xHCI: device {} — SET_CONFIGURATION failed: {}",
-            new_addr,
-            e
-        );
-        return;
-    }
-
-    let dev_class = if dev_desc.b_device_class != 0 {
-        dev_desc.b_device_class
-    } else {
-        interfaces.first().map(|i| i.class).unwrap_or(0)
-    };
-    let dev_subclass = if dev_desc.b_device_sub_class != 0 {
-        dev_desc.b_device_sub_class
-    } else {
-        interfaces.first().map(|i| i.subclass).unwrap_or(0)
-    };
-    let dev_protocol = if dev_desc.b_device_protocol != 0 {
-        dev_desc.b_device_protocol
-    } else {
-        interfaces.first().map(|i| i.protocol).unwrap_or(0)
-    };
-
-    let usb_dev = UsbDevice {
-        address: new_addr,
-        speed,
-        port: port_idx + 1,
-        controller: ControllerType::Xhci,
-        max_packet_size: real_mps,
-        vendor_id: dev_desc.id_vendor,
-        product_id: dev_desc.id_product,
-        class: dev_class,
-        subclass: dev_subclass,
-        protocol: dev_protocol,
-        num_configs: dev_desc.b_num_configurations,
-        interfaces,
-        config_raw: config_buf[..config_len as usize].to_vec(),
-    };
-
-    register_device(usb_dev);
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    let idx = ctrl.slot(dev_addr)?;
+    Ok(ctrl.control(idx, setup)?.to_vec())
 }
-
-// ── Port reset + scan ─────────────────────────────────────────────────────────
-
-fn reset_port(ctrl: &XhciController, port_idx: u8) -> Option<UsbSpeed> {
-    let off = portsc_off(port_idx);
-    let portsc = rd32(ctrl.op_base, off);
-
-    if portsc & PORTSC_CCS == 0 {
-        return None;
-    }
-
-    // Power on if needed
-    if portsc & PORTSC_PP == 0 {
-        wr32(ctrl.op_base, off, portsc | PORTSC_PP);
-        delay_ms(20);
-    }
-
-    // Issue port reset (write PR=1, preserve PP and other stable bits)
-    let portsc = rd32(ctrl.op_base, off);
-    wr32(
-        ctrl.op_base,
-        off,
-        (portsc & !(PORTSC_PED | PORTSC_CSC | PORTSC_PEC | PORTSC_WRC | PORTSC_PRC)) | PORTSC_PR,
-    );
-    delay_ms(50);
-
-    // Wait for PRC (Port Reset Change)
-    for _ in 0..200 {
-        let ps = rd32(ctrl.op_base, off);
-        if ps & PORTSC_PRC != 0 {
-            // Clear PRC
-            wr32(ctrl.op_base, off, ps | PORTSC_PRC);
-            break;
-        }
-        delay_ms(1);
-    }
-
-    // Determine speed from PORTSC[13:10]
-    let portsc = rd32(ctrl.op_base, off);
-    if portsc & PORTSC_PED == 0 {
-        crate::serial_verbose_println!(
-            "  xHCI: port {} — reset failed (not enabled)",
-            port_idx + 1
-        );
-        return None;
-    }
-
-    let psi = (portsc & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
-    let speed = match psi {
-        PSI_LOW => UsbSpeed::Low,
-        PSI_FULL => UsbSpeed::Full,
-        PSI_HIGH => UsbSpeed::High,
-        PSI_SUPER | _ => UsbSpeed::Super,
-    };
-
-    crate::serial_verbose_println!(
-        "  xHCI: port {} — enabled ({})",
-        port_idx + 1,
-        speed_name(speed),
-    );
-    Some(speed)
-}
-
-fn scan_ports(ctrl: &mut XhciController) {
-    for i in 0..ctrl.n_ports {
-        let off = portsc_off(i);
-        let portsc = rd32(ctrl.op_base, off);
-
-        if portsc & PORTSC_CCS == 0 {
-            crate::serial_verbose_println!("  xHCI: port {} — no device", i + 1);
-            continue;
-        }
-
-        crate::serial_verbose_println!("  xHCI: port {} — device connected, resetting...", i + 1);
-
-        // W1C: clear status change bits before reset
-        wr32(
-            ctrl.op_base,
-            off,
-            portsc | PORTSC_CSC | PORTSC_PEC | PORTSC_WRC | PORTSC_PRC,
-        );
-        delay_ms(5);
-
-        if let Some(speed) = reset_port(ctrl, i) {
-            delay_ms(10);
-            enumerate_device(ctrl, i, speed);
-        }
-    }
-}
-
-fn speed_name(s: UsbSpeed) -> &'static str {
-    match s {
-        UsbSpeed::Low => "Low-Speed",
-        UsbSpeed::Full => "Full-Speed",
-        UsbSpeed::High => "High-Speed",
-        UsbSpeed::Super => "SuperSpeed",
-    }
-}
-
-// ── Controller initialisation ─────────────────────────────────────────────────
-
 pub fn init_controller(pci: &PciDevice) {
+    if XHCI_CTRL.lock().is_some() {
+        crate::serial_println!("  xHCI: only one controller supported");
+        return;
+    }
     // BAR0 = MMIO base (64-bit BAR possible)
     let bar0 = pci.bars[0] as u64;
     let bar1 = pci.bars[1] as u64;
     let phys_base = if bar0 & 0x4 != 0 {
         // 64-bit BAR
-        ((bar1 << 32) | (bar0 & !0xF))
+        (bar1 << 32) | (bar0 & !0xF)
     } else {
         bar0 & !0xF
     };
@@ -1049,10 +800,10 @@ pub fn init_controller(pci: &PciDevice) {
         crate::serial_println!("  xHCI: MMIO allocation failed");
         return;
     };
-    let mmio_base=mmio.as_u64();
-    let cap_header=rd32(mmio_base,CAP_CAPLENGTH);
-    let caplength=cap_header & 0xff;
-    let hciversion=cap_header>>16;
+    let mmio_base = mmio.as_u64();
+    let cap_header = rd32(mmio_base, CAP_CAPLENGTH);
+    let caplength = cap_header & 0xff;
+    let hciversion = cap_header >> 16;
     let hcsparams1 = rd32(mmio_base, CAP_HCSPARAMS1);
     let hcsparams2 = rd32(mmio_base, CAP_HCSPARAMS2);
     let hccparams1 = rd32(mmio_base, CAP_HCCPARAMS1);
@@ -1068,9 +819,9 @@ pub fn init_controller(pci: &PciDevice) {
     };
 
     // Max scratchpad buffers
-    let sp_hi = ((hcsparams2 >> 21) & 0x1F) as u32;
-    let sp_lo = ((hcsparams2 >> 2) & 0x1F) as u32;
-    let _n_scratchpad = (sp_hi << 5) | sp_lo;
+    let sp_hi = (hcsparams2 >> 21) & 0x1F;
+    let sp_lo = (hcsparams2 >> 27) & 0x1F;
+    let n_scratchpad = (sp_hi << 5) | sp_lo;
 
     crate::serial_verbose_println!(
         "  xHCI: v{:#06x}, {} ports, {} max slots, ctx={}B, dboff={:#x}, rtsoff={:#x}",
@@ -1082,6 +833,15 @@ pub fn init_controller(pci: &PciDevice) {
         rtsoff,
     );
 
+    if max_slots == 0
+        || n_ports == 0
+        || caplength < 0x20
+        || dboff as usize + 4 * (max_slots as usize + 1) > XHCI_MMIO_PAGES * 4096
+        || rtsoff as usize + 0x40 > XHCI_MMIO_PAGES * 4096
+    {
+        crate::serial_println!("  xHCI: invalid controller capabilities");
+        return;
+    }
     let op_base = mmio_base + caplength as u64;
     let rt_base = mmio_base + rtsoff as u64;
     let db_base = mmio_base + dboff as u64;
@@ -1092,7 +852,11 @@ pub fn init_controller(pci: &PciDevice) {
     if xecp != 0 {
         let mut cap_ptr = mmio_base + (xecp * 4) as u64;
         for _ in 0..32 {
-            let cap = rd32(cap_ptr as u64, 0);
+            if cap_ptr + 4 > mmio_base + XHCI_MMIO_PAGES as u64 * 4096 {
+                crate::serial_println!("  xHCI: capability outside MMIO window");
+                return;
+            }
+            let cap = rd32(cap_ptr, 0);
             let cap_id = cap & 0xFF;
             if cap_id == 0 {
                 break;
@@ -1101,15 +865,18 @@ pub fn init_controller(pci: &PciDevice) {
                 // USBLEGSUP: bit 16 = BIOS owned, bit 24 = OS owned
                 if cap & (1 << 16) != 0 {
                     crate::serial_verbose_println!("  xHCI: requesting BIOS hand-off");
-                    wr32(cap_ptr as u64, 0, cap | (1 << 24));
+                    wr32(cap_ptr, 0, cap | (1 << 24));
                     for _ in 0..200 {
-                        let v = rd32(cap_ptr as u64, 0);
+                        let v = rd32(cap_ptr, 0);
                         if v & (1 << 16) == 0 {
                             break;
                         }
                         delay_ms(10);
                     }
-                    crate::serial_verbose_println!("  xHCI: BIOS hand-off complete");
+                    if rd32(cap_ptr, 0) & (1 << 16) != 0 {
+                        crate::serial_println!("  xHCI: BIOS hand-off timeout");
+                        return;
+                    }
                 }
                 break;
             }
@@ -1131,6 +898,10 @@ pub fn init_controller(pci: &PciDevice) {
         delay_ms(1);
     }
 
+    if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
+        crate::serial_println!("  xHCI: halt timeout");
+        return;
+    }
     // ── HC reset ──────────────────────────────────────────────────
     wr32(op_base, OP_USBCMD, CMD_HCRST);
     for _ in 0..200 {
@@ -1141,96 +912,30 @@ pub fn init_controller(pci: &PciDevice) {
     }
     crate::serial_verbose_println!("  xHCI: reset complete");
 
-    // ── Allocate DMA structures ───────────────────────────────────
-    let alloc = |label: &str| -> u64 {
-        match physical::alloc_contiguous(1) {
-            Some(p) => {
-                let addr = p.as_u64();
-                unsafe {
-                    core::ptr::write_bytes(addr as *mut u8, 0, 4096);
-                }
-                addr
-            }
-            None => {
-                crate::serial_verbose_println!("  xHCI: alloc failed: {}", label);
-                0
-            }
-        }
-    };
-
-    let dcbaa_phys = alloc("DCBAA");
-    let cmd_ring_phys = alloc("command ring");
-    let evt_ring_phys = alloc("event ring");
-    let evt_erst_phys = alloc("ERST");
-    let input_ctx_phys = alloc("input context");
-    let device_ctx_phys = alloc("device context");
-    let ep0_ring_phys = alloc("EP0 ring");
-    let data_buf_phys = alloc("data buffer");
-
-    if [
-        dcbaa_phys,
-        cmd_ring_phys,
-        evt_ring_phys,
-        evt_erst_phys,
-        input_ctx_phys,
-        device_ctx_phys,
-        ep0_ring_phys,
-        data_buf_phys,
-    ]
-    .iter()
-    .any(|&p| p == 0)
+    if rd32(op_base, OP_USBCMD) & CMD_HCRST != 0
+        || rd32(op_base, OP_USBSTS) & STS_CNR != 0
+        || rd32(op_base, OP_PAGESIZE) & 1 == 0
     {
-        crate::serial_verbose_println!("  xHCI: DMA allocation failed, aborting");
+        crate::serial_println!("  xHCI: reset timeout or no 4K page support");
         return;
     }
-
-    // ── Set max device slots ──────────────────────────────────────
-    let slots_to_use = max_slots.min(32).max(1);
-    wr32(op_base, OP_CONFIG, slots_to_use as u32);
-
-    // ── DCBAA: entry 1 → Device Context ──────────────────────────
-    unsafe {
-        let dcbaa = dcbaa_phys as *mut u64;
-        *dcbaa.add(1) = device_ctx_phys;
-    }
-    wr64(op_base, OP_DCBAAP, dcbaa_phys);
-
-    // ── Command Ring ──────────────────────────────────────────────
-    // Link TRB at end pointing back to start, TC=1, cycle=1
-    unsafe {
-        let link_off = ((RING_SIZE - 1) * 16) as u64;
-        let ptr = (cmd_ring_phys + link_off) as *mut Trb;
-        core::ptr::write_volatile(
-            ptr,
-            Trb {
-                param: cmd_ring_phys,
-                status: 0,
-                ctrl: (TRB_LINK << 10) | TRB_C | (1 << 1), // TC=1, C=1
-            },
-        );
-    }
-    // CRCR: ring pointer | RCS=1 (Running Consumer Cycle State = 1)
-    wr64(op_base, OP_CRCR, cmd_ring_phys | 1);
-
-    // ── Event Ring Segment Table ──────────────────────────────────
-    // One segment: { base_addr, ring_size, 0 }
-    unsafe {
-        let erst = evt_erst_phys as *mut u64;
-        *erst.add(0) = evt_ring_phys;
-        *erst.add(1) = RING_SIZE as u64;
-    }
-    wr32(rt_base, RT_ERSTSZ0, 1);
-    wr64(rt_base, RT_ERSTBA0, evt_erst_phys);
-    wr64(rt_base, RT_ERDP0, evt_ring_phys); // initial dequeue pointer
-
-    // Disable interrupter (we poll)
+    let ctrl = match XhciController::new(op_base, rt_base, db_base, n_ports, ctx_size, n_scratchpad)
+    {
+        Ok(c) => c,
+        Err(e) => {
+            crate::serial_println!("  xHCI: {}", e);
+            return;
+        }
+    };
+    fence(Ordering::Release);
+    wr32(op_base, OP_CONFIG, max_slots.min(32) as u32);
+    wr64(op_base, OP_DCBAAP, ctrl.dcbaa.0);
+    wr64(op_base, OP_CRCR, ctrl.cmd.page.0 | 1);
     wr32(rt_base, RT_IMAN0, 0);
-    wr32(rt_base, RT_IMOD0, 0);
-
-    // Disable notification (DN_CTRL = 0)
+    wr32(rt_base, RT_ERSTSZ0, 1);
+    wr64(rt_base, RT_ERDP0, ctrl.event.0);
+    wr64(rt_base, RT_ERSTBA0, ctrl.erst.0);
     wr32(op_base, OP_DNCTRL, 0);
-
-    // ── Start controller ──────────────────────────────────────────
     wr32(op_base, OP_USBCMD, CMD_RUN);
     for _ in 0..100 {
         if rd32(op_base, OP_USBSTS) & STS_HCH == 0 {
@@ -1238,117 +943,117 @@ pub fn init_controller(pci: &PciDevice) {
         }
         delay_ms(1);
     }
-
     if rd32(op_base, OP_USBSTS) & STS_HCH != 0 {
-        crate::serial_verbose_println!("  xHCI: controller failed to start");
+        wr32(op_base, OP_USBCMD, 0);
+        crate::serial_println!("  xHCI: controller failed to start");
         return;
     }
     crate::serial_verbose_println!("  xHCI: controller running");
-
-    // Allow ports to settle
-    delay_ms(100);
-
-    let mut ctrl = XhciController {
-        mmio_base,
-        op_base,
-        rt_base,
-        db_base,
-        n_ports: n_ports.min(32),
-        ctx_size,
-        cmd_ring_phys,
-        cmd_enqueue: 0,
-        cmd_cycle: 1,
-        evt_ring_phys,
-        evt_erst_phys,
-        evt_dequeue: 0,
-        evt_cycle: 1,
-        input_ctx_phys,
-        device_ctx_phys,
-        ep0_ring_phys,
-        data_buf_phys,
-        dcbaa_phys,
-        port_connected: [false; 32],
-    };
-
-    scan_ports(&mut ctrl);
-
-    // Record initial port states for hot-plug
-    for i in 0..ctrl.n_ports as usize {
-        let portsc = rd32(ctrl.op_base, portsc_off(i as u8));
-        ctrl.port_connected[i] = portsc & PORTSC_CCS != 0;
-    }
-
     *XHCI_CTRL.lock() = Some(ctrl);
+    poll_ports();
 }
 
-// ── Hot-plug polling ──────────────────────────────────────────────────────────
-
+/// Called initially during boot and afterwards by the single USB poll
+/// thread. Debounce and reset waits deliberately do not hold the spinlock.
 pub fn poll_ports() {
-    let mut guard = XHCI_CTRL.lock();
-    let ctrl = match guard.as_mut() {
-        Some(c) => c,
-        None => return,
-    };
-
-    for i in 0..ctrl.n_ports as usize {
-        let off = portsc_off(i as u8);
-        let portsc = rd32(ctrl.op_base, off);
-        let connected = portsc & PORTSC_CCS != 0;
-        let was_connected = ctrl.port_connected[i];
-
-        if connected && !was_connected {
-            crate::serial_verbose_println!("  xHCI: hot-plug — device connected on port {}", i + 1);
-            ctrl.port_connected[i] = true;
-            // Clear status change bits
-            wr32(
-                ctrl.op_base,
-                off,
-                portsc | PORTSC_CSC | PORTSC_PEC | PORTSC_WRC | PORTSC_PRC,
-            );
-            if let Some(speed) = reset_port(ctrl, i as u8) {
-                delay_ms(10);
-                enumerate_device(ctrl, i as u8, speed);
-            }
-        } else if !connected && was_connected {
-            crate::serial_verbose_println!(
-                "  xHCI: hot-unplug — device removed from port {}",
-                i + 1
-            );
-            ctrl.port_connected[i] = false;
-            wr32(
-                ctrl.op_base,
-                off,
-                portsc | PORTSC_CSC | PORTSC_PEC | PORTSC_WRC | PORTSC_PRC,
-            );
-            let port_num = (i + 1) as u8;
-            super::hub::disconnect(port_num, ControllerType::Xhci);
-            super::cdc_acm::disconnect(port_num, ControllerType::Xhci);
-            super::cdc_ecm::disconnect(port_num, ControllerType::Xhci);
-            super::storage::disconnect(port_num, ControllerType::Xhci);
-            super::remove_device(port_num, ControllerType::Xhci);
+    let (op, ports) = {
+        let mut guard = XHCI_CTRL.lock();
+        let Some(ctrl) = guard.as_mut() else {
+            return;
+        };
+        if ctrl.halted {
+            return;
         }
-    }
-}
-
-// ── HID control transfer (for HID polling) ───────────────────────────────────
-
-pub fn hid_control_transfer(
-    _dev_addr: u8,
-    _speed: UsbSpeed,
-    _max_packet: u16,
-    setup: &SetupPacket,
-    data_in: bool,
-    data_len: u16,
-) -> Result<alloc::vec::Vec<u8>, &'static str> {
-    let mut guard = XHCI_CTRL.lock();
-    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
-
-    let bytes = control_transfer(ctrl, 1, setup, data_in, data_len)?;
-    if data_in && bytes > 0 {
-        let mut buf = alloc::vec![0u8; bytes];
-        read_data_buf(ctrl, &mut buf, bytes);
-        Ok(buf)
-    } else {
-        Ok(alloc::vec::Vec::new())
+        for _ in 0..RING_SIZE {
+            if ctrl.next_event().is_none() {
+                break;
+            }
+        }
+        (ctrl.op_base, ctrl.n_ports)
+    };
+    for port in 0..ports {
+        let off = portsc_off(port);
+        let state = rd32(op, off);
+        let connected = state & PORTSC_CCS != 0;
+        // PED is write-one-to-disable. Do not copy it back when clearing
+        // change bits, particularly on already enabled SuperSpeed ports.
+        let changes = state & (PORTSC_CSC | PORTSC_WRC | PORTSC_PRC | PORTSC_PEC);
+        if changes != 0 {
+            wr32(op, off, PORTSC_PP | changes);
+        }
+        let unplug = {
+            let mut guard = XHCI_CTRL.lock();
+            let ctrl = guard.as_mut().unwrap();
+            let was = ctrl.connected[port as usize];
+            if was == connected && changes & PORTSC_CSC == 0 {
+                continue;
+            }
+            ctrl.connected[port as usize] = connected;
+            if was {
+                if let Some(idx) = ctrl.slots.iter().position(|s| s.port_idx == port) {
+                    ctrl.disable(idx);
+                }
+            }
+            was
+        };
+        let number = port + 1;
+        if unplug {
+            crate::serial_verbose_println!("  xHCI: disconnect port {}", number);
+            super::hub::disconnect(number, ControllerType::Xhci);
+            super::cdc_acm::disconnect(number, ControllerType::Xhci);
+            super::cdc_ecm::disconnect(number, ControllerType::Xhci);
+            super::storage::disconnect(number, ControllerType::Xhci);
+            super::remove_device(number, ControllerType::Xhci);
+        }
+        if !connected {
+            continue;
+        }
+        delay_ms(100);
+        let mut status = rd32(op, off);
+        if status & PORTSC_CCS == 0 {
+            continue;
+        }
+        if status & PORTSC_PED == 0
+            || (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT < PSI_SUPER
+        {
+            wr32(op, off, PORTSC_PP | PORTSC_PR);
+            for _ in 0..200 {
+                delay_ms(1);
+                status = rd32(op, off);
+                if status & PORTSC_PR == 0 && status & PORTSC_PED != 0 {
+                    break;
+                }
+            }
+            delay_ms(10);
+            status = rd32(op, off);
+        }
+        if status & (PORTSC_PR | PORTSC_PED | PORTSC_CCS) != (PORTSC_PED | PORTSC_CCS) {
+            crate::serial_verbose_println!("  xHCI: port {} reset failed", number);
+            continue;
+        }
+        let psi = (status & PORTSC_SPEED_MASK) >> PORTSC_SPEED_SHIFT;
+        let result = {
+            let mut guard = XHCI_CTRL.lock();
+            let ctrl = guard.as_mut().unwrap();
+            let result = ctrl.enumerate(port, psi);
+            if result.is_err() {
+                if let Some(idx) = ctrl
+                    .slots
+                    .iter()
+                    .position(|s| s.port_idx == port && s.addr != 0)
+                {
+                    ctrl.disable(idx);
+                }
+            }
+            result
+        };
+        // Probes immediately submit control and bulk requests. They must
+        // observe the installed slot and acquire XHCI_CTRL themselves.
+        match result {
+            Ok(dev) => super::register_device(dev),
+            Err(err) => {
+                crate::serial_println!("  xHCI: port {} enumeration failed: {}", number, err)
+            }
+        }
     }
 }

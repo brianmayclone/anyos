@@ -34,6 +34,17 @@ pub struct BlockDevice {
 }
 
 impl BlockDevice {
+    /// The controller interface uses 32-bit physical sector numbers. Never
+    /// truncate a GPT offset or issue a partial transfer across a boundary.
+    pub(crate) fn absolute_lba(&self, relative: u32, count: u32) -> Option<u32> {
+        if self.size_sectors > 0 && relative as u64 + count as u64 > self.size_sectors {
+            return None;
+        }
+        let first = u32::try_from(self.start_lba.checked_add(relative as u64)?).ok()?;
+        first.checked_add(count.saturating_sub(1))?;
+        Some(first)
+    }
+
     /// Read sectors at a partition-relative LBA into `buf`.
     ///
     /// Returns `true` on success. Fails if the read would exceed bounds.
@@ -41,17 +52,12 @@ impl BlockDevice {
     const MAX_IO_RETRIES: u32 = 3;
 
     pub fn read_sectors(&self, relative_lba: u32, count: u32, buf: &mut [u8]) -> bool {
-        if self.size_sectors > 0 && (relative_lba as u64 + count as u64) > self.size_sectors {
-            serial_verbose_println!(
-                "[blockdev] read out of bounds: dev={} rel_lba={} count={} size={}",
-                self.id,
-                relative_lba,
-                count,
-                self.size_sectors
-            );
+        let Some(abs_lba) = self.absolute_lba(relative_lba, count) else {
+            return false;
+        };
+        if buf.len() / 512 < count as usize {
             return false;
         }
-        let abs_lba = self.start_lba as u32 + relative_lba;
         // Check for per-device I/O override (USB storage, etc.)
         {
             let overrides = super::IO_OVERRIDES.lock();
@@ -61,6 +67,9 @@ impl BlockDevice {
                 drop(overrides);
                 return f(did, abs_lba, count, buf);
             }
+        }
+        if self.disk_id != 0 {
+            return false;
         }
         for attempt in 0..Self::MAX_IO_RETRIES {
             if super::read_sectors(abs_lba, count, buf) {
@@ -88,17 +97,12 @@ impl BlockDevice {
     ///
     /// Returns `true` on success. Fails if the write would exceed bounds.
     pub fn write_sectors(&self, relative_lba: u32, count: u32, buf: &[u8]) -> bool {
-        if self.size_sectors > 0 && (relative_lba as u64 + count as u64) > self.size_sectors {
-            serial_verbose_println!(
-                "[blockdev] write out of bounds: dev={} rel_lba={} count={} size={}",
-                self.id,
-                relative_lba,
-                count,
-                self.size_sectors
-            );
+        let Some(abs_lba) = self.absolute_lba(relative_lba, count) else {
+            return false;
+        };
+        if buf.len() / 512 < count as usize {
             return false;
         }
-        let abs_lba = self.start_lba as u32 + relative_lba;
         // Check for per-device I/O override (USB storage, etc.)
         {
             let overrides = super::IO_OVERRIDES.lock();
@@ -113,6 +117,9 @@ impl BlockDevice {
                 #[cfg(not(target_arch = "x86_64"))]
                 return f(did, abs_lba, count, buf);
             }
+        }
+        if self.disk_id != 0 {
+            return false;
         }
         for attempt in 0..Self::MAX_IO_RETRIES {
             if super::write_sectors(abs_lba, count, buf) {
@@ -290,7 +297,7 @@ pub fn scan_and_register_partitions(disk_id: u8) {
 
     let table = partition::scan_disk(|lba, buf| {
         let mut sector_buf = [0u8; 512];
-        if !whole_disk.read_sectors(lba as u32, 1, &mut sector_buf) {
+        if lba > u32::MAX as u64 || !whole_disk.read_sectors(lba as u32, 1, &mut sector_buf) {
             return false;
         }
         buf[..512].copy_from_slice(&sector_buf);
@@ -308,7 +315,16 @@ pub fn scan_and_register_partitions(disk_id: u8) {
     let parent_label = whole_disk.label;
 
     for part in &table.partitions {
-        if part.part_type == partition::PartitionType::Empty {
+        if part.part_type == partition::PartitionType::Empty
+            || part.size_sectors == 0
+            || part
+                .start_lba
+                .checked_add(part.size_sectors)
+                .is_none_or(|end| {
+                    end > u32::MAX as u64 + 1
+                        || (whole_disk.size_sectors != 0 && end > whole_disk.size_sectors)
+                })
+        {
             continue;
         }
         register_device(BlockDevice {
@@ -323,42 +339,176 @@ pub fn scan_and_register_partitions(disk_id: u8) {
     }
 }
 
-/// Auto-mount all partitions on a removable disk under /Volumes/.
-/// Called after scan_and_register_partitions() for hot-plugged devices (USB, SD).
-/// Mount point format: /Volumes/disk{disk_id}p{part+1}
+// A detached disk ID stays reserved for removable I/O. Outstanding
+// requests must fail after unplug instead of reaching the boot disk.
+use core::sync::atomic::{AtomicU32, Ordering};
+// A mount, partition change, raw write or eject may block on disk I/O.
+// Serialize competing operations per disk without holding a spinlock.
+static CHANGING: AtomicU32 = AtomicU32::new(0);
+pub(crate) struct DiskChange(u32);
+
+impl Drop for DiskChange {
+    fn drop(&mut self) {
+        CHANGING.fetch_and(!self.0, Ordering::Release);
+    }
+}
+
+pub(crate) fn try_change(disk: u8) -> Option<DiskChange> {
+    let mask = 1u32.checked_shl(disk as u32)?;
+    if CHANGING.fetch_or(mask, Ordering::Acquire) & mask != 0 {
+        return None;
+    }
+    Some(DiskChange(mask))
+}
+
+pub(crate) fn try_modify_unmounted(disk: u8) -> Option<DiskChange> {
+    let guard = try_change(disk)?;
+    let mounted = crate::fs::vfs::list_mounts().iter().any(|(path, fs, id)| {
+        if !matches!(*fs, "exfat" | "corefs" | "fat16" | "ntfs") {
+            return false;
+        }
+        if path == "/" {
+            return disk == 0;
+        }
+        get_device(*id as u8).is_some_and(|d| d.disk_id == disk)
+    });
+    if mounted {
+        None
+    } else {
+        Some(guard)
+    }
+}
+
+static REMOVABLE: AtomicU32 = AtomicU32::new(0);
+
+pub fn mark_removable(disk: u8) {
+    if (1..32).contains(&disk) {
+        REMOVABLE.fetch_or(1 << disk, Ordering::Release);
+    }
+}
+
+pub fn is_removable(disk: u8) -> bool {
+    disk < 32 && REMOVABLE.load(Ordering::Acquire) & (1 << disk) != 0
+}
+
+pub fn mount_secondary_disks() {
+    for dev in list_devices() {
+        if dev.partition.is_none() && dev.disk_id != 0 {
+            auto_mount_removable(dev.disk_id);
+        }
+    }
+}
+
+/// Mount recognized data partitions without touching the root LBA. A raw
+/// exFAT volume without a partition table is also a valid removable disk.
 pub fn auto_mount_removable(disk_id: u8) {
+    use crate::fs::vfs;
+    use crate::ipc::event_bus as bus;
+    if disk_id == 0 || !super::has_io_override(disk_id) {
+        return;
+    }
+    let mounts = vfs::list_mounts();
+    if mounts.is_empty()
+        || mounts
+            .iter()
+            .any(|(path, fs, _)| path == "/" && *fs == "iso9660")
+    {
+        return;
+    }
     let devs = list_devices();
-    for dev in &devs {
-        if dev.disk_id != disk_id || dev.partition.is_none() {
+    let partitioned = devs
+        .iter()
+        .any(|d| d.disk_id == disk_id && d.partition.is_some());
+    for d in devs
+        .iter()
+        .filter(|d| d.disk_id == disk_id && d.partition.is_some() == partitioned)
+    {
+        if !matches!(
+            d.part_type,
+            PartitionType::Empty | PartitionType::GptBasicData | PartitionType::NtfsExfat
+        ) || mounts
+            .iter()
+            .any(|(_, fs, id)| *fs == "exfat" && *id == d.id as u32)
+        {
             continue;
         }
-        let part_idx = dev.partition.unwrap();
-        let mount_path = alloc::format!("/Volumes/disk{}p{}", disk_id, part_idx + 1);
+        let path = match d.partition {
+            Some(part) => alloc::format!("/Volumes/disk{}p{}", disk_id, part as u16 + 1),
+            None => alloc::format!("/Volumes/disk{}", disk_id),
+        };
+        let mut vbr = [0; 512];
+        if !d.read_sector(0, &mut vbr) || &vbr[3..11] != b"EXFAT   " {
+            continue;
+        }
+        let length = u64::from_le_bytes(vbr[72..80].try_into().unwrap());
+        if length == 0 || length > d.size_sectors {
+            continue;
+        }
+        if vfs::mount_fs(&path, &alloc::format!("{}", d.id), 7).is_ok() {
+            crate::serial_println!("  [auto-mount] {} -> {} ({})", d.name(), path, d.id);
+            bus::system_emit(bus::EventData::new(
+                bus::EVT_VOLUME_MOUNTED,
+                disk_id as u32,
+                d.partition.unwrap_or(0xff) as u32,
+                d.id as u32,
+                0,
+            ));
+        }
+    }
+}
 
-        // Try mounting as exFAT/FAT (most common for removable media)
-        crate::fs::vfs::set_root_partition_lba(dev.start_lba as u32);
-        let result = crate::fs::vfs::mount_fs(&mount_path, "", 0); // 0 = auto-detect
-        match result {
-            Ok(()) => {
-                crate::serial_println!(
-                    "  [auto-mount] {} → mounted (disk {} part {})",
-                    mount_path,
-                    disk_id,
-                    part_idx + 1
-                );
-                crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
-                    crate::ipc::event_bus::EVT_VOLUME_MOUNTED,
-                    disk_id as u32,
-                    part_idx as u32,
-                    0,
-                    0,
-                ));
-            }
-            Err(_) => {
-                crate::serial_verbose_println!("  [auto-mount] {} → failed", mount_path);
+/// Detach only the volumes owned by this disk. A user eject may fail
+/// when a file is open. An actual disconnect must always remove the device.
+pub fn detach(disk: u8, gone: bool) -> bool {
+    use crate::ipc::event_bus as bus;
+    if !is_removable(disk) || find_device(disk, None).is_none() {
+        return false;
+    }
+    // A surprise disconnect cannot wait for outstanding raw I/O. USB
+    // has already removed this device from the transfer registry.
+    let _guard = if gone {
+        None
+    } else {
+        let Some(guard) = try_change(disk) else {
+            return false;
+        };
+        Some(guard)
+    };
+    let ids: Vec<u32> = list_devices()
+        .iter()
+        .filter(|d| d.disk_id == disk)
+        .map(|d| d.id as u32)
+        .collect();
+    let Some(unmounted) = crate::fs::vfs::detach_disk(disk, &ids, gone) else {
+        return false;
+    };
+    super::unregister_device_io(disk);
+    super::set_disk_sector_count(disk, 0);
+    {
+        let mut devices = DEVICES.lock();
+        for entry in devices.iter_mut() {
+            if entry.as_ref().is_some_and(|d| d.disk_id == disk) {
+                *entry = None;
             }
         }
     }
+    for id in unmounted {
+        bus::system_emit(bus::EventData::new(
+            bus::EVT_VOLUME_UNMOUNTED,
+            disk as u32,
+            id,
+            0,
+            0,
+        ));
+    }
+    bus::system_emit(bus::EventData::new(
+        bus::EVT_VOLUME_EJECTED,
+        disk as u32,
+        0,
+        0,
+        0,
+    ));
+    true
 }
 
 /// Parse a device path like "/dev/sda1" into (disk_id, partition_index).

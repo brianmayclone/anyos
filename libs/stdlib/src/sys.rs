@@ -309,14 +309,16 @@ pub fn get_crash_info(tid: u32, buf: &mut [u8]) -> u32 {
 // Disk / Partition management
 // =========================================================================
 
-/// List all block devices. Each 32-byte entry:
+/// List all block devices. Use a 64-byte buffer per device. A smaller
+/// buffer selects the legacy 32-byte stride without labels.
 ///   [0]      id (u8)
 ///   [1]      disk_id (u8)
 ///   [2]      partition (0xFF = whole disk, else partition index)
-///   [3..7]   padding
+///   [3]      flags, bit 0 = removable (x86-64)
+///   [4..8]   reserved
 ///   [8..16]  start_lba (u64 LE)
 ///   [16..24] size_sectors (u64 LE)
-///   [24..32] padding
+///   [24..64] device label (NUL padded, 64-byte stride only)
 /// Returns number of devices.
 pub fn disk_list(buf: &mut [u8]) -> u32 {
     syscall2(SYS_DISK_LIST, buf.as_mut_ptr() as u64, buf.len() as u64)
@@ -347,7 +349,7 @@ pub fn disk_read(device_id: u32, lba: u64, count: u32, buf: &mut [u8]) -> u32 {
     syscall5(
         SYS_DISK_READ,
         device_id as u64,
-        lba as u32 as u64,
+        lba,
         count as u64,
         buf.as_mut_ptr() as u64,
         buf.len() as u64,
@@ -360,7 +362,7 @@ pub fn disk_write(device_id: u32, lba: u64, count: u32, buf: &[u8]) -> u32 {
     syscall5(
         SYS_DISK_WRITE,
         device_id as u64,
-        lba as u32 as u64,
+        lba,
         count as u64,
         buf.as_ptr() as u64,
         buf.len() as u64,

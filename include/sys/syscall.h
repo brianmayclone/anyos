@@ -242,6 +242,7 @@
 #define SYS_DELGROUP         230
 #define SYS_LISTGROUPS       231
 #define SYS_GETUSERNAME      232
+#define SYS_GETHOMEDIR       235
 #define SYS_SET_IDENTITY     233
 #define SYS_CHPASSWD         234
 

@@ -302,7 +302,7 @@ fn commit_open_exfat_entry(
         let exfat = state
             .mounted_exfat
             .iter_mut()
-            .find(|(p, _)| file_path.starts_with(p.as_str()))
+            .find(|(p, _)| on_volume(&file_path, p.as_str()))
             .map(|(_, fs)| fs)
             .ok_or(FsError::IoError)?;
         let mut exfat = exfat.lock_inner();
@@ -2009,7 +2009,7 @@ impl VfsState {
     fn mounted_exfat_handle_for_path(&self, path: &str) -> Option<Arc<ExFatFsDriver>> {
         self.mounted_exfat
             .iter()
-            .find(|(p, _)| path.starts_with(p.as_str()))
+            .find(|(p, _)| on_volume(path, p.as_str()))
             .map(|(_, d)| Arc::clone(d))
     }
 
@@ -4219,7 +4219,7 @@ pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
         let exfat = state
             .mounted_exfat
             .iter()
-            .find(|(p, _)| file_path.starts_with(p.as_str()))
+            .find(|(p, _)| on_volume(&file_path, p.as_str()))
             .map(|(_, fs)| fs)
             .ok_or(FsError::IoError)?;
         let exfat = exfat.lock_inner();
@@ -4356,7 +4356,7 @@ pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
         let smb = state
             .smbfs
             .iter_mut()
-            .find(|(p, _)| file_path.starts_with(p.as_str()))
+            .find(|(p, _)| on_volume(&file_path, p.as_str()))
             .map(|(_, s)| s)
             .ok_or(FsError::IoError)?;
         let bytes_read = smb.read_file(file_inode, file_position, &mut buf[..to_read])?;
@@ -4571,7 +4571,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
         let exfat = state
             .mounted_exfat
             .iter_mut()
-            .find(|(p, _)| file_path.starts_with(p.as_str()))
+            .find(|(p, _)| on_volume(&file_path, p.as_str()))
             .map(|(_, fs)| fs)
             .ok_or(FsError::IoError)?;
         let mut exfat = exfat.lock_inner();
@@ -4683,7 +4683,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
         let smb = state
             .smbfs
             .iter_mut()
-            .find(|(p, _)| file_path.starts_with(p.as_str()))
+            .find(|(p, _)| on_volume(&file_path, p.as_str()))
             .map(|(_, s)| s)
             .ok_or(FsError::IoError)?;
         let bytes_written = smb.write_file(file_inode, file_position, buf)?;
@@ -6321,8 +6321,21 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
         0 | 7 => {
             // exFAT/FAT mount by device ID ("3") or device path ("/dev/sda1")
             let bdev = resolve_mount_device(device)?;
+            #[cfg(target_arch = "x86_64")]
+            let _guard = crate::drivers::storage::blockdev::try_change(bdev.disk_id)
+                .ok_or(FsError::PermissionDenied)?;
             let dev_id = bdev.id;
-            let start_lba = bdev.start_lba as u32;
+            if state.mount_points.iter().any(|mp| {
+                matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs)
+                    && if mp.path == "/" {
+                        root_blockdev_id() == Some(dev_id)
+                    } else {
+                        mp.device_id == dev_id as u32
+                    }
+            }) {
+                return Err(FsError::AlreadyExists);
+            }
+            let start_lba = u32::try_from(bdev.start_lba).map_err(|_| FsError::IoError)?;
             crate::serial_verbose_println!(
                 "  mount_fs: exFAT device={} disk={} start_lba={}",
                 dev_id,
@@ -6417,7 +6430,20 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
         6 => {
             // CoreFS mount by device ID ("3") or device path ("/dev/sda1")
             let bdev = resolve_mount_device(device)?;
+            #[cfg(target_arch = "x86_64")]
+            let _guard = crate::drivers::storage::blockdev::try_change(bdev.disk_id)
+                .ok_or(FsError::PermissionDenied)?;
             let dev_id = bdev.id;
+            if state.mount_points.iter().any(|mp| {
+                matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs)
+                    && if mp.path == "/" {
+                        root_blockdev_id() == Some(dev_id)
+                    } else {
+                        mp.device_id == dev_id as u32
+                    }
+            }) {
+                return Err(FsError::AlreadyExists);
+            }
             // Partition-only: whole-disk devices cannot be CoreFS-mounted
             if bdev.partition.is_none() {
                 crate::serial_verbose_println!(
@@ -6426,7 +6452,7 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
                 );
                 return Err(FsError::InvalidPath);
             }
-            let start_lba = bdev.start_lba as u32;
+            let start_lba = u32::try_from(bdev.start_lba).map_err(|_| FsError::IoError)?;
             let size_sectors = bdev.size_sectors;
             // Probe for CoreFS superblock magic
             if !crate::fs::corefs::detect(bdev.disk_id, start_lba) {
@@ -6641,6 +6667,98 @@ pub fn sync_all_data_only() {
     sync_all_inner(false);
 }
 
+/// Component boundary matters for disk1/disk12 and disk1p1/disk1p10.
+fn on_volume(path: &str, mount: &str) -> bool {
+    path == mount
+        || path
+            .strip_prefix(mount)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Never issue device I/O while holding the global VFS lock. For safe
+/// eject we require clean metadata and no open file, both before and after
+/// the flush. Physical unplug only revokes the existing mounts.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>> {
+    let belongs = |mp: &MountPoint| {
+        matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs)
+            && ids.contains(&mp.device_id)
+            && !matches!(mp.path.as_str(), "/" | "/boot" | "/System")
+    };
+    let (paths, exfat, corefs) = {
+        let vfs = vfs_lock();
+        let state = vfs.as_ref()?;
+        let paths: Vec<_> = state
+            .mount_points
+            .iter()
+            .filter(|mp| belongs(mp))
+            .map(|mp| (mp.path.clone(), mp.device_id))
+            .collect();
+        let within = |p: &str| paths.iter().any(|(path, _)| on_volume(p, path));
+        if !gone && state.open_files.iter().flatten().any(|f| within(&f.path)) {
+            return None;
+        }
+        let exfat: Vec<_> = state
+            .mounted_exfat
+            .iter()
+            .filter(|(p, _)| within(p))
+            .map(|(_, driver)| Arc::clone(driver))
+            .collect();
+        let corefs: Vec<_> = state
+            .mounted_corefs
+            .iter()
+            .filter(|(p, _)| within(p))
+            .map(|(_, driver)| Arc::clone(driver))
+            .collect();
+        (paths, exfat, corefs)
+    };
+    if !gone {
+        for driver in &exfat {
+            driver.lock_inner().flush_metadata().ok()?;
+        }
+        for driver in &corefs {
+            driver.flush().ok()?;
+        }
+        if !crate::fs::blockcache::writeback_flush_checked(disk).1
+            || !crate::drivers::storage::flush_disk_checked(disk)
+        {
+            return None;
+        }
+    }
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut()?;
+    if state
+        .mount_points
+        .iter()
+        .filter(|mp| belongs(mp))
+        .map(|mp| (&mp.path, mp.device_id))
+        .ne(paths.iter().map(|(p, id)| (p, *id)))
+    {
+        return None;
+    }
+    for f in state.open_files.iter_mut().flatten() {
+        if paths.iter().any(|(p, _)| on_volume(&f.path, p)) {
+            if !gone {
+                return None;
+            }
+            // Keep the descriptor slot occupied until close. Never allow a
+            // stale descriptor to resolve through a replacement mount.
+            f.path.clear();
+            f.flags.write = false;
+            f.entry_dirty = false;
+            f.append_buffer.clear();
+        }
+    }
+    state.mount_points.retain(|mp| !belongs(mp));
+    state
+        .mounted_exfat
+        .retain(|(p, _)| !paths.iter().any(|(path, _)| p == path));
+    state
+        .mounted_corefs
+        .retain(|(p, _)| !paths.iter().any(|(path, _)| p == path));
+    Some(paths.into_iter().map(|(_, id)| id).collect())
+}
+
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
     if esp::volume(mount_path).is_some() {
         return Err(FsError::PermissionDenied);
@@ -6653,6 +6771,15 @@ pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
         return Err(FsError::PermissionDenied);
     }
 
+    // A live descriptor must not resolve through a later replacement mount.
+    if state
+        .open_files
+        .iter()
+        .flatten()
+        .any(|f| on_volume(&f.path, mount_path))
+    {
+        return Err(FsError::PermissionDenied);
+    }
     // Find and remove the mount point
     let pos = state
         .mount_points

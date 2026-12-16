@@ -539,6 +539,7 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
             });
 
             // Register I/O handler
+            super::blockdev::mark_removable(disk_id);
             super::register_device_io(disk_id, sdhci_read, sdhci_write);
 
             // Scan partitions and auto-mount under /Volumes/

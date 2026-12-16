@@ -204,6 +204,7 @@ pub const SYS_LISTGROUPS: u32 = 231;
 pub const SYS_GETUSERNAME: u32 = 232;
 pub const SYS_SET_IDENTITY: u32 = 233;
 pub const SYS_CHPASSWD: u32 = 234;
+pub const SYS_GETHOMEDIR: u32 = 235;
 
 // POSIX anonymous pipe / FD duplication
 pub const SYS_PIPE2: u32 = 240;

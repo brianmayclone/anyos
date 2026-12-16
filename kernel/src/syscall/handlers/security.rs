@@ -325,6 +325,26 @@ pub fn sys_getusername(uid: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     }
 }
 
+/// Return the configured absolute home directory. Never return a truncated
+/// path, which could send a desktop file operation to the wrong directory.
+pub fn sys_gethomedir(uid: u32, buf_ptr: u64, buf_len: u32) -> u32 {
+    let Ok(uid) = u16::try_from(uid) else {
+        return u32::MAX;
+    };
+    let Some(user) = crate::task::users::lookup_uid(uid) else {
+        return u32::MAX;
+    };
+    let path = user.homedir_str();
+    if buf_ptr == 0 || !path.starts_with('/') || path.len() > buf_len as usize {
+        return u32::MAX;
+    }
+    if copy_to_user_bytes(buf_ptr, path.as_bytes(), path.len()) {
+        path.len() as u32
+    } else {
+        u32::MAX
+    }
+}
+
 /// SYS_SET_IDENTITY: Root-only. Set uid/gid on calling process.
 /// arg1 = uid. The kernel looks up the user's gid from the user database.
 /// Sets uid/gid on ALL threads sharing the caller's page_directory.

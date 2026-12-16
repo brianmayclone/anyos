@@ -19,7 +19,8 @@ const MAX_DISK_IO_BYTES: u64 = 16 * 1024 * 1024;
 ///   [0]     id (u8)
 ///   [1]     disk_id (u8)
 ///   [2]     partition index (0xFF = whole disk, else 0-based)
-///   [3..8]  reserved
+///   [3]     flags, bit 0 = removable disk
+///   [4..8]  reserved
 ///   [8..16] start_lba (LE u64)
 ///   [16..24] size_sectors (LE u64)
 ///   [24..64] label (40 bytes, NUL-padded, from ATA IDENTIFY / USB / SD)
@@ -47,6 +48,7 @@ pub fn sys_disk_list(buf_ptr: u64, buf_size: u32) -> u32 {
             out[off] = dev.id;
             out[off + 1] = dev.disk_id;
             out[off + 2] = dev.partition.unwrap_or(0xFF);
+            out[off + 3] = blockdev::is_removable(dev.disk_id) as u8;
             out[off + 8..off + 16].copy_from_slice(&dev.start_lba.to_le_bytes());
             out[off + 16..off + 24].copy_from_slice(&dev.size_sectors.to_le_bytes());
             if entry_size >= 64 {
@@ -117,7 +119,7 @@ fn disk_partitions_impl(disk_id: u32, buf_ptr: u64, buf_size: u32) -> u32 {
 
     let table = partition::scan_disk(|lba, buf| {
         let mut sector_buf = [0u8; 512];
-        if !whole_disk.read_sectors(lba as u32, 1, &mut sector_buf) {
+        if lba > u32::MAX as u64 || !whole_disk.read_sectors(lba as u32, 1, &mut sector_buf) {
             return false;
         }
         buf[..512].copy_from_slice(&sector_buf);
@@ -188,6 +190,9 @@ pub fn sys_disk_read(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_siz
         return 0;
     }
 
+    if device_id > u8::MAX as u32 {
+        return u32::MAX;
+    }
     let dev = match blockdev::get_device(device_id as u8) {
         Some(d) => d,
         None => return u32::MAX,
@@ -224,6 +229,9 @@ pub fn sys_disk_read(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_siz
         return 0;
     }
 
+    if device_id > u8::MAX as u32 {
+        return u32::MAX;
+    }
     let dev = match blockdev::get_device(device_id as u8) {
         Some(d) => d,
         None => return u32::MAX,
@@ -267,6 +275,9 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
         return 0;
     }
 
+    if device_id > u8::MAX as u32 {
+        return u32::MAX;
+    }
     let dev = match blockdev::get_device(device_id as u8) {
         Some(d) => d,
         None => return u32::MAX,
@@ -278,7 +289,18 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
     };
     let buf: &[u8] = &kbuf;
     // Raw writes must retire cached data on the actual physical device.
-    let abs_lba = dev.start_lba as u32 + lba;
+    let Some(abs_lba) = dev.absolute_lba(lba, count) else {
+        return u32::MAX;
+    };
+    let Some(_guard) = blockdev::try_modify_unmounted(dev.disk_id) else {
+        return u32::MAX;
+    };
+    if !blockdev::get_device(dev.id).is_some_and(|now| {
+        (now.disk_id, now.start_lba, now.size_sectors)
+            == (dev.disk_id, dev.start_lba, dev.size_sectors)
+    }) {
+        return u32::MAX;
+    }
     let ok = {
         let overrides = crate::drivers::storage::IO_OVERRIDES.lock();
         if let Some(handler) = overrides.iter().find(|h| h.disk_id == dev.disk_id) {
@@ -290,6 +312,9 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
             })
         } else {
             drop(overrides);
+            if dev.disk_id != 0 {
+                return u32::MAX;
+            }
             // Direct write bypassing cache
             crate::drivers::storage::write_sectors_direct(abs_lba, count, buf)
         }
@@ -322,6 +347,9 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
         return 0;
     }
 
+    if device_id > u8::MAX as u32 {
+        return u32::MAX;
+    }
     let dev = match blockdev::get_device(device_id as u8) {
         Some(d) => d,
         None => return u32::MAX,
@@ -356,6 +384,16 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
 /// default storage backend.
 fn partition_create_impl(disk_id: u32, entry_ptr: u64, entry_size: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+    let Ok(disk) = u8::try_from(disk_id) else {
+        return u32::MAX;
+    };
+    #[cfg(target_arch = "x86_64")]
+    let Some(_guard) = blockdev::try_modify_unmounted(disk) else {
+        return u32::MAX;
+    };
+    if blockdev::find_device(disk, None).is_none() {
+        return u32::MAX;
+    }
 
     if entry_size < 16 || !is_valid_user_ptr(entry_ptr as u64, entry_size as u64) {
         return u32::MAX;
@@ -376,8 +414,13 @@ fn partition_create_impl(disk_id: u32, entry_ptr: u64, entry_size: u32) -> u32 {
     let start_lba = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
     let size_sectors = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]);
 
-    if index > 3 {
-        return u32::MAX; // MBR only supports 4 primary partitions
+    if index > 3
+        || start_lba == 0
+        || size_sectors == 0
+        || ptype == 0
+        || start_lba as u64 + size_sectors as u64 > whole_disk.size_sectors
+    {
+        return u32::MAX;
     }
 
     // Read current MBR from the correct disk
@@ -428,6 +471,16 @@ pub fn sys_partition_create(disk_id: u32, entry_ptr: u64, entry_size: u32) -> u3
 /// Shared implementation for partition_delete on both architectures.
 fn partition_delete_impl(disk_id: u32, index: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+    let Ok(disk) = u8::try_from(disk_id) else {
+        return u32::MAX;
+    };
+    #[cfg(target_arch = "x86_64")]
+    let Some(_guard) = blockdev::try_modify_unmounted(disk) else {
+        return u32::MAX;
+    };
+    if blockdev::find_device(disk, None).is_none() {
+        return u32::MAX;
+    }
 
     if index > 3 {
         return u32::MAX;
@@ -477,6 +530,16 @@ pub fn sys_partition_delete(disk_id: u32, index: u32) -> u32 {
 #[cfg(target_arch = "x86_64")]
 pub fn sys_partition_rescan(disk_id: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+    let Ok(disk) = u8::try_from(disk_id) else {
+        return u32::MAX;
+    };
+    #[cfg(target_arch = "x86_64")]
+    let Some(_guard) = blockdev::try_modify_unmounted(disk) else {
+        return u32::MAX;
+    };
+    if blockdev::find_device(disk, None).is_none() {
+        return u32::MAX;
+    }
 
     // Remove existing partition devices for this disk
     blockdev::remove_partition_devices(disk_id as u8);
@@ -532,39 +595,14 @@ fn partition_type_to_id(pt: &crate::fs::partition::PartitionType) -> u8 {
 /// Returns 0 on success, u32::MAX on error.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_disk_eject(disk_id: u32) -> u32 {
-    let disk = disk_id as u8;
-
-    // 1. Flush all dirty filesystem data and metadata
-    crate::fs::vfs::sync_all();
-
-    // 2. Find and unmount all partitions on this disk
-    let mounts = crate::fs::vfs::list_mounts();
-    for (path, _fstype, _dev_id) in &mounts {
-        // Check if this mount point is backed by the target disk
-        // Mount paths for partitions typically include the disk ID
-        // We unmount any mount on /mnt/ that was from this disk
-        if path.starts_with("/mnt/") {
-            let _ = crate::fs::vfs::umount_fs(path);
-        }
+    let Ok(disk) = u8::try_from(disk_id) else {
+        return u32::MAX;
+    };
+    if crate::drivers::storage::blockdev::detach(disk, false) {
+        0
+    } else {
+        u32::MAX
     }
-
-    // 3. Remove block device entries for this disk's partitions
-    crate::drivers::storage::blockdev::remove_partition_devices(disk);
-
-    // 4. Unregister I/O handler (for USB storage / SD card)
-    crate::drivers::storage::unregister_device_io(disk);
-
-    // 5. Emit eject event
-    crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
-        crate::ipc::event_bus::EVT_VOLUME_EJECTED,
-        disk_id,
-        0,
-        0,
-        0,
-    ));
-
-    crate::serial_println!("  Disk {} ejected safely", disk_id);
-    0
 }
 
 #[cfg(target_arch = "aarch64")]

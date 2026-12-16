@@ -7,7 +7,13 @@
 //! REQUEST_SENSE, START_STOP_UNIT (eject).
 
 use super::{ControllerType, UsbDevice, UsbInterface, UsbSpeed};
-use crate::memory::physical;
+use crate::memory::{address::PhysAddr, physical, physmap};
+
+/// Controllers consume physical addresses. Kernel threads can be running
+/// under a userspace page table without a low-memory identity map.
+fn dma_ptr(phys: u64) -> *mut u8 {
+    physmap::phys_to_virt_or_identity(PhysAddr::new(phys))
+}
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
@@ -97,17 +103,49 @@ impl UsbStorageDevice {
 /// Global registry of USB storage devices.
 static USB_STORAGE_DEVICES: Spinlock<Vec<UsbStorageDevice>> = Spinlock::new(Vec::new());
 
-/// Next available disk_id for USB storage (boot disk is 0).
-static NEXT_USB_DISK_ID: Spinlock<u8> = Spinlock::new(1);
-
-/// Next available CDROM index (0 reserved for IDE ATAPI /dev/cdrom0).
+/// Keep USB identifiers separate from the primary disk, AHCI controllers
+/// and SD. Rotate across slots so an unplugged volume is not immediately
+/// confused with a newly inserted one.
+static NEXT_USB_DISK_ID: Spinlock<u8> = Spinlock::new(12);
 static NEXT_USB_CDROM_INDEX: Spinlock<u8> = Spinlock::new(1);
 
-fn alloc_disk_id() -> u8 {
-    let mut id = NEXT_USB_DISK_ID.lock();
-    let d = *id;
-    *id = id.wrapping_add(1);
-    d
+fn alloc_disk_id() -> Option<u8> {
+    let mut next = NEXT_USB_DISK_ID.lock();
+    for _ in 12..26 {
+        let id = *next;
+        *next = if id == 25 { 12 } else { id + 1 };
+        if crate::drivers::storage::blockdev::find_device(id, None).is_none()
+            && !USB_STORAGE_DEVICES.lock().iter().any(|d| d.disk_id == id)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+pub fn flush(disk_id: u8) -> Option<bool> {
+    let mut devices = USB_STORAGE_DEVICES.lock();
+    let dev = devices.iter_mut().find(|d| d.disk_id == disk_id)?;
+    if dev.is_cdrom {
+        return Some(true);
+    }
+    let tag = dev.next_tag();
+    let mut cb = [0; 16];
+    cb[0] = 0x35; // SYNCHRONIZE CACHE (10)
+    let command = Cbw {
+        signature: CBW_SIGNATURE,
+        tag,
+        data_transfer_length: 0,
+        flags: CBW_FLAG_OUT,
+        lun: 0,
+        cb_length: 10,
+        cb,
+    };
+    Some(
+        send_cbw(dev, &command)
+            .and_then(|_| recv_csw(dev, tag))
+            .is_ok(),
+    )
 }
 
 fn alloc_cdrom_index() -> u8 {
@@ -124,7 +162,7 @@ fn send_cbw(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static str> {
     unsafe {
         core::ptr::copy_nonoverlapping(
             cbw as *const Cbw as *const u8,
-            dev.cbw_csw_phys as *mut u8,
+            dma_ptr(dev.cbw_csw_phys),
             31,
         );
     }
@@ -160,7 +198,7 @@ fn recv_csw(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<Csw, &'stat
     if read < 13 {
         return Err("CSW short read");
     }
-    let csw: Csw = unsafe { core::ptr::read_unaligned(csw_phys as *const Csw) };
+    let csw: Csw = unsafe { core::ptr::read_unaligned(dma_ptr(csw_phys).cast::<Csw>()) };
     if csw.signature != CSW_SIGNATURE {
         return Err("CSW bad signature");
     }
@@ -233,7 +271,7 @@ fn scsi_inquiry(dev: &mut UsbStorageDevice) -> Result<[u8; 36], &'static str> {
     )?;
     let mut result = [0u8; 36];
     unsafe {
-        core::ptr::copy_nonoverlapping(dev.bounce_phys as *const u8, result.as_mut_ptr(), 36);
+        core::ptr::copy_nonoverlapping(dma_ptr(dev.bounce_phys), result.as_mut_ptr(), 36);
     }
     recv_csw(dev, tag)?;
     Ok(result)
@@ -280,13 +318,21 @@ fn scsi_read_capacity(dev: &mut UsbStorageDevice) -> Result<(u32, u32), &'static
     )?;
     let buf: [u8; 8] = unsafe {
         let mut b = [0u8; 8];
-        core::ptr::copy_nonoverlapping(dev.bounce_phys as *const u8, b.as_mut_ptr(), 8);
+        core::ptr::copy_nonoverlapping(dma_ptr(dev.bounce_phys), b.as_mut_ptr(), 8);
         b
     };
     recv_csw(dev, tag)?;
     let last_lba = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
     let block_size = u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]);
-    Ok((last_lba.wrapping_add(1), block_size))
+    if block_size == 0 || block_size as usize > BOUNCE_SIZE {
+        return Err("unsupported logical block size");
+    }
+    Ok((
+        last_lba
+            .checked_add(1)
+            .ok_or("READ CAPACITY(16) required")?,
+        block_size,
+    ))
 }
 
 fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), &'static str> {
@@ -315,7 +361,12 @@ fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), 
     let mut received = 0usize;
     while received < byte_count as usize {
         let remaining = byte_count as usize - received;
-        let chunk = remaining.min(dev.max_packet_in as usize);
+        let packet = dev.max_packet_in as usize;
+        let chunk = remaining.min(match dev.controller {
+            ControllerType::Xhci => BOUNCE_SIZE,
+            ControllerType::Ehci => 64 * packet,
+            _ => packet,
+        });
         let got = super::bulk_transfer(
             dev.usb_addr,
             dev.controller,
@@ -332,7 +383,9 @@ fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), 
         } // short packet
     }
 
-    recv_csw(dev, tag)?;
+    if recv_csw(dev, tag)?.data_residue != 0 || received != byte_count as usize {
+        return Err("incomplete SCSI data transfer");
+    }
     Ok(())
 }
 
@@ -362,7 +415,12 @@ fn scsi_write_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(),
     let mut sent = 0usize;
     while sent < byte_count as usize {
         let remaining = byte_count as usize - sent;
-        let chunk = remaining.min(dev.max_packet_out as usize);
+        let packet = dev.max_packet_out as usize;
+        let chunk = remaining.min(match dev.controller {
+            ControllerType::Xhci => BOUNCE_SIZE,
+            ControllerType::Ehci => 64 * packet,
+            _ => packet,
+        });
         let wrote = super::bulk_transfer(
             dev.usb_addr,
             dev.controller,
@@ -379,7 +437,9 @@ fn scsi_write_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(),
         }
     }
 
-    recv_csw(dev, tag)?;
+    if recv_csw(dev, tag)?.data_residue != 0 || sent != byte_count as usize {
+        return Err("incomplete SCSI data transfer");
+    }
     Ok(())
 }
 
@@ -424,7 +484,7 @@ fn scsi_request_sense(dev: &mut UsbStorageDevice) -> Result<[u8; 18], &'static s
     )?;
     let mut result = [0u8; 18];
     unsafe {
-        core::ptr::copy_nonoverlapping(dev.bounce_phys as *const u8, result.as_mut_ptr(), 18);
+        core::ptr::copy_nonoverlapping(dma_ptr(dev.bounce_phys), result.as_mut_ptr(), 18);
     }
     recv_csw(dev, tag)?;
     Ok(result)
@@ -541,6 +601,14 @@ pub fn usb_storage_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bo
     };
 
     let bs = dev.block_size as usize;
+    if bs == 0
+        || (buf.len() / bs) < count as usize
+        || lba
+            .checked_add(count)
+            .is_none_or(|end| end > dev.block_count)
+    {
+        return false;
+    }
     let max_sectors = (BOUNCE_SIZE / bs) as u32;
     let mut offset = 0usize;
     let mut remaining = count;
@@ -562,7 +630,7 @@ pub fn usb_storage_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bo
         let bytes = batch as usize * bs;
         unsafe {
             core::ptr::copy_nonoverlapping(
-                dev.bounce_phys as *const u8,
+                dma_ptr(dev.bounce_phys),
                 buf[offset..].as_mut_ptr(),
                 bytes,
             );
@@ -588,6 +656,14 @@ pub fn usb_storage_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool 
     };
 
     let bs = dev.block_size as usize;
+    if bs == 0
+        || (buf.len() / bs) < count as usize
+        || lba
+            .checked_add(count)
+            .is_none_or(|end| end > dev.block_count)
+    {
+        return false;
+    }
     let max_sectors = (BOUNCE_SIZE / bs) as u32;
     let mut offset = 0usize;
     let mut remaining = count;
@@ -597,11 +673,7 @@ pub fn usb_storage_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool 
         let batch = remaining.min(max_sectors);
         let bytes = batch as usize * bs;
         unsafe {
-            core::ptr::copy_nonoverlapping(
-                buf[offset..].as_ptr(),
-                dev.bounce_phys as *mut u8,
-                bytes,
-            );
+            core::ptr::copy_nonoverlapping(buf[offset..].as_ptr(), dma_ptr(dev.bounce_phys), bytes);
         }
         let mut ok = false;
         for _retry in 0..2 {
@@ -613,7 +685,7 @@ pub fn usb_storage_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool 
             unsafe {
                 core::ptr::copy_nonoverlapping(
                     buf[offset..].as_ptr(),
-                    dev.bounce_phys as *mut u8,
+                    dma_ptr(dev.bounce_phys),
                     bytes,
                 );
             }
@@ -694,10 +766,13 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         return;
     }
 
+    if ep_in.max_packet_size == 0 || ep_out.max_packet_size == 0 {
+        return;
+    }
     let is_atapi_subclass = iface.subclass == 0x02;
 
-    // Allocate DMA memory for CBW/CSW (1 page, identity-mapped)
-    let cbw_csw_phys = match physical::alloc_frame() {
+    // Allocate DMA memory for CBW/CSW (1 page)
+    let cbw_csw_phys = match physical::alloc_frame_low() {
         Some(f) => f.as_u64(),
         None => {
             crate::serial_verbose_println!("  USB Storage: failed to allocate CBW/CSW page");
@@ -706,19 +781,20 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     };
     // Zero the page
     unsafe {
-        core::ptr::write_bytes(cbw_csw_phys as *mut u8, 0, 4096);
+        core::ptr::write_bytes(dma_ptr(cbw_csw_phys), 0, 4096);
     }
 
     // Allocate bounce buffer (16 contiguous pages = 64 KiB)
     let bounce_phys = match physical::alloc_contiguous(BOUNCE_PAGES) {
         Some(p) => p.as_u64(),
         None => {
+            physical::free_frame(PhysAddr::new(cbw_csw_phys));
             crate::serial_verbose_println!("  USB Storage: failed to allocate bounce buffer");
             return;
         }
     };
     unsafe {
-        core::ptr::write_bytes(bounce_phys as *mut u8, 0, BOUNCE_SIZE);
+        core::ptr::write_bytes(dma_ptr(bounce_phys), 0, BOUNCE_SIZE);
     }
 
     let mut stor_dev = UsbStorageDevice {
@@ -826,7 +902,18 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     }
 
     // Register as block device
-    let disk_id = alloc_disk_id();
+    if !stor_dev.is_cdrom && stor_dev.block_size != 512 {
+        crate::serial_println!(
+            "  USB Storage: unsupported sector size {}",
+            stor_dev.block_size
+        );
+        return;
+    }
+    let Some(disk_id) = alloc_disk_id() else {
+        crate::serial_println!("  USB Storage: no free disk ID");
+        return;
+    };
+    blockdev::mark_removable(disk_id);
     stor_dev.disk_id = disk_id;
 
     use crate::drivers::storage::blockdev;
@@ -917,12 +1004,7 @@ pub fn disconnect(port: u8, controller: ControllerType) {
         let cdrom_index = dev.cdrom_index;
         drop(devs);
 
-        // Remove block devices
-        use crate::drivers::storage::blockdev;
-        blockdev::remove_partition_devices(disk_id);
-
-        // Unregister I/O override
-        crate::drivers::storage::unregister_device_io(disk_id);
+        crate::drivers::storage::blockdev::detach(disk_id, true);
 
         if is_cdrom {
             crate::serial_verbose_println!(

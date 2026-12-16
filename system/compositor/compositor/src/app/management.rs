@@ -382,8 +382,15 @@ pub(crate) fn management_loop(
                     load_profile(uid);
                     if let Some(username) = username {
                         anyos_std::env::set("USER", username);
-                        let home = alloc::format!("/Users/{}", username);
-                        anyos_std::env::set("HOME", &home);
+                        let mut buf = [0; 128];
+                        let len = process::gethomedir(uid, &mut buf) as usize;
+                        if let Some(home) =
+                            buf.get(..len).and_then(|b| core::str::from_utf8(b).ok())
+                        {
+                            anyos_std::env::set("HOME", home);
+                        } else {
+                            anyos_std::env::set("HOME", &alloc::format!("/Users/{}", username));
+                        }
                     }
                     if welcome {
                         let tid = process::spawn(
