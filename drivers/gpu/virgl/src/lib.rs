@@ -15,6 +15,9 @@ extern crate alloc;
 #[path = "../../../../libs/libgpu/src/abi.rs"]
 mod abi;
 mod compose;
+mod targets;
+mod paths;
+use targets::Target;
 
 use alloc::vec::Vec;
 use core::slice;
@@ -141,6 +144,7 @@ struct VirglState {
     next_handle: u32,
 
     // Render target resources (created via virtio-gpu control plane)
+    idle: targets::Pool,
     color_res_id: u32,
     color_format: u32,
     depth_res_id: u32,
@@ -151,6 +155,7 @@ struct VirglState {
     blend_handle: u32,
     source_over: u32,
     premul_over: u32,
+    paths: u32,
     image_fs: u32,
     radial_fs: u32,
     dsa_handle: u32,
@@ -218,7 +223,7 @@ fn alloc_handle() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_features_v1() -> u32 {
-    abi::SOURCE_OVER | abi::TGSI_GRAPHICS | abi::TGSI_PROJECTION
+    abi::SOURCE_OVER | abi::TGSI_GRAPHICS | abi::TGSI_PROJECTION | abi::SHADER_PATHS_V1
 }
 
 // A loaded driver has one state object per process. Do not let a second
@@ -228,6 +233,17 @@ static IN_USE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_init(width: u32, height: u32) -> u32 {
     acquire_device(width, height, PIPE_FORMAT_B8G8R8A8_UNORM)
+}
+
+// libsyscall::serial_println! writes to the calling process's stdout.
+// A compute client may own a framed stdio protocol, e.g. an MCP server.
+// Report compute failures through the existing return values only.
+macro_rules! graphics_log {
+    ($format:expr, $($arg:tt)*) => {
+        if $format != PIPE_FORMAT_R32_FLOAT {
+            libsyscall::serial_println!($($arg)*);
+        }
+    };
 }
 
 /// Single-channel float render target. Use the kernel compute interface
@@ -268,7 +284,7 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
         VIRGL_BIND_RENDER_TARGET | VIRGL_BIND_SAMPLER_VIEW,
         width, height,
     );
-    libsyscall::serial_println!("[virgl] drv_init: color_res={}", color_res);
+    graphics_log!(color_format, "[virgl] drv_init: color_res={}", color_res);
     if color_res == u32::MAX { return 0; }
 
     // Depth/stencil buffer: PIPE_TEXTURE_2D, Z24S8, DEPTH_STENCIL
@@ -277,7 +293,7 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
         VIRGL_BIND_DEPTH_STENCIL,
         width, height,
     );
-    libsyscall::serial_println!("[virgl] drv_init: depth_res={}", depth_res);
+    graphics_log!(color_format, "[virgl] drv_init: depth_res={}", depth_res);
     if depth_res == u32::MAX {
         libsyscall::gpu_3d_resource_destroy(color_res);
         return 0;
@@ -393,6 +409,7 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
             width,
             height,
             next_handle: next_h,
+            idle: targets::Pool::default(),
             color_res_id: color_res,
             color_format,
             depth_res_id: depth_res,
@@ -401,6 +418,7 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
             blend_handle,
             source_over: 0,
             premul_over: 0,
+            paths: 0,
             image_fs: 0,
             radial_fs: 0,
             dsa_handle,
@@ -464,9 +482,13 @@ pub extern "C" fn drv_deinit() {
             if !s.cmd.destroy_subcontext(1) {
                 // A failed teardown leaves host ownership unknown. Keep
                 // the module busy and let process exit free the context.
-                libsyscall::serial_println!("[virgl] subcontext teardown failed");
+                graphics_log!(s.color_format, "[virgl] subcontext teardown failed");
                 STATE = None;
                 return;
+            }
+            for target in s.idle.entries() {
+                libsyscall::gpu_3d_resource_destroy(target.color);
+                libsyscall::gpu_3d_resource_destroy(target.depth);
             }
             for id in [s.vbo_res_id, s.ibo_res_id, s.color_res_id, s.depth_res_id,
                        s.shadow_color_res_id, s.shadow_depth_res_id] {
@@ -493,14 +515,54 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
     let s = state();
     if s.width == width && s.height == height { return 1; }
 
-    libsyscall::serial_println!("[virgl] drv_resize: {}x{} -> {}x{}", s.width, s.height, width, height);
-
     if s.shadow_active || s.cmd.submit() != 0 {
         return 0;
     }
-    let old_color = s.color_res_id;
-    let old_depth = s.depth_res_id;
+    let previous = Target {
+        width: s.width, height: s.height, color: s.color_res_id, depth: s.depth_res_id,
+        color_view: s.color_surface_handle, depth_view: s.depth_surface_handle,
+    };
+    let cached = s.idle.take(width, height);
+    let next = match cached {
+        Some(target) => target,
+        None => {
+            let Some(target) = allocate_target(s, width, height) else { return 0 };
+            target
+        }
+    };
+    bind_target(&mut s.cmd, next);
+    let retained = s.color_format == PIPE_FORMAT_R32_FLOAT && s.idle.retain(previous);
+    if !retained {
+        for handle in [previous.color_view, previous.depth_view] {
+            s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
+            s.cmd.push(handle);
+        }
+    }
+    // A cached switch can ride with the next draw. Neither resource changes
+    // ownership on the control queue, and readback checks the batch result.
+    if cached.is_none() || !retained {
+        if s.cmd.submit() != 0 {
+            // A partial submit may still reference either target. Retire
+            // both at context teardown, never release an in-flight buffer.
+            if retained { s.idle.take(previous.width, previous.height); }
+            graphics_log!(s.color_format, "[virgl] drv_resize: submit failed");
+            return 0;
+        }
+        if !retained {
+            libsyscall::gpu_3d_resource_destroy(previous.color);
+            libsyscall::gpu_3d_resource_destroy(previous.depth);
+        }
+    }
+    s.color_res_id = next.color;
+    s.depth_res_id = next.depth;
+    s.color_surface_handle = next.color_view;
+    s.depth_surface_handle = next.depth_view;
+    s.width = width;
+    s.height = height;
+    1
+}
 
+fn allocate_target(s: &mut VirglState, width: u32, height: u32) -> Option<Target> {
     // Create new color buffer resource
     let color_res = libsyscall::gpu_3d_resource_create(
         PIPE_TEXTURE_2D, s.color_format,
@@ -508,8 +570,8 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
         width, height,
     );
     if color_res == u32::MAX {
-        libsyscall::serial_println!("[virgl] drv_resize: color_res failed");
-        return 0;
+        graphics_log!(s.color_format, "[virgl] drv_resize: color_res failed");
+        return None;
     }
 
     // Create new depth/stencil resource
@@ -519,9 +581,9 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
         width, height,
     );
     if depth_res == u32::MAX {
-        libsyscall::serial_println!("[virgl] drv_resize: depth_res failed");
+        graphics_log!(s.color_format, "[virgl] drv_resize: depth_res failed");
         libsyscall::gpu_3d_resource_destroy(color_res);
-        return 0;
+        return None;
     }
 
     // Create new surface objects
@@ -541,51 +603,32 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
     s.cmd.push(0);
     s.cmd.push(0);
 
+    Some(Target {
+        width, height, color: color_res, depth: depth_res,
+        color_view: color_surf_h, depth_view: depth_surf_h,
+    })
+}
+
+fn bind_target(cmd: &mut CmdBuf, target: Target) {
+    let Target { width, height, depth_view: depth_surf_h, color_view: color_surf_h, .. } = target;
     // Rebind framebuffer
-    s.cmd.push_cmd(VIRGL_CCMD_SET_FRAMEBUFFER_STATE, 0, 3);
-    s.cmd.push(1);               // nr_cbufs = 1
-    s.cmd.push(depth_surf_h);
-    s.cmd.push(color_surf_h);
+    cmd.push_cmd(VIRGL_CCMD_SET_FRAMEBUFFER_STATE, 0, 3);
+    cmd.push(1);               // nr_cbufs = 1
+    cmd.push(depth_surf_h);
+    cmd.push(color_surf_h);
 
     // Update viewport to new dimensions
     let half_w = width as f32 / 2.0;
     let half_h = height as f32 / 2.0;
-    s.cmd.push_cmd(VIRGL_CCMD_SET_VIEWPORT_STATE, 0, 7);
-    s.cmd.push(0);
-    s.cmd.push_f32(half_w);
+    cmd.push_cmd(VIRGL_CCMD_SET_VIEWPORT_STATE, 0, 7);
+    cmd.push(0);
+    cmd.push_f32(half_w);
     // Keep the same top-left origin as drv_init and drv_set_viewport.
-    s.cmd.push_f32(-half_h);
-    s.cmd.push_f32(0.5);
-    s.cmd.push_f32(half_w);
-    s.cmd.push_f32(half_h);
-    s.cmd.push_f32(0.5);
-
-    // Send destroys *after* rebinding, in the same ordered batch. The
-    // control plane releases the backing resources only after submission.
-    for handle in [s.color_surface_handle, s.depth_surface_handle] {
-        s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
-        s.cmd.push(handle);
-    }
-
-    let r = s.cmd.submit();
-    if r != 0 {
-        // A failed submission may have partially reached the host. Do
-        // not release a potentially bound resource while draws are in
-        // flight. The kernel retires this context on process teardown.
-        libsyscall::serial_println!("[virgl] drv_resize: submit failed: {}", r);
-        return 0;
-    }
-
-    libsyscall::gpu_3d_resource_destroy(old_color);
-    libsyscall::gpu_3d_resource_destroy(old_depth);
-    s.color_res_id = color_res;
-    s.depth_res_id = depth_res;
-    s.color_surface_handle = color_surf_h;
-    s.depth_surface_handle = depth_surf_h;
-    s.width = width;
-    s.height = height;
-
-    1
+    cmd.push_f32(-half_h);
+    cmd.push_f32(0.5);
+    cmd.push_f32(half_w);
+    cmd.push_f32(half_h);
+    cmd.push_f32(0.5);
 }
 
 #[unsafe(no_mangle)]
@@ -601,10 +644,21 @@ pub extern "C" fn drv_destroy_surface(_sid: u32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_surface_upload(sid: u32, data: *const u8, len: u32, width: u32, height: u32) -> u32 {
-    // Order bulk DMA after any queued inline updates to this surface.
-    if data.is_null() || state().cmd.submit() != 0 {
-        return u32::MAX;
+    if data.is_null() { return u32::MAX; }
+    let s = state();
+    // Only a complete, aligned compute input is eligible. Keep the
+    // existing driver ABI for arbitrary surfaces and partial updates.
+    if s.color_format == PIPE_FORMAT_R32_FLOAT && len <= commands::INLINE_INPUT_BYTES
+        && len % 4 == 0 && data.cast::<u32>().is_aligned()
+        && s.tex_cache.iter().any(|t| t.resource == sid
+            && t.format == PIPE_FORMAT_R32G32B32A32_FLOAT
+            && t.width == width && t.height == height)
+    {
+        let words = unsafe { slice::from_raw_parts(data.cast::<u32>(), len as usize / 4) };
+        return if commands::inline_input(&mut s.cmd, sid, words, width, height) { 0 } else { u32::MAX };
     }
+    // Order bulk DMA after any queued inline updates to this surface.
+    if s.cmd.submit() != 0 { return u32::MAX; }
     libsyscall::gpu_3d_surface_dma(sid, unsafe { slice::from_raw_parts(data, len as usize) }, width, height)
 }
 
@@ -1277,7 +1331,7 @@ fn upload_texture(
         height,
     );
     if res == u32::MAX {
-        libsyscall::serial_println!("[virgl] drv_upload_texture: resource_create failed");
+        graphics_log!(s.color_format, "[virgl] drv_upload_texture: resource_create failed");
         return 0;
     }
 
@@ -1285,7 +1339,7 @@ fn upload_texture(
     let src = unsafe { slice::from_raw_parts(data, len as usize) };
     let r = libsyscall::gpu_3d_surface_dma(res, src, width, height);
     if r != 0 {
-        libsyscall::serial_println!("[virgl] drv_upload_texture: DMA failed: {}", r);
+        graphics_log!(s.color_format, "[virgl] drv_upload_texture: DMA failed: {}", r);
         libsyscall::gpu_3d_resource_destroy(res);
         return 0;
     }

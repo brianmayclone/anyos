@@ -227,6 +227,9 @@ pub fn run_once() -> u32 {
                             let popup_data = st.popup.as_ref().map(|p| (p.margin, p.menu_id));
                             if let Some((margin, menu_id)) = popup_data {
                                 if let Some(idx) = control::find_idx(&st.controls, menu_id) {
+                                    // The popup has its own damage flag. Redraw it only when
+                                    // crossing rows, not for each pixel of mouse movement.
+                                    st.controls[idx].base_mut().dirty = false;
                                     let mw = st.controls[idx].base().w;
                                     let mh = st.controls[idx].base().h;
                                     if mx >= margin
@@ -243,7 +246,7 @@ pub fn run_once() -> u32 {
                                         st.controls[idx].handle_mouse_leave();
                                     }
                                     if let Some(ref mut p) = st.popup {
-                                        p.dirty = true;
+                                        p.dirty |= st.controls[idx].base().dirty;
                                     }
                                 }
                             }
@@ -277,8 +280,6 @@ pub fn run_once() -> u32 {
                             let my = crate::theme::unscale(ev[3] as i32);
                             if let Some(menu_id) = st.pressed.take() {
                                 let margin = st.popup.as_ref().map(|p| p.margin).unwrap_or(0);
-                                let owner_dd = st.popup.as_ref().and_then(|p| p.owner_dropdown);
-                                let owner_cb = st.popup.as_ref().and_then(|p| p.owner_combobox);
                                 if let Some(idx) = control::find_idx(&st.controls, menu_id) {
                                     let (ax, ay) =
                                         (st.controls[idx].base().x, st.controls[idx].base().y);
@@ -288,156 +289,7 @@ pub fn run_once() -> u32 {
                                         st.controls[idx].handle_click(local_x, local_y, 0x01);
 
                                     if click_resp.fire_click {
-                                        let owner_ac =
-                                            st.popup.as_ref().and_then(|p| p.owner_autocomplete);
-                                        if let Some(ac_id) = owner_ac {
-                                            // AutoComplete popup: transfer selected text
-                                            let selected_idx =
-                                                st.controls[idx].base().state as usize;
-                                            // Extract the Nth pipe-separated item from menu text
-                                            let menu_text = st.controls[idx]
-                                                .text_base()
-                                                .map(|tb| tb.text.clone())
-                                                .unwrap_or_default();
-                                            let full_item: alloc::vec::Vec<u8> = menu_text
-                                                .split(|&b| b == b'|')
-                                                .nth(selected_idx)
-                                                .unwrap_or(&[])
-                                                .to_vec();
-                                            // Extract label (after \x1F if present)
-                                            let selected_text = if let Some(sep) =
-                                                full_item.iter().position(|&b| b == 0x1F)
-                                            {
-                                                full_item[sep + 1..].to_vec()
-                                            } else {
-                                                full_item
-                                            };
-                                            dismiss_popup(st);
-                                            if !selected_text.is_empty() {
-                                                if let Some(ac_idx) =
-                                                    control::find_idx(&st.controls, ac_id)
-                                                {
-                                                    if let Some(ac) = control::cast_mut::<crate::controls::autocomplete_textfield::AutoCompleteTextField>(
-                                                        &mut st.controls[ac_idx],
-                                                        ControlKind::AutoCompleteTextField,
-                                                    ) {
-                                                        ac.text_base.text = selected_text;
-                                                        ac.cursor_pos = ac.text_base.text.len();
-                                                        ac.sel_anchor = ac.cursor_pos;
-                                                        ac.text_base.base.mark_dirty();
-                                                    }
-                                                }
-                                                fire_event_callback(
-                                                    &st.controls,
-                                                    ac_id,
-                                                    control::EVENT_CHANGE,
-                                                    &mut pending_cbs,
-                                                );
-                                            }
-                                        } else if let Some(dd_id) = owner_dd {
-                                            // DropDown popup: transfer selected index to the DropDown
-                                            let selected_idx = st.controls[idx].base().state;
-                                            dismiss_popup(st);
-                                            if let Some(dd_idx) =
-                                                control::find_idx(&st.controls, dd_id)
-                                            {
-                                                st.controls[dd_idx].base_mut().state = selected_idx;
-                                                st.controls[dd_idx].base_mut().mark_dirty();
-                                            }
-                                            fire_event_callback(
-                                                &st.controls,
-                                                dd_id,
-                                                control::EVENT_CHANGE,
-                                                &mut pending_cbs,
-                                            );
-                                        } else if let Some(cb_id) = owner_cb {
-                                            let selected_idx =
-                                                st.controls[idx].base().state as usize;
-                                            let menu_text = st.controls[idx]
-                                                .text_base()
-                                                .map(|tb| tb.text.clone())
-                                                .unwrap_or_default();
-                                            let full_item: alloc::vec::Vec<u8> = menu_text
-                                                .split(|&b| b == b'|')
-                                                .nth(selected_idx)
-                                                .unwrap_or(&[])
-                                                .to_vec();
-                                            let actual_idx = full_item
-                                                .iter()
-                                                .position(|&b| b == 0x1F)
-                                                .and_then(|sep| {
-                                                    core::str::from_utf8(&full_item[..sep]).ok()
-                                                })
-                                                .and_then(|s| s.parse::<usize>().ok());
-                                            dismiss_popup(st);
-                                            if let Some(actual_idx) = actual_idx {
-                                                if let Some(cb_idx) =
-                                                    control::find_idx(&st.controls, cb_id)
-                                                {
-                                                    if let Some(cb) = control::cast_mut::<
-                                                        crate::controls::combobox::ComboBox,
-                                                    >(
-                                                        &mut st.controls[cb_idx],
-                                                        ControlKind::ComboBox,
-                                                    ) {
-                                                        cb.apply_selected_index(actual_idx);
-                                                    }
-                                                }
-                                                fire_event_callback(
-                                                    &st.controls,
-                                                    cb_id,
-                                                    control::EVENT_CHANGE,
-                                                    &mut pending_cbs,
-                                                );
-                                            }
-                                        } else if let Some(te_id) =
-                                            st.popup.as_ref().and_then(|p| p.owner_text_edit)
-                                        {
-                                            // Built-in text-edit context menu:
-                                            //   0 = Cut, 1 = Copy, 2 = Paste,
-                                            //   3 = divider (skipped by ContextMenu),
-                                            //   4 = Select All
-                                            let selected_idx = st.controls[idx].base().state;
-                                            let action_char: u32 = match selected_idx {
-                                                0 => b'x' as u32,
-                                                1 => b'c' as u32,
-                                                2 => b'v' as u32,
-                                                4 => b'a' as u32,
-                                                _ => 0,
-                                            };
-                                            dismiss_popup(st);
-                                            if action_char != 0 {
-                                                if let Some(te_idx) =
-                                                    control::find_idx(&st.controls, te_id)
-                                                {
-                                                    let resp = st.controls[te_idx].handle_key_down(
-                                                        0,
-                                                        action_char,
-                                                        control::MOD_CTRL,
-                                                    );
-                                                    st.controls[te_idx].base_mut().mark_dirty();
-                                                    if resp.fire_change {
-                                                        fire_event_callback(
-                                                            &st.controls,
-                                                            te_id,
-                                                            control::EVENT_CHANGE,
-                                                            &mut pending_cbs,
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            // Normal context menu
-                                            dismiss_popup(st);
-                                            fire_event_callback(
-                                                &st.controls,
-                                                menu_id,
-                                                control::EVENT_CLICK,
-                                                &mut pending_cbs,
-                                            );
-                                        }
-                                    } else {
-                                        // Clicked on divider or empty area — keep popup open
+                                        accept_popup(st, idx, false, &mut pending_cbs);
                                     }
                                 }
                             }
@@ -473,13 +325,7 @@ pub fn run_once() -> u32 {
                                                 popup.dirty = true;
                                             }
                                             if resp.fire_click {
-                                                dismiss_popup(st);
-                                                fire_event_callback(
-                                                    &st.controls,
-                                                    menu_id,
-                                                    control::EVENT_CLICK,
-                                                    &mut pending_cbs,
-                                                );
+                                                accept_popup(st, idx, true, &mut pending_cbs);
                                             }
                                         }
                                     }
@@ -1031,15 +877,31 @@ pub fn run_once() -> u32 {
                                             kind,
                                             ControlKind::TextField
                                                 | ControlKind::TextArea
+                                                | ControlKind::TextEditor
                                                 | ControlKind::SearchField
                                                 | ControlKind::ComboBox
                                                 | ControlKind::AutoCompleteTextField
                                         );
-                                        if !has_menu && is_text_input {
+                                        if !has_menu
+                                            && is_text_input
+                                            && st.controls[idx2]
+                                                .get_event_callback(control::EVENT_CONTEXT_MENU)
+                                                .is_none()
+                                        {
                                             let new_menu_id = st.next_id;
                                             st.next_id += 1;
-                                            let items_text: alloc::vec::Vec<u8> =
-                                                b"Cut|Copy|Paste|-|Select All".to_vec();
+                                            let read_only = control::cast_ref::<
+                                                crate::controls::text_editor::TextEditor,
+                                            >(
+                                                &st.controls[idx2],
+                                                ControlKind::TextEditor,
+                                            )
+                                            .is_some_and(|editor| editor.read_only);
+                                            let items_text: &[u8] = if read_only {
+                                                b"\x1dCut|Copy|\x1dPaste|-|Select All"
+                                            } else {
+                                                b"Cut|Copy|Paste|-|Select All"
+                                            };
                                             let menu_ctrl = crate::controls::create_control(
                                                 ControlKind::ContextMenu,
                                                 new_menu_id,
@@ -1048,7 +910,7 @@ pub fn run_once() -> u32 {
                                                 0,
                                                 0,
                                                 0,
-                                                &items_text,
+                                                items_text,
                                             );
                                             st.controls.push(menu_ctrl);
                                             if let Some(i2) =
@@ -1596,7 +1458,10 @@ pub fn run_once() -> u32 {
                 compositor::EVT_KEY_DOWN => {
                     // arg1=scancode, arg2=char_code, arg3=modifiers
                     let keycode = ev[2];
-                    if keycode == control::KEY_ESCAPE && crate::dialogs::cancel_file_dialog(win_id) {
+                    if keycode == control::KEY_ESCAPE
+                        && (crate::dismiss_message_box(win_id)
+                            || crate::dialogs::cancel_file_dialog(win_id))
+                    {
                         continue;
                     }
                     let char_code = ev[3];
@@ -1826,84 +1691,7 @@ pub fn run_once() -> u32 {
                                 }
                             }
 
-                            if nav != 0 {
-                                if let Some(ref popup) = st.popup {
-                                    if popup.owner_combobox == Some(focus_id) {
-                                        let menu_id = popup.menu_id;
-                                        if let Some(mi) = control::find_idx(&st.controls, menu_id) {
-                                            let item_count = st.controls[mi]
-                                                .text_base()
-                                                .map(|tb| tb.text.split(|&b| b == b'|').count())
-                                                .unwrap_or(0)
-                                                as i32;
-                                            if item_count > 0 {
-                                                let cur = st.controls[mi].base().state as i32;
-                                                let next = if nav > 0 {
-                                                    (cur + 1).min(item_count - 1)
-                                                } else {
-                                                    (cur - 1).max(0)
-                                                };
-                                                st.controls[mi].base_mut().state = next as u32;
-                                                st.controls[mi].base_mut().mark_dirty();
-                                                if let Some(ref mut p) = st.popup {
-                                                    p.dirty = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if accept {
-                                let has_cb_popup = st
-                                    .popup
-                                    .as_ref()
-                                    .map(|p| p.owner_combobox == Some(focus_id))
-                                    .unwrap_or(false);
-                                if has_cb_popup {
-                                    let menu_id = st.popup.as_ref().unwrap().menu_id;
-                                    if let Some(mi) = control::find_idx(&st.controls, menu_id) {
-                                        let selected_idx = st.controls[mi].base().state as usize;
-                                        let menu_text = st.controls[mi]
-                                            .text_base()
-                                            .map(|tb| tb.text.clone())
-                                            .unwrap_or_default();
-                                        let full_item: alloc::vec::Vec<u8> = menu_text
-                                            .split(|&b| b == b'|')
-                                            .nth(selected_idx)
-                                            .unwrap_or(&[])
-                                            .to_vec();
-                                        let actual_idx = full_item
-                                            .iter()
-                                            .position(|&b| b == 0x1F)
-                                            .and_then(|sep| {
-                                                core::str::from_utf8(&full_item[..sep]).ok()
-                                            })
-                                            .and_then(|s| s.parse::<usize>().ok());
-                                        dismiss_popup(st);
-                                        if let Some(actual_idx) = actual_idx {
-                                            if let Some(idx2) =
-                                                control::find_idx(&st.controls, focus_id)
-                                            {
-                                                if let Some(cb2) = control::cast_mut::<
-                                                    crate::controls::combobox::ComboBox,
-                                                >(
-                                                    &mut st.controls[idx2],
-                                                    ControlKind::ComboBox,
-                                                ) {
-                                                    cb2.apply_selected_index(actual_idx);
-                                                }
-                                            }
-                                            fire_event_callback(
-                                                &st.controls,
-                                                focus_id,
-                                                control::EVENT_CHANGE,
-                                                &mut pending_cbs,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
+                            forward_popup_key(st, focus_id, nav, accept, &mut pending_cbs);
                         }
                     }
 
@@ -2042,84 +1830,7 @@ pub fn run_once() -> u32 {
                                 }
                             }
 
-                            if nav != 0 {
-                                if let Some(ref popup) = st.popup {
-                                    if popup.owner_autocomplete == Some(focus_id) {
-                                        let menu_id = popup.menu_id;
-                                        if let Some(mi) = control::find_idx(&st.controls, menu_id) {
-                                            let item_count = st.controls[mi]
-                                                .text_base()
-                                                .map(|tb| tb.text.split(|&b| b == b'|').count())
-                                                .unwrap_or(0)
-                                                as i32;
-                                            let cur = st.controls[mi].base().state as i32;
-                                            let next = if nav > 0 {
-                                                (cur + 1).min(item_count - 1)
-                                            } else {
-                                                (cur - 1).max(0)
-                                            };
-                                            st.controls[mi].base_mut().state = next as u32;
-                                            st.controls[mi].base_mut().mark_dirty();
-                                            if let Some(ref mut p) = st.popup {
-                                                p.dirty = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if accept {
-                                let has_ac_popup = st
-                                    .popup
-                                    .as_ref()
-                                    .map(|p| p.owner_autocomplete == Some(focus_id))
-                                    .unwrap_or(false);
-                                if has_ac_popup {
-                                    let menu_id = st.popup.as_ref().unwrap().menu_id;
-                                    if let Some(mi) = control::find_idx(&st.controls, menu_id) {
-                                        let selected_idx = st.controls[mi].base().state as usize;
-                                        let menu_text = st.controls[mi]
-                                            .text_base()
-                                            .map(|tb| tb.text.clone())
-                                            .unwrap_or_default();
-                                        let full_item: alloc::vec::Vec<u8> = menu_text
-                                            .split(|&b| b == b'|')
-                                            .nth(selected_idx)
-                                            .unwrap_or(&[])
-                                            .to_vec();
-                                        let label = if let Some(sep) =
-                                            full_item.iter().position(|&b| b == 0x1F)
-                                        {
-                                            full_item[sep + 1..].to_vec()
-                                        } else {
-                                            full_item
-                                        };
-                                        dismiss_popup(st);
-                                        if !label.is_empty() {
-                                            if let Some(idx2) =
-                                                control::find_idx(&st.controls, focus_id)
-                                            {
-                                                if let Some(ac2) = control::cast_mut::<crate::controls::autocomplete_textfield::AutoCompleteTextField>(
-                                                    &mut st.controls[idx2],
-                                                    ControlKind::AutoCompleteTextField,
-                                                ) {
-                                                    ac2.text_base.text = label;
-                                                    ac2.cursor_pos = ac2.text_base.text.len();
-                                                    ac2.sel_anchor = ac2.cursor_pos;
-                                                    ac2.suggest = false;
-                                                    ac2.text_base.base.mark_dirty();
-                                                }
-                                            }
-                                            fire_event_callback(
-                                                &st.controls,
-                                                focus_id,
-                                                control::EVENT_SUBMIT,
-                                                &mut pending_cbs,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
+                            forward_popup_key(st, focus_id, nav, accept, &mut pending_cbs);
                         }
                     }
 
@@ -3594,6 +3305,134 @@ fn clear_tracking_for(st: &mut crate::AnyuiState, id: ControlId) {
 
 // ── Popup dismiss ──────────────────────────────────────────────────
 
+/// Mouse and keyboard selections share the same action, including transient
+/// menus whose controls are destroyed when the popup closes.
+fn accept_popup(
+    st: &mut crate::AnyuiState,
+    idx: usize,
+    keyboard: bool,
+    pending: &mut Vec<PendingCallback>,
+) {
+    let Some(popup) = st.popup.as_ref() else {
+        return;
+    };
+    let menu_id = popup.menu_id;
+    if st.controls[idx].id() != menu_id {
+        return;
+    }
+    let selected = st.controls[idx].base().state;
+    let item = st.controls[idx]
+        .text()
+        .split(|&b| b == b'|')
+        .nth(selected as usize)
+        .unwrap_or_default();
+    if let Some(id) = popup.owner_autocomplete {
+        let label = item
+            .splitn(2, |&b| b == 0x1F)
+            .last()
+            .unwrap_or_default()
+            .to_vec();
+        dismiss_popup(st);
+        if label.is_empty() {
+            return;
+        }
+        if let Some(i) = control::find_idx(&st.controls, id) {
+            if let Some(ac) = control::cast_mut::<
+                crate::controls::autocomplete_textfield::AutoCompleteTextField,
+            >(&mut st.controls[i], ControlKind::AutoCompleteTextField)
+            {
+                ac.text_base.text = label;
+                ac.cursor_pos = ac.text_base.text.len();
+                ac.sel_anchor = ac.cursor_pos;
+                ac.suggest = false;
+                ac.text_base.base.mark_dirty();
+            }
+            let event = if keyboard {
+                control::EVENT_SUBMIT
+            } else {
+                control::EVENT_CHANGE
+            };
+            fire_event_callback(&st.controls, id, event, pending);
+        }
+    } else if let Some(id) = popup.owner_dropdown {
+        dismiss_popup(st);
+        if let Some(i) = control::find_idx(&st.controls, id) {
+            st.controls[i].base_mut().state = selected;
+            st.controls[i].base_mut().mark_dirty();
+            fire_event_callback(&st.controls, id, control::EVENT_CHANGE, pending);
+        }
+    } else if let Some(id) = popup.owner_combobox {
+        let actual = item
+            .iter()
+            .position(|&b| b == 0x1F)
+            .and_then(|sep| core::str::from_utf8(&item[..sep]).ok())
+            .and_then(|s| s.parse::<usize>().ok());
+        dismiss_popup(st);
+        if let (Some(i), Some(actual)) = (control::find_idx(&st.controls, id), actual) {
+            if let Some(cb) = control::cast_mut::<crate::controls::combobox::ComboBox>(
+                &mut st.controls[i],
+                ControlKind::ComboBox,
+            ) {
+                cb.apply_selected_index(actual);
+                fire_event_callback(&st.controls, id, control::EVENT_CHANGE, pending);
+            }
+        }
+    } else if let Some(id) = popup.owner_text_edit {
+        dismiss_popup(st);
+        let action = match selected {
+            0 => b'x',
+            1 => b'c',
+            2 => b'v',
+            4 => b'a',
+            _ => return, // divider
+        };
+        if let Some(i) = control::find_idx(&st.controls, id) {
+            let resp = st.controls[i].handle_key_down(0, action as u32, control::MOD_CTRL);
+            st.controls[i].base_mut().mark_dirty();
+            if resp.fire_change {
+                fire_event_callback(&st.controls, id, control::EVENT_CHANGE, pending);
+            }
+        }
+    } else {
+        dismiss_popup(st);
+        fire_event_callback(&st.controls, menu_id, control::EVENT_CLICK, pending);
+    }
+}
+
+/// Editable combo boxes and autocompletion keep keyboard focus in the owner.
+fn forward_popup_key(
+    st: &mut crate::AnyuiState,
+    owner: ControlId,
+    nav: i32,
+    accept: bool,
+    pending: &mut Vec<PendingCallback>,
+) {
+    if nav == 0 && !accept {
+        return;
+    }
+    let Some(popup) = st.popup.as_mut() else {
+        return;
+    };
+    if popup.owner_combobox != Some(owner) && popup.owner_autocomplete != Some(owner) {
+        return;
+    }
+    let Some(i) = control::find_idx(&st.controls, popup.menu_id) else {
+        return;
+    };
+    let key = if accept {
+        control::KEY_ENTER
+    } else if nav < 0 {
+        control::KEY_UP
+    } else {
+        control::KEY_DOWN
+    };
+    let resp = st.controls[i].handle_key_down(key, 0, 0);
+    popup.dirty = true;
+    if resp.fire_click {
+        accept_popup(st, i, true, pending);
+    }
+}
+
 /// Dismiss the active context menu popup window.
 /// Destroys the compositor window and clears the popup state.
 /// Public wrapper so `lib.rs` can dismiss popups.
@@ -3628,6 +3467,9 @@ fn dismiss_popup(st: &mut crate::AnyuiState) {
                     cb.text_base.base.mark_dirty();
                 }
             }
+            st.controls.retain(|c| c.id() != popup.menu_id);
+        }
+        if popup.owner_autocomplete.is_some() {
             st.controls.retain(|c| c.id() != popup.menu_id);
         }
         // Built-in text-edit context menu: clear the synthetic context_menu

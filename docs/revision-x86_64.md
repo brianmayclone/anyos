@@ -56,9 +56,16 @@ Spalte summiert die zehn gemessenen Runden einschließlich Vorbereitung.
 | 123 mit nativen Rechenfunktionen, zusammengefassten VM-Befehlen und neuer Rasterisierung | 1,06 ± 0,033 | 506,809 |
 | 127 mit schnellerem Systemaufruf, weniger JS-Allokationen und wiederverwendetem Layout | 1,40 ± 0,067 | 385,496 |
 | 128 mit direktem Indexzugriff in zusammenhängenden JS-Arrays | 1,57 ± 0,082 | 348,567 |
+| 129 mit neuer Positionssuche und parallelen Gasttests | 1,45 ± 0,098 | 381,325 |
+| 130 mit schnellerer Suche in der Prototypkette und parallelen Builds | 1,26 ± 0,087 | 434,333 |
 
-Die Last war unterschiedlich. Ab Stand 119 lief der Benchmark ohne
-parallelen Selbstbau. Ein Effekt der GPU-Unterstützung lässt sich aus
+Die Last war unterschiedlich. Für Lauf 129 und 130 bestätigte der Prüfer jeweils alle 580
+Messpaare. Der isolierte Bibliothekstest mit 2.000 Listeneinträgen und
+25 Abfragen von `li:nth-child(odd):not(.hidden)` brauchte rund 2 statt
+29 ms. Die Suche nach geerbten Eigenschaften im isolierten
+JS-Test verkürzte sich im Median von 15,23 auf 8,77 ms. Beide neuen
+Gesamtläufe waren langsamer als Lauf 128. Der Einfluss der parallelen
+Arbeiten lässt sich mit diesen Messungen nicht trennen. Ein Effekt der GPU-Unterstützung lässt sich aus
 diesen VGA-Läufen nicht ableiten. Die separate Vergleichsmessung in Chrome
 auf dem Host ergab 38,8 ± 6,7 Punkte. Die unterschiedlichen Umgebungen
 erlauben keinen direkten Leistungsvergleich der Engines.
@@ -314,13 +321,14 @@ nach 30 Aufwärmbildern im 800×600-Fenster. Der neue Mitschnitt
 `forger-revision.mp4` zeigt den Wechsel zu 1024×768, Inventar, Handwerk,
 Abbau und eine Fackel. Er stammt von VirGL mit llvmpipe auf der Host-CPU.
 
-Ein weiterer [Forger-Lauf auf der geteilten RTX 5090](../tests/graphics/forger.md#recorded-showcase-on-a-shared-rtx-5090)
-nutzte VirGL und den NVIDIA-EGL-Kontext des Hosts. Für die Reflexionen
-im Wasser meldete der Gast den Fragmentshader des Treibers. Die 15
-Einzelmessungen im Fenster und im Vollbild lagen bei 60 bis 62 FPS,
-jeweils mit einem Median von 62 FPS. Der Mitschnitt tastete mit 60 Hz
-ab. Die Messung belegt weder die Nutzung dedizierter Raytracing-Einheiten
-noch die maximale Bildrate ohne Begrenzung.
+Der [Forger-Lauf mit neuen Waldtexturen](../tests/graphics/forger.md)
+nutzte VirGL und den NVIDIA-EGL-Kontext der geteilten RTX 5090. Der
+Median lag im Fenster bei 61,5 und im Vollbild bei 62 FPS. Bei der
+Aufnahme kamen 6 von 900 Bildern verspätet an. Die Reflexionen entstehen
+durch Strahlen im Fragmentshader. Die getrennte [Path-Tracing-Vorschau](../tests/graphics/paths.md)
+nutzt eine optionale Treiberschnittstelle für bis zu vier Kugeln und
+zwei Reflexionen. Alle 49.152 geprüften Pixel lagen innerhalb der Toleranz
+von einer Stufe pro Farbkanal.
 
 **Offener Fehler auf AMD.** Bei einem früheren VirGL-Lauf der GL Demo
 kam es beim Abschalten der Schatten mit aktiven Reflexionen zu einem
@@ -331,6 +339,22 @@ Gast nutzen den Firmware-Framebuffer. Allgemeines OpenCL, GPU-Tensoren und
 dedizierte Raytracing-Einheiten bleiben offen. Die verfügbaren Reflexionen
 verwenden Grafikshader. Der [Plan für externe Treiber](externe-treiber.md)
 belässt die Privilegstufen unverändert.
+
+### Linux-OpenGL und Chrome
+
+[LXE mit GLX](lxe/glx.md) unterstützt zwei Wege. Im Standard-VGA-Gast
+lief Mesa llvmpipe im Linux-Prozess. Der Test verglich Farben im
+Vorder- und Rückpuffer nach dem Tausch. Mit `lxe gui --indirect`
+verarbeitete der anyOS-Treiber einen Teil der GLX-Zeichenbefehle auf der
+geteilten RTX 5090. Der Test verglich die Farben eines Dreiecks im Gast
+und auf dem Desktop. Der Fensterserver liest das Bild weiterhin zurück.
+
+Chrome 159 hat mit vier vCPUs und 6 GiB mehrfach die lokale Seite geladen,
+auf die Tastatur reagiert, eine zweite Seite geöffnet, per Suchfeld ein
+Canvas-Diagramm aktualisiert und gescrollt. Der separate WebGL-Test
+scheiterte an der Sperre für den erkannten Software-Renderer. Der
+Grafikprozess meldete `Sandboxed = no`. Die Tests liefen in einem
+abgeschotteten Gast mit temporärem Profil. Linux-Seccomp bleibt offen.
 
 ## Kernel
 

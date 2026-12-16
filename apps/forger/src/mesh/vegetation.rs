@@ -1,0 +1,240 @@
+//! Static details are generated only on a dirty chunk. The voxel data still
+//! drives mining, collision, saves and the coarser reflected silhouettes.
+use super::{block, push_vertex, textures, visible_face_cell, MaskCell, Vec, World, FACE_NORMALS};
+
+const RING: [[f32; 2]; 8] = [
+    [1.0, 0.0],
+    [0.707, 0.707],
+    [0.0, 1.0],
+    [-0.707, 0.707],
+    [-1.0, 0.0],
+    [-0.707, -0.707],
+    [0.0, -1.0],
+    [0.707, -0.707],
+];
+
+fn hash(x: i32, y: i32, z: i32) -> u32 {
+    let a = (x as u32).wrapping_mul(0x9e3779b9)
+        ^ (z as u32).wrapping_mul(0x21f0aaad)
+        ^ (y as u32).wrapping_mul(0x735a2d97);
+    let b = (a ^ (a >> 16)).wrapping_mul(0x846ca68b);
+    b ^ (b >> 16)
+}
+
+fn unit(seed: u32, shift: u32) -> f32 {
+    ((seed >> shift) & 255) as f32 / 255.0
+}
+
+#[derive(Default)]
+pub(super) struct Plants {
+    pub trees: Vec<f32>,
+    pub detail: Vec<f32>,
+}
+
+impl Plants {
+    pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
+        let cell = visible_face_cell(world, x, y, z, face)?;
+        match cell.block_id {
+            block::LEAVES => {
+                crown(&mut self.trees, world, [x, y, z], cell);
+                return None;
+            }
+            block::WOOD_LOG => {
+                if let Some((base, top)) = tree_column(world, x, y, z) {
+                    if face == 2 && y == base {
+                        trunk(&mut self.trees, x, base, z, top);
+                    }
+                    return None;
+                }
+            }
+            block::GRASS if face == 0 && world.get_block(x, y + 1, z) == block::AIR => {
+                let seed = hash(x, y, z);
+                if seed % 100 < 52 {
+                    meadow(&mut self.detail, x, y + 1, z, seed);
+                }
+            }
+            _ => {}
+        }
+        Some(cell)
+    }
+}
+
+// Adjacent faces must choose identical positions. At a convex corner pull
+// the surface toward occupied cells. The sum also gives a smooth normal.
+// Pin chunk seams and contact with other solids to the original grid.
+fn corner(world: &World, [x, y, z]: [i32; 3], face: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let p = [x as f32, y as f32, z as f32];
+    if x % 16 == 0 || z % 16 == 0 {
+        return (p, face);
+    }
+    let mut inward = [0.0; 3];
+    let mut count = 0;
+    for i in 0..8 {
+        let [dx, dy, dz] = [i & 1, (i >> 1) & 1, (i >> 2) & 1];
+        match world.get_block(x + dx - 1, y + dy - 1, z + dz - 1) {
+            block::AIR => {}
+            block::LEAVES => {
+                for (j, d) in [dx, dy, dz].into_iter().enumerate() {
+                    inward[j] += d as f32 * 2.0 - 1.0;
+                }
+                count += 1;
+            }
+            _ => return (p, face),
+        }
+    }
+    let h = hash(x, y, z);
+    let strength = match count {
+        1 => 0.30,
+        2 => 0.11,
+        3 => 0.045,
+        _ => 0.0,
+    };
+    let point =
+        [0, 1, 2].map(|j| p[j] + inward[j] * strength + (unit(h, j as u32 * 8) - 0.5) * 0.32);
+    let normal = [0, 1, 2].map(|j| face[j] * 0.55 - inward[j] * 0.45);
+    (point, normal)
+}
+
+// Negative U selects explicit UVs in the block shader. One tile per curved
+// patch avoids sliding and stretching when a normal crosses the main axis.
+fn crown(out: &mut Vec<f32>, world: &World, block_pos: [i32; 3], cell: MaskCell) {
+    let n = FACE_NORMALS[cell.face];
+    let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
+    let (u, v) = if n[1] != 0.0 {
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -n[1]])
+    } else {
+        ([n[2], 0.0, -n[0]], [0.0, 1.0, 0.0])
+    };
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| {
+        let lattice =
+            [0, 1, 2].map(|i| block_pos[i] + ((1.0 + n[i] + a * u[i] + b * v[i]) * 0.5) as i32);
+        let (p, normal) = corner(world, lattice, n);
+        let color = 0.86 + unit(hash(lattice[0], lattice[1], lattice[2]), 9) * 0.26;
+        (p, normal, color)
+    });
+    let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
+    for i in [0, 1, 2, 0, 2, 3] {
+        let (p, normal, light) = corners[i];
+        push_vertex(
+            out,
+            p,
+            uv[i],
+            light,
+            normal,
+            block::translucency(block::LEAVES),
+        );
+    }
+}
+
+// Only replace free-standing columns rooted in grass with a leafy crown.
+// Built structures, harvested trees and horizontal logs retain their faces.
+fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
+    let mut base = y;
+    while y - base < 6 && world.get_block(x, base - 1, z) == block::WOOD_LOG {
+        base -= 1;
+    }
+    if world.get_block(x, base - 1, z) != block::GRASS {
+        return None;
+    }
+    let mut top = base;
+    while top - base < 6 && world.get_block(x, top, z) == block::WOOD_LOG {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if !matches!(
+                world.get_block(x + dx, top, z + dz),
+                block::AIR | block::LEAVES
+            ) {
+                return None;
+            }
+        }
+        top += 1;
+    }
+    if top - base < 3 || world.get_block(x, top, z) != block::LEAVES {
+        return None;
+    }
+    Some((base, top))
+}
+
+fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32) {
+    let (u0, v0, u1, v1) = textures::block_uv(block::WOOD_LOG);
+    let wraps = if r0 > 0.28 { 4 } else { 8 };
+    for i in 0..8 {
+        for (next, upper) in [
+            (0, false),
+            (0, true),
+            (1, true),
+            (0, false),
+            (1, true),
+            (1, false),
+        ] {
+            let [x, z] = RING[(i + next) % 8];
+            let (origin, r, v) = if upper {
+                (end, r1, v0)
+            } else {
+                (start, r0, v1)
+            };
+            let p = [origin[0] + x * r, origin[1], origin[2] + z * r];
+            let u = u0 + (u1 - u0) * ((i % wraps + next) as f32 / wraps as f32);
+            push_vertex(out, p, (-u, v), 0.98, [x, 0.0, z], 0.0);
+        }
+    }
+}
+
+fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32) {
+    let seed = hash(x, base, z);
+    let cx = x as f32 + 0.5;
+    let cz = z as f32 + 0.5;
+    let height = (top - base) as f32;
+    let stem = |y: i32| {
+        let scale = (y - base) as f32 / height;
+        let center = [
+            cx + (unit(seed, 0) - 0.5) * 0.33 * scale,
+            y as f32,
+            cz + (unit(seed, 8) - 0.5) * 0.33 * scale,
+        ];
+        let radius = if y == base { 0.49 } else { 0.39 - 0.18 * scale };
+        (center, radius)
+    };
+    for y in base..top {
+        let (a, r0) = stem(y);
+        let (b, r1) = stem(y + 1);
+        limb(out, a, b, r0, r1);
+    }
+    for i in 0..3 {
+        let [dx, dz] = RING[((seed as usize & 7) + i * 3) % 8];
+        let (a, _) = stem(top - 3);
+        let b = [cx + dx * 1.35, top as f32 - 1.28, cz + dz * 1.35];
+        limb(out, a, b, 0.19, 0.075);
+    }
+    // Close the ground previously hidden by the square log.
+    let (u0, v0, u1, v1) = textures::block_uv(block::GRASS);
+    for (a, b) in [(0, 0), (1, 1), (1, 0), (0, 0), (0, 1), (1, 1)] {
+        let p = [(x + a) as f32, base as f32, (z + b) as f32];
+        let uv = (if a == 0 { u0 } else { u1 }, if b == 0 { v0 } else { v1 });
+        push_vertex(out, p, uv, 0.86, [0.0, 1.0, 0.0], 0.0);
+    }
+}
+
+fn meadow(out: &mut Vec<f32>, x: i32, y: i32, z: i32, seed: u32) {
+    let cx = x as f32 + 0.24 + unit(seed, 0) * 0.52;
+    let cz = z as f32 + 0.24 + unit(seed, 8) * 0.52;
+    let base = y as f32;
+    let tall = seed % 7 == 0;
+    let height = (0.13 + unit(seed, 16) * 0.16) * if tall { 1.65 } else { 1.0 };
+    let tile = if tall { block::LEAVES } else { block::GRASS };
+    let (u0, v0, u1, v1) = textures::block_uv(tile);
+    for i in 0..6 {
+        let [dx, dz] = RING[(i * 3 + (seed as usize & 7)) % 8];
+        let width = if tall { 0.069 } else { 0.034 };
+        let reach = 0.10 + unit(seed, i as u32 * 4) * 0.15;
+        let h = height * (0.6 + unit(seed, 24 - i as u32 * 3) * 0.5);
+        let root = [cx + dx * 0.07, base, cz + dz * 0.07];
+        let tip = [cx + dx * reach, base + h, cz + dz * reach];
+        let normal = [-dx * 0.32, 1.0, -dz * 0.32];
+        // Spread the fan in all directions with the bright tips facing up.
+        for (s, u) in [(1.0, -u0), (-1.0, -u1)] {
+            let p = [root[0] + dz * s * width, base, root[2] - dx * s * width];
+            push_vertex(out, p, (u, v1), 0.44, normal, 0.35);
+        }
+        push_vertex(out, tip, (-(u0 + u1) * 0.5, v0), 1.25, normal, 0.35);
+    }
+}

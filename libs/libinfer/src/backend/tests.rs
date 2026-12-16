@@ -57,6 +57,41 @@ fn check(got: &[f32], expected: &[f32]) {
 }
 
 #[test]
+fn batched_products_keep_each_tokens_exact_result() {
+    for (cols, rows) in [(0, 7), (32, 1), (96, 7), (1536, 9), (8960, 5)] {
+        let (_, f32_weights, q) = data(cols, rows);
+        let x: Vec<_> = (0..cols * MAX_BATCH)
+            .map(|i| (i % 251) as f32 / 96. - 1.)
+            .collect();
+        for mut backend in Backend::test_cpus() {
+            let mut reference = vec![0.; rows * MAX_BATCH];
+            let mut got = vec![f32::NAN; reference.len()];
+            for quantized in [false, true] {
+                for (i, dst) in reference.chunks_exact_mut(rows).enumerate() {
+                    let src = &x[i * cols..(i + 1) * cols];
+                    if quantized {
+                        backend.gemv_q8(&q[1..], src, dst);
+                    } else {
+                        backend.gemv(&f32_weights, src, dst);
+                    }
+                }
+                for batch in 1..=MAX_BATCH {
+                    let src = &x[..cols * batch];
+                    let dst = &mut got[..rows * batch];
+                    dst.fill(f32::NAN);
+                    if quantized {
+                        backend.gemv_q8_batch(&q[1..], src, dst, batch);
+                    } else {
+                        backend.gemv_batch(&f32_weights, src, dst, batch);
+                    }
+                    assert_eq!(dst, &reference[..rows * batch]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn projections_match_scalar_for_tails_and_unaligned_blocks() {
     for cols in [
         0, 1, 3, 4, 7, 15, 16, 17, 31, 32, 33, 64, 96, 512, 2048, 4097,
@@ -178,7 +213,7 @@ fn swiglu_matches_scalar_over_full_range_and_partial_vectors() {
 #[test]
 fn packed_logits_keep_exact_winner_for_signed_scales_and_unaligned_blocks() {
     let mut backend = Backend::new();
-    if !backend.cpu.packed_logits {
+    if !backend.cpu.avx2_fma_f16c {
         return;
     }
     let rows = 4096;
@@ -205,7 +240,7 @@ fn packed_logits_keep_exact_winner_for_signed_scales_and_unaligned_blocks() {
 #[test]
 fn packed_logits_recheck_near_ties_and_reject_nonfinite_scales() {
     let mut backend = Backend::new();
-    if !backend.cpu.packed_logits {
+    if !backend.cpu.avx2_fma_f16c {
         return;
     }
     let rows = 4096;

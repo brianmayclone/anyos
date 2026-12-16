@@ -85,6 +85,9 @@ pub struct Device {
     fragment: Option<fragment::Context>,
 }
 
+/// At most eight vectors share a submission and the same weight texture.
+pub const MAX_BATCH: usize = 8;
+
 const MAX_UPLOAD: usize = libsyscall::MAX_COMPUTE_UPLOAD as usize;
 
 impl Device {
@@ -122,8 +125,11 @@ impl Device {
             // PIPE_BUFFER, R8_UNORM, shader buffer. Width is in bytes.
             let size = weights.len() as u32;
             let id = libsyscall::gpu_3d_resource_create(
-                libsyscall::WEIGHT_BUFFER_TARGET, libsyscall::WEIGHT_BUFFER_FORMAT,
-                libsyscall::WEIGHT_BUFFER_BIND, size, 1,
+                libsyscall::WEIGHT_BUFFER_TARGET,
+                libsyscall::WEIGHT_BUFFER_FORMAT,
+                libsyscall::WEIGHT_BUFFER_BIND,
+                size,
+                1,
             );
             if id == 0 || id == u32::MAX {
                 return None;
@@ -163,6 +169,40 @@ impl Device {
         Some(slot)
     }
 
+    /// Compute independent products with the same weights. Inputs and
+    /// outputs are token-major (one contiguous vector per token). On failure
+    /// the caller must discard the entire output, as for a failed GEMV.
+    pub fn gemv_batch(&mut self, slot: Slot, x: &[f32], dst: &mut [f32]) -> bool {
+        let Some(matrix) = self.matrices.get(slot.0) else {
+            return false;
+        };
+        let (cols, rows) = (matrix.cols, matrix.rows);
+        let tokens = x.len() / cols;
+        if !(1..=MAX_BATCH).contains(&tokens)
+            || x.len() != cols * tokens
+            || dst.len() != rows * tokens
+        {
+            return false;
+        }
+        // Short rows use one uniform vector. Multi-tile vocabulary
+        // projections and native devices retain their scalar dispatch ABI.
+        if tokens > 1 {
+            if let Storage::Textures(tiles) = &matrix.storage {
+                if let [(tile, _)] = tiles.as_slice() {
+                    if tile.samples_input() {
+                        return self
+                            .fragment
+                            .as_mut()
+                            .is_some_and(|f| f.draw(tile, x, dst, tokens));
+                    }
+                }
+            }
+        }
+        x.chunks_exact(cols)
+            .zip(dst.chunks_exact_mut(rows))
+            .all(|(input, out)| self.gemv(slot, input, out))
+    }
+
     pub fn gemv(&mut self, slot: Slot, x: &[f32], dst: &mut [f32]) -> bool {
         let Some(matrix) = self.matrices.get(slot.0) else {
             return false;
@@ -173,11 +213,13 @@ impl Device {
         match &matrix.storage {
             Storage::Buffer(id) => libsyscall::gpu_compute_gemv(matrix.op as u32, *id, x, dst) == 0,
             Storage::Textures(tiles) => {
-                let Some(f) = self.fragment.as_mut() else { return false };
+                let Some(f) = self.fragment.as_mut() else {
+                    return false;
+                };
                 let mut rest = dst;
                 for (tile, rows) in tiles {
                     let (out, tail) = rest.split_at_mut(*rows);
-                    if !f.draw(tile, x, out) {
+                    if !f.draw(tile, x, out, 1) {
                         return false;
                     }
                     rest = tail;

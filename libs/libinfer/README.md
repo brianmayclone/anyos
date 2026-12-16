@@ -60,6 +60,62 @@ GPU calibration validates every row against the full FP32 projection.
 Its timing comparison uses the CPU path that would actually serve this
 request, including candidate filtering and re-evaluation.
 
+## Prompt processing and GPU selection
+
+The decoder processes up to eight known prompt tokens per layer at once.
+The final group can be shorter. Attention at position `p` sees keys and
+values only through `p`, even when later positions have already been
+projected. Generated tokens still depend on the previous answer and are
+decoded individually. On AVX2/FMA/F16C, the CPU reuses the same decoded
+Q8_0 block for two inputs with independent FP32 accumulators.
+
+On x86-64 anyOS with the `gpu` feature, eligible projections have at least
+1,048,576 matrix coefficients. Inputs and outputs contain one contiguous
+vector per token. All batch widths share the same uploaded matrix. Each
+matrix is checked against the CPU at first use of a width, including
+every output of every token. A bad result discards the entire group and
+the CPU recomputes it. The automatic choice also compares three timed
+trials per format, matrix shape and width, requiring GPU median time below
+90% of CPU median time. Matrix uploads and shader compilation contribute
+to the cold request time. They are excluded from those selection trials.
+
+The normal upload budget is 512 MiB. `Model::benchmark_gpu()` raises the
+budget to 2 GiB and permits slower GPU results after verification.
+`Model::disable_gpu()` selects a CPU reference. `projection_counts()`
+counts accepted GPU results and eligible projections per token.
+`gpu_calls()` counts successful batched and individual requests to
+[libgpu](../libgpu/src/compute.rs). A request may require multiple draws
+or dispatches depending on tiling and device capabilities.
+
+### Measuring chat in the guest
+
+Install the Qwen2.5-Coder 1.5B Instruct Q8_0 file separately in a guest
+with enough memory. The [Qwen guest runner](../../tests/ai/qwen.py)
+checks the file digest and uses `/q.gguf` on its private image.
+
+```text
+ai bench-chat --cpu /q.gguf 24 write a rust function to add two integers
+ai bench-chat --gpu /q.gguf 24 write a rust function to add two integers
+```
+
+`bench-chat` uses the same prompt format as `infer`. It reports model
+loading separately, then times one cold request and three warm requests
+on the same model. Each request starts with an empty KV cache and includes
+tokenization, the prompt and the answer. The program checks the decoded
+text, generated token count and eligible projection count on every repeat.
+An explicit `--gpu` run fails if any eligible projection falls back or
+if there are none. `warm_ms` is the sum of the three warm durations.
+The final GPU counters include all four requests. The existing `bench`
+command retains its raw completion format and 31 timed runs.
+
+For this exact prompt, the Coder model uses 27 prompt positions and
+24 predictions. The last prompt position predicts the first output,
+giving 50 transformer steps. Five projections in each of 28 layers and
+24 output projections give 7,024 eligible results. With all eligible
+results accepted on GPU, four prompt groups require 560 batched calls
+and the remaining positions and vocabulary projection require 3,244
+individual calls per request.
+
 ## Reproduce the CPU tests
 
 Run from the repository root. The default tests use synthetic inputs only.
@@ -67,6 +123,22 @@ Run from the repository root. The default tests use synthetic inputs only.
 ```sh
 cargo test --locked -p libinfer --features host --release --lib
 ```
+
+Include the `gpu` feature to exercise upload reuse, batch validation
+and device failure with an isolated test double. The Qwen reference
+tests below use CPU execution. Set both variables to the verified GGUF
+files from the [inference guide](../../docs/ai-inferenz.md).
+
+```sh
+export ANYOS_QWEN=/path/to/qwen2.5-0.5b-instruct-q8_0.gguf
+export ANYOS_QWEN_CODER=/path/to/qwen2.5-coder-1.5b-instruct-q8_0.gguf
+cargo test --locked -p libinfer --features host,gpu --release --lib \
+    qwen2_ -- --ignored --test-threads=1 --nocapture
+```
+
+`qwen2_prefill_timings` alternates single-token and batched CPU prompt
+processing across six requests, checks each predicted token against
+llama.cpp and excludes file loading and prompt tokenization.
 
 For the independent reference tests set `ANYOS_TINYLLAMAS` to a directory
 containing these two [GGUF files](https://huggingface.co/ggml-org/models-moved/tree/main/tinyllamas)

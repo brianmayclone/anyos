@@ -58,7 +58,9 @@ impl Rights {
             FdKind::PipeWrite { pipe_id } => anon_pipe::incref_write(pipe_id),
             FdKind::LinuxEvent { id } => event_incref(id),
             FdKind::LinuxProc {
-                file: LINUX_DEV_URANDOM,
+                // Only exact, read-only nodes. A broker can pass a renderer
+                // its memory statistics without opening any proc directory.
+                file: LINUX_DEV_URANDOM | LINUX_PROC_PID_STATM | LINUX_PROC_PID_STATUS,
                 ..
             } => (),
             _ => return Err(EOPNOTSUPP),
@@ -239,6 +241,19 @@ pub(super) fn receive(
         if let Some(mut rights) = packet.rights.take() {
             let room = cap.saturating_sub(used + 16) / 4;
             for entry in rights.0.iter_mut().take(room) {
+                // Check the recipient, including when a queued message has
+                // survived a fork. Keep the existing truncation and cleanup
+                // path for an inaccessible descriptor and any following FDs.
+                if let FdKind::LinuxProc {
+                    file: LINUX_PROC_PID_STATM | LINUX_PROC_PID_STATUS,
+                    pid,
+                    ..
+                } = entry.kind
+                {
+                    if pid != scheduler::linux_process_id() {
+                        break;
+                    }
+                }
                 entry.flags.cloexec = flags & MSG_CMSG_CLOEXEC != 0;
                 let Some(fd) = scheduler::current_fd_install(*entry) else {
                     break;

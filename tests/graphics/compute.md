@@ -29,8 +29,25 @@ stay in FP32. Up to 512 columns, the driver passes the input vector as
 uniforms with the draw. Each fragment completes a full matrix row. For
 a 32,000 × 288 projection, eight matrix rows share one texture row.
 Readback drops from 4,000 × 24 to 4,000 × 8 floats. Wider projections
-use activation textures and 32, 64, 96 or 128 column partial dot products.
-The CPU combines their R32F outputs.
+use activation textures. A fragment processes the largest supported group
+that divides the number of columns exactly, from 32 to 512 columns.
+The CPU combines partial R32F outputs.
+
+`Device::gemv_batch` accepts one to eight contiguous input vectors in
+token order and produces one contiguous output vector for each. For
+single-tile matrices with sampled inputs, each token occupies a texture
+row. The shader wraps the matrix coordinate at each token boundary and
+fetches the corresponding row of activations. One draw and readback
+cover the entire group. Native devices, short uniform inputs and multi-tile
+projections use individual GEMVs. A failure invalidates the whole output.
+
+The VirGL compute context retains up to 16 idle targets of matching
+dimensions, limited to 32 MiB of logical color and depth data. Ordinary
+graphics contexts keep their original resize behavior. Aligned RGBA32F
+inputs up to 48 KiB travel in the same submission as the consuming draw.
+Larger updates use DMA. The driver releases idle resources after destroying
+the subcontext. The [command tests](virgl_commands.rs) cover the limits,
+units of the texture box and reuse of the same three dimensions.
 
 The maximum upload is 4096 × 2160 × 4 bytes. The fragment implementation
 requires complete 32-element groups and a layout that fits 4096 × 4096
@@ -90,6 +107,12 @@ blocks, dense tails, invalid dimensions, folded texture dimensions, sampler
 retention and dispatch across command buffer boundaries.
 
 ## Guest checks and sample timings
+
+The [shared GPU test](shared_gpu.py) checks 66,518 projection outputs on
+VirGL, including a 4,104 × 896 Q8_0 and a 39 × 768 FP32 projection with
+groups of 3, 8 and 3 inputs. Each group uses distinct values so a stale
+texture or wrong input row changes the answer. The [Qwen guest report](../../docs/ai-inferenz.md)
+covers the complete decoder, cold requests and repeated calls.
 
 Boot a fresh x86-64 anyOS image under QEMU/KVM with four vCPUs, 2 GiB and
 1024 × 768. Compare standard VGA with virtio-vga-gl via SDL on Xvfb with

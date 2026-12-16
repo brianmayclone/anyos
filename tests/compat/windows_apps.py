@@ -201,7 +201,8 @@ def check_file_dialogs(guest, app):
 
     def picker(tag, key):
         guest.key(key)
-        dialog(tag, b"900x596")
+        # Save includes the name field, Open only needs the action row.
+        dialog(tag, b"784x534" if key == "ctrl-s" else b"784x494")
 
     empty = capture("picker-empty")
     initial = capture("picker-text", [*"probe"])
@@ -231,9 +232,9 @@ def check_file_dialogs(guest, app):
     unchanged(cancelled, "cancelled Open")
 
     picker("open-file", "ctrl-o")
-    # The guard and UTF-16 fixtures add several rows. Selection clamps at
-    # the last item, including when those options are disabled.
-    capture("picker-selection", ["down"] * 32)
+    # The native picker orders folders before files. The last file is zzx.txt
+    # regardless of how many optional Unicode fixtures are installed.
+    capture("picker-selection", ["end"])
     capture("picker-loaded", ["ret"])
     check(b"[exfat-commit] path=/zzx.txt " not in guest.log.read_bytes()[start:],
           f"{app} replaced the existing file despite default No")

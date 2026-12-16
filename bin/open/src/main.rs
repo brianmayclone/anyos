@@ -74,7 +74,12 @@ fn main() {
     match db.app_for_ext(ext) {
         Some(app_path) => {
             let args = alloc::format!("\"{}\" {}", app_path, path);
-            let tid = process::spawn(app_path, &args);
+            // App bundles are launched by sessionhost, including MIME associations.
+            let tid = if app_path.ends_with(".app") {
+                process::launch_app(app_path, &args)
+            } else {
+                process::spawn(app_path, &args)
+            };
             if tid == u32::MAX {
                 anyos_std::println!("open: failed to launch {} for {}", app_path, path);
             }
@@ -86,7 +91,7 @@ fn main() {
 }
 
 fn launch_app(path: &str) {
-    let tid = process::spawn(path, "");
+    let tid = process::launch_app(path, "");
     if tid == u32::MAX {
         anyos_std::println!("open: failed to launch {}", path);
     }

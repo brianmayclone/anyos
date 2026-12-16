@@ -447,16 +447,20 @@ fn handle_established(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
                 tcb.send_buf.clear();
                 tcb.retransmit_count = 0;
             }
-        } else if seg.ack == tcb.snd_una && !seg.payload.is_empty() {
-            // Data segment with same ACK — not a dup ACK, just piggybacked
+        } else if seg.ack == tcb.snd_una
+            && (!seg.payload.is_empty() || (seg.window as u32) << tcb.snd_wnd_shift != tcb.snd_wnd)
+        {
+            // Pure window updates can reopen a full receive buffer without
+            // advancing the ACK. They must not count towards fast retransmit.
             tcb.snd_wnd = (seg.window as u32) << tcb.snd_wnd_shift;
+            tcb.dup_ack_count = 0;
         } else if seg.ack == tcb.snd_una
             && seg.payload.is_empty()
             && seg.flags & (SYN | FIN | RST) == 0
             && tcb.snd_una != tcb.snd_nxt
         {
             // ── Duplicate ACK (RFC 5681) ──
-            tcb.dup_ack_count += 1;
+            tcb.dup_ack_count = tcb.dup_ack_count.saturating_add(1);
 
             if tcb.dup_ack_count == 3 {
                 // Fast retransmit: resend from snd_una

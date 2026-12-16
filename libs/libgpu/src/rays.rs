@@ -3,6 +3,7 @@
 use super::{cpu::dot, Adapter, DrvAttrib};
 
 mod ellipsoid;
+pub mod paths;
 pub use ellipsoid::{Ellipsoid, SurfaceHit};
 
 #[derive(Clone, Copy)]

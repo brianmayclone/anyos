@@ -35,6 +35,13 @@ def measurements(trace):
                    r"\1\2", trace)
     trace = re.sub(r"(\[js-measure\] [^\r\n]+? elapsed=\d*)" + stats + r"(\d*ms\b)",
                    r"\1\2", trace)
+    # COM1 can interleave the two complete measurement lines inside a
+    # compositor counter. Require both halves of that counter and the
+    # matching async action. Never infer a missing digit or elapsed value.
+    trace = re.sub(r"(\[js-measure\] [^\r\n]+?)-sync"
+                   r"(GPU-STATS: wake=\d+ dmg=\d+ anim=\d+ no_dmg=\d+ lock_fail=)"
+                   r"( elapsed=\d+ms\r?\n\1-async elapsed=\d+ms\r?\n)(\d+ idle=\d+\r?\n)",
+                   r"\1-sync\3\2\4", trace)
     trace = re.sub(idle, "", trace)
     return re.sub(r"(GPU-STATS: wake=\d+ dmg=\d+ anim=\d+ no_dmg=\d+ lock_fail=\d+)\r?\n"
                   r"(\[js-measure\] [^\r\n]+? elapsed=)( idle=\d+)\r?\n(\d+ms\b)",

@@ -43,6 +43,34 @@ fn pixel(p: &ir::Program, uniforms: &[[f32; 4]]) -> [f32; 4] {
 }
 
 #[test]
+fn vector_division_uses_each_lane_in_the_interpreter_and_tgsi() {
+    let p = compile(
+        "uniform vec4 a; uniform vec4 b; void main(){gl_FragColor=a/b;}",
+        GL_FRAGMENT_SHADER,
+    )
+    .unwrap();
+    assert_eq!(
+        pixel(&p, &[[1., 1., 1., 1.], [1., 2., -4., 8.]]),
+        [1., 0.5, -0.25, 0.125]
+    );
+    let (dst, a, b) = p
+        .instructions
+        .iter()
+        .find_map(|op| match op {
+            ir::Inst::Div(d, a, b) => Some((*d, *a, *b)),
+            _ => None,
+        })
+        .unwrap();
+    let code = tgsi::compile(&p, false, 0, 0);
+    for lane in ["x", "y", "z", "w"] {
+        let swizzle = lane.repeat(4);
+        let expected = format!("RCP TEMP[{dst}].{lane}, TEMP[{b}].{swizzle}");
+        assert!(code.contains(&expected), "missing {expected} in {code}");
+    }
+    assert!(code.contains(&format!("MUL TEMP[{dst}], TEMP[{a}], TEMP[{dst}]")));
+}
+
+#[test]
 fn nested_branches_preserve_outputs_and_freeze_condition() {
     let p = compile(
         "uniform float a;uniform float b;
@@ -167,12 +195,29 @@ fn gl_demo_uses_valid_ir_and_two_samplers() {
 }
 
 #[test]
-fn oversize_programs_fail_before_execution() {
-    let src = format!(
-        "void main(){{float f=0.0;{} gl_FragColor=vec4(f);}}",
-        "f+=1.0;".repeat(ir::MAX_REGS)
+fn many_statements_reuse_scratch_but_retain_live_values_and_nested_guards() {
+    let source = format!(
+        "uniform float mode; void main(){{ float f=0.0; float keep=mode+1.0;
+         if (mode>0.0) {{ if (keep>2.0) {{ {} }} else {{ f=keep; }} }}
+         else {{ f=keep+2.0; }} gl_FragColor=vec4(f,keep,f+keep,1.0); }}",
+        "f+=max(keep-2.0,0.0);".repeat(ir::MAX_REGS)
     );
-    assert!(compile(&src, GL_FRAGMENT_SHADER).is_err());
+    let shader = compile(&source, GL_FRAGMENT_SHADER).unwrap();
+    assert!(shader.num_regs < 40);
+    let sum = ir::MAX_REGS as f32;
+    assert_eq!(pixel(&shader, &[[2.; 4]]), [sum, 3., sum + 3., 1.]);
+    assert_eq!(pixel(&shader, &[[1.; 4]]), [2., 2., 4., 1.]);
+    assert_eq!(pixel(&shader, &[[0.; 4]]), [3., 1., 4., 1.]);
+}
+
+#[test]
+fn oversize_live_register_sets_fail_before_execution() {
+    let mut source = String::from("void main(){float v0=0.0;");
+    for i in 1..ir::MAX_REGS {
+        source.push_str(&format!("float v{i}=v{}+1.0;", i - 1));
+    }
+    source.push_str("gl_FragColor=vec4(v0);}");
+    assert!(compile(&source, GL_FRAGMENT_SHADER).is_err());
 }
 
 #[test]
@@ -313,44 +358,94 @@ fn floor_ray_moves_with_the_soft_body_axes() {
     assert!((wide[0] - narrow[0]).abs() > 0.01, "{wide:?} {narrow:?}");
 }
 
+#[path = "../../apps/forger/src/block.rs"]
+mod block;
+#[path = "../../apps/forger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/render/surface.rs"]
+mod surface;
+#[path = "../../apps/forger/src/textures.rs"]
+mod textures;
+#[path = "../../apps/forger/src/world.rs"]
+mod world;
+
 mod forger_water {
-    //! Execute the exact Forger water fragment program in the libgl interpreter.
-    use super::{backend_sw, compile, forger, ir, tgsi, GL_FRAGMENT_SHADER};
-    use std::cell::Cell;
+    //! Exercise the actual voxel encoder and GLSL shader in the libgl interpreter.
+    use super::{backend_sw, block, compile, forger, ir, surface, tgsi, world, GL_FRAGMENT_SHADER};
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         static READS: Cell<u32> = const { Cell::new(0) };
+        static TILE: Cell<u32> = const { Cell::new(0) };
+        static MAP: RefCell<Vec<[u8; 4]>> = RefCell::new(vec![surface::EMPTY; 128 * 128 * 32]);
+    }
+
+    fn scene(blocks: &[(usize, usize, usize, u8)]) {
+        let mut chunk = world::Chunk::new();
+        for &(x, y, z, id) in blocks {
+            chunk.set(x, surface::BASE + y, z, id);
+        }
+        MAP.with_borrow_mut(|map| {
+            map.fill(surface::EMPTY);
+            if let Some(tile) = surface::build(&chunk) {
+                surface::copy_tile(map, 4, 4, &tile);
+            }
+        });
     }
 
     fn sample_map(unit: u32, u: f32, v: f32) -> [f32; 4] {
-        if unit == 0 {
-            return [0.; 4]; // clear sky
-        }
-        assert_eq!(unit, 1);
-        assert!((0.0..1.0).contains(&u) && (0.0..1.0).contains(&v));
-        READS.set(READS.get() + 1);
-        // Red one-block bank in front of a taller green one. The old fixed
-        // probes at 4.5 and 7 blocks missed the red bank entirely.
-        let x = (u * 128.) as i32 - 64;
-        match x {
-            6 => [1., 0., 0., 70. / 255.],
-            10 => [0., 1., 0., 88. / 255.],
-            _ => {
-                let d = x.abs_diff(6).min(x.abs_diff(10));
-                [0., 0., 0., 33u32.saturating_sub(d) as f32 / 255.]
+        assert!(
+            (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v),
+            "unit={unit} {u},{v}"
+        );
+        match unit {
+            0 => [0.; 4], // clear sky
+            1 => {
+                READS.set(READS.get() + 1);
+                let idx = (v * 4096.) as usize * 128 + (u * 128.) as usize;
+                MAP.with_borrow(|map| map[idx].map(|b| b as f32 / 255.))
             }
+            2 => {
+                let tile = (v * 5.) as u32 * 5 + (u * 5.) as u32;
+                TILE.set(tile);
+                match tile as u8 {
+                    block::BRICK => [1., 0., 0., 1.],
+                    block::LEAVES => [0., 1., 0., 1.],
+                    _ => [0., 0., 1., 1.],
+                }
+            }
+            _ => panic!("unexpected sampler {unit}"),
         }
     }
 
-    fn water(p: &ir::Program, offset: f32, sun: f32, dir: f32) -> ([f32; 4], u32) {
+    fn water(
+        p: &ir::Program,
+        offset: [f32; 2],
+        sun: f32,
+        dir: [f32; 3],
+        shadows: bool,
+    ) -> ([f32; 4], u32) {
+        water_at_height(p, offset, sun, dir, shadows, 65.)
+    }
+
+    fn water_at_height(
+        p: &ir::Program,
+        offset: [f32; 2],
+        sun: f32,
+        dir: [f32; 3],
+        shadows: bool,
+        y: f32,
+    ) -> ([f32; 4], u32) {
         let uniforms: Vec<_> = p
             .uniforms
             .iter()
             .map(|u| match u.name.as_str() {
                 "uEye" => [-10., 66., 0., 0.],
-                "uOffset" => [offset, -64., 0., 0.],
+                "uOffset" => [offset[0], 65., offset[1], 0.],
                 "uTerrain" | "uBrightness" | "uSunColor" => [1.; 4],
-                "uSunDir" => [dir * 0.9984, 0.056, 0., 0.],
+                "uBlocks" => [2.; 4],
+                "uRayShadows" => [shadows as u32 as f32; 4],
+                "uSunDir" => [dir[0], dir[1], dir[2], 0.],
                 "uSunOpacity" => [sun; 4],
                 "uSunSize" => [0.9985; 4],
                 "uFog" => [100., 170., 0., 0.],
@@ -359,38 +454,123 @@ mod forger_water {
                 name => panic!("missing test value for {name}"),
             })
             .collect();
-        let input = [[0., 65., 0., 0.], [1.; 4], [10.; 4]];
+        let input = [[0., y, 0., 0.], [1.; 4], [10.; 4]];
         let mut exec = backend_sw::ShaderExec::new(p.num_regs, input.len());
         READS.set(0);
+        TILE.set(0);
         exec.execute(p, &[], &uniforms, Some(&input), sample_map);
         assert!(exec.frag_color.iter().all(|c| c.is_finite()));
         (exec.frag_color, READS.get())
     }
 
+    const HERE: [f32; 2] = [-64., -64.];
+    const GLINT: [f32; 3] = [0.9984, 0.056, 0.];
+    const LIGHT: [f32; 3] = [-0.8, 0.6, 0.];
+
     #[test]
-    fn first_reflected_bank_occludes_the_sun_and_is_lit_from_the_front() {
+    fn first_reflected_voxel_occludes_the_sun_and_is_lit_from_the_front() {
         let p = compile(forger::FS_REFLECT, GL_FRAGMENT_SHADER).unwrap();
-        let code = tgsi::compile(&p, false, 2, 0);
-        assert_eq!(code.matches(": IF ").count(), 11);
-        let (bank, reads) = water(&p, -64., 1., 1.);
-        assert!((2..=5).contains(&reads), "{reads} samples, {bank:?}");
+        let code = tgsi::compile(&p, false, 3, 0);
+        assert_eq!(code.matches(": IF ").count(), 28);
+        scene(&[(6, 0, 0, block::BRICK), (10, 0, 0, block::LEAVES)]);
+        let (bank, reads) = water(&p, HERE, 1., GLINT, true);
+        assert!((2..=4).contains(&reads), "{reads} samples, {bank:?}");
         assert!(bank[0] > bank[1] + 0.2, "{bank:?}");
-        let (dark, _) = water(&p, -64., 0., 1.);
+        let (dark, _) = water(&p, HERE, 0., GLINT, true);
         assert_eq!(bank, dark, "no sun glint through the bank");
-        let (lit, _) = water(&p, -64., 1., -1.);
+        let (lit, _) = water(&p, HERE, 1., LIGHT, true);
         assert!(lit[0] > dark[0] + 0.2, "{lit:?} {dark:?}");
+    }
+
+    #[test]
+    fn ray_passes_under_a_bridge_and_shadow_ray_hits_the_bridge() {
+        let p = compile(forger::FS_REFLECT, GL_FRAGMENT_SHADER).unwrap();
+        scene(&[(4, 1, 0, block::BRICK), (6, 0, 0, block::LEAVES)]);
+        let (lit, primary) = water(&p, HERE, 1., LIGHT, false);
+        assert_eq!(
+            TILE.get(),
+            block::LEAVES as u32,
+            "primary ray hit the bridge"
+        );
+        let (shade, total) = water(&p, HERE, 1., LIGHT, true);
+        assert!(
+            shade[1] > shade[0] + 0.2 && lit[1] > shade[1] + 0.2,
+            "{lit:?} {shade:?}"
+        );
+        assert!(total > primary, "missing shadow samples");
+        scene(&[(6, 0, 0, block::LEAVES)]);
+        assert_eq!(
+            water(&p, HERE, 1., LIGHT, true).0,
+            lit,
+            "removing bridge restores sun"
+        );
+    }
+
+    #[test]
+    fn rising_ray_samples_the_underside_material() {
+        let p = compile(forger::FS_REFLECT, GL_FRAGMENT_SHADER).unwrap();
+        scene(&[(3, 1, 0, block::GRASS), (4, 1, 0, block::GRASS)]);
+        // The ray reaches the next height plane just under 16 blocks away.
+        water(&p, [-52., -64.], 1., LIGHT, true);
+        assert_eq!(TILE.get(), block::DIRT as u32);
+    }
+
+    #[test]
+    fn perspective_roundoff_does_not_punch_sky_holes_in_water_reflections() {
+        let p = compile(forger::FS_REFLECT, GL_FRAGMENT_SHADER).unwrap();
+        scene(&[(6, 0, 0, block::BRICK)]);
+        let (expected, _) = water(&p, HERE, 1., LIGHT, true);
+        for y in [64.99998, 64.999992, 65.00001, 65.00002] {
+            let (color, _) = water_at_height(&p, HERE, 1., LIGHT, true, y);
+            assert_eq!(TILE.get(), block::BRICK as u32, "lost hit at y={y}");
+            for i in 0..4 {
+                assert!((color[i] - expected[i]).abs() < 0.0001);
+            }
+        }
+        water_at_height(&p, HERE, 1., LIGHT, true, 64.);
+        assert_eq!(TILE.get(), 0, "a genuinely lower surface must still miss");
+    }
+
+    #[test]
+    fn corner_crossing_does_not_skip_the_first_occupied_voxel() {
+        let p = compile(forger::FS_REFLECT, GL_FRAGMENT_SHADER).unwrap();
+        scene(&[(6, 0, 0, block::BRICK), (10, 0, 1, block::LEAVES)]);
+        // At this angle the ray crosses z=65 about 0.06 block after
+        // entering x=70. A fixed-length march can skip the entire brick.
+        water(&p, [-64., -64.975], 1., GLINT, false);
+        assert_eq!(TILE.get(), block::BRICK as u32);
+        water(&p, [-64., -64.976], 1., GLINT, false);
+        assert_eq!(TILE.get(), block::LEAVES as u32);
+    }
+
+    #[test]
+    fn a_ray_leaving_the_volume_cannot_hit_repeated_lakeshore_texels() {
+        let p = compile(forger::FS_REFLECT, GL_FRAGMENT_SHADER).unwrap();
+        // Put a full block directly at the far border and start a tiny
+        // distance from the opposite edge facing out of the volume.
+        let mut chunk = world::Chunk::new();
+        chunk.set(0, surface::BASE, 0, block::BRICK);
+        MAP.with_borrow_mut(|map| {
+            map.fill(surface::EMPTY);
+            surface::copy_tile(map, 0, 4, &surface::build(&chunk).unwrap());
+        });
+        let (sky, reads) = water(&p, [-127.99, -64.], 0., GLINT, false);
+        assert_eq!(reads, 1);
+        assert_eq!(TILE.get(), 0);
+        assert!(sky[2] > sky[0], "{sky:?}");
     }
 
     #[test]
     fn outside_the_map_reflects_the_sky_and_plain_water_does_not_trace() {
         let p = compile(forger::FS_REFLECT, GL_FRAGMENT_SHADER).unwrap();
-        let (sky, reads) = water(&p, -140., 0., 1.);
-        assert_eq!(reads, 1);
+        scene(&[(6, 0, 0, block::BRICK)]);
+        let (sky, reads) = water(&p, [-140., -64.], 0., GLINT, true);
+        assert_eq!(reads, 0);
         assert!(sky[2] > sky[0], "{sky:?}");
-        let (sun, _) = water(&p, -140., 1., 1.);
+        let (sun, _) = water(&p, [-140., -64.], 1., GLINT, true);
         assert!(sun[0] > sky[0] + 0.4, "{sun:?} {sky:?}");
         let plain = compile(forger::FS_WATER, GL_FRAGMENT_SHADER).unwrap();
-        assert_eq!(water(&plain, -64., 1., 1.).1, 0);
+        assert_eq!(water(&plain, HERE, 1., GLINT, true).1, 0);
     }
 }
 
@@ -460,4 +640,145 @@ fn interpolators_bind_by_name_and_reject_missing_or_excess_inputs() {
     )
     .unwrap();
     assert!(!ir::link_varyings(&vs, &mut bad, 3));
+}
+
+#[test]
+fn forger_terrain_uvs_and_normals_follow_the_same_material_on_cpu() {
+    fn sample(unit: u32, u: f32, v: f32) -> [f32; 4] {
+        match unit {
+            0 | 1 => {
+                let (left, top, right, bottom) = textures::block_uv(block::GRASS);
+                assert!(
+                    u >= left - 1e-6 && u <= right + 1e-6 && v >= top - 1e-6 && v <= bottom + 1e-6,
+                    "out of tile on sampler {unit}: {u},{v}"
+                );
+                if unit == 0 {
+                    [u, v, 0.5, 1.0]
+                } else {
+                    [0.8, 0.5, 0.9, 0.]
+                }
+            }
+            2 => [0.5; 4],
+            _ => panic!("unexpected fetch on unit {unit}"),
+        }
+    }
+    let p = compile(forger::FS_BLOCK, GL_FRAGMENT_SHADER).unwrap();
+    let uniforms: Vec<_> = p
+        .uniforms
+        .iter()
+        .map(|u| match u.name.as_str() {
+            "uTexture" => [0.; 4],
+            "uNormalMap" => [1.; 4],
+            "uVariation" => [2.; 4],
+            "uShadowMap" => [7.; 4],
+            "uFogStart" => [40.; 4],
+            "uFogEnd" => [60.; 4],
+            _ => [0.; 4],
+        })
+        .collect();
+    let draw = |uv: [f32; 4], d: f32, sun: f32| {
+        let inputs = [
+            uv,
+            [0.65; 4],
+            [d; 4],
+            [0.; 4],
+            [0.; 4],
+            [-3.0, 2.0, 0.0, 0.0],
+            [sun, 0., 0., 0.],
+            [0.2; 4],
+        ];
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, inputs.len());
+        exec.execute(&p, &[], &uniforms, Some(&inputs), sample);
+        exec.frag_color
+    };
+    let tiled = [0.7, 0.1, 0., 0.];
+    let (left, top, _, _) = textures::block_uv(block::GRASS);
+    let explicit = [-left, top, 0., 0.];
+    let lit = draw(tiled, 3., 1.);
+    let dark = draw(tiled, 3., -1.);
+    assert!(lit[0] > dark[0] + 0.08, "{lit:?} {dark:?}");
+    let curved = draw(explicit, 3., 1.);
+    for i in 0..3 {
+        assert!((lit[i] - curved[i]).abs() < 0.0001);
+    }
+    assert_eq!(draw(tiled, 28., 1.), draw(tiled, 28., -1.));
+}
+
+#[path = "../../libs/libgl/src/rasterizer/terrain.rs"]
+mod terrain;
+
+#[test]
+fn terrain_fast_path_matches_the_interpreter_with_shadows_fog_and_normal_maps() {
+    fn sample(unit: u32, u: f32, v: f32) -> [f32; 4] {
+        match unit {
+            0 => [u, v, 0.42, 0.32],
+            1 => [0.73, 0.64, 0.91, 0.85],
+            2 => [u * 0.25 + v * 0.6; 4],
+            3 => [if u > 0.5 || v > 0.5 { 1.0 } else { 0.25 }; 4],
+            _ => panic!(),
+        }
+    }
+    assert_eq!(forger::FS_BLOCK, terrain::SOURCE);
+    let fs = compile(terrain::SOURCE, GL_FRAGMENT_SHADER).unwrap();
+    let mut exec = backend_sw::ShaderExec::new(fs.num_regs, 8);
+    for strength in [0., 0.72] {
+        let params = terrain::Terrain {
+            textures: [0, 1, 2, 3],
+            fog: [0.54, 0.63, 0.89],
+            start: 15.,
+            inv_range: 1. / 23.,
+            strength,
+            texel: [0.0015; 2],
+        };
+        let uniforms: Vec<_> = fs
+            .uniforms
+            .iter()
+            .map(|u| match u.name.as_str() {
+                "uTexture" => [0.; 4],
+                "uNormalMap" => [1.; 4],
+                "uVariation" => [2.; 4],
+                "uShadowMap" => [3.; 4],
+                "uFogColor" => [0.54, 0.63, 0.89, 0.],
+                "uFogStart" => [15.; 4],
+                "uFogEnd" => [38.; 4],
+                "uShadowStrength" => [strength; 4],
+                "uShadowTexelSize" => [0.0015; 4],
+                _ => panic!(),
+            })
+            .collect();
+        for sign in [1., -1.] {
+            for distance in [0., 3.125, 11., 17., 24., 37., 48.] {
+                let vertex = |f: f32| {
+                    [
+                        [sign * (0.62 + f * 0.12), 0.18 - f * 0.10, 0., 0.],
+                        [0.84 + f * 0.18; 4],
+                        [distance + f; 4],
+                        [0., 0., 0., 1.],
+                        [f * 0.65; 4],
+                        [-1.88 + f * 1.35, 1.97 - f * 0.7, 0.65 + f * 0.25, 0.],
+                        [f * 0.45, 0.28, 0.85, 0.],
+                        [-0.1 - f * 0.86, 1.23 + f * 0.25, 0., 0.],
+                    ]
+                };
+                let a = vertex(0.0);
+                let b = vertex(0.5);
+                let c = vertex(1.0);
+                for weights in [[1., 0., 0.], [0.25, 0.625, 0.125], [0.1, 0.2, 0.7]] {
+                    let actual =
+                        params.shade([&a, &b, &c], weights, |i, u, v| sample(i as u32, u, v));
+                    let varyings = [0, 1, 2, 3, 4, 5, 6, 7].map(|i| {
+                        [0, 1, 2, 3].map(|j| {
+                            weights[0] * a[i][j] + weights[1] * b[i][j] + weights[2] * c[i][j]
+                        })
+                    });
+                    exec.execute(&fs, &[], &uniforms, Some(&varyings), sample);
+                    for (i, shift) in [16, 8, 0, 24].into_iter().enumerate() {
+                        let fast = ((actual >> shift) & 255) as f32;
+                        let reference = exec.frag_color[i].clamp(0., 1.) * 255.;
+                        assert!((fast-reference).abs()<=1.0,"channel {i}: {fast} vs {reference} sign={sign} d={distance} s={strength}");
+                    }
+                }
+            }
+        }
+    }
 }

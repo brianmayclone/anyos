@@ -5,6 +5,8 @@
 anyos_std::entry!(main);
 
 use anyos_std::println;
+
+mod preview;
 use libgpu::{compute, cpu, rays, Adapter, Capabilities, Device2d};
 
 fn describe(name: &str, c: Capabilities) {
@@ -13,17 +15,24 @@ fn describe(name: &str, c: Capabilities) {
         name, c.composition, c.graphics, c.matmul_f32, c.triangle_query
     );
     println!(
-        "{} compute-shader={} OpenCL={} hardware-RT={}",
-        name, c.compute_shaders, c.opencl, c.hardware_ray_tracing
+        "{} compute-shader={} OpenCL={} hardware-RT={} shader-paths={}",
+        name, c.compute_shaders, c.opencl, c.hardware_ray_tracing, c.shader_path_tracing
     );
 }
 
 fn main() {
-    let mut args = [0; 128];
+    let mut args = [0; 512];
     let raw = anyos_std::process::args(&mut args);
-    if raw.contains("--help") {
+    if let Some(dest) = raw.strip_prefix("--paths ") {
+        if let Err(message) = preview::save(dest.trim()) {
+            println!("gpuinfo: {}", message);
+            anyos_std::process::exit(1);
+        }
+        return;
+    }
+    if raw.contains("--help") || raw == "--paths" {
         println!(
-            "gpuinfo [--test]  List available interfaces and optionally verify rendered pixels"
+            "gpuinfo [--test]  List available interfaces and optionally verify rendered pixels\ngpuinfo --paths FILE.bmp  Render a 64-sample path-traced image"
         );
         return;
     }
@@ -46,7 +55,12 @@ fn main() {
             let [bus, slot, func, rev] = info.location.to_le_bytes();
             println!(
                 "Compute PCI={:04x}:{:04x} {:02x}:{:02x}.{} rev={:02x} firmware-scanout={}",
-                info.pci_id as u16, info.pci_id >> 16, bus, slot, func, rev,
+                info.pci_id as u16,
+                info.pci_id >> 16,
+                bus,
+                slot,
+                func,
+                rev,
                 info.flags & compute::INFO_FIRMWARE_SCANOUT != 0
             );
         }
@@ -119,6 +133,7 @@ fn main() {
         shape_errors
     );
     drop(renderer);
+    let sampled = path_test(W, H, &mut pixels, &mut expected);
     let mut projections_ok = true;
     if support.fragment || support.native_f32 || support.native_q8 {
         if let Some(mut gpu) = compute::Device::open() {
@@ -146,12 +161,16 @@ fn main() {
                 // then switch back to the largest uniform variant.
                 projections_ok &= projection_test::<39, 768>(&mut gpu, compute::Format::Q8_0);
                 projections_ok &= projection_test::<41, 512>(&mut gpu, compute::Format::Q8_0);
+                // Odd and full batches, folded rows, alternating signed scales.
+                projections_ok &= batch_test::<4104, 896>(&mut gpu, compute::Format::Q8_0);
+                projections_ok &= batch_test::<39, 768>(&mut gpu, compute::Format::F32);
             }
         } else {
             projections_ok = false;
         }
     }
-    if !projections_ok
+    if !sampled
+        || !projections_ok
         || errors != 0
         || !matrix
         || !triangle
@@ -163,6 +182,66 @@ fn main() {
     {
         anyos_std::process::exit(1);
     }
+}
+
+fn path_test(w: u32, h: u32, pixels: &mut [u32], expected: &mut [u32]) -> bool {
+    use rays::paths::{sample_cpu, Ball, Material, Scene, Tracer};
+    let scene = Scene {
+        origin: [0.; 3],
+        sky: [0.18, 0.42, 0.84],
+        objects: &[
+            Ball {
+                center: [-0.64, -0.17, 1.9],
+                radius: 0.68,
+                color: [0.98, 0.7, 0.2],
+                material: Material::Diffuse,
+            },
+            Ball {
+                center: [0.62, 0.13, 1.7],
+                radius: 0.54,
+                color: [0.9, 0.92, 0.98],
+                material: Material::Mirror,
+            },
+            Ball {
+                center: [-0.22, 0.8, 1.4],
+                radius: 0.34,
+                color: [1., 0.93, 0.69],
+                material: Material::Emitter,
+            },
+        ],
+    };
+    let Some(mut tracer) = Tracer::new(w, h) else {
+        return false;
+    };
+    let mut mismatches = 0;
+    let mut changes = 0;
+    let mut gpu = true;
+    for seed in 0..8 {
+        if !sample_cpu(&scene, seed, w, h, expected) {
+            return false;
+        }
+        if seed != 0 {
+            changes += compare_normals(pixels, expected);
+        }
+        let Some(path) = tracer.sample(&scene, seed, pixels) else {
+            return false;
+        };
+        gpu &= path == rays::Path::FragmentShader;
+        mismatches += compare_normals(pixels, expected);
+    }
+    let path = if gpu {
+        rays::Path::FragmentShader
+    } else {
+        rays::Path::Cpu
+    };
+    println!(
+        "Path tracing path={:?} samples=8 pixels={} changes={} mismatches={}",
+        path,
+        8 * pixels.len(),
+        changes,
+        mismatches
+    );
+    changes > 0 && mismatches == 0
 }
 
 fn compare_normals(actual: &[u32], expected: &[u32]) -> usize {
@@ -183,6 +262,21 @@ fn compare_normals(actual: &[u32], expected: &[u32]) -> usize {
 fn projection_test<const ROWS: usize, const COLS: usize>(
     gpu: &mut compute::Device,
     op: compute::Format,
+) -> bool {
+    check_products::<ROWS, COLS>(gpu, op, &[1, 1])
+}
+
+fn batch_test<const ROWS: usize, const COLS: usize>(
+    gpu: &mut compute::Device,
+    op: compute::Format,
+) -> bool {
+    check_products::<ROWS, COLS>(gpu, op, &[3, 8, 3])
+}
+
+fn check_products<const ROWS: usize, const COLS: usize>(
+    gpu: &mut compute::Device,
+    op: compute::Format,
+    batches: &[usize],
 ) -> bool {
     let coefficient = |r: usize, c: usize| ((r * 11 + c * 71 + (r ^ c)) as u8 as i8) as f32;
     let mut weights = anyos_std::Vec::new();
@@ -209,30 +303,42 @@ fn projection_test<const ROWS: usize, const COLS: usize>(
         return false;
     };
     let mut errors = 0;
-    for offset in [0, 29] {
-        let x: [f32; COLS] = core::array::from_fn(|c| ((c * 3 + offset) as u8 as i8) as f32 / 64.);
-        let mut y = [0.; ROWS];
-        if !gpu.gemv(slot, &x, &mut y) {
+    let mut offset = 0;
+    for &tokens in batches {
+        let x: anyos_std::Vec<f32> = (0..tokens * COLS)
+            .map(|c| ((c * 3 + (offset + c / COLS) * 29) as u8 as i8) as f32 / 64.)
+            .collect();
+        let mut y = anyos_std::Vec::new();
+        y.resize(tokens * ROWS, f32::NAN);
+        let ok = if tokens == 1 {
+            gpu.gemv(slot, &x, &mut y)
+        } else {
+            gpu.gemv_batch(slot, &x, &mut y)
+        };
+        if !ok {
             return false;
         }
-        for r in 0..ROWS {
-            let mut reference = 0.;
-            for c in 0..COLS {
-                let scale = if op == compute::Format::Q8_0 && (c / 32 + r) % 2 != 0 {
-                    -1. / 256.
-                } else {
-                    1. / 128.
-                };
-                reference += coefficient(r, c) * scale * x[c];
-            }
-            if !y[r].is_finite() || (reference - y[r]).abs() > 0.0001 {
-                if errors == 0 {
-                    println!(
-                        "Compute {:?} row={} expected={} got={}",
-                        op, r, reference, y[r]
-                    );
+        offset += tokens;
+        for (x, y) in x.chunks_exact(COLS).zip(y.chunks_exact(ROWS)) {
+            for r in 0..ROWS {
+                let mut reference = 0.;
+                for c in 0..COLS {
+                    let scale = if op == compute::Format::Q8_0 && (c / 32 + r) % 2 != 0 {
+                        -1. / 256.
+                    } else {
+                        1. / 128.
+                    };
+                    reference += coefficient(r, c) * scale * x[c];
                 }
-                errors += 1;
+                if !y[r].is_finite() || (reference - y[r]).abs() > 0.0001 {
+                    if errors == 0 {
+                        println!(
+                            "Compute {:?} row={} expected={} got={}",
+                            op, r, reference, y[r]
+                        );
+                    }
+                    errors += 1;
+                }
             }
         }
     }
@@ -240,7 +346,7 @@ fn projection_test<const ROWS: usize, const COLS: usize>(
         "Compute {:?} path={:?} outputs={} mismatches={}",
         op,
         gpu.path(slot),
-        ROWS * 2,
+        ROWS * offset,
         errors
     );
     errors == 0

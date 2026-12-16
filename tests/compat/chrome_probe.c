@@ -22,11 +22,28 @@ int main(int argc, char **argv) {
     snprintf(profile, sizeof(profile), "--user-data-dir=%s/test", home);
     printf("Launching Chrome as uid=%d gid=%d\n", getuid(), getgid());
     fflush(stdout);
-    const char *path = "/opt/google/chrome/chrome";
-    const char *target = argc == 2 && !strcmp(argv[1], "--version")
-        ? "--version" : "file:///opt/blank.html";
-    execl(path, path, profile, "--no-first-run", "--no-default-browser-check",
-          "--disable-background-networking", "--enable-logging=stderr", "--ozone-platform=x11", target, (char *)NULL);
+    int software = argc == 2 && !strcmp(argv[1], "--software");
+    int webgl = argc == 2 && !strcmp(argv[1], "--webgl");
+    int version = argc == 2 && !strcmp(argv[1], "--version");
+    if (argc != 1 && !software && !version && !webgl) return 4;
+    // Leave room for the native title bar and dock on a 1024 x 768 guest.
+    char *args[11] = {"/opt/google/chrome/chrome", profile, "--no-first-run",
+                      "--no-default-browser-check", "--disable-background-networking",
+                      "--enable-logging=stderr", "--ozone-platform=x11",
+                      "--window-size=940,560"};
+    int next = 8;
+    if (software) {
+        puts("Requesting Chrome software rendering");
+        fflush(stdout);
+        args[next++] = "--disable-gpu";
+    }
+    if (webgl) {
+        puts("Requesting Chrome WebGL probe");
+        fflush(stdout);
+    }
+    args[next++] = version ? "--version" : webgl ? "file:///opt/webgl.html" : "file:///opt/blank.html";
+    args[next] = NULL;
+    execv(args[0], args);
     perror("exec Chrome");
     return 1;
 }

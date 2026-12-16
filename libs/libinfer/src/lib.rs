@@ -210,6 +210,13 @@ impl Matrix<'_> {
             Self::Q8(w) => backend.gemv_q8(w, src, dst),
         }
     }
+    fn apply_batch(&self, backend: &mut Backend<'_>, src: &[f32], dst: &mut [f32], batch: usize) {
+        match self {
+            Self::F32(w) => backend.gemv_batch(w, src, dst, batch),
+            Self::Q8(w) => backend.gemv_q8_batch(w, src, dst, batch),
+        }
+    }
+
     fn lookup(&self, index: usize, out: &mut [f32]) {
         match self {
             Self::F32(values) => {
@@ -778,6 +785,13 @@ impl<'a> Model<'a> {
         self.backend.projection_counts()
     }
 
+    /// Successful logical GPU calls as (batched, single-token). Each call
+    /// can use multiple physical draws when a matrix spans texture tiles.
+    /// Timed trials and numerical validation retries are excluded.
+    pub fn gpu_calls(&self) -> (u64, u64) {
+        self.backend.gpu_calls()
+    }
+
     /// Require space for all requested predictions, even if the decoder
     /// might produce EOS early. Useful for fixed-length measurements.
     pub fn generate(&mut self, prompt: &str, limit: usize) -> Result<(String, usize)> {
@@ -830,39 +844,51 @@ impl<'a> Model<'a> {
         Ok((self.vocab.decode(&generated), generated.len()))
     }
     fn generate_tokens(&mut self, tokens: &[usize], limit: usize) -> Result<Vec<usize>> {
+        self.decode(tokens, limit, backend::MAX_BATCH)
+    }
+
+    fn decode(&mut self, tokens: &[usize], limit: usize, width: usize) -> Result<Vec<usize>> {
         let positions = tokens.len() + limit - 1;
-        let mut state = Scratch::new(
-            &self.config,
-            self.layers.len(),
-            self.config.vocab_size,
-            positions,
-        )?;
+        let batch = width.min(tokens.len());
+        let c = &self.config;
+        let mut state = Scratch::new(c, self.layers.len(), c.vocab_size, positions, batch)?;
         let mut generated = Vec::new();
-        for pos in 0..positions {
-            let token = if pos < tokens.len() {
-                tokens[pos]
+        let mut pos = 0;
+        while pos < positions {
+            // Prompt tokens are known up front. Share each projection across
+            // them while retaining causal attention inside the batch. Generated
+            // tokens still depend on the immediately preceding prediction.
+            let input = if pos < tokens.len() {
+                &tokens[pos..(pos + batch).min(tokens.len())]
             } else {
-                generated[pos - tokens.len()]
+                core::slice::from_ref(&generated[pos - tokens.len()])
             };
-            self.embeddings.lookup(token, &mut state.x);
-            state.rotation(pos, &self.config);
-            for (i, layer) in self.layers.iter().enumerate() {
-                state.layer(&mut self.backend, &self.config, layer, i, pos);
+            for (lane, &token) in input.iter().enumerate() {
+                self.embeddings
+                    .lookup(token, &mut state.x[lane * c.d..(lane + 1) * c.d]);
+                state.rotation(pos + lane, lane, c);
             }
-            if pos + 1 < tokens.len() {
+            let count = input.len();
+            for (i, layer) in self.layers.iter().enumerate() {
+                state.layer(&mut self.backend, c, layer, i, pos, count);
+            }
+            pos += count;
+            if pos < tokens.len() {
                 continue;
             }
-            rms_norm(&state.x, self.norm, &mut state.normal, self.config.epsilon);
+            let last = &state.x[(count - 1) * c.d..count * c.d];
+            let normal = &mut state.normal[..c.d];
+            rms_norm(last, self.norm, normal, c.epsilon);
             #[cfg(target_arch = "x86_64")]
             if let Some(p) = &self.greedy {
-                p.project(&mut self.backend, &state.normal, &mut state.logits);
+                p.project(&mut self.backend, normal, &mut state.logits);
             } else {
                 self.output
-                    .apply(&mut self.backend, &state.normal, &mut state.logits);
+                    .apply(&mut self.backend, normal, &mut state.logits);
             }
             #[cfg(not(target_arch = "x86_64"))]
             self.output
-                .apply(&mut self.backend, &state.normal, &mut state.logits);
+                .apply(&mut self.backend, normal, &mut state.logits);
             let mut best = 0;
             for (i, &value) in state.logits.iter().enumerate() {
                 if !value.is_finite() {
@@ -938,7 +964,7 @@ struct Scratch {
     phases: Vec<(f32, f32)>,
 }
 impl Scratch {
-    fn new(c: &Config, depth: usize, vocab: usize, n: usize) -> Result<Self> {
+    fn new(c: &Config, depth: usize, vocab: usize, n: usize, batch: usize) -> Result<Self> {
         let elements = n
             .checked_mul(depth)
             .and_then(|len| len.checked_mul(c.kv))
@@ -951,25 +977,37 @@ impl Scratch {
             data.resize(elements, 0.);
             Ok::<_, &'static str>(data)
         };
+        // Tensor dimensions and batch size were bounded by the decoder.
+        // Fallibly allocate the larger, shared prefill workspace.
+        let scratch = |width: usize| {
+            let mut data = Vec::new();
+            data.try_reserve_exact(width * batch)
+                .map_err(|_| "prompt workspace allocation failed")?;
+            data.resize(width * batch, 0.);
+            Ok::<_, &'static str>(data)
+        };
         Ok(Self {
-            x: vec![0.; c.d],
-            normal: vec![0.; c.d],
-            q: vec![0.; c.d],
-            proj: vec![0.; c.d],
-            gate: vec![0.; c.ff],
-            up: vec![0.; c.ff],
+            x: scratch(c.d)?,
+            normal: scratch(c.d)?,
+            q: scratch(c.d)?,
+            proj: scratch(c.d)?,
+            gate: scratch(c.ff)?,
+            up: scratch(c.ff)?,
             logits: vec![0.; vocab],
             scores: vec![0.; n],
             keys: cache()?,
             values: cache()?,
-            phases: vec![(0., 0.); c.theta.len()],
+            phases: vec![(0., 0.); c.theta.len() * batch],
         })
     }
-    fn rotation(&mut self, pos: usize, c: &Config) {
-        for (&freq, phase) in c.theta.iter().zip(&mut self.phases) {
+
+    fn rotation(&mut self, pos: usize, lane: usize, c: &Config) {
+        let offset = lane * c.theta.len();
+        for (&freq, phase) in c.theta.iter().zip(&mut self.phases[offset..]) {
             *phase = libm::sincosf(freq * pos as f32);
         }
     }
+
     fn layer(
         &mut self,
         backend: &mut Backend<'_>,
@@ -977,41 +1015,87 @@ impl Scratch {
         layer: &Layer<'_>,
         idx: usize,
         pos: usize,
+        count: usize,
     ) {
+        let d = count * c.d;
+        let ff = count * c.ff;
         let start = idx * self.scores.len() * c.kv;
+        let range = start + pos * c.kv..start + (pos + count) * c.kv;
+        for (src, dst) in self.x[..d]
+            .chunks_exact(c.d)
+            .zip(self.normal[..d].chunks_exact_mut(c.d))
+        {
+            rms_norm(src, layer.q_norm, dst, c.epsilon);
+        }
+        let normal = &self.normal[..d];
+        layer
+            .q
+            .apply_batch(backend, normal, &mut self.q[..d], count);
+        layer
+            .k
+            .apply_batch(backend, normal, &mut self.keys[range.clone()], count);
+        layer
+            .v
+            .apply_batch(backend, normal, &mut self.values[range], count);
+        for lane in 0..count {
+            self.attend(c, layer, start, pos + lane, lane);
+        }
+        let x = &mut self.x[..d];
+        let normal = &mut self.normal[..d];
+        let proj = &mut self.proj[..d];
+        let gate = &mut self.gate[..ff];
+        let up = &mut self.up[..ff];
+        layer.out.apply_batch(backend, normal, proj, count);
+        for (x, &delta) in x.iter_mut().zip(proj.iter()) {
+            *x += delta;
+        }
+        for (src, dst) in x.chunks_exact(c.d).zip(normal.chunks_exact_mut(c.d)) {
+            rms_norm(src, layer.ff_norm, dst, c.epsilon);
+        }
+        layer.gate.apply_batch(backend, normal, gate, count);
+        layer.up.apply_batch(backend, normal, up, count);
+        for (g, u) in gate.chunks_exact_mut(c.ff).zip(up.chunks_exact(c.ff)) {
+            backend.swiglu(g, u);
+        }
+        layer.down.apply_batch(backend, gate, proj, count);
+        for (x, &delta) in x.iter_mut().zip(proj.iter()) {
+            *x += delta;
+        }
+    }
+
+    fn attend(&mut self, c: &Config, layer: &Layer<'_>, start: usize, pos: usize, lane: usize) {
+        // Future keys and values have already been projected. Hide them from
+        // this query, even when they belong to the same group of prompt tokens.
         let end = start + (pos + 1) * c.kv;
         let keys = &mut self.keys[start..end];
         let values = &mut self.values[start..end];
-        rms_norm(&self.x, layer.q_norm, &mut self.normal, c.epsilon);
-        layer.q.apply(backend, &self.normal, &mut self.q);
-        layer
-            .k
-            .apply(backend, &self.normal, &mut keys[pos * c.kv..]);
-        layer
-            .v
-            .apply(backend, &self.normal, &mut values[pos * c.kv..]);
         let key = &mut keys[pos * c.kv..];
-        if let Some([q, k, v]) = layer.bias {
-            for (dst, bias) in [(&mut self.q[..], q), (&mut *key, k), (&mut values[pos * c.kv..], v)] {
+        let q = &mut self.q[lane * c.d..(lane + 1) * c.d];
+        let normal = &mut self.normal[lane * c.d..(lane + 1) * c.d];
+        let phases = &self.phases[lane * c.theta.len()..(lane + 1) * c.theta.len()];
+        if let Some([qb, kb, vb]) = layer.bias {
+            for (dst, bias) in [
+                (&mut *q, qb),
+                (&mut *key, kb),
+                (&mut values[pos * c.kv..], vb),
+            ] {
                 for (x, b) in dst.iter_mut().zip(bias) {
                     *x += b;
                 }
             }
-            rotate_neox(&mut self.q, c.head, &self.phases);
-            rotate_neox(key, c.head, &self.phases);
+            rotate_neox(q, c.head, phases);
+            rotate_neox(key, c.head, phases);
         } else {
-            rotate(&mut self.q, c.head, &self.phases);
-            rotate(key, c.head, &self.phases);
+            rotate(q, c.head, phases);
+            rotate(key, c.head, phases);
         }
-
         // GQA shares each KV head across consecutive query heads.
         let sharing = c.d / c.kv;
         let scale = 1. / libm::sqrtf(c.head as f32);
         let scores = &mut self.scores[..=pos];
-        for (h, (query, answer)) in self
-            .q
+        for (h, (query, answer)) in q
             .chunks_exact(c.head)
-            .zip(self.normal.chunks_exact_mut(c.head))
+            .zip(normal.chunks_exact_mut(c.head))
             .enumerate()
         {
             let at = h / sharing * c.head;
@@ -1030,18 +1114,6 @@ impl Scratch {
                     *a += p * b;
                 }
             }
-        }
-        layer.out.apply(backend, &self.normal, &mut self.proj);
-        for (x, &delta) in self.x.iter_mut().zip(&self.proj) {
-            *x += delta;
-        }
-        rms_norm(&self.x, layer.ff_norm, &mut self.normal, c.epsilon);
-        layer.gate.apply(backend, &self.normal, &mut self.gate);
-        layer.up.apply(backend, &self.normal, &mut self.up);
-        backend.swiglu(&mut self.gate, &self.up);
-        layer.down.apply(backend, &self.gate, &mut self.proj);
-        for (x, &delta) in self.x.iter_mut().zip(&self.proj) {
-            *x += delta;
         }
     }
 }
@@ -1129,6 +1201,60 @@ mod tests {
     }
 
     #[test]
+    fn prompt_batch_keeps_causal_attention_and_kv_order() {
+        // Two query heads share one KV head. Use a second batch so the
+        // comparison covers a nonzero cache offset and a partial final batch.
+        let c = Config {
+            arch: Architecture::Qwen2,
+            vocab_size: 1,
+            d: 4,
+            kv: 2,
+            head: 2,
+            ff: 4,
+            context: 11,
+            epsilon: 0.00001,
+            theta: vec![1.],
+        };
+        let weights = Matrix::F32(&[
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ]);
+        let layer = Layer {
+            bias: Some([&[0.1; 4], &[0.2; 2], &[-0.3; 2]]),
+            q: weights,
+            k: Matrix::F32(&[1., 0., 0., 0., 0., 1., 0., 0.]),
+            v: Matrix::F32(&[0., 0., 1., 0., 0., 0., 0., 1.]),
+            out: weights,
+            q_norm: &[1.; 4],
+            ff_norm: &[1.; 4],
+            gate: weights,
+            up: weights,
+            down: weights,
+        };
+        let run = |width| {
+            let mut state = Scratch::new(&c, 2, 1, c.context, width).unwrap();
+            let mut backend = Backend::new();
+            let mut result = Vec::new();
+            for pos in (0..c.context).step_by(width) {
+                let count = width.min(c.context - pos);
+                for lane in 0..count {
+                    let t = (pos + lane) as f32;
+                    state.x[lane * c.d..(lane + 1) * c.d].copy_from_slice(&[t, 1., -t, t + 2.]);
+                    state.rotation(pos + lane, lane, &c);
+                }
+                for depth in 0..2 {
+                    state.layer(&mut backend, &c, &layer, depth, pos, count);
+                }
+                result.extend_from_slice(&state.x[..count * c.d]);
+            }
+            (result, state.keys, state.values)
+        };
+        let reference = run(1);
+        for width in 2..=backend::MAX_BATCH {
+            assert_eq!(run(width), reference);
+        }
+    }
+
+    #[test]
     fn rotary_pairs_keep_head_boundaries_and_softmax_is_stable() {
         let mut x = [1., 2., 3., 4., 5., 6., 7., 8.];
         rotate(&mut x, 4, &[(1., 0.)]);
@@ -1155,6 +1281,48 @@ mod tests {
         ]);
         let (reply, count) = m.respond_up_to("What is the capital of France? Answer with one word.", 16).unwrap();
         assert_eq!((reply.as_str(), count), ("Paris", 1));
+    }
+
+    #[test]
+    #[ignore = "requires ANYOS_QWEN_CODER pointing to Qwen2.5-Coder-1.5B-Instruct-Q8_0 GGUF"]
+    fn qwen2_prefill_timings() {
+        let bytes = std::fs::read(std::env::var("ANYOS_QWEN_CODER").unwrap()).unwrap();
+        let mut model = Model::from_gguf(&bytes).unwrap();
+        model.disable_gpu();
+        // Same 27 prompt tokens as qwen2_coder_reference, before timing.
+        let prompt = model.vocab.encode(
+            "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\nwrite a rust function to add two integers<|im_end|>\n<|im_start|>assistant\n"
+        ).unwrap();
+        assert_eq!(prompt.len(), 27);
+        let expected = [
+            95456, 0, 21193, 374, 264, 4285, 33789, 729, 429, 4990, 1378, 25780, 438, 1946, 323,
+            4675, 862, 2629, 1447, 73594, 35788, 198, 8822, 912,
+        ];
+        for width in [1, 8, 8, 1, 1, 8] {
+            let start = std::time::Instant::now();
+            let tokens = model.decode(&prompt, 24, width).unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(tokens, expected);
+            std::println!("Coder 1.5B 27+24, CPU prompt width {width}: {elapsed:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires ANYOS_QWEN_CODER pointing to Qwen2.5-Coder-1.5B-Instruct-Q8_0 GGUF"]
+    fn qwen2_coder_reference() {
+        let bytes = std::fs::read(std::env::var("ANYOS_QWEN_CODER").unwrap()).unwrap();
+        let mut model = Model::from_gguf(&bytes).unwrap();
+        model.disable_gpu();
+        // Independent Linux llama.cpp 8681, greedy with the exact ChatML prefix.
+        let prompt = "write a rust function to add two integers";
+        let start = std::time::Instant::now();
+        let (reply, count) = model.respond_up_to(prompt, 24).unwrap();
+        std::println!(
+            "Coder 1.5B 27 input + 24 generated, CPU: {:?}",
+            start.elapsed()
+        );
+        assert_eq!(count, 24);
+        assert_eq!(reply, "Certainly! Below is a simple Rust function that takes two integers as input and returns their sum:\n\n```rust\nfn add");
     }
 
     #[test]

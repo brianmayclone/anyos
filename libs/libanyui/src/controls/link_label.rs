@@ -3,6 +3,8 @@ use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextContr
 pub struct LinkLabel {
     pub(crate) text_base: TextControlBase,
     pressed: bool,
+    /// Optional leading system symbol, rasterized at the current display scale.
+    pub(crate) icon: alloc::vec::Vec<u32>,
 }
 
 impl LinkLabel {
@@ -10,6 +12,7 @@ impl LinkLabel {
         Self {
             text_base,
             pressed: false,
+            icon: alloc::vec::Vec::new(),
         }
     }
 }
@@ -62,11 +65,28 @@ impl Control for LinkLabel {
             tc.accent
         };
         let pad_left = crate::theme::scale_i32(b.padding.left);
-        let tx = x + pad_left;
+        let mut tx = x + pad_left;
+        if !self.icon.is_empty() {
+            let sz = crate::theme::scale(18);
+            if self.icon.len() == (sz * sz) as usize {
+                crate::draw::blit_argb(
+                    surface,
+                    tx,
+                    y + (h as i32 - sz as i32) / 2,
+                    sz,
+                    sz,
+                    &self.icon,
+                );
+            }
+            tx += crate::theme::scale_i32(26);
+        }
+        if b.focused && b.style.hover_bg != 0 && !b.disabled {
+            crate::draw::draw_rounded_border(surface, x, y, w, h, radius, tc.input_focus);
+        }
         let ty = y + ((h as i32 - th as i32) / 2).max(0);
 
         crate::draw::draw_text_ex(
-            surface,
+            &surface.with_clip(x, y, w, h),
             tx,
             ty,
             text_color,

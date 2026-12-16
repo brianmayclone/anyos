@@ -5,7 +5,9 @@ const ITEM_H: i32 = 28;
 /// Height of a divider separator in pixels.
 const DIVIDER_H: i32 = 9;
 /// Top/bottom padding inside the menu.
-const MENU_PAD: i32 = 4;
+const MENU_PAD: i32 = 5;
+const FONT_SIZE: u16 = 13;
+const TEXT_PAD: i32 = 14;
 
 /// Icon size in logical pixels for menu items with icons.
 const ICON_SZ: i32 = 20;
@@ -111,28 +113,31 @@ impl ContextMenu {
 
     /// Recompute w/h from pipe-separated item text. Detect and load icons.
     fn recompute_size(&mut self) {
-        let items: alloc::vec::Vec<&[u8]> = self.text_base.text.split(|&b| b == b'|').collect();
+        let fs = crate::draw::scale_font(FONT_SIZE);
+        let items = self.text_base.text.split(|&b| b == b'|');
         self.has_icons = false;
         self.icon_cache.clear();
         let mut max_w = 0u32;
         let mut total_h = MENU_PAD * 2;
-        for item in &items {
+        for item in items {
             if is_divider(item) {
                 total_h += DIVIDER_H;
                 self.icon_cache.push((alloc::vec::Vec::new(), 0, 0));
             } else {
                 let (item, _disabled) = strip_disabled_prefix(item);
                 let (icon_path, label) = split_icon_label(item);
-                let (tw, _) = crate::draw::text_size(label);
+                let (tw, _) = crate::draw::text_size_at(label, fs);
                 if tw > max_w {
                     max_w = tw;
                 }
                 total_h += ITEM_H;
                 // Load icon if path is present
-                if !icon_path.is_empty() {
+                // Filtered combo boxes encode their original index in this field.
+                if !icon_path.is_empty() && !icon_path.iter().all(u8::is_ascii_digit) {
                     self.has_icons = true;
                     if let Ok(path_str) = core::str::from_utf8(icon_path) {
-                        let pixels = load_icon_pixels(path_str, ICON_SZ as u32);
+                        let pixels =
+                            load_icon_pixels(path_str, crate::theme::scale(ICON_SZ as u32));
                         self.icon_cache.push(pixels);
                     } else {
                         self.icon_cache.push((alloc::vec::Vec::new(), 0, 0));
@@ -147,53 +152,52 @@ impl ContextMenu {
         } else {
             0
         };
-        self.text_base.base.w = (max_w + icon_extra + 24).max(120);
+        self.text_base.base.w =
+            (crate::theme::unscale_u32(max_w) + icon_extra + 2 * TEXT_PAD as u32).max(148);
         self.text_base.base.h = total_h.max(MENU_PAD * 2) as u32;
     }
 
-    fn items(&self) -> alloc::vec::Vec<&[u8]> {
-        self.text_base.text.split(|&b| b == b'|').collect()
+    fn items(&self) -> impl Iterator<Item = &[u8]> {
+        self.text_base.text.split(|&b| b == b'|')
     }
 
     fn item_enabled(item: &[u8]) -> bool {
         !is_divider(item) && !strip_disabled_prefix(item).1
     }
 
-    fn first_selectable_index(&self) -> Option<u32> {
+    fn selectable(&self) -> impl Iterator<Item = u32> + '_ {
         self.items()
-            .iter()
-            .position(|item| Self::item_enabled(item))
-            .map(|idx| idx as u32)
+            .enumerate()
+            .filter_map(|(i, item)| Self::item_enabled(item).then_some(i as u32))
     }
 
-    fn last_selectable_index(&self) -> Option<u32> {
-        self.items()
-            .iter()
-            .rposition(|item| Self::item_enabled(item))
-            .map(|idx| idx as u32)
+    fn active_item(&self) -> u32 {
+        if self.hovered_item == u32::MAX {
+            self.text_base.base.state
+        } else {
+            self.hovered_item
+        }
     }
 
-    fn move_selection(&self, current: u32, delta: i32) -> Option<u32> {
-        let items = self.items();
-        if items.is_empty() {
-            return None;
+    fn move_selection(&self, down: bool) -> Option<u32> {
+        let current = self.active_item();
+        if down {
+            self.selectable()
+                .find(|&i| i > current)
+                .or_else(|| self.selectable().next())
+        } else {
+            self.selectable()
+                .take_while(|&i| i < current)
+                .last()
+                .or_else(|| self.selectable().last())
         }
-        let start = current.min(items.len().saturating_sub(1) as u32) as i32;
-        let mut idx = start + delta;
-        while idx >= 0 && (idx as usize) < items.len() {
-            if Self::item_enabled(items[idx as usize]) {
-                return Some(idx as u32);
-            }
-            idx += delta.signum();
-        }
-        None
     }
 
     /// Map a local Y coordinate to an item index, returning None for dividers or out-of-bounds.
     fn item_at_y(&self, ly: i32) -> Option<u32> {
         let items = self.items();
         let mut cur_y = MENU_PAD;
-        for (i, item) in items.iter().enumerate() {
+        for (i, item) in items.enumerate() {
             let h = if is_divider(item) { DIVIDER_H } else { ITEM_H };
             if ly >= cur_y && ly < cur_y + h {
                 return if !Self::item_enabled(item) {
@@ -239,11 +243,11 @@ impl Control for ContextMenu {
         let tc = crate::theme::colors();
 
         let items = self.items();
-        let corner = crate::theme::scale(6);
+        let corner = crate::theme::scale(10);
         let menu_pad = crate::theme::scale_i32(MENU_PAD);
         let item_h = crate::theme::scale_i32(ITEM_H);
         let divider_h = crate::theme::scale_i32(DIVIDER_H);
-        let fs = crate::draw::scale_font(14);
+        let fs = crate::draw::scale_font(FONT_SIZE);
 
         // Shadow for popup depth
         crate::draw::draw_shadow_rounded_rect(
@@ -260,17 +264,17 @@ impl Control for ContextMenu {
         );
 
         // Opaque background + border
-        crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, tc.sidebar_bg);
+        crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, tc.card_bg);
         crate::draw::draw_rounded_border(surface, x, y, w, h, corner, tc.card_border);
 
         // Render each item
-        let item_pad_x = crate::theme::scale_i32(4);
-        let text_pad_x = crate::theme::scale_i32(12);
-        let text_pad_y = crate::theme::scale_i32(6);
+        let item_pad_x = crate::theme::scale_i32(MENU_PAD);
+        let text_pad_x = crate::theme::scale_i32(TEXT_PAD);
+        let text_pad_y = (item_h - crate::draw::text_size_at(b"Ag", fs).1 as i32) / 2;
         let divider_pad_x = crate::theme::scale_i32(8);
-        let highlight_corner = crate::theme::scale(4);
+        let highlight_corner = crate::theme::scale(6);
         let mut iy = y + menu_pad;
-        for (i, item_text) in items.iter().enumerate() {
+        for (i, item_text) in items.enumerate() {
             if is_divider(item_text) {
                 // Draw a thin horizontal line as divider
                 let line_y = iy + divider_h / 2;
@@ -291,8 +295,7 @@ impl Control for ContextMenu {
             } else {
                 let (item_text, disabled) = strip_disabled_prefix(item_text);
                 // Highlight hovered or keyboard-selected item
-                let highlighted =
-                    !disabled && (i as u32 == self.hovered_item || i as u32 == b.state);
+                let highlighted = !disabled && i as u32 == self.active_item();
                 if highlighted {
                     let hl_w = if w > (item_pad_x as u32 * 2) {
                         w - item_pad_x as u32 * 2
@@ -325,7 +328,7 @@ impl Control for ContextMenu {
                         let icon_sz = crate::theme::scale(ICON_SZ as u32);
                         let icon_x = x + text_pad_x;
                         let icon_y = iy + (item_h - icon_sz as i32) / 2;
-                        crate::draw::blit_buffer_scaled(
+                        crate::draw::blit_argb_scaled(
                             surface, icon_x, icon_y, icon_sz, icon_sz, iw, ih, pixels,
                         );
                     }
@@ -336,7 +339,7 @@ impl Control for ContextMenu {
                     let text_color = if disabled {
                         tc.text_disabled
                     } else if highlighted {
-                        0xFFFFFFFF
+                        super::chrome::contrast_text(tc.accent)
                     } else {
                         tc.text
                     };
@@ -388,6 +391,7 @@ impl Control for ContextMenu {
     }
 
     fn handle_blur(&mut self) {
+        self.text_base.base.focused = false;
         // Hide context menu when focus leaves
         self.text_base.base.visible = false;
         self.hovered_item = u32::MAX;
@@ -400,87 +404,40 @@ impl Control for ContextMenu {
 
     fn handle_focus(&mut self) {
         self.text_base.base.focused = true;
-        if self.first_selectable_index().is_some() && self.hovered_item == u32::MAX {
-            self.text_base.base.state = self
-                .first_selectable_index()
-                .unwrap_or(self.text_base.base.state);
+        let first = self.selectable().next();
+        if let Some(first) = first {
+            self.text_base.base.state = first;
         }
         self.text_base.base.mark_dirty();
     }
 
     fn handle_key_down(&mut self, keycode: u32, char_code: u32, _modifiers: u32) -> EventResponse {
         use crate::control::*;
-
-        match keycode {
-            KEY_UP => {
-                let next = self
-                    .move_selection(self.text_base.base.state, -1)
-                    .or_else(|| self.first_selectable_index());
-                if let Some(next) = next {
-                    self.text_base.base.state = next;
-                    self.hovered_item = u32::MAX;
-                    self.text_base.base.mark_dirty();
-                }
-                EventResponse::CONSUMED
-            }
-            KEY_DOWN => {
-                let next = self
-                    .move_selection(self.text_base.base.state, 1)
-                    .or_else(|| self.first_selectable_index());
-                if let Some(next) = next {
-                    self.text_base.base.state = next;
-                    self.hovered_item = u32::MAX;
-                    self.text_base.base.mark_dirty();
-                }
-                EventResponse::CONSUMED
-            }
-            KEY_HOME => {
-                if let Some(first) = self.first_selectable_index() {
-                    self.text_base.base.state = first;
-                    self.hovered_item = u32::MAX;
-                    self.text_base.base.mark_dirty();
-                }
-                EventResponse::CONSUMED
-            }
-            KEY_END => {
-                if let Some(last) = self.last_selectable_index() {
-                    self.text_base.base.state = last;
-                    self.hovered_item = u32::MAX;
-                    self.text_base.base.mark_dirty();
-                }
-                EventResponse::CONSUMED
-            }
-            KEY_ENTER => {
-                let idx = self.text_base.base.state;
-                let items = self.items();
-                if let Some(item) = items.get(idx as usize) {
-                    if Self::item_enabled(item) {
-                        self.text_base.base.visible = false;
-                        self.hovered_item = u32::MAX;
-                        return EventResponse::CLICK;
-                    }
-                }
-                EventResponse::CONSUMED
-            }
+        let next = match keycode {
+            KEY_UP | KEY_DOWN => self.move_selection(keycode == KEY_DOWN),
+            KEY_HOME => self.selectable().next(),
+            KEY_END => self.selectable().last(),
             KEY_ESCAPE => {
-                self.text_base.base.visible = false;
-                self.hovered_item = u32::MAX;
-                self.text_base.base.mark_dirty();
-                EventResponse::CONSUMED
+                self.handle_blur();
+                return EventResponse::CONSUMED;
             }
-            _ if char_code == b' ' as u32 => {
-                let idx = self.text_base.base.state;
-                let items = self.items();
-                if let Some(item) = items.get(idx as usize) {
-                    if Self::item_enabled(item) {
-                        self.text_base.base.visible = false;
-                        self.hovered_item = u32::MAX;
-                        return EventResponse::CLICK;
-                    }
+            _ if keycode == KEY_ENTER || keycode == KEY_SPACE || char_code == b' ' as u32 => {
+                let idx = self.active_item();
+                if self.selectable().any(|i| i == idx) {
+                    self.text_base.base.state = idx;
+                    self.text_base.base.visible = false;
+                    self.hovered_item = u32::MAX;
+                    return EventResponse::CLICK;
                 }
-                EventResponse::CONSUMED
+                return EventResponse::CONSUMED;
             }
-            _ => EventResponse::IGNORED,
+            _ => return EventResponse::IGNORED,
+        };
+        if let Some(next) = next {
+            self.text_base.base.state = next;
+            self.hovered_item = u32::MAX;
+            self.text_base.base.mark_dirty();
         }
+        EventResponse::CONSUMED
     }
 }

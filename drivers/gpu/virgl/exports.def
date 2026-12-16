@@ -44,3 +44,4 @@ EXPORTS
     drv_prefer_rect_2d
     drv_init_compute
     drv_upload_tensor
+    drv_trace_paths_v1

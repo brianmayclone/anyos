@@ -112,7 +112,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     let keys: Vec<(i32, i32)> = s.world.chunks.keys().copied().collect();
     for (cx, cz) in keys {
         let mesh = crate::mesh::build_chunk_mesh(&s.world, cx, cz);
-        s.renderer.upload_chunk(cx, cz, &mesh);
+        s.renderer.upload_chunk(cx, cz, mesh);
         if let Some(chunk) = s.world.chunks.get_mut(&(cx, cz)) {
             chunk.dirty = false;
         }

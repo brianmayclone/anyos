@@ -1,6 +1,5 @@
 extern crate alloc;
 
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
@@ -31,12 +30,17 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 // ---------------------------------------------------------------------------
 
 mod shaders;
-mod surface;
+use crate::surface;
 use shaders::*;
 
 // ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
+
+struct ChunkBuffer {
+    vbo: u32,
+    ranges: crate::mesh::Ranges,
+}
 
 pub struct Renderer {
     raytrace_enabled: bool,
@@ -44,6 +48,7 @@ pub struct Renderer {
     pub sky_program: u32,
     pub shadow_program: u32,
     pub atlas_tex: u32,
+    normal_tex: u32,
     pub sky_vbo: u32,
     // Block shader uniform/attrib locations
     pub u_mvp: i32,
@@ -51,6 +56,8 @@ pub struct Renderer {
     pub u_fog_start: i32,
     pub u_fog_end: i32,
     pub u_texture: i32,
+    u_normal_map: i32,
+    u_variation: i32,
     pub u_sun_brightness: i32,
     pub u_block_sun_dir: i32,
     pub u_light_mvp: i32,
@@ -76,8 +83,7 @@ pub struct Renderer {
     pub u_tan_half_fov: i32,
     pub u_aspect: i32,
     pub a_sky_pos: i32,
-    // Chunk VBOs: (vbo_id, solid_vertex_count, water_vertex_count)
-    pub chunk_vbos: BTreeMap<(i32, i32), (u32, u32, u32)>,
+    chunk_vbos: BTreeMap<(i32, i32), ChunkBuffer>,
     // Camera
     pub yaw: f32,
     pub pitch: f32,
@@ -158,6 +164,8 @@ struct Water {
     fog: i32,
     brightness: i32,
     terrain: i32,
+    blocks: i32,
+    ray_shadows: i32,
     offset: i32,
 }
 
@@ -171,52 +179,52 @@ impl Water {
             fog: gl::get_uniform_location(program, "uFog"),
             brightness: gl::get_uniform_location(program, "uBrightness"),
             terrain: gl::get_uniform_location(program, "uTerrain"),
+            blocks: gl::get_uniform_location(program, "uBlocks"),
+            ray_shadows: gl::get_uniform_location(program, "uRayShadows"),
             offset: gl::get_uniform_location(program, "uOffset"),
         }
     }
 }
 
-/// Reflection rays only need the nearest few chunks. Store one top surface
-/// per voxel column and update the texture when chunks change, not per frame.
+/// Only rebuild the local reflection volume after a move to a new chunk or
+/// a change to the material or occupancy of a voxel in the current volume.
 struct SurfaceMap {
-    chunks: BTreeMap<(i32, i32), Box<[[u8; 4]; 256]>>,
+    chunks: BTreeMap<(i32, i32), surface::Tile>,
     origin: Option<(i32, i32)>,
     texture: u32,
 }
 
 impl SurfaceMap {
     fn invalidate_chunk(&mut self, cx: i32, cz: i32) {
-        if self.origin.is_some_and(|(x, z)| {
-            (x..x + 8).contains(&cx) && (z..z + 8).contains(&cz)
-        }) {
+        if self
+            .origin
+            .is_some_and(|(x, z)| (x..x + 8).contains(&cx) && (z..z + 8).contains(&cz))
+        {
             self.origin = None;
         }
     }
 
-    fn bind(&mut self, water: &Water, x: f32, z: f32) {
+    fn bind(&mut self, water: &Water, x: f32, z: f32, atlas: u32) {
         let ox = gl::floor(x / 16.0) as i32 - 4;
         let oz = gl::floor(z / 16.0) as i32 - 4;
         gl::active_texture(gl::GL_TEXTURE0 + 1);
         gl::bind_texture(gl::GL_TEXTURE_2D, self.texture);
         if self.origin != Some((ox, oz)) {
-            let mut pixels = alloc::vec![[0u8; 4]; surface::SIZE * surface::SIZE];
+            let mut pixels =
+                alloc::vec![surface::EMPTY; surface::SIZE * surface::SIZE * surface::HEIGHT];
             for cz in 0..8 {
                 for cx in 0..8 {
                     if let Some(tile) = self.chunks.get(&(ox + cx, oz + cz)) {
-                        for y in 0..16 {
-                            let offset = (cz as usize * 16 + y) * surface::SIZE + cx as usize * 16;
-                            pixels[offset..offset + 16].copy_from_slice(&tile[y * 16..y * 16 + 16]);
-                        }
+                        surface::copy_tile(&mut pixels, cx as usize, cz as usize, tile);
                     }
                 }
             }
-            surface::encode_clearance(&mut pixels);
             gl::tex_image_2d(
                 gl::GL_TEXTURE_2D,
                 0,
                 gl::GL_RGBA as i32,
                 surface::SIZE as i32,
-                surface::SIZE as i32,
+                (surface::SIZE * surface::HEIGHT) as i32,
                 0,
                 gl::GL_RGBA,
                 gl::GL_UNSIGNED_BYTE,
@@ -225,7 +233,15 @@ impl SurfaceMap {
             self.origin = Some((ox, oz));
         }
         gl::uniform1i(water.terrain, 1);
-        gl::uniform2f(water.offset, (ox * 16) as f32, (oz * 16) as f32);
+        gl::uniform3f(
+            water.offset,
+            (ox * 16) as f32,
+            surface::BASE as f32,
+            (oz * 16) as f32,
+        );
+        gl::active_texture(gl::GL_TEXTURE0 + 2);
+        gl::bind_texture(gl::GL_TEXTURE_2D, atlas);
+        gl::uniform1i(water.blocks, 2);
         gl::active_texture(gl::GL_TEXTURE0);
     }
 }
@@ -279,7 +295,7 @@ impl Renderer {
         self.raytrace_enabled
     }
 
-    pub fn init(atlas_data: &[u8], atlas_w: u32, atlas_h: u32) -> Self {
+    pub fn init() -> Self {
         // -- Block shader program --
         let block_program = compile_program(VS_BLOCK, FS_BLOCK);
 
@@ -298,7 +314,11 @@ impl Renderer {
         // If-conversion can sample a disabled shadow branch. Always bind a
         // valid, fully lit depth value, including on the very first frame.
         let white = texture(1, 1, &[255; 4], gl::GL_NEAREST);
-        let atlas_tex = texture(atlas_w, atlas_h, atlas_data, gl::GL_NEAREST);
+        let atlas = crate::textures::generate_atlas();
+        let atlas_w = crate::textures::ATLAS_W as u32;
+        let atlas_h = crate::textures::ATLAS_H as u32;
+        let atlas_tex = texture(atlas_w, atlas_h, &atlas.color, gl::GL_LINEAR);
+        let normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
 
         // -- Sky quad VBO --
         let sky_verts: [f32; 12] = [
@@ -316,6 +336,8 @@ impl Renderer {
         let u_fog_start = gl::get_uniform_location(block_program, "uFogStart");
         let u_fog_end = gl::get_uniform_location(block_program, "uFogEnd");
         let u_texture = gl::get_uniform_location(block_program, "uTexture");
+        let u_normal_map = gl::get_uniform_location(block_program, "uNormalMap");
+        let u_variation = gl::get_uniform_location(block_program, "uVariation");
         let u_sun_brightness = gl::get_uniform_location(block_program, "uSunBrightness");
         let u_block_sun_dir = gl::get_uniform_location(block_program, "uSunDir");
         let u_light_mvp = gl::get_uniform_location(block_program, "uLightMVP");
@@ -365,12 +387,15 @@ impl Renderer {
             sky_program,
             shadow_program,
             atlas_tex,
+            normal_tex,
             sky_vbo,
             u_mvp,
             u_fog_color,
             u_fog_start,
             u_fog_end,
             u_texture,
+            u_normal_map,
+            u_variation,
             u_sun_brightness,
             u_block_sun_dir,
             u_light_mvp,
@@ -412,8 +437,8 @@ impl Renderer {
 
     pub fn clear_chunks(&mut self) {
         let mut ids = alloc::vec::Vec::new();
-        for &(vbo, _, _) in self.chunk_vbos.values() {
-            ids.push(vbo);
+        for chunk in self.chunk_vbos.values() {
+            ids.push(chunk.vbo);
         }
         if !ids.is_empty() {
             gl::delete_buffers(&ids);
@@ -429,28 +454,29 @@ impl Renderer {
         if self.surface.chunks.remove(&(cx, cz)).is_some() {
             self.surface.invalidate_chunk(cx, cz);
         }
-        if let Some((vbo, _, _)) = self.chunk_vbos.remove(&(cx, cz)) {
-            gl::delete_buffers(&[vbo]);
+        if let Some(chunk) = self.chunk_vbos.remove(&(cx, cz)) {
+            gl::delete_buffers(&[chunk.vbo]);
         }
     }
 
-    pub fn upload_chunk(&mut self, cx: i32, cz: i32, mesh: &ChunkMesh) {
+    pub fn upload_chunk(&mut self, cx: i32, cz: i32, mesh: ChunkMesh) {
         if mesh.vertices.is_empty() {
             self.remove_chunk(cx, cz);
             return;
         }
         let key = (cx, cz);
         self.shadow_cache = None;
-        if !self.surface.chunks.get(&key).is_some_and(|tile| **tile == mesh.surface) {
+        if self.surface.chunks.get(&key) != mesh.surface.as_ref() {
             self.surface.invalidate_chunk(cx, cz);
-            self.surface.chunks.insert(key, Box::new(mesh.surface));
+            if let Some(tile) = mesh.surface {
+                self.surface.chunks.insert(key, tile);
+            } else {
+                self.surface.chunks.remove(&key);
+            }
         }
 
-        let solid_vertex_count = mesh.solid_vertex_count;
-        let water_vertex_count = mesh.water_vertex_count;
-
-        let vbo = if let Some((existing_vbo, _, _)) = self.chunk_vbos.get(&key) {
-            *existing_vbo
+        let vbo = if let Some(existing) = self.chunk_vbos.get(&key) {
+            existing.vbo
         } else {
             let mut ids = [0u32; 1];
             gl::gen_buffers(1, &mut ids);
@@ -460,8 +486,13 @@ impl Renderer {
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
         gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &mesh.vertices, gl::GL_STATIC_DRAW);
 
-        self.chunk_vbos
-            .insert(key, (vbo, solid_vertex_count, water_vertex_count));
+        self.chunk_vbos.insert(
+            key,
+            ChunkBuffer {
+                vbo,
+                ranges: mesh.ranges,
+            },
+        );
     }
 
     pub fn render(
@@ -652,15 +683,19 @@ impl Renderer {
                 );
                 let mut total_verts = 0u32;
                 let mut drawn_chunks = 0u32;
-                for (&(cx, cz), &(_, solid_vc, water_vc)) in &self.chunk_vbos {
+                for (&(cx, cz), chunk) in &self.chunk_vbos {
                     let ccx = cx as f32 * 16.0 + 8.0;
                     let ccz = cz as f32 * 16.0 + 8.0;
                     let dx = ccx - cam_x;
                     let dz = ccz - cam_z;
                     let d = dx * dx + dz * dz;
                     if d <= self.fog_distance * self.fog_distance {
-                        total_verts += solid_vc + water_vc;
-                        drawn_chunks += 1;
+                        let (_, terrain) = chunk.ranges.draw(&mvp, false, d < 900.0);
+                        let (_, water) = chunk.ranges.draw(&mvp, true, false);
+                        total_verts += terrain + water;
+                        if terrain + water > 0 {
+                            drawn_chunks += 1;
+                        }
                     }
                 }
                 anyos_std::println!(
@@ -700,6 +735,13 @@ impl Renderer {
 
         gl::active_texture(gl::GL_TEXTURE0);
         gl::uniform1i(self.u_texture, 0);
+        // The water pass reuses these units. Restore both on every frame.
+        gl::active_texture(gl::GL_TEXTURE0 + 1);
+        gl::bind_texture(gl::GL_TEXTURE_2D, self.normal_tex);
+        gl::uniform1i(self.u_normal_map, 1);
+        gl::active_texture(gl::GL_TEXTURE0 + 2);
+        gl::bind_texture(gl::GL_TEXTURE_2D, self.clouds);
+        gl::uniform1i(self.u_variation, 2);
         gl::active_texture(gl::GL_TEXTURE0 + gl::shadow_get_unit());
         gl::bind_texture(
             gl::GL_TEXTURE_2D,
@@ -714,10 +756,6 @@ impl Renderer {
 
         let stride = (FLOATS_PER_VERTEX * 4) as i32;
 
-        // Camera forward vector for frustum culling
-        let fwd_x = gl::sin(self.yaw);
-        let fwd_z = -gl::cos(self.yaw);
-
         gl::enable_vertex_attrib_array(self.a_position as u32);
         gl::enable_vertex_attrib_array(self.a_texcoord as u32);
         gl::enable_vertex_attrib_array(self.a_light as u32);
@@ -725,7 +763,7 @@ impl Renderer {
         gl::enable_vertex_attrib_array(self.a_translucency as u32);
 
         gl::bind_texture(gl::GL_TEXTURE_2D, self.atlas_tex);
-        self.draw_chunk_group(cam_x, cam_z, stride, fwd_x, fwd_z, 0.0, f32::MAX, false);
+        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, false);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
         gl::flush();
@@ -738,7 +776,8 @@ impl Renderer {
             .sky
             .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
         if self.raytrace_enabled {
-            self.surface.bind(water, cam_x, cam_z);
+            self.surface.bind(water, cam_x, cam_z, self.atlas_tex);
+            gl::uniform1f(water.ray_shadows, if shadows_ready { 1.0 } else { 0.0 });
         }
         gl::uniform_matrix4fv(water.mvp, false, &mvp);
         gl::uniform2f(water.fog, fog_start, fog_end);
@@ -750,7 +789,7 @@ impl Renderer {
             gl::GL_ONE_MINUS_SRC_ALPHA,
         );
         gl::enable(gl::GL_BLEND);
-        self.draw_chunk_group(cam_x, cam_z, stride, fwd_x, fwd_z, 0.0, f32::MAX, true);
+        self.draw_chunk_group(cam_x, cam_z, stride, &mvp, true);
         gl::disable(gl::GL_BLEND);
         gl::disable_vertex_attrib_array(self.a_position as u32);
         gl::disable_vertex_attrib_array(self.a_texcoord as u32);
@@ -787,11 +826,12 @@ impl Renderer {
 
         gl::enable_vertex_attrib_array(self.a_shadow_position as u32);
         let stride = (FLOATS_PER_VERTEX * 4) as i32;
-        for (&(cx, cz), &(vbo, solid_count, _)) in &self.chunk_vbos {
+        for chunk in self.chunk_vbos.values() {
+            let (first, solid_count) = chunk.ranges.draw(light_mvp, false, false);
             if solid_count == 0 {
                 continue;
             }
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, chunk.vbo);
             gl::vertex_attrib_pointer(
                 self.a_shadow_position as u32,
                 3,
@@ -800,45 +840,22 @@ impl Renderer {
                 stride,
                 0,
             );
-            gl::draw_arrays(gl::GL_TRIANGLES, 0, solid_count as i32);
+            gl::draw_arrays(gl::GL_TRIANGLES, first as i32, solid_count as i32);
         }
         gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
     }
 
-    fn draw_chunk_group(
-        &self,
-        cam_x: f32,
-        cam_z: f32,
-        stride: i32,
-        fwd_x: f32,
-        fwd_z: f32,
-        min_dist_sq: f32,
-        max_dist_sq: f32,
-        water_pass: bool,
-    ) {
-        for (&(cx, cz), &(vbo, solid_count, water_count)) in &self.chunk_vbos {
-            let (first, vert_count) = if water_pass {
-                (solid_count, water_count)
-            } else {
-                (0, solid_count)
+    fn draw_chunk_group(&self, cam_x: f32, cam_z: f32, stride: i32, mvp: &Mat4, water_pass: bool) {
+        for (&(cx, cz), chunk) in &self.chunk_vbos {
+            let Some((_, _, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
+                continue;
             };
+            let (first, vert_count) = chunk.ranges.draw(mvp, water_pass, dist_sq < 900.0);
             if vert_count == 0 {
                 continue;
             }
-            let Some((dx, dz, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
-                continue;
-            };
-            if dist_sq < min_dist_sq || dist_sq >= max_dist_sq {
-                continue;
-            }
-            if dist_sq > 256.0 {
-                let dot = dx * fwd_x + dz * fwd_z;
-                if dot < -12.0 {
-                    continue;
-                }
-            }
 
-            gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, chunk.vbo);
             gl::vertex_attrib_pointer(self.a_position as u32, 3, gl::GL_FLOAT, false, stride, 0);
             gl::vertex_attrib_pointer(self.a_texcoord as u32, 2, gl::GL_FLOAT, false, stride, 12);
             gl::vertex_attrib_pointer(self.a_light as u32, 1, gl::GL_FLOAT, false, stride, 20);

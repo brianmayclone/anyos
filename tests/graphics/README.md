@@ -7,6 +7,10 @@ For game controls, survival checks, shadow and reflection checks, see [Forger an
 
 For resident matrix projections and CPU fallback, see [Compute and inference](compute.md).
 
+See [Path tracing](paths.md) for the optional driver interface, CPU fallback and guest image preview.
+
+See [LXE GLX](../../docs/lxe/glx.md) for GPU rendering from Linux and the separate Mesa software path.
+
 ## Host
 
 From the repository root, run these with the project Rust toolchain.

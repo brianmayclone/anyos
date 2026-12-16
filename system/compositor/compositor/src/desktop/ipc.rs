@@ -380,6 +380,7 @@ impl Desktop {
                 let dock_id = self.find_dock_window()?;
                 if self.owns_window(cmd[1], dock_id) && cmd[2] <= 2 && cmd[3] <= 192 {
                     self.dock_area = (cmd[3] != 0).then_some((dock_id, cmd[2], cmd[3]));
+                    self.publish_work_area();
                 }
                 None
             }

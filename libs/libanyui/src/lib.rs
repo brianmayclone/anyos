@@ -3574,12 +3574,20 @@ pub extern "C" fn anyui_set_tooltip(id: ControlId, text: *const u8, len: u32) {
 
 // ── MessageBox ───────────────────────────────────────────────────────
 
-static mut MSGBOX_DISMISSED: bool = false;
+static mut MSGBOX_ACTIVE: ControlId = 0;
 
-extern "C" fn msgbox_ok_clicked(_id: u32, _event_type: u32, _userdata: u64) {
+fn dismiss_message_box(id: ControlId) -> bool {
     unsafe {
-        MSGBOX_DISMISSED = true;
+        if id == 0 || id != MSGBOX_ACTIVE {
+            return false;
+        }
+        MSGBOX_ACTIVE = 0;
     }
+    true
+}
+
+extern "C" fn msgbox_ok_clicked(_id: u32, _event_type: u32, userdata: u64) {
+    dismiss_message_box(userdata as ControlId);
 }
 
 /// Compute logical (x, y) that centers a dialog of size (dlg_w, dlg_h)
@@ -3592,12 +3600,11 @@ pub(crate) fn center_on_owner(owner_win_id: ControlId, dlg_w: u32, dlg_h: u32) -
             compositor::get_window_position(st.channel_id, st.sub_id, cw.window_id);
         let owner_pw = cw.width as i32;
         let owner_ph = cw.height as i32;
-        let phys_dlg_w = theme::scale(dlg_w) as i32;
-        let phys_dlg_h = theme::scale(dlg_h) as i32;
-        let cx = owner_px + (owner_pw - phys_dlg_w) / 2;
-        let cy = owner_py + (owner_ph - phys_dlg_h) / 2;
-        // Convert physical screen coordinates to logical for anyui_create_window
-        (theme::unscale(cx), theme::unscale(cy))
+        let center = (
+            theme::unscale(owner_px + owner_pw / 2),
+            theme::unscale(owner_py + owner_ph / 2),
+        );
+        dialogs::layout::position(dialogs::work_area(), center, (dlg_w, dlg_h))
     } else {
         (-1, -1) // fallback: auto-placement
     }
@@ -3622,6 +3629,7 @@ pub extern "C" fn anyui_message_box(
     }
 
     let owner_win_id = *st.windows.last().unwrap();
+    let previous_focus = st.focused;
 
     let text_slice = if !text.is_null() && text_len > 0 {
         unsafe { core::slice::from_raw_parts(text, text_len as usize) }
@@ -3634,212 +3642,85 @@ pub extern "C" fn anyui_message_box(
         b"OK"
     };
 
-    // Icon and accent color based on type
-    let (icon_char, icon_color, title) = match msg_type {
-        0 => (b"!" as &[u8], 0xFFFF3B30u32, b"Alert" as &[u8]),
-        1 => (b"i" as &[u8], 0xFF007AFFu32, b"Info" as &[u8]),
-        _ => (b"!" as &[u8], 0xFFFFD60Au32, b"Warning" as &[u8]),
+    use control::DockStyle;
+    use dialogs::child;
+
+    let tc = theme::colors();
+    let (symbol, tint, title): (&str, u32, &[u8]) = match msg_type {
+        0 => ("alert-circle", tc.destructive, b"Alert"),
+        1 => ("info-circle", tc.accent, b"Information"),
+        _ => ("alert-triangle", tc.warning, b"Warning"),
     };
-
-    // Measure button text to determine button width (with 24px padding).
-    // Use scaled font size so measurement matches what gets rendered.
-    let scaled_fs = draw::scale_font(13);
-    let (btn_tw, _) = draw::text_size_at(btn_slice, scaled_fs);
-    let btn_w = (btn_tw + 24).max(80);
-
-    // Measure message text to determine dialog width.
-    // For single-line messages, expand the dialog so the text fits.
-    let (msg_tw, _) = draw::text_size_at(text_slice, scaled_fs);
-    let text_area_w = msg_tw + 20; // some breathing room
-    let min_content = if text_area_w > btn_w {
-        text_area_w
-    } else {
-        btn_w
-    };
-    // 72 = icon area (52) + right margin (20), scale limits for HiDPI
-    let min_dlg = theme::scale(320);
-    let max_dlg = theme::scale(520);
-    let icon_margin = theme::scale(72);
-    let dlg_w = (min_content + icon_margin).max(min_dlg).min(max_dlg);
-    let msg_label_w = dlg_w - icon_margin;
-
-    // Word-wrap: insert '\n' when the message text exceeds the label width.
-    let mut wrapped = alloc::vec::Vec::new();
-    {
-        let max_w = msg_label_w - 8; // subtract a bit of padding
-        let mut start = 0;
-        while start < text_slice.len() {
-            // Find explicit newline
-            let chunk_end = text_slice[start..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .map(|p| start + p)
-                .unwrap_or(text_slice.len());
-            let chunk = &text_slice[start..chunk_end];
-
-            // Check if this chunk fits
-            let (cw, _) = draw::text_size_at(chunk, scaled_fs);
-            if cw <= max_w || chunk.len() <= 1 {
-                // Fits — append as-is
-                if !wrapped.is_empty() {
-                    wrapped.push(b'\n');
-                }
-                wrapped.extend_from_slice(chunk);
-            } else {
-                // Too wide — break at word boundaries
-                let mut line_start = 0;
-                while line_start < chunk.len() {
-                    // Try progressively longer prefixes, break at last space
-                    let mut best_end = chunk.len().min(line_start + 1); // at least 1 char
-                    for i in (line_start + 1)..=chunk.len() {
-                        let (pw, _) = draw::text_size_at(&chunk[line_start..i], scaled_fs);
-                        if pw > max_w {
-                            break;
-                        }
-                        best_end = i;
-                    }
-                    // Try to break at a space
-                    if best_end < chunk.len() {
-                        if let Some(sp) =
-                            chunk[line_start..best_end].iter().rposition(|&b| b == b' ')
-                        {
-                            if sp > 0 {
-                                best_end = line_start + sp + 1;
-                            }
-                        }
-                    }
-                    if !wrapped.is_empty() {
-                        wrapped.push(b'\n');
-                    }
-                    wrapped.extend_from_slice(&chunk[line_start..best_end]);
-                    line_start = best_end;
-                    // Skip leading space on next line
-                    if line_start < chunk.len() && chunk[line_start] == b' ' {
-                        line_start += 1;
-                    }
-                }
-            }
-
-            if chunk_end >= text_slice.len() {
-                break;
-            }
-            start = chunk_end + 1; // skip '\n'
-        }
-    }
-    let wrapped_slice = &wrapped;
-
-    // Count lines for height calculation (scale line height)
-    let line_count = wrapped_slice.iter().filter(|&&b| b == b'\n').count() + 1;
-    let line_h = theme::scale(18);
-    let msg_h = ((line_count as u32) * line_h).max(theme::scale(40));
-    let btn_h = theme::scale(32);
-    let btn_margin = theme::scale(48);
-    let dlg_h = (msg_h + theme::scale(80)).max(theme::scale(160));
-
-    // Compute center position relative to the owner window
-    let (dlg_x, dlg_y) = center_on_owner(owner_win_id, dlg_w, dlg_h);
-
-    // Create standalone MessageBox window
-    // Flags: NOT_RESIZABLE(0x02) | NO_MINIMIZE(0x10) | NO_MAXIMIZE(0x20)
-    let dlg_win_id = anyui_create_window(
+    // Both window creation and control layout accept logical coordinates.
+    // Font measurement returns physical pixels, so convert only at that boundary.
+    let (max_w, max_h) = dialogs::layout::available(dialogs::work_area());
+    let fs = draw::scale_font(14);
+    let measure = |s: &str| draw::text_size_at(s.as_bytes(), fs).0;
+    let message = alloc::string::String::from_utf8_lossy(text_slice);
+    let longest = message.lines().map(measure).max().unwrap_or(0);
+    let btn_tw = draw::text_size_at(btn_slice, draw::scale_font(13)).0;
+    let btn_w = (theme::unscale_u32(btn_tw) + 32)
+        .max(94)
+        .min(max_w.saturating_sub(32));
+    let dlg_w = (theme::unscale_u32(longest) + 104)
+        .max(360)
+        .min(500)
+        .max(btn_w + 32)
+        .min(max_w);
+    let wrap_w = theme::scale(dlg_w.saturating_sub(104));
+    let wrapped = dialogs::layout::wrap(&message, wrap_w, measure);
+    let lines = wrapped.iter().filter(|&&b| b == b'\n').count() as u32 + 1;
+    let text_h = lines * 16 + 6;
+    let dlg_h = (text_h.max(36) + 98).min(max_h);
+    let (x, y) = center_on_owner(owner_win_id, dlg_w, dlg_h);
+    let win = anyui_create_window(
         title.as_ptr(),
         title.len() as u32,
-        dlg_x,
-        dlg_y,
+        x,
+        y,
         dlg_w,
         dlg_h,
         0x02 | 0x10 | 0x20,
     );
-    if dlg_win_id == 0 {
+    if win == 0 {
         return;
     }
+    anyui_set_modal(win, owner_win_id);
 
-    // Make it modal to the owner window
-    anyui_set_modal(dlg_win_id, owner_win_id);
-
-    // Scaled positions for child controls
-    let icon_x = theme::scale_i32(20);
-    let icon_y = theme::scale_i32(16);
-    let icon_sz = theme::scale(24);
-    let msg_x = theme::scale_i32(52);
-
-    // Allocate child IDs
-    let st = state();
-    let icon_id = st.next_id;
-    st.next_id += 1;
-    let msg_id = st.next_id;
-    st.next_id += 1;
-    let btn_id = st.next_id;
-    st.next_id += 1;
-
-    // Icon label (round colored circle with centered letter)
-    let mut icon = controls::create_control(
-        ControlKind::Label,
-        icon_id,
-        dlg_win_id,
-        icon_x,
-        icon_y,
-        icon_sz,
-        icon_sz,
-        icon_char,
-    );
-    icon.set_color(icon_color);
-    icon.base_mut().state = 1; // center text
-    if let Some(tb) = icon.text_base_mut() {
-        tb.text_style.text_color = 0xFFFFFFFF;
-        tb.text_style.font_size = 14;
-    }
-    st.controls.push(icon);
-    if let Some(w) = st.controls.iter_mut().find(|c| c.id() == dlg_win_id) {
-        w.add_child(icon_id);
-    }
-
-    // Message label (word-wrapped text)
-    let msg = controls::create_control(
-        ControlKind::Label,
-        msg_id,
-        dlg_win_id,
-        msg_x,
-        icon_y,
-        msg_label_w,
-        msg_h,
-        wrapped_slice,
-    );
-    st.controls.push(msg);
-    if let Some(w) = st.controls.iter_mut().find(|c| c.id() == dlg_win_id) {
-        w.add_child(msg_id);
-    }
-
-    // OK button (auto-sized)
-    let btn = controls::create_control(
+    let footer = child(win, ControlKind::View, DockStyle::Bottom, 58, &[]);
+    anyui_set_color(footer, tc.toolbar_bg);
+    anyui_set_padding(footer, 16, 12, 16, 14);
+    let btn = child(
+        footer,
         ControlKind::Button,
-        btn_id,
-        dlg_win_id,
-        ((dlg_w as i32) - btn_w as i32) / 2,
-        (dlg_h as i32) - btn_margin as i32,
+        DockStyle::Right,
         btn_w,
-        btn_h,
         btn_slice,
     );
-    st.controls.push(btn);
-    if let Some(w) = st.controls.iter_mut().find(|c| c.id() == dlg_win_id) {
-        w.add_child(btn_id);
-    }
+    anyui_set_color(btn, tc.accent);
+    anyui_on_click(btn, msgbox_ok_clicked, win as u64);
+    anyui_on_event(win, control::EVENT_CLOSE, msgbox_ok_clicked, win as u64);
 
-    // Register click handler on the button
-    if let Some(b) = st.controls.iter_mut().find(|c| c.id() == btn_id) {
-        b.set_event_callback(control::EVENT_CLICK, msgbox_ok_clicked, 0);
+    let body = child(win, ControlKind::View, DockStyle::Fill, 0, &[]);
+    anyui_set_padding(body, 20, 20, 20, 20);
+    let pixels = dialogs::symbol(symbol, tint, 36);
+    if !pixels.is_empty() {
+        let icon = child(body, ControlKind::ImageView, DockStyle::Left, 36, &[]);
+        let size = theme::scale(36);
+        anyui_imageview_set_pixels(icon, pixels.as_ptr(), size, size);
+        anyui_set_margin(icon, 0, 0, 14, dlg_h.saturating_sub(134) as i32);
     }
-    // Window close button (X) → same as OK
-    if let Some(b) = st.controls.iter_mut().find(|c| c.id() == dlg_win_id) {
-        b.set_event_callback(control::EVENT_CLOSE, msgbox_ok_clicked, 0);
+    let scroll = child(body, ControlKind::ScrollView, DockStyle::Fill, 0, &[]);
+    anyui_set_padding(scroll, 0, 0, 14, 0);
+    let msg = child(scroll, ControlKind::Label, DockStyle::Top, text_h, &wrapped);
+    anyui_set_font_size(msg, 14);
+    if text_h < 36 {
+        anyui_set_margin(msg, 0, ((36 - text_h) / 2) as i32, 0, 0);
     }
+    anyui_set_focus(btn);
 
-    // Mini event loop — block until dismissed
-    unsafe {
-        MSGBOX_DISMISSED = false;
-    }
-    while !unsafe { MSGBOX_DISMISSED } {
+    let previous = unsafe { core::ptr::replace(core::ptr::addr_of_mut!(MSGBOX_ACTIVE), win) };
+    while unsafe { MSGBOX_ACTIVE == win } {
         let t0 = syscall::uptime_ms();
         if event_loop::run_once() == 0 {
             break;
@@ -3849,9 +3730,10 @@ pub extern "C" fn anyui_message_box(
             syscall::sleep(16 - elapsed);
         }
     }
-
-    // Destroy dialog window — auto-clears modal + removes all children
-    anyui_destroy_window(dlg_win_id);
+    unsafe {
+        MSGBOX_ACTIVE = previous;
+    }
+    dialogs::close(win, previous_focus);
 }
 
 // ── File Dialogs ─────────────────────────────────────────────────────
@@ -4282,6 +4164,7 @@ pub extern "C" fn anyui_set_tab_index(id: ControlId, index: u32) {
 /// Get screen dimensions. Returns (width, height) via out pointers.
 #[no_mangle]
 pub extern "C" fn anyui_screen_size(out_w: *mut u32, out_h: *mut u32) {
+    crate::theme::refresh_scale_cache();
     let (w, h) = compositor::screen_size();
     // Return logical screen dimensions so apps work entirely in logical space.
     let lw = crate::theme::unscale_u32(w);

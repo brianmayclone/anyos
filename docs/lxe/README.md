@@ -13,8 +13,11 @@ directory.
 The [guest tests](../../tests/compat/README.md) cover Debian setup,
 package extraction, execution after reboot and tools including Node.js,
 gh and Rust. The [X11 tests](../../tests/compat/linux_gui.md) exercise
-desktop applications. Chrome startup is under development. The browser
-still lacks a usable rendered window.
+desktop applications. Chrome 159 passed local navigation, keyboard, canvas
+and scrolling checks on one and four virtual CPUs. Mesa llvmpipe
+passed the direct GLX pixel tests. A separate [indirect GLX path](glx.md)
+renders colored triangles through the anyOS driver. Chrome WebGL is
+blocked on llvmpipe. The Chrome tests use local pages only.
 
 ## Documents
 

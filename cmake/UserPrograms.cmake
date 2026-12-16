@@ -358,6 +358,7 @@ file(GLOB_RECURSE _GPU_API CONFIGURE_DEPENDS
 file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/apps/*/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libgl/src/rasterizer/terrain.glsl"
   "${CMAKE_SOURCE_DIR}/libs/libzip/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libnode/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libuv/src/*.rs"
@@ -693,7 +694,7 @@ function(add_shared_lib NAME SRC_DIR)
   set(LIB_SO "${CMAKE_BINARY_DIR}/shlib/${NAME}.so")
   file(GLOB_RECURSE _SL_RS CONFIGURE_DEPENDS "${SRC_DIR}/src/*.rs")
   if(NAME STREQUAL "libgl")
-    list(APPEND _SL_RS ${_GPU_API})
+    list(APPEND _SL_RS ${_GPU_API} "${SRC_DIR}/src/rasterizer/terrain.glsl")
   endif()
   # Step 1: Cargo -> static archive (.a)
   add_custom_command(

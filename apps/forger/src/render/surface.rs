@@ -1,50 +1,87 @@
-//! Reflection acceleration data, rebuilt only when the local chunk map changes.
+//! A voxel volume for upward rays from the sea. Each chunk stores two
+//! 16³ tiles. Empty texels record the size of their largest aligned empty
+//! cube, so one fetch is enough to skip to its exit plane.
 
-use crate::world::SEA_LEVEL;
+use crate::block;
+use crate::textures::{face_block_id, Face};
+use crate::world::{Chunk, SEA_LEVEL};
+use alloc::boxed::Box;
 
-pub(super) const SIZE: usize = 8 * 16;
-const WATER_TOP: u8 = (SEA_LEVEL + 1) as u8;
-const RANGE: u8 = 32;
-const _: () = assert!(RANGE < WATER_TOP);
+pub(crate) const SIZE: usize = 8 * 16;
+pub(crate) const HEIGHT: usize = 32;
+pub(crate) const BASE: usize = (SEA_LEVEL + 1) as usize;
+pub(crate) type Tile = Box<[[u8; 4]]>;
+// Store both side and reciprocal side as exact byte ratios. This avoids
+// three divisions per empty-space step in both fragment backends.
+const fn skip(side: u8) -> [u8; 4] {
+    [0, 0, 128 / side, side]
+}
 
-/// Keep the RGB and height of every exposed column. A reflected ray starts
-/// at sea level and travels upwards, so submerged heights can instead store
-/// the distance to the nearest exposed column. Two sweeps over the 8-neighbour
-/// grid give the exact Chebyshev distance d (saturated at RANGE + 1).
-///
-/// The shader advances by max(32 - alpha_byte, 0.65). Subtracting one cell
-/// from d accounts for a ray starting anywhere inside the sampled cell.
-/// A clear outer ring makes clamped UVs miss outside the local map.
-pub(super) fn encode_clearance(pixels: &mut [[u8; 4]]) {
-    assert_eq!(pixels.len(), SIZE * SIZE);
-    for (i, p) in pixels.iter_mut().enumerate() {
-        if p[3] <= WATER_TOP
-            || i < SIZE
-            || i >= SIZE * (SIZE - 1)
-            || i % SIZE == 0
-            || i % SIZE == SIZE - 1
-        {
-            p[3] = 0;
+pub(crate) const EMPTY: [u8; 4] = skip(16);
+
+fn index(x: usize, y: usize, z: usize) -> usize {
+    (y * 16 + z) * 16 + x
+}
+
+/// R and G store the side and underside atlas tiles of the solid voxel.
+/// Thin torch geometry is not a full reflecting block. A tile with no
+/// occupied voxels needs no storage and leaving it out invalidates old data.
+pub(crate) fn build(chunk: &Chunk) -> Option<Tile> {
+    if chunk.max_y < BASE {
+        return None;
+    }
+    let mut tile = alloc::vec![skip(1); 16 * 16 * HEIGHT];
+    let mut occupied = false;
+    for y in 0..HEIGHT.min(chunk.max_y + 1 - BASE) {
+        for z in 0..16 {
+            for x in 0..16 {
+                let id = chunk.get(x, y + BASE, z);
+                if block::is_solid(id) {
+                    tile[index(x, y, z)] = [
+                        face_block_id(id, Face::North),
+                        face_block_id(id, Face::Bottom),
+                        0,
+                        0,
+                    ];
+                    occupied = true;
+                }
+            }
         }
     }
-
-    // Exposed columns seed the sweeps at RANGE + 1 without losing height.
-    for i in SIZE + 1..SIZE * (SIZE - 1) - 1 {
-        if pixels[i][3] == 0 && i % SIZE != 0 && i % SIZE != SIZE - 1 {
-            let prev = pixels[i - 1][3]
-                .max(pixels[i - SIZE - 1][3])
-                .max(pixels[i - SIZE][3])
-                .max(pixels[i - SIZE + 1][3]);
-            pixels[i][3] = prev.saturating_sub(1).min(RANGE);
+    if !occupied {
+        return None;
+    }
+    // Merge only if all eight child cubes are entirely empty. The first
+    // texel of each child then carries exactly the previous level's size.
+    for side in [2usize, 4, 8, 16] {
+        let half = side / 2;
+        let children = [0, 1, 16, 17, 256, 257, 272, 273].map(|i| i * half);
+        for y in (0..HEIGHT).step_by(side) {
+            for z in (0..16).step_by(side) {
+                for x in (0..16).step_by(side) {
+                    let i = index(x, y, z);
+                    if children.iter().all(|&d| tile[i + d][3] == half as u8) {
+                        for iy in y..y + side {
+                            for iz in z..z + side {
+                                let row = index(x, iy, iz);
+                                tile[row..row + side].fill(skip(side as u8));
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
-    for i in (SIZE + 1..SIZE * (SIZE - 1) - 1).rev() {
-        if pixels[i][3] <= RANGE && i % SIZE != 0 && i % SIZE != SIZE - 1 {
-            let next = pixels[i + 1][3]
-                .max(pixels[i + SIZE - 1][3])
-                .max(pixels[i + SIZE][3])
-                .max(pixels[i + SIZE + 1][3]);
-            pixels[i][3] = pixels[i][3].max(next.saturating_sub(1).min(RANGE));
-        }
+    Some(tile.into_boxed_slice())
+}
+
+/// Lay out horizontal slices vertically in one nearest-sampled 2D texture.
+/// A texel maps to (x, y * SIZE + z). Both dimensions are powers of two.
+pub(crate) fn copy_tile(out: &mut [[u8; 4]], cx: usize, cz: usize, tile: &Tile) {
+    for (row, src) in tile.chunks_exact(16).enumerate() {
+        let y = row / 16;
+        let z = cz * 16 + row % 16;
+        let start = (y * SIZE + z) * SIZE + cx * 16;
+        out[start..start + 16].copy_from_slice(src);
     }
 }

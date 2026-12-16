@@ -40,38 +40,105 @@ pub(super) fn document_order(dom: &Dom) -> impl Iterator<Item = usize> + '_ {
     tree_order(dom, 0, false)
 }
 
-pub(super) fn tree_order(dom: &Dom, root: usize, include_shadow: bool) -> impl Iterator<Item = usize> + '_ {
-    let mut stack = Vec::new();
-    if root < dom.nodes.len() {
-        stack.push(root);
-    }
-    core::iter::from_fn(move || {
-        let id = stack.pop()?;
-        if dom.tag(id) != Some(Tag::Template) || id == root {
-            stack.extend(dom.get(id).children.iter().rev().copied()
-                .filter(|&n|include_shadow || dom.attr(n, super::element::components::SHADOW).is_none()));
+pub(super) fn tree_order(
+    dom: &Dom,
+    root: usize,
+    include_shadow: bool,
+) -> impl Iterator<Item = usize> + '_ {
+    // Keep only iterators along the active branch. A querySelector hit near
+    // the front of a long list must not touch the rest of the siblings.
+    let mut stack: Vec<core::slice::Iter<usize>> = Vec::new();
+    let mut first = (root < dom.nodes.len()).then_some(root);
+    core::iter::from_fn(move || loop {
+        let id = if let Some(id) = first.take() {
+            id
+        } else if let Some(&id) = stack.last_mut()?.next() {
+            id
+        } else {
+            stack.pop();
+            continue;
+        };
+        if id != root
+            && !include_shadow
+            && dom.attr(id, super::element::components::SHADOW).is_some()
+        {
+            continue;
         }
-        Some(id)
+        let children = &dom.get(id).children;
+        if !children.is_empty() && (dom.tag(id) != Some(Tag::Template) || id == root) {
+            stack.push(children.iter());
+        }
+        return Some(id);
     })
 }
 
-/// Keep the compiled groups local to this query. No DOM state or matches
-/// survive insertion, removal, attribute changes or navigation.
+/// Per-query scratch data. Only requests for positions in wide lists need
+/// the index. Never reuse positions after a move, attribute edit or removal.
+#[derive(Default)]
+struct Query {
+    scope: usize,
+    positions: Vec<[u32; 2]>,
+}
+
+impl Query {
+    fn position(&mut self, dom: &Dom, node: usize, reverse: bool) -> Option<i64> {
+        let children = &dom.get(dom.get(node).parent?).children;
+        let element = |&id: &usize| {
+            dom.tag(id).is_some() && dom.attr(id, super::element::components::SHADOW).is_none()
+        };
+        if children.len() <= 16 {
+            let ids = children.iter().copied().filter(element);
+            let pos = if reverse {
+                ids.rev().position(|id| id == node)
+            } else {
+                ids.into_iter().position(|id| id == node)
+            };
+            return pos.map(|n| n as i64 + 1);
+        }
+        if self.positions.is_empty() {
+            self.positions.resize(dom.nodes.len(), [0; 2]);
+        }
+        if self.positions[node][0] == 0 {
+            let mut count = 0;
+            for id in children.iter().copied().filter(element) {
+                count += 1;
+                self.positions[id][0] = count;
+            }
+            for &id in children {
+                self.positions[id][1] = count;
+            }
+        }
+        let [n, count] = self.positions[node];
+        (n > 0).then(|| if reverse { count - n + 1 } else { n } as i64)
+    }
+}
+
+/// Keep compiled groups local to this query. Nested selectors in :not(),
+/// :is() and :where() are parsed once, even on large lists.
 struct Selector<'a>(Vec<Vec<SelectorPart<'a>>>);
 
 impl<'a> Selector<'a> {
     fn new(selector: &'a str) -> Self {
-        Self(
-            selector
-                .split(',')
-                .map(|s| parse_selector(s.trim()))
-                .filter(|parts| !parts.is_empty())
-                .collect(),
-        )
+        Self::compile(selector, 0)
     }
 
-    fn matches(&self, dom: &Dom, node: usize) -> bool {
-        self.0.iter().any(|parts| matches_parsed(dom, node, parts))
+    fn compile(mut selector: &'a str, depth: u8) -> Self {
+        let mut groups = Vec::new();
+        while !selector.is_empty() {
+            let n = boundary(selector, |b| b == b',');
+            let parts = parse_selector(selector[..n].trim(), depth);
+            if !parts.is_empty() {
+                groups.push(parts);
+            }
+            selector = selector.get(n + 1..).unwrap_or("");
+        }
+        Self(groups)
+    }
+
+    fn matches(&self, dom: &Dom, node: usize, query: &mut Query) -> bool {
+        self.0
+            .iter()
+            .any(|parts| matches_parsed(dom, node, parts, query))
     }
 }
 
@@ -89,10 +156,14 @@ pub(super) fn query_nodes(
         return Vec::new();
     }
     let limit = if all { usize::MAX } else { 1 };
-    tree_order(dom, root.unwrap_or(0), false)
+    let mut scratch = Query {
+        scope: root.unwrap_or(0),
+        ..Query::default()
+    };
+    tree_order(dom, scratch.scope, false)
         .skip(usize::from(root.is_some()))
         .filter(|&id| match &selector {
-            Some(query) => query.matches(dom, id),
+            Some(query) => query.matches(dom, id, &mut scratch),
             None => dom.attr(id, "id") == Some(sel),
         })
         .take(limit)
@@ -104,7 +175,8 @@ pub fn find_first(dom: &Dom, selector: &str) -> Option<usize> {
     if query.0.is_empty() {
         return None;
     }
-    document_order(dom).find(|&id| query.matches(dom, id))
+    let mut scratch = Query::default();
+    document_order(dom).find(|&id| query.matches(dom, id, &mut scratch))
 }
 
 pub fn find_all(dom: &Dom, selector: &str) -> Vec<usize> {
@@ -112,130 +184,81 @@ pub fn find_all(dom: &Dom, selector: &str) -> Vec<usize> {
 }
 
 pub fn matches_selector(dom: &Dom, node_id: usize, selector: &str) -> bool {
-    Selector::new(selector).matches(dom, node_id)
+    Selector::new(selector).matches(
+        dom,
+        node_id,
+        &mut Query {
+            scope: node_id,
+            ..Query::default()
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
 // Selector parser
 // ---------------------------------------------------------------------------
 
-/// Parse a selector string (without commas) into a chain of parts.
-/// Returns parts in left-to-right order.
-fn parse_selector(sel: &str) -> Vec<SelectorPart<'_>> {
-    let mut parts: Vec<SelectorPart<'_>> = Vec::new();
-    let bytes = sel.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-
-    // Skip leading whitespace.
-    while i < len && bytes[i] == b' ' {
-        i += 1;
-    }
-
-    loop {
-        if i >= len {
-            break;
-        }
-
-        // Read compound selector (until whitespace or combinator char).
-        let start = i;
-        while i < len {
-            let b = bytes[i];
-            // Stop at whitespace or explicit combinator characters.
-            if b == b' ' || b == b'>' || b == b'+' || b == b'~' {
-                // But not inside [...] attribute selectors.
-                if in_brackets(bytes, start, i) {
-                    i += 1;
-                    continue;
-                }
-                break;
+/// Find the first delimiter outside attribute values and pseudo-class
+/// arguments. Delimiters are ASCII, so every returned offset is a UTF-8 boundary.
+fn boundary(text: &str, stop: impl Fn(u8) -> bool) -> usize {
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, b) in text.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if b == q {
+                quote = None;
             }
-            i += 1;
-        }
-
-        if i > start {
-            let compound = &sel[start..i];
-            let combinator = if parts.is_empty() {
-                None
-            } else {
-                Some(Combinator::Descendant)
-            };
-            // The combinator will be overridden below if an explicit combinator is found.
-            parts.push(SelectorPart {
-                combinator,
-                compound: tokenize_compound(compound),
-            });
-        }
-
-        // Skip whitespace and look for combinator.
-        let mut found_combinator: Option<Combinator> = None;
-        while i < len {
-            match bytes[i] {
-                b' ' => {
-                    i += 1;
-                }
-                b'>' => {
-                    found_combinator = Some(Combinator::Child);
-                    i += 1;
-                }
-                b'+' => {
-                    found_combinator = Some(Combinator::Adjacent);
-                    i += 1;
-                }
-                b'~' => {
-                    found_combinator = Some(Combinator::General);
-                    i += 1;
-                }
-                _ => break,
-            }
-        }
-        // Skip trailing whitespace after combinator.
-        while i < len && bytes[i] == b' ' {
-            i += 1;
-        }
-
-        // If we found an explicit combinator, record it on the NEXT part.
-        if let Some(comb) = found_combinator {
-            if i >= len {
-                break;
-            } // trailing combinator, ignore
-
-            // Read next compound.
-            let start2 = i;
-            while i < len {
-                let b = bytes[i];
-                if b == b' ' || b == b'>' || b == b'+' || b == b'~' {
-                    if in_brackets(bytes, start2, i) {
-                        i += 1;
-                        continue;
-                    }
-                    break;
-                }
-                i += 1;
-            }
-            if i > start2 {
-                parts.push(SelectorPart {
-                    combinator: Some(comb),
-                    compound: tokenize_compound(&sel[start2..i]),
-                });
+        } else if depth == 0 && stop(b) {
+            return i;
+        } else {
+            match b {
+                b'\'' | b'"' => quote = Some(b),
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth = depth.saturating_sub(1),
+                _ => {}
             }
         }
     }
-
-    parts
+    text.len()
 }
 
-/// Check if position `pos` is inside a `[...]` block starting from `start`.
-fn in_brackets(bytes: &[u8], start: usize, pos: usize) -> bool {
-    let mut depth = 0i32;
-    for j in start..pos {
-        if matches!(bytes[j], b'[' | b'(') {
-            depth += 1;
-        } else if matches!(bytes[j], b']' | b')') {
-            depth -= 1;
+fn parse_selector(mut sel: &str, depth: u8) -> Vec<SelectorPart<'_>> {
+    let mut parts = Vec::new();
+    let mut combinator = None;
+    while !sel.is_empty() {
+        let n = boundary(sel, |b| {
+            b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~')
+        });
+        if n == 0 {
+            return Vec::new();
+        }
+        parts.push(SelectorPart {
+            combinator,
+            compound: tokenize_compound(&sel[..n], depth),
+        });
+        sel = sel[n..].trim_start();
+        let op = match sel.as_bytes().first() {
+            None => break,
+            Some(b'>') => Combinator::Child,
+            Some(b'+') => Combinator::Adjacent,
+            Some(b'~') => Combinator::General,
+            _ => Combinator::Descendant,
+        };
+        combinator = Some(op);
+        if op == Combinator::Descendant {
+            continue;
+        }
+        sel = sel[1..].trim_start();
+        if sel.is_empty() {
+            return Vec::new();
         }
     }
-    depth > 0
+    parts
 }
 
 // ---------------------------------------------------------------------------
@@ -243,14 +266,19 @@ fn in_brackets(bytes: &[u8], start: usize, pos: usize) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Match a node against a parsed selector chain.
-fn matches_parsed(dom: &Dom, node_id: usize, parts: &[SelectorPart<'_>]) -> bool {
+fn matches_parsed(
+    dom: &Dom,
+    node_id: usize,
+    parts: &[SelectorPart<'_>],
+    query: &mut Query,
+) -> bool {
     if parts.is_empty() {
         return false;
     }
 
     // The rightmost part must match the candidate node itself.
     let last = parts.len() - 1;
-    if !matches_compound(dom, node_id, &parts[last].compound) {
+    if !matches_compound(dom, node_id, &parts[last].compound, query) {
         return false;
     }
 
@@ -273,7 +301,7 @@ fn matches_parsed(dom: &Dom, node_id: usize, parts: &[SelectorPart<'_>]) -> bool
                 let mut found = false;
                 let mut ancestor = dom.nodes[current].parent;
                 while let Some(anc_id) = ancestor {
-                    if matches_compound(dom, anc_id, &part.compound) {
+                    if matches_compound(dom, anc_id, &part.compound, query) {
                         current = anc_id;
                         found = true;
                         break;
@@ -287,7 +315,7 @@ fn matches_parsed(dom: &Dom, node_id: usize, parts: &[SelectorPart<'_>]) -> bool
             Combinator::Child => {
                 // Direct parent must match.
                 match dom.nodes[current].parent {
-                    Some(pid) if matches_compound(dom, pid, &part.compound) => {
+                    Some(pid) if matches_compound(dom, pid, &part.compound, query) => {
                         current = pid;
                     }
                     _ => return false,
@@ -296,7 +324,7 @@ fn matches_parsed(dom: &Dom, node_id: usize, parts: &[SelectorPart<'_>]) -> bool
             Combinator::Adjacent => {
                 // Previous element sibling must match.
                 match prev_element_sibling(dom, current) {
-                    Some(sib) if matches_compound(dom, sib, &part.compound) => {
+                    Some(sib) if matches_compound(dom, sib, &part.compound, query) => {
                         current = sib;
                     }
                     _ => return false,
@@ -307,7 +335,7 @@ fn matches_parsed(dom: &Dom, node_id: usize, parts: &[SelectorPart<'_>]) -> bool
                 let mut found = false;
                 let mut sib = prev_element_sibling(dom, current);
                 while let Some(sid) = sib {
-                    if matches_compound(dom, sid, &part.compound) {
+                    if matches_compound(dom, sid, &part.compound, query) {
                         current = sid;
                         found = true;
                         break;
@@ -347,7 +375,12 @@ fn prev_element_sibling(dom: &Dom, node_id: usize) -> Option<usize> {
 
 /// Match a single compound selector against a node.
 /// A compound selector is e.g. `div.cls#id[attr=val]:not([hidden])`.
-fn matches_compound(dom: &Dom, node_id: usize, parts: &[CompoundPart<'_>]) -> bool {
+fn matches_compound(
+    dom: &Dom,
+    node_id: usize,
+    parts: &[CompoundPart<'_>],
+    query: &mut Query,
+) -> bool {
     if node_id >= dom.nodes.len() {
         return false;
     }
@@ -395,29 +428,21 @@ fn matches_compound(dom: &Dom, node_id: usize, parts: &[CompoundPart<'_>]) -> bo
                     }
                 }
             },
-            CompoundPart::Position(formula, reverse) => {
-                let Some(parent) = node.parent else { return false };
-                let siblings = &dom.get(parent).children;
-                let mut count = 0i64;
-                let mut found = false;
-                for offset in 0..siblings.len() {
-                    let index = if *reverse { siblings.len() - 1 - offset } else { offset };
-                    let sibling = siblings[index];
-                    if dom.tag(sibling).is_none() {
-                        continue;
-                    }
-                    count += 1;
-                    if sibling == node_id {
-                        found = true;
-                        break;
-                    }
-                }
-                if !found || !nth_matches(count, formula) {
+            CompoundPart::Scope => {
+                if node_id != query.scope {
                     return false;
                 }
             }
-            CompoundPart::Not(inner) => {
-                if matches_compound(dom, node_id, &tokenize_compound(inner.trim())) {
+            CompoundPart::Position(formula, reverse) => {
+                if !query
+                    .position(dom, node_id, *reverse)
+                    .is_some_and(|n| nth_matches(n, formula))
+                {
+                    return false;
+                }
+            }
+            CompoundPart::List(inner, negated) => {
+                if inner.matches(dom, node_id, query) == *negated {
                     return false;
                 }
             }
@@ -454,7 +479,9 @@ fn nth_matches(index: i64, formula: &str) -> bool {
                 b'+' => 1,
                 _ => return false,
             };
-            let Ok(value) = text[1..].trim().parse::<u32>() else { return false };
+            let Ok(value) = text[1..].trim().parse::<u32>() else {
+                return false;
+            };
             sign * value as i64
         }
     };
@@ -468,12 +495,13 @@ enum CompoundPart<'a> {
     Id(&'a str),
     Class(&'a str),
     Attr(&'a str, Option<&'a str>),
-    Not(&'a str),
+    Scope,
+    List(Selector<'a>, bool),
     Position(&'a str, bool),
 }
 
 /// Tokenize a compound selector like `div.cls#id[href]` into parts.
-fn tokenize_compound(s: &str) -> Vec<CompoundPart<'_>> {
+fn tokenize_compound(s: &str, depth: u8) -> Vec<CompoundPart<'_>> {
     let mut parts = Vec::new();
     let bytes = s.as_bytes();
     let len = bytes.len();
@@ -539,9 +567,7 @@ fn tokenize_compound(s: &str) -> Vec<CompoundPart<'_>> {
             b'[' => {
                 i += 1;
                 let start = i;
-                while i < len && bytes[i] != b']' {
-                    i += 1;
-                }
+                i += boundary(&s[i..], |b| b == b']');
                 let inner = &s[start..i];
                 if i < len {
                     i += 1;
@@ -566,40 +592,32 @@ fn tokenize_compound(s: &str) -> Vec<CompoundPart<'_>> {
                 let name = &s[name_start..i];
                 if matches!(name, "first-child" | "last-child") {
                     parts.push(CompoundPart::Position("1", name == "last-child"));
-                } else if matches!(name, "not" | "nth-child" | "nth-last-child")
-                    && i < len && bytes[i] == b'('
-                {
-                    let inner_start = i + 1;
-                    let mut depth = 1i32;
-                    i += 1;
-                    while i < len && depth > 0 {
-                        match bytes[i] {
-                            b'(' => depth += 1,
-                            b')' => depth -= 1,
-                            _ => {}
-                        }
-                        i += 1;
-                    }
-                    let inner_end = if depth == 0 { i.saturating_sub(1) } else { len };
-                    if inner_end > inner_start {
-                        let inner = &s[inner_start..inner_end];
-                        parts.push(if name == "not" {
-                            CompoundPart::Not(inner)
-                        } else {
-                            CompoundPart::Position(inner, name == "nth-last-child")
-                        });
-                    }
+                } else if name == "scope" {
+                    parts.push(CompoundPart::Scope);
                 } else if i < len && bytes[i] == b'(' {
-                    let mut depth = 1i32;
-                    i += 1;
-                    while i < len && depth > 0 {
-                        match bytes[i] {
-                            b'(' => depth += 1,
-                            b')' => depth -= 1,
-                            _ => {}
-                        }
-                        i += 1;
+                    let start = i + 1;
+                    i = start + boundary(&s[start..], |b| b == b')');
+                    if i == len || start == i {
+                        return Vec::new();
                     }
+                    let inner = &s[start..i];
+                    i += 1;
+                    if matches!(name, "not" | "is" | "where") {
+                        if depth >= 16 {
+                            return Vec::new();
+                        }
+                        let list = Selector::compile(inner, depth + 1);
+                        if list.0.is_empty() {
+                            return Vec::new();
+                        }
+                        parts.push(CompoundPart::List(list, name == "not"));
+                    } else if matches!(name, "nth-child" | "nth-last-child") {
+                        parts.push(CompoundPart::Position(inner, name == "nth-last-child"));
+                    } else {
+                        return Vec::new();
+                    }
+                } else {
+                    return Vec::new();
                 }
             }
             _ => {
@@ -643,9 +661,38 @@ mod tests {
         let list = el(&mut dom, Tag::Ul, vec![attr("class", "items")], Some(body));
         for n in 0..2000 {
             let item = el(&mut dom, Tag::Li, vec![attr("class", "row")], Some(list));
-            let classes = if n % 20 == 0 { "action active" } else { "action" };
-            el(&mut dom, Tag::Button, vec![attr("class", classes)], Some(item));
+            let classes = if n % 20 == 0 {
+                "action active"
+            } else {
+                "action"
+            };
+            el(
+                &mut dom,
+                Tag::Button,
+                vec![attr("class", classes)],
+                Some(item),
+            );
             el(&mut dom, Tag::Span, Vec::new(), Some(item));
+        }
+        for query in [
+            "li:nth-child(odd):not(.hidden)",
+            "li.row:not([hidden]) > button.active",
+        ] {
+            for _ in 0..3 {
+                let start = std::time::Instant::now();
+                for _ in 0..25 {
+                    let ids = query_nodes(&dom, Some(list), query, true, false);
+                    assert_eq!(
+                        ids.len(),
+                        if query.ends_with(".active") {
+                            100
+                        } else {
+                            1000
+                        }
+                    );
+                }
+                std::eprintln!("list {query} {:?}", start.elapsed());
+            }
         }
         let query = "ul.items > li.row > button.action.active";
         for (root, all) in [(None, true), (Some(list), true), (Some(list), false)] {
@@ -673,7 +720,10 @@ mod tests {
         let query = "span, .hit, p";
         // An element matching more than one group appears only once.
         assert_eq!(query_nodes(&dom, Some(root), query, false, false), vec![a]);
-        assert_eq!(query_nodes(&dom, Some(root), query, true, false), vec![a, b]);
+        assert_eq!(
+            query_nodes(&dom, Some(root), query, true, false),
+            vec![a, b]
+        );
         dom.append_child(root, a);
         assert_eq!(query_nodes(&dom, Some(root), query, false, false), vec![b]);
         dom.remove_child(root, b);
@@ -696,19 +746,93 @@ mod tests {
         let inner = el(&mut dom, Tag::P, vec![attr("id", id)], Some(shadow));
         let outer = el(&mut dom, Tag::P, vec![attr("id", id)], Some(body));
         assert_eq!(query_nodes(&dom, None, id, false, true), vec![outer]);
-        assert_eq!(query_nodes(&dom, Some(shadow), id, false, true), vec![inner]);
+        assert_eq!(
+            query_nodes(&dom, Some(shadow), id, false, true),
+            vec![inner]
+        );
         assert_eq!(query_nodes(&dom, Some(body), "*", true, false), vec![outer]);
-        assert_eq!(query_nodes(&dom, Some(shadow), "*", true, false), vec![inner]);
+        assert_eq!(
+            query_nodes(&dom, Some(shadow), "*", true, false),
+            vec![inner]
+        );
         assert!(query_nodes(&dom, None, "  ", false, false).is_empty());
     }
 
     #[test]
+    fn scoped_groups_keep_quoted_delimiters_and_child_chains() {
+        let dom = crate::html::parse(
+            r#"<section><div><p title="ö, ] > )">one</p><p hidden>two</p></div><p>three</p></section>"#,
+        );
+        let scope = find_all(&dom, "section")[0];
+        let rows = find_all(&dom, "p");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            query_nodes(&dom, Some(scope), ":scope > p", true, false),
+            vec![rows[2]]
+        );
+        assert_eq!(
+            query_nodes(
+                &dom,
+                Some(scope),
+                ":scope > div > p:not([hidden], .skip)",
+                true,
+                false
+            ),
+            vec![rows[0]]
+        );
+        assert_eq!(
+            find_all(
+                &dom,
+                r#"p:is([title="ö, ] > )"], section > p), p:where(.none, [title])"#
+            ),
+            vec![rows[0], rows[2]]
+        );
+        assert!(matches_selector(
+            &dom,
+            rows[1],
+            ":scope:not(:where(.skip, [title]))"
+        ));
+        assert!(find_all(&dom, "div:unsupported(.skip)").is_empty());
+        assert!(find_all(&dom, "p:nth-child(").is_empty());
+    }
+
+    #[test]
+    fn wide_lists_rebuild_positions_after_moves_and_ignore_text_and_shadow() {
+        let mut dom = Dom::new();
+        let root = el(&mut dom, Tag::Ul, Vec::new(), None);
+        let mut rows = Vec::new();
+        for _ in 0..40 {
+            dom.add_node(NodeType::Text(String::from(" ")), Some(root));
+            rows.push(el(&mut dom, Tag::Li, Vec::new(), Some(root)));
+        }
+        el(
+            &mut dom,
+            Tag::Div,
+            vec![attr("\0shadow", "open")],
+            Some(root),
+        );
+        assert_eq!(
+            find_all(&dom, "li:nth-child(2), li:nth-last-child(2)"),
+            vec![rows[1], rows[38]]
+        );
+        dom.get_mut(root).children.swap(1, 79);
+        assert_eq!(
+            find_all(&dom, "li:first-child, li:last-child"),
+            vec![rows[39], rows[0]]
+        );
+    }
+
+    #[test]
     fn child_positions_skip_text_and_select_distinct_descendants() {
-        let dom = crate::html::parse("<ul> <li><b>1</b></li> <li><b>2</b></li> <li><b>3</b></li></ul>");
+        let dom =
+            crate::html::parse("<ul> <li><b>1</b></li> <li><b>2</b></li> <li><b>3</b></li></ul>");
         let rows = find_all(&dom, "li b");
         assert_eq!(rows.len(), 3);
         assert_eq!(find_all(&dom, "li:nth-child(2) b"), vec![rows[1]]);
-        assert_eq!(find_all(&dom, "li:nth-child(2n + 1) b"), vec![rows[0], rows[2]]);
+        assert_eq!(
+            find_all(&dom, "li:nth-child(2n + 1) b"),
+            vec![rows[0], rows[2]]
+        );
         assert_eq!(find_all(&dom, "li:nth-child(-n + 2) b"), rows[..2]);
         assert_eq!(find_all(&dom, "li:nth-last-child(1) b"), vec![rows[2]]);
         assert_eq!(find_all(&dom, "li:last-child b"), vec![rows[2]]);

@@ -6,6 +6,25 @@ use alloc::{
     vec::Vec,
 };
 
+/// XIDs carry the base granted in SetupSuccess plus a client-local ID.
+/// Only queries and raster requests resolve a foreign drawable. In
+/// particular never treat a graphics context or an atom as a window.
+pub(super) const RESOURCE_MASK: u32 = 0x1f_ffff;
+
+pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
+    if request.len() < 8 || !matches!(request[0], 3 | 14 | 15 | 38 | 70 | 72 | 73) {
+        return None;
+    }
+    let base = id(request, 4) & !RESOURCE_MASK;
+    (base != 0).then_some(base)
+}
+
+pub(super) fn valid_allocation(request: &[u8], base: u32) -> bool {
+    request.len() < 8
+        || !matches!(request[0], 1 | 45 | 53 | 55 | 94)
+        || id(request, 4) & !RESOURCE_MASK == base
+}
+
 pub(super) fn word(data: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([data[offset], data[offset + 1]])
 }
@@ -129,6 +148,45 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Each LXE display covers the primary monitor and exposes one desktop.
+    /// Populate EWMH before the first request (including only-if-exists
+    /// atom queries). Use stable atom IDs when the desktop insets change.
+    pub(super) fn set_desktop(&mut self, screen: (u32, u32), area: (u32, u32, u32, u32)) {
+        const CARDINAL: u32 = 6;
+        const ATOM: u32 = 4;
+        let (w, h) = screen;
+        let (x, y, aw, ah) = area;
+        let work = if aw > 0 && ah > 0 && x < w && y < h {
+            [x, y, aw.min(w - x), ah.min(h - y)]
+        } else {
+            [0, 0, w, h]
+        };
+        let mut set = |name: &[u8], kind, values: &[u32]| {
+            let atom = self.atom(name).unwrap_or_else(|| {
+                let next = (PREDEFINED.len() + self.atoms.len()) as u32;
+                self.atoms.push(name.to_vec());
+                next
+            });
+            self.properties.insert(
+                (1, atom),
+                Property {
+                    kind,
+                    format: 32,
+                    bytes: values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                },
+            );
+            atom
+        };
+        let supported = [
+            set(b"_NET_NUMBER_OF_DESKTOPS", CARDINAL, &[1]),
+            set(b"_NET_CURRENT_DESKTOP", CARDINAL, &[0]),
+            set(b"_NET_DESKTOP_VIEWPORT", CARDINAL, &[0, 0]),
+            set(b"_NET_DESKTOP_GEOMETRY", CARDINAL, &[w, h]),
+            set(b"_NET_WORKAREA", CARDINAL, &work),
+        ];
+        set(b"_NET_SUPPORTED", ATOM, &supported);
+    }
+
     fn atom(&self, name: &[u8]) -> Option<u32> {
         PREDEFINED
             .iter()
@@ -375,10 +433,14 @@ fn keysyms(code: usize) -> (u32, u32) {
         66 => 0xffe5,
         105 => 0xffe4,
         108 => 0xffea,
+        110 => 0xff50,
         111 => 0xff52,
+        112 => 0xff55,
         113 => 0xff51,
         114 => 0xff53,
+        115 => 0xff57,
         116 => 0xff54,
+        117 => 0xff56,
         119 => 0xffff,
         _ => 0,
     };

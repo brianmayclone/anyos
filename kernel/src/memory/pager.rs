@@ -124,11 +124,6 @@ pub fn dontneed(addr: u64, len: u64) -> Result<(), swap::SwapError> {
         // before clearing them, never zero another process's snapshot.
         for page in (addr..end).step_by(FRAME_SIZE) {
             let va = VirtAddr::new(page);
-            if vm::read_pte(va) & vm::PTE_COW != 0
-                && vma::with_swap(pd, |m| m.includes(page)) == Some(true)
-            {
-                vm::handle_cow_fault(page, false);
-            }
             vma::with_swap(pd, |m| {
                 if !m.includes(page) {
                     return Err(swap::SwapError::NotFound);

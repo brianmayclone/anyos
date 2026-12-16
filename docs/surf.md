@@ -49,8 +49,9 @@ asynchronous measurement pairs per round. Read the score and uncertainty
 from the benchmark result page. The measured iteration total excludes
 time outside those rounds.
 
-[Run 128](revision-x86_64.md#speedometer-31) scored **1.57 ± 0.082**
-on four virtual CPUs, 4 GiB of RAM and standard VGA at 1024 × 768.
-All 580 pairs were present. The result gauge was partly clipped.
-The run used no GPU acceleration and included concurrent host activity.
-It leaves the target score of 10 open.
+[Runs 128–130](revision-x86_64.md#speedometer-31) scored **1.57 ± 0.082**,
+**1.45 ± 0.098** and **1.26 ± 0.087** on four virtual CPUs, 4 GiB of RAM
+and standard VGA at 1024 × 768. Each completed all 580 pairs. The result
+gauge was partly clipped. Other guests and builds overlapped the tests.
+The isolated selector and JavaScript timings improved, while the latest
+end-to-end scores declined. The target score of 10 remains open.

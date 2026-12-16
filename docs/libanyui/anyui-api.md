@@ -995,7 +995,15 @@ ContextMenu::new(items: &str) -> Self       // Pipe-separated: "Cut|Copy|Paste"
 fn on_item_click(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 ```
 
-Attach to a control with `control.set_context_menu(&menu)`.
+Attach to a control with `control.set_context_menu(&menu)`. A standalone
+`-` creates a separator. Prefix a disabled item with `\x1D`. The Up and
+Down keys skip disabled entries and separators. Home and End select the
+first and last available commands. Enter or Space activates the highlighted
+command, and Escape closes the popup.
+
+Text input controls, including `TextEditor`, provide Cut, Copy, Paste and
+Select All when the application supplies neither a menu nor a context-menu
+callback. Read-only editors disable Cut and Paste.
 
 ### TableView
 
@@ -1156,11 +1164,29 @@ FileDialog::save_file(default_name: &str) -> Option<String>  // Save file dialog
 FileDialog::create_folder() -> Option<String>          // Create new folder
 ```
 
-Returns `None` if cancelled, `Some(path)` if confirmed.
+The picker starts in the process working directory. Its sidebar shows system
+locations and recent folders when the window is wide enough. Directory
+entries use the full-name API, including names longer than 56 bytes.
+Double-click a folder to navigate into it. Home, End, Page Up and Page Down move the
+selection. Enter opens the selection or submits the focused name field.
+`open_folder` accepts the current directory when no entry is selected.
+Escape and the window close button return `None`. Confirmation returns
+`Some(path)`.
+
+`save_file` selects a path. The caller handles overwrite policy and writes
+the data. `create_folder` creates the directory before returning. Paths
+longer than 256 bytes produce an inline error and leave the dialog open.
 
 ### MessageBox
 
-Modal message dialog.
+The modal message dialog wraps UTF-8 text, preserves explicit newlines
+and scrolls long messages. Its primary button starts focused. Enter,
+Space, Escape or closing the window dismisses the dialog.
+
+The WXE host uses these file pickers too. Its Win32 message boxes keep
+the requested button order, accent the default action and scroll long
+messages above the action row. Escape only closes a box when the requested
+Win32 button set allows cancellation.
 
 ```rust
 pub enum MessageBoxType {
@@ -1172,6 +1198,12 @@ pub enum MessageBoxType {
 MessageBox::show(msg_type: MessageBoxType, text: &str, button_text: Option<&str>)
 // button_text = None uses "OK"
 ```
+
+Run the host checks with `rustc --edition 2021 --test tests/anyui_modal.rs -o build/anyui-modal && build/anyui-modal`.
+For a full guest check, build the UEFI image and run `python3 tests/graphics/dialogs.py`
+on a KVM host with Pillow and QEMU. The test uses an offline snapshot and
+records the Notepad open, save and popup interactions in
+`build/diagnose/dialogs`.
 
 ---
 
@@ -1610,6 +1642,9 @@ win.on_key_down(|e| {
 ```rust
 fn set_blur_behind(window: &impl Widget, radius: u32)     // Frosted glass (0=disable)
 fn screen_size() -> (u32, u32)                             // Display dimensions (logical pixels)
+fn work_area() -> (u32, u32, u32, u32)                   // x, y, width, height in logical pixels
+// work_area() excludes the menu bar and dock on the primary display when
+// visible. Older compositors return the full logical display rectangle.
 fn show_notification(title: &str, message: &str, icon: Option<&[u32; 256]>, timeout_ms: u32)
                                                            // title max 64 bytes, message max 128 bytes, 0=default 5s
 ```

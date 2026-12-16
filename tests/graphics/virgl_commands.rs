@@ -11,6 +11,8 @@ const VIRGL_CCMD_SET_SUB_CTX: u32 = 28;
 const VIRGL_CCMD_DESTROY_SUB_CTX: u32 = 30;
 #[path = "../../drivers/gpu/virgl/src/commands.rs"]
 mod commands;
+#[path = "../../drivers/gpu/virgl/src/targets.rs"]
+mod targets;
 use commands::{inline_write, CmdBuf, SUBMIT_WORDS};
 
 thread_local! {
@@ -358,4 +360,31 @@ fn compute_mode_routes_explicit_and_implicit_submissions() {
     cmd.push_cmd(8, 0, 0);
     assert_eq!(cmd.submit(), 0);
     BATCHES.with_borrow(|b| assert_eq!(b.len(), 2));
+}
+
+#[test]
+fn compute_input_coordinates_are_texels_and_strides_are_bytes() {
+    let mut cmd = CmdBuf::new();
+    let data: Vec<u32> = (0..384 * 8 * 4)
+        .map(|v| (v as f32 - 3.25).to_bits())
+        .collect();
+    assert!(commands::inline_input(&mut cmd, 22, &data, 384, 8));
+    assert_eq!(
+        &cmd.words[1..12],
+        &[22, 0, 0, 6144, 49152, 0, 0, 0, 384, 8, 1]
+    );
+    assert_eq!(&cmd.words[12..], &data);
+    BATCHES.with_borrow(|b| assert!(b.is_empty()));
+    assert_eq!(cmd.submit(), 0);
+    for (w, h) in [(0, 0), (384, 7), (384, 9), (u32::MAX, u32::MAX)] {
+        assert!(!commands::inline_input(&mut cmd, 22, &data, w, h));
+    }
+    assert!(!commands::inline_input(
+        &mut cmd,
+        22,
+        &vec![0; 4 * 4096],
+        4096,
+        1
+    ));
+    assert!(cmd.words.is_empty());
 }

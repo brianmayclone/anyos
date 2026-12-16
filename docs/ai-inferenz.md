@@ -15,23 +15,42 @@ python3 tests/ai/qwen.py /path/to/qwen2.5-0.5b-instruct-q8_0.gguf
 python3 tests/ai/qwen.py /path/to/qwen2.5-coder-1.5b-instruct-q8_0.gguf --host-gpu nvidia --draft
 ```
 
-Einzelmessungen im anyOS-Gast mit KVM und geteilter RTX 5090. Die Zeit
-enthält den Prompt und beim GPU-Pfad auch Upload und Prüfung. Das Lesen
-der Modelldatei ist ausgenommen. Der GPU-Pfad kombiniert Fragmentshader
-für geeignete Matrix-Vektor-Produkte mit CPU-Berechnungen.
+### Wiederholte Anfragen auf der RTX 5090
 
-| Modell und Ausgabe | Gast-RAM | CPU | GPU und CPU | Projektionen auf der GPU |
-|---|---:|---:|---:|---:|
-| 0.5B, Paris | 4 GiB | 477 ms | 3.066 ms | 2.162 / 2.162 |
-| Coder 1.5B, Paris | 8 GiB | 1.641 ms | 4.890 ms | 4.202 / 4.202 |
-| Coder 1.5B, 24 Tokens einer Rust-Antwort | 8 GiB | 5.107 ms | 14.783 ms | 7.024 / 7.024 |
+Der Test verwendet vier KVM-vCPUs, 8 GiB Gast-RAM, VirGL und eine
+geteilte NVIDIA GeForce RTX 5090. Qwen2.5-Coder 1.5B Q8_0 liegt als
+`/q.gguf` auf der privaten Testplatte. Diese Befehle im Gast beantworten
+dieselbe Frage je viermal.
 
-Die Ausgaben stimmten jeweils überein. Eine Wiederholung auf dem
-Stand `cd702b3bf` bestätigte alle 7.024 Projektionen der längeren
-Antwort und die 24 Referenz-Tokens. Dabei benötigte die CPU 3.292 ms
-und der gemischte Pfad 7.704 ms. Bei diesen kurzen Anfragen war
-die CPU schneller. Die Messung erlaubt keine Aussage über den Durchsatz
-bei langen Antworten oder dauerhaft geladenen Gewichten.
+```text
+ai bench-chat --cpu /q.gguf 24 write a rust function to add two integers
+ai bench-chat --gpu /q.gguf 24 write a rust function to add two integers
+```
+
+| Pfad | Erste Antwort | Drei weitere Antworten | Ausgabe-Tokens/s bei geladenem Modell |
+|---|---:|---|---:|
+| CPU mit AVX2/FMA | 2.614 ms | 2.638, 2.869 und 2.626 ms | 8,85 |
+| VirGL-Fragmentshader und CPU | 2.447 ms | 710, 690 und 696 ms | 34,35 |
+
+Die Uhr startet nach dem Laden der Datei. Die erste GPU-Anfrage enthält
+Gewichtstransfer, Übersetzung der Shader und CPU-Gegenprüfung. Jede
+Antwort beginnt mit einem leeren KV-Cache. Der Durchsatz ist die Zahl
+der erzeugten Tokens geteilt durch die Summe der drei Folgezeiten,
+einschließlich der erneuten Verarbeitung von jeweils 27 Prompt-Tokens.
+Die CLI zeigt nur den ganzzahligen Anteil an.
+
+Alle acht Ausgaben stimmten mit der 24-Token-Referenz überein. Je Antwort
+erledigten 560 Gruppenaufrufe und 3.244 Einzelaufrufe alle 7.024 geeigneten
+Projektionen. Die CPU übernimmt unter anderem die restlichen kleinen
+Projektionen und die Attention-Berechnung. Der QEMU-Grafikprozess belegte
+bei einer Stichprobe 1.884 MiB auf der RTX. Der Test verwendet weder CUDA
+noch einen exklusiven Zugriff auf die Karte.
+
+Bei der kurzen Antwort „Paris“ war der Kaltstart mit der CPU schneller
+(1.294 gegenüber 3.332 ms). Die Ergebnisse hängen von Frage, Modell und
+Auslastung ab. Auf dem früheren Stand `cd702b3bf` benötigte dieselbe
+24-Token-Antwort beim ersten Aufruf 3.292 ms auf der CPU und 7.704 ms
+auf dem gemischten Pfad. Für diesen Stand liegen keine Warmzeiten vor.
 
 ## Ausprobieren
 
@@ -130,7 +149,18 @@ Unterstützt werden die [Initialisierung](https://modelcontextprotocol.io/specif
 `ai tools` zeigt die Werkzeuge. `ai mcp` startet den Server mit dem
 Beispielmodell. `ai mcp /Pfad/zum/Modell.gguf` hält das ausgewählte Modell
 für die Lebensdauer der Verbindung im Speicher. Jede Anfrage beginnt mit
-einem leeren KV-Cache. Der Server stellt drei Werkzeuge zur Verfügung.
+einem leeren KV-Cache. Die Voreinstellung misst CPU und GPU je Matrixform
+und Gruppengröße. Mit `ai mcp --cpu /q.gguf` bleibt die Inferenz auf der
+CPU. `ai mcp --gpu /q.gguf` erlaubt bis zu 2 GiB für Gewichte und verlangt,
+dass jede Anfrage alle geeigneten Projektionen auf der GPU ausführt.
+Fehlende GPU-Unterstützung oder eine fehlgeschlagene Gegenprüfung führt
+bei dieser Option zu einer Fehlermeldung im Werkzeugergebnis. Der
+Aufruf `ai selftest --gpu /q.gguf` prüft zwei Anfragen über denselben
+MCP-Prozess. Mit Qwen2.5-Coder 1.5B Q8_0 und geteilter RTX 5090 dauerte
+die erste kurze Antwort 2.475 ms und die zweite 264 ms. Beide ergaben
+„Paris“. Bei der Wiederholung des 24-Token-Tests dauerten drei warme
+Antworten 2.352 ms auf der GPU mit CPU-Unterstützung und 8.173 ms allein
+auf der CPU. Der Server stellt drei Werkzeuge zur Verfügung.
 
 | Werkzeug | Funktion |
 |---|---|

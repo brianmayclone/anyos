@@ -5,7 +5,7 @@
 //! `libanyui_client` so GUI apps don't have to depend on this module
 //! directly.
 //!
-//! All functions here are compositor-only on the kernel side
+//! The display syscalls are compositor-only on the kernel side
 //! (`is_compositor()` check) — calling them from a non-compositor
 //! process returns an error.
 
@@ -15,6 +15,41 @@ use crate::raw::{
     SYS_DISPLAY_SET_LAYOUT, SYS_REGISTER_DISPLAY_OWNER,
 };
 use crate::Vec;
+
+/// The second reserved u32 of the uisys export header follows the DPI
+/// percentage. Four logical insets fit into one aligned update. Bit 7 of
+/// the top byte marks a published value, even with no visible desktop bars.
+const UISYS_BASE: u64 = 0x0400_0000;
+const WORK_AREA_OFFSET: u32 = 0x18;
+
+pub fn publish_primary_insets(left: u32, top: u32, right: u32, bottom: u32) {
+    let value = u32::from_le_bytes([
+        left.min(255) as u8,
+        top.min(127) as u8 | 0x80,
+        right.min(255) as u8,
+        bottom.min(255) as u8,
+    ]);
+    crate::dll::set_dll_u32(UISYS_BASE, WORK_AREA_OFFSET, value);
+}
+
+/// Read the compositor's primary working rectangle in logical pixels.
+/// The shared page is mapped for GUI applications. Older compositors leave
+/// the header word zero, so the caller can provide a compatible fallback.
+pub fn primary_work_area(width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let ptr = (UISYS_BASE as usize + WORK_AREA_OFFSET as usize) as *const u32;
+    let [left, top, right, bottom] = unsafe { core::ptr::read_volatile(ptr) }.to_le_bytes();
+    if top & 0x80 == 0 {
+        return None;
+    }
+    let x = u32::from(left).min(width.saturating_sub(1));
+    let y = u32::from(top & 0x7f).min(height.saturating_sub(1));
+    let w = width.saturating_sub(x + u32::from(right)).max(1);
+    let h = height.saturating_sub(y + u32::from(bottom)).max(1);
+    Some((x, y, w, h))
+}
 
 /// Per-output info as returned by `SYS_DISPLAY_LIST`. Wire-compatible
 /// with the kernel `DisplayInfoFfi`.

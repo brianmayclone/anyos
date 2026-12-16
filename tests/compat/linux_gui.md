@@ -43,11 +43,25 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   and absolute futex timeouts. The channel capacity test opens 96 concurrent
   Unix stream pairs, writes a distinct two-byte payload to each, then closes
   and drains them in reverse order. It repeats this four times to exercise
-  slot reuse. Fresh images run it automatically.
+  slot reuse. It also checks edge-triggered readiness after draining and
+  immediately refilling a pipe or Unix socket. A nonblocking stream write
+  uses the remaining queue space, while pipes and packets retain atomic
+  writes. A restricted guest without a default route must report
+  `ENETUNREACH` for off-link UDP connect, sendto and sendmsg. A subsequent
+  loopback connect must succeed. Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.
 * `inotify.c` checks directory and one-shot watches, readiness and a shared
   queue across duplicated descriptors, short reads, rename cookies and removal.
+* Pass `--bulk-test` on image creation and replay to run
+  [the XCB presenter test](linux_x11_bulk.c). The build host needs XCB
+  headers and libxcb. The guest uses Debian's libxcb from the viewers'
+  dependencies. The primary connection creates a 960 × 640 window and
+  receives keyboard input. A second connection queries the window and
+  delivers three 2,457,600-byte frames over loopback. Each frame exceeds
+  the TCP receive buffer. The desktop must show at least 98% of each
+  frame in red, blue and red order. The remaining area accounts for
+  rounded corners and the desktop dock.
 * The guest installs the unmodified Debian viewers with LXE. Each must
   display the red checkerboard, accept a key to switch to blue, switch back
   and exit normally on **Q**. The test checks each frame on the actual
@@ -63,11 +77,40 @@ window properties, focus changes, pointer and keyboard events.
 ConfigureWindow can resize native windows and canvases. Resizing preserves
 overlapping rows and fills new areas with the window background.
 Unknown windows and unsupported core opcodes return protocol errors.
-The server does not yet share selections or window hierarchies between
-clients. X11 extensions and arbitrary toolkit hierarchies remain out of scope.
+A helper connection can query a window and paint rectangles or upload
+images to another connection's drawable. The server routes by XID and
+retains the requester's reply sequence and graphics context. Selections
+and window hierarchies remain separate. GLX has a dedicated test below.
+Other X11 extensions and arbitrary toolkit hierarchies have limited support.
 
 Inotify currently observes selected LXE file operations by path. It does not track arbitrary native writes,
 hard-link aliases or watches through all renames.
+
+## Linux GLX under LXE
+
+The [GLX client](linux_glx.c) needs Xlib and OpenGL development headers
+and libraries on the build host (`libx11-dev libgl-dev libglx-dev` on
+Debian). It runs only in the guest, using Debian's `libgl1`,
+`libglx-mesa0` and `libgl1-mesa-dri`.
+
+```sh
+python3 tests/compat/linux_glx.py --pbuffer --output build/lxe-glx
+python3 tests/compat/linux_glx.py --image build/lxe-glx/guest.img --pbuffer \
+    --output build/lxe-glx-replay
+```
+
+The client queries GLX, selects a visual and creates a double-buffered
+context. It clears the back buffer to red, checks a pixel with
+`glReadPixels`, swaps, then checks the front buffer using `XGetImage`.
+The harness checks the color of the visible desktop window, sends Space,
+repeats the checks in blue and verifies a clean exit. The `--pbuffer`
+option also draws into a 64 × 48 offscreen surface and checks its last
+pixel. The standard VGA guest reported GLX 1.4 and Mesa llvmpipe with
+LLVM 15.0.6. This is CPU rendering even when `glXIsDirect` returns true.
+
+A separate [indirect GLX test](../../docs/lxe/glx.md) sends OpenGL
+commands from Linux Mesa to the anyOS driver and verifies a colored
+triangle, front-buffer readback and keyboard handling on shared VirGL.
 
 ## Google Chrome and ELF allocation regression
 
@@ -76,14 +119,20 @@ The package is only unpacked inside the private guest. The launcher drops
 UID and GID to 1000 and uses a new temporary profile. It loads a local
 file containing two colored blocks. The test checks their presence on
 the actual desktop and sends Space to change the red block to blue via
-JavaScript. Old images with an empty `/opt/blank.html` must be restaged
-to verify this interaction. The launch uses no sandbox opt-out flags.
+JavaScript. With `--demo`, the test follows a link to a second local page
+in the same tab, types `lxe` into a project search field, checks a canvas
+redraw, scrolls to the totals and returns to the filtered chart. Restage
+older images to update `/opt/launch`, `/opt/blank.html`, `/opt/demo.html`
+and `/opt/webgl.html`.
+The launch uses no sandbox opt-out flags. The default allows Chrome to
+choose its graphics backend. Use `--software` to explicitly request
+`--disable-gpu` for a separate diagnostic run.
 
 ```sh
 python3 tests/compat/linux_chrome.py --chrome-deb /path/to/google-chrome-stable_current_amd64.deb \
     --output build/lxe-chrome --namespace-test --version-only --repeat 4
 python3 tests/compat/linux_chrome.py --image build/lxe-chrome/guest.img \
-    --output build/lxe-chrome-gui --namespace-test
+    --output build/lxe-chrome-gui --namespace-test --demo
 cargo test --manifest-path libs/libzip/Cargo.toml --features host --offline --locked \
     --target-dir build/lxe-zip --lib
 ```
@@ -98,29 +147,40 @@ happen outside the temporary address-space switch. Archive file I/O is
 chunked separately at 1 MiB.
 
 The version-only test passed twice in one VM with Linux exit code zero.
-The sandboxed launch now progresses through the user/PID namespace
-handshake, the Zygote helper, profile initialization and connection
-to the LXE X11 display. With `LXE_X11_TRACE=1` at build time, the guest
-log records CreateWindow, MapWindow, first presentation of a 1004 × 748
-window titled `Untitled - Google Chrome`, ConfigureWindow and SetInputFocus.
-The version, namespace and SQLite checks passed in subsequent runs. The
-window still lacked page content. The GPU subprocess reached ANGLE, which
-reported a missing `libGL.so.1` on the standard VGA test image. A separate
-failure during channel creation coincided with exhaustion of all 64
-anonymous pipes. An isolated socket-pair test reproduced that ceiling at
-32 duplex pairs. These observations refer to the guest with the original
-64-pipe table.
+With a 4-vCPU, 6 GiB standard VGA guest, Chrome also completed the local
+page, keyboard, navigation, canvas and scrolling checks. The guest installed
+Debian's libGL, Mesa GLX and fontconfig packages and ran `fc-cache`.
+The log from a build with `LXE_X11_TRACE=1` shows ANGLE issuing GLX
+requests. These checks cover local pages in a disposable guest. They do
+not measure hardware acceleration or browsing external sites.
+
+For a separate WebGL diagnostic, run
+
+```sh
+python3 tests/compat/linux_chrome.py --image build/lxe-chrome/guest.img \
+    --output build/lxe-chrome-webgl --webgl
+```
+
+The [WebGL page](chrome_webgl.html) requests WebGL 2 and falls back to
+WebGL 1, reports the renderer, checks red and blue pixels with
+`gl.readPixels` and presents both colors on the desktop. On the standard
+VGA guest, ANGLE identified Mesa llvmpipe and OpenGL 4.5. Chrome 159
+reported `WebGL2 blocklisted` and `WebGL1 blocklisted` before context
+creation, so this diagnostic **fails** before drawing. The separate
+Linux GLX client still passed. The test keeps Chrome's default graphics
+policy and records any context creation failure on the desktop.
+
+An earlier Chrome launch stalled after opening its window. Diagnostics
+showed blocked IPC, an exhausted 64-pipe table and repeated DNS datagram
+attempts with no route in the restricted guest. The latter triggered
+ARP resolution for 0.0.0.0 and returned a retryable error. LXE now
+reports the unreachable route immediately.
 
 The updated kernel has a shared limit of 320 directions. The four rounds
 of 96 simultaneous pairs passed. A separate three-round saturation test
 held 101 ordinary pipes open while a child created 109 duplex pairs. An
 attempt to allocate one more pair failed, and the final single pipe still
 succeeded. After cleanup the parent opened 126 new pairs in each round.
-The first Chrome retest with the larger table timed out waiting for the
-colored page marker.
-The GUI test **still fails**. It checks crash reports even
-after the compositor first presents and requires rendered content plus
-keyboard interaction. Full Linux sandbox compatibility remains unverified.
 
 ### Current isolation limits
 
@@ -136,11 +196,13 @@ keyboard interaction. Full Linux sandbox compatibility remains unverified.
   private address-space snapshot. General CLONE_VM semantics remain
   unsupported. Unimplemented namespace combinations are rejected.
   Linux seccomp filters, network namespaces and setuid sandbox helpers
-  remain unsupported. Keep these tests in the isolated guest.
-* SCM_RIGHTS supports a maximum of 32 descriptors per Unix SEQPACKET
-  message. Only newer packet socketpairs may travel over an older pair
-  to avoid cyclic references. Stream sockets may be passed as resources
-  but cannot carry ancillary data themselves.
+  remain unsupported. Chrome's graphics context diagnostic reported
+  `Sandboxed = no`. Keep these tests in the isolated guest.
+* SCM_RIGHTS supports up to 32 descriptors per Unix stream or SEQPACKET
+  message. The kernel checks queued socket dependencies for cycles.
+  On stream sockets, descriptors accompany the first byte of a sendmsg.
+  Read-only procfs memory statistics (`statm` and `status`) are transferable
+  only to the process they describe.
 * A multithreaded private anonymous MADV_DONTNEED operation clears live
   pages in place. It does not release those frames while sibling threads
   are active. Single-threaded reclamation still releases private pages.

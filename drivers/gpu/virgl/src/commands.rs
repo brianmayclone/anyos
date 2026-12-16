@@ -164,6 +164,45 @@ pub(super) fn prefer_rect(width: u32, height: u32, w: u32, h: u32) -> bool {
     h <= 4 * rows && u64::from(w) * u64::from(h) * 4 <= u64::from(width) * u64::from(height)
 }
 
+/// Keep small RGBA32F activation vectors in the draw's command buffer.
+/// Larger transfers use normal DMA. Width is in texels, not scalar floats.
+pub(super) const INLINE_INPUT_BYTES: u32 = 48 * 1024;
+
+pub(super) fn inline_input(
+    cmd: &mut CmdBuf,
+    resource: u32,
+    data: &[u32],
+    width: u32,
+    height: u32,
+) -> bool {
+    if resource == 0
+        || data.is_empty()
+        || data.len() > (INLINE_INPUT_BYTES / 4) as usize
+        || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(data.len() as u32)
+    {
+        return false;
+    }
+    cmd.push_cmd(VIRGL_CCMD_RESOURCE_INLINE_WRITE, 0, 11 + data.len() as u32);
+    if cmd.failed {
+        return false;
+    }
+    cmd.words.extend_from_slice(&[
+        resource,
+        0,
+        0,
+        width * 16,
+        data.len() as u32 * 4,
+        0,
+        0,
+        0,
+        width,
+        height,
+        1,
+    ]);
+    cmd.words.extend_from_slice(data);
+    true
+}
+
 /// Encode packed ARGB rows. Unlike buffer updates, texture box coordinates
 /// are texels and the source stride is the packed row size in bytes.
 pub(super) fn inline_pixels(

@@ -51,6 +51,7 @@ struct Watch {
     data: [u8; 8],
     last: u32,
     writes: u64,
+    reads: u32,
     disabled: bool,
 }
 
@@ -262,6 +263,7 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
         data: [0; 8],
         last: 0,
         writes: 0,
+        reads: 0,
         disabled: false,
     };
     if op != 2 {
@@ -317,20 +319,23 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
                 continue;
             }
             let valid = scheduler::current_fd_get(w.fd).is_some_and(|e| e.kind == w.kind);
-            let (revents, writes) = if !valid {
-                (0, 0)
+            let (revents, writes, reads) = if !valid {
+                (0, 0, 0)
             } else if let FdKind::LinuxEvent { id } = w.kind {
-                counter_ready(id, w.mask as i16)
+                let (ready, writes) = counter_ready(id, w.mask as i16);
+                (ready, writes, 0)
             } else {
-                (io::linux_fd_poll_revents(w.kind, w.mask as i16), 0)
+                io::fd_readiness(w.kind, w.mask as i16)
             };
             let ready = revents as u32 & w.mask;
             let events = if w.mask & EDGE != 0 {
-                let previous = if writes != w.writes {
-                    w.last & !1
-                } else {
-                    w.last
-                };
+                let mut previous = w.last;
+                if writes != w.writes {
+                    previous &= !1; // EPOLLIN
+                }
+                if reads != w.reads {
+                    previous &= !4; // EPOLLOUT
+                }
                 ready & !previous
             } else {
                 ready
@@ -347,6 +352,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
                     && !a.disabled
                     && a.last == w.last
                     && a.writes == w.writes
+                    && a.reads == w.reads
             }) else {
                 continue;
             };
@@ -356,6 +362,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
             }
             active[i].last = ready;
             active[i].writes = writes;
+            active[i].reads = reads;
             if events == 0 {
                 continue;
             }

@@ -17,6 +17,17 @@ from compat.run import Guest, check
 from host_gpu import adapters, resolve
 
 
+def checked_command(guest, command, timeout):
+    """Match this terminal's child, including failures, then let the shell regain focus."""
+    print(command, flush=True)
+    guest.enter(command)
+    log = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), timeout)
+    check(log.endswith(b"code=0 ") and b"[FATAL]" not in log and b"[ERROR]" not in log,
+          f"{command} failed, see {guest.log}")
+    time.sleep(.65)
+    return log
+
+
 def verify(guest):
     # EGL headless has no HMP screen surface. Wait for login's first frame.
     guest.wait(rb"\[UEFI\] Framebuffer:")
@@ -39,16 +50,19 @@ def verify(guest):
     guest.wait(rb"first_present tid=" + tid + rb"\b|win=\d+ size=640x400", 15)
     guest.done = rb"lxe exit: tid=\d+ parent=" + tid + rb" code=0 "
     time.sleep(1)
-    log = guest.command("gpuinfo --test", 35)
+    log = checked_command(guest, "gpuinfo --test", 35)
     for line in log.splitlines():
-        if line.startswith((b"GPU backend", b"Compute ", b"2D ", b"Primary ", b"Ellipsoid ")):
+        if line.startswith((b"GPU backend", b"Compute ", b"2D ", b"Primary ", b"Ellipsoid ", b"Path tracing ")):
             print(line.decode(errors="replace"))
     check(b"fragment-dispatch=true" in log, "missing compute dispatch")
     check(b"2D source-over test=passed" in log, "alpha blend failed")
     for shape in (b"Primary sphere", b"Ellipsoid"):
         check(re.search(shape + rb" rays path=FragmentShader pixels=6144 .*mismatches=0\b", log),
               "unexpected ray result")
-    for fmt, size in ((b"F32", 74), (b"Q8_0", 74), (b"Q8_0", 8208), (b"Q8_0", 78), (b"Q8_0", 82)):
+    check(re.search(rb"Path tracing path=FragmentShader samples=8 pixels=49152 changes=[1-9]\d* mismatches=0\b", log),
+          "path sampling differs from CPU or hardware dispatch unavailable")
+    for fmt, size in ((b"F32", 74), (b"Q8_0", 74), (b"Q8_0", 8208), (b"Q8_0", 78),
+                      (b"Q8_0", 82), (b"Q8_0", 57456), (b"F32", 546)):
         check(b"Compute %s path=Some(Fragment) outputs=%d mismatches=0" % (fmt, size) in log,
               "unexpected matrix result")
     check(not re.search(rb"EXCEPTION:|Thread Crash Report|PANIC", guest.log.read_bytes()),
@@ -80,7 +94,7 @@ def qwen(guest, path, coder):
         command = f"ai infer {mode} {path} 8 {prompt}"
         # Match only this terminal's child and allow the shell to regain
         # focus before entering the next command, as for the longer prompt.
-        status = guest.command(command, 180)
+        status = checked_command(guest, command, 180)
         lines = status.replace(b"\r", b"").splitlines()
         for line in lines:
             if line.startswith(b"ai: "):
@@ -103,28 +117,43 @@ def qwen(guest, path, coder):
         reference = (b"Certainly! Below is a simple Rust function that takes two integers "
                      b"as input and returns their sum:\n\n```rust\nfn add")
         for mode in ("--cpu", "--gpu"):
-            out = guest.command(f"ai infer {mode} {path} 24 write a rust function to add two integers",
-                                180).replace(b"\r", b"")
-            check(b"ai: output=" + reference + b"\n" in out and b"ai: generated=24 " in out,
-                  "Qwen Coder continuation differs from llama.cpp")
-            used = 7024 if mode == "--gpu" else 0
-            check(f"gpu_projections={used} eligible=7024".encode() in out, "wrong backend")
+            out = checked_command(guest,
+                f"ai bench-chat {mode} {path} 24 write a rust function to add two integers",
+                240).replace(b"\r", b"")
             for line in out.splitlines():
                 if line.startswith(b"ai: "):
                     print(line.decode(errors="replace"))
+            check(b"ai: output=" + reference + b"\n" in out and b"ai: generated=24 " in out,
+                  "Qwen Coder continuation differs from llama.cpp")
+            used = 7024 if mode == "--gpu" else 0
+            check(f"ai: gpu_projections={4 * used} eligible=28096".encode() in out,
+                  "wrong projection total")
+            samples = re.findall(rb"ai: warm_run=(\d+) elapsed_ms=(\d+) gpu_projections=(\d+) "
+                                 rb"eligible=7024 gpu_batches=(\d+) gpu_gemv=(\d+)", out)
+            check(len(samples) == 3, "missing warm timing samples")
+            timing = re.search(rb"cold_ms=(\d+) runs=3 warm_ms=(\d+) tokens/s=(\d+)", out)
+            check(timing and int(timing[1]) > 0 and
+                  sum(int(sample[1]) for sample in samples) == int(timing[2]), "inconsistent timing")
+            for i, sample in enumerate(samples, 1):
+                run, elapsed, completed, batches, singles = map(int, sample)
+                check(run == i and elapsed > 0 and completed == used, "wrong execution path")
+                expected = (560, 3244) if used else (0, 0)
+                check((batches, singles) == expected, "wrong number of batched or single calls")
+    # The MCP server owns and reuses a single set of GPU weights. Its
+    # counters are checked per request, independently of earlier successes.
+    mcp = checked_command(guest, f"ai selftest --gpu {path}", 180).replace(b"\r", b"")
+    for line in mcp.splitlines():
+        if line.startswith(b"ai: "):
+            print(line.decode(errors="replace"))
+    responses = re.findall(rb"ai: MCP GPU run=(\d+) elapsed_ms=\d+ output=Paris\n", mcp)
+    check(responses == [b"1", b"2"] and b"ai: PASS resident MCP GPU" in mcp,
+          "resident MCP server failed Qwen GPU checks")
     print("PASS", "Qwen2.5-Coder-1.5B" if coder else "Qwen2.5-0.5B",
           "Instruct Q8_0 CPU and shared GPU")
 
 
-def forger(guest, ram, rate):
+def scanout(guest, ram):
     from PIL import Image
-    work = guest.log.parent
-    keys = {"/": "shift-7", ".": "dot", "-": "slash", " ": "spc"}
-    for char in "/Applications/Forger.app --showcase --fps-log":
-        guest.key("shift-" + char.lower() if char.isupper() else keys.get(char, char))
-    guest.key("ret")
-    guest.wait(rb"\[forger/fps\].*?hw=1 game=1 size=800x600", 40)
-    time.sleep(2)
     # HMP pmemsave can block the QEMU graphics thread. Sample the guest's
     # software scanout directly, including the compositor and window chrome.
     mapping = re.findall(rb"Framebuffer mapped to compositor at .*?"
@@ -136,6 +165,90 @@ def forger(guest, ram, rate):
         ram.seek(phys)
         return Image.frombytes("RGB", (1024, 768), ram.read(1024 * 768 * 4), "raw", "BGRX")
 
+    return framebuffer
+
+
+def glx_window(image, background):
+    """Find the GLX client by its clear color, independent of desktop placement."""
+    from PIL import ImageChops
+    width, height = 448, 256
+    channels = [plane.point([255 if abs(i - c) <= 4 else 0 for i in range(256)])
+                for plane, c in zip(image.split(), background)]
+    mask = ImageChops.multiply(ImageChops.multiply(*channels[:2]), channels[2])
+    if mask.histogram()[255] < width * height * 65 // 100:
+        return None
+    # Long runs exclude unrelated pixels in the wallpaper or the terminal.
+    runs = [divmod(match.start(), image.width)
+            for match in re.finditer(rb"\xff{100,}", mask.tobytes())]
+    if not runs:
+        return None
+    x = min(col for _, col in runs)
+    y = min(row for row, _ in runs)
+    if x + width > image.width or y + height > image.height:
+        return None
+    if mask.crop((x, y, x + width, y + height)).histogram()[255] < width * height * 65 // 100:
+        return None
+    # Check the displayed orientation and interpolation independently from GL readback.
+    for dx, dy, expected in ((112, 64, (191, 21, 43)), (336, 64, (21, 191, 43)),
+                             (224, 192, (21, 21, 213)), (224, 96, (85, 85, 85))):
+        rgb = image.getpixel((x + dx, y + height - 1 - dy))
+        if any(abs(a - b) > 10 for a, b in zip(rgb, expected)):
+            return None
+    return x, y
+
+
+def glx(guest, ram):
+    """Run the indirect Mesa client staged at /opt/glxgpu in the LXE rootfs."""
+    framebuffer = scanout(guest, ram)
+    start = guest.offset
+    guest.enter("lxe gui --indirect /opt/glxgpu")
+    done = guest.done.replace(b"code=0 ", rb"code=\d+ ")
+    failure = rb"GLXGPU_ERROR|EXCEPTION:|Thread Crash Report|KERNEL PANIC|" + done
+    for i, background in enumerate(((18, 46, 87), (153, 54, 24))):
+        marker = f"GLXGPU frame={i}".encode()
+        status = guest.wait(marker + b"|" + failure, 60)
+        if not status.endswith(marker):
+            framebuffer().save(guest.log.parent / f"glx-{i}-failed.png")
+            raise RuntimeError(f"GLX readback failed, see {guest.log}")
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            image = framebuffer()
+            where = glx_window(image, background)
+            if where is not None:
+                image.save(guest.log.parent / f"glx-{i}.png")
+                print("GLX frame", i, "visible at", where, flush=True)
+                break
+            time.sleep(.2)
+        else:
+            image.save(guest.log.parent / f"glx-{i}-failed.png")
+            raise TimeoutError(f"GLX frame {i} missing from the desktop, see {guest.log}")
+        guest.key("spc")
+    status = guest.wait(done, 30)
+    log = guest.log.read_bytes()[start:guest.offset]
+    launch = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)
+    check(status.endswith(b"code=0 ") and launch and
+          re.search(rb"lxe exit: tid=\d+ parent=" + launch[1] + rb" code=0 ", log) and
+          b"GLXGPU_OK" in log and b"GLXGPU_ERROR" not in log,
+          f"GLX client or launcher failed, see {guest.log}")
+    renderer = re.search(rb"GLXGPU indirect vendor=anyOS renderer=[^\r\n]*anyOS virgl[^\r\n]*", log)
+    check(renderer, "wrong or missing indirect GLX renderer")
+    timing = re.search(rb"GLXGPU swaps=120 elapsed_ms=\d+", log)
+    check(timing, "incomplete GLX swap sequence")
+    print(renderer[0].decode(errors="replace"))
+    print(timing[0].decode())
+    print("PASS Linux indirect GLX triangle, two readbacks and swaps, keys and clean exit")
+    time.sleep(.65)
+
+
+def forger(guest, ram, rate):
+    work = guest.log.parent
+    keys = {"/": "shift-7", ".": "dot", "-": "slash", " ": "spc"}
+    for char in "/Applications/Forger.app --showcase --fps-log":
+        guest.key("shift-" + char.lower() if char.isupper() else keys.get(char, char))
+    guest.key("ret")
+    guest.wait(rb"\[forger/fps\].*?hw=1 game=1 size=800x600", 40)
+    time.sleep(2)
+    framebuffer = scanout(guest, ram)
     begin = guest.log.stat().st_size
     sample = framebuffer()
     sample.save(work / "window.png")
@@ -190,6 +303,9 @@ def main():
     models = parser.add_mutually_exclusive_group()
     models.add_argument("--qwen", help="guest path to qwen2.5-0.5b-instruct-q8_0.gguf")
     models.add_argument("--qwen-coder", help="guest path to qwen2.5-coder-1.5b-instruct-q8_0.gguf")
+    parser.add_argument("--paths", action="store_true", help="render and open the 64-sample path preview")
+    parser.add_argument("--glx", action="store_true",
+                        help="test indirect Linux GLX with tests/compat/linux_glx_gpu.c installed as /opt/glxgpu")
     parser.add_argument("--forger", action="store_true", help="test and record Forger with ffmpeg")
     parser.add_argument("--capture-fps", type=int, choices=(30, 60), default=30)
     args = parser.parse_args()
@@ -199,7 +315,8 @@ def main():
     print(work, flush=True)
     print("Shared EGL", pci, vendor, chip, driver, node, flush=True)
     serial = work / "guest.log"
-    with tempfile.TemporaryDirectory(dir="/dev/shm" if args.forger else None) as tmp, \
+    capture = args.forger or args.paths or args.glx
+    with tempfile.TemporaryDirectory(dir="/dev/shm" if capture else None) as tmp, \
             socket.socket(socket.AF_UNIX) as sock:
         monitor = str(Path(tmp) / "monitor")
         memory = 8192 if args.qwen_coder else (4096 if args.qwen else 2048)
@@ -210,7 +327,7 @@ def main():
                "-drive", f"if=none,id=os,format=raw,snapshot=on,file={args.image}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
                "-serial", f"file:{serial}", "-monitor", f"unix:{monitor},server=on,wait=off"]
-        if args.forger:
+        if capture:
             ram = Path(tmp) / "ram"
             cmd.extend(["-object", f"memory-backend-file,id=ram,size={memory}M,mem-path={ram},share=on",
                         "-machine", "memory-backend=ram"])
@@ -225,10 +342,41 @@ def main():
                 sock.connect(monitor)
                 guest = Guest(proc, sock, serial, tcg=False)
                 verify(guest)
+                if args.glx:
+                    with ram.open("rb") as backing:
+                        glx(guest, backing)
                 if args.inference:
                     inference(guest, args.inference)
                 if args.qwen or args.qwen_coder:
                     qwen(guest, args.qwen or args.qwen_coder, bool(args.qwen_coder))
+                if args.paths:
+                    log = checked_command(guest, "gpuinfo --paths /tmp/scene.bmp", 60)
+                    line = re.search(rb"Path preview 480x320 samples=64 shader=64 elapsed_ms=\d+ file=/tmp/scene.bmp", log)
+                    check(line, "path preview did not use all 64 driver samples")
+                    print(line[0].decode())
+                    guest.enter("open /tmp/scene.bmp")
+                    started = guest.wait(rb"spawn: '/Applications/Image Viewer.app'|"
+                                         rb"\[permdialog\] entering event loop", 15)
+                    if started.endswith(b"entering event loop"):
+                        check(b"app_id='com.anyos.image-viewer'" in started,
+                              "unexpected permission dialog in snapshot")
+                        guest.key("ret")
+                        guest.wait(rb"spawn: '/Applications/Image Viewer.app'", 15)
+                    time.sleep(2)
+                    with ram.open("rb") as backing:
+                        preview = scanout(guest, backing)()
+                        preview.save(work / "paths.png")
+                        # Image Viewer centers the 480 x 320 BMP at native size.
+                        # Probe sky, emitter and diffuse sphere separately.
+                        for xy, expected in (((320, 277), (125, 165, 220)),
+                                             ((446, 317), (255, 238, 191)),
+                                             ((447, 410), (126, 81, 64))):
+                            rgb = preview.getpixel(xy)
+                            check(max(abs(a - b) for a, b in zip(rgb, expected)) <= 10,
+                                  f"unexpected path preview at {xy}: {rgb}")
+                    if args.forger:
+                        guest.key("alt-f4")
+                        time.sleep(1)
                 if args.forger:
                     with ram.open("rb") as backing:
                         forger(guest, backing, args.capture_fps)
@@ -238,7 +386,7 @@ def main():
                 proc.terminate()
                 proc.wait(timeout=10)
     check(before == resolve(pci, adapters()), "render node or driver changed")
-    print("PASS shared VirGL 2D, primary rays and 8516 projections")
+    print("PASS shared VirGL 2D, primary rays, 49152 path samples and 66518 projection outputs")
 
 
 if __name__ == "__main__":

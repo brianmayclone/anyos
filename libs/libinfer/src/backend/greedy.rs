@@ -20,7 +20,7 @@ pub(crate) struct Greedy<'a> {
 
 impl<'a> Greedy<'a> {
     pub(crate) fn prepare(w: &'a [u8], cols: usize, rows: usize) -> Option<Self> {
-        if !super::Cpu::detect().packed_logits
+        if !super::Cpu::detect().avx2_fma_f16c
             || !(32..=MAX_COLS).contains(&cols)
             || cols % 32 != 0
             || rows < 4096
@@ -65,7 +65,7 @@ impl<'a> Greedy<'a> {
     pub(crate) fn project(&self, backend: &mut Backend<'_>, x: &[f32], dst: &mut [f32]) {
         assert_eq!(x.len(), self.cols);
         assert_eq!(dst.len(), self.source.len() / (self.cols / 32 * 34));
-        if !backend.cpu.packed_logits {
+        if !backend.cpu.avx2_fma_f16c {
             return backend.gemv_q8(self.source, x, dst);
         }
         // SAFETY: the CPU backend selected AVX2/FMA/F16C after checking OS
@@ -78,6 +78,7 @@ impl<'a> Greedy<'a> {
             self.source,
             x,
             dst,
+            1,
             |x, dst, verify| {
                 if verify {
                     unsafe { (backend.cpu.q8)(self.source, x, dst) }

@@ -101,6 +101,7 @@ struct DockApp {
     bounce_items: Vec<(usize, u32)>,
     screen_width: u32,
     screen_height: u32,
+    scale_factor: u32,
     fb: Framebuffer,
     sys_sub: u32,
     has_gpu: bool,
@@ -160,11 +161,11 @@ anyos_std::global_app_state!(DockApp);
 /// Compute the dock window rectangle based on position and screen size.
 fn dock_window_rect(geom: &DockGeometry, screen_w: u32, screen_h: u32) -> (i32, i32, u32, u32) {
     match geom.position {
-        POS_LEFT => (0, 0, geom.total_h + TOOLTIP_EXTRA_W, screen_h),
-        POS_BOTTOM => (0, (screen_h - geom.total_h) as i32, screen_w, geom.total_h),
+        POS_LEFT => (0, 0, (geom.total_h + TOOLTIP_EXTRA_W).min(screen_w), screen_h),
+        POS_BOTTOM => (0, screen_h.saturating_sub(geom.total_h) as i32, screen_w, geom.total_h),
         _ => {
             // POS_RIGHT
-            let w = geom.total_h + TOOLTIP_EXTRA_W;
+            let w = (geom.total_h + TOOLTIP_EXTRA_W).min(screen_w);
             ((screen_w - w) as i32, 0, w, screen_h)
         }
     }
@@ -523,6 +524,7 @@ fn main() {
             bounce_items: Vec::new(),
             screen_width,
             screen_height,
+            scale_factor: anyui::theme::get_scale_factor(),
             fb,
             sys_sub,
             has_gpu,
@@ -743,6 +745,11 @@ fn main() {
 }
 
 fn tick() {
+    // Scale changes arrive on the UI event channel, separate from the
+    // resolution events we receive through the process subscription.
+    if anyui::theme::get_scale_factor() != app().scale_factor {
+        refresh_display_geometry();
+    }
     let a = app();
     let now = anyos_std::sys::uptime();
     let hz = anyos_std::sys::tick_hz().max(1);
@@ -1445,6 +1452,37 @@ fn reload_settings() {
     a.needs_redraw = true;
 }
 
+fn refresh_display_geometry() {
+    let (screen_w, screen_h) = anyui::screen_size();
+    let scale = anyui::theme::get_scale_factor();
+    let a = app();
+    if screen_w == 0 || screen_h == 0
+        || (screen_w, screen_h, scale) == (a.screen_width, a.screen_height, a.scale_factor)
+    {
+        return;
+    }
+    a.screen_width = screen_w;
+    a.screen_height = screen_h;
+    a.scale_factor = scale;
+    let (x, y, w, h) = dock_window_rect_for_progress(geometry(), screen_w, screen_h, a.slide_progress);
+    a.fb = Framebuffer::new(w, h);
+    a.win.resize(w, h);
+    a.canvas.set_size(w, h);
+    // A logical coordinate can stay unchanged while its device position moves.
+    a.win.move_to(x, y);
+    a.win_x = x;
+    a.win_y = y;
+    a.bounce_items.clear();
+    a.hovered_idx = None;
+    a.needs_redraw = true;
+    if a.trigger_visible {
+        let (_, _, w, h) = trigger_window_rect(geometry(), screen_w, screen_h);
+        a.trigger_win.resize(w, h);
+        a.trigger_canvas.set_size(w, h);
+    }
+    update_trigger_window();
+}
+
 /// Handle system events (process spawn/exit, resolution change).
 fn process_system_events() {
     let a = app();
@@ -1512,24 +1550,9 @@ fn process_system_events() {
 
                 a.tid_names.retain(|(t, _)| *t != exited_tid);
             }
-            0x0040 => {
-                // EVT_RESOLUTION_CHANGED
-                let new_w = sys_buf[1];
-                let new_h = sys_buf[2];
-                let a = app();
-                if new_w != a.screen_width || new_h != a.screen_height {
-                    a.screen_width = new_w;
-                    a.screen_height = new_h;
-                    let (_, _, ww, wh) = dock_window_rect(geometry(), new_w, new_h);
-                    a.fb = Framebuffer::new(ww, wh);
-                    a.bounce_items.clear();
-                    a.needs_redraw = true;
-                    a.win.resize(ww, wh);
-                    a.canvas.set_size(ww, wh);
-                    apply_window_position(a.slide_progress);
-                    update_trigger_window();
-                }
-            }
+            // The event dimensions are physical. Query logical dimensions
+            // just as we do at startup, including the current DPI factor.
+            0x0040 => refresh_display_geometry(),
             _ => {}
         }
     }

@@ -16,6 +16,15 @@ pub(crate) fn menubar_height() -> u32 {
     crate::desktop::window::menubar_height()
 }
 
+/// Keep drawing, pointer targets and partial clock invalidation in device pixels.
+pub(crate) fn clock_width() -> u32 {
+    crate::desktop::theme::scale(60)
+}
+
+pub(crate) fn status_icon_size() -> i32 {
+    crate::desktop::theme::scale(16) as i32
+}
+
 /// Menu bar text color — theme-aware (dark text on light, light text on dark).
 #[inline(always)]
 pub(crate) fn color_menubar_text() -> u32 {
@@ -165,6 +174,35 @@ pub struct StatusIcon {
     pub owner_tid: u32,
     pub icon_id: u32,
     pub pixels: [u32; 256],
+    pub(super) scaled: Vec<u32>,
+}
+
+impl StatusIcon {
+    /// Clients always send a 16x16 icon. Retain the source across DPI
+    /// changes and reuse the scaled raster on unrelated menu redraws.
+    pub(super) fn refresh_raster(&mut self) {
+        let size = status_icon_size() as u32;
+        if size == 16 {
+            self.scaled.clear();
+            return;
+        }
+        let count = (size * size) as usize;
+        if self.scaled.len() == count {
+            return;
+        }
+        self.scaled.resize(count, 0);
+        if !libimage_client::scale_image(
+            &self.pixels,
+            16,
+            16,
+            &mut self.scaled,
+            size,
+            size,
+            libimage_client::MODE_COVER,
+        ) {
+            self.scaled.clear();
+        }
+    }
 }
 
 pub enum MenuBarHit {

@@ -14,6 +14,8 @@ use crate::types::*;
 struct LowerCtx {
     insts: Vec<Inst>,
     next_reg: u32,
+    scratch: Vec<Reg>,
+    scratch_used: usize,
     predicate: Option<Reg>,
     literals: Vec<(u32, Reg)>,
     guards: Vec<Guard>,
@@ -82,6 +84,20 @@ impl LowerCtx {
         r
     }
 
+    // A computed expression is consumed inside its statement. Reuse its
+    // slot at the next statement, never for a variable, literal, constructor
+    // or matrix column. In particular TGSI treats LoadConst as an immediate
+    // for the whole shader, so it cannot share storage with a scratch value.
+    fn temp(&mut self) -> Reg {
+        let index = self.scratch_used;
+        if index == self.scratch.len() {
+            let reg = self.alloc_reg();
+            self.scratch.push(reg);
+        }
+        self.scratch_used += 1;
+        self.scratch[index]
+    }
+
     fn alloc_regs(&mut self, n: u32) -> u32 {
         let r = self.next_reg;
         self.next_reg += n;
@@ -101,6 +117,8 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
     let mut ctx = LowerCtx {
         insts: Vec::new(),
         next_reg: 0,
+        scratch: Vec::new(),
+        scratch_used: 0,
         predicate: None,
         literals: Vec::new(),
         guards: Vec::new(),
@@ -226,6 +244,10 @@ fn lower_function_body(ctx: &mut LowerCtx, func: &FunctionDef) -> Result<(), Str
 }
 
 fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
+    // A nested statement inherits all active condition masks until both
+    // arms have completed. Even an assignment to the source of a condition
+    // must not change its captured value.
+    let mark = ctx.scratch_used;
     match stmt {
         Stmt::VarDecl(var) => {
             let reg = if var.type_spec == TypeSpec::Mat4 {
@@ -255,7 +277,7 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
         Stmt::CompoundAssign(lhs, op, rhs) => {
             let lhs_val = lower_expr(ctx, lhs)?;
             let rhs_val = lower_expr(ctx, rhs)?;
-            let result = ctx.alloc_reg();
+            let result = ctx.temp();
             let inst = match op {
                 CompoundOp::Add => Inst::Add(result, lhs_val, rhs_val),
                 CompoundOp::Sub => Inst::Sub(result, lhs_val, rhs_val),
@@ -285,7 +307,7 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
             let source = lower_expr(ctx, cond)?;
             // The body may modify the condition's source variable. Capture
             // it before executing either arm and broadcast scalar booleans.
-            let combined = ctx.alloc_reg();
+            let combined = ctx.temp();
             ctx.insts.push(Inst::Swizzle(combined, source, [0; 4], 4));
             let outer = ctx.predicate;
             if let Some(parent) = outer {
@@ -293,7 +315,7 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
             }
             ctx.guarded_block(combined, then_body)?;
             if let Some(else_stmts) = else_body {
-                let inverse = ctx.alloc_reg();
+                let inverse = ctx.temp();
                 if let Some(parent) = outer {
                     ctx.insts.push(Inst::Sub(inverse, parent, combined));
                 } else {
@@ -319,6 +341,7 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
             ctx.insts.push(Inst::Discard);
         }
     }
+    ctx.scratch_used = mark;
     Ok(())
 }
 
@@ -420,7 +443,7 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
 
             let a = lower_expr(ctx, lhs)?;
             let b = lower_expr(ctx, rhs)?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             let inst = match op {
                 BinOp::Add => Inst::Add(r, a, b),
                 BinOp::Sub => Inst::Sub(r, a, b),
@@ -441,7 +464,7 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
                 BinOp::Eq => Inst::CmpEq(r, a, b),
                 BinOp::NotEq => {
                     ctx.insts.push(Inst::CmpEq(r, a, b));
-                    let neg = ctx.alloc_reg();
+                    let neg = ctx.temp();
                     let one = ctx.literal(1.0);
                     ctx.insts.push(Inst::Sub(neg, one, r));
                     return Ok(neg);
@@ -450,7 +473,7 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
                     // a <= b  ↔  !(b < a)
                     let (la, lb) = if matches!(op, BinOp::LessEq) { (b, a) } else { (a, b) };
                     ctx.insts.push(Inst::CmpLt(r, la, lb));
-                    let neg = ctx.alloc_reg();
+                    let neg = ctx.temp();
                     let one = ctx.literal(1.0);
                     ctx.insts.push(Inst::Sub(neg, one, r));
                     return Ok(neg);
@@ -463,7 +486,7 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
                     let one = ctx.alloc_reg();
                     ctx.insts.push(Inst::LoadConst(zero, [0.0; 4]));
                     ctx.insts.push(Inst::LoadConst(one, [1.0; 4]));
-                    let clamped = ctx.alloc_reg();
+                    let clamped = ctx.temp();
                     ctx.insts.push(Inst::Clamp(clamped, r, zero, one));
                     return Ok(clamped);
                 }
@@ -473,13 +496,13 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
         }
         Expr::Unary(UnaryOp::Neg, sub) => {
             let a = lower_expr(ctx, sub)?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Neg(r, a));
             Ok(r)
         }
         Expr::Unary(UnaryOp::Not, sub) => {
             let a = lower_expr(ctx, sub)?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             let one = ctx.alloc_reg();
             ctx.insts.push(Inst::LoadConst(one, [1.0; 4]));
             ctx.insts.push(Inst::Sub(r, one, a));
@@ -489,14 +512,14 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
             let c = lower_expr(ctx, cond)?;
             let a = lower_expr(ctx, then_expr)?;
             let b = lower_expr(ctx, else_expr)?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Select(r, c, a, b));
             Ok(r)
         }
         Expr::Call(name, args) => lower_call(ctx, name, args),
         Expr::Swizzle(base, swiz) => {
             let src = lower_expr(ctx, base)?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             let (indices, count) = parse_swizzle(swiz);
             ctx.insts.push(Inst::Swizzle(r, src, indices, count));
             Ok(r)
@@ -504,7 +527,7 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
         Expr::Field(base, field) => {
             // Treat as swizzle if single component
             let src = lower_expr(ctx, base)?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             let (indices, count) = parse_swizzle(field);
             ctx.insts.push(Inst::Swizzle(r, src, indices, count));
             Ok(r)
@@ -698,14 +721,14 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             if args.len() < 2 { return Err(String::from("texture2D requires 2 args")); }
             let sampler = lower_expr(ctx, &args[0])?;
             let coord = lower_expr(ctx, &args[1])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::TexSample(r, sampler, coord));
             Ok(r)
         }
         "normalize" => {
             if args.is_empty() { return Err(String::from("normalize requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Normalize(r, a));
             Ok(r)
         }
@@ -713,7 +736,7 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             if args.len() < 2 { return Err(String::from("dot requires 2 args")); }
             let a = lower_expr(ctx, &args[0])?;
             let b = lower_expr(ctx, &args[1])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Dp3(r, a, b));
             Ok(r)
         }
@@ -721,14 +744,14 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             if args.len() < 2 { return Err(String::from("cross requires 2 args")); }
             let a = lower_expr(ctx, &args[0])?;
             let b = lower_expr(ctx, &args[1])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Cross(r, a, b));
             Ok(r)
         }
         "length" => {
             if args.is_empty() { return Err(String::from("length requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Length(r, a));
             Ok(r)
         }
@@ -737,7 +760,7 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             let x = lower_expr(ctx, &args[0])?;
             let lo = lower_expr(ctx, &args[1])?;
             let hi = lower_expr(ctx, &args[2])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Clamp(r, x, lo, hi));
             Ok(r)
         }
@@ -746,7 +769,7 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             let a = lower_expr(ctx, &args[0])?;
             let b = lower_expr(ctx, &args[1])?;
             let t = lower_expr(ctx, &args[2])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Mix(r, a, b, t));
             Ok(r)
         }
@@ -754,7 +777,7 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             if args.len() < 2 { return Err(String::from("min requires 2 args")); }
             let a = lower_expr(ctx, &args[0])?;
             let b = lower_expr(ctx, &args[1])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Min(r, a, b));
             Ok(r)
         }
@@ -762,14 +785,14 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             if args.len() < 2 { return Err(String::from("max requires 2 args")); }
             let a = lower_expr(ctx, &args[0])?;
             let b = lower_expr(ctx, &args[1])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Max(r, a, b));
             Ok(r)
         }
         "abs" => {
             if args.is_empty() { return Err(String::from("abs requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Abs(r, a));
             Ok(r)
         }
@@ -777,35 +800,35 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             if args.len() < 2 { return Err(String::from("pow requires 2 args")); }
             let a = lower_expr(ctx, &args[0])?;
             let b = lower_expr(ctx, &args[1])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Pow(r, a, b));
             Ok(r)
         }
         "sqrt" => {
             if args.is_empty() { return Err(String::from("sqrt requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Sqrt(r, a));
             Ok(r)
         }
         "inversesqrt" => {
             if args.is_empty() { return Err(String::from("inversesqrt requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Rsqrt(r, a));
             Ok(r)
         }
         "sin" => {
             if args.is_empty() { return Err(String::from("sin requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Sin(r, a));
             Ok(r)
         }
         "cos" => {
             if args.is_empty() { return Err(String::from("cos requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Cos(r, a));
             Ok(r)
         }
@@ -813,21 +836,21 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
             if args.len() < 2 { return Err(String::from("reflect requires 2 args")); }
             let i = lower_expr(ctx, &args[0])?;
             let n = lower_expr(ctx, &args[1])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Reflect(r, i, n));
             Ok(r)
         }
         "floor" => {
             if args.is_empty() { return Err(String::from("floor requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Floor(r, a));
             Ok(r)
         }
         "fract" => {
             if args.is_empty() { return Err(String::from("fract requires 1 arg")); }
             let a = lower_expr(ctx, &args[0])?;
-            let r = ctx.alloc_reg();
+            let r = ctx.temp();
             ctx.insts.push(Inst::Fract(r, a));
             Ok(r)
         }

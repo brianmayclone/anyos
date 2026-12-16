@@ -43,13 +43,17 @@ fn accept(listener: &Socket, client: u32) -> Result<Socket, &'static str> {
 }
 
 fn launch(args: &str) -> Result<(), &'static str> {
+    let (render, args) = match args.strip_prefix("--indirect ") {
+        Some(program) => ("LIBGL_ALWAYS_INDIRECT=1 ", program.trim_start()),
+        None => ("", args),
+    };
     if !args.starts_with('/') || !ui::init() {
         return Err("expected an absolute Linux path and a running desktop");
     }
     let mut config = LxeConfig::load();
     let lease = daemon::acquire_run(&mut config, "gui").map_err(|_| "lxed unavailable")?;
     let display = 10 + process::getpid() % 4096;
-    let cmd = alloc::format!("DISPLAY=127.0.0.1:{} {}", display, args);
+    let cmd = alloc::format!("DISPLAY=127.0.0.1:{} {}{}", display, render, args);
     if cmd.len() > 255 {
         return Err("argument list too long");
     }

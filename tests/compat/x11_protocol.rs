@@ -111,6 +111,9 @@ fn truecolor_and_keyboard_mapping() {
     assert_eq!(mapping[1], 2);
     assert_eq!(id(&mapping, 32 + 8 * (57 - 8)), b'n' as u32);
     assert_eq!(id(&mapping, 36 + 8 * (57 - 8)), b'N' as u32);
+    for (key, sym) in [(110, 0xff50), (112, 0xff55), (115, 0xff57), (117, 0xff56)] {
+        assert_eq!(id(&mapping, 32 + 8 * (key - 8)), sym);
+    }
 }
 fn window(xid: u32, parent: u32, w: u16, h: u16) -> Vec<u8> {
     let mut b = req(1, 24, 32);
@@ -210,4 +213,243 @@ fn resize_preserves_rows_and_fills_gaps_with_window_background() {
     assert!(tree.resize(4, 0, 1).is_err());
     assert!(tree.resize(4, 4097, 1).is_err());
     assert_eq!(&tree.get(4).unwrap().pixels, &[1, 3]);
+}
+
+#[test]
+fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
+    let (main, helper) = (0x20_0000, 0x40_0000);
+    for op in [3, 14, 15, 38, 70, 72] {
+        let mut b = req(op, 0, 24);
+        put32(&mut b, 4, main | 2);
+        put32(&mut b, 8, helper | 4);
+        assert_eq!(protocol::drawable_owner(&b), Some(main));
+        assert!(protocol::valid_allocation(&b, helper));
+        put32(&mut b, 4, 1);
+        assert_eq!(protocol::drawable_owner(&b), None);
+    }
+    for op in [1, 45, 53, 55, 94] {
+        let mut b = req(op, 0, 32);
+        put32(&mut b, 4, main | 2);
+        assert_eq!(protocol::drawable_owner(&b), None);
+        assert!(!protocol::valid_allocation(&b, helper));
+        assert!(protocol::valid_allocation(&b, main));
+    }
+    assert_eq!(protocol::drawable_owner(&[72, 0, 1, 0]), None);
+}
+
+const VISUAL: u32 = 3;
+#[path = "../../bin/lxegui/src/x11/glx.rs"]
+mod glx;
+
+#[test]
+fn glx_discovery_and_wire_formats() {
+    let mut ext = req(98, 0, 12);
+    put16(&mut ext, 4, 3);
+    ext[8..11].copy_from_slice(b"GLX");
+    let r = glx::query(4, &ext);
+    assert_eq!(word(&r, 2), 4);
+    assert_eq!(&r[8..10], &[1, glx::OPCODE]);
+    assert!(r[10] >= 64 && r[11] >= 128);
+    ext[8..11].copy_from_slice(b"DRI");
+    assert_eq!(glx::query(5, &ext)[8], 0);
+    assert_eq!(&glx::query(6, &req(99, 0, 4))[32..], b"\x03GLX");
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    for minor in [14, 18, 19, 21] {
+        let mut b = req(glx::OPCODE, minor, if minor == 19 { 12 } else { 8 });
+        if minor == 19 {
+            put32(&mut b, 8, 1)
+        }
+        let r = gl.handle(42, 0x200000, &b, &mut tree, || false).unwrap();
+        assert_eq!(r[0], 1);
+        assert_eq!(word(&r, 2), 42);
+        assert_eq!(r.len(), 32 + id(&r, 4) as usize * 4);
+        match minor {
+            14 => {
+                assert_eq!(id(&r, 32), VISUAL);
+                assert_eq!(id(&r, 4), id(&r, 12));
+            }
+            21 => {
+                assert_eq!(id(&r, 4), id(&r, 8) * id(&r, 12) * 2);
+            }
+            _ => {
+                assert_eq!(r[31 + id(&r, 12) as usize], 0);
+            }
+        }
+        put32(&mut b, 4, 1);
+        let err = gl.handle(43, 0x200000, &b, &mut tree, || false).unwrap();
+        assert_eq!(err[1], 2);
+        assert_eq!(word(&err, 8), minor as u16);
+    }
+}
+
+#[test]
+fn glx_direct_context_lifetime_and_share_lists() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let mut send = |b: &[u8]| gl.handle(42, 0x200000, b, &mut tree, || false);
+    let mut ctx = req(glx::OPCODE, 3, 24);
+    put32(&mut ctx, 4, 0x200007);
+    put32(&mut ctx, 8, VISUAL);
+    assert_eq!(send(&ctx).unwrap()[1], 2); // indirect rendering unavailable
+    ctx[20] = 1;
+    assert!(send(&ctx).is_none());
+    assert_eq!(send(&ctx).unwrap()[1], 14); // duplicate
+    put32(&mut ctx, 4, 0x400008);
+    assert_eq!(send(&ctx).unwrap()[1], 14); // foreign client
+    put32(&mut ctx, 4, 0x200008);
+    put32(&mut ctx, 16, 0x200009);
+    assert_eq!(send(&ctx).unwrap()[1], 160); // missing share group
+    put32(&mut ctx, 16, 0x200007);
+    assert!(send(&ctx).is_none());
+    let mut get = req(glx::OPCODE, 6, 8);
+    put32(&mut get, 4, 0x200008);
+    assert_eq!(send(&get).unwrap()[8], 1);
+    get[1] = 25;
+    assert_eq!(id(&send(&get).unwrap(), 36), 0x200007);
+    get[1] = 4;
+    assert!(send(&get).is_none());
+    assert_eq!(send(&get).unwrap()[1], 160);
+}
+
+#[test]
+fn glx_pbuffer_uses_real_bounded_storage_and_releases_it() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let mut create = req(glx::OPCODE, 27, 36);
+    for (i, v) in [0x40, 0x200001, 2, 0x8041, 64, 0x8040, 32]
+        .into_iter()
+        .enumerate()
+    {
+        put32(&mut create, 8 + 4 * i, v);
+    }
+    assert!(gl
+        .handle(1, 0x200000, &create, &mut tree, || false)
+        .is_none());
+    assert_eq!(tree.get(0x200001).unwrap().pixels.len(), 2048);
+    let mut query = req(glx::OPCODE, 29, 8);
+    put32(&mut query, 4, 0x200001);
+    let r = gl.handle(2, 0x200000, &query, &mut tree, || false).unwrap();
+    assert_eq!((id(&r, 44), id(&r, 52)), (64, 32));
+    query[1] = 28;
+    assert!(gl
+        .handle(3, 0x200000, &query, &mut tree, || false)
+        .is_none());
+    assert!(tree.get(0x200001).is_err());
+    put32(&mut create, 24, 4097);
+    assert_eq!(
+        gl.handle(4, 0x200000, &create, &mut tree, || false)
+            .unwrap()[1],
+        2
+    );
+    put32(&mut create, 16, 3);
+    assert_eq!(
+        gl.handle(5, 0x200000, &create, &mut tree, || false)
+            .unwrap()[1],
+        16
+    );
+    assert!(tree.surfaces.is_empty());
+}
+
+#[test]
+fn desktop_reports_work_area_separately_from_geometry() {
+    let mut state = State::default();
+    state.set_desktop((1024, 768), (0, 25, 1024, 661));
+    let area = intern(&mut state, b"_NET_WORKAREA", true);
+    let supported = intern(&mut state, b"_NET_SUPPORTED", true);
+    assert_ne!(area, 0);
+    let mut b = req(20, 0, 24);
+    put32(&mut b, 4, 1);
+    put32(&mut b, 8, supported);
+    put32(&mut b, 20, 16);
+    let r = reply(&mut state, &b);
+    assert_eq!(id(&r, 8), 4);
+    assert!(r[32..].chunks_exact(4).any(|p| id(p, 0) == area));
+    put32(&mut b, 8, area);
+    let r = reply(&mut state, &b);
+    assert_eq!((r[1], id(&r, 8), id(&r, 16)), (32, 6, 4));
+    assert_eq!([32, 36, 40, 44].map(|i| id(&r, i)), [0, 25, 1024, 661]);
+    state.set_desktop((800, 600), (50, 20, 770, 599));
+    let r = reply(&mut state, &b);
+    assert_eq!([32, 36, 40, 44].map(|i| id(&r, i)), [50, 20, 750, 580]);
+}
+
+#[test]
+fn front_buffer_get_image_masks_clips_and_streams() {
+    let mut tree = Drawables::default();
+    let xid = 0x200002;
+    tree.create(&window(xid, 1, 512, 256)).unwrap();
+    tree.get_mut(xid).unwrap().pixels.fill(0xff90abcd);
+    let mut get = req(73, 2, 20);
+    put32(&mut get, 4, xid);
+    put16(&mut get, 12, 512);
+    put16(&mut get, 14, 256);
+    put32(&mut get, 16, 0xff00ff);
+    assert_eq!(protocol::drawable_owner(&get), Some(0x200000));
+    let mut output = Vec::new();
+    tree.get_image(13, &get, &mut Vec::new(), |p| {
+        assert!(p.len() <= 65536);
+        output.extend_from_slice(p);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        (word(&output, 2), output[1], id(&output, 4), id(&output, 8)),
+        (13, 24, 512 * 256, VISUAL)
+    );
+    assert_eq!(output.len(), 32 + 512 * 256 * 4);
+    assert!(output[32..].chunks_exact(4).all(|p| id(p, 0) == 0x9000cd));
+    put16(&mut get, 8, 1);
+    tree.get_image(14, &get, &mut Vec::new(), |p| {
+        assert_eq!((p[0], p[1], p[10]), (0, 8, 73));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn indirect_context_is_reported_only_after_device_probe() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let mut ctx = req(glx::OPCODE, 3, 24);
+    put32(&mut ctx, 4, 0x200008);
+    put32(&mut ctx, 8, VISUAL);
+    let r = gl.handle(1, 0x200000, &ctx, &mut tree, || false).unwrap();
+    assert_eq!(r[1], 2);
+    assert_eq!(gl.indirect, None);
+    assert!(gl.handle(2, 0x200000, &ctx, &mut tree, || true).is_none());
+    assert_eq!(gl.indirect, Some(0x200008));
+    put32(&mut ctx, 4, 0x200009);
+    let r = gl
+        .handle(3, 0x200000, &ctx, &mut tree, || panic!("duplicate device"))
+        .unwrap();
+    assert_eq!(r[1], 2);
+    let mut get = req(glx::OPCODE, 6, 8);
+    put32(&mut get, 4, 0x200008);
+    let r = gl.handle(4, 0x200000, &get, &mut tree, || false).unwrap();
+    assert_eq!((r[0], r[8]), (1, 0));
+    get[1] = 4;
+    assert!(gl.handle(5, 0x200000, &get, &mut tree, || false).is_none());
+    assert_eq!(gl.indirect, None);
+    assert!(gl.handle(6, 0x200000, &ctx, &mut tree, || true).is_none());
+}
+
+#[test]
+fn glx_window_alias_uses_existing_x11_backing_store() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    tree.create(&window(0x200001, 1, 640, 480)).unwrap();
+    let mut b = req(glx::OPCODE, 31, 24);
+    put32(&mut b, 8, 0x40);
+    put32(&mut b, 12, 0x200001);
+    put32(&mut b, 16, 0x200002);
+    assert!(gl.handle(1, 0x200000, &b, &mut tree, || false).is_none());
+    assert_eq!(gl.target(0x200002), 0x200001);
+    let mut destroy = req(glx::OPCODE, 32, 8);
+    put32(&mut destroy, 4, 0x200002);
+    assert!(gl
+        .handle(2, 0x200000, &destroy, &mut tree, || false)
+        .is_none());
+    assert_eq!(gl.target(0x200002), 0x200002);
+    assert_eq!(tree.get(0x200001).unwrap().w, 640);
 }

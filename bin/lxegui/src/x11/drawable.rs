@@ -78,11 +78,16 @@ impl Surface {
         }
         let x1 = (-dx).max(0) as usize;
         let x2 = w.min((self.w as i32 - dx).max(0) as usize);
+        if x1 >= x2 {
+            return Ok(());
+        }
+        let count = x2 - x1;
         for y in (-dy).max(0) as usize..h.min((self.h as i32 - dy).max(0) as usize) {
-            let off = (dy + y as i32) as usize * self.w as usize;
-            for x in x1..x2 {
-                self.pixels[off + (dx + x as i32) as usize] =
-                    id(b, 24 + (y * w + x) * 4) | 0xff000000;
+            let off = (dy + y as i32) as usize * self.w as usize + (dx + x1 as i32) as usize;
+            let src = 24 + (y * w + x1) * 4;
+            let row = b[src..src + count * 4].chunks_exact(4);
+            for (dst, pixel) in self.pixels[off..off + count].iter_mut().zip(row) {
+                *dst = id(pixel, 0) | 0xff00_0000;
             }
         }
         Ok(())
@@ -279,6 +284,66 @@ impl Drawables {
             })
             .unwrap_or(0);
         Ok((child, x, y))
+    }
+
+    /// Core GetImage for direct GLX front-buffer reads. Stream ZPixmap
+    /// rows in bounded batches even when the request covers a large surface.
+    pub fn get_image(
+        &self,
+        seq: u16,
+        b: &[u8],
+        scratch: &mut Vec<u32>,
+        mut emit: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        use super::protocol::{error, put16, put32};
+        if b.len() != 20 {
+            return emit(&error(seq, 16, 73, 0));
+        }
+        let xid = id(b, 4);
+        let Ok(s) = self.get(xid) else {
+            return emit(&error(seq, 9, 73, xid));
+        };
+        if b[1] != 2 {
+            return emit(&error(seq, if b[1] == 1 { 8 } else { 2 }, 73, b[1] as u32));
+        }
+        let (x, y) = (coord(b, 8), coord(b, 10));
+        let (w, h) = (word(b, 12) as usize, word(b, 14) as usize);
+        if x < 0
+            || y < 0
+            || w == 0
+            || h == 0
+            || x as usize + w > s.w as usize
+            || y as usize + h > s.h as usize
+        {
+            return emit(&error(seq, 8, 73, xid));
+        }
+        let mut header = [0; 32];
+        header[0] = 1;
+        header[1] = 24;
+        put16(&mut header, 2, seq);
+        put32(&mut header, 4, (w * h) as u32);
+        if s.parent != 0 {
+            put32(&mut header, 8, super::VISUAL);
+        }
+        emit(&header)?;
+        let mask = id(b, 16) & 0x00ff_ffff;
+        let pixels = if xid == self.top {
+            self.compose(scratch).unwrap_or(&s.pixels)
+        } else {
+            &s.pixels
+        };
+        let mut data = Vec::with_capacity((4 * w * h).min(65536));
+        for row in y as usize..y as usize + h {
+            let start = row * s.w as usize + x as usize;
+            if data.len() + 4 * w > 65536 {
+                emit(&data)?;
+                data.clear();
+            }
+            for pixel in &pixels[start..start + w] {
+                data.extend_from_slice(&(pixel & mask).to_le_bytes());
+            }
+        }
+        emit(&data)
     }
 
     pub fn compose<'a>(&'a self, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {

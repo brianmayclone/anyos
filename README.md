@@ -25,6 +25,16 @@ target is x86-64. The experimental AArch64 port is on hold.
 when available. [Assistant](docs/ai-inferenz.md) runs in user space. The image
 ships with a tiny English story model. The Qwen model shown above is installed separately.
 
+| Google Chrome 159 · LXE | Save dialog · Native Notepad |
+|:---:|:---:|
+| [![Chrome displaying a local chart through LXE](assets/screenshots/anyos-chrome-lxe.png)](assets/screenshots/anyos-chrome-lxe.png) | [![Native file picker with location sidebar](assets/screenshots/anyos-save.png)](assets/screenshots/anyos-save.png) |
+
+[Chrome on LXE](tests/compat/linux_gui.md) rendered a local interactive
+page in one- and four-vCPU guests. The test followed a link, filtered records,
+redrew a canvas and scrolled the page. Chrome used Mesa llvmpipe on the CPU. A separate
+[Linux GLX demo](docs/lxe/glx.md) rendered through the anyOS driver on
+a shared RTX 5090. Chrome and the Debian graphics packages are installed separately.
+
 | Mosaic Studio · Linux x86-64 | Mosaic Studio · Windows x64 |
 |:---:|:---:|
 | [![Linux build of Mosaic Studio displaying a pixel-art sunset via LXE](assets/screenshots/anyos-mosaic-linux.png)](assets/screenshots/anyos-mosaic-linux.png) | [![Windows build of Mosaic Studio displaying the same canvas via WXE](assets/screenshots/anyos-mosaic-windows.png)](assets/screenshots/anyos-mosaic-windows.png) |
@@ -65,11 +75,11 @@ for workloads and limitations.
 | Area | Tested behavior and limits |
 |---|---|
 | Kernel | SMP scheduling up to 64 logical CPUs, NUMA topology, copy-on-write and swap for eligible pages. Sparse high-address tests do not establish operation under a full 1 TiB workload. [Memory and I/O tests](tests/compat/README.md) |
-| Graphics | [VirGL](tests/graphics/virgl.md) can share a host GPU. Forger ran in a window and fullscreen. Shader reflections use no dedicated ray-tracing cores. Direct [AMD](tests/graphics/amd.md) and [NVIDIA](tests/graphics/nvidia.md) support is experimental. |
-| Browser | [Surf](docs/surf.md) completed Speedometer 3.1 in the guest with **1.57 ± 0.082** points on four vCPUs and standard VGA. The score gauge still clips. Complex layouts and JavaScript performance remain active work. |
-| Linux | [LXE](docs/lxe/README.md) bootstraps Debian and runs selected command-line and [X11 applications](tests/compat/linux_gui.md). Smoke tests cover Node.js, gh, rustc and Cargo. Chrome still lacks a usable rendered window. |
+| Graphics | [VirGL](tests/graphics/virgl.md) can share a host GPU. [Forger](tests/graphics/forger.md) runs in a window and fullscreen. The [path tracing preview](tests/graphics/paths.md) uses shaders or the CPU. Dedicated ray-tracing cores remain unused. Direct [AMD](tests/graphics/amd.md) and [NVIDIA](tests/graphics/nvidia.md) support is experimental. |
+| Browser | [Surf](docs/surf.md) scored **1.26 ± 0.087** in the latest complete Speedometer 3.1 run under concurrent load. Earlier runs reached **1.45 ± 0.098** and **1.57 ± 0.082** on four vCPUs with standard VGA. The score gauge still clips. Complex layouts and JavaScript performance remain active work. |
+| Linux | [LXE](docs/lxe/README.md) bootstraps Debian and runs selected command-line and [X11 applications](tests/compat/linux_gui.md). Smoke tests cover Node.js, gh, rustc and Cargo. Chrome passed repeated local tests on four vCPUs. WebGL remains blocked on llvmpipe. |
 | Windows | [WXE](docs/wxe/README.md) runs selected PE32+ programs. [Desktop tests](tests/compat/windows_apps.md) cover Wine builds of Notepad and WordPad and a calculator example. Compatibility with arbitrary Windows applications is limited. |
-| Local inference | [libinfer](libs/libinfer/README.md) runs supported Llama and Qwen2 GGUF models. Qwen2.5-Coder 1.5B produced matching CPU and shared GPU output in the short guest test. The CPU finished sooner. |
+| Local inference | [libinfer](libs/libinfer/README.md) runs supported Llama and Qwen2 GGUF models. In the [Qwen2.5-Coder 1.5B guest test](docs/ai-inferenz.md), three warm 24-token answers took 2.10 s on a shared RTX 5090 with CPU assistance and 8.13 s on the CPU alone. Cold starts vary by prompt. |
 | Media | [External codecs](docs/video-codecs.md) provide user-space decoding. See [playback tests](tests/graphics/video.md) for codec and performance limits. |
 | Drivers | [External PCI drivers](docs/externe-treiber.md) carry their own match rules. The [example module](examples/drivers/pci_identity/README.md) builds on the host and under LXE. Many drivers still live in the kernel. |
 

@@ -13,6 +13,8 @@ varying float vDist;
 varying vec4 vShadowCoord;
 varying float vTranslucency;
 varying vec3 vFaceUV;
+varying vec3 vTangentSun;
+varying vec2 vPatch;
 void main() {
     vec4 worldPos = vec4(aPosition, 1.0);
     gl_Position = uMVP * worldPos;
@@ -22,6 +24,15 @@ void main() {
     float sunDiffuse = max(dot(normal, sunDir), 0.0);
     vFaceUV = vec3(mix(aPosition.x, aPosition.z, abs(normal.x)),
                     mix(-aPosition.y, aPosition.z, abs(normal.y)), sunDiffuse);
+    // Project the light onto the same U and V axes used for tiling.
+    // Negative U selects explicit UVs on rounded tree and plant meshes.
+    float tangent = mix(sunDir.x, sunDir.z, abs(normal.x));
+    if (aTexCoord.x < 0.0) {
+        tangent = normal.z * sunDir.x - normal.x * sunDir.z;
+    }
+    vTangentSun = vec3(tangent, mix(-sunDir.y, sunDir.z, abs(normal.y)),
+                       dot(normal, sunDir));
+    vPatch = aPosition.xz * 0.047 + aPosition.y * vec2(0.012, 0.017);
     float sunBack = max(dot(-normal, sunDir), 0.0);
     float ambient = mix(0.28, 0.69, uSunBrightness) + aTranslucency * 0.10;
     float sunTerm = mix(0.08, 0.61, uSunBrightness) * sunDiffuse;
@@ -34,58 +45,8 @@ void main() {
 }
 ";
 
-pub const FS_BLOCK: &str = "varying vec2 vTexCoord;
-varying float vLighting;
-varying float vDist;
-varying vec4 vShadowCoord;
-varying float vTranslucency;
-varying vec3 vFaceUV;
-uniform sampler2D uTexture;
-uniform sampler2D uShadowMap;
-uniform vec3 uFogColor;
-uniform float uFogStart;
-uniform float uFogEnd;
-uniform vec2 uShadowTexelSize;
-uniform float uShadowStrength;
-void main() {
-    vec2 face = floor(vTexCoord * 5.0);
-    vec2 tiled = (face + fract(vFaceUV.xy) * 0.999 + 0.0005) * 0.2;
-    vec4 tex = texture2D(uTexture, tiled);
-    float visibility = 1.0;
-    if (uShadowStrength > 0.001) {
-        vec3 shadowNdc = vShadowCoord.xyz / max(vShadowCoord.w, 0.0001);
-        vec2 shadowUv = vec2(
-            shadowNdc.x * 0.5 + 0.5,
-            0.5 - shadowNdc.y * 0.5
-        );
-        float shadowDepth = shadowNdc.z * 0.5 + 0.5;
-        if (shadowUv.x >= 0.0 && shadowUv.x <= 1.0 &&
-            shadowUv.y >= 0.0 && shadowUv.y <= 1.0 &&
-            shadowDepth >= 0.0 && shadowDepth <= 1.0) {
-            // Account for the depth change across the PCF footprint at
-            // grazing sun angles. Ambient light remains in full shadow.
-            float bias = uShadowTexelSize.x * 1.3 / max(vFaceUV.z, 0.24);
-            float cmpDepth = shadowDepth - bias;
-            vec2 sx = vec2(uShadowTexelSize.x, 0.0);
-            vec2 sy = vec2(0.0, uShadowTexelSize.y);
-            float lit = 0.0;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv).r ? 1.0 : 0.0) * 0.36;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sx).r ? 1.0 : 0.0) * 0.16;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sx).r ? 1.0 : 0.0) * 0.16;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sy).r ? 1.0 : 0.0) * 0.16;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sy).r ? 1.0 : 0.0) * 0.16;
-            float shadow_blocking = (1.0 - vTranslucency * 0.55) * vFaceUV.z * 0.69;
-            visibility = 1.0 - uShadowStrength * shadow_blocking * (1.0 - lit);
-        }
-    }
-    vec3 tint = mix(vec3(0.82, 0.90, 1.05), vec3(1.05, 1.01, 0.92),
-                    clamp(vLighting * visibility - 0.18, 0.0, 1.0));
-    vec3 color = tex.rgb * tint * vLighting * visibility;
-    float t = clamp((vDist - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
-    color = mix(color, uFogColor, t * t * (3.0 - 2.0 * t));
-    gl_FragColor = vec4(color, 1.0);
-}
-";
+// The same source identifies the optimized CPU rasterizer in libgl.
+pub const FS_BLOCK: &str = include_str!("../../../../libs/libgl/src/rasterizer/terrain.glsl");
 
 pub const VS_SHADOW: &str = "attribute vec3 aPosition;
 uniform mat4 uLightMVP;
@@ -195,7 +156,9 @@ macro_rules! water {
             atmosphere!(),
             "uniform sampler2D uClouds;
 uniform sampler2D uTerrain;
-uniform vec2 uOffset;
+uniform sampler2D uBlocks;
+uniform float uRayShadows;
+uniform vec3 uOffset;
 uniform vec2 uFog;
 uniform float uBrightness;
 varying vec3 vSurface;
@@ -240,55 +203,119 @@ void main() {
 
 // The inexpensive pass skips secondary ray intersections and texture reads.
 pub const FS_WATER: &str = water!("    vec3 sky = uSkyHorizon;");
-// libgl does not lower GLSL loops yet. Unroll the bounded traversal with
-// guards so the interpreter and VirGL can stop sampling after the first hit.
-// The terrain sampler must use NEAREST. See surface::encode_clearance.
-macro_rules! advance {
+
+// libgl currently has no loop lowering. Each guarded step fetches one
+// voxel, stopping on occupancy, leaving the volume or reaching the range.
+// With nearest filtering, byte A is zero for a hit or the side length of
+// an aligned empty cube. Jump directly to the nearest forward exit plane.
+// B stores 128 / side, so multiplying its UNORM sample by 255/128
+// recovers the reciprocal. Bias by less than 1/16 to avoid rounding an
+// aligned cell down. Absolute distances keep boundary error from accumulating.
+macro_rules! step {
     () => {
         "
-    if (height < probe.y && distance < 32.0) {
-        probe = start + delta * distance;
-        column = texture2D(uTerrain, clamp(probe.xz, 0.00390625, 0.99609375));
-        height = column.a * 255.0;
-        distance += max(32.0 - height, 0.65);
-    }
+        if (distance < limit) {
+            probe = start + direction * distance;
+            cell = floor(probe);
+            voxel = texture2D(uTerrain, (cell.xz + 0.5 + layer * cell.y) * scale);
+            width = voxel.a * 255.0;
+            planes = ((floor(cell * (voxel.b * 1.9921875) + 0.0001) + side) * width - start) * inverse;
+            distance = voxel.a < 0.001 ? limit : min(min(planes.x, planes.y), planes.z) + 0.0001;
+        }
 "
     };
 }
+
+macro_rules! trace {
+    () => {
+        "
+        side = vec3(direction.x < 0.0 ? 0.0 : 1.0,
+                    direction.y < 0.0 ? 0.0 : 1.0,
+                    direction.z < 0.0 ? 0.0 : 1.0);
+        inverse = (side * 2.0 - 1.0) / max(abs(direction), 0.000001);
+        planes = (side * extent - start) * inverse;
+        limit = min(min(planes.x, planes.z), min(planes.y, 32.0));
+        distance = 0.0001;
+        voxel = vec4(1.0);
+"
+    };
+}
+
+macro_rules! four_steps {
+    () => {
+        concat!(step!(), step!(), step!(), step!())
+    };
+}
+
 pub const FS_REFLECT: &str = water!(concat!(
     sky_radiance!(),
     "
     openSky *= 1.0 - cover * edge * 0.8;
-    // Keep XZ in texture coordinates and Y in world units during traversal.
-    vec3 scale = vec3(0.0078125, 1.0, 0.0078125);
-    vec3 start = (origin - vec3(uOffset.x, 0.0, uOffset.y)) * scale;
-    vec3 delta = ray * scale;
-    vec3 probe = start;
-    vec4 column = vec4(0.0);
-    float height = 0.0;
-    float distance = 0.05;
+    // The local texture stacks 32 horizontal 128x128 slices vertically.
+    vec3 extent = vec3(128.0, 32.0, 128.0);
+    vec2 scale = vec2(0.0078125, 0.000244140625);
+    vec2 layer = vec2(0.0, 128.0);
+    // Water tops are horizontal integer planes. Perspective interpolation
+    // of world Y can land a few ULP below the base, which would randomly
+    // reject fragments along the same plane. Only snap the height.
+    vec3 start = vec3(origin.x, floor(origin.y + 0.5), origin.z) - uOffset;
+    vec3 direction = ray;
+    vec3 side;
+    vec3 inverse;
+    vec3 planes;
+    vec3 probe;
+    vec3 cell;
+    vec4 voxel;
+    float width;
+    float distance;
+    float limit;
+    if (start.x >= 0.0 && start.x < extent.x &&
+        start.y >= 0.0 && start.y < extent.y &&
+        start.z >= 0.0 && start.z < extent.z) {
 ",
-    advance!(),
-    advance!(),
-    advance!(),
-    advance!(),
-    advance!(),
-    advance!(),
-    advance!(),
-    advance!(),
-    advance!(),
-    advance!(),
+    trace!(),
+    four_steps!(),
+    four_steps!(),
+    four_steps!(),
+    four_steps!(),
     "
-    if (height >= probe.y) {
-        // A reflected bank faces the viewer. Approximate its diffuse light
-        // with that horizontal normal, retaining cool ambient light at dusk.
-        float facing = max(ray.y * uSunDir.y - light, 0.0);
-        vec3 ambient = vec3(0.54, 0.62, 0.73) * uBrightness;
-        vec3 direct = uSunColor * facing * uSunOpacity * 0.54;
-        vec3 bank = column.rgb * (ambient + direct);
-        float fade = clamp((distance - 21.0) * 0.09, 0.0, 1.0);
-        sky = mix(bank, sky, fade);
-        openSky *= fade;
+        if (voxel.a < 0.001) {
+            // Trace back to the last crossed plane. The reflected ray
+            // can enter a side or the underside of an overhang.
+            vec3 local = probe - cell;
+            vec3 entry = (local + side - 1.0) * inverse;
+            float underside = entry.y < min(entry.x, entry.z) ? 1.0 : 0.0;
+            float xFace = entry.x < entry.z ? 1.0 : 0.0;
+            vec3 normal = (1.0 - side * 2.0)
+                * mix(vec3(xFace, 0.0, 1.0 - xFace), vec3(0.0, 1.0, 0.0), underside);
+            vec2 wall = vec2(mix(local.x, local.z, xFace), 1.0 - local.y);
+            vec2 face = mix(wall, local.xz, underside);
+            float material = floor(mix(voxel.r, voxel.g, underside) * 255.0 + 0.5);
+            float row = floor(material * 0.2);
+            vec2 tile = vec2(material - row * 5.0, row);
+            vec3 albedo = texture2D(uBlocks, (tile + face * 0.984375 + 0.0078125) * 0.2).rgb;
+            float fade = clamp((length(probe - start) - 21.0) * 0.09, 0.0, 1.0);
+            float facing = max(dot(normal, uSunDir), 0.0) * uSunOpacity;
+
+            // Cast a bounded visibility ray from the lit face, starting
+            // just outside it. A blocker removes direct light, not ambient.
+            if (uRayShadows > 0.0 && facing > 0.0) {
+                start = probe + normal * 0.001;
+                direction = uSunDir;
+",
+    trace!(),
+    four_steps!(),
+    four_steps!(),
+    "
+                if (voxel.a < 0.001) {
+                    facing = 0.0;
+                }
+            }
+            vec3 ambient = vec3(0.54, 0.62, 0.73) * uBrightness * (1.0 - 0.32 * underside);
+            vec3 direct = uSunColor * facing * 0.54;
+            sky = mix(albedo * (ambient + direct), sky, fade);
+            openSky *= fade;
+        }
     }
 "
 ));

@@ -66,3 +66,21 @@ pub type UpdateRect2d = unsafe extern "C" fn(u32, *const u32, u32, *const Update
 /// Optional driver cost hint: given texture width/height and dirty width/height,
 /// return 1 to prefer a partial upload. It must not submit commands.
 pub type PreferRect2d = extern "C" fn(u32, u32, u32, u32) -> u32;
+
+/// Optional driver path sample on an isolated graphics context. The bit
+/// describes a working shader path, never dedicated hardware traversal.
+pub const SHADER_PATHS_V1: u32 = 1 << 3;
+pub const PATH_OBJECTS: usize = 4;
+/// Packed float4 uniforms, little endian. Camera XYZ and aspect, RGB sky,
+/// two unit direction samples, then (center, radius²) and (RGB, material)
+/// for each sphere. Negative radius² disables a slot. Material is -1 for
+/// specular, 0 for diffuse and 1 for emission.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct PathUniforms {
+    pub vectors: [[f32; 4]; 4 + 2 * PATH_OBJECTS],
+}
+
+/// Submit a full frame to the active target. Zero indicates success.
+/// The final draw result is checked at the readback boundary.
+pub type DrawPaths = unsafe extern "C" fn(*const PathUniforms) -> u32;

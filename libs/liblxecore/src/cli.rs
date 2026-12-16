@@ -87,7 +87,8 @@ fn usage() {
     println!("  lxe [--verbose] init");
     println!("  lxe [--verbose] repair");
     println!("  lxe [--verbose] run <linux-elf64> [args...]");
-    println!("  lxe gui <absolute-linux-path> [args...]  (single-window X11 subset)");
+    println!("  lxe gui [--indirect] <absolute-linux-path> [args...]  (single-window X11)");
+    println!("      --indirect requests driver-backed legacy GLX for compatible Mesa clients");
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
     println!("  lxe [--verbose] apt install <package> [package...]");

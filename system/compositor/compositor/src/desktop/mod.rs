@@ -22,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::compositor::{Compositor, Rect};
-use crate::menu::MenuBar;
+use crate::menu::{types::clock_width, MenuBar};
 
 use cursors::CURSOR_H;
 use cursors::CURSOR_W;
@@ -416,6 +416,7 @@ impl Desktop {
             }
         }
 
+        desktop.publish_work_area();
         desktop
     }
 
@@ -1086,6 +1087,7 @@ impl Desktop {
 
     pub(crate) fn apply_menubar_layer_visibility(&mut self) {
         let visible = self.menubar_effective_visible();
+        self.publish_work_area();
         self.compositor
             .set_layer_visible(self.menubar_layer_id, visible);
     }
@@ -1108,9 +1110,9 @@ impl Desktop {
             }
             self.compositor.mark_layer_dirty(self.menubar_layer_id);
             self.compositor.add_damage(Rect::new(
-                (w as i32 - 60).max(0),
+                w.saturating_sub(clock_width()) as i32,
                 0,
-                60,
+                clock_width().min(w),
                 menubar_height() + 1,
             ));
             true
@@ -1150,6 +1152,7 @@ impl Desktop {
 
         self.screen_width = new_w;
         self.screen_height = new_h;
+        self.publish_work_area();
 
         self.mouse_x = self.mouse_x.min(new_w as i32 - 1);
         self.mouse_y = self.mouse_y.min(new_h as i32 - 1);
@@ -1172,10 +1175,13 @@ impl Desktop {
     /// height) and all window layers (title bar height changes), then forces
     /// a full redraw.
     pub fn handle_scale_change(&mut self) {
+        self.publish_work_area();
         // Resize menubar layer to new scaled height.
         let sw = self.screen_width;
         self.compositor
             .resize_layer(self.menubar_layer_id, sw, menubar_height() + 1);
+
+        self.menu_bar.recompute_status_positions(sw);
 
         // Resize every window layer — title bar height changed, so the
         // compositor-owned pixel buffer for each window needs to grow/shrink.
@@ -1365,11 +1371,11 @@ fn draw_clock_to_menubar(pixels: &mut [u32], stride: u32) {
         let h = mb_h + 1;
         let fs = scaled_font_size();
         let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, fs, s);
-        let tx = stride as i32 - tw as i32 - 10;
+        let tx = stride as i32 - tw as i32 - scale(10) as i32;
         let fy = ((mb_h as i32 - th as i32) / 2).max(0);
 
         for y in 0..mb_h {
-            for x in (tx - 4).max(0) as u32..stride {
+            for x in stride.saturating_sub(clock_width())..stride {
                 pixels[(y * stride + x) as usize] = color_menubar_bg();
             }
         }

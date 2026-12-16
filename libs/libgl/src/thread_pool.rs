@@ -87,18 +87,7 @@ struct SubBatch {
     fast_mat_r: f32,
     fast_mat_g: f32,
     fast_mat_b: f32,
-    fast_fog_r: f32,
-    fast_fog_g: f32,
-    fast_fog_b: f32,
-    fast_fog_start: f32,
-    fast_fog_inv_range: f32,
-    fast_shadow_depth: *const f32,
-    fast_shadow_len: usize,
-    fast_shadow_w: u32,
-    fast_shadow_h: u32,
-    fast_shadow_strength: f32,
-    fast_shadow_texel_x: f32,
-    fast_shadow_texel_y: f32,
+    terrain: crate::rasterizer::terrain::Terrain,
     fast_mode: u32,
     use_fast_path: bool,
 
@@ -322,7 +311,7 @@ fn worker_main(id: usize) {
             CURRENT_SUB_BATCH[id].store(tri_ref.sb_idx, Ordering::Relaxed);
             match sb.fast_mode {
                 1 => rasterize_tri_fast_band(pool, sb, tri, min_y, max_y),
-                2 => rasterize_tri_forger_band(pool, sb, tri, min_y, max_y),
+                2 => rasterize_tri_terrain_band(pool, sb, tri, min_y, max_y),
                 _ => rasterize_tri_band(pool, sb, tri, min_y, max_y, id),
             }
         }
@@ -536,40 +525,10 @@ pub fn end_sub_batch(
                 sb.fast_mat_g = *mat_g;
                 sb.fast_mat_b = *mat_b;
             }
-            FastPathInfo::ForgerBlocks {
-                tex,
-                shadow,
-                fog_r,
-                fog_g,
-                fog_b,
-                fog_start,
-                fog_inv_range,
-                shadow_strength,
-                shadow_texel_x,
-                shadow_texel_y,
-            } => {
+            FastPathInfo::Terrain(material) => {
                 sb.use_fast_path = true;
                 sb.fast_mode = 2;
-                sb.fast_tex_data = tex.data;
-                sb.fast_tex_w = tex.width;
-                sb.fast_tex_h = tex.height;
-                sb.fast_tex_len = tex.len;
-                sb.fast_fog_r = *fog_r;
-                sb.fast_fog_g = *fog_g;
-                sb.fast_fog_b = *fog_b;
-                sb.fast_fog_start = *fog_start;
-                sb.fast_fog_inv_range = *fog_inv_range;
-                sb.fast_shadow_depth = shadow.map(|s| s.data).unwrap_or(core::ptr::null());
-                sb.fast_shadow_len = shadow.map(|s| s.len).unwrap_or(0);
-                sb.fast_shadow_w = shadow.map(|s| s.width).unwrap_or(0);
-                sb.fast_shadow_h = shadow.map(|s| s.height).unwrap_or(0);
-                sb.fast_shadow_strength = if shadow.is_some() {
-                    *shadow_strength
-                } else {
-                    0.0
-                };
-                sb.fast_shadow_texel_x = *shadow_texel_x;
-                sb.fast_shadow_texel_y = *shadow_texel_y;
+                sb.terrain = *material;
             }
         }
     }
@@ -1034,7 +993,7 @@ fn rasterize_tri_fast_band(
     }
 }
 
-fn rasterize_tri_forger_band(
+fn rasterize_tri_terrain_band(
     pool: &ThreadPool,
     sb: &SubBatch,
     tri: &ScreenTri,
@@ -1076,57 +1035,18 @@ fn rasterize_tri_forger_band(
     let inv_w0c = 1.0 / w0_clip;
     let inv_w1c = 1.0 / w1_clip;
     let inv_w2c = 1.0 / w2_clip;
-    let tile_u = (v0.varyings[0][0] * 5.0) as u32 as f32;
-    let tile_v = (v0.varyings[0][1] * 5.0) as u32 as f32;
-    let diffuse = v0.varyings[5][2];
-    let v0_uv = [v0.varyings[5][0] * inv_w0c, v0.varyings[5][1] * inv_w0c];
-    let v1_uv = [v1.varyings[5][0] * inv_w1c, v1.varyings[5][1] * inv_w1c];
-    let v2_uv = [v2.varyings[5][0] * inv_w2c, v2.varyings[5][1] * inv_w2c];
-    let v0_light = v0.varyings[1][0] * inv_w0c;
-    let v1_light = v1.varyings[1][0] * inv_w1c;
-    let v2_light = v2.varyings[1][0] * inv_w2c;
-    let v0_dist = v0.varyings[2][0] * inv_w0c;
-    let v1_dist = v1.varyings[2][0] * inv_w1c;
-    let v2_dist = v2.varyings[2][0] * inv_w2c;
-    let v0_shadow = [
-        v0.varyings[3][0] * inv_w0c,
-        v0.varyings[3][1] * inv_w0c,
-        v0.varyings[3][2] * inv_w0c,
-        v0.varyings[3][3] * inv_w0c,
-    ];
-    let v1_shadow = [
-        v1.varyings[3][0] * inv_w1c,
-        v1.varyings[3][1] * inv_w1c,
-        v1.varyings[3][2] * inv_w1c,
-        v1.varyings[3][3] * inv_w1c,
-    ];
-    let v2_shadow = [
-        v2.varyings[3][0] * inv_w2c,
-        v2.varyings[3][1] * inv_w2c,
-        v2.varyings[3][2] * inv_w2c,
-        v2.varyings[3][3] * inv_w2c,
-    ];
-    let v0_mat = v0.varyings[4][0] * inv_w0c;
-    let v1_mat = v1.varyings[4][0] * inv_w1c;
-    let v2_mat = v2.varyings[4][0] * inv_w2c;
-
     let z0 = s0[2];
     let z1 = s1[2];
     let z2 = s2[2];
     let fb_width = pool.fb_w;
-    let tex_data = sb.fast_tex_data;
-    let tex_w = sb.fast_tex_w;
-    let tex_h = sb.fast_tex_h;
-    if tex_data.is_null() || tex_w == 0 || tex_h == 0 {
-        return;
-    }
-    let tex_w_f = tex_w as f32;
-    let tex_h_f = tex_h as f32;
-    let tex_w_max = (tex_w - 1) as i32;
-    let tex_h_max = (tex_h - 1) as i32;
-    let fog_r255 = sb.fast_fog_r.clamp(0.0, 1.0) * 255.0;
-    let fog_g255 = sb.fast_fog_g.clamp(0.0, 1.0) * 255.0;
-    let fog_b255 = sb.fast_fog_b.clamp(0.0, 1.0) * 255.0;
+    // The store is immutable until all bands finish the frame.
+    let Some(store) = (unsafe { crate::TEX_STORE_PTR.as_ref() }) else { return };
+    let material = &sb.terrain;
+    let maps = material.textures.map(|id| store.get(id));
+    let vertices = [&v0.varyings, &v1.varyings, &v2.varyings];
+    let sample = |unit: usize, u, v| {
+        maps[unit].map_or([1.0; 4], |tex| tex.sample(u, v))
+    };
 
     let mut a12 = s1[1] - s2[1];
     let mut b12 = s2[0] - s1[0];
@@ -1221,51 +1141,10 @@ fn rasterize_tri_forger_band(
 
                     let inv_w = bary0 * inv_w0c + bary1 * inv_w1c + bary2 * inv_w2c;
                     let corr = fast_rcp(inv_w);
-                    let u_raw = (bary0 * v0_uv[0] + bary1 * v1_uv[0] + bary2 * v2_uv[0]) * corr;
-                    let v_raw = (bary0 * v0_uv[1] + bary1 * v1_uv[1] + bary2 * v2_uv[1]) * corr;
-                    let light = (bary0 * v0_light + bary1 * v1_light + bary2 * v2_light) * corr;
-                    let dist = (bary0 * v0_dist + bary1 * v1_dist + bary2 * v2_dist) * corr;
-                    let material = (bary0 * v0_mat + bary1 * v1_mat + bary2 * v2_mat) * corr;
-                    let u_w = raster::terrain_uv(tile_u, u_raw);
-                    let v_w = raster::terrain_uv(tile_v, v_raw);
-                    let tx = ((u_w * tex_w_f) as i32).min(tex_w_max).max(0) as u32;
-                    let ty = ((v_w * tex_h_f) as i32).min(tex_h_max).max(0) as u32;
-                    let texel = unsafe { *tex_data.add((ty * tex_w + tx) as usize) };
-                    let visibility = if sb.fast_shadow_strength > 0.001 {
-                        let sh_x =
-                            (bary0 * v0_shadow[0] + bary1 * v1_shadow[0] + bary2 * v2_shadow[0])
-                                * corr;
-                        let sh_y =
-                            (bary0 * v0_shadow[1] + bary1 * v1_shadow[1] + bary2 * v2_shadow[1])
-                                * corr;
-                        let sh_z =
-                            (bary0 * v0_shadow[2] + bary1 * v1_shadow[2] + bary2 * v2_shadow[2])
-                                * corr;
-                        let sh_w =
-                            (bary0 * v0_shadow[3] + bary1 * v1_shadow[3] + bary2 * v2_shadow[3])
-                                * corr;
-                        raster::forger_shadow_visibility(
-                            sb.fast_shadow_depth,
-                            sb.fast_shadow_len,
-                            sb.fast_shadow_w,
-                            sb.fast_shadow_h,
-                            sb.fast_shadow_strength,
-                            sb.fast_shadow_texel_x,
-                            sb.fast_shadow_texel_y,
-                            sh_x,
-                            sh_y,
-                            sh_z,
-                            sh_w,
-                            material,
-                            diffuse,
-                        )
-                    } else {
-                        1.0
-                    };
-
-                    let color = raster::terrain_color(
-                        texel, light * visibility, (dist - sb.fast_fog_start) * sb.fast_fog_inv_range,
-                        [fog_r255, fog_g255, fog_b255],
+                    let color = material.shade(
+                        vertices,
+                        [bary0 * inv_w0c * corr, bary1 * inv_w1c * corr, bary2 * inv_w2c * corr],
+                        sample,
                     );
 
                     unsafe {

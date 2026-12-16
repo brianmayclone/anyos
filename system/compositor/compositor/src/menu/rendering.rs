@@ -63,18 +63,24 @@ impl MenuBar {
                 Some(&x) => x,
                 None => continue,
             };
-            let iy = ((menubar_height() as i32 - 16) / 2).max(0);
-            for row in 0..16i32 {
+            let size = status_icon_size();
+            let (raster, size): (&[u32], i32) = if icon.scaled.len() == (size * size) as usize {
+                (&icon.scaled, size)
+            } else {
+                (&icon.pixels, 16)
+            };
+            let iy = ((menubar_height() as i32 - size) / 2).max(0);
+            for row in 0..size {
                 let py = iy + row;
                 if py < 0 || py >= menubar_height() as i32 {
                     continue;
                 }
-                for col in 0..16i32 {
+                for col in 0..size {
                     let px = ix + col;
                     if px < 0 || px >= stride as i32 {
                         continue;
                     }
-                    let src = icon.pixels[(row * 16 + col) as usize];
+                    let src = raster[(row * size + col) as usize];
                     let a = (src >> 24) & 0xFF;
                     if a == 0 {
                         continue;

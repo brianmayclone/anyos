@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>LXE WebGL</title>
+<style>
+  body { margin: 0; background: #e8eef5; color: #172f44; font: 16px Arial, sans-serif }
+  main { max-width: 720px; margin: 26px auto; padding: 26px; border-radius: 14px; background: white }
+  h1 { margin: 0 0 20px; font-size: 26px }
+  canvas { float: left; margin: 0 24px 12px 0; border-radius: 10px }
+  p { line-height: 1.4 }
+  #result { clear: both; padding: 16px; border-radius: 8px }
+  .ok { background: #f1f2f3 }
+  .error { color: white; background: #a21230 }
+</style>
+<main>
+<h1>anyOS LXE · WebGL</h1>
+<canvas width="240" height="144"></canvas>
+<p id="version"></p><p id="renderer"></p>
+<div id="result">Kontext wird erstellt …</div>
+</main>
+<script>
+const canvas = document.querySelector("canvas");
+const result = document.getElementById("result");
+function report(message) {
+  result.textContent = message;
+  console.log("LXE WebGL " + message);
+}
+function fail(reason) {
+  document.title = "LXE WebGL ERROR";
+  result.className = "error";
+  console.error("LXE WebGL ERROR " + reason);
+  report("Fehler · " + reason);
+}
+function initialize() {
+  let reason = "Kein WebGL-Kontext verfügbar";
+  canvas.addEventListener("webglcontextcreationerror", event => {
+    if (event.statusMessage) reason = event.statusMessage;
+  });
+  const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+  if (!gl) return fail(reason);
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const version = gl.getParameter(gl.VERSION);
+  document.getElementById("version").textContent = version;
+  document.getElementById("renderer").textContent = renderer;
+  console.log("LXE WebGL " + version + " / " + renderer);
+  function paint(r, g, b) {
+    gl.clearColor(r / 255, g / 255, b / 255, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(120, 72, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const error = gl.getError();
+    if (error || pixel.join() !== [r, g, b, 255].join()) {
+      return fail("gl.readPixels " + pixel + " · GL " + error);
+    }
+    const rgb = Array.from(pixel.subarray(0, 3), x => x.toString(16).padStart(2, "0")).join("");
+    document.title = "LXE WebGL " + rgb;
+    result.className = "ok";
+    report("gl.readPixels #" + rgb + " · OK · Leertaste für Blau");
+  }
+  paint(225, 21, 37);
+  addEventListener("keydown", event => {
+    if (event.key === " ") paint(17, 59, 212);
+  });
+}
+try { initialize(); } catch (error) { fail(error.message); }
+</script>

@@ -1050,40 +1050,34 @@ fn linux_fd_poll_revents_for_fd(fd: u32, events: i16, report_nval: bool) -> i16 
 }
 
 pub(super) fn linux_fd_poll_revents(kind: crate::fs::fd_table::FdKind, events: i16) -> i16 {
+    fd_readiness(kind, events).0
+}
+
+/// Return poll bits and producer/consumer generations for edge-triggered
+/// watches. A new read can re-arm EPOLLOUT, a write can re-arm EPOLLIN.
+pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i16, u64, u32) {
     const POLLIN: i16 = 0x0001;
     const POLLOUT: i16 = 0x0004;
     const POLLERR: i16 = 0x0008;
     const POLLHUP: i16 = 0x0010;
 
-    match kind {
+    let ready = match kind {
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
-            linux_socket_poll_revents(socket_id, events)
+            return socket::socket_readiness(socket_id, events);
         }
         crate::fs::fd_table::FdKind::LinuxEvent { id } => event::poll(id, events),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
-            let mut revents = 0;
-            let available = crate::ipc::anon_pipe::bytes_available(pipe_id);
-            if (events & POLLIN) != 0
-                && (available > 0 || crate::ipc::anon_pipe::is_write_closed(pipe_id))
-            {
-                revents |= POLLIN;
-            }
-            if available == 0 && crate::ipc::anon_pipe::is_write_closed(pipe_id) {
+            let (available, eof, writes) = crate::ipc::anon_pipe::read_status(pipe_id);
+            let mut revents = if available || eof { events & POLLIN } else { 0 };
+            if !available && eof {
                 revents |= POLLHUP;
             }
-            revents
+            return (revents, writes as u64, 0);
         }
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
-            if crate::ipc::anon_pipe::is_read_closed(pipe_id) {
-                POLLERR
-            } else if (events & POLLOUT) != 0
-                && crate::ipc::anon_pipe::bytes_available(pipe_id)
-                    < crate::ipc::anon_pipe::PIPE_BUF_SIZE as u32
-            {
-                POLLOUT
-            } else {
-                0
-            }
+            let (room, broken, reads) = crate::ipc::anon_pipe::write_status(pipe_id);
+            let revents = if broken { POLLERR } else if room { events & POLLOUT } else { 0 };
+            return (revents, 0, reads);
         }
         crate::fs::fd_table::FdKind::PtySlave { pty_id } => {
             let mut revents = 0;
@@ -1100,7 +1094,8 @@ pub(super) fn linux_fd_poll_revents(kind: crate::fs::fd_table::FdKind, events: i
         | crate::fs::fd_table::FdKind::LinuxProc { .. }
         | crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => events & (POLLIN | POLLOUT),
         crate::fs::fd_table::FdKind::None => POLLERR,
-    }
+    };
+    (ready, 0, 0)
 }
 
 fn select_timeval_ticks(timeout: u64) -> Result<Option<u32>, i32> {

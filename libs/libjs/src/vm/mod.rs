@@ -2386,8 +2386,8 @@ impl Vm {
                             return JsValue::Undefined;
                         };
                         // Computed keys have already passed ToPropertyKey.
-                        // A plain own descriptor shadows every prototype and
-                        // can be read in one lookup without calling a getter.
+                        // Resolve ordinary descriptors without a separate
+                        // getter probe and second walk over the same keys.
                         if let JsValue::Object(receiver) = &obj {
                             let o = receiver.borrow();
                             if o.internal_tag.is_none() {
@@ -2396,6 +2396,9 @@ impl Vm {
                                         self.stack.push(prop.value.clone());
                                         continue;
                                     }
+                                } else if let Some(value) = inherited_data(&o, &key_str) {
+                                    self.stack.push(value);
+                                    continue;
                                 }
                             }
                         }
@@ -5570,6 +5573,36 @@ pub fn lookup_property_with_holder(
     }
 }
 
+/// The receiver lacks an own descriptor. Read the current descriptors
+/// of a short ordinary prototype chain once, including any shadowing
+/// entries added since the last access. No cached negative result survives
+/// a prototype edit. None defers to the complete interpreter path.
+fn inherited_data(receiver: &JsObject, name: &str) -> Option<JsValue> {
+    if receiver.primitive_value.is_some()
+        || name == "_DumpException"
+        || receiver.properties.contains_key("__proto__")
+    {
+        return None;
+    }
+    // A missing receiver prototype may mean an implicit Object.prototype.
+    // Only the end of an explicit chain is an unambiguous negative lookup.
+    fn walk(proto: &RefCell<JsObject>, name: &str, budget: u8) -> Option<JsValue> {
+        let obj = proto.borrow();
+        if obj.internal_tag.is_some() || obj.primitive_value.is_some() {
+            return None;
+        }
+        if let Some(prop) = obj.properties.get(name) {
+            return (!prop.is_accessor()).then(|| prop.value.clone());
+        }
+        match obj.prototype.as_ref() {
+            None => Some(JsValue::Undefined),
+            Some(parent) if budget > 1 => walk(parent, name, budget - 1),
+            _ => None,
+        }
+    }
+    walk(receiver.prototype.as_deref()?, name, 3)
+}
+
 /// Inline-cache fast-path lookup for `Op::GetPropNamed`.
 ///
 /// Given a previously populated [`crate::bytecode::PropCache`] entry, attempts
@@ -5628,20 +5661,10 @@ fn named_data_property(
         }
         return Some(prop.value.clone());
     }
-    // A missing option on a plain object is common. Check the actual
-    // descriptors afresh, including prototype edits that bypass shape IDs.
-    // Global resolutions must still try window on a miss. Wrappers and
-    // explicit prototype overrides have additional slow-path behavior.
-    if allow_absent && recv_b.internal_tag.is_none() && recv_b.primitive_value.is_none()
-        && name != "_DumpException"
-    {
-        if let Some(proto) = recv_b.prototype.as_ref() {
-            let parent = proto.borrow();
-            if parent.prototype.is_none() && !parent.properties.contains_key(name)
-                && !recv_b.properties.contains_key("__proto__")
-            {
-                return Some(JsValue::Undefined);
-            }
+    // Global resolutions must still try window on a miss.
+    if allow_absent && recv_b.internal_tag.is_none() {
+        if let Some(value) = inherited_data(&recv_b, name) {
+            return Some(value);
         }
     }
     // Receiver does not own the key — fall through to the cached holder.

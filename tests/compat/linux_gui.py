@@ -40,6 +40,9 @@ def stage(args, prepare=None):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
                        check=True)
     subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
+    if getattr(args, "bulk_test", False):
+        subprocess.run(["cc", "-O2", HERE / "linux_x11_bulk.c", "-lxcb", "-o", opt / "xbulk"],
+                       check=True)
     if getattr(args, "sqlite_test", False):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / "linux_sqlite.c",
                         "-lsqlite3", "-lm", "-ldl", "-o", opt / "sqltest"], check=True)
@@ -86,19 +89,23 @@ def boot(args, disk, install=False):
                 proc.wait(timeout=10)
 
 
-def await_picture(guest, name, color):
+def await_picture(guest, name, color, bulk=False):
     path = guest.log.with_suffix(".ppm")
     try:
         # Wait on the guest desktop, not the application's terminal output.
         for _ in range(120):
             guest.send(f'screendump "{path}"')
             frame = path.read_bytes()
-            if frame.count(color) == 57344 and frame.count(LIGHT) == 57344:
+            # The dock and rounded window corners may obscure a few edge
+            # pixels on large frames. Even one missing stripe fails at 98%.
+            matched = (frame.count(color) >= 960 * 640 * 98 // 100 if bulk else
+                       frame.count(color) == 57344 and frame.count(LIGHT) == 57344)
+            if matched:
                 guest.screenshot(name)
                 return
             time.sleep(.2)
         guest.screenshot(name + "-failed")
-        raise TimeoutError(f"{name}: expected both sets of 57,344 checkerboard pixels")
+        raise TimeoutError(f"{name}: desktop did not show the complete image")
     finally:
         path.unlink(missing_ok=True)
 
@@ -120,6 +127,17 @@ def verify(guest, app):
     print(f"PASS {app} red -> blue -> red, Linux exit 0")
 
 
+def verify_bulk(guest):
+    guest.enter("lxe gui /opt/xbulk")
+    for frame, color in enumerate([RED, BLUE, RED]):
+        await_picture(guest, f"bulk-{frame}", color, bulk=True)
+        guest.key("spc")
+    log = guest.wait(guest.done, 30)
+    check(b"LXE_X11_BULK_OK" in log and b"TCP: send timeout" not in log,
+          "X11 loopback presenter did not finish")
+    print("PASS two X11 connections, 3 x 2,457,600 bytes, red -> blue -> red")
+
+
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--qemu", default="qemu-system-x86_64")
@@ -135,6 +153,7 @@ def main():
     cli = parser()
     cli.add_argument("--namespace-test", action="store_true", help="run Linux namespace and IPC probes")
     cli.add_argument("--sqlite-test", action="store_true", help="run static SQLite mapped-file test")
+    cli.add_argument("--bulk-test", action="store_true", help="test large X11 frames over loopback")
     cli.add_argument("--viewer", choices=["xloadimage", "feh", "both"], default="both")
     args = cli.parse_args()
     apps = ["xloadimage", "feh"] if args.viewer == "both" else [args.viewer]
@@ -153,6 +172,8 @@ def main():
             check(marker in guest.command("lxe run /opt/" + path), f"{path} failed")
         if args.sqlite_test:
             check(b"LXE_SQLITE_OK" in guest.command("lxe run /opt/sqltest"), "SQLite test failed")
+        if args.bulk_test:
+            verify_bulk(guest)
         for app in apps:
             verify(guest, app)
 

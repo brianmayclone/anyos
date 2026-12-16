@@ -166,8 +166,8 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     let Some(peer) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
         return linux_err(ENOMEM);
     };
-    let rx = anon_pipe::create();
-    let tx = anon_pipe::create();
+    let rx = anon_pipe::create_socket(false);
+    let tx = anon_pipe::create_socket(false);
     if rx == 0 || tx == 0 {
         for p in [rx, tx] {
             if p != 0 {

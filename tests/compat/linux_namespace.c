@@ -8,7 +8,9 @@
 #include <time.h>
 #include <sched.h>
 #include <poll.h>
+#include <netinet/in.h>
 #include <pthread.h>
+#include <sys/epoll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -152,6 +154,64 @@ static int rights_socket(void) {
     CHECK(close(old[0]) == 0 && close(old[1]) == 0);
     CHECK(close(stream[0]) == 0 && close(stream[1]) == 0);
     puts("UNIX RIGHTS PASS");
+    return 0;
+}
+
+// A broker may transfer a renderer's read-only memory statistics. Reject
+// other procfs nodes and never hand a receiver another process's files.
+static int statm_rights(void) {
+    int pair[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    char byte = 'm';
+    struct iovec io = { &byte, 1 };
+    union { struct cmsghdr align; char data[CMSG_SPACE(2 * sizeof(int))]; } buf = {0};
+    struct msghdr msg = { .msg_iov=&io, .msg_iovlen=1,
+                          .msg_control=buf.data, .msg_controllen=sizeof(buf.data) };
+    struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    int *fd = (int *)CMSG_DATA(c);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        close(pair[0]);
+        CHECK(recvmsg(pair[1], &msg, 0) == 1 && (msg.msg_flags & MSG_CTRUNC));
+        CHECK(msg.msg_controllen == 0);
+        msg.msg_controllen = sizeof(buf.data);
+        CHECK(recvmsg(pair[1], &msg, MSG_CMSG_CLOEXEC) == 1 && !(msg.msg_flags & MSG_CTRUNC));
+        CHECK(msg.msg_controllen >= CMSG_LEN(2 * sizeof(int)) && c->cmsg_type == SCM_RIGHTS);
+        for (int i = 0; i < 2; ++i) {
+            char stats[256] = {0};
+            CHECK(fcntl(fd[i], F_GETFD) & FD_CLOEXEC);
+            CHECK(pread(fd[i], stats, sizeof(stats)-1, 0) > 0);
+            CHECK(i ? strstr(stats, "VmRSS:") != NULL : strtoul(stats, NULL, 10) > 0);
+            CHECK(write(fd[i], "x", 1) == -1 && errno == EBADF);
+            close(fd[i]);
+        }
+        close(pair[1]);
+        _exit(0);
+    }
+    close(pair[1]);
+    *fd = open("/proc/self/cmdline", O_RDONLY);
+    CHECK(*fd >= 0 && sendmsg(pair[0], &msg, 0) == -1 && errno == EOPNOTSUPP);
+    close(*fd);
+    *fd = open("/proc/self/statm", O_RDONLY);
+    CHECK(*fd >= 0 && sendmsg(pair[0], &msg, 0) == 1);
+    close(*fd);
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/statm", pid);
+    fd[0] = open(path, O_RDONLY);
+    snprintf(path, sizeof(path), "/proc/%d/status", pid);
+    fd[1] = open(path, O_RDONLY);
+    c->cmsg_len = CMSG_LEN(2 * sizeof(int));
+    CHECK(fd[0] >= 0 && fd[1] >= 0 && sendmsg(pair[0], &msg, 0) == 1);
+    close(fd[0]);
+    close(fd[1]);
+    close(pair[0]);
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    puts("UNIX STATM RIGHTS PASS");
     return 0;
 }
 
@@ -300,8 +360,100 @@ static int threaded_memory(void) {
     CHECK(pthread_create(&tid, NULL, decommit, p) == 0);
     CHECK(pthread_join(tid, &result) == 0 && result == NULL);
     CHECK(p[0] == 0 && p[8191] == 0 && p[8192] == 31);
+    // Allocators protect idle spans before asking the kernel to discard
+    // them. A sibling may decommit without making these pages writable.
+    memset(p, 47, 8192);
+    int child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+        CHECK(mprotect(p, 4096, PROT_NONE) == 0);
+        CHECK(mprotect(p + 4096, 4096, PROT_READ) == 0);
+        CHECK(pthread_create(&tid, NULL, decommit, p) == 0);
+        CHECK(pthread_join(tid, &result) == 0 && result == NULL);
+        CHECK(syscall(SYS_prlimit64, 0, 6, NULL, p) < 0 && errno == EFAULT);
+        CHECK(syscall(SYS_prlimit64, 0, 6, NULL, p + 4096) < 0 && errno == EFAULT);
+        CHECK(mprotect(p, 8192, PROT_READ | PROT_WRITE) == 0);
+        CHECK(p[0] == 0 && p[8191] == 0 && p[8192] == 31);
+        p[0] = 45;
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(p[0] == 47 && p[8191] == 47 && p[8192] == 31);
     CHECK(munmap(p, 12288) == 0);
     puts("PTHREAD MADVISE PASS");
+    return 0;
+}
+
+// Producers may refill a queue before the next epoll_wait. Merely
+// comparing its current readiness to the last sample drops that edge.
+static int edge_notifications(void) {
+    for (int kind = 0; kind < 3; ++kind) {
+        int fds[2], ep = epoll_create1(EPOLL_CLOEXEC);
+        CHECK(ep >= 0);
+        if (!kind) {
+            CHECK(pipe2(fds, O_NONBLOCK) == 0);
+        } else {
+            int type = kind == 1 ? SOCK_STREAM : SOCK_SEQPACKET;
+            CHECK(socketpair(AF_UNIX, type | SOCK_NONBLOCK, 0, fds) == 0);
+        }
+        struct epoll_event event = {.events = EPOLLIN | EPOLLET};
+        CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, fds[0], &event) == 0);
+        for (char c = 'a'; c <= 'f'; ++c) {
+            char readback = 0;
+            CHECK(write(fds[1], &c, 1) == 1);
+            CHECK(epoll_wait(ep, &event, 1, 100) == 1 && event.events == EPOLLIN);
+            CHECK(epoll_wait(ep, &event, 1, 0) == 0);
+            CHECK(read(fds[0], &readback, 1) == 1 && readback == c);
+        }
+        // Fill the 4 KiB LXE queue, leaving one byte already occupied.
+        // Pipes and packets are atomic, streams must use the free space.
+        char block[4096] = {0};
+        event.events = EPOLLOUT | EPOLLET;
+        CHECK(epoll_ctl(ep, EPOLL_CTL_DEL, fds[0], NULL) == 0);
+        CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, fds[1], &event) == 0);
+        CHECK(epoll_wait(ep, &event, 1, 0) == 1 && event.events == EPOLLOUT);
+        CHECK(write(fds[1], "x", 1) == 1);
+        ssize_t n = write(fds[1], block, sizeof(block));
+        if (kind == 1) {
+            CHECK(n == 4095);
+            CHECK(read(fds[0], block, sizeof(block)) == 4096 && block[0] == 'x');
+            CHECK(epoll_wait(ep, &event, 1, 100) == 1 && event.events == EPOLLOUT);
+            CHECK(epoll_wait(ep, &event, 1, 0) == 0);
+            CHECK(write(fds[1], block + n, sizeof(block) - n) == 1);
+        } else {
+            CHECK(n == -1 && errno == EAGAIN);
+            CHECK(read(fds[0], block, sizeof(block)) == 1 && block[0] == 'x');
+        }
+        close(fds[0]);
+        close(fds[1]);
+        close(ep);
+    }
+    puts("EPOLL IPC EDGES PASS");
+    return 0;
+}
+
+// QEMU's restricted user network can supply an address without a
+// default gateway. A failed off-link UDP route is permanent, not EAGAIN.
+static int udp_route(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    CHECK(fd >= 0);
+    struct sockaddr_in dst = { .sin_family = AF_INET, .sin_port = htons(9),
+                               .sin_addr.s_addr = htonl(0xc0000201) };
+    if (connect(fd, (struct sockaddr *)&dst, sizeof(dst)) == -1) {
+        CHECK(errno == ENETUNREACH);
+        CHECK(sendto(fd, "x", 1, 0, (struct sockaddr *)&dst, sizeof(dst)) == -1 &&
+              errno == ENETUNREACH);
+        struct iovec io = { .iov_base = "x", .iov_len = 1 };
+        struct msghdr msg = { .msg_name=&dst, .msg_namelen=sizeof(dst),
+                              .msg_iov=&io, .msg_iovlen=1 };
+        CHECK(sendmsg(fd, &msg, 0) == -1 && errno == ENETUNREACH);
+        puts("UDP OFFLINK PASS");
+    }
+    dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(connect(fd, (struct sockaddr *)&dst, sizeof(dst)) == 0);
+    CHECK(close(fd) == 0);
+    puts("UDP LOOPBACK PASS");
     return 0;
 }
 
@@ -322,9 +474,12 @@ int main(void) {
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     CHECK(stat("/proc/self/task", &before) == 0 && getpid() != 1);
     puts("PID AND SHARED ROOT PASS");
+    CHECK(edge_notifications() == 0);
+    CHECK(udp_route() == 0);
     CHECK(local_socket() == 0);
     CHECK(credential_socket() == 0);
     CHECK(rights_socket() == 0);
+    CHECK(statm_rights() == 0);
     CHECK(channel_capacity() == 0);
     CHECK(threaded_memory() == 0);
     CHECK(timing() == 0);

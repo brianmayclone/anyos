@@ -64,10 +64,37 @@ const EVENTS: &str = r#"
     run()
 "#;
 
+// Inspect properties on many different receivers with a shared prototype.
+// Mix ordinary, computed and absent property reads in one redraw.
+const INHERITED: &str = r#"
+    function redraw() {
+        const base = {padding: 3};
+        const defaults = Object.create(base);
+        defaults.scale = 2;
+        const rows = [];
+        for (let i=0; i<128; ++i) {
+            const row = Object.create(defaults);
+            row.width = i;
+            rows.push(row);
+        }
+        let total=0;
+        for (let pass=0; pass<256; ++pass) {
+            const key = pass % 2 ? 'padding' : 'scale';
+            for (let i=0; i<rows.length; ++i) {
+                const row = rows[i];
+                if (!row.hidden) total += row.width * row.scale + row.padding + row[key];
+            }
+        }
+        return total;
+    }
+    redraw()
+"#;
+
 #[test]
 #[ignore = "manual timing, run in release mode"]
 fn dispatch_patterns() {
     for &(label, source, expected) in &[
+        ("inherited", INHERITED, 4341760.),
         ("rows", ROWS, 150.),
         ("access", ACCESS, 640000.),
         ("events", EVENTS, 60000.),
@@ -329,4 +356,32 @@ fn profile_counts_dispatches_separately_from_logical_steps() {
     assert_eq!(vm.steps, 10);
     assert_eq!(p.dispatches, 7);
     assert_eq!(p.pairs().iter().map(|(_, _, n)| n).sum::<u64>(), 6);
+}
+
+#[test]
+fn prototype_reads_observe_edits_shadowing_and_getter_receivers() {
+    check(
+        r#"
+        const defaults = {size: 3};
+        const middle = Object.create(defaults);
+        const row = Object.create(middle);
+        row.base = 4;
+        function read(o, key) { return String(o.size) + '/' + String(o[key]); }
+        let output = [read(row, 'size')];
+        middle.size = 5;
+        output.push(read(row, 'size'));
+        delete middle.size;
+        delete defaults.size;
+        output.push(read(row, 'size'));
+        let calls = 0;
+        Object.defineProperty(middle, 'size', {
+            get() { calls++; return this.base + 2; }, configurable: true
+        });
+        output.push(read(row, 'size'));
+        Object.setPrototypeOf(row, {size: 7});
+        output.push(read(row, 'size'));
+        output.join(',') + ':' + calls
+    "#,
+        "3/3,5/5,undefined/undefined,6/6,7/7:2",
+    );
 }

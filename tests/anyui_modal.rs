@@ -1,5 +1,8 @@
 //! rustc --edition 2021 --test tests/anyui_modal.rs
 #![allow(static_mut_refs)]
+#[path = "../libs/libanyui/src/dialogs/layout.rs"]
+mod dialog_layout;
+
 pub type Callback = extern "C" fn(u32, u32, u64);
 #[path = "../libs/libanyui_client/src/events/registry.rs"]
 mod registry;

@@ -12,6 +12,8 @@ const VISUAL: u32 = 3;
 static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 
 mod drawable;
+mod glx;
+mod indirect;
 mod protocol;
 use core::cell::RefCell;
 use drawable::{value, Drawables};
@@ -36,7 +38,7 @@ fn setup(fd: u32, base: u32) -> Result<()> {
     put16(&mut b, 6, 30);
     put32(&mut b, 8, 1);
     put32(&mut b, 12, base);
-    put32(&mut b, 16, 0x1fffff);
+    put32(&mut b, 16, protocol::RESOURCE_MASK);
     put16(&mut b, 24, 5);
     put16(&mut b, 26, 65535);
     b[28..36].copy_from_slice(&[1, 1, 0, 0, 32, 32, 8, 255]);
@@ -97,8 +99,12 @@ fn keycode(key: &ui::KeyEvent) -> Option<u8> {
         ui::KEY_ESCAPE => Some(9),
         ui::KEY_LEFT => Some(113),
         ui::KEY_RIGHT => Some(114),
+        ui::KEY_HOME => Some(110),
         ui::KEY_UP => Some(111),
+        ui::KEY_PAGE_UP => Some(112),
+        ui::KEY_END => Some(115),
         ui::KEY_DOWN => Some(116),
+        ui::KEY_PAGE_DOWN => Some(117),
         _ if key.char_code == 32 => Some(65),
         _ => {
             let ch = u8::try_from(key.char_code).ok()?.to_ascii_lowercase();
@@ -122,6 +128,10 @@ type Events = Rc<RefCell<Vec<(u8, u8, i32, i32, u16)>>>;
 #[derive(Default)]
 struct Display {
     tree: Drawables,
+    base: u32,
+    glx: glx::Glx,
+    renderer: Option<indirect::Renderer>,
+    area: Option<(u32, u32, u32, u32)>,
     inputs: Events,
     title: String,
     state: State,
@@ -138,6 +148,16 @@ struct Display {
 }
 
 impl Display {
+    // Update the root properties lazily on queries after a dock or
+    // resolution change. No compositor round trip on image transfers.
+    fn update_desktop(&mut self) {
+        let area = ui::work_area();
+        if self.area != Some(area) {
+            self.state.set_desktop(ui::screen_size(), area);
+            self.area = Some(area);
+        }
+    }
+
     fn open(&mut self) -> Result<()> {
         let surface = self.tree.get(self.tree.top)?;
         let (w, h) = (surface.w as u32, surface.h as u32);
@@ -307,8 +327,9 @@ impl Display {
         }
     }
 
-    fn request(&mut self, fd: u32, b: &[u8]) -> Result<()> {
-        SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    /// The requester owns the GC and the reply stream. An auxiliary
+    /// process may target a drawable on the launch's main X connection.
+    fn request(&mut self, fd: u32, b: &[u8], requester: Option<&Display>) -> Result<()> {
         if option_env!("LXE_X11_TRACE").is_some() && b[0] != 16 {
             anyos_std::println!(
                 "lxe X11 request op={} detail={} bytes={}",
@@ -319,10 +340,15 @@ impl Display {
         }
         // Window-manager discovery can race a disappearing selection owner.
         // Return a protocol error that the client's X error trap can catch.
-        if b.len() >= 8 && matches!(b[0], 2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38) {
+        if b.len() >= 8
+            && matches!(
+                b[0],
+                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 70 | 72
+            )
+        {
             let xid = id(b, 4);
             if xid != ROOT && self.tree.get(xid).is_err() {
-                let code = if b[0] == 14 { 9 } else { 3 };
+                let code = if matches!(b[0], 14 | 70 | 72) { 9 } else { 3 };
                 return send(
                     fd,
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), code, b[0], xid),
@@ -384,7 +410,7 @@ impl Display {
                         1
                     };
                     put32(&mut out, 32, s.events);
-                    put32(&mut out, 36, s.events);
+                    put32(&mut out, 36, if requester.is_none() { s.events } else { 0 });
                 }
                 send(fd, &out)?;
             }
@@ -488,6 +514,9 @@ impl Display {
                 self.dirty = true;
             }
             16..=21 | 45 | 46 | 94 | 95 | 84 | 88 | 91 | 97 | 101 | 119 => {
+                if matches!(b[0], 20 | 21) && b.len() >= 8 && id(b, 4) == ROOT {
+                    self.update_desktop();
+                }
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                 }
@@ -607,15 +636,32 @@ impl Display {
                     }
                 }
             }
-            43 | 98 => {
-                // GetInputFocus / QueryExtension (no extensions)
+            43 => {
                 let mut reply = packet(1);
-                if b[0] == 43 {
-                    let (focus, revert) = self.focus.unwrap_or((ROOT, 0));
-                    reply[1] = revert;
-                    put32(&mut reply, 8, focus);
-                }
+                let (focus, revert) = self.focus.unwrap_or((ROOT, 0));
+                reply[1] = revert;
+                put32(&mut reply, 8, focus);
                 send(fd, &reply)?;
+            }
+            98 | 99 => send(fd, &glx::query(SEQUENCE.load(Ordering::Relaxed), b))?,
+            glx::OPCODE => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                let out = if indirect::handles(b[1]) && self.renderer.is_some() {
+                    let ctx = self.renderer.as_mut().unwrap();
+                    ctx.request(seq, b, &self.glx, &mut self.tree, &mut self.dirty)
+                } else {
+                    let out = self.glx.handle(seq, self.base, b, &mut self.tree, || {
+                        self.renderer = indirect::Renderer::open();
+                        self.renderer.is_some()
+                    });
+                    if self.glx.indirect.is_none() {
+                        self.renderer = None;
+                    }
+                    out
+                };
+                if let Some(reply) = out {
+                    send(fd, &reply)?;
+                }
             }
             55 | 56 => {
                 let start = if b[0] == 55 { 16 } else { 12 };
@@ -649,12 +695,28 @@ impl Display {
                     self.expose(fd, id(b, 4))?;
                 }
             }
-            72 if b.len() >= 24 && self.gc.contains_key(&id(b, 8)) => {
+            70 | 72 if b.len() >= 12 && !requester.unwrap_or(self).gc.contains_key(&id(b, 8)) => {
+                return send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), 13, b[0], id(b, 8)),
+                );
+            }
+            73 => self.tree.get_image(
+                SEQUENCE.load(Ordering::Relaxed),
+                b,
+                &mut self.pixels,
+                |part| send(fd, part),
+            )?,
+            72 if b.len() >= 24 => {
                 self.tree.get_mut(id(b, 4))?.put_image(b)?;
                 self.dirty = true;
             }
             70 if b.len() >= 12 => {
-                let color = *self.gc.get(&id(b, 8)).ok_or("missing graphics context")?;
+                let color = *requester
+                    .unwrap_or(self)
+                    .gc
+                    .get(&id(b, 8))
+                    .ok_or("missing graphics context")?;
                 let s = self.tree.get_mut(id(b, 4))?;
                 for rect in b[12..].chunks_exact(8) {
                     s.rect(
@@ -715,7 +777,10 @@ impl Connection {
         Self {
             socket,
             base,
-            display: Display::default(),
+            display: Display {
+                base,
+                ..Display::default()
+            },
             ready: false,
             queue: Vec::new(),
             sequence: 0,
@@ -723,7 +788,13 @@ impl Connection {
         }
     }
 
-    fn pump(&mut self, buf: &mut [u8], available: usize) -> Result<()> {
+    fn pump(
+        &mut self,
+        buf: &mut [u8],
+        available: usize,
+        before: &mut [Connection],
+        after: &mut [Connection],
+    ) -> Result<()> {
         let fd = self.socket.0;
         let queue = &mut self.queue;
         SEQUENCE.store(self.sequence, Ordering::Relaxed);
@@ -758,10 +829,40 @@ impl Connection {
                 break;
             }
             if !self.ready {
+                self.display.update_desktop();
                 setup(fd, self.base)?;
                 self.ready = true;
             } else {
-                self.display.request(fd, &b[..size])?;
+                let request = &b[..size];
+                let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                if !protocol::valid_allocation(request, self.base) {
+                    send(
+                        fd,
+                        &protocol::error(sequence, 14, request[0], id(request, 4)),
+                    )?;
+                } else if let Some(owner) =
+                    protocol::drawable_owner(request).filter(|&base| base != self.base)
+                {
+                    if let Some(peer) = before
+                        .iter_mut()
+                        .chain(after.iter_mut())
+                        .find(|c| c.ready && c.base == owner)
+                    {
+                        peer.display.request(fd, request, Some(&self.display))?;
+                    } else {
+                        let code = if matches!(request[0], 14 | 70 | 72 | 73) {
+                            9
+                        } else {
+                            3
+                        };
+                        send(
+                            fd,
+                            &protocol::error(sequence, code, request[0], id(request, 4)),
+                        )?;
+                    }
+                } else {
+                    self.display.request(fd, request, None)?;
+                }
             }
             used += size;
         }
@@ -779,6 +880,9 @@ pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
     loop {
         if clients.len() < 8 {
             if let Some(socket) = listener.accept_local() {
+                while clients.iter().any(|c| c.base == (next << 21)) {
+                    next = (next - 1) % 126 + 2;
+                }
                 clients.push(Connection::new(socket, next << 21));
                 next = (next - 1) % 126 + 2;
             }
@@ -787,7 +891,8 @@ pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
         let mut pending = false;
         let mut index = 0;
         while index < clients.len() {
-            let client = &mut clients[index];
+            let (before, remaining) = clients.split_at_mut(index);
+            let (client, after) = remaining.split_first_mut().unwrap();
             let available = net::tcp_recv_available(client.socket.0);
             let gone = available >= u32::MAX - 1;
             // Keep processing XSync after DestroyWindow during XCloseDisplay.
@@ -802,7 +907,7 @@ pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
                 Err("no window mapped")
             } else if available > 0 {
                 pending = true;
-                client.pump(&mut buf, available as usize)
+                client.pump(&mut buf, available as usize, before, after)
             } else {
                 Ok(())
             };

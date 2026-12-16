@@ -33,7 +33,9 @@ impl Vm {
                 if obj.internal_tag.is_some() {
                     return None;
                 }
-                let property = obj.properties.get(key)?;
+                let Some(property) = obj.properties.get(key) else {
+                    return super::inherited_data(&obj, key).map(|value| (value, 1));
+                };
                 if property.is_accessor() {
                     return None;
                 }

@@ -29,14 +29,14 @@ pub(super) const SSE41: Cpu = Cpu {
     name: "CPU SSE4.1",
     f32: f32_sse,
     q8: q8_sse,
-    packed_logits: false,
+    avx2_fma_f16c: false,
     swiglu: swiglu_sse,
 };
 pub(super) const AVX2: Cpu = Cpu {
     name: "CPU AVX2/FMA",
     f32: f32_avx,
     q8: q8_avx,
-    packed_logits: true,
+    avx2_fma_f16c: true,
     swiglu: swiglu_avx,
 };
 
@@ -134,6 +134,58 @@ pub(super) unsafe fn q8_avx(weights: &[u8], x: &[f32], dst: &mut [f32]) {
             _mm256_castps256_ps128(t),
             _mm256_extractf128_ps::<1>(t),
         ));
+    }
+}
+
+// Decode each GGML block once for two prompt positions. Both independent
+// accumulators retain q8_avx's FP32 operation and reduction order, including
+// for negative scales. A final odd token uses the ordinary single-vector path.
+#[target_feature(enable = "avx2,fma,f16c")]
+pub(super) unsafe fn q8_pairs(
+    weights: &[u8],
+    x: &[f32],
+    dst: &mut [f32],
+    cols: usize,
+    rows: usize,
+) {
+    let tokens = x.len() / cols;
+    for (r, row) in weights.chunks_exact(cols / 32 * 34).enumerate() {
+        for token in (0..tokens - 1).step_by(2) {
+            let a = x.as_ptr().add(token * cols);
+            let b = a.add(cols);
+            let mut first = [_mm256_setzero_ps(); 4];
+            let mut second = first;
+            for (i, block) in row.chunks_exact(34).enumerate() {
+                let bits = _mm_cvtsi32_si128(u16::from_le_bytes([block[0], block[1]]) as i32);
+                let scale = _mm256_broadcastss_ps(_mm_cvtph_ps(bits));
+                for j in 0..4 {
+                    let bytes = _mm_loadu_si64(block.as_ptr().add(2 + j * 8));
+                    let w = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(bytes));
+                    let offset = i * 32 + j * 8;
+                    let u = _mm256_loadu_ps(a.add(offset));
+                    let v = _mm256_loadu_ps(b.add(offset));
+                    first[j] = _mm256_fmadd_ps(_mm256_mul_ps(w, u), scale, first[j]);
+                    second[j] = _mm256_fmadd_ps(_mm256_mul_ps(w, v), scale, second[j]);
+                }
+            }
+            for (lane, sums) in [first, second].into_iter().enumerate() {
+                let t = _mm256_add_ps(
+                    _mm256_add_ps(sums[0], sums[1]),
+                    _mm256_add_ps(sums[2], sums[3]),
+                );
+                dst[(token + lane) * rows + r] = reduce(_mm_add_ps(
+                    _mm256_castps256_ps128(t),
+                    _mm256_extractf128_ps::<1>(t),
+                ));
+            }
+        }
+    }
+    if tokens % 2 != 0 {
+        q8_avx(
+            weights,
+            &x[(tokens - 1) * cols..],
+            &mut dst[(tokens - 1) * rows..],
+        );
     }
 }
 

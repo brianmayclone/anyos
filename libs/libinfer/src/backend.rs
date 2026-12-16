@@ -1,7 +1,7 @@
 //! Dense decoder projections. A Q8_0 row consists of complete GGML blocks,
 //! each with a little-endian binary16 scale and 32 signed coefficients.
 //! Keep activations in FP32, including for quantized weights.
-#[cfg(all(feature = "gpu", target_os = "none", target_arch = "x86_64"))]
+#[cfg(all(feature = "gpu", any(test, target_os = "none"), target_arch = "x86_64"))]
 mod gpu;
 #[cfg(target_arch = "x86_64")]
 mod greedy;
@@ -13,12 +13,14 @@ pub(crate) use greedy::Greedy;
 type F32Kernel = unsafe fn(&[f32], &[f32], &mut [f32]);
 type Q8Kernel = unsafe fn(&[u8], &[f32], &mut [f32]);
 
+pub(crate) const MAX_BATCH: usize = 8;
+
 #[derive(Clone, Copy)]
 struct Cpu {
     name: &'static str,
     f32: F32Kernel,
     q8: Q8Kernel,
-    packed_logits: bool,
+    avx2_fma_f16c: bool,
     swiglu: unsafe fn(&mut [f32], &[f32]),
 }
 
@@ -27,7 +29,7 @@ impl Cpu {
         name: "CPU scalar",
         f32: scalar_f32,
         q8: scalar_q8,
-        packed_logits: false,
+        avx2_fma_f16c: false,
         swiglu: swiglu_scalar,
     };
 
@@ -103,12 +105,31 @@ impl<'a> Backend<'a> {
         (0, 0)
     }
 
+    pub(crate) fn gpu_calls(&self) -> (u64, u64) {
+        #[cfg(all(feature = "gpu", target_os = "none", target_arch = "x86_64"))]
+        return (self.gpu.batches, self.gpu.single);
+        #[cfg(not(all(feature = "gpu", target_os = "none", target_arch = "x86_64")))]
+        (0, 0)
+    }
+
     /// Compute `dst = weights * x`, with exactly one full row per output.
     pub fn gemv(&mut self, weights: &[f32], x: &[f32], dst: &mut [f32]) {
-        assert_eq!(dst.len().checked_mul(x.len()), Some(weights.len()));
-        if x.is_empty() {
+        self.gemv_batch(weights, x, dst, 1)
+    }
+
+    pub(crate) fn gemv_batch(&mut self, weights: &[f32], x: &[f32], dst: &mut [f32], batch: usize) {
+        let (cols, rows) = dimensions(x, dst, batch);
+        assert_eq!(rows.checked_mul(cols), Some(weights.len()));
+        if cols == 0 || rows == 0 {
             return dst.fill(0.);
         }
+        let cpu = |src: &[f32], out: &mut [f32], _: bool| {
+            for (input, output) in src.chunks_exact(cols).zip(out.chunks_exact_mut(rows)) {
+                // SAFETY: dispatch checks CPU and OS state. Every input and
+                // output slice has the exact shape of the matrix above.
+                unsafe { (self.cpu.f32)(weights, input, output) }
+            }
+        };
         #[cfg(all(feature = "gpu", target_os = "none", target_arch = "x86_64"))]
         {
             // SAFETY: f32 has no padding. Borrow the exact initialized
@@ -125,24 +146,46 @@ impl<'a> Backend<'a> {
                 bytes,
                 x,
                 dst,
-                |x, dst, _| unsafe { (self.cpu.f32)(weights, x, dst) },
+                batch,
+                cpu,
             ) {
                 return;
             }
         }
-        // SAFETY: dispatch checks CPU and OS state. The shape check covers
-        // every vector load, and the kernels handle non-vector tails.
-        unsafe { (self.cpu.f32)(weights, x, dst) }
+        cpu(x, dst, false);
     }
 
     /// Q8_0 projections require a whole number of 32-value blocks per row.
     pub fn gemv_q8(&mut self, weights: &[u8], x: &[f32], dst: &mut [f32]) {
-        assert_eq!(x.len() % 32, 0);
-        let blocks = dst.len().checked_mul(x.len() / 32);
+        self.gemv_q8_batch(weights, x, dst, 1)
+    }
+
+    pub(crate) fn gemv_q8_batch(
+        &mut self,
+        weights: &[u8],
+        x: &[f32],
+        dst: &mut [f32],
+        batch: usize,
+    ) {
+        let (cols, rows) = dimensions(x, dst, batch);
+        assert_eq!(cols % 32, 0);
+        let blocks = rows.checked_mul(cols / 32);
         assert_eq!(blocks.and_then(|n| n.checked_mul(34)), Some(weights.len()));
-        if x.is_empty() {
+        if cols == 0 || rows == 0 {
             return dst.fill(0.);
         }
+        let cpu = |src: &[f32], out: &mut [f32], _: bool| {
+            #[cfg(target_arch = "x86_64")]
+            if batch > 1 && self.cpu.avx2_fma_f16c {
+                // SAFETY: this CPU backend requires AVX2, FMA and F16C.
+                // Every vector has exactly cols inputs and rows outputs.
+                return unsafe { x86::q8_pairs(weights, src, out, cols, rows) };
+            }
+            for (input, output) in src.chunks_exact(cols).zip(out.chunks_exact_mut(rows)) {
+                // SAFETY: the checks above cover every complete 34-byte block.
+                unsafe { (self.cpu.q8)(weights, input, output) }
+            }
+        };
         #[cfg(all(feature = "gpu", target_os = "none", target_arch = "x86_64"))]
         if self.gpu.dispatch(
             self._weights,
@@ -150,13 +193,20 @@ impl<'a> Backend<'a> {
             weights,
             x,
             dst,
-            |x, dst, _| unsafe { (self.cpu.q8)(weights, x, dst) },
+            batch,
+            cpu,
         ) {
             return;
         }
-        // SAFETY: the checks above cover every complete 34-byte block.
-        unsafe { (self.cpu.q8)(weights, x, dst) }
+        cpu(x, dst, false);
     }
+}
+
+fn dimensions(x: &[f32], dst: &[f32], batch: usize) -> (usize, usize) {
+    assert!((1..=MAX_BATCH).contains(&batch));
+    assert_eq!(x.len() % batch, 0);
+    assert_eq!(dst.len() % batch, 0);
+    (x.len() / batch, dst.len() / batch)
 }
 
 #[inline(always)]

@@ -1,17 +1,18 @@
 //! TreeView — hierarchical tree control with expand/collapse, icons, and selection.
 
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 /// A single node in the tree.
 pub(crate) struct TreeNode {
     pub text: Vec<u8>,
-    pub parent: Option<usize>, // None = root-level node
-    pub depth: u16,            // cached indentation depth
-    pub expanded: bool,        // expanded/collapsed state
-    pub has_children: bool,    // cached: true if any node has this as parent
-    pub icon_pixels: Vec<u32>, // optional ARGB icon pixels
+    pub parent: Option<usize>,          // None = root-level node
+    pub depth: u16,                     // cached indentation depth
+    pub expanded: bool,                 // expanded/collapsed state
+    pub has_children: bool,             // cached: true if any node has this as parent
+    pub icon_pixels: Option<Rc<[u32]>>, // shared ARGB icon pixels
     pub icon_w: u16,
     pub icon_h: u16,
     pub style: u32,      // bit0=bold
@@ -67,7 +68,7 @@ impl TreeView {
             depth,
             expanded: true, // default expanded
             has_children: false,
-            icon_pixels: Vec::new(),
+            icon_pixels: None,
             icon_w: 0,
             icon_h: 0,
             style: 0,
@@ -176,8 +177,13 @@ impl TreeView {
 
     /// Set node icon pixels (ARGB).
     pub fn set_node_icon(&mut self, index: usize, pixels: &[u32], w: u16, h: u16) {
-        if index < self.nodes.len() {
-            self.nodes[index].icon_pixels = pixels.to_vec();
+        self.set_shared_icon(index, Rc::from(pixels), w, h);
+    }
+
+    /// Reuse a single raster for entries with the same system symbol.
+    pub(crate) fn set_shared_icon(&mut self, index: usize, pixels: Rc<[u32]>, w: u16, h: u16) {
+        if index < self.nodes.len() && !pixels.is_empty() {
+            self.nodes[index].icon_pixels = Some(pixels);
             self.nodes[index].icon_w = w;
             self.nodes[index].icon_h = h;
             self.base.mark_dirty();
@@ -267,19 +273,12 @@ impl TreeView {
     }
 
     /// Get indices of all visible nodes (ancestors all expanded).
-    fn visible_nodes(&self) -> Vec<usize> {
-        let mut result = Vec::new();
-        for (i, _node) in self.nodes.iter().enumerate() {
-            if self.is_ancestor_chain_expanded(i) {
-                result.push(i);
-            }
-        }
-        result
+    fn visible_nodes(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.nodes.len()).filter(|&i| self.is_ancestor_chain_expanded(i))
     }
 
-    /// Total content height based on visible nodes.
     fn content_height(&self) -> u32 {
-        self.visible_nodes().len() as u32 * self.row_height
+        self.visible_nodes().count() as u32 * self.row_height
     }
 
     /// Clamp scroll_y to valid range.
@@ -293,8 +292,8 @@ impl TreeView {
     /// Ensure the selected node is visible by scrolling.
     fn ensure_selected_visible(&mut self) {
         if let Some(sel) = self.selected_node {
-            let vis = self.visible_nodes();
-            if let Some(vis_idx) = vis.iter().position(|&i| i == sel) {
+            let pos = self.visible_nodes().position(|i| i == sel);
+            if let Some(vis_idx) = pos {
                 let row_y = vis_idx as i32 * self.row_height as i32;
                 let visible_h = self.base.h.saturating_sub(2) as i32;
                 if row_y < self.scroll_y {
@@ -326,7 +325,7 @@ impl Control for TreeView {
         let tc = crate::theme::colors();
 
         // Scaled metrics
-        let s_row_h = crate::theme::scale(self.row_height);
+
         let s_indent = crate::theme::scale(self.indent_width);
         let s_icon_size = crate::theme::scale(self.icon_size);
         let s_scroll_y = crate::theme::scale_i32(self.scroll_y);
@@ -345,46 +344,50 @@ impl Control for TreeView {
             return;
         }
 
-        let vis = self.visible_nodes();
-        let rh = s_row_h as i32;
+        let logical_height = self.content_height();
         let inner_y = y + 1; // inside border
         let inner_h = h.saturating_sub(2) as i32;
-        let s_scrollbar_w = if self.content_height() > self.base.h.saturating_sub(2) {
+        let s_scrollbar_w = if logical_height > self.base.h.saturating_sub(2) {
             crate::theme::scale_i32(8)
         } else {
             0
         };
 
-        for (vis_idx, &node_idx) in vis.iter().enumerate() {
-            let row_y = inner_y + (vis_idx as i32) * rh - s_scroll_y;
+        // Scale row boundaries, not a repeatedly rounded height. At 125%
+        // scaling a 30px row alternates between 37 and 38 device pixels.
+        let first = self.scroll_y as usize / self.row_height.max(1) as usize;
+        for (vis_idx, node_idx) in self.visible_nodes().enumerate().skip(first) {
+            let top = vis_idx as u32 * self.row_height;
+            let row_y = inner_y + crate::theme::scale(top) as i32 - s_scroll_y;
+            let s_row_h = crate::theme::scale(top + self.row_height) - crate::theme::scale(top);
+            let rh = s_row_h as i32;
 
             // Skip rows outside the visible viewport
-            if row_y + rh <= inner_y || row_y >= inner_y + inner_h {
-                continue;
+            if row_y >= inner_y + inner_h {
+                break;
             }
 
             let node = &self.nodes[node_idx];
             let is_selected = self.selected_node == Some(node_idx);
             let is_hovered = self.hovered_node == Some(node_idx);
 
-            // Row highlight
-            if is_selected {
-                crate::draw::fill_rect(
+            if is_selected || is_hovered {
+                let r = crate::theme::scale(b.style.radius);
+                let inset = r.max(1);
+                let color = match (is_selected, b.style.active_bg, b.style.hover_bg) {
+                    (true, 0, _) => tc.selection,
+                    (true, bg, _) => bg,
+                    (false, _, 0) => tc.control_hover,
+                    (false, _, bg) => bg,
+                };
+                crate::draw::fill_rounded_rect(
                     &clipped,
-                    x + 1,
+                    x + inset as i32,
                     row_y,
-                    (w - 2).saturating_sub(s_scrollbar_w as u32),
+                    w.saturating_sub(2 * inset + s_scrollbar_w as u32),
                     s_row_h,
-                    tc.selection,
-                );
-            } else if is_hovered {
-                crate::draw::fill_rect(
-                    &clipped,
-                    x + 1,
-                    row_y,
-                    (w - 2).saturating_sub(s_scrollbar_w as u32),
-                    s_row_h,
-                    tc.control_hover,
+                    r,
+                    color,
                 );
             }
 
@@ -433,7 +436,7 @@ impl Control for TreeView {
             x_offset += crate::theme::scale_i32(16); // past disclosure triangle area
 
             // Icon
-            if !node.icon_pixels.is_empty() && node.icon_w > 0 && node.icon_h > 0 {
+            if let Some(pixels) = node.icon_pixels.as_deref() {
                 let icon_y = row_y + (rh - node.icon_h as i32) / 2;
                 crate::draw::blit_argb(
                     &clipped,
@@ -441,7 +444,7 @@ impl Control for TreeView {
                     icon_y,
                     node.icon_w as u32,
                     node.icon_h as u32,
-                    &node.icon_pixels,
+                    pixels,
                 );
                 x_offset += s_icon_size as i32 + crate::theme::scale_i32(4);
             }
@@ -450,6 +453,8 @@ impl Control for TreeView {
             if !node.text.is_empty() {
                 let text_color = if node.text_color != 0 {
                     node.text_color
+                } else if is_selected && b.style.active_text != 0 {
+                    b.style.active_text
                 } else if is_selected {
                     tc.toggle_thumb // white on selection
                 } else {
@@ -465,7 +470,7 @@ impl Control for TreeView {
         }
 
         // ── Scrollbar ──
-        let content_h = vis.len() as u32 * s_row_h;
+        let content_h = crate::theme::scale(logical_height);
         let view_h = h.saturating_sub(2);
         if content_h > view_h && view_h > 4 {
             let bar_w = crate::theme::scale(6);
@@ -521,15 +526,10 @@ impl Control for TreeView {
     }
 
     fn handle_click(&mut self, lx: i32, ly: i32, _button: u32) -> EventResponse {
-        let vis = self.visible_nodes();
-        let rh = self.row_height as i32;
-        let vis_idx = (ly - 1 + self.scroll_y) / rh; // -1 for top border
-
-        if vis_idx < 0 || vis_idx as usize >= vis.len() {
+        let row = (ly - 1 + self.scroll_y).max(0) as usize / self.row_height.max(1) as usize;
+        let Some(node_idx) = self.visible_nodes().nth(row) else {
             return EventResponse::CONSUMED;
-        }
-
-        let node_idx = vis[vis_idx as usize];
+        };
         let node_depth = self.nodes[node_idx].depth;
         let has_children = self.nodes[node_idx].has_children;
 
@@ -551,52 +551,35 @@ impl Control for TreeView {
     }
 
     fn handle_key_down(&mut self, keycode: u32, _char_code: u32, _modifiers: u32) -> EventResponse {
-        let vis = self.visible_nodes();
+        let vis: Vec<_> = self.visible_nodes().collect();
         if vis.is_empty() {
             return EventResponse::IGNORED;
         }
 
         use crate::control::*;
         match keycode {
-            KEY_UP => {
-                if let Some(sel) = self.selected_node {
-                    if let Some(pos) = vis.iter().position(|&i| i == sel) {
-                        if pos > 0 {
-                            self.selected_node = Some(vis[pos - 1]);
-                            self.base.state = vis[pos - 1] as u32;
-                            self.ensure_selected_visible();
-                            self.base.mark_dirty();
-                            return EventResponse::CHANGED;
-                        }
-                    }
-                } else {
-                    self.selected_node = Some(vis[0]);
-                    self.base.state = vis[0] as u32;
-                    self.ensure_selected_visible();
-                    self.base.mark_dirty();
-                    return EventResponse::CHANGED;
+            KEY_UP | KEY_DOWN | KEY_HOME | KEY_END | KEY_PAGE_UP | KEY_PAGE_DOWN => {
+                let page = (self.base.h.saturating_sub(2) / self.row_height.max(1)).max(1) as usize;
+                let current = self
+                    .selected_node
+                    .and_then(|sel| vis.iter().position(|&i| i == sel));
+                let last = vis.len() - 1;
+                let next = match (keycode, current) {
+                    (KEY_END, _) => last,
+                    (KEY_HOME, _) | (_, None) => 0,
+                    (KEY_UP, Some(i)) => i.saturating_sub(1),
+                    (KEY_DOWN, Some(i)) => (i + 1).min(last),
+                    (KEY_PAGE_UP, Some(i)) => i.saturating_sub(page),
+                    (_, Some(i)) => (i + page).min(last),
+                };
+                if current == Some(next) {
+                    return EventResponse::CONSUMED;
                 }
-                EventResponse::CONSUMED
-            }
-            KEY_DOWN => {
-                if let Some(sel) = self.selected_node {
-                    if let Some(pos) = vis.iter().position(|&i| i == sel) {
-                        if pos + 1 < vis.len() {
-                            self.selected_node = Some(vis[pos + 1]);
-                            self.base.state = vis[pos + 1] as u32;
-                            self.ensure_selected_visible();
-                            self.base.mark_dirty();
-                            return EventResponse::CHANGED;
-                        }
-                    }
-                } else {
-                    self.selected_node = Some(vis[0]);
-                    self.base.state = vis[0] as u32;
-                    self.ensure_selected_visible();
-                    self.base.mark_dirty();
-                    return EventResponse::CHANGED;
-                }
-                EventResponse::CONSUMED
+                self.selected_node = Some(vis[next]);
+                self.base.state = vis[next] as u32;
+                self.ensure_selected_visible();
+                self.base.mark_dirty();
+                EventResponse::CHANGED
             }
             KEY_LEFT => {
                 if let Some(sel) = self.selected_node {
@@ -625,7 +608,7 @@ impl Control for TreeView {
                             self.base.mark_dirty();
                             return EventResponse::CHANGED;
                         } else if self.nodes[sel].has_children && self.nodes[sel].expanded {
-                            let vis_after = self.visible_nodes();
+                            let vis_after = vis;
                             if let Some(pos) = vis_after.iter().position(|&i| i == sel) {
                                 if pos + 1 < vis_after.len() {
                                     let next = vis_after[pos + 1];
@@ -658,16 +641,8 @@ impl Control for TreeView {
     }
 
     fn handle_mouse_move(&mut self, _lx: i32, ly: i32) -> EventResponse {
-        let vis = self.visible_nodes();
-        let rh = self.row_height as i32;
-        let vis_idx = (ly - 1 + self.scroll_y) / rh;
-
-        let new_hover = if vis_idx >= 0 && (vis_idx as usize) < vis.len() {
-            Some(vis[vis_idx as usize])
-        } else {
-            None
-        };
-
+        let row = (ly - 1 + self.scroll_y).max(0) as usize / self.row_height.max(1) as usize;
+        let new_hover = self.visible_nodes().nth(row);
         if new_hover != self.hovered_node {
             self.hovered_node = new_hover;
             self.base.mark_dirty();

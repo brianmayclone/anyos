@@ -20,6 +20,7 @@ pub struct GlShader {
     pub shader_type: GLenum,
     pub source: String,
     pub compiled: bool,
+    terrain: bool,
     pub info_log: String,
     pub ir: Option<compiler::ir::Program>,
 }
@@ -61,6 +62,7 @@ pub struct GlProgram {
     pub vertex_shader: u32,
     pub fragment_shader: u32,
     pub linked: bool,
+    pub terrain: bool,
     pub info_log: String,
     pub uniforms: Vec<UniformInfo>,
     pub attributes: Vec<AttribInfo>,
@@ -111,6 +113,7 @@ impl ShaderStore {
             shader_type,
             source: String::new(),
             compiled: false,
+            terrain: false,
             info_log: String::new(),
             ir: None,
         });
@@ -147,6 +150,7 @@ impl ShaderStore {
             vertex_shader: 0,
             fragment_shader: 0,
             linked: false,
+            terrain: false,
             info_log: String::new(),
             uniforms: Vec::new(),
             attributes: Vec::new(),
@@ -191,6 +195,7 @@ impl ShaderStore {
         match compiler::compile(&shader.source, shader.shader_type) {
             Ok(ir) => {
                 shader.compiled = true;
+                shader.terrain = shader.source == crate::rasterizer::terrain::SOURCE;
                 shader.info_log.clear();
                 shader.ir = Some(ir);
             }
@@ -234,6 +239,13 @@ impl ShaderStore {
                 return;
             }
         };
+
+        // Preserve the choice across shader deletion or recompilation. A
+        // different interpolator order must go through the ordinary IR path.
+        let terrain = self.get_shader(fs_id).is_some_and(|s| s.terrain)
+            && vs_ir.varyings.len() == fs_ir.varyings.len()
+            && vs_ir.varyings.iter().zip(&fs_ir.varyings)
+                .all(|(a,b)| a.name == b.name && a.components == b.components);
 
         // Collect uniforms from both shaders
         let mut uniforms = Vec::new();
@@ -319,6 +331,7 @@ impl ShaderStore {
         };
 
         prog.linked = true;
+        prog.terrain = terrain;
         prog.info_log.clear();
         prog.uniforms = uniforms;
         prog.attributes = attributes;

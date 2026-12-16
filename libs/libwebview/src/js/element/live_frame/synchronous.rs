@@ -93,10 +93,23 @@ fn completed_layout_survives_a_large_detached_node_arena() {
     while dom.nodes.len() < 3000 {
         dom.add_node(NodeType::Comment(String::new()), None);
     }
-    assert_eq!(toggle(&mut page), 90);
-    let first = page.js_runtime.live_frames[&id].page.resolved_styles_cache.clone();
-    assert_eq!(toggle(&mut page), 40);
-    assert_eq!(toggle(&mut page), 90);
+    // A concurrent test can clear a document and bump the process-wide
+    // font generation. Layout reuse must be rejected in that case. Measure
+    // one complete cycle with stable fonts, keeping every geometry check.
+    let mut retries = 0;
+    let first = loop {
+        let fonts = crate::font_generation();
+        assert_eq!(toggle(&mut page), 90);
+        let first = page.js_runtime.live_frames[&id].page.resolved_styles_cache.clone();
+        assert_eq!(toggle(&mut page), 40);
+        assert_eq!(toggle(&mut page), 90);
+        if fonts == crate::font_generation() {
+            break first;
+        }
+        retries += 1;
+        assert!(retries < 32, "font generation never stabilized");
+        assert_eq!(toggle(&mut page), 40);
+    };
     let frame = page.js_runtime.live_frames.get_mut(&id).unwrap();
     assert!(alloc::sync::Arc::ptr_eq(&first, &frame.page.resolved_styles_cache));
     let (mut reference, other) = panel();

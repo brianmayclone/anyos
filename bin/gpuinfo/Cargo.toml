@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
 libgpu = { path = "../../libs/libgpu" }
+libimage_client = { path = "../../libs/libimage_client" }

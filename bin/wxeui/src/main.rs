@@ -63,19 +63,26 @@ fn show_dialog(
         .get(((flags >> 8) & 3) as usize)
         .unwrap_or(&buttons[0])
         .0;
-    let mut style = anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MAXIMIZE;
+    let mut style = anyui::WIN_FLAG_NOT_RESIZABLE
+        | anyui::WIN_FLAG_NO_MAXIMIZE
+        | anyui::WIN_FLAG_NO_MINIMIZE;
     if cancel == 0 {
         style |= anyui::WIN_FLAG_NO_CLOSE;
     }
+    let (_, _, available_w, available_h) = anyui::work_area();
+    let w = available_w.saturating_sub(24).clamp(280, 432);
+    let scale = anyui::theme::get_scale_factor();
+    let font = ((14 * scale + 50) / 100) as u16;
+    let text_width = (w - 50) * scale / 100;
     // Wrap at character boundaries, preferring spaces when available.
     let mut lines = anyos_std::Vec::new();
     for mut line in text.split('\n') {
         line = line.trim_end_matches('\r');
-        while anyui::measure_text(line, 0, 14).0 > 382 {
+        while anyui::measure_text(line, 0, font).0 > text_width {
             let end = line
                 .char_indices()
                 .skip(1)
-                .take_while(|(i, _)| anyui::measure_text(&line[..*i], 0, 14).0 <= 382)
+                .take_while(|(i, _)| anyui::measure_text(&line[..*i], 0, font).0 <= text_width)
                 .last()
                 .map(|(i, _)| i)
                 .unwrap_or(line.len());
@@ -85,11 +92,10 @@ fn show_dialog(
         }
         lines.push(line);
     }
-    if lines.len() > 22 {
-        return false;
-    }
-    let h = 104 + lines.len() as u32 * 22;
-    let win = anyui::Window::new_with_flags(caption, -1, -1, 432, h, style);
+    // Keep actions visible and allow the message body to scroll.
+    let max_h = available_h.saturating_sub(28).clamp(100, 588);
+    let h = (104 + lines.len() as u32 * 22).min(max_h);
+    let win = anyui::Window::new_with_flags(caption, -1, -1, w, h, style);
     if win.id() == 0 {
         return false;
     }
@@ -107,19 +113,35 @@ fn show_dialog(
             anyui::quit();
         }
     };
-    for (i, line) in lines.iter().enumerate() {
-        let label = anyui::Label::new(line);
-        label.set_position(24, 21 + i as i32 * 22);
-        label.set_size(384, 22);
-        label.set_font_size(14);
-        win.add(&label);
-    }
+    let tc = anyui::theme::colors();
+    let footer = anyui::View::new();
+    footer.set_dock(anyui::DOCK_BOTTOM);
+    footer.set_size(w, 58);
+    footer.set_color(tc.toolbar_bg);
+    win.add(&footer);
+    let count = buttons.len() as u32;
+    let btn_w = ((w - 32 - 10 * (count - 1)) / count).min(96);
     for (i, &(id, title)) in buttons.iter().enumerate() {
         let btn = anyui::Button::new(title);
-        btn.set_position(418 - 106 * (buttons.len() - i) as i32, h as i32 - 51);
-        btn.set_size(96, 32);
+        let x = w - 16 + 10 - (btn_w + 10) * (count - i as u32);
+        btn.set_position(x as i32, 12);
+        btn.set_size(btn_w, 32);
+        if id == default {
+            btn.set_color(tc.accent);
+        }
         btn.on_click(move |_| finish(id));
-        win.add(&btn);
+        footer.add(&btn);
+    }
+    let body = anyui::ScrollView::new();
+    body.set_dock(anyui::DOCK_FILL);
+    body.set_padding(20, 22, 30, 18);
+    win.add(&body);
+    for line in lines {
+        let label = anyui::Label::new(line);
+        label.set_dock(anyui::DOCK_TOP);
+        label.set_size(w - 50, 22);
+        label.set_font_size(14);
+        body.add(&label);
     }
     win.on_close_request(move |_| finish(cancel));
     win.on_key_down(move |k| match k.keycode {

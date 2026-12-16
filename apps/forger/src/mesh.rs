@@ -2,9 +2,16 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use crate::block;
 use crate::textures::{self, Face};
 use crate::world::World;
+use crate::{block, surface};
+
+#[path = "mesh/vegetation.rs"]
+mod vegetation;
+#[path = "mesh/visibility.rs"]
+mod visibility;
+use visibility::Kind;
+pub use visibility::Ranges;
 
 pub const FLOATS_PER_VERTEX: usize = 10;
 
@@ -42,18 +49,22 @@ struct MaskCell {
 }
 
 pub struct ChunkMesh {
+    pub ranges: Ranges,
     pub vertices: Vec<f32>,
-    /// Topmost solid surface per column, RGB albedo plus height in blocks.
-    pub surface: [[u8; 4]; CHUNK_X * CHUNK_Z],
+    /// Voxel materials and empty-space skips above sea level.
+    pub surface: Option<surface::Tile>,
     pub vertex_count: u32,
     pub solid_vertex_count: u32,
+    pub detail_vertex_count: u32,
     pub water_vertex_count: u32,
 }
 
 pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
-    let mut surface = [[0; 4]; CHUNK_X * CHUNK_Z];
-    let mut vertices = Vec::with_capacity(64 * 1024);
+    let surface = world.chunks.get(&(cx, cz)).and_then(surface::build);
+    let mut ranges = Ranges::default();
+    let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
     let mut water_vertices = Vec::with_capacity(8 * 1024);
+    let mut plants = vegetation::Plants::default();
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
     let mut mask_a: Vec<Option<MaskCell>> = Vec::new();
@@ -71,10 +82,12 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
     if max_y == 0 {
         return ChunkMesh {
-            vertices,
+            vertices: Vec::new(),
+            ranges,
             surface,
             vertex_count,
             solid_vertex_count: vertex_count,
+            detail_vertex_count: 0,
             water_vertex_count,
         };
     }
@@ -91,19 +104,8 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                 let wx = base_x + x as i32;
                 let wz = base_z + z as i32;
                 let idx = z * CHUNK_X + x;
-                mask_a[idx] = visible_face_cell(world, wx, wy, wz, 0);
-                if let Some(top) = mask_a[idx] {
-                    if top.block_id != block::WATER && top.block_id != block::TORCH {
-                        let (r, g, b) = block::block_color(top.block_id, true, false);
-                        surface[idx] = [
-                            (r * 255.0) as u8,
-                            (g * 255.0) as u8,
-                            (b * 255.0) as u8,
-                            (y + 1).min(255) as u8,
-                        ];
-                    }
-                }
-                mask_b[idx] = visible_face_cell(world, wx, wy, wz, 1);
+                mask_a[idx] = plants.scan(world, wx, wy, wz, 0);
+                mask_b[idx] = plants.scan(world, wx, wy, wz, 1);
             }
         }
 
@@ -115,7 +117,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             |x, z, w, h, cell| {
                 let (out, count) = output_for_cell(
                     cell,
-                    &mut vertices,
+                    &mut layers[wy as usize / 16],
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
@@ -140,7 +142,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             |x, z, w, h, cell| {
                 let (out, count) = output_for_cell(
                     cell,
-                    &mut vertices,
+                    &mut layers[wy as usize / 16],
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
@@ -171,8 +173,8 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             for z in 0..CHUNK_Z {
                 let wz = base_z + z as i32;
                 let idx = y * CHUNK_Z + z;
-                mask_a[idx] = visible_face_cell(world, wx, wy, wz, 2);
-                mask_b[idx] = visible_face_cell(world, wx, wy, wz, 3);
+                mask_a[idx] = plants.scan(world, wx, wy, wz, 2);
+                mask_b[idx] = plants.scan(world, wx, wy, wz, 3);
             }
         }
 
@@ -184,7 +186,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             |z, y, d, h, cell| {
                 let (out, count) = output_for_cell(
                     cell,
-                    &mut vertices,
+                    &mut layers[(y + h - 1) / 16],
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
@@ -200,7 +202,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             |z, y, d, h, cell| {
                 let (out, count) = output_for_cell(
                     cell,
-                    &mut vertices,
+                    &mut layers[(y + h - 1) / 16],
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
@@ -222,8 +224,8 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             for x in 0..CHUNK_X {
                 let wx = base_x + x as i32;
                 let idx = y * CHUNK_X + x;
-                mask_a[idx] = visible_face_cell(world, wx, wy, wz, 4);
-                mask_b[idx] = visible_face_cell(world, wx, wy, wz, 5);
+                mask_a[idx] = plants.scan(world, wx, wy, wz, 4);
+                mask_b[idx] = plants.scan(world, wx, wy, wz, 5);
             }
         }
 
@@ -235,7 +237,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             |x, y, w, h, cell| {
                 let (out, count) = output_for_cell(
                     cell,
-                    &mut vertices,
+                    &mut layers[(y + h - 1) / 16],
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
@@ -251,7 +253,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
             |x, y, w, h, cell| {
                 let (out, count) = output_for_cell(
                     cell,
-                    &mut vertices,
+                    &mut layers[(y + h - 1) / 16],
                     &mut vertex_count,
                     &mut water_vertices,
                     &mut water_vertex_count,
@@ -261,15 +263,30 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         );
     }
 
+    let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
+    let mut vertices = Vec::with_capacity(
+        vertex_count as usize * FLOATS_PER_VERTEX
+            + plants.trees.len()
+            + plants.detail.len()
+            + water_vertices.len(),
+    );
+    for layer in &mut layers {
+        ranges.append(&mut vertices, layer, Kind::Terrain);
+    }
+    ranges.append(&mut vertices, &mut plants.trees, Kind::Terrain);
+    ranges.append(&mut vertices, &mut plants.detail, Kind::Grass);
+    vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     let solid_vertex_count = vertex_count;
-    vertices.append(&mut water_vertices);
+    ranges.append(&mut vertices, &mut water_vertices, Kind::Water);
     vertex_count += water_vertex_count;
 
     ChunkMesh {
+        ranges,
         vertices,
         surface,
         vertex_count,
         solid_vertex_count,
+        detail_vertex_count,
         water_vertex_count,
     }
 }

@@ -15,44 +15,80 @@ mod textures;
 mod world;
 
 #[test]
-fn reflection_clearance_matches_nearest_visible_column_in_all_directions() {
-    use surface::{encode_clearance, SIZE};
-    let mut pixels = vec![[23, 45, 67, 65]; SIZE * SIZE];
-    let obstacles = [
-        (1usize, 16usize, 66),
-        (61, 43, 82),
-        (95, 98, 255),
-        (126, 126, 74),
+fn voxel_skips_cover_only_empty_space_and_use_the_largest_aligned_cube() {
+    use surface::{build, BASE, HEIGHT};
+    let mut chunk = world::Chunk::new();
+    let occupied = [
+        (0, 0, 0, block::GRASS),
+        (1, 0, 0, block::DIRT),
+        (6, 3, 10, block::WOOD_LOG),
+        (8, 15, 2, block::BRICK),
+        (15, 31, 15, block::LEAVES),
     ];
-    for (x, z, height) in obstacles {
-        pixels[z * SIZE + x][3] = height;
+    for (x, y, z, id) in occupied {
+        chunk.set(x, y + BASE, z, id);
     }
-    // Out-of-map probes clamp to the outermost texels.
-    pixels[0][3] = 90;
-    pixels[SIZE * SIZE - 1][3] = 91;
-    encode_clearance(&mut pixels);
-    for (i, &pixel) in pixels.iter().enumerate() {
-        let (x, z) = (i % SIZE, i / SIZE);
-        let (distance, height) = obstacles
-            .map(|(ox, oz, h)| (x.abs_diff(ox).max(z.abs_diff(oz)), h))
-            .into_iter()
-            .min()
-            .unwrap();
-        let alpha = if x == 0 || z == 0 || x == SIZE - 1 || z == SIZE - 1 {
-            0
-        } else if distance == 0 {
-            height
+    let tile = build(&chunk).unwrap();
+    assert_eq!(tile.len(), HEIGHT * 16 * 16);
+    for (i, &pixel) in tile.iter().enumerate() {
+        let (x, y, z) = (i % 16, i / 256, (i / 16) % 16);
+        let mut size = 0;
+        for side in [1, 2, 4, 8, 16] {
+            if occupied.iter().any(|&(ox, oy, oz, _)| {
+                (x / side, y / side, z / side) == (ox / side, oy / side, oz / side)
+            }) {
+                break;
+            }
+            size = side;
+        }
+        assert_eq!(pixel[3], size as u8, "at {x},{y},{z}");
+        if size > 0 {
+            assert_eq!(pixel[2] as usize * size, 128);
         } else {
-            33usize.saturating_sub(distance) as u8
-        };
-        assert_eq!(pixel, [23, 45, 67, alpha], "at {x},{z}");
+            use textures::{face_block_id, Face};
+            let id = chunk.get(x, BASE + y, z);
+            assert_eq!(pixel[0], face_block_id(id, Face::North));
+            assert_eq!(pixel[1], face_block_id(id, Face::Bottom));
+        }
     }
+}
+
+#[test]
+fn reflection_cache_tracks_covered_voxels_removal_and_texture_boundaries() {
+    use surface::{build, copy_tile, BASE, EMPTY, HEIGHT, SIZE};
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    chunk.set(0, BASE - 1, 0, block::STONE);
+    chunk.set(0, BASE, 0, block::TORCH);
+    chunk.set(0, BASE + HEIGHT, 0, block::LEAVES);
+    assert!(build(&chunk).is_none());
+    chunk.set(15, BASE + HEIGHT - 1, 15, block::GRASS);
+    scene.chunks.insert((-1, 0), chunk);
+    let first = mesh::build_chunk_mesh(&scene, -1, 0).surface.unwrap();
+    scene.set_block(-1, BASE as i32, 15, block::BRICK);
+    let second = mesh::build_chunk_mesh(&scene, -1, 0).surface.unwrap();
+    assert_ne!(
+        first, second,
+        "an unchanged canopy must not hide edits below"
+    );
+    let mut pixels = vec![EMPTY; SIZE * SIZE * HEIGHT];
+    copy_tile(&mut pixels, 7, 7, &second);
+    assert_eq!(pixels[SIZE * SIZE - 1][0], block::BRICK);
+    assert_eq!(pixels.last().unwrap()[1], block::DIRT);
+    assert_eq!(pixels[0], EMPTY);
+    scene.set_block(-1, BASE as i32, 15, block::AIR);
+    assert_eq!(
+        mesh::build_chunk_mesh(&scene, -1, 0).surface.unwrap(),
+        first
+    );
+    scene.set_block(-1, (BASE + HEIGHT - 1) as i32, 15, block::AIR);
+    assert!(mesh::build_chunk_mesh(&scene, -1, 0).surface.is_none());
 }
 
 #[test]
 fn atlas_faces_are_populated_and_inset() {
     use textures::*;
-    let atlas = generate_atlas();
+    let atlas = generate_atlas().color;
     for id in 1..block::BLOCK_COUNT as u8 {
         for face in [Face::Top, Face::North, Face::Bottom] {
             let tile = face_block_id(id, face);
@@ -71,7 +107,7 @@ fn atlas_faces_are_populated_and_inset() {
 }
 
 #[test]
-fn greedy_water_respects_depth_and_tracks_exposed_terrain() {
+fn greedy_water_respects_depth_and_omits_submerged_voxels() {
     let mut scene = world::World::new(0);
     let mut chunk = world::Chunk::new();
     for (x, depth) in [1, 3, 8, 11].into_iter().enumerate() {
@@ -83,8 +119,7 @@ fn greedy_water_respects_depth_and_tracks_exposed_terrain() {
     chunk.set(7, 42, 0, block::LEAVES);
     scene.chunks.insert((0, 0), chunk);
     let out = mesh::build_chunk_mesh(&scene, 0, 0);
-    assert_eq!(out.surface[7][3], 43);
-    assert_eq!(out.surface[0][3], 15);
+    assert!(out.surface.is_none());
     assert_eq!(out.water_vertex_count, 18);
     let water = &out.vertices[out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX..];
     let depths: Vec<_> = water
@@ -109,4 +144,235 @@ fn adjacent_lanterns_keep_separate_posts_across_negative_coordinates() {
         assert!((4.0..4.85).contains(&v[1]));
         assert!((0.38..=0.62).contains(&v[2]));
     }
+}
+
+#[test]
+fn material_normals_are_unit_length_and_preserve_flat_tiles() {
+    use textures::*;
+    let atlas = generate_atlas();
+    assert_eq!(atlas.color.len(), atlas.normals.len());
+    for id in [
+        block::GRASS,
+        block::LEAVES,
+        block::WOOD_LOG,
+        block::DIRT,
+        block::SAND,
+        block::GLASS,
+    ] {
+        let start =
+            id as usize / ATLAS_COLS * TEX_SIZE * ATLAS_W + id as usize % ATLAS_COLS * TEX_SIZE;
+        let mut slopes = 0;
+        for y in 0..TEX_SIZE {
+            for x in 0..TEX_SIZE {
+                let i = (start + y * ATLAS_W + x) * 4;
+                let sample = &atlas.normals[i..i + 4];
+                let length_squared = sample[..3]
+                    .iter()
+                    .map(|n| ((*n as f32 - 128.0) / 127.0).powi(2))
+                    .sum::<f32>();
+                assert!((0.965..1.035).contains(&length_squared), "{id} {sample:?}");
+                assert!(sample[2] > 128);
+                if sample[0] != 128 || sample[1] != 128 {
+                    slopes += 1;
+                }
+            }
+        }
+        if id == block::GLASS {
+            assert_eq!(slopes, 0);
+        } else {
+            assert!(
+                slopes > TEX_SIZE * TEX_SIZE / 2,
+                "tile {id} has only {slopes} textured normals"
+            );
+        }
+    }
+}
+
+#[test]
+fn rounded_leaves_keep_a_closed_silhouette_across_chunk_seams() {
+    let mut scene = world::World::new(0);
+    for (cx, x) in [(-1, 15), (0, 0)] {
+        let mut chunk = world::Chunk::new();
+        chunk.set(x, 8, 7, block::LEAVES);
+        scene.chunks.insert((cx, 0), chunk);
+    }
+    let mut edges = std::collections::BTreeMap::new();
+    for cx in [-1, 0] {
+        let mesh = mesh::build_chunk_mesh(&scene, cx, 0);
+        assert_eq!(mesh.solid_vertex_count, 30);
+        assert!(mesh
+            .vertices
+            .chunks_exact(mesh::FLOATS_PER_VERTEX)
+            .any(|p| p[0].fract() != 0.0));
+        for tri in mesh.vertices.chunks_exact(3 * mesh::FLOATS_PER_VERTEX) {
+            let at = |i: usize| [0, 1, 2].map(|j| tri[i * mesh::FLOATS_PER_VERTEX + j].to_bits());
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let mut edge = [at(a), at(b)];
+                assert_ne!(edge[0], edge[1]);
+                edge.sort();
+                *edges.entry(edge).or_insert(0) += 1;
+            }
+        }
+    }
+    assert!(edges.values().all(|count| *count == 2));
+}
+
+#[test]
+fn plants_are_sparse_stable_and_disappear_when_covered() {
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for x in 0..16 {
+        for z in 0..16 {
+            chunk.set(x, 1, z, block::GRASS);
+        }
+    }
+    scene.chunks.insert((-1, 0), chunk);
+    let mesh = mesh::build_chunk_mesh(&scene, -1, 0);
+    assert_eq!(
+        mesh.vertices,
+        mesh::build_chunk_mesh(&scene, -1, 0).vertices
+    );
+    assert!((64..192).contains(&(mesh.detail_vertex_count / 18)));
+    let detail =
+        (mesh.solid_vertex_count - mesh.detail_vertex_count) as usize * mesh::FLOATS_PER_VERTEX;
+    for v in mesh.vertices[detail..].chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        assert!((-16.0..0.0).contains(&v[0]) && (0.0..16.0).contains(&v[2]));
+        assert!((2.0..2.6).contains(&v[1]));
+        assert!(v[3] < 0.0 && v[7] > 0.0);
+    }
+    let chunk = scene.chunks.get_mut(&(-1, 0)).unwrap();
+    for x in 0..16 {
+        for z in 0..16 {
+            chunk.set(x, 2, z, block::STONE);
+        }
+    }
+    assert_eq!(mesh::build_chunk_mesh(&scene, -1, 0).detail_vertex_count, 0);
+}
+
+#[test]
+fn harvesting_a_crown_restores_the_original_block_faces_on_logs() {
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    chunk.set(7, 1, 8, block::GRASS);
+    for y in 2..6 {
+        chunk.set(7, y, 8, block::WOOD_LOG);
+    }
+    chunk.set(7, 6, 8, block::LEAVES);
+    scene.chunks.insert((0, 0), chunk);
+    let tree = mesh::build_chunk_mesh(&scene, 0, 0);
+    assert!(tree
+        .vertices
+        .chunks_exact(mesh::FLOATS_PER_VERTEX)
+        .any(|v| v[1] == 2.0 && v[3] < 0.0 && v[0].fract() != 0.0));
+    assert_eq!(scene.get_block(7, 3, 8), block::WOOD_LOG);
+    scene.set_block(7, 6, 8, block::AIR);
+    let logs = mesh::build_chunk_mesh(&scene, 0, 0);
+    assert!(logs
+        .vertices
+        .chunks_exact(mesh::FLOATS_PER_VERTEX)
+        .all(|v| v[3] >= 0.0));
+}
+
+#[test]
+fn terrain_ranges_trim_only_clipped_layers_and_never_draw_water_as_solid() {
+    // Orthographic box centered at x=z=8, with a vertical half-width of 4.
+    let camera = |y: f32| {
+        [
+            0.125,
+            0.,
+            0.,
+            0.,
+            0.,
+            0.25,
+            0.,
+            0.,
+            0.,
+            0.,
+            0.125,
+            0.,
+            -1.,
+            -y * 0.25,
+            -1.,
+            1.,
+        ]
+    };
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    for y in [4, 35, 67] {
+        chunk.set(7, y, 7, block::STONE);
+    }
+    chunk.set(8, 67, 8, block::WATER);
+    scene.chunks.insert((0, 0), chunk);
+    let mesh = mesh::build_chunk_mesh(&scene, 0, 0);
+    let draw = |y, water| mesh.ranges.draw(&camera(y), water, false);
+    assert_eq!(draw(4., false), (0, 36));
+    assert_eq!(draw(35., false), (36, 36));
+    assert_eq!(draw(67., false), (72, 36));
+    assert_eq!(
+        draw(72., false),
+        (72, 36),
+        "retain geometry touching the plane"
+    );
+    assert_eq!(draw(73., false), (0, 0));
+    assert_eq!(draw(67., true), (108, 6));
+    assert_eq!(draw(35., true), (0, 0));
+}
+
+#[test]
+fn showcase_visibility_compares_the_same_mesh_and_camera() {
+    // Match the initial 800x600 camera, before the next streaming pass.
+    let mut scene = world::World::new(164);
+    scene.ensure_chunks_around(0, 0, 2);
+    let pitch = 0.22f32;
+    let (s, c) = pitch.sin_cos();
+    let w = 69.6 * s + 0.5 * c;
+    let f = 1.0 / 35.0f32.to_radians().tan();
+    let mvp = [
+        f * 0.75,
+        0.,
+        0.,
+        0.,
+        0.,
+        c * f,
+        -s * 1.0002,
+        -s,
+        0.,
+        -s * f,
+        -1.0002 * c,
+        -c,
+        -0.375 * f,
+        (-69.6 * c + 0.5 * s) * f,
+        1.0002 * w - 0.20002,
+        w,
+    ];
+    let (mut previous, mut visible) = (0, 0);
+    for &(x, z) in scene.chunks.keys() {
+        let dx = x as f32 * 16. + 7.5;
+        let dz = z as f32 * 16. + 7.5;
+        let distance = dx * dx + dz * dz;
+        if distance > 38. * 38. {
+            continue;
+        }
+        let mesh = mesh::build_chunk_mesh(&scene, x, z);
+        let include_grass = distance < 900.;
+        // The former draw loop rejected distant chunks behind the camera.
+        if distance <= 256. || dz <= 12. {
+            previous += mesh.vertex_count
+                - if include_grass {
+                    0
+                } else {
+                    mesh.detail_vertex_count
+                };
+        }
+        let (first, solid) = mesh.ranges.draw(&mvp, false, include_grass);
+        let (start, water) = mesh.ranges.draw(&mvp, true, false);
+        assert!(first + solid <= mesh.solid_vertex_count);
+        if water != 0 {
+            assert_eq!(start, mesh.solid_vertex_count);
+            assert_eq!(water, mesh.water_vertex_count);
+        }
+        visible += solid + water;
+    }
+    println!("showcase vertices, previous selection={previous}, visible ranges={visible}");
+    assert!(visible > 0 && visible < previous);
 }

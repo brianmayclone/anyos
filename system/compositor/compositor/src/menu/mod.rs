@@ -200,7 +200,11 @@ impl MenuBar {
             .iter_mut()
             .find(|i| i.owner_tid == owner_tid && i.icon_id == icon_id)
         {
-            existing.pixels.copy_from_slice(&pixel_data[..256]);
+            if existing.pixels != pixel_data[..256] {
+                existing.pixels.copy_from_slice(&pixel_data[..256]);
+                existing.scaled.clear();
+                existing.refresh_raster();
+            }
             return true;
         }
         if self.status_icons.len() >= 8 {
@@ -214,6 +218,7 @@ impl MenuBar {
             owner_tid,
             icon_id,
             pixels,
+            scaled: Vec::new(),
         });
         self.recompute_status_positions(screen_width);
         true
@@ -234,13 +239,13 @@ impl MenuBar {
 
     pub fn recompute_status_positions(&mut self, screen_width: u32) {
         self.status_icon_x.clear();
-        let clock_region = 60i32;
-        let icon_spacing = 8i32;
-        let icon_size = 16i32;
-        let mut x = screen_width as i32 - clock_region - icon_spacing;
+        let icon_spacing = crate::desktop::theme::scale(8) as i32;
+        let icon_size = status_icon_size();
+        let mut x = screen_width as i32 - clock_width() as i32 - icon_spacing;
 
         // Layout right-to-left
-        for _ in self.status_icons.iter().rev() {
+        for icon in self.status_icons.iter_mut().rev() {
+            icon.refresh_raster();
             x -= icon_size;
             self.status_icon_x.push(x);
             x -= icon_spacing;

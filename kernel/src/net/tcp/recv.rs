@@ -314,8 +314,8 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
                 // RFC 1122 §4.2.3.3: send when window opens by >= 1 MSS
                 // (scaled). This unblocks the sender after a zero-window stall.
                 let mss_scaled = (MSS >> tcb.rcv_wnd_shift as usize) as u16;
-                let window_update = if new_window >= mss_scaled
-                    && new_window.saturating_sub(old_window) >= mss_scaled
+                let window_update = if (old_window == 0 && new_window != 0)
+                    || new_window.saturating_sub(old_window) >= mss_scaled
                 {
                     Some(DeferredSend {
                         local_ip: tcb.local_ip,

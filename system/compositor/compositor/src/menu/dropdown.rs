@@ -19,8 +19,9 @@ impl MenuBar {
         // Check status icons first
         for (i, icon) in self.status_icons.iter().enumerate() {
             if let Some(&ix) = self.status_icon_x.get(i) {
-                let iy = ((menubar_height() as i32 - 16) / 2).max(0);
-                if mx >= ix && mx < ix + 16 && my >= iy && my < iy + 16 {
+                let size = status_icon_size();
+                let iy = ((menubar_height() as i32 - size) / 2).max(0);
+                if mx >= ix && mx < ix + size && my >= iy && my < iy + size {
                     return MenuBarHit::StatusIcon {
                         owner_tid: icon.owner_tid,
                         icon_id: icon.icon_id,

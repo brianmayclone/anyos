@@ -397,30 +397,38 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
                 };
             }
 
-            // Drain acknowledged bytes from send buffer
-            let acked_bytes = tcb.snd_una.wrapping_sub(send_base_seq) as usize;
-            let ack_offset = acked_bytes.min(data.len());
-
-            // Trim send_buf: remove data that has been ACKed
-            let buf_acked = acked_bytes.min(tcb.send_buf.len());
-            if buf_acked > 0 {
-                tcb.send_buf.drain(..buf_acked);
-            }
+            // The input path already drains send_buf by the *delta* of
+            // each ACK. Draining the cumulative offset here would discard
+            // bytes still needed for retransmission after a partial ACK.
+            let ack_offset = if is_seq_gte(tcb.snd_una, send_base_seq) {
+                (tcb.snd_una.wrapping_sub(send_base_seq) as usize).min(send_offset)
+            } else {
+                0
+            };
 
             // All data acknowledged?
             if ack_offset >= data.len() {
                 return data.len() as u32;
             }
 
-            let snd_wnd = (tcb.snd_wnd as usize).max(MSS);
-            let window = snd_wnd.min(MAX_IN_FLIGHT);
             let now = crate::arch::hal::timer_current_ticks();
+            // A zero-window probe may use a single byte. Keep it in the
+            // retransmit queue until ACKed, and never send a full MSS
+            // beyond the advertised right edge.
+            let window = if tcb.snd_wnd == 0
+                && tcb.snd_nxt == tcb.snd_una
+                && now.wrapping_sub(tcb.last_send_tick) >= RETRANSMIT_TICKS
+            {
+                1
+            } else {
+                (tcb.snd_wnd as usize).min(MAX_IN_FLIGHT)
+            };
             let win_val = tcb.advertised_window();
 
             // Prepare up to SEND_BATCH_SIZE segments under this single lock.
             let mut count = 0usize;
             while send_offset < data.len() && count < SEND_BATCH_SIZE {
-                let in_flight = send_offset - ack_offset;
+                let in_flight = tcb.snd_nxt.wrapping_sub(tcb.snd_una) as usize;
                 if in_flight >= window {
                     break; // window full
                 }

@@ -349,10 +349,14 @@ impl<'a> TgsiCtx<'a> {
                 self.emit(&line);
             }
             Inst::Div(d, a, b) => {
-                // DIV = RCP + MUL
+                // TGSI RCP reads only the X component and broadcasts it.
+                // Preserve four independent denominators, e.g. for ray
+                // directions, just like the interpreter and SSE JIT do.
                 let tmp = self.dst(*d);
-                let line = fmt2("RCP", &tmp, &self.src(*b));
-                self.emit(&line);
+                let divisor = self.src(*b);
+                for (lane, swizzle) in [("x", "xxxx"), ("y", "yyyy"), ("z", "zzzz"), ("w", "wwww")] {
+                    self.emit(&format!("RCP {tmp}.{lane}, {divisor}.{swizzle}"));
+                }
                 let line = fmt3("MUL", &tmp, &self.src(*a), &tmp);
                 self.emit(&line);
             }

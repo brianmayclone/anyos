@@ -97,11 +97,11 @@ mod forger;
 #[test]
 fn forger_passes_fit_the_interpreter_and_lower_to_tgsi() {
     for (name, vs, fs, texture_reads) in [
-        ("terrain", forger::VS_BLOCK, forger::FS_BLOCK, 6),
+        ("terrain", forger::VS_BLOCK, forger::FS_BLOCK, 8),
         ("shadow", forger::VS_SHADOW, forger::FS_SHADOW, 0),
         ("sky", forger::VS_SKY, forger::FS_SKY, 1),
         ("water", forger::VS_WATER, forger::FS_WATER, 0),
-        ("reflection", forger::VS_WATER, forger::FS_REFLECT, 11),
+        ("reflection", forger::VS_WATER, forger::FS_REFLECT, 26),
     ] {
         let v = vertex(vs);
         let tokens = lexer::tokenize(fs).unwrap();
@@ -115,6 +115,16 @@ fn forger_passes_fit_the_interpreter_and_lower_to_tgsi() {
         let (_, samplers) = tgsi::sampler_uniforms(&f);
         let code = tgsi::compile(&f, false, samplers as u32, 0);
         assert_eq!(code.matches("TEX ").count(), texture_reads, "{name}");
+        // VirtIO Submit3D reserves 32 bytes and the VirGL shader header
+        // another six words. Include a terminating NUL and word padding.
+        let bytes = 32 + 6 * 4 + (code.len() + 1).next_multiple_of(4);
+        assert!(bytes <= 64 * 1024, "{name} requires {bytes} bytes");
+        if name == "reflection" {
+            assert_eq!(samplers, 3);
+            assert_eq!(code.matches("SAMP[0], 2D").count(), 1);
+            assert_eq!(code.matches("SAMP[1], 2D").count(), 24);
+            assert_eq!(code.matches("SAMP[2], 2D").count(), 1);
+        }
         assert!(tgsi::compile(&v, true, 0, 0).contains("OUT[0]"), "{name}");
     }
 }

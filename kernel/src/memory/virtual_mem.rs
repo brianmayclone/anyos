@@ -697,10 +697,28 @@ pub(super) fn mirror_shared_page(addr: u64, data: &[u8]) {
 pub(super) fn zero_private_page(virt: VirtAddr) -> bool {
     let saved = lock_page_table_mutation();
     let pte = read_pte(virt);
-    let valid = PAGE_PRESENT | PAGE_USER;
-    let cleared = pte & PAGE_PRESENT == 0
-        || (pte & (valid | PTE_SHARED | PTE_BORROWED | PTE_COW) == valid
-            && zero_frame(PhysAddr::new(pte & ADDR_MASK)));
+    let cleared = if pte & PAGE_PRESENT == 0 {
+        true
+    } else if pte & (PAGE_USER | PTE_USER_NONE) == 0 || pte & (PTE_SHARED | PTE_BORROWED) != 0 {
+        false
+    } else if pte & PTE_COW == 0 {
+        // PROT_NONE restricts user access, not kernel decommit.
+        zero_frame(PhysAddr::new(pte & ADDR_MASK))
+    } else {
+        // Unlike a write fault, decommit is valid on a read-only or
+        // PROT_NONE page. Do not copy the discarded data or grant writes.
+        // Defer releasing our old reference until remote TLBs have flushed.
+        let flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY);
+        let writable = pte & PTE_COW_READONLY == 0 && pte & PAGE_USER != 0;
+        let flags = if writable { flags | PAGE_WRITABLE } else { flags & !PAGE_WRITABLE };
+        physical::alloc_frame_with(physical::FrameAllocPolicy::Any).is_some_and(|new_frame| {
+            if !zero_frame(new_frame) {
+                physical::free_frame(new_frame);
+                return false;
+            }
+            install_private_frame_locked(virt, pte, new_frame, flags, true).is_some()
+        })
+    };
     unlock_page_table_mutation(saved);
     cleared
 }
@@ -1622,32 +1640,44 @@ fn handle_cow_fault_locked(virt: VirtAddr, defer: bool) -> Option<u64> {
             // replacement. A simultaneous exit can drop every OTHER share.
             // Allocation failure leaves the old PTE and count untouched.
             let new_frame = copy_private_frame(old_phys)?;
-            let pending = if defer {
-                let Some(slot) = reserve_cow_pin() else {
-                    physical::free_frame(new_frame);
-                    return None;
-                };
-                Some(slot)
-            } else {
-                None
-            };
-            if !write_leaf_pte(virt, new_frame.as_u64() | flags) {
-                physical::free_frame(new_frame);
-                return None;
-            }
-            if let Some(ptr) = pending {
-                let pins = unsafe { &mut *ptr };
-                pins.entries[pins.len] = pte;
-                pins.len += 1;
-                let pcid = current_pcid();
-                if pcid != 0 {
-                    crate::arch::x86::smp::pcid_mark_flush_pending_all_cpus(pcid);
-                }
-                Some(0)
-            } else {
-                Some(pte)
-            }
+            install_private_frame_locked(virt, pte, new_frame, flags, defer)
         }
+    }
+}
+
+/// Transfer a newly allocated frame to this private mapping. The caller
+/// holds PAGE_TABLE_LOCK. A failed transfer leaves the prior PTE intact.
+fn install_private_frame_locked(
+    virt: VirtAddr,
+    pte: u64,
+    new_frame: PhysAddr,
+    flags: u64,
+    defer: bool,
+) -> Option<u64> {
+    let pending = if defer {
+        let Some(slot) = reserve_cow_pin() else {
+            physical::free_frame(new_frame);
+            return None;
+        };
+        Some(slot)
+    } else {
+        None
+    };
+    if !write_leaf_pte(virt, new_frame.as_u64() | flags) {
+        physical::free_frame(new_frame);
+        return None;
+    }
+    if let Some(ptr) = pending {
+        let pins = unsafe { &mut *ptr };
+        pins.entries[pins.len] = pte;
+        pins.len += 1;
+        let pcid = current_pcid();
+        if pcid != 0 {
+            crate::arch::x86::smp::pcid_mark_flush_pending_all_cpus(pcid);
+        }
+        Some(0)
+    } else {
+        Some(pte)
     }
 }
 

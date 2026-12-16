@@ -1,5 +1,5 @@
 //! Dense GEMV on isolated TGSI graphics devices. Short rows fit a single
-//! fragment with uniform activations. Longer rows use 32–128 column
+//! fragment with uniform activations. Longer rows use 32–512 column
 //! partials in FP32 which the CPU combines after readback.
 use super::{
     alloc::{string::String, vec::Vec},
@@ -11,7 +11,7 @@ use crate::{
 };
 use core::fmt::Write;
 
-const GROUPS: [usize; 4] = [128, 96, 64, 32];
+const GROUPS: [usize; 9] = [512, 448, 384, 256, 224, 128, 96, 64, 32];
 // Bound unrolled TGSI code to one VirGL command, even for Q8_0.
 const MAX_INLINE: usize = 512;
 const VARIANTS: usize = GROUPS.len() + MAX_INLINE / 32;
@@ -86,11 +86,19 @@ fn shader(q8: bool, index: usize) -> String {
     let last = if inline { group / 4 } else { 1 };
     let _ = writeln!(s, "DCL CONST[0..{last}]");
     s.push_str("DCL TEMP[0..6]\nIMM FLT32 { 0.0, 1.0, 255.0, -128.0 }\n");
+    if !inline {
+        s.push_str("IMM FLT32 { -0.5, 0.5, 0.0, 0.0 }\n");
+    }
     // The negative viewport height maps NDC +1 to the first partial.
     // Reuse a single activation vector across all folded matrix rows.
     s.push_str("MAD TEMP[0], IN[0].yxxx, CONST[0].wxxx, CONST[0].yxxx\n");
     if !inline {
-        s.push_str("MUL TEMP[4], TEMP[0], CONST[1].xxxx\nFRC TEMP[4], TEMP[4]\n");
+        // Each token spans a complete copy of the output strip. Wrap the
+        // horizontal matrix coordinate once per token, but address the input
+        // at its unwrapped vertical position (one nearest-sampled row/token).
+        s.push_str("FRC TEMP[0].x, TEMP[0].xxxx\n");
+        s.push_str("MUL TEMP[4].x, TEMP[0].xxxx, CONST[1].xxxx\nFRC TEMP[4].x, TEMP[4].xxxx\n");
+        s.push_str("MAD TEMP[4].y, IN[0].yyyy, IMM[1].xxxx, IMM[1].yyyy\n");
     }
     s.push_str("MOV TEMP[1], IMM[0].xxxx\n");
     for block in 0..group / 32 {
@@ -131,12 +139,18 @@ pub(super) struct Textures {
     scale: Option<u32>,
 }
 
+impl Textures {
+    pub(super) fn samples_input(&self) -> bool {
+        self.group < GROUPS.len()
+    }
+}
+
 pub(super) struct Context {
     drv: GpuDrv,
     upload: UploadTensor,
     next: u32,
     programs: [[u32; 2]; VARIANTS],
-    inputs: Vec<(usize, u32)>,
+    inputs: Vec<(usize, usize, u32)>,
     partials: Vec<f32>,
 }
 
@@ -219,44 +233,55 @@ impl Context {
         })
     }
 
-    fn input(&mut self, x: &[f32]) -> Option<u32> {
+    fn input(&mut self, x: &[f32], tokens: usize) -> Option<u32> {
         let len = core::mem::size_of_val(x);
-        let width = x.len() / 4;
-        if let Some(&(_, id)) = self.inputs.iter().find(|&&(n, _)| n == width) {
-            let status =
-                (self.drv.drv_surface_upload)(id, x.as_ptr().cast(), len as u32, width as u32, 1);
+        let width = x.len() / tokens / 4;
+        if let Some(&(_, _, id)) = self
+            .inputs
+            .iter()
+            .find(|&&(w, h, _)| w == width && h == tokens)
+        {
+            let status = (self.drv.drv_surface_upload)(
+                id,
+                x.as_ptr().cast(),
+                len as u32,
+                width as u32,
+                tokens as u32,
+            );
             return (status == 0).then_some(id);
         }
         let bytes = unsafe { core::slice::from_raw_parts(x.as_ptr().cast::<u8>(), len) };
-        let id = self.texture(bytes, width, 1, TENSOR_F32X4)?;
-        self.inputs.push((width, id));
+        let id = self.texture(bytes, width, tokens, TENSOR_F32X4)?;
+        self.inputs.push((width, tokens, id));
         Some(id)
     }
 
-    pub(super) fn draw(&mut self, t: &Textures, x: &[f32], dst: &mut [f32]) -> bool {
+    pub(super) fn draw(&mut self, t: &Textures, x: &[f32], dst: &mut [f32], tokens: usize) -> bool {
+        let cols = x.len() / tokens;
+        let rows = dst.len() / tokens;
         let Some(program) = self.program(t.group, t.scale.is_some()) else {
             return false;
         };
-        let input = if t.group >= GROUPS.len() {
-            None
-        } else {
-            let Some(id) = self.input(x) else {
-                return false;
-            };
-            Some(id)
-        };
-        let g = &self.drv;
         let group = group_size(t.group);
-        let groups = x.len() / group;
-        let width = dst.len() / t.fold;
+        let groups = cols / group;
+        let width = rows / t.fold;
         let n = groups * dst.len();
         if self.partials.len() < n && self.partials.try_reserve(n - self.partials.len()).is_err() {
             return false;
         }
         self.partials.resize(n, 0.);
-        if g.drv_resize.unwrap()(width as u32, (groups * t.fold) as u32) == 0 {
+        if self.drv.drv_resize.unwrap()(width as u32, (groups * t.fold * tokens) as u32) == 0 {
             return false;
         }
+        let input = if t.group >= GROUPS.len() {
+            None
+        } else {
+            let Some(id) = self.input(x, tokens) else {
+                return false;
+            };
+            Some(id)
+        };
+        let g = &self.drv;
         (g.drv_use_program)(program);
         let bind = g.drv_bind_sampler_filtered.unwrap();
         bind(0, t.matrix, 0x2600, 0x2600);
@@ -266,13 +291,13 @@ impl Context {
         if let Some(scale) = t.scale {
             bind(if input.is_some() { 2 } else { 1 }, scale, 0x2600, 0x2600);
         }
-        let input_step = 4. / x.len() as f32;
+        let input_step = 4. / cols as f32;
         let step = input_step / t.fold as f32;
         let constants = [
             0.5,
-            0.5 - (group / 8) as f32 * step + step * 0.5,
+            0.5 * tokens as f32 - (group / 8) as f32 * step + step * 0.5,
             step,
-            -0.5,
+            -0.5 * tokens as f32,
             t.fold as f32,
             input_step,
             0.,
@@ -296,23 +321,34 @@ impl Context {
         if g.drv_readback.unwrap()(self.partials.as_mut_ptr().cast(), (n * 4) as u32) != 0 {
             return false;
         }
-        if groups == 1 {
-            for (i, row) in dst.chunks_exact_mut(t.fold).enumerate() {
-                for (j, value) in row.iter_mut().enumerate() {
-                    *value = self.partials[j * width + i];
+        reduce(&self.partials, groups, t.fold, width, dst)
+    }
+}
+
+/// Readback order is token, folded row, column group, pixel. Sum each
+/// token independently. The common single-fold path has contiguous lanes.
+fn reduce(partials: &[f32], groups: usize, fold: usize, width: usize, dst: &mut [f32]) -> bool {
+    debug_assert_eq!(partials.len(), groups * dst.len());
+    if groups == 1 && fold == 1 {
+        dst.copy_from_slice(partials);
+    } else {
+        dst.fill(0.);
+        for (i, slice) in partials.chunks_exact(width).enumerate() {
+            let stripe = i / groups;
+            if fold == 1 {
+                let start = stripe * width;
+                for (sum, p) in dst[start..start + width].iter_mut().zip(slice) {
+                    *sum += *p;
+                }
+            } else {
+                let start = stripe / fold * width * fold + stripe % fold;
+                for (sum, p) in dst[start..].iter_mut().step_by(fold).zip(slice) {
+                    *sum += *p;
                 }
             }
-            return dst.iter().all(|v| v.is_finite());
         }
-        dst.fill(0.);
-        for (i, slice) in self.partials.chunks_exact(width).enumerate() {
-            let outputs = dst[i / groups..].iter_mut().step_by(t.fold);
-            for (sum, p) in outputs.zip(slice) {
-                *sum += *p;
-            }
-        }
-        dst.iter().all(|v| v.is_finite())
     }
+    dst.iter().all(|v| v.is_finite())
 }
 
 impl Drop for Context {
@@ -348,12 +384,40 @@ fn pack_q8(weights: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 mod tests {
     use super::*;
     #[test]
+    fn readback_preserves_token_and_fold_order() {
+        for (width, fold, groups) in [(7, 1, 1), (3, 2, 1), (5, 1, 4), (9, 4, 5), (11, 8, 6)] {
+            for tokens in 1..=8 {
+                let mut partials = Vec::new();
+                for token in 0..tokens {
+                    for j in 0..fold {
+                        for g in 0..groups {
+                            for i in 0..width {
+                                partials
+                                    .push(((token * width * fold + i * fold + j) * 10 + g) as f32);
+                            }
+                        }
+                    }
+                }
+                let mut out = super::super::alloc::vec![f32::NAN; tokens*width*fold];
+                assert!(reduce(&partials, groups, fold, width, &mut out));
+                for (i, &v) in out.iter().enumerate() {
+                    assert_eq!(v, (i * 10 * groups + groups * (groups - 1) / 2) as f32);
+                }
+                partials[0] = f32::INFINITY;
+                assert!(!reduce(&partials, groups, fold, width, &mut out));
+            }
+        }
+    }
+
+    #[test]
     fn large_vocabulary_is_split_into_exact_dma_ranges() {
         for (cols, rows) in [(896, 151936), (896, 151935), (4096, 65536), (512, 1)] {
             let limit = super::super::MAX_UPLOAD / (cols / 32 * 34);
             let tiles = tile_rows(cols, rows, limit).unwrap();
             assert_eq!(tiles.iter().sum::<usize>(), rows);
-            assert!(tiles.iter().all(|&n| n <= limit && geometry(cols, n).is_some()));
+            assert!(tiles
+                .iter()
+                .all(|&n| n <= limit && geometry(cols, n).is_some()));
         }
         assert!(tile_rows(0, 10, 100).is_none());
         assert!(tile_rows(33, 10, 100).is_none());
@@ -365,7 +429,7 @@ mod tests {
             (384, 37, 384, 1),
             (288, 4104, 288, 2),
             (288, 32000, 288, 8),
-            (768, 32000, 128, 8),
+            (768, 32000, 384, 8),
             (32, 64, 32, 1),
         ] {
             let (index, actual) = geometry(cols, rows).unwrap();

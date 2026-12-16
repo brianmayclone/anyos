@@ -1642,6 +1642,14 @@ pub fn screen_size() -> (u32, u32) {
     (w, h)
 }
 
+/// Usable primary desktop rectangle as (x, y, width, height), in logical
+/// pixels. Excludes the visible menu bar and the resting, non-hidden dock.
+/// On older compositors this falls back to the full primary screen.
+pub fn work_area() -> (u32, u32, u32, u32) {
+    let (w, h) = screen_size();
+    anyos_std::display::primary_work_area(w, h).unwrap_or((0, 0, w, h))
+}
+
 /// Show or hide the compositor's global menubar.
 ///
 /// On systems with an older libanyui this is a no-op.

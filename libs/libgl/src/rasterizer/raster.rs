@@ -444,138 +444,6 @@ impl ResolvedTexture {
     }
 }
 
-/// Pre-resolved depth texture for shadow-map sampling in specialized fast paths.
-#[derive(Clone, Copy)]
-pub struct ResolvedDepthTexture {
-    pub data: *const f32,
-    pub len: usize,
-    pub width: u32,
-    pub height: u32,
-}
-
-impl ResolvedDepthTexture {
-    pub fn resolve_unit(unit: usize) -> Option<Self> {
-        unsafe {
-            let bound = crate::BOUND_TEXTURES_PTR;
-            let store = crate::TEX_STORE_PTR;
-            if bound.is_null() || store.is_null() || unit >= (*bound).len() {
-                return None;
-            }
-            let tex_id = (*bound)[unit];
-            if tex_id == 0 {
-                return None;
-            }
-            match (*store).get(tex_id) {
-                Some(tex)
-                    if tex.width > 0
-                        && tex.height > 0
-                        && tex.internal_format == GL_DEPTH_COMPONENT
-                        && !tex.depth.is_empty() =>
-                {
-                    Some(ResolvedDepthTexture {
-                        data: tex.depth.as_ptr(),
-                        len: tex.depth.len(),
-                        width: tex.width,
-                        height: tex.height,
-                    })
-                }
-                _ => None,
-            }
-        }
-    }
-}
-
-#[inline(always)]
-pub(crate) fn sample_shadow_depth(
-    data: *const f32,
-    len: usize,
-    width: u32,
-    height: u32,
-    u: f32,
-    v: f32,
-) -> f32 {
-    if data.is_null() || width == 0 || height == 0 || len == 0 {
-        return 1.0;
-    }
-    let x = ((u * width as f32) as i32).clamp(0, width as i32 - 1) as u32;
-    let y = ((v * height as f32) as i32).clamp(0, height as i32 - 1) as u32;
-    let idx = (y * width + x) as usize;
-    if idx < len {
-        unsafe { *data.add(idx) }
-    } else {
-        1.0
-    }
-}
-
-#[inline(always)]
-pub(crate) fn forger_shadow_visibility(
-    data: *const f32,
-    len: usize,
-    width: u32,
-    height: u32,
-    strength: f32,
-    texel_x: f32,
-    texel_y: f32,
-    sh_x: f32,
-    sh_y: f32,
-    sh_z: f32,
-    sh_w: f32,
-    material: f32,
-    diffuse: f32,
-) -> f32 {
-    if strength <= 0.001 || data.is_null() || width == 0 || height == 0 {
-        return 1.0;
-    }
-
-    let inv_sw = fast_rcp(sh_w.max(0.0001));
-    let ndc_x = sh_x * inv_sw;
-    let ndc_y = sh_y * inv_sw;
-    let ndc_z = sh_z * inv_sw;
-    let uv_x = ndc_x * 0.5 + 0.5;
-    let uv_y = 0.5 - ndc_y * 0.5;
-    let shadow_depth = ndc_z * 0.5 + 0.5;
-    if uv_x < 0.0
-        || uv_x > 1.0
-        || uv_y < 0.0
-        || uv_y > 1.0
-        || shadow_depth < 0.0
-        || shadow_depth > 1.0
-    {
-        return 1.0;
-    }
-
-    let cmp_depth = shadow_depth - texel_x * 1.3 / diffuse.max(0.24);
-    let mut lit = 0.0;
-    lit += if cmp_depth <= sample_shadow_depth(data, len, width, height, uv_x, uv_y) {
-        0.36
-    } else {
-        0.0
-    };
-    lit += if cmp_depth <= sample_shadow_depth(data, len, width, height, uv_x - texel_x, uv_y) {
-        0.16
-    } else {
-        0.0
-    };
-    lit += if cmp_depth <= sample_shadow_depth(data, len, width, height, uv_x + texel_x, uv_y) {
-        0.16
-    } else {
-        0.0
-    };
-    lit += if cmp_depth <= sample_shadow_depth(data, len, width, height, uv_x, uv_y - texel_y) {
-        0.16
-    } else {
-        0.0
-    };
-    lit += if cmp_depth <= sample_shadow_depth(data, len, width, height, uv_x, uv_y + texel_y) {
-        0.16
-    } else {
-        0.0
-    };
-
-    let shadow_blocking = (1.0 - material * 0.55) * diffuse * 0.69;
-    1.0 - strength * shadow_blocking * (1.0 - lit)
-}
-
 /// Fast-path rasterizer for the common "textured + vertex-lit" case.
 ///
 /// Eliminates all per-pixel function calls by inlining:
@@ -832,22 +700,10 @@ pub fn rasterize_triangle_fast(
     }
 }
 
-/// Fast path for Forger's block shader.
-///
-/// Ground faces repeat a tile for each world-space unit. Water uses its
-/// own fragment shader to sample the height map and sky.
-pub fn rasterize_triangle_forger_blocks(
+/// Fast path for the normal-mapped terrain program.
+pub fn rasterize_triangle_terrain(
     ctx: &mut GlContext,
-    tex: &ResolvedTexture,
-    fog_r: f32,
-    fog_g: f32,
-    fog_b: f32,
-    fog_start: f32,
-    fog_inv_range: f32,
-    shadow: Option<&ResolvedDepthTexture>,
-    shadow_strength: f32,
-    shadow_texel_x: f32,
-    shadow_texel_y: f32,
+    material: &super::terrain::Terrain,
     v0: &ClipVertex,
     v1: &ClipVertex,
     v2: &ClipVertex,
@@ -882,41 +738,6 @@ pub fn rasterize_triangle_forger_blocks(
     let inv_w1c = 1.0 / w1_clip;
     let inv_w2c = 1.0 / w2_clip;
 
-    // 0=atlas cell, 1=lighting, 2=distance, 3=shadow, 4=material, 5=face uv and diffuse.
-    let tile_u = (v0.varyings[0][0] * 5.0) as u32 as f32;
-    let tile_v = (v0.varyings[0][1] * 5.0) as u32 as f32;
-    let diffuse = v0.varyings[5][2];
-    let v0_uv = [v0.varyings[5][0] * inv_w0c, v0.varyings[5][1] * inv_w0c];
-    let v1_uv = [v1.varyings[5][0] * inv_w1c, v1.varyings[5][1] * inv_w1c];
-    let v2_uv = [v2.varyings[5][0] * inv_w2c, v2.varyings[5][1] * inv_w2c];
-    let v0_light = v0.varyings[1][0] * inv_w0c;
-    let v1_light = v1.varyings[1][0] * inv_w1c;
-    let v2_light = v2.varyings[1][0] * inv_w2c;
-    let v0_dist = v0.varyings[2][0] * inv_w0c;
-    let v1_dist = v1.varyings[2][0] * inv_w1c;
-    let v2_dist = v2.varyings[2][0] * inv_w2c;
-    let v0_shadow = [
-        v0.varyings[3][0] * inv_w0c,
-        v0.varyings[3][1] * inv_w0c,
-        v0.varyings[3][2] * inv_w0c,
-        v0.varyings[3][3] * inv_w0c,
-    ];
-    let v1_shadow = [
-        v1.varyings[3][0] * inv_w1c,
-        v1.varyings[3][1] * inv_w1c,
-        v1.varyings[3][2] * inv_w1c,
-        v1.varyings[3][3] * inv_w1c,
-    ];
-    let v2_shadow = [
-        v2.varyings[3][0] * inv_w2c,
-        v2.varyings[3][1] * inv_w2c,
-        v2.varyings[3][2] * inv_w2c,
-        v2.varyings[3][3] * inv_w2c,
-    ];
-    let v0_mat = v0.varyings[4][0] * inv_w0c;
-    let v1_mat = v1.varyings[4][0] * inv_w1c;
-    let v2_mat = v2.varyings[4][0] * inv_w2c;
-
     let z0 = s0[2];
     let z1 = s1[2];
     let z2 = s2[2];
@@ -928,24 +749,12 @@ pub fn rasterize_triangle_forger_blocks(
     let depth_func = ctx.depth_func;
     let depth_mask = ctx.depth_mask;
 
-    let tex_data = tex.mip_data[0];
-    let tex_w = tex.mip_widths[0];
-    let tex_h = tex.mip_heights[0];
-    if tex_data.is_null() || tex_w == 0 || tex_h == 0 {
-        return;
-    }
-    let tex_w_f = tex_w as f32;
-    let tex_h_f = tex_h as f32;
-    let tex_w_max = (tex_w - 1) as i32;
-    let tex_h_max = (tex_h - 1) as i32;
-
-    let fog_r255 = fog_r.clamp(0.0, 1.0) * 255.0;
-    let fog_g255 = fog_g.clamp(0.0, 1.0) * 255.0;
-    let fog_b255 = fog_b.clamp(0.0, 1.0) * 255.0;
-    let shadow_data = shadow.map(|s| s.data).unwrap_or(core::ptr::null());
-    let shadow_len = shadow.map(|s| s.len).unwrap_or(0);
-    let shadow_w = shadow.map(|s| s.width).unwrap_or(0);
-    let shadow_h = shadow.map(|s| s.height).unwrap_or(0);
+    let store = &ctx.textures;
+    let maps = material.textures.map(|id| store.get(id));
+    let vertices = [&v0.varyings, &v1.varyings, &v2.varyings];
+    let sample = |unit: usize, u, v| {
+        maps[unit].map_or([1.0; 4], |tex| tex.sample(u, v))
+    };
 
     let mut a12 = s1[1] - s2[1];
     let mut b12 = s2[0] - s1[0];
@@ -1040,52 +849,10 @@ pub fn rasterize_triangle_forger_blocks(
 
                     let inv_w = bary0 * inv_w0c + bary1 * inv_w1c + bary2 * inv_w2c;
                     let corr = fast_rcp(inv_w);
-                    let u_raw = (bary0 * v0_uv[0] + bary1 * v1_uv[0] + bary2 * v2_uv[0]) * corr;
-                    let v_raw = (bary0 * v0_uv[1] + bary1 * v1_uv[1] + bary2 * v2_uv[1]) * corr;
-                    let light = (bary0 * v0_light + bary1 * v1_light + bary2 * v2_light) * corr;
-                    let dist = (bary0 * v0_dist + bary1 * v1_dist + bary2 * v2_dist) * corr;
-                    let material = (bary0 * v0_mat + bary1 * v1_mat + bary2 * v2_mat) * corr;
-                    let u_w = terrain_uv(tile_u, u_raw);
-                    let v_w = terrain_uv(tile_v, v_raw);
-                    let tx = ((u_w * tex_w_f) as i32).min(tex_w_max).max(0) as u32;
-                    let ty = ((v_w * tex_h_f) as i32).min(tex_h_max).max(0) as u32;
-                    let texel = unsafe { *tex_data.add((ty * tex_w + tx) as usize) };
-
-                    let visibility = if shadow_strength > 0.001 {
-                        let sh_x =
-                            (bary0 * v0_shadow[0] + bary1 * v1_shadow[0] + bary2 * v2_shadow[0])
-                                * corr;
-                        let sh_y =
-                            (bary0 * v0_shadow[1] + bary1 * v1_shadow[1] + bary2 * v2_shadow[1])
-                                * corr;
-                        let sh_z =
-                            (bary0 * v0_shadow[2] + bary1 * v1_shadow[2] + bary2 * v2_shadow[2])
-                                * corr;
-                        let sh_w =
-                            (bary0 * v0_shadow[3] + bary1 * v1_shadow[3] + bary2 * v2_shadow[3])
-                                * corr;
-                        forger_shadow_visibility(
-                            shadow_data,
-                            shadow_len,
-                            shadow_w,
-                            shadow_h,
-                            shadow_strength,
-                            shadow_texel_x,
-                            shadow_texel_y,
-                            sh_x,
-                            sh_y,
-                            sh_z,
-                            sh_w,
-                            material,
-                            diffuse,
-                        )
-                    } else {
-                        1.0
-                    };
-
-                    let color = terrain_color(
-                        texel, light * visibility, (dist - fog_start) * fog_inv_range,
-                        [fog_r255, fog_g255, fog_b255],
+                    let color = material.shade(
+                        vertices,
+                        [bary0 * inv_w0c * corr, bary1 * inv_w1c * corr, bary2 * inv_w2c * corr],
+                        sample,
                     );
 
                     unsafe {
@@ -1106,41 +873,6 @@ pub fn rasterize_triangle_forger_blocks(
         w1_row += b20;
         w2_row += b01;
     }
-}
-
-#[inline(always)]
-fn fast_fract(x: f32) -> f32 {
-    let i = x as i32;
-    let f = x - i as f32;
-    if f < 0.0 {
-        f + 1.0
-    } else {
-        f
-    }
-}
-
-/// The complete greedy quad belongs to one atlas tile. Only the two
-/// local coordinates are interpolated. Fractional parts wrap at each block
-/// boundary, including negative world coordinates.
-#[inline(always)]
-pub(crate) fn terrain_uv(tile: f32, position: f32) -> f32 {
-    (tile + fast_fract(position) * 0.999 + 0.0005) * 0.2
-}
-
-/// Match the terrain shader's light-dependent tint and smoothstep fog.
-#[inline(always)]
-pub(crate) fn terrain_color(texel: u32, light: f32, distance: f32, fog: [f32;3]) -> u32 {
-    let tint = (light - 0.18).clamp(0.0, 1.0);
-    let t = distance.clamp(0.0, 1.0);
-    let f = t * t * (3.0 - 2.0 * t);
-    let channel = |shift: u32, cold: f32, warm: f32, horizon: f32| {
-        let c = ((texel >> shift) & 255) as f32 * (cold + tint * (warm-cold)) * light;
-        (c + (horizon - c) * f).clamp(0.0, 255.0) as u32
-    };
-    0xff000000
-        | (channel(16, 0.82, 1.05, fog[0]) << 16)
-        | (channel(8, 0.90, 1.01, fog[1]) << 8)
-        | channel(0, 1.05, 0.92, fog[2])
 }
 
 /// Texture sampler using raw pointers to avoid `&CTX` / `&mut CTX` aliasing.

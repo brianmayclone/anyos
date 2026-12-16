@@ -158,7 +158,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
             break;
         };
         let m = mesh::build_chunk_mesh(&s.world, cx, cz);
-        s.renderer.upload_chunk(cx, cz, &m);
+        s.renderer.upload_chunk(cx, cz, m);
         if let Some(chunk) = s.world.chunks.get_mut(&(cx, cz)) {
             chunk.dirty = false;
         }

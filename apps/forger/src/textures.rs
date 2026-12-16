@@ -1,6 +1,10 @@
-use crate::block;
+extern crate alloc;
 
-pub const TEX_SIZE: usize = 16;
+use crate::block;
+use alloc::vec::Vec;
+
+// Both block and reflection shaders inset by half a texel on this grid.
+pub const TEX_SIZE: usize = 64;
 pub const ATLAS_COLS: usize = 5;
 pub const ATLAS_ROWS: usize = 5;
 pub const ATLAS_W: usize = ATLAS_COLS * TEX_SIZE;
@@ -40,80 +44,18 @@ fn shade(rgb: [i16; 3], light: i16) -> (u8, u8, u8, u8) {
     (r, g, b, 255)
 }
 
-/// Procedural pixel art shared by inventory icons and the world. The coarse
-/// patterns give the materials structure at a distance, the fine grain is
-/// kept low-contrast to avoid flicker when nearest filtering is used.
-pub fn gen_pixel(id: u8, px: usize, py: usize) -> (u8, u8, u8, u8) {
-    let x = px % TEX_SIZE;
-    let y = py % TEX_SIZE;
+// Keep the familiar 16-pixel motifs of worked blocks and ores.
+fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
     let noise = |u, v| simple_hash(u, v, id) as i16;
     let grain = noise(x, y);
     let blotch = noise(x / 2, y / 2);
     match id {
         block::AIR => (0, 0, 0, 0),
-        block::GRASS => {
-            let tuft = noise((x + y / 2) / 2, y / 3);
-            let blade = if tuft > 9 && y % 3 == 0 { 13 } else { 0 };
-            shade(
-                [113 + tuft, 169, 74 - tuft / 2],
-                blotch / 2 + grain / 3 + blade,
-            )
-        }
-        GRASS_BANK => {
-            // v=0 is the upper edge of a vertical face.
-            let fringe = (4 + noise(x / 2, 0) / 6 + noise(x, 1) / 12) as usize;
-            if y < fringe {
-                shade([103, 163, 63], grain / 3 + blotch / 2 - y as i16 * 5)
-            } else if y == fringe {
-                shade([79, 78, 40], grain / 2)
-            } else {
-                gen_pixel(block::DIRT, x, y)
-            }
-        }
-        block::DIRT => {
-            let fleck = if grain > 13 && blotch < 2 { 17 } else { 0 };
-            shade([148, 101, 69], blotch + grain / 2 + fleck)
-        }
         block::STONE => shade(
             [134, 140, 153],
             grain / 3 + noise((x + y / 3) / 4, y / 2) / 2,
         ),
-        block::SAND => {
-            let dune = noise((x + y) / 5, y);
-            shade(
-                [234, 208, 155],
-                dune / 3 + grain / 3 + if grain == -16 { -15 } else { 0 },
-            )
-        }
         block::GRAVEL => shade([140, 130, 126], blotch + grain),
-        block::WOOD_LOG => {
-            let bark = noise(x / 2, 0);
-            let cut = if x % 2 == 0 { -10 } else { 8 };
-            shade([132, 83, 49], bark + cut + grain / 3 + noise(x, y / 5) / 2)
-        }
-        CUT_LOG => {
-            let dx = x as i16 - 7;
-            let dy = y as i16 - 8;
-            let ring = dx * dx + dy * dy;
-            if x == 0 || y == 0 || x == 15 || y == 15 || ring > 77 {
-                shade([106, 67, 42], blotch)
-            } else {
-                let knot = matches!(ring, 0..=2 | 9..=14 | 25..=32 | 49..=55);
-                shade([204, 148, 86], grain / 3 - if knot { 31 } else { 0 })
-            }
-        }
-        block::LEAVES | CANOPY => {
-            // Clusters of staggered two-tone leaves with a brighter crown.
-            let u = (x + 2 * (y / 4)) % 16;
-            let vein = if (u % 4) + (y % 4) <= 2 { 13 } else { -5 };
-            let tint = if id == CANOPY {
-                [87, 155, 65]
-            } else {
-                [49, 122, 62]
-            };
-            let (r, g, b, _) = shade(tint, vein + noise(u / 4, y / 4) + grain / 3);
-            (r, g, b, 214)
-        }
         block::WATER => {
             let shine = noise((x + 3 * y) / 5, y);
             (31, (144 + shine / 2) as u8, (168 + shine / 2) as u8, 160)
@@ -133,7 +75,7 @@ pub fn gen_pixel(id: u8, px: usize, py: usize) -> (u8, u8, u8, u8) {
                     return shade(color, -dy * 16 - dx * 7 + grain / 3);
                 }
             }
-            gen_pixel(block::STONE, x, y)
+            base_color(block::STONE, x, y)
         }
         block::WOOD_PLANKS => {
             let seam = (x + 7 * (y / 4)) % 16;
@@ -214,27 +156,222 @@ pub fn block_uv(id: u8) -> (f32, f32, f32, f32) {
     (u0 + du, v0 + dv, u1 - du, v1 - dv)
 }
 
-pub fn generate_atlas() -> [u8; ATLAS_W * ATLAS_H * 4] {
-    let mut atlas = [0u8; ATLAS_W * ATLAS_H * 4];
+pub struct Atlas {
+    pub color: Vec<u8>,
+    pub normals: Vec<u8>,
+}
 
-    for id in 0..TILE_COUNT {
-        let col = id % ATLAS_COLS;
-        let row = id / ATLAS_COLS;
-        let base_x = col * TEX_SIZE;
-        let base_y = row * TEX_SIZE;
+// Wrap each noise octave inside its tile. Different horizontal and vertical
+// periods let us follow the grain of bark without a seam between logs.
+fn field(x: usize, y: usize, w: usize, h: usize, seed: u8) -> i16 {
+    let sample = |u, v| {
+        simple_hash(
+            (x / w + u) % (TEX_SIZE / w),
+            (y / h + v) % (TEX_SIZE / h),
+            seed,
+        ) as i32
+    };
+    let dx = (x % w) as i32;
+    let dy = (y % h) as i32;
+    let row = |v| sample(0, v) * (w as i32 - dx) + sample(1, v) * dx;
+    ((row(0) * (h as i32 - dy) + row(1) * dy) / (w * h) as i32) as i16
+}
 
-        for py in 0..TEX_SIZE {
-            for px in 0..TEX_SIZE {
-                let (r, g, b, a) = gen_pixel(id as u8, px, py);
-                let idx = ((base_y + py) * ATLAS_W + (base_x + px)) * 4;
-                atlas[idx] = r;
-                atlas[idx + 1] = g;
-                atlas[idx + 2] = b;
-                atlas[idx + 3] = a;
+type Color = (u8, u8, u8, u8);
+
+/// Return albedo and a separate relief value. The darkest parts of bark
+/// and soil often sit in recesses, whereas pigment and flecks add no height.
+fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
+    let grain = simple_hash(x, y, id) as i16;
+    let patch = field(x, y, 16, 16, id);
+    let clump = field(x, y, 4, 4, id + 31);
+    match id {
+        block::GRASS | GRASS_BANK => {
+            let fray = 14 + field(x, 0, 8, 1, 23) / 3 + field(x, 0, 2, 1, 33) / 4;
+            if id == GRASS_BANK && y as i16 >= fray {
+                let (soil, height) = material(block::DIRT, x, y);
+                let shade = (4 + fray - y as i16).max(0) as u8 * 8;
+                return (
+                    (
+                        soil.0.saturating_sub(shade),
+                        soil.1.saturating_sub(shade),
+                        soil.2.saturating_sub(shade),
+                        255,
+                    ),
+                    height,
+                );
+            }
+            let blade = field(x + y / 2, y, 1, 4, 11);
+            let edge = if id == GRASS_BANK { y as i16 * 2 } else { 0 };
+            (
+                shade(
+                    [94 + patch, 152, 59 - patch / 2],
+                    patch / 2 + clump + blade / 2 + grain / 4 - edge,
+                ),
+                clump + blade / 2 + 8,
+            )
+        }
+        block::DIRT | block::SAND => {
+            let sand = id == block::SAND;
+            let base = if sand { [222, 197, 143] } else { [136, 97, 65] };
+            let pebble = (clump + field(x, y, 2, 2, 71) / 2 - 9).max(0);
+            let value = patch + clump / 2 + grain / 2 + pebble * 3;
+            let softness = if sand { 2 } else { 1 };
+            (
+                shade(base, value / softness),
+                (clump + pebble * 2 + grain / 4) / softness,
+            )
+        }
+        block::LEAVES | CANOPY => {
+            let rgb = if id == CANOPY {
+                [76, 129, 50]
+            } else {
+                [38, 85, 42]
+            };
+            (shade(rgb, patch + clump + grain / 3), clump)
+        }
+        block::WOOD_LOG => {
+            let bend = field(x, y, 8, 16, 6) / 4;
+            let u = (x as i16 + 64 + bend) as usize;
+            let ridge = field(u, y, 4, 16, 13);
+            let groove = field(u, y, 1, 8, 52);
+            let fissure = (groove - ridge / 2 - 6).max(0);
+            let value = ridge + patch / 2 + groove / 2 + grain / 3 - fissure * 4;
+            (
+                shade([131, 90, 57], value),
+                ridge + groove / 3 - fissure * 2,
+            )
+        }
+        CUT_LOG => {
+            let dx = x as f32 - 30.0;
+            let dy = y as f32 - 32.0;
+            let r2 = dx * dx + dy * dy;
+            let mut radius = 30.0;
+            for _ in 0..5 {
+                radius = (radius + r2 / radius) * 0.5;
+            }
+            let band = (radius * 4.0) as i16 + patch / 2;
+            if band > 119 || x < 2 || x >= 62 || y < 2 || y >= 62 {
+                (shade([108, 72, 48], clump + grain / 3), clump)
+            } else {
+                let ring = if band % 15 <= 3 { 1 } else { 0 };
+                (
+                    shade([201, 151, 93], patch + grain / 3 - ring * 29),
+                    -ring * 5,
+                )
+            }
+        }
+        _ => (base_color(id, x / 4, y / 4), 0),
+    }
+}
+
+/// Layer small leaves and long folded blades. Draw across tile boundaries
+/// using modular coordinates, then derive normals from the resulting relief.
+fn foliage(tile: &mut [(Color, i16)], id: u8) {
+    let grass = id == block::GRASS;
+    let n = if grass { 490 } else { 115 };
+    for i in 0..n {
+        let hash = |k| simple_hash(i, k, id) as i16 + 16;
+        let x = hash(0) * 2 + hash(1) % 2;
+        let y = hash(2) * 2 + hash(3) % 2;
+        let lean = hash(4) - 16;
+        let len = if grass {
+            2 + hash(5) % 4
+        } else {
+            4 + hash(5) % 4
+        };
+        let turn = hash(6) % 2 == 0;
+        let green = hash(7) - 15;
+        let surface = hash(8) - 13;
+        for v in -len..=len {
+            let span = if grass {
+                0
+            } else {
+                (len * len - v * v) / (len * 2)
+            };
+            for u in -span..=span {
+                let width = u + (v * lean) / 24;
+                let (dx, dy) = if turn { (v, width) } else { (width, v) };
+                let idx = ((y + dy + 64) % 64 * 64 + (x + dx + 64) % 64) as usize;
+                let (rgb, light, height) = if grass {
+                    ([110 + green, 164, 58], surface + v * 3, 10 + v)
+                } else {
+                    let rgb = if id == CANOPY {
+                        [104 + green, 161, 57]
+                    } else {
+                        [61 + green, 125, 54]
+                    };
+                    let ridge = if u == 0 { 14 } else { -u * 5 };
+                    (rgb, surface + ridge + v * 2, 15 + span * 2 - u.abs() * 3)
+                };
+                tile[idx] = (shade(rgb, light), height);
             }
         }
     }
+}
 
+pub fn generate_atlas() -> Atlas {
+    let bytes = ATLAS_W * ATLAS_H * 4;
+    let mut atlas = Atlas {
+        color: alloc::vec![0;bytes],
+        normals: alloc::vec![0;bytes],
+    };
+    let mut tile = alloc::vec![((0,0,0,0),0); TEX_SIZE*TEX_SIZE];
+    for id in 0..TILE_COUNT {
+        let base = id / ATLAS_COLS * TEX_SIZE * ATLAS_W + id % ATLAS_COLS * TEX_SIZE;
+        let id = id as u8;
+        for (i, pixel) in tile.iter_mut().enumerate() {
+            *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE);
+        }
+        if matches!(id, block::GRASS | block::LEAVES | CANOPY) {
+            foliage(&mut tile, id);
+        }
+        let tint = match id {
+            block::GRASS | GRASS_BANK | block::LEAVES | CANOPY => 255,
+            block::DIRT | block::SAND | block::WOOD_LOG => 84,
+            _ => 0,
+        };
+        for y in 0..TEX_SIZE {
+            for x in 0..TEX_SIZE {
+                let i = (base + y * ATLAS_W + x) * 4;
+                let ((r, g, b, a), _) = tile[y * TEX_SIZE + x];
+                // Store the difference to a low-pass green channel in
+                // otherwise unused alpha. Fade fine leaf/grass contrast at
+                // distance without a second albedo lookup or atlas bleed.
+                let a = if tint > 0 {
+                    let green = |u: usize, v: usize| {
+                        tile[(v % TEX_SIZE) * TEX_SIZE + u % TEX_SIZE].0 .1 as i16
+                    };
+                    let mut sum = 0;
+                    for dy in 0..5 {
+                        for dx in 0..5 {
+                            sum += green(x + TEX_SIZE + dx - 2, y + TEX_SIZE + dy - 2);
+                        }
+                    }
+                    (128 + sum / 25 - g as i16).clamp(1, 255) as u8
+                } else {
+                    a
+                };
+                atlas.color[i..i + 4].copy_from_slice(&[r, g, b, a]);
+                let height =
+                    |u: usize, v: usize| tile[(v % TEX_SIZE) * TEX_SIZE + u % TEX_SIZE].1 as f32;
+                let dx = (height(x + TEX_SIZE - 1, y) - height(x + 1, y)) * 0.023;
+                let dy = (height(x, y + TEX_SIZE - 1) - height(x, y + 1)) * 0.023;
+                let squared = dx * dx + dy * dy + 1.0;
+                let mut len = 1.0;
+                for _ in 0..3 {
+                    len = 0.5 * (len + squared / len);
+                }
+                let encode = |v: f32| (128.0 + 127.0 * v / len) as u8;
+                atlas.normals[i..i + 4].copy_from_slice(&[
+                    encode(dx),
+                    encode(dy),
+                    encode(1.0),
+                    tint,
+                ]);
+            }
+        }
+    }
     atlas
 }
 

@@ -870,6 +870,10 @@ impl Desktop {
             }
             self.close_layer(idx);
             self.windows.remove(idx);
+            if self.dock_area.is_some_and(|(dock_id, _, _)| dock_id == id) {
+                self.dock_area = None;
+                self.publish_work_area();
+            }
 
             self.menu_bar.remove_menu(id);
 
@@ -1941,12 +1945,23 @@ impl Desktop {
 
     // ── IPC Window Operations ──────────────────────────────────────────
 
+    /// Publish the same rectangle we use for maximized windows. Insets
+    /// stay in logical units across resolution changes and fit one shared
+    /// word, so apps can query them without waiting for a compositor reply.
+    pub(super) fn publish_work_area(&self) {
+        let area = self.work_area();
+        // Include the single device-pixel border even at 225–300% DPI.
+        let top = (area.y as u32 * 100).div_ceil(scale_factor());
+        anyos_std::display::publish_primary_insets(
+            unscale(area.x) as u32,
+            top,
+            unscale(self.screen_width as i32 - area.right()) as u32,
+            unscale(self.screen_height as i32 - area.bottom()) as u32,
+        );
+    }
+
     fn work_area(&self) -> Rect {
-        let menu = if self.menubar_effective_visible() {
-            menubar_height() + 1
-        } else {
-            0
-        };
+        let menu = self.menubar_reserved_height();
         let (edge, inset) = self
             .dock_area
             .filter(|(id, _, _)| self.windows.iter().any(|w| w.id == *id))

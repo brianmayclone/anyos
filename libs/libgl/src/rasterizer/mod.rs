@@ -14,6 +14,7 @@ pub mod clipper;
 pub mod fragment;
 pub mod math;
 pub mod raster;
+pub mod terrain;
 pub mod vertex;
 
 use crate::compiler::backend_jit::{JitContext, JitFn};
@@ -651,19 +652,7 @@ pub enum FastPathInfo {
         mat_g: f32,
         mat_b: f32,
     },
-    /// Tiled terrain with scalar vertex light, PCF shadows and distance fog.
-    ForgerBlocks {
-        tex: raster::ResolvedTexture,
-        shadow: Option<raster::ResolvedDepthTexture>,
-        fog_r: f32,
-        fog_g: f32,
-        fog_b: f32,
-        fog_start: f32,
-        fog_inv_range: f32,
-        shadow_strength: f32,
-        shadow_texel_x: f32,
-        shadow_texel_y: f32,
-    },
+    Terrain(terrain::Terrain),
 }
 
 fn detect_fast_path(
@@ -677,38 +666,27 @@ fn detect_fast_path(
         return None;
     }
 
-    if is_forger_block_program(program) {
-        let shadow_strength = uniform_scalar(program, uniforms, "uShadowStrength").unwrap_or(1.0);
-        let fog = uniform_vec3(program, uniforms, "uFogColor").unwrap_or([0.55, 0.65, 0.90]);
-        let fog_start = uniform_scalar(program, uniforms, "uFogStart").unwrap_or(32.0);
-        let fog_end = uniform_scalar(program, uniforms, "uFogEnd").unwrap_or(fog_start + 1.0);
-        let fog_range = (fog_end - fog_start).abs().max(0.001);
-        let texel = uniform_vec2(program, uniforms, "uShadowTexelSize")
-            .unwrap_or([1.0 / 1024.0, 1.0 / 1024.0]);
-        let shadow_unit = uniform_scalar(program, uniforms, "uShadowMap")
-            .map(|v| (v + 0.5).clamp(0.0, (crate::state::MAX_TEXTURE_UNITS - 1) as f32) as usize)
-            .unwrap_or(7);
-        let shadow = if shadow_strength > 0.001 {
-            raster::ResolvedDepthTexture::resolve_unit(shadow_unit)
-        } else {
-            None
+    if program.terrain {
+        let texture = |name| {
+            let unit = uniform_scalar(program, uniforms, name)? as usize;
+            ctx.bound_textures.get(unit).copied()
         };
-        return raster::ResolvedTexture::resolve_unit0().map(|tex| FastPathInfo::ForgerBlocks {
-            tex,
-            shadow,
-            fog_r: fog[0],
-            fog_g: fog[1],
-            fog_b: fog[2],
-            fog_start,
-            fog_inv_range: 1.0 / fog_range,
-            shadow_strength: if shadow.is_some() {
-                shadow_strength
-            } else {
-                0.0
-            },
-            shadow_texel_x: texel[0],
-            shadow_texel_y: texel[1],
-        });
+        let start = uniform_scalar(program, uniforms, "uFogStart")?;
+        let end = uniform_scalar(program, uniforms, "uFogEnd")?;
+        if end <= start {
+            return None;
+        }
+        return Some(FastPathInfo::Terrain(terrain::Terrain {
+            textures: [
+                texture("uTexture")?, texture("uNormalMap")?,
+                texture("uVariation")?, texture("uShadowMap")?,
+            ],
+            fog: uniform_vec3(program, uniforms, "uFogColor")?,
+            start,
+            inv_range: 1.0 / (end - start),
+            strength: uniform_scalar(program, uniforms, "uShadowStrength")?,
+            texel: uniform_vec2(program, uniforms, "uShadowTexelSize")?,
+        }));
     }
 
     if fs_ir.instructions.len() <= 20 && program.varyings.len() == 2
@@ -725,23 +703,6 @@ fn detect_fast_path(
     }
 
     None
-}
-
-fn is_forger_block_program(program: &crate::shader::GlProgram) -> bool {
-    if program.varyings.len() != 6 {
-        return false;
-    }
-    program.varyings[0].name == "vTexCoord"
-        && program.varyings[1].name == "vLighting"
-        && program.varyings[2].name == "vDist"
-        && program.varyings[3].name == "vShadowCoord"
-        && program.varyings[4].name == "vTranslucency"
-        && program.varyings[5].name == "vFaceUV" && program.varyings[5].components == 3
-        && find_uniform_slot(program, "uTexture").is_some()
-        && find_uniform_slot(program, "uFogColor").is_some()
-        && find_uniform_slot(program, "uFogStart").is_some()
-        && find_uniform_slot(program, "uFogEnd").is_some()
-        && find_uniform_slot(program, "uShadowStrength").is_some()
 }
 
 fn uniform_scalar(
@@ -1064,30 +1025,10 @@ fn process_triangle(
                     ctx, tex, *mat_r, *mat_g, *mat_b, v0, v1, v2, &s0, &s1, &s2, fb_w, fb_h,
                 );
             }
-            Some(FastPathInfo::ForgerBlocks {
-                tex,
-                shadow,
-                fog_r,
-                fog_g,
-                fog_b,
-                fog_start,
-                fog_inv_range,
-                shadow_strength,
-                shadow_texel_x,
-                shadow_texel_y,
-            }) => {
-                raster::rasterize_triangle_forger_blocks(
+            Some(FastPathInfo::Terrain(material)) => {
+                raster::rasterize_triangle_terrain(
                     ctx,
-                    tex,
-                    *fog_r,
-                    *fog_g,
-                    *fog_b,
-                    *fog_start,
-                    *fog_inv_range,
-                    shadow.as_ref(),
-                    *shadow_strength,
-                    *shadow_texel_x,
-                    *shadow_texel_y,
+                    material,
                     v0,
                     v1,
                     v2,
@@ -1179,30 +1120,10 @@ fn process_triangle(
                     fb_h,
                 );
             }
-            Some(FastPathInfo::ForgerBlocks {
-                tex,
-                shadow,
-                fog_r,
-                fog_g,
-                fog_b,
-                fog_start,
-                fog_inv_range,
-                shadow_strength,
-                shadow_texel_x,
-                shadow_texel_y,
-            }) => {
-                raster::rasterize_triangle_forger_blocks(
+            Some(FastPathInfo::Terrain(material)) => {
+                raster::rasterize_triangle_terrain(
                     ctx,
-                    tex,
-                    *fog_r,
-                    *fog_g,
-                    *fog_b,
-                    *fog_start,
-                    *fog_inv_range,
-                    shadow.as_ref(),
-                    *shadow_strength,
-                    *shadow_texel_x,
-                    *shadow_texel_y,
+                    material,
                     &t[0],
                     &t[1],
                     &t[2],

@@ -35,6 +35,20 @@ const SO_SNDTIMEO: u64 = 21;
 // making transient copy buffers look like leaked TCP data in RAM accounting.
 const TCP_RECV_COPY_CHUNK: usize = 64 * 1024;
 
+const ENETUNREACH: i32 = 101;
+
+/// Mirror the IPv4 stack's direct destinations. With no default gateway
+/// an off-link datagram cannot be queued. Reporting EAGAIN after waiting
+/// for an ARP reply from 0.0.0.0 leaves nonblocking resolvers retrying
+/// indefinitely because the same socket polls writable.
+fn udp_has_route(dst: Ipv4Addr) -> bool {
+    if dst.0[0] == 127 || dst == Ipv4Addr::BROADCAST || dst.is_multicast() {
+        return true;
+    }
+    let cfg = crate::net::config();
+    cfg.gateway != Ipv4Addr::ZERO || (cfg.ip != Ipv4Addr::ZERO && cfg.is_local(dst))
+}
+
 const EPHEMERAL_FIRST: u16 = 49152;
 const EPHEMERAL_LAST: u16 = 60999;
 static NEXT_EPHEMERAL: AtomicU32 = AtomicU32::new(EPHEMERAL_FIRST as u32);
@@ -286,6 +300,9 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if !udp_has_route(remote_ip) {
+                return linux_err(ENETUNREACH);
+            }
             if ensure_udp_bound(socket_id).is_err() {
                 return linux_err(ENOMEM);
             }
@@ -531,6 +548,9 @@ pub(super) fn linux_sendto(
                     _ => return linux_err(ENOTCONN),
                 }
             };
+            if !udp_has_route(remote_ip) {
+                return linux_err(ENETUNREACH);
+            }
             let local_port = match ensure_udp_bound(socket_id) {
                 Ok(port) => port,
                 Err(errno) => return linux_err(errno),
@@ -872,8 +892,8 @@ pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> 
         return linux_err(ENOMEM);
     };
     let packet = ty & SOCK_TYPE_MASK == SOCK_SEQPACKET;
-    let rx = anon_pipe::create_with_mode(packet);
-    let tx = anon_pipe::create_with_mode(packet);
+    let rx = anon_pipe::create_socket(packet);
+    let tx = anon_pipe::create_socket(packet);
     if rx == 0 || tx == 0 {
         for pipe in [rx, tx] {
             if pipe != 0 {
@@ -1199,7 +1219,7 @@ pub(crate) fn socket_decref(socket_id: u32) {
     close_socket_state(close_state);
 }
 
-pub(super) fn linux_socket_poll_revents(socket_id: u32, events: i16) -> i16 {
+pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
     const POLLIN: i16 = 0x0001;
     const POLLOUT: i16 = 0x0004;
     const POLLERR: i16 = 0x0008;
@@ -1207,22 +1227,22 @@ pub(super) fn linux_socket_poll_revents(socket_id: u32, events: i16) -> i16 {
 
     let state = match socket_entry(socket_id) {
         Some(entry) => entry.state,
-        None => return POLLERR,
+        None => return (POLLERR, 0, 0),
     };
 
-    match state {
+    let ready = match state {
         LinuxSocketState::UnixBound { token } if unix::ready(token) => events & POLLIN,
         LinuxSocketState::UnixPair { rx, tx, .. } => {
-            let eof = anon_pipe::is_write_closed(rx);
-            let broken = anon_pipe::is_read_closed(tx);
+            let (available, eof, writes) = anon_pipe::read_status(rx);
+            let (room, broken, reads) = anon_pipe::write_status(tx);
             let mut result = 0;
-            if eof || anon_pipe::has_data(rx) { result |= events & POLLIN; }
+            if eof || available { result |= events & POLLIN; }
             if eof { result |= POLLHUP; }
             if broken { result |= POLLERR; }
-            if !broken && (anon_pipe::bytes_available(tx) as usize) < anon_pipe::PIPE_BUF_SIZE {
+            if !broken && room {
                 result |= events & POLLOUT;
             }
-            result
+            return (result, writes as u64, reads);
         }
         LinuxSocketState::TcpConnecting { .. } | LinuxSocketState::TcpConnectingV6 { .. } => {
             match refresh_tcp_connect(socket_id) {
@@ -1262,7 +1282,8 @@ pub(super) fn linux_socket_poll_revents(socket_id: u32, events: i16) -> i16 {
         }
         LinuxSocketState::TcpListener { .. } => events & POLLIN,
         _ => 0,
-    }
+    };
+    (ready, 0, 0)
 }
 
 pub(super) fn linux_socket_fionread(socket_id: u32, arg: u64) -> u64 {
@@ -1880,6 +1901,9 @@ fn socket_send_iov(fd: u32, name: u64, namelen: u64, iov: u64, iovlen: u64, flag
                     _ => return linux_err(ENOTCONN),
                 }
             };
+            if !udp_has_route(remote_ip) {
+                return linux_err(ENETUNREACH);
+            }
             crate::net::udp::send(remote_ip, local_port, remote_port, &datagram)
         };
         if sent {

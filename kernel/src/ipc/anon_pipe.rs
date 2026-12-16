@@ -55,6 +55,11 @@ const MAX_PACKETS: usize = 512;
 struct AnonPipe {
     id: u32,
     buffer: VecDeque<u8>,
+    // Edge-triggered clients can drain and refill a queue between polls.
+    // Observe these generations under the buffer lock along with readiness.
+    reads: u32,
+    writes: u32,
+    stream: bool,
     /// SOCK_SEQPACKET only. Keep boundaries under the same lock as data.
     packets: Option<VecDeque<PacketInfo>>,
     /// Unix stream rights travel with the first byte of a sendmsg. Here
@@ -79,10 +84,16 @@ static PIPES: Spinlock<[Option<AnonPipe>; MAX_PIPES]> = Spinlock::new([const { N
 
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
 pub fn create() -> u32 {
-    create_with_mode(false)
+    allocate(false, false)
 }
 
-pub fn create_with_mode(packet: bool) -> u32 {
+/// Unix stream sockets accept short writes, whereas pipes must preserve
+/// atomic writes of up to PIPE_BUF_SIZE and seqpacket preserves boundaries.
+pub(crate) fn create_socket(packet: bool) -> u32 {
+    allocate(packet, !packet)
+}
+
+fn allocate(packet: bool, stream: bool) -> u32 {
     // Allocate before taking PIPES. A failed reservation releases the
     // other buffers and follows the same error path as a full table.
     let mut buffer = VecDeque::new();
@@ -110,6 +121,9 @@ pub fn create_with_mode(packet: bool) -> u32 {
             *slot = Some(AnonPipe {
                 id,
                 buffer,
+                reads: 0,
+                writes: 0,
+                stream,
                 packets: packet.then_some(packets),
                 stream_rights: VecDeque::new(),
                 read_refs: 1,
@@ -286,6 +300,7 @@ pub fn read_with_info(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptibl
                 drop(front);
                 drop(back);
                 pipe.buffer.drain(..packet.map_or(n, usize::from));
+                pipe.reads = pipe.reads.wrapping_add(1);
                 // Wake any blocked writers since we freed buffer space
                 w_wake = drain_waiters(
                     &mut pipe.blocked_writers,
@@ -430,7 +445,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                 if data.is_empty() { return 0; }
                 if info.rights.is_some() {
                     pipe.stream_rights.len() < MAX_PACKETS && space > 0
-                } else if interruptible && data.len() <= PIPE_BUF_SIZE {
+                } else if !pipe.stream && interruptible && data.len() <= PIPE_BUF_SIZE {
                     space >= data.len()
                 } else {
                     space > 0
@@ -447,6 +462,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                     pipe.stream_rights.push_back(core::mem::take(&mut info));
                 }
                 pipe.buffer.extend(&remaining[..n]);
+                pipe.writes = pipe.writes.wrapping_add(1);
                 written += n;
 
                 // Wake blocked readers since we added data
@@ -527,9 +543,20 @@ pub fn bytes_available(pipe_id: u32) -> u32 {
         .map_or(0, |p| p.buffer.len() as u32)
 }
 
-pub fn has_data(pipe_id: u32) -> bool {
-    find_pipe(&mut PIPES.lock(), pipe_id).is_some_and(|pipe| {
-        !pipe.buffer.is_empty() || pipe.packets.as_ref().is_some_and(|q| !q.is_empty())
+/// Data available (including empty packets), EOF, write generation.
+pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
+    find_pipe(&mut PIPES.lock(), pipe_id).map_or((false, true, 0), |pipe| {
+        let data = !pipe.buffer.is_empty() || pipe.packets.as_ref().is_some_and(|q| !q.is_empty());
+        (data, pipe.write_refs == 0, pipe.writes)
+    })
+}
+
+/// Space available, broken pipe, read generation.
+pub(crate) fn write_status(pipe_id: u32) -> (bool, bool, u32) {
+    find_pipe(&mut PIPES.lock(), pipe_id).map_or((false, true, 0), |pipe| {
+        let room = pipe.buffer.len() < PIPE_BUF_SIZE
+            && pipe.packets.as_ref().is_none_or(|q| q.len() < MAX_PACKETS);
+        (room, pipe.read_refs == 0, pipe.reads)
     })
 }
 

@@ -22,6 +22,8 @@ mod render;
 mod save;
 mod settings;
 mod state;
+#[path = "render/surface.rs"]
+mod surface;
 mod survival;
 mod textures;
 mod ui;
@@ -141,12 +143,7 @@ fn main() {
     }
     anyos_std::println!("forger: libphysics loaded");
 
-    let atlas_data = textures::generate_atlas();
-    let mut renderer = Renderer::init(
-        &atlas_data,
-        textures::ATLAS_W as u32,
-        textures::ATLAS_H as u32,
-    );
+    let mut renderer = Renderer::init();
 
     let mut preview_world = World::new(42);
     anyos_std::println!("forger: generating preview chunks...");
@@ -158,7 +155,7 @@ fn main() {
         let m = mesh::build_chunk_mesh(&preview_world, *cx, *cz);
         let vc = m.vertex_count;
         total_verts += vc;
-        renderer.upload_chunk(*cx, *cz, &m);
+        renderer.upload_chunk(*cx, *cz, m);
         if let Some(chunk) = preview_world.chunks.get_mut(&(*cx, *cz)) {
             chunk.dirty = false;
         }

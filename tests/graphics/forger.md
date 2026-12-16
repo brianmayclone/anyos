@@ -45,6 +45,44 @@ In the backpack, craft one log into four planks, two stones into two bricks, thr
 
 Launch without `--showcase` for the persistent world test. Create a named world with **Überleben** enabled. Verify empty initial supplies, gravity, fall damage, health recovery on land and the air meter underwater. A rescue returns the player to the starting area and retains the inventory. Mine two blocks and move beyond several chunk boundaries. Return to the hole, save via Esc and reopen the same world. Check the edits, position, mode and inventory. Older saves without a mode load in building mode.
 
+#### Terrain, trees and ground cover
+
+The showcase generates two 320×320 atlases at startup, with 25 tiles
+of 64×64 texels each. Both atlases occupy 800 KiB in total before any
+driver copies. The color atlas contains layered blades, leaf veins,
+bark, end grain, soil and sand. Relief comes from a separate height
+field. Central differences wrap inside the same tile. The normal atlas
+encodes tangent-space normals in RGB and a tint mask in alpha. The
+color atlas uses spare alpha on natural materials to soften fine
+contrast in the distance. Both the block shader and reflection shader
+inset tile coordinates by half a texel for linear filtering.
+
+The mesher shapes the corners of neighboring leaf blocks together and
+pins chunk seams. A free-standing column of three to six logs rooted in
+grass with leaves above it draws as a tapered trunk with three branches.
+The branch tips and grass are visual details. Walking, block selection,
+saved edits and water rays continue to use the original voxel grid.
+Remove the top leaves to check that the trunk returns to block faces.
+Cover grass with another block, then mine it to check that the same
+tuft reappears. Grass detail is omitted in the shadow pass and beyond
+30 blocks from a chunk center.
+
+Each chunk stores its terrain in vertical layers followed by crowns and
+trunks, grass and finally water. The renderer tests each layer's bounding
+box against all six camera or light clip planes and submits a single
+contiguous range per visible chunk and pass. Look down from above a
+cave, descend through its entrance and look up again. No walls should
+vanish as the camera pitch changes. The first draw log reports the
+visible chunk and vertex counts.
+
+The shared terrain fragment program is in
+`libs/libgl/src/rasterizer/terrain.glsl`. The software renderer uses a
+specialized implementation for this exact source and interpolator order.
+The single-threaded and parallel paths share the same shading code.
+`shader_execution` compares 84 sample configurations with the GLSL
+interpreter, allowing one code value per 8-bit channel. Cases include
+explicit and tiled UVs, partial shadows, relief, tint and fog.
+
 #### Water reflections
 
 The **RT** toggle enables secondary rays in the water fragment shader.
@@ -56,39 +94,94 @@ ray-tracing pipeline. `libgpu::Adapter::capabilities().hardware_ray_tracing`
 therefore remains false. Even on a host with dedicated RT units, `hw=1`
 reports a guest graphics driver. Verify the host renderer independently.
 
-The map covers eight chunks per axis. The topmost exposed block stores
-its RGB and height. Submerged heights encode the clearance to the nearest
-exposed column. Each reflected ray advances through open water in large
-steps, then takes shorter steps near obstacles. It stops on the first
-sampled hit, after 32 blocks or after ten terrain samples. The clear map
-border prevents a repeating sampler from reflecting the opposite shore.
-Thin corners can still be missed. The height field cannot resolve caves
-or the underside of an overhang.
+The trace uses a 128 × 32 × 128 volume starting one block above sea level.
+The 32 horizontal slices form a 128 × 4096 RGBA8 texture (2 MiB). Each
+occupied voxel stores two tile indices for the exposed side and underside.
+Empty cells encode the largest aligned empty cube around them within a
+16³ tile. For each probe the shader advances to the nearest forward exit
+plane. This skips empty stretches while preserving one-block posts, gaps,
+trunks under leaf canopies, and the undersides of bridges. On a hit, the
+entry plane gives the face normal and the coordinates in the same texture
+atlas as the block renderer. Turning on **Shadow** also allows a visibility
+ray from a lit reflected face toward the sun. A blocker removes direct
+illumination while leaving ambient light in the reflection.
 
-Look across the water toward a sunlit bank and toggle RT. Inspect its
-reflection after placing and removing a one-block-wide post, then turn
-toward the sun. Direct glints should disappear where the bank is reflected.
-The `forger_visuals` test checks all 16,384 clearance texels against a
-nearest-column reference. The `shader_execution` tests run the actual
-water GLSL through the software interpreter with a synthetic shoreline,
-check light direction and occlusion, and count terrain reads.
+The traversal is bounded to 32 blocks and 16 probes for the reflection,
+with up to eight additional probes for sunlight. Running out of probes
+or leaving the local volume gives sky or unoccluded sunlight. Dense
+geometry can therefore lose distant detail. Glass and leaves are solid
+reflectors, thin torches are omitted, and submerged terrain uses the
+existing water pass. Only the water surface emits reflection rays.
+Changing a block under a canopy invalidates the volume even if the top
+of the canopy is unchanged. The RT switch skips the volume upload and
+ray queries when turned off.
+
+Look across the water toward a sunlit bank. Place a post at the water's
+edge, extend a bridge over the water, and verify that the gap beneath
+the bridge still shows the bank. Toggle **Shadow** and **RT** separately.
+The `forger_visuals` test checks all 8,192 voxels of a synthetic chunk
+against an independent empty-cube reference. The `shader_execution` tests
+run the actual GLSL and voxel encoder in the interpreter, including a
+shadow cast by an overhanging block, its removal, a shallow corner
+crossing and a bottom-face hit. Small errors in the interpolated height
+can put a water fragment just below the volume. The shader snaps the
+height back to the horizontal water plane, and a regression exercises
+values on both sides of that plane.
+
+The compiler reuses expression temporaries at statement boundaries.
+TGSI reciprocal reads one component, so the emitter swizzles and divides
+each axis independently. The voxel texture stores the reciprocal cube
+size in its blue channel to avoid repeated division in the traversal.
+The `gpu_shaders` test checks sampler assignments and verifies the TGSI
+text still fits a single VirtIO Submit3D transaction.
 
 #### Recorded showcase on a shared RTX 5090
 
-The KVM guest used VirGL with a shared NVIDIA EGL context. The guest log
-`build/shared-gpu-i5dcamav/guest.log` records `water reflections via driver
-fragment shader` and `hw=1`. The capture report `build/diagnose/nvshow10.log`
-contains the following one-second game samples during recording.
+The KVM guest used VirGL with a shared NVIDIA EGL context. Run
+`python3 tests/graphics/shared_gpu.py --host-gpu nvidia --forger --capture-fps 60`
+on a host with permission to share the selected render node. The GPU run
+linked all five programs, including the reflection shader, and reported
+`water reflections via driver fragment shader`. The timing samples below
+cover the 15-second recording after initial chunk streaming.
 
-| Mode | Samples | Median FPS | Range |
+| Rendering mode | Samples | Median FPS | Range |
 | --- | ---: | ---: | ---: |
-| 800×600 window | 8 | 62 | 60–62 |
-| 1024×768 fullscreen | 7 | 62 | 60–62 |
+| 800×600 window, forest and voxel traversal | 8 | 61.5 | 60–62 |
+| 1024×768 fullscreen, forest and voxel traversal | 7 | 62 | 61–62 |
+| 800×600 window, voxel traversal before forest changes | 8 | 62 | 61–62 |
+| 1024×768 fullscreen, voxel traversal before forest changes | 7 | 61 | 61–62 |
+| 800×600 window, earlier height field | 8 | 62 | 60–62 |
+| 1024×768 fullscreen, earlier height field | 7 | 62 | 60–62 |
 
-The recorder sampled the shared framebuffer at 60 Hz for 15 seconds. It
-captured 900 frames with 861 changes and five late samples. The game used
-its 16 ms timer. These measurements do not establish display latency or
-dedicated ray-tracing throughput.
+The recorder sampled the shared framebuffer at 60 Hz. The forest run
+had 847 changes across 900 frames with six late samples. Before the
+forest changes the voxel run had 864 changes with two late samples.
+The earlier height field capture
+had 861 changes with five late samples. Each run used the game's 16 ms
+timer. These measurements do not establish display latency, peak speed
+or dedicated ray-tracing throughput.
+
+With the same forest mesh and initial camera, the old draw selection
+would submit 104,022 vertices. The new ranges submit 51,294 vertices,
+a 50.7% reduction. The earlier log counted 143,694 candidates before
+applying the direction test. Run `showcase_visibility_compares_the_same_mesh_and_camera`
+in `forger_visuals` to reproduce the comparison. The new guest log
+confirmed the same 51,294 vertices across ten chunks.
+
+An earlier run of the same voxel code, concurrent with a software-rendering
+guest, failed the FPS check. Its last sample after the return to windowed
+mode counted one frame in 1,575 ms, rounded down to zero FPS. The cause
+remains open. A completed recording alone is insufficient to pass this
+check.
+
+A separate four-vCPU guest using standard VGA and `--software` reported
+`water reflections via CPU fragment shader`. The first forest build
+measured 6–7 FPS at 400×300 internally and 4–5 FPS at 512×384 after
+the fullscreen transition. With the new CPU terrain path and visibility
+tests, the five window samples were 11, 10, 15, 14 and 15 FPS. The
+fullscreen samples were 14, 8, 9 and 8 FPS. The first interval spans
+the switch in resolution. Host load and adaptive viewing distance can
+affect both comparisons.
 
 ### GL Demo
 
@@ -109,7 +202,7 @@ d=$(mktemp -d)
 
 For the guest check, boot x86-64 anyOS with QEMU/KVM, four vCPUs, 2 GiB and 1024×768 virtio-vga-gl via SDL on Xvfb with Mesa llvmpipe. Run `gpuinfo --test`. The renderer first compares a 32×24 transformed ellipsoid against the CPU implementation and falls back on failure. The diagnostic then compares every pixel of two 96×64 renders. On this run both used `FragmentShader`, with zero mismatches in 6,144 pixels each (one RGB level of tolerance), including 316 ellipsoid hits.
 
-With the same configuration, GL Demo logged 62 FPS in ten consecutive one-second samples after enabling RT with shadows. `/Applications/Forger.app --showcase --fps-log` logged 54–62 FPS over nine samples at 800×600. Both reported `hw=1`, which confirms guest 3D dispatch. Mesa executed the work on the host CPU. The demo has a 16 ms frame cap, so these checks establish functionality only. Physical GPU performance and dedicated ray-tracing units remain untested.
+With the same configuration, GL Demo logged 62 FPS in ten consecutive one-second samples after enabling RT with shadows. `/Applications/Forger.app --showcase --fps-log` logged 54–62 FPS over nine samples at 800×600. Both reported `hw=1`, which confirms guest 3D dispatch. Mesa executed the work on the host CPU. The demo has a 16 ms frame cap, so these checks establish functionality only. The separate RTX 5090 run above covers Forger on a shared physical GPU. Dedicated ray-tracing units remain untested.
 
 ## Timing the software shader
 
@@ -122,4 +215,4 @@ cat "$d/benchmark.log"
 
 The test evaluates one floor fragment from the real demo, with ray tracing and shadows disabled. It compares the same compiled program with and without skipping inactive branches, using seven groups of 20,000 invocations per case. One x86-64 host run measured medians of 873 and 202 ns per fragment respectively. This isolates interpreter work. Whole-frame timings also depend on the driver, geometry, texture filtering and presentation.
 
-For a guest comparison, the four-vCPU test with the GL Demo at 520×460 and VirGL backed by llvmpipe logged 47–48 FPS through the final sequence of button presses. The same guest switched to the CPU shader and back, entered 1024×768 fullscreen, and returned to the window. The CPU-only Forger showcase with shadows and reflections reached 6 FPS at native 800×600 in one run. With a 400×300 internal scene and an 800×600 HUD it ranged from 8 to 15 FPS during a separate run. Concurrent workloads varied, so these short samples are useful for smoke checks only. The physical GPU paths need separate validation.
+For a guest comparison, the four-vCPU test with the GL Demo at 520×460 and VirGL backed by llvmpipe logged 47–48 FPS through the final sequence of button presses. The same guest switched to the CPU shader and back, entered 1024×768 fullscreen, and returned to the window. The CPU-only Forger showcase with shadows and reflections reached 6 FPS at native 800×600 in one run. With a 400×300 internal scene and an 800×600 HUD it ranged from 8 to 15 FPS during a separate run. Concurrent workloads varied, so these short samples are useful for smoke checks only. Direct hardware drivers need separate validation.

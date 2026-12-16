@@ -311,6 +311,7 @@ pub struct Capabilities {
     pub compute_shaders: bool,
     pub opencl: bool,
     pub hardware_ray_tracing: bool,
+    pub shader_path_tracing: bool,
 }
 
 impl Capabilities {
@@ -401,8 +402,16 @@ impl Adapter {
         Capabilities {
             composition: self.composition().is_some(),
             graphics: self.graphics().is_some(),
+            shader_path_tracing: self.path_shader().is_some() && self.graphics().is_some(),
             ..Capabilities::default()
         }
+    }
+
+    fn path_shader(&self) -> Option<DrawPaths> {
+        if !self.isolated || self.features & SHADER_PATHS_V1 == 0 {
+            return None;
+        }
+        unsafe { resolve(self.driver.as_ref()?, "drv_trace_paths_v1") }
     }
 
     pub fn graphics(&self) -> Option<GpuDrv> {
@@ -491,8 +500,8 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
 
 mod device;
 pub use device::Device2d;
-pub mod cpu;
 pub mod compute;
+pub mod cpu;
 pub mod rays;
 
 #[cfg(test)]
