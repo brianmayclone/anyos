@@ -10,6 +10,7 @@ pub struct Display {
     address: usize,
     seq: u32,
     last: u32,
+    published_size: (usize, usize),
     frame: Vec<u32>,
 }
 
@@ -33,6 +34,7 @@ impl Display {
             address: base as usize,
             seq: 0,
             last: 0,
+            published_size: (0, 0),
             frame,
         }))
     }
@@ -43,7 +45,11 @@ impl Display {
             return;
         }
         self.last = now;
-        if let Some((w, h)) = inst.render_frame(&mut self.frame) {
+        if let Some((w, h, changed)) = inst.render_frame(&mut self.frame) {
+            if !changed && self.published_size == (w, h) {
+                return;
+            }
+            self.published_size = (w, h);
             // The producer owns the counter. Never trust dimensions or
             // pointers read from the consumer's shared region.
             unsafe {
@@ -53,7 +59,7 @@ impl Display {
                 base.add(1).write_volatile(w as u32);
                 base.add(2).write_volatile(h as u32);
                 core::ptr::copy_nonoverlapping(self.frame.as_ptr(), base.add(4), w * h);
-                self.seq = self.seq.wrapping_add(2);
+                self.seq = self.seq.wrapping_add(2).max(2);
                 seq.store(self.seq, Ordering::Release);
             }
         }

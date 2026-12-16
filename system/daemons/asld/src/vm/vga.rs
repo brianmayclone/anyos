@@ -388,11 +388,38 @@ mod tests {
     }
 }
 
+/// Decode a scan line and compare with the previous private frame in the
+/// same pass. Ignore the reserved X byte. No checksum collisions can drop
+/// small changes such as a blinking cursor.
+fn xrgb_row(src: &[u8], dst: &mut [u32]) -> bool {
+    let mut changes = 0u32;
+    for (p, bytes) in dst.iter_mut().zip(src.chunks_exact(4)) {
+        let next = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 255]);
+        changes |= *p ^ next;
+        *p = next;
+    }
+    changes != 0
+}
+
+#[test]
+fn xrgb_detects_single_pixel_updates_but_ignores_padding() {
+    let mut pixels = [0; 3];
+    let mut bytes = [0u8; 12];
+    assert!(xrgb_row(&bytes, &mut pixels));
+    assert_eq!(pixels, [0xff000000; 3]);
+    bytes[3] = 128;
+    assert!(!xrgb_row(&bytes, &mut pixels));
+    bytes[10] = 255;
+    assert!(xrgb_row(&bytes, &mut pixels));
+    assert_eq!(pixels[2], 0xffff0000);
+    assert!(!xrgb_row(&bytes, &mut pixels));
+}
+
 impl super::VmInstance {
-    /// Returns the current tightly packed ARGB image. The calling thread
-    /// owns all vCPU execution while a frame is copied.
+    /// Return dimensions and whether the caller needs to publish the
+    /// packed frame. Only the calling thread executes guest vCPUs.
     #[cfg(not(target_os = "linux"))]
-    pub fn render_frame(&self, pixels: &mut [u32]) -> Option<(usize, usize)> {
+    pub fn render_frame(&self, pixels: &mut [u32]) -> Option<(usize, usize, bool)> {
         if self.guest_memory_addr == 0
             || self.allocation_size < self.guest_memory_size + 4096 + VGA_FB_SIZE as usize
         {
@@ -403,7 +430,7 @@ impl super::VmInstance {
         if display.regs[BGA_INDEX_ENABLE] & 1 == 0 {
             let text = unsafe { core::slice::from_raw_parts(ram.add(0xb8000), 4000) };
             text_mode(text, pixels.get_mut(..640 * 400)?);
-            return Some((640, 400));
+            return Some((640, 400, true));
         }
         let (w, h) = (display.width() as usize, display.height() as usize);
         let bpp = display.bytes_per_pixel();
@@ -416,13 +443,23 @@ impl super::VmInstance {
                 VGA_FB_SIZE as usize,
             )
         };
+        // Check the entire address range before modifying the previous frame.
+        // A mode change may temporarily leave an out-of-range scanout offset.
+        if (y + h - 1) * stride + x + w * bpp > vram.len() {
+            return None;
+        }
+        let mut changed = bpp != 4;
         for (row, dst) in pixels.get_mut(..w * h)?.chunks_exact_mut(w).enumerate() {
             let offset = (row + y) * stride + x;
             let src = vram.get(offset..offset + w * bpp)?;
+            if bpp == 4 {
+                changed |= xrgb_row(src, dst);
+                continue;
+            }
             for (p, s) in dst.iter_mut().zip(src.chunks_exact(bpp)) {
                 *p = 0xff000000
                     | match bpp {
-                        4 | 3 => u32::from_le_bytes([s[0], s[1], s[2], 0]),
+                        3 => u32::from_le_bytes([s[0], s[1], s[2], 0]),
                         2 => {
                             let raw = u16::from_le_bytes([s[0], s[1]]) as u32;
                             let g6 = display.regs[BGA_INDEX_BPP] == 16;
@@ -438,7 +475,7 @@ impl super::VmInstance {
                     };
             }
         }
-        Some((w, h))
+        Some((w, h, changed))
     }
 }
 
