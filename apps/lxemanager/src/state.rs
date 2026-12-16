@@ -43,6 +43,7 @@ pub struct App {
     pub remove: ui::Button,
     pub offer: bool,
     pub mode: ScreenMode,
+    pub status_error: bool,
     pub installation: crate::inspect::Installation,
     pub timer_id: u32,
     pub last_seq: u32,

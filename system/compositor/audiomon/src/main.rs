@@ -4,7 +4,7 @@
 anyos_std::entry!(main);
 
 use libcompositor_client::{
-    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_UP,
+    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_UP,
     EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
 };
 
@@ -29,7 +29,6 @@ const COLOR_SLIDER_BG: u32 = 0xFF555555;
 const COLOR_SLIDER_FG: u32 = 0xFF007AFF;
 const COLOR_THUMB: u32 = 0xFFFFFFFF;
 const COLOR_BTN_BG: u32 = 0xFF3C3C3C;
-const COLOR_BTN_TEXT: u32 = 0xFFE6E6E6;
 const COLOR_GREEN: u32 = 0xFF34C759;
 
 const FONT_LARGE: u16 = 16;
@@ -44,10 +43,10 @@ fn draw_speaker_icon(pixels: &mut [u32; 256], volume: u8, muted: bool, available
     for p in pixels.iter_mut() {
         *p = 0;
     }
-    let color = if !available {
+    let color = if !available || muted {
         DIM
-    } else if muted {
-        DIM
+    } else if anyos_std::ui::window::get_theme() != 0 {
+        0xFF1D1D1F
     } else {
         WHITE
     };
@@ -197,6 +196,13 @@ fn fmt_volume<'a>(buf: &'a mut [u8; 8], vol: u32) -> &'a str {
 // ── Popup drawing ────────────────────────────────────────────────────────────
 
 fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
+    let light = anyos_std::ui::window::get_theme() != 0;
+    let dim = if light { 0xFF58585F } else { COLOR_TEXT_DIM };
+    let text = if light { 0xFF1D1D1F } else { COLOR_TEXT };
+    let divider = if light { 0xFFD1D1D6 } else { COLOR_DIVIDER };
+    let bg = if light { 0xFFF5F5F7 } else { COLOR_CARD_BG };
+    let button = if light { 0xFFE0E0E5 } else { COLOR_BTN_BG };
+    let track = if light { 0xFFCBCBD0 } else { COLOR_SLIDER_BG };
     let popup_h = if available {
         POPUP_H_NORMAL
     } else {
@@ -206,7 +212,7 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
     let mut surface = unsafe { Surface::from_raw(buf, POPUP_W, popup_h) };
 
     surface.fill(0x00000000);
-    surface.fill_rounded_rect_aa(0, 0, POPUP_W, popup_h, 8, COLOR_CARD_BG);
+    surface.fill_rounded_rect_aa(0, 0, POPUP_W, popup_h, 8, bg);
 
     if !available {
         libfont_client::draw_string_buf(
@@ -215,19 +221,19 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
             popup_h,
             PAD,
             PAD + 4,
-            COLOR_TEXT,
+            text,
             0,
             FONT_LARGE,
             "Sound",
         );
-        surface.fill_rect(PAD, PAD + 30, POPUP_W - PAD as u32 * 2, 1, COLOR_DIVIDER);
+        surface.fill_rect(PAD, PAD + 30, POPUP_W - PAD as u32 * 2, 1, divider);
         libfont_client::draw_string_buf(
             buf,
             POPUP_W,
             popup_h,
             PAD,
             PAD + 38,
-            COLOR_TEXT_DIM,
+            dim,
             0,
             FONT_NORMAL,
             "No Audio Device Found",
@@ -242,7 +248,7 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
         popup_h,
         PAD,
         PAD + 4,
-        COLOR_TEXT,
+        text,
         0,
         FONT_LARGE,
         "Sound",
@@ -257,21 +263,21 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
         popup_h,
         POPUP_W as i32 - PAD - tw as i32,
         PAD + 6,
-        COLOR_TEXT_DIM,
+        dim,
         0,
         FONT_NORMAL,
         vol_str,
     );
 
     // Divider
-    surface.fill_rect(PAD, PAD + 30, POPUP_W - PAD as u32 * 2, 1, COLOR_DIVIDER);
+    surface.fill_rect(PAD, PAD + 30, POPUP_W - PAD as u32 * 2, 1, divider);
 
     // Slider track
     let sy = state.slider_y;
     let sx = state.slider_x;
     let sw = state.slider_w;
     let track_y = sy + 10;
-    surface.fill_rounded_rect_aa(sx, track_y, sw, 4, 2, COLOR_SLIDER_BG);
+    surface.fill_rounded_rect_aa(sx, track_y, sw, 4, 2, track);
 
     // Filled portion
     let fill_w = (state.slider_value * sw / 100).max(1);
@@ -288,7 +294,7 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
         state.btn_w,
         state.btn_h,
         4,
-        COLOR_BTN_BG,
+        button,
     );
     let mute_label = if state.muted { "Unmute" } else { "Mute" };
     let (tw, _) = libfont_client::measure(0, FONT_NORMAL, mute_label);
@@ -299,7 +305,7 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
         popup_h,
         text_x,
         state.btn_y + 8,
-        COLOR_BTN_TEXT,
+        text,
         0,
         FONT_NORMAL,
         mute_label,
@@ -316,7 +322,7 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
             popup_h,
             PAD + 16,
             status_y + 2,
-            COLOR_TEXT,
+            text,
             0,
             FONT_NORMAL,
             "Playing",
@@ -356,6 +362,7 @@ fn main() {
 
     let mut popup: Option<WindowHandle> = None;
     let mut popup_state: Option<PopupState> = None;
+    let mut theme = anyos_std::ui::window::get_theme();
     let mut tick_count: u32 = 0;
 
     loop {
@@ -480,7 +487,8 @@ fn main() {
                         }
                     }
                 }
-                EVT_FOCUS_LOST | EVT_WINDOW_CLOSE => {
+                EVT_KEY_DOWN if event.arg1 != 0x103 => {}
+                EVT_FOCUS_LOST | EVT_WINDOW_CLOSE | EVT_KEY_DOWN => {
                     if let Some(ref win) = popup {
                         if event.window_id == win.id {
                             client.destroy_window(win);
@@ -490,6 +498,16 @@ fn main() {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        let next = anyos_std::ui::window::get_theme();
+        if theme != next {
+            theme = next;
+            update_icon(&client, volume, muted, available, &mut icon_pixels);
+            if let (Some(win), Some(state)) = (&popup, &mut popup_state) {
+                draw_popup(win, state, available);
+                client.present(win);
             }
         }
 
@@ -520,14 +538,12 @@ fn open_popup(
     muted: bool,
     available: bool,
 ) {
-    let (sw, _sh) = client.screen_size();
     let popup_h = if available {
         POPUP_H_NORMAL
     } else {
         POPUP_H_NO_DEVICE
     };
-    let x = sw as i32 - POPUP_W as i32 - 8;
-    let y = 26;
+    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), POPUP_W);
     let win = match client.create_window(x, y, POPUP_W, popup_h, BORDERLESS) {
         Some(w) => w,
         None => return,

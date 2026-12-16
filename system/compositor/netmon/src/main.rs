@@ -265,14 +265,8 @@ impl Menu {
 }
 
 fn open(client: &TrayClient, menu: &Menu) -> Option<WindowHandle> {
-    let (screen, _) = client.screen_size();
-    client.create_window(
-        screen.saturating_sub(WIDTH + 8) as i32,
-        28,
-        WIDTH,
-        menu.height(),
-        FLAGS,
-    )
+    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), WIDTH);
+    client.create_window(x, y, WIDTH, menu.height(), FLAGS)
 }
 
 fn main() {

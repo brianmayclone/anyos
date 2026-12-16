@@ -7,12 +7,11 @@ use ui::Widget;
 const MARGIN: i32 = 24;
 const WIDTH: u32 = WIN_W - 2 * MARGIN as u32;
 
-fn label(win: &ui::Window, x: i32, y: i32, size: u32, color: u32) -> ui::Label {
+fn label(win: &ui::Window, x: i32, y: i32, size: u32) -> ui::Label {
     let l = ui::Label::new("");
     l.set_position(x, y);
     l.set_size(WIN_W - x as u32 - MARGIN as u32, size + 10);
     l.set_font_size(size);
-    l.set_text_color(color);
     l.set_color(0);
     if size >= 18 {
         l.set_font(1);
@@ -30,7 +29,6 @@ fn button(win: &ui::Window, x: i32, width: u32) -> ui::Button {
 }
 
 pub fn build(installation: Installation, offer: bool) {
-    let tc = ui::theme::colors();
     let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
     let (x, y) = if offer {
         flags |= ui::WIN_FLAG_NO_ACTIVATE | ui::WIN_FLAG_NO_MINIMIZE;
@@ -46,10 +44,10 @@ pub fn build(installation: Installation, offer: bool) {
     let icon = ui::ImageView::new(36, 36);
     icon.set_position(MARGIN, 24);
     win.add(&icon);
-    let title = label(&win, 74, 28, 21, tc.text);
-    let body = label(&win, MARGIN, 77, 14, tc.text);
-    let hint = label(&win, MARGIN, 101, 14, tc.text_secondary);
-    let status = label(&win, MARGIN, 139, 13, tc.text_secondary);
+    let title = label(&win, 74, 28, 21);
+    let body = label(&win, MARGIN, 77, 14);
+    let hint = label(&win, MARGIN, 101, 14);
+    let status = label(&win, MARGIN, 139, 13);
     let bar = ui::ProgressBar::new(0);
     bar.set_position(MARGIN, 118);
     bar.set_size(WIDTH, 11);
@@ -58,7 +56,6 @@ pub fn build(installation: Installation, offer: bool) {
     let secondary = button(&win, 158, 108);
     let remove = button(&win, MARGIN, 110);
     remove.set_text(t("Remove…"));
-    remove.set_text_color(tc.destructive);
     set_app(App {
         win,
         icon,
@@ -73,6 +70,7 @@ pub fn build(installation: Installation, offer: bool) {
         installation,
         offer,
         mode: ScreenMode::Welcome,
+        status_error: false,
         timer_id: 0,
         last_seq: 0,
         active_operation: Operation::Install,
@@ -82,6 +80,7 @@ pub fn build(installation: Installation, offer: bool) {
     a.secondary.on_click(|_| app().secondary());
     a.remove.on_click(|_| app().confirm());
     a.win.on_close_request(|_| app().close());
+    a.win.on_theme_changed(|_| app().apply_palette());
     a.win.on_key_down(|key| {
         if key.keycode == ui::KEY_ESCAPE {
             if app().mode == ScreenMode::Confirm {
@@ -96,11 +95,46 @@ pub fn build(installation: Installation, offer: bool) {
 }
 
 impl App {
-    fn page(&mut self, mode: ScreenMode, symbol: &str, color: u32) {
-        self.mode = mode;
+    // Recolor in place so a live theme change keeps the current step,
+    // confirmation, worker status and progress text intact.
+    fn apply_palette(&self) {
+        let tc = ui::theme::colors();
+        let (symbol, color) = match self.mode {
+            ScreenMode::Manage if self.installation == Installation::Partial => {
+                ("alert-circle", tc.warning)
+            }
+            ScreenMode::Manage | ScreenMode::Welcome => ("terminal-2", tc.accent),
+            ScreenMode::Confirm => ("alert-triangle", tc.destructive),
+            ScreenMode::Progress => ("download", tc.accent),
+            ScreenMode::Done if WORKER_ERROR.load(Ordering::Acquire) => {
+                ("alert-circle", tc.destructive)
+            }
+            ScreenMode::Done => ("circle-check", tc.success),
+        };
         if let Some(icon) = ui::Icon::system(symbol, ui::IconType::Outline, color, 36) {
             self.icon.set_pixels(&icon.pixels, 36, 36);
         }
+        self.title.set_text_color(tc.text);
+        self.body.set_text_color(tc.text);
+        self.hint.set_text_color(tc.text_secondary);
+        self.status.set_text_color(if self.status_error {
+            tc.destructive
+        } else {
+            tc.text_secondary
+        });
+        self.remove.set_text_color(tc.destructive);
+        self.primary.set_color(if self.mode == ScreenMode::Confirm {
+            tc.destructive
+        } else {
+            tc.accent
+        });
+        self.primary.set_text_color(0xffffffff);
+    }
+
+    fn page(&mut self, mode: ScreenMode) {
+        self.mode = mode;
+        self.status_error = false;
+        self.apply_palette();
         let progress = mode == ScreenMode::Progress;
         self.bar.set_visible(progress);
         self.hint.set_visible(!progress);
@@ -108,22 +142,13 @@ impl App {
         self.secondary
             .set_visible(!progress && mode != ScreenMode::Done);
         self.remove.set_visible(mode == ScreenMode::Manage);
-        self.primary.set_color(if mode == ScreenMode::Confirm {
-            ui::theme::colors().destructive
-        } else {
-            ui::theme::colors().accent
-        });
-        self.primary.set_text_color(0xffffffff);
-        self.status
-            .set_text_color(ui::theme::colors().text_secondary);
         self.status.set_text("");
     }
 
     fn home(&mut self) {
-        let tc = ui::theme::colors();
         match self.installation {
             Installation::Empty => {
-                self.page(ScreenMode::Welcome, "terminal-2", tc.accent);
+                self.page(ScreenMode::Welcome);
                 self.title.set_text(t("Run Linux apps on anyOS?"));
                 self.body
                     .set_text(t("LXE adds a Debian environment for Linux programs."));
@@ -139,7 +164,7 @@ impl App {
                 });
             }
             Installation::Ready => {
-                self.page(ScreenMode::Manage, "terminal-2", tc.accent);
+                self.page(ScreenMode::Manage);
                 self.title.set_text(t("Linux is available"));
                 self.body
                     .set_text(t("Open LXE Shell to run Linux commands."));
@@ -151,7 +176,7 @@ impl App {
                 self.secondary.set_text(t("Repair"));
             }
             Installation::Partial => {
-                self.page(ScreenMode::Manage, "alert-circle", tc.warning);
+                self.page(ScreenMode::Manage);
                 self.title.set_text(t("Finish installing LXE"));
                 self.body.set_text(t("The Linux shell is missing."));
                 self.hint
@@ -174,11 +199,7 @@ impl App {
         if self.mode != ScreenMode::Manage {
             return;
         }
-        self.page(
-            ScreenMode::Confirm,
-            "alert-triangle",
-            ui::theme::colors().destructive,
-        );
+        self.page(ScreenMode::Confirm);
         self.title.set_text(t("Remove LXE?"));
         self.body
             .set_text(t("This permanently removes the Linux environment"));
@@ -191,6 +212,7 @@ impl App {
     fn decide(&mut self, choice: &str) -> bool {
         if self.offer {
             if !crate::remember(choice) {
+                self.status_error = true;
                 self.status.set_text_color(ui::theme::colors().destructive);
                 self.status
                     .set_text(t("Couldn’t save your choice. Try again."));
@@ -244,7 +266,7 @@ impl App {
         }
     }
     fn start(&mut self, op: Operation) {
-        self.page(ScreenMode::Progress, "download", ui::theme::colors().accent);
+        self.page(ScreenMode::Progress);
         self.active_operation = op;
         self.title.set_text(match op {
             Operation::Install => t("Installing LXE"),
@@ -263,9 +285,8 @@ impl App {
         if WORKER_DONE.load(Ordering::Acquire) {
             ui::kill_timer(self.timer_id);
             self.timer_id = 0;
-            let tc = ui::theme::colors();
+            self.page(ScreenMode::Done);
             if WORKER_ERROR.load(Ordering::Acquire) {
-                self.page(ScreenMode::Done, "alert-circle", tc.destructive);
                 self.title.set_text(t("LXE setup stopped"));
                 let err = ERROR.read();
                 let (first, rest) = fit(&err, WIDTH);
@@ -273,7 +294,6 @@ impl App {
                 self.hint.set_text(fit(rest, WIDTH).0);
                 self.status.set_text(t("Reopen LXE Manager to try again."));
             } else {
-                self.page(ScreenMode::Done, "circle-check", tc.success);
                 if self.active_operation == Operation::Delete {
                     self.title.set_text(t("LXE removed"));
                     self.body

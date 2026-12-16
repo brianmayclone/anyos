@@ -798,6 +798,7 @@ impl Desktop {
                 &self.logo_white
             };
             if !logo.is_empty() && self.logo_w > 0 && self.logo_h > 0 {
+                self.menu_bar.set_logo_width(self.logo_w);
                 let lx = scale_i32(10);
                 let ly = ((mb_h as i32 - self.logo_h as i32) / 2).max(0);
                 for row in 0..self.logo_h {
@@ -828,7 +829,8 @@ impl Desktop {
             } else {
                 // Fallback: render "anyOS" text if logos not loaded
                 let fs = scaled_font_size();
-                let (_, fh) = anyos_std::ui::window::font_measure(FONT_ID_BOLD, fs, "anyOS");
+                let (fw, fh) = anyos_std::ui::window::font_measure(FONT_ID_BOLD, fs, "anyOS");
+                self.menu_bar.set_logo_width(fw);
                 let fy = ((mb_h as i32 - fh as i32) / 2).max(0);
                 anyos_std::ui::window::font_render_buf(
                     FONT_ID_BOLD,
@@ -836,7 +838,7 @@ impl Desktop {
                     pixels,
                     w,
                     h,
-                    10,
+                    scale_i32(10),
                     fy,
                     color_menubar_text(),
                     "anyOS",
@@ -845,7 +847,7 @@ impl Desktop {
 
             // Render system menu highlight if the system dropdown is open
             if self.menu_bar.system_menu_open {
-                let highlight_w = crate::menu::types::SYSTEM_MENU_WIDTH as u32;
+                let highlight_w = self.menu_bar.system_width;
                 for y in 0..mb_h {
                     for x in 0..highlight_w.min(w) {
                         let idx = (y * w + x) as usize;
@@ -987,6 +989,7 @@ impl Desktop {
     /// height) and all window layers (title bar height changes), then forces
     /// a full redraw.
     pub fn handle_scale_change(&mut self) {
+        self.menu_bar.close_dropdown_with_compositor(&mut self.compositor);
         self.rescale_menu_logos();
         self.publish_work_area();
         // Resize menubar layer to new scaled height.

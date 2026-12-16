@@ -61,6 +61,8 @@ pub const EVENT_DROP: u32 = 24;
 pub const EVENT_DRAG_END: u32 = 25;
 pub const EVENT_CLOSE_REQUEST: u32 = 26;
 pub const EVENT_MOUSE_DELTA: u32 = 27;
+/// Sent to windows after the compositor publishes the new shared palette.
+pub const EVENT_THEME_CHANGED: u32 = 28;
 
 /// One-based event IDs map to zero-based slots.
 const NUM_CALLBACK_SLOTS: usize = EVENT_MOUSE_DELTA as usize;

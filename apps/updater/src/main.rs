@@ -487,17 +487,7 @@ fn check_all_updates() -> Vec<AvailUpdate> {
 }
 
 fn current_system_version() -> String {
-    // Try to read from local manifest
-    if let Some(m) = parse_manifest(MANIFEST_LOCAL) {
-        return m.version;
-    }
-    if let Ok(version) = fs::read_to_string("/VERSION") {
-        let trimmed = version.trim();
-        if !trimmed.is_empty() {
-            return String::from(trimmed);
-        }
-    }
-    String::from("0.4.0")
+    String::from(env!("ANYOS_VERSION"))
 }
 
 // ── Worker: download index + manifest ────────────────────────────────────────
@@ -1271,6 +1261,21 @@ fn on_timer() {
 // ── Entry point ──────────────────────────────────────────────────────────────
 
 fn main() {
+    // Desktop launches use the same release check and signed update plan
+    // as Settings. Keep the older mirror client explicitly accessible.
+    if process::args(&mut [0u8; 256]).trim() != "--legacy" {
+        if process::launch_app("/Applications/Settings.app", "settings --update") == u32::MAX
+            && ui::init()
+        {
+            anyos_std::i18n::init();
+            ui::MessageBox::show(
+                ui::MessageBoxType::Alert,
+                anyos_std::i18n::t("Could not open Settings. Open Settings → Update to try again."),
+                None,
+            );
+        }
+        return;
+    }
     if !ui::init() {
         return;
     }

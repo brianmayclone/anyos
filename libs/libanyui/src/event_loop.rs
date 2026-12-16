@@ -399,6 +399,12 @@ pub fn run_once() -> u32 {
                 for &win_id in &st.windows {
                     if let Some(idx) = crate::control::find_idx(&st.controls, win_id) {
                         mark_tree_dirty(&mut st.controls, idx);
+                        fire_event_callback(
+                            &st.controls,
+                            win_id,
+                            control::EVENT_THEME_CHANGED,
+                            &mut pending_cbs,
+                        );
                     }
                 }
             }

@@ -41,7 +41,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
 
 fn build_computer_info(panel: &ui::View) {
     let card = layout::build_auto_card(panel);
-    layout::build_info_row(&card, i18n::t("OS"), "anyOS 1.0", true);
+    layout::build_info_row(&card, i18n::t("OS"), concat!("anyOS ", env!("ANYOS_VERSION")), true);
     layout::build_separator(&card);
     layout::build_info_row(&card, i18n::t("Kernel"), "x86_64-anyos", false);
     layout::build_separator(&card);
@@ -209,7 +209,6 @@ fn build_preferences_card(panel: &ui::View) {
     let dark_toggle = layout::add_toggle_to_row(&dark_row, dark_on);
     dark_toggle.on_checked_changed(|e| {
         ui::set_theme(!e.checked);
-        crate::invalidate_all_pages();
     });
 
     layout::build_separator(&card);

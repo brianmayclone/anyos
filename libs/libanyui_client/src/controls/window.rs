@@ -101,6 +101,12 @@ impl Window {
         (lib().on_event_fn)(self.container.ctrl.id, EVENT_RESIZE, thunk, ud);
     }
 
+    /// Reapply explicit colors after the compositor publishes the new palette.
+    pub fn on_theme_changed(&self, mut f: impl FnMut(&EventArgs) + 'static) {
+        let (thunk, ud) = events::register(move |id, _| f(&EventArgs { id }));
+        (lib().on_event_fn)(self.container.ctrl.id, crate::EVENT_THEME_CHANGED, thunk, ud);
+    }
+
     pub fn on_focus(&self, mut f: impl FnMut(&EventArgs) + 'static) {
         let (thunk, ud) = events::register(move |id, _| f(&EventArgs { id }));
         (lib().on_event_fn)(self.container.ctrl.id, EVENT_FOCUS, thunk, ud);

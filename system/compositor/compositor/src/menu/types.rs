@@ -7,7 +7,6 @@ use alloc::vec::Vec;
 
 pub(crate) const FONT_ID: u16 = 0;
 pub(crate) const FONT_ID_BOLD: u16 = 1;
-pub(crate) const FONT_SIZE: u16 = 13;
 
 /// Menubar height in physical pixels (DPI-scaled).
 /// Delegates to the canonical definition in `window::menubar_height()`.
@@ -89,13 +88,7 @@ pub(crate) fn color_disabled_text() -> u32 {
 
 pub(crate) const COLOR_CHECK: u32 = 0xFF0A84FF;
 
-pub(crate) const ITEM_HEIGHT: u32 = 24;
-pub(crate) const SEPARATOR_HEIGHT: u32 = 9;
-pub(crate) const DROPDOWN_PADDING: i32 = 4;
-pub(crate) const MENU_TITLE_START_X: i32 = 30; // after logo + gap
-
-/// Width of the system menu hit area in the menubar (logo + padding).
-pub(crate) const SYSTEM_MENU_WIDTH: i32 = 28;
+pub(crate) const SYSTEM_MENU_INDEX: usize = usize::MAX;
 
 // ── Menu Item Flags ──────────────────────────────────────────────────────────
 
@@ -132,6 +125,10 @@ pub struct MenuItem {
 }
 
 impl MenuItem {
+    pub(super) fn height(&self) -> u32 {
+        crate::desktop::theme::scale(if self.is_separator() { 9 } else { 24 })
+    }
+
     pub fn is_disabled(&self) -> bool {
         self.flags & MENU_FLAG_DISABLED != 0
     }

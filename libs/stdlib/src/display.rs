@@ -19,6 +19,7 @@ use crate::Vec;
 /// percentage. Four logical insets fit into one aligned update. Bit 7 of
 /// the top byte marks a published value, even with no visible desktop bars.
 const UISYS_BASE: u64 = 0x0400_0000;
+const SCALE_OFFSET: u32 = 0x14;
 const WORK_AREA_OFFSET: u32 = 0x18;
 
 pub fn publish_primary_insets(left: u32, top: u32, right: u32, bottom: u32) {
@@ -48,6 +49,19 @@ pub fn primary_work_area(width: u32, height: u32) -> Option<(u32, u32, u32, u32)
     let w = width.saturating_sub(x + u32::from(right)).max(1);
     let h = height.saturating_sub(y + u32::from(bottom)).max(1);
     Some((x, y, w, h))
+}
+
+/// Anchor a raw tray window below the menu bar and clear of a side Dock.
+/// TrayClient takes device pixels. The compositor publishes logical insets.
+pub fn tray_popup_origin(screen: (u32, u32), popup_width: u32) -> (i32, i32) {
+    let ptr = (UISYS_BASE as usize + SCALE_OFFSET as usize) as *const u32;
+    let scale = unsafe { core::ptr::read_volatile(ptr) }.clamp(100, 300);
+    let logical = |v: u32| (v * 100 + scale / 2) / scale;
+    let physical = |v: u32| (v * scale + 50) / 100;
+    let (w, h) = (logical(screen.0), logical(screen.1));
+    let (left, top, width, _) = primary_work_area(w, h).unwrap_or((0, 25, w, h));
+    let right = screen.0.saturating_sub(physical(w.saturating_sub(left + width) + 8));
+    (right.saturating_sub(popup_width) as i32, physical(top + 3) as i32)
 }
 
 /// Per-output info as returned by `SYS_DISPLAY_LIST`. Wire-compatible

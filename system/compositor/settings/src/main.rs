@@ -60,6 +60,12 @@ fn main() {
     let t = anyos_std::i18n::t;
 
     let pages = module_loader::builtin_pages();
+    let update = anyos_std::process::args(&mut [0u8; 256]).trim() == "--update";
+    let initial = if update {
+        pages.iter().position(|page| page.id == BuiltinId::Update).unwrap_or(0)
+    } else {
+        0
+    };
 
     let screen = ui::screen_size();
     let (width, height) = preferred_size(screen);
@@ -129,7 +135,7 @@ fn main() {
         item.set_size(208, 32);
         item.set_margin(8, 1, 8, 1);
         item.set_tooltip(&page.name);
-        if i == 0 { item.set_color(layout::selection()); }
+        if i == initial { item.set_color(layout::selection()); }
 
         if let Some(icon) = layout::symbol(page.icon, 18) {
             icon.set_dock(ui::DOCK_LEFT);
@@ -180,7 +186,7 @@ fn main() {
             empty_id: empty.id(),
             compact: false,
             screen,
-            active_idx: 0,
+            active_idx: initial,
             content_scroll,
             sidebar_scroll_id: sidebar_scroll.id(),
             sidebar_panel_id: sidebar_panel.id(),
@@ -217,8 +223,9 @@ fn main() {
         _ => {}
     });
 
-    // Build the first page (Dashboard)
-    build_page(0);
+    // set_theme is asynchronous. Rebuild only once the shared palette is ready.
+    win.on_theme_changed(|_| invalidate_all_pages());
+    build_page(initial);
 
     // ── Keyboard shortcuts ──────────────────────────────────────────
     win.on_key_down(|e| {
@@ -439,6 +446,7 @@ pub(crate) fn invalidate_all_pages() {
     for &(id, _) in &s.group_ids {
         ui::Control::from_id(id).set_text_color(tc.text_secondary);
     }
+    ui::Control::from_id(s.empty_id).set_text_color(tc.text_secondary);
     // Update sidebar item highlights
     for (i, &sid) in s.sidebar_ids.iter().enumerate() {
         let item = ui::Control::from_id(sid);

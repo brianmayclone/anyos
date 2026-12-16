@@ -274,7 +274,6 @@ fn build_theme_card(panel: &ui::View) {
 
     theme_dd.on_selection_changed(move |e| {
         ui::set_theme(e.index == 1);
-        crate::invalidate_all_pages();
     });
     theme_row.add(&theme_dd);
 

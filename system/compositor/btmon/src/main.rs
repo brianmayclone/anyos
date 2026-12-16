@@ -160,14 +160,8 @@ fn main() {
                     model.pressed = None;
                     model.hover = None;
                     model.first = 0;
-                    let (screen, _) = client.screen_size();
-                    popup = client.create_window(
-                        screen.saturating_sub(WIDTH + 8) as i32,
-                        28,
-                        WIDTH,
-                        HEIGHT,
-                        FLAGS,
-                    );
+                    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), WIDTH);
+                    popup = client.create_window(x, y, WIDTH, HEIGHT, FLAGS);
                     dirty = true;
                 }
                 continue;

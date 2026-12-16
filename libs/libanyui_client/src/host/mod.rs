@@ -483,6 +483,7 @@ impl Window {
     pub fn resize(&self, _w: u32, _h: u32) {}
     pub fn on_close(&self, _f: impl FnMut(&EventArgs) + 'static) {}
     pub fn on_resize(&self, _f: impl FnMut(&EventArgs) + 'static) {}
+    pub fn on_theme_changed(&self, _f: impl FnMut(&EventArgs) + 'static) {}
     pub fn on_key_down(&self, _f: impl FnMut(&KeyEvent) + 'static) {}
     pub fn on_key_up(&self, _f: impl FnMut(&KeyEvent) + 'static) {}
     pub fn on_click(&self, _f: impl FnMut(&ClickEvent) + 'static) {}

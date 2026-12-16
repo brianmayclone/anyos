@@ -7,7 +7,9 @@ replacement. Recovery after a power loss is not automatic.
 
 ## Settings
 
-Open **Settings → Update**. The page starts a separate process that reads
+Open **Settings → Update**, or launch **Software Update** to go straight
+to that page. Both show the build version used by About and General.
+The page starts a separate process that reads
 the latest public release of brianmayclone/anyos from GitHub. A missing
 release, a network error and an up-to-date system have distinct messages.
 The three numeric version components are compared in order. Only newer
@@ -17,6 +19,10 @@ payload, the number of replacements and their size on disk.
 Save open work. Log in as administrator to install. The installer checks
 the version again and stops if the release changed after the check.
 Installation continues if Settings is closed. Restart after completion.
+
+The old mirror client remains available through the Software Update
+application's explicit `--legacy` argument. It uses a different manifest
+and does not perform the signed release check described here.
 
 ## What changes
 

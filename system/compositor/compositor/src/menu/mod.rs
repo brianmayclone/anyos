@@ -10,6 +10,7 @@ pub use types::{
     SYS_MENU_RESTART, SYS_MENU_SETTINGS, SYS_MENU_SHUTDOWN, SYS_MENU_SLEEP,
 };
 
+use crate::desktop::theme::{scale, scaled_font_size};
 use alloc::string::String;
 use alloc::vec::Vec;
 use types::*;
@@ -22,6 +23,10 @@ pub struct MenuBar {
 
     /// Layout of current menu titles (recomputed on focus change)
     pub(crate) title_layouts: Vec<MenuTitleLayout>,
+
+    /// Bounds of the logo or its fallback text, including both margins.
+    pub(crate) system_width: u32,
+    system_items: Vec<MenuItem>,
 
     /// Currently open dropdown (if any)
     pub open_dropdown: Option<OpenDropdown>,
@@ -44,6 +49,8 @@ impl MenuBar {
         MenuBar {
             window_menus: Vec::new(),
             title_layouts: Vec::new(),
+            system_width: scale(30),
+            system_items: Self::system_menu_items(),
             open_dropdown: None,
             status_icons: Vec::with_capacity(8),
             status_icon_x: Vec::new(),
@@ -55,40 +62,49 @@ impl MenuBar {
     // ── Menu Registration ────────────────────────────────────────────────
 
     /// Register/update menu bar for a window.
-    /// Automatically prepends an app-name menu (About/Hide/Quit) using `app_name`.
+    /// Supply the app menu unless the window already defines its own.
     pub fn set_menu(&mut self, window_id: u32, mut def: MenuBarDef, app_name: &str) {
-        // Auto-prepend app-name menu (macOS style)
-        let app_menu = Menu {
-            title: String::from(app_name),
-            items: Vec::from([
-                MenuItem {
-                    item_id: APP_MENU_ABOUT,
-                    flags: 0,
-                    label: String::from("About"),
+        if !def.menus.first().is_some_and(|menu| menu.title == app_name) {
+            def.menus.insert(
+                0,
+                Menu {
+                    title: String::from(app_name),
+                    items: Vec::new(),
                 },
-                MenuItem {
+            );
+        }
+        // Keep application-specific commands and IDs such as Shell's Clear.
+        // Both "Quit" and "Quit Calculator" already provide the Quit action.
+        let items = &mut def.menus[0].items;
+        for (command, item_id) in [
+            ("About", APP_MENU_ABOUT),
+            ("Hide", APP_MENU_HIDE),
+            ("Quit", APP_MENU_QUIT),
+        ] {
+            if items.iter().any(|item| {
+                item.item_id == item_id
+                    || item.label == command
+                    || item
+                        .label
+                        .strip_prefix(command)
+                        .and_then(|s| s.strip_prefix(' '))
+                        == Some(app_name)
+            }) {
+                continue;
+            }
+            if items.last().is_some_and(|item| !item.is_separator()) {
+                items.push(MenuItem {
                     item_id: 0,
                     flags: MENU_FLAG_SEPARATOR,
                     label: String::new(),
-                },
-                MenuItem {
-                    item_id: APP_MENU_HIDE,
-                    flags: 0,
-                    label: String::from("Hide"),
-                },
-                MenuItem {
-                    item_id: 0,
-                    flags: MENU_FLAG_SEPARATOR,
-                    label: String::new(),
-                },
-                MenuItem {
-                    item_id: APP_MENU_QUIT,
-                    flags: 0,
-                    label: String::from("Quit"),
-                },
-            ]),
-        };
-        def.menus.insert(0, app_menu);
+                });
+            }
+            items.push(MenuItem {
+                item_id,
+                flags: 0,
+                label: String::from(command),
+            });
+        }
 
         if let Some(entry) = self
             .window_menus
@@ -153,6 +169,14 @@ impl MenuBar {
             .map(|(_, def)| def)
     }
 
+    pub(crate) fn set_logo_width(&mut self, width: u32) {
+        let system_width = (scale(14) + width).max(scale(30));
+        if self.system_width != system_width {
+            self.system_width = system_width;
+            self.recompute_title_layout();
+        }
+    }
+
     fn recompute_title_layout(&mut self) {
         self.title_layouts.clear();
         let wid = match self.active_window_id {
@@ -164,14 +188,14 @@ impl MenuBar {
             None => return,
         };
 
-        let mut x: i32 = MENU_TITLE_START_X;
+        let mut x = self.system_width as i32;
 
         for (idx, menu) in def.menus.iter().enumerate() {
             // App name (first menu) uses bold font, like macOS
             let font = if idx == 0 { FONT_ID_BOLD } else { FONT_ID };
-            let (tw, _) = anyos_std::ui::window::font_measure(font, FONT_SIZE, &menu.title);
-            let padding: u32 = 16;
-            let total_w = tw + padding;
+            let (tw, _) =
+                anyos_std::ui::window::font_measure(font, scaled_font_size(), &menu.title);
+            let total_w = tw + scale(16);
             self.title_layouts.push(MenuTitleLayout {
                 x,
                 width: total_w,
@@ -238,6 +262,7 @@ impl MenuBar {
     }
 
     pub fn recompute_status_positions(&mut self, screen_width: u32) {
+        self.recompute_title_layout();
         self.status_icon_x.clear();
         let icon_spacing = crate::desktop::theme::scale(8) as i32;
         let icon_size = status_icon_size();

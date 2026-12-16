@@ -4,7 +4,7 @@
 anyos_std::entry!(main);
 
 use libcompositor_client::{
-    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_MOUSE_DOWN, EVT_STATUS_ICON_CLICK,
+    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_STATUS_ICON_CLICK,
     EVT_WINDOW_CLOSE,
 };
 use libconf_schema::{default_int, manifest, RegistryScope, ServiceSchema};
@@ -395,7 +395,8 @@ fn main() {
                         }
                     }
                 }
-                EVT_FOCUS_LOST | EVT_WINDOW_CLOSE => {
+                EVT_KEY_DOWN if event.arg1 != 0x103 => {}
+                EVT_FOCUS_LOST | EVT_WINDOW_CLOSE | EVT_KEY_DOWN => {
                     if let Some(ref win) = popup {
                         if event.window_id == win.id {
                             client.destroy_window(win);
@@ -427,10 +428,8 @@ fn open_popup(
     layout_count: usize,
     current_id: u32,
 ) {
-    let (sw, _sh) = client.screen_size();
     let h = popup_height(layout_count);
-    let x = sw as i32 - POPUP_W as i32 - 8;
-    let y = 26;
+    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), POPUP_W);
     let win = match client.create_window(x, y, POPUP_W, h, BORDERLESS) {
         Some(w) => w,
         None => return,

@@ -370,7 +370,7 @@ impl Desktop {
             if self.menu_bar.system_menu_open {
                 // System menu hover update
                 if self.menu_bar.update_hover(self.mouse_x, self.mouse_y) {
-                    self.menu_bar.rerender_system_dropdown(&mut self.compositor);
+                    self.menu_bar.render_dropdown(&mut self.compositor);
                 }
                 // Slide from system menu to app menus
                 if self.mouse_y < menubar_height() as i32 {
@@ -804,7 +804,7 @@ impl Desktop {
                         // System menu dropdown click
                         if let Some(item_id) = self
                             .menu_bar
-                            .hit_test_system_menu(self.mouse_x, self.mouse_y)
+                            .hit_test_dropdown(self.mouse_x, self.mouse_y)
                         {
                             self.handle_system_menu_action(item_id);
                         }
@@ -1321,7 +1321,7 @@ impl Desktop {
                         if let Some(ref mut dd) = self.menu_bar.open_dropdown {
                             dd.hover_idx = Some(0);
                         }
-                        self.menu_bar.rerender_system_dropdown(&mut self.compositor);
+                        self.menu_bar.render_dropdown(&mut self.compositor);
                     }
                     self.draw_menubar();
                     self.compositor.add_damage(Rect::new(
@@ -1808,8 +1808,8 @@ impl Desktop {
             crate::menu::types::SYS_MENU_TILE_WINDOWS => {
                 self.tile_all_windows();
             }
-            crate::menu::SYS_MENU_SETTINGS | crate::menu::SYS_MENU_SLEEP => {
-                // Not yet implemented
+            crate::menu::SYS_MENU_SETTINGS => {
+                anyos_std::process::spawn("/Applications/Settings.app", "settings");
             }
             crate::menu::SYS_MENU_SHUTDOWN => {
                 self.shutdown_mode = 1;
@@ -2013,7 +2013,7 @@ impl Desktop {
             .unwrap_or(item_count.wrapping_sub(1));
         let mut next = (cur + 1) % item_count;
         for _ in 0..item_count {
-            if !self.menu_item_is_separator(next) {
+            if self.menu_item_available(next) {
                 break;
             }
             next = (next + 1) % item_count;
@@ -2038,7 +2038,7 @@ impl Desktop {
             .unwrap_or(0);
         let mut prev = if cur == 0 { item_count - 1 } else { cur - 1 };
         for _ in 0..item_count {
-            if !self.menu_item_is_separator(prev) {
+            if self.menu_item_available(prev) {
                 break;
             }
             prev = if prev == 0 { item_count - 1 } else { prev - 1 };
@@ -2059,7 +2059,7 @@ impl Desktop {
         if menu_count == 0 {
             return;
         }
-        let prev = if menu_idx == 0 {
+        let prev = if self.menu_bar.system_menu_open || menu_idx == 0 {
             menu_count - 1
         } else {
             menu_idx - 1
@@ -2089,7 +2089,11 @@ impl Desktop {
         if menu_count == 0 {
             return;
         }
-        let next = (menu_idx + 1) % menu_count;
+        let next = if self.menu_bar.system_menu_open {
+            0
+        } else {
+            (menu_idx + 1) % menu_count
+        };
 
         let owner_wid = self.focused_window.unwrap_or(0);
         self.menu_bar
@@ -2117,7 +2121,7 @@ impl Desktop {
         };
 
         if is_system {
-            if let Some(item_id) = self.menu_bar.get_system_menu_item_id(hover_idx) {
+            if let Some(item_id) = self.menu_bar.get_menu_item_id(menu_idx, hover_idx) {
                 self.menu_bar
                     .close_dropdown_with_compositor(&mut self.compositor);
                 self.draw_menubar();
@@ -2164,41 +2168,18 @@ impl Desktop {
 
     /// Get the number of items in the currently open dropdown.
     fn menu_dropdown_item_count(&self) -> usize {
-        if self.menu_bar.system_menu_open {
-            return 11; // system menu has 11 items (incl. separators)
-        }
-        let dd = match &self.menu_bar.open_dropdown {
-            Some(d) => d,
-            None => return 0,
-        };
-        let def = match self.menu_bar.active_def() {
-            Some(d) => d,
-            None => return 0,
-        };
-        def.menus
-            .get(dd.menu_idx)
-            .map(|m| m.items.len())
-            .unwrap_or(0)
+        self.menu_bar
+            .open_dropdown
+            .as_ref()
+            .and_then(|dd| self.menu_bar.menu_items(dd.menu_idx))
+            .map_or(0, |items| items.len())
     }
 
-    /// Check if a menu item at the given index is a separator.
-    fn menu_item_is_separator(&self, idx: usize) -> bool {
-        if self.menu_bar.system_menu_open {
-            // System menu separator positions: 1, 5, 7
-            return idx == 1 || idx == 5 || idx == 7;
-        }
-        let dd = match &self.menu_bar.open_dropdown {
-            Some(d) => d,
-            None => return false,
-        };
-        let def = match self.menu_bar.active_def() {
-            Some(d) => d,
-            None => return false,
-        };
-        def.menus
-            .get(dd.menu_idx)
-            .and_then(|m| m.items.get(idx))
-            .map(|item| item.is_separator())
-            .unwrap_or(false)
+    fn menu_item_available(&self, idx: usize) -> bool {
+        self.menu_bar
+            .open_dropdown
+            .as_ref()
+            .and_then(|dd| self.menu_bar.get_menu_item_id(dd.menu_idx, idx))
+            .is_some()
     }
 }

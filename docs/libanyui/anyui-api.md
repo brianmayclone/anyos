@@ -397,12 +397,20 @@ fn set_cursor_visible(&self, visible: bool)  // Hide/show mouse cursor for this 
 fn set_fullscreen_capable(&self, auto_enter: bool)  // Mark window as fullscreen-capable
 fn on_close(&self, f: impl FnMut(&EventArgs) + 'static)
 fn on_resize(&self, f: impl FnMut(&EventArgs) + 'static)
+fn on_theme_changed(&self, f: impl FnMut(&EventArgs) + 'static)
 fn on_click(&self, f: impl FnMut(&ClickEvent) + 'static)   // Window background click
 fn on_key_down(&self, f: impl FnMut(&KeyEvent) + 'static)  // Unhandled key events that bubble up
 fn on_key_up(&self, f: impl FnMut(&KeyEvent) + 'static)
 fn on_fullscreen_enter(&self, f: impl FnMut(&EventArgs) + 'static)
 fn on_fullscreen_exit(&self, f: impl FnMut(&EventArgs) + 'static)
 ```
+
+Changing the theme is asynchronous. Once the compositor publishes the palette,
+anyUI invalidates the control tree and sends `EVENT_THEME_CHANGED` (28) to each
+open window, including inactive ones. Use `on_theme_changed` for colors the app
+has assigned explicitly and for images rasterized from the previous palette.
+Read `ui::theme::colors()` inside the callback. Default control colors refresh
+automatically. Keep current input, focus and progress when recoloring.
 
 ### View
 
