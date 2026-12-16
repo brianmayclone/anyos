@@ -705,6 +705,7 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
                     };
                 }
                 state.rip = state.rip.wrapping_add(instr_len as u64);
+                vmcb.control.interrupt_shadow &= !1;
                 return Some(VmExitInfo {
                     reason: super::exit_reason::MSR_EMULATED,
                     hw_reason: exit_code as u32,
@@ -725,6 +726,7 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
                 vcpu_id,
                 cpus,
             );
+            vmcb.control.interrupt_shadow &= !1;
             return Some(VmExitInfo {
                 reason: super::exit_reason::CPUID_EMULATED,
                 hw_reason: exit_code as u32,
@@ -740,6 +742,7 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         if cr::is_cr_access_exit(exit_code)
             && cr::emulate_cr_access(exit_code, instr_len, vcpu, vmcb, vm.npt_root)
         {
+            vmcb.control.interrupt_shadow &= !1;
             return Some(cr::emulated_exit(exit_code, exit_info1, instr_len));
         }
 
@@ -792,6 +795,9 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         match exit_code {
             VMEXIT_HLT => {
                 vmcb.state.rip = vmcb.state.rip.wrapping_add(instr_len.max(1) as u64);
+                // STI followed by HLT permits interrupts once HLT retires.
+                // Otherwise a halted vCPU would never be woken by an IRQ.
+                vmcb.control.interrupt_shadow &= !1;
                 vcpu.mp_state = VcpuMpState::Halted;
                 info.reason = super::exit_reason::HLT_EMULATED;
             }
