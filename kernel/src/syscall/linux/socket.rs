@@ -1,4 +1,8 @@
 use super::*;
+pub(super) mod unix;
+mod rights;
+pub(crate) use rights::Rights;
+use crate::ipc::anon_pipe;
 use crate::fs::fd_table::FdKind;
 use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
 use crate::sync::spinlock::Spinlock;
@@ -13,6 +17,7 @@ const AF_INET6: u64 = 10;
 
 const SOCK_TYPE_MASK: u64 = 0xF;
 const SOCK_STREAM: u64 = 1;
+const SOCK_SEQPACKET: u64 = 5;
 const SOCK_DGRAM: u64 = 2;
 const SOCK_NONBLOCK: u64 = 0x800;
 const SOCK_CLOEXEC: u64 = 0x80000;
@@ -22,6 +27,7 @@ const IPPROTO_UDP: u64 = 17;
 
 const SOL_SOCKET: u64 = 1;
 const SO_ERROR: u64 = 4;
+const SO_PASSCRED: u64 = 16;
 const SO_RCVTIMEO: u64 = 20;
 const SO_SNDTIMEO: u64 = 21;
 // Keep TCP receive scratch space out of the kernel heap. Linux guests and apt
@@ -36,6 +42,7 @@ static NEXT_EPHEMERAL: AtomicU32 = AtomicU32::new(EPHEMERAL_FIRST as u32);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LinuxSocketKind {
     Empty,
+    UnixStream,
     InetStream,
     InetDatagram,
     Inet6Stream,
@@ -44,6 +51,8 @@ enum LinuxSocketKind {
 
 #[derive(Clone, Copy)]
 enum LinuxSocketState {
+    UnixBound { token: u32 },
+    UnixPair { rx: u32, tx: u32, packet: bool },
     Empty,
     New,
     TcpBound {
@@ -94,6 +103,7 @@ enum LinuxSocketState {
 struct LinuxSocketEntry {
     in_use: bool,
     refs: u16,
+    passcred: bool,
     kind: LinuxSocketKind,
     protocol: u16,
     state: LinuxSocketState,
@@ -103,6 +113,7 @@ impl LinuxSocketEntry {
     const EMPTY: Self = Self {
         in_use: false,
         refs: 0,
+        passcred: false,
         kind: LinuxSocketKind::Empty,
         protocol: 0,
         state: LinuxSocketState::Empty,
@@ -129,7 +140,8 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
             LinuxSocketKind::Inet6Datagram
         }
         (AF_INET6, _) => return linux_err(EPROTONOSUPPORT),
-        (AF_UNIX, _) => return linux_err(EAFNOSUPPORT),
+        (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
+        (AF_UNIX, _) => return linux_err(EPROTONOSUPPORT),
         _ => return linux_err(EAFNOSUPPORT),
     };
 
@@ -295,6 +307,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
+        LinuxSocketKind::UnixStream => unix::connect(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
 }
@@ -373,6 +386,7 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
+        LinuxSocketKind::UnixStream => unix::bind(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
 }
@@ -387,6 +401,7 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     let local_port = match entry.state {
+        LinuxSocketState::UnixBound { token } => return unix::listen(token, backlog),
         LinuxSocketState::TcpBound { local_port } => local_port,
         LinuxSocketState::TcpListener { .. } => return 0,
         _ => return linux_err(EINVAL),
@@ -419,6 +434,7 @@ pub(super) fn linux_accept(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     let listener_id = match entry.state {
+        LinuxSocketState::UnixBound { token } => return unix::accept(fd, token, addr_ptr, addrlen_ptr),
         LinuxSocketState::TcpListener { listener_id, .. } => listener_id,
         _ => return linux_err(EINVAL),
     };
@@ -481,7 +497,7 @@ pub(super) fn linux_sendto(
     fd: u32,
     buf_ptr: u64,
     len: u64,
-    _flags: u64,
+    flags: u64,
     addr_ptr: u64,
     addr_len: u64,
 ) -> u64 {
@@ -494,6 +510,7 @@ pub(super) fn linux_sendto(
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_write(fd, buf_ptr, len)
         }
@@ -571,7 +588,7 @@ pub(super) fn linux_recvfrom(
     fd: u32,
     buf_ptr: u64,
     len: u64,
-    _flags: u64,
+    flags: u64,
     addr_ptr: u64,
     addrlen_ptr: u64,
 ) -> u64 {
@@ -589,6 +606,7 @@ pub(super) fn linux_recvfrom(
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_read(fd, buf_ptr, len)
         }
@@ -668,6 +686,14 @@ pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
         Ok(v) => v,
         Err(errno) => return linux_err(errno),
     };
+    if let Some(entry) = fd_socket_id(fd).ok().and_then(socket_entry) {
+        if let LinuxSocketState::UnixPair { tx, packet, .. } = entry.state {
+            let clen = unsafe { read_u64(msg_ptr, 40) };
+            if packet || clen != 0 {
+                return rights::send(fd, tx, msg_ptr, iov, iovlen, flags, packet).unwrap_or_else(linux_err);
+            }
+        }
+    }
     socket_send_iov(fd, name, namelen, iov, iovlen, flags)
 }
 
@@ -716,9 +742,18 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
     }
     let base = unsafe { read_u64(iov, 0) };
     let len = unsafe { read_u64(iov, 8) };
+    if let Some(LinuxSocketEntry {
+        passcred,
+        state: LinuxSocketState::UnixPair { rx, .. },
+        ..
+    }) = fd_socket_id(fd).ok().and_then(socket_entry) {
+        return rights::receive(fd, rx, msg_ptr, iov, iovlen, flags, passcred).unwrap_or_else(linux_err);
+    }
     let ret = linux_recvfrom(fd, base, len, flags, name, msg_ptr + 8);
     if (ret as i64) >= 0 {
         unsafe {
+            // No ancillary data support. Never expose the input capacity as received control messages.
+            write_u64(msg_ptr, 40, 0);
             write_u32(msg_ptr, 48, 0);
         }
     }
@@ -812,19 +847,142 @@ pub(super) fn linux_getpeername(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
     }
 }
 
-pub(super) fn linux_socketpair(_domain: u64, _type_: u64, _protocol: u64, _sv: u64) -> u64 {
-    linux_err(EAFNOSUPPORT)
+/// A duplex UNIX stream is two bounded, independently closable pipe
+/// directions. Each socket owns exactly one reader and one writer until the
+/// last dup/fork reference disappears, including close-on-exec.
+pub(super) fn linux_socketpair(domain: u64, ty: u64, protocol: u64, sv: u64) -> u64 {
+    use crate::task::scheduler;
+    if domain != AF_UNIX {
+        return linux_err(EAFNOSUPPORT);
+    }
+    if !matches!(ty & SOCK_TYPE_MASK, SOCK_STREAM | SOCK_SEQPACKET) || protocol != 0 {
+        return linux_err(EPROTONOSUPPORT);
+    }
+    if ty & !(SOCK_TYPE_MASK | SOCK_CLOEXEC | SOCK_NONBLOCK) != 0 {
+        return linux_err(EINVAL);
+    }
+    if !handlers::helpers::is_user_range_accessible(sv, 8) {
+        return linux_err(EFAULT);
+    }
+    let Some(a) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
+        return linux_err(ENOMEM);
+    };
+    let Some(b) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
+        socket_decref(a);
+        return linux_err(ENOMEM);
+    };
+    let packet = ty & SOCK_TYPE_MASK == SOCK_SEQPACKET;
+    let rx = anon_pipe::create_with_mode(packet);
+    let tx = anon_pipe::create_with_mode(packet);
+    if rx == 0 || tx == 0 {
+        for pipe in [rx, tx] {
+            if pipe != 0 {
+                anon_pipe::decref_read(pipe);
+                anon_pipe::decref_write(pipe);
+            }
+        }
+        socket_decref(a);
+        socket_decref(b);
+        return linux_err(ENOMEM);
+    }
+    socket_set_state(a, LinuxSocketState::UnixPair { rx, tx, packet });
+    socket_set_state(b, LinuxSocketState::UnixPair { rx: tx, tx: rx, packet });
+    let mut fds = [0; 2];
+    for (i, id) in [a, b].into_iter().enumerate() {
+        let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxSocket { socket_id: id }) else {
+            if i == 0 {
+                socket_decref(a);
+            } else {
+                linux_close(fds[0] as u64);
+            }
+            socket_decref(b);
+            return linux_err(24); // EMFILE
+        };
+        scheduler::current_fd_set_cloexec(fd, ty & SOCK_CLOEXEC != 0);
+        scheduler::current_fd_set_nonblock(fd, ty & SOCK_NONBLOCK != 0);
+        fds[i] = fd;
+    }
+    let mut out = [0; 8];
+    out[..4].copy_from_slice(&fds[0].to_le_bytes());
+    out[4..].copy_from_slice(&fds[1].to_le_bytes());
+    if !handlers::helpers::copy_to_user_bytes(sv, &out, 8) {
+        for fd in fds {
+            linux_close(fd as u64);
+        }
+        return linux_err(EFAULT);
+    }
+    0
+}
+
+pub(super) fn pair_read(rx: u32, ptr: u64, len: u64, nonblock: bool) -> u64 {
+    pair_read_info(rx, ptr, len, nonblock, &mut None)
+}
+
+fn pair_read_info(rx: u32, ptr: u64, len: u64, nonblock: bool, info: &mut Option<anon_pipe::PacketInfo>) -> u64 {
+    if len == 0 { return 0; }
+    let n = len.min(anon_pipe::PIPE_BUF_SIZE as u64) as usize;
+    if !handlers::helpers::is_user_range_accessible(ptr, n as u64) {
+        return linux_err(EFAULT);
+    }
+    let mut bytes = alloc::vec![0; n];
+    let actual = anon_pipe::read_with_info(rx, &mut bytes, nonblock, true, info);
+    if actual == anon_pipe::INTERRUPTED { return linux_err(EINTR); }
+    if actual == u32::MAX {
+        return linux_err(EAGAIN);
+    }
+    if actual != 0 && !handlers::helpers::copy_to_user_bytes(ptr, &bytes[..actual as usize], n) {
+        return linux_err(EFAULT);
+    }
+    actual as u64
+}
+
+pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bool) -> u64 {
+    let info = if packet {
+        anon_pipe::PacketInfo {
+            rights: None,
+            pid: crate::task::scheduler::linux_process_id(),
+            uid: handlers::sys_getuid() as u16,
+            gid: handlers::sys_getgid() as u16,
+            len: 0,
+        }
+    } else { anon_pipe::PacketInfo::default() };
+    if packet && len > anon_pipe::PIPE_BUF_SIZE as u64 { return linux_err(90); } // EMSGSIZE
+    if len == 0 {
+        if packet && anon_pipe::write_with_info(tx, &[], nonblock, true, info) == u32::MAX {
+            return linux_err(32);
+        }
+        return 0;
+    }
+    let n = len.min(anon_pipe::PIPE_BUF_SIZE as u64) as usize;
+    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, n, n) else {
+        return linux_err(EFAULT);
+    };
+    match anon_pipe::write_with_info(tx, &bytes, nonblock, true, info) {
+        anon_pipe::INTERRUPTED => linux_err(EINTR),
+        u32::MAX => linux_err(32), // EPIPE
+        0 => linux_err(EAGAIN),
+        n => n as u64,
+    }
 }
 
 pub(super) fn linux_setsockopt(
     fd: u32,
-    _level: u64,
+    level: u64,
     optname: u64,
     optval: u64,
-    _optlen: u64,
+    optlen: u64,
 ) -> u64 {
-    if fd_socket_id(fd).is_err() {
-        return linux_err(EBADF);
+    let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) };
+    if level == SOL_SOCKET && optname == SO_PASSCRED {
+        if optlen < 4 { return linux_err(EINVAL); }
+        let Some(data) = handlers::helpers::copy_user_bytes(optval, 4, 4) else { return linux_err(EFAULT) };
+        let Some(i) = socket_index(id) else { return linux_err(EBADF) };
+        let mut table = LINUX_SOCKETS.lock();
+        if !matches!(table[i].state, LinuxSocketState::UnixPair { packet: true, .. }) {
+            return linux_err(EOPNOTSUPP);
+        }
+        table[i].passcred = data != [0; 4];
+        return 0;
     }
     if optval == 0 {
         return 0;
@@ -842,6 +1000,14 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     };
     if optval == 0 || optlen == 0 || !handlers::helpers::is_user_range_accessible(optlen, 4) {
         return linux_err(EFAULT);
+    }
+    if level == SOL_SOCKET && optname == SO_PASSCRED {
+        if unsafe { core::ptr::read_unaligned(optlen as *const u32) } < 4 { return linux_err(EINVAL); }
+        let Some(socket) = socket_entry(socket_id) else { return linux_err(EBADF) };
+        let value = (socket.passcred as u32).to_ne_bytes();
+        if !handlers::helpers::copy_to_user_bytes(optval, &value, 4) { return linux_err(EFAULT); }
+        unsafe { write_u32(optlen, 0, 4); }
+        return 0;
     }
     if level == SOL_SOCKET && optname == SO_ERROR {
         let mut so_error = 0i32;
@@ -888,6 +1054,7 @@ pub(super) fn socket_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd)),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             if len == 0 {
@@ -955,6 +1122,7 @@ pub(super) fn socket_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd)),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             let mut total = 0usize;
@@ -1043,6 +1211,19 @@ pub(super) fn linux_socket_poll_revents(socket_id: u32, events: i16) -> i16 {
     };
 
     match state {
+        LinuxSocketState::UnixBound { token } if unix::ready(token) => events & POLLIN,
+        LinuxSocketState::UnixPair { rx, tx, .. } => {
+            let eof = anon_pipe::is_write_closed(rx);
+            let broken = anon_pipe::is_read_closed(tx);
+            let mut result = 0;
+            if eof || anon_pipe::has_data(rx) { result |= events & POLLIN; }
+            if eof { result |= POLLHUP; }
+            if broken { result |= POLLERR; }
+            if !broken && (anon_pipe::bytes_available(tx) as usize) < anon_pipe::PIPE_BUF_SIZE {
+                result |= events & POLLOUT;
+            }
+            result
+        }
         LinuxSocketState::TcpConnecting { .. } | LinuxSocketState::TcpConnectingV6 { .. } => {
             match refresh_tcp_connect(socket_id) {
                 Ok(true) => events & POLLOUT,
@@ -1089,6 +1270,10 @@ pub(super) fn linux_socket_fionread(socket_id: u32, arg: u64) -> u64 {
         return linux_err(EFAULT);
     }
     let mut available = 0u32;
+    if let Some(LinuxSocketState::UnixPair { rx, .. }) = socket_entry(socket_id).map(|s| s.state) {
+        unsafe { write_u32(arg, 0, anon_pipe::bytes_available(rx)) };
+        return 0;
+    }
     match refresh_tcp_connect(socket_id) {
         Ok(_) => {}
         Err(errno) => return linux_err(errno),
@@ -1128,6 +1313,7 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
             *entry = LinuxSocketEntry {
                 in_use: true,
                 refs: 1,
+                passcred: false,
                 kind,
                 protocol,
                 state: match kind {
@@ -1146,6 +1332,7 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
                     LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream => {
                         LinuxSocketState::New
                     }
+                    LinuxSocketKind::UnixStream => LinuxSocketState::New,
                     LinuxSocketKind::Empty => LinuxSocketState::Empty,
                 },
             };
@@ -1347,6 +1534,11 @@ fn socket_update_udp_remote_v6(socket_id: u32, remote_ip: Ipv6Addr, remote_port:
 
 fn close_socket_state(state: LinuxSocketState) {
     match state {
+        LinuxSocketState::UnixBound { token } => unix::release(token),
+        LinuxSocketState::UnixPair { rx, tx, .. } => {
+            anon_pipe::decref_read(rx);
+            anon_pipe::decref_write(tx);
+        }
         LinuxSocketState::TcpConnecting { tcp_id, .. } => {
             let _ = crate::net::tcp::close(tcp_id);
         }

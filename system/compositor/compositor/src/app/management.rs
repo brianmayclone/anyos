@@ -108,6 +108,7 @@ pub(crate) fn management_loop(
     dock_spawned: &mut bool,
     service_tids: &mut Vec<u32>,
 ) {
+    let mut cursor_cmds = anyos_std::Vec::new();
     let mut events_buf = [[0u32; 5]; 256];
     let mut ipc_buf = [0u32; 5];
     let mut login_retries: u32 = 0;
@@ -115,7 +116,7 @@ pub(crate) fn management_loop(
     const MAX_LOGIN_RETRIES: u32 = 10;
 
     let boot_start_ms: u32 = sys::uptime_ms();
-    let boot_redraw_schedule: [u32; 6] = [100, 250, 500, 1000, 2000, 4000];
+    let boot_redraw_schedule: [u32; 2] = [250, 1000];
     let mut boot_redraw_idx: usize = 0;
 
     let mut mgmt_loops: u32 = 0;
@@ -212,32 +213,11 @@ pub(crate) fn management_loop(
                     anyos_std::display::DisplayEvent::HotplugChanged
                     | anyos_std::display::DisplayEvent::LayoutApplied
                     | anyos_std::display::DisplayEvent::PreferredModeChanged { .. } => {
-                        // displayd's set_layout path can change the
-                        // primary output's mode (a per-output Resolution
-                        // change in Settings) but does NOT fire
-                        // EVT_RESOLUTION_CHANGED, so handle_resolution_change
-                        // (the path that actually calls resize_fb) is
-                        // never invoked along this route. Bridge the two:
-                        // re-query the kernel framebuffer here, and if the
-                        // primary's size changed since the last compose,
-                        // route through handle_resolution_change before
-                        // refreshing per-output state. Without this the
-                        // back buffer stride goes out of sync with the
-                        // hardware framebuffer pitch on every Settings →
-                        // Display → Resolution change, producing the
-                        // tiled / striped artifacts users see.
-                        if let Some(fb) = anyos_std::ipc::map_framebuffer() {
-                            acquire_lock();
-                            let desktop = unsafe { desktop_ref() };
-                            if fb.width != desktop.screen_width
-                                || fb.height != desktop.screen_height
-                            {
-                                desktop.handle_resolution_change(fb.width, fb.height);
-                            }
-                            release_lock();
-                        }
+                        // Remapping replaces the primary framebuffer in place.
+                        // Exclude the render thread until its geometry also agrees.
                         acquire_lock();
                         let desktop = unsafe { desktop_ref() };
+                        desktop.handle_resolution_change();
                         desktop.refresh_outputs_and_reflow();
                         desktop.compositor.damage_all();
                         release_lock();
@@ -420,16 +400,15 @@ pub(crate) fn management_loop(
                 );
             }
             let process_start_ms = sys::uptime_ms();
-            let cursor_cmds = {
+            {
                 acquire_lock();
                 let desktop = unsafe { desktop_ref() };
                 desktop.process_input(&events_buf, event_count);
                 desktop.damage_cursor();
                 desktop.compositor.prepare_flush();
-                let cmds = desktop.compositor.drain_gpu_cmds();
+                desktop.compositor.drain_gpu_cmds(&mut cursor_cmds);
                 release_lock();
-                cmds
-            };
+            }
             let process_elapsed_ms = sys::uptime_ms().wrapping_sub(process_start_ms);
             if process_elapsed_ms >= INPUT_PROCESS_STALL_LOG_MS {
                 println!(
@@ -438,7 +417,7 @@ pub(crate) fn management_loop(
                 );
             }
             let submit_start_ms = sys::uptime_ms();
-            crate::compositor::Compositor::submit_cmds(cursor_cmds);
+            crate::compositor::Compositor::submit_cmds(&cursor_cmds);
             let submit_elapsed_ms = sys::uptime_ms().wrapping_sub(submit_start_ms);
             if submit_elapsed_ms >= INPUT_SUBMIT_STALL_LOG_MS {
                 println!(

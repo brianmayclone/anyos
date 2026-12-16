@@ -141,7 +141,7 @@ const _: [(); 0x1000] = [(); core::mem::size_of::<Vmcb>()];
 
 // ── Per-CPU state ────────────────────────────────────────────────────────
 
-const MAX_CPUS: usize = 64;
+use crate::arch::x86::smp::MAX_CPUS;
 static mut HSAVE_AREAS: [u64; MAX_CPUS] = [0; MAX_CPUS];
 
 // ── VM storage ───────────────────────────────────────────────────────────
@@ -204,7 +204,7 @@ pub fn global_init() {
 // ── Per-CPU init ─────────────────────────────────────────────────────────
 
 pub fn per_cpu_init() {
-    let cpu_id = crate::arch::x86::apic::lapic_id() as usize;
+    let cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
     if cpu_id >= MAX_CPUS {
         return;
     }

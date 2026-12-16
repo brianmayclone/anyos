@@ -1,0 +1,193 @@
+//! Shared WXE ABI. The kernel handles Win64 arguments and process ownership,
+//! the window host handles compositor objects and input. Only numbers and
+//! pixels cross this boundary, never host handles or pointers.
+#![no_std]
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+
+pub const REGISTER: u32 = 0x0110;
+pub const CREATE_A: u32 = 0x0111;
+pub const CREATE_W: u32 = 0x0112;
+pub const GET_MESSAGE: u32 = 0x0113;
+pub const PROCEDURE: u32 = 0x0114;
+pub const BLIT: u32 = 0x0115;
+pub const QUIT: u32 = 0x0116;
+pub const SHOW: u32 = 0x0117;
+pub const GET_DC: u32 = 0x0118;
+pub const DESTROY: u32 = 0x0119;
+pub const METRICS: u32 = 0x011a;
+pub const REGISTER_W: u32 = 0x011b;
+pub const CREATE_PROC: u32 = 0x011c;
+pub const GET_RECT: u32 = 0x011d;
+pub const GET_WINDOW_RECT: u32 = 0x011e;
+pub const LOAD_STRING_W: u32 = 0x011f;
+pub const SET_TEXT_W: u32 = 0x0120;
+pub const SET_TEXT_A: u32 = 0x0121;
+pub const GET_TEXT_W: u32 = 0x0122;
+pub const GET_TEXT_A: u32 = 0x0123;
+pub const TEXT_LENGTH_W: u32 = 0x0124;
+pub const TEXT_LENGTH_A: u32 = 0x0125;
+pub const SET_FOCUS: u32 = 0x0126;
+pub const GET_DLG_ITEM: u32 = 0x0127;
+pub const SET_POS: u32 = 0x0128;
+pub const MOVE_WINDOW: u32 = 0x0129;
+pub const SEND_W: u32 = 0x012a;
+pub const SEND_A: u32 = 0x012b;
+pub const GET_PARENT: u32 = 0x012c;
+pub const GET_WINDOW: u32 = 0x012d;
+pub const TRANSLATE: u32 = 0x012e;
+pub const CREATE_STATUS_W: u32 = 0x012f;
+pub const IS_VISIBLE: u32 = 0x0130;
+pub const LOAD_ACCEL_W: u32 = 0x0131;
+pub const TRANSLATE_ACCEL: u32 = 0x0132;
+pub const STREAM_IN: u32 = 0x0133;
+pub const STREAM_OUT: u32 = 0x0134;
+pub const EDIT_LOAD_FAILED: u32 = 0x0135;
+pub const OPEN_FILE_W: u32 = 0x0136;
+pub const SAVE_FILE_W: u32 = 0x0137;
+pub const DIALOG_ERROR: u32 = 0x0138;
+pub const MESSAGE_BOX_INDIRECT_W: u32 = 0x0139;
+pub const INVALIDATE: u32 = 0x013a;
+pub const KEY_STATE: u32 = 0x013b;
+pub const CURSOR_POS: u32 = 0x013c;
+pub const SCREEN_TO_CLIENT: u32 = 0x013d;
+pub const LAST_SERVICE: u32 = SCREEN_TO_CLIENT;
+pub const WM_CHAR: u32 = 0x102;
+pub const WM_CLOSE: u32 = 0x10;
+pub const WM_PAINT: u32 = 15;
+pub const WM_KEYDOWN: u32 = 0x100;
+pub const WM_MOUSEMOVE: u32 = 0x200;
+pub const WM_LBUTTONDOWN: u32 = 0x201;
+pub const WM_LBUTTONUP: u32 = 0x202;
+pub const WM_RBUTTONDOWN: u32 = 0x204;
+pub const WM_RBUTTONUP: u32 = 0x205;
+pub const WM_COMMAND: u32 = 0x111;
+pub const WM_SIZE: u32 = 5;
+pub const CREATE_CONTROL: u32 = 1;
+pub const CONTROL_KIND: u32 = 2;
+pub const REBAR_CONFIG: u32 = 3;
+pub const REBAR_INSERT: u32 = 4;
+pub const COMBO_INSERT: u32 = 5;
+pub const COMBO_FIND: u32 = 6;
+pub const COMBO_PARAM: u32 = 7;
+pub const SHOW_DIALOG: u32 = 8;
+pub const DIALOG_PENDING: u32 = u32::MAX;
+
+pub const EDIT: u32 = 1;
+pub const BUTTON: u32 = 2;
+pub const STATIC: u32 = 3;
+pub const STATUS: u32 = 4;
+pub const REBAR: u32 = 5;
+pub const COMBO: u32 = 6;
+pub const RICHEDIT: u32 = 7;
+pub const TEXT_CAP: usize = 64 * 1024;
+pub const PIXELS: usize = 4096 + TEXT_CAP;
+
+/// One request at a time from the owning PE thread. The host writes the
+/// result and clears op with release ordering, after consuming the input.
+/// No length, handle or index from a shared page is trusted.
+#[repr(C)]
+pub struct Command {
+    pub op: AtomicU32,
+    pub target: AtomicU32,
+    pub args: [AtomicU32; 6],
+    pub result: AtomicU32,
+    len: AtomicU32,
+    text: [AtomicU8; TEXT_CAP],
+}
+
+impl Command {
+    pub fn args(&self) -> [u32; 6] {
+        core::array::from_fn(|i| self.args[i].load(Ordering::Relaxed))
+    }
+
+    pub fn set_args(&self, args: &[u32]) {
+        for (attr, n) in self.args.iter().zip(args) {
+            attr.store(*n, Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_text(&self, text: &str) -> bool {
+        if text.len() > TEXT_CAP {
+            return false;
+        }
+        for (b, value) in self.text.iter().zip(text.bytes()) {
+            b.store(value, Ordering::Relaxed);
+        }
+        self.len.store(text.len() as u32, Ordering::Relaxed);
+        true
+    }
+
+    pub fn read_text<'a>(&self, buf: &'a mut [u8]) -> Option<&'a str> {
+        let n = self.len.load(Ordering::Relaxed) as usize;
+        if n > self.text.len() || n > buf.len() {
+            return None;
+        }
+        for (b, value) in buf[..n].iter_mut().zip(&self.text) {
+            *b = value.load(Ordering::Relaxed);
+        }
+        core::str::from_utf8(&buf[..n]).ok()
+    }
+}
+
+const CAPACITY: u32 = 128;
+
+#[repr(C)]
+struct Event {
+    message: AtomicU32,
+    wparam: AtomicU32,
+    lparam: AtomicU32,
+}
+
+/// Single producer (native input loop), single consumer (Windows UI thread).
+/// Frames are transferred in the other direction, one at a time.
+#[repr(C)]
+pub struct Surface {
+    pub command: Command,
+    pub frame_ready: AtomicU32,
+    pub closed: AtomicU32,
+    write: AtomicU32,
+    read: AtomicU32,
+    queue: [Event; CAPACITY as usize],
+    pub dialog_result: AtomicU32,
+    /// At least one native edit control rejected a document. The owner
+    /// may have ignored the failing Win32 return value.
+    pub incomplete_edit: AtomicU32,
+}
+const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
+
+pub fn surface_size(w: u32, h: u32) -> Option<usize> {
+    if w == 0 || h == 0 || w > 2048 || h > 2048 {
+        return None;
+    }
+    Some(PIXELS + (w * h * 4) as usize)
+}
+
+impl Surface {
+    pub fn push(&self, message: u32, wparam: u32, lparam: u32) {
+        let p = self.write.load(Ordering::Relaxed);
+        let count = p.wrapping_sub(self.read.load(Ordering::Acquire));
+        // Reserve room for button-up events during a drag.
+        if count >= CAPACITY || (message == WM_MOUSEMOVE && count >= CAPACITY - 4) {
+            return;
+        }
+        let e = &self.queue[(p % CAPACITY) as usize];
+        e.message.store(message, Ordering::Relaxed);
+        e.wparam.store(wparam, Ordering::Relaxed);
+        e.lparam.store(lparam, Ordering::Relaxed);
+        self.write.store(p.wrapping_add(1), Ordering::Release);
+    }
+    pub fn pop(&self) -> Option<(u32, u32, u32)> {
+        let p = self.read.load(Ordering::Relaxed);
+        if p == self.write.load(Ordering::Acquire) {
+            return None;
+        }
+        let e = &self.queue[(p % CAPACITY) as usize];
+        let result = (
+            e.message.load(Ordering::Relaxed),
+            e.wparam.load(Ordering::Relaxed),
+            e.lparam.load(Ordering::Relaxed),
+        );
+        self.read.store(p.wrapping_add(1), Ordering::Release);
+        Some(result)
+    }
+}

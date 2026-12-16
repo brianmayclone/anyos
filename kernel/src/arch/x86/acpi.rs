@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 /// Information about a processor (Local APIC entry from MADT)
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessorInfo {
-    pub acpi_id: u8,
+    pub acpi_id: u32,
     pub apic_id: u8,
     pub enabled: bool,
 }
@@ -82,6 +82,7 @@ const MADT_LAPIC: u8 = 0;
 const MADT_IOAPIC: u8 = 1;
 const MADT_ISO: u8 = 2; // Interrupt Source Override
 const MADT_LAPIC_NMI: u8 = 4;
+const MADT_X2APIC: u8 = 9;
 
 /// Virtual address window for temporarily mapping ACPI tables.
 const ACPI_MAP_BASE: u64 = 0xFFFF_FFFF_D020_0000;
@@ -149,6 +150,10 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
 
     let rsdt_len = unsafe { core::ptr::addr_of!((*rsdt).length).read_unaligned() };
     let header_size = core::mem::size_of::<AcpiSdtHeader>() as u32;
+    if !(header_size..=0x10000).contains(&rsdt_len) {
+        acpi_unmap(ACPI_MAP_PAGES);
+        return None;
+    }
     let num_entries = (rsdt_len - header_size) / 4;
 
     crate::serial_verbose_println!("  ACPI: RSDT has {} table entries", num_entries);
@@ -158,20 +163,22 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     // for a table at a different physical location destroys the RSDT mapping
     // and makes entries_base point to garbage on subsequent iterations.
     let entries_base = (rsdt_virt + header_size as u64) as *const u32;
-    let mut table_addrs = [0u32; 32]; // max 32 RSDT entries
-    let count = core::cmp::min(num_entries as usize, table_addrs.len());
-    for i in 0..count {
-        table_addrs[i] = unsafe { entries_base.add(i).read_unaligned() };
+    // A many-socket machine may list dozens of SSDTs before its MADT
+    // or SRAT. The validated 64 KiB RSDT length bounds this allocation.
+    let mut table_addrs = Vec::with_capacity(num_entries as usize);
+    for i in 0..num_entries as usize {
+        table_addrs.push(unsafe { entries_base.add(i).read_unaligned() });
     }
 
-    // Now we can safely remap the ACPI window for each table
-    acpi_unmap(16);
+    // An unaligned RSDT can span 17 pages, even with a 64 KiB limit.
+    acpi_unmap(ACPI_MAP_PAGES);
 
     let mut acpi_info: Option<AcpiInfo> = None;
     let mut mcfg_segments: Vec<McfgSegment> = Vec::new();
+    let mut srat = Vec::new();
+    let mut slit = Vec::new();
 
-    for i in 0..count {
-        let table_phys = table_addrs[i];
+    for table_phys in table_addrs {
         if table_phys == 0 {
             continue;
         }
@@ -180,8 +187,14 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         let table = table_virt as *const AcpiSdtHeader;
         let table_sig = unsafe { core::ptr::addr_of!((*table).signature).read_unaligned() };
 
+        let table_len = unsafe { core::ptr::addr_of!((*table).length).read_unaligned() };
+        let capacity = ACPI_MAP_PAGES * 4096 - (table_phys as usize & 4095);
+        if !(header_size as usize..=capacity).contains(&(table_len as usize)) {
+            acpi_unmap(ACPI_MAP_PAGES);
+            continue;
+        }
+
         if &table_sig == b"APIC" {
-            let table_len = unsafe { core::ptr::addr_of!((*table).length).read_unaligned() };
             crate::serial_verbose_println!(
                 "  ACPI: MADT found at phys {:#010x} (len={})",
                 table_phys,
@@ -189,8 +202,13 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
             );
             let madt_virt = acpi_map(table_phys, table_len);
             acpi_info = parse_madt(madt_virt, table_len);
+        } else if &table_sig == b"SRAT" || &table_sig == b"SLIT" {
+            // RSDT order is arbitrary. Copy the complete table before the
+            // next ACPI mapping reuses the same virtual addresses.
+            let base = acpi_map(table_phys, table_len) as *const u8;
+            let target = if &table_sig == b"SRAT" { &mut srat } else { &mut slit };
+            *target = unsafe { core::slice::from_raw_parts(base, table_len as usize) }.to_vec();
         } else if &table_sig == b"MCFG" {
-            let table_len = unsafe { core::ptr::addr_of!((*table).length).read_unaligned() };
             crate::serial_verbose_println!(
                 "  ACPI: MCFG found at phys {:#010x} (len={})",
                 table_phys,
@@ -202,6 +220,8 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
 
         acpi_unmap(ACPI_MAP_PAGES);
     }
+
+    crate::memory::numa::init(&srat, &slit);
 
     // Attach MCFG segments to acpi_info
     if let Some(ref mut info) = acpi_info {
@@ -294,6 +314,9 @@ fn validate_rsdp_checksum(rsdp: *const Rsdp) -> bool {
 fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
     let header_size = core::mem::size_of::<AcpiSdtHeader>() as u64;
 
+    if (table_len as u64) < header_size + 8 {
+        return None;
+    }
     // MADT has LAPIC address at offset 36 (header_size = 36 for SDT header)
     // Then flags at offset 40
     let lapic_address = unsafe { ((madt_virt + header_size) as *const u32).read_unaligned() };
@@ -314,14 +337,14 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         let entry_type = unsafe { (off as *const u8).read() };
         let entry_len = unsafe { ((off + 1) as *const u8).read() } as u64;
 
-        if entry_len < 2 {
-            break;
+        if entry_len < 2 || entry_len > entries_end - off {
+            return None;
         }
 
         match entry_type {
             MADT_LAPIC => {
                 if entry_len >= 8 {
-                    let acpi_id = unsafe { ((off + 2) as *const u8).read() };
+                    let acpi_id = unsafe { ((off + 2) as *const u8).read() } as u32;
                     let apic_id = unsafe { ((off + 3) as *const u8).read() };
                     let flags = unsafe { ((off + 4) as *const u32).read_unaligned() };
                     let enabled = flags & 1 != 0;
@@ -337,6 +360,20 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
                         apic_id,
                         enabled
                     );
+                }
+            }
+            MADT_X2APIC if entry_len >= 16 => {
+                let apic_id = unsafe { ((off + 4) as *const u32).read_unaligned() };
+                let flags = unsafe { ((off + 8) as *const u32).read_unaligned() };
+                let acpi_id = unsafe { ((off + 12) as *const u32).read_unaligned() };
+                // Some firmware describes even low APIC IDs with type 9.
+                // Our MMIO xAPIC cannot address ID 255 or above.
+                if apic_id < 255 {
+                    processors.push(ProcessorInfo {
+                        acpi_id,
+                        apic_id: apic_id as u8,
+                        enabled: flags & 1 != 0,
+                    });
                 }
             }
             MADT_IOAPIC => {

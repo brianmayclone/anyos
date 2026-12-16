@@ -259,6 +259,21 @@ pub fn array_push(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(current_len) = array_like_length(vm, &this_obj) else {
         return JsValue::Undefined;
     };
+    // A plain array cannot intercept these writes. Preserve the general
+    // algorithm for modified prototypes, descriptors and length overflow
+    // (an overflowing push can leave observable partial writes).
+    if let JsValue::Array(arr) = &this_obj {
+        let mut arr = arr.borrow_mut();
+        if vm.plain_array(&arr)
+            && current_len == arr.len()
+            && current_len.checked_add(args.len()).is_some_and(|n| n <= u32::MAX as usize)
+        {
+            for value in args {
+                arr.push(value.clone());
+            }
+            return JsValue::Number(arr.len() as f64);
+        }
+    }
     if !matches!(this_obj, JsValue::Array(_)) {
         let max_len = array_like_max_length_for(&this_obj);
         if current_len > max_len.saturating_sub(args.len()) {
@@ -556,7 +571,7 @@ pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
-fn sort_values_with_compare(vm: &mut Vm, values: &mut Vec<JsValue>, cmp: &JsValue) {
+pub(super) fn sort_values_with_compare(vm: &mut Vm, values: &mut Vec<JsValue>, cmp: &JsValue) {
     let len = values.len();
     if len < 2 {
         return;
@@ -882,6 +897,18 @@ pub fn array_includes(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn array_join(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(array) = this_array(vm) else { return join_elements(vm, args) };
+    let id = Rc::as_ptr(&array) as usize;
+    if vm.joining_arrays.contains(&id) {
+        return JsValue::String(String::new());
+    }
+    vm.joining_arrays.push(id);
+    let result = join_elements(vm, args);
+    vm.joining_arrays.pop();
+    result
+}
+
+fn join_elements(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !require_object_coercible(vm) {
         return JsValue::Undefined;
     }
@@ -1531,29 +1558,60 @@ pub fn array_concat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn array_flat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let depth = args.first().map(|v| v.to_number() as usize).unwrap_or(1);
-    if let Some(arr) = this_array(vm) {
-        let a = arr.borrow();
-        let dense = a.to_dense_vec();
-        let result = flatten_vec(&dense, depth);
-        JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(result))))
-    } else {
-        JsValue::new_array(Vec::new())
+    // The receiver may be an arguments object or another array-like. Nested
+    // values, in contrast, are flattened only if they are actual arrays.
+    let Some((source, length)) = this_array_like_len(vm) else { return JsValue::Undefined };
+    let depth = match args.first() {
+        None | Some(JsValue::Undefined) => 1,
+        Some(value) => to_number_vm(vm, value) as usize,
+    };
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
     }
-}
-
-fn flatten_vec(elements: &[JsValue], depth: usize) -> Vec<JsValue> {
-    let mut result = Vec::new();
-    for el in elements {
-        if depth > 0 {
-            if let JsValue::Array(a) = el {
-                let inner = a.borrow();
-                let dense = inner.to_dense_vec();
-                result.extend(flatten_vec(&dense, depth - 1));
-                continue;
-            }
+    let Some(result) = array_species_create(vm, &source, 0) else { return JsValue::Undefined };
+    // An explicit traversal stack avoids recursive native calls on deep arrays
+    // and lets us release each borrow before a getter executes JavaScript.
+    let sparse = concat_sparse_indices(vm, &source, length);
+    let mut stack = vec![(source, 0usize, length, depth, sparse)];
+    let mut output = 0usize;
+    while let Some((source, cursor, len, depth, sparse)) = stack.last_mut() {
+        let index = match sparse {
+            Some(indices) => indices.get(*cursor).copied(),
+            None => (*cursor < *len).then_some(*cursor),
+        };
+        let Some(index) = index else {
+            stack.pop();
+            continue;
+        };
+        *cursor += 1;
+        match array_like_has_index(vm, source, index) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => return JsValue::Undefined,
         }
-        result.push(el.clone());
+        let value = vm.get_property_invoking_getter(source, &alloc::format!("{index}"));
+        if let Some(exc) = vm.last_exception.take() {
+            vm.pending_exception = Some(exc);
+        }
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
+        }
+        if *depth > 0 && matches!(value, JsValue::Array(_)) {
+            let next_depth = *depth - 1;
+            if stack.len() >= 4096 {
+                let err = vm.make_range_error("Maximum flattening depth exceeded");
+                vm.throw_native(err);
+                return JsValue::Undefined;
+            }
+            let Some(len) = array_like_length(vm, &value) else { return JsValue::Undefined };
+            let sparse = concat_sparse_indices(vm, &value, len);
+            stack.push((value, 0, len, next_depth, sparse));
+        } else {
+            if !concat_define_result_index(vm, &result, output, value) {
+                return JsValue::Undefined;
+            }
+            output += 1;
+        }
     }
     result
 }
@@ -2181,7 +2239,7 @@ fn collect_iterable_for_array_from(vm: &mut Vm, source: &JsValue) -> Option<Vec<
 
 pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let source = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let map_fn = args.get(1).cloned();
+    let map_fn = args.get(1).filter(|arg| !arg.is_undefined()).cloned();
     let elements: Vec<JsValue> = match &source {
         JsValue::Array(a) => a.borrow().to_dense_vec(),
         JsValue::String(s) => s
@@ -2195,6 +2253,11 @@ pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::Object(obj) => {
             let tag = obj.borrow().internal_tag.clone();
             match tag.as_deref() {
+                Some(super::native_typed_array::TYPED_ARRAY_TAG) => {
+                    let obj = obj.borrow();
+                    let n = obj.get("length").to_number() as usize;
+                    (0..n).map_while(|i| super::native_typed_array::typed_array_get_index(&obj, i)).collect()
+                }
                 Some("__set__") | Some("Set") => {
                     if let JsValue::Array(items) = obj.borrow().get("__items") {
                         items.borrow().values_vec()
@@ -2245,7 +2308,9 @@ pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(callback) = map_fn {
         let mut result = Vec::with_capacity(elements.len());
         for (i, el) in elements.iter().enumerate() {
-            let val = call_callback(vm, &callback, &[el.clone(), JsValue::Number(i as f64)]);
+            let this = args.get(2).cloned().unwrap_or(JsValue::Undefined);
+            let val = call_callback_with_this(vm, &callback, &this, &[el.clone(), JsValue::Number(i as f64)]);
+            if vm.pending_exception.is_some() { return JsValue::Undefined; }
             result.push(val);
         }
         JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(result))))

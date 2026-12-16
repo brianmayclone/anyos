@@ -326,7 +326,7 @@ pub fn layout_grid(
             .map(|rows| rows.to_vec())
             .unwrap_or_else(|| vec![0; total_rows])
     } else {
-        resolve_row_heights(row_templates, auto_row, total_rows, &items)
+        resolve_row_heights(row_templates, auto_row, total_rows, row_gap, &items)
     };
 
     for item in &mut items {
@@ -501,7 +501,7 @@ fn relayout_subgrid_columns_if_needed(
         return;
     }
 
-    let child_ids: Vec<NodeId> = dom.get(node_id).children.iter().copied().collect();
+    let child_ids = &dom.get(node_id).children;
     let border2 = bx.border_width * 2;
     let inner_w = inherited_cols.iter().sum::<i32>()
         + inherited_col_gap * (inherited_cols.len().saturating_sub(1) as i32);
@@ -510,7 +510,7 @@ fn relayout_subgrid_columns_if_needed(
         dom,
         styles,
         pseudo,
-        &child_ids,
+        child_ids,
         inner_w.max(0),
         bx,
         images,
@@ -580,7 +580,7 @@ fn relayout_subgrid_rows_if_needed(
         return;
     }
 
-    let child_ids: Vec<NodeId> = dom.get(node_id).children.iter().copied().collect();
+    let child_ids = &dom.get(node_id).children;
     let border2 = bx.border_width * 2;
     let inner_w = (bx.width - bx.padding.left - bx.padding.right - border2).max(0);
     bx.children.clear();
@@ -588,7 +588,7 @@ fn relayout_subgrid_rows_if_needed(
         dom,
         styles,
         pseudo,
-        &child_ids,
+        child_ids,
         inner_w,
         bx,
         images,
@@ -1149,12 +1149,13 @@ fn resolve_col_widths(
     widths
 }
 
-/// Resolve row heights: use the template where given, otherwise take the
-/// maximum item height across all items in that row (content-sized).
+/// Size content tracks from single-row items, then distribute any
+/// additional space requested by progressively longer row spans.
 fn resolve_row_heights(
     templates: &[GridTrackSize],
     auto_track: &GridTrackSize,
     total_rows: usize,
+    row_gap: i32,
     items: &[GridItem],
 ) -> Vec<i32> {
     let track_for = |idx: usize| -> &GridTrackSize {
@@ -1187,41 +1188,66 @@ fn resolve_row_heights(
         }
     }
 
-    // Pass 2: content-size rows that are `auto`, `fr`, `MinContent`, or `MaxContent`.
+    let can_grow = |r| matches!(
+        track_for(r),
+        GridTrackSize::Auto
+            | GridTrackSize::Fr(_)
+            | GridTrackSize::MinContent
+            | GridTrackSize::MaxContent
+            | GridTrackSize::Subgrid
+            | GridTrackSize::Minmax { max_is_fr: true, .. }
+            | GridTrackSize::Minmax { max_px: -1, .. }
+    );
+
+    let mut spanning = Vec::new();
     for item in items {
-        let item_h = item.layout.as_ref().map(|b| b.height).unwrap_or(0);
-        // Distribute the item height evenly across its row span.
-        // For simplicity (sufficient for 99% of pages), attribute to the first row.
         let r = item.placed_row;
-        if r < total_rows {
-            match track_for(r) {
-                GridTrackSize::Auto
-                | GridTrackSize::Fr(_)
-                | GridTrackSize::MinContent
-                | GridTrackSize::MaxContent
-                | GridTrackSize::Subgrid => {
-                    if item_h > heights[r] {
-                        heights[r] = item_h;
-                    }
-                }
-                GridTrackSize::Minmax {
-                    min_px,
-                    max_is_fr: true,
-                    ..
-                }
-                | GridTrackSize::Minmax {
-                    min_px, max_px: -1, ..
-                } => {
-                    // fr or auto max — grow from content, respecting min floor
-                    if item_h > heights[r] {
-                        heights[r] = item_h.max(*min_px);
-                    }
-                }
-                _ => {}
-            }
+        let item_h = item.layout.as_ref().map(|b| b.height).unwrap_or(0);
+        if r >= total_rows || item_h <= 0 {
+            continue;
+        }
+        let span = item.span_rows.min(total_rows - r);
+        if span > 1 {
+            spanning.push((span, r, item_h));
+        } else if can_grow(r) {
+            heights[r] = heights[r].max(item_h);
         }
     }
+    if spanning.is_empty() {
+        return heights;
+    }
 
+    // Fixed tracks and gaps already cover part of the spanning item. For
+    // equal spans, plan all increases against the same heights so overlapping
+    // items cannot change the result when their source order is reversed.
+    spanning.sort_unstable_by_key(|&(span, _, _)| span);
+    let mut planned = vec![0; total_rows];
+    let mut group = spanning.as_slice();
+    while let Some(&(span, _, _)) = group.first() {
+        let count = group.partition_point(|&(n, _, _)| n == span);
+        for &(_, start, height) in &group[..count] {
+            let end = start + span;
+            let mut extra = height - tracks_total(&heights[start..end], row_gap);
+            if extra <= 0 {
+                continue;
+            }
+            let mut remaining = (start..end).filter(|&r| can_grow(r)).count() as i32;
+            for r in start..end {
+                if can_grow(r) {
+                    let share = extra / remaining;
+                    planned[r] = planned[r].max(share);
+                    remaining -= 1;
+                    extra -= share;
+                }
+            }
+        }
+        for &(_, start, _) in &group[..count] {
+            for r in start..start + span {
+                heights[r] += core::mem::take(&mut planned[r]);
+            }
+        }
+        group = &group[count..];
+    }
     heights
 }
 

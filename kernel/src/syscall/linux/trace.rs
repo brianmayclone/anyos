@@ -12,7 +12,7 @@ pub(super) fn set_enabled(enabled: bool) {
 }
 
 #[inline]
-fn enabled() -> bool {
+pub(super) fn enabled() -> bool {
     TRACE_ENABLED.load(Ordering::Relaxed)
 }
 

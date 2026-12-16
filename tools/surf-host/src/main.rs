@@ -22,6 +22,7 @@
 extern crate libfont;
 
 use eframe::egui;
+use libwebview::inline_svg::{apply_svg_inherited_color, raster_target};
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
@@ -36,7 +37,6 @@ const SURF_HOST_USER_AGENT: &str =
 const HOST_SYNC_WEB_FONT_LIMIT: usize = 6;
 const HOST_VIEWPORT_RENDER_PASS_LIMIT: usize = 128;
 const HOST_SCREENSHOT_TIMER_CALLBACK_BUDGET: usize = 64;
-const HOST_IFRAME_SNAPSHOT_SCRIPT_STEP_LIMIT: u64 = 500_000;
 
 // ── CLI args ─────────────────────────────────────────────────────────────────
 
@@ -47,9 +47,11 @@ struct Args {
     screenshot: Option<String>,
     fullpage: bool,
     bottom: bool,
+    audit_scroll: bool,
     click: Option<(i32, i32)>,
     eval_sources: Vec<String>,
     delay_ms: u64,
+    wait_for: Option<String>,
     y_range: Option<(u32, u32)>, // (start, end) in pixels
     minifb: bool,
     js_enabled: bool,
@@ -235,8 +237,10 @@ fn parse_args() -> Args {
         eprintln!(
             "  --bottom                  Capture the bottom viewport after laying out the page"
         );
+        eprintln!("  --audit-scroll            Check every viewport on the way down and back before a screenshot");
         eprintln!("  -y <start-end>            Capture Y range, e.g. -y 400-900");
         eprintln!("  --delay <ms>              Wait before screenshot (default: 0)");
+        eprintln!("  --wait-for <selector>     Wait up to --delay for a matching DOM element");
         eprintln!("  --width <px>              Viewport width (default: 1024)");
         eprintln!("  --height <px>             Viewport height (default: 768)");
         eprintln!("  --minifb                  Use the legacy minifb window instead of egui");
@@ -265,9 +269,11 @@ fn parse_args() -> Args {
         screenshot: None,
         fullpage: false,
         bottom: false,
+        audit_scroll: false,
         click: None,
         eval_sources: Vec::new(),
         delay_ms: 0,
+        wait_for: None,
         y_range: None,
         minifb: false,
         js_enabled: true,
@@ -285,6 +291,13 @@ fn parse_args() -> Args {
                     std::process::exit(1);
                 }));
             }
+            "--wait-for" => {
+                i += 1;
+                a.wait_for = Some(args.get(i).filter(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| {
+                    eprintln!("--wait-for requires a CSS selector");
+                    std::process::exit(1);
+                }));
+            }
             "--delay" | "-d" => {
                 i += 1;
                 a.delay_ms = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -293,6 +306,9 @@ fn parse_args() -> Args {
                 a.fullpage = true;
                 i += 1;
                 continue;
+            }
+            "--audit-scroll" => {
+                a.audit_scroll = true;
             }
             "--bottom" => {
                 a.bottom = true;
@@ -393,7 +409,7 @@ fn register_system_fonts(wv: &mut libwebview::WebView) {
         if let Ok(data) = std::fs::read(path) {
             if let Some(font_id) = libfont_client::load_data(&data) {
                 for &name in names {
-                    wv.register_web_font(name, font_id);
+                    wv.register_system_font(name, font_id);
                 }
                 return true;
             }
@@ -474,8 +490,9 @@ fn register_system_fonts(wv: &mut libwebview::WebView) {
 
     // Monospace fonts
     let mono_paths = [
-        "/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf",
+        // Include box drawing and block glyphs available in the guest mono font.
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
     ];
     let mono_names = &[
@@ -968,6 +985,7 @@ fn load_iframe_snapshots(
             }
             frames.push((
                 node_id,
+                src.to_owned(),
                 url,
                 w.max(1).min(1920) as u32,
                 h.max(1).min(1200) as u32,
@@ -977,7 +995,7 @@ fn load_iframe_snapshots(
     };
 
     let mut changed = false;
-    for (node_id, url, width, height) in frames {
+    for (node_id, src, url, width, height) in frames {
         let cache_key = format!("{}:{}", node_id, url);
         if !loaded_frames.insert(cache_key) {
             continue;
@@ -987,7 +1005,7 @@ fn load_iframe_snapshots(
             "[surf-host] loading iframe snapshot: node={} {}x{} {}",
             node_id, width, height, url
         );
-        if let Some((pixels, w, h)) = render_iframe_snapshot(
+        if let Some((pixels, w, h, frame)) = render_iframe_snapshot(
             &url,
             width,
             height,
@@ -997,6 +1015,9 @@ fn load_iframe_snapshots(
             cookies,
         ) {
             wv.add_image(&image_key, pixels, w, h);
+            if wv.attach_child_frame(node_id, src.trim(), &url, frame) {
+                eprintln!("[surf-host] attached live same-origin frame {node_id}");
+            }
             changed = true;
         }
     }
@@ -1062,11 +1083,11 @@ fn render_iframe_snapshot(
     image_backend: ImageBackend,
     load_web_fonts: bool,
     cookies: &mut HostCookieJar,
-) -> Option<(Vec<u32>, u32, u32)> {
+) -> Option<(Vec<u32>, u32, u32, Box<libwebview::WebView>)> {
     let width = width.max(1);
     let height = height.max(1);
     let (html, base_url) = fetch_page(url, cookies);
-    let mut frame = libwebview::WebView::new(width, height);
+    let mut frame = libwebview::WebView::new_headless(width, height);
     frame.set_url(&base_url);
     if let Some(cookie_hdr) = cookies.cookie_header_for_url(&base_url) {
         frame.js_runtime().set_cookies(&cookie_hdr);
@@ -1078,11 +1099,7 @@ fn render_iframe_snapshot(
             &mut frame,
             &base_url,
             cookies,
-            libwebview::js::ScriptExecutionLimits {
-                max_scripts: 256,
-                max_script_bytes: None,
-                step_limit: Some(HOST_IFRAME_SNAPSHOT_SCRIPT_STEP_LIMIT),
-            },
+            libwebview::js::ScriptExecutionLimits::for_child_document(256),
         ) {
             frame.relayout();
         }
@@ -1100,6 +1117,12 @@ fn render_iframe_snapshot(
         frame.add_image(&image.src_attr, image.pixels, image.width, image.height);
     }
     frame.relayout();
+    let decode = match image_backend {
+        ImageBackend::Host => |data: &[u8]| decode_svg(data, ImageBackend::Host),
+        ImageBackend::Anyos => |data: &[u8]| decode_svg(data, ImageBackend::Anyos),
+    };
+    frame.set_frame_svg_renderer(frame_svg_markup, decode);
+    frame.refresh_frame_svgs();
     let mut pending_tiles = true;
     let mut passes = 0usize;
     while pending_tiles && passes < HOST_VIEWPORT_RENDER_PASS_LIMIT {
@@ -1108,7 +1131,7 @@ fn render_iframe_snapshot(
     }
     let mut pixels = vec![0xFFFFFFFFu32; (width * height) as usize];
     extract_pixels(&frame, &mut pixels, width as usize, height as usize, 0);
-    Some((pixels, width, height))
+    Some((pixels, width, height, Box::new(frame)))
 }
 
 // ── egui host shell ─────────────────────────────────────────────────────────
@@ -1808,6 +1831,7 @@ fn dom_node_label(dom: &libwebview::dom::Dom, node_id: usize) -> String {
             }
             s
         }
+        libwebview::dom::NodeType::Comment(_) => String::from("#comment"),
         libwebview::dom::NodeType::Text(text) => {
             let preview: String = text.trim().chars().take(32).collect();
             if preview.is_empty() {
@@ -1946,7 +1970,10 @@ fn main() {
         let mut results = pending.drain();
         results.sort_by(|a, b| b.node_id.cmp(&a.node_id));
         wv.relayout();
-        let capture_window = if args.fullpage {
+        if args.bottom || args.audit_scroll || args.fullpage {
+            finish_document_layout(&mut wv);
+        }
+        let capture_window = if args.fullpage || args.audit_scroll {
             None
         } else if let Some((y_start, y_end)) = args.y_range {
             Some((y_start as i32, y_end as i32))
@@ -2077,7 +2104,10 @@ fn main() {
                 render_viewport_bounded(&mut wv, 0, "after eval");
             }
         }
-        if args.delay_ms > 0 {
+        // Observe the actual DOM independently of page scripts and timers.
+        // On timeout save the current screenshot as diagnostic evidence.
+        let mut matched = args.wait_for.is_none();
+        if args.delay_ms > 0 || !matched {
             eprintln!(
                 "[surf-host] waiting {}ms before screenshot (running timers)...",
                 args.delay_ms
@@ -2086,9 +2116,28 @@ fn main() {
             // callbacks fire (e.g. boot sequences, animations).
             let run_screenshot_timers =
                 std::env::var_os("SURF_HOST_SKIP_SCREENSHOT_TIMERS").is_none();
-            let step = 50u64;
+            let realtime = args.wait_for.is_some() || std::env::var_os("SURF_HOST_REALTIME").is_some();
+            let start = Instant::now();
             let mut waited = 0u64;
-            while waited < args.delay_ms {
+            let mut next_probe = 0u64;
+            loop {
+                let elapsed = if realtime { start.elapsed().as_millis() as u64 } else { waited };
+                if let Some(selector) = &args.wait_for {
+                    if elapsed >= next_probe || elapsed >= args.delay_ms {
+                        if wv.dom().and_then(|dom| libwebview::js::query_selector(dom, selector)).is_some() {
+                            matched = true;
+                            eprintln!("[surf-host] selector matched after {elapsed}ms: {selector}");
+                            break;
+                        }
+                        next_probe = elapsed.saturating_add(100);
+                    }
+                }
+                if elapsed >= args.delay_ms { break; }
+                let step = if realtime {
+                    let target = Duration::from_millis(waited + 16);
+                    std::thread::sleep(target.saturating_sub(start.elapsed()));
+                    (start.elapsed().as_millis() as u64).saturating_sub(waited)
+                } else { 50 };
                 if run_screenshot_timers && wv.has_pending_js_work() {
                     wv.run_timers_with_budget(step, HOST_SCREENSHOT_TIMER_CALLBACK_BUDGET);
                     if let Some(abs) = apply_host_js_mutations(&mut wv, &current_url, &mut cookies)
@@ -2109,10 +2158,17 @@ fn main() {
                         wv.relayout();
                     }
                 }
+                // A timer can insert or navigate a frame. Attach it before
+                // the next callback so the document and its handlers are live.
+                if load_iframe_snapshots(&mut wv, &current_url, args.js_enabled,
+                    args.image_backend, args.load_web_fonts, &mut cookies, &mut loaded_frames) {
+                    wv.relayout();
+                }
                 wv.tick_visual_only(step);
                 waited += step;
-                // Sleep a small amount to avoid 100% CPU
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                if !realtime {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
             }
             // Final relayout after timers
             wv.relayout();
@@ -2166,6 +2222,12 @@ fn main() {
                 );
             }
         }
+        if args.bottom || args.audit_scroll {
+            finish_document_layout(&mut wv);
+        }
+        if args.audit_scroll {
+            audit_scroll(&mut wv);
+        }
         extract_pixels(&wv, &mut framebuffer, width as usize, height as usize, 0);
         if let Some((y_start, y_end)) = args.y_range {
             save_range_screenshot(&mut wv, width, y_start, y_end, path);
@@ -2191,6 +2253,10 @@ fn main() {
             save_screenshot(&framebuffer, width, height, path);
         }
         eprintln!("[surf-host] screenshot saved: {}", path);
+        if !matched {
+            eprintln!("[surf-host] timed out waiting for selector: {}", args.wait_for.as_deref().unwrap_or(""));
+            std::process::exit(2);
+        }
         return;
     }
 
@@ -2769,6 +2835,48 @@ fn pump_deferred_layout(wv: &mut libwebview::WebView, scroll_y: i32) {
     }
 }
 
+/// A bottom capture needs the true end, including any newly revealed prefix.
+fn finish_document_layout(wv: &mut libwebview::WebView) {
+    for _ in 0..32 {
+        if !wv.deferred_layout_upgrade_needed(wv.total_height()) {
+            return;
+        }
+        wv.upgrade_deferred_layout();
+    }
+    panic!("progressive document height did not converge");
+}
+
+/// Count unavailable tile pixels separately from intentional white content.
+/// This times the first scroll render only. Network, initial layout and the
+/// compositor are outside the measurement.
+fn audit_scroll(wv: &mut libwebview::WebView) {
+    let h = wv.viewport_height().max(1) as i32;
+    let end = (wv.total_height() - h).max(0);
+    let step = (h / 7).max(1) as usize;
+    let mut samples = Vec::new();
+    let mut missing = 0;
+    let path = (0..end).step_by(step).chain([end]).chain((0..end).step_by(step).rev());
+    for y in path {
+        let start = std::time::Instant::now();
+        wv.scroll_view().set_state(y as u32);
+        wv.render_scroll_frame_at(y);
+        samples.push(start.elapsed().as_micros());
+        if !wv.viewport_has_pixels(y) {
+            if missing < 5 {
+                eprintln!("[scroll] missing tile at y={y}");
+            }
+            missing += 1;
+        }
+    }
+    samples.sort_unstable();
+    let n = samples.len();
+    eprintln!(
+        "[scroll] doc_h={} frames={} missing={} p50={}us p95={}us max={}us",
+        wv.total_height(), n, missing, samples[n/2], samples[n*95/100], samples[n-1]
+    );
+    assert_eq!(missing, 0, "missing tile after scroll");
+}
+
 /// Save a screenshot of a specific Y range of the document.
 fn save_range_screenshot(
     wv: &mut libwebview::WebView,
@@ -2783,27 +2891,22 @@ fn save_range_screenshot(
         y_start, y_end, range_h
     );
 
-    // Ensure tiles exist for the requested range
-    let viewport_h = wv.viewport_height().max(256);
-    let mut y = y_start as i32;
-    while y < y_end as i32 {
-        pump_deferred_layout(wv, y);
-        let mut pending = true;
-        while pending {
-            pending = wv.render_viewport_at(y);
+    // Copy each rendered strip before the next layout pass invalidates it
+    // or a long page evicts the upper rows from the bounded tile cache.
+    let viewport_h = wv.viewport_height().max(1);
+    let mut fb = vec![0xFFFFFFFFu32; width as usize * range_h as usize];
+    let mut y = y_start;
+    while y < y_end {
+        pump_deferred_layout(wv, y as i32);
+        if y >= wv.total_height().max(1) as u32 {
+            break;
         }
-        y += viewport_h as i32;
+        let strip = viewport_h.min(y_end - y);
+        let offset = (y - y_start) as usize * width as usize;
+        render_viewport_bounded(wv, y as i32, "strip screenshot");
+        extract_pixels(wv, &mut fb[offset..], width as usize, strip as usize, y as i32);
+        y += strip;
     }
-
-    // Render into a buffer sized to the range, scrolled to y_start
-    let mut fb = vec![0xFFFFFFFFu32; (width * range_h) as usize];
-    extract_pixels(
-        wv,
-        &mut fb,
-        width as usize,
-        range_h as usize,
-        y_start as i32,
-    );
     save_screenshot(&fb, width, range_h, path);
 }
 
@@ -2815,26 +2918,7 @@ fn save_fullpage_screenshot(wv: &mut libwebview::WebView, width: u32, path: &str
     const FULLPAGE_MAX_H: u32 = 65536;
     let viewport_h = wv.viewport_height();
 
-    // Render all tile rows by scrolling through the entire document.
-    // render_viewport creates tiles incrementally (max 2 per call),
-    // so we call it repeatedly until all tiles are generated. The document
-    // height grows while the progressive layout budget is upgraded, so
-    // re-read it every step.
-    let step = viewport_h.max(256) as i32;
-    let mut y = 0i32;
-    loop {
-        pump_deferred_layout(wv, y);
-        let doc_h_now = (wv.total_height().max(1) as u32).min(FULLPAGE_MAX_H);
-        if y >= doc_h_now as i32 {
-            break;
-        }
-        let mut pending = true;
-        while pending {
-            pending = wv.render_viewport_at(y);
-        }
-        y += step;
-    }
-
+    finish_document_layout(wv);
     let full_h = wv.total_height().max(1) as u32;
     let doc_h = full_h.min(FULLPAGE_MAX_H);
     if full_h > doc_h {
@@ -2848,9 +2932,7 @@ fn save_fullpage_screenshot(wv: &mut libwebview::WebView, width: u32, path: &str
         width, doc_h, viewport_h
     );
 
-    let mut fb = vec![0xFFFFFFFFu32; (width * doc_h) as usize];
-    extract_pixels(wv, &mut fb, width as usize, doc_h as usize, 0);
-    save_screenshot(&fb, width, doc_h, path);
+    save_range_screenshot(wv, width, 0, doc_h, path);
 }
 
 // ── Fetch helpers ────────────────────────────────────────────────────────────
@@ -2898,7 +2980,7 @@ fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
             .set("User-Agent", SURF_HOST_USER_AGENT)
             .set(
                 "Accept",
-                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/webp,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8",
             )
             .set("Accept-Language", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7")
             .set("Upgrade-Insecure-Requests", "1")
@@ -3218,6 +3300,9 @@ pub fn resolve_url(base: &str, relative: &str) -> String {
         }
         return format!("{}{}", base, relative);
     }
+    // A client-side route like index.html#/home never changes the
+    // directory used to resolve relative scripts, stylesheets or images.
+    let base = base.split(['?', '#']).next().unwrap_or(base);
     if relative.starts_with('/') {
         if base.starts_with("file://") {
             if let Ok(root) = std::env::var("SURF_WEB_ROOT") {
@@ -3506,6 +3591,7 @@ fn debug_dump_boxes(
             let node = dom.get(node_id);
             let tag = match &node.node_type {
                 NodeType::Element { tag, .. } => String::from(tag.tag_name()),
+                NodeType::Comment(_) => String::from("#comment"),
                 NodeType::Text(_) => String::from("#text"),
             };
             let class_attr = dom.attr(node_id, "class").unwrap_or("");
@@ -4262,6 +4348,44 @@ fn load_resources(
     }
 }
 
+fn frame_svg_markup(dom: &Dom, id: usize, color: Option<u32>) -> Option<String> {
+    let NodeType::Element { attrs, .. } = &dom.get(id).node_type else { return None };
+    let inner = inline_svg_inner_markup(dom, id)?;
+    let attrs = attrs.iter().map(|a| (a.name.clone(),a.value.clone())).collect::<Vec<_>>();
+    let markup = apply_svg_inherited_color(reconstruct_inline_svg(&attrs, &inner), color);
+    if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+        eprintln!("[frame] inline SVG id={id} bytes={}", markup.len());
+    }
+    Some(markup)
+}
+
+fn reconstruct_inline_svg(attrs: &[(String,String)], inner: &str) -> String {
+    // Reconstruct full SVG markup from the stored inner content and attributes.
+    let mut svg_markup = String::from("<svg");
+    for (name, value) in attrs {
+        svg_markup.push(' ');
+        svg_markup.push_str(canonical_svg_attr_name(name));
+        svg_markup.push_str("=\"");
+        // Escape attribute value quotes.
+        for ch in value.chars() {
+            if ch == '"' {
+                svg_markup.push_str("&quot;");
+            } else {
+                svg_markup.push(ch);
+            }
+        }
+        svg_markup.push('"');
+    }
+    // Ensure SVG namespace is present so resvg parses it correctly.
+    if !attrs.iter().any(|(n, _)| n == "xmlns") {
+        svg_markup.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+    }
+    svg_markup.push('>');
+    svg_markup.push_str(inner);
+    svg_markup.push_str("</svg>");
+    svg_markup
+}
+
 fn rasterize_inline_svgs(
     wv: &mut libwebview::WebView,
     base_url: &str,
@@ -4296,29 +4420,7 @@ fn rasterize_inline_svgs(
 
     let mut rasterized_any = false;
     for (node_id, inner, attrs) in &svg_nodes {
-        // Reconstruct full SVG markup from the stored inner content and attributes.
-        let mut svg_markup = String::from("<svg");
-        for (name, value) in attrs {
-            svg_markup.push(' ');
-            svg_markup.push_str(canonical_svg_attr_name(name));
-            svg_markup.push_str("=\"");
-            // Escape attribute value quotes.
-            for ch in value.chars() {
-                if ch == '"' {
-                    svg_markup.push_str("&quot;");
-                } else {
-                    svg_markup.push(ch);
-                }
-            }
-            svg_markup.push('"');
-        }
-        // Ensure SVG namespace is present so resvg parses it correctly.
-        if !attrs.iter().any(|(n, _)| n == "xmlns") {
-            svg_markup.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
-        }
-        svg_markup.push('>');
-        svg_markup.push_str(inner);
-        svg_markup.push_str("</svg>");
+        let svg_markup = reconstruct_inline_svg(attrs, inner);
         let svg_markup = expand_external_svg_uses(&svg_markup, base_url);
         let svg_markup = apply_svg_inherited_color(
             svg_markup,
@@ -4335,7 +4437,8 @@ fn rasterize_inline_svgs(
             );
         }
 
-        if let Some((pixels, w, h)) = decode_svg(svg_markup.as_bytes(), image_backend) {
+        let target = raster_target(wv, *node_id);
+        if let Some((pixels, w, h)) = decode_svg_at_size(svg_markup.as_bytes(), image_backend, target) {
             // Key format: __svg_<node_id>__ — must match svg_inline_key() in layout/mod.rs
             let key = format!("__svg_{}__", node_id);
             eprintln!(
@@ -4412,7 +4515,7 @@ fn start_image_loading(
     base_url: &str,
     image_backend: ImageBackend,
 ) -> PendingImages {
-    let img_infos = {
+    let mut img_infos = {
         let dom = match wv.dom() {
             Some(d) => d,
             None => return PendingImages::empty(),
@@ -4482,27 +4585,35 @@ fn start_image_loading(
         return PendingImages::empty();
     }
 
-    eprintln!(
-        "[surf-host] loading {} images in parallel...",
-        img_infos.len()
-    );
+    // Long news pages may have hundreds of images. Limit the number of
+    // concurrent connections, decoder scratch buffers and native stacks.
+    let workers = img_infos.len().min(8);
+    eprintln!("[surf-host] loading {} images with {workers} workers", img_infos.len());
+    img_infos.sort_by_key(|info| info.5);
+    let pending = std::sync::Arc::new(std::sync::Mutex::new(img_infos.into_iter()));
     let (tx, rx) = mpsc::channel();
 
-    for (img_url, src_attr, tw, th, node_id, priority_y) in img_infos {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
+    let worker = move || {
+        loop {
+            // Release the queue lock before doing network I/O or decoding.
+            let item = pending.lock().unwrap().next();
+            let Some((img_url, src_attr, tw, th, node_id, priority_y)) = item else {
+                break;
+            };
             if let Some(img_data) = fetch_resource(&img_url) {
                 if let Some((pixels, w, h)) = decode_image_scaled(&img_data, tw, th, image_backend)
                 {
                     eprintln!("[surf-host]   image ready {}x{}: {}", w, h, src_attr);
-                    let _ = tx.send(ImageLoadResult {
+                    if tx.send(ImageLoadResult {
                         src_attr,
                         pixels,
                         width: w,
                         height: h,
                         node_id,
                         priority_y,
-                    });
+                    }).is_err() {
+                        break;
+                    }
                 } else if std::env::var_os("SURF_DEBUG_IMAGES").is_some() && priority_y < 1500 {
                     eprintln!(
                         "[surf-host]   image decode failed node={} y={} bytes={} src={}",
@@ -4518,9 +4629,21 @@ fn start_image_loading(
                     node_id, priority_y, src_attr
                 );
             }
-        });
+        }
+    };
+    for i in 0..workers {
+        if let Err(error) = std::thread::Builder::new()
+            .name(format!("image-{i}"))
+            .spawn(worker.clone())
+        {
+            eprintln!("[surf-host] could only start {i} image workers: {error}");
+            if i == 0 {
+                worker();
+            }
+            break;
+        }
     }
-    drop(tx); // Close sender so receiver knows when all threads finish
+    drop(worker);
 
     PendingImages {
         receiver: rx,
@@ -4560,72 +4683,54 @@ fn explicit_image_decode_hints(
 
 // ── JavaScript execution ────────────────────────────────────────────────────
 
-/// Register a synchronous HTTP handler so that fetch()/XHR inside JS
-/// can make real HTTP requests via ureq.
-fn register_http_handler(wv: &mut libwebview::WebView) {
-    use libjs::value::JsObject;
-    use libjs::JsValue;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    fn native_http_handler(_vm: &mut libjs::Vm, args: &[JsValue]) -> JsValue {
-        let method = args.get(0).map(|v| v.to_js_string()).unwrap_or_default();
-        let url = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
-        let _headers = args.get(2).map(|v| v.to_js_string()).unwrap_or_default();
-        let body = args.get(3).map(|v| v.to_js_string()).unwrap_or_default();
-
-        if url.is_empty() {
-            let mut obj = JsObject::new();
-            obj.set(String::from("status"), JsValue::Number(0.0));
-            obj.set(
-                String::from("statusText"),
-                JsValue::String(String::from("Empty URL")),
-            );
-            obj.set(String::from("body"), JsValue::String(String::new()));
-            return JsValue::Object(Rc::new(RefCell::new(obj)));
+/// The same credential-free Fetch/XHR contract as Surf. CORS filtering
+/// happens in libwebview. A callback performs only one network hop.
+fn script_request(
+    request: &libwebview::js::ScriptRequest,
+) -> Option<libwebview::js::ScriptResponse> {
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let mut send = agent
+        .request(&request.method, &request.url)
+        .set("User-Agent", SURF_HOST_USER_AGENT)
+        .timeout(Duration::from_secs(8));
+    if let Some(origin) = &request.origin {
+        send = send.set("Origin", origin);
+    }
+    for (name, value) in &request.headers {
+        send = send.set(name, value);
+    }
+    let result = if request.method == "POST" {
+        send.send_bytes(&request.body)
+    } else {
+        send.call()
+    };
+    let response = match result {
+        Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+        Err(error) => {
+            eprintln!("[js-http] transport error: {error}");
+            return None;
         }
-
-        eprintln!("[js-http] {} {}", method, url);
-        let result = if method == "POST" {
-            ureq::post(&url)
-                .set("User-Agent", SURF_HOST_USER_AGENT)
-                .set("Content-Type", "application/x-www-form-urlencoded")
-                .send_string(&body)
-        } else {
-            ureq::get(&url)
-                .set("User-Agent", SURF_HOST_USER_AGENT)
-                .call()
-        };
-
-        match result {
-            Ok(resp) => {
-                let status = resp.status() as f64;
-                let status_text = String::from(resp.status_text());
-                let resp_body = resp.into_string().unwrap_or_default();
-                let mut obj = JsObject::new();
-                obj.set(String::from("status"), JsValue::Number(status));
-                obj.set(String::from("statusText"), JsValue::String(status_text));
-                obj.set(String::from("body"), JsValue::String(resp_body));
-                JsValue::Object(Rc::new(RefCell::new(obj)))
-            }
-            Err(e) => {
-                eprintln!("[js-http] error: {}", e);
-                let mut obj = JsObject::new();
-                obj.set(String::from("status"), JsValue::Number(0.0));
-                obj.set(
-                    String::from("statusText"),
-                    JsValue::String(format!("{}", e)),
-                );
-                obj.set(String::from("body"), JsValue::String(String::new()));
-                JsValue::Object(Rc::new(RefCell::new(obj)))
-            }
+    };
+    let mut headers = Vec::new();
+    let mut names = response.headers_names();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        for value in response.all(&name) {
+            headers.push((name.clone(), value.to_string()));
         }
     }
-
-    let handler = libjs::vm::native_fn("__http_handler", native_http_handler);
-    wv.js_runtime()
-        .engine()
-        .set_global("__http_handler", handler);
+    let status = response.status();
+    eprintln!(
+        "[js-http] {} {} status={}",
+        request.method, request.url, status
+    );
+    Some(libwebview::js::ScriptResponse {
+        status,
+        status_text: response.status_text().to_string(),
+        headers,
+        body: response.into_string().ok()?,
+    })
 }
 
 /// Collect all script entries from the DOM, fetch external scripts,
@@ -4794,7 +4899,7 @@ fn run_javascript(
     limits: libwebview::js::ScriptExecutionLimits,
 ) -> bool {
     // Register synchronous HTTP handler so fetch()/XHR work inside JS.
-    register_http_handler(wv);
+    wv.js_runtime().set_script_transport(base_url, script_request);
 
     // Collect script entries (inline + external) in document order.
     let entries = wv.script_entries();
@@ -4810,6 +4915,7 @@ fn run_javascript(
     let mut external_count = 0u32;
     let mut inline_count = 0u32;
 
+    let mut slots = Vec::new();
     for (idx, entry) in entries.iter().enumerate() {
         match entry {
             libwebview::js::ScriptEntry::Inline { text, mode } => {
@@ -4825,6 +4931,7 @@ fn run_javascript(
                     script_urls.push(None);
                     script_modes.push(mode.clone());
                 }
+                slots.push(Some(idx));
                 inline_count += 1;
             }
             libwebview::js::ScriptEntry::External { src: src_url, mode } => {
@@ -4841,6 +4948,7 @@ fn run_javascript(
                         }
                         script_urls.push(Some(full_url));
                         script_modes.push(mode.clone());
+                        slots.push(Some(idx));
                         external_count += 1;
                     } else {
                         eprintln!("[js]   not valid UTF-8, skipping");
@@ -4859,6 +4967,7 @@ fn run_javascript(
         external_count
     );
     prepend_debug_script(&mut scripts, &mut script_urls);
+    if slots.len() < scripts.len() { slots.insert(0, None); }
     patch_debug_event_target_errors(&mut scripts);
     patch_debug_gbar_dump_exception(&mut scripts);
     patch_debug_google_search_gate(&mut scripts);
@@ -4891,7 +5000,7 @@ fn run_javascript(
     }
 
     // Execute all scripts.
-    let changed = wv.execute_js_with_limits(&scripts, limits);
+    let changed = wv.execute_indexed_js(&scripts, limits, &slots);
     apply_host_js_mutations(wv, base_url, cookies);
 
     // Print console output.
@@ -5208,14 +5317,20 @@ fn is_svg(data: &[u8]) -> bool {
 }
 
 fn decode_svg(data: &[u8], image_backend: ImageBackend) -> Option<(Vec<u32>, u32, u32)> {
+    decode_svg_at_size(data, image_backend, None)
+}
+
+fn decode_svg_at_size(
+    data: &[u8], image_backend: ImageBackend, target: Option<(u32, u32)>,
+) -> Option<(Vec<u32>, u32, u32)> {
     if image_backend == ImageBackend::Anyos {
-        return decode_svg_libsvg(data);
+        return decode_svg_libsvg(data, target);
     }
     let tree = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default()).ok()?;
     let size = tree.size();
     let fallback_w = size.width() as u32;
     let fallback_h = size.height() as u32;
-    let (w, h) = svg_intrinsic_raster_size(data).unwrap_or((fallback_w, fallback_h));
+    let (w, h) = target.or_else(|| svg_intrinsic_raster_size(data)).unwrap_or((fallback_w, fallback_h));
     if w == 0 || h == 0 {
         return None;
     }
@@ -5253,8 +5368,8 @@ fn decode_svg(data: &[u8], image_backend: ImageBackend) -> Option<(Vec<u32>, u32
     Some((pixels, rw, rh))
 }
 
-fn decode_svg_libsvg(data: &[u8]) -> Option<(Vec<u32>, u32, u32)> {
-    let (w, h) = svg_intrinsic_raster_size(data)
+fn decode_svg_libsvg(data: &[u8], target: Option<(u32, u32)>) -> Option<(Vec<u32>, u32, u32)> {
+    let (w, h) = target.or_else(|| svg_intrinsic_raster_size(data))
         .or_else(|| {
             let mut out_w = 0.0f32;
             let mut out_h = 0.0f32;
@@ -5302,65 +5417,6 @@ fn cap_svg_raster_size(w: u32, h: u32) -> (u32, u32) {
     )
 }
 
-fn apply_svg_inherited_color(svg: String, color: Option<u32>) -> String {
-    let Some(color) = color else {
-        return substitute_css_vars(svg, "#000000");
-    };
-    let rgb = color & 0x00FF_FFFF;
-    let hex = format!("#{:06x}", rgb);
-    let mut out = svg
-        .replace("currentColor", &hex)
-        .replace("currentcolor", &hex);
-    out = substitute_css_vars(out, &hex);
-    out = inject_svg_root_color(&out, &hex);
-    inject_default_svg_fill(&out, &hex)
-}
-
-/// Replace `var(--name [, fallback])` occurrences with `replacement`.
-/// libsvg/resvg both stumble on CSS custom properties inside fill/stroke.
-fn substitute_css_vars(svg: String, replacement: &str) -> String {
-    if !svg.contains("var(") && !svg.contains("VAR(") {
-        return svg;
-    }
-    let mut out = String::with_capacity(svg.len());
-    let bytes = svg.as_bytes();
-    let mut i = 0usize;
-    let mut copy_from = 0usize;
-    while i + 4 <= bytes.len() {
-        if (bytes[i] == b'v' || bytes[i] == b'V')
-            && (bytes[i + 1] == b'a' || bytes[i + 1] == b'A')
-            && (bytes[i + 2] == b'r' || bytes[i + 2] == b'R')
-            && bytes[i + 3] == b'('
-        {
-            let mut depth = 1i32;
-            let mut j = i + 4;
-            while j < bytes.len() {
-                match bytes[j] {
-                    b'(' => depth += 1,
-                    b')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                j += 1;
-            }
-            if j < bytes.len() {
-                out.push_str(&svg[copy_from..i]);
-                out.push_str(replacement);
-                i = j + 1;
-                copy_from = i;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out.push_str(&svg[copy_from..]);
-    out
-}
-
 fn inline_svg_inner_markup(dom: &Dom, node_id: usize) -> Option<String> {
     let node = dom.nodes.get(node_id)?;
 
@@ -5374,16 +5430,18 @@ fn inline_svg_inner_markup(dom: &Dom, node_id: usize) -> Option<String> {
 
     let mut out = String::new();
     for &child_id in &node.children {
-        serialize_svg_dom_node(dom, child_id, &mut out);
+        serialize_svg_dom_node(dom, child_id, &mut out, 0);
     }
     (!out.trim().is_empty()).then_some(out)
 }
 
-fn serialize_svg_dom_node(dom: &Dom, node_id: usize, out: &mut String) {
+fn serialize_svg_dom_node(dom: &Dom, node_id: usize, out: &mut String, depth: usize) {
+    if depth >= 128 { return; }
     let Some(node) = dom.nodes.get(node_id) else {
         return;
     };
     match &node.node_type {
+        NodeType::Comment(_) => {}
         NodeType::Text(text) => escape_xml_text_into(text, out),
         NodeType::Element { tag, attrs } => {
             let name = dom
@@ -5404,7 +5462,7 @@ fn serialize_svg_dom_node(dom: &Dom, node_id: usize, out: &mut String) {
             }
             out.push('>');
             for &child_id in &node.children {
-                serialize_svg_dom_node(dom, child_id, out);
+                serialize_svg_dom_node(dom, child_id, out, depth + 1);
             }
             out.push_str("</");
             out.push_str(name);
@@ -5422,75 +5480,6 @@ fn escape_xml_text_into(value: &str, out: &mut String) {
             _ => out.push(ch),
         }
     }
-}
-
-fn inject_svg_root_color(svg: &str, hex: &str) -> String {
-    let Some(svg_start) = svg.find("<svg") else {
-        return String::from(svg);
-    };
-    let Some(tag_end_rel) = svg[svg_start..].find('>') else {
-        return String::from(svg);
-    };
-    let tag_end = svg_start + tag_end_rel;
-    let tag = &svg[svg_start..tag_end];
-    if tag.contains(" style=") || tag.contains(" color=") || tag.contains("color:") {
-        return String::from(svg);
-    }
-    let mut out = String::with_capacity(svg.len() + hex.len() + 22);
-    out.push_str(&svg[..tag_end]);
-    out.push_str(" style=\"color:");
-    out.push_str(hex);
-    out.push_str("\"");
-    out.push_str(&svg[tag_end..]);
-    out
-}
-
-fn inject_default_svg_fill(svg: &str, hex: &str) -> String {
-    let mut out = String::with_capacity(svg.len() + 32);
-    let mut cursor = 0usize;
-    while let Some(rel_start) = svg[cursor..].find('<') {
-        let start = cursor + rel_start;
-        out.push_str(&svg[cursor..start]);
-        let Some(rel_end) = svg[start..].find('>') else {
-            out.push_str(&svg[start..]);
-            return out;
-        };
-        let end = start + rel_end;
-        let tag = &svg[start..end];
-        if svg_tag_allows_default_fill(tag)
-            && !tag.contains(" fill=")
-            && !tag.contains("fill:")
-            && !tag.contains(" stroke=")
-        {
-            let trimmed_len = tag.trim_end().len();
-            if tag[..trimmed_len].ends_with('/') {
-                out.push_str(&tag[..trimmed_len - 1]);
-                out.push_str(" fill=\"");
-                out.push_str(hex);
-                out.push('"');
-                out.push_str(&tag[trimmed_len - 1..]);
-            } else {
-                out.push_str(tag);
-                out.push_str(" fill=\"");
-                out.push_str(hex);
-                out.push('"');
-            }
-        } else {
-            out.push_str(tag);
-        }
-        out.push('>');
-        cursor = end + 1;
-    }
-    out.push_str(&svg[cursor..]);
-    out
-}
-
-fn svg_tag_allows_default_fill(tag: &str) -> bool {
-    let name = svg_tag_name(tag);
-    matches!(
-        name.as_deref(),
-        Some("path" | "rect" | "circle" | "ellipse" | "polygon" | "polyline")
-    )
 }
 
 fn expand_external_svg_uses(svg: &str, base_url: &str) -> String {

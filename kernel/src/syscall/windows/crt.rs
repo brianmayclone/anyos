@@ -443,14 +443,16 @@ pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
     let mut argi = 0usize;
     let mut next = |argi: &mut usize| -> u64 {
         let v = if valist != 0 {
-            read_user_u64(valist + (*argi as u64) * 8).unwrap_or(0)
+            valist.checked_add((*argi as u64) * 8).and_then(read_user_u64).unwrap_or(0)
         } else {
             0
         };
         *argi += 1;
         v
     };
-    while i < chars.len() {
+    // Bound guest-controlled field widths, precisions and total output.
+    const MAX_FIELD: usize = 65536;
+    while i < chars.len() && out.len() < MAX_FIELD {
         let c = chars[i];
         if c != '%' {
             out.push(c);
@@ -480,12 +482,14 @@ pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
         let mut width = 0usize;
         let mut have_width = false;
         if chars.get(i) == Some(&'*') {
-            width = next(&mut argi) as i32 as usize;
+            let signed = next(&mut argi) as i32;
+            left |= signed < 0;
+            width = (signed.unsigned_abs() as usize).min(MAX_FIELD);
             have_width = true;
             i += 1;
         } else {
             while let Some(d) = chars.get(i).and_then(|c| c.to_digit(10)) {
-                width = width * 10 + d as usize;
+                width = (width * 10 + d as usize).min(MAX_FIELD);
                 have_width = true;
                 i += 1;
             }
@@ -496,11 +500,11 @@ pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
             i += 1;
             let mut p = 0usize;
             if chars.get(i) == Some(&'*') {
-                p = next(&mut argi) as i32 as usize;
+                p = (next(&mut argi) as i32 as usize).min(MAX_FIELD);
                 i += 1;
             } else {
                 while let Some(d) = chars.get(i).and_then(|c| c.to_digit(10)) {
-                    p = p * 10 + d as usize;
+                    p = (p * 10 + d as usize).min(MAX_FIELD);
                     i += 1;
                 }
             }

@@ -68,7 +68,12 @@ fn promise_reject_value(vm: &mut Vm, value: JsValue) -> JsValue {
     value
 }
 
-fn make_native_constructor(
+pub(super) fn illegal_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    vm.throw_native(vm.make_type_error("Illegal constructor"));
+    JsValue::Undefined
+}
+
+pub(super) fn make_native_constructor(
     vm: &Vm,
     name: &str,
     native: fn(&mut Vm, &[JsValue]) -> JsValue,
@@ -282,6 +287,67 @@ pub fn make_window(
         native_fn("removeEventListener", win_noop),
     );
     nav.set_property(String::from("serviceWorker"), service_worker);
+    // Surf has no embedded PDF viewer or registered browser plug-ins.
+    nav.set_property("pdfViewerEnabled".into(), JsValue::Bool(false));
+    for (name, attribute) in [("PluginArray", "plugins"), ("MimeTypeArray", "mimeTypes")] {
+        let ctor = make_native_constructor(vm, name, illegal_constructor, None);
+        let collection = JsValue::new_object();
+        if let (JsValue::Object(instance), JsValue::Object(proto)) =
+            (&collection, vm.get_property_with_proto(&ctor, "prototype"))
+        {
+            instance.borrow_mut().prototype = Some(proto.clone());
+            let mut proto = proto.borrow_mut();
+            proto.set("length".into(), JsValue::Number(0.0));
+            for method in ["item", "namedItem"] {
+                proto.set(method.into(), native_fn(method, |_, _| JsValue::Null));
+            }
+            if attribute == "plugins" {
+                proto.set("refresh".into(), native_fn("refresh", win_noop));
+            }
+            proto.set(
+                native_symbol::WELL_KNOWN_ITERATOR.into(),
+                native_fn("[Symbol.iterator]", |vm, _| {
+                    vm.make_internal_iterator(Vec::new())
+                }),
+            );
+        }
+        obj.set(name.into(), ctor);
+        nav.set_property(attribute.into(), collection);
+    }
+    // Web IDL attributes are getters on Navigator.prototype. Preserve the
+    // same values for ordinary reads and descriptor.get.call(navigator).
+    let navigator_ctor = make_native_constructor(vm, "Navigator", illegal_constructor, None);
+    if let (JsValue::Object(instance), JsValue::Object(proto)) = (
+        &nav,
+        vm.get_property_with_proto(&navigator_ctor, "prototype"),
+    ) {
+        let mut instance = instance.borrow_mut();
+        instance.prototype = Some(proto.clone());
+        instance.internal_tag = Some("Navigator".into());
+        let mut proto = proto.borrow_mut();
+        for (name, attr) in core::mem::take(&mut instance.properties) {
+            if attr.value.is_function() {
+                proto.set(name, attr.value);
+                continue;
+            }
+            let getter = native_fn(&alloc::format!("get {name}"), |vm, args| {
+                if !matches!(&vm.current_this, JsValue::Object(this)
+                    if this.borrow().internal_tag.as_deref() == Some("Navigator"))
+                {
+                    vm.throw_native(vm.make_type_error("Illegal invocation"));
+                    return JsValue::Undefined;
+                }
+                args.first().cloned().unwrap_or(JsValue::Undefined)
+            });
+            if let JsValue::Function(f) = &getter {
+                f.borrow_mut().bound_args.push(attr.value);
+            }
+            proto
+                .properties
+                .insert(name, Property::accessor(Some(getter), None));
+        }
+    }
+    obj.set(String::from("Navigator"), navigator_ctor);
     obj.set(String::from("navigator"), nav);
 
     let chrome = JsValue::new_object();
@@ -437,7 +503,6 @@ pub fn make_window(
         String::from("fetch"),
         native_fn("fetch", fetch::native_fetch),
     );
-    obj.set(String::from("XMLHttpRequest"), xhr::make_xhr_constructor());
     obj.set(String::from("Headers"), fetch::make_headers_constructor());
     obj.set(String::from("Request"), fetch::make_request_constructor());
     obj.set(String::from("Response"), fetch::make_response_constructor());
@@ -508,6 +573,7 @@ pub fn make_window(
         String::from("clearMeasures"),
         native_fn("clearMeasures", win_performance_clear_measures),
     );
+    perf.set_hidden_property("__clockOrigin".into(), JsValue::Number(monotonic_ms()));
     perf.set_property(String::from("timeOrigin"), JsValue::Number(0.0));
     obj.set(String::from("performance"), perf);
 
@@ -566,7 +632,7 @@ pub fn make_window(
     );
     obj.set(
         String::from("getSelection"),
-        native_fn("getSelection", win_get_selection),
+        native_fn("getSelection", super::selection::get_selection),
     );
     let css = JsValue::new_object();
     css.set_property(
@@ -605,20 +671,14 @@ pub fn make_window(
 
     // Event constructors (W3C DOM Events Level 3 / UIEvents / Pointer Events).
     let event_target_ctor = make_native_constructor(vm, "EventTarget", win_event_target, None);
-    if let JsValue::Function(func) = &event_target_ctor {
-        if let Some(proto) = func.borrow().prototype.clone() {
-            let proto_val = JsValue::Object(proto);
-            let add = native_fn("addEventListener", win_noop);
-            let remove = native_fn("removeEventListener", win_noop);
-            let dispatch = native_fn("dispatchEvent", |_, _| JsValue::Bool(true));
-            proto_val.set_property(String::from("addEventListener"), add.clone());
-            proto_val.set_property(String::from("removeEventListener"), remove.clone());
-            proto_val.set_property(String::from("dispatchEvent"), dispatch.clone());
-            proto_val.set_property(String::from("__shady_native_addEventListener"), add);
-            proto_val.set_property(String::from("__shady_native_removeEventListener"), remove);
-            proto_val.set_property(String::from("__shady_native_dispatchEvent"), dispatch);
-        }
+    let event_target_proto = match &event_target_ctor {
+        JsValue::Function(func) => func.borrow().prototype.clone(),
+        _ => None,
+    };
+    if let Some(proto) = &event_target_proto {
+        super::element::install_event_target(&mut proto.borrow_mut());
     }
+    xhr::install(vm, &mut obj, event_target_proto.clone());
     obj.set(String::from("EventTarget"), event_target_ctor);
     obj.set(String::from("Event"), native_ctor_fn("Event", win_event));
     obj.set(
@@ -650,10 +710,47 @@ pub fn make_window(
         native_ctor_fn("PointerEvent", win_pointer_event),
     );
 
-    // MessageChannel (W3C HTML §9.4 — used by React Scheduler for task deferral).
+    let port_ctor = make_native_constructor(
+        vm,
+        "MessagePort",
+        illegal_constructor,
+        event_target_proto.clone(),
+    );
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&port_ctor, "prototype") {
+        let mut proto = proto.borrow_mut();
+        super::event_target::install(&mut proto);
+        proto.set(
+            "postMessage".into(),
+            native_fn("postMessage", port_post_message),
+        );
+        proto.set("start".into(), native_fn("start", port_start));
+        proto.set("close".into(), native_fn("close", port_close));
+        proto.properties.insert(
+            "onmessage".into(),
+            Property::accessor(
+                Some(native_fn("get onmessage", |vm, _| {
+                    vm.current_this.get_property("__handler")
+                })),
+                Some(native_fn("set onmessage", |vm, args| {
+                    let callback = args
+                        .first()
+                        .filter(|v| v.is_function())
+                        .cloned()
+                        .unwrap_or(JsValue::Null);
+                    vm.current_this
+                        .set_hidden_property("__handler".into(), callback.clone());
+                    if callback.is_function() {
+                        port_start(vm, &[]);
+                    }
+                    JsValue::Undefined
+                })),
+            ),
+        );
+    }
+    obj.set("MessagePort".into(), port_ctor);
     obj.set(
-        String::from("MessageChannel"),
-        native_ctor_fn("MessageChannel", win_message_channel),
+        "MessageChannel".into(),
+        make_native_constructor(vm, "MessageChannel", win_message_channel, None),
     );
 
     // URL / misc.
@@ -703,6 +800,7 @@ pub fn make_window(
     abort_signal_ctor.set_property(String::from("any"), native_fn("any", win_abort_signal_any));
     obj.set(String::from("AbortSignal"), abort_signal_ctor);
     obj.set(String::from("Blob"), native_ctor_fn("Blob", win_blob));
+    obj.set("DOMTokenList".into(), super::classlist::token_list_constructor(vm));
     let dom_string_map_ctor = make_native_constructor(vm, "DOMStringMap", win_dom_ctor, None);
     obj.set(String::from("DOMStringMap"), dom_string_map_ctor);
     obj.set(
@@ -750,17 +848,20 @@ pub fn make_window(
         String::from("DOMParser"),
         native_ctor_fn("DOMParser", win_dom_parser),
     );
-    let crypto = JsValue::new_object();
-    crypto.set_property(
-        String::from("randomUUID"),
-        native_fn("randomUUID", win_get_request_uuid),
-    );
-    obj.set(String::from("crypto"), crypto);
+    let crypto_ctor = make_native_constructor(vm, "Crypto", illegal_constructor, None);
+    let mut crypto = JsObject::with_tag("Crypto");
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&crypto_ctor, "prototype") {
+        proto.borrow_mut().set("randomUUID".into(), native_fn("randomUUID", win_get_request_uuid));
+        proto.borrow_mut().set("getRandomValues".into(), native_fn("getRandomValues", get_random_values));
+        crypto.prototype = Some(proto);
+    }
+    obj.set("Crypto".into(), crypto_ctor);
+    obj.set("crypto".into(), JsValue::Object(Rc::new(RefCell::new(crypto))));
     obj.set(
         String::from("Image"),
         native_ctor_fn("Image", super::document::native_image_ctor),
     );
-    let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, None);
+    let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, event_target_proto);
     let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, None);
     let node_proto = match &node_ctor {
         JsValue::Function(func) => func.borrow().prototype.clone(),
@@ -787,6 +888,9 @@ pub fn make_window(
         JsValue::Function(func) => func.borrow().prototype.clone(),
         _ => None,
     };
+    if let Some(proto) = &character_data_proto {
+        super::element::populate_character_data_prototype(&mut proto.borrow_mut());
+    }
     let document_type_ctor =
         make_native_constructor(vm, "DocumentType", win_dom_ctor, node_proto.clone());
     let text_ctor = make_native_constructor(vm, "Text", win_dom_ctor, character_data_proto.clone());
@@ -805,7 +909,7 @@ pub fn make_window(
         super::element::populate_element_prototype(&proto_val);
     }
     let html_element_ctor =
-        make_native_constructor(vm, "HTMLElement", win_dom_ctor, element_proto.clone());
+        make_native_constructor(vm, "HTMLElement", super::element::components::html_constructor, element_proto.clone());
     let html_element_proto = match &html_element_ctor {
         JsValue::Function(func) => func.borrow().prototype.clone(),
         _ => element_proto.clone(),
@@ -980,34 +1084,22 @@ pub fn make_window(
         custom_element_registry_ctor,
     );
     obj.set(String::from("customElements"), custom_elements);
+    obj.set("CSSStyleDeclaration".into(), super::element::css_declaration_constructor(vm));
+    obj.set("CSSStyleSheet".into(), make_native_constructor(vm, "CSSStyleSheet", win_style_sheet_ctor, None));
+
+    obj.set("onhashchange".into(), JsValue::Null);
 
     // Set document.defaultView = window (after creation).
     let win = JsValue::Object(Rc::new(RefCell::new(obj)));
     let frames = JsValue::new_object();
     frames.set_property(String::from("length"), JsValue::Number(0.0));
-    let parent = JsValue::new_object();
-    parent.set_property(String::from("frames"), frames.clone());
-    parent.set_property(String::from("length"), JsValue::Number(0.0));
-    parent.set_property(String::from("frameElement"), JsValue::Null);
-    parent.set_property(String::from("__tcfapi"), native_fn("__tcfapi", win_tcfapi));
-    parent.set_property(String::from("__cmp"), native_fn("__cmp", win_cmp_stub));
-    parent.set_property(
-        String::from("__uspapi"),
-        native_fn("__uspapi", win_cmp_stub),
-    );
-    parent.set_property(String::from("__tcfapiLocator"), JsValue::new_object());
     win.set_property(String::from("frames"), frames);
     win.set_property(String::from("frameElement"), JsValue::Null);
     win.set_property(String::from("opener"), JsValue::Null);
     win.set_property(String::from("name"), JsValue::String(String::new()));
     win.set_property(String::from("length"), JsValue::Number(0.0));
-    win.set_property(String::from("__tcfapi"), native_fn("__tcfapi", win_tcfapi));
-    win.set_property(String::from("__cmp"), native_fn("__cmp", win_cmp_stub));
-    win.set_property(
-        String::from("__uspapi"),
-        native_fn("__uspapi", win_cmp_stub),
-    );
-    win.set_property(String::from("__tcfapiLocator"), JsValue::new_object());
+    // Consent management is supplied by the page. A preinstalled stub would
+    // intercept its initialization and report an invented consent state.
     // Top-level documents are their own parent/top. Exposing a detached stub
     // here breaks feature detection on sites that access helpers through
     // `window.top` / `window.parent`.
@@ -1115,7 +1207,7 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
     JsValue::Undefined
 }
 
-fn update_location_object(location: &JsValue, href: &str) {
+pub(super) fn update_location_object(location: &JsValue, href: &str) {
     let (protocol, hostname, host, port, pathname, search, hash, origin) =
         super::document::parse_location_fields(href);
     set_location_data(location, "href", JsValue::String(String::from(href)));
@@ -1207,20 +1299,10 @@ fn win_media_set_media_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn win_dom_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::new_object()
 }
-fn win_event_target(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let target = JsValue::new_object();
-    target.set_property(
-        String::from("addEventListener"),
-        native_fn("addEventListener", win_noop),
-    );
-    target.set_property(
-        String::from("removeEventListener"),
-        native_fn("removeEventListener", win_noop),
-    );
-    target.set_property(
-        String::from("dispatchEvent"),
-        native_fn("dispatchEvent", |_, _| JsValue::Bool(true)),
-    );
+fn win_event_target(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    // Preserve new.target's prototype when invoked through super().
+    let target = vm.current_this.clone();
+    target.set_hidden_property("__eventTargetListeners".into(), JsValue::new_object());
     target
 }
 
@@ -1280,7 +1362,9 @@ fn install_html_element_constructor(
                     );
                 }
                 "HTMLScriptElement" => {
-                    super::element::install_reflected_accessors_value(&proto_val, &["src", "text"]);
+                    super::element::install_reflected_accessors_value(
+                        &proto_val, &["src", "text", "noModule"],
+                    );
                 }
                 _ => {}
             }
@@ -1339,6 +1423,16 @@ fn attr_value_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+fn win_style_sheet_ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let sheet = vm.current_this.clone();
+    sheet.set_hidden_property("__sheetText".into(),JsValue::String(String::new()));
+    sheet.set_property("replaceSync".into(),native_fn("replaceSync", |vm,args| {
+        vm.current_this.set_hidden_property("__sheetText".into(),JsValue::String(arg_string(args,0)));
+        JsValue::Undefined
+    }));
+    sheet
+}
+
 fn win_custom_element_registry_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let registry = JsValue::new_object();
     registry.set_property(String::from("__entries"), JsValue::new_object());
@@ -1363,7 +1457,8 @@ fn win_custom_elements_define(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let ctor = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let entries = vm.current_this.get_property("__entries");
     if let JsValue::Object(obj) = entries {
-        obj.borrow_mut().set(name, ctor);
+        obj.borrow_mut().set(name.clone(), ctor);
+        super::element::components::upgrade_defined(vm,&name);
     }
     JsValue::Undefined
 }
@@ -1412,7 +1507,13 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let JsValue::Object(ref s) = style {
         let s_borrowed = s.borrow();
         for (key, prop) in &s_borrowed.properties {
-            obj.set(key.clone(), prop.value.clone());
+            // Inline declarations expose empty strings for unset properties.
+            // These must not hide values resolved from the DOM or defaults.
+            if let JsValue::String(value) = &prop.value {
+                if !value.is_empty() {
+                    obj.set(key.clone(), prop.value.clone());
+                }
+            }
         }
     }
 
@@ -1450,21 +1551,39 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
-    // Add getPropertyValue method.
-    obj.set(
-        String::from("getPropertyValue"),
-        native_fn("getPropertyValue", computed_get_property_value),
-    );
-    // setProperty (no-op for computed styles, but scripts expect it to exist).
-    obj.set(
-        String::from("setProperty"),
-        native_fn("setProperty", |_, _| JsValue::Undefined),
-    );
-    // removeProperty (no-op).
-    obj.set(
-        String::from("removeProperty"),
-        native_fn("removeProperty", |_, _| JsValue::String(String::new())),
-    );
+    // Computed width/height resolve auto and percentages after layout,
+    // including wrappers created by JS before they were attached to the DOM.
+    if let Some([_, _, w, h]) = super::element::committed_rect(vm, node_id) {
+        for (name, value) in [("width", w), ("height", h)] {
+            if !obj.get(name).to_js_string().ends_with("px") {
+                obj.set(String::from(name), JsValue::String(alloc::format!("{}px", value)));
+            }
+        }
+    }
+
+    // A framework may synchronously measure a new block before the UI
+    // receives the mutation. Auto-width blocks fill their containing block.
+    if !obj.get("width").to_js_string().ends_with("px")
+        && matches!(el.get_property("tagName").to_js_string().as_str(),
+            "DIV"|"MAIN"|"SECTION"|"ARTICLE"|"BODY"|"HTML"|"HEADER"|"FOOTER") {
+        let mut ancestor=el.clone();
+        let mut width = None;
+        for _ in 0..64 {
+            ancestor = vm.get_property_invoking_getter(&ancestor, "parentElement");
+            if ancestor.is_nullish() {break;}
+            let id = super::element::extract_node_id_pub(&ancestor);
+            if let Some([_,_,w,_])=super::element::committed_rect(vm,id) {
+                width=Some(w as f64);
+                break;
+            }
+        }
+        let width=width.unwrap_or_else(||vm.get_global("window").get_property("innerWidth").to_number());
+        if width.is_finite() {
+            obj.set("width".into(),JsValue::String(alloc::format!("{width}px")));
+        }
+    }
+
+    super::element::attach_style_prototype(vm, &mut obj, true);
 
     // Set default values for commonly queried CSS properties if not already set.
     let defaults: &[(&str, &str)] = &[
@@ -1528,27 +1647,6 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
-}
-
-/// `getPropertyValue(name)` on a computed style object.
-/// Looks up both camelCase and kebab-case variants.
-fn computed_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let prop = arg_string(args, 0);
-    let camel = css_to_camel(&prop);
-    if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        // Try camelCase first.
-        let val = o.get(&camel);
-        if !val.is_undefined() && !val.is_null() {
-            return JsValue::String(val.to_js_string());
-        }
-        // Try the raw property name (kebab-case).
-        let val = o.get(&prop);
-        if !val.is_undefined() && !val.is_null() {
-            return JsValue::String(val.to_js_string());
-        }
-    }
-    JsValue::String(String::new())
 }
 
 /// Convert a CSS kebab-case property name to camelCase.
@@ -1765,16 +1863,6 @@ fn parse_px_value(s: &str) -> Option<f64> {
     s.parse::<f64>().ok()
 }
 
-fn win_get_selection(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let sel = JsValue::new_object();
-    sel.set_property(
-        String::from("toString"),
-        native_fn("toString", |_, _| JsValue::String(String::new())),
-    );
-    sel.set_property(String::from("rangeCount"), JsValue::Number(0.0));
-    sel
-}
-
 fn win_resize_observer_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
     let obs = JsValue::new_object();
@@ -1792,6 +1880,27 @@ fn win_resize_observer_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn win_resize_observer_observe(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    // Defer the initial measurement until the current script's DOM changes
+    // have been applied. Synchronous delivery measures detached children.
+    let observer = vm.current_this.clone();
+    if let (Some(target), Some(bridge)) = (args.first(), get_bridge(vm)) {
+        let id = bridge.next_timer_id;
+        bridge.next_timer_id += 1;
+        super::push_pending_timer(&mut bridge.timers, super::PendingTimer {
+            id,
+            callback: native_fn("deliverResize", win_resize_observer_deliver),
+            this_arg: observer,
+            args: alloc::vec![target.clone()],
+            delay_ms: 0,
+            elapsed_ms: 0,
+            repeat: false,
+            is_raf: false,
+        });
+    }
+    JsValue::Undefined
+}
+
+fn win_resize_observer_deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     let callback = vm.current_this.get_property("__callback");
     if callback.is_function() {
@@ -2000,17 +2109,6 @@ fn win_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn win_cmp_stub(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some(cb) = args.get(1).or_else(|| args.get(2)) {
-        if cb.is_function() {
-            let payload = JsValue::new_object();
-            payload.set_property(String::from("success"), JsValue::Bool(false));
-            vm.call_value(cb, &[payload, JsValue::Bool(false)], JsValue::Undefined);
-        }
-    }
-    JsValue::Undefined
-}
-
 fn navigator_permissions_query(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let result = JsValue::new_object();
     result.set_property(
@@ -2081,59 +2179,6 @@ fn navigator_service_worker_get_registrations(vm: &mut Vm, _args: &[JsValue]) ->
     promise_resolve_value(vm, make_array(Vec::new()))
 }
 
-fn win_tcfapi(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let command = arg_string(args, 0).to_ascii_lowercase();
-    let callback = args.get(2).cloned().unwrap_or(JsValue::Undefined);
-
-    let response = JsValue::new_object();
-    match command.as_str() {
-        "ping" => {
-            response.set_property(String::from("cmpLoaded"), JsValue::Bool(false));
-            response.set_property(
-                String::from("cmpStatus"),
-                JsValue::String(String::from("stub")),
-            );
-            response.set_property(
-                String::from("displayStatus"),
-                JsValue::String(String::from("hidden")),
-            );
-            response.set_property(String::from("gdprApplies"), JsValue::Bool(false));
-            response.set_property(
-                String::from("apiVersion"),
-                JsValue::String(String::from("2.0")),
-            );
-        }
-        "addEventListener" => {
-            response.set_property(String::from("listenerId"), JsValue::Number(0.0));
-            response.set_property(
-                String::from("eventStatus"),
-                JsValue::String(String::from("tcloaded")),
-            );
-            response.set_property(
-                String::from("cmpStatus"),
-                JsValue::String(String::from("stub")),
-            );
-            response.set_property(String::from("gdprApplies"), JsValue::Bool(false));
-        }
-        _ => {
-            response.set_property(
-                String::from("cmpStatus"),
-                JsValue::String(String::from("stub")),
-            );
-            response.set_property(String::from("gdprApplies"), JsValue::Bool(false));
-        }
-    }
-
-    if callback.is_function() {
-        vm.call_value(
-            &callback,
-            &[response.clone(), JsValue::Bool(true)],
-            JsValue::Undefined,
-        );
-    }
-    response
-}
-
 fn win_custom_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let typ = arg_string(args, 0);
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
@@ -2142,10 +2187,19 @@ fn win_custom_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt
 }
 
-fn win_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+fn win_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let typ = arg_string(args, 0);
-    let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    make_base_event(&typ, &opts)
+    let opts = args.get(1).cloned().unwrap_or_else(JsValue::new_object);
+    let event = make_base_event(&typ, &opts);
+    if vm.is_in_constructor_call() {
+        if let (JsValue::Object(target), JsValue::Object(source)) = (&vm.current_this, &event) {
+            let mut receiver = target.borrow_mut();
+            receiver.properties.append(&mut source.borrow_mut().properties);
+            receiver.invalidate_shape();
+            return vm.current_this.clone();
+        }
+    }
+    event
 }
 
 fn win_mouse_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -2540,204 +2594,118 @@ fn make_base_event(typ: &str, opts: &JsValue) -> JsValue {
 // We implement this by scheduling a timer (delay=0) in `postMessage`, which
 // is picked up by `JsRuntime::tick()` on the next frame.
 
-fn win_message_channel(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let port1 = JsValue::new_object();
-    let port2 = JsValue::new_object();
-
-    // Each port stores a reference to the other port so postMessage can
-    // read the peer's `onmessage`.
-    port1.set_property(String::from("__peer"), port2.clone());
-    port2.set_property(String::from("__peer"), port1.clone());
-
-    // Default onmessage = null.
-    port1.set_property(String::from("onmessage"), JsValue::Null);
-    port2.set_property(String::from("onmessage"), JsValue::Null);
-
-    // postMessage: schedules peer.onmessage via a 0ms timer.
-    fn port_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-        // `this` is the port that postMessage was called on.
-        let peer = vm.current_this.get_property("__peer");
-        let callback = peer.get_property("onmessage");
-        if !callback.is_function() {
-            return JsValue::Undefined;
-        }
-
-        // Build a minimal MessageEvent.
-        let msg_evt = JsValue::new_object();
-        msg_evt.set_property(
-            String::from("data"),
-            args.first().cloned().unwrap_or(JsValue::Undefined),
-        );
-        msg_evt.set_property(
-            String::from("type"),
-            JsValue::String(String::from("message")),
-        );
-        msg_evt.set_property(String::from("origin"), JsValue::String(String::new()));
-        msg_evt.set_property(String::from("lastEventId"), JsValue::String(String::new()));
-        msg_evt.set_property(String::from("source"), JsValue::Null);
-        msg_evt.set_property(
-            String::from("ports"),
-            JsValue::new_array(alloc::vec::Vec::new()),
-        );
-
-        // Schedule via timer infrastructure (delay=0 → fires on next tick).
-        if let Some(bridge) = super::get_bridge(vm) {
-            let id = bridge.next_timer_id;
-            bridge.next_timer_id += 1;
-            #[cfg(feature = "host")]
-            if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
-                eprintln!("[js-dom-debug] MessageChannel postMessage timer id={}", id);
-            }
-            // We wrap: call onmessage(evt) when the timer fires.
-            // Since we can't close over msg_evt, we store callback+arg
-            // by creating a wrapper native function that calls the peer callback.
-            // Simpler: just fire the callback immediately — React only needs
-            // the deferral, and our tick() runs on the next frame anyway.
-            super::push_pending_timer(
-                &mut bridge.timers,
-                super::PendingTimer {
-                    id,
-                    callback,
-                    this_arg: peer,
-                    args: alloc::vec![msg_evt],
-                    delay_ms: 0,
-                    repeat: false,
-                    elapsed_ms: 0,
-                    is_raf: false,
-                },
-            );
-        }
-        JsValue::Undefined
+fn win_message_channel(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if !vm.is_in_constructor_call() {
+        vm.throw_native(vm.make_type_error("MessageChannel requires new"));
+        return JsValue::Undefined;
     }
+    let ctor = vm.get_global("MessagePort");
+    let JsValue::Object(proto) = vm.get_property_with_proto(&ctor, "prototype") else {
+        return JsValue::Undefined;
+    };
+    let make_port = || {
+        let mut port = JsObject::with_tag("MessagePort");
+        port.prototype = Some(proto.clone());
+        let port = JsValue::Object(Rc::new(RefCell::new(port)));
+        port.set_hidden_property("__handler".into(), JsValue::Null);
+        port.set_hidden_property("__pending".into(), JsValue::new_array(Vec::new()));
+        port.set_hidden_property("__deliver".into(), native_fn("deliver", port_deliver));
+        port
+    };
+    let port1 = make_port();
+    let port2 = make_port();
+    port1.set_hidden_property("__peer".into(), port2.clone());
+    port2.set_hidden_property("__peer".into(), port1.clone());
+    vm.current_this.set_property("port1".into(), port1);
+    vm.current_this.set_property("port2".into(), port2);
+    JsValue::Undefined
+}
 
-    port1.set_property(
-        String::from("postMessage"),
-        native_fn("postMessage", port_post_message),
-    );
-    port2.set_property(
-        String::from("postMessage"),
-        native_fn("postMessage", port_post_message),
-    );
-
-    // start() / close() — no-ops for our implementation.
-    port1.set_property(String::from("start"), native_fn("start", win_noop));
-    port1.set_property(String::from("close"), native_fn("close", win_noop));
-    port2.set_property(String::from("start"), native_fn("start", win_noop));
-    port2.set_property(String::from("close"), native_fn("close", win_noop));
-
-    // addEventListener — stores as onmessage for simplicity.
-    fn port_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-        let event = super::arg_string(args, 0);
-        let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-        if event == "message" {
-            if let JsValue::Object(obj) = &vm.current_this {
-                obj.borrow_mut().set(String::from("onmessage"), callback);
-            }
+fn port_start(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let port = vm.current_this.clone();
+    if let JsValue::Array(queue) = port.get_property("__pending") {
+        port.set_hidden_property("__pending".into(), JsValue::Null);
+        for message in queue.borrow().elements.values() {
+            schedule_message(vm, &port, message.clone());
         }
-        JsValue::Undefined
     }
-    port1.set_property(
-        String::from("addEventListener"),
-        native_fn("addEventListener", port_add_event_listener),
-    );
-    port2.set_property(
-        String::from("addEventListener"),
-        native_fn("addEventListener", port_add_event_listener),
-    );
+    JsValue::Undefined
+}
 
-    let channel = JsValue::new_object();
-    channel.set_property(String::from("port1"), port1);
-    channel.set_property(String::from("port2"), port2);
-    channel
+fn port_close(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let port = vm.current_this.clone();
+    let peer = port.get_property("__peer");
+    peer.set_hidden_property("__peer".into(), JsValue::Null);
+    port.set_hidden_property("__peer".into(), JsValue::Null);
+    port.set_hidden_property("__pending".into(), JsValue::Null);
+    port.set_hidden_property("__closed".into(), JsValue::Bool(true));
+    JsValue::Undefined
+}
+
+fn port_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let peer = vm.current_this.get_property("__peer");
+    if peer.is_nullish() {
+        return JsValue::Undefined;
+    }
+    let data = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let data = if matches!(data, JsValue::Object(_) | JsValue::Array(_)) {
+        libjs::vm::native_es2024::structured_clone(vm, &[data])
+    } else {
+        data
+    };
+    if let JsValue::Array(queue) = peer.get_property("__pending") {
+        if queue.borrow().len() < super::MAX_PENDING_TIMERS {
+            queue.borrow_mut().push(data);
+        }
+    } else {
+        schedule_message(vm, &peer, data);
+    }
+    JsValue::Undefined
+}
+
+fn schedule_message(vm: &mut Vm, port: &JsValue, data: JsValue) {
+    if let Some(bridge) = get_bridge(vm) {
+        let id = bridge.next_timer_id;
+        bridge.next_timer_id += 1;
+        super::push_pending_timer(
+            &mut bridge.timers,
+            super::PendingTimer {
+                id,
+                callback: port.get_property("__deliver"),
+                this_arg: port.clone(),
+                args: vec![data],
+                delay_ms: 0,
+                repeat: false,
+                elapsed_ms: 0,
+                is_raf: false,
+            },
+        );
+    }
+}
+
+fn port_deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if vm.current_this.get_property("__closed").to_boolean() {
+        return JsValue::Undefined;
+    }
+    let event = make_base_event("message", &JsValue::Undefined);
+    event.set_property(
+        "data".into(),
+        args.first().cloned().unwrap_or(JsValue::Undefined),
+    );
+    event.set_property("origin".into(), JsValue::String(String::new()));
+    event.set_property("lastEventId".into(), JsValue::String(String::new()));
+    event.set_property("source".into(), JsValue::Null);
+    event.set_property("ports".into(), JsValue::new_array(Vec::new()));
+    super::event_target::dispatch_event(vm, "message", event);
+    JsValue::Undefined
 }
 
 fn stream_resolved_undefined(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     promise_resolve_value(vm, JsValue::Undefined)
 }
 
-fn readable_reader_read(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let result = JsValue::new_object();
-    result.set_property(String::from("done"), JsValue::Bool(true));
-    result.set_property(String::from("value"), JsValue::Undefined);
-    promise_resolve_value(vm, result)
-}
-
-fn make_readable_stream_controller() -> JsValue {
-    let ctrl = JsValue::new_object();
-    ctrl.set_property(String::from("desiredSize"), JsValue::Number(1.0));
-    ctrl.set_property(String::from("enqueue"), native_fn("enqueue", win_noop));
-    ctrl.set_property(String::from("close"), native_fn("close", win_noop));
-    ctrl.set_property(String::from("error"), native_fn("error", win_noop));
-    ctrl
-}
-
-fn make_readable_stream_object() -> JsValue {
-    let stream = JsValue::new_object();
-    stream.set_property(String::from("locked"), JsValue::Bool(false));
-    stream.set_property(
-        String::from("getReader"),
-        native_fn("getReader", |_vm, _args| {
-            let reader = JsValue::new_object();
-            reader.set_property(
-                String::from("closed"),
-                promise_resolve_value(_vm, JsValue::Undefined),
-            );
-            reader.set_property(
-                String::from("read"),
-                native_fn("read", readable_reader_read),
-            );
-            reader.set_property(
-                String::from("releaseLock"),
-                native_fn("releaseLock", win_noop),
-            );
-            reader.set_property(
-                String::from("cancel"),
-                native_fn("cancel", stream_resolved_undefined),
-            );
-            reader
-        }),
-    );
-    stream.set_property(
-        String::from("cancel"),
-        native_fn("cancel", stream_resolved_undefined),
-    );
-    stream.set_property(
-        String::from("pipeTo"),
-        native_fn("pipeTo", stream_resolved_undefined),
-    );
-    stream.set_property(
-        String::from("pipeThrough"),
-        native_fn("pipeThrough", |vm, args| {
-            let transform = args.first().cloned().unwrap_or(JsValue::Undefined);
-            let readable = transform.get_property("readable");
-            if !readable.is_undefined() {
-                return readable;
-            }
-            vm.current_this.clone()
-        }),
-    );
-    stream.set_property(
-        String::from("tee"),
-        native_fn("tee", |_vm, _args| {
-            make_array(vec![
-                make_readable_stream_object(),
-                make_readable_stream_object(),
-            ])
-        }),
-    );
-    stream
-}
-
-fn win_readable_stream(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let stream = make_readable_stream_object();
-    let source = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let start = source.get_property("start");
-    if start.is_function() {
-        let controller = make_readable_stream_controller();
-        vm.call_value(&start, &[controller], source);
-    }
-    stream
-}
+mod readable;
+use readable::{make_readable_stream_object, win_readable_stream};
 
 fn make_writable_stream_object() -> JsValue {
     let stream = JsValue::new_object();
@@ -2869,66 +2837,8 @@ fn parse_url_parts(url: &str) -> (String, String, String, String, String, String
     (protocol, host, pathname, search, hash, origin)
 }
 
-fn win_text_encoder(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let enc = JsValue::new_object();
-    enc.set_property(
-        String::from("encoding"),
-        JsValue::String(String::from("utf-8")),
-    );
-    enc.set_property(
-        String::from("encode"),
-        native_fn("encode", |_vm, args| {
-            let text = super::arg_string(args, 0);
-            let bytes = text.as_bytes();
-            // Return a Uint8Array-like object with the UTF-8 bytes.
-            let elements: Vec<JsValue> = bytes.iter().map(|&b| JsValue::Number(b as f64)).collect();
-            let arr = JsValue::new_array(elements);
-            // Set byteLength and length for TypedArray compat.
-            arr.set_property(
-                String::from("byteLength"),
-                JsValue::Number(bytes.len() as f64),
-            );
-            arr
-        }),
-    );
-    enc.set_property(
-        String::from("encodeInto"),
-        native_fn("encodeInto", |_vm, args| {
-            let text = super::arg_string(args, 0);
-            let result = JsValue::new_object();
-            result.set_property(String::from("read"), JsValue::Number(text.len() as f64));
-            result.set_property(String::from("written"), JsValue::Number(text.len() as f64));
-            result
-        }),
-    );
-    enc
-}
-
-fn win_text_decoder(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let dec = JsValue::new_object();
-    dec.set_property(
-        String::from("encoding"),
-        JsValue::String(String::from("utf-8")),
-    );
-    dec.set_property(String::from("fatal"), JsValue::Bool(false));
-    dec.set_property(String::from("ignoreBOM"), JsValue::Bool(false));
-    dec.set_property(
-        String::from("decode"),
-        native_fn("decode", |_, args| {
-            // Accept an array-like of byte values and decode as UTF-8.
-            let input = args.first().cloned().unwrap_or(JsValue::Undefined);
-            if let JsValue::Array(arr) = &input {
-                let elements = &arr.borrow().elements;
-                let bytes: Vec<u8> = elements.values().map(|v| v.to_number() as u8).collect();
-                let text = String::from_utf8_lossy(&bytes);
-                return JsValue::String(String::from(text.as_ref()));
-            }
-            // Fallback: convert to string directly.
-            JsValue::String(input.to_js_string())
-        }),
-    );
-    dec
-}
+mod codec;
+use codec::{win_text_decoder, win_text_encoder};
 
 fn make_text_codec_stream(encoding: &str) -> JsValue {
     let stream = JsValue::new_object();
@@ -3232,7 +3142,7 @@ fn win_dom_parser(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let parser = JsValue::new_object();
     parser.set_property(
         String::from("parseFromString"),
-        native_fn("parseFromString", |vm, _| vm.get_global("document")),
+        native_fn("parseFromString", super::element::parse_detached_document),
     );
     parser
 }
@@ -3317,30 +3227,23 @@ fn win_btoa(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // performance.now() (W3C High Resolution Time §4)
 // ═══════════════════════════════════════════════════════════
 
-/// Returns a monotonic high-resolution timestamp in milliseconds.
-///
-/// anyOS currently exposes uptime as whole milliseconds.  Browser APIs expose
-/// fractional DOMHighResTimeStamp values, and benchmark harnesses legitimately
-/// measure work that starts and ends inside a single OS tick.  Preserve the
-/// real uptime as the base clock, then interpolate a tiny fractional step when
-/// consecutive reads land on the same millisecond.
+/// Keep the precision of the real clock. Consecutive readings are allowed
+/// to coincide, including on platforms with only a millisecond tick.
+fn monotonic_ms() -> f64 {
+    #[cfg(feature="host")]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()*1000.0
+    }
+    #[cfg(not(feature="host"))]
+    { anyos_std::sys::uptime_ms() as f64 }
+}
+
 fn win_performance_now(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let perf = performance_target(vm);
-    let base = anyos_std::sys::uptime_ms() as f64;
-    let last = perf.get_property("__surfPerformanceLastNow");
-    let last = match last {
-        JsValue::Number(n) if n.is_finite() => Some(n),
-        _ => None,
-    };
-    let now = match last {
-        Some(last) if base <= last => last + 0.05,
-        _ => base,
-    };
-    perf.set_hidden_property(
-        String::from("__surfPerformanceLastNow"),
-        JsValue::Number(now),
-    );
-    JsValue::Number(now)
+    let origin = performance_target(vm).get_property("__clockOrigin").to_number();
+    let elapsed = monotonic_ms() - origin;
+    // Guest uptime wraps every 2^32 milliseconds.
+    JsValue::Number(if elapsed < 0.0 { elapsed + 4294967296.0 } else { elapsed })
 }
 
 fn performance_target(vm: &mut Vm) -> JsValue {
@@ -3536,6 +3439,9 @@ fn win_performance_measure(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .filter(|v| !v.is_undefined() && !v.is_null())
         .and_then(|v| latest_performance_mark(&perf, &v.to_js_string()))
         .unwrap_or(now);
+    if option_env!("SURF_TRACE_FRAMES").is_some() {
+        anyos_std::println!("[js-measure] {} elapsed={}ms", name, (end-start).max(0.0));
+    }
     let entry = performance_entry(name, "measure", start, (end - start).max(0.0));
     push_performance_entry(&perf, entry.clone());
     entry
@@ -3648,54 +3554,173 @@ fn win_get_parameter_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Null
 }
 
-fn win_get_request_uuid(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    static NEXT_REQUEST_UUID: AtomicU32 = AtomicU32::new(1);
-    let seq = NEXT_REQUEST_UUID.fetch_add(1, Ordering::Relaxed);
-    let now = anyos_std::sys::uptime_ms();
-    JsValue::String(alloc::format!(
-        "{:08x}-{:08x}-{:08x}",
-        now,
-        seq,
-        now ^ seq.rotate_left(13)
-    ))
+#[cfg(feature = "host")]
+fn fill_random(bytes: &mut [u8]) -> bool {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(bytes))
+        .is_ok()
+}
+
+#[cfg(not(feature = "host"))]
+fn fill_random(bytes: &mut [u8]) -> bool {
+    // SYS_RANDOM accepts a maximum of 256 bytes per call.
+    bytes
+        .chunks_mut(256)
+        .all(|chunk| anyos_std::sys::random(chunk) as usize == chunk.len())
+}
+
+fn get_random_values(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    use libjs::vm::native_typed_array::{get_typed_array_info, TypedArrayKind};
+    let Some((buf, offset, len, kind)) = args.first().and_then(get_typed_array_info) else {
+        vm.throw_native(vm.make_type_error("getRandomValues requires an integer typed array"));
+        return JsValue::Undefined;
+    };
+    if matches!(kind, TypedArrayKind::Float32 | TypedArrayKind::Float64) {
+        let error = vm.make_type_error("Expected an integer typed array");
+        error.set_property("name".into(), JsValue::String("TypeMismatchError".into()));
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    if len > 65_536 {
+        let error = vm.make_range_error("getRandomValues exceeds 65536 bytes");
+        error.set_property("name".into(), JsValue::String("QuotaExceededError".into()));
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    if !fill_random(&mut buf.borrow_mut()[offset..offset + len]) {
+        vm.throw_native(vm.make_type_error("Random source unavailable"));
+        return JsValue::Undefined;
+    }
+    args[0].clone()
+}
+
+fn win_get_request_uuid(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let mut bytes = [0u8; 16];
+    if !fill_random(&mut bytes) {
+        vm.throw_native(vm.make_type_error("Random source unavailable"));
+        return JsValue::Undefined;
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const HEX: &[u8] = b"0123456789abcdef";
+    let mut uuid = String::with_capacity(36);
+    for (i, b) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            uuid.push('-');
+        }
+        uuid.push(HEX[(b >> 4) as usize] as char);
+        uuid.push(HEX[(b & 15) as usize] as char);
+    }
+    JsValue::String(uuid)
 }
 
 // ═══════════════════════════════════════════════════════════
 // URLSearchParams (W3C URL §5)
 // ═══════════════════════════════════════════════════════════
 
-fn win_url_search_params(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let init = arg_string(args, 0);
-    let query = if init.starts_with('?') {
-        &init[1..]
-    } else {
-        init.as_str()
+fn search_param_pairs(params: &JsValue) -> Option<Vec<(String, String)>> {
+    let JsValue::Object(obj) = params else {
+        return None;
     };
+    if obj.borrow().internal_tag.as_deref() != Some("URLSearchParams") {
+        return None;
+    }
+    let JsValue::Array(entries) = params.get_property("__entries") else {
+        return None;
+    };
+    let mut pairs = Vec::new();
+    for entry in entries.borrow().elements.values() {
+        let JsValue::Array(pair) = entry else {
+            continue;
+        };
+        let pair = pair.borrow();
+        pairs.push((pair.get(0).to_js_string(), pair.get(1).to_js_string()));
+    }
+    Some(pairs)
+}
 
-    // Parse key=value pairs.
-    let entries: Vec<(String, String)> = query
-        .split('&')
-        .filter(|s| !s.is_empty())
-        .map(|pair| {
-            let mut parts = pair.splitn(2, '=');
-            let key = url_decode(parts.next().unwrap_or(""));
-            let val = url_decode(parts.next().unwrap_or(""));
-            (key, val)
-        })
-        .collect();
+fn set_search_param_pairs(params: &JsValue, entries: Vec<(String, String)>) {
+    let entries = entries
+        .into_iter()
+        .map(|(key, value)| JsValue::new_array(vec![JsValue::String(key), JsValue::String(value)]))
+        .collect::<Vec<_>>();
+    params.set_hidden_property("size".into(), JsValue::Number(entries.len() as f64));
+    params.set_hidden_property("__entries".into(), JsValue::new_array(entries));
+}
 
+fn append_form_component(out: &mut String, s: &str) {
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    for b in s.bytes() {
+        match b {
+            b' ' => out.push('+'),
+            b'*' | b'-' | b'.' | b'_' => out.push(b as char),
+            b if b.is_ascii_alphanumeric() => out.push(b as char),
+            _ => {
+                out.push('%');
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 15) as usize] as char);
+            }
+        }
+    }
+}
+
+pub(super) fn serialize_search_params(params: &JsValue) -> Option<String> {
+    let mut out = String::new();
+    for (name, value) in search_param_pairs(params)? {
+        if !out.is_empty() {
+            out.push('&');
+        }
+        append_form_component(&mut out, &name);
+        out.push('=');
+        append_form_component(&mut out, &value);
+    }
+    Some(out)
+}
+
+fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let entries = match args.first() {
+        None | Some(JsValue::Undefined) => Vec::new(),
+        Some(JsValue::Array(array)) => {
+            let mut entries = Vec::new();
+            for entry in array.borrow().elements.values() {
+                if let JsValue::Array(pair) = entry {
+                    let pair = pair.borrow();
+                    if pair.len() == 2 {
+                        entries.push((pair.get(0).to_js_string(), pair.get(1).to_js_string()));
+                        continue;
+                    }
+                }
+                vm.throw_native(vm.make_type_error("URLSearchParams entries must be pairs"));
+                return JsValue::Undefined;
+            }
+            entries
+        }
+        Some(value @ JsValue::Object(obj)) => search_param_pairs(value).unwrap_or_else(|| {
+            obj.borrow()
+                .keys()
+                .into_iter()
+                .map(|name| (name.clone(), value.get_property(&name).to_js_string()))
+                .collect()
+        }),
+        Some(value) => {
+            let input = value.to_js_string();
+            let query = input.strip_prefix('?').unwrap_or(&input);
+            query
+                .split('&')
+                .filter(|s| !s.is_empty())
+                .map(|pair| {
+                    let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                    (url_decode(key), url_decode(value))
+                })
+                .collect()
+        }
+    };
     let params = JsValue::new_object();
-
-    // Store entries as a hidden array for iteration.
-    let entries_arr: Vec<JsValue> = entries
-        .iter()
-        .map(|(k, v)| {
-            let pair =
-                JsValue::new_array(vec![JsValue::String(k.clone()), JsValue::String(v.clone())]);
-            pair
-        })
-        .collect();
-    params.set_hidden_property(String::from("__entries"), JsValue::new_array(entries_arr));
+    if let JsValue::Object(obj) = &params {
+        obj.borrow_mut().internal_tag = Some("URLSearchParams".into());
+    }
+    set_search_param_pairs(&params, entries);
 
     params.set_hidden_property(
         String::from("get"),
@@ -3757,22 +3782,7 @@ fn win_url_search_params(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     params.set_hidden_property(
         String::from("toString"),
         native_fn("toString", |vm, _| {
-            let entries = vm.current_this.get_property("__entries");
-            let mut out = String::new();
-            if let JsValue::Array(arr) = &entries {
-                for (i, (_k, e)) in arr.borrow().elements.iter().enumerate() {
-                    if i > 0 {
-                        out.push('&');
-                    }
-                    if let JsValue::Array(pair) = e {
-                        let p = pair.borrow();
-                        out.push_str(&p.get(0).to_js_string());
-                        out.push('=');
-                        out.push_str(&p.get(1).to_js_string());
-                    }
-                }
-            }
-            JsValue::String(out)
+            JsValue::String(serialize_search_params(&vm.current_this).unwrap_or_default())
         }),
     );
 
@@ -3819,10 +3829,61 @@ fn win_url_search_params(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }),
     );
 
-    params.set_hidden_property(String::from("set"), native_fn("set", win_noop));
-    params.set_hidden_property(String::from("delete"), native_fn("delete", win_noop));
-    params.set_hidden_property(String::from("append"), native_fn("append", win_noop));
-    params.set_hidden_property(String::from("sort"), native_fn("sort", win_noop));
+    params.set_hidden_property(
+        "append".into(),
+        native_fn("append", |vm, args| {
+            let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
+            entries.push((arg_string(args, 0), arg_string(args, 1)));
+            set_search_param_pairs(&vm.current_this, entries);
+            JsValue::Undefined
+        }),
+    );
+    params.set_hidden_property(
+        "set".into(),
+        native_fn("set", |vm, args| {
+            let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
+            let name = arg_string(args, 0);
+            let mut value = Some(arg_string(args, 1));
+            entries.retain_mut(|(key, current)| {
+                if *key != name {
+                    return true;
+                }
+                if let Some(new_value) = value.take() {
+                    *current = new_value;
+                    return true;
+                }
+                false
+            });
+            if let Some(new_value) = value {
+                entries.push((name, new_value));
+            }
+            set_search_param_pairs(&vm.current_this, entries);
+            JsValue::Undefined
+        }),
+    );
+    params.set_hidden_property(
+        "delete".into(),
+        native_fn("delete", |vm, args| {
+            let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
+            let name = arg_string(args, 0);
+            let value = args
+                .get(1)
+                .filter(|v| !v.is_undefined())
+                .map(JsValue::to_js_string);
+            entries.retain(|(k, v)| *k != name || value.as_ref().is_some_and(|target| target != v));
+            set_search_param_pairs(&vm.current_this, entries);
+            JsValue::Undefined
+        }),
+    );
+    params.set_hidden_property(
+        "sort".into(),
+        native_fn("sort", |vm, _| {
+            let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
+            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            set_search_param_pairs(&vm.current_this, entries);
+            JsValue::Undefined
+        }),
+    );
 
     params
 }
@@ -3860,5 +3921,70 @@ fn hex_digit(b: u8) -> Option<u8> {
         b'a'..=b'f' => Some(b - b'a' + 10),
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use crate::{html, js::JsRuntime};
+
+    fn check(script: &str, expected: &str) {
+        let dom = html::parse("<!doctype html><body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.into()]);
+        let vm = runtime.engine.vm();
+        vm.drain_microtasks();
+        assert!(vm.last_exception.is_none(), "JS failure: {:?}", vm.last_exception);
+        assert_eq!(vm.get_global("report").to_js_string(), expected);
+    }
+
+    #[test]
+    fn text_codec_preserves_byte_ranges_and_stream_boundaries() {
+        check(r#"
+            var enc = new TextEncoder(), dec = new TextDecoder();
+            var view = enc.encode('a€b');
+            var report = view.byteLength + ':' + dec.decode(view.subarray(1,3),{stream:true});
+            report += dec.decode(view.subarray(3,4)) + ':' + dec.decode() + ':';
+            var dest = new Uint8Array(7);
+            var stat = enc.encodeInto('ü🌐é',dest.subarray(1));
+            report += stat.read + '/' + stat.written + ':' + dec.decode(dest.subarray(1));
+            report += ':' + dec.decode(new Uint8Array([239,187,191,65]).buffer);
+            try { new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array([255])); }
+            catch(err) { report += '!'; }
+        "#, "5:€::3/6:ü🌐:A!");
+    }
+
+    #[test]
+    fn reader_preserves_early_chunks_and_waits_for_late_chunks() {
+        check(r#"
+            var report = '', ctl;
+            var stream = new ReadableStream({start(c){ctl=c;c.enqueue('A');c.enqueue('B')}});
+            var reader=stream.getReader();
+            reader.read().then(r=>report+=r.value);
+            reader.read().then(r=>report+=r.value);
+            reader.read().then(r=>report+=r.value);
+            reader.read().then(r=>report+=r.done?'end':'wrong');
+            ctl.enqueue('C'); ctl.close();
+            reader.closed.then(()=>report+='!');
+        "#, "ABCend!");
+    }
+
+    #[test]
+    fn stream_errors_cancel_and_tee() {
+        check(r#"
+            var report='', ctl;
+            var s=new ReadableStream({start(c){ctl=c}});
+            var r=s.getReader();
+            r.read().catch(e=>report+=e);
+            ctl.error('error:');
+            var branches = new ReadableStream({start(c){c.enqueue(7);c.close()}}).tee();
+            branches[0].getReader().read().then(v=>report+=v.value);
+            branches[1].getReader().read().then(v=>report+=v.value);
+            var p = new ReadableStream({pull(c){c.enqueue(9);c.close()}}).getReader();
+            p.read().then(v=>report+=v.value);
+            var end = new ReadableStream().getReader();
+            end.read().then(r=>report+=r.done);
+            end.cancel();
+        "#, "error:779true");
     }
 }

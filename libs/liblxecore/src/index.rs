@@ -1,0 +1,110 @@
+//! Borrow package paragraphs from the Debian index for the duration of a
+//! dependency resolution. Only the packages selected for installation need
+//! owned metadata. In particular, dropping the index does not return hundreds
+//! of thousands of small strings to the userspace free list.
+use alloc::collections::BTreeMap;
+
+pub(crate) struct PackageLookup<'a> {
+    packages: BTreeMap<&'a str, &'a [u8]>,
+    providers: BTreeMap<&'a str, &'a [u8]>,
+}
+
+impl<'a> PackageLookup<'a> {
+    pub fn new(arch: &str, index: &'a [u8]) -> Self {
+        let mut lookup = Self {
+            packages: BTreeMap::new(),
+            providers: BTreeMap::new(),
+        };
+        let mut start = 0;
+        let mut line_start = 0;
+        for (i, &b) in index.iter().enumerate() {
+            if b != b'\n' {
+                continue;
+            }
+            if i == line_start || &index[line_start..i] == b"\r" {
+                lookup.insert(arch, &index[start..line_start]);
+                start = i + 1;
+            }
+            line_start = i + 1;
+        }
+        lookup.insert(arch, &index[start..]);
+        lookup
+    }
+
+    fn insert(&mut self, arch: &str, paragraph: &'a [u8]) {
+        let mut package = None;
+        let mut matches_arch = false;
+        let mut has_filename = false;
+        let mut has_provides = false;
+        for line in paragraph.split(|&b| b == b'\n') {
+            if let Some(value) = line.strip_prefix(b"Package: ") {
+                package = core::str::from_utf8(value.trim_ascii()).ok();
+            } else if let Some(value) = line.strip_prefix(b"Architecture: ") {
+                let value = value.trim_ascii();
+                matches_arch = value == b"all" || value == arch.as_bytes();
+            } else if let Some(value) = line.strip_prefix(b"Filename: ") {
+                has_filename = !value.trim_ascii().is_empty();
+            } else if line.starts_with(b"Provides: ") {
+                has_provides = true;
+            }
+        }
+        let Some(name) = package else { return };
+        if !matches_arch || !has_filename || name.is_empty() || self.packages.contains_key(name) {
+            return;
+        }
+        self.packages.insert(name, paragraph);
+        if !has_provides {
+            return;
+        }
+        let mut collecting = false;
+        for line in paragraph.split(|&b| b == b'\n') {
+            let value = if let Some(value) = line.strip_prefix(b"Provides: ") {
+                collecting = true;
+                value
+            } else if collecting && matches!(line.first(), Some(b' ' | b'\t')) {
+                line
+            } else if collecting {
+                break;
+            } else {
+                continue;
+            };
+            if let Ok(value) = core::str::from_utf8(value) {
+                for part in value.split([',', '|']) {
+                    let Some(token) = part.split_ascii_whitespace().next() else {
+                        continue;
+                    };
+                    let provided = token.split(':').next().unwrap_or_default();
+                    if !provided.is_empty() {
+                        self.providers.entry(provided).or_insert(paragraph);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn find(&self, name: &str) -> Option<&'a [u8]> {
+        self.packages
+            .get(name)
+            .or_else(|| self.providers.get(name))
+            .copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_names_win_and_providers_keep_the_first_matching_record() {
+        let data = b"Package: wrong\nArchitecture: arm64\nFilename: x\nProvides: v\n\n\
+                     Package: one\r\nArchitecture: all\r\nFilename: a\r\nProvides: real,\r\n v:any (= 2)\r\n\r\n\
+                     Package: two\nArchitecture: amd64\nFilename: b\nProvides: v\n\n\
+                     Package: real\nArchitecture: amd64\nFilename: c";
+        let lookup = PackageLookup::new("amd64", data);
+        assert!(lookup.find("wrong").is_none());
+        assert_eq!(lookup.find("v"), lookup.find("one"));
+        assert!(lookup.find("v").unwrap().starts_with(b"Package: one"));
+        assert!(lookup.find("real").unwrap().starts_with(b"Package: real"));
+        assert!(lookup.find("absent").is_none());
+    }
+}

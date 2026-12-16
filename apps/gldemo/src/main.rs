@@ -44,7 +44,7 @@ void main() {
     vec4 tn = uModel * vec4(aNormal, 0.0);
     vec3 N = normalize(tn.xyz);
     vec3 V = normalize(uEyePos - wp);
-    vec3 ambient = vec3(0.08, 0.08, 0.10);
+    vec3 ambient = vec3(0.24, 0.26, 0.31);
     vec3 L0 = normalize(uLightPos0 - wp);
     float diff0 = max(dot(N, L0), 0.0);
     vec3 H0 = normalize(L0 + V);
@@ -69,16 +69,17 @@ uniform sampler2D uTexture;
 uniform sampler2D uShadowMap;
 uniform vec4 uMatColor;
 uniform vec3 uLightPos0;
+uniform vec3 uEyePos;
 uniform vec2 uShadowTexelSize;
 uniform float uShadowFlipY;
 uniform float uRaytraceMode;
 uniform float uRaytraceReflective;
 uniform vec3 uRtSpherePos;
-uniform float uRtSphereRadius;
+uniform mat4 uRtSphereMetric;
 uniform vec3 uRtCubePos;
-uniform float uRtCubeRadius;
+uniform mat4 uRtCubeInv;
 uniform vec3 uRtBoingPos;
-uniform float uRtBoingRadius;
+uniform mat4 uRtBoingMetric;
 uniform float uRtBoingActive;
 void main() {
     vec4 texColor = texture2D(uTexture, vTexCoord);
@@ -100,22 +101,18 @@ void main() {
     vec3 L = normalize(uLightPos0 - vWorldPos);
     float ndotl = max(dot(N, L), 0.0);
     float shadowBias = 0.0007 + (1.0 - ndotl) * 0.0035;
-    if (shadowUv.x >= 0.0 && shadowUv.x <= 1.0 &&
+    if (uShadowTexelSize.x > 0.0 && shadowUv.x >= 0.0 && shadowUv.x <= 1.0 &&
         shadowUv.y >= 0.0 && shadowUv.y <= 1.0 &&
         shadowDepth >= 0.0 && shadowDepth <= 1.0) {
         float lit = 0.0;
         float cmpDepth = shadowDepth - shadowBias;
         vec2 sx = vec2(uShadowTexelSize.x * 1.5, 0.0);
         vec2 sy = vec2(0.0, uShadowTexelSize.y * 1.5);
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sx - sy).r ? 1.0 : 0.0) * 0.085;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sy).r ? 1.0 : 0.0) * 0.120;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sx - sy).r ? 1.0 : 0.0) * 0.085;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sx).r ? 1.0 : 0.0) * 0.120;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv).r ? 1.0 : 0.0) * 0.180;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sx).r ? 1.0 : 0.0) * 0.120;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sx + sy).r ? 1.0 : 0.0) * 0.085;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sy).r ? 1.0 : 0.0) * 0.120;
-        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sx + sy).r ? 1.0 : 0.0) * 0.085;
+        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sy).r ? 1.0 : 0.0) * 0.16;
+        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sx).r ? 1.0 : 0.0) * 0.16;
+        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv).r ? 1.0 : 0.0) * 0.36;
+        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sx).r ? 1.0 : 0.0) * 0.16;
+        lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sy).r ? 1.0 : 0.0) * 0.16;
         visibility = 0.30 + 0.70 * lit;
     }
     vec3 baseColor = vLighting * texColor.rgb * uMatColor.rgb * visibility;
@@ -128,14 +125,21 @@ void main() {
         vec3 reflected = vec3(0.07, 0.08, 0.14) + vec3(0.12, 0.16, 0.22) * max(rayDir.y, 0.0);
 
         vec3 oc0 = rayOrg - uRtSpherePos;
-        float b0 = dot(oc0, rayDir);
-        float c0 = dot(oc0, oc0) - uRtSphereRadius * uRtSphereRadius;
-        float d0 = b0 * b0 - c0;
-        if (d0 > 0.0) {
-            float t0 = -b0 - sqrt(d0);
+        vec3 qo0 = (uRtSphereMetric * vec4(oc0, 0.0)).xyz;
+        vec3 qd0 = (uRtSphereMetric * vec4(rayDir, 0.0)).xyz;
+        float a0 = dot(rayDir, qd0);
+        float b0 = dot(oc0, qd0);
+        float c0 = dot(oc0, qo0) - 1.0;
+        float d0 = b0 * b0 - a0 * c0;
+        if (d0 >= 0.0) {
+            float root0 = sqrt(max(d0, 0.0));
+            float t0 = (-b0 - root0) / a0;
+            if (t0 <= 0.02) {
+                t0 = (root0 - b0) / a0;
+            }
             if (t0 > 0.02 && t0 < bestT) {
                 vec3 hp0 = rayOrg + rayDir * t0;
-                vec3 hn0 = normalize(hp0 - uRtSpherePos);
+                vec3 hn0 = normalize(qo0 + qd0 * t0);
                 vec3 hl0 = normalize(uLightPos0 - hp0);
                 float hdiff0 = max(dot(hn0, hl0), 0.0);
                 reflected = vec3(0.92, 0.72, 0.38) * (0.18 + 0.82 * hdiff0);
@@ -144,33 +148,55 @@ void main() {
             }
         }
 
-        vec3 oc1 = rayOrg - uRtCubePos;
-        float b1 = dot(oc1, rayDir);
-        float c1 = dot(oc1, oc1) - uRtCubeRadius * uRtCubeRadius;
-        float d1 = b1 * b1 - c1;
-        if (d1 > 0.0) {
-            float t1 = -b1 - sqrt(d1);
-            if (t1 > 0.02 && t1 < bestT) {
-                vec3 hp1 = rayOrg + rayDir * t1;
-                vec3 hn1 = normalize(hp1 - uRtCubePos);
-                vec3 hl1 = normalize(uLightPos0 - hp1);
-                float hdiff1 = max(dot(hn1, hl1), 0.0);
-                reflected = vec3(0.55, 0.58, 0.66) * (0.20 + 0.80 * hdiff1);
-                bestT = t1;
-                hit = 1.0;
+        // Slab intersection in the rotating cube's own coordinate system.
+        vec3 localO = (uRtCubeInv * vec4(rayOrg - uRtCubePos, 0.0)).xyz;
+        vec3 localD = (uRtCubeInv * vec4(rayDir, 0.0)).xyz;
+        vec3 recip = vec3(1.0 / (localD.x + 0.000001), 1.0 / (localD.y + 0.000001), 1.0 / (localD.z + 0.000001));
+        vec3 slabA = (-0.45 - localO) * recip;
+        vec3 slabB = (0.45 - localO) * recip;
+        vec3 nearT = min(slabA, slabB);
+        vec3 farT = max(slabA, slabB);
+        float t1 = max(nearT.x, max(nearT.y, nearT.z));
+        float exitT = min(farT.x, min(farT.y, farT.z));
+        if (t1 > 0.02 && t1 < bestT && exitT >= t1) {
+            vec3 p = localO + localD * t1;
+            vec3 localL = (uRtCubeInv * vec4(uLightPos0 - uRtCubePos, 0.0)).xyz;
+            vec3 light = normalize(localL - p);
+            vec2 uv = p.xy;
+            float cosine = light.z * p.z;
+            if (nearT.y == t1) {
+                uv = p.xz;
+                cosine = light.y * p.y;
             }
+            if (nearT.x == t1) {
+                uv = p.zy;
+                cosine = light.x * p.x;
+            }
+            vec2 cell = floor((uv + 0.45) * 8.888889);
+            float checker = fract((cell.x + cell.y) * 0.5);
+            vec3 albedo = mix(vec3(0.86, 0.86, 0.9), vec3(0.2, 0.2, 0.24), checker * 2.0);
+            reflected = albedo * (0.2 + 0.8 * max(cosine * 2.222222, 0.0));
+            bestT = t1;
+            hit = 1.0;
         }
 
         if (uRtBoingActive > 0.5) {
             vec3 oc2 = rayOrg - uRtBoingPos;
-            float b2 = dot(oc2, rayDir);
-            float c2 = dot(oc2, oc2) - uRtBoingRadius * uRtBoingRadius;
-            float d2 = b2 * b2 - c2;
-            if (d2 > 0.0) {
-                float t2 = -b2 - sqrt(d2);
+            vec3 qo2 = (uRtBoingMetric * vec4(oc2, 0.0)).xyz;
+            vec3 qd2 = (uRtBoingMetric * vec4(rayDir, 0.0)).xyz;
+            float a2 = dot(rayDir, qd2);
+            float b2 = dot(oc2, qd2);
+            float c2 = dot(oc2, qo2) - 1.0;
+            float d2 = b2 * b2 - a2 * c2;
+            if (d2 >= 0.0) {
+                float root2 = sqrt(max(d2, 0.0));
+                float t2 = (-b2 - root2) / a2;
+                if (t2 <= 0.02) {
+                    t2 = (root2 - b2) / a2;
+                }
                 if (t2 > 0.02 && t2 < bestT) {
                     vec3 hp2 = rayOrg + rayDir * t2;
-                    vec3 hn2 = normalize(hp2 - uRtBoingPos);
+                    vec3 hn2 = normalize(qo2 + qd2 * t2);
                     vec3 hl2 = normalize(uLightPos0 - hp2);
                     float hdiff2 = max(dot(hn2, hl2), 0.0);
                     float stripe = fract((hn2.x + hn2.z) * 2.0 + hn2.y * 4.0);
@@ -248,6 +274,26 @@ fn mat4_scale(sx: f32, sy: f32, sz: f32) -> Mat4 {
 fn soft_body_scale(body_id: u32, base_scale: f32) -> Mat4 {
     let (sx, sy, sz) = gl::physics_get_deformation_scale(body_id);
     mat4_scale(base_scale * sx, base_scale * sy, base_scale * sz)
+}
+
+// Use the same transformed unit sphere for geometry, shadow casting and
+// ray queries. Nonuniform deformation can rotate with the physics body.
+fn soft_body_model(body_id: u32, radius: f32) -> Mat4 {
+    let (x, y, z) = gl::physics_get_position(body_id);
+    let (w, qx, qy, qz) = gl::physics_get_orientation(body_id);
+    let rotate = quat_to_mat4(w, qx, qy, qz);
+    mat4_mul(
+        &mat4_translate(x, y, z),
+        &mat4_mul(&rotate, &soft_body_scale(body_id, radius)),
+    )
+}
+
+fn set_ray_surface(model: &Mat4, center: i32, metric: i32) -> bool {
+    let Some(surface) = libgpu::rays::Ellipsoid::from_model(model) else { return false; };
+    let [x, y, z] = surface.center();
+    gl::uniform3f(center, x, y, z);
+    gl::uniform_matrix4fv(metric, false, surface.metric());
+    true
 }
 
 fn mat4_rotate_y(angle: f32) -> Mat4 {
@@ -801,6 +847,7 @@ struct RenderState {
     gradient_tex: u32,
     boing_tex: u32,
     floor_tex: u32,
+    clear_depth_tex: u32,
     // Uniform locations
     loc_main_mvp: i32,
     loc_main_model: i32,
@@ -815,11 +862,11 @@ struct RenderState {
     loc_main_raytrace_mode: i32,
     loc_main_raytrace_reflective: i32,
     loc_main_rt_sphere_pos: i32,
-    loc_main_rt_sphere_radius: i32,
+    loc_main_rt_sphere_metric: i32,
     loc_main_rt_cube_pos: i32,
-    loc_main_rt_cube_radius: i32,
+    loc_main_rt_cube_inv: i32,
     loc_main_rt_boing_pos: i32,
-    loc_main_rt_boing_radius: i32,
+    loc_main_rt_boing_metric: i32,
     loc_main_rt_boing_active: i32,
     loc_main_light_mvp: i32,
     loc_shadow_model: i32,
@@ -850,7 +897,7 @@ struct RenderState {
     fps_display: u32,
     fps_serial_log: bool,
     // Fullscreen state
-    fullscreen: bool,
+    direct_scanout: bool,
     shadows_enabled: bool,
     raytrace_enabled: bool,
 }
@@ -917,11 +964,6 @@ fn render_frame() {
 
     // ── Step physics ────────────────────────────────────────────────────
     gl::physics_step(0.016); // ~60fps timestep
-    if s.raytrace_enabled && gl::get_hw_backend() {
-        gl::set_hw_backend(false);
-    }
-    gl::set_cpu_raytrace_mode(s.raytrace_enabled);
-
     // ── Setup ────────────────────────────────────────────────────────────
     gl::clear_color(0.05, 0.05, 0.12, 1.0);
     gl::clear(gl::GL_COLOR_BUFFER_BIT | gl::GL_DEPTH_BUFFER_BIT);
@@ -940,10 +982,10 @@ fn render_frame() {
     // Animated light
     let l0_x = gl::sin(t * 0.7) * 3.0;
     let l0_z = gl::cos(t * 0.7) * 3.0;
-    let l0_y = 2.0f32;
+    let l0_y = 4.5f32;
 
     if s.shadows_enabled {
-        let shadow_radius = (s.camera_dist * 1.8).max(4.0);
+        let shadow_radius = (s.camera_dist * 1.1).max(4.0);
         let ran_shadow = gl::shadow_pass_begin(l0_x, l0_y, l0_z, 0.0, 0.0, 0.0, shadow_radius);
         if ran_shadow {
             let light_mvp_ptr = gl::shadow_get_light_mvp();
@@ -978,23 +1020,25 @@ fn render_frame() {
     gl::uniform3f(s.loc_main_light_color0, 1.0, 0.95, 0.8);
     gl::uniform3f(s.loc_main_eye_pos, eye[0], eye[1], eye[2]);
     gl::uniform_matrix4fv(s.loc_main_light_mvp, false, &light_mvp);
-    gl::uniform1f(
-        s.loc_main_raytrace_mode,
-        if s.raytrace_enabled { 1.0 } else { 0.0 },
+    let active = s.raytrace_enabled && set_ray_surface(
+        &soft_body_model(s.phys_sphere, 0.8),
+        s.loc_main_rt_sphere_pos,
+        s.loc_main_rt_sphere_metric,
     );
-    let (spx, spy, spz) = gl::physics_get_position(s.phys_sphere);
-    let (cpx, cpy, cpz) = gl::physics_get_position(s.phys_cube);
-    let (bpx, bpy, bpz) = gl::physics_get_position(s.phys_boing);
-    gl::uniform3f(s.loc_main_rt_sphere_pos, spx, spy, spz);
-    gl::uniform1f(s.loc_main_rt_sphere_radius, 0.82);
-    gl::uniform3f(s.loc_main_rt_cube_pos, cpx, cpy, cpz);
-    gl::uniform1f(s.loc_main_rt_cube_radius, 0.86);
-    gl::uniform3f(s.loc_main_rt_boing_pos, bpx, bpy, bpz);
-    gl::uniform1f(s.loc_main_rt_boing_radius, 0.62);
-    gl::uniform1f(
-        s.loc_main_rt_boing_active,
-        if s.boing_active { 1.0 } else { 0.0 },
-    );
+    gl::uniform1f(s.loc_main_raytrace_mode, if active { 1.0 } else { 0.0 });
+    if active {
+        let (x, y, z) = gl::physics_get_position(s.phys_cube);
+        gl::uniform3f(s.loc_main_rt_cube_pos, x, y, z);
+        let (qw, qx, qy, qz) = gl::physics_get_orientation(s.phys_cube);
+        let inverse = quat_to_mat4(qw, -qx, -qy, -qz);
+        gl::uniform_matrix4fv(s.loc_main_rt_cube_inv, false, &inverse);
+        let boing = s.boing_active && set_ray_surface(
+            &soft_body_model(s.phys_boing, 0.6),
+            s.loc_main_rt_boing_pos,
+            s.loc_main_rt_boing_metric,
+        );
+        gl::uniform1f(s.loc_main_rt_boing_active, if boing { 1.0 } else { 0.0 });
+    }
     let shadow_map_size = if shadows_ready {
         gl::shadow_get_map_size().max(1) as f32
     } else {
@@ -1002,8 +1046,8 @@ fn render_frame() {
     };
     gl::uniform2f(
         s.loc_main_shadow_texel_size,
-        1.0 / shadow_map_size,
-        1.0 / shadow_map_size,
+        if shadows_ready { 1.0 / shadow_map_size } else { 0.0 },
+        if shadows_ready { 1.0 / shadow_map_size } else { 0.0 },
     );
     gl::uniform1f(
         s.loc_main_shadow_flip_y,
@@ -1015,7 +1059,7 @@ fn render_frame() {
         if shadows_ready {
             gl::shadow_get_texture()
         } else {
-            0
+            s.clear_depth_tex
         },
     );
     gl::uniform1i(s.loc_main_shadow_map, gl::shadow_get_unit() as i32);
@@ -1030,13 +1074,7 @@ fn draw_scene_geometry_main(s: &mut RenderState, vp: &Mat4) {
 
     // ── Draw sphere (physics-driven with quaternion) ────────────────────
     {
-        let (px, py, pz) = gl::physics_get_position(s.phys_sphere);
-        let (qw, qx, qy, qz) = gl::physics_get_orientation(s.phys_sphere);
-        let rot_mat = quat_to_mat4(qw, qx, qy, qz);
-        let model = mat4_mul(
-            &mat4_translate(px, py, pz),
-            &mat4_mul(&rot_mat, &soft_body_scale(s.phys_sphere, 0.8)),
-        );
+        let model = soft_body_model(s.phys_sphere, 0.8);
         let mvp = mat4_mul(vp, &model);
 
         gl::uniform_matrix4fv(s.loc_main_mvp, false, &mvp);
@@ -1092,13 +1130,7 @@ fn draw_scene_geometry_main(s: &mut RenderState, vp: &Mat4) {
 
     // ── Draw Amiga Boing Ball (physics-driven with quaternion) ──────────
     if s.boing_active {
-        let (px, py, pz) = gl::physics_get_position(s.phys_boing);
-        let (qw, qx, qy, qz) = gl::physics_get_orientation(s.phys_boing);
-        let rot_mat = quat_to_mat4(qw, qx, qy, qz);
-        let model = mat4_mul(
-            &mat4_translate(px, py, pz),
-            &mat4_mul(&rot_mat, &soft_body_scale(s.phys_boing, 0.6)),
-        );
+        let model = soft_body_model(s.phys_boing, 0.6);
         let mvp = mat4_mul(vp, &model);
 
         gl::uniform_matrix4fv(s.loc_main_mvp, false, &mvp);
@@ -1151,13 +1183,7 @@ fn draw_scene_geometry_main(s: &mut RenderState, vp: &Mat4) {
 
 fn draw_scene_geometry_shadow(s: &mut RenderState, light_vp: &Mat4) {
     {
-        let (px, py, pz) = gl::physics_get_position(s.phys_sphere);
-        let (qw, qx, qy, qz) = gl::physics_get_orientation(s.phys_sphere);
-        let rot_mat = quat_to_mat4(qw, qx, qy, qz);
-        let model = mat4_mul(
-            &mat4_translate(px, py, pz),
-            &mat4_mul(&rot_mat, &soft_body_scale(s.phys_sphere, 0.8)),
-        );
+        let model = soft_body_model(s.phys_sphere, 0.8);
         gl::uniform_matrix4fv(s.loc_shadow_model, false, &model);
         gl::uniform_matrix4fv(s.loc_shadow_light_mvp, false, light_vp);
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, s.sphere_vbo);
@@ -1193,13 +1219,7 @@ fn draw_scene_geometry_shadow(s: &mut RenderState, light_vp: &Mat4) {
     }
 
     if s.boing_active {
-        let (px, py, pz) = gl::physics_get_position(s.phys_boing);
-        let (qw, qx, qy, qz) = gl::physics_get_orientation(s.phys_boing);
-        let rot_mat = quat_to_mat4(qw, qx, qy, qz);
-        let model = mat4_mul(
-            &mat4_translate(px, py, pz),
-            &mat4_mul(&rot_mat, &soft_body_scale(s.phys_boing, 0.6)),
-        );
+        let model = soft_body_model(s.phys_boing, 0.6);
         gl::uniform_matrix4fv(s.loc_shadow_model, false, &model);
         gl::uniform_matrix4fv(s.loc_shadow_light_mvp, false, light_vp);
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, s.sphere_vbo);
@@ -1231,11 +1251,9 @@ fn render_frame_finish() {
     let s = unsafe { STATE.as_mut().unwrap() };
 
     // ── Swap to canvas or direct framebuffer ────────────────────────────
-    if s.fullscreen {
-        // Fullscreen mode: copy directly to mapped framebuffer
-        gl::swap_buffers_fullscreen();
-    } else {
-        // Windowed mode: copy to anyui canvas
+    // A fullscreen window normally uses the same shared canvas as a
+    // windowed one. Direct scanout requires an actual framebuffer grant.
+    if !(s.direct_scanout && gl::swap_buffers_fullscreen()) {
         let fb_ptr = gl::swap_buffers();
         if !fb_ptr.is_null() {
             let pixels = unsafe { core::slice::from_raw_parts(fb_ptr, (s.fb_w * s.fb_h) as usize) };
@@ -1282,6 +1300,7 @@ fn main() {
 
     // Canvas fills the entire window client area
     let canvas = libanyui_client::Canvas::new(500, 400);
+    canvas.set_interactive(true);
     canvas.set_dock(libanyui_client::DOCK_FILL);
     window.add(&canvas);
     window.set_visible(true);
@@ -1307,7 +1326,6 @@ fn main() {
     gl::enable(gl::GL_CULL_FACE);
     gl::cull_face(gl::GL_BACK);
     gl::set_fxaa(false);
-    gl::set_cpu_raytrace_mode(false);
 
     // HW/SW toggle (overlaid on canvas)
     let hw_available = gl::has_hw_backend();
@@ -1317,10 +1335,12 @@ fn main() {
     hw_label.set_font_size(13);
     window.add(&hw_label);
 
-    let hw_toggle = libanyui_client::Toggle::new(hw_available);
+    let hw_toggle = libanyui_client::Toggle::new(gl::get_hw_backend());
+    hw_toggle.set_enabled(hw_available);
     hw_toggle.set_position(40, 4);
     hw_toggle.on_checked_changed(|e| {
         gl::set_hw_backend(e.checked);
+        anyos_std::println!("gldemo: hardware active={}", gl::get_hw_backend());
     });
     window.add(&hw_toggle);
 
@@ -1335,13 +1355,9 @@ fn main() {
     rt_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.raytrace_enabled = e.checked;
-        gl::set_cpu_raytrace_mode(e.checked);
-        if e.checked {
-            gl::set_hw_backend(false);
-        }
         anyos_std::println!(
-            "gldemo: CPU raytracing {}",
-            if e.checked { "enabled" } else { "disabled" }
+            "gldemo: reflection rays enabled={} backend={}",
+            e.checked, if gl::get_hw_backend() { "GPU" } else { "CPU" }
         );
     });
     window.add(&rt_toggle);
@@ -1357,6 +1373,7 @@ fn main() {
     shadow_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.shadows_enabled = e.checked;
+        anyos_std::println!("gldemo: shadows enabled={}", e.checked);
     });
     window.add(&shadow_toggle);
 
@@ -1445,11 +1462,11 @@ fn main() {
     let loc_main_raytrace_reflective =
         gl::get_uniform_location(main_program, "uRaytraceReflective");
     let loc_main_rt_sphere_pos = gl::get_uniform_location(main_program, "uRtSpherePos");
-    let loc_main_rt_sphere_radius = gl::get_uniform_location(main_program, "uRtSphereRadius");
+    let loc_main_rt_sphere_metric = gl::get_uniform_location(main_program, "uRtSphereMetric");
     let loc_main_rt_cube_pos = gl::get_uniform_location(main_program, "uRtCubePos");
-    let loc_main_rt_cube_radius = gl::get_uniform_location(main_program, "uRtCubeRadius");
+    let loc_main_rt_cube_inv = gl::get_uniform_location(main_program, "uRtCubeInv");
     let loc_main_rt_boing_pos = gl::get_uniform_location(main_program, "uRtBoingPos");
-    let loc_main_rt_boing_radius = gl::get_uniform_location(main_program, "uRtBoingRadius");
+    let loc_main_rt_boing_metric = gl::get_uniform_location(main_program, "uRtBoingMetric");
     let loc_main_rt_boing_active = gl::get_uniform_location(main_program, "uRtBoingActive");
     let loc_main_light_mvp = gl::get_uniform_location(main_program, "uLightMVP");
     let loc_shadow_model = gl::get_uniform_location(shadow_program, "uModel");
@@ -1532,6 +1549,16 @@ fn main() {
     gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &floor_data, gl::GL_STATIC_DRAW);
 
     // ── Generate textures ────────────────────────────────────────────────
+    // Predicated shader expressions may still execute every sampler load.
+    // Keep unit 7 complete when shadow mapping is disabled or unavailable.
+    let mut clear_depth_tex = [0; 1];
+    gl::gen_textures(1, &mut clear_depth_tex);
+    gl::bind_texture(gl::GL_TEXTURE_2D, clear_depth_tex[0]);
+    gl::tex_image_2d(gl::GL_TEXTURE_2D, 0, gl::GL_RGBA as i32, 1, 1, 0,
+        gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, &[255; 4]);
+    gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_NEAREST as i32);
+    gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAG_FILTER, gl::GL_NEAREST as i32);
+
     let checker_data = generate_checkerboard(64, 8);
     let mut checker_tex = [0u32; 1];
     gl::gen_textures(1, &mut checker_tex);
@@ -1773,6 +1800,7 @@ fn main() {
             gradient_tex: gradient_tex[0],
             boing_tex: boing_tex[0],
             floor_tex: floor_tex[0],
+            clear_depth_tex: clear_depth_tex[0],
             loc_main_mvp,
             loc_main_model,
             loc_main_light_pos0,
@@ -1786,11 +1814,11 @@ fn main() {
             loc_main_raytrace_mode,
             loc_main_raytrace_reflective,
             loc_main_rt_sphere_pos,
-            loc_main_rt_sphere_radius,
+            loc_main_rt_sphere_metric,
             loc_main_rt_cube_pos,
-            loc_main_rt_cube_radius,
+            loc_main_rt_cube_inv,
             loc_main_rt_boing_pos,
-            loc_main_rt_boing_radius,
+            loc_main_rt_boing_metric,
             loc_main_rt_boing_active,
             loc_main_light_mvp,
             loc_shadow_model,
@@ -1815,7 +1843,7 @@ fn main() {
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
             fps_serial_log: fps_serial_log_default,
-            fullscreen: false,
+            direct_scanout: false,
             shadows_enabled: true,
             raytrace_enabled: false,
         });
@@ -1880,12 +1908,20 @@ fn main() {
                 info.fb_ptr
             );
             let s = unsafe { STATE.as_mut().unwrap() };
-            s.fullscreen = true;
-            s.fb_w = info.width;
-            s.fb_h = info.height;
-            gl::gl_resize(info.width, info.height);
-            gl::viewport(0, 0, info.width as i32, info.height as i32);
-            if info.fb_ptr != 0 {
+            s.direct_scanout = info.fb_ptr != 0 && info.stride >= info.width;
+            let (w, h) = if s.direct_scanout {
+                (info.width, info.height)
+            } else {
+                (s.canvas.get_stride(), s.canvas.get_height())
+            };
+            if w == 0 || h == 0 {
+                return;
+            }
+            s.fb_w = w;
+            s.fb_h = h;
+            gl::gl_resize(w, h);
+            gl::viewport(0, 0, w as i32, h as i32);
+            if s.direct_scanout {
                 // Direct framebuffer access mode
                 gl::gl_init_fullscreen(
                     info.fb_ptr as *mut u32,
@@ -1900,7 +1936,7 @@ fn main() {
     window.on_fullscreen_exit(|_| {
         anyos_std::println!("gldemo: fullscreen EXIT");
         let s = unsafe { STATE.as_mut().unwrap() };
-        s.fullscreen = false;
+        s.direct_scanout = false;
         gl::gl_exit_fullscreen();
         // Restore canvas size
         let w = s.canvas.get_stride();

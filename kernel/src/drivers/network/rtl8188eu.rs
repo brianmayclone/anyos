@@ -1,36 +1,7 @@
-//! RTL8188EU USB WiFi driver.
-//!
-//! Supports the Realtek RTL8188EU 802.11n (2.4 GHz) USB WiFi chip, which is
-//! extremely common in USB "nano" dongles and embedded WiFi modules.
-//!
-//! Supported USB IDs:
-//!   0x0BDA:0x8179  (RTL8188EUS — primary)
-//!   0x0BDA:0x8176  (RTL8188CE)
-//!   0x0BDA:0x8187  (RTL8187)
-//!   0x2001:0x3319  (D-Link DWA-131)
-//!   0x7392:0x7811  (Edimax EW-7811Un)
-//!
-//! # Hardware overview
-//!
-//! The RTL8188EU uses USB 2.0 (High-Speed, 480 Mbps).  All register access
-//! goes over USB control transfers; TX and RX use USB bulk endpoints.
-//!
-//! Register map:
-//!   The chip exposes a 16-bit register address space accessed via vendor
-//!   control requests (bRequest = 0x05).  The upper 4 bits of the address
-//!   select the "page"; the chip's HAL documentation refers to registers as
-//!   "0xYZZZ" where Y = page, ZZZ = offset.
-//!
-//! Firmware:
-//!   The chip requires an MCU firmware image to be uploaded at startup.
-//!   Without firmware, the MAC and RF are non-functional.  We attempt to load
-//!   `/System/Drivers/wifi/rtl8188eu.bin` at runtime; if absent we continue
-//!   in reduced mode (register access still works, useful for bringup).
-//!
-//! Frame format:
-//!   TX: 8-byte descriptor prepended to the 802.11 frame, sent over bulk OUT.
-//!   RX: 24-byte descriptor prepended to the received 802.11 frame, arrives on
-//!       bulk IN.  We strip the descriptor and dispatch the frame.
+//! Realtek WLAN USB detection and transport bring-up.
+//! The USB OUT data stage, MCU ready acknowledgment, channel programming
+//! and encrypted RX/TX are required before attaching a usable radio.
+//! Never perform a synchronous channel sweep under the USB controller lock.
 
 use super::super::usb::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 use crate::sync::spinlock::Spinlock;
@@ -38,8 +9,8 @@ use alloc::vec::Vec;
 
 // ── Supported USB IDs ─────────────────────────────────────────────────────────
 
-/// List of (VID, PID) pairs supported by this driver.
-const SUPPORTED_IDS: &[(u16, u16)] = &[
+/// Recognition only. Some models need entirely different chip drivers.
+const DETECTED_IDS: &[(u16, u16)] = &[
     (0x0BDA, 0x8179), // RTL8188EUS (most common)
     (0x0BDA, 0x8176), // RTL8188CE-VAU
     (0x0BDA, 0x8187), // RTL8187
@@ -369,36 +340,6 @@ fn hw_init(dev_addr: u8, controller: ControllerType, speed: UsbSpeed, max_pkt: u
     reg_write8(dev_addr, controller, speed, max_pkt, REG_CR, 0x0C);
 }
 
-// ── Channel scanning ──────────────────────────────────────────────────────────
-
-/// Perform an active scan on channels 1–13.
-/// Sends a Probe Request on each channel and polls for responses.
-fn do_scan(drv: &mut Rtl8188euDriver) {
-    crate::serial_verbose_println!("[rtl8188eu] Starting channel scan");
-
-    let probe_frame = crate::net::wifi::build_probe_request(&drv.mac);
-
-    for ch in 1u8..=13 {
-        // Tune to channel
-        set_channel(drv.usb_addr, drv.controller, drv.speed, 0, ch);
-        crate::arch::x86::pit::delay_ms(10);
-
-        // Transmit probe request
-        rtl_transmit_inner(drv, &probe_frame);
-
-        // Dwell for beacons / probe responses (~100 ms)
-        for _ in 0..10 {
-            crate::arch::x86::pit::delay_ms(10);
-            rtl_poll_rx_inner(drv);
-        }
-    }
-
-    crate::serial_verbose_println!(
-        "[rtl8188eu] Scan complete ({} BSS found)",
-        crate::net::wifi::get_scan_results().len()
-    );
-}
-
 // ── TX / RX ───────────────────────────────────────────────────────────────────
 
 /// Build an 8-byte RTL8188EU TX descriptor for a packet of `pkt_len` bytes
@@ -428,7 +369,9 @@ fn rtl_transmit_inner(drv: &mut Rtl8188euDriver, data: &[u8]) -> bool {
 
     // Copy descriptor + frame into TX DMA buffer
     unsafe {
-        let buf = drv.tx_buf_phys as *mut u8;
+        let Some(buf) = crate::memory::physmap::phys_to_virt(
+            crate::memory::address::PhysAddr::new(drv.tx_buf_phys)
+        ) else {return false};
         core::ptr::copy_nonoverlapping(desc.as_ptr(), buf, TX_DESC_SIZE);
         core::ptr::copy_nonoverlapping(data.as_ptr(), buf.add(TX_DESC_SIZE), data.len());
     }
@@ -447,7 +390,7 @@ fn rtl_transmit_inner(drv: &mut Rtl8188euDriver, data: &[u8]) -> bool {
 }
 
 /// Parse an incoming bulk IN buffer and dispatch frames.
-fn rtl_poll_rx_inner(drv: &mut Rtl8188euDriver) {
+fn rtl_poll_rx_inner(drv: &mut Rtl8188euDriver, generation: u64) {
     let result = super::super::usb::bulk_transfer(
         drv.usb_addr,
         drv.controller,
@@ -460,14 +403,17 @@ fn rtl_poll_rx_inner(drv: &mut Rtl8188euDriver) {
     );
 
     let rx_len = match result {
-        Ok(n) if n > RX_DESC_SIZE => n,
+        Ok(n) if n > RX_DESC_SIZE && n <= RX_BUF_SIZE => n,
         _ => return,
     };
 
     // Copy from DMA buffer
     let mut raw = alloc::vec![0u8; rx_len];
     unsafe {
-        core::ptr::copy_nonoverlapping(drv.rx_buf_phys as *const u8, raw.as_mut_ptr(), rx_len);
+        let Some(ptr) = crate::memory::physmap::phys_to_virt(
+            crate::memory::address::PhysAddr::new(drv.rx_buf_phys)
+        ) else {return};
+        core::ptr::copy_nonoverlapping(ptr, raw.as_mut_ptr(), rx_len);
     }
 
     // Parse RX descriptor (24 bytes)
@@ -485,188 +431,11 @@ fn rtl_poll_rx_inner(drv: &mut Rtl8188euDriver) {
         return;
     }
 
-    let frame = &raw[RX_DESC_SIZE..RX_DESC_SIZE + pkt_len];
-    dispatch_rx_frame(frame, drv);
-}
-
-/// Classify and dispatch a received 802.11 frame.
-///
-/// Management frames are passed to the wifi module.
-/// Data frames are decapsulated (802.11 → Ethernet) and queued for poll_rx().
-fn dispatch_rx_frame(frame: &[u8], drv: &mut Rtl8188euDriver) {
-    if frame.len() < 2 {
-        return;
-    }
-
-    // 802.11 Frame Control
-    let fc_byte0 = frame[0];
-    // bits[1:0] = protocol version (must be 0)
-    // bits[3:2] = type: 00=management, 01=control, 10=data
-    // bits[7:4] = subtype
-    let frame_type = (fc_byte0 >> 2) & 0x03;
-    let frame_subtype = (fc_byte0 >> 4) & 0x0F;
-
-    // Collect frames to transmit after the handler returns.
-    // This avoids re-acquiring the DRIVER lock (or using the &mut drv) inside
-    // a closure that is called while dispatch_rx_frame holds the borrow.
-    let mut tx_pending: Vec<Vec<u8>> = Vec::new();
-
-    match frame_type {
-        // Management frames
-        0b00 => {
-            match frame_subtype {
-                0x00 => {} // Association Request (we sent it, ignore)
-                0x01 => {
-                    // Association Response
-                    crate::net::wifi::handle_assoc_response(frame, &mut |tx_frame: &[u8]| {
-                        tx_pending.push(tx_frame.to_vec());
-                    });
-                }
-                0x04 | 0x05 => {
-                    // Probe Request / Probe Response
-                    crate::net::wifi::handle_probe_response(frame);
-                }
-                0x08 => {
-                    // Beacon
-                    crate::net::wifi::handle_beacon(frame);
-
-                    // If we are in Scanning state and there's a connect config,
-                    // check if this is our target AP and start auth
-                    maybe_start_auth(frame, drv);
-                    // maybe_start_auth transmits directly using the &mut drv it receives
-                }
-                0x0B => {
-                    // Authentication Response
-                    crate::net::wifi::handle_auth_response(frame, &mut |tx_frame: &[u8]| {
-                        tx_pending.push(tx_frame.to_vec());
-                    });
-                }
-                _ => {}
-            }
-        }
-
-        // Data frames
-        0b10 => {
-            // Decapsulate 802.11 → Ethernet for all data frames
-            if let Some(eth_frame) = decap_data_frame(frame) {
-                // Check EtherType to route EAPOL frames before general queuing
-                if eth_frame.len() >= 14 {
-                    let ethertype = u16::from_be_bytes([eth_frame[12], eth_frame[13]]);
-                    if ethertype == 0x888E {
-                        // EAPOL frame — feed to the WPA2 handshake engine
-                        crate::net::wifi::handle_eapol(&eth_frame, &mut |tx_frame: &[u8]| {
-                            tx_pending.push(tx_frame.to_vec());
-                        });
-                        // Transmit any pending frames (EAPOL responses)
-                        for pkt in &tx_pending {
-                            rtl_transmit_inner(drv, pkt);
-                        }
-                        return;
-                    }
-                }
-
-                // Normal data frame — queue for net stack (only if associated)
-                if crate::net::wifi::is_connected() {
-                    let mut queue = RX_QUEUE.lock();
-                    if queue.len() < MAX_RX_QUEUE {
-                        queue.push(eth_frame);
-                    }
-                }
-            }
-        }
-
-        _ => {}
-    }
-
-    // Transmit any management-frame responses (assoc req, auth req)
-    for pkt in &tx_pending {
-        rtl_transmit_inner(drv, pkt);
-    }
-}
-
-/// If we are scanning and see a beacon for our target SSID, initiate auth.
-/// Takes a mutable reference so it can transmit the auth frame directly
-/// (avoiding re-locking the DRIVER global and causing a deadlock).
-fn maybe_start_auth(frame: &[u8], drv: &mut Rtl8188euDriver) {
-    use crate::net::wifi::WifiState;
-
-    // Only act during Scanning
-    let state = crate::net::wifi::get_state();
-    if !matches!(state, WifiState::Scanning) {
-        return;
-    }
-
-    // Only act if there is a pending connect config
-    let (target_ssid, target_ssid_len) = match crate::net::wifi::get_connect_ssid() {
-        Some(t) => t,
-        None => return,
-    };
-
-    // Parse BSSID, SSID, and channel from the beacon frame
-    if frame.len() < 36 {
-        return;
-    }
-
-    let mut beacon_ssid = [0u8; 32];
-    let mut beacon_ssid_len = 0usize;
-    let mut beacon_bssid = [0u8; 6];
-    let mut beacon_channel = 1u8;
-
-    beacon_bssid.copy_from_slice(&frame[16..22]);
-
-    let mut offset = 36;
-    while offset + 1 < frame.len() {
-        let tag = frame[offset];
-        let tlen = frame[offset + 1] as usize;
-        if offset + 2 + tlen > frame.len() {
-            break;
-        }
-        let td = &frame[offset + 2..offset + 2 + tlen];
-        match tag {
-            0 => {
-                // SSID tag
-                let clen = tlen.min(32);
-                beacon_ssid[..clen].copy_from_slice(&td[..clen]);
-                beacon_ssid_len = clen;
-            }
-            3 if tlen >= 1 => {
-                beacon_channel = td[0];
-            }
-            _ => {}
-        }
-        offset += 2 + tlen;
-    }
-
-    // Check if beacon SSID matches our target
-    if beacon_ssid_len != target_ssid_len
-        || beacon_ssid[..beacon_ssid_len] != target_ssid[..target_ssid_len]
-    {
-        return;
-    }
-
-    crate::serial_verbose_println!(
-        "[rtl8188eu] Target AP found on channel {}, starting auth",
-        beacon_channel
-    );
-
-    let our_mac = drv.mac;
-    let auth_frame = crate::net::wifi::build_auth_request(&beacon_bssid, &our_mac, 2);
-
-    // Configure BSSID filter and channel directly via the driver ref we already hold
-    set_bssid(drv.usb_addr, drv.controller, drv.speed, 0, &beacon_bssid);
-    set_channel(drv.usb_addr, drv.controller, drv.speed, 0, beacon_channel);
-    rtl_transmit_inner(drv, &auth_frame);
-
-    crate::serial_verbose_println!(
-        "[rtl8188eu] Auth request sent to {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ch={}",
-        beacon_bssid[0],
-        beacon_bssid[1],
-        beacon_bssid[2],
-        beacon_bssid[3],
-        beacon_bssid[4],
-        beacon_bssid[5],
-        beacon_channel
-    );
+    let offset = RX_DESC_SIZE + ((word0 >> 16) & 15) as usize * 8 + ((word0 >> 24) & 3) as usize;
+    if word0 & (1 << 15) != 0 || offset + pkt_len > rx_len {return;}
+    // Only beacons/probe responses, never unverified data or an EAPOL
+    // notification that could authorize the port from a USB completion.
+    crate::net::wifi::report_bss(generation, &raw[offset..offset+pkt_len], i8::MIN, 0);
 }
 
 /// Decapsulate an 802.11 data frame to a raw Ethernet II frame.
@@ -741,146 +510,17 @@ fn decap_data_frame(frame: &[u8]) -> Option<Vec<u8>> {
 
 // ── Probe ─────────────────────────────────────────────────────────────────────
 
-/// Called from USB device dispatch for vendor-class (0xFF) interfaces.
-/// Returns without doing anything if the VID/PID is not a supported RTL8188EU.
-pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
-    // Check VID/PID
-    if !SUPPORTED_IDS
-        .iter()
-        .any(|&(vid, pid)| vid == dev.vendor_id && pid == dev.product_id)
-    {
-        return;
-    }
-
-    crate::serial_verbose_println!(
-        "[rtl8188eu] Detected {:04x}:{:04x} (addr={})",
-        dev.vendor_id,
-        dev.product_id,
-        dev.address
-    );
-
-    // Find bulk IN and bulk OUT endpoints on this interface
-    let bulk_in = iface
-        .endpoints
-        .iter()
-        .find(|ep| (ep.attributes & 0x03) == 2 && (ep.address & 0x80) != 0);
-    let bulk_out = iface
-        .endpoints
-        .iter()
-        .find(|ep| (ep.attributes & 0x03) == 2 && (ep.address & 0x80) == 0);
-
-    let (ep_in, ep_out) = match (bulk_in, bulk_out) {
-        (Some(i), Some(o)) => {
-            crate::serial_verbose_println!(
-                "[rtl8188eu] bulk IN ep={:#04x} (max={}), bulk OUT ep={:#04x} (max={})",
-                i.address,
-                i.max_packet_size,
-                o.address,
-                o.max_packet_size
-            );
-            (i, o)
-        }
-        _ => {
-            // Try finding endpoints across all interfaces
-            let i = dev
-                .interfaces
-                .iter()
-                .flat_map(|i| i.endpoints.iter())
-                .find(|ep| (ep.attributes & 0x03) == 2 && (ep.address & 0x80) != 0);
-            let o = dev
-                .interfaces
-                .iter()
-                .flat_map(|i| i.endpoints.iter())
-                .find(|ep| (ep.attributes & 0x03) == 2 && (ep.address & 0x80) == 0);
-            match (i, o) {
-                (Some(i), Some(o)) => (i, o),
-                _ => {
-                    crate::serial_verbose_println!("[rtl8188eu] no bulk endpoints found");
-                    return;
-                }
-            }
-        }
-    };
-
-    // Allocate 2 contiguous pages for each DMA buffer
-    let tx_phys = match crate::memory::physical::alloc_contiguous(2) {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("[rtl8188eu] failed to alloc TX DMA buffer");
-            return;
-        }
-    };
-    let rx_phys = match crate::memory::physical::alloc_contiguous(2) {
-        Some(p) => p.as_u64(),
-        None => {
-            crate::serial_verbose_println!("[rtl8188eu] failed to alloc RX DMA buffer");
-            return;
-        }
-    };
-    unsafe {
-        core::ptr::write_bytes(tx_phys as *mut u8, 0, TX_BUF_SIZE);
-        core::ptr::write_bytes(rx_phys as *mut u8, 0, RX_BUF_SIZE);
-    }
-
-    // Upload firmware
-    upload_firmware(dev.address, dev.controller, dev.speed, dev.max_packet_size);
-
-    // Initialise hardware
-    hw_init(dev.address, dev.controller, dev.speed, dev.max_packet_size);
-
-    // Read MAC address
-    let mac = read_mac(dev.address, dev.controller, dev.speed, dev.max_packet_size);
-    crate::serial_verbose_println!(
-        "[rtl8188eu] MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-        mac[0],
-        mac[1],
-        mac[2],
-        mac[3],
-        mac[4],
-        mac[5]
-    );
-
-    let drv = Rtl8188euDriver {
-        usb_addr: dev.address,
-        controller: dev.controller,
-        speed: dev.speed,
-        bulk_in_ep: ep_in.address,
-        bulk_out_ep: ep_out.address,
-        max_packet_in: ep_in.max_packet_size,
-        max_packet_out: ep_out.max_packet_size,
-        mac,
-        tx_toggle: 0,
-        rx_toggle: 0,
-        tx_buf_phys: tx_phys,
-        rx_buf_phys: rx_phys,
-    };
-
-    *DRIVER.lock() = Some(drv);
-
-    // Register as WiFi NetworkDriver
-    crate::drivers::network::register_wifi(alloc::boxed::Box::new(Rtl8188euNetworkDriver));
-
-    // Start initial scan
-    crate::net::wifi::start_scan();
-    {
-        let mut guard = DRIVER.lock();
-        if let Some(d) = guard.as_mut() {
-            do_scan(d);
-        }
-    }
-
-    crate::serial_verbose_println!("[rtl8188eu] Init complete");
+pub fn detected(dev: &UsbDevice) -> bool {
+    DETECTED_IDS.contains(&(dev.vendor_id, dev.product_id))
+        && dev.interfaces.iter().any(|i| i.class == 0xff)
 }
 
-// ── Public RX poll ────────────────────────────────────────────────────────────
-
-/// Poll the RTL8188EU for incoming frames.
-/// Called from the USB poll thread (and from net::poll_rx).
-pub fn poll_rx() {
-    let mut guard = DRIVER.lock();
-    if let Some(drv) = guard.as_mut() {
-        rtl_poll_rx_inner(drv);
-    }
+pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
+    if !detected(dev) || iface.class != 0xff {return;}
+    crate::serial_verbose_println!(
+        "  USB WLAN {:04x}:{:04x} detected, radio transport unavailable",
+        dev.vendor_id,dev.product_id
+    );
 }
 
 /// Pop one decoded Ethernet frame from the RX queue (FIFO order).

@@ -154,7 +154,7 @@ The kernel initializes subsystems in phases:
 8. **PCI + HAL** -- Bus enumeration, driver binding (GPU, NIC, ATA/AHCI/NVMe, HDA, USB, VMMDev)
 9. **KDRV** -- Load kernel driver bundles (`.ddv`) from `/System/Drivers/`, match PCI devices
 10. **APIC** -- Local APIC + I/O APIC setup, LAPIC timer calibrated from TSC
-11. **SMP** -- AP (Application Processor) startup via INIT-SIPI-SIPI sequence (up to 16 CPUs)
+11. **SMP** -- AP (Application Processor) startup via INIT-SIPI-SIPI sequence (up to 64 logical x86-64 CPUs)
 12. **SYSCALL/SYSRET** -- MSR configuration (EFER.SCE, STAR, LSTAR, SFMASK)
 13. **Scheduler** -- Mach-style multi-level priority queue (128 levels, per-CPU run queues, O(1) bitmap dispatch)
 14. **Keyboard/Mouse** -- PS/2 driver with IntelliMouse scroll wheel; VMware vmmouse / VMMDev absolute mouse
@@ -250,6 +250,74 @@ The ARM64 port boots to kernel_main with working MMU, GICv3 interrupts, Generic 
 - Per-CPU idle threads, one scheduler lock with `try_lock()` contention handling
 - POSIX process model: `fork`, `exec`, `waitpid`, `pipe`, `dup2`, `signals`
 
+Native and Linux syscall returns skip the scheduler lock when the calling
+thread's signal queue is known to be empty. This cache stores full thread
+IDs. A collision falls back to a locked lookup. Signal senders must call
+`scheduler::signals::queue_signal` under the scheduler lock so a pending
+signal invalidates the cache, even when blocked. A Linux wait with a
+temporary signal mask also invalidates the cache until the original mask
+has been restored.
+
+#### x86-64 processor topology
+
+The BSP assigns dense indices from 0 to 63 to online logical CPUs. These
+indices identify bits in rescheduling, TLB acknowledgment and Linux thread
+retirement masks. APIC IDs can have gaps. The MMIO xAPIC driver accepts
+IDs 0 through 254 from enabled MADT type 0 or 9 entries. It skips duplicate
+IDs, reserves 255 for broadcasts and caps enumeration at 64 online CPUs.
+Systems that require x2APIC MSR mode or higher IDs need further driver work.
+
+Each idle thread has a guarded 256 KiB stack. Application processors
+start sequentially on a temporary stack and acknowledge startup only
+after switching to their dedicated stack. The BSP can then reuse the
+temporary stack. A timeout ends enumeration and parks a late AP.
+
+The scheduler compares runnable load first. On equal loads it prefers
+the NUMA node of the spawning or previously assigned CPU, then closer
+nodes according to the ACPI SLIT. It rotates ties at equal distance.
+The existing affinity and pinned continuation rules still apply.
+
+Run `python3 tests/smp64.py` after building the UEFI image to test startup,
+full TLB invalidation and 1,920 worker lifecycles per KVM boot. The matrix
+covers 1, 21, 35, 64 and 65 configured processors, including sparse IDs,
+a fallback without RDPID, a two-node topology and the 64-CPU limit.
+The reported worker mask counts only the short-lived workers. Other CPUs
+can be running the scheduler test coordinator or desktop services.
+Run `python3 tests/smp64.py --case desktop` for a separate two-node desktop
+boot with `uname -a` and the 64-worker CPU section of anyBench.
+
+#### x86-64 physical memory and NUMA placement
+
+The bootstrap bitmap covers the first GiB and reserves the low DMA area.
+The kernel then reuses that bitmap to enumerate further GiB sections
+in the E820 map. Every populated section keeps a buddy index and one
+CoW reference byte per frame in permanently reserved pages. A section
+without a sufficiently large run for metadata stays unavailable.
+Physical frame numbers are section-relative only within the buddy. The
+allocator, DMA interfaces and page tables use global physical addresses.
+A 2 TiB linear window in PML4 entries 384 through 387 accommodates the
+tested 1 TiB configuration including its large PCI and firmware holes.
+Full GiB RAM ranges use PDPE1GB when available. Other entries use 2 MiB
+leaves. The allocator checks firmware ownership independently of this map.
+
+The x86 ACPI reader uses the RSDT. It validates SRAT and SLIT checksums,
+converts sparse affinity domains to compact indices and matches processors
+by APIC ID. Invalid or absent SRAT data keeps UMA allocation. Without a
+valid SLIT the distance defaults to 10 locally and 20 remotely. After ACPI
+discovery new normal allocations rotate over local sections by CPU. When
+local space runs out, mixed or unclassified sections and then the closest
+remote sections can satisfy the request. Low-identity allocations stay in
+the first 64 MiB. There is no live migration, memory hotplug or per-process
+NUMA binding. A section crossing node boundaries is treated as unclassified.
+
+Run `sysinfo --numa` in the guest for CPU masks and distances. LXE exposes
+the current CPU and compact node via Linux x86-64 `getcpu` (309). The host
+command `python3 tests/smp64.py --case large` checks four nodes, 64 vCPUs,
+memory accounting and the desktop CPU benchmark. The RAM backends use
+on-demand host allocation. The independent KUnit physical test retains and
+reads one page per populated section, checks reverse translation and CoW
+references, and releases pages in a batch across arena boundaries.
+
 ### Ring 3 User Mode
 
 - **GDT segments**: Kernel Code (0x08), Kernel Data (0x10), User Code (0x1B), User Data (0x23), TSS (0x28)
@@ -266,6 +334,40 @@ The ARM64 port boots to kernel_main with working MMU, GICv3 interrupts, Generic 
 3. `load_elf()` / `load_flat()` -- Map program segments with NX flags, zero BSS
 4. Thread starts at entry point in Ring 3 via `iret` (ASLR-randomised stack)
 5. `sys_exit(code)` -- Thread terminates, pages freed
+
+### Copy-on-write fork on x86-64
+
+`fork()` walks one 2 MiB page-table range at a time through the kernel's
+physical memory mapping. Each child receives private page tables. Parent
+and child initially share resident 4 KiB user frames with write protection.
+Bit 10 of a present PTE records the counted share. Bit 11 records an
+originally read-only page, so a write fault on executable text still fails.
+The kernel preserves NX across both fork and fault resolution.
+
+On the first write, the fault handler copies the frame while holding the
+source reference. A sole remaining owner can restore write permission in
+place. The pager may do the same before evicting an exclusive anonymous
+page. Shared resident frames stay in RAM. Previously evicted pages retain
+their immutable swap images through the VMA until fault-in or unmap.
+
+The page-table lock serializes fork, write faults and removal of a PTE.
+Old frame references survive the TLB invalidation of active sibling CPUs.
+Kernel writes under IRQ-disabling locks defer this work until syscall exit.
+Inactive CPUs consume pending PCID invalidations when they resume the process.
+The walk synchronizes individual page tables. Applications that concurrently
+modify memory or mappings during fork must coordinate those changes.
+
+Native DLL code and GPU mappings retain their external ownership. The
+current fork policy copies compositor SHM contents into private child pages.
+The kernel also copies a page eagerly when its byte-sized reference count
+reaches 250 or the count table cannot be allocated. User huge pages and
+ARM64 fork are outside this implementation.
+
+The KUnit cases `memory.cow_refcount_roundtrip` and
+`memory.cow_fork_and_fault` check sharing, physical frame consumption,
+protection flags, exclusive reclaim and teardown. The LXE test
+`tests/compat/cow.c` exercises two fork generations, a cross-page kernel
+write through `read()`, partial unmap and child exit. A pass prints `COW_OK`.
 
 ### Process Detach
 
@@ -307,7 +409,7 @@ anyOS enforces hardware DEP via the x86-64 NX (No-Execute) bit in page table ent
   - Read-only executable code → `PAGE_USER` (no NX, no write)
   - Writable data / BSS / heap → `PAGE_USER | PAGE_WRITABLE | PAGE_NX`
   - Stack → `PAGE_USER | PAGE_WRITABLE | PAGE_NX`
-- **`clone_user_page_directory`** preserves bit 63 when copying PTEs (earlier `pte & 0xFFF` mask silently stripped the NX flag during fork/exec; fixed to `(pte & 0xFFF) | (pte & PAGE_NX)`).
+- **`clone_user_page_directory`** preserves bit 63 when sharing and copying user PTEs.
 - Flat binaries (no ELF `p_flags`) are mapped RWX for backward compatibility.
 
 ### Address Space Layout Randomization (ASLR)
@@ -346,10 +448,16 @@ anyOS supports seven GPU backends via the `GpuDriver` trait:
 | **VirtualBox VGA** | 80EE:BEEF | VirtualBox guest display adapter |
 | **VirtIO GPU** | 1AF4:1050 | VirtIO graphics device, **3D via virgl** (when `VIRTIO_GPU_F_VIRGL` negotiated) |
 | **Intel HD/UHD/Iris** | 8086:* (class 03:00) | Firmware-inherited framebuffer (UEFI GOP / VBE), Gen 5+ (HD 3000 through Xe) |
-| **AMD Radeon** | 1002:* (class 03:00) | Firmware-inherited framebuffer, Radeon HD 5000+ through RX 7000 (RDNA 3) |
-| **NVIDIA GeForce** | 10DE:* (class 03:00/03:02) | Firmware-inherited framebuffer, GeForce 600+ (Kepler) through RTX 4000 (Ada) |
+| **AMD Radeon** | 1002:* (class 03:00) | Validated 32-bit GOP/VBE scanout, 64-bit aperture addresses, CPU rendering |
+| **NVIDIA GeForce** | 10DE:* (class 03:00) | Validated 32-bit GOP/VBE scanout, 64-bit aperture addresses, CPU rendering |
 
 GPU auto-detection happens during PCI enumeration. The compositor uses whichever driver is available, falling back to software-only rendering if no known GPU is found. The Intel, AMD, and NVIDIA drivers inherit the display mode configured by UEFI GOP or VBIOS firmware, providing a working framebuffer at native resolution without full modesetting.
+
+The AMD and NVIDIA display drivers share the firmware scanout implementation.
+The kernel reports their PCI identity separately from compute support. A
+matching engine must supply device-resident weights and a working dispatch
+implementation before native compute operations become available. See the
+[compute driver interface and tests](../tests/graphics/compute.md).
 
 ### GPU Driver HAL (Userspace 3D Drivers)
 

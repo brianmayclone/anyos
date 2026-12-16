@@ -4,19 +4,25 @@
 //! visible layers onto a back buffer, then flushes to the framebuffer.
 
 mod blend;
+mod buffer;
+use buffer::BackBuffer;
 mod compositing;
 pub(crate) mod gpu;
 mod layer;
 mod rect;
+mod scanout;
+#[cfg(not(test))]
+mod scene;
+use scanout::copy_rotated_to_fb;
 pub mod vram_alloc;
 
 pub use blend::alpha_blend;
 pub use layer::Layer;
 pub use rect::Rect;
+pub(crate) use rect::changed_pixels;
 
 use alloc::vec;
 use alloc::vec::Vec;
-use layer::AccelMoveHint;
 use vram_alloc::VramAllocator;
 
 // ── Compositor ──────────────────────────────────────────────────────────────
@@ -116,94 +122,9 @@ impl Output {
 // asserts the same invariant for its own fb_ptr field.
 unsafe impl Send for Output {}
 
-/// Copy a rectangle of pixels from a logical-coordinate source buffer
-/// (`src` of size `logical_w × logical_h`) into the hardware-scanout
-/// framebuffer (`dst`, `hw_w × hw_h`, stride `dst_stride_px` u32 entries
-/// per row), applying a 90° step rotation.
-///
-/// Rotation modes match `LayoutEntry::FLAG_ROTATION_*`:
-///   0 → no rotation (identity, fastest path)
-///   1 → 90° CCW   (logical x→hw y, logical y→hw_w-1-x)
-///   2 → 180°
-///   3 → 270° CCW  (logical x→hw_h-1-y, logical y→x)
-///
-/// The non-zero paths walk `src` row-major and write one pixel per
-/// iteration. That's slower than the identity memcpy, but rotation is
-/// rare (a handful of pixel writes per second compared to many MB/s
-/// for the raw blit), and a per-pixel transform keeps the geometry
-/// trivially correct. A SIMD/blocked variant can replace this if
-/// rotated outputs become a performance pain point.
-///
-/// SAFETY: caller must ensure `src.len() == logical_w * logical_h`,
-/// `dst` covers at least `hw_h * dst_stride_px` u32s, and that
-/// (logical_w, logical_h) match the rotation orientation of the
-/// hardware framebuffer (90° / 270° → logical_w == hw_h && logical_h == hw_w;
-/// 0° / 180° → logical == hw).
-pub unsafe fn copy_rotated_to_fb(
-    src: *const u32,
-    logical_w: u32,
-    logical_h: u32,
-    dst: *mut u32,
-    hw_w: u32,
-    hw_h: u32,
-    dst_stride_px: u32,
-    rotation: u8,
-) {
-    let lw = logical_w as usize;
-    let lh = logical_h as usize;
-    let hw = hw_w as usize;
-    let hh = hw_h as usize;
-    let stride = dst_stride_px as usize;
-    match rotation & 0b11 {
-        0 => {
-            // Identity: row-by-row copy honouring dst stride.
-            for y in 0..lh.min(hh) {
-                core::ptr::copy_nonoverlapping(src.add(y * lw), dst.add(y * stride), lw.min(hw));
-            }
-        }
-        1 => {
-            // 90° CCW: hw[y][x] = logical[x][hw_h-1-y]
-            // Equivalently for each src(lx, ly): dst(ly, lw-1-lx) is
-            // not right — let's walk dst once.
-            for y in 0..hh {
-                for x in 0..hw {
-                    let lx = y;
-                    let ly = (hw - 1).saturating_sub(x);
-                    if lx < lw && ly < lh {
-                        *dst.add(y * stride + x) = *src.add(ly * lw + lx);
-                    }
-                }
-            }
-        }
-        2 => {
-            // 180°: dst(y, x) = src(lh-1-y, lw-1-x)
-            for y in 0..hh {
-                for x in 0..hw {
-                    let ly = (lh - 1).saturating_sub(y);
-                    let lx = (lw - 1).saturating_sub(x);
-                    if lx < lw && ly < lh {
-                        *dst.add(y * stride + x) = *src.add(ly * lw + lx);
-                    }
-                }
-            }
-        }
-        3 => {
-            // 270° CCW: dst(y, x) = src(x, lh-1-y)  (with logical = hw_h × hw_w)
-            for y in 0..hh {
-                for x in 0..hw {
-                    let lx = (hh - 1).saturating_sub(y);
-                    let ly = x;
-                    if lx < lw && ly < lh {
-                        *dst.add(y * stride + x) = *src.add(ly * lw + lx);
-                    }
-                }
-            }
-        }
-        _ => unreachable!(),
-    }
-}
-
 pub struct Compositor {
+    #[cfg(not(test))]
+    gpu_scene: scene::Scene,
     /// Framebuffer pointer (MMIO VRAM mapped at 0x20000000)
     pub(crate) fb_ptr: *mut u32,
     pub(crate) fb_width: u32,
@@ -217,7 +138,7 @@ pub struct Compositor {
     pub outputs: Vec<Output>,
 
     /// Back buffer for compositing (contiguous, stride = fb_width)
-    pub back_buffer: Vec<u32>,
+    pub(crate) back_buffer: BackBuffer,
 
     /// Layers in z-order (index 0 = bottom, last = top)
     pub layers: Vec<Layer>,
@@ -230,9 +151,6 @@ pub struct Compositor {
     pub(crate) hw_double_buffer: bool,
     pub(crate) current_page: u32,
     pub(crate) prev_damage: Vec<Rect>,
-
-    /// GPU 2D acceleration
-    pub(crate) gpu_accel: bool,
 
     /// GPU command batch
     pub(crate) gpu_cmds: Vec<[u32; 9]>,
@@ -253,9 +171,6 @@ pub struct Compositor {
     /// The currently focused layer (gets stronger shadow)
     pub focused_layer_id: Option<u32>,
 
-    /// Pending GPU-accelerated move hint for RECT_COPY optimization
-    pub(crate) accel_move_hint: Option<AccelMoveHint>,
-
     /// Off-screen VRAM allocator for VRAM-direct surfaces.
     /// None if GPU accel not available or VRAM too small.
     pub(crate) vram_allocator: Option<VramAllocator>,
@@ -271,6 +186,8 @@ pub struct Compositor {
 
     /// Tracks whether VRAM was written since the last sfence.
     pub(crate) vram_dirty: bool,
+    /// Firmware display scans out our WC stores without a GPU notification.
+    pub(crate) live_scanout: bool,
 
     /// GPU DMA mode: back_buffer is registered as a GMR, no memcpy to VRAM needed.
     pub(crate) gmr_active: bool,
@@ -291,34 +208,34 @@ impl Compositor {
         } else {
             (width, height)
         };
-        let pixel_count = (logical_w * logical_h) as usize;
         let mut primary = Output::primary_view(fb_ptr, logical_w, logical_h, pitch);
         primary.rotation = rotation;
         Compositor {
+            #[cfg(not(test))]
+            gpu_scene: scene::Scene::new(),
             fb_ptr,
             fb_width: logical_w,
             fb_height: logical_h,
             fb_pitch: pitch,
             outputs: alloc::vec![primary],
-            back_buffer: vec![0u32; pixel_count],
+            back_buffer: unsafe { BackBuffer::new(fb_ptr, logical_w, logical_h, pitch, rotation) },
             layers: Vec::with_capacity(32),
             next_layer_id: 1,
             damage: Vec::with_capacity(32),
             hw_double_buffer: false,
             current_page: 0,
             prev_damage: Vec::with_capacity(32),
-            gpu_accel: false,
             gpu_cmds: Vec::with_capacity(32),
             hw_cursor: false,
             resize_outline: None,
             drag_image: None,
             focused_layer_id: None,
-            accel_move_hint: None,
             vram_allocator: None,
             blur_temp: Vec::with_capacity(logical_w.max(logical_h) as usize),
             blur_generation: 1,
             compositing_damage: Vec::with_capacity(32),
             vram_dirty: false,
+            live_scanout: pitch.checked_mul(height).is_some_and(anyos_std::ipc::gpu_live_scanout),
             gmr_active: false,
         }
     }
@@ -387,14 +304,8 @@ impl Compositor {
             .map(|i| i.id)
             .collect();
 
-        // Pass 0: re-read the kernel-cached rotation. For the *primary*
-        // output we only need to update a rotation flag and re-shape the
-        // inline Compositor::fb_* mirror — outputs[0]'s back_buffer/dims
-        // are intentionally aliased to the inline fields (see
-        // primary_view), so mutating them here would create a duplicate
-        // buffer the rest of the compositor never writes into. For
-        // secondary outputs, each owns its own back buffer and we do
-        // need to re-shape it on rotation.
+        // Secondary outputs own separate logical buffers. Primary mode
+        // changes and rotation are handled together by resize_fb.
         for o in self.outputs.iter_mut().skip(1) {
             let new_rot = anyos_std::display::get_rotation(o.id) as u8;
             if new_rot == o.rotation {
@@ -415,46 +326,6 @@ impl Compositor {
             o.back_buffer = alloc::vec![0u32; (logical_w * logical_h) as usize];
             o.damage.clear();
             o.rotation = new_rot;
-        }
-
-        // Primary rotation: mutate the inline fields plus outputs[0]'s
-        // metadata (id, rotation, fb_*), but DON'T allocate a separate
-        // back buffer on outputs[0] — it must keep `back_buffer: Vec::new()`
-        // so the legacy primary blit path stays the single source of truth.
-        if let Some(primary) = self.outputs.first_mut() {
-            let new_rot = anyos_std::display::get_rotation(primary.id) as u8;
-            if new_rot != primary.rotation {
-                let (hw_w, hw_h) = if primary.rotation == 1 || primary.rotation == 3 {
-                    (primary.fb_height, primary.fb_width)
-                } else {
-                    (primary.fb_width, primary.fb_height)
-                };
-                let (logical_w, logical_h) = if new_rot == 1 || new_rot == 3 {
-                    (hw_h, hw_w)
-                } else {
-                    (hw_w, hw_h)
-                };
-                primary.fb_width = logical_w;
-                primary.fb_height = logical_h;
-                primary.rotation = new_rot;
-                // Mirror into the inline fields so flush_region etc. see
-                // the new logical extents. fb_pitch and fb_ptr stay as-is
-                // (the hardware framebuffer's panel-native pitch).
-                self.fb_width = logical_w;
-                self.fb_height = logical_h;
-                self.back_buffer = alloc::vec![0u32; (logical_w * logical_h) as usize];
-                self.damage.clear();
-                self.damage.push(Rect::new(0, 0, logical_w, logical_h));
-            } else {
-                // No rotation change: keep outputs[0]'s metadata in sync
-                // with whatever resize_fb / boot wrote into the inline
-                // fields. Critically we do NOT touch outputs[0].back_buffer
-                // — primary_view leaves it empty on purpose.
-                primary.fb_width = self.fb_width;
-                primary.fb_height = self.fb_height;
-                primary.fb_pitch = self.fb_pitch;
-                primary.fb_ptr = self.fb_ptr;
-            }
         }
 
         // Pass 1: mark vanished and drop their outputs entry. Skip
@@ -1025,14 +896,7 @@ impl Compositor {
                 let bb = &self.outputs[oi].back_buffer;
                 let dst_stride_px = fb_pitch / 4;
                 copy_rotated_to_fb(
-                    bb.as_ptr(),
-                    ow,
-                    oh,
-                    fb_ptr,
-                    hw_w,
-                    hw_h,
-                    dst_stride_px,
-                    rotation,
+                    bb, ow, oh, fb_ptr, dst_stride_px, rotation, Rect::new(0, 0, ow, oh),
                 );
             }
 
@@ -1257,31 +1121,11 @@ impl Compositor {
             let old_bounds = self.layers[idx].damage_bounds().expand(1);
             self.layers[idx].x = new_x;
             self.layers[idx].y = new_y;
-            if self.layers[idx].blur_behind {
-                self.layers[idx].blur_cache = None;
-            } else {
-                self.blur_generation = self.blur_generation.wrapping_add(1);
-            }
+            self.layers[idx].blur_cache = None;
             let new_bounds = self.layers[idx].damage_bounds().expand(1);
 
-            if self.gpu_accel {
-                // Coalesce: keep first old_bounds, update last new_bounds
-                match &mut self.accel_move_hint {
-                    Some(hint) if hint.layer_id == id => {
-                        hint.new_bounds = new_bounds;
-                    }
-                    _ => {
-                        self.accel_move_hint = Some(AccelMoveHint {
-                            layer_id: id,
-                            old_bounds,
-                            new_bounds,
-                        });
-                    }
-                }
-            }
-            // Always add damage (fallback path + merge logic)
-            self.damage.push(old_bounds);
-            self.damage.push(new_bounds);
+            self.damage_above(idx + 1, old_bounds);
+            self.damage_above(idx + 1, new_bounds);
         }
     }
 
@@ -1325,10 +1169,7 @@ impl Compositor {
             if self.layers[idx].visible != visible {
                 self.layers[idx].visible = visible;
                 self.layers[idx].blur_cache = None;
-                if !self.layers[idx].blur_behind {
-                    self.blur_generation = self.blur_generation.wrapping_add(1);
-                }
-                self.damage.push(self.layers[idx].damage_bounds());
+                self.damage_above(idx + 1, self.layers[idx].damage_bounds());
             }
         }
     }
@@ -1381,89 +1222,71 @@ impl Compositor {
 
     // ── Damage Tracking ─────────────────────────────────────────────────
 
-    /// Add a damage rectangle (region that needs recomposition).
-    pub fn add_damage(&mut self, rect: Rect) {
-        let clipped = rect.clip_to_screen(self.fb_width, self.fb_height);
-        if !clipped.is_empty() {
-            self.damage.push(clipped);
+    /// A change to a layer affects the background of filters above it.
+    /// Propagate through overlapping filters in z-order. Cursor and drag
+    /// overlays are drawn last and never affect cached background pixels.
+    fn damage_above(&mut self, first: usize, rect: Rect) {
+        let mut affected = rect.clip_to_screen(self.fb_width, self.fb_height);
+        if affected.is_empty() {
+            return;
         }
+        self.damage.push(affected);
+        for layer in &mut self.layers[first..] {
+            if layer.visible && layer.blur_behind && layer.blur_radius != 0 {
+                let bounds = layer.bounds().clip_to_screen(self.fb_width, self.fb_height);
+                if affected.intersect(&bounds).is_some() {
+                    layer.blur_cache = None;
+                    affected = affected.union(&bounds);
+                }
+            }
+        }
+    }
+
+    pub fn add_damage(&mut self, rect: Rect) {
+        self.damage_above(0, rect);
+    }
+
+    pub fn add_layer_damage(&mut self, id: u32, rect: Rect) {
+        let above = self.layer_index(id).map_or(0, |idx| idx + 1);
+        self.damage_above(above, rect);
+    }
+
+    pub fn add_overlay_damage(&mut self, rect: Rect) {
+        self.damage_above(self.layers.len(), rect);
     }
 
     // ── Framebuffer I/O ─────────────────────────────────────────────────
 
-    /// Copy a region from back buffer to the framebuffer (at y_offset for double-buffering).
-    /// When GMR DMA mode is active, the GPU reads directly from the back buffer
-    /// via DMA — no CPU memcpy needed. The kernel's transfer_rect handles the blit.
-    pub(crate) fn flush_region(&mut self, rect: &Rect, y_offset: u32) {
-        // In GMR mode, the GPU will DMA-read from back_buffer directly.
-        // Skip the CPU memcpy to VRAM entirely.
-        if self.gmr_active && y_offset == 0 {
-            return;
+    /// Physical height of one scanout page, including portrait modes.
+    fn page_height(&self) -> u32 {
+        if self.outputs.first().is_some_and(|o| o.rotation & 1 != 0) {
+            self.fb_width
+        } else {
+            self.fb_height
         }
+    }
 
-        // Rotated outputs: a partial back-buffer rect maps to a partial
-        // hardware rect of *different* shape; computing the bounding
-        // rect in hardware coordinates per damage region is non-trivial
-        // and the savings are small versus a full rotated blit. Fall
-        // back to whole-screen rotation when this primary output is
-        // rotated; rotation is rare and the back-to-fb cost dominates.
-        let primary_rotation = self.outputs.first().map(|o| o.rotation).unwrap_or(0);
-        if primary_rotation != 0 {
-            let logical_w = self.fb_width;
-            let logical_h = self.fb_height;
-            let (hw_w, hw_h) = if primary_rotation == 1 || primary_rotation == 3 {
-                (logical_h, logical_w)
-            } else {
-                (logical_w, logical_h)
-            };
-            unsafe {
-                copy_rotated_to_fb(
-                    self.back_buffer.as_ptr(),
-                    logical_w,
-                    logical_h,
-                    self.fb_ptr
-                        .add((y_offset as usize) * (self.fb_pitch as usize / 4)),
-                    hw_w,
-                    hw_h,
-                    self.fb_pitch / 4,
-                    primary_rotation,
-                );
-            }
-            self.vram_dirty = true;
-            return;
+    /// Copy logical pixels to scanout and return the physical update region.
+    pub(crate) fn flush_region(&mut self, rect: &Rect, y_offset: u32) -> Rect {
+        // Both DMA paths require an unrotated, packed single framebuffer.
+        if self.gmr_active || self.back_buffer.direct() {
+            return rect.clip_to_screen(self.fb_width, self.fb_height);
         }
-
-        let bb_stride = self.fb_width as usize;
-        let fb_stride = (self.fb_pitch / 4) as usize;
-
-        let x = rect.x.max(0) as usize;
-        let y = rect.y.max(0) as usize;
-        let fb_w = self.fb_width as usize;
-        let fb_h = self.fb_height as usize;
-        if x >= fb_w || y >= fb_h {
-            return;
-        }
-        let w = (rect.width as usize).min(fb_w - x);
-        let h = (rect.height as usize).min(fb_h - y);
-        if w == 0 || h == 0 {
-            return;
-        }
-
-        for row in 0..h {
-            let src_off = (y + row) * bb_stride + x;
-            let dst_off = (y + row + y_offset as usize) * fb_stride + x;
-            if src_off + w > self.back_buffer.len() {
-                break;
-            }
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    self.back_buffer.as_ptr().add(src_off),
-                    self.fb_ptr.add(dst_off),
-                    w,
-                );
-            }
-        }
-        self.vram_dirty = true;
+        let rotation = self.outputs.first().map_or(0, |o| o.rotation);
+        let stride = self.fb_pitch / 4;
+        let output = unsafe {
+            copy_rotated_to_fb(
+                &self.back_buffer,
+                self.fb_width,
+                self.fb_height,
+                self.fb_ptr.add(y_offset as usize * stride as usize),
+                stride,
+                rotation,
+                *rect,
+            )
+        };
+        self.vram_dirty |= !output.is_empty();
+        output
     }
 
     /// Full-screen damage (force recomposition of everything).
@@ -1475,19 +1298,30 @@ impl Compositor {
 
     /// Resize the compositor for a new screen resolution.
     /// Reallocates the back buffer and updates dimensions. Layers are NOT touched.
-    pub fn resize_fb(&mut self, new_width: u32, new_height: u32, new_pitch: u32) {
+    pub fn resize_fb(&mut self, new_width: u32, new_height: u32, new_pitch: u32, rotation: u8) -> bool {
+        if self.gmr_active {
+            // Release the DMA mapping before Vec::drop can recycle its pages.
+            if anyos_std::ipc::gpu_register_backbuffer(0, 0) != 0 {
+                return false;
+            }
+            self.gmr_active = false;
+        }
+        let primary = &mut self.outputs[0];
+        primary.rotation = rotation;
+        primary.fb_width = new_width;
+        primary.fb_height = new_height;
+        primary.fb_pitch = new_pitch;
         self.fb_width = new_width;
         self.fb_height = new_height;
         self.fb_pitch = new_pitch;
-        let pixel_count = (new_width * new_height) as usize;
-        self.back_buffer = vec![0u32; pixel_count];
+        let native_height = if rotation & 1 == 0 { new_height } else { new_width };
+        self.live_scanout = new_pitch.checked_mul(native_height).is_some_and(anyos_std::ipc::gpu_live_scanout);
+        self.back_buffer = unsafe {
+            BackBuffer::new(self.fb_ptr, new_width, new_height, new_pitch, rotation)
+        };
         self.blur_temp = Vec::with_capacity(new_width.max(new_height) as usize);
         self.blur_generation = self.blur_generation.wrapping_add(1);
-        // GMR must be re-registered since back_buffer was reallocated
-        if self.gmr_active {
-            self.gmr_active = false;
-            self.try_enable_gmr();
-        }
+        self.try_enable_gmr();
         // Disable double-buffering — VRAM may be too small for 2x height at new res
         self.hw_double_buffer = false;
         self.current_page = 0;
@@ -1502,8 +1336,9 @@ impl Compositor {
             }
         }
         if let Some(ref mut alloc) = self.vram_allocator {
-            let vram_total = alloc.off_screen_bytes() + new_pitch * new_height;
-            alloc.update_fb(new_pitch, new_height, vram_total);
+            let native_height = if rotation & 1 == 0 { new_height } else { new_width };
+            alloc.update_fb(new_pitch, native_height, anyos_std::ipc::gpu_vram_size());
         }
+        true
     }
 }

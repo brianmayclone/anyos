@@ -20,6 +20,7 @@ const AT_EUID: u64 = 12;
 const AT_GID: u64 = 13;
 const AT_EGID: u64 = 14;
 const AT_PLATFORM: u64 = 15;
+const AT_SECURE: u64 = 23;
 const AT_RANDOM: u64 = 25;
 const AT_EXECFN: u64 = 31;
 
@@ -37,7 +38,8 @@ struct LinuxElf64Info {
     is_dyn: bool,
 }
 
-fn inspect_linux_elf64(data: &[u8]) -> Result<LinuxElf64Info, &'static str> {
+fn inspect_linux_elf64(file: &LinuxImage) -> Result<LinuxElf64Info, &'static str> {
+    let data = file.prefix();
     if data.len() < core::mem::size_of::<Elf64Header>() {
         return Err("ELF64 file too small");
     }
@@ -61,18 +63,13 @@ fn inspect_linux_elf64(data: &[u8]) -> Result<LinuxElf64Info, &'static str> {
     let ph_table_size = ph_size
         .checked_mul(ph_num)
         .ok_or("lxe: ELF64 program header table overflow")?;
-    if ph_off
-        .checked_add(ph_table_size)
-        .map_or(true, |end| end > data.len())
-    {
-        return Err("lxe: ELF64 program header table out of bounds");
-    }
+    let table = file.program_headers(ph_off, ph_table_size)?;
 
     let mut phdr_addr = 0u64;
     let mut interp_path = None;
     for i in 0..ph_num {
-        let ph_offset = ph_off + i * ph_size;
-        let phdr = unsafe { &*(data.as_ptr().add(ph_offset) as *const Elf64Phdr) };
+        let ph_offset = i * ph_size;
+        let phdr = unsafe { &*(table.as_ptr().add(ph_offset) as *const Elf64Phdr) };
         let p_type = phdr.p_type;
         let p_offset = phdr.p_offset;
         let p_vaddr = phdr.p_vaddr;
@@ -81,13 +78,12 @@ fn inspect_linux_elf64(data: &[u8]) -> Result<LinuxElf64Info, &'static str> {
         if p_type == PT_PHDR {
             phdr_addr = p_vaddr;
         } else if p_type == PT_INTERP {
-            let start = p_offset as usize;
-            let len = p_filesz as usize;
-            if len == 0 || len > 512 || start.checked_add(len).map_or(true, |end| end > data.len())
-            {
+            if p_filesz == 0 || p_filesz > 512 {
                 return Err("lxe: invalid PT_INTERP");
             }
-            let bytes = &data[start..start + len];
+            let mut path_bytes = [0; 512];
+            let bytes = &mut path_bytes[..p_filesz as usize];
+            file.read_exact(p_offset, bytes)?;
             let nul = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
             let path =
                 core::str::from_utf8(&bytes[..nul]).map_err(|_| "lxe: PT_INTERP is not UTF-8")?;
@@ -384,10 +380,17 @@ fn write_linux_initial_stack_vectors(
     auxv.push((AT_BASE, elf.interp_base));
     auxv.push((AT_FLAGS, 0));
     auxv.push((AT_ENTRY, elf.entry));
-    auxv.push((AT_UID, 0));
-    auxv.push((AT_EUID, 0));
-    auxv.push((AT_GID, 0));
-    auxv.push((AT_EGID, 0));
+    // execve inherits the caller's Linux credentials, including any
+    // privilege drop made before exec. Match getuid/geteuid in libc.
+    let (uid, euid, _, _) = crate::task::scheduler::current_thread_linux_ids(true);
+    let (gid, egid, _, _) = crate::task::scheduler::current_thread_linux_ids(false);
+    auxv.push((AT_UID, uid as u64));
+    auxv.push((AT_EUID, euid as u64));
+    auxv.push((AT_GID, gid as u64));
+    auxv.push((AT_EGID, egid as u64));
+    // GLib queries AT_SECURE before it will use the process environment.
+    // LXE does not grant file capabilities or set-id bits at exec.
+    auxv.push((AT_SECURE, u64::from(uid != euid || gid != egid)));
     auxv.push((AT_PLATFORM, platform_ptr));
     auxv.push((AT_RANDOM, random_ptr));
     auxv.push((AT_EXECFN, argv_ptrs[0]));
@@ -449,12 +452,13 @@ fn map_linux_sigreturn_trampoline(
 }
 
 fn load_linux_image_into_pd(
-    data: &[u8],
+    image: &LinuxImage,
     pd_phys: crate::memory::address::PhysAddr,
     linux_rootfs: &str,
     argv: &[alloc::string::String],
     envp: &[alloc::string::String],
 ) -> Result<LoadResult, &'static str> {
+    let data = image.prefix();
     if data.is_empty() {
         return Err("lxe: program file is empty");
     }
@@ -477,7 +481,7 @@ fn load_linux_image_into_pd(
         return Err("lxe: only ELF64 Linux binaries are supported");
     }
 
-    let mut linux_elf = inspect_linux_elf64(data)?;
+    let mut linux_elf = inspect_linux_elf64(image)?;
     let stack_mapped = virtual_mem::map_pages_range_in_pd(
         pd_phys,
         VirtAddr::new(stack_bottom),
@@ -492,7 +496,7 @@ fn load_linux_image_into_pd(
     } else {
         0
     };
-    let elf_result = load_elf64(data, pd_phys, min_user_vaddr, main_load_bias)?;
+    let elf_result = load_elf64_from(data, Some(image), pd_phys, min_user_vaddr, main_load_bias)?;
     let mut entry_point = elf_result.entry;
     let brk = elf_result.brk;
     total_user_pages += elf_result.pages_mapped + stack_mapped;
@@ -519,14 +523,7 @@ fn load_linux_image_into_pd(
                 return Err(err);
             }
         };
-        let interp_data = crate::fs::vfs::read_file_to_vec(&resolved_interp).map_err(|_| {
-            crate::serial_verbose_println!(
-                "lxe loader: failed to read PT_INTERP '{}' resolved='{}'",
-                interp_path,
-                resolved_interp
-            );
-            "lxe: failed to read PT_INTERP from rootfs"
-        })?;
+        let interp_data = LinuxImage::open(&resolved_interp)?;
         let interp_info = inspect_linux_elf64(&interp_data)?;
         if interp_info.interp_path.is_some() {
             return Err("lxe: nested PT_INTERP is not supported");
@@ -536,7 +533,7 @@ fn load_linux_image_into_pd(
         } else {
             0
         };
-        let interp_result = load_elf64(&interp_data, pd_phys, min_user_vaddr, interp_load_bias)?;
+        let interp_result = load_elf64_from(interp_data.prefix(), Some(&interp_data), pd_phys, min_user_vaddr, interp_load_bias)?;
         entry_point = interp_result.entry;
         linux_elf.interp_base = interp_load_bias;
         total_user_pages += interp_result.pages_mapped;
@@ -648,24 +645,14 @@ fn load_and_run_with_args_x86_64(
         }
     }
 
-    let data = match crate::fs::vfs::read_file_to_vec(&load_path) {
-        Ok(data) => data,
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  lxe load_and_run: read_file_to_vec('{}') failed: {:?}",
-                load_path,
-                e
-            );
-            return Err("Failed to read program file");
-        }
-    };
-    if data.is_empty() {
-        return Err("Program file is empty");
-    }
+    let data = LinuxImage::open(&load_path)?;
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
-    let argv = build_spawn_argv(path, args);
+    // LXE launches via an anyOS path. Give Linux argv[0] the path visible
+    // inside its rootfs so re-exec does not translate the prefix twice.
+    let argv0 = path.strip_prefix(&linux_rootfs).filter(|p| p.starts_with('/')).unwrap_or(path);
+    let argv = build_spawn_argv(argv0, args);
     let envp = default_envp();
     let result = match load_linux_image_into_pd(&data, pd_phys, &linux_rootfs, &argv, &envp) {
         Ok(result) => result,
@@ -689,6 +676,8 @@ fn load_and_run_with_args_x86_64(
     crate::task::scheduler::set_thread_user_info(tid, pd_phys, result.brk);
     crate::task::scheduler::set_thread_abi(tid, crate::task::abi::AbiPersonality::LinuxX86_64);
     crate::task::scheduler::set_thread_linux_rootfs(tid, &linux_rootfs);
+    let exe = load_path.strip_prefix(&linux_rootfs).unwrap_or(&load_path);
+    crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
     crate::task::scheduler::set_thread_cwd(tid, "/");
     if result.user_pages > 0 {
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);
@@ -719,7 +708,7 @@ fn load_and_run_with_args_x86_64(
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
 
-    let fmt = if is_elf(&data) { "elf64" } else { "flat" };
+    let fmt = if is_elf(data.prefix()) { "elf64" } else { "flat" };
     crate::serial_verbose_println!(
         "spawn: '{}' -> T{} ({}, {} pages, entry={:#x})",
         path,
@@ -743,6 +732,7 @@ fn decref_fd_kind(kind: crate::fs::fd_table::FdKind) {
         FdKind::File { global_id } => crate::fs::vfs::decref(global_id),
         FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::decref_read(pipe_id),
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(pipe_id),
+        FdKind::LinuxEvent { id } => crate::syscall::linux::event_decref(id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(socket_id),
         FdKind::Tty
         | FdKind::PtySlave { .. }
@@ -759,12 +749,13 @@ fn close_current_cloexec_fds() {
 }
 
 /// Replace the current Linux ABI process image with an ELF64 Linux binary.
-/// On success, never returns. On failure, returns an error string and leaves
-/// the original image running.
+/// On success, never returns. On failure, leave the original image intact.
+/// A thread overtaken by exit_group or another exec exits at syscall return.
 pub fn exec_current_linux_process(
-    load_path: &str,
-    argv: &[alloc::string::String],
-    envp: &[alloc::string::String],
+    load_path: alloc::string::String,
+    data: LinuxImage,
+    argv: Vec<alloc::string::String>,
+    envp: Vec<alloc::string::String>,
 ) -> &'static str {
     let tid = crate::task::scheduler::current_tid();
     let old_pd = match crate::task::scheduler::current_thread_page_directory() {
@@ -772,17 +763,13 @@ pub fn exec_current_linux_process(
         None => return "lxe execve: no page directory on current thread",
     };
 
-    let data = match crate::fs::vfs::read_file_to_vec(load_path) {
-        Ok(data) => data,
-        Err(_) => return "lxe execve: failed to read program file",
-    };
     let new_pd = match virtual_mem::create_user_page_directory_no_low_identity() {
         Some(pd) => pd,
         None => return "lxe execve: failed to create page directory",
     };
 
     let linux_rootfs = LXE_ROOTFS;
-    let result = match load_linux_image_into_pd(&data, new_pd, linux_rootfs, argv, envp) {
+    let result = match load_linux_image_into_pd(&data, new_pd, linux_rootfs, &argv, &envp) {
         Ok(result) => result,
         Err(err) => {
             crate::memory::vma::destroy_process(new_pd);
@@ -791,28 +778,47 @@ pub fn exec_current_linux_process(
         }
     };
 
+    // jump_to_user_mode never returns. Drop all staging allocations before
+    // switching address spaces or every compiler invocation pins its ELF.
+    drop(data);
+    drop(envp);
+    // Only the winner may close shared FDs, reset handlers, or retire the
+    // old address space. The losing image has never run on another CPU.
+    if !crate::task::scheduler::terminate_exec_siblings(tid, old_pd) {
+        crate::memory::vma::destroy_process(new_pd);
+        virtual_mem::destroy_user_page_directory(new_pd);
+        return "lxe execve: superseded by concurrent group exit or exec";
+    }
+
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * 4096);
     crate::memory::vma::init_process(new_pd, mmap_start);
     close_current_cloexec_fds();
 
     crate::task::scheduler::current_signal_reset_caught_for_exec();
-    let old_pd_can_destroy = crate::task::scheduler::terminate_exec_siblings(tid, old_pd);
-    crate::task::scheduler::exec_update_thread(tid, new_pd, result.brk, result.user_pages);
-    crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
     crate::task::scheduler::set_thread_abi(tid, crate::task::abi::AbiPersonality::LinuxX86_64);
     crate::task::scheduler::set_thread_linux_rootfs(tid, linux_rootfs);
+    let exe = load_path.strip_prefix(linux_rootfs).unwrap_or(&load_path);
+    crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
     crate::task::scheduler::set_thread_linux_fs_base(tid, 0);
     let exec_name = load_path
         .rfind('/')
         .map(|pos| &load_path[pos + 1..])
-        .unwrap_or(load_path);
+        .unwrap_or(&load_path);
     crate::task::scheduler::set_thread_name(tid, exec_name);
     if let Some(arg0) = argv.first() {
         crate::task::scheduler::set_thread_args(tid, arg0);
     }
+    drop(argv);
+    drop(load_path);
     crate::task::env::rekey_env(old_pd.0, new_pd.0);
 
+    // A context switch saves the hardware CR3 back into thread.context.
+    // Publish the new page table with interrupts off until it is active,
+    // otherwise preemption can restore the old (soon freed) page directory.
+    crate::arch::hal::save_and_disable_interrupts();
+    crate::task::scheduler::exec_update_thread(tid, new_pd, result.brk, result.user_pages);
+    crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
     #[cfg(target_arch = "x86_64")]
     let new_cr3 = match crate::task::scheduler::current_thread_context_page_table() {
         Some(cr3) if cr3 != 0 => cr3,
@@ -822,36 +828,22 @@ pub fn exec_current_linux_process(
     unsafe {
         #[cfg(target_arch = "x86_64")]
         {
-            core::arch::asm!("cli", options(nomem, nostack));
-            core::arch::asm!(
-                "mov cr3, {}",
-                in(reg) crate::memory::virtual_mem::kernel_cr3(),
-                options(nostack)
-            );
+            core::arch::asm!("mov cr3, {}", in(reg) new_cr3, options(nostack));
             crate::arch::x86::power::wrmsr(0xC000_0100, 0);
         }
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
             core::arch::asm!("msr ttbr0_el1, {}", in(reg) new_pd.as_u64(), options(nomem, nostack));
             core::arch::asm!("isb", options(nomem, nostack));
         }
     }
 
-    if old_pd_can_destroy {
-        crate::memory::vma::destroy_process(old_pd);
-        virtual_mem::destroy_user_page_directory(old_pd);
-    } else {
-        crate::serial_verbose_println!(
-            "lxe execve: retained old pd={:#x} after exec of '{}' to avoid cross-CPU page-table UAF",
-            old_pd.as_u64(),
-            load_path
-        );
-    }
+    // Even when no sibling is current it may still be switching off old_pd.
+    // The reaper observes the completion published after the hardware switch.
+    crate::task::scheduler::retire_exec_pd(old_pd);
 
     #[cfg(target_arch = "x86_64")]
     unsafe {
-        core::arch::asm!("mov cr3, {}", in(reg) new_cr3, options(nostack));
         jump_to_user_mode(result.entry, result.stack_top)
     }
 

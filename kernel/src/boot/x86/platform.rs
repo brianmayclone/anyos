@@ -23,6 +23,9 @@ pub(super) fn init_cpu() {
     serial_println!("[OK] PIC remapped (IRQ 0-15 -> INT 32-47)");
 
     arch::x86::cpuid::detect();
+    if arch::x86::cpuid::enable_xsave() {
+        serial_println!("[OK] XSAVE x87/SSE/AVX, XCR0=7");
+    }
     arch::x86::cpuid::enable_smep();
     arch::x86::cpuid::enable_write_protect();
     arch::x86::pit::init();
@@ -60,9 +63,10 @@ pub(super) fn init_platform(boot_info: &BootInfo) -> Option<arch::x86::acpi::Acp
 
     if let Some(ref info) = acpi_info {
         arch::x86::apic::init_bsp(info.lapic_address);
+        // IOAPIC routing needs the physical ID of the BSP.
+        arch::x86::smp::init_bsp();
         arch::x86::ioapic::init(&info.io_apics, &info.isos);
         arch::x86::ioapic::disable_legacy_pic();
-        arch::x86::smp::init_bsp();
         arch::x86::smp::register_halt_ipi();
         arch::x86::smp::register_tlb_shootdown_ipi();
         arch::x86::smp::register_resched_ipi();
@@ -147,9 +151,9 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
 
     // Initialize network stack AFTER PCI probe — picks up whatever NIC
     // was registered (E1000, VirtIO Net, RTL8125, IGC, etc.)
-    if drivers::network::is_available() {
-        net::init();
-    }
+    // Local TCP/UDP services need the connection tables even on a
+    // machine without a network adapter. Loopback never touches a NIC.
+    net::init();
 }
 
 fn register_input_irqs(has_acpi: bool) {
@@ -157,6 +161,11 @@ fn register_input_irqs(has_acpi: bool) {
     arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
 
     drain_ps2_controller();
+
+    // Both PS/2 devices share port 0x60. Finish the polled command/ACK
+    // sequence before unmasking either line. Otherwise an IRQ can consume
+    // 0xfa as button data and queue a phantom click on the first movement.
+    drivers::input::mouse::init();
 
     if has_acpi {
         arch::x86::irq::register_irq(0, arch::x86::pit::irq_handler);

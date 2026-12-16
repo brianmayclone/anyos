@@ -44,7 +44,12 @@ fn main() {
     let mut buf = [0u8; 4096];
     loop {
         let n = anyos_std::fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
+        if n == u32::MAX {
+            anyos_std::fs::close(fd);
+            anyos_std::println!("play: read failed");
+            return;
+        }
+        if n == 0 {
             break;
         }
         data.extend_from_slice(&buf[..n as usize]);
@@ -60,9 +65,14 @@ fn main() {
 
     match anyos_std::audio::play_wav(&data) {
         Ok(()) => {
-            // Wait for playback to finish
+            // Both native DMA rings hold less than 700 ms of PCM.
+            let start = anyos_std::sys::uptime_ms();
             while anyos_std::audio::audio_is_playing() {
-                anyos_std::process::sleep(10); // poll audio status, not busy-wait
+                if anyos_std::sys::uptime_ms().wrapping_sub(start) >= 2000 {
+                    anyos_std::println!("play: audio output did not drain");
+                    return;
+                }
+                anyos_std::process::sleep(10);
             }
             anyos_std::println!("Done.");
         }

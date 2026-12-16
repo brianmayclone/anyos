@@ -46,88 +46,29 @@ pub enum UiCommandKind {
     },
 }
 
-/// Spinlock-based ring buffer for marshal commands.
-///
-/// Uses a simple spinlock (not interrupts-aware — this is user-space).
-/// Both push and pop are O(1).
-struct MarshalQueue {
-    buf: [Option<UiCommand>; QUEUE_SIZE],
-    head: usize, // next write position
-    tail: usize, // next read position
-    lock: core::sync::atomic::AtomicBool,
-}
+mod queue;
+static QUEUE: queue::Queue<UiCommand, QUEUE_SIZE> = queue::Queue::new();
 
-impl MarshalQueue {
-    const fn new() -> Self {
-        Self {
-            buf: [None; QUEUE_SIZE],
-            head: 0,
-            tail: 0,
-            lock: core::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    fn acquire(&self) {
-        while self.lock.swap(true, core::sync::atomic::Ordering::Acquire) {
-            core::hint::spin_loop();
-        }
-    }
-
-    fn release(&self) {
-        self.lock
-            .store(false, core::sync::atomic::Ordering::Release);
-    }
-
-    fn push(&mut self, cmd: UiCommand) -> bool {
-        // Safety: we use interior mutability via raw pointer since
-        // the spinlock protects concurrent access.
-        let next = (self.head + 1) % QUEUE_SIZE;
-        if next == self.tail {
-            return false; // Queue full
-        }
-        self.buf[self.head] = Some(cmd);
-        self.head = next;
-        true
-    }
-
-    fn pop(&mut self) -> Option<UiCommand> {
-        if self.tail == self.head {
-            return None; // Queue empty
-        }
-        let cmd = self.buf[self.tail].take();
-        self.tail = (self.tail + 1) % QUEUE_SIZE;
-        cmd
-    }
-}
-
-static mut QUEUE: MarshalQueue = MarshalQueue::new();
-
-/// Push a command to the marshal queue (thread-safe).
 fn marshal_push(cmd: UiCommand) {
-    unsafe {
-        let queue = core::ptr::addr_of_mut!(QUEUE);
-        (*queue).acquire();
-        let _ = (*queue).push(cmd);
-        (*queue).release();
+    if let Ok(Some((channel, sub))) = QUEUE.push(cmd) {
+        // A zero event has no window target. It only interrupts the wait.
+        // If it races the wait syscall the event bus retains it in the inbox.
+        libsyscall::evt_chan_emit_to(channel, sub, &[0; 5]);
+    }
+}
+
+/// A command queued during the previous frame must run before we block.
+pub(super) fn wait(channel: u32, sub: u32, timeout_ms: u32) {
+    if QUEUE.prepare_wait((channel, sub)) {
+        crate::syscall::evt_chan_wait(channel, sub, timeout_ms);
+        QUEUE.end_wait();
     }
 }
 
 /// Drain all pending marshal commands and apply them to UI state.
 /// Called at the start of each `run_once()` frame on the main thread.
 pub fn drain(st: &mut crate::AnyuiState) {
-    loop {
-        let cmd = unsafe {
-            let queue = core::ptr::addr_of_mut!(QUEUE);
-            (*queue).acquire();
-            let c = (*queue).pop();
-            (*queue).release();
-            c
-        };
-        let cmd = match cmd {
-            Some(c) => c,
-            None => break,
-        };
-
+    while let Some(cmd) = QUEUE.pop() {
         match cmd.kind {
             UiCommandKind::SetText { buf, len } => {
                 let text = &buf[..len as usize];

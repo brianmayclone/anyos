@@ -288,15 +288,14 @@ pub fn math_fround(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
-pub fn math_random(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    static mut SEED: u64 = 12345678901234567;
-    unsafe {
-        SEED ^= SEED << 13;
-        SEED ^= SEED >> 7;
-        SEED ^= SEED << 17;
-        let val = (SEED & 0x000FFFFFFFFFFFFF) as f64 / (0x0010000000000000u64 as f64);
-        JsValue::Number(val)
-    }
+pub fn math_random(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let mut seed = vm.random_state;
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    vm.random_state = seed;
+    let val = (seed & 0x000FFFFFFFFFFFFF) as f64 / (0x0010000000000000u64 as f64);
+    JsValue::Number(val)
 }
 
 pub fn math_exp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -629,21 +628,34 @@ pub fn sqrt_f64(n: f64) -> f64 {
     if n == 1.0 {
         return 1.0;
     }
-    // Use IEEE 754 bit trick for initial estimate, then Newton-Raphson
-    let bits = n.to_bits();
-    let exp = (bits >> 52) as i64 - 1023;
-    // Initial estimate: 2^(exp/2), accurate to ~50%
-    let init_exp = ((exp / 2) + 1023) as u64;
-    let mut x = f64::from_bits(init_exp << 52);
-    // Newton-Raphson: converges quadratically, ~7 iterations for full f64 precision
-    for _ in 0..8 {
-        let next = (x + n / x) * 0.5;
-        if next == x {
-            break;
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SSE2 is a baseline feature on x86-64. SQRTSD rounds once and
+        // handles subnormals without an iterative approximation.
+        unsafe {
+            use core::arch::x86_64::{_mm_cvtsd_f64, _mm_set_sd, _mm_sqrt_sd};
+            let v = _mm_set_sd(n);
+            _mm_cvtsd_f64(_mm_sqrt_sd(v, v))
         }
-        x = next;
     }
-    x
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        // Use IEEE 754 bit trick for initial estimate, then Newton-Raphson
+        let bits = n.to_bits();
+        let exp = (bits >> 52) as i64 - 1023;
+        // Initial estimate: 2^(exp/2), accurate to ~50%
+        let init_exp = ((exp / 2) + 1023) as u64;
+        let mut x = f64::from_bits(init_exp << 52);
+        // Newton-Raphson: converges quadratically, ~7 iterations for full f64 precision
+        for _ in 0..8 {
+            let next = (x + n / x) * 0.5;
+            if next == x {
+                break;
+            }
+            x = next;
+        }
+        x
+    }
 }
 
 pub fn pow_f64(base: f64, exp: f64) -> f64 {
@@ -741,6 +753,9 @@ fn is_odd_integer(n: f64) -> bool {
 }
 
 fn pow_positive(base: f64, exp: f64) -> f64 {
+    if exp == 0.5 {
+        return sqrt_f64(base);
+    }
     // Integer exponent fast path (for small exponents)
     if exp == floor_f64(exp) && exp.abs() < 1000.0 {
         let n = exp as i64;
@@ -956,6 +971,8 @@ pub fn to_uint32(n: f64) -> u32 {
         return 0;
     }
     // Truncate to integer, then take modulo 2^32
-    let trunc = n as i64; // truncates toward zero
-    trunc as u32
+    if n.abs() < 9_223_372_036_854_775_808.0 {
+        return n as i64 as u32;
+    }
+    (n % 4_294_967_296.0) as i64 as u32
 }

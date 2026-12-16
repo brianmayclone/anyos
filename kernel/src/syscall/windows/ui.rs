@@ -1,0 +1,889 @@
+//! Single-window USER32/GDI32 backend. Native widgets and the compositor
+//! event loop live in the wxeui process. The PE owns the shared mapping.
+//! Never keep the process-table lock across loader, memory or wait calls.
+use super::*;
+use crate::{ipc::shared_memory as shm, syscall::handlers::helpers, task::scheduler};
+use core::sync::atomic::Ordering;
+use libwxeui::*;
+
+mod filename;
+mod file_dialog;
+
+#[derive(Default, Copy, Clone)]
+pub(super) struct WindowState {
+    procedure: u64,
+    creation: [u64; 10],
+    host: u32,
+    owner: u32,
+    shm: u32,
+    address: u64,
+    width: u32,
+    height: u32,
+    quit: Option<u32>,
+    close_sent: bool,
+    key: Option<(u32, u32, u32)>,
+    pending_char: Option<u32>,
+    repaint: bool,
+    modifiers: u32,
+    pointer: Option<(u32, u32)>,
+    dialog_error: u32,
+}
+
+fn state<R>(pd: u64, f: impl FnOnce(&mut WindowState) -> R) -> Option<R> {
+    let mut table = WXE_PROCESSES.lock();
+    Some(f(&mut table.iter_mut().find(|p| p.pd == pd)?.ui))
+}
+
+/// RegisterClass and RegisterClassEx place lpfnWndProc and lpszClassName at
+/// the same offsets on Win64. Keep the names, not pointers into guest data.
+pub(super) struct Class {
+    name: String,
+    procedure: u64,
+}
+
+fn register(pd: u64, arg: u64, wide: bool) -> Option<u64> {
+    let procedure = read_user_u64(arg.checked_add(8)?)?;
+    let name = read_wxe_string(read_user_u64(arg.checked_add(64)?)?, wide)?;
+    if name.is_empty() || name.len() > 255 || !helpers::is_user_range_accessible(procedure, 1) {
+        return None;
+    }
+    let mut table = WXE_PROCESSES.lock();
+    let classes = &mut table.iter_mut().find(|p| p.pd == pd)?.classes;
+    if classes.len() >= 128 || classes.iter().any(|c| c.name.eq_ignore_ascii_case(&name)) {
+        return None;
+    }
+    classes.push(Class { name, procedure });
+    Some(0xc000 + classes.len() as u64 - 1)
+}
+
+fn lookup(pd: u64, key: u64, wide: bool) -> Option<u64> {
+    let name = if key > 0xffff {
+        Some(read_wxe_string(key, wide)?)
+    } else {
+        None
+    };
+    let table = WXE_PROCESSES.lock();
+    let classes = &table.iter().find(|p| p.pd == pd)?.classes;
+    let class = match name {
+        Some(name) => classes
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(&name))?,
+        None => classes.get(key.checked_sub(0xc000)? as usize)?,
+    };
+    Some(class.procedure)
+}
+
+/// One owning thread, one outstanding request. Bound the wait and never
+/// reuse a timed-out request while the host may still be reading it.
+fn request(surface: &Surface, target: u32, op: u32, args: &[u32], text: &str) -> Option<u32> {
+    let cmd = &surface.command;
+    if cmd.op.load(Ordering::Acquire) != 0 || !cmd.set_text(text) {
+        return None;
+    }
+    cmd.target.store(target, Ordering::Relaxed);
+    cmd.set_args(args);
+    cmd.op.store(op, Ordering::Release);
+    for _ in 0..1000 {
+        if cmd.op.load(Ordering::Acquire) == 0 {
+            return Some(cmd.result.load(Ordering::Relaxed));
+        }
+        if surface.closed.load(Ordering::Acquire) != 0 {
+            return None;
+        }
+        crate::syscall::handlers::sys_sleep(2);
+    }
+    None
+}
+
+/// The request acknowledges creation only. A user can take arbitrarily
+/// long to respond. Keep the process table unlocked throughout both waits.
+pub(super) fn dialog(owner: u64, flags: u32, caption: &str, text: &str) -> Option<u64> {
+    let s = state(current_process_pd()?, |s| *s)?;
+    if s.host == 0
+        || s.owner != scheduler::current_tid()
+        || owner != s.shm as u64
+        || s.quit.is_some()
+        || !helpers::is_user_range_accessible(s.address, PIXELS as u64)
+    {
+        return None;
+    }
+    let surface = unsafe { &*(s.address as *const Surface) };
+    let mut payload = String::from(caption);
+    payload.push_str(text);
+    surface
+        .dialog_result
+        .store(DIALOG_PENDING, Ordering::Relaxed);
+    if request(
+        surface,
+        s.shm,
+        SHOW_DIALOG,
+        &[flags, caption.len() as u32],
+        &payload,
+    )? == 0
+    {
+        return None;
+    }
+    match wait_dialog(s, surface)? {
+        id @ (1..=7 | 10 | 11) => Some(id as u64),
+        _ => None,
+    }
+}
+
+fn wait_dialog(s: WindowState, surface: &Surface) -> Option<u32> {
+    loop {
+        let id = surface.dialog_result.load(Ordering::Acquire);
+        if id != DIALOG_PENDING {
+            return Some(id);
+        }
+        if surface.closed.load(Ordering::Acquire) != 0 || !scheduler::thread_exists(s.host) {
+            return None;
+        }
+        crate::syscall::handlers::sys_sleep(10);
+    }
+}
+
+/// Win64 MSGBOXPARAMSW, using the executable's own localized string table.
+fn indirect_message(arg: u64) -> Option<u64> {
+    let data = helpers::copy_user_bytes(arg, 80, 80)?;
+    let field = |at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+    if field(0) as u32 != 80 {
+        return None;
+    }
+    let base = field(16);
+    let text = resources::message_string(base, field(24), "")?;
+    let caption = resources::message_string(base, field(32), "Error")?;
+    Some(show_message_box(field(8), &text, &caption, field(40) as u32))
+}
+
+fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
+    let parent = u32::try_from(stack_arg(regs, 9)?).ok()?;
+    if parent == 0 || regs.r9 & 0x40000000 == 0 {
+        return None;
+    }
+    let name = read_wxe_string(regs.rdx, wide)?.to_ascii_lowercase();
+    let class = match name.as_str() {
+        "edit" => EDIT,
+        "richedit20a" | "richedit20w" | "richedit50w" => RICHEDIT,
+        "rebarwindow32" => REBAR,
+        "comboboxex32" => COMBO,
+        "static" => STATIC,
+        "button" => BUTTON,
+        "msctls_statusbar32" => STATUS,
+        _ => return None,
+    };
+    let text = if regs.r8 == 0 {
+        String::new()
+    } else {
+        read_wxe_string(regs.r8, wide)?
+    };
+    let args = [
+        class | ((regs.r9 as u32 & 0xffff) << 16),
+        stack_arg(regs, 10)? as u32,
+        stack_arg(regs, 5)? as u32,
+        stack_arg(regs, 6)? as u32,
+        stack_arg(regs, 7)? as u32,
+        stack_arg(regs, 8)? as u32,
+    ];
+    Some(request(surface, parent, CREATE_CONTROL, &args, &text)? as u64)
+}
+
+fn read_control_text(ptr: u64, wide: bool) -> Option<String> {
+    if wide {
+        read_user_utf16_z(ptr, TEXT_CAP + 1)
+    } else {
+        read_user_cstr_owned(ptr, TEXT_CAP + 1)
+    }
+}
+
+/// Notify the host when a replacement fails before it reaches the control.
+/// Only EDIT and RichEdit accept EDIT_LOAD_FAILED. Labels, window titles
+/// and other non-document strings do not affect the save shortcut.
+fn set_control_text(surface: &Surface, target: u32, ptr: u64, wide: bool) -> Option<u64> {
+    let text = if ptr == 0 {
+        Some(String::new())
+    } else {
+        read_control_text(ptr, wide)
+    };
+    if let Some(text) = text.filter(|t| t.len() <= TEXT_CAP) {
+        return request(surface, target, SET_TEXT_W, &[], &text).map(u64::from);
+    }
+    request(surface, target, EDIT_LOAD_FAILED, &[], "");
+    None
+}
+
+fn window_text(
+    surface: &Surface,
+    target: u32,
+    wide: bool,
+    dest: Option<(u64, u32)>,
+) -> Option<u64> {
+    if request(surface, target, GET_TEXT_W, &[], "")? == 0 {
+        return None;
+    }
+    let mut storage = alloc::vec![0; TEXT_CAP];
+    let value = surface.command.read_text(&mut storage)?;
+    let Some((dst, cap)) = dest else {
+        return Some(if wide {
+            value.encode_utf16().count()
+        } else {
+            value.len()
+        } as u64);
+    };
+    if cap as i32 <= 0 {
+        return None;
+    }
+    let limit = cap as usize - 1;
+    let mut out = Vec::new();
+    if wide {
+        for u in value.encode_utf16().take(limit) {
+            out.extend_from_slice(&u.to_le_bytes());
+        }
+        out.extend_from_slice(&[0, 0]);
+    } else {
+        out.extend_from_slice(&value.as_bytes()[..limit.min(value.len())]);
+        out.push(0);
+    }
+    let len = out.len() / (1 + wide as usize) - 1;
+    helpers::copy_to_user_bytes(dst, &out, 2 * (TEXT_CAP + 1)).then_some(len as u64)
+}
+
+/// RichEdit simple text streams. The generated user-mode DLL invokes
+/// EDITSTREAM.pfnCallback and owns the temporary transfer buffer. Only
+/// validated bytes cross into the kernel. Return units and byte length
+/// separately, since even UTF-16 uses a byte count in the callback.
+fn stream(surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
+    let target = u32::try_from(regs.r10).ok()?;
+    let unicode = match regs.rdx {
+        1 => false, // SF_TEXT
+        17 => true, // SF_TEXT | SF_UNICODE
+        _ => return None,
+    };
+    if request(surface, target, CONTROL_KIND, &[], "")? != RICHEDIT {
+        return None;
+    }
+    let size = usize::try_from(regs.r9).ok()?;
+    let ptr = regs.r8;
+    if nr == STREAM_IN {
+        let data = if size == 0 {
+            Vec::new()
+        } else {
+            helpers::copy_user_bytes(ptr, size, TEXT_CAP * 2)?
+        };
+        let text = if !unicode {
+            codepage::decode(0, &data, true)?
+        } else {
+            if size % 2 != 0 {
+                return None;
+            }
+            let units: Vec<_> = data
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            String::from_utf16(&units).ok()?
+        };
+        if text.contains('\0')
+            || text.len() >= TEXT_CAP
+            || request(surface, target, SET_TEXT_W, &[], &text)? == 0
+        {
+            return None;
+        }
+        Some(text.encode_utf16().count() as u64)
+    } else {
+        if request(surface, target, GET_TEXT_W, &[], "")? == 0 {
+            return None;
+        }
+        let mut storage = alloc::vec![0; TEXT_CAP];
+        let value = surface.command.read_text(&mut storage)?;
+        let units: Vec<_> = value.encode_utf16().collect();
+        let data: Vec<u8> = if unicode {
+            units.iter().copied().flat_map(u16::to_le_bytes).collect()
+        } else {
+            codepage::encode(0, &units, true, b'?')?.0
+        };
+        if !data.is_empty() && !helpers::copy_to_user_bytes(ptr, &data, size.min(TEXT_CAP * 2)) {
+            return None;
+        }
+        Some(((units.len() as u64) << 32) | data.len() as u64)
+    }
+}
+
+fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
+    let target: u32 = regs.r10.try_into().ok()?;
+    if target == 0 {
+        return None;
+    }
+    let (a, b, c) = (regs.rdx, regs.r8, regs.r9);
+    let send =
+        |op, args: &[u32], text: &str| request(surface, target, op, args, text).map(u64::from);
+    match nr {
+        GET_RECT | GET_WINDOW_RECT => {
+            let [x, y, w, h] = if target == s.shm {
+                [0, 0, s.width, s.height]
+            } else {
+                if send(nr, &[], "")? == 0 {
+                    return None;
+                }
+                let [x, y, w, h, ..] = surface.command.args();
+                [x, y, w, h]
+            };
+            let mut rect = [0; 16];
+            for (dst, val) in
+                rect.chunks_exact_mut(4)
+                    .zip([x, y, x.wrapping_add(w), y.wrapping_add(h)])
+            {
+                dst.copy_from_slice(&val.to_le_bytes());
+            }
+            Some(helpers::copy_to_user_bytes(a, &rect, 16) as u64)
+        }
+        SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE => send(nr, &[], ""),
+        SHOW | GET_DLG_ITEM => send(nr, &[a as u32], ""),
+        SET_POS => send(
+            nr,
+            &[
+                b as u32,
+                c as u32,
+                stack_arg(regs, 5)? as u32,
+                stack_arg(regs, 6)? as u32,
+                stack_arg(regs, 7)? as u32,
+            ],
+            "",
+        ),
+        MOVE_WINDOW => send(
+            SET_POS,
+            &[a as u32, b as u32, c as u32, stack_arg(regs, 5)? as u32, 0],
+            "",
+        ),
+        SET_TEXT_W | SET_TEXT_A => set_control_text(surface, target, a, nr == SET_TEXT_W),
+        GET_TEXT_W | GET_TEXT_A => {
+            window_text(surface, target, nr == GET_TEXT_W, Some((a, b as u32)))
+        }
+        TEXT_LENGTH_W | TEXT_LENGTH_A => window_text(surface, target, nr == TEXT_LENGTH_W, None),
+        SEND_W | SEND_A => match a as u32 {
+            0xc => set_control_text(surface, target, c, nr == SEND_W), // WM_SETTEXT
+            0xd => window_text(surface, target, nr == SEND_W, Some((c, b as u32))),
+            0xe => window_text(surface, target, nr == SEND_W, None),
+            // EM_GETTEXTLENGTHEX, GTL_DEFAULT and GTL_NUMCHARS in UTF-16.
+            0x45f if send(CONTROL_KIND, &[], "")? == RICHEDIT as u64 => {
+                if !matches!(read_user_u32(b)?, 0 | 8) || read_user_u32(b.checked_add(4)?)? != 1200
+                {
+                    return None;
+                }
+                window_text(surface, target, true, None)
+            }
+            0xb0 => {
+                // EM_GETSEL
+                let result = send(SEND_W, &[0xb0], "")?;
+                let [start, end, ..] = surface.command.args();
+                if b != 0 {
+                    write_user_u32(b, start);
+                }
+                if c != 0 {
+                    write_user_u32(c, end);
+                }
+                Some(result)
+            }
+            // Class-specific messages share the WM_USER namespace. Validate
+            // the target before interpreting lParam as a pointer.
+            0x404 => {
+                // RB_SETBARINFO, no image list
+                if read_user_u32(c)? != 16 || read_user_u32(c.checked_add(4)?)? != 0 {
+                    return None;
+                }
+                send(REBAR_CONFIG, &[], "")
+            }
+            0x40a if send(CONTROL_KIND, &[], "")? == REBAR as u64 => {
+                // RB_INSERTBANDW, x64 REBARBANDINFOW with child and ID
+                let field = |off| read_user_u32(c.checked_add(off)?);
+                if b as u32 != u32::MAX || field(0)? < 76 || field(4)? & 0x110 != 0x110 {
+                    return None;
+                }
+                let hwnd = u32::try_from(read_user_u64(c.checked_add(40)?)?).ok()?;
+                send(
+                    REBAR_INSERT,
+                    &[hwnd, field(72)?, field(8)?, field(56)?, field(52)?],
+                    "",
+                )
+            }
+            0x40b => match send(CONTROL_KIND, &[], "")? as u32 {
+                STATUS => {
+                    // SB_SETTEXTW
+                    let text = if c == 0 {
+                        String::new()
+                    } else {
+                        read_wxe_string(c, true)?
+                    };
+                    send(SET_TEXT_W, &[], &text)
+                }
+                COMBO => {
+                    // CBEM_INSERTITEMW
+                    let mask = read_user_u32(c)?;
+                    if mask & 1 == 0 {
+                        return None;
+                    }
+                    let index = read_user_u64(c.checked_add(8)?)? as u32;
+                    let text = read_wxe_string(read_user_u64(c.checked_add(16)?)?, true)?;
+                    let param = if mask & 0x20 != 0 {
+                        read_user_u64(c.checked_add(48)?)?
+                    } else {
+                        0
+                    };
+                    send(
+                        COMBO_INSERT,
+                        &[index, param as u32, (param >> 32) as u32],
+                        &text,
+                    )
+                }
+                _ => None,
+            },
+            0x158 => send(
+                COMBO_FIND,
+                &[b as u32],
+                &read_control_text(c, nr == SEND_W)?,
+            ),
+            0x40d if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
+                // CBEM_GETITEMW
+                if read_user_u32(c)? != 0x20 {
+                    return None;
+                }
+                let index = read_user_u64(c.checked_add(8)?)? as u32;
+                if send(COMBO_PARAM, &[index], "")? == 0 {
+                    return None;
+                }
+                let [lo, hi, ..] = surface.command.args();
+                Some(write_user_u64(c.checked_add(48)?, lo as u64 | ((hi as u64) << 32)) as u64)
+            }
+            0x43a if send(CONTROL_KIND, &[], "")? == RICHEDIT as u64 => {
+                // EM_GETCHARFORMAT. The plain editor exposes one family/size.
+                if read_user_u32(c)? < 92 {
+                    return None;
+                }
+                let mut format = [0; 88];
+                let mask = 0xa0000000u32; // CFM_FACE | CFM_SIZE
+                format[0..4].copy_from_slice(&mask.to_le_bytes());
+                format[8..12].copy_from_slice(&210u32.to_le_bytes());
+                for (dst, unit) in format[22..]
+                    .chunks_exact_mut(2)
+                    .zip("SF Pro".encode_utf16())
+                {
+                    dst.copy_from_slice(&unit.to_le_bytes());
+                }
+                helpers::copy_to_user_bytes(c.checked_add(4)?, &format, 88).then_some(mask as u64)
+            }
+            // Only transfer integer parameters for the supported messages.
+            0x410 | 0x41b | 0x423 | 0x406 | 0x407 | 0x14b | 0xb1 | 0xb8 | 0xb9 | 0xbb | 0xc1
+            | 0xc9 => send(SEND_W, &[a as u32, b as u32, c as u32], ""),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn screen_size() -> Option<(u32, u32)> {
+    let size = crate::drivers::framebuffer::info().map(|fb| (fb.width, fb.height));
+    #[cfg(target_arch = "x86_64")]
+    let size = crate::drivers::gpu::with_gpu(|g| g.get_mode())
+        .map(|m| (m.0, m.1))
+        .or(size);
+    size
+}
+
+fn create(pd: u64, regs: &SyscallRegs, wide: bool) -> Option<u64> {
+    let procedure = lookup(pd, regs.rdx, wide)?;
+    let width = stack_arg(regs, 7)? as u32;
+    let height = stack_arg(regs, 8)? as u32;
+    let (mut width, mut height) = if width == 0x80000000 {
+        (640, 480)
+    } else {
+        (width, height)
+    };
+    // The host currently uses a fixed-size canvas. Fit oversized resizable
+    // windows with default placement before exposing their client geometry.
+    // Leave space for native chrome, the menu bar and the dock.
+    if regs.r9 & 0x40000 != 0 && stack_arg(regs, 5)? as u32 == 0x80000000 {
+        if let Some((w, h)) = screen_size() {
+            width = width.min(w);
+            height = height.min(h.saturating_sub(144).max(1));
+        }
+    }
+    let size = surface_size(width, height)?;
+    // CREATESTRUCTA/W has identical layout, with cy, cx, y, x in that order.
+    let pair = |lo: u64, hi: u64| (lo as u32 as u64) | (hi << 32);
+    let creation = [
+        stack_arg(regs, 12)?,
+        stack_arg(regs, 11)?,
+        stack_arg(regs, 10)?,
+        stack_arg(regs, 9)?,
+        pair(height as u64, width as u64),
+        pair(stack_arg(regs, 6)?, stack_arg(regs, 5)?),
+        regs.r9 as u32 as u64,
+        regs.r8,
+        regs.rdx,
+        regs.r10 as u32 as u64,
+    ];
+    let title = if regs.r8 == 0 {
+        String::from("Windows")
+    } else {
+        read_wxe_string(regs.r8, wide)?
+    };
+    let owner = scheduler::current_tid();
+    let region = shm::create(size, owner)?;
+    let args = alloc::format!("wxeui window {} {} {} {}", region, width, height, title);
+    if args.len() > 255 {
+        shm::destroy(region, owner);
+        return None;
+    }
+    let address = shm::map_into_current(region);
+    if address == 0 {
+        shm::destroy(region, owner);
+        return None;
+    }
+    let Ok(host) = crate::task::loader::load_and_run_with_args("/System/bin/wxeui", "wxeui", &args)
+    else {
+        shm::unmap_from_current(region);
+        shm::destroy(region, owner);
+        return None;
+    };
+    state(pd, |s| {
+        *s = WindowState {
+            procedure,
+            creation,
+            host,
+            owner,
+            shm: region,
+            address,
+            width,
+            height,
+            quit: None,
+            close_sent: false,
+            key: None,
+            pending_char: None,
+            repaint: false,
+            modifiers: 0,
+            pointer: None,
+            dialog_error: 0,
+        }
+    })?;
+    Some(region as u64)
+}
+
+fn get_message(pd: u64, s: WindowState, ptr: u64) -> u64 {
+    let (message, w, l) = loop {
+        if let Some(code) = s.quit {
+            break (0x12, code, 0);
+        }
+        if let Some(ch) = s.pending_char {
+            state(pd, |s| s.pending_char = None);
+            break (WM_CHAR, ch, 1);
+        }
+        if s.close_sent {
+            // The window host has already exited. Do not send an unbounded
+            // stream of WM_CLOSE messages when a default procedure ignores it.
+            break (0x12, 0, 0);
+        }
+        if !helpers::is_user_range_accessible(s.address, PIXELS as u64) {
+            return u32::MAX as u64;
+        }
+        let surface = unsafe { &*(s.address as *const Surface) };
+        if let Some((message, w, l)) = surface.pop() {
+            if message == WM_KEYDOWN {
+                // Check *at dequeue*. The user may already have pressed
+                // Ctrl+S while a long document was still streaming. Never
+                // forward a save key to a PE with an incomplete editor.
+                let vk = w & 0xffff;
+                let flags = w >> 16;
+                if vk == b'S' as u32
+                    && flags & (8 | 16) == 8
+                    && surface.incomplete_edit.load(Ordering::Acquire) != 0
+                {
+                    state(pd, |s| s.key = None);
+                    dialog(
+                        s.shm as u64,
+                        0x30,
+                        "WXE - Save unavailable",
+                        "The complete document could not be loaded. Ctrl+S is disabled. \
+                         WXE supports plain text smaller than 64 KiB in UTF-8.",
+                    );
+                    continue;
+                }
+                state(pd, |s| {
+                    s.key = Some((w & 0xffff, l, flags));
+                    s.modifiers = flags;
+                });
+                break (message, w & 0xffff, 1);
+            }
+            if matches!(message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
+                state(pd, |s| {
+                    s.pointer = Some((l, w));
+                    s.modifiers = w & (4 | 8);
+                });
+            } else if message == WM_PAINT {
+                state(pd, |s| s.repaint = false);
+            }
+            // WM_CLOSE requests a decision. A dialog can cancel it. Only
+            // DestroyWindow, PostQuitMessage or a dead host ends the loop.
+            break (message, w, l);
+        }
+        if surface.closed.load(Ordering::Acquire) != 0 || !scheduler::thread_exists(s.host) {
+            state(pd, |s| s.close_sent = true);
+            break (WM_CLOSE, 0, 0);
+        }
+        // Paint is low-priority. Coalesce invalidations without adding a
+        // second producer to the native host's single-writer input queue.
+        if s.repaint {
+            state(pd, |s| s.repaint = false);
+            break (WM_PAINT, 0, 0);
+        }
+        crate::syscall::handlers::sys_sleep(5);
+    };
+    let mut msg = [0u8; 48];
+    if message != 0x12 {
+        msg[..4].copy_from_slice(&s.shm.to_le_bytes());
+    }
+    msg[8..12].copy_from_slice(&message.to_le_bytes());
+    msg[16..20].copy_from_slice(&w.to_le_bytes());
+    msg[24..28].copy_from_slice(&l.to_le_bytes());
+    if !helpers::copy_to_user_bytes(ptr, &msg, 48) {
+        return u32::MAX as u64;
+    }
+    (message != 0x12) as u64
+}
+
+/// SetDIBitsToDevice for an entire BI_RGB 32-bit DIB. The sign of biHeight
+/// distinguishes a top-down DIB from Windows' default bottom-up format.
+fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
+    let bits = stack_arg(regs, 10)?;
+    let info = helpers::copy_user_bytes(stack_arg(regs, 11)?, 20, 20)?;
+    let field = |i: usize| u32::from_le_bytes(info[i..i + 4].try_into().unwrap());
+    let h = field(8) as i32;
+    if regs.rdx as u32 != 0
+        || regs.r8 as u32 != 0
+        || regs.r9 as u32 != s.width
+        || stack_arg(regs, 5)? as u32 != s.height
+        || stack_arg(regs, 6)? as u32 != 0
+        || stack_arg(regs, 7)? as u32 != 0
+        || stack_arg(regs, 8)? as u32 != 0
+        || stack_arg(regs, 9)? as u32 != s.height
+        || stack_arg(regs, 12)? as u32 != 0
+        || field(0) < 40
+        || field(4) != s.width
+        || h.unsigned_abs() != s.height
+        || field(12) != 0x00200001
+        || field(16) != 0
+    {
+        return None;
+    }
+    let stride = s.width as usize * 4;
+    let bytes = stride * s.height as usize;
+    let dest = s.address + PIXELS as u64;
+    if !helpers::is_user_range_accessible(bits, bytes as u64)
+        || !helpers::is_user_range_accessible(dest, bytes as u64)
+        || (bits < dest + bytes as u64 && bits + bytes as u64 > s.address)
+    {
+        return None;
+    }
+    for _ in 0..200 {
+        if surface.closed.load(Ordering::Acquire) != 0 {
+            return None;
+        }
+        if surface.frame_ready.load(Ordering::Acquire) == 0 {
+            // The mapping is owned by this single WXE UI thread. The host
+            // reads only after the release store, then acknowledges the frame.
+            unsafe {
+                if h < 0 {
+                    core::ptr::copy_nonoverlapping(bits as *const u8, dest as *mut u8, bytes);
+                } else {
+                    for row in (0..bytes).step_by(stride) {
+                        core::ptr::copy_nonoverlapping(
+                            (bits as usize + row) as *const u8,
+                            (dest as usize + bytes - row - stride) as *mut u8,
+                            stride,
+                        );
+                    }
+                }
+            }
+            surface.frame_ready.store(1, Ordering::Release);
+            return Some(s.height as u64);
+        }
+        crate::syscall::handlers::sys_sleep(2);
+    }
+    None
+}
+
+pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
+    let Some(pd) = current_process_pd() else {
+        return 0;
+    };
+    let Some(s) = state(pd, |s| *s) else { return 0 };
+    let arg = regs.r10;
+    if nr == MESSAGE_BOX_INDIRECT_W {
+        return indirect_message(arg).unwrap_or(0);
+    }
+    if nr == DIALOG_ERROR {
+        return s.dialog_error as u64;
+    }
+    if nr == METRICS {
+        let size = screen_size();
+        return match arg as u32 {
+            0 | 78 => size.map_or(0, |m| m.0 as u64), // SM_CXSCREEN, SM_CXVIRTUALSCREEN
+            1 | 79 => size.map_or(0, |m| m.1 as u64),
+            11 | 12 => 32, // SM_CXICON / SM_CYICON
+            49 | 50 => 16, // SM_CXSMICON / SM_CYSMICON
+            80 => size.is_some() as u64,
+            _ => 0,
+        };
+    }
+    if nr == LOAD_ACCEL_W {
+        return resources::load_accelerators_w(pd, arg, regs.rdx).unwrap_or(0);
+    }
+    if nr == LOAD_STRING_W {
+        return resources::load_string_w(arg, regs.rdx as u32, regs.r8, regs.r9 as i32)
+            .unwrap_or(0);
+    }
+    if matches!(nr, REGISTER | REGISTER_W) {
+        return register(pd, arg, nr == REGISTER_W).unwrap_or(0);
+    }
+    if matches!(nr, CREATE_A | CREATE_W) && s.host == 0 {
+        return create(pd, regs, nr == CREATE_W).unwrap_or(0);
+    }
+    if s.host == 0 || s.owner != scheduler::current_tid() {
+        return 0;
+    }
+    if nr == GET_MESSAGE {
+        return get_message(pd, s, arg);
+    }
+    if s.quit.is_some() || !helpers::is_user_range_accessible(s.address, PIXELS as u64) {
+        return 0;
+    }
+    let surface = unsafe { &*(s.address as *const Surface) };
+    match nr {
+        INVALIDATE if arg == s.shm as u64 => {
+            if regs.rdx != 0 && !helpers::is_user_range_accessible(regs.rdx, 16) {
+                return 0;
+            }
+            state(pd, |s| s.repaint = true);
+            1
+        }
+        KEY_STATE => {
+            let down = match arg {
+                1 | 2 => s.pointer.is_some_and(|(_, buttons)| buttons & arg as u32 != 0),
+                0x10 => s.modifiers & 4 != 0,
+                0x11 => s.modifiers & 8 != 0,
+                0x12 => s.modifiers & 16 != 0,
+                _ => false,
+            };
+            (down as u64) << 15
+        }
+        // The single-window desktop currently has virtual origin (0,0)
+        // as exposed by GetWindowRect. Report queue-relative coordinates.
+        CURSOR_POS => {
+            let Some((xy, _)) = s.pointer else { return 0 };
+            let x = xy as i16 as i32;
+            let y = (xy >> 16) as i16 as i32;
+            write_user_u64(arg, (x as u32 as u64) | ((y as u64) << 32)) as u64
+        }
+        SCREEN_TO_CLIENT if arg == s.shm as u64 => {
+            helpers::is_user_range_accessible(regs.rdx, 8) as u64
+        }
+        OPEN_FILE_W | SAVE_FILE_W => {
+            let result = file_dialog::choose(s, surface, arg, nr);
+            let error = result.as_ref().err().copied().unwrap_or(0);
+            let _ = state(pd, |w| w.dialog_error = error);
+            result.unwrap_or(false) as u64
+        }
+        STREAM_IN | STREAM_OUT => stream(surface, nr, regs).unwrap_or(u64::MAX),
+        EDIT_LOAD_FAILED => request(surface, arg as u32, nr, &[], "").unwrap_or(0) as u64,
+        CREATE_A | CREATE_W => control(surface, regs, nr == CREATE_W).unwrap_or(0),
+        CREATE_STATUS_W if regs.r8 == s.shm as u64 => {
+            let text = if regs.rdx == 0 {
+                String::new()
+            } else {
+                let Some(t) = read_wxe_string(regs.rdx, true) else {
+                    return 0;
+                };
+                t
+            };
+            request(
+                surface,
+                s.shm,
+                CREATE_CONTROL,
+                &[STATUS, regs.r9 as u32, 0, 0, 0, 0],
+                &text,
+            )
+            .unwrap_or(0) as u64
+        }
+        CREATE_PROC if arg == s.shm as u64 => {
+            let mut data = [0; 80];
+            for (chunk, field) in data.chunks_exact_mut(8).zip(s.creation) {
+                chunk.copy_from_slice(&field.to_le_bytes());
+            }
+            if helpers::copy_to_user_bytes(regs.rdx, &data, 80) {
+                s.procedure
+            } else {
+                0
+            }
+        }
+        GET_WINDOW if arg == s.shm as u64 => s.procedure,
+        SHOW | IS_VISIBLE if arg == s.shm as u64 => 1,
+        // GetDC(NULL) selects the screen. In the single-window backend
+        // the screen and the top-level window share a display context.
+        GET_DC if arg == 0 || arg == s.shm as u64 => s.shm as u64,
+        TRANSLATE_ACCEL if arg == s.shm as u64 => {
+            let Some((vk, _, flags)) = s.key else {
+                return 0;
+            };
+            let msg = regs.r8;
+            if read_user_u64(msg) != Some(arg)
+                || msg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
+                || msg.checked_add(16).and_then(read_user_u32) != Some(vk)
+            {
+                return 0;
+            }
+            let Some(command) = resources::accelerator(pd, regs.rdx, vk, flags) else {
+                return 0;
+            };
+            state(pd, |s| s.key = None);
+            (1 << 16) | command as u64
+        }
+        TRANSLATE => {
+            let Some((vk, ch, _)) = s.key else {
+                return 0;
+            };
+            if ch == 0
+                || ch > 0xffff
+                || read_user_u64(arg) != Some(s.shm as u64)
+                || arg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
+                || arg.checked_add(16).and_then(read_user_u32) != Some(vk)
+            {
+                return 0;
+            }
+            state(pd, |s| {
+                s.key = None;
+                s.pending_char = Some(ch);
+            });
+            1
+        }
+        PROCEDURE => s.procedure,
+        BLIT if arg == s.shm as u64 => blit(s, regs, surface).unwrap_or(0),
+        DESTROY if arg == s.shm as u64 => {
+            surface.closed.store(1, Ordering::Release);
+            state(pd, |s| s.close_sent = true);
+            s.procedure
+        }
+        QUIT => {
+            state(pd, |s| s.quit = Some(arg as u32));
+            surface.closed.store(1, Ordering::Release);
+            // Give the native host time to process the close and release its
+            // canvas. It owns a separate mapping, even if it is unresponsive.
+            for _ in 0..20 {
+                if scheduler::try_waitpid(s.host) != u32::MAX - 1 {
+                    break;
+                }
+                crate::syscall::handlers::sys_sleep(5);
+            }
+            shm::unmap_from_current(s.shm);
+            shm::destroy(s.shm, s.owner);
+            0
+        }
+        _ => command(s, surface, nr, regs).unwrap_or(0),
+    }
+}

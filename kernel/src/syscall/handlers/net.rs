@@ -947,12 +947,13 @@ pub fn sys_net_arp(buf_ptr: u64, buf_size: u32) -> u32 {
 //                          Returns 0 on success (connection is async).
 //   5  WIFI_DISCONNECT   — disconnect; returns 0
 //   6  WIFI_STATUS       — 48-byte status buf:
-//                          [state:1, connected:1, channel:1, rssi:1, pad:2,
-//                           bssid:6, ssid:32, ssid_len:1, pad:3]
+//                          [state:1, connected:1, channel:1, rssi:1,
+//                           bssid:6, ssid:32, ssid_len:1, pad:5]
+//   7  WIFI_RADIO        — 0 absent, 1 detected, 2 operational
 
 /// sys_wifi — WiFi management syscall.
 /// arg1=cmd, arg2=buf_ptr, arg3=buf_len
-pub fn sys_wifi(cmd: u32, buf_ptr: u64, _buf_len: u32) -> u32 {
+pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     match cmd {
         // 0 — is WiFi hardware available?
         0 => {
@@ -977,24 +978,19 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, _buf_len: u32) -> u32 {
 
         // 2 — start scan
         2 => {
-            // Sets WiFi state to Scanning; the RTL8188EU poll thread will
-            // detect the Scanning state and perform an active channel sweep.
-            crate::net::wifi::start_scan();
+            if !crate::drivers::network::wifi_available() || !crate::net::wifi::start_scan() {
+                return u32::MAX;
+            }
             0
         }
 
-        // 3 — read scan results
+        // 3 — byte capacity, never an unbounded out pointer.
         3 => {
-            if buf_ptr == 0 {
+            if buf_ptr == 0 || buf_len < libwifi::SCAN_ENTRY as u32 {
                 return 0;
             }
             let results = crate::net::wifi::get_scan_results();
-            let max = if _buf_len > 0 {
-                (_buf_len as usize / 48).min(results.len())
-            } else {
-                results.len()
-            };
-            let count = max;
+            let count = (buf_len as usize / libwifi::SCAN_ENTRY).min(results.len());
             if count == 0 {
                 return 0;
             }
@@ -1006,10 +1002,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, _buf_len: u32) -> u32 {
                 buf[off + 38] = bss.ssid_len as u8;
                 buf[off + 39] = bss.channel;
                 buf[off + 40] = bss.rssi as u8;
-                buf[off + 41] = match bss.security {
-                    crate::net::wifi::WifiSecurity::Open => 0,
-                    crate::net::wifi::WifiSecurity::Wpa2Personal => 1,
-                };
+                buf[off + 41] = bss.security as u8;
                 // pad [42..48] already zero
             }
             if !copy_to_user_bytes(buf_ptr, &buf, count * 48) {
@@ -1018,29 +1011,34 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, _buf_len: u32) -> u32 {
             count as u32
         }
 
-        // 4 — connect to a network
-        4 => {
-            if buf_ptr == 0 {
+        // Command 8 extends 4 with the exact selected BSSID and security
+        // profile. Do not select a different network by SSID on failure.
+        4 | 8 => {
+            let len = if cmd == 4 {98} else {105};
+            if buf_ptr == 0 || (buf_len as usize) < len || !crate::drivers::network::wifi_available() {
                 return u32::MAX;
             }
-            // buf layout: [ssid_len:1, ssid:32, pw_len:1, pw:64] = 98 bytes
-            let raw = match copy_user_bytes(buf_ptr, 98, 98) {
-                Some(v) => v,
-                None => return u32::MAX,
-            };
+            let Some(mut raw) = copy_user_bytes(buf_ptr, len, len) else {return u32::MAX};
             let ssid_len = raw[0] as usize;
-            if ssid_len > 32 {
-                return u32::MAX;
-            }
-            let ssid = &raw[1..1 + ssid_len];
             let pw_len = raw[33] as usize;
-            if pw_len > 64 {
-                return u32::MAX;
+            let accepted = if !(1..=32).contains(&ssid_len) || pw_len > 64 {
+                false
+            } else {
+                let ssid = &raw[1..1+ssid_len];
+                let pw = &raw[34..34+pw_len];
+                if cmd == 8 {
+                    let peer = raw[98..104].try_into().unwrap();
+                    crate::net::wifi::join(ssid, libwifi::WifiSecurity::from_wire(raw[104]), Some(peer), pw)
+                } else {
+                    crate::net::wifi::connect(ssid, pw)
+                }
+            };
+            for byte in &mut raw[34..98] {
+                unsafe { core::ptr::write_volatile(byte, 0) };
             }
-            let pw = &raw[34..34 + pw_len];
-            crate::net::wifi::connect(ssid, pw);
-            0
+            if accepted { 0 } else { u32::MAX }
         }
+        9 if buf_ptr <= 255 => crate::net::wifi::supports(libwifi::WifiSecurity::from_wire(buf_ptr as u8)) as u32,
 
         // 5 — disconnect
         5 => {
@@ -1050,7 +1048,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, _buf_len: u32) -> u32 {
 
         // 6 — get connection status (48-byte struct)
         6 => {
-            if buf_ptr == 0 {
+            if buf_ptr == 0 || buf_len < 48 {
                 return u32::MAX;
             }
             use crate::net::wifi::WifiState;
@@ -1109,6 +1107,19 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, _buf_len: u32) -> u32 {
             0
         }
 
+        7 => {
+            if crate::drivers::network::wifi_available() { return 2; }
+            #[cfg(target_arch="x86_64")]
+            {
+                use crate::drivers::{pci,usb,network::rtl8188eu};
+                if pci::devices().iter().any(|dev| dev.class_code == 2 && dev.subclass == 0x80 &&
+                    matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb))
+                    || usb::devices().iter().any(rtl8188eu::detected) {
+                    return 1;
+                }
+            }
+            0
+        }
         _ => u32::MAX,
     }
 }

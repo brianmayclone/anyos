@@ -6,15 +6,13 @@ use crate::draw::Surface;
 pub struct Palette {
     pub border: u32,
     pub fill: u32,
-    pub top_gloss: u32,
-    pub inner_light: u32,
-    pub bottom_shadow: u32,
     pub focus_ring: u32,
     pub focus_glow: u32,
 }
 
 pub fn blend(a: u32, b: u32, t: u32) -> u32 {
-    let inv = 255 - t.min(255);
+    let t = t.min(255);
+    let inv = 255 - t;
     let aa = (a >> 24) & 0xFF;
     let ar = (a >> 16) & 0xFF;
     let ag = (a >> 8) & 0xFF;
@@ -31,55 +29,119 @@ pub fn blend(a: u32, b: u32, t: u32) -> u32 {
 }
 
 pub fn neutral_palette(hovered: bool, pressed: bool, disabled: bool) -> Palette {
-    let tc = crate::theme::colors();
-    let fill = if disabled {
-        crate::theme::darken(tc.control_bg, 6)
-    } else if pressed {
-        crate::theme::darken(tc.control_bg, 10)
-    } else if hovered {
-        crate::theme::lighten(tc.control_bg, 10)
-    } else {
-        tc.control_bg
-    };
-    Palette {
-        border: crate::theme::darken(fill, if disabled { 8 } else { 18 }),
-        fill,
-        top_gloss: if disabled { 0x06FFFFFF } else { 0x16FFFFFF },
-        inner_light: if disabled { 0x04FFFFFF } else { 0x12FFFFFF },
-        bottom_shadow: if disabled { 0x10000000 } else { 0x22000000 },
-        focus_ring: tc.accent,
-        focus_glow: if disabled {
-            0
-        } else {
-            crate::theme::with_alpha(tc.accent_hover, 96)
-        },
-    }
+    button_palette(0, hovered as u32 * 255, pressed as u32 * 255, disabled)
 }
 
 pub fn accent_palette(base: u32, hovered: bool, pressed: bool, disabled: bool) -> Palette {
-    let fill = if disabled {
-        crate::theme::darken(base, 24)
-    } else if pressed {
-        crate::theme::darken(base, 10)
-    } else if hovered {
-        crate::theme::lighten(base, 10)
-    } else {
-        base
-    };
+    button_palette(base, hovered as u32 * 255, pressed as u32 * 255, disabled)
+}
+
+/// Use theme colors for the entire interaction, including light themes
+/// where hover should darken a neutral button.
+pub fn button_palette(custom: u32, hover: u32, press: u32, disabled: bool) -> Palette {
     let tc = crate::theme::colors();
-    Palette {
-        border: crate::theme::darken(fill, if disabled { 10 } else { 22 }),
-        fill,
-        top_gloss: if disabled { 0x06FFFFFF } else { 0x1EFFFFFF },
-        inner_light: if disabled { 0x04FFFFFF } else { 0x14FFFFFF },
-        bottom_shadow: if disabled { 0x10000000 } else { 0x24000000 },
-        focus_ring: tc.accent,
-        focus_glow: if disabled {
-            0
+    let (normal, over, down) = if custom == 0 {
+        (tc.control_bg, tc.control_hover, tc.control_pressed)
+    } else {
+        let over = if custom == tc.accent {
+            tc.accent_hover
         } else {
-            crate::theme::with_alpha(tc.accent_hover, 112)
-        },
+            blend(custom, 0xFFFFFFFF, 24)
+        };
+        (custom, over, blend(custom, 0xFF000000, 32))
+    };
+    let fill = if disabled {
+        blend(normal, tc.window_bg, 148)
+    } else {
+        blend(blend(normal, over, hover), down, press)
+    };
+    Palette {
+        border: blend(
+            fill,
+            if custom == 0 { tc.text } else { 0xFF000000 },
+            if disabled { 12 } else { 31 },
+        ),
+        fill,
+        focus_ring: tc.accent,
+        focus_glow: crate::theme::with_alpha(tc.accent_hover, 80),
     }
+}
+
+/// Prefer dark ink on bright custom colors and light ink on dark colors.
+pub fn contrast_text(background: u32) -> u32 {
+    let brightness = ((background >> 16) & 255) * 299
+        + ((background >> 8) & 255) * 587
+        + (background & 255) * 114;
+    if brightness >= 152000 {
+        0xFF101722
+    } else {
+        0xFFFFFFFF
+    }
+}
+
+/// Keep focus visible inside the control's dirty rect. The original surface
+/// fill could completely cover an outline painted before it.
+pub fn draw_interactive(
+    s: &Surface,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    r: u32,
+    mut palette: Palette,
+    focus: bool,
+) {
+    if focus {
+        let ring = if palette.fill == palette.focus_ring {
+            contrast_text(palette.fill)
+        } else {
+            palette.focus_ring
+        };
+        palette.border = ring;
+    }
+    let thickness = if focus { 2 } else { 1 };
+    surface_layers(s, x, y, w, h, r, palette, crate::theme::scale(thickness));
+}
+
+pub fn draw_caption(
+    s: &Surface,
+    text: &crate::control::TextControlBase,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    centered: bool,
+    default_color: u32,
+) {
+    if text.text.is_empty() || w == 0 || h == 0 {
+        return;
+    }
+    let style = text.text_style;
+    let size = crate::draw::scale_font(style.font_size);
+    let (tw, th) = crate::draw::measure_text_ex(&text.text, style.font_id, size);
+    let tx = if centered {
+        x + w.saturating_sub(tw) as i32 / 2
+    } else {
+        x
+    };
+    let ty = y + (h as i32 - th as i32) / 2;
+    let tc = crate::theme::colors();
+    let ink = if text.base.disabled {
+        blend(tc.text_disabled, tc.text, 80)
+    } else if style.text_color != 0 {
+        style.text_color
+    } else {
+        default_color
+    };
+    crate::draw::draw_text_ex(
+        &s.with_clip(x, y, w, h),
+        tx,
+        ty,
+        ink,
+        &text.text,
+        style.font_id,
+        size,
+    );
 }
 
 pub fn field_palette(custom: u32, hovered: bool, focused: bool, disabled: bool) -> Palette {
@@ -101,9 +163,6 @@ pub fn field_palette(custom: u32, hovered: bool, focused: bool, disabled: bool) 
             tc.input_border
         },
         fill,
-        top_gloss: if disabled { 0x04FFFFFF } else { 0x10FFFFFF },
-        inner_light: if disabled { 0x02FFFFFF } else { 0x0AFFFFFF },
-        bottom_shadow: if disabled { 0x0C000000 } else { 0x1A000000 },
         focus_ring: tc.accent,
         focus_glow: if focused && !disabled {
             crate::theme::with_alpha(tc.accent_hover, 88)
@@ -132,9 +191,6 @@ pub fn flat_field_palette(custom: u32, hovered: bool, focused: bool, disabled: b
             tc.input_border
         },
         fill,
-        top_gloss: 0,
-        inner_light: 0,
-        bottom_shadow: 0,
         focus_ring: tc.accent,
         focus_glow: if focused && !disabled {
             crate::theme::with_alpha(tc.accent_hover, 88)
@@ -158,9 +214,6 @@ pub fn card_palette(hovered: bool) -> Palette {
             48,
         ),
         fill,
-        top_gloss: 0x16FFFFFF,
-        inner_light: 0x0CFFFFFF,
-        bottom_shadow: 0x24000000,
         focus_ring: tc.accent,
         focus_glow: crate::theme::with_alpha(tc.accent_hover, 90),
     }
@@ -214,75 +267,35 @@ pub fn draw_surface(
     corner: u32,
     palette: Palette,
 ) {
-    crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, palette.border);
-    if w < 2 || h < 2 {
+    surface_layers(surface, x, y, w, h, corner, palette, crate::theme::scale(1));
+}
+
+// Two clipped antialiased passes replace five narrow gloss bands and two
+// hairlines. Both passes stay on librender's shared raster path.
+fn surface_layers(
+    surface: &Surface,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    corner: u32,
+    palette: Palette,
+    inset: u32,
+) {
+    let r = corner.min(w.min(h) / 2);
+    crate::draw::fill_rounded_rect(surface, x, y, w, h, r, palette.border);
+    if w <= inset * 2 || h <= inset * 2 {
         return;
     }
-
-    let ix = x + 1;
-    let iy = y + 1;
-    let iw = w.saturating_sub(2);
-    let ih = h.saturating_sub(2);
-    let ic = corner.saturating_sub(1);
-
-    crate::draw::fill_rounded_rect(surface, ix, iy, iw, ih, ic, palette.fill);
-
-    let gloss_h = ((ih as f32) * 0.52) as u32;
-    if gloss_h >= 4 && iw >= 8 {
-        let gloss_bands = [
-            (0u32, palette.top_gloss),
-            (1u32, blend(palette.top_gloss, 0, 56)),
-            (2u32, blend(palette.top_gloss, 0, 112)),
-            (3u32, blend(palette.top_gloss, 0, 168)),
-            (4u32, blend(palette.top_gloss, 0, 216)),
-        ];
-        for (band, color) in gloss_bands {
-            let top = iy + 1 + ((gloss_h * band) / 5) as i32;
-            let next = iy + 1 + ((gloss_h * (band + 1)) / 5) as i32;
-            let band_h = next - top;
-            if band_h <= 0 {
-                continue;
-            }
-            let inset = 1 + band as i32;
-            let band_w = iw.saturating_sub((inset as u32) * 2);
-            if band_w < 4 {
-                continue;
-            }
-            crate::draw::fill_rounded_rect(
-                surface,
-                ix + inset,
-                top,
-                band_w,
-                band_h as u32,
-                ic.saturating_sub(1 + band),
-                color,
-            );
-        }
-    }
-
-    if iw >= 8 {
-        crate::draw::fill_rounded_rect(
-            surface,
-            ix + 3,
-            iy + 1,
-            iw.saturating_sub(6),
-            1,
-            0,
-            palette.inner_light,
-        );
-    }
-
-    if iw >= 8 && ih >= 6 {
-        crate::draw::fill_rounded_rect(
-            surface,
-            ix + 3,
-            iy + ih as i32 - 2,
-            iw.saturating_sub(6),
-            1,
-            0,
-            palette.bottom_shadow,
-        );
-    }
+    crate::draw::fill_rounded_rect(
+        surface,
+        x + inset as i32,
+        y + inset as i32,
+        w - inset * 2,
+        h - inset * 2,
+        r.saturating_sub(inset),
+        palette.fill,
+    );
 }
 
 pub fn draw_card(surface: &Surface, x: i32, y: i32, w: u32, h: u32, corner: u32, hovered: bool) {
@@ -311,4 +324,98 @@ pub fn draw_card(surface: &Surface, x: i32, y: i32, w: u32, h: u32, corner: u32,
             crate::theme::with_alpha(0xFFFFFFFF, if crate::theme::is_light() { 36 } else { 22 }),
         );
     }
+}
+
+pub fn fit_choice_caption(text: &mut crate::control::TextControlBase) {
+    if text.base.w == 20 && !text.text.is_empty() {
+        let style = text.text_style;
+        let (width, _) = crate::draw::measure_text_ex(&text.text, style.font_id, style.font_size);
+        text.base.w = width.saturating_add(28);
+    }
+}
+
+pub fn draw_choice(
+    surface: &Surface,
+    text: &crate::control::TextControlBase,
+    ctx: crate::control::RenderContext,
+    amount: u32,
+    radio: bool,
+) {
+    let tc = crate::theme::colors();
+    let size = if radio {
+        crate::theme::radio_size()
+    } else {
+        crate::theme::checkbox_size()
+    };
+    let size = size.min(ctx.w).min(ctx.h);
+    if size == 0 {
+        return;
+    }
+    let x = ctx.x;
+    let y = ctx.y + ((ctx.h - size) / 2) as i32;
+    let mut palette = field_palette(0, ctx.hovered, false, ctx.disabled);
+    let accent = accent_palette(tc.accent, ctx.hovered, false, ctx.disabled);
+    palette.fill = blend(palette.fill, accent.fill, amount);
+    palette.border = blend(palette.border, accent.border, amount);
+    let corner = if radio {
+        size / 2
+    } else {
+        crate::theme::scale(5)
+    };
+    draw_interactive(
+        surface,
+        x,
+        y,
+        size,
+        size,
+        corner,
+        palette,
+        ctx.focused && !ctx.disabled,
+    );
+    if amount > 0 && size >= 10 {
+        let ink = blend(palette.fill, tc.check_mark, amount);
+        if radio {
+            let diameter = (size * 8 * amount + 2295) / (18 * 255);
+            let inset = (size - diameter) as i32 / 2;
+            crate::draw::fill_rounded_rect(
+                surface,
+                x + inset,
+                y + inset,
+                diameter,
+                diameter,
+                diameter / 2,
+                ink,
+            );
+        } else {
+            // Trace the two legs of the check at physical pixel resolution.
+            let stroke = (size + 4) / 9;
+            let unit = |v| (v * size + 9) / 18;
+            let turn = unit(3u32);
+            let length = unit(9u32);
+            for offset in 0..=(length * amount + 127) / 255 {
+                let px = unit(4u32) + offset;
+                let py = unit(11u32) - offset.abs_diff(turn);
+                crate::draw::fill_rounded_rect(
+                    surface,
+                    x + px as i32,
+                    y + py as i32,
+                    stroke,
+                    stroke,
+                    stroke / 2,
+                    ink,
+                );
+            }
+        }
+    }
+    let indent = size + crate::theme::scale(6);
+    draw_caption(
+        surface,
+        text,
+        x + indent as i32,
+        ctx.y,
+        ctx.w.saturating_sub(indent),
+        ctx.h,
+        false,
+        tc.text,
+    );
 }

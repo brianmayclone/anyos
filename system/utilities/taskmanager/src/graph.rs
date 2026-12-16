@@ -621,20 +621,21 @@ pub fn draw_cpu_core_grid(
     draw_text(cv, x + 14, y + 10, TEXT, 14, "Logical processors");
 
     let ncpu = (cpu.num_cpus as usize).max(1).min(MAX_CPUS);
-    let cols = if ncpu <= 4 {
-        2
-    } else if ncpu <= 8 {
-        4
-    } else {
-        4
+    // The default 696x310 card fits eight rows of mini charts. Keep
+    // all logical CPUs visible on smaller cards with compact usage bars.
+    let cols = match ncpu {
+        1..=4 => 2,
+        5..=16 => 4,
+        17..=36 => 6,
+        _ => 8,
     };
-    let rows = (ncpu + cols - 1) / cols;
-    let gap = 8i32;
+    let rows = ncpu.div_ceil(cols);
+    let gap = if ncpu > 16 { 4 } else { 8 };
     let start_y = y + 38;
     let cell_w = ((w as i32 - 28) - gap * (cols as i32 - 1)) / cols as i32;
     let cell_h = ((h as i32 - 52) - gap * (rows as i32 - 1)) / rows as i32;
 
-    if cell_w < 32 || cell_h < 28 {
+    if cell_w < 6 || cell_h < 6 {
         return;
     }
 
@@ -654,6 +655,17 @@ pub fn draw_cpu_core_grid(
             PLOT_BG,
         );
 
+        let compact = cell_h < 28;
+        if compact {
+            let filled = (cell_w - 4) as u32 * cpu.core_pct[core].min(100) / 100;
+            if filled > 0 {
+                fill_rect_soft(cv, cx + 2, cy + 2, filled, (cell_h - 4) as u32, CPU_COLOR);
+            }
+            if cell_h < 18 || cell_w < 32 {
+                continue;
+            }
+        }
+
         let mut label = [0u8; 28];
         let mut p = 0usize;
         label[p] = b'C';
@@ -662,15 +674,22 @@ pub fn draw_cpu_core_grid(
         let s = fmt_u32(&mut num, core as u32);
         label[p..p + s.len()].copy_from_slice(s.as_bytes());
         p += s.len();
-        label[p] = b' ';
-        p += 1;
-        let s = fmt_u32(&mut num, cpu.core_pct[core]);
-        label[p..p + s.len()].copy_from_slice(s.as_bytes());
-        p += s.len();
-        label[p] = b'%';
-        p += 1;
-        if let Ok(text) = core::str::from_utf8(&label[..p]) {
-            draw_text(cv, cx + 5, cy + 4, TEXT_DIM, 10, text);
+        if cell_w >= 60 {
+            label[p] = b' ';
+            p += 1;
+            let s = fmt_u32(&mut num, cpu.core_pct[core]);
+            label[p..p + s.len()].copy_from_slice(s.as_bytes());
+            p += s.len();
+            label[p] = b'%';
+            p += 1;
+        }
+        if cell_w >= 32 {
+            if let Ok(text) = core::str::from_utf8(&label[..p]) {
+                draw_text(cv, cx + 5, cy + 4, if compact { TEXT } else { TEXT_DIM }, 10, text);
+            }
+        }
+        if compact {
+            continue;
         }
 
         draw_core_series(

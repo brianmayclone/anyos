@@ -209,11 +209,13 @@ pub fn create_thread_in_current_process(
 
 /// Create a Linux ABI thread from clone()/clone3() inside the current address
 /// space. The child resumes through the fork return trampoline so the syscall
-/// returns twice: child sees RAX=0, parent sees the new TID.
+/// returns twice: child sees RAX=0, parent sees the new TID. Returns a
+/// blocked thread. The caller publishes CLONE_PARENT_SETTID before wakeup.
 #[cfg(target_arch = "x86_64")]
 pub fn create_linux_clone_thread(
     regs: crate::task::loader::ForkChildRegs,
     clear_child_tid: u64,
+    share_files: bool,
 ) -> u32 {
     let (
         pd,
@@ -222,9 +224,11 @@ pub fn create_linux_clone_thread(
         parent_pri,
         parent_cwd,
         parent_rootfs,
+        parent_exe,
         parent_caps,
         parent_uid,
         parent_gid,
+        parent_linux_identity,
         parent_linux_real_uid,
         parent_linux_saved_uid,
         parent_linux_fs_uid,
@@ -259,14 +263,18 @@ pub fn create_linux_clone_thread(
             None => return 0,
         };
         let thread = &sched.threads[idx];
-        if thread.abi != crate::task::abi::AbiPersonality::LinuxX86_64 {
+        if thread.linux_retire_requested || thread.abi != crate::task::abi::AbiPersonality::LinuxX86_64 {
             return 0;
         }
         let pd = match thread.page_directory {
             Some(pd) => pd,
             None => return 0,
         };
-        let fd_table = thread.fd_table.lock().clone();
+        let fd_table = if share_files {
+            thread.fd_table.clone()
+        } else {
+            alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(thread.fd_table.lock().clone()))
+        };
         (
             pd,
             thread.brk,
@@ -274,9 +282,11 @@ pub fn create_linux_clone_thread(
             thread.priority,
             thread.cwd,
             thread.linux_rootfs,
+            thread.linux_exe.clone(),
             thread.capabilities,
             thread.uid,
             thread.gid,
+            thread.linux_identity.clone(),
             thread.linux_real_uid,
             thread.linux_saved_uid,
             thread.linux_fs_uid,
@@ -303,68 +313,84 @@ pub fn create_linux_clone_thread(
         .unwrap_or(parent_name.len());
     let name = core::str::from_utf8(&parent_name[..name_len]).unwrap_or("linux-thread");
     let priority = parent_pri.min(crate::task::abi::LINUX_MAX_USER_PRIORITY);
-    let tid = spawn_blocked(crate::task::loader::fork_child_trampoline, priority, name);
-    if tid == 0 {
+    // Build the child in private. Neither a deferred wake nor exit_group
+    // may observe a partially initialized stack, FD table or fork frame.
+    let Some(mut thread) = Thread::new(
+        crate::task::loader::fork_child_trampoline, clamp_priority(priority, name), name,
+    ).and_then(alloc_thread_box) else {
         return 0;
-    }
+    };
+    thread.page_directory = Some(pd);
+    thread.pcid = parent_pcid;
+    thread
+        .context
+        .set_page_table(pd.as_u64() | parent_pcid as u64);
+    thread.context.checksum = thread.context.compute_checksum();
+    thread.is_user = true;
+    thread.brk = brk;
+    thread.brk_start = brk_start;
+    thread.abi = crate::task::abi::AbiPersonality::LinuxX86_64;
+    thread.pd_shared = true;
+    thread.cwd = parent_cwd;
+    thread.linux_rootfs = parent_rootfs;
+    thread.linux_exe = parent_exe;
+    thread.capabilities = parent_caps;
+    thread.uid = parent_uid;
+    thread.gid = parent_gid;
+    thread.linux_identity = parent_linux_identity;
+    thread.linux_real_uid = parent_linux_real_uid;
+    thread.linux_saved_uid = parent_linux_saved_uid;
+    thread.linux_fs_uid = parent_linux_fs_uid;
+    thread.linux_real_gid = parent_linux_real_gid;
+    thread.linux_saved_gid = parent_linux_saved_gid;
+    thread.linux_fs_gid = parent_linux_fs_gid;
+    thread.stdout_pipe = parent_stdout_pipe;
+    thread.stdin_pipe = parent_stdin_pipe;
+    thread.pty_id = parent_pty_id;
+    thread.mmap_next = parent_mmap_next;
+    thread.user_pages = parent_user_pages;
+    thread.fd_table = parent_fd_table.clone();
+    let mut signals = parent_signals;
+    signals.pending = 0;
+    // CLONE_VM threads must not share the parent's signal stack.
+    signals.altstack = (0, 0);
+    thread.signals = signals;
+    thread.args = parent_args;
+    thread.fpu_state.data = parent_fpu_data;
+    thread.linux_fs_base = regs.fs_base;
+    thread.pending_fork = Some(regs);
+    thread.linux_clear_child_tid = clear_child_tid;
 
-    let installed = {
-        crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_CREATE_THREAD);
+    let copied = (!share_files).then(|| parent_fd_table.lock().clone());
+    if let Some(table) = &copied {
+        incref_fd_table(table);
+    }
+    let tid = {
         let mut guard = SCHEDULER.lock();
-        let sched = match guard.as_mut() {
-            Some(s) => s,
-            None => return 0,
-        };
-        if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
-            thread.page_directory = Some(pd);
-            thread.pcid = parent_pcid;
-            thread
-                .context
-                .set_page_table(pd.as_u64() | parent_pcid as u64);
-            thread.context.checksum = thread.context.compute_checksum();
-            thread.is_user = true;
-            thread.brk = brk;
-            thread.brk_start = brk_start;
-            thread.abi = crate::task::abi::AbiPersonality::LinuxX86_64;
-            thread.pd_shared = true;
-            thread.cwd = parent_cwd;
-            thread.linux_rootfs = parent_rootfs;
-            thread.capabilities = parent_caps;
-            thread.uid = parent_uid;
-            thread.gid = parent_gid;
-            thread.linux_real_uid = parent_linux_real_uid;
-            thread.linux_saved_uid = parent_linux_saved_uid;
-            thread.linux_fs_uid = parent_linux_fs_uid;
-            thread.linux_real_gid = parent_linux_real_gid;
-            thread.linux_saved_gid = parent_linux_saved_gid;
-            thread.linux_fs_gid = parent_linux_fs_gid;
-            thread.stdout_pipe = parent_stdout_pipe;
-            thread.stdin_pipe = parent_stdin_pipe;
-            thread.pty_id = parent_pty_id;
-            thread.mmap_next = parent_mmap_next;
-            thread.user_pages = parent_user_pages;
-            thread.fd_table =
-                alloc::sync::Arc::new(crate::sync::spinlock::Spinlock::new(parent_fd_table.clone()));
-            let mut signals = parent_signals.clone();
-            signals.pending = 0;
-            thread.signals = signals;
-            thread.args = parent_args;
-            thread.fpu_state.data = parent_fpu_data;
-            thread.linux_fs_base = regs.fs_base;
-            thread.linux_clear_child_tid = clear_child_tid;
-            true
+        if let Some(sched) = guard.as_mut() {
+            let parent = sched.current_idx(get_cpu_id()).map(|i| &sched.threads[i]);
+            if let Some(parent) = parent.filter(|t| {
+                t.page_directory == Some(pd) && !t.linux_retire_requested
+                    && t.state != crate::task::thread::ThreadState::Terminated
+            }) {
+                thread.parent_tid = parent.tid;
+                Some(sched.add_thread_blocked(thread))
+            } else {
+                None
+            }
         } else {
-            false
+            None
         }
     };
-    if !installed {
-        super::kill_thread(tid);
+    let Some(tid) = tid else {
+        if let Some(table) = &copied {
+            for entry in table.iter_open() {
+                super::lifecycle::release_fd_kind(&entry.kind);
+            }
+        }
         return 0;
-    }
-
-    incref_fd_table(&parent_fd_table);
-    crate::task::loader::store_pending_fork(tid, regs);
-    super::wake_thread(tid);
+    };
+    emit_spawn_event(tid, name);
     tid
 }
 
@@ -374,6 +400,7 @@ fn incref_fd_table(table: &FdTable) {
             FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
             FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
             FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
+            FdKind::LinuxEvent { id } => crate::syscall::linux::event_incref(id),
             FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_incref(socket_id),
             FdKind::Tty
             | FdKind::PtySlave { .. }

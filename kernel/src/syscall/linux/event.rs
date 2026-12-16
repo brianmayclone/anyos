@@ -1,0 +1,392 @@
+//! Linux eventfd counters and epoll readiness over the existing poll backends.
+//! Never traverse the scheduler, poll a driver, or copy user memory with an
+//! event lock held. IDs are independent of descriptor numbers (dup/fork).
+use super::*;
+pub(super) mod inotify;
+use crate::{
+    fs::fd_table::{FdKind, MAX_FDS},
+    sync::spinlock::Spinlock,
+    task::scheduler,
+};
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU32, Ordering};
+use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+
+const CLOEXEC: u32 = 0x80000;
+const NONBLOCK: u32 = 0x800;
+const SEMAPHORE: u32 = 1;
+const ONESHOT: u32 = 1 << 30;
+const EDGE: u32 = 1 << 31;
+const EVENT_SIZE: usize = 12; // packed on Linux x86_64
+const COUNTER_MAX: u64 = u64::MAX - 1;
+const EMFILE: i32 = 24;
+
+struct Handle {
+    id: u32,
+    refs: usize,
+    object: Arc<Object>,
+}
+
+enum Object {
+    Inotify(inotify::Notify),
+    Counter {
+        state: Spinlock<Counter>,
+        semaphore: bool,
+    },
+    Epoll(Spinlock<Vec<Watch>>),
+}
+
+struct Counter {
+    value: u64,
+    // Preserve transitions even if the client drains and refills an eventfd
+    // between waits. Take the value and sequence in the same critical section.
+    writes: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Watch {
+    fd: u32,
+    kind: FdKind,
+    mask: u32,
+    data: [u8; 8],
+    last: u32,
+    writes: u64,
+    disabled: bool,
+}
+
+static HANDLES: Spinlock<Vec<Handle>> = Spinlock::new(Vec::new());
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+fn lookup(id: u32) -> Option<Arc<Object>> {
+    HANDLES
+        .lock()
+        .iter()
+        .find(|h| h.id == id)
+        .map(|h| h.object.clone())
+}
+
+pub(crate) fn event_incref(id: u32) {
+    if let Some(h) = HANDLES.lock().iter_mut().find(|h| h.id == id) {
+        h.refs += 1;
+    }
+}
+
+pub(crate) fn event_decref(id: u32) {
+    let mut list = HANDLES.lock();
+    if let Some(i) = list.iter().position(|h| h.id == id) {
+        list[i].refs -= 1;
+        if list[i].refs == 0 {
+            let removed = list.swap_remove(i);
+            drop(list);
+            drop(removed);
+        }
+    }
+}
+
+pub(super) fn name(id: u32) -> &'static str {
+    match lookup(id).as_deref() {
+        Some(Object::Epoll(_)) => "anon_inode:[eventpoll]",
+        Some(Object::Inotify(_)) => "anon_inode:inotify",
+        _ => "anon_inode:[eventfd]",
+    }
+}
+
+pub(super) fn legacy_create(size: i32) -> u64 {
+    if size <= 0 {
+        return linux_err(EINVAL);
+    }
+    create(None, 0)
+}
+
+pub(super) fn create(init: Option<u32>, flags: u32) -> u64 {
+    let allowed = if init.is_some() {
+        CLOEXEC | NONBLOCK | SEMAPHORE
+    } else {
+        CLOEXEC
+    };
+    if flags & !allowed != 0 {
+        return linux_err(EINVAL);
+    }
+    let object = Arc::new(match init {
+        Some(n) => Object::Counter {
+            state: Spinlock::new(Counter {
+                value: n as u64,
+                writes: 0,
+            }),
+            semaphore: flags & SEMAPHORE != 0,
+        },
+        None => Object::Epoll(Spinlock::new(Vec::new())),
+    });
+    install(object, flags)
+}
+
+fn install(object: Arc<Object>, flags: u32) -> u64 {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut list = HANDLES.lock();
+        if list.len() >= 4096 || list.iter().any(|h| h.id == id) {
+            return linux_err(EMFILE);
+        }
+        list.push(Handle {
+            id,
+            refs: 1,
+            object,
+        });
+    }
+    let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxEvent { id }) else {
+        event_decref(id);
+        return linux_err(EMFILE);
+    };
+    scheduler::current_fd_set_nonblock(fd, flags & NONBLOCK != 0);
+    scheduler::current_fd_set_cloexec(fd, flags & CLOEXEC != 0);
+    fd as u64
+}
+
+pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: bool) -> u64 {
+    let Some(obj) = lookup(id) else {
+        return linux_err(EBADF);
+    };
+    if let Object::Inotify(notify) = obj.as_ref() {
+        return if write { linux_err(EINVAL) } else { notify.read(ptr, len, nonblock) };
+    }
+    let Object::Counter { state, semaphore } = obj.as_ref() else {
+        return linux_err(EINVAL);
+    };
+    if len < 8 || (write && len != 8) {
+        return linux_err(EINVAL);
+    }
+    let delta = if write {
+        let Some(bytes) = copy_user_bytes(ptr, 8, 8) else {
+            return linux_err(EFAULT);
+        };
+        let n = u64::from_le_bytes(bytes[..].try_into().unwrap());
+        if n == u64::MAX {
+            return linux_err(EINVAL);
+        }
+        n
+    } else {
+        if !handlers::helpers::is_user_range_accessible(ptr, 8) {
+            return linux_err(EFAULT);
+        }
+        0
+    };
+    loop {
+        let mut counter = state.lock();
+        let old = counter.value;
+        if (write && delta > COUNTER_MAX - old) || (!write && old == 0) {
+            drop(counter);
+            if nonblock {
+                return linux_err(EAGAIN);
+            }
+            if scheduler::current_has_pending_signal() {
+                return linux_err(EINTR);
+            }
+            crate::net::wait_for_poll_progress();
+            continue;
+        }
+        let read = if *semaphore { 1 } else { old };
+        if write {
+            counter.value += delta;
+            counter.writes = counter.writes.wrapping_add(1);
+        } else {
+            counter.value -= read;
+        }
+        drop(counter);
+        if !write && !copy_to_user_bytes(ptr, &read.to_le_bytes(), 8) {
+            return linux_err(EFAULT);
+        }
+        return 8;
+    }
+}
+
+fn counter_ready(id: u32, events: i16) -> (i16, u64) {
+    match lookup(id).as_deref() {
+        Some(Object::Inotify(notify)) => notify.ready(events),
+        Some(Object::Counter { state, .. }) => {
+            let counter = state.lock();
+            let n = counter.value;
+            (
+                events & ((n > 0) as i16 | (((n < COUNTER_MAX) as i16) << 2)),
+                counter.writes,
+            )
+        }
+        _ => (0, 0),
+    }
+}
+
+pub(super) fn poll(id: u32, events: i16) -> i16 {
+    counter_ready(id, events).0
+}
+
+fn epoll(fd: u32) -> Result<Arc<Object>, i32> {
+    let FdKind::LinuxEvent { id } = scheduler::current_fd_get(fd).ok_or(EBADF)?.kind else {
+        return Err(EINVAL);
+    };
+    let obj = lookup(id).ok_or(EBADF)?;
+    if !matches!(&*obj, Object::Epoll(_)) {
+        return Err(EINVAL);
+    }
+    Ok(obj)
+}
+
+pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
+    let obj = match epoll(epfd) {
+        Ok(obj) => obj,
+        Err(e) => return linux_err(e),
+    };
+    let Object::Epoll(list) = &*obj else {
+        return linux_err(EINVAL);
+    };
+    if !(1..=3).contains(&op) || epfd == fd {
+        return linux_err(EINVAL);
+    }
+    let Some(entry) = scheduler::current_fd_get(fd) else {
+        return linux_err(EBADF);
+    };
+    let kind = entry.kind;
+    if matches!(
+        kind,
+        FdKind::File { .. } | FdKind::LinuxProc { .. } | FdKind::LinuxFramebuffer { .. }
+    ) {
+        return linux_err(EPERM);
+    }
+    if let FdKind::LinuxEvent { id } = kind {
+        if matches!(lookup(id).as_deref(), Some(Object::Epoll(_))) {
+            return linux_err(ELOOP);
+        }
+    }
+    let mut watch = Watch {
+        fd,
+        kind,
+        mask: 0,
+        data: [0; 8],
+        last: 0,
+        writes: 0,
+        disabled: false,
+    };
+    if op != 2 {
+        let Some(b) = copy_user_bytes(ptr, EVENT_SIZE, EVENT_SIZE) else {
+            return linux_err(EFAULT);
+        };
+        watch.mask = u32::from_le_bytes(b[0..4].try_into().unwrap()) | 0x18;
+        watch.data.copy_from_slice(&b[4..12]);
+    }
+    let mut entries = list.lock();
+    entries.retain(|w| w.fd != fd || w.kind == kind);
+    let at = entries.iter().position(|w| w.fd == fd);
+    match (op, at) {
+        (1, None) => entries.push(watch),
+        (1, Some(_)) => return linux_err(EEXIST),
+        (2, Some(i)) => {
+            entries.swap_remove(i);
+        }
+        (3, Some(i)) => entries[i] = watch,
+        _ => return linux_err(ENOENT),
+    }
+    0
+}
+
+pub(super) fn pwait(fd: u32, ptr: u64, max: i32, ms: i32, mask: u64, len: u64) -> u64 {
+    masked_wait(mask, len, || wait(fd, ptr, max, ms))
+}
+
+pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
+    let obj = match epoll(fd) {
+        Ok(obj) => obj,
+        Err(e) => return linux_err(e),
+    };
+    let Object::Epoll(list) = &*obj else {
+        return linux_err(EINVAL);
+    };
+    if max <= 0 || max > i32::MAX / EVENT_SIZE as i32 {
+        return linux_err(EINVAL);
+    }
+    let limit = (max as usize).min(MAX_FDS);
+    if ptr == 0 || ptr.checked_add((limit * EVENT_SIZE) as u64).is_none() {
+        return linux_err(EFAULT);
+    }
+    let start = crate::arch::hal::timer_current_ticks();
+    let timeout = io::ms_to_ticks(ms.max(0) as u64);
+    let mut snapshot = Vec::with_capacity(MAX_FDS);
+    loop {
+        let mut count = 0;
+        snapshot.clear();
+        snapshot.extend_from_slice(&list.lock());
+        for w in &snapshot {
+            if w.disabled {
+                continue;
+            }
+            let valid = scheduler::current_fd_get(w.fd).is_some_and(|e| e.kind == w.kind);
+            let (revents, writes) = if !valid {
+                (0, 0)
+            } else if let FdKind::LinuxEvent { id } = w.kind {
+                counter_ready(id, w.mask as i16)
+            } else {
+                (io::linux_fd_poll_revents(w.kind, w.mask as i16), 0)
+            };
+            let ready = revents as u32 & w.mask;
+            let events = if w.mask & EDGE != 0 {
+                let previous = if writes != w.writes {
+                    w.last & !1
+                } else {
+                    w.last
+                };
+                ready & !previous
+            } else {
+                ready
+            };
+            if valid && ready == w.last && events == 0 {
+                continue;
+            }
+            let mut active = list.lock();
+            let Some(i) = active.iter().position(|a| {
+                a.fd == w.fd
+                    && a.kind == w.kind
+                    && a.data == w.data
+                    && a.mask == w.mask
+                    && !a.disabled
+                    && a.last == w.last
+                    && a.writes == w.writes
+            }) else {
+                continue;
+            };
+            if !valid {
+                active.swap_remove(i);
+                continue;
+            }
+            active[i].last = ready;
+            active[i].writes = writes;
+            if events == 0 {
+                continue;
+            }
+            active[i].disabled = w.mask & ONESHOT != 0;
+            // Put a delivered watch last to avoid starving later descriptors.
+            let reported = active.remove(i);
+            active.push(reported);
+            drop(active);
+            let mut b = [0u8; EVENT_SIZE];
+            b[..4].copy_from_slice(&events.to_le_bytes());
+            b[4..].copy_from_slice(&w.data);
+            if !copy_to_user_bytes(ptr + (count * EVENT_SIZE) as u64, &b, EVENT_SIZE) {
+                return if count > 0 {
+                    count as u64
+                } else {
+                    linux_err(EFAULT)
+                };
+            }
+            count += 1;
+            if count == limit {
+                break;
+            }
+        }
+        if count > 0
+            || (ms >= 0 && crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= timeout)
+        {
+            return count as u64;
+        }
+        if scheduler::current_has_pending_signal() {
+            return linux_err(EINTR);
+        }
+        crate::net::wait_for_poll_progress();
+    }
+}

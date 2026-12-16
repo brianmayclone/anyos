@@ -16,3 +16,7 @@ host = ["anyos_std/host", "libanyui_client/host", "libfont_client/host", "libjs/
 
 [lib]
 name = "libwebview"
+
+[target.'cfg(target_os = "none")'.dependencies]
+libstd = { path = "../libstd" }
+libgpu = { path = "../libgpu" }

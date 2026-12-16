@@ -766,13 +766,9 @@ fn e1000_irq_handler(_irq: u8) {
     }
     // E1000_STATE lock dropped here
 
-    // Process received packets through the network stack (Ethernet → IP → TCP).
-    // Use per-packet recv_packet() to avoid Vec<Vec<u8>> heap allocation in
-    // IRQ context (allocator lock could deadlock if interrupted thread holds it).
+    // IRQ delivery and concurrent syscall polling share one ordered queue.
     if has_rx {
-        while let Some(packet) = recv_packet() {
-            crate::net::ethernet::handle_frame(&packet);
-        }
+        crate::net::poll_primary_rx();
     }
 }
 

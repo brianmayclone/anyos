@@ -57,6 +57,10 @@ pub(crate) static mut CTX: Option<GlContext> = None;
 /// Whether a hardware 3D backend is active (loaded via drv_loader).
 pub(crate) static mut USE_HW_BACKEND: bool = false;
 
+/// Suppress presentation after a failed resize until the caller requests
+/// valid dimensions. A caller uses its requested size to copy the pixels.
+static mut PRESENTABLE: bool = false;
+
 /// Fullscreen direct framebuffer state.
 static mut FULLSCREEN_FB_PTR: *mut u32 = core::ptr::null_mut();
 static mut FULLSCREEN_WIDTH: u32 = 0;
@@ -141,6 +145,8 @@ fn check_cpu_features() {
 #[no_mangle]
 pub extern "C" fn gl_init(width: u32, height: u32) {
     check_cpu_features();
+    if unsafe { CTX.is_some() } { gl_deinit(); }
+    unsafe { PRESENTABLE = width > 0 && height > 0; }
 
     unsafe {
         CTX = Some(GlContext::new(width, height));
@@ -156,8 +162,13 @@ pub extern "C" fn gl_init(width: u32, height: u32) {
 /// Shut down libgl — unloads hardware driver and frees resources.
 #[no_mangle]
 pub extern "C" fn gl_deinit() {
+    if unsafe { CTX.is_none() } { return; }
     flush_pending_sw_draws();
+    if !unsafe { FULLSCREEN_FB_PTR.is_null() } { gl_exit_fullscreen(); }
+    unsafe { PRESENTABLE = false; }
     thread_pool::shutdown_pool();
+    // Drop resident VBOs while their owning driver is still loaded.
+    unsafe { CTX = None; }
     drv_loader::deinit();
     unsafe { USE_HW_BACKEND = false; }
     serial_println!("[libgl] gl_deinit done");
@@ -168,15 +179,19 @@ pub extern "C" fn gl_deinit() {
 pub extern "C" fn gl_resize(width: u32, height: u32) {
     flush_pending_sw_draws();
     let c = ctx();
-    c.default_fb.resize(width, height);
-
-    // Also resize the HW render target so readback dimensions stay consistent.
-    if unsafe { USE_HW_BACKEND } {
-        if let Some(drv) = drv_loader::drv() {
-            if let Some(resize_fn) = drv.drv_resize {
-                resize_fn(width, height);
-            }
-        }
+    let changed = (width, height) != (c.default_fb.width, c.default_fb.height);
+    let ok = c.default_fb.resize(width, height);
+    unsafe { PRESENTABLE = ok; }
+    if !ok {
+        c.set_error(if width == 0 || height == 0 { GL_INVALID_VALUE } else { GL_OUT_OF_MEMORY });
+        return;
+    }
+    if !changed || !unsafe { USE_HW_BACKEND } { return; }
+    // A disabled GPU keeps its old target until reactivated.
+    if !drv_loader::drv().and_then(|d| d.drv_resize).is_some_and(|resize| resize(width, height) != 0) {
+        serial_println!("[libgl] GPU resize failed, using software");
+        c.shadow_map_ready = false;
+        unsafe { USE_HW_BACKEND = false; }
     }
 }
 
@@ -187,6 +202,7 @@ pub extern "C" fn gl_resize(width: u32, height: u32) {
 #[no_mangle]
 pub extern "C" fn gl_swap_buffers() -> *const u32 {
     flush_pending_sw_draws();
+    if !unsafe { PRESENTABLE } { return core::ptr::null(); }
     update_adaptive_lod();
     if unsafe { USE_HW_BACKEND } {
         if let Some(drv) = drv_loader::drv() {
@@ -202,7 +218,17 @@ pub extern "C" fn gl_swap_buffers() -> *const u32 {
                         c.default_fb.color.len() * 4,
                     )
                 };
-                readback(buf.as_mut_ptr(), buf.len() as u32);
+                if buf.is_empty() || buf.len() > u32::MAX as usize {
+                    return core::ptr::null();
+                }
+                if readback(buf.as_mut_ptr(), buf.len() as u32) != 0 {
+                    // Preserve the last presented frame. Subsequent frames
+                    // can run on the CPU using the existing shader IR.
+                    serial_println!("[libgl] GPU readback failed, using software");
+                    c.shadow_map_ready = false;
+                    unsafe { USE_HW_BACKEND = false; }
+                    return core::ptr::null();
+                }
 
                 // Diagnostic: dump first non-zero pixel values (first 3 frames)
                 let frame = unsafe { DIAG_FRAME };
@@ -245,6 +271,7 @@ pub extern "C" fn gl_swap_buffers() -> *const u32 {
 #[no_mangle]
 pub extern "C" fn gl_get_backbuffer() -> *const u32 {
     flush_pending_sw_draws();
+    if !unsafe { PRESENTABLE } { return core::ptr::null(); }
     let c = ctx();
     c.default_fb.color.as_ptr()
 }
@@ -267,11 +294,7 @@ pub extern "C" fn gl_init_fullscreen(fb_ptr: *mut u32, width: u32, height: u32, 
         FULLSCREEN_STRIDE = stride;
     }
 
-    // Resize the internal framebuffer to match the screen if needed
-    let c = ctx();
-    if c.default_fb.width != width || c.default_fb.height != height {
-        c.default_fb.resize(width, height);
-    }
+    gl_resize(width, height);
 
     serial_println!("[libgl] Fullscreen mode: fb_ptr={:#x}, {}x{}, stride={}",
         fb_ptr as usize, width, height, stride);
@@ -313,33 +336,29 @@ pub extern "C" fn gl_get_cursor_captured() -> u32 {
 /// Returns true if the copy was performed, false if not in fullscreen mode.
 #[no_mangle]
 pub extern "C" fn gl_swap_buffers_fullscreen() -> u32 {
-    flush_pending_sw_draws();
-    update_adaptive_lod();
     let fb_ptr = unsafe { FULLSCREEN_FB_PTR };
     if fb_ptr.is_null() {
         return 0;
     }
 
-    let c = ctx();
-
-    // Apply FXAA if enabled
-    if c.fxaa_enabled {
-        let w = c.default_fb.width;
-        let h = c.default_fb.height;
-        fxaa::apply(&mut c.default_fb.color, w, h);
+    // Complete the same GPU readback or software postprocessing as a
+    // windowed frame, then present the resulting image to the scanout.
+    let src = gl_swap_buffers();
+    if src.is_null() {
+        return 0;
     }
-
+    let c = ctx();
     let width = unsafe { FULLSCREEN_WIDTH } as usize;
     let height = unsafe { FULLSCREEN_HEIGHT } as usize;
     let stride = unsafe { FULLSCREEN_STRIDE } as usize;
-    let src = c.default_fb.color.as_ptr();
 
     // Copy row-by-row if stride != width, or memcpy the whole thing if equal
     unsafe {
-        if stride == width {
+        if stride == width && c.default_fb.width as usize == width
+            && c.default_fb.height as usize == height {
             core::ptr::copy_nonoverlapping(src, fb_ptr, width * height);
         } else {
-            let copy_w = width.min(c.default_fb.width as usize);
+            let copy_w = width.min(stride).min(c.default_fb.width as usize);
             let copy_h = height.min(c.default_fb.height as usize);
             for y in 0..copy_h {
                 let src_row = src.add(y * c.default_fb.width as usize);
@@ -419,6 +438,16 @@ fn gl_func_to_pipe(gl_func: GLenum) -> u32 {
     (gl_func as u32).wrapping_sub(0x0200) & 0x7
 }
 
+/// Keep the driver's RGB and alpha factors synchronized across state changes.
+fn sync_gpu_blend(c: &GlContext) {
+    if unsafe { USE_HW_BACKEND } {
+        if let Some(set) = drv_loader::drv().and_then(|d| d.drv_set_blend_separate) {
+            set(c.blend as u32, c.blend_src_rgb, c.blend_dst_rgb,
+                c.blend_src_alpha, c.blend_dst_alpha);
+        }
+    }
+}
+
 /// Enable a capability.
 #[no_mangle]
 pub extern "C" fn glEnable(cap: GLenum) {
@@ -432,7 +461,12 @@ pub extern "C" fn glEnable(cap: GLenum) {
                 }
             }
         }
-        GL_BLEND => c.blend = true,
+        GL_BLEND => {
+            if !c.blend {
+                c.blend = true;
+                sync_gpu_blend(c);
+            }
+        }
         GL_CULL_FACE_CAP => c.cull_face = true,
         GL_SCISSOR_TEST => c.scissor_test = true,
         _ => c.set_error(GL_INVALID_ENUM),
@@ -452,7 +486,12 @@ pub extern "C" fn glDisable(cap: GLenum) {
                 }
             }
         }
-        GL_BLEND => c.blend = false,
+        GL_BLEND => {
+            if c.blend {
+                c.blend = false;
+                sync_gpu_blend(c);
+            }
+        }
         GL_CULL_FACE_CAP => c.cull_face = false,
         GL_SCISSOR_TEST => c.scissor_test = false,
         _ => c.set_error(GL_INVALID_ENUM),
@@ -462,11 +501,7 @@ pub extern "C" fn glDisable(cap: GLenum) {
 /// Set the blend function.
 #[no_mangle]
 pub extern "C" fn glBlendFunc(sfactor: GLenum, dfactor: GLenum) {
-    let c = ctx();
-    c.blend_src_rgb = sfactor;
-    c.blend_dst_rgb = dfactor;
-    c.blend_src_alpha = sfactor;
-    c.blend_dst_alpha = dfactor;
+    glBlendFuncSeparate(sfactor, dfactor, sfactor, dfactor);
 }
 
 /// Set separate blend functions for RGB and alpha.
@@ -480,6 +515,9 @@ pub extern "C" fn glBlendFuncSeparate(
     c.blend_dst_rgb = dst_rgb;
     c.blend_src_alpha = src_alpha;
     c.blend_dst_alpha = dst_alpha;
+    if c.blend {
+        sync_gpu_blend(c);
+    }
 }
 
 /// Set the depth comparison function.
@@ -684,9 +722,21 @@ pub extern "C" fn glGenTextures(n: GLsizei, textures: *mut GLuint) {
 /// Delete texture objects.
 #[no_mangle]
 pub extern "C" fn glDeleteTextures(n: GLsizei, textures: *const GLuint) {
+    flush_pending_sw_draws();
     if n <= 0 || textures.is_null() { return; }
     let ids = unsafe { core::slice::from_raw_parts(textures, n as usize) };
-    ctx().textures.delete(n, ids);
+    if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
+        for &id in ids { release(id); }
+    }
+    let c = ctx();
+    for unit in &mut c.bound_textures {
+        if ids.contains(unit) { *unit = 0; }
+    }
+    for fbo in &mut c.fbos {
+        if ids.contains(&fbo.color_tex) { fbo.color_tex = 0; }
+        if ids.contains(&fbo.depth_tex) { fbo.depth_tex = 0; }
+    }
+    c.textures.delete(n, ids);
 }
 
 /// Bind a texture to the active texture unit.
@@ -707,12 +757,17 @@ pub extern "C" fn glTexImage2D(
     width: GLsizei, height: GLsizei, _border: GLint,
     format: GLenum, _type: GLenum, data: *const GLvoid,
 ) {
+    flush_pending_sw_draws();
     let c = ctx();
     if target != GL_TEXTURE_2D { c.set_error(GL_INVALID_ENUM); return; }
     let unit = c.active_texture_unit as usize;
     if unit >= state::MAX_TEXTURE_UNITS { return; }
     let tex_id = c.bound_textures[unit];
 
+    if width < 0 || height < 0 || (width as u64) * (height as u64) > u32::MAX as u64 / 4 {
+        c.set_error(GL_INVALID_VALUE);
+        return;
+    }
     let pixel_size = match format {
         GL_RGBA => 4,
         GL_RGB => 3,
@@ -728,6 +783,9 @@ pub extern "C" fn glTexImage2D(
         Some(unsafe { core::slice::from_raw_parts(data as *const u8, len) })
     };
 
+    if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
+        release(tex_id);
+    }
     c.textures.tex_image_2d(tex_id, width as u32, height as u32, format, data_slice);
     let _ = internal_format;
 }
@@ -777,6 +835,7 @@ pub extern "C" fn glActiveTexture(texture: GLenum) {
 /// Generate mipmaps for the currently bound texture.
 #[no_mangle]
 pub extern "C" fn glGenerateMipmap(target: GLenum) {
+    flush_pending_sw_draws();
     let c = ctx();
     if target != GL_TEXTURE_2D {
         c.set_error(GL_INVALID_ENUM);
@@ -902,12 +961,14 @@ pub extern "C" fn glGetShaderInfoLog(
 /// Create a program object.
 #[no_mangle]
 pub extern "C" fn glCreateProgram() -> GLuint {
+    flush_pending_sw_draws();
     ctx().shaders.create_program()
 }
 
 /// Delete a program object.
 #[no_mangle]
 pub extern "C" fn glDeleteProgram(program: GLuint) {
+    flush_pending_sw_draws();
     ctx().shaders.delete_program(program);
 }
 
@@ -931,6 +992,7 @@ pub extern "C" fn glAttachShader(program: GLuint, shader: GLuint) {
 /// Link a program.
 #[no_mangle]
 pub extern "C" fn glLinkProgram(program: GLuint) {
+    flush_pending_sw_draws();
     ctx().shaders.link_program(program);
 }
 
@@ -1175,6 +1237,7 @@ pub extern "C" fn glGenFramebuffers(n: GLsizei, framebuffers: *mut GLuint) {
 /// Delete framebuffer objects.
 #[no_mangle]
 pub extern "C" fn glDeleteFramebuffers(n: GLsizei, framebuffers: *const GLuint) {
+    flush_pending_sw_draws();
     if n <= 0 || framebuffers.is_null() { return; }
     let c = ctx();
     for i in 0..n as usize {
@@ -1203,6 +1266,7 @@ pub extern "C" fn glFramebufferTexture2D(
     _target: GLenum, attachment: GLenum,
     _textarget: GLenum, texture: GLuint, _level: GLint,
 ) {
+    flush_pending_sw_draws();
     let c = ctx();
     let fbo_id = c.bound_framebuffer;
     if fbo_id == 0 { return; } // can't attach to default FBO
@@ -1236,16 +1300,11 @@ pub extern "C" fn glCheckFramebufferStatus(_target: GLenum) -> GLenum {
     if c.bound_framebuffer == 0 {
         return GL_FRAMEBUFFER_COMPLETE;
     }
-    let Some(fbo) = c.fbos.iter().find(|f| f.id == c.bound_framebuffer) else {
-        return GL_INVALID_FRAMEBUFFER_OPERATION;
-    };
-    if fbo.width == 0 || fbo.height == 0 {
-        return GL_INVALID_FRAMEBUFFER_OPERATION;
+    if framebuffer::current_target(c).is_some() {
+        GL_FRAMEBUFFER_COMPLETE
+    } else {
+        GL_INVALID_FRAMEBUFFER_OPERATION
     }
-    if fbo.color_tex == 0 && fbo.depth_tex == 0 {
-        return GL_INVALID_FRAMEBUFFER_OPERATION;
-    }
-    GL_FRAMEBUFFER_COMPLETE
 }
 
 /// Read pixels from the framebuffer.
@@ -1434,8 +1493,21 @@ pub extern "C" fn gl_forger_sky_fill(params: *const f32, len: u32) {
 pub extern "C" fn gl_set_hw_backend(enabled: u32) {
     flush_pending_sw_draws();
     let want_hw = enabled != 0;
-    let has_hw = drv_loader::is_loaded();
-    unsafe { USE_HW_BACKEND = want_hw && has_hw; }
+    if want_hw == unsafe { USE_HW_BACKEND } { return; }
+    let c = ctx();
+    if c.shadow_pass_active { c.set_error(GL_INVALID_OPERATION); return; }
+    let Some(driver) = drv_loader::drv() else { return };
+    if want_hw {
+        let fb = &c.default_fb;
+        if !unsafe { PRESENTABLE } || !driver.drv_resize.is_some_and(|resize| resize(fb.width, fb.height) != 0) {
+            return;
+        }
+        (driver.drv_set_viewport)(c.viewport_x as u32, c.viewport_y as u32, c.viewport_w as u32, c.viewport_h as u32);
+    } else {
+        (driver.drv_flush)();
+    }
+    c.shadow_map_ready = false;
+    unsafe { USE_HW_BACKEND = want_hw; }
 }
 
 /// Query whether the hardware backend is currently active.

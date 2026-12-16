@@ -5,12 +5,12 @@
 //!   - shadow_blend() specialized for R=G=B=0 (halves multiplies)
 //!   - Blur uses fixed-point reciprocal instead of `/ kernel`
 //!   - Reusable scratch buffers (no per-frame heap allocations)
-//!   - Transparent-run scanning in alpha-blend path
+//!   - Exact opacity tests and four-pixel alpha blending
 //!   - fill() for background clear (LLVM vectorizes to rep stosd)
 
-use super::blend::{alpha_blend, blur_back_buffer_region, compute_shadow_cache, shadow_blend};
-use super::gpu::{GPU_FLIP, GPU_RECT_COPY, GPU_SYNC, GPU_UPDATE};
-use super::layer::{shadow_offset_y, shadow_spread, AccelMoveHint, BlurCache, SHADOW_OFFSET_X};
+use super::blend::{blend_row, blur_back_buffer_region, compute_shadow_cache, shadow_blend};
+use super::gpu::GPU_FLIP;
+use super::layer::{shadow_offset_y, shadow_spread, BlurCache, SHADOW_OFFSET_X};
 use super::rect::Rect;
 use super::Compositor;
 
@@ -20,18 +20,45 @@ impl Compositor {
     /// This ensures that resized, moved, or content-updated layers always
     /// trigger recomposition of their region.
     fn collect_dirty_damage(&mut self) {
-        let mut behind_blur_changed = false;
         for i in 0..self.layers.len() {
             if self.layers[i].dirty {
-                self.damage.push(self.layers[i].damage_bounds());
-                if !self.layers[i].blur_behind {
-                    behind_blur_changed = true;
-                }
                 self.layers[i].dirty = false;
+                self.damage_above(i + 1, self.layers[i].damage_bounds());
             }
         }
-        if behind_blur_changed {
-            self.blur_generation = self.blur_generation.wrapping_add(1);
+    }
+
+    /// Blur samples adjacent pixels. Rebuilding a cropped filter changes
+    /// its boundary conditions and leaves old pixels just outside damage.
+    /// Include the full visible filter input, including overlapping filters
+    /// below it, before drawing any part of an invalid cache.
+    fn expand_blur_damage(&mut self) {
+        loop {
+            let mut expanded = false;
+            for rect in &mut self.damage {
+                for layer in &self.layers {
+                    if !layer.visible || !layer.blur_behind || layer.blur_radius == 0 {
+                        continue;
+                    }
+                    if layer.blur_cache.as_ref().is_some_and(|cache| {
+                        cache.generation == self.blur_generation && cache.radius == layer.blur_radius
+                    }) {
+                        continue;
+                    }
+                    let area = layer.bounds().clip_to_screen(self.fb_width, self.fb_height);
+                    if !rect.fully_contains(&area) && rect.intersect(&area).is_some() {
+                        *rect = rect.union(&area);
+                        expanded = true;
+                    }
+                }
+            }
+            if !expanded {
+                break;
+            }
+            // A union can touch another filter, so re-check the compacted
+            // rectangles. Each expansion fully includes at least one layer.
+            let count = super::rect::compact_damage(&mut self.damage);
+            self.damage.truncate(count);
         }
     }
 
@@ -46,25 +73,20 @@ impl Compositor {
         // Sort by Y then X for better spatial locality.
         self.damage
             .sort_unstable_by(|a, b| a.y.cmp(&b.y).then(a.x.cmp(&b.x)));
-        let mut merged = alloc::vec::Vec::with_capacity(self.damage.len() / 2);
-        if let Some(&first) = self.damage.first() {
-            merged.push(first);
-        }
-        for i in 1..self.damage.len() {
-            let r = self.damage[i];
-            let last = merged.last_mut().unwrap();
-            // Merge if rects overlap or are within 32px of each other
-            if r.x <= last.x + last.width as i32 + 32
-                && r.y <= last.y + last.height as i32 + 32
-                && r.x + r.width as i32 >= last.x - 32
+        // dedup_by passes the later element first. Retain the output
+        // vec and its capacity, even during sustained high event rates.
+        self.damage.dedup_by(|r, last| {
+            if r.x <= last.right() + 32
+                && r.y <= last.bottom() + 32
+                && r.right() >= last.x - 32
                 && r.y >= last.y - 32
             {
-                *last = last.union(&r);
+                *last = last.union(r);
+                true
             } else {
-                merged.push(r);
+                false
             }
-        }
-        self.damage = merged;
+        });
 
         // Pass 2: If still too many, fall back to full union (rare)
         if self.damage.len() > 512 {
@@ -82,16 +104,13 @@ impl Compositor {
     /// Main compositing function. Composites all dirty regions.
     /// Returns `true` if any damage was processed (screen content changed).
     pub fn compose(&mut self) -> bool {
+        #[cfg(not(test))]
+        self.gpu_scene.begin();
         self.collect_dirty_damage();
-
-        // Check for GPU-accelerated RECT_COPY path (window drag optimization)
-        let hint = self.accel_move_hint.take();
 
         if self.damage.is_empty() {
             return false;
         }
-
-        self.merge_damage_if_needed();
 
         // Clip all damage to screen bounds in-place, remove empty rects
         let fb_w = self.fb_width;
@@ -99,7 +118,10 @@ impl Compositor {
         for r in &mut self.damage {
             *r = r.clip_to_screen(fb_w, fb_h);
         }
-        self.damage.retain(|r| !r.is_empty());
+        let count = super::rect::compact_damage(&mut self.damage);
+        self.damage.truncate(count);
+        self.merge_damage_if_needed();
+        self.expand_blur_damage();
 
         if self.damage.is_empty() {
             return false;
@@ -109,17 +131,9 @@ impl Compositor {
         // self.damage keeps its capacity for next frame's pushes.
         core::mem::swap(&mut self.damage, &mut self.compositing_damage);
 
-        // Use the hardware RECT_COPY drag fast path only when the compositor
-        // has a real GPU copy engine and is still flushing through VRAM.
-        // GMR mode already avoids the final CPU copy by DMA-reading the
-        // back_buffer, and RECT_COPY would operate on stale/unused VRAM there.
-        if self.gpu_accel && !self.gmr_active {
-            if let Some(ref hint) = hint {
-                self.compose_with_rect_copy(hint);
-                return true;
-            }
-        }
-
+        // A moved layer contributes old and new bounds like any other
+        // damage. A separate VRAM copy would be overwritten by the
+        // composited result, including translucent edges and occluders.
         // Standard SW compositing path
         let damage_len = self.compositing_damage.len();
         for i in 0..damage_len {
@@ -133,17 +147,18 @@ impl Compositor {
 
         if self.hw_double_buffer {
             let back_offset = if self.current_page == 0 {
-                self.fb_height
+                self.page_height()
             } else {
                 0
             };
-            let prev_len = self.prev_damage.len();
-            for i in 0..prev_len {
+            for i in 0..self.prev_damage.len() {
                 let rect = self.prev_damage[i];
-                self.flush_region(&rect, back_offset);
+                // Consecutive animation frames often have identical bounds.
+                if !self.compositing_damage.iter().take(12).any(|r| r.fully_contains(&rect)) {
+                    self.flush_region(&rect, back_offset);
+                }
             }
-            let damage_len = self.compositing_damage.len();
-            for i in 0..damage_len {
+            for i in 0..self.compositing_damage.len() {
                 let rect = self.compositing_damage[i];
                 self.flush_region(&rect, back_offset);
             }
@@ -153,39 +168,9 @@ impl Compositor {
             core::mem::swap(&mut self.compositing_damage, &mut self.prev_damage);
             self.compositing_damage.clear();
         } else {
-            // Damage rects are in *logical* (post-rotation) coordinates,
-            // but GPU_UPDATE addresses the hardware framebuffer. For
-            // rotated outputs the per-rect mapping would have to inverse
-            // the rotation transform; rotation is rare and we already
-            // re-blit the whole frame via copy_rotated_to_fb in
-            // flush_region, so just issue a single full-screen update
-            // covering the panel's hardware extents instead. Identity
-            // rotation keeps the cheap per-rect path.
-            let primary_rotation = self.outputs.first().map(|o| o.rotation).unwrap_or(0);
-            if primary_rotation != 0 {
-                let logical_w = self.fb_width;
-                let logical_h = self.fb_height;
-                let (hw_w, hw_h) = if primary_rotation == 1 || primary_rotation == 3 {
-                    (logical_h, logical_w)
-                } else {
-                    (logical_w, logical_h)
-                };
-                let damage_len = self.compositing_damage.len();
-                for i in 0..damage_len {
-                    let r = self.compositing_damage[i];
-                    self.flush_region(&r, 0);
-                }
-                self.gpu_cmds
-                    .push([GPU_UPDATE, 0, 0, hw_w, hw_h, 0, 0, 0, 0]);
-            } else {
-                let damage_len = self.compositing_damage.len();
-                for i in 0..damage_len {
-                    let r = self.compositing_damage[i];
-                    self.flush_region(&r, 0);
-                    self.gpu_cmds.push([
-                        GPU_UPDATE, r.x as u32, r.y as u32, r.width, r.height, 0, 0, 0, 0,
-                    ]);
-                }
+            for i in 0..self.compositing_damage.len() {
+                let rect = self.compositing_damage[i];
+                self.flush_visible_region(&rect);
             }
             self.compositing_damage.clear();
         }
@@ -201,169 +186,37 @@ impl Compositor {
         true
     }
 
-    /// GPU-accelerated compositing for window drag (RECT_COPY fast path).
-    fn compose_with_rect_copy(&mut self, hint: &AccelMoveHint) {
-        let old_b = hint
-            .old_bounds
-            .clip_to_screen(self.fb_width, self.fb_height);
-        let new_b = hint
-            .new_bounds
-            .clip_to_screen(self.fb_width, self.fb_height);
-
-        if old_b.is_empty() || new_b.is_empty() {
-            self.compositing_damage.clear();
-            return;
-        }
-
-        // Composite exposed regions (old position not covered by new) and the
-        // new position into the back buffer.
-        let exposed = super::layer::subtract_rects(&old_b, &new_b);
-
-        for rect in &exposed {
-            if !rect.is_empty() {
-                self.composite_rect(rect);
-            }
-        }
-        self.composite_rect(&new_b);
-
-        // Also process any OTHER damage rects (e.g. cursor, dock, content updates)
-        // that are not covered by old_b/new_b. Without this, content changes from
-        // other layers during a drag frame would be silently dropped.
-        let damage_len = self.compositing_damage.len();
-        for i in 0..damage_len {
-            let r = self.compositing_damage[i];
-            if r.is_empty() {
-                continue;
-            }
-            // Skip rects already covered by old_b or new_b
-            if old_b.fully_contains(&r) || new_b.fully_contains(&r) {
-                continue;
-            }
-            self.composite_rect(&r);
-        }
-
-        if let Some(outline) = self.resize_outline {
-            self.draw_outline_to_bb(&outline);
-        }
-
-        // GPU RECT_COPY: fast VRAM blit from old position to new.
-        // This is a latency optimization — the CPU flush below guarantees
-        // correctness regardless of whether the GPU copy succeeds.
-        self.gpu_cmds.push([
-            GPU_RECT_COPY,
-            old_b.x as u32,
-            old_b.y as u32,
-            new_b.x as u32,
-            new_b.y as u32,
-            new_b.width,
-            new_b.height,
-            0,
-            0,
-        ]);
-        self.gpu_cmds.push([GPU_SYNC, 0, 0, 0, 0, 0, 0, 0, 0]);
-        self.flush_gpu();
-
-        // Flush exposed regions from back buffer → VRAM (clears old window position).
-        for rect in &exposed {
-            if !rect.is_empty() {
-                self.flush_region(rect, 0);
-                self.gpu_cmds.push([
-                    GPU_UPDATE,
-                    rect.x as u32,
-                    rect.y as u32,
-                    rect.width,
-                    rect.height,
-                    0,
-                    0,
-                    0,
-                    0,
-                ]);
-            }
-        }
-
-        // Always flush new_b from back buffer to guarantee correctness.
-        // The back buffer has the correctly composited result; this overwrites
-        // the GPU RECT_COPY output with verified pixels, preventing artifacts
-        // from RECT_COPY edge cases (above-layer overlap, non-opaque corners,
-        // clipped boundaries, or GPU emulation quirks).
-        self.flush_region(&new_b, 0);
-
-        self.gpu_cmds.push([
-            GPU_UPDATE,
-            new_b.x as u32,
-            new_b.y as u32,
-            new_b.width,
-            new_b.height,
-            0,
-            0,
-            0,
-            0,
-        ]);
-
-        // Flush any extra damage rects not covered by old_b/new_b
-        for i in 0..damage_len {
-            let r = self.compositing_damage[i];
-            if r.is_empty() {
-                continue;
-            }
-            if old_b.fully_contains(&r) || new_b.fully_contains(&r) {
-                continue;
-            }
-            self.flush_region(&r, 0);
-            self.gpu_cmds.push([
-                GPU_UPDATE, r.x as u32, r.y as u32, r.width, r.height, 0, 0, 0, 0,
-            ]);
-        }
-
-        self.compositing_damage.clear();
-        // Same deferred-flush pattern as compose(): sfence now, submit later outside lock.
-        self.prepare_flush();
-    }
-
     /// Composite all layers within a damage rect into the back buffer.
     fn composite_rect(&mut self, rect: &Rect) {
+        // A drop shadow carries no guarantee about the client's alpha.
+        // Probe the actual damaged viewport of owned surfaces once.
+        let opaque = self
+            .layers
+            .iter()
+            .rposition(|layer| layer.covers_opaque(rect));
+        #[cfg(not(test))]
+        if self.gpu_available() {
+            let candidate = if self.gpu_scene.mesh_active() { None } else { opaque };
+            if let Some(end) = self.try_gpu_region(*rect, candidate) {
+                // A frosted layer above an animated window must sample the
+                // transformed pixels. Continue on the CPU at that exact layer.
+                self.paint_cpu(rect, end, self.layers.len(), None, false);
+                return;
+            }
+        }
+        self.paint_cpu(rect, opaque.unwrap_or(0), self.layers.len(), opaque, opaque.is_none());
+    }
+
+    pub(super) fn paint_cpu(&mut self, rect: &Rect, first: usize, end: usize,
+        opaque: Option<usize>, clear: bool) {
         let bb_stride = self.fb_width as usize;
         let rx = rect.x as usize;
         let ry = rect.y as usize;
         let rw = rect.width as usize;
         let rh = rect.height as usize;
 
-        // ── Occlusion culling ──
-        // Find topmost layer that fully covers this damage rect with opaque pixels.
-        // For non-opaque layers (rounded corners): inner rect shrunk by corner radius
-        // is fully opaque — if it covers the damage rect, skip everything below.
-        let mut base_layer_idx = 0usize;
-        let mut skip_bg_clear = false;
-        const CORNER_RADIUS: i32 = 8;
-
-        for li in (0..self.layers.len()).rev() {
-            if !self.layers[li].visible {
-                continue;
-            }
-            let bounds = self.layers[li].bounds();
-            if self.layers[li].opaque {
-                if bounds.fully_contains(rect) {
-                    base_layer_idx = li;
-                    skip_bg_clear = true;
-                    break;
-                }
-            } else if self.layers[li].has_shadow {
-                // Inner-rect optimization: only for decorated windows (has_shadow)
-                // where only the rounded corners are transparent and the interior
-                // is fully opaque. NOT safe for layers with arbitrary transparency
-                // (e.g. the dock, tooltips, overlays) which would skip compositing
-                // of layers below, revealing stale back buffer content.
-                let inner = bounds.shrink(CORNER_RADIUS);
-                if !inner.is_empty() && inner.fully_contains(rect) {
-                    base_layer_idx = li;
-                    skip_bg_clear = true;
-                    break;
-                }
-            }
-        }
-
         // Background fill — uses fill() which LLVM compiles to rep stosd (vectorized)
-        if !skip_bg_clear {
+        if clear {
             for row in 0..rh {
                 let y = ry + row;
                 if y >= self.fb_height as usize {
@@ -378,7 +231,7 @@ impl Compositor {
         // Composite layers from base upward (skip everything below)
         let pitch_stride = (self.fb_pitch / 4) as usize;
 
-        for li in base_layer_idx..self.layers.len() {
+        for li in first..end {
             if !self.layers[li].visible {
                 continue;
             }
@@ -391,7 +244,7 @@ impl Compositor {
 
             // Draw shadow before the layer itself
             let has_shadow = self.layers[li].has_shadow;
-            if has_shadow {
+            if has_shadow && opaque != Some(li) {
                 self.draw_shadow_to_bb(rect, li);
             }
 
@@ -408,7 +261,7 @@ impl Compositor {
             let layer_rect = self.layers[li].bounds();
             let layer_x = self.layers[li].x;
             let layer_y = self.layers[li].y;
-            let layer_opaque = self.layers[li].opaque;
+            let layer_opaque = self.layers[li].opaque || opaque == Some(li);
             let is_vram = self.layers[li].is_vram;
 
             let (pixels_ptr, lp_len, lw): (*const u32, usize, usize) = if is_vram {
@@ -427,79 +280,22 @@ impl Compositor {
 
                 let layer_pixels = unsafe { core::slice::from_raw_parts(pixels_ptr, lp_len) };
 
-                if layer_opaque {
-                    // Fast path: opaque copy
-                    for row in 0..overlap.height as usize {
-                        let src_off = (sy + row) * lw + sx;
-                        let dst_off = (overlap.y as usize + row) * bb_stride + overlap.x as usize;
-                        let w = overlap.width as usize;
-                        let src_end = (src_off + w).min(lp_len);
-                        let dst_end = (dst_off + w).min(self.back_buffer.len());
-                        let copy_w = (src_end - src_off).min(dst_end - dst_off);
-                        self.back_buffer[dst_off..dst_off + copy_w]
-                            .copy_from_slice(&layer_pixels[src_off..src_off + copy_w]);
+                let w = overlap.width as usize;
+                for row in 0..overlap.height as usize {
+                    let src = (sy + row) * lw + sx;
+                    let dst = (overlap.y as usize + row) * bb_stride + overlap.x as usize;
+                    let count = w
+                        .min(lp_len.saturating_sub(src))
+                        .min(self.back_buffer.len().saturating_sub(dst));
+                    if count == 0 {
+                        continue;
                     }
-                } else {
-                    // Alpha-blend path with opaque-run + transparent-run scanning.
-                    for row in 0..overlap.height as usize {
-                        let src_off = (sy + row) * lw + sx;
-                        let dst_off = (overlap.y as usize + row) * bb_stride + overlap.x as usize;
-                        let row_width = overlap.width as usize;
-                        let mut col = 0usize;
-                        while col < row_width {
-                            let si = src_off + col;
-                            if si >= lp_len {
-                                break;
-                            }
-                            let src_px = layer_pixels[si];
-                            let a = src_px >> 24;
-                            if a >= 255 {
-                                // Scan ahead for contiguous opaque run
-                                let run_start = col;
-                                col += 1;
-                                while col < row_width {
-                                    let si2 = src_off + col;
-                                    if si2 >= lp_len {
-                                        break;
-                                    }
-                                    if layer_pixels[si2] >> 24 < 255 {
-                                        break;
-                                    }
-                                    col += 1;
-                                }
-                                // Bulk copy the opaque run
-                                let run_len = col - run_start;
-                                let ss = src_off + run_start;
-                                let ds = dst_off + run_start;
-                                let safe = run_len
-                                    .min(lp_len.saturating_sub(ss))
-                                    .min(self.back_buffer.len().saturating_sub(ds));
-                                if safe > 0 {
-                                    self.back_buffer[ds..ds + safe]
-                                        .copy_from_slice(&layer_pixels[ss..ss + safe]);
-                                }
-                            } else if a > 0 {
-                                let di = dst_off + col;
-                                if di < self.back_buffer.len() {
-                                    self.back_buffer[di] =
-                                        alpha_blend(src_px, self.back_buffer[di]);
-                                }
-                                col += 1;
-                            } else {
-                                // Fully transparent — scan ahead for transparent run
-                                col += 1;
-                                while col < row_width {
-                                    let si2 = src_off + col;
-                                    if si2 >= lp_len {
-                                        break;
-                                    }
-                                    if layer_pixels[si2] >> 24 != 0 {
-                                        break;
-                                    }
-                                    col += 1;
-                                }
-                            }
-                        }
+                    let from = &layer_pixels[src..src + count];
+                    let to = &mut self.back_buffer[dst..dst + count];
+                    if layer_opaque {
+                        to.copy_from_slice(from);
+                    } else {
+                        blend_row(from, to);
                     }
                 }
             }
@@ -548,7 +344,7 @@ impl Compositor {
         let Some(cache) = self.layers[layer_idx].blur_cache.as_ref() else {
             return false;
         };
-        if cache.generation != generation || cache.radius == 0 {
+        if cache.generation != generation || cache.radius != self.layers[layer_idx].blur_radius {
             return false;
         }
         let cache_rect = Rect::new(cache.x, cache.y, cache.width, cache.height);
@@ -685,7 +481,7 @@ impl Compositor {
             0,
             dw as u32,
             dh as u32,
-            (radius + 1) / 2,
+            radius.div_ceil(2),
             2,
             &mut blur_temp,
         );

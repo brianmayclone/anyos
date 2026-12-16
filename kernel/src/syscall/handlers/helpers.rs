@@ -123,6 +123,17 @@ pub(crate) fn copy_user_bytes(ptr: u64, len: usize, max_len: usize) -> Option<Ve
     Some(out)
 }
 
+/// A user output buffer must allow stores, including after a potential
+/// CoW fault. A mapped but read-only page is not an output buffer.
+pub(crate) fn is_user_range_writable(ptr: u64, len: u64) -> bool {
+    if !is_user_range_accessible(ptr, len) { return false; }
+    #[cfg(target_arch = "x86_64")]
+    for page in ((ptr & !4095)..(ptr + len)).step_by(4096) {
+        if !crate::memory::virtual_mem::user_page_writable(page) { return false; }
+    }
+    true
+}
+
 /// Copy a bounded kernel byte slice into user memory.
 ///
 /// Returns `false` if the destination is invalid, unmapped, or the requested
@@ -134,7 +145,7 @@ pub(crate) fn copy_to_user_bytes(ptr: u64, data: &[u8], max_len: usize) -> bool 
     }
     // Validate the whole destination range once, then bulk-copy (see
     // copy_user_bytes — byte-at-a-time stores are the slow path for I/O).
-    if !is_user_range_accessible(ptr, len as u64) {
+    if !is_user_range_writable(ptr, len as u64) {
         return false;
     }
 

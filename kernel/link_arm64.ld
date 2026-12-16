@@ -64,6 +64,8 @@ SECTIONS
         _bss_start = .;
         *(.bss .bss.*)
         *(COMMON)
+        /* boot.S clears BSS with 16-byte stores and SP must be aligned. */
+        . = ALIGN(16);
         _bss_end = .;
     }
 

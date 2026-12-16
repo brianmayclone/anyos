@@ -24,6 +24,19 @@ pub fn current_tid() -> u32 {
     }
 }
 
+/// Snapshot the caller's TID when interrupts may be enabled. A migration
+/// between reading the CPU ID and the per-CPU slot could otherwise return
+/// a different thread's TID. Keep the load between the HAL's nomem asm.
+#[inline]
+pub(super) fn pinned_current_tid() -> u32 {
+    let flags = crate::arch::hal::save_and_disable_interrupts();
+    core::sync::atomic::compiler_fence(Ordering::Acquire);
+    let tid = current_tid();
+    core::sync::atomic::compiler_fence(Ordering::Release);
+    crate::arch::hal::restore_interrupt_state(flags);
+    tid
+}
+
 /// Check if the current thread is a user process.
 ///
 /// Lock-free: reads from PER_CPU_IS_USER (same rationale as current_tid).

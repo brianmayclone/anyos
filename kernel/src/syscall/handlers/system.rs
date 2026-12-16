@@ -132,7 +132,7 @@ pub fn sys_dmesg(buf_ptr: u64, buf_size: u32) -> u32 {
 
 /// sys_sysinfo - Get system information.
 /// arg1=cmd: 0=memory, 1=threads, 2=cpus, 3=cpu_load, 4=hardware,
-///           5=cpu_power, 6=cpu_frequency
+///           5=cpu_power, 6=cpu_frequency, 7=numa, 8=unmatched PCI device types
 /// arg2=buf_ptr, arg3=buf_size
 pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
     match cmd {
@@ -454,6 +454,46 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             }
             required.min(buf_size as usize) as u32
         }
+        #[cfg(target_arch = "x86_64")]
+        7 => {
+            use crate::memory::numa;
+            let nodes = numa::node_count();
+            let cpus = crate::arch::hal::cpu_count().min(64);
+            // Compact node IDs index both the masks and the distance matrix.
+            let matrix = 8 + nodes * 8;
+            let required = matrix + nodes * nodes;
+            if buf_ptr == 0 || (buf_size as usize) < required {
+                return u32::MAX;
+            }
+            let mut out = alloc::vec![0u8; required];
+            out[..4].copy_from_slice(&(nodes as u32).to_le_bytes());
+            out[4..8].copy_from_slice(&(cpus as u32).to_le_bytes());
+            for cpu in 0..cpus {
+                out[8 + 8 * numa::cpu_node(cpu) + cpu / 8] |= 1 << (cpu % 8);
+            }
+            for src in 0..nodes {
+                for dst in 0..nodes {
+                    out[matrix + src * nodes + dst] = numa::distance(src, dst);
+                }
+            }
+            if !copy_to_user_bytes(buf_ptr, &out, required) {
+                return u32::MAX;
+            }
+            required as u32
+        }
+        #[cfg(target_arch = "x86_64")]
+        8 => {
+            let devices = crate::drivers::kdrv::missing_pci_devices();
+            let bytes = devices.as_flattened();
+            if buf_size == 0 || bytes.is_empty() {
+                return bytes.len() as u32;
+            }
+            if buf_ptr == 0 || (buf_size as usize) < bytes.len()
+                || !copy_to_user_bytes(buf_ptr, bytes, bytes.len()) {
+                return u32::MAX;
+            }
+            bytes.len() as u32
+        }
         _ => u32::MAX,
     }
 }
@@ -689,7 +729,15 @@ pub fn sys_swapon(path_ptr: u64, flags: u32) -> u32 {
         _ => return u32::MAX,
     };
     let resolved = resolve_path(path);
-    match crate::memory::swap::swapon_path(&resolved, flags) {
+    // Native boot-only preparation request. Linux swapon flags are handled
+    // separately and never trigger creation or resizing of backing files.
+    const PREPARE_PRIVATE: u32 = 1 << 31;
+    let result = if flags & PREPARE_PRIVATE != 0 {
+        crate::memory::swap::swapon_private(&resolved, flags & !PREPARE_PRIVATE)
+    } else {
+        crate::memory::swap::swapon_path(&resolved, flags)
+    };
+    match result {
         Ok(()) => 0,
         Err(_) => u32::MAX,
     }

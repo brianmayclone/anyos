@@ -28,6 +28,15 @@ static FAULT_HANDLER_ACTIVE: [AtomicBool; crate::arch::x86::smp::MAX_CPUS] = {
     [INIT; crate::arch::x86::smp::MAX_CPUS]
 };
 
+/// Successful fault recovery jumps directly onto the idle stack, bypassing
+/// the return path of try_kill_faulting_thread. Reset the recursion guard
+/// at that handoff, before interrupts are enabled again.
+pub(crate) fn finish_fault_recovery(cpu_id: usize) {
+    if let Some(active) = FAULT_HANDLER_ACTIVE.get(cpu_id) {
+        active.store(false, Ordering::Relaxed);
+    }
+}
+
 /// Write a single byte to COM1 (0x3F8) blocking until UART is ready.
 /// Completely lock-free — safe to call from any context.
 #[inline]
@@ -908,7 +917,9 @@ fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
             } else {
                 "read"
             };
-            let mapping = if (frame.err_code & 0x1) != 0 {
+            let mapping = if (frame.err_code & 0x8) != 0 {
+                "reserved-bit violation"
+            } else if (frame.err_code & 0x1) != 0 {
                 "protection violation"
             } else {
                 "non-present page"
@@ -1008,7 +1019,7 @@ fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
         // GPU Mutex: a fault inside a GPU syscall (e.g. SYS_GPU_COMMAND, DMA)
         // leaves the GPU Mutex held. Without release, every subsequent GPU call
         // from any thread blocks forever (yielding Mutex → schedule loop).
-        if crate::drivers::gpu::is_gpu_locked() {
+        if crate::drivers::gpu::is_gpu_locked_by(tid) {
             unsafe {
                 crate::drivers::gpu::force_unlock_gpu();
             }
@@ -1029,9 +1040,6 @@ fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
         if !recovery_state_dirty {
             for _ in 0..8 {
                 if crate::task::scheduler::try_exit_current(signal) {
-                    if cpu_id < crate::arch::x86::smp::MAX_CPUS {
-                        FAULT_HANDLER_ACTIVE[cpu_id].store(false, Ordering::Relaxed);
-                    }
                     unreachable!();
                 }
                 for _ in 0..64 {
@@ -1209,7 +1217,6 @@ pub extern "C" fn isr_handler(frame: &InterruptFrame) {
     }
 
     let is_user_mode = frame.cs & 3 != 0;
-
     match frame.int_no {
         0 => {
             let dbg_tid = crate::task::scheduler::debug_current_tid();
@@ -1831,19 +1838,37 @@ pub extern "C" fn isr_handler(frame: &InterruptFrame) {
             unsafe {
                 core::arch::asm!("mov {}, cr2", out(reg) cr2);
             }
+            if is_user_mode {
+                crate::task::scheduler::stop_retired_user_thread();
+            }
 
             // Copy-on-write: a write to a present but write-protected CoW page
             // (from user mode, or from kernel mode writing into a user buffer
             // with CR0.WP=1) resolves the share and retries the instruction.
             let err_present = (frame.err_code & 1) != 0;
             let err_write = (frame.err_code & 2) != 0;
-            if err_present && err_write && crate::memory::virtual_mem::handle_cow_fault(cr2) {
+            // RSVD indicates a malformed paging structure. Treating it as a
+            // stale CoW translation can retry a broken writable PTE forever.
+            let reserved_bit = (frame.err_code & 8) != 0;
+            if reserved_bit && is_user_mode {
+                let (cr3, entries) = crate::memory::virtual_mem::fault_walk(cr2);
+                crate::serial_println!(
+                    "Page fault RSVD: CR2={:#x} CR3={:#x} PML4E={:#x} PDPTE={:#x} PDE={:#x} PTE={:#x}",
+                    cr2, cr3, entries[0], entries[1], entries[2], entries[3]
+                );
+            }
+            if err_present && err_write && !reserved_bit
+                && crate::memory::virtual_mem::handle_cow_fault(cr2, frame.rflags & 0x200 != 0)
+            {
+                if is_user_mode {
+                    crate::task::scheduler::stop_retired_user_thread();
+                }
                 return;
             }
 
             // Demand paging: if page not present and address is in committed heap range,
             // allocate a frame and map it transparently, then retry the instruction.
-            let err_not_present = (frame.err_code & 1) == 0;
+            let err_not_present = !err_present && !reserved_bit;
             if err_not_present {
                 if crate::memory::virtual_mem::handle_heap_demand_page(cr2) {
                     return; // Page mapped — retry faulting instruction via iretq
@@ -1853,7 +1878,14 @@ pub extern "C" fn isr_handler(frame: &InterruptFrame) {
             // Userspace mmap repair/demand paging: if the fault falls inside a
             // live VMA but the leaf PTE is missing, map a zero page and retry.
             if err_not_present && is_user_mode {
-                if crate::memory::virtual_mem::handle_user_mmap_demand_page(cr2) {
+                // This gate uses the thread's kernel stack. CR2 is already
+                // saved. Disk-backed faults must allow completion interrupts.
+                crate::arch::hal::enable_interrupts();
+                crate::memory::pager::reclaim_if_low(cr2);
+                let handled = crate::memory::virtual_mem::handle_user_mmap_demand_page(cr2);
+                crate::arch::hal::disable_interrupts();
+                crate::task::scheduler::stop_retired_user_thread();
+                if handled {
                     return;
                 }
             }
@@ -1875,6 +1907,9 @@ pub extern "C" fn isr_handler(frame: &InterruptFrame) {
 
             // User-mode page fault: print diagnostics and kill the thread
             if is_user_mode {
+                // The old address space may have been retired on a different
+                // CPU between the first check and demand-page lookup.
+                crate::task::scheduler::stop_retired_user_thread();
                 let tid = crate::task::scheduler::current_tid();
                 // Detect stack guard page hit (stack overflow)
                 let is_stack_area =
@@ -2356,10 +2391,14 @@ pub extern "C" fn irq_handler(frame: &InterruptFrame) {
     }
 
     // PCI MSI uses the CPU vector directly, not the legacy IRQ line number.
-    if crate::drivers::pci_msi::dispatch_msi(frame.int_no as u8) {
-        return;
+    if !crate::drivers::pci_msi::dispatch_msi(frame.int_no as u8) {
+        // Dispatch to dynamically registered legacy/APIC IRQ handler.
+        crate::arch::x86::irq::dispatch_irq(irq);
     }
-
-    // Dispatch to dynamically registered legacy/APIC IRQ handler.
-    crate::arch::x86::irq::dispatch_irq(irq);
+    // A compute-bound pthread may never enter the kernel voluntarily. On
+    // return from a userspace interrupt the EOI and handler are complete.
+    // A kernel-mode interrupt must resume its interrupted continuation.
+    if frame.cs & 3 == 3 {
+        crate::task::scheduler::stop_retired_user_thread();
+    }
 }

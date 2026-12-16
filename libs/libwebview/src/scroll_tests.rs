@@ -1,0 +1,400 @@
+//! Exercise the real CSS, layout, display-list and tile paths without the network.
+use crate::WebView;
+use std::time::Instant;
+
+fn stripes(rows: usize) -> String {
+    format!(
+        "<style>
+        html,body {{padding:0;margin:0}}
+        .a,.b {{height:128px;background-color:#164169}}
+        .b {{background-color:#037a67}}
+        .pulse {{height:20px;width:32px;background-color:#dd1200;animation:fade 1s linear infinite}}
+        @keyframes fade {{from {{opacity:0.1}} to {{opacity:0.9}}}}
+        </style><body>{}</body>",
+        "<div class=a><div class=pulse></div></div><div class=b></div>".repeat(rows / 2)
+    )
+}
+
+fn finish_layout(view: &mut WebView) {
+    for _ in 0..24 {
+        if !view.deferred_layout_upgrade_needed(view.total_height()) {
+            return;
+        }
+        view.upgrade_deferred_layout();
+    }
+    panic!("progressive layout did not converge");
+}
+
+fn verify(view: &WebView, y: i32, pixels: &mut [u32]) {
+    let width = view.viewport_width as usize;
+    view.snapshot_viewport_pixels(pixels, width, view.viewport_height as usize, y);
+    for (dy, row) in pixels.chunks_exact(width).enumerate() {
+        let doc_y = y as usize + dy;
+        let expected = [0xff164169, 0xff037a67][(doc_y / 128) % 2];
+        // The animated area occupies the first 32 pixels only.
+        if let Some(x) = (32..width).find(|&x| row[x] != expected) {
+            panic!(
+                "scroll {y}, pixel ({x},{doc_y}) was {:#x}, expected {expected:#x}",
+                row[x]
+            );
+        }
+    }
+}
+
+#[test]
+fn one_frame_scroll_has_all_pixels_on_long_animated_page() {
+    let (w, h) = (160, 601);
+    let mut view = WebView::new(w, h);
+    view.set_html_no_js(&stripes(1536));
+    finish_layout(&mut view);
+    assert_eq!(view.total_height(), 196608);
+    let mut pixels = vec![0; (w * h) as usize];
+    let bottom = view.total_height() - h as i32;
+    let jumps = [32767, 65534, 131075, bottom, 201, 179000, 0];
+    for y in (0..4096).step_by(53).chain(jumps) {
+        view.scroll_view().set_state(y as u32);
+        view.render_scroll_frame_at(y);
+        verify(&view, y, &mut pixels);
+        assert!(view.tick_visual_only(16));
+        verify(&view, y, &mut pixels);
+    }
+}
+
+#[test]
+fn progressive_scroll_preserves_layout_budget_while_js_worker_owns_dom() {
+    let (w, h) = (900, 600);
+    let mut view = WebView::new(w, h);
+    view.set_html_no_js(&stripes(1536));
+    let mut pixels = vec![0; (w * h) as usize];
+    for _ in 0..24 {
+        let y = view.total_height() - h as i32;
+        if !view.deferred_layout_upgrade_needed(y) {
+            break;
+        }
+        let style_budget = view.deferred_style_node_budget;
+        let layout_budget = view.deferred_layout_budget_px;
+        let worker = view.take_js_execution_state().unwrap();
+        view.scroll_view().set_state(y as u32);
+        view.render_scroll_frame_at(y);
+        view.upgrade_deferred_layout();
+        assert_eq!(view.deferred_style_node_budget, style_budget);
+        assert_eq!(view.deferred_layout_budget_px, layout_budget);
+        verify(&view, y, &mut pixels);
+        view.finish_js_execution_state(worker);
+        view.upgrade_deferred_layout();
+        view.render_scroll_frame_at(y);
+        verify(&view, y, &mut pixels);
+    }
+    assert_eq!(view.total_height(), 196608);
+}
+
+#[test]
+fn small_scroll_viewport_covers_crossing_tile_boundaries() {
+    let (w, h) = (80, 73);
+    let mut view = WebView::new_headless(w, h);
+    view.set_html_no_js(&stripes(60));
+    let mut pixels = vec![0; (w * h) as usize];
+    for y in [0, 252, 512, 767, 891, 1023, 5000, 254] {
+        view.render_scroll_frame_at(y);
+        verify(&view, y, &mut pixels);
+    }
+}
+
+#[test]
+#[ignore = "timing probe"]
+fn animated_scroll_time() {
+    let (w, h) = (1024, 768);
+    let mut view = WebView::new(w, h);
+    view.set_html_no_js(&stripes(1536));
+    finish_layout(&mut view);
+    let mut pixels = vec![0; (w * h) as usize];
+    let mut samples = Vec::new();
+    for y in (0..1920)
+        .step_by(32)
+        .chain((0..180000).step_by(3000))
+        .chain((0..180000).rev().step_by(3000))
+    {
+        let start = Instant::now();
+        view.scroll_view().set_state(y as u32);
+        view.render_scroll_frame_at(y);
+        assert!(view.tick_visual_only(16));
+        samples.push(start.elapsed().as_micros());
+        verify(&view, y, &mut pixels);
+    }
+    samples.sort_unstable();
+    println!(
+        "animated scroll {} frames in us: p50 {} p95 {} max {}",
+        samples.len(),
+        samples[samples.len() / 2],
+        samples[samples.len() * 95 / 100],
+        samples.last().unwrap()
+    );
+}
+
+#[test]
+fn body_wallpaper_and_translucent_offset_image_survive_rasterization() {
+    let mut view = WebView::new(120, 80);
+    view.set_html_no_js(
+        "<style>html,body{margin:0;width:100%;height:100%}
+        body{background-image:url(hero);background-size:cover;background-position:center}
+        img{position:absolute;left:45px;top:4px;opacity:0.5;width:20px;height:20px}
+        </style><body><img src='icon'></body>",
+    );
+    view.add_image("hero", vec![0xff0000ff; 16], 4, 4);
+    view.add_image("icon", vec![0xffff0000; 16], 4, 4);
+    view.relayout();
+    let mut pixels = vec![0; 120 * 80];
+    view.snapshot_viewport_pixels(&mut pixels, 120, 80, 0);
+    for (x, y) in [(0, 0), (119, 79), (44, 8), (65, 8), (10, 10)] {
+        assert_eq!(pixels[y * 120 + x], 0xff0000ff, "wallpaper at {x},{y}");
+    }
+    let pixel = pixels[10 * 120 + 50];
+    assert!((125..=130).contains(&(pixel & 255)), "{pixel:08x}");
+    assert!((125..=130).contains(&((pixel >> 16) & 255)), "{pixel:08x}");
+}
+
+#[test]
+fn backdrop_blurs_the_clipped_background_without_adding_white() {
+    let mut view = WebView::new(120, 80);
+    view.set_html_no_js(
+        "<style>html,body{margin:0;width:100%;height:100%;background:#000}
+        #stripe{height:80px;width:60px;background:#ff0000}
+        #glass{position:absolute;left:40px;top:15px;width:40px;height:40px;backdrop-filter:blur(4px)}
+        </style><body><div id=stripe></div><div id=glass></div></body>",
+    );
+    let mut pixels = vec![0; 120 * 80];
+    view.snapshot_viewport_pixels(&mut pixels, 120, 80, 0);
+    assert_eq!(pixels[30 * 120 + 70], 0xff000000);
+    assert_eq!(pixels[10 * 120 + 60], 0xff000000);
+    assert_eq!(pixels[30 * 120 + 45], 0xffff0000);
+    let edge = pixels[30 * 120 + 60];
+    assert_eq!(edge & 0xffff, 0);
+    assert!((1..255).contains(&((edge >> 16) & 255)), "{edge:08x}");
+}
+
+#[test]
+fn viewport_overflow_propagates_from_body_unless_html_overrides_it() {
+    for (html, body, expected) in [
+        ("", "overflow:hidden", 240),
+        ("overflow:hidden", "", 240),
+        ("overflow:auto", "overflow:hidden", 1200),
+        ("", "overflow-x:hidden", 1200),
+    ] {
+        let mut view = WebView::new(360, 240);
+        view.set_html_no_js(&format!(
+            "<html><head><style>html,body{{padding:0;margin:0}}html{{{html}}}body{{{body}}}</style></head>\
+             <body><div style='height:1200px'></div></body></html>"
+        ));
+        assert_eq!(view.total_height(), expected, "html={html} body={body}");
+    }
+}
+
+#[test]
+fn nested_flex_rows_have_no_trailing_gap() {
+    let mut view = WebView::new(340, 240);
+    view.set_html_no_js(
+        "<style>body{margin:0}div{display:flex;align-items:center;gap:10px}
+         i{width:12px;height:12px}</style>
+         <body><div><div><i></i><i></i></div></div></body>",
+    );
+    let root = view.layout_root_ref().unwrap();
+    assert_eq!(root.children[0].height, 12);
+    assert_eq!(root.children[0].children[0].height, 12);
+}
+
+#[test]
+fn gradient_inside_rounded_window_retains_alpha_and_corner_clip() {
+    let mut view = WebView::new(96, 80);
+    view.set_html_no_js(
+        "<style>body{margin:0;background:#204080}
+         main{width:80px;height:72px;border-radius:12px;overflow:hidden}
+         div{width:20px;height:20px;border-radius:999px;
+             background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,.5))}
+         </style><body><main><div></div></main></body>",
+    );
+    let mut pixels = vec![0; 96 * 80];
+    view.snapshot_viewport_pixels(&mut pixels, 96, 80, 0);
+    assert_eq!(pixels[19], 0xff204080);
+    for p in [pixels[10 * 96 + 10], pixels[96 + 10]] {
+        assert!((141..=145).contains(&((p >> 16) & 255)), "{p:08x}");
+        assert!((189..=193).contains(&(p & 255)), "{p:08x}");
+    }
+}
+
+#[test]
+fn font_lists_resolve_case_quotes_and_style_without_losing_fallback_order() {
+    let mut view = WebView::new(360, 240);
+    view.register_system_font("FALLBACK", 4);
+    view.register_web_font("Example", 17);
+    view.register_web_font_with_style("Example", 700, true, 19);
+    view.set_html_no_js("<body>Hi</body>");
+    assert_eq!(crate::lookup_web_font(" 'eXample' "), Some(17));
+    assert_eq!(crate::lookup_web_font("unknown, Fallback, EXAMPLE"), Some(4));
+    assert_eq!(crate::lookup_web_font_variant("Unknown, \"EXAMPLE\"", true, true), Some(19));
+    assert_eq!(crate::lookup_web_font("'aHEM'"), Some(crate::SYNTHETIC_AHEM_FONT_ID));
+}
+
+#[test]
+fn navigation_preserves_platform_fonts_and_discards_document_overrides() {
+    let mut view = WebView::new(360, 240);
+    view.register_system_font("monospace", 4);
+    view.navigate_clear();
+    view.set_html_no_js("<body><code>Hello</code></body>");
+    assert_eq!(crate::lookup_web_font("Unknown, monospace"), Some(4));
+    assert!(!view.has_web_font_style("monospace", 400, false));
+    view.register_web_font("monospace", 25);
+    assert_eq!(view.web_font_id("monospace"), Some(25));
+    view.navigate_clear();
+    assert_eq!(view.web_font_id("monospace"), Some(4));
+}
+
+#[test]
+fn late_whitespace_rule_preserves_indentation_and_lines_between_spans() {
+    let mut view = WebView::new(480, 200);
+    view.set_html_no_js(
+        "<style>body{margin:0}div{font:12px monospace;line-height:20px}</style>\
+         <body><div><span>  ██</span>\n<span>  ╚═</span>\n<span>  XY</span></div></body>",
+    );
+    let height = view.layout_root_ref().unwrap().children[0].height;
+    view.add_stylesheet("div{white-space:pre}");
+    view.relayout();
+    let root = view.layout_root_ref().unwrap();
+    let block = &root.children[0];
+    assert!(block.height >= height * 3, "{} vs {}", block.height, height);
+    let id = block.node_id.unwrap();
+    assert_eq!(view.dom().unwrap().text_content(id), "  ██\n  ╚═\n  XY");
+}
+
+#[test]
+fn captured_mouse_drag_keeps_target_and_separates_page_and_client_coordinates() {
+    let mut view = WebView::new(480, 240);
+    view.set_html_no_js(
+        "<style>body{margin:0;height:600px} #handle{position:absolute;top:80px;left:8px;width:120px;height:40px}</style>
+         <body><div id='handle'>Move</div></body>",
+    );
+    view.execute_js(&[String::from(r#"
+        const h = document.getElementById('handle');
+        h.addEventListener('pointerdown', e => {
+            h.setPointerCapture(e.pointerId);
+            document.body.releasePointerCapture(e.pointerId);
+            console.log('down/' + h.hasPointerCapture(e.pointerId) + '/' + e.pointerType);
+        });
+        h.addEventListener('pointermove', e => {
+            h.style.left = e.clientX + 'px';
+            console.log('move/' + e.clientX + '/' + e.clientY + '/' + e.pageY + '/' + e.buttons);
+        });
+        h.addEventListener('pointerup', e => console.log('up/' + e.buttons));
+        document.addEventListener('mouseup', e => console.log('released/' + h.hasPointerCapture(1)));
+    "#)]);
+    let handle = view.hit_test_node_viewport(64, 40, 60);
+    assert!(view.dispatch_mouse_input(handle, 64, 40, 60, Some(true)));
+    assert!(view.handle_mouse_move_at_viewport(242, 120, 60));
+    view.dispatch_mouse_input(None, 242, 120, 60, Some(false));
+    view.handle_mouse_move_at_viewport(274, 158, 60);
+    let output = view.js_console().join("\n");
+    for expected in ["down/true/mouse", "move/242/120/180/1", "up/0", "released/false"] {
+        assert!(output.contains(expected), "{expected} in {output:?}");
+    }
+    assert_eq!(output.matches("move/").count(), 1);
+    view.relayout();
+    assert_eq!(view.node_bounds(handle.unwrap()).unwrap().0, 242);
+}
+
+#[test]
+fn hit_testing_respects_visibility_and_paint_order() {
+    let mut view = WebView::new(480, 240);
+    view.set_html_no_js(r#"
+        <style>
+          body {margin:0}
+          div {position:fixed;left:2px;top:2px;width:180px;height:80px}
+          #first {z-index:5}
+          #second {z-index:2}
+          #hidden {z-index:10; visibility:hidden}
+        </style>
+        <body><div id="first"></div><div id="second"></div><div id="hidden"></div></body>
+    "#);
+    let id = view.hit_test_node_viewport(30, 30, 0).unwrap();
+    assert_eq!(view.dom().unwrap().attr(id, "id"), Some("first"));
+}
+
+#[test]
+#[ignore = "timing probe, run explicitly on a release build"]
+fn measure_resource_geometry() {
+    let mut view = WebView::new(900, 600);
+    view.set_html_no_js(&stripes(1536));
+    finish_layout(&mut view);
+    let count = view.dom().unwrap().nodes.len();
+    let worker = view.take_js_execution_state().unwrap();
+    let start = Instant::now();
+    let mut seen = 0;
+    for _ in 0..4 {
+        for id in 0..count {
+            seen += std::hint::black_box(view.node_bounds(id)).is_some() as usize;
+        }
+    }
+    eprintln!("{} bounds, {} boxes in {:?}", 4 * count, seen, start.elapsed());
+    assert!(seen >= 4 * 1536);
+    view.finish_js_execution_state(worker);
+}
+
+#[test]
+fn image_bounds_survive_worker_handoff_and_follow_relayout() {
+    let mut view = WebView::new(480, 240);
+    view.set_html_no_js(
+        "<style>body{margin:0}</style><body><div id='gap' style='height:16px'></div><img id='image' src='test' width='40' height='20'></body>"
+    );
+    let id = view.hit_test_node_viewport(5, 25, 0).unwrap();
+    assert_eq!(view.dom().unwrap().attr(id, "id"), Some("image"));
+    let bounds = view.node_bounds(id).unwrap();
+    let mut worker = view.take_js_execution_state().unwrap();
+    assert_eq!(view.node_bounds(id), Some(bounds));
+    worker.execute_script_source("document.getElementById('gap').style.height='80px'".into());
+    assert_eq!(view.node_bounds(id), Some(bounds));
+    assert!(view.finish_js_execution_state(worker));
+    assert_eq!(view.node_bounds(id).unwrap().1, bounds.1 + 64);
+}
+
+#[test]
+fn lazy_image_finishing_during_script_invalidates_its_tiles() {
+    let mut view = WebView::new(120, 80);
+    view.set_html_no_js(
+        "<style>body{margin:0}.Lazy{opacity:0}.loaded{opacity:1}</style>
+         <body><img class='Lazy loading' width='40' height='40' src='test.png'></body>"
+    );
+    let worker = view.take_js_execution_state().unwrap();
+    view.add_image_and_get_layout_effect("test.png", vec![0xff3355ff; 16], 4, 4);
+    assert!(view.finish_js_execution_state(worker));
+    let mut pixels = vec![0; 120 * 80];
+    view.snapshot_viewport_pixels(&mut pixels, 120, 80, 0);
+    assert_eq!(pixels[20 * 120 + 20], 0xff3355ff);
+}
+
+#[test]
+fn column_flex_auto_minimum_preserves_content_unless_shrink_is_explicit() {
+    for (style, expected) in [("", 360), ("min-height:0", 120), ("overflow:auto", 120)] {
+        let mut view = WebView::new(480, 240);
+        view.set_html_no_js(&format!(
+            "<style>body{{margin:0}}section{{display:flex;flex-direction:column;height:120px}}
+            main{{display:flex;flex-direction:column;{style}}}article{{height:180px;flex-shrink:0}}
+            </style><body><section><main id='feed'><article></article><article></article></main></section></body>"
+        ));
+        let dom = view.dom().unwrap();
+        let feed = (0..dom.nodes.len()).find(|&id| dom.attr(id,"id") == Some("feed")).unwrap();
+        assert_eq!(view.node_bounds(feed).unwrap().3, expected, "{style}");
+    }
+}
+
+#[test]
+fn pre_wrap_has_soft_breaks_and_pre_preserves_unbroken_lines() {
+    for (mode, wrapped) in [("pre-wrap", true), ("pre", false)] {
+        let mut view = WebView::new(480, 240);
+        view.set_html_no_js(&format!(
+            "<style>body{{margin:0}}p{{margin:0;width:85px;white-space:{mode};line-height:20px}}</style>
+            <body><p id='text'>aaa  bbb  ccc  ddd  eee  fff</p></body>"
+        ));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&id| dom.attr(id,"id") == Some("text")).unwrap();
+        let height = view.node_bounds(id).unwrap().3;
+        assert_eq!(height >= 40, wrapped, "{mode} height={height}");
+    }
+}

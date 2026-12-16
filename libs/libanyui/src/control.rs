@@ -59,9 +59,11 @@ pub const EVENT_DRAG_ENTER: u32 = 22;
 pub const EVENT_DRAG_LEAVE: u32 = 23;
 pub const EVENT_DROP: u32 = 24;
 pub const EVENT_DRAG_END: u32 = 25;
+pub const EVENT_CLOSE_REQUEST: u32 = 26;
+pub const EVENT_MOUSE_DELTA: u32 = 27;
 
-/// Number of callback slots (EVENT_CLICK=1 .. EVENT_DRAG_END=25, index 0 unused).
-const NUM_CALLBACK_SLOTS: usize = 26;
+/// One-based event IDs map to zero-based slots.
+const NUM_CALLBACK_SLOTS: usize = EVENT_MOUSE_DELTA as usize;
 
 // ── Key codes (must match compositor's encode_scancode output) ───────
 
@@ -580,20 +582,14 @@ impl ControlBase {
 
     /// Register a callback for the given event type.
     pub fn set_callback(&mut self, event_type: u32, cb: Callback, userdata: u64) {
-        let idx = event_type as usize;
-        if idx < NUM_CALLBACK_SLOTS {
-            self.callbacks[idx] = Some(CallbackSlot { cb, userdata });
+        if let Some(slot) = self.callbacks.get_mut(event_type.wrapping_sub(1) as usize) {
+            *slot = Some(CallbackSlot { cb, userdata });
         }
     }
 
     /// Get the callback + userdata for the given event type.
     pub fn get_callback(&self, event_type: u32) -> Option<CallbackSlot> {
-        let idx = event_type as usize;
-        if idx < NUM_CALLBACK_SLOTS {
-            self.callbacks[idx]
-        } else {
-            None
-        }
+        self.callbacks.get(event_type.checked_sub(1)? as usize).copied().flatten()
     }
 }
 
@@ -755,6 +751,11 @@ pub trait Control {
     ///
     /// **Override this in each concrete control type.**
     fn render(&self, surface: &crate::draw::Surface, parent_abs_x: i32, parent_abs_y: i32);
+
+    /// Update paint-only interaction state. Layout and callbacks are untouched.
+    fn advance_motion(&mut self, _now: u32) -> crate::motion::Step {
+        crate::motion::Step::default()
+    }
 
     /// Whether this control accepts mouse/keyboard input.
     fn is_interactive(&self) -> bool {
@@ -1036,9 +1037,6 @@ pub trait Control {
     fn set_on_change(&mut self, cb: Callback, ud: u64) {
         self.base_mut().set_callback(EVENT_CHANGE, cb, ud);
     }
-
-    /// Set the RadioGroup this control belongs to. Only meaningful for RadioButton.
-    fn set_radio_group(&mut self, _group_id: ControlId) {}
 }
 
 // ── Tree utilities ──────────────────────────────────────────────────

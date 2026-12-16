@@ -15,8 +15,6 @@ use super::block::{
 };
 use super::LayoutBox;
 
-const TEXT_MAX_CONTENT_SAFETY_PX: i32 = 6;
-
 struct FlexItem {
     node_id: NodeId,
     grow: i32,
@@ -262,22 +260,10 @@ pub(super) fn measure_max_content(
         }
     }
 
-    let is_rich_button = dom.tag(node_id) == Some(Tag::Button)
-        && dom
-            .get(node_id)
-            .children
-            .iter()
-            .any(|&cid| matches!(dom.get(cid).node_type, NodeType::Element { .. }));
-    if !is_rich_button {
-        if let Some(w) = super::intrinsic_form_control_width(dom, styles, node_id, Some(viewport_w))
-        {
-            let pad_border = st.padding_left
-                + st.padding_right
-                + st.border_width * 2
-                + st.border_left.width
-                + st.border_right.width;
-            return clamp_intrinsic_outer_width(st, w, pad_border, viewport_w);
-        }
+    if let Some(w) = super::intrinsic_form_control_width(dom, styles, node_id, Some(viewport_w)) {
+        let pad_border = st.padding_left + st.padding_right
+            + st.border_left.width + st.border_right.width;
+        return clamp_intrinsic_outer_width(st, w, pad_border, viewport_w);
     }
 
     let pad_border = st.padding_left
@@ -312,17 +298,27 @@ pub(super) fn measure_max_content(
             st.letter_spacing,
             st.word_spacing,
         );
-        return tw + TEXT_MAX_CONTENT_SAFETY_PX;
+        return tw;
     }
 
     // Image → use image dimensions or CSS width.
     if dom.tag(node_id) == Some(Tag::Img) || dom.has_tag_name(node_id, "a-img") {
-        if let Some(src) = dom.image_url(node_id) {
-            if let Some(info) = images.get_ref(&src) {
+        if let Some(src) = dom.image_source(node_id) {
+            if let Some(info) = images.get_ref(src.url) {
                 let w = dom
                     .attr(node_id, "width")
-                    .and_then(|s| s.parse::<i32>().ok())
-                    .unwrap_or(info.width as i32);
+                    .and_then(super::parse_attr_int)
+                    .or_else(|| {
+                        let h = dom
+                            .attr(node_id, "height")
+                            .and_then(super::parse_attr_int)?;
+                        Some(super::scaled_image_dimension(
+                            h,
+                            src.css_px(info.width),
+                            src.css_px(info.height),
+                        ))
+                    })
+                    .unwrap_or_else(|| src.css_px(info.width));
                 return clamp_intrinsic_outer_width(st, w + pad_border, pad_border, viewport_w);
             }
         }
@@ -334,8 +330,7 @@ pub(super) fn measure_max_content(
     // `height: 24px; width: auto`, where the natural viewBox width would wildly
     // overstate the flex base size.
     if dom.tag(node_id) == Some(Tag::Svg) {
-        let (w, _) = super::svg_intrinsic_dimensions(dom, images, node_id);
-        let (_, h) = super::svg_intrinsic_dimensions(dom, images, node_id);
+        let (w, h) = super::svg_intrinsic_dimensions(dom, images, node_id);
         let content_w = if let Some(css_w) = st.width {
             css_w.max(0)
         } else if let Some(pct) = st.width_pct {
@@ -360,7 +355,7 @@ pub(super) fn measure_max_content(
         return clamp_intrinsic_outer_width(st, content_w + pad_border, pad_border, viewport_w);
     }
 
-    let children: Vec<usize> = dom.get(node_id).children.iter().copied().collect();
+    let children = &dom.get(node_id).children;
     let is_flex = matches!(st.display, Display::Flex | Display::InlineFlex);
     let is_row = is_flex
         && matches!(
@@ -369,9 +364,9 @@ pub(super) fn measure_max_content(
         );
 
     // Inline formatting context → max-content is the unwrapped line width.
-    if !is_flex && children_form_inline_run(dom, styles, &children) {
+    if !is_flex && children_form_inline_run(dom, styles, children) {
         let mut total = 0i32;
-        for &cid in &children {
+        for &cid in children {
             let cst = &styles[cid];
             if cst.display == Display::None {
                 continue;
@@ -396,7 +391,7 @@ pub(super) fn measure_max_content(
         let gap = st.column_gap;
         let mut total = 0i32;
         let mut count = 0;
-        for &cid in &children {
+        for &cid in children {
             let cst = &styles[cid];
             if cst.display == Display::None {
                 continue;
@@ -421,29 +416,9 @@ pub(super) fn measure_max_content(
     // child. Without this, a floated `<ul>` with floated `<li>` children
     // shrinks to one menu item and stacks the whole navigation vertically.
     let mut floated_row_w = 0i32;
-    let mut has_floated_child = false;
-    for &cid in &children {
-        let cst = &styles[cid];
-        if cst.display == Display::None {
-            continue;
-        }
-        if matches!(cst.position, Position::Absolute | Position::Fixed) {
-            continue;
-        }
-        if cst.float != crate::style::FloatVal::None {
-            let cw = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
-                + cst.margin_left
-                + cst.margin_right;
-            if cw > 0 {
-                floated_row_w += cw;
-                has_floated_child = true;
-            }
-        }
-    }
-
     // Block/column container → max of children's max-content widths.
     let mut max_w = 0i32;
-    for &cid in &children {
+    for &cid in children {
         let cst = &styles[cid];
         if cst.display == Display::None {
             continue;
@@ -454,11 +429,14 @@ pub(super) fn measure_max_content(
         let cw = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
             + cst.margin_left
             + cst.margin_right;
+        if cst.float != crate::style::FloatVal::None && cw > 0 {
+            floated_row_w += cw;
+        }
         if cw > max_w {
             max_w = cw;
         }
     }
-    if has_floated_child && floated_row_w > max_w {
+    if floated_row_w > max_w {
         max_w = floated_row_w;
     }
     clamp_intrinsic_outer_width(st, max_w + pad_border, pad_border, viewport_w)
@@ -475,6 +453,7 @@ fn children_form_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[Nod
             continue;
         }
         match &dom.get(cid).node_type {
+            NodeType::Comment(_) => continue,
             NodeType::Text(text) => {
                 if !text.trim().is_empty() {
                     saw_inline = true;
@@ -929,6 +908,22 @@ pub fn layout_flex(
                 s
             } else {
                 let mut s = final_size;
+                // CSS Flexbox §4.5. The auto basis of a non-scrolling
+                // column item was measured at the resolved cross width.
+                // Preserve that content height unless the author permits
+                // shrinking it (e.g. min-height:0 or overflow:auto).
+                if st.min_height_auto
+                    && st.overflow_y == crate::style::OverflowVal::Visible
+                    && st.overflow_x == crate::style::OverflowVal::Visible
+                    && st.height.is_none()
+                    && st.height_pct.is_none()
+                    && st.height_calc.is_none()
+                    && st.flex_basis.is_none()
+                    && st.flex_basis_pct.is_none()
+                    && items[i].layout.is_some()
+                {
+                    s = s.max(base);
+                }
                 if st.min_height > 0 {
                     s = s.max(st.min_height + main_margins);
                 }
@@ -1319,7 +1314,12 @@ pub fn layout_flex(
         }
 
         line.cross_size = cross_max;
-        cross_cursor += cross_max + cross_gap;
+        // A gap separates adjacent lines. It never follows the last line,
+        // even in nested single-line containers.
+        cross_cursor += cross_max;
+        if line.end < items.len() {
+            cross_cursor += cross_gap;
+        }
         // For flex-col: track max height (used_main) across all flex columns.
         if !is_row {
             max_col_main = max_col_main.max(used_main);

@@ -1,0 +1,334 @@
+//! Exercise the production compositor with RAM framebuffers. The test only
+//! replaces the display syscalls, so it includes damage, clipping and scanout.
+//! rustc --edition 2021 --test -O tests/compositor_pixels.rs -o build/comp-pixels
+#![allow(dead_code, unused_imports)]
+extern crate alloc;
+extern crate self as anyos_std;
+pub use std::println;
+
+pub mod desktop {
+    pub mod theme {
+        pub fn scale_i32(v: i32) -> i32 {
+            v
+        }
+    }
+}
+pub mod ipc {
+    thread_local!(pub static LIVE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)});
+    pub fn gpu_live_scanout(_: u32) -> bool {
+        LIVE.get()
+    }
+    pub fn gpu_direct_scanout(_: u32) -> bool {
+        false
+    }
+    pub fn gpu_register_backbuffer(_: u64, _: u32) -> u32 {
+        1
+    }
+    pub fn gpu_command(_: &[[u32; 9]]) {
+        unreachable!()
+    }
+    pub fn gpu_vram_size() -> u32 {
+        0
+    }
+}
+pub mod display {
+    pub struct Info {
+        pub id: u32,
+        pub current_w: u32,
+        pub current_h: u32,
+        pub preferred_w: u32,
+        pub preferred_h: u32,
+        pub width: u32,
+        pub height: u32,
+        pub pitch: u32,
+        pub fb_addr: usize,
+    }
+    impl Info {
+        pub fn is_connected(&self) -> bool {
+            true
+        }
+    }
+    pub fn list(_: u32) -> Vec<Info> {
+        Vec::new()
+    }
+    pub fn map_fb(_: u32) -> Option<Info> {
+        None
+    }
+    pub fn get_rotation(_: u32) -> u32 {
+        0
+    }
+    pub fn flush(_: u32, _: u32, _: u32, _: u32, _: u32) {
+        unreachable!()
+    }
+}
+#[path = "../system/compositor/compositor/src/compositor/mod.rs"]
+mod compositor;
+use compositor::{Compositor, Rect};
+const WIDTH: u32 = 131;
+const PITCH: u32 = 141;
+const HEIGHT: u32 = 97;
+const SENTINEL: u32 = 0x5a5a55aa;
+
+fn scene() -> (Vec<u32>, Compositor) {
+    let mut fb = vec![SENTINEL; (PITCH * HEIGHT * 2) as usize];
+    let mut c = Compositor::new(fb.as_mut_ptr(), WIDTH, HEIGHT, PITCH * 4);
+    let bg = c.add_layer(0, 0, WIDTH, HEIGHT, true);
+    for (i, p) in c.get_layer_mut(bg).unwrap().pixels.iter_mut().enumerate() {
+        *p = 0xff000000 | ((i as u32).wrapping_mul(234749) & 0x00ffffff);
+    }
+    (fb, c)
+}
+fn paint(
+    c: &mut Compositor,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    color: u32,
+    shadow: bool,
+    blur: u32,
+) -> u32 {
+    let id = c.add_layer(x, y, w, h, false);
+    let layer = c.get_layer_mut(id).unwrap();
+    layer.pixels.fill(color);
+    layer.has_shadow = shadow;
+    layer.blur_behind = blur > 0;
+    layer.blur_radius = blur;
+    id
+}
+
+/// Compare both the actual scanout and the composited buffer to a separate
+/// full repaint with the same layers and no cached content.
+fn assert_frame(fb: &[u32], c: &mut Compositor) {
+    c.compose();
+    let mut full = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+    let mut reference = Compositor::new(full.as_mut_ptr(), WIDTH, HEIGHT, PITCH * 4);
+    for l in &c.layers {
+        reference.add_layer_with_pixels(l.x, l.y, l.width, l.height, l.opaque, l.pixels.clone());
+        let target = reference.layers.last_mut().unwrap();
+        target.id = l.id;
+        target.visible = l.visible;
+        target.has_shadow = l.has_shadow;
+        target.blur_behind = l.blur_behind;
+        target.blur_radius = l.blur_radius;
+    }
+    reference.focused_layer_id = c.focused_layer_id;
+    reference.damage_all();
+    assert!(reference.compose());
+    let off = (PITCH * HEIGHT * c.current_page) as usize;
+    for (i, &expected) in full.iter().enumerate() {
+        let x = i % PITCH as usize;
+        let y = i / PITCH as usize;
+        assert_eq!(fb[off + i], expected, "visible pixel ({x},{y})");
+        if x < WIDTH as usize {
+            assert_eq!(
+                c.back_buffer[y * WIDTH as usize + x],
+                expected,
+                "back pixel ({x},{y})"
+            );
+        }
+    }
+    c.gpu_cmds.clear();
+}
+
+#[test]
+fn partial_update_behind_translucent_window_with_shadow() {
+    let (fb, mut c) = scene();
+    paint(&mut c, 10, 9, 90, 78, 0x80663faa, true, 0);
+    assert_frame(&fb, &mut c);
+    c.layers[0].pixels[33 * WIDTH as usize + 35] = 0xffffffff;
+    c.add_damage(Rect::new(35, 33, 1, 1));
+    assert_frame(&fb, &mut c);
+}
+#[test]
+fn partial_update_under_frosted_layer() {
+    let (fb, mut c) = scene();
+    paint(&mut c, 10, 9, 90, 78, 0x50663faa, false, 4);
+    assert_frame(&fb, &mut c);
+    for y in 27..36 {
+        for x in 29..39 {
+            c.layers[0].pixels[y * WIDTH as usize + x] = 0xffffffff;
+        }
+    }
+    c.add_damage(Rect::new(29, 27, 10, 9));
+    assert_frame(&fb, &mut c);
+}
+#[test]
+fn moving_overlapping_windows_and_drag_across_an_edge() {
+    for blur in [0, 5] {
+        for double_buffer in [false, true] {
+            eprintln!("blur={blur}, double={double_buffer}");
+            let (fb, mut c) = scene();
+            if double_buffer {
+                c.enable_double_buffer();
+            }
+            let lower = paint(&mut c, -20, 6, 40, 25, 0xff109acf, true, 0);
+            let upper = paint(&mut c, 26, 12, 100, 75, 0x70ba2005, true, blur);
+            let front = paint(&mut c, 68, 31, 34, 21, 0x6fffef0f, false, blur);
+            assert_frame(&fb, &mut c);
+            for i in 0..31 {
+                c.move_layer(lower, -28 + i * 6, -7 + i * 4);
+                assert_frame(&fb, &mut c);
+            }
+            c.set_focused_layer(Some(lower));
+            c.raise_layer(lower);
+            assert_frame(&fb, &mut c);
+            for i in 0..15 {
+                c.move_layer(upper, 52 - i * 6, 13 + i * 5);
+                c.move_layer(front, 12 + i * 7, 60 - i * 4);
+                assert_frame(&fb, &mut c);
+            }
+            c.set_layer_visible(upper, false);
+            assert_frame(&fb, &mut c);
+            c.set_layer_visible(upper, true);
+            assert_frame(&fb, &mut c);
+            c.remove_layer(front);
+            assert_frame(&fb, &mut c);
+        }
+    }
+}
+
+#[test]
+fn invisible_overlays_and_updates_above_a_filter_keep_small_damage() {
+    let (fb, mut c) = scene();
+    let glass = paint(&mut c, 5, 8, 90, 78, 0x80663faa, true, 3);
+    let above = paint(&mut c, 20, 20, 30, 30, 0x55443322, false, 0);
+    assert_frame(&fb, &mut c);
+    for id in [glass, above] {
+        let l = c.get_layer_mut(id).unwrap();
+        l.pixels[((26 - l.y) as usize) * l.width as usize + ((25 - l.x) as usize)] ^= 0x00ffffff;
+        c.add_layer_damage(id, Rect::new(25, 26, 1, 1));
+        assert!(c.get_layer(glass).unwrap().blur_cache.is_some());
+        assert_eq!((c.damage[0].width, c.damage[0].height), (1, 1));
+        assert_frame(&fb, &mut c);
+    }
+    c.add_overlay_damage(Rect::new(25, 26, 1, 1));
+    assert!(c.get_layer(glass).unwrap().blur_cache.is_some());
+    assert_frame(&fb, &mut c);
+}
+
+#[test]
+fn sparse_changes_and_overlapping_blurs() {
+    let (fb, mut c) = scene();
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        let id = paint(
+            &mut c,
+            5 + i * 14,
+            6 + i * 7,
+            37,
+            39,
+            0x507739a8,
+            i % 2 == 0,
+            i as u32,
+        );
+        ids.push(id);
+    }
+    assert_frame(&fb, &mut c);
+    let mut seed = 0x5abdcf17u32;
+    let mut n = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 16
+    };
+    for _ in 0..125 {
+        for _ in 0..1 + n() % 8 {
+            let id = ids[n() as usize % ids.len()];
+            let l = c.get_layer_mut(id).unwrap();
+            match n() % 7 {
+                0 => c.move_layer(id, (n() % 167) as i32 - 20, (n() % 128) as i32 - 20),
+                1 => c.set_focused_layer(Some(id)),
+                2 => c.raise_layer(id),
+                3 => c.resize_layer(id, 21 + n() % 50, 10 + n() % 55),
+                4 => c.set_layer_visible(id, n() % 2 == 0),
+                _ => {
+                    let (x, y) = (n() % l.width, n() % l.height);
+                    l.pixels[(l.width * y + x) as usize] ^= 0x00ffffff;
+                    let r = Rect::new(l.x + x as i32, l.y + y as i32, 1, 1);
+                    c.add_layer_damage(id, r);
+                }
+            }
+        }
+        assert_frame(&fb, &mut c);
+    }
+}
+
+#[path = "../system/compositor/compositor/src/desktop/work_area.rs"]
+mod work_area;
+
+#[test]
+fn dock_margins_and_automatic_placement() {
+    let bottom = work_area::primary(1024, 768, 25, 0, 74);
+    let placed = work_area::place(bottom, (62, 32), 900, 728, true);
+    assert_eq!(
+        (placed.x, placed.y, placed.width, placed.height),
+        (62, 25, 900, 669)
+    );
+    let fixed = work_area::place(bottom, (62, 32), 900, 728, false);
+    assert_eq!(
+        (fixed.x, fixed.y, fixed.width, fixed.height),
+        (62, 25, 900, 728)
+    );
+    let auto_hide = work_area::primary(1024, 768, 25, 0, 0);
+    let placed = work_area::place(auto_hide, (62, 32), 900, 728, true);
+    assert_eq!(
+        (placed.x, placed.y, placed.width, placed.height),
+        (62, 32, 900, 728)
+    );
+    for edge in [1, 2] {
+        let side = work_area::primary(1024, 768, 25, edge, 74);
+        let placed = work_area::place(side, (12, 32), 1000, 728, true);
+        assert_eq!(
+            (placed.x, placed.width, placed.height),
+            (if edge == 1 { 74 } else { 0 }, 950, 728)
+        );
+    }
+}
+
+#[test]
+fn wide_blur_preserves_solid_colors() {
+    // At radius 154 an upward-rounded 16-bit reciprocal leaked a white
+    // channel into the adjacent byte. Exercise both axes and both passes.
+    let mut fb = vec![0u32; 172 * 9];
+    let mut c = Compositor::new(fb.as_mut_ptr(), 172, 9, 172 * 4);
+    let bg = c.add_layer(0, 0, 172, 9, true);
+    c.get_layer_mut(bg).unwrap().pixels.fill(0xff00ffff);
+    paint(&mut c, 0, 0, 172, 9, 0, false, 154);
+    c.compose();
+    assert!(fb.iter().all(|px| *px == 0xff00ffff));
+}
+
+#[path = "graphics/compositor_scroll.rs"]
+mod scroll;
+
+#[test]
+fn live_firmware_scanout_preserves_wc_blit_and_skips_empty_notifications() {
+    ipc::LIVE.set(true);
+    let (fb, mut c) = scene();
+    ipc::LIVE.set(false);
+    assert!(c.live_scanout);
+    assert!(!c.back_buffer.direct());
+    c.try_enable_gmr();
+    assert!(!c.gmr_active);
+    let mut batch = Vec::new();
+    for frame in 0..180 {
+        let x = 1 + frame % 80;
+        let y = frame % 40;
+        c.layers[0].pixels[y * WIDTH as usize + x] = 0xff00_ff00 | frame as u32;
+        c.add_damage(Rect::new(x as i32, y as i32, 1, 1));
+        assert!(c.compose());
+        assert!(!c.vram_dirty);
+        c.drain_gpu_cmds(&mut batch);
+        assert!(batch.is_empty());
+        assert_eq!(fb[y * PITCH as usize + x], 0xff00_ff00 | frame as u32);
+        assert_eq!(fb[y * PITCH as usize + WIDTH as usize], SENTINEL);
+    }
+    c.flush_cursor_region(&Rect::new(1, 1, 20, 20));
+    assert!(c.gpu_cmds.is_empty());
+    assert!(!c.vram_dirty);
+    assert!(c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0));
+    assert!(!c.live_scanout);
+    c.damage_all();
+    c.compose();
+    c.drain_gpu_cmds(&mut batch);
+    assert!(!batch.is_empty());
+}

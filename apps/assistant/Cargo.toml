@@ -1,0 +1,12 @@
+[package]
+name = "assistant"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+libai = { path = "../../libs/libai", features = ["inference"] }
+libanyui_client = { path = "../../libs/libanyui_client" }
+dynlink = { path = "../../libs/dynlink" }
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }

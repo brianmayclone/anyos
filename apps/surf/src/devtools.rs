@@ -527,6 +527,7 @@ pub fn refresh_inspector() {
                 s.push('>');
                 s
             }
+            libwebview::dom::NodeType::Comment(_) => String::from("#comment"),
             libwebview::dom::NodeType::Text(text) => {
                 let trimmed = text.trim();
                 if trimmed.is_empty() {

@@ -52,6 +52,9 @@ pub static HEAP_COMMITTED: AtomicUsize = AtomicUsize::new(0);
 
 #[global_allocator]
 static HEAP_ALLOCATOR: LockedHeap = LockedHeap::new();
+// Serialize extension only. Mapping a large executable must not block
+// ordinary allocations and frees on every other CPU.
+static HEAP_GROWTH: LockedHeap = LockedHeap::new();
 
 /// Global kernel heap allocator protected by an IRQ-safe atomic spinlock.
 ///
@@ -82,7 +85,7 @@ static mut HEAP_INITIALIZED: bool = false;
 // lock (interrupts are disabled). This eliminates contention on the global
 // heap lock for the common case where a CPU's local cache has a suitable block.
 
-const PERCPU_MAX_CPUS: usize = 16;
+const PERCPU_MAX_CPUS: usize = crate::arch::hal::MAX_CPUS;
 /// Maximum bytes cached per CPU before flushing half back to the global list.
 const PERCPU_CACHE_MAX: usize = 256 * 1024; // 256 KiB
 
@@ -103,7 +106,7 @@ const NUM_SIZE_CLASSES: usize = 13;
 
 /// Per-class cap on cached blocks per CPU. Larger classes cap lower so
 /// total per-CPU bucket residency stays bounded (~2 MiB per CPU across
-/// all classes when fully populated × 16 CPUs ≈ 32 MiB on a 442 MiB heap).
+/// all classes when fully populated, allocated only on demand).
 const BUCKET_CAPS: [usize; 13] = [
     128, 128, 128, 128, 128, 128, // 32 B .. 1 KiB
     64, 32, 32, 16, // 2 KiB .. 16 KiB
@@ -185,7 +188,7 @@ fn size_class_size(idx: usize) -> usize {
 /// the next bucket alloc (observed crash: RIP inside LockedHeap::alloc,
 /// CR2=0xFFFFFFFF). With the checks we return null and let the slow path
 /// handle it; the bucket is then reset so the corrupted chain stops spreading.
-unsafe fn bucket_alloc(cpu: usize, sci: usize) -> *mut u8 {
+unsafe fn bucket_alloc(cpu: usize, sci: usize, align: usize) -> *mut u8 {
     if cpu >= PERCPU_MAX_CPUS || sci >= NUM_SIZE_CLASSES {
         return core::ptr::null_mut();
     }
@@ -199,6 +202,11 @@ unsafe fn bucket_alloc(cpu: usize, sci: usize) -> *mut u8 {
         bucket.head = core::ptr::null_mut();
         bucket.count = 0;
         counter_sub(&PERCPU_BUCKET_FREE_BYTES[cpu], cached);
+        return core::ptr::null_mut();
+    }
+    // A size class mixes layouts with different alignments. Leave an
+    // unsuitable head available for the next less restrictive allocation.
+    if bucket.head as usize % align != 0 {
         return core::ptr::null_mut();
     }
     let node = bucket.head;
@@ -314,7 +322,7 @@ fn cached_free_bytes() -> usize {
 /// Walks the per-CPU free list with the same cycle + bounds safeguards as
 /// `alloc_inner`: a corrupted link (use-after-free that wrote garbage into a
 /// cached block's header) drops the whole local cache instead of faulting.
-unsafe fn percpu_alloc(cpu: usize, size: usize) -> *mut u8 {
+unsafe fn percpu_alloc(cpu: usize, size: usize, align: usize) -> *mut u8 {
     if cpu >= PERCPU_MAX_CPUS {
         return core::ptr::null_mut();
     }
@@ -337,7 +345,7 @@ unsafe fn percpu_alloc(cpu: usize, size: usize) -> *mut u8 {
             return core::ptr::null_mut();
         }
         let block_size = (*current).size;
-        if block_size >= size {
+        if block_size >= size && current as usize % align == 0 {
             if block_size >= size + core::mem::size_of::<FreeBlock>() + 8 {
                 // Split
                 let new_block = (current as *mut u8).add(size) as *mut FreeBlock;
@@ -368,93 +376,50 @@ unsafe fn percpu_alloc(cpu: usize, size: usize) -> *mut u8 {
     core::ptr::null_mut()
 }
 
-/// Add a freed block to the per-CPU local cache. If the cache exceeds
-/// PERCPU_CACHE_MAX, flush half of it back to the global free list.
-/// Caller must hold IF=0 (interrupts disabled).
-unsafe fn percpu_dealloc(cpu: usize, ptr: *mut u8, size: usize) {
-    if cpu >= PERCPU_MAX_CPUS {
-        // Fallback: insert directly into global list (caller holds global lock)
-        dealloc_inner(
-            ptr,
-            core::alloc::Layout::from_size_align_unchecked(size, 16),
-        );
-        return;
-    }
-    let cache = &mut PERCPU_CACHES[cpu];
-    let block = ptr as *mut FreeBlock;
-    (*block).size = size;
-    (*block).next = cache.free_list;
-    cache.free_list = block;
-    cache.cached_bytes += size;
-    counter_add(&PERCPU_CACHE_FREE_BYTES[cpu], size);
-
-    // Flush half back to global if over threshold
-    if cache.cached_bytes > PERCPU_CACHE_MAX {
-        percpu_flush_half(cpu);
-    }
-}
-
-/// Move roughly half the per-CPU cache blocks to the global free list.
-/// MUST be called with the global heap lock held.
+/// Return roughly half the local cache in bounded, address-ordered runs.
+/// The CPU must remain pinned (IF=0) from insertion through detachment.
+/// Do not hold the global lock while sorting or between runs.
 unsafe fn percpu_flush_half(cpu: usize) {
+    // At the 32-byte class, one overflow can flush 4097 blocks. Starting
+    // a global walk for each one can monopolize the lock for millions of
+    // pointer loads. Keep stack use bounded and never allocate here.
+    const BATCH: usize = 64;
     let cache = &mut PERCPU_CACHES[cpu];
     let target = cache.cached_bytes / 2;
     let mut flushed = 0usize;
-
     while !cache.free_list.is_null() && flushed < target {
-        let block = cache.free_list;
-        cache.free_list = (*block).next;
-        let bsize = (*block).size;
-        cache.cached_bytes -= bsize;
-        counter_sub(&PERCPU_CACHE_FREE_BYTES[cpu], bsize);
-        flushed += bsize;
+        let mut blocks: [*mut FreeBlock; BATCH] = [core::ptr::null_mut(); BATCH];
+        let mut count = 0;
+        let mut bytes = 0;
+        while count < BATCH && !cache.free_list.is_null() && flushed + bytes < target {
+            let block = cache.free_list;
+            if !is_in_heap(block as usize) || block as usize % 16 != 0
+                || (*block).size < core::mem::size_of::<FreeBlock>()
+                || (*block).size > cache.cached_bytes - bytes
+            {
+                // Refuse to publish a damaged cache in the shared list.
+                cache.free_list = core::ptr::null_mut();
+                counter_sub(&PERCPU_CACHE_FREE_BYTES[cpu], cache.cached_bytes);
+                cache.cached_bytes = 0;
+                return;
+            }
+            cache.free_list = (*block).next;
+            bytes += (*block).size;
+            blocks[count] = block;
+            count += 1;
+        }
+        cache.cached_bytes -= bytes;
+        counter_sub(&PERCPU_CACHE_FREE_BYTES[cpu], bytes);
+        flushed += bytes;
+        let batch = &mut blocks[..count];
+        batch.sort_unstable_by_key(|block| *block as usize);
 
-        // Insert into global free list (sorted by address)
-        const MAX_WALK: usize = 100_000;
-        let mut prev: *mut FreeBlock = core::ptr::null_mut();
-        let mut cur = HEAP_FREE_LIST;
-        let mut walk = 0usize;
-        while !cur.is_null() && (cur as usize) < (block as usize) {
-            walk += 1;
-            if walk > MAX_WALK {
-                // Probable cycle — insert at head to avoid infinite loop
-                (*block).next = HEAP_FREE_LIST;
-                HEAP_FREE_LIST = block;
-                break;
-            }
-            prev = cur;
-            cur = (*cur).next;
+        let flags = HEAP_ALLOCATOR.acquire();
+        let mut cursor = core::ptr::null_mut();
+        for &block in batch.iter() {
+            cursor = insert_free_block(block, (*block).size, cursor);
         }
-        if walk > MAX_WALK {
-            continue; // skip coalescing, block already inserted at head
-        }
-        (*block).next = cur;
-        if prev.is_null() {
-            HEAP_FREE_LIST = block;
-        } else {
-            (*prev).next = block;
-        }
-        // Coalesce with neighbors
-        if !prev.is_null() && (prev as *mut u8).add((*prev).size) == block as *mut u8 {
-            (*prev).size += (*block).size;
-            (*prev).next = (*block).next;
-            // Check prev+next
-            if !(*prev).next.is_null()
-                && (prev as *mut u8).add((*prev).size) == (*prev).next as *mut u8
-            {
-                let next = (*prev).next;
-                (*prev).size += (*next).size;
-                (*prev).next = (*next).next;
-            }
-        } else {
-            if !(*block).next.is_null()
-                && (block as *mut u8).add((*block).size) == (*block).next as *mut u8
-            {
-                let next = (*block).next;
-                (*block).size += (*next).size;
-                (*block).next = (*next).next;
-            }
-        }
+        HEAP_ALLOCATOR.release(flags);
     }
 }
 
@@ -471,9 +436,9 @@ impl LockedHeap {
         let flags = crate::arch::hal::save_and_disable_interrupts();
 
         let mut spin_count: u32 = 0;
-        while self
-            .lock
-            .compare_exchange_weak(
+        // Contenders poll a shared cache line instead of continuously
+        // invalidating it with failed read-modify-write operations.
+        while self.lock.load(Ordering::Relaxed) || self.lock.compare_exchange_weak(
                 false,
                 true,
                 core::sync::atomic::Ordering::Acquire,
@@ -482,21 +447,30 @@ impl LockedHeap {
             .is_err()
         {
             core::hint::spin_loop();
-            spin_count += 1;
+            spin_count = spin_count.saturating_add(1);
             if spin_count == 10_000_000 {
-                // Probable deadlock — print via direct UART (bypasses all locks)
+                // Diagnostic only. Neither abandon the CAS nor steal the
+                // lock. A stalled UART must not strand this CPU with IF=0.
+                let msg: &[u8] = if core::ptr::eq(self, &HEAP_GROWTH) {
+                    b"\r\n!!! HEAP_LOCK TIMEOUT growth\r\n"
+                } else {
+                    b"\r\n!!! HEAP_LOCK TIMEOUT free-list\r\n"
+                };
                 #[cfg(target_arch = "x86_64")]
                 unsafe {
                     use crate::arch::x86::port::{inb, outb};
-                    let msg = b"\r\n!!! HEAP_LOCK TIMEOUT\r\n";
-                    for &c in msg {
-                        while inb(0x3FD) & 0x20 == 0 {}
+                    'message: for &c in msg {
+                        let mut polls = 0;
+                        while inb(0x3FD) & 0x20 == 0 {
+                            polls += 1;
+                            if polls >= 4096 { break 'message; }
+                            core::hint::spin_loop();
+                        }
                         outb(0x3F8, c);
                     }
                 }
                 #[cfg(target_arch = "aarch64")]
                 {
-                    let msg = b"\r\n!!! HEAP_LOCK TIMEOUT\r\n";
                     for &c in msg {
                         crate::arch::arm64::serial::write_byte(c);
                     }
@@ -519,7 +493,7 @@ impl LockedHeap {
 
 unsafe impl GlobalAlloc for LockedHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if !HEAP_INITIALIZED {
+        if !HEAP_INITIALIZED || layout.size() > HEAP_MAX_SIZE || layout.align() > HEAP_MAX_SIZE {
             return core::ptr::null_mut();
         }
 
@@ -542,7 +516,7 @@ unsafe impl GlobalAlloc for LockedHeap {
         let flags = crate::arch::hal::save_and_disable_interrupts();
         let cpu = crate::arch::hal::cpu_id();
         if let Some(idx) = sci {
-            let result = bucket_alloc(cpu, idx);
+            let result = bucket_alloc(cpu, idx, layout.align());
             if !result.is_null() {
                 crate::arch::hal::restore_interrupt_state(flags);
                 return result;
@@ -552,7 +526,7 @@ unsafe impl GlobalAlloc for LockedHeap {
         // Fast path: per-CPU free-list cache (only useful for sizes >128 KiB
         // now that everything smaller has its own bucket).
         if sci.is_none() {
-            let result = percpu_alloc(cpu, effective_size);
+            let result = percpu_alloc(cpu, effective_size, layout.align());
             if !result.is_null() {
                 crate::arch::hal::restore_interrupt_state(flags);
                 return result;
@@ -567,12 +541,23 @@ unsafe impl GlobalAlloc for LockedHeap {
             Layout::from_size_align_unchecked(effective_size, layout.align().max(16));
         let flags = self.acquire();
         let mut result = alloc_inner(alloc_layout);
-        if result.is_null() {
-            if grow_heap(effective_size) {
-                result = alloc_inner(alloc_layout);
-            }
-        }
         self.release(flags);
+        if result.is_null() {
+            let grow_flags = HEAP_GROWTH.acquire();
+            // Another grower or a free may already have satisfied the request.
+            let flags = self.acquire();
+            result = alloc_inner(alloc_layout);
+            self.release(flags);
+            if result.is_null() {
+                let padding = layout.align().saturating_sub(FRAME_SIZE);
+                while result.is_null() && grow_heap(effective_size + padding) {
+                    let flags = self.acquire();
+                    result = alloc_inner(alloc_layout);
+                    self.release(flags);
+                }
+            }
+            HEAP_GROWTH.release(grow_flags);
+        }
         result
     }
 
@@ -615,17 +600,9 @@ unsafe impl GlobalAlloc for LockedHeap {
             counter_add(&PERCPU_CACHE_FREE_BYTES[cpu], effective_size);
 
             if cache.cached_bytes > PERCPU_CACHE_MAX {
-                // Need global lock to flush back
-                crate::arch::hal::restore_interrupt_state(flags);
-                let flags = self.acquire();
-                let cpu = crate::arch::hal::cpu_id();
-                if cpu < PERCPU_MAX_CPUS {
-                    percpu_flush_half(cpu);
-                }
-                self.release(flags);
-            } else {
-                crate::arch::hal::restore_interrupt_state(flags);
+                percpu_flush_half(cpu);
             }
+            crate::arch::hal::restore_interrupt_state(flags);
             return;
         }
         crate::arch::hal::restore_interrupt_state(flags);
@@ -684,29 +661,27 @@ unsafe fn alloc_inner(layout: Layout) -> *mut u8 {
 
         let block_size = (*current).size;
 
-        if block_size >= size {
-            // Found a fitting block
-            if block_size >= size + core::mem::size_of::<FreeBlock>() + 8 {
-                // Split the block
-                let new_block = (current as *mut u8).add(size) as *mut FreeBlock;
-                (*new_block).size = block_size - size;
-                (*new_block).next = (*current).next;
-
-                if prev.is_null() {
-                    HEAP_FREE_LIST = new_block;
-                } else {
-                    (*prev).next = new_block;
-                }
-            } else {
-                // Use the entire block
-                if prev.is_null() {
-                    HEAP_FREE_LIST = (*current).next;
-                } else {
-                    (*prev).next = (*current).next;
-                }
+        let aligned = align_up(current as usize, layout.align());
+        let prefix = aligned - current as usize;
+        if block_size >= prefix + size {
+            // The free list and every allocation are 16-byte aligned, so
+            // every non-empty fragment can hold a FreeBlock header.
+            let mut next = (*current).next;
+            let suffix = block_size - prefix - size;
+            if suffix >= core::mem::size_of::<FreeBlock>() {
+                let tail = (aligned + size) as *mut FreeBlock;
+                tail.write(FreeBlock { size: suffix, next });
+                next = tail;
             }
-
-            return current as *mut u8;
+            if prefix != 0 {
+                (*current).size = prefix;
+                (*current).next = next;
+            } else if prev.is_null() {
+                HEAP_FREE_LIST = next;
+            } else {
+                (*prev).next = next;
+            }
+            return aligned as *mut u8;
         }
 
         prev = current;
@@ -722,7 +697,7 @@ unsafe fn alloc_inner(layout: Layout) -> *mut u8 {
 /// is reported here instead of later from a page fault while holding heap data.
 /// ARM64's early 1 GiB block already maps the VA range, so growth only reserves
 /// the corresponding backing frames.
-/// Called while the heap lock is held. Returns true if growth succeeded.
+/// Called with the growth lock held, outside the free-list lock.
 unsafe fn grow_heap(min_bytes: usize) -> bool {
     // Compute growth amount: at least min_bytes, rounded up to GROW_CHUNK
     let growth = align_up(min_bytes.max(GROW_CHUNK), FRAME_SIZE);
@@ -792,16 +767,20 @@ unsafe fn grow_heap_exact(growth: usize) -> bool {
     // permanent unmapped hole inside the committed range).
     #[cfg(target_arch = "x86_64")]
     {
+        let mut frames = physical::UserFrames::new((growth / FRAME_SIZE) as u64);
         let mut mapped = 0usize;
         while mapped < growth {
             let va = (base + mapped) as u64;
             let page_va = crate::memory::address::VirtAddr::new(va & !0xFFF);
             if !virtual_mem::is_page_mapped(page_va) {
-                let frame = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
+                let frame = match frames.take() {
                     Some(f) => f,
                     None => break,
                 };
-                virtual_mem::map_page(page_va, frame, 0x03);
+                if !virtual_mem::map_page(page_va, frame, 0x03) {
+                    physical::free_frame(frame);
+                    break;
+                }
                 // Zero the page immediately.
                 core::ptr::write_bytes(va as *mut u8, 0, FRAME_SIZE);
             }
@@ -816,6 +795,7 @@ unsafe fn grow_heap_exact(growth: usize) -> bool {
 
     // Backing is now in place -- safe to advance the watermark (makes these
     // addresses valid for demand paging / bounds checks) and publish the block.
+    let flags = HEAP_ALLOCATOR.acquire();
     HEAP_COMMITTED.store(old_committed + effective_growth, Ordering::Release);
 
     // Insert the new region as a free block, inserted into the sorted free list.
@@ -871,6 +851,7 @@ unsafe fn grow_heap_exact(growth: usize) -> bool {
         }
     }
 
+    HEAP_ALLOCATOR.release(flags);
     true
 }
 
@@ -885,66 +866,54 @@ unsafe fn dealloc_inner(ptr: *mut u8, layout: Layout) {
         return; // Leak instead of corrupting
     }
 
-    let block = ptr as *mut FreeBlock;
-    (*block).size = size;
+    insert_free_block(ptr.cast(), size, core::ptr::null_mut());
+}
 
-    // Insert sorted by address for coalescing.
-    // Max iteration guard prevents infinite loop on corrupted free list.
+/// Insert at or after a known predecessor while holding HEAP_ALLOCATOR.
+/// Return the live block after coalescing for the next sorted insertion.
+/// No cursor survives a lock release.
+unsafe fn insert_free_block(
+    block: *mut FreeBlock,
+    size: usize,
+    mut prev: *mut FreeBlock,
+) -> *mut FreeBlock {
     const MAX_ITER: usize = 100_000;
-    let mut prev: *mut FreeBlock = core::ptr::null_mut();
-    let mut current = HEAP_FREE_LIST;
+    let mut current = if prev.is_null() { HEAP_FREE_LIST } else { (*prev).next };
     let mut iter = 0usize;
-
-    while !current.is_null() && (current as usize) < (block as usize) {
+    while !current.is_null() && (current as usize) < block as usize {
         iter += 1;
-        if iter > MAX_ITER {
-            // Probable cycle — insert at head to avoid infinite loop
-            (*block).next = HEAP_FREE_LIST;
-            HEAP_FREE_LIST = block;
-            return;
+        if iter > MAX_ITER || !is_in_heap(current as usize)
+            || (!prev.is_null() && current as usize <= prev as usize)
+        {
+            return core::ptr::null_mut();
         }
-
-        // Validate current pointer
-        if !is_in_heap(current as usize) {
-            // Corruption detected — insert block at head to avoid walking further
-            (*block).next = HEAP_FREE_LIST;
-            HEAP_FREE_LIST = block;
-            return;
-        }
-
-        // Double-free guard: check if block is already in the free list
-        if current == block {
-            return; // Skip the free entirely
-        }
-
         prev = current;
         current = (*current).next;
     }
+    // Reject duplicates, including a block already absorbed into the
+    // previous run. A self-cycle here would stall later heap walkers.
+    let addr = block as usize;
+    let end = addr.saturating_add(size);
+    if end > HEAP_START as usize + HEAP_COMMITTED.load(Ordering::Relaxed)
+        || (!current.is_null() && end > current as usize)
+        || (!prev.is_null() && (prev as usize).saturating_add((*prev).size) > addr)
+    {
+        return prev;
+    }
 
-    (*block).next = current;
-
-    if prev.is_null() {
-        HEAP_FREE_LIST = block;
+    let merged = if !prev.is_null() && prev as usize + (*prev).size == addr {
+        (*prev).size += size;
+        prev
     } else {
-        (*prev).next = block;
+        block.write(FreeBlock { size, next: current });
+        if prev.is_null() { HEAP_FREE_LIST = block; } else { (*prev).next = block; }
+        block
+    };
+    if !current.is_null() && end == current as usize {
+        (*merged).size += (*current).size;
+        (*merged).next = (*current).next;
     }
-
-    // Try to coalesce with next block
-    if !(*block).next.is_null() {
-        let next = (*block).next;
-        if (block as *mut u8).add((*block).size) == next as *mut u8 {
-            (*block).size += (*next).size;
-            (*block).next = (*next).next;
-        }
-    }
-
-    // Try to coalesce with previous block
-    if !prev.is_null() {
-        if (prev as *mut u8).add((*prev).size) == block as *mut u8 {
-            (*prev).size += (*block).size;
-            (*prev).next = (*block).next;
-        }
-    }
+    merged
 }
 
 fn align_up(value: usize, align: usize) -> usize {
@@ -1066,7 +1035,7 @@ pub fn init() {
             let virt = VirtAddr::new(HEAP_START + (i * FRAME_SIZE) as u64);
             let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)
                 .expect("Failed to allocate heap frame");
-            virtual_mem::map_page(virt, phys, 0x03); // Present + Writable
+            assert!(virtual_mem::map_page(virt, phys, 0x03), "Failed to map initial heap");
         }
     }
 

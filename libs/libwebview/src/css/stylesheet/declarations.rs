@@ -86,7 +86,7 @@ fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValu
                 }
             }
             CssValueComponentAst::Number(number) | CssValueComponentAst::Dimension(number) => {
-                if let Some(value) = try_parse_dimension(number) {
+                if let Some(value) = property_dimension(property, number) {
                     return value;
                 }
             }
@@ -120,6 +120,12 @@ fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValu
                 }
             }
             CssValueComponentAst::String(text) => {
+                // Generated content distinguishes "normal" and "none" as
+                // literal strings from the unquoted CSS keywords. Preserve
+                // delimiters and escapes until parse_content_value runs.
+                if matches!(property, Property::Content) {
+                    return CssValue::Keyword(value.raw.clone());
+                }
                 return CssValue::Keyword(text.clone());
             }
             CssValueComponentAst::Comma

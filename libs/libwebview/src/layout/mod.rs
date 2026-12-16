@@ -28,7 +28,7 @@ use crate::style::{
 use crate::ImageCache;
 
 // Re-export sub-module public items.
-use block::{build_block, build_block_with_budget, build_block_with_forced_outer_width};
+use block::{build_block, build_block_with_forced_outer_width};
 pub use form::{collect_form_positions, FormFieldPos};
 use inline::{layout_inline_content, layout_inline_content_with_pseudo};
 
@@ -64,7 +64,6 @@ pub struct LayoutBox {
     pub link_url: Option<String>,
     pub list_marker: Option<String>,
     pub list_marker_inside: bool,
-    pub is_hr: bool,
     /// Image source URL for `<img>` elements.
     pub image_src: Option<String>,
     pub image_width: Option<i32>,
@@ -367,6 +366,33 @@ pub struct Edges {
 // ---------------------------------------------------------------------------
 
 impl LayoutBox {
+    /// Share the renderer’s stacking order with hit testing. The layout tree
+    /// stays in document order, which the inline and flex layout passes need.
+    pub(crate) fn paint_children(&self) -> impl DoubleEndedIterator<Item = &LayoutBox> {
+        fn phase(b: &LayoutBox) -> (u8, i32) {
+            if b.creates_stacking_context && !b.z_index_auto {
+                (if b.z_index < 0 { 0 } else { 3 }, b.z_index)
+            } else if b.is_positioned || b.is_out_of_flow || b.is_fixed {
+                (2, 0)
+            } else {
+                (1, 0)
+            }
+        }
+        let children = &self.children;
+        // Already-sorted lists (including text runs) need no allocation.
+        let order = if children.len() > 1
+            && children.iter().any(|b| b.creates_stacking_context)
+            && children.windows(2).any(|p| phase(&p[0]) > phase(&p[1]))
+        {
+            let mut ids: Vec<_> = (0..children.len()).collect();
+            ids.sort_unstable_by_key(|&i| (phase(&children[i]), i));
+            Some(ids)
+        } else {
+            None
+        };
+        (0..children.len()).map(move |i| &children[order.as_ref().map_or(i, |ids| ids[i])])
+    }
+
     pub(super) fn new(node_id: Option<NodeId>, box_type: BoxType) -> Self {
         LayoutBox {
             node_id,
@@ -395,7 +421,6 @@ impl LayoutBox {
             link_url: None,
             list_marker: None,
             list_marker_inside: false,
-            is_hr: false,
             image_src: None,
             image_width: None,
             image_height: None,
@@ -640,7 +665,12 @@ pub(super) fn inherited_link(dom: &Dom, node_id: NodeId) -> Option<String> {
 
 /// Returns `(marker_string, inside)` for a `<li>` node.
 /// `inside` is true when `list-style-position: inside` is set.
-pub(super) fn list_marker_for(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> Option<String> {
+pub(super) fn list_marker_for(
+    dom: &Dom,
+    node_id: NodeId,
+    style: &ComputedStyle,
+    ordinal: Option<u32>,
+) -> Option<String> {
     if dom.tag(node_id) != Some(Tag::Li) {
         return None;
     }
@@ -658,7 +688,7 @@ pub(super) fn list_marker_for(dom: &Dom, node_id: NodeId, style: &ComputedStyle)
         | ListStyle::UpperLatin
         | ListStyle::LowerRoman
         | ListStyle::UpperRoman => {
-            let idx = li_index(dom, node_id);
+            let idx = ordinal.unwrap_or_else(|| li_index(dom, node_id));
             let mut s = String::new();
             match style.list_style {
                 ListStyle::LowerAlpha | ListStyle::LowerLatin => format_alpha(&mut s, idx, false),
@@ -687,12 +717,7 @@ fn li_index(dom: &Dom, node_id: NodeId) -> u32 {
     let Some(parent) = dom.get(node_id).parent else {
         return 1;
     };
-    // Honour the `start` attribute on the parent <ol>.
-    let start: u32 = dom
-        .attr(parent, "start")
-        .and_then(|s| s.parse::<i32>().ok())
-        .map(|v| v.max(1) as u32)
-        .unwrap_or(1);
+    let start = list_start(dom, parent);
     let mut idx = start;
     for &sib in &dom.get(parent).children {
         if sib == node_id {
@@ -703,6 +728,13 @@ fn li_index(dom: &Dom, node_id: NodeId) -> u32 {
         }
     }
     idx
+}
+
+fn list_start(dom: &Dom, parent: NodeId) -> u32 {
+    dom.attr(parent, "start")
+        .and_then(|s| s.parse::<i32>().ok())
+        .map(|v| v.max(1) as u32)
+        .unwrap_or(1)
 }
 
 fn format_decimal(out: &mut String, mut n: u32) {
@@ -876,24 +908,19 @@ pub(super) fn image_dimensions(
     max_width: i32,
     images: &ImageCache,
 ) -> (i32, i32) {
-    // Get natural dimensions from image cache (actual decoded image size).
-    let src = dom.image_url(node_id);
-    let natural = src
-        .as_deref()
-        .and_then(|s| images.get_ref(s))
-        .map(|e| (e.width.min(65535) as i32, e.height.min(65535) as i32));
-
-    // HTML attributes override natural size; fall back to natural; then 300x150.
-    let w = dom
-        .attr(node_id, "width")
-        .and_then(parse_attr_int)
-        .or(natural.map(|(w, _)| w))
-        .unwrap_or(300);
-    let h = dom
-        .attr(node_id, "height")
-        .and_then(parse_attr_int)
-        .or(natural.map(|(_, h)| h))
-        .unwrap_or(150);
+    let natural = dom.image_source(node_id).and_then(|src| {
+        let image = images.get_ref(src.url)?;
+        Some((src.css_px(image.width), src.css_px(image.height)))
+    });
+    let attr_w = dom.attr(node_id, "width").and_then(parse_attr_int);
+    let attr_h = dom.attr(node_id, "height").and_then(parse_attr_int);
+    let (w, h) = match (attr_w, attr_h, natural) {
+        (Some(w), Some(h), _) => (w, h),
+        (Some(w), None, Some((nw, nh))) => (w, scaled_image_dimension(w, nh, nw)),
+        (None, Some(h), Some((nw, nh))) => (scaled_image_dimension(h, nw, nh), h),
+        (None, None, Some(size)) => size,
+        _ => (attr_w.unwrap_or(300), attr_h.unwrap_or(150)),
+    };
 
     // Scale down proportionally if wider than container.
     if w > max_width && max_width > 0 && w > 0 {
@@ -902,6 +929,11 @@ pub(super) fn image_dimensions(
     } else {
         (w, h)
     }
+}
+
+fn scaled_image_dimension(size: i32, numerator: i32, divisor: i32) -> i32 {
+    ((size as i64 * numerator as i64 + divisor as i64 / 2) / divisor.max(1) as i64).clamp(1, 65535)
+        as i32
 }
 
 /// Parse a positive integer from an HTML attribute value.
@@ -1029,6 +1061,39 @@ fn resolve_form_control_width(
     fallback.max(1)
 }
 
+fn button_uses_native_control(dom: &Dom, node_id: NodeId) -> bool {
+    // Modern sites style even text-only <button>s through classes. Treating
+    // those as fixed native controls gives them the wrong intrinsic height and
+    // ignores CSS padding/line-height (CoreVM nav, Speedometer start button).
+    if dom
+        .attr(node_id, "class")
+        .is_some_and(|class| !class.trim().is_empty())
+        || dom
+            .attr(node_id, "style")
+            .is_some_and(|style| !style.trim().is_empty())
+    {
+        return false;
+    }
+
+    let children = &dom.get(node_id).children;
+    if children.is_empty() {
+        return true;
+    }
+    let mut saw_nonempty_text = false;
+    for &cid in children {
+        match &dom.get(cid).node_type {
+            crate::dom::NodeType::Comment(_) => continue,
+            crate::dom::NodeType::Text(t) => {
+                if !t.trim().is_empty() {
+                    saw_nonempty_text = true;
+                }
+            }
+            crate::dom::NodeType::Element { .. } => return false,
+        }
+    }
+    saw_nonempty_text
+}
+
 pub(super) fn intrinsic_form_control_width(
     dom: &Dom,
     styles: &[ComputedStyle],
@@ -1107,7 +1172,7 @@ pub(super) fn intrinsic_form_control_width(
                 ),
             }
         }
-        Tag::Button => {
+        Tag::Button if button_uses_native_control(dom, node_id) => {
             let text = dom.visible_text_content(node_id);
             let label = text.trim();
             let label = if label.is_empty() { "Button" } else { label };
@@ -1267,8 +1332,7 @@ fn walk_counters(
         }
     }
 
-    let children: Vec<NodeId> = dom.get(node_id).children.iter().copied().collect();
-    for child in children {
+    for &child in &dom.get(node_id).children {
         walk_counters(dom, styles, child, state, cv, node_limit);
     }
 }
@@ -1381,22 +1445,19 @@ pub fn layout_with_budget(
     // markers/generated content may finalize a little later once the deferred
     // full layout catches up.
     if style_budget_nodes.is_none() {
-        let cv = compute_counter_values_budgeted(dom, styles, style_budget_nodes);
-        let n = pseudo.before.len();
-        for id in 0..n {
-            if let Some(ref mut ps) = pseudo.before[id] {
-                if let Some(ref text) = ps.content.clone() {
-                    if text.contains('\x01') {
-                        ps.content = Some(resolve_counters_in_content(text, id, &cv));
-                    }
-                }
-            }
-            if let Some(ref mut ps) = pseudo.after[id] {
-                if let Some(ref text) = ps.content.clone() {
-                    if text.contains('\x01') {
-                        ps.content = Some(resolve_counters_in_content(text, id, &cv));
-                    }
-                }
+        let mut counters = None;
+        for entries in [&mut pseudo.before, &mut pseudo.after] {
+            for (id, slot) in entries.iter_mut().enumerate() {
+                let Some(style) = slot else { continue };
+                let Some(text) = style.content.as_deref().filter(|s| s.contains('\x01')) else {
+                    continue;
+                };
+                // A document without counter() references needs no DOM walk
+                // or per-node snapshots of the counter state.
+                let cv = counters
+                    .get_or_insert_with(|| compute_counter_values_budgeted(dom, styles, None));
+                let resolved = resolve_counters_in_content(text, id, cv);
+                alloc::sync::Arc::make_mut(style).content = Some(resolved);
             }
         }
     }
@@ -1437,10 +1498,20 @@ pub fn layout_with_budget(
     } else {
         html_bg_color
     };
+    // The body replaces the normal block box at the root. Carry its image
+    // and positioning onto that box just as we do for the canvas color.
+    let canvas = if body_bg_color == 0 && matches!(style.background_image, crate::style::BackgroundImageVal::None) {
+        html_style.unwrap_or(style)
+    } else {
+        style
+    };
+    root.background_image = canvas.background_image.clone();
+    root.background_size = canvas.background_size;
+    root.background_repeat = canvas.background_repeat;
+    root.background_clip = canvas.background_clip;
+    root.background_position_x = canvas.background_position_x;
+    root.background_position_y = canvas.background_position_y;
     root.mask_image = style.mask_image.clone();
-    root.background_clip = style.background_clip;
-    root.background_position_x = style.background_position_x;
-    root.background_position_y = style.background_position_y;
     root.mask_size = style.mask_size;
     root.mask_repeat = style.mask_repeat;
     root.mask_clip = style.mask_clip;
@@ -1480,8 +1551,7 @@ pub fn layout_with_budget(
         0
     };
 
-    let children = &dom.get(body_id).children;
-    let child_ids: Vec<NodeId> = children.iter().copied().collect();
+    let child_ids = &dom.get(body_id).children;
     crate::debug_surf!(
         "[layout] body has {} direct children, content_width={}",
         child_ids.len(),
@@ -1494,7 +1564,7 @@ pub fn layout_with_budget(
             dom,
             styles,
             pseudo,
-            &child_ids,
+            child_ids,
             content_width,
             body_definite_h,
             &mut root,
@@ -1507,7 +1577,7 @@ pub fn layout_with_budget(
             dom,
             styles,
             pseudo,
-            &child_ids,
+            child_ids,
             content_width,
             &mut root,
             images,
@@ -1524,7 +1594,7 @@ pub fn layout_with_budget(
             dom,
             styles,
             pseudo,
-            &child_ids,
+            child_ids,
             content_width,
             &mut root,
             body_id,
@@ -2008,6 +2078,10 @@ pub(super) fn layout_children_ex_with_budget(
     // Collect absolutely/fixed-positioned children to lay out after normal flow.
     let mut deferred_abs: Vec<(NodeId, i32, i32, i32, i32)> = Vec::new();
 
+    // Advance monotonically over all list items, including hidden ones.
+    // Other entry points (isolated relayout, grid) use the sibling scan.
+    let mut list_cursor = 0;
+    let mut list_ordinal = 0;
     let mut i = 0;
     while i < child_ids.len() {
         if layout_budget_bottom
@@ -2030,12 +2104,12 @@ pub(super) fn layout_children_ex_with_budget(
         // HTML parser stores SVG inner markup as a raw Text node.  Promoting
         // that text would render it as visible characters on the page.
         if style.display == Display::Contents && dom.tag(cid) != Some(Tag::Svg) {
-            let grandchildren: Vec<NodeId> = dom.get(cid).children.iter().copied().collect();
+            let grandchildren = &dom.get(cid).children;
             let h = layout_children(
                 dom,
                 styles,
                 pseudo,
-                &grandchildren,
+                grandchildren,
                 flow_width,
                 parent,
                 cid,
@@ -2222,7 +2296,22 @@ pub(super) fn layout_children_ex_with_budget(
                 } else {
                     cursor_y + collapsed - prev_margin_bottom
                 };
-                build_block_with_budget(
+                let ordinal = if dom.tag(cid) == Some(Tag::Li)
+                    && core::ptr::eq(child_ids, dom.get(_parent_node).children.as_slice())
+                {
+                    if list_cursor == 0 {
+                        list_ordinal = list_start(dom, _parent_node);
+                    }
+                    for &skipped in &child_ids[list_cursor..i] {
+                        list_ordinal += (dom.tag(skipped) == Some(Tag::Li)) as u32;
+                    }
+                    list_cursor = i + 1;
+                    list_ordinal += 1;
+                    Some(list_ordinal - 1)
+                } else {
+                    None
+                };
+                block::build_block_internal(
                     dom,
                     styles,
                     pseudo,
@@ -2233,6 +2322,9 @@ pub(super) fn layout_children_ex_with_budget(
                     parent_height,
                     abs_y + child_y,
                     layout_budget_bottom,
+                    None,
+                    None,
+                    ordinal,
                 )
             };
 
@@ -2327,12 +2419,19 @@ pub(super) fn layout_children_ex_with_budget(
             // OOF children — that path resolves the proper containing block
             // (padding box of the nearest positioned ancestor).
             let run_start = i;
-            let mut inline_ids: Vec<NodeId> = Vec::new();
+            let mut filtered = Vec::new();
+            let mut chunk_start = run_start;
             let oof_static_x = bw + parent.padding.left;
             let oof_static_w = flow_width.max(0);
             while i < child_ids.len() {
                 let sid = child_ids[i];
                 let ss = &styles[sid];
+                if ss.display == Display::None
+                    || matches!(ss.position, Position::Absolute | Position::Fixed)
+                {
+                    filtered.extend_from_slice(&child_ids[chunk_start..i]);
+                    chunk_start = i + 1;
+                }
                 if ss.display == Display::None {
                     i += 1;
                     continue;
@@ -2345,9 +2444,14 @@ pub(super) fn layout_children_ex_with_budget(
                 if is_block_level(dom, sid, ss) {
                     break;
                 }
-                inline_ids.push(sid);
                 i += 1;
             }
+            let inline_ids = if filtered.is_empty() {
+                &child_ids[chunk_start..i]
+            } else {
+                filtered.extend_from_slice(&child_ids[chunk_start..i]);
+                &filtered[..]
+            };
 
             // CSS §9.2.1: Whitespace-only text nodes between block-level siblings do NOT
             // generate boxes and must not advance the block cursor.
@@ -2373,6 +2477,7 @@ pub(super) fn layout_children_ex_with_budget(
                         return true;
                     }
                     match &dom.get(nid).node_type {
+                        crate::dom::NodeType::Comment(_) => true,
                         crate::dom::NodeType::Text(t) => {
                             t.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
                         }
@@ -2405,7 +2510,7 @@ pub(super) fn layout_children_ex_with_budget(
                 });
 
             let before_inline_ps = if is_first_run && _parent_node < pseudo.before.len() {
-                pseudo.before[_parent_node].as_ref().filter(|ps| {
+                pseudo.before[_parent_node].as_deref().filter(|ps| {
                     !matches!(
                         ps.display,
                         Display::Block
@@ -2421,7 +2526,7 @@ pub(super) fn layout_children_ex_with_budget(
                 None
             };
             let after_inline_ps = if is_last_run && _parent_node < pseudo.after.len() {
-                pseudo.after[_parent_node].as_ref().filter(|ps| {
+                pseudo.after[_parent_node].as_deref().filter(|ps| {
                     !matches!(
                         ps.display,
                         Display::Block
@@ -2437,11 +2542,11 @@ pub(super) fn layout_children_ex_with_budget(
                 None
             };
 
-            let line_boxes = layout_inline_content_with_pseudo(
+            let mut line_boxes = layout_inline_content_with_pseudo(
                 dom,
                 styles,
                 pseudo,
-                &inline_ids,
+                inline_ids,
                 inline_avail,
                 bw + parent.padding.left + li,
                 images,
@@ -2451,9 +2556,8 @@ pub(super) fn layout_children_ex_with_budget(
                 before_inline_ps,
                 after_inline_ps,
             );
-            for lb in line_boxes {
-                let h = lb.height;
-                let mut placed = lb;
+            for placed in &mut line_boxes {
+                let h = placed.height;
                 if flow_width > 0 && placed.width > flow_width {
                     let overflow = placed.width - flow_width;
                     let correction = match parent_align {
@@ -2470,7 +2574,11 @@ pub(super) fn layout_children_ex_with_budget(
                 }
                 placed.y = cursor_y;
                 cursor_y += h;
-                parent.children.push(placed);
+            }
+            if parent.children.is_empty() {
+                parent.children = line_boxes;
+            } else {
+                parent.children.extend(line_boxes);
             }
             prev_margin_bottom = 0;
             if layout_budget_bottom
@@ -3001,12 +3109,12 @@ fn measure_min_content(
         let bold = matches!(st.font_weight, crate::style::FontWeight::Bold);
         let italic = matches!(st.font_style, crate::style::FontStyleVal::Italic);
         let mut max_w = 0i32;
+        let custom_font_id = st
+            .font_family
+            .as_ref()
+            .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+            .unwrap_or(0);
         for word in text.split_whitespace() {
-            let custom_font_id = st
-                .font_family
-                .as_ref()
-                .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
-                .unwrap_or(0);
             let (w, _) = measure_text(word, fs, custom_font_id, bold, italic);
             if w > max_w {
                 max_w = w;
@@ -3119,6 +3227,7 @@ fn measure_abs_auto_width(
         + style.border_width * 2;
 
     match &dom.get(node_id).node_type {
+        crate::dom::NodeType::Comment(_) => return 0,
         crate::dom::NodeType::Text(text) => {
             let measured = trim_leading_ascii_ws(text);
             if measured.trim().is_empty() {
@@ -3145,7 +3254,23 @@ fn measure_abs_auto_width(
         crate::dom::NodeType::Element { .. } => {}
     }
 
-    let children: Vec<NodeId> = dom.get(node_id).children.iter().copied().collect();
+    // Replaced elements get their intrinsic width from the resource, not
+    // from ordinary flow children. A script-built SVG can have thousands of
+    // paths but contributes no measurable HTML text.
+    let intrinsic = match dom.tag(node_id) {
+        Some(Tag::Svg) => Some(svg_intrinsic_dimensions(dom, images, node_id).0.saturating_add(pad_border)),
+        Some(Tag::Img) => Some(image_dimensions(dom, node_id, max_width, images).0.saturating_add(pad_border)),
+        Some(Tag::Canvas | Tag::Iframe) => Some(
+            dom.attr(node_id, "width").and_then(parse_attr_int).unwrap_or(300)
+                .saturating_add(pad_border),
+        ),
+        _ => None,
+    };
+    if let Some(width) = intrinsic {
+        return width.min(max_width).max(1);
+    }
+
+    let children = &dom.get(node_id).children;
     let is_row_flex = matches!(style.display, Display::Flex | Display::InlineFlex)
         && matches!(
             style.flex_direction,
@@ -3154,7 +3279,7 @@ fn measure_abs_auto_width(
     let mut content_w = 0;
     let mut count = 0;
 
-    for cid in children {
+    for &cid in children {
         let child_style = &styles[cid];
         if child_style.display == Display::None
             || matches!(child_style.position, Position::Absolute | Position::Fixed)

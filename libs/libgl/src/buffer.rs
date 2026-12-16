@@ -12,8 +12,42 @@ pub struct GlBuffer {
     pub usage: GLenum,
     /// GPU-side virgl resource ID for persistent VBO (0 = not uploaded).
     pub gpu_res_id: u32,
-    /// Size in bytes currently allocated on GPU (to detect re-upload needs).
-    pub gpu_size: u32,
+    gpu_index: bool,
+}
+
+impl GlBuffer {
+    pub fn resident(
+        &mut self, index: bool, stride: u32, upload: extern "C" fn(*const u8, u32, u32) -> u32,
+    ) -> u32 {
+        if self.usage != GL_STATIC_DRAW || self.data.is_empty() || self.data.len() > u32::MAX as usize {
+            return 0;
+        }
+        // A GL name can switch between ARRAY_BUFFER and ELEMENT_ARRAY_BUFFER.
+        // Host resources have a bind type, so recreate them in that case.
+        if self.gpu_index != index {
+            self.invalidate_gpu_copy();
+            self.gpu_index = index;
+        }
+        if self.gpu_res_id == 0 {
+            self.gpu_res_id = upload(self.data.as_ptr(), self.data.len() as u32, stride);
+        }
+        self.gpu_res_id
+    }
+
+    fn invalidate_gpu_copy(&mut self) {
+        let handle = core::mem::take(&mut self.gpu_res_id);
+        if handle != 0 {
+            if let Some(destroy) = crate::drv_loader::drv().and_then(|d| d.drv_destroy_vbo) {
+                destroy(handle);
+            }
+        }
+    }
+}
+
+impl Drop for GlBuffer {
+    fn drop(&mut self) {
+        self.invalidate_gpu_copy();
+    }
 }
 
 /// Storage for all buffer objects.
@@ -45,7 +79,7 @@ impl BufferStore {
                 data: Vec::new(),
                 usage: GL_STATIC_DRAW,
                 gpu_res_id: 0,
-                gpu_size: 0,
+                gpu_index: false,
             });
             ids[i] = id;
         }
@@ -81,17 +115,17 @@ impl BufferStore {
             buf.data.extend_from_slice(data);
             buf.usage = usage;
             // Mark GPU resource as stale — will be re-uploaded on next draw
-            buf.gpu_res_id = 0;
-            buf.gpu_size = 0;
+            buf.invalidate_gpu_copy();
         }
     }
 
     /// Update a sub-region of a buffer (glBufferSubData).
     pub fn buffer_sub_data(&mut self, id: u32, offset: usize, data: &[u8]) {
         if let Some(buf) = self.get_mut(id) {
-            let end = offset + data.len();
-            if end <= buf.data.len() {
+            let Some(end) = offset.checked_add(data.len()) else { return; };
+            if end <= buf.data.len() && !data.is_empty() {
                 buf.data[offset..end].copy_from_slice(data);
+                buf.invalidate_gpu_copy();
             }
         }
     }

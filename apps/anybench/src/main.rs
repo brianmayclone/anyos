@@ -763,8 +763,7 @@ fn build_ui() {
         _ => {}
     });
 
-    let num_cpus = anyos_std::sys::sysinfo(2, &mut [0u8; 4]);
-    let num_cpus = if num_cpus == 0 { 1 } else { num_cpus };
+    let num_cpus = anyos_std::sys::cpu_count();
 
     // ── Tab bar ──
     let tabs_str = format!(
@@ -1957,8 +1956,7 @@ fn run_cli(args: &[String]) {
         i += 1;
     }
 
-    let num_cpus = anyos_std::sys::sysinfo(2, &mut [0u8; 4]);
-    let num_cpus = if num_cpus == 0 { 1 } else { num_cpus };
+    let num_cpus = anyos_std::sys::cpu_count();
     let mut results = BenchResults::empty(mode, num_cpus);
 
     if mode == BenchMode::All || mode == BenchMode::CpuOnly {

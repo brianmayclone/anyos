@@ -5,12 +5,14 @@
 //!
 //! Provides a unified [`NetworkDriver`] trait for NIC drivers (E1000, VirtIO-Net, etc.).
 //! Drivers register dynamically via PCI detection in the HAL.
-//! RX polling remains driver-specific (IRQ-driven, not routed through the trait).
+//! Ethernet IRQs and syscall polling share the primary driver’s ordered RX path.
 
 pub mod ath_wifi;
+mod dma;
 pub mod e1000;
 pub mod igc;
 pub mod iwl_wifi;
+mod rtl_ring;
 pub mod rtl8125;
 pub mod rtl8168;
 pub mod rtl8188eu;
@@ -150,7 +152,7 @@ pub fn wifi_transmit(data: &[u8]) -> bool {
 
 /// Check if a WiFi driver is registered.
 pub fn wifi_available() -> bool {
-    WIFI.lock().is_some()
+    crate::net::wifi::available() && WIFI.lock().is_some()
 }
 
 // ── HAL integration ─────────────────────────────────────────────────────────

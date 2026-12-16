@@ -164,15 +164,17 @@ pub fn exec_current_process(data: &[u8], args: &str) -> &'static str {
     // Map DLLs into new address space
     crate::task::dll::map_all_dlls_into(new_pd);
 
-    // Update thread metadata (PD, brk, FPU reset, mmap reset)
-    crate::task::scheduler::exec_update_thread(tid, new_pd, result.brk, result.user_pages);
-
     // Set new args (clear old args first)
     crate::task::scheduler::set_thread_args(tid, args);
 
     // Rekey environment from old PD to new PD (move entries in-place)
     crate::task::env::rekey_env(old_pd.0, new_pd.0);
 
+    // A context switch saves the hardware CR3 back into thread.context.
+    // Publish the new page table with interrupts off until it is active,
+    // otherwise preemption can restore the old (soon freed) page directory.
+    crate::arch::hal::save_and_disable_interrupts();
+    crate::task::scheduler::exec_update_thread(tid, new_pd, result.brk, result.user_pages);
     // Switch page table to new address space and destroy old one
     unsafe {
         #[cfg(target_arch = "x86_64")]
@@ -181,12 +183,10 @@ pub fn exec_current_process(data: &[u8], args: &str) -> &'static str {
                 Some(cr3) if cr3 != 0 => cr3,
                 _ => new_pd.as_u64(),
             };
-            core::arch::asm!("cli", options(nomem, nostack));
             core::arch::asm!("mov cr3, {}", in(reg) new_cr3);
         }
         #[cfg(target_arch = "aarch64")]
         {
-            core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
             core::arch::asm!("msr ttbr0_el1, {}", in(reg) new_pd.as_u64(), options(nomem, nostack));
             core::arch::asm!("isb", options(nomem, nostack));
         }

@@ -11,6 +11,7 @@ const CMD_CREATE_WINDOW: u32 = 0x1001;
 const CMD_DESTROY_WINDOW: u32 = 0x1002;
 const CMD_PRESENT: u32 = 0x1003;
 const CMD_SET_TITLE: u32 = 0x1004;
+const CMD_TITLE_PART: u32 = 0x1037;
 const CMD_MOVE_WINDOW: u32 = 0x1005;
 const CMD_SET_MENU: u32 = 0x1006;
 const CMD_ADD_STATUS_ICON: u32 = 0x1007;
@@ -36,6 +37,7 @@ const RESP_WINDOW_CREATED: u32 = 0x2001;
 const RESP_VRAM_WINDOW_CREATED: u32 = 0x2004;
 const RESP_VRAM_WINDOW_FAILED: u32 = 0x2005;
 const RESP_WINDOW_POS: u32 = 0x2006;
+const RESP_STATUS_ICON: u32 = 0x2007;
 const RESP_CLIPBOARD_DATA: u32 = 0x2010;
 const RESP_FULLSCREEN_ENTERED: u32 = 0x2020;
 const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
@@ -47,6 +49,7 @@ static mut PENDING_EVENTS: [[u32; 5]; PENDING_EVENT_CAP] = [[0; 5]; PENDING_EVEN
 static mut PENDING_EVENT_HEAD: usize = 0;
 static mut PENDING_EVENT_LEN: usize = 0;
 static mut REPLY_CHANNEL_ID: u32 = 0;
+static mut REPLY_SUB_ID: u32 = 0;
 
 fn set_reply_channel_id(channel_id: u32) {
     unsafe {
@@ -100,6 +103,20 @@ fn stash_pending_event(event: [u32; 5]) {
             PENDING_EVENT_HEAD = (PENDING_EVENT_HEAD + 1) % PENDING_EVENT_CAP;
         }
     }
+}
+
+/// All windows on the UI thread share a single subscription. Preserve
+/// asynchronous messages across synchronous requests, including a resize
+/// arriving while a second window is being created.
+fn poll_response(sub_id: u32, response: &mut [u32;5]) -> bool {
+    while syscall::evt_chan_poll(reply_channel_id(), sub_id, response) {
+        if response[0] >= 0x3000 || response[0] < 0x1000 {
+            stash_pending_event(*response);
+        } else {
+            return true;
+        }
+    }
+    false
 }
 
 fn pending_event_matches(event: &[u32; 5], window_id: u32) -> bool {
@@ -365,6 +382,7 @@ extern "C" fn export_init(out_sub_id: *mut u32) -> u32 {
     let sub_id = syscall::evt_chan_subscribe(reply_channel_id, 0);
     set_reply_channel_id(reply_channel_id);
     unsafe {
+        REPLY_SUB_ID = sub_id;
         *out_sub_id = sub_id;
     }
 
@@ -434,7 +452,7 @@ extern "C" fn export_create_window(
     let mut response = [0u32; 5];
     for _ in 0..400 {
         // Drain entire queue looking for our response
-        while syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut response) {
+        while poll_response(sub_id, &mut response) {
             if response[0] == RESP_WINDOW_CREATED && response[3] == tid {
                 let window_id = response[1];
                 unsafe {
@@ -442,11 +460,6 @@ extern "C" fn export_create_window(
                     *out_surface = shm_addr as *mut u32;
                 }
                 return window_id;
-            }
-            // Not our response. Keep input/frame events available for callers
-            // that poll through this client after the synchronous create call.
-            if response[0] >= 0x3000 || response[0] < 0x1000 {
-                stash_pending_event(response);
             }
         }
         syscall::sleep(5);
@@ -499,8 +512,7 @@ extern "C" fn export_poll_event(
 
     // Drain the subscription queue until we find an event for our window
     // or a broadcast event (theme change, etc.).
-    // Non-matching events (for other windows) are discarded from OUR copy
-    // of the queue — each subscriber has an independent queue, so this is safe.
+    // Keep events for other windows sharing our subscription.
     while syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut tmp) {
         if tmp[0] >= 0x3000 && tmp[1] == window_id {
             // Window-specific event (mouse, key, resize, etc.)
@@ -511,7 +523,9 @@ extern "C" fn export_poll_event(
             unsafe { *buf = tmp; }
             return 1;
         }
-        // Not for our window — discard and try the next event
+        if tmp[0] >= 0x3000 {
+            stash_pending_event(tmp);
+        }
     }
     0
 }
@@ -522,7 +536,31 @@ extern "C" fn export_set_title(
     title_ptr: *const u8,
     title_len: u32,
 ) {
-    // Pack title bytes into 3 u32 words (max 12 chars)
+    if title_len != 0 && title_ptr.is_null() {
+        return;
+    }
+    // Preserve the single-event path for short captions. A longer UTF-8 title
+    // is published only on receipt of its final chunk. No SHM or sleep needed.
+    if title_len > 12 {
+        let bytes = unsafe { core::slice::from_raw_parts(title_ptr, title_len.min(256) as usize) };
+        let mut len = bytes.len();
+        if title_len > 256 {
+            while len != 0 && core::str::from_utf8(&bytes[..len]).is_err() {
+                len -= 1;
+            }
+        }
+        for (i, chunk) in bytes[..len].chunks(8).enumerate() {
+            let mut payload = [0; 8];
+            payload[..chunk.len()].copy_from_slice(chunk);
+            let meta = ((len as u32) << 16) | (i as u32 * 8);
+            let cmd = [CMD_TITLE_PART, window_id, meta,
+                u32::from_le_bytes(payload[..4].try_into().unwrap()),
+                u32::from_le_bytes(payload[4..].try_into().unwrap())];
+            syscall::evt_chan_emit(channel_id, &cmd);
+        }
+        return;
+    }
+    // Pack title bytes into 3 u32 words (max 12 bytes)
     let mut packed = [0u32; 3];
     let len = (title_len as usize).min(12);
     for i in 0..len {
@@ -637,13 +675,22 @@ extern "C" fn export_add_status_icon(channel_id: u32, icon_id: u32, pixels: *con
         core::ptr::copy_nonoverlapping(pixels, dst, 256);
     }
 
-    // Send CMD_ADD_STATUS_ICON: [CMD, app_tid, icon_id, shm_id, 0]
+    // Startup can delay the compositor by several frames. Keep the mapping
+    // alive until the exact transfer is acknowledged. Other window events
+    // are preserved by poll_response. Bound the wait if the server exits.
     let tid = syscall::get_tid();
-    let cmd: [u32; 5] = [CMD_ADD_STATUS_ICON, tid, icon_id, shm_id, 0];
+    let sub_id = unsafe { REPLY_SUB_ID };
+    let cmd: [u32; 5] = [CMD_ADD_STATUS_ICON, tid, icon_id, shm_id, 1];
     syscall::evt_chan_emit(channel_id, &cmd);
-
-    // Wait for compositor to read the SHM, then free it
-    syscall::sleep(32);
+    let mut response = [0; 5];
+    'wait: for _ in 0..400 {
+        while poll_response(sub_id, &mut response) {
+            if response[..4] == [RESP_STATUS_ICON, tid, icon_id, shm_id] {
+                break 'wait;
+            }
+        }
+        syscall::sleep(5);
+    }
     syscall::shm_unmap(shm_id);
     syscall::shm_destroy(shm_id);
 }
@@ -714,6 +761,16 @@ extern "C" fn export_tray_poll_event(
     sub_id: u32,
     buf: *mut [u32; 5],
 ) -> u32 {
+    // The unfiltered event loop dispatches to all windows. Keep arrival
+    // order by draining events stashed during synchronous operations first.
+    unsafe {
+        if PENDING_EVENT_LEN != 0 {
+            *buf = PENDING_EVENTS[PENDING_EVENT_HEAD];
+            PENDING_EVENT_HEAD = (PENDING_EVENT_HEAD + 1) % PENDING_EVENT_CAP;
+            PENDING_EVENT_LEN -= 1;
+            return 1;
+        }
+    }
     let mut tmp = [0u32; 5];
     if syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut tmp) {
         unsafe { *buf = tmp; }
@@ -776,7 +833,7 @@ extern "C" fn export_get_clipboard(
     // Poll for RESP_CLIPBOARD_DATA
     let mut response = [0u32; 5];
     for _ in 0..50 {
-        while syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut response) {
+        while poll_response(sub_id, &mut response) {
             if response[0] == RESP_CLIPBOARD_DATA && response[4] == tid {
                 let comp_shm_id = response[1];
                 let result_len = response[2];
@@ -842,7 +899,7 @@ extern "C" fn export_create_vram_window(
     // Poll for response
     let mut response = [0u32; 5];
     for _ in 0..100 {
-        while syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut response) {
+        while poll_response(sub_id, &mut response) {
             if response[3] == tid {
                 if response[0] == RESP_VRAM_WINDOW_CREATED {
                     let window_id = response[1];
@@ -862,7 +919,6 @@ extern "C" fn export_create_vram_window(
                     return 0; // VRAM allocation failed
                 }
             }
-            // Not our response — discard
         }
         syscall::sleep(5);
     }
@@ -969,7 +1025,7 @@ extern "C" fn export_get_window_position(
     // Poll for RESP_WINDOW_POS
     let mut response = [0u32; 5];
     for _ in 0..50 {
-        while syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut response) {
+        while poll_response(sub_id, &mut response) {
             if response[0] == RESP_WINDOW_POS && response[4] == tid {
                 unsafe {
                     *out_x = response[2] as i32;
@@ -1018,7 +1074,7 @@ extern "C" fn export_request_fullscreen(
     // Poll for RESP_FULLSCREEN_ENTERED
     let mut response = [0u32; 5];
     for _ in 0..100 {
-        while syscall::evt_chan_poll(reply_channel_id(), sub_id, &mut response) {
+        while poll_response(sub_id, &mut response) {
             if response[0] == RESP_FULLSCREEN_ENTERED && response[1] == window_id {
                 let packed_size = response[2];
                 let w = packed_size >> 16;

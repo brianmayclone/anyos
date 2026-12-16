@@ -1,0 +1,174 @@
+# Win32 desktop tests with external programs
+
+Build the x86-64 anyOS UEFI kernel, system tools and sysroot with CMake and
+Ninja. Run this from the source directory with one or more local, trusted
+x86-64 PE32+ GUI executables. The runner needs Python 3, Pillow, QEMU,
+OVMF and the normal anyOS first-login desktop with the German keymap.
+KVM is the default. Use `--memory-mib` to change the 1536 MiB guest RAM
+allocation, `--tcg` for software emulation, `--ovmf` for a
+different firmware path or `--build` for a separate CMake output directory.
+
+```sh
+python3 tests/compat/windows_apps.py --file-dialogs --documents \
+    --notepad /path/to/notepad.exe \
+    --calculator /path/to/calc.exe \
+    --wordpad /path/to/wordpad.exe
+```
+
+`--file-dialogs` and `--documents` run independently or together.
+Add `--wide-documents` to test a longer UTF-16LE document and
+`--guard-documents` to test rejected content. These optional cases
+build a standalone console PE from `windows_document.c` using
+`clang`, `llvm-dlltool` and `lld-link`. No Windows SDK is required.
+
+The runner validates PE type and architecture, prints the SHA-256 hashes
+and copies the supplied files into a temporary copy of the sysroot. Each
+program gets a new offline VM snapshot, a fresh `wxe init` and a launch via
+`wxe run`. The external files stay outside the source tree and normal disk
+image. Screenshots, serial logs and the image build log remain in the
+printed `windows-*` directory. The disposable disk is deleted on exit.
+
+* Both editors must draw visible text across two lines, erase it with
+  Backspace and return to the initial contents within a caret-width tolerance.
+* With `--file-dialogs` each editor starts without a document. The test
+  types `probe`, presses Ctrl+S and enters the name of an existing
+  `/zzx.txt`. Enter must accept the default **No** in the overwrite prompt
+  and preserve the unsaved edit. A second Ctrl+S saves to `/picked.txt`.
+  The test accepts WordPad's plain-text warning. It cancels Ctrl+O with
+  Escape and verifies that the editor is unchanged. Another Ctrl+O moves
+  down the root listing to the last file, `zzx.txt`, and opens it. The
+  test appends `3` and saves with Ctrl+S. After exit, native `hexdump`
+  must read exactly `probe` from `/picked.txt`, `original text3` from
+  `/zzx.txt` and the untouched `original text` from `/wxe.txt`. An early
+  exFAT write to the protected file fails the test. The expected picker
+  order assumes the standard sysroot and these disposable fixtures.
+* With `--documents` each editor must open `/wxe.txt` from its command line.
+  The runner stages `original text` on the disposable disk and sends End,
+  `123`, Ctrl+S and Alt+F4. A separate native `hexdump` checks the saved
+  bytes and exact length. A new editor process must render the same text.
+  The runner selects all, writes `short`, saves and checks all five bytes
+  again. This catches accidental appends and failure to truncate the file.
+  A third launch changes the text to `short4` and sends Alt+F4. The
+  application must show a save prompt. A digit typed during the prompt
+  must not change the document. Escape must restore the edited contents
+  without writing. Alt+F4 and Enter must save all six bytes and exit.
+* With `--wide-documents` each editor opens `/big.txt`, saves with Ctrl+S
+  and exits. A separate PE checks all 14,402 bytes before and after the
+  save, including the byte order mark, 600 lines of `Grüße Welt` and CRLF
+  endings. The test requires the verbose exFAT commit log to confirm a
+  durable write. It attempts to replace the existing file with CREATE_NEW
+  and truncate it through two read-only opens. All three must fail.
+  Separate [NtCreateFile](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile)
+  calls check `FILE_CREATE` on an existing path and `FILE_OVERWRITE` with
+  read-only access. The Win32 and NT disposition values differ.
+  It also checks the narrow and wide CRT arguments independently
+  of the writable command line and verifies a UTF-8 conversion round trip.
+* With `--guard-documents` each editor opens `/long.txt`, containing
+  65,537 ASCII bytes. WordPad also opens `/rich.rtf`. The runner tries to
+  type, presses Ctrl+S and expects a warning dialog. After dismissal and
+  close the probe reads the complete file in 4 KiB blocks and verifies
+  every byte. A write in the verbose exFAT commit log also fails the test.
+* The calculator must clear its display with Escape and show a result for
+  `2 + 2` and Enter that matches a separately entered `4` on the same row.
+  The comparison excludes the expression history above that row.
+* Every process must remain alive while handling input and exit with code
+  zero after Alt+F4. Guest exceptions, kernel panics and selected lock or
+  AHCI timeouts fail the run. The runner attempts all requested programs
+  and exits nonzero if any case fails.
+
+The screen comparisons assume one centered, visible window fitting the
+1024×768 desktop. They test visible editing and a single arithmetic operation.
+The document tests cover plain-text files on exFAT using the programs'
+own Ctrl+S commands. The generated USER32 reads both named and
+numeric [accelerator resources](https://learn.microsoft.com/en-us/windows/win32/menurc/acceltableentry).
+The generated DLL calls the application's window procedure and RichEdit
+[stream callbacks](https://learn.microsoft.com/en-us/windows/win32/api/richedit/ns-richedit-editstream)
+in user mode. Only the text bytes cross into the native widget host.
+
+Use disposable files only. A text control supports up to 65,535 UTF-8 bytes.
+WXE blocks Ctrl+S when an edit control rejects a replacement or a RichEdit
+input stream fails. A successful replacement or control destruction clears
+that control's warning. The shortcut check runs before key delivery, which
+also covers a pending key pressed while loading the document. Direct writes,
+autosave and other application commands remain possible. A failure inside
+the application before text reaches the control can go undetected.
+The picker checks cover single-file plain text through the Unicode Open
+and Save As dialogs. They leave multi-selection, RTF editing, OLE,
+arbitrary code pages and full Unicode editing untested.
+The [WM_CLOSE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close)
+handler in each tested application decides whether to prompt. The host cannot
+guarantee that an arbitrary application checks for unsaved changes. The test
+does not simulate a full disk or a crash during a save.
+
+## External examples exercised
+
+The tests use unmodified binaries supplied separately. No Microsoft
+applications or system DLLs are bundled. These example programs are
+independent Win32 implementations. Runs using different files, such as
+licensed original executables, can require other imports and resources.
+
+| Case | Source | SHA-256 |
+| --- | --- | --- |
+| Notepad | [Wine 10 Notepad](https://github.com/wine-mirror/wine/tree/wine-10.0/programs/notepad), Ubuntu libwine 10.0~repack-12ubuntu1 amd64 | `d81cfbe2a9c1e1e54a72ca69f2fc8000612a14e8da186fa347ededdc6a0b5f0f` |
+| WordPad | [Wine 10 WordPad](https://github.com/wine-mirror/wine/tree/wine-10.0/programs/wordpad), same Ubuntu package | `1cad0e452d75fb2a2b5c709c02414b8014ad633fb022568fc2850e2bf4c215bc` |
+| Calculator | [walidelhajouii/calculator](https://github.com/walidelhajouii/calculator), standalone Windows calculator | `530c0afc7407131b92952d6ad1da36a4608e599b36a7e460728c3a2c31d1953e` |
+
+WXE supplies native controls for plain text and buttons. RichEdit20W
+currently edits plain text only. WordPad's startup uses the primary
+system font and a subset of rebar and combo-box messages. The emulated
+registry, full RichEdit, OLE, owner-drawn widgets and general file
+dialogs remain incomplete. The PE loader initializes static TLS and
+runs the main executable's [process attach callbacks](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#tls-callback-functions)
+in user mode on the initial thread. DLL TLS and detach callbacks remain
+unsupported. C++ programs requiring MSVCP140 or additional VCRUNTIME
+exports can still fail before creating a window.
+
+## Drawing and BMP round trip
+
+Supply the original [MiniPaint 2.2 x64 release](https://github.com/kamil-lll/MiniPaint/releases/tag/v2.2)
+separately. The tested SHA-256 is
+`bfbecb9ff18d19df25e201ffe629abd5d856ceceb98d46bce45a025245a4f9ec`.
+
+```sh
+python3 tests/compat/windows_apps.py --minipaint /path/to/minipaint.exe
+```
+
+The runner sends absolute pointer input over a private QMP socket. It
+draws a continuous freehand stroke, checks the exact blank and restored
+pixels after Undo and Redo, selects red from the palette, draws another
+stroke and saves `/zzz.bmp` in the disposable snapshot. After checking
+the 24-bit BMP length in the exFAT commit log it starts a fresh process,
+opens the last file in the root picker and compares the interior canvas
+pixel by pixel. The test assumes a standard 1024×768 desktop. It leaves
+menus, advanced shape tools, clipboard, WIC image formats, multiple
+windows and saving application preferences untested or unsupported.
+
+The following unit test covers clipping, overlapping copies, selected
+object lifetimes, alpha blending, padded 24-bit rows and DIB orientation.
+Use the generated header from your own WXE build.
+
+```sh
+inc=$(dirname "$(find build -path '*/libwxecore-*/out/font.h' -print -quit)")
+cc -fwrapv -O2 -Wall -Wextra -I"$inc" tests/compat/windows_gdi.c -o build/windows_gdi
+build/windows_gdi
+```
+
+## Host regression test
+
+The same assembly routines used to generate WXE DLLs can be tested on a
+Linux x86-64 host with NASM and a compiler supporting the Win64 ABI.
+
+```sh
+nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/windows_crt.o
+cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/windows_crt.o -o build/windows_crt
+build/windows_crt
+rustc --edition 2021 --test tests/compat/windows_codepage.rs -o build/windows_codepage
+build/windows_codepage
+```
+
+The host assertions exercise string bounds, UTF-16 code units, ordinary
+C-locale decimal conversions, file title lengths, Windows command line
+quoting, ANSI 1252 and UTF-8 conversion, and the Win64 font callback.
+The VM tests exercise Windows syscall bridges such as heap allocation and formatted
+text output. The decimal parser covers ordinary input and does not
+guarantee correct rounding for extreme exponents or long mantissas.

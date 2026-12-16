@@ -38,6 +38,12 @@ pub fn tick_hz() -> u32 {
     1000
 }
 
+pub fn cpu_count() -> u32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(1)
+}
+
 pub fn uptime_ms() -> u32 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()

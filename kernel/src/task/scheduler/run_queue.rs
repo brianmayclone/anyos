@@ -47,23 +47,33 @@ impl RunQueue {
         self.count += 1;
     }
 
-    /// Dequeue the highest-priority thread (front of its FIFO). O(1) via bitmap.
-    pub(super) fn dequeue_highest(&mut self) -> Option<u32> {
-        let p = self.highest_priority()?;
-        let tid = self.levels[p].pop_front()?;
-        if self.levels[p].is_empty() {
-            self.bits[p / 64] &= !(1u64 << (p % 64));
+    /// Inspect each queued TID at most once in priority/FIFO order. A skipped
+    /// entry stays in its original position until its context is safe to use.
+    pub(super) fn find_candidate<T>(
+        &self,
+        mut inspect: impl FnMut(u32) -> Option<T>,
+    ) -> Option<(usize, usize, T)> {
+        for word_index in (0..2).rev() {
+            let mut word = self.bits[word_index];
+            while word != 0 {
+                let bit = 63 - word.leading_zeros() as usize;
+                word &= !(1u64 << bit);
+                let priority = word_index * 64 + bit;
+                for (offset, &tid) in self.levels[priority].iter().enumerate() {
+                    if let Some(candidate) = inspect(tid) {
+                        return Some((priority, offset, candidate));
+                    }
+                }
+            }
         }
-        self.count -= 1;
-        Some(tid)
+        None
     }
 
-    /// Dequeue the lowest-priority thread (used for work stealing).
-    pub(super) fn dequeue_lowest(&mut self) -> Option<u32> {
-        let p = self.lowest_priority()?;
-        let tid = self.levels[p].pop_front()?;
-        if self.levels[p].is_empty() {
-            self.bits[p / 64] &= !(1u64 << (p % 64));
+    /// The caller holds the scheduler lock across inspection and removal.
+    pub(super) fn take_candidate(&mut self, priority: usize, offset: usize) -> Option<u32> {
+        let tid = self.levels[priority].remove(offset)?;
+        if self.levels[priority].is_empty() {
+            self.bits[priority / 64] &= !(1u64 << (priority % 64));
         }
         self.count -= 1;
         Some(tid)
@@ -76,7 +86,7 @@ impl RunQueue {
             return;
         }
         // Only scan non-empty levels (bitmap-guided)
-        let mut remaining = self.bits;
+        let remaining = self.bits;
         for word_idx in 0..2 {
             let mut word = remaining[word_idx];
             while word != 0 {
@@ -89,6 +99,24 @@ impl RunQueue {
                 }
                 if self.levels[p].is_empty() {
                     self.bits[p / 64] &= !(1u64 << (p % 64));
+                }
+            }
+        }
+    }
+
+    /// Remove all members of a terminating subtree in a single pass.
+    pub(super) fn retain(&mut self, keep: impl Fn(u32) -> bool) {
+        for word_index in 0..2 {
+            let mut word = self.bits[word_index];
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                word &= word - 1;
+                let level = &mut self.levels[word_index * 64 + bit];
+                let len = level.len();
+                level.retain(|&tid| keep(tid));
+                self.count -= len - level.len();
+                if level.is_empty() {
+                    self.bits[word_index] &= !(1u64 << bit);
                 }
             }
         }
@@ -107,7 +135,7 @@ impl RunQueue {
     #[cfg(feature = "kunit")]
     pub(super) fn count_tid(&self, tid: u32) -> usize {
         let mut count = 0usize;
-        let mut remaining = self.bits;
+        let remaining = self.bits;
         for word_idx in 0..2 {
             let mut word = remaining[word_idx];
             while word != 0 {
@@ -121,27 +149,5 @@ impl RunQueue {
             }
         }
         count
-    }
-
-    /// Highest priority level that has queued threads.
-    fn highest_priority(&self) -> Option<usize> {
-        if self.bits[1] != 0 {
-            Some(127 - self.bits[1].leading_zeros() as usize)
-        } else if self.bits[0] != 0 {
-            Some(63 - self.bits[0].leading_zeros() as usize)
-        } else {
-            None
-        }
-    }
-
-    /// Lowest priority level that has queued threads.
-    fn lowest_priority(&self) -> Option<usize> {
-        if self.bits[0] != 0 {
-            Some(self.bits[0].trailing_zeros() as usize)
-        } else if self.bits[1] != 0 {
-            Some(64 + self.bits[1].trailing_zeros() as usize)
-        } else {
-            None
-        }
     }
 }

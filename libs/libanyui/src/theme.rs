@@ -141,7 +141,10 @@ static mut LIGHT: ThemeColors = ThemeColors {
 ///
 /// The compositor writes here via `dll::set_dll_u32()`. All apps read the
 /// same page (mapped RO), so theme changes propagate system-wide.
+#[cfg(not(test))]
 const THEME_SHARED_ADDR: *const u32 = 0x0400_000C as *const u32;
+#[cfg(test)]
+const THEME_SHARED_ADDR: *const u32 = core::ptr::addr_of!(CURRENT_THEME_LOCAL);
 
 /// Fallback for when the shared page isn't mapped yet (e.g. during init).
 static mut CURRENT_THEME_LOCAL: u32 = 0;
@@ -438,6 +441,11 @@ const UISYS_SCALE_ADDR: *const u32 = 0x0400_0014 as *const u32;
 
 /// Cached scale factor — refreshed once per frame via `refresh_scale_cache()`.
 static mut CACHED_SCALE: u32 = 100;
+
+#[cfg(test)]
+pub unsafe fn test_scale(percent: u32) {
+    CACHED_SCALE = percent;
+}
 
 /// Refresh the cached scale factor from the shared DLIB page.
 /// Called once per event-loop iteration to avoid repeated volatile reads.

@@ -10,6 +10,11 @@ use crate::task::scheduler;
 pub static SUITE: TestSuite = TestSuite {
     name: "scheduler",
     cases: &[
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "numa_locality",
+            run: crate::memory::physical::test_numa_locality,
+        },
         TestCase {
             name: "tick_counters_start_at_zero",
             run: test_tick_counters_zero,
@@ -77,6 +82,51 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "save_incomplete_thread_not_picked",
             run: test_save_incomplete_not_picked,
+        },
+        TestCase {
+            name: "lone_runnable",
+            run: scheduler::scheduling_tests::lone_runnable,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "contended_ipi",
+            run: scheduler::scheduling_tests::contended_ipi,
+        },
+        TestCase {
+            name: "early_wake",
+            run: scheduler::scheduling_tests::early_wake,
+        },
+        TestCase {
+            name: "skip_incomplete",
+            run: scheduler::scheduling_tests::skip_incomplete,
+        },
+        TestCase {
+            name: "signal_return_cache",
+            run: scheduler::kunit_signal_return_cache,
+        },
+        TestCase {
+            name: "numa_tiebreak",
+            run: scheduler::scheduling_tests::numa_tiebreak,
+        },
+        TestCase {
+            name: "cooperative_group_retirement",
+            run: scheduler::scheduling_tests::cooperative_group_retirement,
+        },
+        TestCase {
+            name: "old_pd_after_switch",
+            run: scheduler::scheduling_tests::old_pd_after_switch,
+        },
+        TestCase {
+            name: "resume_during_switch",
+            run: scheduler::scheduling_tests::resume_during_switch,
+        },
+        TestCase {
+            name: "steal_past_pinned",
+            run: scheduler::scheduling_tests::steal_past_pinned,
+        },
+        TestCase {
+            name: "reject_before_switch",
+            run: scheduler::scheduling_tests::reject_before_switch,
         },
         TestCase {
             name: "reaper_keeps_referenced_kernel_stack",

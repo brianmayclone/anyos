@@ -18,8 +18,8 @@ use crate::simd::Vec4;
 ///
 /// The IR compiler uses SSA-style allocation (no register reuse), so complex
 /// shaders (Phong with 2+ lights, normalize, pow, vec3/vec4 constructors)
-/// can easily need 70–100 registers. 128 provides comfortable headroom.
-pub const MAX_REGS: usize = 128;
+/// can use several hundred registers. The lowering pass enforces this bound.
+pub const MAX_REGS: usize = super::ir::MAX_REGS;
 
 /// Callback for texture sampling.
 pub type TexSampleFn = fn(unit: u32, u: f32, v: f32) -> [f32; 4];
@@ -90,7 +90,20 @@ impl ShaderExec {
         varying_in: Option<&[[f32; 4]]>,
         tex_sample: TexSampleFn,
     ) {
-        for inst in &program.instructions {
+        let mut next = 0;
+        for guard in &program.guards {
+            if guard.start < next { continue; } // nested in a skipped arm
+            for inst in &program.instructions[next..guard.start] {
+                self.exec_inst(inst, attributes, uniforms, varying_in, tex_sample);
+                if self.discarded { return; }
+            }
+            next = if self.regs[guard.condition as usize][0] == 0.0 {
+                guard.end
+            } else {
+                guard.start
+            };
+        }
+        for inst in &program.instructions[next..] {
             self.exec_inst(inst, attributes, uniforms, varying_in, tex_sample);
             if self.discarded {
                 return;

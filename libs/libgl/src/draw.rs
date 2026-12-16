@@ -34,120 +34,53 @@ pub fn draw_elements(
 
 // ── Hardware draw path via drv_loader ──────────────────────────────────
 
-/// Bind all active GL textures to the virgl driver's sampler slots.
-///
-/// Scans the bound program's FS IR for TexSample instructions. If any exist,
-/// iterates the GL texture units and uploads + binds each non-zero texture
-/// to the corresponding virgl sampler slot.
-fn bind_textures_hw(ctx: &GlContext, drv: &drv_loader::GpuDrv) {
-    let upload_fn = match drv.drv_upload_texture {
-        Some(f) => f,
-        None => return,
-    };
-    let bind_fn = match drv.drv_bind_sampler_view {
-        Some(f) => f,
-        None => return,
-    };
+/// Bind every input the fragment program can sample. A predicated texture
+/// fetch may still execute when its result is discarded, so an incomplete
+/// binding must never inherit the previous draw's view (possibly a depth map).
+fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
+    let prog = ctx.shaders.get_program(ctx.current_program).ok_or(GL_INVALID_OPERATION)?;
+    let Some(fs_ir) = &prog.fs_ir else { return Ok(()); };
+    let (slots, count) = crate::compiler::backend_tgsi::sampler_uniforms(fs_ir);
+    if count == 0 { return Ok(()); }
+    let upload = drv.drv_upload_texture.ok_or(GL_INVALID_OPERATION)?;
 
-    // Check if the FS IR uses any TexSample instructions
-    let prog = match ctx.shaders.get_program(ctx.current_program) {
-        Some(p) if p.linked => p,
-        _ => return,
-    };
-    let fs_ir = match &prog.fs_ir {
-        Some(ir) => ir,
-        None => return,
-    };
-    let mut slot_offsets: alloc::vec::Vec<u32> = alloc::vec::Vec::with_capacity(prog.uniforms.len());
-    let mut total_slots = 0u32;
-    for u in &prog.uniforms {
-        slot_offsets.push(total_slots);
-        total_slots += match u.size {
-            16 => 4,
-            9 => 3,
-            _ => 1,
-        };
-    }
-
-    let mut slot_to_sampler_unit: alloc::vec::Vec<Option<u32>> =
-        alloc::vec![None; total_slots as usize];
-    for (i, u) in prog.uniforms.iter().enumerate() {
-        let base = slot_offsets[i] as usize;
-        let slots = match u.size {
-            16 => 4,
-            9 => 3,
-            _ => 1,
-        };
-        if u.name.contains("Texture") || u.name.contains("ShadowMap") || u.name.contains("Sampler") {
-            for j in 0..slots {
-                if base + j < slot_to_sampler_unit.len() {
-                    slot_to_sampler_unit[base + j] = Some(u.sampler_unit.max(0) as u32);
-                }
+    for (slot, &uniform) in slots[..count].iter().enumerate() {
+        let tgsi_slot = slot as u32;
+        // A depth sampler bound to GL unit 7 may occupy TGSI slot 1 or 0.
+        let mut base = 0;
+        let tex_id = prog.uniforms.iter().find_map(|u| {
+            let at = base;
+            base += match u.size { 16 => 4, 9 => 3, _ => 1 };
+            (Some(at) == uniform).then_some(u.sampler_unit as usize)
+        }).and_then(|unit| ctx.bound_textures.get(unit).copied()).unwrap_or(0);
+        let shadow = tex_id != 0 && tex_id == ctx.shadow_depth_tex_id;
+        if shadow && ctx.shadow_map_ready && !ctx.shadow_pass_active {
+            if let Some(bind_shadow) = drv.drv_shadow_bind {
+                bind_shadow(tgsi_slot);
+                continue;
             }
         }
-    }
 
-    let mut reg_to_sampler_unit: alloc::vec::Vec<Option<u32>> =
-        alloc::vec![None; fs_ir.num_regs as usize];
-    let mut seen_sampler_regs: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
-
-    for inst in &fs_ir.instructions {
-        match inst {
-            crate::compiler::ir::Inst::LoadUniform(dst, idx) => {
-                if let Some(unit) = slot_to_sampler_unit.get(*idx as usize).and_then(|u| *u) {
-                    if (*dst as usize) < reg_to_sampler_unit.len() {
-                        reg_to_sampler_unit[*dst as usize] = Some(unit);
-                    }
-                }
-            }
-            crate::compiler::ir::Inst::Mov(dst, src)
-            | crate::compiler::ir::Inst::Swizzle(dst, src, _, _)
-            | crate::compiler::ir::Inst::WriteMask(dst, src, _) => {
-                if (*dst as usize) < reg_to_sampler_unit.len() && (*src as usize) < reg_to_sampler_unit.len() {
-                    reg_to_sampler_unit[*dst as usize] = reg_to_sampler_unit[*src as usize];
-                }
-            }
-            crate::compiler::ir::Inst::TexSample(_, sampler_reg, _) => {
-                if seen_sampler_regs.iter().any(|r| r == sampler_reg) {
-                    continue;
-                }
-                let tgsi_slot = seen_sampler_regs.len() as u32;
-                seen_sampler_regs.push(*sampler_reg);
-
-                let gl_unit = reg_to_sampler_unit
-                    .get(*sampler_reg as usize)
-                    .and_then(|u| *u)
-                    .unwrap_or(tgsi_slot);
-                let tex_unit = gl_unit as usize;
-                if tex_unit >= crate::state::MAX_TEXTURE_UNITS {
-                    continue;
-                }
-
-                let tex_id = ctx.bound_textures[tex_unit];
-                if tex_id == 0 {
-                    continue;
-                }
-                if tex_id == ctx.shadow_depth_tex_id {
-                    if let Some(bind_shadow) = drv.drv_shadow_bind {
-                        bind_shadow(tgsi_slot);
-                    }
-                    continue;
-                }
-
-                let tex = match ctx.textures.get(tex_id) {
-                    Some(t) if !t.data.is_empty() && t.width > 0 => t,
-                    _ => continue,
-                };
-                let data_ptr = tex.data.as_ptr() as *const u8;
-                let data_len = (tex.data.len() * 4) as u32;
-                let res_id = (upload_fn)(tex_id, data_ptr, data_len, tex.width, tex.height);
-                if res_id != 0 {
-                    (bind_fn)(tgsi_slot, res_id);
-                }
-            }
-            _ => {}
+        let texture = ctx.textures.get(tex_id)
+            .filter(|t| !shadow && !t.data.is_empty() && t.width > 0 && t.height > 0);
+        let (res_id, min, mag) = if let Some(t) = texture {
+            let id = upload(tex_id, t.data.as_ptr().cast(), (t.data.len() * 4) as u32, t.width, t.height);
+            (id, t.min_filter, t.mag_filter)
+        } else {
+            // TextureStore names index an allocated Vec. Reserve two private
+            // cache keys for opaque black and a fully lit depth of one.
+            let pixel: u32 = if shadow { 0xffff_ffff } else { 0xff00_0000 };
+            let key = u32::MAX - shadow as u32;
+            (upload(key, (&pixel as *const u32).cast(), 4, 1, 1), GL_NEAREST, GL_NEAREST)
+        };
+        if res_id == 0 || res_id == u32::MAX { return Err(GL_OUT_OF_MEMORY); }
+        if let Some(filtered) = drv.drv_bind_sampler_filtered {
+            filtered(tgsi_slot, res_id, min, mag);
+        } else {
+            drv.drv_bind_sampler_view.ok_or(GL_INVALID_OPERATION)?(tgsi_slot, res_id);
         }
     }
+    Ok(())
 }
 
 /// Upload all uniform values to the hardware driver as a constant buffer.
@@ -205,9 +138,37 @@ fn upload_uniforms(ctx: &GlContext, drv: &GpuDrv) {
     (drv.drv_set_uniform_f32)(0, total_slots, buf.as_ptr());
 }
 
+/// Recognize a single interleaved FLOAT stream, including depth-only draws
+/// which select a subset of a larger vertex layout.
+fn float_stream(
+    ctx: &GlContext, program: &crate::shader::GlProgram,
+) -> Option<(u32, u32, alloc::vec::Vec<DrvAttrib>)> {
+    let first = ctx.attribs.get(program.attributes.first()?.location as usize)?;
+    if first.buffer_id == 0 || first.stride <= 0 { return None; }
+    let stride = first.stride as u32;
+    let mut attrs = alloc::vec::Vec::with_capacity(program.attributes.len());
+    for attr in &program.attributes {
+        let a = ctx.attribs.get(attr.location as usize)?;
+        if !a.enabled || a.buffer_id != first.buffer_id || a.stride != first.stride
+            || a.typ != GL_FLOAT || !(1..=4).contains(&a.size) || a.offset % 4 != 0
+            || a.offset.checked_add(a.size as usize * 4)? > stride as usize
+        {
+            return None;
+        }
+        attrs.push(DrvAttrib {
+            location: attr.location as u32,
+            components: a.size as u32,
+            attr_type: a.typ,
+            offset: a.offset as u32,
+            normalized: 0,
+        });
+    }
+    Some((first.buffer_id, stride, attrs))
+}
+
 /// Hardware-accelerated draw arrays via loaded .drv.
 fn draw_arrays_hw(ctx: &mut GlContext, mode: GLenum, first: GLint, count: GLsizei) {
-    if count <= 0 { return; }
+    if first < 0 || count <= 0 || first.checked_add(count).is_none() { return; }
 
     let drv = match drv_loader::drv() {
         Some(d) => d,
@@ -224,125 +185,31 @@ fn draw_arrays_hw(ctx: &mut GlContext, mode: GLenum, first: GLint, count: GLsize
     };
 
     // Upload state
-    bind_textures_hw(ctx, drv);
+    if let Err(err) = bind_textures_hw(ctx, drv) { ctx.set_error(err); return; }
     upload_uniforms(ctx, drv);
 
-    // Try persistent VBO path: if all attribs reference the same VBO and
-    // the VBO has matching raw data layout, use the GPU-resident buffer directly.
     let attrib_count = program.attributes.len();
-    if false && attrib_count > 0 { // persistent VBO disabled until rendering issues resolved
-        let first_loc = program.attributes[0].location as usize;
-        if first_loc < ctx.attribs.len() && ctx.attribs[first_loc].enabled {
-            let vbo_id = ctx.attribs[first_loc].buffer_id;
-            let stride = ctx.attribs[first_loc].stride as u32;
-
-            // Check if all attribs use the same VBO
-            let all_same_vbo = vbo_id != 0 && stride > 0 && program.attributes.iter().all(|a| {
-                let loc = a.location as usize;
-                loc < ctx.attribs.len() && ctx.attribs[loc].enabled
-                    && ctx.attribs[loc].buffer_id == vbo_id
-            });
-
-            if all_same_vbo {
-                if let (Some(upload_fn), Some(draw_fn)) = (drv.drv_upload_vbo, drv.drv_draw_vbo) {
-                    // Ensure GPU resource exists for this VBO
-                    let buf = ctx.buffers.get_mut(vbo_id);
-                    if let Some(buf) = buf {
-                        if buf.gpu_res_id == 0 && !buf.data.is_empty() {
-                            // Upload once
-                            let res = upload_fn(buf.data.as_ptr(), buf.data.len() as u32, stride);
-                            buf.gpu_res_id = res;
-                            buf.gpu_size = buf.data.len() as u32;
-                        }
-
-                        let gpu_res = buf.gpu_res_id;
-                        static mut VBO_DBG: u32 = 0;
-                        unsafe {
-                            if VBO_DBG < 3 {
-                                VBO_DBG += 1;
-                                crate::serial_println!("[libgl] persistent VBO: id={} gpu_res={} size={} count={}",
-                                    vbo_id, gpu_res, buf.gpu_size, count);
-                            }
-                        }
-                        if gpu_res != 0 {
-                            // Build attrib descriptors using original offsets from the VBO
-                            let mut attribs: alloc::vec::Vec<DrvAttrib> = alloc::vec::Vec::with_capacity(attrib_count);
-                            for attr in &program.attributes {
-                                let loc = attr.location as usize;
-                                let va = &ctx.attribs[loc];
-                                attribs.push(DrvAttrib {
-                                    location: attr.location as u32,
-                                    components: va.size as u32,
-                                    attr_type: va.typ,
-                                    offset: va.offset as u32,
-                                    normalized: if va.normalized { 1 } else { 0 },
-                                });
-                            }
-
-                            draw_fn(mode, first as u32, count as u32, gpu_res, stride,
-                                attribs.as_ptr(), attribs.len() as u32);
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Fallback: if all attribs come from the same VBO with interleaved layout,
-    // pass the raw VBO data directly (no per-vertex copy). Much faster.
-    //
-    // Keep this path restricted to vec4-only attributes for now. Virgl has
-    // been reliable with the packed vec4 fallback used by indexed draws, but
-    // has shown rendering corruption with mixed FLOAT3/FLOAT2 vertex element
-    // layouts on glDrawArrays() callers such as the GL demo floor plane.
-    let first_loc = if attrib_count > 0 { program.attributes[0].location as usize } else { 0 };
-    let vbo_id = if first_loc < ctx.attribs.len() && ctx.attribs[first_loc].enabled {
-        ctx.attribs[first_loc].buffer_id
-    } else { 0 };
-    let raw_stride = if first_loc < ctx.attribs.len() { ctx.attribs[first_loc].stride } else { 0 };
-
-    let all_same_vbo = vbo_id != 0 && raw_stride > 0 && attrib_count > 0
-        && program.attributes.iter().all(|a| {
-            let loc = a.location as usize;
-            loc < ctx.attribs.len() && ctx.attribs[loc].enabled
-                && ctx.attribs[loc].buffer_id == vbo_id
-        });
-    let all_vec4_attribs = attrib_count > 0 && program.attributes.iter().all(|a| {
-        let loc = a.location as usize;
-        loc < ctx.attribs.len() && ctx.attribs[loc].size == 4 && ctx.attribs[loc].typ == GL_FLOAT
-    });
-
-    if all_same_vbo && all_vec4_attribs {
-        // Fast path: pass raw interleaved VBO data with real offsets
-        let buf = ctx.buffers.get(vbo_id);
-        if let Some(buf) = buf {
-            let stride = raw_stride as u32;
-            let start_byte = first as usize * stride as usize;
-            let end_byte = (first + count) as usize * stride as usize;
-            if end_byte <= buf.data.len() {
-                let vb_bytes = &buf.data[start_byte..end_byte];
-
-                let mut attribs: alloc::vec::Vec<DrvAttrib> = alloc::vec::Vec::with_capacity(attrib_count);
-                for attr in &program.attributes {
-                    let loc = attr.location as usize;
-                    let va = &ctx.attribs[loc];
-                    attribs.push(DrvAttrib {
-                        location: attr.location as u32,
-                        components: va.size as u32,
-                        attr_type: va.typ,
-                        offset: va.offset as u32,
-                        normalized: if va.normalized { 1 } else { 0 },
-                    });
-                }
-
-                (drv.drv_draw_arrays)(
-                    mode, 0, count as u32,
-                    vb_bytes.as_ptr(), stride,
-                    attribs.as_ptr(), attribs.len() as u32,
-                );
+    if let Some((id, stride, attrs)) = float_stream(ctx, program) {
+        let Some(buf) = ctx.buffers.get_mut(id) else { return; };
+        let start = first as usize * stride as usize;
+        let end = start + count as usize * stride as usize;
+        if end > buf.data.len() { return; }
+        if let (Some(upload), Some(draw), Some(_)) =
+            (drv.drv_upload_vbo, drv.drv_draw_vbo, drv.drv_destroy_vbo)
+        {
+            let resource = buf.resident(false, stride, upload);
+            if resource != 0 {
+                draw(mode, first as u32, count as u32, resource, stride,
+                    attrs.as_ptr(), attrib_count as u32);
                 return;
             }
+        }
+        // The transient path receives only the selected vertex range.
+        // Non-VirGL drivers still require the original packed vec4 layout.
+        if drv.drv_draw_vbo.is_some() || attrs.iter().all(|a| a.components == 4) {
+            (drv.drv_draw_arrays)(mode, 0, count as u32, buf.data[start..end].as_ptr(),
+                stride, attrs.as_ptr(), attrib_count as u32);
+            return;
         }
     }
 
@@ -383,7 +250,7 @@ fn draw_arrays_hw(ctx: &mut GlContext, mode: GLenum, first: GLint, count: GLsize
     };
 
     (drv.drv_draw_arrays)(
-        mode, first as u32, count as u32,
+        mode, 0, count as u32,
         vb_bytes.as_ptr(), vertex_stride,
         attribs.as_ptr(), attribs.len() as u32,
     );
@@ -413,17 +280,17 @@ fn draw_elements_hw(
         _ => return,
     };
 
-    // Read index buffer
     let ebo_id = ctx.bound_element_buffer;
-    let index_data: &[u8] = if ebo_id != 0 {
-        if let Some(buf) = ctx.buffers.get(ebo_id) {
-            &buf.data
-        } else {
-            return;
-        }
-    } else {
-        return;
+    let Some(ebo) = ctx.buffers.get(ebo_id) else { return; };
+    let index_size = match type_ {
+        GL_UNSIGNED_BYTE => 1,
+        GL_UNSIGNED_SHORT => 2,
+        GL_UNSIGNED_INT => 4,
+        _ => return,
     };
+    let Some(end) = offset.checked_add(count as usize * index_size) else { return; };
+    if end > ebo.data.len() { return; }
+    let index_data = &ebo.data;
 
     // Find max index to know how many vertices to fetch
     let mut max_index: u32 = 0;
@@ -434,7 +301,28 @@ fn draw_elements_hw(
 
     let attrib_count = program.attributes.len();
     let vertex_stride = (attrib_count * 4 * 4) as u32;
-    let num_verts = (max_index + 1) as usize;
+    let num_verts = max_index as usize + 1;
+    if let (Some(upload_v), Some(upload_i), Some(draw), Some(_)) =
+        (drv.drv_upload_vbo, drv.drv_upload_ibo, drv.drv_draw_indexed_vbo, drv.drv_destroy_vbo)
+    {
+        if let Some((id, stride, attrs)) = float_stream(ctx, program) {
+            let Some(vbo) = ctx.buffers.get(id) else { return; };
+            if num_verts * stride as usize > vbo.data.len() { return; }
+            if ebo_id != id && ebo.usage == GL_STATIC_DRAW && vbo.usage == GL_STATIC_DRAW
+                && offset % index_size == 0 && end <= u32::MAX as usize
+            {
+                let v = ctx.buffers.get_mut(id).unwrap().resident(false, stride, upload_v);
+                let i = ctx.buffers.get_mut(ebo_id).unwrap().resident(true, index_size as u32, upload_i);
+                if v != 0 && i != 0 {
+                    if let Err(err) = bind_textures_hw(ctx, drv) { ctx.set_error(err); return; }
+                    upload_uniforms(ctx, drv);
+                    draw(mode, count as u32, max_index, v, stride, i, index_size as u32,
+                        offset as u32, attrs.as_ptr(), attrs.len() as u32);
+                    return;
+                }
+            }
+        }
+    }
 
     // Fetch all referenced vertices
     let mut vertex_data: alloc::vec::Vec<f32> = alloc::vec::Vec::with_capacity(
@@ -472,9 +360,9 @@ fn draw_elements_hw(
     };
 
     // Pass index data starting at the offset
-    let index_start = &index_data[offset..];
+    let index_start = &ctx.buffers.get(ebo_id).unwrap().data[offset..end];
 
-    bind_textures_hw(ctx, drv);
+    if let Err(err) = bind_textures_hw(ctx, drv) { ctx.set_error(err); return; }
     upload_uniforms(ctx, drv);
 
     (drv.drv_draw_elements)(

@@ -206,7 +206,7 @@ fn arg_to_number_checked(vm: &mut Vm, value: &JsValue) -> Option<f64> {
     }
 }
 
-fn arg_to_string_checked(vm: &mut Vm, value: &JsValue) -> Option<String> {
+pub(super) fn arg_to_string_checked(vm: &mut Vm, value: &JsValue) -> Option<String> {
     if super::is_symbol_value(value) {
         let err = vm.make_type_error("Cannot convert a Symbol value to a string");
         vm.throw_native(err);
@@ -257,18 +257,11 @@ fn chars_vec(s: &str) -> Vec<char> {
 
 /// Resolve a possibly-negative index against a char length.
 fn resolve_index(idx: f64, len: usize) -> usize {
-    if idx.is_nan() {
-        return 0;
-    }
-    if idx < 0.0 {
-        let r = len as f64 + idx;
-        if r < 0.0 {
-            0
-        } else {
-            r as usize
-        }
+    let index = idx as i64;
+    if index < 0 {
+        len.saturating_sub(index.unsigned_abs() as usize)
     } else {
-        (idx as usize).min(len)
+        (index as usize).min(len)
     }
 }
 
@@ -311,25 +304,72 @@ pub fn string_char_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
+pub(super) fn scanner_method(vm: &Vm, key: &str) -> Option<JsValue> {
+    let proto = vm.string_proto.borrow();
+    let property = proto.properties.get(key)?;
+    let JsValue::Function(func) = &property.value else { return None };
+    let f = func.borrow();
+    if property.is_accessor() || f.this_binding.is_some() || !f.bound_args.is_empty() {
+        return None;
+    }
+    let FnKind::Native(method) = f.kind else { return None };
+    let expected: fn(&mut Vm, &[JsValue]) -> JsValue = match key {
+        "charCodeAt" => string_char_code_at,
+        "slice" => string_slice,
+        _ => return None,
+    };
+    core::ptr::fn_addr_eq(method, expected).then(|| property.value.clone())
+}
+
+fn scanner_ascii(receiver: &JsValue) -> Option<bool> {
+    let JsValue::Object(object) = receiver else { return None };
+    match object.borrow().internal_tag.as_deref() {
+        Some("StringScanASCII") => Some(true),
+        Some("StringScanUTF16") => Some(false),
+        _ => None,
+    }
+}
+
 pub fn string_char_code_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let s = match this_string_checked(vm) {
-        Some(s) => s,
-        None => return JsValue::Undefined,
+    // Character scanners (CSV, parsers) call this once per code unit. Avoid
+    // cloning the receiver and allocating a Vec<char> for every call.
+    let scanned = scanner_ascii(&vm.current_this);
+    let converted = if scanned.is_some() || (matches!(vm.current_this, JsValue::String(_))
+        && !super::is_symbol_value(&vm.current_this))
+    {
+        None
+    } else {
+        let Some(s) = this_string_checked(vm) else { return JsValue::Undefined };
+        Some(s)
     };
-    let chars = chars_vec(&s);
-    let idx = match to_integer_or_infinity_for_index(vm, args.first()) {
-        Some(n) => n,
-        None => return JsValue::Undefined,
+    let Some(index) = to_integer_or_infinity_for_index(vm, args.first()) else {
+        return JsValue::Undefined;
     };
-    if idx.is_nan() || idx < 0.0 || !idx.is_finite() {
+    if index < 0.0 || !index.is_finite() {
         return JsValue::Number(f64::NAN);
     }
-    let idx = idx as usize;
-    if idx < chars.len() {
-        JsValue::Number(chars[idx] as u32 as f64)
-    } else {
-        JsValue::Number(f64::NAN)
+    // Argument conversion can run JavaScript. Only take this borrow
+    // afterwards, once no further calls into user code are needed.
+    let snapshot;
+    let text = match (&converted, &vm.current_this) {
+        (Some(text), _) | (_, JsValue::String(text)) => text,
+        (_, JsValue::Object(receiver)) if scanned.is_some() => {
+            snapshot = receiver.borrow();
+            let Some(JsValue::String(text)) = snapshot.primitive_value.as_deref() else {
+                return JsValue::Undefined;
+            };
+            text
+        }
+        _ => return JsValue::Number(f64::NAN),
+    };
+    let index = index as usize;
+    if index >= text.len() {
+        return JsValue::Number(f64::NAN);
     }
+    if scanned.unwrap_or_else(|| text.as_bytes()[..=index].is_ascii()) {
+        return JsValue::Number(text.as_bytes()[index] as f64);
+    }
+    JsValue::Number(text.encode_utf16().nth(index).map_or(f64::NAN, |code| code as f64))
 }
 
 pub fn string_code_point_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -525,32 +565,57 @@ pub fn string_ends_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let s = match this_string_checked(vm) {
-        Some(s) => s,
-        None => return JsValue::Undefined,
+    // Scanners often request a small field from a long source. Borrow the
+    // primitive receiver and allocate only the result in the ASCII case.
+    let scanned = scanner_ascii(&vm.current_this);
+    let converted = if scanned.is_some() || (matches!(vm.current_this, JsValue::String(_))
+        && !super::is_symbol_value(&vm.current_this))
+    {
+        None
+    } else {
+        let Some(s) = this_string_checked(vm) else { return JsValue::Undefined };
+        Some(s)
     };
-    let chars = chars_vec(&s);
-    let len = chars.len();
     let start = match args.first() {
         Some(v) => match arg_to_number_checked(vm, v) {
-            Some(n) => resolve_index(n, len),
+            Some(n) => n,
             None => return JsValue::Undefined,
         },
-        None => 0,
+        None => 0.0,
     };
     let end = match args.get(1) {
+        None | Some(JsValue::Undefined) => f64::INFINITY,
         Some(v) => match arg_to_number_checked(vm, v) {
-            Some(n) => resolve_index(n, len),
+            Some(n) => n,
             None => return JsValue::Undefined,
         },
-        None => len,
     };
-
+    // Argument conversion can run JavaScript. Only take this borrow
+    // afterwards, once no further calls into user code are needed.
+    let snapshot;
+    let text = match (&converted, &vm.current_this) {
+        (Some(text), _) | (_, JsValue::String(text)) => text,
+        (_, JsValue::Object(receiver)) if scanned.is_some() => {
+            snapshot = receiver.borrow();
+            let Some(JsValue::String(text)) = snapshot.primitive_value.as_deref() else {
+                return JsValue::Undefined;
+            };
+            text
+        }
+        _ => return JsValue::Undefined,
+    };
+    let ascii = scanned.unwrap_or_else(|| text.is_ascii());
+    let len = if ascii { text.len() } else { text.encode_utf16().count() };
+    let start = resolve_index(start, len);
+    let end = resolve_index(end, len);
     if start >= end {
         return JsValue::String(String::new());
     }
-    let result: String = chars[start..end].iter().collect();
-    JsValue::String(result)
+    if ascii {
+        return JsValue::String(String::from(&text[start..end]));
+    }
+    let units = text.encode_utf16().skip(start).take(end - start);
+    JsValue::String(core::char::decode_utf16(units).map(|c| c.unwrap_or('\u{fffd}')).collect())
 }
 
 pub fn string_substring(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -804,16 +869,29 @@ pub fn string_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         },
         None => String::new(),
     };
-    let replacement = match args.get(1) {
-        Some(v) => match arg_to_string_checked(vm, v) {
-            Some(s) => s,
-            None => return JsValue::Undefined,
-        },
-        None => String::new(),
-    };
+    let replace_arg = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    let mut replacement = String::new();
+    if !replace_arg.is_function() {
+        let Some(value) = arg_to_string_checked(vm, &replace_arg) else { return JsValue::Undefined };
+        replacement = value;
+    }
 
-    // Replace first occurrence only
+    // Replace first occurrence only.
     if let Some(idx) = s.find(&search) {
+        if replace_arg.is_function() {
+            let args = [
+                JsValue::String(search.clone()),
+                JsValue::Number(s[..idx].encode_utf16().count() as f64),
+                JsValue::String(s.clone()),
+            ];
+            let result = vm.call_value(&replace_arg, &args, JsValue::Undefined);
+            if let Some(exc) = vm.last_exception.take() {
+                vm.pending_exception = Some(exc);
+            }
+            if vm.pending_exception.is_some() { return JsValue::Undefined; }
+            let Some(value) = arg_to_string_checked(vm, &result) else { return JsValue::Undefined };
+            replacement = value;
+        }
         let mut result = String::with_capacity(s.len());
         result.push_str(&s[..idx]);
         result.push_str(&replacement);
@@ -873,7 +951,7 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         let call_args = [
             JsValue::String(search.clone()),
-            JsValue::Number(pos as f64),
+            JsValue::Number(s[..pos].encode_utf16().count() as f64),
             JsValue::String(s.clone()),
         ];
         let result = vm.call_value(&replace_arg, &call_args, JsValue::Undefined);

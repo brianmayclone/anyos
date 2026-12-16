@@ -108,11 +108,7 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                         crate::ipc::pipe::write(pipe_id, &buf);
                     }
                     if crate::drivers::serial::is_verbose() {
-                        let lock_state = crate::drivers::serial::output_lock_acquire();
-                        for &byte in &buf {
-                            crate::drivers::serial::write_byte(byte);
-                        }
-                        crate::drivers::serial::output_lock_release(lock_state);
+                        crate::drivers::serial::write_bytes(&buf);
                     }
                     chunk_len as u32
                 }
@@ -122,16 +118,13 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                         return u32::MAX;
                     };
                     if crate::drivers::serial::is_verbose() {
-                        let lock_state = crate::drivers::serial::output_lock_acquire();
-                        for &byte in &buf {
-                            crate::drivers::serial::write_byte(byte);
-                        }
-                        crate::drivers::serial::output_lock_release(lock_state);
+                        crate::drivers::serial::write_bytes(&buf);
                     }
                     crate::ipc::pty::write_slave(pty_id, &buf)
                 }
                 FdKind::PipeRead { .. }
                 | FdKind::LinuxProc { .. }
+                | FdKind::LinuxEvent { .. }
                 | FdKind::LinuxSocket { .. }
                 | FdKind::LinuxFramebuffer { .. }
                 | FdKind::None => u32::MAX,
@@ -149,11 +142,7 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     crate::ipc::pipe::write(pipe_id, &buf);
                 }
                 if crate::drivers::serial::is_verbose() {
-                    let lock_state = crate::drivers::serial::output_lock_acquire();
-                    for &byte in &buf {
-                        crate::drivers::serial::write_byte(byte);
-                    }
-                    crate::drivers::serial::output_lock_release(lock_state);
+                    crate::drivers::serial::write_bytes(&buf);
                 }
                 chunk_len as u32
             } else {
@@ -232,6 +221,7 @@ pub fn sys_read(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                 }
                 FdKind::PipeWrite { .. }
                 | FdKind::LinuxProc { .. }
+                | FdKind::LinuxEvent { .. }
                 | FdKind::LinuxSocket { .. }
                 | FdKind::LinuxFramebuffer { .. }
                 | FdKind::None => u32::MAX,
@@ -296,11 +286,7 @@ pub fn write_fd_kernel(fd: u32, data: &[u8]) -> u32 {
     }
     fn serial_echo(bytes: &[u8]) {
         if crate::drivers::serial::is_verbose() {
-            let lock_state = crate::drivers::serial::output_lock_acquire();
-            for &b in bytes {
-                crate::drivers::serial::write_byte(b);
-            }
-            crate::drivers::serial::output_lock_release(lock_state);
+            crate::drivers::serial::write_bytes(bytes);
         }
     }
     match crate::task::scheduler::current_fd_get(fd) {
@@ -530,6 +516,10 @@ pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>
             0 // Tty slot cleared, no resource to decref
         }
         Some(FdKind::LinuxProc { .. }) | Some(FdKind::LinuxFramebuffer { .. }) => 0,
+        Some(FdKind::LinuxEvent { id }) => {
+            crate::syscall::linux::event_decref(id);
+            0
+        }
         Some(FdKind::LinuxSocket { socket_id }) => {
             crate::syscall::linux::socket_decref(socket_id);
             0
@@ -552,7 +542,7 @@ pub fn sys_lseek(fd: u32, offset: u32, whence: u32) -> u32 {
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
             FdKind::File { global_id } => {
-                match crate::fs::vfs::lseek(global_id, offset as i64, whence) {
+                match crate::fs::vfs::lseek(global_id, offset as i32 as i64, whence) {
                     // Legacy 32-bit syscall ABI returns the position as u32 —
                     // saturate positions beyond 4 GiB.
                     Ok(pos) => pos.min(u32::MAX as u64) as u32,
@@ -587,6 +577,7 @@ pub fn sys_fstat(fd: u32, buf_ptr: u64) -> u32 {
             | FdKind::Tty
             | FdKind::PtySlave { .. }
             | FdKind::LinuxProc { .. }
+            | FdKind::LinuxEvent { .. }
             | FdKind::LinuxSocket { .. }
             | FdKind::LinuxFramebuffer { .. } => {
                 // Pipe/Tty FDs: report as character device, size 0
@@ -655,6 +646,7 @@ pub fn sys_isatty(fd: u32) -> u32 {
             | FdKind::PipeRead { .. }
             | FdKind::PipeWrite { .. }
             | FdKind::LinuxProc { .. }
+            | FdKind::LinuxEvent { .. }
             | FdKind::LinuxSocket { .. }
             | FdKind::LinuxFramebuffer { .. } => 0,
             FdKind::None => 0,
@@ -900,6 +892,7 @@ fn incref_fd_kind(kind: crate::fs::fd_table::FdKind) {
         FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
         FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
+        FdKind::LinuxEvent { id } => crate::syscall::linux::event_incref(id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_incref(socket_id),
         FdKind::Tty
         | FdKind::PtySlave { .. }
@@ -916,6 +909,7 @@ fn decref_fd_kind(kind: crate::fs::fd_table::FdKind) {
         FdKind::File { global_id } => crate::fs::vfs::decref(global_id),
         FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::decref_read(pipe_id),
         FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(pipe_id),
+        FdKind::LinuxEvent { id } => crate::syscall::linux::event_decref(id),
         FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(socket_id),
         FdKind::Tty
         | FdKind::PtySlave { .. }

@@ -46,7 +46,7 @@ impl PeInfo {
     pub fn launchable_tier0(&self) -> bool {
         self.machine == IMAGE_FILE_MACHINE_AMD64
             && self.optional_magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC
-            && self.subsystem == 3
+            && matches!(self.subsystem, 2 | 3)
     }
 }
 

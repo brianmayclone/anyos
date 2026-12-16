@@ -26,6 +26,7 @@ pub mod x509;
 
 use alloc::vec::Vec;
 use connection::TlsConnection;
+#[cfg(test)]
 use error::TlsError;
 
 // ---------------------------------------------------------------------------
@@ -63,171 +64,139 @@ fn default_random(buf: &mut [u8]) -> u32 {
     buf.len() as u32
 }
 
-static mut TRANSPORT: TransportCallbacks = TransportCallbacks {
-    send: default_send,
-    recv: default_recv,
-    sleep: default_sleep,
-    random: default_random,
-};
-
-/// Register transport callbacks. Must be called once before any TLS operation.
+/// Register transport callbacks before performing TLS operations.
 pub fn set_transport(send: SendFn, recv: RecvFn, sleep: SleepFn, random: RandomFn) {
-    unsafe {
-        TRANSPORT = TransportCallbacks {
+    with_table(|table| {
+        table.transport = TransportCallbacks {
             send,
             recv,
             sleep,
             random,
         };
-    }
+    });
 }
 
+// Copy the function pointers under the lock and run callbacks outside it.
+// Network I/O can block and must never serialize unrelated TLS connections.
 pub(crate) fn transport_send(fd: u32, data: &[u8]) -> i32 {
-    unsafe { (TRANSPORT.send)(fd, data) }
+    let send = with_table(|table| table.transport.send);
+    send(fd, data)
 }
 
 pub(crate) fn transport_recv(fd: u32, buf: &mut [u8]) -> i32 {
-    unsafe { (TRANSPORT.recv)(fd, buf) }
+    let recv = with_table(|table| table.transport.recv);
+    recv(fd, buf)
 }
 
 pub(crate) fn transport_sleep(ms: u32) {
-    unsafe { (TRANSPORT.sleep)(ms) }
+    let sleep = with_table(|table| table.transport.sleep);
+    sleep(ms);
 }
 
 pub(crate) fn transport_random(buf: &mut [u8]) -> u32 {
-    unsafe { (TRANSPORT.random)(buf) }
+    let random = with_table(|table| table.transport.random);
+    random(buf)
 }
 
 // ---------------------------------------------------------------------------
-// Connection table — dynamic, thread-safe, unlimited connections.
-//
-// Each connection gets a unique handle (1-based u32). Connections are stored
-// in a Vec protected by an atomic spinlock. Handles are never reused within
-// the same process lifetime to prevent use-after-free races.
-// ---------------------------------------------------------------------------
+// Connection table
 
 pub type TlsHandle = u32;
 
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// Spinlock for the connection table. Fine-grained: only held during
-/// insert/remove/lookup, never during I/O or handshake.
-static TABLE_LOCK: AtomicBool = AtomicBool::new(false);
+struct ConnEntry {
+    handle: TlsHandle,
+    // None while a call has exclusive ownership of the connection.
+    conn: Option<TlsConnection>,
+}
 
-fn lock_table() {
+struct Table {
+    entries: Vec<ConnEntry>,
+    next: TlsHandle,
+    transport: TransportCallbacks,
+}
+
+struct SharedTable(UnsafeCell<Table>);
+// SAFETY: with_table is the only accessor and holds TABLE_LOCK for the
+// lifetime of the mutable reference. No references escape the closure.
+unsafe impl Sync for SharedTable {}
+
+static TABLE_LOCK: AtomicBool = AtomicBool::new(false);
+static TABLE: SharedTable = SharedTable(UnsafeCell::new(Table {
+    entries: Vec::new(),
+    next: 1,
+    transport: TransportCallbacks {
+        send: default_send,
+        recv: default_recv,
+        sleep: default_sleep,
+        random: default_random,
+    },
+}));
+
+fn with_table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            TABLE_LOCK.store(false, Ordering::Release);
+        }
+    }
     while TABLE_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
         core::hint::spin_loop();
     }
+    let _guard = Guard;
+    f(unsafe { &mut *TABLE.0.get() })
 }
 
-fn unlock_table() {
-    TABLE_LOCK.store(false, Ordering::Release);
-}
-
-struct ConnEntry {
-    handle: TlsHandle,
-    conn: TlsConnection,
-}
-
-/// The connection table. Entries are never moved; removal sets the slot to None.
-/// New connections append or fill a None gap.
-static mut CONN_TABLE: Option<Vec<Option<ConnEntry>>> = None;
-/// Monotonically increasing handle counter. Never wraps in practice.
-static mut NEXT_HANDLE: TlsHandle = 1;
-
-/// Ensure the connection table is initialized.
-fn ensure_table() {
-    unsafe {
-        if CONN_TABLE.is_none() {
-            CONN_TABLE = Some(Vec::with_capacity(32));
-        }
-    }
-}
-
-/// Allocate a handle and insert a connection. Returns the handle.
 fn insert_conn(conn: TlsConnection) -> TlsHandle {
-    lock_table();
-    ensure_table();
-    let handle = unsafe { NEXT_HANDLE };
-    unsafe {
-        NEXT_HANDLE += 1;
-    }
-
-    let entry = ConnEntry { handle, conn };
-    let table = unsafe { CONN_TABLE.as_mut().unwrap() };
-
-    // Try to fill a None gap first
-    for slot in table.iter_mut() {
-        if slot.is_none() {
-            *slot = Some(entry);
-            unlock_table();
-            return handle;
-        }
-    }
-    // No gap — append
-    table.push(Some(entry));
-    unlock_table();
-    handle
+    with_table(|table| {
+        let handle = table.next;
+        table.next += 1;
+        table.entries.push(ConnEntry {
+            handle,
+            conn: Some(conn),
+        });
+        handle
+    })
 }
 
-/// Get a mutable reference to a connection by handle.
-/// The caller must NOT hold the table lock while using the connection
-/// (I/O operations can block and must not prevent other threads from
-/// allocating/freeing connections).
-fn with_conn<F, R>(handle: TlsHandle, f: F) -> Option<R>
-where
-    F: FnOnce(&mut TlsConnection) -> R,
-{
-    lock_table();
-    ensure_table();
-    let table = unsafe { CONN_TABLE.as_mut().unwrap() };
-    // Find the entry with matching handle and get a raw pointer.
-    // We release the lock BEFORE calling f() so other threads can
-    // alloc/free while this connection does I/O.
-    let conn_ptr: *mut TlsConnection = {
-        let mut found = core::ptr::null_mut();
-        for slot in table.iter_mut() {
-            if let Some(entry) = slot {
-                if entry.handle == handle {
-                    found = &mut entry.conn as *mut TlsConnection;
-                    break;
-                }
-            }
+/// Take ownership during the operation. Holding a raw pointer into the
+/// table across an unlock would let Vec reallocation invalidate it.
+fn with_conn<R>(handle: TlsHandle, f: impl FnOnce(&mut TlsConnection) -> R) -> Option<R> {
+    let mut conn = with_table(|table| {
+        let entry = table
+            .entries
+            .iter_mut()
+            .find(|entry| entry.handle == handle)?;
+        entry.conn.take()
+    })?;
+    let result = f(&mut conn);
+    with_table(|table| {
+        // A concurrent close removes the entry. Never resurrect it or
+        // access the underlying socket once an in-flight call finishes.
+        if let Some(entry) = table
+            .entries
+            .iter_mut()
+            .find(|entry| entry.handle == handle)
+        {
+            entry.conn = Some(conn);
         }
-        found
-    };
-    unlock_table();
-
-    if conn_ptr.is_null() {
-        None
-    } else {
-        // SAFETY: The connection is only removed by close() which the caller
-        // must not call concurrently with send/recv on the same handle.
-        // Different handles can be used concurrently without issue.
-        Some(f(unsafe { &mut *conn_ptr }))
-    }
+    });
+    Some(result)
 }
 
-/// Remove a connection by handle. Returns the connection for cleanup.
 fn remove_conn(handle: TlsHandle) -> Option<TlsConnection> {
-    lock_table();
-    ensure_table();
-    let table = unsafe { CONN_TABLE.as_mut().unwrap() };
-    let mut removed = None;
-    for slot in table.iter_mut() {
-        if let Some(entry) = slot {
-            if entry.handle == handle {
-                let entry = slot.take().unwrap();
-                removed = Some(entry.conn);
-                break;
-            }
-        }
-    }
-    unlock_table();
-    removed
+    with_table(|table| {
+        let idx = table
+            .entries
+            .iter()
+            .position(|entry| entry.handle == handle)?;
+        table.entries.swap_remove(idx).conn
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +220,7 @@ pub fn connect(fd: u32, host: &str) -> i32 {
 /// Returns bytes sent on success, negative on error.
 ///
 /// Thread-safe: different handles can be used concurrently.
-/// The same handle must not be used from multiple threads simultaneously.
+/// Concurrent calls on the same handle fail immediately with -1.
 pub fn send(handle: TlsHandle, data: &[u8]) -> i32 {
     with_conn(handle, |conn| conn.send(data)).unwrap_or(-1)
 }
@@ -262,7 +231,9 @@ pub fn recv(handle: TlsHandle, buf: &mut [u8]) -> i32 {
     with_conn(handle, |conn| conn.recv(buf)).unwrap_or(-1)
 }
 
-/// Close the TLS connection (sends close_notify).
+/// Retire the TLS handle. An idle connection sends close_notify. An in-flight
+/// operation retains exclusive ownership until it returns, then drops the
+/// connection. The caller must keep the TCP socket alive until that point.
 pub fn close(handle: TlsHandle) {
     if let Some(mut conn) = remove_conn(handle) {
         conn.close();
@@ -378,6 +349,7 @@ mod tests {
             tls.read_exact(&mut req).unwrap();
             assert_eq!(&req, b"ping!");
             tls.write_all(b"pong-first").unwrap();
+            tls.conn.send_close_notify();
             tls.flush().unwrap();
         });
 
@@ -395,6 +367,8 @@ mod tests {
         let n = recv(handle as u32, &mut buf);
         assert!(n > 0, "recv failed with {}", n);
         assert_eq!(&buf[..n as usize], b"pong-first");
+        assert_eq!(recv(handle as u32, &mut buf), 0, "peer close_notify");
+        assert_eq!(recv(handle as u32, &mut buf), 0, "EOF persists");
 
         assert_eq!(last_error(handle as u32), 0);
         close(handle as u32);
@@ -445,6 +419,39 @@ mod tests {
         close(handle as u32);
         unregister_stream(fd);
         server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn close_and_table_growth_during_io_do_not_alias_or_revive_handle() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        install_test_transport();
+        let (config, _) = make_server_config();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let mut conn = ServerConnection::new(std::sync::Arc::new(config)).unwrap();
+            conn.complete_io(&mut tcp).unwrap();
+        });
+        let fd = register_stream(TcpStream::connect(addr).unwrap());
+        let handle = connect(fd, "localhost");
+        assert!(handle > 0);
+        let handle = handle as u32;
+        with_conn(handle, |conn| {
+            thread::spawn(move || {
+                with_table(|table| table.entries.reserve(128));
+                assert_eq!(send(handle, b"busy"), -1);
+                close(handle);
+                assert_eq!(last_error(handle), -1);
+            })
+            .join()
+            .unwrap();
+            assert_eq!(conn.last_error(), TlsError::None);
+        })
+        .unwrap();
+        assert_eq!(last_error(handle), -1);
+        unregister_stream(fd);
+        server.join().unwrap();
     }
 
     #[test]

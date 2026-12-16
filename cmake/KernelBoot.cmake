@@ -94,6 +94,15 @@ endif()
 # CONFIGURE_DEPENDS makes CMake re-glob at build time if files are added/removed.
 file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/kernel/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/drivers/gpu/amd/*.rs"
+  "${CMAKE_SOURCE_DIR}/drivers/gpu/amd/*.gfx*"
+  "${CMAKE_SOURCE_DIR}/drivers/gpu/nvidia/*.rs"
+  "${CMAKE_SOURCE_DIR}/drivers/gpu/nvidia/*.sm*"
+  "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libwifi/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwifi/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libwxeui/src/*.rs"
 )
 
 set(ANYOS_BUILD_STD_ARGS

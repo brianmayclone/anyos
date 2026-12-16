@@ -435,26 +435,37 @@ pub extern "C" fn libzip_write_to_file(handle: u32, path_ptr: *const u8, path_le
 
 // ── Helper: file I/O ────────────────────────────────────────────────────────
 
+// SYS_READ and SYS_WRITE reject a single request larger than 256 MiB.
+// Keep archive I/O bounded even for very large members, and account for
+// partial operations without looping forever when a device stops progressing.
+fn transfer_all(len: usize, mut transfer: impl FnMut(core::ops::Range<usize>) -> u32) -> bool {
+    const CHUNK: usize = 1024 * 1024;
+    let mut at = 0;
+    while at < len {
+        let size = CHUNK.min(len - at);
+        let done = transfer(at..at + size) as usize;
+        if done == 0 || done > size {
+            return false;
+        }
+        at += done;
+    }
+    true
+}
+
 fn read_file_to_vec(path: &str) -> Option<Vec<u8>> {
     let fd = syscall::open(path, 0);
     if fd == u32::MAX {
         return None;
     }
-    let size = syscall::file_size(fd) as usize;
-    let mut data = alloc::vec![0u8; size];
-    let mut read = 0usize;
-    while read < size {
-        let n = syscall::read(fd, &mut data[read..]);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        read += n as usize;
+    let size = syscall::file_size(fd);
+    if size == u32::MAX {
+        syscall::close(fd);
+        return None;
     }
+    let mut data = alloc::vec![0u8; size as usize];
+    let ok = transfer_all(data.len(), |range| syscall::read(fd, &mut data[range]));
     syscall::close(fd);
-    if read < size {
-        data.truncate(read);
-    }
-    Some(data)
+    ok.then_some(data)
 }
 
 fn write_vec_to_file(path: &str, data: &[u8]) -> bool {
@@ -465,16 +476,41 @@ fn write_vec_to_file(path: &str, data: &[u8]) -> bool {
     if fd == u32::MAX {
         return false;
     }
-    let mut written = 0usize;
-    while written < data.len() {
-        let n = syscall::write(fd, &data[written..]);
-        if n == u32::MAX {
-            break;
-        }
-        written += n as usize;
-    }
+    let ok = transfer_all(data.len(), |range| syscall::write(fd, &data[range]));
     syscall::close(fd);
-    written == data.len()
+    ok
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::transfer_all;
+
+    #[test]
+    fn large_members_and_short_writes_are_transferred_without_gaps() {
+        let len = 300 * 1024 * 1024 + 29;
+        let mut next = 0;
+        assert!(transfer_all(len, |range| {
+            assert_eq!(next, range.start);
+            assert!(range.len() <= 1024 * 1024);
+            let n = range.len().min(63001);
+            next += n;
+            n as u32
+        }));
+        assert_eq!(next, len);
+    }
+
+    #[test]
+    fn no_progress_or_invalid_lengths_fail_immediately() {
+        assert!(transfer_all(0, |_| unreachable!()));
+        for invalid in [0, 4, u32::MAX] {
+            let mut attempts = 0;
+            assert!(!transfer_all(3, |_| {
+                attempts += 1;
+                invalid
+            }));
+            assert_eq!(attempts, 1);
+        }
+    }
 }
 
 fn copy_to_out(data: Vec<u8>, out_buf: *mut u8, out_buf_len: u32) -> u32 {

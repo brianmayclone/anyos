@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Extract an LXE build result from a stopped, raw anyOS UEFI test image."""
+import argparse
+from pathlib import Path
+import struct
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def extract(image, guest_path, output):
+    """Stream mkimage's second partition, including fragmented exFAT files."""
+    with image.open("rb") as disk:
+        def read(offset, length):
+            disk.seek(offset)
+            data = disk.read(length)
+            require(len(data) == length, "truncated disk image")
+            return data
+
+        require(read(512, 8) == b"EFI PART", "expected a GPT disk")
+        start, end = struct.unpack("<QQ", read(1024 + 128 + 32, 16))
+        require(start < end and 512 * (end + 1) <= image.stat().st_size, "invalid OS partition")
+        base = 512 * start
+        boot = read(base, 512)
+        require(boot[3:11] == b"EXFAT   " and boot[108:110] == bytes([9, 3]),
+                "expected mkimage exFAT with 4 KiB clusters")
+        fat, sectors, heap, count, root = struct.unpack_from("<5I", boot, 80)
+        require((count + 2) * 4 <= sectors * 512 and fat + sectors <= heap
+                and heap + 8 * count <= end + 1 - start, "invalid cluster geometry")
+        table = read(base + fat * 512, (count + 2) * 4)
+        heap = base + heap * 512
+
+        def blocks(first, length, contiguous):
+            seen = bytearray((count + 7) // 8)
+            cluster = first
+            while length is None or length > 0:
+                require(2 <= cluster < count + 2, "short or invalid cluster chain")
+                index, bit = divmod(cluster - 2, 8)
+                require(not seen[index] & (1 << bit), "cluster loop")
+                seen[index] |= 1 << bit
+                size = 4096 if length is None else min(4096, length)
+                yield read(heap + (cluster - 2) * 4096, size)
+                if length is not None:
+                    length -= size
+                cluster = cluster + 1 if contiguous else struct.unpack_from("<I", table, cluster * 4)[0]
+                if length is None and cluster >= 0xfffffff8:
+                    break
+
+        def lookup(directory, name):
+            entries = (block[i:i + 32] for block in blocks(*directory)
+                       for i in range(0, len(block), 32))
+            for entry in entries:
+                if entry[0] == 0:
+                    break
+                if entry[0] != 0x85:
+                    continue
+                extra = [next(entries, b"") for _ in range(entry[1])]
+                require(len(extra) >= 2 and all(len(e) == 32 for e in extra)
+                        and extra[0][0] == 0xc0, "invalid directory entry")
+                stream = extra[0]
+                raw = b"".join(e[2:] for e in extra[1:] if e[0] == 0xc1)
+                if raw[:stream[3] * 2].decode("utf-16le").casefold() == name.casefold():
+                    first, length = struct.unpack_from("<IQ", stream, 20)
+                    valid, = struct.unpack_from("<Q", stream, 8)
+                    # mkimage encodes FAT-chained directories with zero stream
+                    # length. Walk their FAT chain just like the volume root.
+                    if entry[4] & 0x10 and not length and not valid and not stream[1] & 2:
+                        return (first, None, False), None, True
+                    require(0 < valid <= length <= count * 4096, "empty or invalid stream")
+                    return (first, length, bool(stream[1] & 2)), valid, bool(entry[4] & 0x10)
+            raise FileNotFoundError(name)
+
+        current, directory = (root, None, False), True
+        for part in guest_path.strip("/").split("/"):
+            require(directory and part not in ("", ".", ".."), "invalid guest path")
+            current, valid, directory = lookup(current, part)
+            if directory:
+                require(valid == current[1], "partially initialized directory")
+        require(not directory, "expected a file")
+        with output.open("xb") as dest:
+            try:
+                for block in blocks(*current):
+                    size = min(valid, len(block))
+                    chunk = block[:size]
+                    if chunk.count(0) == size:
+                        dest.seek(size, 1)
+                    else:
+                        dest.write(chunk)
+                    valid -= size
+                    if valid == 0:
+                        break
+                require(valid == 0, "incomplete file")
+                dest.truncate(current[1])
+                dest.flush()
+            except BaseException:
+                output.unlink()
+                raise
+        return current[1]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("disk", type=Path)
+    parser.add_argument("guest_path", help="absolute anyOS path, including the LXE rootfs prefix")
+    parser.add_argument("output", type=Path, help="host file to create, must not exist")
+    args = parser.parse_args()
+    size = extract(args.disk, args.guest_path, args.output)
+    print(f"Extracted {size} bytes to {args.output}")

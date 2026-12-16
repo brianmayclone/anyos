@@ -2,6 +2,13 @@
 //! Supports reading and writing files/directories on an exFAT partition.
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
+mod swap;
+pub(crate) use swap::SwapExtent;
+#[cfg(feature = "kunit")]
+pub(crate) use swap::{test_split_page, test_zero_stream};
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use core::cell::RefCell;
 use crate::fs::file::{DirEntry, FileType};
 use crate::fs::vfs::FsError;
 use alloc::string::String;
@@ -327,6 +334,7 @@ pub fn decode_inode(inode: u32) -> (u32, bool) {
 /// Information about a found exFAT directory entry set.
 #[derive(Clone, Copy)]
 struct FoundEntry {
+    unwritten: bool,
     first_cluster: u32,
     data_length: u64,
     attributes: u16,
@@ -485,6 +493,11 @@ impl DirLookupCache {
 
 /// In-memory representation of a mounted exFAT filesystem.
 pub struct ExFatFs {
+    /// Protected by the driver mutex. The first set is rebuilt from stream
+    /// entries on lookup. The second keeps live pager extents allocated.
+    unwritten: RefCell<BTreeMap<u32, u64>>,
+    pinned_swap: BTreeSet<u32>,
+    swap_barrier_pending: bool,
     pub device_id: u32,
     pub partition_start_lba: u32,
     bytes_per_sector_shift: u8,
@@ -531,6 +544,7 @@ pub struct ExFatFs {
 /// Pre-computed read plan for exFAT files (matches FAT16 FileReadPlan pattern).
 /// Built under VFS lock (no disk I/O), executed after lock is dropped.
 pub struct ExFatReadPlan {
+    zero_filled: bool,
     /// Contiguous (absolute_lba, sector_count) runs covering the file.
     pub runs: Vec<(u32, u32)>,
     /// File offset of the first byte covered by `runs`, rounded down to a
@@ -554,6 +568,13 @@ impl ExFatReadPlan {
         if self.file_size == 0 {
             return Ok(Vec::new());
         }
+        if self.zero_filled {
+            let size = usize::try_from(self.file_size).map_err(|_| FsError::IoError)?;
+            let mut data = Vec::new();
+            data.try_reserve_exact(size).map_err(|_| FsError::NoSpace)?;
+            data.resize(size, 0);
+            return Ok(data);
+        }
         let total_sector_bytes: usize = self.runs.iter().map(|(_, sc)| *sc as usize * 512).sum();
         let mut buf = vec![0u8; total_sector_bytes];
         let mut offset = 0usize;
@@ -575,6 +596,28 @@ impl ExFatReadPlan {
         Ok(buf)
     }
 
+    /// Repeated large positional reads use the physical extent as their
+    /// identity, even after reopening a file or mapping a different segment.
+    /// Never interpret an uninitialised, zero-filled extent as file data.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+        if !self.zero_filled && self.runs.len() == 1 && offset >= self.base_offset
+            && offset % 512 == 0 && buf.len() >= 64 * 1024
+            && crate::fs::blockcache::is_ready()
+        {
+            let (start, count) = self.runs[0];
+            let skip = (offset - self.base_offset) / 512;
+            if skip + (buf.len() / 512) as u64 <= count as u64 {
+                if let Some(lba) = start.checked_add(skip as u32) {
+                    return crate::fs::blockcache::large_reads::read(
+                        self.disk_id as u8, lba, buf, |out| self.execute_range(offset, out),
+                    );
+                }
+            }
+        }
+        self.execute_range(offset, buf)
+    }
+
     /// Execute a bounded read from this plan into an existing userspace buffer.
     ///
     /// This is used by the open-file `read(fd)` path: chain/range discovery is
@@ -586,6 +629,10 @@ impl ExFatReadPlan {
         }
 
         let wanted = (self.file_size - file_offset).min(buf.len() as u64) as usize;
+        if self.zero_filled {
+            buf[..wanted].fill(0);
+            return Ok(wanted);
+        }
         let read_start = file_offset;
         let read_end = file_offset + wanted as u64;
         let mut copied = 0usize;
@@ -652,7 +699,7 @@ impl ExFatReadPlan {
     /// Prefetch is deliberately best-effort: I/O failure or a short plan stops
     /// the prefetch, but never changes the caller-visible read result.
     pub fn prefetch_range(&self, file_offset: u64, len: usize) {
-        if len == 0 || file_offset >= self.file_size {
+        if self.zero_filled || len == 0 || file_offset >= self.file_size {
             return;
         }
 
@@ -700,6 +747,9 @@ impl ExFatReadPlan {
     /// limited to sector-aligned ranges so no read-modify-write is needed while
     /// the exFAT mutex is released.
     pub fn execute_write_range(&self, file_offset: u64, data: &[u8]) -> Result<usize, FsError> {
+        if self.zero_filled {
+            return Err(FsError::PermissionDenied);
+        }
         if data.is_empty() || file_offset >= self.file_size {
             return Ok(0);
         }
@@ -844,6 +894,9 @@ impl ExFatFs {
 
         let fat_dirty_bytes = (fat_length as usize + 7) / 8;
         let mut fs = ExFatFs {
+            unwritten: RefCell::new(BTreeMap::new()),
+            pinned_swap: BTreeSet::new(),
+            swap_barrier_pending: false,
             device_id,
             partition_start_lba,
             bytes_per_sector_shift,
@@ -942,7 +995,6 @@ impl ExFatFs {
     /// Called on fsync, close, sync, or when metadata_dirty is set and a
     /// structural operation (create/delete/rename) needs consistency.
     pub fn flush_metadata(&mut self) -> Result<(), FsError> {
-        self.metadata_dirty = false;
         // Flush dirty FAT sectors — coalesce runs of consecutive dirty sectors
         let fat_sectors = self.fat_length as usize;
         let mut i = 0;
@@ -1017,6 +1069,8 @@ impl ExFatFs {
         for b in &mut self.bitmap_dirty {
             *b = 0;
         }
+
+        self.metadata_dirty = false;
 
         // Note: we do NOT call storage::flush() here (AHCI FLUSH CACHE EXT is
         // extremely expensive — 10-100ms). The drive's own write cache handles
@@ -1710,6 +1764,10 @@ impl ExFatFs {
         if start < 2 {
             return Ok(());
         }
+        if self.pinned_swap.contains(&start) {
+            return Err(FsError::PermissionDenied);
+        }
+        self.unwritten.get_mut().remove(&start);
         if contiguous {
             let cs = self.cluster_size() as u64;
             let n = ((data_length + cs - 1) / cs) as u32;
@@ -1909,7 +1967,7 @@ impl ExFatFs {
             let secondary_count = buf[i + 1];
             let attributes = u16::from_le_bytes([buf[i + 4], buf[i + 5]]);
             let total = 1 + secondary_count as usize;
-            if i + total * 32 > buf.len() {
+            if total < 2 || i + total * 32 > buf.len() {
                 break;
             }
 
@@ -1939,6 +1997,7 @@ impl ExFatFs {
             let collected = Self::collect_name(buf, i, secondary_count, name_length);
             if Self::names_equal_utf16(&collected, target_name) {
                 return Some(FoundEntry {
+                    unwritten: swap::unwritten_stream(attributes, data_length, &buf[s..]),
                     first_cluster,
                     data_length,
                     attributes,
@@ -1973,7 +2032,7 @@ impl ExFatFs {
 
             let secondary_count = buf[i + 1];
             let total = 1 + secondary_count as usize;
-            if i + total * 32 > buf.len() {
+            if total < 2 || i + total * 32 > buf.len() {
                 break;
             }
             let s = i + 32;
@@ -2008,6 +2067,7 @@ impl ExFatFs {
                     dir_cluster,
                     &name,
                     FoundEntry {
+                        unwritten: swap::unwritten_stream(attributes, data_length, &buf[s..]),
                         first_cluster,
                         data_length,
                         attributes,
@@ -2069,7 +2129,7 @@ impl ExFatFs {
             let secondary_count = buf[i + 1];
             let attributes = u16::from_le_bytes([buf[i + 4], buf[i + 5]]);
             let total = 1 + secondary_count as usize;
-            if i + total * 32 > buf.len() {
+            if total < 2 || i + total * 32 > buf.len() {
                 break;
             }
 
@@ -2139,7 +2199,9 @@ impl ExFatFs {
 
     fn validate_found_entry_cluster(&self, found: &FoundEntry, name: &str) -> Result<(), FsError> {
         if found.first_cluster >= 2 {
-            return self.validate_cluster(found.first_cluster, "directory entry");
+            self.validate_cluster(found.first_cluster, "directory entry")?;
+            self.note_swap_stream(found);
+            return Ok(());
         }
         if found.data_length == 0 && (found.attributes & ATTR_DIRECTORY) == 0 {
             return Ok(());
@@ -2262,9 +2324,13 @@ impl ExFatFs {
     /// Returns `(encoded_inode, file_type, size)` where encoded_inode has
     /// the contiguous bit set if the file uses NoFatChain.
     pub fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
+        self.lookup_with_mtime(path).map(|(inode, kind, size, _)| (inode, kind, size))
+    }
+
+    pub(crate) fn lookup_with_mtime(&self, path: &str) -> Result<(u32, FileType, u64, u32), FsError> {
         let path = path.trim_start_matches('/');
         if path.is_empty() {
-            return Ok((self.root_cluster, FileType::Directory, 0));
+            return Ok((self.root_cluster, FileType::Directory, 0, 0));
         }
 
         let components: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -2295,7 +2361,7 @@ impl ExFatFs {
                             FileType::Regular
                         };
                         let inode = encode_inode(found.first_cluster, found.contiguous);
-                        return Ok((inode, ft, found.data_length));
+                        return Ok((inode, ft, found.data_length, found.mtime));
                     } else if !is_dir {
                         return Err(FsError::NotADirectory);
                     } else {
@@ -2462,6 +2528,9 @@ impl ExFatFs {
             self.read_cluster(cur, &mut cbuf)?;
 
             if let Some(found) = self.find_entry_in_buf(&cbuf, filename) {
+                if self.pinned_swap.contains(&found.first_cluster) {
+                    return Err(FsError::PermissionDenied);
+                }
                 let i = found.file_entry_offset;
                 // Update uid/gid/mode in-place
                 if let Some(uid) = new_uid {
@@ -2517,6 +2586,11 @@ impl ExFatFs {
     /// `inode` is the encoded inode (cluster + contiguous bit).
     pub fn read_file(&self, inode: u32, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         let (start_cluster, contiguous) = decode_inode(inode);
+        if let Some(size) = self.unwritten.borrow().get(&start_cluster).copied() {
+            let n = size.saturating_sub(offset).min(buf.len() as u64) as usize;
+            buf[..n].fill(0);
+            return Ok(n);
+        }
         if start_cluster < 2 || buf.is_empty() {
             return Ok(0);
         }
@@ -2671,13 +2745,15 @@ impl ExFatFs {
     /// Build a read plan (for lock-free I/O in `read_file_to_vec`).
     pub fn get_file_read_plan(&self, inode: u32, file_size: u64) -> ExFatReadPlan {
         let (start_cluster, contiguous) = decode_inode(inode);
+        let zero_filled = self.is_unwritten(start_cluster);
         let spc = self.sectors_per_cluster();
         let mut runs = Vec::new();
 
-        if file_size == 0 || start_cluster < 2 {
+        if zero_filled || file_size == 0 || start_cluster < 2 {
             return ExFatReadPlan {
                 runs,
                 base_offset: 0,
+                zero_filled,
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: 0,
@@ -2697,6 +2773,7 @@ impl ExFatFs {
                     return ExFatReadPlan {
                         runs: Vec::new(),
                         base_offset: 0,
+                        zero_filled,
                         file_size,
                         disk_id: self.device_id,
                         hint_offset: 0,
@@ -2708,6 +2785,7 @@ impl ExFatFs {
             return ExFatReadPlan {
                 runs,
                 base_offset: 0,
+                zero_filled,
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: n.saturating_sub(1) as u64 * cs,
@@ -2743,6 +2821,7 @@ impl ExFatFs {
         ExFatReadPlan {
             runs,
             base_offset: 0,
+            zero_filled,
             file_size,
             disk_id: self.device_id,
             hint_offset: 0,
@@ -2759,14 +2838,16 @@ impl ExFatFs {
         hint: Option<(u64, u32)>,
     ) -> ExFatReadPlan {
         let (start_cluster, contiguous) = decode_inode(inode);
+        let zero_filled = self.is_unwritten(start_cluster);
         let spc = self.sectors_per_cluster();
         let cs = self.cluster_size() as u64;
         let mut runs = Vec::new();
 
-        if file_size == 0 || start_cluster < 2 || len == 0 || offset >= file_size {
+        if zero_filled || file_size == 0 || start_cluster < 2 || len == 0 || offset >= file_size {
             return ExFatReadPlan {
                 runs,
                 base_offset: 0,
+                zero_filled,
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: 0,
@@ -2790,6 +2871,7 @@ impl ExFatFs {
                     return ExFatReadPlan {
                         runs: Vec::new(),
                         base_offset,
+                        zero_filled,
                         file_size,
                         disk_id: self.device_id,
                         hint_offset: 0,
@@ -2801,6 +2883,7 @@ impl ExFatFs {
             return ExFatReadPlan {
                 runs,
                 base_offset,
+                zero_filled,
                 file_size,
                 disk_id: self.device_id,
                 hint_offset: base_offset + needed_clusters.saturating_sub(1) as u64 * cs,
@@ -2828,6 +2911,7 @@ impl ExFatFs {
                     return ExFatReadPlan {
                         runs,
                         base_offset,
+                        zero_filled,
                         file_size,
                         disk_id: self.device_id,
                         hint_offset: 0,
@@ -2875,6 +2959,7 @@ impl ExFatFs {
         ExFatReadPlan {
             runs,
             base_offset,
+            zero_filled,
             file_size,
             disk_id: self.device_id,
             hint_offset: last_idx.saturating_mul(cs),
@@ -2958,6 +3043,9 @@ impl ExFatFs {
         hint: Option<(u64, u32)>,
     ) -> Result<(u32, u64, u64, u32), FsError> {
         let (start_cluster, was_contiguous) = decode_inode(inode);
+        if self.is_unwritten(start_cluster) {
+            return Err(FsError::PermissionDenied);
+        }
         if data.is_empty() {
             let hint_cluster = if start_cluster >= 2 { start_cluster } else { 0 };
             return Ok((start_cluster, old_size, 0, hint_cluster));
@@ -3245,6 +3333,7 @@ impl ExFatFs {
                         parent_cluster,
                         name,
                         FoundEntry {
+                            unwritten: false,
                             first_cluster,
                             data_length,
                             attributes: attr,
@@ -3274,6 +3363,7 @@ impl ExFatFs {
                             parent_cluster,
                             name,
                             FoundEntry {
+                                unwritten: false,
                                 first_cluster,
                                 data_length,
                                 attributes: attr,
@@ -3315,6 +3405,7 @@ impl ExFatFs {
                     parent_cluster,
                     name,
                     FoundEntry {
+                        unwritten: false,
                         first_cluster,
                         data_length,
                         attributes: attr,
@@ -3343,6 +3434,7 @@ impl ExFatFs {
             parent_cluster,
             name,
             FoundEntry {
+                unwritten: false,
                 first_cluster,
                 data_length,
                 attributes: attr,
@@ -3393,6 +3485,9 @@ impl ExFatFs {
         let found = self
             .find_entry_in_buf(&raw, old_name)
             .ok_or(FsError::NotFound)?;
+        if found.unwritten || self.pinned_swap.contains(&found.first_cluster) {
+            return Err(FsError::PermissionDenied);
+        }
         let cluster = found.first_cluster;
         let size = found.data_length;
         let is_dir = (found.attributes & 0x10) != 0;
@@ -3468,6 +3563,9 @@ impl ExFatFs {
             self.read_cluster(cur, &mut cbuf)?;
 
             if let Some(found) = self.find_entry_in_buf(&cbuf, name) {
+                if self.pinned_swap.contains(&found.first_cluster) {
+                    return Err(FsError::PermissionDenied);
+                }
                 if found.attributes & ATTR_DIRECTORY != 0 && found.first_cluster >= 2 {
                     let child_raw = self.read_dir_raw(found.first_cluster)?;
                     if Self::dir_raw_has_active_entries(&child_raw) {
@@ -3529,6 +3627,9 @@ impl ExFatFs {
             self.read_cluster(cur, &mut cbuf)?;
 
             if let Some(found) = self.find_entry_in_buf(&cbuf, name) {
+                if self.pinned_swap.contains(&found.first_cluster) || (found.unwritten && new_size != 0) {
+                    return Err(FsError::PermissionDenied);
+                }
                 let off = found.file_entry_offset;
                 let s = off + 32; // Stream Extension offset
                 let sz = new_size;
@@ -3555,6 +3656,7 @@ impl ExFatFs {
                     parent_cluster,
                     name,
                     FoundEntry {
+                        unwritten: false,
                         first_cluster: new_cluster,
                         data_length: sz,
                         attributes: found.attributes,
@@ -3593,6 +3695,12 @@ impl ExFatFs {
     ) -> Result<u32, FsError> {
         let (start_cluster, was_contiguous) = decode_inode(inode);
 
+        if self.pinned_swap.contains(&start_cluster)
+            || (new_size != 0 && self.is_unwritten(start_cluster))
+        {
+            return Err(FsError::PermissionDenied);
+        }
+
         if new_size == 0 {
             if start_cluster >= 2 {
                 self.free_chain(start_cluster, was_contiguous, old_size)?;
@@ -3616,7 +3724,10 @@ impl ExFatFs {
 
         let mut current_size = old_size;
         let mut hint: Option<(u64, u32)> = None;
-        let chunk_len = (self.cluster_size() as usize).min(64 * 1024).max(1);
+        // Use the existing multi-cluster DMA path for bulk zero-fill (notably
+        // first-boot swap). A 4 KiB loop fills the dirty metadata cache and
+        // repeatedly forces writeback. Keep the final partial write exact.
+        let chunk_len = (new_size - old_size).min(256 * 1024) as usize;
         let zeros = vec![0u8; chunk_len];
         while current_size < new_size {
             let remaining = (new_size - current_size) as usize;
@@ -3651,6 +3762,7 @@ impl ExFatFs {
         if found.attributes & ATTR_DIRECTORY != 0 {
             return Err(FsError::IsADirectory);
         }
+        self.validate_found_entry_cluster(&found, name)?;
         let old_size = found.data_length;
         let inode = encode_inode(found.first_cluster, found.contiguous);
         self.truncate_open_file_to(parent_cluster, name, inode, old_size, new_size)?;
@@ -3759,6 +3871,7 @@ impl ExFatFs {
                     parent_cluster,
                     name,
                     FoundEntry {
+                        unwritten: false,
                         first_cluster,
                         data_length,
                         attributes: attr,
@@ -3787,6 +3900,7 @@ impl ExFatFs {
                         parent_cluster,
                         name,
                         FoundEntry {
+                            unwritten: false,
                             first_cluster,
                             data_length,
                             attributes: attr,

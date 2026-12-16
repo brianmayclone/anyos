@@ -414,6 +414,8 @@ pub struct VirtioGpu {
     // Queues
     controlq: VirtQueue,
     cursorq: VirtQueue,
+    control_notify: u64,
+    cursor_notify: u64,
 
     // Display state for output 0 (primary scanout). See ScanoutState
     // comment above for why these inline fields stay in place.
@@ -429,13 +431,10 @@ pub struct VirtioGpu {
     fb_pages: usize,
     fb_page_list: alloc::vec::Vec<u64>,
     fb_kernel_virt: u64,
-    /// Byte offset inside the scanout resource's attached backing where
-    /// pixel 0 starts. Normally 0 for the driver's own framebuffer pages;
-    /// non-zero when the compositor registers a Vec-backed DMA buffer that
-    /// starts part-way into its first physical page.
-    scanout_backing_offset: u32,
-    scanout_uses_dma_backbuffer: bool,
-
+    // The compositor can still be drawing to the previous mode while it
+    // waits for a display event. Retain at most that one borrowed image.
+    mapped_resource_id: u32,
+    retired_frames: Vec<u64>,
     /// Scanout state for outputs 1..num_scanouts_advertised. Index 0 in
     /// this Vec corresponds to output_id 1.
     extra_scanouts: alloc::vec::Vec<ScanoutState>,
@@ -486,13 +485,10 @@ pub struct VirtioGpu {
 
     // 3D (virgl) state
     virgl_capable: bool,
-    virgl_ctx_id: u32, // active virgl rendering context (0 = none)
-    cmd_3d_buf: u64,   // 64 KiB DMA buffer for 3D command submission
+    contexts: super::contexts::Contexts,
+    cmd_3d_buf: u64,   // Shared by synchronous 3D submission and surface DMA
+    staging_pages: usize,
 
-    /// IDs of 3D resources that are currently alive (created but not yet destroyed).
-    /// Checked by dma_surface_download to reject requests for dead/freed surfaces,
-    /// which would otherwise loop indefinitely returning all-zero data.
-    live_3d_resources: Vec<u32>,
 }
 
 // VirtioGpu is accessed under the GPU Mutex (yields instead of spinning)
@@ -534,7 +530,7 @@ impl VirtioGpu {
         }
     }
 
-    fn map_primary_fb_pages(pages: &[u64]) -> Option<u64> {
+    fn map_primary_fb_pages(base: u64, pages: &[u64]) -> Option<u64> {
         if pages.is_empty() {
             return None;
         }
@@ -544,25 +540,25 @@ impl VirtioGpu {
         }
 
         for (i, &phys) in pages.iter().enumerate() {
-            let virt = VirtAddr::new(PRIMARY_FB_VMAP_BASE + (i * crate::memory::FRAME_SIZE) as u64);
+            let virt = VirtAddr::new(base + (i * crate::memory::FRAME_SIZE) as u64);
             if !virtual_mem::map_page(virt, PhysAddr::new(phys), 0x03) {
                 for j in 0..i {
                     virtual_mem::unmap_page(VirtAddr::new(
-                        PRIMARY_FB_VMAP_BASE + (j * crate::memory::FRAME_SIZE) as u64,
+                        base + (j * crate::memory::FRAME_SIZE) as u64,
                     ));
                 }
                 return None;
             }
         }
 
-        Some(PRIMARY_FB_VMAP_BASE)
+        Some(base)
     }
 
-    fn unmap_primary_fb_pages(count: usize) {
+    fn unmap_primary_fb_pages(base: u64, count: usize) {
         let count = count.min(PRIMARY_FB_VMAP_MAX_BYTES / crate::memory::FRAME_SIZE);
         for i in 0..count {
             virtual_mem::unmap_page(VirtAddr::new(
-                PRIMARY_FB_VMAP_BASE + (i * crate::memory::FRAME_SIZE) as u64,
+                base + (i * crate::memory::FRAME_SIZE) as u64,
             ));
         }
     }
@@ -666,15 +662,7 @@ impl VirtioGpu {
 
         // Execute: cmd_buf (readable) → resp_buf (writable, enough for any response)
         let resp_len = 1024u32; // Large enough for display info response
-        let notify_addr = self.device.notify_base;
-        let notify_off_mul = self.device.notify_off_mul;
-        let common_cfg = self.device.common_cfg;
-
-        // Read queue notify offset for controlq (queue 0)
-        virtio::mmio_write16(common_cfg + 0x16, 0); // select queue 0
-        let notify_off = virtio::mmio_read16(common_cfg + 0x1E);
-        let notify_virt = notify_addr + (notify_off as u64) * (notify_off_mul as u64);
-
+        let notify_virt = self.control_notify;
         let result = self.controlq.execute_sync(
             &[(self.cmd_buf, cmd_len as u32)],
             &[(self.resp_buf, resp_len)],
@@ -722,15 +710,7 @@ impl VirtioGpu {
             core::ptr::write_bytes(cursor_resp_ptr, 0, 24);
         }
 
-        // Read queue notify offset for cursorq (queue 1)
-        let common_cfg = self.device.common_cfg;
-        let notify_addr = self.device.notify_base;
-        let notify_off_mul = self.device.notify_off_mul;
-
-        virtio::mmio_write16(common_cfg + 0x16, 1); // select queue 1
-        let notify_off = virtio::mmio_read16(common_cfg + 0x1E);
-        let notify_virt = notify_addr + (notify_off as u64) * (notify_off_mul as u64);
-
+        let notify_virt = self.cursor_notify;
         let result = self.cursorq.execute_sync(
             &[(cursor_buf, cmd_len as u32)],
             &[(cursor_resp, 24)],
@@ -964,13 +944,7 @@ impl VirtioGpu {
         }
 
         let cmd_len = total;
-        let common_cfg = self.device.common_cfg;
-        let notify_addr = self.device.notify_base;
-        let notify_off_mul = self.device.notify_off_mul;
-        virtio::mmio_write16(common_cfg + 0x16, 0);
-        let notify_off = virtio::mmio_read16(common_cfg + 0x1E);
-        let notify_virt = notify_addr + (notify_off as u64) * (notify_off_mul as u64);
-
+        let notify_virt = self.control_notify;
         let result = self.controlq.execute_sync(
             &[(self.cmd_buf, cmd_len as u32)],
             &[(self.resp_buf, 24)],
@@ -984,6 +958,9 @@ impl VirtioGpu {
             return false;
         }
         let resp = unsafe { core::ptr::read_volatile(self.resp_buf_ptr() as *const u32) };
+        if resp != VIRTIO_GPU_RESP_OK_NODATA {
+            crate::serial_verbose_println!("VirtIO GPU: attach failed resource={} runs={} response={:#x}", resource_id, runs.len(), resp);
+        }
         resp == VIRTIO_GPU_RESP_OK_NODATA
     }
 
@@ -1021,21 +998,14 @@ impl VirtioGpu {
         w: u32,
         h: u32,
     ) -> bool {
-        // VirtIO GPU TRANSFER_TO_HOST_2D reads the backing store as "tightly packed":
-        // row stride = r_width * bpp. For the framebuffer resource, our backing store
-        // has stride = resource_width * bpp (pitch). Transfer full-width rows so the
-        // packed stride matches the framebuffer stride, with offset pointing to the
-        // first row. For other resources (e.g. cursor), the backing store IS tightly
-        // packed, so use the original rect and offset=0.
-        let (r_x, r_y, r_width, offset) = if resource_id == self.scanout_resource_id {
-            (
-                0u32,
-                y,
-                self.width,
-                self.scanout_backing_offset as u64 + (y as u64) * (self.pitch as u64),
-            )
+        // A 2D resource retains its full row stride for a subrectangle.
+        // The byte offset is the first source pixel in the kernel backing.
+        let (r_x, r_y, r_width) = (x, y, w);
+        let offset = if resource_id == self.scanout_resource_id {
+            super::damage::scanout_offset(self.pitch, x, y)
         } else {
-            (x, y, w, 0u64)
+            // Cursor and new scanouts are uploaded in full from byte 0.
+            0
         };
         LAST_TRANSFER_RESOURCE_ID.store(resource_id, Ordering::Relaxed);
         LAST_TRANSFER_X.store(r_x, Ordering::Relaxed);
@@ -1097,141 +1067,6 @@ impl VirtioGpu {
             )
         };
         self.send_ctrl_cmd(bytes);
-    }
-
-    /// Allocate framebuffer pages and set up the display pipeline.
-    fn setup_display(&mut self, width: u32, height: u32) -> bool {
-        self.width = width;
-        self.height = height;
-        self.pitch = width * 4;
-
-        let fb_size = (width as usize) * (height as usize) * 4;
-        let num_pages = (fb_size + 4095) / 4096;
-
-        let mut fb_page_list = alloc::vec::Vec::new();
-        let (fb_phys, fb_kernel_virt) = match physical::alloc_contiguous(num_pages) {
-            Some(p) => {
-                let phys = p.as_u64();
-                unsafe {
-                    core::ptr::write_bytes(Self::dma_ptr(phys), 0, num_pages * 4096);
-                }
-                (phys, phys)
-            }
-            None => {
-                crate::serial_verbose_println!(
-                    "  VirtIO GPU: contiguous fb alloc failed ({} pages, trying scatter-gather)",
-                    num_pages
-                );
-                let pages = match Self::alloc_scatter_gather_fb(num_pages) {
-                    Some(pages) => pages,
-                    None => {
-                        crate::serial_verbose_println!(
-                            "  VirtIO GPU: scatter-gather fb alloc failed ({} pages)",
-                            num_pages
-                        );
-                        return false;
-                    }
-                };
-                Self::zero_page_list(&pages);
-                let kernel_virt = match Self::map_primary_fb_pages(&pages) {
-                    Some(v) => v,
-                    None => {
-                        crate::serial_verbose_println!(
-                            "  VirtIO GPU: failed to map scatter-gather fb ({} pages)",
-                            num_pages
-                        );
-                        Self::free_page_list(&pages);
-                        return false;
-                    }
-                };
-                let first = pages[0];
-                fb_page_list = pages;
-                (first, kernel_virt)
-            }
-        };
-
-        // Create 2D resource
-        let res_id = self.next_resource_id;
-        self.next_resource_id += 1;
-
-        if !self.cmd_resource_create_2d(res_id, VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM, width, height) {
-            crate::serial_verbose_println!("  VirtIO GPU: RESOURCE_CREATE_2D failed");
-            if !fb_page_list.is_empty() {
-                if fb_kernel_virt == PRIMARY_FB_VMAP_BASE {
-                    Self::unmap_primary_fb_pages(fb_page_list.len());
-                }
-                Self::free_page_list(&fb_page_list);
-            } else {
-                for i in 0..num_pages {
-                    physical::free_frame(PhysAddr::new(fb_phys + (i as u64) * 4096));
-                }
-            }
-            return false;
-        }
-
-        // Attach backing store
-        let attached = if fb_page_list.is_empty() {
-            self.cmd_attach_backing(res_id, fb_phys, num_pages)
-        } else {
-            self.cmd_attach_backing_pages(res_id, &fb_page_list)
-        };
-        if !attached {
-            crate::serial_verbose_println!("  VirtIO GPU: RESOURCE_ATTACH_BACKING failed");
-            self.cmd_resource_unref(res_id);
-            if !fb_page_list.is_empty() {
-                if fb_kernel_virt == PRIMARY_FB_VMAP_BASE {
-                    Self::unmap_primary_fb_pages(fb_page_list.len());
-                }
-                Self::free_page_list(&fb_page_list);
-            } else {
-                for i in 0..num_pages {
-                    physical::free_frame(PhysAddr::new(fb_phys + (i as u64) * 4096));
-                }
-            }
-            return false;
-        }
-
-        // Set scanout
-        if !self.cmd_set_scanout(0, res_id, width, height) {
-            crate::serial_verbose_println!("  VirtIO GPU: SET_SCANOUT failed");
-            self.cmd_detach_backing(res_id);
-            self.cmd_resource_unref(res_id);
-            if !fb_page_list.is_empty() {
-                if fb_kernel_virt == PRIMARY_FB_VMAP_BASE {
-                    Self::unmap_primary_fb_pages(fb_page_list.len());
-                }
-                Self::free_page_list(&fb_page_list);
-            } else {
-                for i in 0..num_pages {
-                    physical::free_frame(PhysAddr::new(fb_phys + (i as u64) * 4096));
-                }
-            }
-            return false;
-        }
-
-        self.fb_phys = fb_phys;
-        self.fb_pages = num_pages;
-        self.fb_page_list = fb_page_list;
-        self.fb_kernel_virt = fb_kernel_virt;
-        self.scanout_backing_offset = 0;
-        self.scanout_uses_dma_backbuffer = false;
-        self.scanout_resource_id = res_id;
-
-        crate::serial_verbose_println!(
-            "  VirtIO GPU: display {}x{} resource={} fb={:#x} ({} pages, {})",
-            width,
-            height,
-            res_id,
-            fb_phys,
-            num_pages,
-            if self.fb_page_list.is_empty() {
-                "contiguous"
-            } else {
-                "scatter-gather"
-            }
-        );
-
-        true
     }
 
     // ── 3D (virgl) operations ──
@@ -1458,13 +1293,7 @@ impl VirtioGpu {
             core::ptr::write_bytes(self.resp_buf_ptr(), 0, 24);
         }
 
-        let common_cfg = self.device.common_cfg;
-        let notify_addr = self.device.notify_base;
-        let notify_off_mul = self.device.notify_off_mul;
-        virtio::mmio_write16(common_cfg + 0x16, 0);
-        let notify_off = virtio::mmio_read16(common_cfg + 0x1E);
-        let notify_virt = notify_addr + (notify_off as u64) * (notify_off_mul as u64);
-
+        let notify_virt = self.control_notify;
         let result = self.controlq.execute_sync(
             &[(self.cmd_3d_buf, total_len)],
             &[(self.resp_buf, 24)],
@@ -1486,6 +1315,94 @@ impl VirtioGpu {
 // GpuDriver Trait Implementation
 // ──────────────────────────────────────────────
 
+enum ColorDma<'a> {
+    Upload(&'a [u8]),
+    Download(&'a mut [u8]),
+}
+
+impl VirtioGpu {
+    #[inline]
+    fn current_owner() -> u64 {
+        // All threads sharing user mappings use the same context. CR3 is
+        // restored across scheduling, even if GPU.lock() had to yield.
+        crate::memory::virtual_mem::current_cr3() & !0xfff
+    }
+
+    fn ensure_context(&mut self, owner: u64) -> Option<u32> {
+        if let Some(ctx) = self.contexts.find(owner) {
+            return Some(ctx.id);
+        }
+        let id = self.contexts.next_id()?;
+        if !self.cmd_ctx_create(id) {
+            return None;
+        }
+        self.contexts.insert(owner, id);
+        super::register_3d_owner(owner);
+        Some(id)
+    }
+
+    /// Keep a single backing attachment for the whole transaction. The
+    /// queue is synchronous and the caller holds the device lock, so the
+    /// same backing can be reused at offset 0 for each following stripe.
+    fn transfer_color(&mut self, sid: u32, width: u32, height: u32, mut dma: ColorDma<'_>) -> bool {
+        let Some(context) = self.contexts.find(Self::current_owner()) else {
+            return false;
+        };
+        let ctx = context.id;
+        let Some(resource) = context.resources.iter().find(|r| r.id == sid) else {
+            return false;
+        };
+        if width > resource.width || height > resource.height { return false; }
+        let len = match &dma {
+            ColorDma::Upload(src) => src.len(),
+            ColorDma::Download(dst) => dst.len(),
+        };
+        let Some((stride, rows)) = super::surface::stripe_layout_for(
+            width, height, resource.texel, len, self.staging_pages * 4096,
+        ) else {
+            return false;
+        };
+        let pages = (stride * rows).div_ceil(4096);
+        if !self.cmd_attach_backing(sid, self.cmd_3d_buf, pages) {
+            return false;
+        }
+        let mut ok = true;
+        for y in (0..height as usize).step_by(rows) {
+            let h = rows.min(height as usize - y);
+            let start = y * stride;
+            let end = start + stride * h;
+            let staging = self.cmd_3d_buf_ptr();
+            ok = match &mut dma {
+                ColorDma::Upload(src) => {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(src[start..end].as_ptr(), staging, end - start);
+                    }
+                    self.cmd_transfer_to_host_3d(
+                        sid, 0, y as u32, 0, width, h as u32, 1, 0, 0, stride as u32, 0, ctx,
+                    )
+                }
+                ColorDma::Download(dst) => {
+                    unsafe { core::ptr::write_bytes(staging, 0, end - start); }
+                    let received = self.cmd_transfer_from_host_3d(
+                        sid, 0, y as u32, 0, width, h as u32, 1, 0, 0, stride as u32, 0, ctx,
+                    );
+                    if received {
+                        unsafe {
+                            core::ptr::copy_nonoverlapping(staging, dst[start..end].as_mut_ptr(), end - start);
+                        }
+                    }
+                    received
+                }
+            };
+            if !ok {
+                break;
+            }
+        }
+        self.cmd_detach_backing(sid);
+        ok
+    }
+}
+
 impl GpuDriver for VirtioGpu {
     fn name(&self) -> &str {
         "VirtIO GPU"
@@ -1503,10 +1420,46 @@ impl GpuDriver for VirtioGpu {
         self.virgl_capable
     }
 
-    fn sync(&mut self) {
-        if !self.virgl_capable || self.virgl_ctx_id == 0 {
-            return;
+    fn dma_texel_bytes(&mut self, sid: u32) -> Option<usize> {
+        self.contexts.find(Self::current_owner())?.resources.iter()
+            .find(|r| r.id == sid).map(|r| r.texel)
+    }
+
+    fn compute_caps(&self) -> u32 {
+        if self.virgl_capable { libgpu_abi::GPU_COMPUTE_FRAGMENT } else { 0 }
+    }
+
+    fn compute_fragment(&mut self, words: &[u32]) -> bool {
+        // VirGL is a sequence of one-word headers and N payload words.
+        // Backend commands run in the same private context as the textures.
+        let mut packets = words;
+        while let Some(&header) = packets.first() {
+            let count = 1 + (header >> 16) as usize;
+            let Some(rest) = packets.get(count..) else { return false; };
+            packets = rest;
         }
+        !words.is_empty() && self.submit_3d_commands(words)
+    }
+
+    fn isolated_3d(&self) -> bool {
+        self.virgl_capable
+    }
+
+    fn release_3d_context(&mut self, owner: u64) {
+        if let Some(ctx) = self.contexts.take(owner) {
+            for resource in ctx.resources {
+                let id = resource.id;
+                self.cmd_ctx_detach_resource(ctx.id, id);
+                self.cmd_resource_unref(id);
+            }
+            self.cmd_ctx_destroy(ctx.id);
+        }
+    }
+
+    fn sync(&mut self) {
+        let Some(ctx) = self.contexts.find(Self::current_owner()).map(|c| c.id) else {
+            return;
+        };
         // Send a virgl NOP command (header only, length=0) and wait for the
         // synchronous response. This stalls until virglrenderer has processed
         // all previously submitted commands, ensuring rendered pixels are
@@ -1514,7 +1467,7 @@ impl GpuDriver for VirtioGpu {
         // Header: (length=0 << 16) | (obj=0 << 8) | cmd=0 = 0x00000000
         let nop_word: u32 = 0u32;
         let bytes = unsafe { core::slice::from_raw_parts(&nop_word as *const u32 as *const u8, 4) };
-        self.cmd_submit_3d(bytes, self.virgl_ctx_id);
+        self.cmd_submit_3d(bytes, ctx);
     }
 
     fn submit_3d_commands(&mut self, words: &[u32]) -> bool {
@@ -1522,176 +1475,22 @@ impl GpuDriver for VirtioGpu {
             return false;
         }
 
-        // Ensure we have a virgl context
-        if self.virgl_ctx_id == 0 {
-            self.virgl_ctx_id = 1;
-            if !self.cmd_ctx_create(self.virgl_ctx_id) {
-                self.virgl_ctx_id = 0;
-                return false;
-            }
-        }
+        let Some(ctx) = self.ensure_context(Self::current_owner()) else {
+            return false;
+        };
 
         // Submit raw virgl command words as bytes
         let bytes =
             unsafe { core::slice::from_raw_parts(words.as_ptr() as *const u8, words.len() * 4) };
-        self.cmd_submit_3d(bytes, self.virgl_ctx_id)
+        self.cmd_submit_3d(bytes, ctx)
     }
 
     fn dma_surface_upload(&mut self, sid: u32, data: &[u8], width: u32, height: u32) -> bool {
-        if !self.virgl_capable {
-            return false;
-        }
-
-        let ctx_id = self.virgl_ctx_id;
-        let row_bytes = (width * 4) as usize;
-        let staging_cap = 64 * 1024usize;
-        let rows_per_chunk = (staging_cap / row_bytes).max(1) as u32;
-        let num_pages = (staging_cap + 4095) / 4096;
-
-        let mut y = 0u32;
-        while y < height {
-            let chunk_h = rows_per_chunk.min(height - y);
-            let chunk_bytes = (chunk_h as usize) * row_bytes;
-            let data_offset = (y as usize) * row_bytes;
-
-            if data_offset + chunk_bytes > data.len() {
-                return false;
-            }
-
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    data.as_ptr().add(data_offset),
-                    self.cmd_3d_buf_ptr(),
-                    chunk_bytes,
-                );
-            }
-
-            if !self.cmd_attach_backing(sid, self.cmd_3d_buf, num_pages) {
-                return false;
-            }
-
-            let ok = self.cmd_transfer_to_host_3d(
-                sid,
-                0,
-                y,
-                0,
-                width,
-                chunk_h,
-                1,
-                0,
-                0,
-                row_bytes as u32,
-                0,
-                ctx_id,
-            );
-
-            // Detach backing
-            let detach = ResourceDetachBacking {
-                hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING),
-                resource_id: sid,
-                padding: 0,
-            };
-            let bytes = unsafe {
-                core::slice::from_raw_parts(
-                    &detach as *const _ as *const u8,
-                    core::mem::size_of::<ResourceDetachBacking>(),
-                )
-            };
-            self.send_ctrl_cmd(bytes);
-
-            if !ok {
-                return false;
-            }
-            y += chunk_h;
-        }
-
-        true
+        self.transfer_color(sid, width, height, ColorDma::Upload(data))
     }
 
     fn dma_surface_download(&mut self, sid: u32, buf: &mut [u8], width: u32, height: u32) -> bool {
-        if !self.virgl_capable {
-            return false;
-        }
-        // Reject downloads for destroyed/unknown surfaces immediately.
-        // Without this check a freed surface keeps the loop running forever,
-        // consuming CPU while returning all-zero data ("zombie surface").
-        if !self.live_3d_resources.contains(&sid) {
-            return false;
-        }
-
-        let ctx_id = self.virgl_ctx_id;
-        let row_bytes = (width * 4) as usize;
-        let staging_cap = 64 * 1024usize;
-        // How many rows fit in the 64 KiB staging buffer?
-        let rows_per_chunk = (staging_cap / row_bytes).max(1) as u32;
-
-        let num_pages = (staging_cap + 4095) / 4096;
-
-        // Sync the virgl pipeline — ensures the host renderer has finalized all
-        // pending rendering before we read back.  (RESOURCE_FLUSH is a 2D scanout
-        // command and does nothing for 3D virgl resources.)
-        self.sync();
-
-        let mut y = 0u32;
-        while y < height {
-            let chunk_h = rows_per_chunk.min(height - y);
-            let chunk_bytes = (chunk_h as usize) * row_bytes;
-            let buf_offset = (y as usize) * row_bytes;
-
-            unsafe {
-                core::ptr::write_bytes(self.cmd_3d_buf_ptr(), 0, chunk_bytes);
-            }
-
-            if !self.cmd_attach_backing(sid, self.cmd_3d_buf, num_pages) {
-                return false;
-            }
-
-            let ok = self.cmd_transfer_from_host_3d(
-                sid,
-                0,
-                y,
-                0,
-                width,
-                chunk_h,
-                1,
-                0,
-                0,
-                row_bytes as u32,
-                0,
-                ctx_id,
-            );
-
-            if ok {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        self.cmd_3d_buf_ptr() as *const u8,
-                        buf.as_mut_ptr().add(buf_offset),
-                        chunk_bytes,
-                    );
-                }
-            }
-
-            // Detach backing
-            let detach = ResourceDetachBacking {
-                hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING),
-                resource_id: sid,
-                padding: 0,
-            };
-            let bytes = unsafe {
-                core::slice::from_raw_parts(
-                    &detach as *const _ as *const u8,
-                    core::mem::size_of::<ResourceDetachBacking>(),
-                )
-            };
-            self.send_ctrl_cmd(bytes);
-
-            if !ok {
-                return false;
-            }
-            y += chunk_h;
-        }
-
-        true
+        self.transfer_color(sid, width, height, ColorDma::Download(buf))
     }
 
     fn create_3d_resource(
@@ -1711,18 +1510,10 @@ impl GpuDriver for VirtioGpu {
             return None;
         }
 
-        // Ensure virgl context exists
-        if self.virgl_ctx_id == 0 {
-            self.virgl_ctx_id = 1;
-            if !self.cmd_ctx_create(self.virgl_ctx_id) {
-                self.virgl_ctx_id = 0;
-                return None;
-            }
-        }
-
-        // Allocate resource ID from counter (starts at 1, shared with scanout/cursor)
+        let owner = Self::current_owner();
+        let ctx = self.ensure_context(owner)?;
         let resource_id = self.next_resource_id;
-        self.next_resource_id += 1;
+        self.next_resource_id = resource_id.checked_add(1)?;
 
         if !self.cmd_resource_create_3d(
             resource_id,
@@ -1741,12 +1532,18 @@ impl GpuDriver for VirtioGpu {
         }
 
         // Attach resource to the virgl rendering context
-        if !self.cmd_ctx_attach_resource(self.virgl_ctx_id, resource_id) {
+        if !self.cmd_ctx_attach_resource(ctx, resource_id) {
             self.cmd_resource_unref(resource_id);
             return None;
         }
 
-        self.live_3d_resources.push(resource_id);
+        self.contexts.find(owner)?.resources.push(super::contexts::Resource {
+            id: resource_id, width, height,
+            // PIPE_FORMAT_R32{G32{B32{A32}}}_FLOAT on 2D textures.
+            texel: if target == 2 && (28..=31).contains(&format) {
+                (format - 27) as usize * 4
+            } else { 4 },
+        });
         Some(resource_id)
     }
 
@@ -1754,26 +1551,25 @@ impl GpuDriver for VirtioGpu {
         if !self.virgl_capable {
             return false;
         }
-        // Remove from live set — subsequent dma_surface_download calls for this ID will fail fast.
-        self.live_3d_resources.retain(|&id| id != resource_id);
-        // Detach from virgl context if active
-        if self.virgl_ctx_id != 0 {
-            self.cmd_ctx_detach_resource(self.virgl_ctx_id, resource_id);
+        let Some(ctx) = self.contexts.find(Self::current_owner()) else {
+            return false;
+        };
+        if !ctx.forget(resource_id) {
+            return false;
         }
+        let id = ctx.id;
+        self.cmd_ctx_detach_resource(id, resource_id);
         self.cmd_resource_unref(resource_id);
         true
     }
 
     fn set_mode(&mut self, width: u32, height: u32, _bpp: u32) -> Option<(u32, u32, u32, u32)> {
-        // Idempotent re-apply: when displayd pushes the same mode that
-        // is already active (cold-boot layout matches the persisted
-        // setup), reuse the existing scanout state instead of tearing
-        // it down and re-allocating. The boot-time fb sits in the lower
-        // 64 MiB identity-map region; freeing it and re-allocating now
-        // (under user CR3 with the persisted layout call) hands back
-        // pages above that boundary, after which setup_display's
-        // write_bytes-on-phys-addr faults. Same root cause as the
-        // secondary-scanout path in set_mode_for_output.
+        // A primary output owns a 64 MiB user mapping. The kernel window
+        // has room for two such slots while a mode change is in flight.
+        let size = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if size == 0 || size > PRIMARY_FB_VMAP_MAX_BYTES / 2 {
+            return None;
+        }
         if self.scanout_resource_id != 0
             && self.width == width
             && self.height == height
@@ -1792,8 +1588,7 @@ impl GpuDriver for VirtioGpu {
         // block. `fb_kernel_virt` is the linear CPU drawing address in both
         // cases, and `framebuffer_pages()` exposes the true physical backing
         // to userspace/compositor mapping code.
-        let fb_size = (width as usize) * (height as usize) * 4;
-        let num_pages = (fb_size + 4095) / 4096;
+        let num_pages = size.div_ceil(crate::memory::FRAME_SIZE);
         let mut new_fb_page_list = alloc::vec::Vec::new();
         let (new_fb_phys, new_fb_kernel_virt) = match physical::alloc_contiguous(num_pages) {
             Some(p) => {
@@ -1821,7 +1616,13 @@ impl GpuDriver for VirtioGpu {
                     }
                 };
                 Self::zero_page_list(&pages);
-                let kernel_virt = match Self::map_primary_fb_pages(&pages) {
+                // Keep the old vmap intact until SET_SCANOUT succeeds.
+                let base = if self.fb_kernel_virt == PRIMARY_FB_VMAP_BASE {
+                    PRIMARY_FB_VMAP_BASE + (PRIMARY_FB_VMAP_MAX_BYTES / 2) as u64
+                } else {
+                    PRIMARY_FB_VMAP_BASE
+                };
+                let kernel_virt = match Self::map_primary_fb_pages(base, &pages) {
                     Some(v) => v,
                     None => {
                         crate::serial_verbose_println!(
@@ -1838,48 +1639,7 @@ impl GpuDriver for VirtioGpu {
             }
         };
 
-        // Allocation succeeded — now safely tear down the old scanout.
-        if self.scanout_resource_id != 0 {
-            self.cmd_set_scanout(0, 0, 0, 0);
-            self.cmd_detach_backing(self.scanout_resource_id);
-            self.cmd_resource_unref(self.scanout_resource_id);
-            self.scanout_resource_id = 0;
-
-            // Free the old per-page list (if scatter-gather) or the old
-            // contiguous range (if boot-time setup).
-            if !self.fb_page_list.is_empty() {
-                if self.fb_kernel_virt == PRIMARY_FB_VMAP_BASE {
-                    Self::unmap_primary_fb_pages(self.fb_page_list.len());
-                }
-                for &p in &self.fb_page_list {
-                    physical::free_frame(PhysAddr::new(p));
-                }
-                self.fb_page_list.clear();
-            } else if self.fb_phys != 0 {
-                for i in 0..self.fb_pages {
-                    physical::free_frame(PhysAddr::new(self.fb_phys + (i as u64) * 4096));
-                }
-            }
-            self.fb_phys = 0;
-            self.fb_pages = 0;
-            self.fb_kernel_virt = 0;
-        }
-
-        // Commit new framebuffer state. For contiguous low-memory allocations
-        // `fb_page_list` stays empty and callers synthesize the page list from
-        // fb_phys. For large/fragmented modes, fb_page_list carries the exact
-        // scatter-gather backing and fb_kernel_virt is a linear kernel vmap for
-        // CPU fallback drawing.
-        self.fb_phys = new_fb_phys;
-        self.fb_pages = num_pages;
-        self.fb_page_list = new_fb_page_list;
-        self.fb_kernel_virt = new_fb_kernel_virt;
-        self.scanout_backing_offset = 0;
-        self.scanout_uses_dma_backbuffer = false;
-        self.width = width;
-        self.height = height;
-        self.pitch = width * 4;
-
+        // Prepare the new resource without altering the active scanout.
         let res_id = self.next_resource_id;
         self.next_resource_id += 1;
 
@@ -1889,11 +1649,10 @@ impl GpuDriver for VirtioGpu {
             ok = false;
         }
         if ok {
-            let attached = if self.fb_page_list.is_empty() {
-                self.cmd_attach_backing(res_id, self.fb_phys, self.fb_pages)
+            let attached = if new_fb_page_list.is_empty() {
+                self.cmd_attach_backing(res_id, new_fb_phys, num_pages)
             } else {
-                let pages = self.fb_page_list.clone();
-                self.cmd_attach_backing_pages(res_id, &pages)
+                self.cmd_attach_backing_pages(res_id, &new_fb_page_list)
             };
             if !attached {
                 crate::serial_verbose_println!("  VirtIO GPU: RESOURCE_ATTACH_BACKING failed");
@@ -1925,27 +1684,41 @@ impl GpuDriver for VirtioGpu {
         }
 
         if !ok {
-            // Device-side bring-up failed. Free the new physical pages
-            // we just allocated; we have no working scanout, but at
-            // least we don't leak. Caller sees None and can decide what
-            // to do.
-            if !self.fb_page_list.is_empty() {
-                if self.fb_kernel_virt == PRIMARY_FB_VMAP_BASE {
-                    Self::unmap_primary_fb_pages(self.fb_page_list.len());
+            if new_fb_page_list.is_empty() {
+                for i in 0..num_pages {
+                    physical::free_frame(PhysAddr::new(new_fb_phys + i as u64 * 4096));
                 }
-                Self::free_page_list(&self.fb_page_list);
-            } else if self.fb_phys != 0 {
-                for i in 0..self.fb_pages {
-                    physical::free_frame(PhysAddr::new(self.fb_phys + (i as u64) * 4096));
-                }
+            } else {
+                Self::unmap_primary_fb_pages(new_fb_kernel_virt, new_fb_page_list.len());
+                Self::free_page_list(&new_fb_page_list);
             }
-            self.fb_page_list.clear();
-            self.fb_phys = 0;
-            self.fb_pages = 0;
-            self.fb_kernel_virt = 0;
             return None;
         }
 
+        // SET_SCANOUT already switched to the new resource. Disable only
+        // the old backing, never the active scanout itself.
+        if self.scanout_resource_id != 0 {
+            self.cmd_detach_backing(self.scanout_resource_id);
+            self.cmd_resource_unref(self.scanout_resource_id);
+            if !self.fb_page_list.is_empty() {
+                Self::unmap_primary_fb_pages(self.fb_kernel_virt, self.fb_page_list.len());
+            }
+            let old = self.framebuffer_pages();
+            if self.scanout_resource_id == self.mapped_resource_id {
+                self.retired_frames = old;
+            } else {
+                // A second resize before the compositor reacts can discard
+                // the intermediate mode immediately. It was never mapped.
+                Self::free_page_list(&old);
+            }
+        }
+        self.fb_phys = new_fb_phys;
+        self.fb_pages = num_pages;
+        self.fb_page_list = new_fb_page_list;
+        self.fb_kernel_virt = new_fb_kernel_virt;
+        self.width = width;
+        self.height = height;
+        self.pitch = width * 4;
         self.scanout_resource_id = res_id;
 
         crate::serial_verbose_println!(
@@ -1974,6 +1747,11 @@ impl GpuDriver for VirtioGpu {
         }
 
         Some((self.width, self.height, self.pitch, self.fb_phys as u32))
+    }
+
+    fn compositor_remapped(&mut self) -> Vec<u64> {
+        self.mapped_resource_id = self.scanout_resource_id;
+        core::mem::take(&mut self.retired_frames)
     }
 
     fn framebuffer_pages(&self) -> alloc::vec::Vec<u64> {
@@ -2015,53 +1793,10 @@ impl GpuDriver for VirtioGpu {
         false
     }
 
-    fn register_back_buffer(&mut self, phys_pages: &[u64], sub_page_offset: u32) -> bool {
-        if self.scanout_resource_id == 0 || phys_pages.is_empty() {
-            return false;
-        }
-
-        let required = self.width.saturating_mul(self.height).saturating_mul(4) as usize;
-        let available = phys_pages
-            .len()
-            .saturating_mul(4096)
-            .saturating_sub(sub_page_offset as usize);
-        if available < required {
-            return false;
-        }
-
-        let old_pages = if !self.fb_page_list.is_empty() {
-            self.fb_page_list.clone()
-        } else if self.fb_phys != 0 && self.fb_pages > 0 {
-            (0..self.fb_pages)
-                .map(|i| self.fb_phys + (i as u64) * 4096)
-                .collect()
-        } else {
-            alloc::vec::Vec::new()
-        };
-        let old_offset = self.scanout_backing_offset;
-
-        self.cmd_detach_backing(self.scanout_resource_id);
-        if self.cmd_attach_backing_pages(self.scanout_resource_id, phys_pages) {
-            self.scanout_backing_offset = sub_page_offset;
-            self.scanout_uses_dma_backbuffer = true;
-            crate::serial_verbose_println!(
-                "  VirtIO GPU: scanout now DMA-reads compositor backbuffer ({} pages, offset={})",
-                phys_pages.len(),
-                sub_page_offset
-            );
-            true
-        } else {
-            if !old_pages.is_empty() {
-                let _ = self.cmd_attach_backing_pages(self.scanout_resource_id, &old_pages);
-            }
-            self.scanout_backing_offset = old_offset;
-            self.scanout_uses_dma_backbuffer = false;
-            false
-        }
-    }
-
-    fn has_dma_back_buffer(&self) -> bool {
-        self.scanout_uses_dma_backbuffer
+    // Keep the driver-owned pages attached throughout this mode. They also
+    // back screen capture and stay valid if the compositor exits or swaps.
+    fn supports_direct_scanout(&self) -> bool {
+        self.scanout_resource_id != 0 && self.pitch == self.width * 4
     }
 
     fn accel_fill_rect(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool {
@@ -2096,6 +1831,10 @@ impl GpuDriver for VirtioGpu {
             return false;
         }
 
+        // Clip the source and destination together, before pointer arithmetic.
+        let w = w.min(self.width.saturating_sub(sx.max(dx)));
+        let h = h.min(self.height.saturating_sub(sy.max(dy)));
+        if w == 0 || h == 0 { return false; }
         let fb = self.framebuffer_kernel_addr() as *mut u32;
         let pitch_u32 = (self.pitch / 4) as usize;
 
@@ -2592,11 +2331,7 @@ impl GpuDriver for VirtioGpu {
         if w == 0 || h == 0 {
             return;
         }
-        // Use the same row-major full-width transfer trick as the primary
-        // scanout path (cmd_transfer_to_host_2d's special case keys on
-        // resource_id == self.scanout_resource_id, so for extras we just
-        // emit a rect transfer with the right offset directly).
-        let offset = (y as u64) * (s.pitch as u64) + (x as u64) * 4;
+        let offset = super::damage::scanout_offset(s.pitch, x, y);
         let cmd = TransferToHost2d {
             hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D),
             r_x: x,
@@ -2925,6 +2660,16 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         }
     };
 
+    // Queue addresses stay valid until device reset. Cache them for
+    // both 2D and 3D commands, avoiding a queue selector MMIO write and
+    // a notification-offset MMIO read for every rectangle and draw.
+    let notify_address = |queue| {
+        device.select_queue(queue);
+        device.notify_base + u64::from(device.read_queue_notify_off()) * u64::from(device.notify_off_mul)
+    };
+    let control_notify = notify_address(0);
+    let cursor_notify = notify_address(1);
+
     // Allocate DMA buffers for commands and responses
     let cmd_buf = match physical::alloc_frame() {
         Some(p) => {
@@ -2979,24 +2724,21 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         }
     };
 
-    // Allocate 64 KiB DMA buffer for 3D command submission (16 pages)
-    let cmd_3d_buf = if virgl_capable {
-        match physical::alloc_contiguous(16) {
-            Some(p) => {
-                unsafe {
-                    let ptr = physmap::phys_to_virt_or_identity(p);
-                    core::ptr::write_bytes(ptr, 0, 16 * 4096);
-                }
-                p.as_u64()
+    // A single 2 MiB staging area handles an 800x600 color target in
+    // one transfer. Use stripes if contiguous memory is fragmented. No
+    // allocation is made for simple 2D devices.
+    let (cmd_3d_buf, staging_pages) = if virgl_capable {
+        [512usize, 128, 16].into_iter().find_map(|pages| {
+            let p = physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any)?;
+            unsafe {
+                core::ptr::write_bytes(physmap::phys_to_virt_or_identity(p), 0, pages * 4096);
             }
-            None => {
-                crate::serial_verbose_println!("  VirtIO GPU: failed to allocate 3D cmd buffer");
-                0
-            }
-        }
+            Some((p.as_u64(), pages))
+        }).unwrap_or((0, 0))
     } else {
-        0
+        (0, 0)
     };
+    let virgl_capable = virgl_capable && staging_pages != 0;
 
     // Read num_scanouts from device-specific config (virtio_gpu_config
     // layout: events_read u32 @ 0, events_clear u32 @ 4, num_scanouts u32 @ 8,
@@ -3023,6 +2765,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         device,
         controlq,
         cursorq,
+        control_notify,
+        cursor_notify,
         width: 0,
         height: 0,
         pitch: 0,
@@ -3030,8 +2774,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         fb_pages: 0,
         fb_page_list: alloc::vec::Vec::new(),
         fb_kernel_virt: 0,
-        scanout_backing_offset: 0,
-        scanout_uses_dma_backbuffer: false,
+        mapped_resource_id: 0,
+        retired_frames: Vec::new(),
         extra_scanouts,
         num_scanouts_advertised,
         pending_events: alloc::collections::VecDeque::new(),
@@ -3048,9 +2792,9 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         supported: Vec::new(),
         edid_capable,
         virgl_capable,
-        virgl_ctx_id: 0,
+        contexts: super::contexts::Contexts::default(),
         cmd_3d_buf,
-        live_3d_resources: Vec::new(),
+        staging_pages,
         display_infos: Vec::new(),
         enabled_scanout_count: 0,
     };
@@ -3111,7 +2855,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     let (width, height) = native;
 
     // 10-13. Set up display pipeline
-    if !gpu.setup_display(width, height) {
+    if gpu.set_mode(width, height, 32).is_none() {
         crate::serial_verbose_println!("  VirtIO GPU: failed to set up display");
         return false;
     }

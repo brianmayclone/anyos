@@ -1,10 +1,8 @@
 # anyOS WebView Library (libwebview) API Reference
 
-The **libwebview** library is an HTML/CSS/JS rendering engine that parses web content and produces real libanyui controls (Labels, Views, ImageViews, TextFields, etc.) positioned by a CSS layout engine. It is used by the Surf web browser application.
+The **libwebview** crate parses HTML, resolves CSS, computes layout and rasterizes document content into reusable tiles. A `ScrollView` presents the tiles and interactive form controls. [Surf](surf.md) embeds one WebView per tab.
 
-**Type:** Rust `no_std` library (statically linked, not a DLL)
-**Location:** `libs/libwebview/`
-**Dependencies:** `libjs` (JavaScript engine), `libanyui_client` (UI controls), `anyos_std`
+The anyOS application links this library statically. See [Cargo.toml](../libs/libwebview/Cargo.toml) for dependencies and [lib.rs](../libs/libwebview/src/lib.rs) for the public entry points. The `host` feature supports library tests. On anyOS the renderer can use `libgpu` for selected paint operations.
 
 ---
 
@@ -12,6 +10,7 @@ The **libwebview** library is an HTML/CSS/JS rendering engine that parses web co
 
 - [Getting Started](#getting-started)
 - [WebView API](#webview-api)
+- [Scheduling and rendering](#scheduling-and-rendering)
 - [Web Font Management](#web-font-management)
 - [Callbacks](#callbacks)
 - [Image Cache](#image-cache)
@@ -22,6 +21,7 @@ The **libwebview** library is an HTML/CSS/JS rendering engine that parses web co
 - [Layout Engine](#layout-engine)
 - [DOM API](#dom-api)
 - [Debug Logging](#debug-logging)
+- [Usage in Surf Browser](#usage-in-surf-browser)
 
 ---
 
@@ -45,19 +45,17 @@ use libanyui_client as ui;
 let mut wv = WebView::new(800, 600);
 parent_view.add(wv.scroll_view());
 wv.scroll_view().set_dock(ui::DOCK_FILL);
-wv.set_html("<h1>Hello World</h1><p>This is rendered with real controls.</p>");
+wv.set_html("<h1>Hello World</h1><p>An embedded document.</p>");
 ```
 
 ### Architecture
 
-libwebview is a pipeline of four stages:
+1. The [HTML parser](../libs/libwebview/src/html.rs) builds an arena-based DOM.
+2. Stylesheet parsing and [style resolution](../libs/libwebview/src/style/engine.rs) determine computed styles per node.
+3. [Layout](../libs/libwebview/src/layout/mod.rs) places boxes relative to their containing boxes. Fixed boxes use viewport coordinates.
+4. The [renderer](../libs/libwebview/src/renderer/mod.rs) builds drawing commands and paints visible tiles. Some form fields use separate controls. Painted regions can be hit-tested via canvas or viewport coordinates.
 
-1. **HTML Parser** (`html::parse`) -- Tokenizes HTML and builds an arena-based DOM tree
-2. **CSS Engine** (`css::parse_stylesheet` + `style::resolve_styles`) -- Parses CSS, resolves cascade and specificity, computes per-node styles
-3. **Layout Engine** (`layout::layout`) -- Produces a tree of `LayoutBox`es with absolute positions and sizes
-4. **Renderer** (`renderer::Renderer`) -- Maps layout boxes to real libanyui controls inside a ScrollView
-
-JavaScript execution happens after rendering via the `js::JsRuntime`, which uses libjs to run `<script>` tags and provides a native DOM API.
+[JsRuntime](../libs/libwebview/src/js/mod.rs) binds [libjs](libjs-api.md) to document state. Script execution and pixel changes can occur after the first paint. The embedding application decides when to fetch resources, process timers and schedule repainting.
 
 ---
 
@@ -83,11 +81,15 @@ Returns the inner content View. All rendered controls are children of this view.
 
 ### `set_html(html: &str)`
 
-Parse HTML content and render it. This runs the full pipeline: HTML parse, CSS resolve, layout, render controls, and execute `<script>` tags. Call `set_url()` before this method so JavaScript has the correct `window.location`.
+Parse, lay out and render the document. Run collected inline scripts, then apply their DOM mutations. Set the document URL first so scripts see the correct `window.location`. External script sources require an embedding loader.
 
 ### `set_html_no_js(html: &str)`
 
 Parse HTML content and render it, but skip JavaScript execution. Use this when the host wants to control JS execution timing (e.g. load external resources first, then run JS). After calling this, use `script_entries()` to discover scripts and `execute_js()` to run them.
+
+### `set_html_dom_only(html: &str)`
+
+Parse and retain the DOM without initial layout or script execution. This lets a browser discover resources and add stylesheets before calling `relayout()`. Until layout completes, document height and visual geometry are unavailable.
 
 ### `set_url(url: &str)`
 
@@ -127,7 +129,7 @@ Get the current viewport height in pixels.
 
 ### `resize(w: u32, h: u32)`
 
-Resize the viewport and re-layout. If a DOM is loaded, triggers a full relayout at the new width.
+Update the viewport dimensions. Unchanged dimensions are skipped.
 
 ### `relayout()`
 
@@ -135,18 +137,11 @@ Re-run layout and rendering with the current DOM and stylesheets. Call this afte
 
 ### `render_viewport_at(scroll_y: i32) -> bool`
 
-Render tiles for the given scroll position. Returns `true` if there are pending tiles not yet rasterized. Used for incremental tile creation during scrolling -- only creates canvases for rows not yet present, limited to 2 new tiles per call.
+Paint tiles for the requested scroll position. A return value of `true` means more tile work is pending. See [Scheduling and rendering](#scheduling-and-rendering) for the fast scroll and idle paths.
 
 ### `tick(delta_ms: u64) -> bool`
 
-Advance CSS animations/transitions and JS timers (setTimeout, setInterval, requestAnimationFrame) by `delta_ms` milliseconds. Returns `true` if any animation changed the document (a relayout was performed). Call at ~60 fps when pages may have running animations.
-
-```rust
-// In a 60fps timer callback:
-if webview.tick(16) {
-    // Layout changed due to animation
-}
-```
+Advance the built-in timer and visual update paths. This can process animations, transitions, scrolling and pending tiles. A true result can indicate visual work or pending tiles. Pass elapsed milliseconds from the embedding event loop. Applications driving timers on a worker should call `tick_visual_only` on the UI thread.
 
 ### `clear()`
 
@@ -154,7 +149,7 @@ Clear all content: removes all rendered controls, resets the DOM, and sets heigh
 
 ### `dom() -> Option<&Dom>`
 
-Access the current DOM tree (read-only). Returns `None` if no HTML has been loaded.
+Borrow the current DOM. Returns `None` before a document loads or while ownership is with a script worker.
 
 ### `link_url_for(control_id: u32) -> Option<&str>`
 
@@ -174,22 +169,24 @@ Collect script entries from the current DOM in document order. Returns `ScriptEn
 
 ```rust
 pub enum ScriptEntry {
-    Inline(String),
-    External(String),
+    Inline { text: String, mode: ScriptMode },
+    External { src: String, mode: ScriptMode },
 }
 ```
 
-### `execute_js(scripts: &[String])`
+The [script modes](../libs/libwebview/src/js/mod.rs) are `Blocking`, `Defer`, `Async` and `Module`. The caller schedules external loads and preserves script slots. Simply reading the entries does not implement browser ordering or resolve an import graph.
 
-Execute JavaScript scripts and apply DOM mutations. `scripts` should contain the text of each script to execute, in document order (resolved from `script_entries()`). After execution, any DOM mutations recorded by JS are applied and the page is re-laid out.
+### `execute_js(scripts: &[String]) -> bool`
+
+Execute the supplied sources in order. The return value reports DOM mutations or a canvas update. A false result can also mean the DOM was unavailable. To control execution limits use `execute_js_with_limits`. Use `execute_indexed_js` to associate sources with document script slots.
 
 ### `run_timers(delta_ms: u64) -> bool`
 
-Run JS timer callbacks (setTimeout, setInterval, requestAnimationFrame) for `delta_ms` milliseconds and apply any resulting DOM mutations. Returns `true` if any timer fired. Unlike `tick()`, this only runs JS timers without advancing CSS animations or tile management.
+Run JS timer callbacks (setTimeout, setInterval, requestAnimationFrame) for `delta_ms` milliseconds and apply any resulting DOM mutations. Returns `true` when callbacks fired or child pixels changed. `run_timers_with_budget(delta_ms, callback_budget)` accepts an explicit callback budget. These calls do not advance CSS animations.
 
 ### `take_pending_http_requests() -> Vec<js::PendingHttpRequest>`
 
-Take pending HTTP requests from JavaScript (fetch/XHR). Returns a list of requests that JS code has initiated but that require the host to perform the actual HTTP call. Each `PendingHttpRequest` contains `id`, `method`, `url`, `headers`, and optional `body`.
+Drain the legacy text request queue. With no HTTP handler, the bridge may record `id`, `method`, `url`, `headers` and an optional text `body` here. Queueing alone supplies no response to the script. Surf installs the [HTTP transport](#fetch-api) instead.
 
 ### `has_timers() -> bool`
 
@@ -198,6 +195,34 @@ Check if there are any active JS timers (setTimeout, setInterval, requestAnimati
 ### `timer_count() -> usize`
 
 Return the number of currently active JS timers.
+
+---
+
+## Scheduling and rendering
+
+### Moving script execution to a worker
+
+Call `take_js_execution_state() -> Option<JsExecutionState>` to move the DOM, JavaScript runtime and URL out of the WebView. A worker can run `execute_script_at(slot, source)` or `run_timers_with_budget(delta_ms, callback_budget)` on the state. The latter returns a callback count, whereas the WebView method returns a boolean. Keep DOM-dependent input pending during this handoff. The UI can present cached layout and tiles.
+
+Check the tab and navigation generation before returning the completed state to `finish_js_execution_state(state) -> bool`. The WebView applies pending mutations and image updates. See [Surf's worker](../apps/surf/src/js_worker.rs) and [UI coordinator](../apps/surf/src/main.rs) for the ownership protocol.
+
+| Query or action | When to use it |
+|---|---|
+| `has_pending_js_work()` | Check timer callbacks and promise jobs while the runtime is attached. |
+| `next_js_task_delay_ms()` | Request the next wake-up. Pending microtasks yield `Some(0)`. |
+| `has_animation_frame_callbacks()` | Keep animation callbacks scheduled even after an unchanged frame. |
+| `has_visual_work()`, `tick_visual_only(delta_ms)` | Advance CSS effects, smooth scrolling and tiles separately from JS. |
+| `render_scroll_frame_at(scroll_y)` | Prioritize immediate viewport work during wheel input. A true result indicates pending tiles. |
+| `has_pending_tiles()`, `prerender_idle_tiles()` | Finish pending tiles before opportunistic offscreen work. |
+| `deferred_layout_upgrade_needed(scroll_y)`, `upgrade_deferred_layout()` | Check for and extend deferred layout on long documents. |
+| `repaint_from_cached_layout()` | Refresh pixels when existing geometry is still valid. |
+| `snapshot_viewport_pixels(fb, width, height, scroll_y)` | Copy already rasterized pixels into a caller-supplied `&mut [u32]`. Render the requested viewport first. |
+
+### Optional GPU painting
+
+On anyOS call `libwebview::prepare_gpu_paint()` once before opening tabs. Retain the returned thread handle when present. The setup worker checks isolated contexts and verifies shader output. The [GPU painter](../libs/libwebview/src/renderer/gpu.rs) handles eligible linear and radial gradients, transformed layers and images via `libgpu::Device2d`. Candidate regions must contain 65,536 to 524,288 pixels and pass further size and format checks. The CPU tile remains authoritative until drawing and readback succeed.
+
+Each operation starts with up to three CPU comparisons. Pixel mismatches or a cumulative GPU cost at least as high as the CPU cost disable that operation. Two consecutive samples above 6 ms can also disable it. Contention falls back to CPU rendering. A verified GPU context alone says nothing about the path used for a particular page. See the [guest paint test](../tests/browser/guest_paint.py) and [measured limitations](revision-x86_64.md).
 
 ---
 
@@ -215,6 +240,10 @@ Return `@font-face` rules from the most recently added external stylesheet. Each
 
 Register a web font loaded from `@font-face`. `family` is the CSS font-family name (will be lowercased for matching). `font_id` is the ID returned by `libfont_client::load_data()`. If a font with the same family is already registered, it is replaced.
 
+### `register_web_font_with_style(family: &str, weight: u32, italic: bool, font_id: u32)`
+
+Register a specific weight and style. Use `web_font_id_for_style(family, weight, italic)` to look up a matching face and `has_web_font_style` to check availability.
+
 ### `web_font_id(family: &str) -> Option<u32>`
 
 Look up a registered web font ID by family name. Returns `None` if the family has not been registered.
@@ -225,7 +254,7 @@ Return all `@font-face` rules across all stylesheets (inline + external). Useful
 
 ### `lookup_web_font(family: &str) -> Option<u32>` (free function)
 
-Global web font lookup function. `family` may be a single name or a comma-separated CSS font-family list like `"Georgia, 'Times New Roman', serif"`. Tries each name in order and returns the first registered match. Called internally by the renderer and layout engine.
+Look up a family using the active font mapping on the current thread. `family` may be a single name or a comma-separated CSS font-family list like `"Georgia, 'Times New Roman', serif"`. Tries each name in order and returns the first registered match. Called internally by the renderer and layout engine.
 
 ---
 
@@ -263,6 +292,7 @@ Get all rendered form controls on the current page. Each `FormControl` contains:
 | `node_id` | `usize` | The DOM node ID |
 | `kind` | `FormFieldKind` | Field type |
 | `name` | `String` | Input name attribute |
+| `doc_x`, `doc_y`, `doc_w`, `doc_h` | `i32` | Document-space rectangle |
 
 ### FormFieldKind
 
@@ -276,22 +306,26 @@ Get all rendered form controls on the current page. Each `FormControl` contains:
 | `Hidden` | `<input type="hidden">` |
 | `ButtonEl` | `<button>` |
 | `Textarea` | `<textarea>` |
+| `Range`, `Number`, `Color`, `File` | Matching input types |
+| `Date`, `Time`, `DatetimeLocal`, `Month`, `Week` | Date and time input types |
+| `Progress`, `Meter`, `Select` | Corresponding HTML elements |
+| `Reset` | Reset input or button |
 
 ### `is_submit_button(control_id: u32) -> bool`
 
 Check if a control ID belongs to a submit button (Submit or ButtonEl).
 
-### `form_action_for(control_id: u32) -> Option<(String, String)>`
+### `form_action_for(control_id: u32) -> Option<(String, String, String)>`
 
-Find the form action URL and method for a submit button click. Walks up the DOM from the button to find the parent `<form>` and reads its `action` and `method` attributes. Returns `(action_url, method)` where method is uppercased (e.g. "GET", "POST").
+Find the form action URL and method for a submit button click. Walks up the DOM from the button to find the parent `<form>` and reads its `action` and `method` attributes. Returns `(action, method, enctype)` with an uppercase method and the form encoding.
 
 ### `collect_form_data(control_id: u32) -> Vec<(String, String)>`
 
 Collect all name=value pairs from the form containing the given submit button. Reads current values from live libanyui TextFields and Checkboxes. Only controls with a `name` attribute are included. Checkboxes and radio buttons are included only when checked.
 
-### `form_action_for_node(node_id: usize) -> Option<(String, String)>`
+### `form_action_for_node(node_id: usize) -> Option<(String, String, String)>`
 
-Find the form action URL for a submit button identified by DOM node_id. Walks up the DOM from the node to find the parent `<form>` and reads its `action` and `method` attributes. Used for canvas-based submit hit regions.
+Return `(action, method, enctype)` using the associated form ID or the nearest ancestor form. Missing attributes default to an empty action, `GET` and `application/x-www-form-urlencoded`.
 
 ### `collect_form_data_for_node(node_id: usize) -> Vec<(String, String)>`
 
@@ -354,9 +388,12 @@ Set the text content of a form control by its control_id.
 The `ImageCache` stores decoded ARGB8888 pixel data keyed by URL string. Images are added via `WebView::add_image()` and used during layout to determine `<img>` element dimensions and during rendering to display the image.
 
 ```rust
-// Decode image externally, then add to cache:
-wv.add_image("https://example.com/photo.jpg", pixels, 640, 480);
-wv.relayout(); // Re-render to show the image
+// With the DOM attached, reuse layout if dimensions are already known.
+if wv.add_image_and_get_layout_effect("https://example.com/photo.jpg", pixels, 640, 480) {
+    wv.relayout();
+} else {
+    wv.repaint_from_cached_layout();
+}
 ```
 
 ---
@@ -367,7 +404,7 @@ libwebview integrates with **libjs** (a JavaScript engine) to execute `<script>`
 
 ### Script Execution
 
-Scripts are executed automatically after `set_html()`. The JS runtime provides:
+`set_html()` executes inline scripts after the initial render. The separate DOM-only and no-JS entry points leave script scheduling to the caller. Common bindings include the following.
 
 - `console.log()`, `console.warn()`, `console.error()` -- output available via `js_console()`
 - `setTimeout()`, `setInterval()`, `clearTimeout()`, `clearInterval()` -- advanced by `tick()`
@@ -384,7 +421,7 @@ The `window` global object provides:
 | `window.navigator` | Navigator with userAgent, language, platform |
 | `window.screen` | Screen dimensions and color depth |
 | `window.innerWidth` / `innerHeight` | Viewport dimensions |
-| `window.localStorage` | Persistent key-value storage (backed by filesystem) |
+| `window.localStorage` | File-backed key-value storage under `/tmp` |
 | `window.sessionStorage` | Session key-value storage (in-memory) |
 | `setTimeout(fn, ms)` | Schedule a one-shot timer |
 | `setInterval(fn, ms)` | Schedule a repeating timer |
@@ -442,7 +479,7 @@ Each DOM element object provides:
 
 ### XMLHttpRequest
 
-Implements the standard XHR lifecycle. `send()` performs the HTTP request synchronously via the host's HTTP stack, then fires state change callbacks.
+The [XHR binding](../libs/libwebview/src/js/xhr.rs) uses the same text bridge as Fetch. `send()` invokes the transport synchronously, including when `open` receives an async flag. Handlers should allow for callbacks during that call.
 
 ```javascript
 var xhr = new XMLHttpRequest();
@@ -457,7 +494,9 @@ xhr.send();
 
 ### Fetch API
 
-`fetch(url, options)` performs HTTP requests and returns a Promise-like result. Since the Promise implementation is synchronous, requests are made immediately.
+[Fetch](../libs/libwebview/src/js/fetch.rs) obtains a response synchronously on the calling thread, then returns an engine promise. Promise reactions run as microtasks. A valid HTTP error status such as 404 resolves to a response. Network failures and rejected origin checks reject the promise.
+
+The [text bridge](../libs/libwebview/src/js/http.rs) handles GET and POST with a subset of Fetch options. For the full callback path install `JsRuntime::set_script_transport(document_url, request)`. The callback receives a [ScriptRequest](../libs/libwebview/src/js/transport.rs) and returns `Option<ScriptResponse>`. It must make one credential-free request without following redirects. Surf also registers `set_same_origin_get` and `set_cacheable_same_origin_get` for simple reads. This bridge does not provide streaming HTTP responses.
 
 ```javascript
 fetch("/api/data")
@@ -477,7 +516,7 @@ ws.onmessage = function(e) { console.log(e.data); };
 
 ### localStorage / sessionStorage
 
-`localStorage` is persistent -- backed by a file at `/tmp/surf_ls_<origin>.dat` using a simple tab-separated key-value format. `sessionStorage` is in-memory only. Both implement the standard Storage interface: `getItem()`, `setItem()`, `removeItem()`, `clear()`, `key()`, `length`.
+For a nonempty origin, [localStorage](../libs/libwebview/src/js/storage.rs) uses `/tmp/surf_ls_<sanitized-origin>.dat`. Its lifetime depends on the temporary filesystem. `sessionStorage` is in-memory only. Both implement the standard Storage interface: `getItem()`, `setItem()`, `removeItem()`, `clear()`, `key()`, `length`.
 
 ---
 
@@ -629,7 +668,7 @@ Cascade order: initial values, browser defaults (DEFAULT_CSS), author rules (by 
 
 ## Layout Engine
 
-The layout engine takes a DOM tree and per-node computed styles and produces a tree of `LayoutBox`es with absolute positions and sizes.
+The layout engine takes a DOM tree and per-node computed styles and produces a tree of `LayoutBox` values. Positions normally depend on parent offsets. Fixed boxes use viewport coordinates.
 
 ### Layout Modes
 
@@ -740,6 +779,7 @@ pub struct DomNode {
 
 pub enum NodeType {
     Element { tag: Tag, attrs: Vec<Attr> },
+    Comment(String),
     Text(String),
 }
 ```
@@ -761,7 +801,7 @@ When enabled, the `debug_surf!()` macro prints timing and memory information at 
 
 ## Browser Default Stylesheet
 
-libwebview applies a built-in default stylesheet before any author styles:
+The following excerpt shows rules from `DEFAULT_CSS` in [lib.rs](../libs/libwebview/src/lib.rs).
 
 ```css
 body { margin: 8px; font-size: 16px; color: #000; }
@@ -788,7 +828,7 @@ em, i { font-style: italic; }
 
 ## Usage in Surf Browser
 
-The Surf web browser (`apps/surf/`) is the primary consumer. Typical flow:
+The [Surf integration](surf.md) separates parsing, resource loading, script execution and visual updates. The following excerpt shows the UI-side calls for a document while its DOM is attached. The browser also manages script jobs, navigation generations and pending resources.
 
 ```rust
 // Create tab with WebView
@@ -800,16 +840,11 @@ wv.scroll_view().set_dock(ui::DOCK_FILL);
 wv.set_link_callback(on_link_click, 0);
 wv.set_submit_callback(on_form_submit, 0);
 
-// Load a page
-wv.clear_stylesheets();
+// Begin a new navigation after retiring work for the previous document.
+wv.navigate_clear();
 wv.set_url("https://example.com");
 wv.js_runtime().set_cookies(&cookie_header);
-wv.set_html(&html_body);
-
-// Read console output
-for line in wv.js_console() {
-    println!("[JS] {}", line);
-}
+wv.set_html_dom_only(&html_body);
 
 // Get page title
 let title = wv.get_title().unwrap_or_else(|| String::from("Untitled"));
@@ -822,8 +857,8 @@ wv.relayout();
 wv.add_image("https://example.com/img.png", pixels, w, h);
 wv.relayout();
 
-// Animation tick (called at 60fps)
-wv.tick(16);
+// Surf drives JavaScript timers separately on its script worker.
+wv.tick_visual_only(elapsed_ms);
 
 // Viewport resize
 wv.resize(new_width, new_height);

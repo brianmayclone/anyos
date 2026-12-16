@@ -1,6 +1,6 @@
 # anyOS Syscall Reference
 
-Complete reference for all 238 system calls in anyOS. Syscalls are the interface between user-space programs and the kernel.
+This guide covers the native anyOS syscall interface. Syscalls are the interface between user-space programs and the kernel.
 
 ## Calling Conventions
 
@@ -65,6 +65,7 @@ Used by 32-bit compatibility mode (libc, TCC-compiled programs).
 | 27 | `spawn` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | tid or 0xFFFFFFFF | Spawn process from filesystem path with optional pipe I/O redirection |
 | 28 | `getargs` | buf_ptr, buf_size | bytes_written | Get command-line arguments string for current process |
 | 314 | `detach` | child_tid | 0 or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller |
+| 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | child TID or 0xFFFFFFFF | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
 | 710 | `lxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawn a Linux x86_64 ELF through the LXE ABI layer |
 | 711 | `wxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawns a Windows x86_64 PE through WXE. Current tier supports PE32+ console image loading, WXE System32 DLL import mapping, fixed PEB/process parameters, name/ordinal export lookup, PE forwarders and first fd-backed console/file APIs; TLS callbacks still fail closed |
 
@@ -188,6 +189,12 @@ Used by 32-bit compatibility mode (libc, TCC-compiled programs).
 | 142 | `shm_unmap` | shm_id | 0 or error | Unmap shared memory from current process |
 | 143 | `shm_destroy` | shm_id | 0 or error | Destroy shared memory (creator only) |
 
+On x86-64, threads in one address space share a single SHM mapping.
+Fork inherits that mapping at the same virtual address. The creator
+retains the right to destroy the region. Destroy releases the ownership
+reference. Existing mappings remain valid until each address space
+unmaps the region or exits.
+
 ## Event Bus
 
 ### System Events
@@ -238,7 +245,7 @@ Used by 32-bit compatibility mode (libc, TCC-compiled programs).
 |---|------|------|--------|-------------|
 | 30 | `time` | buf_ptr (8 bytes) | 0 | Get RTC time: [year_lo, year_hi, month, day, hour, min, sec, 0] |
 | 31 | `uptime` | — | ticks | System uptime in PIT ticks |
-| 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | cmd: 0=memory, 1=threads, 2=cpus, 3=cpu_load, 4=hardware, 5=cpu_power, 6=cpu_frequency. Memory returns u32 words: total/free frames, heap used/total, swap total/free pages, swap areas |
+| 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a 96, 108 or 116-byte hardware record and returns its size. Boot mode is the u32 at offset 72 (0 BIOS, 1 UEFI). 5 and 6 report CPU power and frequency. On x86, command 7 returns the byte length of a topology record with two little-endian u32 counts (N nodes, online CPUs), N little-endian u64 CPU masks and N × N distance bytes in row-major order. A short buffer returns u32::MAX. On x86, command 8 returns the byte count for distinct unmatched PCI types at boot. Pass a zero length to query the size. Each 8-byte record contains little-endian u16 vendor and device IDs followed by u8 class, subclass, programming interface and revision. A short nonempty buffer returns u32::MAX. |
 | 33 | `dmesg` | buf_ptr, buf_size | bytes_written | Read kernel log ring buffer |
 | 34 | `tick_hz` | — | hz | Get PIT tick frequency in Hz |
 | 35 | `uptime_ms` | — | ms | System uptime in milliseconds (TSC-based, sub-ms precision) |
@@ -249,14 +256,14 @@ Used by 32-bit compatibility mode (libc, TCC-compiled programs).
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 633 | `swapon` | path_ptr, flags | 0 or error | Enable an existing regular file as swap backing store |
+| 633 | `swapon` | path_ptr, flags | 0 or error | Enable an existing swap file or request native boot-time preparation |
 | 634 | `swapoff` | path_ptr | 0 or error | Disable a swap file when no swap slots are in use |
 
-`swapon` and `swapoff` are mechanism-only syscalls. They do not read system
-configuration and do not create or resize swap files. Boot-time swap policy is
-owned by `/System/init`, which reads `system/kernel/swap/*` from `confd`,
-prepares the configured file, then calls `swapon`. See
-[Kernel Configuration](kernel-config.md).
+`swapon(path, 0)` attaches an existing regular file. During boot, `/System/init`
+reads `system/kernel/swap/*` from `confd` and requests preparation with native
+flags `0x80000000 | size_mb` (root, 8 through 2047 MiB). The root exFAT driver
+reserves private extents and supplies zeros to ordinary file readers.
+See [Kernel Configuration](kernel-config.md).
 
 ## Device Management
 
@@ -269,6 +276,26 @@ prepares the configured file, then calls `swapon`. See
 | 20 | `devwrite` | handle, buf_ptr, len | error | Write to device (stub) |
 | 21 | `devioctl` | dtype, cmd, arg | result or error | Send ioctl command to driver by type |
 | 22 | `irqwait` | irq | 0 | Wait for IRQ (stub) |
+
+### Bluetooth on x86-64
+
+`devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command
+does not start discovery. `devlist --bluetooth` and the Bluetooth tray use
+this interface. Unsupported commands or scalar arguments return `-EINVAL`.
+
+| Command | Argument | Result |
+| --- | --- | --- |
+| `0x0700` | 0 | 0 detached, 1 resetting, 2 reading address, 3 ready, 4 starting inquiry, 5 inquiring, 6 cancelling, 7 controller failure, 8 inquiry failure |
+| `0x0701` | 0 | Request classic inquiry. Returns 0 when accepted or `-EBUSY` |
+| `0x0702` | 0 | Cancel active inquiry. Returns 0 when accepted or `-EBUSY` |
+| `0x0703` | 64-bit pointer to 1,040 writable bytes | Fetch up to four entries. Returns the current total (0–256) or `-EFAULT` |
+
+For `0x0703`, put the zero-based start index in the first little-endian
+u32 before calling. The kernel overwrites the buffer with four zero-padded
+260-byte rows. Each row has six address bytes in HCI order, one signed RSSI
+byte (0 when unavailable), one byte of name length, the little-endian u32
+class of device and 248 bytes for the name. Discovery results describe
+nearby devices only. Pairing and ACL connections are unavailable.
 
 ## DLL System
 
@@ -516,14 +543,15 @@ Hardware-accelerated 3D graphics via VMware SVGA3D or virgl. Requires `gpu_has_a
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 512 | `gpu_3d_submit` | cmd_buf_ptr, cmd_size | 0 or error | Submit SVGA3D command buffer to GPU |
-| 513 | `gpu_3d_query` | query_type | result | Query 3D GPU capability. query_type: 0=has_3d (returns 0/1), 1=hw_version (returns version number) |
+| 512 | `gpu_3d_submit` | cmd_buf_ptr, word_count | 0 or error | Submit a complete SVGA3D or VirGL buffer of 1–16,384 little-endian u32 words. Larger buffers fail without submitting a prefix |
+| 513 | `gpu_3d_query` | query_type | result | Query 3D support (0), driver hardware version (1), or isolated per-address-space contexts (2). Test boolean results against 1 |
 | 514 | `gpu_3d_sync` | — | 0 or error | Synchronize GPU: wait for all submitted 3D commands to complete |
 | 515 | `gpu_3d_surface_dma` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA upload from system memory to GPU surface |
 | 516 | `gpu_3d_surface_dma_read` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA transfer from GPU surface to system memory (readback) |
 | 517 | `gpu_query_type` | buf_ptr, buf_len | name_length | Get GPU driver type name string (e.g. "svga3d", "virgl", "none"). Writes null-terminated string to buffer |
-| 518 | `gpu_3d_resource_create` | target, format, bind, width, height | resource_id or error | Create a virgl 3D resource. Uses defaults: depth=1, array_size=1, last_level=0, nr_samples=0, flags=0 |
-| 519 | `gpu_3d_resource_destroy` | resource_id | 0 or error | Destroy a virgl 3D resource |
+| 518 | `gpu_3d_resource_create` | target, format, bind, width, height | resource_id or error | Create a VirGL resource attached to the caller’s context. Defaults are depth=1, array_size=1, last_level=0, nr_samples=0, flags=0 |
+| 519 | `gpu_3d_resource_destroy` | resource_id | 0 or error | Destroy a VirGL resource owned by this address space. The kernel retires remaining resources with the context before page-directory reuse |
+| 520 | `gpu_compute` | op, handle, x, out, shape | varies, u32::MAX on error | On x86-64 op 0 queries the feature mask. Ops 1 (FP32) and 2 (Q8_0) multiply resident weights by a float vector at x, writing floats at out. The upper and lower halves of shape encode rows and columns. Op 4 submits a fragment stream (handle is the word pointer and x the word count). Dispatch returns 0 on success. Op 8 takes (buffer, capacity, version 1, 0) and writes a 32-byte device record. See [compute ABI](../tests/graphics/compute.md) |
 
 ## Text Console I/O
 

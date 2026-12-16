@@ -3,13 +3,12 @@ use crate::noise::{fbm2d, noise2d, noise3d};
 use alloc::collections::BTreeMap;
 
 const CHUNK_X: usize = 16;
-const CHUNK_Y: usize = 256;
+pub const CHUNK_Y: usize = 256;
 const CHUNK_Z: usize = 16;
 const CHUNK_SIZE: usize = CHUNK_X * CHUNK_Y * CHUNK_Z;
-const SEA_LEVEL: i32 = 64;
+pub(crate) const SEA_LEVEL: i32 = 64;
 
 fn terrain_height(wx: i32, wz: i32, seed: u32) -> i32 {
-    let seed_f = seed_offset(seed, 2048.0);
     let seed_fx = seed_offset(seed ^ 0xA511_E9B3, 4096.0);
     let seed_fz = seed_offset(seed ^ 0x63D8_35D7, 4096.0);
     let world_x = wx as f32;
@@ -77,7 +76,7 @@ fn index(x: usize, y: usize, z: usize) -> usize {
 }
 
 pub struct Chunk {
-    blocks: [u8; CHUNK_SIZE],
+    blocks: alloc::boxed::Box<[u8]>,
     pub dirty: bool,
     pub max_y: usize,
 }
@@ -85,7 +84,7 @@ pub struct Chunk {
 impl Chunk {
     pub fn new() -> Self {
         Chunk {
-            blocks: [block::AIR; CHUNK_SIZE],
+            blocks: alloc::vec![block::AIR; CHUNK_SIZE].into_boxed_slice(),
             dirty: true,
             max_y: 0,
         }
@@ -106,6 +105,7 @@ impl Chunk {
 pub struct World {
     pub chunks: BTreeMap<(i32, i32), Chunk>,
     pub seed: u32,
+    resident: Option<(i32, i32, i32)>,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
 }
 
@@ -114,6 +114,7 @@ impl World {
         World {
             chunks: BTreeMap::new(),
             seed,
+            resident: None,
             modifications: BTreeMap::new(),
         }
     }
@@ -128,6 +129,44 @@ impl World {
             Some(chunk) => chunk.get(local_coord(x), y as usize, local_coord(z)),
             None => block::AIR,
         }
+    }
+
+    /// Pick the closest surface with headroom, preferring dry ground.
+    /// Search only the preloaded spawn area. A submerged start needs a
+    /// free surface so the player can swim towards land.
+    pub fn spawn(&self) -> (f32, f32, f32) {
+        let mut fallback = None;
+        for r in 0i32..=24 {
+            for z in -r..=r {
+                for x in -r..=r {
+                    if x.abs().max(z.abs()) != r {
+                        continue;
+                    }
+                    let Some(chunk) = self.chunks.get(&(chunk_coord(x), chunk_coord(z))) else {
+                        continue;
+                    };
+                    for y in (0..=chunk.max_y).rev() {
+                        let id = chunk.get(local_coord(x), y, local_coord(z));
+                        if id == block::AIR || id == block::TORCH {
+                            continue;
+                        }
+                        let point = (x as f32 + 0.5, (y + 1) as f32, z as f32 + 0.5);
+                        if id != block::WATER && id != block::LEAVES && id != block::WOOD_LOG {
+                            return point;
+                        }
+                        fallback.get_or_insert(point);
+                        break;
+                    }
+                }
+            }
+        }
+        fallback.unwrap_or((0.5, 80.0, 0.5))
+    }
+
+    pub fn can_place(&self, x: i32, y: i32, z: i32) -> bool {
+        (0..CHUNK_Y as i32).contains(&y)
+            && self.chunks.contains_key(&(chunk_coord(x), chunk_coord(z)))
+            && matches!(self.get_block(x, y, z), block::AIR | block::WATER)
     }
 
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8) {
@@ -173,8 +212,7 @@ impl World {
     }
 
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
-        let b = self.get_block(x, y, z);
-        b != block::AIR && b != block::WATER
+        block::is_solid(self.get_block(x, y, z))
     }
 
     pub fn generate_chunk(&mut self, cx: i32, cz: i32) {
@@ -274,6 +312,8 @@ impl World {
         }
 
         self.chunks.insert((cx, cz), chunk);
+        self.resident = None;
+        self.dirty_borders(cx, cz);
 
         // Tree pass (after chunk is inserted so we can read block data)
         let mut trees: alloc::vec::Vec<(usize, usize, i32, i32)> = alloc::vec::Vec::new();
@@ -359,8 +399,9 @@ impl World {
             let z0 = cz * 16;
             let x1 = x0 + 15;
             let z1 = z0 + 15;
-            for (&(mx, my, mz), &block_id) in &self.modifications {
-                if mx < x0 || mx > x1 || mz < z0 || mz > z1 {
+            let region = (x0, 0, i32::MIN)..=(x1, CHUNK_Y as i32, i32::MAX);
+            for (&(mx, my, mz), &block_id) in self.modifications.range(region) {
+                if mz < z0 || mz > z1 {
                     continue;
                 }
                 if my < 0 || my >= CHUNK_Y as i32 {
@@ -369,6 +410,37 @@ impl World {
                 chunk.set(local_coord(mx), my as usize, local_coord(mz), block_id);
             }
         }
+    }
+
+    fn dirty_borders(&mut self, cx: i32, cz: i32) {
+        for key in [(cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)] {
+            if let Some(chunk) = self.chunks.get_mut(&key) {
+                chunk.dirty = true;
+            }
+        }
+    }
+
+    /// Keep a one-chunk margin to avoid allocating and dropping the same VBOs
+    /// on every crossing of a chunk boundary. Edits live outside the cache.
+    pub fn stream(&mut self, px: i32, pz: i32, radius: i32, mut evict: impl FnMut(i32, i32)) {
+        let center = (chunk_coord(px), chunk_coord(pz), radius);
+        if self.resident == Some(center) {
+            return;
+        }
+        let mut expired = alloc::vec::Vec::new();
+        self.chunks.retain(|&(x, z), _| {
+            let keep = (x - center.0).abs().max((z - center.1).abs()) <= radius + 1;
+            if !keep {
+                expired.push((x, z));
+            }
+            keep
+        });
+        for (x, z) in expired {
+            evict(x, z);
+            self.dirty_borders(x, z);
+        }
+        self.ensure_chunks_around(px, pz, radius);
+        self.resident = Some(center);
     }
 
     pub fn ensure_chunks_around(&mut self, px: i32, pz: i32, radius: i32) {

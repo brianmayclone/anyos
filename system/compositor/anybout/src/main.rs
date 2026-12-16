@@ -9,12 +9,6 @@ anyos_std::entry!(main);
 const WIN_W: u32 = 380;
 const WIN_H: u32 = 440;
 
-/// Query CPU count via sysinfo(2) — returned as the syscall return value.
-fn cpu_count() -> u32 {
-    let mut buf = [0u8; 4];
-    anyos_std::sys::sysinfo(2, &mut buf)
-}
-
 /// Query total memory in bytes via sysinfo(0).
 /// sysinfo(0) writes [total_frames:u32, free_frames:u32, ...] — each frame is 4 KB.
 fn memory_bytes() -> u64 {
@@ -111,7 +105,7 @@ fn main() {
     );
     add_info_row_divider(&card, 71);
 
-    let cpus = format!("{}", cpu_count());
+    let cpus = format!("{}", anyos_std::sys::cpu_count());
     add_info_row(&card, "CPUs", &cpus, 72, tc.text, tc.text_secondary);
     add_info_row_divider(&card, 107);
 

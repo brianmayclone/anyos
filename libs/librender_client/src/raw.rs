@@ -28,6 +28,8 @@ const LIBRENDER_BASE: usize = 0x0430_0000;
 ///   offset 136: fill_gradient_h fn ptr
 ///   offset 144: fill_gradient_v fn ptr
 ///   offset 152: blend_color fn ptr
+///   offset 160: fill_rounded_rect_aa_clipped fn ptr
+///   offset 168: draw_rounded_rect_aa_clipped fn ptr
 #[repr(C)]
 pub struct LibrenderExports {
     pub magic: [u8; 4],
@@ -55,6 +57,10 @@ pub struct LibrenderExports {
     pub fill_gradient_h: extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, u32, u32),
     pub fill_gradient_v: extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, u32, u32),
     pub blend_color: extern "C" fn(u32, u32) -> u32,
+    pub fill_rounded_rect_aa_clipped:
+        extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, i32, u32, i32, i32, i32, i32),
+    pub draw_rounded_rect_aa_clipped:
+        extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, i32, u32, i32, i32, i32, i32),
 }
 
 /// Get a reference to the DLL export table at the fixed load address.

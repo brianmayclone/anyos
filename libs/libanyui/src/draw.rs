@@ -126,6 +126,14 @@ struct LibrenderExportsPartial {
         extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, i32, u32, i32, i32, i32, i32),
 }
 
+// Keep the base table readable on systems with the previous 19 entries.
+#[repr(C)]
+struct LibrenderWithClippedOutline {
+    base: LibrenderExportsPartial,
+    draw_rounded_rect_aa_clipped:
+        extern "C" fn(*mut u32, u32, u32, i32, i32, u32, u32, i32, u32, i32, i32, i32, i32),
+}
+
 #[inline(always)]
 fn librender() -> &'static LibrenderExportsPartial {
     unsafe { &*(LIBRENDER_BASE as *const LibrenderExportsPartial) }
@@ -337,8 +345,19 @@ pub fn draw_rounded_border(s: &Surface, x: i32, y: i32, w: u32, h: u32, r: u32, 
         draw_border(s, x, y, w, h, color);
         return;
     }
-    // Use librender's anti-aliased rounded rect outline for smooth corners
-    (librender().draw_rounded_rect_aa)(s.pixels, s.width, s.height, x, y, w, h, r as i32, color);
+    let api = librender();
+    if api._num_exports >= 20 {
+        let extended = unsafe { &*(LIBRENDER_BASE as *const LibrenderWithClippedOutline) };
+        (extended.draw_rounded_rect_aa_clipped)(
+            s.pixels, s.width, s.height, x, y, w, h, r as i32, color,
+            s.clip_x, s.clip_y, s.clip_w as i32, s.clip_h as i32,
+        );
+    } else if x >= s.clip_x && y >= s.clip_y
+        && x + w as i32 <= s.clip_x + s.clip_w as i32
+        && y + h as i32 <= s.clip_y + s.clip_h as i32
+    {
+        (api.draw_rounded_rect_aa)(s.pixels, s.width, s.height, x, y, w, h, r as i32, color);
+    }
 }
 
 // ── Text rendering ─────────────────────────────────────────────────
@@ -584,27 +603,9 @@ pub fn draw_bottom_shadow(s: &Surface, x: i32, y: i32, w: u32, h: u32, r: u32, c
 /// Uses anti-aliased rounded border from librender for smooth corners.
 pub fn draw_focus_ring(s: &Surface, x: i32, y: i32, w: u32, h: u32, r: u32, color: u32) {
     if w > 2 && h > 2 {
-        (librender().draw_rounded_rect_aa)(
-            s.pixels,
-            s.width,
-            s.height,
-            x - 1,
-            y - 1,
-            w + 2,
-            h + 2,
-            (r + 1) as i32,
-            color,
-        );
-        (librender().draw_rounded_rect_aa)(
-            s.pixels,
-            s.width,
-            s.height,
-            x - 2,
-            y - 2,
-            w + 4,
-            h + 4,
-            (r + 2) as i32,
-            crate::theme::with_alpha(color, 100),
+        draw_rounded_border(s, x - 1, y - 1, w + 2, h + 2, r + 1, color);
+        draw_rounded_border(
+            s, x - 2, y - 2, w + 4, h + 4, r + 2, crate::theme::with_alpha(color, 100),
         );
     }
 }
@@ -747,9 +748,7 @@ fn oval_sdf(px: i32, py: i32, cx: i32, cy: i32, rx: i32, ry: i32) -> i32 {
 /// Core shadow drawing loop with quadratic alpha falloff.
 #[inline(always)]
 fn draw_shadow_core<F: Fn(i32, i32) -> i32>(
-    pixels: *mut u32,
-    fb_w: u32,
-    fb_h: u32,
+    surface: &Surface,
     box_x: i32,
     box_y: i32,
     box_w: i32,
@@ -762,11 +761,17 @@ fn draw_shadow_core<F: Fn(i32, i32) -> i32>(
         return;
     }
     let s = spread as u32;
-    let x0 = box_x.max(0);
-    let y0 = box_y.max(0);
-    let x1 = (box_x + box_w).min(fb_w as i32);
-    let y1 = (box_y + box_h).min(fb_h as i32);
-    let stride = fb_w as usize;
+    // A shadow may cover the whole parent card, while only a switch
+    // inside it is being repainted. Never re-blend the rest of the card.
+    let x0 = box_x.max(surface.clip_x).max(0);
+    let y0 = box_y.max(surface.clip_y).max(0);
+    let x1 = (box_x + box_w).min(surface.clip_x + surface.clip_w as i32).min(surface.width as i32);
+    let y1 = (box_y + box_h).min(surface.clip_y + surface.clip_h as i32).min(surface.height as i32);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let pixels = surface.pixels;
+    let stride = surface.width as usize;
     for py in y0..y1 {
         let row_off = py as usize * stride;
         for px in x0..x1 {
@@ -812,18 +817,8 @@ pub fn draw_shadow_rect(
     let by = sy - spread;
     let bw = sw + spread * 2;
     let bh = sh + spread * 2;
-    // Skip if fully outside clip rect
-    if bx + bw <= s.clip_x
-        || by + bh <= s.clip_y
-        || bx >= s.clip_x + s.clip_w as i32
-        || by >= s.clip_y + s.clip_h as i32
-    {
-        return;
-    }
     draw_shadow_core(
-        s.pixels,
-        s.width,
-        s.height,
+        s,
         bx,
         by,
         bw,
@@ -852,9 +847,7 @@ pub fn draw_shadow_rounded_rect(
     let sw = w as i32;
     let sh = h as i32;
     draw_shadow_core(
-        s.pixels,
-        s.width,
-        s.height,
+        s,
         sx - spread,
         sy - spread,
         sw + spread * 2,
@@ -880,9 +873,7 @@ pub fn draw_shadow_oval(
     let scx = cx + offset_x;
     let scy = cy + offset_y;
     draw_shadow_core(
-        s.pixels,
-        s.width,
-        s.height,
+        s,
         scx - rx - spread,
         scy - ry - spread,
         (rx + spread) * 2,

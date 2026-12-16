@@ -16,7 +16,7 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::ptr;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use libheap::{block_size, free_list_alloc, free_list_dealloc, FreeBlock};
+use libheap::{block_size, free_list_alloc_aligned, free_list_dealloc, BreakArena, FreeBlock};
 
 #[global_allocator]
 static ALLOCATOR: FreeListAlloc = FreeListAlloc;
@@ -85,10 +85,8 @@ fn bucket_index(size: usize) -> Option<usize> {
     }
 }
 
-/// Next sbrk allocation position (grows upward).
-static mut HEAP_POS: u64 = 0;
-/// Current end of mapped heap pages (kernel break).
-static mut HEAP_END: u64 = 0;
+/// Reserved bytes local to this allocator, protected by HEAP_LOCK.
+static mut ARENA: BreakArena = BreakArena::new();
 
 /// Head of the sorted free list.
 static mut FREE_LIST: *mut FreeBlock = ptr::null_mut();
@@ -96,12 +94,6 @@ static mut FREE_LIST: *mut FreeBlock = ptr::null_mut();
 /// Allocations ≥ this size bypass sbrk and go directly through mmap/munmap.
 /// 64 KiB — matches typical OS large-allocation thresholds.
 const MMAP_THRESHOLD: usize = 64 * 1024;
-/// Browser / heavy-app small-allocation arenas. Backed by mmap so we avoid
-/// fragile sbrk growth in allocation-heavy apps like Surf, but still reuse
-/// memory via the free list instead of wasting a page per tiny allocation.
-#[cfg(feature = "mmap_heap")]
-const MMAP_ARENA_CHUNK: usize = 256 * 1024;
-
 /// Start of the mmap virtual address region.
 ///
 /// SYS_MMAP now uses the kernel's high-VA allocator (above 4 GiB) so the
@@ -111,22 +103,9 @@ const MMAP_REGION_START: u64 = 0x0000_0001_0000_0000;
 /// End of the mmap virtual address region (kernel MMAP64_LIMIT).
 const MMAP_REGION_END: u64 = 0x0000_4000_0000_0000;
 
-/// Initialize the heap allocator. Must be called before any allocation.
-pub fn init() {
-    #[cfg(feature = "mmap_heap")]
-    {
-        return;
-    }
-
-    let brk = crate::process::sbrk(0) as u64;
-    if brk == usize::MAX as u64 {
-        return;
-    }
-    unsafe {
-        HEAP_POS = brk;
-        HEAP_END = brk;
-    }
-}
+/// The first allocation reserves its own arena. Keep the entry-point hook
+/// without sampling a shared program break that can immediately change.
+pub fn init() {}
 
 #[inline]
 fn lock() {
@@ -186,32 +165,6 @@ fn is_mmap_ptr(ptr: *mut u8) -> bool {
     addr >= MMAP_REGION_START && addr < MMAP_REGION_END
 }
 
-#[cfg(feature = "mmap_heap")]
-#[inline]
-unsafe fn alloc_from_mmap_arena(size: usize, align: usize) -> *mut u8 {
-    let arena_size = core::cmp::max(page_align(size + align), MMAP_ARENA_CHUNK);
-    let base = mmap_alloc(arena_size);
-    if base.is_null() {
-        return ptr::null_mut();
-    }
-
-    let base_addr = base as usize;
-    let aligned_addr = (base_addr + align - 1) & !(align - 1);
-    let aligned_ptr = aligned_addr as *mut u8;
-
-    let prefix = aligned_addr.saturating_sub(base_addr);
-    let suffix = arena_size.saturating_sub(prefix + size);
-
-    // Prefix is intentionally not recycled: it is usually tiny (< alignment)
-    // and tracking it would complicate the headerless allocator path.
-    if suffix >= core::mem::size_of::<FreeBlock>() {
-        let tail = aligned_ptr.add(size);
-        free_list_dealloc(&mut FREE_LIST, tail, suffix);
-    }
-
-    aligned_ptr
-}
-
 unsafe impl GlobalAlloc for FreeListAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let size = block_size(layout);
@@ -222,8 +175,8 @@ unsafe impl GlobalAlloc for FreeListAlloc {
             return mmap_alloc(size);
         }
 
-        // Ultra-fast path: try size-class bucket (O(1), no lock)
-        if let Some(bi) = bucket_index(size) {
+        // Size-class buckets guarantee the default 16-byte alignment.
+        if let Some(bi) = bucket_index(size).filter(|_| layout.align() <= 16) {
             lock();
             let bucket = &mut BUCKETS[bi];
             if !bucket.head.is_null() {
@@ -239,72 +192,17 @@ unsafe impl GlobalAlloc for FreeListAlloc {
         lock();
 
         // 1) Search free list for first fit.
-        let ptr = free_list_alloc(&mut FREE_LIST, size);
+        let ptr = free_list_alloc_aligned(&raw mut FREE_LIST, size, layout.align());
         if !ptr.is_null() {
             unlock();
             return ptr;
         }
 
-        #[cfg(feature = "mmap_heap")]
-        {
-            let align = layout.align().max(16);
-            let ptr = alloc_from_mmap_arena(size, align);
-            unlock();
-            return ptr;
-        }
-
-        // 2) No free block found — try to grow via sbrk.
-        let align = layout.align().max(16) as u64;
-        let aligned = (HEAP_POS + align - 1) & !(align - 1);
-        let new_pos = aligned + size as u64;
-
-        if new_pos > HEAP_END {
-            let grow = ((new_pos - HEAP_END + 4095) & !4095) as usize;
-            let result = crate::process::sbrk(grow as i32);
-
-            if result == u32::MAX as usize || result == u64::MAX as usize {
-                // sbrk failed — fall back to mmap for this allocation.
-                unlock();
-                return mmap_alloc(size);
-            }
-
-            let result = result as u64;
-            let grow = grow as u64;
-
-            if result == HEAP_END {
-                // Contiguous extension.
-                HEAP_END += grow;
-            } else {
-                // Non-contiguous: another allocator (DLL) moved the break.
-                // Relocate the allocation to start at `result`.
-                let aligned = (result + align - 1) & !(align - 1);
-                let new_pos = aligned + size as u64;
-                let mapped_end = result + grow;
-
-                // The original `grow` may not cover the full allocation
-                // from the new position — request extra pages if needed.
-                if new_pos > mapped_end {
-                    let extra = ((new_pos - mapped_end + 4095) & !4095) as usize;
-                    let r2 = crate::process::sbrk(extra as i32);
-                    if r2 == u32::MAX as usize || r2 == u64::MAX as usize {
-                        // sbrk ran out even for the extra — mmap fallback.
-                        unlock();
-                        return mmap_alloc(size);
-                    }
-                    HEAP_END = mapped_end + extra as u64;
-                } else {
-                    HEAP_END = mapped_end;
-                }
-
-                HEAP_POS = new_pos;
-                unlock();
-                return aligned as *mut u8;
-            }
-        }
-
-        HEAP_POS = new_pos;
+        let ptr = (&mut *(&raw mut ARENA)).allocate(&raw mut FREE_LIST, layout, |bytes| {
+            crate::process::sbrk(bytes as i32) as u64
+        });
         unlock();
-        aligned as *mut u8
+        if ptr.is_null() { mmap_alloc(size) } else { ptr }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -314,14 +212,6 @@ unsafe impl GlobalAlloc for FreeListAlloc {
 
         let size = block_size(layout);
         // Large allocations from mmap are returned directly to the OS.
-        #[cfg(feature = "mmap_heap")]
-        if size >= MMAP_THRESHOLD {
-            let mapped_size = page_align(size);
-            crate::process::munmap(ptr, mapped_size);
-            return;
-        }
-
-        #[cfg(not(feature = "mmap_heap"))]
         if is_mmap_ptr(ptr) {
             let mapped_size = page_align(size);
             crate::process::munmap(ptr, mapped_size);
@@ -329,7 +219,7 @@ unsafe impl GlobalAlloc for FreeListAlloc {
         }
 
         // Ultra-fast path: return to size-class bucket (O(1))
-        if let Some(bi) = bucket_index(size) {
+        if let Some(bi) = bucket_index(size).filter(|_| layout.align() <= 16) {
             lock();
             let bucket = &mut BUCKETS[bi];
             if bucket.count < BUCKET_MAX {
@@ -345,7 +235,7 @@ unsafe impl GlobalAlloc for FreeListAlloc {
 
         // Small sbrk allocations go back to the free list.
         lock();
-        free_list_dealloc(&mut FREE_LIST, ptr, size);
+        free_list_dealloc(&raw mut FREE_LIST, ptr, size);
         unlock();
     }
 }

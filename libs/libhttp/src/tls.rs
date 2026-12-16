@@ -11,8 +11,11 @@ pub type TlsHandle = u32;
 fn ensure_initialized() {
     use core::sync::atomic::{AtomicBool, Ordering};
     static INITIALIZED: AtomicBool = AtomicBool::new(false);
-    if !INITIALIZED.swap(true, Ordering::SeqCst) {
+    // set_transport serializes concurrent installs of these same callbacks.
+    // Publish readiness only after the callbacks are usable.
+    if !INITIALIZED.load(Ordering::Acquire) {
         libtls::set_transport(tcp_send, tcp_recv, sleep, random);
+        INITIALIZED.store(true, Ordering::Release);
     }
 }
 
@@ -27,32 +30,11 @@ fn tcp_send(fd: u32, data: &[u8]) -> i32 {
 }
 
 fn tcp_recv(fd: u32, buf: &mut [u8]) -> i32 {
-    // First try: blocking recv (kernel has 30s timeout).
-    let n = syscall::tcp_recv(fd, buf);
-    if n == 0 {
-        return 0;
-    } // EOF
-    if n != u32::MAX {
-        return n as i32;
-    } // Got data
-
-    // Timeout — check if connection is still alive.
-    let avail = syscall::tcp_recv_available(fd);
-    match avail {
-        u32::MAX => -1,  // Connection error
-        0xFFFFFFFE => 0, // EOF (remote closed)
-        _ => {
-            // Connection alive but no data yet — one more try after brief delay.
-            syscall::sleep(50);
-            let n = syscall::tcp_recv(fd, buf);
-            if n == 0 {
-                0
-            } else if n != u32::MAX {
-                n as i32
-            } else {
-                -1
-            }
-        }
+    // Retry while the TLS record parser still owns its partial input.
+    // A bare TCP close mid-record is a failure, even if FIN was orderly.
+    match crate::http::recv_tcp(fd, buf, 6) {
+        Ok(n) if n > 0 => n as i32,
+        _ => -1,
     }
 }
 

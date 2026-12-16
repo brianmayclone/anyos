@@ -32,6 +32,36 @@ extern LAPIC_TO_PERCPU
 ; In x86-64 kernel code model, this address fits in sign-extended 32-bit.
 %define LAPIC_ID_ADDR 0xFFFFFFFFD0100020
 
+; The BSP and each AP set TSC_AUX to their logical CPU index. On cores
+; where SMP verified that value, compare it with the GS owner
+; without a local APIC MMIO read on every syscall. A mismatch always
+; goes through the original hardware ID check and its recovery path.
+global syscall_fast_entry_rdpid
+syscall_fast_entry_rdpid:
+    swapgs
+    mov [gs:8], rsp
+    mov [gs:24], rax
+    rdpid rax
+    cmp eax, dword [gs:20]
+    je syscall_fast_entry.verified
+    jmp syscall_fast_entry.check_lapic
+
+; RDTSCP also returns TSC_AUX, but overwrites the return IP (RCX)
+; and argument 3 (RDX). MOV preserves the ownership check's flags.
+global syscall_fast_entry_rdtscp
+syscall_fast_entry_rdtscp:
+    swapgs
+    mov [gs:8], rsp
+    mov [gs:24], rax
+    mov [gs:32], rcx
+    mov [gs:40], rdx
+    rdtscp
+    cmp ecx, dword [gs:20]
+    mov rcx, [gs:32]
+    mov rdx, [gs:40]
+    je syscall_fast_entry.verified
+    jmp syscall_fast_entry.check_lapic
+
 global syscall_fast_entry
 syscall_fast_entry:
     ; === Phase 1a: SWAPGS and save user RSP ===
@@ -44,11 +74,13 @@ syscall_fast_entry:
     ; we would load the WRONG kernel_rsp and fault. Check now while still on
     ; user stack (safe — user was executing code, stack is valid).
     mov [gs:24], rax                ; save syscall number to PERCPU scratch (no stack needed)
+.check_lapic:
     mov rax, LAPIC_ID_ADDR
     mov eax, [rax]                  ; read LAPIC ID register (UC MMIO, per-CPU)
     shr eax, 24                     ; EAX = this CPU's LAPIC ID (bits 31:24)
     cmp al, byte [gs:16]            ; compare with PERCPU.lapic_id
     jne .repair_percpu              ; mismatch — fix MSR before touching kernel stack
+.verified:
     mov rax, [gs:24]                ; correct — restore syscall number
 
     ; === Phase 1c: Switch to kernel stack (PERCPU ownership verified) ===

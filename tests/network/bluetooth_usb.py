@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Boot an isolated anyOS snapshot with a simulated USB Bluetooth adapter.
+
+Only the usbredir protocol runs over a private Unix socket. No USB forwarding,
+host radio, TAP device or other network connection is involved.
+"""
+import argparse
+import json
+from concurrent.futures import ThreadPoolExecutor
+import sys
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+
+# usbredirproto.h packets, 32-bit IDs with connect-version and EP-size caps.
+HEADER = struct.Struct("<III")
+CONTROL = struct.Struct("<BBBBHHH")
+DEVICE = bytes.fromhex("12 01 00 02 e0 01 01 40 34 12 78 56 00 01 00 00 00 01")
+CONFIG = bytes.fromhex(
+    "09 02 27 00 01 01 00 80 32 "
+    "09 04 00 00 03 e0 01 01 00 "
+    "07 05 81 03 08 00 01 "
+    "07 05 82 02 40 00 00 "
+    "07 05 02 02 40 00 00"
+)
+RESET = bytes.fromhex("03 0c 00")
+READ_ADDR = bytes.fromhex("09 10 00")
+INQUIRY = bytes.fromhex("01 04 05 33 8b 9e 08 00")
+CANCEL = bytes.fromhex("02 04 00")
+ADDRESS = "06:05:04:03:02:01"
+
+
+class Adapter:
+    def __init__(self, conn, timeout):
+        self.conn = conn
+        self.timeout = timeout
+        self.buffer = bytearray()
+        self.pending = []
+        self.listening = False
+        self.commands = []
+        self.expect_search = False
+
+    def send(self, kind, message=b"", ident=0):
+        self.conn.sendall(HEADER.pack(kind, len(message), ident) + message)
+
+    def attach(self):
+        def columns(*values):
+            return b"".join(bytes([v]).ljust(32, b"\0") for v in values)
+
+        self.send(4, struct.pack("<I", 1) + columns(0, 0xE0, 1, 1))
+        types = bytearray([255] * 32)
+        intervals = bytearray(32)
+        sizes = [0] * 32
+        for num, kind, size in [(0, 0, 64), (16, 0, 64), (2, 2, 64), (18, 2, 64), (17, 3, 8)]:
+            types[num] = kind
+            sizes[num] = size
+        intervals[17] = 1
+        self.send(5, types + intervals + bytes(32) + struct.pack("<32H", *sizes))
+        self.send(1, struct.pack("<BBBBHHH", 1, 0xE0, 1, 1, 0x1234, 0x5678, 0x0100))
+
+    def control(self, payload, ident):
+        ep, request, request_type, _, value, index, length = CONTROL.unpack_from(payload)
+        data = payload[CONTROL.size:]
+        print("control", hex(request_type), request, hex(value), length, data.hex(), flush=True)
+        status, response = 0, b""
+        if request_type == 0x80 and request == 6:
+            desc = {0x100: DEVICE, 0x200: CONFIG}.get(value)
+            if desc is None:
+                status = 4
+            else:
+                response = desc[:length]
+        elif request_type == 0x20:
+            if (request, index, value, length) != (0, 0, 0, len(data)):
+                raise AssertionError("invalid HCI OUT request")
+            self.commands.append(data)
+            expected = [RESET, READ_ADDR] + ([INQUIRY, CANCEL] if self.expect_search else [])
+            if self.commands != expected[:len(self.commands)]:
+                raise AssertionError(f"unexpected HCI command sequence {self.commands}")
+            if not self.timeout:
+                if data == RESET:
+                    self.pending.append(bytes.fromhex("0e 04 01 03 0c 00"))
+                elif data == INQUIRY:
+                    self.pending.append(bytes.fromhex("0f 04 00 01 01 04"))
+                    for num, (name, kind) in enumerate([(b"Desk Keyboard", 5),
+                                                       (b"Studio Speakers", 4),
+                                                       (b"Lab Phone", 2)], 1):
+                        event = bytearray(257)
+                        event[:17] = bytes([0x2F, 255, 1, num, 2, 3, 4, 5, 6, 0, 0, 0, kind, 0, 0, 0, 204])
+                        event[17:19] = bytes([len(name)+1, 9])
+                        event[19:19+len(name)] = name
+                        self.pending.extend(event[i:i+8] for i in range(0, 257, 8))
+                elif data == CANCEL:
+                    self.pending.append(bytes.fromhex("0e 04 01 02 04 00"))
+                else:
+                    # A 12-byte event split over an 8-byte interrupt endpoint.
+                    self.pending.extend([bytes.fromhex("0e 0a 01 09 10 00 01 02"),
+                                         bytes.fromhex("03 04 05 06")])
+        elif request_type != 0:
+            status = 4
+        actual = len(response) if request_type & 128 else len(data)
+        reply = CONTROL.pack(ep, request, request_type, status, value, index, actual)
+        self.send(100, reply + response, ident)
+
+    def process(self, kind, ident, payload):
+        if kind == 0:
+            self.send(0, struct.pack("<64sI", b"anyOS synthetic HCI", 0x12))
+            self.attach()
+        elif kind == 3:
+            self.listening = False
+        elif kind in (6, 7):
+            self.send(8, bytes([0, payload[0] if kind == 6 else 1]), ident)
+        elif kind in (9, 10):
+            self.send(11, bytes([0, payload[0], 0]), ident)
+        elif kind in (15, 16):
+            self.listening = kind == 15
+            self.send(17, bytes([0, payload[0]]), ident)
+        elif kind == 100:
+            self.control(payload, ident)
+        if self.listening:
+            for fragment in self.pending:
+                self.send(103, struct.pack("<BBH", 0x81, 0, len(fragment)) + fragment)
+            self.pending.clear()
+
+    def pump(self):
+        try:
+            buf = self.conn.recv(4096)
+        except socket.timeout:
+            return
+        if not buf:
+            raise RuntimeError("usb-redir socket closed")
+        self.buffer.extend(buf)
+        while len(self.buffer) >= HEADER.size:
+            kind, length, ident = HEADER.unpack_from(self.buffer)
+            end = HEADER.size + length
+            if len(self.buffer) < end:
+                return
+            payload = bytes(self.buffer[HEADER.size:end])
+            del self.buffer[:end]
+            self.process(kind, ident, payload)
+
+
+def login(proc, monitor, serial):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
+    from run import Guest
+    guest = Guest(proc, monitor, serial, False)
+    guest.login(False)
+    return guest
+
+
+def query(guest, state):
+    result = guest.command("devlist --bluetooth", timeout=12)
+    if b"Bluetooth HCI: " + state not in result:
+        raise AssertionError(f"expected Bluetooth status {state!r}")
+    print("verified", state.decode(), flush=True)
+
+
+def screenshot(guest):
+    ppm = guest.log.with_suffix(".ppm")
+    guest.send(f'screendump "{ppm.resolve()}"')
+    try:
+        with ppm.open("rb") as f:
+            if [f.readline().strip() for _ in range(3)] != [b"P6", b"1024 768", b"255"]:
+                raise AssertionError("tray test requires the standard 1024x768 display")
+            return f.read()
+    finally:
+        ppm.unlink(missing_ok=True)
+
+
+def pixel(data, x, y):
+    pos = (y * 1024 + x) * 3
+    return data[pos:pos+3]
+
+
+def click(path, x, y):
+    # The guest uses absolute VMware mouse coordinates under QEMU.
+    with socket.socket(socket.AF_UNIX) as qmp:
+        qmp.settimeout(4)
+        qmp.connect(str(path))
+        with qmp.makefile("rb") as stream:
+            def execute(name, events=None):
+                args = {} if events is None else {"events": events}
+                qmp.sendall(json.dumps({"execute": name, "arguments": args}).encode() + b"\n")
+                while True:
+                    message = json.loads(stream.readline())
+                    if "error" in message:
+                        raise AssertionError(message)
+                    if "return" in message:
+                        return
+
+            def move(px, py):
+                execute("input-send-event", [
+                    {"type": "abs", "data": {"axis": "x", "value": px * 32767 // 1023}},
+                    {"type": "abs", "data": {"axis": "y", "value": py * 32767 // 767}}])
+
+            stream.readline()
+            execute("qmp_capabilities")
+            move(x, y)
+            time.sleep(.15)
+            for down in (True, False):
+                execute("input-send-event", [{"type": "btn", "data": {"button": "left", "down": down}}])
+                time.sleep(.12)
+            move(540, 370)
+
+
+def exercise_tray(guest, adapter, qmp):
+    screen = screenshot(guest)
+    # Locate the Bluetooth symbol's vertical stroke, independent of the order
+    # in which the other tray clients registered during login.
+    colors = [bytes.fromhex(c) for c in ("f5f5f7", "1d1d1f")]
+    icons = [x for x in range(948, 779, -24)
+             if all(pixel(screen, x - 1, y) in colors for y in range(5, 18, 2))]
+    if len(icons) != 1:
+        raise AssertionError(f"expected one Bluetooth icon, found {icons}")
+    click(qmp, icons[0], 12)
+    guest.screenshot("panel")
+    if pixel(screenshot(guest), 839, 68) not in (bytes.fromhex("292a2e"), bytes.fromhex("f4f4f7")):
+        raise AssertionError("Bluetooth status panel did not open")
+    if adapter.commands != [RESET, READ_ADDR]:
+        raise AssertionError("opening the panel must not start discovery")
+    adapter.expect_search = True
+    click(qmp, 956, 61)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        adapter.pump()
+        if adapter.commands[-1] != INQUIRY:
+            continue
+        screen = screenshot(guest)
+        # Each of the three named fixtures should have a rendered row with
+        # text and a separate class label on the right.
+        def has_text(y, start, end):
+            bg = pixel(screen, 980, y+12)
+            return sum(pixel(screen, x, yy) != bg for yy in range(y-7, y+7)
+                       for x in range(start, end)) > 45
+        if all(has_text(y, 748, 900) and has_text(y, 916, 990) for y in (135, 169, 203)):
+            break
+    else:
+        raise AssertionError("inquiry did not display three USB device results")
+    guest.screenshot("results")
+    click(qmp, 956, 61)
+    deadline = time.monotonic() + 4
+    while adapter.commands[-1] != CANCEL:
+        if time.monotonic() > deadline:
+            raise TimeoutError("Stop did not send HCI Inquiry Cancel")
+        adapter.pump()
+    guest.screenshot("stopped")
+    print("verified Bluetooth tray discovery and cancellation", flush=True)
+
+
+
+def run(args, work, fail):
+    name = "timeout" if fail else "ready"
+    serial = args.logs / f"{name}.serial"
+    sock = work / f"{name}.sock"
+    with socket.socket(socket.AF_UNIX) as listener, (args.logs / f"{name}.log").open("w") as log:
+        listener.bind(str(sock))
+        listener.listen()
+        listener.settimeout(8)
+        cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "1024",
+               "-nic", "none", "-display", "none", "-serial", f"file:{serial}",
+               "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
+               "-drive", f"id=disk0,if=none,snapshot=on,format=raw,file={args.image}",
+               "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
+               "-device", "piix3-usb-uhci,id=uhci",
+               "-chardev", f"socket,id=adapter,path={sock}",
+               "-device", "usb-redir,chardev=adapter,bus=uhci.0", "-no-reboot"]
+        monitor = work / f"{name}.monitor"
+        qmp = work / f"{name}.qmp"
+        if args.query:
+            cmd += ["-monitor", f"unix:{monitor},server=on,wait=off"]
+        if args.tray:
+            cmd += ["-qmp", f"unix:{qmp},server=on,wait=off"]
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            conn, _ = listener.accept()
+            with conn, socket.socket(socket.AF_UNIX) as control, ThreadPoolExecutor(1) as pool:
+                if args.query:
+                    control.settimeout(8)
+                    control.connect(str(monitor))
+                    session = pool.submit(login, proc, control, serial)
+                conn.settimeout(0.05)
+                adapter = Adapter(conn, fail)
+                sent_disconnect = False
+                previous = 0
+                deadline = time.monotonic() + (90 if args.query else 40)
+                while time.monotonic() < deadline:
+                    adapter.pump()
+                    output = serial.read_text(errors="replace") if serial.exists() else ""
+                    if any(s in output for s in ("PANIC", "EXCEPTION:", "DEADLOCK", "[FATAL]")):
+                        raise AssertionError(f"kernel fault, see {serial}")
+                    marker = "[BT] USB HCI stopped: timeout" if fail else f"[BT] HCI ready, address {ADDRESS}"
+                    if args.query and not session.done():
+                        continue
+                    if output.count(marker) > previous and not sent_disconnect:
+                        if args.query:
+                            query(session.result(), b"controller failed" if fail else b"ready")
+                        expected = [RESET] if fail else [RESET, READ_ADDR]
+                        if adapter.commands != expected or (fail and "[BT] HCI ready" in output):
+                            raise AssertionError("invalid adapter state")
+                        if args.tray and previous and not fail:
+                            exercise_tray(session.result(), adapter, qmp)
+                        adapter.send(2)
+                        sent_disconnect = True
+                    if sent_disconnect and output.count("[BT] USB HCI detached") > previous:
+                        if fail or previous:
+                            if args.tray and previous and not fail:
+                                guest = session.result()
+                                guest.screenshot("detached")
+                                guest.key("esc")
+                                time.sleep(.5)
+                            if args.query:
+                                query(session.result(), b"no supported adapter attached")
+                            print(name, "passed", flush=True)
+                            return
+                        # Reattach in this same guest. This exercises the port-poll
+                        # path which enumerates while holding the UHCI lock.
+                        previous += 1
+                        sent_disconnect = False
+                        adapter.commands.clear()
+                        adapter.listening = False
+                        adapter.attach()
+                raise TimeoutError(f"{name} did not complete, see {serial}")
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, default=Path("build/anyos-uefi.img"))
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--query", action="store_true", help="log in and check devlist --bluetooth")
+    parser.add_argument("--tray", action="store_true", help="also click and check the Bluetooth panel")
+    parser.add_argument("--logs", type=Path, default=Path("build/test-bluetooth"))
+    args = parser.parse_args()
+    args.query |= args.tray
+    args.logs.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="anyos-hci-") as work:
+        for fail in (False, True):
+            run(args, Path(work), fail)
+
+
+if __name__ == "__main__":
+    main()

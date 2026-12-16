@@ -248,40 +248,19 @@ fn apply_swap_config() {
         .unwrap_or(DEFAULT_SWAP_SIZE_MB)
         .clamp(MIN_SWAP_SIZE_MB, MAX_SWAP_SIZE_MB) as u32;
 
-    if prepare_swap_file(&path, size_mb).is_err() {
-        println!(
-            "init: failed to prepare swap file '{}' ({} MiB)",
-            path, size_mb
-        );
-        return;
-    }
-
-    if anyos_std::sys::swapon(&path, 0) == u32::MAX {
+    // Native SWAPON can reserve a private, preallocated exFAT stream
+    // without physically writing the entire file on the boot path.
+    const PREPARE_PRIVATE: u32 = 1 << 31;
+    let started = anyos_std::sys::uptime_ms();
+    if anyos_std::sys::swapon(&path, PREPARE_PRIVATE | size_mb) == u32::MAX {
         println!("init: failed to enable swap file '{}'", path);
         return;
     }
 
-    println!("init: enabled swap file '{}' ({} MiB)", path, size_mb);
-}
-
-fn prepare_swap_file(path: &str, size_mb: u32) -> Result<(), ()> {
-    let bytes = (size_mb as u64).saturating_mul(1024).saturating_mul(1024);
-    if bytes > u32::MAX as u64 {
-        return Err(());
-    }
-
-    let fd = fs::open(path, fs::O_WRITE | fs::O_CREATE | fs::O_SYNC);
-    if fd == u32::MAX {
-        return Err(());
-    }
-
-    let resize_ok = fs::ftruncate(fd, bytes as u32) != u32::MAX;
-    let close_ok = fs::close(fd) != u32::MAX;
-    if resize_ok && close_ok {
-        Ok(())
-    } else {
-        Err(())
-    }
+    println!(
+        "init: enabled swap file '{}' ({} MiB) in {} ms",
+        path, size_mb, anyos_std::sys::uptime_ms().wrapping_sub(started)
+    );
 }
 
 // ── Worker thread ───────────────────────────────────────────────────────────

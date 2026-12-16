@@ -1,0 +1,344 @@
+# Surf regression checks
+
+## Testing Surf inside anyOS
+
+Run the browser in an x86-64 anyOS guest. The following tests boot a
+temporary image, interact with the actual application and check pixels from
+the guest framebuffer on standard VGA and VirGL with Mesa llvmpipe.
+Install QEMU, OVMF, Pillow and Xvfb and build the UEFI image first.
+Use the KVM setup described in [the compatibility tests](../compat/README.md).
+
+```bash
+python3 tests/browser/guest_paint.py
+xvfb-run -a python3 tests/browser/guest_paint.py --virgl
+```
+
+The local pages cover script and timer handoff, selector lists, pseudo-elements and a diagonal
+gradient spanning three raster tiles. The VirGL check requires three matching
+samples from GPU calibration. It accepts a subsequent choice of CPU rendering
+if that path measured faster. The separate library checks below exercise
+individual components without starting a browser.
+
+## Running the offline page
+
+Copy [frames.html](frames.html) to `/System/frames.html` on a disposable anyOS disk.
+Launch `surf file:///System/frames.html` or enter the URL in Surf. The turquoise
+bar uses CSS keyframes. The blue bar uses `requestAnimationFrame`. Both should
+change opacity continuously at different rates. The counter should read 1, 30,
+60 and continue increasing.
+
+The automated host test loads that same file, passes the DOM and VM through
+the worker interface 60 times, checks that both bars change rendered pixels,
+and verifies that JS updates keep a single opacity declaration. Host tests use
+the software rasterizer and mock font functions. A guest run additionally
+exercises the native event loop and compositor.
+
+## Reproducing the tests
+
+Run from the repository root with the project's nightly Rust toolchain.
+The existing host wrapper runs Cargo outside the guest configuration.
+
+```bash
+export RUSTUP_TOOLCHAIN=nightly-2026-06-11
+bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" --features host --release --locked
+bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked -- --test-threads=16
+mkdir -p build
+rustc --edition 2021 --test apps/surf/src/timer.rs -o build/surf-timer-test
+build/surf-timer-test
+bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked --lib frame_time -- --ignored --nocapture
+```
+
+The timing probe warms up once and reports the median of seven runs. For a
+baseline on `36f395bde`, copy `libs/libwebview/src/frame_time.rs` to the same
+location in a separate checkout and register it with
+`#[cfg(all(test, feature = "host"))] mod frame_time;` in the crate root.
+The handoff baseline below includes the VM instruction changes and precedes
+lazy initialization. All measurements are from the same x86-64 Linux host.
+
+| Workload | Before | After |
+|---|---:|---:|
+| Numeric JS loop, 100,000 iterations | 34.302 ms | 12.524 ms |
+| JS loop reading two properties, 100,000 iterations | 35.288 ms | 16.510 ms |
+| 120 VM state detach/attach pairs | 10.310 ms | 0.006 ms |
+| 30 CSS fade ticks above 600 rows | 42.503 ms | 2.505 ms |
+
+JS figures include caching the host-only stack tracing switch. The handoff
+probe measures moving state in a single thread and excludes scheduling.
+The CSS timings exercise an 800 × 600 viewport with a small animated element.
+They cannot predict native frame rates or arbitrary website performance.
+
+## What the regression suite covers
+
+- Numeric locals, cached property reads, prototype shadowing, generators and
+  Promise checkpoints. The Promise tests assert both the synchronous value
+  and the value observed after queued reactions run.
+- Per-tab timer deadlines, quiet callback throttling, clock wrap, cancellation
+  from other callbacks and self-cancelling intervals.
+- Concurrent DOM mutations and layout at different viewport widths.
+- Delayed, alternating and reversed keyframes, finite endpoints, forward and
+  backward fill, inline style replacement, CSS strings and embedded data URLs.
+- Reusing layout for opacity and background-color frames and invalidating
+  intersecting rows. Geometry, transforms, shadows and viewport-positioned
+  subtrees can still require layout work.
+
+The fixture has no external dependencies. It does not cover live sites,
+network conditions, hardware acceleration or the full web platform.
+
+## Isolated tile rasterization
+
+Run only the raster tests from the project root. They draw directly into
+pixel buffers and do not start Surf, a WebView, JavaScript or a compositor.
+
+```bash
+export RUSTUP_TOOLCHAIN=nightly-2026-06-11
+export CARGO_TARGET_DIR="$PWD/build/raster-tests"
+mkdir -p "$CARGO_TARGET_DIR"
+bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" \
+    --features host --release --locked --lib renderer::raster:: \
+    -- --include-ignored --nocapture --test-threads=1 >"$CARGO_TARGET_DIR/raster.log" 2>&1
+grep -E 'raster pass=|test result:' "$CARGO_TARGET_DIR/raster.log"
+```
+
+The timing probe draws a 1280 × 256 tile at document Y = 92,160. Three
+columns of cards cross the tile edges. A batch draws 16 frames with changing
+opacity. Each process warms up for one batch, then reports the median time per
+tile over seven batches. Measurements below are medians of five alternating
+runs of each release binary on the same logical CPU of a Ryzen 9 9950X.
+The baseline is the working tree immediately before the scanline changes,
+including the existing scaled-image column cache. All five final-frame
+fingerprints matched across the two binaries.
+
+| Raster workload | Before (µs/tile) | After (µs/tile) |
+|---|---:|---:|
+| Rounded backgrounds | 178 | 19 |
+| Narrow rounded borders | 384 | 17 |
+| Scaled images with rounded corners | 732 | 152 |
+| Clipped opacity animation | 2,003 | 106 |
+| Combined tile | 3,274 | 270 |
+
+The drawing loop computes the edges of each row and skips the interior of
+a hollow border. A solid color under uniform opacity can be composited
+directly with the original premultiplication and rounding. Rounded images
+keep the four subpixel samples at their corners. Tests compare every pixel
+and a guard row against scalar reference calculations for 2,048 panel and
+border cases and 512 image crops. A separate test checks that a parent
+clip creates no new corner when an animation reaches full opacity.
+
+These CPU timings include clearing and painting a tile. They exclude
+layout, display-list construction, image decoding, GPU work, uploads,
+window composition and input latency. Measure scrolling in the guest
+separately before drawing conclusions about frame rates.
+
+## Long-page scroll coverage
+
+Run the offline pixel checks and the optional 180-frame timing probe with
+
+```bash
+bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked --lib scroll_tests -- --include-ignored --nocapture --test-threads=1
+```
+
+The generated document is 196,608 CSS pixels high. It contains animated
+opacity regions and two alternating background colors. The tests compare
+every unobscured pixel after one scroll render and once again after advancing
+the animation. Cases include reversing direction, crossing 32K and 64K,
+a small viewport straddling a tile boundary, and extending the progressive
+layout when the JavaScript worker returns the DOM. These tests are independent
+of a live site's ads, whitespace, and loading order.
+
+For live pages, record a fresh guest session. Scroll down and back up with
+the wheel. Inspect the video for missing tiles, images that finish loading
+late and whitespace reserved by the document. Record the viewport and
+time from navigation to the first visible photograph. A tile coverage
+counter alone cannot distinguish these cases.
+
+## Same-origin frame and JavaScript checks
+
+The host suite tests independent child VMs, event dispatch, repaints,
+rejection of stale, sandboxed and foreign documents, and transfer through
+the JS worker. It also checks inert DOMParser documents, template cloning
+and open shadow-root queries. Run these checks with the libwebview command
+above. The libjs suite includes the corresponding closure, iteration and
+destructuring cases.
+
+### What changed in the hot paths
+
+- Method calls move their arguments and receiver off the VM stack. Direct
+  `charCodeAt` and `slice` calls on a captured string of at least 1 KiB can
+  share an immutable receiver. The snapshot records whether the entire input
+  is ASCII. Writes from the outer function or another closure invalidate it.
+  Arguments may replace the captured string while the current call keeps its
+  original receiver. Accessors, bound functions and user overrides keep
+  ordinary method dispatch. See the `captured_string_scan_` tests in libjs.
+- Regular expression splitting advances through one source buffer. Captures,
+  empty matches and the requested limit are covered by
+  `splitting_long_multiline_text_honors_captures_empty_matches_and_limit`.
+- Element wrappers inherit DOM methods and reflected properties. Traversing
+  a collection no longer serializes each subtree's HTML. The first read
+  creates each node's `style`, `classList` and `dataset` views. Further reads
+  reuse them through mutations and DOM commits.
+- Same-origin frames apply mutations before selector queries. Synchronous
+  geometry reads flush layout, and pending paint runs before presentation.
+  Attribute changes reuse parsed stylesheet rules. Disposing an isolated
+  child realm breaks cycles between closures, objects and arrays.
+
+### Running Speedometer in anyOS
+
+Build Surf and libwebview with `SURF_TRACE_FRAMES=1` in the Cargo environment
+for diagnostic runs. Start a guest with a fresh serial log, open the original
+[Speedometer 3.1 page](https://browserbench.org/Speedometer3.1/) in Surf
+and click Start Test. Do not select individual suites or shorten the run.
+For a full desktop video start recording before clicking the button. Stop
+with Ctrl+C after the score is visible. The recorder needs a free QEMU
+monitor socket and FFmpeg.
+
+```bash
+python3 tests/browser/record_desktop.py /path/to/monitor.sock build/speedometer.mp4
+python3 tests/browser/guest_speedometer.py build/guest.serial --csv build/timings.csv --actions-csv build/actions.csv
+```
+
+The checker reads the existing serial log. It requires the same 20 frame
+sources in order, preparation and completion for each suite, ten consecutive
+rounds, and no crash marker. The optional action export additionally requires
+58 unique actions per round with matching synchronous and asynchronous
+measurements in the same order. Interleaved serial output can make a trace
+incomplete. The checker reports missing pairs instead of inferring timings.
+It prints per-suite median timings. Read the
+score and uncertainty from the actual result page. Tracing, virtualized
+display, concurrent workloads and video capture affect results. See the
+[measured guest runs](../../docs/revision-x86_64.md) for context.
+
+### Comparing live page geometry
+
+`compare_strati.mjs` works offline with two saved JSON objects. Print the
+measurement expression and evaluate it in the Surf DevTools console in
+anyOS and in the reference console with the same CSS viewport on
+`https://strati.de/`. Save the returned JSON text in each file.
+
+```bash
+node tests/browser/compare_strati.mjs --expression
+node tests/browser/compare_strati.mjs build/guest.json build/reference.json
+```
+
+The output is the difference in x, y, width and height in CSS pixels for
+13 header and dock elements. Missing elements and mismatched viewport
+dimensions fail the check. Time, language and page content can vary.
+
+In a guest, open `https://strati.de/` in Surf, click inside the web terminal,
+type `echo 42` and press Enter. Verify that 42 appears on its own line, then
+test `help`. Click the browser address bar and confirm that typing there
+does not also reach the page. The terminal must retain its monospace font
+through a reload.
+
+## Captured pages and script APIs
+
+See [Surf layout and script verification](layout-captures.md) for the
+offline layout probe, two alternating performance comparisons, guest
+observations and the current Fetch, XHR and MessagePort coverage.
+
+## Same-origin script GETs
+
+Surf checks the document origin before XHR or fetch reaches the transport.
+The optional memory cache stores credential-free default GETs only. Keys
+include the scheme, host, port, path and query. A URL fragment stays in the
+browser. A fresh entry can be reused across navigations and tabs for the same
+resource. Navigating another tab leaves these entries intact. This is a
+process-local cache with no disk storage, separate from the page asset cache.
+
+Only complete HTTP 200 responses with an exact Content-Length are eligible.
+Redirects, compressed or chunked transfers, ranges, Set-Cookie, unsupported
+Vary fields and restrictive or ambiguous cache directives bypass storage.
+Custom XHR headers, explicit fetch headers and non-default fetch cache modes
+use the ordinary transport and invalidate the entry. A successful POST
+invalidates its target. These checks cover cache selection. The underlying
+transport still has limited support for forwarding custom headers.
+
+Freshness follows [RFC 9111 §4.2](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2).
+Surf accounts for Age, Date and request duration. Explicit max-age and
+Expires take precedence. For otherwise eligible responses without explicit
+expiration, Surf uses ten percent of the interval from Last-Modified to Date.
+Without a usable freshness estimate, Surf fetches again. Reuse lasts at most
+five minutes. Entries expire on lookup or are evicted in insertion order at
+64 entries or 4 MiB of keys and text. Each response is limited to 1 MiB.
+
+Run these from the repository root. The loopback server adds five milliseconds
+per request. The test compares response data and exact request counts. Wall
+time is diagnostic only. It also checks a 600,000-byte body, redirects,
+cookies, truncated responses and invalidation after POST.
+
+```bash
+rustc --edition 2021 --test tests/browser/script_cache.rs -o /tmp/script-cache
+/tmp/script-cache
+rustc --edition 2021 --test -O tests/browser/script_http.rs -o /tmp/script-http
+/tmp/script-http --nocapture
+cargo test -p libwebview --features host --lib -- default_get_cache_respects_fetch_and_xhr_bypasses xhr_and_fetch_share_the_navigation_origin
+```
+
+## Script handoff and image priorities
+
+Copy [script_timer_handoff.html](script_timer_handoff.html) to
+`/System/handoff.html` on a test disk and navigate to
+`file:///System/handoff.html` in the guest. The page starts a repeating
+timer before twelve ordered inline scripts. It should show
+`HANDOFF_OK ABCDEFGHIJKL` and reach 60 callbacks. In verbose mode the
+serial log also contains `[surf-js] HANDOFF_OK`. This checks the case
+where the one-shot script pump wakes while a timer owns the JS state.
+After an 800 ms pause, a chain of quiet callbacks requests an animation
+frame. The guest test requires `HANDOFF_WAKE_OK` exactly once and checks
+that the cancelled interval has stayed at 60 ticks.
+On a media-heavy page, verify that the load state can reach
+`phase=interactive` and that the deferred queue continues to drain.
+
+The image priority tests keep visible lazy images ahead of distant eager
+images, including after a long scroll. Run them from the repository root.
+
+```bash
+rustc --edition 2021 --test tests/browser/image_priority.rs -o build/image-priority
+build/image-priority
+```
+
+Record a full guest session in real time using a free QEMU HMP Unix socket.
+
+```bash
+python3 tests/browser/record_desktop.py /path/to/monitor.sock build/surf.mp4
+```
+
+Stop with Ctrl+C after the score is visible. The recorder reports the number
+of missed samples where the previous frame was held to maintain elapsed time.
+
+## Numeric callbacks and long scrolling in the guest
+
+Run from the root with a built x86-64 UEFI system and Pillow installed.
+
+```sh
+python3 tests/browser/guest_paint.py --case numeric
+python3 tests/browser/guest_scroll.py
+cargo test -p libjs --features host --release --test native_numeric
+```
+
+The first two commands run Surf exclusively inside offline KVM snapshots.
+The last command tests the JavaScript library by itself. See
+[execution and profiling](../../libs/libjs/EXECUTION.md) for the distinction
+between static native templates and a future dynamic compiler.
+
+The numeric page schedules seven animation callbacks. Each evaluates
+150,000 numeric calls, checks the sum, exercises string conversion and
+updates a rounded progress bar. The test verifies its final 700-pixel width
+in guest memory. Times describe arithmetic work inside each callback.
+
+The scroll test builds 360 sections of 256 pixels with rounded cards,
+gradients and text. Over five seconds the harness sends 120 wheel steps
+and takes 150 framebuffer samples. Three columns of a colored band are
+checked for white gaps. The start and end frames, sample trace and guest
+log are in the output directory. Counts of changed samples cannot estimate
+a frame rate higher than the sampling rate. Use `--surf` to install a
+different anyOS Surf binary into the disposable guest for comparisons.
+
+For synchronous geometry reads in a child frame, compare the ordinary layout
+against the compact representation with 4,096 detached nodes. The first
+test checks dimensions and all snapshot pixels after multiple changes.
+The second is a timing probe for 40 changes with one final snapshot.
+
+```sh
+cargo test --release -p libwebview --features host --lib projected_reads_match_fully_painted_child_pixels
+cargo test --release -p libwebview --features host --lib projected_geometry_timing -- --ignored --nocapture
+```

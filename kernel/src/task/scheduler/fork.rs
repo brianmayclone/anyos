@@ -3,6 +3,9 @@
 use super::{get_cpu_id, SCHEDULER};
 use crate::memory::address::PhysAddr;
 
+mod pending;
+pub(crate) use pending::{store_pending_fork, take_current_fork};
+
 /// Snapshot of a thread's state needed for fork().
 /// All fields captured under a single scheduler lock to prevent TOCTOU.
 pub struct ForkSnapshot {
@@ -13,10 +16,12 @@ pub struct ForkSnapshot {
     pub args: [u8; 256],
     pub cwd: [u8; 512],
     pub linux_rootfs: [u8; 512],
+    pub linux_exe: Option<alloc::sync::Arc<str>>,
     pub linux_fs_base: u64,
     pub capabilities: crate::task::capabilities::CapSet,
     pub uid: u16,
     pub gid: u16,
+    pub linux_identity: crate::task::linux_identity::LinuxIdentity,
     pub linux_real_uid: u16,
     pub linux_saved_uid: u16,
     pub linux_fs_uid: u16,
@@ -57,10 +62,12 @@ pub fn current_thread_fork_snapshot() -> Option<ForkSnapshot> {
         args: thread.args,
         cwd: thread.cwd,
         linux_rootfs: thread.linux_rootfs,
+        linux_exe: thread.linux_exe.clone(),
         linux_fs_base: thread.linux_fs_base,
         capabilities: thread.capabilities,
         uid: thread.uid,
         gid: thread.gid,
+        linux_identity: thread.linux_identity.clone(),
         linux_real_uid: thread.linux_real_uid,
         linux_saved_uid: thread.linux_saved_uid,
         linux_fs_uid: thread.linux_fs_uid,
@@ -140,6 +147,7 @@ pub fn exec_update_thread(tid: u32, new_pd: PhysAddr, brk: u64, user_pages: u32)
         // Linux clears clear_child_tid across execve; otherwise the exiting
         // replacement image can corrupt four bytes at a stale TLS address.
         thread.linux_clear_child_tid = 0;
+        thread.linux_identity.exec();
         // ASLR: randomize the mmap base within [0x20000000, 0x20000000 + 16 MiB)
         let mmap_rand =
             crate::task::loader::random_page_offset(crate::task::loader::ASLR_MMAP_MAX_PAGES);

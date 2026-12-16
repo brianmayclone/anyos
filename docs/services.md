@@ -57,6 +57,7 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 | **sessionhost** | `/System/Sessionhost` | App launcher — handles .app spawn requests from Dock/Finder, launches crash dialog on app crashes |
 | **notifyd** | `/System/notifyd` | Notification daemon — renders iOS-style notification banners (top-right, always-on-top) |
 | **netmon** | `/System/netmon` | Network monitoring |
+| **btmon** | `/System/btmon` | Bluetooth menu with adapter status and user-initiated classic discovery |
 | **audiomon** | `/System/audiomon` | Audio monitoring service |
 
 **Compositor-spawned** — launched directly by the compositor:

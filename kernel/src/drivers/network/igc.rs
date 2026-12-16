@@ -13,14 +13,14 @@
 //! - Extended registers at higher offsets
 //! - Slightly different reset sequence
 
+use super::dma::Ring;
 use crate::drivers::pci::PciDevice;
-use crate::memory::address::{PhysAddr, VirtAddr};
-use crate::memory::{physical, virtual_mem};
+use crate::memory::address::PhysAddr;
+use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
-use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{fence, AtomicU64, Ordering};
 
 // ── Register Offsets (E1000-compatible) ─────────────────────────────────────
 
@@ -105,21 +105,14 @@ struct TxDesc {
 struct IgcState {
     mmio: u64,
     mac: [u8; 6],
-    rx_descs_phys: u64,
-    rx_descs_virt: u64,
-    rx_bufs_phys: [u64; NUM_RX_DESC],
-    rx_tail: u16,
-    tx_descs_phys: u64,
-    tx_descs_virt: u64,
-    tx_bufs_phys: [u64; NUM_TX_DESC],
-    tx_bufs_virt: [u64; NUM_TX_DESC],
-    tx_tail: u16,
-    rx_queue: VecDeque<Vec<u8>>,
-    irq: u8,
-    rx_packets: u64,
-    tx_packets: u64,
+    rx: Ring<RxDesc, NUM_RX_DESC>,
+    tx: Ring<TxDesc, NUM_TX_DESC>,
+    rx_next: usize,
+    tx_next: usize,
 }
 
+const DRIVER_NAME: &str = "Intel I225";
+static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
 static IGC_STATE: Spinlock<Option<IgcState>> = Spinlock::new(None);
 
 // ── MMIO Helpers ────────────────────────────────────────────────────────────
@@ -141,6 +134,18 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     if bar0 == 0 {
         return false;
     }
+
+    if IGC_STATE.lock().is_some() {
+        return false;
+    }
+    let Some(rx) = Ring::<RxDesc, NUM_RX_DESC>::allocate() else {
+        crate::serial_println!("  IGC: insufficient RX DMA memory");
+        return false;
+    };
+    let Some(tx) = Ring::<TxDesc, NUM_TX_DESC>::allocate() else {
+        crate::serial_println!("  IGC: insufficient TX DMA memory");
+        return false;
+    };
 
     // Enable bus mastering + memory space
     let cmd = crate::drivers::pci::pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
@@ -201,35 +206,21 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
             wr(mmio, REG_MTA + i * 4, 0);
         }
 
-        // Allocate RX ring
-        let rx_frame = physical::alloc_frame().expect("IGC: RX ring");
-        let rx_phys = rx_frame.as_u64();
-        core::ptr::write_bytes(rx_phys as *mut u8, 0, 4096);
-
-        let mut rx_bufs = [0u64; NUM_RX_DESC];
         for i in 0..NUM_RX_DESC {
-            let buf = physical::alloc_frame().expect("IGC: RX buf");
-            rx_bufs[i] = buf.as_u64();
-            let desc = (rx_phys + (i * 16) as u64) as *mut RxDesc;
-            (*desc).buffer_addr = rx_bufs[i];
-            (*desc).status = 0;
+            (*rx.descriptor(i)).buffer_addr = rx.buffer_address(i);
         }
-
-        // Allocate TX ring
-        let tx_frame = physical::alloc_frame().expect("IGC: TX ring");
-        let tx_phys = tx_frame.as_u64();
-        core::ptr::write_bytes(tx_phys as *mut u8, 0, 4096);
-
-        let mut tx_bufs_phys = [0u64; NUM_TX_DESC];
-        let mut tx_bufs_virt = [0u64; NUM_TX_DESC];
         for i in 0..NUM_TX_DESC {
-            let buf = physical::alloc_frame().expect("IGC: TX buf");
-            tx_bufs_phys[i] = buf.as_u64();
-            tx_bufs_virt[i] = buf.as_u64();
-            let desc = (tx_phys + (i * 16) as u64) as *mut TxDesc;
-            (*desc).buffer_addr = tx_bufs_phys[i];
+            let desc = tx.descriptor(i);
+            (*desc).buffer_addr = tx.buffer_address(i);
             (*desc).status = 1; // DD=1 (available)
         }
+        fence(Ordering::Release);
+        let mut state = IGC_STATE.lock();
+        if state.is_some() {
+            return false;
+        }
+        let rx_phys = rx.dma_base();
+        let tx_phys = tx.dma_base();
 
         // Program RX
         wr(mmio, REG_RDBAL, rx_phys as u32);
@@ -262,24 +253,18 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         wr(mmio, REG_RDTR, 64); // RX coalescing 64µs
         wr(mmio, REG_IMS, ICR_RXT0 | ICR_LSC | ICR_TXDW);
 
-        // Store state
-        *IGC_STATE.lock() = Some(IgcState {
+        *state = Some(IgcState {
             mmio,
             mac,
-            rx_descs_phys: rx_phys,
-            rx_descs_virt: rx_phys,
-            rx_bufs_phys: rx_bufs,
-            rx_tail: 0,
-            tx_descs_phys: tx_phys,
-            tx_descs_virt: tx_phys,
-            tx_bufs_phys,
-            tx_bufs_virt,
-            tx_tail: 0,
-            rx_queue: VecDeque::new(),
-            irq,
-            rx_packets: 0,
-            tx_packets: 0,
+            rx,
+            tx,
+            // RDH starts at zero. RDT is the last returned descriptor,
+            // not the index of the first frame to consume.
+            rx_next: 0,
+            tx_next: 0,
         });
+        IRQ_MMIO.store(mmio, Ordering::Release);
+        drop(state);
 
         // Register IRQ
         if irq > 0 && irq < 32 {
@@ -326,71 +311,59 @@ fn transmit(data: &[u8]) -> bool {
         Some(s) => s,
         None => return false,
     };
-    let idx = igc.tx_tail as usize;
-    let desc = unsafe { &mut *((igc.tx_descs_virt + (idx * 16) as u64) as *mut TxDesc) };
-    if desc.status & 1 == 0 {
-        return false;
-    } // DD not set — busy
+    let index = igc.tx_next;
+    let desc = igc.tx.descriptor(index);
     unsafe {
-        core::ptr::copy_nonoverlapping(data.as_ptr(), igc.tx_bufs_virt[idx] as *mut u8, data.len());
-    }
-    desc.length = data.len() as u16;
-    desc.cmd = TDESC_CMD_EOP | TDESC_CMD_IFCS | TDESC_CMD_RS;
-    desc.status = 0;
-    igc.tx_tail = ((idx + 1) % NUM_TX_DESC) as u16;
-    igc.tx_packets += 1;
-    unsafe {
-        wr(igc.mmio, REG_TDT, igc.tx_tail as u32);
+        if (&raw const (*desc).status).read_volatile() & 1 == 0 {
+            return false;
+        }
+        fence(Ordering::Acquire);
+        igc.tx.transmit(index, data);
+        (&raw mut (*desc).length).write_volatile(data.len() as u16);
+        (&raw mut (*desc).cmd).write_volatile(TDESC_CMD_EOP | TDESC_CMD_IFCS | TDESC_CMD_RS);
+        (&raw mut (*desc).status).write_volatile(0);
+        fence(Ordering::Release);
+        igc.tx_next = (index + 1) % NUM_TX_DESC;
+        wr(igc.mmio, REG_TDT, igc.tx_next as u32);
     }
     true
 }
 
-fn process_rx(igc: &mut IgcState) {
-    loop {
-        let idx = ((igc.rx_tail + 1) % NUM_RX_DESC as u16) as usize;
-        let desc = unsafe { &mut *((igc.rx_descs_virt + (idx * 16) as u64) as *mut RxDesc) };
-        if desc.status & 1 == 0 {
-            break;
-        } // DD not set
-        let len = desc.length as usize;
-        if len > 0 && len <= RX_BUF_SIZE && desc.status & 2 != 0 {
-            // EOP
-            let mut pkt = vec![0u8; len];
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    igc.rx_bufs_phys[idx] as *const u8,
-                    pkt.as_mut_ptr(),
-                    len,
-                );
+fn process_rx(igc: &mut IgcState, out: &mut Vec<Vec<u8>>) {
+    let mut returned = None;
+    for _ in 0..NUM_RX_DESC {
+        let index = igc.rx_next;
+        let desc = igc.rx.descriptor(index);
+        unsafe {
+            let status = (&raw const (*desc).status).read_volatile();
+            if status & 1 == 0 {
+                break;
             }
-            if igc.rx_queue.len() < 1024 {
-                igc.rx_queue.push_back(pkt);
+            fence(Ordering::Acquire);
+            let len = (&raw const (*desc).length).read_volatile() as usize;
+            if len <= RX_BUF_SIZE && status & 2 != 0 {
+                igc.rx.receive(index, len, out);
             }
-            igc.rx_packets += 1;
+            (&raw mut (*desc).status).write_volatile(0);
         }
-        desc.status = 0;
-        igc.rx_tail = idx as u16;
+        returned = Some(index);
+        igc.rx_next = (index + 1) % NUM_RX_DESC;
     }
-    unsafe {
-        wr(igc.mmio, REG_RDT, igc.rx_tail as u32);
+    if let Some(tail) = returned {
+        fence(Ordering::Release);
+        unsafe { wr(igc.mmio, REG_RDT, tail as u32) };
     }
-}
-
-pub fn recv_packet() -> Option<Vec<u8>> {
-    IGC_STATE.lock().as_mut()?.rx_queue.pop_front()
 }
 
 fn igc_irq_handler(_irq: u8) {
-    if let Some(mut guard) = IGC_STATE.try_lock() {
-        if let Some(igc) = guard.as_mut() {
-            let icr = unsafe { rd(igc.mmio, REG_ICR) };
-            if icr & ICR_RXT0 != 0 {
-                process_rx(igc);
-            }
-        }
+    // ICR is read-to-clear. Acknowledge it even if this port isn't primary.
+    let base = IRQ_MMIO.load(Ordering::Acquire);
+    if base == 0 {
+        return;
     }
-    while let Some(pkt) = recv_packet() {
-        crate::net::ethernet::handle_frame(&pkt);
+    let status = unsafe { rd(base, REG_ICR) };
+    if status != u32::MAX && status & ICR_RXT0 != 0 && super::is_primary_driver(DRIVER_NAME) {
+        crate::net::poll_primary_rx();
     }
 }
 
@@ -399,10 +372,15 @@ fn igc_irq_handler(_irq: u8) {
 struct IgcDriver;
 impl super::NetworkDriver for IgcDriver {
     fn name(&self) -> &str {
-        "Intel I225"
+        DRIVER_NAME
     }
     fn transmit(&mut self, data: &[u8]) -> bool {
         transmit(data)
+    }
+    fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
+        if let Some(igc) = IGC_STATE.lock().as_mut() {
+            process_rx(igc, out);
+        }
     }
     fn get_mac(&self) -> [u8; 6] {
         IGC_STATE.lock().as_ref().map(|s| s.mac).unwrap_or([0; 6])

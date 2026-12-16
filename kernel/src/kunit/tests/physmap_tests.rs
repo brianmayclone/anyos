@@ -25,6 +25,19 @@ use crate::memory::physmap;
 pub static SUITE: TestSuite = TestSuite {
     name: "physmap",
     cases: &[
+        #[cfg(target_arch="x86_64")]
+        TestCase {
+            name: "independent_physical_arenas",
+            run: crate::memory::physical::test_sections,
+        },
+        TestCase {
+            name: "zone_counters_and_recovery",
+            run: test_zone_counters_and_recovery,
+        },
+        TestCase {
+            name: "partial_user_frame_batch",
+            run: test_partial_batch,
+        },
         TestCase {
             name: "ready_after_boot",
             run: test_ready_after_boot,
@@ -146,6 +159,14 @@ fn test_round_trip_word(ctx: &mut TestContext) {
         let read_back = core::ptr::read_volatile(v);
         ctx.expect_eq(read_back, pattern, "u32 round trip");
     }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let bytes = v.cast::<u8>();
+        unsafe { core::ptr::write_bytes(bytes, 0xa5, crate::memory::FRAME_SIZE) };
+        ctx.expect_true(crate::memory::virtual_mem::zero_frame(frame), "zero frame via physmap");
+        let page = unsafe { core::slice::from_raw_parts(bytes, crate::memory::FRAME_SIZE) };
+        ctx.expect_true(page.iter().all(|&b| b == 0), "complete frame cleared");
+    }
     free_frame(frame);
 }
 
@@ -247,4 +268,40 @@ fn test_many_frames_round_trip(ctx: &mut TestContext) {
     for i in 0..allocated {
         free_frame(frames[i]);
     }
+}
+
+fn test_partial_batch(ctx: &mut TestContext) {
+    use crate::memory::physical::{free_frame_count, UserFrames};
+    let before = free_frame_count();
+    let mut batch = UserFrames::new(65);
+    let mut taken = [PhysAddr::new(0); 33];
+    for frame in &mut taken {
+        *frame = batch.take().expect("frame batch");
+    }
+    drop(batch);
+    ctx.expect_eq(free_frame_count() + taken.len(), before, "unused batch tail freed");
+    for frame in taken {
+        free_frame(frame);
+    }
+    ctx.expect_eq(free_frame_count(), before, "batch released individually");
+    ctx.expect_true(UserFrames::new(0).take().is_none(), "empty request");
+}
+
+fn test_zone_counters_and_recovery(ctx: &mut TestContext) {
+    use crate::memory::physical::{self, FrameAllocPolicy};
+    let before = physical::free_frame_count();
+    let dma = physical::alloc_frame_low().expect("low RAM");
+    let run = physical::alloc_contiguous_with(9, FrameAllocPolicy::Any).expect("normal RAM");
+    ctx.expect_true(physical::counters_match(), "published counts after mixed allocations");
+    ctx.expect_eq(physical::free_frame_count() + 10, before, "DMA and normal pages counted once");
+    for i in 0..9 {
+        free_frame(PhysAddr::new(run.as_u64() + (i * crate::memory::FRAME_SIZE) as u64));
+    }
+    free_frame(dma);
+    physical::reserve_frame(dma);
+    ctx.expect_true(physical::counters_match(), "reserved frame charged while both locks held");
+    ctx.expect_eq(physical::free_frame_count() + 1, before, "reservation charged");
+    free_frame(dma);
+    ctx.expect_true(physical::counters_match(), "counts match after release");
+    ctx.expect_eq(physical::free_frame_count(), before, "all frames recovered");
 }

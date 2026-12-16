@@ -116,7 +116,15 @@ pub fn vram_map(_target_tid: u32, _vram_byte_offset: u32, _num_bytes: u32) -> u3
     0
 }
 
-pub fn gpu_register_backbuffer(_buf_ptr: u32, _buf_size: u32) -> u32 {
+pub fn gpu_direct_scanout(_size: u32) -> bool {
+    false
+}
+
+pub fn gpu_live_scanout(_size: u32) -> bool {
+    false
+}
+
+pub fn gpu_register_backbuffer(_buf_ptr: u64, _buf_size: u32) -> u32 {
     u32::MAX
 }
 

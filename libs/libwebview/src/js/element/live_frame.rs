@@ -1,0 +1,1153 @@
+//! A same-origin child owns a separate VM, DOM and headless renderer.
+//! Parent objects are handles to nodes. Child JS objects and callbacks never
+//! enter the parent VM. Changes travel back to the compositor as pixels.
+use super::super::{push_pending_timer, EventData, HookScope, PendingTimer};
+use super::{get_bridge, iframe_set_attribute_on, make_array};
+use crate::{
+    dom::{Dom, NodeType, Tag},
+    js::selector,
+    renderer::ImageEntry,
+    JsExecutionState, WebView,
+};
+use alloc::{boxed::Box, collections::BTreeMap, string::String};
+use libjs::{vm::native_fn, JsValue, Vm};
+
+mod history;
+
+pub(crate) struct LiveFrame {
+    // Keep the child private: all mutations outside an event commit (e.g.
+    // timer callbacks or pixel updates) invalidate synchronous layout reuse.
+    page: Box<WebView>,
+    document: JsValue,
+    target: JsValue,
+    nodes: BTreeMap<usize, JsValue>,
+    element_prototype: JsValue,
+    pub(crate) dirty: bool,
+    source: String,
+    // Keep pixels on their owning frame until the parent DOM commits.
+    // Replacing a document automatically drops any unpublished snapshot.
+    prepared: Option<ImageEntry>,
+    layout_pending: bool,
+    paint_pending: bool,
+    projection: Option<LayoutProjection>,
+    history: history::History,
+}
+
+// Keep native methods in the parent realm, shared only by proxies of this
+// document. CSS and class views are mutable and must belong to each node.
+fn proxy_prototype() -> JsValue {
+    let proto = JsValue::new_object();
+    super::install_frame_methods(&proto);
+    if let JsValue::Object(obj) = &proto {
+        let getter = native_fn("get frame element view", |vm, _| {
+            let view = match vm.current_property_name.as_str() {
+                "style" => super::make_css_style_declaration(vm, -9999),
+                "classList" => {
+                    let name = vm.current_this.get_property("className").to_js_string();
+                    super::classlist::make_class_list(vm, -9999, &name)
+                }
+                _ => return JsValue::Undefined,
+            };
+            vm.current_this.set_hidden_property(vm.current_property_name.clone(), view.clone());
+            view
+        });
+        for key in ["style", "classList"] {
+            obj.borrow_mut().properties.insert(
+                key.into(), libjs::value::Property::accessor(Some(getter.clone()), None),
+            );
+        }
+    }
+    proto
+}
+
+/// A live frame owns a distinct JS realm. Unlink rooted reference cycles
+/// before dropping that realm, including DOM sibling links and closures
+/// capturing their own environment. The parent only holds proxy nodes and
+/// scalar results, so no value from this graph is visible after navigation.
+/// Visiting iteratively also avoids recursing on a long sibling chain.
+impl Drop for LiveFrame {
+    fn drop(&mut self) {
+        use core::mem::{replace, take};
+        let runtime = &mut self.page.js_runtime;
+        if !runtime.native_api_initialized {
+            return;
+        }
+        let vm = runtime.engine.vm();
+        let mut pending = alloc::vec![JsValue::Object(vm.globals.clone())];
+        vm.take_realm_allocations(&mut pending);
+        pending.extend(take(&mut vm.module_registry).into_values());
+        pending.extend(take(&mut runtime.element_wrappers).into_values());
+        pending.extend(
+            take(&mut runtime.event_listeners)
+                .into_iter()
+                .map(|l| l.callback),
+        );
+        for timer in take(&mut runtime.timers) {
+            pending.push(timer.callback);
+            pending.push(timer.this_arg);
+            pending.extend(timer.args);
+        }
+        while let Some(value) = pending.pop() {
+            let properties = match value {
+                JsValue::Object(obj) => {
+                    let Ok(mut obj) = obj.try_borrow_mut() else {
+                        continue;
+                    };
+                    if let Some(proto) = obj.prototype.take() {
+                        pending.push(JsValue::Object(proto));
+                    }
+                    take(&mut obj.properties)
+                }
+                JsValue::Array(a) => {
+                    let Ok(mut a) = a.try_borrow_mut() else {
+                        continue;
+                    };
+                    pending.extend(
+                        take(&mut a.elements)
+                            .into_values()
+                            .filter(|v| !is_scalar(v)),
+                    );
+                    take(&mut a.properties)
+                }
+                JsValue::Function(f) => {
+                    let Ok(mut f) = f.try_borrow_mut() else {
+                        continue;
+                    };
+                    pending.extend(f.object_proto.take());
+                    pending.extend(f.this_binding.take());
+                    pending.extend(f.super_class.take());
+                    if let Some(proto) = f.prototype.take() {
+                        pending.push(JsValue::Object(proto));
+                    }
+                    pending.extend(take(&mut f.bound_args));
+                    pending.extend(take(&mut f.with_scopes).into_iter().map(JsValue::Object));
+                    pending.extend(
+                        take(&mut f.own_props)
+                            .into_values()
+                            .filter(|v| !is_scalar(v)),
+                    );
+                    for cell in take(&mut f.upvalues) {
+                        if let Ok(mut value) = cell.try_borrow_mut() {
+                            pending.push(replace(&mut *value, JsValue::Undefined));
+                        }
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            for property in properties.into_values() {
+                if !is_scalar(&property.value) {
+                    pending.push(property.value);
+                }
+                pending.extend(property.getter);
+                pending.extend(property.setter);
+            }
+        }
+    }
+}
+
+/// JS node IDs are stable even after a subtree is removed. Avoid allocating
+/// multiple full vectors of computed styles for every historical arena entry
+/// when only a small fraction of them are still connected to the document.
+/// Keep presentation IDs private and translate geometry back to script IDs.
+struct LayoutProjection {
+    view: Box<WebView>,
+    ids: BTreeMap<usize, usize>,
+}
+
+const PROJECTION_THRESHOLD: usize = 4096;
+
+impl LayoutProjection {
+    fn build(page: &mut WebView, paint: bool) -> Option<Self> {
+        let source = page.dom()?;
+        if source.nodes.len() < PROJECTION_THRESHOLD {
+            return None;
+        }
+        let connected = selector::tree_order(source, 0, true).count();
+        if connected > source.nodes.len() / 2 {
+            return None;
+        }
+        let mut ids = BTreeMap::new();
+        let mut dom = Dom::new();
+        for old in selector::tree_order(source, 0, true) {
+            let node = source.get(old);
+            let parent = node.parent.and_then(|id| ids.get(&id).copied());
+            let kind = match &node.node_type {
+                NodeType::Element { tag, attrs } => NodeType::Element {
+                    tag: *tag,
+                    attrs: attrs
+                        .iter()
+                        .map(|a| crate::dom::Attr {
+                            name: a.name.clone(),
+                            value: a.value.clone(),
+                        })
+                        .collect(),
+                },
+                NodeType::Comment(text) => NodeType::Comment(text.clone()),
+                NodeType::Text(text) => NodeType::Text(text.clone()),
+            };
+            ids.insert(old, dom.add_node(kind, parent));
+        }
+        let mut view = Box::new(WebView::new_headless(
+            page.viewport_width.max(1) as u32,
+            page.viewport_height,
+        ));
+        view.current_url = page.current_url.clone();
+        view.external_sheets = page.external_sheets.clone();
+        view.web_fonts = page.web_fonts.clone();
+        core::mem::swap(&mut view.images, &mut page.images);
+        // A synchronous geometry read needs bounds now, but can leave
+        // rasterization to the next snapshot, just as a regular child does.
+        // Keep SVG sizing and progressive layout upgrades in this pass.
+        view.layout_document(&dom, None, paint);
+        view.dom_val = Some(dom);
+        core::mem::swap(&mut view.frame_svg, &mut page.frame_svg);
+        view.refresh_frame_svgs();
+        core::mem::swap(&mut view.frame_svg, &mut page.frame_svg);
+        for _ in 0..24 {
+            if !view.deferred_layout_upgrade_needed(view.total_height()) {
+                break;
+            }
+            view.upgrade_deferred_layout();
+        }
+        core::mem::swap(&mut view.images, &mut page.images);
+        Some(Self { view, ids })
+    }
+}
+
+// Accept only unambiguous network origins. File, opaque and sandboxed
+// documents always stay outside this bridge.
+pub(in crate::js) fn origin(url: &str) -> Option<(&str, &str, u16)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let default = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().ok()?),
+        None => (authority, default),
+    };
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
+    {
+        return None;
+    }
+    Some((scheme, host, port))
+}
+
+pub(in crate::js) fn same_origin(a: &str, b: &str) -> bool {
+    match (origin(a), origin(b)) {
+        (Some((sa, ha, pa)), Some((sb, hb, pb))) => {
+            sa == sb && ha.eq_ignore_ascii_case(hb) && pa == pb
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn descendant(dom: &Dom, mut node: usize, root: usize) -> bool {
+    while let Some(parent) = dom.nodes.get(node).and_then(|n| n.parent) {
+        if parent == root {
+            return true;
+        }
+        node = parent;
+    }
+    false
+}
+
+impl WebView {
+    /// Called only on the owning thread after network, script and layout
+    /// completion. Both URL arguments are host-provided, never JS globals.
+    pub fn attach_child_frame(
+        &mut self,
+        id: usize,
+        src: &str,
+        requested_url: &str,
+        child: Box<WebView>,
+    ) -> bool {
+        if !child.headless
+            || !same_origin(&self.current_url, requested_url)
+            || !same_origin(&self.current_url, &child.current_url)
+        {
+            return false;
+        }
+        let Some(dom) = self.dom() else {
+            // The JS worker may currently own our DOM. Check the URL,
+            // attachment and sandbox again when that exact state returns.
+            self.waiting_frames
+                .push((id, src.into(), requested_url.into(), child));
+            return true;
+        };
+        if !descendant(dom, id, 0)
+            || dom.tag(id) != Some(Tag::Iframe)
+            || dom.attr(id, "src").map(str::trim) != Some(src)
+            || dom.attr(id, "srcdoc").is_some()
+            || dom.attr(id, "sandbox").is_some()
+        {
+            return false;
+        }
+        let Some(target) = self.js_runtime.element_wrappers.get(&(id as i64)).cloned() else {
+            return false;
+        };
+        let document = target.get_property("contentDocument");
+        let Some(child_dom) = child.dom() else {
+            return false;
+        };
+        let Some(body) = child_dom
+            .nodes
+            .iter()
+            .enumerate()
+            .find_map(|(id, _)| (child_dom.tag(id) == Some(Tag::Body)).then_some(id))
+        else {
+            return false;
+        };
+        let mut child = child;
+        child.js_runtime.engine.vm().track_realm_allocations();
+        let mut frame = LiveFrame {
+            page: child,
+            document: document.clone(),
+            target: target.clone(),
+            nodes: BTreeMap::new(),
+            element_prototype: proxy_prototype(),
+            dirty: false,
+            source: src.into(),
+            prepared: None,
+            layout_pending: false,
+            paint_pending: false,
+            projection: None,
+            history: history::History::default(),
+        };
+        document.set_hidden_property("__frameId".into(), JsValue::Number(id as f64));
+        document.set_property(
+            "URL".into(),
+            JsValue::String(frame.page.current_url.clone()),
+        );
+        let vm = self.js_runtime.engine.vm();
+        document.set_property("body".into(), frame.proxy(vm, body));
+        document.set_property("documentElement".into(), frame.proxy(vm, 0));
+        frame.expose_window_functions();
+        self.js_runtime.live_frames.insert(id, frame);
+        let timer_id = self.js_runtime.next_timer_id;
+        self.js_runtime.next_timer_id += 1;
+        push_pending_timer(
+            &mut self.js_runtime.timers,
+            PendingTimer {
+                id: timer_id,
+                callback: native_fn("__iframe_load_event", super::iframe_load_event_timer),
+                this_arg: target,
+                args: alloc::vec![document],
+                delay_ms: 0,
+                repeat: false,
+                elapsed_ms: 0,
+                is_raf: false,
+            },
+        );
+        true
+    }
+
+    pub(crate) fn update_child_pixels(&mut self) -> bool {
+        let mut changed = self.update_canvas_pixels();
+        let Some(dom) = self.dom_val.as_ref() else {
+            return false;
+        };
+        // A script can remove, navigate or sandbox an iframe before its
+        // parent mutations have been committed. Never publish that result.
+        self.js_runtime.live_frames.retain(|&id, frame| frame.attached(dom, id));
+        for (&id, frame) in &mut self.js_runtime.live_frames {
+            // Inline execution and edits newer than a staged image still
+            // take the same rendering path exactly once.
+            frame.prepare_snapshot(id);
+            if let Some(image) = frame.prepared.take() {
+                self.images.add_prepared(image);
+                changed = true;
+            }
+        }
+        if changed {
+            self.repaint_from_cached_layout();
+        }
+        changed
+    }
+}
+
+impl JsExecutionState {
+    pub(crate) fn has_prepared_child_snapshot(&self) -> bool {
+        self.runtime.live_frames.values().any(|frame| frame.prepared.is_some())
+    }
+
+    /// Finish headless child rendering while this worker exclusively owns
+    /// the detached runtime. Call once after the batch of JS callbacks, never
+    /// between listeners. Only the UI can publish to its own image cache.
+    pub fn prepare_child_snapshots(&mut self) -> usize {
+        let mut prepared = 0;
+        for (&id, frame) in &mut self.runtime.live_frames {
+            if frame.dirty && frame.attached(&self.dom, id) {
+                frame.prepare_snapshot(id);
+                prepared += usize::from(frame.prepared.is_some());
+            }
+        }
+        prepared
+    }
+}
+
+impl LiveFrame {
+    fn attached(&self, dom: &Dom, id: usize) -> bool {
+        descendant(dom, id, 0)
+            && dom.tag(id) == Some(Tag::Iframe)
+            && dom.attr(id, "src").map(str::trim) == Some(self.source.as_str())
+            && dom.attr(id, "srcdoc").is_none()
+            && dom.attr(id, "sandbox").is_none()
+            && self.is_current()
+    }
+
+    fn prepare_snapshot(&mut self, id: usize) {
+        if !self.dirty {
+            return;
+        }
+        debug_assert!(self.page.headless);
+        self.prepared = None;
+        if self.page.update_canvas_pixels() {
+            self.page.repaint_from_cached_layout();
+        }
+        self.flush_layout(true);
+        let w = self.page.viewport_width.max(1) as u32;
+        let h = self.page.viewport_height.max(1);
+        let Some(count) = (w as usize).checked_mul(h as usize) else { return };
+        let mut pixels = alloc::vec::Vec::new();
+        if pixels.try_reserve_exact(count).is_err() {
+            return;
+        }
+        pixels.resize(count, 0);
+        if let Some(projection) = self.projection.as_mut() {
+            let view = &mut projection.view;
+            core::mem::swap(&mut view.images, &mut self.page.images);
+            view.render_viewport_at(0);
+            view.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, 0);
+            core::mem::swap(&mut view.images, &mut self.page.images);
+        } else {
+            self.page.render_viewport_at(0);
+            self.page.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, 0);
+        }
+        self.prepared = ImageEntry::prepare(crate::iframe_snapshot_key(id), pixels, w, h);
+        self.dirty = false;
+    }
+
+    pub(in crate::js) fn has_pending_js_work(&self) -> bool {
+        self.page.has_pending_js_work()
+    }
+
+    pub(in crate::js) fn next_timer_delay_ms(&self) -> Option<u64> {
+        self.page.js_runtime.next_timer_delay_ms()
+    }
+
+    pub(in crate::js) fn run_timers(&mut self, delta_ms: u64, max_callbacks: usize) {
+        self.history.clear();
+        self.dirty |= self.page.run_timers_with_budget(delta_ms, max_callbacks);
+    }
+
+    pub(in crate::js) fn is_current(&self) -> bool {
+        self.target
+            .get_property("contentDocument")
+            .strict_eq(&self.document)
+    }
+
+    // Events can arrive in a synchronous batch. Keep DOM and selector results
+    // current, but run style/layout only at paint or an explicit geometry read.
+    fn flush_layout(&mut self, paint: bool) {
+        if paint {
+            self.history.clear();
+        }
+        if self.layout_pending {
+            self.layout_pending = false;
+            self.projection = LayoutProjection::build(&mut self.page, paint);
+            self.paint_pending = self.projection.is_some() && !paint;
+            if self.projection.is_none() {
+                let fonts = crate::font_generation();
+                if !paint && self.history.exchange(&mut self.page) {
+                    self.paint_pending = true;
+                } else if let Some(dom) = self.page.dom_val.take() {
+                    self.page.layout_document(&dom, None, paint);
+                    self.page.dom_val = Some(dom);
+                    self.paint_pending = !paint;
+                }
+                if !paint {
+                    self.history.finish(&self.page, fonts);
+                }
+            } else {
+                self.history.clear();
+            }
+        }
+        if paint {
+            if self.paint_pending {
+                // A geometry read changed the layout without rebuilding
+                // display commands. Repainting old commands here leaves the
+                // previous frame visible, even with correct JS dimensions.
+                if let Some(projection) = &mut self.projection {
+                    core::mem::swap(&mut projection.view.images, &mut self.page.images);
+                    Self::paint_geometry(&mut projection.view);
+                    core::mem::swap(&mut projection.view.images, &mut self.page.images);
+                } else {
+                    Self::paint_geometry(&mut self.page);
+                }
+                self.paint_pending = false;
+            }
+            if self.projection.is_none() {
+                self.page.refresh_frame_svgs();
+            }
+        }
+    }
+
+    fn paint_geometry(view: &mut WebView) {
+        if let Some(dom) = view.dom_val.take() {
+            let styles = view.resolved_styles_cache.clone();
+            view.refresh_render_surface_for_layout(&dom, &styles);
+            view.dom_val = Some(dom);
+        }
+    }
+
+    fn bounds(&self, id: usize) -> Option<(i32, i32, i32, i32)> {
+        if let Some(projection) = &self.projection {
+            projection.view.node_bounds(*projection.ids.get(&id)?)
+        } else {
+            self.page.node_bounds(id)
+        }
+    }
+
+    fn proxy(&mut self, vm: &mut Vm, id: usize) -> JsValue {
+        if let Some(node) = self.nodes.get(&id) {
+            return node.clone();
+        }
+        let Some(dom) = self.page.dom() else {
+            return JsValue::Null;
+        };
+        let Some(NodeType::Element { tag, attrs }) = dom.nodes.get(id).map(|n| &n.node_type) else {
+            return JsValue::Null;
+        };
+        let name = dom.raw_tag_name(id).unwrap_or(tag.tag_name()).to_ascii_uppercase();
+        let node = super::frame_element_fields(self.document.clone(), name);
+        if let (JsValue::Object(obj), JsValue::Object(proto)) = (&node, &self.element_prototype) {
+            obj.borrow_mut().prototype = Some(proto.clone());
+        }
+        for attr in attrs {
+            iframe_set_attribute_on(&node, &attr.name, &attr.value);
+        }
+        node.set_hidden_property("__childNode".into(), JsValue::Number(id as f64));
+        node.set_property("textContent".into(), JsValue::String(dom.text_content(id)));
+        node.set_property(
+            "checked".into(),
+            JsValue::Bool(dom.attr(id, "checked").is_some()),
+        );
+        if let Some((x, y, w, h)) = self.bounds(id) {
+            for (name, value) in [
+                ("offsetLeft", x),
+                ("offsetTop", y),
+                ("offsetWidth", w),
+                ("offsetHeight", h),
+            ] {
+                node.set_property(name.into(), JsValue::Number(value as f64));
+            }
+        }
+        let shadow = dom.nodes[id]
+            .children
+            .iter()
+            .copied()
+            .find(|&child| dom.attr(child, super::components::SHADOW) == Some("open"));
+        self.nodes.insert(id, node.clone());
+        if let Some(shadow) = shadow {
+            node.set_property("shadowRoot".into(), self.proxy(vm, shadow));
+        }
+        node
+    }
+
+    fn query(
+        &mut self,
+        vm: &mut Vm,
+        root: Option<usize>,
+        sel: &str,
+        all: bool,
+        by_id: bool,
+    ) -> JsValue {
+        let Some(dom) = self.page.dom() else {
+            return JsValue::Null;
+        };
+        let ids = selector::query_nodes(dom, root, sel, all, by_id);
+        if option_env!("SURF_TRACE_FRAMES").is_some() {
+            anyos_std::println!("[js-frame] selector={} matches={}", sel, ids.len());
+        }
+        #[cfg(feature = "host")]
+        if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+            eprintln!(
+                "[frame] selector={sel:?} matches={} nodes={}",
+                ids.len(),
+                dom.nodes.len()
+            );
+        }
+        if all {
+            make_array(ids.into_iter().map(|id| self.proxy(vm, id)).collect())
+        } else {
+            ids.first().map_or(JsValue::Null, |&id| self.proxy(vm, id))
+        }
+    }
+
+    /// Expose script-defined functions on a same-origin Window. A parent
+    /// handle stores only the frame document and name. In particular, it
+    /// never retains a pointer into the child VM across a navigation.
+    fn expose_window_functions(&mut self) {
+        let window = self.target.get_property("contentWindow");
+        let JsValue::Object(child) = self.page.js_runtime.engine.vm().get_global("window") else {
+            return;
+        };
+        for (name, property) in &child.borrow().properties {
+            // The child can export native callbacks too, e.g. a Promise resolver.
+            if !property.value.is_function()
+                || name.starts_with("__")
+                || !matches!(window.get_property(name), JsValue::Undefined)
+            {
+                continue;
+            }
+            let handle = native_fn(name, call_child_window);
+            if let JsValue::Function(func) = &handle {
+                let mut func = func.borrow_mut();
+                func.this_binding = Some(self.document.clone());
+                func.bound_args.push(JsValue::String(name.clone()));
+            }
+            window.set_property(name.clone(), handle);
+        }
+    }
+
+    fn call_window(&mut self, parent: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
+        let _scope = HookScope(super::super::HOOK_TARGET.replace(None));
+        let Some(dom) = self.page.dom_val.as_mut() else {
+            return JsValue::Undefined;
+        };
+        let runtime = &mut self.page.js_runtime;
+        let mut params = alloc::vec::Vec::with_capacity(args.len());
+        for arg in args {
+            if is_scalar(arg) {
+                params.push(arg.clone());
+            } else if let Some(id) = proxy_id(&self.nodes, arg) {
+                let Some(node) = runtime.element_wrappers.get(&(id as i64)) else {
+                    return JsValue::Undefined;
+                };
+                params.push(node.clone());
+            } else {
+                parent.throw_native(
+                    parent.make_type_error("Unsupported object passed across frames"),
+                );
+                return JsValue::Undefined;
+            }
+        }
+        let mut failure = None;
+        let result = runtime.run_with_dom(dom, |engine| {
+            let vm = engine.vm();
+            vm.steps = 0;
+            vm.last_exception = None;
+            let receiver = vm.get_global("window");
+            let callback = receiver.get_property(name);
+            if !callback.is_function() {
+                failure = Some(String::from("Frame function is no longer callable"));
+                return JsValue::Undefined;
+            }
+            let value = vm.call_value(&callback, &params, receiver);
+            vm.drain_microtasks();
+            if let Some(exc) = vm.last_exception.as_ref().or(vm.pending_exception.as_ref()) {
+                failure = Some(super::super::js_exception_summary(exc));
+            }
+            value
+        });
+        self.commit_changes();
+        let runtime = &self.page.js_runtime;
+        let result_id = if let JsValue::Number(raw) = result.get_property("__nodeId") {
+            runtime.resolve_style_node(raw as i64).filter(|&id| {
+                runtime
+                    .element_wrappers
+                    .get(&(id as i64))
+                    .or_else(|| runtime.element_wrappers.get(&(raw as i64)))
+                    .is_some_and(|node| node.strict_eq(&result))
+            })
+        } else {
+            None
+        };
+        self.dirty = true;
+        #[cfg(feature = "host")]
+        if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+            eprintln!("[frame] call={name} node={result_id:?} error={failure:?}");
+        }
+        if let Some(error) = failure {
+            parent.throw_native(parent.make_error(&error));
+            return JsValue::Undefined;
+        }
+        if is_scalar(&result) {
+            return result;
+        }
+        result_id.map_or(JsValue::Undefined, |id| self.proxy(parent, id))
+    }
+
+    fn commit_changes(&mut self) {
+        if self.page.js_runtime.mutations.is_empty() { return; }
+        self.history.begin(&self.page);
+        let Some(dom) = self.page.dom_val.as_mut() else { return };
+        let runtime = &mut self.page.js_runtime;
+        use crate::js::DomMutation::*;
+        let restyle_inline = runtime.mutations.iter().any(|change| match change {
+            SetStyleProperty { .. } => true,
+            SetAttribute { name, .. } | RemoveAttribute { name, .. } =>
+                name.trim().eq_ignore_ascii_case("style"),
+            _ => false,
+        });
+        let rebuild_sheets = WebView::mutations_may_change_stylesheets(&runtime.mutations);
+        runtime.apply_mutations(dom);
+        self.page.invalidate_image_usage_cache();
+        if restyle_inline || rebuild_sheets {
+            self.page.inline_style_cache.clear();
+        }
+        if rebuild_sheets {
+            self.page.inline_sheets_dirty = true;
+            self.page.prepared_stylesheets = None;
+        }
+        self.layout_pending = true;
+    }
+
+    fn dispatch(&mut self, id: usize, name: &str, event: &JsValue) -> bool {
+        let _scope = HookScope(super::super::HOOK_TARGET.replace(None));
+        let target = &self.nodes[&id];
+        let Some(dom) = self.page.dom_val.as_mut() else {
+            return true;
+        };
+        if !descendant(dom, id, 0) {
+            return true;
+        }
+        let runtime = &mut self.page.js_runtime;
+        let is_checkbox = name == "click"
+            && dom.tag(id) == Some(Tag::Input)
+            && dom
+                .attr(id, "type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox"));
+        let was_checked = dom.attr(id, "checked").is_some();
+        let control = runtime.element_wrappers.get(&(id as i64)).cloned();
+        if matches!(dom.tag(id), Some(Tag::Input | Tag::Textarea | Tag::Select)) {
+            let raw = target.get_property("value");
+            if is_scalar(&raw) && !matches!(raw, JsValue::Undefined) {
+                // Reflected control values use DOMString conversion even
+                // when a script supplies a numeric slider position.
+                let value = if matches!(raw, JsValue::Null) {
+                    String::new()
+                } else {
+                    raw.to_js_string()
+                };
+                if dom.attr(id, "value") != Some(value.as_str()) {
+                    self.history.clear();
+                    self.layout_pending = true;
+                    dom.set_attr(id, "value", &value);
+                }
+                if let Some(node) = &control {
+                    node.set_hidden_property(
+                        super::reflected_storage_name("value"),
+                        JsValue::String(value),
+                    );
+                }
+            }
+        }
+        let set_checked = |dom: &mut Dom, checked| {
+            if checked {
+                dom.set_attr(id, "checked", "");
+            } else {
+                dom.remove_attr(id, "checked");
+            }
+            target.set_property("checked".into(), JsValue::Bool(checked));
+            if let Some(node) = &control {
+                node.set_property("checked".into(), JsValue::Bool(checked));
+            }
+        };
+        if is_checkbox {
+            self.history.clear();
+            set_checked(dom, !was_checked);
+        }
+        let allowed = runtime.dispatch_event(dom, id, name, &event_data(name, event));
+        if is_checkbox {
+            if allowed {
+                runtime.dispatch_event(dom, id, "input", &EventData::None);
+                runtime.dispatch_event(dom, id, "change", &EventData::None);
+            } else {
+                set_checked(dom, was_checked);
+            }
+            self.layout_pending = true;
+        }
+        let target = target.clone();
+        self.commit_changes();
+        #[cfg(feature = "host")]
+        if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+            let listeners = self
+                .page
+                .js_runtime
+                .event_listeners
+                .iter()
+                .filter(|l| l.node_id == id && l.event == name)
+                .count();
+            let vm = self.page.js_runtime.engine.vm();
+            let exc = vm
+                .last_exception
+                .as_ref()
+                .map(super::super::js_exception_summary);
+            eprintln!("[frame] dispatch={name} id={id} listeners={listeners} steps={} nodes={} error={exc:?}",vm.steps, self.page.dom_val.as_ref().map_or(0,|dom| dom.nodes.len()));
+        }
+        self.dirty = true;
+        if let Some(dom) = self.page.dom() {
+            if let Some(value) = dom.attr(id, "value") {
+                target.set_property("value".into(), JsValue::String(value.into()));
+            }
+        }
+        allowed
+    }
+}
+
+fn proxy_id(nodes: &BTreeMap<usize, JsValue>, value: &JsValue) -> Option<usize> {
+    let JsValue::Number(raw) = value.get_property("__childNode") else { return None };
+    let id = raw as usize;
+    nodes.get(&id)?.strict_eq(value).then_some(id)
+}
+
+fn is_scalar(value: &JsValue) -> bool {
+    matches!(
+        value,
+        JsValue::Undefined
+            | JsValue::Null
+            | JsValue::Bool(_)
+            | JsValue::Number(_)
+            | JsValue::String(_)
+            | JsValue::BigInt(_)
+    )
+}
+
+fn call_child_window(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some((JsValue::String(name), params)) = args.split_first() else {
+        return JsValue::Undefined;
+    };
+    with_frame(vm, |frame, vm, _| frame.call_window(vm, name, params)).unwrap_or(JsValue::Undefined)
+}
+
+// Verify identity in addition to the numeric IDs. A stale or forged object
+// must never resolve to a newly navigated document with the same node index.
+fn with_frame<T>(
+    vm: &mut Vm,
+    f: impl FnOnce(&mut LiveFrame, &mut Vm, Option<usize>) -> T,
+) -> Option<T> {
+    let target = vm.current_this.clone();
+    let document = if target.get_property("nodeType").to_number() == 9. {
+        target.clone()
+    } else {
+        target.get_property("ownerDocument")
+    };
+    let JsValue::Number(id) = document.get_property("__frameId") else {
+        return None;
+    };
+    let id = id as usize;
+    let bridge = get_bridge(vm)?;
+    let frame = bridge.live_frames.get(&id)?;
+    if !frame.document.strict_eq(&document)
+        || !frame
+            .target
+            .get_property("contentDocument")
+            .strict_eq(&document)
+    {
+        return None;
+    }
+    let node = if target.strict_eq(&document) {
+        None
+    } else {
+        Some(proxy_id(&frame.nodes, &target)?)
+    };
+    let mut frame = bridge.live_frames.remove(&id)?;
+    let answer = f(&mut frame, vm, node);
+    get_bridge(vm)?.live_frames.insert(id, frame);
+    Some(answer)
+}
+
+pub(super) fn query(vm: &mut Vm, selector: &str, all: bool, by_id: bool) -> Option<JsValue> {
+    with_frame(vm, |frame, vm, root| {
+        frame.query(vm, root, selector, all, by_id)
+    })
+}
+
+pub(super) fn refresh_bounds(vm: &mut Vm) {
+    with_frame(vm, |frame, _, root| {
+        let Some(id) = root else { return };
+        frame.flush_layout(false);
+        let (x, y, w, h) = frame.bounds(id).unwrap_or_default();
+        let node = &frame.nodes[&id];
+        for (name, value) in [
+            ("offsetLeft", x),
+            ("offsetTop", y),
+            ("offsetWidth", w),
+            ("offsetHeight", h),
+        ] {
+            node.set_property(name.into(), JsValue::Number(value as f64));
+        }
+    });
+}
+
+pub(super) fn dispatch(vm: &mut Vm, name: &str, event: &JsValue) -> bool {
+    with_frame(vm, |frame, _, root| {
+        root.map_or(true, |id| frame.dispatch(id, name, event))
+    })
+    .unwrap_or(true)
+}
+
+fn event_data(name: &str, e: &JsValue) -> EventData {
+    let number = |key| e.get_property(key).to_number();
+    let flag = |key| e.get_property(key).to_boolean();
+    let string = |key| {
+        if let JsValue::String(s) = e.get_property(key) {
+            s
+        } else {
+            String::new()
+        }
+    };
+    if name.starts_with("key") {
+        EventData::Keyboard {
+            key: string("key"),
+            code: string("code"),
+            key_code: number("keyCode") as u32,
+            which: number("which") as u32,
+            char_code: number("charCode") as u32,
+            ctrl_key: flag("ctrlKey"),
+            shift_key: flag("shiftKey"),
+            alt_key: flag("altKey"),
+            meta_key: flag("metaKey"),
+            repeat: flag("repeat"),
+            is_composing: flag("isComposing"),
+        }
+    } else if name.starts_with("mouse") || name == "click" {
+        EventData::Mouse {
+            client_x: number("clientX"),
+            client_y: number("clientY"),
+            page_x: number("pageX"),
+            page_y: number("pageY"),
+            screen_x: number("screenX"),
+            screen_y: number("screenY"),
+            offset_x: number("offsetX"),
+            offset_y: number("offsetY"),
+            button: number("button") as u8,
+            buttons: number("buttons") as u8,
+            ctrl_key: flag("ctrlKey"),
+            shift_key: flag("shiftKey"),
+            alt_key: flag("altKey"),
+            meta_key: flag("metaKey"),
+        }
+    } else {
+        EventData::None
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod synchronous;
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    pub(super) fn parent() -> (WebView, usize) {
+        let mut page = WebView::new(520, 360);
+        page.set_url("https://site.test/a/");
+        page.set_html_no_js("<body></body>");
+        page.execute_js(&[String::from(
+            r#"
+             const f = document.createElement('iframe');
+             f.onload = () => {
+                const doc = f.contentDocument;
+                const input = doc.querySelector('.entry');
+                input.value = 'hello';
+                input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+                globalThis.ok = doc.querySelectorAll('#saved').length === 1;
+             };
+             document.body.appendChild(f);
+             f.src = 'input.html';
+        "#,
+        )]);
+        let id = selector::find_first(page.dom().unwrap(), "iframe").unwrap();
+        assert!(!page.has_pending_js_work());
+        (page, id)
+    }
+
+    fn child(url: &str) -> Box<WebView> {
+        let mut page = WebView::new_headless(320, 180);
+        page.set_url(url);
+        page.set_html_no_js("<body><input class='entry'><div id='empty'></div></body>");
+        page.execute_js(&[String::from(
+            r#"
+            const input = document.querySelector('.entry');
+            window.echoValue = value => { input.value = value; return input; };
+            window.readValue = node => node.value;
+            document.addEventListener('keydown', e => {
+                if (e.target === input && e.key === 'Enter' && input.value === 'hello') {
+                    const status = document.getElementById('empty');
+                    status.id = 'saved';
+                    status.textContent = input.value;
+                }
+            });
+        "#,
+        )]);
+        Box::new(page)
+    }
+
+    #[test]
+    fn child_runs_its_own_listeners_and_repaints_after_a_worker_handoff() {
+        let (mut page, id) = parent();
+        let url = "https://SITE.test:443/a/input.html";
+        let detached = page.take_js_execution_state().unwrap();
+        assert!(page.attach_child_frame(id, "input.html", url, child(url)));
+        page.finish_js_execution_state(detached);
+        let mut state = page.take_js_execution_state().unwrap();
+        assert_eq!(state.run_timers_with_budget(16, 8), 1);
+        assert!(page.finish_js_execution_state(state));
+        let frame = &page.js_runtime.live_frames[&id];
+        let dom = frame.page.dom().unwrap();
+        let status = selector::find_first(dom, "#saved").unwrap();
+        assert_eq!(dom.text_content(status), "hello");
+        assert!(page.js_runtime.engine.vm().get_global("ok").to_boolean());
+        assert!(page.has_decoded_image(&crate::iframe_snapshot_key(id)));
+    }
+
+    #[test]
+    fn window_calls_keep_child_objects_in_the_child_and_invalidate_old_handles() {
+        let (mut page, id) = parent();
+        let url = "https://site.test/a/input.html";
+        assert!(page.attach_child_frame(id, "input.html", url, child(url)));
+        let dom = page.dom_val.as_ref().unwrap();
+        let result = page.js_runtime.eval_with_dom(
+            r#"
+            const w = f.contentWindow;
+            const saved = w.echoValue;
+            const node = w.echoValue("abc");
+            const same = node === f.contentDocument.querySelector(".entry");
+            const value = w.readValue(node);
+            f.src = "other.html";
+            same && value === "abc" && saved("stale") === undefined
+        "#,
+            dom,
+        );
+        assert!(result.to_boolean(), "{result:?}");
+    }
+
+    #[test]
+    fn discarded_child_releases_cyclic_nodes_and_preserves_parent_globals() {
+        let (mut page, id) = parent();
+        let url = "https://site.test/a/input.html";
+        let mut frame = child(url);
+        let doc = frame.js_runtime.engine.vm().get_global("document");
+        let JsValue::Object(doc) = doc else {
+            panic!("missing child document")
+        };
+        let weak = alloc::rc::Rc::downgrade(&doc);
+        doc.borrow_mut()
+            .set("cycle".into(), JsValue::Object(doc.clone()));
+        drop(doc);
+        assert!(page.attach_child_frame(id, "input.html", url, frame));
+        let child = &mut page.js_runtime.live_frames.get_mut(&id).unwrap().page;
+        let detached = child.js_runtime.eval_with_dom(
+            "(() => { const node = {}; node.owner = node; node.render = () => node; return node; })()",
+            child.dom_val.as_ref().unwrap(),
+        );
+        let JsValue::Object(detached) = detached else {
+            panic!("missing detached object")
+        };
+        let orphan = alloc::rc::Rc::downgrade(&detached);
+        drop(detached);
+        assert!(orphan.upgrade().is_some());
+        page.js_runtime.live_frames.clear();
+        assert!(weak.upgrade().is_none());
+        assert!(orphan.upgrade().is_none());
+        let value = page.js_runtime.eval_with_dom(
+            "document.querySelector('iframe') === f",
+            page.dom_val.as_ref().unwrap(),
+        );
+        assert!(value.to_boolean());
+    }
+
+    #[test]
+    fn slider_receives_numeric_values_as_strings_before_dispatch() {
+        let (mut page, id) = parent();
+        let url = "https://site.test/a/input.html";
+        let mut frame = WebView::new_headless(320, 180);
+        frame.set_url(url);
+        frame.set_html_no_js("<body><input type='range' value='6'></body>");
+        frame.execute_js(&[String::from(
+            r#"
+            const input = document.querySelector("input");
+            input.addEventListener("input", () => { window.observed = input.value; });
+        "#,
+        )]);
+        page.execute_js(&[String::from(
+            r#"
+            f.onload = () => {
+                const input = f.contentDocument.querySelector("input");
+                input.value = 20;
+                input.dispatchEvent(new Event("input"));
+            };
+        "#,
+        )]);
+        assert!(page.attach_child_frame(id, "input.html", url, Box::new(frame)));
+        page.run_timers(16);
+        let frame = page.js_runtime.live_frames.get_mut(&id).unwrap();
+        let win = frame.page.js_runtime.engine.vm().get_global("window");
+        assert!(matches!(win.get_property("observed"),JsValue::String(s) if s=="20"));
+    }
+
+    #[test]
+    fn checkbox_click_changes_state_and_fires_input_then_change_in_the_child() {
+        let (mut page, id) = parent();
+        let url = "https://site.test/a/input.html";
+        let mut frame = WebView::new_headless(320, 180);
+        frame.set_url(url);
+        frame.set_html_no_js("<body><input class='entry' type='checkbox'></body>");
+        frame.execute_js(&[String::from(
+            r#"
+          const input=document.querySelector('input');
+          globalThis.sequence='';
+          input.addEventListener('click',()=> { sequence += input.checked?'c':'C' });
+          input.addEventListener('input',()=> { sequence += 'i' });
+          input.addEventListener('change',()=> { sequence += 'd' });
+        "#,
+        )]);
+        page.execute_js(&[String::from(
+            r#"
+            f.onload=()=>f.contentDocument.querySelector('input').click();
+        "#,
+        )]);
+        assert!(page.attach_child_frame(id, "input.html", url, Box::new(frame)));
+        page.run_timers(16);
+        let frame = page.js_runtime.live_frames.get_mut(&id).unwrap();
+        assert_eq!(
+            frame
+                .page
+                .js_runtime
+                .engine
+                .vm()
+                .get_global("sequence")
+                .to_js_string(),
+            "cid"
+        );
+    }
+
+    #[test]
+    fn stale_sandboxed_and_cross_origin_frames_are_rejected() {
+        let (mut page, id) = parent();
+        let url = "https://site.test/a/input.html";
+        for bad in [
+            "https://other.test/",
+            "http://site.test/",
+            "https://site.test:5000/",
+            "https://account@site.test/",
+            "file:///site.test/",
+        ] {
+            assert!(!page.attach_child_frame(id, "input.html", url, child(bad)));
+            assert!(!page.attach_child_frame(id, "input.html", bad, child(url)));
+        }
+        assert!(!page.attach_child_frame(id, "stale.html", url, child(url)));
+        page.dom_val.as_mut().unwrap().set_attr(id, "sandbox", "");
+        assert!(!page.attach_child_frame(id, "input.html", url, child(url)));
+        assert!(page.js_runtime.live_frames.is_empty());
+    }
+}

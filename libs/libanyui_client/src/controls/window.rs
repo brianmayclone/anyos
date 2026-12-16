@@ -85,6 +85,13 @@ impl Window {
         (lib().on_event_fn)(self.container.ctrl.id, EVENT_CLOSE, thunk, ud);
     }
 
+    /// Keep the window alive on Alt+F4 or the close button. Replaces
+    /// automatic closing and on_close. Call destroy or quit to accept.
+    pub fn on_close_request(&self, mut f: impl FnMut(&EventArgs) + 'static) {
+        let (thunk, ud) = events::register(move |id, _| f(&EventArgs { id }));
+        (lib().on_event_fn)(self.container.ctrl.id, crate::EVENT_CLOSE_REQUEST, thunk, ud);
+    }
+
     pub fn on_resize(&self, mut f: impl FnMut(&EventArgs) + 'static) {
         let (thunk, ud) = events::register(move |id, _| f(&EventArgs { id }));
         (lib().on_event_fn)(self.container.ctrl.id, EVENT_RESIZE, thunk, ud);

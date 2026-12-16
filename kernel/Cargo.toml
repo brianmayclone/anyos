@@ -11,6 +11,9 @@ debug_verbose = []
 kunit = []
 
 [dependencies]
+libgpu_abi = { path = "../libs/libgpu_abi" }
+libwifi = { path = "../libs/libwifi" }
+libwxeui = { path = "../libs/libwxeui" }
 # Plattformneutraler CoreFS-Kern als Path-Dependency. `default-features = false`
 # deaktiviert das `crypto`-Feature (chacha20poly1305 / poly1305 mit SIMD-Intrinsics
 # bauen nicht für den soft-float Kernel-Target). AnyOS bringt seine eigenen

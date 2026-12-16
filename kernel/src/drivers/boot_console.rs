@@ -227,6 +227,19 @@ const TAIL_BRIGHT: [u32; SPINNER_TAIL_LEN] = [255, 190, 130, 70, 30];
 /// hasn't changed since last call.
 #[cfg(target_arch = "x86_64")]
 pub fn tick_spinner() {
+    advance_spinner(true);
+}
+
+/// PIT may interrupt the GPU mutex owner. Never invoke a driver (which
+/// may sleep for a fence) from this IRQ. A linear framebuffer is visible
+/// immediately, explicit-flush devices update at non-IRQ boot checkpoints.
+#[cfg(target_arch = "x86_64")]
+pub fn tick_spinner_irq() {
+    advance_spinner(false);
+}
+
+#[cfg(target_arch = "x86_64")]
+fn advance_spinner(flush: bool) {
     if !SPINNER_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
@@ -255,6 +268,9 @@ pub fn tick_spinner() {
     }
 
     draw_spinner(phase);
+    if !flush {
+        return;
+    }
     let clear_r = (SPINNER_RING_RADIUS + SPINNER_DOT_RADIUS + 2) as u32;
     let cx = SPINNER_CX.load(Ordering::Relaxed);
     let cy = SPINNER_CY.load(Ordering::Relaxed);

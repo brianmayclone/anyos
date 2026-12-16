@@ -1,0 +1,102 @@
+use std::{env, path::PathBuf, process::Command};
+
+fn main() {
+    println!("cargo:rerun-if-changed=msvcrt.asm");
+    println!("cargo:rerun-if-env-changed=NASM");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("msvcrt.bin");
+    let status = Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
+        .args(["-f", "bin", "msvcrt.asm", "-o"])
+        .arg(out)
+        .status()
+        .expect("assembling the Win64 CRT requires NASM");
+    assert!(status.success(), "failed to assemble WXE CRT");
+    build_graphics();
+}
+
+// A normal PE DLL keeps painting, bitmap storage and per-process handles
+// in the Windows process. Build private import libraries from our own WXE
+// exports. Neither a Windows SDK nor any Microsoft DLLs are involved.
+fn build_graphics() {
+    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    println!("cargo:rerun-if-env-changed=LLD_LINK");
+    println!("cargo:rerun-if-env-changed=CLANG");
+    let font = "../../kernel/src/graphics/font_8x16.bin";
+    println!("cargo:rerun-if-changed={font}");
+    let glyphs = std::fs::read(font).expect("reading the anyOS bitmap font");
+    assert_eq!(glyphs.len(), 95 * 16);
+    let bytes = glyphs
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    std::fs::write(
+        dir.join("font.h"),
+        format!("static const unsigned char glyphs[] = {{{bytes}}};"),
+    )
+    .unwrap();
+    let mut link = Command::new(&linker);
+    link.current_dir(&dir).args([
+        "/dll",
+        "/noentry",
+        "/nodefaultlib",
+        "/machine:x64",
+        "/timestamp:0",
+        "/base:0x230000000",
+        "/out:wxegdi.dll",
+    ]);
+    for (dll, names) in [
+        (
+            "kernel32",
+            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle",
+        ),
+        ("user32", "GetDC GetClientRect"),
+        ("gdi32", "SetDIBitsToDevice"),
+    ] {
+        let def = format!("{dll}.def");
+        let lib = format!("{dll}.lib");
+        std::fs::write(
+            dir.join(&def),
+            format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n")),
+        )
+        .unwrap();
+        let status = Command::new(&linker)
+            .current_dir(&dir)
+            .args([
+                "/lib",
+                "/machine:x64",
+                &format!("/def:{def}"),
+                &format!("/out:{lib}"),
+            ])
+            .status()
+            .expect("WXE requires lld-link");
+        assert!(status.success(), "creating {lib}");
+        link.arg(lib);
+    }
+    for source in ["gdi", "profile"] {
+        let file = format!("{source}.c");
+        let obj = format!("{source}.obj");
+        println!("cargo:rerun-if-changed={file}");
+        let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .args([
+                "--target=x86_64-pc-windows-msvc",
+                "-ffreestanding",
+                "-fno-stack-protector",
+                "-fwrapv",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-I",
+            ])
+            .arg(&dir)
+            .arg("-c")
+            .arg(&file)
+            .arg("-o")
+            .arg(dir.join(&obj))
+            .status()
+            .expect("WXE requires clang");
+        assert!(status.success(), "compiling {file}");
+        link.arg(obj);
+    }
+    assert!(link.status().expect("linking wxegdi.dll").success());
+}

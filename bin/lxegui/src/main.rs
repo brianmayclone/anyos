@@ -1,0 +1,92 @@
+//! Each launch owns its listener and all loopback X11 connections.
+//! Toolkits may open a second connection in addition to the application's.
+#![no_std]
+#![no_main]
+
+use anyos_std::{net, process, sys};
+use libanyui_client as ui;
+use liblxecore::{config::LxeConfig, daemon};
+
+mod x11;
+anyos_std::entry!(main);
+
+struct Socket(u32);
+impl Socket {
+    fn accept_local(&self) -> Option<Socket> {
+        let (id, ip, _) = net::tcp_accept_nowait(self.0);
+        if id == u32::MAX {
+            return None;
+        }
+        let socket = Socket(id);
+        (ip == [127, 0, 0, 1]).then_some(socket)
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        net::tcp_close(self.0);
+    }
+}
+
+fn accept(listener: &Socket, client: u32) -> Result<Socket, &'static str> {
+    let start = sys::uptime_ms();
+    while sys::uptime_ms().wrapping_sub(start) < 30_000 {
+        if let Some(socket) = listener.accept_local() {
+            return Ok(socket);
+        }
+        if process::try_waitpid(client) != process::STILL_RUNNING {
+            return Err("client exited before connecting");
+        }
+        process::sleep(10);
+    }
+    Err("timed out waiting for the local X11 client")
+}
+
+fn launch(args: &str) -> Result<(), &'static str> {
+    if !args.starts_with('/') || !ui::init() {
+        return Err("expected an absolute Linux path and a running desktop");
+    }
+    let mut config = LxeConfig::load();
+    let lease = daemon::acquire_run(&mut config, "gui").map_err(|_| "lxed unavailable")?;
+    let display = 10 + process::getpid() % 4096;
+    let cmd = alloc::format!("DISPLAY=127.0.0.1:{} {}", display, args);
+    if cmd.len() > 255 {
+        return Err("argument list too long");
+    }
+    let listener = net::tcp_listen((6000 + display) as u16, 8);
+    if listener == u32::MAX {
+        return Err("display unavailable");
+    }
+    let listener = Socket(listener);
+    let path = alloc::format!("{}/usr/bin/env", config.rootfs);
+    let tid = process::lxe_spawn(&path, &cmd);
+    if tid == u32::MAX {
+        return Err("cannot launch /usr/bin/env, run lxe init first");
+    }
+    let _ = daemon::track_process(tid);
+    let result = accept(&listener, tid).and_then(|socket| x11::serve(listener, socket));
+    let code = if result.is_err() && process::try_waitpid(tid) != process::STILL_RUNNING {
+        u32::MAX
+    } else {
+        if result.is_err() {
+            process::kill(tid);
+        }
+        process::waitpid(tid)
+    };
+    daemon::untrack_process(tid);
+    lease.release();
+    result?;
+    if code != 0 {
+        anyos_std::println!("lxe gui: Linux client exited with {}", code);
+        return Err("client did not exit successfully");
+    }
+    Ok(())
+}
+
+fn main() {
+    let mut buf = [0; 256];
+    if let Err(message) = launch(process::args(&mut buf)) {
+        anyos_std::println!("lxe gui: {}", message);
+        process::exit(1);
+    }
+}

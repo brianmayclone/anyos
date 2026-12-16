@@ -110,6 +110,7 @@ fn resolve_styles_prepared_impl(
     let count = dom.nodes.len();
     let resolved_count = node_budget.unwrap_or(count).min(count);
     let budgeted = resolved_count < count;
+    let mut needs_tree_inheritance = budgeted;
     if inline_style_cache.len() < resolved_count {
         inline_style_cache.resize_with(resolved_count, || None);
     }
@@ -127,10 +128,12 @@ fn resolve_styles_prepared_impl(
         crate::debug_heap_pos()
     );
 
-    let mut styles: Vec<ComputedStyle> = Vec::with_capacity(resolved_count.max(1));
+    let mut styles: Vec<ComputedStyle> = Vec::with_capacity(count);
     let root_font_size: i32 = 16;
 
     let all_rules = prepared.as_rule_refs();
+    let selector_context =
+        SelectorContext::new(dom, selector_state, &prepared.attr_features, budgeted);
     crate::debug_surf!(
         "[style] collected {} applicable rules (once)",
         all_rules.len()
@@ -146,7 +149,7 @@ fn resolve_styles_prepared_impl(
     // Reusable scratch buffers for per-node matching (avoids repeated alloc/free).
     let mut matches: Vec<((u32, u32, u32), usize)> = Vec::with_capacity(64);
     let mut candidates: Vec<usize> = Vec::with_capacity(128);
-    let mut seen_bitset: Vec<u64> = Vec::with_capacity((all_rules.len() + 63) / 64);
+    let mut match_slots = vec![usize::MAX; all_rules.len()];
 
     // Separate storage for custom properties (--name: value).
     // Only nodes that DEFINE custom properties have non-empty entries.
@@ -194,6 +197,11 @@ fn resolve_styles_prepared_impl(
         // Phase 1: Start from UA defaults (elements) or initial values (text).
         let (mut style, mut set_flags) = match &node.node_type {
             NodeType::Element { tag, .. } => ua_style_and_flags(*tag),
+            NodeType::Comment(_) => {
+                let mut s = default_style();
+                s.display = Display::None;
+                (s, 0u32)
+            }
             NodeType::Text(_) => {
                 let mut s = default_style();
                 s.display = Display::Inline;
@@ -359,13 +367,13 @@ fn resolve_styles_prepared_impl(
                 prepared.layer_count,
                 &prepared.rule_index,
                 &mut candidates,
-                &mut seen_bitset,
+                &mut match_slots,
                 &mut matches,
                 parent_fs,
                 root_font_size,
                 node_cp,
                 ancestors_cp,
-                selector_state,
+                &selector_context,
                 &active_containers,
             );
 
@@ -463,6 +471,8 @@ fn resolve_styles_prepared_impl(
         if let Some(pid) = node.parent {
             if pid < id {
                 inherit_unset(&mut style, &styles[pid], set_flags);
+            } else {
+                needs_tree_inheritance = true;
             }
         }
 
@@ -507,13 +517,20 @@ fn resolve_styles_prepared_impl(
         set_flags_by_node.resize(count, 0);
     }
 
-    // JS-created virtual DOM nodes are materialized from React-style createElement
-    // trees, where child text nodes can receive real DOM ids before their parent
-    // element does.  The main resolver walks numeric node ids for performance, so
-    // `pid < id` inheritance is not guaranteed for those nodes.  A cheap DOM-order
-    // inheritance pass makes inheritable properties (especially color/font) match
-    // the actual tree, while preserving properties explicitly set on the child.
-    inherit_unset_in_dom_order(dom, &mut styles, &set_flags_by_node);
+    if needs_tree_inheritance {
+        // Script-created nodes can precede their parents in arena order.
+        // Initial budgeted styles also have an unresolved tail.
+        inherit_unset_in_dom_order(dom, &mut styles, &set_flags_by_node);
+    } else {
+        // Every parent was already final when Phase 4 ran. Only automatic
+        // line heights still need the child's final font size. Keep this
+        // step after the cascade so relative lengths see the same inputs.
+        for (id, style) in styles.iter_mut().enumerate() {
+            if set_flags_by_node[id] & SET_LINE_HEIGHT == 0 && dom.nodes[id].parent.is_some() {
+                style.line_height = (style.font_size * 6 + 2) / 5;
+            }
+        }
+    }
 
     crate::debug_surf!("[style] resolve_styles done: {} styles", styles.len());
     #[cfg(feature = "debug_surf")]
@@ -525,9 +542,11 @@ fn resolve_styles_prepared_impl(
 
     // ── Phase 7: Resolve ::before/::after pseudo-element styles ──
     let mut pseudo = PseudoStyles::empty(count);
-    let mut pseudo_candidates: Vec<usize> = Vec::with_capacity(128);
-    let mut pseudo_seen_bitset: Vec<u64> = Vec::with_capacity((all_rules.len() + 63) / 64);
-    let mut pseudo_matches: Vec<((u32, u32, u32), usize)> = Vec::with_capacity(32);
+    let Some(pseudo_index) = prepared.pseudo_index.as_deref() else {
+        return (styles, pseudo);
+    };
+    let mut after_matches: Vec<RuleMatch> = Vec::with_capacity(16);
+    let mut after_slots = vec![usize::MAX; all_rules.len()];
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
     for id in 0..resolved_count {
         while let Some(container) = pseudo_active_containers.last() {
@@ -541,88 +560,46 @@ fn resolve_styles_prepared_impl(
             NodeType::Element { tag, attrs } => (*tag, attrs),
             _ => continue,
         };
-        let id_attr = attrs
-            .iter()
-            .find(|a| eq_ignore_ascii_case(&a.name, "id"))
-            .map(|a| a.value.as_str());
-        let class_attr = attrs
-            .iter()
-            .find(|a| eq_ignore_ascii_case(&a.name, "class"))
-            .map(|a| a.value.as_str());
-        prepared.rule_index.candidates(
-            tag,
-            id_attr,
-            class_attr,
-            &mut pseudo_candidates,
-            &mut pseudo_seen_bitset,
-        );
-        pseudo_matches.clear();
-        for &rule_idx in pseudo_candidates.iter() {
-            let (rule, _order) = all_rules[rule_idx];
-            if let Some(ref query) = rule.container_query {
-                if !container_query_matches(query, &pseudo_active_containers) {
+        pseudo_index.candidates(tag, attrs, &mut candidates);
+        // Reset stylesheets often style every ::before and ::after. Only a
+        // matching content declaration can generate a box in this renderer.
+        if candidates.iter().any(|&key| pseudo_index.selectors[key].sets_content) {
+            matches.clear();
+            after_matches.clear();
+            let (mut before_content, mut after_content) = (false, false);
+            for &key in &candidates {
+                let item = pseudo_index.selectors[key];
+                let rule = all_rules[item.rule].0;
+                let sel = &rule.selectors[item.branch];
+                if let Some(ref query) = rule.container_query {
+                    if !container_query_matches(query, &pseudo_active_containers) {
+                        continue;
+                    }
+                }
+                if !selector_matches_base(sel, dom, id, &selector_context) {
                     continue;
                 }
-            }
-            for sel in &rule.selectors {
-                let pe = sel.pseudo_element();
-                if pe.is_none() {
-                    continue;
+                match sel.pseudo_element() {
+                    Some(PseudoElement::Before) => {
+                        before_content |= item.sets_content;
+                        record_match(&mut matches, &mut match_slots, item);
+                    }
+                    Some(PseudoElement::After) => {
+                        after_content |= item.sets_content;
+                        record_match(&mut after_matches, &mut after_slots, item);
+                    }
+                    _ => {}
                 }
-                // Check if the base selector (without pseudo-element) matches this node.
-                if !selector_matches_base(sel, dom, id, selector_state) {
-                    continue;
-                }
-                pseudo_matches.push((sel.specificity(), rule_idx));
-                break;
             }
-        }
-        let parent_fs = styles[id].font_size;
-        let root_fs = 16;
-        let mut before_style: Option<ComputedStyle> = None;
-        let mut after_style: Option<ComputedStyle> = None;
-        sort_matches_for_phase(&mut pseudo_matches, &all_rules, false, prepared.layer_count);
-        apply_pseudo_rule_matches(
-            &mut before_style,
-            &mut after_style,
-            id,
-            &styles,
-            &pseudo_matches,
-            &all_rules,
-            false,
-            parent_fs,
-            root_fs,
-        );
-        sort_matches_for_phase(&mut pseudo_matches, &all_rules, true, prepared.layer_count);
-        apply_pseudo_rule_matches(
-            &mut before_style,
-            &mut after_style,
-            id,
-            &styles,
-            &pseudo_matches,
-            &all_rules,
-            true,
-            parent_fs,
-            root_fs,
-        );
-        pseudo.before[id] = before_style;
-        pseudo.after[id] = after_style;
-        // Resolve line_height for pseudo styles.
-        if let Some(ref mut ps) = pseudo.before[id] {
-            if ps.line_height == 0 {
-                ps.line_height = (ps.font_size * 6 + 2) / 5;
+            if before_content {
+                pseudo.before[id] = resolve_pseudo_matches(
+                    &styles[id], &mut matches, &all_rules, prepared.layer_count,
+                );
             }
-            // Only keep if content is set and non-empty.
-            if ps.content.is_none() {
-                pseudo.before[id] = None;
-            }
-        }
-        if let Some(ref mut ps) = pseudo.after[id] {
-            if ps.line_height == 0 {
-                ps.line_height = (ps.font_size * 6 + 2) / 5;
-            }
-            if ps.content.is_none() {
-                pseudo.after[id] = None;
+            if after_content {
+                pseudo.after[id] = resolve_pseudo_matches(
+                    &styles[id], &mut after_matches, &all_rules, prepared.layer_count,
+                );
             }
         }
         if matches!(
@@ -658,13 +635,13 @@ fn apply_author_rules(
     layer_count: usize,
     rule_index: &RuleIndex,
     candidates: &mut Vec<usize>,
-    seen_bitset: &mut Vec<u64>,
+    match_slots: &mut [usize],
     matches: &mut Vec<((u32, u32, u32), usize)>,
     parent_fs: i32,
     root_fs: i32,
     node_cp: &mut Vec<(String, String)>,
     ancestors_cp: &[Vec<(String, String)>],
-    selector_state: &SelectorState,
+    selector_state: &SelectorContext,
     active_containers: &[ActiveContainer],
 ) -> u32 {
     // Reuse the caller's matches buffer (avoids alloc/free per node).
@@ -676,86 +653,64 @@ fn apply_author_rules(
         NodeType::Element { tag, attrs } => (tag, attrs),
         _ => return 0,
     };
-    let id_attr = attrs
-        .iter()
-        .find(|a| eq_ignore_ascii_case(&a.name, "id"))
-        .map(|a| a.value.as_str());
-    let class_attr = attrs
-        .iter()
-        .find(|a| eq_ignore_ascii_case(&a.name, "class"))
-        .map(|a| a.value.as_str());
+    rule_index.candidates(*tag, attrs, candidates);
+    let mut phases = 0;
 
-    rule_index.candidates(*tag, id_attr, class_attr, candidates, seen_bitset);
-
-    for &idx in candidates.iter() {
-        let (rule, _order) = all_rules[idx];
+    for &key in candidates.iter() {
+        let item = rule_index.selectors[key];
+        let rule = all_rules[item.rule].0;
         if let Some(ref query) = rule.container_query {
             if !container_query_matches(query, active_containers) {
                 continue;
             }
         }
-        for sel in &rule.selectors {
-            if selector_matches(sel, dom, node_id, selector_state) {
-                matches.push((sel.specificity(), idx));
-                break;
-            }
+        let sel = &rule.selectors[item.branch];
+        if selector_matches(sel, dom, node_id, selector_state) {
+            phases |= item.phases;
+            record_match(matches, match_slots, item);
         }
     }
 
     let mut set_flags: u32 = 0;
 
-    // Resolve custom properties before dependent declarations. Utility-first
-    // CSS (Tailwind 4 etc.) often emits `background-image: var(...)` before
-    // the utility rules that define the gradient stops for the same element.
-    sort_matches_for_phase(matches, all_rules, false, layer_count);
-    for &(_, idx) in matches.iter() {
-        let (rule, _) = all_rules[idx];
-        apply_custom_props_from_decls(&rule.declarations, false, node_cp);
+    // Sort only when crossing layer order. Without @layer both importance
+    // levels have the same ordering. Resolve custom properties before use.
+    let mut sorted = None;
+    for (phase, important) in [
+        (CUSTOM_NORMAL, false),
+        (CUSTOM_IMPORTANT, true),
+        (NORMAL, false),
+        (IMPORTANT, true),
+    ] {
+        if phases & phase == 0 {
+            continue;
+        }
+        let reversed = important && layer_count != 0;
+        if sorted != Some(reversed) {
+            sort_matches_for_phase(matches, all_rules, important, layer_count);
+            sorted = Some(reversed);
+        }
+        for &(_, idx) in matches.iter() {
+            let declarations = &all_rules[idx].0.declarations;
+            if phase == CUSTOM_NORMAL || phase == CUSTOM_IMPORTANT {
+                apply_custom_props_from_decls(declarations, important, node_cp);
+            } else {
+                apply_decls_two_pass(
+                    style,
+                    declarations,
+                    important,
+                    parent_style,
+                    dom,
+                    node_id,
+                    node_cp,
+                    ancestors_cp,
+                    parent_fs,
+                    root_fs,
+                    &mut set_flags,
+                );
+            }
+        }
     }
-    sort_matches_for_phase(matches, all_rules, true, layer_count);
-    for &(_, idx) in matches.iter() {
-        let (rule, _) = all_rules[idx];
-        apply_custom_props_from_decls(&rule.declarations, true, node_cp);
-    }
-
-    // Phase 1: Apply normal (non-!important) declarations.
-    sort_matches_for_phase(matches, all_rules, false, layer_count);
-    for &(_, idx) in matches.iter() {
-        let (rule, _) = all_rules[idx];
-        apply_decls_two_pass(
-            style,
-            &rule.declarations,
-            false,
-            parent_style,
-            dom,
-            node_id,
-            node_cp,
-            ancestors_cp,
-            parent_fs,
-            root_fs,
-            &mut set_flags,
-        );
-    }
-
-    // Phase 2: Apply !important declarations (override normal ones).
-    sort_matches_for_phase(matches, all_rules, true, layer_count);
-    for &(_, idx) in matches.iter() {
-        let (rule, _) = all_rules[idx];
-        apply_decls_two_pass(
-            style,
-            &rule.declarations,
-            true,
-            parent_style,
-            dom,
-            node_id,
-            node_cp,
-            ancestors_cp,
-            parent_fs,
-            root_fs,
-            &mut set_flags,
-        );
-    }
-
     set_flags
 }
 

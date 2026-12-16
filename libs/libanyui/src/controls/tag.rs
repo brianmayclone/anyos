@@ -46,24 +46,16 @@ impl Control for Tag {
             ctx.h / 2,
             crate::controls::chrome::accent_palette(bg, ctx.hovered, false, ctx.disabled),
         );
-        if !self.text_base.text.is_empty() {
-            let text_color = if self.text_base.text_style.text_color != 0 {
-                self.text_base.text_style.text_color
-            } else {
-                0xFFFFFFFF
-            };
-            let fs = crate::draw::scale_font(self.text_base.text_style.font_size);
-            let fid = self.text_base.text_style.font_id;
-            crate::draw::draw_text_ex(
-                surface,
-                ctx.x + crate::theme::scale_i32(8),
-                ctx.y + crate::theme::scale_i32(4),
-                text_color,
-                &self.text_base.text,
-                fid,
-                fs,
-            );
-        }
+        super::chrome::draw_caption(
+            surface,
+            &self.text_base,
+            ctx.x,
+            ctx.y,
+            ctx.w,
+            ctx.h,
+            true,
+            super::chrome::contrast_text(bg),
+        );
     }
 
     fn is_interactive(&self) -> bool {

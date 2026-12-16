@@ -423,6 +423,7 @@ fn deep_clone(val: &JsValue) -> JsValue {
                 new_obj.properties.insert(
                     k.clone(),
                     Property {
+                        order: 0,
                         value: cloned_val,
                         writable: prop.writable,
                         enumerable: prop.enumerable,

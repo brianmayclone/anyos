@@ -9,8 +9,8 @@
 //! - `.data` pages are per-process (copied from template on demand fault).
 //! - `.bss` pages are per-process (zeroed on demand fault).
 //!
-//! The PAGE_WRITABLE bit on PTEs distinguishes per-process (free on destroy)
-//! from shared (skip on destroy).
+//! On x86-64 the PTE_BORROWED flag identifies shared text independently of
+//! write permissions, which can change during fork.
 
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::physical;
@@ -22,6 +22,10 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 const PAGE_SIZE: u64 = 4096;
 const PAGE_USER: u64 = 0x04;
+#[cfg(target_arch = "x86_64")]
+const DLL_TEXT: u64 = PAGE_USER | virtual_mem::PTE_BORROWED;
+#[cfg(not(target_arch = "x86_64"))]
+const DLL_TEXT: u64 = PAGE_USER;
 const PAGE_WRITABLE: u64 = 0x02;
 
 /// Next available virtual address for dynamically loaded DLIBs.
@@ -980,7 +984,7 @@ pub fn map_all_dlls_into(pd_phys: PhysAddr) {
     for plan in plans {
         for (i, &phys) in plan.ro_pages.iter().enumerate() {
             let virt = VirtAddr::new(plan.base_vaddr + (i as u64) * PAGE_SIZE);
-            if !virtual_mem::map_page_in_pd(pd_phys, virt, phys, PAGE_USER) {
+            if !virtual_mem::map_page_in_pd(pd_phys, virt, phys, DLL_TEXT) {
                 crate::serial_println!(
                     "map_all_dlls_into: failed to map RO page virt={:#x} phys={:#x} pd={:#x}",
                     virt.as_u64(),
@@ -1023,7 +1027,7 @@ pub fn handle_dll_demand_page(vaddr: u64) -> bool {
             if page_idx < ro_count {
                 // Shared RO page — map existing shared frame
                 let phys = dll.ro_pages[page_idx];
-                if !virtual_mem::map_page(VirtAddr::new(page_base), phys, PAGE_USER) {
+                if !virtual_mem::map_page(VirtAddr::new(page_base), phys, DLL_TEXT) {
                     crate::serial_println!(
                         "[dll] OOM mapping shared RO demand page virt={:#x} phys={:#x}",
                         page_base,
@@ -1280,7 +1284,7 @@ pub fn ensure_dll_mapped_current(path: &str) -> Option<u64> {
         } else if virtual_mem::is_page_mapped(virt) {
             virtual_mem::unmap_page(virt);
         }
-        if !virtual_mem::map_page(virt, phys, PAGE_USER) {
+        if !virtual_mem::map_page(virt, phys, DLL_TEXT) {
             return None;
         }
         if i == 0 && name == "libfont.so" {

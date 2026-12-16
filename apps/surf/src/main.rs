@@ -52,6 +52,8 @@ macro_rules! surf_log {
 
 mod bookmarks;
 mod callbacks;
+mod image_priority;
+mod keyboard;
 mod config;
 mod deflate {
     use alloc::vec::Vec;
@@ -72,6 +74,7 @@ mod net_worker;
 mod resources;
 mod settings;
 mod tab;
+mod timer;
 mod tls;
 mod ui;
 mod ws;
@@ -109,6 +112,9 @@ const MAX_RESULTS_PER_UI_POLL: usize = 24;
 const RESULT_PROCESS_BUDGET_MS: u32 = 10;
 const SCROLL_INTERACTION_GRACE_MS: u32 = 160;
 const MAX_DEFERRED_IMAGE_INFLIGHT: usize = 12;
+// A full background queue must not block a newly exposed viewport.
+// The visible workers have a separate queue and can start these immediately.
+const VISIBLE_IMAGE_RESERVE: usize = 4;
 const DEFERRED_IMAGE_BATCH_SIZE: usize = 6;
 const VIEWPORT_DEFERRED_IMAGE_BATCH_SIZE: usize = 8;
 const IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD: usize = 8;
@@ -116,22 +122,13 @@ const MAX_DEFERRED_FONT_INFLIGHT: usize = 2;
 const DEFERRED_FONT_BATCH_SIZE: usize = 2;
 const MAX_BACKGROUND_RENDERS_PER_FLUSH: usize = 2;
 const SCRIPT_PUMP_DELAY_MS: u32 = 16;
-const VISUAL_IDLE_TICK_MS: u32 = 250;
 const IDLE_TILE_PRERENDER_MIN_DELAY_MS: u32 = 32;
-const JS_TIMER_ACTIVE_MIN_DELAY_MS: u32 = 16;
-const JS_TIMER_IDLE_MIN_DELAY_MS: u32 = 250;
-const JS_TIMER_QUIET_BACKOFF_AFTER: u16 = 8;
-const JS_TIMER_QUIET_DEEP_BACKOFF_AFTER: u16 = 24;
-const JS_TIMER_QUIET_BACKOFF_DELAY_MS: u32 = 1000;
-const JS_TIMER_QUIET_DEEP_BACKOFF_DELAY_MS: u32 = 5000;
 const JS_TIMER_CALLBACK_BUDGET: usize = 4;
-const DEBUG_SKIP_BLOCKING_SLOT0: bool = false;
 const RELAYOUT_FOLLOWUP_DELAY_MS: u32 = 16;
 const IMAGE_REPAINT_BURST_DELAY_MS: u32 = 64;
 const NET_POLL_INTERVAL_MS: u32 = 250;
 const NET_STALE_WAIT_EMPTY_POLLS: u32 = 20;
 const JS_WORKER_POLL_INTERVAL_MS: u32 = 50;
-const DEBUG_SKIP_BLOCKING_SLOT2: bool = false;
 
 fn debug_text_fingerprint(text: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
@@ -304,8 +301,8 @@ struct AppState {
     js_worker_poll_timer: u32,
     /// Timer ID for delayed startup navigation (0 = not running).
     start_nav_timer: u32,
-    /// Consecutive JS timer worker ticks that fired without visible/host work.
-    js_timer_quiet_ticks: [u16; 16],
+    /// Deadline of the scheduled JS timer across all tabs.
+    js_runtime_due_ms: u32,
     /// Per-tab render work. Paint-only updates can reuse the cached layout tree,
     /// while layout updates require a full relayout before painting.
     render_dirty: [RenderWork; 16],
@@ -314,7 +311,7 @@ struct AppState {
     scroll_render_pending: bool,
     /// Last user scroll timestamp. Background work yields while this is hot.
     last_scroll_input_ms: u32,
-    /// Last time visual-only animation work was allowed to run while idle.
+    /// Time of the previous active frame. Reset when visual work stops.
     last_visual_tick_ms: u32,
     /// Last time Surf spent an idle frame pre-rendering offscreen tiles.
     last_idle_tile_prerender_ms: u32,
@@ -455,14 +452,40 @@ pub(crate) fn start_anim_timer() {
     }
     static mut IDLE_TICKS: u32 = 0;
     st.anim_timer = ui_lib::set_timer(16, || {
+        // Drain one already decoded bitmap per input frame. Painting can
+        // then see its invalidation without waiting for the idle relayout.
+        let scrolling = scroll_interaction_hot();
+        if scrolling {
+            let index = state().active_tab;
+            if state().tabs.get(index).is_some_and(|tab| !tab.js_worker_busy) {
+                if let Some(result) = net_worker::take_decoded_image(index) {
+                    process_single_fetch_result(result);
+                    state().scroll_render_pending = true;
+                }
+            }
+        }
         let st = state();
+        // An input frame can finish every visible tile before the grace
+        // period ends. Still run one settled pass to grow a truncated page,
+        // update hit regions and prefetch the next rows.
+        if !scrolling && st.last_scroll_input_ms != 0 {
+            st.last_scroll_input_ms = 0;
+            st.scroll_render_pending = true;
+        }
         if st.scroll_render_pending {
-            if scroll_interaction_hot() {
+            if scrolling {
                 let active_tab = st.active_tab;
                 if active_tab < st.tabs.len() {
-                    let scroll_y = st.tabs[active_tab].webview.scroll_view().get_state() as i32;
-                    st.scroll_render_pending =
-                        st.tabs[active_tab].webview.render_scroll_frame_at(scroll_y);
+                    let tab = &mut st.tabs[active_tab];
+                    let scroll_y = tab.webview.scroll_view().get_state() as i32;
+                    // Waiting for input to stop here clamps the scroll offset
+                    // at each progressive layout boundary. Grow one pass
+                    // while the viewport still has a screen of headroom.
+                    extend_layout_near_end(tab, active_tab, scroll_y);
+                    st.scroll_render_pending = tab.webview.render_scroll_frame_at(scroll_y);
+                    if !st.tabs[active_tab].deferred_images.is_empty() {
+                        promote_viewport_deferred_images_for_tab(active_tab);
+                    }
                 }
                 unsafe {
                     IDLE_TICKS = 0;
@@ -506,13 +529,11 @@ pub(crate) fn start_anim_timer() {
                 false
             }
         } else if !st.tabs[active_tab].webview.has_visual_work() {
-            false
-        } else if quiet_visual_idle
-            && st.last_visual_tick_ms != 0
-            && now_ms.wrapping_sub(st.last_visual_tick_ms) < VISUAL_IDLE_TICK_MS
-        {
+            st.last_visual_tick_ms = 0;
             false
         } else {
+            // An idle network is normal during a CSS animation. Use the
+            // existing frame timer for active work and stop when idle.
             let delta_ms = if st.last_visual_tick_ms == 0 {
                 16
             } else {
@@ -548,7 +569,7 @@ pub(crate) fn start_anim_timer() {
                 IDLE_TICKS += 1;
             }
             // After ~300 ms of no work (20 ticks × 16ms), stop the timer.
-            if unsafe { IDLE_TICKS } > 20 {
+            if unsafe { IDLE_TICKS } > 20 && st.last_scroll_input_ms == 0 && !st.scroll_render_pending {
                 unsafe {
                     IDLE_TICKS = 0;
                 }
@@ -585,7 +606,7 @@ fn scroll_interaction_hot() -> bool {
 }
 
 pub(crate) fn pump_deferred_images_for_tab(tab_index: usize) {
-    if net_worker::result_mailbox_len_for_tab(tab_index) >= IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD {
+    if net_worker::image_backlog_full(tab_index, IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD) {
         return;
     }
     let allowance = {
@@ -607,7 +628,7 @@ pub(crate) fn pump_deferred_images_for_tab(tab_index: usize) {
 }
 
 fn promote_viewport_deferred_images_for_tab(tab_index: usize) -> usize {
-    if net_worker::result_mailbox_len_for_tab(tab_index) >= IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD {
+    if net_worker::image_backlog_full(tab_index, IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD) {
         return 0;
     }
     let allowance = {
@@ -615,7 +636,13 @@ fn promote_viewport_deferred_images_for_tab(tab_index: usize) -> usize {
         if tab_index >= st.tabs.len() {
             return 0;
         }
-        MAX_DEFERRED_IMAGE_INFLIGHT.saturating_sub(st.tabs[tab_index].deferred_images_inflight)
+        // A prefetch batch must never borrow a slot reserved for the next scroll.
+        let inflight = st.tabs[tab_index].deferred_images_inflight;
+        if inflight < MAX_DEFERRED_IMAGE_INFLIGHT {
+            MAX_DEFERRED_IMAGE_INFLIGHT - inflight
+        } else {
+            (MAX_DEFERRED_IMAGE_INFLIGHT + VISIBLE_IMAGE_RESERVE).saturating_sub(inflight)
+        }
     };
     if allowance == 0 {
         return 0;
@@ -648,6 +675,20 @@ pub(crate) fn pump_deferred_images_for_active_tab() {
     pump_deferred_images_for_tab(tab_index);
 }
 
+fn extend_layout_near_end(tab: &mut tab::TabState, tab_index: usize, scroll_y: i32) {
+    if tab.js_worker_busy || !tab.webview.deferred_layout_upgrade_needed(scroll_y)
+        || tab.webview.dom().is_none()
+    {
+        return;
+    }
+    let before = tab.webview.total_height();
+    tab.webview.upgrade_deferred_layout();
+    crate::surf_log!(
+        "[surf] extended layout: tab={} y={} height={} -> {}",
+        tab_index, scroll_y, before, tab.webview.total_height()
+    );
+}
+
 pub(crate) fn refresh_active_viewport_tiles() {
     let st = state();
     let tab_index = st.active_tab;
@@ -664,20 +705,36 @@ pub(crate) fn refresh_active_viewport_tiles() {
     // revealed region is laid out and painted in the same pass.  This is the
     // mechanism that lets long pages (e.g. bild.de) finish loading past the
     // initial above-the-fold budget instead of stalling at partial height.
-    if st.tabs[tab_index]
-        .webview
-        .deferred_layout_upgrade_needed(scroll_y)
-    {
-        st.tabs[tab_index].webview.upgrade_deferred_layout();
-    }
-    let pending = st.tabs[tab_index].webview.render_viewport_at(scroll_y);
+    let tab = &mut st.tabs[tab_index];
+    extend_layout_near_end(tab, tab_index, scroll_y);
+    let pending = tab.webview.render_viewport_at(scroll_y);
+    let more_layout = !tab.js_worker_busy && tab.webview.dom().is_some()
+        && tab.webview.deferred_layout_upgrade_needed(scroll_y);
     // Rasterization may have hit images whose pixels were evicted under
     // memory pressure; queue them for a re-fetch so they reappear instead of
     // staying blank until navigation.
     resources::requeue_evicted_images(tab_index);
-    if pending {
+    // A scroll can reveal deferred images even if the cached layout did not
+    // change. Queue those before unrelated below-the-fold resources.
+    let _ = promote_viewport_deferred_images_for_tab(tab_index);
+    if pending || more_layout {
         state().scroll_render_pending = true;
         ensure_anim_timer();
+    }
+}
+
+/// A worker temporarily owns the DOM. Check the actual scroll offset as
+/// soon as it returns, before the next timer or script takes it away again.
+fn resume_viewport_after_js(tab_index: usize) {
+    callbacks::drain_pointer(tab_index);
+    keyboard::drain(tab_index);
+    if state().active_tab != tab_index || scroll_interaction_hot() {
+        return;
+    }
+    let Some(tab) = state().tabs.get(tab_index) else { return };
+    let y = tab.webview.scroll_view().get_state() as i32;
+    if y > 0 && tab.webview.deferred_layout_upgrade_needed(y) {
+        refresh_active_viewport_tiles();
     }
 }
 
@@ -763,17 +820,37 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     } else {
         url
     };
+    if tab_index != st.active_tab {
+        return false;
+    }
+    let tab = &st.tabs[tab_index];
+    let now = anyos_std::sys::uptime_ms();
+    let mut count = 1;
+    if let Some((previous, dispatched, repeats)) = &tab.script_navigation {
+        if *previous == target {
+            if tab.load_state.phase == tab::PageLoadPhase::FetchingDocument {
+                return true; // the requested document is already on its way
+            }
+            // Limit a tight chain of identical automatic navigations as in
+            // surf-host. Keep the last document visible and allow manual
+            // reload, a different destination, or a later refresh.
+            if now.wrapping_sub(*dispatched) < 30_000 {
+                if *repeats >= 3 {
+                    crate::surf_log!("[surf-js] stopped repeated script navigation");
+                    return false;
+                }
+                count = repeats + 1;
+            }
+        }
+    }
     crate::surf_log!(
         "[surf-js] {} to {}",
         if replace { "replace" } else { "navigate" },
         target
     );
-    if tab_index == st.active_tab {
-        tab::navigate(&target);
-        true
-    } else {
-        false
-    }
+    tab::navigate(&target);
+    state().tabs[tab_index].script_navigation = Some((target, now, count));
+    true
 }
 
 fn mirror_new_js_console_lines(tab_index: usize) {
@@ -799,62 +876,6 @@ fn mirror_new_js_console_lines(tab_index: usize) {
     st.tabs[tab_index].js_console_logged_len = console.len();
 }
 
-fn script_preview(script: &str) -> String {
-    let mut preview = String::new();
-    let mut truncated = false;
-    for (idx, ch) in script.chars().enumerate() {
-        if idx >= 96 {
-            truncated = true;
-            break;
-        }
-        let normalized = match ch {
-            '\n' | '\r' | '\t' => ' ',
-            _ => ch,
-        };
-        preview.push(normalized);
-    }
-    if truncated {
-        preview.push_str("...");
-    }
-    preview
-}
-
-fn log_script_dump(slot: usize, label: &str, script_label: &str, script: &str) {
-    if label != "blocking/defer" || slot != 2 {
-        return;
-    }
-    crate::surf_log!(
-        "[surf] slot-2 dump start: label={} source={} len={}",
-        label,
-        script_label,
-        script.len()
-    );
-    let chars: Vec<char> = script.chars().collect();
-    let mut start = 0usize;
-    let mut chunk_idx = 0usize;
-    while start < chars.len() && chunk_idx < 8 {
-        let end = core::cmp::min(start + 200, chars.len());
-        let mut chunk = String::new();
-        for ch in &chars[start..end] {
-            let normalized = match *ch {
-                '\n' | '\r' | '\t' => ' ',
-                _ => *ch,
-            };
-            chunk.push(normalized);
-        }
-        crate::surf_log!("[surf] slot-2 dump[{}]: {}", chunk_idx, chunk);
-        start = end;
-        chunk_idx += 1;
-    }
-    if start < chars.len() {
-        crate::surf_log!(
-            "[surf] slot-2 dump truncated: shown_chars={} total_chars={}",
-            start,
-            chars.len()
-        );
-    }
-}
-
 fn execute_script_slot(tab_index: usize, slot: usize, script: String, label: &str) {
     let script_label = {
         let st = state();
@@ -875,28 +896,6 @@ fn execute_script_slot(tab_index: usize, slot: usize, script: String, label: &st
             .cloned()
             .unwrap_or_else(|| String::from("<unknown>"))
     };
-    let preview = script_preview(&script);
-    log_script_dump(slot, label, &script_label, &script);
-    if DEBUG_SKIP_BLOCKING_SLOT0 && label == "blocking/defer" && slot == 0 {
-        crate::surf_log!(
-            "[surf] DEBUG skipping {} script [{}]: {} preview=\"{}\"",
-            label,
-            slot,
-            script_label,
-            preview
-        );
-        return;
-    }
-    if DEBUG_SKIP_BLOCKING_SLOT2 && label == "blocking/defer" && slot == 2 {
-        crate::surf_log!(
-            "[surf] DEBUG skipping {} script [{}]: {} preview=\"{}\"",
-            label,
-            slot,
-            script_label,
-            preview
-        );
-        return;
-    }
     let generation;
     let js_state;
     {
@@ -918,11 +917,11 @@ fn execute_script_slot(tab_index: usize, slot: usize, script: String, label: &st
         js_state = state;
     }
     crate::surf_log!(
-        "[surf] scheduling {} script [{}] on JS worker: {} preview=\"{}\"",
+        "[surf] scheduling {} script [{}] on JS worker: {} bytes={}",
         label,
         slot,
         script_label,
-        preview
+        script.len()
     );
     let request = js_worker::JsWorkerRequest {
         tab_index,
@@ -1004,6 +1003,7 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
     if drain_js_navigation_for_tab(result.tab_index) {
         return;
     }
+    resume_viewport_after_js(result.tab_index);
     if changed {
         let base_url = {
             let st = state();
@@ -1058,6 +1058,7 @@ fn finish_js_timer_job(
     generation: u32,
     fired: usize,
 ) {
+    let visual_only = state_value.has_only_visual_style_updates();
     let changed;
     {
         let st = state();
@@ -1073,7 +1074,7 @@ fn finish_js_timer_job(
             .finish_js_execution_state(state_value);
         st.tabs[tab_index].js_worker_busy = false;
     }
-    if exec_ms >= 8 {
+    if option_env!("SURF_TRACE_WORKERS").is_some() && exec_ms >= 8 {
         crate::surf_log!(
             "[surf-perf] finished JS timer job: tab={} fired={} exec_ms={}",
             tab_index,
@@ -1087,19 +1088,14 @@ fn finish_js_timer_job(
     if drain_js_navigation_for_tab(tab_index) {
         return;
     }
-    {
-        let st = state();
-        if tab_index < st.js_timer_quiet_ticks.len() {
-            if changed || fired == 0 {
-                st.js_timer_quiet_ticks[tab_index] = 0;
-            } else {
-                st.js_timer_quiet_ticks[tab_index] =
-                    st.js_timer_quiet_ticks[tab_index].saturating_add(1);
-            }
-        }
+    if let Some(tab) = state().tabs.get_mut(tab_index) {
+        tab.timer_clock.complete(changed, fired);
     }
+    resume_viewport_after_js(tab_index);
     if changed {
-        let base_url = {
+        let base_url = if visual_only {
+            None
+        } else {
             let st = state();
             st.tabs
                 .get(tab_index)
@@ -1134,26 +1130,33 @@ fn finish_js_timer_job(
     schedule_js_runtime_timer();
 }
 
-fn next_js_timer_tab() -> Option<(usize, u32)> {
+fn next_js_timer_tab(now: u32) -> Option<(usize, i64)> {
     let st = state();
-    let mut best: Option<(usize, u32)> = None;
-    for (tab_index, tab) in st.tabs.iter().enumerate() {
+    let mut best: Option<(usize, i64)> = None;
+    let network_idle = !net_worker::has_pending_activity() && !net_worker::result_mailboxes_pending();
+    for (index, tab) in st.tabs.iter_mut().enumerate() {
         if tab.js_worker_busy {
             continue;
         }
-        let Some(delay_ms) = tab.webview.next_js_task_delay_ms() else {
+        let Some(delay) = tab.webview.next_js_task_delay_ms() else {
+            tab.timer_clock.reset();
             continue;
         };
-        let delay = delay_ms.min(u32::MAX as u64) as u32;
-        match best {
-            Some((_, best_delay)) if best_delay <= delay => {}
-            _ => best = Some((tab_index, delay)),
+        // A visible page can be busy without changing pixels on every
+        // callback (task queues, promises, timers in embedded documents).
+        // Throttle quiet background tabs only.
+        let idle = index != st.active_tab && !tab.is_loading && network_idle
+            && st.render_dirty.get(index) == Some(&RenderWork::None);
+        let remaining = tab.timer_clock.remaining(now, delay, idle);
+        if best.is_none_or(|(_, previous)| remaining < previous) {
+            best = Some((index, remaining));
         }
     }
     best
 }
 
-fn submit_js_timer_tick(tab_index: usize, elapsed_ms: u32) -> bool {
+fn submit_js_timer_tick(tab_index: usize, now: u32) -> bool {
+    let elapsed_ms;
     let generation;
     let js_state;
     {
@@ -1165,6 +1168,7 @@ fn submit_js_timer_tick(tab_index: usize, elapsed_ms: u32) -> bool {
         let Some(state_value) = st.tabs[tab_index].webview.take_js_execution_state() else {
             return false;
         };
+        elapsed_ms = st.tabs[tab_index].timer_clock.advance(now);
         st.tabs[tab_index].js_worker_busy = true;
         js_state = state_value;
     }
@@ -1188,53 +1192,35 @@ fn submit_js_timer_tick(tab_index: usize, elapsed_ms: u32) -> bool {
 }
 
 fn schedule_js_runtime_timer() {
+    let now = anyos_std::sys::uptime_ms();
+    let Some((_, remaining)) = next_js_timer_tab(now) else {
+        return;
+    };
+    let delay = remaining.max(1) as u32;
     let st = state();
     if st.js_runtime_timer != 0 {
-        return;
-    }
-    let Some((tab_index, delay_ms)) = next_js_timer_tab() else {
-        return;
-    };
-    let idle_tab = tab_index < st.tabs.len()
-        && !st.tabs[tab_index].is_loading
-        && !st.tabs[tab_index].js_worker_busy
-        && tab_index < st.render_dirty.len()
-        && st.render_dirty[tab_index] == RenderWork::None
-        && !net_worker::has_pending_activity()
-        && !net_worker::result_mailboxes_pending();
-    let min_delay = if idle_tab {
-        let quiet_ticks = if tab_index < st.js_timer_quiet_ticks.len() {
-            st.js_timer_quiet_ticks[tab_index]
-        } else {
-            0
-        };
-        if quiet_ticks >= JS_TIMER_QUIET_DEEP_BACKOFF_AFTER {
-            JS_TIMER_QUIET_DEEP_BACKOFF_DELAY_MS
-        } else if quiet_ticks >= JS_TIMER_QUIET_BACKOFF_AFTER {
-            JS_TIMER_QUIET_BACKOFF_DELAY_MS
-        } else if quiet_ticks == 0 {
-            // The previous pump produced visible/host work (e.g. a ticker
-            // mutating the DOM): keep pumping at frame rate so visual timers
-            // animate smoothly instead of being floored to the idle delay.
-            JS_TIMER_ACTIVE_MIN_DELAY_MS
-        } else {
-            JS_TIMER_IDLE_MIN_DELAY_MS
+        // A newly requested visible frame may preempt a background timer.
+        let armed = st.js_runtime_due_ms.wrapping_sub(now) as i32;
+        if armed <= delay as i32 {
+            return;
         }
-    } else {
-        JS_TIMER_ACTIVE_MIN_DELAY_MS
-    };
-    let delay_ms = delay_ms.max(min_delay);
-    st.js_runtime_timer = ui_lib::set_timer(delay_ms, move || {
+        defer_kill_timer(st.js_runtime_timer);
+    }
+    let due = now.wrapping_add(delay);
+    st.js_runtime_due_ms = due;
+    st.js_runtime_timer = ui_lib::set_timer(delay, move || {
         {
             let st = state();
+            if st.js_runtime_due_ms != due || st.js_runtime_timer == 0 {
+                return;
+            }
             let timer_id = st.js_runtime_timer;
             st.js_runtime_timer = 0;
             defer_kill_timer(timer_id);
         }
-        let Some((tab_index, due_ms)) = next_js_timer_tab() else {
-            return;
-        };
-        if !submit_js_timer_tick(tab_index, due_ms.max(delay_ms)) {
+        let now = anyos_std::sys::uptime_ms();
+        let Some((index, remaining)) = next_js_timer_tab(now) else { return };
+        if remaining > 0 || !submit_js_timer_tick(index, now) {
             schedule_js_runtime_timer();
         }
     });
@@ -1253,10 +1239,16 @@ fn process_js_worker_results() -> bool {
     if results.is_empty() {
         return false;
     }
-    crate::surf_log!("[surf] drained {} JS worker result(s)", results.len());
+    if option_env!("SURF_TRACE_WORKERS").is_some() {
+        crate::surf_log!("[surf] drained {} JS worker result(s)", results.len());
+    }
     for result in results {
         finish_script_slot(result);
     }
+    // A one-shot script tick can coincide with a running timer job. At
+    // that point no tab owning the detached JS state is eligible. Retry
+    // after *every* handoff, including a timer or another tab finishing.
+    schedule_script_pump();
     true
 }
 
@@ -1301,7 +1293,7 @@ fn run_js_worker_request_inline(mut req: js_worker::JsWorkerRequest) {
             script_label,
             script,
         } => {
-            req.state.execute_script_source(script);
+            req.state.execute_script_at(Some(slot), script);
             js_worker::JsWorkerResultKind::Script {
                 slot,
                 label,
@@ -2011,6 +2003,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             src,
             url,
             body_len,
+            child_frame,
             pixels,
             render_width,
             render_height,
@@ -2047,6 +2040,13 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             );
             log_main_phase_elapsed("handle_iframe_snapshot_done", start_ms);
             if changed {
+                if let Some(frame) = child_frame {
+                    let requested = ui::format_url(&url);
+                    if state().tabs[tab_index].webview.attach_child_frame(node_id, &src, &requested, frame) {
+                        crate::surf_log!("[surf] attached same-origin frame tab={} node={}", tab_index, node_id);
+                        schedule_js_runtime_timer();
+                    }
+                }
                 request_image_refresh(tab_index);
             }
         }
@@ -2217,7 +2217,7 @@ fn flush_relayout_for_tab(tab_idx: usize) {
     if work == RenderWork::Layout && st.tabs[tab_idx].css_background_scan_pending {
         st.tabs[tab_idx].css_background_scan_pending = false;
         if let Some(base_url) = st.tabs[tab_idx].current_url.clone() {
-            let queued = resources::queue_background_images(&base_url, tab_idx, 32);
+            let queued = resources::queue_background_images(&base_url, tab_idx);
             if queued > 0 {
                 crate::surf_log!(
                     "[surf] queued CSS background images after layout: tab={} count={}",
@@ -2417,6 +2417,9 @@ fn handle_nav_done(
     st.tabs[tab_idx].load_state.begin_parse();
     log_tab_load_state(tab_idx, "begin_parse");
     st.tabs[tab_idx].webview.set_html_dom_only(&body_text);
+    st.tabs[tab_idx].webview.js_runtime().set_same_origin_get(&url_str, http::script_get);
+    st.tabs[tab_idx].webview.js_runtime().set_cacheable_same_origin_get(http::cached_script_get);
+    st.tabs[tab_idx].webview.js_runtime().set_script_transport(&url_str, http::script_request);
     crate::surf_log!(
         "[surf] html parsed: tab={} title_present={} dom_present={}",
         tab_idx,
@@ -2959,6 +2962,13 @@ fn handle_image_done(
         PageLoadPhase::Interactive
     ) {
         pump_deferred_images_for_tab(tab_index);
+    } else if from_deferred
+        && tab_index == st.active_tab
+        && matches!(st.tabs[tab_index].load_state.phase, PageLoadPhase::LoadingSubresources)
+    {
+        // Deferred images in or just outside the viewport can load
+        // independently of the blocking script queue.
+        promote_viewport_deferred_images_for_tab(tab_index);
     }
     log_tab_load_state(tab_index, "after_image_done");
     needs_layout
@@ -3341,6 +3351,9 @@ fn main() {
         crate::surf_log!("[surf] WARN: libsvg.so not available — SVG images disabled");
     }
 
+    #[cfg(target_os = "none")]
+    let mut paint_setup = libwebview::prepare_gpu_paint();
+
     // Load user settings and bookmarks from disk.
     let (surf_config, surf_bookmarks) = config::load();
 
@@ -3519,7 +3532,7 @@ fn main() {
             js_runtime_timer: 0,
             js_worker_poll_timer: 0,
             start_nav_timer: 0,
-            js_timer_quiet_ticks: [0; 16],
+            js_runtime_due_ms: 0,
             render_dirty: [RenderWork::None; 16],
             scroll_render_pending: false,
             last_scroll_input_ms: 0,
@@ -3742,6 +3755,12 @@ fn main() {
     schedule_active_webview_resize(50);
     state().start_nav_timer = ui_lib::set_timer(75, run_pending_start_navigation);
 
+    // Reclaim the setup stack if the driver is ready. Never wait for a GPU
+    // on startup. A late worker can finish while the first page uses the CPU.
+    #[cfg(target_os = "none")]
+    if let Some(worker) = paint_setup.as_mut() {
+        let _ = worker.try_join();
+    }
     crate::surf_log!("[surf] entering event loop");
     ui_lib::run();
     anyos_std::process::exit(0);

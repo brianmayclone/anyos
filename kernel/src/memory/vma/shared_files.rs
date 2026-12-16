@@ -1,0 +1,130 @@
+//! File backing follows the address space through fork, partial unmap,
+//! exec and exit. I/O uses a snapshot, never the VMA registry lock.
+
+use super::{PhysAddr, VMA_REGISTRY};
+use alloc::{string::String, sync::Arc, vec::Vec};
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+/// One reference per original mapping. Fork and split share the path.
+struct Backing(String, u64);
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+impl Drop for Backing {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Mapping {
+    pub addr: u64,
+    pub len: u64,
+    pub file_offset: u64,
+    backing: Arc<Backing>,
+}
+
+impl Mapping {
+    pub fn cookie(&self) -> u64 {
+        self.backing.1
+    }
+
+    pub fn path(&self) -> &str {
+        &self.backing.0
+    }
+}
+
+pub(crate) fn any() -> bool {
+    ACTIVE.load(Ordering::Acquire) != 0
+}
+
+pub(crate) fn register(pd: PhysAddr, addr: u64, len: u64, path: (String, u64), file_offset: u64) -> bool {
+    ACTIVE.fetch_add(1, Ordering::Release);
+    let backing = Arc::new(Backing(path.0, path.1));
+    let mut reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else {
+        return false;
+    };
+    if proc.files.try_reserve(1).is_err() {
+        return false;
+    }
+    proc.files.push(Mapping {
+        addr,
+        len,
+        file_offset,
+        backing,
+    });
+    true
+}
+
+/// Keep existing MAP_SHARED aliases coherent with positional writes on the
+/// same open description, even when the user mapping is read-only. No VFS
+/// operation may run under the registry or page table lock.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn mirror_write(pd: PhysAddr, cookie: u64, offset: u64, data: &[u8]) {
+    let reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter().find(|p| p.pd == pd) else { return };
+    for m in proc.files.iter().filter(|m| m.backing.1 == cookie) {
+        let mut start = offset.max(m.file_offset);
+        let end = offset.saturating_add(data.len() as u64).min(m.file_offset.saturating_add(m.len));
+        while start < end {
+            let addr = m.addr + (start - m.file_offset);
+            let len = (end - start).min(4096 - (addr & 4095)) as usize;
+            let pos = (start - offset) as usize;
+            crate::memory::virtual_mem::mirror_shared_page(addr, &data[pos..pos + len]);
+            start += len as u64;
+        }
+    }
+}
+
+pub(crate) fn snapshot(pd: PhysAddr, start: u64, end: u64) -> Vec<Mapping> {
+    let reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter().find(|p| p.pd == pd) else {
+        return Vec::new();
+    };
+    proc.files
+        .iter()
+        .filter(|m| m.addr < end && start < m.addr + m.len)
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn relocate(pd: PhysAddr, old: u64, new: u64, len: u64) {
+    let mut reg = VMA_REGISTRY.lock();
+    if let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) {
+        if let Some(mapping) = proc.files.iter_mut().find(|m| m.addr == old) {
+            mapping.addr = new;
+            mapping.len = len;
+        }
+    }
+}
+
+/// Remove a hole from the file registry before the virtual address is
+/// reused. Keeping a stale mapping would write unrelated anonymous data
+/// to the original file on the next msync or exit.
+pub(super) fn remove(files: &mut Vec<Mapping>, start: u64, end: u64) {
+    for i in (0..files.len()).rev() {
+        let mapping = &mut files[i];
+        let limit = mapping.addr + mapping.len;
+        if limit <= start || mapping.addr >= end {
+            continue;
+        }
+        if mapping.addr < start {
+            mapping.len = start - mapping.addr;
+            if end < limit {
+                let right = Mapping {
+                    addr: end,
+                    len: limit - end,
+                    file_offset: mapping.file_offset + end - mapping.addr,
+                    backing: mapping.backing.clone(),
+                };
+                files.push(right);
+            }
+        } else if end < limit {
+            mapping.file_offset += end - mapping.addr;
+            mapping.addr = end;
+            mapping.len = limit - end;
+        } else {
+            files.swap_remove(i);
+        }
+    }
+}

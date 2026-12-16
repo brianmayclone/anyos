@@ -3,11 +3,13 @@ use alloc::vec::Vec;
 
 use super::raster_utils::{
     alpha_blend, blit_image_scaled, cos_approx, darken_color, fill_dashed_buf,
-    fill_rounded_border_buf, fill_rounded_rect_buf, fit_contain_size, fit_cover_size,
+    fit_contain_size, fit_cover_size,
     interpolate_gradient_color, lighten_color, resolve_object_position_offset, sin_approx,
 };
 use super::{DrawCmd, DrawKind, ImageCache, MaskLayer, RoundedClip};
 use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal};
+
+mod spans;
 
 fn draw_ahem_string_buf(
     buf: *mut u32,
@@ -85,6 +87,20 @@ fn lerp_argb_premul(a: u32, b: u32, t: u32) -> u32 {
     let g = ((g_pm + out_a / 2) / out_a).min(255);
     let b = ((b_pm + out_a / 2) / out_a).min(255);
     (out_a << 24) | (r << 16) | (g << 8) | b
+}
+
+// Libfont emits straight ARGB. Isolated layers in the renderer use
+// premultiplied components, including anti-aliased glyph edges.
+fn premultiply_glyphs(cmd: &DrawCmd, pixels: &mut [u32]) {
+    if let DrawKind::Text { scale_x_percent: 100, font_id, .. } = &cmd.kind {
+        if crate::is_ahem_font_id(*font_id) { return; }
+        for pixel in pixels {
+            let alpha = *pixel >> 24;
+            if alpha < 255 {
+                *pixel = (alpha << 24) | (apply_alpha_to_argb(*pixel, alpha) & 0x00ff_ffff);
+            }
+        }
+    }
 }
 
 fn draw_scaled_text_buf(
@@ -171,35 +187,107 @@ fn synthetic_bold_passes(font_size: u16) -> i32 {
     }
 }
 
+/// Separable box filter with a sliding window. Each output pixel costs
+/// constant work, including for large CSS radii. Read only the current tile.
+pub(super) fn blur_backdrop(
+    images: &ImageCache,
+    cmd: &DrawCmd,
+    buf: *mut u32,
+    stride: u32,
+    height: u32,
+    tile_y: i32,
+    clip: (i32, i32, i32, i32),
+    radius: i32,
+    radii: [i32; 4],
+) {
+    let (x, y, w, h) = clip;
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = x.saturating_add(w).min(stride as i32);
+    let y1 = y.saturating_add(h).min(height as i32);
+    if buf.is_null() || x1 <= x0 || y1 <= y0 || radius < 1 { return; }
+    let top = (y0 - radius).max(0);
+    let bottom = y1.saturating_add(radius).min(height as i32);
+    let width = (x1 - x0) as usize;
+    let mut tmp = vec![0u32; width * (bottom - top) as usize];
+    // Four 16-bit lanes hold sums of up to 129 samples without overflow.
+    let unpack = |p: u32| {
+        (p & 0x00ff00ff) as u64 | (((p >> 8) & 0x00ff00ff) as u64) << 32
+    };
+    let average = |s: u64, n: i32| {
+        let c = |shift: u32| (((s >> shift) as u32 & 65535) + n as u32 / 2) / n as u32;
+        c(0) | c(32) << 8 | c(16) << 16 | c(48) << 24
+    };
+    // The full horizontal pass completes before the output is modified.
+    let pixels = unsafe { core::slice::from_raw_parts_mut(buf, stride as usize * height as usize) };
+    for row in top..bottom {
+        let base = row as usize * stride as usize;
+        let src = |col: i32| unpack(pixels[base + col as usize]);
+        let mut lo = (x0 - radius).max(0);
+        let mut hi = lo;
+        let mut sum = 0u64;
+        for col in x0..x1 {
+            while hi <= col + radius && hi < stride as i32 {
+                sum += src(hi);
+                hi += 1;
+            }
+            if lo < col - radius {
+                sum -= src(lo);
+                lo += 1;
+            }
+            tmp[(row - top) as usize * width + (col - x0) as usize] = average(sum, hi - lo);
+        }
+    }
+    for col in x0..x1 {
+        let src = |row: i32| unpack(tmp[(row - top) as usize * width + (col - x0) as usize]);
+        let mut lo = top;
+        let mut hi = top;
+        let mut sum = 0u64;
+        for row in y0..y1 {
+            while hi <= row + radius && hi < bottom {
+                sum += src(hi);
+                hi += 1;
+            }
+            if lo < row - radius {
+                sum -= src(lo);
+                lo += 1;
+            }
+            let doc_y = row + tile_y;
+            if !rounded_clips_contain(col, doc_y, &cmd.rounded_clips) { continue; }
+            let coverage = rounded_rect_coverage(col, doc_y, cmd.x, cmd.y, cmd.w, cmd.h, radii);
+            let weight = combined_mask_alpha(images, col, doc_y, &cmd.masks)
+                * cmd.opacity as u32 * coverage / (255 * 4);
+            let pixel = &mut pixels[row as usize * stride as usize + col as usize];
+            let blurred = average(sum, hi - lo);
+            *pixel = if weight == 255 { blurred } else { lerp_argb_premul(*pixel, blurred, weight) };
+        }
+    }
+}
+
 fn rasterize_draw_cmd_basic(
     images: &ImageCache,
     cmd: &DrawCmd,
     buf: *mut u32,
     stride: u32,
     buf_h: u32,
+    draw_x: i32,
     draw_y: i32,
     clip: (i32, i32, i32, i32),
 ) {
     match &cmd.kind {
+        DrawKind::BackdropBlur { .. } => return, // handled before scratch allocation
         DrawKind::Rect { color } => {
             fill_rect_buf(buf, stride, buf_h, clip.0, clip.1, clip.2, clip.3, *color);
         }
-        DrawKind::RoundedRect { color, radii } => {
-            fill_rounded_rect_buf(
-                buf, stride, buf_h, clip.0, clip.1, clip.2, clip.3, *color, *radii,
-            );
-        }
-        DrawKind::RoundedBorder {
-            color,
-            radii,
-            widths,
-        } => {
-            fill_rounded_border_buf(
-                buf, stride, buf_h, clip.0, clip.1, clip.2, clip.3, *color, *radii, *widths,
+        DrawKind::RoundedRect { .. } | DrawKind::RoundedBorder { .. } => {
+            // The clip can cut through a corner. Keep its radius anchored
+            // to the source box, as on the opacity and mask paths.
+            spans::paint_solid(
+                buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, &cmd.kind, None,
             );
         }
         DrawKind::Triangle { color, p0, p1, p2 } => {
-            fill_triangle_buf(buf, stride, buf_h, cmd.src_x, draw_y, *color, *p0, *p1, *p2);
+            fill_triangle_buf(buf, stride, buf_h, draw_x, draw_y, *color, *p0, *p1, *p2);
         }
         DrawKind::DashedLine {
             color,
@@ -210,6 +298,11 @@ fn rasterize_draw_cmd_basic(
             fill_dashed_buf(
                 buf, stride, buf_h, clip.0, clip.1, clip.2, clip.3, *color, *dash_len, *gap_len,
                 *vertical,
+            );
+        }
+        DrawKind::LinearGradient { angle_deg, stops } => {
+            fill_linear_gradient_buf(
+                buf, stride, buf_h, [draw_x, draw_y, cmd.src_w, cmd.src_h], clip, *angle_deg, stops,
             );
         }
         DrawKind::RadialGradient {
@@ -248,7 +341,7 @@ fn rasterize_draw_cmd_basic(
             {
                 eprintln!(
                     "[libwebview] paint text x={} y={} w={} h={} color=0x{:08x} font={} size={} text={:?}",
-                    cmd.src_x,
+                    draw_x,
                     draw_y,
                     cmd.src_w,
                     cmd.src_h,
@@ -260,14 +353,14 @@ fn rasterize_draw_cmd_basic(
             }
             if crate::is_ahem_font_id(*font_id) {
                 draw_ahem_string_buf(
-                    buf, stride, buf_h, cmd.src_x, draw_y, *color, *font_size, text,
+                    buf, stride, buf_h, draw_x, draw_y, *color, *font_size, text,
                 );
             } else if *scale_x_percent != 100 {
                 draw_scaled_text_buf(
                     buf,
                     stride,
                     buf_h,
-                    cmd.src_x,
+                    draw_x,
                     draw_y,
                     *color,
                     *font_id,
@@ -278,7 +371,7 @@ fn rasterize_draw_cmd_basic(
                 );
             } else {
                 libfont_client::draw_string_buf(
-                    buf, stride, buf_h, cmd.src_x, draw_y, *color, *font_id, *font_size, text,
+                    buf, stride, buf_h, draw_x, draw_y, *color, *font_id, *font_size, text,
                 );
                 if *synthetic_bold {
                     for offset in 1..=synthetic_bold_passes(*font_size) {
@@ -286,7 +379,7 @@ fn rasterize_draw_cmd_basic(
                             buf,
                             stride,
                             buf_h,
-                            cmd.src_x + offset,
+                            draw_x + offset,
                             draw_y,
                             *color,
                             *font_id,
@@ -314,15 +407,13 @@ fn rasterize_draw_cmd_basic(
                     buf,
                     stride,
                     buf_h,
-                    cmd.src_x,
+                    draw_x,
                     draw_y,
                     cmd.src_w,
                     cmd.src_h,
                     clip,
                     *radii,
-                    &entry.pixels,
-                    entry.width,
-                    entry.height,
+                    entry,
                     *object_fit,
                     *object_position_x,
                     *object_position_x_is_percent,
@@ -340,12 +431,16 @@ pub(super) fn rasterize_draw_cmd(
     buf: *mut u32,
     stride: u32,
     buf_h: u32,
+    tile_x_start: i32,
     tile_y_start: i32,
     draw_y: i32,
     clip: (i32, i32, i32, i32),
 ) {
     if cmd.rotations.is_empty() {
-        rasterize_draw_cmd_basic(images, cmd, buf, stride, buf_h, draw_y, clip);
+        // Masked commands paint into a cropped scratch buffer. Its origin
+        // differs on both axes, including for glyphs and scaled images.
+        let draw_x = cmd.src_x.saturating_sub(tile_x_start);
+        rasterize_draw_cmd_basic(images, cmd, buf, stride, buf_h, draw_x, draw_y, clip);
         return;
     }
 
@@ -366,6 +461,7 @@ pub(super) fn rasterize_draw_cmd(
         src_w: sw,
         src_h: sh,
         kind: match &cmd.kind {
+            DrawKind::BackdropBlur { .. } => return,
             DrawKind::Rect { color } => DrawKind::Rect { color: *color },
             DrawKind::RoundedRect { color, radii } => DrawKind::RoundedRect {
                 color: *color,
@@ -396,6 +492,10 @@ pub(super) fn rasterize_draw_cmd(
                 dash_len: *dash_len,
                 gap_len: *gap_len,
                 vertical: *vertical,
+            },
+            DrawKind::LinearGradient { angle_deg, stops } => DrawKind::LinearGradient {
+                angle_deg: *angle_deg,
+                stops: stops.clone(),
             },
             DrawKind::RadialGradient {
                 center_x,
@@ -463,51 +563,73 @@ pub(super) fn rasterize_draw_cmd(
         sw as u32,
         sh as u32,
         0,
+        0,
         (0, 0, sw, sh),
     );
+    premultiply_glyphs(cmd, &mut scratch);
 
     let (cx, cy, cw, ch) = clip;
     if cw <= 0 || ch <= 0 || buf.is_null() {
         return;
     }
 
-    unsafe {
-        for row in 0..ch {
-            let dst_row = cy + row;
-            if dst_row < 0 || dst_row >= buf_h as i32 {
-                continue;
-            }
-            let doc_y = tile_y_start + dst_row;
-            let dst_offset = dst_row as usize * stride as usize;
-            for col in 0..cw {
-                let doc_x = cx + col;
-                let mut sx = doc_x as f32 + 0.5;
-                let mut sy = doc_y as f32 + 0.5;
-                for rot in cmd.rotations.iter().rev() {
-                    let rad = rot.angle_deg100 as f32 / 100.0 * core::f32::consts::PI / 180.0;
-                    let sin = sin_approx(rad);
-                    let cos = cos_approx(rad);
-                    let dx = sx - rot.origin_x as f32;
-                    let dy = sy - rot.origin_y as f32;
-                    sx = rot.origin_x as f32 + dx * cos + dy * sin;
-                    sy = rot.origin_y as f32 - dx * sin + dy * cos;
+    let x0 = cx.max(0);
+    let y0 = cy.max(0);
+    let x1 = cx.saturating_add(cw).min(stride as i32);
+    let y1 = cy.saturating_add(ch).min(buf_h as i32);
+    if x0 >= x1 || y0 >= y1 { return; }
+    // Compute rotation coefficients once per command instead of doing two
+    // trigonometric evaluations per pixel and per nested rotation.
+    let turns: Vec<_> = cmd.rotations.iter().map(|rot| {
+        let rad = rot.angle_deg100 as f32 / 100.0 * core::f32::consts::PI / 180.0;
+        (rot.origin_x as f32, rot.origin_y as f32, sin_approx(rad), cos_approx(rad))
+    }).collect();
+    let cpu = |dest: *mut u32, pitch: u32| unsafe {
+        for row in 0..(y1-y0) {
+            for col in 0..(x1-x0) {
+                let mut sx = (tile_x_start + x0 + col) as f32 + 0.5;
+                let mut sy = (tile_y_start + y0 + row) as f32 + 0.5;
+                for &(ox, oy, sin, cos) in turns.iter().rev() {
+                    let dx = sx - ox;
+                    let dy = sy - oy;
+                    sx = ox + dx * cos + dy * sin;
+                    sy = oy - dx * sin + dy * cos;
                 }
-
                 let src_x = floor_f32(sx) - cmd.src_x;
                 let src_y = floor_f32(sy) - cmd.src_y;
-                if src_x < 0 || src_y < 0 || src_x >= sw || src_y >= sh {
-                    continue;
-                }
+                if src_x < 0 || src_y < 0 || src_x >= sw || src_y >= sh { continue; }
                 let src = scratch[src_y as usize * sw as usize + src_x as usize];
-                if (src >> 24) == 0 {
-                    continue;
+                if src >> 24 != 0 {
+                    let pixel = dest.add(row as usize * pitch as usize + col as usize);
+                    *pixel = src_over(src, *pixel);
                 }
-                let idx = dst_offset + doc_x as usize;
-                let prev = *buf.add(idx);
-                *buf.add(idx) = src_over(src, prev);
             }
         }
+    };
+    #[cfg(target_os = "none")]
+    if (x1-x0) as i64 * (y1-y0) as i64 >= 65536 {
+        let quad = [[0.,0.], [1.,0.], [0.,1.], [1.,1.]].map(|[u,v]| {
+            let mut px = cmd.src_x as f32 + u * sw as f32;
+            let mut py = cmd.src_y as f32 + v * sh as f32;
+            for &(ox, oy, sin, cos) in &turns {
+                // Invert the exact approximate CPU matrix. Its determinant
+                // is close to, but not necessarily equal to, one.
+                let inv = 1.0 / (cos * cos + sin * sin);
+                let dx = px - ox;
+                let dy = py - oy;
+                px = ox + (dx * cos - dy * sin) * inv;
+                py = oy + (dx * sin + dy * cos) * inv;
+            }
+            let x = (px - (tile_x_start + x0) as f32) / (x1-x0) as f32;
+            let y = (py - (tile_y_start + y0) as f32) / (y1-y0) as f32;
+            [2. * x - 1., 1. - 2. * y, u, v]
+        });
+        let dest = unsafe { core::slice::from_raw_parts_mut(buf, stride as usize * buf_h as usize) };
+        let brush = super::gpu::Brush::Transform { pixels: &scratch, size: [sw as u32, sh as u32], quad };
+        if super::gpu::paint(dest, stride as usize, [x0, y0, x1, y1], brush, cpu) { return; }
     }
+    cpu(unsafe { buf.add(y0 as usize * stride as usize + x0 as usize) }, stride);
+
 }
 
 pub(super) fn rasterize_masked_cmd(
@@ -520,6 +642,16 @@ pub(super) fn rasterize_masked_cmd(
     tile_y_start: i32,
     clip: (i32, i32, i32, i32),
 ) {
+    // A solid primitive under uniform opacity needs neither a scratch
+    // surface nor a second traversal. Spatial masks and transformed shapes
+    // still require the generic compositing path.
+    if cmd.rotations.is_empty() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+        && spans::paint_solid(
+            buf, stride, buf_h, (cmd.x, draw_y, cmd.w, cmd.h), clip, &cmd.kind, Some(cmd.opacity),
+        )
+    {
+        return;
+    }
     let (cx, cy, cw, ch) = clip;
     if cw <= 0 || ch <= 0 || stride == 0 || buf_h == 0 {
         return;
@@ -544,10 +676,14 @@ pub(super) fn rasterize_masked_cmd(
         scratch.as_mut_ptr(),
         clipped_w as u32,
         clipped_h as u32,
+        clipped_x0,
         tile_y_start + clipped_y0,
         draw_y - clipped_y0,
         (cmd.x - clipped_x0, draw_y - clipped_y0, cmd.w, cmd.h),
     );
+    if cmd.rotations.is_empty() {
+        premultiply_glyphs(cmd, &mut scratch);
+    }
     composite_masked_scratch(
         images,
         buf,
@@ -605,10 +741,14 @@ fn composite_masked_scratch(
                 }
                 let doc_x = x + col;
                 let doc_y = tile_y_start + dst_row;
-                if !rounded_clips_contain(doc_x, doc_y, rounded_clips) {
-                    continue;
+                let mut coverage = 4;
+                for clip in rounded_clips {
+                    let (x, y, w, h) = clip.rect;
+                    coverage = coverage.min(rounded_rect_coverage(doc_x, doc_y, x, y, w, h, clip.radii));
+                    if coverage == 0 { break; }
                 }
-                let mask_a = combined_mask_alpha(images, doc_x, doc_y, masks);
+                if coverage == 0 { continue; }
+                let mask_a = combined_mask_alpha(images, doc_x, doc_y, masks) * coverage / 4;
                 if mask_a == 0 {
                     continue;
                 }
@@ -650,7 +790,7 @@ fn rounded_clips_contain(doc_x: i32, doc_y: i32, clips: &[RoundedClip]) -> bool 
     true
 }
 
-fn rounded_clip_contains(clip: RoundedClip, doc_x: i32, doc_y: i32) -> bool {
+pub(super) fn rounded_clip_contains(clip: RoundedClip, doc_x: i32, doc_y: i32) -> bool {
     let (x, y, w, h) = clip.rect;
     if w <= 0 || h <= 0 || doc_x < x || doc_y < y || doc_x >= x + w || doc_y >= y + h {
         return false;
@@ -867,8 +1007,11 @@ fn gradient_position(angle_deg: &i32, x: i32, y: i32, w: i32, h: i32) -> i32 {
 }
 
 fn apply_alpha_to_argb(color: u32, alpha: u32) -> u32 {
-    let a = ((color >> 24) & 0xFF) * alpha / 255;
-    (color & 0x00FFFFFF) | (a << 24)
+    // Scratch pixels are premultiplied. Both opacity and masks attenuate
+    // all four channels before the source-over operation.
+    let scale = |c: u32| ((c & 255) * alpha + 127) / 255;
+    (scale(color >> 24) << 24) | (scale(color >> 16) << 16)
+        | (scale(color >> 8) << 8) | scale(color)
 }
 
 fn src_over(src: u32, dst: u32) -> u32 {
@@ -1041,11 +1184,144 @@ pub(super) fn fill_rect_buf(
                     let r = (sr * alpha + dr * inv_a) / 255;
                     let g = (sg * alpha + dg * inv_a) / 255;
                     let b = (sb * alpha + db * inv_a) / 255;
-                    *ptr.add(i) = 0xFF000000 | (r << 16) | (g << 8) | b;
+                    *ptr.add(i) = ((alpha + (dst >> 24) * inv_a / 255) << 24) | (r << 16) | (g << 8) | b;
                 }
             }
         }
     }
+}
+
+/// Paint only the clipped portion, projecting in the original CSS box.
+/// A gradient contributes one command even on pages with very tall panels.
+fn fill_linear_gradient_buf(
+    buf: *mut u32,
+    stride: u32,
+    buf_h: u32,
+    [x, y, w, h]: [i32; 4],
+    (cx, cy, cw, ch): (i32, i32, i32, i32),
+    angle: i32,
+    stops: &[crate::style::GradientStop],
+) {
+    if buf.is_null() || w <= 0 || h <= 0 || stops.len() < 2 {
+        return;
+    }
+    let x0 = cx.max(x).max(0);
+    let y0 = cy.max(y).max(0);
+    let x1 = cx
+        .saturating_add(cw)
+        .min(x.saturating_add(w))
+        .min(stride as i32);
+    let y1 = cy
+        .saturating_add(ch)
+        .min(y.saturating_add(h))
+        .min(buf_h as i32);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let angle = angle.rem_euclid(360);
+    let opaque = stops.iter().all(|s| s.color >> 24 == 255);
+    let width = (x1 - x0) as usize;
+    if angle % 90 == 0 {
+        // Preserve the established integer rounding at sharp stops.
+        let sample = |pos: i32, len: i32| {
+            let t = ((pos as i64 * 10000 + len as i64 / 2) / len as i64) as i32;
+            let t = if angle == 270 || angle == 0 {
+                10000 - t
+            } else {
+                t
+            };
+            interpolate_gradient_color(stops, t)
+        };
+        if angle == 0 || angle == 180 {
+            for py in y0..y1 {
+                fill_rect_buf(
+                    buf,
+                    stride,
+                    buf_h,
+                    x0,
+                    py,
+                    width as i32,
+                    1,
+                    sample(py - y, h),
+                );
+            }
+        } else {
+            let line: Vec<_> = (x0..x1).map(|px| sample(px - x, w)).collect();
+            for py in y0..y1 {
+                let row = unsafe { buf.add(py as usize * stride as usize + x0 as usize) };
+                if opaque {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(line.as_ptr(), row, width);
+                    }
+                } else {
+                    for (i, &color) in line.iter().enumerate() {
+                        unsafe {
+                            blend_pixel(row.add(i), color);
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+    // CSS zero degrees points up. Project both axes onto the gradient
+    // direction with the two extreme corners at the first and last stops.
+    let radians = (angle as f32 - 90.0).to_radians();
+    let dx = cos_approx(radians);
+    let dy = sin_approx(radians);
+    let length = (dx.abs() * w as f32 + dy.abs() * h as f32).max(1.0);
+    let (du, dv) = (dx / length, dy / length);
+    let u = |px: i32, py: i32| {
+        0.5 + ((px - x) as f32 - w as f32 * 0.5) * du + ((py - y) as f32 - h as f32 * 0.5) * dv
+    };
+    // Small fills and narrow transitions retain exact stop positions.
+    // Large smooth gradients use the same nearest-sampled ramp on both paths.
+    const SAMPLES: usize = 4096;
+    let use_ramp = width * (y1 - y0) as usize >= 16384
+        && stops
+            .windows(2)
+            .all(|p| p[1].position.saturating_sub(p[0].position) >= 128);
+    let ramp: Vec<u32> = if use_ramp {
+        (0..SAMPLES)
+            .map(|i| interpolate_gradient_color(stops, ((2 * i + 1) * 5000 / SAMPLES) as i32))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let cpu = |dst: *mut u32, pitch: u32| {
+        for py in y0..y1 {
+            let row = unsafe { dst.add((py - y0) as usize * pitch as usize) };
+            let start = u(x0, py) + (du + dv) * 0.5;
+            for i in 0..width {
+                let pos = start + i as f32 * du;
+                let color = if use_ramp {
+                    ramp[((pos * SAMPLES as f32) as usize).min(SAMPLES - 1)]
+                } else {
+                    interpolate_gradient_color(stops, (pos * 10000.0) as i32)
+                };
+                unsafe {
+                    blend_pixel(row.add(i), color);
+                }
+            }
+        }
+    };
+    #[cfg(target_os = "none")]
+    if use_ramp && width * (y1 - y0) as usize >= 65536 {
+        let dest =
+            unsafe { core::slice::from_raw_parts_mut(buf, stride as usize * buf_h as usize) };
+        let brush = super::gpu::Brush::Linear {
+            ramp: &ramp,
+            uv: [u(x0, y0), u(x1, y0), u(x0, y1), u(x1, y1)],
+            opaque,
+        };
+        if super::gpu::paint(dest, stride as usize, [x0, y0, x1, y1], brush, cpu) {
+            return;
+        }
+    }
+    cpu(
+        unsafe { buf.add(y0 as usize * stride as usize + x0 as usize) },
+        stride,
+    );
 }
 
 fn fill_radial_gradient_buf(
@@ -1087,19 +1363,29 @@ fn fill_radial_gradient_buf(
     }
     let radius = isqrt_i64(radius_sq).max(1);
 
-    unsafe {
+    let cpu = |dest: *mut u32, pitch: u32| unsafe {
         for py in y0..y1 {
             let dy = (py - cy) as i64;
-            let row = buf.add(py as usize * stride as usize);
+            let row = dest.add((py-y0) as usize * pitch as usize);
             for px in x0..x1 {
                 let dx = (px - cx) as i64;
                 let dist = isqrt_i64(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)));
                 let t = ((dist.saturating_mul(10000)) / radius).min(10000) as i32;
                 let color = interpolate_gradient_color(stops, t);
-                blend_pixel(row.add(px as usize), color);
+                blend_pixel(row.add((px-x0) as usize), color);
             }
         }
+    };
+    #[cfg(target_os = "none")]
+    if (x1-x0) as i64 * (y1-y0) as i64 >= 65536 {
+        let dest = unsafe { core::slice::from_raw_parts_mut(buf, stride as usize * buf_h as usize) };
+        let brush = super::gpu::Brush::Radial {
+            center: [cx-x0, cy-y0], radius: radius as usize, stops
+        };
+        if super::gpu::paint(dest, stride as usize, [x0, y0, x1, y1], brush, cpu) { return; }
     }
+    cpu(unsafe { buf.add(y0 as usize * stride as usize + x0 as usize) }, stride);
+
 }
 
 fn fill_conic_gradient_buf(
@@ -1146,8 +1432,18 @@ fn isqrt_i64(n: i64) -> i64 {
     if n <= 0 {
         return 0;
     }
+    // SSE2 is guaranteed by the x86-64 ABI. In this range the nearest
+    // representable double cannot round across an integer boundary.
+    #[cfg(target_arch = "x86_64")]
+    if n < (1 << 48) {
+        unsafe {
+            use core::arch::x86_64::{_mm_cvtsd_f64, _mm_set_sd, _mm_sqrt_sd};
+            let v = _mm_set_sd(n as f64);
+            return _mm_cvtsd_f64(_mm_sqrt_sd(v, v)) as i64;
+        }
+    }
     let mut x = n;
-    let mut y = (x + 1) / 2;
+    let mut y = 1 + (x - 1) / 2;
     while y < x {
         x = y;
         y = (x + n / x) / 2;
@@ -1236,7 +1532,7 @@ unsafe fn blend_pixel(ptr: *mut u32, color: u32) {
         let r = (sr * alpha + dr * inv_a) / 255;
         let g = (sg * alpha + dg * inv_a) / 255;
         let b = (sb * alpha + db * inv_a) / 255;
-        *ptr = 0xFF000000 | (r << 16) | (g << 8) | b;
+        *ptr = ((alpha + (dst >> 24) * inv_a / 255) << 24) | (r << 16) | (g << 8) | b;
     }
 }
 
@@ -1302,7 +1598,7 @@ fn fill_triangle_buf(
                     *buf.add(idx) = color;
                 } else if alpha > 0 {
                     let dst = *buf.add(idx);
-                    *buf.add(idx) = src_over(color, dst);
+                    *buf.add(idx) = blend_src_over(dst, color);
                 }
             }
         }
@@ -1369,7 +1665,7 @@ fn blit_image_buf(
                     let r = (((pixel >> 16) & 0xFF) * alpha + ((dst >> 16) & 0xFF) * inv_a) / 255;
                     let g = (((pixel >> 8) & 0xFF) * alpha + ((dst >> 8) & 0xFF) * inv_a) / 255;
                     let b = ((pixel & 0xFF) * alpha + (dst & 0xFF) * inv_a) / 255;
-                    *buf.add(dst_idx) = 0xFF000000 | (r << 16) | (g << 8) | b;
+                    *buf.add(dst_idx) = ((alpha + (dst >> 24) * inv_a / 255) << 24) | (r << 16) | (g << 8) | b;
                 }
             }
         }
@@ -1386,10 +1682,9 @@ pub(super) fn blit_image_buf_clipped(
     dh: i32,
     clip: (i32, i32, i32, i32),
     radii: [i32; 4],
-    src: &[u32],
-    src_w: u32,
-    src_h: u32,
+    image: &super::ImageEntry,
 ) {
+    let (src, src_w, src_h) = (&image.pixels, image.width, image.height);
     if dw <= 0 || dh <= 0 || src.is_empty() || src_w == 0 || src_h == 0 || buf.is_null() {
         return;
     }
@@ -1404,47 +1699,87 @@ pub(super) fn blit_image_buf_clipped(
         return;
     }
 
-    unsafe {
+    let radius = radii.iter().copied().max().unwrap_or(0)
+        .clamp(0, dw.min(dh).saturating_add(1) / 2);
+    let cpu = |dest: *mut u32, pitch: u32| unsafe {
+        // The source columns are identical for every row of this tile.
+        // Precompute the mapping once for scaled image draws.
+        let columns = if dw == src_w as i32 {
+            Vec::new()
+        } else {
+            (x0..x1).map(|col| ((col - dx) as u64 * src_w as u64 / dw as u64) as usize).collect()
+        };
         for row in y0..y1 {
             let sy = ((row - dy) as u64 * src_h as u64 / dh as u64) as usize;
-            if sy >= src_h as usize {
-                continue;
+            let start = sy * src_w as usize;
+            let Some(source) = src.get(start..start + src_w as usize) else { continue; };
+            let output = core::slice::from_raw_parts_mut(
+                dest.add((row - y0) as usize * pitch as usize), (x1-x0) as usize);
+            // The center has full coverage, including all rows between
+            // the corners. Only the two edge spans need subpixel tests.
+            let (left, right) = if (row - dy).min(dh - 1 - (row - dy)) >= radius {
+                (0, output.len())
+            } else {
+                let left = (dx + radius).clamp(x0, x1);
+                let right = (dx + dw - radius).clamp(left, x1);
+                ((left - x0) as usize, (right - x0) as usize)
+            };
+            let (start, remaining) = output.split_at_mut(left);
+            let (middle, end) = remaining.split_at_mut(right - left);
+            let origin = (x0 - dx) as usize;
+            if image.opaque {
+                if columns.is_empty() {
+                    middle.copy_from_slice(&source[origin + left..origin + right]);
+                } else {
+                    for (dst, &x) in middle.iter_mut().zip(&columns[left..right]) {
+                        *dst = source[x];
+                    }
+                }
+            } else {
+                for (offset, dst) in middle.iter_mut().enumerate() {
+                    let i = left + offset;
+                    let sx = if columns.is_empty() { origin + i } else { columns[i] };
+                    blend_pixel(dst, source[sx]);
+                }
             }
-            let dst_offset = row as usize * stride as usize;
-            let src_row = sy * src_w as usize;
-            for col in x0..x1 {
-                let coverage = rounded_rect_coverage(col, row, dx, dy, dw, dh, radii);
-                if coverage == 0 {
-                    continue;
-                }
-                let sx = ((col - dx) as u64 * src_w as u64 / dw as u64) as usize;
-                if sx >= src_w as usize {
-                    continue;
-                }
-                let src_idx = src_row + sx;
-                if src_idx >= src.len() {
-                    continue;
-                }
-                let pixel = src[src_idx];
-                let alpha = ((pixel >> 24) & 0xFF) * coverage / 4;
-                let dst_idx = dst_offset + col as usize;
-                if alpha >= 255 {
-                    *buf.add(dst_idx) = pixel;
-                } else if alpha > 0 {
-                    let dst = *buf.add(dst_idx);
-                    let inv_a = 255 - alpha;
-                    let r = (((pixel >> 16) & 0xFF) * alpha + ((dst >> 16) & 0xFF) * inv_a) / 255;
-                    let g = (((pixel >> 8) & 0xFF) * alpha + ((dst >> 8) & 0xFF) * inv_a) / 255;
-                    let b = ((pixel & 0xFF) * alpha + (dst & 0xFF) * inv_a) / 255;
-                    *buf.add(dst_idx) = 0xFF000000 | (r << 16) | (g << 8) | b;
+            for (base, edge) in [(0, start), (right, end)] {
+                for (offset, dst) in edge.iter_mut().enumerate() {
+                    let i = base + offset;
+                    let coverage = rounded_rect_coverage(i as i32 + x0, row, dx, dy, dw, dh, radii);
+                    if coverage == 0 { continue; }
+                    let sx = if columns.is_empty() { origin + i } else { columns[i] };
+                    let pixel = source[sx];
+                    let alpha = (pixel >> 24) * coverage / 4;
+                    blend_pixel(dst, (pixel & 0x00ff_ffff) | (alpha << 24));
                 }
             }
         }
+    };
+    #[cfg(target_os = "none")]
+    if radius == 0 && !image.opaque
+        && (x1-x0) as i64 * (y1-y0) as i64 >= 65536
+        && dw <= 4096 && dh <= 4096
+    {
+        let brush = super::gpu::Brush::Image {
+            image,
+            offset: [x0-dx, y0-dy],
+            size: [dw,dh],
+        };
+        let dest = unsafe { core::slice::from_raw_parts_mut(buf, stride as usize * buf_h as usize) };
+        if super::gpu::paint(dest, stride as usize, [x0, y0, x1, y1], brush, cpu) { return; }
     }
+    cpu(unsafe { buf.add(y0 as usize * stride as usize + x0 as usize) }, stride);
+
 }
 
 fn rounded_rect_coverage(px: i32, py: i32, x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> u32 {
-    if radii.iter().all(|r| *r <= 0) {
+    let u = px.saturating_sub(x);
+    let v = py.saturating_sub(y);
+    if u < 0 || v < 0 || u >= w || v >= h {
+        return 0;
+    }
+    let r = radii.iter().copied().max().unwrap_or(0).clamp(0, w.min(h).saturating_add(1) / 2);
+    if u.min(w - 1 - u) >= r || v.min(h - 1 - v) >= r {
         return 4;
     }
     let samples = [(25, 25), (75, 25), (25, 75), (75, 75)];
@@ -1513,6 +1848,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn integer_distance_rounds_down_at_perfect_squares() {
+        for root in [1i64, 2, 31, 255, 1024, 4095, 16_777_215, 16_777_216, 3_037_000_499] {
+            assert_eq!(isqrt_i64(root * root - 1), root - 1);
+            assert_eq!(isqrt_i64(root * root), root);
+            assert_eq!(isqrt_i64(root * root + 1), root);
+        }
+        assert_eq!(isqrt_i64(i64::MAX), 3_037_000_499);
+    }
+
+    #[test]
+    fn scaled_image_crop_matches_nearest_reference_after_replacement() {
+        let mut images = ImageCache::new();
+        let mut prior_revision = 0;
+        for alpha in [255u32, 132, 0, 255] {
+            let source: Vec<u32> = (0..35).map(|i| (alpha << 24) | i * 0x020407).collect();
+            images.add("asset".into(), source, 7, 5);
+            let image = images.get_ref("asset").unwrap();
+            assert_ne!(image.revision, prior_revision);
+            assert_eq!(image.opaque, alpha == 255);
+            prior_revision = image.revision;
+            for width in [7, 14, 17] {
+                let mut buf = vec![0xff5b0d27; 17 * 12];
+                let mut expected = buf.clone();
+                for y in 1usize..7 {
+                    for x in 2usize..12.min(width - 1) {
+                        let sx = (x + 1) * 7 / width;
+                        let sy = (y + 3) * 5 / 12;
+                        let dst = &mut expected[y * 17 + x];
+                        *dst = blend_src_over(*dst, image.pixels[sy * 7 + sx]);
+                    }
+                }
+                blit_image_buf_clipped(buf.as_mut_ptr(), 17, 12, -1, -3,
+                    width as i32, 12, (2,1,10,6), [0; 4], image);
+                assert_eq!(buf, expected);
+            }
+        }
+    }
+
+    #[test]
     fn masked_raster_clip_does_not_write_past_right_edge() {
         let images = ImageCache::new();
         let cmd = DrawCmd {
@@ -1552,3 +1926,6 @@ mod tests {
         assert!(buf[900..].iter().all(|&px| px == 0x12345678));
     }
 }
+
+#[cfg(all(test, feature = "host"))]
+mod span_tests;

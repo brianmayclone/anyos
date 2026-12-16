@@ -15,7 +15,7 @@ use super::http;
 /// `fetch(url, options)` — performs HTTP request, returns a Promise-like result.
 ///
 /// Since our Promise implementation is synchronous, the request is made
-/// immediately via `__http_request` and wrapped in an internal Promise. Do not
+/// immediately via the HTTP bridge and wrapped in an internal Promise. Do not
 /// call the page-visible `Promise.resolve` here: sites may wrap or replace it,
 /// while native browser APIs still return engine-created promises.
 pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -45,45 +45,55 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("GET")
     };
 
-    let body = if let JsValue::Object(_) = &options {
-        let b = options.get_property("body").to_js_string();
-        if b == "undefined" {
-            String::new()
-        } else {
-            b
-        }
-    } else if let JsValue::Object(_) = &input {
-        request_property_string(&input, "__body", "")
-    } else {
-        String::new()
-    };
-
-    let headers_str = String::from("{}");
-
-    // Perform the request.
-    let result = http::http_request(
-        vm,
-        &[
-            JsValue::String(method),
-            JsValue::String(url.clone()),
-            JsValue::String(headers_str),
-            JsValue::String(body),
-        ],
-    );
-
-    let status = result.get_property("status").to_number();
-    let status_text = result.get_property("statusText").to_js_string();
-    let resp_body = result.get_property("body").to_js_string();
-
-    if status > 0.0 {
-        // Build Response object.
-        let response = make_response(status, &status_text, &url, &resp_body);
-
-        native_promise::promise_resolve(vm, &[response])
-    } else {
-        let err = JsValue::String(String::from("Network request failed"));
-        native_promise::promise_reject(vm, &[err])
+    let raw = request_body_value(&input, &options);
+    if method.eq_ignore_ascii_case("GET") && !raw.is_nullish() {
+        let err = vm.make_type_error("GET request cannot have a body");
+        return native_promise::promise_reject(vm, &[err]);
     }
+    let body = http::Body::from_js(&raw);
+    let mut headers = options.get_property("headers");
+    if headers.is_undefined() {
+        headers = input.get_property("headers");
+    }
+    let option = |key, fallback| {
+        request_property_string(
+            &options,
+            key,
+            &request_property_string(&input, key, fallback),
+        )
+    };
+    let mode = option("mode", "cors");
+    let reply = http::http_request(
+        vm,
+        http::RequestOptions {
+            method,
+            url,
+            body,
+            headers: &headers,
+            mode: &mode,
+            include_credentials: option("credentials", "same-origin") == "include",
+            allow_cache: headers.is_undefined() && option("cache", "default") == "default",
+        },
+    );
+    let Some(reply) = reply else {
+        let err = vm.make_type_error("Network request failed");
+        return native_promise::promise_reject(vm, &[err]);
+    };
+    // HTTP errors such as 404 have valid responses. Network and CORS errors
+    // above reject. Opaque responses resolve, exposing neither status nor body.
+    let response = make_response(
+        reply.response.status as f64,
+        &reply.response.status_text,
+        &reply.url,
+        &reply.response.body,
+    );
+    response.set_property("type".into(), JsValue::String(reply.kind.into()));
+    let headers = JsValue::new_object();
+    for (name, value) in reply.response.headers {
+        append_header(&headers, name.to_ascii_lowercase(), value);
+    }
+    response.set_property("headers".into(), native_headers_ctor(vm, &[headers]));
+    native_promise::promise_resolve(vm, &[response])
 }
 
 fn request_property_string(obj: &JsValue, key: &str, default: &str) -> String {
@@ -119,8 +129,12 @@ pub fn make_request_constructor() -> JsValue {
         if let Some(proto_obj) = func.borrow().prototype.clone() {
             let mut proto = proto_obj.borrow_mut();
             proto.set(String::from("clone"), native_fn("clone", request_clone));
-            proto.set(String::from("text"), native_fn("text", request_text));
-            proto.set(String::from("json"), native_fn("json", request_json));
+            proto.set(String::from("text"), native_fn("text", resp_text));
+            proto.set(
+                String::from("arrayBuffer"),
+                native_fn("arrayBuffer", body_array_buffer),
+            );
+            proto.set(String::from("json"), native_fn("json", resp_json));
         }
     }
     ctor
@@ -157,6 +171,24 @@ pub fn make_response_constructor() -> JsValue {
     ctor
 }
 
+fn request_body_value(input: &JsValue, init: &JsValue) -> JsValue {
+    let value = init.get_property("body");
+    if value.is_nullish() {
+        input.get_property("__body")
+    } else {
+        value
+    }
+}
+
+fn snapshot_buffer(vm: &mut Vm, bytes: &[u8]) -> JsValue {
+    use libjs::vm::native_typed_array::{create_arraybuffer, get_buffer};
+    let buffer = create_arraybuffer(vm, bytes.len());
+    if let Some(data) = get_buffer(&buffer) {
+        data.borrow_mut().copy_from_slice(bytes);
+    }
+    buffer
+}
+
 /// `new Request(input, init)`.
 pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.get(0).cloned().unwrap_or(JsValue::Undefined);
@@ -173,57 +205,54 @@ pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         init_method
     };
-    let init_body = request_property_string(&init, "body", "");
-    let body = if init_body.is_empty() {
-        request_property_string(&input, "__body", "")
+    let mut headers_init = init.get_property("headers");
+    if headers_init.is_undefined() {
+        headers_init = input.get_property("headers");
+    }
+    let headers = native_headers_ctor(_vm, &[headers_init]);
+    let raw = request_body_value(&input, &init);
+    let body = if raw.is_nullish() {
+        JsValue::Null
     } else {
-        init_body
+        let body = http::Body::from_js(&raw);
+        let fields = headers.get_property("_headers");
+        if let Some(mime) = body
+            .content_type
+            .filter(|_| fields.get_property("content-type").is_undefined())
+        {
+            append_header(&fields, "content-type".into(), mime);
+        }
+        snapshot_buffer(_vm, &body.bytes)
     };
-    let headers_init = if let JsValue::Object(_) = &init {
-        init.get_property("headers")
-    } else if let JsValue::Object(_) = &input {
-        input.get_property("headers")
-    } else {
-        JsValue::Undefined
-    };
+    let option =
+        |key, fallback| request_option(&init, key, &request_property_string(&input, key, fallback));
 
     let mut obj = JsObject::new();
     obj.set(String::from("method"), JsValue::String(method));
     obj.set(String::from("url"), JsValue::String(base_url));
-    obj.set(String::from("__body"), JsValue::String(body));
+    obj.set(String::from("__body"), body);
     obj.set(String::from("bodyUsed"), JsValue::Bool(false));
-    obj.set(
-        String::from("cache"),
-        request_option(&init, "cache", "default"),
-    );
+    obj.set(String::from("cache"), option("cache", "default"));
     obj.set(
         String::from("credentials"),
-        request_option(&init, "credentials", "same-origin"),
+        option("credentials", "same-origin"),
     );
     obj.set(String::from("destination"), JsValue::String(String::new()));
-    obj.set(
-        String::from("integrity"),
-        request_option(&init, "integrity", ""),
-    );
+    obj.set(String::from("integrity"), option("integrity", ""));
     obj.set(String::from("keepalive"), JsValue::Bool(false));
-    obj.set(String::from("mode"), request_option(&init, "mode", "cors"));
-    obj.set(
-        String::from("redirect"),
-        request_option(&init, "redirect", "follow"),
-    );
-    obj.set(
-        String::from("referrer"),
-        request_option(&init, "referrer", "about:client"),
-    );
+    obj.set(String::from("mode"), option("mode", "cors"));
+    obj.set(String::from("redirect"), option("redirect", "follow"));
+    obj.set(String::from("referrer"), option("referrer", "about:client"));
     obj.set(String::from("signal"), request_signal(&init));
-    obj.set(
-        String::from("headers"),
-        native_headers_ctor(_vm, &[headers_init]),
-    );
+    obj.set(String::from("headers"), headers);
     set_request_instance_prototype(_vm, &mut obj);
     obj.set(String::from("clone"), native_fn("clone", request_clone));
-    obj.set(String::from("text"), native_fn("text", request_text));
-    obj.set(String::from("json"), native_fn("json", request_json));
+    obj.set(String::from("text"), native_fn("text", resp_text));
+    obj.set(
+        String::from("arrayBuffer"),
+        native_fn("arrayBuffer", body_array_buffer),
+    );
+    obj.set(String::from("json"), native_fn("json", resp_json));
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
@@ -252,17 +281,10 @@ fn request_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     native_request_ctor(vm, &[vm.current_this.clone()])
 }
 
-fn request_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let body = if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow().get("__body")
-    } else {
-        JsValue::String(String::new())
-    };
-    wrap_promise_resolve(vm, body)
-}
-
-fn request_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    resp_json(vm, _args)
+fn body_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let bytes = http::Body::from_js(&vm.current_this.get_property("__body")).bytes;
+    let buffer = snapshot_buffer(vm, &bytes);
+    wrap_promise_resolve(vm, buffer)
 }
 
 /// `new Response(body, init)`.
@@ -348,29 +370,30 @@ fn make_response(status: f64, status_text: &str, url: &str, body: &str) -> JsVal
     obj.set(String::from("blob"), native_fn("blob", resp_text));
     obj.set(
         String::from("arrayBuffer"),
-        native_fn("arrayBuffer", resp_text),
+        native_fn("arrayBuffer", body_array_buffer),
     );
     obj.set(String::from("clone"), native_fn("clone", resp_clone));
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
-fn resp_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let body = if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow().get("__body")
+fn body_text(vm: &Vm) -> String {
+    let raw = vm.current_this.get_property("__body");
+    if let Some(buf) = libjs::vm::native_typed_array::get_buffer(&raw) {
+        String::from_utf8_lossy(&buf.borrow()).into_owned()
+    } else if raw.is_nullish() {
+        String::new()
     } else {
-        JsValue::String(String::new())
-    };
-    // Wrap in Promise.resolve.
-    wrap_promise_resolve(vm, body)
+        raw.to_js_string()
+    }
+}
+
+fn resp_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    wrap_promise_resolve(vm, JsValue::String(body_text(vm)))
 }
 
 fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let body_str = if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow().get("__body").to_js_string()
-    } else {
-        String::new()
-    };
+    let body_str = body_text(vm);
     // Parse JSON using the global JSON.parse.
     let json_obj = vm.get_global("JSON");
     let parse_fn = json_obj.get_property("parse");
@@ -395,36 +418,97 @@ fn wrap_promise_resolve(vm: &mut Vm, val: JsValue) -> JsValue {
     native_promise::promise_resolve(vm, &[val])
 }
 
+pub(super) fn header_pairs(init: &JsValue) -> alloc::vec::Vec<(String, String)> {
+    let mut pairs = alloc::vec::Vec::new();
+    match init {
+        JsValue::Object(_) => {
+            let data = init.get_property("_headers");
+            let headers = if matches!(data, JsValue::Object(_)) {
+                &data
+            } else {
+                init
+            };
+            if let JsValue::Object(headers) = headers {
+                for (name, prop) in &headers.borrow().properties {
+                    if prop.enumerable {
+                        pairs.push((name.to_ascii_lowercase(), prop.value.to_js_string()));
+                    }
+                }
+            }
+        }
+        JsValue::Array(list) => {
+            for pair in list.borrow().to_dense_vec() {
+                if let JsValue::Array(items) = pair {
+                    let items = items.borrow();
+                    pairs.push((
+                        items.get(0).to_js_string().to_ascii_lowercase(),
+                        items.get(1).to_js_string(),
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+    pairs
+}
+
+pub(super) fn append_header(data: &JsValue, name: String, value: String) {
+    let existing = data.get_property(&name);
+    let value = if existing.is_undefined() {
+        value
+    } else {
+        alloc::format!("{}, {}", existing.to_js_string(), value)
+    };
+    data.set_property(name, JsValue::String(value));
+}
+
 /// `new Headers(init)` constructor.
 pub fn native_headers_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut obj = JsObject::new();
-    obj.set(String::from("_headers"), JsValue::new_object());
-
-    // Copy init if provided.
-    if let Some(JsValue::Object(init)) = args.first() {
-        let init_obj = init.borrow();
-        for (k, prop) in &init_obj.properties {
-            let lower = k.to_ascii_lowercase();
-            if let JsValue::Object(h) = &JsValue::Object(Rc::new(RefCell::new(JsObject::new()))) {
-                // This is simplified — just store the headers.
-                let _ = h; // placeholder
-            }
-            obj.set(String::from("_headers"), JsValue::new_object());
-            // Re-set with the lowercased key.
-            if let Some(p) = obj.properties.get("_headers") {
-                p.value.set_property(lower, prop.value.clone());
-            }
+    let data = JsValue::new_object();
+    if let Some(init) = args.first() {
+        for (name, value) in header_pairs(init) {
+            append_header(&data, name, value);
         }
     }
+    obj.set(String::from("_headers"), data);
 
     obj.set(String::from("get"), native_fn("get", headers_get));
     obj.set(String::from("set"), native_fn("set", headers_set));
     obj.set(String::from("has"), native_fn("has", headers_has));
-    obj.set(String::from("append"), native_fn("append", headers_set));
+    obj.set(
+        String::from("append"),
+        native_fn("append", |vm, args| {
+            append_header(
+                &get_headers_data(vm),
+                arg_string(args, 0).to_ascii_lowercase(),
+                arg_string(args, 1),
+            );
+            JsValue::Undefined
+        }),
+    );
     obj.set(String::from("delete"), native_fn("delete", headers_delete));
     obj.set(
         String::from("forEach"),
-        native_fn("forEach", |_, _| JsValue::Undefined),
+        native_fn("forEach", |vm, args| {
+            let Some(callback) = args.first() else {
+                return JsValue::Undefined;
+            };
+            let receiver = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+            let headers = vm.current_this.clone();
+            for (name, value) in header_pairs(&headers) {
+                vm.call_value(
+                    callback,
+                    &[
+                        JsValue::String(value),
+                        JsValue::String(name),
+                        headers.clone(),
+                    ],
+                    receiver.clone(),
+                );
+            }
+            JsValue::Undefined
+        }),
     );
 
     JsValue::Object(Rc::new(RefCell::new(obj)))

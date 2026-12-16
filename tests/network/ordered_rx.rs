@@ -1,0 +1,63 @@
+//! Run the kernel dispatcher with a synchronous recursive poll and a competing CPU.
+extern crate alloc;
+
+use std::sync::Mutex;
+
+static IN: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+static SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+mod sync {
+    pub mod spinlock {
+        use std::sync::{Mutex, MutexGuard};
+        pub struct Spinlock<T>(Mutex<T>);
+        impl<T> Spinlock<T> {
+            pub const fn new(value: T) -> Self {
+                Self(Mutex::new(value))
+            }
+            pub fn lock(&self) -> MutexGuard<'_, T> {
+                self.0.lock().unwrap()
+            }
+        }
+    }
+}
+
+mod drivers {
+    pub mod network {
+        pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
+            out.append(&mut crate::IN.lock().unwrap());
+        }
+    }
+}
+
+#[path = "../../kernel/src/net/primary_rx.rs"]
+mod primary_rx;
+
+mod ethernet {
+    use super::{primary_rx::poll_primary_rx, IN, SEEN};
+
+    pub fn handle_frame(frame: &[u8]) {
+        SEEN.lock().unwrap().push(frame[0]);
+        if frame[0] == 1 {
+            IN.lock().unwrap().push(vec![3]);
+            std::thread::spawn(poll_primary_rx).join().unwrap();
+            assert_eq!(*SEEN.lock().unwrap(), [1]);
+            // ARP resolution must progress even during synchronous delivery.
+            let mut arp = vec![0; 14];
+            arp[0] = 4;
+            arp[12..].copy_from_slice(&[0x08, 0x06]);
+            IN.lock().unwrap().extend([arp, vec![5]]);
+            poll_primary_rx();
+            assert_eq!(*SEEN.lock().unwrap(), [1, 4]);
+        }
+    }
+}
+
+#[test]
+fn polling_reentry_and_concurrent_handoff() {
+    IN.lock().unwrap().extend([vec![1], vec![2]]);
+    primary_rx::poll_primary_rx();
+    assert_eq!(*SEEN.lock().unwrap(), [1, 4, 2, 3, 5]);
+    IN.lock().unwrap().push(vec![6]);
+    primary_rx::poll_primary_rx();
+    assert_eq!(*SEEN.lock().unwrap(), [1, 4, 2, 3, 5, 6]);
+}

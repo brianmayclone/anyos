@@ -26,11 +26,27 @@ pub struct ImageEntry {
     pub pixels: Vec<u32>,
     pub width: u32,
     pub height: u32,
+    /// Independent of URL, tab, allocator address and LRU touches.
+    pub(super) revision: u64,
+    pub(super) opaque: bool,
     /// LRU generation (higher = more recently used).
     generation: Cell<u64>,
 }
 
 impl ImageEntry {
+    /// Compute the per-pixel metadata while the producer still owns the
+    /// image. Only the cache's owner assigns the LRU generation.
+    pub(crate) fn prepare(src: String, pixels: Vec<u32>, width: u32, height: u32) -> Option<Self> {
+        let expected = (width as usize).checked_mul(height as usize)?;
+        if expected == 0 || pixels.len() < expected {
+            return None;
+        }
+        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        let revision = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
+        Some(Self { src, pixels, width, height, revision, opaque, generation: Cell::new(0) })
+    }
+
     /// Size in bytes of the decoded pixel data.
     fn byte_size(&self) -> usize {
         self.pixels.len() * 4
@@ -45,7 +61,7 @@ impl ImageEntry {
 /// fetched from the network; once evicted they cannot be re-decoded on
 /// demand. They must never be auto-evicted (see `iframe_snapshot_key`).
 fn is_iframe_snapshot_src(src: &str) -> bool {
-    src.starts_with("__iframe_")
+    src.starts_with("__iframe_") || src.starts_with("__canvas_")
 }
 
 /// LRU cache of decoded images with a total byte-size cap.
@@ -121,35 +137,28 @@ impl ImageCache {
 
     /// Add a decoded image.  Evicts LRU entries if the cache exceeds the byte cap.
     pub fn add(&mut self, src: String, pixels: Vec<u32>, width: u32, height: u32) {
-        let expected_pixels = (width as usize).saturating_mul(height as usize);
-        if width == 0 || height == 0 || pixels.len() < expected_pixels {
-            return;
+        if let Some(entry) = ImageEntry::prepare(src, pixels, width, height) {
+            self.add_prepared(entry);
         }
-        let new_bytes = pixels.len() * 4;
+    }
 
-        if let Some(idx) = self.entries.iter().position(|e| e.src == src) {
-            let gen = self.bump_generation();
-            let entry = &mut self.entries[idx];
-            self.total_bytes -= entry.byte_size();
-            entry.pixels = pixels;
-            entry.width = width;
-            entry.height = height;
-            entry.generation.set(gen);
-            self.total_bytes += new_bytes;
-            self.evict_to_budget();
-            return;
+    pub(crate) fn add_prepared(&mut self, entry: ImageEntry) {
+        entry.generation.set(self.bump_generation());
+        self.total_bytes += entry.byte_size();
+        if let Some(previous) = self.entries.iter_mut().find(|old| old.src == entry.src) {
+            self.total_bytes -= previous.byte_size();
+            *previous = entry;
+        } else {
+            self.entries.push(entry);
         }
-
-        let gen = self.bump_generation();
-        self.entries.push(ImageEntry {
-            src,
-            pixels,
-            width,
-            height,
-            generation: Cell::new(gen),
-        });
-        self.total_bytes += new_bytes;
         self.evict_to_budget();
+    }
+
+    /// Drop an obsolete synthetic image when a DOM subtree is replaced.
+    pub(crate) fn remove(&mut self, src: &str) {
+        if let Some(index) = self.entries.iter().position(|e| e.src == src) {
+            self.total_bytes -= self.entries.swap_remove(index).byte_size();
+        }
     }
 
     /// Drop all cached images (called on page navigation).
@@ -191,5 +200,30 @@ impl ImageCache {
             self.total_bytes -= entry.byte_size();
             entry.pixels.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod prepared_image_tests {
+    use super::*;
+
+    #[test]
+    fn prepared_replacement_keeps_alpha_lru_and_memory_accounting() {
+        let mut cache = ImageCache::new();
+        cache.add("frame".into(), alloc::vec![0xff000000; 4], 2, 2);
+        let before = cache.get_ref("frame").unwrap();
+        let revision = before.revision;
+        let old_generation = before.generation.get();
+        assert!(before.opaque);
+        let next = ImageEntry::prepare("frame".into(), alloc::vec![0, 0xff000000], 2, 1).unwrap();
+        assert_ne!(next.revision, revision);
+        cache.add_prepared(next);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.total_bytes, 8);
+        let current = &cache.entries[0];
+        assert!(!current.opaque);
+        assert!(current.generation.get() > old_generation);
+        assert!(ImageEntry::prepare("frame".into(), alloc::vec![1], 2, 1).is_none());
+        assert!(ImageEntry::prepare("frame".into(), Vec::new(), 0, 0).is_none());
     }
 }

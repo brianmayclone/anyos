@@ -714,9 +714,9 @@ fn layout_cell(
 
     let inner_w = (cell_width - bx.padding.left - bx.padding.right - v_border).max(0);
 
-    let child_ids: Vec<NodeId> = dom.get(cell_id).children.iter().copied().collect();
+    let child_ids = &dom.get(cell_id).children;
     let laid_out_height = layout_children(
-        dom, styles, pseudo, &child_ids, inner_w, &mut bx, cell_id, images, viewport_w, 0, 0, 0,
+        dom, styles, pseudo, child_ids, inner_w, &mut bx, cell_id, images, viewport_w, 0, 0, 0,
         None,
     );
     let content_start_y = bx.border_width + bx.padding.top;

@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: MIT
+//! Isolated VM probes. No browser, application bundle or network required.
+use libjs::JsEngine;
+
+const ROWS: &str = r#"
+    function view(row, index) {
+        return {key:row.key, props: {text:row.title, active:row.active, offset:index*32}, old:row};
+    }
+    function changed(a,b) {
+        return a.key !== b.key || a.props.text !== b.props.text ||
+            a.props.active !== b.props.active || a.props.offset !== b.props.offset;
+    }
+    function render() {
+        let rows = [];
+        for (let i=0; i<128; ++i) rows.push({key:i, title:'message', active:false});
+        let previous = rows.map(view), dirty=0;
+        for (let pass=0;pass<150;pass++) {
+            const row = rows[pass%128];
+            row.active = !row.active;
+            const next = rows.map(view);
+            for (let i=0; i<next.length; ++i)
+                if (changed(previous[i], next[i])) ++dirty;
+            previous = next;
+        }
+        return dirty;
+    }
+    render()
+"#;
+
+const ACCESS: &str = r#"
+    function subtotal(rows) {
+        let total=0;
+        for (let i=0;i<rows.length;i++) {
+            let item=rows[i];
+            if (item.ok) total += item.price * item.count;
+        }
+        return total;
+    }
+    function check() {
+        let rows=[];
+        for (let i=0;i<200;i++) rows.push({ok:i%2==0, price:4, count:2});
+        let total=0;
+        for (let i=0;i<800;i++) total+=subtotal(rows);
+        return total;
+    }
+    check()
+"#;
+
+const EVENTS: &str = r#"
+    function makeHandler(state, key) {
+        return function(event) {
+            if (event.type === 'input' && !event.target.disabled) {
+                state[key] = event.target.value;
+                state.changes++;
+            }
+        };
+    }
+    function run() {
+        const state = {changes:0}, handler=makeHandler(state, 'name');
+        const input = {type:'input',target:{disabled:false, value: 'sample'}};
+        for(let i=0; i<60000; i++) handler(input);
+        return state.changes;
+    }
+    run()
+"#;
+
+#[test]
+#[ignore = "manual timing, run in release mode"]
+fn dispatch_patterns() {
+    for &(label, source, expected) in &[
+        ("rows", ROWS, 150.),
+        ("access", ACCESS, 640000.),
+        ("events", EVENTS, 60000.),
+    ] {
+        let mut engine = JsEngine::new();
+        engine.set_step_limit(100_000_000);
+        #[cfg(feature = "dispatch-profile")]
+        {
+            engine.vm().profile = Some(Default::default());
+        }
+        let start = std::time::Instant::now();
+        let value = engine.eval(source);
+        let elapsed = start.elapsed().as_micros();
+        assert_eq!(value.to_number(), expected, "{label}");
+        eprintln!("BENCH {label} {elapsed} steps={}", engine.vm().steps);
+        #[cfg(feature = "dispatch-profile")]
+        {
+            let p = engine.vm().profile.take().unwrap();
+            let pairs = p.pairs();
+            assert_eq!(pairs.iter().map(|t| t.2).sum::<u64>() + 1, p.dispatches);
+            eprintln!("{label} dispatches={}", p.dispatches);
+            for (a, b, count) in pairs.iter().take(17) {
+                eprintln!("{a} {b} {count}");
+            }
+        }
+    }
+}
+
+fn check(source: &str, expected: &str) {
+    let mut engine = JsEngine::new();
+    let value = engine.eval(source);
+    assert!(engine.last_exception().is_none(), "{source}");
+    assert_eq!(value.to_js_string(), expected);
+}
+
+#[test]
+fn member_chains_preserve_accessors_proxies_and_captured_bindings() {
+    check(
+        r#"
+        function read(o) { return o.target.value; }
+        let count = 0;
+        const item = {target: {value: 1}};
+        let out = String(read(item));
+        Object.defineProperty(item.target,'value',{get(){ count++; return this.data; }});
+        item.target.data = 2;
+        out += read(item);
+        item.target = new Proxy({value:3},{get(t,key){ count++; return t[key]; }});
+        out += read(item);
+        const outer = {get target(){ count++; return {value:4}; }};
+        out += read(outer);
+        function closure() {
+            let ref = {value:5};
+            const cb = () => ref.value;
+            const before=cb();
+            ref = {value:6};
+            return '' + before + cb();
+        }
+        out + closure() + ':' + count
+    "#,
+        "123456:3",
+    );
+}
+
+#[test]
+fn discarded_assignment_preserves_descriptors_and_reentrancy() {
+    check(
+        r#"
+        function update(o, v) { 'use strict'; o.text = v; }
+        let out = '';
+        const o = {};
+        update(o, 'first');
+        update(o, 'second');
+        out += o.text;
+        const proto = {set text(v){out += ':' + this.id + v;}};
+        const child = Object.create(proto);
+        child.id = 7;
+        update(child, 'ok');
+        Object.preventExtensions(o);
+        update(o, 'valid');
+        out += ':' + o.text;
+        Object.defineProperty(o, 'text', {writable:false});
+        try { update(o,'bad'); } catch(e) { out += ':locked'; }
+        try { update(Object.preventExtensions({}),'bad'); } catch(e) { out += ':sealed'; }
+        const proxy = new Proxy({}, {set(t,k,v){out += ':' + v; return true;}});
+        update(proxy, 'proxy');
+        out
+    "#,
+        "second:7ok:valid:locked:sealed:proxy",
+    );
+}
+
+#[test]
+fn branch_guards_preserve_nans_signed_zero_and_dynamic_array_bounds() {
+    check(
+        r#"
+        function test(a,b) {
+            let s = '';
+            if (a < b) s += 'l';
+            if (a >= b) s += 'g';
+            if (a === b) s += 'e';
+            if (a !== b) s += 'n';
+            return s;
+        }
+        function loop(list) {
+            let sum=0;
+            for (let i=0;i<list.length;i++) {
+                if (i===0) list.push(3);
+                sum += list[i];
+            }
+            return sum;
+        }
+        const values=[1,2];
+        Object.defineProperty(values, '1', {get(){return 5;}});
+        test(NaN, 5) + test(-0,0) + test(1,2) + loop([1,2]) + loop(values)
+    "#,
+        "ngeln69",
+    );
+}
+
+#[test]
+fn fused_reads_preserve_tdz_and_exceptions() {
+    check(
+        r#"
+        function read() {
+            try { return value.data; } catch (e) { return e.name; }
+            let value = {data: 'wrong'};
+        }
+        function thrower(node) {
+            try { return node.target.bad; } catch (e) { return e; }
+        }
+        read() + ':' + thrower({target: {get bad(){throw 'bad';}}})
+    "#,
+        "ReferenceError:bad",
+    );
+}
+
+#[test]
+fn poll_at_every_position_within_a_fused_sequence() {
+    use libjs::bytecode::{Chunk, Constant, Op::*};
+    use libjs::Vm;
+    // The limit is polled every 1024 steps. A fused sequence crossing the
+    // poll would incorrectly reach Return instead of aborting at step 1024.
+    let cases: &[(&[_], &[_])] = &[
+        (
+            &[
+                NewObject,
+                Dup,
+                LoadTrue,
+                SetPropNamed(0),
+                Pop,
+                InitLocal(0),
+                Pop,
+            ],
+            &[LoadLocal(0), GetPropNamed(0)],
+        ),
+        (
+            &[
+                NewObject,
+                Dup,
+                NewObject,
+                Dup,
+                LoadTrue,
+                SetPropNamed(0),
+                Pop,
+                SetPropNamed(0),
+                Pop,
+                InitLocal(0),
+                Pop,
+            ],
+            &[LoadLocal(0), GetPropNamed(0), GetPropNamed(0)],
+        ),
+        (&[NewObject, LoadConst(1)], &[SetPropNamed(0), Pop]),
+        (
+            &[LoadConst(1), InitLocal(0), Pop],
+            &[LoadLocal(0), LoadConst(1), Lt, JumpIfFalse(0)],
+        ),
+        (
+            &[
+                LoadConst(1),
+                InitLocal(0),
+                Pop,
+                NewArray(0),
+                InitLocal(1),
+                Pop,
+            ],
+            &[
+                LoadLocal(0),
+                LoadLocal(1),
+                GetPropNamed(2),
+                Ge,
+                JumpIfTrue(0),
+            ],
+        ),
+        (
+            &[
+                NewArray(0),
+                InitLocal(0),
+                Pop,
+                LoadConst(1),
+                InitLocal(1),
+                Pop,
+            ],
+            &[LoadLocal(0), LoadLocal(1), GetProp],
+        ),
+    ];
+    for &(prefix, ops) in cases {
+        for offset in 1..ops.len() {
+            let mut chunk = Chunk::new();
+            chunk.local_count = 2;
+            chunk.add_const(Constant::String("field".into()));
+            chunk.add_const(Constant::Number(0.));
+            chunk.add_const(Constant::String("length".into()));
+            for &op in prefix {
+                chunk.emit(op);
+            }
+            while chunk.offset() + offset < 1023 {
+                chunk.emit(Nop);
+            }
+            for &op in ops {
+                chunk.emit(op);
+            }
+            chunk.emit(LoadTrue);
+            chunk.emit(Return);
+            let mut vm = Vm::new();
+            vm.step_limit = 1023;
+            let value = vm.execute(chunk);
+            assert!(value.is_undefined(), "{ops:?} at {offset}");
+            assert_eq!(vm.steps, 1024);
+        }
+    }
+}
+
+#[cfg(feature = "dispatch-profile")]
+#[test]
+fn profile_counts_dispatches_separately_from_logical_steps() {
+    use libjs::bytecode::{Chunk, Constant, Op::*};
+    use libjs::Vm;
+    let mut chunk = Chunk::new();
+    chunk.local_count = 1;
+    chunk.add_const(Constant::String("x".into()));
+    for op in [
+        NewObject,
+        InitLocal(0),
+        Pop,
+        LoadLocal(0),
+        LoadTrue,
+        SetPropNamed(0),
+        Pop,
+        LoadLocal(0),
+        GetPropNamed(0),
+        Return,
+    ] {
+        chunk.emit(op);
+    }
+    let mut vm = Vm::new();
+    vm.profile = Some(Default::default());
+    assert!(vm.execute(chunk).to_boolean());
+    let p = vm.profile.take().unwrap();
+    assert_eq!(vm.steps, 10);
+    assert_eq!(p.dispatches, 7);
+    assert_eq!(p.pairs().iter().map(|(_, _, n)| n).sum::<u64>(), 6);
+}

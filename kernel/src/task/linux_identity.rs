@@ -1,0 +1,232 @@
+//! LXE-local credential scope. The native UID, GID and capabilities remain
+//! authoritative outside this scope. Only single-ID self mappings are allowed.
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+const MAPPED_UID: u32 = 1;
+const MAPPED_GID: u32 = 2;
+const DENY_GROUPS: u32 = 4;
+const OVERFLOW: u16 = 65534;
+pub const CAP_SETGID: u64 = 1 << 6;
+pub const CAP_SETUID: u64 = 1 << 7;
+// Only applies to creation of nested namespaces, never to native privileges.
+pub const CAP_SYS_ADMIN: u64 = 1 << 21;
+pub const CAP_SYS_CHROOT: u64 = 1 << 18;
+const LOCAL_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SYS_CHROOT;
+
+// The empty read-only root is shared only by CLONE_FS siblings. A global
+// count keeps the hot path free of scheduler locks in ordinary LXE boots.
+static SEALED: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Debug)]
+pub struct FsRoot(AtomicBool);
+
+impl FsRoot {
+    fn new(sealed: bool) -> Arc<Self> {
+        if sealed {
+            SEALED.fetch_add(1, Ordering::AcqRel);
+        }
+        Arc::new(Self(AtomicBool::new(sealed)))
+    }
+
+    pub fn seal(&self) {
+        SEALED.fetch_add(1, Ordering::AcqRel);
+        if self.0.swap(true, Ordering::AcqRel) {
+            SEALED.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    pub fn any_sealed() -> bool {
+        SEALED.load(Ordering::Acquire) != 0
+    }
+}
+
+impl Drop for FsRoot {
+    fn drop(&mut self) {
+        if self.0.load(Ordering::Relaxed) {
+            SEALED.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+/// One-shot map state shared by all descendants in a user namespace.
+#[derive(Debug)]
+pub struct UserNamespace {
+    pub id: u32,
+    pub uid: u16,
+    pub gid: u16,
+    depth: u8,
+    state: AtomicU32,
+}
+
+impl UserNamespace {
+    pub fn mapped(&self, user: bool) -> bool {
+        self.state.load(Ordering::Acquire) & if user { MAPPED_UID } else { MAPPED_GID } != 0
+    }
+
+    pub fn deny_groups(&self) -> bool {
+        self.state
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state & MAPPED_GID == 0).then_some(state | DENY_GROUPS)
+            })
+            .is_ok()
+    }
+
+    pub fn groups_denied(&self) -> bool {
+        self.state.load(Ordering::Acquire) & DENY_GROUPS != 0
+    }
+
+    pub fn map(&self, user: bool, inside: u32, outside: u32, count: u32) -> bool {
+        let own = if user { self.uid } else { self.gid };
+        if inside != own as u32 || outside != inside || count != 1 {
+            return false;
+        }
+        let bit = if user { MAPPED_UID } else { MAPPED_GID };
+        self.state
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state & bit == 0 && (user || state & DENY_GROUPS != 0)).then_some(state | bit)
+            })
+            .is_ok()
+    }
+}
+
+/// Linux PID 1 is the init process of this scope. Other descendants keep
+/// their system-wide allocation, which also makes identifiers unique in
+/// every ancestor. A process outside the subtree has no visible number.
+#[derive(Debug)]
+pub struct PidNamespace {
+    pub init: AtomicU32,
+    parent: Option<Arc<PidNamespace>>,
+    depth: u8,
+}
+
+impl PidNamespace {
+    pub fn init_tid(&self) -> u32 {
+        self.init.load(Ordering::Acquire)
+    }
+
+    pub fn contains(&self, mut other: Option<&Self>) -> bool {
+        while let Some(node) = other {
+            if core::ptr::eq(self, node) {
+                return true;
+            }
+            other = node.parent.as_deref();
+        }
+        false
+    }
+}
+
+/// Credentials copied at clone/fork. Dropping rights on one thread must not
+/// mutate the namespace or grant a sibling the rights it already dropped.
+#[derive(Clone, Debug)]
+pub struct LinuxIdentity {
+    pub scope: Option<Arc<UserNamespace>>,
+    pub pids: Option<Arc<PidNamespace>>,
+    pub root: Option<Arc<FsRoot>>,
+    pub effective: u64,
+    pub permitted: u64,
+    pub no_new_privs: bool,
+    pub dumpable: bool,
+    pub groups_empty: bool,
+}
+
+impl LinuxIdentity {
+    pub const fn initial() -> Self {
+        Self {
+            scope: None,
+            pids: None,
+            root: None,
+            effective: 0,
+            permitted: 0,
+            no_new_privs: false,
+            dumpable: true,
+            groups_empty: false,
+        }
+    }
+
+    pub fn nest(&self, uid: u16, gid: u16) -> Option<Self> {
+        if uid == 0 || gid == 0 {
+            return None;
+        }
+        let (depth, state) = if let Some(parent) = self.scope.as_ref() {
+            if !parent.mapped(true) || !parent.mapped(false) || parent.depth >= 32 {
+                return None;
+            }
+            (
+                parent.depth + 1,
+                if parent.groups_denied() {
+                    DENY_GROUPS
+                } else {
+                    0
+                },
+            )
+        } else {
+            (1, 0)
+        };
+        let id = NEXT_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .ok()?;
+        Some(Self {
+            pids: self.pids.clone(),
+            root: Some(FsRoot::new(self.sealed())),
+            scope: Some(Arc::new(UserNamespace {
+                id,
+                uid,
+                gid,
+                depth,
+                state: AtomicU32::new(state),
+            })),
+            effective: LOCAL_CAPS,
+            permitted: LOCAL_CAPS,
+            no_new_privs: self.no_new_privs,
+            dumpable: self.dumpable,
+            groups_empty: self.groups_empty,
+        })
+    }
+
+    pub fn sealed(&self) -> bool {
+        self.root
+            .as_ref()
+            .is_some_and(|s| s.0.load(Ordering::Acquire))
+    }
+
+    pub fn forked(&self) -> Self {
+        let mut copy = self.clone();
+        if self.root.is_some() {
+            copy.root = Some(FsRoot::new(self.sealed()));
+        }
+        copy
+    }
+
+    pub fn nest_pids(&mut self) -> bool {
+        let depth = self.pids.as_ref().map_or(1, |ns| ns.depth + 1);
+        if depth > 32 || self.effective & CAP_SYS_ADMIN == 0 {
+            return false;
+        }
+        self.pids = Some(Arc::new(PidNamespace {
+            init: AtomicU32::new(0),
+            parent: self.pids.take(),
+            depth,
+        }));
+        true
+    }
+
+    pub fn is_init(&self, tid: u32) -> bool {
+        self.pids.as_ref().is_some_and(|p| p.init_tid() == tid)
+    }
+
+    pub fn display(&self, user: bool, id: u16) -> u16 {
+        match self.scope.as_ref() {
+            None => id,
+            Some(ns) if ns.mapped(user) && id == if user { ns.uid } else { ns.gid } => id,
+            _ => OVERFLOW,
+        }
+    }
+
+    pub fn exec(&mut self) {
+        self.permitted = 0;
+        self.effective = 0;
+        self.dumpable = true;
+    }
+}

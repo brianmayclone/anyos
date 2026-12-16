@@ -185,6 +185,35 @@ impl Desktop {
                 self.present_ipc_window(window_id, dirty_rect);
                 None
             }
+            proto::CMD_TITLE_PART => {
+                let window_id = cmd[1];
+                let len = (cmd[2] >> 16) as usize;
+                let offset = (cmd[2] & 0xffff) as usize;
+                if offset >= len || len > 256 || offset % 8 != 0 {
+                    return None;
+                }
+                let win = self.windows.iter_mut().find(|w| w.id == window_id)?;
+                if offset == 0 {
+                    win.pending_title.clear();
+                }
+                if offset != win.pending_title.len() {
+                    win.pending_title.clear();
+                    return None;
+                }
+                let mut bytes = [0u8; 8];
+                bytes[..4].copy_from_slice(&cmd[3].to_le_bytes());
+                bytes[4..].copy_from_slice(&cmd[4].to_le_bytes());
+                win.pending_title.extend_from_slice(&bytes[..(len - offset).min(8)]);
+                if win.pending_title.len() == len {
+                    if let Ok(title) = core::str::from_utf8(&win.pending_title) {
+                        if win.title != title {
+                            win.title = String::from(title);
+                            self.render_window(window_id);
+                        }
+                    }
+                }
+                None
+            }
             proto::CMD_SET_TITLE => {
                 let window_id = cmd[1];
                 let title_words = [cmd[2], cmd[3], cmd[4]];
@@ -192,6 +221,10 @@ impl Desktop {
                 let len = title_bytes.iter().position(|&b| b == 0).unwrap_or(12);
                 if let Ok(title) = core::str::from_utf8(&title_bytes[..len]) {
                     if let Some(idx) = self.windows.iter().position(|w| w.id == window_id) {
+                        self.windows[idx].pending_title.clear();
+                        if self.windows[idx].title == title {
+                            return None;
+                        }
                         self.windows[idx].title = String::from(title);
                         self.render_window(window_id);
                     }
@@ -265,9 +298,16 @@ impl Desktop {
                 let app_tid = cmd[1];
                 let icon_id = cmd[2];
                 let shm_id = cmd[3];
+                let target = self.get_ipc_target_for_tid(app_tid);
+                let reply = |accepted: bool| {
+                    (cmd[4] == 1).then_some((
+                        target,
+                        [proto::RESP_STATUS_ICON, app_tid, icon_id, shm_id, accepted as u32],
+                    ))
+                };
                 if shm_id == 0 {
                     anyos_std::println!("[ipc] ADD_STATUS_ICON rejected: shm_id=0 tid={}", app_tid);
-                    return None;
+                    return reply(false);
                 }
                 let shm_addr = anyos_std::ipc::shm_map(shm_id);
                 if shm_addr == 0 {
@@ -275,14 +315,14 @@ impl Desktop {
                         "[ipc] ADD_STATUS_ICON shm_map failed for shm_id={}",
                         shm_id
                     );
-                    return None;
+                    return reply(false);
                 }
                 let pixel_data =
                     unsafe { core::slice::from_raw_parts(shm_addr as *const u32, 256) };
-                if self
+                let accepted = self
                     .menu_bar
-                    .add_status_icon(app_tid, icon_id, pixel_data, self.screen_width)
-                {
+                    .add_status_icon(app_tid, icon_id, pixel_data, self.screen_width);
+                if accepted {
                     self.draw_menubar();
                     self.compositor.add_damage(Rect::new(
                         0,
@@ -292,7 +332,7 @@ impl Desktop {
                     ));
                 }
                 anyos_std::ipc::shm_unmap(shm_id);
-                None
+                reply(accepted)
             }
             proto::CMD_REMOVE_STATUS_ICON => {
                 let app_tid = cmd[1];
@@ -336,63 +376,15 @@ impl Desktop {
                 }
                 None
             }
-            proto::CMD_SET_MENUBAR_VISIBLE => {
-                self.set_menubar_visible(cmd[1] != 0);
+            proto::CMD_SET_DOCK_AREA => {
+                let dock_id = self.find_dock_window()?;
+                if self.owns_window(cmd[1], dock_id) && cmd[2] <= 2 && cmd[3] <= 192 {
+                    self.dock_area = (cmd[3] != 0).then_some((dock_id, cmd[2], cmd[3]));
+                }
                 None
             }
-            proto::CMD_RESIZE_SHM => {
-                let window_id = cmd[1];
-                let new_shm_id = cmd[2];
-                let new_w = cmd[3];
-                let new_h = cmd[4];
-
-                let flags = self
-                    .windows
-                    .iter()
-                    .find(|w| w.id == window_id)
-                    .map(|w| w.flags)
-                    .unwrap_or(0);
-                if new_shm_id == 0 || !self.validate_window_surface(new_w, new_h, flags) {
-                    anyos_std::println!(
-                        "[ipc] RESIZE_SHM rejected: shm={} w={} h={} win={}",
-                        new_shm_id,
-                        new_w,
-                        new_h,
-                        window_id
-                    );
-                    return None;
-                }
-
-                if let Some(idx) = self.windows.iter().position(|w| w.id == window_id) {
-                    let old_shm_id = self.windows[idx].shm_id;
-                    let old_shm_ptr = self.windows[idx].shm_ptr;
-
-                    let new_shm_addr = anyos_std::ipc::shm_map(new_shm_id);
-                    if new_shm_addr == 0 {
-                        anyos_std::println!(
-                            "[ipc] RESIZE_SHM shm_map failed for shm_id={}",
-                            new_shm_id
-                        );
-                        return None;
-                    }
-
-                    if !old_shm_ptr.is_null() && old_shm_id != 0 {
-                        anyos_std::ipc::shm_unmap(old_shm_id);
-                    }
-
-                    self.windows[idx].shm_id = new_shm_id;
-                    self.windows[idx].shm_ptr = new_shm_addr as *mut u32;
-                    self.windows[idx].shm_width = new_w;
-                    self.windows[idx].shm_height = new_h;
-                    self.windows[idx].content_width = new_w;
-                    self.windows[idx].content_height = new_h;
-
-                    let layer_id = self.windows[idx].layer_id;
-                    let full_h = self.windows[idx].full_height();
-                    self.compositor.resize_layer(layer_id, new_w, full_h);
-
-                    self.render_window(window_id);
-                }
+            proto::CMD_SET_MENUBAR_VISIBLE => {
+                self.set_menubar_visible(cmd[1] != 0);
                 None
             }
             proto::CMD_REGISTER_SUB => {
@@ -416,12 +408,7 @@ impl Desktop {
                     .map(|w| w.id)
                 {
                     if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                        if let Some((sx, sy, _sw, _sh)) = self.windows[idx].saved_bounds.take() {
-                            let layer_id = self.windows[idx].layer_id;
-                            self.windows[idx].x = sx;
-                            self.windows[idx].y = sy;
-                            self.compositor.move_layer(layer_id, sx, sy);
-                        }
+                        self.restore_window(idx);
                     }
                     self.focus_window(win_id);
                 }
@@ -432,16 +419,7 @@ impl Desktop {
                 // Hide all windows of this TID (save bounds, move off-screen)
                 for idx in 0..self.windows.len() {
                     if self.windows[idx].owner_tid == owner_tid && self.windows[idx].x >= 0 {
-                        if self.windows[idx].saved_bounds.is_none() {
-                            self.windows[idx].saved_bounds = Some((
-                                self.windows[idx].x,
-                                self.windows[idx].y,
-                                self.windows[idx].content_width,
-                                self.windows[idx].full_height(),
-                            ));
-                        }
-                        let layer_id = self.windows[idx].layer_id;
-                        self.compositor.move_layer(layer_id, -10000, -10000);
+                        self.hide_window(idx);
                     }
                 }
                 // Focus next visible window
@@ -566,6 +544,9 @@ impl Desktop {
                 None
             }
             proto::CMD_SET_CURSOR => {
+                if self.focused_window != Some(cmd[1]) {
+                    return None;
+                }
                 let shape = match cmd[2] {
                     1 => super::cursors::CursorShape::ResizeEW,
                     2 => super::cursors::CursorShape::ResizeNS,
@@ -1023,6 +1004,17 @@ impl Desktop {
 
         let idx = self.windows.iter().position(|w| w.id == window_id)?;
 
+        let sw = self.screen_width;
+        let sh = self.screen_height;
+        if self.focused_window != Some(window_id)
+            || !self.validate_window_surface(sw, sh, self.windows[idx].flags | WIN_FLAG_BORDERLESS)
+            || self.windows[idx].minimized_at.is_some()
+            || self.windows[idx].shm_ptr.is_null()
+        {
+            return None;
+        }
+        self.finish_transition();
+
         // Save current bounds and flags
         let win = &mut self.windows[idx];
         win.saved_bounds_fs = Some((win.x, win.y, win.content_width, win.content_height));
@@ -1030,12 +1022,9 @@ impl Desktop {
         win.fullscreen = true;
 
         // Make borderless for fullscreen
-        let was_borderless = win.is_borderless();
         win.flags |= WIN_FLAG_BORDERLESS;
 
         // Set to screen size at position (0, 0)
-        let sw = self.screen_width;
-        let sh = self.screen_height;
         let layer_id = win.layer_id;
         win.x = 0;
         win.y = 0;
@@ -1051,27 +1040,9 @@ impl Desktop {
 
         self.apply_menubar_layer_visibility();
 
-        // Hide all other window layers (don't destroy, just make invisible)
-        for w in &self.windows {
-            if w.id != window_id {
-                if let Some(layer) = self.compositor.get_layer_mut(w.layer_id) {
-                    layer.visible = false;
-                }
-            }
-        }
-
-        // Hide background layer (fullscreen window covers entire screen)
-        if let Some(bg) = self.compositor.get_layer_mut(self.bg_layer_id) {
-            bg.visible = false;
-        }
-
-        // Build response — SHM compositing mode (no direct FB)
-        let stride = self.compositor.fb_pitch / 4; // pitch in pixels
-
-        // Hide cursor immediately so pointer lock engages right away
-        // (don't wait for app callback — mouse moves between now and then
-        // would still go through the normal clamped path).
-        self.set_cursor_shape(super::cursors::CursorShape::Hidden);
+        // A shared surface is tightly packed. The physical display's pitch
+        // may include padding. Pointer capture remains an explicit app choice.
+        let stride = sw;
 
         // Damage entire screen for full recomposition
         self.compositor.damage_all();
@@ -1119,18 +1090,7 @@ impl Desktop {
 
         self.apply_menubar_layer_visibility();
 
-        // Restore background layer visibility
-        if let Some(bg) = self.compositor.get_layer_mut(self.bg_layer_id) {
-            bg.visible = true;
-        }
-
-        // Restore all other window layers
-        for w in &self.windows {
-            if let Some(layer) = self.compositor.get_layer_mut(w.layer_id) {
-                layer.visible = true;
-            }
-        }
-
+        self.app_cursor = None;
         // Restore cursor and clamp mouse position back to screen bounds
         self.set_cursor_shape(super::cursors::CursorShape::Arrow);
         self.mouse_x = self.mouse_x.clamp(0, self.screen_width as i32 - 1);
@@ -1141,51 +1101,40 @@ impl Desktop {
         self.compositor.damage_all();
     }
 
-    /// Handle CMD_RESIZE_SHM with a pre-mapped new SHM address.
+    /// Return the mapping to release after dropping the desktop lock. A
+    /// rejected resize must also retire its pre-mapped surface. Duplicate
+    /// mappings refer to the same virtual address in this process.
     pub fn handle_resize_shm_pre_mapped(
         &mut self,
         cmd: &[u32; 5],
         new_shm_addr: usize,
-    ) -> Option<(Option<AppIpcTarget>, [u32; 5])> {
-        let window_id = cmd[1];
-        let new_shm_id = cmd[2];
-        let new_w = cmd[3];
-        let new_h = cmd[4];
-
-        let flags = self
-            .windows
-            .iter()
-            .find(|w| w.id == window_id)
-            .map(|w| w.flags)
-            .unwrap_or(0);
-        if new_shm_id == 0
-            || new_shm_addr == 0
-            || !self.validate_window_surface(new_w, new_h, flags)
+    ) -> Option<u32> {
+        let [_, window_id, new_shm_id, new_w, new_h] = *cmd;
+        if new_shm_id == 0 || new_shm_addr == 0
+            || self.windows.iter().any(|w| w.shm_id == new_shm_id)
         {
             return None;
         }
-
-        if let Some(idx) = self.windows.iter().position(|w| w.id == window_id) {
-            let old_shm_id = self.windows[idx].shm_id;
-            let old_shm_ptr = self.windows[idx].shm_ptr;
-
-            if !old_shm_ptr.is_null() && old_shm_id != 0 {
-                anyos_std::ipc::shm_unmap(old_shm_id);
-            }
-
-            self.windows[idx].shm_id = new_shm_id;
-            self.windows[idx].shm_ptr = new_shm_addr as *mut u32;
-            self.windows[idx].shm_width = new_w;
-            self.windows[idx].shm_height = new_h;
-            self.windows[idx].content_width = new_w;
-            self.windows[idx].content_height = new_h;
-
-            let layer_id = self.windows[idx].layer_id;
-            let full_h = self.windows[idx].full_height();
-            self.compositor.resize_layer(layer_id, new_w, full_h);
-
-            self.render_window(window_id);
+        let Some(idx) = self.windows.iter().position(|w| w.id == window_id) else {
+            return Some(new_shm_id);
+        };
+        if !self.validate_window_surface(new_w, new_h, self.windows[idx].flags) {
+            return Some(new_shm_id);
         }
-        None
+        let win = &mut self.windows[idx];
+        let old_shm_id = win.shm_id;
+        win.shm_id = new_shm_id;
+        win.shm_ptr = new_shm_addr as *mut u32;
+        win.shm_width = new_w;
+        win.shm_height = new_h;
+        win.content_width = new_w;
+        win.content_height = new_h;
+        self.compositor.resize_layer(win.layer_id, new_w, win.full_height());
+        // resize_layer preserves the last completed frame. The replacement
+        // mapping is still empty until the client sends CMD_PRESENT. Reading
+        // it now blanks the content and acknowledges a frame never sent.
+        self.render_titlebar(window_id);
+        (old_shm_id != 0 && !self.windows.iter().any(|w| w.shm_id == old_shm_id))
+            .then_some(old_shm_id)
     }
 }

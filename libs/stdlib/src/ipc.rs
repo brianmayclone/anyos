@@ -256,11 +256,24 @@ pub fn vram_map(target_tid: u32, vram_byte_offset: u32, num_bytes: u32) -> u32 {
     )
 }
 
+/// Does the current output provide an off-screen RAM mapping of this size?
+/// An older kernel rejects a null registration pointer and uses the copy path.
+pub fn gpu_direct_scanout(size: u32) -> bool {
+    syscall2(SYS_GPU_REGISTER_BACKBUFFER, 0, size as u64) == 1
+}
+
+/// Is this a live framebuffer requiring only a store fence after a blit?
+/// It must still be backed by separate cacheable storage when blending.
+pub fn gpu_live_scanout(size: u32) -> bool {
+    size != 0 && syscall2(SYS_GPU_REGISTER_BACKBUFFER, 0, size as u64) == 2
+}
+
 /// Register the compositor's back buffer for GPU DMA transfers (GMR).
 /// After success (returns 0), the GPU reads directly from the back buffer
-/// via DMA instead of requiring a CPU memcpy to VRAM.
-pub fn gpu_register_backbuffer(buf_ptr: u32, buf_size: u32) -> u32 {
-    syscall2(SYS_GPU_REGISTER_BACKBUFFER, buf_ptr as u64, buf_size as u64)
+/// via DMA instead of requiring a CPU memcpy to VRAM. Release a registration
+/// with (0, 0) before relinquishing the backing pages.
+pub fn gpu_register_backbuffer(buf_ptr: u64, buf_size: u32) -> u32 {
+    syscall2(SYS_GPU_REGISTER_BACKBUFFER, buf_ptr, buf_size as u64)
 }
 
 /// Poll raw input events. Returns number of events written to buf.

@@ -45,52 +45,42 @@ struct TextMeasureCacheEntry {
     size: (i32, i32),
 }
 
-/// Persistent backing store for `TextMeasureCache`.  A layout pass *checks out*
-/// the bucket vector (moving it out of the global), uses it, and checks it back
-/// in on drop.  Because the buckets are *moved* — never borrowed in place — a
-/// reentrant inline layout (an inline-block flowing through `build_block`)
-/// simply gets a fresh temporary cache instead of aliasing the outer one, which
-/// keeps this sound without a long-lived `&mut` to a `static mut`.
+/// The outermost formatting context owns the full measurement cache.
+/// Its empty placeholder identifies recursive layout (e.g. inline-block)
+/// without keeping any outstanding borrow through font or layout calls.
 struct PersistentMeasure {
     buckets: Vec<Option<TextMeasureCacheEntry>>,
+    scratch: Vec<InlineFragment>,
     generation: u64,
 }
 
-static mut PERSISTENT_MEASURE: Option<PersistentMeasure> = None;
+thread_slot!(static PERSISTENT_MEASURE: PersistentMeasure);
 
 struct TextMeasureCache {
     buckets: Vec<Option<TextMeasureCacheEntry>>,
+    scratch: Vec<InlineFragment>,
     generation: u64,
+    nested: bool,
 }
 
 impl TextMeasureCache {
-    fn fresh_buckets() -> Vec<Option<TextMeasureCacheEntry>> {
-        let mut buckets = Vec::new();
-        buckets.resize_with(TEXT_MEASURE_CACHE_BUCKETS, || None);
-        buckets
-    }
-
-    /// Check out the persistent cache, reusing it only if it was built under the
-    /// current font generation; otherwise start fresh (font ids may now map to
-    /// different font data, invalidating previously measured widths).
     fn acquire() -> Self {
         let generation = crate::font_generation();
-        // `ptr::replace` reads the old slot out (we own it here) and stores None,
-        // without forming a `&mut` to the static.  The old value is either
-        // reused or dropped via the match below.
-        let taken =
-            unsafe { core::ptr::replace(core::ptr::addr_of_mut!(PERSISTENT_MEASURE), None) };
-        let buckets = match taken {
-            Some(p)
-                if p.generation == generation && p.buckets.len() == TEXT_MEASURE_CACHE_BUCKETS =>
-            {
-                p.buckets
-            }
-            _ => Self::fresh_buckets(),
-        };
-        TextMeasureCache {
-            buckets,
+        let taken = PERSISTENT_MEASURE.replace(Some(PersistentMeasure {
             generation,
+            buckets: Vec::new(),
+            scratch: Vec::new(),
+        }));
+        let nested = taken.as_ref().is_some_and(|p| p.buckets.is_empty());
+        let (buckets, scratch) = match taken {
+            Some(p) if p.generation == generation => (p.buckets, p.scratch),
+            _ => (Vec::new(), Vec::new()),
+        };
+        Self {
+            buckets,
+            scratch,
+            generation,
+            nested,
         }
     }
 
@@ -103,7 +93,17 @@ impl TextMeasureCache {
         italic: bool,
     ) -> (i32, i32) {
         let text_hash = hash_text_measure_key(text);
-        let idx = text_hash as usize & (TEXT_MEASURE_CACHE_BUCKETS - 1);
+        if self.buckets.is_empty() {
+            // A recursive context only lives for one embedded run. Avoid
+            // allocating thousands of cold slots for a single short label.
+            let count = if self.nested {
+                64
+            } else {
+                TEXT_MEASURE_CACHE_BUCKETS
+            };
+            self.buckets.resize_with(count, || None);
+        }
+        let idx = text_hash as usize & (self.buckets.len() - 1);
         if let Some(entry) = self.buckets[idx].as_ref() {
             if entry.text_hash == text_hash
                 && entry.font_size == font_size
@@ -132,17 +132,23 @@ impl TextMeasureCache {
 
 impl Drop for TextMeasureCache {
     fn drop(&mut self) {
+        if self.nested {
+            return;
+        }
+        if self.buckets.is_empty() {
+            PERSISTENT_MEASURE.replace(None);
+            return;
+        }
         // Check the buckets back into the persistent slot for the next inline
         // formatting context / layout pass.  Move them out so no reference into
         // the dropped cache escapes.
         let buckets = core::mem::take(&mut self.buckets);
         let generation = self.generation;
-        unsafe {
-            PERSISTENT_MEASURE = Some(PersistentMeasure {
-                buckets,
-                generation,
-            });
-        }
+        PERSISTENT_MEASURE.replace(Some(PersistentMeasure {
+            buckets,
+            scratch: core::mem::take(&mut self.scratch),
+            generation,
+        }));
     }
 }
 
@@ -462,8 +468,8 @@ pub fn layout_inline_content_with_pseudo(
     };
 
     // 1. Flatten all inline children into fragments.
-    let mut fragments: Vec<InlineFragment> = Vec::new();
     let mut text_measure_cache = TextMeasureCache::acquire();
+    let mut fragments = core::mem::take(&mut text_measure_cache.scratch);
 
     // Inject parent's ::before pseudo-element as first fragment (inline display only).
     if let Some(bps) = before_ps {
@@ -550,7 +556,17 @@ pub fn layout_inline_content_with_pseudo(
     let mut line_h: i32 = 0;
     let first_line_width = available_width - line_x;
 
-    for frag in fragments {
+    // Most labels fit on a single line. Avoid geometric growth and repeated
+    // relocation of large LayoutBox values for those short runs.
+    if fragments.len() <= 16
+        && fragments
+            .iter()
+            .all(|f| !f.breaks_after && !f.layout_box.is_out_of_flow)
+        && fragments.iter().map(|f| f.width as i64).sum::<i64>() <= first_line_width as i64
+    {
+        line.children.reserve_exact(fragments.len());
+    }
+    for frag in fragments.drain(..) {
         let fw = frag.width;
         let fh = frag.height;
         let is_oof_block_like =
@@ -563,7 +579,7 @@ pub fn layout_inline_content_with_pseudo(
         };
 
         if is_oof_block_like && !line.children.is_empty() {
-            line_h = trim_trailing_collapsible_spaces(&mut line);
+            trim_trailing_collapsible_spaces(&mut line);
             line.height = if line_h > 0 {
                 line_h.max(line_height)
             } else {
@@ -589,7 +605,7 @@ pub fn layout_inline_content_with_pseudo(
             && line_x + fw > available_width + INLINE_WRAP_EPSILON_PX
             && !line.children.is_empty()
         {
-            line_h = trim_trailing_collapsible_spaces(&mut line);
+            trim_trailing_collapsible_spaces(&mut line);
             line.height = if line_h > 0 {
                 line_h.max(line_height)
             } else {
@@ -611,7 +627,9 @@ pub fn layout_inline_content_with_pseudo(
         }
 
         let mut child = frag.layout_box;
-        child.x = start_x + line_x + child.x;
+        // line.x already contains the parent's padding, border and floats.
+        // Each fragment is positioned relative to that line.
+        child.x += line_x;
         if !child.is_out_of_flow {
             if child.width <= 0 {
                 child.width = fw;
@@ -626,8 +644,10 @@ pub fn layout_inline_content_with_pseudo(
         }
 
         line_x += fw;
-        if fh > line_h {
-            line_h = fh;
+        // Trailing collapsed whitespace must not raise the line height.
+        // Track the CSS advance here while the fragment still carries it.
+        if !is_collapsible_space && !child.is_out_of_flow {
+            line_h = line_h.max(fh);
         }
 
         line.children.push(child);
@@ -637,7 +657,7 @@ pub fn layout_inline_content_with_pseudo(
             // consist entirely of zero-height content (e.g. a collapsed
             // overflow:hidden block).  Applying line_height.max(16) here would
             // give phantom height to every collapsed dropdown in the page.
-            line_h = trim_trailing_collapsible_spaces(&mut line);
+            trim_trailing_collapsible_spaces(&mut line);
             line.height = if line_h > 0 {
                 line_h.max(line_height)
             } else {
@@ -652,11 +672,17 @@ pub fn layout_inline_content_with_pseudo(
         }
     }
 
+    // Return only empty, bounded scratch storage to this thread. Nested
+    // formatting contexts own separate vectors and cannot alias this one.
+    if fragments.capacity() * core::mem::size_of::<InlineFragment>() <= 64 * 1024 {
+        text_measure_cache.scratch = fragments;
+    }
+
     // Flush last line.
     if !line.children.is_empty() {
         // Same rule as in breaks_after: zero-height-only content produces a 0-height
         // line box (e.g. a trailing whitespace-only text node inside an inline element).
-        line_h = trim_trailing_collapsible_spaces(&mut line);
+        trim_trailing_collapsible_spaces(&mut line);
         line.height = if line_h > 0 {
             line_h.max(line_height)
         } else {
@@ -670,11 +696,7 @@ pub fn layout_inline_content_with_pseudo(
     if text_align != TextAlignVal::Left {
         for (line_idx, ln) in lines.iter_mut().enumerate() {
             // Calculate used width of content in this line.
-            let used: i32 = ln
-                .children
-                .last()
-                .map(|c| (c.x - start_x) + c.width)
-                .unwrap_or(0);
+            let used: i32 = ln.children.last().map(|c| c.x + c.width).unwrap_or(0);
             let free = available_width - used;
             if free > 0 {
                 match text_align {
@@ -861,6 +883,7 @@ fn collect_inline_fragments(
     }
 
     match &node.node_type {
+        NodeType::Comment(_) => return,
         NodeType::Text(text) => {
             // SVG raw text children must never be rendered as visible text.
             // The HTML parser stores the SVG inner markup (<path>, <circle>, etc.)
@@ -880,9 +903,9 @@ fn collect_inline_fragments(
 
             // Apply text-transform
             let transformed = if style.text_transform != TextTransform::None {
-                apply_text_transform(text, style.text_transform)
+                alloc::borrow::Cow::Owned(apply_text_transform(text, style.text_transform))
             } else {
-                String::from(text.as_str())
+                alloc::borrow::Cow::Borrowed(text.as_str())
             };
 
             let custom_font_id = style
@@ -897,6 +920,7 @@ fn collect_inline_fragments(
             if preserve_pre_ws {
                 emit_preformatted_fragments(
                     &transformed,
+                    style.white_space == WhiteSpace::PreWrap,
                     fs,
                     custom_font_id,
                     bold,
@@ -936,6 +960,21 @@ fn collect_inline_fragments(
                     text_measure_cache,
                 );
             }
+            // The font's measured height is the paint extent, not the
+            // advance to the next line. CSS distributes extra leading
+            // equally above and below the font, including negative values.
+            let advance = node
+                .parent
+                .and_then(|id| styles.get(id))
+                .map_or(style.line_height, |parent| parent.line_height)
+                .max(0);
+            for frag in &mut out[start_idx..] {
+                if frag.height > 0 && frag.layout_box.text.is_some() {
+                    frag.layout_box.height = frag.height;
+                    frag.layout_box.y += (frag.height - advance) / 2;
+                    frag.height = advance;
+                }
+            }
             // Propagate inherited background color to newly emitted text fragments.
             if inherited_bg != 0 {
                 for frag in &mut out[start_idx..] {
@@ -944,15 +983,14 @@ fn collect_inline_fragments(
                     }
                 }
             }
+            // A background belongs to its own box. Only a text clip uses
+            // glyphs from descendants as the background's painting area.
             let mut paint_ancestor = dom.get(node_id).parent;
             while let Some(parent_id) = paint_ancestor {
                 if let Some(parent_style) = styles.get(parent_id) {
                     if matches!(
                         parent_style.background_clip,
                         crate::style::BackgroundClipVal::Text
-                    ) || !matches!(
-                        parent_style.background_image,
-                        crate::style::BackgroundImageVal::None
                     ) {
                         for frag in &mut out[start_idx..] {
                             frag.layout_box.background_clip = parent_style.background_clip;
@@ -995,7 +1033,7 @@ fn collect_inline_fragments(
 
             // Handle inline <iframe> as a replaced element backed by a host
             // rendered snapshot image.
-            if *tag == Tag::Iframe {
+            if matches!(*tag,Tag::Iframe|Tag::Canvas) {
                 let mut frame = build_empty_inline_visual_box(node_id, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
                     resolve_margins(style, available_width);
@@ -1068,7 +1106,7 @@ fn collect_inline_fragments(
                     .max(1);
                 frame.width = content_w + horizontal_non_content;
                 frame.height = content_h + vertical_non_content;
-                frame.image_src = Some(crate::iframe_snapshot_key(node_id));
+                frame.image_src = Some(if *tag==Tag::Canvas {crate::canvas_snapshot_key(node_id)}else{crate::iframe_snapshot_key(node_id)});
                 frame.image_width = Some(content_w);
                 frame.image_height = Some(content_h);
                 frame.object_fit = style.object_fit;
@@ -1381,7 +1419,7 @@ fn collect_inline_fragments(
 
             // Render only plain-text buttons as native form controls.
             // Rich buttons with SVG/text children should keep their DOM content.
-            if *tag == Tag::Button && button_uses_native_control(dom, node_id) {
+            if *tag == Tag::Button && super::button_uses_native_control(dom, node_id) {
                 emit_button_fragment(dom, styles, node_id, out);
                 return;
             }
@@ -1507,7 +1545,7 @@ fn collect_inline_fragments(
                 let mut selected_idx: i32 = -1;
                 let mut opt_count: i32 = 0;
                 let mut first_enabled_idx: i32 = -1;
-                let children = &dom.get(node_id).children.clone();
+                let children = &dom.get(node_id).children;
                 for &cid in children {
                     if dom.tag(cid) == Some(Tag::Optgroup) {
                         // Optgroup: add a disabled separator label (prefixed with "─ ")
@@ -1521,7 +1559,7 @@ fn collect_inline_fragments(
                         values.push_str("__optgroup__");
                         opt_count += 1;
                         // Process children of optgroup
-                        let group_children = &dom.get(cid).children.clone();
+                        let group_children = &dom.get(cid).children;
                         for &gcid in group_children {
                             if dom.tag(gcid) == Some(Tag::Option) {
                                 let txt = dom.text_content(gcid);
@@ -1890,7 +1928,7 @@ fn collect_inline_fragments(
                 }
             }
 
-            let children: Vec<NodeId> = node.children.iter().copied().collect();
+            let children = node.children.as_slice();
             let child_bg = if style.background_color != 0 {
                 style.background_color
             } else {
@@ -1918,6 +1956,7 @@ fn collect_inline_fragments(
                     return false;
                 }
                 match &dom.get(cid).node_type {
+                    NodeType::Comment(_) => false,
                     NodeType::Text(t) => !t.trim().is_empty(),
                     NodeType::Element { .. } => !matches!(
                         cs.display,
@@ -1930,7 +1969,7 @@ fn collect_inline_fragments(
                 }
             });
 
-            for &cid in &children {
+            for &cid in children {
                 let cs = &styles[cid];
                 if cs.display == Display::None {
                     continue;
@@ -2646,38 +2685,6 @@ fn emit_button_fragment(
     });
 }
 
-fn button_uses_native_control(dom: &Dom, node_id: NodeId) -> bool {
-    // Only use the native form-control fallback for unstyled buttons. Styled
-    // text buttons need the normal CSS box model so their padding and
-    // line-height match author styles.
-    if dom
-        .attr(node_id, "class")
-        .is_some_and(|class| !class.trim().is_empty())
-        || dom
-            .attr(node_id, "style")
-            .is_some_and(|style| !style.trim().is_empty())
-    {
-        return false;
-    }
-
-    let children = &dom.get(node_id).children;
-    if children.is_empty() {
-        return true;
-    }
-    let mut saw_nonempty_text = false;
-    for &cid in children {
-        match &dom.get(cid).node_type {
-            crate::dom::NodeType::Text(t) => {
-                if !t.trim().is_empty() {
-                    saw_nonempty_text = true;
-                }
-            }
-            crate::dom::NodeType::Element { .. } => return false,
-        }
-    }
-    saw_nonempty_text
-}
-
 /// Emit word fragments for normal text (collapse whitespace, break on words).
 fn emit_word_fragments(
     text: &str,
@@ -2701,36 +2708,17 @@ fn emit_word_fragments(
         text
     };
 
-    let trimmed = text.as_bytes();
-    if trimmed.is_empty() {
+    if text.is_empty() {
         return;
     }
-
-    let mut i = 0;
     let bytes = text.as_bytes();
-    let len = bytes.len();
-
-    let has_leading_space = len > 0 && is_ascii_ws(bytes[0]);
-    let has_trailing_space = len > 1 && is_ascii_ws(bytes[len - 1]);
-
-    let mut words: Vec<&str> = Vec::new();
-    while i < len {
-        while i < len && is_ascii_ws(bytes[i]) {
-            i += 1;
-        }
-        if i >= len {
-            break;
-        }
-        let start = i;
-        while i < len && !is_ascii_ws(bytes[i]) {
-            i += 1;
-        }
-        if let Ok(word) = core::str::from_utf8(&bytes[start..i]) {
-            words.push(word);
-        }
-    }
-
-    if words.is_empty() {
+    let has_leading_space = is_ascii_ws(bytes[0]);
+    let has_trailing_space = bytes.len() > 1 && is_ascii_ws(bytes[bytes.len() - 1]);
+    let mut words = text
+        .split([' ', '\t', '\n', '\r'])
+        .filter(|s| !s.is_empty())
+        .peekable();
+    if words.peek().is_none() {
         // Whitespace-only text node (e.g. "\n  " between block siblings).
         // Per CSS §9.2.1 and white-space:normal collapsing rules, such nodes
         // collapse to a single space CHARACTER but must NOT contribute any line
@@ -2785,7 +2773,7 @@ fn emit_word_fragments(
         });
     }
 
-    for (wi, word) in words.iter().enumerate() {
+    while let Some(word) = words.next() {
         let font_id = usable_text_font_id(
             word,
             font_size,
@@ -2797,7 +2785,7 @@ fn emit_word_fragments(
         let (ww, wh) = text_measure_cache.measure(word, font_size, font_id, bold, italic);
         // Apply letter-spacing: add extra pixels per character.
         let letter_extra = letter_spacing * (word.len().max(1) as i32 - 1).max(0);
-        let mut wbox = LayoutBox::new_text(String::from(*word), font_size, bold, italic, color);
+        let mut wbox = LayoutBox::new_text(String::from(word), font_size, bold, italic, color);
         wbox.custom_font_id = font_id;
         wbox.link_url = link.clone();
         wbox.text_decoration = deco;
@@ -2808,7 +2796,7 @@ fn emit_word_fragments(
             breaks_after: false,
         });
 
-        let need_space = wi + 1 < words.len() || has_trailing_space;
+        let need_space = words.peek().is_some() || has_trailing_space;
         if need_space {
             let space_font_id = usable_text_font_id(
                 " ",
@@ -2855,25 +2843,19 @@ fn normalize_html_spaces(text: &str) -> String {
     out
 }
 
-fn trim_trailing_collapsible_spaces(line: &mut LayoutBox) -> i32 {
+fn trim_trailing_collapsible_spaces(line: &mut LayoutBox) {
     while matches!(
         line.children.last().and_then(|child| child.text.as_deref()),
         Some(" ")
     ) {
         line.children.pop();
     }
-
-    line.children
-        .iter()
-        .filter(|child| !child.is_out_of_flow)
-        .map(|child| child.height)
-        .max()
-        .unwrap_or(0)
 }
 
 /// Emit fragments for preformatted text (preserve whitespace, break on \n).
 fn emit_preformatted_fragments(
     text: &str,
+    wrap: bool,
     font_size: i32,
     custom_font_id: u32,
     bold: bool,
@@ -2890,8 +2872,14 @@ fn emit_preformatted_fragments(
 
     while i < len {
         let start = i;
+        // A pre-wrap line has soft break opportunities at the end of
+        // each run of spaces. Keep the whole run with its preceding word.
         while i < len && bytes[i] != b'\n' {
+            let space = matches!(bytes[i], b' ' | b'\t');
             i += 1;
+            if wrap && space && i < len && !matches!(bytes[i], b' ' | b'\t') {
+                break;
+            }
         }
 
         if start < i {

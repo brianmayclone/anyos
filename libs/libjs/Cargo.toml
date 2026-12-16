@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
+# Optional per-VM counters for instruction dispatch pairs.
+dispatch-profile = []
 host = ["anyos_std/host"]
 
 [dependencies]

@@ -247,6 +247,11 @@ fn settle_promise(vm: &mut Vm, promise: &JsValue, state: &str, value: &JsValue) 
             o.set(String::from("__value"), value.clone());
         }
 
+        #[cfg(feature = "host")]
+        if state == "rejected" && std::env::var_os("LIBJS_DEBUG_PROMISE").is_some() {
+            std::eprintln!("[libjs-debug] promise rejected: {} {}", vm.describe_exception(value),
+                value.get_property("stack").to_js_string());
+        }
         // Run appropriate callbacks as microtasks
         let cb_key = if state == "fulfilled" {
             "__then_cbs"
@@ -343,8 +348,16 @@ pub fn promise_then(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// Complete a promise allocated by a host API, scheduling reactions on this VM.
+pub fn settle_host_promise(vm: &mut Vm, promise: &JsValue, result: Result<JsValue, JsValue>) {
+    match result {
+        Ok(value) => settle_promise(vm, promise, "fulfilled", &value),
+        Err(reason) => settle_promise(vm, promise, "rejected", &reason),
+    }
+}
+
 /// Create a pending promise with all required methods.
-pub(crate) fn make_pending_promise(vm: &Vm) -> JsValue {
+pub fn make_pending_promise(vm: &Vm) -> JsValue {
     let mut obj = JsObject::new();
     attach_promise_shape(&mut obj, promise_proto(vm), "pending", JsValue::Undefined);
     JsValue::Object(Rc::new(RefCell::new(obj)))
@@ -390,6 +403,10 @@ fn promise_reaction_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .unwrap_or(true);
 
     if callback.is_function() {
+        #[cfg(feature = "host")]
+        if std::env::var_os("LIBJS_DEBUG_PROMISE").is_some() {
+            std::eprintln!("[libjs-debug] promise reaction: {}", callback.get_property("name").to_js_string());
+        }
         let result = call_callback(vm, &callback, &[value]);
         if let Some(exc) = vm.last_exception.take() {
             settle_promise(vm, &new_promise, "rejected", &exc);

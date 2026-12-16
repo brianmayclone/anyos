@@ -12,6 +12,7 @@
 
 use crate::drivers::pci::PciDevice;
 use crate::memory::address::PhysAddr;
+use crate::memory::physmap::phys_to_virt_or_identity;
 use crate::memory::{physical, virtual_mem};
 use crate::serial_verbose_println;
 use crate::sync::spinlock::Spinlock;
@@ -107,6 +108,10 @@ const WIDGET_TYPE_PIN_COMPLEX: u32 = 0x4;
 // BDL constants
 const BDL_ENTRIES: usize = 32;
 const BUF_SIZE: usize = 4096; // 4 KiB per buffer = 1024 sample frames at 4 bytes/frame
+const RING_BYTES: usize = BUF_SIZE * BDL_ENTRIES;
+// Let the DAC and host audio backend drain (42.7 ms at 48 kHz). Stopping
+// precisely at the DMA boundary can discard audio already in the codec FIFO.
+const DRAIN_BYTES: usize = 2 * BUF_SIZE;
 const IOC_FLAG: u32 = 1; // Interrupt On Completion flag in BDL entry
 
 /// BDL entry (16 bytes each, must be aligned to 128 bytes total).
@@ -131,7 +136,8 @@ struct HdaState {
     bdl_virt: u64,                 // BDL virtual address (CPU access)
     bdl_phys: u64,                 // BDL physical address (for DMA)
     bufs_phys: [u64; BDL_ENTRIES], // PCM buffer physical addresses
-    write_idx: u8,                 // Next BDL entry to fill
+    head: usize,                   // Oldest unretired page, in bytes
+    queued: usize,                 // Bytes from head through the final sample
     volume: u8,                    // 0-100
     playing: bool,
     codec_addr: u8, // Detected codec address (usually 0)
@@ -427,7 +433,10 @@ pub fn init_from_pci(pci: &PciDevice) {
         mmio_write16(mmio, REG_RINTCNT, 1);
 
         // Start RIRB
-        mmio_write8(mmio, REG_RIRBCTL, RIRBCTL_RUN);
+        // Advertise and acknowledge each response, keeping the global
+        // controller interrupt masked. Some controllers pause the CORB
+        // after RINTCNT responses until RIRBSTS has been cleared.
+        mmio_write8(mmio, REG_RIRBCTL, RIRBCTL_RUN | 1);
     }
 
     // Short delay for CORB/RIRB to start
@@ -448,7 +457,8 @@ pub fn init_from_pci(pci: &PciDevice) {
         bdl_virt: 0,
         bdl_phys: 0,
         bufs_phys: [0; BDL_ENTRIES],
-        write_idx: 0,
+        head: 0,
+        queued: 0,
         volume: 80,
         playing: false,
         codec_addr,
@@ -610,7 +620,7 @@ pub fn init_from_pci(pci: &PciDevice) {
         };
         state.bufs_phys[i] = buf_frame.as_u64();
         unsafe {
-            core::ptr::write_bytes(buf_frame.as_u64() as *mut u8, 0, 4096);
+            core::ptr::write_bytes(phys_to_virt_or_identity(buf_frame), 0, BUF_SIZE);
         }
     }
 
@@ -625,46 +635,9 @@ pub fn init_from_pci(pci: &PciDevice) {
         }
     }
 
-    // ── Configure Output Stream 0 ──
-    let sd = out_stream_base;
-    unsafe {
-        // Reset stream
-        let ctl = mmio_read32(mmio, sd + SD_CTL) & 0xFF;
-        mmio_write32(mmio, sd + SD_CTL, ctl | SD_CTL_SRST);
-        for _ in 0..10_000 {
-            if mmio_read32(mmio, sd + SD_CTL) & SD_CTL_SRST != 0 {
-                break;
-            }
-            core::hint::spin_loop();
-        }
-        // Clear reset
-        mmio_write32(mmio, sd + SD_CTL, ctl & !SD_CTL_SRST);
-        for _ in 0..10_000 {
-            if mmio_read32(mmio, sd + SD_CTL) & SD_CTL_SRST == 0 {
-                break;
-            }
-            core::hint::spin_loop();
-        }
-
-        // Set stream format
-        mmio_write16(mmio, sd + SD_FMT, FMT_48KHZ_16BIT_STEREO);
-
-        // Set cyclic buffer length (total bytes in all BDL entries)
-        let total_len = (BDL_ENTRIES * BUF_SIZE) as u32;
-        mmio_write32(mmio, sd + SD_CBL, total_len);
-
-        // Set last valid index
-        mmio_write16(mmio, sd + SD_LVI, (BDL_ENTRIES - 1) as u16);
-
-        // Set BDL pointer
-        mmio_write32(mmio, sd + SD_BDLPL, state.bdl_phys as u32);
-        mmio_write32(mmio, sd + SD_BDLPU, (state.bdl_phys >> 32) as u32);
-
-        // Set stream ID (stream 1 in bits [23:20] of CTL)
-        let ctl_val = mmio_read32(mmio, sd + SD_CTL);
-        // Clear old stream number, set stream 1
-        let ctl_val = (ctl_val & 0xFF0FFFFF) | (1 << 20);
-        mmio_write32(mmio, sd + SD_CTL, ctl_val | SD_CTL_IOCE);
+    if !state.reset_stream() {
+        serial_verbose_println!("HDA: Cannot reset playback stream");
+        return;
     }
 
     // Enable global interrupts
@@ -699,104 +672,151 @@ pub fn init_from_pci(pci: &PciDevice) {
 
 // ── PCM Playback ────────────────────────────────────────────────────────────
 
-/// Write PCM data to the next available DMA buffer.
-pub fn write_pcm(data: &[u8]) -> usize {
-    let mut guard = HDA.lock();
-    let state = match guard.as_mut() {
-        Some(s) => s,
-        None => return 0,
-    };
-
-    let bdl_virt = state.bdl_virt;
-    let mut written = 0usize;
-
-    while written < data.len() {
-        let remaining = data.len() - written;
-        let chunk = remaining.min(BUF_SIZE);
-
-        let idx = state.write_idx as usize;
-        let buf_virt = state.bufs_phys[idx]; // Physical = virtual in identity-mapped low memory
-
-        // Copy PCM data
-        unsafe {
-            core::ptr::copy_nonoverlapping(data[written..].as_ptr(), buf_virt as *mut u8, chunk);
-            if chunk < BUF_SIZE {
-                core::ptr::write_bytes((buf_virt as *mut u8).add(chunk), 0, BUF_SIZE - chunk);
-            }
-        }
-
-        // Update BDL entry length
-        let bdl_ptr = bdl_virt as *mut BdlEntry;
-        unsafe {
-            (*bdl_ptr.add(idx)).length = chunk as u32;
-        }
-
-        // Update LVI
-        unsafe {
-            mmio_write16(
-                state.mmio,
-                state.out_stream_base + SD_LVI,
-                state.write_idx as u16,
-            );
-        }
-
-        state.write_idx = ((state.write_idx as usize + 1) % BDL_ENTRIES) as u8;
-        written += chunk;
-
-        // Start playback if not already running
-        if !state.playing {
-            unsafe {
-                let sd = state.out_stream_base;
-                let ctl = mmio_read32(state.mmio, sd + SD_CTL);
-                mmio_write32(state.mmio, sd + SD_CTL, ctl | SD_CTL_RUN | SD_CTL_IOCE);
-            }
-            state.playing = true;
-        }
+impl HdaState {
+    fn pcm(&self, index: usize) -> *mut u8 {
+        phys_to_virt_or_identity(PhysAddr::new(self.bufs_phys[index]))
     }
 
+    fn set_control(&self, flags: u32) -> bool {
+        let reg = self.out_stream_base + SD_CTL;
+        let mask = (SD_CTL_RUN | SD_CTL_SRST) as u8;
+        unsafe {
+            // SD_STS is W1C, so do not update CTL by writing back a full dword.
+            mmio_write8(self.mmio, reg, flags as u8);
+            for _ in 0..1000 {
+                if mmio_read8(self.mmio, reg) & mask == flags as u8 & mask {
+                    return true;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        false
+    }
+
+    fn reset_stream(&self) -> bool {
+        if !self.set_control(0) || !self.set_control(SD_CTL_SRST) || !self.set_control(0) {
+            return false;
+        }
+        let mmio = self.mmio;
+        let sd = self.out_stream_base;
+        unsafe {
+            mmio_write8(mmio, sd + SD_STS, 0x1c);
+            mmio_write16(mmio, sd + SD_FMT, FMT_48KHZ_16BIT_STEREO);
+            // HDA loops over a fixed BDL. Unlike AC'97, LVI is the last
+            // descriptor in that ring and cannot be advanced while running.
+            mmio_write32(mmio, sd + SD_CBL, RING_BYTES as u32);
+            mmio_write16(mmio, sd + SD_LVI, (BDL_ENTRIES - 1) as u16);
+            mmio_write32(mmio, sd + SD_BDLPL, self.bdl_phys as u32);
+            mmio_write32(mmio, sd + SD_BDLPU, (self.bdl_phys >> 32) as u32);
+            mmio_write8(mmio, sd + SD_CTL + 2, 1 << 4); // stream tag 1
+        }
+        true
+    }
+
+    // Clear retired descriptors so that an empty stream runs into silence.
+    // The unused page keeps the writer behind the hardware even on wrap.
+    fn retire_page(&mut self) {
+        unsafe {
+            core::ptr::write_bytes(self.pcm(self.head / BUF_SIZE), 0, BUF_SIZE);
+        }
+        self.head = (self.head + BUF_SIZE) % RING_BYTES;
+        self.queued = self.queued.saturating_sub(BUF_SIZE);
+    }
+
+    fn halt(&mut self) {
+        self.set_control(0);
+        while self.queued != 0 {
+            self.retire_page();
+        }
+        self.playing = false;
+        self.head = 0;
+    }
+
+    /// False while draining, when appending would write behind DMA.
+    fn service(&mut self) -> bool {
+        let sd = self.out_stream_base;
+        let status = unsafe { mmio_read8(self.mmio, sd + SD_STS) } & 0x1c;
+        if status != 0 {
+            unsafe {
+                mmio_write8(self.mmio, sd + SD_STS, status);
+            }
+        }
+        if !self.playing {
+            return true;
+        }
+        let pos = unsafe { mmio_read32(self.mmio, sd + SD_LPIB) } as usize;
+        let played = (pos + RING_BYTES - self.head) % RING_BYTES;
+        if played >= self.queued + DRAIN_BYTES {
+            self.halt();
+        } else if played >= self.queued {
+            return false;
+        } else {
+            // A delayed interrupt may account for more than one page.
+            for _ in 0..played / BUF_SIZE {
+                self.retire_page();
+            }
+        }
+        true
+    }
+}
+
+/// Nonblocking PCM queue. Keep partial writes contiguous, including when
+/// several short writes share one descriptor or cross the end of the BDL.
+pub fn write_pcm(data: &[u8]) -> usize {
+    let len = data.len() & !3;
+    if len == 0 {
+        return 0;
+    }
+    let mut guard = HDA.lock();
+    let Some(state) = guard.as_mut() else {
+        return 0;
+    };
+    if !state.service() || (!state.playing && !state.reset_stream()) {
+        return 0;
+    }
+    let accepted = len.min(RING_BYTES - BUF_SIZE - DRAIN_BYTES - state.queued);
+    let mut written = 0;
+    while written < accepted {
+        let tail = (state.head + state.queued) % RING_BYTES;
+        let offset = tail % BUF_SIZE;
+        let chunk = (accepted - written).min(BUF_SIZE - offset);
+        unsafe {
+            let dst = state.pcm(tail / BUF_SIZE).add(offset);
+            core::ptr::copy_nonoverlapping(data[written..].as_ptr(), dst, chunk);
+        }
+        state.queued += chunk;
+        written += chunk;
+    }
+    core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+    if !state.playing {
+        if !state.set_control(SD_CTL_IOCE | SD_CTL_RUN) {
+            state.halt();
+            return 0;
+        }
+        state.playing = true;
+    }
     written
 }
 
 /// Stop playback.
 pub fn stop() {
-    let mut guard = HDA.lock();
-    if let Some(state) = guard.as_mut() {
-        unsafe {
-            let sd = state.out_stream_base;
-            let ctl = mmio_read32(state.mmio, sd + SD_CTL);
-            mmio_write32(state.mmio, sd + SD_CTL, ctl & !SD_CTL_RUN);
-        }
-        state.playing = false;
-        state.write_idx = 0;
+    if let Some(state) = HDA.lock().as_mut() {
+        state.halt();
     }
 }
 
 /// Set master volume (0-100).
 pub fn set_volume(vol: u8) {
-    let mut guard = HDA.lock();
-    if let Some(state) = guard.as_mut() {
-        state.volume = vol.min(100);
-
-        // Map 0-100 to 0-127 gain (7-bit HDA amp gain)
+    if let Some(state) = HDA.lock().as_mut() {
+        let vol = vol.min(100);
         let gain = if vol == 0 {
-            0x0080u32 // mute bit (bit 7)
+            0x80
         } else {
-            ((vol as u32) * 127) / 100
+            vol as u32 * 127 / 100
         };
-
-        // Set amp: output, left+right, gain value
-        // Bit 15 = output, bit 13 = left, bit 12 = right, bits 6:0 = gain
-        let verb = VERB_SET_AMP_GAIN | 0xB000 | (gain & 0x7F);
-
-        // Send directly via CORB (already holding the lock)
-        let codec = state.codec_addr;
-        let nid = state.dac_nid;
-        let cmd = ((codec as u32) << 28) | ((nid as u32) << 20) | (verb & 0xFFFFF);
-        state.corb_wp = (state.corb_wp + 1) % 256;
-        unsafe {
-            let entry = (state.corb_virt + state.corb_wp as u64 * 4) as *mut u32;
-            core::ptr::write_volatile(entry, cmd);
-            mmio_write16(state.mmio, REG_CORBWP, state.corb_wp);
+        let verb = VERB_SET_AMP_GAIN | 0xB000 | gain;
+        if codec_command(state, state.dac_nid, verb).is_some() {
+            state.volume = vol;
         }
     }
 }
@@ -817,11 +837,12 @@ pub fn is_available() -> bool {
 
 /// Check if playback is active.
 pub fn is_playing() -> bool {
-    let guard = HDA.lock();
-    match guard.as_ref() {
-        Some(state) => state.playing,
-        None => false,
-    }
+    let mut guard = HDA.lock();
+    let Some(state) = guard.as_mut() else {
+        return false;
+    };
+    state.service();
+    state.playing
 }
 
 // ── AudioDriver trait implementation ────────────────────────────────────────
@@ -857,28 +878,9 @@ impl super::AudioDriver for HdaDriver {
 fn hda_irq_handler(_irq: u8) {
     if let Some(mut guard) = HDA.try_lock() {
         if let Some(state) = guard.as_mut() {
-            let mmio = state.mmio;
-
-            // Check global interrupt status
-            let intsts = unsafe { mmio_read32(mmio, REG_INTSTS) };
-            if intsts == 0 {
-                return;
-            }
-
-            // Check stream status
-            let sd = state.out_stream_base;
-            let sts = unsafe { mmio_read8(mmio, sd + SD_STS) };
-
-            if sts & SD_STS_BCIS != 0 {
-                // Buffer completion — acknowledge
-                unsafe {
-                    mmio_write8(mmio, sd + SD_STS, SD_STS_BCIS);
-                }
-            }
-
-            // Clear global interrupt status
-            unsafe {
-                mmio_write32(mmio, REG_INTSTS, intsts);
+            if unsafe { mmio_read8(state.mmio, state.out_stream_base + SD_STS) } & SD_STS_BCIS != 0
+            {
+                state.service();
             }
         }
     }
@@ -886,6 +888,12 @@ fn hda_irq_handler(_irq: u8) {
 
 /// Probe: initialize Intel HDA and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
+    if is_available() {
+        return None;
+    }
     init_from_pci(pci);
+    if !is_available() {
+        return None;
+    }
     super::create_hal_driver("Intel HDA Audio")
 }

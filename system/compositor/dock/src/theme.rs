@@ -30,9 +30,9 @@ impl DockGeometry {
             0
         };
         let margin = 8 + tooltip_h + mag_overflow;
-        let total_h = dock_height + margin;
-        let icon_spacing = (icon_size / 5).clamp(6, 14);
-        let h_padding = 12u32;
+        let total_h = dock_height + margin + EDGE_GAP as u32;
+        let icon_spacing = (icon_size / 4).clamp(6, 16);
+        let h_padding = 14u32;
         let br = (icon_size / 3) as i32;
         let border_radius = br.clamp(8, 24);
         Self {
@@ -72,18 +72,22 @@ pub fn is_light() -> bool {
 
 #[inline(always)]
 pub fn dock_bg() -> u32 {
-    if is_light() { 0xB3F0F0F5 } else { 0xB3303035 }
+    if is_light() { 0xDCF5F7FF } else { 0xCC192139 }
 }
 
-pub const COLOR_WHITE: u32 = 0xFFFFFFFF;
+pub const EDGE_GAP: i32 = 10;
+
+pub fn indicator_color() -> u32 {
+    if is_light() { 0xFF1460BE } else { 0xFF8EDFFF }
+}
 pub const COLOR_TRANSPARENT: u32 = 0x00000000;
-pub const COLOR_HIGHLIGHT: u32 = 0x19FFFFFF;
+pub const COLOR_HIGHLIGHT: u32 = 0x55FFFFFF;
 /// Semi-transparent accent color for keyboard focus indicator on dock items.
 pub const FOCUS_HIGHLIGHT: u32 = 0x400A84FF;
 
 #[inline(always)]
 pub fn tooltip_bg() -> u32 {
-    if is_light() { 0xE6F0F0F5 } else { 0xE6303035 }
+    if is_light() { 0xE6F0F0F5 } else { 0xEE131C33 }
 }
 
 #[inline(always)]

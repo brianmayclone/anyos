@@ -11,7 +11,7 @@
 //!   table returns to baseline = no leaked/lost threads). Run it before and
 //!   after any scheduler-locking change to catch SMP races and missed wakes.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// Number of completed worker threads (for progress reporting).
 static WORKERS_COMPLETED: AtomicU32 = AtomicU32::new(0);
@@ -62,6 +62,7 @@ pub extern "C" fn stress_master() {
 const SMP_ROUNDS: u32 = 40;
 const SMP_BATCH: u32 = 48;
 
+static SMP_WORKER_CPUS: AtomicU64 = AtomicU64::new(0);
 static SMP_SPAWNED: AtomicU32 = AtomicU32::new(0);
 static SMP_COMPLETED: AtomicU32 = AtomicU32::new(0);
 
@@ -70,12 +71,14 @@ static SMP_COMPLETED: AtomicU32 = AtomicU32::new(0);
 /// the thread block and later be woken by the timer/sleeper path (re-enqueued,
 /// possibly on a different CPU), instead of just running straight to exit.
 extern "C" fn smp_stress_worker() {
+    SMP_WORKER_CPUS.fetch_or(1u64 << crate::arch::hal::cpu_id(), Ordering::Relaxed);
     let hz = crate::arch::hal::timer_frequency_hz().max(1) as u32;
     // ~2 ms: long enough to actually block and be re-scheduled, short enough
     // that a full round stays brief.
     let ticks = (2 * hz / 1000).max(1);
     let now = crate::arch::hal::timer_current_ticks();
     crate::task::scheduler::sleep_until(now.wrapping_add(ticks));
+    SMP_WORKER_CPUS.fetch_or(1u64 << crate::arch::hal::cpu_id(), Ordering::Relaxed);
     SMP_COMPLETED.fetch_add(1, Ordering::Relaxed);
     crate::task::scheduler::exit_current(0);
 }
@@ -102,6 +105,10 @@ pub extern "C" fn smp_stress_master() {
         SMP_BATCH,
         baseline
     );
+
+    // Exercise every online IPI destination, including CPUs 32..63.
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::x86::smp::tlb_shootdown_full();
 
     let mut tids: alloc::vec::Vec<u32> = alloc::vec::Vec::with_capacity(SMP_BATCH as usize);
     let mut worst_leftover = 0usize;
@@ -164,7 +171,14 @@ pub extern "C" fn smp_stress_master() {
     // the run — that is system startup, not a scheduler leak. `worst_leftover`
     // is the precise, startup-immune leak signal because it counts only
     // stress-named workers. final_threads/baseline are logged for visibility.
-    let all_completed = completed == spawned && spawned > 0;
+    let cpus = SMP_WORKER_CPUS.load(Ordering::Relaxed);
+    crate::serial_println!(
+        "SCHEDSTRESS: workers ran on {} of {} CPUs (mask={:#018x})",
+        cpus.count_ones(),
+        crate::arch::hal::cpu_count(),
+        cpus
+    );
+    let all_completed = completed == spawned && spawned == SMP_BATCH * SMP_ROUNDS;
     let no_worker_leak = leftover == 0 && worst_leftover == 0;
 
     if all_completed && no_worker_leak {

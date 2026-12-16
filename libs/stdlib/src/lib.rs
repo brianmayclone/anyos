@@ -15,7 +15,10 @@ pub mod fs;
 #[path = "host/fs.rs"]
 pub mod fs;
 
-#[cfg(not(feature = "host"))]
+#[cfg(all(not(feature = "host"), not(feature = "mmap_heap")))]
+pub mod heap;
+#[cfg(all(not(feature = "host"), feature = "mmap_heap"))]
+#[path = "mmap_heap.rs"]
 pub mod heap;
 #[cfg(feature = "host")]
 #[path = "host/heap.rs"]

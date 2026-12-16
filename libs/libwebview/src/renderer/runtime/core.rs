@@ -33,7 +33,17 @@ impl Renderer {
         let vp = viewport_h.max(1) as i32;
         let start = (scroll_y - vp * PROGRESSIVE_BAND_VIEWPORTS_BEFORE).max(0);
         let end = (scroll_y + vp * PROGRESSIVE_BAND_VIEWPORTS_AFTER).min(doc_h as i32).max(start + 1);
-        (start, end)
+        // Include the extra rows around even a very short viewport.
+        let margin = TILE_HEIGHT as i32 * INITIAL_VISIBLE_EXTRA_ROWS as i32;
+        Self::aligned_band(start.min((scroll_y - margin).max(0)), end.max(scroll_y + vp + margin), doc_h)
+    }
+
+    fn aligned_band(start: i32, end: i32, doc_h: u32) -> (i32, i32) {
+        let h = doc_h.max(1) as i32;
+        let size = TILE_HEIGHT as i32;
+        let top = start.clamp(0, h - 1) / size * size;
+        let bottom = end.max(top + 1).saturating_add(size - 1) / size * size;
+        (top, bottom.min(h))
     }
 
     fn prioritized_tile_rows(
@@ -166,7 +176,7 @@ impl Renderer {
         self.submit_cb = None;
         self.submit_cb_ud = 0;
         self.last_scroll_y = 0;
-        self.display_list.clear();
+        self.display_list = DisplayList::new();
         self.display_list_complete = true;
         self.display_list_y_range = None;
         self.controls_walk_pending = false;

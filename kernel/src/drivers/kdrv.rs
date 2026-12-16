@@ -18,33 +18,14 @@ use alloc::vec::Vec;
 // KDRV binary format
 // ──────────────────────────────────────────────
 
-/// Magic bytes at offset 0: "KDRV"
-const KDRV_MAGIC: [u8; 4] = [b'K', b'D', b'R', b'V'];
-
-/// Current KDRV format version.
-const KDRV_VERSION: u32 = 1;
-
-/// Current kernel ABI version that external drivers must match.
-const KDRV_ABI_VERSION: u32 = 1;
-
-/// KDRV header (first 4096 bytes of binary).
-#[repr(C)]
-struct KdrvHeader {
-    magic: [u8; 4],   // "KDRV"
-    version: u32,     // Format version
-    abi_version: u32, // Kernel ABI compatibility
-    _reserved0: u32,
-    exports_offset: u64,    // Byte offset from load base to DriverExports
-    code_pages: u32,        // Number of read-only code pages
-    data_pages: u32,        // Number of read-write data pages
-    bss_pages: u32,         // Number of zeroed read-write BSS pages
-    _reserved1: [u8; 4056], // Pad to 4096 bytes
-}
+mod abi;
+mod image;
+pub use abi::{DriverExports, KernelDriverApi, PciDeviceC, KDRV_ABI_VERSION};
 
 /// Virtual address range for loaded external drivers: 0xFFFF_FFFF_B000_0000 — BFE0_0000
 const KDRV_LOAD_BASE: u64 = 0xFFFF_FFFF_B000_0000;
 const KDRV_LOAD_END: u64 = 0xFFFF_FFFF_BFE0_0000;
-const PAGE_SIZE: u64 = 4096;
+const PAGE_SIZE: u64 = image::PAGE as u64;
 
 /// Next available virtual address for KDRV loading.
 static NEXT_KDRV_VA: crate::sync::spinlock::Spinlock<u64> =
@@ -53,25 +34,6 @@ static NEXT_KDRV_VA: crate::sync::spinlock::Spinlock<u64> =
 // ──────────────────────────────────────────────
 // Kernel ↔ Driver C ABI
 // ──────────────────────────────────────────────
-
-/// PCI device info passed to driver init (C ABI).
-#[repr(C)]
-pub struct PciDeviceC {
-    pub bus: u8,
-    pub device: u8,
-    pub function: u8,
-    pub _pad: u8,
-    pub vendor_id: u16,
-    pub device_id: u16,
-    pub class_code: u8,
-    pub subclass: u8,
-    pub prog_if: u8,
-    pub revision_id: u8,
-    pub interrupt_line: u8,
-    pub interrupt_pin: u8,
-    pub _pad2: [u8; 2],
-    pub bars: [u32; 6],
-}
 
 impl From<&PciDevice> for PciDeviceC {
     fn from(dev: &PciDevice) -> Self {
@@ -92,30 +54,6 @@ impl From<&PciDevice> for PciDeviceC {
             bars: dev.bars,
         }
     }
-}
-
-/// Function table provided by the kernel to external drivers.
-#[repr(C)]
-pub struct KernelDriverApi {
-    pub api_version: u32,
-    // PCI config space
-    pub pci_config_read32: extern "C" fn(bus: u8, dev: u8, func: u8, off: u8) -> u32,
-    pub pci_config_write32: extern "C" fn(bus: u8, dev: u8, func: u8, off: u8, val: u32),
-    pub pci_enable_bus_master: extern "C" fn(bus: u8, dev: u8, func: u8),
-    // Physical memory
-    pub alloc_frame: extern "C" fn() -> u64,
-    pub free_frame: extern "C" fn(phys: u64),
-    pub map_mmio: extern "C" fn(phys: u64, pages: u32) -> u64,
-    // I/O ports
-    pub inb: extern "C" fn(port: u16) -> u8,
-    pub outb: extern "C" fn(port: u16, val: u8),
-    pub inw: extern "C" fn(port: u16) -> u16,
-    pub outw: extern "C" fn(port: u16, val: u16),
-    pub inl: extern "C" fn(port: u16) -> u32,
-    pub outl: extern "C" fn(port: u16, val: u32),
-    // Logging + timing
-    pub log: extern "C" fn(msg: *const u8, len: u32),
-    pub delay_ms: extern "C" fn(ms: u32),
 }
 
 // ── API wrapper functions (extern "C" for driver calls) ──
@@ -226,23 +164,6 @@ static KERNEL_API: KernelDriverApi = KernelDriverApi {
     log: api_log,
     delay_ms: api_delay_ms,
 };
-
-// ──────────────────────────────────────────────
-// Driver export struct (filled in by external driver)
-// ──────────────────────────────────────────────
-
-/// Export struct that each KDRV binary must provide.
-/// Located at `exports_offset` bytes from the load base.
-#[repr(C)]
-pub struct DriverExports {
-    pub name: *const u8,  // Null-terminated driver name
-    pub driver_type: u32, // DriverType discriminant
-    pub init: extern "C" fn(api: *const KernelDriverApi, pci: *const PciDeviceC) -> i32,
-    pub read: extern "C" fn(offset: u64, buf: *mut u8, len: u64) -> i64,
-    pub write: extern "C" fn(offset: u64, buf: *const u8, len: u64) -> i64,
-    pub ioctl: extern "C" fn(cmd: u32, arg: u32) -> i32,
-    pub shutdown: extern "C" fn(),
-}
 
 // ──────────────────────────────────────────────
 // Driver Info.conf matching
@@ -374,161 +295,115 @@ fn parse_driver_type(s: &str) -> DriverType {
 // KDRV Loader
 // ──────────────────────────────────────────────
 
-/// Load a KDRV binary into kernel address space.
-/// Returns a reference to the DriverExports struct.
-fn load_kdrv(bundle_path: &str, exec_name: &str) -> Option<&'static DriverExports> {
-    let binary_path = alloc::format!("{}/{}", bundle_path, exec_name);
-    let data = match crate::fs::vfs::read_file_to_vec(&binary_path) {
-        Ok(d) => d,
-        Err(_) => {
-            crate::serial_verbose_println!("  KDRV: failed to read {}", binary_path);
-            return None;
+/// During the single-threaded boot scan, release all frames on an allocation
+/// or init failure. A successful driver stays resident until power-off.
+struct PendingImage {
+    base: u64,
+    end: u64,
+    frames: Vec<crate::memory::address::PhysAddr>,
+    committed: bool,
+}
+
+impl Drop for PendingImage {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
         }
+        use crate::memory::{address::VirtAddr, physical, virtual_mem};
+        for (page, frame) in self.frames.drain(..).enumerate() {
+            virtual_mem::unmap_page(VirtAddr::new(self.base + page as u64 * PAGE_SIZE));
+            physical::free_frame(frame);
+        }
+        let mut next = NEXT_KDRV_VA.lock();
+        if *next == self.end {
+            *next = self.base;
+        }
+    }
+}
+
+/// Validate, relocate, map and probe exactly one device instance.
+fn load_kdrv(
+    bundle: &str,
+    exec: &str,
+    dev: &PciDevice,
+) -> Result<(DriverExports, String), &'static str> {
+    use crate::memory::{address::VirtAddr, physical, physmap, virtual_mem};
+    let path = alloc::format!("{}/{}", bundle, exec);
+    let mut data = crate::fs::vfs::read_file_to_vec(&path).map_err(|_| "read failed")?;
+    let mut next = NEXT_KDRV_VA.lock();
+    let base = *next;
+    let layout = image::prepare(&mut data, base, KDRV_LOAD_END)?;
+    let end = base + layout.pages as u64 * PAGE_SIZE;
+    *next = end;
+    drop(next);
+    let mut image = PendingImage {
+        base,
+        end,
+        frames: Vec::new(),
+        committed: false,
     };
-
-    if data.len() < 4096 {
-        crate::serial_verbose_println!(
-            "  KDRV: {} too small ({}B, need >=4096)",
-            binary_path,
-            data.len()
-        );
-        return None;
-    }
-
-    // Validate header
-    let header = unsafe { &*(data.as_ptr() as *const KdrvHeader) };
-    if header.magic != KDRV_MAGIC {
-        crate::serial_verbose_println!("  KDRV: {} bad magic", binary_path);
-        return None;
-    }
-    if header.version != KDRV_VERSION {
-        crate::serial_verbose_println!(
-            "  KDRV: {} version mismatch (got {}, need {})",
-            binary_path,
-            header.version,
-            KDRV_VERSION
-        );
-        return None;
-    }
-    if header.abi_version != KDRV_ABI_VERSION {
-        crate::serial_verbose_println!(
-            "  KDRV: {} ABI mismatch (got {}, need {})",
-            binary_path,
-            header.abi_version,
-            KDRV_ABI_VERSION
-        );
-        return None;
-    }
-
-    let code_pages = header.code_pages as u64;
-    let data_pages = header.data_pages as u64;
-    let bss_pages = header.bss_pages as u64;
-    let total_pages = 1 + code_pages + data_pages + bss_pages; // 1 for header page
-    let exports_offset = header.exports_offset;
-
-    // Allocate virtual address range
-    let mut next_va = NEXT_KDRV_VA.lock();
-    let load_base = *next_va;
-    let needed = total_pages * PAGE_SIZE;
-    if load_base + needed > KDRV_LOAD_END {
-        crate::serial_verbose_println!("  KDRV: out of virtual address space for {}", binary_path);
-        return None;
-    }
-    *next_va = load_base + needed;
-    drop(next_va);
-
-    use crate::memory::address::VirtAddr;
-    use crate::memory::physical;
-    use crate::memory::virtual_mem::map_page;
-    const PG_PRESENT: u64 = 1;
-    const PG_WRITABLE: u64 = 1 << 1;
-
-    // Map header page (RO) — contains the header struct
-    let header_frame = physical::alloc_frame()?;
-    map_page(VirtAddr::new(load_base), header_frame, PG_PRESENT);
-    // Copy header data
-    unsafe {
-        core::ptr::copy_nonoverlapping(data.as_ptr(), load_base as *mut u8, 4096.min(data.len()));
-    }
-
-    // Map code pages (RO)
-    let code_start = load_base + PAGE_SIZE;
-    let code_data_offset = 4096usize; // After header in file
-    for i in 0..code_pages {
-        let frame = physical::alloc_frame()?;
-        map_page(
-            VirtAddr::new(code_start + i * PAGE_SIZE),
-            frame,
-            PG_PRESENT, // Read-only (no WRITABLE)
-        );
-        let file_off = code_data_offset + (i as usize * PAGE_SIZE as usize);
-        let copy_len = (PAGE_SIZE as usize).min(data.len().saturating_sub(file_off));
-        if copy_len > 0 {
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    data.as_ptr().add(file_off),
-                    (code_start + i * PAGE_SIZE) as *mut u8,
-                    copy_len,
-                );
-            }
+    image
+        .frames
+        .try_reserve_exact(layout.pages)
+        .map_err(|_| "out of memory")?;
+    let nx = virtual_mem::page_nx_flag();
+    for page in 0..layout.pages {
+        let va = VirtAddr::new(base + page as u64 * PAGE_SIZE);
+        if virtual_mem::read_pte(va) != 0 {
+            return Err("KDRV page already mapped");
         }
-    }
-
-    // Map data pages (RW)
-    let data_start = code_start + code_pages * PAGE_SIZE;
-    let data_file_offset = code_data_offset + (code_pages as usize * PAGE_SIZE as usize);
-    for i in 0..data_pages {
-        let frame = physical::alloc_frame()?;
-        map_page(
-            VirtAddr::new(data_start + i * PAGE_SIZE),
-            frame,
-            PG_PRESENT | PG_WRITABLE,
-        );
-        let file_off = data_file_offset + (i as usize * PAGE_SIZE as usize);
-        let copy_len = (PAGE_SIZE as usize).min(data.len().saturating_sub(file_off));
-        if copy_len > 0 {
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    data.as_ptr().add(file_off),
-                    (data_start + i * PAGE_SIZE) as *mut u8,
-                    copy_len,
-                );
-            }
-        }
-    }
-
-    // Map BSS pages (RW, zeroed)
-    let bss_start = data_start + data_pages * PAGE_SIZE;
-    for i in 0..bss_pages {
-        let frame = physical::alloc_frame()?;
-        map_page(
-            VirtAddr::new(bss_start + i * PAGE_SIZE),
-            frame,
-            PG_PRESENT | PG_WRITABLE,
-        );
+        let frame = physical::alloc_frame().ok_or("frame allocation failed")?;
+        let Some(dst) = physmap::phys_to_virt(frame) else {
+            physical::free_frame(frame);
+            return Err("missing physical mapping");
+        };
+        // Fill a private frame through physmap before installing it with its
+        // final permissions. Never write into a read-only kernel mapping.
         unsafe {
-            core::ptr::write_bytes(
-                (bss_start + i * PAGE_SIZE) as *mut u8,
-                0,
-                PAGE_SIZE as usize,
-            );
+            let off = page * image::PAGE;
+            if off < data.len() {
+                core::ptr::copy_nonoverlapping(data.as_ptr().add(off), dst, image::PAGE);
+            } else {
+                core::ptr::write_bytes(dst, 0, image::PAGE);
+            }
         }
+        let flags = if page == 0 {
+            nx
+        } else if page <= layout.code_pages {
+            0
+        } else {
+            nx | (1 << 1) // x86 PTE writable
+        };
+        if !virtual_mem::map_page(va, frame, flags) {
+            physical::free_frame(frame);
+            return Err("page mapping failed");
+        }
+        image.frames.push(frame);
     }
-
-    // Return pointer to DriverExports
-    let exports_addr = load_base + exports_offset;
-    let exports = unsafe { &*(exports_addr as *const DriverExports) };
-
+    // SAFETY: prepare validated table alignment, bounds and callback fields.
+    // Copy the table once, independently of the driver's writable memory.
+    let exports = unsafe { ((base + layout.exports as u64) as *const DriverExports).read() };
+    let driver_name = match layout.name {
+        Some(range) => {
+            String::from(core::str::from_utf8(&data[range]).map_err(|_| "invalid name")?)
+        }
+        None => String::from(exec),
+    };
     crate::serial_verbose_println!(
-        "  KDRV: loaded {} at {:#x} ({} code + {} data + {} bss pages)",
-        binary_path,
-        load_base,
-        code_pages,
-        data_pages,
-        bss_pages
+        "  KDRV: mapped {} at {:#x} ({} pages)",
+        path,
+        base,
+        layout.pages
     );
-
-    Some(exports)
+    let ret = (exports.init)(&KERNEL_API, &PciDeviceC::from(dev));
+    if ret != 0 {
+        // ABI 1 requires an unsuccessful init to release its own resources
+        // and leave no callbacks registered before returning an error.
+        crate::serial_verbose_println!("  KDRV: {} init returned {}", bundle, ret);
+        return Err("driver declined device");
+    }
+    image.committed = true;
+    Ok((exports, driver_name))
 }
 
 // ──────────────────────────────────────────────
@@ -539,7 +414,7 @@ fn load_kdrv(bundle_path: &str, exec_name: &str) -> Option<&'static DriverExport
 struct ExternalDriver {
     name_str: String,
     dtype: DriverType,
-    exports: &'static DriverExports,
+    exports: DriverExports,
 }
 
 unsafe impl Send for ExternalDriver {}
@@ -560,7 +435,7 @@ impl Driver for ExternalDriver {
 
     fn read(&self, offset: usize, buf: &mut [u8]) -> Result<usize, DriverError> {
         let ret = (self.exports.read)(offset as u64, buf.as_mut_ptr(), buf.len() as u64);
-        if ret < 0 {
+        if ret < 0 || ret as usize > buf.len() {
             Err(DriverError::IoError)
         } else {
             Ok(ret as usize)
@@ -569,7 +444,7 @@ impl Driver for ExternalDriver {
 
     fn write(&self, offset: usize, buf: &[u8]) -> Result<usize, DriverError> {
         let ret = (self.exports.write)(offset as u64, buf.as_ptr(), buf.len() as u64);
-        if ret < 0 {
+        if ret < 0 || ret as usize > buf.len() {
             Err(DriverError::IoError)
         } else {
             Ok(ret as usize)
@@ -589,6 +464,16 @@ impl Driver for ExternalDriver {
 // ──────────────────────────────────────────────
 // Probe & Bind External Drivers
 // ──────────────────────────────────────────────
+
+// Only publish devices with no matching driver after the boot probe.
+// A failed driver init is a different problem. Never expose BARs, IRQs,
+// serials or a kernel pointer through this advisory interface.
+static MISSING: crate::sync::spinlock::Spinlock<Vec<[u8; 8]>> =
+    crate::sync::spinlock::Spinlock::new(Vec::new());
+
+pub fn missing_pci_devices() -> Vec<[u8; 8]> {
+    MISSING.lock().clone()
+}
 
 /// Probe `/System/Drivers/` for .ddv bundles and load only those whose
 /// match rules correspond to PCI devices that are NOT already bound by
@@ -614,7 +499,18 @@ pub fn probe_external_drivers() {
         })
         .collect();
 
+    use crate::drivers::pci_drivers::{matches_pci, PCI_DRIVER_TABLE};
+    let mut missing: Vec<_> = unbound
+        .iter()
+        .copied()
+        .filter(|dev| {
+            !PCI_DRIVER_TABLE
+                .iter()
+                .any(|entry| matches_pci(&entry.match_rule, dev))
+        })
+        .collect();
     if unbound.is_empty() {
+        MISSING.lock().clear();
         crate::serial_verbose_println!(
             "  KDRV: all PCI devices already bound, skipping external probe"
         );
@@ -630,6 +526,7 @@ pub fn probe_external_drivers() {
         "gpu", "storage", "network", "input", "audio", "bus", "system",
     ];
 
+    let mut bound = alloc::vec![false; unbound.len()];
     let mut loaded = 0u32;
 
     for category in &categories {
@@ -658,9 +555,12 @@ pub fn probe_external_drivers() {
                 None => continue,
             };
 
+            // Account for every match, even if the bundle fails to load
+            // or only initializes one of several identical devices.
+            missing.retain(|d| !matches_pci_device(&info.match_rules, d));
             // Find matching unbound PCI device(s)
-            for pci_dev in &unbound {
-                if !matches_pci_device(&info.match_rules, pci_dev) {
+            for (index, pci_dev) in unbound.iter().enumerate() {
+                if bound[index] || !matches_pci_device(&info.match_rules, pci_dev) {
                     continue;
                 }
 
@@ -671,38 +571,12 @@ pub fn probe_external_drivers() {
                     pci_dev.device_id
                 );
 
-                // Load the KDRV binary
-                let exports = match load_kdrv(&bundle_path, &info.exec) {
-                    Some(e) => e,
-                    None => continue,
-                };
-
-                // Call driver init
-                let pci_c = PciDeviceC::from(*pci_dev);
-                let ret = (exports.init)(&KERNEL_API as *const _, &pci_c as *const _);
-                if ret != 0 {
-                    crate::serial_verbose_println!(
-                        "  KDRV: {} init() failed (returned {})",
-                        name,
-                        ret
-                    );
-                    continue;
-                }
-
-                // Read driver name from exports
-                let driver_name = if !exports.name.is_null() {
-                    let mut len = 0usize;
-                    unsafe {
-                        while *exports.name.add(len) != 0 && len < 64 {
-                            len += 1;
-                        }
-                        let slice = core::slice::from_raw_parts(exports.name, len);
-                        core::str::from_utf8(slice)
-                            .map(String::from)
-                            .unwrap_or_else(|_| String::from(name))
+                let (exports, driver_name) = match load_kdrv(&bundle_path, &info.exec, pci_dev) {
+                    Ok(driver) => driver,
+                    Err(error) => {
+                        crate::serial_verbose_println!("  KDRV: {}: {}", name, error);
+                        continue;
                     }
-                } else {
-                    String::from(name)
                 };
 
                 let dtype = parse_driver_type(&info.driver_type_str);
@@ -717,10 +591,33 @@ pub fn probe_external_drivers() {
 
                 hal::register_device(&path, Box::new(ext_driver), Some((*pci_dev).clone()));
                 loaded += 1;
-                break; // One driver per PCI device
+                bound[index] = true;
             }
         }
     }
 
+    if loaded != 0 {
+        crate::fs::vfs::refresh_devfs();
+    }
+
+    let mut records = Vec::new();
+    for dev in missing {
+        let [v0, v1] = dev.vendor_id.to_le_bytes();
+        let [d0, d1] = dev.device_id.to_le_bytes();
+        let key = [
+            v0,
+            v1,
+            d0,
+            d1,
+            dev.class_code,
+            dev.subclass,
+            dev.prog_if,
+            dev.revision_id,
+        ];
+        if !records.contains(&key) {
+            records.push(key);
+        }
+    }
+    *MISSING.lock() = records;
     crate::serial_verbose_println!("  KDRV: loaded {} external driver(s)", loaded);
 }

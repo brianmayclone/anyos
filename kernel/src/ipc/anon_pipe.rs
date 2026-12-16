@@ -24,10 +24,27 @@ const MAX_BLOCKED: usize = 64;
 
 static NEXT_PIPE_ID: AtomicU32 = AtomicU32::new(1);
 
+/// Packet metadata moves under the same lock as its payload. The sender
+/// is captured by the syscall layer, never supplied by user memory.
+#[derive(Default)]
+pub struct PacketInfo {
+    pub(crate) rights: Option<alloc::boxed::Box<crate::syscall::linux::Rights>>,
+    pub pid: u32,
+    pub uid: u16,
+    pub gid: u16,
+    pub len: u16,
+}
+const MAX_PACKETS: usize = 512;
+
 /// A single anonymous pipe.
 struct AnonPipe {
     id: u32,
     buffer: VecDeque<u8>,
+    /// SOCK_SEQPACKET only. Keep boundaries under the same lock as data.
+    packets: Option<VecDeque<PacketInfo>>,
+    /// Unix stream rights travel with the first byte of a sendmsg. Here
+    /// len is the byte offset of that byte relative to the queue head.
+    stream_rights: VecDeque<PacketInfo>,
     /// Number of open read-end FDs referencing this pipe.
     read_refs: u32,
     /// Number of open write-end FDs referencing this pipe.
@@ -45,10 +62,16 @@ static PIPES: Spinlock<[Option<AnonPipe>; MAX_PIPES]> = Spinlock::new([const { N
 
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
 pub fn create() -> u32 {
+    create_with_mode(false)
+}
+
+pub fn create_with_mode(packet: bool) -> u32 {
     let id = NEXT_PIPE_ID.fetch_add(1, Ordering::Relaxed);
     let pipe = AnonPipe {
         id,
         buffer: VecDeque::with_capacity(PIPE_BUF_SIZE),
+        stream_rights: VecDeque::new(),
+        packets: packet.then(|| VecDeque::with_capacity(MAX_PACKETS)),
         read_refs: 1,
         write_refs: 1,
         blocked_readers: [0; MAX_BLOCKED],
@@ -89,6 +112,8 @@ pub fn incref_write(pipe_id: u32) {
 pub fn decref_read(pipe_id: u32) {
     let mut writers_to_wake: [u32; MAX_BLOCKED] = [0; MAX_BLOCKED];
     let mut wake_count = 0;
+    // Dropping queued rights may close another pipe. Never do so under PIPES.
+    let mut retired = None;
 
     {
         let mut guard = PIPES.lock();
@@ -106,12 +131,13 @@ pub fn decref_read(pipe_id: u32) {
                 );
             }
             if pipe.read_refs == 0 && pipe.write_refs == 0 {
-                *slot.unwrap() = None; // SAFETY: slot is Some from the if-let
+                retired = slot.unwrap().take(); // SAFETY: slot is Some from the if-let
             }
         }
     }
 
     // Wake outside the lock
+    drop(retired);
     for i in 0..wake_count {
         crate::task::scheduler::wake_thread(writers_to_wake[i]);
     }
@@ -123,6 +149,8 @@ pub fn decref_read(pipe_id: u32) {
 pub fn decref_write(pipe_id: u32) {
     let mut readers_to_wake: [u32; MAX_BLOCKED] = [0; MAX_BLOCKED];
     let mut wake_count = 0;
+    // Dropping queued rights may close another pipe. Never do so under PIPES.
+    let mut retired = None;
 
     {
         let mut guard = PIPES.lock();
@@ -140,11 +168,12 @@ pub fn decref_write(pipe_id: u32) {
                 );
             }
             if pipe.read_refs == 0 && pipe.write_refs == 0 {
-                *slot.unwrap() = None;
+                retired = slot.unwrap().take();
             }
         }
     }
 
+    drop(retired);
     for i in 0..wake_count {
         crate::task::scheduler::wake_thread(readers_to_wake[i]);
     }
@@ -155,6 +184,21 @@ pub fn decref_write(pipe_id: u32) {
 ///
 /// **Must be called from a syscall context** (not from IRQ handler).
 pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {
+    read_with_mode(pipe_id, buf, false, false)
+}
+
+/// Reserved result for a caught signal before any transfer. A pipe transfer
+/// is bounded by the syscall's buffer length. Only interruptible callers
+/// expose this value, translating it to EINTR before copying to userspace.
+pub const INTERRUPTED: u32 = u32::MAX - 1;
+
+/// Return u32::MAX on a nonblocking empty read with a live writer.
+pub fn read_with_mode(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptible: bool) -> u32 {
+    read_with_info(pipe_id, buf, nonblock, interruptible, &mut None)
+}
+
+pub fn read_with_info(pipe_id: u32, buf: &mut [u8], nonblock: bool, interruptible: bool, info: &mut Option<PacketInfo>) -> u32 {
+    *info = None;
     if buf.is_empty() {
         return 0;
     }
@@ -172,9 +216,27 @@ pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {
                 None => return 0, // pipe destroyed
             };
 
-            if !pipe.buffer.is_empty() {
-                // Data available — drain up to buf.len() using batch slice copy
-                let n = buf.len().min(pipe.buffer.len());
+            if !pipe.buffer.is_empty() || pipe.packets.as_ref().is_some_and(|p| !p.is_empty()) {
+                // A short packet read discards only the tail of this packet.
+                *info = pipe.packets.as_mut().and_then(|p| p.pop_front());
+                let packet = info.as_ref().map(|p| p.len);
+                let mut n = buf.len().min(packet.map_or(pipe.buffer.len(), usize::from));
+                if !pipe.stream_rights.is_empty() {
+                    if pipe.stream_rights.front().is_some_and(|p| p.len == 0) {
+                        *info = pipe.stream_rights.pop_front();
+                    }
+                    // Stop before the next control message. A short read
+                    // leaves remaining stream bytes, but no duplicate FDs.
+                    if let Some(next) = pipe.stream_rights.front() {
+                        n = n.min(next.len as usize);
+                    }
+                    for pending in &mut pipe.stream_rights {
+                        pending.len -= n as u16;
+                    }
+                    if let Some(delivered) = info.as_mut() {
+                        delivered.len = n as u16;
+                    }
+                }
                 // VecDeque stores data in up to two contiguous slices (ring buffer).
                 // Copy from each slice directly instead of byte-by-byte pop_front().
                 let (front, back) = pipe.buffer.as_slices();
@@ -186,7 +248,7 @@ pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {
                 }
                 drop(front);
                 drop(back);
-                pipe.buffer.drain(..n);
+                pipe.buffer.drain(..packet.map_or(n, usize::from));
                 // Wake any blocked writers since we freed buffer space
                 w_wake = drain_waiters(
                     &mut pipe.blocked_writers,
@@ -197,11 +259,17 @@ pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {
             } else if pipe.write_refs == 0 {
                 // EOF — no writers left
                 Ok(0)
+            } else if nonblock {
+                return u32::MAX;
             } else {
                 // Buffer empty, writers exist. Publish the waiter and mark the
                 // thread Blocked while still holding PIPES; writers also take
                 // PIPES before waking readers, so the wake cannot be lost.
                 let tid = crate::task::scheduler::current_tid();
+                if interruptible && crate::task::scheduler::current_signal_interrupts_io() {
+                    remove_waiter(&mut pipe.blocked_readers, &mut pipe.blocked_reader_count, tid);
+                    return INTERRUPTED;
+                }
                 let registered = add_waiter(
                     &mut pipe.blocked_readers,
                     &mut pipe.blocked_reader_count,
@@ -243,10 +311,56 @@ pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {
 ///
 /// **Must be called from a syscall context** (not from IRQ handler).
 pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
-    if data.is_empty() {
-        return 0;
-    }
+    if data.is_empty() { return 0; }
+    write_with_mode(pipe_id, data, false, false)
+}
 
+/// A nonblocking write returns the accepted byte count, zero when full.
+pub fn write_with_mode(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool) -> u32 {
+    write_with_info(pipe_id, data, nonblock, interruptible, PacketInfo::default())
+}
+
+/// Avoid reference cycles through unread SCM_RIGHTS. Check and publish
+/// under PIPES so simultaneous A -> B and B -> A cannot both succeed.
+/// The walk is iterative and bounded even for many duplicate descriptors.
+pub const RIGHTS_LIMIT: u32 = u32::MAX - 2;
+
+fn can_queue_rights(pipes: &[Option<AnonPipe>], source: u32, info: &PacketInfo) -> bool {
+    let Some(rights) = info.rights.as_ref() else { return true };
+    if rights.dependencies().is_empty() { return true; }
+    let mut pending = [0u32; MAX_PIPES];
+    let mut head = 0;
+    let mut tail = 0;
+    let mut budget = 8192usize;
+    fn add(pending: &mut [u32], tail: &mut usize, source: u32, ids: &[u32]) -> bool {
+        for &id in ids {
+            if id == source { return false; }
+            if !pending[..*tail].contains(&id) {
+                if *tail >= pending.len() { return false; }
+                pending[*tail] = id;
+                *tail += 1;
+            }
+        }
+        true
+    }
+    if !add(&mut pending, &mut tail, source, rights.dependencies()) { return false; }
+    while head < tail {
+        let id = pending[head];
+        head += 1;
+        if let Some(pipe) = pipes.iter().flatten().find(|p| p.id == id) {
+            let q = pipe.packets.as_ref().unwrap_or(&pipe.stream_rights);
+            for packet in q {
+                let deps = packet.rights.as_ref().map_or(&[][..], |r| r.dependencies());
+                let Some(left) = budget.checked_sub(deps.len()+1) else { return false };
+                budget = left;
+                if !add(&mut pending, &mut tail, source, deps) { return false; }
+            }
+        }
+    }
+    true
+}
+
+pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool, mut info: PacketInfo) -> u32 {
     let mut written = 0usize;
 
     loop {
@@ -255,6 +369,9 @@ pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
 
         let result = {
             let mut guard = PIPES.lock();
+            if !can_queue_rights(&*guard, pipe_id, &info) {
+                return RIGHTS_LIMIT;
+            }
             let pipe = match find_pipe(&mut guard, pipe_id) {
                 Some(p) => p,
                 None => return u32::MAX, // pipe destroyed (EPIPE)
@@ -269,9 +386,29 @@ pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
 
             // Write as much as we can fit — batch extend instead of byte-by-byte
             let space = PIPE_BUF_SIZE.saturating_sub(pipe.buffer.len());
-            if space > 0 {
+            let room = if let Some(packets) = &pipe.packets {
+                if data.len() > PIPE_BUF_SIZE { return u32::MAX; }
+                packets.len() < MAX_PACKETS && data.len() <= space
+            } else {
+                if data.is_empty() { return 0; }
+                if info.rights.is_some() {
+                    pipe.stream_rights.len() < MAX_PACKETS && space > 0
+                } else if interruptible && data.len() <= PIPE_BUF_SIZE {
+                    space >= data.len()
+                } else {
+                    space > 0
+                }
+            };
+            if room {
                 let remaining = &data[written..];
                 let n = remaining.len().min(space);
+                if let Some(packets) = &mut pipe.packets {
+                    info.len = n as u16;
+                    packets.push_back(core::mem::take(&mut info));
+                } else if info.rights.is_some() {
+                    info.len = pipe.buffer.len() as u16;
+                    pipe.stream_rights.push_back(core::mem::take(&mut info));
+                }
                 pipe.buffer.extend(&remaining[..n]);
                 written += n;
 
@@ -282,7 +419,7 @@ pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
                     &mut readers_to_wake,
                 );
 
-                if written >= data.len() {
+                if written >= data.len() || nonblock {
                     Ok(written as u32)
                 } else {
                     // Buffer full but still have data. Publish the waiter and
@@ -298,9 +435,15 @@ pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
                     crate::task::scheduler::prepare_to_block_until(wake_at);
                     Err(!registered) // signal: must block to write more; true = full
                 }
+            } else if nonblock {
+                return written as u32;
             } else {
                 // Buffer completely full — block
                 let tid = crate::task::scheduler::current_tid();
+                if interruptible && crate::task::scheduler::current_signal_interrupts_io() {
+                    remove_waiter(&mut pipe.blocked_writers, &mut pipe.blocked_writer_count, tid);
+                    return if written == 0 { INTERRUPTED } else { written as u32 };
+                }
                 let registered = add_waiter(
                     &mut pipe.blocked_writers,
                     &mut pipe.blocked_writer_count,
@@ -351,6 +494,12 @@ pub fn bytes_available(pipe_id: u32) -> u32 {
         .unwrap_or(0)
 }
 
+pub fn has_data(pipe_id: u32) -> bool {
+    find_pipe(&mut PIPES.lock(), pipe_id).is_some_and(|pipe| {
+        !pipe.buffer.is_empty() || pipe.packets.as_ref().is_some_and(|q| !q.is_empty())
+    })
+}
+
 /// Return true if the write end of the pipe has been fully closed.
 ///
 /// When the write end is closed and the buffer is empty, `read()` returns 0
@@ -399,6 +548,14 @@ fn find_pipe_slot<'a>(
     slots
         .iter_mut()
         .find(|slot| slot.as_ref().map_or(false, |p| p.id == id))
+}
+
+fn remove_waiter(waiters: &mut [u32; MAX_BLOCKED], count: &mut usize, tid: u32) {
+    if let Some(i) = waiters[..*count].iter().position(|&w| w == tid) {
+        *count -= 1;
+        waiters[i] = waiters[*count];
+        waiters[*count] = 0;
+    }
 }
 
 fn add_waiter(waiters: &mut [u32; MAX_BLOCKED], count: &mut usize, tid: u32) -> bool {

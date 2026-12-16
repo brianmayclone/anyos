@@ -6,9 +6,21 @@ version = 4
 name = "libgl"
 version = "0.1.0"
 dependencies = [
+ "libgpu",
  "libheap",
  "libsyscall",
 ]
+
+[[package]]
+name = "libgpu"
+version = "0.1.0"
+dependencies = [
+ "libsyscall",
+]
+
+[[package]]
+name = "libgpu_abi"
+version = "0.1.0"
 
 [[package]]
 name = "libheap"
@@ -17,3 +29,6 @@ version = "0.1.0"
 [[package]]
 name = "libsyscall"
 version = "0.1.0"
+dependencies = [
+ "libgpu_abi",
+]

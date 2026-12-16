@@ -19,8 +19,10 @@ pub mod udp;
 pub mod wifi;
 
 use crate::sync::spinlock::Spinlock;
-#[allow(unused_imports)]
-use alloc::vec::Vec;
+#[cfg(target_arch = "x86_64")]
+mod primary_rx;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use primary_rx::poll_primary_rx;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use types::{Ipv4Addr, Ipv6Addr, MacAddr, NetConfig};
 
@@ -59,14 +61,18 @@ pub fn io_stats() -> NetIoStats {
     }
 }
 
-/// Initialize the network stack. Call after NIC driver is initialized.
+/// Initialize loopback and transport tables after probing optional NICs.
 pub fn init() {
     // Get MAC from the registered NIC driver (E1000, VirtIO Net, etc.)
     let mac_bytes = crate::drivers::network::get_mac().unwrap_or([0; 6]);
     let mac = MacAddr(mac_bytes);
 
     // Generate IPv6 link-local address from MAC (EUI-64)
-    let link_local = Ipv6Addr::from_mac_link_local(&mac);
+    let link_local = if mac_bytes == [0; 6] {
+        Ipv6Addr::UNSPECIFIED
+    } else {
+        Ipv6Addr::from_mac_link_local(&mac)
+    };
 
     {
         let mut cfg = NET_CONFIG.lock();
@@ -154,15 +160,10 @@ pub fn poll() {
 pub fn poll_rx() {
     #[cfg(target_arch = "x86_64")]
     {
-        let mut packets: Vec<Vec<u8>> = Vec::new();
-
         // Poll only the primary NIC selected by the network driver registry.
         // Multiple emulated NICs can exist at once in QEMU; accepting RX from a
         // non-primary card mixes MAC identities and poisons ARP/TCP state.
-        crate::drivers::network::poll_rx_into(&mut packets);
-        for packet in packets.iter() {
-            ethernet::handle_frame(packet);
-        }
+        poll_primary_rx();
 
         // CDC-ECM (USB Ethernet)
         while let Some(packet) = crate::drivers::usb::cdc_ecm::recv_packet() {

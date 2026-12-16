@@ -7,7 +7,26 @@ fn main() {
     let mut args_buf = [0u8; 256];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
-        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo");
+        anyos_std::println!("sysinfo - Display system information\n\nUsage: sysinfo [--numa]");
+        return;
+    }
+
+    if raw.contains("--numa") {
+        let mut data = [0u8; 8 + 8 * 64 + 64 * 64];
+        let len = anyos_std::sys::sysinfo(7, &mut data) as usize;
+        let nodes = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        let cpus = u32::from_le_bytes(data[4..8].try_into().unwrap());
+        if !(1..=64).contains(&nodes) || len != 8 + 8 * nodes + nodes * nodes {
+            anyos_std::println!("NUMA topology unavailable");
+            return;
+        }
+        anyos_std::println!("NUMA nodes={} cpus={}", nodes, cpus);
+        for id in 0..nodes {
+            let at = 8 + 8 * id;
+            let mask = u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+            let row = 8 + 8 * nodes + nodes * id;
+            anyos_std::println!("node {} mask={:#018x} distances={:?}", id, mask, &data[row..row+nodes]);
+        }
         return;
     }
 
@@ -98,12 +117,7 @@ fn main() {
         );
     }
 
-    // CPU info (cmd=2): [cpu_count:u32]
-    let mut cpu_buf = [0u8; 4];
-    if anyos_std::sys::sysinfo(2, &mut cpu_buf) == 0 {
-        let cpus = u32::from_le_bytes([cpu_buf[0], cpu_buf[1], cpu_buf[2], cpu_buf[3]]);
-        anyos_std::println!("\n{:<11}: {}", t("CPUs"), cpus);
-    }
+    anyos_std::println!("\n{:<11}: {}", t("CPUs"), anyos_std::sys::cpu_count());
 
     // Thread info (cmd=1): 80-byte entries
     let mut thread_buf = [0u8; 80 * 64]; // max 64 threads
@@ -120,8 +134,8 @@ fn main() {
         );
         anyos_std::println!("  {}", "--------------------------------------");
 
-        for i in 0..count as usize {
-            let entry = &thread_buf[i * 80..(i + 1) * 80];
+        // The kernel reports all threads, even when only a prefix fits.
+        for entry in thread_buf.chunks_exact(80).take(count as usize) {
             let tid = u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
             let prio = entry[4];
             let state = entry[5];
@@ -138,6 +152,9 @@ fn main() {
             };
 
             anyos_std::println!("  {:<6} {:<6} {:<10} {}", tid, prio, state_str, name);
+        }
+        if count as usize > thread_buf.len() / 80 {
+            anyos_std::println!("  ... (+{})", count as usize - thread_buf.len() / 80);
         }
     }
 

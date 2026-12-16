@@ -38,16 +38,20 @@ struct MaskCell {
     block_id: u8,
     tex_id: u8,
     face: usize,
+    water_depth: u8,
 }
 
 pub struct ChunkMesh {
     pub vertices: Vec<f32>,
+    /// Topmost solid surface per column, RGB albedo plus height in blocks.
+    pub surface: [[u8; 4]; CHUNK_X * CHUNK_Z],
     pub vertex_count: u32,
     pub solid_vertex_count: u32,
     pub water_vertex_count: u32,
 }
 
 pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
+    let mut surface = [[0; 4]; CHUNK_X * CHUNK_Z];
     let mut vertices = Vec::with_capacity(64 * 1024);
     let mut water_vertices = Vec::with_capacity(8 * 1024);
     let mut vertex_count: u32 = 0;
@@ -68,6 +72,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
     if max_y == 0 {
         return ChunkMesh {
             vertices,
+            surface,
             vertex_count,
             solid_vertex_count: vertex_count,
             water_vertex_count,
@@ -87,6 +92,17 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                 let wz = base_z + z as i32;
                 let idx = z * CHUNK_X + x;
                 mask_a[idx] = visible_face_cell(world, wx, wy, wz, 0);
+                if let Some(top) = mask_a[idx] {
+                    if top.block_id != block::WATER && top.block_id != block::TORCH {
+                        let (r, g, b) = block::block_color(top.block_id, true, false);
+                        surface[idx] = [
+                            (r * 255.0) as u8,
+                            (g * 255.0) as u8,
+                            (b * 255.0) as u8,
+                            (y + 1).min(255) as u8,
+                        ];
+                    }
+                }
                 mask_b[idx] = visible_face_cell(world, wx, wy, wz, 1);
             }
         }
@@ -251,6 +267,7 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
     ChunkMesh {
         vertices,
+        surface,
         vertex_count,
         solid_vertex_count,
         water_vertex_count,
@@ -289,19 +306,13 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         return None;
     }
 
-    if id == block::WATER {
-        if face != 0 {
-            return None;
-        }
-        let above = world.get_block(wx, wy + 1, wz);
-        if above == block::WATER || !block::is_transparent(above) {
-            return None;
-        }
+    if id == block::WATER && face != 0 {
+        return None;
     }
 
     let (dx, dy, dz) = FACE_DIRS[face];
     let neighbor = world.get_block(wx + dx, wy + dy, wz + dz);
-    if neighbor == id || !block::is_transparent(neighbor) {
+    if id != block::TORCH && (neighbor == id || !block::is_transparent(neighbor)) {
         return None;
     }
 
@@ -314,10 +325,21 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         _ => Face::North,
     };
 
+    // Measure visible columns only. Beyond eight blocks the water is optically
+    // deep, so those columns can still be merged into a single quad.
+    let mut water_depth = 0;
+    if id == block::WATER {
+        water_depth = 1;
+        while water_depth < 8 && world.get_block(wx, wy - water_depth as i32, wz) == block::WATER {
+            water_depth += 1;
+        }
+    }
+
     Some(MaskCell {
         block_id: id,
         tex_id: textures::face_block_id(id, tex_face),
         face,
+        water_depth,
     })
 }
 
@@ -339,6 +361,10 @@ fn greedy_mask<F>(
             let idx = y * width + x;
             let Some(cell) = mask[idx] else { continue };
             if used[idx] {
+                continue;
+            }
+            if cell.block_id == block::TORCH {
+                emit(x, y, 1, 1, cell);
                 continue;
             }
 
@@ -396,12 +422,34 @@ fn push_vertex(
 fn emit_quad(
     vertices: &mut Vec<f32>,
     vertex_count: &mut u32,
-    positions: [[f32; 3]; 6],
+    mut positions: [[f32; 3]; 6],
     cell: MaskCell,
 ) {
-    let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
+    let (u0, mut v0, u1, mut v1) = textures::block_uv(cell.tex_id);
+    if cell.face >= 2 {
+        core::mem::swap(&mut v0, &mut v1);
+    }
     let uvs = [(u0, v0), (u1, v1), (u1, v0), (u0, v0), (u0, v1), (u1, v1)];
-    let light = FACE_LIGHT[cell.face];
+    // The water pass reuses the scalar light slot for optical depth.
+    let light = if cell.block_id == block::TORCH {
+        // A slim free-standing lantern. Every face comes from an unmerged
+        // unit quad, so both axes contract around the same cell centre.
+        let origin = [0, 1, 2].map(|axis| {
+            positions.iter().map(|p| p[axis]).fold(f32::MAX, f32::min)
+                - FACE_NORMALS[cell.face][axis].max(0.0)
+        });
+        for p in &mut positions {
+            for axis in [0, 2] {
+                p[axis] = origin[axis] + 0.39 + (p[axis] - origin[axis]) * 0.22;
+            }
+            p[1] = origin[1] + (p[1] - origin[1]) * 0.82;
+        }
+        5.0
+    } else if cell.water_depth > 0 {
+        cell.water_depth as f32 * 0.125
+    } else {
+        FACE_LIGHT[cell.face]
+    };
     let normal = FACE_NORMALS[cell.face];
     let translucency = block::translucency(cell.block_id);
 

@@ -15,11 +15,13 @@ use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 
 mod anyos;
+mod image;
 mod linux;
 mod windows;
 
 pub use anyos::exec_current_process;
 pub use linux::exec_current_linux_process;
+pub use image::LinuxImage;
 
 /// Default load address for flat binaries.
 /// ELF binaries use their own vaddr from program headers.
@@ -219,7 +221,6 @@ fn counter_entropy() -> u64 {
 /// This must comfortably exceed bursty thread/process creation patterns such as
 /// kstress, browser worker fan-out, and parallel child spawns at boot.
 const MAX_PENDING_PROGRAMS: usize = 256;
-const MAX_PENDING_FORKS: usize = 64;
 const PENDING_LOOKUP_SPIN_LIMIT: usize = 65536;
 
 /// Slot holding the entry point and stack pointer for a newly spawned user thread.
@@ -320,8 +321,7 @@ fn take_pending_program(tid: u32, trampoline_name: &str) -> (u64, u64, u64) {
 // =========================================================================
 //
 // The fork mechanism uses architecture-specific register state and return
-// paths (IRETQ on x86_64, ERET on AArch64). Currently only implemented
-// for x86_64.
+// paths (IRETQ on x86_64, ERET on AArch64).
 
 /// User-mode register state saved by fork() for the child process.
 /// The child's trampoline restores these via IRETQ (x86_64) or ERET (AArch64),
@@ -364,316 +364,52 @@ pub struct ForkChildRegs {
     pub tpidr_el0: u64,
 }
 
-#[cfg(target_arch = "x86_64")]
-struct ForkPendingSlot {
-    tid: u32,
-    used: bool,
-    regs: ForkChildRegs,
-}
-
-#[cfg(target_arch = "aarch64")]
-struct ForkPendingSlot {
-    tid: u32,
-    used: bool,
-    regs: ForkChildRegs,
-}
-
-#[cfg(target_arch = "x86_64")]
-impl ForkPendingSlot {
-    const fn empty() -> Self {
-        ForkPendingSlot {
-            tid: 0,
-            used: false,
-            regs: ForkChildRegs {
-                rbx: 0,
-                rcx: 0,
-                rdx: 0,
-                rsi: 0,
-                rdi: 0,
-                rbp: 0,
-                r8: 0,
-                r9: 0,
-                r10: 0,
-                r11: 0,
-                r12: 0,
-                r13: 0,
-                r14: 0,
-                r15: 0,
-                rip: 0,
-                cs: 0,
-                rflags: 0,
-                rsp: 0,
-                ss: 0,
-                fs_base: 0,
-                child_tidptr: 0,
-            },
-        }
-    }
-}
-
-#[cfg(target_arch = "aarch64")]
-impl ForkPendingSlot {
-    const fn empty() -> Self {
-        ForkPendingSlot {
-            tid: 0,
-            used: false,
-            regs: ForkChildRegs {
-                x: [0; 31],
-                sp_el0: 0,
-                elr_el1: 0,
-                spsr_el1: 0,
-                tpidr_el0: 0,
-            },
-        }
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-static PENDING_FORKS: Spinlock<[ForkPendingSlot; MAX_PENDING_FORKS]> = Spinlock::new([
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-]);
-
-#[cfg(target_arch = "aarch64")]
-static PENDING_FORKS: Spinlock<[ForkPendingSlot; MAX_PENDING_FORKS]> = Spinlock::new([
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-    ForkPendingSlot::empty(),
-]);
-
-/// Store the parent's register state for a fork() child to pick up.
-#[cfg(target_arch = "x86_64")]
-pub fn store_pending_fork(tid: u32, regs: ForkChildRegs) {
-    let mut slots = PENDING_FORKS.lock();
-    let slot = slots
-        .iter_mut()
-        .find(|s| !s.used)
-        .expect("Too many pending forks");
-    slot.tid = tid;
-    slot.regs = regs;
-    slot.used = true;
-}
-
-/// Store the parent's register state for a fork() child to pick up.
-#[cfg(target_arch = "aarch64")]
-pub fn store_pending_fork(tid: u32, regs: ForkChildRegs) {
-    let mut slots = PENDING_FORKS.lock();
-    let slot = slots
-        .iter_mut()
-        .find(|s| !s.used)
-        .expect("Too many pending forks");
-    slot.tid = tid;
-    slot.regs = regs;
-    slot.used = true;
-}
-
-/// Trampoline for fork() child threads.
-/// Wakes up in kernel mode, retrieves saved parent registers, then IRETQ to user
-/// mode with RAX=0 (fork child return value).
-#[cfg(target_arch = "x86_64")]
+/// Resume the child's saved user frame with the fork result set to zero.
 pub extern "C" fn fork_child_trampoline() {
-    let tid = crate::task::scheduler::current_tid();
+    use crate::task::scheduler;
 
-    // Retrieve saved register state
-    let regs = {
-        let mut slots = PENDING_FORKS.lock();
-        let slot = slots
-            .iter_mut()
-            .find(|s| s.used && s.tid == tid)
-            .expect("No pending fork state for child trampoline");
-        // Copy regs out and free slot
-        let r = ForkChildRegs {
-            rbx: slot.regs.rbx,
-            rcx: slot.regs.rcx,
-            rdx: slot.regs.rdx,
-            rsi: slot.regs.rsi,
-            rdi: slot.regs.rdi,
-            rbp: slot.regs.rbp,
-            r8: slot.regs.r8,
-            r9: slot.regs.r9,
-            r10: slot.regs.r10,
-            r11: slot.regs.r11,
-            r12: slot.regs.r12,
-            r13: slot.regs.r13,
-            r14: slot.regs.r14,
-            r15: slot.regs.r15,
-            rip: slot.regs.rip,
-            cs: slot.regs.cs,
-            rflags: slot.regs.rflags,
-            rsp: slot.regs.rsp,
-            ss: slot.regs.ss,
-            fs_base: slot.regs.fs_base,
-            child_tidptr: slot.regs.child_tidptr,
-        };
-        slot.used = false;
-        r
+    #[cfg(target_arch = "x86_64")]
+    scheduler::stop_retired_user_thread();
+
+    let Some((tid, regs)) = scheduler::take_current_fork() else {
+        // A remote exit can win before this CPU reaches the trampoline.
+        // Leave cleanup to its owner if the child has already been killed.
+        #[cfg(target_arch = "x86_64")]
+        scheduler::stop_retired_user_thread();
+        let tid = scheduler::current_tid();
+        if scheduler::thread_exists(tid) {
+            crate::serial_println!("[loader] missing fork frame for tid={}", tid);
+            scheduler::kill_thread(tid);
+        }
+        loop {
+            scheduler::schedule();
+        }
     };
 
-    if regs.child_tidptr != 0 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if regs.child_tidptr != 0 {
+            unsafe {
+                *(regs.child_tidptr as *mut u32) = scheduler::linux_pid_visible(tid);
+            }
+        }
+
+        crate::serial_verbose_println!(
+            "lxe fork-child: tid={} returning rax=0 rip={:#x} rsp={:#x} fs_base={:#x} child_tidptr={:#x}",
+            tid,
+            regs.rip,
+            regs.rsp,
+            regs.fs_base,
+            regs.child_tidptr
+        );
+
+        scheduler::stop_retired_user_thread();
         unsafe {
-            *(regs.child_tidptr as *mut u32) = tid;
+            fork_return_to_user(&regs);
         }
     }
 
-    crate::serial_verbose_println!(
-        "lxe fork-child: tid={} returning rax=0 rip={:#x} rsp={:#x} fs_base={:#x} child_tidptr={:#x}",
-        tid,
-        regs.rip,
-        regs.rsp,
-        regs.fs_base,
-        regs.child_tidptr
-    );
-
-    unsafe {
-        fork_return_to_user(&regs);
-    }
-}
-
-/// Trampoline for fork() child threads on AArch64.
-#[cfg(target_arch = "aarch64")]
-pub extern "C" fn fork_child_trampoline() {
-    let tid = crate::task::scheduler::current_tid();
-
-    let regs = {
-        let mut slots = PENDING_FORKS.lock();
-        let slot = slots
-            .iter_mut()
-            .find(|s| s.used && s.tid == tid)
-            .expect("No pending fork state for child trampoline");
-        let r = ForkChildRegs {
-            x: slot.regs.x,
-            sp_el0: slot.regs.sp_el0,
-            elr_el1: slot.regs.elr_el1,
-            spsr_el1: slot.regs.spsr_el1,
-            tpidr_el0: slot.regs.tpidr_el0,
-        };
-        slot.used = false;
-        r
-    };
-
+    #[cfg(target_arch = "aarch64")]
     unsafe {
         arm64_fork_return_to_user(&regs);
     }
@@ -806,6 +542,16 @@ fn load_elf64(
     min_user_vaddr: u64,
     load_bias: u64,
 ) -> Result<ElfLoadResult, &'static str> {
+    load_elf64_from(data, None, pd_phys, min_user_vaddr, load_bias)
+}
+
+fn load_elf64_from(
+    data: &[u8],
+    image: Option<&LinuxImage>,
+    pd_phys: crate::memory::address::PhysAddr,
+    min_user_vaddr: u64,
+    load_bias: u64,
+) -> Result<ElfLoadResult, &'static str> {
     if data.len() < 64 {
         return Err("ELF64 file too small");
     }
@@ -817,16 +563,22 @@ fn load_elf64(
     let ph_size = hdr.e_phentsize as usize;
     let ph_num = hdr.e_phnum as usize;
 
+    if ph_size < core::mem::size_of::<Elf64Phdr>() {
+        return Err("Invalid ELF64 program header table");
+    }
+    let table_size = ph_size.checked_mul(ph_num).ok_or("ELF64 table overflow")?;
+    let table = match image {
+        Some(file) => file.program_headers(ph_off, table_size)?,
+        None => data.get(ph_off..).and_then(|bytes| bytes.get(..table_size))
+            .ok_or("Invalid ELF64 program header table")?,
+    };
+    let file_size = image.map_or(data.len() as u64, |file| file.size);
     let mut max_vaddr_end: u64 = 0;
     let mut total_pages: u32 = 0;
 
     // Iterate program headers and load PT_LOAD segments
     for i in 0..ph_num {
-        let ph_offset = ph_off + i * ph_size;
-        if ph_offset + ph_size > data.len() {
-            return Err("ELF64 program header out of bounds");
-        }
-        let phdr = unsafe { &*(data.as_ptr().add(ph_offset) as *const Elf64Phdr) };
+        let phdr = unsafe { &*(table.as_ptr().add(i * ph_size) as *const Elf64Phdr) };
 
         if phdr.p_type != PT_LOAD {
             continue;
@@ -837,7 +589,10 @@ fn load_elf64(
             .checked_add(load_bias)
             .ok_or("ELF64 segment load bias overflow")?;
         let memsz = phdr.p_memsz;
-        let _filesz = phdr.p_filesz;
+        if phdr.p_filesz > memsz || (phdr.p_filesz != 0 && phdr.p_offset
+            .checked_add(phdr.p_filesz).is_none_or(|end| end > file_size)) {
+            return Err("Invalid ELF64 segment file size");
+        }
 
         if memsz == 0 {
             continue;
@@ -869,7 +624,16 @@ fn load_elf64(
             None => return Err("ELF64 segment vaddr+memsz overflow"),
         };
         let page_end = seg_total & !0xFFF;
+        if page_end > 0x0000_8000_0000_0000 {
+            return Err("ELF64 segment extends beyond user space");
+        }
         let num_pages = (page_end - page_start) / PAGE_SIZE;
+        // This loader backs every PT_LOAD page eagerly. A single segment
+        // larger than all usable RAM can never fit, even after reclaim. Fail
+        // before consuming the machine's free frames in a doomed exec.
+        if num_pages > physical::total_frames() as u64 {
+            return Err("ELF64 out of memory");
+        }
 
         // Derive PTE flags from ELF p_flags:
         //   PF_W set              → data/bss: writable + non-executable
@@ -892,7 +656,11 @@ fn load_elf64(
                 let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)
                     .ok_or("Failed to allocate frame for ELF64 segment")?;
                 let load_flags = pte_flags | PAGE_WRITABLE;
-                if !virtual_mem::map_page_in_pd(pd_phys, page_virt, phys, load_flags) {
+                // Two PT_LOAD segments can share part of a page. Clear each
+                // frame exactly once, before copying any file-backed bytes.
+                if !virtual_mem::zero_frame(phys)
+                    || !virtual_mem::map_page_in_pd(pd_phys, page_virt, phys, load_flags)
+                {
                     physical::free_frame(phys);
                     return Err("Failed to map frame for ELF64 segment");
                 }
@@ -909,124 +677,63 @@ fn load_elf64(
         }
     }
 
-    // Switch to user PD and copy data (interrupts disabled to prevent
-    // timer-driven context switch while the page table points at the target PD).
-    // Save/restore interrupt state instead of unconditional cli/sti to avoid
-    // re-enabling interrupts when caller already had them disabled.
-    unsafe {
-        #[cfg(target_arch = "x86_64")]
-        let saved_flags: u64;
-        #[cfg(target_arch = "x86_64")]
-        {
-            core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
-            core::arch::asm!("cli", options(nomem, nostack));
+    // Keep the original address space active during VFS reads. The short
+    // foreign-PD copy below never allocates, performs I/O or sleeps.
+    const CHUNK: usize = 256 * 1024;
+    let mut scratch = if let Some(file) = image {
+        image::buffer(file.size.min(CHUNK as u64) as usize)?
+    } else {
+        alloc::vec::Vec::new()
+    };
+    for i in 0..ph_num {
+        let ph = unsafe { &*(table.as_ptr().add(i * ph_size) as *const Elf64Phdr) };
+        if ph.p_type != PT_LOAD || ph.p_memsz == 0 {
+            continue;
         }
-        #[cfg(target_arch = "aarch64")]
-        let saved_daif: u64;
-        #[cfg(target_arch = "aarch64")]
-        {
-            core::arch::asm!("mrs {}, daif", out(reg) saved_daif, options(nomem, nostack));
-            core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
+        // Segment address and file bounds were validated before mapping.
+        let start = ph.p_vaddr + load_bias;
+        let mut copied = 0;
+        while copied < ph.p_filesz {
+            let at = ph.p_offset + copied;
+            let n = (ph.p_filesz - copied).min(CHUNK as u64) as usize;
+            let bytes = if let Some(file) = image {
+                file.read_exact(at, &mut scratch[..n])?;
+                &scratch[..n]
+            } else {
+                &data[at as usize..at as usize + n]
+            };
+            // SAFETY: all destination pages are writable in this private
+            // page directory and the source is backed by the kernel heap.
+            unsafe { copy_elf_chunk(pd_phys, start + copied, bytes, ph.p_flags) };
+            copied += n as u64;
         }
-        let old_pt = virtual_mem::current_cr3();
-        #[cfg(target_arch = "x86_64")]
-        core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
-        #[cfg(target_arch = "aarch64")]
-        {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
-        }
+    }
 
+    // Restore the caller's page table and interrupt state before any
+    // fallible protection changes. PT_LOAD entries are ordered by virtual
+    // address. On shared boundaries both segments must remain accessible.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut last_page = None;
+        let mut last_flags = 0;
         for i in 0..ph_num {
-            let ph_offset = ph_off + i * ph_size;
-            let phdr = &*(data.as_ptr().add(ph_offset) as *const Elf64Phdr);
-
-            if phdr.p_type != PT_LOAD || phdr.p_memsz == 0 {
-                continue;
-            }
-
-            let vaddr = match phdr.p_vaddr.checked_add(load_bias) {
-                Some(v) => v,
-                None => continue,
-            };
-            let filesz = phdr.p_filesz as usize;
-            let memsz = phdr.p_memsz as usize;
-            let offset = phdr.p_offset as usize;
-
-            // Zero all allocated pages first
-            let page_start = (vaddr & !0xFFF) as usize;
-            let page_end = match (vaddr as usize)
-                .checked_add(memsz)
-                .and_then(|v| v.checked_add(0xFFF))
-            {
-                Some(v) => v & !0xFFF,
-                None => continue,
-            };
-            core::ptr::write_bytes(page_start as *mut u8, 0, page_end - page_start);
-
-            // Copy file data over the zeroed pages
-            if filesz > 0
-                && offset
-                    .checked_add(filesz)
-                    .map_or(false, |end| end <= data.len())
-            {
-                core::ptr::copy_nonoverlapping(data.as_ptr().add(offset), vaddr as *mut u8, filesz);
-            }
-
-            #[cfg(target_arch = "aarch64")]
-            if (phdr.p_flags & PF_X) != 0 {
-                sync_user_text_range_for_exec(page_start as u64, page_end - page_start);
-            }
-        }
-
-        #[cfg(target_arch = "x86_64")]
-        for i in 0..ph_num {
-            let ph_offset = ph_off + i * ph_size;
-            let phdr = &*(data.as_ptr().add(ph_offset) as *const Elf64Phdr);
-
-            if phdr.p_type != PT_LOAD || phdr.p_memsz == 0 {
-                continue;
-            }
-
-            let effective_vaddr = match phdr.p_vaddr.checked_add(load_bias) {
-                Some(v) => v,
-                None => continue,
-            };
-            let page_start = effective_vaddr & !0xFFF;
-            let page_end = match effective_vaddr
-                .checked_add(phdr.p_memsz)
-                .and_then(|v| v.checked_add(PAGE_SIZE - 1))
-            {
-                Some(v) => v & !0xFFF,
-                None => continue,
-            };
-            let is_writable = (phdr.p_flags & PF_W) != 0;
-            let is_exec = (phdr.p_flags & PF_X) != 0;
-            let final_flags: u64 = PAGE_USER
-                | if is_writable { PAGE_WRITABLE } else { 0 }
-                | if !is_exec {
-                    virtual_mem::page_nx_flag()
-                } else {
-                    0
-                };
-
-            for page in (page_start..page_end).step_by(PAGE_SIZE as usize) {
+            let at = i * ph_size;
+            let phdr = unsafe { &*(table.as_ptr().add(at) as *const Elf64Phdr) };
+            if phdr.p_type != PT_LOAD || phdr.p_memsz == 0 { continue; }
+            let start = phdr.p_vaddr + load_bias;
+            let end = (start + phdr.p_memsz + PAGE_SIZE - 1) & !0xFFF;
+            for page in ((start & !0xFFF)..end).step_by(PAGE_SIZE as usize) {
+                let mut flags = phdr.p_flags;
+                if last_page == Some(page) { flags |= last_flags; }
+                let final_flags = PAGE_USER
+                    | if flags & PF_W != 0 { PAGE_WRITABLE } else { 0 }
+                    | if flags & PF_X == 0 { virtual_mem::page_nx_flag() } else { 0 };
                 if !virtual_mem::set_page_flags_in_pd(pd_phys, VirtAddr::new(page), final_flags) {
                     return Err("Failed to protect ELF64 segment page");
                 }
+                last_page = Some(page);
+                last_flags = flags;
             }
-        }
-
-        #[cfg(target_arch = "x86_64")]
-        {
-            core::arch::asm!("mov cr3, {}", in(reg) old_pt);
-            core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nomem, nostack));
-            core::arch::asm!("isb", options(nomem, nostack));
-            core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nomem, nostack));
         }
     }
 
@@ -1055,6 +762,58 @@ fn load_elf64(
         brk,
         pages_mapped: total_pages,
     })
+}
+
+/// Copy only while using the foreign page table. The caller must guarantee
+/// that the range was mapped writable and that the source is kernel-local.
+unsafe fn copy_elf_chunk(
+    pd_phys: crate::memory::address::PhysAddr,
+    vaddr: u64,
+    bytes: &[u8],
+    _flags: u32,
+) {
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        let saved_flags: u64;
+        #[cfg(target_arch = "x86_64")]
+        {
+            core::arch::asm!("pushfq; pop {}", out(reg) saved_flags, options(nomem));
+            core::arch::asm!("cli", options(nomem, nostack));
+        }
+        #[cfg(target_arch = "aarch64")]
+        let saved_daif: u64;
+        #[cfg(target_arch = "aarch64")]
+        {
+            core::arch::asm!("mrs {}, daif", out(reg) saved_daif, options(nomem, nostack));
+            core::arch::asm!("msr daifset, #0xf", options(nomem, nostack));
+        }
+        let old_pt = virtual_mem::current_cr3();
+        #[cfg(target_arch = "x86_64")]
+        core::arch::asm!("mov cr3, {}", in(reg) pd_phys.as_u64());
+        #[cfg(target_arch = "aarch64")]
+        {
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) pd_phys.as_u64(), options(nomem, nostack));
+            core::arch::asm!("isb", options(nomem, nostack));
+        }
+
+        core::ptr::copy_nonoverlapping(bytes.as_ptr(), vaddr as *mut u8, bytes.len());
+        #[cfg(target_arch = "aarch64")]
+        if _flags & PF_X != 0 {
+            sync_user_text_range_for_exec(vaddr, bytes.len());
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            core::arch::asm!("mov cr3, {}", in(reg) old_pt);
+            core::arch::asm!("push {}; popfq", in(reg) saved_flags, options(nomem));
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            core::arch::asm!("msr ttbr0_el1, {}", in(reg) old_pt, options(nomem, nostack));
+            core::arch::asm!("isb", options(nomem, nostack));
+            core::arch::asm!("msr daif, {}", in(reg) saved_daif, options(nomem, nostack));
+        }
+    }
 }
 
 /// Check if data starts with ELF magic bytes.

@@ -14,35 +14,19 @@
 //! entry that still carries D=1 would otherwise allow writes that never
 //! re-set the PTE dirty bit.
 //!
-//! Known limitations (documented, not silent):
-//! - A fork() child gets a deep copy of the pages; its mapping degrades to
-//!   private (no write-back) because the registry is keyed by the parent's
-//!   address space. Threads (CLONE_VM) share the mapping correctly.
-//! - SIGKILL skips write-back (no page cache to fall back on).
+//! Fork shares resident frames and inherits the VMA backing metadata.
+//! Independently created file mappings still lack a unified page cache.
+//! SIGKILL skips write-back, but teardown always drops the metadata.
 
 use super::*;
-use crate::memory::address::VirtAddr;
+use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
-use crate::sync::spinlock::Spinlock;
-use core::sync::atomic::{AtomicBool, Ordering};
+use crate::memory::vma::shared_files::{self, Mapping as SharedFileMapping};
 
 const PAGE_SIZE: u64 = 4096;
 
-struct SharedFileMapping {
-    pd: u64,
-    addr: u64,
-    len: u64,
-    path: String,
-    file_offset: u64,
-}
-
-static SHARED_FILE_MAPPINGS: Spinlock<Vec<SharedFileMapping>> = Spinlock::new(Vec::new());
-/// Fast-path flag so non-LXE processes and LXE processes without shared
-/// mappings never take the registry lock on munmap/exit.
-static REGISTRY_NONEMPTY: AtomicBool = AtomicBool::new(false);
-
-fn current_pd() -> Option<u64> {
-    crate::task::scheduler::current_thread_page_directory().map(|p| p.as_u64())
+fn current_pd() -> Option<PhysAddr> {
+    crate::task::scheduler::current_thread_page_directory()
 }
 
 fn page_align_down(v: u64) -> u64 {
@@ -54,19 +38,8 @@ fn page_align_up(v: u64) -> u64 {
 }
 
 /// Register a MAP_SHARED file mapping for the current address space.
-pub(super) fn register_shared_file_mapping(addr: u64, len: u64, path: String, file_offset: u64) {
-    let Some(pd) = current_pd() else {
-        return;
-    };
-    let mut reg = SHARED_FILE_MAPPINGS.lock();
-    reg.push(SharedFileMapping {
-        pd,
-        addr,
-        len: page_align_up(len),
-        path,
-        file_offset,
-    });
-    REGISTRY_NONEMPTY.store(true, Ordering::Release);
+pub(super) fn register_shared_file_mapping(addr: u64, len: u64, path: (String, u64), file_offset: u64) -> bool {
+    current_pd().is_some_and(|pd| shared_files::register(pd, addr, page_align_up(len), path, file_offset))
 }
 
 /// Clear the dirty bits the initial file fill produced. The mapping address
@@ -85,99 +58,49 @@ pub(super) fn note_initial_fill_complete(addr: u64, len: u64) {
 /// [addr, addr+len) back to their files. `durable` (MS_SYNC) additionally
 /// flushes the file durably to disk before returning.
 pub(super) fn msync_range(addr: u64, len: u64, durable: bool) -> Result<(), i32> {
-    writeback_range(addr, len, durable, false)
+    writeback_range(addr, len, durable)
 }
 
-/// munmap(): write back and drop registry entries fully covered by the
-/// unmapped range; partially covered entries are written back and kept
-/// (the write-back loop skips unmapped pages, so a shrunk mapping stays
-/// safe).
+/// Write back before VMA removal trims or splits the backing metadata.
 pub(super) fn writeback_before_munmap(addr: u64, len: u64) {
-    let _ = writeback_range(addr, len, false, true);
+    let _ = writeback_range(addr, len, false);
 }
 
 /// mremap(): keep the registry in sync when a shared mapping moves or is
-/// resized in place. The copy performed by mremap marks every target page
-/// dirty, which is conservative but correct — the next write-back rewrites
-/// the file from the new location.
+/// resized in place. mremap preserves dirty-page state when moving a file.
 pub(super) fn mremap_update(old_addr: u64, new_addr: u64, new_len: u64) {
-    if !REGISTRY_NONEMPTY.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(pd) = current_pd() else {
-        return;
-    };
-    let mut reg = SHARED_FILE_MAPPINGS.lock();
-    for entry in reg.iter_mut() {
-        if entry.pd == pd && entry.addr == old_addr {
-            entry.addr = new_addr;
-            entry.len = page_align_up(new_len);
-            return;
+    if shared_files::any() {
+        if let Some(pd) = current_pd() {
+            shared_files::relocate(pd, old_addr, new_addr, page_align_up(new_len));
         }
     }
 }
 
-/// Process-exit hook. Must run while the exiting process' page directory is
-/// still active (the pages are read through their user virtual addresses).
-/// `last_thread` removes the entries; earlier-exiting sibling threads only
-/// write back.
-pub fn writeback_on_exit(pd: u64, last_thread: bool) {
-    if !REGISTRY_NONEMPTY.load(Ordering::Acquire) {
-        return;
-    }
-    let entries = snapshot_entries(pd, 0, u64::MAX);
-    for entry in &entries {
-        let _ = writeback_entry(entry, 0, u64::MAX, false);
-    }
-    if last_thread {
-        remove_entries(pd, 0, u64::MAX);
+/// While the exiting thread can still access these pages, persist its writes.
+/// The VMA lifetime handles metadata removal after the last thread retires.
+pub fn writeback_on_exit(pd: PhysAddr) {
+    if shared_files::any() {
+        for entry in shared_files::snapshot(pd, 0, u64::MAX) {
+            let _ = writeback_entry(&entry, 0, u64::MAX, false);
+        }
     }
 }
 
-/// Snapshot all entries of `pd` intersecting [start, end) so no lock is held
-/// across file I/O.
-fn snapshot_entries(pd: u64, start: u64, end: u64) -> Vec<SharedFileMapping> {
-    let reg = SHARED_FILE_MAPPINGS.lock();
-    reg.iter()
-        .filter(|e| e.pd == pd && e.addr < end && start < e.addr.saturating_add(e.len))
-        .map(|e| SharedFileMapping {
-            pd: e.pd,
-            addr: e.addr,
-            len: e.len,
-            path: e.path.clone(),
-            file_offset: e.file_offset,
-        })
-        .collect()
-}
-
-fn remove_entries(pd: u64, start: u64, end: u64) {
-    let mut reg = SHARED_FILE_MAPPINGS.lock();
-    reg.retain(|e| {
-        !(e.pd == pd && e.addr >= start && e.addr.saturating_add(e.len) <= end)
-    });
-    if reg.is_empty() {
-        REGISTRY_NONEMPTY.store(false, Ordering::Release);
-    }
-}
-
-fn writeback_range(addr: u64, len: u64, durable: bool, remove_covered: bool) -> Result<(), i32> {
-    if !REGISTRY_NONEMPTY.load(Ordering::Acquire) {
+fn writeback_range(addr: u64, len: u64, durable: bool) -> Result<(), i32> {
+    if !shared_files::any() {
         return Ok(());
     }
     let Some(pd) = current_pd() else {
         return Ok(());
     };
     let start = page_align_down(addr);
-    let end = page_align_up(addr.saturating_add(len));
-    let entries = snapshot_entries(pd, start, end);
+    let end = addr.saturating_add(len).saturating_add(PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    let entries = shared_files::snapshot(pd, start, end);
     let mut first_err: Option<i32> = None;
     for entry in &entries {
         if let Err(errno) = writeback_entry(entry, start, end, durable) {
             first_err.get_or_insert(errno);
         }
-    }
-    if remove_covered && !entries.is_empty() {
-        remove_entries(pd, start, end);
     }
     match first_err {
         Some(errno) => Err(errno),
@@ -222,7 +145,7 @@ fn writeback_entry(
         truncate: false,
         sync: false,
     };
-    let global_id = crate::fs::vfs::open(&entry.path, flags).map_err(|_| EIO)?;
+    let global_id = crate::fs::vfs::open(entry.path(), flags).map_err(|_| EIO)?;
     let result = write_dirty_pages(entry, &dirty_pages, global_id, durable);
     let _ = crate::fs::vfs::close(global_id);
 

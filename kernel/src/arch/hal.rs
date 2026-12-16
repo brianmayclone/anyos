@@ -456,7 +456,9 @@ pub fn irq_eoi() {
 #[cfg(target_arch = "x86_64")]
 #[inline]
 pub fn send_ipi(cpu: usize, vector: u8) {
-    crate::arch::x86::apic::send_ipi(cpu as u8, vector);
+    if let Some(lapic) = crate::arch::x86::smp::lapic_id_for_cpu(cpu) {
+        crate::arch::x86::apic::send_ipi(lapic, vector);
+    }
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -637,8 +639,8 @@ pub fn fpu_save(buf: *mut u8) {
             core::arch::asm!(
                 "xsave [{}]",
                 in(reg) buf,
-                in("eax") 0xFFFF_FFFFu32,
-                in("edx") 0xFFFF_FFFFu32,
+                in("eax") crate::arch::x86::cpuid::USER_XSTATE_MASK,
+                in("edx") 0u32,
                 options(nostack, preserves_flags),
             );
         } else {
@@ -698,8 +700,8 @@ pub fn fpu_restore(buf: *const u8) {
             core::arch::asm!(
                 "xrstor [{}]",
                 in(reg) buf,
-                in("eax") 0xFFFF_FFFFu32,
-                in("edx") 0xFFFF_FFFFu32,
+                in("eax") crate::arch::x86::cpuid::USER_XSTATE_MASK,
+                in("edx") 0u32,
                 options(nostack, preserves_flags),
             );
         } else {

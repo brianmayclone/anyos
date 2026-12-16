@@ -65,7 +65,7 @@ pub struct GlProgram {
     pub uniforms: Vec<UniformInfo>,
     pub attributes: Vec<AttribInfo>,
     pub varyings: Vec<VaryingInfo>,
-    /// Total number of varying float components.
+    /// Number of active vec4 interpolator slots.
     pub varying_count: usize,
     /// Compiled vertex shader IR.
     pub vs_ir: Option<compiler::ir::Program>,
@@ -273,21 +273,27 @@ impl ShaderStore {
                 components: v.components,
                 index: varying_offset,
             });
-            varying_offset += v.components as usize;
+            varying_offset += 1;
         }
 
-        // Patch FS uniform indices: collect_uniforms builds a flat array with
-        // VS uniforms first, so FS LoadUniform indices must be offset by the
-        // number of VS uniform slots (mat4 = 4 slots, others = 1 slot).
-        let vs_uni_slots: u32 = vs_ir.uniforms.iter().map(|u| {
-            if u.components == 16 { 4 } else { 1 }
-        }).sum();
-        if vs_uni_slots > 0 {
-            for inst in fs_ir.instructions.iter_mut() {
-                if let compiler::ir::Inst::LoadUniform(_, ref mut idx) = inst {
-                    *idx += vs_uni_slots;
-                }
+        if attributes.len() > crate::state::MAX_VERTEX_ATTRIBS
+            || attributes.iter().any(|a| a.location as usize >= crate::state::MAX_VERTEX_ATTRIBS)
+            || !compiler::ir::link_varyings(&vs_ir, &mut fs_ir, crate::rasterizer::MAX_VARYINGS)
+        {
+            if let Some(prog) = self.get_program_mut(program_id) {
+                prog.info_log = String::from("Invalid attribute locations or incompatible varyings");
+                prog.linked = false;
             }
+            return;
+        }
+        if !compiler::ir::link_fragment_uniforms(
+            &vs_ir, &mut fs_ir, crate::rasterizer::MAX_UNIFORM_SLOTS,
+        ) {
+            if let Some(prog) = self.get_program_mut(program_id) {
+                prog.info_log = String::from("Uniform layout exceeds capacity or has incompatible types");
+                prog.linked = false;
+            }
+            return;
         }
 
         let prog = match self.get_program_mut(program_id) {
@@ -307,7 +313,7 @@ impl ShaderStore {
 
         // Hardware shader compilation (TGSI for virgl)
         let hw_program_id = if unsafe { crate::USE_HW_BACKEND } {
-            Self::create_hw_shaders(&vs_ir, &fs_ir, &uniforms)
+            Self::create_hw_shaders(&vs_ir, &fs_ir)
         } else {
             0
         };
@@ -330,33 +336,15 @@ impl ShaderStore {
     fn create_hw_shaders(
         vs_ir: &compiler::ir::Program,
         fs_ir: &compiler::ir::Program,
-        uniforms: &[UniformInfo],
     ) -> u32 {
         let drv = match crate::drv_loader::drv() {
             Some(d) => d,
             None => return 0,
         };
 
-        // Count sampler uniforms in FS (0 if no texture sampling)
-        let fs_samplers = fs_ir.instructions.iter().filter(|i| {
-            matches!(i, compiler::ir::Inst::TexSample(_, _, _))
-        }).count() as u32;
-        let num_samplers = fs_samplers.min(8);
-
-        // Compute VS constant buffer slot count (mat4=4, others=1) so FS TGSI can
-        // reference its uniforms at the correct offset in the shared combined buffer.
-        let vs_const_slots: u32 = vs_ir.uniforms.iter().map(|u| {
-            if u.components == 16 { 4 } else { 1 }
-        }).sum();
-
-        // Compile to TGSI text.
-        // FS IR LoadUniform indices are already patched with vs_uni_slots offset
-        // (done in link_program), so const_base=0 for FS to avoid double-offset.
+        let (_, sampler_count) = compiler::backend_tgsi::sampler_uniforms(fs_ir);
         let vs_tgsi = compiler::backend_tgsi::compile(vs_ir, true, 0, 0);
-        let fs_tgsi = compiler::backend_tgsi::compile(fs_ir, false, num_samplers, 0);
-
-        crate::serial_println!("[libgl] TGSI VS ({} bytes):\n{}", vs_tgsi.len(), &vs_tgsi);
-        crate::serial_println!("[libgl] TGSI FS ({} bytes):\n{}", fs_tgsi.len(), &fs_tgsi);
+        let fs_tgsi = compiler::backend_tgsi::compile(fs_ir, false, sampler_count as u32, 0);
 
         // Upload to driver
         let vs_handle = (drv.drv_create_shader)(

@@ -1,0 +1,270 @@
+//! A device is owned by the display process, independently of client GL.
+//! Optional entry points and correct pixels are both required to use 2D.
+use super::{resolve, Adapter, Draw2d, Strip, Vertex, SOURCE_OVER};
+
+pub(super) struct Functions {
+    start: extern "C" fn(u32, u32) -> u32,
+    init: extern "C" fn() -> u32,
+    paints: Option<extern "C" fn() -> u32>,
+    stop: extern "C" fn(),
+    replace: extern "C" fn(u32, *const u8, u32, u32, u32) -> u32,
+    draw: Draw2d,
+    update: Option<super::UpdateRect2d>,
+    prefer_rect: Option<super::PreferRect2d>,
+    upload: extern "C" fn(u32, *const u8, u32, u32, u32) -> u32,
+    release: extern "C" fn(u32),
+    resize: extern "C" fn(u32, u32) -> u32,
+    readback: extern "C" fn(*mut u8, u32) -> u32,
+}
+
+pub struct Device2d {
+    api: Functions,
+    width: u32,
+    height: u32,
+    paints: bool,
+}
+
+impl Adapter {
+    pub(super) fn composition(&self) -> Option<Functions> {
+        if !self.isolated || self.features & SOURCE_OVER == 0 {
+            return None;
+        }
+        let h = self.driver.as_ref()?;
+        unsafe {
+            Some(Functions {
+                start: resolve(h, "drv_init")?,
+                init: resolve(h, "drv_init_2d")?,
+                paints: resolve(h, "drv_enable_paints_2d"),
+                stop: resolve(h, "drv_deinit")?,
+                draw: resolve(h, "drv_draw_2d")?,
+                update: resolve(h, "drv_replace_rect_2d"),
+                prefer_rect: resolve(h, "drv_prefer_rect_2d"),
+                upload: resolve(h, "drv_upload_texture")?,
+                replace: resolve(h, "drv_surface_upload")?,
+                release: resolve(h, "drv_release_texture")?,
+                resize: resolve(h, "drv_resize")?,
+                readback: resolve(h, "drv_readback")?,
+            })
+        }
+    }
+}
+
+impl Device2d {
+    /// One device per process. Resolve the 2D entry points
+    /// independently of shader support.
+    pub fn open() -> Option<Self> {
+        let api = Adapter::detect().composition()?;
+        if (api.start)(1, 1) == 0 {
+            return None;
+        }
+        let mut dev = Self {
+            api,
+            width: 1,
+            height: 1,
+            paints: false,
+        };
+        // Include a resize in the probe. It must preserve the viewport origin.
+        if (dev.api.init)() == 0 || !dev.resize(4, 2) || !dev.probe() {
+            return None;
+        }
+        Some(dev)
+    }
+
+    /// Lazily prepare the additional modes. Old drivers remain eligible
+    /// for the compositor but cannot receive an unsupported paint command.
+    pub fn enable_paints(&mut self) -> bool {
+        self.paints = self.paints || self.api.paints.is_some_and(|start| start() != 0);
+        self.paints
+    }
+
+    /// Check sampler coordinates, BGRA ordering and source-over including
+    /// transparent, partially transparent and opaque texels. A one-channel
+    /// unit difference is allowed for fixed-point rounding.
+    fn probe(&mut self) -> bool {
+        let bottom = [0xff406080; 8];
+        let top = [
+            0xffff0000, 0x8000ff00, 0x0000ffff, 0xff0000ff, 0x40000000, 0xc0ffffff, 0xffcc8030,
+            0xff234567,
+        ];
+        let a = self.upload(1, &bottom, 4, 2);
+        let b = self.upload(2, &top, 4, 2);
+        let strips = [
+            Strip {
+                texture: a,
+                first: 0,
+                count: 4,
+                mode: super::MODE_COPY,
+            },
+            Strip {
+                texture: b,
+                first: 4,
+                count: 6,
+                mode: super::MODE_OVER,
+            },
+        ];
+        let vertices = [
+            [-1., 1., 0., 0.],
+            [1., 1., 1., 0.],
+            [-1., -1., 0., 1.],
+            [1., -1., 1., 1.],
+            [-1., 1., 0., 0.],
+            [1., 1., 1., 0.],
+            [-1., 0., 0., 0.5],
+            [1., 0., 1., 0.5],
+            [-1., -1., 0., 1.],
+            [1., -1., 1., 1.],
+        ];
+        let mut out = [0; 8];
+        let ok = a != 0 && b != 0 && self.render(&strips, &vertices, &mut out);
+        // A nonzero offset and unrelated surrounding source pixels catch
+        // origin, stride, channel and accidental full-texture writes.
+        if ok && self.supports_updates() {
+            let mut source = [0xff112233; 8];
+            source[6] = 0xff0a57b2;
+            let mut expected = bottom;
+            expected[5..7].copy_from_slice(&source[5..7]);
+            let rect = super::Update2d {
+                width: 4,
+                height: 2,
+                x: 1,
+                y: 1,
+                w: 2,
+                h: 1,
+            };
+            let mut after = [0; 8];
+            if !self.replace_rect(a, &source, &rect)
+                || !self.render(&strips[..1], &vertices[..4], &mut after)
+                || after != expected
+            {
+                libsyscall::serial_println!("[libgpu] partial upload disabled");
+                self.api.update = None;
+            }
+        }
+        self.release(1);
+        self.release(2);
+        if !ok {
+            return false;
+        }
+        for i in 0..8 {
+            let alpha = top[i] >> 24;
+            for shift in [0, 8, 16, 24] {
+                let src = if shift == 24 {
+                    255
+                } else {
+                    (top[i] >> shift) & 255
+                };
+                let expected = (src * alpha + ((bottom[i] >> shift) & 255) * (255 - alpha)) / 255;
+                if ((out[i] >> shift) & 255).abs_diff(expected) > 1 {
+                    libsyscall::serial_println!("[libgpu] source-over probe failed: {:08x?}", out);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    pub fn resize(&mut self, w: u32, h: u32) -> bool {
+        if self.width == w && self.height == h {
+            return true;
+        }
+        if w == 0 || h == 0 || (self.api.resize)(w, h) == 0 {
+            return false;
+        }
+        self.width = w;
+        self.height = h;
+        true
+    }
+
+    pub fn supports_updates(&self) -> bool {
+        self.api.update.is_some()
+    }
+
+    /// The backend knows its transfer overhead, packet size and row padding.
+    /// Older modules keep the existing conservative 96 KiB / 25% policy.
+    pub fn prefers_rect(&self, rect: &super::Update2d) -> bool {
+        let Some(n) = rect.width.checked_mul(rect.height) else {
+            return false;
+        };
+        if !self.supports_updates() || !rect.valid(n as usize) {
+            return false;
+        }
+        if let Some(prefer) = self.api.prefer_rect {
+            return prefer(rect.width, rect.height, rect.w, rect.h) == 1;
+        }
+        let count = rect.w * rect.h;
+        count <= 24 * 1024 && count * 4 <= n
+    }
+
+    /// Queue a partial upload for the next render. A failed render invalidates
+    /// the upload as well. Older drivers only support full replacement.
+    pub fn replace_rect(&mut self, handle: u32, pixels: &[u32], rect: &super::Update2d) -> bool {
+        handle != 0
+            && rect.valid(pixels.len())
+            && self.api.update.is_some_and(|update| unsafe {
+                update(handle, pixels.as_ptr(), pixels.len() as u32, rect) != 0
+            })
+    }
+
+    /// Replace the contents of a retained texture without reallocating its
+    /// image or sampler view. The size must match the initial upload.
+    pub fn replace(&mut self, handle: u32, pixels: &[u32], w: u32, h: u32) -> bool {
+        let Some(count) = w.checked_mul(h) else {
+            return false;
+        };
+        if handle == 0 || count == 0 || count as usize != pixels.len() || count > u32::MAX / 4 {
+            return false;
+        }
+        (self.api.replace)(handle, pixels.as_ptr().cast(), count * 4, w, h) == 0
+    }
+
+    /// Keys identify retained textures. Release the old key before resizing.
+    pub fn upload(&mut self, key: u32, pixels: &[u32], w: u32, h: u32) -> u32 {
+        let Some(count) = w.checked_mul(h) else {
+            return 0;
+        };
+        if count as usize != pixels.len() || count > u32::MAX / 4 {
+            return 0;
+        }
+        (self.api.upload)(key, pixels.as_ptr().cast(), count * 4, w, h)
+    }
+
+    pub fn release(&mut self, key: u32) {
+        (self.api.release)(key)
+    }
+
+    pub fn render(&mut self, strips: &[Strip], vertices: &[Vertex], out: &mut [u32]) -> bool {
+        let Some(bytes) = self
+            .width
+            .checked_mul(self.height)
+            .and_then(|n| n.checked_mul(4))
+        else {
+            return false;
+        };
+        if out.len() != bytes as usize / 4
+            || strips.is_empty()
+            || strips
+                .iter()
+                .any(|d| d.mode > super::MODE_RADIAL || (!self.paints && d.mode > super::MODE_COPY))
+            || vertices.is_empty()
+            || strips.len() > u32::MAX as usize
+            || vertices.len() > u32::MAX as usize
+        {
+            return false;
+        }
+        let drawn = unsafe {
+            (self.api.draw)(
+                strips.as_ptr(),
+                strips.len() as u32,
+                vertices.as_ptr(),
+                vertices.len() as u32,
+            )
+        };
+        drawn != 0 && (self.api.readback)(out.as_mut_ptr().cast(), bytes) == 0
+    }
+}
+
+impl Drop for Device2d {
+    fn drop(&mut self) {
+        (self.api.stop)();
+    }
+}

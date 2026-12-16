@@ -29,8 +29,15 @@ use alloc::vec::Vec;
 const DOUBLE_CLICK_MS: u32 = 400;
 const FRAME_ACK_TIMEOUT_MS: u32 = 100;
 
+enum InputSample {
+    Key([u32; 3]),
+    Pointer(i32, i32, u32),
+    Wheel(i32),
+}
+
 /// A pending callback to fire after all event processing.
 struct PendingCallback {
+    sample: Option<InputSample>,
     id: ControlId,
     event_type: u32,
     cb: Callback,
@@ -79,6 +86,10 @@ pub fn run() {
             min_wait = min_wait.min(16);
         }
 
+        if let Some(wait) = st.motion_clock.wait_ms(now) {
+            min_wait = min_wait.min(wait);
+        }
+
         // Tooltip delay: wake up when tooltip should appear
         if st.tooltip_pending_id.is_some() {
             let elapsed = now.wrapping_sub(st.tooltip_hover_start);
@@ -96,7 +107,7 @@ pub fn run() {
 
         if min_wait > 0 {
             // Block until compositor sends event OR timer timeout
-            crate::syscall::evt_chan_wait(st.reply_channel_id, st.sub_id, min_wait);
+            crate::marshal::wait(st.reply_channel_id, st.sub_id, min_wait);
         }
     }
 }
@@ -124,6 +135,7 @@ pub fn run_once() -> u32 {
         for slot in &mut st.timers.slots {
             if now.wrapping_sub(slot.last_fired_ms) >= slot.interval_ms {
                 pending_cbs.push(PendingCallback {
+                    sample: None,
                     id: slot.id,
                     event_type: 0,
                     cb: slot.callback,
@@ -167,13 +179,11 @@ pub fn run_once() -> u32 {
     }
 
     // ── Phase 1: Poll events from all windows ──────────────────────
-    // Drain ALL events from the channel first, then dispatch per window.
-    // This avoids the compositor's poll_event discarding events for other
-    // windows when multiple windows share the same event channel.
+    // Drain the pending and live events once, then dispatch per window.
     let mut all_events: Vec<[u32; 5]> = Vec::new();
     {
         let mut tmp = [0u32; 5];
-        while crate::syscall::evt_chan_poll(st.reply_channel_id, st.sub_id, &mut tmp) {
+        while compositor::poll_any_event(st.channel_id, st.sub_id, &mut tmp) {
             all_events.push(tmp);
             tmp = [0u32; 5];
         }
@@ -187,6 +197,7 @@ pub fn run_once() -> u32 {
             let icon_id = ev[1];
             if let Some(&(_, cb, ud)) = st.tray_callbacks.iter().find(|e| e.0 == icon_id) {
                 pending_cbs.push(PendingCallback {
+                    sample: None,
                     id: icon_id,
                     event_type: compositor::EVT_STATUS_ICON_CLICK,
                     cb,
@@ -527,20 +538,8 @@ pub fn run_once() -> u32 {
                     let phys_w = crate::theme::scale(cw.logical_width);
                     let phys_h = crate::theme::scale(cw.logical_height);
                     if phys_w != cw.width || phys_h != cw.height {
-                        if let Some((new_shm_id, new_surface)) = crate::compositor::resize_shm(
-                            st.channel_id,
-                            cw.window_id,
-                            cw.shm_id,
-                            phys_w,
-                            phys_h,
-                        ) {
-                            cw.shm_id = new_shm_id;
-                            cw.surface = new_surface;
-                        }
-                        cw.width = phys_w;
-                        cw.height = phys_h;
-                        let new_count = (phys_w as usize) * (phys_h as usize);
-                        cw.back_buffer.resize(new_count, 0);
+                        let logical = (cw.logical_width, cw.logical_height);
+                        cw.replace_surface(st.channel_id, (phys_w, phys_h), logical);
                     }
                 }
                 for &win_id in &st.windows {
@@ -554,6 +553,7 @@ pub fn run_once() -> u32 {
                 // EVT_WINDOW_OPENED: ev[1] = app_tid
                 if let Some((cb, ud)) = st.on_window_opened {
                     pending_cbs.push(PendingCallback {
+                        sample: None,
                         id: ev[1],
                         event_type: 0x0060,
                         cb,
@@ -565,6 +565,7 @@ pub fn run_once() -> u32 {
                 // EVT_WINDOW_CLOSED: ev[1] = app_tid
                 if let Some((cb, ud)) = st.on_window_closed {
                     pending_cbs.push(PendingCallback {
+                        sample: None,
                         id: ev[1],
                         event_type: 0x0061,
                         cb,
@@ -580,6 +581,7 @@ pub fn run_once() -> u32 {
                 // EVT_WINDOW_LIST_END: ev[1] = count
                 if let Some((cb, ud)) = st.on_window_list {
                     pending_cbs.push(PendingCallback {
+                        sample: None,
                         id: ev[1], // count
                         event_type: 0x0065,
                         cb,
@@ -665,8 +667,32 @@ pub fn run_once() -> u32 {
                 continue;
             }
 
+            if ev[4] & compositor::POINTER_LOCKED != 0
+                && matches!(ev[0], compositor::EVT_MOUSE_MOVE | compositor::EVT_MOUSE_DOWN
+                    | compositor::EVT_MOUSE_UP | compositor::EVT_MOUSE_SCROLL)
+            {
+                if let Some(callback) = captured_pointer(&st.controls, win_id, ev) {
+                    pending_cbs.push(callback);
+                }
+                continue;
+            }
+
             match ev[0] {
                 compositor::EVT_WINDOW_CLOSE => {
+                    // A client handling close requests may need its complete
+                    // control tree while asking whether to save changes.
+                    if control::find_idx(&st.controls, win_id)
+                        .and_then(|i| st.controls[i].get_event_callback(control::EVENT_CLOSE_REQUEST))
+                        .is_some()
+                    {
+                        fire_event_callback(
+                            &st.controls,
+                            win_id,
+                            control::EVENT_CLOSE_REQUEST,
+                            &mut pending_cbs,
+                        );
+                        continue;
+                    }
                     fire_event_callback(
                         &st.controls,
                         win_id,
@@ -1450,11 +1476,9 @@ pub fn run_once() -> u32 {
                                             }
                                         }
 
-                                        // RadioGroup: drain deferred deselection requests
-                                        let radio_groups =
-                                            crate::controls::radio_group::drain_deselects(
-                                                &mut st.controls,
-                                            );
+                                        let radio_group = crate::controls::radio_group::select(
+                                            &mut st.controls, idx2,
+                                        );
 
                                         fire_event_callback(
                                             &st.controls,
@@ -1473,7 +1497,7 @@ pub fn run_once() -> u32 {
                                         }
 
                                         // Fire EVENT_CHANGE on RadioGroup parents so on_selection_changed works
-                                        for group_id in radio_groups {
+                                        if let Some(group_id) = radio_group {
                                             fire_event_callback(
                                                 &st.controls,
                                                 group_id,
@@ -1572,6 +1596,9 @@ pub fn run_once() -> u32 {
                 compositor::EVT_KEY_DOWN => {
                     // arg1=scancode, arg2=char_code, arg3=modifiers
                     let keycode = ev[2];
+                    if keycode == control::KEY_ESCAPE && crate::dialogs::cancel_file_dialog(win_id) {
+                        continue;
+                    }
                     let char_code = ev[3];
                     let raw_modifiers = ev[4];
 
@@ -1604,18 +1631,25 @@ pub fn run_once() -> u32 {
 
                     let mut handled = false;
 
-                    if let Some(focus_id) = st.focused {
+                    // A modal dialog can temporarily own the keyboard while
+                    // the editor behind it retains its focus and selection.
+                    // Route input only to descendants of the event's window.
+                    let focused = st.focused.filter(|&id| {
+                        find_top_window(&st.controls, id) == Some(win_id)
+                    });
+                    if let Some(focus_id) = focused {
                         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
                             let resp =
                                 st.controls[idx].handle_key_down(keycode, char_code, modifiers);
                             st.controls[idx].base_mut().mark_dirty();
 
-                            if resp.consumed {
-                                handled = true;
-                                fire_event_callback(
+                            handled = resp.consumed;
+                            if resp.consumed || st.controls[idx].kind() == ControlKind::Canvas {
+                                fire_key_callback(
                                     &st.controls,
                                     focus_id,
                                     control::EVENT_KEY,
+                                    [keycode, char_code, modifiers],
                                     &mut pending_cbs,
                                 );
                             }
@@ -1626,6 +1660,16 @@ pub fn run_once() -> u32 {
                                     control::EVENT_CHANGE,
                                     &mut pending_cbs,
                                 );
+                                if let Some(group_id) = crate::controls::radio_group::select(
+                                    &mut st.controls, idx,
+                                ) {
+                                    fire_event_callback(
+                                        &st.controls,
+                                        group_id,
+                                        control::EVENT_CHANGE,
+                                        &mut pending_cbs,
+                                    );
+                                }
                             }
                             if resp.fire_click {
                                 fire_event_callback(
@@ -1657,7 +1701,7 @@ pub fn run_once() -> u32 {
                     }
 
                     // ── ComboBox popup ─────────────────────────────────
-                    if let Some(focus_id) = st.focused {
+                    if let Some(focus_id) = focused {
                         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
                             let (triggered_popup, matches, cb_w, cb_h, nav, accept) =
                                 if let Some(cb) = control::cast_mut::<
@@ -1866,7 +1910,7 @@ pub fn run_once() -> u32 {
                     // ── AutoComplete popup ────────────────────────────
                     // After key handling, check if the focused control is an
                     // AutoCompleteTextField with `suggest == true`.
-                    if let Some(focus_id) = st.focused {
+                    if let Some(focus_id) = focused {
                         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
                             let (triggered_suggest, matches, ac_w, ac_h, nav, accept) =
                                 if let Some(ac) = control::cast_mut::<
@@ -2086,10 +2130,11 @@ pub fn run_once() -> u32 {
                             cycle_focus(st, win_id, &mut pending_cbs, reverse);
                         }
                         // Always bubble unhandled key events to the window
-                        fire_event_callback(
+                        fire_key_callback(
                             &st.controls,
                             win_id,
                             control::EVENT_KEY,
+                            [keycode, char_code, modifiers],
                             &mut pending_cbs,
                         );
                     }
@@ -2113,13 +2158,16 @@ pub fn run_once() -> u32 {
                     st.last_char_code = char_code;
                     st.last_modifiers = ev[4] | st.tracked_modifiers;
 
-                    // Dispatch KEY_UP to the window
-                    fire_event_callback(
-                        &st.controls,
-                        win_id,
-                        control::EVENT_KEY_UP,
-                        &mut pending_cbs,
-                    );
+                    let key = [keycode, char_code, st.last_modifiers];
+                    if let Some(id) = st.focused {
+                        if control::find_idx(&st.controls, id).is_some_and(|idx|
+                            st.controls[idx].kind() == ControlKind::Canvas)
+                            && find_top_window(&st.controls, id) == Some(win_id)
+                        {
+                            fire_key_callback(&st.controls, id, control::EVENT_KEY_UP, key, &mut pending_cbs);
+                        }
+                    }
+                    fire_key_callback(&st.controls, win_id, control::EVENT_KEY_UP, key, &mut pending_cbs);
                 }
 
                 compositor::EVT_MOUSE_SCROLL => {
@@ -2275,23 +2323,9 @@ pub fn run_once() -> u32 {
                     // Resize the SHM buffer at physical dimensions.
                     if wi < st.comp_windows.len() {
                         let cw = &mut st.comp_windows[wi];
-                        if let Some((new_shm_id, new_surface)) = compositor::resize_shm(
-                            st.channel_id,
-                            cw.window_id,
-                            cw.shm_id,
-                            phys_w,
-                            phys_h,
-                        ) {
-                            cw.shm_id = new_shm_id;
-                            cw.surface = new_surface;
+                        if !cw.replace_surface(st.channel_id, (phys_w, phys_h), (logical_w, logical_h)) {
+                            continue;
                         }
-                        cw.width = phys_w;
-                        cw.height = phys_h;
-                        cw.logical_width = logical_w;
-                        cw.logical_height = logical_h;
-                        // Resize back buffer at physical dimensions.
-                        let new_count = (phys_w as usize) * (phys_h as usize);
-                        cw.back_buffer.resize(new_count, 0);
                     }
                     if let Some(idx) = control::find_idx(&st.controls, win_id) {
                         // Control tree uses logical dimensions.
@@ -2351,24 +2385,13 @@ pub fn run_once() -> u32 {
                         cw.saved_logical_size_fs = Some((cw.logical_width, cw.logical_height));
                         let logical_w = crate::theme::unscale_u32(fs_w);
                         let logical_h = crate::theme::unscale_u32(fs_h);
-                        if let Some((new_shm_id, new_surface)) = compositor::resize_shm(
-                            st.channel_id,
-                            cw.window_id,
-                            cw.shm_id,
-                            fs_w,
-                            fs_h,
-                        ) {
-                            cw.shm_id = new_shm_id;
-                            cw.surface = new_surface;
+                        if !cw.replace_surface(st.channel_id, (fs_w, fs_h), (logical_w, logical_h)) {
+                            cw.saved_logical_size_fs = None;
+                            crate::FULLSCREEN_INFO.store(0, core::sync::atomic::Ordering::Relaxed);
+                            crate::FULLSCREEN_FB_PTR.store(0, core::sync::atomic::Ordering::Relaxed);
+                            compositor::exit_fullscreen(st.channel_id, comp_window_id);
+                            continue;
                         }
-                        cw.width = fs_w;
-                        cw.height = fs_h;
-                        cw.logical_width = logical_w;
-                        cw.logical_height = logical_h;
-                        let new_count = (fs_w as usize) * (fs_h as usize);
-                        cw.back_buffer.resize(new_count, 0);
-                        cw.dirty = true;
-                        cw.dirty_rect = None;
                         // Update control tree size and re-layout
                         if let Some(idx) = control::find_idx(&st.controls, win_id) {
                             st.controls[idx].set_size(logical_w, logical_h);
@@ -2394,26 +2417,9 @@ pub fn run_once() -> u32 {
                         if let Some((orig_lw, orig_lh)) = cw.saved_logical_size_fs.take() {
                             let phys_w = crate::theme::scale(orig_lw);
                             let phys_h = crate::theme::scale(orig_lh);
-                            if let Some((new_shm_id, new_surface)) = compositor::resize_shm(
-                                st.channel_id,
-                                cw.window_id,
-                                cw.shm_id,
-                                phys_w,
-                                phys_h,
-                            ) {
-                                cw.shm_id = new_shm_id;
-                                cw.surface = new_surface;
+                            if !cw.replace_surface(st.channel_id, (phys_w, phys_h), (orig_lw, orig_lh)) {
+                                continue;
                             }
-                            cw.width = phys_w;
-                            cw.height = phys_h;
-                            cw.logical_width = orig_lw;
-                            cw.logical_height = orig_lh;
-                            let new_count = (phys_w as usize) * (phys_h as usize);
-                            cw.back_buffer.resize(new_count, 0);
-                            cw.present_pending = false;
-                            cw.pending_present_rect = None;
-                            cw.dirty = true;
-                            cw.dirty_rect = None;
                             // Update control tree size and re-layout
                             if let Some(idx) = control::find_idx(&st.controls, win_id) {
                                 st.controls[idx].set_size(orig_lw, orig_lh);
@@ -2443,6 +2449,7 @@ pub fn run_once() -> u32 {
                     let item_id = ev[3];
                     if let Some(&(_, cb, ud)) = st.menu_callbacks.iter().find(|e| e.0 == win_id) {
                         pending_cbs.push(PendingCallback {
+                            sample: None,
                             id: item_id,
                             event_type: compositor::EVT_MENU_ITEM,
                             cb,
@@ -2642,6 +2649,33 @@ pub fn run_once() -> u32 {
 
     // ── Phase 3: Invoke callbacks (no borrows held) ────────────────
     for pcb in pending_cbs {
+        // A batch can include down, several deltas and up. Restore the
+        // sample for each callback without holding a borrow across the FFI.
+        match pcb.sample {
+            Some(InputSample::Key([key, ch, mods])) => {
+                let st = crate::state();
+                st.last_keycode = key;
+                st.last_char_code = ch;
+                st.last_modifiers = mods;
+            }
+            Some(sample) => {
+                let st = crate::state();
+                let Some(i) = control::find_idx(&st.controls, pcb.id) else { continue };
+                let Some(canvas) = control::cast_mut::<crate::controls::canvas::Canvas>(
+                    &mut st.controls[i], control::ControlKind::Canvas,
+                ) else { continue };
+                match sample {
+                    InputSample::Pointer(x, y, button) => {
+                        canvas.last_mouse_x = x;
+                        canvas.last_mouse_y = y;
+                        canvas.mouse_button = button;
+                    }
+                    InputSample::Wheel(dz) => canvas.last_wheel_dz = dz,
+                    InputSample::Key(_) => unreachable!(),
+                }
+            }
+            None => {}
+        }
         (pcb.cb)(pcb.id, pcb.event_type, pcb.userdata);
     }
 
@@ -2684,6 +2718,26 @@ pub fn run_once() -> u32 {
         st.needs_layout = false;
     }
 
+    // Sample all transitions on the same clock. A normal repaint visits only
+    // newly dirty controls here. Idle windows pay no control scan.
+    let now = crate::syscall::uptime_ms();
+    let due = st.motion_clock.wait_ms(now) == Some(0);
+    if st.needs_repaint || due {
+        let mut active = false;
+        for ctrl in &mut st.controls {
+            if !ctrl.visible() || (!due && !ctrl.base().dirty) {
+                continue;
+            }
+            let step = ctrl.advance_motion(now);
+            active |= step.active;
+            if step.changed {
+                ctrl.base_mut().dirty = true;
+                st.needs_repaint = true;
+            }
+        }
+        st.motion_clock.finish(now, due, active);
+    }
+
     // ── Phase 3.7: Compute per-window dirty flags + dirty rects ─────
     // Push-based: only scan when mark_dirty() was called since last render.
     // On idle frames (no events, no timers), this entire phase is skipped.
@@ -2691,13 +2745,16 @@ pub fn run_once() -> u32 {
     // rects — enabling selective rendering in Phase 4 (only controls that
     // intersect the dirty rect are re-rendered).
     if st.needs_repaint {
-        for cw in st.comp_windows.iter_mut() {
-            cw.dirty = false;
-            cw.dirty_rect = None;
-        }
         for wi in 0..st.windows.len() {
             let win_id = st.windows[wi];
-            collect_dirty_rects(&st.controls, win_id, 0, 0, &mut st.comp_windows[wi]);
+            let cw = &mut st.comp_windows[wi];
+            // New/replaced surfaces start empty. A control invalidated in
+            // this event batch must not narrow that first full repaint.
+            // Phase 4 consumes and clears damage only after painting.
+            if cw.dirty && cw.dirty_rect.is_none() {
+                continue;
+            }
+            collect_dirty_rects(&st.controls, win_id, 0, 0, cw);
         }
         st.needs_repaint = false;
     }
@@ -2758,7 +2815,9 @@ pub fn run_once() -> u32 {
             let back_buf = st.comp_windows[wi].back_buffer.as_mut_ptr();
             let full_surf = crate::draw::Surface::new(back_buf, sw, sh);
 
-            if let Some(scroll_damage) = find_scroll_blit_damage(&st.controls, win_id) {
+            // Scrolling can only reuse pixels from an initialized frame.
+            let scroll_blit = logical_dr.and_then(|_| find_scroll_blit_damage(&st.controls, win_id));
+            if let Some(scroll_damage) = scroll_blit {
                 let mut scroll_present_rect = scale_and_clamp_rect(
                     (
                         scroll_damage.abs_x,
@@ -2971,25 +3030,9 @@ pub(crate) fn external_resize(
         None => return,
     };
 
-    if let Some((new_shm_id, new_surface)) = compositor::resize_shm(
-        st.channel_id,
-        comp_window_id,
-        st.comp_windows[wi].shm_id,
-        phys_w,
-        phys_h,
-    ) {
-        st.comp_windows[wi].shm_id = new_shm_id;
-        st.comp_windows[wi].surface = new_surface;
+    if !st.comp_windows[wi].replace_surface(st.channel_id, (phys_w, phys_h), (logical_w, logical_h)) {
+        return;
     }
-    st.comp_windows[wi].width = phys_w;
-    st.comp_windows[wi].height = phys_h;
-    st.comp_windows[wi].logical_width = logical_w;
-    st.comp_windows[wi].logical_height = logical_h;
-    st.comp_windows[wi]
-        .back_buffer
-        .resize((phys_w as usize) * (phys_h as usize), 0);
-    st.comp_windows[wi].dirty = true;
-    st.comp_windows[wi].dirty_rect = None;
 
     // Update the Window control and re-layout.
     let win_id = if wi < st.windows.len() {
@@ -3006,6 +3049,66 @@ pub(crate) fn external_resize(
 
 // ── Helper functions ────────────────────────────────────────────────
 
+fn fire_key_callback(
+    controls: &[Box<dyn Control>],
+    id: ControlId,
+    event_type: u32,
+    key: [u32; 3],
+    pending: &mut Vec<PendingCallback>,
+) {
+    let count = pending.len();
+    fire_event_callback(controls, id, event_type, pending);
+    if let Some(callback) = pending.get_mut(count) {
+        callback.sample = Some(InputSample::Key(key));
+    }
+}
+
+/// Captured input is scoped to the focused window. It bypasses hover,
+/// hit-testing and wheel-to-click emulation, also outside the window.
+fn captured_pointer(
+    controls: &[Box<dyn Control>],
+    window: ControlId,
+    ev: &[u32; 5],
+) -> Option<PendingCallback> {
+    let canvas = controls.iter().rev().find(|c| {
+        if c.kind() != control::ControlKind::Canvas
+            || c.get_event_callback(control::EVENT_MOUSE_DELTA).is_none()
+        {
+            return false;
+        }
+        let mut current = c.as_ref();
+        for _ in 0..controls.len() {
+            if !current.base().visible || current.base().disabled {
+                return false;
+            }
+            if current.id() == window {
+                return true;
+            }
+            let Some(i) = control::find_idx(controls, current.parent_id()) else { break };
+            current = controls[i].as_ref();
+        }
+        false
+    })?;
+    let (event_type, sample) = match ev[0] {
+        compositor::EVT_MOUSE_MOVE => (control::EVENT_MOUSE_DELTA,
+            InputSample::Pointer(ev[2] as i32, ev[3] as i32, 0)),
+        compositor::EVT_MOUSE_SCROLL => (control::EVENT_SCROLL, InputSample::Wheel(ev[2] as i32)),
+        _ => {
+            let kind = if ev[0] == compositor::EVT_MOUSE_DOWN {
+                control::EVENT_MOUSE_DOWN
+            } else {
+                control::EVENT_MOUSE_UP
+            };
+            (kind, InputSample::Pointer((canvas.base().w / 2) as i32,
+                (canvas.base().h / 2) as i32, ev[4] & 0xff))
+        }
+    };
+    let slot = canvas.get_event_callback(event_type)?;
+    Some(PendingCallback {
+        id: canvas.id(), sample: Some(sample), event_type, cb: slot.cb, userdata: slot.userdata,
+    })
+}
+
 fn fire_event_callback(
     controls: &[Box<dyn Control>],
     id: ControlId,
@@ -3015,6 +3118,7 @@ fn fire_event_callback(
     if let Some(idx) = control::find_idx(controls, id) {
         if let Some(slot) = controls[idx].get_event_callback(event_type) {
             pending.push(PendingCallback {
+                sample: None,
                 id,
                 event_type,
                 cb: slot.cb,
@@ -3541,7 +3645,7 @@ fn dismiss_popup(st: &mut crate::AnyuiState) {
 // ── Dirty tracking ─────────────────────────────────────────────────
 
 /// Clear dirty flags and reset prev_x/y/w/h for all controls in the subtree rooted at `id`.
-/// Uses a stack buffer instead of Vec::to_vec() to avoid heap allocation per node.
+/// The tree is stable during painting, so copy one child ID at a time.
 fn clear_dirty(controls: &mut [Box<dyn Control>], id: ControlId) {
     let idx = match control::find_idx(controls, id) {
         Some(i) => i,
@@ -3553,8 +3657,8 @@ fn clear_dirty(controls: &mut [Box<dyn Control>], id: ControlId) {
     b.prev_y = b.y;
     b.prev_w = b.w;
     b.prev_h = b.h;
-    let children: Vec<u32> = controls[idx].children().to_vec();
-    for &cid in &children {
+    for child in 0..controls[idx].children().len() {
+        let cid = controls[idx].children()[child];
         clear_dirty(controls, cid);
     }
 }

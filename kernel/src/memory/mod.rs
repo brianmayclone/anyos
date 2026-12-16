@@ -6,7 +6,11 @@
 pub mod address;
 pub mod buddy;
 pub mod heap;
+#[cfg(target_arch = "x86_64")]
+pub mod numa;
 pub mod physical;
+#[cfg(target_arch = "x86_64")]
+pub mod pager;
 pub mod physmap;
 pub mod slab;
 pub mod swap;

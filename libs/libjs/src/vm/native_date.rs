@@ -1,8 +1,7 @@
 //! Date object — simplified, epoch-based.
 //!
-//! In a no_std/no-OS environment we cannot read the real clock,
-//! so Date.now() returns 0 and new Date() creates epoch-zero.
-//! The webview layer can override __date_now if a clock is available.
+//! Date.now() and the Date constructor use wall time. Embedders may supply
+//! a deterministic native __date_now callback, e.g. for replay tests.
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -393,7 +392,7 @@ fn get_ms(vm: &Vm) -> f64 {
 }
 
 /// Decompose epoch ms into (year, month 0-11, day 1-31, hours, mins, secs, ms).
-fn decompose(epoch_ms: f64) -> (i64, u32, u32, u32, u32, u32, u32) {
+pub(super) fn decompose(epoch_ms: f64) -> (i64, u32, u32, u32, u32, u32, u32) {
     if epoch_ms.is_nan() || epoch_ms.is_infinite() {
         return (1970, 0, 1, 0, 0, 0, 0);
     }
@@ -403,18 +402,13 @@ fn decompose(epoch_ms: f64) -> (i64, u32, u32, u32, u32, u32, u32) {
     let ms_per_hour: i64 = 60 * ms_per_min;
     let ms_per_day: i64 = 24 * ms_per_hour;
 
-    let mut remaining = total_ms;
-    let millis = ((remaining % ms_per_sec) + ms_per_sec) % ms_per_sec;
-    remaining /= ms_per_sec;
-    let secs = ((remaining % 60) + 60) % 60;
-    remaining /= 60;
-    let mins = ((remaining % 60) + 60) % 60;
-    remaining /= 60;
-    let hours = ((remaining % 24) + 24) % 24;
-    let mut days = total_ms / ms_per_day;
-    if total_ms < 0 && total_ms % ms_per_day != 0 {
-        days -= 1;
-    }
+    // Truncating division gives a wrong UTC time of day before the epoch.
+    let time = total_ms.rem_euclid(ms_per_day);
+    let millis = time % ms_per_sec;
+    let secs = time / ms_per_sec % 60;
+    let mins = time / ms_per_min % 60;
+    let hours = time / ms_per_hour;
+    let mut days = total_ms.div_euclid(ms_per_day);
 
     // Civil date from days since epoch (1970-01-01 = day 0)
     let mut y: i64 = 1970;
@@ -696,7 +690,51 @@ fn date_now_ms(vm: &mut Vm) -> f64 {
             return result.to_number();
         }
     }
-    0.0
+    wall_clock_ms()
+}
+
+#[cfg(feature = "host")]
+fn wall_clock_ms() -> f64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64
+}
+
+#[cfg(not(feature = "host"))]
+fn wall_clock_ms() -> f64 {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    // The RTC has second precision and reads multiple hardware registers.
+    // Take one coherent sample and interpolate using uptime between samples.
+    // The upper word holds UTC seconds, the lower one the matching tick.
+    static SAMPLE: AtomicU64 = AtomicU64::new(0);
+    let sample = SAMPLE.load(Ordering::Acquire);
+    let now = anyos_std::sys::uptime_ms();
+    let elapsed = now.wrapping_sub(sample as u32);
+    if sample != 0 && elapsed < 60_000 {
+        return ((sample >> 32) * 1000 + elapsed as u64) as f64;
+    }
+    let mut time = [0; 8];
+    if anyos_std::sys::time(&mut time) != 0 || !(1..=12).contains(&time[2]) {
+        return ((sample >> 32) * 1000 + elapsed as u64) as f64;
+    }
+    let epoch = compute_epoch_ms(
+        u16::from_le_bytes([time[0], time[1]]) as f64, (time[2] - 1) as f64, time[3] as f64,
+        time[4] as f64, time[5] as f64, time[6] as f64, 0.0,
+    );
+    let seconds = (epoch / 1000.0) as u64;
+    if seconds != 0 && seconds <= u32::MAX as u64 {
+        SAMPLE.store((seconds << 32) | now as u64, Ordering::Release);
+    }
+    epoch
+}
+
+#[test]
+#[cfg(feature = "host")]
+fn date_uses_current_epoch_milliseconds() {
+    let mut engine = crate::JsEngine::new();
+    let before = wall_clock_ms();
+    let now = engine.eval("Date.now()").to_number();
+    let constructed = engine.eval("new Date().getTime()").to_number();
+    assert!(before > 0.0 && before <= now && now <= constructed && constructed <= wall_clock_ms());
 }
 
 fn parse_date_string(s: &str) -> f64 {

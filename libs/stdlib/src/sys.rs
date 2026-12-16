@@ -31,9 +31,17 @@ pub fn uptime_ms() -> u32 {
 }
 
 /// Get system info. cmd: 0=memory, 1=threads, 2=cpus, 3=cpu_load,
-/// 4=hardware, 5=cpu_power, 6=cpu_frequency.
+/// 4=hardware, 5=cpu_power, 6=cpu_frequency, 7=numa, 8=unmatched PCI device types.
 /// cmd 0 writes u32 words: total_frames, free_frames, heap_used,
 /// heap_total, swap_total_pages, swap_free_pages, swap_areas.
+/// cmd 1 returns the total thread count and writes as many 80-byte entries as fit.
+/// cmd 2 returns the CPU count directly and leaves the buffer untouched.
+/// cmd 4 writes a hardware record of at least 96 bytes and returns its length.
+/// cmd 7 (x86) writes node count N and online CPU count as little-endian
+/// u32s followed by N u64 CPU masks and an N-by-N row-major distance matrix
+/// of bytes. Returns the byte count, or u32::MAX for an insufficient buffer.
+/// cmd 8 (x86) returns the byte count for an empty buffer. Records are
+/// vendor/device (LE u16), class/subclass/interface/revision (u8 each).
 pub fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32 {
     syscall3(
         SYS_SYSINFO,
@@ -41,6 +49,14 @@ pub fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32 {
         buf.as_mut_ptr() as u64,
         buf.len() as u64,
     )
+}
+
+/// Online logical CPUs. Use one worker if the kernel cannot report a count.
+pub fn cpu_count() -> u32 {
+    match syscall3(SYS_SYSINFO, 2, 0, 0) {
+        0 | u32::MAX => 1,
+        n => n,
+    }
 }
 
 /// Enable a regular file as swap backing store.
@@ -66,7 +82,7 @@ pub struct CpuPowerInfo {
     pub max_mhz: u32,
 }
 
-pub const MAX_CPU_FREQ_CORES: usize = 16;
+pub const MAX_CPU_FREQ_CORES: usize = 64;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CpuFrequencyInfo {
@@ -205,11 +221,76 @@ pub fn set_serial_verbose(enable: bool) -> u32 {
 /// List devices. Each 64-byte entry:
 ///   [0..32]  path (null-terminated)
 ///   [32..56] driver name (null-terminated)
-///   [56]     driver_type (0=Block,1=Char,2=Network,3=Display,4=Input,5=Audio,6=Output,7=Sensor,8=Bus,9=Unknown)
+///   [56]     driver_type (0=Block,1=Char,2=Network,3=Display,4=Input,5=Audio,6=Output,7=Sensor,8=Monitor,9=Bus,10=Unknown)
 ///   [57..64] padding
 /// Returns total device count.
 pub fn devlist(buf: &mut [u8]) -> u32 {
     syscall2(SYS_DEVLIST, buf.as_mut_ptr() as u64, buf.len() as u64)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BluetoothStatus {
+    Detached,
+    Resetting,
+    ReadingAddress,
+    Ready,
+    StartingInquiry,
+    Inquiring,
+    Cancelling,
+    Failed,
+    InquiryFailed,
+}
+
+/// Read the USB Bluetooth controller state without starting discovery.
+/// Returns None if the kernel or process does not support this query.
+pub fn bluetooth_status() -> Option<BluetoothStatus> {
+    const BUS: u64 = 9;
+    const IOCTL_BT_STATUS: u64 = 0x0700;
+    Some(match syscall3(SYS_DEVIOCTL, BUS, IOCTL_BT_STATUS, 0) {
+        0 => BluetoothStatus::Detached,
+        1 => BluetoothStatus::Resetting,
+        2 => BluetoothStatus::ReadingAddress,
+        3 => BluetoothStatus::Ready,
+        4 => BluetoothStatus::StartingInquiry,
+        5 => BluetoothStatus::Inquiring,
+        6 => BluetoothStatus::Cancelling,
+        7 => BluetoothStatus::Failed,
+        8 => BluetoothStatus::InquiryFailed,
+        _ => return None,
+    })
+}
+
+/// Start or cancel an explicitly requested classic Bluetooth inquiry.
+pub fn bluetooth_inquiry(cancel: bool) -> bool {
+    syscall3(SYS_DEVIOCTL, 9, if cancel { 0x0702 } else { 0x0701 }, 0) == 0
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BluetoothDevice {
+    /// HCI byte order. Display the most significant octet first.
+    pub address: [u8; 6],
+    pub class_of_device: u32,
+    pub rssi: i8,
+    pub name: alloc::string::String,
+}
+
+/// Query up to four entries and the total size of the latest discovery list.
+pub fn bluetooth_devices(first: usize) -> Option<(usize, alloc::vec::Vec<BluetoothDevice>)> {
+    let mut page = [0u8; 4 * 260];
+    page[..4].copy_from_slice(&u32::try_from(first).ok()?.to_le_bytes());
+    let total = syscall3(SYS_DEVIOCTL, 9, 0x0703, page.as_mut_ptr() as u64) as usize;
+    if total > 256 { return None; }
+    let mut devices = alloc::vec::Vec::new();
+    for row in page.chunks_exact(260).take(total.saturating_sub(first)) {
+        let n = (row[7] as usize).min(248);
+        devices.push(BluetoothDevice {
+            address: row[..6].try_into().ok()?,
+            class_of_device: u32::from_le_bytes(row[8..12].try_into().ok()?),
+            rssi: row[6] as i8,
+            name: alloc::string::String::from_utf8_lossy(&row[12..12 + n]).into_owned(),
+        });
+    }
+    Some((total, devices))
 }
 
 /// Retrieve crash report for a terminated thread.

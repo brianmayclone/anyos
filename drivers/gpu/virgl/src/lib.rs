@@ -12,6 +12,10 @@
 
 extern crate alloc;
 
+#[path = "../../../../libs/libgpu/src/abi.rs"]
+mod abi;
+mod compose;
+
 use alloc::vec::Vec;
 use core::slice;
 
@@ -84,14 +88,15 @@ const PIPE_CLEAR_DEPTH: u32    = 1;
 const PIPE_CLEAR_STENCIL: u32  = 2;
 const PIPE_CLEAR_COLOR: u32    = 4;  // = PIPE_CLEAR_COLOR0
 
-// Pipe formats (subset)
+// Wire format IDs from virgl_hw.h (VIRGL_FORMAT_*). In particular
+// FLOAT1..4 are consecutive, not the scaled integer formats 47..49.
 const PIPE_FORMAT_B8G8R8A8_UNORM: u32 = 1;
 const PIPE_FORMAT_S8_UINT_Z24_UNORM: u32 = 20;
 const PIPE_FORMAT_R32G32B32A32_FLOAT: u32 = 31;
-const PIPE_FORMAT_R32_FLOAT: u32       = 47;
-const PIPE_FORMAT_R32G32_FLOAT: u32    = 48;
-const PIPE_FORMAT_R32G32B32_FLOAT: u32 = 49;
-const PIPE_FORMAT_Z32_FLOAT: u32      = 59;
+const PIPE_FORMAT_R32_FLOAT: u32       = 28;
+const PIPE_FORMAT_R32G32_FLOAT: u32    = 29;
+const PIPE_FORMAT_R32G32B32_FLOAT: u32 = 30;
+const PIPE_FORMAT_Z32_FLOAT: u32      = 18;
 const PIPE_FORMAT_R8_UNORM: u32 = 64;
 
 // Pipe texture wrap modes
@@ -112,6 +117,7 @@ const PIPE_TEXTURE_2D: u32   = 2;
 // ── Attrib descriptor (matches drv_loader::DrvAttrib layout) ─────────────
 
 #[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq)]
 struct DrvAttrib {
     location: u32,
     components: u32,
@@ -122,35 +128,9 @@ struct DrvAttrib {
 
 // ── Command buffer builder ───────────────────────────────────────────────
 
-struct CmdBuf {
-    words: Vec<u32>,
-}
-
-impl CmdBuf {
-    fn new() -> Self {
-        Self { words: Vec::with_capacity(1024) }
-    }
-
-    /// Encode a virgl command header: (length << 16) | (object << 8) | cmd
-    fn push_cmd(&mut self, cmd: u32, object: u32, length: u32) {
-        self.words.push((length << 16) | (object << 8) | cmd);
-    }
-
-    fn push(&mut self, val: u32) {
-        self.words.push(val);
-    }
-
-    fn push_f32(&mut self, val: f32) {
-        self.words.push(val.to_bits());
-    }
-
-    fn submit(&mut self) -> u32 {
-        if self.words.is_empty() { return 0; }
-        let result = libsyscall::gpu_3d_submit(&self.words);
-        self.words.clear();
-        result
-    }
-}
+mod commands;
+mod samplers;
+use commands::{CmdBuf, SUBMIT_WORDS, inline_write};
 
 // ── Driver state ─────────────────────────────────────────────────────────
 
@@ -162,18 +142,23 @@ struct VirglState {
 
     // Render target resources (created via virtio-gpu control plane)
     color_res_id: u32,
+    color_format: u32,
     depth_res_id: u32,
     color_surface_handle: u32,
     depth_surface_handle: u32,
 
     // Blend/DSA/rasterizer objects
     blend_handle: u32,
+    source_over: u32,
+    premul_over: u32,
+    image_fs: u32,
+    radial_fs: u32,
     dsa_handle: u32,
     rast_handle: u32,
 
     // Vertex element object
     ve_handle: u32,
-    ve_num_attribs: u32,
+    ve_layout: Vec<DrvAttrib>,
 
     // Reusable vertex/index buffer resources
     vbo_res_id: u32,
@@ -182,6 +167,7 @@ struct VirglState {
     ibo_size: u32,
 
     // Current shader bindings
+    programs: commands::Programs,
     current_vs: u32,
     current_fs: u32,
 
@@ -191,15 +177,12 @@ struct VirglState {
     const_buf_dirty: bool,
 
     // Texture resource cache: maps GL texture ID → virgl resource ID.
-    tex_cache: Vec<(u32, u32)>,
+    tex_cache: Vec<samplers::Texture>,
 
-    // Default sampler state object handle (LINEAR filter, REPEAT wrap).
-    sampler_state_handle: u32,
+    // Bit 0 selects linear minification, bit 1 linear magnification.
+    sampler_states: [u32; 4],
 
-    // Per-slot cached sampler view handles (VIRGL_OBJECT_SAMPLER_VIEW).
-    sampler_views: [u32; 8],
-    // Per-slot cached virgl resource ID (to detect when rebind is needed).
-    sampler_view_res: [u32; 8],
+    samplers: samplers::Bindings,
 
     // Shadow mapping state
     shadow_color_res_id: u32,
@@ -219,26 +202,69 @@ fn state() -> &'static mut VirglState {
     unsafe { STATE.as_mut().unwrap() }
 }
 
+impl VirglState {
+    fn alloc_handle(&mut self) -> u32 {
+        let handle = self.next_handle;
+        self.next_handle += 1;
+        handle
+    }
+}
+
 fn alloc_handle() -> u32 {
-    let s = state();
-    let h = s.next_handle;
-    s.next_handle += 1;
-    h
+    state().alloc_handle()
 }
 
 // ── Exported drv_* API ───────────────────────────────────────────────────
 
 #[unsafe(no_mangle)]
+pub extern "C" fn drv_features_v1() -> u32 {
+    abi::SOURCE_OVER | abi::TGSI_GRAPHICS | abi::TGSI_PROJECTION
+}
+
+// A loaded driver has one state object per process. Do not let a second
+// owner replace live command buffers while another thread is painting.
+static IN_USE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
 pub extern "C" fn drv_init(width: u32, height: u32) -> u32 {
+    acquire_device(width, height, PIPE_FORMAT_B8G8R8A8_UNORM)
+}
+
+/// Single-channel float render target. Use the kernel compute interface
+/// for all packets, including implicit flushes at submission boundaries.
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_init_compute(width: u32, height: u32) -> u32 {
+    if libsyscall::gpu_compute_caps() & libsyscall::GPU_COMPUTE_FRAGMENT == 0 {
+        return 0;
+    }
+    acquire_device(width, height, PIPE_FORMAT_R32_FLOAT)
+}
+
+fn acquire_device(width: u32, height: u32, color_format: u32) -> u32 {
+    use core::sync::atomic::Ordering;
+    if IN_USE.swap(true, Ordering::Acquire) {
+        return 0;
+    }
+    let result = init_device(width, height, color_format);
+    if result == 0 {
+        IN_USE.store(false, Ordering::Release);
+    }
+    result
+}
+
+fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
     let mut cmd = CmdBuf::new();
+    if color_format == PIPE_FORMAT_R32_FLOAT {
+        cmd.submitter = libsyscall::gpu_compute_submit;
+    }
     let mut next_h = 1u32;
     let mut alloc_h = || { let h = next_h; next_h += 1; h };
 
     // ── Create render target resources via virtio-gpu control plane ──
 
-    // Color buffer: PIPE_TEXTURE_2D, BGRA, RENDER_TARGET
+    // Color buffer: PIPE_TEXTURE_2D, BGRA or R32F, RENDER_TARGET
     let color_res = libsyscall::gpu_3d_resource_create(
-        PIPE_TEXTURE_2D, PIPE_FORMAT_B8G8R8A8_UNORM,
+        PIPE_TEXTURE_2D, color_format,
         VIRGL_BIND_RENDER_TARGET | VIRGL_BIND_SAMPLER_VIEW,
         width, height,
     );
@@ -252,21 +278,28 @@ pub extern "C" fn drv_init(width: u32, height: u32) -> u32 {
         width, height,
     );
     libsyscall::serial_println!("[virgl] drv_init: depth_res={}", depth_res);
-    if depth_res == u32::MAX { return 0; }
+    if depth_res == u32::MAX {
+        libsyscall::gpu_3d_resource_destroy(color_res);
+        return 0;
+    }
 
     // ── Sub-context (must be submitted before CREATE_OBJECT) ──
     cmd.push_cmd(VIRGL_CCMD_CREATE_SUB_CTX, 0, 1);
     cmd.push(1);
     cmd.push_cmd(VIRGL_CCMD_SET_SUB_CTX, 0, 1);
     cmd.push(1);
-    cmd.submit();
+    if cmd.submit() != 0 {
+        libsyscall::gpu_3d_resource_destroy(color_res);
+        libsyscall::gpu_3d_resource_destroy(depth_res);
+        return 0;
+    }
 
     // ── Create surface objects (views on resources) ──
     let color_surf_h = alloc_h();
     cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, 5);
     cmd.push(color_surf_h);
     cmd.push(color_res);                // resource handle
-    cmd.push(PIPE_FORMAT_B8G8R8A8_UNORM);
+    cmd.push(color_format);
     cmd.push(0);                        // level = 0
     cmd.push(0);                        // first_layer=0 | (last_layer=0 << 16)
 
@@ -310,23 +343,21 @@ pub extern "C" fn drv_init(width: u32, height: u32) -> u32 {
     cmd.push(0x3F800000); // line_width = 1.0f
     cmd.push(0); cmd.push(0); cmd.push(0); // offset
 
-    // ── Create default sampler state (LINEAR filter, REPEAT wrap) ──
-    let samp_state_h = alloc_h();
-    // Sampler state payload: handle + s0 + lod_bias + min_lod + max_lod + border[4] = 9 words
-    cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_STATE, 9);
-    cmd.push(samp_state_h);
-    // S0 bits: wrap_s[2:0]=0(REPEAT), wrap_t[5:3]=0, wrap_r[8:6]=0,
-    //          min_img_filter[10:9]=1(LINEAR), min_mip_filter[12:11]=2(NONE),
-    //          mag_img_filter[14:13]=1(LINEAR)
-    let s0 = (1u32 << 9) | (2u32 << 11) | (1u32 << 13);
-    cmd.push(s0);
-    cmd.push_f32(0.0);      // lod_bias
-    cmd.push_f32(-1000.0);  // min_lod
-    cmd.push_f32(1000.0);   // max_lod
-    cmd.push_f32(0.0);      // border_color[0]
-    cmd.push_f32(0.0);      // border_color[1]
-    cmd.push_f32(0.0);      // border_color[2]
-    cmd.push_f32(0.0);      // border_color[3]
+    // Resources currently use a single mip level. Keep all four min/mag
+    // filter combinations resident so an atlas can request NEAREST.
+    let mut sampler_states = [0; 4];
+    for (flags, handle) in sampler_states.iter_mut().enumerate() {
+        *handle = alloc_h();
+        let min = flags as u32 & 1;
+        let mag = flags as u32 >> 1;
+        cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_STATE, 9);
+        cmd.push(*handle);
+        cmd.push((min << 9) | (2 << 11) | (mag << 13));
+        cmd.push_f32(0.0);
+        cmd.push_f32(-1000.0);
+        cmd.push_f32(1000.0);
+        for _ in 0..4 { cmd.push(0); }
+    }
 
     // ── Bind state objects ──
     cmd.push_cmd(VIRGL_CCMD_BIND_OBJECT, VIRGL_OBJECT_BLEND, 1);
@@ -349,7 +380,12 @@ pub extern "C" fn drv_init(width: u32, height: u32) -> u32 {
     cmd.push_f32(0.5);
 
     let result = cmd.submit();
-    if result != 0 { return 0; }
+    if result != 0 {
+        cmd.destroy_subcontext(1);
+        libsyscall::gpu_3d_resource_destroy(color_res);
+        libsyscall::gpu_3d_resource_destroy(depth_res);
+        return 0;
+    }
 
     unsafe {
         STATE = Some(VirglState {
@@ -358,26 +394,31 @@ pub extern "C" fn drv_init(width: u32, height: u32) -> u32 {
             height,
             next_handle: next_h,
             color_res_id: color_res,
+            color_format,
             depth_res_id: depth_res,
             color_surface_handle: color_surf_h,
             depth_surface_handle: depth_surf_h,
             blend_handle,
+            source_over: 0,
+            premul_over: 0,
+            image_fs: 0,
+            radial_fs: 0,
             dsa_handle,
             rast_handle,
             ve_handle: 0,
-            ve_num_attribs: 0,
+            ve_layout: Vec::new(),
             vbo_res_id: 0,
             vbo_size: 0,
             ibo_res_id: 0,
             ibo_size: 0,
+            programs: commands::Programs::default(),
             current_vs: 0,
             current_fs: 0,
             const_buf: Vec::new(),
             const_buf_dirty: false,
             tex_cache: Vec::new(),
-            sampler_state_handle: samp_state_h,
-            sampler_views: [0u32; 8],
-            sampler_view_res: [0u32; 8],
+            sampler_states,
+            samplers: samplers::Bindings::default(),
             shadow_color_res_id: 0,
             shadow_color_surface_h: 0,
             shadow_depth_res_id: 0,
@@ -398,22 +439,54 @@ pub extern "C" fn drv_deinit() {
     unsafe {
         if let Some(ref mut s) = STATE {
             // Destroy objects
+            s.samplers.detach(&mut s.cmd, s.shadow_sampler_view_h);
+            for texture in &s.tex_cache {
+                if texture.id != 0 {
+                    texture.release(&mut s.cmd, &mut s.samplers);
+                }
+            }
+            if s.source_over != 0 {
+                s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_BLEND, 1);
+                s.cmd.push(s.source_over);
+            }
+            if s.premul_over != 0 {
+                s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_BLEND, 1);
+                s.cmd.push(s.premul_over);
+            }
             s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_RASTERIZER, 1);
             s.cmd.push(s.rast_handle);
             s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_DSA, 1);
             s.cmd.push(s.dsa_handle);
             s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_BLEND, 1);
             s.cmd.push(s.blend_handle);
-            s.cmd.submit();
+            // A later owner in the same process can reuse subcontext 1
+            // only after unbinding and releasing the previous objects.
+            if !s.cmd.destroy_subcontext(1) {
+                // A failed teardown leaves host ownership unknown. Keep
+                // the module busy and let process exit free the context.
+                libsyscall::serial_println!("[virgl] subcontext teardown failed");
+                STATE = None;
+                return;
+            }
+            for id in [s.vbo_res_id, s.ibo_res_id, s.color_res_id, s.depth_res_id,
+                       s.shadow_color_res_id, s.shadow_depth_res_id] {
+                if id != 0 && id != u32::MAX {
+                    libsyscall::gpu_3d_resource_destroy(id);
+                }
+            }
+            for texture in &s.tex_cache {
+                libsyscall::gpu_3d_resource_destroy(texture.resource);
+            }
         }
         STATE = None;
     }
+    IN_USE.store(false, core::sync::atomic::Ordering::Release);
 }
 
 /// Resize the virgl render target to new dimensions.
 ///
-/// Destroys the old color+depth resources/surfaces and creates new ones.
-/// Called when the GL canvas is resized so readback dimensions stay consistent.
+/// Keep the old attachments alive until the replacement framebuffer
+/// has been bound. Do not lose the old target on allocation failure.
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
     if width == 0 || height == 0 { return 0; }
@@ -422,22 +495,15 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
 
     libsyscall::serial_println!("[virgl] drv_resize: {}x{} -> {}x{}", s.width, s.height, width, height);
 
-    // Destroy old surface objects
-    s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
-    s.cmd.push(s.color_surface_handle);
-    s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
-    s.cmd.push(s.depth_surface_handle);
-    s.cmd.submit();
-
-    // Destroy old GPU resources
-    libsyscall::gpu_3d_resource_destroy(s.color_res_id);
-    libsyscall::gpu_3d_resource_destroy(s.depth_res_id);
-    s.color_res_id = 0;
-    s.depth_res_id = 0;
+    if s.shadow_active || s.cmd.submit() != 0 {
+        return 0;
+    }
+    let old_color = s.color_res_id;
+    let old_depth = s.depth_res_id;
 
     // Create new color buffer resource
     let color_res = libsyscall::gpu_3d_resource_create(
-        PIPE_TEXTURE_2D, PIPE_FORMAT_B8G8R8A8_UNORM,
+        PIPE_TEXTURE_2D, s.color_format,
         VIRGL_BIND_RENDER_TARGET | VIRGL_BIND_SAMPLER_VIEW,
         width, height,
     );
@@ -459,15 +525,15 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
     }
 
     // Create new surface objects
-    let color_surf_h = alloc_handle();
+    let color_surf_h = s.alloc_handle();
     s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, 5);
     s.cmd.push(color_surf_h);
     s.cmd.push(color_res);
-    s.cmd.push(PIPE_FORMAT_B8G8R8A8_UNORM);
+    s.cmd.push(s.color_format);
     s.cmd.push(0);
     s.cmd.push(0);
 
-    let depth_surf_h = alloc_handle();
+    let depth_surf_h = s.alloc_handle();
     s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, 5);
     s.cmd.push(depth_surf_h);
     s.cmd.push(depth_res);
@@ -487,18 +553,31 @@ pub extern "C" fn drv_resize(width: u32, height: u32) -> u32 {
     s.cmd.push_cmd(VIRGL_CCMD_SET_VIEWPORT_STATE, 0, 7);
     s.cmd.push(0);
     s.cmd.push_f32(half_w);
-    s.cmd.push_f32(half_h);
+    // Keep the same top-left origin as drv_init and drv_set_viewport.
+    s.cmd.push_f32(-half_h);
     s.cmd.push_f32(0.5);
     s.cmd.push_f32(half_w);
     s.cmd.push_f32(half_h);
     s.cmd.push_f32(0.5);
 
+    // Send destroys *after* rebinding, in the same ordered batch. The
+    // control plane releases the backing resources only after submission.
+    for handle in [s.color_surface_handle, s.depth_surface_handle] {
+        s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
+        s.cmd.push(handle);
+    }
+
     let r = s.cmd.submit();
     if r != 0 {
+        // A failed submission may have partially reached the host. Do
+        // not release a potentially bound resource while draws are in
+        // flight. The kernel retires this context on process teardown.
         libsyscall::serial_println!("[virgl] drv_resize: submit failed: {}", r);
         return 0;
     }
 
+    libsyscall::gpu_3d_resource_destroy(old_color);
+    libsyscall::gpu_3d_resource_destroy(old_depth);
     s.color_res_id = color_res;
     s.depth_res_id = depth_res;
     s.color_surface_handle = color_surf_h;
@@ -522,18 +601,29 @@ pub extern "C" fn drv_destroy_surface(_sid: u32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_surface_upload(sid: u32, data: *const u8, len: u32, width: u32, height: u32) -> u32 {
+    // Order bulk DMA after any queued inline updates to this surface.
+    if data.is_null() || state().cmd.submit() != 0 {
+        return u32::MAX;
+    }
     libsyscall::gpu_3d_surface_dma(sid, unsafe { slice::from_raw_parts(data, len as usize) }, width, height)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_surface_download(sid: u32, data: *mut u8, len: u32, width: u32, height: u32) -> u32 {
+    // Order bulk DMA after any queued inline updates to this surface.
+    if data.is_null() || state().cmd.submit() != 0 {
+        return u32::MAX;
+    }
     libsyscall::gpu_3d_surface_dma_read(sid, unsafe { slice::from_raw_parts_mut(data, len as usize) }, width, height)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_create_shader(shader_type: u32, _version: u32, text: *const u8, len: u32) -> u32 {
+    if text.is_null() || len == 0 || len as usize >= (SUBMIT_WORDS - 6) * 4 {
+        return 0;
+    }
     let s = state();
-    let handle = alloc_handle();
+    let handle = s.alloc_handle();
 
     let pipe_type = if shader_type == 0 { PIPE_SHADER_VERTEX } else { PIPE_SHADER_FRAGMENT };
     let text_bytes = unsafe { slice::from_raw_parts(text, len as usize) };
@@ -578,9 +668,7 @@ pub extern "C" fn drv_create_shader(shader_type: u32, _version: u32, text: *cons
         }
         s.cmd.push(word);
     }
-    s.cmd.submit();
-
-    handle
+    if s.cmd.submit() == 0 { handle } else { 0 }
 }
 
 #[unsafe(no_mangle)]
@@ -588,21 +676,19 @@ pub extern "C" fn drv_destroy_shader(shid: u32) {
     let s = state();
     s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SHADER, 1);
     s.cmd.push(shid);
-    s.cmd.submit();
+    s.cmd.flush();
+    s.programs.remove_shader(shid);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_link_program(vs_id: u32, ps_id: u32, _flags: u32) -> u32 {
-    // Virgl doesn't have linked programs — shaders are bound individually.
-    // Return packed ID.
-    (vs_id << 16) | ps_id
+    state().programs.link(vs_id, ps_id)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_use_program(program_id: u32) {
     let s = state();
-    let vs_id = program_id >> 16;
-    let ps_id = program_id & 0xFFFF;
+    let Some((vs_id, ps_id)) = s.programs.shaders(program_id) else { return; };
 
     if vs_id != s.current_vs {
         s.cmd.push_cmd(VIRGL_CCMD_BIND_SHADER, 0, 2);
@@ -616,7 +702,6 @@ pub extern "C" fn drv_use_program(program_id: u32) {
         s.cmd.push(PIPE_SHADER_FRAGMENT);
         s.current_fs = ps_id;
     }
-    s.cmd.submit();
 }
 
 #[unsafe(no_mangle)]
@@ -633,18 +718,44 @@ pub extern "C" fn drv_set_viewport(x: u32, y: u32, w: u32, h: u32) {
     s.cmd.push_f32(x as f32 + half_w);
     s.cmd.push_f32(y as f32 + half_h);
     s.cmd.push_f32(0.5);
-    s.cmd.submit();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_set_blend(enable: u32, src_factor: u32, dst_factor: u32) {
+    set_blend(enable, src_factor, dst_factor, src_factor, dst_factor);
+}
+
+/// The separate blend API takes GLES enums, unlike the legacy pipe entry.
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_set_blend_separate(
+    enable: u32, src: u32, dst: u32, src_alpha: u32, dst_alpha: u32,
+) {
+    fn pipe_factor(gl: u32) -> u32 {
+        match gl {
+            1 => 1,
+            0x300 => 2,    // SRC_COLOR
+            0x301 => 0x12,
+            0x302 => 3,    // SRC_ALPHA
+            0x303 => 0x13,
+            0x304 => 5,    // DST_ALPHA
+            0x305 => 0x15,
+            0x306 => 4,    // DST_COLOR
+            0x307 => 0x14,
+            _ => 0x11,     // ZERO
+        }
+    }
+    set_blend(enable, pipe_factor(src), pipe_factor(dst),
+              pipe_factor(src_alpha), pipe_factor(dst_alpha));
+}
+
+fn set_blend(enable: u32, src_factor: u32, dst_factor: u32, src_alpha: u32, dst_alpha: u32) {
     let s = state();
 
     // Destroy old blend, create new
     s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_BLEND, 1);
     s.cmd.push(s.blend_handle);
 
-    let new_handle = alloc_handle();
+    let new_handle = s.alloc_handle();
     // Blend: handle(1) + S0(1) + S1(1) + S2[0..7](8) = 11 words
     s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_BLEND, 11);
     s.cmd.push(new_handle);
@@ -654,14 +765,12 @@ pub extern "C" fn drv_set_blend(enable: u32, src_factor: u32, dst_factor: u32) {
     if enable != 0 {
         // S2 per-RT: blend_enable[0] | rgb_func[3:1] | rgb_src[8:4] | rgb_dst[13:9]
         //            | alpha_func[16:14] | alpha_src[21:17] | alpha_dst[26:22] | colormask[30:27]
-        // func = ADD(1 in Gallium PIPE_BLEND_ADD)
+        // Gallium PIPE_BLEND_ADD = 0 for both RGB and alpha.
         let rt0 = 1 // blend_enable
-            | (1 << 1) // rgb_func = PIPE_BLEND_ADD
             | (src_factor << 4)
             | (dst_factor << 9)
-            | (1 << 14) // alpha_func = PIPE_BLEND_ADD
-            | (src_factor << 17)
-            | (dst_factor << 22)
+            | (src_alpha << 17)
+            | (dst_alpha << 22)
             | (0x0F << 27); // colormask RGBA
         s.cmd.push(rt0);
     } else {
@@ -676,7 +785,6 @@ pub extern "C" fn drv_set_blend(enable: u32, src_factor: u32, dst_factor: u32) {
     s.cmd.push(new_handle);
 
     s.blend_handle = new_handle;
-    s.cmd.submit();
 }
 
 #[unsafe(no_mangle)]
@@ -686,7 +794,7 @@ pub extern "C" fn drv_set_depth_test(enable: u32, func: u32) {
     s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_DSA, 1);
     s.cmd.push(s.dsa_handle);
 
-    let new_handle = alloc_handle();
+    let new_handle = s.alloc_handle();
     s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_DSA, 5);
     s.cmd.push(new_handle);
     if enable != 0 {
@@ -704,7 +812,6 @@ pub extern "C" fn drv_set_depth_test(enable: u32, func: u32) {
     s.cmd.push(new_handle);
 
     s.dsa_handle = new_handle;
-    s.cmd.submit();
 }
 
 #[unsafe(no_mangle)]
@@ -732,7 +839,6 @@ pub extern "C" fn drv_clear(flags: u32, r: f32, g: f32, b: f32, a: f32, depth: f
     s.cmd.push((depth_bits & 0xFFFF_FFFF) as u32);       // depth lo
     s.cmd.push(((depth_bits >> 32) & 0xFFFF_FFFF) as u32); // depth hi
     s.cmd.push(0);         // stencil
-    s.cmd.submit();
 }
 
 #[unsafe(no_mangle)]
@@ -745,7 +851,10 @@ pub extern "C" fn drv_set_uniform_f32(location: i32, count: u32, values: *const 
     let start = (location as usize) * 4;
     let end = start + vals.len();
     if s.const_buf.len() < end {
+        // Even a new all-zero range needs a matching GPU buffer allocation.
         s.const_buf.resize(end, 0.0);
+    } else if s.const_buf[start..end].iter().zip(vals).all(|(a, b)| a.to_bits() == b.to_bits()) {
+        return;
     }
     s.const_buf[start..end].copy_from_slice(vals);
     s.const_buf_dirty = true;
@@ -757,74 +866,31 @@ pub extern "C" fn drv_set_uniform_mat4(location: i32, values: *const f32) {
     drv_set_uniform_f32(location, 4, values);
 }
 
-/// Ensure a VBO resource exists with at least `size` bytes, creating/resizing as needed.
-fn ensure_vbo(s: &mut VirglState, size: u32) {
-    if s.vbo_res_id != 0 && s.vbo_size >= size {
-        return;
-    }
-    if s.vbo_res_id != 0 {
-        libsyscall::gpu_3d_resource_destroy(s.vbo_res_id);
-    }
-    let res = libsyscall::gpu_3d_resource_create(
-        PIPE_BUFFER, PIPE_FORMAT_R8_UNORM, VIRGL_BIND_VERTEX_BUFFER, size, 1,
+/// Keep the previous buffer usable if the device cannot grow it.
+/// Callers must have submitted any pending draw referencing the old ID.
+fn ensure_buffer(id: &mut u32, capacity: &mut u32, bind: u32, size: u32) -> bool {
+    if size == 0 { return false; }
+    if *id != 0 && *capacity >= size { return true; }
+    let fresh = libsyscall::gpu_3d_resource_create(
+        PIPE_BUFFER, PIPE_FORMAT_R8_UNORM, bind, size, 1,
     );
-    s.vbo_res_id = res;
-    s.vbo_size = size;
+    if fresh == u32::MAX || fresh == 0 { return false; }
+    if *id != 0 {
+        libsyscall::gpu_3d_resource_destroy(*id);
+    }
+    *id = fresh;
+    *capacity = size;
+    true
 }
 
-/// Ensure an IBO resource exists with at least `size` bytes.
-fn ensure_ibo(s: &mut VirglState, size: u32) {
-    if s.ibo_res_id != 0 && s.ibo_size >= size {
-        return;
-    }
-    if s.ibo_res_id != 0 {
-        libsyscall::gpu_3d_resource_destroy(s.ibo_res_id);
-    }
-    let res = libsyscall::gpu_3d_resource_create(
-        PIPE_BUFFER, PIPE_FORMAT_R8_UNORM, VIRGL_BIND_INDEX_BUFFER, size, 1,
-    );
-    s.ibo_res_id = res;
-    s.ibo_size = size;
+fn ensure_vbo(s: &mut VirglState, size: u32) -> bool {
+    if s.vbo_res_id != 0 && size > s.vbo_size && !s.cmd.flush() { return false; }
+    ensure_buffer(&mut s.vbo_res_id, &mut s.vbo_size, VIRGL_BIND_VERTEX_BUFFER, size)
 }
 
-/// Upload raw bytes to a resource via RESOURCE_INLINE_WRITE.
-/// Automatically splits into chunks and submits each to stay within
-/// the 64 KiB kernel command buffer limit.
-fn inline_write(cmd: &mut CmdBuf, res_handle: u32, data: &[u8]) {
-    const MAX_CHUNK: usize = 48 * 1024;
-    let mut offset = 0usize;
-
-    while offset < data.len() {
-        let chunk_len = (data.len() - offset).min(MAX_CHUNK);
-        let chunk_words = (chunk_len + 3) / 4;
-
-        cmd.push_cmd(VIRGL_CCMD_RESOURCE_INLINE_WRITE, 0, 11 + chunk_words as u32);
-        cmd.push(res_handle);
-        cmd.push(0);                  // level
-        cmd.push(0);                  // usage
-        cmd.push(0);                  // stride
-        cmd.push(0);                  // layer_stride
-        cmd.push(offset as u32);      // x = byte offset
-        cmd.push(0);                  // y
-        cmd.push(0);                  // z
-        cmd.push(chunk_len as u32);   // width = byte count
-        cmd.push(1);                  // height
-        cmd.push(1);                  // depth
-
-        for i in 0..chunk_words {
-            let base = offset + i * 4;
-            let mut word = 0u32;
-            for j in 0..4 {
-                if base + j < data.len() {
-                    word |= (data[base + j] as u32) << (j * 8);
-                }
-            }
-            cmd.push(word);
-        }
-
-        cmd.submit();
-        offset += chunk_len;
-    }
+fn ensure_ibo(s: &mut VirglState, size: u32) -> bool {
+    if s.ibo_res_id != 0 && size > s.ibo_size && !s.cmd.flush() { return false; }
+    ensure_buffer(&mut s.ibo_res_id, &mut s.ibo_size, VIRGL_BIND_INDEX_BUFFER, size)
 }
 
 /// Upload the CPU-side constant buffer mirror to both VS and FS if dirty.
@@ -847,14 +913,15 @@ fn flush_const_buf(s: &mut VirglState) {
 /// Create/update vertex elements object from attrib descriptors.
 fn setup_vertex_elements(s: &mut VirglState, attribs: &[DrvAttrib]) {
     let n = attribs.len() as u32;
-    // Always recreate — attrib layouts may differ between draw calls
-    // (e.g. fallback path uses components=4/offset=0,16,32 while
-    // persistent VBO uses actual components/offsets from the VBO).
+    if s.ve_handle != 0 && s.ve_layout.as_slice() == attribs {
+        return;
+    }
     if s.ve_handle != 0 {
         s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_VERTEX_ELEMENTS, 1);
         s.cmd.push(s.ve_handle);
     }
-    let handle = alloc_handle();
+    let handle = s.next_handle;
+    s.next_handle += 1;
     // Payload: handle + 4 dwords per element
     s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_VERTEX_ELEMENTS, 1 + n * 4);
     s.cmd.push(handle);
@@ -871,7 +938,8 @@ fn setup_vertex_elements(s: &mut VirglState, attribs: &[DrvAttrib]) {
         s.cmd.push(fmt);          // src_format based on component count
     }
     s.ve_handle = handle;
-    s.ve_num_attribs = n;
+    s.ve_layout.clear();
+    s.ve_layout.extend_from_slice(attribs);
 }
 
 #[unsafe(no_mangle)]
@@ -888,15 +956,13 @@ pub extern "C" fn drv_draw_arrays(
     let attrs = unsafe { slice::from_raw_parts(attribs, num_attribs as usize) };
     let s = state();
 
-    // 0. Upload uniforms (const buffer mirror) if dirty — submit separately
     flush_const_buf(s);
-    s.cmd.submit();
 
     // 1. Create/reuse VBO resource and upload vertex data via chunked inline_write
-    ensure_vbo(s, vdata_len as u32);
-    inline_write(&mut s.cmd, s.vbo_res_id, vdata);
+    if !ensure_vbo(s, vdata_len as u32) { return; }
+    if !inline_write(&mut s.cmd, s.vbo_res_id, vdata) { return; }
 
-    // 2-5. Bind state + draw (single submit after inline_write)
+    // Bind state and draw after the inline upload in the same stream.
     setup_vertex_elements(s, attrs);
 
     s.cmd.push_cmd(VIRGL_CCMD_BIND_OBJECT, VIRGL_OBJECT_VERTEX_ELEMENTS, 1);
@@ -920,7 +986,6 @@ pub extern "C" fn drv_draw_arrays(
     s.cmd.push(0);              // min_index
     s.cmd.push(count - 1);     // max_index
     s.cmd.push(0);              // cso
-    s.cmd.submit();
 }
 
 #[unsafe(no_mangle)]
@@ -936,9 +1001,7 @@ pub extern "C" fn drv_draw_elements(
     let attrs = unsafe { slice::from_raw_parts(attribs, num_attribs as usize) };
     let s = state();
 
-    // 0. Upload uniforms (const buffer mirror) if dirty — submit separately
     flush_const_buf(s);
-    s.cmd.submit();
 
     // Index element size from GL type
     let index_size = match index_type {
@@ -965,12 +1028,34 @@ pub extern "C" fn drv_draw_elements(
     let vdata = unsafe { slice::from_raw_parts(vertex_data, vbo_bytes as usize) };
 
     // 1-2. Upload vertex + index data via chunked inline_write
-    ensure_vbo(s, vbo_bytes);
-    inline_write(&mut s.cmd, s.vbo_res_id, vdata);
+    if !ensure_vbo(s, vbo_bytes) { return; }
+    if !inline_write(&mut s.cmd, s.vbo_res_id, vdata) { return; }
 
-    ensure_ibo(s, index_data_len);
-    inline_write(&mut s.cmd, s.ibo_res_id, idata);
+    if !ensure_ibo(s, index_data_len) { return; }
+    if !inline_write(&mut s.cmd, s.ibo_res_id, idata) { return; }
 
+    draw_indexed(s, mode, count, max_idx, s.vbo_res_id, vertex_stride, s.ibo_res_id,
+        index_size, 0, attrs);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_draw_indexed_vbo(
+    mode: u32, count: u32, max_idx: u32, vbo: u32, stride: u32, ibo: u32,
+    index_size: u32, offset: u32, attribs: *const DrvAttrib, num_attribs: u32,
+) {
+    if count == 0 || vbo == 0 || ibo == 0 || attribs.is_null() || num_attribs == 0 {
+        return;
+    }
+    let attrs = unsafe { slice::from_raw_parts(attribs, num_attribs as usize) };
+    let s = state();
+    flush_const_buf(s);
+    draw_indexed(s, mode, count, max_idx, vbo, stride, ibo, index_size, offset, attrs);
+}
+
+fn draw_indexed(
+    s: &mut VirglState, mode: u32, count: u32, max_idx: u32, vbo: u32, vertex_stride: u32,
+    ibo: u32, index_size: u32, offset: u32, attrs: &[DrvAttrib],
+) {
     // 3-6. Bind state + draw (single submit)
     setup_vertex_elements(s, attrs);
     s.cmd.push_cmd(VIRGL_CCMD_BIND_OBJECT, VIRGL_OBJECT_VERTEX_ELEMENTS, 1);
@@ -979,12 +1064,12 @@ pub extern "C" fn drv_draw_elements(
     s.cmd.push_cmd(VIRGL_CCMD_SET_VERTEX_BUFFERS, 0, 3);
     s.cmd.push(vertex_stride);
     s.cmd.push(0);
-    s.cmd.push(s.vbo_res_id);
+    s.cmd.push(vbo);
 
     s.cmd.push_cmd(VIRGL_CCMD_SET_INDEX_BUFFER, 0, 3);
-    s.cmd.push(s.ibo_res_id);
+    s.cmd.push(ibo);
     s.cmd.push(index_size);
-    s.cmd.push(0);
+    s.cmd.push(offset);
 
     s.cmd.push_cmd(VIRGL_CCMD_DRAW_VBO, 0, 12);
     s.cmd.push(0);
@@ -999,27 +1084,37 @@ pub extern "C" fn drv_draw_elements(
     s.cmd.push(0);              // min_index
     s.cmd.push(max_idx);        // max_index
     s.cmd.push(0);              // cso
-    s.cmd.submit();
 }
 
-#[unsafe(no_mangle)]
 // ── Persistent VBO (upload once, draw many) ─────────────────────────────
 
 /// Upload vertex data to a persistent GPU resource.
 /// Returns the virgl resource ID, or 0 on failure.
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_upload_vbo(data: *const u8, len: u32, _stride: u32) -> u32 {
+    upload_static_buffer(data, len, VIRGL_BIND_VERTEX_BUFFER)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_upload_ibo(data: *const u8, len: u32, _stride: u32) -> u32 {
+    upload_static_buffer(data, len, VIRGL_BIND_INDEX_BUFFER)
+}
+
+fn upload_static_buffer(data: *const u8, len: u32, bind: u32) -> u32 {
     if data.is_null() || len == 0 { return 0; }
     let bytes = unsafe { slice::from_raw_parts(data, len as usize) };
 
     let res = libsyscall::gpu_3d_resource_create(
-        PIPE_BUFFER, PIPE_FORMAT_R8_UNORM, VIRGL_BIND_VERTEX_BUFFER, len, 1,
+        PIPE_BUFFER, PIPE_FORMAT_R8_UNORM, bind, len, 1,
     );
     if res == u32::MAX { return 0; }
 
     // Upload via chunked RESOURCE_INLINE_WRITE (works for PIPE_BUFFER)
     let s = state();
-    inline_write(&mut s.cmd, res, bytes);
+    if !inline_write(&mut s.cmd, res, bytes) || s.cmd.submit() != 0 {
+        libsyscall::gpu_3d_resource_destroy(res);
+        return 0;
+    }
 
     res
 }
@@ -1036,7 +1131,6 @@ pub extern "C" fn drv_draw_vbo(
     let s = state();
 
     flush_const_buf(s);
-    s.cmd.submit();
 
     // Vertex elements
     setup_vertex_elements(s, attrs);
@@ -1063,35 +1157,34 @@ pub extern "C" fn drv_draw_vbo(
     s.cmd.push(first);          // min_index
     s.cmd.push(first + count - 1); // max_index
     s.cmd.push(0);              // cso
-    s.cmd.submit();
 }
 
 /// Destroy a persistent VBO resource.
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_destroy_vbo(gpu_res_id: u32) {
     if gpu_res_id == 0 { return; }
+    // A previous draw may still reference this ID in the command stream.
+    state().cmd.flush();
     libsyscall::gpu_3d_resource_destroy(gpu_res_id);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_flush() {
-    let s = state();
-    s.cmd.submit();
-    libsyscall::gpu_3d_sync();
+    // All submits already wait for the control queue response.
+    state().cmd.flush();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_finish() {
     let s = state();
-    s.cmd.submit();
+    s.cmd.flush();
     libsyscall::gpu_3d_sync();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_present(_sid: u32) {
-    let s = state();
-    s.cmd.submit();
-    libsyscall::gpu_3d_sync();
+    // The following TRANSFER_FROM_HOST_3D synchronizes the color data.
+    state().cmd.flush();
 }
 
 /// Read back the rendered color buffer into user-provided BGRA pixel buffer.
@@ -1099,7 +1192,7 @@ pub extern "C" fn drv_present(_sid: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_readback(buf: *mut u8, buf_len: u32) -> u32 {
     let s = state();
-    if s.color_res_id == 0 || buf.is_null() || buf_len == 0 {
+    if s.color_res_id == 0 || buf.is_null() || buf_len == 0 || s.cmd.submit() != 0 {
         return u32::MAX;
     }
     let out = unsafe { slice::from_raw_parts_mut(buf, buf_len as usize) };
@@ -1117,101 +1210,128 @@ pub extern "C" fn drv_upload_texture(
     width: u32,
     height: u32,
 ) -> u32 {
+    upload_texture(
+        gl_tex_id,
+        data,
+        len,
+        width,
+        height,
+        PIPE_FORMAT_B8G8R8A8_UNORM,
+    )
+}
+
+/// Compute inputs are either scalar/packed floats or four packed Q8 bytes.
+/// The tensor storage constants are independent of VirGL wire format IDs.
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_upload_tensor(
+    id: u32,
+    data: *const u8,
+    len: u32,
+    width: u32,
+    height: u32,
+    layout: u32,
+) -> u32 {
+    if state().color_format != PIPE_FORMAT_R32_FLOAT {
+        return 0;
+    }
+    let (format, bytes) = match layout {
+        abi::TENSOR_F32 => (PIPE_FORMAT_R32_FLOAT, 4),
+        abi::TENSOR_F32X4 => (PIPE_FORMAT_R32G32B32A32_FLOAT, 16),
+        abi::TENSOR_Q8X4 => (PIPE_FORMAT_B8G8R8A8_UNORM, 4),
+        _ => return 0,
+    };
+    if width.checked_mul(height).and_then(|n| n.checked_mul(bytes)) != Some(len) {
+        return 0;
+    }
+    upload_texture(id, data, len, width, height, format)
+}
+
+fn upload_texture(
+    gl_tex_id: u32,
+    data: *const u8,
+    len: u32,
+    width: u32,
+    height: u32,
+    format: u32,
+) -> u32 {
     if gl_tex_id == 0 || data.is_null() || len == 0 || width == 0 || height == 0 {
         return 0;
     }
     let s = state();
 
     // Return cached resource if already uploaded
-    if let Some(&(_, res_id)) = s.tex_cache.iter().find(|&&(id, _)| id == gl_tex_id) {
-        return res_id;
+    if let Some(texture) = s.tex_cache.iter().find(|t| t.id == gl_tex_id) {
+        return if (texture.width, texture.height, texture.format) == (width, height, format) {
+            texture.resource
+        } else {
+            0
+        };
     }
 
     // Create a PIPE_TEXTURE_2D resource for sampling
     let res = libsyscall::gpu_3d_resource_create(
-        PIPE_TEXTURE_2D, PIPE_FORMAT_B8G8R8A8_UNORM,
+        PIPE_TEXTURE_2D,
+        format,
         VIRGL_BIND_SAMPLER_VIEW,
-        width, height,
+        width,
+        height,
     );
     if res == u32::MAX {
         libsyscall::serial_println!("[virgl] drv_upload_texture: resource_create failed");
         return 0;
     }
 
-    // libgl stores texture uploads as RGBA8. Virgl samples these resources as
-    // BGRA8, so swizzle once on upload to keep shader-visible colors correct.
+    // The caller supplies packed texels in wire order.
     let src = unsafe { slice::from_raw_parts(data, len as usize) };
-    let mut tex_data = Vec::with_capacity(src.len());
-    for px in src.chunks_exact(4) {
-        tex_data.push(px[2]); // B
-        tex_data.push(px[1]); // G
-        tex_data.push(px[0]); // R
-        tex_data.push(px[3]); // A
-    }
-    let r = libsyscall::gpu_3d_surface_dma(res, &tex_data, width, height);
+    let r = libsyscall::gpu_3d_surface_dma(res, src, width, height);
     if r != 0 {
         libsyscall::serial_println!("[virgl] drv_upload_texture: DMA failed: {}", r);
         libsyscall::gpu_3d_resource_destroy(res);
         return 0;
     }
 
-    s.tex_cache.push((gl_tex_id, res));
+    let mut texture = samplers::Texture::new(gl_tex_id, res, width, height);
+    texture.format = format;
+    s.tex_cache.push(texture);
     res
 }
 
 /// Bind a virgl texture resource to a fragment shader sampler slot.
 ///
-/// Creates a VIRGL_OBJECT_SAMPLER_VIEW for the resource (cached per slot),
-/// then issues SET_SAMPLER_VIEWS + BIND_SAMPLER_STATES for the FS stage.
+/// Retains one view per texture, independent of the slot or filter.
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_bind_sampler_view(slot: u32, virgl_res_id: u32) {
-    if virgl_res_id == 0 || slot >= 8 { return; }
+    drv_bind_sampler_filtered(slot, virgl_res_id, 0x2601, 0x2601);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_release_texture(gl_tex_id: u32) {
     let s = state();
+    if gl_tex_id == 0 { return; }
+    let Some(index) = s.tex_cache.iter().position(|t| t.id == gl_tex_id) else { return; };
+    let texture = &mut s.tex_cache[index];
+    texture.release(&mut s.cmd, &mut s.samplers);
+    if !s.cmd.flush() {
+        // The host may still be sampling the resource. Retire the name
+        // now and leave the backing attached until subcontext teardown.
+        texture.id = 0;
+        return;
+    }
+    let texture = s.tex_cache.swap_remove(index);
+    libsyscall::gpu_3d_resource_destroy(texture.resource);
+}
 
-    // If the same resource is already bound to this slot, just re-issue the bind commands
-    // (SET_SAMPLER_VIEWS must be re-issued before every draw in virgl).
-    let sv_handle = if s.sampler_view_res[slot as usize] == virgl_res_id
-        && s.sampler_views[slot as usize] != 0
-    {
-        s.sampler_views[slot as usize]
-    } else {
-        // Destroy old sampler view for this slot if any
-        let old_sv = s.sampler_views[slot as usize];
-        if old_sv != 0 {
-            s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 1);
-            s.cmd.push(old_sv);
-        }
-
-        // Create new VIRGL_OBJECT_SAMPLER_VIEW (6 payload words)
-        let sv = alloc_handle();
-        s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 6);
-        s.cmd.push(sv);                            // handle
-        s.cmd.push(virgl_res_id);                  // resource handle
-        s.cmd.push(PIPE_FORMAT_B8G8R8A8_UNORM);    // format
-        s.cmd.push(0);                             // val0: first_level=0 | first_layer=0
-        s.cmd.push(0);                             // val1: last_level=0 | last_layer=0
-        // swizzle: R=0, G=1, B=2, A=3 packed into bits [11:0]; tex_target at bits [31:24]
-        let swizzle = 0u32 | (1 << 3) | (2 << 6) | (3 << 9);
-        s.cmd.push(swizzle | (PIPE_TEXTURE_2D << 24));
-
-        s.sampler_views[slot as usize] = sv;
-        s.sampler_view_res[slot as usize] = virgl_res_id;
-        sv
-    };
-
-    // SET_SAMPLER_VIEWS: shader, start_slot, handle[...]
-    s.cmd.push_cmd(VIRGL_CCMD_SET_SAMPLER_VIEWS, 0, 3);
-    s.cmd.push(PIPE_SHADER_FRAGMENT);
-    s.cmd.push(slot);
-    s.cmd.push(sv_handle);
-
-    // BIND_SAMPLER_STATES: shader, start_slot, state_handle[...]
-    s.cmd.push_cmd(VIRGL_CCMD_BIND_SAMPLER_STATES, 0, 3);
-    s.cmd.push(PIPE_SHADER_FRAGMENT);
-    s.cmd.push(slot);
-    s.cmd.push(s.sampler_state_handle);
-
-    s.cmd.submit();
+#[unsafe(no_mangle)]
+pub extern "C" fn drv_bind_sampler_filtered(slot: u32, virgl_res_id: u32, min: u32, mag: u32) {
+    if slot as usize >= samplers::SLOTS { return; }
+    let s = state();
+    let Some(texture) = s.tex_cache.iter_mut()
+        .find(|t| t.resource == virgl_res_id && t.id != 0) else { return; };
+    let view = texture.view(&mut s.cmd, &mut s.next_handle);
+    let linear_min = matches!(min, 0x2601 | 0x2701 | 0x2703) as usize;
+    let linear_mag = (mag == 0x2601) as usize;
+    let filter = s.sampler_states[linear_min | (linear_mag << 1)];
+    s.samplers.bind(&mut s.cmd, slot, view, filter);
 }
 
 // ── Shadow mapping (GL_OES_depth_texture compatible) ─────────────────────
@@ -1223,33 +1343,16 @@ pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
     if width == 0 || height == 0 { return 0; }
     let s = state();
 
-    // Create shadow resources if not yet created or size changed
-    if s.shadow_depth_res_id == 0 || s.shadow_width != width || s.shadow_height != height {
-        // Destroy old resources
-        if s.shadow_depth_res_id != 0 {
-            if s.shadow_color_surface_h != 0 {
-                s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
-                s.cmd.push(s.shadow_color_surface_h);
-                s.shadow_color_surface_h = 0;
-            }
-            if s.shadow_depth_surface_h != 0 {
-                s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
-                s.cmd.push(s.shadow_depth_surface_h);
-            }
-            if s.shadow_sampler_view_h != 0 {
-                s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 1);
-                s.cmd.push(s.shadow_sampler_view_h);
-                s.shadow_sampler_view_h = 0;
-            }
-            s.cmd.submit();
-            if s.shadow_color_res_id != 0 {
-                libsyscall::gpu_3d_resource_destroy(s.shadow_color_res_id);
-                s.shadow_color_res_id = 0;
-            }
-            libsyscall::gpu_3d_resource_destroy(s.shadow_depth_res_id);
-        }
+    if s.shadow_active { return 0; }
+    // A depth attachment cannot simultaneously be the texture input of
+    // the same pass. Drop only the views we actually bound, preserving
+    // any application texture that subsequently took over a slot.
+    if s.samplers.detach(&mut s.cmd, s.shadow_sampler_view_h) && !s.cmd.flush() {
+        return 0;
+    }
 
-        // Create a tiny color attachment as well. Some virgl hosts do not
+    if s.shadow_depth_res_id == 0 || s.shadow_width != width || s.shadow_height != height {
+        // Create a matching color attachment as well. Some virgl hosts do not
         // produce reliable depth output for a strictly depth-only framebuffer.
         let color_res = libsyscall::gpu_3d_resource_create(
             PIPE_TEXTURE_2D, PIPE_FORMAT_B8G8R8A8_UNORM,
@@ -1269,7 +1372,7 @@ pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
             return 0;
         }
 
-        let color_surf_h = alloc_handle();
+        let color_surf_h = s.alloc_handle();
         s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, 5);
         s.cmd.push(color_surf_h);
         s.cmd.push(color_res);
@@ -1278,7 +1381,7 @@ pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
         s.cmd.push(0); // first_layer | last_layer
 
         // Create surface object for depth attachment
-        let surf_h = alloc_handle();
+        let surf_h = s.alloc_handle();
         s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, 5);
         s.cmd.push(surf_h);
         s.cmd.push(res);
@@ -1287,8 +1390,8 @@ pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
         s.cmd.push(0); // first_layer | last_layer
 
         // Create NEAREST/CLAMP sampler state (one-time)
-        if s.shadow_sampler_state_h == 0 {
-            let ssh = alloc_handle();
+        let sampler = if s.shadow_sampler_state_h == 0 {
+            let ssh = s.alloc_handle();
             // S0: wrap_s=CLAMP(2), wrap_t=CLAMP(2), wrap_r=CLAMP(2),
             //     min_filter=NEAREST(0), mip_filter=NONE(2), mag_filter=NEAREST(0)
             let s0 = (PIPE_TEX_WRAP_CLAMP_TO_EDGE)
@@ -1307,17 +1410,46 @@ pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
             s.cmd.push_f32(0.0);     // border[1]
             s.cmd.push_f32(0.0);     // border[2]
             s.cmd.push_f32(0.0);     // border[3]
-            s.shadow_sampler_state_h = ssh;
-        }
+            ssh
+        } else {
+            s.shadow_sampler_state_h
+        };
 
+        // Don't retire the old map or publish a sampler until creation
+        // succeeded. Neither new surface has been attached to an FBO yet.
+        if !s.cmd.flush() {
+            libsyscall::gpu_3d_resource_destroy(color_res);
+            libsyscall::gpu_3d_resource_destroy(res);
+            return 0;
+        }
+        s.shadow_sampler_state_h = sampler;
+        for handle in [s.shadow_color_surface_h, s.shadow_depth_surface_h] {
+            if handle != 0 {
+                s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SURFACE, 1);
+                s.cmd.push(handle);
+            }
+        }
+        if s.shadow_sampler_view_h != 0 {
+            s.cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 1);
+            s.cmd.push(s.shadow_sampler_view_h);
+        }
+        if !s.cmd.flush() {
+            libsyscall::gpu_3d_resource_destroy(color_res);
+            libsyscall::gpu_3d_resource_destroy(res);
+            return 0;
+        }
+        for old in [s.shadow_color_res_id, s.shadow_depth_res_id] {
+            if old != 0 {
+                libsyscall::gpu_3d_resource_destroy(old);
+            }
+        }
+        s.shadow_sampler_view_h = 0;
         s.shadow_color_res_id = color_res;
         s.shadow_color_surface_h = color_surf_h;
         s.shadow_depth_res_id = res;
         s.shadow_depth_surface_h = surf_h;
         s.shadow_width = width;
         s.shadow_height = height;
-
-        s.cmd.submit();
     }
 
     // Switch framebuffer to shadow RT + depth. Keeping a color attachment
@@ -1351,7 +1483,7 @@ pub extern "C" fn drv_shadow_begin(width: u32, height: u32) -> u32 {
     s.cmd.push(((depth_bits >> 32) & 0xFFFF_FFFF) as u32);
     s.cmd.push(0); // stencil
 
-    s.cmd.submit();
+    if !s.cmd.flush() { return 0; }
     s.shadow_active = true;
 
     static mut SHADOW_DBG: bool = true;
@@ -1389,7 +1521,7 @@ pub extern "C" fn drv_shadow_end() {
     s.cmd.push_f32(half_h);
     s.cmd.push_f32(0.5);
 
-    s.cmd.submit();
+    s.cmd.flush();
     s.shadow_active = false;
 }
 
@@ -1397,13 +1529,13 @@ pub extern "C" fn drv_shadow_end() {
 /// `slot`: FS sampler slot (0-7) to bind to.
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_shadow_bind(slot: u32) {
-    if slot >= 8 { return; }
+    if slot as usize >= samplers::SLOTS { return; }
     let s = state();
-    if s.shadow_depth_res_id == 0 { return; }
+    if s.shadow_active || s.shadow_depth_res_id == 0 { return; }
 
     // Create sampler view for the shadow depth texture (if not cached)
     if s.shadow_sampler_view_h == 0 {
-        let sv = alloc_handle();
+        let sv = s.alloc_handle();
         s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 6);
         s.cmd.push(sv);
         s.cmd.push(s.shadow_depth_res_id);
@@ -1416,28 +1548,7 @@ pub extern "C" fn drv_shadow_bind(slot: u32) {
         s.shadow_sampler_view_h = sv;
     }
 
-    // Bind sampler view to slot
-    s.cmd.push_cmd(VIRGL_CCMD_SET_SAMPLER_VIEWS, 0, 3);
-    s.cmd.push(PIPE_SHADER_FRAGMENT);
-    s.cmd.push(slot);
-    s.cmd.push(s.shadow_sampler_view_h);
-
-    // Bind NEAREST/CLAMP sampler state
-    s.cmd.push_cmd(VIRGL_CCMD_BIND_SAMPLER_STATES, 0, 3);
-    s.cmd.push(PIPE_SHADER_FRAGMENT);
-    s.cmd.push(slot);
-    s.cmd.push(s.shadow_sampler_state_h);
-
-    s.cmd.submit();
-
-    static mut BIND_DBG: bool = true;
-    unsafe {
-        if BIND_DBG {
-            BIND_DBG = false;
-            libsyscall::serial_println!("[virgl] shadow_bind: slot={} sv={} samp={} res={}",
-                slot, s.shadow_sampler_view_h, s.shadow_sampler_state_h, s.shadow_depth_res_id);
-        }
-    }
+    s.samplers.bind(&mut s.cmd, slot, s.shadow_sampler_view_h, s.shadow_sampler_state_h);
 }
 
 // ── Panic handler ────────────────────────────────────────────────────────

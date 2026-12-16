@@ -68,12 +68,22 @@ pub struct OpenFile {
     pub flags: FileFlags,
     pub position: u64,
     pub size: u64,
+    /// Timestamp captured at open without another path walk, or zero when
+    /// the backend has no timestamp in its lookup result.
+    pub mtime: u32,
     pub fs_id: u32,          // Which filesystem this belongs to
     pub inode: u32,          // Filesystem-specific identifier (start cluster for FAT)
     pub parent_cluster: u32, // Parent directory cluster (0 = root)
     /// Reference count: how many per-process FD table entries point to this slot.
     /// Slot is freed when refcount drops to 0.
     pub refcount: u32,
+    /// BSD whole-file lock held by this open file description. Dup and
+    /// fork share the slot. Closing its final reference releases the lock.
+    pub advisory_lock: Option<bool>, // Some(true) = exclusive
+    /// Assigned on contention so a waiting caller can detect slot reuse.
+    pub lock_cookie: u64,
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) shm: Option<alloc::sync::Arc<crate::fs::vfs::shm::Object>>,
     /// FAT chain seek cache: (byte_offset, cluster) — avoids re-walking
     /// the FAT chain from the start on sequential reads. Updated on every read.
     pub seek_cache_offset: u64,

@@ -4,11 +4,15 @@ use crate::control::{
 
 pub struct Toggle {
     pub(crate) text_base: TextControlBase,
+    motion: crate::motion::Tween,
 }
 
 impl Toggle {
     pub fn new(text_base: TextControlBase) -> Self {
-        Self { text_base }
+        Self {
+            text_base,
+            motion: Default::default(),
+        }
     }
 }
 
@@ -29,48 +33,58 @@ impl Control for Toggle {
         ControlKind::Toggle
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        let b = &self.text_base.base;
+        self.motion
+            .advance(now, b.state != 0, if b.disabled { 0 } else { 152 })
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
         let ctx = prepare_render(b, ax, ay);
-        let (x, y) = (ctx.x, ctx.y);
+        let amount = self.motion.value(b.state != 0);
         let tc = crate::theme::colors();
-        let on = b.state != 0;
-
-        // Track (theme values are already logical — scale them)
-        let tw = crate::theme::scale(crate::theme::toggle_width());
-        let th = crate::theme::scale(crate::theme::toggle_height());
-        let track_palette = if on {
-            crate::controls::chrome::accent_palette(tc.toggle_on, ctx.hovered, false, ctx.disabled)
-        } else {
-            crate::controls::chrome::field_palette(
-                tc.toggle_off,
-                ctx.hovered,
-                ctx.focused,
-                ctx.disabled,
-            )
-        };
-        if ctx.focused && !ctx.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, tw, th, th / 2, track_palette);
+        // Theme dimensions are already physical pixels.
+        let tw = crate::theme::toggle_width().min(ctx.w);
+        let th = crate::theme::toggle_height().min(ctx.h).min(tw);
+        if th < 4 {
+            return;
         }
-        crate::controls::chrome::draw_surface(surface, x, y, tw, th, th / 2, track_palette);
-
-        let thumb_sz = crate::theme::scale(crate::theme::toggle_thumb_size());
-        let inset = crate::theme::scale_i32(2);
-        let thumb_x = if on {
-            x + (tw - thumb_sz) as i32 - inset
-        } else {
-            x + inset
-        };
-        let thumb_y = y + inset;
-        crate::controls::chrome::draw_surface(
+        let x = ctx.x + ((ctx.w - tw) / 2) as i32;
+        let y = ctx.y + ((ctx.h - th) / 2) as i32;
+        let color = super::chrome::blend(tc.toggle_off, tc.toggle_on, amount);
+        let track = super::chrome::accent_palette(color, ctx.hovered, false, ctx.disabled);
+        super::chrome::draw_interactive(
             surface,
-            thumb_x,
-            thumb_y,
-            thumb_sz,
-            thumb_sz,
-            thumb_sz / 2,
-            crate::controls::chrome::neutral_palette(ctx.hovered, false, ctx.disabled),
+            x,
+            y,
+            tw,
+            th,
+            th / 2,
+            track,
+            ctx.focused && !ctx.disabled,
         );
+
+        let thumb = crate::theme::toggle_thumb_size().min(th - 2);
+        let inset = (th - thumb) / 2;
+        let slide = ((tw - th) * amount + 127) / 255;
+        let tx = x + (inset + slide) as i32;
+        let ty = y + inset as i32;
+        let fill = if ctx.disabled {
+            super::chrome::blend(tc.toggle_thumb, track.fill, 90)
+        } else {
+            tc.toggle_thumb
+        };
+        crate::draw::fill_rounded_rect(
+            surface,
+            tx,
+            ty + crate::theme::scale_i32(1).min(inset as i32),
+            thumb,
+            thumb,
+            thumb / 2,
+            0x32000000,
+        );
+        crate::draw::fill_rounded_rect(surface, tx, ty, thumb, thumb, thumb / 2, fill);
     }
 
     fn is_interactive(&self) -> bool {

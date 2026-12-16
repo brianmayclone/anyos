@@ -25,7 +25,7 @@ pub enum TokenKind {
     /// BigInt literal (the decimal string without trailing 'n').
     BigInt(String),
     String(String),
-    Template(String),       // template literal segment
+    Template(String, String), // cooked text and original source for tagged templates
     RegExp(String, String), // pattern, flags
     Bool(bool),
     Null,

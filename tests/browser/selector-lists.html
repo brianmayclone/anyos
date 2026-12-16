@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Selector lists</title>
+<style>
+body { margin: 20px; font: 16px sans-serif; background: white; color:#111; }
+.card, #a, #b {width:180px}
+div.card {width:70px}
+.card {display:block; background:#106ac8; color:white; margin-bottom:8px; height:36px}
+div::before, div::after {display:inline}
+.card::before, #a::before, #b::after {content:"selected"}
+div.card::before {content:"normal"}
+p {background:#008854; width:180px; height:8px;}
+</style>
+<body>
+<h2>Selector lists</h2>
+<p></p>
+<div class="card card" id="a"> A </div>
+<div class="card" id="b"> B </div>
+<p></p>
+Both rows should be as wide as the green lines.<br>
+Expected first row &nbsp; selected A<br>
+Expected second row &nbsp; normal B selected
+</body>

@@ -441,10 +441,8 @@ impl fmt::Debug for JsValue {
 /// previously observed `shape_id` and skip re-doing the prototype walk on
 /// subsequent matching reads.
 ///
-/// Pure value updates (overwriting an existing property with a new value)
-/// do **not** bump `shape_id`; they bump [`JsObject::value_version`] instead,
-/// so that an inline cache holding a *cloned* value can detect staleness
-/// independently of the structural shape.
+/// Value updates preserve the shape. Cache hits read the current value
+/// directly from the holder.
 pub(crate) fn next_shape_id() -> u32 {
     use core::sync::atomic::{AtomicU32, Ordering};
     // Start at 1 — `0` is reserved as the "invalid / empty cache" sentinel.
@@ -464,6 +462,8 @@ pub struct JsObject {
     pub properties: BTreeMap<String, Property>,
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     pub internal_tag: Option<String>,
+    /// Owned storage shared by an ArrayBuffer and its typed views.
+    pub(crate) buffer_data: Option<Rc<RefCell<Vec<u8>>>>,
     /// The `[[PrimitiveValue]]` for wrapper objects (Boolean, Number, String).
     /// Used in abstract equality (`==`) and ToPrimitive coercion so that e.g.
     /// `new Boolean(false) == false` evaluates to `true`.
@@ -488,6 +488,7 @@ pub struct JsObject {
     /// holder via a fresh `BTreeMap::get` lookup on every hit, rather
     /// than trusting a snapshotted value clone.
     pub shape_id: u32,
+    next_property_order: u32,
 }
 
 /// A property descriptor.
@@ -498,6 +499,9 @@ pub struct JsObject {
 /// `writable` are ignored.
 #[derive(Clone, Debug)]
 pub struct Property {
+    /// Creation order for ordinary objects. An integer fits into descriptor
+    /// padding, avoiding storage of another copy of every property name.
+    pub(crate) order: u32,
     pub value: JsValue,
     pub writable: bool,
     pub enumerable: bool,
@@ -511,6 +515,7 @@ pub struct Property {
 impl Property {
     pub fn data(value: JsValue) -> Self {
         Property {
+            order: 0,
             value,
             writable: true,
             enumerable: true,
@@ -522,6 +527,7 @@ impl Property {
 
     pub fn readonly(value: JsValue) -> Self {
         Property {
+            order: 0,
             value,
             writable: false,
             enumerable: true,
@@ -533,6 +539,7 @@ impl Property {
 
     pub fn hidden(value: JsValue) -> Self {
         Property {
+            order: 0,
             value,
             writable: true,
             enumerable: false,
@@ -545,6 +552,7 @@ impl Property {
     /// Create an accessor property with a getter and/or setter.
     pub fn accessor(getter: Option<JsValue>, setter: Option<JsValue>) -> Self {
         Property {
+            order: 0,
             value: JsValue::Undefined,
             writable: false,
             enumerable: true,
@@ -566,10 +574,12 @@ impl JsObject {
             properties: BTreeMap::new(),
             prototype: None,
             internal_tag: None,
+            buffer_data: None,
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
             shape_id: next_shape_id(),
+            next_property_order: 1,
         }
     }
 
@@ -578,10 +588,12 @@ impl JsObject {
             properties: BTreeMap::new(),
             prototype: None,
             internal_tag: Some(String::from(tag)),
+            buffer_data: None,
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
             shape_id: next_shape_id(),
+            next_property_order: 1,
         }
     }
 
@@ -623,13 +635,29 @@ impl JsObject {
         None
     }
 
+    /// An existing writable data property requires no property-name copy,
+    /// prototype search, shape invalidation or descriptor replacement.
+    /// Host objects with write hooks and exotic objects still need [[Set]].
+    #[inline]
+    pub(crate) fn update_own_data(&mut self, key: &str, value: &JsValue) -> bool {
+        if self.set_hook.is_some() || self.internal_tag.is_some() {
+            return false;
+        }
+        let Some(prop) = self.properties.get_mut(key) else { return false };
+        if !prop.writable || prop.is_accessor() {
+            return false;
+        }
+        prop.value = value.clone();
+        true
+    }
+
     pub fn set(&mut self, key: String, value: JsValue) {
         if let Some(hook) = self.set_hook {
             hook(self.set_hook_data, &key, &value);
         }
         // If the property already exists and is non-writable, reject the write
         // (ES2023 §10.1.2.1 OrdinarySet step 3).  Skip for accessor properties.
-        if let Some(existing) = self.properties.get(&key) {
+        if let Some(existing) = self.properties.get_mut(&key) {
             if !existing.writable && existing.getter.is_none() {
                 return;
             }
@@ -638,22 +666,31 @@ impl JsObject {
             // structural shape, so inline caches that match on `shape_id`
             // stay valid.  The IC re-reads the value from the holder on
             // every hit, so the new value is observed automatically.
-            let mut updated = existing.clone();
-            updated.value = value;
-            self.properties.insert(key, updated);
+            existing.value = value;
             return;
         }
         // New own key — structural change.  Invalidate inline caches.
-        self.properties.insert(key, Property::data(value));
+        let mut property = Property::data(value);
+        property.order = self.next_property_order;
+        self.next_property_order = self.next_property_order.saturating_add(1);
+        self.properties.insert(key, property);
         self.shape_id = next_shape_id();
     }
 
     pub fn set_hidden(&mut self, key: String, value: JsValue) {
-        let is_new = !self.properties.contains_key(&key);
-        self.properties.insert(key, Property::hidden(value));
-        if is_new {
-            self.shape_id = next_shape_id();
-        }
+        self.define_descriptor(key, Property::hidden(value));
+    }
+
+    pub(crate) fn define_descriptor(&mut self, key: String, mut property: Property) {
+        property.order = if let Some(old) = self.properties.get(&key) {
+            old.order
+        } else {
+            let order = self.next_property_order;
+            self.next_property_order = order.saturating_add(1);
+            order
+        };
+        self.properties.insert(key, property);
+        self.invalidate_shape();
     }
 
     pub fn has(&self, key: &str) -> bool {
@@ -695,46 +732,48 @@ impl JsObject {
         true
     }
 
-    /// Enumerable string-keyed property names (excludes symbol-like keys).
-    /// Used for `for...in`, `Object.keys()`, `Object.values()`, `Object.entries()`.
+    /// ECMAScript OrdinaryOwnPropertyKeys enumerates integer indices in
+    /// numeric order before the remaining strings in creation order.
+    fn ordered_keys(&self, enumerable: bool, symbols: bool) -> Vec<String> {
+        let mut keys: Vec<_> = self.properties.iter()
+            .filter(|(k, p)| (!enumerable || p.enumerable) && k.starts_with("__symbol_") == symbols)
+            .map(|(key, property)| {
+                let index = if key.starts_with('0') && key.len() > 1 || key.starts_with('+') {
+                    u32::MAX
+                } else {
+                    key.parse::<u32>().unwrap_or(u32::MAX)
+                };
+                (index, property.order, key)
+            }).collect();
+        keys.sort_unstable_by_key(|&(index, order, key)| (index, order, key));
+        keys.into_iter().map(|(_,_,key)| key.clone()).collect()
+    }
+
     pub fn keys(&self) -> Vec<String> {
-        self.properties
-            .iter()
-            .filter(|(k, p)| p.enumerable && !k.starts_with("__symbol_"))
-            .map(|(k, _)| k.clone())
-            .collect()
+        self.ordered_keys(true, false)
     }
 
-    /// All own string-keyed property names (excludes symbol-like keys).
-    /// Used for `Object.getOwnPropertyNames()`.
     pub fn own_property_names(&self) -> Vec<String> {
-        self.properties
-            .keys()
-            .filter(|k| !k.starts_with("__symbol_"))
-            .cloned()
-            .collect()
+        self.ordered_keys(false, false)
     }
 
-    /// Own symbol-keyed property names only.
-    /// Used for `Object.getOwnPropertySymbols()`.
     pub fn own_symbol_keys(&self) -> Vec<String> {
-        self.properties
-            .keys()
-            .filter(|k| k.starts_with("__symbol_"))
-            .cloned()
-            .collect()
+        self.ordered_keys(false, true)
     }
 }
 
-/// A JavaScript array — sparse storage like V8.
+mod elements;
+pub use elements::Elements;
+
+/// A JavaScript array with packed and sparse storage.
 ///
 /// Only indices that have actually been written consume memory.
 /// `length` is a separate logical value; unset indices return `undefined`
 /// without ever being materialised.
 #[derive(Clone, Debug)]
 pub struct JsArray {
-    /// Sparse element storage — only indices that were explicitly set.
-    pub elements: BTreeMap<usize, JsValue>,
+    /// Ordered storage for explicitly set indices.
+    pub elements: Elements,
     /// Logical array length (ES2023 §10.4.2).
     pub length: usize,
     pub properties: BTreeMap<String, Property>,
@@ -747,7 +786,7 @@ pub const MAX_ARRAY_INDEX: usize = 0xFFFF_FFFE; // 4294967294
 impl JsArray {
     pub fn new() -> Self {
         JsArray {
-            elements: BTreeMap::new(),
+            elements: Elements::default(),
             length: 0,
             properties: BTreeMap::new(),
         }
@@ -756,7 +795,8 @@ impl JsArray {
     /// Create from a dense Vec (e.g. array literal `[1, 2, 3]`).
     pub fn from_vec(v: Vec<JsValue>) -> Self {
         let len = v.len();
-        let mut map = BTreeMap::new();
+        let packed = v.iter().position(|v| matches!(v, JsValue::Empty)).unwrap_or(len);
+        let mut map = Elements::with_capacity(packed);
         for (i, val) in v.into_iter().enumerate() {
             if !matches!(val, JsValue::Empty) {
                 map.insert(i, val);
@@ -838,14 +878,7 @@ impl JsArray {
                 }
             }
 
-            let to_remove: Vec<usize> = self
-                .elements
-                .range(effective_new_len..)
-                .map(|(&k, _)| k)
-                .collect();
-            for k in to_remove {
-                self.elements.remove(&k);
-            }
+            self.elements.truncate(effective_new_len);
 
             let prop_keys_to_remove: Vec<String> = self
                 .properties
@@ -920,6 +953,15 @@ impl JsArray {
     /// Remove element at index and shift higher indices down by 1
     /// (used by `shift`, `splice`).
     pub fn remove_and_shift(&mut self, index: usize) -> JsValue {
+        if let Some(run) = self.elements.dense(self.length) {
+            if let Some((_, removed)) = run.remove(index) {
+                for (key, _) in run.range_mut(index..) {
+                    *key -= 1;
+                }
+                self.length -= 1;
+                return removed;
+            }
+        }
         let removed = self.elements.remove(&index).unwrap_or(JsValue::Undefined);
         // Collect keys > index and shift them down.
         let to_shift: Vec<(usize, JsValue)> = self
@@ -940,6 +982,16 @@ impl JsArray {
     /// Insert value at index and shift higher indices up by 1
     /// (used by `unshift`, `splice`).
     pub fn insert_and_shift(&mut self, index: usize, value: JsValue) {
+        if let Some(run) = self.elements.dense(self.length) {
+            if index <= run.len() {
+                run.insert(index, (index, value));
+                for (key, _) in run.range_mut(index + 1..) {
+                    *key += 1;
+                }
+                self.length += 1;
+                return;
+            }
+        }
         // Shift existing entries at index..length up by 1.
         let to_shift: Vec<(usize, JsValue)> = self
             .elements
@@ -963,12 +1015,70 @@ impl JsArray {
 
     /// Reverse elements in place.
     pub fn reverse(&mut self) {
+        if let Some(run) = self.elements.dense(self.length) {
+            run.make_contiguous().reverse();
+            for (index, entry) in run.iter_mut().enumerate() {
+                entry.0 = index;
+            }
+            return;
+        }
         let entries: Vec<(usize, JsValue)> =
             self.elements.iter().map(|(&k, v)| (k, v.clone())).collect();
         self.elements.clear();
         for (k, v) in entries {
             self.elements.insert(self.length - 1 - k, v);
         }
+    }
+}
+
+/// A captured binding shared by all closures over the same variable.
+/// Keep one immutable receiver snapshot for long string scans. Invalidating
+/// it here covers writes through both the enclosing local and sibling
+/// closures. An in-flight method call keeps its original snapshot when
+/// evaluating an argument changes the binding.
+#[derive(Debug)]
+pub struct CapturedCell {
+    value: RefCell<JsValue>,
+    receiver: RefCell<Option<Rc<RefCell<JsObject>>>>,
+}
+
+impl CapturedCell {
+    pub fn new(value: JsValue) -> Self {
+        Self { value: RefCell::new(value), receiver: RefCell::new(None) }
+    }
+
+    pub fn borrow(&self) -> core::cell::Ref<'_, JsValue> {
+        self.value.borrow()
+    }
+
+    pub fn borrow_mut(&self) -> core::cell::RefMut<'_, JsValue> {
+        self.receiver.borrow_mut().take();
+        self.value.borrow_mut()
+    }
+
+    pub fn try_borrow_mut(
+        &self,
+    ) -> Result<core::cell::RefMut<'_, JsValue>, core::cell::BorrowMutError> {
+        let value = self.value.try_borrow_mut()?;
+        self.receiver.borrow_mut().take();
+        Ok(value)
+    }
+
+    /// Private VM receiver, used only with unmodified native string methods.
+    pub(crate) fn string_receiver(&self) -> Option<JsValue> {
+        let value = self.borrow();
+        let JsValue::String(text) = &*value else { return None };
+        if text.len() < 1024 || crate::vm::is_symbol_value(&value) {
+            return None;
+        }
+        let mut cached = self.receiver.borrow_mut();
+        let snapshot = cached.get_or_insert_with(|| {
+            let tag = if text.is_ascii() { "StringScanASCII" } else { "StringScanUTF16" };
+            let mut receiver = JsObject::with_tag(tag);
+            receiver.primitive_value = Some(Box::new(value.clone()));
+            Rc::new(RefCell::new(receiver))
+        });
+        Some(JsValue::Object(snapshot.clone()))
     }
 }
 
@@ -985,8 +1095,8 @@ pub struct JsFunction {
     /// Arguments pre-bound via `Function.prototype.bind()` — prepended to
     /// the actual call arguments (ES2023 §10.4.1.1 [[Call]]).
     pub bound_args: Vec<JsValue>,
-    /// Captured upvalue cells — shared `Rc<RefCell<JsValue>>` for each closed-over variable.
-    pub upvalues: Vec<Rc<RefCell<JsValue>>>,
+    /// Captured upvalue cells — shared `Rc<CapturedCell>` for each closed-over variable.
+    pub upvalues: Vec<Rc<CapturedCell>>,
     /// Captured `with`-scope chain at function creation time.
     pub with_scopes: Vec<Rc<RefCell<JsObject>>>,
     /// The function's `.prototype` object (instance methods for classes, shared across `new` calls).
@@ -1157,11 +1267,8 @@ impl JsValue {
                     String::from("function() { [native code] }")
                 }
             }
-            JsValue::BigInt(bi) => {
-                let mut s = bi.to_string_radix(10);
-                s.push('n');
-                s
-            }
+            // The literal suffix belongs only to source and Debug output.
+            JsValue::BigInt(bi) => bi.to_string_radix(10),
         }
     }
 
@@ -1545,76 +1652,14 @@ pub fn parse_js_float(s: &str) -> f64 {
         return parse_hex_float(&s[2..]);
     }
 
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    let negative = if i < bytes.len() && bytes[i] == b'-' {
-        i += 1;
-        true
-    } else {
-        if i < bytes.len() && bytes[i] == b'+' {
-            i += 1;
-        }
-        false
-    };
-
-    let mut integer: f64 = 0.0;
-    let mut has_digits = false;
-    while i < bytes.len() && bytes[i] >= b'0' && bytes[i] <= b'9' {
-        integer = integer * 10.0 + (bytes[i] - b'0') as f64;
-        i += 1;
-        has_digits = true;
-    }
-
-    let mut frac: f64 = 0.0;
-    if i < bytes.len() && bytes[i] == b'.' {
-        i += 1;
-        let mut divisor: f64 = 10.0;
-        while i < bytes.len() && bytes[i] >= b'0' && bytes[i] <= b'9' {
-            frac += (bytes[i] - b'0') as f64 / divisor;
-            divisor *= 10.0;
-            i += 1;
-            has_digits = true;
-        }
-    }
-
-    if !has_digits {
+    // Rust core converts the entire decimal in one rounding step. Summing
+    // individual fractional digits can shift a literal by one ULP and make
+    // a computed numeric property key differ from its literal counterpart.
+    // Reject the additional spellings of infinity accepted by FromStr.
+    if s.bytes().any(|b| b.is_ascii_alphabetic() && b != b'e' && b != b'E') {
         return f64::NAN;
     }
-
-    let mut result = integer + frac;
-
-    // Exponent
-    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
-        i += 1;
-        let exp_neg = if i < bytes.len() && bytes[i] == b'-' {
-            i += 1;
-            true
-        } else {
-            if i < bytes.len() && bytes[i] == b'+' {
-                i += 1;
-            }
-            false
-        };
-        let mut exp: i32 = 0;
-        while i < bytes.len() && bytes[i] >= b'0' && bytes[i] <= b'9' {
-            exp = exp * 10 + (bytes[i] - b'0') as i32;
-            i += 1;
-        }
-        if exp_neg {
-            exp = -exp;
-        }
-        result *= pow10(exp);
-    }
-
-    if i < bytes.len() {
-        return f64::NAN;
-    }
-
-    if negative {
-        -result
-    } else {
-        result
-    }
+    s.parse::<f64>().unwrap_or(f64::NAN)
 }
 
 fn parse_hex_float(s: &str) -> f64 {
@@ -1629,22 +1674,6 @@ fn parse_hex_float(s: &str) -> f64 {
         result = result * 16.0 + digit;
     }
     result
-}
-
-fn pow10(exp: i32) -> f64 {
-    if exp >= 0 {
-        let mut result = 1.0f64;
-        for _ in 0..exp.min(308) {
-            result *= 10.0;
-        }
-        result
-    } else {
-        let mut result = 1.0f64;
-        for _ in 0..(-exp).min(308) {
-            result /= 10.0;
-        }
-        result
-    }
 }
 
 /// Format a number for JavaScript string output.
@@ -1693,178 +1722,14 @@ fn format_i64(mut n: i64) -> String {
     unsafe { String::from_utf8_unchecked(buf) }
 }
 
-/// Compute floor(log10(x)) without using f64::log10 (unavailable in no_std).
-/// Precondition: x > 0 and finite.
-fn floor_log10(x: f64) -> i32 {
-    let mut exp = 0i32;
-    let mut v = x;
-    if v >= 10.0 {
-        while v >= 10.0 {
-            v /= 10.0;
-            exp += 1;
-        }
-    } else if v < 1.0 {
-        while v < 1.0 {
-            v *= 10.0;
-            exp -= 1;
-        }
-    }
-    exp
-}
+pub(crate) mod decimal;
 
 fn format_float(n: f64) -> String {
-    // Use Rust's built-in float formatter which implements the Grisu3 algorithm
-    // for the shortest decimal representation that round-trips back to the same
-    // f64 bit pattern (e.g. 3.14 not 3.1400000000000001).
-    //
-    // Rust's `{}` formatting matches JavaScript's Number-to-String for the
-    // common range.  For values >= 1e21 or with exponent < -6 we apply
-    // JavaScript's exponential-notation rules manually.
-    let abs_val = if n < 0.0 { -n } else { n };
-
-    // Determine the base-10 exponent without using log10 (unavailable in no_std)
-    let exp = floor_log10(abs_val);
-
-    if exp >= 21 || exp < -6 {
-        return format_float_exponential(n, exp);
+    if !(1e-6..1e21).contains(&n.abs()) {
+        return decimal::scientific(n, None, false);
     }
 
-    // For the normal range, Rust's formatter is close to JS Number-toString,
-    // but arithmetic like `1 - (1 - 0.95) / 2` can surface binary noise as
-    // `0.9750000000000001`. JavaScript engines print the shorter decimal that
-    // users wrote/expect, so normalize the common long zero/nine tails.
-    normalize_decimal_noise(alloc::format!("{}", n))
-}
-
-fn normalize_decimal_noise(s: String) -> String {
-    if s.len() < 16 || s.as_bytes().iter().any(|&b| b == b'e' || b == b'E') {
-        return s;
-    }
-    let Some(dot) = s.as_bytes().iter().position(|&b| b == b'.') else {
-        return s;
-    };
-    let frac = &s.as_bytes()[dot + 1..];
-    if frac.len() < 12 {
-        return s;
-    }
-
-    if let Some(cut_frac) = find_decimal_zero_noise_cut(frac) {
-        return decimal_with_fraction_cut(&s, dot, cut_frac);
-    }
-    if let Some(cut_frac) = find_decimal_nine_noise_cut(frac) {
-        return decimal_round_fraction_at(&s, dot, cut_frac);
-    }
-    s
-}
-
-fn find_decimal_zero_noise_cut(frac: &[u8]) -> Option<usize> {
-    let mut i = 0usize;
-    while i < frac.len() {
-        if frac[i] == b'0' {
-            let start = i;
-            while i < frac.len() && frac[i] == b'0' {
-                i += 1;
-            }
-            if i - start >= 6
-                && frac[i..]
-                    .iter()
-                    .all(|&b| b == b'0' || b == b'1' || b == b'2')
-            {
-                return Some(start);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-fn find_decimal_nine_noise_cut(frac: &[u8]) -> Option<usize> {
-    let mut i = 0usize;
-    while i < frac.len() {
-        if frac[i] == b'9' {
-            let start = i;
-            while i < frac.len() && frac[i] == b'9' {
-                i += 1;
-            }
-            if i - start >= 6 && frac[i..].iter().all(|&b| b == b'9' || b == b'8') {
-                return Some(start);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-fn decimal_with_fraction_cut(s: &str, dot: usize, cut_frac: usize) -> String {
-    let end = dot + 1 + cut_frac;
-    if cut_frac == 0 {
-        String::from(&s[..dot])
-    } else {
-        String::from(&s[..end])
-    }
-}
-
-fn decimal_round_fraction_at(s: &str, dot: usize, cut_frac: usize) -> String {
-    let mut bytes = s.as_bytes()[..dot + 1 + cut_frac].to_vec();
-    let mut idx = bytes.len();
-    loop {
-        if idx == 0 {
-            bytes.insert(0, b'1');
-            break;
-        }
-        idx -= 1;
-        match bytes[idx] {
-            b'.' => continue,
-            b'-' => {
-                bytes.insert(idx + 1, b'1');
-                break;
-            }
-            b'0'..=b'8' => {
-                bytes[idx] += 1;
-                break;
-            }
-            b'9' => {
-                bytes[idx] = b'0';
-            }
-            _ => break,
-        }
-    }
-    while bytes.last() == Some(&b'0') {
-        bytes.pop();
-    }
-    if bytes.last() == Some(&b'.') {
-        bytes.pop();
-    }
-    unsafe { String::from_utf8_unchecked(bytes) }
-}
-
-fn format_float_exponential(n: f64, exp: i32) -> String {
-    // Build JS-style exponential: coefficient × 10^exponent with "e+" or "e-"
-    let negative = n < 0.0;
-    let abs_val = if negative { -n } else { n };
-    let coeff = abs_val / pow10(exp);
-
-    let coeff_str = alloc::format!("{}", coeff);
-    // Strip trailing ".0" if it's an integer coefficient
-    let coeff_str = if coeff_str.ends_with(".0") {
-        String::from(&coeff_str[..coeff_str.len() - 2])
-    } else {
-        coeff_str
-    };
-
-    let mut out = String::new();
-    if negative {
-        out.push('-');
-    }
-    out.push_str(&coeff_str);
-    out.push('e');
-    if exp >= 0 {
-        out.push('+');
-    }
-    out.push_str(&format_i64(exp as i64));
-    out
+    decimal::shortest(n)
 }
 
 // ── BigInt primitive method natives ──

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Surf Motion Lab</title>
+<style>
+  body { margin: 0; background-color: #111827; color: #f9fafb; font-family: sans-serif; }
+  main { margin: 38px; max-width: 700px; }
+  h1 { font-size: 34px; margin: 0 0 6px; }
+  p { color: #cbd5e1; margin: 0 0 24px; }
+  .track { height: 54px; margin: 10px 0 24px; background-color: #253348; border-radius: 12px; }
+  .signal { height: 54px; border-radius: 12px; background-color: #36d8b3; }
+  #css { animation: pulse 1500ms linear infinite alternate; }
+  #js { background-color: #84a1ff; }
+  #out { font-size: 18px; color: #e2e8f0; }
+  @keyframes pulse { from { opacity: 0.1; } to { opacity: 1; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Surf Motion Lab</h1>
+<p>Offline rendering and event loop check</p>
+CSS keyframes
+<div class="track"><div class="signal" id="css"></div></div>
+JavaScript requestAnimationFrame
+<div class="track"><div class="signal" id="js"></div></div>
+<div id="out">Waiting for JavaScript</div>
+</main>
+<script>
+var bar = document.getElementById("js");
+var out = document.getElementById("out");
+var count = 0;
+function frame(timestamp) {
+    var phase = (timestamp % 2000) / 1000;
+    bar.style.opacity = String(0.1 + 0.9 * Math.abs(phase - 1));
+    count += 1;
+    if (count === 1 || count % 30 === 0) {
+        out.textContent = "JS frames  /  " + count;
+    }
+    requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

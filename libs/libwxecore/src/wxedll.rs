@@ -38,6 +38,7 @@ const WXE_CRT_SCRATCH_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x7000;
 const WXE_ERRNO_ADDR: u64 = WXE_CRT_SCRATCH_BASE;
 const WXE_ARGC_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x08;
 const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
+const WXE_ENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x200;
 const WXE_IOB_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x80;
 
 #[derive(Clone)]
@@ -61,6 +62,8 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
         });
     }
     exports.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+    // sort_by is stable. Preserve the first manifest's implementation.
+    exports.dedup_by(|a, b| a.name == b.name);
 
     let image_base = dll_image_base(dll_name, ordinal_seed);
     let mut text = Vec::new();
@@ -132,6 +135,36 @@ fn collect_exports(dll_name: &str, manifests: &[&str]) -> Vec<ExportDef> {
     exports
 }
 
+// NASM emits independent leaf routines, each preceded by a name and a
+// little-endian byte count. Only copy functions requested by this DLL.
+fn crt_leaf(name: &str) -> Vec<u8> {
+    let mut records: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msvcrt.bin"));
+    while !records.is_empty() {
+        let n = records.iter().position(|&b| b == 0).unwrap();
+        let size = u16::from_le_bytes([records[n + 1], records[n + 2]]) as usize;
+        let (body, rest) = records[n + 3..].split_at(size);
+        if &records[..n] == name.as_bytes() {
+            return body.to_vec();
+        }
+        records = rest;
+    }
+    panic!("missing CRT leaf {}", name);
+}
+
+fn wgetmainargs() -> Vec<u8> {
+    // __wgetmainargs(int *argc, wchar_t ***argv, wchar_t ***envp, ...).
+    // Keep the writes on the Win64 side of the process boundary.
+    let mut code = vec![0x48, 0xb8];
+    code.extend_from_slice(&WXE_CRT_SCRATCH_BASE.to_le_bytes());
+    code.extend_from_slice(&[
+        0x44, 0x8b, 0x48, 0x08, 0x44, 0x89, 0x09, // *argc = argc
+        0x4c, 0x8b, 0x48, 0x18, 0x4c, 0x89, 0x0a, // *argv = wargv
+        0x48, 0x05, 0, 4, 0, 0, 0x49, 0x89, 0x00, // *envp = wenvp
+        0x31, 0xc0, 0xc3,
+    ]);
+    code
+}
+
 fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
     if let Some(target) = forwarder_target(route) {
         return ExportKind::Forward(target);
@@ -141,10 +174,17 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
     }
 
     let code = match route {
+        // LSTATUS APIs must report ERROR_CALL_NOT_IMPLEMENTED while there
+        // is no registry backend. The generic null fallback means success.
+        "win32:registry:unsupported" => return_u32(120),
         "win32:process:exit" => exit_process_stub(),
         "win32:pseudo:process" => return_i64(-1),
         "win32:pseudo:thread" => return_i64(-2),
-        "win32:id:process" | "win32:id:thread" => return_u32(1),
+        "win32:id:process" => read_teb_dword(0x40),
+        "win32:id:thread" => read_teb_dword(0x48),
+        "win32:last-error:get" => read_teb_dword(0x68),
+        // mov dword ptr gs:[0x68], ecx; ret
+        "win32:last-error:set" => vec![0x65, 0x89, 0x0C, 0x25, 0x68, 0, 0, 0, 0xC3],
         "win32:process:cmdline-a" => return_u64(WXE_CMDLINE_A_ADDR),
         "win32:process:cmdline-w" => return_u64(WXE_CMDLINE_W_ADDR),
         "win32:env:block-a" => return_u64(WXE_ENV_A_ADDR),
@@ -166,6 +206,16 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:write" => nt_io_file_stub(5),
         "win32:file:attributes-a" => raw_syscall_stub(0x0107),
         "win32:file:attributes-w" => raw_syscall_stub(0x0108),
+        "win32:file:size" => raw_syscall_stub(0x0260),
+        "win32:file:end" => raw_syscall_stub(0x0261),
+        "win32:file:find-first-w" => raw_syscall_stub(0x0262),
+        "win32:file:find-close" => raw_syscall_stub(0x0263),
+        "win32:text:to-wide" => raw_syscall_stub(0x0264),
+        "win32:text:from-wide" => raw_syscall_stub(0x0265),
+        "win32:text:is-unicode" => raw_syscall_stub(0x0266),
+        "win32:text:compare-w" => crt_leaf("wcscmp"),
+        "wxe-ui:accel:load-w" => raw_syscall_stub(libwxeui::LOAD_ACCEL_W),
+        "win32:file:pointer" => raw_syscall_stub(0x0267),
         "win32:file:size-ex" => raw_syscall_stub(0x0109),
         "win32:file:pointer-ex" => raw_syscall_stub(0x010a),
         "win32:file:type" => return_u32(2),
@@ -188,6 +238,9 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         // HeapSize(heap, flags, ptr): ptr=r8.
         "win32:heap:size" => priv_syscall_from_r8(0x0203),
         // CRT heap: malloc(size)/free(ptr)/realloc(ptr,size)/calloc(n,size).
+        "crt:leaf" => crt_leaf(name),
+        "crt:wgetmainargs" => wgetmainargs(),
+        "crt:localeconv" => return_u64(WXE_CRT_SCRATCH_BASE + 0x680),
         "ucrt:malloc" => priv_syscall_stub(0x0200),
         "ucrt:free" => priv_syscall_stub(0x0201),
         "ucrt:realloc" => priv_syscall_stub(0x0202),
@@ -201,7 +254,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "ucrt:errno-ptr" => return_u64(WXE_ERRNO_ADDR),
         "ucrt:argc-ptr" => return_u64(WXE_ARGC_ADDR),
         "ucrt:argv-ptr" => return_u64(WXE_ARGV_PTR_ADDR),
-        "ucrt:narrow-env-get" => return_u64(WXE_ENV_A_ADDR),
+        "ucrt:wargv-ptr" => return_u64(WXE_CRT_SCRATCH_BASE + 0x18),
+        "ucrt:narrow-env-get" => return_u64(WXE_ENVP_ADDR),
         "ucrt:iob" => return_u64(WXE_IOB_ADDR),
         "ucrt:vswprintf" => priv_syscall_stub(0x0230),
         "ucrt:exit" => exit_process_stub(),
@@ -223,7 +277,60 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:acp" => return_u32(65001),
         "stub:one" => return_u32(1),
         "stub:zero" => return_u32(0),
-        "anyui:dialog:message-box-a" | "anyui:dialog:message-box-w" => return_u32(1),
+        "wxe-ui:class:register-a" | "wxe-ui:class:register-ex-a" => raw_syscall_stub(libwxeui::REGISTER),
+        "wxe-ui:class:register-w" | "wxe-ui:class:register-ex-w" => raw_syscall_stub(libwxeui::REGISTER_W),
+        "anyui:window:create-a" => create_window_stub(libwxeui::CREATE_A),
+        "anyui:window:create-w" => create_window_stub(libwxeui::CREATE_W),
+        "anyui:window:client-rect" => raw_syscall_stub(libwxeui::GET_RECT),
+        "anyui:window:rect" => raw_syscall_stub(libwxeui::GET_WINDOW_RECT),
+        "wxe-ui:string:load-w" => raw_syscall_stub(libwxeui::LOAD_STRING_W),
+        "anyui:dialog:message-box-indirect-w" => raw_syscall_stub(libwxeui::MESSAGE_BOX_INDIRECT_W),
+        "anyui:dialog:open-file-w" => raw_syscall_stub(libwxeui::OPEN_FILE_W),
+        "anyui:dialog:save-file-w" => raw_syscall_stub(libwxeui::SAVE_FILE_W),
+        "anyui:dialog:error" => raw_syscall_stub(libwxeui::DIALOG_ERROR),
+        "anyui:window:text-set-w" => raw_syscall_stub(libwxeui::SET_TEXT_W),
+        "anyui:window:text-set-a" => raw_syscall_stub(libwxeui::SET_TEXT_A),
+        "anyui:window:text-get-w" => raw_syscall_stub(libwxeui::GET_TEXT_W),
+        "anyui:window:text-get-a" => raw_syscall_stub(libwxeui::GET_TEXT_A),
+        "anyui:window:text-len-w" => raw_syscall_stub(libwxeui::TEXT_LENGTH_W),
+        "anyui:window:text-len-a" => raw_syscall_stub(libwxeui::TEXT_LENGTH_A),
+        "anyui:window:status-w" => raw_syscall_stub(libwxeui::CREATE_STATUS_W),
+        "anyui:window:visible" => raw_syscall_stub(libwxeui::IS_VISIBLE),
+        "anyui:window:focus" => raw_syscall_stub(libwxeui::SET_FOCUS),
+        "anyui:window:child" => raw_syscall_stub(libwxeui::GET_DLG_ITEM),
+        "anyui:window:position" => raw_syscall_stub(libwxeui::SET_POS),
+        "anyui:window:move" => raw_syscall_stub(libwxeui::MOVE_WINDOW),
+        "wxe-ui:message:send-w" => send_message_stub(libwxeui::SEND_W),
+        "wxe-ui:message:send-a" => send_message_stub(libwxeui::SEND_A),
+        "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),
+        "anyui:profile:system-metrics" => raw_syscall_stub(libwxeui::METRICS),
+        "anyui:window:show" => raw_syscall_stub(libwxeui::SHOW),
+        "anyui:window:destroy" => destroy_window_stub(),
+        "wxe-ui:window:defproc-a" | "wxe-ui:window:defproc-w" => {
+            // DefWindowProc handles WM_CLOSE by destroying the window. Keep
+            // WM_DESTROY callbacks in user mode just like DestroyWindow.
+            let mut code = vec![
+                0x83, 0xfa, 0x10, 0x75, 13, // cmp edx,WM_CLOSE / jne return zero
+                0x48, 0x83, 0xec, 0x28, // sub rsp,40
+                0xe8, 7, 0, 0, 0, // call destroy
+                0x48, 0x83, 0xc4, 0x28, // add rsp,40
+                0x31, 0xc0, 0xc3, // xor eax,eax / ret
+            ];
+            code.extend_from_slice(&destroy_window_stub());
+            code
+        }
+        "anyui:window:invalidate" => raw_syscall_stub(libwxeui::INVALIDATE),
+        "anyui:window:key-state" => raw_syscall_stub(libwxeui::KEY_STATE),
+        "anyui:window:cursor-pos" => raw_syscall_stub(libwxeui::CURSOR_POS),
+        "anyui:window:screen-to-client" => raw_syscall_stub(libwxeui::SCREEN_TO_CLIENT),
+        "anyui:dc:get" => raw_syscall_stub(libwxeui::GET_DC),
+        "anyui:message:get-a" | "anyui:message:get-w" => raw_syscall_stub(libwxeui::GET_MESSAGE),
+        "anyui:message:dispatch-a" | "anyui:message:dispatch-w" => dispatch_message_stub(),
+        "wxe-ui:message:translate" => raw_syscall_stub(libwxeui::TRANSLATE),
+        "wxe-ui:message:post-quit" => raw_syscall_stub(libwxeui::QUIT),
+        "anyui:gdi:dib:set" => raw_syscall_stub(libwxeui::BLIT),
+        "anyui:dialog:message-box-a" => raw_syscall_stub(0x010b),
+        "anyui:dialog:message-box-w" => raw_syscall_stub(0x010c),
         "wxe-ui:pseudo:desktop-window" => return_u32(1),
         _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlGetCurrentPeb" => {
             return_u64(WXE_PEB_BASE)
@@ -263,6 +370,99 @@ fn nt_syscall_stub(id: u32) -> Vec<u8> {
     out.extend_from_slice(&id.to_le_bytes());
     out.extend_from_slice(&[0x0F, 0x05, 0xC3]); // syscall; ret
     out
+}
+
+/// Reserve shadow space and a CREATESTRUCT on the Win64 user stack. The
+/// kernel never executes guest callbacks or retains pointers to this frame.
+fn create_window_stub(id: u32) -> Vec<u8> {
+    let mut code = Vec::new();
+    append_syscall(&mut code, id);
+    code.extend_from_slice(&[
+        0x48, 0x85, 0xc0, 0x75, 0x01, 0xc3, // null HWND -> fail
+        0x53, 0x48, 0x83, 0xec, 0x70, // push rbx; sub rsp,112
+        0x48, 0x89, 0xc3, // mov rbx,rax (saved HWND)
+        0x48, 0x89, 0xc1, // mov rcx,rax
+        0x48, 0x8d, 0x54, 0x24, 0x20, // lea rdx,[rsp+32]
+    ]);
+    append_syscall(&mut code, libwxeui::CREATE_PROC);
+    code.extend_from_slice(&[0x48, 0x85, 0xc0, 0x74, 0]); // built-in control
+    let builtin = code.len() - 1;
+    code.extend_from_slice(&[
+        0x48, 0x89, 0xd9, // mov rcx,rbx
+        0xba, 1, 0, 0, 0, // WM_CREATE
+        0x45, 0x31, 0xc0, // xor r8d,r8d
+        0x4c, 0x8d, 0x4c, 0x24, 0x20, // lea r9,[rsp+32]
+        0xff, 0xd0, // call rax
+        0x83, 0xf8, 0xff, 0x75, 0, // -1 cancels creation
+    ]);
+    let created = code.len() - 1;
+    code.extend_from_slice(&[0x48, 0x89, 0xd9]); // mov rcx,rbx
+    append_syscall(&mut code, libwxeui::DESTROY);
+    code.extend_from_slice(&[0x31, 0xdb]); // return NULL
+    for j in [builtin, created] {
+        code[j] = (code.len() - j - 1) as u8;
+    }
+    code.extend_from_slice(&[
+        0x48, 0x89, 0xd8, // mov rax,rbx
+        0x48, 0x83, 0xc4, 0x70, 0x5b, 0xc3,
+    ]);
+    code
+}
+
+fn destroy_window_stub() -> Vec<u8> {
+    let mut code = vec![0x48, 0x89, 0x4c, 0x24, 0x08]; // save HWND
+    append_syscall(&mut code, libwxeui::DESTROY);
+    code.extend_from_slice(&[
+        0x48, 0x83, 0xf8, 1, 0x77, 1, 0xc3, // 0=failed, 1=built-in
+        0x48, 0x8b, 0x4c, 0x24, 0x08, // mov rcx,[rsp+8]
+        0xba, 2, 0, 0, 0, // WM_DESTROY
+        0x45, 0x31, 0xc0, 0x45, 0x31, 0xc9,
+        0x48, 0x83, 0xec, 0x28, 0xff, 0xd0, 0x48, 0x83, 0xc4, 0x28,
+        0xb8, 1, 0, 0, 0, 0xc3,
+    ]);
+    code
+}
+
+/// SendMessage is synchronous. Tail-call the user procedure for the
+/// registered HWND and let the native host handle built-in controls.
+fn send_message_stub(id: u32) -> Vec<u8> {
+    let mut code = vec![0x48, 0x89, 0x4c, 0x24, 0x08];
+    append_syscall(&mut code, libwxeui::GET_WINDOW);
+    code.extend_from_slice(&[
+        0x48, 0x8b, 0x4c, 0x24, 0x08, // restore rcx
+        0x48, 0x85, 0xc0, 0x74, 0x02, 0xff, 0xe0, // jmp rax if nonzero
+    ]);
+    // EDITSTREAM.pfnCallback must run in user mode. Only intercept
+    // stream messages after ruling out a registered window procedure.
+    code.extend_from_slice(&[0x81, 0xfa, 0x49, 0x04, 0, 0]); // EM_STREAMIN
+    let input = code.len();
+    code.extend_from_slice(&[0x74, 0, 0x81, 0xfa, 0x4a, 0x04, 0, 0]); // EM_STREAMOUT
+    let output = code.len();
+    code.extend_from_slice(&[0x74, 0]);
+    append_syscall(&mut code, id);
+    code.push(0xc3);
+    let stream = code.len();
+    patch_rel8(&mut code, input, stream);
+    patch_rel8(&mut code, output, stream);
+    code.extend_from_slice(&crt_leaf("edit_stream"));
+    code
+}
+
+/// Keep the Win64 callback in ring 3. Save MSG in the caller's home
+/// space across SYSCALL, then tail-call WNDPROC(hwnd, msg, wParam, lParam).
+fn dispatch_message_stub() -> Vec<u8> {
+    let mut code = vec![0x48, 0x89, 0x4c, 0x24, 0x08]; // mov [rsp+8],rcx
+    append_syscall(&mut code, libwxeui::PROCEDURE);
+    code.extend_from_slice(&[
+        0x48, 0x85, 0xc0, 0x75, 0x01, 0xc3, // return if no handler
+        0x48, 0x8b, 0x4c, 0x24, 0x08, // mov rcx,[rsp+8]
+        0x4c, 0x8b, 0x49, 0x18, // mov r9,[rcx+24]
+        0x4c, 0x8b, 0x41, 0x10, // mov r8,[rcx+16]
+        0x8b, 0x51, 0x08, // mov edx,[rcx+8]
+        0x48, 0x8b, 0x09, // mov rcx,[rcx]
+        0xff, 0xe0, // jmp rax
+    ]);
+    code
 }
 
 fn raw_syscall_stub(id: u32) -> Vec<u8> {
@@ -556,6 +756,11 @@ fn append_status_bool_return(out: &mut Vec<u8>, stack_size: u8) {
 fn patch_rel8(out: &mut [u8], branch_pos: usize, target_pos: usize) {
     let rel = target_pos as isize - (branch_pos + 2) as isize;
     out[branch_pos + 1] = rel as i8 as u8;
+}
+
+fn read_teb_dword(offset: u8) -> Vec<u8> {
+    // mov eax, dword ptr gs:[offset]; ret
+    vec![0x65, 0x8B, 0x04, 0x25, offset, 0, 0, 0, 0xC3]
 }
 
 fn return_u32(value: u32) -> Vec<u8> {

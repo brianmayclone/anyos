@@ -38,6 +38,19 @@ impl Vm {
         // ── Object.prototype ──
         {
             let mut p = self.object_proto.borrow_mut();
+            let mut proto = Property::accessor(
+                Some(native_fn("get __proto__", |vm, _| {
+                    native_object::object_get_prototype_of(vm, &[vm.current_this.clone()])
+                })),
+                Some(native_fn("set __proto__", |vm, args| {
+                    if let Some(value @ (JsValue::Object(_) | JsValue::Function(_) | JsValue::Array(_) | JsValue::Null)) = args.first() {
+                        native_object::object_set_prototype_of(vm, &[vm.current_this.clone(), value.clone()]);
+                    }
+                    JsValue::Undefined
+                })),
+            );
+            proto.enumerable = false;
+            p.properties.insert("__proto__".into(), proto);
             p.set_hidden(
                 String::from("hasOwnProperty"),
                 native_fn_with_length("hasOwnProperty", native_object::object_has_own_property, 1),
@@ -236,6 +249,7 @@ impl Vm {
             p.properties.insert(
                 String::from(native_symbol::WELL_KNOWN_UNSCOPABLES),
                 crate::value::Property {
+                    order: 0,
                     value: unscopables,
                     writable: false,
                     enumerable: false,
@@ -512,6 +526,7 @@ impl Vm {
             p.properties.insert(
                 String::from("caller"),
                 Property {
+                    order: 0,
                     value: JsValue::Undefined,
                     writable: false,
                     enumerable: false,
@@ -523,6 +538,7 @@ impl Vm {
             p.properties.insert(
                 String::from("arguments"),
                 Property {
+                    order: 0,
                     value: JsValue::Undefined,
                     writable: false,
                     enumerable: false,
@@ -599,6 +615,13 @@ impl Vm {
         // ── TypedArray.prototype ──
         {
             let mut p = self.typed_array_proto.borrow_mut();
+            let values = native_fn_with_length("values", native_array::array_values, 0);
+            p.set_hidden("values".into(), values.clone());
+            p.set_hidden("@@iterator".into(), values.clone());
+            p.set_hidden(native_symbol::WELL_KNOWN_ITERATOR.into(), values);
+            p.set_hidden("sort".into(), native_fn("sort", native_typed_array::typed_array_sort));
+            p.set_hidden("map".into(), native_fn("map", native_typed_array::typed_array_map));
+            p.set_hidden("filter".into(), native_fn("filter", native_typed_array::typed_array_filter));
             p.prototype = Some(self.object_proto.clone());
             p.set(
                 String::from("set"),
@@ -645,6 +668,8 @@ impl Vm {
             "isFinite",
             native_fn("isFinite", native_globals::global_is_finite),
         );
+        self.set_global("escape",native_fn("escape",native_globals::global_escape));
+        self.set_global("unescape",native_fn("unescape",native_globals::global_unescape));
         self.set_global(
             "encodeURIComponent",
             native_fn(
@@ -965,6 +990,7 @@ impl Vm {
 
         // ── Date ──
         self.set_global("Date", native_ctor_fn("Date", native_date::ctor_date));
+        super::native_intl::install(self);
         self.init_date_statics();
 
         // ── Timers ──
@@ -1010,9 +1036,10 @@ impl Vm {
                 None,
             ),
         );
+        self.symbol_proto = Rc::new(RefCell::new(symbol_proto));
         symbol_ctor.set_property(
             String::from("prototype"),
-            JsValue::Object(Rc::new(RefCell::new(symbol_proto))),
+            JsValue::Object(self.symbol_proto.clone()),
         );
         self.set_global("Symbol", symbol_ctor);
 
@@ -1164,6 +1191,33 @@ impl Vm {
             "Float64Array",
             native_ctor_fn("Float64Array", native_typed_array::ctor_float64array),
         );
+
+        // All typed array constructors share the intrinsic %TypedArray%.
+        // A separate prototype for each width preserves instanceof checks.
+        let abstract_ctor = native_ctor_fn("TypedArray", |vm, _| {
+            vm.throw_native(vm.make_type_error("Abstract TypedArray constructor"));
+            JsValue::Undefined
+        });
+        if let JsValue::Function(base) = &abstract_ctor {
+            let mut base = base.borrow_mut();
+            base.prototype = Some(self.typed_array_proto.clone());
+            base.own_props.insert("prototype".into(), JsValue::Object(self.typed_array_proto.clone()));
+        }
+        for id in 0..=8 {
+            let kind = native_typed_array::TypedArrayKind::from_u8(id);
+            let constructor = self.get_global(kind.name());
+            if let JsValue::Function(f) = &constructor {
+                let mut f = f.borrow_mut();
+                f.object_proto = Some(abstract_ctor.clone());
+                if let Some(proto) = f.prototype.as_ref() {
+                    let mut proto = proto.borrow_mut();
+                    proto.prototype = Some(self.typed_array_proto.clone());
+                    proto.set_hidden("constructor".into(), constructor.clone());
+                }
+            }
+            constructor.set_property("from".into(), native_fn("from", native_typed_array::typed_array_from));
+            constructor.set_property("BYTES_PER_ELEMENT".into(), JsValue::Number(kind.bytes_per_element() as f64));
+        }
 
         // ── queueMicrotask ──
         self.set_global(
@@ -1764,6 +1818,32 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let chunk = compiler.compile_eval(&program);
 
+    run_global_chunk(vm, chunk, "eval")
+}
+
+/// Execute a classic script inserted by a running DOM callback. Unlike
+/// Vm::execute this retains the current step budget, outer stack, and
+/// pending microtasks. Errors are reported to the host, not thrown by the
+/// DOM insertion method. Script code does not inherit caller strictness.
+pub fn run_inserted_script(vm: &mut Vm, src: &str) -> Result<(), String> {
+    let mut parser = crate::parser::Parser::new(crate::lexer::Lexer::tokenize(src));
+    let program = parser.parse_program();
+    if let Some(message) = parser.errors.first() {
+        return Err(message.clone());
+    }
+    let chunk = crate::compiler::Compiler::new().compile(&program);
+    let outer = vm.last_exception.take();
+    let handler_depth = vm.try_handlers.len();
+    run_global_chunk(vm, chunk, "<script>");
+    vm.try_handlers.truncate(handler_depth);
+    let thrown = core::mem::replace(&mut vm.last_exception, outer);
+    match thrown {
+        Some(error) => Err(vm.describe_exception(&error)),
+        None => Ok(()),
+    }
+}
+
+fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> JsValue {
     // Run inline in the current VM. Browser pages also rely on indirect eval
     // (`(0, eval)(...)`) observing the global object as `this`; using the
     // configured `globalThis` here keeps generated bootstraps such as Google's
@@ -1779,7 +1859,7 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let result = vm.call_value(
         &JsValue::Function(alloc::rc::Rc::new(core::cell::RefCell::new(
             crate::value::JsFunction {
-                name: Some(String::from("eval")),
+                name: Some(String::from(name)),
                 params: alloc::vec::Vec::new(),
                 kind: crate::value::FnKind::Bytecode(alloc::rc::Rc::new(chunk)),
                 object_proto: None,

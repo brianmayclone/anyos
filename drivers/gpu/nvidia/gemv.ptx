@@ -1,0 +1,101 @@
+// One warp per row. Four warps per CTA. weights and input are read-only.
+// The last CTA can contain whole unused warps. In the FP32 tail lanes
+// without an input retain zero and still participate in the reduction.
+.version 8.7
+.target sm_120
+.address_size 64
+
+.visible .entry gemv(
+    .param .u64 weights,
+    .param .u64 input,
+    .param .u64 output,
+    .param .u32 cols,
+    .param .u32 rows,
+    .param .u32 encoding
+)
+.reqntid 128, 1, 1
+{
+    .reg .b64 %rd<11>;
+    .reg .b32 %r<16>;
+    .reg .f32 %f<6>;
+    .reg .b16 %half;
+    .reg .pred %p<6>;
+
+    ld.param.u64 %rd0, [weights];
+    ld.param.u64 %rd1, [input];
+    ld.param.u64 %rd2, [output];
+    ld.param.u32 %r0, [cols];
+    ld.param.u32 %r1, [rows];
+    ld.param.u32 %r2, [encoding];
+
+    mov.u32 %r3, %tid.x;
+    mov.u32 %r4, %ctaid.x;
+    shr.u32 %r5, %r3, 5;
+    mad.lo.u32 %r6, %r4, 4, %r5;
+    setp.ge.u32 %p0, %r6, %r1;
+    @%p0 exit;
+    and.b32 %r7, %r3, 31;
+    mov.f32 %f0, 0f00000000;
+    mul.wide.u32 %rd3, %r7, 4;
+    add.u64 %rd4, %rd1, %rd3;
+
+    setp.eq.u32 %p1, %r2, 2;
+    @%p1 bra.uni q8;
+    mad.lo.u32 %r8, %r6, %r0, %r7;
+    mul.wide.u32 %rd5, %r8, 4;
+    add.u64 %rd6, %rd0, %rd5;
+    mov.u32 %r9, %r7;
+    mov.u32 %r13, 0;
+fp32_loop:
+    setp.lt.u32 %p2, %r9, %r0;
+    @%p2 ld.global.f32 %f1, [%rd4];
+    @%p2 ld.global.f32 %f2, [%rd6];
+    @%p2 fma.rn.f32 %f0, %f1, %f2, %f0;
+    add.u64 %rd4, %rd4, 128;
+    add.u64 %rd6, %rd6, 128;
+    add.u32 %r9, %r9, 32;
+    add.u32 %r13, %r13, 32;
+    setp.lt.u32 %p5, %r13, %r0;
+    @%p5 bra.uni fp32_loop;
+    bra.uni reduce;
+
+q8:
+    // Each GGUF Q8_0 block is one little-endian half and 32 signed bytes.
+    // Block addresses have two-byte alignment, not four-byte alignment.
+    shr.u32 %r10, %r0, 5;
+    mul.lo.u32 %r11, %r6, %r10;
+    mul.wide.u32 %rd7, %r11, 34;
+    add.u64 %rd8, %rd0, %rd7;
+    cvt.u64.u32 %rd9, %r7;
+    add.u64 %rd6, %rd8, %rd9;
+q8_loop:
+    ld.global.f32 %f1, [%rd4];
+    ld.global.b16 %half, [%rd8];
+    ld.global.s8 %r12, [%rd6+2];
+    cvt.f32.f16 %f2, %half;
+    cvt.rn.f32.s32 %f3, %r12;
+    mul.rn.f32 %f4, %f2, %f3;
+    fma.rn.f32 %f0, %f1, %f4, %f0;
+    add.u64 %rd4, %rd4, 128;
+    add.u64 %rd8, %rd8, 34;
+    add.u64 %rd6, %rd6, 34;
+    sub.u32 %r10, %r10, 1;
+    setp.ne.u32 %p3, %r10, 0;
+    @%p3 bra.uni q8_loop;
+
+reduce:
+    shfl.sync.down.b32 %f5, %f0, 16, 31, 0xffffffff;
+    add.rn.f32 %f0, %f0, %f5;
+    shfl.sync.down.b32 %f5, %f0, 8, 31, 0xffffffff;
+    add.rn.f32 %f0, %f0, %f5;
+    shfl.sync.down.b32 %f5, %f0, 4, 31, 0xffffffff;
+    add.rn.f32 %f0, %f0, %f5;
+    shfl.sync.down.b32 %f5, %f0, 2, 31, 0xffffffff;
+    add.rn.f32 %f0, %f0, %f5;
+    shfl.sync.down.b32 %f5, %f0, 1, 31, 0xffffffff;
+    add.rn.f32 %f0, %f0, %f5;
+    setp.eq.u32 %p4, %r7, 0;
+    mad.wide.u32 %rd10, %r6, 4, %rd2;
+    @%p4 st.global.f32 [%rd10], %f0;
+    ret;
+}

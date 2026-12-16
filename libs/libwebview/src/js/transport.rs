@@ -1,0 +1,22 @@
+//! Data exchanged with the embedding HTTP client. This file is also
+//! compiled by Surf's standalone loopback test without the JS engine.
+use alloc::{string::String, vec::Vec};
+
+/// One validated, credential-free request. Transports must not follow redirects.
+pub struct ScriptRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub origin: Option<String>,
+    pub cross_origin: bool,
+    pub no_cors: bool,
+}
+
+#[derive(Default)]
+pub struct ScriptResponse {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}

@@ -97,10 +97,6 @@ pub fn sys_sigreturn(regs: &mut super::super::SyscallRegs) -> u32 {
 pub fn deliver_pending_signal_default() {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
-    if !crate::task::scheduler::current_has_pending_signal() {
-        return;
-    }
-
     let sig = match crate::task::scheduler::current_signal_dequeue() {
         Some(s) => s,
         None => return,
@@ -260,13 +256,8 @@ unsafe fn read_sigframe_reg(base: u64, idx: u64) -> u64 {
 pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, result: u64) -> u64 {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
-    if !crate::task::scheduler::current_has_pending_signal() {
+    let Some((sig, active_mask, old_blocked)) = crate::task::scheduler::linux_signal_for_return() else {
         return result;
-    }
-
-    let sig = match crate::task::scheduler::current_signal_dequeue() {
-        Some(s) => s,
-        None => return result,
     };
 
     let siginfo = crate::task::scheduler::current_signal_info(sig);
@@ -296,15 +287,24 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
     // Linux signal delivery must preserve the SysV x86_64 red zone. Shells
     // like dash can keep wait/job state there across a blocking wait4; placing
     // the rt frame directly below RSP corrupts that state before rt_sigreturn.
-    let signal_stack_top = regs.rsp.wrapping_sub(LINUX_X86_64_RED_ZONE_SIZE);
+    const SA_ONSTACK: u64 = 0x0800_0000;
+    let (alt_base, alt_size) = crate::task::scheduler::current_altstack(None);
+    let on_stack = regs.rsp.wrapping_sub(alt_base) < alt_size;
+    let switch = flags & SA_ONSTACK != 0 && alt_size != 0 && !on_stack;
+    let signal_stack_top = if switch {
+        alt_base + alt_size
+    } else {
+        regs.rsp.wrapping_sub(LINUX_X86_64_RED_ZONE_SIZE)
+    };
     let frame_base =
         ((signal_stack_top.wrapping_sub(LINUX_RT_SIGFRAME_SIZE)) & !0xf).wrapping_sub(8);
-    if !super::helpers::is_user_range_accessible(frame_base, LINUX_RT_SIGFRAME_SIZE) {
+    if ((switch || on_stack) && frame_base < alt_base)
+        || !super::helpers::is_user_range_accessible(frame_base, LINUX_RT_SIGFRAME_SIZE)
+    {
         super::sys_exit(128 + crate::ipc::signal::SIGSEGV);
         return result;
     }
 
-    let old_blocked = crate::task::scheduler::current_signal_get_blocked();
     unsafe {
         *((frame_base + LINUX_RT_SIGFRAME_PRETCODE_OFFSET) as *mut u64) = restorer;
         write_ucontext(
@@ -313,13 +313,17 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
             result,
             old_blocked,
         );
+        let uc_stack = frame_base + LINUX_UCONTEXT_OFFSET + 16;
+        *(uc_stack as *mut u64) = alt_base;
+        *((uc_stack + 8) as *mut u32) = if alt_size == 0 { 2 } else { on_stack as u32 };
+        *((uc_stack + 16) as *mut u64) = alt_size;
         write_siginfo(frame_base + LINUX_SIGINFO_OFFSET, sig, siginfo);
         *((frame_base + LINUX_RT_SIGFRAME_MAGIC_OFFSET) as *mut u64) = LINUX_RT_SIGFRAME_MAGIC;
         write_sigframe_regs(frame_base, regs, result);
         *((frame_base + LINUX_RT_SIGFRAME_BLOCKED_OFFSET) as *mut u64) = old_blocked as u64;
     }
 
-    let mut new_blocked = old_blocked | (mask as u32);
+    let mut new_blocked = active_mask | (mask as u32);
     if (flags & LINUX_SA_NODEFER) == 0 {
         new_blocked |= 1u32 << sig;
     }

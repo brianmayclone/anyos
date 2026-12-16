@@ -8,14 +8,14 @@
 //! extended register space, and 2.5 Gbps PHY. Register layout is mostly
 //! compatible with RTL8168 for basic operation.
 
+use super::rtl_ring::{Rings, RX_BUF_SIZE};
 use crate::drivers::pci::PciDevice;
 use crate::memory::address::PhysAddr;
-use crate::memory::{physical, virtual_mem};
+use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
-use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 // ── Register Offsets (RTL8125-specific) ─────────────────────────────────────
 // Mostly compatible with RTL8168, but some registers moved or extended.
@@ -57,45 +57,16 @@ const INT_TOK: u32 = 1 << 2;
 const INT_LINK_CHG: u32 = 1 << 5;
 const INT_RDU: u32 = 1 << 4;
 
-// Descriptor bits
-const TX_OWN: u32 = 1 << 31;
-const TX_EOR: u32 = 1 << 30;
-const TX_FS: u32 = 1 << 29;
-const TX_LS: u32 = 1 << 28;
-const RX_OWN: u32 = 1 << 31;
-const RX_EOR: u32 = 1 << 30;
 const PHY_LINK_STATUS: u32 = 1 << 1;
-
-const NUM_RX_DESC: usize = 256;
-const NUM_TX_DESC: usize = 256;
-const RX_BUF_SIZE: usize = 2048;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RtlDescriptor {
-    opts1: u32,
-    opts2: u32,
-    addr_lo: u32,
-    addr_hi: u32,
-}
+const DRIVER_NAME: &str = "Realtek RTL8125";
 
 struct Rtl8125 {
     mmio_base: u64,
     mac: [u8; 6],
-    rx_descs_phys: u64,
-    rx_descs_virt: u64,
-    rx_bufs_phys: [u64; NUM_RX_DESC],
-    rx_tail: u16,
-    tx_descs_phys: u64,
-    tx_descs_virt: u64,
-    tx_bufs_phys: [u64; NUM_TX_DESC],
-    tx_bufs_virt: [u64; NUM_TX_DESC],
-    tx_tail: u16,
-    rx_queue: VecDeque<Vec<u8>>,
-    irq: u8,
-    use_extended_regs: bool,
+    rings: Rings,
 }
 
+static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
 static RTL8125_STATE: Spinlock<Option<Rtl8125>> = Spinlock::new(None);
 
 #[inline(always)]
@@ -130,6 +101,14 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     if bar_phys == 0 {
         return false;
     }
+
+    if RTL8125_STATE.lock().is_some() {
+        return false;
+    }
+    let Some(rings) = Rings::allocate() else {
+        crate::serial_println!("  RTL8125: insufficient DMA memory");
+        return false;
+    };
 
     let cmd = crate::drivers::pci::pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
     crate::drivers::pci::pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x07);
@@ -176,36 +155,12 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         wr16(mmio_virt, REG_RMS, RX_BUF_SIZE as u16);
         wr8(mmio_virt, REG_MTPS, 0x3B);
 
-        // Allocate rings (same as RTL8168)
-        let rx_frame = physical::alloc_frame().expect("RTL8125: RX ring");
-        let rx_phys = rx_frame.as_u64();
-        core::ptr::write_bytes(rx_phys as *mut u8, 0, 4096);
-        let mut rx_bufs = [0u64; NUM_RX_DESC];
-        for i in 0..NUM_RX_DESC {
-            let f = physical::alloc_frame().expect("RTL8125: RX buf");
-            rx_bufs[i] = f.as_u64();
-            let desc = (rx_phys + (i * 16) as u64) as *mut RtlDescriptor;
-            (*desc).opts1 =
-                RX_OWN | if i == NUM_RX_DESC - 1 { RX_EOR } else { 0 } | RX_BUF_SIZE as u32;
-            (*desc).addr_lo = rx_bufs[i] as u32;
-            (*desc).addr_hi = (rx_bufs[i] >> 32) as u32;
+        // A live DMA ring must never be replaced while its device is armed.
+        let mut state = RTL8125_STATE.lock();
+        if state.is_some() {
+            return false;
         }
-
-        let tx_frame = physical::alloc_frame().expect("RTL8125: TX ring");
-        let tx_phys = tx_frame.as_u64();
-        core::ptr::write_bytes(tx_phys as *mut u8, 0, 4096);
-        let mut tx_bufs_phys = [0u64; NUM_TX_DESC];
-        let mut tx_bufs_virt = [0u64; NUM_TX_DESC];
-        for i in 0..NUM_TX_DESC {
-            let f = physical::alloc_frame().expect("RTL8125: TX buf");
-            tx_bufs_phys[i] = f.as_u64();
-            tx_bufs_virt[i] = f.as_u64();
-            let desc = (tx_phys + (i * 16) as u64) as *mut RtlDescriptor;
-            (*desc).opts1 = if i == NUM_TX_DESC - 1 { TX_EOR } else { 0 };
-            (*desc).addr_lo = tx_bufs_phys[i] as u32;
-            (*desc).addr_hi = (tx_bufs_phys[i] >> 32) as u32;
-        }
-
+        let (rx_phys, tx_phys) = rings.bases();
         wr32(mmio_virt, REG_RDSAR_LO, rx_phys as u32);
         wr32(mmio_virt, REG_RDSAR_HI, (rx_phys >> 32) as u32);
         wr32(mmio_virt, REG_TNPDS_LO, tx_phys as u32);
@@ -228,22 +183,13 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
 
         wr8(mmio_virt, REG_9346CR, 0x00); // Lock
 
-        *RTL8125_STATE.lock() = Some(Rtl8125 {
+        *state = Some(Rtl8125 {
             mmio_base: mmio_virt,
             mac,
-            rx_descs_phys: rx_phys,
-            rx_descs_virt: rx_phys,
-            rx_bufs_phys: rx_bufs,
-            rx_tail: 0,
-            tx_descs_phys: tx_phys,
-            tx_descs_virt: tx_phys,
-            tx_bufs_phys,
-            tx_bufs_virt,
-            tx_tail: 0,
-            rx_queue: VecDeque::new(),
-            irq,
-            use_extended_regs: false,
+            rings,
         });
+        IRQ_MMIO.store(mmio_virt, Ordering::Release);
+        drop(state);
 
         if irq > 0 && irq < 32 {
             crate::arch::x86::irq::register_irq(irq, rtl8125_irq);
@@ -261,88 +207,46 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
 }
 
 fn transmit(data: &[u8]) -> bool {
-    if data.is_empty() || data.len() > 1536 {
+    let mut state = RTL8125_STATE.lock();
+    let Some(rtl) = state.as_mut() else {
         return false;
-    }
-    let mut guard = RTL8125_STATE.lock();
-    let rtl = match guard.as_mut() {
-        Some(r) => r,
-        None => return false,
     };
-    let idx = rtl.tx_tail as usize;
-    let desc = unsafe { &mut *((rtl.tx_descs_virt + (idx * 16) as u64) as *mut RtlDescriptor) };
-    if desc.opts1 & TX_OWN != 0 {
+    if !rtl.rings.transmit(data) {
         return false;
     }
-    unsafe {
-        core::ptr::copy_nonoverlapping(data.as_ptr(), rtl.tx_bufs_virt[idx] as *mut u8, data.len());
-    }
-    desc.opts1 = TX_OWN
-        | TX_FS
-        | TX_LS
-        | if idx == NUM_TX_DESC - 1 { TX_EOR } else { 0 }
-        | data.len() as u32;
-    rtl.tx_tail = ((idx + 1) % NUM_TX_DESC) as u16;
-    unsafe {
-        wr8(rtl.mmio_base, REG_TPPOLL, 0x40);
-    }
+    unsafe { wr8(rtl.mmio_base, REG_TPPOLL, 0x40) };
     true
 }
 
-fn process_rx(rtl: &mut Rtl8125) {
-    for _ in 0..NUM_RX_DESC {
-        let idx = rtl.rx_tail as usize;
-        let desc = unsafe { &mut *((rtl.rx_descs_virt + (idx * 16) as u64) as *mut RtlDescriptor) };
-        if desc.opts1 & RX_OWN != 0 {
-            break;
-        }
-        let len = (desc.opts1 & 0x3FFF) as usize;
-        if len > 0 && len <= RX_BUF_SIZE {
-            let mut pkt = vec![0u8; len];
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    rtl.rx_bufs_phys[idx] as *const u8,
-                    pkt.as_mut_ptr(),
-                    len,
-                );
-            }
-            if rtl.rx_queue.len() < 1024 {
-                rtl.rx_queue.push_back(pkt);
-            }
-        }
-        desc.opts1 = RX_OWN | if idx == NUM_RX_DESC - 1 { RX_EOR } else { 0 } | RX_BUF_SIZE as u32;
-        rtl.rx_tail = ((idx + 1) % NUM_RX_DESC) as u16;
-    }
-}
-
-fn recv_packet() -> Option<Vec<u8>> {
-    RTL8125_STATE.lock().as_mut()?.rx_queue.pop_front()
-}
-
 fn rtl8125_irq(_irq: u8) {
-    if let Some(mut g) = RTL8125_STATE.try_lock() {
-        if let Some(rtl) = g.as_mut() {
-            let isr = unsafe { rd16(rtl.mmio_base, 0x3E) };
-            if isr != 0 {
-                unsafe {
-                    wr16(rtl.mmio_base, 0x3E, isr);
-                }
-                process_rx(rtl);
-            }
-        }
+    // Acknowledge the shared IRQ without acquiring the NIC lock. Only the
+    // selected interface may deliver frames, in the same order as polling.
+    let base = IRQ_MMIO.load(Ordering::Acquire);
+    if base == 0 {
+        return;
     }
-    while let Some(pkt) = recv_packet() {
-        crate::net::ethernet::handle_frame(&pkt);
+    let status = unsafe { rd16(base, 0x3E) };
+    if status == 0 || status == u16::MAX {
+        return;
+    }
+    unsafe { wr16(base, 0x3E, status) };
+    if status & (INT_ROK | INT_RDU) as u16 != 0 && super::is_primary_driver(DRIVER_NAME) {
+        crate::net::poll_primary_rx();
     }
 }
 
 struct Rtl8125Driver;
 impl super::NetworkDriver for Rtl8125Driver {
     fn name(&self) -> &str {
-        "Realtek RTL8125"
+        DRIVER_NAME
     }
     fn transmit(&mut self, data: &[u8]) -> bool {
         transmit(data)
+    }
+    fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
+        if let Some(rtl) = RTL8125_STATE.lock().as_mut() {
+            rtl.rings.poll(out);
+        }
     }
     fn get_mac(&self) -> [u8; 6] {
         RTL8125_STATE

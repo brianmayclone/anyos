@@ -99,10 +99,6 @@ struct SubBatch {
     fast_shadow_strength: f32,
     fast_shadow_texel_x: f32,
     fast_shadow_texel_y: f32,
-    fast_sun_x: f32,
-    fast_sun_y: f32,
-    fast_sun_z: f32,
-    fast_sun_brightness: f32,
     fast_mode: u32,
     use_fast_path: bool,
 
@@ -551,10 +547,6 @@ pub fn end_sub_batch(
                 shadow_strength,
                 shadow_texel_x,
                 shadow_texel_y,
-                sun_x,
-                sun_y,
-                sun_z,
-                sun_brightness,
             } => {
                 sb.use_fast_path = true;
                 sb.fast_mode = 2;
@@ -578,10 +570,6 @@ pub fn end_sub_batch(
                 };
                 sb.fast_shadow_texel_x = *shadow_texel_x;
                 sb.fast_shadow_texel_y = *shadow_texel_y;
-                sb.fast_sun_x = *sun_x;
-                sb.fast_sun_y = *sun_y;
-                sb.fast_sun_z = *sun_z;
-                sb.fast_sun_brightness = *sun_brightness;
             }
         }
     }
@@ -1088,9 +1076,12 @@ fn rasterize_tri_forger_band(
     let inv_w0c = 1.0 / w0_clip;
     let inv_w1c = 1.0 / w1_clip;
     let inv_w2c = 1.0 / w2_clip;
-    let v0_uv = [v0.varyings[0][0] * inv_w0c, v0.varyings[0][1] * inv_w0c];
-    let v1_uv = [v1.varyings[0][0] * inv_w1c, v1.varyings[0][1] * inv_w1c];
-    let v2_uv = [v2.varyings[0][0] * inv_w2c, v2.varyings[0][1] * inv_w2c];
+    let tile_u = (v0.varyings[0][0] * 5.0) as u32 as f32;
+    let tile_v = (v0.varyings[0][1] * 5.0) as u32 as f32;
+    let diffuse = v0.varyings[5][2];
+    let v0_uv = [v0.varyings[5][0] * inv_w0c, v0.varyings[5][1] * inv_w0c];
+    let v1_uv = [v1.varyings[5][0] * inv_w1c, v1.varyings[5][1] * inv_w1c];
+    let v2_uv = [v2.varyings[5][0] * inv_w2c, v2.varyings[5][1] * inv_w2c];
     let v0_light = v0.varyings[1][0] * inv_w0c;
     let v1_light = v1.varyings[1][0] * inv_w1c;
     let v2_light = v2.varyings[1][0] * inv_w2c;
@@ -1136,8 +1127,6 @@ fn rasterize_tri_forger_band(
     let fog_r255 = sb.fast_fog_r.clamp(0.0, 1.0) * 255.0;
     let fog_g255 = sb.fast_fog_g.clamp(0.0, 1.0) * 255.0;
     let fog_b255 = sb.fast_fog_b.clamp(0.0, 1.0) * 255.0;
-    let raytrace_materials = crate::cpu_raytrace_enabled();
-    let water_phase = 0.0;
 
     let mut a12 = s1[1] - s2[1];
     let mut b12 = s2[0] - s1[0];
@@ -1237,18 +1226,11 @@ fn rasterize_tri_forger_band(
                     let light = (bary0 * v0_light + bary1 * v1_light + bary2 * v2_light) * corr;
                     let dist = (bary0 * v0_dist + bary1 * v1_dist + bary2 * v2_dist) * corr;
                     let material = (bary0 * v0_mat + bary1 * v1_mat + bary2 * v2_mat) * corr;
-                    let u_f = u_raw - (u_raw as i32) as f32;
-                    let u_w = if u_f < 0.0 { u_f + 1.0 } else { u_f };
-                    let v_f = v_raw - (v_raw as i32) as f32;
-                    let v_w = if v_f < 0.0 { v_f + 1.0 } else { v_f };
+                    let u_w = raster::terrain_uv(tile_u, u_raw);
+                    let v_w = raster::terrain_uv(tile_v, v_raw);
                     let tx = ((u_w * tex_w_f) as i32).min(tex_w_max).max(0) as u32;
                     let ty = ((v_w * tex_h_f) as i32).min(tex_h_max).max(0) as u32;
                     let texel = unsafe { *tex_data.add((ty * tex_w + tx) as usize) };
-                    let tex_a = ((texel >> 24) & 0xFF) as u32;
-                    let tex_r = ((texel >> 16) & 0xFF) as f32;
-                    let tex_g = ((texel >> 8) & 0xFF) as f32;
-                    let tex_b = (texel & 0xFF) as f32;
-
                     let visibility = if sb.fast_shadow_strength > 0.001 {
                         let sh_x =
                             (bary0 * v0_shadow[0] + bary1 * v1_shadow[0] + bary2 * v2_shadow[0])
@@ -1275,52 +1257,16 @@ fn rasterize_tri_forger_band(
                             sh_z,
                             sh_w,
                             material,
+                            diffuse,
                         )
                     } else {
                         1.0
                     };
 
-                    let lit = light * visibility;
-                    let mut r = tex_r * lit;
-                    let mut g = tex_g * lit;
-                    let mut b = tex_b * lit;
-                    if raytrace_materials && material > 0.9 && tex_a < 220 {
-                        let shaded = raster::shade_forger_water(
-                            r,
-                            g,
-                            b,
-                            px,
-                            py,
-                            pool.fb_w,
-                            pool.fb_h,
-                            pool.color_ptr,
-                            pool.has_color,
-                            depth,
-                            u_raw,
-                            v_raw,
-                            fog_r255,
-                            fog_g255,
-                            fog_b255,
-                            sb.fast_sun_x,
-                            sb.fast_sun_y,
-                            sb.fast_sun_z,
-                            sb.fast_sun_brightness,
-                            water_phase,
-                        );
-                        r = shaded.0;
-                        g = shaded.1;
-                        b = shaded.2;
-                    }
-
-                    let fog_t =
-                        ((dist - sb.fast_fog_start) * sb.fast_fog_inv_range).clamp(0.0, 1.0);
-                    r = r + (fog_r255 - r) * fog_t;
-                    g = g + (fog_g255 - g) * fog_t;
-                    b = b + (fog_b255 - b) * fog_t;
-                    let color = 0xFF000000
-                        | ((r.min(255.0).max(0.0) as u32) << 16)
-                        | ((g.min(255.0).max(0.0) as u32) << 8)
-                        | (b.min(255.0).max(0.0) as u32);
+                    let color = raster::terrain_color(
+                        texel, light * visibility, (dist - sb.fast_fog_start) * sb.fast_fog_inv_range,
+                        [fog_r255, fog_g255, fog_b255],
+                    );
 
                     unsafe {
                         if sb.depth_mask && pool.has_depth {

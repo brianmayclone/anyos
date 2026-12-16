@@ -1,0 +1,8 @@
+[package]
+name = "libvideo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+dynlink = { path = "../dynlink" }

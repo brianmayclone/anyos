@@ -228,7 +228,7 @@ pub fn run() {
                     saved.width, saved.height, width, height
                 );
                 if anyos_std::ui::window::set_resolution(saved.width, saved.height) {
-                    desktop.handle_resolution_change(saved.width, saved.height);
+                    desktop.handle_resolution_change();
                     println!(
                         "compositor: resolution restored to {}x{}",
                         saved.width, saved.height
@@ -293,26 +293,16 @@ pub fn run() {
         println!("compositor: SW cursor (pos={},{})", splash_x, splash_y);
     }
 
-    for attempt in 0..3u32 {
-        desktop.compositor.damage_all();
-        desktop.compose();
-        desktop
-            .compositor
-            .gpu_cmds
-            .push([8, 0, 0, 0, 0, 0, 0, 0, 0]);
-        desktop.compositor.flush_gpu();
-        if attempt == 0 {
-            println!(
-                "compositor: desktop drawn ({}x{})",
-                desktop.screen_width, desktop.screen_height
-            );
-        } else {
-            println!("compositor: initial compose retry #{}", attempt);
-        }
-        if attempt < 2 {
-            anyos_std::process::sleep(50);
-        }
-    }
+    // Submit the first frame once. The render thread takes over below
+    // and the boot watchdog still covers a delayed display takeover.
+    desktop.compositor.damage_all();
+    desktop.compose();
+    desktop.compositor.gpu_cmds.push([8, 0, 0, 0, 0, 0, 0, 0, 0]);
+    desktop.compositor.flush_gpu();
+    println!(
+        "compositor: desktop drawn ({}x{})",
+        desktop.screen_width, desktop.screen_height
+    );
 
     let compositor_channel = ipc::evt_chan_create("compositor");
     let compositor_sub = ipc::evt_chan_subscribe(compositor_channel, 0);

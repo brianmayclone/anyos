@@ -92,6 +92,7 @@ fn alloc_cid() -> u16 {
 
 /// Open an L2CAP channel to a remote device.
 /// `handle` = HCI connection handle, `psm` = Protocol/Service Multiplexer.
+/// Returns zero when ACL transport or channel allocation is unavailable.
 pub fn connect(handle: u16, psm: u16) -> u16 {
     let local_cid = alloc_cid();
 
@@ -105,7 +106,12 @@ pub fn connect(handle: u16, psm: u16) -> u16 {
         rx_buf: Vec::new(),
     };
 
-    CHANNELS.lock().push(channel);
+    let mut channels = CHANNELS.lock();
+    if channels.len() >= MAX_CHANNELS || channels.try_reserve(1).is_err() {
+        return 0;
+    }
+    channels.push(channel);
+    drop(channels);
 
     // Send L2CAP Connect Request
     let mut req = [0u8; 12];
@@ -128,7 +134,12 @@ pub fn connect(handle: u16, psm: u16) -> u16 {
     req[10] = (local_cid & 0xFF) as u8;
     req[11] = (local_cid >> 8) as u8;
 
-    send_acl(handle, &req);
+    if send_acl(handle, &req).is_err() {
+        CHANNELS
+            .lock()
+            .retain(|ch| ch.local_cid != local_cid || ch.handle != handle);
+        return 0;
+    }
     crate::serial_println!(
         "  L2CAP: connect request PSM={:#06x} local_cid={}",
         psm,
@@ -230,7 +241,7 @@ fn process_signaling(handle: u16, data: &[u8]) {
                 rsp[9] = (dest_cid >> 8) as u8;
                 rsp[10] = (source_cid & 0xFF) as u8;
                 rsp[11] = (source_cid >> 8) as u8;
-                send_acl(handle, &rsp);
+                let _ = send_acl(handle, &rsp);
 
                 let mut channels = CHANNELS.lock();
                 channels.retain(|c| c.local_cid != dest_cid || c.handle != handle);
@@ -243,7 +254,7 @@ fn process_signaling(handle: u16, data: &[u8]) {
 }
 
 /// Send ACL data on a connection.
-fn send_acl(handle: u16, l2cap_data: &[u8]) {
+fn send_acl(handle: u16, l2cap_data: &[u8]) -> Result<(), &'static str> {
     // ACL header: Handle(2, with PB=0x20 first fragment) + Total Length(2)
     let mut pkt = alloc::vec![0u8; 4 + l2cap_data.len()];
     let handle_flags = handle | (0x02 << 12); // PB = 0b10 (first automatically-flushable)
@@ -253,5 +264,5 @@ fn send_acl(handle: u16, l2cap_data: &[u8]) {
     pkt[3] = (l2cap_data.len() >> 8) as u8;
     pkt[4..].copy_from_slice(l2cap_data);
 
-    super::usb_transport::send_acl(&pkt);
+    super::usb_transport::send_acl(&pkt)
 }

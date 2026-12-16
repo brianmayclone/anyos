@@ -39,10 +39,12 @@ pub(crate) const SYS_MMAP64: u32 = 631;
 pub(crate) const SYS_MUNMAP64: u32 = 632;
 pub(crate) const SYS_SWAPON: u32 = 633;
 pub(crate) const SYS_SWAPOFF: u32 = 634;
+pub(crate) const SYS_MMAP_PAGEABLE: u32 = 635;
 pub(crate) const SYS_LXE_SPAWN: u32 = 710;
 pub(crate) const SYS_WXE_SPAWN: u32 = 711;
 pub(crate) const SYS_KILL: u32 = 13;
 pub(crate) const SYS_SPAWN: u32 = 27;
+pub(crate) const SYS_SPAWN_STREAMS: u32 = 315;
 pub(crate) const SYS_DETACH: u32 = 314;
 pub(crate) const SYS_GETARGS: u32 = 28;
 pub(crate) const SYS_TRY_WAITPID: u32 = 29;
@@ -174,6 +176,7 @@ pub(crate) const SYS_SET_CRITICAL: u32 = 172;
 
 // Device / Pipe listing
 pub(crate) const SYS_DEVLIST: u32 = 16;
+pub(crate) const SYS_DEVIOCTL: u32 = 21;
 pub(crate) const SYS_PIPE_LIST: u32 = 180;
 
 // Environment variables

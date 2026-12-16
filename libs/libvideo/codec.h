@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: MIT
+ * anyOS video provider v1. All functions use the x86-64 C ABI. Decoders
+ * borrow the file until close. Returned frames are 0xFFRRGGBB in display
+ * order. A successful seek returns to a keyframe at or before the target.
+ */
+#include <stdint.h>
+typedef struct {
+    uint32_t width, height, fps_milli, reserved;
+    uint64_t duration_ms;
+} VideoInfo;
+/* The provider copies this descriptor, then calls read_at synchronously.
+ * Return bytes read, zero for EOF and a negative value for a read error. */
+typedef struct {
+    void *user;
+    uint64_t length;
+    int (*read_at)(void *user, uint64_t offset, uint8_t *dst, int capacity);
+} VideoSource;
+typedef struct {
+    uint32_t version, size;
+    void *(*open)(const VideoSource *source, VideoInfo *out);
+    /* 1 frame, 0 end of stream, negative on failure. */
+    int (*next)(void *, uint32_t *pixels, uint64_t capacity, uint64_t *pts_ms);
+    int (*seek)(void *, uint64_t ms);
+    void (*close)(void *);
+} VideoApi;
+const VideoApi *anyos_video_api(void);

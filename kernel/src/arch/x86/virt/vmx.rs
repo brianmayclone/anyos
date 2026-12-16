@@ -174,7 +174,7 @@ const IA32_SYSENTER_EIP: u32 = 0x176;
 
 // ── Per-CPU VMXON state ──────────────────────────────────────────────────
 
-const MAX_CPUS: usize = 64;
+use crate::arch::x86::smp::MAX_CPUS;
 static mut VMXON_REGIONS: [u64; MAX_CPUS] = [0; MAX_CPUS];
 static mut VMXON_ACTIVE: [bool; MAX_CPUS] = [false; MAX_CPUS];
 
@@ -289,7 +289,7 @@ pub fn global_init() {
 // ── Per-CPU init ─────────────────────────────────────────────────────────
 
 pub fn per_cpu_init() {
-    let cpu_id = crate::arch::x86::apic::lapic_id() as usize;
+    let cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
     if cpu_id >= MAX_CPUS {
         return;
     }

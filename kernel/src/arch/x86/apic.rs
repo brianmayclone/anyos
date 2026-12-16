@@ -214,42 +214,33 @@ pub fn eoi() {
     }
 }
 
+/// ICR_HIGH and ICR_LOW are a single command. A timer or wakeup IRQ
+/// issuing its own IPI in the middle must not replace the destination.
+fn send_command(target_apic_id: u8, command: u32) {
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    unsafe {
+        wait_icr_idle();
+        write(LAPIC_ICR_HIGH, (target_apic_id as u32) << 24);
+        write(LAPIC_ICR_LOW, command);
+        wait_icr_idle();
+    }
+    crate::arch::hal::restore_interrupt_state(saved);
+}
+
 /// Send an INIT IPI to a target processor.
 pub fn send_init(target_apic_id: u8) {
-    unsafe {
-        // Set target in ICR high
-        write(LAPIC_ICR_HIGH, (target_apic_id as u32) << 24);
-        // Send INIT, level-triggered, assert
-        write(LAPIC_ICR_LOW, ICR_INIT | ICR_LEVEL | ICR_ASSERT);
-
-        // Wait for delivery (poll delivery status bit)
-        wait_icr_idle();
-
-        // De-assert
-        write(LAPIC_ICR_HIGH, (target_apic_id as u32) << 24);
-        write(LAPIC_ICR_LOW, ICR_INIT | ICR_LEVEL | ICR_DEASSERT);
-        wait_icr_idle();
-    }
+    send_command(target_apic_id, ICR_INIT | ICR_LEVEL | ICR_ASSERT);
+    send_command(target_apic_id, ICR_INIT | ICR_LEVEL | ICR_DEASSERT);
 }
 
-/// Send a STARTUP IPI (SIPI) to a target processor.
-/// `vector_page` is the physical page number (0-255) of the AP trampoline.
-/// E.g., if trampoline is at 0x8000, vector_page = 0x08.
+/// Send a STARTUP IPI to the trampoline at physical address vector_page << 12.
 pub fn send_sipi(target_apic_id: u8, vector_page: u8) {
-    unsafe {
-        write(LAPIC_ICR_HIGH, (target_apic_id as u32) << 24);
-        write(LAPIC_ICR_LOW, ICR_STARTUP | vector_page as u32);
-        wait_icr_idle();
-    }
+    send_command(target_apic_id, ICR_STARTUP | vector_page as u32);
 }
 
-/// Send a generic IPI to a target processor.
+/// Send a fixed-delivery IPI to a physical xAPIC destination.
 pub fn send_ipi(target_apic_id: u8, vector: u8) {
-    unsafe {
-        write(LAPIC_ICR_HIGH, (target_apic_id as u32) << 24);
-        write(LAPIC_ICR_LOW, vector as u32); // fixed delivery
-        wait_icr_idle();
-    }
+    send_command(target_apic_id, vector as u32);
 }
 
 unsafe fn wait_icr_idle() {

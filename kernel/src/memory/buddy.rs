@@ -10,93 +10,41 @@
 //! * Built-in support for large physically-contiguous requests (DMA
 //!   buffers, GPU framebuffers).
 //!
-//! # Design choices
+//! # Design
 //!
-//! ## Single global zone (for now)
+//! Each physical zone owns its own fixed-size index and two bitmaps
+//! (managed and used). The index records free blocks at every order.
+//! Splitting and merging touch only these compact arrays, never the pages
+//! themselves. This keeps cold or host-swapped pages out of the IRQ-off
+//! critical section and prevents stale writes into free pages from changing
+//! allocator links. No operation needs heap storage.
 //!
-//! Linux's mm/page_alloc.c uses per-CPU page lists (PCP) for the
-//! lock-free hot path. That's a follow-up. This module provides the
-//! correct, well-tested foundation; PCP magazines go on top later.
-//!
-//! ## Intrusive free lists
-//!
-//! Each free block is at frame `f` and spans frames `[f, f + 2^order)`.
-//! Its first 4 bytes hold the frame index of the next free block at
-//! the same order, or `LINK_NIL` for the tail. We do NOT keep a
-//! separate `Vec<u32>` per order because:
-//!
-//!   * The buddy IS the physical-memory allocator. It cannot call
-//!     into the heap (which would need it). Intrusive lists live in
-//!     the freed pages themselves — zero allocation overhead.
-//!   * The link word is in the cache line we'll touch anyway when
-//!     the page gets allocated, so cache locality is excellent.
-//!
-//! Reading and writing the link word goes through `physmap::phys_to_virt`
-//! so the allocator works for every RAM page, not just identity-mapped
-//! low memory.
-//!
-//! ## Per-frame allocation order
-//!
-//! `order_of_alloc[frame]` records the order at which `frame` was
-//! allocated, set on `alloc_pages` and consulted by `free_frame()`
-//! so callers can free without remembering their order. 1 byte per
-//! frame — 4 MiB BSS at the 16 GiB ceiling, demand-faulted.
-//!
-//! ## Used bitmap
-//!
-//! 1 bit per frame indicating "buddy considers this frame allocated".
-//! Used by:
-//!
-//!   1. The merge step on free: read the buddy's bit without touching
-//!      the page itself (which may be allocated and contain real data).
-//!   2. `is_used()` queries from outside the allocator (deferred
-//!      reaper, audit code).
-//!   3. The audit walker: confirms the free-list lengths agree with
-//!      the bitmap.
-//!
-//! 2 MiB BSS at the 16 GiB ceiling.
-//!
-//! ## Robustness
-//!
-//! Every public entry point validates inputs and no-ops on garbage.
-//! Double-free is detected and dropped. Out-of-range frames are
-//! silently rejected. The internal split/merge code uses
-//! `debug_assert!` for invariants in debug builds and short-circuits
-//! defensively in release. An `audit()` helper walks every order and
-//! verifies the data structure's invariants.
+//! Multi-frame `alloc_pages` allocations are aligned to a pair of frames.
+//! One byte per pair records their order and rejects accidental partial
+//! frees. `alloc_contiguous` and individual allocations are always freed
+//! one frame at a time and need no updates to this table.
 
-use crate::memory::address::PhysAddr;
-use crate::memory::physmap;
 use crate::memory::FRAME_SIZE;
 
-/// Maximum supported physical memory. Two BuddyZone instances live
-/// in `static` storage (ZONE_DMA + ZONE_NORMAL in physical.rs);
-/// each carries a `[u8; MAX_FRAMES]` order map (16 MiB at the
-/// 16 GiB cap), a `[u8; MAX_FRAMES/8]` used bitmap (2 MiB), and a
-/// matching managed-frame bitmap (2 MiB).
-/// Two zones total ~40 MiB of `.data`, accommodated by the 64 MiB
-/// higher-half kernel mapping in `virtual_mem::init`.
-///
-/// Lifting this further (to 64 GiB or unbounded) requires moving
-/// the order map and bitmap off the static `.data` segment into
-/// heap-allocated arrays sized at runtime from the actual E820 /
-/// DTB extents. See `todos/buddy-no-cap.md` for the full plan.
-pub const MAX_MEMORY: usize = 16 * 1024 * 1024 * 1024;
+mod index;
+use index::FreeIndex;
+
+/// Capacity of one buddy arena. x86 indexes each GiB independently.
+#[cfg(target_arch="x86_64")]
+pub const MAX_MEMORY: usize = 1 << 30;
+#[cfg(not(target_arch="x86_64"))]
+pub const MAX_MEMORY: usize = 16 << 30;
 pub const MAX_FRAMES: usize = MAX_MEMORY / FRAME_SIZE;
 const BITMAP_BYTES: usize = MAX_FRAMES / 8;
 
 /// Largest order the allocator can produce.
 ///
-/// Block size at order `o` is `2^o` frames. order 12 = 16 MiB —
-/// covers any real contiguous request the kernel makes (largest
-/// historic case is ~8 MiB for 1080p ARGB framebuffer; order 11).
+/// An order-o block spans 2^o frames. With 4 KiB pages the largest
+/// contiguous allocation is 256 MiB.
 pub const MAX_ORDER: usize = 16;
 const NUM_ORDERS: usize = MAX_ORDER + 1;
-
-/// Sentinel for "no next link" in the intrusive free list. u32::MAX
-/// is reserved because no valid frame index can reach it (MAX_FRAMES
-/// is far below 2^32 for our 16 GiB cap).
-const LINK_NIL: u32 = u32::MAX;
+/// Interior pair of a multi-frame allocation, never independently freeable.
+const INTERIOR: u8 = u8::MAX;
 
 /// Compute the smallest order whose block (2^order frames) holds at
 /// least `n` frames.
@@ -143,24 +91,15 @@ pub struct BuddyZone {
     /// unregistered gaps must not be treated as free RAM by audit or
     /// defensive free paths.
     managed_bitmap: [u8; BITMAP_BYTES],
-    /// `order_of_alloc[frame]` is the order at which `frame` was
-    /// last returned from `alloc_pages` — only valid for the head
-    /// frame of a current allocation, garbage otherwise.
-    order_of_alloc: [u8; MAX_FRAMES],
-    /// Head of the intrusive free list per order. The list itself
-    /// lives in the freed pages: the first 4 bytes of a free block
-    /// are a `u32` (LINK_NIL for None) pointing at the next free
-    /// block of the same order.
-    free_list_heads: [u32; NUM_ORDERS],
-    /// Tail of the intrusive free list per order. Maintained so
-    /// `push_free_to_tail` is O(1); used during boot-time
-    /// region registration to preserve ascending-address order in
-    /// the free list. Runtime `free_pages` still pushes to the
-    /// head (cache-friendly LIFO for recently-freed blocks).
-    free_list_tails: [u32; NUM_ORDERS],
-    /// Number of free blocks per order. Kept in sync with the
-    /// intrusive lists for O(1) `audit` and diagnostic dumps without
-    /// walking the lists.
+    /// Zero for ordinary pages. Nonzero for a compound allocation
+    /// (head order or INTERIOR), one byte per pair of frames.
+    compound_order: [u8; MAX_FRAMES / 2],
+    /// Keep the lowest block at each order inline. Splitting a large
+    /// block then merging its buddies usually needs no index accesses.
+    first: [u32; NUM_ORDERS],
+    nonempty: u32,
+    overflow: FreeIndex,
+    /// Number of free blocks per order, for diagnostics and auditing.
     free_count: [u32; NUM_ORDERS],
 }
 
@@ -175,9 +114,10 @@ impl BuddyZone {
             total_frames: 0,
             used_bitmap: [0u8; BITMAP_BYTES],
             managed_bitmap: [0u8; BITMAP_BYTES],
-            order_of_alloc: [0u8; MAX_FRAMES],
-            free_list_heads: [LINK_NIL; NUM_ORDERS],
-            free_list_tails: [LINK_NIL; NUM_ORDERS],
+            compound_order: [0; MAX_FRAMES / 2],
+            first: [0; NUM_ORDERS],
+            nonempty: 0,
+            overflow: FreeIndex::new(),
             free_count: [0u32; NUM_ORDERS],
         }
     }
@@ -290,205 +230,50 @@ impl BuddyZone {
         }
     }
 
-    // ── Intrusive link accessors ────────────────────────────────────
-    //
-    // Free blocks are not heap allocations — they're physical pages
-    // we're keeping track of. Their first 4 bytes hold a u32 link
-    // word. Reading and writing it goes through physmap so we work
-    // for every RAM page, not just the low identity-map window.
-    //
-    // SAFETY notes for callers:
-    //   - frame must be currently free (sole owner of the page).
-    //   - physmap must be ready (asserted at first use; before
-    //     physmap is up, the buddy is not initialised either).
+    // ── Free blocks ─────────────────────────────────────────────────
 
-    #[inline]
-    fn link_ptr(&self, frame: usize) -> *mut u32 {
-        let phys = PhysAddr::new((frame * FRAME_SIZE) as u64);
-        // physmap_or_identity falls back to identity-map if physmap
-        // isn't ready yet; during normal operation physmap is up
-        // before any buddy use, so this returns the physmap virt.
-        physmap::phys_to_virt_or_identity(phys) as *mut u32
-    }
-
-    #[inline]
-    fn read_link(&self, frame: usize) -> u32 {
-        unsafe { core::ptr::read_volatile(self.link_ptr(frame)) }
-    }
-
-    #[inline]
-    fn write_link(&mut self, frame: usize, next: u32) {
-        unsafe { core::ptr::write_volatile(self.link_ptr(frame), next) }
-    }
-
-    // ── Free-list operations ────────────────────────────────────────
-
-    /// Push `frame` as a free block of `order` onto its list.
-    /// Marks the bitmap, writes the link, updates head + counts.
+    /// A split or merge only changes block geometry. The caller updates
+    /// the bitmap once for the exact range whose ownership changed.
     fn push_free(&mut self, frame: usize, order: usize) {
-        debug_assert!(order < NUM_ORDERS);
-        let count = 1usize << order;
-        let prev_head = self.free_list_heads[order];
-        // Order matters: clear bitmap first, write link, then
-        // publish via head store. A reader that observes a head
-        // value always sees the link already written.
-        self.mark_range_free(frame, count);
-        self.write_link(frame, prev_head);
-        self.free_list_heads[order] = frame as u32;
-        if self.free_list_tails[order] == LINK_NIL {
-            // List was empty — new block is also the tail.
-            self.free_list_tails[order] = frame as u32;
-        }
-        self.free_count[order] = self.free_count[order].saturating_add(1);
-        self.free_frames += count;
-    }
-
-    /// Push a free block at the TAIL of its order's list. Used by
-    /// `add_free_region` so that consecutive low→high inserts produce
-    /// an ascending-by-address free list — the head is the lowest
-    /// block, so subsequent allocations consistently return low
-    /// memory until the list drains. Low-identity callers are handled at the
-    /// physical allocator's zone-policy layer; keeping each zone internally
-    /// address-ordered makes that behaviour deterministic.
-    fn push_free_to_tail(&mut self, frame: usize, order: usize) {
-        debug_assert!(order < NUM_ORDERS);
-        let count = 1usize << order;
-        self.mark_range_free(frame, count);
-        // The new block has no successor — it's the new tail.
-        self.write_link(frame, LINK_NIL);
-        let prev_tail = self.free_list_tails[order];
-        if prev_tail == LINK_NIL {
-            // Empty list: new block is both head and tail.
-            self.free_list_heads[order] = frame as u32;
+        if self.free_count[order] == 0 {
+            self.first[order] = frame as u32;
+            self.nonempty |= 1 << order;
         } else {
-            // Non-empty: update old tail's link to point at the new
-            // block.
-            self.write_link(prev_tail as usize, frame as u32);
+            let previous = self.first[order] as usize;
+            self.first[order] = previous.min(frame) as u32;
+            self.overflow.insert(previous.max(frame), order);
         }
-        self.free_list_tails[order] = frame as u32;
-        self.free_count[order] = self.free_count[order].saturating_add(1);
-        self.free_frames += count;
+        self.free_count[order] += 1;
+        self.free_frames += 1 << order;
     }
 
-    /// Pop one block from the free list at `order`. Returns the
-    /// frame index, or `None` if the list is empty.
-    fn pop_free(&mut self, order: usize) -> Option<usize> {
-        debug_assert!(order < NUM_ORDERS);
-        let head = self.free_list_heads[order];
-        if head == LINK_NIL {
-            return None;
-        }
-        // Defense in depth: if the head got clobbered by an outside
-        // writer (the buddy zone's static occasionally takes a stray
-        // write — see todos for the open chase), refuse to walk the
-        // bogus pointer. Returning None here turns into a clean
-        // alloc failure at the caller instead of a page fault deep
-        // inside read_link's deref.
-        let frame_idx = head as usize;
-        if frame_idx >= MAX_FRAMES {
-            crate::serial_println!(
-                "[buddy] pop_free order={} head={:#x} out of range — dropping list",
-                order,
-                head
-            );
-            self.free_list_heads[order] = LINK_NIL;
-            self.free_list_tails[order] = LINK_NIL;
-            self.free_count[order] = 0;
-            return None;
-        }
-        let frame = frame_idx;
-        let next = self.read_link(frame);
-        self.free_list_heads[order] = next;
-        if next == LINK_NIL {
-            // List is now empty — clear the tail too.
-            self.free_list_tails[order] = LINK_NIL;
-        }
-        self.free_count[order] = self.free_count[order].saturating_sub(1);
-        let count = 1usize << order;
-        self.mark_range_used(frame, count);
-        self.free_frames -= count;
-        Some(frame)
-    }
-
-    /// Remove a *specific* frame from the free list at `order`. O(N)
-    /// in the list length; called from the merge path. In the
-    /// common case the buddy is at or near the head of its list
-    /// (it was just freed by an adjacent free), so the lookup is
-    /// effectively O(1).
-    ///
-    /// Bounded by `free_count[order]` to defend against a corrupted
-    /// link forming a cycle.
     fn remove_specific(&mut self, frame: usize, order: usize) -> bool {
-        debug_assert!(order < NUM_ORDERS);
-        let target = frame as u32;
-        let head = self.free_list_heads[order];
-        if head == LINK_NIL {
+        let n = self.free_count[order];
+        if n == 0 {
             return false;
         }
-        if head == target {
-            let next = self.read_link(frame);
-            self.free_list_heads[order] = next;
-            if next == LINK_NIL {
-                self.free_list_tails[order] = LINK_NIL;
-            }
-            self.free_count[order] = self.free_count[order].saturating_sub(1);
-            let count = 1usize << order;
-            self.mark_range_used(frame, count);
-            self.free_frames -= count;
-            return true;
-        }
-        let mut prev = head;
-        let mut steps_left = self.free_count[order] as u32;
-        while steps_left > 0 {
-            steps_left -= 1;
-            let cur = self.read_link(prev as usize);
-            if cur == LINK_NIL {
-                return false;
-            }
-            if cur == target {
-                let next = self.read_link(frame);
-                self.write_link(prev as usize, next);
-                if next == LINK_NIL {
-                    // We removed the tail. prev is now the new tail.
-                    self.free_list_tails[order] = prev;
+        if self.first[order] as usize == frame {
+            if n == 1 {
+                self.nonempty &= !(1 << order);
+            } else {
+                let next = self.overflow.first(order);
+                if !self.overflow.remove(next, order) {
+                    return false;
                 }
-                self.free_count[order] = self.free_count[order].saturating_sub(1);
-                let count = 1usize << order;
-                self.mark_range_used(frame, count);
-                self.free_frames -= count;
-                return true;
+                self.first[order] = next as u32;
             }
-            prev = cur;
-        }
-        false
-    }
-
-    /// True iff `frame` is currently the head of a free block of
-    /// exactly `order`. Walks that order's list.
-    fn is_free_head_at_order(&self, frame: usize, order: usize) -> bool {
-        if frame >= MAX_FRAMES {
+        } else if n == 1 || !self.overflow.remove(frame, order) {
             return false;
         }
-        if self.is_used(frame) {
-            return false;
-        }
-        let mut cur = self.free_list_heads[order];
-        let mut steps_left = self.free_count[order] as u32;
-        while cur != LINK_NIL && steps_left > 0 {
-            if cur as usize == frame {
-                return true;
-            }
-            cur = self.read_link(cur as usize);
-            steps_left -= 1;
-        }
-        false
+        self.free_count[order] -= 1;
+        self.free_frames -= 1 << order;
+        true
     }
 
     // ── Initialisation ──────────────────────────────────────────────
 
     /// Add a usable region `[start, end)` of frames. Splits it into
-    /// the largest power-of-two-aligned blocks that fit and pushes
-    /// each onto its order's free list.
+    /// the largest power-of-two-aligned blocks that fit.
     pub fn add_free_region(&mut self, start_frame: usize, end_frame: usize) {
         if end_frame <= start_frame || end_frame > MAX_FRAMES {
             return;
@@ -498,17 +283,7 @@ impl BuddyZone {
         }
         self.total_frames += end_frame - start_frame;
         self.mark_range_managed(start_frame, end_frame - start_frame);
-        // Walk the region low→high and append each natural
-        // power-of-two block to the TAIL of its order's free list.
-        // Tail-append preserves ascending-address order, so the
-        // head of every order's list is the lowest block in that
-        // order — and `pop_free` (which always pops the head) hands
-        // out low addresses until the list drains.
-        //
-        // Keep allocation order deterministic inside each zone. The physical
-        // allocator decides whether a caller needs low identity memory or may
-        // use any RAM frame; the buddy should then hand out the lowest suitable
-        // block in that zone.
+        self.mark_range_free(start_frame, end_frame - start_frame);
         let mut f = start_frame;
         while f < end_frame {
             let mut order = MAX_ORDER;
@@ -522,7 +297,7 @@ impl BuddyZone {
                 }
                 order -= 1;
             }
-            self.push_free_to_tail(f, order);
+            self.push_free(f, order);
             f += 1usize << order;
         }
     }
@@ -530,11 +305,11 @@ impl BuddyZone {
     /// Reserve a contiguous range of frames as already-allocated
     /// (kernel image, firmware tables, framebuffer ROM). Walks
     /// frame-by-frame; for each, locates the smallest free block
-    /// that contains it, removes that block from its free list,
+    /// that contains it, removes that block from its index,
     /// re-frees the other halves, and leaves the target frame
     /// marked used.
     pub fn reserve_range(&mut self, start_frame: usize, end_frame: usize) {
-        for f in start_frame..end_frame {
+        for f in start_frame..end_frame.min(MAX_FRAMES) {
             self.reserve_frame(f);
         }
     }
@@ -546,9 +321,6 @@ impl BuddyZone {
         }
         for o in 0..NUM_ORDERS {
             let head = frame & !((1usize << o) - 1);
-            if !self.is_free_head_at_order(head, o) {
-                continue;
-            }
             if !self.remove_specific(head, o) {
                 continue;
             }
@@ -567,11 +339,10 @@ impl BuddyZone {
                 }
             }
             debug_assert_eq!(block, frame);
+            self.mark_used_one(frame);
             return;
         }
-        // Frame wasn't in any free list — already reserved by some
-        // earlier path. Mark used defensively.
-        self.mark_used_one(frame);
+        debug_assert!(false, "managed free frame missing from index");
     }
 
     // ── Allocation ──────────────────────────────────────────────────
@@ -579,31 +350,45 @@ impl BuddyZone {
     /// Allocate `2^want_order` contiguous frames. Returns the
     /// starting frame, or `None` on OOM.
     pub fn alloc_pages(&mut self, want_order: usize) -> Option<usize> {
+        let frame = self.take_block(want_order)?;
+        if want_order > 0 {
+            let pair = frame >> 1;
+            self.compound_order[pair] = want_order as u8;
+            self.compound_order[pair + 1..pair + (1 << (want_order - 1))].fill(INTERIOR);
+        }
+        Some(frame)
+    }
+
+    fn take_block(&mut self, want_order: usize) -> Option<usize> {
         if want_order >= NUM_ORDERS {
             return None;
         }
-        let mut o = want_order;
-        while o < NUM_ORDERS && self.free_list_heads[o] == LINK_NIL {
-            o += 1;
-        }
-        if o >= NUM_ORDERS {
+        let available = self.nonempty & (u32::MAX << want_order);
+        if available == 0 {
             return None;
         }
-        let frame = self.pop_free(o)?;
+        let mut o = available.trailing_zeros() as usize;
+        let frame = self.first[o] as usize;
+        if !self.remove_specific(frame, o) {
+            return None;
+        }
         while o > want_order {
             o -= 1;
             let half = 1usize << o;
             let upper = frame + half;
             self.push_free(upper, o);
         }
-        // Record the order so a single-arg free can recover it.
-        self.order_of_alloc[frame] = want_order as u8;
+        if want_order == 0 {
+            self.mark_used_one(frame);
+        } else {
+            self.mark_range_used(frame, 1 << want_order);
+        }
         Some(frame)
     }
 
     #[inline]
     pub fn alloc_frame(&mut self) -> Option<usize> {
-        self.alloc_pages(0)
+        self.take_block(0)
     }
 
     /// Allocate exactly `count` physically-contiguous frames.
@@ -611,8 +396,8 @@ impl BuddyZone {
     /// Internally the buddy must grab a power-of-two block, but the public
     /// physical allocator has historically allowed callers to release a
     /// contiguous allocation one frame at a time via `free_frame()`. Preserve
-    /// that contract by returning unused tail frames immediately and recording
-    /// each returned frame as an order-0 allocation.
+    /// that contract by returning unused tail frames immediately and skipping
+    /// compound allocation bookkeeping.
     pub fn alloc_contiguous(&mut self, count: usize) -> Option<usize> {
         if count == 0 {
             return None;
@@ -622,13 +407,19 @@ impl BuddyZone {
         }
         let order = order_for(count);
         let block_count = 1usize << order;
-        let frame = self.alloc_pages(order)?;
-
-        for i in 0..count {
-            self.order_of_alloc[frame + i] = 0;
+        let frame = self.take_block(order)?;
+        // Return the unused suffix as aligned buddy blocks. Its left
+        // neighbour is allocated, so none can merge. Freeing each frame
+        // individually used to split/merge thousands of times under the
+        // zone spinlock (with interrupts disabled).
+        let mut offset = count;
+        if count < block_count {
+            self.mark_range_free(frame + count, block_count - count);
         }
-        for i in count..block_count {
-            self.free_pages(frame + i, 0);
+        while offset < block_count {
+            let tail_order = offset.trailing_zeros() as usize;
+            self.push_free(frame + offset, tail_order);
+            offset += 1 << tail_order;
         }
 
         Some(frame)
@@ -644,18 +435,17 @@ impl BuddyZone {
             return;
         }
         let count = 1usize << order;
-        if frame + count > MAX_FRAMES {
+        if frame & (count - 1) != 0
+            || !self.is_managed(frame)
+            || !self.is_used(frame)
+            || self.compound_order[frame >> 1] as usize != order
+        {
+            // Reject double frees, partial frees and wrong orders before
+            // changing the index. A valid compound head owns the whole run.
             return;
         }
-        for f in frame..(frame + count) {
-            if !self.is_managed(f) {
-                return;
-            }
-        }
-        if !self.is_used(frame) {
-            // Defensive: double-free or never-allocated frame.
-            // Drop instead of corrupting the lists.
-            return;
+        if order > 0 {
+            self.compound_order[frame >> 1..(frame + count) >> 1].fill(0);
         }
 
         let mut block = frame;
@@ -663,12 +453,6 @@ impl BuddyZone {
         while bo < MAX_ORDER {
             let buddy = block ^ (1usize << bo);
             if buddy + (1usize << bo) > self.address_frames {
-                break;
-            }
-            if self.is_used(buddy) {
-                break;
-            }
-            if !self.is_free_head_at_order(buddy, bo) {
                 break;
             }
             if !self.remove_specific(buddy, bo) {
@@ -679,76 +463,63 @@ impl BuddyZone {
             }
             bo += 1;
         }
+        if order == 0 {
+            self.mark_free_one(frame);
+        } else {
+            self.mark_range_free(frame, count);
+        }
         self.push_free(block, bo);
     }
 
-    /// Free a frame, recovering the order from `order_of_alloc`.
-    /// Wraps `free_pages`. Drops silently for double-free or
-    /// out-of-range — same as the legacy bitmap allocator.
+    /// A compound allocation can also be released by its head frame.
     pub fn free_frame(&mut self, frame: usize) {
-        if frame >= MAX_FRAMES || !self.is_managed(frame) || !self.is_used(frame) {
-            return;
+        if frame < MAX_FRAMES {
+            self.free_pages(frame, self.compound_order[frame >> 1] as usize);
         }
-        let order = self.order_of_alloc[frame] as usize;
-        let order = if order >= NUM_ORDERS { 0 } else { order };
-        self.free_pages(frame, order);
     }
 
     // ── Diagnostics ─────────────────────────────────────────────────
 
-    /// Walk every free list and verify invariants. Returns Err with
-    /// a static reason string on the first violation, Ok if every
-    /// list is consistent.
-    ///
-    /// Checks:
-    ///   - Recorded `free_count[o]` matches actual list length.
-    ///   - Each listed frame is marked free in the bitmap.
-    ///   - Each listed frame is properly aligned for its order.
-    ///   - No list extends past `address_frames`.
-    ///   - No cycles (bounded by `free_count` per list).
-    ///   - `sum(free_count[o] * 2^o) == free_frames`.
+    /// Compare the index with its summaries, per-order counters and both
+    /// ownership bitmaps. Called by tests, never on the hot path.
     pub fn audit(&self) -> Result<(), &'static str> {
         let mut total_free_frames = 0usize;
         for o in 0..NUM_ORDERS {
-            let mut count = 0u32;
-            let mut cur = self.free_list_heads[o];
-            let mut steps_left = (self.address_frames as u32).saturating_add(1);
-            while cur != LINK_NIL && steps_left > 0 {
-                let frame = cur as usize;
-                if frame >= self.address_frames {
-                    return Err("free list contains out-of-range frame");
-                }
-                let block_size = 1usize << o;
-                if (frame & (block_size - 1)) != 0 {
-                    return Err("free list contains misaligned frame");
-                }
-                if self.is_used(frame) {
-                    return Err("free list contains frame marked used");
-                }
+            let block_size = 1usize << o;
+            let check = |frame: usize| {
                 if frame + block_size > self.address_frames {
-                    return Err("free list block extends past end of memory");
+                    return Err("free block extends past end of memory");
                 }
-                count += 1;
-                steps_left -= 1;
-                cur = self.read_link(frame);
+                if (frame..frame + block_size).any(|f| !self.is_managed(f) || self.is_used(f)) {
+                    return Err("free block overlaps a hole or an allocated frame");
+                }
+                Ok(())
+            };
+            let first = self.first[o] as usize;
+            let visible = self.nonempty & (1 << o) != 0;
+            if visible {
+                if first & (block_size - 1) != 0 {
+                    return Err("misaligned free block");
+                }
+                check(first)?;
             }
-            if cur != LINK_NIL {
-                return Err("free list cycle detected");
-            }
+            let count = self.overflow.audit_order(o, |frame| {
+                if !visible || first >= frame {
+                    return Err("incorrect first free block");
+                }
+                check(frame)
+            })? + visible as u32;
             if count != self.free_count[o] {
-                return Err("free_count[order] disagrees with list length");
+                return Err("free_count[order] disagrees with index");
             }
-            total_free_frames += (count as usize) * (1usize << o);
+            total_free_frames += (count as usize) * block_size;
         }
         if total_free_frames != self.free_frames {
-            return Err("sum of free-list block sizes != free_frames");
+            return Err("sum of free block sizes != free_frames");
         }
-        let mut bitmap_free_frames = 0usize;
-        for frame in 0..self.address_frames {
-            if self.is_managed(frame) && !self.is_used(frame) {
-                bitmap_free_frames += 1;
-            }
-        }
+        let bitmap_free_frames = (0..self.address_frames)
+            .filter(|&frame| self.is_managed(frame) && !self.is_used(frame))
+            .count();
         if bitmap_free_frames != self.free_frames {
             return Err("bitmap free count != free_frames");
         }

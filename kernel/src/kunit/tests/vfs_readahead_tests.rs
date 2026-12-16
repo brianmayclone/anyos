@@ -16,6 +16,11 @@ use crate::kunit::{TestCase, TestContext, TestSuite};
 pub static SUITE: TestSuite = TestSuite {
     name: "vfs_readahead",
     cases: &[
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "block_readahead_ignores_backward_jumps",
+            run: test_block_readahead,
+        },
         TestCase {
             name: "memory_cap_scales_with_free_ram",
             run: test_memory_cap_scales_with_free_ram,
@@ -123,17 +128,24 @@ fn test_random_read_resets_window(ctx: &mut TestContext) {
     state.prefetched_until = EXFAT_READAHEAD_MIN_BYTES as u64 * 8;
 
     let decision = exfat_readahead_decision(state, READ_POS, 16 * 1024 * 1024, READ_LEN, cap);
-    ctx.expect_eq(
-        decision.state.window_bytes,
-        EXFAT_READAHEAD_MIN_BYTES,
-        "random read resets window to the minimum",
+    ctx.expect_eq(decision.state.window_bytes, 0, "jump resets the window");
+    ctx.expect_eq(decision.prefetch, None, "no speculative read after a jump");
+    ctx.expect_eq(decision.plan_len, READ_LEN, "only plan the requested bytes");
+
+    let next = exfat_readahead_decision(
+        decision.state, READ_POS + READ_LEN as u64, 16 * 1024 * 1024, READ_LEN, cap,
     );
-    ctx.expect_eq(
-        decision.prefetch,
-        Some(ExFatPrefetch {
-            offset: READ_POS + READ_LEN as u64,
-            len: EXFAT_READAHEAD_MIN_BYTES as usize,
-        }),
-        "random read starts prefetch at the new read end",
-    );
+    ctx.expect_eq(next.state.window_bytes, EXFAT_READAHEAD_MIN_BYTES, "resume on adjacent read");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn test_block_readahead(ctx: &mut TestContext) {
+    use crate::drivers::storage::read_ahead_window;
+    let previous = (64u64 << 32) | 1000;
+    let minimum = read_ahead_window(0, 0);
+    ctx.expect_eq(read_ahead_window(previous, 42), minimum, "backward jump");
+    ctx.expect_eq(read_ahead_window(previous, 1000), 128, "sequential access");
+    ctx.expect_eq(read_ahead_window(previous, 1008), 128, "small forward gap");
+    ctx.expect_eq(read_ahead_window(previous, 1009), minimum, "large gap");
+    ctx.expect_eq(read_ahead_window(u64::MAX, 1), minimum, "LBA wrap");
 }

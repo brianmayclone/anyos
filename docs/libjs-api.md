@@ -1,6 +1,8 @@
 # anyOS JavaScript Engine (libjs) API Reference
 
-The **libjs** crate is a complete `#![no_std]` ECMAScript-compatible JavaScript engine for anyOS. It includes a lexer/tokenizer, recursive descent parser (ES2020+ syntax), AST representation, bytecode compiler, and a stack-based virtual machine with prototype chains, closures, and async/await support.
+The **libjs** crate runs JavaScript in anyOS applications. It compiles source into bytecode and executes it in a stack VM. The engine includes closures, prototype lookup, promises and async functions. Support varies by language feature. The [library tests](../libs/libjs/tests/) cover selected cases and do not establish full ECMAScript conformance.
+
+The anyOS target uses `no_std`. The `host` feature supports library tests. [Surf](surf.md) uses [libwebview](libwebview-api.md) for DOM bindings and browser scheduling.
 
 **Crate:** `libjs` (version 0.1.0, edition 2021)
 **Location:** `libs/libjs/`
@@ -13,6 +15,7 @@ The **libjs** crate is a complete `#![no_std]` ECMAScript-compatible JavaScript 
 - [Command-Line Tool (jscript)](#command-line-tool-jscript)
 - [Getting Started](#getting-started)
 - [JsEngine -- High-Level API](#jsengine----high-level-api)
+- [Execution and profiling](#execution-and-profiling)
 - [JsValue -- Value Types](#jsvalue----value-types)
   - [Constructors](#constructors)
   - [Type Checks](#type-checks)
@@ -119,7 +122,7 @@ In addition to the standard libjs built-ins (`console.log`, `Math`, `JSON`, etc.
 ### Error Handling
 
 - If a file cannot be opened, jscript prints an error message to stdout and exits with code 1.
-- If the JavaScript source contains a syntax or runtime error, the engine returns `undefined` and any error output appears via `console.error()`.
+- The [CLI](../bin/jscript/src/main.rs) prints captured console output. An unhandled exception can produce `undefined` without a console message. Embedders should check `JsEngine::last_exception()`.
 
 ### Architecture
 
@@ -190,15 +193,22 @@ pub struct JsEngine { /* private */ }
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `new` | `() -> JsEngine` | Create a new engine with all built-ins initialized |
-| `eval` | `(&mut self, source: &str) -> JsValue` | Parse, compile, and execute JavaScript source; returns the result |
+| `eval` | `(&mut self, source: &str) -> JsValue` | Evaluate source with expression completion semantics |
+| `eval_named` | `(&mut self, source: &str, name: Option<&str>) -> JsValue` | Evaluate with a source name for stack traces |
+| `run_named` | `(&mut self, source: &str, name: Option<&str>) -> JsValue` | Execute a classic script with an optional source name |
+| `last_exception` | `(&self) -> Option<&JsValue>` | Inspect an unhandled exception, including a parse error |
+| `clear_last_exception` | `(&mut self)` | Clear the stored exception |
+| `has_pending_microtasks` | `(&self) -> bool` | Check whether the promise job queue still has work |
+| `register_module_source` | `(&mut self, specifier: &str, source: &str)` | Register source under an import specifier |
+| `register_module_object` | `(&mut self, specifier: &str, namespace: JsValue)` | Register a prebuilt module namespace |
 | `set_global` | `(&mut self, name: &str, value: JsValue)` | Set a global variable |
 | `get_global` | `(&mut self, name: &str) -> JsValue` | Get a global variable (returns `Undefined` if not found) |
 | `register_native` | `(&mut self, name: &str, func: fn(&mut Vm, &[JsValue]) -> JsValue)` | Register a Rust function as a global JS function |
 | `console_output` | `(&self) -> &[String]` | Get all `console.log`/`warn`/`error` output messages |
 | `clear_console` | `(&mut self)` | Clear accumulated console output |
-| `set_step_limit` | `(&mut self, limit: u64)` | Set max execution steps (default: 10,000,000); prevents infinite loops |
+| `set_step_limit` | `(&mut self, limit: u64)` | Opt into a periodically checked limit on logical VM steps |
 | `vm` | `(&mut self) -> &mut Vm` | Access the underlying VM directly |
-| `compile` | `(&self, source: &str) -> Chunk` | Compile JS source to bytecode without executing it |
+| `compile` | `(&self, source: &str) -> Chunk` | Compile a classic script without executing it |
 
 ### eval Pipeline
 
@@ -211,12 +221,23 @@ When you call `engine.eval(source)`, the engine runs four stages:
 
 ---
 
+## Execution and profiling
+
+The [engine entry points](../libs/libjs/src/lib.rs) distinguish expression results from script execution. Use `eval` or `eval_named` for a final expression value. For a reusable script, use `compile`, pass the resulting `Chunk` to `Vm::execute`, then read the script's output via globals or native callbacks. The low-level `compile` method does not report parser errors through `last_exception`. Check `Parser::errors` directly when assembling a custom pipeline.
+
+The [interpreter](../libs/libjs/src/vm/mod.rs) uses property caches, reusable call-frame storage and [guarded instruction sequences](../libs/libjs/src/vm/fusion.rs). Some numeric functions run through [precompiled Rust templates](../libs/libjs/src/vm/call/numeric.rs). JavaScript remains bytecode. The VM has no general machine-code JIT. Enable the `dispatch-profile` feature for optional per-VM counters. The [execution notes](../libs/libjs/EXECUTION.md) explain the guards, profiling commands and isolated timings.
+
+The embedding application supplies time and resolves resources. Module registration provides a source or namespace for a specifier. Network loading and URL resolution belong to the embedding layer. See [Surf's loading sequence](surf.md) for the browser integration.
+
+---
+
 ## JsValue -- Value Types
 
 All JavaScript values are represented by the `JsValue` enum. Objects, Arrays, and Functions use `Rc<RefCell<>>` for reference semantics -- cloning a `JsValue` only bumps the reference count, so mutations through one handle are visible through all others.
 
 ```rust
 pub enum JsValue {
+    Empty, // internal sentinel, including holes in array literals
     Undefined,
     Null,
     Bool(bool),
@@ -225,6 +246,7 @@ pub enum JsValue {
     Object(Rc<RefCell<JsObject>>),
     Array(Rc<RefCell<JsArray>>),
     Function(Rc<RefCell<JsFunction>>),
+    BigInt(JsBigInt),
 }
 ```
 
@@ -261,7 +283,7 @@ These follow ECMAScript abstract operation semantics:
 | `to_boolean` | `(&self) -> bool` | ToBoolean: `0`, `NaN`, `""`, `null`, `undefined` are false; objects/arrays/functions always true |
 | `to_number` | `(&self) -> f64` | ToNumber: `undefined`->NaN, `null`->0, `true`->1, strings parsed as float |
 | `to_js_string` | `(&self) -> String` | ToString: `[object Object]` for objects, comma-joined for arrays |
-| `type_of` | `(&self) -> &'static str` | typeof operator result: `"undefined"`, `"boolean"`, `"number"`, `"string"`, `"object"`, `"function"` |
+| `type_of` | `(&self) -> &'static str` | typeof operator result: `"undefined"`, `"boolean"`, `"number"`, `"bigint"`, `"symbol"`, `"string"`, `"object"`, `"function"` |
 
 Note: `type_of()` returns `"object"` for `Null` (matching the historical JS behavior).
 
@@ -286,7 +308,7 @@ Property access on arrays supports numeric index strings and `"length"`. Propert
 
 ## JsObject
 
-A JavaScript object (property map with prototype chain).
+The object stores a property map and a prototype link. The following structure excerpts show selected fields. See [value.rs](../libs/libjs/src/value.rs) for the complete definitions.
 
 ```rust
 pub struct JsObject {
@@ -295,6 +317,8 @@ pub struct JsObject {
     pub internal_tag: Option<String>,
     pub set_hook: Option<fn(*mut u8, &str, &JsValue)>,
     pub set_hook_data: *mut u8,
+    pub shape_id: u32,
+    // additional fields omitted
 }
 ```
 
@@ -312,17 +336,18 @@ pub struct JsObject {
 | `delete` | `(&mut self, key: &str) -> bool` | Delete a configurable property |
 | `keys` | `(&self) -> Vec<String>` | Get all enumerable own property names |
 
-The `set_hook` field allows host code to be notified when a property is set. This is used internally by built-in types (e.g., Proxy traps).
+`JsObject::set` calls the optional write hook. Use the VM's property operations when JavaScript getters or setters need to run. The raw object accessors cannot invoke user code. Avoid mutating the map directly because structural changes must update the shape and preserve creation order.
 
 ---
 
 ## JsArray
 
-A JavaScript array (indexed elements plus named properties).
+A JavaScript array has a logical length independent of its stored indices. [`Elements`](../libs/libjs/src/value/elements.rs) stores a contiguous run in a deque. An interior hole switches storage to a sparse ordered map. Both representations skip holes when enumerating indices. `JsValue::Undefined` is a present value, whereas `JsValue::Empty` in `from_vec` creates a hole.
 
 ```rust
 pub struct JsArray {
-    pub elements: Vec<JsValue>,
+    pub elements: Elements,
+    pub length: usize,
     pub properties: BTreeMap<String, Property>,
 }
 ```
@@ -334,9 +359,18 @@ pub struct JsArray {
 | `new` | `() -> JsArray` | Create an empty array |
 | `from_vec` | `(Vec<JsValue>) -> JsArray` | Create an array from existing elements |
 | `get` | `(&self, index: usize) -> JsValue` | Get element by index (returns `Undefined` if out of bounds) |
-| `set` | `(&mut self, index: usize, value: JsValue)` | Set element (auto-extends with `Undefined` if needed) |
+| `set` | `(&mut self, index: usize, value: JsValue)` | Set an index and extend the logical length, preserving gaps |
 | `push` | `(&mut self, value: JsValue)` | Append an element |
-| `len` | `(&self) -> usize` | Get element count |
+| `len` | `(&self) -> usize` | Read the logical length |
+| `count` | `(&self) -> usize` | Count stored entries |
+| `has` | `(&self, index: usize) -> bool` | Distinguish an entry from a hole |
+| `delete` | `(&mut self, index: usize) -> bool` | Remove an entry while preserving length |
+| `set_length` | `(&mut self, new_len: usize)` | Set logical length, truncating entries on shrink |
+| `iter_entries` | `(&self) -> impl Iterator<Item = (usize, &JsValue)>` | Visit stored entries in ascending index order |
+| `values_vec` | `(&self) -> Vec<JsValue>` | Collect present values only |
+| `to_dense_vec` | `(&self) -> Vec<JsValue>` | Materialize every index, filling holes with `Undefined` |
+
+For large sparse arrays prefer `iter_entries`. The raw methods operate on indexed storage. JavaScript access also considers descriptors and inherited properties. [Array tests](../libs/libjs/tests/array_storage.rs) exercise these distinctions.
 
 ---
 
@@ -350,7 +384,7 @@ pub struct JsFunction {
     pub params: Vec<String>,
     pub kind: FnKind,
     pub this_binding: Option<JsValue>,
-    pub upvalues: Vec<Rc<RefCell<JsValue>>>,
+    pub upvalues: Vec<Rc<CapturedCell>>,
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     pub own_props: BTreeMap<String, JsValue>,
 }
@@ -360,7 +394,7 @@ pub struct JsFunction {
 
 ```rust
 pub enum FnKind {
-    Bytecode(Chunk),
+    Bytecode(Rc<Chunk>),
     Native(fn(&mut Vm, &[JsValue]) -> JsValue),
 }
 ```
@@ -380,6 +414,9 @@ pub struct Property {
     pub writable: bool,
     pub enumerable: bool,
     pub configurable: bool,
+    pub getter: Option<JsValue>,
+    pub setter: Option<JsValue>,
+    // internal creation order omitted
 }
 ```
 
@@ -387,6 +424,7 @@ pub struct Property {
 
 | Method | writable | enumerable | configurable | Use case |
 |--------|----------|------------|--------------|----------|
+| `Property::accessor(getter, setter)` | via setter | true | true | Optional JavaScript getter and setter |
 | `Property::data(value)` | true | true | true | Normal properties |
 | `Property::readonly(value)` | false | true | false | Constants like `Math.PI` |
 | `Property::hidden(value)` | true | false | true | Internal/non-enumerable properties |
@@ -395,13 +433,13 @@ pub struct Property {
 
 ## Vm -- Virtual Machine
 
-The `Vm` is the low-level execution engine. You can use it directly for fine-grained control, or access it through `JsEngine::vm()`.
+The `Vm` is the low-level execution engine. Access it through `JsEngine::vm()` or construct it with `Vm::new()`. The following excerpt shows selected public fields.
 
 ```rust
 pub struct Vm {
     pub stack: Vec<JsValue>,
     pub frames: Vec<CallFrame>,
-    pub globals: JsObject,
+    pub globals: Rc<RefCell<JsObject>>,
     pub try_handlers: Vec<TryHandler>,
     pub console_output: Vec<String>,
     pub engine_log: Vec<String>,
@@ -430,6 +468,9 @@ pub struct Vm {
 | `register_native` | `(&mut self, name: &str, func: fn(&mut Vm, &[JsValue]) -> JsValue)` | Register a native function as a global |
 | `set_step_limit` | `(&mut self, limit: u64)` | Set maximum execution steps |
 | `run` | `(&mut self) -> JsValue` | Resume execution of current call frames |
+| `drain_microtasks` | `(&mut self)` | Process queued microtasks up to the per-drain limit |
+| `tick` | `(&mut self, dt_ms: u32) -> usize` | Advance standalone timers and return the number of callbacks fired |
+| `run_event_loop` | `(&mut self, max_rounds: u32)` | Run up to this many simulated 1 ms rounds, stopping early when idle |
 | `log_engine` | `(&mut self, msg: &str)` | Append a diagnostic message to `engine_log` |
 
 ### Notable Fields
@@ -437,7 +478,7 @@ pub struct Vm {
 - **`console_output`** -- Accumulated `console.log`/`warn`/`error` messages. Inspect after `eval()` to capture JS console output.
 - **`engine_log`** -- Internal diagnostic messages from the VM (initialization, errors, warnings).
 - **`userdata`** -- Raw pointer for host-provided context; can be set before calling native functions that need external state.
-- **`step_limit`** / **`steps`** -- Safety mechanism to abort runaway scripts. Default limit is 10,000,000 steps.
+- **`step_limit`** / **`steps`** -- The default limit is `u64::MAX`. A finite limit is polled every 1,024 logical steps. Exceeding it logs a warning and returns `Undefined` at a poll. This measures VM work and provides no wall-clock deadline.
 - **`*_proto`** fields -- Built-in prototype objects. You can extend these with additional methods.
 
 ### Helper Functions (module-level)
@@ -453,11 +494,12 @@ pub struct Vm {
 
 ### Chunk
 
-A compiled code block containing bytecode instructions and a constant pool.
+A compiled code block contains instructions, a constant pool, per-instruction caches, binding metadata and source mapping. The [Chunk definition](../libs/libjs/src/bytecode.rs) includes additional fields beyond this excerpt.
 
 ```rust
 pub struct Chunk {
     pub code: Vec<Op>,
+    pub inline_caches: Rc<RefCell<Vec<PropCache>>>,
     pub constants: Vec<Constant>,
     pub local_count: u16,
     pub param_count: u16,
@@ -480,7 +522,9 @@ pub struct Chunk {
 pub enum Constant {
     Number(f64),
     String(String),
-    Function(Chunk),   // nested function prototype
+    Function(Rc<Chunk>),   // nested function prototype
+    Template(JsValue),
+    BigInt(String),
 }
 ```
 
@@ -652,7 +696,7 @@ These are automatically available after creating a `JsEngine` or `Vm`.
 | `Promise.allSettled(iterable)` | Wait for all to settle |
 | `Promise.race(iterable)` | First to settle wins |
 
-Note: Since there is no event loop, `await` on a pending promise returns `undefined`. Fulfilled and rejected promises resolve immediately.
+`Vm::execute` drains queued microtasks after script execution. For `await`, the VM tries queued jobs and a bounded set of timer ticks. A pending promise can suspend an async function. Resolution or rejection then schedules its continuation. External work such as HTTP delivery still requires the embedding event loop. See the [VM implementation](../libs/libjs/src/vm/mod.rs) and [promise jobs](../libs/libjs/src/vm/native_promise.rs).
 
 ### Map and Set
 
@@ -681,12 +725,12 @@ Map and Set instances use internal tagged objects with standard methods (`get`, 
 
 | Function | Description |
 |----------|-------------|
-| `setTimeout(fn, ms)` | Schedule a function (executed immediately in the VM) |
+| `setTimeout(fn, ms)` | Queue a one-shot callback |
 | `setInterval(fn, ms)` | Schedule a repeating function |
 | `clearTimeout(id)` | Cancel a timeout |
 | `clearInterval(id)` | Cancel an interval |
 
-Note: Without an event loop, timers execute their callback once immediately upon creation.
+In standalone libjs, [`setTimeout` and `setInterval`](../libs/libjs/src/vm/native_timer.rs) register functions in the VM event loop. Embedders advance time with `vm.tick(dt_ms)` or `vm.run_event_loop(max_rounds)`. The CLI calls `eval` without a continuous timer pump. Browser embedders should use [WebView scheduling](libwebview-api.md#scheduling-and-rendering) instead.
 
 ### Symbol
 
@@ -734,7 +778,7 @@ Methods: `toString`
 
 ## Bytecode Instruction Reference
 
-The `Op` enum defines all bytecode instructions. They are grouped by category:
+The following tables cover common instructions. The [Op enum](../libs/libjs/src/bytecode.rs) defines the full set and its operand types.
 
 ### Stack Operations
 
@@ -768,7 +812,7 @@ The `Op` enum defines all bytecode instructions. They are grouped by category:
 | `Neg`, `Pos` | Unary minus, unary plus |
 | `BitAnd`, `BitOr`, `BitXor`, `BitNot` | Bitwise operators |
 | `Shl`, `Shr`, `UShr` | Shift operators |
-| `Inc`, `Dec` | Increment, decrement |
+| `Update { increment, postfix }` | Increment or decrement with the corresponding expression result |
 
 ### Comparison and Logical
 
@@ -936,11 +980,11 @@ use libjs::JsEngine;
 let mut engine = JsEngine::new();
 
 // Compile once
-let chunk = engine.compile("function square(n) { return n * n; } square(7);");
+let chunk = engine.compile("function square(n) { return n * n; } var answer = square(7);");
 
 // Execute the compiled bytecode
-let result = engine.vm().execute(chunk);
-assert_eq!(result.to_number(), 49.0);
+engine.vm().execute(chunk);
+assert_eq!(engine.get_global("answer").to_number(), 49.0);
 ```
 
 ### Capture Console Output
@@ -972,7 +1016,7 @@ use libjs::JsEngine;
 let mut engine = JsEngine::new();
 engine.set_step_limit(1000);
 
-// This will be aborted after 1000 VM steps
+// The first polling point above the configured limit aborts execution
 let result = engine.eval("while(true) {}");
 // result is Undefined (execution aborted)
 ```

@@ -134,6 +134,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_GPU_HAS_HW_CURSOR
         // GPU 3D acceleration — always allowed (contexts/surfaces are GPU-isolated)
         | syscall::SYS_GPU_3D_SUBMIT
+        | syscall::SYS_GPU_COMPUTE
         | syscall::SYS_GPU_3D_QUERY
         | syscall::SYS_GPU_3D_SYNC
         | syscall::SYS_GPU_3D_SURFACE_DMA
@@ -215,6 +216,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_IRQWAIT => CAP_DEVICE,
 
         // Process management
+        syscall::SYS_SPAWN_STREAMS => CAP_PROCESS | CAP_PIPE,
         syscall::SYS_SPAWN
         | syscall::SYS_LXE_SPAWN
         | syscall::SYS_WXE_SPAWN

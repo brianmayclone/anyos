@@ -1,0 +1,243 @@
+//! GOP/VBE 32-bit firmware scanout shared by AMD and NVIDIA display functions.
+//! The CPU aperture can be above 4 GiB, shared memory, or offset from a BAR.
+//! The display engine's device address cannot replace this physical address.
+//! Compute requires a distinct, verified engine for this exact PCI function.
+use super::native::{Adapter, Engine, Queue};
+use super::GpuDriver;
+use crate::drivers::framebuffer::FramebufferInfo;
+use crate::drivers::pci::PciDevice;
+use crate::memory::FRAME_SIZE;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use libgpu_abi::{
+    ComputeInfo, Gemv, WEIGHT_BUFFER_BIND, WEIGHT_BUFFER_FORMAT, WEIGHT_BUFFER_TARGET,
+};
+
+/// Optional vendor engine operating on the fixed, live firmware surface.
+/// The GPU lock serializes submissions. Each call waits for completion.
+pub(super) trait Blitter: Send {
+    fn ready(&self) -> bool;
+    fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool;
+    fn copy(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool;
+}
+
+struct FirmwareGpu {
+    queue: Queue,
+    blitter: Option<Box<dyn Blitter>>,
+    name: &'static str,
+    driver_type: &'static str,
+    fb_phys: u64,
+    modes: [(u32, u32); 1],
+    pitch: u32,
+    pages: usize,
+}
+
+impl FirmwareGpu {
+    fn from_firmware(
+        fb: &FramebufferInfo,
+        pci: &PciDevice,
+        name: &'static str,
+        driver_type: &'static str,
+    ) -> Option<Self> {
+        // Match the compositor mapping window and the kernel's lower-half
+        // identity map. The hardware pitch can include padding after each row.
+        let bytes = fb.pitch.checked_mul(fb.height)?;
+        if fb.width == 0
+            || bytes == 0
+            || bytes > 64 * 1024 * 1024
+            || fb.bpp != 32
+            || fb.pitch % 4 != 0
+            || fb.pitch < fb.width.checked_mul(4)?
+            || fb.addr == 0
+            || fb.addr % FRAME_SIZE as u64 != 0
+            || fb.addr.checked_add(bytes as u64)? > 1u64 << 47
+        {
+            return None;
+        }
+        let adapter = Adapter {
+            pci_id: pci.vendor_id as u32 | ((pci.device_id as u32) << 16),
+            location: u32::from_le_bytes([pci.bus, pci.device, pci.function, pci.revision_id]),
+        };
+        Some(Self {
+            name,
+            driver_type,
+            queue: Queue::new(adapter),
+            blitter: None,
+            fb_phys: fb.addr,
+            modes: [(fb.width, fb.height)],
+            pitch: fb.pitch,
+            pages: (bytes as usize).div_ceil(FRAME_SIZE),
+        })
+    }
+}
+
+impl GpuDriver for FirmwareGpu {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn driver_type_name(&self) -> &str {
+        self.driver_type
+    }
+
+    fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)> {
+        (bpp == 32 && (width, height) == self.modes[0]).then(|| self.get_mode())
+    }
+
+    fn get_mode(&self) -> (u32, u32, u32, u32) {
+        let (w, h) = self.modes[0];
+        // Preserve the legacy tuple without exposing a truncated low address.
+        (w, h, self.pitch, u32::try_from(self.fb_phys).unwrap_or(0))
+    }
+
+    fn supported_modes(&self) -> &[(u32, u32)] {
+        &self.modes
+    }
+
+    fn framebuffer_kernel_addr(&self) -> u64 {
+        self.fb_phys
+    }
+
+    fn framebuffer_pages(&self) -> Vec<u64> {
+        let mut pages = Vec::new();
+        if pages.try_reserve_exact(self.pages).is_ok() {
+            for i in 0..self.pages {
+                pages.push(self.fb_phys + (i * FRAME_SIZE) as u64);
+            }
+        }
+        pages
+    }
+
+    fn live_scanout(&self) -> bool {
+        true
+    }
+
+    fn has_accel(&self) -> bool {
+        self.blitter.as_ref().is_some_and(|b| b.ready())
+    }
+
+    fn accel_fill_rect(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool {
+        self.blitter
+            .as_mut()
+            .is_some_and(|b| b.fill(x, y, w, h, color))
+    }
+
+    fn accel_copy_rect(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool {
+        self.blitter
+            .as_mut()
+            .is_some_and(|b| b.copy(sx, sy, dx, dy, w, h))
+    }
+
+    fn compute_caps(&self) -> u32 {
+        self.queue.caps()
+    }
+
+    fn compute_info(&self) -> ComputeInfo {
+        self.queue.info()
+    }
+
+    fn attach_compute(&mut self, engine: Box<dyn Engine>) -> bool {
+        self.queue.attach(engine)
+    }
+
+    fn create_3d_resource(
+        &mut self,
+        target: u32,
+        format: u32,
+        bind: u32,
+        width: u32,
+        height: u32,
+        depth: u32,
+        array_size: u32,
+        last_level: u32,
+        nr_samples: u32,
+        flags: u32,
+    ) -> Option<u32> {
+        if (target, format, bind)
+            != (
+                WEIGHT_BUFFER_TARGET,
+                WEIGHT_BUFFER_FORMAT,
+                WEIGHT_BUFFER_BIND,
+            )
+            || (height, depth, array_size, last_level, nr_samples, flags) != (1, 1, 1, 0, 0, 0)
+        {
+            return None;
+        }
+        let owner = owner();
+        let id = self.queue.create(owner, width)?;
+        super::register_3d_owner(owner);
+        Some(id)
+    }
+
+    fn dma_surface_upload(&mut self, id: u32, data: &[u8], width: u32, height: u32) -> bool {
+        height == 1 && width as usize == data.len() && self.queue.upload(owner(), id, data)
+    }
+
+    // Compute inputs have no image readback path.
+    fn dma_texel_bytes(&mut self, _sid: u32) -> Option<usize> {
+        None
+    }
+
+    fn compute_gemv(&mut self, job: Gemv, input: &[u8], output: &mut [u8]) -> bool {
+        self.queue.dispatch(owner(), job, input, output)
+    }
+
+    fn destroy_3d_resource(&mut self, id: u32) -> bool {
+        self.queue.destroy(owner(), id)
+    }
+
+    fn release_3d_context(&mut self, owner: u64) {
+        self.queue.release(owner)
+    }
+}
+
+fn owner() -> u64 {
+    crate::memory::virtual_mem::current_cr3() & !0xfff
+}
+
+pub(super) fn register(
+    pci: &PciDevice,
+    name: &'static str,
+    driver_type: &'static str,
+    vendor: &str,
+) -> bool {
+    register_2d(pci, name, driver_type, vendor, |_, _| None)
+}
+
+pub(super) fn register_2d(
+    pci: &PciDevice,
+    name: &'static str,
+    driver_type: &'static str,
+    vendor: &str,
+    probe: fn(&PciDevice, &FramebufferInfo) -> Option<Box<dyn Blitter>>,
+) -> bool {
+    if super::is_available() {
+        return false;
+    }
+    let Some(fb) = crate::drivers::framebuffer::info() else {
+        return false;
+    };
+    let Some(mut gpu) = FirmwareGpu::from_firmware(fb, pci, name, driver_type) else {
+        crate::serial_println!("{}: no usable 32-bit firmware framebuffer", vendor);
+        return false;
+    };
+    gpu.blitter = probe(pci, fb);
+    let (width, height) = gpu.modes[0];
+    crate::serial_println!(
+        "[OK] {} {:#06x} firmware scanout {}x{} pitch={} fb={:#x} pages={} WC, {}",
+        vendor,
+        pci.device_id,
+        width,
+        height,
+        gpu.pitch,
+        gpu.fb_phys,
+        gpu.pages,
+        if gpu.has_accel() {
+            "2D copy/fill"
+        } else {
+            "CPU rendering"
+        }
+    );
+    super::register(Box::new(gpu));
+    true
+}

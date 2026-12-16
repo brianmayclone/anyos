@@ -18,6 +18,18 @@ use libconf_schema::{default_string, manifest, RegistryScope, ServiceSchema};
 // ── Dialog state (module-level statics) ──────────────────────────────
 
 static mut DIALOG_DISMISSED: bool = false;
+
+/// Only dismiss the active native file picker, never its owner.
+pub(crate) fn cancel_file_dialog(win_id: u32) -> bool {
+    unsafe {
+        if win_id == 0 || DIALOG_CARD_ID != win_id {
+            return false;
+        }
+        DIALOG_RESULT_LEN = 0;
+        DIALOG_DISMISSED = true;
+        true
+    }
+}
 static mut DIALOG_RESULT: [u8; 257] = [0; 257];
 static mut DIALOG_RESULT_LEN: usize = 0;
 static mut DIALOG_CURRENT_DIR: [u8; 257] = [0; 257];
@@ -950,6 +962,12 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8]) -> usize {
         ),
     };
 
+    // Leave room for the title bar and desktop dock on small displays.
+    let (mut screen_w, mut screen_h) = (0, 0);
+    crate::anyui_screen_size(&mut screen_w, &mut screen_h);
+    let dlg_w = dlg_w.min(screen_w.saturating_sub(40).max(480));
+    let dlg_h = dlg_h.min(screen_h.saturating_sub(172).max(320));
+
     // Initialize current directory from the process cwd.
     let cwd_len = init_dialog_dir();
     load_recent_places();
@@ -1622,6 +1640,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8]) -> usize {
     }
 
     // Destroy dialog window — auto-clears modal + removes all child controls
+    unsafe { DIALOG_CARD_ID = 0; }
     crate::anyui_destroy_window(dialog_win_id);
 
     unsafe { DIALOG_RESULT_LEN }

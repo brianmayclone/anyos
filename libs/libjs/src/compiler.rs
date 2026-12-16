@@ -100,6 +100,7 @@ struct Scope {
 
 struct Local {
     name: String,
+    reset_at_entry: bool,
     depth: u32,
     mutable: bool,
     starts_tdz: bool,
@@ -151,6 +152,7 @@ impl Scope {
         let idx = self.locals.len() as u16;
         self.locals.push(Local {
             name,
+            reset_at_entry: false,
             depth: self.scope_depth,
             mutable,
             starts_tdz,
@@ -309,7 +311,7 @@ impl Compiler {
         // Collect all names declared at global scope (for strict-mode checks).
         {
             let mut globals: Vec<String> = Vec::new();
-            Self::collect_var_names(&program.body, &mut globals);
+            Self::collect_var_names(&program.body, &mut globals, !self.is_strict, true);
             // Also add import/export names and built-in globals.
             for stmt in &program.body {
                 match stmt {
@@ -358,7 +360,7 @@ impl Compiler {
         // keep them in a private module scope.
         {
             let mut var_names: Vec<String> = Vec::new();
-            Self::collect_var_names(&program.body, &mut var_names);
+            Self::collect_var_names(&program.body, &mut var_names, !self.is_strict, true);
             for name in &var_names {
                 if self.top_level_bindings_global {
                     let ci = self.add_const(Constant::String(name.clone()));
@@ -498,7 +500,7 @@ impl Compiler {
                 Stmt::ClassDecl { name, .. } => {
                     if self.scope().resolve_local(name).is_none() {
                         self.scope_mut()
-                            .add_local_with_flags(name.clone(), false, true);
+                            .add_local_with_flags(name.clone(), true, true);
                     }
                 }
                 Stmt::Export(ExportDecl::Decl(inner)) => match inner.as_ref() {
@@ -525,7 +527,7 @@ impl Compiler {
                     Stmt::ClassDecl { name, .. } => {
                         if self.scope().resolve_local(name).is_none() {
                             self.scope_mut()
-                                .add_local_with_flags(name.clone(), false, true);
+                                .add_local_with_flags(name.clone(), true, true);
                         }
                     }
                     _ => {}
@@ -580,6 +582,7 @@ impl Compiler {
             }
             Stmt::Block(stmts) => {
                 self.begin_scope();
+                self.prepare_block_functions(stmts.iter());
                 self.compile_stmt_list_completion(stmts);
                 self.end_scope();
             }
@@ -830,13 +833,13 @@ impl Compiler {
     /// Collect all `var`-declared names from a statement list (for hoisting).
     /// Recurses into blocks, if/else, for, while, switch, try/catch etc.
     /// Does NOT recurse into nested function bodies (they have their own scope).
-    fn collect_var_names(stmts: &[Stmt], out: &mut Vec<String>) {
+    fn collect_var_names(stmts: &[Stmt], out: &mut Vec<String>, sloppy: bool, outer: bool) {
         for stmt in stmts {
-            Self::collect_var_names_stmt(stmt, out);
+            Self::collect_var_names_stmt(stmt, out, sloppy, outer);
         }
     }
 
-    fn collect_var_names_stmt(stmt: &Stmt, out: &mut Vec<String>) {
+    fn collect_var_names_stmt(stmt: &Stmt, out: &mut Vec<String>, sloppy: bool, outer: bool) {
         match stmt {
             Stmt::VarDecl { kind, decls } if *kind == VarKind::Var => {
                 for decl in decls {
@@ -844,26 +847,31 @@ impl Compiler {
                 }
             }
             // Function declarations are also hoisted (ES2023 §10.2.11 step 28).
-            Stmt::FunctionDecl { name, .. } => {
+            Stmt::FunctionDecl {
+                name,
+                is_async,
+                is_generator,
+                ..
+            } if outer || (sloppy && !*is_async && !*is_generator) => {
                 if !out.contains(name) {
                     out.push(name.clone());
                 }
             }
             Stmt::Block(stmts) => {
-                Self::collect_var_names(stmts, out);
+                Self::collect_var_names(stmts, out, sloppy, false);
             }
             Stmt::If {
                 consequent,
                 alternate,
                 ..
             } => {
-                Self::collect_var_names_stmt(consequent, out);
+                Self::collect_var_names_stmt(consequent, out, sloppy, false);
                 if let Some(alt) = alternate {
-                    Self::collect_var_names_stmt(alt, out);
+                    Self::collect_var_names_stmt(alt, out, sloppy, false);
                 }
             }
             Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
-                Self::collect_var_names_stmt(body, out);
+                Self::collect_var_names_stmt(body, out, sloppy, false);
             }
             Stmt::For { init, body, .. } => {
                 if let Some(init) = init {
@@ -875,7 +883,7 @@ impl Compiler {
                         }
                     }
                 }
-                Self::collect_var_names_stmt(body, out);
+                Self::collect_var_names_stmt(body, out, sloppy, false);
             }
             Stmt::ForIn { left, body, .. } | Stmt::ForOf { left, body, .. } => {
                 if let ForInit::VarDecl { kind, decls } = left.as_ref() {
@@ -885,11 +893,11 @@ impl Compiler {
                         }
                     }
                 }
-                Self::collect_var_names_stmt(body, out);
+                Self::collect_var_names_stmt(body, out, sloppy, false);
             }
             Stmt::Switch { cases, .. } => {
                 for case in cases {
-                    Self::collect_var_names(&case.consequent, out);
+                    Self::collect_var_names(&case.consequent, out, sloppy, false);
                 }
             }
             Stmt::Try {
@@ -897,16 +905,16 @@ impl Compiler {
                 catch,
                 finally,
             } => {
-                Self::collect_var_names(block, out);
+                Self::collect_var_names(block, out, sloppy, false);
                 if let Some(c) = catch {
-                    Self::collect_var_names(&c.body, out);
+                    Self::collect_var_names(&c.body, out, sloppy, false);
                 }
                 if let Some(f) = finally {
-                    Self::collect_var_names(f, out);
+                    Self::collect_var_names(f, out, sloppy, false);
                 }
             }
             Stmt::Labeled { body, .. } | Stmt::With { body, .. } => {
-                Self::collect_var_names_stmt(body, out);
+                Self::collect_var_names_stmt(body, out, sloppy, false);
             }
             // Function declarations are hoisted separately (already handled).
             // Do NOT recurse into function bodies.
@@ -1055,39 +1063,86 @@ impl Compiler {
         }
     }
 
-    /// Emit a store for `name` (leaves value on stack, used for assignment expressions).
+    /// Store opcodes peek at the operand. The value is already the
+    /// assignment result, including after a logical assignment.
     fn emit_store_name(&mut self, name: &str) {
-        if self.with_depth > 0 {
-            // Record captured upvalues even though the actual write uses the
-            // dynamic with/local/upvalue/global StoreName path.
-            let _ = self.resolve_name(name);
-            let ci = self.add_const(Constant::String(name.to_string()));
-            self.emit(Op::Dup);
-            self.emit(Op::StoreName(ci));
-            self.emit(Op::Pop);
+        // Resolve even under with: closures must capture the outer binding.
+        let binding = self.resolve_name(name);
+        let store = if self.with_depth > 0 {
+            Op::StoreName(self.add_const(Constant::String(name.to_string())))
+        } else {
+            match binding {
+                NameLookup::Local(slot) => Op::StoreLocal(slot),
+                NameLookup::Upvalue(idx) => Op::StoreUpvalue(idx),
+                NameLookup::Global => {
+                    Op::StoreGlobal(self.add_const(Constant::String(name.to_string())))
+                }
+            }
+        };
+        self.emit(store);
+    }
+
+    // ── Statements ──
+
+    /// BlockDeclarationInstantiation. Allocate every directly declared name
+    /// before creating any closure, including lexical bindings referenced by
+    /// a function declared later in the block. Each entry creates fresh cells.
+    fn prepare_block_functions<'a>(&mut self, stmts: impl Iterator<Item = &'a Stmt> + Clone) {
+        if !stmts
+            .clone()
+            .any(|s| matches!(s, Stmt::FunctionDecl { .. }))
+        {
             return;
         }
-        match self.resolve_name(name) {
-            NameLookup::Local(slot) => {
-                self.emit(Op::Dup);
-                self.emit(Op::StoreLocal(slot));
-                self.emit(Op::Pop);
+        for stmt in stmts.clone() {
+            let mut names = Vec::new();
+            let mutable = match stmt {
+                Stmt::FunctionDecl { name, .. } | Stmt::ClassDecl { name, .. } => {
+                    names.push(name.clone());
+                    true
+                }
+                Stmt::VarDecl { kind, decls } if *kind != VarKind::Var => {
+                    for decl in decls {
+                        Self::collect_pattern_names(&decl.name, &mut names);
+                    }
+                    *kind != VarKind::Const
+                }
+                _ => continue,
+            };
+            for name in names {
+                if self.scope().resolve_local_at_current_depth(&name).is_none() {
+                    let slot = self.scope_mut().add_local_with_flags(name, mutable, true);
+                    self.scope_mut().locals[slot as usize].reset_at_entry = true;
+                    self.emit(Op::ResetLocal(slot));
+                }
             }
-            NameLookup::Upvalue(idx) => {
-                self.emit(Op::Dup);
-                self.emit(Op::StoreUpvalue(idx));
-                self.emit(Op::Pop);
-            }
-            NameLookup::Global => {
-                let ci = self.add_const(Constant::String(name.to_string()));
-                self.emit(Op::Dup);
-                self.emit(Op::StoreGlobal(ci));
-                self.emit(Op::Pop);
+        }
+        for stmt in stmts {
+            if let Stmt::FunctionDecl {
+                name,
+                params,
+                body,
+                is_async,
+                is_generator,
+            } = stmt
+            {
+                if let Some(slot) = self.scope().resolve_local_at_current_depth(name) {
+                    self.compile_function_gen(Some(name), params, body, *is_async, *is_generator);
+                    self.emit(Op::InitLocal(slot));
+                    self.emit(Op::Pop);
+                }
             }
         }
     }
 
-    // ── Statements ──
+    fn compile_statement_block(&mut self, stmts: &[Stmt]) {
+        self.begin_scope();
+        self.prepare_block_functions(stmts.iter());
+        for stmt in stmts {
+            self.compile_stmt(stmt);
+        }
+        self.end_scope();
+    }
 
     fn compile_stmt(&mut self, stmt: &Stmt) {
         match stmt {
@@ -1116,13 +1171,7 @@ impl Compiler {
                     self.compile_var_decl(decl, is_global, is_var, *kind == VarKind::Const);
                 }
             }
-            Stmt::Block(stmts) => {
-                self.begin_scope();
-                for s in stmts {
-                    self.compile_stmt(s);
-                }
-                self.end_scope();
-            }
+            Stmt::Block(stmts) => self.compile_statement_block(stmts),
             Stmt::If {
                 condition,
                 consequent,
@@ -1302,10 +1351,9 @@ impl Compiler {
                 let finallies = self.scope().pending_finallies.clone();
                 self.scope_mut().pending_finallies.clear();
                 for fin in finallies.iter().rev() {
-                    for s in fin {
-                        self.compile_stmt(s);
-                    }
+                    self.compile_statement_block(fin);
                 }
+                self.scope_mut().pending_finallies = finallies;
                 self.emit(Op::Return);
             }
             Stmt::Break(ref label) => {
@@ -1396,7 +1444,28 @@ impl Compiler {
                 is_async,
                 is_generator,
             } => {
-                if self.is_global_scope() && self.top_level_bindings_global {
+                if let Some(slot) = self
+                    .scope()
+                    .resolve_local_at_current_depth(name)
+                    .filter(|&slot| self.scope().locals[slot as usize].reset_at_entry)
+                {
+                    // In non-strict classic scripts a simple block declaration
+                    // also updates its outer var when the declaration is reached.
+                    if !self.is_strict && !*is_async && !*is_generator {
+                        if self.is_global_scope() && self.top_level_bindings_global {
+                            let ci = self.add_const(Constant::String(name.clone()));
+                            self.emit(Op::LoadLocal(slot));
+                            self.emit(Op::StoreGlobal(ci));
+                            self.emit(Op::Pop);
+                        } else if let Some(outer) = self.scope().locals.iter().position(|binding| {
+                            binding.depth == 0 && !binding.starts_tdz && binding.name == *name
+                        }) {
+                            self.emit(Op::LoadLocal(slot));
+                            self.emit(Op::StoreLocal(outer as u16));
+                            self.emit(Op::Pop);
+                        }
+                    }
+                } else if self.is_global_scope() && self.top_level_bindings_global {
                     // At the global scope function declarations are global bindings.
                     self.compile_function_gen(Some(name), params, body, *is_async, *is_generator);
                     let ci = self.add_const(Constant::String(name.clone()));
@@ -1422,7 +1491,7 @@ impl Compiler {
                 super_class,
                 body,
             } => {
-                self.compile_class(Some(name), super_class, body, false);
+                self.compile_class(Some(name), super_class, body, true);
                 if self.is_global_scope() && self.top_level_bindings_global {
                     let ci = self.add_const(Constant::String(name.clone()));
                     self.emit(Op::StoreGlobal(ci));
@@ -1636,6 +1705,26 @@ impl Compiler {
         }
     }
 
+    /// Re-entering a block needs fresh bindings before evaluating its
+    /// initializers. An escaped closure must keep the previous iteration's
+    /// cells even if the compiler later reuses the same physical slots.
+    fn reset_block_bindings(&mut self, pattern: &Pattern) {
+        if self.scope().scope_depth == 0 {
+            return;
+        }
+        let mut names = Vec::new();
+        Self::collect_pattern_names(pattern, &mut names);
+        for name in names {
+            if let Some(slot) = self
+                .scope()
+                .resolve_local_at_current_depth(&name)
+                .filter(|&slot| !self.scope().locals[slot as usize].reset_at_entry)
+            {
+                self.emit(Op::ResetLocal(slot));
+            }
+        }
+    }
+
     fn compile_var_decl(
         &mut self,
         decl: &VarDeclarator,
@@ -1643,6 +1732,12 @@ impl Compiler {
         is_var: bool,
         is_const: bool,
     ) {
+        // A bare var declaration introduces a binding during hoisting.
+        // Executing it again must preserve a prior assignment, including
+        // through a closure captured before the declaration.
+        if is_var && decl.init.is_none() && matches!(decl.name, Pattern::Ident(_)) {
+            return;
+        }
         let prev = self.binding_is_global;
         self.binding_is_global = is_global_var;
         match &decl.name {
@@ -1668,6 +1763,13 @@ impl Compiler {
                 } else {
                     None
                 };
+                if self.scope().scope_depth > 0 {
+                    if let Some(slot) = prealloc_slot
+                        .filter(|&slot| !self.scope().locals[slot as usize].reset_at_entry)
+                    {
+                        self.emit(Op::ResetLocal(slot));
+                    }
+                }
                 if let Some(init) = &decl.init {
                     self.compile_expr_with_name(init, name);
                 } else {
@@ -1685,6 +1787,28 @@ impl Compiler {
                         self.bind_ident(&name_clone);
                     }
                 }
+            }
+            Pattern::Array(_) | Pattern::Object(_) if !is_global_var => {
+                // Hoisted closures already capture the lexical slots for
+                // these names. Creating a second slot would leave the
+                // captured one permanently uninitialized. Block bindings
+                // still need their own slots before compiling defaults.
+                if !is_var {
+                    let mut names = Vec::new();
+                    Self::collect_pattern_names(&decl.name, &mut names);
+                    for name in names {
+                        if self.scope().resolve_local_at_current_depth(&name).is_none() {
+                            self.scope_mut().add_local_with_flags(name, !is_const, true);
+                        }
+                    }
+                    self.reset_block_bindings(&decl.name);
+                }
+                if let Some(init) = &decl.init {
+                    self.compile_expr(init);
+                } else {
+                    self.emit(Op::LoadUndefined);
+                }
+                self.compile_pattern_binding_existing(&decl.name);
             }
             Pattern::Array(elements) => {
                 if let Some(init) = &decl.init {
@@ -2035,30 +2159,15 @@ impl Compiler {
         if is_of {
             self.emit(Op::GetIterator);
         } else {
-            // For-in: null/undefined → skip entirely (ES2023 §14.7.5.6 step 7a)
-            self.emit(Op::Dup);
-            self.emit(Op::LoadNull);
-            self.emit(Op::StrictEq);
-            let skip_null = self.emit(Op::JumpIfTrue(0));
-            self.emit(Op::Dup);
-            self.emit(Op::LoadUndefined);
-            self.emit(Op::StrictEq);
-            let skip_undef = self.emit(Op::JumpIfTrue(0));
+            // Enumeration itself produces no keys for null or undefined.
+            // No temporary Array or user-visible Symbol.iterator lookup.
             self.emit(Op::GetForInIterator);
-            let skip_over = self.emit(Op::Jump(0));
-            // Null/undefined path: pop value, push empty iterator
-            self.patch_jump(skip_null);
-            self.patch_jump(skip_undef);
-            self.emit(Op::Pop); // pop null/undefined
-            self.emit(Op::NewArray(0)); // empty "iterator"
-            self.emit(Op::GetIterator);
-            self.patch_jump(skip_over);
         }
 
         let loop_start = self.offset();
         let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
 
-        self.emit(Op::IterNext);
+        self.emit(if is_of { Op::IterNext } else { Op::ForInNext });
         // Stack: [..., iterator, value, has_more_bool]
         let exit_jump = self.emit(Op::JumpIfFalse(0)); // done flag
                                                        // Stack: [..., iterator, value]
@@ -2071,6 +2180,9 @@ impl Compiler {
                     let is_global = *kind == VarKind::Var && self.is_global_scope();
                     let prev = self.binding_is_global;
                     self.binding_is_global = is_global;
+                    if *kind != VarKind::Var {
+                        self.reset_block_bindings(&decl.name);
+                    }
                     match &decl.name {
                         Pattern::Ident(name) => {
                             let name_clone = name.clone();
@@ -2137,23 +2249,25 @@ impl Compiler {
             }
         }
 
+        let old_continue = self.scope_mut().continue_target.take();
         self.set_continue_target(loop_start);
         self.compile_stmt(body);
-        // Loop bodies must restore the iterator-only stack shape before the
-        // next iteration. Some statement forms currently leave transient
-        // values behind; trimming here keeps for-in/for-of robust.
-        self.emit(Op::TrimStack(1));
+        // The iterator lives above any enclosing iterators and switch
+        // discriminants. A frame-relative trim discards these in nested loops.
+        self.scope_mut().continue_target = old_continue;
 
         let back = loop_start as i32 - self.offset() as i32 - 1;
         self.emit(Op::Jump(back));
         self.patch_jump(exit_jump);
-        self.emit(Op::Pop); // normal completion: pop iterator without closing
+        self.emit(Op::Pop); // discard value returned alongside done=true
+        let exhausted = self.emit(Op::Jump(0));
 
         let break_close_pos = self.offset();
         if is_of {
             self.emit(Op::IteratorClose);
         }
-        self.emit(Op::Pop); // abrupt completion via break: pop iterator after close
+        self.patch_jump(exhausted);
+        self.emit(Op::Pop); // only break closes the iterator before popping it
 
         let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
         for b in breaks {
@@ -2199,27 +2313,14 @@ impl Compiler {
         if is_of {
             self.emit(Op::GetIterator);
         } else {
-            self.emit(Op::Dup);
-            self.emit(Op::LoadNull);
-            self.emit(Op::StrictEq);
-            let skip_null = self.emit(Op::JumpIfTrue(0));
-            self.emit(Op::Dup);
-            self.emit(Op::LoadUndefined);
-            self.emit(Op::StrictEq);
-            let skip_undef = self.emit(Op::JumpIfTrue(0));
+            // Enumeration itself produces no keys for null or undefined.
+            // No temporary Array or user-visible Symbol.iterator lookup.
             self.emit(Op::GetForInIterator);
-            let skip_over = self.emit(Op::Jump(0));
-            self.patch_jump(skip_null);
-            self.patch_jump(skip_undef);
-            self.emit(Op::Pop);
-            self.emit(Op::NewArray(0));
-            self.emit(Op::GetIterator);
-            self.patch_jump(skip_over);
         }
 
         let loop_start = self.offset();
         let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-        self.emit(Op::IterNext);
+        self.emit(if is_of { Op::IterNext } else { Op::ForInNext });
         let exit_jump = self.emit(Op::JumpIfFalse(0));
         match left {
             ForInit::VarDecl { kind, decls } => {
@@ -2227,6 +2328,9 @@ impl Compiler {
                     let is_global = *kind == VarKind::Var && self.is_global_scope();
                     let prev = self.binding_is_global;
                     self.binding_is_global = is_global;
+                    if *kind != VarKind::Var {
+                        self.reset_block_bindings(&decl.name);
+                    }
                     match &decl.name {
                         Pattern::Ident(name) => {
                             let name_clone = name.clone();
@@ -2292,18 +2396,23 @@ impl Compiler {
                 self.emit(Op::Pop);
             }
         }
+        let old_continue = self.scope_mut().continue_target.take();
         self.set_continue_target(loop_start);
         self.compile_loop_body_completion(slot, body);
-        self.emit(Op::TrimStack(1));
+        // The iterator lives above any enclosing iterators and switch
+        // discriminants. A frame-relative trim discards these in nested loops.
+        self.scope_mut().continue_target = old_continue;
         let back = loop_start as i32 - self.offset() as i32 - 1;
         self.emit(Op::Jump(back));
         self.patch_jump(exit_jump);
-        self.emit(Op::Pop); // normal completion: pop iterator without closing
+        self.emit(Op::Pop); // discard value returned alongside done=true
+        let exhausted = self.emit(Op::Jump(0));
         let break_close_pos = self.offset();
         if is_of {
             self.emit(Op::IteratorClose);
         }
-        self.emit(Op::Pop); // abrupt completion via break: pop iterator after close
+        self.patch_jump(exhausted);
+        self.emit(Op::Pop); // only break closes the iterator before popping it
         let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
         for b in breaks {
             self.patch_jump_to_pos(b, break_close_pos);
@@ -2315,6 +2424,8 @@ impl Compiler {
 
     fn compile_switch(&mut self, discriminant: &Expr, cases: &[SwitchCase]) {
         self.compile_expr(discriminant);
+        self.begin_scope();
+        self.prepare_block_functions(cases.iter().flat_map(|case| case.consequent.iter()));
         let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
 
         // First pass: emit Dup+compare+JumpIfTrue for each non-default case.
@@ -2366,6 +2477,7 @@ impl Compiler {
             self.patch_jump_to_pos(b, pop_pos);
         }
         self.scope_mut().break_jumps = old_breaks;
+        self.end_scope();
     }
 
     fn compile_switch_completion(&mut self, discriminant: &Expr, cases: &[SwitchCase]) {
@@ -2376,6 +2488,8 @@ impl Compiler {
         self.emit(Op::StoreLocal(slot));
         self.emit(Op::Pop);
         self.compile_expr(discriminant);
+        self.begin_scope();
+        self.prepare_block_functions(cases.iter().flat_map(|case| case.consequent.iter()));
         let old_breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
 
         let mut case_jumps: Vec<Option<usize>> = Vec::new();
@@ -2416,6 +2530,7 @@ impl Compiler {
             self.patch_jump_to_pos(b, pop_pos);
         }
         self.scope_mut().break_jumps = old_breaks;
+        self.end_scope();
         self.emit(Op::LoadLocal(slot));
     }
 
@@ -2494,11 +2609,7 @@ impl Compiler {
         // Without this, `let`/`const` names declared inside a try block leak into
         // the surrounding function and can shadow outer bindings with a stale TDZ
         // slot after the block has completed.
-        self.begin_scope();
-        for s in block {
-            self.compile_stmt(s);
-        }
-        self.end_scope();
+        self.compile_statement_block(block);
         let try_end_jump = self.emit(Op::Jump(0));
 
         // Pop pending finally (we're leaving the try body).
@@ -2521,6 +2632,7 @@ impl Compiler {
             } else {
                 self.emit(Op::Pop); // pop exception
             }
+            self.prepare_block_functions(cc.body.iter());
             for s in &cc.body {
                 self.compile_stmt(s);
             }
@@ -2534,11 +2646,7 @@ impl Compiler {
 
         // Finally block (normal path — no exception, no early return).
         if let Some(fin) = finally {
-            self.begin_scope();
-            for s in fin {
-                self.compile_stmt(s);
-            }
-            self.end_scope();
+            self.compile_statement_block(fin);
         }
     }
 
@@ -2560,6 +2668,7 @@ impl Compiler {
             self.scope_mut().pending_finallies.push(fin.clone());
         }
         self.begin_scope();
+        self.prepare_block_functions(block.iter());
         for s in block {
             self.compile_stmt_completion(s);
             self.emit_update_completion(slot);
@@ -2581,6 +2690,7 @@ impl Compiler {
             } else {
                 self.emit(Op::Pop);
             }
+            self.prepare_block_functions(cc.body.iter());
             for s in &cc.body {
                 self.compile_stmt_completion(s);
                 self.emit_update_completion(slot);
@@ -2593,6 +2703,7 @@ impl Compiler {
         self.emit(Op::TryEnd);
         if let Some(fin) = finally {
             self.begin_scope();
+            self.prepare_block_functions(fin.iter());
             for s in fin {
                 self.compile_stmt_completion(s);
                 self.emit_update_completion(slot);
@@ -2824,6 +2935,8 @@ impl Compiler {
             }
         }
 
+        func_scope.chunk.parameter_slots = func_scope.chunk.local_count;
+
         // Reserve a local for the rest param (holds an array of trailing args).
         let rest_slot: Option<u16> = if let Some(ri) = rest_param_idx {
             if let Pattern::Ident(ref n) = params[ri].pattern {
@@ -2856,6 +2969,8 @@ impl Compiler {
         // StoreLocal peeks; we still have the array on stack — pop it.
         self.emit(Op::Pop);
 
+        let after_arguments = self.scopes.last().unwrap().chunk.code.len();
+
         // 2. Build rest array from args[rest_start..] if there's a rest param.
         if let Some(slot) = rest_slot {
             self.emit(Op::LoadArgsArray(rest_start));
@@ -2871,7 +2986,6 @@ impl Compiler {
         }
 
         // 4. Compile default parameter values for regular params.
-        let named_param_count = params.iter().filter(|p| !p.is_rest).count();
         for (i, param) in params.iter().filter(|p| !p.is_rest).enumerate() {
             if let Some(ref default) = param.default {
                 self.emit(Op::LoadLocal(i as u16));
@@ -2887,7 +3001,6 @@ impl Compiler {
                 self.emit(Op::Pop);
                 self.patch_jump(skip);
             }
-            let _ = named_param_count; // silence unused warning
         }
 
         // 5. Destructure non-ident params (array/object patterns).
@@ -2937,7 +3050,7 @@ impl Compiler {
         // `let`/`const` are NOT hoisted this way (they use TDZ semantics).
         {
             let mut hoisted: Vec<String> = Vec::new();
-            Self::collect_var_names(body, &mut hoisted);
+            Self::collect_var_names(body, &mut hoisted, !self.is_strict, true);
             for name in &hoisted {
                 // Only add if not already a local (e.g. param with the same name).
                 if self.scope().resolve_local(name).is_none() {
@@ -2978,7 +3091,7 @@ impl Compiler {
                 Stmt::ClassDecl { name, .. } => {
                     if self.scope().resolve_local(name).is_none() {
                         self.scope_mut()
-                            .add_local_with_flags(name.clone(), false, true);
+                            .add_local_with_flags(name.clone(), true, true);
                     }
                 }
                 _ => {}
@@ -3037,6 +3150,27 @@ impl Compiler {
         let mut func_chunk = func_scope.chunk;
         func_chunk.strict = fn_effective_strict;
         func_chunk.captured_locals = func_scope.captured;
+        // A call usually needs only the formal parameter slots. Skip building
+        // the arguments object and retaining an extra copy of every argument
+        // when no instruction or closure can observe it. Keep offsets intact
+        // for branches, exception handlers and source locations.
+        if !is_generator
+            && rest_slot.is_none()
+            && after_arguments == 3
+            && !func_chunk.captured_locals[arguments_slot as usize]
+            && !func_chunk.code[after_arguments..].iter().any(|op| match op {
+                Op::LoadLocal(s) | Op::LoadUpdateLocal { slot: s, .. }
+                | Op::StoreLocal(s) | Op::InitLocal(s)
+                | Op::CloneLocal(s) | Op::ResetLocal(s) => *s == arguments_slot,
+                Op::EnterWith | Op::LoadArgumentsObject | Op::LoadArgsArray(_) => true,
+                _ => false,
+            })
+            && !func_chunk.constants.iter().any(|c| {
+                matches!(c, Constant::String(name) if name == "eval" || name == "arguments")
+            })
+        {
+            func_chunk.call_entry = after_arguments;
+        }
         func_chunk.local_mutable = func_scope.locals.iter().map(|l| l.mutable).collect();
         func_chunk.local_starts_tdz = func_scope.locals.iter().map(|l| l.starts_tdz).collect();
         func_chunk.local_names = func_scope.locals.iter().map(|l| l.name.clone()).collect();
@@ -3082,7 +3216,7 @@ impl Compiler {
         name: Option<&String>,
         super_class: &Option<Expr>,
         body: &[ClassMember],
-        bind_expression_name: bool,
+        bind_class_name: bool,
     ) {
         // Step 0: If there's a super class, evaluate it and stash it in a local named
         // "$$super$$" so that constructor/method closures can capture it as an upvalue
@@ -3179,19 +3313,13 @@ impl Compiler {
             }
         }
 
-        let class_expr_name_slot = if bind_expression_name {
-            if let Some(n) = name {
-                self.begin_scope();
-                Some(
-                    self.scope_mut()
-                        .add_local_with_flags(n.clone(), false, true),
-                )
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        // A class declaration and a named class expression both have an
+        // inner name binding. The constructor and static initializers must
+        // capture that same binding before the outer declaration is assigned.
+        let class_name_slot = name.filter(|_| bind_class_name).map(|n| {
+            self.begin_scope();
+            self.scope_mut().add_local_with_flags(n.clone(), false, true)
+        });
 
         // Step 3: compile the constructor (or a default one), with instance field
         // initializers prepended to the body.
@@ -3258,44 +3386,24 @@ impl Compiler {
             self.emit(Op::Pop); // [..., Constructor]
         }
 
-        if let Some(slot) = class_expr_name_slot {
+        if let Some(slot) = class_name_slot {
             self.emit(Op::Dup);
             self.emit(Op::InitLocal(slot));
             self.emit(Op::Pop);
         }
-
-        // Step 4b: If a class declaration has a name and contains static blocks,
-        // temporarily bind the constructor to a local so that static blocks can
-        // reference the class. Named class expressions already created their
-        // scoped self-binding before constructor compilation.
-        let _class_name_slot: Option<u16> = if let Some(n) = name {
-            if class_expr_name_slot.is_none()
-                && body
-                    .iter()
-                    .any(|m| matches!(m.kind, ClassMemberKind::StaticBlock { .. }))
-            {
-                self.emit(Op::Dup);
-                let slot = self.scope_mut().add_local(n.clone());
-                self.emit(Op::StoreLocal(slot));
-                self.emit(Op::Pop);
-                Some(slot)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
 
         // Step 5: add instance methods and static members to Constructor/prototype.
         for (member_idx, member) in body.iter().enumerate() {
             if matches!(member.kind, ClassMemberKind::Constructor { .. }) {
                 continue;
             }
-            // Static block: compile body statements inline (ES2022 §14.7)
+            // Static blocks have independent variable scopes and execute
+            // with the constructor as their receiver.
             if let ClassMemberKind::StaticBlock { ref body } = member.kind {
-                for stmt in body {
-                    self.compile_stmt(stmt);
-                }
+                self.emit(Op::Dup);
+                self.compile_function(None, &[], body, false);
+                self.emit(Op::CallMethod(0));
+                self.emit(Op::Pop);
                 continue;
             }
             // Skip non-static properties — they are initialized in the constructor.
@@ -3506,7 +3614,10 @@ impl Compiler {
             }
         }
         // Stack: [..., Constructor]
-        if bind_expression_name && class_expr_name_slot.is_some() {
+        if let Some(slot) = class_name_slot {
+            // A later declaration may reuse this local slot. Preserve the
+            // captured binding for methods on this specific constructor.
+            self.emit(Op::CloneLocal(slot));
             self.end_scope();
         }
     }
@@ -4347,9 +4458,19 @@ impl Compiler {
                         object, property, ..
                     } => {
                         // Stack: [..., this_obj, method_fn, arg1, ..., argN]
+                        let receiver = self.scope().chunk.code.len();
                         self.compile_expr(object); // push this
-                        self.emit(Op::Dup); // dup for GetPropNamed
                         let ci = self.add_const(Constant::String(property.clone()));
+                        if matches!(property.as_str(), "charCodeAt" | "slice")
+                            && self.scope().chunk.code.len() == receiver + 1
+                            && !Self::args_have_spread(arguments)
+                        {
+                            if let Op::LoadUpvalue(slot) = self.scope().chunk.code[receiver] {
+                                self.scope_mut().chunk.code[receiver] =
+                                    Op::LoadMethodUpvalue { slot, name: ci };
+                            }
+                        }
+                        self.emit(Op::Dup); // dup for GetPropNamed
                         self.emit(Op::GetPropNamed(ci)); // pop dup, push method
                         if Self::args_have_spread(arguments) {
                             self.compile_args_as_array(arguments);
@@ -4702,15 +4823,56 @@ impl Compiler {
                 self.patch_jump(end);
             }
             Expr::OptionalCall { callee, arguments } => {
-                // expr?.(args) — if expr is nullish, short-circuit to undefined.
-                self.compile_expr(callee);
+                // Preserve the Reference receiver of obj.method?.() and
+                // obj?.[key]?.(). Skip both the computed key and arguments
+                // when the optional base short-circuits.
+                let mut skip_base = None;
+                let method = match callee.as_ref() {
+                    Expr::Member { object, property, .. }
+                    | Expr::OptionalChain { object, property } => {
+                        self.compile_expr(object);
+                        self.emit(Op::Dup);
+                        if matches!(callee.as_ref(), Expr::OptionalChain { .. }) {
+                            skip_base = Some(self.emit(Op::JumpIfNullish(0)));
+                        }
+                        let key = self.add_const(Constant::String(property.clone()));
+                        self.emit(Op::GetPropNamed(key));
+                        true
+                    }
+                    Expr::Index { object, index } | Expr::OptionalIndex { object, index } => {
+                        self.compile_expr(object);
+                        self.emit(Op::Dup);
+                        if matches!(callee.as_ref(), Expr::OptionalIndex { .. }) {
+                            skip_base = Some(self.emit(Op::JumpIfNullish(0)));
+                        }
+                        self.compile_expr(index);
+                        self.emit(Op::GetProp);
+                        true
+                    }
+                    _ => {
+                        self.compile_expr(callee);
+                        false
+                    }
+                };
                 let skip = self.emit(Op::JumpIfNullish(0));
-                for arg in arguments {
-                    self.compile_expr(arg);
+                if Self::args_have_spread(arguments) {
+                    self.compile_args_as_array(arguments);
+                    self.emit(if method { Op::CallMethodSpread } else { Op::CallSpread });
+                } else {
+                    for arg in arguments {
+                        self.compile_expr(arg);
+                    }
+                    let argc = arguments.len() as u8;
+                    self.emit(if method { Op::CallMethod(argc) } else { Op::Call(argc) });
                 }
-                self.emit(Op::Call(arguments.len() as u8));
                 let end = self.emit(Op::Jump(0));
+                if let Some(base) = skip_base {
+                    self.patch_jump(base);
+                }
                 self.patch_jump(skip);
+                if method {
+                    self.emit(Op::Pop);
+                }
                 self.emit(Op::Pop);
                 self.emit(Op::LoadUndefined);
                 self.patch_jump(end);
@@ -4725,6 +4887,14 @@ impl Compiler {
                 let mut i = 0;
                 let mut current = String::new();
                 while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        current.push('\\');
+                        i += 1;
+                        let escaped = template[i..].chars().next().unwrap();
+                        current.push(escaped);
+                        i += escaped.len_utf8();
+                        continue;
+                    }
                     if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
                         static_parts.push(current.clone());
                         current.clear();
@@ -4776,15 +4946,50 @@ impl Compiler {
                 }
                 static_parts.push(current);
 
-                // Compile: push tag function
-                self.compile_expr(tag);
+                // A method tag retains the receiver, just like a method call.
+                let method = match tag.as_ref() {
+                    Expr::Member { object, property, .. } => {
+                        self.compile_expr(object);
+                        self.emit(Op::Dup);
+                        let key = self.add_const(Constant::String(property.clone()));
+                        self.emit(Op::GetPropNamed(key));
+                        true
+                    }
+                    Expr::Index { object, index } => {
+                        self.compile_expr(object);
+                        self.emit(Op::Dup);
+                        self.compile_expr(index);
+                        self.emit(Op::GetProp);
+                        true
+                    }
+                    _ => {
+                        self.compile_expr(tag);
+                        false
+                    }
+                };
 
-                // Build the strings array (first argument)
-                for sp in &static_parts {
-                    let ci = self.add_const(Constant::String(sp.clone()));
-                    self.emit(Op::LoadConst(ci));
+                // Compile each literal site to its own frozen array. Repeated
+                // calls must produce the same identity for template caches.
+                use crate::value::{JsValue, Property};
+                let cooked = static_parts.iter().map(|part| {
+                    let source = format!("`{}`", part);
+                    match Lexer::new(&source).next_token().kind {
+                        crate::token::TokenKind::Template(s, _) => JsValue::String(s),
+                        _ => JsValue::Undefined,
+                    }
+                }).collect();
+                let strings = JsValue::new_array(cooked);
+                let raw = JsValue::new_array(static_parts.into_iter().map(JsValue::String).collect());
+                crate::vm::native_object::freeze_value(Some(&raw));
+                if let JsValue::Array(a) = &strings {
+                    let mut prop = Property::hidden(raw);
+                    prop.writable = false;
+                    prop.configurable = false;
+                    a.borrow_mut().properties.insert(String::from("raw"), prop);
                 }
-                self.emit(Op::NewArray(static_parts.len() as u16));
+                crate::vm::native_object::freeze_value(Some(&strings));
+                let site = self.add_const(Constant::Template(strings));
+                self.emit(Op::LoadConst(site));
 
                 // Compile each expression as additional arguments
                 let argc = 1 + expr_sources.len(); // strings array + each expression value
@@ -4799,7 +5004,7 @@ impl Compiler {
                     }
                 }
 
-                self.emit(Op::Call(argc as u8));
+                self.emit(if method { Op::CallMethod(argc as u8) } else { Op::Call(argc as u8) });
             }
             Expr::RegExp { pattern, flags } => {
                 let pi = self.add_const(Constant::String(pattern.clone()));
@@ -5414,182 +5619,65 @@ impl Compiler {
     }
 
     fn compile_update(&mut self, op: &UpdateOp, argument: &Expr, prefix: bool) {
-        match argument {
+        // Evaluate each reference and read its value exactly once. Preserve
+        // the converted old value below the reference for postfix updates.
+        let (store, reference_size) = match argument {
             Expr::Ident(name) => {
-                let name = name.clone();
-                if self.is_strict && Self::is_strict_poisoned_ident(&name) {
+                if self.is_strict && Self::is_strict_poisoned_ident(name) {
                     self.emit_throw_syntax_error(&alloc::format!(
-                        "Update of '{}' is not allowed in strict mode",
-                        name
+                        "Update of '{}' is not allowed in strict mode", name
                     ));
                     return;
                 }
-                if self.with_depth > 0 {
+                let (load, store) = if self.with_depth > 0 {
                     let ci = self.add_const(Constant::String(name.clone()));
-                    if !prefix {
-                        self.emit(Op::LoadName(ci));
-                    }
-                    self.emit(Op::LoadName(ci));
-                    match op {
-                        UpdateOp::Inc => {
-                            self.emit(Op::Inc);
-                        }
-                        UpdateOp::Dec => {
-                            self.emit(Op::Dec);
-                        }
-                    }
-                    self.emit(Op::StoreName(ci));
-                    if !prefix {
-                        self.emit(Op::Pop);
-                    }
-                    return;
-                }
-                let lookup = self.resolve_name(&name);
-                match lookup {
-                    NameLookup::Local(slot) => {
-                        if !prefix {
-                            self.emit(Op::LoadLocal(slot)); // push old value (post-increment)
-                        }
-                        self.emit(Op::LoadLocal(slot));
-                        match op {
-                            UpdateOp::Inc => {
-                                self.emit(Op::Inc);
-                            }
-                            UpdateOp::Dec => {
-                                self.emit(Op::Dec);
-                            }
-                        }
-                        self.emit(Op::StoreLocal(slot));
-                        if !prefix {
-                            self.emit(Op::Pop); // pop stored value, old value remains
+                    (Op::LoadName(ci), Op::StoreName(ci))
+                } else {
+                    match self.resolve_name(name) {
+                        NameLookup::Local(slot) if self.scope().locals[slot as usize].mutable => (
+                            Op::LoadUpdateLocal {
+                                slot,
+                                increment: matches!(op, UpdateOp::Inc),
+                                postfix: !prefix,
+                            },
+                            Op::StoreLocal(slot),
+                        ),
+                        NameLookup::Local(slot) => (Op::LoadLocal(slot), Op::StoreLocal(slot)),
+                        NameLookup::Upvalue(slot) => (Op::LoadUpvalue(slot), Op::StoreUpvalue(slot)),
+                        NameLookup::Global => {
+                            let ci = self.add_const(Constant::String(name.clone()));
+                            (Op::LoadGlobal(ci), Op::StoreGlobal(ci))
                         }
                     }
-                    NameLookup::Upvalue(idx) => {
-                        if !prefix {
-                            self.emit(Op::LoadUpvalue(idx));
-                        }
-                        self.emit(Op::LoadUpvalue(idx));
-                        match op {
-                            UpdateOp::Inc => {
-                                self.emit(Op::Inc);
-                            }
-                            UpdateOp::Dec => {
-                                self.emit(Op::Dec);
-                            }
-                        }
-                        self.emit(Op::StoreUpvalue(idx));
-                        if !prefix {
-                            self.emit(Op::Pop);
-                        }
-                    }
-                    NameLookup::Global => {
-                        let ci = self.add_const(Constant::String(name.clone()));
-                        if !prefix {
-                            self.emit(Op::LoadGlobal(ci));
-                        }
-                        self.emit(Op::LoadGlobal(ci));
-                        match op {
-                            UpdateOp::Inc => {
-                                self.emit(Op::Inc);
-                            }
-                            UpdateOp::Dec => {
-                                self.emit(Op::Dec);
-                            }
-                        }
-                        self.emit(Op::StoreGlobal(ci));
-                        if !prefix {
-                            self.emit(Op::Pop);
-                        }
-                    }
-                }
+                };
+                self.emit(load);
+                (store, 0)
             }
-            Expr::Member {
-                object, property, ..
-            } => {
-                // Read-modify-write: obj.prop++ / ++obj.prop
-                // Stack: [obj] → Dup → [obj, obj] → GetPropNamed → [obj, old_val]
-                //      → Inc/Dec → [obj, new_val] → SetPropNamed → [new_val]
-                // Note: for postfix the result should be old_val; since this case
-                // is almost always used as a statement expression (result discarded),
-                // we emit pre-increment semantics (result = new_val) as a simplification.
+            Expr::Member { object, property, .. } => {
                 self.compile_expr(object);
                 self.emit(Op::Dup);
                 let ci = self.add_const(Constant::String(property.clone()));
                 self.emit(Op::GetPropNamed(ci));
-                match op {
-                    UpdateOp::Inc => {
-                        self.emit(Op::Inc);
-                    }
-                    UpdateOp::Dec => {
-                        self.emit(Op::Dec);
-                    }
-                }
-                let ci2 = self.add_const(Constant::String(property.clone()));
-                self.emit(Op::SetPropNamed(ci2));
-                // SetPropNamed pops [obj, new_val], pushes new_val — that is the expression result.
+                (Op::SetPropNamed(ci), 1)
             }
             Expr::Index { object, index } => {
-                let obj_slot = self.scope_mut().add_local(String::from("__update_obj__"));
-                let key_slot = self.scope_mut().add_local(String::from("__update_key__"));
-                let val_slot = self.scope_mut().add_local(String::from("__update_val__"));
-                let old_slot = if prefix {
-                    None
-                } else {
-                    Some(self.scope_mut().add_local(String::from("__update_old__")))
-                };
-
                 self.compile_expr(object);
-                self.emit(Op::StoreLocal(obj_slot));
-                self.emit(Op::Pop);
-
                 self.compile_expr(index);
-                self.emit(Op::StoreLocal(key_slot));
-                self.emit(Op::Pop);
-
-                self.emit(Op::LoadLocal(obj_slot));
-                self.emit(Op::LoadLocal(key_slot));
+                self.emit(Op::DupPair);
                 self.emit(Op::GetProp);
-
-                if let Some(old_slot) = old_slot {
-                    self.emit(Op::StoreLocal(old_slot));
-                    self.emit(Op::Pop);
-                    self.emit(Op::LoadLocal(old_slot));
-                }
-
-                match op {
-                    UpdateOp::Inc => {
-                        self.emit(Op::Inc);
-                    }
-                    UpdateOp::Dec => {
-                        self.emit(Op::Dec);
-                    }
-                }
-
-                self.emit(Op::StoreLocal(val_slot));
-                self.emit(Op::Pop);
-                self.emit(Op::LoadLocal(obj_slot));
-                self.emit(Op::LoadLocal(key_slot));
-                self.emit(Op::LoadLocal(val_slot));
-                self.emit(Op::SetProp);
-
-                if let Some(old_slot) = old_slot {
-                    self.emit(Op::Pop);
-                    self.emit(Op::LoadLocal(old_slot));
-                }
+                (Op::SetProp, 2)
             }
             _ => {
-                // Index and other cases: simplified (no store-back).
-                self.compile_expr(argument);
-                match op {
-                    UpdateOp::Inc => {
-                        self.emit(Op::Inc);
-                    }
-                    UpdateOp::Dec => {
-                        self.emit(Op::Dec);
-                    }
-                }
+                self.emit_throw_syntax_error("Invalid update target");
+                return;
             }
-        }
+        };
+        self.emit(Op::Update {
+            increment: matches!(op, UpdateOp::Inc),
+            postfix: (!prefix).then_some(reference_size),
+        });
+        self.emit(store);
+        if !prefix { self.emit(Op::Pop); }
     }
 
     /// Returns true if any argument in a call expression is a spread (`...expr`).

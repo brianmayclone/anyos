@@ -100,7 +100,9 @@ fn parse_transition_shorthand(s: &str) -> Vec<TransitionDef> {
         };
         let mut time_count = 0u32;
         for tok in &tokens {
-            if tok.ends_with("ms") || tok.ends_with('s') {
+            if tok.strip_suffix("ms").or_else(|| tok.strip_suffix('s'))
+                .is_some_and(|number| number.parse::<f32>().is_ok())
+            {
                 let ms = parse_time_ms(tok);
                 if time_count == 0 {
                     def.duration_ms = ms;
@@ -145,10 +147,15 @@ fn parse_animation_shorthand(s: &str) -> Vec<AnimationDef> {
             delay_ms: 0,
             iteration_count: 1,
             alternate: false,
+            reverse: false,
+            fill_backwards: false,
+            fill_forwards: false,
         };
         let mut time_count = 0u32;
         for tok in &tokens {
-            if tok.ends_with("ms") || tok.ends_with('s') {
+            if tok.strip_suffix("ms").or_else(|| tok.strip_suffix('s'))
+                .is_some_and(|number| number.parse::<f32>().is_ok())
+            {
                 let ms = parse_time_ms(tok);
                 if time_count == 0 {
                     def.duration_ms = ms;
@@ -169,20 +176,14 @@ fn parse_animation_shorthand(s: &str) -> Vec<AnimationDef> {
                 def.timing = parse_timing_function(tok);
             } else if *tok == "infinite" {
                 def.iteration_count = 0;
-            } else if *tok == "alternate" || *tok == "alternate-reverse" {
-                def.alternate = true;
-            } else if matches!(
-                *tok,
-                "none"
-                    | "normal"
-                    | "reverse"
-                    | "both"
-                    | "forwards"
-                    | "backwards"
-                    | "running"
-                    | "paused"
-            ) {
-                // Ignore direction/fill-mode/play-state keywords — not yet tracked.
+            } else if matches!(*tok, "normal" | "alternate" | "alternate-reverse" | "reverse") {
+                def.alternate = tok.starts_with("alternate");
+                def.reverse = tok.ends_with("reverse");
+            } else if matches!(*tok, "none" | "both" | "forwards" | "backwards") {
+                def.fill_forwards = matches!(*tok, "both" | "forwards");
+                def.fill_backwards = matches!(*tok, "both" | "backwards");
+            } else if matches!(*tok, "running" | "paused") {
+                // Play state is not yet tracked.
             } else if let Ok(n) = tok.parse::<u32>() {
                 def.iteration_count = n;
             } else if !tok.is_empty() && def.name.is_empty() {

@@ -11,7 +11,9 @@
 
 use crate::arch::x86::port;
 use crate::drivers::pci::PciDevice;
+use crate::memory::address::PhysAddr;
 use crate::memory::physical;
+use crate::memory::physmap::phys_to_virt_or_identity;
 use crate::serial_verbose_println;
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
@@ -87,6 +89,7 @@ struct Ac97State {
     write_idx: u8,                 // Next BDL entry to fill
     volume: u8,                    // 0-100
     playing: bool,
+    draining: bool,
     irq: u8,
 }
 
@@ -186,7 +189,7 @@ pub fn init_from_pci(pci: &PciDevice) {
     }
 
     // Allocate BDL (1 frame = 4096 bytes, we only need 256 bytes for 32 entries)
-    let bdl_frame = match physical::alloc_frame() {
+    let bdl_frame = match physical::alloc_frame_low() {
         Some(f) => f,
         None => {
             serial_verbose_println!("AC97: Failed to allocate BDL frame");
@@ -195,17 +198,18 @@ pub fn init_from_pci(pci: &PciDevice) {
     };
     let bdl_phys = bdl_frame.as_u32();
 
-    // Zero BDL
-    unsafe {
-        core::ptr::write_bytes(bdl_phys as *mut u8, 0, 4096);
-    }
+    let bdl_ptr = phys_to_virt_or_identity(bdl_frame) as *mut BdlEntry;
 
     // Allocate audio buffers (one frame per BDL entry)
     let mut bufs_phys = [0u32; BDL_ENTRIES];
     for i in 0..BDL_ENTRIES {
-        let buf_frame = match physical::alloc_frame() {
+        let buf_frame = match physical::alloc_frame_low() {
             Some(f) => f,
             None => {
+                for addr in &bufs_phys[..i] {
+                    physical::free_frame(PhysAddr::new(*addr as u64));
+                }
+                physical::free_frame(bdl_frame);
                 serial_verbose_println!("AC97: Failed to allocate audio buffer {}", i);
                 return;
             }
@@ -213,40 +217,16 @@ pub fn init_from_pci(pci: &PciDevice) {
         bufs_phys[i] = buf_frame.as_u32();
         // Zero buffer
         unsafe {
-            core::ptr::write_bytes(bufs_phys[i] as *mut u8, 0, 4096);
+            core::ptr::write_bytes(phys_to_virt_or_identity(buf_frame), 0, BUF_SIZE);
         }
     }
 
     // Set up BDL entries
-    let bdl_ptr = bdl_phys as *mut BdlEntry;
     for i in 0..BDL_ENTRIES {
         unsafe {
             (*bdl_ptr.add(i)).buf_addr = bufs_phys[i];
-            (*bdl_ptr.add(i)).ctl_len = SAMPLES_PER_BUF | BDL_IOC;
+            (*bdl_ptr.add(i)).ctl_len = SAMPLES_PER_BUF;
         }
-    }
-
-    // Reset PCM Out channel
-    unsafe {
-        port::outb(nabmbar + NABM_PO_CR, CR_RR);
-    }
-    for _ in 0..100 {
-        unsafe {
-            port::io_wait();
-        }
-    }
-    unsafe {
-        port::outb(nabmbar + NABM_PO_CR, 0);
-    }
-
-    // Set BDL base address
-    unsafe {
-        port::outl(nabmbar + NABM_PO_BDBAR, bdl_phys);
-    }
-
-    // Clear status bits
-    unsafe {
-        port::outw(nabmbar + NABM_PO_SR, SR_LVBCI | SR_BCIS | SR_FIFOE);
     }
 
     let irq = pci.interrupt_line;
@@ -262,6 +242,7 @@ pub fn init_from_pci(pci: &PciDevice) {
             write_idx: 0,
             volume: 80,
             playing: false,
+            draining: false,
             irq,
         });
     }
@@ -283,77 +264,117 @@ pub fn init_from_pci(pci: &PciDevice) {
     super::register(Box::new(Ac97Driver));
 }
 
-/// Write PCM data to the next available DMA buffer.
-///
-/// `data` must contain 16-bit signed LE stereo samples (4 bytes per frame).
-/// Returns the number of bytes actually consumed.
-pub fn write_pcm(data: &[u8]) -> usize {
-    let mut guard = AC97.lock();
-    let state = match guard.as_mut() {
-        Some(s) => s,
-        None => return 0,
-    };
-
-    let mut written = 0usize;
-
-    while written < data.len() {
-        let remaining = data.len() - written;
-        let chunk = remaining.min(BUF_SIZE);
-
-        let idx = state.write_idx as usize;
-        let buf_ptr = state.bufs_phys[idx] as *mut u8;
-
-        // Copy PCM data into DMA buffer
+impl Ac97State {
+    fn halt(&mut self) {
         unsafe {
-            core::ptr::copy_nonoverlapping(data[written..].as_ptr(), buf_ptr, chunk);
-            // If chunk < BUF_SIZE, zero the remainder
-            if chunk < BUF_SIZE {
-                core::ptr::write_bytes(buf_ptr.add(chunk), 0, BUF_SIZE - chunk);
-            }
+            port::outb(self.nabmbar + NABM_PO_CR, 0);
         }
+        self.playing = false;
+        self.draining = false;
+        self.write_idx = 0;
+    }
 
-        // Update BDL entry sample count
-        let sample_count = (chunk / 2) as u32; // 16-bit samples
-        let bdl_ptr = state.bdl_phys as *mut BdlEntry;
-        unsafe {
-            (*bdl_ptr.add(idx)).ctl_len = sample_count | BDL_IOC;
-        }
-
-        // Advance LVI to tell hardware about the new buffer
-        unsafe {
-            port::outb(state.nabmbar + NABM_PO_LVI, state.write_idx);
-        }
-
-        state.write_idx = ((state.write_idx as usize + 1) % BDL_ENTRIES) as u8;
-        written += chunk;
-
-        // Start playback if not already running
-        if !state.playing {
+    // Poll as well as servicing the IRQ. A shared IRQ may arrive while
+    // write_pcm holds the lock. A stale LVBCI alone does not mean stopped
+    // if publishing a new LVI has already restarted the channel.
+    fn service(&mut self) {
+        let sr = unsafe { port::inw(self.nabmbar + NABM_PO_SR) };
+        let pending = sr & (SR_LVBCI | SR_BCIS | SR_FIFOE);
+        if pending != 0 {
             unsafe {
-                let cr = port::inb(state.nabmbar + NABM_PO_CR);
-                port::outb(
-                    state.nabmbar + NABM_PO_CR,
-                    cr | CR_RPBM | CR_IOCE | CR_LVBIE,
-                );
+                port::outw(self.nabmbar + NABM_PO_SR, pending);
             }
-            state.playing = true;
+        }
+        if self.playing && sr & SR_DCH != 0 {
+            if self.draining || sr & SR_LVBCI == 0 {
+                self.halt();
+                return;
+            }
+            // Let samples already in the DAC FIFO reach the output before
+            // disabling the channel. The reserved descriptor is idle at DCH.
+            let idx = self.write_idx as usize;
+            let buf = phys_to_virt_or_identity(PhysAddr::new(self.bufs_phys[idx] as u64));
+            let bdl =
+                phys_to_virt_or_identity(PhysAddr::new(self.bdl_phys as u64)) as *mut BdlEntry;
+            unsafe {
+                core::ptr::write_bytes(buf, 0, BUF_SIZE);
+                (*bdl.add(idx)).ctl_len = SAMPLES_PER_BUF;
+                core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+                port::outb(self.nabmbar + NABM_PO_LVI, self.write_idx);
+            }
+            self.draining = true;
         }
     }
 
-    written
+    fn reset(&self) -> bool {
+        unsafe {
+            port::outb(self.nabmbar + NABM_PO_CR, 0);
+            port::outb(self.nabmbar + NABM_PO_CR, CR_RR);
+            for _ in 0..1000 {
+                if port::inb(self.nabmbar + NABM_PO_CR) & CR_RR == 0 {
+                    port::outl(self.nabmbar + NABM_PO_BDBAR, self.bdl_phys);
+                    port::outw(self.nabmbar + NABM_PO_SR, SR_LVBCI | SR_BCIS | SR_FIFOE);
+                    return true;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        false
+    }
+}
+
+/// Queue whole stereo frames without waiting for DMA under the audio lock.
+pub fn write_pcm(data: &[u8]) -> usize {
+    let len = data.len() & !3;
+    if len == 0 {
+        return 0;
+    }
+    let mut guard = AC97.lock();
+    let Some(state) = guard.as_mut() else {
+        return 0;
+    };
+    state.service();
+    if state.draining || (!state.playing && !state.reset()) {
+        return 0;
+    }
+
+    // Reserve one entry to distinguish a full queue from an empty queue.
+    // Until CIV advances, both the current and prefetched entries belong to DMA.
+    let civ = unsafe { port::inb(state.nabmbar + NABM_PO_CIV) as usize } % BDL_ENTRIES;
+    let used = (state.write_idx as usize + BDL_ENTRIES - civ) % BDL_ENTRIES;
+    let accepted = len.min((BDL_ENTRIES - 1 - used) * BUF_SIZE);
+    if accepted == 0 {
+        return 0;
+    }
+
+    let bdl = phys_to_virt_or_identity(PhysAddr::new(state.bdl_phys as u64)) as *mut BdlEntry;
+    for chunk in data[..accepted].chunks(BUF_SIZE) {
+        let idx = state.write_idx as usize;
+        let buf = phys_to_virt_or_identity(PhysAddr::new(state.bufs_phys[idx] as u64));
+        unsafe {
+            core::ptr::copy_nonoverlapping(chunk.as_ptr(), buf, chunk.len());
+            (*bdl.add(idx)).ctl_len = (chunk.len() / 2) as u32;
+        }
+        state.write_idx = ((idx + 1) % BDL_ENTRIES) as u8;
+    }
+
+    // Publish the batch only after all samples and descriptor lengths are ready.
+    core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+    let last = (state.write_idx as usize + BDL_ENTRIES - 1) % BDL_ENTRIES;
+    unsafe {
+        port::outb(state.nabmbar + NABM_PO_LVI, last as u8);
+        if !state.playing {
+            port::outb(state.nabmbar + NABM_PO_CR, CR_RPBM | CR_LVBIE);
+            state.playing = true;
+        }
+    }
+    accepted
 }
 
 /// Stop PCM playback.
 pub fn stop() {
-    let mut guard = AC97.lock();
-    if let Some(state) = guard.as_mut() {
-        unsafe {
-            // Clear Run/Pause bit
-            let cr = port::inb(state.nabmbar + NABM_PO_CR);
-            port::outb(state.nabmbar + NABM_PO_CR, cr & !CR_RPBM);
-        }
-        state.playing = false;
-        state.write_idx = 0;
+    if let Some(state) = AC97.lock().as_mut() {
+        state.halt();
     }
 }
 
@@ -365,10 +386,10 @@ pub fn set_volume(vol: u8) {
 
         // AC'97 volume: 0x00 = max (0dB), 0x3F = min (-94.5dB), bit 15 = mute
         // Map 0-100 to 63-0 (inverted)
-        let attenuation = if vol == 0 {
+        let attenuation = if state.volume == 0 {
             0x8000u16 // mute
         } else {
-            let att = ((100 - vol as u16) * 63) / 100;
+            let att = ((100 - state.volume as u16) * 63) / 100;
             (att << 8) | att // same for L and R channels
         };
 
@@ -394,11 +415,12 @@ pub fn is_available() -> bool {
 
 /// Check if playback is active.
 pub fn is_playing() -> bool {
-    let guard = AC97.lock();
-    match guard.as_ref() {
-        Some(state) => state.playing,
-        None => false,
-    }
+    let mut guard = AC97.lock();
+    let Some(state) = guard.as_mut() else {
+        return false;
+    };
+    state.service();
+    state.playing
 }
 
 // ── AudioDriver trait implementation ─────────────
@@ -435,35 +457,19 @@ impl super::AudioDriver for Ac97Driver {
 fn ac97_irq_handler(_irq: u8) {
     if let Some(mut guard) = AC97.try_lock() {
         if let Some(state) = guard.as_mut() {
-            let sr = unsafe { port::inw(state.nabmbar + NABM_PO_SR) };
-
-            if sr & SR_BCIS != 0 {
-                // Buffer completed — acknowledge
-                unsafe {
-                    port::outw(state.nabmbar + NABM_PO_SR, SR_BCIS);
-                }
-            }
-
-            if sr & SR_LVBCI != 0 {
-                // Last valid buffer completed — playback finished
-                unsafe {
-                    port::outw(state.nabmbar + NABM_PO_SR, SR_LVBCI);
-                }
-                state.playing = false;
-            }
-
-            if sr & SR_FIFOE != 0 {
-                // FIFO error — acknowledge
-                unsafe {
-                    port::outw(state.nabmbar + NABM_PO_SR, SR_FIFOE);
-                }
-            }
+            state.service();
         }
     }
 }
 
 /// Probe: initialize AC'97 and return a HAL driver.
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
+    if is_available() {
+        return None;
+    }
     init_from_pci(pci);
+    if !is_available() {
+        return None;
+    }
     super::create_hal_driver("Intel AC'97 Audio")
 }

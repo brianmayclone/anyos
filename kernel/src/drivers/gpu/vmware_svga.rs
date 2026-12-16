@@ -187,10 +187,6 @@ pub const SVGA_3D_CMD_MAX: u32 = 1099;
 const FIFO_VIRT_BASE: u64 = 0xFFFF_FFFF_D002_0000;
 const FIFO_MAP_PAGES: usize = 64; // 256 KiB
 
-// FIFO bounce buffer size for reserve/commit (identity-mapped DMA memory)
-const FIFO_BOUNCE_SIZE: usize = 16384; // 16 KiB = 4 pages
-const FIFO_BOUNCE_PAGES: usize = FIFO_BOUNCE_SIZE / 4096;
-
 /// VMware SVGA II GPU driver state, including I/O base, FIFO mapping, and capabilities.
 pub struct VmwareSvgaGpu {
     io_base: u16,
@@ -215,12 +211,8 @@ pub struct VmwareSvgaGpu {
     irq: u8,
     irq_active: bool,
 
-    // FIFO reserve/commit (bounce buffer for atomic multi-word commands)
+    // Can publish multi-word commands atomically.
     has_fifo_reserve: bool,
-    bounce_phys: u64,
-    bounce_virt: u64,
-    reserved_size: u32,
-    using_bounce: bool,
 
     // Screen Objects (required for GMRFB blits)
     has_screen_object: bool,
@@ -231,7 +223,6 @@ pub struct VmwareSvgaGpu {
     gmr_max_pages: u32,
     back_buffer_gmr: Option<u32>,
     back_buffer_offset: u32,
-    gmr_pages: Vec<u64>,
     next_gmr_id: u32,
 
     // Pre-allocated DMA staging buffer (identity-mapped, allocated at init)
@@ -336,148 +327,62 @@ impl VmwareSvgaGpu {
         }
     }
 
-    /// Reserve space in the FIFO for a command. Returns a raw pointer to write into.
-    /// After writing, call `fifo_commit_all()`.
-    fn fifo_reserve(&mut self, bytes: u32) -> *mut u8 {
-        let bytes = (bytes + 3) & !3; // Align to 4 bytes
-
+    /// Validate the complete packet before publishing any part of it.
+    /// A sync can free space but cannot move NEXT_CMD away from the end of
+    /// the ring. Always wrap at MAX, including after a sync.
+    fn fifo_write_cmd(&mut self, words: &[u32]) -> bool {
+        use super::svga_fifo::{plan, Error};
         let min = self.fifo_read(SVGA_FIFO_MIN);
         let max = self.fifo_read(SVGA_FIFO_MAX);
-        let fifo_len = max - min;
-
-        if bytes > fifo_len {
-            // Command too large for FIFO — sync and retry
-            self.sync_fifo();
+        let mut next = self.fifo_read(SVGA_FIFO_NEXT_CMD);
+        if min < (SVGA_FIFO_NUM_REGS * 4) as u32 {
+            return false;
         }
-
-        if self.has_fifo_reserve {
-            let next_cmd = self.fifo_read(SVGA_FIFO_NEXT_CMD);
-            let stop = self.fifo_read(SVGA_FIFO_STOP);
-
-            // Check contiguous space available after NEXT_CMD
-            let can_fit = if next_cmd >= stop {
-                // Free region wraps: [next_cmd..max) + [min..stop)
-                if next_cmd + bytes < max || (next_cmd + bytes == max && stop > min) {
-                    true
-                } else if (max - next_cmd) + (stop - min) > bytes {
-                    // Enough total space but wraps — use bounce buffer
-                    false
-                } else {
-                    self.sync_fifo();
-                    true // After sync there's always space
-                }
-            } else {
-                // Free region: [next_cmd..stop)
-                if next_cmd + bytes < stop {
-                    true
-                } else {
-                    self.sync_fifo();
-                    true
-                }
-            };
-
-            if can_fit && !self.using_bounce {
-                let next_cmd = self.fifo_read(SVGA_FIFO_NEXT_CMD);
-                self.reserved_size = bytes;
-                self.using_bounce = false;
-                return (self.fifo_virt + next_cmd as u64) as *mut u8;
-            }
-        }
-
-        // Fallback: use bounce buffer
-        if self.bounce_virt != 0 && (bytes as usize) <= FIFO_BOUNCE_SIZE {
-            self.reserved_size = bytes;
-            self.using_bounce = true;
-            return self.bounce_virt as *mut u8;
-        }
-
-        // Ultra-fallback: sync FIFO and write directly
-        self.sync_fifo();
-        let next_cmd = self.fifo_read(SVGA_FIFO_NEXT_CMD);
-        self.reserved_size = bytes;
-        self.using_bounce = false;
-        (self.fifo_virt + next_cmd as u64) as *mut u8
-    }
-
-    /// Commit a reserved FIFO region, making the command visible to the device.
-    fn fifo_commit(&mut self, bytes: u32) {
-        let bytes = (bytes + 3) & !3;
-        let min = self.fifo_read(SVGA_FIFO_MIN);
-        let max = self.fifo_read(SVGA_FIFO_MAX);
-
-        if self.using_bounce {
-            // Copy from bounce buffer to FIFO word-by-word with wrapping
-            let mut next_cmd = self.fifo_read(SVGA_FIFO_NEXT_CMD);
-            let src = self.bounce_virt as *const u32;
-            let words = bytes as usize / 4;
-
-            for i in 0..words {
-                // Wait for space if FIFO is full
-                loop {
-                    let stop = self.fifo_read(SVGA_FIFO_STOP);
-                    let next_next = if next_cmd + 4 >= max {
-                        min
-                    } else {
-                        next_cmd + 4
-                    };
-                    if next_next != stop {
-                        break;
-                    }
-                    self.sync_fifo();
-                }
-
-                unsafe {
-                    let word = core::ptr::read_volatile(src.add(i));
-                    let dst = (self.fifo_virt + next_cmd as u64) as *mut u32;
-                    core::ptr::write_volatile(dst, word);
-                }
-                next_cmd = if next_cmd + 4 >= max {
-                    min
-                } else {
-                    next_cmd + 4
+        let space = |stop| plan(self.fifo_size, min, max, next, stop, words.len());
+        let end = match space(self.fifo_read(SVGA_FIFO_STOP)) {
+            Ok(end) => end,
+            Err(Error::Busy) if self.sync_fifo() => {
+                let Ok(end) = space(self.fifo_read(SVGA_FIFO_STOP)) else {
+                    return false;
                 };
-                // Commit each word individually (no FIFO_CAP_RESERVE)
-                self.fifo_write_reg(SVGA_FIFO_NEXT_CMD, next_cmd);
+                end
             }
-        } else {
-            // Direct reservation: advance NEXT_CMD atomically
-            let mut next_cmd = self.fifo_read(SVGA_FIFO_NEXT_CMD);
-            next_cmd += bytes;
-            if next_cmd >= max {
-                next_cmd -= max - min;
+            Err(_) => return false,
+        };
+        for &word in words {
+            self.fifo_write_reg(next as usize / 4, word);
+            next += 4;
+            if next == max {
+                next = min;
             }
-            self.fifo_write_reg(SVGA_FIFO_NEXT_CMD, next_cmd);
+            if !self.has_fifo_reserve {
+                self.fifo_write_reg(SVGA_FIFO_NEXT_CMD, next);
+            }
         }
-
-        self.reserved_size = 0;
-        self.using_bounce = false;
+        if self.has_fifo_reserve {
+            self.fifo_write_reg(SVGA_FIFO_NEXT_CMD, end);
+        }
+        self.ring_doorbell();
+        true
     }
 
-    /// Commit the entire reserved region and ring the doorbell.
-    fn fifo_commit_all(&mut self) {
-        let size = self.reserved_size;
-        if size > 0 {
-            self.fifo_commit(size);
-            self.ring_doorbell();
-        }
-    }
-
-    /// Write words to the FIFO command buffer (uses reserve/commit internally).
-    fn fifo_write_cmd(&mut self, words: &[u32]) {
-        let bytes = (words.len() * 4) as u32;
-        let ptr = self.fifo_reserve(bytes);
-        unsafe {
-            core::ptr::copy_nonoverlapping(words.as_ptr() as *const u8, ptr, bytes as usize);
-        }
-        self.fifo_commit_all();
-    }
-
-    /// Synchronize: wait for GPU to process all FIFO commands (legacy busy-wait).
-    fn sync_fifo(&self) {
+    /// Do not strand the owner of the GPU mutex on a stalled device.
+    /// Bound the poll count as well, since early boot can run without IRQs.
+    fn sync_fifo(&self) -> bool {
         self.reg_write(SVGA_REG_SYNC, 1);
-        while self.reg_read(SVGA_REG_BUSY) != 0 {
+        let start = crate::arch::hal::timer_current_ticks();
+        let limit = (crate::arch::hal::timer_frequency_hz() / 4).max(1) as u32;
+        for i in 0..1_000_000 {
+            if self.reg_read(SVGA_REG_BUSY) == 0 {
+                return true;
+            }
+            if i & 255 == 255 && crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= limit {
+                break;
+            }
             core::hint::spin_loop();
         }
+        crate::serial_verbose_println!("  SVGA: FIFO sync timed out");
+        false
     }
 
     // ── Fence Synchronization ────────────────────────────
@@ -541,8 +446,18 @@ impl VmwareSvgaGpu {
             // Block current thread — IRQ handler will wake us
             let tid = crate::task::scheduler::current_tid();
             if tid > 0 {
-                SVGA_FENCE_WAITER.store(tid, Ordering::Release);
-                crate::task::scheduler::block_current_thread();
+                // Publish only after the waiter is blockable. Recheck the
+                // device for a completion that preceded publication. A lost
+                // IRQ must not strand the caller holding the GPU mutex.
+                let flags = crate::arch::hal::save_and_disable_interrupts();
+                let deadline = crate::arch::hal::timer_current_ticks().wrapping_add(2);
+                crate::task::scheduler::prepare_to_block_until(deadline);
+                SVGA_FENCE_WAITER.store(tid, Ordering::SeqCst);
+                if self.fence_has_passed(fence_id) {
+                    crate::task::scheduler::wake_thread(tid);
+                }
+                crate::arch::hal::restore_interrupt_state(flags);
+                crate::task::scheduler::schedule();
                 SVGA_FENCE_WAITER.store(0, Ordering::Release);
 
                 if self.fence_has_passed(fence_id) {
@@ -551,13 +466,8 @@ impl VmwareSvgaGpu {
             }
         }
 
-        // Fallback: polling with SYNC/BUSY
-        self.reg_write(SVGA_REG_SYNC, 1);
-        let mut busy = true;
-        while !self.fence_has_passed(fence_id) && busy {
-            busy = self.reg_read(SVGA_REG_BUSY) != 0;
-            core::hint::spin_loop();
-        }
+        // Fallback also has a deadline for a non-responding device.
+        self.sync_fifo();
     }
 
     // ── GMR2 (Guest Memory Regions) ──────────────────────
@@ -582,36 +492,21 @@ impl VmwareSvgaGpu {
             );
             return None;
         }
-        self.next_gmr_id += 1;
-
-        // 1. DEFINE_GMR2: declare the region's total page count
-        self.fifo_write_cmd(&[SVGA_CMD_DEFINE_GMR2, gmr_id, num_pages]);
-
-        // 2. REMAP_GMR2: map physical pages (32-bit PPNs)
-        // Format: [cmd, gmrId, flags=0, offsetPages=0, numPages, ppn0, ppn1, ...]
-        let cmd_words = 5 + phys_pages.len();
-        let bytes = (cmd_words * 4) as u32;
-        let ptr = self.fifo_reserve(bytes);
-        unsafe {
-            let dst = ptr as *mut u32;
-            core::ptr::write_volatile(dst.add(0), SVGA_CMD_REMAP_GMR2);
-            core::ptr::write_volatile(dst.add(1), gmr_id);
-            core::ptr::write_volatile(dst.add(2), 0); // flags: PPN32
-            core::ptr::write_volatile(dst.add(3), 0); // offsetPages
-            core::ptr::write_volatile(dst.add(4), num_pages);
-            for (i, &phys) in phys_pages.iter().enumerate() {
-                let ppn = (phys >> 12) as u32;
-                core::ptr::write_volatile(dst.add(5 + i), ppn);
-            }
+        // Define and remap together, so a failed capacity check cannot leave
+        // a partly configured DMA region. Each entry is a 32-bit page number.
+        let mut cmd = Vec::with_capacity(8 + phys_pages.len());
+        cmd.extend_from_slice(&[
+            SVGA_CMD_DEFINE_GMR2, gmr_id, num_pages,
+            SVGA_CMD_REMAP_GMR2, gmr_id, 0, 0, num_pages,
+        ]);
+        for &phys in phys_pages {
+            cmd.push(u32::try_from(phys >> 12).ok()?);
         }
-        self.fifo_commit_all();
-
+        if !self.fifo_write_cmd(&cmd) {
+            return None;
+        }
+        self.next_gmr_id += 1;
         Some(gmr_id)
-    }
-
-    /// Undefine a GMR2 (set numPages=0 to release).
-    fn gmr2_undefine(&mut self, gmr_id: u32) {
-        self.fifo_write_cmd(&[SVGA_CMD_DEFINE_GMR2, gmr_id, 0]);
     }
 
     /// Set the GMRFB (off-screen surface pointer) for blit operations.
@@ -705,6 +600,11 @@ impl GpuDriver for VmwareSvgaGpu {
     }
 
     fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)> {
+        // Outstanding blits refer to the old stride and page count. A new
+        // mode may need more bytes than that registration covers.
+        if (width, height) != (self.width, self.height) && !self.unregister_back_buffer() {
+            return None;
+        }
         self.reg_write(SVGA_REG_WIDTH, width);
         self.reg_write(SVGA_REG_HEIGHT, height);
         self.reg_write(SVGA_REG_BPP, bpp);
@@ -917,18 +817,18 @@ impl GpuDriver for VmwareSvgaGpu {
         if !self.has_gmr2 || !self.has_screen_object || phys_pages.is_empty() {
             return false;
         }
-        // Undefine previous GMR if any
-        if let Some(old_id) = self.back_buffer_gmr {
-            self.gmr2_undefine(old_id);
-            self.back_buffer_gmr = None;
-            self.gmr_pages.clear();
+        if !self.unregister_back_buffer() {
+            return false;
         }
         // Define new GMR with the provided pages
         match self.gmr2_define(phys_pages) {
             Some(gmr_id) => {
                 // Sync: ensure DEFINE+REMAP commands are processed before first blit
-                self.sync_fifo();
-                self.gmr_pages = phys_pages.to_vec();
+                if !self.sync_fifo() {
+                    // No blits have been queued against this region.
+                    self.fifo_write_cmd(&[SVGA_CMD_DEFINE_GMR2, gmr_id, 0]);
+                    return false;
+                }
                 self.back_buffer_gmr = Some(gmr_id);
                 self.back_buffer_offset = sub_page_offset;
                 crate::serial_verbose_println!(
@@ -941,6 +841,20 @@ impl GpuDriver for VmwareSvgaGpu {
             }
             None => false,
         }
+    }
+
+    fn unregister_back_buffer(&mut self) -> bool {
+        if let Some(id) = self.back_buffer_gmr {
+            if !self.fifo_write_cmd(&[SVGA_CMD_DEFINE_GMR2, id, 0]) || !self.sync_fifo() {
+                return false;
+            }
+            if self.next_gmr_id == id + 1 {
+                self.next_gmr_id = id;
+            }
+            self.back_buffer_gmr = None;
+            self.back_buffer_offset = 0;
+        }
+        true
     }
 
     fn has_dma_back_buffer(&self) -> bool {
@@ -962,11 +876,9 @@ impl GpuDriver for VmwareSvgaGpu {
     }
 
     fn submit_3d_commands(&mut self, words: &[u32]) -> bool {
-        if !self.has_3d() || words.is_empty() {
-            return false;
-        }
-        self.fifo_write_cmd(words);
-        true
+        self.has_3d()
+            && super::svga_fifo::valid_3d(words, SVGA_3D_CMD_MIN, SVGA_3D_CMD_MAX)
+            && self.fifo_write_cmd(words)
     }
 
     fn dma_surface_upload(&mut self, sid: u32, data: &[u8], width: u32, height: u32) -> bool {
@@ -983,7 +895,7 @@ impl GpuDriver for VmwareSvgaGpu {
         // Copy data to the pre-allocated identity-mapped staging buffer.
         // Verify each page is present before reading — the user buffer may
         // contain unmapped pages and a #PF in kernel mode would be fatal.
-        let dst = self.dma_staging_phys as *mut u8;
+        let dst = crate::memory::physmap::phys_to_virt_or_identity(crate::memory::address::PhysAddr::new(self.dma_staging_phys));
         let src = data.as_ptr() as usize;
         let total = data.len();
         unsafe {
@@ -1036,12 +948,7 @@ impl GpuDriver for VmwareSvgaGpu {
             max_offset,
             0,
         ];
-        self.fifo_write_cmd(&cmd_words);
-
-        // Sync to ensure GPU has read the data before the buffer is reused
-        self.sync_fifo();
-
-        true
+        self.fifo_write_cmd(&cmd_words) && self.sync_fifo()
     }
 
     fn dma_surface_download(&mut self, sid: u32, buf: &mut [u8], width: u32, height: u32) -> bool {
@@ -1061,7 +968,7 @@ impl GpuDriver for VmwareSvgaGpu {
         }
 
         let pitch = width * 4;
-        let virt = self.dma_staging_phys as *mut u8;
+        let virt = crate::memory::physmap::phys_to_virt_or_identity(crate::memory::address::PhysAddr::new(self.dma_staging_phys));
         unsafe {
             core::ptr::write_bytes(virt, 0, buf.len());
         }
@@ -1116,8 +1023,9 @@ impl GpuDriver for VmwareSvgaGpu {
         self.sync_fifo();
 
         // Step 3: Destroy the readback screen
-        self.fifo_write_cmd(&[SVGA_CMD_DESTROY_SCREEN, READBACK_SCREEN]);
-        self.sync_fifo();
+        if !self.fifo_write_cmd(&[SVGA_CMD_DESTROY_SCREEN, READBACK_SCREEN]) || !self.sync_fifo() {
+            return false;
+        }
 
         // Step 4: Copy from staging buffer to user buffer (page-checked)
         let dst_base = buf.as_mut_ptr() as usize;
@@ -1206,17 +1114,12 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         irq: 0,
         irq_active: false,
         has_fifo_reserve: false,
-        bounce_phys: 0,
-        bounce_virt: 0,
-        reserved_size: 0,
-        using_bounce: false,
         has_screen_object: false,
         has_gmr2: false,
         gmr_max_ids: 0,
         gmr_max_pages: 0,
         back_buffer_gmr: None,
         back_buffer_offset: 0,
-        gmr_pages: Vec::new(),
         next_gmr_id: 0,
         dma_staging_phys: 0,
         dma_staging_pages: 0,
@@ -1292,7 +1195,10 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         .collect();
 
     // 7. Read FIFO info and map FIFO memory
-    gpu.fifo_size = gpu.reg_read(SVGA_REG_FIFO_SIZE);
+    gpu.fifo_size = gpu.reg_read(SVGA_REG_FIFO_SIZE).min((FIFO_MAP_PAGES * 4096) as u32) & !3;
+    if gpu.fifo_size <= (SVGA_FIFO_NUM_REGS * 4 + 24) as u32 {
+        return false;
+    }
     crate::serial_verbose_println!(
         "  SVGA II: IO={:#x} FB={:#x} FIFO={:#x} (size={}K)",
         io_base,
@@ -1306,7 +1212,9 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     for i in 0..pages {
         let virt = VirtAddr::new(FIFO_VIRT_BASE + (i as u64) * 4096);
         let phys = crate::memory::address::PhysAddr::new(fifo_phys as u64 + (i as u64) * 4096);
-        crate::memory::virtual_mem::map_page(virt, phys, 0x03); // R/W, present
+        if !crate::memory::virtual_mem::map_page(virt, phys, 0x03) {
+            return false;
+        }
     }
     gpu.fifo_virt = FIFO_VIRT_BASE;
 
@@ -1330,25 +1238,10 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         crate::serial_verbose_println!("    - FENCE");
     }
 
-    // 8b. FIFO reserve/commit support + bounce buffer allocation
+    // 8b. FIFO reserve/commit support
     gpu.has_fifo_reserve = fifo_caps & SVGA_FIFO_CAP_RESERVE != 0;
     if gpu.has_fifo_reserve {
         crate::serial_verbose_println!("    - RESERVE");
-    }
-    // Always allocate bounce buffer (needed for large commands even without RESERVE)
-    match crate::memory::physical::alloc_contiguous(FIFO_BOUNCE_PAGES) {
-        Some(p) => {
-            let phys = p.as_u64();
-            unsafe {
-                core::ptr::write_bytes(phys as *mut u8, 0, FIFO_BOUNCE_SIZE);
-            }
-            gpu.bounce_phys = phys;
-            gpu.bounce_virt = phys; // identity-mapped
-        }
-        None => {
-            crate::serial_verbose_println!("    SVGA: bounce buffer alloc failed");
-            gpu.has_fifo_reserve = false;
-        }
     }
 
     // 8c. GMR2 support
@@ -1381,7 +1274,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
             Some(p) => {
                 let phys = p.as_u64();
                 unsafe {
-                    core::ptr::write_bytes(phys as *mut u8, 0, DMA_STAGING_PAGES * 4096);
+                    core::ptr::write_bytes(crate::memory::physmap::phys_to_virt_or_identity(p), 0, DMA_STAGING_PAGES * 4096);
                 }
                 // Define a persistent GMR for the staging buffer
                 let phys_pages: alloc::vec::Vec<u64> = (0..DMA_STAGING_PAGES)

@@ -1488,6 +1488,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "libgpu"
+version = "0.1.0"
+dependencies = [
+ "libsyscall",
+]
+
+[[package]]
 name = "libheap"
 version = "0.1.0"
 
@@ -1549,6 +1556,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "libstd"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "libsvg"
 version = "0.1.0"
 dependencies = [
@@ -1568,7 +1582,9 @@ dependencies = [
  "libanyui_client",
  "libdns",
  "libfont_client",
+ "libgpu",
  "libjs",
+ "libstd",
 ]
 
 [[package]]

@@ -1,49 +1,120 @@
 //! Native XMLHttpRequest host object.
 //!
-//! Implements the full XHR lifecycle as native methods.
-//! send() calls `__http_request` synchronously, then fires callbacks.
+//! send() calls the shared HTTP bridge synchronously, then fires callbacks.
 
 use alloc::rc::Rc;
 use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use libjs::value::{JsObject, Property};
-use libjs::vm::{native_ctor_fn, native_fn};
+use libjs::vm::native_fn;
 use libjs::JsValue;
 use libjs::Vm;
 
 use super::arg_string;
 use super::http;
 
-/// Create the XMLHttpRequest constructor function.
-pub fn make_xhr_constructor() -> JsValue {
-    let ctor = native_ctor_fn("XMLHttpRequest", xhr_ctor);
-    if let JsValue::Function(func) = &ctor {
-        if let Some(proto) = func.borrow().prototype.clone() {
-            let mut proto = proto.borrow_mut();
-            proto.set(String::from("open"), native_fn("open", xhr_open));
-            proto.set(String::from("send"), native_fn("send", xhr_send));
-            proto.set(
-                String::from("getResponseHeader"),
-                native_fn("getResponseHeader", xhr_get_response_header),
-            );
-            proto.properties.insert(
-                String::from("response"),
-                Property::accessor(Some(native_fn("get response", xhr_reflected_get)), None),
-            );
-            proto.properties.insert(
-                String::from("responseText"),
-                Property::accessor(Some(native_fn("get responseText", xhr_reflected_get)), None),
-            );
+/// Keep the same constructor on the Window and in the global environment.
+/// Native instances and upload targets must share their interface methods.
+pub(super) fn install(vm: &Vm, window: &mut JsObject, event_proto: Option<Rc<RefCell<JsObject>>>) {
+    use super::window::{illegal_constructor, make_native_constructor};
+    let target = make_native_constructor(
+        vm,
+        "XMLHttpRequestEventTarget",
+        illegal_constructor,
+        event_proto,
+    );
+    let JsValue::Object(target_proto) = vm.get_property_with_proto(&target, "prototype") else {
+        return;
+    };
+    {
+        let mut proto = target_proto.borrow_mut();
+        super::event_target::install(&mut proto);
+        for name in [
+            "loadstart",
+            "progress",
+            "abort",
+            "error",
+            "load",
+            "timeout",
+            "loadend",
+        ] {
+            proto.set(alloc::format!("on{name}"), JsValue::Null);
         }
     }
-    ctor
+    let upload = make_native_constructor(
+        vm,
+        "XMLHttpRequestUpload",
+        illegal_constructor,
+        Some(target_proto.clone()),
+    );
+    let ctor = make_native_constructor(vm, "XMLHttpRequest", xhr_ctor, Some(target_proto));
+    if let JsValue::Object(prototype) = vm.get_property_with_proto(&ctor, "prototype") {
+        let mut proto = prototype.borrow_mut();
+        for (i, name) in ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"]
+            .iter()
+            .enumerate()
+        {
+            ctor.set_property((*name).into(), JsValue::Number(i as f64));
+            proto.set((*name).into(), JsValue::Number(i as f64));
+        }
+        proto.set("open".into(), native_fn("open", xhr_open));
+        proto.set("send".into(), native_fn("send", xhr_send));
+        proto.set("abort".into(), native_fn("abort", xhr_abort));
+        proto.set(
+            "setRequestHeader".into(),
+            native_fn("setRequestHeader", xhr_set_request_header),
+        );
+        proto.set(
+            "getResponseHeader".into(),
+            native_fn("getResponseHeader", xhr_get_response_header),
+        );
+        proto.set(
+            "getAllResponseHeaders".into(),
+            native_fn("getAllResponseHeaders", xhr_get_all_response_headers),
+        );
+        proto.set(
+            "overrideMimeType".into(),
+            native_fn("overrideMimeType", xhr_noop),
+        );
+        for name in [
+            "response",
+            "responseText",
+            "responseURL",
+            "status",
+            "statusText",
+            "readyState",
+            "upload",
+        ] {
+            let get = native_fn(&alloc::format!("get {name}"), xhr_reflected_get);
+            if let JsValue::Function(f) = &get {
+                f.borrow_mut().bound_args.push(JsValue::String(name.into()));
+            }
+            proto
+                .properties
+                .insert(name.into(), Property::accessor(Some(get), None));
+        }
+    }
+    window.set("XMLHttpRequestEventTarget".into(), target);
+    window.set("XMLHttpRequestUpload".into(), upload);
+    window.set("XMLHttpRequest".into(), ctor);
 }
 
-fn xhr_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let mut obj = JsObject::new();
+fn xhr_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if !vm.is_in_constructor_call() {
+        vm.throw_native(vm.make_type_error("XMLHttpRequest requires new"));
+        return JsValue::Undefined;
+    }
+    let mut upload = JsObject::with_tag("XMLHttpRequestUpload");
+    let upload_ctor = vm.get_global("XMLHttpRequestUpload");
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&upload_ctor, "prototype") {
+        upload.prototype = Some(proto);
+    }
+    let JsValue::Object(instance) = &vm.current_this else {
+        return JsValue::Undefined;
+    };
+    let mut obj = instance.borrow_mut();
+    obj.internal_tag = Some("XMLHttpRequest".into());
 
     // State.
     obj.set(String::from("readyState"), JsValue::Number(0.0));
@@ -56,7 +127,10 @@ fn xhr_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     obj.set(String::from("responseURL"), JsValue::String(String::new()));
     obj.set(String::from("timeout"), JsValue::Number(0.0));
     obj.set(String::from("withCredentials"), JsValue::Bool(false));
-    obj.set(String::from("upload"), JsValue::new_object());
+    obj.set(
+        String::from("upload"),
+        JsValue::Object(Rc::new(RefCell::new(upload))),
+    );
 
     // Internal state.
     obj.set(
@@ -70,51 +144,7 @@ fn xhr_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
     // Callbacks.
     obj.set(String::from("onreadystatechange"), JsValue::Null);
-    obj.set(String::from("onload"), JsValue::Null);
-    obj.set(String::from("onerror"), JsValue::Null);
-    obj.set(String::from("onabort"), JsValue::Null);
-    obj.set(String::from("onprogress"), JsValue::Null);
-    obj.set(String::from("ontimeout"), JsValue::Null);
-    obj.set(String::from("onloadstart"), JsValue::Null);
-    obj.set(String::from("onloadend"), JsValue::Null);
-
-    // Constants.
-    obj.set(String::from("UNSENT"), JsValue::Number(0.0));
-    obj.set(String::from("OPENED"), JsValue::Number(1.0));
-    obj.set(String::from("HEADERS_RECEIVED"), JsValue::Number(2.0));
-    obj.set(String::from("LOADING"), JsValue::Number(3.0));
-    obj.set(String::from("DONE"), JsValue::Number(4.0));
-
-    // Methods.
-    obj.set(String::from("open"), native_fn("open", xhr_open));
-    obj.set(
-        String::from("setRequestHeader"),
-        native_fn("setRequestHeader", xhr_set_request_header),
-    );
-    obj.set(String::from("send"), native_fn("send", xhr_send));
-    obj.set(String::from("abort"), native_fn("abort", xhr_abort));
-    obj.set(
-        String::from("getResponseHeader"),
-        native_fn("getResponseHeader", xhr_get_response_header),
-    );
-    obj.set(
-        String::from("getAllResponseHeaders"),
-        native_fn("getAllResponseHeaders", xhr_get_all_response_headers),
-    );
-    obj.set(
-        String::from("overrideMimeType"),
-        native_fn("overrideMimeType", xhr_noop),
-    );
-    obj.set(
-        String::from("addEventListener"),
-        native_fn("addEventListener", xhr_add_event_listener),
-    );
-    obj.set(
-        String::from("removeEventListener"),
-        native_fn("removeEventListener", xhr_remove_event_listener),
-    );
-
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    JsValue::Undefined
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -138,6 +168,8 @@ fn xhr_open(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     set_this_prop(vm, "_url", JsValue::String(url));
     set_this_prop(vm, "_async", JsValue::Bool(is_async));
     set_this_prop(vm, "_headers", JsValue::new_object());
+    set_this_prop(vm, "_responseHeaders", JsValue::new_object());
+    set_this_prop(vm, "responseURL", JsValue::String(String::new()));
     set_this_prop(vm, "_sent", JsValue::Bool(false));
     set_this_prop(vm, "readyState", JsValue::Number(1.0));
     set_this_prop(vm, "status", JsValue::Number(0.0));
@@ -153,7 +185,7 @@ fn xhr_set_request_header(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = arg_string(args, 0);
     let value = arg_string(args, 1);
     let headers = get_this_prop(vm, "_headers");
-    headers.set_property(name, JsValue::String(value));
+    super::fetch::append_header(&headers, name.to_ascii_lowercase(), value);
     JsValue::Undefined
 }
 
@@ -167,47 +199,49 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let method = get_this_prop(vm, "_method").to_js_string();
     let url = get_this_prop(vm, "_url").to_js_string();
-    let body = arg_string(args, 0);
+    let body = http::Body::from_js(args.first().unwrap_or(&JsValue::Null));
 
-    // Serialize headers (simplified).
-    let headers_str = String::from("{}");
-
-    // readyState = 2 (HEADERS_RECEIVED).
-    set_this_prop(vm, "readyState", JsValue::Number(2.0));
-    fire_event(vm, "readystatechange");
+    let headers = get_this_prop(vm, "_headers");
+    let include_credentials = get_this_prop(vm, "withCredentials").to_boolean();
+    let allow_cache = matches!(&headers, JsValue::Object(h) if h.borrow().properties.is_empty());
     fire_event(vm, "loadstart");
-
-    // Perform the HTTP request via the bridge.
-    let result = http::http_request(
+    let reply = http::http_request(
         vm,
-        &[
-            JsValue::String(method),
-            JsValue::String(url),
-            JsValue::String(headers_str),
-            JsValue::String(body),
-        ],
+        http::RequestOptions {
+            method,
+            url,
+            body,
+            headers: &headers,
+            mode: "cors",
+            include_credentials,
+            allow_cache,
+        },
     );
 
-    // readyState = 3 (LOADING).
-    set_this_prop(vm, "readyState", JsValue::Number(3.0));
-    fire_event(vm, "readystatechange");
-    fire_event(vm, "progress");
-
-    // Process result.
-    let status = result.get_property("status").to_number();
-    let status_text = result.get_property("statusText").to_js_string();
-    let resp_body = result.get_property("body").to_js_string();
-
-    set_this_prop(vm, "status", JsValue::Number(status));
-    set_this_prop(vm, "statusText", JsValue::String(status_text));
-    set_this_prop(vm, "responseText", JsValue::String(resp_body.clone()));
-    set_this_prop(vm, "response", JsValue::String(resp_body));
-
+    if let Some(reply) = reply {
+        let response = reply.response;
+        let fields = JsValue::new_object();
+        for (name, value) in response.headers {
+            super::fetch::append_header(&fields, name.to_ascii_lowercase(), value);
+        }
+        set_this_prop(vm, "_responseHeaders", fields);
+        set_this_prop(vm, "status", JsValue::Number(response.status as f64));
+        set_this_prop(vm, "statusText", JsValue::String(response.status_text));
+        set_this_prop(vm, "responseURL", JsValue::String(reply.url));
+        set_this_prop(vm, "readyState", JsValue::Number(2.0));
+        fire_event(vm, "readystatechange");
+        set_this_prop(vm, "responseText", JsValue::String(response.body.clone()));
+        set_this_prop(vm, "response", JsValue::String(response.body));
+        set_this_prop(vm, "readyState", JsValue::Number(3.0));
+        fire_event(vm, "readystatechange");
+        fire_event(vm, "progress");
+    }
+    let status = get_this_prop(vm, "status").to_number();
     // readyState = 4 (DONE).
     set_this_prop(vm, "readyState", JsValue::Number(4.0));
     fire_event(vm, "readystatechange");
 
-    if status >= 200.0 && status < 400.0 {
+    if status > 0.0 {
         fire_event(vm, "load");
     } else {
         fire_event(vm, "error");
@@ -224,67 +258,30 @@ fn xhr_abort(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn xhr_get_response_header(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::Null
-}
-
-fn xhr_get_all_response_headers(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::String(String::new())
-}
-
-fn xhr_reflected_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let value = vm
-        .current_this
-        .get_property(&vm.current_property_name.clone());
+fn xhr_get_response_header(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = arg_string(args, 0).to_ascii_lowercase();
+    let value = get_this_prop(vm, "_responseHeaders").get_property(&name);
     if value.is_undefined() {
-        JsValue::String(String::new())
+        JsValue::Null
     } else {
         value
     }
 }
 
+fn xhr_get_all_response_headers(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let mut text = String::new();
+    for (name, value) in super::fetch::header_pairs(&get_this_prop(vm, "_responseHeaders")) {
+        text.push_str(&alloc::format!("{name}: {value}\r\n"));
+    }
+    JsValue::String(text)
+}
+
+fn xhr_reflected_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let key = arg_string(args, 0);
+    vm.current_this.get_property(&key)
+}
+
 fn xhr_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::Undefined
-}
-
-fn xhr_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = arg_string(args, 0);
-    let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if event.is_empty() || !callback.is_function() {
-        return JsValue::Undefined;
-    }
-
-    let key = alloc::format!("__listeners_{}", event);
-    let listeners = get_this_prop(vm, &key);
-    match listeners {
-        JsValue::Array(arr) => arr.borrow_mut().push(callback),
-        _ => {
-            let arr = JsValue::new_array(vec![callback]);
-            set_this_prop(vm, &key, arr);
-        }
-    }
-    JsValue::Undefined
-}
-
-fn xhr_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = arg_string(args, 0);
-    let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if event.is_empty() || !callback.is_function() {
-        return JsValue::Undefined;
-    }
-
-    let key = alloc::format!("__listeners_{}", event);
-    if let JsValue::Array(arr) = get_this_prop(vm, &key) {
-        let dense = {
-            let borrowed = arr.borrow();
-            borrowed.to_dense_vec()
-        };
-        let kept: Vec<JsValue> = dense
-            .into_iter()
-            .filter(|entry| !entry.strict_eq(&callback))
-            .collect();
-        set_this_prop(vm, &key, JsValue::new_array(kept));
-    }
     JsValue::Undefined
 }
 
@@ -306,26 +303,7 @@ fn set_this_prop(vm: &Vm, name: &str, val: JsValue) {
 }
 
 fn fire_event(vm: &mut Vm, event: &str) {
-    let this = vm.current_this.clone();
     let mut evt = JsObject::new();
     evt.set(String::from("type"), JsValue::String(String::from(event)));
-    evt.set(String::from("target"), this.clone());
-    let evt = JsValue::Object(Rc::new(RefCell::new(evt)));
-
-    let prop_name = alloc::format!("on{}", event);
-    let cb = get_this_prop(vm, &prop_name);
-    if cb.is_function() {
-        let _ = vm.call_value(&cb, &[evt.clone()], this.clone());
-        vm.last_exception.take();
-    }
-
-    let key = alloc::format!("__listeners_{}", event);
-    if let JsValue::Array(arr) = get_this_prop(vm, &key) {
-        for listener in arr.borrow().to_dense_vec() {
-            if listener.is_function() {
-                let _ = vm.call_value(&listener, &[evt.clone()], this.clone());
-                vm.last_exception.take();
-            }
-        }
-    }
+    super::event_target::dispatch_event(vm, event, JsValue::Object(Rc::new(RefCell::new(evt))));
 }

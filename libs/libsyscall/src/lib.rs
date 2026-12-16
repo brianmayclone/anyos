@@ -78,6 +78,7 @@ pub const SYS_GPU_3D_SURFACE_DMA_READ: u32 = 516;
 pub const SYS_GPU_QUERY_TYPE: u32 = 517;
 pub const SYS_GPU_3D_RESOURCE_CREATE: u32 = 518;
 pub const SYS_GPU_3D_RESOURCE_DESTROY: u32 = 519;
+pub use libgpu_abi::*;
 
 // AVM (anyOS Virtual Machine), KVM-style ioctl ABI.
 pub const SYS_AVM_IOCTL: u32 = 630;
@@ -810,6 +811,11 @@ pub fn gpu_3d_has_hw() -> bool {
     syscall1(SYS_GPU_3D_QUERY, 0) != 0
 }
 
+/// Whether graphics contexts and their resources are process-local.
+pub fn gpu_3d_isolated() -> bool {
+    syscall1(SYS_GPU_3D_QUERY, 2) == 1
+}
+
 /// Query the 3D hardware version.
 pub fn gpu_3d_hw_version() -> u32 {
     syscall1(SYS_GPU_3D_QUERY, 1) as u32
@@ -950,4 +956,39 @@ macro_rules! serial_println {
         $crate::serial_print(format_args!($($arg)*));
         $crate::write_bytes(b"\n");
     }};
+}
+
+/// Capabilities of the active compute driver, independent of display acceleration.
+pub fn gpu_compute_caps() -> u32 {
+    let caps = syscall1(SYS_GPU_COMPUTE, GPU_COMPUTE_QUERY as u64) as u32;
+    if caps == u32::MAX { 0 } else { caps }
+}
+
+/// Submit a fragment-compute pass to the current process's isolated context.
+pub fn gpu_compute_submit(words: &[u32]) -> u32 {
+    if !(1..=16_384).contains(&words.len()) { return u32::MAX; }
+    syscall3(SYS_GPU_COMPUTE, GPU_COMPUTE_FRAGMENT as u64,
+             words.as_ptr() as u64, words.len() as u64) as u32
+}
+
+/// Dispatch an operation on a resident resource. Failure leaves dst untouched.
+pub fn gpu_compute_gemv(op: u32, weights: u32, x: &[f32], dst: &mut [f32]) -> u32 {
+    let Some(job) = Gemv::new(op, weights, x.len(), dst.len()) else { return u32::MAX };
+    syscall5(SYS_GPU_COMPUTE, op as u64, weights as u64, x.as_ptr() as u64,
+             dst.as_mut_ptr() as u64, job.shape()) as u32
+}
+
+/// Versioned compute adapter discovery. Never expose a partial descriptor.
+pub fn gpu_compute_info() -> Option<ComputeInfo> {
+    let mut bytes = [0u8; COMPUTE_INFO_SIZE];
+    let len = syscall5(
+        SYS_GPU_COMPUTE,
+        GPU_COMPUTE_INFO as u64,
+        bytes.as_mut_ptr() as u64,
+        bytes.len() as u64,
+        COMPUTE_INFO_VERSION as u64,
+        0,
+    );
+    if len != bytes.len() as u64 { return None; }
+    ComputeInfo::decode(&bytes)
 }

@@ -76,6 +76,28 @@ impl FilterVal {
     }
 }
 
+/// Percentages need the final width or height of the reference box.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ClipLength {
+    Px(i32),
+    Percent(i32), // fixed point: 100% = 10_000
+}
+
+impl ClipLength {
+    pub(crate) fn resolve(self, basis: i32) -> i32 {
+        match self {
+            Self::Px(px) => px,
+            Self::Percent(pct) => {
+                let v = i64::from(pct) * i64::from(basis);
+                // Round half pixels outward: inset(50%) must hide even a
+                // one-pixel-high accessibility label.
+                ((v + 5000 * v.signum()) / 10000)
+                    .clamp(i32::MIN as i64, i32::MAX as i64) as i32
+            }
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub enum ClipPathVal {
     None,
@@ -85,11 +107,8 @@ pub enum ClipPathVal {
         cy: i32,
     },
     Inset {
-        top: i32,
-        right: i32,
-        bottom: i32,
-        left: i32,
-        radius: i32,
+        edges: [ClipLength; 4], // top, right, bottom, left
+        radius: ClipLength,
     },
 }
 
@@ -120,6 +139,9 @@ pub struct AnimationDef {
     pub delay_ms: u32,
     pub iteration_count: u32,
     pub alternate: bool,
+    pub reverse: bool,
+    pub fill_backwards: bool,
+    pub fill_forwards: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -589,6 +611,8 @@ pub struct ComputedStyle {
     pub min_width: i32,
     pub max_height: Option<i32>,
     pub min_height: i32,
+    /// Flex column items distinguish the automatic minimum from an authored zero.
+    pub min_height_auto: bool,
     pub max_width_calc: Option<(i32, i32)>,
     pub min_width_calc: Option<(i32, i32)>,
     pub max_height_calc: Option<(i32, i32)>,
@@ -738,18 +762,17 @@ pub struct ComputedStyle {
 
 #[derive(Clone)]
 pub struct PseudoStyles {
-    pub before: Vec<Option<ComputedStyle>>,
-    pub after: Vec<Option<ComputedStyle>>,
+    /// Only generated pseudo-elements need style storage. Keep missing
+    /// entries pointer-sized and share immutable styles between layouts.
+    pub before: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
+    pub after: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
 }
 
 impl PseudoStyles {
     pub fn empty(count: usize) -> Self {
-        let mut before = Vec::with_capacity(count);
-        let mut after = Vec::with_capacity(count);
-        for _ in 0..count {
-            before.push(None);
-            after.push(None);
+        Self {
+            before: alloc::vec![None; count],
+            after: alloc::vec![None; count],
         }
-        PseudoStyles { before, after }
     }
 }

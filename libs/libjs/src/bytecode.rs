@@ -68,12 +68,15 @@ pub enum Op {
     Pop,
     /// Duplicate the top value.
     Dup,
-    /// Truncate the operand stack to `frame.stack_base + keep`.
-    TrimStack(u16),
+    /// Duplicate the receiver and key of a computed reference.
+    DupPair,
 
     // ── Variable Operations ──
     /// Load a local variable by slot index.
     LoadLocal(u16),
+    /// A local load immediately followed by Update, StoreLocal and (for
+    /// postfix) Pop. Non-number values execute the unchanged trailing ops.
+    LoadUpdateLocal { slot: u16, increment: bool, postfix: bool },
     /// Initialize a pre-allocated local binding, bypassing TDZ write checks.
     InitLocal(u16),
     /// Store top of stack into a local variable slot.
@@ -99,6 +102,9 @@ pub enum Op {
     StoreName(u16),
     /// Load from closure (upvalue) — (upvalue_index).
     LoadUpvalue(u16),
+    /// A captured receiver followed by Dup/GetPropNamed and a direct call.
+    /// The VM can fuse the three operations for native string scanners.
+    LoadMethodUpvalue { slot: u16, name: u16 },
     /// Store into closure (upvalue).
     StoreUpvalue(u16),
 
@@ -211,10 +217,9 @@ pub enum Op {
     Throw,
 
     // ── Increment/Decrement ──
-    /// Pre-increment: load, add 1, store, push new value.
-    Inc,
-    /// Pre-decrement: load, sub 1, store, push new value.
-    Dec,
+    /// Convert and update the top value. For a postfix expression, preserve
+    /// its numeric old value below the given number of reference operands.
+    Update { increment: bool, postfix: Option<u8> },
 
     // ── Special Assignments ──
     /// Compound assignment: reads variable, applies op, stores back.
@@ -279,6 +284,8 @@ pub enum Op {
     /// Unlike `GetIterator`, this follows property enumeration semantics
     /// instead of the ordinary iterator protocol.
     GetForInIterator,
+    /// Move the next name out of the private for-in snapshot on the stack.
+    ForInNext,
 
     // ── With Statement ──
     /// Enter `with` scope: pops object from stack, pushes it onto with-scope chain.
@@ -332,10 +339,13 @@ pub enum Op {
     /// Stack after:  [..., method_fn]
     DefineMethod(u16), // name constant index
 
-    /// Replace local slot `slot` with a fresh `Rc<RefCell<JsValue>>` cell containing
+    /// Replace local slot `slot` with a fresh `Rc<CapturedCell>` cell containing
     /// the same value.  Used for per-iteration `let` binding in `for` loops so that
     /// closures created in each iteration capture their own cell.
     CloneLocal(u16),
+
+    /// Begin a fresh uninitialized lexical binding in a reused block slot.
+    ResetLocal(u16),
 
     /// Push the `new.target` meta-property value.
     /// Inside a constructor call (`new Foo()`), pushes the constructor function.
@@ -386,8 +396,14 @@ pub struct Chunk {
     pub constants: Vec<Constant>,
     /// Number of local variable slots needed.
     pub local_count: u16,
-    /// Number of parameters.
+    /// Function.length (parameters before the first default or rest).
     pub param_count: u16,
+    /// Number of leading local slots occupied by positional parameters,
+    /// including parameters with defaults. The prologue binds rest separately.
+    pub parameter_slots: u16,
+    /// First instruction for calls that need no copy of the arguments.
+    /// Zero keeps the complete prologue for dynamic scopes and rest parameters.
+    pub call_entry: usize,
     /// Function name (for debugging).
     pub name: Option<String>,
     /// Upvalue capture descriptors — one entry per upvalue the function closes over.
@@ -405,7 +421,7 @@ pub struct Chunk {
     /// True if this is a class constructor (must be called with `new`).
     pub is_class_constructor: bool,
     /// Per-local-slot flag: true if this local is captured by an inner closure.
-    /// Slots marked `true` must be stored as `Rc<RefCell<JsValue>>` so that
+    /// Slots marked `true` must be stored as `Rc<CapturedCell>` so that
     /// closures can share the mutable cell.  Non-captured locals are stored
     /// as plain `JsValue` (no heap allocation, no borrow overhead).
     pub captured_locals: Vec<bool>,
@@ -440,6 +456,8 @@ impl Chunk {
             constants: Vec::new(),
             local_count: 0,
             param_count: 0,
+            parameter_slots: 0,
+            call_entry: 0,
             name: None,
             upvalues: Vec::new(),
             strict: false,
@@ -512,6 +530,8 @@ pub enum Constant {
     String(String),
     /// A nested function prototype.
     Function(Rc<Chunk>),
+    /// Frozen strings object, unique to this tagged-template call site.
+    Template(crate::value::JsValue),
     /// BigInt literal (decimal string representation).
     BigInt(String),
 }

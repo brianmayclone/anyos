@@ -88,16 +88,10 @@ pub fn fmt_mem_short<'a>(buf: &'a mut [u8; 12], kb: u32) -> &'a str {
 // ─── Bar rendering ────────────────────────────────────────────────────────────
 
 /// Print a fixed-width bar: `[||||   XX%]` — exactly `width` columns.
-/// Percentage is always shown as " X%" (3 chars, space-padded), so the
-/// suffix `" X%]"` is always 4 chars → `fill_area = width - 5`.
+/// The brackets and right-aligned percentage occupy six characters.
 pub fn print_bar_fixed(pct: u32, width: usize, fill_bg: &str, fill_fg: &str) {
-    // Clamp to 99 so the suffix " X%]" / "XX%]" never exceeds 4 chars (100% → "99%")
-    let pct = pct.min(99);
-    if width < 6 {
-        anyos_std::print!("[{:>2}%]", pct);
-        return;
-    }
-    let fill_area = width - 5; // '[' + fill + ' X%]' (4)
+    let pct = pct.min(100);
+    let fill_area = width.saturating_sub(6);
     let filled = ((pct as usize) * fill_area / 100).min(fill_area);
     let empty = fill_area - filled;
 
@@ -188,27 +182,19 @@ pub struct FrameData<'a> {
 
 pub fn render_frame(f: &FrameData) {
     let ncpu = (f.cpu.num_cpus as usize).min(crate::MAX_CPUS);
-    let half = f.term_cols / 2;
-    // Each half: "NN " (3 chars label) + bar
-    let bar_w = half.saturating_sub(3);
-    let cpu_rows = (ncpu + 1) / 2;
+    // Keep room for the task list on 64-way machines. Use more columns
+    // only when the traditional two-column view would be too tall.
+    let available_rows = f.term_rows.saturating_sub(12).max(1);
+    let columns = ncpu.div_ceil(available_rows).max(2).min((f.term_cols / 10).max(1));
+    let bar_w = (f.term_cols / columns).saturating_sub(3);
+    let cpu_rows = ncpu.div_ceil(columns);
     let mut t = [0u8; 12];
 
     // ── CPU bars ─────────────────────────────────────────────────────────────
     for row in 0..cpu_rows {
-        let lc = row * 2;
-        let rc = lc + 1;
-
-        anyos_std::print!("{:<2} ", fmt_u32(&mut t, lc as u32));
-        print_bar_fixed(f.cpu.core_pct[lc], bar_w, BG_GREEN, FG_BWHITE);
-
-        if rc < ncpu {
-            anyos_std::print!("{:<2} ", fmt_u32(&mut t, rc as u32));
-            print_bar_fixed(f.cpu.core_pct[rc], bar_w, BG_GREEN, FG_BWHITE);
-        } else {
-            for _ in 0..half {
-                anyos_std::print!(" ");
-            }
+        for cpu in row * columns..ncpu.min((row + 1) * columns) {
+            anyos_std::print!("{:<2} ", fmt_u32(&mut t, cpu as u32));
+            print_bar_fixed(f.cpu.core_pct[cpu], bar_w, BG_GREEN, FG_BWHITE);
         }
         anyos_std::print!("\x1B[K\n");
     }

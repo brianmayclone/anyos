@@ -1,0 +1,841 @@
+//! Bounded, little-endian core X11 subset for single-window clients.
+//! The connection is consumed as a byte stream, never as TCP packets.
+use super::Socket;
+use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
+use anyos_std::{net, process, sys};
+use core::sync::atomic::{AtomicU16, Ordering};
+use libanyui_client::{self as ui, Widget};
+
+type Result<T> = core::result::Result<T, &'static str>;
+const ROOT: u32 = 1;
+const VISUAL: u32 = 3;
+static SEQUENCE: AtomicU16 = AtomicU16::new(0);
+
+mod drawable;
+mod protocol;
+use core::cell::RefCell;
+use drawable::{value, Drawables};
+use protocol::{coord, id, put16, put32, word, State};
+
+fn send(fd: u32, mut data: &[u8]) -> Result<()> {
+    while !data.is_empty() {
+        let n = net::tcp_send(fd, data) as usize;
+        if n == 0 || n > data.len() {
+            return Err("display connection closed");
+        }
+        data = &data[n..];
+    }
+    Ok(())
+}
+
+fn setup(fd: u32, base: u32) -> Result<()> {
+    // SetupSuccess, vendor, one pixmap format, screen, depth and TrueColor visual.
+    let mut b = [0u8; 128];
+    b[0] = 1;
+    put16(&mut b, 2, 11);
+    put16(&mut b, 6, 30);
+    put32(&mut b, 8, 1);
+    put32(&mut b, 12, base);
+    put32(&mut b, 16, 0x1fffff);
+    put16(&mut b, 24, 5);
+    put16(&mut b, 26, 65535);
+    b[28..36].copy_from_slice(&[1, 1, 0, 0, 32, 32, 8, 255]);
+    b[40..45].copy_from_slice(b"anyOS");
+    b[48..51].copy_from_slice(&[24, 32, 32]);
+    put32(&mut b, 56, ROOT);
+    put32(&mut b, 60, 2);
+    put32(&mut b, 64, 0xffffff);
+    let (w, h) = ui::screen_size();
+    for (i, n) in [w, h, w * 254 / 960, h * 254 / 960, 1, 1]
+        .iter()
+        .enumerate()
+    {
+        put16(&mut b, 76 + 2 * i, *n as u16);
+    }
+    put32(&mut b, 88, VISUAL);
+    b[94..97].copy_from_slice(&[24, 1, 24]);
+    put16(&mut b, 98, 1);
+    put32(&mut b, 104, VISUAL);
+    b[108] = 4;
+    b[109] = 8;
+    put16(&mut b, 110, 256);
+    for (i, mask) in [0xff0000, 0xff00, 0xff].iter().enumerate() {
+        put32(&mut b, 112 + 4 * i, *mask);
+    }
+    send(fd, &b)
+}
+
+fn packet(kind: u8) -> [u8; 32] {
+    let mut b = [0; 32];
+    b[0] = kind;
+    put16(&mut b, 2, SEQUENCE.load(Ordering::Relaxed));
+    b
+}
+
+fn input(fd: u32, win: u32, kind: u8, detail: u8, x: i32, y: i32, state: u16) {
+    let mut b = packet(kind);
+    b[1] = detail;
+    put32(&mut b, 4, sys::uptime_ms());
+    put32(&mut b, 8, ROOT);
+    put32(&mut b, 12, win);
+    for offset in [20, 24] {
+        put16(&mut b, offset, x as u16);
+        put16(&mut b, offset + 2, y as u16);
+    }
+    put16(&mut b, 28, state);
+    b[30] = 1;
+    let _ = send(fd, &b);
+}
+
+fn keycode(key: &ui::KeyEvent) -> Option<u8> {
+    match key.keycode {
+        ui::KEY_ENTER => Some(36),
+        ui::KEY_BACKSPACE => Some(22),
+        ui::KEY_TAB => Some(23),
+        ui::KEY_DELETE => Some(119),
+        ui::KEY_SPACE => Some(65),
+        ui::KEY_ESCAPE => Some(9),
+        ui::KEY_LEFT => Some(113),
+        ui::KEY_RIGHT => Some(114),
+        ui::KEY_UP => Some(111),
+        ui::KEY_DOWN => Some(116),
+        _ if key.char_code == 32 => Some(65),
+        _ => {
+            let ch = u8::try_from(key.char_code).ok()?.to_ascii_lowercase();
+            for (base, keys) in [
+                (10, &b"1234567890"[..]),
+                (24, b"qwertyuiop"),
+                (38, b"asdfghjkl"),
+                (52, b"zxcvbnm"),
+            ] {
+                if let Some(i) = keys.iter().position(|v| *v == ch) {
+                    return Some(base + i as u8);
+                }
+            }
+            None
+        }
+    }
+}
+
+type Events = Rc<RefCell<Vec<(u8, u8, i32, i32, u16)>>>;
+
+#[derive(Default)]
+struct Display {
+    tree: Drawables,
+    inputs: Events,
+    title: String,
+    state: State,
+    root_events: u32,
+    focus: Option<(u32, u8)>,
+    pointer: (i32, i32, u16),
+    selections: BTreeMap<u32, u32>,
+    gc: BTreeMap<u32, u32>,
+    canvas: Option<ui::Canvas>,
+    pixels: Vec<u32>,
+    dirty: bool,
+    destroyed: Option<u32>,
+    window: Option<ui::Window>,
+}
+
+impl Display {
+    fn open(&mut self) -> Result<()> {
+        let surface = self.tree.get(self.tree.top)?;
+        let (w, h) = (surface.w as u32, surface.h as u32);
+        if w > 2048 || h > 2048 || self.window.is_some() {
+            return Err("unsupported window dimensions or second window");
+        }
+        let win = ui::Window::new_with_flags(
+            &self.title,
+            -1,
+            -1,
+            w,
+            h,
+            ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
+        );
+        let canvas = ui::Canvas::new(w, h);
+        canvas.set_size(w, h);
+        canvas.clear(surface.bg);
+        win.add(&canvas);
+        let keys = |events: Events, kind| {
+            move |key: &ui::KeyEvent| {
+                if let Some(code) = keycode(key) {
+                    let state = (key.modifiers & 1) | ((key.modifiers & 6) << 1);
+                    events.borrow_mut().push((kind, code, 0, 0, state as u16));
+                }
+            }
+        };
+        win.on_key_down(keys(self.inputs.clone(), 2));
+        win.on_key_up(keys(self.inputs.clone(), 3));
+        let button = |events: Events, kind| {
+            move |x, y, b| {
+                events
+                    .borrow_mut()
+                    .push((kind, if b == 2 { 3 } else { 1 }, x, y, 0));
+            }
+        };
+        canvas.on_mouse_down(button(self.inputs.clone(), 4));
+        canvas.on_mouse_up(button(self.inputs.clone(), 5));
+        canvas.set_interactive(true);
+        let events = self.inputs.clone();
+        canvas.on_draw(move |x, y, _| events.borrow_mut().push((6, 0, x, y, 0)));
+        win.on_close(|_| ui::quit());
+        self.canvas = Some(canvas);
+        self.window = Some(win);
+        Ok(())
+    }
+
+    fn send_events(&mut self, fd: u32) -> Result<()> {
+        let top = self.tree.top;
+        let main = self.tree.get(top)?;
+        for (kind, detail, x, y, state) in self.inputs.borrow_mut().drain(..) {
+            let mask = if kind == 6 {
+                (1 << 6) | (1 << 8) | (1 << 13)
+            } else {
+                1 << (kind - 2)
+            };
+            if kind < 4 {
+                if let Some((xid, _)) = self.focus {
+                    if xid == 0 {
+                        continue;
+                    }
+                    if xid > ROOT
+                        && xid != top
+                        && self
+                            .tree
+                            .get(xid)
+                            .is_ok_and(|s| s.mapped && s.events & mask != 0)
+                    {
+                        input(fd, xid, kind, detail, x, y, state);
+                        continue;
+                    }
+                }
+            }
+            if kind >= 4 {
+                let button = if detail > 0 && detail <= 5 {
+                    1 << (7 + detail)
+                } else {
+                    0
+                };
+                self.pointer = (
+                    main.x + x,
+                    main.y + y,
+                    match kind {
+                        4 => self.pointer.2 | button,
+                        5 => self.pointer.2 & !button,
+                        _ => self.pointer.2,
+                    },
+                );
+                if let Some((id, s)) = self
+                    .tree
+                    .children
+                    .iter()
+                    .rev()
+                    .filter_map(|&id| Some((id, self.tree.surfaces.get(&id)?)))
+                    .find(|(_, s)| {
+                        s.mapped
+                            && x >= s.x
+                            && y >= s.y
+                            && x < s.x + s.w as i32
+                            && y < s.y + s.h as i32
+                    })
+                {
+                    if s.events & mask != 0 {
+                        input(fd, id, kind, detail, x - s.x, y - s.y, state);
+                        continue;
+                    }
+                }
+            }
+            if main.events & mask != 0 {
+                input(fd, top, kind, detail, x, y, state);
+            }
+        }
+        Ok(())
+    }
+
+    fn expose(&self, fd: u32, xid: u32) -> Result<()> {
+        let s = self.tree.get(xid)?;
+        if s.events & (1 << 15) != 0 && s.mapped && self.window.is_some() {
+            let mut expose = packet(12);
+            put32(&mut expose, 4, xid);
+            put16(&mut expose, 12, s.w);
+            put16(&mut expose, 14, s.h);
+            send(fd, &expose)?;
+        }
+        Ok(())
+    }
+    fn map(&mut self, fd: u32, xid: u32) -> Result<()> {
+        if self.window.is_none() && self.tree.roots.contains(&xid) {
+            self.tree.select_top(xid);
+            self.title = self
+                .state
+                .title(xid)
+                .map(|t| String::from_utf8_lossy(t).into_owned())
+                .unwrap_or_else(|| String::from("Linux"));
+        }
+        let s = self.tree.get_mut(xid)?;
+        if s.mapped {
+            return Ok(());
+        }
+        if s.parent == 0 {
+            return Err("cannot map pixmap");
+        }
+        s.mapped = true;
+        s.clear(0, 0, s.w, s.h);
+        if s.events & (1 << 17) != 0 {
+            let mut event = packet(19);
+            put32(&mut event, 4, xid);
+            put32(&mut event, 8, xid);
+            send(fd, &event)?;
+        }
+        self.dirty = true;
+        if xid == self.tree.top {
+            self.open()?;
+            for &child in &self.tree.children {
+                self.expose(fd, child)?;
+            }
+        }
+        self.expose(fd, xid)
+    }
+    fn present(&mut self) {
+        if self.dirty {
+            if let Some(canvas) = &self.canvas {
+                if let Some(pixels) = self.tree.compose(&mut self.pixels) {
+                    canvas.copy_pixels_from(pixels);
+                }
+                self.dirty = false;
+            }
+        }
+    }
+
+    fn request(&mut self, fd: u32, b: &[u8]) -> Result<()> {
+        SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        if option_env!("LXE_X11_TRACE").is_some() && b[0] != 16 {
+            anyos_std::println!(
+                "lxe X11 request op={} detail={} bytes={}",
+                b[0],
+                b[1],
+                b.len()
+            );
+        }
+        // Window-manager discovery can race a disappearing selection owner.
+        // Return a protocol error that the client's X error trap can catch.
+        if b.len() >= 8 && matches!(b[0], 2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38) {
+            let xid = id(b, 4);
+            if xid != ROOT && self.tree.get(xid).is_err() {
+                let code = if b[0] == 14 { 9 } else { 3 };
+                return send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), code, b[0], xid),
+                );
+            }
+        }
+        match b[0] {
+            1 if b.len() >= 32 => {
+                self.tree.create(b)?;
+                if self.tree.top == id(b, 4) {
+                    self.title = String::from("Linux");
+                }
+            }
+            53 if b.len() == 16 && b[1] == 24 => self.tree.create(b)?,
+            53 if b.len() == 16 => {
+                // A client may probe additional depths with its own X error
+                // handler. BadValue is recoverable on this same connection.
+                send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), 2, b[0], b[1] as u32),
+                )?;
+            }
+            54 if b.len() == 8 => {
+                let pixmap = id(b, 4);
+                if self.tree.get(pixmap).is_ok_and(|s| s.parent == 0) {
+                    self.tree.remove(pixmap);
+                } else {
+                    send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 4, b[0], pixmap),
+                    )?;
+                }
+            }
+            2 if b.len() >= 12 && id(b, 4) == ROOT => {
+                if let Some(events) = value(id(b, 8), &b[12..], 1 << 11)? {
+                    self.root_events = events;
+                }
+            }
+            2 if b.len() >= 12 => self.tree.attributes(id(b, 4), id(b, 8), &b[12..])?,
+            3 if b.len() == 8 => {
+                let mut out = protocol::reply(SEQUENCE.load(Ordering::Relaxed), 12);
+                put32(&mut out, 8, VISUAL);
+                put16(&mut out, 12, 1);
+                out[15] = 1;
+                put32(&mut out, 16, u32::MAX);
+                out[25] = 1;
+                out[26] = 2;
+                put32(&mut out, 28, 2);
+                if id(b, 4) == ROOT {
+                    put32(&mut out, 32, self.root_events);
+                    put32(&mut out, 36, self.root_events);
+                } else {
+                    let s = self.tree.get(id(b, 4))?;
+                    out[26] = if !s.mapped {
+                        0
+                    } else if self.window.is_some() {
+                        2
+                    } else {
+                        1
+                    };
+                    put32(&mut out, 32, s.events);
+                    put32(&mut out, 36, s.events);
+                }
+                send(fd, &out)?;
+            }
+            14 if b.len() == 8 => {
+                let mut out = packet(1);
+                out[1] = 24;
+                put32(&mut out, 8, ROOT);
+                let (w, h) = if id(b, 4) == ROOT {
+                    let (w, h) = ui::screen_size();
+                    (w as u16, h as u16)
+                } else {
+                    let s = self.tree.get(id(b, 4))?;
+                    put16(&mut out, 12, s.x as u16);
+                    put16(&mut out, 14, s.y as u16);
+                    (s.w, s.h)
+                };
+                put16(&mut out, 16, w);
+                put16(&mut out, 18, h);
+                send(fd, &out)?;
+            }
+            15 if b.len() == 8 => {
+                let win = id(b, 4);
+                let children = if win == ROOT {
+                    self.tree.roots.as_slice()
+                } else if win == self.tree.top {
+                    self.tree.children.as_slice()
+                } else {
+                    &[]
+                };
+                let mut out = protocol::reply(SEQUENCE.load(Ordering::Relaxed), children.len() * 4);
+                put32(&mut out, 8, ROOT);
+                if win != ROOT {
+                    put32(&mut out, 12, self.tree.get(win)?.parent);
+                }
+                put16(&mut out, 16, children.len() as u16);
+                for (i, &id) in children.iter().enumerate() {
+                    put32(&mut out, 32 + 4 * i, id);
+                }
+                send(fd, &out)?;
+            }
+            4 if b.len() == 8 => {
+                if id(b, 4) == self.tree.top && self.window.is_some() {
+                    self.destroyed = Some(sys::uptime_ms());
+                    return Ok(());
+                }
+                if self.focus.is_some_and(|(xid, _)| xid == id(b, 4)) {
+                    self.focus = None;
+                }
+                self.selections.retain(|_, owner| *owner != id(b, 4));
+                self.tree.remove(id(b, 4));
+                self.dirty = true;
+            }
+            8 if b.len() == 8 => self.map(fd, id(b, 4))?,
+            9 if b.len() == 8 && id(b, 4) == self.tree.top => {
+                for i in 0..self.tree.children.len() {
+                    self.map(fd, self.tree.children[i])?;
+                }
+            }
+            12 if b.len() >= 12 => {
+                let xid = id(b, 4);
+                let s = self.tree.get(xid)?;
+                let mask = word(b, 8) as u32;
+                let x = value(mask, &b[12..], 1)?.map_or(s.x, |v| v as i16 as i32);
+                let y = value(mask, &b[12..], 2)?.map_or(s.y, |v| v as i16 as i32);
+                let w = value(mask, &b[12..], 4)?.unwrap_or(s.w as u32);
+                let h = value(mask, &b[12..], 8)?.unwrap_or(s.h as u32);
+                let resized = (w, h) != (s.w as u32, s.h as u32);
+                let moved = (x, y) != (s.x, s.y);
+                if resized {
+                    if (xid == self.tree.top && (w > 2048 || h > 2048))
+                        || self.tree.resize(xid, w, h).is_err()
+                    {
+                        return send(
+                            fd,
+                            &protocol::error(SEQUENCE.load(Ordering::Relaxed), 2, 12, xid),
+                        );
+                    }
+                    if xid == self.tree.top {
+                        if let (Some(win), Some(canvas)) = (&self.window, &self.canvas) {
+                            win.resize(w, h);
+                            canvas.set_size(w, h);
+                        }
+                    }
+                }
+                let s = self.tree.get_mut(xid)?;
+                s.x = x;
+                s.y = y;
+                if (resized || moved) && s.events & (1 << 17) != 0 {
+                    let mut event = packet(22);
+                    put32(&mut event, 4, xid);
+                    put32(&mut event, 8, xid);
+                    put16(&mut event, 16, x as u16);
+                    put16(&mut event, 18, y as u16);
+                    put16(&mut event, 20, w as u16);
+                    put16(&mut event, 22, h as u16);
+                    send(fd, &event)?;
+                }
+                if resized {
+                    self.expose(fd, xid)?;
+                }
+                self.dirty = true;
+            }
+            16..=21 | 45 | 46 | 94 | 95 | 84 | 88 | 91 | 97 | 101 | 119 => {
+                if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
+                    send(fd, &reply)?;
+                }
+                if matches!(b[0], 18 | 19) {
+                    let win = id(b, 4);
+                    let events = if win == ROOT {
+                        self.root_events
+                    } else {
+                        self.tree.get(win)?.events
+                    };
+                    if events & (1 << 22) != 0 {
+                        let mut event = packet(28);
+                        put32(&mut event, 4, win);
+                        put32(&mut event, 8, id(b, 8));
+                        put32(&mut event, 12, sys::uptime_ms());
+                        event[16] = b[0] - 18;
+                        send(fd, &event)?;
+                    }
+                }
+                if b[0] == 18 && id(b, 4) == self.tree.top {
+                    if let Some(title) = self.state.title(self.tree.top) {
+                        self.title = String::from_utf8_lossy(title).into_owned();
+                        if let Some(win) = &self.window {
+                            win.set_title(&self.title);
+                        }
+                    }
+                }
+            }
+            22 if b.len() == 16 => {
+                let (owner, atom) = (id(b, 4), id(b, 8));
+                if owner == 0 {
+                    self.selections.remove(&atom);
+                } else if owner != ROOT && self.tree.get(owner).is_err() {
+                    send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 3, 22, owner),
+                    )?;
+                } else if self.selections.len() < 512 || self.selections.contains_key(&atom) {
+                    self.selections.insert(atom, owner);
+                } else {
+                    send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 11, 22, 0),
+                    )?;
+                }
+            }
+            23 if b.len() == 8 => {
+                let mut out = packet(1);
+                put32(
+                    &mut out,
+                    8,
+                    self.selections.get(&id(b, 4)).copied().unwrap_or(0),
+                );
+                send(fd, &out)?;
+            }
+            // GrabServer/UngrabServer are exclusive by construction. No
+            // other connection can mutate this client's window tree.
+            36 | 37 if b.len() == 4 => {}
+            38 if b.len() == 8 => {
+                let (root_x, root_y, mask) = self.pointer;
+                let (child, x, y) = self.tree.translate(ROOT, id(b, 4), root_x, root_y)?;
+                let mut out = packet(1);
+                out[1] = 1;
+                put32(&mut out, 8, ROOT);
+                put32(&mut out, 12, child);
+                for (i, v) in [root_x, root_y, x, y].into_iter().enumerate() {
+                    put16(&mut out, 16 + 2 * i, v as u16);
+                }
+                put16(&mut out, 24, mask);
+                send(fd, &out)?;
+            }
+            40 if b.len() == 16 => {
+                let (child, x, y) =
+                    self.tree
+                        .translate(id(b, 4), id(b, 8), coord(b, 12), coord(b, 14))?;
+                let mut out = packet(1);
+                out[1] = 1;
+                put32(&mut out, 8, child);
+                put16(&mut out, 12, x as u16);
+                put16(&mut out, 14, y as u16);
+                send(fd, &out)?;
+            }
+            117 if b.len() == 4 => {
+                // Three physical buttons and vertical wheel directions.
+                let mut out = protocol::reply(SEQUENCE.load(Ordering::Relaxed), 5);
+                out[1] = 5;
+                out[32..37].copy_from_slice(&[1, 2, 3, 4, 5]);
+                send(fd, &out)?;
+            }
+            42 if b.len() == 12 => {
+                let target = id(b, 4);
+                let previous = self.focus.map_or(ROOT, |f| f.0);
+                let error = if b[1] > 2 {
+                    2
+                } else if target > ROOT && self.tree.get(target).is_err() {
+                    3
+                } else if target > ROOT && !self.tree.get(target)?.mapped {
+                    8
+                } else {
+                    0
+                };
+                if error != 0 {
+                    return send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), error, 42, target),
+                    );
+                }
+                self.focus = Some((target, b[1]));
+                if previous != target {
+                    for (xid, kind) in [(previous, 10), (target, 9)] {
+                        if self.tree.get(xid).is_ok_and(|s| s.events & (1 << 21) != 0) {
+                            let mut event = packet(kind);
+                            event[1] = 3;
+                            put32(&mut event, 4, xid);
+                            send(fd, &event)?;
+                        }
+                    }
+                }
+            }
+            43 | 98 => {
+                // GetInputFocus / QueryExtension (no extensions)
+                let mut reply = packet(1);
+                if b[0] == 43 {
+                    let (focus, revert) = self.focus.unwrap_or((ROOT, 0));
+                    reply[1] = revert;
+                    put32(&mut reply, 8, focus);
+                }
+                send(fd, &reply)?;
+            }
+            55 | 56 => {
+                let start = if b[0] == 55 { 16 } else { 12 };
+                if b.len() < start || self.gc.len() > 1024 {
+                    return Err("invalid graphics context");
+                }
+                let fg = self.gc.entry(id(b, 4)).or_insert(0xff000000);
+                if let Some(color) = value(id(b, start - 4), &b[start..], 4)? {
+                    *fg = color | 0xff000000;
+                }
+            }
+            60 if b.len() >= 8 => {
+                self.gc.remove(&id(b, 4));
+            }
+            61 if b.len() == 16 => {
+                let s = self.tree.get_mut(id(b, 4))?;
+                let (x, y) = (coord(b, 8), coord(b, 10));
+                let w = if word(b, 12) == 0 {
+                    u16::MAX
+                } else {
+                    word(b, 12)
+                };
+                let h = if word(b, 14) == 0 {
+                    u16::MAX
+                } else {
+                    word(b, 14)
+                };
+                s.clear(x, y, w, h);
+                self.dirty = true;
+                if b[1] != 0 {
+                    self.expose(fd, id(b, 4))?;
+                }
+            }
+            72 if b.len() >= 24 && self.gc.contains_key(&id(b, 8)) => {
+                self.tree.get_mut(id(b, 4))?.put_image(b)?;
+                self.dirty = true;
+            }
+            70 if b.len() >= 12 => {
+                let color = *self.gc.get(&id(b, 8)).ok_or("missing graphics context")?;
+                let s = self.tree.get_mut(id(b, 4))?;
+                for rect in b[12..].chunks_exact(8) {
+                    s.rect(
+                        coord(rect, 0),
+                        coord(rect, 2),
+                        word(rect, 4),
+                        word(rect, 6),
+                        color,
+                    );
+                }
+                self.dirty = true;
+            }
+            76 if b.len() >= 16 && id(b, 4) == self.tree.top && self.tree.children.is_empty() => {
+                self.present();
+                let canvas = self.canvas.as_ref().ok_or("window not mapped")?;
+                let color = *self.gc.get(&id(b, 8)).ok_or("missing graphics context")?;
+                let text = b.get(16..16 + b[1] as usize).ok_or("short ImageText8")?;
+                canvas.draw_text(
+                    coord(b, 12),
+                    coord(b, 14) - 14,
+                    color,
+                    0,
+                    14,
+                    &String::from_utf8_lossy(text),
+                );
+                canvas.copy_pixels_to(&mut self.tree.get_mut(id(b, 4))?.pixels);
+            }
+            127 => {}
+            op => {
+                anyos_std::println!("lxe gui: unsupported X11 request {}", op);
+                // Send BadRequest for unimplemented core requests. A
+                // feature probe must not close the whole display connection.
+                send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), 1, op, 0),
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Independent resource and event queues per connection. A toolkit may
+/// block in its second connection while its main connection is idle.
+/// Consume at most one buffer per iteration per client to avoid starvation.
+struct Connection {
+    socket: Socket,
+    base: u32,
+    display: Display,
+    ready: bool,
+    queue: Vec<u8>,
+    sequence: u16,
+    started: u32,
+}
+
+impl Connection {
+    fn new(socket: Socket, base: u32) -> Self {
+        Self {
+            socket,
+            base,
+            display: Display::default(),
+            ready: false,
+            queue: Vec::new(),
+            sequence: 0,
+            started: sys::uptime_ms(),
+        }
+    }
+
+    fn pump(&mut self, buf: &mut [u8], available: usize) -> Result<()> {
+        let fd = self.socket.0;
+        let queue = &mut self.queue;
+        SEQUENCE.store(self.sequence, Ordering::Relaxed);
+        let n = available.min(buf.len());
+        let got = net::tcp_recv(fd, &mut buf[..n]) as usize;
+        if got == 0 || got > n {
+            return Err("X11 read failed");
+        }
+        queue.extend_from_slice(&buf[..got]);
+        let mut used = 0;
+        loop {
+            let b = &queue[used..];
+            let size = if !self.ready {
+                if b.len() < 12 {
+                    break;
+                }
+                if b[0] != b'l' || word(b, 2) != 11 {
+                    return Err("expected little-endian X11");
+                }
+                let padded = |i| (word(b, i) as usize + 3) & !3;
+                12 + padded(6) + padded(8)
+            } else {
+                if b.len() < 4 {
+                    break;
+                }
+                word(b, 2) as usize * 4
+            };
+            if size == 0 {
+                return Err("BIG-REQUESTS not supported");
+            }
+            if b.len() < size {
+                break;
+            }
+            if !self.ready {
+                setup(fd, self.base)?;
+                self.ready = true;
+            } else {
+                self.display.request(fd, &b[..size])?;
+            }
+            used += size;
+        }
+        queue.drain(..used);
+        self.sequence = SEQUENCE.load(Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
+    let mut clients = alloc::vec![Connection::new(primary, 0x200000)];
+    let mut next = 2u32;
+    let mut buf = alloc::vec![0u8; 65536];
+    let mut last_frame = sys::uptime_ms();
+    loop {
+        if clients.len() < 8 {
+            if let Some(socket) = listener.accept_local() {
+                clients.push(Connection::new(socket, next << 21));
+                next = (next - 1) % 126 + 2;
+            }
+        }
+        let now = sys::uptime_ms();
+        let mut pending = false;
+        let mut index = 0;
+        while index < clients.len() {
+            let client = &mut clients[index];
+            let available = net::tcp_recv_available(client.socket.0);
+            let gone = available >= u32::MAX - 1;
+            // Keep processing XSync after DestroyWindow during XCloseDisplay.
+            let done = client
+                .display
+                .destroyed
+                .is_some_and(|t| gone || now.wrapping_sub(t) > 2000);
+            let timeout = now.wrapping_sub(client.started) > 60000;
+            let result = if gone || done {
+                Err("X11 connection lost")
+            } else if timeout && (!client.ready || index == 0 && client.display.window.is_none()) {
+                Err("no window mapped")
+            } else if available > 0 {
+                pending = true;
+                client.pump(&mut buf, available as usize)
+            } else {
+                Ok(())
+            };
+            if let Err(message) = result {
+                if index == 0 {
+                    return if done { Ok(()) } else { Err(message) };
+                }
+                if option_env!("LXE_X11_TRACE").is_some() {
+                    anyos_std::println!("lxe gui: helper connection closed ({})", message);
+                }
+                clients.remove(index);
+                continue;
+            }
+            index += 1;
+        }
+        let visible = clients.iter().any(|c| c.display.window.is_some());
+        if visible && (!pending || now.wrapping_sub(last_frame) >= 16) {
+            for client in &mut clients {
+                client.display.present();
+            }
+            if !ui::run_once() {
+                return Ok(());
+            }
+            for client in &mut clients {
+                if client.display.window.is_some() {
+                    SEQUENCE.store(client.sequence, Ordering::Relaxed);
+                    client.display.send_events(client.socket.0)?;
+                }
+            }
+            last_frame = now;
+        }
+        if !pending {
+            process::sleep(if visible { 8 } else { 2 });
+        }
+    }
+}

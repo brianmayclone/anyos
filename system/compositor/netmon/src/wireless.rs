@@ -1,0 +1,384 @@
+//! Single session only. Never persist credentials in the config registry,
+//! the shell history or IPC arguments. Successful associations alone can
+//! create an automatic join profile.
+use crate::radio;
+use anyos_std::{
+    net::{BssInfo, WifiSecurity, WifiState, WifiStatus},
+    Vec,
+};
+
+pub fn name(bss: &BssInfo) -> &[u8] {
+    &bss.ssid[..bss.ssid_len]
+}
+pub fn same(a: &BssInfo, b: &BssInfo) -> bool {
+    name(a) == name(b) && a.security == b.security
+}
+
+#[derive(Default)]
+pub struct Secret {
+    bytes: Vec<u8>,
+}
+impl Secret {
+    pub fn new() -> Self {
+        Self {
+            bytes: Vec::with_capacity(64),
+        }
+    }
+    pub fn value(&self) -> &[u8] {
+        &self.bytes
+    }
+    pub fn push(&mut self, ch: char) {
+        if !ch.is_control() && self.bytes.len() + ch.len_utf8() <= 64 {
+            self.bytes
+                .extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+    }
+    pub fn backspace(&mut self) {
+        while let Some(last) = self.bytes.last_mut() {
+            let leading = *last & 0xc0 != 0x80;
+            unsafe {
+                core::ptr::write_volatile(last, 0);
+            }
+            self.bytes.pop();
+            if leading {
+                break;
+            }
+        }
+    }
+}
+impl Drop for Secret {
+    fn drop(&mut self) {
+        for byte in &mut self.bytes {
+            unsafe {
+                core::ptr::write_volatile(byte, 0);
+            }
+        }
+    }
+}
+
+struct Profile {
+    ap: BssInfo,
+    key: Secret,
+}
+
+pub enum View {
+    List,
+    Prompt {
+        ap: BssInfo,
+        key: Secret,
+        remember: bool,
+    },
+    Details(BssInfo),
+}
+
+pub struct Wireless {
+    pub enabled: bool,
+    pub detected: bool,
+    pub available: bool,
+    pub status: WifiStatus,
+    pub networks: Vec<BssInfo>,
+    pub view: View,
+    pub message: &'static str,
+    pub offset: usize,
+    known: Vec<Profile>,
+    pending: Option<Profile>,
+    auto: bool,
+    last_scan: u32,
+    last_attempt: Option<u32>,
+}
+
+impl Wireless {
+    pub fn new() -> Self {
+        let available = radio::wifi_available();
+        let mut wifi = Self {
+            enabled: true,
+            detected: available || radio::wifi_detected(),
+            available,
+            status: radio::wifi_status(),
+            networks: Vec::new(),
+            view: View::List,
+            message: "",
+            offset: 0,
+            known: Vec::new(),
+            pending: None,
+            auto: true,
+            last_scan: 0,
+            last_attempt: None,
+        };
+        if available && wifi.status.connected {
+            wifi.refresh_list();
+        }
+        wifi
+    }
+
+    pub fn known(&self, ap: &BssInfo) -> bool {
+        self.known.iter().any(|p| same(&p.ap, ap))
+    }
+
+    pub fn current(&self, ap: &BssInfo) -> bool {
+        self.status.connected
+            && ap.bssid == self.status.bssid
+            && name(ap) == &self.status.ssid[..self.status.ssid_len]
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(
+            self.status.state,
+            WifiState::Associating | WifiState::Authenticating
+        )
+    }
+
+    pub fn scan(&mut self, now: u32) {
+        if self.available
+            && self.enabled
+            && self.status.state == WifiState::Disconnected
+            && !self.busy()
+        {
+            self.last_scan = now;
+            if radio::wifi_scan() {
+                self.status.state = WifiState::Scanning;
+            }
+        }
+    }
+
+    pub fn toggle(&mut self, now: u32) {
+        if !self.available {
+            return;
+        }
+        self.enabled = !self.enabled;
+        self.cancel();
+        if self.enabled {
+            self.auto = true;
+            self.last_attempt = None;
+            self.scan(now);
+        } else {
+            self.disconnect();
+            self.networks.clear();
+        }
+    }
+
+    pub fn disconnect(&mut self) {
+        self.auto = false;
+        self.pending = None;
+        radio::wifi_disconnect();
+        self.status = radio::wifi_status();
+        self.cancel();
+    }
+
+    pub fn forget(&mut self, ap: &BssInfo) {
+        self.known.retain(|p| !same(&p.ap, ap));
+        if self.current(ap) {
+            self.disconnect();
+        }
+        self.cancel();
+    }
+
+    pub fn cancel(&mut self) {
+        self.view = View::List;
+        self.message = "";
+    }
+
+    pub fn select(&mut self, index: usize) {
+        let Some(ap) = self.networks.get(index).cloned() else {
+            return;
+        };
+        if self.busy() || self.status.state == WifiState::Scanning {
+            return;
+        }
+        self.message = "";
+        self.view = if !self.current(&ap)
+            && !self.known(&ap)
+            && ap.security.personal()
+            && radio::wifi_supports(ap.security)
+            && !name(&ap).is_empty()
+        {
+            View::Prompt {
+                ap,
+                key: Secret::new(),
+                remember: true,
+            }
+        } else {
+            View::Details(ap)
+        };
+    }
+
+    fn join_known(&mut self, ap: &BssInfo, now: u32) -> bool {
+        let Some(p) = self.known.iter().find(|p| same(&p.ap, ap)) else {
+            return false;
+        };
+        self.last_attempt = Some(now);
+        if !radio::wifi_join(ap, p.key.value()) {
+            return false;
+        }
+        self.status = radio::wifi_status();
+        self.auto = true;
+        self.cancel();
+        true
+    }
+
+    pub fn submit(&mut self, now: u32) {
+        let ap = match &self.view {
+            View::Prompt { ap, .. } | View::Details(ap) => ap.clone(),
+            _ => return,
+        };
+        if self.current(&ap) {
+            self.disconnect();
+            return;
+        }
+        if !self.available
+            || !self.enabled
+            || !radio::wifi_supports(ap.security)
+            || name(&ap).is_empty()
+        {
+            return;
+        }
+        if let View::Prompt { key, .. } = &self.view {
+            if !ap.security.accepts(key.value()) {
+                self.message = "Check the password length";
+                return;
+            }
+        }
+        if self.status.connected {
+            radio::wifi_disconnect();
+            self.status = radio::wifi_status();
+        }
+        if matches!(self.view, View::Details(_)) && self.known(&ap) {
+            if !self.join_known(&ap, now) {
+                self.message = "Unable to join this network";
+            }
+            return;
+        }
+        let key = match &self.view {
+            View::Prompt { key, .. } => key.value(),
+            _ => &[],
+        };
+        if !radio::wifi_join(&ap, key) {
+            self.message = "Unable to join this network";
+            return;
+        }
+        self.auto = true;
+        self.last_attempt = Some(now);
+        if let View::Prompt {
+            ap,
+            key,
+            remember: true,
+        } = core::mem::replace(&mut self.view, View::List)
+        {
+            self.pending = Some(Profile { ap, key });
+        }
+        self.message = "";
+        self.status = radio::wifi_status();
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        if self.busy() {
+            return;
+        }
+        if let Some(profile) = self.pending.take() {
+            if self.current(&profile.ap) {
+                self.last_attempt = None;
+                self.known.retain(|p| !same(&p.ap, &profile.ap));
+                if self.known.len() >= 32 {
+                    self.known.remove(0);
+                }
+                self.known.push(profile);
+            }
+        }
+    }
+
+    fn refresh_list(&mut self) {
+        let mut results = radio::wifi_scan_results(128);
+        results.sort_by_key(|ap| {
+            (
+                !self.current(ap),
+                !self.known(ap),
+                core::cmp::Reverse(ap.rssi),
+            )
+        });
+        self.networks.clear();
+        for ap in results {
+            if !self.networks.iter().any(|b| same(&ap, b)) {
+                self.networks.push(ap);
+            }
+        }
+        self.offset = self
+            .offset
+            .min(self.networks.len().saturating_sub(crate::ROWS));
+    }
+
+    pub fn poll(&mut self, now: u32, open: bool) -> bool {
+        let available = radio::wifi_available();
+        let mut changed = available != self.available;
+        self.available = available;
+        let old = self.status.state;
+        let previous = self.status.bssid;
+        self.status = radio::wifi_status();
+        changed |= old != self.status.state || previous != self.status.bssid;
+        if !available {
+            if changed || open {
+                let detected = radio::wifi_detected();
+                changed |= detected != self.detected;
+                self.detected = detected;
+            }
+            self.cancel();
+            self.pending = None;
+            self.networks.clear();
+            return changed;
+        }
+        self.detected = true;
+        if !self.enabled {
+            return changed;
+        }
+        self.settle();
+        if self.status.connected {
+            // Back off only for failed attempts. A confirmed link that
+            // subsequently disappears can be restored on the next scan.
+            self.last_attempt = None;
+        }
+        if old == WifiState::Connected && self.status.state == WifiState::Disconnected && self.auto
+        {
+            self.last_scan = 0;
+        }
+        if matches!(old, WifiState::Authenticating | WifiState::Associating)
+            && self.status.state == WifiState::Disconnected
+        {
+            self.message = "Connection failed";
+        }
+        if old == WifiState::Scanning && self.status.state == WifiState::Disconnected
+            || self.status.connected && changed
+        {
+            self.refresh_list();
+        }
+        if self.status.state == WifiState::Disconnected && matches!(self.view, View::List) {
+            if self.auto
+                && self
+                    .last_attempt
+                    .is_none_or(|t| now.wrapping_sub(t) >= 30000)
+                && old == WifiState::Scanning
+            {
+                if let Some(ap) = self
+                    .networks
+                    .iter()
+                    .find(|ap| {
+                        self.known(ap)
+                            && ap.security != WifiSecurity::Open
+                            && radio::wifi_supports(ap.security)
+                    })
+                    .cloned()
+                {
+                    if self.join_known(&ap, now) {
+                        return true;
+                    }
+                }
+            }
+            if (open || self.auto && !self.known.is_empty())
+                && (self.last_scan == 0 || now.wrapping_sub(self.last_scan) >= 15000)
+            {
+                self.scan(now);
+                changed = true;
+            }
+        }
+        changed
+    }
+}

@@ -61,23 +61,24 @@ static time_t host_stat_mtime(const HostStat *st)
  * Internal helpers
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Return byte offset in image for a filesystem-relative sector. */
-static uint32_t exfat_abs_offset(const ExFat *fs, uint32_t rel_sector)
+/* LBAs fit in 32 bits for our images. Byte offsets must also address
+ * sectors beyond 4 GiB, including incremental updates of LXE volumes. */
+static size_t exfat_abs_offset(const ExFat *fs, uint32_t rel_sector)
 {
-    return (fs->fs_start + rel_sector) * SECTOR_SIZE;
+    return ((size_t)fs->fs_start + rel_sector) * SECTOR_SIZE;
 }
 
 /* Write 512 bytes to a filesystem-relative sector. */
 static void exfat_write_sector(ExFat *fs, uint32_t rel, const uint8_t *data)
 {
-    uint32_t offset = exfat_abs_offset(fs, rel);
+    size_t offset = exfat_abs_offset(fs, rel);
     memcpy(fs->image + offset, data, SECTOR_SIZE);
 }
 
 /* Read 512 bytes from a filesystem-relative sector into out[]. */
 static void exfat_read_sector(const ExFat *fs, uint32_t rel, uint8_t *out)
 {
-    uint32_t offset = exfat_abs_offset(fs, rel);
+    size_t offset = exfat_abs_offset(fs, rel);
     memcpy(out, fs->image + offset, SECTOR_SIZE);
 }
 
@@ -1378,7 +1379,7 @@ static uint8_t *exfat_read_cluster_data(ExFat *fs, uint32_t first_cluster,
 
     while (offset < length) {
         uint32_t sector = exfat_cluster_to_sector(fs, cluster);
-        uint32_t abs_off = (fs->fs_start + sector) * SECTOR_SIZE;
+        size_t abs_off = exfat_abs_offset(fs, sector);
         uint64_t chunk = length - offset;
         if (chunk > fs->cluster_size) chunk = fs->cluster_size;
         memcpy(data + offset, fs->image + abs_off, (size_t)chunk);
@@ -1562,7 +1563,7 @@ int exfat_file_matches(ExFat *fs, ExFatNode *node,
 
     while (offset < new_size) {
         uint32_t sector = exfat_cluster_to_sector(fs, cluster);
-        uint32_t abs_off = (fs->fs_start + sector) * SECTOR_SIZE;
+        size_t abs_off = exfat_abs_offset(fs, sector);
         size_t chunk = new_size - offset;
         if (chunk > fs->cluster_size) chunk = fs->cluster_size;
 
@@ -1629,7 +1630,7 @@ void exfat_delete_entry(ExFat *fs, ExFatNode *node)
     uint32_t cluster = node->dir_cluster;
     uint32_t offset  = node->entry_offset;
     uint32_t sector  = exfat_cluster_to_sector(fs, cluster);
-    uint32_t abs_off = (fs->fs_start + sector) * SECTOR_SIZE + offset;
+    size_t abs_off = exfat_abs_offset(fs, sector) + offset;
 
     /* Mark each entry in the set as deleted (clear bit 7 of type byte) */
     uint32_t num_entries = node->entry_set_len / 32;

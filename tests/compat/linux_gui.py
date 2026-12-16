@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Exercise real Debian Xlib binaries on a disposable anyOS desktop."""
+import argparse
+from contextlib import contextmanager
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+from run import Guest, check
+
+HERE = Path(__file__).resolve().parent
+RED = bytes.fromhex("e11525")
+BLUE = bytes.fromhex("113bd4")
+LIGHT = bytes.fromhex("f1f2f3")
+
+
+def pictures(opt):
+    opt.mkdir(parents=True, exist_ok=True)
+    for name, color in [("red", RED), ("blue", BLUE)]:
+        with (opt / f"{name}.ppm").open("wb") as stream:
+            stream.write(b"P6\n448 256\n255\n")
+            for y in range(256):
+                stream.write(b"".join((color if (x + y // 64) % 2 else LIGHT) * 64
+                                      for x in range(7)))
+
+
+def stage(args, prepare=None):
+    build = args.build.resolve()
+    root = args.output / "sysroot"
+    disk = args.output / "guest.img"
+    check(not disk.exists(), "Use a fresh output directory for installation")
+    shutil.copytree(build / "sysroot", root, symlinks=True)
+    opt = root / "System/var/lxe/rootfs/opt"
+    pictures(opt)
+    for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns")]:
+        subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
+                       check=True)
+    subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
+    if getattr(args, "sqlite_test", False):
+        subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / "linux_sqlite.c",
+                        "-lsqlite3", "-lm", "-ldl", "-o", opt / "sqltest"], check=True)
+    if prepare:
+        prepare(root, opt)
+    with (args.output / "mkimage.log").open("w") as log:
+        subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
+                        build / "bootx64.efi", "--kernel", args.kernel or
+                        build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
+                        "--output", disk, "--image-size", "4096", "--sysroot", root],
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
+    shutil.rmtree(root)
+    return disk
+
+
+@contextmanager
+def boot(args, disk, install=False):
+    log = args.output / ("install.log" if install else "verify.log")
+    with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as sock:
+        monitor = str(Path(work) / "monitor")
+        cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "6144",
+               "-display", "none", "-vga", "std", "-no-reboot",
+               "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
+               "-drive", f"if=none,id=os,format=raw,file={disk}",
+               "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
+               "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off",
+               "-netdev", "user,id=n0" + ("" if install else ",restrict=on"),
+               "-device", "virtio-net-pci,netdev=n0"]
+        if not install:
+            cmd.append("-snapshot")
+        with subprocess.Popen(cmd) as proc:
+            try:
+                for _ in range(100):
+                    if Path(monitor).exists() or proc.poll() is not None:
+                        break
+                    time.sleep(.1)
+                sock.settimeout(8)
+                sock.connect(monitor)
+                guest = Guest(proc, sock, log, False)
+                guest.login(not install)
+                yield guest
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+
+
+def await_picture(guest, name, color):
+    path = guest.log.with_suffix(".ppm")
+    try:
+        # Wait on the guest desktop, not the application's terminal output.
+        for _ in range(120):
+            guest.send(f'screendump "{path}"')
+            frame = path.read_bytes()
+            if frame.count(color) == 57344 and frame.count(LIGHT) == 57344:
+                guest.screenshot(name)
+                return
+            time.sleep(.2)
+        guest.screenshot(name + "-failed")
+        raise TimeoutError(f"{name}: expected both sets of 57,344 checkerboard pixels")
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def verify(guest, app):
+    guest.enter(f"lxe gui /usr/bin/{app} /opt/red.ppm /opt/blue.ppm")
+    forward, back = ("n", "p") if app == "xloadimage" else ("right", "left")
+    for key, name, color in [("", "first", RED), (forward, "next", BLUE), (back, "back", RED)]:
+        if key:
+            guest.key(key)
+        await_picture(guest, f"{app}-{name}", color)
+    guest.key("q")
+    log = guest.wait(guest.done, 30)
+    launch = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)
+    check(launch and re.search(rb"lxe exit: tid=\d+ parent=" + launch[1] + rb" code=0 ", log),
+          "the Linux process did not exit successfully")
+    check(b"[ERROR]" not in log and b"X connection to" not in log, "Xlib disconnected")
+    guest.screenshot(app + "-exit")
+    print(f"PASS {app} red -> blue -> red, Linux exit 0")
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--qemu", default="qemu-system-x86_64")
+    cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    cli.add_argument("--build", type=Path, default=Path("build"))
+    cli.add_argument("--kernel", type=Path)
+    cli.add_argument("--image", type=Path, help="already installed test disk, read-only snapshot")
+    cli.add_argument("--output", required=True, type=Path)
+    return cli
+
+
+def main():
+    cli = parser()
+    cli.add_argument("--namespace-test", action="store_true", help="run Linux namespace and IPC probes")
+    cli.add_argument("--sqlite-test", action="store_true", help="run static SQLite mapped-file test")
+    cli.add_argument("--viewer", choices=["xloadimage", "feh", "both"], default="both")
+    args = cli.parse_args()
+    apps = ["xloadimage", "feh"] if args.viewer == "both" else [args.viewer]
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    disk = args.image or stage(args)
+    if not args.image:
+        with boot(args, disk, install=True) as guest:
+            guest.bootstrap()
+            guest.command("lxe apt install -y " + " ".join(apps), 900)
+            guest.command("lxe ldconfig")
+    with boot(args, disk) as guest:
+        if args.namespace_test or not args.image:
+            check(b"NAMESPACE PASS" in guest.command("lxe run /opt/testns"), "namespace tests failed")
+        for path, marker in [("checkmmap", b"LXE_MMAP_OK"), ("notify", b"LXE_INOTIFY_OK")]:
+            check(marker in guest.command("lxe run /opt/" + path), f"{path} failed")
+        if args.sqlite_test:
+            check(b"LXE_SQLITE_OK" in guest.command("lxe run /opt/sqltest"), "SQLite test failed")
+        for app in apps:
+            verify(guest, app)
+
+
+if __name__ == "__main__":
+    main()

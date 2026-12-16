@@ -15,6 +15,12 @@ pub(super) fn linux_close(fd: u64) -> u64 {
     }
 
     let fd_u32 = fd as u32;
+    if !super::trace::enabled() && !inotify::active() {
+        return match handlers::sys_close_with_kind(fd_u32).0 {
+            u32::MAX => linux_err(EBADF),
+            ret => anyos_u32_ret(ret),
+        };
+    }
     let before_path =
         crate::task::scheduler::current_fd_get(fd_u32).and_then(|entry| match entry.kind {
             crate::fs::fd_table::FdKind::File { global_id } => {
@@ -22,7 +28,25 @@ pub(super) fn linux_close(fd: u64) -> u64 {
             }
             _ => None,
         });
+    let close_event = if inotify::active() {
+        crate::task::scheduler::current_fd_get(fd_u32).and_then(|entry| match entry.kind {
+            crate::fs::fd_table::FdKind::File { global_id } => {
+                crate::fs::vfs::get_fd_flags(global_id).ok().map(|flags| {
+                    if flags.write { inotify::CLOSE_WRITE } else { inotify::CLOSE_NOWRITE }
+                })
+            }
+            _ => None,
+        })
+    } else {
+        None
+    };
     let (ret, closed_kind) = handlers::sys_close_with_kind(fd_u32);
+    if let (0, Some(path), Some(mask)) = (ret, before_path.as_ref(), close_event) {
+        inotify::notify(path, mask);
+    }
+    if !super::trace::enabled() {
+        return if ret == u32::MAX { linux_err(EBADF) } else { anyos_u32_ret(ret) };
+    }
     let linux_ret = match ret {
         0 => 0,
         u32::MAX => linux_err(EBADF),
@@ -177,6 +201,7 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
         crate::fs::fd_table::FdKind::PipeWrite { .. } => O_WRONLY,
         crate::fs::fd_table::FdKind::Tty
         | crate::fs::fd_table::FdKind::PtySlave { .. }
+        | crate::fs::fd_table::FdKind::LinuxEvent { .. }
         | crate::fs::fd_table::FdKind::LinuxSocket { .. }
         | crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => O_RDWR,
         crate::fs::fd_table::FdKind::None => return linux_err(EBADF),
@@ -191,13 +216,30 @@ pub(super) fn linux_flock(fd: u32, operation: u64) -> u64 {
     const LOCK_NB: u64 = 4;
     const LOCK_UN: u64 = 8;
 
-    if crate::task::scheduler::current_fd_get(fd).is_none() {
+    let exclusive = match operation & !LOCK_NB {
+        LOCK_SH => Some(false),
+        LOCK_EX => Some(true),
+        LOCK_UN => None,
+        _ => return linux_err(EINVAL),
+    };
+    let Some(entry) = crate::task::scheduler::current_fd_get(fd) else {
         return linux_err(EBADF);
-    }
-
-    match operation & !(LOCK_NB) {
-        LOCK_SH | LOCK_EX | LOCK_UN => 0,
-        _ => linux_err(EINVAL),
+    };
+    let crate::fs::fd_table::FdKind::File { global_id } = entry.kind else {
+        return linux_err(EINVAL);
+    };
+    let mut cookie = 0;
+    loop {
+        match crate::fs::vfs::try_file_lock(global_id, exclusive, &mut cookie) {
+            Ok(true) => return 0,
+            Err(_) => return linux_err(EBADF),
+            Ok(false) if operation & LOCK_NB != 0 => return linux_err(EAGAIN),
+            Ok(false) => {}
+        }
+        if crate::task::scheduler::current_has_pending_signal() {
+            return linux_err(EINTR);
+        }
+        handlers::sys_sleep(2);
     }
 }
 
@@ -209,12 +251,18 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return linux_err(EBADF);
     };
     match entry.kind {
+        crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
+            return socket::pair_read(pipe_id, buf_ptr, len, entry.flags.nonblock);
+        }
         crate::fs::fd_table::FdKind::LinuxProc {
             file,
             pid,
             position,
         } => {
             return linux_read_proc_file(fd, file, pid, position, buf_ptr, len as u32);
+        }
+        crate::fs::fd_table::FdKind::LinuxEvent { id } => {
+            return event::counter_io(id, buf_ptr, len, entry.flags.nonblock, false);
         }
         crate::fs::fd_table::FdKind::LinuxSocket { .. } => {
             return socket_read(fd, buf_ptr, len);
@@ -238,14 +286,25 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     let Some(entry) = crate::task::scheduler::current_fd_get(fd) else {
         return linux_err(EBADF);
     };
+    if let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind {
+        if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
+        return namespace::write_map(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid, buf_ptr, len);
+    }
+    if let crate::fs::fd_table::FdKind::PipeWrite { pipe_id } = entry.kind {
+        return socket::pair_write(pipe_id, false, buf_ptr, len, entry.flags.nonblock);
+    }
     if let crate::fs::fd_table::FdKind::LinuxSocket { .. } = entry.kind {
         return socket_write(fd, buf_ptr, len);
+    }
+    if let crate::fs::fd_table::FdKind::LinuxEvent { id } = entry.kind {
+        return event::counter_io(id, buf_ptr, len, entry.flags.nonblock, true);
     }
     if let crate::fs::fd_table::FdKind::LinuxFramebuffer { position } = entry.kind {
         return linux_fb_write(fd, position, buf_ptr, len);
     }
     let ret = anyos_u32_ret(handlers::sys_write(fd, buf_ptr, len as u32));
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
+        inotify::modified(global_id, ret);
         trace::trace_file_io("file-write", fd, global_id, len, ret, buf_ptr);
     }
     ret
@@ -328,6 +387,7 @@ pub(super) fn linux_lseek(fd: u32, offset: u64, whence: u64) -> u64 {
             | crate::fs::fd_table::FdKind::PipeWrite { .. }
             | crate::fs::fd_table::FdKind::Tty
             | crate::fs::fd_table::FdKind::PtySlave { .. }
+            | crate::fs::fd_table::FdKind::LinuxEvent { .. }
             | crate::fs::fd_table::FdKind::LinuxSocket { .. } => return linux_err(ESPIPE),
             crate::fs::fd_table::FdKind::None => return linux_err(EBADF),
         }
@@ -370,7 +430,14 @@ pub(super) fn linux_pwrite64(fd: u32, buf_ptr: u64, len: u64, offset: u64) -> u6
         }
     }
     match linux_write_fd_at(fd, buf_ptr, len as usize, offset) {
-        Ok(n) => n as u64,
+        Ok(n) => {
+            if inotify::active() && n != 0 {
+                if let Ok(path) = linux_fd_path(fd) {
+                    inotify::notify(&path, inotify::MODIFY);
+                }
+            }
+            n as u64
+        }
         Err(errno) => linux_err(errno),
     }
 }
@@ -581,6 +648,13 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
     let old_pos = crate::fs::vfs::lseek(global_id, 0, 1).map_err(fs_errno)?;
     crate::fs::vfs::lseek(global_id, offset as i64, 0).map_err(fs_errno)?;
 
+    #[cfg(target_arch = "x86_64")]
+    let mapping = if crate::memory::vma::shared_files::any() {
+        crate::fs::vfs::file_mapping_cookie(global_id)
+            .zip(crate::task::scheduler::current_thread_page_directory())
+    } else {
+        None
+    };
     let mut total = 0usize;
     let mut result = Ok(0usize);
     while total < len {
@@ -599,6 +673,12 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
                 break;
             }
             Ok(n) => {
+                #[cfg(target_arch = "x86_64")]
+                if let Some((cookie, pd)) = mapping {
+                    crate::memory::vma::shared_files::mirror_write(
+                        pd, cookie, offset + total as u64, &buf[..n],
+                    );
+                }
                 total += n;
                 if n < chunk_len {
                     result = Ok(total);
@@ -639,7 +719,9 @@ pub(super) fn linux_iov_io(fd: u32, iov_ptr: u64, iovcnt: u64, write: bool) -> u
     if write {
         if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
             if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
-                return linux_writev_file(global_id, iov_ptr, iovcnt);
+                let ret = linux_writev_file(global_id, iov_ptr, iovcnt);
+                inotify::modified(global_id, ret);
+                return ret;
             }
         }
     }
@@ -784,47 +866,7 @@ pub(super) fn linux_select(
     exceptfds: u64,
     timeout: u64,
 ) -> u64 {
-    if nfds > 1024 {
-        return linux_err(EINVAL);
-    }
-    let fdset_bytes = (((nfds + 63) / 64) * 8) as usize;
-    for ptr in [readfds, writefds, exceptfds] {
-        if ptr != 0
-            && fdset_bytes != 0
-            && !handlers::helpers::is_user_range_accessible(ptr, fdset_bytes as u64)
-        {
-            return linux_err(EFAULT);
-        }
-    }
-
-    let mut read_in = [0u8; 128];
-    let mut write_in = [0u8; 128];
-    select_fdset_snapshot(readfds, fdset_bytes, &mut read_in);
-    select_fdset_snapshot(writefds, fdset_bytes, &mut write_in);
-
-    let start = crate::arch::hal::timer_current_ticks();
-    let timeout_ticks = match select_timeval_ticks(timeout) {
-        Ok(ticks) => ticks,
-        Err(errno) => return linux_err(errno),
-    };
-
-    loop {
-        crate::net::poll();
-        let ready = linux_select_once(nfds, &read_in, &write_in, readfds, writefds, exceptfds);
-        if ready != 0 || timeout_ticks == Some(0) {
-            return ready;
-        }
-        if let Some(limit) = timeout_ticks {
-            let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= limit {
-                select_fdset_zero(readfds, fdset_bytes);
-                select_fdset_zero(writefds, fdset_bytes);
-                select_fdset_zero(exceptfds, fdset_bytes);
-                return 0;
-            }
-        }
-        crate::net::wait_for_poll_progress();
-    }
+    select_wait(nfds, readfds, writefds, exceptfds, select_timeval_ticks(timeout))
 }
 
 pub(super) fn linux_pselect6(
@@ -844,156 +886,116 @@ pub(super) fn linux_pselect6(
         }
         let sigmask = unsafe { read_u64(sigmask_data, 0) };
         let sigsetsize = unsafe { read_u64(sigmask_data, 8) };
-        if sigmask != 0 {
-            if sigsetsize != 8 {
-                return linux_err(EINVAL);
-            }
-            if !handlers::helpers::is_user_range_accessible(sigmask, sigsetsize) {
-                return linux_err(EFAULT);
-            }
-        }
+        return masked_wait(sigmask, sigsetsize, || {
+            linux_pselect(nfds, readfds, writefds, exceptfds, timeout)
+        });
     }
 
     linux_pselect(nfds, readfds, writefds, exceptfds, timeout)
 }
 
 fn linux_pselect(nfds: u64, readfds: u64, writefds: u64, exceptfds: u64, timeout: u64) -> u64 {
+    select_wait(nfds, readfds, writefds, exceptfds, select_timespec_ticks(timeout))
+}
+
+fn select_wait(
+    nfds: u64,
+    readfds: u64,
+    writefds: u64,
+    exceptfds: u64,
+    timeout: Result<Option<u32>, i32>,
+) -> u64 {
     if nfds > 1024 {
         return linux_err(EINVAL);
     }
-    let fdset_bytes = (((nfds + 63) / 64) * 8) as usize;
-    for ptr in [readfds, writefds, exceptfds] {
-        if ptr != 0
-            && fdset_bytes != 0
-            && !handlers::helpers::is_user_range_accessible(ptr, fdset_bytes as u64)
-        {
-            return linux_err(EFAULT);
-        }
-    }
-
-    let mut read_in = [0u8; 128];
-    let mut write_in = [0u8; 128];
-    select_fdset_snapshot(readfds, fdset_bytes, &mut read_in);
-    select_fdset_snapshot(writefds, fdset_bytes, &mut write_in);
-
-    let start = crate::arch::hal::timer_current_ticks();
-    let timeout_ticks = match select_timespec_ticks(timeout) {
-        Ok(ticks) => ticks,
+    let limit = match timeout {
+        Ok(limit) => limit,
         Err(errno) => return linux_err(errno),
     };
+    let bytes = (nfds.div_ceil(64) * 8) as usize;
+    let sets = [readfds, writefds, exceptfds];
+    let mut input = [[0u8; 128]; 3];
+    for (i, &ptr) in sets.iter().enumerate() {
+        if ptr == 0 || bytes == 0 {
+            continue;
+        }
+        let Some(data) = handlers::helpers::copy_user_bytes(ptr, bytes, 128) else {
+            return linux_err(EFAULT);
+        };
+        input[i][..bytes].copy_from_slice(&data);
+    }
 
+    // Do not touch the user's sets on EINTR. CMake's SIGCHLD handler writes
+    // to a self-pipe and retries pselect with exactly the same descriptors.
+    // Publishing an empty set on the first poll loses the wakeup forever.
+    let start = crate::arch::hal::timer_current_ticks();
     loop {
         crate::net::poll();
-        let ready = linux_select_once(nfds, &read_in, &write_in, readfds, writefds, exceptfds);
-        if ready != 0 || timeout_ticks == Some(0) {
+        let mut output = [[0u8; 128]; 3];
+        let mut ready = 0u64;
+        for fd in 0..nfds {
+            let byte = (fd / 8) as usize;
+            let bit = 1u8 << (fd % 8);
+            let mut requested = 0;
+            for (i, mask) in [1, 4, 2].iter().enumerate() {
+                if input[i][byte] & bit != 0 {
+                    requested |= *mask;
+                }
+            }
+            if requested == 0 {
+                continue;
+            }
+            let revents = linux_fd_poll_revents_for_fd(fd as u32, requested, false);
+            if revents & 0x20 != 0 {
+                return linux_err(EBADF);
+            }
+            // Read includes EOF/hangup. Both directions report errors.
+            for (i, mask) in [0x19, 0x0c, 2].iter().enumerate() {
+                if input[i][byte] & bit != 0 && revents & *mask != 0 {
+                    ready += 1;
+                    output[i][byte] |= bit;
+                }
+            }
+        }
+        if ready > 0 || limit.is_some_and(|ticks| {
+            crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= ticks
+        }) {
+            for (i, &ptr) in sets.iter().enumerate() {
+                if ptr != 0 && bytes > 0 &&
+                    !handlers::helpers::copy_to_user_bytes(ptr, &output[i][..bytes], 128) {
+                    return linux_err(EFAULT);
+                }
+            }
             return ready;
         }
-        if let Some(limit) = timeout_ticks {
-            let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= limit {
-                select_fdset_zero(readfds, fdset_bytes);
-                select_fdset_zero(writefds, fdset_bytes);
-                select_fdset_zero(exceptfds, fdset_bytes);
-                return 0;
-            }
+        if crate::task::scheduler::current_has_pending_signal() {
+            return linux_err(EINTR);
         }
         crate::net::wait_for_poll_progress();
     }
 }
 
-fn linux_select_once(
-    nfds: u64,
-    read_in: &[u8; 128],
-    write_in: &[u8; 128],
-    readfds: u64,
-    writefds: u64,
-    exceptfds: u64,
-) -> u64 {
-    let mut ready = 0u64;
-    select_fdset_zero(readfds, (((nfds + 63) / 64) * 8) as usize);
-    select_fdset_zero(writefds, (((nfds + 63) / 64) * 8) as usize);
-    select_fdset_zero(exceptfds, (((nfds + 63) / 64) * 8) as usize);
-
-    for fd in 0..nfds {
-        let want_read = select_fd_is_set_snapshot(read_in, fd);
-        let want_write = select_fd_is_set_snapshot(write_in, fd);
-        if !want_read && !want_write {
-            continue;
-        }
-
-        let requested =
-            (if want_read { 0x0001 } else { 0 }) | (if want_write { 0x0004 } else { 0 });
-        let revents = linux_fd_poll_revents_for_fd(fd as u32, requested, false);
-
-        if want_read && revents & 0x0001 != 0 {
-            ready += 1;
-            select_fd_set(readfds, fd);
-        }
-        if want_write && revents & 0x0004 != 0 {
-            ready += 1;
-            select_fd_set(writefds, fd);
-        }
-    }
-    ready
-}
-
-fn select_fdset_snapshot(set_ptr: u64, len: usize, out: &mut [u8; 128]) {
-    if set_ptr == 0 {
-        return;
-    }
-    for i in 0..len {
-        out[i] = unsafe { *((set_ptr + i as u64) as *const u8) };
-    }
-}
-
-fn select_fdset_zero(set_ptr: u64, len: usize) {
-    if set_ptr == 0 {
-        return;
-    }
-    for i in 0..len {
-        unsafe {
-            *((set_ptr + i as u64) as *mut u8) = 0;
-        }
-    }
-}
-
-fn select_fd_is_set_snapshot(set: &[u8; 128], fd: u64) -> bool {
-    let idx = (fd / 8) as usize;
-    (set[idx] & (1u8 << (fd & 7))) != 0
-}
-
-fn select_fd_set(set_ptr: u64, fd: u64) {
-    if set_ptr == 0 {
-        return;
-    }
-    unsafe {
-        let byte = (set_ptr + fd / 8) as *mut u8;
-        *byte |= 1u8 << (fd & 7);
-    }
+pub(super) fn linux_ppoll(fds: u64, nfds: u64, ts: u64, mask: u64, mask_size: u64) -> u64 {
+    let ticks = match select_timespec_ticks(ts) {
+        Ok(ticks) => ticks,
+        Err(errno) => return linux_err(errno),
+    };
+    masked_wait(mask, mask_size, || poll_with_deadline(fds, nfds, ticks))
 }
 
 pub(super) fn linux_poll(fds_ptr: u64, nfds: u64, timeout: u64) -> u64 {
-    if nfds == 0 {
-        return 0;
-    }
-    if fds_ptr == 0 || nfds > 1024 {
-        return linux_err(EFAULT);
-    }
-    let Some(fds_bytes) = nfds.checked_mul(8) else {
-        return linux_err(EFAULT);
-    };
-    if !handlers::helpers::is_user_range_accessible(fds_ptr, fds_bytes) {
-        return linux_err(EFAULT);
-    }
+    let ms = timeout as i32;
+    poll_with_deadline(fds_ptr, nfds, (ms >= 0).then(|| ms_to_ticks(ms as u64)))
+}
 
-    let timeout_ms = timeout as i32;
+fn poll_with_deadline(fds_ptr: u64, nfds: u64, timeout_ticks: Option<u32>) -> u64 {
+    if nfds > 1024 {
+        return linux_err(EINVAL);
+    }
+    if nfds != 0 && !handlers::helpers::is_user_range_accessible(fds_ptr, nfds * 8) {
+        return linux_err(EFAULT);
+    }
     let start = crate::arch::hal::timer_current_ticks();
-    let timeout_ticks = if timeout_ms < 0 {
-        None
-    } else {
-        Some(ms_to_ticks(timeout_ms as u64))
-    };
-
     loop {
         crate::net::poll();
         let ready = linux_poll_once(fds_ptr, nfds);
@@ -1005,6 +1007,9 @@ pub(super) fn linux_poll(fds_ptr: u64, nfds: u64, timeout: u64) -> u64 {
             if now.wrapping_sub(start) >= limit {
                 return 0;
             }
+        }
+        if crate::task::scheduler::current_has_pending_signal() {
+            return linux_err(EINTR);
         }
         crate::net::wait_for_poll_progress();
     }
@@ -1044,7 +1049,7 @@ fn linux_fd_poll_revents_for_fd(fd: u32, events: i16, report_nval: bool) -> i16 
     }
 }
 
-fn linux_fd_poll_revents(kind: crate::fs::fd_table::FdKind, events: i16) -> i16 {
+pub(super) fn linux_fd_poll_revents(kind: crate::fs::fd_table::FdKind, events: i16) -> i16 {
     const POLLIN: i16 = 0x0001;
     const POLLOUT: i16 = 0x0004;
     const POLLERR: i16 = 0x0008;
@@ -1054,6 +1059,7 @@ fn linux_fd_poll_revents(kind: crate::fs::fd_table::FdKind, events: i16) -> i16 
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             linux_socket_poll_revents(socket_id, events)
         }
+        crate::fs::fd_table::FdKind::LinuxEvent { id } => event::poll(id, events),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
             let mut revents = 0;
             let available = crate::ipc::anon_pipe::bytes_available(pipe_id);
@@ -1133,7 +1139,7 @@ fn select_timespec_ticks(timeout: u64) -> Result<Option<u32>, i32> {
     Ok(Some(ms_to_ticks(ms)))
 }
 
-fn ms_to_ticks(ms: u64) -> u32 {
+pub(super) fn ms_to_ticks(ms: u64) -> u32 {
     if ms == 0 {
         return 0;
     }
@@ -1157,6 +1163,7 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
     const TIOCGWINSZ: u64 = 0x5413;
     const TIOCSWINSZ: u64 = 0x5414;
     const FIONREAD: u64 = 0x541B;
+    const FIONBIO: u64 = 0x5421;
     const TIOCLINUX: u64 = 0x541C;
     match request {
         TCGETS => {
@@ -1277,6 +1284,16 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
                 }
             }
             crate::serial_verbose_println!("lxe linux ioctl: TIOCSWINSZ fd={} -> ok", fd);
+            0
+        }
+        FIONBIO => {
+            if crate::task::scheduler::current_fd_get(fd).is_none() {
+                return linux_err(EBADF);
+            }
+            let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
+                return linux_err(EFAULT);
+            };
+            crate::task::scheduler::current_fd_set_nonblock(fd, bytes.iter().any(|&v| v != 0));
             0
         }
         FIONREAD => {

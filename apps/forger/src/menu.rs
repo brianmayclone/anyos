@@ -20,6 +20,8 @@ pub struct MenuUi {
     pub world_hint: ui::Label,
     pub worlds_scroll: ui::ScrollView,
     pub worlds_list: ui::StackPanel,
+    pub survival_label: ui::Label,
+    pub survival_toggle: ui::Toggle,
     pub new_world_name: ui::TextField,
     pub create_world_btn: ui::Button,
     pub settings_panel: ui::View,
@@ -78,7 +80,12 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
     world_title.set_text_color(0xFFF5E8C8);
     world_panel.add(&world_title);
 
-    let world_hint = ui::Label::new("Erstelle eine Welt oder waehle eine bestehende aus.");
+    let survival_label = ui::Label::new("Überleben");
+    survival_label.set_text_color(0xFFFFDEA5);
+    world_panel.add(&survival_label);
+    let survival_toggle = ui::Toggle::new(true);
+    world_panel.add(&survival_toggle);
+    let world_hint = ui::Label::new("Neue Welt erstellen oder einen Spielstand laden.");
     world_hint.set_text_color(0xFFD9C8AE);
     world_panel.add(&world_hint);
 
@@ -149,6 +156,8 @@ pub fn build(window: &ui::Window, canvas_w: u32, canvas_h: u32, settings: &GameS
         world_hint,
         worlds_scroll,
         worlds_list,
+        survival_label,
+        survival_toggle,
         new_world_name,
         create_world_btn,
         settings_panel,
@@ -202,6 +211,9 @@ pub fn layout(ui: &MenuUi, canvas_w: u32, canvas_h: u32) {
         .set_size(world_panel_w as u32, world_panel_h as u32);
     ui.world_title.set_position(20, 18);
     ui.world_title.set_size(200, 28);
+    ui.survival_label.set_position(330, 22);
+    ui.survival_label.set_size(92, 24);
+    ui.survival_toggle.set_position(438, 22);
     ui.world_hint.set_position(20, 48);
     ui.world_hint.set_size(420, 20);
     ui.new_world_name.set_position(20, create_row_y);
@@ -368,7 +380,9 @@ pub fn create_world_from_field(s: &mut crate::state::GameState) {
     let seed = anyos_std::sys::uptime_ms()
         .wrapping_mul(1664525)
         .wrapping_add(1013904223);
-    if let Some(summary) = crate::save::create_world(&name, seed) {
+    if let Some(summary) =
+        crate::save::create_world(&name, seed, s.menu_ui.survival_toggle.get_state() != 0)
+    {
         s.world_summaries = crate::save::load_world_summaries();
         s.menu_ui.new_world_name.set_text("");
         set_status(&s.menu_ui, "Welt erstellt.");
@@ -402,11 +416,19 @@ pub fn open_world(s: &mut crate::state::GameState, world_id: &str) {
     s.app_mode = AppMode::InGame;
     set_status(&s.menu_ui, "");
     refresh_menu_state(s);
+    s.canvas.focus();
 }
 
 fn apply_ingame_visibility(s: &mut crate::state::GameState) {
     let in_game = s.app_mode == AppMode::InGame;
-    s.mode_toggle.set_visible(in_game);
+    s.mode_toggle.set_visible(in_game && !s.vitals.survival);
+    s.mode_label.set_visible(in_game);
+    s.mode_label.set_size(75, 18);
+    s.mode_label
+        .set_text(if s.vitals.survival { "Survival" } else { "Fly" });
+    s.shadow_label.set_visible(in_game);
+    s.rt_label.set_visible(in_game);
+    s.rt_toggle.set_visible(in_game);
     s.shadow_toggle.set_visible(in_game);
     s.fps_label.set_visible(in_game);
     s.sun_debug_label.set_visible(in_game);

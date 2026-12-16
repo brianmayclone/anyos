@@ -53,6 +53,81 @@ pub fn block_size(layout: Layout) -> usize {
     align_up(layout.size().max(MIN_BLOCK), layout.align().max(16))
 }
 
+/// One allocator's unconsumed portion of its last program-break reservation.
+/// Other DLLs and the executable have independent locks and independent tails.
+pub struct BreakArena {
+    next: usize,
+    end: usize,
+}
+
+impl BreakArena {
+    pub const fn new() -> Self {
+        Self { next: 0, end: 0 }
+    }
+
+    /// Bump within our own tail, or reserve enough space in one positive
+    /// sbrk call even when another allocator has moved the break. Only the
+    /// returned address establishes ownership, never an earlier sbrk(0).
+    ///
+    /// # Safety
+    /// Caller must exclusively own this arena and the free list. A successful
+    /// grow must grant exclusive use of the requested bytes starting at the
+    /// returned address. Existing grants must remain valid.
+    #[inline]
+    pub unsafe fn allocate(
+        &mut self,
+        free_list: *mut *mut FreeBlock,
+        layout: Layout,
+        grow: impl FnOnce(u32) -> u64,
+    ) -> *mut u8 {
+        let size = block_size(layout);
+        let align = layout.align().max(MIN_BLOCK);
+        let mut start = self.next;
+        if self.end.saturating_sub(align_up(start, align)) < size {
+            // A foreign reservation may leave us with an arbitrarily aligned
+            // base. Never rely on getting an adjacent second grant.
+            let Some(bytes) = size.checked_add(align - 1).and_then(|n| n.checked_add(4095)) else {
+                return ptr::null_mut();
+            };
+            let bytes = bytes & !4095;
+            if bytes > i32::MAX as usize {
+                return ptr::null_mut();
+            }
+            let base = grow(bytes as u32);
+            if base == 0 || is_syscall_error_u64(base) || base > usize::MAX as u64 {
+                return ptr::null_mut();
+            }
+            let base = base as usize;
+            let Some(end) = base.checked_add(bytes) else { return ptr::null_mut() };
+            if base < self.end || end > isize::MAX as usize {
+                return ptr::null_mut();
+            }
+            if base != self.end {
+                // Return only our old tail, never the gap occupied by a DLL.
+                self.recycle_until(free_list, self.end);
+                start = base;
+                self.next = base;
+            }
+            self.end = end;
+        }
+        let aligned = align_up(start, align);
+        if aligned != start {
+            self.recycle_until(free_list, aligned);
+        }
+        self.next = aligned + size;
+        aligned as *mut u8
+    }
+
+    #[inline]
+    unsafe fn recycle_until(&self, list: *mut *mut FreeBlock, end: usize) {
+        let start = align_up(self.next, MIN_BLOCK);
+        let size = end.saturating_sub(start) & !(MIN_BLOCK - 1);
+        if size >= MIN_BLOCK {
+            free_list_dealloc(list, start as *mut u8, size);
+        }
+    }
+}
+
 /// Search the free list for a first-fit block of at least `size` bytes.
 ///
 /// If a suitable block is found, it is removed from the free list (with optional
@@ -63,10 +138,23 @@ pub fn block_size(layout: Layout) -> usize {
 /// `free_list` must point to a valid free list head pointer.
 #[inline]
 pub unsafe fn free_list_alloc(free_list: *mut *mut FreeBlock, size: usize) -> *mut u8 {
+    free_list_alloc_aligned(free_list, size, 1)
+}
+
+/// First-fit search that also checks the requested layout alignment.
+///
+/// # Safety
+/// Same requirements as `free_list_alloc`. Alignment must be a power of two.
+#[inline]
+pub unsafe fn free_list_alloc_aligned(
+    free_list: *mut *mut FreeBlock,
+    size: usize,
+    align: usize,
+) -> *mut u8 {
     let mut prev: *mut FreeBlock = ptr::null_mut();
     let mut curr = *free_list;
     while !curr.is_null() {
-        if (*curr).size >= size {
+        if (*curr).size >= size && (curr as usize) & (align - 1) == 0 {
             let remaining = (*curr).size - size;
             if remaining >= MIN_BLOCK + 8 {
                 // Split: allocate from front, new free block after
@@ -175,6 +263,7 @@ macro_rules! dll_allocator {
             struct DllFreeListAlloc;
 
             static mut FREE_LIST: *mut $crate::FreeBlock = ptr::null_mut();
+            static mut ARENA: $crate::BreakArena = $crate::BreakArena::new();
             static HEAP_LOCK: AtomicBool = AtomicBool::new(false);
 
             /// Allocations >= this size bypass sbrk and go directly through mmap.
@@ -246,29 +335,15 @@ macro_rules! dll_allocator {
                     lock();
 
                     // 1) Search free list for first fit.
-                    let ptr = $crate::free_list_alloc(&mut FREE_LIST, size);
+                    let ptr = $crate::free_list_alloc_aligned(&raw mut FREE_LIST, size, layout.align());
                     if !ptr.is_null() {
                         unlock();
                         return ptr;
                     }
 
-                    // 2) Try sbrk.
-                    let sbrk_fn: fn(u32) -> u64 = $sbrk;
-                    let brk = sbrk_fn(0);
-                    if !$crate::is_syscall_error_u64(brk) {
-                        let align = layout.align().max(16) as u64;
-                        let aligned = (brk + align - 1) & !(align - 1);
-                        let needed = (aligned - brk + size as u64) as u32;
-                        let result = sbrk_fn(needed);
-                        if !$crate::is_syscall_error_u64(result) {
-                            unlock();
-                            return aligned as *mut u8;
-                        }
-                    }
-
-                    // 3) sbrk failed — fall back to mmap.
+                    let ptr = (&mut *(&raw mut ARENA)).allocate(&raw mut FREE_LIST, layout, $sbrk);
                     unlock();
-                    mmap_alloc(size)
+                    if ptr.is_null() { mmap_alloc(size) } else { ptr }
                 }
 
                 unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -288,7 +363,7 @@ macro_rules! dll_allocator {
 
                     // sbrk allocations go back to the free list.
                     lock();
-                    $crate::free_list_dealloc(&mut FREE_LIST, ptr, size);
+                    $crate::free_list_dealloc(&raw mut FREE_LIST, ptr, size);
                     unlock();
                 }
             }

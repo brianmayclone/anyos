@@ -18,15 +18,12 @@ fn isqrt(n: i32) -> i32 {
     x
 }
 
-/// Integer square root (64-bit) using Newton's method.
+/// Keep the exact integer root for odd and even bit lengths. A Newton
+/// iteration seeded below the root used to stop on its first step, producing
+/// square corners on circles with common UI radii such as 8 and 16 pixels.
+#[inline]
 fn isqrt64(n: i64) -> i64 {
-    if n <= 0 { return 0; }
-    let mut x = 1i64 << ((64 - n.leading_zeros()) / 2);
-    loop {
-        let nx = (x + n / x) / 2;
-        if nx >= x { return x; }
-        x = nx;
-    }
+    n.max(0).isqrt()
 }
 
 /// Signed distance from pixel center to circle boundary.
@@ -221,7 +218,6 @@ impl<'a> Renderer<'a> {
         // Corner quadrants with sub-pixel AA
         for dy in 0..r {
             let cy = 2 * dy + 1 - r2; // sub-pixel center Y
-            let cy2 = cy * cy;
 
             let mut fill_start = r;
             for dx in 0..r {
@@ -430,22 +426,35 @@ impl<'a> Renderer<'a> {
     }
 
     pub fn draw_rounded_rect_aa(&mut self, rect: Rect, radius: i32, color: Color) {
+        self.draw_rounded_rect_aa_clipped(rect, radius, color, rect);
+    }
+
+    /// Keep the original arc centers when painting only part of a border.
+    pub fn draw_rounded_rect_aa_clipped(&mut self, rect: Rect, radius: i32, color: Color, clip: Rect) {
+        let Some(clip) = rect.intersection(&clip) else { return };
         let w = rect.width as i32;
         let h = rect.height as i32;
         if w <= 0 || h <= 0 { return; }
         let r = radius.min(w / 2).min(h / 2).max(0);
-        // Straight edges (between corners)
-        for px in (rect.x + r)..(rect.x + w - r) {
-            self.surface.put_pixel(px, rect.y, color);
+        // A patch strictly inside the outline needs no border work.
+        let margin = r.max(1);
+        if clip.x >= rect.x + margin && clip.right() <= rect.right() - margin
+            && clip.y >= rect.y + margin && clip.bottom() <= rect.bottom() - margin
+        {
+            return;
         }
-        for px in (rect.x + r)..(rect.x + w - r) {
-            self.surface.put_pixel(px, rect.y + h - 1, color);
+        let mut put = |x, y, ink| {
+            if clip.contains(x, y) {
+                self.surface.put_pixel(x, y, ink);
+            }
+        };
+        for px in (rect.x + r).max(clip.x)..(rect.right() - r).min(clip.right()) {
+            put(px, rect.y, color);
+            put(px, rect.bottom() - 1, color);
         }
-        for py in (rect.y + r)..(rect.y + h - r) {
-            self.surface.put_pixel(rect.x, py, color);
-        }
-        for py in (rect.y + r)..(rect.y + h - r) {
-            self.surface.put_pixel(rect.x + w - 1, py, color);
+        for py in (rect.y + r).max(clip.y)..(rect.bottom() - r).min(clip.bottom()) {
+            put(rect.x, py, color);
+            put(rect.right() - 1, py, color);
         }
         if r <= 0 { return; }
         // Corner arcs with integer-based sub-pixel AA
@@ -463,10 +472,10 @@ impl<'a> Renderer<'a> {
                 if a == 0 { continue; }
                 let aa_color = Color::with_alpha(a, color.r, color.g, color.b);
 
-                self.surface.put_pixel(rect.x + dx, rect.y + dy, aa_color);
-                self.surface.put_pixel(rect.x + w - 1 - dx, rect.y + dy, aa_color);
-                self.surface.put_pixel(rect.x + dx, rect.y + h - 1 - dy, aa_color);
-                self.surface.put_pixel(rect.x + w - 1 - dx, rect.y + h - 1 - dy, aa_color);
+                put(rect.x + dx, rect.y + dy, aa_color);
+                put(rect.x + w - 1 - dx, rect.y + dy, aa_color);
+                put(rect.x + dx, rect.y + h - 1 - dy, aa_color);
+                put(rect.x + w - 1 - dx, rect.y + h - 1 - dy, aa_color);
             }
         }
     }

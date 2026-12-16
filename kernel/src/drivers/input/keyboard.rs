@@ -339,6 +339,11 @@ pub fn irq_handler(_irq: u8) {
 
     #[cfg(target_arch = "x86_64")]
     {
+        // A delayed IRQ1 can arrive after the AUX device filled the shared
+        // output buffer. Only consume a pending keyboard byte.
+        if unsafe { crate::arch::x86::port::inb(0x64) } & 0x21 != 0x01 {
+            return;
+        }
         let scancode = unsafe { crate::arch::x86::port::inb(0x60) };
         handle_scancode(scancode);
     }

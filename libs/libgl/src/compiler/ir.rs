@@ -7,11 +7,25 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// Register storage shared by the interpreter and JIT.
+pub const MAX_REGS: usize = 512;
+
+/// A span of predicated instructions which the CPU may skip as a unit.
+/// GPU emitters can keep using the straight-line, predicated instructions.
+#[derive(Debug, Clone, Copy)]
+pub struct Guard {
+    pub condition: Reg,
+    pub start: usize,
+    pub end: usize,
+}
+
 /// A compiled shader program in IR form.
 #[derive(Debug, Clone)]
 pub struct Program {
     /// IR instructions.
     pub instructions: Vec<Inst>,
+    /// Nested or disjoint, in ascending order of starting instruction.
+    pub guards: Vec<Guard>,
     /// Number of registers needed.
     pub num_regs: u32,
     /// Declared attributes (vertex shader inputs).
@@ -152,4 +166,66 @@ pub enum Inst {
 
     /// Discard the current fragment (fragment shader only).
     Discard,
+}
+
+/// One vec4 register for every matrix column or scalar/vector uniform.
+pub fn uniform_slots(components: u32) -> u32 {
+    match components { 16 => 4, 9 => 3, _ => 1 }
+}
+
+/// Resolve fragment loads against the combined, name-deduplicated uniform
+/// buffer. A mat4 occupies four adjacent vec4 slots in both stages.
+pub fn link_fragment_uniforms(vs: &Program, fs: &mut Program, capacity: usize) -> bool {
+    let width = |u: &VarInfo| uniform_slots(u.components) as usize;
+    let mut next = vs.uniforms.iter().map(width).sum::<usize>();
+    let mut slots = Vec::new();
+    for u in &fs.uniforms {
+        let start = if let Some(i) = vs.uniforms.iter().position(|v| v.name == u.name) {
+            if vs.uniforms[i].components != u.components {
+                return false;
+            }
+            vs.uniforms[..i].iter().map(width).sum::<usize>()
+        } else {
+            let start = next;
+            next += width(u);
+            start
+        };
+        slots.extend(start..start + width(u));
+    }
+    if next > capacity {
+        return false;
+    }
+    for op in &mut fs.instructions {
+        if let Inst::LoadUniform(_, index) = op {
+            let Some(&slot) = slots.get(*index as usize) else { return false };
+            *index = slot as u32;
+        }
+    }
+    true
+}
+
+/// Resolve fragment input references by name. Each interpolated value is
+/// stored in one vec4 slot, even when it contains fewer components.
+pub fn link_varyings(vs: &Program, fs: &mut Program, capacity: usize) -> bool {
+    if vs.varyings.len() > capacity || fs.varyings.len() > capacity {
+        return false;
+    }
+    let mut slots = Vec::new();
+    for input in &fs.varyings {
+        let Some(slot) = vs.varyings.iter().position(|v| {
+            v.name == input.name && v.components == input.components
+        }) else { return false };
+        if slots.contains(&slot) { return false; }
+        slots.push(slot);
+    }
+    for op in &mut fs.instructions {
+        if let Inst::LoadVarying(_, index) = op {
+            let Some(&slot) = slots.get(*index as usize) else { return false };
+            *index = slot as u32;
+        }
+    }
+    // TGSI declares GENERIC inputs in slot order, including holes where
+    // the fragment shader does not read a vertex output.
+    fs.varyings = vs.varyings.clone();
+    true
 }

@@ -1,0 +1,238 @@
+# Assistant und lokale Inferenz in anyOS
+
+## Qwen im Gast
+
+Die externen Modelle [Qwen2.5 0.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67)
+und [Qwen2.5 Coder 1.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/tree/f86cb2c1fa58255f8052cc32aeede1b7482d4361)
+wurden jeweils als Q8_0 getestet. Der [Gasttest](../tests/ai/qwen.py)
+prüft den SHA-256-Wert und kopiert das Modell in ein eigenes Testabbild.
+Nach dem x86-64-Build ist der erste Befehl für einen CPU-Test geeignet.
+Der zweite erfordert KVM, VirGL, Zugriff auf den NVIDIA-Renderknoten
+und die Build-Werkzeuge des Beispieltreibers.
+
+```bash
+python3 tests/ai/qwen.py /path/to/qwen2.5-0.5b-instruct-q8_0.gguf
+python3 tests/ai/qwen.py /path/to/qwen2.5-coder-1.5b-instruct-q8_0.gguf --host-gpu nvidia --draft
+```
+
+Einzelmessungen im anyOS-Gast mit KVM und geteilter RTX 5090. Die Zeit
+enthält den Prompt und beim GPU-Pfad auch Upload und Prüfung. Das Lesen
+der Modelldatei ist ausgenommen. Der GPU-Pfad kombiniert Fragmentshader
+für geeignete Matrix-Vektor-Produkte mit CPU-Berechnungen.
+
+| Modell und Ausgabe | Gast-RAM | CPU | GPU und CPU | Projektionen auf der GPU |
+|---|---:|---:|---:|---:|
+| 0.5B, Paris | 4 GiB | 477 ms | 3.066 ms | 2.162 / 2.162 |
+| Coder 1.5B, Paris | 8 GiB | 1.641 ms | 4.890 ms | 4.202 / 4.202 |
+| Coder 1.5B, 24 Tokens einer Rust-Antwort | 8 GiB | 5.107 ms | 14.783 ms | 7.024 / 7.024 |
+
+Die Ausgaben stimmten jeweils überein. Bei diesen kurzen Anfragen war
+die CPU schneller. Die Messung erlaubt keine Aussage über den Durchsatz
+bei langen Antworten oder dauerhaft geladenen Gewichten.
+
+## Ausprobieren
+
+Das [x86-64-Abbild](revision-x86_64.md#bauen-und-starten) enthält Assistant,
+das Programm `ai` und ein kleines englisches Modell. Im anyOS-Terminal
+öffnet `ai` die Oberfläche. Ohne Einrichtung funktionieren auch diese Befehle.
+
+```text
+ai status
+ai ask Once upon a time
+ai bench
+ai selftest
+ai devices
+gpuinfo
+```
+
+`ai selftest` prüft eine feste Textfortsetzung und die Kommunikation zwischen
+zwei anyOS-Prozessen. `ai devices` benötigt die Systemberechtigung.
+Das mitgelieferte [TinyStories-Modell](https://huggingface.co/karpathy/tinyllamas)
+mit 260.000 Parametern dient der Funktionsprüfung. Es ergänzt englische
+Geschichten und eignet sich weder für Anweisungen noch für Gerätetreiber.
+Die [Lizenz und Prüfsumme](../sysroot/System/Library/Models/README.txt)
+liegen neben dem Modell.
+
+## Einen Anbieter einrichten
+
+Assistant speichert das Profil unter `/Users/<Name>/.assistant.json`. Es
+enthält Anbieter, Modell, Port und die Einstellung für Treiberhinweise.
+Das Kennwortfeld gilt für die laufende Anwendung. Auf der Kommandozeile
+liest `ai ask` den Schlüssel aus der für den Anbieter vorgesehenen
+Umgebungsvariable. Schlüssel gehören weder in die Argumente noch ins Profil.
+
+| Auswahl | Eingabe in Assistant | Verarbeitung |
+|---|---|---|
+| GGUF auf diesem Gerät | Vollständiger Dateipfad | `libinfer` im anyOS-Prozess |
+| Lokaler Dienst | Modellname und Port, standardmäßig 11434 | [Chat Completions](https://docs.ollama.com/api/openai-compatibility) auf 127.0.0.1 im Gast. Der Dienst muss dort bereits laufen. |
+| OpenAI | Modellname und Sitzungsschlüssel | [Responses API](https://developers.openai.com/api/docs/guides/function-calling), `OPENAI_API_KEY` |
+| Claude | Modellname und Sitzungsschlüssel | [Messages API](https://platform.claude.com/docs/en/api/messages/create), `ANTHROPIC_API_KEY` |
+
+Alternativ speichert `ai setup native /Pfad/zum/Modell.gguf` ein Dateiprofil.
+`ai setup local:11434 MODELL`, `ai setup openai MODELL` und
+`ai setup claude MODELL` erwarten den Namen des verfügbaren Modells.
+Die Einrichtung per CLI aktiviert Treiberhinweise außer beim Beispielmodell.
+Sie lassen sich in Assistant wieder ausschalten.
+
+Die beiden Cloud-Clients in [libai](../libs/libai/src/transport.rs) prüfen
+Zertifikatskette, Zeit und Hostnamen. `ai check openai` und `ai check claude`
+erreichten im Gast die jeweiligen Server über TLS. Beide antworteten ohne
+Schlüssel mit HTTP 401. Eine kostenpflichtige Generierung wurde nicht geprüft.
+
+## Treiberhinweise und Freigabe
+
+Der Kernel ermittelt beim Booten PCI-Gerätetypen ohne passende Treiberregel.
+`sysinfo(8)` liefert Hersteller, Gerät, Klasse, Unterklasse, Interface und
+Revision. Identische Typen erscheinen einmal. Eine passende Regel kann auch
+dann einen Hinweis unterdrücken, wenn die Initialisierung scheitert.
+USB und nachträglich eingesteckte Geräte sind in dieser Abfrage nicht erfasst.
+
+Bei aktivierten Hinweisen zeigt Assistant nach der Anmeldung den ersten
+offenen Vorschlag. „Später“ beendet ihn ohne Modellanfrage. Erst die
+Bestätigung startet die Arbeit im Hintergrund. Der Prompt enthält die
+numerischen PCI-Daten und den Auftrag, einen Rust-Entwurf für die
+Geräteerkennung nach KDRV ABI 1 zu liefern. Bei einem Cloud-Profil gehen
+diese Angaben an den angezeigten Anbieter.
+
+Assistant speichert die Antwort als `/Users/<Name>/Driver-….txt` und bietet
+die Ansicht in Notepad an. Vorhandene Dokumente unterdrücken weitere
+Vorschläge. Die Prüfung einiger Bezeichner kann weder Korrektheit noch
+Unbedenklichkeit garantieren. anyOS kompiliert, installiert oder lädt
+diese Texte nicht. Ein funktionsfähiger Treiber benötigt Datenblätter,
+Codeprüfung und Tests am jeweiligen Gerät.
+
+Beim lokalen GGUF-Profil ist nur ein Vergleich der beiden PCI-Kennungen
+zulässig. Der Abgleich akzeptiert zwei äquivalente Schreibweisen und
+verwirft sonstige Modellausgaben. Der optionale Test mit `--draft` übernimmt
+den geprüften Vergleich für das Testgerät in eine Kopie des Beispieltreibers,
+kompiliert diese auf dem Host und lädt das Ergebnis nicht. Frei formulierte
+Vorschläge externer Anbieter bleiben ungeprüfter Text.
+
+Für das virtuelle Gerät `1b36:0005` gibt es eine
+[geprüfte Beispielimplementierung](../examples/drivers/pci_identity/README.md).
+Der Test baut das externe Treiberpaket auf dem Host und optional mit
+Rust und `anyelf` unter LXE. Die SHA-256-Werte beider Paketdateien
+müssen übereinstimmen. Zwei Geräteinstanzen werden im Gast über DevFS
+geprüft. Der Test verwendet den vorab geprüften Rust-Code im Repository.
+
+## MCP für native Anwendungen
+
+[libmcp](../libs/libmcp/src/lib.rs) enthält Client und Server für den
+[stdio-Transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+`Client::spawn` verbindet zwei getrennte Pipes über `spawn_streams` (315).
+Jede JSON-RPC-Nachricht belegt eine Zeile mit höchstens 64 KiB.
+Unterstützt werden die [Initialisierung](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle),
+`ping`, [tools/list und tools/call](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+`ai tools` zeigt die Werkzeuge. `ai mcp` startet den Server mit dem
+Beispielmodell. `ai mcp /Pfad/zum/Modell.gguf` hält das ausgewählte Modell
+für die Lebensdauer der Verbindung im Speicher. Jede Anfrage beginnt mit
+einem leeren KV-Cache. Der Server stellt drei Werkzeuge zur Verfügung.
+
+| Werkzeug | Funktion |
+|---|---|
+| `system_info` | CPU-Anzahl, Laufzeit, Speicher und Swap |
+| `unmatched_pci` | Geräteübersicht mit den Berechtigungen des Servers |
+| `complete_offline` | Lokale Textfortsetzung für `prompt` und optional `max_tokens` von 1 bis 1024 |
+
+Es gibt keinen Shell-Zugriff über diese Werkzeuge. Der Server übernimmt
+keinen vom Aufrufer vorgegebenen Modellpfad. Die Cloud-Clients führen
+keine Werkzeuge selbstständig aus.
+
+## Laufzeit, Speicher und Grafik
+
+[libinfer](../libs/libinfer/README.md) unterstützt dichte Llama- und Qwen2-Modelle
+mit dem dort beschriebenen Tokenizer und FP32- oder Q8_0-Gewichten.
+Die Dateiendung GGUF allein garantiert keine Kompatibilität. Der Lader
+beschränkt die Datei auf die Hälfte des freien Speichers, maximal 2 GiB.
+Ohne Systemberechtigung sind es 64 MiB. KV-Cache, Arbeitsbereiche und
+vorbereitete Gewichte belegen zusätzlichen Speicher.
+
+Der x86-64-Kernel sichert bei geeigneten Prozessoren neben x87 und SSE
+auch den AVX-Zustand. Die Laufzeit prüft CPU-Funktionen und XCR0, bevor
+sie AVX2, FMA und F16C verwendet. Auf einem Gast ohne AVX lieferte der
+SSE4.1-Pfad dieselbe Referenzfortsetzung.
+
+Über [gpu_compute](../tests/graphics/compute.md) (520) erfährt eine Anwendung
+die verfügbaren Operationen und Speichergrenzen. Die Inferenzbibliothek
+prüft geeignete Projektionen gegen die CPU. Sie wählt die GPU, wenn die
+Ergebnisse innerhalb der Toleranz liegen und der Median unter 90 Prozent
+der CPU-Zeit liegt. VirGL mit Mesa llvmpipe bestand den Vergleich für
+8.356 Ausgabewerte. Die [Raytracing-Tests](../tests/graphics/forger.md)
+verglichen auch zwei Bilder mit jeweils 6.144 Pixeln. Bei diesem Aufbau
+führt der Host die Shader in Software aus. Die [AMD-](../tests/graphics/amd.md)
+und [NVIDIA-Module](../tests/graphics/nvidia.md) enthalten Befehlsformate
+und Rechenprogramme. Für den direkten Betrieb fehlen unter anderem
+Firmwarestart und aktive Gerätewarteschlangen.
+
+### Geteilte GeForce RTX 5090
+
+Im KVM-Gast mit vier vCPUs und 2 GiB RAM lief die Textgenerierung auf
+dem kleinen Q8_0-Modell `stories15M`. Der Gast nutzte den VirGL-Treiber.
+Die RTX 5090 führte die Fragmentprogramme im EGL-Kontext von QEMU aus.
+Das Modell lag im Testabbild unter `/q.gguf`. Es ist größer als das
+mitgelieferte Demo-Modell und gehört nicht zum Standardabbild.
+
+| Befehl im Gast | Lauf A in Tokens/s | Lauf B in Tokens/s | Lauf C in Tokens/s |
+|---|---:|---:|---:|
+| `ai bench /q.gguf` mit automatischer Auswahl | 2.317 | 2.376 | 2.194 |
+| `ai bench --cpu /q.gguf` | 2.347 | 2.400 | 2.332 |
+| `ai bench --gpu /q.gguf` mit GPU und CPU | 2.021 | 2.113 | 2.131 |
+
+Die Automatik wählte in diesen drei Läufen AVX2/FMA. Die Auswahl
+hängt von der Last bei der Kalibrierung ab. Der Messwert umfasst das
+Einlesen des Prompts und 31 Wiederholungen mit je 24 Ausgabetokens
+nach fünf Aufwärmrunden. Alle 36 Antworten stimmten mit der Referenz
+überein. Mit `--gpu` kamen alle 864 großen Ausgabeprojektionen von der
+Grafikkarte. Die kleineren Berechnungen blieben auf der CPU. Bei einem
+Fehler oder fehlenden passenden Projektionen meldet der GPU-Test einen
+Fehlschlag. Die [Testanleitung](../tests/graphics/virgl.md#eine-host-gpu-teilen)
+beschreibt die Wiederholung im Gast.
+
+## Reproduzierbare Tests
+
+Nach dem Bau von `image` startet der folgende Test ein temporäres
+UEFI-Abbild mit vier KVM-CPUs, 2 GiB RAM, AHCI, Standard-VGA, einem
+PCI-Testgerät und ohne Netzwerkkarte. Er benötigt die Werkzeuge aus der
+[Testanleitung](../tests/compat/README.md) sowie Clang und LLD.
+
+```bash
+python3 tests/ai/run.py
+python3 tests/ai/run.py --q8 "$ANYOS_TINYLLAMAS/stories15M-q8_0.gguf"
+python3 tests/ai/run.py --installed --output build/diagnose/ai-desktop
+```
+
+Der zweite Aufruf ergänzt das [15M-Testmodell](https://huggingface.co/ggml-org/models-moved/tree/main/tinyllamas).
+Es ist nicht im Systemabbild enthalten. Der Test prüft dessen SHA-256-Wert.
+Im letzten Lauf blieben die YMM-Register bei zwölf Threads mit je 128
+Schlafzyklen erhalten. Das flache Programm und das ELF bestanden den
+Selbsttest mit MCP. Nach „Später“ und erneutem Aufruf erreichte genau
+eine bestätigte Anfrage den lokalen [Testdienst](../tests/ai/fixture.c).
+Der Gast öffnete dessen Musterantwort in Notepad. Dies prüft den Ablauf
+und die Loopback-Verbindung. Die Qualität eines Code-Modells bleibt offen.
+
+Der dritte Aufruf prüft das gebaute UEFI-Abbild direkt im Snapshot.
+Er vergleicht den leeren und den gefüllten Ausgabebereich im Standarddesign
+bei 1024 × 768 Pixeln und prüft den Zeilenumbruch der Antwort.
+
+## Messergebnisse für TinyStories 15M Q8_0
+
+Jede Anfrage wertete `Once upon a time` aus und erzeugte 24 Token.
+Die Zeiten enthalten die Prompt-Verarbeitung bei bereits geladenem Modell.
+
+| Umgebung | Implementierung | Tokens/s |
+|---|---|---:|
+| Einzelner fest zugewiesener Host-Kern | libinfer AVX2/FMA | 2.494 |
+| Derselbe Host-Kern | llama.cpp Haswell | 2.037 |
+| anyOS unter KVM, 2 GiB, zwei Läufe | libinfer AVX2/FMA | 2.423 und 2.354 |
+| Separater anyOS-Gast unter KVM, 6 GiB | llama.cpp Haswell unter LXE | 1.923 |
+
+Der [kontrollierte CPU-Vergleich](../libs/libinfer/README.md#host-cpu-measurements)
+auf dem Ryzen 9 9950X ergab für dieses Modell rund 22 Prozent mehr Durchsatz.
+Beide Modelle lieferten jeweils dieselben 24 Ausgabe-Token wie llama.cpp.
+Die vorbereitete Q8_0-Ausgabematrix belegt zusätzlich 9.792.000 Byte.
+Die Gastläufe umfassen je 744 Ausgabe-Token. Nativ dauerten sie 307
+und 316 ms, unter LXE 387 ms. Die
+[LXE-Messung](../tests/compat/linux_gui.md#linux-llamacpp-cpu-reference-in-the-guest)
+hat eine andere Gastkonfiguration. Weder diese kurzen Läufe noch der
+CPU-Vergleich belegen einen Vorsprung bei großen Sprachmodellen.

@@ -34,6 +34,51 @@ pub fn alpha_blend(src: u32, dst: u32) -> u32 {
     (a << 24) | (r << 16) | (g << 8) | b
 }
 
+/// Blend straight-alpha pixels with the same truncation as alpha_blend,
+/// including a potentially translucent destination. On x86-64, SSE2 is a
+/// baseline userspace feature. Keep unaligned rows and tails in bounds.
+#[inline]
+pub(super) fn blend_row(src: &[u32], dst: &mut [u32]) {
+    debug_assert_eq!(src.len(), dst.len());
+    let mut i = 0;
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    unsafe {
+        use core::arch::x86_64::*;
+
+        // Each half-vector holds two BGRA pixels in 16-bit lanes. Replicate
+        // their alpha and set the input A channel to 255 for source-over.
+        #[inline(always)]
+        unsafe fn pair(s: __m128i, d: __m128i) -> __m128i {
+            let a = _mm_shufflehi_epi16::<255>(_mm_shufflelo_epi16::<255>(s));
+            let inv = _mm_sub_epi16(_mm_set1_epi16(255), a);
+            let rgb = _mm_or_si128(s, _mm_set1_epi64x(255 << 48));
+            let sum = _mm_add_epi16(_mm_mullo_epi16(rgb, a), _mm_mullo_epi16(d, inv));
+            // Maximum 65025 + 254 + 1 fits unsigned 16-bit lanes.
+            let biased = _mm_add_epi16(sum, _mm_set1_epi16(1));
+            _mm_srli_epi16::<8>(_mm_add_epi16(biased, _mm_srli_epi16::<8>(sum)))
+        }
+
+        let zero = _mm_setzero_si128();
+        let ones = _mm_set1_epi8(-1);
+        while i + 4 <= src.len().min(dst.len()) {
+            let s = _mm_loadu_si128(src.as_ptr().add(i).cast());
+            let to = dst.as_mut_ptr().add(i).cast();
+            if _mm_movemask_epi8(_mm_cmpeq_epi8(s, ones)) & 0x8888 == 0x8888 {
+                _mm_storeu_si128(to, s);
+            } else if _mm_movemask_epi8(_mm_cmpeq_epi8(s, zero)) & 0x8888 != 0x8888 {
+                let d = _mm_loadu_si128(to);
+                let lo = pair(_mm_unpacklo_epi8(s, zero), _mm_unpacklo_epi8(d, zero));
+                let hi = pair(_mm_unpackhi_epi8(s, zero), _mm_unpackhi_epi8(d, zero));
+                _mm_storeu_si128(to, _mm_packus_epi16(lo, hi));
+            }
+            i += 4;
+        }
+    }
+    for (s, d) in src[i..].iter().zip(&mut dst[i..]) {
+        *d = alpha_blend(*s, *d);
+    }
+}
+
 /// Blend a pure-black shadow (R=G=B=0) with alpha onto dst. Division-free.
 /// Specialized fast path: skips source RGB extraction (always 0).
 #[inline(always)]
@@ -208,14 +253,15 @@ pub(crate) fn blur_back_buffer_region(
     let w = x1 - x0;
     let h = y1 - y0;
     let stride = fb_w as usize;
-    let r = radius as usize;
-    let kernel = (2 * r + 1) as u32;
-
-    // Fixed-point reciprocal: replaces `/ kernel` with `* recip >> 16`.
-    // Max input: 255 * kernel. For kernel=17: 255*17=4335, 4335*recip=16,711,425 < u32::MAX.
-    let recip = ((1u32 << 16) + kernel - 1) / kernel;
-
     let max_dim = w.max(h);
+    let r = (radius as usize).min(max_dim);
+    let kernel = (2 * r + 1) as u64;
+    // At 16 fractional bits a wide kernel can turn a uniform 255
+    // into 256 and spill into another channel. At 40 bits the reciprocal
+    // error is less than 1/kernel for any 8-bit sum up to 32769 samples.
+    let reciprocal = (1u64 << 40).div_ceil(kernel);
+    let average = |sum: u32| ((u64::from(sum) * reciprocal) >> 40) as u32;
+
     if temp.len() < max_dim {
         temp.resize(max_dim, 0);
     }
@@ -237,16 +283,16 @@ pub(crate) fn blur_back_buffer_region(
             for col in 0..w {
                 let cx = x0 + col;
                 temp[col] = 0xFF000000
-                    | (((sr * recip) >> 16) << 16)
-                    | (((sg * recip) >> 16) << 8)
-                    | ((sb * recip) >> 16);
+                    | (average(sr) << 16)
+                    | (average(sg) << 8)
+                    | average(sb);
                 let add_x = (cx as i32 + r as i32 + 1).min(fb_w as i32 - 1).max(0) as usize;
                 let rem_x = (cx as i32 - r as i32).max(0).min(fb_w as i32 - 1) as usize;
                 let add_px = bb[row_off + add_x];
                 let rem_px = bb[row_off + rem_x];
-                sr += ((add_px >> 16) & 0xFF) - ((rem_px >> 16) & 0xFF);
-                sg += ((add_px >> 8) & 0xFF) - ((rem_px >> 8) & 0xFF);
-                sb += (add_px & 0xFF) - (rem_px & 0xFF);
+                sr = sr + ((add_px >> 16) & 0xFF) - ((rem_px >> 16) & 0xFF);
+                sg = sg + ((add_px >> 8) & 0xFF) - ((rem_px >> 8) & 0xFF);
+                sb = sb + (add_px & 0xFF) - (rem_px & 0xFF);
             }
             for col in 0..w {
                 bb[row_off + x0 + col] = temp[col];
@@ -267,20 +313,45 @@ pub(crate) fn blur_back_buffer_region(
             for row in 0..h {
                 let cy = y0 + row;
                 temp[row] = 0xFF000000
-                    | (((sr * recip) >> 16) << 16)
-                    | (((sg * recip) >> 16) << 8)
-                    | ((sb * recip) >> 16);
+                    | (average(sr) << 16)
+                    | (average(sg) << 8)
+                    | average(sb);
                 let add_y = (cy as i32 + r as i32 + 1).min(fb_h as i32 - 1).max(0) as usize;
                 let rem_y = (cy as i32 - r as i32).max(0).min(fb_h as i32 - 1) as usize;
                 let add_px = bb[add_y * stride + col];
                 let rem_px = bb[rem_y * stride + col];
-                sr += ((add_px >> 16) & 0xFF) - ((rem_px >> 16) & 0xFF);
-                sg += ((add_px >> 8) & 0xFF) - ((rem_px >> 8) & 0xFF);
-                sb += (add_px & 0xFF) - (rem_px & 0xFF);
+                sr = sr + ((add_px >> 16) & 0xFF) - ((rem_px >> 16) & 0xFF);
+                sg = sg + ((add_px >> 8) & 0xFF) - ((rem_px >> 8) & 0xFF);
+                sb = sb + (add_px & 0xFF) - (rem_px & 0xFF);
             }
             for row in 0..h {
                 bb[(y0 + row) * stride + col] = temp[row];
             }
         }
+    }
+}
+
+#[test]
+fn vector_blending_matches_every_alpha_pair_and_unaligned_tails() {
+    // All source and destination alpha combinations, varied RGB, including
+    // 0/255 and unaligned starts. Leave sentinels on both sides of the row.
+    for offset in 0..4 {
+        let n = 65536 + offset;
+        let mut src = vec![0x77777777; n + 4];
+        let mut dst = vec![0x88888888; n + 4];
+        for i in 0..n {
+            let a = i as u32 & 255;
+            let b = i as u32 >> 8 & 255;
+            src[offset + i] = a << 24 | b << 16 | 0xff00 | (255 - a);
+            dst[3 - offset + i] = b << 24 | a << 16 | b;
+        }
+        let mut expected = dst.clone();
+        let from = &src[offset..offset + n];
+        for (i, &s) in from.iter().enumerate() {
+            let d = &mut expected[3 - offset + i];
+            *d = alpha_blend(s, *d);
+        }
+        blend_row(from, &mut dst[3 - offset..3 - offset + n]);
+        assert!(dst == expected);
     }
 }

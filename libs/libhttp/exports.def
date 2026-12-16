@@ -12,3 +12,4 @@ EXPORTS
     libhttp_last_status
     libhttp_last_headers
     libhttp_last_error
+    libhttp_request_stream

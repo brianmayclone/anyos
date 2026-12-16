@@ -36,11 +36,21 @@ impl Vm {
         }
     }
 
-    fn collect_for_in_keys(&self, val: &JsValue) -> Vec<JsValue> {
+    pub(super) fn collect_for_in_keys(&self, val: &JsValue) -> Vec<JsValue> {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         match val {
             JsValue::Object(obj) => {
+                // Own keys are already unique. Most object literals have
+                // only a non-enumerable Object.prototype behind them.
+                let o = obj.borrow();
+                if o.prototype.as_ref().is_none_or(|parent| {
+                    let p = parent.borrow();
+                    p.prototype.is_none() && p.properties.values().all(|v| !v.enumerable)
+                }) {
+                    return o.keys().into_iter().map(JsValue::String).collect();
+                }
+                drop(o);
                 self.collect_for_in_keys_from_object(obj, &mut seen, &mut out);
             }
             JsValue::Array(arr) => {

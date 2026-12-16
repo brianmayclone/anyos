@@ -6,7 +6,7 @@ use crate::save;
 use crate::state::{AppMode, MiningTarget, STATE};
 use libgl_client as gl;
 
-const FIXED_DT: f32 = 1.0 / 60.0;
+use crate::survival::STEP;
 
 pub fn game_tick() {
     let s = unsafe { STATE.as_mut().unwrap() };
@@ -28,21 +28,39 @@ pub fn reset_mining(s: &mut crate::state::GameState) {
     s.mining_progress = 0.0;
 }
 
-fn update_canvas_size(s: &mut crate::state::GameState) {
-    if !s.fullscreen {
-        let cur_w = s.canvas.get_stride();
-        let cur_h = s.canvas.get_height();
-        if cur_w > 0 && cur_h > 0 && (cur_w != s.canvas_w || cur_h != s.canvas_h) {
-            s.canvas_w = cur_w;
-            s.canvas_h = cur_h;
-            s.upscale_buffer.resize((cur_w * cur_h) as usize, 0);
-            s.fb_w = (cur_w / s.render_divisor).max(1);
-            s.fb_h = (cur_h / s.render_divisor).max(1);
-            libgl_client::gl_resize(s.fb_w, s.fb_h);
-            libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
-            crate::menu::layout(&s.menu_ui, s.canvas_w, s.canvas_h);
-        }
+pub fn update_canvas_size(s: &mut crate::state::GameState) {
+    // The logical canvas owns the row stride even in fullscreen at high DPI.
+    let cur_w = s.canvas.get_stride();
+    let cur_h = s.canvas.get_height();
+    if cur_w > 0 && cur_h > 0 && (cur_w != s.canvas_w || cur_h != s.canvas_h) {
+        s.canvas_w = cur_w;
+        s.canvas_h = cur_h;
+        s.upscale_buffer.resize((cur_w * cur_h) as usize, 0);
+        s.fb_w = (cur_w / s.render_divisor).max(1);
+        s.fb_h = (cur_h / s.render_divisor).max(1);
+        libgl_client::gl_resize(s.fb_w, s.fb_h);
+        libgl_client::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
+        crate::menu::layout(&s.menu_ui, s.canvas_w, s.canvas_h);
     }
+}
+
+fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
+    s.fps_display = s.fps_frame_count * 1000 / elapsed;
+    if s.fps_log {
+        anyos_std::println!(
+            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{}",
+            now,
+            elapsed,
+            s.fps_frame_count,
+            s.fps_display,
+            gl::get_hw_backend() as u32,
+            (s.app_mode == AppMode::InGame) as u32,
+            s.fb_w,
+            s.fb_h
+        );
+    }
+    s.fps_frame_count = 0;
+    s.fps_last_ms = now;
 }
 
 fn run_menu_preview_tick(s: &mut crate::state::GameState) {
@@ -51,8 +69,9 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     let cam_x = gl::cos(orbit) * 24.0;
     let cam_z = gl::sin(orbit) * 24.0;
     let cam_y = 78.0 + gl::sin(orbit * 0.37) * 4.0;
-    s.renderer.yaw = orbit + gl::PI * 0.5;
-    s.renderer.pitch = 0.22;
+    // Look back toward the generated chunks as the camera orbits them.
+    s.renderer.yaw = orbit - gl::PI * 0.5;
+    s.renderer.pitch = 0.36;
     s.renderer.render(
         cam_x,
         cam_y,
@@ -66,21 +85,62 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     let elapsed = now.wrapping_sub(s.fps_last_ms);
     s.fps_frame_count += 1;
     if elapsed >= 1000 {
-        s.fps_display = s.fps_frame_count * 1000 / elapsed;
-        s.fps_frame_count = 0;
-        s.fps_last_ms = now;
+        report_frames(s, now, elapsed);
         s.window
             .set_title(&alloc::format!("Forger | {} FPS", s.fps_display));
     }
 }
 
+fn simulate(s: &mut crate::state::GameState) {
+    let (x, y, z) = s.player.position();
+    let wet = s
+        .world
+        .get_block(player::floor(x), player::floor(y + 0.3), player::floor(z))
+        == block::WATER;
+    s.player.update(STEP, wet);
+    let (x, y, z) = s.player.eye_position();
+    let submerged = s
+        .world
+        .get_block(player::floor(x), player::floor(y), player::floor(z))
+        == block::WATER;
+    if s.vitals.step(
+        y - player::EYE_HEIGHT,
+        libphysics_client::is_on_ground(s.player.body_id),
+        wet,
+        submerged,
+    ) {
+        s.world.ensure_chunks_around(0, 0, 2);
+        let (x, y, z) = s.world.spawn();
+        libphysics_client::physics_init(crate::state::world_query);
+        s.player = player::Player::new(x, y, z);
+        sync_selected_block(&s.inventory, &mut s.player);
+        s.vitals.rescue();
+        s.rescue_notice = 180;
+        s.mining_active = false;
+        reset_mining(s);
+    }
+    s.rescue_notice = s.rescue_notice.saturating_sub(1);
+}
+
 fn run_ingame_tick(s: &mut crate::state::GameState) {
-    s.player.update(FIXED_DT);
+    let now = anyos_std::sys::uptime_ms();
+    let steps = s.clock.steps(now);
+    if !s.backpack {
+        for _ in 0..steps {
+            simulate(s);
+        }
+    }
 
     let (px, _, pz) = s.player.position();
     let view_chunks = (s.renderer.fog_distance / 16.0) as i32 + 1;
-    s.world
-        .ensure_chunks_around(px as i32, pz as i32, view_chunks.min(3));
+    s.world.stream(
+        player::floor(px),
+        player::floor(pz),
+        view_chunks.min(4),
+        |x, z| {
+            s.renderer.remove_chunk(x, z);
+        },
+    );
 
     let mut dirty_keys = [None; 2];
     let mut dirty_count = 0usize;
@@ -106,7 +166,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 
     let (ex, ey, ez) = s.player.eye_position();
     let ray_hit = player::raycast(&s.world, ex, ey, ez, s.player.yaw, s.player.pitch);
-    update_mining(s, ray_hit.as_ref());
+    update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
     s.renderer.yaw = s.player.yaw;
     s.renderer.pitch = s.player.pitch;
     s.renderer
@@ -114,12 +174,9 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     blit_frame_to_canvas(s, true);
 
     s.fps_frame_count += 1;
-    let now = anyos_std::sys::uptime_ms();
     let elapsed = now.wrapping_sub(s.fps_last_ms);
     if elapsed >= 1000 {
-        s.fps_display = s.fps_frame_count * 1000 / elapsed;
-        s.fps_frame_count = 0;
-        s.fps_last_ms = now;
+        report_frames(s, now, elapsed);
         s.renderer.adapt_view_distance(s.fps_display as f32);
 
         let title = crate::ui::format_title(
@@ -131,48 +188,35 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
             s.renderer.fog_distance / 16.0,
         );
         s.window.set_title(&title);
+        let backend = if gl::get_hw_backend() { "GPU" } else { "CPU" };
+        s.fps_label.set_text(&alloc::format!(
+            "{} FPS   {}   {}x",
+            s.fps_display,
+            backend,
+            s.render_divisor
+        ));
+        let sun = crate::render::compute_sun_debug(now);
+        s.sun_debug_label.set_visible(s.canvas_w >= 644);
+        s.sun_debug_label.set_position(s.canvas_w as i32 - 178, 9);
+        s.sun_debug_label.set_text(&alloc::format!(
+            "{:02}:{:02}     E   Inventar",
+            sun.hour,
+            sun.minute
+        ));
     }
 
-    let mode = if s.player.is_flying() { "FLY" } else { "WALK" };
-    let debug_text = alloc::format!(
-        "FPS: {} | X: {:.1} Y: {:.1} Z: {:.1} | {} | {}x",
-        s.fps_display,
-        ex,
-        ey,
-        ez,
-        mode,
-        s.render_divisor
-    );
-    s.fps_label.set_text(&debug_text);
-
-    let sun = crate::render::compute_sun_debug(now);
-    let sun_label_x = (s.canvas_w as i32 - 300).max(180);
-    s.sun_debug_label.set_position(sun_label_x, 4);
-    let sun_text = alloc::format!(
-        "Zeit {:02}:{:02} | Elev {:.1} | Dir {:.2} {:.2} {:.2}",
-        sun.hour,
-        sun.minute,
-        sun.elevation_deg,
-        sun.dir[0],
-        sun.dir[1],
-        sun.dir[2]
-    );
-    s.sun_debug_label.set_text(&sun_text);
-
-    if now < s.autosave_at_ms {
+    if now.wrapping_sub(s.autosave_at_ms) >= 1 << 31 || s.current_world_id.is_empty() {
         return;
     }
     if let Some(player) = crate::state::current_player_snapshot(s) {
-        if !s.current_world_id.is_empty() {
-            let _ = save::save_runtime_world(
-                &s.current_world_id,
-                &s.current_world_name,
-                &s.world,
-                &player,
-                &s.inventory,
-            );
-            s.autosave_at_ms = now.wrapping_add(4000);
-        }
+        let _ = save::save_runtime_world(
+            &s.current_world_id,
+            &s.current_world_name,
+            &s.world,
+            &player,
+            &s.inventory,
+        );
+        s.autosave_at_ms = now.wrapping_add(4000);
     }
 }
 
@@ -236,70 +280,49 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             &s.inventory,
             s.mining_progress,
             mining_block,
+            s.backpack,
+            &s.vitals,
+            s.mouse_captured,
+            s.rescue_notice > 0,
         );
     }
 }
 
-fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHit>) {
+fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHit>, dt: f32) {
     if !s.mining_active {
         reset_mining(s);
         return;
     }
 
-    let (ex, ey, ez) = s.player.eye_position();
-
-    let locked_target = s.mining_target.and_then(|target| {
-        let current_id = s.world.get_block(target.x, target.y, target.z);
-        if current_id != target.block_id || !block::is_breakable(current_id) {
-            return None;
-        }
-
-        let cx = target.x as f32 + 0.5;
-        let cy = target.y as f32 + 0.5;
-        let cz = target.z as f32 + 0.5;
-        let dx = cx - ex;
-        let dy = cy - ey;
-        let dz = cz - ez;
-        let reach = player::REACH + 0.75;
-        if dx * dx + dy * dy + dz * dz > reach * reach {
-            return None;
-        }
-
-        Some(target)
-    });
-
-    let target = if let Some(target) = locked_target {
-        target
-    } else {
-        let Some(hit) = ray_hit else {
-            reset_mining(s);
-            return;
-        };
-        let block_id = s.world.get_block(hit.x, hit.y, hit.z);
-        let Some(_) = block::break_time_seconds(block_id, block::ToolKind::Hand) else {
-            reset_mining(s);
-            return;
-        };
-
-        let target = MiningTarget {
-            x: hit.x,
-            y: hit.y,
-            z: hit.z,
-            block_id,
-        };
+    let Some(hit) = ray_hit else {
+        reset_mining(s);
+        return;
+    };
+    let block_id = s.world.get_block(hit.x, hit.y, hit.z);
+    let target = MiningTarget {
+        x: hit.x,
+        y: hit.y,
+        z: hit.z,
+        block_id,
+    };
+    // A changed line of sight starts a fresh strike. Never collect through
+    // another block or continue breaking something behind the player.
+    if s.mining_target != Some(target) {
         s.mining_target = Some(target);
         s.mining_progress = 0.0;
-        target
-    };
+    }
 
     let Some(break_time) = block::break_time_seconds(target.block_id, block::ToolKind::Hand) else {
         reset_mining(s);
         return;
     };
 
-    s.mining_progress = (s.mining_progress + FIXED_DT / break_time).min(1.0);
+    s.mining_progress = (s.mining_progress + dt / break_time).min(1.0);
     if s.mining_progress >= 1.0 {
-        s.inventory.add_block(target.block_id);
+        if !s.inventory.add_block(target.block_id) {
+            reset_mining(s);
+            return;
+        }
         sync_selected_block(&s.inventory, &mut s.player);
         s.world.set_block(target.x, target.y, target.z, block::AIR);
         reset_mining(s);

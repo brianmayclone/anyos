@@ -2245,7 +2245,7 @@ impl Parser {
                     };
                 }
                 // Tagged template: expr`template`
-                TokenKind::Template(ref s) => {
+                TokenKind::Template(_, ref s) => {
                     let template = s.clone();
                     self.pos += 1;
                     expr = Expr::TaggedTemplate {
@@ -2373,7 +2373,7 @@ impl Parser {
                 self.pos += 1;
                 Expr::String(s)
             }
-            TokenKind::Template(s) => {
+            TokenKind::Template(s, _) => {
                 self.pos += 1;
                 Expr::Template(s)
             }
@@ -2697,9 +2697,8 @@ impl Parser {
         self.expect(&TokenKind::Function);
         let function_pos = self.pos.saturating_sub(1);
         let is_generator = self.eat(&TokenKind::Star);
-        let name = if let TokenKind::Ident(s) = self.peek().clone() {
-            self.pos += 1;
-            Some(s)
+        let name = if matches!(self.peek(), TokenKind::Ident(_)) || self.is_contextual_keyword(self.peek()) {
+            Some(self.ident_str())
         } else {
             None
         };

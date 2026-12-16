@@ -43,18 +43,34 @@ impl Renderer {
     }
 
     pub(crate) fn invalidate_y_range(&mut self, y: i32, h: i32) {
-        let y0 = y.max(0) as u32;
-        let y1 = (y.saturating_add(h.max(1))).max(1) as u32;
-        let first_row = y0 / TILE_HEIGHT;
-        let last_row = y1.saturating_sub(1) / TILE_HEIGHT;
-        for row in first_row..=last_row {
-            self.tile_cache.invalidate_row(row);
-            for tc in &mut self.tile_canvases {
-                if tc.active && tc.row == row {
-                    Self::park_inactive_tile_canvas(tc);
-                }
+        self.invalidate_paint_ranges(&[(y, y.saturating_add(h.max(1)))]);
+    }
+
+    /// Ranges are sorted, nonoverlapping and half-open. Walk only resident
+    /// rows, including canvases whose cache entry has already been evicted.
+    fn invalidate_paint_ranges(&mut self, ranges: &[(i32, i32)]) {
+        let dirty = |row: u32| {
+            let start = (row * TILE_HEIGHT) as i32;
+            let end = start.saturating_add(TILE_HEIGHT as i32);
+            let first = ranges.partition_point(|&(_, bottom)| bottom <= start);
+            ranges.get(first).is_some_and(|&(y, _)| y < end)
+        };
+        self.tile_cache.invalidate_if(dirty);
+        for tc in &mut self.tile_canvases {
+            if tc.active && dirty(tc.row) {
+                // Keep the previous frame visible until the upload replaces
+                // it. Parking here exposed the white parent between frames.
+                tc.dirty = true;
             }
         }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn viewport_has_pixels(&self, y: i32, height: u32) -> bool {
+        let top = y.max(0) as u32;
+        let bottom = top.saturating_add(height).min(self.doc_h);
+        top < bottom && (top / TILE_HEIGHT..=(bottom - 1) / TILE_HEIGHT)
+            .all(|row| self.tile_cache.get(row).is_some())
     }
 
     pub(crate) fn copy_viewport_pixels(
@@ -175,8 +191,8 @@ impl Renderer {
                 tc.w = doc_w;
                 tc.h = tile_h;
             }
-            tc.canvas.set_position(0, tile_y);
             tc.canvas.copy_pixels_from(pixels);
+            tc.dirty = false;
             return true;
         }
 
@@ -188,9 +204,10 @@ impl Renderer {
                 tc.w = doc_w;
                 tc.h = tile_h;
             }
-            tc.canvas.set_position(0, tile_y);
             tc.canvas.copy_pixels_from(pixels);
+            tc.canvas.set_position(0, tile_y);
             tc.active = true;
+            tc.dirty = false;
             return true;
         }
 
@@ -206,15 +223,21 @@ impl Renderer {
             c.on_event_raw(ui::EVENT_MOUSE_DOWN, cb, self.link_cb_ud);
             c.on_event_raw(ui::EVENT_MOUSE_UP, cb, self.link_cb_ud);
             #[cfg(not(feature = "host"))]
+            {
+                c.on_event_raw(ui::EVENT_KEY, cb, self.link_cb_ud);
+                c.on_event_raw(ui::EVENT_KEY_UP, cb, self.link_cb_ud);
+            }
+            #[cfg(not(feature = "host"))]
             c.on_event_raw(ui::EVENT_MOUSE_LEAVE, cb, self.link_cb_ud);
         }
-        parent.add(&c);
         c.copy_pixels_from(pixels);
+        parent.add(&c);
 
         self.tile_canvases.push(TileCanvas {
             row,
             canvas: c,
             active: true,
+            dirty: false,
             w: doc_w,
             h: tile_h,
         });

@@ -1,0 +1,590 @@
+//! HTML template fragments, custom element upgrades and open shadow roots.
+//! A shadow root has an internal layout container. Ordinary document selectors
+//! skip that subtree, while root-local queries and painting can traverse it.
+use super::super::{document, VirtualNode};
+use super::{
+    extract_node_id, get_bridge, make_array, make_element, native_fn, read_all_child_ids, selector,
+    this_node_id, DomMutation,
+};
+use crate::dom::NodeType;
+use alloc::{collections::BTreeSet, string::String, vec::Vec};
+use libjs::{JsValue, Vm};
+
+pub(in crate::js) const SHADOW: &str = "\0shadow";
+
+pub(in crate::js) fn import_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(source) = args.first() else {
+        return JsValue::Null;
+    };
+    let clone = source.get_property("cloneNode");
+    if !matches!(clone, JsValue::Function(_)) {
+        return JsValue::Null;
+    }
+    vm.call_value(&clone, &args[1..], source.clone())
+}
+
+fn fragment_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let source = vm.current_this.get_property("__templateSource");
+    if args.first().is_some_and(|deep| deep.to_boolean()) {
+        if let JsValue::String(html) = source {
+            return parse_template(vm, &html, true);
+        }
+    }
+    document::doc_create_document_fragment(vm, &[])
+}
+
+/// Keep template nodes inert. A deep import obtains fresh IDs, listeners and
+/// component instances without executing any scripts contained in the markup.
+pub(super) fn parse_template(vm: &mut Vm, source: &str, upgrade_custom: bool) -> JsValue {
+    let fragment = document::doc_create_document_fragment(vm, &[]);
+    fragment.set_hidden_property("__templateSource".into(), JsValue::String(source.into()));
+    fragment.set_property("cloneNode".into(), native_fn("cloneNode", fragment_clone));
+    let mut comments = alloc::collections::BTreeMap::new();
+    let dom = crate::html::parse_template_fragment(source, &mut comments);
+    let body = 0;
+    let Some(bridge) = get_bridge(vm) else {
+        return fragment;
+    };
+    let mut pending: Vec<_> = dom.nodes[body]
+        .children
+        .iter()
+        .rev()
+        .map(|&n| (n, None))
+        .collect();
+    let mut roots = Vec::new();
+    let mut custom = Vec::new();
+    while let Some((index, parent)) = pending.pop() {
+        let id = bridge.alloc_virtual_id();
+        let node = dom.get(index);
+        let mut attrs = Vec::new();
+        let mut text_content = String::new();
+        let tag = match &node.node_type {
+            NodeType::Element { tag, attrs: values } => {
+                let name = dom
+                    .raw_tag_name(index)
+                    .unwrap_or(tag.tag_name())
+                    .to_ascii_uppercase();
+                if name.contains('-') && upgrade_custom {
+                    custom.push((id, name.clone()));
+                }
+                attrs = values
+                    .iter()
+                    .map(|a| (a.name.clone(), a.value.clone()))
+                    .collect();
+                bridge.mutations.push(DomMutation::CreateElement {
+                    virtual_id: id,
+                    tag: name.clone(),
+                });
+                name
+            }
+            NodeType::Comment(text) => {
+                bridge.mutations.push(DomMutation::CreateComment {
+                    virtual_id: id,
+                    text: text.clone(),
+                });
+                text_content = text.clone();
+                String::from("#comment")
+            }
+            NodeType::Text(text) => {
+                if let Some(comment) = comments.remove(&index) {
+                    bridge.mutations.push(DomMutation::CreateComment {
+                        virtual_id: id,
+                        text: comment.clone(),
+                    });
+                    text_content = comment;
+                    String::from("#comment")
+                } else {
+                    bridge.mutations.push(DomMutation::CreateTextNode {
+                        virtual_id: id,
+                        text: text.clone(),
+                    });
+                    text_content = text.clone();
+                    String::from("#text")
+                }
+            }
+        };
+        bridge.virtual_nodes.push(VirtualNode {
+            id,
+            tag,
+            attrs,
+            text_content,
+            child_ids: Vec::new(),
+            parent_id: parent,
+        });
+        if let Some(parent_id) = parent {
+            if let Some(v) = bridge.get_virtual_mut(parent_id) {
+                v.child_ids.push(id);
+            }
+            bridge.mutations.push(DomMutation::AppendChild {
+                parent_id,
+                child_id: id,
+            });
+        } else {
+            roots.push(id);
+        }
+        pending.extend(node.children.iter().rev().map(|&n| (n, Some(id))));
+    }
+    for (id, tag) in custom {
+        let handle = make_element(vm, id);
+        upgrade(vm, &handle, &tag);
+    }
+    // Bind sibling links before insertion. A renderer may save the node
+    // after a comment as an end marker while the fragment is still inert.
+    for id in roots {
+        let child = make_element(vm, id);
+        super::js_append_child(vm, &fragment, child);
+    }
+    fragment
+}
+
+pub(in crate::js) fn query_fragment(vm: &mut Vm, selector: &str, all: bool) -> JsValue {
+    let children = super::fragment_children(&vm.current_this).unwrap_or_default();
+    let mut matches = Vec::new();
+    for child in children {
+        let id = extract_node_id(&child);
+        if super::super::document::frag_matches_selector(&child, selector)
+            || super::element_matches_simple_selector(vm, id, selector)
+        {
+            if !all {
+                return child;
+            }
+            matches.push(child);
+        }
+        if all {
+            for id in super::find_descendants_matching(vm, id, selector) {
+                matches.push(make_element(vm, id));
+            }
+        } else if let Some(id) = super::find_first_descendant_matching(vm, id, selector) {
+            return make_element(vm, id);
+        }
+    }
+    if all {
+        make_array(matches)
+    } else {
+        JsValue::Null
+    }
+}
+
+/// The base HTMLElement constructor runs both for a registry upgrade and
+/// for `new RegisteredClass()`. In the second case the JS object already
+/// exists, but it does not yet have a DOM identity or native methods.
+pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let target = vm.current_this.clone();
+    if extract_node_id(&target) != -9999 {
+        return target;
+    }
+    let ctor = target.get_property("constructor");
+    let JsValue::Object(entries) = vm.get_global("customElements").get_property("__entries") else {
+        return target;
+    };
+    let tag = entries
+        .borrow()
+        .properties
+        .iter()
+        .find(|(_, value)| value.value.strict_eq(&ctor))
+        .map(|(tag, _)| tag.to_ascii_uppercase());
+    let Some(tag) = tag else { return target };
+    let Some(bridge) = get_bridge(vm) else {
+        return target;
+    };
+    let id = bridge.alloc_virtual_id();
+    bridge.mutations.push(DomMutation::CreateElement {
+        virtual_id: id,
+        tag: tag.clone(),
+    });
+    bridge.virtual_nodes.push(VirtualNode {
+        id,
+        tag,
+        attrs: Vec::new(),
+        text_content: String::new(),
+        child_ids: Vec::new(),
+        parent_id: None,
+    });
+    let handle = make_element(vm, id);
+    if let (JsValue::Object(dst), JsValue::Object(src)) = (&target, handle) {
+        let mut dst = dst.borrow_mut();
+        let mut src = src.borrow_mut();
+        dst.properties.append(&mut src.properties);
+        dst.set_hook = src.set_hook;
+        dst.set_hook_data = src.set_hook_data;
+        dst.set_hidden("__upgraded".into(), JsValue::Bool(true));
+        dst.set("isConnected".into(), JsValue::Bool(false));
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.element_wrappers.insert(id, target.clone());
+        }
+    }
+    target
+}
+
+pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: JsValue) {
+    let target = vm.current_this.clone();
+    if !target.get_property("__upgraded").to_boolean() {
+        return;
+    }
+    let callback = target.get_property("attributeChangedCallback");
+    if !matches!(callback, JsValue::Function(_)) {
+        return;
+    }
+    let ctor = target.get_property("constructor");
+    let observed = vm.get_property_invoking_getter(&ctor, "observedAttributes");
+    if let JsValue::Array(names) = observed {
+        if names
+            .borrow()
+            .elements
+            .values()
+            .any(|v| v.to_js_string() == name)
+        {
+            vm.call_value(
+                &callback,
+                &[JsValue::String(name.into()), old, value],
+                target,
+            );
+        }
+    }
+}
+
+pub(in crate::js) fn upgrade_defined(vm: &mut Vm, tag: &str) {
+    let ids: Vec<_> = get_bridge(vm)
+        .map(|b| {
+            let dom = b.dom();
+            selector::document_order(dom)
+                .filter(|&id| dom.has_tag_name(id, tag))
+                .collect()
+        })
+        .unwrap_or_default();
+    for id in ids {
+        let element = make_element(vm, id as i64);
+        upgrade(vm, &element, tag);
+        connected(vm, id as i64);
+    }
+}
+
+pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
+    if !tag.contains('-') || node.get_property("__upgraded").to_boolean() {
+        return;
+    }
+    let ctor = vm
+        .get_global("customElements")
+        .get_property("__entries")
+        .get_property(&tag.to_ascii_lowercase());
+    if !matches!(ctor, JsValue::Function(_)) {
+        return;
+    }
+    node.set_hidden_property("__upgraded".into(), JsValue::Bool(true));
+    vm.construct_into(&ctor, &[], node.clone());
+}
+
+pub(super) fn connected(vm: &mut Vm, id: i64) {
+    let mut seen = BTreeSet::new();
+    let mut pending = alloc::vec![id];
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let node = get_bridge(vm).and_then(|b| b.element_wrappers.get(&id).cloned());
+        if let Some(node) = node {
+            if node.get_property("__upgraded").to_boolean()
+                && !node.get_property("__connected").to_boolean()
+            {
+                node.set_hidden_property("__connected".into(), JsValue::Bool(true));
+                node.set_property("isConnected".into(), JsValue::Bool(true));
+                #[cfg(feature = "host")]
+                if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+                    eprintln!(
+                        "[frame] connected {} id={}",
+                        node.get_property("tagName").to_js_string(),
+                        id
+                    );
+                }
+                let callback = node.get_property("connectedCallback");
+                if matches!(callback, JsValue::Function(_)) {
+                    vm.call_value(&callback, &[], node.clone());
+                }
+                let shadow = extract_node_id(&node.get_property("shadowRoot"));
+                if shadow != -9999 {
+                    pending.push(shadow);
+                }
+            }
+        }
+        pending.extend(read_all_child_ids(vm, id));
+    }
+}
+
+/// Keep keyboard delivery attached to the focused control while exposing
+/// the enclosing host at each shadow boundary in the activeElement API.
+pub(in crate::js) fn retarget_focus(vm: &mut Vm, root: Option<&JsValue>) -> JsValue {
+    let mut active = vm.get_global("document").get_property("__activeElement");
+    let mut id = extract_node_id(&active);
+    let mut seen = BTreeSet::new();
+    while id != -9999 && seen.insert(id) {
+        let wrapper = get_bridge(vm).and_then(|b| b.element_wrappers.get(&id).cloned());
+        if let Some(node) = wrapper {
+            let host = node.get_property("__shadowHost");
+            if host.is_object() {
+                if root.is_some_and(|wanted| wanted.strict_eq(&node)) {
+                    return active;
+                }
+                id = extract_node_id(&host);
+                active = host;
+                continue;
+            }
+            let parent = node.get_property("parentNode");
+            if parent.is_object() {
+                id = extract_node_id(&parent);
+                continue;
+            }
+        }
+        id = super::read_parent_id(vm, id);
+    }
+    if root.is_none() && active.is_object() {
+        active
+    } else {
+        JsValue::Null
+    }
+}
+
+fn shadow_active_element(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    retarget_focus(vm, Some(&vm.current_this.clone()))
+}
+
+pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let host = vm.current_this.clone();
+    let mode = args
+        .first()
+        .map(|opts| opts.get_property("mode").to_js_string())
+        .unwrap_or_default();
+    if !matches!(mode.as_str(), "open" | "closed") || host.get_property("__hasShadow").to_boolean()
+    {
+        return JsValue::Null;
+    }
+    let parent_id = this_node_id(vm);
+    let Some(b) = get_bridge(vm) else {
+        return JsValue::Null;
+    };
+    let id = b.alloc_virtual_id();
+    b.virtual_nodes.push(VirtualNode {
+        id,
+        tag: "DIV".into(),
+        attrs: alloc::vec![(SHADOW.into(), mode.clone())],
+        text_content: String::new(),
+        child_ids: Vec::new(),
+        parent_id: Some(parent_id),
+    });
+    b.mutations.push(DomMutation::CreateElement {
+        virtual_id: id,
+        tag: "div".into(),
+    });
+    b.mutations.push(DomMutation::AppendChild {
+        parent_id,
+        child_id: id,
+    });
+    let shadow = make_element(vm, id);
+    shadow.set_hidden_property("__shadowHost".into(), host.clone());
+    if let JsValue::Object(obj) = &shadow {
+        obj.borrow_mut().properties.insert(
+            "activeElement".into(),
+            libjs::value::Property::accessor(
+                Some(native_fn("get activeElement", shadow_active_element)),
+                None,
+            ),
+        );
+    }
+    shadow.set_property(
+        "getElementById".into(),
+        native_fn("getElementById", document::frag_get_element_by_id),
+    );
+    shadow.set_property("host".into(), host.clone());
+    shadow.set_property("mode".into(), JsValue::String(mode.clone()));
+    shadow.set_property("nodeType".into(), JsValue::Number(11.0));
+    shadow.set_property("adoptedStyleSheets".into(), make_array(Vec::new()));
+    host.set_hidden_property("__hasShadow".into(), JsValue::Bool(true));
+    if mode == "open" {
+        host.set_property("shadowRoot".into(), shadow.clone());
+    }
+    shadow
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use crate::{
+        html,
+        js::{selector, JsRuntime},
+    };
+    use alloc::string::String;
+
+    #[test]
+    fn focus_is_retargeted_across_nested_shadow_boundaries() {
+        let mut dom = html::parse("<body><div></div></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(
+            &dom,
+            "https://a.test/",
+            &[String::from(
+                r#"
+            const host = document.querySelector("div");
+            const outer = host.attachShadow({mode:"open"});
+            const middle = document.createElement('section');
+            outer.appendChild(middle);
+            const inner = middle.attachShadow({mode:"open"});
+            const field = document.createElement("input");
+            inner.appendChild(field);
+            field.focus();
+            window.retargeted = document.activeElement === host &&
+                outer.activeElement === middle && inner.activeElement === field;
+        "#,
+            )],
+        );
+        assert!(js
+            .engine
+            .vm()
+            .get_global("window")
+            .get_property("retargeted")
+            .to_boolean());
+        js.apply_mutations(&mut dom);
+        assert!(js.eval_with_dom(
+            "document.activeElement === host && outer.activeElement === middle && inner.activeElement === field",
+            &dom
+        ).to_boolean());
+        let target = js.keyboard_target(&dom).unwrap();
+        assert!(dom.tag(target) == Some(crate::dom::Tag::Input));
+        assert!(js
+            .eval_with_dom(
+                "field.blur(); inner.activeElement === null && outer.activeElement === null",
+                &dom
+            )
+            .to_boolean());
+    }
+
+    #[test]
+    fn tree_walker_retargets_clones_and_finds_comment_anchors() {
+        let dom = html::parse("<body></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            const tpl = document.createElement('template');
+            tpl.innerHTML = '<div @change="one" .value="two">plain<!--anchor--><i></i><?part></div><!--end--><b></b>';
+            const walker = document.createTreeWalker(document,
+                NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT);
+            function scan(fragment) {
+                walker.currentNode = fragment;
+                const div = walker.nextNode();
+                const comment = walker.nextNode();
+                const item = walker.nextNode();
+                const part = walker.nextNode();
+                return div === fragment.firstChild && div.hasAttributes() &&
+                    div.getAttributeNames().join(",") === "@change,.value" &&
+                    comment.nodeType === 8 && comment.data === "anchor" &&
+                    item.tagName === "I" && part.data === "?part" &&
+                    walker.nextNode().nextSibling === fragment.lastElementChild &&
+                    walker.nextNode().tagName === "B" && walker.nextNode() === null;
+            }
+            window.scanned = scan(tpl.content) && scan(document.importNode(tpl.content, true));
+        "#)]);
+        assert!(js
+            .engine
+            .vm()
+            .get_global("window")
+            .get_property("scanned")
+            .to_boolean());
+    }
+
+    #[test]
+    fn event_subclasses_keep_data_and_target_specific_subscriptions() {
+        let dom = html::parse("<body></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(
+            &dom,
+            "https://a.test/",
+            &[String::from(
+                r#"
+            class Saved extends Event {
+                static { this.nameOfEvent = "saved"; }
+                constructor(value) { super(Saved.nameOfEvent); this.value = value; }
+            }
+            class Model extends EventTarget {}
+            const model = new Model(), other = new Model();
+            let results = "";
+            function listener(event) {
+                if (event instanceof Saved && event.target === model && this === model)
+                    results += event.value;
+            }
+            model?.addEventListener?.("saved", listener);
+            other.dispatchEvent(new Saved("other"));
+            model.dispatchEvent(new Saved("yes"));
+            model.removeEventListener("saved", listener);
+            model.dispatchEvent(new Saved("no"));
+            window.results = results;
+        "#,
+            )],
+        );
+        assert_eq!(
+            js.engine
+                .vm()
+                .get_global("window")
+                .get_property("results")
+                .to_js_string(),
+            "yes"
+        );
+    }
+
+    #[test]
+    fn template_owns_its_first_element_and_clones_nested_nodes() {
+        let mut dom=html::parse("<body><template id='tpl'><section><input id='entry'></section></template><main></main></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(
+            &dom,
+            "https://a.test/",
+            &[String::from(
+                r#"
+             const template = document.getElementById('tpl');
+             const clone = template.content.firstElementChild.cloneNode(true);
+             document.querySelector('main').appendChild(clone);
+             const t=document.createElement('template');
+             t.innerHTML='<section><input class="second"></section>';
+             const imported=document.importNode(t.content,true);
+             const input=imported.querySelector('.second');
+             input.setAttribute('value','ok');
+             document.querySelector('main').appendChild(imported);
+        "#,
+            )],
+        );
+        js.apply_mutations(&mut dom);
+        assert!(selector::find_first(&dom, "main > section > #entry").is_some());
+        assert_eq!(selector::find_all(&dom, "#entry").len(), 1);
+        assert!(selector::find_first(&dom, "main input.second[value=ok]").is_some());
+    }
+
+    #[test]
+    fn defined_custom_element_installs_open_shadow_and_connected_listener() {
+        let mut dom = html::parse("<body><test-card></test-card></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(
+            &dom,
+            "https://a.test/",
+            &[String::from(
+                r#"
+             const t=document.createElement('template');
+             t.innerHTML='<section><input class="entry"></section>';
+             class Card extends HTMLElement {
+                constructor(){
+                   super();
+                   const nodes=document.importNode(t.content,true);
+                   this.field=nodes.querySelector('.entry');
+                   this.attachShadow({mode:'open'}).append(nodes);
+                }
+                connectedCallback(){this.field.setAttribute('value','connected');}
+             }
+             customElements.define('test-card',Card);
+        "#,
+            )],
+        );
+        js.apply_mutations(&mut dom);
+        assert!(selector::find_first(&dom, ".entry").is_none());
+        let id = selector::find_first(&dom, "test-card").unwrap();
+        let shadow = *dom.get(id).children.first().expect("shadow attached");
+        assert_eq!(dom.attr(shadow, super::SHADOW), Some("open"));
+        let field = selector::tree_order(&dom, shadow, false)
+            .find(|&id| dom.attr(id, "class") == Some("entry"))
+            .unwrap();
+        assert_eq!(dom.attr(field, "value"), Some("connected"));
+    }
+}

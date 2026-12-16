@@ -12,25 +12,69 @@ use libjs::Vm;
 
 use super::{arg_string, get_bridge, this_node_id, DomMutation};
 
+/// DOMTokenList methods are shared by all classList views in a realm.
+pub(super) fn token_list_constructor(vm: &Vm) -> JsValue {
+    let ctor = super::window::make_native_constructor(
+        vm,
+        "DOMTokenList",
+        super::window::illegal_constructor,
+        None,
+    );
+    if let JsValue::Object(proto) = vm.get_property_with_proto(&ctor, "prototype") {
+        let mut proto = proto.borrow_mut();
+        proto.set("add".into(), native_fn("add", cl_add));
+        proto.set("remove".into(), native_fn("remove", cl_remove));
+        proto.set("toggle".into(), native_fn("toggle", cl_toggle));
+        proto.set("contains".into(), native_fn("contains", cl_contains));
+        proto.set("item".into(), native_fn("item", cl_item));
+        proto.set("toString".into(), native_fn("toString", cl_to_string));
+        proto.properties.insert(
+            "length".into(),
+            libjs::value::Property::accessor(
+                Some(native_fn("get length", |vm, _| {
+                    JsValue::Number(get_class_value(vm).split_ascii_whitespace().count() as f64)
+                })),
+                None,
+            ),
+        );
+        proto.properties.insert(
+            "value".into(),
+            libjs::value::Property::accessor(
+                Some(native_fn("get value", cl_to_string)),
+                Some(native_fn("set value", |vm, args| {
+                    set_class_value(vm, &arg_string(args, 0));
+                    JsValue::Undefined
+                })),
+            ),
+        );
+        proto.set(
+            libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(),
+            native_fn("[Symbol.iterator]", |vm, _| {
+                let text = get_class_value(vm);
+                let items = text
+                    .split_ascii_whitespace()
+                    .map(|s| JsValue::String(s.into()))
+                    .collect();
+                vm.make_internal_iterator(items)
+            }),
+        );
+    }
+    ctor
+}
+
 /// Create a classList object bound to the given node/class.
-pub fn make_class_list(node_id: i64, initial_class: &str) -> JsValue {
+pub fn make_class_list(vm: &mut Vm, node_id: i64, initial_class: &str) -> JsValue {
     let mut obj = JsObject::new();
+    let ctor = vm.get_global("DOMTokenList");
+    if let JsValue::Object(prototype) = vm.get_property_with_proto(&ctor, "prototype") {
+        obj.prototype = Some(prototype);
+    }
+    obj.internal_tag = Some("DOMTokenList".into());
     obj.set(String::from("__nodeId"), JsValue::Number(node_id as f64));
     obj.set(
         String::from("__value"),
         JsValue::String(String::from(initial_class)),
     );
-
-    obj.set(String::from("add"), native_fn("add", cl_add));
-    obj.set(String::from("remove"), native_fn("remove", cl_remove));
-    obj.set(String::from("toggle"), native_fn("toggle", cl_toggle));
-    obj.set(String::from("contains"), native_fn("contains", cl_contains));
-    obj.set(String::from("item"), native_fn("item", cl_item));
-    obj.set(
-        String::from("toString"),
-        native_fn("toString", cl_to_string),
-    );
-
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
@@ -54,37 +98,60 @@ fn set_class_value(vm: &mut Vm, new_val: &str) {
         );
     }
     if let Some(bridge) = get_bridge(vm) {
-        if nid >= 0 {
-            bridge.mutations.push(DomMutation::SetAttribute {
-                node_id: nid,
-                name: String::from("class"),
-                value: String::from(new_val),
-            });
+        // document.createElement uses a negative ID until the next DOM
+        // commit. Keep the pending element and the mutation stream in sync.
+        if nid == -9999 {
+            return;
         }
+        let owner_id = bridge.resolve_node_id(nid).map_or(nid, |id| id as i64);
+        if let Some(element) = bridge.element_wrappers.get(&owner_id) {
+            super::element::cache_class(element, &JsValue::String(String::from(new_val)));
+        }
+        if nid < 0 {
+            if let Some(node) = bridge.get_virtual_mut(nid) {
+                if let Some((_, value)) = node.attrs.iter_mut().find(|(k, _)| k == "class") {
+                    *value = String::from(new_val);
+                } else {
+                    node.attrs
+                        .push((String::from("class"), String::from(new_val)));
+                }
+            }
+        }
+        bridge.mutations.push(DomMutation::SetAttribute {
+            node_id: nid,
+            name: String::from("class"),
+            value: String::from(new_val),
+        });
     }
 }
 
 fn cl_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let class = arg_string(args, 0);
-    let current = get_class_value(vm);
-    let has = current.split_whitespace().any(|c| c == class);
-    if !has {
-        let new_val = if current.is_empty() {
-            class
-        } else {
-            alloc::format!("{} {}", current, class)
-        };
-        set_class_value(vm, &new_val);
+    let mut current = get_class_value(vm);
+    let mut changed = false;
+    for arg in args {
+        let class = arg.to_js_string();
+        if !current.split_ascii_whitespace().any(|c| c == class) {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(&class);
+            changed = true;
+        }
+    }
+    if changed {
+        set_class_value(vm, &current);
     }
     JsValue::Undefined
 }
 
 fn cl_remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let class = arg_string(args, 0);
     let current = get_class_value(vm);
-    let parts: Vec<&str> = current.split_whitespace().filter(|c| *c != class).collect();
-    let new_val = parts.join(" ");
-    set_class_value(vm, &new_val);
+    let remove: Vec<_> = args.iter().map(JsValue::to_js_string).collect();
+    let parts: Vec<_> = current
+        .split_ascii_whitespace()
+        .filter(|class| !remove.iter().any(|token| token == class))
+        .collect();
+    set_class_value(vm, &parts.join(" "));
     JsValue::Undefined
 }
 
@@ -92,7 +159,7 @@ fn cl_toggle(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let class = arg_string(args, 0);
     let force = args.get(1).cloned();
     let current = get_class_value(vm);
-    let has = current.split_whitespace().any(|c| c == class);
+    let has = current.split_ascii_whitespace().any(|c| c == class);
 
     let should_add = match force {
         Some(JsValue::Bool(f)) => f,
@@ -109,7 +176,10 @@ fn cl_toggle(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         set_class_value(vm, &new_val);
         JsValue::Bool(true)
     } else if !should_add && has {
-        let parts: Vec<&str> = current.split_whitespace().filter(|c| *c != class).collect();
+        let parts: Vec<&str> = current
+            .split_ascii_whitespace()
+            .filter(|c| *c != class)
+            .collect();
         set_class_value(vm, &parts.join(" "));
         JsValue::Bool(false)
     } else {
@@ -120,13 +190,13 @@ fn cl_toggle(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn cl_contains(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let class = arg_string(args, 0);
     let current = get_class_value(vm);
-    JsValue::Bool(current.split_whitespace().any(|c| c == class))
+    JsValue::Bool(current.split_ascii_whitespace().any(|c| c == class))
 }
 
 fn cl_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let idx = args.first().map(|v| v.to_number() as usize).unwrap_or(0);
     let current = get_class_value(vm);
-    let parts: Vec<&str> = current.split_whitespace().collect();
+    let parts: Vec<&str> = current.split_ascii_whitespace().collect();
     match parts.get(idx) {
         Some(s) => JsValue::String(String::from(*s)),
         None => JsValue::Null,

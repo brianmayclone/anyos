@@ -20,8 +20,12 @@ use crate::style::{
 mod cache;
 mod display_list;
 mod forms;
+#[cfg(target_os = "none")]
+mod gpu;
+#[cfg(target_os = "none")]
+pub use gpu::prepare_gpu_paint;
 mod raster;
-mod raster_utils;
+pub(crate) mod raster_utils;
 mod tile;
 mod types;
 
@@ -47,6 +51,28 @@ use tile::{
 use types::{
     DisplayList, DrawCmd, DrawKind, DrawRotation, HitRegion, MaskLayer, RoundedClip, StickyContext,
 };
+
+/// Compute an inset against the border box, shared by paint and DOM hit testing.
+fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedClip> {
+    let crate::style::ClipPathVal::Inset { edges, radius } = &bx.clip_path else {
+        return None;
+    };
+    let [top, right, bottom, left] = *edges;
+    let left = left.resolve(w);
+    let top = top.resolve(h);
+    let width = w.saturating_sub(left).saturating_sub(right.resolve(w)).max(0);
+    let height = h.saturating_sub(top).saturating_sub(bottom.resolve(h)).max(0);
+    let radius = radius.resolve(width.min(height)).max(0).min(width.min(height) / 2);
+    Some(RoundedClip {
+        rect: (x.saturating_add(left), y.saturating_add(top), width, height),
+        radii: [radius; 4],
+    })
+}
+
+pub(crate) fn clip_path_contains(bx: &LayoutBox, x: i32, y: i32) -> bool {
+    inset_clip(bx, 0, 0, bx.width, bx.height)
+        .is_none_or(|clip| raster::rounded_clip_contains(clip, x, y))
+}
 
 pub(crate) struct Renderer {
     tile_canvases: Vec<TileCanvas>,
@@ -78,3 +104,6 @@ include!("runtime/core.rs");
 include!("runtime/hit_test.rs");
 include!("runtime/rendering.rs");
 include!("runtime/tiles.rs");
+
+#[cfg(all(test, feature = "host"))]
+mod repeated_layout;

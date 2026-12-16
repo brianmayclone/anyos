@@ -6,9 +6,12 @@ pub mod drawing;
 pub mod input;
 pub mod ipc;
 mod minipng;
+mod motion;
+mod transitions;
 pub mod theme;
 pub mod volume_hud;
 pub mod window;
+mod work_area;
 
 // Re-export public API used by main.rs and other crates
 pub use cursors::CursorShape;
@@ -175,6 +178,8 @@ pub struct Desktop {
     // Screen
     pub screen_width: u32,
     pub screen_height: u32,
+    /// Reserving dock window ID, edge and logical thickness.
+    dock_area: Option<(u32, u32, u32)>,
 
     // Menubar clock
     pub(crate) last_clock_min: u32,
@@ -197,6 +202,9 @@ pub struct Desktop {
     /// Desired global menubar visibility. Fullscreen can temporarily hide the
     /// layer, but must not overwrite this setting.
     pub(crate) menubar_visible: bool,
+
+    pub(crate) frame_budget: motion::FrameBudget,
+    transition: Option<transitions::Transition>,
 
     // Button hover/press animation
     pub(crate) btn_hover: Option<(u32, u8)>,
@@ -272,6 +280,7 @@ pub struct Desktop {
 
     /// Window ID of the currently fullscreen window, or None.
     pub(crate) fullscreen_window: Option<u32>,
+    fullscreen_hidden: Vec<usize>,
 
     /// Keyboard shortcut slots: Ctrl+F1..F12 → window_id.
     /// Index 0 = F1, index 11 = F12. 0 = slot free.
@@ -288,6 +297,7 @@ pub struct Desktop {
 impl Desktop {
     pub fn new(fb_ptr: *mut u32, width: u32, height: u32, pitch: u32) -> Self {
         let mut compositor = Compositor::new(fb_ptr, width, height, pitch);
+        let (width, height) = (compositor.fb_width, compositor.fb_height);
 
         // Discover and map any additional outputs the kernel advertises.
         // Output 0 is already represented by the inline fb_* fields; this
@@ -328,6 +338,7 @@ impl Desktop {
             resizing: None,
             screen_width: width,
             screen_height: height,
+            dock_area: None,
             last_clock_min: u32::MAX,
             current_cursor: CursorShape::Arrow,
             app_cursor: None,
@@ -336,6 +347,8 @@ impl Desktop {
             menubar_visible: true,
             btn_hover: None,
             btn_pressed: None,
+            frame_budget: motion::FrameBudget::default(),
+            transition: None,
             btn_anims: anyos_std::anim::AnimSet::new(),
             has_gpu_accel: anyos_std::ui::window::gpu_has_accel(),
             has_hw_cursor: anyos_std::ui::window::gpu_has_hw_cursor(),
@@ -366,6 +379,7 @@ impl Desktop {
             shortcuts: crate::config::read_shortcuts(),
             super_held: false,
             fullscreen_window: None,
+            fullscreen_hidden: Vec::new(),
             fkey_slots: [0u32; 12],
             shortcut_overlay_visible: false,
             shortcut_overlay_layer: 0,
@@ -384,14 +398,15 @@ impl Desktop {
         // hardware rectangle-copy blitter.
         anyos_std::println!("compositor: trying DMA backbuffer registration...");
         desktop.compositor.try_enable_gmr();
-        if desktop.compositor.gmr_active {
+        if desktop.compositor.back_buffer.direct() {
+            anyos_std::println!("compositor: composing into mapped scanout RAM");
+        } else if desktop.compositor.gmr_active {
             anyos_std::println!("compositor: DMA backbuffer mode active");
         } else {
             anyos_std::println!("compositor: DMA backbuffer rejected, using CPU memcpy");
         }
 
         if desktop.has_gpu_accel {
-            desktop.compositor.enable_gpu_accel();
             // Initialize VRAM allocator if enough off-screen VRAM is available
             if !desktop.compositor.gmr_active {
                 let vram_total = anyos_std::ipc::gpu_vram_size();
@@ -676,10 +691,10 @@ impl Desktop {
             }
         }
 
-        let default_path = b"/media/wallpapers/default.png";
+        let default_path = b"/media/wallpapers/bridge.png";
         self.wallpaper_path[..default_path.len()].copy_from_slice(default_path);
         self.wallpaper_path_len = default_path.len();
-        if !self.load_wallpaper("/media/wallpapers/default.png") {
+        if !self.load_wallpaper("/media/wallpapers/bridge.png") {
             self.draw_gradient_background();
         }
     }
@@ -792,7 +807,7 @@ impl Desktop {
         }
         self.wallpaper_pending = false;
         let path = core::str::from_utf8(&self.wallpaper_path[..self.wallpaper_path_len])
-            .unwrap_or("/media/wallpapers/default.png");
+            .unwrap_or("/media/wallpapers/bridge.png");
         let mut path_buf = [0u8; 128];
         let len = path.len().min(127);
         path_buf[..len].copy_from_slice(&path.as_bytes()[..len]);
@@ -963,14 +978,9 @@ impl Desktop {
         let mb_h = menubar_height();
         let h = mb_h + 1;
         if let Some(pixels) = self.compositor.layer_pixels(self.menubar_layer_id) {
-            for y in 0..mb_h {
-                for x in 0..w {
-                    pixels[(y * w + x) as usize] = color_menubar_bg();
-                }
-            }
-            for x in 0..w {
-                pixels[(mb_h * w + x) as usize] = color_menubar_border();
-            }
+            let body = (mb_h * w) as usize;
+            pixels[..body].fill(color_menubar_bg());
+            pixels[body..body + w as usize].fill(color_menubar_border());
 
             // Render logo (white for dark mode, black for light mode)
             let logo = if is_light() {
@@ -1111,23 +1121,32 @@ impl Desktop {
 
     // ── Resolution ─────────────────────────────────────────────────────
 
-    /// Handle a resolution change event.
-    pub fn handle_resolution_change(&mut self, new_w: u32, new_h: u32) {
-        if new_w == self.screen_width && new_h == self.screen_height {
+    /// Re-read the active hardware mode while the compositor lock is held.
+    /// Queued events can refer to an older resolution after several changes.
+    pub fn handle_resolution_change(&mut self) {
+        let Some(fb) = anyos_std::ipc::map_framebuffer() else {
+            return;
+        };
+        let rotation = anyos_std::display::get_rotation(0) as u8;
+        let (new_w, new_h) = if rotation & 1 == 0 {
+            (fb.width, fb.height)
+        } else {
+            (fb.height, fb.width)
+        };
+        if new_w == self.screen_width && new_h == self.screen_height
+            && self.compositor.fb_pitch == fb.pitch
+            && self.compositor.outputs[0].rotation == rotation
+        {
+            return;
+        }
+        if !self.compositor.resize_fb(new_w, new_h, fb.pitch, rotation) {
+            anyos_std::println!("compositor: could not release DMA backbuffer");
             return;
         }
         anyos_std::println!(
             "compositor: resolution changed {}x{} -> {}x{}",
-            self.screen_width,
-            self.screen_height,
-            new_w,
-            new_h
+            self.screen_width, self.screen_height, new_w, new_h
         );
-
-        let pitch = match anyos_std::ipc::map_framebuffer() {
-            Some(info) => info.pitch,
-            None => new_w * 4,
-        };
 
         self.screen_width = new_w;
         self.screen_height = new_h;
@@ -1135,7 +1154,6 @@ impl Desktop {
         self.mouse_x = self.mouse_x.min(new_w as i32 - 1);
         self.mouse_y = self.mouse_y.min(new_h as i32 - 1);
 
-        self.compositor.resize_fb(new_w, new_h, pitch);
         self.compositor.resize_layer(self.bg_layer_id, new_w, new_h);
         self.compositor
             .resize_layer(self.menubar_layer_id, new_w, menubar_height() + 1);
@@ -1197,9 +1215,9 @@ impl Desktop {
     /// Same as `compose()` but leaves pending GPU commands in `compositor.gpu_cmds`
     /// (sfence has already been issued by the compositor and cursor paths).
     /// The caller must:
-    ///   1. Call `compositor.drain_gpu_cmds()` to extract the command batch (under lock).
+    ///   1. Call `compositor.drain_gpu_cmds(&mut cmds)` to extract the command batch (under lock).
     ///   2. Release the compositor lock.
-    ///   3. Call `Compositor::submit_cmds(cmds)` outside the lock.
+    ///   3. Call `Compositor::submit_cmds(&cmds)` outside the lock.
     ///
     /// This pattern prevents `ipc::gpu_command()` from ever blocking while the lock
     /// is held, which would cause the management thread to spin (busy-wait) and
@@ -1213,11 +1231,27 @@ impl Desktop {
                 let r = Rect::new(img.last_x, img.last_y, img.image_w, img.image_h)
                     .clip_to_screen(self.screen_width, self.screen_height);
                 if !r.is_empty() {
-                    self.compositor.add_damage(r);
+                    self.compositor.add_overlay_damage(r);
                 }
             }
         }
 
+        // Filter only during drawing. A background app may present or open
+        // a still-hidden window at any time. Preserve its own visibility,
+        // frame acknowledgements and surfaces across fullscreen switches.
+        if let Some(active) = self.fullscreen_window {
+            for w in &self.windows {
+                if w.id == active {
+                    continue;
+                }
+                if let Some(i) = self.compositor.layer_index(w.layer_id) {
+                    if self.compositor.layers[i].visible {
+                        self.compositor.layers[i].visible = false;
+                        self.fullscreen_hidden.push(i);
+                    }
+                }
+            }
+        }
         let had_damage = self.compositor.compose();
 
         // After the primary output's compose() pass, render every
@@ -1228,6 +1262,9 @@ impl Desktop {
         // into the per-output framebuffer, and issues SYS_DISPLAY_FLUSH.
         // Cheap when there is only one output (early-returns inside).
         self.compositor.render_secondary_outputs(had_damage);
+        for i in self.fullscreen_hidden.drain(..) {
+            self.compositor.layers[i].visible = true;
+        }
 
         // Now blend the drag image at the current cursor position on top
         // of the freshly composited layers and flush that rect.
@@ -1264,9 +1301,6 @@ impl Desktop {
                     .clip_to_screen(self.screen_width, self.screen_height);
                 if !rect.is_empty() {
                     self.compositor.flush_cursor_region(&rect);
-                    // flush_cursor_region() may call flush_gpu() internally for non-double-buffer
-                    // SW-cursor mode.  That is fine: an empty gpu_cmds at the outer flush_gpu()
-                    // call is a no-op, and a non-blocking call with a tiny command set is safe.
                 }
             }
         }
@@ -1274,16 +1308,16 @@ impl Desktop {
         // Collect frame ACKs for windows that presented content in this frame.
         // The render thread emits these via evt_chan_emit_to AFTER releasing the lock
         // (see render.rs) so that a full event-channel queue cannot block the render thread.
-        if had_damage {
-            for win in &mut self.windows {
-                if win.needs_frame_ack && win.owner_tid != 0 {
-                    if let Some((_, target)) =
-                        self.app_subs.iter().find(|(t, _)| *t == win.owner_tid)
-                    {
-                        self.frame_ack_queue.push((*target, win.id));
-                    }
-                    win.needs_frame_ack = false;
+        // A byte-identical present still completes. Waiting for unrelated
+        // damage here can stall a client behind its previous frame forever.
+        for win in &mut self.windows {
+            if win.needs_frame_ack && win.owner_tid != 0 {
+                if let Some((_, target)) =
+                    self.app_subs.iter().find(|(t, _)| *t == win.owner_tid)
+                {
+                    self.frame_ack_queue.push((*target, win.id));
                 }
+                win.needs_frame_ack = false;
             }
         }
 

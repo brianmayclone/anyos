@@ -61,11 +61,7 @@ fn array_like_to_vec(value: &JsValue) -> Vec<JsValue> {
 pub fn function_bind(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let func = vm.current_this.clone();
     let bound_this = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let bound_args: Vec<JsValue> = if args.len() > 1 {
-        args[1..].to_vec()
-    } else {
-        Vec::new()
-    };
+    let extra = args.get(1..).unwrap_or_default();
 
     // Create a new function that wraps the original with bound this + args.
     // We clone the original function, install the bound `this` binding, and
@@ -74,6 +70,11 @@ pub fn function_bind(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     match &func {
         JsValue::Function(f) => {
             let original = f.borrow();
+            // Bind adds arguments after any previous prefix. It cannot
+            // replace an existing binding, including an arrow's lexical this.
+            let mut bound_args = original.bound_args.clone();
+            bound_args.extend_from_slice(extra);
+            let arity = original.arity.unwrap_or(original.params.len());
             let bound = JsFunction {
                 name: original.name.as_ref().map(|n| {
                     let mut s = String::from("bound ");
@@ -83,14 +84,14 @@ pub fn function_bind(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 params: original.params.clone(),
                 kind: original.kind.clone(),
                 object_proto: original.object_proto.clone(),
-                this_binding: Some(bound_this),
-                bound_args: bound_args,
+                this_binding: original.this_binding.clone().or(Some(bound_this)),
+                bound_args,
                 upvalues: original.upvalues.clone(),
                 with_scopes: original.with_scopes.clone(),
                 // ES2023 §10.4.1.3: Bound functions do NOT have own .prototype
                 prototype: None,
                 own_props: original.own_props.clone(),
-                arity: original.arity,
+                arity: Some(arity.saturating_sub(extra.len())),
                 super_class: original.super_class.clone(),
             };
             drop(original);
@@ -134,7 +135,7 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
             };
             let is_strict_fn = match &kind {
                 FnKind::Bytecode(chunk) => chunk.strict,
-                _ => false,
+                FnKind::Native(_) => true,
             };
             let effective_this = if !is_arrow
                 && !is_strict_fn
@@ -176,15 +177,11 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
                         JsValue::Function(f) => f.borrow().with_scopes.clone(),
                         _ => Vec::new(),
                     };
-                    let mut locals = super::Vm::make_locals(&chunk);
-                    for (i, arg) in args.iter().enumerate() {
-                        if i < locals.len() {
-                            locals[i].set(arg.clone());
-                        }
-                    }
+                    let locals = super::Vm::make_call_locals(&chunk, args);
+                    let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
                     let frame = super::CallFrame {
                         chunk,
-                        ip: 0,
+                        ip,
                         stack_base: vm.stack.len(),
                         locals,
                         upvalue_cells: captured_upvalues,
@@ -195,7 +192,7 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
                         },
                         this_val: effective_this,
                         is_constructor: false,
-                        all_args: args.to_vec(),
+                        all_args,
                         self_ref: func.clone(),
                         new_target: JsValue::Undefined,
                     };

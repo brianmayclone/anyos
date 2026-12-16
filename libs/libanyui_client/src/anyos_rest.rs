@@ -110,6 +110,8 @@ pub const EVENT_DRAG_ENTER: u32 = 22;
 pub const EVENT_DRAG_LEAVE: u32 = 23;
 pub const EVENT_DROP: u32 = 24;
 pub const EVENT_DRAG_END: u32 = 25;
+pub const EVENT_CLOSE_REQUEST: u32 = 26;
+pub const EVENT_MOUSE_DELTA: u32 = 27;
 
 /// Callback type: extern "C" fn(control_id: u32, event_type: u32, userdata: u64)
 pub type Callback = extern "C" fn(u32, u32, u64);

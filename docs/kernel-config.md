@@ -35,34 +35,54 @@ Boot behavior:
 2. The compositor starts `/System/init`.
 3. `init` waits for `confd` readiness.
 4. `init` registers the `kernel` manifest and ensures defaults exist.
-5. If `kernel/swap/enabled` is true, `init` creates or opens
-   `kernel/swap/path`, resizes it to `kernel/swap/size_mb`, then calls
-   `SYS_SWAPON`.
-6. If `kernel/swap/enabled` is false, `init` calls `SYS_SWAPOFF` for the
-   configured path and continues boot.
-7. The normal `svc start-all` service wave starts after this early kernel
-   policy pass.
+5. With swap enabled, `init` calls `SYS_SWAPON` with the configured path
+   and the requested size in MiB encoded as `0x80000000 | size_mb`.
+6. With swap disabled, `init` calls `SYS_SWAPOFF` for the configured path.
+7. The service manager runs `svc start-all`.
 
-The swap file is fixed-size. It is not dynamically grown by the kernel. This is
-intentional: the kernel's swap subsystem can treat enabled swap areas as stable
-backing stores, while policy and provisioning stay in userspace.
+### Storage and lifetime
 
-## Kernel Boundary
+On the root exFAT volume, the native preparation request reserves the full
+file size in the allocation bitmap. The file is owned by root with anyOS
+mode `0x300`. Its exFAT ValidDataLength stays zero. Ordinary file reads
+therefore return zeros, even after a reboot. Only the pager uses the pinned
+physical extents. Raw disk access can still recover page data. Use a trusted
+storage device because swap is unencrypted.
 
-The kernel provides:
+A fresh reservation writes allocation metadata before publishing the entry.
+When resizing, the kernel reserves a replacement before releasing the old
+allocation. This requires enough free space for the new size. An unchanged
+file is reused. Other filesystems use the existing file-backed I/O path.
 
-- `SYS_SWAPON(path, flags)` to attach an existing regular file as swap backing
-  storage.
-- `SYS_SWAPOFF(path)` to detach a swap file when no slots are in use.
-- Swap statistics through `SYS_SYSINFO` and Linux-compatible `/proc/meminfo`.
-- Swap slot allocation and page I/O internally.
+The pager reserves slot zero. Each other slot becomes readable only after
+a complete page write. Forked processes may share the same immutable image
+until the last mapping releases it. Active transfers prevent slot reuse.
+The kernel discards all slot state at reboot.
 
-The kernel does not:
+### Kernel interface
 
-- read `confd`;
-- read `/System/etc` files for swap policy;
-- choose a default swap path or size;
-- create, grow, or shrink swap files on its own.
+- Native `SYS_SWAPON(path, 0)` attaches an existing regular file, including
+  a previously disabled private exFAT stream. The preparation flag requires
+  root and accepts sizes from 8 through 2047 MiB. Linux swapon flags cannot
+  trigger native file preparation.
+- `SYS_SWAPOFF(path)` requires all slots to be free. It leaves the file in place.
+- `SYS_SYSINFO` and Linux-compatible `/proc/meminfo` report swap usage.
 
-That separation keeps the kernel small and deterministic while still allowing
-machine policy to change without rebuilding the kernel.
+### Regression test
+
+After building the system image, run the storage regression in a disposable guest.
+
+```sh
+python3 tests/compat/run.py --tcg --swap-recovery --keep-image
+```
+
+This includes the 768 MiB pressure test for native and LXE paging, swapoff
+while busy, reactivation, fork and page contents. Between boots the runner
+checks the on-disk entry, permissions, allocation bitmap and contents of
+slot one. On reboot QEMU blkdebug injects one write error and one read
+error on slot 200. The runner requires an AHCI retry for each command,
+successful readback and the same extent after shutdown.
+
+To repeat just the read-only disk check, use
+`python3 tests/compat/check_swap.py <workdir>/guest.img` with the directory
+printed by the runner.

@@ -277,10 +277,7 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
         None => return u32::MAX,
     };
     let buf: &[u8] = &kbuf;
-    // Use direct write (bypass write-back cache) for raw disk I/O syscalls.
-    // The write-back cache is keyed by disk_id=0 and flushes through the
-    // default storage backend, which may not be the correct disk (e.g. during
-    // CD-ROM boot the default backend is IDE/CD, not the AHCI install target).
+    // Raw writes must retire cached data on the actual physical device.
     let abs_lba = dev.start_lba as u32 + lba;
     let ok = {
         let overrides = crate::drivers::storage::IO_OVERRIDES.lock();
@@ -288,15 +285,15 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
             let f = handler.write_fn;
             let did = dev.disk_id;
             drop(overrides);
-            f(did, abs_lba, count, buf)
+            crate::drivers::storage::ordered_direct_write(did, abs_lba, count, || {
+                f(did, abs_lba, count, buf)
+            })
         } else {
             drop(overrides);
             // Direct write bypassing cache
             crate::drivers::storage::write_sectors_direct(abs_lba, count, buf)
         }
     };
-    // Invalidate any cached copies of these sectors
-    crate::fs::blockcache::invalidate(0, abs_lba, count);
     if ok {
         count
     } else {

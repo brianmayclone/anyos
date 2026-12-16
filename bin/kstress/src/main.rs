@@ -313,11 +313,6 @@ fn get_thread_count() -> u32 {
     sys::sysinfo(1, &mut buf)
 }
 
-fn get_cpu_count() -> u32 {
-    let mut buf = [0u8; 4];
-    sys::sysinfo(2, &mut buf)
-}
-
 // ── System info collection ─────────────────────────────────────────────────
 
 fn print_sysinfo() {
@@ -327,7 +322,7 @@ fn print_sysinfo() {
     let free = get_free_pages();
     let used = total - free;
     let threads = get_thread_count();
-    let cpus = get_cpu_count();
+    let cpus = sys::cpu_count();
 
     println!("  CPUs:       {}", cpus);
     println!("  Threads:    {}", threads);

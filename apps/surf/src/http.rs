@@ -12,6 +12,12 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::deflate;
 
+#[path = "http/target.rs"]
+mod target;
+#[path = "http/script_cache.rs"]
+mod script_cache;
+pub(crate) use script_cache::days_from_civil;
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
@@ -72,22 +78,23 @@ pub enum FetchDestination {
     Image,
     Font,
     Script,
+    SameOriginGet,
 }
 
 impl FetchDestination {
     fn accept_header(self) -> &'static str {
         match self {
             FetchDestination::Document => {
-                "text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8"
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/png,image/webp,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8"
             }
             FetchDestination::Style => "text/css,*/*;q=0.1",
             FetchDestination::Image => {
-                "image/png,image/jpeg,image/gif,image/svg+xml,image/bmp,image/x-icon,image/vnd.microsoft.icon,*/*;q=0.5"
+                "image/png,image/webp,image/jpeg,image/gif,image/svg+xml,image/bmp,image/x-icon,image/vnd.microsoft.icon,*/*;q=0.5"
             }
             FetchDestination::Font => {
                 "font/ttf,font/otf,font/woff,application/font-woff,application/octet-stream;q=0.8,*/*;q=0.5"
             }
-            FetchDestination::Script => "*/*",
+            FetchDestination::Script | FetchDestination::SameOriginGet => "*/*",
         }
     }
 
@@ -98,12 +105,14 @@ impl FetchDestination {
             FetchDestination::Image => "image",
             FetchDestination::Font => "font",
             FetchDestination::Script => "script",
+            FetchDestination::SameOriginGet => "empty",
         }
     }
 
     fn sec_fetch_mode(self) -> &'static str {
         match self {
             FetchDestination::Document => "navigate",
+            FetchDestination::SameOriginGet => "cors",
             FetchDestination::Style
             | FetchDestination::Image
             | FetchDestination::Font
@@ -345,6 +354,9 @@ struct DnsCacheEntry {
 static GLOBAL_POOL_LOCK: AtomicBool = AtomicBool::new(false);
 static mut GLOBAL_CONN_POOL: Option<Vec<PoolEntry>> = None;
 static mut GLOBAL_DNS_CACHE: Option<Vec<DnsCacheEntry>> = None;
+// Protected by GLOBAL_POOL_LOCK. Only reference-counted text is cloned
+// under the lock. Header parsing, clocks and text copies run outside.
+static mut SCRIPT_CACHE: script_cache::Cache = script_cache::Cache::new();
 
 /// Maximum number of cached DNS entries.
 const MAX_DNS_CACHE: usize = 64;
@@ -807,10 +819,7 @@ pub fn parse_url(s: &str) -> Result<Url, FetchError> {
         ("http", s)
     };
 
-    let (host_port, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
+    let (host_port, path) = target::split_authority(rest);
 
     let default_port: u16 = if scheme == "https" { 443 } else { 80 };
 
@@ -831,7 +840,7 @@ pub fn parse_url(s: &str) -> Result<Url, FetchError> {
         scheme: String::from(scheme),
         host: String::from(host),
         port,
-        path: String::from(path),
+        path,
     })
 }
 
@@ -891,10 +900,20 @@ pub fn resolve_url(base: &Url, relative: &str) -> Url {
         };
     }
 
-    let base_dir = match base.path.rfind('/') {
-        Some(i) => &base.path[..i + 1],
+    // Query strings and client-side routes (e.g. #/home) may contain
+    // slashes, but they are never part of a resource's base directory.
+    let path_only = base.path.split(['?', '#']).next().unwrap_or("/");
+    if relative.starts_with('?') {
+        let mut resolved = clone_url(base);
+        resolved.path = alloc::format!("{}{}", path_only, relative);
+        return resolved;
+    }
+    let base_dir = match path_only.rfind('/') {
+        Some(i) => &path_only[..i + 1],
         None => "/",
     };
+    let suffix_start = relative.find(['?', '#']).unwrap_or(relative.len());
+    let (relative, suffix) = relative.split_at(suffix_start);
 
     let mut segments: Vec<&str> = Vec::new();
     for seg in base_dir.split('/') {
@@ -925,6 +944,7 @@ pub fn resolve_url(base: &Url, relative: &str) -> Url {
         path.push('/');
     }
 
+    path.push_str(suffix);
     Url {
         scheme: base.scheme.clone(),
         host: base.host.clone(),
@@ -945,12 +965,125 @@ pub fn fetch(
     fetch_with_destination(url, cookies, pool, FetchDestination::Document)
 }
 
+/// XHR and fetch in document scripts use a separate credential-free jar.
+/// Responses are exposed as text. Origin checks run before every redirect.
+pub(crate) fn script_get(address: &str) -> Option<(u16, String)> {
+    script_get_inner(address, false)
+}
+
+pub(crate) fn cached_script_get(address: &str) -> Option<(u16, String)> {
+    script_get_inner(address, true)
+}
+
+fn script_key(url: &Url) -> String {
+    let mut key = crate::ui::format_url(url);
+    if let Some(fragment) = key.find('#') {
+        key.truncate(fragment);
+    }
+    key
+}
+
+fn invalidate_script(key: &str) {
+    acquire_global_pool();
+    unsafe { SCRIPT_CACHE.invalidate(key) };
+    release_global_pool();
+}
+
+fn script_get_inner(address: &str, allow_cache: bool) -> Option<(u16, String)> {
+    let url = parse_url(address).ok()?;
+    let key = script_key(&url);
+    if allow_cache {
+        let now = crate::net_worker::current_unix_secs();
+        let now_ms = anyos_std::sys::uptime_ms();
+        acquire_global_pool();
+        let hit = unsafe { SCRIPT_CACHE.get(&key, now, now_ms) };
+        release_global_pool();
+        if let Some(text) = hit {
+            return Some((200, String::from(&*text)));
+        }
+    } else {
+        invalidate_script(&key);
+    }
+    let mut pool = ConnPool::new();
+    let result = fetch_with_destination(
+        &url, &mut CookieJar::new(), &mut pool, FetchDestination::SameOriginGet,
+    );
+    pool.close_all();
+    let response = result.ok()?;
+    let text = crate::resources::decode_http_body(&response.body, &response.headers);
+    if allow_cache && response.status == 200 && response.timing.redirects == 0 {
+        let now_ms = anyos_std::sys::uptime_ms();
+        if let Some(entry) = script_cache::Entry::new(
+            &key, &text, &response.headers, response.body.len(),
+            crate::net_worker::current_unix_secs(), now_ms,
+            now_ms.wrapping_sub(response.timing.start_ms),
+        ) {
+            acquire_global_pool();
+            unsafe { SCRIPT_CACHE.put(entry) };
+            release_global_pool();
+        }
+    }
+    Some((response.status, text))
+}
+
 pub fn fetch_with_destination(
     url: &Url,
     cookies: &mut CookieJar,
     pool: &mut ConnPool,
     destination: FetchDestination,
 ) -> Result<Response, FetchError> {
+    fetch_inner(url, cookies, pool, destination, None)
+}
+
+/// One credential-free network hop for the shared Fetch/XHR bridge.
+/// Never replay POST on a stale connection or carry cookies into a script request.
+pub(crate) fn script_request(
+    request: &libwebview::js::ScriptRequest,
+) -> Option<libwebview::js::ScriptResponse> {
+    let url = parse_url(&request.url).ok()?;
+    if request.method == "GET" && !request.cross_origin {
+        // Explicit request headers bypass the default GET cache.
+        invalidate_script(&script_key(&url));
+    }
+    let mut pool = ConnPool::new();
+    let result = fetch_inner(
+        &url,
+        &mut CookieJar::new(),
+        &mut pool,
+        FetchDestination::SameOriginGet,
+        Some(request),
+    );
+    pool.close_all();
+    let response = result.ok()?;
+    if request.method == "POST" && (200..400).contains(&response.status) {
+        invalidate_script(&script_key(&url));
+    }
+    let status_text = String::from(parse_status_line(&response.headers).1);
+    let headers = response
+        .headers
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            Some((key.trim().to_ascii_lowercase(), String::from(value.trim())))
+        })
+        .collect();
+    Some(libwebview::js::ScriptResponse {
+        status: response.status,
+        status_text,
+        headers,
+        body: crate::resources::decode_http_body(&response.body, &response.headers),
+    })
+}
+
+fn fetch_inner(
+    url: &Url,
+    cookies: &mut CookieJar,
+    pool: &mut ConnPool,
+    destination: FetchDestination,
+    script: Option<&libwebview::js::ScriptRequest>,
+) -> Result<Response, FetchError> {
+    let method = script.map_or("GET", |s| s.method.as_str());
     let mut current = clone_url(url);
     let mut timing = RequestTiming {
         start_ms: anyos_std::sys::uptime_ms(),
@@ -961,8 +1094,9 @@ pub fn fetch_with_destination(
         timing.redirects = redirect_n as u32;
         let is_https = current.scheme == "https";
         anyos_std::println!(
-            "[http] {} GET {}:{}{}",
+            "[http] {} {} {}:{}{}",
             if is_https { "HTTPS" } else { "HTTP" },
+            method,
             current.host,
             current.port,
             current.path
@@ -987,24 +1121,25 @@ pub fn fetch_with_destination(
             };
         timing.reused_connection = timing.reused_connection || from_pool;
 
-        // 2. Build and send GET request.
-        let request = build_request(&current, cookies, destination);
+        // 2. Build and send the request.
+        let body = script.filter(|_| method == "POST").map(|s| s.body.as_slice());
+        let request = build_request_with_method(&current, method, body, cookies, destination, script);
         let send_start = anyos_std::sys::uptime_ms();
-        let mut send_ok = send_data(sock, tls_handle, request.as_bytes());
+        let mut send_ok = send_data(sock, tls_handle, &request);
         timing.send_ms = timing
             .send_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(send_start));
         let mut retried_stale_pool = false;
 
         // Retry on stale pooled connection.
-        if !send_ok && from_pool {
+        if !send_ok && from_pool && method == "GET" {
             close_conn(sock, tls_handle);
             let (new_sock, new_tls_handle) =
                 connect_fresh(pool, &current.host, current.port, is_https, &mut timing)?;
             sock = new_sock;
             tls_handle = new_tls_handle;
             let retry_send_start = anyos_std::sys::uptime_ms();
-            send_ok = send_data(sock, tls_handle, request.as_bytes());
+            send_ok = send_data(sock, tls_handle, &request);
             timing.send_ms = timing
                 .send_ms
                 .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(retry_send_start));
@@ -1024,7 +1159,7 @@ pub fn fetch_with_destination(
         loop {
             let n = recv_some(sock, tls_handle, &mut recv_buf);
             if n == 0 {
-                if from_pool && !retried_stale_pool && response_buf.is_empty() {
+                if from_pool && !retried_stale_pool && response_buf.is_empty() && method == "GET" {
                     anyos_std::println!(
                         "[http] pooled connection stale while waiting for headers; reconnecting to {}:{}",
                         current.host,
@@ -1037,7 +1172,7 @@ pub fn fetch_with_destination(
                     tls_handle = new_tls_handle;
                     retried_stale_pool = true;
                     let retry_send_start = anyos_std::sys::uptime_ms();
-                    if !send_data(sock, tls_handle, request.as_bytes()) {
+                    if !send_data(sock, tls_handle, &request) {
                         close_conn(sock, tls_handle);
                         return Err(FetchError::SendFailure);
                     }
@@ -1072,14 +1207,26 @@ pub fn fetch_with_destination(
         let headers = String::from(header_str);
         anyos_std::println!("[http] HTTP {} {}", status, _reason);
 
-        // Store cookies.
-        cookies.store_from_headers(header_str, &current.host, &current.path);
+        if destination != FetchDestination::SameOriginGet {
+            cookies.store_from_headers(header_str, &current.host, target::request_target(&current.path));
+        }
 
         // 5. Handle redirects — close connection, don't pool.
         if is_redirect(status) {
             close_conn(sock, tls_handle);
+            if script.is_some() {
+                return Err(FetchError::InvalidUrl);
+            }
             if let Some(location) = find_header_value(header_str, "location") {
                 current = resolve_url(&current, location);
+                if destination == FetchDestination::SameOriginGet
+                    && (url.scheme != current.scheme
+                        || !url.host.eq_ignore_ascii_case(&current.host)
+                        || url.port != current.port
+                        || current.path.bytes().any(|b| b.is_ascii_control() || matches!(b, b' ' | b'\\')))
+                {
+                    return Err(FetchError::InvalidUrl);
+                }
                 continue;
             }
             timing.fetch_done_ms = anyos_std::sys::uptime_ms();
@@ -1151,6 +1298,12 @@ pub fn fetch_with_destination(
         }
 
         // 7. Pool connection if reusable, otherwise close.
+        if destination == FetchDestination::SameOriginGet && status == 200 && !is_chunked
+            && content_length.is_some_and(|len| len as usize != raw_body.len())
+        {
+            close_conn(sock, tls_handle);
+            return Err(FetchError::NoResponse);
+        }
         let reusable = (content_length.is_some() || is_chunked) && !response_says_close(header_str);
         if reusable {
             pool.put(
@@ -1236,7 +1389,7 @@ pub fn fetch_post(
         };
 
         let send_start = anyos_std::sys::uptime_ms();
-        let mut send_ok = send_data(sock, tls_handle, request.as_bytes());
+        let mut send_ok = send_data(sock, tls_handle, &request);
         timing.send_ms = timing
             .send_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(send_start));
@@ -1249,7 +1402,7 @@ pub fn fetch_post(
             sock = new_sock;
             tls_handle = new_tls_handle;
             let retry_send_start = anyos_std::sys::uptime_ms();
-            send_ok = send_data(sock, tls_handle, request.as_bytes());
+            send_ok = send_data(sock, tls_handle, &request);
             timing.send_ms = timing
                 .send_ms
                 .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(retry_send_start));
@@ -1289,8 +1442,11 @@ pub fn fetch_post(
         let headers = String::from(header_str);
         anyos_std::println!("[http] HTTP {} {}", status, _reason);
 
-        cookies.store_from_headers(header_str, &current.host, &current.path);
+        cookies.store_from_headers(header_str, &current.host, target::request_target(&current.path));
 
+        if (200..400).contains(&status) {
+            invalidate_script(&script_key(&current));
+        }
         if is_redirect(status) {
             close_conn(sock, tls_handle);
             if let Some(location) = find_header_value(header_str, "location") {
@@ -1693,25 +1849,33 @@ fn parse_content_length(headers: &str) -> Option<u32> {
     parse_u32(val)
 }
 
-fn build_request(url: &Url, cookies: &CookieJar, destination: FetchDestination) -> String {
-    build_request_with_method(url, "GET", None, cookies, destination)
+fn build_request(url: &Url, cookies: &CookieJar, destination: FetchDestination) -> Vec<u8> {
+    build_request_with_method(url, "GET", None, cookies, destination, None)
 }
 
-fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> String {
-    build_request_with_method(url, "POST", Some(body), cookies, FetchDestination::Document)
+fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> Vec<u8> {
+    build_request_with_method(
+        url,
+        "POST",
+        Some(body.as_bytes()),
+        cookies,
+        FetchDestination::Document,
+        None,
+    )
 }
 
 fn build_request_with_method(
     url: &Url,
     method: &str,
-    body: Option<&str>,
+    body: Option<&[u8]>,
     cookies: &CookieJar,
     destination: FetchDestination,
-) -> String {
+    script: Option<&libwebview::js::ScriptRequest>,
+) -> Vec<u8> {
     let mut req = String::new();
     req.push_str(method);
     req.push(' ');
-    req.push_str(&url.path);
+    req.push_str(target::request_target(&url.path));
     req.push_str(" HTTP/1.1\r\nHost: ");
     req.push_str(&url.host);
     if (url.scheme == "http" && url.port != 80) || (url.scheme == "https" && url.port != 443) {
@@ -1726,9 +1890,14 @@ fn build_request_with_method(
     } else {
         req.push_str("\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36");
     }
-    req.push_str("\r\nAccept: ");
-    req.push_str(destination.accept_header());
-    req.push_str("\r\nAccept-Language: de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7");
+    let supplied = |name| script.is_some_and(|s| s.headers.iter().any(|(k, _)| k == name));
+    if !supplied("accept") {
+        req.push_str("\r\nAccept: ");
+        req.push_str(destination.accept_header());
+    }
+    if !supplied("accept-language") {
+        req.push_str("\r\nAccept-Language: de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7");
+    }
     req.push_str("\r\nAccept-Encoding: gzip, deflate");
     if destination == FetchDestination::Document {
         req.push_str("\r\nUpgrade-Insecure-Requests: 1");
@@ -1736,30 +1905,53 @@ fn build_request_with_method(
     req.push_str("\r\nSec-Fetch-Dest: ");
     req.push_str(destination.sec_fetch_dest());
     req.push_str("\r\nSec-Fetch-Mode: ");
-    req.push_str(destination.sec_fetch_mode());
-    req.push_str("\r\nSec-Fetch-Site: none");
+    if let Some(script) = script {
+        req.push_str(if script.no_cors { "no-cors" } else { "cors" });
+        req.push_str("\r\nSec-Fetch-Site: ");
+        req.push_str(if script.cross_origin {
+            "cross-site"
+        } else {
+            "same-origin"
+        });
+        if let Some(origin) = &script.origin {
+            req.push_str("\r\nOrigin: ");
+            req.push_str(origin);
+        }
+        for (name, value) in &script.headers {
+            req.push_str("\r\n");
+            req.push_str(name);
+            req.push_str(": ");
+            req.push_str(value);
+        }
+    } else {
+        req.push_str(destination.sec_fetch_mode());
+        req.push_str("\r\nSec-Fetch-Site: none");
+    }
     if destination == FetchDestination::Document {
         req.push_str("\r\nSec-Fetch-User: ?1");
     }
     req.push_str("\r\nConnection: keep-alive");
 
     if let Some(body) = body {
-        req.push_str("\r\nContent-Type: application/x-www-form-urlencoded");
+        if script.is_none() {
+            req.push_str("\r\nContent-Type: application/x-www-form-urlencoded");
+        }
         req.push_str("\r\nContent-Length: ");
         push_u32(&mut req, body.len() as u32);
     }
 
     // Append cookies
     let is_secure = url.scheme == "https";
-    if let Some(cookie_val) = cookies.cookie_header(&url.host, &url.path, is_secure) {
+    if let Some(cookie_val) = cookies.cookie_header(&url.host, target::request_target(&url.path), is_secure) {
         req.push_str("\r\nCookie: ");
         req.push_str(&cookie_val);
     }
 
     req.push_str("\r\n\r\n");
 
+    let mut req = req.into_bytes();
     if let Some(body) = body {
-        req.push_str(body);
+        req.extend_from_slice(body);
     }
 
     req

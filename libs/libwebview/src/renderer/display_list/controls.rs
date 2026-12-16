@@ -692,7 +692,19 @@ impl DisplayList {
             kind,
             clip,
             masks: self.mask_stack.clone(),
-            rounded_clips: self.rounded_clip_stack.clone(),
+            // Only commands that may cross an edge need a scratch buffer.
+            // In particular, text inside rounded windows stays on the fast path.
+            rounded_clips: self.rounded_clip_stack.iter().copied().filter(|clip| {
+                let (left, top, width, height) = clip.rect;
+                let radius = clip.radii.iter().copied().max().unwrap_or(0)
+                    .clamp(0, width.min(height).max(0).saturating_add(1) / 2);
+                let x = draw_x.saturating_sub(left);
+                let y = draw_y.saturating_sub(top);
+                let right = width.saturating_sub(x.saturating_add(draw_w));
+                let bottom = height.saturating_sub(y.saturating_add(draw_h));
+                x < 0 || y < 0 || right < 0 || bottom < 0 ||
+                    (x.min(right) < radius && y.min(bottom) < radius)
+            }).collect(),
             opacity,
             rotations: self.rotation_stack.clone(),
         });

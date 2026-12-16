@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gradient reference</title>
+<style>
+html,body { margin:0; background:#0b1533; }
+div {width:760px; height:256px;}
+.sky {background-image:linear-gradient(135deg,#102040 0%, #5094cb 50%, #fafbff 100%)}
+.mist {background-image:linear-gradient(45deg,rgba(244,80,40,0.3) 0%,rgba(255,215,100,0.85) 100%)}
+.wide {height:660px; background-image:linear-gradient(135deg,#ff0000 0%, #0000ff 100%)}
+.stripes {background-image:linear-gradient(90deg,red 0%,red 50%,blue 50%,blue 100%)}
+.round {width:80px;height:72px;border-radius:12px;overflow:hidden;background:#204080}
+.round div {width:20px;height:20px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,.5))}
+</style>
+<body>
+<div class="wide"></div>
+<div class="sky"></div><div class="mist"></div>
+<div class="sky"></div><div class="mist"></div>
+<div class="stripes"></div>
+<div class="round"><div></div></div>
+</body>

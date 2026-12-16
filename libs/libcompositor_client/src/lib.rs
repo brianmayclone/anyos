@@ -506,6 +506,12 @@ impl TrayClient {
         Some(TrayClient { channel_id, sub_id })
     }
 
+    /// Subscription on this thread's compositor reply channel. Use it for
+    /// blocking waits after draining poll_event(), without subscribing twice.
+    pub fn subscription_id(&self) -> u32 {
+        self.sub_id
+    }
+
     /// Register or update a 16x16 ARGB tray icon (upsert).
     pub fn set_icon(&self, icon_id: u32, pixels: &[u32; 256]) {
         (raw::exports().add_status_icon)(self.channel_id, icon_id, pixels.as_ptr());

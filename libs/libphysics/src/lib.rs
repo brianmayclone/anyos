@@ -77,6 +77,8 @@ fn move_body(body: &mut Body, dx: f32, dy: f32, dz: f32) {
     let bb = body.aabb();
     let colliders = get_block_colliders(&bb, dx, dy, dz);
 
+    let orig_dx = dx;
+    let orig_dz = dz;
     let orig_dy = dy;
     let mut dx = dx;
     let mut dy = dy;
@@ -105,17 +107,11 @@ fn move_body(body: &mut Body, dx: f32, dy: f32, dz: f32) {
     body.y += dy;
     body.z += dz;
 
-    // If X motion was clamped, zero X velocity
-    if dx.abs() < orig_dy.abs().max(0.0001) * 0.0001 && body.vx.abs() > 0.0001 {
-        // Only zero if it was truly clamped (not just zero input)
-    }
-
-    // Ground detection: was moving down, but Y got clamped
-    if orig_dy < 0.0 && dy > orig_dy {
-        body.on_ground = true;
+    if dx != orig_dx { body.vx = 0.0; }
+    if dz != orig_dz { body.vz = 0.0; }
+    body.on_ground = orig_dy < 0.0 && dy > orig_dy;
+    if body.on_ground {
         body.vy = 0.0;
-    } else if orig_dy >= 0.0 {
-        body.on_ground = false;
     }
 
     // If moving up and got clamped, zero upward velocity
@@ -129,6 +125,8 @@ fn move_body(body: &mut Body, dx: f32, dy: f32, dz: f32) {
 #[no_mangle]
 pub extern "C" fn physics_init(query: extern "C" fn(i32, i32, i32) -> bool) {
     unsafe {
+        // A new world has its own body IDs and collision callback.
+        BODIES.clear();
         WORLD_QUERY = Some(query);
         INITIALIZED.store(true, Ordering::Relaxed);
     }

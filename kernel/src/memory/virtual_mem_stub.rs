@@ -685,6 +685,7 @@ pub fn destroy_user_page_directory(pd: PhysAddr) {
         }
         physical::free_frame(PhysAddr::new(l1));
     }
+    crate::ipc::shared_memory::cleanup_address_space(PhysAddr::new(l0));
     physical::free_frame(PhysAddr::new(l0));
 }
 

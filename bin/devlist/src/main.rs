@@ -13,7 +13,8 @@ fn driver_type_str(t: u8) -> &'static str {
         5 => "Audio",
         6 => "Output",
         7 => "Sensor",
-        8 => "Bus",
+        8 => "Monitor",
+        9 => "Bus",
         _ => "Unknown",
     }
 }
@@ -22,7 +23,24 @@ fn main() {
     let mut args_buf = [0u8; 256];
     let raw = anyos_std::process::args(&mut args_buf);
     if raw.contains("--help") {
-        anyos_std::println!("devlist - List system devices\n\nUsage: devlist");
+        anyos_std::println!("devlist - List system devices\n\nUsage: devlist [--bluetooth]");
+        return;
+    }
+    if raw.split_whitespace().any(|arg| arg == "--bluetooth") {
+        use anyos_std::sys::BluetoothStatus;
+        let state = match anyos_std::sys::bluetooth_status() {
+            Some(BluetoothStatus::Detached) => "no supported adapter attached",
+            Some(BluetoothStatus::Resetting) => "resetting",
+            Some(BluetoothStatus::ReadingAddress) => "reading local address",
+            Some(BluetoothStatus::Ready) => "ready",
+            Some(BluetoothStatus::StartingInquiry) => "starting inquiry",
+            Some(BluetoothStatus::Inquiring) => "inquiring",
+            Some(BluetoothStatus::Cancelling) => "cancelling inquiry",
+            Some(BluetoothStatus::Failed) => "controller failed",
+            Some(BluetoothStatus::InquiryFailed) => "inquiry failed",
+            None => "status unavailable",
+        };
+        anyos_std::println!("Bluetooth HCI: {}", state);
         return;
     }
 

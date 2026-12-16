@@ -114,23 +114,39 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 ///   [gs:0]  = kernel_rsp
 ///   [gs:8]  = user_rsp (scratch for SYSCALL entry)
 ///   [gs:16] = lapic_id (for ownership verification in syscall_fast_entry)
+///   [gs:20] = logical CPU ID (same value as IA32_TSC_AUX when available)
 ///   [gs:24] = scratch_rax (used by pre-stack-switch LAPIC check)
+///   [gs:32] / [gs:40] = RCX and RDX across RDTSCP
 #[repr(C, align(64))]
 struct SyscallPerCpu {
     kernel_rsp: u64,
     user_rsp: u64,
     lapic_id: u8,
-    _pad: [u8; 7],
+    _pad: [u8; 3],
+    cpu_id: u32,
     scratch_rax: u64,
+    scratch_rcx: u64,
+    scratch_rdx: u64,
 }
+
+const _: () = {
+    assert!(core::mem::offset_of!(SyscallPerCpu, lapic_id) == 16);
+    assert!(core::mem::offset_of!(SyscallPerCpu, cpu_id) == 20);
+    assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rax) == 24);
+    assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rcx) == 32);
+    assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rdx) == 40);
+};
 
 static mut PERCPU: [SyscallPerCpu; MAX_CPUS] = {
     const INIT: SyscallPerCpu = SyscallPerCpu {
         kernel_rsp: 0,
         user_rsp: 0,
         lapic_id: 0xFF,
-        _pad: [0; 7],
+        _pad: [0; 3],
+        cpu_id: u32::MAX,
         scratch_rax: 0,
+        scratch_rcx: 0,
+        scratch_rdx: 0,
     };
     [INIT; MAX_CPUS]
 };
@@ -171,6 +187,8 @@ unsafe fn rdmsr(msr: u32) -> u64 {
 // Import the SYSCALL entry point from assembly
 extern "C" {
     fn syscall_fast_entry();
+    fn syscall_fast_entry_rdpid();
+    fn syscall_fast_entry_rdtscp();
 }
 
 /// Set up SYSCALL/SYSRET MSRs on the current CPU.
@@ -181,6 +199,7 @@ fn setup_msrs(cpu_id: usize) {
     unsafe {
         // Populate PERCPU ownership fields for assembly-level verification
         PERCPU[cpu_id].lapic_id = lapic_id;
+        PERCPU[cpu_id].cpu_id = cpu_id as u32;
 
         // Populate the LAPIC→PERCPU lookup table for the repair path
         LAPIC_TO_PERCPU[lapic_id as usize] = &PERCPU[cpu_id] as *const SyscallPerCpu as u64;
@@ -199,8 +218,18 @@ fn setup_msrs(cpu_id: usize) {
         // STAR: kernel/user segment selectors
         wrmsr(MSR_STAR, crate::arch::x86::gdt::STAR_MSR_VALUE);
 
-        // LSTAR: SYSCALL entry point address
-        wrmsr(MSR_LSTAR, syscall_fast_entry as u64);
+        // SMP verified the selected instruction and the TSC_AUX index
+        // on this core before LSTAR is configured.
+        use super::smp;
+        let (entry, path): (unsafe extern "C" fn(), &str) = match smp::aux_mode() {
+            smp::RDPID => (syscall_fast_entry_rdpid, "RDPID"),
+            smp::RDTSCP => (syscall_fast_entry_rdtscp, "RDTSCP"),
+            _ => (syscall_fast_entry, "LAPIC"),
+        };
+        wrmsr(MSR_LSTAR, entry as u64);
+        if cpu_id == 0 {
+            crate::serial_verbose_println!("  SYSCALL CPU check: {}", path);
+        }
 
         // SFMASK: clear TF, IF, DF on SYSCALL entry
         wrmsr(MSR_SFMASK, SFMASK_VALUE);

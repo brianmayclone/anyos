@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libwifi = { path = "../../libs/libwifi", features = ["bearssl"] }
 anyos_std = { path = "../../libs/stdlib" }
 
 [profile.dev]

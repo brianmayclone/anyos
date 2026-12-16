@@ -11,6 +11,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod large_reads;
+
 /// Number of cached sectors. 16384 × 512 = 8 MiB cache.
 const CACHE_SECTORS: usize = 16384;
 
@@ -23,17 +26,11 @@ const HASH_SIZE: usize = 32768;
 /// Sentinel value for empty hash slots.
 const EMPTY: u16 = 0xFFFF;
 
-/// Sentinel value for deleted hash slots.
-///
-/// Cache slot indices are `0..CACHE_SECTORS` (currently 16K), so `0xFFFE`
-/// is safely outside the valid slot range. Keeping tombstones means removing
-/// one colliding entry no longer breaks lookup for later entries in that probe
-/// chain, and ordinary misses can stop at the first never-used slot instead of
-/// scanning the whole cache.
-const TOMBSTONE: u16 = 0xFFFE;
+/// Disk IDs use 8 bits and LBAs 32 bits. Zero is a valid composite key.
+const EMPTY_KEY: u64 = u64::MAX;
 
-/// Maximum linear probes before falling back to a rare full-table/slot scan.
-const MAX_PROBES: usize = 32;
+/// For very large ranges a single cache scan is cheaper than probing each LBA.
+const RANGE_SCAN_THRESHOLD: u32 = 1024;
 
 /// Clean read-cache inserts must stay cheap under streaming I/O.  A perfect
 /// LRU victim scan over all 16K sectors costs more than the NVMe read it is
@@ -62,7 +59,7 @@ static WRITEBACK_IN_PROGRESS: [AtomicBool; MAX_DISKS] = {
 };
 static CORRUPT_CACHE_LOGS: AtomicU32 = AtomicU32::new(0);
 
-struct WritebackGuard {
+pub(crate) struct WritebackGuard {
     disk_id: usize,
 }
 
@@ -72,7 +69,10 @@ impl Drop for WritebackGuard {
     }
 }
 
-fn enter_writeback(disk_id: u8) -> Option<WritebackGuard> {
+/// Serialize a dirty snapshot with foreground writes that bypass the cache.
+/// A caller may yield while waiting, so it must hold no spinlock. Internal
+/// writeback and swap bypass this gate to avoid recursive acquisition.
+pub(crate) fn enter_writeback(disk_id: u8) -> Option<WritebackGuard> {
     let idx = disk_id as usize;
     if idx >= MAX_DISKS {
         return None;
@@ -95,7 +95,7 @@ fn enter_writeback(disk_id: u8) -> Option<WritebackGuard> {
 
 /// A cached sector entry.
 struct CacheEntry {
-    /// Composite key: (disk_id << 32) | lba.  0 = empty slot.
+    /// Composite key: (disk_id << 32) | lba.  EMPTY_KEY = empty slot.
     key: u64,
     /// Integrity seal for `key`. If random RAM scribbles turn a cache entry
     /// into a different LBA, writeback must drop it instead of persisting it.
@@ -139,7 +139,7 @@ impl BlockCache {
         self.slots.reserve(CACHE_SECTORS);
         for _ in 0..CACHE_SECTORS {
             self.slots.push(CacheEntry {
-                key: 0,
+                key: EMPTY_KEY,
                 key_check: 0,
                 tick: 0,
                 dirty: false,
@@ -163,14 +163,14 @@ impl BlockCache {
     #[inline(always)]
     fn slot_key_valid(&self, slot: usize) -> bool {
         slot < self.slots.len()
-            && self.slots[slot].key != 0
+            && self.slots[slot].key != EMPTY_KEY
             && self.slots[slot].key_check == Self::make_key_check(self.slots[slot].key, slot)
     }
 
     #[inline(always)]
     fn set_slot_key(&mut self, slot: usize, key: u64) {
         self.slots[slot].key = key;
-        self.slots[slot].key_check = if key == 0 {
+        self.slots[slot].key_check = if key == EMPTY_KEY {
             0
         } else {
             Self::make_key_check(key, slot)
@@ -203,11 +203,13 @@ impl BlockCache {
         if slot >= self.slots.len() {
             return;
         }
-        if self.slots[slot].key != 0 && !self.slot_key_valid(slot) {
+        if self.slots[slot].key != EMPTY_KEY && !self.slot_key_valid(slot) {
             self.report_corrupt_slot(slot, context);
-            let old_key = self.slots[slot].key;
-            self.remove_from_hash(old_key, slot);
-            self.set_slot_key(slot, 0);
+            // A corrupted key no longer identifies its original hash bucket.
+            if let Some(idx) = self.hash_table.iter().position(|&s| s as usize == slot) {
+                self.remove_hash_at(idx);
+            }
+            self.set_slot_key(slot, EMPTY_KEY);
             self.slots[slot].dirty = false;
             self.slots[slot].tick = 0;
         }
@@ -221,50 +223,18 @@ impl BlockCache {
 
     /// Look up a sector in the cache. Returns true if found and copies data to `buf`.
     pub fn lookup(&mut self, disk_id: u8, lba: u32, buf: &mut [u8]) -> bool {
-        if self.hash_table.is_empty() {
-            return false;
-        } // Not initialized yet
         let key = Self::make_key(disk_id, lba);
-        let h = Self::hash(key);
-
-        // Hash table probe
-        for probe in 0..MAX_PROBES {
-            let idx = (h + probe) & (HASH_SIZE - 1);
-            let slot_idx = self.hash_table[idx];
-            if slot_idx == EMPTY {
-                self.misses += 1;
-                return false;
-            }
-            if slot_idx == TOMBSTONE {
-                continue;
-            }
-            let si = slot_idx as usize;
-            if si < self.slots.len() && self.slots[si].key == key && self.slot_key_valid(si) {
-                // Hit — copy data and update LRU tick
-                let n = buf.len().min(512);
-                buf[..n].copy_from_slice(&self.slots[si].data[..n]);
-                self.tick = self.tick.wrapping_add(1);
-                self.slots[si].tick = self.tick;
-                self.hits += 1;
-                return true;
-            }
-        }
-
-        // Fallback: linear scan for hash collisions beyond MAX_PROBES
-        for i in 0..self.slots.len() {
-            self.quarantine_slot(i, "lookup");
-            if self.slots[i].key == key && self.slot_key_valid(i) {
-                let n = buf.len().min(512);
-                buf[..n].copy_from_slice(&self.slots[i].data[..n]);
-                self.tick = self.tick.wrapping_add(1);
-                self.slots[i].tick = self.tick;
-                self.hits += 1;
-                return true;
-            }
-        }
-
-        self.misses += 1;
-        false
+        let Some(idx) = self.find_hash_index(key) else {
+            self.misses += 1;
+            return false;
+        };
+        let slot = &mut self.slots[self.hash_table[idx] as usize];
+        let n = buf.len().min(512);
+        buf[..n].copy_from_slice(&slot.data[..n]);
+        self.tick = self.tick.wrapping_add(1);
+        slot.tick = self.tick;
+        self.hits += 1;
+        true
     }
 
     /// Look up multiple consecutive sectors. Returns number of sectors found
@@ -292,7 +262,7 @@ impl BlockCache {
         if count == 0 {
             return 0;
         }
-        if count > MAX_PROBES as u32 {
+        if count > RANGE_SCAN_THRESHOLD {
             return self.overlay_range_by_slot_scan(disk_id, lba, count, buf);
         }
 
@@ -369,55 +339,18 @@ impl BlockCache {
         }
         let key = Self::make_key(disk_id, lba);
 
-        // Check if already cached — update in place
-        let h = Self::hash(key);
-        let mut first_reusable: Option<usize> = None;
-        let mut hit_never_used = false;
-        for probe in 0..MAX_PROBES {
-            let idx = (h + probe) & (HASH_SIZE - 1);
-            let slot_idx = self.hash_table[idx];
-            if slot_idx == EMPTY {
-                if first_reusable.is_none() {
-                    first_reusable = Some(idx);
-                }
-                hit_never_used = true;
-                break;
-            }
-            if slot_idx == TOMBSTONE {
-                if first_reusable.is_none() {
-                    first_reusable = Some(idx);
-                }
-                continue;
-            }
-            let si = slot_idx as usize;
-            if si < self.slots.len() && self.slots[si].key == key && self.slot_key_valid(si) {
+        if let Some(idx) = self.find_hash_index(key) {
+            let slot = &mut self.slots[self.hash_table[idx] as usize];
+            // A disk read can finish after a concurrent write to the same LBA.
+            // Never replace newer, unflushed data with a clean read result.
+            if dirty || !slot.dirty {
                 let n = data.len().min(512);
-                self.slots[si].data[..n].copy_from_slice(&data[..n]);
-                self.tick = self.tick.wrapping_add(1);
-                self.slots[si].tick = self.tick;
-                if dirty {
-                    self.slots[si].dirty = true;
-                }
-                return None;
+                slot.data[..n].copy_from_slice(&data[..n]);
+                slot.dirty = dirty;
             }
-        }
-        // Only fall back to a full duplicate scan when the normal probe window
-        // was packed. On the common miss path this avoids scanning all 16K cache
-        // slots for every sector of a streaming write.
-        if !hit_never_used && first_reusable.is_none() {
-            for i in 0..self.slots.len() {
-                self.quarantine_slot(i, scan_context);
-                if self.slots[i].key == key && self.slot_key_valid(i) {
-                    let n = data.len().min(512);
-                    self.slots[i].data[..n].copy_from_slice(&data[..n]);
-                    self.tick = self.tick.wrapping_add(1);
-                    self.slots[i].tick = self.tick;
-                    if dirty {
-                        self.slots[i].dirty = true;
-                    }
-                    return None;
-                }
-            }
+            self.tick = self.tick.wrapping_add(1);
+            slot.tick = self.tick;
+            return None;
         }
 
         let Some(victim) = self.choose_insert_victim(dirty, scan_context) else {
@@ -429,7 +362,7 @@ impl BlockCache {
         // If we are about to overwrite a slot whose dirty bytes are not yet on
         // disk, hand them back to the caller for a synchronous write-through.
         // Never reuse a dirty slot before its bytes reach the disk.
-        let evicted = if self.slots[victim].dirty && old_key != 0 && self.slot_key_valid(victim) {
+        let evicted = if self.slots[victim].dirty && old_key != EMPTY_KEY && self.slot_key_valid(victim) {
             Some((
                 (old_key >> 32) as u8,
                 (old_key & 0xFFFF_FFFF) as u32,
@@ -438,7 +371,7 @@ impl BlockCache {
         } else {
             None
         };
-        if old_key != 0 {
+        if old_key != EMPTY_KEY {
             self.remove_from_hash(old_key, victim);
         }
 
@@ -456,12 +389,8 @@ impl BlockCache {
         self.tick = self.tick.wrapping_add(1);
         self.slots[victim].tick = self.tick;
 
-        // Insert into hash table
-        if let Some(idx) = first_reusable {
-            self.hash_table[idx] = victim as u16;
-        } else {
-            self.insert_hash(key, victim as u16);
-        }
+        // Eviction can move a probe chain, so find the free bucket afterwards.
+        self.insert_hash(key, victim as u16);
         evicted
     }
 
@@ -478,7 +407,7 @@ impl BlockCache {
         for step in 0..scan_limit {
             let i = (self.next_free_hint + step) % len;
             self.quarantine_slot(i, scan_context);
-            if self.slots[i].key == 0 {
+            if self.slots[i].key == EMPTY_KEY {
                 self.next_free_hint = (i + 1) % len;
                 return Some(i);
             }
@@ -506,7 +435,7 @@ impl BlockCache {
         for step in scan_limit..len {
             let i = (self.next_free_hint + step) % len;
             self.quarantine_slot(i, scan_context);
-            if self.slots[i].key == 0 || !self.slots[i].dirty {
+            if self.slots[i].key == EMPTY_KEY || !self.slots[i].dirty {
                 self.next_free_hint = (i + 1) % len;
                 return Some(i);
             }
@@ -549,49 +478,32 @@ impl BlockCache {
 
     /// Invalidate a cached sector (e.g. after direct disk write).
     pub fn invalidate(&mut self, disk_id: u8, lba: u32) {
-        if self.hash_table.is_empty() {
-            return;
-        }
-        let key = Self::make_key(disk_id, lba);
-        let h = Self::hash(key);
-        for probe in 0..MAX_PROBES {
-            let idx = (h + probe) & (HASH_SIZE - 1);
-            let slot_idx = self.hash_table[idx];
-            if slot_idx == EMPTY {
-                return;
-            }
-            if slot_idx == TOMBSTONE {
-                continue;
-            }
-            let si = slot_idx as usize;
-            if si < self.slots.len() && self.slots[si].key == key && self.slot_key_valid(si) {
-                self.set_slot_key(si, 0);
-                self.slots[si].dirty = false;
-                self.hash_table[idx] = TOMBSTONE;
-                return;
-            }
-        }
-        // Fallback linear scan
-        for i in 0..self.slots.len() {
-            self.quarantine_slot(i, "invalidate-scan");
-            if self.slots[i].key == key && self.slot_key_valid(i) {
-                self.remove_from_hash(key, i);
-                self.set_slot_key(i, 0);
-                self.slots[i].dirty = false;
-                return;
-            }
+        if let Some(idx) = self.find_hash_index(Self::make_key(disk_id, lba)) {
+            let slot = self.hash_table[idx] as usize;
+            self.remove_hash_at(idx);
+            self.set_slot_key(slot, EMPTY_KEY);
+            self.slots[slot].dirty = false;
         }
     }
 
     /// Invalidate a range of sectors.
     pub fn invalidate_range(&mut self, disk_id: u8, lba: u32, count: u32) {
+        self.finish_direct_write(disk_id, lba, count, true);
+    }
+
+    /// A failed multi-command write may have updated a prefix. Clean data
+    /// must be re-read, but keep unflushed dirty sectors available for retry.
+    fn finish_direct_write(&mut self, disk_id: u8, lba: u32, count: u32, ok: bool) {
         if count == 0 {
             return;
         }
-        if count > MAX_PROBES as u32 {
+        if !ok || count > RANGE_SCAN_THRESHOLD {
             let end = (lba as u64).saturating_add(count as u64);
             for i in 0..self.slots.len() {
                 self.quarantine_slot(i, "invalidate-range");
+                if !ok && self.slots[i].dirty {
+                    continue;
+                }
                 if !self.slot_key_valid(i) || (self.slots[i].key >> 32) != disk_id as u64 {
                     continue;
                 }
@@ -601,7 +513,7 @@ impl BlockCache {
                 }
                 let key = self.slots[i].key;
                 self.remove_from_hash(key, i);
-                self.set_slot_key(i, 0);
+                self.set_slot_key(i, EMPTY_KEY);
                 self.slots[i].dirty = false;
                 self.slots[i].tick = 0;
                 self.next_free_hint = i;
@@ -620,8 +532,6 @@ impl BlockCache {
     where
         F: FnMut(u32, &[u8]) -> bool, // (lba, data) -> success
     {
-        let disk_prefix = (disk_id as u64) << 32;
-        // Collect dirty entries, coalesce consecutive sectors
         let mut i = 0;
         let mut all_ok = true;
         while i < self.slots.len() {
@@ -631,8 +541,6 @@ impl BlockCache {
                 && (self.slots[i].key >> 32) == disk_id as u64
             {
                 let start_lba = (self.slots[i].key & 0xFFFFFFFF) as u32;
-                // Try to coalesce consecutive dirty sectors
-                let mut run_len = 1u32;
                 self.slots[i].dirty = false;
 
                 // Simple single-sector flush (coalescing would require sorting)
@@ -657,88 +565,65 @@ impl BlockCache {
         (self.hits, self.misses, rate)
     }
 
-    /// Mark a specific key as dirty (internal helper).
-    fn mark_dirty(&mut self, key: u64) {
-        if self.hash_table.is_empty() {
-            return;
-        }
-        let h = Self::hash(key);
-        for probe in 0..MAX_PROBES {
-            let idx = (h + probe) & (HASH_SIZE - 1);
-            let slot_idx = self.hash_table[idx];
-            if slot_idx == EMPTY {
-                return;
+    /// Linear probing with at most 50% occupancy. Every live mapping is in
+    /// its own probe chain, including runs longer than 32 collisions.
+    fn find_hash_index(&self, key: u64) -> Option<usize> {
+        let start = Self::hash(key);
+        for probe in 0..self.hash_table.len() {
+            let idx = (start + probe) & (HASH_SIZE - 1);
+            let slot = self.hash_table[idx];
+            if slot == EMPTY {
+                break;
             }
-            if slot_idx == TOMBSTONE {
-                continue;
-            }
-            let si = slot_idx as usize;
+            let si = slot as usize;
             if si < self.slots.len() && self.slots[si].key == key && self.slot_key_valid(si) {
-                self.slots[si].dirty = true;
-                return;
+                return Some(idx);
             }
         }
-        // Fallback linear
-        for i in 0..self.slots.len() {
-            self.quarantine_slot(i, "mark-dirty-scan");
-            if self.slots[i].key == key && self.slot_key_valid(i) {
-                self.slots[i].dirty = true;
-                return;
-            }
-        }
+        None
     }
 
-    // ── Hash table helpers ──────────────────────────────────────────────
-
     fn insert_hash(&mut self, key: u64, slot: u16) {
-        let h = Self::hash(key);
-        let mut first_tombstone = EMPTY;
-        for probe in 0..MAX_PROBES {
-            let idx = (h + probe) & (HASH_SIZE - 1);
+        let start = Self::hash(key);
+        for probe in 0..self.hash_table.len() {
+            let idx = (start + probe) & (HASH_SIZE - 1);
             if self.hash_table[idx] == EMPTY {
-                let target = if first_tombstone != EMPTY {
-                    first_tombstone as usize
-                } else {
-                    idx
-                };
-                self.hash_table[target] = slot;
-                return;
-            }
-            if self.hash_table[idx] == TOMBSTONE && first_tombstone == EMPTY {
-                first_tombstone = idx as u16;
-            }
-        }
-        if first_tombstone != EMPTY {
-            self.hash_table[first_tombstone as usize] = slot;
-            return;
-        }
-
-        // Rare pathological collision case: keep correctness by scanning the
-        // hash table for reusable space instead of overwriting a live mapping.
-        for idx in 0..self.hash_table.len() {
-            if self.hash_table[idx] == EMPTY || self.hash_table[idx] == TOMBSTONE {
                 self.hash_table[idx] = slot;
                 return;
             }
         }
-
-        crate::serial_println!(
-            "[blockcache] hash table full; dropping cache mapping for key={:#x}",
-            key
-        );
+        crate::serial_println!("[blockcache] hash table full for key={:#x}", key);
     }
 
-    fn remove_from_hash(&mut self, key: u64, slot_idx: usize) {
-        let h = Self::hash(key);
-        for probe in 0..MAX_PROBES {
-            let idx = (h + probe) & (HASH_SIZE - 1);
-            if self.hash_table[idx] == EMPTY {
-                return;
+    fn remove_from_hash(&mut self, key: u64, slot: usize) {
+        if let Some(idx) = self.find_hash_index(key) {
+            if self.hash_table[idx] as usize == slot {
+                self.remove_hash_at(idx);
             }
-            if self.hash_table[idx] == slot_idx as u16 {
-                self.hash_table[idx] = TOMBSTONE;
-                return;
+        }
+    }
+
+    /// Backward-shift deletion keeps a true empty bucket at the end of
+    /// each chain. Repeated eviction cannot fill the table with tombstones.
+    fn remove_hash_at(&mut self, mut hole: usize) {
+        let mask = HASH_SIZE - 1;
+        let mut next = (hole + 1) & mask;
+        self.hash_table[hole] = EMPTY;
+        for _ in 0..HASH_SIZE {
+            let slot = self.hash_table[next];
+            if slot == EMPTY {
+                break;
             }
+            if let Some(entry) = self.slots.get(slot as usize) {
+                let home = Self::hash(entry.key);
+                // Move an entry only if its probe path crosses the hole.
+                if (hole.wrapping_sub(home) & mask) < (next.wrapping_sub(home) & mask) {
+                    self.hash_table[hole] = slot;
+                    self.hash_table[next] = EMPTY;
+                    hole = next;
+                }
+            }
+            next = (next + 1) & mask;
         }
     }
 }
@@ -829,12 +714,30 @@ pub fn overlay_cached(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> u32 
     BLOCK_CACHE.lock().overlay_range(disk_id, lba, count, buf)
 }
 
-/// Insert sectors into cache after a disk read.
-pub fn populate(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
+/// Check for redundant speculative I/O without copying or changing LRU state.
+pub fn range_cached(disk_id: u8, lba: u32, count: u32) -> bool {
     if !CACHE_READY.load(Ordering::Acquire) {
-        return;
+        return false;
     }
-    BLOCK_CACHE.lock().insert_range(disk_id, lba, count, data);
+    let cache = BLOCK_CACHE.lock();
+    (0..count).all(|offset| {
+        cache.find_hash_index(BlockCache::make_key(disk_id, lba + offset)).is_some()
+    })
+}
+
+/// Recheck after locking for every batch. A concurrent bulk write can
+/// invalidate cache entries while the reader yields between batches.
+#[cfg(target_arch = "x86_64")]
+pub fn populate(disk_id: u8, lba: u32, count: u32, data: &[u8], generation: u64) -> bool {
+    if !CACHE_READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let mut cache = BLOCK_CACHE.lock();
+    if crate::drivers::storage::disk_write_generation(disk_id) != generation {
+        return false;
+    }
+    cache.insert_range(disk_id, lba, count, data);
+    true
 }
 
 /// Invalidate cached sectors (after a direct write to disk).
@@ -843,6 +746,57 @@ pub fn invalidate(disk_id: u8, lba: u32, count: u32) {
         return;
     }
     BLOCK_CACHE.lock().invalidate_range(disk_id, lba, count);
+    #[cfg(target_arch = "x86_64")]
+    large_reads::invalidate(disk_id, lba, count as u64);
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn finish_direct_write(disk_id: u8, lba: u32, count: u32, ok: bool) {
+    if !CACHE_READY.load(Ordering::Acquire) {
+        crate::drivers::storage::bump_disk_write_generation(disk_id);
+        return;
+    }
+    // A concurrent prefetch must not see the new generation, copy the old
+    // cached sectors over its buffer, then republish them after invalidation.
+    // Advance the generation under the same lock used by overlay and populate.
+    let mut cache = BLOCK_CACHE.lock();
+    crate::drivers::storage::bump_disk_write_generation(disk_id);
+    cache.finish_direct_write(disk_id, lba, count, ok);
+    drop(cache);
+    large_reads::invalidate(disk_id, lba, count as u64);
+}
+
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn test_direct_write_order(ctx: &mut crate::kunit::TestContext) {
+    use crate::drivers::storage::{disk_write_generation, ordered_direct_write};
+    // No disk access. Verify the foreground path participates in the same
+    // ordering as writeback, including when a transfer fails partway.
+    const DISK: u8 = 14;
+    let before = disk_write_generation(DISK);
+    let mut held = false;
+    let ok = ordered_direct_write(DISK, 10, 2, || {
+        held = WRITEBACK_IN_PROGRESS[DISK as usize].load(Ordering::Acquire)
+            && !WRITEBACK_IN_PROGRESS[0].load(Ordering::Acquire);
+        false
+    });
+    ctx.expect_true(!ok && held, "raw write excludes a snapshot only on its own disk");
+    ctx.expect_true(!WRITEBACK_IN_PROGRESS[DISK as usize].load(Ordering::Acquire),
+                    "failed direct write releases the disk");
+    ctx.expect_true(disk_write_generation(DISK) != before, "failed writes cancel old reads");
+
+    let mut cache = BlockCache::new();
+    cache.init();
+    cache.insert(DISK, 10, &[3; 512]);
+    cache.insert(0, 10, &[4; 512]);
+    let _ = cache.insert_dirty(DISK, 11, &[5; 512]);
+    let mut sector = [0; 512];
+    cache.finish_direct_write(DISK, 10, 2, false);
+    ctx.expect_true(!cache.lookup(DISK, 10, &mut sector), "drop a possibly written clean prefix");
+    ctx.expect_true(cache.lookup(0, 10, &mut sector) && sector[0] == 4, "other disk untouched");
+    ctx.expect_true(cache.lookup(DISK, 11, &mut sector) && sector[0] == 5,
+                    "failure preserves dirty bytes");
+    cache.finish_direct_write(DISK, 10, 2, true);
+    ctx.expect_true(!cache.lookup(DISK, 11, &mut sector), "success supersedes the older dirty data");
 }
 
 /// Invalidate all cached sectors for a disk.
@@ -851,15 +805,20 @@ pub fn invalidate_disk(disk_id: u8) {
         return;
     }
     let mut cache = BLOCK_CACHE.lock();
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::storage::bump_disk_write_generation(disk_id);
     for i in 0..cache.slots.len() {
         cache.quarantine_slot(i, "invalidate-disk");
         if cache.slot_key_valid(i) && (cache.slots[i].key >> 32) == disk_id as u64 {
             let key = cache.slots[i].key;
             cache.remove_from_hash(key, i);
-            cache.set_slot_key(i, 0);
+            cache.set_slot_key(i, EMPTY_KEY);
             cache.slots[i].dirty = false;
         }
     }
+    drop(cache);
+    #[cfg(target_arch = "x86_64")]
+    large_reads::invalidate(disk_id, 0, 1 << 32);
 }
 
 /// Insert sectors as dirty (write-back caching). The data is cached in RAM
@@ -896,6 +855,8 @@ pub fn write_back(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
             }
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    large_reads::invalidate(disk_id, lba, count as u64);
     for (ev_disk, ev_lba, ev_data) in &evicted {
         crate::drivers::storage::write_sectors_direct_on_disk(*ev_disk, *ev_lba, 1, ev_data);
     }
@@ -937,12 +898,18 @@ pub fn should_flush_before_write_back(disk_id: u8, incoming_count: u32) -> bool 
 /// multi-sector writes for efficiency.
 /// Returns number of sectors flushed.
 pub fn writeback_flush(disk_id: u8) -> u32 {
+    writeback_flush_checked(disk_id).0
+}
+
+/// A zero count can also mean that every write failed. Structural updates
+/// must distinguish that from an empty dirty list before publishing links.
+pub(crate) fn writeback_flush_checked(disk_id: u8) -> (u32, bool) {
     if !CACHE_READY.load(Ordering::Acquire) {
-        return 0;
+        return (0, true);
     }
     let _writeback_guard = match enter_writeback(disk_id) {
         Some(guard) => guard,
-        None => return 0,
+        None => return (0, false),
     };
 
     // Snapshot dirty blocks as (lba, 512-byte data) pairs under a single lock.
@@ -967,13 +934,26 @@ pub fn writeback_flush(disk_id: u8) -> u32 {
         data: [u8; 512],
     }
 
+    // Reserve outside the IRQ-disabled cache lock. If the estimate was
+    // low, retry the complete snapshot instead of growing under the lock.
     let mut snapshot: alloc::vec::Vec<DirtyCopy> = alloc::vec::Vec::new();
-    {
+    let mut needed =
+        (DIRTY_ESTIMATE[disk_id as usize].load(Ordering::Relaxed) as usize).min(CACHE_SECTORS);
+    loop {
+        snapshot.clear();
+        if snapshot.try_reserve_exact(needed).is_err() {
+            return (0, false);
+        }
         let mut cache = BLOCK_CACHE.lock();
+        needed = 0;
         for i in 0..cache.slots.len() {
             cache.quarantine_slot(i, "writeback-snapshot");
             let entry = &cache.slots[i];
             if entry.dirty && cache.slot_key_valid(i) && (entry.key >> 32) == disk_id as u64 {
+                needed += 1;
+                if needed > snapshot.capacity() {
+                    continue;
+                }
                 let lba = (entry.key & 0xFFFFFFFF) as u32;
                 snapshot.push(DirtyCopy {
                     key: entry.key,
@@ -983,13 +963,16 @@ pub fn writeback_flush(disk_id: u8) -> u32 {
                 });
             }
         }
+        if snapshot.len() == needed {
+            break;
+        }
     }
 
     if snapshot.is_empty() {
         if (disk_id as usize) < MAX_DISKS {
             DIRTY_ESTIMATE[disk_id as usize].store(0, Ordering::Relaxed);
         }
-        return 0;
+        return (0, true);
     }
 
     // Sort by LBA so coalescing works regardless of slot-order.
@@ -1024,7 +1007,7 @@ pub fn writeback_flush(disk_id: u8) -> u32 {
                     }
                     if cache.slots[snap.slot].key == snap.key && cache.slot_key_valid(snap.slot) {
                         cache.remove_from_hash(snap.key, snap.slot);
-                        cache.set_slot_key(snap.slot, 0);
+                        cache.set_slot_key(snap.slot, EMPTY_KEY);
                         cache.slots[snap.slot].dirty = false;
                     }
                 }
@@ -1051,7 +1034,7 @@ pub fn writeback_flush(disk_id: u8) -> u32 {
                     }
                     if cache.slots[snap.slot].key == snap.key && cache.slot_key_valid(snap.slot) {
                         cache.remove_from_hash(snap.key, snap.slot);
-                        cache.set_slot_key(snap.slot, 0);
+                        cache.set_slot_key(snap.slot, EMPTY_KEY);
                         cache.slots[snap.slot].dirty = false;
                     }
                 }
@@ -1114,7 +1097,7 @@ pub fn writeback_flush(disk_id: u8) -> u32 {
         DIRTY_ESTIMATE[disk_id as usize].store(estimate.saturating_sub(flushed), Ordering::Relaxed);
     }
 
-    flushed
+    (flushed, flushed as usize == snapshot.len())
 }
 
 /// Return the number of dirty sectors in the cache.

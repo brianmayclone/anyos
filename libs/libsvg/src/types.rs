@@ -50,38 +50,33 @@ impl Transform {
     /// `rotate(angle[,cx,cy])`, `skewX(angle)`, `skewY(angle)`.
     pub fn from_str(s: &str) -> Transform {
         let mut result = Transform::identity();
-        let s = s.trim();
-        let mut pos = 0;
-        while pos < s.len() {
-            let rest = s[pos..].trim_start();
-            if rest.is_empty() {
-                break;
-            }
-            if let Some(t) = parse_one_transform(rest) {
-                result = t.concat(&result);
-                let consumed = rest.len() - rest[find_transform_end(rest)..].len();
-                pos += (s.len() - rest.len()) + consumed;
-                // skip optional comma/space separator
-                let after = s[pos..].trim_start_matches([' ', ',', '\t', '\n', '\r']);
-                pos = s.len() - after.len();
-            } else {
-                break;
-            }
+        let mut rest = s.trim();
+        while let Some(close) = rest.find(')') {
+            let Some(t) = parse_one_transform(&rest[..close]) else { break };
+            // SVG transform lists post-multiply each successive matrix.
+            result = result.concat(&t);
+            rest = rest[close + 1..].trim_start_matches([' ', ',', '\t', '\n', '\r']);
         }
         result
     }
 }
 
-fn find_transform_end(s: &str) -> usize {
-    // Find the closing ')' and step past it
-    s.find(')').map(|i| i + 1).unwrap_or(s.len())
+#[cfg(test)]
+mod tests {
+    use super::Transform;
+
+    #[test]
+    fn chained_transforms_consume_only_the_current_operation() {
+        let t = Transform::from_str("translate(10 20), scale(2) translate(3, -4)");
+        assert_eq!(t.apply(1., 2.), (18., 16.));
+        assert_eq!(Transform::from_str(")translate(1)").apply(0., 0.), (0., 0.));
+        assert_eq!(Transform::from_str("scale(2) rotate(").apply(1., 1.), (2., 2.));
+    }
 }
 
 fn parse_one_transform(s: &str) -> Option<Transform> {
-    let paren = s.find('(')?;
-    let close = s.find(')')?;
-    let name = s[..paren].trim();
-    let args_str = &s[paren + 1..close];
+    let (name, args_str) = s.split_once('(')?;
+    let name = name.trim();
     let args = parse_floats(args_str);
 
     match name {
@@ -392,6 +387,11 @@ pub fn libm_sin(x: f32) -> f32 {
     let mut x = x % (2.0 * pi);
     if x > pi { x -= 2.0 * pi; }
     if x < -pi { x += 2.0 * pi; }
+    // Fold into [-π/2, π/2] so a quarter turn preserves a zero
+    // cosine and stroke endpoints don't drift during a rotation.
+    let half_pi = core::f32::consts::FRAC_PI_2;
+    if x > half_pi { x = pi - x; }
+    if x < -half_pi { x = -pi - x; }
     // Taylor: x - x³/6 + x⁵/120 - x⁷/5040
     let x2 = x * x;
     x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0)))

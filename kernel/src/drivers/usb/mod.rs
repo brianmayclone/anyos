@@ -124,6 +124,9 @@ pub fn register_device(dev: UsbDevice) {
             0x03 => hid::probe(&dev, iface),
             0x08 => storage::probe(&dev, iface),
             0x09 => hub::probe(&dev, iface),
+            0xE0 if iface.subclass == 1 && iface.protocol == 1 => {
+                crate::drivers::bluetooth::usb_transport::probe(&dev, iface)
+            }
             // Vendor-specific class: check for known WiFi chips (e.g. RTL8188EU)
             0xFF => crate::drivers::network::rtl8188eu::probe(&dev, iface),
             _ => {}
@@ -145,6 +148,8 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         .position(|d| d.port == port && d.controller == controller)
     {
         let dev = devs.remove(pos);
+        drop(devs);
+        crate::drivers::bluetooth::usb_transport::disconnect(&dev);
         crate::serial_verbose_println!(
             "  USB: removed device {} (port {}, {:04x}:{:04x})",
             dev.address,
@@ -171,6 +176,7 @@ pub extern "C" fn poll_thread() {
         hub::poll_all();
         cdc_acm::poll_all();
         cdc_ecm::poll_all();
+        crate::drivers::bluetooth::usb_transport::poll();
 
         // Poll USB ports for hot-plug every 500ms (every 50 iterations of 10ms)
         port_counter += 1;
@@ -200,7 +206,9 @@ pub fn hid_control_transfer(
     data_len: u16,
 ) -> Result<Vec<u8>, &'static str> {
     match controller {
-        ControllerType::Uhci => uhci::hid_control_transfer(addr, setup, data_in, data_len),
+        ControllerType::Uhci => {
+            uhci::hid_control_transfer(addr, setup, data_in, data_len, max_packet)
+        }
         ControllerType::Ehci => {
             ehci::hid_control_transfer(addr, speed, max_packet, setup, data_in, data_len)
         }
@@ -272,6 +280,7 @@ fn class_name(class: u8) -> &'static str {
         0x09 => "Hub",
         0x0A => "CDC-Data",
         0x0E => "Video",
+        0xE0 => "Wireless controller",
         0xFF => "Vendor-specific",
         _ => "Unknown",
     }

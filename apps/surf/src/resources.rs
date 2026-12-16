@@ -12,10 +12,10 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use libwebview::inline_svg::{apply_svg_inherited_color, raster_target};
 
 pub(crate) const FAVICON_SRC_PREFIX: &str = "surf-internal:favicon:";
 const FAVICON_SIZE: u32 = 16;
-const IFRAME_SNAPSHOT_SCRIPT_STEP_LIMIT: u64 = 500_000;
 
 fn fnv1a64(data: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
@@ -389,40 +389,7 @@ fn deferred_image_rank(
     } else if width.is_some() || height.is_some() {
         score += 120;
     }
-    score += 512i32.saturating_sub(dom_index as i32);
-    score
-}
-
-fn deferred_image_runtime_rank(
-    webview: &libwebview::WebView,
-    req: &crate::tab::DeferredImageRequest,
-    scroll_y: i32,
-    viewport_h: i32,
-) -> i32 {
-    let mut score = deferred_image_rank(
-        req.dom_index,
-        req.width,
-        req.height,
-        req.lazy_requested,
-        req.high_priority,
-    );
-    if let Some((_, y, _, h)) = webview.node_bounds(req.node_id) {
-        let top = scroll_y;
-        let bottom = scroll_y + viewport_h.max(1);
-        let visible = y < bottom && y + h > top;
-        if visible {
-            score += 10_000;
-        } else if y >= bottom {
-            let distance = y - bottom;
-            score += (4_000 - distance.saturating_mul(4)).clamp(-2_500, 4_000);
-        } else {
-            let distance = top - (y + h);
-            score += (2_500 - distance.saturating_mul(3)).clamp(-2_000, 2_500);
-        }
-        if y <= bottom + viewport_h {
-            score += 1_500;
-        }
-    }
+    score += 512usize.saturating_sub(dom_index) as i32;
     score
 }
 
@@ -1009,7 +976,7 @@ fn decode_data_uri_bytes(src: &str, allow_mime: fn(&str) -> bool) -> Option<(Vec
 }
 
 /// Parse an image `data:` URI into raw bytes and whether it is SVG.
-fn decode_data_uri(src: &str) -> Option<(Vec<u8>, bool)> {
+pub(crate) fn decode_data_uri(src: &str) -> Option<(Vec<u8>, bool)> {
     let (bytes, mime) = decode_data_uri_bytes(src, |mime| {
         mime.starts_with("image/") || mime.eq_ignore_ascii_case("image/svg+xml")
     })?;
@@ -1109,20 +1076,10 @@ pub(crate) fn queue_images(
     let generation = crate::net_worker::current_generation();
     let mut count = 0u32;
     let mut immediate_count = 0u32;
-    // Keep the truly critical image path small so text/CSS/JS become usable earlier.
-    // `loading=lazy` stays out of the startup path entirely, while explicit
-    // eager/high-priority images get a small bonus budget similar to browsers'
-    // visible-first behaviour.
-    let mut immediate_budget = if startup_critical_only {
-        12usize
-    } else {
-        32usize
-    };
-    let mut high_priority_budget = if startup_critical_only {
-        8usize
-    } else {
-        16usize
-    };
+    // Before geometry is available, admit only a small speculative set.
+    // Once layout exists, rank the complete batch at the current scroll
+    // position rather than immediately spending all slots in DOM order.
+    let mut prelayout_budget = 2;
     let mut deferred: Vec<(i32, crate::tab::DeferredImageRequest)> = Vec::new();
 
     for (i, node) in dom.nodes.iter().enumerate() {
@@ -1162,59 +1119,14 @@ pub(crate) fn queue_images(
                 let lazy_requested = loading.eq_ignore_ascii_case("lazy");
                 let high_priority = loading.eq_ignore_ascii_case("eager")
                     || fetchpriority.eq_ignore_ascii_case("high");
-                let initial_viewport_hit = {
-                    let st = crate::state();
-                    if tab_index >= st.tabs.len() {
-                        false
-                    } else {
-                        let webview = &st.tabs[tab_index].webview;
-                        let viewport_h = webview.viewport_height() as i32;
-                        webview
-                            .node_bounds(i)
-                            .is_some_and(|(_, y, _, h)| y < viewport_h + 640 && y + h > -192)
-                    }
-                };
-                let (width, height) = {
-                    let st = crate::state();
-                    if tab_index >= st.tabs.len() {
-                        (
-                            dom.attr(i, "width").and_then(parse_dimension_attr),
-                            dom.attr(i, "height").and_then(parse_dimension_attr),
-                        )
-                    } else {
-                        let webview = &st.tabs[tab_index].webview;
-                        image_decode_dimensions(dom, webview, i)
-                    }
-                };
-                let should_start_immediately = if lazy_requested && !initial_viewport_hit {
-                    false
-                } else if startup_critical_only {
-                    if high_priority && initial_viewport_hit && high_priority_budget > 0 {
-                        high_priority_budget -= 1;
-                        true
-                    } else if initial_viewport_hit && immediate_budget > 0 {
-                        immediate_budget -= 1;
-                        true
-                    } else {
-                        false
-                    }
-                } else if initial_viewport_hit && immediate_budget > 0 {
-                    immediate_budget -= 1;
-                    true
-                } else if high_priority && high_priority_budget > 0 {
-                    high_priority_budget -= 1;
-                    true
-                } else if immediate_budget > 0 {
-                    immediate_budget -= 1;
-                    true
-                } else {
-                    false
-                };
-
+                if !mark_image_requested(tab_index, &request_key, &src) {
+                    continue;
+                }
+                let webview = &crate::state().tabs[tab_index].webview;
+                let (width, height) = image_decode_dimensions(dom, webview, i);
+                let should_start_immediately = webview.layout_root_ref().is_none()
+                    && crate::image_priority::early_candidate(loading, fetchpriority, &mut prelayout_budget);
                 if should_start_immediately {
-                    if !mark_image_requested(tab_index, &request_key, &src) {
-                        continue;
-                    }
                     crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
                         tab_index,
                         src,
@@ -1227,9 +1139,6 @@ pub(crate) fn queue_images(
                     });
                     immediate_count += 1;
                 } else {
-                    if !mark_image_requested(tab_index, &request_key, &src) {
-                        continue;
-                    }
                     let priority = if high_priority || (!lazy_requested && i < 24) {
                         crate::net_worker::ImagePriority::Viewport
                     } else {
@@ -1289,37 +1198,13 @@ pub(crate) fn queue_images(
                 let img_url = crate::http::resolve_url(base_url, bg_src);
                 let request_key = image_request_key_for_url(&img_url);
                 let priority = crate::net_worker::ImagePriority::Viewport;
-                let (width, height, initial_viewport_hit) = {
-                    let viewport_h = webview.viewport_height() as i32;
-                    if let Some((_, y, w, h)) = webview.node_bounds(i) {
-                        (Some(w), Some(h), y < viewport_h + 640 && y + h > -192)
-                    } else {
-                        (None, None, false)
-                    }
-                };
-                if initial_viewport_hit && immediate_budget > 0 {
-                    immediate_budget -= 1;
-                    if !mark_image_requested(tab_index, &request_key, bg_src) {
-                        continue;
-                    }
-                    crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
-                        tab_index,
-                        src: bg_src.clone(),
-                        url: img_url,
-                        target_width: width.map(|v| v.max(1) as u32),
-                        target_height: height.map(|v| v.max(1) as u32),
-                        priority,
-                        from_deferred: false,
-                        generation,
-                    });
-                    immediate_count += 1;
-                    count += 1;
-                    continue;
-                }
+                let (width, height) = webview.node_bounds(i)
+                    .map(|(_, _, w, h)| (Some(w), Some(h)))
+                    .unwrap_or((None, None));
                 if !mark_image_requested(tab_index, &request_key, bg_src) {
                     continue;
                 }
-                let rank = deferred_image_rank(i, None, None, false, true);
+                let rank = deferred_image_rank(i, width, height, false, true);
                 deferred.push((
                     rank,
                     crate::tab::DeferredImageRequest {
@@ -1328,8 +1213,8 @@ pub(crate) fn queue_images(
                         src: bg_src.clone(),
                         url: img_url,
                         priority,
-                        width: None,
-                        height: None,
+                        width,
+                        height,
                         lazy_requested: false,
                         high_priority: true,
                         generation,
@@ -1379,10 +1264,9 @@ pub(crate) fn queue_images(
 pub(crate) fn queue_background_images(
     base_url: &crate::http::Url,
     tab_index: usize,
-    immediate_budget: usize,
 ) -> usize {
     let generation = crate::net_worker::current_generation();
-    let mut candidates: Vec<(i32, crate::tab::DeferredImageRequest)> = Vec::new();
+    let mut candidates: Vec<crate::tab::DeferredImageRequest> = Vec::new();
     let mut data_uri_decodes: Vec<String> = Vec::new();
 
     {
@@ -1416,7 +1300,7 @@ pub(crate) fn queue_background_images(
                 continue;
             }
             if webview.has_decoded_image(bg_src)
-                || candidates.iter().any(|(_, req)| req.src == *bg_src)
+                || candidates.iter().any(|req| req.src == *bg_src)
             {
                 continue;
             }
@@ -1425,22 +1309,18 @@ pub(crate) fn queue_background_images(
                 .node_bounds(i)
                 .map(|(_, _, w, h)| (Some(w), Some(h)))
                 .unwrap_or((None, None));
-            let rank = deferred_image_rank(i, width, height, false, true);
-            candidates.push((
-                rank,
-                crate::tab::DeferredImageRequest {
-                    node_id: i,
-                    dom_index: i,
-                    src: bg_src.clone(),
-                    url: img_url,
-                    priority: crate::net_worker::ImagePriority::Viewport,
-                    width,
-                    height,
-                    lazy_requested: false,
-                    high_priority: true,
-                    generation,
-                },
-            ));
+            candidates.push(crate::tab::DeferredImageRequest {
+                node_id: i,
+                dom_index: i,
+                src: bg_src.clone(),
+                url: img_url,
+                priority: crate::net_worker::ImagePriority::Viewport,
+                width,
+                height,
+                lazy_requested: false,
+                high_priority: true,
+                generation,
+            });
         }
     }
 
@@ -1457,55 +1337,18 @@ pub(crate) fn queue_background_images(
         }
     }
 
-    if candidates.is_empty() {
-        return 0;
-    }
-
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-    let immediate_count = core::cmp::min(immediate_budget, candidates.len());
-    let mut submitted_immediate = 0usize;
-    let mut deferred = Vec::new();
-    for (idx, (_, req)) in candidates.into_iter().enumerate() {
+    // After relayout these compete with <img> boxes for the same viewport
+    // budget. A separate CSS burst would bypass the scroll reserve.
+    candidates.retain(|req| {
         let request_key = image_request_key_for_url(&req.url);
-        if idx < immediate_count {
-            if !mark_image_requested(tab_index, &request_key, &req.src) {
-                continue;
-            }
-            crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
-                tab_index,
-                src: req.src,
-                url: req.url,
-                target_width: req.width.map(|v| v.max(1) as u32),
-                target_height: req.height.map(|v| v.max(1) as u32),
-                priority: crate::net_worker::ImagePriority::Viewport,
-                from_deferred: false,
-                generation,
-            });
-            submitted_immediate += 1;
-        } else {
-            if !mark_image_requested(tab_index, &request_key, &req.src) {
-                continue;
-            }
-            deferred.push(req);
-        }
+        mark_image_requested(tab_index, &request_key, &req.src)
+    });
+    let count = candidates.len();
+    if count > 0 {
+        crate::state().tabs[tab_index].deferred_images.extend(candidates);
+        crate::ensure_net_poll_timer();
     }
-
-    let deferred_count = deferred.len();
-    if deferred_count > 0 {
-        let st = crate::state();
-        if tab_index < st.tabs.len() {
-            st.tabs[tab_index].deferred_images.extend(deferred);
-        }
-    }
-    crate::surf_log!(
-        "[surf] background image queue summary: total={} immediate={} deferred={} tab={}",
-        submitted_immediate + deferred_count,
-        submitted_immediate,
-        deferred_count,
-        tab_index
-    );
-    crate::ensure_net_poll_timer();
-    submitted_immediate + deferred_count
+    count
 }
 
 enum IframeSnapshotSource {
@@ -1705,8 +1548,9 @@ pub(crate) fn add_iframe_snapshot_from_html(
             return false;
         }
     }
-    let Some((pixels, w, h)) =
-        render_iframe_snapshot_pixels(url, body, headers, stylesheets, scripts, width, height)
+    let Some((pixels, w, h, _frame)) =
+        render_iframe_snapshot_pixels(url, body, headers, stylesheets,
+            crate::net_worker::FrameScripts {entries:scripts,modules:Vec::new()}, width, height)
     else {
         return false;
     };
@@ -1748,10 +1592,10 @@ pub(crate) fn render_iframe_snapshot_pixels(
     body: &[u8],
     headers: &str,
     stylesheets: Vec<libwebview::css::Stylesheet>,
-    scripts: Vec<String>,
+    scripts: crate::net_worker::FrameScripts,
     width: u32,
     height: u32,
-) -> Option<(Vec<u32>, u32, u32)> {
+) -> Option<(Vec<u32>, u32, u32, alloc::boxed::Box<libwebview::WebView>)> {
     let width = width.max(1);
     let height = height.max(1);
     let pixel_count = (width as usize).checked_mul(height as usize)?;
@@ -1764,20 +1608,31 @@ pub(crate) fn render_iframe_snapshot_pixels(
     // would create compositor controls (ScrollView/View/Canvas) from off the
     // UI thread, racing the UI thread's libanyui IPC — the iframe freeze.
     let mut frame = libwebview::WebView::new_headless(width, height);
-    frame.set_url(&crate::ui::format_url(url));
+    let document_url = crate::ui::format_url(url);
+    frame.set_url(&document_url);
     frame.set_html_dom_only(&html);
+    frame.js_runtime().set_same_origin_get(&document_url, crate::http::script_get);
+    frame.js_runtime().set_cacheable_same_origin_get(crate::http::cached_script_get);
+    frame.js_runtime().set_script_transport(&document_url, crate::http::script_request);
     for stylesheet in stylesheets {
         frame.add_parsed_stylesheet(stylesheet);
     }
+    for (aliases, source) in scripts.modules {
+        for alias in aliases {
+            frame.js_runtime().register_module_source(&alias, &source);
+        }
+    }
+    let scripts = scripts.entries;
     if !scripts.is_empty() {
-        let limits = libwebview::js::ScriptExecutionLimits {
-            max_scripts: scripts.len(),
-            max_script_bytes: None,
-            step_limit: Some(IFRAME_SNAPSHOT_SCRIPT_STEP_LIMIT),
-        };
+        let limits = libwebview::js::ScriptExecutionLimits::for_child_document(scripts.len());
         frame.execute_js_with_limits(&scripts, limits);
     }
     frame.relayout();
+    frame.set_frame_svg_renderer(frame_svg_markup, |data| {
+        let image = decode_svg_to_image(data).ok()?;
+        Some((image.pixels, image.width, image.height))
+    });
+    frame.refresh_frame_svgs();
 
     let mut pending = true;
     let mut passes = 0usize;
@@ -1787,46 +1642,62 @@ pub(crate) fn render_iframe_snapshot_pixels(
     }
     let mut pixels = vec![0xFFFFFFFFu32; pixel_count];
     frame.snapshot_viewport_pixels(&mut pixels, width as usize, height as usize, 0);
-    Some((pixels, width, height))
+    Some((pixels, width, height, alloc::boxed::Box::new(frame)))
 }
 
 pub(crate) fn submit_deferred_images(tab_index: usize, max_batch: usize) -> usize {
-    if max_batch == 0 {
+    submit_image_batch(tab_index, max_batch, false)
+}
+
+pub(crate) fn submit_viewport_deferred_images(tab_index: usize, max_batch: usize) -> usize {
+    submit_image_batch(tab_index, max_batch, true)
+}
+
+fn submit_image_batch(tab_index: usize, max_batch: usize, visible_only: bool) -> usize {
+    let Some(tab) = crate::state().tabs.get_mut(tab_index) else {
+        return 0;
+    };
+    if max_batch == 0 || tab.deferred_images.is_empty() {
         return 0;
     }
-    let st = crate::state();
-    if tab_index >= st.tabs.len() {
-        return 0;
-    }
-    let tab = &mut st.tabs[tab_index];
-    let scroll_y = tab.webview.scroll_view().get_state() as i32;
-    let viewport_h = tab.webview.viewport_height() as i32;
     let webview = &tab.webview;
-    tab.deferred_images.sort_by(|a, b| {
-        deferred_image_runtime_rank(webview, b, scroll_y, viewport_h).cmp(
-            &deferred_image_runtime_rank(webview, a, scroll_y, viewport_h),
-        )
+    let viewport = crate::image_priority::Viewport {
+        y: webview.scroll_view().get_state() as i32,
+        width: webview.viewport_width() as i32,
+        height: webview.viewport_height() as i32,
+    };
+    let reserved = tab.deferred_images_inflight >= crate::MAX_DEFERRED_IMAGE_INFLIGHT;
+    let requests = crate::image_priority::take_best(&mut tab.deferred_images, max_batch, |req| {
+        let bounds = webview.node_bounds(req.node_id);
+        if visible_only && !viewport.contains(bounds?, reserved) {
+            return None;
+        }
+        let hint = deferred_image_rank(
+            req.dom_index, req.width, req.height, req.lazy_requested, req.high_priority,
+        );
+        Some(viewport.rank(hint, bounds))
     });
-    let count = core::cmp::min(max_batch, tab.deferred_images.len());
+    let count = requests.len();
     if count == 0 {
         return 0;
     }
-    let requests: Vec<crate::tab::DeferredImageRequest> =
-        tab.deferred_images.drain(0..count).collect();
-    tab.deferred_images_inflight += requests.len();
+    // Keep the first wave and scroll promotions on the visible workers.
+    // A long strip of visible icons must not queue several more waves ahead
+    // of newly visible photos while all background workers are idle.
+    let mut foreground = if visible_only {
+        crate::VISIBLE_IMAGE_RESERVE
+    } else {
+        crate::VISIBLE_IMAGE_RESERVE.saturating_sub(tab.deferred_images_inflight)
+    };
+    tab.deferred_images_inflight += count;
     for req in requests {
-        let dynamic_priority = if let Some((_, y, _, h)) = tab.webview.node_bounds(req.node_id) {
-            let top = scroll_y;
-            let bottom = scroll_y + viewport_h.max(1);
-            let near_above = top - viewport_h;
-            let near_below = bottom + viewport_h * 2;
-            if y < near_below && y + h > near_above {
+        let priority = match webview.node_bounds(req.node_id) {
+            Some(bounds) if foreground > 0 && viewport.contains(bounds, true) => {
+                foreground -= 1;
                 crate::net_worker::ImagePriority::Viewport
-            } else {
-                req.priority
             }
-        } else {
-            req.priority
+            Some(_) => crate::net_worker::ImagePriority::Deferred,
+            None => req.priority,
         };
         crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
             tab_index,
@@ -1834,89 +1705,18 @@ pub(crate) fn submit_deferred_images(tab_index: usize, max_batch: usize) -> usiz
             url: req.url,
             target_width: req.width.map(|v| v.max(1) as u32),
             target_height: req.height.map(|v| v.max(1) as u32),
-            priority: dynamic_priority,
+            priority,
             from_deferred: true,
             generation: req.generation,
         });
     }
     crate::surf_log!(
-        "[surf] submitted {} deferred image(s) for tab {} (remaining={} inflight={})",
+        "[surf] submitted {} deferred image(s) for tab {} (remaining={} inflight={} viewport={})",
         count,
         tab_index,
         tab.deferred_images.len(),
-        tab.deferred_images_inflight
-    );
-    crate::ensure_net_poll_timer();
-    count
-}
-
-pub(crate) fn submit_viewport_deferred_images(tab_index: usize, max_batch: usize) -> usize {
-    if max_batch == 0 {
-        return 0;
-    }
-    let st = crate::state();
-    if tab_index >= st.tabs.len() {
-        return 0;
-    }
-    let tab = &mut st.tabs[tab_index];
-    if tab.deferred_images.is_empty() {
-        return 0;
-    }
-
-    let scroll_y = tab.webview.scroll_view().get_state() as i32;
-    let viewport_h = tab.webview.viewport_height() as i32;
-    let mut candidates: Vec<(usize, i32)> = {
-        let webview = &tab.webview;
-        tab.deferred_images
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, req)| {
-                let (_, y, _, h) = webview.node_bounds(req.node_id)?;
-                let top = scroll_y - viewport_h / 2;
-                let bottom = scroll_y + viewport_h.max(1) + viewport_h;
-                if y < bottom && y + h > top {
-                    Some((
-                        idx,
-                        deferred_image_runtime_rank(webview, req, scroll_y, viewport_h),
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect()
-    };
-    if candidates.is_empty() {
-        return 0;
-    }
-    candidates.sort_by(|a, b| b.1.cmp(&a.1));
-    candidates.truncate(max_batch);
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-
-    let mut requests = Vec::new();
-    for (idx, _) in candidates {
-        requests.push(tab.deferred_images.remove(idx));
-    }
-    tab.deferred_images_inflight += requests.len();
-    let count = requests.len();
-
-    for req in requests {
-        crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
-            tab_index,
-            src: req.src,
-            url: req.url,
-            target_width: req.width.map(|v| v.max(1) as u32),
-            target_height: req.height.map(|v| v.max(1) as u32),
-            priority: crate::net_worker::ImagePriority::Viewport,
-            from_deferred: true,
-            generation: req.generation,
-        });
-    }
-    crate::surf_log!(
-        "[surf] promoted {} visible deferred image(s) for tab {} (remaining={} inflight={})",
-        count,
-        tab_index,
-        tab.deferred_images.len(),
-        tab.deferred_images_inflight
+        tab.deferred_images_inflight,
+        visible_only
     );
     crate::ensure_net_poll_timer();
     count
@@ -2030,12 +1830,14 @@ pub(crate) fn queue_inline_svgs(
             collect_external_svg_use_urls(&svg, base_url, &mut sprite_urls);
 
             let key = inline_svg_key(node_id);
-            let content_hash = fnv1a64(&svg);
+            let target = raster_target(webview, node_id);
+            let size_key = target.map_or(0, |(w,h)| (w as u64) << 32 | h as u64);
+            let content_hash = fnv1a64(&svg) ^ size_key;
             if inline_svg_cache_matches(tab_index, node_id, content_hash) {
                 skipped_cached += 1;
                 continue;
             }
-            decode_svg_no_relayout(svg.as_bytes(), &key, tab_index);
+            decode_svg_at_size(svg.as_bytes(), &key, tab_index, target);
             remember_inline_svg_cache(tab_index, node_id, content_hash);
             count += 1;
         }
@@ -2044,15 +1846,17 @@ pub(crate) fn queue_inline_svgs(
     let sprite_count = sprite_urls.len();
     queue_svg_sprite_fetches(tab_index, sprite_urls);
 
-    crate::surf_log!(
-        "[surf] inline SVG scan: total={} rasterised={} skipped_cached={} skipped_no_markup={} sprites_queued={} tab={}",
-        total,
-        count,
-        skipped_cached,
-        skipped_no_markup,
-        sprite_count,
-        tab_index
-    );
+    if count > 0 || sprite_count > 0 || option_env!("SURF_TRACE_WORKERS").is_some() {
+        crate::surf_log!(
+            "[surf] inline SVG scan: total={} rasterised={} skipped_cached={} skipped_no_markup={} sprites_queued={} tab={}",
+            total,
+            count,
+            skipped_cached,
+            skipped_no_markup,
+            sprite_count,
+            tab_index
+        );
+    }
     count > 0
 }
 
@@ -2095,7 +1899,7 @@ pub(crate) fn reraster_inline_svgs_with_sprite(
                 webview.resolved_style_ref(node_id).map(|style| style.color),
             );
             let key = inline_svg_key(node_id);
-            decode_svg_no_relayout(expanded.as_bytes(), &key, tab_index);
+            decode_svg_at_size(expanded.as_bytes(), &key, tab_index, raster_target(webview, node_id));
             count += 1;
         }
     }
@@ -2110,6 +1914,14 @@ pub(crate) fn reraster_inline_svgs_with_sprite(
     } else {
         false
     }
+}
+
+fn frame_svg_markup(dom: &libwebview::dom::Dom, id: usize, color: Option<u32>) -> Option<String> {
+    let libwebview::dom::NodeType::Element { attrs, .. } = &dom.get(id).node_type else {
+        return None;
+    };
+    let inner = inline_svg_inner_markup(dom, id)?;
+    Some(apply_svg_inherited_color(reconstruct_inline_svg(attrs, &inner), color))
 }
 
 fn reconstruct_inline_svg(attrs: &[libwebview::dom::Attr], inner: &str) -> String {
@@ -2160,16 +1972,18 @@ fn inline_svg_inner_markup(dom: &libwebview::dom::Dom, node_id: usize) -> Option
 
     let mut out = String::new();
     for &child_id in &node.children {
-        serialize_svg_dom_node(dom, child_id, &mut out);
+        serialize_svg_dom_node(dom, child_id, &mut out, 0);
     }
     (!out.trim().is_empty()).then_some(out)
 }
 
-fn serialize_svg_dom_node(dom: &libwebview::dom::Dom, node_id: usize, out: &mut String) {
+fn serialize_svg_dom_node(dom: &libwebview::dom::Dom, node_id: usize, out: &mut String, depth: usize) {
+    if depth >= 128 { return; }
     let Some(node) = dom.nodes.get(node_id) else {
         return;
     };
     match &node.node_type {
+        libwebview::dom::NodeType::Comment(_) => {}
         libwebview::dom::NodeType::Text(text) => escape_xml_text_into(text, out),
         libwebview::dom::NodeType::Element { tag, attrs } => {
             let name = dom
@@ -2190,7 +2004,7 @@ fn serialize_svg_dom_node(dom: &libwebview::dom::Dom, node_id: usize, out: &mut 
             }
             out.push('>');
             for &child_id in &node.children {
-                serialize_svg_dom_node(dom, child_id, out);
+                serialize_svg_dom_node(dom, child_id, out, depth + 1);
             }
             out.push_str("</");
             out.push_str(name);
@@ -2208,140 +2022,6 @@ fn escape_xml_text_into(value: &str, out: &mut String) {
             _ => out.push(ch),
         }
     }
-}
-
-fn apply_svg_inherited_color(svg: String, color: Option<u32>) -> String {
-    let Some(color) = color else {
-        return substitute_css_vars(svg, "#000000");
-    };
-    let rgb = color & 0x00FF_FFFF;
-    let hex = alloc::format!("#{:06x}", rgb);
-    let mut out = svg
-        .replace("currentColor", &hex)
-        .replace("currentcolor", &hex);
-    out = substitute_css_vars(out, &hex);
-    out = inject_svg_root_color(&out, &hex);
-    inject_default_svg_fill(&out, &hex)
-}
-
-/// Replace `var(--name [, fallback])` occurrences with `replacement`.
-///
-/// libsvg has no notion of CSS custom properties, so any `fill="var(...)"`
-/// or `stroke="var(...)"` attribute would otherwise leave the shape with an
-/// unresolvable paint and render nothing. The fallback inside the `var()` is
-/// ignored — we always substitute the caller's preferred colour, since we
-/// have no CSS engine to evaluate the fallback expression here either.
-fn substitute_css_vars(svg: String, replacement: &str) -> String {
-    if !svg.contains("var(") && !svg.contains("VAR(") {
-        return svg;
-    }
-    let mut out = String::with_capacity(svg.len());
-    let bytes = svg.as_bytes();
-    let mut i = 0usize;
-    let mut copy_from = 0usize;
-    while i + 4 <= bytes.len() {
-        if (bytes[i] == b'v' || bytes[i] == b'V')
-            && (bytes[i + 1] == b'a' || bytes[i + 1] == b'A')
-            && (bytes[i + 2] == b'r' || bytes[i + 2] == b'R')
-            && bytes[i + 3] == b'('
-        {
-            // Find matching ')' honouring nested parens (e.g. `var(--x, var(--y))`).
-            let mut depth = 1i32;
-            let mut j = i + 4;
-            while j < bytes.len() {
-                match bytes[j] {
-                    b'(' => depth += 1,
-                    b')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                j += 1;
-            }
-            if j < bytes.len() {
-                out.push_str(&svg[copy_from..i]);
-                out.push_str(replacement);
-                i = j + 1;
-                copy_from = i;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out.push_str(&svg[copy_from..]);
-    out
-}
-
-fn inject_svg_root_color(svg: &str, hex: &str) -> String {
-    let Some(svg_start) = svg.find("<svg") else {
-        return String::from(svg);
-    };
-    let Some(tag_end_rel) = svg[svg_start..].find('>') else {
-        return String::from(svg);
-    };
-    let tag_end = svg_start + tag_end_rel;
-    let tag = &svg[svg_start..tag_end];
-    if tag.contains(" style=") || tag.contains(" color=") || tag.contains("color:") {
-        return String::from(svg);
-    }
-    let mut out = String::with_capacity(svg.len() + hex.len() + 22);
-    out.push_str(&svg[..tag_end]);
-    out.push_str(" style=\"color:");
-    out.push_str(hex);
-    out.push_str("\"");
-    out.push_str(&svg[tag_end..]);
-    out
-}
-
-fn inject_default_svg_fill(svg: &str, hex: &str) -> String {
-    let mut out = String::with_capacity(svg.len() + 32);
-    let mut cursor = 0usize;
-    while let Some(rel_start) = svg[cursor..].find('<') {
-        let start = cursor + rel_start;
-        out.push_str(&svg[cursor..start]);
-        let Some(rel_end) = svg[start..].find('>') else {
-            out.push_str(&svg[start..]);
-            return out;
-        };
-        let end = start + rel_end;
-        let tag = &svg[start..end];
-        if svg_tag_allows_default_fill(tag)
-            && !tag.contains(" fill=")
-            && !tag.contains("fill:")
-            && !tag.contains(" stroke=")
-        {
-            let trimmed_len = tag.trim_end().len();
-            if tag[..trimmed_len].ends_with('/') {
-                out.push_str(&tag[..trimmed_len - 1]);
-                out.push_str(" fill=\"");
-                out.push_str(hex);
-                out.push('"');
-                out.push_str(&tag[trimmed_len - 1..]);
-            } else {
-                out.push_str(tag);
-                out.push_str(" fill=\"");
-                out.push_str(hex);
-                out.push('"');
-            }
-        } else {
-            out.push_str(tag);
-        }
-        out.push('>');
-        cursor = end + 1;
-    }
-    out.push_str(&svg[cursor..]);
-    out
-}
-
-fn svg_tag_allows_default_fill(tag: &str) -> bool {
-    let name = svg_tag_name(tag);
-    matches!(
-        name.as_deref(),
-        Some("path" | "rect" | "circle" | "ellipse" | "polygon" | "polyline")
-    )
 }
 
 fn collect_external_svg_use_urls(svg: &str, base_url: &crate::http::Url, out: &mut Vec<String>) {
@@ -2720,7 +2400,11 @@ pub(crate) fn decode_svg(data: &[u8], src: &str, tab_idx: usize) {
 ///
 /// Used by the batch result processor which does a single relayout at the end.
 pub(crate) fn decode_svg_no_relayout(data: &[u8], src: &str, tab_idx: usize) {
-    let intrinsic = svg_intrinsic_raster_size(data);
+    decode_svg_at_size(data, src, tab_idx, None);
+}
+
+fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u32, u32)>) {
+    let intrinsic = target.or_else(|| svg_intrinsic_raster_size(data));
     let probed = if intrinsic.is_none() {
         libsvg_client::probe(data)
     } else {

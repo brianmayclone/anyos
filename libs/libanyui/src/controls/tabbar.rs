@@ -209,7 +209,8 @@ impl TabBar {
             if lx >= tx && lx < tx + tw {
                 let close_x = tx + tw - TAB_PAD_X - CLOSE_BTN_SIZE;
                 let close_y = (TAB_HEIGHT - CLOSE_BTN_SIZE) / 2;
-                if lx >= close_x
+                if self.get_event_callback(crate::control::EVENT_SUBMIT).is_some()
+                    && lx >= close_x
                     && lx < close_x + CLOSE_BTN_SIZE
                     && ly >= close_y
                     && ly < close_y + CLOSE_BTN_SIZE
@@ -463,7 +464,8 @@ impl Control for TabBar {
             // Close button
             let close_x = tab_x + tab_w - tab_pad_x - close_btn_size;
             let close_y = tab_y + (tab_h as i32 - close_btn_size) / 2;
-            let show_close = is_active || is_hovered;
+            let show_close = (is_active || is_hovered)
+                && self.get_event_callback(crate::control::EVENT_SUBMIT).is_some();
 
             // Text area
             let mut text_area_left = tab_x + tab_pad_x;

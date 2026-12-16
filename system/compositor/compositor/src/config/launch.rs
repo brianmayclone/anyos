@@ -49,10 +49,7 @@ pub fn launch_autostart() -> alloc::vec::Vec<u32> {
     register_manifest();
     let text = match read_string("autostart/programs_blob") {
         Some(t) => t,
-        None => {
-            println!("compositor: no autostart configuration found");
-            return alloc::vec::Vec::new();
-        }
+        None => alloc::string::String::from(super::file::DEFAULT_AUTOSTART_PROGRAMS),
     };
 
     let mut tids = alloc::vec::Vec::new();
@@ -64,6 +61,19 @@ pub fn launch_autostart() -> alloc::vec::Vec<u32> {
             tids.push(tid);
         } else {
             println!("compositor: FAILED to launch '{}'", line);
+        }
+    }
+    // This is a one-shot login check. Skip it before setup, including
+    // sessions with no stored profile. Use the bundle so grants still apply.
+    let mut name = [0u8; 64];
+    let len = process::getusername(process::getuid(), &mut name) as usize;
+    if let Some(user) = name.get(..len).and_then(|b| core::str::from_utf8(b).ok()) {
+        let path = alloc::format!("/Users/{user}/.assistant.json");
+        if !user.is_empty() && anyos_std::fs::stat(&path, &mut [0; 7]) == 0 {
+            let tid = process::spawn("/Applications/Assistant.app", "Assistant --devices");
+            if tid != 0 && tid < 0x8000_0000 {
+                tids.push(tid);
+            }
         }
     }
     tids

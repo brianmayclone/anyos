@@ -3,48 +3,63 @@ use crate::arch::x86::acpi::ProcessorInfo;
 ///
 /// Starts Application Processors (APs) using the INIT-SIPI-SIPI sequence.
 /// Each AP gets its own stack, GDT, TSS, and enters the scheduler loop.
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
-/// Maximum number of CPUs supported
-pub const MAX_CPUS: usize = 16;
+/// Logical CPU IDs occupy bit positions 0 through 63 in scheduler and IPI masks.
+/// xAPIC hardware IDs need not be dense and 0xff is the broadcast destination.
+pub const MAX_CPUS: usize = u64::BITS as usize;
+const UNMAPPED: u8 = 0xff;
+static CPU_COUNT: AtomicU8 = AtomicU8::new(0);
+static CPU_TO_LAPIC: [AtomicU8; MAX_CPUS] = [const { AtomicU8::new(UNMAPPED) }; MAX_CPUS];
+static LAPIC_TO_CPU: [AtomicU8; 256] = [const { AtomicU8::new(UNMAPPED) }; 256];
 
-/// Per-CPU metadata: CPU index, LAPIC ID, BSP flag, and initialization state.
-#[repr(C)]
-pub struct PerCpu {
-    /// Logical CPU index (0 = BSP, 1+ = APs).
-    pub cpu_id: u8,
-    /// Hardware LAPIC ID for this CPU.
-    pub lapic_id: u8,
-    /// `true` for the Bootstrap Processor.
-    pub is_bsp: bool,
-    /// `true` once this CPU has completed initialization.
-    pub initialized: bool,
+/// Map an online logical CPU (0 = BSP) to its physical APIC ID.
+pub fn lapic_id_for_cpu(cpu: usize) -> Option<u8> {
+    (cpu < cpu_count() as usize).then(|| CPU_TO_LAPIC[cpu].load(Ordering::Relaxed))
 }
 
-/// Global SMP state
-static mut CPU_DATA: [PerCpu; MAX_CPUS] = {
-    const INIT: PerCpu = PerCpu {
-        cpu_id: 0,
-        lapic_id: 0,
-        is_bsp: false,
-        initialized: false,
-    };
-    [INIT; MAX_CPUS]
-};
+fn register_cpu(cpu: u8, lapic: u8) {
+    CPU_TO_LAPIC[cpu as usize].store(lapic, Ordering::Relaxed);
+    LAPIC_TO_CPU[lapic as usize].store(cpu, Ordering::Release);
+}
 
-static CPU_COUNT: AtomicU8 = AtomicU8::new(0);
-static AP_STARTED: AtomicU32 = AtomicU32::new(0);
-static BSP_LAPIC_ID: AtomicU8 = AtomicU8::new(0);
-
-/// Fast LAPIC-ID → CPU-index lookup table (populated during init_bsp / ap_entry).
-/// Index = LAPIC ID (max 255), value = cpu_id (0xFF = unmapped).
-static mut LAPIC_TO_CPU: [u8; 256] = [0xFF; 256];
-
-/// IA32_TSC_AUX MSR number — written with cpu_id for RDPID.
+/// The scheduler and syscall entry use the same verified logical CPU ID.
 const IA32_TSC_AUX: u32 = 0xC0000103;
+pub(super) const RDPID: u8 = 1;
+pub(super) const RDTSCP: u8 = 2;
+static AUX_MODE: AtomicU8 = AtomicU8::new(0);
 
-/// Whether RDPID fast path is available.
-static HAS_RDPID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub(super) fn aux_mode() -> u8 {
+    AUX_MODE.load(Ordering::Acquire)
+}
+
+fn init_cpu_index(cpu: u32) {
+    use super::cpuid::cpuid;
+    let rdpid = cpuid(0, 0).0 >= 7 && cpuid(7, 0).2 & (1 << 22) != 0;
+    let rdtscp = cpuid(0x80000000, 0).0 >= 0x80000001
+        && cpuid(0x80000001, 0).3 & (1 << 27) != 0;
+    let mode = if cpu != 0 {
+        aux_mode()
+    } else if rdpid {
+        RDPID
+    } else if rdtscp {
+        RDTSCP
+    } else {
+        0
+    };
+    // APs must support the shared scheduler path. Fall back globally
+    // before running per-CPU code if a core lacks the chosen instruction.
+    if (mode == RDPID && rdpid) || (mode == RDTSCP && rdtscp) {
+        unsafe { write_tsc_aux(cpu) };
+        if read_aux(mode) == cpu {
+            if cpu == 0 {
+                AUX_MODE.store(mode, Ordering::Release);
+            }
+            return;
+        }
+    }
+    AUX_MODE.store(0, Ordering::Release);
+}
 
 /// Physical address of the AP trampoline code (must be < 1MB, page-aligned)
 const AP_TRAMPOLINE_PHYS: u32 = 0x8000;
@@ -75,36 +90,18 @@ const AP_BOOT_STACK_SIZE: usize = 256 * 1024;
 /// Initialize BSP's per-CPU data.
 pub fn init_bsp() {
     let bsp_id = crate::arch::x86::apic::lapic_id();
-    BSP_LAPIC_ID.store(bsp_id, Ordering::SeqCst);
-
-    unsafe {
-        CPU_DATA[0] = PerCpu {
-            cpu_id: 0,
-            lapic_id: bsp_id,
-            is_bsp: true,
-            initialized: true,
-        };
-        LAPIC_TO_CPU[bsp_id as usize] = 0;
-    }
+    register_cpu(0, bsp_id);
     CPU_COUNT.store(1, Ordering::SeqCst);
 
-    // Enable RDPID fast path: write cpu_id into IA32_TSC_AUX MSR
-    let has_rdpid = crate::arch::x86::cpuid::features().rdpid;
-    HAS_RDPID.store(has_rdpid, Ordering::Release);
-    if has_rdpid {
-        unsafe {
-            write_tsc_aux(0);
-        }
-        crate::serial_verbose_println!("  SMP: RDPID available — fast cpu_id path enabled");
-    }
+    init_cpu_index(0);
 }
 
 /// Hardware LAPIC ID of the bootstrap processor.
 pub fn bsp_lapic_id() -> u8 {
-    BSP_LAPIC_ID.load(Ordering::SeqCst)
+    CPU_TO_LAPIC[0].load(Ordering::Acquire)
 }
 
-/// Write `cpu_id` into IA32_TSC_AUX so RDPID returns it directly.
+/// Write the index once before this core can enter the scheduler.
 unsafe fn write_tsc_aux(cpu_id: u32) {
     core::arch::asm!(
         "wrmsr",
@@ -117,31 +114,33 @@ unsafe fn write_tsc_aux(cpu_id: u32) {
 
 /// Start all Application Processors.
 pub fn start_aps(processors: &[ProcessorInfo]) {
-    let bsp_id = BSP_LAPIC_ID.load(Ordering::SeqCst);
-
     // Copy AP trampoline to physical address 0x8000
     install_trampoline();
 
     let cr3 = crate::memory::virtual_mem::kernel_cr3();
 
+    // Serial startup needs only one temporary stack. Each AP publishes
+    // READY from its own idle stack, so the next AP can reuse this area.
+    // The trampoline jumps to an extern "C" function (no call instruction).
+    // Present an ABI-aligned stack with a dummy return slot.
+    let mut stack = alloc::vec![0u8; AP_BOOT_STACK_SIZE + 16];
+    let stack_top = ((stack.as_mut_ptr() as u64 + stack.len() as u64) & !15) - 8;
+    let state = unsafe { AtomicU8::from_ptr(AP_COMM_READY as *mut u8) };
+
     let mut cpu_id: u8 = 1; // BSP is 0
 
     for proc_info in processors {
-        if !proc_info.enabled {
-            continue;
+        if !proc_info.enabled || proc_info.apic_id == UNMAPPED
+            || LAPIC_TO_CPU[proc_info.apic_id as usize].load(Ordering::Acquire) != UNMAPPED
+        {
+            continue; // Disabled, broadcast, BSP or duplicate MADT entry
         }
-        if proc_info.apic_id == bsp_id {
-            continue; // Skip BSP
+        if cpu_id as usize >= MAX_CPUS {
+            crate::serial_println!("  SMP: capped at {} logical CPUs", MAX_CPUS);
+            break;
         }
 
         crate::serial_verbose_println!("  SMP: Starting AP (APIC_ID={})...", proc_info.apic_id);
-
-        // Allocate the temporary AP boot stack — returns virtual stack top.
-        let stack_top = alloc_ap_stack_top();
-        if stack_top == 0 {
-            crate::serial_verbose_println!("  SMP: Failed to allocate AP stack");
-            continue;
-        }
 
         // Set up communication area (64-bit values).
         // Write all data fields first, then issue a store fence to ensure
@@ -156,7 +155,7 @@ pub fn start_aps(processors: &[ProcessorInfo]) {
             // these fields after starting — without this barrier the compiler
             // (or a weakly-ordered future target) could reorder the stores.
             core::sync::atomic::fence(Ordering::SeqCst);
-            core::ptr::write_volatile(AP_COMM_READY as *mut u8, 0);
+            state.store(0, Ordering::Release);
         }
 
         crate::serial_verbose_println!(
@@ -180,35 +179,23 @@ pub fn start_aps(processors: &[ProcessorInfo]) {
         delay_ms(1);
         crate::arch::x86::apic::send_sipi(proc_info.apic_id, vector_page);
 
-        // Wait for AP to signal ready (up to 500ms)
+        // A slow AP can queue behind a scheduler lock during idle
+        // registration. Race cancellation against the AP's READY transition
+        // atomically, so a late AP never enters the scheduler uncounted.
         let start = crate::arch::x86::pit::get_ticks();
         let ready = loop {
-            let flag = unsafe { core::ptr::read_volatile(AP_COMM_READY as *const u8) };
-            if flag != 0 {
+            if state.load(Ordering::Acquire) == 1 {
                 break true;
             }
-            let elapsed = crate::arch::x86::pit::get_ticks().wrapping_sub(start);
-            if elapsed > 500 {
-                crate::serial_verbose_println!(
-                    "  SMP: Timeout after {} ticks waiting for AP",
-                    elapsed
-                );
-                break false;
+            if crate::arch::x86::pit::get_ticks().wrapping_sub(start)
+                >= 2 * crate::arch::x86::pit::TICK_HZ
+            {
+                break state.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire) == Err(1);
             }
             core::hint::spin_loop();
         };
 
         if ready {
-            // Acquire fence: ensure all AP initialization writes (CPU_DATA,
-            // LAPIC_TO_CPU, TSS, idle thread) are visible to the BSP now that
-            // we observed the ready flag.  Pairs with the SeqCst fence the AP
-            // issues in ap_entry() just before writing AP_COMM_READY = 1.
-            core::sync::atomic::fence(Ordering::SeqCst);
-            // CPU_DATA[cpu_id] was already written by the AP itself in ap_entry()
-            // (before signaling ready and enabling interrupts). No redundant BSP
-            // write here — doing so would race with the AP's LAPIC timer which
-            // may already be calling current_cpu_id() → reading CPU_DATA.
-            AP_STARTED.fetch_add(1, Ordering::SeqCst);
             CPU_COUNT.store(cpu_id + 1, Ordering::SeqCst);
             crate::serial_verbose_println!(
                 "  SMP: AP (APIC_ID={}) started as CPU#{}",
@@ -217,18 +204,18 @@ pub fn start_aps(processors: &[ProcessorInfo]) {
             );
             cpu_id += 1;
         } else {
-            crate::serial_verbose_println!(
-                "  SMP: AP (APIC_ID={}) failed to start",
+            // The late AP may still read our shared trampoline mailbox.
+            // Never free its stack or hand its logical ID to a second AP.
+            core::mem::forget(stack);
+            crate::serial_println!(
+                "  SMP: AP (APIC_ID={}) failed to start, stopping enumeration",
                 proc_info.apic_id
             );
+            break;
         }
     }
 
-    crate::serial_verbose_println!(
-        "  SMP: {} CPU(s) online ({} APs)",
-        cpu_count(),
-        AP_STARTED.load(Ordering::SeqCst)
-    );
+    crate::serial_println!("  SMP: {} CPU(s) online ({} APs)", cpu_count(), cpu_count() - 1);
 }
 
 /// AP entry point — called by trampoline after switching to long mode.
@@ -241,6 +228,11 @@ extern "C" fn ap_entry() -> ! {
 
     // Read CPU ID first (trampoline wrote it before jumping here)
     let cpu_id = unsafe { core::ptr::read_volatile(AP_COMM_CPUID as *const u32) } as usize;
+    // Establish the logical ID before *any* per-CPU work, including
+    // serial tracing, heap allocations, power and virtualization setup.
+    // The global RDPID fast path would otherwise see TSC_AUX = 0 (BSP).
+    register_cpu(cpu_id as u8, crate::arch::x86::apic::lapic_id());
+    init_cpu_index(cpu_id as u32);
     crate::debug_println!("  [SMP] AP#{}: ap_entry start", cpu_id);
 
     // Load the kernel's GDT (replace trampoline's minimal GDT)
@@ -250,6 +242,13 @@ extern "C" fn ap_entry() -> ! {
     // Load the kernel's IDT (AP starts with no valid IDT)
     crate::arch::x86::idt::reload();
     crate::debug_println!("  [SMP] AP#{}: IDT reloaded", cpu_id);
+
+    // A migrating thread must see the same register file on every CPU.
+    // Never publish an incompatible AP to the scheduler.
+    if super::cpuid::HAS_XSAVE.load(Ordering::Acquire) && !super::cpuid::enable_xsave() {
+        crate::serial_println!("SMP: AP#{} has an incompatible XSAVE layout", cpu_id);
+        loop { unsafe { core::arch::asm!("cli", "hlt", options(nomem, nostack)); } }
+    }
 
     // Program PAT MSR (must match BSP — all CPUs need identical PAT config)
     crate::arch::x86::pat::init();
@@ -275,8 +274,7 @@ extern "C" fn ap_entry() -> ! {
     // Enable SMEP on this AP (CPUID already detected by BSP; features() is global)
     crate::arch::x86::cpuid::enable_smep();
     crate::arch::x86::cpuid::enable_write_protect();
-    // TODO: enable_xsave() disabled — see main.rs
-    // crate::arch::x86::cpuid::enable_xsave();
+
 
     // Enable PCID on this AP (CR4.PCIDE is per-CPU, BSP already set the global state).
     // Without this, context_switch's `mov cr3, rax` with PCID bits would #GP.
@@ -288,86 +286,39 @@ extern "C" fn ap_entry() -> ! {
     // Enable VMX/SVM on this AP core (global init already ran on BSP)
     crate::arch::x86::virt::per_cpu_init();
 
-    // Register ourselves in CPU_DATA BEFORE signaling ready and enabling
-    // interrupts.  This prevents a race where the LAPIC timer fires and
-    // schedule_inner → current_cpu_id() can't find our LAPIC ID in
-    // CPU_DATA (BSP hasn't written it yet), causing the fallback to
-    // return 0 and making us act as CPU 0 (wrong per-CPU data, TSS, etc.).
-    let lapic_id = crate::arch::x86::apic::lapic_id();
-    crate::debug_println!(
-        "  [SMP] AP#{}: registering in CPU_DATA (lapic_id={})",
-        cpu_id,
-        lapic_id
-    );
-    unsafe {
-        CPU_DATA[cpu_id] = PerCpu {
-            cpu_id: cpu_id as u8,
-            lapic_id,
-            is_bsp: false,
-            initialized: true,
-        };
-        LAPIC_TO_CPU[lapic_id as usize] = cpu_id as u8;
-    }
-    // Write IA32_TSC_AUX for RDPID on this AP
-    if HAS_RDPID.load(Ordering::Acquire) {
-        unsafe {
-            write_tsc_aux(cpu_id as u32);
-        }
-    }
-    crate::debug_println!("  [SMP] AP#{}: CPU_DATA set", cpu_id);
-
-    // Signal BSP that we're alive BEFORE acquiring the scheduler lock.
-    // register_ap_idle() calls SCHEDULER.lock() which can block for 100+ ms
-    // under contention, causing the BSP's timeout to expire and declaring
-    // this AP "failed to start" — even though it's still running.  By
-    // signaling first, the BSP knows we're alive and can proceed.
-    // Interrupts are still disabled (no sti yet), so no timer can fire on
-    // this AP until after register_ap_idle + stack switch + sti.
-    // Release fence: CPU_DATA, LAPIC_TO_CPU, TSS, GDT, IDT must be
-    // globally visible before the BSP observes the ready flag.
-    crate::debug_println!(
-        "  [SMP] AP#{}: signaling BSP ready (before idle registration)",
-        cpu_id
-    );
-    core::sync::atomic::fence(Ordering::SeqCst);
-    unsafe {
-        core::ptr::write_volatile(AP_COMM_READY as *mut u8, 1);
-    }
-
-    // Register this CPU's idle thread in the scheduler.
-    // This acquires SCHEDULER.lock() which may block under contention,
-    // but the BSP has already been notified and won't time out.
-    crate::debug_println!("  [SMP] AP#{}: calling register_ap_idle", cpu_id);
     crate::task::scheduler::register_ap_idle(cpu_id);
-    crate::debug_println!("  [SMP] AP#{}: register_ap_idle done", cpu_id);
-
-    // Switch from the temporary AP boot stack to the idle thread's kernel
-    // stack. All interrupt handling (scheduler, serial output,
-    // panic handler) runs on this stack, so it needs adequate headroom.
-    // The boot stack is intentionally larger than the architectural minimum
-    // because AP init executes Rust code and verbose formatting before this
-    // point, and an underflow here corrupts adjacent heap allocations.
     let idle_kstack = crate::task::scheduler::idle_stack_top(cpu_id);
-    if idle_kstack >= 0xFFFF_FFFF_8000_0000 {
-        crate::debug_println!(
-            "  [SMP] AP#{}: switching to idle kstack {:#018x}",
-            cpu_id,
-            idle_kstack
-        );
-        unsafe {
-            core::arch::asm!("mov rsp, {}", in(reg) idle_kstack);
-        }
-    }
+    assert!(idle_kstack >= 0xFFFF_FFFF_8000_0000, "missing AP idle stack");
 
-    // Enter idle loop — the LAPIC timer will trigger scheduling
-    crate::debug_println!("  [SMP] AP#{}: entering idle loop (sti + hlt)", cpu_id);
+    // This final transition must never use the temporary stack again,
+    // including the frame pointer. Publish READY (0 -> 1) only after
+    // switching RSP. If the BSP already cancelled (2), park with IF clear.
+    // Otherwise wait for the BSP's online publication before enabling IRQs.
     unsafe {
-        core::arch::asm!("sti");
-    }
-    loop {
-        unsafe {
-            core::arch::asm!("hlt");
-        }
+        core::arch::asm!(
+            "mov rsp, {stack}",
+            "xor ebp, ebp",
+            "lock cmpxchg byte ptr [{state}], cl",
+            "jne 4f",
+            "2:",
+            "pause",
+            "cmp byte ptr [{count}], {id}",
+            "jbe 2b",
+            "3:",
+            "sti",
+            "hlt",
+            "jmp 3b",
+            "4:",
+            "hlt",
+            "jmp 4b",
+            stack = in(reg) idle_kstack,
+            state = in(reg) AP_COMM_READY,
+            count = in(reg) &CPU_COUNT,
+            id = in(reg_byte) cpu_id as u8,
+            in("rax") 0u64,
+            in("rcx") 1u64,
+            options(noreturn)
+        );
     }
 }
 
@@ -385,40 +336,35 @@ fn install_trampoline() {
     }
 }
 
-/// Allocate a temporary stack for an AP. Returns the virtual address of the stack TOP.
-/// Uses the kernel heap so the returned address is a valid higher-half virtual address,
-/// accessible in any context that uses the kernel page directory.
-fn alloc_ap_stack_top() -> u64 {
-    let stack = alloc::vec![0u8; AP_BOOT_STACK_SIZE];
-    let top = stack.as_ptr() as u64 + stack.len() as u64;
-    core::mem::forget(stack); // intentional leak — AP stack lives forever
-    top
-}
-
 /// Get the number of online CPUs.
 pub fn cpu_count() -> u8 {
     CPU_COUNT.load(Ordering::SeqCst)
 }
 
-/// Get the current CPU's index (0 = BSP).
-///
-/// Three tiers, fastest first:
-/// 1. **RDPID** (1 instruction) — reads IA32_TSC_AUX, set to cpu_id at boot.
-/// 2. **LAPIC + lookup table** (1 MMIO read + 1 array access) — O(1).
-/// 3. **Legacy linear scan** — fallback during early boot only.
+#[inline(always)]
+fn read_aux(mode: u8) -> u32 {
+    let id: u32;
+    if mode == RDPID {
+        unsafe {
+            core::arch::asm!(".byte 0xF3, 0x48, 0x0F, 0xC7, 0xF8", out("eax") id, options(nostack, nomem, preserves_flags));
+        }
+    } else if mode == RDTSCP {
+        unsafe {
+            core::arch::asm!("rdtscp", out("ecx") id, out("eax") _, out("edx") _,
+                options(nostack, nomem, preserves_flags));
+        }
+    } else {
+        return u32::MAX;
+    }
+    id
+}
+
+/// Get the current CPU's logical index (0 = BSP), including before SMP init.
 #[inline]
 pub fn current_cpu_id() -> u8 {
-    // Fast path: RDPID — single instruction, ~1 cycle
-    // Encoded as raw bytes because LLVM's assembler doesn't support rdpid in 64-bit mode.
-    // F3 48 0F C7 F8 = RDPID RAX (REX.W + opcode 0F C7 /7, ModRM=F8 → rax)
-    if HAS_RDPID.load(Ordering::Relaxed) {
-        let id: u64;
-        unsafe {
-            core::arch::asm!(".byte 0xF3, 0x48, 0x0F, 0xC7, 0xF8", out("rax") id, options(nostack, nomem, preserves_flags));
-        }
-        if (id as usize) < MAX_CPUS {
-            return id as u8;
-        }
+    let id = read_aux(aux_mode());
+    if (id as usize) < MAX_CPUS {
+        return id as u8;
     }
 
     if !crate::arch::x86::apic::is_initialized() {
@@ -427,18 +373,8 @@ pub fn current_cpu_id() -> u8 {
 
     // Medium path: LAPIC read + O(1) lookup table
     let lapic_id = crate::arch::x86::apic::lapic_id() as usize;
-    let cpu = unsafe { LAPIC_TO_CPU[lapic_id] };
-    if cpu != 0xFF && (cpu as usize) < MAX_CPUS {
-        return cpu;
-    }
-
-    // Slow fallback: linear scan (only during early AP init)
-    for i in 0..MAX_CPUS {
-        if unsafe { CPU_DATA[i].initialized && CPU_DATA[i].lapic_id == lapic_id as u8 } {
-            return i as u8;
-        }
-    }
-    0
+    let cpu = LAPIC_TO_CPU[lapic_id].load(Ordering::Acquire);
+    if cpu == UNMAPPED { 0 } else { cpu }
 }
 
 /// Check if the current CPU is the BSP.
@@ -463,13 +399,13 @@ static TLB_FLUSH_PCID: AtomicU64 = AtomicU64::new(0);
 /// exactly the CPUs that have not flushed yet — re-sending to an already-acked
 /// CPU with a counter would double-decrement and release the waiter while a
 /// straggler still holds a stale translation.
-static TLB_ACK_PENDING: AtomicU32 = AtomicU32::new(0);
+static TLB_ACK_PENDING: AtomicU64 = AtomicU64::new(0);
 
 /// Serializes concurrent TLB shootdown requests.
 ///
 /// Without this lock, two CPUs calling `tlb_shootdown()` simultaneously can
 /// corrupt `TLB_ACK_PENDING` (the second `store` overwrites the first), leading
-/// to either underflow (wrap to u32::MAX → infinite spin) or missed flushes.
+/// to either indefinite waits or missed flushes.
 static TLB_SHOOTDOWN_LOCK: AtomicBool = AtomicBool::new(false);
 
 /// After this many spin iterations waiting for remote TLB ACKs, emit a
@@ -563,7 +499,7 @@ fn pcid_bit(pcid: u16) -> (usize, u64) {
 }
 
 /// Mark `pcid` as needing a flush on every other CPU (lock-free, no IPI).
-fn pcid_mark_flush_pending_all_cpus(pcid: u16) {
+pub(crate) fn pcid_mark_flush_pending_all_cpus(pcid: u16) {
     let (word, bit) = pcid_bit(pcid);
     let me = current_cpu_id() as usize;
     let count = (cpu_count() as usize).min(MAX_CPUS);
@@ -619,6 +555,13 @@ unsafe fn invpcid_single_context(pcid: u16) {
 
 /// IRQ 20 handler: invalidate the TLB entry for `TLB_FLUSH_VA` and acknowledge.
 fn tlb_shootdown_ipi_handler(_irq: u8) {
+    // A retry or a contender that serviced its own request can leave an
+    // extra IPI in the APIC. Synchronize with publication of the target mask
+    // before sampling the payload. Only the target CPU clears its own bit.
+    let my_bit = 1u64 << current_cpu_id();
+    if TLB_ACK_PENDING.load(Ordering::Acquire) & my_bit == 0 {
+        return;
+    }
     let va = TLB_FLUSH_VA.load(Ordering::Acquire);
     let pcid = TLB_FLUSH_PCID.load(Ordering::Acquire) as u16;
     unsafe {
@@ -630,12 +573,14 @@ fn tlb_shootdown_ipi_handler(_irq: u8) {
                 // Targeted: drop only the modified address space's entries;
                 // every other process keeps its warm TLB. The lazy pending
                 // bit set by the sender is satisfied by this flush too.
-                invpcid_single_context(pcid);
                 let me = current_cpu_id() as usize;
                 if me < MAX_CPUS {
                     let (word, bit) = pcid_bit(pcid);
                     PCID_FLUSH_PENDING[me][word].fetch_and(!bit, Ordering::AcqRel);
                 }
+                // A concurrent mark after this point must survive for the
+                // next context switch.
+                invpcid_single_context(pcid);
             } else if crate::memory::virtual_mem::pcid_enabled() {
                 // With PCID + no-flush context switches, translations of
                 // processes NOT currently running on this CPU stay cached
@@ -659,7 +604,6 @@ fn tlb_shootdown_ipi_handler(_irq: u8) {
             core::arch::asm!("invlpg [{}]", in(reg) va, options(nostack, preserves_flags));
         }
     }
-    let my_bit = 1u32 << current_cpu_id().min(31);
     TLB_ACK_PENDING.fetch_and(!my_bit, Ordering::AcqRel);
 }
 
@@ -669,17 +613,10 @@ fn tlb_shootdown_ipi_handler(_irq: u8) {
 /// full TLB flush on each remote CPU.  The caller must have already performed
 /// its own `invlpg` (or CR3 reload) for the same address.
 ///
-/// **Must not be called with IF=0 when other CPUs also have IF=0**, as the
-/// IPI delivery is held pending until the receiver enables interrupts — which
-/// would cause a deadlock.  All callers in this kernel (Thread::new/drop,
-/// unmap_page) run with IF=1 in kernel thread context.
+/// Do not hold locks needed by another target CPU. Concurrent initiators
+/// service one another's invalidations even while interrupts are masked.
 pub fn tlb_shootdown(va: u64) {
-    let count = cpu_count() as u32;
-    let mut mask = 0u32;
-    for cpu in 0..count.min(32) {
-        mask |= 1u32 << cpu;
-    }
-    tlb_shootdown_mask(va, mask);
+    tlb_shootdown_mask(va, u64::MAX);
 }
 
 /// Invalidate every TLB entry of `pcid` on all CPUs — without a synchronous
@@ -716,11 +653,11 @@ pub fn tlb_shootdown_pcid(pcid: u16) {
 /// Send a TLB shootdown IPI to a selected set of CPUs and wait for
 /// acknowledgment. `cpu_mask` uses logical CPU IDs; the current CPU is skipped
 /// because callers have already flushed locally.
-pub fn tlb_shootdown_mask(va: u64, cpu_mask: u32) {
+pub fn tlb_shootdown_mask(va: u64, cpu_mask: u64) {
     tlb_shootdown_mask_pcid(va, cpu_mask, 0);
 }
 
-fn tlb_shootdown_mask_pcid(va: u64, cpu_mask: u32, pcid: u16) {
+fn tlb_shootdown_mask_pcid(va: u64, cpu_mask: u64, pcid: u16) {
     if !crate::arch::x86::apic::is_initialized() {
         return; // Single-CPU or APIC not yet up
     }
@@ -729,23 +666,32 @@ fn tlb_shootdown_mask_pcid(va: u64, cpu_mask: u32, pcid: u16) {
         return; // Nothing to shoot down
     }
 
+    // A timer or reschedule IPI must not deschedule the owner of the
+    // single global mailbox. In particular, exit_group may retire a
+    // preempted thread permanently, stranding the lock after the last ACK.
+    let irq_state = crate::arch::hal::save_and_disable_interrupts();
     let my_cpu = current_cpu_id();
-    let online_mask = if count >= 32 {
-        u32::MAX
-    } else {
-        (1u32 << count) - 1
-    };
-    let target_mask = cpu_mask & online_mask & !(1u32 << my_cpu);
+    // count is in 2..=64. Avoid shifting by 64 at full capacity.
+    let online_mask = u64::MAX >> (u64::BITS - count);
+    let target_mask = cpu_mask & online_mask & !(1u64 << my_cpu);
     if target_mask == 0 {
+        crate::arch::hal::restore_interrupt_state(irq_state);
         return;
     }
 
     // Serialize concurrent shootdowns.  Without this, two CPUs can corrupt
     // TLB_ACK_PENDING (store/store race → lost bits → missed flushes).
-    while TLB_SHOOTDOWN_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
+    while TLB_SHOOTDOWN_LOCK.load(Ordering::Relaxed)
+        || TLB_SHOOTDOWN_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
     {
+        // The current owner may be waiting for this CPU. Invoking just the
+        // invalidation body (no EOI) is safe with IF clear. The queued IPI
+        // will find no pending bit when normal interrupts resume.
+        if TLB_ACK_PENDING.load(Ordering::Acquire) & (1u64 << my_cpu) != 0 {
+            tlb_shootdown_ipi_handler(0);
+        }
         core::hint::spin_loop();
     }
 
@@ -756,12 +702,11 @@ fn tlb_shootdown_mask_pcid(va: u64, cpu_mask: u32, pcid: u16) {
     // Ensure the stores are visible to other CPUs before IPIs arrive
     core::sync::atomic::fence(Ordering::SeqCst);
 
-    let send_ipis = |mask: u32| {
-        for i in 0..count as usize {
-            if (mask & (1u32 << i)) == 0 {
-                continue;
-            }
-            let lapic_id = unsafe { CPU_DATA[i].lapic_id };
+    let send_ipis = |mut mask: u64| {
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let lapic_id = CPU_TO_LAPIC[i].load(Ordering::Relaxed);
             crate::arch::x86::apic::send_ipi(lapic_id, crate::arch::x86::apic::VECTOR_IPI_TLB);
         }
     };
@@ -785,7 +730,7 @@ fn tlb_shootdown_mask_pcid(va: u64, cpu_mask: u32, pcid: u16) {
             diag_puts(b"\n!!! TLB SHOOTDOWN TIMEOUT cpu=");
             diag_dec(my_cpu as u32);
             diag_puts(b" pending_mask=");
-            diag_hex(pending as u64);
+            diag_hex(pending);
             diag_puts(b" va=");
             diag_hex(va);
             diag_puts(b" retry=");
@@ -805,6 +750,7 @@ fn tlb_shootdown_mask_pcid(va: u64, cpu_mask: u32, pcid: u16) {
     }
 
     TLB_SHOOTDOWN_LOCK.store(false, Ordering::Release);
+    crate::arch::hal::restore_interrupt_state(irq_state);
 }
 
 /// Batch TLB shootdown: invalidates ALL TLB entries on remote CPUs.
@@ -826,7 +772,7 @@ pub fn register_resched_ipi() {
 /// This is used to wake idle remote CPUs promptly when new work is queued for
 /// their run queue, instead of waiting for the next local timer tick.
 fn resched_ipi_handler(_irq: u8) {
-    crate::task::scheduler::schedule_tick();
+    crate::task::scheduler::schedule_from_ipi();
 }
 
 /// Register the halt IPI handler (IRQ 21 = INT 53).
@@ -863,7 +809,7 @@ pub fn halt_other_cpus() {
         if i as u8 == my_cpu {
             continue;
         }
-        let lapic_id = unsafe { CPU_DATA[i].lapic_id };
+        let lapic_id = CPU_TO_LAPIC[i].load(Ordering::Relaxed);
         crate::arch::x86::apic::send_ipi(lapic_id, crate::arch::x86::apic::VECTOR_IPI_HALT);
     }
 }
@@ -881,7 +827,7 @@ pub fn resched_cpu(cpu_id: usize) {
     if cpu_id == my_cpu {
         return;
     }
-    let lapic_id = unsafe { CPU_DATA[cpu_id].lapic_id };
+    let lapic_id = CPU_TO_LAPIC[cpu_id].load(Ordering::Relaxed);
     crate::arch::x86::apic::send_ipi(lapic_id, crate::arch::x86::apic::VECTOR_IPI_RESCHED);
 }
 

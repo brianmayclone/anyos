@@ -90,11 +90,11 @@ pub fn translucency(id: u8) -> f32 {
 }
 
 pub fn is_collectible(id: u8) -> bool {
-    !matches!(id, AIR | WATER | BEDROCK)
+    (id as usize) < BLOCK_COUNT && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: u8) -> bool {
-    !matches!(id, AIR | WATER | BEDROCK)
+    (id as usize) < BLOCK_COUNT && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn material_kind(id: u8) -> MaterialKind {

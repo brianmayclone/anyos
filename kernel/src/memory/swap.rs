@@ -1,15 +1,12 @@
-//! Swap area registry and slot allocator.
-//!
-//! This module is the backing-store half of swap. It deliberately keeps the
-//! policy bits (page reclaim, victim selection, COW integration) out of the
-//! first slice so callers can enable and inspect swap safely before pages are
-//! ever evicted to it.
+//! Swap file registry and slot allocator. The pager in `memory::pager`
+//! owns live slots and handles reclaim and fault-in.
 
 use crate::fs::file::{FileFlags, FileType};
 use crate::memory::FRAME_SIZE;
 use crate::sync::mutex::Mutex;
 use crate::sync::spinlock::Spinlock;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 const MAX_SWAP_AREAS: usize = 8;
@@ -62,80 +59,184 @@ impl SwapSlot {
     }
 }
 
-struct SwapArea {
-    path: String,
-    fd: u32,
-    page_count: u32,
-    total_slots: u32,
-    free_slots: u32,
-    io_refs: u32,
-    bitmap: Vec<u64>,
+#[derive(Clone)]
+enum Backing {
+    File(u32),
+    Private(Arc<crate::fs::exfat::SwapExtent>),
 }
 
-static SWAP_AREAS: Spinlock<Vec<Option<SwapArea>>> = Spinlock::new(Vec::new());
+struct SwapArea {
+    path: String,
+    backing: Backing,
+    total_slots: u32,
+    free_slots: u32,
+    next_slot: u32,
+    slots: Vec<u8>,
+}
+
+// A slot is unreadable until its first complete write. Cloned images can
+// have concurrent readers. READY + n holds n active reads, preventing reuse
+// of their backing extent, even on an I/O failure.
+const FREE: u8 = 0;
+const RESERVED: u8 = 1;
+const WRITING: u8 = 2;
+const READY: u8 = 3;
+
+impl SwapArea {
+    fn begin(&mut self, page: u32, write: bool) -> Result<(), SwapError> {
+        if page == 0 {
+            return Err(SwapError::BadSlot);
+        }
+        let state = self
+            .slots
+            .get_mut(page as usize)
+            .ok_or(SwapError::BadSlot)?;
+        if write && *state == RESERVED {
+            *state = WRITING;
+        } else if !write && *state >= READY {
+            *state = state.checked_add(1).ok_or(SwapError::Busy)?;
+        } else {
+            return Err(SwapError::BadSlot);
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, page: u32, success: bool) {
+        let state = &mut self.slots[page as usize];
+        *state = if *state == WRITING {
+            if success {
+                READY
+            } else {
+                RESERVED
+            }
+        } else {
+            *state - 1
+        };
+    }
+
+    fn release(&mut self, page: u32) -> Result<(), SwapError> {
+        if page == 0 {
+            return Err(SwapError::BadSlot);
+        }
+        let state = self
+            .slots
+            .get_mut(page as usize)
+            .ok_or(SwapError::BadSlot)?;
+        match *state {
+            FREE => return Err(SwapError::BadSlot),
+            RESERVED | READY => (),
+            _ => return Err(SwapError::Busy),
+        }
+        *state = FREE;
+        self.free_slots += 1;
+        Ok(())
+    }
+}
+
+static SWAP_AREAS: Spinlock<[Option<SwapArea>; MAX_SWAP_AREAS]> =
+    Spinlock::new([const { None }; MAX_SWAP_AREAS]);
 static SWAP_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+/// Native boot configuration. Linux swapon flags never request file creation.
+pub fn swapon_private(path: &str, size_mb: u32) -> Result<(), SwapError> {
+    use crate::fs::vfs::{self, FsError};
+    if !path.starts_with('/')
+        || !(8..=2047).contains(&size_mb)
+        || crate::task::scheduler::current_thread_uid() != 0
+    {
+        return Err(SwapError::Invalid);
+    }
+    let bytes = u64::from(size_mb) << 20;
+    register(path, bytes, || match vfs::reserve_swap(path, bytes, true) {
+        Ok(extent) => Ok(Backing::Private(Arc::new(extent))),
+        Err(FsError::NotSupported) => {
+            // Other filesystems must really initialize the bytes. Do not
+            // follow an untrusted final symlink or use a world-readable file.
+            match vfs::lstat(path) {
+                Ok(s) if s.file_type == FileType::Regular && !s.is_symlink && s.uid == 0 => (),
+                Err(FsError::NotFound) => (),
+                _ => return Err(SwapError::NotRegular),
+            }
+            let flags = FileFlags {
+                create: true,
+                sync: true,
+                ..FileFlags::READ_WRITE
+            };
+            let fd = vfs::open(path, flags).map_err(|_| SwapError::OpenFailed)?;
+            let prepared = vfs::set_mode(path, 0x300).and_then(|_| vfs::ftruncate_to(fd, bytes));
+            if vfs::close(fd).is_err() || prepared.is_err() {
+                return Err(SwapError::Io);
+            }
+            open_file(path)
+        }
+        Err(FsError::NoSpace) => Err(SwapError::NoSpace),
+        Err(_) => Err(SwapError::Io),
+    })
+}
 
 pub fn swapon_path(path: &str, _flags: u32) -> Result<(), SwapError> {
     if path.is_empty() {
         return Err(SwapError::Invalid);
     }
-
-    let stat = crate::fs::vfs::stat(path).map_err(|_| SwapError::NotFound)?;
+    let stat = crate::fs::vfs::lstat(path).map_err(|_| SwapError::NotFound)?;
     if stat.file_type != FileType::Regular || stat.is_symlink {
         return Err(SwapError::NotRegular);
     }
-    if stat.size as u64 > MAX_SWAP_FILE_BYTES {
+    // A boot-created private stream remains an all-zero file when disabled.
+    // Reacquire its pin so a later swapon can use real pager I/O again.
+    register(path, stat.size, || {
+        match crate::fs::vfs::reserve_swap(path, stat.size, false) {
+            Ok(extent) => Ok(Backing::Private(Arc::new(extent))),
+            Err(crate::fs::vfs::FsError::NotSupported) => open_file(path),
+            Err(_) => Err(SwapError::OpenFailed),
+        }
+    })
+}
+
+fn open_file(path: &str) -> Result<Backing, SwapError> {
+    crate::fs::vfs::open(path, FileFlags::READ_WRITE)
+        .map(Backing::File)
+        .map_err(|_| SwapError::OpenFailed)
+}
+
+fn register(
+    path: &str,
+    size: u64,
+    open: impl FnOnce() -> Result<Backing, SwapError>,
+) -> Result<(), SwapError> {
+    if size > MAX_SWAP_FILE_BYTES {
         return Err(SwapError::TooLarge);
     }
-    let page_count = stat.size as u64 / PAGE_SIZE;
-    if page_count < 2 || page_count > u32::MAX as u64 {
+    let page_count = (size / PAGE_SIZE) as u32;
+    if page_count < 2 {
         return Err(SwapError::TooSmall);
     }
-
-    let fd =
-        crate::fs::vfs::open(path, FileFlags::READ_WRITE).map_err(|_| SwapError::OpenFailed)?;
-
-    let mut bitmap = Vec::new();
-    let words = ((page_count as usize) + 63) / 64;
-    bitmap
-        .try_reserve_exact(words)
+    let _config = CONFIG_LOCK.lock();
+    let idx = {
+        let areas = SWAP_AREAS.lock();
+        if areas.iter().flatten().any(|a| a.path == path) {
+            return Err(SwapError::AlreadyEnabled);
+        }
+        areas
+            .iter()
+            .position(Option::is_none)
+            .ok_or(SwapError::TooManyAreas)?
+    };
+    let mut slots = Vec::new();
+    slots
+        .try_reserve_exact(page_count as usize)
         .map_err(|_| SwapError::NoSpace)?;
-    for _ in 0..words {
-        bitmap.push(0);
-    }
-    set_bit(&mut bitmap, 0);
-
+    slots.resize(page_count as usize, FREE);
     let area = SwapArea {
         path: path.to_string(),
-        fd,
-        page_count: page_count as u32,
-        total_slots: (page_count as u32).saturating_sub(1),
-        free_slots: (page_count as u32).saturating_sub(1),
-        io_refs: 0,
-        bitmap,
+        backing: open()?,
+        total_slots: page_count - 1,
+        free_slots: page_count - 1,
+        next_slot: 1,
+        slots,
     };
-
-    let mut areas = SWAP_AREAS.lock();
-    if areas
-        .iter()
-        .flatten()
-        .any(|existing| existing.path.as_str() == path)
-    {
-        drop(areas);
-        let _ = crate::fs::vfs::close(fd);
-        return Err(SwapError::AlreadyEnabled);
-    }
-
-    if let Some(slot) = areas.iter_mut().find(|slot| slot.is_none()) {
-        *slot = Some(area);
-        return Ok(());
-    }
-    if areas.len() >= MAX_SWAP_AREAS {
-        drop(areas);
-        let _ = crate::fs::vfs::close(fd);
-        return Err(SwapError::TooManyAreas);
-    }
-    areas.push(Some(area));
+    SWAP_AREAS.lock()[idx] = Some(area);
     Ok(())
 }
 
@@ -143,41 +244,41 @@ pub fn swapoff_path(path: &str) -> Result<(), SwapError> {
     if path.is_empty() {
         return Err(SwapError::Invalid);
     }
-
-    let fd = {
+    let _config = CONFIG_LOCK.lock();
+    let area = {
         let mut areas = SWAP_AREAS.lock();
-        let idx = areas
-            .iter()
-            .position(|area| {
-                area.as_ref()
-                    .map_or(false, |area| area.path.as_str() == path)
-            })
+        let entry = areas
+            .iter_mut()
+            .find(|a| a.as_ref().is_some_and(|a| a.path == path))
             .ok_or(SwapError::NotFound)?;
-        let area = areas[idx].as_ref().ok_or(SwapError::NotFound)?;
-        if area.free_slots != area.total_slots || area.io_refs != 0 {
+        let area = entry.as_ref().ok_or(SwapError::NotFound)?;
+        if area.free_slots != area.total_slots {
             return Err(SwapError::Busy);
         }
-        areas[idx].take().ok_or(SwapError::NotFound)?.fd
+        entry.take().ok_or(SwapError::NotFound)?
     };
-
-    crate::fs::vfs::close(fd).map_err(|_| SwapError::Io)?;
+    // Closing a descriptor and dropping an extent pin may both take FS
+    // mutexes. Never do either while holding the slot allocator spinlock.
+    if let Backing::File(fd) = area.backing {
+        crate::fs::vfs::close(fd).map_err(|_| SwapError::Io)?;
+    }
     Ok(())
 }
 
 pub fn allocate_slot() -> Result<SwapSlot, SwapError> {
     let mut areas = SWAP_AREAS.lock();
-    for (area_idx, area) in areas.iter_mut().enumerate() {
-        let Some(area) = area.as_mut() else {
-            continue;
-        };
+    for (idx, entry) in areas.iter_mut().enumerate() {
+        let Some(area) = entry else { continue };
         if area.free_slots == 0 {
             continue;
         }
-        for page in 1..area.page_count {
-            if !test_bit(&area.bitmap, page) {
-                set_bit(&mut area.bitmap, page);
-                area.free_slots = area.free_slots.saturating_sub(1);
-                return Ok(SwapSlot::new(area_idx as u16, page));
+        let end = area.total_slots + 1;
+        for page in (area.next_slot..end).chain(1..area.next_slot) {
+            if area.slots[page as usize] == FREE {
+                area.next_slot = if page + 1 == end { 1 } else { page + 1 };
+                area.slots[page as usize] = RESERVED;
+                area.free_slots -= 1;
+                return Ok(SwapSlot::new(idx as u16, page));
             }
         }
     }
@@ -185,43 +286,57 @@ pub fn allocate_slot() -> Result<SwapSlot, SwapError> {
 }
 
 pub fn free_slot(slot: SwapSlot) -> Result<(), SwapError> {
-    let mut areas = SWAP_AREAS.lock();
-    let area = areas
+    SWAP_AREAS
+        .lock()
         .get_mut(slot.area())
-        .and_then(|area| area.as_mut())
-        .ok_or(SwapError::BadSlot)?;
-    let page = slot.page();
-    if page == 0 || page >= area.page_count || !test_bit(&area.bitmap, page) {
-        return Err(SwapError::BadSlot);
-    }
-    clear_bit(&mut area.bitmap, page);
-    area.free_slots = area.free_slots.saturating_add(1).min(area.total_slots);
-    Ok(())
+        .and_then(Option::as_mut)
+        .ok_or(SwapError::BadSlot)?
+        .release(slot.page())
 }
 
 pub fn write_page(slot: SwapSlot, page: &[u8; FRAME_SIZE]) -> Result<(), SwapError> {
-    let (fd, off) = begin_slot_io(slot)?;
-    let _write_guard = SWAP_WRITE_LOCK.lock();
-    let result = if crate::fs::vfs::lseek(fd, off as i64, 0).is_ok() {
-        match crate::fs::vfs::write(fd, page) {
-            Ok(written) if written == FRAME_SIZE => Ok(()),
-            Ok(_) | Err(_) => Err(SwapError::Io),
+    let (backing, off) = begin_slot_io(slot, true)?;
+    let result = match backing {
+        Backing::Private(extent) => extent.write_page(off, page),
+        Backing::File(fd) => {
+            let _guard = SWAP_WRITE_LOCK.lock();
+            crate::fs::vfs::lseek(fd, off as i64, 0).and_then(|_| crate::fs::vfs::write(fd, page))
         }
-    } else {
-        Err(SwapError::Io)
     };
-    finish_slot_io(slot);
-    result
+    finish_slot_io(slot, matches!(result, Ok(FRAME_SIZE)))
 }
 
 pub fn read_page(slot: SwapSlot, page: &mut [u8; FRAME_SIZE]) -> Result<(), SwapError> {
-    let (fd, off) = begin_slot_io(slot)?;
-    let result = match crate::fs::vfs::read_at(fd, off, page) {
-        Ok(read) if read == FRAME_SIZE => Ok(()),
-        Ok(_) | Err(_) => Err(SwapError::Io),
+    let (backing, off) = begin_slot_io(slot, false)?;
+    let result = match backing {
+        Backing::Private(extent) => extent.read_page(off, page),
+        Backing::File(fd) => crate::fs::vfs::read_at(fd, off, page),
     };
-    finish_slot_io(slot);
-    result
+    finish_slot_io(slot, matches!(result, Ok(FRAME_SIZE)))
+}
+
+fn begin_slot_io(slot: SwapSlot, write: bool) -> Result<(Backing, u64), SwapError> {
+    let mut areas = SWAP_AREAS.lock();
+    let area = areas
+        .get_mut(slot.area())
+        .and_then(Option::as_mut)
+        .ok_or(SwapError::BadSlot)?;
+    area.begin(slot.page(), write)?;
+    Ok((area.backing.clone(), u64::from(slot.page()) * PAGE_SIZE))
+}
+
+fn finish_slot_io(slot: SwapSlot, success: bool) -> Result<(), SwapError> {
+    let mut areas = SWAP_AREAS.lock();
+    let area = areas
+        .get_mut(slot.area())
+        .and_then(Option::as_mut)
+        .ok_or(SwapError::BadSlot)?;
+    area.finish(slot.page(), success);
+    if success {
+        Ok(())
+    } else {
+        Err(SwapError::Io)
+    }
 }
 
 pub fn stats() -> SwapStats {
@@ -241,50 +356,43 @@ pub fn stats() -> SwapStats {
     out
 }
 
-fn begin_slot_io(slot: SwapSlot) -> Result<(u32, u64), SwapError> {
-    let mut areas = SWAP_AREAS.lock();
-    let area = areas
-        .get_mut(slot.area())
-        .and_then(|area| area.as_mut())
-        .ok_or(SwapError::BadSlot)?;
-    let page_idx = slot.page();
-    if page_idx == 0 || page_idx >= area.page_count || !test_bit(&area.bitmap, page_idx) {
-        return Err(SwapError::BadSlot);
-    }
-    let off = (page_idx as u64)
-        .checked_mul(FRAME_SIZE as u64)
-        .ok_or(SwapError::BadSlot)?;
-    area.io_refs = area.io_refs.checked_add(1).ok_or(SwapError::Busy)?;
-    Ok((area.fd, off))
-}
-
-fn finish_slot_io(slot: SwapSlot) {
-    let mut areas = SWAP_AREAS.lock();
-    if let Some(area) = areas.get_mut(slot.area()).and_then(|area| area.as_mut()) {
-        area.io_refs = area.io_refs.saturating_sub(1);
-    }
-}
-
-fn test_bit(bitmap: &[u64], bit: u32) -> bool {
-    let word = (bit / 64) as usize;
-    let shift = bit & 63;
-    bitmap
-        .get(word)
-        .map_or(true, |value| (value & (1u64 << shift)) != 0)
-}
-
-fn set_bit(bitmap: &mut [u64], bit: u32) {
-    let word = (bit / 64) as usize;
-    let shift = bit & 63;
-    if let Some(value) = bitmap.get_mut(word) {
-        *value |= 1u64 << shift;
-    }
-}
-
-fn clear_bit(bitmap: &mut [u64], bit: u32) {
-    let word = (bit / 64) as usize;
-    let shift = bit & 63;
-    if let Some(value) = bitmap.get_mut(word) {
-        *value &= !(1u64 << shift);
-    }
+#[cfg(feature = "kunit")]
+pub(crate) fn test_slot_lifetime(ctx: &mut crate::kunit::TestContext) {
+    let mut area = SwapArea {
+        path: String::new(),
+        backing: Backing::File(u32::MAX),
+        total_slots: 1,
+        free_slots: 0,
+        next_slot: 1,
+        slots: alloc::vec![FREE, RESERVED],
+    };
+    ctx.expect_true(area.begin(0, true).is_err(), "header is never a slot");
+    ctx.expect_true(
+        area.begin(1, false).is_err(),
+        "unwritten slot is unreadable",
+    );
+    ctx.expect_true(area.begin(1, true).is_ok(), "writer acquired");
+    ctx.expect_eq(area.release(1), Err(SwapError::Busy), "writer pins slot");
+    ctx.expect_true(area.begin(1, false).is_err(), "no partial reads");
+    area.finish(1, false);
+    ctx.expect_true(
+        area.begin(1, false).is_err(),
+        "failed write stays unreadable",
+    );
+    ctx.expect_true(area.begin(1, true).is_ok(), "write retry");
+    area.finish(1, true);
+    ctx.expect_true(area.begin(1, true).is_err(), "written image is immutable");
+    ctx.expect_true(area.begin(1, false).is_ok(), "parent reader");
+    ctx.expect_true(area.begin(1, false).is_ok(), "fork reader");
+    area.finish(1, false);
+    ctx.expect_eq(
+        area.release(1),
+        Err(SwapError::Busy),
+        "second reader pins slot",
+    );
+    ctx.expect_eq(area.free_slots, 0, "cannot swap off during transfer");
+    area.finish(1, true);
+    ctx.expect_true(area.release(1).is_ok(), "final release");
+    ctx.expect_true(area.release(1).is_err(), "no double release");
+    ctx.expect_eq(area.free_slots, 1, "full capacity restored");
 }

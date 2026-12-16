@@ -379,14 +379,14 @@ impl Desktop {
     pub fn damage_cursor(&mut self) {
         if !self.compositor.has_hw_cursor() {
             // Damage old cursor position
-            self.compositor.add_damage(Rect::new(
+            self.compositor.add_overlay_damage(Rect::new(
                 self.prev_cursor_x,
                 self.prev_cursor_y,
                 CURSOR_W + 1,
                 CURSOR_H + 1,
             ));
             // Damage new cursor position
-            self.compositor.add_damage(Rect::new(
+            self.compositor.add_overlay_damage(Rect::new(
                 self.mouse_x,
                 self.mouse_y,
                 CURSOR_W + 1,

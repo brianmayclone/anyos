@@ -269,6 +269,35 @@ pub fn proxy_delete(vm: &mut Vm, proxy: &JsValue, key: &str) -> Option<bool> {
     }
 }
 
+/// Shared by hasOwnProperty, Object.hasOwn and descriptor reflection. The
+/// internal proxy slots are never own properties of the proxied target.
+pub fn proxy_descriptor(vm: &mut Vm, proxy: &JsValue, key: &str) -> JsValue {
+    let mut current = proxy.clone();
+    loop {
+        let Some((target, handler)) = get_target_handler(&current) else {
+            let error = vm.make_type_error("Cannot inspect a revoked proxy");
+            vm.throw_native(error);
+            return JsValue::Undefined;
+        };
+        let args = [target.clone(), JsValue::String(String::from(key))];
+        match invoke_trap(vm, &handler, "getOwnPropertyDescriptor", &args) {
+            Ok(Some(value @ (JsValue::Object(_) | JsValue::Undefined))) => return value,
+            Ok(Some(_)) => {
+                let error = vm.make_type_error("Invalid proxy property descriptor");
+                vm.throw_native(error);
+                return JsValue::Undefined;
+            }
+            Ok(None) if is_proxy(&target) => current = target,
+            Ok(None) => return super::native_object::object_get_own_property_descriptor(vm, &args),
+            Err(()) => return JsValue::Undefined,
+        }
+    }
+}
+
+pub fn is_proxy(value: &JsValue) -> bool {
+    matches!(value, JsValue::Object(obj) if obj.borrow().internal_tag.as_deref() == Some(PROXY_TAG))
+}
+
 /// `handler.ownKeys(target)` trap.
 pub fn proxy_own_keys(vm: &mut Vm, proxy: &JsValue) -> Option<Vec<String>> {
     let (target, handler) = get_target_handler(proxy)?;
@@ -279,11 +308,9 @@ pub fn proxy_own_keys(vm: &mut Vm, proxy: &JsValue) -> Option<Vec<String>> {
         }
         Ok(Some(_)) => None,
         Ok(None) => {
-            if let JsValue::Object(t) = &target {
-                Some(t.borrow().keys())
-            } else {
-                Some(Vec::new())
-            }
+            if let JsValue::Array(keys) = reflect_own_keys(vm, &[target]) {
+                Some(keys.borrow().elements.values().map(JsValue::to_js_string).collect())
+            } else {None}
         }
         Err(()) => None,
     }
@@ -474,8 +501,12 @@ pub fn reflect_delete_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(target.delete_property(&key))
 }
 
-pub fn reflect_own_keys(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn reflect_own_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if is_proxy(&target) {
+        let keys = proxy_own_keys(vm,&target).unwrap_or_default();
+        return JsValue::new_array(keys.into_iter().map(JsValue::String).collect());
+    }
     if let JsValue::Object(obj) = &target {
         // Reflect.ownKeys returns ALL own keys: string + symbol (ES2023 §26.1.11)
         let o = obj.borrow();
@@ -737,6 +768,10 @@ pub fn install_reflect(vm: &mut Vm) {
     reflect.set_property(
         String::from("ownKeys"),
         native_fn("ownKeys", reflect_own_keys),
+    );
+    reflect.set_property(
+        String::from("getOwnPropertyDescriptor"),
+        native_fn("getOwnPropertyDescriptor", super::native_object::object_get_own_property_descriptor),
     );
     reflect.set_property(String::from("apply"), native_fn("apply", reflect_apply));
     reflect.set_property(

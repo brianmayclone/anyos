@@ -191,6 +191,7 @@ pub(crate) fn dispatch_inner(
         SYS_WAITPID => handlers::sys_waitpid(arg1 as u32, arg2, arg3 as u32),
         SYS_KILL => handlers::sys_kill(arg1 as u32, arg2 as u32),
         SYS_SPAWN => handlers::sys_spawn(arg1, arg2 as u32, arg3, arg4 as u32),
+        SYS_SPAWN_STREAMS => handlers::sys_spawn_streams(arg1, arg2 as u32, arg3, arg4 as u32),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2),
         SYS_DETACH => handlers::sys_detach(arg1 as u32),
@@ -204,7 +205,7 @@ pub(crate) fn dispatch_inner(
         SYS_DEVCLOSE => handlers::sys_devclose(arg1 as u32),
         SYS_DEVREAD => handlers::sys_devread(arg1 as u32, arg2, arg3 as u32),
         SYS_DEVWRITE => handlers::sys_devwrite(arg1 as u32, arg2, arg3 as u32),
-        SYS_DEVIOCTL => handlers::sys_devioctl(arg1 as u32, arg2 as u32, arg3 as u32),
+        SYS_DEVIOCTL => handlers::sys_devioctl(arg1 as u32, arg2 as u32, arg3),
         SYS_IRQWAIT => handlers::sys_irqwait(arg1 as u32),
 
         // Filesystem
@@ -460,6 +461,7 @@ pub(crate) fn dispatch_inner(
             arg5 as u32,
         ),
         SYS_GPU_3D_RESOURCE_DESTROY => handlers::sys_gpu_3d_resource_destroy(arg1 as u32),
+        SYS_GPU_COMPUTE => handlers::sys_gpu_compute(arg1 as u32, arg2, arg3, arg4, arg5),
 
         // Hostname
         SYS_GET_HOSTNAME => handlers::sys_get_hostname(arg1, arg2 as u32),
@@ -692,6 +694,19 @@ pub(crate) fn dispatch_inner(
 /// point is the place to widen handlers to u64 in the future.
 #[no_mangle]
 pub extern "C" fn syscall_dispatch_64(regs: &mut SyscallRegs) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    crate::task::scheduler::stop_retired_user_thread();
+    let result = dispatch_user_syscall(regs);
+    #[cfg(target_arch = "x86_64")]
+    {
+        crate::memory::virtual_mem::finish_cow_writes();
+        crate::task::scheduler::stop_retired_user_thread();
+    }
+    result
+}
+
+#[inline]
+fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     let syscall_num = regs.rax as u32;
 
     // Read the ABI personality once (lock-free per-CPU read) and reuse it for
@@ -732,7 +747,7 @@ pub extern "C" fn syscall_dispatch_64(regs: &mut SyscallRegs) -> u64 {
     let arg5_64: u64 = regs.rdi;
 
     match syscall_num {
-        SYS_SBRK | SYS_MMAP | SYS_MUNMAP | SYS_MMAP64 | SYS_MUNMAP64 | SYS_MAP_FRAMEBUFFER
+        SYS_SBRK | SYS_MMAP | SYS_MUNMAP | SYS_MMAP64 | SYS_MMAP_PAGEABLE | SYS_MUNMAP64 | SYS_MAP_FRAMEBUFFER
         | SYS_AVM_IOCTL | SYS_VM_SET_MEMORY | SYS_VCPU_RUN | SYS_VCPU_GET_REGS
         | SYS_VCPU_SET_REGS | SYS_VCPU_GET_SREGS | SYS_VCPU_SET_SREGS | SYS_VM_SET_CPUID
         | SYS_VM_GET_DIRTY_LOG | SYS_VCPU_GET_FPU | SYS_VCPU_SET_FPU | SYS_VCPU_TRANSLATE => {
@@ -764,6 +779,15 @@ pub extern "C" fn syscall_dispatch_64(regs: &mut SyscallRegs) -> u64 {
             let r = handlers::sys_munmap_u64(arg1_64, arg2_64);
             handlers::deliver_pending_signal_default();
             return r;
+        }
+        #[cfg(target_arch = "x86_64")]
+        SYS_MMAP_PAGEABLE => {
+            let addr = handlers::sys_mmap_reserve_u64(arg1_64);
+            if addr != u64::MAX {
+                crate::memory::pager::track(addr, arg1_64);
+            }
+            handlers::deliver_pending_signal_default();
+            return addr;
         }
         SYS_MMAP64 => {
             let r = handlers::sys_mmap64(arg1_64);

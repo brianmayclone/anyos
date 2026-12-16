@@ -4,11 +4,17 @@
 //! with support for 2D acceleration, hardware cursor, double-buffering, and runtime
 //! resolution changes. Drivers are registered dynamically via PCI detection in the HAL.
 
+mod contexts;
+mod firmware;
+pub(crate) mod native;
 pub mod amd_fb;
 pub mod bochs_vga;
+pub(crate) mod damage;
+pub(crate) mod surface;
 pub mod intel_fb;
 pub mod nvidia_fb;
 pub mod output;
+mod svga_fifo;
 pub mod vbox_vga;
 pub mod virtio_gpu;
 pub mod vmware_svga;
@@ -20,6 +26,39 @@ pub use output::{
 use crate::sync::mutex::Mutex;
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+
+// A short membership check keeps ordinary process teardown independent
+// of GPU latency. Never wait for the GPU while holding the owners lock.
+static GPU_OWNERS: crate::sync::spinlock::Spinlock<alloc::vec::Vec<u64>> =
+    crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new());
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) static READBACKS: crate::sync::spinlock::Spinlock<surface::Readbacks> =
+    crate::sync::spinlock::Spinlock::new(surface::Readbacks::new());
+
+fn register_3d_owner(owner: u64) {
+    let mut owners = GPU_OWNERS.lock();
+    if !owners.contains(&owner) {
+        owners.push(owner);
+    }
+}
+
+/// Called only after the last thread left this address space, before CR3 reuse.
+pub fn release_process(owner: u64) {
+    {
+        let mut owners = GPU_OWNERS.lock();
+        let Some(index) = owners.iter().position(|&pd| pd == owner) else {
+            return;
+        };
+        owners.swap_remove(index);
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let retired = READBACKS.lock().take(owner);
+        drop(retired);
+    }
+    with_gpu(|g| g.release_3d_context(owner));
+}
 
 /// Poisoned flag: set after force_unlock_gpu() to prevent use of potentially
 /// corrupted GPU driver state. Cleared only by a full GPU re-init.
@@ -125,6 +164,25 @@ pub trait GpuDriver: Send {
     /// first one — modern resolutions easily exceed any practical
     /// contiguous allocation reach. Use [`framebuffer_pages`] instead.
     fn get_mode(&self) -> (u32, u32, u32, u32);
+
+    /// The mapped framebuffer is cacheable guest RAM read only on explicit
+    /// transfer, so the compositor may use it as its own back buffer.
+    fn supports_direct_scanout(&self) -> bool {
+        false
+    }
+
+    /// Writes to the mapped framebuffer reach the visible output after a
+    /// store fence. No transfer or update notification is needed. The memory
+    /// is live VRAM, unsuitable as a CPU blending back buffer.
+    fn live_scanout(&self) -> bool {
+        false
+    }
+
+    /// Called after the compositor has replaced its primary mapping.
+    /// Return any retired RAM frames to free after the user TLB shootdown.
+    fn compositor_remapped(&mut self) -> alloc::vec::Vec<u64> {
+        alloc::vec::Vec::new()
+    }
 
     /// Kernel-virtual address where CPU fallback drawing can access the
     /// active primary framebuffer linearly. For legacy physically-contiguous
@@ -236,6 +294,12 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// Wait for device access to a registered userspace buffer to finish.
+    /// On failure the compositor must keep the original allocation alive.
+    fn unregister_back_buffer(&mut self) -> bool {
+        true
+    }
+
     /// Whether DMA back_buffer mode is active (GMR registered).
     fn has_dma_back_buffer(&self) -> bool {
         false
@@ -256,12 +320,47 @@ pub trait GpuDriver: Send {
         None
     }
 
+    /// Report only available execution paths. Display scanout, vendor ID
+    /// and 3D support alone never imply compute support.
+    fn compute_caps(&self) -> u32 { 0 }
+
+    fn compute_info(&self) -> libgpu_abi::ComputeInfo {
+        let caps = self.compute_caps();
+        libgpu_abi::ComputeInfo {
+            caps,
+            max_upload_bytes: if caps == 0 { 0 } else { libgpu_abi::MAX_COMPUTE_UPLOAD },
+            ..Default::default()
+        }
+    }
+
+    /// The matching vendor driver supplies a verified device queue after
+    /// firmware, memory management and context isolation are initialized.
+    fn attach_compute(&mut self, _engine: Box<dyn native::Engine>) -> bool { false }
+
+    /// The caller has validated vector lengths. Drivers must resolve the
+    /// resident resource in the caller's context and check its byte capacity.
+    /// Return true only after the output is complete. Never emulate in ring 0.
+    fn compute_gemv(&mut self, _job: libgpu_abi::Gemv, _x: &[u8], _out: &mut [u8]) -> bool {
+        false
+    }
+
+    fn compute_fragment(&mut self, _words: &[u32]) -> bool { false }
+
+    fn dma_texel_bytes(&mut self, _sid: u32) -> Option<usize> { Some(4) }
+
     // ── 3D Acceleration ──────────────────────────────────
 
     /// Returns true if SVGA3D hardware acceleration is available.
     fn has_3d(&self) -> bool {
         false
     }
+
+    /// Can the compositor render while other address spaces use 3D?
+    fn isolated_3d(&self) -> bool {
+        false
+    }
+
+    fn release_3d_context(&mut self, _owner: u64) {}
 
     /// Get the 3D hardware version (0 if no 3D support).
     fn hw_version_3d(&self) -> u32 {
@@ -736,9 +835,9 @@ pub fn is_gpu_poisoned() -> bool {
     GPU_POISONED.load(Ordering::Relaxed)
 }
 
-/// Check if the GPU mutex is currently held (by any thread).
-pub fn is_gpu_locked() -> bool {
-    GPU.is_locked()
+/// A fault on a different CPU must not poison an unrelated drawing operation.
+pub fn is_gpu_locked_by(tid: u32) -> bool {
+    GPU.is_owned_by_thread(tid)
 }
 
 /// Force-release the GPU mutex from a crash/fault handler.

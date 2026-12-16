@@ -195,7 +195,7 @@ fn for_in_enumerates_first_static_object_property_with_children_array() {
             })()
             "#
         ),
-        "children=1,2,3|className=mx-auto flex max-w-7xl items-center justify-between px-6 py-4"
+        "className=mx-auto flex max-w-7xl items-center justify-between px-6 py-4|children=1,2,3"
     );
 }
 
@@ -221,7 +221,7 @@ fn switch_break_inside_for_in_does_not_break_loop() {
             })()
             "#
         ),
-        "children,className"
+        "className,children"
     );
 }
 
@@ -458,6 +458,20 @@ fn array_destructuring() {
 #[test]
 fn object_destructuring() {
     assert_eq!(eval_str("let {x, y} = {x: 10, y: 20}; x + y"), "30");
+}
+
+#[test]
+fn nested_function_observes_destructured_bindings() {
+    assert_eq!(eval_str(r#"
+        function make(config) {
+            function read() { return element.id + suffix + count; }
+            const {target: element, options: [suffix]} = config;
+            let [count = 3] = [];
+            { let [count] = [8]; count++; }
+            return read;
+        }
+        make({target:{id:"a"}, options:["-"]})()
+    "#), "a-3");
 }
 
 #[test]
@@ -1729,6 +1743,124 @@ fn regexp_test() {
 }
 
 #[test]
+fn regexp_shorthands_in_bracket_expressions() {
+    assert_eq!(
+        eval_console(r#"console.log(/^\.([\w-]+)/.exec(".nav-item2:active")[1]);"#),
+        "nav-item2"
+    );
+    assert_eq!(
+        eval_console(r#"console.log(/^[\s\S]+$/.test("X\nY"), /^[^\W_]+$/.test("A7"), /^[^\W_]+$/.test("A_"));"#),
+        "true true false"
+    );
+    assert_eq!(
+        eval_console(r#"console.log(/^[a-\d]+$/.test("-a9"), /[\b]/.test("\b"), /[\D]/.test("8"));"#),
+        "true true false"
+    );
+}
+
+#[test]
+fn regexp_quantifiers_retry_the_remaining_pattern() {
+    assert_eq!(
+        eval_console(r#"console.log(/^\s*([>+~]|\s)\s*/.exec(" span")[1] === " ");"#),
+        "true"
+    );
+    assert_eq!(
+        eval_console(r#"console.log(/<[\s\S]*?>/.exec("<a><b>")[0], /(\w)+b/.exec("abc")[1]);"#),
+        "<a> a"
+    );
+    assert_eq!(
+        eval_console(r#"console.log(/^\w{2,4}\d$/.test("ab2"), /a{3,5}?b/.exec("aaaab")[0]);"#),
+        "true aaaab"
+    );
+}
+
+#[test]
+fn string_replace_calls_function_with_captures_and_offsets() {
+    assert_eq!(
+        eval_console(r#"console.log("a[x]b[y]".replace(/\[([\s\S]+?)\]|$/g,
+            (text, group, index) => group === undefined ? "!" : group + index));"#),
+        "ax1by5!"
+    );
+    assert_eq!(
+        eval_console(r#"console.log("abc".replace(/(?<mid>b)/,
+            (text, mid, i, s, groups) => groups.mid + i + s.length));"#),
+        "ab13c"
+    );
+    assert_eq!(eval_console(r#"console.log("🍎x".replace("x", (_, i) => i));"#), "🍎2");
+}
+
+#[test]
+fn flat_accepts_arguments_and_skips_holes() {
+    assert_eq!(
+        eval_console(r#"function collect() { return Array.prototype.flat.call(arguments); }
+            const list = {0: "inner", length: 1};
+            const out = collect(list, ["a", , "b"]);
+            console.log(out.length, out[0] === list, out[1], out[2]);"#),
+        "3 true a b"
+    );
+    assert_eq!(eval_console("console.log([1,[2,[3]]].flat(Infinity).join('-'));"), "1-2-3");
+}
+
+#[test]
+fn bitwise_coerces_array_masks_and_wraps_signed_values() {
+    assert_eq!(
+        eval_console("console.log(3 & [-1], 3 & [2], +[3], Number([4]), -1 >>> 1, 0xFFFFFFFF | 0);"),
+        "3 2 3 4 2147483647 -1"
+    );
+    assert_eq!(
+        eval_console("let a=[]; a.push(a); console.log(Number(a), [2,3] | 7, ~[1]);"),
+        "0 7 -2"
+    );
+    assert_eq!(
+        eval_console(r#"let order = "";
+            const mask = x => ({valueOf(){ order+=x; return 3; }});
+            console.log(mask("a") & mask("b"), order);"#),
+        "3 ab"
+    );
+}
+
+#[test]
+fn escaped_closures_keep_their_lexical_block_slots() {
+    assert_eq!(
+        eval_console(r#"function collect() {
+            const work = [];
+            for (let i=0; i<3; ++i) {
+                const state = {value:i};
+                let item = state;
+                work.push(() => item.value);
+            }
+            { const one = "a", two = "b", three = "c"; }
+            return work.map(fn=>fn()).join(",");
+        }
+        console.log(collect());"#),
+        "0,1,2"
+    );
+    assert_eq!(
+        eval_console(r#"const work = [];
+            for (const [i] of [[1], [2], [3]]) { work.push(() => i); }
+            console.log(work.map(fn=>fn()).join(","));"#),
+        "1,2,3"
+    );
+}
+
+#[test]
+fn postfix_property_returns_the_previous_numeric_value() {
+    assert_eq!(
+        eval_console(r#"function flush(){} flush.count = 0;
+            const obj = {n:"7"}, list = ["4"]; let calls = 0;
+            const old = obj.n++;
+            console.log(!flush.count++, flush.count, typeof old, old, obj.n, list[calls++]--, list[0], calls);"#),
+        "true 1 number 7 8 4 3 1"
+    );
+    assert_eq!(
+        eval_console(r#"let reads=0, writes=0, value=9;
+            const object = { get n(){reads++;return value;}, set n(v){writes++;value=v;} };
+            console.log(object.n--, ++object.n, reads, writes);"#),
+        "9 9 2 2"
+    );
+}
+
+#[test]
 fn regexp_exec() {
     assert_eq!(
         eval_console("let re = /([0-9]+)/; let m = re.exec('abc123'); console.log(m[1]);"),
@@ -2267,9 +2399,7 @@ fn di_container_minified_return_super() {
 
 #[test]
 fn async_promise_then_microtask_ordering() {
-    // Promise .then callbacks on already-resolved promises execute their
-    // reactions immediately (they are enqueued and drained within the
-    // same script turn for settled promises).  Verify ordering.
+    // Settled Promise reactions run in FIFO order after the script.
     let mut engine = JsEngine::new();
     engine.set_step_limit(1_000_000);
     engine.eval(
@@ -2282,14 +2412,18 @@ fn async_promise_then_microtask_ordering() {
     "#,
     );
     let result = engine.eval("log.join(',')");
-    // Microtasks run during execute() — the exact interleaving depends
-    // on whether reactions are enqueued or run inline.  The key invariant
-    // is that ALL four entries are present.
-    let s = result.to_js_string();
-    assert!(s.contains("sync1"), "missing sync1: {}", s);
-    assert!(s.contains("sync2"), "missing sync2: {}", s);
-    assert!(s.contains("micro1"), "missing micro1: {}", s);
-    assert!(s.contains("micro2"), "missing micro2: {}", s);
+    assert_eq!(result.to_js_string(), "sync1,sync2,micro1,micro2");
+}
+
+/// Evaluate the synchronous observation, then check the result after
+/// execute() has performed the Promise job checkpoint. Reading the last
+/// expression of the same script can only observe the synchronous value.
+fn promise_result(code: &str, expression: &str, before: &str) -> String {
+    let mut engine = JsEngine::new();
+    engine.set_step_limit(1_000_000);
+    assert_eq!(engine.eval(code).to_js_string(), before);
+    assert!(engine.last_exception().is_none());
+    engine.eval(expression).to_js_string()
 }
 
 #[test]
@@ -2314,14 +2448,16 @@ fn async_promise_then_chain() {
 fn async_promise_resolve_then_catch() {
     // .catch on a fulfilled promise should not fire.
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "none";
         Promise.resolve(42)
             .then(v => { out = "ok:" + v; })
             .catch(e => { out = "err:" + e; });
         out
-    "#
+    "#,
+            "out",
+            "none",
         ),
         "ok:42"
     );
@@ -2330,14 +2466,16 @@ fn async_promise_resolve_then_catch() {
 #[test]
 fn async_promise_reject_catch() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "none";
         Promise.reject("fail")
             .then(v => { out = "ok:" + v; })
             .catch(e => { out = "err:" + e; });
         out
-    "#
+    "#,
+            "out",
+            "none",
         ),
         "err:fail"
     );
@@ -2346,14 +2484,16 @@ fn async_promise_reject_catch() {
 #[test]
 fn async_promise_finally_runs_on_resolve() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = [];
         Promise.resolve(1)
             .then(v => out.push("then:" + v))
             .finally(() => out.push("finally"));
         out.join(",")
-    "#
+    "#,
+            r#"out.join(",")"#,
+            "",
         ),
         "then:1,finally"
     );
@@ -2362,7 +2502,7 @@ fn async_promise_finally_runs_on_resolve() {
 #[test]
 fn async_promise_all() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         Promise.all([
@@ -2371,17 +2511,21 @@ fn async_promise_all() {
             Promise.resolve(3)
         ]).then(arr => { out = arr.join("+"); });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "1+2+3"
     );
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         Promise.all(new Set([Promise.resolve(4), 5])).then(arr => { out = arr.join("+"); });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "4+5"
     );
@@ -2390,7 +2534,7 @@ fn async_promise_all() {
 #[test]
 fn async_promise_all_with_reject() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         Promise.all([
@@ -2399,7 +2543,9 @@ fn async_promise_all_with_reject() {
             Promise.resolve(3)
         ]).catch(e => { out = "err:" + e; });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "err:bad"
     );
@@ -2408,7 +2554,7 @@ fn async_promise_all_with_reject() {
 #[test]
 fn async_promise_race() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         Promise.race([
@@ -2416,7 +2562,9 @@ fn async_promise_race() {
             Promise.resolve("second")
         ]).then(v => { out = v; });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "first"
     );
@@ -2425,7 +2573,7 @@ fn async_promise_race() {
 #[test]
 fn async_promise_any() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         Promise.any([
@@ -2434,7 +2582,9 @@ fn async_promise_any() {
             Promise.reject("c")
         ]).then(v => { out = v; });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "b"
     );
@@ -2443,7 +2593,7 @@ fn async_promise_any() {
 #[test]
 fn async_promise_all_settled() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         Promise.allSettled([
@@ -2454,7 +2604,9 @@ fn async_promise_all_settled() {
             out = results.map(r => r.status).join(",");
         });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "fulfilled,rejected,fulfilled"
     );
@@ -2620,7 +2772,7 @@ fn async_run_event_loop() {
 fn async_nested_promise_then() {
     // Nested .then chains should resolve correctly.
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         Promise.resolve(1).then(v => {
@@ -2629,7 +2781,9 @@ fn async_nested_promise_then() {
             out = "result:" + v;
         });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "result:11"
     );
@@ -2639,7 +2793,7 @@ fn async_nested_promise_then() {
 fn async_promise_constructor_with_async_resolve() {
     // new Promise where resolve is called after some synchronous work.
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         const p = new Promise((resolve, reject) => {
@@ -2649,7 +2803,9 @@ fn async_promise_constructor_with_async_resolve() {
         });
         p.then(v => { out = "sum:" + v; });
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "sum:45"
     );
@@ -3005,7 +3161,8 @@ fn bigint_mixed_type_error() {
 
 #[test]
 fn bigint_to_string() {
-    assert_eq!(eval_str("String(42n)"), "42n");
+    assert_eq!(eval_str("String(42n)"), "42");
+    assert_eq!(eval_str("[-2n,0n,42n].join(',')"), "-2,0,42");
 }
 
 #[test]
@@ -3289,4 +3446,329 @@ fn date_utc_instance_methods_alias_utc_only_runtime() {
 #[test]
 fn date_get_timezone_offset() {
     assert_eq!(eval_str("new Date().getTimezoneOffset()"), "0");
+}
+
+#[test]
+fn cached_property_observes_intermediate_prototype_and_getter() {
+    assert_eq!(
+        eval_str(r#"
+            function read(value) { return value.key; }
+            var base = {key: 1}, middle = Object.create(base), leaf = Object.create(middle);
+            var results = [read(leaf), read(leaf)];
+            middle.key = 2;
+            results.push(read(leaf));
+            Object.defineProperty(middle, "key", { configurable: true, get: function(){return 3;} });
+            results.push(read(leaf));
+            delete middle.key;
+            results.push(read(leaf));
+            results.join(",")
+        "#),
+        "1,1,2,3,1"
+    );
+}
+
+#[test]
+fn suspended_generators_do_not_share_slots_or_revive_after_completion() {
+    let mut left = JsEngine::new();
+    let mut right = JsEngine::new();
+    let script = "function* values(n) { yield n; return n + 1; } var iter = values(start);";
+    left.eval(&format!("var start = 10; {script}"));
+    right.eval(&format!("var start = 20; {script}"));
+    assert_eq!(left.eval("iter.next().value").to_number(), 10.);
+    assert_eq!(right.eval("iter.next().value").to_number(), 20.);
+    assert_eq!(left.eval("iter.next().value").to_number(), 11.);
+    assert_eq!(right.eval("iter.next().value").to_number(), 21.);
+    assert_eq!(left.eval("var fresh = values(30); iter.next().done").to_js_string(), "true");
+    assert_eq!(left.eval("fresh.next().value").to_number(), 30.);
+}
+
+#[test]
+fn nested_for_in_and_for_of_keep_their_own_iterator() {
+    assert_eq!(
+        eval_str(
+            r#"
+            (function () {
+                const seen = [];
+                for (const outer of [1,2]) {
+                    for (const key in {a:1, b:2}) {
+                        for (const flag of [0,1]) seen.push(outer+key+flag);
+                    }
+                    if (outer === 1) continue;
+                    seen.push('end');
+                }
+                return seen.join(',');
+            })()
+            "#
+        ),
+        "1a0,1a1,1b0,1b1,2a0,2a1,2b0,2b1,end"
+    );
+}
+
+#[test]
+fn iterator_return_only_runs_on_early_exit() {
+    assert_eq!(
+        eval_str(
+            r#"
+            let closed = 0;
+            const source = {
+                [Symbol.iterator]() {
+                    let i = 0;
+                    return {
+                        next() { return {value:i, done:i++ > 0}; },
+                        return() { ++closed; return {done:true}; }
+                    };
+                }
+            };
+            for (const a of source) {
+                for (const b of source) break;
+            }
+            closed
+            "#
+        ),
+        "1"
+    );
+}
+
+#[test]
+fn hoisted_var_keeps_prior_assignment_and_parameter() {
+    assert_eq!(
+        eval_str(
+            r#"
+            var first = 'A';
+            var first;
+            (function (second) {
+                const read = () => first + second + third;
+                third = 'C';
+                var second, third;
+                var absent;
+                return read() + ':' + typeof absent;
+            })('B')
+            "#
+        ),
+        "ABC:undefined"
+    );
+}
+
+#[test]
+fn extra_arguments_do_not_initialize_body_locals() {
+    assert_eq!(
+        eval_str(
+            r#"
+            function build(a, b = 2, c) {
+                var key;
+                return [build.length, a, b, c, arguments.length, typeof key].join(',');
+            }
+            function Box() { var unset; this.result = typeof unset; }
+            function list(a, ...tail) { var extra; return tail.join('') + typeof extra; }
+            [
+                build(1, 4, 3, 5, 6),
+                build.apply(null, [1, undefined, 3, 5, 6]),
+                new Box(1, 2).result,
+                list(1, 2, 3, 4, 5)
+            ].join('|')
+            "#
+        ),
+        "1,1,4,3,5,undefined|1,1,2,3,5,undefined|undefined|2345undefined"
+    );
+}
+
+#[test]
+fn explicit_receiver_tags_and_rebinding() {
+    assert_eq!(
+        eval_str(
+            r#"
+            const tag = Object.prototype.toString;
+            [null, undefined, true, "text", 7, 1n, Symbol(), {}, []]
+              .map(v => tag.call(v)).join(',')
+            "#
+        ),
+        "[object Null],[object Undefined],[object Boolean],[object String],[object Number],[object BigInt],[object Symbol],[object Object],[object Array]"
+    );
+    assert_eq!(
+        eval_str(
+            r#"
+            const owner = { label: 'a', capture() { return () => this.label; } };
+            const read = owner.capture().bind({label:'wrong'});
+            function add(x,y,z) { return this.label + x + y + z; }
+            const result = add.bind(owner, 'b').bind({label:'wrong'}, 'c');
+            read() + result('d') + result.length
+            "#
+        ),
+        "aabcd1"
+    );
+}
+
+#[test]
+fn function_constructor_converts_custom_source_in_order() {
+    assert_eq!(
+        eval_str(
+            r#"
+            const seen = [];
+            const part = s => ({toString(){ seen.push(s); return s; }});
+            const fn = new Function(part('x'), part('return x + 1'));
+            seen.join('/') + '=' + fn(4)
+            "#
+        ),
+        "x/return x + 1=5"
+    );
+}
+
+#[test]
+fn implicit_function_prototypes_preserve_identity() {
+    assert_eq!(
+        eval_str(
+            r#"
+            function A() {}
+            function B() {}
+            function C() {}
+            const a = new A();
+            const p = Object.getOwnPropertyDescriptor(B, "prototype");
+            const q = Object.getOwnPropertyDescriptors(C).prototype;
+            [a instanceof A, a instanceof Object, a.constructor === A,
+             p.value === B.prototype, p.value.constructor === B,
+             q.value === C.prototype, q.value.constructor === C,
+             (() => {}).prototype === undefined].every(Boolean)
+            "#
+        ),
+        "true"
+    );
+}
+
+#[test]
+fn own_property_reflection_uses_proxy_descriptor_traps() {
+    assert_eq!(
+        eval_str(
+            r#"
+            const source = {todos:[], hidden:1};
+            const p = new Proxy(source, {
+                getOwnPropertyDescriptor(t,k) {
+                    if (k !== 'hidden') return Object.getOwnPropertyDescriptor(t, k);
+                }
+            });
+            const outer = new Proxy(p, {});
+            [
+              Object.prototype.hasOwnProperty.call(outer, 'todos'),
+              Object.hasOwn(p, 'hidden'),
+              Object.keys(p).join(','),
+              Object.getOwnPropertyDescriptor(outer, 'todos').value === source.todos
+            ].join('/')
+            "#
+        ),
+        "true/false/todos/true"
+    );
+}
+
+#[test]
+fn derived_constructors_inherit_static_methods_and_accessors() {
+    assert_eq!(
+        eval_str(
+            r#"
+            class Base {
+                static install(k) {
+                    Object.defineProperty(this.prototype,k,{get(){return 'found'}});
+                }
+                static get label() { return this.name; }
+                static set label(s) { this.text = s; }
+            }
+            class Middle extends Base {}
+            class Leaf extends Middle {}
+            Leaf.prototype.constructor.install('key');
+            Leaf.label = 'ok';
+            [
+                Object.getPrototypeOf(Leaf) === Middle,
+                Leaf.label, Leaf.text, typeof Base.text, new Leaf().key, typeof new Base().key
+            ].join('/')
+            "#
+        ),
+        "true/Leaf/ok/undefined/found/undefined"
+    );
+}
+
+#[test]
+fn template_tag_receives_a_site_specific_frozen_array() {
+    assert_eq!(
+        eval_str(
+            r#"
+            const owner = { read(s, n) { return [this === owner, s, n]; } };
+            function show(n) { return owner.read`line\n${n}end`; }
+            const a = show(1), b = show(2), c = owner['read']`line\n${3}end`;
+            [a[0], a[1] === b[1], a[1] !== c[1], a[1][0] === 'line\n',
+             a[1].raw[0] === 'line\\n', Object.isFrozen(a[1]), Object.isFrozen(a[1].raw),
+             !Object.getOwnPropertyDescriptor(a[1], 'raw').enumerable, c[0], b[2] === 2].every(Boolean)
+            "#
+        ),
+        "true"
+    );
+}
+
+#[test]
+fn static_blocks_use_the_constructor_and_the_inner_class_binding() {
+    assert_eq!(
+        eval_str(
+            r#"
+            (function () {
+                class Item {
+                    static { const key = "a"; this.id = key; }
+                    static { const key = "b"; Item.id += key; }
+                    constructor() { this.saved = Item.id; }
+                }
+                const original = Item;
+                Item = null;
+                return new original().saved;
+            })()
+            "#
+        ),
+        "ab"
+    );
+}
+
+#[test]
+fn optional_method_calls_preserve_the_receiver_and_skip_arguments() {
+    assert_eq!(
+        eval_str(
+            r#"
+            let side = 0;
+            const target = { value: 7, read(a) { return this.value + a; } };
+            const missing = null;
+            [
+                target.read?.(1), target?.read?.(2), target['read']?.(3),
+                target?.['read']?.(...[4]), target.absent?.(side++),
+                missing?.[side++]?.(side++), side
+            ].join('/')
+            "#
+        ),
+        "8/9/10/11///0"
+    );
+}
+
+#[test]
+fn number_decimal_notation_and_rounding() {
+    assert_eq!(
+        eval_str("[(0.784).toPrecision(3), (0.019).toPrecision(2), (0.000001).toPrecision(3), (0.0000001).toPrecision(2)].join(',')"),
+        "0.784,0.019,0.00000100,1.0e-7"
+    );
+    assert_eq!(
+        eval_str("[(9.99).toPrecision(2), (999).toPrecision(2), (25).toPrecision(1), (250).toExponential(0), (-1.25).toFixed(1), (-0.001).toFixed(1), (-0).toFixed(1)].join(',')"),
+        "10,1.0e+3,3e+1,3e+2,-1.3,-0.0,0.0"
+    );
+    assert_eq!(
+        eval_str("[(1.25).toExponential(1), (0.125).toPrecision(2), (1.005).toFixed(2), (0.1).toFixed(20), (1).toPrecision(100).length].join(',')"),
+        "1.3e+0,0.13,1.00,0.10000000000000000555,101"
+    );
+    assert_eq!(
+        eval_str("[(1).toExponential(), (12).toFixed(NaN), (Infinity).toPrecision(0), (NaN).toExponential(101)].join(',')"),
+        "1e+0,12,Infinity,NaN"
+    );
+}
+
+#[test]
+fn number_decimal_roundtrip_and_powers() {
+    assert_eq!(
+        eval_str("[String(0.1+0.2),String(0.975),String(0.95),String(5e-324),String(1e309)].join(',')"),
+        "0.30000000000000004,0.975,0.95,5e-324,Infinity"
+    );
+    assert_eq!(
+        eval_str("[(622305766198563.25).toExponential(),Math.pow(400,0.5),Math.sqrt(4)].join(',')"),
+        "6.223057661985632e+14,20,2"
+    );
 }

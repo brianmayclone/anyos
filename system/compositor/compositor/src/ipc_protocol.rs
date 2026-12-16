@@ -26,6 +26,9 @@ pub const CMD_PRESENT: u32 = 0x1003;
 /// Set window title (packed ASCII): [CMD, window_id, chars[0..3], chars[4..7], chars[8..11]]
 /// Up to 12 ASCII characters, null-terminated.
 pub const CMD_SET_TITLE: u32 = 0x1004;
+/// UTF-8 title chunk: [CMD, window_id, (total_bytes << 16) | offset, data0, data1].
+/// Little endian, up to 256 bytes. An offset of zero starts a new title.
+pub const CMD_TITLE_PART: u32 = 0x1037;
 
 /// Move a window: [CMD, window_id, owner_tid, x (as i32), y (as i32)]
 pub const CMD_MOVE_WINDOW: u32 = 0x1005;
@@ -71,6 +74,10 @@ pub const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
 /// content_x/content_y are the screen coordinates of the window's content area top-left.
 pub const RESP_WINDOW_POS: u32 = 0x2006;
 
+/// [RESP, app_tid, icon_id, shm_id, accepted]. Sent after the compositor
+/// releases its temporary mapping when the client requests acknowledgement.
+pub const RESP_STATUS_ICON: u32 = 0x2007;
+
 // ── Compositor → App Input Events ────────────────────────────────────────────
 
 /// Key down: [EVT, window_id, scancode, char_code, modifiers]
@@ -103,7 +110,7 @@ pub const EVT_WINDOW_CLOSE: u32 = 0x3007;
 pub const CMD_SET_MENU: u32 = 0x1006;
 
 /// Register a status icon in the menubar.
-/// [CMD, app_tid, icon_id, shm_id, 0]
+/// [CMD, app_tid, icon_id, shm_id, request_ack]
 /// SHM contains 16x16 ARGB pixel data (16*16*4 = 1024 bytes).
 pub const CMD_ADD_STATUS_ICON: u32 = 0x1007;
 
@@ -277,6 +284,10 @@ pub const CMD_GET_CURSOR_POS: u32 = 0x1035;
 /// [CMD, visible (0=hide, 1=show), requester_tid, 0, 0]
 pub const CMD_SET_MENUBAR_VISIBLE: u32 = 0x1036;
 
+/// [CMD, dock_tid, edge (bottom/left/right), logical inset, 0].
+/// A hidden dock releases its reservation by setting the inset to zero.
+pub const CMD_SET_DOCK_AREA: u32 = 0x1038;
+
 // ── Compositor → App: Notification Events ────────────────────────────────
 
 /// Notification clicked by user: [EVT, notification_id, sender_tid, 0, 0]
@@ -310,6 +321,11 @@ pub const EVT_STATUS_ICON_CLICK: u32 = 0x3009;
 
 /// Mouse move: [EVT, window_id, local_x, local_y, 0]
 pub const EVT_MOUSE_MOVE: u32 = 0x300A;
+
+/// High bit of the last payload word on captured motion, button and
+/// scroll events. Motion carries signed dx/dy instead of screen positions.
+pub const POINTER_LOCKED: u32 = 1 << 31;
+
 
 /// Frame acknowledgment: [EVT, window_id, 0, 0, 0]
 /// Sent by the render thread after compositing a window's content to screen

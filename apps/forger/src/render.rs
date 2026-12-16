@@ -1,5 +1,6 @@
 extern crate alloc;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
@@ -24,157 +25,21 @@ fn mat4_identity() -> Mat4 {
 const DAY_CYCLE_MS: u32 = 10 * 60 * 1000;
 const SUN_VISIBLE_SIZE: f32 = 0.9985;
 const SUN_HIDDEN_SIZE: f32 = 2.0;
-const SHADOW_WORLD_CENTER_Y: f32 = 64.0;
 
 // ---------------------------------------------------------------------------
 // Shaders
 // ---------------------------------------------------------------------------
 
-const VS_BLOCK: &str = "attribute vec3 aPosition;
-attribute vec2 aTexCoord;
-attribute float aLight;
-attribute vec3 aNormal;
-attribute float aTranslucency;
-uniform mat4 uMVP;
-uniform mat4 uLightMVP;
-uniform float uSunBrightness;
-uniform vec3 uSunDir;
-varying vec2 vTexCoord;
-varying float vLighting;
-varying float vDist;
-varying vec4 vShadowCoord;
-varying float vTranslucency;
-void main() {
-    vec4 worldPos = vec4(aPosition, 1.0);
-    gl_Position = uMVP * worldPos;
-    vTexCoord = aTexCoord;
-    vec3 normal = normalize(aNormal);
-    vec3 sunDir = normalize(uSunDir);
-    float sunDiffuse = max(dot(normal, sunDir), 0.0);
-    float sunBack = max(dot(-normal, sunDir), 0.0);
-    float ambient = mix(0.24, 0.52, uSunBrightness) + aTranslucency * 0.10;
-    float sunTerm = mix(0.08, 0.95, uSunBrightness) * sunDiffuse;
-    float transmit = mix(0.04, 0.42, uSunBrightness) * sunBack * aTranslucency;
-    vLighting = clamp((ambient + sunTerm + transmit) * aLight, 0.08, 1.25);
-    vDist = gl_Position.w;
-    vShadowCoord = uLightMVP * worldPos;
-    vTranslucency = aTranslucency;
-}
-";
-
-const FS_BLOCK: &str = "varying vec2 vTexCoord;
-varying float vLighting;
-varying float vDist;
-varying vec4 vShadowCoord;
-varying float vTranslucency;
-uniform sampler2D uTexture;
-uniform sampler2D uShadowMap;
-uniform vec3 uFogColor;
-uniform float uFogStart;
-uniform float uFogEnd;
-uniform vec2 uShadowTexelSize;
-uniform float uShadowStrength;
-void main() {
-    vec4 tex = texture2D(uTexture, vTexCoord);
-    float visibility = 1.0;
-    if (uShadowStrength > 0.001) {
-        vec3 shadowNdc = vShadowCoord.xyz / max(vShadowCoord.w, 0.0001);
-        vec2 shadowUv = vec2(
-            shadowNdc.x * 0.5 + 0.5,
-            0.5 - shadowNdc.y * 0.5
-        );
-        float shadowDepth = shadowNdc.z * 0.5 + 0.5;
-        if (shadowUv.x >= 0.0 && shadowUv.x <= 1.0 &&
-            shadowUv.y >= 0.0 && shadowUv.y <= 1.0 &&
-            shadowDepth >= 0.0 && shadowDepth <= 1.0) {
-            float cmpDepth = shadowDepth - 0.0014;
-            vec2 sx = vec2(uShadowTexelSize.x, 0.0);
-            vec2 sy = vec2(0.0, uShadowTexelSize.y);
-            float lit = 0.0;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv).r ? 1.0 : 0.0) * 0.36;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sx).r ? 1.0 : 0.0) * 0.16;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sx).r ? 1.0 : 0.0) * 0.16;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv - sy).r ? 1.0 : 0.0) * 0.16;
-            lit += (cmpDepth <= texture2D(uShadowMap, shadowUv + sy).r ? 1.0 : 0.0) * 0.16;
-            float shadow_blocking = 1.0 - vTranslucency * 0.55;
-            visibility = 1.0 - uShadowStrength * shadow_blocking * (1.0 - lit);
-        }
-    }
-    vec3 color = tex.rgb * vLighting * visibility;
-    float t = clamp((vDist - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
-    color = mix(color, uFogColor, t);
-    gl_FragColor = vec4(color, 1.0);
-}
-";
-
-const VS_SHADOW: &str = "attribute vec3 aPosition;
-uniform mat4 uLightMVP;
-void main() {
-    gl_Position = uLightMVP * vec4(aPosition, 1.0);
-}
-";
-
-const FS_SHADOW: &str = "void main() {
-    gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
-}
-";
-
-const VS_SKY: &str = "attribute vec2 aPosition;
-varying vec2 vPos;
-void main() {
-    vPos = aPosition;
-    gl_Position = vec4(aPosition, 0.999, 1.0);
-}
-";
-
-const FS_SKY: &str =
-"varying vec2 vPos;
-uniform vec3 uSkyTop;
-uniform vec3 uSkyHorizon;
-uniform vec3 uSkyBottom;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform float uSunSize;
-uniform float uSunOpacity;
-uniform vec3 uCamFwd;
-uniform vec3 uCamRight;
-uniform vec3 uCamUp;
-uniform float uTanHalfFov;
-uniform float uAspect;
-void main() {
-    vec3 ray = normalize(uCamFwd
-        + vPos.x * uCamRight * uTanHalfFov * uAspect
-        + vPos.y * uCamUp * uTanHalfFov);
-
-    float elevation = ray.y;
-
-    // Branchless sky gradient:
-    // t_up = elevation clamped to [0,1] scaled by 2.5 → above horizon blend
-    // t_down = -elevation clamped to [0,1] scaled by 4.0 → below horizon blend
-    float t_up = clamp(elevation * 2.5, 0.0, 1.0);
-    float t_down = clamp(-elevation * 4.0, 0.0, 1.0);
-    // When elevation > 0: t_up > 0, t_down = 0 → mix toward top
-    // When elevation < 0: t_up = 0, t_down > 0 → mix toward bottom
-    vec3 color = mix(uSkyHorizon, uSkyTop, t_up);
-    color = mix(color, uSkyBottom, t_down);
-
-    // Branchless sun disc + glow
-    float sun_dot = dot(ray, uSunDir);
-    float sun_t = clamp((sun_dot - uSunSize) / (1.0 - uSunSize + 0.001) * 3.0, 0.0, 1.0) * uSunOpacity;
-    color = mix(color, uSunColor, sun_t);
-    float glow_size = uSunSize - 0.04;
-    float glow_t = clamp((sun_dot - glow_size) / (1.0 - glow_size + 0.001), 0.0, 1.0) * uSunOpacity;
-    color = mix(color, uSunColor, glow_t * glow_t * 0.4);
-
-    gl_FragColor = vec4(color, 1.0);
-}
-";
+mod shaders;
+mod surface;
+use shaders::*;
 
 // ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
 
 pub struct Renderer {
+    raytrace_enabled: bool,
     pub block_program: u32,
     pub sky_program: u32,
     pub shadow_program: u32,
@@ -200,13 +65,11 @@ pub struct Renderer {
     pub u_shadow_pass_light_mvp: i32,
     pub a_shadow_position: i32,
     // Sky shader locations
-    pub u_sky_top: i32,
-    pub u_sky_horizon: i32,
-    pub u_sky_bottom: i32,
-    pub u_sun_dir: i32,
-    pub u_sun_color: i32,
-    pub u_sun_size: i32,
-    pub u_sun_opacity: i32,
+    sky: Atmosphere,
+    water: [Water; 2],
+    clouds: u32,
+    surface: SurfaceMap,
+    white: u32,
     pub u_cam_fwd: i32,
     pub u_cam_right: i32,
     pub u_cam_up: i32,
@@ -223,6 +86,7 @@ pub struct Renderer {
     pub target_fog_distance: f32,
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
+    shadow_cache: Option<(u32, [f32; 3], f32, Mat4)>,
 }
 
 struct SunState {
@@ -237,6 +101,156 @@ struct SunState {
     visible_opacity: f32,
 }
 
+struct Atmosphere {
+    top: i32,
+    horizon: i32,
+    bottom: i32,
+    dir: i32,
+    color: i32,
+    size: i32,
+    opacity: i32,
+    eye: i32,
+    phase: i32,
+    clouds: i32,
+}
+
+impl Atmosphere {
+    fn new(program: u32) -> Self {
+        let loc = |name| gl::get_uniform_location(program, name);
+        Self {
+            top: loc("uSkyTop"),
+            horizon: loc("uSkyHorizon"),
+            bottom: loc("uSkyBottom"),
+            dir: loc("uSunDir"),
+            color: loc("uSunColor"),
+            size: loc("uSunSize"),
+            opacity: loc("uSunOpacity"),
+            eye: loc("uEye"),
+            phase: loc("uPhase"),
+            clouds: loc("uClouds"),
+        }
+    }
+
+    fn set(&self, sun: &SunState, eye: [f32; 3], phase: f32, texture: u32) {
+        for (loc, rgb) in [
+            (self.top, sun.sky_top),
+            (self.horizon, sun.sky_horizon),
+            (self.bottom, sun.sky_bottom),
+            (self.dir, sun.dir),
+            (self.color, sun.color),
+            (self.eye, eye),
+        ] {
+            gl::uniform3f(loc, rgb[0], rgb[1], rgb[2]);
+        }
+        gl::uniform1f(self.size, sun.visible_size);
+        gl::uniform1f(self.opacity, sun.visible_opacity);
+        gl::uniform1f(self.phase, phase);
+        gl::active_texture(gl::GL_TEXTURE0);
+        gl::bind_texture(gl::GL_TEXTURE_2D, texture);
+        gl::uniform1i(self.clouds, 0);
+    }
+}
+
+struct Water {
+    program: u32,
+    sky: Atmosphere,
+    mvp: i32,
+    fog: i32,
+    brightness: i32,
+    terrain: i32,
+    offset: i32,
+}
+
+impl Water {
+    fn new(fragment: &str) -> Self {
+        let program = compile_program(VS_WATER, fragment);
+        Self {
+            program,
+            sky: Atmosphere::new(program),
+            mvp: gl::get_uniform_location(program, "uMVP"),
+            fog: gl::get_uniform_location(program, "uFog"),
+            brightness: gl::get_uniform_location(program, "uBrightness"),
+            terrain: gl::get_uniform_location(program, "uTerrain"),
+            offset: gl::get_uniform_location(program, "uOffset"),
+        }
+    }
+}
+
+/// Reflection rays only need the nearest few chunks. Store one top surface
+/// per voxel column and update the texture when chunks change, not per frame.
+struct SurfaceMap {
+    chunks: BTreeMap<(i32, i32), Box<[[u8; 4]; 256]>>,
+    origin: Option<(i32, i32)>,
+    texture: u32,
+}
+
+impl SurfaceMap {
+    fn invalidate_chunk(&mut self, cx: i32, cz: i32) {
+        if self.origin.is_some_and(|(x, z)| {
+            (x..x + 8).contains(&cx) && (z..z + 8).contains(&cz)
+        }) {
+            self.origin = None;
+        }
+    }
+
+    fn bind(&mut self, water: &Water, x: f32, z: f32) {
+        let ox = gl::floor(x / 16.0) as i32 - 4;
+        let oz = gl::floor(z / 16.0) as i32 - 4;
+        gl::active_texture(gl::GL_TEXTURE0 + 1);
+        gl::bind_texture(gl::GL_TEXTURE_2D, self.texture);
+        if self.origin != Some((ox, oz)) {
+            let mut pixels = alloc::vec![[0u8; 4]; surface::SIZE * surface::SIZE];
+            for cz in 0..8 {
+                for cx in 0..8 {
+                    if let Some(tile) = self.chunks.get(&(ox + cx, oz + cz)) {
+                        for y in 0..16 {
+                            let offset = (cz as usize * 16 + y) * surface::SIZE + cx as usize * 16;
+                            pixels[offset..offset + 16].copy_from_slice(&tile[y * 16..y * 16 + 16]);
+                        }
+                    }
+                }
+            }
+            surface::encode_clearance(&mut pixels);
+            gl::tex_image_2d(
+                gl::GL_TEXTURE_2D,
+                0,
+                gl::GL_RGBA as i32,
+                surface::SIZE as i32,
+                surface::SIZE as i32,
+                0,
+                gl::GL_RGBA,
+                gl::GL_UNSIGNED_BYTE,
+                pixels.as_flattened(),
+            );
+            self.origin = Some((ox, oz));
+        }
+        gl::uniform1i(water.terrain, 1);
+        gl::uniform2f(water.offset, (ox * 16) as f32, (oz * 16) as f32);
+        gl::active_texture(gl::GL_TEXTURE0);
+    }
+}
+
+fn texture(width: u32, height: u32, pixels: &[u8], filter: u32) -> u32 {
+    let mut ids = [0];
+    gl::gen_textures(1, &mut ids);
+    gl::bind_texture(gl::GL_TEXTURE_2D, ids[0]);
+    for key in [gl::GL_TEXTURE_MIN_FILTER, gl::GL_TEXTURE_MAG_FILTER] {
+        gl::tex_parameteri(gl::GL_TEXTURE_2D, key, filter as i32);
+    }
+    gl::tex_image_2d(
+        gl::GL_TEXTURE_2D,
+        0,
+        gl::GL_RGBA as i32,
+        width as i32,
+        height as i32,
+        0,
+        gl::GL_RGBA,
+        gl::GL_UNSIGNED_BYTE,
+        pixels,
+    );
+    ids[0]
+}
+
 pub struct SunDebugInfo {
     pub day_progress: f32,
     pub hour: u32,
@@ -246,6 +260,25 @@ pub struct SunDebugInfo {
 }
 
 impl Renderer {
+    pub fn reflections_available(&self) -> bool {
+        self.surface.texture != 0 && gl::get_program_link_status(self.water[1].program)
+    }
+
+    pub fn set_reflections(&mut self, enabled: bool) -> bool {
+        self.raytrace_enabled = enabled && self.reflections_available();
+        if enabled {
+            let path = if !self.raytrace_enabled {
+                "unavailable, using plain water"
+            } else if gl::get_hw_backend() {
+                "driver fragment shader"
+            } else {
+                "CPU fragment shader"
+            };
+            anyos_std::println!("forger: water reflections via {}", path);
+        }
+        self.raytrace_enabled
+    }
+
     pub fn init(atlas_data: &[u8], atlas_w: u32, atlas_h: u32) -> Self {
         // -- Block shader program --
         let block_program = compile_program(VS_BLOCK, FS_BLOCK);
@@ -254,33 +287,18 @@ impl Renderer {
         let sky_program = compile_program(VS_SKY, FS_SKY);
         let shadow_program = compile_program(VS_SHADOW, FS_SHADOW);
 
-        // -- Atlas texture --
-        let mut tex_ids = [0u32; 1];
-        gl::gen_textures(1, &mut tex_ids);
-        let atlas_tex = tex_ids[0];
-        gl::bind_texture(gl::GL_TEXTURE_2D, atlas_tex);
-        gl::tex_parameteri(
-            gl::GL_TEXTURE_2D,
-            gl::GL_TEXTURE_MIN_FILTER,
-            gl::GL_NEAREST as i32,
+        let water = [Water::new(FS_WATER), Water::new(FS_REFLECT)];
+        let resolution = crate::textures::CLOUD_SIZE as u32;
+        let clouds = texture(
+            resolution,
+            resolution,
+            &crate::textures::cloud_density(),
+            gl::GL_LINEAR,
         );
-        gl::tex_parameteri(
-            gl::GL_TEXTURE_2D,
-            gl::GL_TEXTURE_MAG_FILTER,
-            gl::GL_NEAREST as i32,
-        );
-        gl::tex_image_2d(
-            gl::GL_TEXTURE_2D,
-            0,
-            gl::GL_RGBA as i32,
-            atlas_w as i32,
-            atlas_h as i32,
-            0,
-            gl::GL_RGBA,
-            gl::GL_UNSIGNED_BYTE,
-            atlas_data,
-        );
-        gl::generate_mipmap(gl::GL_TEXTURE_2D);
+        // If-conversion can sample a disabled shadow branch. Always bind a
+        // valid, fully lit depth value, including on the very first frame.
+        let white = texture(1, 1, &[255; 4], gl::GL_NEAREST);
+        let atlas_tex = texture(atlas_w, atlas_h, atlas_data, gl::GL_NEAREST);
 
         // -- Sky quad VBO --
         let sky_verts: [f32; 12] = [
@@ -313,13 +331,7 @@ impl Renderer {
         let u_shadow_pass_light_mvp = gl::get_uniform_location(shadow_program, "uLightMVP");
         let a_shadow_position = gl::get_attrib_location(shadow_program, "aPosition");
 
-        let u_sky_top = gl::get_uniform_location(sky_program, "uSkyTop");
-        let u_sky_horizon = gl::get_uniform_location(sky_program, "uSkyHorizon");
-        let u_sky_bottom = gl::get_uniform_location(sky_program, "uSkyBottom");
-        let u_sun_dir = gl::get_uniform_location(sky_program, "uSunDir");
-        let u_sun_color = gl::get_uniform_location(sky_program, "uSunColor");
-        let u_sun_size = gl::get_uniform_location(sky_program, "uSunSize");
-        let u_sun_opacity = gl::get_uniform_location(sky_program, "uSunOpacity");
+        let sky = Atmosphere::new(sky_program);
         let u_cam_fwd = gl::get_uniform_location(sky_program, "uCamFwd");
         let u_cam_right = gl::get_uniform_location(sky_program, "uCamRight");
         let u_cam_up = gl::get_uniform_location(sky_program, "uCamUp");
@@ -348,6 +360,7 @@ impl Renderer {
         );
 
         Renderer {
+            raytrace_enabled: false,
             block_program,
             sky_program,
             shadow_program,
@@ -371,13 +384,15 @@ impl Renderer {
             a_translucency,
             u_shadow_pass_light_mvp,
             a_shadow_position,
-            u_sky_top,
-            u_sky_horizon,
-            u_sky_bottom,
-            u_sun_dir,
-            u_sun_color,
-            u_sun_size,
-            u_sun_opacity,
+            sky,
+            water,
+            clouds,
+            surface: SurfaceMap {
+                chunks: BTreeMap::new(),
+                origin: None,
+                texture: texture(1, 1, &[0; 4], gl::GL_NEAREST),
+            },
+            white,
             u_cam_fwd,
             u_cam_right,
             u_cam_up,
@@ -391,6 +406,7 @@ impl Renderer {
             target_fog_distance: 32.0,
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
+            shadow_cache: None,
         }
     }
 
@@ -403,17 +419,31 @@ impl Renderer {
             gl::delete_buffers(&ids);
         }
         self.chunk_vbos.clear();
+        self.surface.chunks.clear();
+        self.shadow_cache = None;
+        self.surface.origin = None;
+    }
+
+    pub fn remove_chunk(&mut self, cx: i32, cz: i32) {
+        self.shadow_cache = None;
+        if self.surface.chunks.remove(&(cx, cz)).is_some() {
+            self.surface.invalidate_chunk(cx, cz);
+        }
+        if let Some((vbo, _, _)) = self.chunk_vbos.remove(&(cx, cz)) {
+            gl::delete_buffers(&[vbo]);
+        }
     }
 
     pub fn upload_chunk(&mut self, cx: i32, cz: i32, mesh: &ChunkMesh) {
-        let key = (cx, cz);
-
         if mesh.vertices.is_empty() {
-            // Remove existing VBO if any
-            if let Some((vbo, _, _)) = self.chunk_vbos.remove(&key) {
-                gl::delete_buffers(&[vbo]);
-            }
+            self.remove_chunk(cx, cz);
             return;
+        }
+        let key = (cx, cz);
+        self.shadow_cache = None;
+        if !self.surface.chunks.get(&key).is_some_and(|tile| **tile == mesh.surface) {
+            self.surface.invalidate_chunk(cx, cz);
+            self.surface.chunks.insert(key, Box::new(mesh.surface));
         }
 
         let solid_vertex_count = mesh.solid_vertex_count;
@@ -445,27 +475,38 @@ impl Renderer {
     ) {
         // ── Day/Night cycle ──────────────────────────────────────────
         let now = anyos_std::sys::uptime_ms();
-        let day_progress = (now % DAY_CYCLE_MS) as f32 / DAY_CYCLE_MS as f32;
+        let day_progress = day_phase(now);
         let sun = compute_sun_state(day_progress);
 
         // Smooth fog distance
         let fog_speed = 0.02;
         self.fog_distance += (self.target_fog_distance - self.fog_distance) * fog_speed;
 
-        let fog_start = self.fog_distance * 0.6;
+        let fog_start = self.fog_distance * 0.41;
         let fog_end = self.fog_distance;
         let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(42.0);
-        let shadow_target = [0.0, SHADOW_WORLD_CENTER_Y, 0.0];
+        // Anchor the shadow volume to the player. Keep its origin stable
+        // between texel boundaries instead of shifting it on every step.
+        let texel = (2.0 * shadow_radius) / gl::shadow_get_map_size().max(1) as f32;
+        let shadow_target = [cam_x, cam_y, cam_z].map(|p| gl::floor(p / texel + 0.5) * texel);
         let shadow_distance = shadow_radius + 18.0;
         let shadow_light_x = shadow_target[0] + sun.dir[0] * shadow_distance;
         let shadow_light_y = shadow_target[1] + sun.dir[1] * shadow_distance;
         let shadow_light_z = shadow_target[2] + sun.dir[2] * shadow_distance;
 
-        let mut shadows_ready = false;
-        let mut light_mvp = mat4_identity();
-        if shadows_enabled
-            && sun.elevation > 0.02
-            && gl::shadow_pass_begin(
+        // The directional map is in world coordinates. Turning the camera
+        // cannot change it. Reuse its original matrix and refresh after edits,
+        // significant movement or 100 ms of solar motion (0.06 degrees).
+        if !shadows_enabled || sun.elevation <= 0.02 {
+            self.shadow_cache = None;
+        } else if !self.shadow_cache.is_some_and(|(stamp, target, radius, _)| {
+            now.wrapping_sub(stamp) < 100
+                && (radius - shadow_radius).abs() <= 1.0
+                && (0..3).all(|i| (shadow_target[i] - target[i]).abs() <= 1.0)
+                && gl::shadow_available()
+        }) {
+            self.shadow_cache = None;
+            if gl::shadow_pass_begin(
                 shadow_light_x,
                 shadow_light_y,
                 shadow_light_z,
@@ -473,23 +514,23 @@ impl Renderer {
                 shadow_target[1],
                 shadow_target[2],
                 shadow_radius,
-            )
-        {
-            let light_mvp_ptr = gl::shadow_get_light_mvp();
-            if !light_mvp_ptr.is_null() {
-                light_mvp = unsafe { *(light_mvp_ptr as *const [f32; 16]) };
-                self.render_shadow_chunks(&light_mvp);
-                shadows_ready = true;
-            }
-            gl::shadow_pass_end();
-            if shadows_ready {
+            ) {
                 let ptr = gl::shadow_get_light_mvp();
                 if !ptr.is_null() {
-                    light_mvp = unsafe { *(ptr as *const [f32; 16]) };
+                    let light_mvp = unsafe { *(ptr as *const Mat4) };
+                    self.render_shadow_chunks(&light_mvp);
+                    self.shadow_cache = Some((now, shadow_target, shadow_radius, light_mvp));
                 }
-                shadows_ready = gl::shadow_available();
+                gl::shadow_pass_end();
+                if !gl::shadow_available() {
+                    self.shadow_cache = None;
+                }
             }
         }
+        let shadows_ready = self.shadow_cache.is_some();
+        let light_mvp = self
+            .shadow_cache
+            .map_or_else(mat4_identity, |(_, _, _, matrix)| matrix);
 
         // -- Depth clear + direct sky fill --
         gl::viewport(0, 0, width as i32, height as i32);
@@ -508,37 +549,62 @@ impl Renderer {
             right[2] * fwd[0] - right[0] * fwd[2],
             right[0] * fwd[1] - right[1] * fwd[0],
         ];
-        let sky_params = [
-            sun.sky_top[0],
-            sun.sky_top[1],
-            sun.sky_top[2],
-            sun.sky_horizon[0],
-            sun.sky_horizon[1],
-            sun.sky_horizon[2],
-            sun.sky_bottom[0],
-            sun.sky_bottom[1],
-            sun.sky_bottom[2],
-            sun.dir[0],
-            sun.dir[1],
-            sun.dir[2],
-            sun.color[0],
-            sun.color[1],
-            sun.color[2],
-            sun.visible_size,
-            sun.visible_opacity,
-            fwd[0],
-            fwd[1],
-            fwd[2],
-            right[0],
-            right[1],
-            right[2],
-            up[0],
-            up[1],
-            up[2],
-            tan_half_fov,
-            aspect,
-        ];
-        gl::forger_sky_fill(&sky_params);
+        if gl::get_hw_backend() {
+            // The color target lives on the GPU. Filling the CPU backbuffer
+            // here would be lost when the completed frame is read back.
+            gl::disable(gl::GL_DEPTH_TEST);
+            gl::disable(gl::GL_BLEND);
+            gl::use_program(self.sky_program);
+            self.sky
+                .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
+            for (loc, rgb) in [
+                (self.u_cam_fwd, fwd),
+                (self.u_cam_right, right),
+                (self.u_cam_up, up),
+            ] {
+                gl::uniform3f(loc, rgb[0], rgb[1], rgb[2]);
+            }
+            gl::uniform1f(self.u_tan_half_fov, tan_half_fov);
+            gl::uniform1f(self.u_aspect, aspect);
+            let pos = self.a_sky_pos as u32;
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.sky_vbo);
+            gl::enable_vertex_attrib_array(pos);
+            gl::vertex_attrib_pointer(pos, 2, gl::GL_FLOAT, false, 8, 0);
+            gl::draw_arrays(gl::GL_TRIANGLES, 0, 6);
+            gl::disable_vertex_attrib_array(pos);
+        } else {
+            let sky_params = [
+                sun.sky_top[0],
+                sun.sky_top[1],
+                sun.sky_top[2],
+                sun.sky_horizon[0],
+                sun.sky_horizon[1],
+                sun.sky_horizon[2],
+                sun.sky_bottom[0],
+                sun.sky_bottom[1],
+                sun.sky_bottom[2],
+                sun.dir[0],
+                sun.dir[1],
+                sun.dir[2],
+                sun.color[0],
+                sun.color[1],
+                sun.color[2],
+                sun.visible_size,
+                sun.visible_opacity,
+                fwd[0],
+                fwd[1],
+                fwd[2],
+                right[0],
+                right[1],
+                right[2],
+                up[0],
+                up[1],
+                up[2],
+                tan_half_fov,
+                aspect,
+            ];
+            gl::forger_sky_fill(&sky_params);
+        }
 
         // -- Block pass (depth test ON, draws over sky) --
         gl::enable(gl::GL_DEPTH_TEST);
@@ -640,13 +706,12 @@ impl Renderer {
             if shadows_ready {
                 gl::shadow_get_texture()
             } else {
-                0
+                self.white
             },
         );
         gl::uniform1i(self.u_shadow_map, gl::shadow_get_unit() as i32);
         gl::active_texture(gl::GL_TEXTURE0);
 
-        // Stride: FLOATS_PER_VERTEX * 4 bytes = 24 bytes (6 floats)
         let stride = (FLOATS_PER_VERTEX * 4) as i32;
 
         // Camera forward vector for frustum culling
@@ -661,8 +726,32 @@ impl Renderer {
 
         gl::bind_texture(gl::GL_TEXTURE_2D, self.atlas_tex);
         self.draw_chunk_group(cam_x, cam_z, stride, fwd_x, fwd_z, 0.0, f32::MAX, false);
+        // The CPU rasterizer batches triangles across multiple workers.
+        // Complete the terrain pass before reading the lake bed underneath.
         gl::flush();
+        // Both the native driver and the CPU JIT run the water pass.
+        // Each fragment reads immutable sky and terrain textures and blends
+        // only its own destination pixel.
+        let water = &self.water[self.raytrace_enabled as usize];
+        gl::use_program(water.program);
+        water
+            .sky
+            .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
+        if self.raytrace_enabled {
+            self.surface.bind(water, cam_x, cam_z);
+        }
+        gl::uniform_matrix4fv(water.mvp, false, &mvp);
+        gl::uniform2f(water.fog, fog_start, fog_end);
+        gl::uniform1f(water.brightness, sun.brightness);
+        gl::blend_func_separate(
+            gl::GL_SRC_ALPHA,
+            gl::GL_ONE_MINUS_SRC_ALPHA,
+            gl::GL_ONE,
+            gl::GL_ONE_MINUS_SRC_ALPHA,
+        );
+        gl::enable(gl::GL_BLEND);
         self.draw_chunk_group(cam_x, cam_z, stride, fwd_x, fwd_z, 0.0, f32::MAX, true);
+        gl::disable(gl::GL_BLEND);
         gl::disable_vertex_attrib_array(self.a_position as u32);
         gl::disable_vertex_attrib_array(self.a_texcoord as u32);
         gl::disable_vertex_attrib_array(self.a_light as u32);
@@ -838,8 +927,13 @@ fn compute_sun_state(day_progress: f32) -> SunState {
     }
 }
 
+fn day_phase(now_ms: u32) -> f32 {
+    // Start near midmorning so new sessions have enough sunlight.
+    ((now_ms % DAY_CYCLE_MS + DAY_CYCLE_MS / 8) % DAY_CYCLE_MS) as f32 / DAY_CYCLE_MS as f32
+}
+
 pub fn compute_sun_debug(now_ms: u32) -> SunDebugInfo {
-    let day_progress = (now_ms % DAY_CYCLE_MS) as f32 / DAY_CYCLE_MS as f32;
+    let day_progress = day_phase(now_ms);
     let sun = compute_sun_state(day_progress);
 
     // Map the cycle to a civil clock where sunrise starts at 06:00.
@@ -869,13 +963,13 @@ pub fn compute_sun_debug(now_ms: u32) -> SunDebugInfo {
 fn compute_sky_colors(sun_elev: f32) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3], f32) {
     // Sky palettes for different times of day
     //                 top              horizon          bottom (ground haze)
-    let day_top = [0.25, 0.45, 0.90];
-    let day_horiz = [0.55, 0.65, 0.90];
-    let day_bottom = [0.40, 0.50, 0.55];
+    let day_top = [0.16, 0.48, 0.82];
+    let day_horiz = [0.77, 0.89, 0.96];
+    let day_bottom = [0.48, 0.72, 0.82];
 
-    let sunset_top = [0.15, 0.15, 0.45];
-    let sunset_horiz = [0.85, 0.40, 0.15];
-    let sunset_bottom = [0.50, 0.25, 0.10];
+    let sunset_top = [0.28, 0.31, 0.59];
+    let sunset_horiz = [1.0, 0.60, 0.36];
+    let sunset_bottom = [0.58, 0.33, 0.29];
 
     let night_top = [0.01, 0.01, 0.05];
     let night_horiz = [0.02, 0.02, 0.08];

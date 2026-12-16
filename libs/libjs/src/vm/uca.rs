@@ -22,7 +22,8 @@
 //! `["Apfel", "Äpfel", "Banane"]`.
 
 use alloc::vec::Vec;
-use core::cell::UnsafeCell;
+use alloc::boxed::Box;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 use super::uca_latin_table::LATIN_PRIMARY_WEIGHTS;
 
@@ -61,39 +62,27 @@ struct Entry {
     p2: u16,
 }
 
-/// Loader state. `None` = not yet attempted, `Some(vec)` = loaded (possibly
-/// empty if the file was missing or malformed). The vector is sorted by
-/// codepoint so we can binary-search.
-struct UcaTable {
-    entries: Vec<Entry>,
-    loaded: bool,
-}
+/// Publish a fully parsed table once. Simultaneous VM startups may load
+/// independently, without a lock across file I/O or partially visible data.
+static TABLE: AtomicPtr<Vec<Entry>> = AtomicPtr::new(core::ptr::null_mut());
 
-// Single-threaded cache (libjs is currently single-threaded). UnsafeCell is
-// used directly because libjs is `no_std` and there is no global Mutex
-// available; all VMs run on one thread per process.
-struct TableCell(UnsafeCell<UcaTable>);
-unsafe impl Sync for TableCell {}
-
-static TABLE: TableCell = TableCell(UnsafeCell::new(UcaTable {
-    entries: Vec::new(),
-    loaded: false,
-}));
-
-/// Returns a reference to the cached table, performing one-shot file load
-/// on first access.
-fn get_table() -> &'static UcaTable {
-    // SAFETY: single-threaded access; the table is initialised exactly once
-    // and only ever extended (never freed). After the initial load the
-    // entries vector is treated as immutable.
-    let t = unsafe { &mut *TABLE.0.get() };
-    if !t.loaded {
-        t.loaded = true;
-        if let Some(parsed) = try_load_file() {
-            t.entries = parsed;
-        }
+fn get_table() -> &'static [Entry] {
+    let mut published = TABLE.load(Ordering::Acquire);
+    if published.is_null() {
+        let local = Box::into_raw(Box::new(try_load_file().unwrap_or_default()));
+        published = match TABLE.compare_exchange(
+            core::ptr::null_mut(), local, Ordering::AcqRel, Ordering::Acquire,
+        ) {
+            Ok(_) => local,
+            Err(winner) => {
+                // SAFETY: this allocation was never published.
+                unsafe { drop(Box::from_raw(local)) };
+                winner
+            }
+        };
     }
-    unsafe { &*TABLE.0.get() }
+    // SAFETY: The winning table is immutable and retained for process lifetime.
+    unsafe { &*published }
 }
 
 fn try_load_file() -> Option<Vec<Entry>> {
@@ -134,9 +123,9 @@ fn lookup_primary(cp: u32) -> (u16, u16) {
     }
     // Runtime-loaded full BMP table.
     let table = get_table();
-    if !table.entries.is_empty() {
-        if let Ok(idx) = table.entries.binary_search_by_key(&cp, |e| e.cp) {
-            let e = table.entries[idx];
+    if !table.is_empty() {
+        if let Ok(idx) = table.binary_search_by_key(&cp, |e| e.cp) {
+            let e = table[idx];
             return (e.p1, e.p2);
         }
     }

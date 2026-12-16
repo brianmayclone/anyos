@@ -9,10 +9,10 @@
 //! macOS (CVDisplayLink) and Windows (DWM) compositors work — render only
 //! when there's something to display, not on a blind timer.
 
-use anyos_std::println;
+use anyos_std::{ipc, println};
 use anyos_std::process;
 use anyos_std::sys;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::desktop::Desktop;
 
@@ -27,17 +27,25 @@ static mut DESKTOP_PTR: *mut Desktop = core::ptr::null_mut();
 /// Signal flag: set by management thread when new damage is available.
 /// The render thread checks this to decide whether to compose or sleep.
 static RENDER_NEEDED: AtomicBool = AtomicBool::new(true);
+static SLEEPING_RENDERER: AtomicU32 = AtomicU32::new(0);
 
 /// Event channel ID for sending frame ACKs directly from the render thread.
 /// Set once during init by the management thread, never changed.
 static mut COMPOSITOR_CHANNEL: u32 = 0;
 
 pub fn acquire_lock() {
-    while DESKTOP_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
+    // Give the rendering thread a chance to release the lock on a
+    // single CPU or under heavy scheduling pressure.
+    while !try_lock() {
+        for _ in 0..64 {
+            if !DESKTOP_LOCK.load(Ordering::Relaxed) {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if DESKTOP_LOCK.load(Ordering::Relaxed) {
+            process::yield_cpu();
+        }
     }
 }
 
@@ -70,7 +78,11 @@ pub unsafe fn set_compositor_channel(ch: u32) {
 /// Signal the render thread that new work is available (damage, input, etc.).
 /// Called by the management thread after processing events or IPC commands.
 pub fn signal_render() {
-    RENDER_NEEDED.store(true, Ordering::Release);
+    RENDER_NEEDED.store(true, Ordering::SeqCst);
+    let channel = SLEEPING_RENDERER.swap(0, Ordering::SeqCst);
+    if channel != 0 {
+        ipc::evt_chan_emit(channel, &[1, 0, 0, 0, 0]);
+    }
 }
 
 // ── Render Thread ────────────────────────────────────────────────────────────
@@ -80,7 +92,7 @@ pub fn signal_render() {
 /// Instead of polling at a fixed 16ms interval, the render thread:
 /// 1. Checks if new work was signaled (RENDER_NEEDED flag)
 /// 2. If yes: compose and pace to 60fps
-/// 3. If no: sleep with adaptive interval (up to 250ms) and re-check
+/// 3. If no: block until signaled or the next clock check
 ///
 /// The clock is checked during idle at ~1Hz. If the minute changed,
 /// `signal_render()` triggers a compose for just the clock region — no
@@ -92,8 +104,12 @@ pub fn signal_render() {
 /// CRITICAL: Uses try_lock() — NEVER blocks on the management thread.
 pub fn render_thread_entry() {
     println!("compositor: render thread running");
-    let mut idle_count: u32 = 0;
+    let wake_channel = ipc::evt_chan_create("compositor.render");
+    let wake_sub = ipc::evt_chan_subscribe(wake_channel, 1);
+    let mut gpu_cmds = anyos_std::Vec::with_capacity(32);
+    let mut frame_acks = anyos_std::Vec::new();
     let mut last_clock_check: u32 = 0;
+    let mut previous_frame = None;
 
     // ── Debug stats (reset every 5 seconds) ──
     let mut stat_wakeups: u32 = 0; // times work_available was true
@@ -139,7 +155,10 @@ pub fn render_thread_entry() {
                 let desktop = unsafe { desktop_ref() };
                 // Tick animations + clock before compositing so updated state is
                 // reflected in the same frame — no extra lock round-trip needed.
-                let has_animations = desktop.tick_animations();
+                if let Some((gpu_us, frame_ms, transformed)) = previous_frame.take() {
+                    desktop.frame_budget.sample(gpu_us, frame_ms, transformed);
+                }
+                let has_animations = desktop.tick_transition() | desktop.tick_animations();
                 desktop.update_clock();
                 // NOTE: process_deferred_wallpaper() is intentionally NOT called here.
                 // Wallpaper loading (file I/O + libimage decode) must not run under the
@@ -152,6 +171,8 @@ pub fn render_thread_entry() {
                 // compose_deferred() leaves them in compositor.gpu_cmds so we can drain
                 // them and submit outside the lock (see below).
                 let had_damage = desktop.compose_deferred();
+                let gpu_us = desktop.compositor.gpu_frame_us();
+                let transformed = desktop.transforming();
 
                 // ── Drain under lock ────────────────────────────────────────────────
                 // Extract GPU commands and frame ACKs while we still hold the lock.
@@ -159,16 +180,12 @@ pub fn render_thread_entry() {
                 // interleave partial state between the drain and the lock release.
                 let channel = unsafe { COMPOSITOR_CHANNEL };
 
-                // GPU commands: stack-allocate a small inline buffer for the common case
-                // (≤32 commands per frame).  Spill to a heap Vec only when needed.
-                let gpu_cmds = desktop.compositor.drain_gpu_cmds();
-
-                let frame_acks = if channel != 0 {
-                    core::mem::take(&mut desktop.frame_ack_queue)
+                desktop.compositor.drain_gpu_cmds(&mut gpu_cmds);
+                if channel != 0 {
+                    core::mem::swap(&mut frame_acks, &mut desktop.frame_ack_queue);
                 } else {
                     desktop.frame_ack_queue.clear();
-                    anyos_std::Vec::new()
-                };
+                }
 
                 release_lock();
 
@@ -177,10 +194,10 @@ pub fn render_thread_entry() {
                 // evt_chan_emit_to() may block if an app's event queue is full (slow app).
                 // Both calls are now outside the lock: the management thread is free to
                 // process input and IPC commands while we wait on the kernel.
-                crate::compositor::Compositor::submit_cmds(gpu_cmds);
+                crate::compositor::Compositor::submit_cmds(&gpu_cmds);
 
                 // VSync callback — notify apps that their frame is on screen.
-                for (target, window_id) in frame_acks {
+                for (target, window_id) in frame_acks.drain(..) {
                     anyos_std::ipc::evt_chan_emit_to(
                         target.channel_id,
                         target.sub_id,
@@ -206,8 +223,10 @@ pub fn render_thread_entry() {
                 // If compose() had no damage, the cycle was nearly free — skip
                 // the 16ms sleep so the render thread returns to idle quickly.
                 if had_damage || has_animations {
-                    idle_count = 0;
                     let elapsed = sys::uptime_ms().wrapping_sub(t0);
+                    if had_damage {
+                        previous_frame = Some((gpu_us, elapsed, transformed));
+                    }
                     let target = 16u32;
                     // Leave 2ms headroom — sleep() has scheduler overhead (~1-2ms),
                     // so sleeping the full remaining time often overshoots the target.
@@ -225,21 +244,20 @@ pub fn render_thread_entry() {
             }
         } else {
             stat_idle_loops += 1;
-            // No work signaled — idle sleep with adaptive interval.
-            // Ramp: 2ms → 4ms → 8ms → 16ms → 50ms → 100ms → 250ms
-            // This reduces idle CPU from ~5% to <0.1% while still responding
-            // quickly when new work arrives (worst-case 250ms latency at deep idle).
-            idle_count = idle_count.saturating_add(1);
-            let sleep_ms = match idle_count {
-                0..=3 => 2,
-                4..=7 => 4,
-                8..=15 => 8,
-                16..=31 => 16,
-                32..=63 => 50,
-                64..=127 => 100,
-                _ => 250,
-            };
-            process::sleep(sleep_ms);
+            // Publish intent to sleep, then recheck the flag. A signal
+            // either prevents the wait or queues an event before blocking.
+            // Only the first signal for this sleep needs a syscall.
+            if wake_channel != 0 && wake_sub != 0 {
+                SLEEPING_RENDERER.store(wake_channel, Ordering::SeqCst);
+                if !RENDER_NEEDED.load(Ordering::SeqCst) {
+                    let elapsed = sys::uptime_ms().wrapping_sub(last_clock_check);
+                    ipc::evt_chan_wait(wake_channel, wake_sub, 1000u32.saturating_sub(elapsed).max(1));
+                }
+                SLEEPING_RENDERER.store(0, Ordering::SeqCst);
+                ipc::evt_chan_poll(wake_channel, wake_sub, &mut [0; 5]);
+            } else {
+                process::sleep(8);
+            }
 
             // Check clock at ~1Hz during idle (cheap: just read time + compare minute).
             // If the minute changed, signal_render() triggers a compose for the clock.

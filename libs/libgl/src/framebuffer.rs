@@ -45,13 +45,26 @@ impl SwFramebuffer {
         }
     }
 
-    /// Resize the framebuffer (re-allocates and clears).
-    pub fn resize(&mut self, width: u32, height: u32) {
+    /// Retain storage across window/fullscreen transitions. Both planes
+    /// must fit before the previous dimensions or contents are changed.
+    pub fn resize(&mut self, width: u32, height: u32) -> bool {
+        if width == 0 || height == 0 { return false; }
+        if (width, height) == (self.width, self.height) { return true; }
+        let Some(pixels) = width.checked_mul(height) else { return false };
+        if pixels > u32::MAX / 4 { return false; }
+        let size = pixels as usize;
+        if self.color.try_reserve_exact(size.saturating_sub(self.color.len())).is_err()
+            || self.depth.try_reserve_exact(size.saturating_sub(self.depth.len())).is_err()
+        {
+            return false;
+        }
+        self.color.clear();
+        self.color.resize(size, 0);
+        self.depth.clear();
+        self.depth.resize(size, 1.0);
         self.width = width;
         self.height = height;
-        let size = (width * height) as usize;
-        self.color = vec![0u32; size];
-        self.depth = vec![1.0f32; size];
+        true
     }
 }
 
@@ -96,10 +109,13 @@ pub fn current_target(ctx: &mut GlContext) -> Option<TargetInfo> {
         return None;
     }
 
+    let count = fbo.width.checked_mul(fbo.height)? as usize;
+    if fbo.color_tex == 0 && fbo.depth_tex == 0 { return None; }
     let color_ptr = if fbo.color_tex != 0 {
         match ctx.textures.get_mut(fbo.color_tex) {
-            Some(tex) if tex.width == fbo.width && tex.height == fbo.height => tex.data.as_mut_ptr(),
-            _ => core::ptr::null_mut(),
+            Some(tex) if tex.width == fbo.width && tex.height == fbo.height
+                && tex.data.len() >= count => tex.data.as_mut_ptr(),
+            _ => return None,
         }
     } else {
         core::ptr::null_mut()
@@ -107,8 +123,9 @@ pub fn current_target(ctx: &mut GlContext) -> Option<TargetInfo> {
 
     let depth_ptr = if fbo.depth_tex != 0 {
         match ctx.textures.get_mut(fbo.depth_tex) {
-            Some(tex) if tex.width == fbo.width && tex.height == fbo.height => tex.depth.as_mut_ptr(),
-            _ => core::ptr::null_mut(),
+            Some(tex) if tex.width == fbo.width && tex.height == fbo.height
+                && tex.depth.len() >= count => tex.depth.as_mut_ptr(),
+            _ => return None,
         }
     } else {
         core::ptr::null_mut()

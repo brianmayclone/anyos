@@ -41,6 +41,48 @@ void fatal(const char *fmt, ...) {
     exit(1);
 }
 
+/* Keep untouched parts of a multi-GiB disk lazy. A single fread into
+ * malloc previously faulted in every zero page of an existing guest. */
+enum { DISK_CHUNK = 65536 };
+static const uint8_t blank_chunk[DISK_CHUNK] = {0};
+
+uint8_t *read_disk_image(const char *path, size_t size) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    uint8_t *image = calloc(1, size);
+    uint8_t *buf = malloc(DISK_CHUNK);
+    if (!image || !buf) fatal("out of memory for disk image");
+    for (size_t pos = 0; pos < size; pos += DISK_CHUNK) {
+        size_t len = size - pos < DISK_CHUNK ? size - pos : DISK_CHUNK;
+        if (fread(buf, 1, len, fp) != len)
+            fatal("short read on '%s'", path);
+        if (memcmp(buf, blank_chunk, len))
+            memcpy(image + pos, buf, len);
+    }
+    free(buf);
+    fclose(fp);
+    return image;
+}
+
+void write_disk_image(const char *path, const uint8_t *image, size_t size) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp) fatal("cannot create '%s'", path);
+    size_t written = 0;
+    for (size_t pos = 0; pos < size; pos += DISK_CHUNK) {
+        size_t len = size - pos < DISK_CHUNK ? size - pos : DISK_CHUNK;
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(ONE_SOURCE)
+        /* A final physical write also sets the logical length on BIOS disks. */
+        if (pos + len < size && !memcmp(image + pos, blank_chunk, len)) continue;
+#endif
+        if (written != pos && fseek(fp, (long)(pos - written), SEEK_CUR) != 0)
+            fatal("seek failed writing '%s'", path);
+        if (fwrite(image + pos, 1, len, fp) != len)
+            fatal("write failed on '%s' at %zu", path, pos);
+        written = pos + len;
+    }
+    if (fclose(fp)) fatal("flush failed on '%s'", path);
+}
+
 /* ── Utility: read entire file ────────────────────────────────────────── */
 
 uint8_t *read_file(const char *path, size_t *out_size) {
@@ -237,8 +279,7 @@ void create_bios_image(const Args *args) {
 
     if (incremental) {
         /* Load existing image for incremental update */
-        size_t dummy;
-        image = read_file(args->output, &dummy);
+        image = read_disk_image(args->output, image_size);
         if (!image) fatal("cannot read existing image '%s'", args->output);
         printf("\nIncremental update mode (use --reset for full rebuild)\n");
     } else {
@@ -454,10 +495,7 @@ void create_bios_image(const Args *args) {
     free(kernel);
 
     /* Write image */
-    FILE *fp = fopen(args->output, "wb");
-    if (!fp) fatal("cannot create '%s'", args->output);
-    fwrite(image, 1, image_size, fp);
-    fclose(fp);
+    write_disk_image(args->output, image, image_size);
     free(image);
 
     printf("\nDisk image %s: %s (%d MiB)\n",
@@ -781,10 +819,7 @@ void create_bios_image_dual(const Args *args)
     free(kernel);
 
     /* Write image */
-    FILE *fp = fopen(args->output, "wb");
-    if (!fp) fatal("cannot create '%s'", args->output);
-    fwrite(image, 1, image_size, fp);
-    fclose(fp);
+    write_disk_image(args->output, image, image_size);
     free(image);
 
     /* ── Phase 6: post-write CoreFS format + populate ─────────────────── */

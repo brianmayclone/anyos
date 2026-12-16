@@ -13,6 +13,7 @@ use crate::memory::physical;
 use crate::memory::virtual_mem;
 use crate::memory::FRAME_SIZE;
 use crate::sync::spinlock::Spinlock;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 /// Base virtual address for SHM mappings in user processes.
@@ -20,8 +21,9 @@ const SHM_BASE: u64 = 0x1000_0000;
 
 /// Tracks where an SHM region is mapped in a specific process.
 struct ShmMapping {
-    tid: u32,
+    pd: PhysAddr,
     vaddr: u64,
+    retiring: bool,
 }
 
 /// A reference-counted shared memory region backed by physical frames.
@@ -29,18 +31,14 @@ pub struct SharedRegion {
     /// Unique region identifier (>0).
     pub id: u32,
     /// Backing physical frames in page order.
-    pub physical_frames: Vec<PhysAddr>,
+    physical_frames: Arc<RegionPages>,
     /// Total size in bytes (page-aligned).
     pub size: usize,
     /// TID of the creating process (0 = owner released / destroyed).
     pub owner_tid: u32,
+    owner_pd: Option<PhysAddr>,
     /// Active per-process mappings.
     mappings: Vec<ShmMapping>,
-    /// True until the first mapping zeros the frames (prevents info leaks).
-    /// Zeroing is deferred to `map_into_current()` because `create()` runs in
-    /// user CR3 context where physical frames above 64 MiB are not accessible
-    /// via identity mapping.
-    needs_zeroing: bool,
 }
 
 static SHARED_REGIONS: Spinlock<Vec<SharedRegion>> = Spinlock::new(Vec::new());
@@ -57,10 +55,31 @@ const MAX_SHM_SYSTEM: usize = 1024 * 1024 * 1024;
 /// Maximum number of SHM regions a single process may own.
 const MAX_SHM_REGIONS_PER_PROCESS: usize = 1024;
 
+/// Allocate and zero frames through the kernel's physical mapping before
+/// publishing a region. A large surface must not hold SHARED_REGIONS during
+/// clearing, or expose prior contents through a partially installed mapping.
+fn allocate_zeroed(pages: usize) -> Option<Vec<PhysAddr>> {
+    let mut frames = Vec::new();
+    frames.try_reserve_exact(pages).ok()?;
+    for _ in 0..pages {
+        if let Some(frame) = physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
+            frames.push(frame);
+            if virtual_mem::zero_frame(frame) {
+                continue;
+            }
+        }
+        for frame in frames {
+            physical::free_frame(frame);
+        }
+        return None;
+    }
+    Some(frames)
+}
+
 /// Create a new shared memory region of the given size (rounded up to page size).
 /// Returns the region ID (>0), or `None` on allocation failure or limit exceeded.
 pub fn create(size: usize, owner_tid: u32) -> Option<u32> {
-    let pages = (size + FRAME_SIZE - 1) / FRAME_SIZE;
+    let pages = size.checked_add(FRAME_SIZE - 1)? / FRAME_SIZE;
     if pages == 0 {
         return None;
     }
@@ -78,38 +97,21 @@ pub fn create(size: usize, owner_tid: u32) -> Option<u32> {
         MAX_SHM_NORMAL
     };
 
-    // Enforce per-process SHM limits to prevent memory exhaustion DoS
-    {
-        let regions = SHARED_REGIONS.lock();
-        let mut owned_bytes: usize = 0;
-        let mut owned_count: usize = 0;
-        for r in regions.iter() {
-            if r.owner_tid == owner_tid {
-                owned_bytes += r.size;
-                owned_count += 1;
-            }
+    let owner_pd = crate::task::scheduler::current_thread_page_directory()?;
+    let fits = |regions: &[SharedRegion]| {
+        let mut bytes = 0;
+        let mut count = 0;
+        for r in regions.iter().filter(|r| r.owner_pd == Some(owner_pd)) {
+            bytes += r.size;
+            count += 1;
         }
-        if owned_count >= MAX_SHM_REGIONS_PER_PROCESS {
-            return None;
-        }
-        if owned_bytes + (pages * FRAME_SIZE) > max_bytes {
-            return None;
-        }
+        count < MAX_SHM_REGIONS_PER_PROCESS && pages <= max_bytes.saturating_sub(bytes) / FRAME_SIZE
+    };
+    if !fits(&SHARED_REGIONS.lock()) {
+        return None;
     }
 
-    let mut frames = Vec::new();
-    for _ in 0..pages {
-        match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-            Some(frame) => frames.push(frame),
-            None => {
-                for f in &frames {
-                    physical::free_frame(*f);
-                }
-                return None;
-            }
-        }
-    }
-
+    let frames = allocate_zeroed(pages)?;
     let id = {
         let mut guard = NEXT_REGION_ID.lock();
         let id = *guard;
@@ -119,14 +121,21 @@ pub fn create(size: usize, owner_tid: u32) -> Option<u32> {
 
     let region = SharedRegion {
         id,
-        physical_frames: frames,
+        physical_frames: Arc::new(RegionPages(frames)),
         size: pages * FRAME_SIZE,
         owner_tid,
+        owner_pd: Some(owner_pd),
         mappings: Vec::new(),
-        needs_zeroing: true,
     };
 
-    SHARED_REGIONS.lock().push(region);
+    // Another thread may have published a region during frame allocation.
+    let mut regions = SHARED_REGIONS.lock();
+    if !fits(&regions) {
+        drop(regions);
+        drop(region);
+        return None;
+    }
+    regions.push(region);
     Some(id)
 }
 
@@ -137,24 +146,12 @@ pub fn create(size: usize, owner_tid: u32) -> Option<u32> {
 /// opener. The region is freed when its last mapping is removed and the caller
 /// drops its own global reference by replacing the region id.
 pub fn create_kernel(size: usize) -> Option<u32> {
-    let pages = (size + FRAME_SIZE - 1) / FRAME_SIZE;
+    let pages = size.checked_add(FRAME_SIZE - 1)? / FRAME_SIZE;
     if pages == 0 {
         return None;
     }
 
-    let mut frames = Vec::new();
-    for _ in 0..pages {
-        match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-            Some(frame) => frames.push(frame),
-            None => {
-                for f in &frames {
-                    physical::free_frame(*f);
-                }
-                return None;
-            }
-        }
-    }
-
+    let frames = allocate_zeroed(pages)?;
     let id = {
         let mut guard = NEXT_REGION_ID.lock();
         let id = *guard;
@@ -164,11 +161,11 @@ pub fn create_kernel(size: usize) -> Option<u32> {
 
     SHARED_REGIONS.lock().push(SharedRegion {
         id,
-        physical_frames: frames,
+        physical_frames: Arc::new(RegionPages(frames)),
         size: pages * FRAME_SIZE,
         owner_tid: 0,
+        owner_pd: None,
         mappings: Vec::new(),
-        needs_zeroing: true,
     });
     Some(id)
 }
@@ -177,10 +174,12 @@ pub fn create_kernel(size: usize) -> Option<u32> {
 ///
 /// Uses recursive mapping on the current CR3 (which is the caller's PD during
 /// a syscall). Returns the virtual address where the region was mapped, or 0
-/// on failure. If the region is already mapped by this TID, returns the
+/// on failure. If the region is already mapped in this address space, returns the
 /// existing mapping address.
 pub fn map_into_current(region_id: u32) -> u64 {
-    let tid = crate::task::scheduler::current_tid();
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+        return 0;
+    };
     let mut regions = SHARED_REGIONS.lock();
 
     let idx = match regions.iter().position(|r| r.id == region_id) {
@@ -188,147 +187,109 @@ pub fn map_into_current(region_id: u32) -> u64 {
         None => return 0,
     };
 
-    // Return existing mapping if already mapped by this TID
-    if let Some(mapping) = regions[idx].mappings.iter().find(|m| m.tid == tid) {
-        return mapping.vaddr;
+    // Return existing mapping if already mapped in this address space
+    if let Some(mapping) = regions[idx].mappings.iter().find(|m| m.pd == pd) {
+        return if mapping.retiring { 0 } else { mapping.vaddr };
     }
 
     // Find a free virtual address for this mapping
-    let vaddr = find_free_shm_addr(tid, &regions);
-    let pages = regions[idx].physical_frames.len();
+    let Some(vaddr) = find_free_shm_addr(pd, &regions, regions[idx].size as u64) else {
+        return 0;
+    };
+    let pages = regions[idx].physical_frames.0.len();
+    #[cfg(target_arch = "x86_64")]
+    let flags = 0x07 | virtual_mem::PTE_BORROWED | virtual_mem::PTE_SHARED;
+    #[cfg(not(target_arch = "x86_64"))]
+    let flags = 0x07;
 
     // Map each page into the current process's address space
     for i in 0..pages {
-        let frame = regions[idx].physical_frames[i];
+        let frame = regions[idx].physical_frames.0[i];
         let va = VirtAddr::new(vaddr + (i * FRAME_SIZE) as u64);
-        virtual_mem::map_page(va, frame, 0x07); // Present + Writable + User
-    }
-
-    // Zero frames on first mapping to prevent information leaks.
-    // Done here (not in create()) because create() runs in user CR3 context
-    // where physical frames above 64 MiB are not identity-mapped.
-    // The virtual address is guaranteed accessible since we just mapped it.
-    if regions[idx].needs_zeroing {
-        for i in 0..pages {
-            unsafe {
-                core::ptr::write_bytes((vaddr + (i * FRAME_SIZE) as u64) as *mut u8, 0, FRAME_SIZE);
+        if !virtual_mem::map_page(va, frame, flags) {
+            for j in 0..i {
+                virtual_mem::unmap_page(VirtAddr::new(vaddr + (j * FRAME_SIZE) as u64));
             }
+            return 0;
         }
-        regions[idx].needs_zeroing = false;
     }
 
-    regions[idx].mappings.push(ShmMapping { tid, vaddr });
-
-    // Update per-TID high-watermark for O(1) next allocation
-    advance_shm_watermark(tid, vaddr + (pages * FRAME_SIZE) as u64);
-
+    regions[idx].mappings.push(ShmMapping {
+        pd,
+        vaddr,
+        retiring: false,
+    });
     vaddr
 }
 
-/// Unmap a shared memory region from the calling process's address space.
-///
-/// Clears PTEs via recursive mapping on the current CR3. Physical frames are
-/// NOT freed here — they remain owned by the [`SharedRegion`] until the last
-/// mapping is removed and the owner has released the region.
 pub fn unmap_from_current(region_id: u32) -> bool {
-    let tid = crate::task::scheduler::current_tid();
-    let mut regions = SHARED_REGIONS.lock();
-
-    let idx = match regions.iter().position(|r| r.id == region_id) {
-        Some(i) => i,
-        None => return false,
-    };
-
-    let mapping_pos = match regions[idx].mappings.iter().position(|m| m.tid == tid) {
-        Some(p) => p,
-        None => return false,
-    };
-
-    let vaddr = regions[idx].mappings[mapping_pos].vaddr;
-    let pages = regions[idx].physical_frames.len();
-
-    // Clear PTEs in the current address space
-    for i in 0..pages {
-        virtual_mem::unmap_page(VirtAddr::new(vaddr + (i * FRAME_SIZE) as u64));
-    }
-
-    regions[idx].mappings.remove(mapping_pos);
-
-    // Free region if no mappings and no owner
-    maybe_free_region(&mut regions, idx);
-
-    true
+    unmap(region_id, None)
 }
 
-/// Unmap a full shared memory region from the current process by address.
-///
-/// Linux `munmap()` only knows the virtual address returned from `mmap()`, not
-/// the anyOS SHM id. This helper keeps pseudo-device mappings compatible with
-/// Linux callers while still using the normal SHM region ownership model.
+/// Linux munmap of a complete pseudo-device mapping.
 pub fn unmap_from_current_by_addr(region_id: u32, addr: u64, len: u64) -> bool {
-    const PAGE_SIZE: u64 = FRAME_SIZE as u64;
-    if addr & (PAGE_SIZE - 1) != 0 || len == 0 {
+    let mask = FRAME_SIZE as u64 - 1;
+    let Some(len) = len.checked_add(mask) else {
         return false;
-    }
-    let aligned_len = match len.checked_add(PAGE_SIZE - 1) {
-        Some(v) => v & !(PAGE_SIZE - 1),
-        None => return false,
     };
+    unmap(region_id, Some((addr, len & !mask)))
+}
 
-    let tid = crate::task::scheduler::current_tid();
-    let mut regions = SHARED_REGIONS.lock();
-
-    let idx = match regions.iter().position(|r| r.id == region_id) {
-        Some(i) => i,
-        None => return false,
-    };
-    if aligned_len < regions[idx].size as u64 {
+fn unmap(region_id: u32, range: Option<(u64, u64)>) -> bool {
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
         return false;
-    }
-
-    let mapping_pos = match regions[idx]
-        .mappings
-        .iter()
-        .position(|m| m.tid == tid && m.vaddr == addr)
+    };
     {
-        Some(p) => p,
-        None => return false,
-    };
-
-    let pages = regions[idx].physical_frames.len();
-    for i in 0..pages {
-        virtual_mem::unmap_page(VirtAddr::new(addr + (i * FRAME_SIZE) as u64));
+        let mut regions = SHARED_REGIONS.lock();
+        let Some(region) = regions.iter_mut().find(|r| r.id == region_id) else {
+            return false;
+        };
+        let Some(mapping) = region.mappings.iter_mut().find(|m| m.pd == pd) else {
+            return false;
+        };
+        if mapping.retiring
+            || range.is_some_and(|(addr, len)| addr != mapping.vaddr || len < region.size as u64)
+        {
+            return false;
+        }
+        // Keep both the range and its frames reserved until remote TLBs have
+        // acknowledged the invalidation. Never wait for IPIs under this lock.
+        mapping.retiring = true;
+        for i in 0..region.physical_frames.0.len() {
+            virtual_mem::unmap_page(VirtAddr::new(mapping.vaddr + (i * FRAME_SIZE) as u64));
+        }
     }
-
-    regions[idx].mappings.remove(mapping_pos);
-    maybe_free_region(&mut regions, idx);
+    #[cfg(target_arch = "x86_64")]
+    virtual_mem::flush_user_translations();
+    let mut regions = SHARED_REGIONS.lock();
+    if let Some(idx) = regions.iter().position(|r| r.id == region_id) {
+        regions[idx].mappings.retain(|m| m.pd != pd);
+        if let Some(dead) = take_unused(&mut regions, idx) {
+            drop(regions);
+            drop(dead);
+        }
+    }
     true
 }
 
-/// Destroy a shared memory region (owner only).
-///
-/// Releases the owner's claim on the region. Physical frames are freed
-/// immediately if no other process has the region mapped; otherwise they
-/// are freed when the last mapping is released.
-pub fn destroy(region_id: u32, caller_tid: u32) -> bool {
-    let mut regions = SHARED_REGIONS.lock();
-
-    let idx = match regions.iter().position(|r| r.id == region_id) {
-        Some(i) => i,
-        None => return false,
-    };
-
-    // Only the owner (or 0 = already orphaned) can destroy
-    if regions[idx].owner_tid != caller_tid {
+/// Only the owning address space may release the region.
+pub fn destroy(region_id: u32, _caller_tid: u32) -> bool {
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
         return false;
-    }
-
-    // Release ownership
+    };
+    let mut regions = SHARED_REGIONS.lock();
+    let Some(idx) = regions
+        .iter()
+        .position(|r| r.id == region_id && r.owner_pd == Some(pd))
+    else {
+        return false;
+    };
     regions[idx].owner_tid = 0;
-
-    // Free if no mappings remain
-    maybe_free_region(&mut regions, idx);
-
+    regions[idx].owner_pd = None;
+    if let Some(dead) = take_unused(&mut regions, idx) {
+        drop(regions);
+        drop(dead);
+    }
     true
 }
 
@@ -342,90 +303,103 @@ pub fn region_size(region_id: u32) -> usize {
         .unwrap_or(0)
 }
 
-/// Clean up all shared memory for a process that is exiting.
-///
-/// **Must be called while the process's page directory is still active**
-/// (before switching to kernel CR3 in `sys_exit`). This ensures `unmap_page`
-/// operates on the correct page tables via recursive mapping.
-///
-/// Unmaps all SHM pages from the exiting process's address space, removes
-/// its mappings, releases ownership of any regions it created, and frees
-/// regions that have no remaining mappings or owner.
-///
-/// ## Lock discipline
-///
-/// `SHARED_REGIONS` is held **only** during the brief metadata phase (Phase 1).
-/// The expensive `unmap_page` calls (Phase 2) and frame frees (Phase 3) happen
-/// outside the lock. This prevents SPIN TIMEOUT when this function is called
-/// with interrupts disabled (e.g. during a CR3 switch in `kill_thread`): other
-/// CPUs spinning on `SHARED_REGIONS` never wait for page-table operations.
-pub fn cleanup_process(tid: u32) {
-    // ── Phase 1 (brief lock): snapshot unmap targets, strip mappings/ownership,
-    // evict dead regions from the global list. No page-table operations here.
-    const MAX_UNMAP: usize = 32;
-    let mut unmap_buf: [(u64, usize); MAX_UNMAP] = [(0, 0); MAX_UNMAP];
-    let mut n_unmap: usize = 0;
-    // Dead regions are moved out of SHARED_REGIONS so their frames can be freed
-    // after the lock drops. Vec::new() allocates nothing; push() may allocate
-    // once (a single small allocation under the lock at most).
-    let mut dead_regions: Vec<SharedRegion> = Vec::new();
-    {
-        let mut regions = SHARED_REGIONS.lock();
-        let mut i = 0;
-        while i < regions.len() {
-            // Strip this TID's mapping entry and record (vaddr, page_count).
-            if let Some(pos) = regions[i].mappings.iter().position(|m| m.tid == tid) {
-                if n_unmap < MAX_UNMAP {
-                    unmap_buf[n_unmap] = (
-                        regions[i].mappings[pos].vaddr,
-                        regions[i].physical_frames.len(),
-                    );
-                    n_unmap += 1;
-                }
-                regions[i].mappings.remove(pos);
-            }
-
-            // Release ownership.
-            if regions[i].owner_tid == tid {
-                regions[i].owner_tid = 0;
-            }
-
-            // Evict dead regions (no mappings, no owner) from the global list.
-            if regions[i].mappings.is_empty() && regions[i].owner_tid == 0 {
-                dead_regions.push(regions.remove(i));
-                // Index stays — next element has shifted into position i.
-            } else {
-                i += 1;
-            }
+/// The page-table walk has skipped these frames. Detach exactly once per
+/// address space, before its root frame can be reused. A worker's exit must
+/// never tear down mappings that are still in use by its siblings.
+pub(crate) fn cleanup_address_space(pd: PhysAddr) {
+    let mut dead = Vec::new();
+    let mut regions = SHARED_REGIONS.lock();
+    for i in (0..regions.len()).rev() {
+        let region = &mut regions[i];
+        let count = region.mappings.len();
+        region.mappings.retain(|m| m.pd != pd);
+        if region.owner_pd == Some(pd) {
+            region.owner_pd = None;
+            region.owner_tid = 0;
+        } else if count == region.mappings.len() {
+            continue;
         }
-    } // ── SHARED_REGIONS released — expensive work follows outside the lock ──
-
-    // ── Phase 2 (no lock): unmap pages from the dying process's address space ──
-    //
-    // Caller guarantees the dying process's CR3 is active, so unmap_page clears
-    // the correct PTEs via recursive mapping.
-    for &(vaddr, pages) in &unmap_buf[..n_unmap] {
-        for p in 0..pages {
-            virtual_mem::unmap_page(VirtAddr::new(vaddr + (p * FRAME_SIZE) as u64));
+        if let Some(region) = take_unused(&mut regions, i) {
+            dead.push(region);
         }
     }
+    drop(regions);
+    for region in dead {
+        drop(region);
+    }
+}
 
-    // ── Phase 3 (no lock): free physical frames of evicted regions ──
-    for region in dead_regions {
-        for frame in &region.physical_frames {
-            physical::free_frame(*frame);
+/// The immutable backing list can be pinned across a fork without copying
+/// or sorting all frames while SHARED_REGIONS is locked.
+struct RegionPages(Vec<PhysAddr>);
+
+impl Drop for RegionPages {
+    fn drop(&mut self) {
+        let mut batch = physical::FrameRelease::new();
+        for &frame in &self.0 {
+            batch.push(frame);
         }
     }
 }
 
-/// Free a region if it has no mappings and no owner.
-fn maybe_free_region(regions: &mut Vec<SharedRegion>, idx: usize) {
-    if regions[idx].mappings.is_empty() && regions[idx].owner_tid == 0 {
-        let region = regions.remove(idx);
-        for frame in &region.physical_frames {
-            physical::free_frame(*frame);
+#[cfg(target_arch = "x86_64")]
+pub(crate) struct ForkMappings {
+    ranges: Vec<(u64, Arc<RegionPages>)>,
+    range: usize,
+    offset: usize,
+}
+
+#[cfg(target_arch = "x86_64")]
+impl ForkMappings {
+    /// Pin exactly the parent's mappings, without transferring ownership.
+    /// The child is not runnable yet. Normal PD cleanup also rolls back
+    /// any provisional mappings after a failed or incomplete fork.
+    pub(crate) fn inherit(parent: PhysAddr, child: PhysAddr) -> Option<Self> {
+        let mut ranges = Vec::new();
+        let mut regions = SHARED_REGIONS.lock();
+        for region in regions.iter_mut() {
+            let Some(mapping) = region.mappings.iter().find(|m| m.pd == parent) else {
+                continue;
+            };
+            if mapping.retiring {
+                return None;
+            }
+            let vaddr = mapping.vaddr;
+            region.mappings.try_reserve(1).ok()?;
+            ranges.try_reserve(1).ok()?;
+            region.mappings.push(ShmMapping { pd: child, vaddr, retiring: false });
+            ranges.push((vaddr, region.physical_frames.clone()));
         }
+        drop(regions);
+        ranges.sort_unstable_by_key(|r| r.0);
+        Some(Self { ranges, range: 0, offset: 0 })
     }
+
+    /// The fork walker visits present PTEs in ascending VA order. Reject
+    /// a concurrent unmap/remap rather than publishing an unpinned frame.
+    pub(crate) fn visit(&mut self, vaddr: u64, frame: PhysAddr) -> bool {
+        let Some((base, pages)) = self.ranges.get(self.range) else {
+            return false;
+        };
+        if *base + (self.offset * FRAME_SIZE) as u64 != vaddr || pages.0[self.offset] != frame {
+            return false;
+        }
+        self.offset += 1;
+        if self.offset == pages.0.len() {
+            self.range += 1;
+            self.offset = 0;
+        }
+        true
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        self.range == self.ranges.len()
+    }
+}
+
+fn take_unused(regions: &mut Vec<SharedRegion>, idx: usize) -> Option<SharedRegion> {
+    (regions[idx].mappings.is_empty() && regions[idx].owner_pd.is_none())
+        .then(|| regions.swap_remove(idx))
 }
 
 /// Collect and sort all physical frames currently owned by active SHM regions.
@@ -435,16 +409,14 @@ fn maybe_free_region(regions: &mut Vec<SharedRegion>, idx: usize) {
 /// `binary_search` (no lock, no interrupt issues) instead of acquiring
 /// `SHARED_REGIONS` on every page.
 ///
-/// This handles the fork-inherited case: a forked child process has the
-/// parent's SHM frames mapped in its page tables without a [`ShmMapping`]
-/// entry, so [`cleanup_process`] cannot unmap them. Pre-collecting all SHM
-/// frames lets [`destroy_user_page_directory`] skip those frames safely.
+#[cfg(not(target_arch = "x86_64"))]
 pub fn collect_sorted_shm_frames() -> Vec<PhysAddr> {
     let regions = SHARED_REGIONS.lock();
     let mut frames: Vec<PhysAddr> = regions
         .iter()
-        .flat_map(|r| r.physical_frames.iter().copied())
+        .flat_map(|r| r.physical_frames.0.iter().copied())
         .collect();
+    drop(regions);
     // Sort by raw address for O(log n) binary search during page walk.
     frames.sort_unstable_by_key(|f| f.as_u64());
     frames
@@ -454,6 +426,7 @@ pub fn collect_sorted_shm_frames() -> Vec<PhysAddr> {
 /// [`destroy_user_page_directory`].  The slice must be sorted (see
 /// [`collect_sorted_shm_frames`]).
 #[inline]
+#[cfg(not(target_arch = "x86_64"))]
 pub fn is_shm_frame_sorted(sorted_frames: &[PhysAddr], frame: PhysAddr) -> bool {
     sorted_frames
         .binary_search_by_key(&frame.as_u64(), |f| f.as_u64())
@@ -465,57 +438,41 @@ pub fn is_shm_locked() -> bool {
     SHARED_REGIONS.is_locked()
 }
 
-/// Per-TID SHM high-watermark cache for O(1) address allocation.
-/// Avoids scanning all regions/mappings on every map call.
-/// Key: TID, Value: next free SHM virtual address for that TID.
-static SHM_WATERMARKS: Spinlock<Vec<(u32, u64)>> = Spinlock::new(Vec::new());
-
-/// Find a free virtual address for a new SHM mapping for the given TID.
-///
-/// Uses a per-TID high-watermark cache for O(1) lookup in the common case.
-/// Falls back to scanning all mappings only on first call per TID.
-fn find_free_shm_addr(tid: u32, regions: &[SharedRegion]) -> u64 {
-    // Fast path: check cached watermark
-    let mut wm = SHM_WATERMARKS.lock();
-    if let Some(entry) = wm.iter().find(|e| e.0 == tid) {
-        return entry.1;
-    }
-    drop(wm);
-
-    // Slow path (first time for this TID): scan all mappings
-    let mut next = SHM_BASE;
-    for region in regions {
-        for mapping in &region.mappings {
-            if mapping.tid == tid {
-                let end = mapping.vaddr + region.size as u64;
-                if end > next {
-                    next = end;
+/// SHM addresses are shared by all threads using the same page table.
+/// Try the high end first. After exhausting the arena, reuse holes. Inspect
+/// PTEs too (a fork may have made private copies at these addresses).
+fn find_free_shm_addr(pd: PhysAddr, regions: &[SharedRegion], size: u64) -> Option<u64> {
+    const END: u64 = crate::memory::user_vmap::MMAP_BASE;
+    let mappings = || {
+        regions.iter().flat_map(|r| {
+            r.mappings
+                .iter()
+                .filter(|m| m.pd == pd)
+                .map(move |m| (m.vaddr, m.vaddr + r.size as u64))
+        })
+    };
+    let high = mappings().map(|(_, end)| end).max().unwrap_or(SHM_BASE);
+    for mut start in [high, SHM_BASE] {
+        'candidate: while start.checked_add(size)? <= END {
+            if start < high {
+                for (lo, hi) in mappings() {
+                    if start < hi && lo < start + size {
+                        start = hi;
+                        continue 'candidate;
+                    }
                 }
             }
+            for va in (start..start + size).step_by(FRAME_SIZE) {
+                if virtual_mem::read_pte(VirtAddr::new(va)) != 0 {
+                    start = va + FRAME_SIZE as u64;
+                    continue 'candidate;
+                }
+            }
+            return Some(start);
+        }
+        if high == SHM_BASE {
+            break;
         }
     }
-    let addr = (next + 0xFFF) & !0xFFF;
-    // Cache for next time
-    let mut wm = SHM_WATERMARKS.lock();
-    wm.push((tid, addr));
-    addr
-}
-
-/// Advance the per-TID watermark after a successful mapping.
-fn advance_shm_watermark(tid: u32, new_end: u64) {
-    let aligned = (new_end + 0xFFF) & !0xFFF;
-    let mut wm = SHM_WATERMARKS.lock();
-    if let Some(entry) = wm.iter_mut().find(|e| e.0 == tid) {
-        if aligned > entry.1 {
-            entry.1 = aligned;
-        }
-    } else {
-        wm.push((tid, aligned));
-    }
-}
-
-/// Remove the per-TID watermark when a process exits.
-pub fn clear_shm_watermark(tid: u32) {
-    let mut wm = SHM_WATERMARKS.lock();
-    wm.retain(|e| e.0 != tid);
+    None
 }

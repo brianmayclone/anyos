@@ -1,34 +1,5 @@
-//! Bluetooth subsystem.
-//!
-//! Implements the Bluetooth Host Controller Interface (HCI) over USB transport,
-//! plus the L2CAP signaling layer needed for higher-level profiles.
-//!
-//! # Architecture
-//!
-//! ```text
-//! ┌─────────────┐  ┌──────────────┐
-//! │ HID Profile  │  │ Future: A2DP │
-//! └──────┬───────┘  └──────┬───────┘
-//!        │                  │
-//! ┌──────┴──────────────────┴──────┐
-//! │            L2CAP               │
-//! └──────────────┬─────────────────┘
-//!                │
-//! ┌──────────────┴─────────────────┐
-//! │         HCI Core               │
-//! └──────────────┬─────────────────┘
-//!                │
-//! ┌──────────────┴─────────────────┐
-//! │       USB HCI Transport        │
-//! └────────────────────────────────┘
-//! ```
-//!
-//! # Supported Features (initial)
-//! - USB Bluetooth adapter detection (class E0:01:01)
-//! - HCI command/event processing
-//! - HCI inquiry (device discovery)
-//! - L2CAP connection management
-//! - HID profile (keyboard, mouse) — future
+//! USB Bluetooth HCI initialization and opt-in classic discovery.
+//! The existing L2CAP parser has no ACL transport or paired profiles yet.
 
 pub mod hci;
 pub mod l2cap;
@@ -72,17 +43,36 @@ static DISCOVERED: Spinlock<Vec<BtDevice>> = Spinlock::new(Vec::new());
 
 /// Check if a Bluetooth adapter is available.
 pub fn is_available() -> bool {
-    usb_transport::is_attached()
+    usb_transport::status().1.is_some()
 }
 
 /// Start device discovery (inquiry). Non-blocking — results arrive via HCI events.
-pub fn start_discovery() {
-    hci::inquiry_start();
+pub fn start_discovery() -> bool {
+    usb_transport::inquiry(false)
 }
 
-/// Get list of discovered devices.
-pub fn discovered_devices() -> Vec<BtDevice> {
-    DISCOVERED.lock().clone()
+pub fn cancel_discovery() -> bool {
+    usb_transport::inquiry(true)
+}
+
+fn clear_discovered() {
+    DISCOVERED.lock().clear();
+}
+
+/// Four records per ioctl. Encode fields explicitly to avoid exposing
+/// padding, stale names or a controller-dependent structure layout.
+pub const DISCOVERY_PAGE_SIZE: usize = 4 * 260;
+pub fn discovery_page(first: usize, out: &mut [u8; DISCOVERY_PAGE_SIZE]) -> u32 {
+    let list = DISCOVERED.lock();
+    for (row, device) in out.chunks_exact_mut(260).zip(list.iter().skip(first)) {
+        row[..6].copy_from_slice(&device.addr.0);
+        row[6] = device.rssi as u8;
+        row[7] = device.name_len;
+        row[8..12].copy_from_slice(&device.class_of_device.to_le_bytes());
+        let n = device.name_len as usize;
+        row[12..12 + n].copy_from_slice(&device.name[..n]);
+    }
+    list.len() as u32
 }
 
 /// Add a discovered device (called from HCI event handler).
@@ -91,11 +81,12 @@ pub(crate) fn add_discovered(dev: BtDevice) {
     // Update if already known, otherwise add
     if let Some(existing) = list.iter_mut().find(|d| d.addr == dev.addr) {
         existing.rssi = dev.rssi;
+        existing.class_of_device = dev.class_of_device;
         if dev.name_len > 0 {
             existing.name = dev.name;
             existing.name_len = dev.name_len;
         }
-    } else {
+    } else if list.len() < 256 && list.try_reserve(1).is_ok() {
         list.push(dev);
     }
 }

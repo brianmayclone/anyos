@@ -13,6 +13,13 @@ impl RadioGroup {
         }
     }
 
+    /// Lay out options left to right, retaining mutual exclusion.
+    pub fn horizontal() -> Self {
+        let group = Self::new();
+        (lib().set_orientation)(group.container.ctrl.id, crate::ORIENTATION_HORIZONTAL);
+        group
+    }
+
     pub fn on_selection_changed(&self, mut f: impl FnMut(&SelectionChangedEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| {
             let index = Control::from_id(id).get_state();

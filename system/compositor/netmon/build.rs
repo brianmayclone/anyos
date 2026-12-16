@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(netmon_test_radio)");
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

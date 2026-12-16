@@ -21,7 +21,7 @@ enum Token {
         name: String,
     },
     Text(String),
-    Comment,
+    Comment { start: usize, end: usize },
 }
 
 /// Decode a single HTML entity starting after the `&`.
@@ -457,8 +457,13 @@ fn parse_attrs(bytes: &[u8], pos: &mut usize) -> (Vec<(String, String)>, bool) {
             *pos += 1;
             return (attrs, false);
         }
-        // Attribute name
-        let name = read_name(bytes, pos);
+        // Attribute names have a wider grammar than tag names. Preserve
+        // punctuation (e.g. data binding attributes) up to the delimiter.
+        let start = *pos;
+        while *pos < bytes.len() && !is_ws(bytes[*pos]) && !matches!(bytes[*pos], b'/' | b'>' | b'=') {
+            *pos += 1;
+        }
+        let name = core::str::from_utf8(&bytes[start..*pos]).unwrap_or_default().to_ascii_lowercase();
         if name.is_empty() {
             // Skip unknown byte to avoid infinite loop
             *pos += 1;
@@ -576,6 +581,8 @@ pub fn tokenize(html: &str) -> Vec<Token> {
                 && bytes[pos + 2] == b'-'
             {
                 pos += 3;
+                let start = pos;
+                let mut end = bytes.len();
                 // Scan for -->
                 loop {
                     if pos + 2 >= bytes.len() {
@@ -583,25 +590,31 @@ pub fn tokenize(html: &str) -> Vec<Token> {
                         break;
                     }
                     if bytes[pos] == b'-' && bytes[pos + 1] == b'-' && bytes[pos + 2] == b'>' {
+                        end = pos;
                         pos += 3;
                         break;
                     }
                     pos += 1;
                 }
-                tokens.push(Token::Comment);
+                tokens.push(Token::Comment { start, end });
                 continue;
             }
 
             // Doctype or other <!...> declaration
             if bytes[pos] == b'!' {
                 pos += 1; // skip '!'
+                let declaration = pos;
                 while pos < bytes.len() && bytes[pos] != b'>' {
                     pos += 1;
+                }
+                if bytes[declaration..pos].get(..7).is_some_and(|s| s.eq_ignore_ascii_case(b"doctype")) {
+                    tokens.push(Token::Doctype);
+                } else {
+                    tokens.push(Token::Comment { start: declaration, end: pos });
                 }
                 if pos < bytes.len() {
                     pos += 1;
                 }
-                tokens.push(Token::Doctype);
                 continue;
             }
 
@@ -623,11 +636,13 @@ pub fn tokenize(html: &str) -> Vec<Token> {
                 continue;
             }
 
-            // Processing instruction: <? ... > (skip)
+            // HTML treats processing instructions as bogus comments.
             if bytes[pos] == b'?' {
+                let start = pos;
                 while pos < bytes.len() && bytes[pos] != b'>' {
                     pos += 1;
                 }
+                tokens.push(Token::Comment { start, end: pos });
                 if pos < bytes.len() {
                     pos += 1;
                 }
@@ -760,24 +775,6 @@ fn has_p_in_button_scope(dom: &Dom, stack: &[NodeId]) -> bool {
     false
 }
 
-/// Collapse whitespace in text: runs of whitespace become a single space.
-fn collapse_whitespace(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_ws = false;
-    for ch in s.chars() {
-        if ch.is_ascii_whitespace() {
-            if !in_ws {
-                out.push(' ');
-                in_ws = true;
-            }
-        } else {
-            out.push(ch);
-            in_ws = false;
-        }
-    }
-    out
-}
-
 /// Check if a tag is on the open element stack.
 fn stack_has(dom: &Dom, stack: &[NodeId], tag: Tag) -> bool {
     stack.iter().any(|&id| match &dom.nodes[id].node_type {
@@ -805,13 +802,9 @@ fn pop_to(dom: &Dom, stack: &mut Vec<NodeId>, tag: Tag) {
     }
 }
 
-/// Check if we are inside a `<pre>` element.
-fn in_pre(dom: &Dom, stack: &[NodeId]) -> bool {
-    stack_has(dom, stack, Tag::Pre)
-        || stack_has(dom, stack, Tag::Script)
-        || stack_has(dom, stack, Tag::Style)
-}
-
+// Keep original text for the DOM, including line breaks and runs of spaces.
+// External stylesheets and scripts can change white-space after parsing.
+// Inline layout handles collapsing once the cascaded style is known.
 fn strip_initial_pre_newline(dom: &Dom, parent: NodeId, text: String) -> String {
     if !matches!(
         &dom.get(parent).node_type,
@@ -905,8 +898,10 @@ pub fn parse(html: &str) -> Dom {
 
     for tok in tokens {
         match tok {
-            Token::Doctype | Token::Comment => {
-                // Skip
+            Token::Doctype => dom.has_doctype = true,
+            Token::Comment { start, end } => {
+                let parent = stack.last().copied().unwrap_or(root);
+                dom.add_node(NodeType::Comment(String::from(&html[start..end])), Some(parent));
             }
 
             Token::StartTag {
@@ -1153,17 +1148,8 @@ pub fn parse(html: &str) -> Dom {
                     continue;
                 }
 
-                let mut processed = if in_pre(&dom, &stack) {
-                    text
-                } else {
-                    collapse_whitespace(&text)
-                };
-                if processed.is_empty() {
-                    continue;
-                }
-
                 let parent = stack.last().copied().unwrap_or(root);
-                processed = strip_initial_pre_newline(&dom, parent, processed);
+                let processed = strip_initial_pre_newline(&dom, parent, text);
                 if processed.is_empty() {
                     continue;
                 }
@@ -1229,6 +1215,16 @@ pub fn parse(html: &str) -> Dom {
 /// Parse an HTML fragment (for innerHTML). No implicit html/head/body wrapping.
 /// Returns a DOM whose root is a synthetic container; the useful nodes are root's children.
 pub fn parse_fragment(html: &str) -> Dom {
+    parse_fragment_inner(html, None)
+}
+
+/// Template clones need stable comment anchors for JS traversal. Carry their
+/// data separately so ordinary page layout can continue to skip comments.
+pub(crate) fn parse_template_fragment(html: &str, comments: &mut alloc::collections::BTreeMap<usize, String>) -> Dom {
+    parse_fragment_inner(html, Some(comments))
+}
+
+fn parse_fragment_inner(html: &str, mut comments: Option<&mut alloc::collections::BTreeMap<usize, String>>) -> Dom {
     let tokens = tokenize(html);
     let mut dom = Dom::new();
 
@@ -1246,7 +1242,14 @@ pub fn parse_fragment(html: &str) -> Dom {
 
     for tok in tokens {
         match tok {
-            Token::Doctype | Token::Comment => {}
+            Token::Doctype => {}
+            Token::Comment {start, end} => {
+                if let Some(map) = &mut comments {
+                    let parent = stack.last().copied().unwrap_or(root);
+                    let id = dom.add_node(NodeType::Text(String::new()), Some(parent));
+                    map.insert(id, String::from(&html[start..end]));
+                }
+            }
 
             Token::StartTag {
                 name,
@@ -1327,16 +1330,8 @@ pub fn parse_fragment(html: &str) -> Dom {
                 if text.is_empty() {
                     continue;
                 }
-                let mut processed = if in_pre(&dom, &stack) {
-                    text
-                } else {
-                    collapse_whitespace(&text)
-                };
-                if processed.is_empty() {
-                    continue;
-                }
                 let parent = stack.last().copied().unwrap_or(root);
-                processed = strip_initial_pre_newline(&dom, parent, processed);
+                let processed = strip_initial_pre_newline(&dom, parent, text);
                 if processed.is_empty() {
                     continue;
                 }

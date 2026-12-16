@@ -4,24 +4,38 @@
 /// Number of Tag enum variants (used to size the tag bucket array).
 const TAG_COUNT: usize = 128; // Tag enum has ~100 variants, 128 is safe
 
-/// Pre-built index for fast rule lookup by the leaf selector's tag, ID, or class.
-///
-/// Instead of checking all N rules against every DOM node (O(nodes × rules)),
-/// we partition rules into buckets so that for a given `<div id="foo" class="bar baz">`
-/// we only check rules whose leaf selector requires `div`, `#foo`, `.bar`, or `.baz`
-/// — plus the "wildcard" rules that have no tag/id/class restriction.
+type Specificity = (u32, u32, u32);
+type RuleMatch = (Specificity, usize);
+
+const NORMAL: u8 = 1;
+const IMPORTANT: u8 = 2;
+const CUSTOM_NORMAL: u8 = 4;
+const CUSTOM_IMPORTANT: u8 = 8;
+
+/// A selector list can match different targets with different specificities.
+/// Index each branch once instead of rescanning the list for every candidate.
+#[derive(Clone, Copy)]
+struct IndexedSelector {
+    rule: usize,
+    branch: usize,
+    specificity: Specificity,
+    sets_content: bool,
+    phases: u8,
+}
+
 #[derive(Clone)]
 struct RuleIndex {
+    selectors: Vec<IndexedSelector>,
     /// `by_tag[tag_discriminant]` = rule indices whose leaf selector requires that tag.
     by_tag: [Vec<usize>; TAG_COUNT],
     /// Rules whose leaf selector requires a specific ID.  Key = id string.
     by_id: BTreeMap<String, Vec<usize>>,
     /// Rules whose leaf selector requires a specific class.  Key = class string.
     by_class: BTreeMap<String, Vec<usize>>,
-    /// Rules with no tag/id/class restriction (universal, attribute-only, pseudo-only).
+    /// Rules with a required attribute on the subject element.
+    by_attribute: BTreeMap<String, Vec<usize>>,
+    /// Rules without a required key (universal or pseudo-class only).
     wildcard: Vec<usize>,
-    /// Total number of rules (for bitset sizing).
-    rule_count: usize,
 }
 
 /// Which attributes can affect the computed style of *some* element through a
@@ -38,10 +52,17 @@ pub struct AttrRecalcFeatures {
     uses_class: bool,
     /// Any `#id` selector (or `[id...]`) exists.
     uses_id: bool,
+    needs_positions: bool,
+    needs_chain: bool,
 }
 
 impl AttrRecalcFeatures {
     fn collect_selector(&mut self, sel: &Selector) {
+        self.needs_positions |= matches!(
+            sel,
+            Selector::AdjacentSibling(..) | Selector::GeneralSibling(..)
+        );
+        self.needs_chain |= matches!(sel, Selector::Descendant(..) | Selector::GeneralSibling(..));
         match sel {
             Selector::Simple(s) => self.collect_simple(s),
             Selector::Descendant(rest, leaf)
@@ -81,6 +102,9 @@ impl AttrRecalcFeatures {
                     }
                 }
                 PseudoClass::Has(inner) => self.collect_simple(inner),
+                PseudoClass::NthChild(_) | PseudoClass::NthLastChild(_) => {
+                    self.needs_positions = true
+                }
                 _ => {}
             }
         }
@@ -101,6 +125,7 @@ impl AttrRecalcFeatures {
 pub struct PreparedStylesheets {
     rules: Vec<(Rule, usize)>,
     rule_index: RuleIndex,
+    pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
     layer_count: usize,
     attr_features: AttrRecalcFeatures,
 }
@@ -149,7 +174,14 @@ impl PreparedStylesheets {
             }
         }
         let refs: Vec<(&Rule, usize)> = rules.iter().map(|(rule, order)| (rule, *order)).collect();
-        let rule_index = RuleIndex::build(&refs);
+        let rule_index = RuleIndex::build(&refs, false);
+        let pseudo_index = refs
+            .iter()
+            .any(|(rule, _)| {
+                rule.selectors.iter().any(|s| s.pseudo_element().is_some())
+                    && rule.declarations.iter().any(|d| matches!(d.property, Property::Content))
+            })
+            .then(|| alloc::boxed::Box::new(RuleIndex::build(&refs, true)));
 
         // Derive the attribute-invalidation feature set from every rule that is
         // active for this viewport (media-excluded rules cannot affect style, so
@@ -164,6 +196,7 @@ impl PreparedStylesheets {
         Self {
             rules,
             rule_index,
+            pseudo_index,
             layer_count: global_layer_order.len(),
             attr_features,
         }
@@ -185,141 +218,117 @@ impl PreparedStylesheets {
 
 impl RuleIndex {
     /// Build the rule index from the collected rules.
-    fn build(all_rules: &[(&Rule, usize)]) -> Self {
+    fn build(all_rules: &[(&Rule, usize)], pseudo: bool) -> Self {
         const EMPTY_VEC: Vec<usize> = Vec::new();
         let mut idx = RuleIndex {
             by_tag: [EMPTY_VEC; TAG_COUNT],
             by_id: BTreeMap::new(),
             by_class: BTreeMap::new(),
+            by_attribute: BTreeMap::new(),
             wildcard: Vec::new(),
-            rule_count: all_rules.len(),
+            selectors: Vec::with_capacity(if pseudo { 0 } else { all_rules.len() }),
         };
 
         for (rule_idx, (rule, _order)) in all_rules.iter().enumerate() {
-            // A rule can have multiple selectors (comma-separated).
-            // We must put the rule in every bucket that any of its selectors' leaves require.
-            let mut added_to_any = false;
-
-            for sel in &rule.selectors {
-                match leaf_simple(sel) {
-                    Some(leaf) => {
-                        // Index by the most specific leaf attribute (tag > id > class).
-                        let mut indexed = false;
-
-                        if let Some(tag) = leaf.tag {
-                            let t = tag as usize;
-                            if t < TAG_COUNT {
-                                idx.by_tag[t].push(rule_idx);
-                                indexed = true;
-                            }
-                        }
-                        if let Some(ref id) = leaf.id {
-                            push_keyed(&mut idx.by_id, id, rule_idx);
-                            indexed = true;
-                        }
-                        for cls in &leaf.classes {
-                            push_keyed(&mut idx.by_class, cls, rule_idx);
-                            indexed = true;
-                        }
-
-                        if !indexed {
-                            // Attribute-only or pseudo-only selector — goes to wildcard.
-                            if !idx.wildcard.contains(&rule_idx) {
-                                idx.wildcard.push(rule_idx);
-                            }
-                        }
-                        added_to_any = true;
-                    }
-                    None => {
-                        // Universal selector — matches any element.
-                        if !idx.wildcard.contains(&rule_idx) {
-                            idx.wildcard.push(rule_idx);
-                        }
-                        added_to_any = true;
-                    }
+            // Match one required key per selector. A rule with a selector
+            // list still gets one entry for each alternative. For example
+            // div.sports need only be checked for nodes with class sports.
+            let sets_content = pseudo
+                && rule
+                    .declarations
+                    .iter()
+                    .any(|d| matches!(d.property, Property::Content));
+            let mut phases = 0;
+            for decl in &rule.declarations {
+                phases |= if decl.important { IMPORTANT } else { NORMAL };
+                if matches!(decl.property, Property::CustomProperty(_)) {
+                    phases |= if decl.important {
+                        CUSTOM_IMPORTANT
+                    } else {
+                        CUSTOM_NORMAL
+                    };
                 }
             }
-
-            if !added_to_any {
-                idx.wildcard.push(rule_idx);
+            for (branch, selector) in rule.selectors.iter().enumerate() {
+                if selector.pseudo_element().is_some() != pseudo {
+                    continue;
+                }
+                let key = idx.selectors.len();
+                idx.selectors.push(IndexedSelector {
+                    rule: rule_idx,
+                    branch,
+                    specificity: selector.specificity(),
+                    sets_content,
+                    phases,
+                });
+                if let Some(leaf) = leaf_simple(selector) {
+                    if let Some(id) = &leaf.id {
+                        push_keyed(&mut idx.by_id, id, key);
+                        continue;
+                    }
+                    if let Some(class) = leaf.classes.first() {
+                        push_keyed(&mut idx.by_class, class, key);
+                        continue;
+                    }
+                    if let Some(attr) = leaf.attrs.first() {
+                        push_keyed(&mut idx.by_attribute, &attr.name, key);
+                        continue;
+                    }
+                    if let Some(tag) = leaf.tag.and_then(|tag| idx.by_tag.get_mut(tag as usize)) {
+                        tag.push(key);
+                        continue;
+                    }
+                }
+                idx.wildcard.push(key);
             }
         }
-
         idx
     }
 
-    /// Get candidate rule indices for a node with the given tag, id, and classes.
-    /// Returns a deduplicated list of rule indices to check.
-    /// Uses a bitset for O(1) deduplication instead of Vec::contains() O(n).
     fn candidates(
         &self,
         tag: Tag,
-        id_attr: Option<&str>,
-        class_attr: Option<&str>,
+        attrs: &[crate::dom::Attr],
         buf: &mut Vec<usize>,
-        seen: &mut Vec<u64>,
     ) {
         buf.clear();
-
-        // Reset the bitset (one bit per rule index, packed into u64 words).
-        let words_needed = (self.rule_count + 63) / 64;
-        seen.clear();
-        seen.resize(words_needed, 0u64);
-
-        // Tag bucket.
-        let t = tag as usize;
-        if t < TAG_COUNT {
-            for &ri in &self.by_tag[t] {
-                let word = ri / 64;
-                let bit = 1u64 << (ri % 64);
-                if word < seen.len() && seen[word] & bit == 0 {
-                    seen[word] |= bit;
-                    buf.push(ri);
-                }
-            }
+        let mut append = |indices: &[usize]| buf.extend_from_slice(indices);
+        if let Some(indices) = self.by_tag.get(tag as usize) {
+            append(indices);
         }
-
-        // ID bucket.
-        if let Some(id) = id_attr {
-            if let Some(indices) = keyed_bucket(&self.by_id, id) {
-                for &ri in indices {
-                    let word = ri / 64;
-                    let bit = 1u64 << (ri % 64);
-                    if word < seen.len() && seen[word] & bit == 0 {
-                        seen[word] |= bit;
-                        buf.push(ri);
+        for attr in attrs {
+            if attr.name.eq_ignore_ascii_case("id") {
+                if let Some(indices) = keyed_bucket(&self.by_id, &attr.value) {
+                    append(indices);
+                }
+            } else if attr.name.eq_ignore_ascii_case("class") {
+                for class in attr.value.split_ascii_whitespace() {
+                    if let Some(indices) = keyed_bucket(&self.by_class, class) {
+                        append(indices);
                     }
                 }
             }
-        }
-
-        // Class buckets. Match only the classes present on the node instead of
-        // scanning every known class bucket.
-        if let Some(classes) = class_attr {
-            for cls in classes.split_ascii_whitespace() {
-                if let Some(indices) = keyed_bucket(&self.by_class, cls) {
-                    for &ri in indices {
-                        let word = ri / 64;
-                        let bit = 1u64 << (ri % 64);
-                        if word < seen.len() && seen[word] & bit == 0 {
-                            seen[word] |= bit;
-                            buf.push(ri);
-                        }
-                    }
-                }
+            if let Some(indices) = keyed_bucket(&self.by_attribute, &attr.name) {
+                append(indices);
             }
         }
+        append(&self.wildcard);
+    }
+}
 
-        // Wildcard rules (always checked).
-        for &ri in &self.wildcard {
-            let word = ri / 64;
-            let bit = 1u64 << (ri % 64);
-            if word < seen.len() && seen[word] & bit == 0 {
-                seen[word] |= bit;
-                buf.push(ri);
-            }
+/// Keep the strongest matching selector per rule. Slots are reused across
+/// nodes without clearing a rule-sized array. Always check the rule id since
+/// the previous node may have matched a different set, in a different order.
+fn record_match(matches: &mut Vec<RuleMatch>, slots: &mut [usize], item: IndexedSelector) {
+    let slot = &mut slots[item.rule];
+    if let Some((specificity, rule)) = matches.get_mut(*slot) {
+        if *rule == item.rule {
+            *specificity = (*specificity).max(item.specificity);
+            return;
         }
     }
+    *slot = matches.len();
+    matches.push((item.specificity, item.rule));
 }
 
 fn cascade_layer_key(layer_index: Option<usize>, important: bool, layer_count: usize) -> usize {
@@ -338,6 +347,9 @@ fn sort_matches_for_phase(
     important: bool,
     layer_count: usize,
 ) {
+    if matches.len() < 2 {
+        return;
+    }
     matches.sort_by(|a, b| {
         let (rule_a, order_a) = all_rules[a.1];
         let (rule_b, order_b) = all_rules[b.1];
@@ -378,32 +390,29 @@ fn ensure_pseudo_style<'a>(
     slot.as_mut().unwrap()
 }
 
-fn apply_pseudo_rule_matches(
-    before_style: &mut Option<ComputedStyle>,
-    after_style: &mut Option<ComputedStyle>,
-    node_id: usize,
-    styles: &[ComputedStyle],
-    matches: &[((u32, u32, u32), usize)],
+fn resolve_pseudo_matches(
+    base: &ComputedStyle,
+    matches: &mut Vec<RuleMatch>,
     all_rules: &[(&Rule, usize)],
-    important: bool,
-    parent_fs: i32,
-    root_fs: i32,
-) {
-    for &(_, idx) in matches.iter() {
-        let (rule, _) = all_rules[idx];
-        for sel in &rule.selectors {
-            let ps = match sel.pseudo_element() {
-                Some(PseudoElement::Before) => ensure_pseudo_style(before_style, &styles[node_id]),
-                Some(PseudoElement::After) => ensure_pseudo_style(after_style, &styles[node_id]),
-                _ => continue,
-            };
-            for decl in &rule.declarations {
+    layer_count: usize,
+) -> Option<alloc::sync::Arc<ComputedStyle>> {
+    let mut slot = None;
+    let ps = ensure_pseudo_style(&mut slot, base);
+    for important in [false, true] {
+        sort_matches_for_phase(matches, all_rules, important, layer_count);
+        for &(_, idx) in matches.iter() {
+            for decl in &all_rules[idx].0.declarations {
                 if decl.important == important {
-                    apply_declaration(ps, decl, Some(&styles[node_id]), parent_fs, root_fs);
+                    apply_declaration(ps, decl, Some(base), base.font_size, 16);
                 }
             }
         }
     }
+    let mut style = slot.filter(|s| s.content.is_some())?;
+    if style.line_height == 0 {
+        style.line_height = (style.font_size * 6 + 2) / 5;
+    }
+    Some(alloc::sync::Arc::new(style))
 }
 
 fn apply_decl_with_vars(
@@ -466,6 +475,24 @@ fn apply_decls_two_pass(
     root_fs: i32,
     set_flags: &mut u32,
 ) {
+    // A single declaration is already in font-before-length order.
+    if let [decl] = declarations {
+        if decl.important == important {
+            apply_decl_with_vars(
+                style,
+                decl,
+                parent_style,
+                dom,
+                node_id,
+                node_cp,
+                ancestors_cp,
+                parent_fs,
+                root_fs,
+                set_flags,
+            );
+        }
+        return;
+    }
     apply_custom_props_from_decls(declarations, important, node_cp);
 
     for decl in declarations {
@@ -536,8 +563,14 @@ fn keyed_bucket<'a>(
     buckets: &'a BTreeMap<String, Vec<usize>>,
     key: &str,
 ) -> Option<&'a Vec<usize>> {
-    let lower = key.to_ascii_lowercase();
-    buckets.get(lower.as_str())
+    if buckets.is_empty() {
+        return None;
+    }
+    if key.bytes().any(|b| b.is_ascii_uppercase()) {
+        buckets.get(key.to_ascii_lowercase().as_str())
+    } else {
+        buckets.get(key)
+    }
 }
 
 // ---------------------------------------------------------------------------

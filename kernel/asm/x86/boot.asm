@@ -75,6 +75,7 @@ _boot_start:
 section .text
 higher_half_entry:
     ; Zero the BSS section (before setting up the stack)
+    cld
     mov rdi, _bss_start
     mov rcx, _bss_end
     sub rcx, rdi
@@ -82,13 +83,12 @@ higher_half_entry:
     xor rax, rax
     rep stosq
 
-    ; Handle remaining bytes if BSS size not multiple of 8
-    mov rdi, _bss_start
+    ; STOSQ leaves RDI at the first uninitialised byte. Keep this
+    ; destination for the tail, including when there are no full qwords.
     mov rcx, _bss_end
     sub rcx, rdi
-    and rcx, 7
-    xor rax, rax
     rep stosb
+.bss_done:
 
     ; Set up kernel stack using the dedicated .boot_stack section from link.ld.
     ; _boot_stack_top is the top of the 512 KiB region; stack grows downward.

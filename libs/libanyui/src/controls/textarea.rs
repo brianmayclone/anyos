@@ -638,6 +638,13 @@ impl Control for TextArea {
             return EventResponse::CONSUMED;
         }
 
+        // Bubble unhandled shortcuts to the window. Ctrl+S must not
+        // replace a selection with a literal "s" before the app can save.
+        const MOD_ALT: u32 = 4;
+        if ctrl && modifiers & MOD_ALT == 0 && (0x20..0x7f).contains(&char_code) {
+            return EventResponse::IGNORED;
+        }
+
         if char_code >= 0x20 && char_code < 0x7F {
             if self.read_only {
                 return EventResponse::CONSUMED;

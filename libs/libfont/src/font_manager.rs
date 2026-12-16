@@ -1,10 +1,11 @@
 //! Font manager — loads TTF fonts from disk, caches rasterized glyphs,
 //! and provides text rendering into user-provided ARGB pixel buffers.
 //!
-//! Performance-critical: all `/ 255` replaced with `div255()` bit trick,
-//! glyph cache uses hash table for O(1) lookup, FIR filter uses fixed-point.
+//! Opaque targets use division-free source-over, with an alpha-aware
+//! fallback for transparent layers. Filtered LCD coverage is cached.
 
 use alloc::boxed::Box;
+use core::sync::atomic::{AtomicBool, Ordering};
 use alloc::vec::Vec;
 use crate::ttf::TtfFont;
 use crate::ttf_rasterizer;
@@ -131,7 +132,7 @@ pub struct FontManager {
     /// Value = index into `cache` Vec, GLYPH_HASH_EMPTY = empty slot.
     glyph_hash: [u16; GLYPH_HASH_SIZE],
     access_counter: u32,
-    subpixel_enabled: bool,
+    smoothing_override: Option<u32>,
 }
 
 /// Compute hash table index from glyph cache key.
@@ -149,7 +150,7 @@ impl FontManager {
             cache: Vec::new(),
             glyph_hash: [GLYPH_HASH_EMPTY; GLYPH_HASH_SIZE],
             access_counter: 0,
-            subpixel_enabled: false,
+            smoothing_override: None,
         }
     }
 
@@ -403,6 +404,21 @@ impl FontManager {
                 } else {
                     ttf_rasterizer::rasterize(&outline, size as u32, units_per_em)?
                 };
+                if subpixel {
+                    filter_lcd(&mut bitmap.coverage, bitmap.width as usize);
+                    // Reduce chromatic contrast on hard edges while retaining
+                    // the luminance of the three filtered samples.
+                    let lut = gamma_lut_for_size(size);
+                    for rgb in bitmap.coverage.chunks_exact_mut(3) {
+                        if let Some(t) = lut {
+                            for v in rgb.iter_mut() { *v = t[*v as usize]; }
+                        }
+                        let sum = rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16;
+                        for v in rgb.iter_mut() {
+                            *v = ((3 * *v as u16 + sum + 3) / 6) as u8;
+                        }
+                    }
+                }
                 bitmap.advance = advance_px;
                 return Some(self.cache_glyph(font_id, glyph_id, size, subpixel, bitmap));
             }
@@ -491,19 +507,47 @@ fn gamma_lut_for_size(size: u16) -> Option<&'static [u8; 256]> {
 
 // ─── State access ────────────────────────────────────────────────────────
 
-fn get_mgr() -> Option<&'static mut FontManager> {
-    unsafe {
-        if FONT_MGR_PTR.is_null() {
-            None
-        } else {
-            Some(&mut *FONT_MGR_PTR)
+// A process can measure text in several layout workers while another
+// thread rasterizes the same face. Even measurements mutate the glyph cache.
+// Keep the manager borrow tied to the guard, including lazy fontd requests.
+static MANAGER_BUSY: AtomicBool = AtomicBool::new(false);
+
+struct ManagerLock;
+
+impl ManagerLock {
+    fn acquire() -> Self {
+        while MANAGER_BUSY.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            for _ in 0..32 {
+                if !MANAGER_BUSY.load(Ordering::Relaxed) {
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+            if MANAGER_BUSY.load(Ordering::Relaxed) {
+                #[cfg(feature = "host")]
+                std::thread::yield_now();
+                #[cfg(not(feature = "host"))]
+                libsyscall::yield_cpu();
+            }
+        }
+        Self
+    }
+
+    fn manager(&mut self) -> &mut FontManager {
+        // SAFETY: only the guard may read or publish the pointer. Neither the
+        // manager nor references into its caches escape the guard's lifetime.
+        unsafe {
+            if FONT_MGR_PTR.is_null() {
+                FONT_MGR_PTR = Box::into_raw(create_manager());
+            }
+            &mut *FONT_MGR_PTR
         }
     }
 }
 
-fn set_mgr_ptr(mgr: *mut FontManager) {
-    unsafe {
-        FONT_MGR_PTR = mgr;
+impl Drop for ManagerLock {
+    fn drop(&mut self) {
+        MANAGER_BUSY.store(false, Ordering::Release);
     }
 }
 
@@ -527,32 +571,25 @@ const FONT_FILENAMES: [&[u8]; 6] = [
 /// The primary UI font (sfpro, ID 0) and monospace font (andale-mono, ID 4)
 /// are loaded immediately. All others are lazy (loaded on first use).
 pub fn init() {
-    if get_mgr().is_some() {
-        return;
-    }
+    ManagerLock::acquire().manager();
+}
 
-    let mgr = Box::new(FontManager::new());
-    let mgr_ptr = Box::into_raw(mgr);
-    set_mgr_ptr(mgr_ptr);
-
-    let mgr = unsafe { &mut *mgr_ptr };
+fn create_manager() -> Box<FontManager> {
+    let mut mgr = Box::new(FontManager::new());
 
     // Register all 6 system fonts. IDs 0 and 4 are loaded immediately,
     // the rest are lazy (loaded on first access).
     for (id, filename) in FONT_FILENAMES.iter().enumerate() {
         let eager = id == 0 || id == 4; // sfpro + mono
         if eager {
-            load_font_slot(mgr, filename);
+            load_font_slot(&mut mgr, filename);
         } else {
             mgr.fonts.push(FontSlot::Pending { path: crate::font_paths_by_id(id) });
         }
     }
 
-    if syscall::gpu_has_accel() != 0 {
-        mgr.subpixel_enabled = true;
-    }
-
     init_gamma_lut();
+    mgr
 }
 
 /// Load a font by filename — tries fontd first, falls back to disk.
@@ -617,25 +654,14 @@ pub fn format_u32(mut val: u32, buf: &mut [u8; 16]) -> &str {
     core::str::from_utf8(&buf[pos..]).unwrap()
 }
 
-fn ensure_init() -> Option<&'static mut FontManager> {
-    if get_mgr().is_none() {
-        init();
-    }
-    get_mgr()
-}
-
 /// Load a custom TTF font from disk. Returns font_id or u32::MAX.
 pub fn load_font(path: &[u8]) -> u32 {
-    let mgr = match ensure_init() {
-        Some(m) => m,
-        None => return u32::MAX,
-    };
     let data = match syscall::read_file(path) {
         Some(d) => d,
         None => return u32::MAX,
     };
     match TtfFont::parse(data) {
-        Some(ttf) => mgr.add_font(ttf) as u32,
+        Some(ttf) => ManagerLock::acquire().manager().add_font(ttf) as u32,
         None => u32::MAX,
     }
 }
@@ -648,10 +674,6 @@ pub fn load_font(path: &[u8]) -> u32 {
 /// keep their CSS/system fallback family when this returns u32::MAX.
 /// Returns font_id or u32::MAX on failure.
 pub fn load_font_data(data: alloc::vec::Vec<u8>) -> u32 {
-    let mgr = match ensure_init() {
-        Some(m) => m,
-        None => return u32::MAX,
-    };
 
     // Detect format by magic bytes
     let ttf_data = if data.len() >= 4 && &data[..4] == b"wOF2" {
@@ -669,7 +691,7 @@ pub fn load_font_data(data: alloc::vec::Vec<u8>) -> u32 {
     };
 
     match TtfFont::parse(ttf_data) {
-        Some(ttf) => mgr.add_font(ttf) as u32,
+        Some(ttf) => ManagerLock::acquire().manager().add_font(ttf) as u32,
         None => u32::MAX,
     }
 }
@@ -679,24 +701,18 @@ pub fn unload_font(font_id: u16) {
     if font_id == SYSTEM_FONT_ID {
         return;
     }
-    if let Some(mgr) = get_mgr() {
-        mgr.remove_font(font_id);
-    }
+    ManagerLock::acquire().manager().remove_font(font_id);
 }
 
 /// Set subpixel (LCD) rendering mode.
 pub fn set_subpixel(enabled: bool) {
-    if let Some(mgr) = ensure_init() {
-        mgr.subpixel_enabled = enabled;
-    }
+    ManagerLock::acquire().manager().smoothing_override = Some(if enabled { 2 } else { 1 });
 }
 
 /// Get line height for a font at a given size.
 pub fn line_height(font_id: u16, size: u16) -> u32 {
-    let mgr = match ensure_init() {
-        Some(m) => m,
-        None => return size as u32,
-    };
+    let mut guard = ManagerLock::acquire();
+    let mgr = guard.manager();
     if let Some(ttf) = mgr.get_font_or_fallback(font_id) {
         return line_height_internal(ttf, size);
     }
@@ -705,14 +721,8 @@ pub fn line_height(font_id: u16, size: u16) -> u32 {
 
 /// Measure the pixel dimensions of a text string.
 pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
-    let mgr = match ensure_init() {
-        Some(m) => m,
-        None => {
-            let char_w = (size as u32 * 6) / 10;
-            let w = text.chars().filter(|c| *c != '\n').count() as u32 * char_w;
-            return (w, size as u32);
-        }
-    };
+    let mut guard = ManagerLock::acquire();
+    let mgr = guard.manager();
 
     let actual_font_id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
 
@@ -799,10 +809,8 @@ pub fn draw_string_buf_clipped(
     font_id: u16, size: u16, text: &str,
     clip_x: i32, clip_y: i32, clip_r: i32, clip_b: i32,
 ) {
-    let mgr = match ensure_init() {
-        Some(m) => m,
-        None => return,
-    };
+    let mut guard = ManagerLock::acquire();
+    let mgr = guard.manager();
 
     // Clamp clip rect to buffer bounds
     let clip_x = clip_x.max(0);
@@ -812,21 +820,22 @@ pub fn draw_string_buf_clipped(
     if clip_x >= clip_r || clip_y >= clip_b { return; }
 
     // Read font smoothing mode from shared uisys page
-    let smoothing = read_font_smoothing();
+    let smoothing = mgr.smoothing_override.unwrap_or_else(read_font_smoothing);
     let subpixel = smoothing == 2;
     let actual_font_id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
-    let (upm, ascent_px, lh, tab_advance) = {
+    let (ascent_px, lh, tab_advance) = {
         let ttf = match mgr.get_font(actual_font_id) {
             Some(t) => t,
             None => return,
         };
         let upm = (ttf.units_per_em as u32).max(1);
-        let ascent_px = (ttf.ascent.unsigned_abs() as u32 * size as u32) / upm;
+        // Avoid losing a full row of accents at fractional DPI scales.
+        let ascent_px = (ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm;
         let lh = line_height_internal(ttf, size) as i32;
         let space_gid = ttf.char_to_glyph(b' ' as u32);
         let space_adv = ttf.advance_width(space_gid) as u32;
         let tab_advance = (space_adv * 4 * size as u32 / upm) as i32;
-        (upm, ascent_px, lh, tab_advance)
+        (ascent_px, lh, tab_advance)
     };
 
     let mut cx = x;
@@ -838,14 +847,12 @@ pub fn draw_string_buf_clipped(
     let col_b = (color & 0xFF) as u8;
 
     for ch in text.chars() {
-        // Early exit: cursor past right edge of clip rect
-        if cx >= clip_r { break; }
-
         if ch == '\n' {
             cx = x;
             cy += lh;
             continue;
         }
+        if cx >= clip_r { continue; }
         if ch == '\t' {
             cx += tab_advance;
             continue;
@@ -870,17 +877,8 @@ pub fn draw_string_buf_clipped(
             (primary_gid, actual_font_id)
         };
 
-        // Step 3: Compute advance width from the resolved font
-        let advance_px = match mgr.get_font(render_font_id) {
-            Some(ttf) => {
-                let adv_fu = ttf.advance_width(gid);
-                let font_upm = (ttf.units_per_em as u32).max(1);
-                (adv_fu as u32 * size as u32 + font_upm / 2) / font_upm
-            }
-            None => continue,
-        };
-
-        // Step 4: Rasterize/cache and draw
+        // A cache hit already includes the scaled advance of the resolved
+        // font, including fallback emoji. Avoid a second metrics lookup.
         let cache_idx = mgr.find_cached(render_font_id, gid, size, subpixel);
         let idx = if let Some(i) = cache_idx {
             i
@@ -888,7 +886,12 @@ pub fn draw_string_buf_clipped(
             match mgr.rasterize_and_cache(render_font_id, gid, size, subpixel) {
                 Some(i) => i,
                 None => {
-                    cx += advance_px as i32;
+                    // Spaces and other empty outlines can still move the pen.
+                    if let Some(ttf) = mgr.get_font(render_font_id) {
+                        let upm = (ttf.units_per_em as u32).max(1);
+                        let advance = ttf.advance_width(gid) as u32 * size as u32;
+                        cx += ((advance + upm / 2) / upm) as i32;
+                    }
                     continue;
                 }
             }
@@ -900,7 +903,7 @@ pub fn draw_string_buf_clipped(
                 // Color bitmap glyph (emoji)
                 let gx = cx + glyph.x_offset;
                 let gy = cy + ascent_px as i32 - glyph.y_offset;
-                draw_glyph_color_buf(buf, buf_w, buf_h, gx, gy, glyph,
+                draw_glyph_color_buf(buf, buf_w, buf_h, gx, gy, glyph, col_a,
                     clip_x, clip_y, clip_r, clip_b);
             } else {
                 let gx = cx + if glyph.subpixel { glyph.x_offset / 3 } else { glyph.x_offset };
@@ -916,7 +919,7 @@ pub fn draw_string_buf_clipped(
             }
         }
 
-        cx += advance_px as i32;
+        cx += glyph.advance as i32;
     }
 }
 
@@ -934,35 +937,46 @@ fn draw_glyph_greyscale_buf(
     let buf_len = sh as usize * sw as usize;
     let lut = if smoothing == 0 { None } else { gamma_lut_for_size(glyph.size) };
 
-    for row in 0..bh {
+    let left = clip_x.saturating_sub(x).max(0);
+    let right = clip_r.saturating_sub(x).min(bw);
+    if left >= right { return; }
+    for row in clip_y.saturating_sub(y).max(0)..clip_b.saturating_sub(y).min(bh) {
         let py = y + row;
-        if py < clip_y || py >= clip_b { continue; }
-        for col in 0..bw {
+        for col in left..right {
             let px = x + col;
-            if px < clip_x || px >= clip_r { continue; }
             let raw_cov = glyph.coverage[(row * bw + col) as usize];
             if raw_cov == 0 { continue; }
 
-            // Mode 0 (no smoothing): binary threshold — full or nothing
-            if smoothing == 0 {
+            // The threshold applies to coverage, preserving text opacity.
+            let coverage = if smoothing == 0 {
                 if raw_cov < 128 { continue; }
-                let idx = (py as u32 * sw + px as u32) as usize;
-                if idx >= buf_len { continue; }
-                unsafe {
-                    *buf.add(idx) = (col_a << 24) | ((col_r as u32) << 16) | ((col_g as u32) << 8) | col_b as u32;
-                }
-                continue;
-            }
-
-            let coverage = if let Some(tbl) = lut { tbl[raw_cov as usize] } else { raw_cov };
+                255
+            } else if let Some(tbl) = lut { tbl[raw_cov as usize] } else { raw_cov };
             let alpha = div255(coverage as u32 * col_a);
             if alpha == 0 { continue; }
 
-            let idx = (py as u32 * sw + px as u32) as usize;
+            let idx = py as usize * sw as usize + px as usize;
             if idx >= buf_len { continue; }
             let dst = unsafe { *buf.add(idx) };
             let blended = alpha_blend_pixel(dst, alpha, col_r, col_g, col_b);
             unsafe { *buf.add(idx) = blended; }
+        }
+    }
+}
+
+/// LCD filter with equal total weight for all three subpixel phases.
+/// Run once on insertion in the glyph cache, including both padded edges.
+fn filter_lcd(coverage: &mut [u8], stride: usize) {
+    for row in coverage.chunks_exact_mut(stride) {
+        let (mut prev2, mut prev1) = (0u32, 0u32);
+        for i in 0..stride {
+            let current = row[i] as u32;
+            let next1 = row.get(i + 1).copied().unwrap_or(0) as u32;
+            let next2 = row.get(i + 2).copied().unwrap_or(0) as u32;
+            let sum = prev2 + 3 * prev1 + 4 * current + 3 * next1 + next2;
+            row[i] = ((sum + 6) / 12) as u8;
+            prev2 = prev1;
+            prev1 = current;
         }
     }
 }
@@ -977,51 +991,25 @@ fn draw_glyph_subpixel_buf(
     let stride = glyph.width as usize;
     let bh = glyph.height as i32;
     let buf_len = sh as usize * sw as usize;
-    let lut = gamma_lut_for_size(glyph.size);
 
-    // Fixed-point reciprocal for / 10: (1 << 16) / 10 = 6553.6 → 6554
-    const RECIP10: u32 = 6554;
-
-    for row in 0..bh {
+    let left = clip_x.saturating_sub(x).max(0);
+    let right = clip_r.saturating_sub(x).min(pixel_w);
+    if left >= right { return; }
+    for row in clip_y.saturating_sub(y).max(0)..clip_b.saturating_sub(y).min(bh) {
         let py = y + row;
-        if py < clip_y || py >= clip_b { continue; }
         let row_start = row as usize * stride;
         if row_start + stride > glyph.coverage.len() { continue; }
         let cov_row = &glyph.coverage[row_start..row_start + stride];
 
-        for col in 0..pixel_w {
+        for col in left..right {
             let px = x + col;
-            if px < clip_x || px >= clip_r { continue; }
             let ci = col as usize * 3;
-            let r_raw = cov_row[ci] as u32;
-            let g_raw = cov_row[ci + 1] as u32;
-            let b_raw = cov_row[ci + 2] as u32;
-            if r_raw == 0 && g_raw == 0 && b_raw == 0 { continue; }
-
-            // 5-tap FIR filter with fixed-point division (replaces / 10)
-            let get = |i: usize| -> u32 {
-                if i < stride { cov_row[i] as u32 } else { 0 }
-            };
-            let ci_i = ci as isize;
-            let getl = |i: isize| -> u32 {
-                if i >= 0 && (i as usize) < stride { cov_row[i as usize] as u32 } else { 0 }
-            };
-            let r_sum = getl(ci_i - 2) + getl(ci_i - 1) * 2 + r_raw * 4 + g_raw * 2 + b_raw + 5;
-            let g_sum = getl(ci_i - 1) + r_raw * 2 + g_raw * 4 + b_raw * 2 + get(ci + 3) + 5;
-            let b_sum = r_raw + g_raw * 2 + b_raw * 4 + get(ci + 3) * 2 + get(ci + 4) + 5;
-            let r_val = ((r_sum * RECIP10) >> 16).min(255) as u8;
-            let g_val = ((g_sum * RECIP10) >> 16).min(255) as u8;
-            let b_val = ((b_sum * RECIP10) >> 16).min(255) as u8;
-            let (r_filt, g_filt, b_filt) = if let Some(tbl) = lut {
-                (tbl[r_val as usize], tbl[g_val as usize], tbl[b_val as usize])
-            } else {
-                (r_val, g_val, b_val)
-            };
-
-            let idx = (py as u32 * sw + px as u32) as usize;
+            let (r_val, g_val, b_val) = (cov_row[ci], cov_row[ci + 1], cov_row[ci + 2]);
+            if (r_val | g_val | b_val) == 0 { continue; }
+            let idx = py as usize * sw as usize + px as usize;
             if idx >= buf_len { continue; }
             let dst = unsafe { *buf.add(idx) };
-            let blended = subpixel_blend(dst, r_filt, g_filt, b_filt, col_a, col_r, col_g, col_b);
+            let blended = subpixel_blend(dst, r_val, g_val, b_val, col_a, col_r, col_g, col_b);
             unsafe { *buf.add(idx) = blended; }
         }
     }
@@ -1030,94 +1018,172 @@ fn draw_glyph_subpixel_buf(
 /// Draw a color (RGBA) bitmap glyph — used for emoji.
 fn draw_glyph_color_buf(
     buf: *mut u32, sw: u32, sh: u32,
-    x: i32, y: i32, glyph: &CachedGlyph,
+    x: i32, y: i32, glyph: &CachedGlyph, col_a: u32,
     clip_x: i32, clip_y: i32, clip_r: i32, clip_b: i32,
 ) {
     let bw = glyph.width as i32;
     let bh = glyph.height as i32;
     let buf_len = sh as usize * sw as usize;
 
-    for row in 0..bh {
+    let left = clip_x.saturating_sub(x).max(0);
+    let right = clip_r.saturating_sub(x).min(bw);
+    if left >= right { return; }
+    for row in clip_y.saturating_sub(y).max(0)..clip_b.saturating_sub(y).min(bh) {
         let py = y + row;
-        if py < clip_y || py >= clip_b { continue; }
-        for col in 0..bw {
+        for col in left..right {
             let px = x + col;
-            if px < clip_x || px >= clip_r { continue; }
 
             let si = (row * bw + col) as usize * 4;
             if si + 3 >= glyph.coverage.len() { continue; }
-            let sr = glyph.coverage[si] as u32;
-            let sg = glyph.coverage[si + 1] as u32;
-            let sb = glyph.coverage[si + 2] as u32;
-            let sa = glyph.coverage[si + 3] as u32;
-
+            let sa = div255(glyph.coverage[si + 3] as u32 * col_a);
             if sa == 0 { continue; }
-
-            let idx = (py as u32 * sw + px as u32) as usize;
+            let idx = py as usize * sw as usize + px as usize;
             if idx >= buf_len { continue; }
-            if sa == 255 {
-                unsafe { *buf.add(idx) = 0xFF000000 | (sr << 16) | (sg << 8) | sb; }
-            } else {
-                let dst = unsafe { *buf.add(idx) };
-                let inv = 255 - sa;
-                let dr = (dst >> 16) & 0xFF;
-                let dg = (dst >> 8) & 0xFF;
-                let db = dst & 0xFF;
-                let nr = div255(sr * sa + dr * inv);
-                let ng = div255(sg * sa + dg * inv);
-                let nb = div255(sb * sa + db * inv);
-                unsafe { *buf.add(idx) = 0xFF000000 | (nr << 16) | (ng << 8) | nb; }
-            }
+            let dst = unsafe { *buf.add(idx) };
+            let pixel = alpha_blend_pixel(dst, sa, glyph.coverage[si],
+                glyph.coverage[si + 1], glyph.coverage[si + 2]);
+            unsafe { *buf.add(idx) = pixel; }
         }
     }
 }
 
-/// Division-free alpha blend for font glyph pixel.
+/// Source-over for straight ARGB buffers. Most UI text lands on opaque
+/// surfaces, where output alpha is known and the denominator is constant.
 #[inline(always)]
 fn alpha_blend_pixel(dst: u32, alpha: u32, r: u8, g: u8, b: u8) -> u32 {
+    if alpha == 0 { return dst; }
+    let da = dst >> 24;
+    let src = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+    if alpha == 255 || da == 0 { return (alpha << 24) | src; }
     let inv = 255 - alpha;
-    let da = (dst >> 24) & 0xFF;
-    let dr = (dst >> 16) & 0xFF;
-    let dg = (dst >> 8) & 0xFF;
-    let db = dst & 0xFF;
-    let dst_a = div255(da * inv);
-    let out_a = alpha + dst_a;
-    if out_a == 0 {
-        return 0;
+    if da == 255 {
+        // Paired red/blue multiply, with rounding and exact division by 255.
+        let rb = (src & 0x00ff00ff) * alpha + (dst & 0x00ff00ff) * inv + 0x00800080;
+        let rb = ((rb + ((rb >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff;
+        let g = div255(g as u32 * alpha + ((dst >> 8) & 255) * inv + 127);
+        return 0xff000000 | rb | (g << 8);
     }
-    let nr = (r as u32 * alpha + dr * dst_a) / out_a;
-    let ng = (g as u32 * alpha + dg * dst_a) / out_a;
-    let nb = (b as u32 * alpha + db * dst_a) / out_a;
-    (out_a << 24) | (nr << 16) | (ng << 8) | nb
+    let src_weight = alpha * 255;
+    let dst_weight = da * inv;
+    let weight = src_weight + dst_weight;
+    let channel = |s: u8, d: u32| {
+        (s as u32 * src_weight + (d & 255) * dst_weight + weight / 2) / weight
+    };
+    (div255(weight + 127) << 24) | (channel(r, dst >> 16) << 16)
+        | (channel(g, dst >> 8) << 8) | channel(b, dst)
 }
 
-/// Division-free subpixel blend for LCD font rendering.
 #[inline(always)]
 fn subpixel_blend(
-    dst: u32,
-    r_cov: u8,
-    g_cov: u8,
-    b_cov: u8,
-    col_a: u32,
-    col_r: u8,
-    col_g: u8,
-    col_b: u8,
+    dst: u32, r_cov: u8, g_cov: u8, b_cov: u8,
+    col_a: u32, col_r: u8, col_g: u8, col_b: u8,
 ) -> u32 {
-    let da = (dst >> 24) & 0xFF;
-    let dr = (dst >> 16) & 0xFF;
-    let dg = (dst >> 8) & 0xFF;
-    let db = dst & 0xFF;
-    let ra = div255(r_cov as u32 * col_a);
-    let ga = div255(g_cov as u32 * col_a);
-    let ba = div255(b_cov as u32 * col_a);
-    let src_a = ra.max(ga).max(ba);
-    let dst_a = div255(da * (255 - src_a));
-    let out_a = src_a + dst_a;
-    if out_a == 0 {
-        return 0;
+    if dst >> 24 != 255 {
+        // A translucent layer has one alpha value. Use neutral coverage so
+        // later composition or resampling cannot expose coloured fringes.
+        let cov = (r_cov as u32 + g_cov as u32 + b_cov as u32 + 1) / 3;
+        return alpha_blend_pixel(dst, div255(cov * col_a), col_r, col_g, col_b);
     }
-    let nr = (col_r as u32 * ra + dr * dst_a) / out_a;
-    let ng = (col_g as u32 * ga + dg * dst_a) / out_a;
-    let nb = (col_b as u32 * ba + db * dst_a) / out_a;
-    (out_a << 24) | (nr << 16) | (ng << 8) | nb
+    let channel = |src: u8, d: u32, cov: u8| {
+        let a = div255(cov as u32 * col_a);
+        div255(src as u32 * a + (d & 255) * (255 - a) + 127)
+    };
+    0xff000000 | (channel(col_r, dst >> 16, r_cov) << 16)
+        | (channel(col_g, dst >> 8, g_cov) << 8) | channel(col_b, dst, b_cov)
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn concurrent_font_measure_and_draw() {
+    use std::{sync::Barrier, thread};
+
+    let face = load_font_data(include_bytes!("../../../sysroot/System/fonts/andale-mono.ttf").to_vec());
+    assert_ne!(face, u32::MAX);
+    let face = face as u16;
+    let start = Barrier::new(6);
+    let sample = "Hello, anyOS";
+    let expected = measure_string(sample, face, 16);
+    assert!(expected.0 > 0 && expected.1 > 0);
+    thread::scope(|scope| {
+        for worker in 0..6 {
+            let start = &start;
+            scope.spawn(move || {
+                let mut pixels = vec![0; 256 * 32];
+                start.wait();
+                for i in 0..200 {
+                    assert_eq!(measure_string(sample, face, 16), expected);
+                    let size = 10 + (i + worker) % 12;
+                    draw_string_buf(pixels.as_mut_ptr(), 256, 32, 0, 0, u32::MAX, face, size, sample);
+                }
+                assert!(pixels.iter().any(|pixel| *pixel != 0));
+            });
+        }
+    });
+    unload_font(face);
+}
+
+#[cfg(all(test, feature = "host"))]
+mod rendering_tests {
+    use super::*;
+
+    #[test]
+    fn opaque_blend_matches_reference_at_every_coverage() {
+        for bg in [0x00, 0x31, 0x88, 0xbf, 0xff] {
+            for fg in [0x00, 0x45, 0xaa, 0xff] {
+                for a in 0..=255 {
+                    let chan = |src: u32, dst: u32| (src * a + dst * (255 - a) + 127) / 255;
+                    let want = 0xff000000 | chan(fg, bg) << 16 | chan(183, 41) << 8
+                        | chan(255 - fg, 255 - bg);
+                    let dst = 0xff000000 | bg << 16 | 41 << 8 | (255 - bg);
+                    assert_eq!(alpha_blend_pixel(dst, a, fg as u8, 183, (255 - fg) as u8), want);
+                }
+            }
+        }
+        assert_eq!(alpha_blend_pixel(0, 127, 2, 4, 6), 0x7f020406);
+        assert_eq!(alpha_blend_pixel(0x800000ff, 128, 255, 0, 0), 0xc0aa0055);
+    }
+
+    #[test]
+    fn lcd_has_neutral_weight_and_cannot_color_an_identical_background() {
+        for offset in 3..6 {
+            let mut row = [0; 12];
+            row[offset] = 240;
+            filter_lcd(&mut row, 12);
+            for phase in 0..3 {
+                assert_eq!(row[phase..].iter().step_by(3).copied().sum::<u8>(), 80);
+            }
+        }
+        let same = subpixel_blend(0xff00aaff, 20, 33, 99, 255, 0, 0xaa, 0xff);
+        assert_eq!(same, 0xff00aaff);
+        let black = subpixel_blend(0xffffffff, 51, 102, 153, 255, 0, 0, 0);
+        assert_eq!(black, 0xffcc9966);
+        let transparent = subpixel_blend(0, 51, 102, 153, 255, 255, 255, 255);
+        assert_eq!(transparent, 0x66ffffff);
+    }
+
+    #[test]
+    fn fractional_dpi_accents_and_clipped_multiline_text() {
+        let font = load_font_data(include_bytes!("../../../sysroot/System/fonts/sfpro.ttf").to_vec());
+        assert_ne!(font, u32::MAX);
+        let id = font as u16;
+        for size in [12, 13, 14, 15, 16, 18, 20, 21, 24, 28] {
+            let sample = "Schriftgrößen für Straße / Büro   TWíÆ Åÿ üÖ yjp   AaBbCcD";
+            let (w, h) = measure_string(sample, id, size);
+            let mut pixels = vec![0; (w * (h + 4)) as usize];
+            draw_string_buf(pixels.as_mut_ptr(), w, h + 4, 0, 2, u32::MAX, id, size, sample);
+            // Allow low-coverage antialiasing bleed at the typographic extents.
+            for row in [0, 1, h + 2, h + 3] {
+                let edge = &pixels[(row * w) as usize..][..w as usize];
+                assert!(edge.iter().all(|px| px >> 24 < 16), "clipped size={size} row={row}");
+            }
+            assert!(pixels.iter().any(|&px| px >> 24 >= 128));
+            pixels.fill(0);
+            let multiline = "Long line crossing clip\nAa";
+            draw_string_buf_clipped(pixels.as_mut_ptr(), w, h + 4, 0, 1 - h as i32,
+                u32::MAX, id, size, multiline, 0, 1, 16, h as i32 + 1);
+            assert!(pixels.iter().any(|&px| px >> 24 >= 128), "second line missing");
+            assert!(pixels.chunks_exact(w as usize).all(|row| row[16..].iter().all(|&p| p == 0)));
+        }
+        unload_font(id);
+    }
 }

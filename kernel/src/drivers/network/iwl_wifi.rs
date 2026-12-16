@@ -1,34 +1,7 @@
-//! Intel WiFi driver (iwlwifi family) — basic support for AX200/AX210/AX211.
-//!
-//! This is the most common WiFi chipset in laptops (~60% market share).
-//! PCIe devices, PCI vendor 0x8086, various device IDs.
-//!
-//! # Supported Chips
-//! - Intel Wi-Fi 6 AX200 (0x2723)
-//! - Intel Wi-Fi 6 AX201 (0x06F0, 0xA0F0)
-//! - Intel Wi-Fi 6E AX210 (0x2725)
-//! - Intel Wi-Fi 6E AX211 (0x51F0, 0x51F1, 0x54F0)
-//! - Intel Wi-Fi 7 BE200 (0x272B)
-//! - Intel Wireless-AC 9260 (0x2526)
-//! - Intel Wireless-AC 9560 (0x9DF0, 0xA370)
-//! - Intel Wireless 8265/8275 (0x24FD)
-//!
-//! # Architecture
-//! Intel WiFi devices use a firmware-driven architecture:
-//! 1. Host loads firmware binary to device RAM
-//! 2. Firmware runs on device's embedded processor
-//! 3. Host communicates via command/response queues in shared memory
-//! 4. Data frames go through TX/RX DMA queues
-//!
-//! # Implementation Status
-//! This is a basic driver that:
-//! - Detects the hardware and reads firmware version
-//! - Initializes the PCIe transport (MSI, DMA rings)
-//! - Loads firmware (from /System/Drivers/wifi/)
-//! - Exposes scanning and connection via the existing WiFi management layer
-//!
-//! Full firmware loading requires the proprietary Intel firmware blobs
-//! (iwlwifi-cc-a0-*.ucode) which must be placed in /System/Drivers/wifi/.
+//! Intel WLAN device recognition. Hardware bring-up is incomplete.
+//! The private register routines still require working firmware, queues
+//! and a radio worker. Detection must not claim the PCI function, enable
+//! interrupts or DMA, or expose a non-functional NIC to applications.
 
 use crate::drivers::pci::PciDevice;
 use crate::memory::address::{PhysAddr, VirtAddr};
@@ -114,7 +87,7 @@ unsafe fn wr(base: u64, reg: u32, val: u32) {
 
 // ── Initialization ──────────────────────────────────────────────────────────
 
-pub fn init_and_register(pci: &PciDevice) -> bool {
+fn init_and_register(pci: &PciDevice) -> bool {
     let bar0 = (pci.bars[0] & !0xF) as u64;
     if bar0 == 0 {
         return false;
@@ -303,13 +276,6 @@ impl super::NetworkDriver for IwlWifiDriver {
 }
 
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
-    if init_and_register(pci) {
-        super::create_hal_driver("Intel WiFi")
-    } else {
-        None
-    }
-}
-
-pub fn is_available() -> bool {
-    IWL_STATE.lock().is_some()
+    crate::serial_verbose_println!("  Intel WLAN {:04x} detected, radio transport unavailable", pci.device_id);
+    None
 }

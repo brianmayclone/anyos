@@ -15,9 +15,9 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 const COM1: u16 = 0x3F8;
 
 /// Zero-sized type implementing `fmt::Write` for serial output.
-pub struct SerialPort;
+struct SerialPort;
 
-static mut SERIAL_INITIALIZED: bool = false;
+static SERIAL_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
 /// When false (default), only kernel core messages (`serial_println!`) are emitted.
 /// When true, verbose driver/subsystem messages (`serial_verbose_println!`) are also shown.
@@ -76,10 +76,30 @@ pub fn output_lock_acquire() -> (u64, bool) {
         return (flags, true);
     }
 
+    // Let competing CPUs help the consumer before taking the producer lock.
+    // A burst of /dev/console writes can otherwise fill the ring faster
+    // than a descheduled UART consumer gets another timeslice. Allow room
+    // for several concurrent 256-byte producers and a formatted message.
+    #[cfg(target_arch = "x86_64")]
+    if ASYNC_TX.load(Ordering::Acquire) {
+        for _ in 0..256 {
+            let used = TX_HEAD.load(Ordering::Acquire)
+                .wrapping_sub(TX_TAIL.load(Ordering::Acquire)) & (TX_BUF_SIZE - 1);
+            if used < TX_BUF_SIZE / 2 {
+                break;
+            }
+            try_drain(256);
+            for _ in 0..64 {
+                core::hint::spin_loop();
+            }
+        }
+    }
+
     let mut spin_count: u32 = 0;
-    while OUTPUT_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
+    while OUTPUT_LOCK.load(Ordering::Relaxed)
+        || OUTPUT_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
     {
         core::hint::spin_loop();
         spin_count += 1;
@@ -119,6 +139,12 @@ pub fn output_lock_release(saved: (u64, bool)) {
     if !reentrant {
         OUTPUT_LOCK_CPU.store(0xFF, Ordering::Relaxed);
         OUTPUT_LOCK.store(false, Ordering::Release);
+        // UART port I/O can cause a VM exit. Never hold the producer
+        // lock across the normal async drain, or kick once per byte.
+        #[cfg(target_arch = "x86_64")]
+        if ASYNC_TX.load(Ordering::Acquire) {
+            try_drain(256);
+        }
     }
     crate::arch::hal::restore_interrupt_state(flags);
 }
@@ -183,15 +209,13 @@ unsafe fn uart_direct_write_byte(byte: u8) {
 
 /// Size of the kernel log ring buffer in bytes.
 const LOG_BUF_SIZE: usize = 32 * 1024; // 32 KiB
-static mut LOG_BUF: [u8; LOG_BUF_SIZE] = [0u8; LOG_BUF_SIZE];
+static LOG_BUF: [AtomicU8; LOG_BUF_SIZE] = [const { AtomicU8::new(0) }; LOG_BUF_SIZE];
 static LOG_WRITE_POS: AtomicUsize = AtomicUsize::new(0);
 static LOG_TOTAL_WRITTEN: AtomicUsize = AtomicUsize::new(0);
 
 fn log_push_byte(byte: u8) {
     let pos = LOG_WRITE_POS.load(Ordering::Relaxed) & (LOG_BUF_SIZE - 1);
-    unsafe {
-        *LOG_BUF.as_mut_ptr().add(pos) = byte;
-    }
+    LOG_BUF[pos].store(byte, Ordering::Relaxed);
     LOG_WRITE_POS.store((pos + 1) & (LOG_BUF_SIZE - 1), Ordering::Relaxed);
     LOG_TOTAL_WRITTEN.fetch_add(1, Ordering::Relaxed);
 }
@@ -209,7 +233,7 @@ pub fn read_log(dst: &mut [u8]) -> usize {
 
     for i in 0..copy_len {
         let idx = (start + i) & (LOG_BUF_SIZE - 1);
-        dst[i] = unsafe { *LOG_BUF.as_ptr().add(idx) };
+        dst[i] = LOG_BUF[idx].load(Ordering::Relaxed);
     }
     copy_len
 }
@@ -217,9 +241,9 @@ pub fn read_log(dst: &mut [u8]) -> usize {
 // ── Async TX ring buffer (x86 only — COM1 IRQ 4 / THRE) ────────────────────
 
 #[cfg(target_arch = "x86_64")]
-const TX_BUF_SIZE: usize = 8 * 1024; // 8 KiB
+const TX_BUF_SIZE: usize = 64 * 1024;
 #[cfg(target_arch = "x86_64")]
-static mut TX_BUF: [u8; TX_BUF_SIZE] = [0u8; TX_BUF_SIZE];
+static TX_BUF: [AtomicU8; TX_BUF_SIZE] = [const { AtomicU8::new(0) }; TX_BUF_SIZE];
 /// Producer (write_byte) writes here.
 #[cfg(target_arch = "x86_64")]
 static TX_HEAD: AtomicUsize = AtomicUsize::new(0);
@@ -236,9 +260,7 @@ fn tx_push(byte: u8) -> bool {
     if next == TX_TAIL.load(Ordering::Acquire) & (TX_BUF_SIZE - 1) {
         return false; // full — drop
     }
-    unsafe {
-        *TX_BUF.as_mut_ptr().add(head) = byte;
-    }
+    TX_BUF[head].store(byte, Ordering::Relaxed);
     TX_HEAD.store(next, Ordering::Release);
     true
 }
@@ -251,69 +273,84 @@ fn tx_pop() -> Option<u8> {
     if tail == TX_HEAD.load(Ordering::Acquire) & (TX_BUF_SIZE - 1) {
         return None;
     }
-    let byte = unsafe { *TX_BUF.as_ptr().add(tail) };
+    let byte = TX_BUF[tail].load(Ordering::Relaxed);
     TX_TAIL.store((tail + 1) & (TX_BUF_SIZE - 1), Ordering::Release);
     Some(byte)
 }
 
-/// Atomic guard: only one CPU at a time may call `tx_pop()` (via `try_drain`).
-/// Prevents the dual-consumer race between `kick_tx` and the ISR on different CPUs.
+/// COM1 can be an 8250 with no FIFO. Only use 16-byte bursts if a
+/// working 16550-compatible FIFO was reported by the interrupt ID register.
 #[cfg(target_arch = "x86_64")]
-static DRAINING: AtomicBool = AtomicBool::new(false);
+static TX_DEPTH: AtomicU8 = AtomicU8::new(1);
 
-/// Drain up to `max` bytes from the TX ring buffer into the UART FIFO.
-/// Uses `DRAINING` to ensure only one CPU pops from the buffer at a time.
-/// If another CPU is already draining, returns immediately.
+/// One consumer owns both the tail and the transmitter interrupt enable.
+/// A concurrent kick publishes PENDING even while the owner is disarming
+/// the interrupt for an empty queue. The owner must then check again.
+#[cfg(target_arch = "x86_64")]
+static DRAIN_STATE: AtomicU8 = AtomicU8::new(0);
+
 #[cfg(target_arch = "x86_64")]
 fn try_drain(max: usize) {
-    if DRAINING
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        return; // another CPU is draining — skip
+    const IDLE: u8 = 0;
+    const ACTIVE: u8 = 1;
+    const PENDING: u8 = 2;
+    if DRAIN_STATE.swap(PENDING, Ordering::AcqRel) != IDLE {
+        return;
     }
-    for _ in 0..max {
-        if !is_transmit_empty() {
-            break;
+    let depth = TX_DEPTH.load(Ordering::Relaxed) as usize;
+    let mut budget = max;
+    loop {
+        DRAIN_STATE.swap(ACTIVE, Ordering::AcqRel);
+        // Reading IIR acknowledges THRE. A busy ISR must leave that
+        // acknowledgement to the owner, or a new edge could be lost.
+        unsafe {
+            let _ = inb(COM1 + 2);
         }
-        match tx_pop() {
-            Some(b) => unsafe {
-                outb(COM1, b);
-            },
-            None => {
-                // Buffer empty — disable THRE interrupt until new data arrives
-                unsafe {
-                    let ier = inb(COM1 + 1);
-                    outb(COM1 + 1, ier & !0x02);
-                }
-                DRAINING.store(false, Ordering::Release);
-                return;
+        while budget > 0 && ASYNC_TX.load(Ordering::Acquire) {
+            let tail = TX_TAIL.load(Ordering::Relaxed);
+            let head = TX_HEAD.load(Ordering::Acquire);
+            let available = head.wrapping_sub(tail) & (TX_BUF_SIZE - 1);
+            if available == 0 || !is_transmit_empty() {
+                break;
             }
+            let count = available.min(depth).min(budget);
+            let mut burst = [0u8; 16];
+            for i in 0..count {
+                burst[i] = TX_BUF[(tail + i) & (TX_BUF_SIZE - 1)].load(Ordering::Relaxed);
+            }
+            // SAFETY: the transmitter is empty, the burst fits its FIFO
+            // and the source is a kernel stack buffer valid for count bytes.
+            unsafe {
+                core::arch::asm!(
+                    "rep outsb",
+                    in("dx") COM1,
+                    inout("rsi") burst.as_ptr() => _,
+                    inout("rcx") count => _,
+                    options(nostack, readonly, preserves_flags),
+                );
+            }
+            TX_TAIL.store((tail + count) & (TX_BUF_SIZE - 1), Ordering::Release);
+            budget -= count;
         }
-    }
-    // More data remains — ensure THRE interrupt is enabled
-    unsafe {
-        let ier = inb(COM1 + 1);
-        if ier & 0x02 == 0 {
-            outb(COM1 + 1, ier | 0x02);
+        let pending = TX_TAIL.load(Ordering::Relaxed) != TX_HEAD.load(Ordering::Acquire);
+        // The IRQ can arrive on another CPU the instant we re-enable
+        // THRE. Disarm while owning the tail, then publish IDLE first.
+        // An intervening drain can at worst cause one extra empty IRQ.
+        unsafe { outb(COM1 + 1, 0); }
+        if pending {
+            DRAIN_STATE.store(IDLE, Ordering::Release);
+            if ASYNC_TX.load(Ordering::Acquire) {
+                unsafe { outb(COM1 + 1, 0x02); }
+            }
+            return;
         }
-    }
-    DRAINING.store(false, Ordering::Release);
-}
-
-/// Kick-start the TX drain.  Sends up to 16 bytes directly (works even when
-/// interrupts are disabled on this CPU), and ensures the THRE interrupt is
-/// enabled so the ISR handles the rest.
-#[cfg(target_arch = "x86_64")]
-#[inline]
-fn kick_tx() {
-    try_drain(16);
-    // Ensure THRE is enabled even if try_drain was skipped (another CPU had the lock)
-    unsafe {
-        let ier = inb(COM1 + 1);
-        if ier & 0x02 == 0 {
-            outb(COM1 + 1, ier | 0x02);
+        if DRAIN_STATE
+            .compare_exchange(ACTIVE, IDLE, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            return;
         }
+        // A producer raced the empty check. Check again before leaving.
     }
 }
 
@@ -364,15 +401,19 @@ pub fn init() {
         outb(COM1 + 1, 0x00); //   hi byte
         outb(COM1 + 3, 0x03); // 8 bits, no parity, one stop bit (8N1)
         outb(COM1 + 2, 0xC7); // Enable FIFO, clear them, 14-byte threshold
+        TX_DEPTH.store(
+            if inb(COM1 + 2) & 0xC0 == 0xC0 { 16 } else { 1 },
+            Ordering::Relaxed,
+        );
         outb(COM1 + 4, 0x0B); // IRQs enabled, RTS/DSR set (OUT2 needed for ISA IRQ)
 
-        SERIAL_INITIALIZED = true;
+        SERIAL_INITIALIZED.store(true, Ordering::Release);
     }
 
     #[cfg(target_arch = "aarch64")]
     unsafe {
         crate::arch::arm64::serial::init();
-        SERIAL_INITIALIZED = true;
+        SERIAL_INITIALIZED.store(true, Ordering::Release);
     }
 }
 
@@ -404,11 +445,9 @@ fn is_transmit_empty() -> bool {
 }
 
 /// Write a single byte to the serial port, also capturing it in the log ring buffer.
-pub fn write_byte(byte: u8) {
-    unsafe {
-        if !SERIAL_INITIALIZED {
-            return;
-        }
+fn write_byte(byte: u8) {
+    if !SERIAL_INITIALIZED.load(Ordering::Acquire) {
+        return;
     }
     // Always capture to log ring buffer
     log_push_byte(byte);
@@ -416,10 +455,9 @@ pub fn write_byte(byte: u8) {
     #[cfg(target_arch = "x86_64")]
     {
         if ASYNC_TX.load(Ordering::Acquire) {
-            // Async path: push to TX buffer, kick UART if idle
-            if tx_push(byte) {
-                kick_tx();
-            }
+            // output_lock_release starts the consumer after the message.
+            // A stalled physical UART must never block the kernel.
+            let _ = tx_push(byte);
         } else {
             // Early boot: blocking poll
             while !is_transmit_empty() {
@@ -440,10 +478,13 @@ pub fn write_byte(byte: u8) {
 /// COM1 (IRQ 4) interrupt handler — drains the TX buffer into the UART FIFO.
 #[cfg(target_arch = "x86_64")]
 fn serial_irq_handler(_irq: u8) {
-    // Read IIR to acknowledge the interrupt source
-    let _iir = unsafe { inb(COM1 + 2) };
-    // Drain up to 16 bytes (UART FIFO depth) per interrupt
-    try_drain(16);
+    if ASYNC_TX.load(Ordering::Acquire) {
+        try_drain(256);
+    } else {
+        unsafe {
+            let _ = inb(COM1 + 2);
+        }
+    }
 }
 
 impl fmt::Write for SerialPort {
@@ -458,13 +499,35 @@ impl fmt::Write for SerialPort {
     }
 }
 
+/// Raw console writes share the producer lock with formatted diagnostics.
+/// Bound the IRQ-off interval even for large user writes.
+pub fn write_bytes(bytes: &[u8]) {
+    for chunk in bytes.chunks(256) {
+        let saved = output_lock_acquire();
+        for &byte in chunk {
+            write_byte(byte);
+        }
+        output_lock_release(saved);
+    }
+}
+
+pub fn print(args: fmt::Arguments<'_>, timestamp: bool) {
+    use core::fmt::Write;
+    let saved = output_lock_acquire();
+    if timestamp {
+        let ticks = crate::arch::hal::timer_current_ticks();
+        let ms = ticks as u64 * 1000 / crate::arch::hal::timer_frequency_hz();
+        let _ = writeln!(SerialPort, "[{}] {}", ms, args);
+    } else {
+        let _ = SerialPort.write_fmt(args);
+    }
+    output_lock_release(saved);
+}
+
 #[macro_export]
 macro_rules! serial_print {
     ($($arg:tt)*) => {{
-        use core::fmt::Write;
-        let _lock_state = $crate::drivers::serial::output_lock_acquire();
-        let _ = write!($crate::drivers::serial::SerialPort, $($arg)*);
-        $crate::drivers::serial::output_lock_release(_lock_state);
+        $crate::drivers::serial::print(format_args!($($arg)*), false);
     }};
 }
 
@@ -494,12 +557,7 @@ impl fmt::Display for CallerName {
 macro_rules! serial_println {
     () => { $crate::serial_print!("\n") };
     ($($arg:tt)*) => {{
-        use core::fmt::Write;
-        let _lock_state = $crate::drivers::serial::output_lock_acquire();
-        let _ticks = $crate::arch::hal::timer_current_ticks();
-        let _ms = _ticks as u64 * 1000 / $crate::arch::hal::timer_frequency_hz();
-        let _ = write!($crate::drivers::serial::SerialPort, "[{}] {}\n", _ms, format_args!($($arg)*));
-        $crate::drivers::serial::output_lock_release(_lock_state);
+        $crate::drivers::serial::print(format_args!($($arg)*), true);
     }};
 }
 

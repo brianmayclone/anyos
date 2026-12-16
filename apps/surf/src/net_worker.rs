@@ -177,6 +177,8 @@ pub(crate) enum FetchResult {
         src: String,
         url: Url,
         body_len: usize,
+        /// The worker transfers sole ownership of a headless document.
+        child_frame: Option<alloc::boxed::Box<libwebview::WebView>>,
         pixels: Vec<u32>,
         render_width: u32,
         render_height: u32,
@@ -560,6 +562,29 @@ fn record_started(req: &FetchRequest) -> u32 {
     }
 }
 
+/// During scrolling keep expensive DOM/script work queued. Take at most
+/// one decoded raster per poll, preferring the current viewport.
+pub(crate) fn take_decoded_image(tab_index: usize) -> Option<FetchResult> {
+    acquire(&RESULT_LOCK);
+    let result = unsafe {
+        RESULT_MAILBOXES.as_mut().and_then(|tabs| tabs.get_mut(tab_index)).and_then(|queue| {
+            let mut candidate = None;
+            for (index, result) in queue.iter().enumerate() {
+                if let FetchResult::ImageDone { decoded_raster: Some(_), priority, .. } = result {
+                    candidate.get_or_insert(index);
+                    if matches!(priority, ImagePriority::Viewport) {
+                        candidate = Some(index);
+                        break;
+                    }
+                }
+            }
+            candidate.map(|index| queue.remove(index))
+        })
+    };
+    release(&RESULT_LOCK);
+    result
+}
+
 /// Drain completed results for one tab from its mailbox.
 pub(crate) fn drain_results_for_tab(tab_index: usize) -> Vec<FetchResult> {
     acquire(&RESULT_LOCK);
@@ -607,17 +632,22 @@ pub(crate) fn result_mailboxes_pending() -> bool {
     pending
 }
 
-pub(crate) fn result_mailbox_len_for_tab(tab_index: usize) -> usize {
+/// Apply image backpressure only to decoded image/iframe work. Fonts and
+/// script imports can fill the mailbox while the first layout is running.
+/// They do not occupy a visible-image worker or a queued raster slot.
+pub(crate) fn image_backlog_full(tab_index: usize, limit: usize) -> bool {
     acquire(&RESULT_LOCK);
-    let len = unsafe {
+    let full = unsafe {
         RESULT_MAILBOXES
             .as_ref()
-            .and_then(|mailboxes| mailboxes.get(tab_index))
-            .map(|mailbox| mailbox.len())
-            .unwrap_or(0)
+            .and_then(|tabs| tabs.get(tab_index))
+            .is_some_and(|queue| crate::image_priority::backlog_full(
+                queue, limit,
+                |item| matches!(item, FetchResult::ImageDone { .. } | FetchResult::IframeSnapshotDone { .. }),
+            ))
     };
     release(&RESULT_LOCK);
-    len
+    full
 }
 
 /// Requeue results to the front of a tab mailbox so they are seen on the next UI poll.
@@ -1135,7 +1165,7 @@ fn header_value(headers: &str, name: &str) -> Option<String> {
     None
 }
 
-fn current_unix_secs() -> u32 {
+pub(crate) fn current_unix_secs() -> u32 {
     let mut buf = [0u8; 8];
     if anyos_std::sys::time(&mut buf) == u32::MAX {
         return 0;
@@ -1149,7 +1179,7 @@ fn current_unix_secs() -> u32 {
     if year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 {
         return 0;
     }
-    let days = days_from_civil(year, month, day);
+    let days = http::days_from_civil(year, month, day);
     let secs = days
         .saturating_mul(86_400)
         .saturating_add(hour.saturating_mul(3_600))
@@ -1160,16 +1190,6 @@ fn current_unix_secs() -> u32 {
     } else {
         secs as u32
     }
-}
-
-fn days_from_civil(year: i32, month: i32, day: i32) -> i32 {
-    let y = year - if month <= 2 { 1 } else { 0 };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = month + if month > 2 { -3 } else { 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 fn hash_str64(s: &str) -> u64 {
@@ -1558,15 +1578,23 @@ fn fetch_cached_subresource(
     }
 }
 
+/// Keep the child module registry independent of the top-level page. The
+/// worker loads the graph before the new child's first script runs.
+#[derive(Default)]
+pub(crate) struct FrameScripts {
+    pub entries: Vec<String>,
+    pub modules: Vec<(Vec<String>, String)>,
+}
+
 fn collect_iframe_subresources(
     document_url: &http::Url,
     body: &[u8],
     headers: &str,
     pool: &mut ConnPool,
-) -> (Vec<libwebview::css::Stylesheet>, Vec<String>) {
+) -> (Vec<libwebview::css::Stylesheet>, FrameScripts) {
     let html = crate::resources::decode_http_body(body, headers);
     if html.trim().is_empty() {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), FrameScripts::default());
     }
     let dom = libwebview::html::parse(&html);
     let mut stylesheets = Vec::new();
@@ -1606,30 +1634,61 @@ fn collect_iframe_subresources(
         }
     }
 
-    let mut scripts = Vec::new();
+    use libwebview::js::{ScriptEntry, ScriptMode};
+    let mut scripts = FrameScripts::default();
+    let mut dependencies = Vec::new();
+    let page_url = crate::module_url_key(document_url);
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut schedule_imports = |url: &Url, source: &str| {
+        let mut next = Vec::new();
+        for spec in libwebview::js::extract_module_specifiers_for_page(source, &page_url) {
+            if seen.len() >= MAX_IFRAME_SCRIPTS {
+                break;
+            }
+            let child = http::resolve_url(url, &spec);
+            if seen.insert(crate::module_url_key(&child)) {
+                next.push((spec, child));
+            }
+        }
+        next
+    };
     for entry in libwebview::js::JsRuntime::collect_script_entries(&dom) {
-        if scripts.len() >= MAX_IFRAME_SCRIPTS {
+        if scripts.entries.len() >= MAX_IFRAME_SCRIPTS {
             break;
         }
         match entry {
-            libwebview::js::ScriptEntry::Inline { text, .. } => {
-                scripts.push(text);
+            ScriptEntry::Inline { text, mode: ScriptMode::Module } => {
+                let key = alloc::format!("<inline-module-{}>", scripts.entries.len());
+                dependencies.extend(schedule_imports(document_url, &text));
+                scripts.entries.push(crate::module_import_wrapper(&key));
+                scripts.modules.push((alloc::vec![key],text));
             }
-            libwebview::js::ScriptEntry::External { src, .. } => {
+            ScriptEntry::Inline { text, .. } => scripts.entries.push(text),
+            ScriptEntry::External { src, mode } => {
                 if src.trim().is_empty() {
                     continue;
                 }
-                let script_url = http::resolve_url(document_url, &src);
-                if let Some((script_body, script_headers)) =
-                    fetch_cached_subresource(&script_url, http::FetchDestination::Script, pool)
-                {
-                    scripts.push(crate::resources::decode_http_body(
-                        &script_body,
-                        &script_headers,
-                    ));
+                let url = http::resolve_url(document_url, &src);
+                let Some((body, headers)) =
+                    fetch_cached_subresource(&url, http::FetchDestination::Script, pool)
+                else {continue};
+                let source = crate::resources::decode_http_body(&body, &headers);
+                if matches!(mode, ScriptMode::Module) {
+                    dependencies.extend(schedule_imports(&url, &source));
+                    scripts.entries.push(crate::module_import_wrapper(&crate::module_url_key(&url)));
+                    scripts.modules.push((crate::module_source_aliases(&src,&url),source));
+                } else {
+                    scripts.entries.push(source);
                 }
             }
         }
+    }
+    while let Some((specifier,url)) = dependencies.pop() {
+        let Some((body,headers))=fetch_cached_subresource(&url,http::FetchDestination::Script,pool)
+        else {continue};
+        let source=crate::resources::decode_http_body(&body,&headers);
+        dependencies.extend(schedule_imports(&url,&source));
+        scripts.modules.push((crate::module_source_aliases(&specifier,&url),source));
     }
     (stylesheets, scripts)
 }
@@ -1641,10 +1700,10 @@ fn render_iframe_snapshot_offthread(
     width: u32,
     height: u32,
     pool: &mut ConnPool,
-) -> (Vec<u32>, u32, u32, usize, usize, u32) {
+) -> (Vec<u32>, u32, u32, usize, usize, u32, Option<alloc::boxed::Box<libwebview::WebView>>) {
     let (stylesheets, scripts) = collect_iframe_subresources(url, body, headers, pool);
     let stylesheet_count = stylesheets.len();
-    let script_count = scripts.len();
+    let script_count = scripts.entries.len();
     let start_ms = anyos_std::sys::uptime_ms();
     let rendered = crate::resources::render_iframe_snapshot_pixels(
         url,
@@ -1657,15 +1716,16 @@ fn render_iframe_snapshot_offthread(
     );
     let render_ms = anyos_std::sys::uptime_ms().wrapping_sub(start_ms);
     match rendered {
-        Some((pixels, render_width, render_height)) => (
+        Some((pixels, render_width, render_height, frame)) => (
             pixels,
             render_width,
             render_height,
             stylesheet_count,
             script_count,
             render_ms,
+            Some(frame),
         ),
-        None => (Vec::new(), 0, 0, stylesheet_count, script_count, render_ms),
+        None => (Vec::new(), 0, 0, stylesheet_count, script_count, render_ms, None),
     }
 }
 
@@ -2023,7 +2083,9 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 return;
             }
 
-            let key = cache_key(&url);
+            // The generic subresource cache loses the final redirect
+            // origin. Only unredirected frame documents use this namespace.
+            let key = alloc::format!("frame:{}", cache_key(&url));
             if let Some((body, headers)) = cache_get(&key) {
                 surf_net_log!("iframe cache hit: node={} {}", node_id, src);
                 let body_len = body.len();
@@ -2034,6 +2096,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     stylesheet_count,
                     script_count,
                     render_ms,
+                    child_frame,
                 ) = render_iframe_snapshot_offthread(&url, &body, &headers, width, height, pool);
                 surf_net_log!(
                     "iframe rendered: node={} css={} scripts={} pixels={} render_ms={} src={}",
@@ -2050,6 +2113,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     src,
                     url,
                     body_len,
+                    child_frame,
                     pixels,
                     render_width,
                     render_height,
@@ -2074,7 +2138,9 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             ) {
                 Ok(mut resp) if resp.status >= 200 && resp.status < 400 => {
                     stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
-                    cache_put(key, resp.body.clone(), resp.headers.clone());
+                    if resp.timing.redirects == 0 && resp.final_url.is_some() {
+                        cache_put(key, resp.body.clone(), resp.headers.clone());
+                    }
                     let body_len = resp.body.len();
                     let (
                         pixels,
@@ -2083,8 +2149,9 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         stylesheet_count,
                         script_count,
                         render_ms,
+                        child_frame,
                     ) = render_iframe_snapshot_offthread(
-                        &url,
+                        resp.final_url.as_ref().unwrap_or(&url),
                         &resp.body,
                         &resp.headers,
                         width,
@@ -2106,6 +2173,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         src,
                         url,
                         body_len,
+                        child_frame: resp.final_url.as_ref().and(child_frame),
                         pixels,
                         render_width,
                         render_height,
@@ -2134,6 +2202,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         src,
                         url,
                         body_len: resp.body.len(),
+                        child_frame: None,
                         pixels: Vec::new(),
                         render_width: 0,
                         render_height: 0,
@@ -2160,6 +2229,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         src,
                         url,
                         body_len: 0,
+                        child_frame: None,
                         pixels: Vec::new(),
                         render_width: 0,
                         render_height: 0,

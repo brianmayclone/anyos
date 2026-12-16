@@ -187,6 +187,9 @@ pub fn waitpid(tid: u32) -> u32 {
                 Some(s) => s,
                 None => return u32::MAX,
             };
+            if sched.current_idx(cpu_id).is_some_and(|i| sched.threads[i].linux_retire_requested) {
+                return u32::MAX;
+            }
             match sched.threads.iter_mut().find(|t| t.tid == tid) {
                 Some(target) => {
                     if target.state == ThreadState::Terminated {
@@ -237,6 +240,9 @@ pub fn waitpid_any() -> (u32, u32) {
             Some(t) => t,
             None => return (u32::MAX, u32::MAX),
         };
+        if sched.current_idx(cpu_id).is_some_and(|i| sched.threads[i].linux_retire_requested) {
+            return (u32::MAX, u32::MAX);
+        }
 
         // Check for already-terminated children
         if let Some(child_idx) = sched.threads.iter().position(|t| {
@@ -289,6 +295,9 @@ pub fn waitpid_any() -> (u32, u32) {
                 Some(s) => s,
                 None => return (u32::MAX, u32::MAX),
             };
+            if sched.current_idx(get_cpu_id()).is_some_and(|i| sched.threads[i].linux_retire_requested) {
+                return (u32::MAX, u32::MAX);
+            }
             if let Some(child_idx) = sched.threads.iter().position(|t| {
                 t.parent_tid == current_tid
                     && !t.pd_shared
@@ -416,6 +425,12 @@ pub fn prepare_to_block_until(wake_at: u32) {
         None => return,
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
+        // Close the race between a group wake and arming a long futex or
+        // syscall deadline. Unconditional I/O completion waits below must
+        // still run to completion before a borrowed buffer can be released.
+        if sched.threads[idx].linux_retire_requested {
+            return;
+        }
         sched.threads[idx].wake_at_tick = Some(wake_at);
         sched.threads[idx].last_cpu = cpu_id;
         sched.threads[idx].state.set(ThreadState::Blocked);
@@ -438,6 +453,11 @@ pub fn sleep_until(wake_at: u32) {
             // CRITICAL: Set Blocked first, then clear save_complete
             // (same rationale as waitpid — no window where state==Ready
             // with save_complete==0).
+            let wake_at = if sched.threads[idx].linux_retire_requested {
+                crate::arch::hal::timer_current_ticks().wrapping_add(1)
+            } else {
+                wake_at
+            };
             sched.threads[idx].wake_at_tick = Some(wake_at);
             sched.threads[idx].last_cpu = cpu_id;
             sched.threads[idx].state.set(ThreadState::Blocked);

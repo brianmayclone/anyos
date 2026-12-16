@@ -1,17 +1,7 @@
-//! Qualcomm Atheros WiFi driver (ath10k/ath11k family).
-//!
-//! Second most common WiFi chipset in laptops (~15% market share).
-//! PCIe devices, PCI vendor 0x168C (Atheros) or 0x17CB (Qualcomm).
-//!
-//! # Supported Chips
-//! - QCA6174 (0x003E) — 802.11ac, very common in 2016-2020 laptops
-//! - QCA9377 (0x0042) — 802.11ac, budget laptops
-//! - QCA6390 (0x1101) — WiFi 6
-//! - WCN6855 (0x1103) — WiFi 6E
-//! - QCA9984 (0x0046) — 802.11ac Wave 2
-//!
-//! Like Intel WiFi, these use firmware-driven architecture with host-loaded
-//! firmware blobs (ath10k/ or ath11k/ firmware directory).
+//! Qualcomm WLAN device recognition. Hardware bring-up is incomplete.
+//! The private register routines still require working firmware, queues
+//! and a radio worker. Detection must not claim the PCI function, enable
+//! interrupts or DMA, or expose a non-functional NIC to applications.
 
 use crate::drivers::pci::PciDevice;
 use crate::memory::address::PhysAddr;
@@ -42,7 +32,7 @@ struct AthState {
 
 static ATH_STATE: Spinlock<Option<AthState>> = Spinlock::new(None);
 
-pub fn init_and_register(pci: &PciDevice) -> bool {
+fn init_and_register(pci: &PciDevice) -> bool {
     let bar0 = (pci.bars[0] & !0xF) as u64;
     if bar0 == 0 {
         return false;
@@ -121,9 +111,6 @@ impl super::NetworkDriver for AthWifiDriver {
 }
 
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
-    if init_and_register(pci) {
-        super::create_hal_driver("Qualcomm Atheros WiFi")
-    } else {
-        None
-    }
+    crate::serial_verbose_println!("  Qualcomm WLAN {:04x} detected, radio transport unavailable", pci.device_id);
+    None
 }

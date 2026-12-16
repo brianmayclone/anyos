@@ -138,7 +138,7 @@ fn build_system_info(panel: &ui::View) {
     flow.set_margin(20, 4, 20, 8);
 
     // CPU card
-    let cpu_count = sys::sysinfo(2, &mut [0u8; 4]);
+    let cpu_count = sys::cpu_count();
     let cpu_str = format!("{} {}", cpu_count, i18n::t("cores"));
     build_info_tile(&flow, i18n::t("CPU"), &cpu_str);
 

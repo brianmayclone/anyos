@@ -1,38 +1,19 @@
 use super::*;
 
-const FILE_MAP_COPY_CHUNK: usize = 64 * 1024;
+// File mappings already stream sequentially. Go above the small-read
+// readahead threshold to avoid speculative reads of the following window.
+const FILE_MAP_COPY_CHUNK: usize = 256 * 1024;
 const MREMAP_COPY_CHUNK: usize = 64 * 1024;
 
 pub(super) fn linux_brk(new_brk: u64) -> u64 {
-    let current = crate::task::scheduler::current_thread_brk();
-    if new_brk == 0 {
-        crate::serial_verbose_println!("lxe linux brk: query -> {:#x}", current);
-        return current;
-    }
-    let delta = new_brk as i64 - current as i64;
-    let old = handlers::sys_sbrk_u64(delta);
-    if old == u64::MAX {
-        crate::serial_verbose_println!(
-            "lxe linux brk: failed current={:#x} requested={:#x} delta={}",
-            current,
-            new_brk,
-            delta
-        );
-        current
-    } else {
-        let updated = crate::task::scheduler::current_thread_brk();
-        crate::serial_verbose_println!(
-            "lxe linux brk: current={:#x} requested={:#x} delta={} -> {:#x}",
-            current,
-            new_brk,
-            delta,
-            updated
-        );
-        updated
-    }
+    // The absolute request, including the read of the previous break, is
+    // serialized with native sbrk for this address space.
+    let updated = handlers::sys_linux_brk_u64(new_brk);
+    crate::serial_verbose_println!("lxe linux brk: requested={:#x} -> {:#x}", new_brk, updated);
+    updated
 }
 
-pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u64, offset: u64) -> u64 {
+pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset: u64) -> u64 {
     if len == 0 {
         crate::serial_verbose_println!(
             "lxe linux mmap: reject zero len addr={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x}",
@@ -61,22 +42,32 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u64, of
         );
         return linux_err(ENOSYS);
     }
-    if !anonymous && fd <= u32::MAX as u64 {
-        if let Some(entry) = crate::task::scheduler::current_fd_get(fd as u32) {
+    if !anonymous {
+        if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
             if let crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } = entry.kind {
                 return linux_fb_mmap(addr, len, prot, flags, offset);
             }
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    if shared && !anonymous {
+        if let Some(crate::fs::fd_table::FdKind::File { global_id }) =
+            crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind)
+        {
+            if let Some((object, mode)) = crate::fs::vfs::shm::get(global_id) {
+                if !mode.read || (prot & LINUX_PROT_WRITE != 0 && !mode.write) {
+                    return linux_err(EACCES);
+                }
+                return map_shm_object(&object, addr, len, fixed, prot, offset, mode.write);
+            }
+        }
+    }
     // Shared file mappings are backed by anonymous pages plus dirty-page
     // write-back (see shared_mmap.rs); the file path is required for that.
-    // Shared anonymous mappings work correctly between CLONE_VM threads
-    // (same address space); a fork() child silently degrades to a private
-    // copy — logged so the gap is visible.
-    let shared_file_path = if shared && !anonymous && fd <= u32::MAX as u64 {
-        crate::task::scheduler::current_fd_get(fd as u32).and_then(|entry| match entry.kind {
+    let shared_file_path = if shared && !anonymous {
+        crate::task::scheduler::current_fd_get(fd).and_then(|entry| match entry.kind {
             crate::fs::fd_table::FdKind::File { global_id } => {
-                crate::fs::vfs::get_fd_path(global_id).ok()
+                crate::fs::vfs::file_mapping_source(global_id)
             }
             _ => None,
         })
@@ -95,26 +86,8 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u64, of
         );
         return linux_err(ENOSYS);
     }
-    if shared && anonymous && (prot & LINUX_PROT_WRITE) != 0 {
-        crate::serial_verbose_println!(
-            "lxe linux mmap: shared-anon mapping (thread-shared only, not fork-shared) addr={:#x} len={:#x}",
-            addr,
-            len
-        );
-    }
-    if anonymous && !linux_fd_is_minus_one(fd) {
-        crate::serial_verbose_println!(
-            "lxe linux mmap: reject anon fd addr={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x}",
-            addr,
-            len,
-            prot,
-            flags,
-            fd,
-            offset
-        );
-        return linux_err(EINVAL);
-    }
-    if !anonymous && linux_fd_is_minus_one(fd) {
+    // Linux ignores the file descriptor for MAP_ANONYMOUS.
+    if !anonymous && fd == u32::MAX {
         crate::serial_verbose_println!(
             "lxe linux mmap: reject file fd addr={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x}",
             addr,
@@ -139,7 +112,7 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u64, of
             );
             return linux_err(EINVAL);
         }
-        match linux_map_fixed(addr, len) {
+        match linux_map_fixed(addr, len, shared) {
             Some(addr) => addr,
             None => {
                 crate::serial_verbose_println!(
@@ -157,7 +130,11 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u64, of
     } else {
         let no_access = (prot & (LINUX_PROT_READ | LINUX_PROT_WRITE | LINUX_PROT_EXEC)) == 0;
         let large_anon = anonymous && len >= 16 * 1024 * 1024;
-        if anonymous && (no_access || large_anon) {
+        // Demand faults currently allocate private pages. Resident shared
+        // pages let fork inherit even those the parent hasn't touched yet.
+        if shared {
+            handlers::mmap_shared(len)
+        } else if anonymous && (no_access || large_anon) {
             handlers::sys_mmap_reserve_u64(len)
         } else {
             handlers::sys_mmap_u64(len)
@@ -176,19 +153,16 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u64, of
         return linux_err(ENOMEM);
     }
 
-    let mapped_path = if !anonymous {
-        crate::task::scheduler::current_fd_get(fd as u32).and_then(|entry| match entry.kind {
-            crate::fs::fd_table::FdKind::File { global_id } => {
-                crate::fs::vfs::get_fd_path(global_id).ok()
-            }
-            _ => None,
-        })
-    } else {
-        None
-    };
+    #[cfg(target_arch = "x86_64")]
+    // A private anonymous reservation remains eligible for MADV_DONTNEED
+    // even if first reserved as PROT_NONE and committed via mprotect later.
+    // The pager independently checks actual page flags before eviction.
+    if anonymous && private {
+        crate::memory::pager::track(mapped, len);
+    }
 
     if !anonymous {
-        if let Err(errno) = linux_fill_mapping_from_fd(fd as u32, mapped, len, offset) {
+        if let Err(errno) = linux_fill_mapping_from_fd(fd, mapped, len, offset) {
             let _ = handlers::sys_munmap_u64(mapped, len);
             crate::serial_verbose_println!(
                 "lxe linux mmap: fill failed mapped={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x} errno={}",
@@ -203,39 +177,33 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u64, of
             return linux_err(errno);
         }
         if let Some(path) = shared_file_path {
-            super::shared_mmap::register_shared_file_mapping(mapped, len, path, offset);
+            if !super::shared_mmap::register_shared_file_mapping(mapped, len, path, offset) {
+                let _ = linux_munmap(mapped, len);
+                return linux_err(ENOMEM);
+            }
             super::shared_mmap::note_initial_fill_complete(mapped, len);
         }
     }
-    if let Some(path) = mapped_path {
-        crate::serial_verbose_println!(
-            "lxe linux mmap: ok addr={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x} -> {:#x} path='{}'",
-            addr,
-            len,
-            prot,
-            flags,
-            fd,
-            offset,
-            mapped,
-            path
-        );
-    } else {
-        crate::serial_verbose_println!(
-            "lxe linux mmap: ok addr={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x} -> {:#x}",
-            addr,
-            len,
-            prot,
-            flags,
-            fd,
-            offset,
-            mapped
+    // Rust and other allocators can issue tens of thousands of mappings
+    // per invocation. Resolve diagnostic paths and format COM1 lines only
+    // when the explicit lxe_trace boot switch is set.
+    if super::trace::enabled() {
+        let path = if anonymous {
+            None
+        } else {
+            crate::task::scheduler::current_fd_get(fd).and_then(|entry| match entry.kind {
+                crate::fs::fd_table::FdKind::File { global_id } => {
+                    crate::fs::vfs::get_fd_path(global_id).ok()
+                }
+                _ => None,
+            })
+        };
+        crate::serial_println!(
+            "[lxe-trace] mmap addr={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x} -> {:#x} path={:?}",
+            addr, len, prot, flags, fd, offset, mapped, path
         );
     }
     mapped
-}
-
-pub(super) fn linux_fd_is_minus_one(fd: u64) -> bool {
-    fd == u64::MAX || fd == u32::MAX as u64
 }
 
 pub(super) fn linux_munmap(addr: u64, len: u64) -> u64 {
@@ -343,6 +311,24 @@ pub(super) fn linux_mremap(
         return linux_err(ENOMEM);
     }
 
+    // An expanded shared file mapping must get *file* contents in its
+    // tail. Anonymous zero pages here corrupt growing mmap users (SQLite).
+    let shared_file = if crate::memory::vma::shared_files::any() {
+        let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+            return linux_err(EFAULT);
+        };
+        let mut files = crate::memory::vma::shared_files::snapshot(
+            pd, old_addr, old_addr.saturating_add(old_aligned),
+        );
+        match files.pop() {
+            Some(m) if m.addr == old_addr && m.len == old_aligned && files.is_empty() => Some(m),
+            Some(_) => return linux_err(EFAULT),
+            None => None,
+        }
+    } else {
+        None
+    };
+
     let target = if fixed {
         let old_end = match old_addr.checked_add(old_aligned) {
             Some(end) => end,
@@ -362,12 +348,16 @@ pub(super) fn linux_mremap(
             );
             return linux_err(EINVAL);
         }
-        match linux_map_fixed(new_addr, new_aligned) {
+        match linux_map_fixed(new_addr, new_aligned, shared_file.is_some()) {
             Some(addr) => addr,
             None => return linux_err(ENOMEM),
         }
     } else {
-        let addr = handlers::sys_mmap_u64(new_aligned);
+        let addr = if shared_file.is_some() {
+            handlers::mmap_shared(new_aligned)
+        } else {
+            handlers::sys_mmap_u64(new_aligned)
+        };
         if addr == u64::MAX {
             return linux_err(ENOMEM);
         }
@@ -397,10 +387,36 @@ pub(super) fn linux_mremap(
         copied += chunk_len as u64;
     }
 
+    if let Some(mapping) = shared_file {
+        if new_aligned > old_aligned {
+            let Some(global) = crate::fs::vfs::pin_file_mapping(mapping.cookie()) else {
+                let _ = linux_munmap(target, new_aligned);
+                return linux_err(ENOMEM);
+            };
+            let tail = (new_aligned - old_aligned) as usize;
+            let mut chunk = alloc::vec![0u8; tail.min(FILE_MAP_COPY_CHUNK)];
+            let result = read_global_at_buffered(global, target + old_aligned, tail,
+                mapping.file_offset.saturating_add(old_aligned), &mut chunk);
+            crate::fs::vfs::decref(global);
+            if let Err(errno) = result {
+                let _ = linux_munmap(target, new_aligned);
+                return linux_err(errno);
+            }
+            super::shared_mmap::note_initial_fill_complete(target + old_aligned, tail as u64);
+        }
+        // Copying dirties the target. Preserve only actual source dirtiness
+        // to avoid writing back read-only pages or extending past EOF.
+        use crate::memory::{address::VirtAddr, virtual_mem};
+        for off in (0..copy_len).step_by(4096) {
+            if virtual_mem::pte_is_dirty(VirtAddr::new(old_addr + off)) == Some(false) {
+                let _ = virtual_mem::clear_pte_dirty(VirtAddr::new(target + off));
+            }
+        }
+    }
+
     // Move a shared file mapping's registry entry to the new address BEFORE
     // the old range is unmapped — linux_munmap would otherwise write back
-    // and drop the entry, losing write-back for the moved mapping. The copy
-    // above marked the target pages dirty, so nothing is missed.
+    // and drop the entry, losing write-back for the moved mapping.
     super::shared_mmap::mremap_update(old_addr, target, new_aligned);
 
     let ret = linux_munmap(old_addr, old_aligned);
@@ -463,12 +479,16 @@ fn linux_mremap_shrink_in_place(
     linux_err(EINVAL)
 }
 
-pub(super) fn linux_mprotect(_addr: u64, len: u64, _prot: u64) -> u64 {
-    if len == 0 {
-        linux_err(EINVAL)
-    } else {
-        0
+pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
+    if addr & 4095 != 0 || prot & !7 != 0 { return linux_err(EINVAL); }
+    if len == 0 { return 0; }
+    let Some(end) = align_page_up(len).and_then(|n| addr.checked_add(n)) else { return linux_err(ENOMEM) };
+    if end > 1u64 << 47 { return linux_err(ENOMEM); }
+    #[cfg(target_arch = "x86_64")]
+    if !crate::memory::virtual_mem::protect_user_pages(addr, end, prot) {
+        return linux_err(EACCES);
     }
+    0
 }
 
 pub(super) fn linux_mincore(addr: u64, len: u64, vec_ptr: u64) -> u64 {
@@ -504,10 +524,13 @@ pub(super) fn linux_mincore(addr: u64, len: u64, vec_ptr: u64) -> u64 {
     let mut out = alloc::vec![0u8; pages as usize];
     for (idx, byte) in out.iter_mut().enumerate() {
         let page = addr + (idx as u64 * PAGE_SIZE);
-        if !crate::memory::virtual_mem::is_page_mapped(VirtAddr::new(page)) {
+        if crate::memory::virtual_mem::is_page_mapped(VirtAddr::new(page)) {
+            *byte = 1;
+        } else if !crate::task::scheduler::current_thread_page_directory()
+            .is_some_and(|pd| crate::memory::vma::contains_addr(pd, page))
+        {
             return linux_err(ENOMEM);
         }
-        *byte = 1;
     }
 
     if !handlers::helpers::copy_to_user_bytes(vec_ptr, &out, out.len()) {
@@ -636,7 +659,52 @@ pub(super) fn linux_arch_prctl(code: u64, addr: u64) -> u64 {
     }
 }
 
-pub(super) fn linux_map_fixed(addr: u64, len: u64) -> Option<u64> {
+#[cfg(target_arch = "x86_64")]
+fn map_shm_object(
+    object: &crate::fs::vfs::shm::Object,
+    addr: u64,
+    len: u64,
+    fixed: bool,
+    prot: u64,
+    offset: u64,
+    may_write: bool,
+) -> u64 {
+    use crate::memory::{address::VirtAddr, virtual_mem, vma};
+    let Some(size) = align_page_up(len) else { return linux_err(EINVAL) };
+    if offset % 4096 != 0 || offset.saturating_add(size) > object.frames().len() as u64 * 4096 {
+        return linux_err(EINVAL);
+    }
+    if prot & (LINUX_PROT_READ | LINUX_PROT_WRITE) == 0 { return linux_err(EOPNOTSUPP); }
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return linux_err(EFAULT) };
+    let base = if fixed {
+        if addr == 0 || addr % 4096 != 0 || addr.checked_add(size).is_none() {
+            return linux_err(EINVAL);
+        }
+        let ret = linux_munmap(addr, size);
+        if linux_is_err(ret) { return ret; }
+        if !vma::alloc_fixed_region64(pd, addr, size) { return linux_err(ENOMEM); }
+        addr
+    } else {
+        let Some(base) = vma::alloc_region64(pd, size) else { return linux_err(ENOMEM) };
+        base
+    };
+    let mut flags = 0x04 | virtual_mem::PTE_SHARED;
+    if !may_write { flags |= virtual_mem::PTE_SHARED_READONLY; }
+    if prot & LINUX_PROT_WRITE != 0 { flags |= 0x02; }
+    if prot & LINUX_PROT_EXEC == 0 { flags |= virtual_mem::page_nx_flag(); }
+    for off in (0..size).step_by(4096) {
+        let frame = object.frames()[((offset + off) / 4096) as usize];
+        let pinned = virtual_mem::retain_shared_frame(frame);
+        if !pinned || !virtual_mem::map_page(VirtAddr::new(base + off), frame, flags) {
+            if pinned { virtual_mem::release_shared_frame(frame); }
+            let _ = linux_munmap(base, size);
+            return linux_err(ENOMEM);
+        }
+    }
+    base
+}
+
+fn linux_map_fixed(addr: u64, len: u64, shared: bool) -> Option<u64> {
     use crate::memory::address::VirtAddr;
     use crate::memory::{physical, virtual_mem};
 
@@ -645,11 +713,12 @@ pub(super) fn linux_map_fixed(addr: u64, len: u64) -> Option<u64> {
         return None;
     }
     let aligned_size = len.checked_add(PAGE_SIZE - 1)? & !(PAGE_SIZE - 1);
-    if addr <= u32::MAX as u64 {
-        let _ = handlers::sys_munmap(addr as u32, aligned_size as u32);
-    } else {
-        let _ = handlers::sys_munmap_u64(addr, aligned_size);
-    }
+    addr.checked_add(aligned_size)?;
+    let _ = linux_munmap(addr, aligned_size);
+    #[cfg(target_arch = "x86_64")]
+    let extra_flags = if shared { virtual_mem::PTE_SHARED } else { 0 };
+    #[cfg(not(target_arch = "x86_64"))]
+    let extra_flags = 0;
 
     let pd = crate::task::scheduler::current_thread_page_directory()?;
     if !crate::memory::vma::alloc_fixed_region64(pd, addr, aligned_size) {
@@ -666,7 +735,7 @@ pub(super) fn linux_map_fixed(addr: u64, len: u64) -> Option<u64> {
             }
         };
         if !virtual_mem::zero_frame(phys)
-            || !virtual_mem::map_page(VirtAddr::new(mapped_until), phys, 0x02 | 0x04)
+            || !virtual_mem::map_page(VirtAddr::new(mapped_until), phys, 0x02 | 0x04 | extra_flags)
         {
             physical::free_frame(phys);
             let _ = linux_munmap(addr, aligned_size);
@@ -699,10 +768,14 @@ pub(super) fn linux_fill_mapping_from_fd(
 ) -> Result<(), i32> {
     let mut copied = 0usize;
     let len = len as usize;
+    // Keep one bounded kernel buffer for the whole mapping. Only bytes
+    // actually returned by the filesystem are copied into user memory.
+    let mut chunk = alloc::vec![0u8; len.min(FILE_MAP_COPY_CHUNK)];
     while copied < len {
         let dst = addr + copied as u64;
         let want = (len - copied).min(FILE_MAP_COPY_CHUNK);
-        let n = linux_read_fd_at(fd, dst, want, offset + copied as u64)?;
+        let pos = offset.checked_add(copied as u64).ok_or(EINVAL)?;
+        let n = read_fd_at_buffered(fd, dst, want, pos, &mut chunk)?;
         if n == 0 {
             break;
         }
@@ -716,6 +789,17 @@ pub(super) fn linux_read_fd_at(
     buf_ptr: u64,
     len: usize,
     offset: u64,
+) -> Result<usize, i32> {
+    let mut chunk = alloc::vec![0u8; len.min(FILE_MAP_COPY_CHUNK)];
+    read_fd_at_buffered(fd, buf_ptr, len, offset, &mut chunk)
+}
+
+fn read_fd_at_buffered(
+    fd: u32,
+    buf_ptr: u64,
+    len: usize,
+    offset: u64,
+    chunk: &mut [u8],
 ) -> Result<usize, i32> {
     // off_t is signed; positions beyond i64::MAX are invalid.
     if offset > i64::MAX as u64 {
@@ -734,12 +818,21 @@ pub(super) fn linux_read_fd_at(
         _ => return Err(EBADF),
     };
 
+    read_global_at_buffered(global_id, buf_ptr, len, offset, chunk)
+}
+
+fn read_global_at_buffered(
+    global_id: u32,
+    buf_ptr: u64,
+    len: usize,
+    offset: u64,
+    chunk: &mut [u8],
+) -> Result<usize, i32> {
     let mut total = 0usize;
     while total < len {
-        let chunk_len = (len - total).min(FILE_MAP_COPY_CHUNK);
-        let mut chunk = alloc::vec![0u8; chunk_len];
+        let chunk_len = (len - total).min(chunk.len());
         let chunk_offset = offset.checked_add(total as u64).ok_or(EINVAL)?;
-        let n = linux_read_global_chunk_at(global_id, chunk_offset, &mut chunk)?;
+        let n = linux_read_global_chunk_at(global_id, chunk_offset, &mut chunk[..chunk_len])?;
         if n == 0 {
             break;
         }

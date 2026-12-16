@@ -86,10 +86,12 @@ pub const MOD_SHIFT: u32 = 1;
 pub const MOD_CTRL: u32 = 2;
 pub const MOD_ALT: u32 = 4;
 
-// ── Canvas storage (global) ──────────────────────────────────────────────────
+// Host windows and controls belong to their UI thread. Keep test instances
+// and worker threads isolated. No reference into either map escapes a borrow.
+use core::cell::RefCell;
+use alloc::collections::BTreeMap;
 
 struct CanvasData {
-    id: u32,
     width: u32,
     height: u32,
     pos_x: i32,
@@ -97,40 +99,23 @@ struct CanvasData {
     pixels: Vec<u32>,
 }
 
-static mut CANVASES: Vec<CanvasData> = Vec::new();
-
-fn find_canvas(id: u32) -> Option<&'static mut CanvasData> {
-    unsafe { CANVASES.iter_mut().find(|c| c.id == id) }
-}
-
-// ── Control text storage (global) ────────────────────────────────────────────
-// Allows host-mode form controls (TextField, TextArea) to store/retrieve text.
-
+#[derive(Default)]
 struct ControlText {
-    id: u32,
     text: Vec<u8>,
-    state: u32, // for checkboxes / radio buttons
+    state: u32,
 }
 
-static mut CONTROL_TEXTS: Vec<ControlText> = Vec::new();
-
-fn get_control_text(id: u32) -> Option<&'static ControlText> {
-    unsafe { CONTROL_TEXTS.iter().find(|c| c.id == id) }
+std::thread_local! {
+    static CANVASES: RefCell<BTreeMap<u32, CanvasData>> = const { RefCell::new(BTreeMap::new()) };
+    static CONTROL_TEXTS: RefCell<BTreeMap<u32, ControlText>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-fn get_control_text_mut(id: u32) -> &'static mut ControlText {
-    unsafe {
-        if let Some(pos) = CONTROL_TEXTS.iter().position(|c| c.id == id) {
-            return &mut CONTROL_TEXTS[pos];
-        }
-        CONTROL_TEXTS.push(ControlText {
-            id,
-            text: Vec::new(),
-            state: 0,
-        });
-        let last = CONTROL_TEXTS.len() - 1;
-        &mut CONTROL_TEXTS[last]
-    }
+fn with_canvas<T>(id: u32, f: impl FnOnce(&mut CanvasData) -> T) -> Option<T> {
+    CANVASES.with_borrow_mut(|all| all.get_mut(&id).map(f))
+}
+
+fn update_control(id: u32, f: impl FnOnce(&mut ControlText)) {
+    CONTROL_TEXTS.with_borrow_mut(|all| f(all.entry(id).or_default()));
 }
 
 // ── Control ──────────────────────────────────────────────────────────────────
@@ -151,10 +136,10 @@ impl Control {
     }
     pub fn set_position(&self, x: i32, y: i32) {
         // Store position for canvases (needed for tile compositing)
-        if let Some(c) = find_canvas(self.id) {
+        with_canvas(self.id, |c| {
             c.pos_x = x;
             c.pos_y = y;
-        }
+        });
     }
     pub fn set_size(&self, _w: u32, _h: u32) {}
     pub fn get_size(&self) -> (u32, u32) {
@@ -167,24 +152,24 @@ impl Control {
     pub fn set_color(&self, _color: u32) {}
     pub fn set_style(&self, _key: u32, _value: u32) {}
     pub fn set_text(&self, text: &str) {
-        let entry = get_control_text_mut(self.id);
-        entry.text.clear();
-        entry.text.extend_from_slice(text.as_bytes());
+        update_control(self.id, |entry| {
+            entry.text.clear();
+            entry.text.extend_from_slice(text.as_bytes());
+        });
     }
     pub fn get_text(&self, buf: &mut [u8]) -> u32 {
-        if let Some(entry) = get_control_text(self.id) {
+        CONTROL_TEXTS.with_borrow(|all| {
+            let Some(entry) = all.get(&self.id) else { return 0 };
             let len = entry.text.len().min(buf.len());
             buf[..len].copy_from_slice(&entry.text[..len]);
             len as u32
-        } else {
-            0
-        }
+        })
     }
     pub fn set_state(&self, value: u32) {
-        get_control_text_mut(self.id).state = value;
+        update_control(self.id, |entry| entry.state = value);
     }
     pub fn get_state(&self) -> u32 {
-        get_control_text(self.id).map(|e| e.state).unwrap_or(0)
+        CONTROL_TEXTS.with_borrow(|all| all.get(&self.id).map_or(0, |e| e.state))
     }
     pub fn add_child(&self, _child_id: u32) {}
     pub fn set_padding(&self, _l: i32, _t: i32, _r: i32, _b: i32) {}
@@ -379,81 +364,64 @@ impl Canvas {
     pub fn new(w: u32, h: u32) -> Self {
         let id = next_id();
         let pixels = vec![0u32; (w * h) as usize];
-        unsafe {
-            CANVASES.push(CanvasData {
-                id,
+        CANVASES.with_borrow_mut(|all| {
+            all.insert(id, CanvasData {
                 width: w,
                 height: h,
                 pos_x: 0,
                 pos_y: 0,
                 pixels,
             });
-        }
+        });
         Canvas { id }
     }
 
     pub fn get_buffer(&self) -> *mut u32 {
-        if let Some(c) = find_canvas(self.id) {
-            c.pixels.as_mut_ptr()
-        } else {
-            core::ptr::null_mut()
-        }
+        with_canvas(self.id, |c| c.pixels.as_mut_ptr()).unwrap_or(core::ptr::null_mut())
     }
 
     pub fn get_stride(&self) -> u32 {
-        if let Some(c) = find_canvas(self.id) {
-            c.width
-        } else {
-            0
-        }
+        with_canvas(self.id, |c| c.width).unwrap_or(0)
     }
 
     pub fn get_height(&self) -> u32 {
-        if let Some(c) = find_canvas(self.id) {
-            c.height
-        } else {
-            0
-        }
+        with_canvas(self.id, |c| c.height).unwrap_or(0)
     }
 
     pub fn clear(&self, color: u32) {
-        if let Some(c) = find_canvas(self.id) {
-            c.pixels.fill(color);
-        }
+        with_canvas(self.id, |c| c.pixels.fill(color));
     }
 
     pub fn set_pixel(&self, x: i32, y: i32, color: u32) {
-        if let Some(c) = find_canvas(self.id) {
+        with_canvas(self.id, |c| {
             if x >= 0 && y >= 0 && (x as u32) < c.width && (y as u32) < c.height {
                 c.pixels[(y as u32 * c.width + x as u32) as usize] = color;
             }
-        }
+        });
     }
 
     pub fn get_pixel(&self, x: i32, y: i32) -> u32 {
-        if let Some(c) = find_canvas(self.id) {
+        with_canvas(self.id, |c| {
             if x >= 0 && y >= 0 && (x as u32) < c.width && (y as u32) < c.height {
                 return c.pixels[(y as u32 * c.width + x as u32) as usize];
             }
-        }
-        0
+            0
+        }).unwrap_or(0)
     }
 
     pub fn copy_pixels_from(&self, src: &[u32]) {
-        if let Some(c) = find_canvas(self.id) {
+        with_canvas(self.id, |c| {
             let len = src.len().min(c.pixels.len());
             c.pixels[..len].copy_from_slice(&src[..len]);
-        }
+        });
     }
 
     pub fn copy_pixels_to(&self, dst: &mut [u32]) -> usize {
-        if let Some(c) = find_canvas(self.id) {
+        with_canvas(self.id, |c| {
             let len = dst.len().min(c.pixels.len());
             dst[..len].copy_from_slice(&c.pixels[..len]);
             len
-        } else {
-            0
-        }
+        }).unwrap_or(0)
     }
 
     pub fn fill_rect(&self, _x: i32, _y: i32, _w: u32, _h: u32, _color: u32) {}
@@ -467,12 +435,13 @@ impl Canvas {
     pub fn on_mouse_down(&self, _f: impl FnMut(i32, i32, u32) + 'static) {}
     pub fn on_mouse_up(&self, _f: impl FnMut(i32, i32, u32) + 'static) {}
     pub fn on_mouse_move(&self, _f: impl FnMut(i32, i32) + 'static) {}
+    pub fn on_mouse_delta(&self, _f: impl FnMut(i32, i32) + 'static) {}
 }
 
 /// Get the pixels of a canvas by ID (host-only helper for surf-host).
 /// Returns (pixels, width, height, pos_x, pos_y).
-pub fn host_get_canvas_pixels(canvas_id: u32) -> Option<(&'static [u32], u32, u32, i32, i32)> {
-    find_canvas(canvas_id).map(|c| (c.pixels.as_slice(), c.width, c.height, c.pos_x, c.pos_y))
+pub fn host_get_canvas_pixels(canvas_id: u32) -> Option<(Vec<u32>, u32, u32, i32, i32)> {
+    with_canvas(canvas_id, |c| (c.pixels.clone(), c.width, c.height, c.pos_x, c.pos_y))
 }
 
 // ── Window ───────────────────────────────────────────────────────────────────
@@ -783,8 +752,7 @@ impl DropDown {
             ctrl: Control { id: next_id() },
         };
         // Store items as text so get_text can retrieve them.
-        let entry = get_control_text_mut(dd.ctrl.id);
-        entry.text.extend_from_slice(items.as_bytes());
+        dd.ctrl.set_text(items);
         dd
     }
     pub fn set_items(&self, items: &str) {
@@ -820,7 +788,7 @@ impl Slider {
         let s = Slider {
             ctrl: Control { id: next_id() },
         };
-        get_control_text_mut(s.ctrl.id).state = value;
+        s.ctrl.set_state(value);
         s
     }
     pub fn on_value_changed(&self, _f: impl FnMut(&ValueChangedEvent) + 'static) {}
@@ -874,8 +842,7 @@ impl ListBox {
         let lb = ListBox {
             ctrl: Control { id: next_id() },
         };
-        let entry = get_control_text_mut(lb.ctrl.id);
-        entry.text.extend_from_slice(items.as_bytes());
+        lb.ctrl.set_text(items);
         lb
     }
     pub fn set_items(&self, items: &str) {
@@ -978,10 +945,10 @@ impl DateTimePicker {
         }
     }
     pub fn set_datetime(&self, day: u32, month: u32, year: u32, hour: u32, minute: u32) {
-        get_control_text_mut(self.ctrl.id).state = datetime_pack(year, month, day, hour, minute);
+        self.ctrl.set_state(datetime_pack(year, month, day, hour, minute));
     }
     pub fn get_value(&self) -> u32 {
-        get_control_text(self.ctrl.id).map(|c| c.state).unwrap_or(0)
+        self.ctrl.get_state()
     }
     pub fn day(&self) -> u32 {
         let (_, _, d, _, _) = datetime_unpack(self.get_value());
@@ -1027,21 +994,21 @@ impl DatePicker {
         }
     }
     pub fn set_date(&self, day: u32, month: u32, year: u32) {
-        get_control_text_mut(self.ctrl.id).state = datetime_pack(year, month, day, 0, 0);
+        self.ctrl.set_state(datetime_pack(year, month, day, 0, 0));
     }
     pub fn day(&self) -> u32 {
         let (_, _, d, _, _) =
-            datetime_unpack(get_control_text(self.ctrl.id).map(|c| c.state).unwrap_or(0));
+            datetime_unpack(self.ctrl.get_state());
         d
     }
     pub fn month(&self) -> u32 {
         let (_, m, _, _, _) =
-            datetime_unpack(get_control_text(self.ctrl.id).map(|c| c.state).unwrap_or(0));
+            datetime_unpack(self.ctrl.get_state());
         m
     }
     pub fn year(&self) -> u32 {
         let (y, _, _, _, _) =
-            datetime_unpack(get_control_text(self.ctrl.id).map(|c| c.state).unwrap_or(0));
+            datetime_unpack(self.ctrl.get_state());
         y
     }
     pub fn on_changed(&self, _f: impl FnMut(&ValueChangedEvent) + 'static) {}
@@ -1068,16 +1035,16 @@ impl TimePicker {
         }
     }
     pub fn set_time(&self, hour: u32, minute: u32) {
-        get_control_text_mut(self.ctrl.id).state = datetime_pack(0, 0, 0, hour, minute);
+        self.ctrl.set_state(datetime_pack(0, 0, 0, hour, minute));
     }
     pub fn hour(&self) -> u32 {
         let (_, _, _, h, _) =
-            datetime_unpack(get_control_text(self.ctrl.id).map(|c| c.state).unwrap_or(0));
+            datetime_unpack(self.ctrl.get_state());
         h
     }
     pub fn minute(&self) -> u32 {
         let (_, _, _, _, m) =
-            datetime_unpack(get_control_text(self.ctrl.id).map(|c| c.state).unwrap_or(0));
+            datetime_unpack(self.ctrl.get_state());
         m
     }
     pub fn on_changed(&self, _f: impl FnMut(&ValueChangedEvent) + 'static) {}

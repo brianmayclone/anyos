@@ -8,4 +8,5 @@ host = ["libheap/host"]
 mmap_heap = []
 
 [dependencies]
+libwifi = { path = "../libwifi" }
 libheap = { path = "../libheap" }

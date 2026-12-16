@@ -59,16 +59,16 @@ fn parse_keyframes(p: &mut Parser) -> Option<KeyframeSet> {
                 .trim()
                 .to_ascii_lowercase();
             if !token.is_empty() {
-                let offset = if token == "from" {
-                    0
-                } else if token == "to" {
-                    100
-                } else if let Some(pct_str) = token.strip_suffix('%') {
-                    pct_str.trim().parse::<f32>().map(|v| v as i32).unwrap_or(0)
-                } else {
-                    0
+                let offset = match token.as_str() {
+                    "from" => Some(0),
+                    "to" => Some(100),
+                    _ => token.strip_suffix('%').and_then(|v| v.trim().parse::<f32>().ok())
+                        .filter(|pct| (0.0..=100.0).contains(pct))
+                        .map(|pct| pct as i32),
                 };
-                offsets.push(offset);
+                if let Some(value) = offset {
+                    offsets.push(value);
+                }
             }
             p.skip_whitespace();
             if p.eof() || p.peek() != b',' {

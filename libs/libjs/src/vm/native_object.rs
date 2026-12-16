@@ -30,6 +30,7 @@ fn object_prototype_value(vm: &Vm, obj: &JsObject) -> JsValue {
 fn string_exotic_own_property_descriptor(s: &str, key: &str) -> Option<Property> {
     if key == "length" {
         return Some(Property {
+            order: 0,
             value: JsValue::Number(s.chars().count() as f64),
             writable: false,
             enumerable: false,
@@ -43,6 +44,7 @@ fn string_exotic_own_property_descriptor(s: &str, key: &str) -> Option<Property>
             let mut buf = String::new();
             buf.push(ch);
             return Some(Property {
+                order: 0,
                 value: JsValue::String(buf),
                 writable: false,
                 enumerable: true,
@@ -119,6 +121,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
             let arr = arr.borrow();
             if key == "length" {
                 return Some(Property {
+                    order: 0,
                     value: JsValue::Number(arr.length as f64),
                     writable: true,
                     enumerable: false,
@@ -133,6 +136,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                 }
                 if let Some(value) = arr.elements.get(&idx) {
                     return Some(Property {
+                        order: 0,
                         value: value.clone(),
                         writable: true,
                         enumerable: true,
@@ -148,6 +152,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
             let func = fn_rc.borrow();
             if let Some(val) = func.own_props.get(key) {
                 return Some(Property {
+                    order: 0,
                     value: val.clone(),
                     writable: function_descriptor_flag(&func, key, "writable", true),
                     enumerable: function_descriptor_flag(&func, key, "enumerable", true),
@@ -158,6 +163,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
             }
             match key {
                 "name" if !function_builtin_deleted(&func, "name") => Some(Property {
+                    order: 0,
                     value: func
                         .name
                         .as_ref()
@@ -170,6 +176,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                     setter: None,
                 }),
                 "length" if !function_builtin_deleted(&func, "length") => Some(Property {
+                    order: 0,
                     value: JsValue::Number(func.arity.unwrap_or(func.params.len()) as f64),
                     writable: false,
                     enumerable: false,
@@ -181,6 +188,7 @@ fn existing_property_for_define(target: &JsValue, key: &str) -> Option<Property>
                     if !func.kind.is_arrow() && !function_builtin_deleted(&func, "prototype") =>
                 {
                     func.prototype.as_ref().map(|proto| Property {
+                        order: 0,
                         value: JsValue::Object(proto.clone()),
                         writable: true,
                         enumerable: false,
@@ -230,6 +238,10 @@ pub fn object_has_own_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     match &vm.current_this {
+        value if super::native_proxy::is_proxy(value) => {
+            let proxy = value.clone();
+            JsValue::Bool(!super::native_proxy::proxy_descriptor(vm, &proxy, &key).is_undefined())
+        }
         JsValue::Object(obj) => {
             let o = obj.borrow();
             if o.has_own(&key) {
@@ -321,6 +333,11 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     // Determine the builtin tag (step 4–14) before consulting @@toStringTag,
     // so that an accessor on @@toStringTag still overrides it (step 16–17).
     let builtin_tag = match &this {
+        JsValue::String(_) if super::is_symbol_value(&this) => "Symbol",
+        JsValue::String(_) => "String",
+        JsValue::Number(_) => "Number",
+        JsValue::BigInt(_) => "BigInt",
+        JsValue::Bool(_) => "Boolean",
         JsValue::Array(_) => "Array",
         JsValue::Function(_) => "Function",
         JsValue::Object(obj) => {
@@ -329,6 +346,7 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
                 Some("__boolean__") => "Boolean",
                 Some("__number__") => "Number",
                 Some("__string__") => "String",
+                Some("__symbol__") => "Symbol",
                 Some("__regexp__") => "RegExp",
                 Some("__date__") => "Date",
                 Some("__math__") => "Math",
@@ -458,8 +476,22 @@ pub fn object_entries_method(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 // Object static methods (Object.keys, Object.values, etc.)
 // ═══════════════════════════════════════════════════════════
 
-pub fn object_keys(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     match args.first() {
+        Some(proxy) if super::native_proxy::is_proxy(proxy) => {
+            let mut keys = Vec::new();
+            for key in super::native_proxy::proxy_own_keys(vm, proxy).unwrap_or_default() {
+                let desc = super::native_proxy::proxy_descriptor(vm, proxy, &key);
+                if vm.pending_exception.is_some() {
+                    return JsValue::Undefined;
+                }
+                let key = JsValue::String(key);
+                if !super::is_symbol_value(&key) && desc.get_property("enumerable").to_boolean() {
+                    keys.push(key);
+                }
+            }
+            JsValue::new_array(keys)
+        }
         Some(JsValue::Object(obj)) => {
             let keys: Vec<JsValue> = obj
                 .borrow()
@@ -626,7 +658,12 @@ pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn object_freeze(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    match args.first() {
+    freeze_value(args.first());
+    args.first().cloned().unwrap_or(JsValue::Undefined)
+}
+
+pub(crate) fn freeze_value(value: Option<&JsValue>) {
+    match value {
         Some(JsValue::Object(obj)) => {
             let mut o = obj.borrow_mut();
             let keys: Vec<String> = o.properties.keys().cloned().collect();
@@ -642,6 +679,7 @@ pub fn object_freeze(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             o.properties.insert(
                 String::from("__non_extensible__"),
                 crate::value::Property {
+                    order: 0,
                     value: JsValue::Bool(true),
                     writable: false,
                     enumerable: false,
@@ -669,6 +707,7 @@ pub fn object_freeze(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .properties
                 .entry(String::from("length"))
                 .or_insert(Property {
+                    order: 0,
                     value: JsValue::Number(current_len as f64),
                     writable: true,
                     enumerable: false,
@@ -682,6 +721,7 @@ pub fn object_freeze(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             a.properties.insert(
                 String::from("__non_extensible__"),
                 crate::value::Property {
+                    order: 0,
                     value: JsValue::Bool(true),
                     writable: false,
                     enumerable: false,
@@ -693,7 +733,6 @@ pub fn object_freeze(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         _ => {}
     }
-    args.first().cloned().unwrap_or(JsValue::Undefined)
 }
 
 pub fn object_create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -733,6 +772,9 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let desc = desc_obj.borrow();
         let has_get = desc.has_own("get");
         let has_set = desc.has_own("set");
+        if key == "prototype" && target.is_function() {
+            vm.get_property_with_proto(&target, &key);
+        }
         let existing = existing_property_for_define(&target, &key);
         let prop = if has_get || has_set {
             let getter = {
@@ -796,6 +838,7 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 false
             };
             Property {
+                order: 0,
                 value,
                 writable,
                 enumerable,
@@ -809,11 +852,7 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         match &target {
             JsValue::Object(target_obj) => {
                 let mut target = target_obj.borrow_mut();
-                let is_new = !target.properties.contains_key(&key);
-                target.properties.insert(key, prop);
-                if is_new {
-                    target.invalidate_shape();
-                }
+                target.define_descriptor(key, prop);
             }
             JsValue::Array(arr) => {
                 // For arrays: accessor properties go in .properties,
@@ -1204,6 +1243,10 @@ pub fn object_get_own_property_descriptor(vm: &mut Vm, args: &[JsValue]) -> JsVa
         None => String::new(),
     };
     match args.first() {
+        Some(value) if super::native_proxy::is_proxy(value) => {
+            let proxy = value.clone();
+            super::native_proxy::proxy_descriptor(vm, &proxy, &key)
+        }
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
             if let Some(prop) = o.properties.get(&key) {
@@ -1231,6 +1274,7 @@ pub fn object_get_own_property_descriptor(vm: &mut Vm, args: &[JsValue]) -> JsVa
             // Built-in: length
             if key == "length" {
                 return prop_to_descriptor(&Property {
+                    order: 0,
                     value: JsValue::Number(a.length as f64),
                     writable: true,
                     enumerable: false,
@@ -1241,7 +1285,12 @@ pub fn object_get_own_property_descriptor(vm: &mut Vm, args: &[JsValue]) -> JsVa
             }
             JsValue::Undefined
         }
-        Some(JsValue::Function(fn_rc)) => fn_get_own_property_descriptor(fn_rc, &key),
+        Some(target @ JsValue::Function(fn_rc)) => {
+            if key == "prototype" {
+                vm.get_property_with_proto(target, &key);
+            }
+            fn_get_own_property_descriptor(fn_rc, &key)
+        }
         Some(JsValue::String(s)) => string_exotic_own_property_descriptor(s, &key)
             .map(|p| prop_to_descriptor(&p))
             .unwrap_or(JsValue::Undefined),
@@ -1270,6 +1319,7 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
     // Check regular own_props first
     if let Some(val) = func.own_props.get(key) {
         let prop = Property {
+            order: 0,
             value: val.clone(),
             writable: function_descriptor_flag(&func, key, "writable", true),
             enumerable: function_descriptor_flag(&func, key, "enumerable", true),
@@ -1291,6 +1341,7 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
                 .map(|n| JsValue::String(n.clone()))
                 .unwrap_or(JsValue::String(String::new()));
             prop_to_descriptor(&Property {
+                order: 0,
                 value: name_val,
                 writable: false,
                 enumerable: false,
@@ -1305,6 +1356,7 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
             }
             let len = func.arity.unwrap_or(func.params.len());
             prop_to_descriptor(&Property {
+                order: 0,
                 value: JsValue::Number(len as f64),
                 writable: false,
                 enumerable: false,
@@ -1324,6 +1376,7 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
                 return JsValue::Undefined;
             };
             prop_to_descriptor(&Property {
+                order: 0,
                 value: proto_val,
                 writable: true,
                 enumerable: false,
@@ -1337,7 +1390,7 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
 }
 
 /// `Object.getOwnPropertyDescriptors(obj)`.
-pub fn object_get_own_property_descriptors(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let result = JsValue::new_object();
     match args.first() {
         Some(JsValue::Object(obj)) => {
@@ -1371,6 +1424,7 @@ pub fn object_get_own_property_descriptors(_vm: &mut Vm, args: &[JsValue]) -> Js
             result.set_property(
                 String::from("length"),
                 prop_to_descriptor(&Property {
+                    order: 0,
                     value: JsValue::Number(a.length as f64),
                     writable: true,
                     enumerable: false,
@@ -1380,7 +1434,8 @@ pub fn object_get_own_property_descriptors(_vm: &mut Vm, args: &[JsValue]) -> Js
                 }),
             );
         }
-        Some(JsValue::Function(func)) => {
+        Some(target @ JsValue::Function(func)) => {
+            vm.get_property_with_proto(target, "prototype");
             let f = func.borrow();
             let length_desc = fn_get_own_property_descriptor(func, "length");
             if !matches!(length_desc, JsValue::Undefined) {
@@ -1445,6 +1500,7 @@ pub fn object_prevent_extensions(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             o.properties.insert(
                 String::from("__non_extensible__"),
                 crate::value::Property {
+                    order: 0,
                     value: JsValue::Bool(true),
                     writable: false,
                     enumerable: false,
@@ -1458,6 +1514,7 @@ pub fn object_prevent_extensions(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             arr.borrow_mut().properties.insert(
                 String::from("__non_extensible__"),
                 crate::value::Property {
+                    order: 0,
                     value: JsValue::Bool(true),
                     writable: false,
                     enumerable: false,
@@ -1502,6 +1559,7 @@ pub fn object_seal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             o.properties.insert(
                 String::from("__non_extensible__"),
                 crate::value::Property {
+                    order: 0,
                     value: JsValue::Bool(true),
                     writable: false,
                     enumerable: false,
@@ -1528,6 +1586,7 @@ pub fn object_seal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .properties
                 .entry(String::from("length"))
                 .or_insert(Property {
+                    order: 0,
                     value: JsValue::Number(current_len as f64),
                     writable: true,
                     enumerable: false,
@@ -1540,6 +1599,7 @@ pub fn object_seal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             a.properties.insert(
                 String::from("__non_extensible__"),
                 crate::value::Property {
+                    order: 0,
                     value: JsValue::Bool(true),
                     writable: false,
                     enumerable: false,
@@ -1622,6 +1682,10 @@ pub fn object_has_own(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => String::new(),
     };
     match args.first() {
+        Some(value) if super::native_proxy::is_proxy(value) => {
+            let proxy = value.clone();
+            JsValue::Bool(!super::native_proxy::proxy_descriptor(vm, &proxy, &key).is_undefined())
+        }
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
             JsValue::Bool(

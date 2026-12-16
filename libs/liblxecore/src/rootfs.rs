@@ -26,6 +26,10 @@ pub(crate) fn ensure_rootfs_layout(config: &LxeConfig) {
     let rootfs = &config.rootfs;
     ensure_dir(rootfs);
     ensure_dir(&alloc::format!("{}/bin", rootfs));
+    // POSIX shm_open clients create named files here. LXE's MAP_SHARED
+    // implementation currently backs these with the rootfs filesystem.
+    ensure_dir(&alloc::format!("{}/dev", rootfs));
+    ensure_dir(&alloc::format!("{}/dev/shm", rootfs));
     ensure_dir(&alloc::format!("{}/lib", rootfs));
     ensure_dir(&alloc::format!("{}/lib64", rootfs));
     ensure_dir(&alloc::format!("{}/usr", rootfs));
@@ -718,8 +722,22 @@ pub(crate) fn repair_rootfs_runtime(rootfs: &str) {
     ensure_linux_network_files(rootfs);
     ensure_linux_timezone_files(rootfs);
     repair_dynamic_loader(rootfs);
+    repair_tool_links(rootfs);
     repair_common_library_links(rootfs, "/lib/x86_64-linux-gnu");
     repair_common_library_links(rootfs, "/usr/lib/x86_64-linux-gnu");
+}
+
+/// Debian normally installs these links from maintainer scripts. LXE's
+/// archive bootstrap does not run update-alternatives. Keep explicit choices
+/// and existing alternatives intact, including symlinks.
+pub(crate) fn repair_tool_links(rootfs: &str) {
+    let dir = linux_path_in_rootfs(rootfs, "/usr/bin");
+    for (name, target) in [("cc", "gcc"), ("c++", "g++"), ("awk", "mawk"), ("awk", "gawk")] {
+        let alias = join_path_component(&dir, name);
+        if !path_exists_no_follow(&alias) && path_exists_no_follow(&join_path_component(&dir, target)) {
+            let _ = fs::symlink(target, &alias);
+        }
+    }
 }
 
 fn repair_dynamic_loader(rootfs: &str) {

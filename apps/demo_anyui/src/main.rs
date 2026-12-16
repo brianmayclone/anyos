@@ -18,26 +18,24 @@ fn main() {
     }
     i18n::init();
 
-    let win = ui::Window::new(i18n::t("anyui Component Showcase"), -1, -1, 520, 620);
-
-    let nav = ui::NavigationBar::new(i18n::t("anyui Component Showcase"));
-    nav.set_position(0, 0);
-    nav.set_size(520, 36);
-    win.add(&nav);
+    let (_, screen_h) = ui::screen_size();
+    let height = screen_h.saturating_sub(148).clamp(280, 620);
+    let content_h = height - 36;
+    let win = ui::Window::new(i18n::t("anyui Component Showcase"), -1, -1, 520, height);
 
     let tabs = ui::TabBar::new("Basics|Desktop|Advanced|DnD");
-    tabs.set_position(0, 36);
+    tabs.set_position(0, 0);
     tabs.set_size(520, 34);
     win.add(&tabs);
 
     let controls_panel = ui::View::new();
-    controls_panel.set_position(0, 72);
-    controls_panel.set_size(520, 548);
+    controls_panel.set_position(0, 36);
+    controls_panel.set_size(520, content_h);
     win.add(&controls_panel);
 
     let controls_scroll = ui::ScrollView::new();
     controls_scroll.set_position(0, 0);
-    controls_scroll.set_size(520, 548);
+    controls_scroll.set_size(520, content_h);
     controls_scroll.set_dock(ui::DOCK_FILL);
     controls_panel.add(&controls_scroll);
 
@@ -48,13 +46,13 @@ fn main() {
     controls_scroll.add(&controls_content);
 
     let desktop_panel = ui::View::new();
-    desktop_panel.set_position(0, 72);
-    desktop_panel.set_size(520, 548);
+    desktop_panel.set_position(0, 36);
+    desktop_panel.set_size(520, content_h);
     win.add(&desktop_panel);
 
     let desktop_scroll = ui::ScrollView::new();
     desktop_scroll.set_position(0, 0);
-    desktop_scroll.set_size(520, 548);
+    desktop_scroll.set_size(520, content_h);
     desktop_scroll.set_dock(ui::DOCK_FILL);
     desktop_panel.add(&desktop_scroll);
 
@@ -65,13 +63,13 @@ fn main() {
     desktop_scroll.add(&desktop_content);
 
     let misc_panel = ui::View::new();
-    misc_panel.set_position(0, 72);
-    misc_panel.set_size(520, 548);
+    misc_panel.set_position(0, 36);
+    misc_panel.set_size(520, content_h);
     win.add(&misc_panel);
 
     let misc_scroll = ui::ScrollView::new();
     misc_scroll.set_position(0, 0);
-    misc_scroll.set_size(520, 548);
+    misc_scroll.set_size(520, content_h);
     misc_scroll.set_dock(ui::DOCK_FILL);
     misc_panel.add(&misc_scroll);
 
@@ -83,13 +81,13 @@ fn main() {
 
     // ── DnD tab — drag & drop showcase ────────────────────────────────
     let dnd_panel = ui::View::new();
-    dnd_panel.set_position(0, 72);
-    dnd_panel.set_size(520, 548);
+    dnd_panel.set_position(0, 36);
+    dnd_panel.set_size(520, content_h);
     win.add(&dnd_panel);
 
     let dnd_scroll = ui::ScrollView::new();
     dnd_scroll.set_position(0, 0);
-    dnd_scroll.set_size(520, 548);
+    dnd_scroll.set_size(520, content_h);
     dnd_scroll.set_dock(ui::DOCK_FILL);
     dnd_panel.add(&dnd_scroll);
 
@@ -107,22 +105,18 @@ fn main() {
     //  Header
     // ════════════════════════════════════════════════════════════════
 
-    let title = ui::Label::new(i18n::t("anyui Component Showcase"));
-    title.set_color(0xFF167CFF);
-    title.set_text_color(0xFFFFFFFF);
-    title.set_text_align(ui::TEXT_ALIGN_CENTER);
-    title.set_size(340, 28);
-    title.set_margin(40, 0, 40, 6);
+    let title = ui::Label::new(i18n::t("Controls"));
+    title.set_font_size(21);
+    title.set_size(460, 32);
+    title.set_margin(0, 0, 0, 2);
     controls_content.add(&title);
 
     let subtitle = ui::Label::new(i18n::t(
         "Desktop controls, layouts and data views in one place",
     ));
-    subtitle.set_color(0xFF707782);
-    subtitle.set_text_color(0xFFE8ECF2);
-    subtitle.set_text_align(ui::TEXT_ALIGN_CENTER);
-    subtitle.set_size(460, 24);
-    subtitle.set_margin(0, 0, 0, 10);
+    subtitle.set_font_size(12);
+    subtitle.set_size(460, 20);
+    subtitle.set_margin(0, 0, 0, 12);
     controls_content.add(&subtitle);
 
     let div = ui::Divider::new();
@@ -143,7 +137,7 @@ fn main() {
     let row_btns = ui::FlowPanel::new();
     row_btns.set_position(0, 0);
     row_btns.set_size(460, 40);
-    row_btns.set_padding(4, 4, 4, 4);
+    row_btns.set_padding(10, 12, 10, 4);
     exp_buttons.add(&row_btns);
 
     let btn = ui::Button::new(i18n::t("Primary"));
@@ -175,11 +169,14 @@ fn main() {
     row_btns.add(&tag2);
 
     let badge = ui::Badge::new("3");
+    badge.set_size(22, 22);
+    badge.set_font_size(12);
     badge.set_color(0xFFE53935);
     badge.set_margin(0, 4, 8, 0);
     row_btns.add(&badge);
 
     let status = ui::StatusIndicator::new(i18n::t("Online"));
+    status.set_state(1);
     status.set_margin(0, 6, 0, 0);
     row_btns.add(&status);
 
@@ -195,7 +192,7 @@ fn main() {
     let inp_stack = ui::StackPanel::vertical();
     inp_stack.set_position(0, 0);
     inp_stack.set_size(460, 388);
-    inp_stack.set_padding(4, 4, 4, 4);
+    inp_stack.set_padding(6, 14, 6, 4);
     exp_inputs.add(&inp_stack);
 
     // Toggle row
@@ -208,9 +205,10 @@ fn main() {
     toggle_lbl.set_position(0, 4);
     toggle_row.add(&toggle_lbl);
 
-    let toggle = ui::Toggle::new(true);
+    let toggle = ui::Toggle::new(!ui::theme::is_light());
     toggle.set_position(100, 0);
     toggle_row.add(&toggle);
+    toggle.on_checked_changed(|event| ui::set_theme(!event.checked));
 
     // Checkbox
     let cb = ui::Checkbox::new(i18n::t("Enable notifications"));
@@ -220,18 +218,18 @@ fn main() {
     inp_stack.add(&cb);
 
     // Radio buttons row
-    let radio_row = ui::View::new();
+    let radio_row = ui::RadioGroup::horizontal();
     radio_row.set_size(452, 20);
     radio_row.set_margin(0, 0, 0, 6);
     inp_stack.add(&radio_row);
 
     let rb1 = ui::RadioButton::new("Option A");
-    rb1.set_position(0, 0);
+    rb1.set_size(120, 20);
     rb1.set_state(1);
     radio_row.add(&rb1);
 
     let rb2 = ui::RadioButton::new("Option B");
-    rb2.set_position(120, 0);
+    rb2.set_size(120, 20);
     radio_row.add(&rb2);
 
     // Text inputs row

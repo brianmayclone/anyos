@@ -308,33 +308,7 @@ pub(crate) fn read_msr(msr: u32) -> u64 {
     ((hi as u64) << 32) | (lo as u64)
 }
 
-/// Execute CPUID with leaf `eax` and sub-leaf `ecx`.
-/// Returns (EAX, EBX, ECX, EDX).
-///
-/// Note: rbx/ebx cannot be an asm output operand because LLVM reserves it as
-/// a base pointer on some targets.  We save and restore it manually.
-#[inline]
-pub(crate) fn cpuid(leaf: u32, subleaf: u32) -> (u32, u32, u32, u32) {
-    let eax: u32;
-    let ebx: u32;
-    let ecx: u32;
-    let edx: u32;
-    unsafe {
-        core::arch::asm!(
-            // Save rbx, execute cpuid, move result out, restore rbx.
-            "push rbx",
-            "cpuid",
-            "mov {ebx_out:e}, ebx",
-            "pop rbx",
-            inout("eax") leaf => eax,
-            inout("ecx") subleaf => ecx,
-            ebx_out = out(reg) ebx,
-            out("edx") edx,
-            options(nostack, preserves_flags),
-        );
-    }
-    (eax, ebx, ecx, edx)
-}
+pub(crate) use crate::arch::x86::cpuid::cpuid;
 
 /// Return the three CPUID vendor registers [EBX, ECX, EDX] from leaf 0.
 #[inline]

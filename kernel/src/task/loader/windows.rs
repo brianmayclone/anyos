@@ -1,5 +1,10 @@
 use super::*;
 
+mod args;
+
+#[cfg(target_arch = "x86_64")]
+mod tls;
+
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
 use alloc::{
@@ -11,6 +16,7 @@ const IMAGE_DOS_SIGNATURE: u16 = 0x5A4D;
 const IMAGE_NT_SIGNATURE: u32 = 0x0000_4550;
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_NT_OPTIONAL_HDR64_MAGIC: u16 = 0x20B;
+const IMAGE_SUBSYSTEM_WINDOWS_GUI: u16 = 2;
 const IMAGE_SUBSYSTEM_WINDOWS_CUI: u16 = 3;
 
 const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -48,7 +54,16 @@ const WXE_MAX_ENV_BYTES: usize = 0x1000;
 const WXE_CRT_SCRATCH_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x7000;
 const WXE_ARGC_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x08;
 const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
-const WXE_ARGV_ARRAY_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x20;
+const WXE_ENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x200;
+const WXE_WARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x18;
+// The process parameters occupy the first 0x900 bytes of their page.
+// Each pointer array has 112 slots, including the terminating null.
+const WXE_ARGV_ARRAY_ADDR: u64 = WXE_PROCESS_PARAMS_BASE + 0x900;
+const WXE_WARGV_ARRAY_ADDR: u64 = WXE_PROCESS_PARAMS_BASE + 0xc80;
+const WXE_ARGV_STRINGS: u64 = WXE_CRT_SCRATCH_BASE + 0x800;
+const WXE_WARGV_STRINGS: u64 = WXE_STRINGS_BASE + 0x1800;
+const WXE_WENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x400;
+const WXE_CRT_DATA: u64 = WXE_CRT_SCRATCH_BASE + 0x600;
 /// Executable page holding the shared unresolved-import stub, placed right
 /// after the process block. One page, `xor eax,eax; ret`.
 const WXE_IMPORT_STUB_ADDR: u64 = WXE_PROCESS_BLOCK_BASE + WXE_PROCESS_BLOCK_SIZE as u64;
@@ -155,9 +170,6 @@ fn load_and_run_with_args_x86_64(
     }
 
     let info = inspect_pe64(&data)?;
-    if info.tls_rva != 0 && info.tls_size != 0 {
-        return Err("wxe: PE TLS callbacks are not implemented yet");
-    }
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
@@ -178,6 +190,12 @@ fn load_and_run_with_args_x86_64(
         virtual_mem::destroy_user_page_directory(pd_phys);
         return Err("Failed to create thread");
     }
+
+    // CLIENT_ID belongs to the new process. Its initial thread is also
+    // the process leader in anyOS. Publish both before it can enter user mode.
+    let id = (tid as u64).to_le_bytes();
+    copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x40, &id);
+    copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x48, &id);
 
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
@@ -290,6 +308,11 @@ fn load_pe_image_into_pd(
     if info.import_rva != 0 && info.import_size != 0 {
         resolve_imports_for_image(pd_phys, data, info, info.image_base, &mut imports, "main")?;
     }
+    // The WXE loader resolves LoadLibrary against the startup module list.
+    // The RichEdit class implementation itself lives in the native UI host.
+    if find_loaded_module(&imports, "user32.dll").is_some() {
+        let _ = ensure_wxe_module_loaded(&mut imports, pd_phys, "riched20.dll");
+    }
 
     let runtime = install_wxe_process_block(
         pd_phys,
@@ -311,6 +334,12 @@ fn load_pe_image_into_pd(
         runtime.environment_w
     );
 
+    let entry = info
+        .image_base
+        .checked_add(info.entry_rva as u64)
+        .ok_or("wxe: entry address overflow")?;
+    let (entry, tls_pages) = tls::install(pd_phys, data, info, entry)?;
+    protect_mapped_page_range(pd_phys, WXE_IMPORT_STUB_ADDR, 1, PAGE_USER)?;
     protect_mapped_page_range(
         pd_phys,
         image_start,
@@ -322,10 +351,6 @@ fn load_pe_image_into_pd(
         protect_section(pd_phys, info.image_base, &section)?;
     }
 
-    let entry = info
-        .image_base
-        .checked_add(info.entry_rva as u64)
-        .ok_or("wxe: entry address overflow")?;
     let brk = image_start
         .checked_add(image_pages * PAGE_SIZE)
         .ok_or("wxe: image brk overflow")?;
@@ -337,7 +362,7 @@ fn load_pe_image_into_pd(
     Ok(super::LoadResult {
         entry,
         brk,
-        user_pages: image_mapped + stack_mapped + tramp_mapped + imports.user_pages + runtime.pages,
+        user_pages: image_mapped + stack_mapped + tramp_mapped + imports.user_pages + runtime.pages + tls_pages,
         stack_top,
     })
 }
@@ -380,17 +405,66 @@ fn install_wxe_process_block(
     let env_entries = default_environment_entries();
     write_env_a(&mut block, WXE_ENV_A_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
     write_env_w(&mut block, WXE_ENV_W_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
+    // UCRT exposes char **envp, distinct from the Win32 flat environment
+    // block. Keep the terminating null pointer in the zeroed scratch page.
+    let mut entry_addr = WXE_ENV_A_ADDR;
+    let mut wide_addr = WXE_ENV_W_ADDR;
+    for (i, entry) in env_entries.iter().take(63).enumerate() {
+        let next = entry_addr + entry.len() as u64 + 1;
+        let wide_next = wide_addr + 2 * (entry.encode_utf16().count() as u64 + 1);
+        if next >= WXE_ENV_A_ADDR + WXE_MAX_ENV_BYTES as u64
+            || wide_next >= WXE_ENV_W_ADDR + WXE_MAX_ENV_BYTES as u64
+        {
+            break;
+        }
+        put_block_u64(&mut block, WXE_ENVP_ADDR + (8 * i) as u64, entry_addr);
+        put_block_u64(&mut block, WXE_WENVP_ADDR + (8 * i) as u64, wide_addr);
+        entry_addr = next;
+        wide_addr = wide_next;
+    }
+
+    // MinGW also imports writable MSVCRT variables directly through the IAT.
+    put_block_u64(&mut block, WXE_CRT_DATA, WXE_WENVP_ADDR);
+    put_block_u64(&mut block, WXE_CRT_DATA + 8, WXE_CMDLINE_W_ADDR);
+    // C-locale lconv with '.' decimal separator and empty monetary fields.
+    let locale = WXE_CRT_SCRATCH_BASE + 0x680;
+    put_block_u8(&mut block, locale + 0x70, b'.');
+    put_block_u64(&mut block, locale, locale + 0x70);
+    for i in 1..10 {
+        put_block_u64(&mut block, locale + i * 8, locale + 0x71);
+    }
+    put_block_u64(&mut block, locale + 80, 0x7f7f_7f7f_7f7f_7f7f);
 
     write_teb(&mut block, stack_top, stack_bottom);
     write_peb(&mut block, info.image_base);
     write_process_parameters(&mut block, command_line_w_len, &image_path)?;
 
-    // CRT scratch: errno=0 (zeroed), argc=1, argv=[cmdline_a, NULL]. The narrow
-    // CRT stubs (`__p___argc`/`__p___argv`/`_errno`) just return these addresses.
-    put_block_u32(&mut block, WXE_ARGC_ADDR, 1);
+    // Keep CRT arguments independent of the writable GetCommandLine
+    // buffers. Windows applications may tokenize those buffers in place.
+    let arguments = args::split(args);
+    let argc = 1 + arguments.len();
+    if argc >= 112 {
+        return Err("wxe: too many CRT arguments");
+    }
+    put_block_u32(&mut block, WXE_ARGC_ADDR, argc as u32);
     put_block_u64(&mut block, WXE_ARGV_PTR_ADDR, WXE_ARGV_ARRAY_ADDR);
-    put_block_u64(&mut block, WXE_ARGV_ARRAY_ADDR, WXE_CMDLINE_A_ADDR);
-    put_block_u64(&mut block, WXE_ARGV_ARRAY_ADDR + 8, 0);
+    put_block_u64(&mut block, WXE_WARGV_PTR_ADDR, WXE_WARGV_ARRAY_ADDR);
+    let (mut narrow, mut wide) = (WXE_ARGV_STRINGS, WXE_WARGV_STRINGS);
+    for (i, arg) in core::iter::once(&image_path).chain(&arguments).enumerate() {
+        let n = arg.len() + 1;
+        let w = 2 * (arg.encode_utf16().count() + 1);
+        if narrow + n as u64 > WXE_ARGV_STRINGS + 0x800
+            || wide + w as u64 > WXE_WARGV_STRINGS + 0x800
+        {
+            return Err("wxe: CRT arguments exceed process block");
+        }
+        put_block_u64(&mut block, WXE_ARGV_ARRAY_ADDR + 8 * i as u64, narrow);
+        put_block_u64(&mut block, WXE_WARGV_ARRAY_ADDR + 8 * i as u64, wide);
+        write_ascii_z(&mut block, narrow, arg, n)?;
+        write_utf16_z(&mut block, wide, arg, w)?;
+        narrow += n as u64;
+        wide += w as u64;
+    }
 
     copy_to_user_pd(pd_phys, WXE_PROCESS_BLOCK_BASE, &block);
 
@@ -708,7 +782,7 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
         pd_phys,
         VirtAddr::new(WXE_IMPORT_STUB_ADDR),
         1,
-        PAGE_WRITABLE | PAGE_USER,
+        PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )?;
     // Unresolved-import stub: log the caller RIP via a syscall, then return 0.
@@ -728,8 +802,6 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
             0xC3, // ret
         ],
     );
-    // Drop write permission; keep it executable for ring 3.
-    protect_mapped_page_range(pd_phys, WXE_IMPORT_STUB_ADDR, 1, PAGE_USER)?;
     Ok(pages)
 }
 
@@ -974,6 +1046,16 @@ fn resolve_export_by_name(
     name: &str,
     depth: u32,
 ) -> Result<u64, &'static str> {
+    // Data imports are per-process writable storage, never code addresses.
+    if ctx.modules[module_idx].name.eq_ignore_ascii_case("msvcrt.dll") {
+        match name {
+            "__winitenv" => return Ok(WXE_CRT_DATA),
+            "_wcmdln" => return Ok(WXE_CRT_DATA + 8),
+            "_fmode" => return Ok(WXE_CRT_DATA + 16),
+            "_commode" => return Ok(WXE_CRT_DATA + 20),
+            _ => {}
+        }
+    }
     if depth > MAX_FORWARDER_DEPTH {
         return Err("wxe: export forwarder depth exceeded");
     }
@@ -1265,8 +1347,8 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
     }
 
     let subsystem = read_u16(data, opt + 68)?;
-    if subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI {
-        return Err("wxe: only console subsystem PE images are supported");
+    if !matches!(subsystem, IMAGE_SUBSYSTEM_WINDOWS_CUI | IMAGE_SUBSYSTEM_WINDOWS_GUI) {
+        return Err("wxe: expected Windows console or GUI subsystem");
     }
 
     let image_base = read_u64(data, opt + 24)?;

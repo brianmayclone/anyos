@@ -480,9 +480,9 @@ pub fn irq_handler(_irq: u8) {
     if status & 0x01 == 0 {
         return; // no data available (spurious IRQ)
     }
-    let byte = unsafe { crate::arch::x86::port::inb(0x60) };
     if status & 0x20 == 0 {
-        return; // not from auxiliary device (keyboard data, ignore)
+        return; // Leave keyboard data in the shared controller for IRQ1.
     }
+    let byte = unsafe { crate::arch::x86::port::inb(0x60) };
     handle_byte(byte);
 }

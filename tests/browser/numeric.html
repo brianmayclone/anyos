@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Numeric operations and animation frames</title>
+<style>
+ body { margin: 0; background: #10243b; color: white; font: 20px sans-serif; }
+ #progress { width: 40px; height: 80px; border-radius: 12px; background: #18cf94; }
+ p { margin: 24px; }
+</style>
+<div id="progress"></div><p id="status">Running…</p>
+<script>
+function coordinate(x, scale, offset) { return x * scale + offset; }
+function distance(a, b) { return a - b; }
+const interpolate = (a, b, t) => a + (b - a) * t;
+function sample() {
+    let sum = 0;
+    for (let i = 0; i < 50000; ++i) {
+        sum += coordinate(i, 2, 3) + distance(i, 3) + interpolate(3, i, 2);
+    }
+    return sum;
+}
+var readings = [];
+function nextFrame() {
+    var begin = performance.now();
+    var value = sample();
+    readings.push(Math.round(performance.now() - begin));
+    if (value !== 6249725000 || coordinate(2, 3, "px") !== "6px") {
+        console.log("NUMERIC_ERROR " + value);
+        return;
+    }
+    document.getElementById("progress").style.width = readings.length * 100 + "px";
+    if (readings.length < 7) {
+        requestAnimationFrame(nextFrame);
+        return;
+    }
+    document.getElementById("status").textContent = "7 frames · 1,050,000 calls · " + readings.join(", ") + " ms";
+    console.log("NUMERIC_OK " + readings.join(","));
+}
+requestAnimationFrame(nextFrame);
+</script>
+</html>

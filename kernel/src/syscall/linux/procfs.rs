@@ -20,9 +20,15 @@ struct ProcDirEntry {
 
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
     let flags = map_open_flags(linux_flags);
-    if (flags & 1) != 0 || (flags & 4) != 0 || (flags & 8) != 0 {
+    let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
+    if flags & 4 != 0 || (!mapping && flags & (1 | 8) != 0) || linux_flags & 3 == 3 {
         return linux_err(EACCES);
     }
+    // Writable descriptors are bound to the opening namespace, not to
+    // whichever namespace the user of a duplicated descriptor is now in.
+    let file = if flags & 1 != 0 {
+        file | PROC_WRITABLE | if linux_flags & 3 == 1 { PROC_WRITEONLY } else { 0 }
+    } else { file };
     let fd =
         match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::LinuxProc {
             file,
@@ -55,6 +61,9 @@ pub(super) fn linux_open_proc_fd_entry(
     }
 
     let (target_pid, target_fd) = unpack_proc_fd(packed);
+    if !crate::task::scheduler::linux_owns_fds(target_pid) {
+        return Some(linux_err(EACCES));
+    }
     let entry = match crate::task::scheduler::thread_fd_get(target_pid, target_fd) {
         Some(entry) if !matches!(entry.kind, crate::fs::fd_table::FdKind::None) => entry,
         _ => return Some(linux_err(ENOENT)),
@@ -93,8 +102,13 @@ pub(super) fn linux_read_proc_file(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
+    if file & PROC_WRITEONLY != 0 { return linux_err(EBADF); }
+    let file = file & !PROC_WRITABLE;
     if linux_proc_is_dir(file) {
         return linux_err(EISDIR);
+    }
+    if file == LINUX_DEV_URANDOM {
+        return linux_getrandom(buf_ptr, len as u64);
     }
     let copied = linux_copy_proc_content(file, pid, position, buf_ptr, len);
     if (copied as i64) < 0 {
@@ -114,6 +128,8 @@ pub(super) fn linux_copy_proc_content(
     buf_ptr: u64,
     len: u32,
 ) -> u64 {
+    if file & PROC_WRITEONLY != 0 { return linux_err(EBADF); }
+    let file = file & !PROC_WRITABLE;
     if linux_proc_is_dir(file) {
         return linux_err(EISDIR);
     }
@@ -142,6 +158,9 @@ pub(super) fn linux_proc_file_id(path: &str) -> Option<u16> {
 
 pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
     let path = trim_proc_path(path);
+    if path == "/dev/urandom" {
+        return Some((LINUX_DEV_URANDOM, 0));
+    }
     if path == "/proc" {
         return Some((LINUX_PROC_ROOT_DIR, 0));
     }
@@ -157,6 +176,7 @@ pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
         "loadavg" => Some((LINUX_PROC_LOADAVG, 0)),
         "version" => Some((LINUX_PROC_VERSION, 0)),
         "sys" => Some((LINUX_PROC_SYS_DIR, 0)),
+        "sys/fs/inotify/max_user_watches" => Some((LINUX_PROC_WATCHES, 0)),
         "sys/crypto" => Some((LINUX_PROC_SYS_CRYPTO_DIR, 0)),
         "sys/crypto/fips_enabled" => Some((LINUX_PROC_FIPS_ENABLED, 0)),
         "self" => Some((LINUX_PROC_SELF_DIR, crate::task::scheduler::current_tid())),
@@ -164,7 +184,8 @@ pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
             if let Some(tail) = rest.strip_prefix("self/") {
                 return linux_proc_self_node(tail);
             }
-            let (pid, tail) = split_pid(rest)?;
+            let (local, tail) = split_pid(rest)?;
+            let pid = crate::task::scheduler::linux_pid_native(local)?;
             if !linux_proc_pid_exists(pid) {
                 return None;
             }
@@ -198,6 +219,8 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_ROOT_DIR => Some(String::from("/proc")),
         LINUX_PROC_SELF_DIR => Some(String::from("/proc/self")),
         LINUX_PROC_PID_DIR => Some(format!("/proc/{}", pid)),
+        LINUX_PROC_TASK => Some(format!("/proc/{}/task", pid)),
+        LINUX_PROC_PID_NS => Some(format!("/proc/{}/ns", pid)),
         LINUX_PROC_PID_FD_DIR => {
             if pid == crate::task::scheduler::current_tid() {
                 Some(String::from("/proc/self/fd"))
@@ -225,6 +248,8 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
         LINUX_PROC_ROOT_DIR
             | LINUX_PROC_SELF_DIR
             | LINUX_PROC_PID_DIR
+            | LINUX_PROC_TASK
+            | LINUX_PROC_PID_NS
             | LINUX_PROC_PID_FD_DIR
             | LINUX_PROC_SYS_DIR
             | LINUX_PROC_SYS_CRYPTO_DIR
@@ -232,6 +257,9 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
+    if file == LINUX_PROC_PID_EXE {
+        return crate::task::scheduler::thread_linux_exe(pid).map_or(0, |p| p.len() as u64);
+    }
     if file == LINUX_PROC_PID_FD_ENTRY {
         return linux_proc_fd_link_target(pid)
             .map(|target| target.len() as u64)
@@ -246,6 +274,16 @@ pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
 
 pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     let (file, pid) = linux_proc_node(path)?;
+    if file == LINUX_PROC_NS_PID {
+        return Some(Ok(format!("pid:[{}]", proc_inode(file, pid))));
+    }
+    if file == LINUX_PROC_NS_USER {
+        return Some(Ok(format!("user:[{}]", proc_inode(file, pid))));
+    }
+    if file == LINUX_PROC_PID_EXE {
+        return Some(crate::task::scheduler::thread_linux_exe(pid)
+            .map(|p| String::from(&*p)).ok_or(ENOENT));
+    }
     if file == LINUX_PROC_PID_FD_ENTRY {
         return Some(linux_proc_fd_link_target(pid).ok_or(ENOENT));
     }
@@ -280,6 +318,8 @@ udf\n\
 squashfs\n\
 fuseblk\n"
             .to_vec(),
+        LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS => namespace::map_content(file, pid),
+        LINUX_PROC_WATCHES => format!("{}\n", inotify::MAX_WATCHES).into_bytes(),
         LINUX_PROC_MOUNTS => linux_proc_mounts().into_bytes(),
         LINUX_PROC_MOUNTINFO => linux_proc_mountinfo().into_bytes(),
         LINUX_PROC_PARTITIONS => linux_proc_partitions().into_bytes(),
@@ -326,8 +366,14 @@ SwapFree:       {:>8} kB\n",
 }
 
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
+    let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == LINUX_DEV_URANDOM {
+        write_linux_stat(stat_ptr, 1, 9, 2, 0, 0, 0, 0o444, 0);
+        unsafe { write_u64(stat_ptr, 40, 0x109); }
+        return 0;
+    }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = file == LINUX_PROC_PID_FD_ENTRY;
+    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE);
     write_linux_stat(
         stat_ptr,
         PROCFS_DEV,
@@ -351,12 +397,22 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         },
         0,
     );
+    if file == LINUX_PROC_TASK {
+        let nlink = 2 + crate::task::scheduler::linux_task_ids(pid).len();
+        unsafe { write_u64(stat_ptr, 16, nlink as _); }
+    }
     0
 }
 
 pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64 {
+    let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
+    if file == LINUX_DEV_URANDOM {
+        write_linux_statx(statx_ptr, 1, 9, 2, 0, 0, 0, 0o444, 0);
+        unsafe { write_u32(statx_ptr, 128, 1); write_u32(statx_ptr, 132, 9); }
+        return 0;
+    }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = file == LINUX_PROC_PID_FD_ENTRY;
+    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE);
     write_linux_statx(
         statx_ptr,
         PROCFS_DEV,
@@ -380,6 +436,10 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         },
         0,
     );
+    if file == LINUX_PROC_TASK {
+        let nlink = 2 + crate::task::scheduler::linux_task_ids(pid).len();
+        unsafe { write_u32(statx_ptr, 16, nlink as _); }
+    }
     0
 }
 
@@ -482,8 +542,10 @@ pub(super) fn linux_write_proc_statfs(buf_ptr: u64) -> u64 {
         write_u64(buf_ptr, 32, 0);
         write_u64(buf_ptr, 40, 1024 * 1024);
         write_u64(buf_ptr, 48, 1024 * 1024);
-        write_u32(buf_ptr, 72, 255);
-        write_u64(buf_ptr, 80, 4096);
+        // Linux x86_64 statfs: f_fsid at 56, f_namelen at 64,
+        // f_frsize at 72 and f_flags at 80.
+        write_u64(buf_ptr, 64, 255);
+        write_u64(buf_ptr, 72, 4096);
     }
     0
 }
@@ -522,10 +584,35 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "" => Some((LINUX_PROC_PID_DIR, pid)),
         "stat" => Some((LINUX_PROC_PID_STAT, pid)),
         "status" => Some((LINUX_PROC_PID_STATUS, pid)),
+        "exe" => Some((LINUX_PROC_PID_EXE, pid)),
         "cmdline" => Some((LINUX_PROC_PID_CMDLINE, pid)),
         "comm" => Some((LINUX_PROC_PID_COMM, pid)),
         "statm" => Some((LINUX_PROC_PID_STATM, pid)),
-        "fd" => Some((LINUX_PROC_PID_FD_DIR, pid)),
+        "task" => Some((LINUX_PROC_TASK, pid)),
+        "ns" => Some((LINUX_PROC_PID_NS, pid)),
+        "ns/pid" if pid == crate::task::scheduler::current_tid() => {
+            let id = crate::task::scheduler::current_linux_identity();
+            Some((LINUX_PROC_NS_PID, id.pids.as_deref().map_or(0, |p| p.init_tid())))
+        }
+        "uid_map" | "gid_map" | "setgroups" | "ns/user" if pid == crate::task::scheduler::current_tid() => {
+            let identity = crate::task::scheduler::current_linux_identity();
+            let id = identity.scope.as_ref().map_or(0, |s| s.id);
+            let file = match tail {
+                "uid_map" => LINUX_PROC_UID_MAP,
+                "gid_map" => LINUX_PROC_GID_MAP,
+                "setgroups" => LINUX_PROC_SETGROUPS,
+                _ => LINUX_PROC_NS_USER,
+            };
+            Some((file, id))
+        }
+        "fd" if crate::task::scheduler::linux_owns_fds(pid) => Some((LINUX_PROC_PID_FD_DIR, pid)),
+        _ if tail.starts_with("task/") => {
+            let (local, rest) = split_pid(&tail[5..])?;
+            let tid = crate::task::scheduler::linux_pid_native(local)?;
+            if !rest.starts_with("task/") && crate::task::scheduler::linux_task_ids(pid).contains(&tid) {
+                linux_proc_pid_node(tid, rest)
+            } else { None }
+        }
         _ => {
             let fd_tail = tail.strip_prefix("fd/")?;
             if fd_tail.is_empty()
@@ -535,7 +622,7 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
                 return None;
             }
             let fd = fd_tail.parse::<u32>().ok()?;
-            if crate::task::scheduler::thread_fd_get(pid, fd).is_some() {
+            if crate::task::scheduler::linux_owns_fds(pid) && crate::task::scheduler::thread_fd_get(pid, fd).is_some() {
                 pack_proc_fd(pid, fd).map(|packed| (LINUX_PROC_PID_FD_ENTRY, packed))
             } else {
                 None
@@ -623,9 +710,10 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 DT_DIR,
             );
             for thread in crate::task::scheduler::list_threads() {
+                let Some(local) = crate::task::scheduler::linux_pid_translate(thread.tid, false) else { continue };
                 push_dirent(
                     &mut entries,
-                    &format!("{}", thread.tid),
+                    &format!("{}", local),
                     proc_inode(LINUX_PROC_PID_DIR, thread.tid),
                     DT_DIR,
                 );
@@ -647,12 +735,32 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 DT_REG,
             );
         }
+        LINUX_PROC_TASK => {
+            for tid in crate::task::scheduler::linux_task_ids(pid) {
+                push_dirent(&mut entries, &format!("{}", crate::task::scheduler::linux_pid_visible(tid)), proc_inode(LINUX_PROC_PID_DIR, tid), DT_DIR);
+            }
+        }
+        LINUX_PROC_PID_NS if pid == crate::task::scheduler::current_tid() => {
+            let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
+            push_dirent(&mut entries, "user", proc_inode(LINUX_PROC_NS_USER, id), DT_LNK);
+            let ns = crate::task::scheduler::current_linux_identity();
+            let init = ns.pids.as_deref().map_or(0, |p| p.init_tid());
+            push_dirent(&mut entries, "pid", proc_inode(LINUX_PROC_NS_PID, init), DT_LNK);
+        }
         LINUX_PROC_SELF_DIR | LINUX_PROC_PID_DIR => {
             let target_pid = if file == LINUX_PROC_SELF_DIR {
                 crate::task::scheduler::current_tid()
             } else {
                 pid
             };
+            push_dirent(&mut entries, "task", proc_inode(LINUX_PROC_TASK, target_pid), DT_DIR);
+            push_dirent(&mut entries, "ns", proc_inode(LINUX_PROC_PID_NS, target_pid), DT_DIR);
+            if target_pid == crate::task::scheduler::current_tid() {
+                let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
+                for (name, node) in [("uid_map", LINUX_PROC_UID_MAP), ("gid_map", LINUX_PROC_GID_MAP), ("setgroups", LINUX_PROC_SETGROUPS)] {
+                    push_dirent(&mut entries, name, proc_inode(node, id), DT_REG);
+                }
+            }
             push_dirent(
                 &mut entries,
                 "stat",
@@ -665,6 +773,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 proc_inode(LINUX_PROC_PID_STATUS, target_pid),
                 DT_REG,
             );
+            push_dirent(&mut entries, "exe", proc_inode(LINUX_PROC_PID_EXE, target_pid), DT_LNK);
             push_dirent(
                 &mut entries,
                 "cmdline",
@@ -710,7 +819,7 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 );
             }
         }
-        LINUX_PROC_PID_FD_DIR => {
+        LINUX_PROC_PID_FD_DIR if crate::task::scheduler::linux_owns_fds(pid) => {
             for fd in crate::task::scheduler::thread_fd_numbers(pid) {
                 push_dirent(
                     &mut entries,
@@ -972,9 +1081,10 @@ fn linux_fs_name(fs_name: &str) -> &str {
 }
 
 fn proc_thread(pid: u32) -> Option<crate::task::scheduler::ThreadInfo> {
-    crate::task::scheduler::list_threads()
-        .into_iter()
-        .find(|thread| thread.tid == pid)
+    let mut info = crate::task::scheduler::list_threads().into_iter().find(|thread| thread.tid == pid)?;
+    info.tid = crate::task::scheduler::linux_pid_translate(pid, false)?;
+    info.parent_tid = crate::task::scheduler::linux_pid_visible(info.parent_tid);
+    Some(info)
 }
 
 fn proc_state_char(state: &str) -> &'static str {
@@ -1023,6 +1133,9 @@ fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             crate::ipc::anon_pipe::incref_write(pipe_id)
         }
+        crate::fs::fd_table::FdKind::LinuxEvent { id } => {
+            crate::syscall::linux::event_incref(id)
+        }
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             crate::syscall::linux::socket_incref(socket_id)
         }
@@ -1030,7 +1143,7 @@ fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
     }
 }
 
-fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
+pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
     match kind {
         crate::fs::fd_table::FdKind::File { global_id } => crate::fs::vfs::decref(global_id),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
@@ -1038,6 +1151,9 @@ fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
         }
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             crate::ipc::anon_pipe::decref_write(pipe_id)
+        }
+        crate::fs::fd_table::FdKind::LinuxEvent { id } => {
+            crate::syscall::linux::event_decref(id)
         }
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             crate::syscall::linux::socket_decref(socket_id)
@@ -1048,6 +1164,7 @@ fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
 
 fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
     let (pid, fd) = unpack_proc_fd(packed);
+    if !crate::task::scheduler::linux_owns_fds(pid) { return None; }
     let entry = crate::task::scheduler::thread_fd_get(pid, fd)?;
     match entry.kind {
         crate::fs::fd_table::FdKind::File { global_id } => crate::fs::vfs::get_fd_path(global_id)
@@ -1065,6 +1182,7 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             Some(format!("socket:[{}]", socket_id))
         }
+        crate::fs::fd_table::FdKind::LinuxEvent { id } => Some(String::from(event::name(id))),
         crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => Some(String::from("/dev/fb0")),
         crate::fs::fd_table::FdKind::None => None,
     }

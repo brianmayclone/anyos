@@ -42,8 +42,8 @@ impl Framebuffer {
         // Clip to framebuffer
         let x0 = x.max(0) as usize;
         let y0 = y.max(0) as usize;
-        let x1 = (x + w as i32).min(fb_w) as usize;
-        let y1 = (y + h as i32).min(fb_h) as usize;
+        let x1 = x.saturating_add(w as i32).clamp(0, fb_w) as usize;
+        let y1 = y.saturating_add(h as i32).clamp(0, fb_h) as usize;
         if x0 >= x1 || y0 >= y1 { return; }
 
         let stride = self.width as usize;

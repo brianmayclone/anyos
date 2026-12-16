@@ -11,14 +11,20 @@ use alloc::{
     vec::Vec,
 };
 
+mod codepage;
 mod crt;
+mod files;
+mod resources;
+mod ui;
 
 const STATUS_SUCCESS: u32 = 0x0000_0000;
 const STATUS_ACCESS_VIOLATION: u32 = 0xC000_0005;
 const STATUS_INVALID_HANDLE: u32 = 0xC000_0008;
 const STATUS_INVALID_PARAMETER: u32 = 0xC000_000D;
 const STATUS_NO_MEMORY: u32 = 0xC000_0017;
+const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
 const STATUS_OBJECT_NAME_NOT_FOUND: u32 = 0xC000_0034;
+const STATUS_OBJECT_NAME_COLLISION: u32 = 0xC000_0035;
 pub const STATUS_NOT_IMPLEMENTED: u32 = 0xC000_0002;
 const STATUS_NOT_SUPPORTED: u32 = 0xC000_00BB;
 
@@ -49,6 +55,8 @@ const WXE_PRIV_CREATE_FILE_W: u32 = 0x0106;
 const WXE_PRIV_GET_FILE_ATTRIBUTES_A: u32 = 0x0107;
 const WXE_PRIV_GET_FILE_ATTRIBUTES_W: u32 = 0x0108;
 const WXE_PRIV_GET_FILE_SIZE_EX: u32 = 0x0109;
+const WXE_PRIV_MESSAGE_BOX_A: u32 = 0x010B;
+const WXE_PRIV_MESSAGE_BOX_W: u32 = 0x010C;
 const WXE_PRIV_SET_FILE_POINTER_EX: u32 = 0x010A;
 
 // CRT / Win32 helper services (return values directly in RAX, not NTSTATUS).
@@ -67,6 +75,14 @@ const WXE_PRIV_GET_MODULE_FILENAME_W: u32 = 0x0223;
 const WXE_PRIV_EXPAND_ENV_W: u32 = 0x0224;
 const WXE_PRIV_GET_CURRENT_DIR_W: u32 = 0x0225;
 const WXE_PRIV_SET_CURRENT_DIR_W: u32 = 0x0226;
+const WXE_PRIV_GET_FILE_SIZE: u32 = 0x0260;
+const WXE_PRIV_SET_END_OF_FILE: u32 = 0x0261;
+const WXE_PRIV_FIND_FIRST_W: u32 = 0x0262;
+const WXE_PRIV_FIND_CLOSE: u32 = 0x0263;
+const WXE_PRIV_MULTIBYTE_TO_WIDE: u32 = 0x0264;
+const WXE_PRIV_WIDE_TO_MULTIBYTE: u32 = 0x0265;
+const WXE_PRIV_IS_TEXT_UNICODE: u32 = 0x0266;
+const WXE_PRIV_SET_FILE_POINTER: u32 = 0x0267;
 const WXE_PRIV_VSWPRINTF: u32 = 0x0230;
 const WXE_PRIV_OSF_HANDLE: u32 = 0x0240;
 const WXE_PRIV_MEMCPY: u32 = 0x0250;
@@ -147,6 +163,10 @@ struct WxeProcessState {
     environment_w: u64,
     image_path: String,
     modules: Vec<WxeProcessModule>,
+    ui: ui::WindowState,
+    classes: Vec<ui::Class>,
+    find_slots: u64,
+    accelerators: [Option<(u64, u64)>; 8],
 }
 
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
@@ -172,6 +192,10 @@ pub fn register_process(init: WxeProcessInit) {
         environment_a: init.environment_a,
         environment_w: init.environment_w,
         image_path: init.image_path,
+        ui: ui::WindowState::default(),
+        classes: Vec::new(),
+        find_slots: 0,
+        accelerators: [None; 8],
         modules,
     });
 }
@@ -209,6 +233,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     }
 
     match nr {
+        libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
         WXE_PRIV_GET_MODULE_HANDLE_A => return wxe_get_module_handle(a1, false),
         WXE_PRIV_GET_MODULE_HANDLE_W => return wxe_get_module_handle(a1, true),
         WXE_PRIV_GET_PROC_ADDRESS => return wxe_get_proc_address(a1, a2),
@@ -218,8 +243,19 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CREATE_FILE_W => return wxe_create_file(regs, a1, a2, true),
         WXE_PRIV_GET_FILE_ATTRIBUTES_A => return wxe_get_file_attributes(a1, false),
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => return wxe_get_file_attributes(a1, true),
-        WXE_PRIV_GET_FILE_SIZE_EX => return wxe_get_file_size_ex(a1, a2),
-        WXE_PRIV_SET_FILE_POINTER_EX => return wxe_set_file_pointer_ex(a1, a2, a3, a4),
+        WXE_PRIV_GET_FILE_SIZE_EX => return files::file_size(a1, a2, true).unwrap_or(0),
+        WXE_PRIV_GET_FILE_SIZE => return files::file_size(a1, a2, false).unwrap_or(u32::MAX as u64),
+        WXE_PRIV_SET_END_OF_FILE => return files::set_end(a1).unwrap_or(0),
+        WXE_PRIV_FIND_FIRST_W => return files::find_first(a1, a2).unwrap_or(INVALID_HANDLE_VALUE),
+        WXE_PRIV_FIND_CLOSE => return files::find_close(a1).unwrap_or(0),
+        WXE_PRIV_MULTIBYTE_TO_WIDE => return files::convert(regs, true).unwrap_or(0),
+        WXE_PRIV_WIDE_TO_MULTIBYTE => return files::convert(regs, false).unwrap_or(0),
+        WXE_PRIV_IS_TEXT_UNICODE => return files::is_unicode(a1, a2 as u32, a3).unwrap_or(0),
+        WXE_PRIV_MESSAGE_BOX_A | WXE_PRIV_MESSAGE_BOX_W => {
+            return message_box(a1, a2, a3, a4 as u32, nr == WXE_PRIV_MESSAGE_BOX_W);
+        }
+        WXE_PRIV_SET_FILE_POINTER => return files::seek(a1, a2, a3, a4, false).unwrap_or(u32::MAX as u64),
+        WXE_PRIV_SET_FILE_POINTER_EX => return files::seek(a1, a2, a3, a4, true).unwrap_or(0),
         WXE_PRIV_HEAP_ALLOC => return crt::wxe_heap_alloc(a1),
         WXE_PRIV_HEAP_FREE => return crt::wxe_heap_free(a1),
         WXE_PRIV_HEAP_REALLOC => return crt::wxe_heap_realloc(a1, a2),
@@ -329,7 +365,7 @@ fn nt_write_file(
         None => return STATUS_ACCESS_VIOLATION,
     };
     let length = match stack_arg(regs, 7) {
-        Some(v) if v <= MAX_NT_IO_COPY as u64 => v as u32,
+        Some(v) if v as u32 <= MAX_NT_IO_COPY => v as u32,
         _ => return STATUS_INVALID_PARAMETER,
     };
     let Some(fd) = map_fd_handle(file_handle) else {
@@ -359,7 +395,7 @@ fn nt_read_file(
         None => return STATUS_ACCESS_VIOLATION,
     };
     let length = match stack_arg(regs, 7) {
-        Some(v) if v <= MAX_NT_IO_COPY as u64 => v as u32,
+        Some(v) if v as u32 <= MAX_NT_IO_COPY => v as u32,
         _ => return STATUS_INVALID_PARAMETER,
     };
     let Some(fd) = map_fd_handle(file_handle) else {
@@ -551,7 +587,14 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     let Some(name) = read_wxe_string(name_ptr, wide) else {
         return INVALID_HANDLE_VALUE;
     };
-    let creation = stack_arg(regs, 5).unwrap_or(OPEN_EXISTING);
+    // Win64 arguments occupy eight-byte slots, but dwCreationDisposition
+    // is a DWORD. The compiler may leave the upper half of the slot stale.
+    let Some(creation) = stack_arg(regs, 5).map(|n| n as u32 as u64) else {
+        return INVALID_HANDLE_VALUE;
+    };
+    if !(CREATE_NEW..=TRUNCATE_EXISTING).contains(&creation) {
+        return INVALID_HANDLE_VALUE;
+    }
     open_wxe_file_handle(&name, desired_access, creation).unwrap_or(INVALID_HANDLE_VALUE)
 }
 
@@ -578,53 +621,6 @@ fn wxe_get_file_attributes(name_ptr: u64, wide: bool) -> u64 {
     }
 }
 
-fn wxe_get_file_size_ex(handle: u64, size_ptr: u64) -> u64 {
-    if size_ptr == 0 {
-        return 0;
-    }
-    let Some(fd) = map_fd_handle(handle) else {
-        return 0;
-    };
-    let size = match crate::task::scheduler::current_fd_get(fd) {
-        Some(entry) => match entry.kind {
-            crate::fs::fd_table::FdKind::File { global_id } => {
-                match crate::fs::vfs::fstat(global_id) {
-                    Ok((_ty, size, _pos, _mtime)) => size as u64,
-                    Err(_) => return 0,
-                }
-            }
-            _ => 0,
-        },
-        None if fd <= 2 => 0,
-        None => return 0,
-    };
-    if write_user_u64(size_ptr, size) {
-        1
-    } else {
-        0
-    }
-}
-
-fn wxe_set_file_pointer_ex(handle: u64, distance: u64, new_position_ptr: u64, method: u64) -> u64 {
-    let Some(fd) = map_fd_handle(handle) else {
-        return 0;
-    };
-    let whence = match method {
-        FILE_BEGIN => 0,
-        FILE_CURRENT => 1,
-        FILE_END => 2,
-        _ => return 0,
-    };
-    let pos = crate::syscall::handlers::sys_lseek(fd, distance as u32, whence);
-    if is_syscall_error(pos) {
-        return 0;
-    }
-    if new_position_ptr != 0 && !write_user_u64(new_position_ptr, pos as u64) {
-        return 0;
-    }
-    1
-}
-
 fn nt_create_file(
     regs: &SyscallRegs,
     file_handle_ptr: u64,
@@ -636,17 +632,22 @@ fn nt_create_file(
         write_io_status(io_status, STATUS_OBJECT_NAME_NOT_FOUND, 0);
         return STATUS_OBJECT_NAME_NOT_FOUND;
     };
-    let creation = stack_arg(regs, 8).unwrap_or(OPEN_EXISTING);
-    match open_wxe_file_handle(&path, desired_access, creation) {
-        Some(handle) if write_user_u64(file_handle_ptr, handle) => {
-            write_io_status(io_status, STATUS_SUCCESS, 1);
-            STATUS_SUCCESS
-        }
+    // NT CreateDisposition numbers differ from Win32. In particular
+    // FILE_CREATE (2) must never be treated as CREATE_ALWAYS (2).
+    let creation = match stack_arg(regs, 8).map(|arg| arg as u32) {
+        Some(1) => OPEN_EXISTING,     // FILE_OPEN
+        Some(2) => CREATE_NEW,        // FILE_CREATE
+        Some(3) => OPEN_ALWAYS,       // FILE_OPEN_IF
+        Some(4) => TRUNCATE_EXISTING, // FILE_OVERWRITE
+        Some(5) => CREATE_ALWAYS,     // FILE_OVERWRITE_IF
         _ => {
-            write_io_status(io_status, STATUS_OBJECT_NAME_NOT_FOUND, 0);
-            STATUS_OBJECT_NAME_NOT_FOUND
+            // FILE_SUPERSEDE also needs DELETE access and replacement
+            // semantics, which the current VFS bridge cannot supply.
+            write_io_status(io_status, STATUS_NOT_IMPLEMENTED, 0);
+            return STATUS_NOT_IMPLEMENTED;
         }
-    }
+    };
+    nt_open_path(&path, desired_access, creation, file_handle_ptr, io_status)
 }
 
 fn nt_open_file(
@@ -660,16 +661,31 @@ fn nt_open_file(
         write_io_status(io_status, STATUS_OBJECT_NAME_NOT_FOUND, 0);
         return STATUS_OBJECT_NAME_NOT_FOUND;
     };
-    match open_wxe_file_handle(&path, desired_access, OPEN_EXISTING) {
-        Some(handle) if write_user_u64(file_handle_ptr, handle) => {
-            write_io_status(io_status, STATUS_SUCCESS, 1);
-            STATUS_SUCCESS
-        }
-        _ => {
-            write_io_status(io_status, STATUS_OBJECT_NAME_NOT_FOUND, 0);
-            STATUS_OBJECT_NAME_NOT_FOUND
-        }
+    nt_open_path(&path, desired_access, OPEN_EXISTING, file_handle_ptr, io_status)
+}
+
+fn nt_open_path(
+    path: &str,
+    desired_access: u64,
+    creation: u64,
+    file_handle_ptr: u64,
+    io_status: u64,
+) -> u32 {
+    // Validate outputs before any operation that might truncate an existing file.
+    let valid = crate::syscall::handlers::helpers::is_user_range_accessible;
+    if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
+        return STATUS_ACCESS_VIOLATION;
     }
+    let status = match open_wxe_file_handle(path, desired_access, creation) {
+        Ok(handle) if write_user_u64(file_handle_ptr, handle) => STATUS_SUCCESS,
+        Ok(handle) => {
+            nt_close(handle);
+            STATUS_ACCESS_VIOLATION
+        }
+        Err(status) => status,
+    };
+    write_io_status(io_status, status, (status == STATUS_SUCCESS) as u64);
+    status
 }
 
 fn nt_query_information_file(
@@ -727,33 +743,46 @@ fn nt_query_information_file(
     STATUS_SUCCESS
 }
 
-fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64) -> Option<u64> {
+fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64) -> Result<u64, u32> {
     if is_console_input_name(path) {
-        return Some(STD_INPUT_HANDLE);
+        return Ok(STD_INPUT_HANDLE);
     }
     if is_console_output_name(path) {
-        return Some(STD_OUTPUT_HANDLE);
+        return Ok(STD_OUTPUT_HANDLE);
     }
-    let native = dos_path_to_native(path)?;
+    let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
     let wants_write = (desired_access & (GENERIC_WRITE | FILE_WRITE_DATA)) != 0;
     let create = matches!(creation, CREATE_NEW | CREATE_ALWAYS | OPEN_ALWAYS);
     let truncate = matches!(creation, CREATE_ALWAYS | TRUNCATE_EXISTING);
+    if truncate && !wants_write {
+        return Err(STATUS_ACCESS_DENIED);
+    }
+    if creation == CREATE_NEW {
+        match crate::fs::vfs::stat(&native) {
+            Ok(_) => return Err(STATUS_OBJECT_NAME_COLLISION),
+            Err(crate::fs::vfs::FsError::NotFound) => {}
+            Err(_) => return Err(STATUS_ACCESS_DENIED),
+        }
+    }
     let flags = crate::fs::file::FileFlags {
         read: true,
-        write: wants_write || create || truncate,
+        write: wants_write,
         append: false,
         create,
         truncate,
         sync: false,
     };
 
-    let global_id = crate::fs::vfs::open(&native, flags).ok()?;
+    let global_id = crate::fs::vfs::open(&native, flags).map_err(|e| match e {
+        crate::fs::vfs::FsError::NotFound => STATUS_OBJECT_NAME_NOT_FOUND,
+        _ => STATUS_ACCESS_DENIED,
+    })?;
     match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::File { global_id })
     {
-        Some(fd) => Some(fd as u64),
+        Some(fd) => Ok(fd as u64),
         None => {
             crate::fs::vfs::decref(global_id);
-            None
+            Err(STATUS_NO_MEMORY)
         }
     }
 }
@@ -762,7 +791,7 @@ fn read_object_attributes_path(object_attributes: u64) -> Option<String> {
     if object_attributes == 0 {
         return None;
     }
-    let unicode_string_ptr = read_user_u64(object_attributes + 16)?;
+    let unicode_string_ptr = read_user_u64(object_attributes.checked_add(16)?)?;
     read_unicode_string(unicode_string_ptr)
 }
 
@@ -771,20 +800,15 @@ fn read_unicode_string(ptr: u64) -> Option<String> {
         return None;
     }
     let len_bytes = read_user_u16(ptr)? as usize;
-    let buffer = read_user_u64(ptr + 8)?;
+    let buffer = read_user_u64(ptr.checked_add(8)?)?;
     if len_bytes == 0 || len_bytes > MAX_WXE_STRING * 2 || (len_bytes & 1) != 0 {
         return None;
     }
-    let mut out = String::new();
-    for idx in 0..(len_bytes / 2) {
-        let unit = read_user_u16(buffer + (idx * 2) as u64)?;
-        if let Some(ch) = char::from_u32(unit as u32) {
-            out.push(ch);
-        } else {
-            out.push('?');
-        }
-    }
-    Some(out)
+    let bytes = crate::syscall::handlers::helpers::copy_user_bytes(
+        buffer, len_bytes, MAX_WXE_STRING * 2,
+    )?;
+    let units = bytes.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]]));
+    core::char::decode_utf16(units).collect::<Result<String, _>>().ok()
 }
 
 fn service_name(nr: u32) -> &'static str {
@@ -816,6 +840,8 @@ fn service_name(nr: u32) -> &'static str {
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => "WxeGetFileAttributesW",
         WXE_PRIV_GET_FILE_SIZE_EX => "WxeGetFileSizeEx",
         WXE_PRIV_SET_FILE_POINTER_EX => "WxeSetFilePointerEx",
+        WXE_PRIV_MESSAGE_BOX_A => "MessageBoxA",
+        WXE_PRIV_MESSAGE_BOX_W => "MessageBoxW",
         _ => "unknown",
     }
 }
@@ -916,6 +942,37 @@ fn current_process_teb_base() -> u64 {
         .unwrap_or(WXE_TEB_BASE)
 }
 
+// An owned dialog belongs to the existing host so the compositor blocks
+// input to its window. Standalone message boxes get their own native child.
+fn message_box(owner: u64, text: u64, caption: u64, flags: u32, wide: bool) -> u64 {
+    let read = |ptr, default: &str| {
+        if ptr == 0 { Some(default.to_string()) } else { read_wxe_string(ptr, wide) }
+    };
+    let (Some(text), Some(caption)) = (read(text, ""), read(caption, "Error")) else {
+        return 0;
+    };
+    show_message_box(owner, &text, &caption, flags)
+}
+
+fn show_message_box(owner: u64, text: &str, caption: &str, flags: u32) -> u64 {
+    if owner != 0 {
+        return ui::dialog(owner, flags, caption, text).unwrap_or(0);
+    }
+    let args = alloc::format!("wxeui {} {} {}{}", flags, caption.len(), caption, text);
+    if args.len() > 255 {
+        return 0;
+    }
+    let Ok(tid) = crate::task::loader::load_and_run_with_args(
+        "/System/bin/wxeui", "wxeui", &args,
+    ) else {
+        return 0;
+    };
+    match crate::task::scheduler::waitpid(tid) {
+        id @ (1..=7 | 10 | 11) => id as u64,
+        _ => 0,
+    }
+}
+
 fn read_wxe_string(ptr: u64, wide: bool) -> Option<String> {
     if wide {
         read_user_utf16_z(ptr, MAX_WXE_STRING)
@@ -925,37 +982,16 @@ fn read_wxe_string(ptr: u64, wide: bool) -> Option<String> {
 }
 
 fn read_user_cstr_owned(ptr: u64, max_len: usize) -> Option<String> {
-    if ptr == 0 || max_len == 0 {
-        return None;
-    }
-    let mut out = Vec::new();
-    for idx in 0..max_len {
-        let byte = crate::syscall::handlers::helpers::copy_user_bytes(ptr + idx as u64, 1, 1)?[0];
-        if byte == 0 {
-            return core::str::from_utf8(&out).ok().map(ToString::to_string);
-        }
-        out.push(byte);
-    }
-    None
+    let mut data = files::terminated(ptr, max_len, false)?;
+    data.pop();
+    String::from_utf8(data).ok()
 }
 
 fn read_user_utf16_z(ptr: u64, max_units: usize) -> Option<String> {
-    if ptr == 0 || max_units == 0 {
-        return None;
-    }
-    let mut out = String::new();
-    for idx in 0..max_units {
-        let unit = read_user_u16(ptr + (idx * 2) as u64)?;
-        if unit == 0 {
-            return Some(out);
-        }
-        if let Some(ch) = char::from_u32(unit as u32) {
-            out.push(ch);
-        } else {
-            out.push('?');
-        }
-    }
-    None
+    let data = files::terminated(ptr, max_units.checked_mul(2)?, true)?;
+    let units = data[..data.len() - 2].chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+    Some(core::char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
 }
 
 fn normalize_module_name(name: &str) -> String {

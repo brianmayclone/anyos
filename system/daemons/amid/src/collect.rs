@@ -11,7 +11,7 @@ use libdb_client::Database;
 
 const THREAD_ENTRY_SIZE: usize = 80;
 const MAX_THREADS: usize = 256;
-const MAX_CPUS: usize = 16;
+const MAX_CPUS: usize = anyos_std::sys::MAX_CPU_FREQ_CORES;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

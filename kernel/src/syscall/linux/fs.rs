@@ -223,6 +223,8 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
         }
     }
 
+    let created = inotify::active() && file_flags.create
+        && matches!(crate::fs::vfs::lstat(&resolved_path), Err(crate::fs::vfs::FsError::NotFound));
     let global_id = match crate::fs::vfs::open(&resolved_path, file_flags) {
         Ok(id) => id,
         Err(e) => {
@@ -249,6 +251,13 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
     }
     if nonblock {
         crate::task::scheduler::current_fd_set_nonblock(local_fd, true);
+    }
+    if created {
+        inotify::notify(&resolved_path, inotify::CREATE);
+    }
+    inotify::notify(&resolved_path, inotify::OPEN);
+    if file_flags.truncate {
+        inotify::notify(&resolved_path, inotify::MODIFY);
     }
     trace::trace_open(linux_path, &resolved_path, local_fd, global_id, linux_flags);
     linux_log_library_open(linux_path, &resolved_path, local_fd, global_id);
@@ -326,6 +335,7 @@ fn linux_sync_fd(fd: u32, flush_hardware: bool) -> u64 {
             | FdKind::PipeWrite { .. }
             | FdKind::Tty
             | FdKind::PtySlave { .. }
+            | FdKind::LinuxEvent { .. }
             | FdKind::LinuxSocket { .. }
             | FdKind::LinuxProc { .. }
             | FdKind::LinuxFramebuffer { .. } => 0,
@@ -341,7 +351,7 @@ pub(super) fn linux_log_library_open(
     fd: u32,
     global_id: u32,
 ) {
-    if !linux_path.contains(".so") && !resolved_path.contains(".so") {
+    if !super::trace::enabled() || (!linux_path.contains(".so") && !resolved_path.contains(".so")) {
         return;
     }
     match crate::fs::vfs::fstat(global_id) {
@@ -369,6 +379,10 @@ pub(super) fn linux_log_library_open(
 }
 
 pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -> u64 {
+    if let Some((ino, uid, gid)) = socket::unix::metadata(path) {
+        write_linux_stat(stat_ptr, 0, ino as u64, 5, 0, uid, gid, 0o600, 0);
+        return 0;
+    }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -446,6 +460,10 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
             }
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 write_linux_stat(stat_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
+                0
+            }
+            FdKind::LinuxEvent { id } => {
+                write_linux_stat(stat_ptr, 0, id as u64, 0, 0, 0, 0, 0o600, 0);
                 0
             }
             FdKind::LinuxSocket { .. } => {
@@ -560,6 +578,10 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 write_linux_statx(statx_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
                 0
             }
+            FdKind::LinuxEvent { id } => {
+                write_linux_statx(statx_ptr, 0, id as u64, 0, 0, 0, 0, 0o600, 0);
+                0
+            }
             FdKind::LinuxSocket { .. } => {
                 write_linux_statx(statx_ptr, 0, 2, 5, 0, 0, 0, 0o666, 0);
                 0
@@ -577,6 +599,10 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
 }
 
 fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool) -> u64 {
+    if let Some((ino, uid, gid)) = socket::unix::metadata(path) {
+        write_linux_statx(statx_ptr, 0, ino as u64, 5, 0, uid, gid, 0o600, 0);
+        return 0;
+    }
     let path = match linux_resolve_translated_path(path, !nofollow, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -690,9 +716,6 @@ pub(super) fn linux_readlink(path_ptr: u64, buf_ptr: u64, buf_size: u64) -> u64 
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    if raw_path == "/proc/self/exe" {
-        return linux_err(ENOENT);
-    }
     let abs = linux_absolute_path(raw_path);
     if let Some(result) = linux_proc_readlink(&abs) {
         return match result {
@@ -775,6 +798,7 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
+            inotify::rename(&old_path, &new_path);
             0
         }
         Err(e) => linux_fs_err(e),
@@ -833,6 +857,7 @@ fn linux_renameat_impl(
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
+            inotify::rename(&old_path, &new_path);
             0
         }
         Err(e) => linux_fs_err(e),
@@ -1016,7 +1041,7 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
     }
 }
 
-pub(super) fn linux_mkdir(path_ptr: u64, _mode: u64) -> u64 {
+pub(super) fn linux_mkdir(path_ptr: u64, mode: u64) -> u64 {
     let path = match linux_translate_user_path(path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -1024,13 +1049,17 @@ pub(super) fn linux_mkdir(path_ptr: u64, _mode: u64) -> u64 {
     match crate::fs::vfs::mkdir(&path) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&path);
+            let uid = handlers::sys_getuid() as u16;
+            let gid = handlers::sys_getgid() as u16;
+            let _ = crate::fs::vfs::set_owner(&path, uid, gid);
+            let _ = crate::fs::vfs::set_mode(&path, (mode & 0o777) as u16);
             0
         }
         Err(e) => linux_fs_err(e),
     }
 }
 
-pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, _mode: u64) -> u64 {
+pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, mode: u64) -> u64 {
     let path = match linux_translate_at_path(dirfd, path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -1038,6 +1067,10 @@ pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, _mode: u64) -> u64 {
     match crate::fs::vfs::mkdir(&path) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&path);
+            let uid = handlers::sys_getuid() as u16;
+            let gid = handlers::sys_getgid() as u16;
+            let _ = crate::fs::vfs::set_owner(&path, uid, gid);
+            let _ = crate::fs::vfs::set_mode(&path, (mode & 0o777) as u16);
             0
         }
         Err(e) => linux_fs_err(e),
@@ -1072,6 +1105,9 @@ pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
 }
 
 pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
+    if !remove_dir {
+        if let Some(result) = socket::unix::unlink(path) { return result; }
+    }
     if linux_is_protected_rootfs_path(path) {
         crate::serial_verbose_println!(
             "lxe linux unlink: blocked protected rootfs path '{}'",
@@ -1100,8 +1136,17 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
             return ret;
         }
     }
-    let ret = match crate::fs::vfs::delete(path) {
+    #[cfg(target_arch = "x86_64")]
+    let deletion = if !remove_dir && linux_strip_rootfs(path).starts_with("/dev/shm/") {
+        crate::fs::vfs::shm::unlink(path)
+    } else {
+        crate::fs::vfs::delete(path)
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let deletion = crate::fs::vfs::delete(path);
+    let ret = match deletion {
         Ok(()) => {
+            inotify::notify(path, inotify::DELETE);
             linux_resolve_cache_invalidate_path(path);
             0
         }
@@ -1182,7 +1227,10 @@ pub(super) fn linux_ftruncate(fd: u32, len: u64) -> u64 {
         None => return linux_err(EBADF),
     };
     match crate::fs::vfs::ftruncate_to(global_id, len) {
-        Ok(()) => 0,
+        Ok(()) => {
+            inotify::modified(global_id, 1);
+            0
+        }
         Err(e) => linux_fs_err(e),
     }
 }
@@ -1501,7 +1549,7 @@ fn linux_access_translated(path: &str, mode: u64, follow_last: bool) -> u64 {
     }
 }
 
-fn linux_check_access(st: &crate::fs::vfs::StatResult, mode: u64) -> u64 {
+pub(super) fn linux_check_access(st: &crate::fs::vfs::StatResult, mode: u64) -> u64 {
     const X_OK: u64 = 1;
     const W_OK: u64 = 2;
     const R_OK: u64 = 4;
@@ -1606,7 +1654,7 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
             write_u64(base, 0, ino);
             write_u64(base, 8, (idx + 1) as u64);
             *((base + 16) as *mut u16) = reclen as u16;
-            *((base + 18) as *mut u8) = linux_dir_type(entry.file_type);
+            *((base + 18) as *mut u8) = linux_dir_type(entry);
             core::ptr::copy_nonoverlapping(name.as_ptr(), (base + 19) as *mut u8, name.len());
             *((base + 19 + name.len() as u64) as *mut u8) = 0;
             if reclen > 20 + name.len() {
@@ -1677,7 +1725,7 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
             *((base + 16) as *mut u16) = reclen as u16;
             core::ptr::copy_nonoverlapping(name.as_ptr(), (base + 18) as *mut u8, name.len());
             *((base + 18 + name.len() as u64) as *mut u8) = 0;
-            *((base + reclen as u64 - 1) as *mut u8) = linux_dir_type(entry.file_type);
+            *((base + reclen as u64 - 1) as *mut u8) = linux_dir_type(entry);
             if reclen > 19 + name.len() {
                 core::ptr::write_bytes(
                     (base + 19 + name.len() as u64) as *mut u8,
@@ -1779,8 +1827,10 @@ pub(super) fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
         write_u64(buf_ptr, 32, st.free_bytes / block_size);
         write_u64(buf_ptr, 40, 1024 * 1024);
         write_u64(buf_ptr, 48, 1024 * 1024);
-        write_u32(buf_ptr, 72, 255);
-        write_u64(buf_ptr, 80, block_size);
+        // Linux x86_64 statfs: f_fsid at 56, f_namelen at 64,
+        // f_frsize at 72 and f_flags at 80.
+        write_u64(buf_ptr, 64, 255);
+        write_u64(buf_ptr, 72, block_size);
     }
     0
 }

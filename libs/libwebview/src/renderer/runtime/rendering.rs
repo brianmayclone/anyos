@@ -64,9 +64,7 @@ impl Renderer {
             Self::progressive_band_range(scroll_y, viewport_h, doc_h);
 
         // 3.5 For very tall documents, build only the visible display list first.
-        // This makes the first styled paint arrive quickly; the full list is
-        // materialized later on demand when the user scrolls outside the
-        // initial viewport band.
+        // Scrolling moves this window without retaining a full-page list.
         if fast_initial_display_list && allow_progressive_display_list {
             self.walk_controls_visible(
                 root,
@@ -78,8 +76,8 @@ impl Renderer {
                 initial_visible_y_start,
                 initial_visible_y_end,
             );
-            self.display_list =
-                DisplayList::build_visible(root, initial_visible_y_start, initial_visible_y_end);
+            self.display_list
+                .rebuild(root, Some((initial_visible_y_start, initial_visible_y_end)));
             self.display_list_complete = false;
             self.display_list_y_range = Some((initial_visible_y_start, initial_visible_y_end));
             crate::debug_surf!(
@@ -98,7 +96,7 @@ impl Renderer {
             self.walk_controls(root, 0, 0, parent, self.submit_cb, self.submit_cb_ud);
 
             // 3. Build display list (flat, Y-sorted draw commands).
-            self.display_list = DisplayList::build(root);
+            self.display_list.rebuild(root, None);
             self.display_list_complete = true;
             self.display_list_y_range = None;
             crate::debug_surf!(
@@ -235,34 +233,24 @@ impl Renderer {
     /// the normal viewport tile pump rasterize the rows that are actually
     /// needed on screen.
     pub fn refresh_paint_y_range(&mut self, root: &LayoutBox, y: i32, h: i32) {
-        let raw_y0 = y.max(0);
-        let raw_y1 = y.saturating_add(h.max(1)).max(raw_y0 + 1);
-        let y0 = ((raw_y0 as u32 / TILE_HEIGHT) * TILE_HEIGHT) as i32;
-        let mut y1 = ((((raw_y1 as u32).saturating_add(TILE_HEIGHT - 1)) / TILE_HEIGHT)
-            * TILE_HEIGHT) as i32;
-        if self.doc_h > 0 {
-            y1 = y1.min(self.doc_h as i32);
-        }
-        if y1 <= y0 {
+        let bottom = y.saturating_add(h.max(1));
+        self.refresh_paint_ranges(root, &[(y, bottom)]);
+    }
+
+    /// The saved list only needs new commands for damage inside its band.
+    /// Outside it the layout tree feeds a fresh list on the next scroll.
+    pub(super) fn refresh_paint_ranges(&mut self, root: &LayoutBox, ranges: &[(i32, i32)]) {
+        if ranges.is_empty() {
             return;
         }
-
         if self.display_list_complete {
-            // The full list stays authoritative — rebuild it in place so the
-            // band bookkeeping (and every offscreen tile outside the mutated
-            // rows) survives paint-only JS mutations.
-            self.display_list = DisplayList::build(root);
-        } else {
-            let (built_y_start, built_y_end) = self.display_list_y_range.unwrap_or((y0, y1));
-            let build_y_start = built_y_start.min(y0);
-            let build_y_end = built_y_end.max(y1);
-            self.display_list = DisplayList::build_visible(root, build_y_start, build_y_end);
-            self.display_list_y_range = Some((build_y_start, build_y_end));
-            if self.doc_h > 0 {
-                self.mark_display_list_complete_if_covering(self.doc_h);
+            self.display_list.rebuild(root, None);
+        } else if let Some((start, end)) = self.display_list_y_range {
+            if ranges.iter().any(|&(y, bottom)| y < end && bottom > start) {
+                self.display_list.rebuild(root, Some((start, end)));
             }
         }
-        self.invalidate_y_range(y0, y1 - y0);
+        self.invalidate_paint_ranges(ranges);
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -336,13 +324,7 @@ impl Renderer {
             };
             let defer_display_list_expand = needs_band_expand && scrolling;
             let visible_tile_missing = defer_display_list_expand
-                && (visible_first_row..=visible_last_row).any(|row| {
-                    !self
-                        .tile_canvases
-                        .iter()
-                        .any(|tc| tc.active && tc.row == row)
-                        && self.tile_cache.get(row).is_none()
-                });
+                && (visible_first_row..=visible_last_row).any(|row| self.tile_cache.get(row).is_none());
             if defer_display_list_expand && !visible_tile_missing {
                 // Building a visible display list still walks a large part of
                 // the layout tree. Doing that inside a scroll-input frame is
@@ -364,11 +346,6 @@ impl Renderer {
                     target_y_start,
                     target_y_end
                 );
-                // The band grows as a union of old and new coverage; tiles
-                // rasterized inside the old band stay valid, only the newly
-                // covered rows are invalidated. This is what keeps already
-                // rendered content (e.g. the top of the page) alive when the
-                // user scrolls back up.
                 let (build_y_start, build_y_end) =
                     self.expand_display_list_band(root, doc_h, target_y_start, target_y_end);
                 if scrolling {
@@ -380,6 +357,11 @@ impl Renderer {
                     self.rebuild_controls_for_range(root, parent, build_y_start, build_y_end);
                 }
             }
+        }
+
+        if !scrolling && self.controls_walk_pending {
+            let (start, end) = self.display_list_y_range.unwrap_or((0, doc_h as i32));
+            self.rebuild_controls_for_range(root, parent, start, end);
         }
 
         let mut rasterized = 0usize;
@@ -407,10 +389,8 @@ impl Renderer {
 
         for row in prioritized_rows {
             let row_is_visible = row >= visible_first_row && row <= visible_last_row;
-            if self
-                .tile_canvases
-                .iter()
-                .any(|tc| tc.active && tc.row == row)
+            if self.tile_canvases.iter().any(|tc| tc.active && !tc.dirty && tc.row == row)
+                && self.tile_cache.get(row).is_some()
             {
                 self.tile_cache.touch(row);
                 continue;
@@ -587,7 +567,7 @@ impl Renderer {
             if self
                 .tile_canvases
                 .iter()
-                .any(|tc| tc.active && tc.row == row)
+                .any(|tc| tc.active && !tc.dirty && tc.row == row)
             {
                 continue;
             }
@@ -681,10 +661,9 @@ impl Renderer {
         self.controls_walk_pending = false;
     }
 
-    /// Expand the progressive display-list band to the union of the current
-    /// band and `[target_y_start, target_y_end)`, then invalidate only the
-    /// newly covered tile rows. Tiles rasterized inside the previous band were
-    /// produced from identical draw commands and stay valid.
+    /// Keep a sliding band of draw commands. A jump to the bottom must
+    /// never build the intervening document. Full tiles rendered from an
+    /// older band stay valid until layout or paint explicitly changes them.
     fn expand_display_list_band(
         &mut self,
         root: &LayoutBox,
@@ -692,28 +671,12 @@ impl Renderer {
         target_y_start: i32,
         target_y_end: i32,
     ) -> (i32, i32) {
-        let doc_h_i32 = doc_h.max(1) as i32;
-        let old_range = self.display_list_y_range;
-        let (old_y_start, old_y_end) = old_range.unwrap_or((target_y_start, target_y_start));
-        let build_y_start = old_y_start.min(target_y_start).max(0);
-        let build_y_end = old_y_end
-            .max(target_y_end)
-            .min(doc_h_i32)
-            .max(build_y_start + 1);
-        self.display_list = DisplayList::build_visible(root, build_y_start, build_y_end);
-        self.display_list_y_range = Some((build_y_start, build_y_end));
+        let start = (target_y_start - BUFFER_ZONE).max(0);
+        let end = target_y_end.saturating_add(BUFFER_ZONE).min(doc_h.max(1) as i32);
+        let (start, end) = Self::aligned_band(start, end, doc_h);
+        self.display_list.rebuild(root, Some((start, end)));
+        self.display_list_y_range = Some((start, end));
         self.mark_display_list_complete_if_covering(doc_h);
-        match old_range {
-            None => self.invalidate_y_range(build_y_start, build_y_end - build_y_start),
-            Some((prev_y_start, prev_y_end)) => {
-                if build_y_start < prev_y_start {
-                    self.invalidate_y_range(build_y_start, prev_y_start - build_y_start);
-                }
-                if build_y_end > prev_y_end {
-                    self.invalidate_y_range(prev_y_end, build_y_end - prev_y_end);
-                }
-            }
-        }
-        (build_y_start, build_y_end)
+        (start, end)
     }
 }

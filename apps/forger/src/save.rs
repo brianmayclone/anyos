@@ -17,7 +17,10 @@ pub struct WorldSummary {
     pub seed: u32,
 }
 
+#[derive(Clone, Copy)]
 pub struct PlayerSnapshot {
+    pub new_spawn: bool,
+    pub vitals: crate::survival::Vitals,
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -94,7 +97,39 @@ pub fn load_world_summaries() -> Vec<WorldSummary> {
     out
 }
 
-pub fn create_world(name: &str, seed: u32) -> Option<WorldSummary> {
+pub fn fresh_world(seed: u32, survival: bool) -> WorldSnapshot {
+    let mut inventory = Inventory::new();
+    if !survival {
+        for id in crate::inventory::MATERIALS {
+            for _ in 0..64 {
+                inventory.add_block(id);
+            }
+        }
+    }
+    WorldSnapshot {
+        summary: WorldSummary {
+            id: String::new(),
+            name: String::from("Panorama"),
+            seed,
+        },
+        player: PlayerSnapshot {
+            new_spawn: true,
+            vitals: crate::survival::Vitals::new(survival),
+            x: 0.0,
+            y: 80.0,
+            z: 0.0,
+            yaw: 0.0,
+            pitch: 0.22,
+            flying: false,
+        },
+        inventory_counts: inventory.counts_snapshot(),
+        inventory_hotbar: inventory.hotbar_snapshot(),
+        inventory_selected_slot: 0,
+        modifications: BTreeMap::new(),
+    }
+}
+
+pub fn create_world(name: &str, seed: u32, survival: bool) -> Option<WorldSummary> {
     let trimmed = name.trim();
     let display_name = if trimmed.is_empty() {
         "Neue Welt"
@@ -111,21 +146,8 @@ pub fn create_world(name: &str, seed: u32) -> Option<WorldSummary> {
         seed,
     };
 
-    let snapshot = WorldSnapshot {
-        summary: summary.clone(),
-        player: PlayerSnapshot {
-            x: 0.0,
-            y: 80.0,
-            z: 0.0,
-            yaw: 0.0,
-            pitch: 0.0,
-            flying: false,
-        },
-        inventory_counts: [0; block::BLOCK_COUNT],
-        inventory_hotbar: [block::AIR; HOTBAR_SLOTS],
-        inventory_selected_slot: 0,
-        modifications: BTreeMap::new(),
-    };
+    let mut snapshot = fresh_world(seed, survival);
+    snapshot.summary = summary.clone();
 
     if !save_world_snapshot(&snapshot) {
         return None;
@@ -147,7 +169,16 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
 
     let name = root["name"].as_str().unwrap_or(id);
     let seed = root["seed"].as_u64().unwrap_or(42) as u32;
+    // Existing worlds retain their flight permission and inventory.
+    let mut vitals =
+        crate::survival::Vitals::new(root["player"]["survival"].as_bool().unwrap_or(false));
+    vitals.health = (root["player"]["health"].as_f64().unwrap_or(100.0) as f32).clamp(1.0, 100.0);
+    vitals.air = (root["player"]["air"].as_f64().unwrap_or(12.0) as f32)
+        .clamp(0.0, crate::survival::MAX_AIR);
+    vitals.rescues = root["player"]["rescues"].as_u64().unwrap_or(0) as u32;
     let player = PlayerSnapshot {
+        new_spawn: root["player"]["new_spawn"].as_bool().unwrap_or(false),
+        vitals,
         x: root["player"]["x"].as_f64().unwrap_or(0.0) as f32,
         y: root["player"]["y"].as_f64().unwrap_or(80.0) as f32,
         z: root["player"]["z"].as_f64().unwrap_or(0.0) as f32,
@@ -166,7 +197,10 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     let mut inventory_hotbar = [block::AIR; HOTBAR_SLOTS];
     if let Some(arr) = root["inventory"]["hotbar"].as_array() {
         for (i, value) in arr.iter().enumerate().take(HOTBAR_SLOTS) {
-            inventory_hotbar[i] = value.as_u64().unwrap_or(block::AIR as u64) as u8;
+            inventory_hotbar[i] = value
+                .as_u64()
+                .filter(|&v| v < block::BLOCK_COUNT as u64)
+                .unwrap_or(0) as u8;
         }
     }
 
@@ -176,7 +210,13 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
             let x = item["x"].as_i64().unwrap_or(0) as i32;
             let y = item["y"].as_i64().unwrap_or(0) as i32;
             let z = item["z"].as_i64().unwrap_or(0) as i32;
-            let id = item["id"].as_u64().unwrap_or(0) as u8;
+            let Some(id) = item["id"]
+                .as_u64()
+                .filter(|&v| v < block::BLOCK_COUNT as u64)
+            else {
+                continue;
+            };
+            let id = id as u8;
             modifications.insert((x, y, z), id);
         }
     }
@@ -211,14 +251,7 @@ pub fn save_runtime_world(
             name: String::from(world_name),
             seed: world.seed,
         },
-        player: PlayerSnapshot {
-            x: player.x,
-            y: player.y,
-            z: player.z,
-            yaw: player.yaw,
-            pitch: player.pitch,
-            flying: player.flying,
-        },
+        player: *player,
         inventory_counts: inventory.counts_snapshot(),
         inventory_hotbar: inventory.hotbar_snapshot(),
         inventory_selected_slot: inventory.selected_slot(),
@@ -243,6 +276,11 @@ fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     player.set("yaw", (snapshot.player.yaw as f64).into());
     player.set("pitch", (snapshot.player.pitch as f64).into());
     player.set("flying", snapshot.player.flying.into());
+    player.set("new_spawn", snapshot.player.new_spawn.into());
+    player.set("survival", snapshot.player.vitals.survival.into());
+    player.set("health", (snapshot.player.vitals.health as f64).into());
+    player.set("air", (snapshot.player.vitals.air as f64).into());
+    player.set("rescues", snapshot.player.vitals.rescues.into());
     root.set("player", player);
 
     let mut inventory = Value::new_object();

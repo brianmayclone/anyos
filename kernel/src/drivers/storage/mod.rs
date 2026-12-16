@@ -45,11 +45,21 @@ pub fn register_device_io(
         read_fn,
         write_fn,
     });
+    // A removable device may reuse an earlier disk ID. Drop cached sectors
+    // and reject any read-ahead started before the handler changed.
+    crate::fs::blockcache::invalidate_disk(disk_id);
 }
 
 /// Remove a per-device I/O handler (for hot-unplug).
 pub fn unregister_device_io(disk_id: u8) {
-    IO_OVERRIDES.lock().retain(|h| h.disk_id != disk_id);
+    let mut handlers = IO_OVERRIDES.lock();
+    let old_len = handlers.len();
+    handlers.retain(|h| h.disk_id != disk_id);
+    if handlers.len() == old_len {
+        return;
+    }
+    drop(handlers);
+    crate::fs::blockcache::invalidate_disk(disk_id);
 }
 
 /// Read sectors via a per-device I/O override (for ISO 9660 USB CDROM integration).
@@ -85,7 +95,6 @@ static IO_LOCK_OP_LBA: AtomicU32 = AtomicU32::new(0);
 static IO_LOCK_OP_COUNT: AtomicU32 = AtomicU32::new(0);
 static IO_LOCK_WAIT_LOGS: AtomicU32 = AtomicU32::new(0);
 static IO_LOCK_HOLD_LOGS: AtomicU32 = AtomicU32::new(0);
-static AHCI_FLUSH_FAILED_MASK: AtomicU32 = AtomicU32::new(0);
 const IO_LOCK_WAIT_WARN_MS: u32 = 50;
 const IO_LOCK_HOLD_WARN_MS: u32 = 250;
 const IO_LOCK_LOG_LIMIT: u32 = 64;
@@ -100,7 +109,9 @@ const MAX_LOCKED_WRITEBACK_SECTORS: u32 = 256;
 const MAX_LOCKED_DMA_IO_SECTORS: u32 = 1024;
 const MAX_LOCKED_LSI_IO_SECTORS: u32 = 128;
 const MAX_UNLOCKED_AHCI_IO_SECTORS: u32 = 1024;
-const RESPONSIVE_CACHE_BATCH_SECTORS: u32 = 16;
+// Release the cache lock every 32 KiB so interrupts and other CPUs can
+// progress. Let timer preemption decide when to switch away from a hot copy.
+const RESPONSIVE_CACHE_BATCH_SECTORS: u32 = 64;
 const IO_OP_UNKNOWN: u32 = 0;
 const IO_OP_READ: u32 = 1;
 const IO_OP_READAHEAD: u32 = 2;
@@ -141,17 +152,25 @@ fn io_op_name(kind: u32) -> &'static str {
 /// Counter for I/O operations in progress (for statistics).
 static IO_OPS_TOTAL: AtomicU32 = AtomicU32::new(0);
 
-/// Adaptive readahead state — tracks the last read position to detect
-/// sequential access patterns and scale readahead accordingly.
-static LAST_READ_END_LBA: AtomicU32 = AtomicU32::new(0);
-/// Current readahead level (in sectors). Doubles on sequential hits,
-/// resets to minimum on random access. Range: 16..512 sectors (8-256 KiB).
-static READAHEAD_LEVEL: AtomicU32 = AtomicU32::new(64);
+/// Keep the prediction per physical disk. The low 32 bits hold the
+/// exclusive end of the last fetch, the high bits the window in sectors.
+static READ_AHEAD: [AtomicU64; MAX_DISKS] = [const { AtomicU64::new(0) }; MAX_DISKS];
+
+pub(crate) fn read_ahead_window(previous: u64, lba: u32) -> u32 {
+    let end = previous as u32;
+    let window = (previous >> 32) as u32;
+    if end != 0 && lba >= end && lba - end <= 8 {
+        window.saturating_mul(2).clamp(READAHEAD_MIN, READAHEAD_MAX)
+    } else {
+        READAHEAD_MIN
+    }
+}
+
 const READAHEAD_MIN: u32 = 16; //   8 KiB
 const READAHEAD_MAX: u32 = 512; // 256 KiB
 const INLINE_READAHEAD_MAX: u32 = 256; // 128 KiB pulled into the foreground miss
 const READ_CACHE_POPULATE_MAX: u32 = 64; // avoid polluting cache with 64K+ streams
-const READAHEAD_TRIGGER_MAX: u32 = 512;
+const READAHEAD_TRIGGER_MAX: u32 = 128; // larger callers already batch sequential reads
 
 /// Reusable readahead buffer pool.
 ///
@@ -220,7 +239,7 @@ fn acquire_readahead_slot() -> Option<ReadaheadLease> {
 
 /// Borrow a mutable slice into the pool buffer. The lease guarantees
 /// exclusive ownership until it drops, so the raw-pointer → &mut slice is safe.
-fn readahead_slot_bytes(lease: &ReadaheadLease, len: usize) -> &'static mut [u8] {
+fn readahead_slot_bytes(lease: &mut ReadaheadLease, len: usize) -> &mut [u8] {
     debug_assert!(len <= READAHEAD_BUF_BYTES);
     unsafe {
         let ptr = (*READAHEAD_POOL[lease.index].buf.get()).as_mut_ptr();
@@ -245,7 +264,9 @@ static DISK_SECTORS: [AtomicU64; MAX_DISKS] = {
     [const { AtomicU64::new(0) }; MAX_DISKS]
 };
 static DISK_WRITE_GENERATION: [AtomicU64; MAX_DISKS] = [const { AtomicU64::new(0) }; MAX_DISKS];
-static DISK_HARDWARE_DIRTY: [AtomicBool; MAX_DISKS] = [const { AtomicBool::new(false) }; MAX_DISKS];
+// Only acknowledge writes that were already complete when FLUSH started.
+// A concurrent write must remain visible to the next durability barrier.
+static DISK_FLUSHED_GENERATION: [AtomicU64; MAX_DISKS] = [const { AtomicU64::new(0) }; MAX_DISKS];
 
 /// Hinterlegt die Sektor-Anzahl einer physischen Disk.
 ///
@@ -267,36 +288,17 @@ pub fn disk_sector_count(disk_id: u8) -> u64 {
     DISK_SECTORS[disk_id as usize].load(Ordering::Relaxed)
 }
 
-fn bump_disk_write_generation(disk_id: u8) {
+pub(crate) fn bump_disk_write_generation(disk_id: u8) {
     if (disk_id as usize) < MAX_DISKS {
         DISK_WRITE_GENERATION[disk_id as usize].fetch_add(1, Ordering::AcqRel);
     }
 }
 
-fn disk_write_generation(disk_id: u8) -> u64 {
+pub(crate) fn disk_write_generation(disk_id: u8) -> u64 {
     if (disk_id as usize) >= MAX_DISKS {
         return 0;
     }
     DISK_WRITE_GENERATION[disk_id as usize].load(Ordering::Acquire)
-}
-
-fn mark_disk_hardware_dirty(disk_id: u8) {
-    if (disk_id as usize) < MAX_DISKS {
-        DISK_HARDWARE_DIRTY[disk_id as usize].store(true, Ordering::Release);
-    }
-}
-
-fn disk_hardware_dirty(disk_id: u8) -> bool {
-    if (disk_id as usize) >= MAX_DISKS {
-        return true;
-    }
-    DISK_HARDWARE_DIRTY[disk_id as usize].load(Ordering::Acquire)
-}
-
-fn clear_disk_hardware_dirty(disk_id: u8) {
-    if (disk_id as usize) < MAX_DISKS {
-        DISK_HARDWARE_DIRTY[disk_id as usize].store(false, Ordering::Release);
-    }
 }
 
 fn has_io_override(disk_id: u8) -> bool {
@@ -551,13 +553,6 @@ fn schedule_between_io_chunks() {
     }
 }
 
-#[inline]
-fn schedule_between_cache_batches() {
-    if crate::task::scheduler::current_tid() > 0 {
-        crate::task::scheduler::schedule();
-    }
-}
-
 fn overlay_cached_responsive(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> u32 {
     let mut done = 0u32;
     let mut found = 0u32;
@@ -575,14 +570,11 @@ fn overlay_cached_responsive(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) 
             &mut buf[offset..offset + bytes],
         );
         done += batch;
-        if done < count {
-            schedule_between_cache_batches();
-        }
     }
     found
 }
 
-fn populate_cached_responsive(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
+fn populate_cached_responsive(disk_id: u8, lba: u32, count: u32, data: &[u8], generation: u64) {
     let mut done = 0u32;
     while done < count {
         let batch = (count - done).min(RESPONSIVE_CACHE_BATCH_SECTORS);
@@ -591,11 +583,10 @@ fn populate_cached_responsive(disk_id: u8, lba: u32, count: u32, data: &[u8]) {
         if offset + bytes > data.len() {
             break;
         }
-        crate::fs::blockcache::populate(disk_id, lba + done, batch, &data[offset..offset + bytes]);
-        done += batch;
-        if done < count {
-            schedule_between_cache_batches();
+        if !crate::fs::blockcache::populate(disk_id, lba + done, batch, &data[offset..offset + bytes], generation) {
+            break;
         }
+        done += batch;
     }
 }
 
@@ -715,7 +706,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
     if count == 0 {
         return true;
     }
-    if !check_backend_io_bounds(disk_id, lba, count, "read") {
+    if buf.len() / 512 < count as usize || !check_backend_io_bounds(disk_id, lba, count, "read") {
         return false;
     }
     IO_OPS_TOTAL.fetch_add(1, Ordering::Relaxed);
@@ -740,17 +731,9 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
 
     // Adaptive readahead (only when cache is active)
     let readahead = if cache_active && miss_count <= READAHEAD_TRIGGER_MAX {
-        let last_end = LAST_READ_END_LBA.load(Ordering::Relaxed);
-        let is_sequential = miss_lba == last_end || (miss_lba > 0 && miss_lba <= last_end + 8);
-        if is_sequential {
-            let level = READAHEAD_LEVEL.load(Ordering::Relaxed);
-            let new_level = (level * 2).min(READAHEAD_MAX);
-            READAHEAD_LEVEL.store(new_level, Ordering::Relaxed);
-            new_level
-        } else {
-            READAHEAD_LEVEL.store(READAHEAD_MIN, Ordering::Relaxed);
-            READAHEAD_MIN
-        }
+        let previous = READ_AHEAD.get(disk_id as usize)
+            .map_or(0, |state| state.load(Ordering::Relaxed));
+        read_ahead_window(previous, miss_lba)
     } else {
         0
     };
@@ -783,10 +766,10 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
     let fetch_bytes = total_fetch as usize * 512;
     let populate_after_read = miss_count <= READ_CACHE_POPULATE_MAX || inline_readahead > 0;
     if cache_active {
-        LAST_READ_END_LBA.store(
-            prefetch_lba.saturating_add(prefetch_count),
-            Ordering::Relaxed,
-        );
+        if let Some(state) = READ_AHEAD.get(disk_id as usize) {
+            let end = prefetch_lba.saturating_add(prefetch_count);
+            state.store((readahead as u64) << 32 | end as u64, Ordering::Relaxed);
+        }
     }
 
     // Prefer a pool buffer to avoid a heap allocation per read (see
@@ -800,8 +783,8 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
 
     let result = if readahead > 0 {
         if fetch_bytes <= READAHEAD_BUF_BYTES {
-            if let Some(lease) = acquire_readahead_slot() {
-                let big_buf = readahead_slot_bytes(&lease, fetch_bytes);
+            if let Some(mut lease) = acquire_readahead_slot() {
+                let big_buf = readahead_slot_bytes(&mut lease, fetch_bytes);
                 let ok = async_io::read_sectors_wait(
                     disk_id,
                     miss_lba,
@@ -822,6 +805,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
                             miss_lba,
                             total_fetch,
                             &big_buf[..fetch_bytes],
+                            read_generation,
                         );
                     }
                     true
@@ -845,7 +829,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
                     if populate_after_read
                         && disk_write_generation(disk_id) == read_generation
                     {
-                        populate_cached_responsive(disk_id, miss_lba, total_fetch, &big_buf);
+                        populate_cached_responsive(disk_id, miss_lba, total_fetch, &big_buf, read_generation);
                     }
                     true
                 } else {
@@ -867,7 +851,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
                 let copy_end = needed.min(buf.len() - miss_offset);
                 buf[miss_offset..miss_offset + copy_end].copy_from_slice(&big_buf[..copy_end]);
                 if populate_after_read && disk_write_generation(disk_id) == read_generation {
-                    populate_cached_responsive(disk_id, miss_lba, total_fetch, &big_buf);
+                    populate_cached_responsive(disk_id, miss_lba, total_fetch, &big_buf, read_generation);
                 }
                 true
             } else {
@@ -904,6 +888,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
                     miss_lba,
                     miss_count,
                     &buf[miss_offset..miss_offset + fetched_bytes],
+                    read_generation,
                 );
             }
         }
@@ -989,7 +974,7 @@ pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> b
     if count == 0 {
         return true;
     }
-    if !check_backend_io_bounds(disk_id, lba, count, "write") {
+    if buf.len() / 512 < count as usize || !check_backend_io_bounds(disk_id, lba, count, "write") {
         return false;
     }
     if crate::fs::blockcache::is_ready()
@@ -1018,23 +1003,22 @@ pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> b
         return true;
     }
 
-    // Large write or no cache: go directly to disk
-    let result = async_io::write_sectors_wait(disk_id, lba, count, buf, IO_OP_WRITE);
-    if result && cache_active {
-        bump_disk_write_generation(disk_id);
-        mark_disk_hardware_dirty(disk_id);
-        // Direct/bulk writes already reached the backend. Keeping a clean copy
-        // of every streamed sector in the read cache turns large writes into
-        // thousands of cache insertions and LRU scans. Drop any stale entries
-        // instead; the next read can fetch the data from disk or from the
-        // filesystem's own higher-level cache.
-        crate::fs::blockcache::invalidate(disk_id, lba, count);
-    }
-    if result && !cache_active {
-        bump_disk_write_generation(disk_id);
-        mark_disk_hardware_dirty(disk_id);
-    }
-    result
+    ordered_direct_write(disk_id, lba, count, || {
+        async_io::write_sectors_wait(disk_id, lba, count, buf, IO_OP_WRITE)
+    })
+}
+
+/// A pending writeback snapshot can otherwise reach the drive *after* a
+/// newer streaming or raw write and silently undo it. Order submission
+/// through cache invalidation with the snapshot on this disk. No spinlock
+/// is held across I/O. Internal writeback and pager I/O bypass this path.
+pub(crate) fn ordered_direct_write(
+    disk_id: u8, lba: u32, count: u32, write: impl FnOnce() -> bool,
+) -> bool {
+    let _guard = crate::fs::blockcache::enter_writeback(disk_id);
+    let ok = write();
+    crate::fs::blockcache::finish_direct_write(disk_id, lba, count, ok);
+    ok
 }
 
 /// Raw write without cache — dispatches to the active backend.
@@ -1076,18 +1060,33 @@ fn write_sectors_raw_for_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> 
     }
 }
 
-/// Write sectors directly to disk, bypassing the block cache.
-/// Used by the cache writeback mechanism itself to avoid recursion.
+/// Foreground raw write to the default storage device.
 pub fn write_sectors_direct(lba: u32, count: u32, buf: &[u8]) -> bool {
-    write_sectors_direct_on_disk(0, lba, count, buf)
+    ordered_direct_write(0, lba, count, || issue_direct_write(0, lba, count, buf))
 }
 
-/// Write sectors directly to a specific disk, bypassing the block cache.
+/// A pinned swap extent has no dirty file data. Do not retain duplicate
+/// copies of evicted pages in the block cache or speculate on nearby pages.
+pub(crate) fn read_swap_sectors(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    count != 0 && buf.len() / 512 >= count as usize
+        && check_backend_io_bounds(disk_id, lba, count, "swap-in")
+        && async_io::read_sectors_wait(disk_id, lba, count, buf, IO_OP_READ)
+}
+
+/// Internal writeback and pinned swap only. Never reacquire the snapshot
+/// guard or discard a sector that became dirty during a snapshot write.
 pub fn write_sectors_direct_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+    let ok = issue_direct_write(disk_id, lba, count, buf);
+    bump_disk_write_generation(disk_id);
+    crate::fs::blockcache::large_reads::invalidate(disk_id, lba, count as u64);
+    ok
+}
+
+fn issue_direct_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     if count == 0 {
         return true;
     }
-    if !check_backend_io_bounds(disk_id, lba, count, "writeback") {
+    if buf.len() / 512 < count as usize || !check_backend_io_bounds(disk_id, lba, count, "writeback") {
         return false;
     }
     if crate::fs::blockcache::is_ready()
@@ -1101,12 +1100,7 @@ pub fn write_sectors_direct_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8
         );
         return false;
     }
-    let result = async_io::write_sectors_wait(disk_id, lba, count, buf, IO_OP_WRITEBACK);
-    if result {
-        bump_disk_write_generation(disk_id);
-        mark_disk_hardware_dirty(disk_id);
-    }
-    result
+    async_io::write_sectors_wait(disk_id, lba, count, buf, IO_OP_WRITEBACK)
 }
 
 /// Flush storage write cache to persistent media.
@@ -1117,15 +1111,17 @@ pub fn flush() {
 /// Flush a specific disk's hardware write cache to persistent media when the
 /// active backend supports it.
 pub fn flush_disk(disk_id: u8) {
+    let _ = flush_disk_checked(disk_id);
+}
+
+pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     if !matches!(unsafe { BACKEND }, StorageBackend::Ahci) {
-        return;
+        return true;
     }
-    let bit = if disk_id < 32 { 1u32 << disk_id } else { 0 };
-    if bit != 0 && (AHCI_FLUSH_FAILED_MASK.load(Ordering::Relaxed) & bit) != 0 {
-        return;
-    }
-    if !disk_hardware_dirty(disk_id) {
-        return;
+    let generation = disk_write_generation(disk_id);
+    let flushed = DISK_FLUSHED_GENERATION.get(disk_id as usize);
+    if flushed.is_some_and(|last| last.load(Ordering::Acquire) == generation) {
+        return true;
     }
 
     let use_legacy_lock = disk_id != 0;
@@ -1137,21 +1133,32 @@ pub fn flush_disk(disk_id: u8) {
         io_lock_release();
     }
     if ok {
-        clear_disk_hardware_dirty(disk_id);
+        if let Some(last) = flushed {
+            last.fetch_max(generation, Ordering::AcqRel);
+        }
+    } else {
+        // A temporary timeout must not disable all future cache barriers.
+        crate::serial_println!("[storage] AHCI flush failed on disk={}, pending retry", disk_id);
     }
-    if !ok && bit != 0 {
-        AHCI_FLUSH_FAILED_MASK.fetch_or(bit, Ordering::Relaxed);
-        crate::serial_println!(
-            "[storage] AHCI flush disabled after timeout/failure for disk={}",
-            disk_id
-        );
-    }
+    ok
 }
 
 // ── HAL integration ─────────────────────────────────────────────────────────
 
 use crate::drivers::hal::{Driver, DriverError, DriverType};
 use alloc::boxed::Box;
+
+// A block device cannot round up a partial buffer for DMA or silently
+// truncate the high bits of an offset.
+pub(crate) fn sector_range(offset: usize, len: usize) -> Option<(u32, u32)> {
+    if (offset | len) & 511 != 0 {
+        return None;
+    }
+    let lba = u32::try_from(offset / 512).ok()?;
+    let count = u32::try_from(len / 512).ok()?;
+    lba.checked_add(count.saturating_sub(1))?;
+    Some((lba, count))
+}
 
 struct StorageHalDriver {
     name: &'static str,
@@ -1168,8 +1175,7 @@ impl Driver for StorageHalDriver {
         Ok(())
     }
     fn read(&self, offset: usize, buf: &mut [u8]) -> Result<usize, DriverError> {
-        let lba = (offset / 512) as u32;
-        let count = ((buf.len() + 511) / 512) as u32;
+        let (lba, count) = sector_range(offset, buf.len()).ok_or(DriverError::InvalidArgument)?;
         if read_sectors(lba, count, buf) {
             Ok(count as usize * 512)
         } else {
@@ -1177,8 +1183,7 @@ impl Driver for StorageHalDriver {
         }
     }
     fn write(&self, offset: usize, buf: &[u8]) -> Result<usize, DriverError> {
-        let lba = (offset / 512) as u32;
-        let count = ((buf.len() + 511) / 512) as u32;
+        let (lba, count) = sector_range(offset, buf.len()).ok_or(DriverError::InvalidArgument)?;
         if write_sectors(lba, count, buf) {
             Ok(count as usize * 512)
         } else {

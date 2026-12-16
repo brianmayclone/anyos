@@ -339,112 +339,11 @@ impl DisplayList {
                 if stops.len() < 2 {
                     return;
                 }
-                let angle = *angle_deg;
-                let is_horizontal = angle == 90 || angle == 270;
-                let is_vertical = angle == 0 || angle == 180;
-
-                if is_horizontal || is_vertical {
-                    // Axis-aligned gradients can be sampled exactly along one pixel axis.
-                    // Coalescing adjacent pixels with the same color keeps hard stops exact
-                    // without exploding the display list for common solid bands.
-                    let dimension = if is_horizontal { bg_w } else { bg_h };
-                    if dimension <= 0 {
-                        return;
-                    }
-
-                    let reversed = angle == 270 || angle == 0;
-                    let mut run_start = 0;
-                    let mut run_color: Option<u32> = None;
-
-                    for pos in 0..dimension {
-                        let t_raw = (((pos as i64 * 10000) + (dimension as i64 / 2))
-                            / dimension as i64)
-                            .min(10000) as i32;
-                        let t = if reversed { 10000 - t_raw } else { t_raw };
-                        let color = interpolate_gradient_color(stops, t);
-
-                        if let Some(previous) = run_color {
-                            if previous != color {
-                                if is_horizontal {
-                                    self.push(
-                                        bg_x + run_start,
-                                        bg_y,
-                                        pos - run_start,
-                                        bg_h,
-                                        DrawKind::Rect { color: previous },
-                                    );
-                                } else {
-                                    self.push(
-                                        bg_x,
-                                        bg_y + run_start,
-                                        bg_w,
-                                        pos - run_start,
-                                        DrawKind::Rect { color: previous },
-                                    );
-                                }
-                                run_start = pos;
-                                run_color = Some(color);
-                            }
-                        } else {
-                            run_color = Some(color);
-                        }
-                    }
-
-                    if let Some(color) = run_color {
-                        if is_horizontal {
-                            self.push(
-                                bg_x + run_start,
-                                bg_y,
-                                dimension - run_start,
-                                bg_h,
-                                DrawKind::Rect { color },
-                            );
-                        } else {
-                            self.push(
-                                bg_x,
-                                bg_y + run_start,
-                                bg_w,
-                                dimension - run_start,
-                                DrawKind::Rect { color },
-                            );
-                        }
-                    }
-                } else {
-                    // Diagonal gradient: decompose into scanline stripes.
-                    // Project each scanline position onto the gradient axis.
-                    // Gradient direction vector from angle (CSS angles: 0=up, 90=right, 180=down).
-                    let rad = (angle as f32 - 90.0) * core::f32::consts::PI / 180.0;
-                    let dx = cos_approx(rad);
-                    let dy = sin_approx(rad);
-                    // Gradient length = projection of the rect diagonal onto the direction.
-                    let w_f = bg_w as f32;
-                    let h_f = bg_h as f32;
-                    let half_w = w_f / 2.0;
-                    let half_h = h_f / 2.0;
-                    let grad_len = (dx.abs() * w_f + dy.abs() * h_f).max(1.0);
-
-                    // Render as horizontal scan-line stripes, max 64 for perf.
-                    let stripe_count = bg_h.min(64).max(2);
-                    let stripe_h = bg_h / stripe_count;
-                    if stripe_h <= 0 {
-                        return;
-                    }
-
-                    for i in 0..stripe_count {
-                        let cy = (i * bg_h / stripe_count) as f32 + stripe_h as f32 / 2.0 - half_h;
-                        let cx = 0.0_f32; // center of scanline
-                        let proj = (cx * dx + cy * dy) / grad_len + 0.5;
-                        let t = (proj * 10000.0).max(0.0).min(10000.0) as i32;
-                        let color = interpolate_gradient_color(stops, t);
-                        let sy = bg_y + i * stripe_h;
-                        let sh = if i == stripe_count - 1 {
-                            bg_h - i * stripe_h
-                        } else {
-                            stripe_h
-                        };
-                        self.push(bg_x, sy, bg_w, sh, DrawKind::Rect { color });
-                    }
-                }
+                // Preserve both axes and the full gradient origin across tiles.
+                self.push(bg_x, bg_y, bg_w, bg_h, DrawKind::LinearGradient {
+                    angle_deg: *angle_deg,
+                    stops: stops.clone(),
+                });
             }
             BackgroundImageVal::RadialGradient {
                 center_x,
@@ -524,10 +423,10 @@ impl DisplayList {
                             src: src.clone(),
                             radii: self.background_clip_radii(bx, bg_w, bg_h),
                             object_fit,
-                            object_position_x: 0,
-                            object_position_x_is_percent: false,
-                            object_position_y: 0,
-                            object_position_y_is_percent: false,
+                            object_position_x: if matches!(bx.background_position_x, 5000 | 10000) { bx.background_position_x } else { 0 },
+                            object_position_x_is_percent: true,
+                            object_position_y: if matches!(bx.background_position_y, 5000 | 10000) { bx.background_position_y } else { 0 },
+                            object_position_y_is_percent: true,
                         },
                     );
                     if pushed_clip {

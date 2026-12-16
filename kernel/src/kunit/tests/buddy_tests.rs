@@ -1,24 +1,9 @@
 //! Tests for the buddy allocator data structure.
 //!
-//! These tests run inside the live kernel after heap init, so we can
-//! `Box::new(BuddyZone::new())` to get a scratch instance without
-//! disturbing the production frame allocator. Each test:
-//!
-//!   1. Allocates a small array of real physical frames from the
-//!      production allocator (so the link words live on real RAM
-//!      reachable through physmap — same code path the production
-//!      buddy will use later).
-//!   2. Builds a fresh BuddyZone, registers those frames as the
-//!      buddy's free region.
-//!   3. Exercises the buddy.
-//!   4. Audits the structure after every meaningful operation.
-//!   5. Returns the frames to the production allocator on cleanup.
-//!
-//! The frames are non-contiguous in general, but `add_free_region`
-//! only handles contiguous ranges. So we allocate **one contiguous
-//! run** big enough for the test from `physical::alloc_contiguous`
-//! and treat that run as the buddy's universe. Tests that need
-//! more frames bump the run size.
+//! These tests exercise a boxed zone independent of the production
+//! allocator. Most scenarios use a contiguous scratch run. The index test
+//! uses synthetic addresses up to the arena ceiling. None of the frame
+//! contents belong to the allocator, so no page access is required.
 
 extern crate alloc;
 use alloc::boxed::Box;
@@ -31,6 +16,18 @@ use crate::memory::{address::PhysAddr, FRAME_SIZE};
 pub static SUITE: TestSuite = TestSuite {
     name: "buddy",
     cases: &[
+        TestCase {
+            name: "sparse_index_boundaries",
+            run: test_sparse_index,
+        },
+        TestCase {
+            name: "compound_invalid_free",
+            run: test_compound_invalid_free,
+        },
+        TestCase {
+            name: "split_merge_bitmap_ownership",
+            run: test_split_merge_bitmap_ownership,
+        },
         TestCase {
             name: "order_for_correctness",
             run: test_order_for,
@@ -119,7 +116,7 @@ fn release_run(start_frame: usize, frame_count: usize) {
 }
 
 /// Build a fresh BuddyZone over the given run. Boxed because the
-/// struct is multiple MiB.
+/// structure exceeds the kernel stack.
 fn build_zone(start_frame: usize, frame_count: usize) -> Box<BuddyZone> {
     let mut z = Box::new(BuddyZone::new());
     z.add_free_region(start_frame, start_frame + frame_count);
@@ -295,6 +292,15 @@ fn test_alloc_contiguous_frees_as_frames(ctx: &mut TestContext) {
         }
     };
     let mut z = build_zone(start, n);
+    for count in 1..=16 {
+        let start = z.alloc_contiguous(count).expect("allocate arbitrary suffix");
+        ctx.expect_eq(z.free_frames, n - count, "only requested frames remain in use");
+        audit_ok(&z, ctx, "after suffix release");
+        for i in (0..count).rev() {
+            z.free_frame(start + i);
+        }
+        audit_ok(&z, ctx, "after coalescing suffix");
+    }
     let f = z.alloc_contiguous(5).expect("alloc_contiguous(5)");
     audit_ok(&z, ctx, "post-alloc");
 
@@ -577,4 +583,83 @@ fn test_alloc_distinct_aligned(ctx: &mut TestContext) {
     }
     audit_ok(&z, ctx, "post-cleanup");
     release_run(start, n);
+}
+
+fn test_split_merge_bitmap_ownership(ctx: &mut TestContext) {
+    let (start, n) = acquire_run(128).expect("bitmap test region");
+    let mut z = build_zone(start, n);
+    let reserved = start + 33;
+    z.reserve_frame(reserved);
+    let block = z.alloc_pages(5).expect("32 pages");
+    let tail = z.alloc_contiguous(13).expect("13 pages");
+    let owned = |f| f == reserved || (block..block + 32).contains(&f);
+    ctx.expect_true(
+        (start..start + n).all(|f| z.is_used(f) == (owned(f) || (tail..tail + 13).contains(&f))),
+        "only allocated and reserved frames marked used",
+    );
+    for i in (0..13).step_by(2).chain((1..13).step_by(2)) {
+        z.free_frame(tail + i);
+    }
+    ctx.expect_true(
+        (start..start + n).all(|f| z.is_used(f) == owned(f)),
+        "partial-block coalescing preserves neighbouring owners",
+    );
+    z.free_pages(block, 5);
+    z.free_frame(reserved);
+    ctx.expect_true((start..start + n).all(|f| !z.is_used(f)), "merged region is free");
+    audit_ok(&z, ctx, "mixed split and merge");
+    release_run(start, n);
+}
+
+fn test_sparse_index(ctx: &mut TestContext) {
+    use crate::memory::buddy::MAX_FRAMES;
+
+    // Cross word and summary boundaries at every index level. Insert
+    // backwards, reserve interior entries, then check lowest-first lookup.
+    let mut z = Box::new(BuddyZone::new());
+    let blocks = [
+        0, 1, 63, 64, 65, 4095, 4096, 4097, 131071, 131072, 131073, MAX_FRAMES - 1,
+    ];
+    for &frame in blocks.iter().rev() {
+        z.add_free_region(frame, frame + 1);
+    }
+    for frame in [64, 4096, 131072] {
+        z.reserve_frame(frame);
+    }
+    audit_ok(&z, ctx, "sparse index after reserve");
+    let ordered = blocks.iter().all(|&frame| {
+        if matches!(frame, 64 | 4096 | 131072) {
+            z.is_used(frame)
+        } else {
+            z.alloc_frame() == Some(frame)
+        }
+    });
+    ctx.expect_true(ordered && z.alloc_frame().is_none(), "ascending sparse frames across all levels");
+    for frame in blocks {
+        z.free_frame(frame);
+    }
+    ctx.expect_eq(z.free_frames, blocks.len(), "full sparse run returned");
+    audit_ok(&z, ctx, "sparse index after merging");
+}
+
+fn test_compound_invalid_free(ctx: &mut TestContext) {
+    let mut z = build_zone(0, 64);
+    let frame = z.alloc_pages(4).expect("16 page compound allocation");
+    z.free_frame(frame + 1);
+    z.free_frame(frame + 2);
+    z.free_pages(frame + 8, 3);
+    z.free_pages(frame, 0);
+    z.free_pages(frame, 5);
+    ctx.expect_true(
+        z.free_frames == 48 && (frame..frame + 16).all(|f| z.is_used(f)),
+        "partial and incorrectly sized compound frees leave the allocation intact",
+    );
+    z.free_frame(frame);
+    ctx.expect_eq(z.free_frames, 64, "compound head releases the full block");
+    let base = z.alloc_contiguous(15).expect("individually freeable allocation");
+    for offset in (0..15).rev() {
+        z.free_frame(base + offset);
+    }
+    ctx.expect_eq(z.free_frames, 64, "compound tags cleared before reuse");
+    audit_ok(&z, ctx, "compound cleanup");
 }

@@ -20,6 +20,8 @@ pub type NodeId = usize;
 
 pub struct Dom {
     pub nodes: Vec<DomNode>,
+    /// The HTML doctype precedes the root and has no layout box.
+    pub has_doctype: bool,
 }
 
 pub struct DomNode {
@@ -30,6 +32,7 @@ pub struct DomNode {
 
 pub enum NodeType {
     Element { tag: Tag, attrs: Vec<Attr> },
+    Comment(String),
     Text(String),
 }
 
@@ -576,7 +579,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: Vec::new() }
+        Dom { nodes: Vec::new(), has_doctype: false }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.
@@ -616,7 +619,7 @@ impl Dom {
                 }
                 None
             }
-            NodeType::Text(_) => None,
+            NodeType::Text(_) | NodeType::Comment(_) => None,
         }
     }
 
@@ -624,7 +627,7 @@ impl Dom {
     pub fn tag(&self, id: NodeId) -> Option<Tag> {
         match &self.nodes[id].node_type {
             NodeType::Element { tag, .. } => Some(*tag),
-            NodeType::Text(_) => None,
+            NodeType::Text(_) | NodeType::Comment(_) => None,
         }
     }
 
@@ -634,7 +637,7 @@ impl Dom {
                 .iter()
                 .find(|a| a.name == "\x00")
                 .map(|a| a.value.as_str()),
-            NodeType::Text(_) => None,
+            NodeType::Text(_) | NodeType::Comment(_) => None,
         }
     }
 
@@ -648,7 +651,7 @@ impl Dom {
                     .map(|raw| raw.eq_ignore_ascii_case(name))
                     .unwrap_or(false)
             }
-            NodeType::Text(_) => false,
+            NodeType::Text(_) | NodeType::Comment(_) => false,
         }
     }
 
@@ -657,6 +660,12 @@ impl Dom {
     /// Prefers modern sources such as `<picture><source srcset>`, `srcset`,
     /// and common lazy-loading attributes before falling back to `src`.
     pub fn image_url(&self, id: NodeId) -> Option<String> {
+        self.image_source(id).map(|src| String::from(src.url))
+    }
+
+    /// Keep the selected density beside the URL. The same decoded bitmap
+    /// can have different intrinsic sizes in two different image elements.
+    pub(crate) fn image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
         if self.tag(id) != Some(Tag::Img) && !self.has_tag_name(id, "a-img") {
             return None;
         }
@@ -678,7 +687,7 @@ impl Dom {
                     if let Some(srcset) =
                         first_non_empty_non_data_attr(self, child_id, &["srcset", "data-srcset"])
                     {
-                        if let Some(candidate) = pick_srcset_candidate(srcset) {
+                        if let Some(candidate) = pick_srcset_candidate(srcset, None) {
                             return Some(candidate);
                         }
                     }
@@ -695,7 +704,7 @@ impl Dom {
                             "src",
                         ],
                     ) {
-                        return Some(String::from(src));
+                        return Some(ImageSource::normal(src));
                     }
                 }
             }
@@ -704,7 +713,9 @@ impl Dom {
         if let Some(srcset) =
             first_non_empty_non_data_attr(self, id, &["srcset", "data-srcset", "data-lazy-srcset"])
         {
-            if let Some(candidate) = pick_srcset_candidate(srcset) {
+            let fallback = first_non_empty_non_data_attr(self, id, &["src"])
+                .filter(|url| supports_image_url(url) && self.attr(id, "srcset").is_some());
+            if let Some(candidate) = pick_srcset_candidate(srcset, fallback) {
                 return Some(candidate);
             }
         }
@@ -724,7 +735,7 @@ impl Dom {
                 "data-image",
             ],
         ) {
-            return Some(String::from(src));
+            return Some(ImageSource::normal(src));
         }
 
         first_non_empty_attr(
@@ -742,11 +753,14 @@ impl Dom {
                 "data-image",
             ],
         )
-        .map(String::from)
+        .map(ImageSource::normal)
     }
 
     /// Recursively collect all descendant text into a single `String`.
     pub fn text_content(&self, id: NodeId) -> String {
+        if let NodeType::Comment(text) = &self.nodes[id].node_type {
+            return text.clone();
+        }
         let mut out = String::new();
         self.collect_text(id, &mut out);
         out
@@ -829,17 +843,41 @@ impl Dom {
         if id >= self.nodes.len() {
             return;
         }
-        // Clear existing children.
-        self.nodes[id].children.clear();
+        if let NodeType::Text(data) | NodeType::Comment(data) = &mut self.nodes[id].node_type {
+            *data = String::from(text);
+            return;
+        }
+        for old in core::mem::take(&mut self.nodes[id].children) {
+            self.nodes[old].parent = None;
+        }
         // Add text node if non-empty.
         if !text.is_empty() {
             let _text_id = self.add_node(NodeType::Text(String::from(text)), Some(id));
         }
     }
 
+    /// Reparenting an ancestor under its descendant creates a cycle that
+    /// would leave CSS ancestry matching and layout unable to terminate.
+    fn can_insert(&self, parent: NodeId, child: NodeId) -> bool {
+        if child >= self.nodes.len() {
+            return false;
+        }
+        let mut current = parent;
+        for _ in 0..self.nodes.len() {
+            if current == child || current >= self.nodes.len() {
+                return false;
+            }
+            match self.nodes[current].parent {
+                Some(ancestor) => current = ancestor,
+                None => return true,
+            }
+        }
+        false
+    }
+
     /// Move a child node under a new parent (appended at end).
     pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
-        if parent >= self.nodes.len() || child >= self.nodes.len() {
+        if !self.can_insert(parent, child) {
             return;
         }
         // Remove from old parent.
@@ -854,7 +892,7 @@ impl Dom {
 
     /// Remove a child from a parent.
     pub fn remove_child(&mut self, parent: NodeId, child: NodeId) {
-        if parent >= self.nodes.len() || child >= self.nodes.len() {
+        if self.nodes.get(child).and_then(|n| n.parent) != Some(parent) {
             return;
         }
         self.nodes[parent].children.retain(|&c| c != child);
@@ -863,7 +901,7 @@ impl Dom {
 
     /// Insert new_child before ref_child under parent.
     pub fn insert_before(&mut self, parent: NodeId, new_child: NodeId, ref_child: NodeId) {
-        if parent >= self.nodes.len() || new_child >= self.nodes.len() {
+        if new_child == ref_child || !self.can_insert(parent, new_child) {
             return;
         }
         // Remove from old parent.
@@ -902,6 +940,7 @@ impl Dom {
     fn deep_copy_node(&mut self, parent_id: NodeId, src: &Dom, src_id: NodeId) {
         let src_node = &src.nodes[src_id];
         let new_type = match &src_node.node_type {
+            NodeType::Comment(t) => NodeType::Comment(t.clone()),
             NodeType::Text(t) => NodeType::Text(t.clone()),
             NodeType::Element { tag, attrs } => NodeType::Element {
                 tag: *tag,
@@ -926,6 +965,7 @@ impl Dom {
 
     fn collect_text(&self, id: NodeId, out: &mut String) {
         match &self.nodes[id].node_type {
+            NodeType::Comment(_) => {}
             NodeType::Text(s) => out.push_str(s),
             NodeType::Element { tag, .. } => {
                 // SVG inner markup is stored as raw text by the HTML parser
@@ -946,6 +986,7 @@ impl Dom {
 
     fn collect_visible_text(&self, id: NodeId, out: &mut String) {
         match &self.nodes[id].node_type {
+            NodeType::Comment(_) => {}
             NodeType::Text(s) => out.push_str(s),
             NodeType::Element { tag, .. } => {
                 if matches!(tag, Tag::Svg | Tag::Style | Tag::Script | Tag::Template) {
@@ -985,62 +1026,85 @@ fn first_non_empty_non_data_attr<'a>(dom: &'a Dom, id: NodeId, names: &[&str]) -
     None
 }
 
-fn pick_srcset_candidate(srcset: &str) -> Option<String> {
-    let mut best_url: Option<&str> = None;
-    let mut best_score: i32 = -1;
+#[derive(Clone, Copy)]
+pub(crate) struct ImageSource<'a> {
+    pub url: &'a str,
+    density: i32,
+}
 
-    for candidate in split_srcset_candidates(srcset) {
-        let candidate = candidate.trim();
-        if candidate.is_empty() {
-            continue;
-        }
-        let mut parts = candidate.split_ascii_whitespace();
-        let url = match parts.next() {
-            Some(url) if !url.is_empty() => url,
-            _ => continue,
-        };
-        if !supports_image_url(url) {
-            continue;
-        }
-        let descriptor = parts.next().unwrap_or("");
-        let score = if let Some(width) = descriptor.strip_suffix('w') {
-            parse_positive_int(width).unwrap_or(1)
-        } else if let Some(scale) = descriptor.strip_suffix('x') {
-            parse_density_score(scale).unwrap_or(1)
+impl<'a> ImageSource<'a> {
+    fn normal(url: &'a str) -> Self {
+        Self { url, density: 1000 }
+    }
+
+    pub fn css_px(self, pixels: u32) -> i32 {
+        let d = self.density as i64;
+        ((pixels as i64 * 1000 + d / 2) / d).clamp(1, 65535) as i32
+    }
+}
+
+/// Surf currently exposes devicePixelRatio = 1. Prefer the least density
+/// that meets that ratio, otherwise the highest available below it.
+pub(crate) fn density_rank(density: i32) -> (bool, i32) {
+    (density < 1000, (density - 1000).abs())
+}
+
+fn pick_srcset_candidate<'a>(
+    mut srcset: &'a str,
+    fallback: Option<&'a str>,
+) -> Option<ImageSource<'a>> {
+    let mut best: Option<ImageSource> = None;
+    let mut widest = 0;
+    while !srcset.is_empty() {
+        srcset = srcset.trim_start_matches(|c: char| c == ',' || c.is_ascii_whitespace());
+        // URL tokens may contain commas. Only discard a trailing comma
+        // or consume one after the descriptor. This also handles "1x,b 2x".
+        let end = srcset
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(srcset.len());
+        let token = &srcset[..end];
+        srcset = &srcset[end..];
+        let url = token.trim_end_matches(',');
+        let desc = if token.len() != url.len() {
+            ""
         } else {
-            1
+            let (desc, rest) = srcset.split_once(',').unwrap_or((srcset, ""));
+            srcset = rest;
+            desc.trim()
         };
-        if score >= best_score {
-            best_score = score;
-            best_url = Some(url);
-        }
-    }
-
-    best_url.map(String::from)
-}
-
-fn split_srcset_candidates(srcset: &str) -> Vec<&str> {
-    let mut candidates = Vec::new();
-    let mut start = 0usize;
-    let bytes = srcset.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b',' && bytes.get(i + 1).is_some_and(|b| b.is_ascii_whitespace()) {
-            candidates.push(&srcset[start..i]);
-            i += 1;
-            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            start = i;
+        if url.is_empty() || !supports_image_url(url) {
             continue;
         }
-        i += 1;
+        if let Some(width) = desc.strip_suffix('w').and_then(parse_positive_int) {
+            // Width lists retain the existing largest-source policy until
+            // layout can supply a source size from the sizes attribute.
+            if width > widest {
+                best = Some(ImageSource::normal(url));
+                widest = width;
+            }
+        } else if widest == 0 {
+            let density = match desc {
+                "" => 1000,
+                _ => match desc.strip_suffix('x').and_then(parse_density_score) {
+                    Some(d) => d,
+                    None => continue,
+                },
+            };
+            if best.is_none_or(|b| density_rank(density) < density_rank(b.density)) {
+                best = Some(ImageSource { url, density });
+            }
+        }
     }
-    candidates.push(&srcset[start..]);
-    candidates
+    // HTML treats an ordinary src as implicit 1x for a density list.
+    if widest == 0 && best.is_some_and(|b| b.density != 1000) {
+        if let Some(url) = fallback {
+            return Some(ImageSource::normal(url));
+        }
+    }
+    best
 }
 
-fn supports_image_mime(mime: &str) -> bool {
+pub(crate) fn supports_image_mime(mime: &str) -> bool {
     let mime = mime.trim();
     mime.is_empty()
         || mime.eq_ignore_ascii_case("image/png")
@@ -1054,7 +1118,7 @@ fn supports_image_mime(mime: &str) -> bool {
         || mime.eq_ignore_ascii_case("image/svg+xml")
 }
 
-fn supports_image_url(url: &str) -> bool {
+pub(crate) fn supports_image_url(url: &str) -> bool {
     let base = url.split('?').next().unwrap_or(url);
     let base = base.split('#').next().unwrap_or(base);
     let lower = base.as_bytes();
@@ -1100,7 +1164,7 @@ fn parse_positive_int(s: &str) -> Option<i32> {
     }
 }
 
-fn parse_density_score(s: &str) -> Option<i32> {
+pub(crate) fn parse_density_score(s: &str) -> Option<i32> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -1125,7 +1189,10 @@ fn parse_density_score(s: &str) -> Option<i32> {
             _ => return None,
         }
     }
-    Some(whole.saturating_mul(1000) + frac.saturating_mul(1000 / frac_div.max(1)))
+    let density = whole
+        .saturating_mul(1000)
+        .saturating_add(frac * (1000 / frac_div));
+    (density > 0).then_some(density)
 }
 
 // ---------------------------------------------------------------------------
@@ -1509,6 +1576,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reparenting_preserves_the_tree_and_detaches_old_children() {
+        let mut dom = Dom::new();
+        let root = dom.add_node(NodeType::Element { tag: Tag::Div, attrs: Vec::new() }, None);
+        let child = dom.add_node(NodeType::Element { tag: Tag::P, attrs: Vec::new() }, Some(root));
+        let leaf = dom.add_node(NodeType::Text(String::from("a")), Some(child));
+        dom.append_child(child, root);
+        dom.insert_before(child, root, leaf);
+        dom.append_child(root, root);
+        dom.remove_child(root, leaf);
+        assert!(dom.nodes[root].parent.is_none());
+        assert_eq!(dom.nodes[leaf].parent, Some(child));
+        dom.set_text(leaf, "b");
+        assert_eq!(dom.text_content(root), "b");
+        dom.set_text(child, "c");
+        assert!(dom.nodes[leaf].parent.is_none());
+        assert_eq!(dom.text_content(root), "c");
+    }
+
+    #[test]
     fn has_tag_name_matches_builtin_and_custom_elements() {
         let dom = crate::html::parse(r#"<script id="s">1</script><a-img src="/x.png"></a-img>"#);
         let script_id = dom
@@ -1542,9 +1628,29 @@ mod tests {
         let srcset = "https://images.bild.de/article/hash,fc63157?w=320 320w, https://images.bild.de/article/hash,abc123?w=992 992w";
 
         assert_eq!(
-            pick_srcset_candidate(srcset).as_deref(),
+            pick_srcset_candidate(srcset, None).map(|src| src.url),
             Some("https://images.bild.de/article/hash,abc123?w=992")
         );
+    }
+
+    #[test]
+    fn density_list_uses_device_ratio_and_implicit_src() {
+        for (srcset, fallback, expected) in [
+            ("hi.png 2x", Some("fallback.png"), "fallback.png"),
+            (
+                "hi.png 2x, regular.png 1x",
+                Some("fallback.png"),
+                "regular.png",
+            ),
+            ("a.png 0.3x,b.png .6x", None, "b.png"),
+            ("a.png 3x,b.png 1.5x,c.png 0.5x", None, "b.png"),
+            ("bad.png 0x, middle.png 1.5x, ok.png", None, "ok.png"),
+            ("a.png 1x, b.png 1x", None, "a.png"),
+            ("a.avif 1x, b.png 2x", None, "b.png"),
+        ] {
+            let sel = pick_srcset_candidate(srcset, fallback).unwrap();
+            assert_eq!(sel.url, expected);
+        }
     }
 
     #[test]

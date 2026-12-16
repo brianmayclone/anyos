@@ -463,9 +463,7 @@ impl Driver for SerialDriver {
         Err(DriverError::NotSupported)
     }
     fn write(&self, _offset: usize, buf: &[u8]) -> Result<usize, DriverError> {
-        for &b in buf {
-            crate::drivers::serial::write_byte(b);
-        }
+        crate::drivers::serial::write_bytes(buf);
         Ok(buf.len())
     }
     fn ioctl(&mut self, _cmd: u32, _arg: u32) -> Result<u32, DriverError> {

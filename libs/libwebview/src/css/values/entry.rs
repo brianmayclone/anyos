@@ -54,7 +54,7 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
         }
     }
 
-    if let Some(v) = try_parse_dimension(s) {
+    if let Some(v) = property_dimension(property, s) {
         return v;
     }
 

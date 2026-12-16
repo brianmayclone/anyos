@@ -156,16 +156,10 @@ fn main() {
         }
     }
 
-    // CPU count (cmd=2)
-    let mut cpu_buf = [0u8; 4];
-    let mut cpus: u32 = 0;
-    if anyos_std::sys::sysinfo(2, &mut cpu_buf) == 0 {
-        cpus = u32::from_le_bytes([cpu_buf[0], cpu_buf[1], cpu_buf[2], cpu_buf[3]]);
-    }
+    let cpus = anyos_std::sys::cpu_count();
 
-    // Process/thread count (cmd=1)
-    let mut thread_buf = [0u8; 80 * 64];
-    let thread_ret = anyos_std::sys::sysinfo(1, &mut thread_buf);
+    // cmd 1 returns the total even when no records are requested.
+    let thread_ret = anyos_std::sys::sysinfo(1, &mut []);
     let threads = if thread_ret != u32::MAX {
         thread_ret
     } else {

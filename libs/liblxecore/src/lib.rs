@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+mod index;
 pub mod config;
 pub mod model;
 

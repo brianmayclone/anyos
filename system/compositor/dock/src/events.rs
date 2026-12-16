@@ -4,7 +4,7 @@ use alloc::string::String;
 
 /// System thread names that should NOT appear in the dock.
 pub const SYSTEM_NAMES: &[&str] = &[
-    "compositor", "dock", "cpu_monitor", "init", "netmon", "audiomon", "inputmon", "compositor/gpu",
+    "compositor", "dock", "cpu_monitor", "init", "netmon", "btmon", "audiomon", "inputmon", "compositor/gpu",
 ];
 
 /// Processes that should never be shown in the dock, even if they open a window.

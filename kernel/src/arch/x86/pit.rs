@@ -234,7 +234,7 @@ pub fn delay_ms(ms: u32) {
 /// Does NOT call the scheduler — LAPIC timer handles scheduling separately.
 pub fn irq_handler(_irq: u8) {
     tick();
-    crate::drivers::boot_console::tick_spinner();
+    crate::drivers::boot_console::tick_spinner_irq();
     crate::drivers::input::keyboard::tick();
     crate::drivers::textcon::tick_blink();
 }
@@ -243,7 +243,7 @@ pub fn irq_handler(_irq: u8) {
 /// In legacy PIC mode, the PIT is the only periodic interrupt source.
 pub fn irq_handler_with_schedule(_irq: u8) {
     tick();
-    crate::drivers::boot_console::tick_spinner();
+    crate::drivers::boot_console::tick_spinner_irq();
     crate::drivers::input::keyboard::tick();
     crate::drivers::textcon::tick_blink();
     crate::task::scheduler::schedule_tick();

@@ -24,7 +24,7 @@ pub(crate) fn handle_system_events(_compositor_channel: u32, sys_sub: u32) -> bo
         } else if sys_buf[0] == 0x0040 {
             let new_w = sys_buf[1];
             let new_h = sys_buf[2];
-            desktop.handle_resolution_change(new_w, new_h);
+            desktop.handle_resolution_change();
             release_lock();
             config::save_resolution(new_w, new_h);
         } else {

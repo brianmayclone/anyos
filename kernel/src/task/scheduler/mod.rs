@@ -1,8 +1,8 @@
 //! Mach-style preemptive scheduler with per-CPU multi-level priority queues.
 //!
 //! 128 priority levels (0–127, higher = more important) with O(1) bitmap-indexed
-//! thread selection. Each CPU maintains its own set of priority queues. Idle CPUs
-//! steal work from the busiest CPU. Lazy FPU/SSE/AVX switching via CR0.TS avoids
+//! priority lookup. Idle CPUs steal movable work from per-CPU ready queues,
+//! trying the busiest CPU first. Lazy FPU/SSE/AVX switching via CR0.TS avoids
 //! saving/restoring XSAVE state (832 bytes with AVX) on every context switch —
 //! only threads that actually use FPU/SSE/AVX pay the cost.
 //!
@@ -10,12 +10,11 @@
 //!
 //! 1. `SCHEDULER`           — global scheduler state, thread list, run queues
 //! 2. `DEFERRED_PD_DESTROY` — deferred page directory destruction queue
-//! 3. `DEFERRED_THREAD_CLEANUP` — deferred fault-exit resource cleanup
-//! 4. `SHARED_REGIONS`      — IPC shared memory regions (ipc/shared_memory.rs)
-//! 5. `VMA_REGISTRY`        — per-process virtual memory area tracking
-//! 6. `VFS`                 — virtual filesystem layer
-//! 7. `ALLOCATOR`           — physical frame allocator
-//! 8. `HEAP_ALLOCATOR`      — kernel heap (acquired implicitly by alloc/dealloc)
+//! 3. `SHARED_REGIONS`      — IPC shared memory regions (ipc/shared_memory.rs)
+//! 4. `VMA_REGISTRY`        — per-process virtual memory area tracking
+//! 5. `VFS`                 — virtual filesystem layer
+//! 6. `ALLOCATOR`           — physical frame allocator
+//! 7. `HEAP_ALLOCATOR`      — kernel heap (acquired implicitly by alloc/dealloc)
 //!
 //! **Rules:**
 //! - NEVER allocate (Box, Vec, etc.) while holding SCHEDULER — this acquires
@@ -28,6 +27,7 @@
 
 // --- Submodules ---
 mod accessors;
+pub(crate) mod cascade;
 mod debug_trace;
 mod deferred;
 mod diagnostics;
@@ -38,6 +38,8 @@ mod lifecycle;
 mod perm;
 mod priority;
 mod run_queue;
+#[cfg(feature = "kunit")]
+pub(crate) mod scheduling_tests;
 mod signals;
 mod spawn;
 mod thread_config;
@@ -67,7 +69,7 @@ use crate::task::context::CpuContext;
 use crate::task::thread::{Thread, ThreadState};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
-use deferred::{process_deferred_thread_cleanup, DEFERRED_PD_DESTROY, DEFERRED_THREAD_CLEANUP};
+use deferred::{process_deferred_thread_cleanup, DEFERRED_PD_DESTROY};
 use run_queue::RunQueue;
 
 pub(super) static THREAD_CACHE: Spinlock<KmemCache> = Spinlock::new(KmemCache::new(
@@ -149,6 +151,38 @@ static PER_CPU_CURRENT_TID: [AtomicU32; MAX_CPUS] = {
     const INIT: AtomicU32 = AtomicU32::new(0);
     [INIT; MAX_CPUS]
 };
+
+// The request belongs to a thread. Cache only the bits for current CPUs so
+// the normal syscall/IRQ return needs no scheduler lock. A kernel continuation
+// can block, resume and migrate before it reaches a safe return boundary.
+#[cfg(target_arch = "x86_64")]
+static RETIRE_USER_CPUS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn stop_retired_user_thread() {
+    let mask = RETIRE_USER_CPUS.load(Ordering::Acquire);
+    if mask == 0 || mask & (1 << crate::arch::hal::cpu_id()) == 0 {
+        return;
+    }
+    // This is a safe boundary, outside any syscall or page-fault locks.
+    // Recheck the actual thread under the lock in case we migrated.
+    let requested = {
+        let guard = SCHEDULER.lock();
+        let cpu = crate::arch::hal::cpu_id();
+        guard.as_ref().is_some_and(|s| s.current_idx(cpu)
+            .is_some_and(|i| s.threads[i].linux_retire_requested))
+    };
+    if requested {
+        // All callers are at a user boundary, including the end of an IRQ
+        // after EOI. The last descriptor close may need completion IRQs.
+        crate::arch::hal::enable_interrupts();
+        exit_current(0);
+        loop {
+            schedule();
+        }
+    }
+}
 
 /// True when the current thread on this CPU is a user process.
 static PER_CPU_IS_USER: [AtomicBool; MAX_CPUS] = {
@@ -349,8 +383,8 @@ static DEFERRED_WAKE_OVERFLOW: AtomicBool = AtomicBool::new(false);
 /// reliance on the target CPU's next timer tick to notice the woken thread —
 /// the timer-tick wake backstop added up to ~1 ms latency to I/O-completion
 /// wakes that fell back to the deferred path under lock contention.
-static PER_CPU_PENDING_KICKS: [AtomicU32; MAX_CPUS] = {
-    const INIT: AtomicU32 = AtomicU32::new(0);
+static PER_CPU_PENDING_KICKS: [AtomicU64; MAX_CPUS] = {
+    const INIT: AtomicU64 = AtomicU64::new(0);
     [INIT; MAX_CPUS]
 };
 
@@ -361,11 +395,11 @@ static PER_CPU_PENDING_KICKS: [AtomicU32; MAX_CPUS] = {
 /// already scheduling.
 #[inline]
 fn flush_pending_kicks(cpu_id: usize) {
-    if cpu_id >= MAX_CPUS {
+    if cpu_id >= MAX_CPUS || PER_CPU_PENDING_KICKS[cpu_id].load(Ordering::Relaxed) == 0 {
         return;
     }
     let mut mask = PER_CPU_PENDING_KICKS[cpu_id].swap(0, Ordering::AcqRel);
-    mask &= !(1u32 << cpu_id);
+    mask &= !(1u64 << cpu_id);
     #[cfg(target_arch = "x86_64")]
     while mask != 0 {
         let target = mask.trailing_zeros() as usize;
@@ -382,16 +416,16 @@ fn flush_pending_kicks(cpu_id: usize) {
 #[inline]
 fn record_pending_kick(cpu_id: usize, target: Option<usize>) {
     if let Some(t) = target {
-        if cpu_id < MAX_CPUS && t < MAX_CPUS {
-            PER_CPU_PENDING_KICKS[cpu_id].fetch_or(1u32 << t, Ordering::Relaxed);
+        if cpu_id < MAX_CPUS && t < MAX_CPUS && cpu_id != t {
+            PER_CPU_PENDING_KICKS[cpu_id].fetch_or(1u64 << t, Ordering::Relaxed);
         }
     }
 }
 
-/// Number of pending deferred wakes. The timer drain loop skips the
-/// 256-slot scan entirely when this is zero, reducing SCHEDULER lock
-/// hold time from ~256 atomic ops to a single Relaxed load per tick.
-static DEFERRED_WAKE_PENDING: AtomicU32 = AtomicU32::new(0);
+/// Published after a producer fills a slot. The single consumer under
+/// SCHEDULER clears this *before* scanning, so concurrent enqueues either
+/// participate in this drain or leave the next drain armed.
+static DEFERRED_WAKE_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Next PIT tick at which the deferred maintenance thread should audit saved
 /// contexts. Keeping this out of schedule_inner avoids a global thread scan in
@@ -443,7 +477,7 @@ fn kick_remote_drain() {
 }
 
 /// Enqueue a TID for deferred wake (called from IRQ context, lock-free).
-/// Uses circular overwrite when all slots are occupied for fairer eviction.
+/// Saturation requests an event-waiter scan without evicting queued TIDs.
 pub fn deferred_wake(tid: u32) {
     for slot in &DEFERRED_WAKE_TIDS {
         // Try to claim an empty slot (0 → tid).
@@ -451,7 +485,7 @@ pub fn deferred_wake(tid: u32) {
             .compare_exchange(0, tid, Ordering::Release, Ordering::Relaxed)
             .is_ok()
         {
-            DEFERRED_WAKE_PENDING.fetch_add(1, Ordering::Relaxed);
+            DEFERRED_WAKE_PENDING.store(true, Ordering::Release);
             kick_remote_drain();
             return;
         }
@@ -900,29 +934,6 @@ extern "C" fn idle_thread_entry() {
 
 impl Scheduler {
     #[inline]
-    fn idle_thread_name(cpu: usize) -> &'static str {
-        match cpu {
-            0 => "idle/0",
-            1 => "idle/1",
-            2 => "idle/2",
-            3 => "idle/3",
-            4 => "idle/4",
-            5 => "idle/5",
-            6 => "idle/6",
-            7 => "idle/7",
-            8 => "idle/8",
-            9 => "idle/9",
-            10 => "idle/10",
-            11 => "idle/11",
-            12 => "idle/12",
-            13 => "idle/13",
-            14 => "idle/14",
-            15 => "idle/15",
-            _ => "idle/?",
-        }
-    }
-
-    #[inline]
     fn has_pinned_kernel_continuation(&self, idx: usize) -> bool {
         let t = &self.threads[idx];
         let pc = t.context.get_pc();
@@ -945,9 +956,16 @@ impl Scheduler {
     }
 
     #[inline]
-    fn needs_inflight_continuation_pin(&self, idx: usize) -> bool {
-        let t = &self.threads[idx];
-        t.is_user && t.state == ThreadState::Blocked && t.context.save_complete == 0
+    fn context_saved(&self, idx: usize) -> bool {
+        Self::thread_context_saved(&self.threads[idx])
+    }
+
+    fn thread_context_saved(thread: &Thread) -> bool {
+        // The aligned u64 is written outside SCHEDULER by assembly using a
+        // release store (x86 TSO or ARM64 dmb ishst + str). All Rust-side
+        // updates hold SCHEDULER, which also keeps the context alive here.
+        let flag = core::ptr::addr_of!(thread.context.save_complete);
+        unsafe { AtomicU64::from_ptr(flag.cast_mut()).load(Ordering::Acquire) == 1 }
     }
 
     fn new() -> Self {
@@ -1069,7 +1087,18 @@ impl Scheduler {
             );
             0
         };
-        let wanted_name = Self::idle_thread_name(cpu_id);
+        // CPU indices fit in two digits. Keep this path allocation-free
+        // even during idle-thread recovery under the scheduler lock.
+        let mut name = *b"idle/00";
+        let len = if cpu_id < 10 {
+            name[5] += cpu_id as u8;
+            6
+        } else {
+            name[5] += (cpu_id / 10) as u8;
+            name[6] += (cpu_id % 10) as u8;
+            7
+        };
+        let wanted_name = core::str::from_utf8(&name[..len]).unwrap();
         let old_tid = self.idle_tid[cpu_id];
         if old_tid != 0 {
             if let Some(idx) = self.find_idx(old_tid) {
@@ -1107,19 +1136,11 @@ impl Scheduler {
             }
         }
 
-        let mut thread = match Thread::new(idle_thread_entry, 0, wanted_name) {
+        let mut thread = match Thread::new_idle(idle_thread_entry, wanted_name) {
             Some(thread) => thread,
             None => {
-                crate::serial_println!(
-                    "FATAL: failed to allocate idle thread '{}' kernel stack",
-                    wanted_name
-                );
-                if let Some(idx) = self.threads.iter().position(|t| t.is_idle) {
-                    return idx;
-                }
-                loop {
-                    crate::arch::hal::halt();
-                }
+                // Reusing a different CPU's idle stack would corrupt both.
+                panic!("failed to allocate idle thread '{}' kernel stack", wanted_name);
             }
         };
         thread.is_idle = true;
@@ -1133,16 +1154,8 @@ impl Scheduler {
             Some(thread) => thread,
             None => {
                 self.idle_tid[cpu_id] = 0;
-                crate::serial_println!(
-                    "FATAL: failed to allocate idle thread '{}' object",
-                    wanted_name
-                );
-                if let Some(idx) = self.threads.iter().position(|t| t.is_idle) {
-                    return idx;
-                }
-                loop {
-                    crate::arch::hal::halt();
-                }
+                // Reusing a different CPU's idle stack would corrupt both.
+                panic!("failed to allocate idle thread '{}' object", wanted_name);
             }
         };
         self.threads.push(thread);
@@ -1169,9 +1182,9 @@ impl Scheduler {
     fn audit_context_integrity_once(&self) -> Option<ContextAuditDiag> {
         use crate::task::context::CANARY_MAGIC;
 
-        for thread in self.threads.iter() {
+        for (idx, thread) in self.threads.iter().enumerate() {
             let t = thread.as_ref();
-            if t.context.save_complete != 1 || t.state == ThreadState::Running || t.is_idle {
+            if t.state == ThreadState::Running || t.is_idle || !self.context_saved(idx) {
                 continue;
             }
 
@@ -1259,26 +1272,24 @@ impl Scheduler {
             if t.is_idle || self.is_idle_tid(t.tid) || t.critical || t.affinity_cpu != busiest_cpu {
                 continue;
             }
-            match t.state.get() {
-                ThreadState::Ready | ThreadState::Running => {
-                    if victim_idx.is_none() || t.priority <= victim_pri {
-                        victim_idx = Some(idx);
-                        victim_pri = t.priority;
-                    }
-                }
-                _ => {}
+            if t.state == ThreadState::Ready && t.priority <= victim_pri && !self.migration_pinned(idx) {
+                victim_idx = Some(idx);
+                victim_pri = t.priority;
             }
         }
 
         if let Some(idx) = victim_idx {
+            #[cfg(target_arch = "x86_64")]
+            if crate::memory::numa::node_count() > 1 {
+                lightest_cpu = Self::choose_lightest(n_cpus, 0, Some(busiest_cpu), |cpu| {
+                    aff_count[cpu] as usize
+                });
+            }
             let tid = self.threads[idx].tid;
             let priority = self.threads[idx].priority;
-            let was_ready = self.threads[idx].state == ThreadState::Ready;
             self.threads[idx].affinity_cpu = lightest_cpu;
-            if was_ready {
-                self.remove_from_all_queues(tid);
-                self.per_cpu[lightest_cpu].run_queue.enqueue(tid, priority);
-            }
+            self.remove_from_all_queues(tid);
+            self.per_cpu[lightest_cpu].run_queue.enqueue(tid, priority);
         }
     }
 
@@ -1286,6 +1297,7 @@ impl Scheduler {
     /// earliest remaining sleep deadline for future timer ticks.
     fn wake_expired_sleepers(&mut self, current_tick: u32) {
         let mut next_sleep: Option<u32> = None;
+        let cpu = get_cpu_id();
 
         for idx in 0..self.threads.len() {
             if self.threads[idx].state != ThreadState::Blocked {
@@ -1304,6 +1316,9 @@ impl Scheduler {
                 self.threads[idx].state.set(ThreadState::Ready);
                 self.threads[idx].wake_at_tick = None;
                 self.adopt_affinity_if_movable(idx, target_cpu);
+                if target_cpu != cpu && self.per_cpu[target_cpu].run_queue.is_empty() {
+                    record_pending_kick(cpu, Some(target_cpu));
+                }
                 self.per_cpu[target_cpu].run_queue.enqueue(tid, pri);
             } else if next_sleep
                 .map(|current_next| timer_tick_before(wake_tick, current_next))
@@ -1318,7 +1333,7 @@ impl Scheduler {
 
     #[inline]
     fn migration_pinned(&self, idx: usize) -> bool {
-        self.has_pinned_kernel_continuation(idx) || self.needs_inflight_continuation_pin(idx)
+        !self.context_saved(idx) || self.has_pinned_kernel_continuation(idx)
     }
 
     /// Ready queue depth plus the non-idle thread currently executing there.
@@ -1328,44 +1343,68 @@ impl Scheduler {
     /// could stack more CPU-bound work onto it while another core slept.
     #[inline]
     fn effective_cpu_load(&self, cpu: usize) -> usize {
-        if cpu >= self.num_cpus() {
-            return usize::MAX / 2;
-        }
+        // All callers already bounded cpu by num_cpus().
         let mut load = self.per_cpu[cpu].run_queue.total_count();
-        if let Some(tid) = self.per_cpu[cpu].current_tid {
-            if let Some(idx) = self.find_idx(tid) {
-                if !self.threads[idx].is_idle
-                    && !self.is_idle_tid(tid)
-                    && self.threads[idx].state == ThreadState::Running
-                {
-                    load = load.saturating_add(1);
-                }
+        if let Some(idx) = self.current_idx(cpu) {
+            let t = &self.threads[idx];
+            if !t.is_idle && self.idle_tid[cpu] != t.tid && t.state == ThreadState::Running {
+                load += 1;
             }
         }
         load
     }
 
-    /// Pick the CPU with the lowest effective load for load balancing.
-    fn least_loaded_cpu(&self) -> usize {
-        let n = self.num_cpus();
-        let mut best_cpu = 0;
-        let mut best_len = usize::MAX;
-        let mut tie_count = 0u32;
-        let rr = ROUND_ROBIN_COUNTER.fetch_add(1, Ordering::Relaxed);
-        for cpu in 0..n {
-            let len = self.effective_cpu_load(cpu);
-            if len < best_len {
-                best_len = len;
-                best_cpu = cpu;
-                tie_count = 1;
-            } else if len == best_len {
-                tie_count += 1;
-                if rr % tie_count == 0 {
-                    best_cpu = cpu;
+    /// Keep a thread near its previous CPU (or the spawning CPU for a
+    /// new thread) when loads match. On UMA the constant distance folds
+    /// away and the first idle CPU still ends the scan immediately.
+    fn choose_lightest(
+        n: usize,
+        start: usize,
+        origin: Option<usize>,
+        load: impl Fn(usize) -> usize,
+    ) -> usize {
+        #[cfg(target_arch = "x86_64")]
+        if crate::memory::numa::node_count() > 1 {
+            use crate::memory::numa;
+            let source = numa::cpu_node(origin.unwrap_or_else(get_cpu_id));
+            return Self::by_load_and_distance(n, start, load, |cpu| {
+                let target = numa::cpu_node(cpu);
+                if source == target { 0 } else { numa::distance(source, target) }
+            });
+        }
+        Self::by_load_and_distance(n, start, load, |_| 0)
+    }
+
+    fn by_load_and_distance(
+        n: usize,
+        start: usize,
+        load: impl Fn(usize) -> usize,
+        distance: impl Fn(usize) -> u8,
+    ) -> usize {
+        let mut best = start;
+        let mut score = (usize::MAX, u8::MAX);
+        for cpu in (start..n).chain(0..start) {
+            let len = load(cpu);
+            if len > score.0 || (len == score.0 && score.1 == 0) {
+                continue;
+            }
+            let candidate = (len, distance(cpu));
+            if candidate < score {
+                best = cpu;
+                score = candidate;
+                if score == (0, 0) {
+                    break;
                 }
             }
         }
-        best_cpu
+        best
+    }
+
+    fn least_loaded_cpu(&self, origin: Option<usize>) -> usize {
+        let n = self.num_cpus();
+        // Keep rotating among equally loaded, equally close CPUs.
+        let start = ROUND_ROBIN_COUNTER.fetch_add(1, Ordering::Relaxed) as usize % n;
+        Self::choose_lightest(n, start, origin, |cpu| self.effective_cpu_load(cpu))
     }
 
     /// Pick the CPU for a thread that is becoming Ready.
@@ -1385,14 +1424,14 @@ impl Scheduler {
         } else {
             0
         };
-        let best = self.least_loaded_cpu();
-        if best == preferred {
+        let preferred_load = self.effective_cpu_load(preferred);
+        if preferred_load == 0 {
             return preferred;
         }
 
-        let preferred_load = self.effective_cpu_load(preferred);
+        let best = self.least_loaded_cpu(Some(preferred));
         let best_load = self.effective_cpu_load(best);
-        if best_load + 1 < preferred_load {
+        if best_load == 0 || best_load + 1 < preferred_load {
             best
         } else {
             preferred
@@ -1413,24 +1452,10 @@ impl Scheduler {
             return current_cpu;
         }
 
-        let mut best_cpu = current_cpu;
-        let mut best_load = local_backlog.saturating_add(1);
-        for cpu in 0..n {
-            if cpu == current_cpu {
-                continue;
-            }
-            let load = self.effective_cpu_load(cpu);
-            if load < best_load {
-                best_load = load;
-                best_cpu = cpu;
-            }
-        }
-
-        if best_cpu != current_cpu && best_load < local_backlog {
-            best_cpu
-        } else {
-            current_cpu
-        }
+        // Start on the current CPU, so an equal load cannot displace it.
+        Self::choose_lightest(n, current_cpu, Some(current_cpu), |cpu| {
+            if cpu == current_cpu { local_backlog } else { self.effective_cpu_load(cpu) }
+        })
     }
 
     #[inline]
@@ -1454,7 +1479,7 @@ impl Scheduler {
     /// ALLOCATOR lock; object allocation inside SCHEDULER would block there).
     fn add_thread(&mut self, mut thread: ThreadBox) -> u32 {
         let tid = thread.tid;
-        let cpu = self.least_loaded_cpu();
+        let cpu = self.least_loaded_cpu(None);
         let pri = thread.priority;
         thread.last_cpu = cpu;
         thread.affinity_cpu = cpu;
@@ -1470,7 +1495,7 @@ impl Scheduler {
     fn add_thread_blocked(&mut self, mut thread: ThreadBox) -> u32 {
         let tid = thread.tid;
         thread.state.set(ThreadState::Blocked);
-        let cpu = self.least_loaded_cpu();
+        let cpu = self.least_loaded_cpu(None);
         thread.last_cpu = cpu;
         thread.affinity_cpu = cpu;
         self.threads.push(thread);
@@ -1546,7 +1571,7 @@ impl Scheduler {
             }
             if self.threads[i].state == ThreadState::Terminated {
                 // Don't reap while context_switch.asm is still saving registers
-                if self.threads[i].context.save_complete == 0 {
+                if self.threads[i].cleanup.is_pending() || !self.context_saved(i) {
                     i += 1;
                     continue;
                 }
@@ -1633,96 +1658,152 @@ impl Scheduler {
         reaped
     }
 
-    /// Pick the next thread for this CPU: local queue first, then work stealing.
-    /// Returns None if no eligible thread is available.
+    /// Local work first. A queue of pinned continuations can be the busiest
+    /// one. In that case check the other CPUs for movable work as well.
     fn pick_next(&mut self, cpu_id: usize) -> Option<u32> {
-        // 1. Try local queue
         if let Some(tid) = self.pick_eligible(cpu_id) {
             return Some(tid);
         }
-        // 2. Work stealing: find the busiest CPU.
-        //    If this CPU is idle and another CPU has queued work, steal
-        //    immediately instead of waiting for a large imbalance. The old
-        //    threshold (3 queued threads) left CPUs asleep while one core was
-        //    overloaded, which looked like an artificial 25% ceiling on 4-core
-        //    systems for workloads with bursty wakeups.
         let n = self.num_cpus();
-        let mut max_count = 0;
-        let mut victim = cpu_id;
-        for c in 0..n {
-            if c != cpu_id {
-                let count = self.per_cpu[c].run_queue.total_count();
-                if count > max_count {
-                    max_count = count;
-                    victim = c;
+        let mut busiest = cpu_id;
+        let mut most = 0;
+        for cpu in 0..n {
+            if cpu != cpu_id {
+                let count = self.per_cpu[cpu].run_queue.total_count();
+                if count > most {
+                    most = count;
+                    busiest = cpu;
                 }
             }
         }
-        // Steal as soon as another CPU has movable queued work. Saved kernel
-        // continuations stay on their last CPU because the previous switcher
-        // may have marked the context saved before it has fully left that
-        // thread's kernel stack.
-        if max_count >= 1 {
-            let tid = self.pick_eligible(victim)?;
-            if let Some(idx) = self.find_idx(tid) {
-                if self.has_pinned_kernel_continuation(idx) {
-                    let pri = self.threads[idx].priority;
-                    self.per_cpu[victim].run_queue.enqueue(tid, pri);
-                    return None;
+        if most == 0 {
+            return None;
+        }
+        for offset in 0..n {
+            let victim = (busiest + offset) % n;
+            if victim != cpu_id && !self.per_cpu[victim].run_queue.is_empty() {
+                if let Some(tid) = self.pick_from_queue(victim, true) {
+                    return Some(tid);
                 }
             }
-            Some(tid)
-        } else {
-            None
+        }
+        None
+    }
+
+    fn pick_eligible(&mut self, cpu: usize) -> Option<u32> {
+        self.pick_from_queue(cpu, false)
+    }
+
+    fn pick_from_queue(&mut self, cpu: usize, stealing: bool) -> Option<u32> {
+        enum Action {
+            Run,
+            Move(usize, u8),
+            Discard,
+        }
+        loop {
+            let (priority, offset, action) = self.per_cpu[cpu].run_queue.find_candidate(|tid| {
+                let Some(idx) = self.find_idx(tid) else { return Some(Action::Discard) };
+                let thread = &self.threads[idx];
+                if thread.state != ThreadState::Ready {
+                    return Some(Action::Discard);
+                }
+                // Assembly can still be writing PC and SP. Never inspect a
+                // partially saved context or rotate it ahead of other work.
+                if !self.context_saved(idx) {
+                    return None;
+                }
+                if self.has_pinned_kernel_continuation(idx) {
+                    let owner = if thread.last_cpu < self.num_cpus() { thread.last_cpu } else { 0 };
+                    if owner != cpu {
+                        return Some(Action::Move(owner, thread.priority));
+                    }
+                    if stealing {
+                        return None;
+                    }
+                }
+                Some(Action::Run)
+            })?;
+            let tid = self.per_cpu[cpu].run_queue.take_candidate(priority, offset)?;
+            match action {
+                Action::Run => return Some(tid),
+                Action::Move(owner, priority) => self.per_cpu[owner].run_queue.enqueue(tid, priority),
+                Action::Discard => {}
+            }
         }
     }
 
-    /// Dequeue the highest-priority eligible thread from a CPU's queue.
-    /// Skips threads with save_complete==0 (context still being saved by ASM).
-    fn pick_eligible(&mut self, queue_cpu: usize) -> Option<u32> {
-        let mut attempts = 0;
-        loop {
-            attempts += 1;
-            if attempts > 8 {
-                return None;
+    /// Choose a replacement before marking the currently executing context
+    /// unsaved. A lone runnable task should stay on its CPU across yields
+    /// and timer ticks. Blocking and termination must still switch to idle.
+    fn select_for_switch(
+        &mut self,
+        cpu: usize,
+        outgoing: Option<usize>,
+        corrupt: &mut Option<RejectedContext>,
+    ) -> Option<usize> {
+        let mut running = None;
+        if let Some(idx) = outgoing.filter(|&idx| !self.threads[idx].is_idle) {
+            if self.threads[idx].state == ThreadState::Ready {
+                // A wake raced prepare_to_block_current() before the switch.
+                // Retire that ready entry while we still own this context.
+                self.remove_from_all_queues(self.threads[idx].tid);
+                self.threads[idx].state.set(ThreadState::Running);
+                self.threads[idx].context.save_complete = 1;
             }
-            let tid = match self.per_cpu[queue_cpu].run_queue.dequeue_highest() {
-                Some(t) => t,
-                None => return None,
-            };
-            if let Some(idx) = self.find_idx(tid) {
-                let mut pinned_cpu: Option<usize> = None;
-                if self.has_pinned_kernel_continuation(idx) {
-                    pinned_cpu = Some(self.threads[idx].last_cpu);
-                } else if self.needs_inflight_continuation_pin(idx) {
-                    pinned_cpu = Some(self.threads[idx].last_cpu);
-                }
-                if let Some(cpu) = pinned_cpu {
-                    let target_cpu = if cpu < self.num_cpus() { cpu } else { 0 };
-                    if target_cpu != queue_cpu {
-                        let pri = self.threads[idx].priority;
-                        self.per_cpu[target_cpu].run_queue.enqueue(tid, pri);
-                        continue;
-                    }
-                }
-                if self.threads[idx].state == ThreadState::Ready
-                    && self.threads[idx].context.save_complete != 0
-                {
-                    return Some(tid);
-                }
-                // Stopped/Terminated threads should not be re-enqueued
-                if self.threads[idx].state == ThreadState::Stopped
-                    || self.threads[idx].state == ThreadState::Terminated
-                {
-                    continue;
-                }
-                // Not eligible yet — re-enqueue and try the next candidate
-                let pri = self.threads[idx].priority;
-                self.per_cpu[queue_cpu].run_queue.enqueue(tid, pri);
-                continue;
+            if self.threads[idx].state == ThreadState::Running {
+                running = Some(idx);
+            } else {
+                self.threads[idx].context.save_complete = 0;
             }
-            // Thread reaped — discard stale TID and try next
         }
+
+        // Check before publishing any incoming TID, stack, TLS or FPU
+        // pointer. A rejected candidate must never leave the old live stack
+        // on a ready queue or resume a blocked thread in the idle identity.
+        let next = loop {
+            let tid = if running.is_some() {
+                // Leave remote work to its local CPU and idle thieves.
+                self.pick_eligible(cpu)
+            } else {
+                self.pick_next(cpu)
+            }?;
+            let idx = self.find_idx(tid)?;
+            let t = &mut self.threads[idx];
+            let ctx = &t.context;
+            let reason = if t.kernel_stack_top() < KERNEL_ADDR_MIN {
+                "KSTACK_BAD"
+            } else if ctx.canary != crate::task::context::CANARY_MAGIC {
+                "CANARY_DEAD"
+            } else if ctx.checksum != ctx.compute_checksum() {
+                "CHECKSUM_FAIL"
+            } else if !(KERNEL_PC_MIN..KERNEL_PC_MAX).contains(&ctx.get_pc())
+                || ctx.get_sp() < KERNEL_ADDR_MIN
+            {
+                "RANGE_BAD"
+            } else {
+                break idx;
+            };
+            // Snapshot while the scheduler lock keeps the thread alive.
+            // Serial output happens after unlocking and may race the reaper.
+            *corrupt = Some(RejectedContext {
+                reason,
+                tid,
+                address: ctx as *const CpuContext as u64,
+                context: *ctx,
+            });
+            t.state.set(ThreadState::Terminated);
+            t.exit_code = Some(139);
+            t.terminated_at_tick = Some(crate::arch::hal::timer_current_ticks());
+        };
+
+        if let Some(idx) = running {
+            let t = &mut self.threads[idx];
+            t.context.save_complete = 0;
+            t.state.set(ThreadState::Ready);
+            t.last_cpu = cpu;
+            self.per_cpu[cpu].run_queue.enqueue(t.tid, t.priority);
+        }
+        Some(next)
     }
 
     /// Wake a blocked thread, enqueuing on its stable `affinity_cpu`.
@@ -1769,17 +1850,22 @@ impl Scheduler {
     /// e.g. `ipc::anon_pipe`), so over-waking is safe and no wake is ever lost.
     fn drain_deferred_wakes(&mut self) {
         let cpu_id = get_cpu_id();
-        if DEFERRED_WAKE_PENDING.load(Ordering::Relaxed) > 0 {
+        if DEFERRED_WAKE_PENDING.load(Ordering::Acquire) {
+            DEFERRED_WAKE_PENDING.swap(false, Ordering::AcqRel);
             for slot in &DEFERRED_WAKE_TIDS {
+                if slot.load(Ordering::Relaxed) == 0 {
+                    continue;
+                }
                 let tid = slot.swap(0, Ordering::Acquire);
                 if tid != 0 {
-                    DEFERRED_WAKE_PENDING.fetch_sub(1, Ordering::Relaxed);
                     let kick = self.wake_thread_inner(tid);
                     record_pending_kick(cpu_id, kick);
                 }
             }
         }
-        if DEFERRED_WAKE_OVERFLOW.swap(false, Ordering::Acquire) {
+        if DEFERRED_WAKE_OVERFLOW.load(Ordering::Acquire)
+            && DEFERRED_WAKE_OVERFLOW.swap(false, Ordering::Acquire)
+        {
             self.wake_all_event_blocked();
         }
     }
@@ -1821,7 +1907,7 @@ pub fn kunit_deferred_wake_no_clobber_on_overflow() -> bool {
     for slot in &DEFERRED_WAKE_TIDS {
         slot.store(0, Ordering::Relaxed);
     }
-    DEFERRED_WAKE_PENDING.store(0, Ordering::Relaxed);
+    DEFERRED_WAKE_PENDING.store(false, Ordering::Relaxed);
     DEFERRED_WAKE_OVERFLOW.store(false, Ordering::Relaxed);
 
     // Fill every slot with a distinct fake TID.
@@ -1965,7 +2051,7 @@ pub fn kunit_least_loaded_counts_running_thread() -> bool {
     sched.per_cpu[0].current_tid = Some(tid);
     sched.per_cpu[0].current_idx = sched.find_idx(tid);
 
-    sched.least_loaded_cpu() != 0
+    sched.least_loaded_cpu(None) != 0
 }
 
 #[cfg(feature = "kunit")]
@@ -2187,8 +2273,18 @@ pub fn schedule_tick() -> bool {
         }
         return false;
     }
-    schedule_inner(true);
+    schedule_inner(ScheduleSource::Timer);
     true
+}
+
+/// A remote wakeup requests a scheduling decision, not a CPU time sample.
+/// Like a timer IRQ it must never wait for the scheduler lock.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn schedule_from_ipi() {
+    let cpu = crate::arch::hal::cpu_id();
+    if cpu < MAX_CPUS && !PER_CPU_IN_SCHEDULER[cpu].load(Ordering::Acquire) {
+        schedule_inner(ScheduleSource::Ipi);
+    }
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -2457,28 +2553,62 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
 
 /// Voluntary yield: reschedule without incrementing CPU accounting counters.
 pub fn schedule() {
-    schedule_inner(false);
+    schedule_inner(ScheduleSource::Voluntary);
+}
+
+fn pd_still_referenced(sched: &Scheduler, pd: crate::memory::address::PhysAddr) -> bool {
+    sched.threads.iter().enumerate().any(|(idx, thread)| {
+        // Even a sleeping sibling owns the PD until its last kernel
+        // continuation has returned and it detaches under SCHEDULER.
+        thread.page_directory == Some(pd)
+            || (thread.retiring_pd == Some(pd)
+                && (thread.state != ThreadState::Terminated
+                    || !sched.context_saved(idx)
+                    || sched.per_cpu.iter().any(|cpu| cpu.current_tid == Some(thread.tid))
+                    || PER_CPU_CURRENT_TID.iter().any(|tid| tid.load(Ordering::Acquire) == thread.tid)))
+    })
 }
 
 fn drain_deferred_scheduler_work() {
     let pds = DEFERRED_PD_DESTROY.lock().drain();
-    for entry in pds.iter().flatten() {
-        let (pd, tid) = *entry;
-        if tid != 0 {
-            let rflags = crate::arch::hal::save_and_disable_interrupts();
-            let old_table = crate::arch::hal::current_page_table();
-            crate::arch::hal::switch_page_table(pd.as_u64());
-            crate::ipc::shared_memory::cleanup_process(tid);
-            crate::arch::hal::switch_page_table(old_table);
-            crate::arch::hal::restore_interrupt_state(rflags);
+    for (pd, tid) in pds {
+        // exit_group can run on a worker while the leader is still executing
+        // on another CPU. The scheduler publishes the next TID before the
+        // assembly switch loads CR3 and publishes save_complete.
+        let active = {
+            let guard = SCHEDULER.lock();
+            guard.as_ref().is_none_or(|sched| pd_still_referenced(sched, pd))
+        };
+        if active {
+            DEFERRED_PD_DESTROY.lock().push(pd, tid);
+            continue;
         }
-        crate::memory::virtual_mem::destroy_user_page_directory(pd);
+        // VMA and swap records are keyed by this physical address. Remove
+        // them before the allocator can hand the same frame to a new process.
         crate::memory::vma::destroy_process(pd);
+        crate::memory::virtual_mem::destroy_user_page_directory(pd);
     }
 
-    let deferred_cleanup = DEFERRED_THREAD_CLEANUP.lock().drain();
-    for entry in deferred_cleanup.iter().flatten() {
-        process_deferred_thread_cleanup(*entry);
+    // Only this reaper drops terminated thread records. Process bounded
+    // batches outside SCHEDULER, while the records still own their FD tables.
+    if let Some(mut drain) = crate::task::cleanup::Drain::begin() {
+        while !drain.done() {
+            let batch = {
+                let mut guard = SCHEDULER.lock();
+                let Some(sched) = guard.as_mut() else { return };
+                let cpus = &sched.per_cpu;
+                drain.take_ready_batch(
+                    &mut sched.threads,
+                    |t| (t.tid, &mut t.cleanup),
+                    |t| Scheduler::thread_context_saved(t)
+                        && !cpus.iter().any(|cpu| cpu.current_tid == Some(t.tid))
+                        && !PER_CPU_CURRENT_TID.iter().any(|tid| tid.load(Ordering::Acquire) == t.tid),
+                )
+            };
+            for (tid, work) in batch.into_iter().flatten() {
+                process_deferred_thread_cleanup(tid, work);
+            }
+        }
     }
 }
 
@@ -2564,16 +2694,33 @@ pub extern "C" fn deferred_reaper_thread() {
     }
 }
 
-fn schedule_inner(from_timer: bool) {
+struct RejectedContext {
+    reason: &'static str,
+    tid: u32,
+    address: u64,
+    context: CpuContext,
+}
+
+#[derive(PartialEq, Eq)]
+enum ScheduleSource {
+    Voluntary,
+    Timer,
+    #[cfg(target_arch = "x86_64")]
+    Ipi,
+}
+
+fn schedule_inner(source: ScheduleSource) {
+    let from_irq = source != ScheduleSource::Voluntary;
+    let from_timer = source == ScheduleSource::Timer;
     // Read CPU ID and set in-scheduler flag atomically w.r.t. timer interrupts.
-    // For from_timer=true, IF is already 0 (inside IRQ handler) — no race.
-    // For from_timer=false (voluntary), we MUST briefly disable interrupts to
+    // Inside an IRQ handler IF is already 0.
+    // For voluntary calls, we MUST briefly disable interrupts to
     // prevent a timer from firing between get_cpu_id() and the flag store.
     // Without this, the timer can preempt, migrate the thread to CPU B, and
     // the thread resumes setting PER_CPU_IN_SCHEDULER[A] (stale) — permanently
     // blocking scheduling on CPU A.
     let saved_flags: u64;
-    if !from_timer {
+    if !from_irq {
         saved_flags = crate::arch::hal::save_and_disable_interrupts();
     } else {
         saved_flags = 0; // unused — IF already 0 in timer path
@@ -2583,7 +2730,7 @@ fn schedule_inner(from_timer: bool) {
     if cpu_id_early >= MAX_CPUS {
         if from_timer {
             TOTAL_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
-        } else {
+        } else if !from_irq {
             crate::arch::hal::restore_interrupt_state(saved_flags);
         }
         return;
@@ -2609,24 +2756,32 @@ fn schedule_inner(from_timer: bool) {
         PER_CPU_TOTAL[cpu_id_early].fetch_add(1, Ordering::Relaxed);
     }
 
-    // Lock acquisition: try_lock for timer (non-blocking), spin for voluntary
+    // Fast generation check only; MSR-based telemetry is sampled below on timer ticks.
+    crate::arch::hal::sync_cpu_power_profile_on_current_cpu();
+    if from_timer {
+        crate::arch::hal::sample_cpu_frequency_on_current_cpu_if_due();
+    }
+
+    // Lock acquisition: try_lock for IRQs (non-blocking), spin for voluntary
     crate::sched_diag::set(
         cpu_id_early,
-        if from_timer {
+        if from_irq {
             crate::sched_diag::PHASE_SCHEDULE_TIMER
         } else {
             crate::sched_diag::PHASE_SCHEDULE_VOLUNTARY
         },
     );
-    let mut guard = if from_timer {
+    let mut guard = if from_irq {
         match SCHEDULER.try_lock() {
             Some(s) => s,
             None => {
-                if !PER_CPU_HAS_THREAD[cpu_id_early].load(Ordering::Relaxed) {
-                    IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
-                    PER_CPU_IDLE[cpu_id_early].fetch_add(1, Ordering::Relaxed);
-                } else {
-                    PER_CPU_CONTENDED_BUSY[cpu_id_early].fetch_add(1, Ordering::Relaxed);
+                if from_timer {
+                    if !PER_CPU_HAS_THREAD[cpu_id_early].load(Ordering::Relaxed) {
+                        IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
+                        PER_CPU_IDLE[cpu_id_early].fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        PER_CPU_CONTENDED_BUSY[cpu_id_early].fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 PER_CPU_IN_SCHEDULER[cpu_id_early].store(false, Ordering::Release);
                 return;
@@ -2637,33 +2792,15 @@ fn schedule_inner(from_timer: bool) {
         // lock is held. This frame is live while the outgoing thread may
         // already be marked blocked with an unsaved context; allowing an IRQ
         // here can reuse the same kernel stack and corrupt saved registers.
-        'acquire: loop {
-            for _ in 0..1024u32 {
-                if let Some(s) = SCHEDULER.try_lock() {
-                    break 'acquire s;
-                }
-                core::hint::spin_loop();
-            }
-        }
+        // IF is already clear. The lock's read-only polling path preserves
+        // that state and avoids an atomic write on each failed attempt.
+        SCHEDULER.lock()
     };
 
-    // Re-read CPU ID under lock (interrupts disabled — can't migrate)
-    let cpu_id = get_cpu_id();
-    if cpu_id >= MAX_CPUS {
-        PER_CPU_IN_SCHEDULER[cpu_id_early].store(false, Ordering::Release);
-        if !from_timer {
-            crate::arch::hal::restore_interrupt_state(saved_flags);
-        }
-        return;
-    }
-    // Fast generation check only; MSR-based telemetry is sampled below on timer ticks.
-    crate::arch::hal::sync_cpu_power_profile_on_current_cpu();
-    if from_timer {
-        crate::arch::hal::sample_cpu_frequency_on_current_cpu_if_due();
-    }
-
+    // Interrupts stayed disabled throughout lock acquisition.
+    let cpu_id = cpu_id_early;
     // Extract context switch parameters under the lock
-    let mut switch_info: Option<(
+    let switch_info: Option<(
         *mut CpuContext,
         *const CpuContext,
         *mut u8,
@@ -2671,12 +2808,16 @@ fn schedule_inner(from_timer: bool) {
         u32,
         u32,
     )>;
-    let mut corrupt_diag: Option<(&'static str, u32, *const CpuContext)> = None;
+    let mut corrupt_diag = None;
     {
         let sched = match guard.as_mut() {
             Some(s) => s,
             None => {
-                PER_CPU_IN_SCHEDULER[cpu_id as usize].store(false, Ordering::Release);
+                guard.release_no_irq_restore();
+                PER_CPU_IN_SCHEDULER[cpu_id].store(false, Ordering::Release);
+                if !from_irq {
+                    crate::arch::hal::restore_interrupt_state(saved_flags);
+                }
                 return;
             }
         };
@@ -2698,7 +2839,7 @@ fn schedule_inner(from_timer: bool) {
         let outgoing_idx = if outgoing_is_idle {
             Some(idle_idx)
         } else {
-            outgoing_tid.and_then(|t| sched.find_idx(t))
+            sched.current_idx(cpu_id)
         };
 
         // Drain contended-busy ticks
@@ -2721,161 +2862,112 @@ fn schedule_inner(from_timer: bool) {
             }
         }
 
-        // --- Put current thread back into its priority queue ---
-        if !outgoing_is_idle {
-            if let Some(idx) = outgoing_idx {
-                // ALWAYS mark context as unsaved for non-idle outgoing threads.
-                sched.threads[idx].context.save_complete = 0;
-                if sched.threads[idx].state == ThreadState::Running {
-                    sched.threads[idx].state.set(ThreadState::Ready);
-                    sched.threads[idx].last_cpu = cpu_id;
-                    let pri = sched.threads[idx].priority;
-                    let target_cpu = sched.preempt_requeue_cpu(cpu_id, idx);
-                    sched.adopt_affinity_if_movable(idx, target_cpu);
-                    sched.per_cpu[target_cpu]
-                        .run_queue
-                        .enqueue(outgoing_tid.unwrap_or(0), pri);
-                }
-            }
-        }
+        let next_idx = sched.select_for_switch(cpu_id, outgoing_idx, &mut corrupt_diag);
+        switch_info = if let Some(next_idx) = next_idx {
+            let next_tid = sched.threads[next_idx].tid;
+            let kstack_top = sched.threads[next_idx].kernel_stack_top();
+            let kstack_bottom = sched.threads[next_idx].kernel_stack_bottom();
 
-        // --- Pick next thread (O(1) via bitmap) ---
-        switch_info = if let Some(next_tid) = sched.pick_next(cpu_id) {
-            if let Some(next_idx) = sched.find_idx(next_tid) {
-                let kstack_top = sched.threads[next_idx].kernel_stack_top();
-                let kstack_bottom = sched.threads[next_idx].kernel_stack_bottom();
+            // Commit: update per-CPU state
+            sched.per_cpu[cpu_id].current_tid = Some(next_tid);
+            sched.per_cpu[cpu_id].current_idx = Some(next_idx);
+            sched.threads[next_idx].state.set(ThreadState::Running);
+            sched.threads[next_idx].last_cpu = cpu_id;
+            sched.adopt_affinity_if_movable(next_idx, cpu_id);
 
-                // Validate candidate before committing
-                let kstack_valid = kstack_top >= KERNEL_ADDR_MIN;
-                if !kstack_valid {
-                    crate::serial_verbose_println!(
-                        "BUG: thread '{}' (TID={}) invalid kstack_top={:#x} — killing",
-                        sched.threads[next_idx].name_str(),
-                        next_tid,
-                        kstack_top,
-                    );
-                    sched.threads[next_idx].state.set(ThreadState::Terminated);
-                    sched.threads[next_idx].exit_code = Some(139);
-                    sched.threads[next_idx].terminated_at_tick =
-                        Some(crate::arch::hal::timer_current_ticks());
-                    // Restore outgoing as current
-                    sched.per_cpu[cpu_id].current_tid = outgoing_tid;
-                    sched.per_cpu[cpu_id].current_idx = outgoing_idx;
-                    if let Some(oi) = outgoing_idx {
-                        sched.threads[oi].context.save_complete = 1;
-                    }
-                    None
-                } else {
-                    // Commit: update per-CPU state
-                    sched.per_cpu[cpu_id].current_tid = Some(next_tid);
-                    sched.per_cpu[cpu_id].current_idx = Some(next_idx);
-                    sched.threads[next_idx].state.set(ThreadState::Running);
-                    sched.threads[next_idx].last_cpu = cpu_id;
-                    sched.adopt_affinity_if_movable(next_idx, cpu_id);
+            PER_CPU_HAS_THREAD[cpu_id].store(true, Ordering::Relaxed);
+            PER_CPU_CURRENT_TID[cpu_id].store(next_tid, Ordering::Relaxed);
+            PER_CPU_IS_USER[cpu_id]
+                .store(sched.threads[next_idx].is_user, Ordering::Relaxed);
+            update_per_cpu_name(
+                cpu_id,
+                &sched.threads[next_idx].name,
+                sched.threads[next_idx].abi,
+                &sched.threads[next_idx].linux_rootfs,
+                &sched.threads[next_idx].fd_table,
+            );
 
-                    PER_CPU_HAS_THREAD[cpu_id].store(true, Ordering::Relaxed);
-                    PER_CPU_CURRENT_TID[cpu_id].store(next_tid, Ordering::Relaxed);
-                    PER_CPU_IS_USER[cpu_id]
-                        .store(sched.threads[next_idx].is_user, Ordering::Relaxed);
-                    update_per_cpu_name(
-                        cpu_id,
-                        &sched.threads[next_idx].name,
-                        sched.threads[next_idx].abi,
-                        &sched.threads[next_idx].linux_rootfs,
-                        &sched.threads[next_idx].fd_table,
-                    );
+            // Update TSS.RSP0 and SYSCALL kernel RSP
+            crate::arch::hal::set_kernel_stack_for_cpu(cpu_id, kstack_top);
+            PER_CPU_STACK_BOTTOM[cpu_id].store(kstack_bottom, Ordering::Relaxed);
+            PER_CPU_STACK_TOP[cpu_id].store(kstack_top, Ordering::Relaxed);
 
-                    // Update TSS.RSP0 and SYSCALL kernel RSP
-                    crate::arch::hal::set_kernel_stack_for_cpu(cpu_id, kstack_top);
-                    PER_CPU_STACK_BOTTOM[cpu_id].store(kstack_bottom, Ordering::Relaxed);
-                    PER_CPU_STACK_TOP[cpu_id].store(kstack_top, Ordering::Relaxed);
+            // Store FPU pointer for lazy #NM handler
+            PER_CPU_FPU_PTR[cpu_id].store(
+                sched.threads[next_idx].fpu_state.data.as_ptr() as u64,
+                Ordering::Relaxed,
+            );
 
-                    // Store FPU pointer for lazy #NM handler
-                    PER_CPU_FPU_PTR[cpu_id].store(
-                        sched.threads[next_idx].fpu_state.data.as_ptr() as u64,
-                        Ordering::Relaxed,
-                    );
-
-                    if outgoing_tid == Some(next_tid) {
-                        // Same thread — no switch needed
-                        sched.threads[next_idx].context.save_complete = 1;
-                        None
-                    } else if let Some(prev_idx) = outgoing_idx {
-                        #[cfg(target_arch = "aarch64")]
-                        if sched.threads[next_idx].is_user
-                            && !ARM64_FIRST_USER_SWITCH_LOGGED.swap(true, Ordering::Relaxed)
-                        {
-                            crate::serial_verbose_println!(
-                                "[ARM64] switch {}:{} -> {}:{} pc={:#x} sp={:#x} ttbr0={:#x}",
-                                sched.threads[prev_idx].tid,
-                                sched.threads[prev_idx].name_str(),
-                                sched.threads[next_idx].tid,
-                                sched.threads[next_idx].name_str(),
-                                sched.threads[next_idx].context.get_pc(),
-                                sched.threads[next_idx].context.get_sp(),
-                                sched.threads[next_idx].context.get_page_table(),
-                            );
-                        }
-                        // Use cached outgoing_idx (same thread, avoids redundant find_idx)
-                        let prev_tid = outgoing_tid.unwrap_or(0);
-                        let old_ctx = &mut sched.threads[prev_idx].context as *mut CpuContext;
-                        let new_ctx = &sched.threads[next_idx].context as *const CpuContext;
-                        let old_fpu = sched.threads[prev_idx].fpu_state.data.as_mut_ptr();
-                        let new_fpu = sched.threads[next_idx].fpu_state.data.as_ptr();
-                        Some((old_ctx, new_ctx, old_fpu, new_fpu, prev_tid, next_tid))
-                    } else {
-                        #[cfg(target_arch = "aarch64")]
-                        if sched.threads[next_idx].is_user
-                            && !ARM64_FIRST_USER_SWITCH_LOGGED.swap(true, Ordering::Relaxed)
-                        {
-                            crate::serial_verbose_println!(
-                                "[ARM64] switch idle/scratch -> {}:{} pc={:#x} sp={:#x} ttbr0={:#x}",
-                                sched.threads[next_idx].tid,
-                                sched.threads[next_idx].name_str(),
-                                sched.threads[next_idx].context.get_pc(),
-                                sched.threads[next_idx].context.get_sp(),
-                                sched.threads[next_idx].context.get_page_table(),
-                            );
-                        }
-                        let new_ctx = &sched.threads[next_idx].context as *const CpuContext;
-                        let new_fpu = sched.threads[next_idx].fpu_state.data.as_ptr();
-                        if outgoing_tid.is_some() && !outgoing_is_idle {
-                            crate::serial_verbose_println!(
-                                "!REAPED-CURRENT: CPU{} tid={} -> {} while ready work exists",
-                                cpu_id,
-                                outgoing_tid.unwrap_or(0),
-                                next_tid,
-                            );
-                            let scratch_ctx =
-                                unsafe { &mut SCRATCH_CTX[cpu_id] as *mut CpuContext };
-                            let scratch_fpu = unsafe { SCRATCH_FPU[cpu_id].0.as_mut_ptr() };
-                            Some((
-                                scratch_ctx,
-                                new_ctx,
-                                scratch_fpu,
-                                new_fpu,
-                                idle_tid,
-                                next_tid,
-                            ))
-                        } else {
-                            // No previous non-idle thread: switch from the idle context.
-                            let old_ctx = &mut sched.threads[idle_idx].context as *mut CpuContext;
-                            let old_fpu = sched.threads[idle_idx].fpu_state.data.as_mut_ptr();
-                            Some((old_ctx, new_ctx, old_fpu, new_fpu, idle_tid, next_tid))
-                        }
-                    }
-                }
-            } else {
-                // TID reaped between pick_next and here
-                sched.per_cpu[cpu_id].current_tid = outgoing_tid;
-                sched.per_cpu[cpu_id].current_idx = outgoing_idx;
-                if let Some(oi) = outgoing_idx {
-                    sched.threads[oi].context.save_complete = 1;
-                }
+            if outgoing_tid == Some(next_tid) {
+                // Same thread — no switch needed
+                sched.threads[next_idx].context.save_complete = 1;
                 None
+            } else if let Some(prev_idx) = outgoing_idx {
+                #[cfg(target_arch = "aarch64")]
+                if sched.threads[next_idx].is_user
+                    && !ARM64_FIRST_USER_SWITCH_LOGGED.swap(true, Ordering::Relaxed)
+                {
+                    crate::serial_verbose_println!(
+                        "[ARM64] switch {}:{} -> {}:{} pc={:#x} sp={:#x} ttbr0={:#x}",
+                        sched.threads[prev_idx].tid,
+                        sched.threads[prev_idx].name_str(),
+                        sched.threads[next_idx].tid,
+                        sched.threads[next_idx].name_str(),
+                        sched.threads[next_idx].context.get_pc(),
+                        sched.threads[next_idx].context.get_sp(),
+                        sched.threads[next_idx].context.get_page_table(),
+                    );
+                }
+                // Use cached outgoing_idx (same thread, avoids redundant find_idx)
+                let prev_tid = outgoing_tid.unwrap_or(0);
+                let old_ctx = &mut sched.threads[prev_idx].context as *mut CpuContext;
+                let new_ctx = &sched.threads[next_idx].context as *const CpuContext;
+                let old_fpu = sched.threads[prev_idx].fpu_state.data.as_mut_ptr();
+                let new_fpu = sched.threads[next_idx].fpu_state.data.as_ptr();
+                Some((old_ctx, new_ctx, old_fpu, new_fpu, prev_tid, next_tid))
+            } else {
+                #[cfg(target_arch = "aarch64")]
+                if sched.threads[next_idx].is_user
+                    && !ARM64_FIRST_USER_SWITCH_LOGGED.swap(true, Ordering::Relaxed)
+                {
+                    crate::serial_verbose_println!(
+                        "[ARM64] switch idle/scratch -> {}:{} pc={:#x} sp={:#x} ttbr0={:#x}",
+                        sched.threads[next_idx].tid,
+                        sched.threads[next_idx].name_str(),
+                        sched.threads[next_idx].context.get_pc(),
+                        sched.threads[next_idx].context.get_sp(),
+                        sched.threads[next_idx].context.get_page_table(),
+                    );
+                }
+                let new_ctx = &sched.threads[next_idx].context as *const CpuContext;
+                let new_fpu = sched.threads[next_idx].fpu_state.data.as_ptr();
+                if outgoing_tid.is_some() && !outgoing_is_idle {
+                    crate::serial_verbose_println!(
+                        "!REAPED-CURRENT: CPU{} tid={} -> {} while ready work exists",
+                        cpu_id,
+                        outgoing_tid.unwrap_or(0),
+                        next_tid,
+                    );
+                    let scratch_ctx =
+                        unsafe { &mut SCRATCH_CTX[cpu_id] as *mut CpuContext };
+                    let scratch_fpu = unsafe { SCRATCH_FPU[cpu_id].0.as_mut_ptr() };
+                    Some((
+                        scratch_ctx,
+                        new_ctx,
+                        scratch_fpu,
+                        new_fpu,
+                        idle_tid,
+                        next_tid,
+                    ))
+                } else {
+                    // No previous non-idle thread: switch from the idle context.
+                    let old_ctx = &mut sched.threads[idle_idx].context as *mut CpuContext;
+                    let old_fpu = sched.threads[idle_idx].fpu_state.data.as_mut_ptr();
+                    Some((old_ctx, new_ctx, old_fpu, new_fpu, idle_tid, next_tid))
+                }
             }
         } else {
-            // No ready threads — this CPU is idle.
+            // No suitable replacement. A running thread can keep the CPU.
             // NOTE: Do NOT increment IDLE_SCHED_TICKS here — the per-tick
             // accounting at lines 812-824 above already counted this tick
             // as idle (if current==idle) or busy (if current was Running).
@@ -2974,98 +3066,32 @@ fn schedule_inner(from_timer: bool) {
                 None
             }
         };
-
-        // ---------------------------------------------------------------
-        // Validate incoming context WHILE STILL HOLDING THE LOCK.
-        // If corrupt, undo all scheduling state changes and kill the
-        // corrupt thread. This prevents the broken recovery scenario where
-        // the outgoing thread ends up in the run queue with save_complete=1
-        // but its context was never re-saved — leading to two CPUs on the
-        // same stack.
-        // ---------------------------------------------------------------
-        if let Some((_, new_ctx, _, _, out_tid, next_tid)) = switch_info {
-            use crate::task::context::CANARY_MAGIC;
-            let is_corrupt = unsafe {
-                let ctx = &*new_ctx;
-                ctx.canary != CANARY_MAGIC
-                    || ctx.checksum != ctx.compute_checksum()
-                    || ctx.get_pc() < KERNEL_PC_MIN
-                    || ctx.get_pc() >= KERNEL_PC_MAX
-                    || ctx.get_sp() < KERNEL_ADDR_MIN
-            };
-            if is_corrupt {
-                let reason = unsafe {
-                    let ctx = &*new_ctx;
-                    if ctx.canary != CANARY_MAGIC {
-                        "CANARY_DEAD"
-                    } else if ctx.checksum != ctx.compute_checksum() {
-                        "CHECKSUM_FAIL"
-                    } else {
-                        "RANGE_BAD"
-                    }
-                };
-                corrupt_diag = Some((reason, next_tid, new_ctx));
-
-                // Kill the corrupt incoming thread
-                if let Some(next_idx) = sched.find_idx(next_tid) {
-                    sched.threads[next_idx].state.set(ThreadState::Terminated);
-                    sched.threads[next_idx].exit_code = Some(139);
-                    sched.threads[next_idx].terminated_at_tick =
-                        Some(crate::arch::hal::timer_current_ticks());
-                }
-
-                // Determine which thread to restore as current on this CPU.
-                // The outgoing thread's state depends on how it became outgoing:
-                //   - Was Running → set to Ready + enqueued + save_complete=0
-                //   - Was Blocked → save_complete=0, NOT enqueued
-                //   - Was idle → nothing was changed
-                let restore_tid = if let Some(out_idx) = sched.find_idx(out_tid) {
-                    if sched.threads[out_idx].state == ThreadState::Ready {
-                        // Was Running, promoted to Ready for enqueue — restore to Running.
-                        // It's still in the run queue, but safe: pick_eligible checks
-                        // state==Ready, so it will be dequeued and re-enqueued without
-                        // being selected.
-                        sched.threads[out_idx].state.set(ThreadState::Running);
-                    }
-                    sched.threads[out_idx].context.save_complete = 1;
-                    if sched.threads[out_idx].state == ThreadState::Running {
-                        out_tid
-                    } else {
-                        // Blocked or other non-running state — go to idle
-                        sched.idle_tid[cpu_id]
-                    }
-                } else {
-                    // Outgoing was reaped — go to idle
-                    sched.idle_tid[cpu_id]
-                };
-
-                // Restore per-CPU state for the chosen thread
-                sched.per_cpu[cpu_id].current_tid = Some(restore_tid);
-                if let Some(ri) = sched.find_idx(restore_tid) {
-                    if restore_tid != out_tid {
-                        sched.threads[ri].state.set(ThreadState::Running);
-                    }
-                    PER_CPU_HAS_THREAD[cpu_id].store(!sched.threads[ri].is_idle, Ordering::Relaxed);
-                    PER_CPU_CURRENT_TID[cpu_id].store(restore_tid, Ordering::Relaxed);
-                    PER_CPU_IS_USER[cpu_id].store(sched.threads[ri].is_user, Ordering::Relaxed);
-                    update_per_cpu_name(
-                        cpu_id,
-                        &sched.threads[ri].name,
-                        sched.threads[ri].abi,
-                        &sched.threads[ri].linux_rootfs,
-                        &sched.threads[ri].fd_table,
-                    );
-                    let kstack_top = sched.threads[ri].kernel_stack_top();
-                    crate::arch::hal::set_kernel_stack_for_cpu(cpu_id, kstack_top);
-                    PER_CPU_STACK_BOTTOM[cpu_id]
-                        .store(sched.threads[ri].kernel_stack_bottom(), Ordering::Relaxed);
-                    PER_CPU_STACK_TOP[cpu_id].store(kstack_top, Ordering::Relaxed);
-                }
-
-                switch_info = None;
+        #[cfg(target_arch = "x86_64")]
+        if switch_info.is_some() {
+            let bit = 1u64 << cpu_id;
+            let requested = sched.per_cpu[cpu_id].current_idx
+                .is_some_and(|i| sched.threads[i].linux_retire_requested);
+            if requested {
+                RETIRE_USER_CPUS.fetch_or(bit, Ordering::Release);
+            } else if RETIRE_USER_CPUS.load(Ordering::Relaxed) & bit != 0 {
+                RETIRE_USER_CPUS.fetch_and(!bit, Ordering::Release);
             }
         }
     } // sched borrow ends here
+
+    // Snapshot incoming TLS before releasing SCHEDULER. The outgoing CPU
+    // must not reacquire that lock twice while running with interrupts off
+    // and a context that assembly has not saved yet.
+    #[cfg(target_arch = "x86_64")]
+    let (fs_base, gs_base) = if switch_info.is_some() {
+        let sched = guard.as_ref().unwrap();
+        sched.current_idx(cpu_id).map_or((0, 0), |idx| {
+            let thread = &sched.threads[idx];
+            (thread.linux_fs_base, thread.windows_gs_base)
+        })
+    } else {
+        (0, 0)
+    };
 
     // Release lock WITHOUT restoring IF — keeps interrupts disabled through context_switch
     guard.release_no_irq_restore();
@@ -3076,19 +3102,19 @@ fn schedule_inner(from_timer: bool) {
     flush_pending_kicks(get_cpu_id());
 
     // Verbose diagnostics AFTER lock released (serial I/O is slow, ~3ms/char at 115200)
-    if let Some((reason, next_tid, ctx_ptr)) = corrupt_diag {
+    if let Some(rejected) = corrupt_diag {
         unsafe {
-            let ctx = &*ctx_ptr;
+            let ctx = &rejected.context;
             crate::serial_verbose_println!(
                 "!{}: TID={} ctx={:#x} canary={:#018x} chk={:#018x} expect={:#018x}",
-                reason,
-                next_tid,
-                ctx_ptr as u64,
+                rejected.reason,
+                rejected.tid,
+                rejected.address,
                 ctx.canary,
                 ctx.checksum,
                 ctx.compute_checksum(),
             );
-            let p = ctx_ptr as *const u64;
+            let p = ctx as *const CpuContext as *const u64;
             #[cfg(target_arch = "x86_64")]
             {
                 let names = [
@@ -3137,13 +3163,11 @@ fn schedule_inner(from_timer: bool) {
 
         #[cfg(target_arch = "x86_64")]
         unsafe {
-            let fs_base = crate::task::scheduler::current_thread_linux_fs_base();
             crate::arch::x86::power::wrmsr(0xC000_0100, fs_base);
             // Restore the incoming thread's user GS base into KERNEL_GS_BASE so the
             // ring-3 return `swapgs` loads the right TEB for wxe (Windows) threads.
             // For non-Windows threads this is 0, matching the legacy behavior where
             // every user thread runs in ring 3 with GS.base = 0.
-            let gs_base = crate::task::scheduler::current_thread_windows_gs_base();
             crate::arch::x86::power::wrmsr(0xC000_0102, gs_base);
         }
 
@@ -3186,9 +3210,9 @@ fn schedule_inner(from_timer: bool) {
     // the compositor. The live user return frame is already safe for nested IRQs:
     // normal syscall handling runs with IRQs enabled on the same kernel stack.
     //
-    // Timer-path scheduling is entered from an IRQ frame and must let the
+    // Timer and IPI scheduling enter from an IRQ frame and must let the
     // interrupt epilogue restore the original IF state.
-    if !from_timer {
+    if !from_irq {
         crate::arch::hal::restore_interrupt_state(saved_flags);
     }
 }

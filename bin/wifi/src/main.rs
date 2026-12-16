@@ -11,16 +11,30 @@ fn main() -> u32 {
     let raw = process::args(&mut args_buf);
     let args = anyos_std::args::parse(raw, b"");
 
-    if !net::wifi_available() {
-        sys::con_write("wifi: no WiFi hardware detected\n");
-        return 1;
-    }
-
     if args.pos_count == 0 || raw.contains("--help") {
         print_usage();
         return if raw.contains("--help") { 0 } else { 1 };
     }
 
+    if args.positional[0] == "selftest" {
+        for case in libwifi::selftest::CASES {
+            if let Err(stage) = libwifi::selftest::run(case) {
+                anyos_std::println!("FAIL {} ({})", case, stage);
+                return 1;
+            }
+            anyos_std::println!("PASS {}", case);
+        }
+        sys::con_write("8 offline WLAN protocol tests passed. No radio used.\n");
+        return 0;
+    }
+    if !net::wifi_available() {
+        sys::con_write(if net::wifi_detected() {
+            "wifi: adapter detected, radio driver not operational\n"
+        } else {
+            "wifi: no supported WiFi hardware detected\n"
+        });
+        return 1;
+    }
     match args.positional[0] {
         "scan" => cmd_scan(),
         "status" => cmd_status(),
@@ -38,6 +52,7 @@ fn print_usage() {
     sys::con_write("usage: wifi <command> [args]\n");
     sys::con_write("\n");
     sys::con_write("commands:\n");
+    sys::con_write("  selftest          Offline WPA, WPA2, WPA3 and PMF checks\n");
     sys::con_write("  scan              Scan for available networks\n");
     sys::con_write("  status            Show current connection status\n");
     sys::con_write("  connect <ssid> [password]  Connect to a network\n");
@@ -46,10 +61,20 @@ fn print_usage() {
 
 fn cmd_scan() -> u32 {
     sys::con_write("Scanning for networks...\n");
-    net::wifi_scan();
-
-    // Wait ~2 seconds for scan to complete (driver dwells per channel)
-    process::sleep(2000);
+    if !net::wifi_scan() {
+        sys::con_write("wifi: scan unavailable or busy\n");
+        return 1;
+    }
+    for _ in 0..100 {
+        if !matches!(net::wifi_state(), net::WifiState::Scanning) {
+            break;
+        }
+        process::sleep(50);
+    }
+    if matches!(net::wifi_state(), net::WifiState::Scanning) {
+        sys::con_write("wifi: scan timed out\n");
+        return 1;
+    }
 
     let results = net::wifi_scan_results(64);
     if results.is_empty() {
@@ -61,10 +86,7 @@ fn cmd_scan() -> u32 {
     sys::con_write("─────────────────────────────────────────────────────────────────────\n");
     for bss in &results {
         let ssid_str = core::str::from_utf8(&bss.ssid[..bss.ssid_len]).unwrap_or("(invalid)");
-        let security = match bss.security {
-            net::WifiSecurity::Open => "Open",
-            net::WifiSecurity::Wpa2Personal => "WPA2",
-        };
+        let security = bss.security.label();
         let line = format!(
             "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}  {:<32} {:>3}  {:>4}  {}\n",
             bss.bssid[0],
@@ -89,7 +111,7 @@ fn cmd_status() -> u32 {
         net::WifiState::Disconnected => "Disconnected",
         net::WifiState::Scanning => "Scanning",
         net::WifiState::Associating => "Associating",
-        net::WifiState::Authenticating => "Authenticating (WPA2 handshake)",
+        net::WifiState::Authenticating => "Authenticating",
         net::WifiState::Connected => "Connected",
     };
     let line = format!("State: {}\n", state_str);
@@ -133,7 +155,7 @@ fn cmd_connect(args: &anyos_std::args::ParsedArgs) -> u32 {
 
     let rc = net::wifi_connect(ssid, password);
     if rc == u32::MAX {
-        sys::con_write("wifi connect: invalid parameters (SSID >32 or password >64 bytes)\n");
+        sys::con_write("wifi connect: invalid profile or unsupported by radio\n");
         return 1;
     }
 

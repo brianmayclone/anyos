@@ -25,10 +25,13 @@ pub fn parse_url(s: &str) -> Option<Url> {
         ("http", s)
     };
 
-    let (host_port, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
+    let rest = rest.split('#').next()?;
+    let (host_port, suffix) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let mut path = String::new();
+    if !suffix.starts_with('/') {
+        path.push('/');
+    }
+    path.push_str(suffix);
 
     let default_port: u16 = if scheme == "https" { 443 } else { 80 };
 
@@ -49,69 +52,52 @@ pub fn parse_url(s: &str) -> Option<Url> {
         scheme: String::from(scheme),
         host: String::from(host),
         port,
-        path: String::from(path),
+        path,
     })
 }
 
 /// Resolve a relative URL against a base URL.
-pub fn resolve_url(base: &Url, relative: &str) -> Url {
+pub fn resolve_url(base: &Url, relative: &str) -> Option<Url> {
+    let relative = relative.split('#').next()?;
     if starts_with_ignore_case(relative, "http://") || starts_with_ignore_case(relative, "https://")
     {
-        match parse_url(relative) {
-            Some(u) => return u,
-            None => return clone_url(base),
+        return parse_url(relative);
+    }
+    if relative.starts_with("//") {
+        return parse_url(&alloc::format!("{}:{}", base.scheme, relative));
+    }
+    let mut result = clone_url(base);
+    if relative.is_empty() {
+        return Some(result);
+    }
+    let base_path = base.path.split('?').next()?;
+    let (target, query) = relative.split_at(relative.find('?').unwrap_or(relative.len()));
+    if target.is_empty() {
+        result.path = String::from(base_path);
+    } else {
+        // Keep the query out of path normalization. It may contain slashes.
+        let mut segments = Vec::new();
+        if !target.starts_with('/') {
+            let (dir, _) = base_path.rsplit_once('/')?;
+            segments.extend(dir.split('/').skip(1));
+        }
+        for seg in target.strip_prefix('/').unwrap_or(target).split('/') {
+            match seg {
+                "." => {}
+                ".." => {
+                    segments.pop();
+                }
+                _ => segments.push(seg),
+            }
+        }
+        result.path = String::from("/");
+        result.path.push_str(&segments.join("/"));
+        if matches!(target.rsplit('/').next(), Some("." | "..")) && !result.path.ends_with('/') {
+            result.path.push('/');
         }
     }
-
-    if relative.starts_with('/') {
-        return Url {
-            scheme: base.scheme.clone(),
-            host: base.host.clone(),
-            port: base.port,
-            path: String::from(relative),
-        };
-    }
-
-    let base_dir = match base.path.rfind('/') {
-        Some(i) => &base.path[..i + 1],
-        None => "/",
-    };
-
-    let mut segments: Vec<&str> = Vec::new();
-    for seg in base_dir.split('/') {
-        if !seg.is_empty() {
-            segments.push(seg);
-        }
-    }
-
-    for seg in relative.split('/') {
-        if seg == "." || seg.is_empty() {
-            continue;
-        } else if seg == ".." {
-            segments.pop();
-        } else {
-            segments.push(seg);
-        }
-    }
-
-    let mut path = String::from("/");
-    for (i, seg) in segments.iter().enumerate() {
-        path.push_str(seg);
-        if i + 1 < segments.len() {
-            path.push('/');
-        }
-    }
-
-    if relative.ends_with('/') && !path.ends_with('/') {
-        path.push('/');
-    }
-
-    Url {
-        scheme: base.scheme.clone(),
-        host: base.host.clone(),
-        port: base.port,
-        path,
-    }
+    result.path.push_str(query);
+    Some(result)
 }
 
 /// Clone a URL.
@@ -253,7 +239,7 @@ pub fn find_header_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
         if line.len() > name.len() + 1 && starts_with_ignore_case(line, name) {
             let rest = &line[name.len()..];
             if rest.starts_with(':') {
-                let val = rest[1..].trim_start();
+                let val = rest[1..].trim();
                 return Some(val);
             }
         }

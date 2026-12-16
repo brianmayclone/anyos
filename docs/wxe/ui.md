@@ -1,55 +1,82 @@
-# WXE Win32 UI Surface
+# WXE Win32 UI
 
-WXE is still console-first. This document pins down the UI work so
-`user32.dll`, `gdi32.dll` and `win32u.dll` can be generated and imported
-without accidentally claiming full desktop compatibility.
+The x86-64 loader accepts GUI subsystem PE files. Run `wxe init` on a
+disposable guest to generate the PE DLLs. The [compatibility harness](../../tests/compat/run.py)
+builds a PE dialog and [Mosaic](../../examples/compat/mosaic/README.md) with
+LLVM and runs both programs from the guest terminal.
 
-## Layering
+## Implemented paths
 
-```text
-Windows PE application
-  -> user32.dll / gdi32.dll
-     -> win32u.dll route thunks where Windows expects that split
-        -> WXE UI backend
-           -> libanyui.so C exports
-              -> anyOS compositor, font and render services
-```
+* `MessageBoxA` and `MessageBoxW` start a native `wxeui` dialog and wait
+  for its Win32 button ID. The guest test checks Yes and Cancel with Enter
+  and Escape. The helper accepts button groups 0 through 6.
+* A registered window procedure and a single top-level window belong to
+  one WXE process. The Windows UI thread calls the generated USER32 exports.
+  The kernel stores the procedure address. The dispatch thunk invokes the
+  procedure in user mode with the Windows x64 calling convention.
+* The native host opens a compositor window and publishes paint, keyboard,
+  pointer and close events in a bounded queue. The guest consumes them via
+  `GetMessage`. The two sides share the layout in `libs/libwxeui`.
+* The window DC accepts a full 32-bit BI_RGB image via `SetDIBitsToDevice`.
+  Both top-down and bottom-up rows are handled. The producer waits for the
+  host to acknowledge the previous frame before writing the next one.
+  Each dimension is bounded to 2048 pixels. Window and dialog launch
+  arguments must fit in the 255-byte native argument string.
 
-The WXE UI backend is a compatibility layer over `libanyui`, not a direct
-exposure of native anyOS GUI objects to Windows programs. HWND, HDC, HMENU,
-HICON, HBRUSH and HFONT stay Windows-shaped handles even when they wrap
-libanyui windows, controls or canvas resources internally.
+* Multiple class registrations, `WM_CREATE`, UTF-16 resource strings,
+  keyboard translation and a subset of child control messages support
+  the [external Win32 desktop tests](../../tests/compat/windows_apps.md).
+  They exercise two-line plain-text editing and basic calculator input.
+  With `--documents`, each editor opens a staged text file, saves through
+  its own Ctrl+S accelerator and reloads the file in another process.
+  Native `hexdump` verifies the saved bytes, including truncation after
+  replacing the contents with a shorter string. With `--wide-documents`,
+  a separate Win64 probe verifies all bytes of a 600-line UTF-16LE text
+  before and after each editor's Ctrl+S command.
+  The WXE host registers `Window::on_close_request`. This keeps the owner
+  and its controls alive during [WM_CLOSE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close).
+  An owned message box runs inside this host as a modal child. A standalone
+  message box still gets a separate native process. The application decides
+  when to call DestroyWindow or PostQuitMessage. Both Wine editors can
+  cancel the close or save through the prompt. RichEdit lacks formatted
+  text. When EDIT or RichEdit cannot accept the complete replacement,
+  the host keeps the previous text, marks that control read-only and
+  warns in the window title. Ctrl+S then displays a warning before the
+  application receives the key. A successful replacement or destruction
+  clears the warning for that control. This protects the shortcut only.
+  Direct writes and autosave remain possible, so use test files.
 
-## Current Implementation Slice
+## User-mode software GDI
 
-`wxe init` installs `/System/var/wxe/db/ui-routes` and
-`/System/var/wxe/db/anyui-bindings`. `ui-routes` lists the Win32 export routes;
-`anyui-bindings` pins those routes to concrete `libanyui.so!anyui_*` exports.
-The first route names cover:
+The WXE build uses Clang and lld-link to produce a freestanding x64
+`wxegdi.dll` with its own exports and import libraries. The generated
+USER32, GDI32 and MSIMG32 exports forward into this DLL. Run `wxe init`
+after a WXE upgrade to refresh the copies on the guest disk.
 
-- `user32.dll`: message boxes, desktop/window handles, class registration,
-  window creation/destruction, show/update, message queue calls and timers.
-- `gdi32.dll`: DC creation, stock/select/delete object calls, text metrics,
-  text output, simple brushes/pens, rectangles and blits.
-- `win32u.dll`: the lower `NtUser*` and `NtGdi*` route names used by the later
-  backend.
+The UI thread owns 128 memory DC slots, 1,024 object slots including
+stock objects, and a shared limit of 64 million pixels across selected
+and unselected bitmaps. Generation-tagged handles reject stale references.
+Selecting a bitmap into two DCs and deleting selected objects fail.
+BI_RGB GetDIBits and SetDIBits support 24/32-bit rows of matching size.
+CreateDIBSection exposes 32-bit memory directly to the PE process.
+BitBlt supports SRCCOPY including overlapping regions. StretchBlt
+uses nearest-neighbor sampling. AlphaBlend supports constant and
+premultiplied source alpha. The bitmap font currently covers ASCII.
 
-For the console milestone, these routes let the import resolver satisfy benign
-GUI imports. Callable Tier-0 behavior is intentionally small:
+InvalidateRect coalesces into one low-priority WM_PAINT for the full
+client area. BeginPaint, EndPaint and ReleaseDC share one window
+buffer. GdiFlush submits dirty window pixels through SetDIBitsToDevice.
+For oversized resizable windows using default placement, WXE caps
+the initial canvas to the screen width and reserves 144 vertical
+pixels for native chrome. The host still uses a fixed-size canvas.
+Screen coordinates currently use a virtual window origin of (0,0).
 
-| Function family | Tier-0 behavior |
-| --- | --- |
-| `MessageBoxA/W` | console diagnostic fallback, return `IDOK` |
-| `GetDesktopWindow` | stable pseudo-HWND |
-| `GetDC` / `ReleaseDC` | pseudo-HDC for desktop/console-safe metrics |
-| `GetSystemMetrics` | fixed profile metrics |
-| window creation/message loops | fail with unsupported until GUI tier |
-| GDI drawing | fail or no-op unless writing to a pseudo-HDC is harmless |
+Import resolution alone does not demonstrate a working API. Multiple
+top-level windows, general controls, full GDI raster operations,
+OpenGL and complex application frameworks remain outside this tested
+subset. The tables below describe the intended extended API.
 
-GUI subsystem PE images remain rejected before entry. The route table is there
-so console tools with incidental UI imports can still load predictably.
-
-## Handle Model
+## Planned handle model
 
 The UI backend needs a WXE handle table separate from POSIX fds and LXE state.
 That table owns the conversion between Win32 handles and libanyui control IDs:
@@ -64,7 +91,7 @@ That table owns the conversion between Win32 handles and libanyui control IDs:
 Pseudo handles such as the desktop window must be stable inside a process and
 must never collide with fd-backed NT handles.
 
-## libanyui Mapping
+## Planned libanyui mapping
 
 The mapping must stay centralized in the WXE UI backend. `user32.dll` and
 `gdi32.dll` call Win32-shaped routines; those routines translate arguments,
@@ -105,7 +132,7 @@ or native anyOS process state. `GetMessage` and `PeekMessage` drain the WXE
 queue; when it is empty, the backend calls `anyui_run_once` to collect pending
 libanyui/compositor events and translate them into WM_* messages.
 
-## GDI Bridge
+## Additional GDI work
 
 GDI starts with a software-backed subset:
 
@@ -119,17 +146,3 @@ GDI starts with a software-backed subset:
 
 Advanced GDI, DWM composition, OpenGL/WGL, printer DCs and device-dependent
 bitmap formats are later milestones.
-
-## Acceptance Order
-
-1. Generate importable PE DLLs for `user32.dll`, `gdi32.dll` and `win32u.dll`
-   from `/System/var/wxe/db/ui-routes`. This is wired through `wxe init`;
-   unsupported UI calls still return fallback values until the backend lands.
-2. Let console binaries load if they import UI DLLs but do not exercise real
-   GUI behavior.
-3. Implement console-safe `MessageBoxA/W`, `GetDesktopWindow`,
-   `GetSystemMetrics`, `GetDC` and `ReleaseDC`.
-4. Add the WXE UI backend, HWND/HDC tables, libanyui binding loader and message
-   queues.
-5. Enable GUI subsystem PE images only after `CreateWindowExW` plus a minimal
-   message pump works against the anyOS compositor.

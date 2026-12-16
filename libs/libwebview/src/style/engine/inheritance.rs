@@ -75,20 +75,24 @@ fn inherit_unset_in_dom_order(dom: &Dom, styles: &mut [ComputedStyle], set_flags
         if node_id >= styles.len() {
             return;
         }
-        let parent_style = dom.nodes[node_id]
+        if let Some(parent_id) = dom.nodes[node_id]
             .parent
-            .and_then(|pid| styles.get(pid))
-            .cloned();
-        if let Some(parent) = parent_style {
+            .filter(|&p| p < styles.len() && p != node_id)
+        {
+            let (child, parent) = if parent_id < node_id {
+                let (left, right) = styles.split_at_mut(node_id);
+                (&mut right[0], &left[parent_id])
+            } else {
+                let (left, right) = styles.split_at_mut(parent_id);
+                (&mut left[node_id], &right[0])
+            };
             let flags = set_flags.get(node_id).copied().unwrap_or(0);
-            inherit_unset(&mut styles[node_id], &parent, flags);
+            inherit_unset(child, parent, flags);
             if flags & SET_LINE_HEIGHT == 0 {
-                styles[node_id].line_height = (styles[node_id].font_size * 6 + 2) / 5;
+                child.line_height = (child.font_size * 6 + 2) / 5;
             }
         }
-
-        let children = dom.nodes[node_id].children.clone();
-        for child_id in children {
+        for &child_id in &dom.nodes[node_id].children {
             walk(dom, styles, set_flags, child_id);
         }
     }

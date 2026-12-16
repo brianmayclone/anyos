@@ -63,16 +63,22 @@ impl SignalInfo {
 pub struct SignalState {
     /// Bitmask of signals that have been sent but not yet delivered.
     pub pending: u32,
+    /// Per-thread Linux sigaltstack (base, length). A zero length disables it.
+    pub altstack: (u64, u64),
     /// Bitmask of signals that are currently blocked from delivery.
     pub blocked: u32,
+    /// Mask to restore on return from an interrupted Linux masked wait.
+    pub wait_restore_mask: Option<u32>,
+    /// Linux permits installing dispositions for 1..=64. Only the classic
+    /// signals participate in the native 32-bit pending/delivery mask.
     /// Handler address for each signal (0=SIG_DFL, 1=SIG_IGN, else user addr).
-    pub handlers: [u64; 32],
+    pub handlers: [u64; 65],
     /// Per-signal action flags, as passed by Linux rt_sigaction.
-    pub flags: [u64; 32],
+    pub flags: [u64; 65],
     /// Per-signal restorer address for SA_RESTORER-style Linux handlers.
-    pub restorers: [u64; 32],
+    pub restorers: [u64; 65],
     /// Per-signal handler mask.
-    pub masks: [u64; 32],
+    pub masks: [u64; 65],
     /// Last queued siginfo payload for each pending signal.
     pub infos: [SignalInfo; 32],
 }
@@ -82,11 +88,13 @@ impl SignalState {
     pub const fn new() -> Self {
         SignalState {
             pending: 0,
+            altstack: (0, 0),
             blocked: 0,
-            handlers: [SIG_DFL; 32],
-            flags: [0; 32],
-            restorers: [0; 32],
-            masks: [0; 32],
+            wait_restore_mask: None,
+            handlers: [SIG_DFL; 65],
+            flags: [0; 65],
+            restorers: [0; 65],
+            masks: [0; 65],
             infos: [SignalInfo::empty(); 32],
         }
     }
@@ -122,6 +130,22 @@ impl SignalState {
         (self.pending & !effective_blocked) != 0
     }
 
+    /// Only deliverable, non-ignored signals can interrupt a pipe wait.
+    /// In particular, default SIGCHLD must not break a parent's read().
+    pub fn interrupts_io(&self) -> bool {
+        let mut pending = self.pending & (!self.blocked | (1 << SIGKILL) | (1 << SIGSTOP));
+        while pending != 0 {
+            let sig = pending.trailing_zeros();
+            pending &= pending - 1;
+            match self.get_handler(sig) {
+                SIG_IGN => continue,
+                SIG_DFL if Self::default_is_ignore(sig) => continue,
+                _ => return true,
+            }
+        }
+        false
+    }
+
     /// Set handler for a signal. Returns the old handler. SIGKILL/SIGSTOP cannot be caught.
     pub fn set_handler(&mut self, sig: u32, handler: u64) -> u64 {
         if sig == 0 || sig >= 32 || sig == SIGKILL || sig == SIGSTOP {
@@ -144,7 +168,7 @@ impl SignalState {
         restorer: u64,
         mask: u64,
     ) -> (u64, u64, u64, u64) {
-        if sig == 0 || sig >= 32 || sig == SIGKILL || sig == SIGSTOP {
+        if sig == 0 || sig > 64 || sig == SIGKILL || sig == SIGSTOP {
             return (SIG_DFL, 0, 0, 0);
         }
         let idx = sig as usize;
@@ -163,7 +187,7 @@ impl SignalState {
 
     /// Get handler for a signal.
     pub fn get_handler(&self, sig: u32) -> u64 {
-        if sig >= 32 {
+        if sig > 64 {
             SIG_DFL
         } else {
             self.handlers[sig as usize]
@@ -172,7 +196,7 @@ impl SignalState {
 
     /// Get full signal action: handler, flags, restorer, mask.
     pub fn get_action(&self, sig: u32) -> (u64, u64, u64, u64) {
-        if sig >= 32 {
+        if sig > 64 {
             (SIG_DFL, 0, 0, 0)
         } else {
             let idx = sig as usize;
@@ -198,7 +222,8 @@ impl SignalState {
     /// POSIX/Linux exec preserves ignored dispositions and the blocked mask, but
     /// handlers pointing into the old program image must become SIG_DFL.
     pub fn reset_caught_for_exec(&mut self) {
-        for sig in 1..32usize {
+        self.altstack = (0, 0);
+        for sig in 1..self.handlers.len() {
             let handler = self.handlers[sig];
             if handler != SIG_DFL && handler != SIG_IGN {
                 self.handlers[sig] = SIG_DFL;

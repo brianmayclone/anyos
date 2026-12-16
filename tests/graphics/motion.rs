@@ -1,0 +1,61 @@
+#[path = "../../system/compositor/compositor/src/desktop/motion.rs"]
+mod motion;
+use motion::{funnel, FrameBudget, DURATION_MS, ROWS};
+
+#[test]
+fn warm_up_and_recover_with_hysteresis() {
+    let mut b = FrameBudget::default();
+    for _ in 0..40 {
+        b.sample(None, 1, false);
+    }
+    assert!(!b.enabled());
+    for _ in 0..4 {
+        b.sample(Some(4_000), 7, false);
+    }
+    assert!(b.enabled());
+    b.sample(Some(14_000), 17, true);
+    assert!(b.enabled());
+    b.sample(Some(17_000), 17, true);
+    assert!(!b.enabled());
+    for _ in 0..11 {
+        b.sample(Some(6_000), 7, false);
+    }
+    assert!(!b.enabled());
+    b.sample(Some(4_000), 5, false);
+    assert!(b.enabled());
+    b.sample(None, 2, true);
+    assert!(!b.enabled());
+}
+
+#[test]
+fn one_stall_stops_motion_even_if_gpu_is_fast() {
+    let mut b = FrameBudget::default();
+    for _ in 0..4 {
+        b.sample(Some(2_000), 6, false);
+    }
+    assert!(b.enabled());
+    b.sample(Some(3_000), 30, true);
+    assert!(!b.enabled());
+}
+
+#[test]
+fn rows_are_ordered_and_bound_the_texture_at_every_step() {
+    let bounds = [-95., 185., 777., 512.];
+    for dock in [[512., 765.], [3., 384.], [1021., 384.]] {
+        for ms in 0..=DURATION_MS {
+            let frame = funnel(bounds, dock, ms as f32 / DURATION_MS as f32);
+            assert_eq!(frame[0][3], 0.);
+            assert_eq!(frame[ROWS - 1][3], 1.);
+            assert!(frame.iter().all(|r| r[0] < r[1]));
+            assert!(frame
+                .windows(2)
+                .all(|p| p[0][2] < p[1][2] && p[0][3] < p[1][3]));
+            if ms == 0 {
+                assert_eq!(frame[0], [-95., 682., 185., 0.]);
+                assert_eq!(frame[ROWS - 1], [-95., 682., 697., 1.]);
+            } else if ms == DURATION_MS {
+                assert_eq!(frame[0], [dock[0] - 2., dock[0] + 2., dock[1], 0.]);
+            }
+        }
+    }
+}

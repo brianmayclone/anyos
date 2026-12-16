@@ -27,7 +27,7 @@ use events::{should_hide_from_dock, unpack_event_name};
 use framebuffer::Framebuffer;
 use render::{dock_hit_test, render_dock, DragInfo, RenderState};
 use settings::{DockSettings, POS_BOTTOM, POS_LEFT};
-use theme::{geometry, set_geometry, DockGeometry};
+use theme::{geometry, set_geometry, DockGeometry, EDGE_GAP};
 use types::{DockItem, STILL_RUNNING};
 
 /// Context menu item layouts per dock item state.
@@ -46,6 +46,14 @@ const DOCK_CHANNEL_NAME: &str = "dock";
 const EVT_CURSOR_POS: u32 = 0x0066;
 /// Compositor command: request current global cursor position.
 const CMD_GET_CURSOR_POS: u32 = 0x1035;
+const CMD_SET_DOCK_AREA: u32 = 0x1038;
+
+fn announce_work_area(settings: &DockSettings) {
+    let inset = if settings.auto_hide { 0 } else { geometry().dock_height + EDGE_GAP as u32 };
+    anyos_std::ipc::evt_chan_emit(anyui::get_compositor_channel(), &[
+        CMD_SET_DOCK_AREA, process::getpid(), settings.position, inset, 0,
+    ]);
+}
 
 /// Timer intervals for adaptive tick rate.
 const TIMER_FAST_MS: u32 = 16;  // ~60 Hz for animations / drag
@@ -390,9 +398,9 @@ fn mouse_in_dock_zone(lx: i32, ly: i32, fb_w: u32) -> bool {
     match geom.position {
         POS_BOTTOM => ly >= (geom.margin as i32 - 8),
         // Left: pill flush at x=0, zone extends pill_w + 8px into the window
-        POS_LEFT => lx <= (geom.dock_height as i32 + 8),
+        POS_LEFT => lx <= (geom.dock_height as i32 + EDGE_GAP + 8),
         // Right: pill flush at right edge of framebuffer
-        _ => lx >= (fb_w as i32 - geom.dock_height as i32 - 8),
+        _ => lx >= (fb_w as i32 - geom.dock_height as i32 - EDGE_GAP - 8),
     }
 }
 
@@ -489,6 +497,7 @@ fn main() {
     let dock_chan = anyos_std::ipc::evt_chan_create(DOCK_CHANNEL_NAME);
     let dock_sub = anyos_std::ipc::evt_chan_subscribe(dock_chan, 0);
     let compositor_cmd_chan = anyui::get_compositor_channel();
+    announce_work_area(&dock_settings);
     let compositor_reply_chan = anyos_std::ipc::evt_chan_create("dock.reply");
     let compositor_sub = anyos_std::ipc::evt_chan_subscribe(compositor_reply_chan, EVT_CURSOR_POS);
 
@@ -834,10 +843,8 @@ fn tick() {
         a.needs_redraw = true;
     }
 
-    // Magnification needs redraw each frame when active (mouse moves change icon sizes)
-    if a.mouse_in_dock && a.settings.magnification && a.mag_progress > 0 && a.slide_progress > 0 {
-        a.needs_redraw = true;
-    }
+    // Mouse movement is already drawn synchronously in on_mouse_move.
+    // A stationary pointer needs no new frame after the animation settles.
 
     // Check drag activation (button held, moved > 5px along dock axis)
     if a.drag_mouse_down && !a.drag_active {
@@ -1257,6 +1264,19 @@ fn handle_window_opened(app_tid: u32) {
         return;
     }
 
+    // WINDOW_OPENED can arrive before PROCESS_SPAWNED. Reuse an
+    // idle pinned item just as reconciliation does, avoiding a second
+    // icon and a redundant load of both icon resolutions.
+    let a = app();
+    if let Some(item) = a.items.iter_mut().find(|item| {
+        item.pinned && item.tid == 0 && dock_item_matches_process_name(item, &name)
+    }) {
+        item.tid = app_tid;
+        item.running = true;
+        a.needs_redraw = true;
+        return;
+    }
+
     let (icon_size, mag_size, magnification) = {
         let a = app();
         (a.settings.icon_size, a.settings.mag_size, a.settings.magnification)
@@ -1384,6 +1404,7 @@ fn reload_settings() {
 
     // Update geometry
     set_geometry(DockGeometry::from_settings(&a.settings));
+    announce_work_area(&a.settings);
 
     // Extract settings values before borrowing items
     let icon_size = a.settings.icon_size;

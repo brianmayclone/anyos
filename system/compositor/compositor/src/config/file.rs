@@ -1,12 +1,13 @@
 //! Shared confd-backed compositor config helpers.
 
 use alloc::format;
+use core::sync::atomic::{AtomicBool, Ordering};
 use alloc::string::String;
 
 use libconf_schema::{default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
 const DEFAULT_LOGIN_PROGRAMS: &str = "/System/inputmon\n";
-const DEFAULT_AUTOSTART_PROGRAMS: &str = "/System/notifyd\n/System/netmon\n/System/audiomon\n";
+pub(super) const DEFAULT_AUTOSTART_PROGRAMS: &str = "/System/notifyd\n/System/netmon\n/System/btmon\n/System/audiomon\n";
 const DEFAULT_SHORTCUTS: &str = "";
 
 const COMPOSITOR_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
@@ -64,7 +65,13 @@ fn schema() -> ServiceSchema<'static> {
 }
 
 pub(super) fn register_manifest() {
-    let _ = schema().register();
+    // Every registration opens a connection and transmits the full
+    // manifest. Retry after an early boot failure, then reuse the
+    // registered schema for this compositor process.
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+    if !REGISTERED.load(Ordering::Acquire) && schema().register().is_ok() {
+        REGISTERED.store(true, Ordering::Release);
+    }
 }
 
 pub(super) fn read_string(rel_path: &str) -> Option<String> {

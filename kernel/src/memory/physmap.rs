@@ -6,18 +6,9 @@
 //!
 //! # Why
 //!
-//! The legacy x86_64 boot path identity-maps only the first 128 MiB,
-//! which limits both:
-//!
-//! * **Allocator metadata** — the buddy allocator must manage RAM above the
-//!   low identity window without using raw physical pointers.
-//! * **Free-list link words** — a buddy allocator with intrusive free
-//!   lists needs to read and write the head bytes of every free
-//!   page. Without physmap that is only safe for low-memory pages.
-//!
-//! Physmap removes both restrictions in one shot. After init, every
-//! RAM page (up to `MAX_PHYSMAP_BYTES`) is reachable at
-//! `PHYSMAP_BASE + phys_addr`.
+//! The low identity window cannot reach all of RAM and is absent on
+//! some user CR3s. Physmap lets the kernel copy user frames or inspect
+//! inactive page tables without changing CR3 or using a temporary PTE.
 //!
 //! # Layout
 //!
@@ -34,9 +25,9 @@
 //! upcoming heap rework that may also want a large kernel-virtual
 //! window.
 //!
-//! Page size: 2 MiB huge pages (PD entries with the PS bit). 16 GiB
-//! of RAM fits in 8192 huge pages = 16 PDs hanging off one PDPT.
-//! Total page-table cost ≈ 16 × 4 KiB + 1 × 4 KiB = 68 KiB.
+//! CPUs with PDPE1GB can map entire aligned GiB of RAM in a single
+//! entry. Smaller ranges and holes use 2 MiB leaves. Table frames come
+//! from the low boot bitmap only when they are required.
 //!
 //! 2 MiB granularity is fine: physmap exists only to give the kernel
 //! a way to read / write any physical address. Permissions inside
@@ -45,10 +36,9 @@
 //!
 //! # Caveats
 //!
-//! * **MMIO and reserved regions** are intentionally NOT mapped.
-//!   Physmap covers only USABLE entries from the E820 map. Drivers
-//!   that need MMIO continue to allocate dedicated mappings via
-//!   `map_page`.
+//! * This is a linear aperture. A successful translation alone says
+//!   nothing about RAM ownership. Only allocate from E820 usable ranges.
+//!   Drivers must use dedicated MMIO mappings for device access.
 //! * **Aliases**: physmap creates a second virtual mapping for every
 //!   RAM page (the first being the identity map / kernel-image
 //!   mapping). Writes through one alias are visible through the
@@ -60,24 +50,20 @@
 
 use crate::boot_info::{BootInfo, E820_TYPE_USABLE};
 use crate::memory::address::PhysAddr;
-// physical:: not needed anymore — physmap allocates PT pages from
-// its own static BSS pool to avoid a boot-time cycle with buddy.
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Kernel-virtual base where physmap starts.
 ///
 /// PML4 index 384 = `0xFFFF_C000_0000_0000`. Each PML4 entry covers
-/// 512 GiB; we use exactly one. Address space picked to:
+/// 512 GiB. Four adjacent slots cover up to 2 TiB. Address space picked to:
 ///   * stay in the kernel half (PML4[256..511])
 ///   * not collide with PML4[510] (recursive) or PML4[511] (kernel image)
 ///   * leave room for future kernel windows (heap, vmap)
 pub const PHYSMAP_BASE: u64 = 0xFFFF_C000_0000_0000;
 
-/// Maximum RAM the physmap can address. Caps at 64 GiB to match the
-/// frame allocator's documented ceiling and keep the page-table cost
-/// bounded. Per-PML4-entry capacity is 512 GiB so we have headroom
-/// to grow this later without changing the address-space layout.
-pub const MAX_PHYSMAP_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+/// One TiB of installed RAM can extend past physical address 1 TiB
+/// due to PCI space and other gaps in the firmware memory map.
+pub const MAX_PHYSMAP_BYTES: u64 = 2 << 40;
 
 /// PML4 index for physmap.
 const PHYSMAP_PML4_INDEX: usize = 384;
@@ -187,65 +173,24 @@ pub fn phys_to_virt_or_identity(phys: PhysAddr) -> *mut u8 {
     p as *mut u8
 }
 
-/// Bootstrap pool for physmap's own page-table pages. Physmap needs
-/// 1 PDPT + N PDs (one per GiB of mapped RAM). For the 64 GiB cap
-/// that's 65 frames worst case = 260 KiB. We size at 80 to give a
-/// small margin and keep alignment trivial.
-///
-/// Why not call `physical::alloc_frame()`?  Because under
-/// `--features buddy_alloc` the production allocator is the buddy,
-/// which builds its free lists by writing intrusive link words into
-/// freed pages — and that needs physmap to be ready, creating a
-/// boot-time cycle: buddy_init → write_link → physmap_lookup →
-/// physmap_init → physical::alloc_frame → buddy_alloc which is the
-/// thing we're bootstrapping. Linux solves this by having a
-/// separate bootmem allocator that hands page-table pages to the
-/// physmap setup; we use a fixed BSS pool because anyOS only ever
-/// needs a handful of pages.
-///
-/// Each entry in the pool is a 4 KiB page. The pool is accessed
-/// only from `init`, before any other code can race against it.
-const PHYSMAP_PT_POOL_PAGES: usize = 80;
-
-#[repr(C, align(4096))]
-struct PhysmapPtPool {
-    pages: [[u8; 4096]; PHYSMAP_PT_POOL_PAGES],
-}
-
-static mut PHYSMAP_PT_POOL: PhysmapPtPool = PhysmapPtPool {
-    pages: [[0u8; 4096]; PHYSMAP_PT_POOL_PAGES],
-};
-
-static PHYSMAP_PT_POOL_NEXT: core::sync::atomic::AtomicUsize =
-    core::sync::atomic::AtomicUsize::new(0);
-
-/// Hand out one zeroed page-table page from the bootstrap pool.
-/// Returns the page's physical address. The pool lives in the kernel image, so
-/// the linker-derived physical address must be adjusted when UEFI relocated the
-/// kernel away from its 1 MiB LMA. Returns 0 if the pool is exhausted.
-fn alloc_pt_page_from_pool() -> u64 {
-    let next = PHYSMAP_PT_POOL_NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if next >= PHYSMAP_PT_POOL_PAGES {
-        return 0;
+/// Stage one owns these identity-mapped frames until late_init. The
+/// boot bitmap keeps them out of the buddy lists. Allocate one page per
+/// table actually used and finish zeroing it before installing its entry.
+#[cfg(target_arch = "x86_64")]
+unsafe fn child_table(parent: *mut u64, index: usize) -> *mut u64 {
+    assert!(index < 512);
+    let slot = parent.add(index);
+    let old = core::ptr::read_volatile(slot);
+    if old & PAGE_PRESENT != 0 {
+        assert_eq!(old & PAGE_HUGE, 0);
+        return (old & 0x000F_FFFF_FFFF_F000) as *mut u64;
     }
-    // SAFETY: each pool entry is exclusively assigned via the atomic
-    // counter, so no two callers ever see the same `next`.
-    let page_va = unsafe { (&PHYSMAP_PT_POOL.pages[next] as *const _) as u64 };
-    // Convert kernel-virtual to physical. The linker places statics in the
-    // higher half; subtracting KERNEL_VIRT_BASE gives the link-time physical
-    // address, then kernel_phys_offset() accounts for UEFI relocation.
-    const KERNEL_VIRT_BASE: u64 = 0xFFFF_FFFF_8000_0000;
-    let page_phys = if page_va >= KERNEL_VIRT_BASE {
-        crate::memory::virtual_mem::kernel_phys_offset() + (page_va - KERNEL_VIRT_BASE)
-    } else {
-        page_va
-    };
-    // Zero the page (it's already zeroed via BSS, but reset on
-    // re-use isn't needed because we never recycle pool pages).
-    unsafe {
-        core::ptr::write_bytes(page_va as *mut u8, 0, 4096);
-    }
-    page_phys
+    let pa = crate::memory::physical::alloc_frame_low()
+        .expect("physmap needs a low page table frame")
+        .as_u64();
+    core::ptr::write_bytes(pa as *mut u8, 0, 4096);
+    core::ptr::write_volatile(slot, pa | PAGE_PRESENT | PAGE_WRITABLE);
+    pa as *mut u64
 }
 
 /// Install PD entries covering every USABLE E820 region (truncated
@@ -268,7 +213,7 @@ pub fn init(boot_info: &BootInfo) {
     let mut top_phys: u64 = 0;
     for entry in mem_map {
         if entry.entry_type == E820_TYPE_USABLE {
-            let end = entry.base_addr + entry.length;
+            let end = entry.base_addr.saturating_add(entry.length);
             if end > top_phys {
                 top_phys = end;
             }
@@ -299,56 +244,34 @@ pub fn init(boot_info: &BootInfo) {
     }
     let pml4 = pml4_phys as *mut u64;
 
-    // Allocate a PDPT for PML4[384] if it doesn't already exist.
-    // We use a static BSS pool instead of physical::alloc_frame() to
-    // avoid a boot-time circular dependency under --features
-    // buddy_alloc — see the PhysmapPtPool comment above.
-    let pdpt_phys = unsafe {
-        let pml4_entry = core::ptr::read_volatile(pml4.add(PHYSMAP_PML4_INDEX));
-        if pml4_entry & PAGE_PRESENT != 0 {
-            pml4_entry & 0x000F_FFFF_FFFF_F000
-        } else {
-            let new_pdpt = alloc_pt_page_from_pool();
-            if new_pdpt == 0 {
-                crate::serial_verbose_println!("[physmap] PT pool exhausted (PDPT)");
-                return;
-            }
-            core::ptr::write_volatile(
-                pml4.add(PHYSMAP_PML4_INDEX),
-                new_pdpt | PAGE_PRESENT | PAGE_WRITABLE,
-            );
-            new_pdpt
-        }
-    };
-    let pdpt = pdpt_phys as *mut u64;
-
-    // Each PDPT entry covers 1 GiB; we need ceil(mapped_bytes / 1 GiB)
-    // PD tables. Each PD covers 1 GiB via 512 huge-page entries.
-    let gib = 1024u64 * 1024 * 1024;
-    let num_pds = ((mapped_bytes + gib - 1) / gib) as usize;
+    let gib = 1u64 << 30;
+    let num_pds = mapped_bytes.div_ceil(gib) as usize;
+    use crate::arch::x86::cpuid::cpuid;
+    let gigapages = cpuid(0x80000000, 0).0 >= 0x80000001 && cpuid(0x80000001, 0).3 & (1 << 26) != 0;
+    let mut gigapage_count = 0;
     let mut huge_pages_left = huge_pages;
-
     for pdpt_i in 0..num_pds {
-        let pd_phys = unsafe {
-            let pdpt_entry = core::ptr::read_volatile(pdpt.add(pdpt_i));
-            if pdpt_entry & PAGE_PRESENT != 0 {
-                pdpt_entry & 0x000F_FFFF_FFFF_F000
-            } else {
-                let new_pd = alloc_pt_page_from_pool();
-                if new_pd == 0 {
-                    crate::serial_verbose_println!("[physmap] PT pool exhausted at GiB {}", pdpt_i);
-                    return;
-                }
-                core::ptr::write_volatile(pdpt.add(pdpt_i), new_pd | PAGE_PRESENT | PAGE_WRITABLE);
-                new_pd
-            }
-        };
-        let pd = pd_phys as *mut u64;
+        let pdpt = unsafe { child_table(pml4, PHYSMAP_PML4_INDEX + pdpt_i / 512) };
+        let pd_base_phys = (pdpt_i as u64) * gib;
+        if gigapages
+            && huge_pages_left >= 512
+            && mem_map.iter().any(|e| {
+                e.entry_type == E820_TYPE_USABLE
+                    && e.base_addr <= pd_base_phys
+                    && e.base_addr.saturating_add(e.length) >= pd_base_phys + gib
+            })
+        {
+            let flags = PAGE_PRESENT | PAGE_WRITABLE | PAGE_HUGE | PAGE_GLOBAL;
+            unsafe { pdpt.add(pdpt_i % 512).write_volatile(pd_base_phys | flags) };
+            huge_pages_left -= 512;
+            gigapage_count += 1;
+            continue;
+        }
+        let pd = unsafe { child_table(pdpt, pdpt_i % 512) };
 
         // Install up to 512 huge-page entries in this PD, each
         // pointing at consecutive 2 MiB chunks of physical memory
         // starting at GiB boundary.
-        let pd_base_phys = (pdpt_i as u64) * gib;
         let entries_in_this_pd = huge_pages_left.min(512);
         for pd_i in 0..entries_in_this_pd {
             let phys_addr = pd_base_phys + (pd_i as u64) * HUGE_PAGE_SIZE;
@@ -375,10 +298,11 @@ pub fn init(boot_info: &BootInfo) {
     PHYSMAP_READY.store(true, Ordering::Release);
 
     crate::serial_verbose_println!(
-        "[physmap] mapped {} MiB at VA {:#x} ({} huge pages)",
+        "[physmap] mapped {} MiB at VA {:#x} ({} x 1 GiB, {} x 2 MiB)",
         mapped_bytes / (1024 * 1024),
         PHYSMAP_BASE,
-        huge_pages
+        gigapage_count,
+        huge_pages - 512 * gigapage_count
     );
 }
 

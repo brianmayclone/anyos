@@ -87,9 +87,11 @@ impl<'a> RenderCtx<'a> {
     // ── Element dispatch ─────────────────────────────────────────────
 
     fn draw_element(&mut self, el: &Element, parent_xform: &Transform, parent_opacity: f32) {
+        // Each local transform runs in its own coordinate system, before
+        // the enclosing group's matrix and the root viewBox mapping.
         match el {
             Element::Group { elements, transform, opacity } => {
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let op = opacity * parent_opacity;
                 for child in elements {
                     self.draw_element(child, &xform, op);
@@ -98,7 +100,7 @@ impl<'a> RenderCtx<'a> {
 
             Element::Path { cmds, style, transform } => {
                 if !style.display { return; }
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let polys = path::flatten(cmds, &xform, self.scale);
                 let bounds = poly_bounds(&polys);
@@ -108,7 +110,7 @@ impl<'a> RenderCtx<'a> {
 
             Element::Rect { x, y, w, h, rx, ry, style, transform } => {
                 if !style.display { return; }
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let pts = path::rect_to_poly(*x, *y, *w, *h, *rx, *ry);
                 let scaled: Vec<(f32,f32)> = pts.iter().map(|(px,py)| {
@@ -123,7 +125,7 @@ impl<'a> RenderCtx<'a> {
 
             Element::Circle { cx, cy, r, style, transform } => {
                 if !style.display { return; }
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let pts = path::circle_to_poly(*cx, *cy, *r, &xform, self.scale);
                 let polys = vec![pts];
@@ -134,7 +136,7 @@ impl<'a> RenderCtx<'a> {
 
             Element::Ellipse { cx, cy, rx, ry, style, transform } => {
                 if !style.display { return; }
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let pts = path::ellipse_to_poly(*cx, *cy, *rx, *ry, &xform, self.scale);
                 let polys = vec![pts];
@@ -145,7 +147,7 @@ impl<'a> RenderCtx<'a> {
 
             Element::Line { x1, y1, x2, y2, style, transform } => {
                 if !style.display { return; }
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let (ax, ay) = xform.apply(*x1, *y1);
                 let (bx, by) = xform.apply(*x2, *y2);
@@ -156,7 +158,7 @@ impl<'a> RenderCtx<'a> {
 
             Element::Polyline { pts, style, transform } => {
                 if !style.display { return; }
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let scaled: Vec<(f32,f32)> = pts.iter().map(|(px,py)| {
                     let (tx,ty) = xform.apply(*px, *py);
@@ -169,7 +171,7 @@ impl<'a> RenderCtx<'a> {
 
             Element::Polygon { pts, style, transform } => {
                 if !style.display { return; }
-                let xform = transform.concat(parent_xform);
+                let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let mut scaled: Vec<(f32,f32)> = pts.iter().map(|(px,py)| {
                     let (tx,ty) = xform.apply(*px, *py);
@@ -551,6 +553,25 @@ mod tests {
     fn alpha_blend_keeps_transparent_destination_transparent() {
         assert_eq!(alpha_blend(0x00000000, 0x80FFFFFF), 0x80FFFFFF);
         assert_eq!(alpha_blend(0x00000000, 0x40000000), 0x40000000);
+    }
+
+    #[test]
+    fn child_transforms_precede_group_and_viewbox_mapping() {
+        let doc = parser::parse(br#"
+            <svg viewBox="-10 -10 20 20" fill="none">
+              <g transform="translate(2 0)" stroke="red" stroke-width="1">
+                <ellipse rx="7" ry="3" transform="rotate(90)"/>
+              </g>
+            </svg>
+        "#).unwrap();
+        let mut pixels = [0u32; 100 * 100];
+        render(&doc, &mut pixels, 100, 100, 0);
+        // Vertical ellipse around (60,50) with radii 15 and 35.
+        for (x,y) in [(45,50), (75,50), (60,15), (60,85)] {
+            assert_ne!(pixels[y*100+x] >> 24, 0, "missing stroke at {x},{y}");
+        }
+        assert_eq!(pixels[50 * 100 + 60], 0, "inherited fill=none");
+        assert_eq!(pixels[50 * 100 + 26], 0);
     }
 
     #[test]

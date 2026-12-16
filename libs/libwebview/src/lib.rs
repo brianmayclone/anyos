@@ -17,6 +17,12 @@
 #![cfg_attr(not(feature = "host"), no_std)]
 
 extern crate alloc;
+#[cfg(all(test, feature = "host"))]
+mod frame_time;
+#[cfg(all(test, feature = "host"))]
+mod scroll_tests;
+#[cfg(all(test, feature = "host"))]
+mod layout_metrics_tests;
 
 // ═══════════════════════════════════════════════════════════
 // Debug logging macro — enabled by `debug_surf` feature flag
@@ -56,22 +62,31 @@ pub fn debug_heap_pos() -> u64 {
     anyos_std::process::sbrk(0) as u64
 }
 
+#[macro_use]
+mod thread_slot;
+mod animation;
 pub mod css;
 pub mod dom;
 pub mod html;
+pub mod inline_svg;
 pub mod js;
 pub mod layout;
 mod renderer;
 pub mod style;
 
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use libanyui_client::{self as ui};
 
 pub use layout::{FormFieldKind, LayoutBox};
 pub use renderer::{FormControl, HitKind, ImageCache, ImageEntry};
+#[cfg(target_os = "none")]
+pub use renderer::prepare_gpu_paint;
 use style::{Display, FloatVal, Position, TextAlignVal};
 
 #[cfg(all(test, feature = "host"))]
@@ -153,7 +168,11 @@ pub struct JsExecutionState {
 
 impl JsExecutionState {
     pub fn execute_script_source(&mut self, script: String) {
-        self.runtime.execute_script_sources_with_limits(
+        self.execute_script_at(None, script);
+    }
+
+    pub fn execute_script_at(&mut self, slot: Option<usize>, script: String) {
+        self.runtime.execute_indexed_sources(
             &self.dom,
             &self.url,
             &[script],
@@ -162,6 +181,7 @@ impl JsExecutionState {
                 max_script_bytes: None,
                 step_limit: None,
             },
+            &[slot],
         );
     }
 
@@ -173,6 +193,18 @@ impl JsExecutionState {
     pub fn has_pending_js_work(&self) -> bool {
         self.runtime.has_pending_js_work()
     }
+
+    /// Replacing child pixels and changing only these paint properties
+    /// cannot introduce an image URL, SVG or iframe in the parent document.
+    pub fn has_only_visual_style_updates(&self) -> bool {
+        if self.runtime.mutations.is_empty() {
+            return self.has_prepared_child_snapshot();
+        }
+        self.runtime.mutations.iter().all(|m| {
+            matches!(m, js::DomMutation::SetStyleProperty { property, .. }
+                if matches!(property.as_str(), "opacity" | "transform" | "background-color"))
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,9 +215,8 @@ enum MutationImpact {
     LayoutRestyle,
 }
 
-#[derive(Clone)]
+#[derive(Default)]
 struct ImageUsageCacheEntry {
-    src: String,
     requires_layout_refresh: bool,
     node_ids: Vec<usize>,
     lazy_node_ids: Vec<usize>,
@@ -208,16 +239,22 @@ struct IncrementalRelayoutPlan {
     rebuild_parent_children: bool,
 }
 
-/// A WebView renders HTML content inside a ScrollView using libanyui controls.
-///
-/// Uses viewport-based tile rendering: only the visible area (plus a buffer zone)
-/// is drawn into the canvas.  On scroll, the tile is re-rendered from the cached
-/// layout tree without a full CSS resolve or relayout.
-/// Global web font map pointer — set before layout, read by the renderer.
-/// Points to the current WebView's web_fonts Vec. Only valid during relayout.
-///
-/// Entries are `(family_lowercase, css_weight, italic, font_id)`.
-static mut WEB_FONT_MAP: *const Vec<(String, u32, bool, u32)> = core::ptr::null();
+/// Keep the current layout's font table alive during late tile rendering,
+/// even if its WebView moved. Font updates clone only a shared table.
+type WebFonts = Vec<(String, u32, bool, u32)>;
+#[derive(Clone)]
+struct ActiveFonts {
+    page: Arc<WebFonts>,
+    system: Arc<WebFonts>,
+}
+
+impl ActiveFonts {
+    fn lookup(&self, family: &str, weight: u32, italic: bool) -> Option<u32> {
+        choose_web_font(&self.page, family, weight, italic)
+            .or_else(|| choose_web_font(&self.system, family, weight, italic))
+    }
+}
+thread_slot!(static WEB_FONT_MAP: ActiveFonts);
 
 /// Monotonic counter bumped whenever the web-font registry changes (a font is
 /// registered/replaced, or the registry is cleared on navigation).  The
@@ -225,17 +262,15 @@ static mut WEB_FONT_MAP: *const Vec<(String, u32, bool, u32)> = core::ptr::null(
 /// and discards itself when this changes — a given `custom_font_id` can map to
 /// different font data across navigations (libfont handles are reused), so
 /// measured advance widths must not survive a registry change.
-static mut FONT_GENERATION: u64 = 1;
+static FONT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Current web-font registry generation (see `FONT_GENERATION`).
 pub fn font_generation() -> u64 {
-    unsafe { FONT_GENERATION }
+    FONT_GENERATION.load(Ordering::Relaxed)
 }
 
 fn bump_font_generation() {
-    unsafe {
-        FONT_GENERATION = FONT_GENERATION.wrapping_add(1);
-    }
+    FONT_GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
 /// HTML attributes that style resolution reads directly (UA overrides,
@@ -281,10 +316,9 @@ const JS_QUIET_TIMER_TICKS_BEFORE_THROTTLE: u32 = 10;
 const JS_QUIET_TIMER_THROTTLE_MS: u64 = 500;
 
 fn font_family_contains_ahem(family: &str) -> bool {
-    family
-        .to_ascii_lowercase()
-        .split(',')
-        .any(|part| part.trim().trim_matches('\'').trim_matches('"').trim() == "ahem")
+    family.split(',').any(|part| {
+        part.trim().trim_matches('\'').trim_matches('"').trim().eq_ignore_ascii_case("ahem")
+    })
 }
 
 fn synthetic_condensed_font_for_family(_family: &str) -> Option<u32> {
@@ -311,27 +345,29 @@ pub fn lookup_web_font(family: &str) -> Option<u32> {
 /// Roboto 400/700, etc.).  Keeping only the first face makes bold text render
 /// with a light cut plus synthetic emboldening, which is visibly wrong.
 pub fn lookup_web_font_variant(family: &str, bold: bool, italic: bool) -> Option<u32> {
-    unsafe {
-        if font_family_contains_ahem(family) {
-            return Some(SYNTHETIC_AHEM_FONT_ID);
-        }
-        if WEB_FONT_MAP.is_null() {
+    if font_family_contains_ahem(family) {
+        return Some(SYNTHETIC_AHEM_FONT_ID);
+    }
+    WEB_FONT_MAP.with_borrow(|fonts| {
+        let Some(map) = fonts else {
+            return synthetic_condensed_font_for_family(family);
+        };
+        if map.page.is_empty() && map.system.is_empty() {
             return synthetic_condensed_font_for_family(family);
         }
-        let map = &*WEB_FONT_MAP;
         let target_weight = if bold { 700 } else { 400 };
-        // Try the whole string first (fastest path for single-name entries).
-        let lower = family.to_ascii_lowercase();
-        if let Some(id) = choose_web_font(map, lower.as_str(), target_weight, italic) {
+        // Compare in place. Nested inline layout can ask for the same
+        // family thousands of times without changing the tables.
+        if let Some(id) = map.lookup(family, target_weight, italic) {
             return Some(id);
         }
         // Parse comma-separated list and try each entry.
-        for part in lower.split(',') {
+        for part in family.split(',') {
             let name = part.trim().trim_matches('\'').trim_matches('"').trim();
-            if name.is_empty() {
+            if name.is_empty() || name.len() == family.len() {
                 continue;
             }
-            if let Some(id) = choose_web_font(map, name, target_weight, italic) {
+            if let Some(id) = map.lookup(name, target_weight, italic) {
                 return Some(id);
             }
             // If a page asks for a narrow/condensed family that we could not
@@ -343,7 +379,7 @@ pub fn lookup_web_font_variant(family: &str, bold: bool, italic: bool) -> Option
             }
         }
         synthetic_condensed_font_for_family(family)
-    }
+    })
 }
 
 fn choose_web_font(
@@ -354,7 +390,7 @@ fn choose_web_font(
 ) -> Option<u32> {
     let mut best: Option<(u32, u32)> = None;
     for (entry_family, entry_weight, entry_italic, font_id) in map {
-        if entry_family.as_str() != family {
+        if !entry_family.eq_ignore_ascii_case(family) {
             continue;
         }
         let italic_penalty = if *entry_italic == italic { 0 } else { 10_000 };
@@ -364,6 +400,9 @@ fn choose_web_font(
             target_weight - *entry_weight
         };
         let score = italic_penalty + weight_delta;
+        if score == 0 {
+            return Some(*font_id);
+        }
         if best
             .map(|(best_score, _)| score < best_score)
             .unwrap_or(true)
@@ -381,15 +420,12 @@ pub fn is_ahem_font_id(font_id: u32) -> bool {
     if font_id == 0 {
         return false;
     }
-    unsafe {
-        if WEB_FONT_MAP.is_null() {
-            return false;
-        }
-        let map = &*WEB_FONT_MAP;
-        map.iter().any(|(family, _, _, id)| {
+    WEB_FONT_MAP.with_borrow(|fonts| {
+        let Some(map) = fonts else { return false };
+        map.page.iter().chain(map.system.iter()).any(|(family, _, _, id)| {
             *id == font_id && family.trim_matches('\'').trim_matches('"') == "ahem"
         })
-    }
+    })
 }
 
 pub fn is_synthetic_condensed_font_id(font_id: u32) -> bool {
@@ -397,6 +433,10 @@ pub fn is_synthetic_condensed_font_id(font_id: u32) -> bool {
         font_id,
         SYNTHETIC_CONDENSED_FONT_ID | SYNTHETIC_NARROW_FONT_ID | SYNTHETIC_EXTRA_CONDENSED_FONT_ID
     )
+}
+
+fn canvas_snapshot_key(node_id: usize) -> String {
+    format!("__canvas_{}__", node_id)
 }
 
 pub fn iframe_snapshot_key(node_id: usize) -> String {
@@ -435,6 +475,11 @@ fn normalize_document_height(content_height: i32, viewport_height: u32) -> i32 {
     content_height.max(viewport_height.max(1) as i32)
 }
 
+/// A WebView renders HTML content inside a ScrollView using libanyui controls.
+///
+/// Uses viewport-based tile rendering: only the visible area (plus a buffer zone)
+/// is drawn into the canvas.  On scroll, the tile is re-rendered from the cached
+/// layout tree without a full CSS resolve or relayout.
 pub struct WebView {
     scroll_view: ui::ScrollView,
     content_view: ui::View,
@@ -471,6 +516,7 @@ pub struct WebView {
     js_runtime: js::JsRuntime,
     /// Current page URL — exposed as `window.location` inside JS.
     current_url: String,
+    waiting_frames: Vec<(usize, String, String, alloc::boxed::Box<WebView>)>,
     /// All @keyframes blocks from the last parsed stylesheets (for animation tick).
     keyframes: Vec<css::KeyframeSet>,
     /// Cached layout tree for scroll re-renders (avoids full relayout on scroll).
@@ -492,16 +538,19 @@ pub struct WebView {
     /// Last expansion time for the staged first render budgets.
     deferred_budget_last_expand_ms: u64,
     /// Web font mapping: (family_name_lowercase, css_weight, italic, font_id from libfont).
-    web_fonts: Vec<(String, u32, bool, u32)>,
+    web_fonts: Arc<WebFonts>,
+    system_fonts: Arc<WebFonts>,
     /// Previous resolved styles — kept for CSS transition change detection.
-    prev_styles: Vec<style::ComputedStyle>,
+    prev_styles: Arc<Vec<style::ComputedStyle>>,
     /// Last fully resolved styles used for layout. Reused for safe local DOM
     /// mutations that do not require a global restyle pass.
-    resolved_styles_cache: Vec<style::ComputedStyle>,
+    resolved_styles_cache: Arc<Vec<style::ComputedStyle>>,
     /// Per-document index of image src usage in the DOM. Built lazily so image
     /// completions do not scan every node repeatedly on media-heavy pages.
-    image_usage_cache: Vec<ImageUsageCacheEntry>,
+    image_usage_cache: BTreeMap<String, ImageUsageCacheEntry>,
     image_usage_cache_valid: bool,
+    /// Pixels can finish decoding while the JS worker owns the document.
+    pending_image_updates: Vec<String>,
     /// Viewport width used when `resolved_styles_cache` was built.
     resolved_styles_viewport_width: i32,
     /// Viewport height used when `resolved_styles_cache` was built.
@@ -533,6 +582,7 @@ pub struct WebView {
     /// Headless mode: never create or touch compositor controls. Set for
     /// WebViews that render off the UI thread (iframe snapshots).
     headless: bool,
+    frame_svg: Option<js::frame_svg::FrameSvg>,
 }
 
 impl WebView {
@@ -598,6 +648,7 @@ impl WebView {
             submit_cb_ud: 0,
             js_runtime: js::JsRuntime::new(),
             current_url: String::new(),
+            waiting_frames: Vec::new(),
             keyframes: Vec::new(),
             layout_root: None,
             last_render_scroll_y: 0,
@@ -607,11 +658,13 @@ impl WebView {
             deferred_layout_budget_px: 0,
             deferred_style_node_budget: 0,
             deferred_budget_last_expand_ms: 0,
-            web_fonts: Vec::new(),
-            prev_styles: Vec::new(),
-            resolved_styles_cache: Vec::new(),
-            image_usage_cache: Vec::new(),
+            web_fonts: Arc::new(Vec::new()),
+            system_fonts: Arc::new(Vec::new()),
+            prev_styles: Arc::default(),
+            resolved_styles_cache: Arc::default(),
+            image_usage_cache: BTreeMap::new(),
             image_usage_cache_valid: false,
+            pending_image_updates: Vec::new(),
             resolved_styles_viewport_width: 0,
             resolved_styles_viewport_height: 0,
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
@@ -624,6 +677,7 @@ impl WebView {
             js_quiet_timer_ticks: 0,
             js_timer_throttle_accum_ms: 0,
             headless: false,
+            frame_svg: None,
         };
         webview.js_runtime.set_viewport(w, h);
         webview
@@ -722,8 +776,8 @@ impl WebView {
         let lower = family.to_ascii_lowercase();
         let weight = weight.clamp(100, 900);
         // Replace existing entry for the same family/style.
-        if let Some(existing) = self
-            .web_fonts
+        let fonts = Arc::make_mut(&mut self.web_fonts);
+        if let Some(existing) = fonts
             .iter_mut()
             .find(|(f, w, i, _)| f == &lower && *w == weight && *i == italic)
         {
@@ -732,9 +786,22 @@ impl WebView {
                 bump_font_generation();
             }
         } else {
-            self.web_fonts.push((lower, weight, italic, font_id));
+            fonts.push((lower, weight, italic, font_id));
             bump_font_generation();
         }
+    }
+
+    /// Install a platform fallback for every document in this view. A page
+    /// can override the family without suppressing its own @font-face load.
+    pub fn register_system_font(&mut self, family: &str, font_id: u32) {
+        let fonts = Arc::make_mut(&mut self.system_fonts);
+        if let Some(entry) = fonts.iter_mut().find(|f| f.0.eq_ignore_ascii_case(family)) {
+            if entry.3 == font_id { return; }
+            entry.3 = font_id;
+        } else {
+            fonts.push((family.to_ascii_lowercase(), 400, false, font_id));
+        }
+        bump_font_generation();
     }
 
     /// Look up a web font ID by family name. Returns None if not registered.
@@ -744,8 +811,9 @@ impl WebView {
 
     /// Look up a style-specific web font ID by family name.
     pub fn web_font_id_for_style(&self, family: &str, weight: u32, italic: bool) -> Option<u32> {
-        let lower = family.to_ascii_lowercase();
-        choose_web_font(&self.web_fonts, &lower, weight.clamp(100, 900), italic)
+        let weight = weight.clamp(100, 900);
+        choose_web_font(&self.web_fonts, family, weight, italic)
+            .or_else(|| choose_web_font(&self.system_fonts, family, weight, italic))
     }
 
     /// Return whether an exact @font-face style is already registered.
@@ -794,6 +862,7 @@ impl WebView {
         self.renderer.clear_all();
         // Clear cached images.
         self.images.clear();
+        self.pending_image_updates.clear();
         // Clear DOM and layout tree.
         self.dom_val = None;
         self.layout_root = None;
@@ -815,7 +884,7 @@ impl WebView {
         self.keyframes_dirty = true;
         self.inline_style_cache.clear();
         self.prepared_stylesheets = None;
-        self.resolved_styles_cache.clear();
+        self.resolved_styles_cache = Arc::default();
         self.invalidate_image_usage_cache();
         self.resolved_styles_viewport_width = 0;
         self.resolved_styles_viewport_height = 0;
@@ -824,7 +893,7 @@ impl WebView {
         // Clear web fonts from the previous page.  Bump the generation so the
         // persistent text-measure cache cannot reuse widths keyed on font ids
         // that the next page may reassign to different font data.
-        self.web_fonts.clear();
+        self.web_fonts = Arc::new(Vec::new());
         bump_font_generation();
         // Reset JS runtime (fresh engine, no timers/listeners/websockets).
         self.js_runtime.reset();
@@ -871,10 +940,31 @@ impl WebView {
         h: u32,
     ) -> bool {
         self.images.add(String::from(src), pixels, w, h);
-        let (requires_layout_refresh, node_ids, lazy_node_ids) = self.image_usage_for_src(src);
-        self.mark_loaded_lazy_images_by_id(&lazy_node_ids);
-        if !requires_layout_refresh {
-            self.invalidate_image_paint_ranges(&node_ids);
+        if self.dom_val.is_none() && self.layout_root.is_some() {
+            // The worker has the DOM, but the currently visible tiles and
+            // geometry still belong to the UI. Repaint on the next scroll.
+            self.invalidate_image_paint_ranges(src);
+            if !self.pending_image_updates.iter().any(|key| key == src) {
+                self.pending_image_updates.push(String::from(src));
+            }
+            return false;
+        }
+        self.update_loaded_image(src)
+    }
+
+    fn update_loaded_image(&mut self, src: &str) -> bool {
+        self.ensure_image_usage_cache();
+        // Responsive images often have a CSS-sized box before decoding.
+        // Show pixels in that box even when intrinsic dimensions will also
+        // require a deferred reflow, e.g. after the user stops scrolling.
+        self.invalidate_image_paint_ranges(src);
+        let Some(entry) = self.image_usage_cache.get(src) else {
+            return false;
+        };
+        let requires_layout_refresh = entry.requires_layout_refresh;
+        if !entry.lazy_node_ids.is_empty() {
+            let lazy_node_ids = entry.lazy_node_ids.clone();
+            self.mark_loaded_lazy_images_by_id(&lazy_node_ids);
         }
         requires_layout_refresh
     }
@@ -897,6 +987,9 @@ impl WebView {
     /// height attributes, where the intrinsic image size becomes known only
     /// after decoding.
     pub fn image_requires_layout_refresh(&self, src: &str) -> bool {
+        if self.image_usage_cache_valid {
+            return self.image_usage_cache.get(src).is_some_and(|entry| entry.requires_layout_refresh);
+        }
         let Some(dom) = self.dom_val.as_ref() else {
             return false;
         };
@@ -911,10 +1004,10 @@ impl WebView {
             if !is_image_like {
                 continue;
             }
-            let Some(node_src) = dom.image_url(node_id) else {
+            let Some(node_src) = dom.image_source(node_id) else {
                 continue;
             };
-            if node_src != src {
+            if node_src.url != src {
                 continue;
             }
             if dom
@@ -944,7 +1037,6 @@ impl WebView {
         }
         self.image_usage_cache.clear();
         let Some(dom) = self.dom_val.as_ref() else {
-            self.image_usage_cache_valid = true;
             return;
         };
         for (node_id, node) in dom.nodes.iter().enumerate() {
@@ -969,67 +1061,26 @@ impl WebView {
             let has_height = dom.attr(node_id, "height").is_some();
             let requires_layout_refresh = is_lazy || !(has_width && has_height);
 
-            if let Some(entry) = self
-                .image_usage_cache
-                .iter_mut()
-                .find(|entry| entry.src == src)
-            {
-                entry.requires_layout_refresh |= requires_layout_refresh;
-                if !entry.node_ids.iter().any(|id| *id == node_id) {
-                    entry.node_ids.push(node_id);
-                }
-                if is_lazy {
-                    entry.lazy_node_ids.push(node_id);
-                }
-            } else {
-                let mut node_ids = Vec::new();
-                node_ids.push(node_id);
-                let mut lazy_node_ids = Vec::new();
-                if is_lazy {
-                    lazy_node_ids.push(node_id);
-                }
-                self.image_usage_cache.push(ImageUsageCacheEntry {
-                    src,
-                    requires_layout_refresh,
-                    node_ids,
-                    lazy_node_ids,
-                });
+            let entry = self.image_usage_cache.entry(src).or_default();
+            entry.requires_layout_refresh |= requires_layout_refresh;
+            entry.node_ids.push(node_id);
+            if is_lazy {
+                entry.lazy_node_ids.push(node_id);
             }
         }
         self.image_usage_cache_valid = true;
     }
 
-    fn image_usage_for_src(&mut self, src: &str) -> (bool, Vec<usize>, Vec<usize>) {
-        self.ensure_image_usage_cache();
-        self.image_usage_cache
-            .iter()
-            .find(|entry| entry.src == src)
-            .map(|entry| {
-                (
-                    entry.requires_layout_refresh,
-                    entry.node_ids.clone(),
-                    entry.lazy_node_ids.clone(),
-                )
-            })
-            .unwrap_or((false, Vec::new(), Vec::new()))
-    }
-
-    fn invalidate_image_paint_ranges(&mut self, node_ids: &[usize]) {
-        if node_ids.is_empty() {
+    fn invalidate_image_paint_ranges(&mut self, src: &str) {
+        let Some(entry) = self.image_usage_cache.get(src) else {
             return;
-        }
-
-        let mut ranges = Vec::new();
-        for &node_id in node_ids {
+        };
+        for &node_id in &entry.node_ids {
             if let Some((_, y, _, h)) = self.node_bounds(node_id) {
-                ranges.push((y, h.max(1)));
-            }
-        }
-
-        for (y, h) in ranges {
-            self.renderer.invalidate_y_range(y, h);
-            if self.y_range_intersects_viewport(y, h) {
-                self.pending_tiles = true;
+                self.renderer.invalidate_y_range(y, h.max(1));
+                if self.y_range_intersects_viewport(y, h.max(1)) {
+                    self.pending_tiles = true;
+                }
             }
         }
     }
@@ -1053,7 +1104,13 @@ impl WebView {
             if !classes.iter().any(|class| *class == "loaded") {
                 classes.push("loaded");
             }
-            dom.set_attr(node_id, "class", &classes.join(" "));
+            let updated = classes.join(" ");
+            if updated != class_attr {
+                dom.set_attr(node_id, "class", &updated);
+                // New class selectors can affect siblings as well as the
+                // image. Reusing the loading state can keep opacity at 0.
+                self.resolved_styles_cache = Arc::default();
+            }
         }
     }
 
@@ -1178,8 +1235,10 @@ impl WebView {
         self.last_render_scroll_y = 0;
         self.pending_tiles = false;
         self.clear_deferred_layout_state();
-        self.content_view
-            .set_size(self.viewport_width.max(1) as u32, 1);
+        self.waiting_frames.clear();
+        if !self.headless {
+            self.content_view.set_size(self.viewport_width.max(1) as u32, 1);
+        }
         self.dom_only_initial_render_pending = true;
 
         self.prime_inline_stylesheets_from_dom(&parsed_dom);
@@ -1212,6 +1271,15 @@ impl WebView {
         scripts: &[String],
         limits: js::ScriptExecutionLimits,
     ) -> bool {
+        self.execute_indexed_js(scripts, limits, &[])
+    }
+
+    pub fn execute_indexed_js(
+        &mut self,
+        scripts: &[String],
+        limits: js::ScriptExecutionLimits,
+        slots: &[Option<usize>],
+    ) -> bool {
         let mut dom = match self.dom_val.take() {
             Some(d) => d,
             None => return false,
@@ -1219,7 +1287,7 @@ impl WebView {
 
         let url = self.current_url.clone();
         self.js_runtime
-            .execute_script_sources_with_limits(&dom, &url, scripts, limits);
+            .execute_indexed_sources(&dom, &url, scripts, limits, slots);
 
         // Apply DOM mutations and re-layout.
         let mut changed = false;
@@ -1229,6 +1297,10 @@ impl WebView {
         }
 
         self.dom_val = Some(dom);
+        if self.update_canvas_pixels() {
+            self.repaint_from_cached_layout();
+            changed = true;
+        }
         changed
     }
 
@@ -1236,8 +1308,15 @@ impl WebView {
     /// execution. Rendering can continue from cached layout/tiles while this is
     /// detached, but DOM-backed operations should wait until the state returns.
     pub fn take_js_execution_state(&mut self) -> Option<JsExecutionState> {
+        if self.layout_root.is_some() {
+            // Preserve URL -> node lookups alongside the geometry below.
+            self.ensure_image_usage_cache();
+        }
         let dom = self.dom_val.take()?;
         let runtime = core::mem::replace(&mut self.js_runtime, js::JsRuntime::new());
+        // The layout belongs to the UI even during a worker handoff. Keep
+        // read-only O(1) bounds for viewport prioritisation and image damage.
+        self.js_runtime.geometry = runtime.geometry.clone();
         Some(JsExecutionState {
             dom,
             runtime,
@@ -1255,7 +1334,22 @@ impl WebView {
             changed = true;
         }
         self.dom_val = Some(state.dom);
-        changed
+        if !self.pending_image_updates.is_empty() {
+            let mut needs_layout = false;
+            for src in core::mem::take(&mut self.pending_image_updates) {
+                needs_layout |= self.update_loaded_image(&src);
+            }
+            if needs_layout {
+                self.relayout();
+            } else {
+                self.repaint_from_cached_layout();
+            }
+            changed = true;
+        }
+        for (id, src, requested, frame) in core::mem::take(&mut self.waiting_frames) {
+            self.attach_child_frame(id, &src, &requested, frame);
+        }
+        self.update_child_pixels() || changed
     }
 
     /// Evaluate a JavaScript expression from Developer Tools and append the
@@ -1281,7 +1375,7 @@ impl WebView {
         }
 
         self.dom_val = Some(dom);
-        changed
+        self.update_child_pixels() || changed
     }
 
     /// Run JS timers for `delta_ms` milliseconds and apply any resulting mutations.
@@ -1312,7 +1406,7 @@ impl WebView {
         }
 
         self.dom_val = Some(dom);
-        fired > 0
+        self.update_child_pixels() || fired > 0
     }
 
     /// Take pending HTTP requests from JavaScript (fetch/XHR).
@@ -1342,6 +1436,12 @@ impl WebView {
             || !self.js_runtime.active_animations.is_empty()
             || !self.js_runtime.active_transitions.is_empty()
             || !self.js_runtime.active_style_animations.is_empty()
+    }
+
+    /// Animation callbacks must keep their frame cadence even if some frames
+    /// only accumulate time and do not produce DOM mutations.
+    pub fn has_animation_frame_callbacks(&self) -> bool {
+        self.js_runtime.timers.iter().any(|timer| timer.is_raf)
     }
 
     /// Number of active JS timers.
@@ -1418,9 +1518,9 @@ impl WebView {
     /// Return the approximate document-space bounds for a DOM node from the
     /// cached layout tree.
     pub fn node_bounds(&self, node_id: usize) -> Option<(i32, i32, i32, i32)> {
-        self.layout_root
-            .as_ref()
-            .and_then(|root| find_node_bounds(root, 0, 0, node_id))
+        self.layout_root.as_ref()?;
+        let [x, y, w, h] = self.js_runtime.geometry.get(node_id).copied().flatten()?;
+        Some((x, y, w, h))
     }
 
     pub fn layout_root_ref(&self) -> Option<&LayoutBox> {
@@ -1447,6 +1547,12 @@ impl WebView {
 
     pub fn tile_canvas_ids(&self) -> Vec<u32> {
         self.renderer.tile_canvas_ids()
+    }
+
+    /// Distinguish legitimately white artwork from a missing tile in host captures.
+    #[cfg(feature = "host")]
+    pub fn viewport_has_pixels(&self, scroll_y: i32) -> bool {
+        self.renderer.viewport_has_pixels(scroll_y, self.viewport_height)
     }
 
     /// Copy the already-rasterized viewport into a plain BGRA buffer.
@@ -1575,10 +1681,10 @@ impl WebView {
     }
 
     fn style_budget_for_document(&self, dom: &dom::Dom) -> Option<usize> {
-        if self.deferred_full_layout_pending && self.deferred_style_node_budget > 0 {
-            return Some(self.deferred_style_node_budget.min(dom.nodes.len()));
-        }
-        None
+        (self.deferred_full_layout_pending
+            && self.deferred_style_node_budget > 0
+            && self.deferred_style_node_budget < dom.nodes.len())
+            .then_some(self.deferred_style_node_budget)
     }
 
     fn ensure_initial_progressive_budget(&mut self, dom: &dom::Dom) {
@@ -1660,16 +1766,21 @@ impl WebView {
     /// clears the deferred state automatically once the whole document fits
     /// (see `budgeted_layout_still_truncated`).
     ///
-    /// This deliberately runs a full style + layout pass rather than the
-    /// cached-styles fast path: under a style-node budget the cached styles only
-    /// cover the previously laid-out prefix of the document, so reusing them
-    /// would leave the newly revealed region unstyled.
+    /// Recompute styles when expanding the styled prefix. Once styles cover
+    /// the entire document, growing only the visible height reuses the cascade.
     pub fn upgrade_deferred_layout(&mut self) {
         if !self.deferred_full_layout_pending {
             return;
         }
+        // A JS worker temporarily owns the DOM. Keep both budgets intact
+        // until it returns, including when a scroll reaches the current end.
+        let Some(dom) = self.dom_val.take() else {
+            return;
+        };
         let viewport_h = self.viewport_height.max(1) as i32;
-        let node_count = self.dom_val.as_ref().map_or(0, |d| d.nodes.len());
+        let node_count = dom.nodes.len();
+        let complete_cascade = self.style_budget_for_document(&dom).is_none()
+            && self.can_reuse_cached_styles_for_full_relayout(&dom);
 
         self.deferred_layout_budget_px = self.deferred_layout_budget_px.saturating_mul(2).max(
             self.deferred_layout_budget_px
@@ -1682,10 +1793,12 @@ impl WebView {
             .min(node_count.max(1));
         self.deferred_budget_last_expand_ms = anyos_std::sys::uptime_ms() as u64;
 
-        if let Some(d) = self.dom_val.take() {
-            self.do_layout_and_render(&d, None);
-            self.dom_val = Some(d);
+        if complete_cascade {
+            self.do_layout_and_render_with_cached_styles(&dom, None);
+        } else {
+            self.do_layout_and_render(&dom, None);
         }
+        self.dom_val = Some(dom);
     }
 
     /// Repaint the current document from the cached layout tree without
@@ -1742,7 +1855,8 @@ impl WebView {
         // ── 1. Advance JS timers (setTimeout / setInterval / requestAnimationFrame). ──
         // Short-circuits internally when no timers exist (zero allocation).
         if run_js_timers && !self.js_runtime.timers.is_empty() {
-            let quiet_throttled = self.js_quiet_timer_ticks >= JS_QUIET_TIMER_TICKS_BEFORE_THROTTLE;
+            let quiet_throttled = self.js_quiet_timer_ticks >= JS_QUIET_TIMER_TICKS_BEFORE_THROTTLE
+                && !self.has_animation_frame_callbacks();
             let mut timer_delta_ms = delta_ms;
             let mut run_js_timers = true;
             if quiet_throttled {
@@ -1825,11 +1939,11 @@ impl WebView {
                 .js_runtime
                 .advance_animations(delta_ms, &self.keyframes);
             if !overrides.is_empty() {
-                // Store overrides; they will be applied on top of computed
-                // styles inside `do_layout_and_render`.
-                self.anim_overrides = overrides;
-                self.relayout();
-                self.anim_overrides.clear();
+                if !self.paint_animation_frame(&overrides) {
+                    self.anim_overrides = overrides;
+                    self.relayout();
+                    self.anim_overrides.clear();
+                }
                 changed = true;
             }
             if any_active && !changed {
@@ -1908,6 +2022,8 @@ impl WebView {
     /// Used on full page navigation to destroy everything.
     pub fn clear(&mut self) {
         self.renderer.clear_all();
+        self.waiting_frames.clear();
+        self.frame_svg = None;
         self.images.clear();
         self.dom_val = None;
         self.layout_root = None;
@@ -2641,55 +2757,54 @@ impl WebView {
         self.hit_test_node_document(vx, scroll_y + vy)
     }
 
-    /// Dispatch a DOM click at viewport position `(vx, vy)`.
-    pub fn dispatch_click_at_viewport(&mut self, vx: i32, vy: i32, scroll_y: i32) -> bool {
-        let Some(node_id) = self.hit_test_node_viewport(vx, vy, scroll_y) else {
-            return true;
-        };
-        let data = js::EventData::Mouse {
-            client_x: vx as f64,
-            client_y: vy as f64,
-            page_x: vx as f64,
-            page_y: (scroll_y + vy) as f64,
-            screen_x: vx as f64,
-            screen_y: vy as f64,
+    fn mouse_data(x: i32, y: i32, scroll_y: i32, pressed: bool) -> js::EventData {
+        js::EventData::Mouse {
+            client_x: x as f64,
+            client_y: y as f64,
+            page_x: x as f64,
+            page_y: (scroll_y + y) as f64,
+            screen_x: x as f64,
+            screen_y: y as f64,
             offset_x: 0.0,
             offset_y: 0.0,
             button: 0,
-            buttons: 1,
+            buttons: pressed as u8,
             ctrl_key: false,
             shift_key: false,
             alt_key: false,
             meta_key: false,
-        };
-        self.dispatch_dom_event_and_apply(node_id, "click", &data)
+        }
     }
 
-    /// Update CSS/JS hover state for a mouse move in viewport coordinates.
-    ///
-    /// This is deliberately cheap on steady movement: it only relayouts when
-    /// the hovered DOM node changes, and only dispatches JS events when a page
-    /// actually registered matching listeners.
-    pub fn handle_mouse_move_at_viewport(&mut self, vx: i32, vy: i32, scroll_y: i32) -> bool {
-        let new_hovered = self.hit_test_node_viewport(vx, vy, scroll_y);
-        let old_hovered = self.selector_state.hovered_node;
-        let data = js::EventData::Mouse {
-            client_x: vx as f64,
-            client_y: vy as f64,
-            page_x: vx as f64,
-            page_y: (scroll_y + vy) as f64,
-            screen_x: vx as f64,
-            screen_y: vy as f64,
-            offset_x: 0.0,
-            offset_y: 0.0,
-            button: 0,
-            buttons: 0,
-            ctrl_key: false,
-            shift_key: false,
-            alt_key: false,
-            meta_key: false,
-        };
-        self.apply_hover_transition(old_hovered, new_hovered, &data)
+    fn mouse_target(&self, hit: Option<usize>) -> Option<usize> {
+        let dom = self.dom_val.as_ref()?;
+        let mut id = hit?;
+        while !matches!(dom.nodes.get(id)?.node_type, dom::NodeType::Element { .. }) {
+            id = dom.nodes[id].parent?;
+        }
+        Some(id)
+    }
+
+    /// The canvas reports tile-local positions. A drag can move outside the
+    /// pressed tile, so preserve signed coordinates and convert exactly once.
+    fn control_hit(&self, id: u32) -> (Option<usize>, i32, i32, i32) {
+        let scroll = self.scroll_state_y();
+        if let Some((x, doc_y)) = self.renderer.tile_hit_coords(id) {
+            (self.hit_test_node_document(x, doc_y), x, doc_y - scroll, scroll)
+        } else {
+            (self.node_id_for_control(id), 0, 0, scroll)
+        }
+    }
+
+    /// Dispatch a DOM click at viewport position `(vx, vy)`.
+    pub fn dispatch_click_at_viewport(&mut self, vx: i32, vy: i32, scroll_y: i32) -> bool {
+        let hit = self.hit_test_node_viewport(vx, vy, scroll_y);
+        self.dispatch_click(hit, vx, vy, scroll_y)
+    }
+
+    fn dispatch_click(&mut self, hit: Option<usize>, x: i32, y: i32, scroll: i32) -> bool {
+        let Some(id) = self.mouse_target(hit) else { return true };
+        self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false))
     }
 
     /// Find the topmost DOM node hit on a tile canvas control.
@@ -2698,59 +2813,119 @@ impl WebView {
         self.hit_test_node_document(mx, doc_y)
     }
 
-    /// Dispatch a DOM click for a rendered control/canvas hit.
-    ///
-    /// Returns `true` when the browser default action may continue.
-    pub fn dispatch_click_for_control(&mut self, control_id: u32) -> bool {
-        let node_id = self
-            .node_id_for_control(control_id)
-            .or_else(|| self.hit_test_node_canvas(control_id));
-        let Some(node_id) = node_id else {
-            return true;
-        };
-
-        let data = js::EventData::Mouse {
-            client_x: 0.0,
-            client_y: 0.0,
-            page_x: 0.0,
-            page_y: 0.0,
-            screen_x: 0.0,
-            screen_y: 0.0,
-            offset_x: 0.0,
-            offset_y: 0.0,
-            button: 0,
-            buttons: 0,
-            ctrl_key: false,
-            shift_key: false,
-            alt_key: false,
-            meta_key: false,
-        };
-        self.dispatch_dom_event_and_apply(node_id, "click", &data)
+    /// Returns true when the browser default action may continue.
+    pub fn dispatch_click_for_control(&mut self, id: u32) -> bool {
+        let (hit, x, y, scroll) = self.control_hit(id);
+        self.dispatch_click(hit, x, y, scroll)
     }
 
-    /// Update CSS/JS hover state for a rendered anyUI control or page tile.
-    pub fn handle_mouse_move_for_control(&mut self, control_id: u32) -> bool {
-        let new_hovered = self
-            .node_id_for_control(control_id)
-            .or_else(|| self.hit_test_node_canvas(control_id));
-        let old_hovered = self.selector_state.hovered_node;
-        let data = js::EventData::Mouse {
-            client_x: 0.0,
-            client_y: 0.0,
-            page_x: 0.0,
-            page_y: 0.0,
-            screen_x: 0.0,
-            screen_y: 0.0,
-            offset_x: 0.0,
-            offset_y: 0.0,
-            button: 0,
-            buttons: 0,
-            ctrl_key: false,
-            shift_key: false,
-            alt_key: false,
-            meta_key: false,
+    pub fn handle_mouse_move_at_viewport(&mut self, x: i32, y: i32, scroll: i32) -> bool {
+        let hit = self.hit_test_node_viewport(x, y, scroll);
+        self.dispatch_mouse_input(hit, x, y, scroll, None)
+    }
+
+    pub fn handle_mouse_move_for_control(&mut self, id: u32) -> bool {
+        let (hit, x, y, scroll) = self.control_hit(id);
+        self.dispatch_mouse_input(hit, x, y, scroll, None)
+    }
+
+    pub fn canvas_viewport_point(&self, id: u32) -> Option<(i32, i32, i32)> {
+        let (x, doc_y) = self.renderer.tile_hit_coords(id)?;
+        let scroll = self.scroll_state_y();
+        Some((x, doc_y - scroll, scroll))
+    }
+
+    /// Deliver mouse down/up once the document is available. Only a
+    /// release over the pressed element may activate a button or link.
+    pub fn handle_mouse_button_at_viewport(
+        &mut self,
+        x: i32,
+        y: i32,
+        scroll: i32,
+        down: bool,
+    ) -> bool {
+        let target = self.mouse_target(self.hit_test_node_viewport(x, y, scroll));
+        let clicked = !down && target.is_some() && self.selector_state.active_node == target;
+        let active = if down { target } else { None };
+        if self.selector_state.active_node != active || self.selector_state.hovered_node != target {
+            self.selector_state.active_node = active;
+            self.selector_state.hovered_node = target;
+            self.relayout();
+        }
+        self.dispatch_mouse_input(target, x, y, scroll, Some(down));
+        clicked
+    }
+
+    /// A captured pointer continues to address the pressed element even if
+    /// the cursor crosses another element before the next layout commits.
+    fn dispatch_mouse_input(
+        &mut self,
+        hit: Option<usize>,
+        x: i32,
+        y: i32,
+        scroll: i32,
+        button_change: Option<bool>,
+    ) -> bool {
+        let mut mouse = self.js_runtime.mouse_pointer.get();
+        if let Some(down) = button_change {
+            mouse.pressed = down;
+            if down {
+                mouse.capture = None;
+            }
+        }
+        if let Some(mut id) = mouse.capture {
+            let Some(dom) = self.dom_val.as_ref() else { return false };
+            while let Some(parent) = dom.nodes.get(id).and_then(|n| n.parent) {
+                id = parent;
+            }
+            if id != 0 {
+                mouse.capture = None;
+            }
+        }
+        self.js_runtime.mouse_pointer.set(mouse);
+        let target = mouse.capture.or_else(|| self.mouse_target(hit));
+        let (pointer_name, mouse_name) = match button_change {
+            Some(true) => ("pointerdown", "mousedown"),
+            Some(false) => ("pointerup", "mouseup"),
+            None => ("pointermove", "mousemove"),
         };
-        self.apply_hover_transition(old_hovered, new_hovered, &data)
+        let mut changed = false;
+        if let (Some(id), Some(dom)) = (target, &self.dom_val) {
+            if self.js_runtime.has_event_listener_for_node_path(dom, id, pointer_name) {
+                let pointer = js::EventData::Pointer {
+                    client_x: x as f64,
+                    client_y: y as f64,
+                    page_x: x as f64,
+                    page_y: (scroll + y) as f64,
+                    screen_x: x as f64,
+                    screen_y: y as f64,
+                    pointer_id: 1,
+                    pointer_type: String::from("mouse"),
+                    pressure: if mouse.pressed { 0.5 } else { 0.0 },
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                    is_primary: true,
+                    button: if button_change.is_some() { 0 } else { -1 },
+                    buttons: mouse.pressed as u8,
+                    ctrl_key: false,
+                    shift_key: false,
+                    alt_key: false,
+                    meta_key: false,
+                };
+                self.dispatch_dom_event_and_apply(id, pointer_name, &pointer);
+                changed = true;
+            }
+        }
+        if button_change == Some(false) {
+            self.js_runtime.mouse_pointer.set(js::MousePointer::default());
+        }
+        let data = Self::mouse_data(x, y, scroll, mouse.pressed);
+        if button_change.is_none() {
+            changed |= self.apply_hover_transition(self.selector_state.hovered_node, target, &data);
+        } else if let Some(id) = target {
+            changed |= self.dispatch_mouse_event_if_listened(id, mouse_name, &data);
+        }
+        changed
     }
 
     fn apply_hover_transition(
@@ -2795,6 +2970,25 @@ impl WebView {
         }
         let _ = self.dispatch_dom_event_and_apply(node_id, event_name, data);
         true
+    }
+
+    /// Route input from a focused rendering canvas to the page's active
+    /// element. Native form widgets handle their own keyboard events.
+    pub fn dispatch_canvas_key(&mut self, down: bool, mut data: js::EventData) {
+        let Some(dom) = self.dom_val.as_ref() else { return };
+        let Some(target) = self.js_runtime.keyboard_target(dom) else { return };
+        let js::EventData::Keyboard { ref mut char_code, .. } = data else { return };
+        let printable = core::mem::take(char_code);
+        let event = if down { "keydown" } else { "keyup" };
+        let allowed = self.dispatch_dom_event_and_apply(target, event, &data);
+        if down && allowed && printable != 0 {
+            if let js::EventData::Keyboard { char_code, which, key_code, .. } = &mut data {
+                *char_code = printable;
+                *which = printable;
+                *key_code = printable;
+            }
+            self.dispatch_dom_event_and_apply(target, "keypress", &data);
+        }
     }
 
     /// Dispatch the keyboard events produced by pressing Enter in a native
@@ -3083,20 +3277,33 @@ impl WebView {
         doc_x: i32,
         doc_y: i32,
     ) -> Option<usize> {
+        // A hidden overlay must not intercept clicks on visible siblings.
+        // Opacity alone, unlike visibility, does not disable pointer events.
+        if bx.visibility_hidden {
+            return None;
+        }
         let abs_x = if bx.is_fixed { bx.x } else { offset_x + bx.x };
         let abs_y = if bx.is_fixed { bx.y } else { offset_y + bx.y };
-
-        for child in bx.children.iter().rev() {
-            if let Some(node_id) = Self::hit_test_layout_box(child, abs_x, abs_y, doc_x, doc_y) {
+        if !renderer::clip_path_contains(bx, doc_x - abs_x, doc_y - abs_y) {
+            return None;
+        }
+        let inside = doc_x >= abs_x && doc_x < abs_x + bx.width
+            && doc_y >= abs_y && doc_y < abs_y + bx.height;
+        if !inside && bx.overflow_hidden && !bx.subtree_has_viewport_positioned {
+            return None;
+        }
+        let (cx, cy) = if bx.is_fixed {
+            (abs_x, abs_y)
+        } else {
+            (abs_x - bx.scroll_left, abs_y - bx.scroll_top)
+        };
+        for child in bx.paint_children().rev() {
+            if let Some(node_id) = Self::hit_test_layout_box(child, cx, cy, doc_x, doc_y) {
                 return Some(node_id);
             }
         }
-
-        if doc_x >= abs_x && doc_x < abs_x + bx.width && doc_y >= abs_y && doc_y < abs_y + bx.height
-        {
-            if !bx.pointer_events_none {
-                return bx.node_id;
-            }
+        if inside && !bx.pointer_events_none {
+            return bx.node_id;
         }
 
         None
@@ -3616,7 +3823,11 @@ impl WebView {
                         impact = MutationImpact::Paint;
                     }
                 }
-                js::DomMutation::SetStyleProperty { property, .. } => {
+                js::DomMutation::SetStyleProperty { property, value, .. } => {
+                    // Removal may expose an inherited or stylesheet value.
+                    if value.trim().is_empty() {
+                        return MutationImpact::LayoutRestyle;
+                    }
                     if Self::style_property_is_paint_only(property) {
                         if impact == MutationImpact::None {
                             impact = MutationImpact::Paint;
@@ -3702,14 +3913,23 @@ impl WebView {
         }
     }
 
-    fn mutations_dirty_inline_style_cache(mutations: &[js::DomMutation]) -> bool {
-        mutations.iter().any(|m| match m {
-            js::DomMutation::SetStyleProperty { .. } => true,
-            js::DomMutation::SetAttribute { name, .. }
-            | js::DomMutation::RemoveAttribute { name, .. } => {
-                name.trim().eq_ignore_ascii_case("style")
-            }
-            _ => false,
+    /// Rebuild the CSS rule indexes only when a mutation can change the
+    /// stylesheet text or its place in document order. Mutating a class or
+    /// inline declaration changes matching, not the set of available rules.
+    fn mutations_may_change_stylesheets(mutations: &[js::DomMutation]) -> bool {
+        use js::DomMutation::*;
+        mutations.iter().any(|mutation| {
+            matches!(
+                mutation,
+                SetTextContent { .. }
+                    | SetInnerHTML { .. }
+                    | SetOuterHTML { .. }
+                    | AppendChild { .. }
+                    | InsertBefore { .. }
+                    | ReplaceChild { .. }
+                    | RemoveChild { .. }
+                    | RemoveNode { .. }
+            )
         })
     }
 
@@ -3796,6 +4016,9 @@ impl WebView {
                 | "align-self"
                 | "align-content"
                 | "order"
+                | "grid-gap"
+                | "grid-row-gap"
+                | "grid-column-gap"
                 | "gap"
                 | "row-gap"
                 | "column-gap"
@@ -3847,9 +4070,8 @@ impl WebView {
             return;
         };
 
-        let property = property.trim().to_ascii_lowercase();
         if bx.node_id == Some(*node_id as usize) {
-            match property.as_str() {
+            match property.trim().to_ascii_lowercase().as_str() {
                 "color" => {
                     if let Some(c) = crate::css::try_parse_color_pub(value) {
                         bx.color = c;
@@ -4648,7 +4870,7 @@ impl WebView {
 
         layout::compute_subtree_bottom(&mut root);
         self.total_height_val =
-            normalize_document_height(calc_total_height(&root), self.viewport_height);
+            normalize_document_height(document_height(dom, styles, &root, self.viewport_height), self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
         true
@@ -4680,7 +4902,7 @@ impl WebView {
 
         layout::compute_subtree_bottom(&mut root);
         self.total_height_val =
-            normalize_document_height(calc_total_height(&root), self.viewport_height);
+            normalize_document_height(document_height(dom, styles, &root, self.viewport_height), self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
         true
@@ -4705,6 +4927,9 @@ impl WebView {
         let Some(root) = self.layout_root.as_ref() else {
             return;
         };
+
+        // A local subtree replacement may have moved following siblings.
+        self.js_runtime.update_geometry(root, dom.nodes.len());
 
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
@@ -4751,17 +4976,15 @@ impl WebView {
     fn can_reuse_cached_styles_for_full_relayout(&self, dom: &dom::Dom) -> bool {
         !self.inline_sheets_dirty
             && !self.keyframes_dirty
-            && self.anim_overrides.is_empty()
             && self.resolved_style_cache_matches_dom(dom)
     }
 
     fn update_resolved_style_cache(
         &mut self,
-        styles: &[style::ComputedStyle],
+        styles: &Arc<Vec<style::ComputedStyle>>,
         pseudo_styles: &style::PseudoStyles,
     ) {
-        self.resolved_styles_cache.clear();
-        self.resolved_styles_cache.extend_from_slice(styles);
+        self.resolved_styles_cache = Arc::clone(styles);
         self.resolved_pseudo_styles.clone_from(pseudo_styles);
         self.resolved_styles_viewport_width = self.viewport_width;
         self.resolved_styles_viewport_height = self.viewport_height;
@@ -4792,18 +5015,21 @@ impl WebView {
     fn apply_animation_overrides_to_styles(
         &self,
         d: &dom::Dom,
-        styles: &mut [style::ComputedStyle],
+        styles: &mut Arc<Vec<style::ComputedStyle>>,
     ) {
-        if self.anim_overrides.is_empty() {
+        if self.anim_overrides.is_empty() && self.js_runtime.completed_animations.is_empty() {
             return;
         }
+        let styles = Arc::make_mut(styles);
 
         let root_fs = if !styles.is_empty() {
             styles[0].font_size
         } else {
             16
         };
-        for (node_id, decls) in &self.anim_overrides {
+        let completed = self.js_runtime.completed_animations.iter()
+            .map(|(node, _, declarations)| (node, declarations));
+        for (node_id, decls) in completed.chain(self.anim_overrides.iter().map(|(id, ds)| (id, ds))) {
             if *node_id < styles.len() {
                 let parent_style = d
                     .nodes
@@ -4837,6 +5063,10 @@ impl WebView {
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
     ) {
+        WEB_FONT_MAP.replace(Some(ActiveFonts {
+            page: self.web_fonts.clone(),
+            system: self.system_fonts.clone(),
+        }));
         if !self.resolved_style_cache_matches_dom(d) {
             self.do_layout_and_render(d, incremental_mutations);
             return;
@@ -4885,7 +5115,7 @@ impl WebView {
             } else {
                 let mut styles = self.resolved_styles_cache.clone();
                 let pseudo_styles = self.resolved_pseudo_styles.clone();
-                Self::apply_style_mutations_to_cached_styles(d, &mut styles, mutations);
+                Self::apply_style_mutations_to_cached_styles(d, Arc::make_mut(&mut styles).as_mut_slice(), mutations);
                 if let Some(plan) = Self::build_incremental_relayout_plan(d, &styles, mutations) {
                     if plan.target_nodes.len() == 1 {
                         let target_node = plan.target_nodes[0];
@@ -4923,16 +5153,21 @@ impl WebView {
 
         let mut styles = self.resolved_styles_cache.clone();
         if let Some(mutations) = incremental_mutations {
-            Self::apply_style_mutations_to_cached_styles(d, &mut styles, mutations);
+            Self::apply_style_mutations_to_cached_styles(
+                d,
+                Arc::make_mut(&mut styles).as_mut_slice(),
+                mutations,
+            );
         }
         let mut pseudo_styles = self.resolved_pseudo_styles.clone();
+        if incremental_mutations.is_some() {
+            self.update_resolved_style_cache(&styles, &pseudo_styles);
+        }
         self.apply_animation_overrides_to_styles(d, &mut styles);
 
         self.layout_root = None;
-        unsafe {
-            WEB_FONT_MAP = &self.web_fonts as *const _;
-        }
         let layout_budget = self.layout_budget_for_document(d);
+        let style_budget = self.style_budget_for_document(d);
         let mut root = layout::layout_with_budget(
             d,
             &styles,
@@ -4941,20 +5176,23 @@ impl WebView {
             self.viewport_height as i32,
             &self.images,
             layout_budget,
-            None,
+            style_budget,
         );
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
         }
-        let raw_height = calc_total_height(&root);
+        let raw_height = document_height(d, &styles, &root, self.viewport_height);
         self.total_height_val = normalize_document_height(raw_height, self.viewport_height);
         self.layout_root = Some(root);
-        self.deferred_full_layout_pending =
-            Self::budgeted_layout_still_truncated(raw_height, layout_budget, None, d.nodes.len());
+        self.deferred_full_layout_pending = Self::budgeted_layout_still_truncated(
+            raw_height,
+            layout_budget,
+            style_budget,
+            d.nodes.len(),
+        );
         if !self.deferred_full_layout_pending {
             self.clear_deferred_layout_state();
         }
-        self.update_resolved_style_cache(&styles, &pseudo_styles);
         self.refresh_render_surface_for_layout(d, &styles);
     }
 
@@ -5006,7 +5244,7 @@ impl WebView {
 
     fn flush_pending_mutations(&mut self, dom: &mut dom::Dom) -> MutationImpact {
         let impact = self.classify_pending_mutations();
-        let pending_mutations = self.js_runtime.mutations.clone();
+        let mut pending_mutations = self.js_runtime.mutations.clone();
         if impact == MutationImpact::None {
             let id_map = self.js_runtime.apply_mutations(dom);
             Self::repair_detached_iframes(dom, &pending_mutations, &id_map);
@@ -5014,9 +5252,37 @@ impl WebView {
             return MutationImpact::None;
         }
 
-        self.invalidate_image_usage_cache();
+        if impact != MutationImpact::Paint {
+            self.invalidate_image_usage_cache();
+        }
         self.extract_scroll_offsets();
         let id_map = self.js_runtime.apply_mutations(dom);
+        for m in &mut pending_mutations {
+            let style_id = match m {
+                js::DomMutation::SetStyleProperty { node_id, .. } => {
+                    let real = self.js_runtime.resolve_style_node(*node_id);
+                    if let Some(real) = real {
+                        // Paint and layout both address real, committed nodes.
+                        *node_id = real as i64;
+                    }
+                    real
+                }
+                js::DomMutation::SetAttribute { node_id, name, .. }
+                | js::DomMutation::RemoveAttribute { node_id, name }
+                    if name.trim().eq_ignore_ascii_case("style") =>
+                {
+                    self.js_runtime.resolve_style_node(*node_id)
+                }
+                _ => continue,
+            };
+            if let Some(real) = style_id {
+                if let Some(entry) = self.inline_style_cache.get_mut(real) {
+                    *entry = None;
+                }
+            } else {
+                self.inline_style_cache.clear();
+            }
+        }
         Self::repair_detached_iframes(dom, &pending_mutations, &id_map);
         self.sync_dom_value_mutations_into_native_controls(dom, &pending_mutations, &id_map);
 
@@ -5029,14 +5295,16 @@ impl WebView {
                 }
             }
             MutationImpact::LayoutRestyle => {
-                self.inline_sheets_dirty = true;
-                if Self::mutations_dirty_inline_style_cache(&pending_mutations) {
-                    self.inline_style_cache.clear();
+                if Self::mutations_may_change_stylesheets(&pending_mutations) {
+                    self.inline_sheets_dirty = true;
+                    self.prepared_stylesheets = None;
                 }
-                self.prepared_stylesheets = None;
                 self.do_layout_and_render(dom, Some(&pending_mutations));
             }
             MutationImpact::Paint => {
+                if self.paint_script_frame(&pending_mutations) {
+                    return impact;
+                }
                 if let Some(root) = self.layout_root.as_mut() {
                     Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, root);
                     Self::apply_paint_only_mutations_to_layout(&pending_mutations, root);
@@ -5161,6 +5429,21 @@ impl WebView {
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
     ) {
+        self.layout_document(d, incremental_mutations, true);
+    }
+
+    /// Synchronous geometry reads require current styles and layout. The
+    /// child document may perform many such reads before the next composite.
+    fn layout_document(
+        &mut self,
+        d: &dom::Dom,
+        incremental_mutations: Option<&[js::DomMutation]>,
+        paint: bool,
+    ) {
+        WEB_FONT_MAP.replace(Some(ActiveFonts {
+            page: self.web_fonts.clone(),
+            system: self.system_fonts.clone(),
+        }));
         debug_surf!(
             "[webview] do_layout_and_render: {} DOM nodes",
             d.nodes.len()
@@ -5246,7 +5529,7 @@ impl WebView {
         }
         let prepared = self.prepared_stylesheets.as_ref().unwrap();
         let style_budget = self.style_budget_for_document(d);
-        let (mut styles, mut pseudo_styles) = if let Some(node_budget) = style_budget {
+        let (styles, mut pseudo_styles) = if let Some(node_budget) = style_budget {
             style::resolve_styles_prepared_budgeted_with_state(
                 d,
                 prepared,
@@ -5266,6 +5549,9 @@ impl WebView {
                 &self.selector_state,
             )
         };
+        // The layout pass, transition history, and relayout cache all read
+        // the same base cascade. Only mutation/animation overlays need a copy.
+        let mut styles = Arc::new(styles);
         let _style_elapsed_ms = anyos_std::sys::uptime_ms().wrapping_sub(style_start_ms);
         debug_surf!(
             "[webview] resolve_styles done: {} styles elapsed={}ms style_budget={}",
@@ -5288,18 +5574,16 @@ impl WebView {
         }
         // Save a snapshot of resolved styles *before* animation overrides
         // so transition detection compares the base styles next time.
-        self.prev_styles.clone_from(&styles);
-
-        // Apply pending animation/transition overrides on top of the
-        // resolved styles so layout uses the interpolated values.
-        self.apply_animation_overrides_to_styles(d, &mut styles);
+        self.prev_styles = Arc::clone(&styles);
 
         // Keep the computed styles that were actually resolved, even for a
-        // budgeted first pass. The cache is intentionally smaller than the DOM
-        // in that state, so it will not be reused as a full-layout cache, but
-        // callers such as image discovery and host debugging can still inspect
-        // above-the-fold nodes.
+        // budgeted first pass. Unresolved slots are display:none placeholders,
+        // so cache length by itself does not imply a complete cascade.
         self.update_resolved_style_cache(&styles, &pseudo_styles);
+
+        // Cache the cascade before applying ephemeral animation values.
+        // Subsequent frames can now reuse computed styles safely.
+        self.apply_animation_overrides_to_styles(d, &mut styles);
 
         #[cfg(feature = "debug_surf")]
         debug_surf!(
@@ -5346,10 +5630,6 @@ impl WebView {
             "[webview] layout start (viewport_width={})",
             self.viewport_width
         );
-        // Set web font map for renderer access.
-        unsafe {
-            WEB_FONT_MAP = &self.web_fonts as *const _;
-        }
         let layout_budget = self.layout_budget_for_document(d);
         let layout_start_ms = anyos_std::sys::uptime_ms();
         let mut root = layout::layout_with_budget(
@@ -5366,7 +5646,7 @@ impl WebView {
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
         }
-        let raw_height = calc_total_height(&root);
+        let raw_height = document_height(d, &styles, &root, self.viewport_height);
         self.total_height_val = normalize_document_height(raw_height, self.viewport_height);
         self.deferred_full_layout_pending = Self::budgeted_layout_still_truncated(
             raw_height,
@@ -5398,6 +5678,14 @@ impl WebView {
                 debug_rsp(),
                 debug_heap_pos()
             );
+        }
+
+        if !paint {
+            debug_assert!(self.headless);
+            self.bg_color_cached = resolve_root_background_color(d, &styles);
+            self.js_runtime.update_geometry(&root, d.nodes.len());
+            self.layout_root = Some(root);
+            return;
         }
 
         // Soft-clear: reset hit regions and mark form controls for GC.
@@ -5465,6 +5753,7 @@ impl WebView {
             debug_heap_pos()
         );
 
+        self.js_runtime.update_geometry(&root, d.nodes.len());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
     }
@@ -5925,23 +6214,26 @@ fn count_layout_boxes(root: &LayoutBox) -> usize {
     count
 }
 
-fn find_node_bounds(
-    bx: &LayoutBox,
-    offset_x: i32,
-    offset_y: i32,
-    target: usize,
-) -> Option<(i32, i32, i32, i32)> {
-    let abs_x = if bx.is_fixed { bx.x } else { offset_x + bx.x };
-    let abs_y = if bx.is_fixed { bx.y } else { offset_y + bx.y };
-    if bx.node_id == Some(target) {
-        return Some((abs_x, abs_y, bx.width.max(0), bx.height.max(0)));
+/// The root overflow applies to the viewport. For HTML documents with
+/// visible root overflow the browser propagates the body's overflow instead.
+/// A clipped desktop or full-screen application must not grow scrollbars
+/// when an off-screen child moves beyond the viewport.
+fn document_height(
+    dom: &dom::Dom,
+    styles: &[style::ComputedStyle],
+    root: &LayoutBox,
+    viewport_height: u32,
+) -> i32 {
+    use style::OverflowVal;
+    let html = dom.find_html().and_then(|id| styles.get(id));
+    let source = html.filter(|s| {
+        !matches!(s.overflow_x, OverflowVal::Visible) ||
+        !matches!(s.overflow_y, OverflowVal::Visible)
+    }).or_else(|| dom.find_body().and_then(|id| styles.get(id)));
+    if source.is_some_and(|s| matches!(s.overflow_y, OverflowVal::Hidden)) {
+        return viewport_height.max(1) as i32;
     }
-    for child in &bx.children {
-        if let Some(bounds) = find_node_bounds(child, abs_x, abs_y, target) {
-            return Some(bounds);
-        }
-    }
-    None
+    calc_total_height(root)
 }
 
 /// Calculate total document height from the root layout box.
@@ -6077,6 +6369,7 @@ fn append_devtools_dom_path(dom: &dom::Dom, mut node_id: usize, out: &mut String
                 }
                 chain.push(s);
             }
+            dom::NodeType::Comment(_) => chain.push(String::from("#comment")),
             dom::NodeType::Text(_) => chain.push(String::from("#text")),
         }
         match node.parent {
@@ -6110,6 +6403,7 @@ fn append_devtools_node_syntax(node: &dom::DomNode, out: &mut String) {
             }
             out.push_str("\n  >\n");
         }
+        dom::NodeType::Comment(text) => devtools_push_escaped_preview(out, text, 300),
         dom::NodeType::Text(text) => {
             out.push_str("  \"");
             devtools_push_escaped_preview(out, text.trim(), 300);

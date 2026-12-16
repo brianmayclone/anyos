@@ -19,9 +19,33 @@ const FUTEX_CMD_MASK: u64 = 0x7f;
 /// one futex (trivially reached by a thread pool on a contended mutex) or
 /// more than 64 distinct futex words system-wide. FIFO order also makes
 /// wake-one fair instead of slot-index-ordered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FutexKey {
+    space: u64,
+    address: u64,
+}
+
+// Independent Linux processes routinely use identical virtual addresses.
+// Only explicitly shared pages are cross-process futex keys, never CoW pages.
+fn futex_key(address: u64, private: bool) -> FutexKey {
+    #[cfg(target_arch = "x86_64")]
+    if !private && address < 1u64 << 47 {
+        use crate::memory::{address::VirtAddr, virtual_mem as vm};
+        let va = VirtAddr::new(address);
+        if vm::read_pte(va) & vm::PTE_SHARED != 0 {
+            if let Some(physical) = vm::virt_to_phys(va) {
+                return FutexKey { space: 0, address: physical };
+            }
+        }
+    }
+    let space = crate::task::scheduler::current_thread_page_directory()
+        .map_or(u64::MAX, |pd| pd.as_u64());
+    FutexKey { space, address }
+}
+
 struct LinuxFutexQueue {
-    uaddr: u64,
-    waiters: alloc::collections::VecDeque<u32>,
+    key: FutexKey,
+    waiters: alloc::collections::VecDeque<(u32, u32)>,
 }
 
 static LINUX_FUTEX_QUEUES: Spinlock<Vec<LinuxFutexQueue>> = Spinlock::new(Vec::new());
@@ -107,6 +131,7 @@ pub(super) fn linux_clone(
     const CLONE_FS: u64 = 0x0000_0200;
     const CLONE_FILES: u64 = 0x0000_0400;
     const CLONE_SIGHAND: u64 = 0x0000_0800;
+    const CLONE_VFORK: u64 = 0x0000_4000;
     const CLONE_THREAD: u64 = 0x0001_0000;
     const CLONE_SYSVSEM: u64 = 0x0004_0000;
     const CLONE_SETTLS: u64 = 0x0008_0000;
@@ -125,12 +150,67 @@ pub(super) fn linux_clone(
         | CLONE_CHILD_CLEARTID
         | CLONE_CHILD_SETTID;
 
+    // A regular fork cannot substitute for isolation. Like Linux without
+    // namespace support, reject these flags before selecting any clone path.
+    // CLONE_NEWNS and CLONE_NEWCGROUP through CLONE_NEWNET.
+    const NAMESPACE_FLAGS: u64 = 0x0002_0000 | 0x7e00_0000;
+    let new_user = flags & namespace::CLONE_NEWUSER != 0;
+    let new_pid = flags & namespace::CLONE_NEWPID != 0;
+    const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID;
+    #[cfg(not(target_arch = "x86_64"))]
+    if new_user || new_pid { return linux_err(EINVAL); }
+    if flags & (NAMESPACE_FLAGS & !IMPLEMENTED_NS) != 0 {
+        crate::serial_verbose_println!("lxe linux clone: unsupported namespaces flags={:#x}", flags);
+        return linux_err(EINVAL);
+    }
+    if (new_user || new_pid) && flags & !(IMPLEMENTED_NS | CSIGNAL | CLONE_CHILD_SETTID
+        | CLONE_CHILD_CLEARTID | CLONE_PARENT_SETTID) != 0 {
+        return linux_err(EINVAL);
+    }
     let signal = flags & CSIGNAL;
     if signal != 0 && signal != SIGCHLD {
         return linux_err(EINVAL);
     }
 
-    if (flags & (CLONE_VM | CLONE_THREAD | CLONE_SETTLS)) != 0 || tls != 0 {
+    // glibc posix_spawn supplies its own child stack to clone3/clone.
+    // Use the same isolated address space as LXE vfork. In particular
+    // this must not take the pthread path or share the FD table on exec.
+    if flags == (CLONE_VM | CLONE_VFORK | SIGCHLD) && tls == 0 {
+        let mut child = *regs;
+        if child_stack != 0 {
+            if child_stack < 16 || !handlers::helpers::is_user_range_accessible(child_stack - 16, 16) {
+                return linux_err(EFAULT);
+            }
+            child.rsp = child_stack;
+        }
+        return linux_vfork(&child);
+    }
+    // A vfork helper can share filesystem restrictions without belonging
+    // to the parent's pthread group. As with posix_spawn above, use a
+    // private copy of memory. TLS and the shared root are set before wake.
+    #[cfg(target_arch = "x86_64")]
+    if flags == (CLONE_VM | CLONE_VFORK | CLONE_FS | CLONE_SETTLS | SIGCHLD)
+        || flags == (CLONE_FS | SIGCHLD)
+    {
+        let id = crate::task::scheduler::current_linux_identity();
+        if id.root.is_none() || crate::task::scheduler::has_live_pd_siblings() {
+            return linux_err(EOPNOTSUPP);
+        }
+        let mut child = *regs;
+        if child_stack != 0 {
+            if child_stack < 16 || !handlers::helpers::is_user_range_accessible(child_stack - 16, 16) {
+                return linux_err(EFAULT);
+            }
+            child.rsp = child_stack;
+        }
+        let child_tls = if flags & CLONE_SETTLS != 0 {
+            if tls >= 0x0000_8000_0000_0000 { return linux_err(EINVAL); }
+            Some(tls)
+        } else { None };
+        let tid = handlers::sys_fork_scoped(&child, 0, 0, Some(id), child_tls);
+        return if tid == u32::MAX { linux_err(ENOMEM) } else { tid as u64 };
+    }
+    if (flags & (CLONE_VM | CLONE_THREAD | CLONE_SETTLS)) != 0 {
         if (flags & !SUPPORTED_THREAD_FLAGS) != 0 {
             crate::serial_verbose_println!(
                 "lxe linux clone: unsupported thread flags={:#x} child_stack={:#x} tls={:#x}",
@@ -204,8 +284,22 @@ pub(super) fn linux_clone(
             fs_base,
             child_tidptr: child_set_tidptr,
         };
-        let child_tid =
-            crate::task::scheduler::create_linux_clone_thread(child_regs, clear_child_tidptr);
+        let child_tid = crate::task::scheduler::create_linux_clone_thread(
+            child_regs,
+            clear_child_tidptr,
+            flags & CLONE_FILES != 0,
+        );
+        if child_tid == 0 {
+            return linux_err(ENOMEM);
+        }
+        if (flags & CLONE_PARENT_SETTID) != 0 && parent_tidptr != 0 {
+            unsafe {
+                write_u32(parent_tidptr, 0, child_tid);
+            }
+        }
+        // A fast child can clear the same futex at exit. Publishing its
+        // TID after wakeup could leave pthread_join waiting forever.
+        crate::task::scheduler::wake_thread(child_tid);
         crate::serial_verbose_println!(
             "lxe linux clone-thread: tid={} flags={:#x} child_stack={:#x} parent_tidptr={:#x} child_tidptr={:#x} tls={:#x} -> child={}",
             crate::task::scheduler::current_tid(),
@@ -216,23 +310,15 @@ pub(super) fn linux_clone(
             tls,
             child_tid
         );
-        if child_tid == 0 {
-            return linux_err(ENOMEM);
-        }
-        if (flags & CLONE_PARENT_SETTID) != 0 && parent_tidptr != 0 {
-            unsafe {
-                write_u32(parent_tidptr, 0, child_tid);
-            }
-        }
         return child_tid as u64;
     }
+    // A non-VM clone can supply a private child stack too (glibc clone).
+    let mut child_regs = *regs;
     if child_stack != 0 {
-        crate::serial_verbose_println!(
-            "lxe linux clone: unsupported custom child_stack={:#x} flags={:#x}",
-            child_stack,
-            flags
-        );
-        return linux_err(ENOSYS);
+        if child_stack < 16 || !handlers::helpers::is_user_range_accessible(child_stack - 16, 16) {
+            return linux_err(EFAULT);
+        }
+        child_regs.rsp = child_stack;
     }
 
     if (flags & CLONE_PARENT_SETTID) != 0
@@ -258,7 +344,19 @@ pub(super) fn linux_clone(
     };
 
     #[cfg(target_arch = "x86_64")]
-    let child_tid = handlers::sys_fork_with_child_tidptr(regs, child_tidptr, clear_child_tidptr);
+    let child_tid = {
+        let identity = if new_user || new_pid {
+            let mut id = if new_user {
+                match namespace::child_identity() {
+                    Ok(id) => id,
+                    Err(errno) => return linux_err(errno),
+                }
+            } else { crate::task::scheduler::current_linux_identity().forked() };
+            if new_pid && !id.nest_pids() { return linux_err(EPERM); }
+            Some(id)
+        } else { None };
+        handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None)
+    };
     #[cfg(not(target_arch = "x86_64"))]
     let child_tid = handlers::sys_fork(regs);
     crate::serial_verbose_println!(
@@ -332,7 +430,12 @@ pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 
     } else {
         stack
     };
-    let clone_flags = flags | (exit_signal & 0xff);
+    // The low byte belongs to the exit signal only in legacy clone.
+    // clone3's CLONE_NEWTIME flag also occupies this byte.
+    if flags & 0xff != 0 || exit_signal > 0xff {
+        return linux_err(EINVAL);
+    }
+    let clone_flags = flags | exit_signal;
     crate::serial_verbose_println!(
         "lxe linux clone3: flags={:#x} exit_signal={} stack={:#x} size={:#x} tls={:#x}",
         flags,
@@ -370,7 +473,7 @@ pub(super) fn linux_set_tid_address(tidptr: u64) -> u64 {
         return linux_err(EFAULT);
     }
     crate::task::scheduler::set_current_thread_linux_clear_child_tid(tidptr);
-    crate::task::scheduler::current_tid() as u64
+    crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64
 }
 
 pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u64 {
@@ -380,7 +483,26 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
         None => return linux_err(EFAULT),
     };
 
-    let linux_path = linux_absolute_path(filename);
+    let mut linux_path = linux_absolute_path(filename);
+    // procfs is virtual. A self-exec (also following fork from a pthread)
+    // has to follow the executable recorded by the ELF loader. argv[0] is
+    // controlled by the caller and may refer to a completely different file.
+    // Re-enter normal resolution inside the caller's LXE root.
+    if linux_path.starts_with("/proc/") {
+        let Some((LINUX_PROC_PID_EXE, tid)) = linux_proc_node(&linux_path) else {
+            return linux_err(ENOENT);
+        };
+        if !crate::task::scheduler::linux_owns_fds(tid) {
+            return linux_err(EACCES);
+        }
+        let Some(exe) = crate::task::scheduler::thread_linux_exe(tid) else {
+            return linux_err(ENOENT);
+        };
+        if !exe.starts_with('/') || exe.starts_with("/proc/") {
+            return linux_err(ENOENT);
+        }
+        linux_path = crate::fs::path::normalize(&exe);
+    }
     let translated = linux_translate_absolute_path(&linux_path);
     let resolved = match linux_resolve_translated_path(&translated, true, false) {
         Ok(path) => path,
@@ -395,8 +517,9 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
         Ok(envp) => envp,
         Err(errno) => return linux_err(errno),
     };
-    let (exec_linux_path, exec_resolved, argv) =
-        match resolve_linux_exec_target(linux_path.clone(), resolved.clone(), argv) {
+    drop(translated);
+    let (exec_linux_path, exec_resolved, argv, data) =
+        match resolve_linux_exec_target(linux_path, resolved, argv) {
             Ok(target) => target,
             Err(errno) => return linux_err(errno),
         };
@@ -411,17 +534,25 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
         envp.len()
     );
 
-    let err = crate::task::loader::exec_current_linux_process(&exec_resolved, &argv, &envp);
-    crate::serial_verbose_println!(
-        "lxe linux execve: failed linux='{}' resolved='{}': {}",
-        exec_linux_path,
-        exec_resolved,
-        err
-    );
-    if err.contains("read program file") || err.contains("path not found") {
-        linux_err(ENOENT)
-    } else {
-        linux_err(ENOEXEC)
+    // Successful exec replaces this stack. Transfer ownership of the exact
+    // image whose shebang was checked and release all other scratch buffers.
+    drop(exec_linux_path);
+    let err = crate::task::loader::exec_current_linux_process(exec_resolved, data, argv, envp);
+    crate::serial_verbose_println!("lxe linux execve: failed: {}", err);
+    linux_err(exec_loader_errno(err))
+}
+
+fn exec_loader_errno(err: &str) -> i32 {
+    match err {
+        "ELF64 out of memory"
+        | "Failed to allocate frame for ELF64 segment"
+        | "Failed to map frame for ELF64 segment"
+        | "Failed to allocate frame for page range"
+        | "lxe execve: failed to create page directory" => ENOMEM,
+        "Failed to read program file" | "lxe: rootfs path not found" => ENOENT,
+        "Failed to read ELF64 segment" | "Short read of ELF64 segment"
+        | "Failed to stat program file" => EIO,
+        _ => ENOEXEC,
     }
 }
 
@@ -429,15 +560,15 @@ fn resolve_linux_exec_target(
     mut linux_path: String,
     mut resolved: String,
     mut argv: Vec<String>,
-) -> Result<(String, String, Vec<String>), i32> {
+) -> Result<(String, String, Vec<String>, crate::task::loader::LinuxImage), i32> {
     if argv.is_empty() {
         argv.push(linux_path.clone());
     }
 
     for _ in 0..4 {
-        let data = crate::fs::vfs::read_file_to_vec(&resolved).map_err(|_| ENOENT)?;
-        let Some((interpreter, interpreter_arg)) = parse_shebang(&data) else {
-            return Ok((linux_path, resolved, argv));
+        let data = crate::task::loader::LinuxImage::open(&resolved).map_err(exec_loader_errno)?;
+        let Some((interpreter, interpreter_arg)) = parse_shebang(data.prefix()) else {
+            return Ok((linux_path, resolved, argv, data));
         };
         if !interpreter.starts_with('/') {
             return Err(ENOEXEC);
@@ -556,6 +687,43 @@ fn read_exec_string_array(ptr: u64, max_entries: usize) -> Result<Vec<String>, i
     Err(E2BIG)
 }
 
+/// waitid(P_ALL/P_PID, WEXITED), using the same single-consumer child
+/// exit queue as wait4. Return siginfo_t, not an encoded wait status.
+pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) -> u64 {
+    use crate::task::scheduler;
+    const WEXITED: u64 = 4;
+    const WNOHANG: u64 = 1;
+    if opts & WEXITED == 0 || opts & !(WEXITED | WNOHANG) != 0 { return linux_err(EINVAL); }
+    if !handlers::helpers::is_user_range_accessible(ptr, 128)
+        || (usage != 0 && !handlers::helpers::is_user_range_accessible(usage, 144)) {
+        return linux_err(EFAULT);
+    }
+    let nowait = opts & WNOHANG != 0;
+    let (pid, code) = match kind {
+        0 => if nowait { scheduler::try_waitpid_any() } else { scheduler::waitpid_any() },
+        1 if id > 0 && id <= i32::MAX as u64 => {
+            let Some(tid) = scheduler::linux_pid_native(id as u32) else { return linux_err(ECHILD) };
+            if !scheduler::linux_is_child(tid) { return linux_err(ECHILD); }
+            (tid, if nowait { scheduler::try_waitpid(tid) } else { scheduler::waitpid(tid) })
+        }
+        _ => return linux_err(EINVAL),
+    };
+    if pid == u32::MAX || code == u32::MAX { return linux_err(ECHILD); }
+    let mut info = [0u8; 128];
+    if pid < u32::MAX - 1 && code < u32::MAX - 2 {
+        let uid = current_linux_real_id(true);
+        for (off, field) in [(0, 17u32), (8, 1), (16, pid), (20, uid), (24, code & 0xff)] {
+            info[off..off+4].copy_from_slice(&field.to_le_bytes());
+        }
+        scheduler::current_signal_clear_pending(crate::ipc::signal::SIGCHLD);
+    }
+    if !handlers::helpers::copy_to_user_bytes(ptr, &info, 128) ||
+        (usage != 0 && !handlers::helpers::copy_to_user_bytes(usage, &[0;144], 144)) {
+        return linux_err(EFAULT);
+    }
+    0
+}
+
 pub(super) fn linux_wait4(
     rip: u64,
     pid: i64,
@@ -581,6 +749,10 @@ pub(super) fn linux_wait4(
         return linux_err(EFAULT);
     }
 
+    let pid = if pid > 0 {
+        let Some(pid) = crate::task::scheduler::linux_pid_native(pid as u32) else { return linux_err(ECHILD) };
+        pid as i64
+    } else { pid };
     let log_wait4 = should_log_wait4_debug();
     if log_wait4 {
         crate::serial_verbose_println!(
@@ -699,7 +871,8 @@ pub(super) fn linux_wait4(
 
 pub(super) fn linux_kill(pid: i64, sig: u64) -> u64 {
     let tid = if pid > 0 {
-        pid as u32
+        let Some(target) = crate::task::scheduler::linux_pid_native(pid as u32) else { return linux_err(ESRCH) };
+        target
     } else if pid == 0 {
         crate::task::scheduler::current_tid()
     } else {
@@ -733,7 +906,7 @@ pub(super) fn linux_setpgid(pid: i32, pgid: i32) -> u64 {
     if pgid < 0 {
         return linux_err(EINVAL);
     }
-    if pid != 0 && !crate::task::scheduler::thread_exists(pid as u32) {
+    if pid != 0 && !namespace::task_exists(pid as u32) {
         return linux_err(ESRCH);
     }
     0
@@ -744,37 +917,104 @@ pub(super) fn linux_getpgid(pid: i32) -> u64 {
         return linux_err(ESRCH);
     }
     if pid == 0 {
-        return crate::task::scheduler::current_tid() as u64;
+        return crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64;
     }
-    if !crate::task::scheduler::thread_exists(pid as u32) {
+    if !namespace::task_exists(pid as u32) {
         return linux_err(ESRCH);
     }
     pid as u64
 }
 
 pub(super) fn linux_setsid() -> u64 {
-    crate::task::scheduler::current_tid() as u64
+    crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64
 }
 
 pub(super) fn linux_getsid(pid: i32) -> u64 {
     linux_getpgid(pid)
 }
 
-pub(super) fn linux_rt_sigsuspend(_mask: u64, sigsetsize: u64) -> u64 {
-    if sigsetsize != 8 {
+pub(super) fn linux_rt_sigpending(ptr: u64, len: u64) -> u64 {
+    if len > 8 {
         return linux_err(EINVAL);
     }
-    linux_err(EINTR)
+    let pending = crate::task::scheduler::current_signal_pending_blocked();
+    let data = internal_signal_mask(pending).to_le_bytes();
+    if len == 0 || handlers::helpers::copy_to_user_bytes(ptr, &data[..len as usize], 8) {
+        0
+    } else {
+        linux_err(EFAULT)
+    }
 }
 
-pub(super) fn linux_sigaltstack(_ss: u64, old_ss: u64) -> u64 {
+pub(super) fn masked_wait(mask: u64, len: u64, wait: impl FnOnce() -> u64) -> u64 {
+    use crate::task::scheduler;
+    if mask == 0 {
+        return wait();
+    }
+    if len != 8 {
+        return linux_err(EINVAL);
+    }
+    let Some(bytes) = handlers::helpers::copy_user_bytes(mask, 8, 8) else {
+        return linux_err(EFAULT);
+    };
+    let new = linux_signal_mask(u64::from_le_bytes(bytes[..8].try_into().unwrap()));
+    let old = scheduler::current_signal_set_blocked(new);
+    let result = wait();
+    if result == linux_err(EINTR) {
+        scheduler::restore_mask_after_linux_wait(old);
+    } else {
+        scheduler::current_signal_set_blocked(old);
+    }
+    result
+}
+
+pub(super) fn linux_rt_sigsuspend(mask: u64, sigsetsize: u64) -> u64 {
+    if mask == 0 {
+        return linux_err(EFAULT);
+    }
+    masked_wait(mask, sigsetsize, || {
+        while !crate::task::scheduler::current_has_pending_signal() {
+            crate::net::wait_for_poll_progress();
+        }
+        linux_err(EINTR)
+    })
+}
+
+pub(super) fn linux_sigaltstack(ss: u64, old_ss: u64, rsp: u64) -> u64 {
+    use crate::task::scheduler::current_altstack;
+    let (base, size) = current_altstack(None);
+    let active = rsp.wrapping_sub(base) < size;
+    let replacement = if ss == 0 {
+        None
+    } else {
+        let Some(stack) = handlers::helpers::copy_user_bytes(ss, 24, 24) else {
+            return linux_err(EFAULT);
+        };
+        if active {
+            return linux_err(EPERM);
+        }
+        let addr = u64::from_le_bytes(stack[..8].try_into().unwrap());
+        let flags = u32::from_le_bytes(stack[8..12].try_into().unwrap());
+        let len = u64::from_le_bytes(stack[16..].try_into().unwrap());
+        match flags {
+            2 => Some((0, 0)), // SS_DISABLE
+            0 if len < 2048 => return linux_err(ENOMEM),
+            0 if handlers::helpers::is_user_range_accessible(addr, len) => Some((addr, len)),
+            0 => return linux_err(EFAULT),
+            _ => return linux_err(EINVAL),
+        }
+    };
     if old_ss != 0 {
-        if !handlers::helpers::is_user_range_accessible(old_ss, 24) {
+        let mut old = [0u8; 24];
+        old[..8].copy_from_slice(&base.to_le_bytes());
+        old[8] = if size == 0 { 2 } else { active as u8 };
+        old[16..].copy_from_slice(&size.to_le_bytes());
+        if !handlers::helpers::copy_to_user_bytes(old_ss, &old, 24) {
             return linux_err(EFAULT);
         }
-        unsafe {
-            core::ptr::write_bytes(old_ss as *mut u8, 0, 24);
-        }
+    }
+    if replacement.is_some() {
+        current_altstack(replacement);
     }
     0
 }
@@ -801,11 +1041,27 @@ fn linux_online_cpu_mask() -> u64 {
     }
 }
 
+/// Capture the CPU only once so migration during a user copy cannot
+/// produce an inconsistent (cpu, node) pair. Both outputs are optional.
+pub(super) fn linux_getcpu(cpu_ptr: u64, node_ptr: u64) -> u64 {
+    let cpu = crate::arch::hal::cpu_id();
+    #[cfg(target_arch = "x86_64")]
+    let node = crate::memory::numa::cpu_node(cpu);
+    #[cfg(not(target_arch = "x86_64"))]
+    let node = 0usize;
+    for (ptr, value) in [(cpu_ptr, cpu), (node_ptr, node)] {
+        if ptr != 0 && !handlers::helpers::copy_to_user_bytes(ptr, &(value as u32).to_le_bytes(), 4) {
+            return linux_err(EFAULT);
+        }
+    }
+    0
+}
+
 pub(super) fn linux_sched_getaffinity(pid: i32, cpusetsize: u64, mask_ptr: u64) -> u64 {
     if pid < 0 {
         return linux_err(EINVAL);
     }
-    if pid > 0 && !crate::task::scheduler::thread_exists(pid as u32) {
+    if pid > 0 && !namespace::task_exists(pid as u32) {
         return linux_err(ESRCH);
     }
 
@@ -831,7 +1087,7 @@ pub(super) fn linux_sched_setaffinity(pid: i32, cpusetsize: u64, mask_ptr: u64) 
     if pid < 0 {
         return linux_err(EINVAL);
     }
-    if pid > 0 && !crate::task::scheduler::thread_exists(pid as u32) {
+    if pid > 0 && !namespace::task_exists(pid as u32) {
         return linux_err(ESRCH);
     }
 
@@ -858,7 +1114,7 @@ pub(super) fn linux_getpriority(which: u64, who: i32) -> u64 {
 
     match which {
         PRIO_PROCESS => {
-            if who > 0 && !crate::task::scheduler::thread_exists(who as u32) {
+            if who > 0 && !namespace::task_exists(who as u32) {
                 return linux_err(ESRCH);
             }
         }
@@ -879,7 +1135,8 @@ pub(super) fn linux_setpriority(which: u64, who: i32, prio: i32) -> u64 {
     match which {
         PRIO_PROCESS => {
             let tid = if who > 0 {
-                who as u32
+                let Some(tid) = crate::task::scheduler::linux_pid_native(who as u32) else { return linux_err(ESRCH) };
+                tid
             } else {
                 crate::task::scheduler::current_tid()
             };
@@ -935,22 +1192,12 @@ pub(super) fn linux_uname(buf_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_getrandom(buf_ptr: u64, len: u64) -> u64 {
-    if buf_ptr == 0 {
-        return linux_err(EFAULT);
+    let n = len.min(256) as u32;
+    if n == 0 { return 0; }
+    match handlers::sys_random(buf_ptr, n) {
+        0 => linux_err(EFAULT),
+        written => written as u64,
     }
-    let len = len.min(256);
-    let mut seed = crate::arch::hal::timer_current_ticks() as u64
-        ^ ((crate::task::scheduler::current_tid() as u64) << 32)
-        ^ 0xD1CF_600D_51A7_EA5Eu64;
-    unsafe {
-        for i in 0..len {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            *((buf_ptr + i) as *mut u8) = (seed >> ((i & 7) * 8)) as u8;
-        }
-    }
-    len
 }
 
 #[inline]
@@ -982,7 +1229,7 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
     if sigsetsize != 8 {
         return linux_err(EINVAL);
     }
-    if sig == 0 || sig >= 32 || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
+    if sig == 0 || sig > 64 || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
         return linux_err(EINVAL);
     }
     if act != 0 && !handlers::helpers::is_user_range_accessible(act, 32) {
@@ -1000,7 +1247,7 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
             write_u64(oldact, 0, old_handler);
             write_u64(oldact, 8, old_flags);
             write_u64(oldact, 16, old_restorer);
-            write_u64(oldact, 24, internal_signal_mask(old_mask as u32));
+            write_u64(oldact, 24, internal_signal_mask(old_mask as u32) | (old_mask & !0xffff_ffff));
         }
     }
 
@@ -1015,7 +1262,7 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
             handler,
             flags,
             restorer,
-            mask as u64,
+            mask as u64 | (raw_mask & !0xffff_ffff),
         );
         crate::serial_verbose_println!(
             "lxe linux rt_sigaction: tid={} sig={} handler={:#x} flags={:#x} restorer={:#x} mask={:#x}->{:#x} old={:#x}",
@@ -1126,6 +1373,12 @@ pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64) -> u64 {
     }
     let (sec, nsec) = match clock_id {
         CLOCK_REALTIME | CLOCK_REALTIME_COARSE => (linux_now_seconds(), 0),
+        // CLOCK_PROCESS_CPUTIME_ID / CLOCK_THREAD_CPUTIME_ID
+        2 | 3 => {
+            let ticks = crate::task::scheduler::linux_cpu_ticks(clock_id == 3);
+            let hz = crate::arch::hal::timer_frequency_hz().max(1);
+            (ticks / hz, (ticks % hz) * 1_000_000_000 / hz)
+        }
         CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_MONOTONIC_COARSE | CLOCK_BOOTTIME => {
             linux_monotonic_time()
         }
@@ -1277,28 +1530,31 @@ pub(super) fn linux_getgroups(size: i32, list_ptr: u64) -> u64 {
     if size < 0 {
         return linux_err(EINVAL);
     }
-    if size == 0 {
-        return 1;
+    if crate::task::scheduler::current_linux_identity().groups_empty {
+        return 0;
     }
-    if list_ptr == 0 {
+    if size != 0 && !handlers::helpers::copy_to_user_bytes(list_ptr, &current_linux_id(false).to_ne_bytes(), 4) {
         return linux_err(EFAULT);
-    }
-    unsafe {
-        write_u32(list_ptr, 0, handlers::sys_getgid());
     }
     1
 }
 
-pub(super) fn linux_setgroups(size: i32, list_ptr: u64) -> u64 {
+pub(super) fn linux_setgroups(size: i32, _list_ptr: u64) -> u64 {
+    use crate::task::scheduler;
+    let mut id = scheduler::current_linux_identity();
+    if id.scope.is_some() || current_linux_id(true) != 0 {
+        return linux_err(EPERM);
+    }
     if !(0..=1024).contains(&size) {
         return linux_err(EINVAL);
     }
-    if size > 0 {
-        let bytes = (size as u64).saturating_mul(core::mem::size_of::<u32>() as u64);
-        if list_ptr == 0 || !handlers::helpers::is_user_range_accessible(list_ptr, bytes) {
-            return linux_err(EFAULT);
-        }
+    // LXE currently supports dropping every supplementary group. It has
+    // no native representation for adding arbitrary supplementary groups.
+    if size != 0 {
+        return linux_err(EOPNOTSUPP);
     }
+    id.groups_empty = true;
+    scheduler::set_linux_identity(scheduler::current_tid(), id);
     0
 }
 
@@ -1308,11 +1564,13 @@ pub(super) fn linux_setre_id(real: u32, effective: u32, uid: bool) -> u64 {
 
 pub(super) fn linux_setres_id(real: u32, effective: u32, saved: u32, uid: bool) -> u64 {
     for value in [real, effective, saved] {
+        if !namespace::restrict_id(value, uid) { return linux_err(EPERM); }
         if value != u32::MAX && value > u16::MAX as u32 {
             return linux_err(EINVAL);
         }
     }
 
+    if [real, effective, saved].iter().all(|v| *v == u32::MAX) { return 0; }
     let (old_real, old_effective, old_saved, _old_fs) = current_linux_ids(uid);
     let privileged = old_effective == 0;
     if !privileged {
@@ -1355,7 +1613,7 @@ pub(super) fn linux_getres_id(real_ptr: u64, effective_ptr: u64, saved_ptr: u64,
 
 pub(super) fn linux_setfs_id(id: u32, uid: bool) -> u64 {
     let (real, effective, saved, old) = current_linux_ids(uid);
-    if id == u32::MAX || id == old {
+    if id == u32::MAX || id == old || !namespace::restrict_id(id, uid) {
         return old as u64;
     }
     if id > u16::MAX as u32 {
@@ -1384,6 +1642,7 @@ fn current_linux_ids(uid: bool) -> (u32, u32, u32, u32) {
 }
 
 pub(super) fn linux_set_root_or_current(id: u32, uid: bool) -> u64 {
+    if !namespace::restrict_id(id, uid) { return linux_err(EPERM); }
     if id > u16::MAX as u32 {
         return linux_err(EINVAL);
     }
@@ -1425,44 +1684,15 @@ fn set_current_linux_ids(
     0
 }
 
-pub(super) fn linux_capget(header_ptr: u64, data_ptr: u64) -> u64 {
-    if header_ptr == 0 {
-        return linux_err(EFAULT);
-    }
-    const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
-    unsafe {
-        write_u32(header_ptr, 0, LINUX_CAPABILITY_VERSION_3);
-    }
-    if data_ptr != 0 {
-        let effective = if current_linux_id(true) == 0 {
-            u32::MAX
-        } else {
-            0
-        };
-        unsafe {
-            write_u32(data_ptr, 0, effective);
-            write_u32(data_ptr, 4, effective);
-            write_u32(data_ptr, 8, 0);
-            write_u32(data_ptr, 12, effective);
-            write_u32(data_ptr, 16, effective);
-            write_u32(data_ptr, 20, 0);
-        }
-    }
-    0
-}
-
-pub(super) fn linux_capset(_header_ptr: u64, _data_ptr: u64) -> u64 {
-    if current_linux_id(true) == 0 {
-        0
-    } else {
-        linux_err(EPERM)
-    }
-}
-
 pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
     match option {
-        3 => 1, // PR_GET_DUMPABLE
-        4 => 0, // PR_SET_DUMPABLE
+        3 => crate::task::scheduler::current_linux_identity().dumpable as u64,
+        4 if arg2 <= 1 => {
+            let mut id = crate::task::scheduler::current_linux_identity();
+            id.dumpable = arg2 == 1;
+            crate::task::scheduler::set_linux_identity(crate::task::scheduler::current_tid(), id);
+            0
+        }
         15 => {
             if arg2 == 0 {
                 return linux_err(EFAULT);
@@ -1490,8 +1720,13 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
             }
             0
         }
-        38 => 0, // PR_SET_NO_NEW_PRIVS
-        39 => 0, // PR_GET_NO_NEW_PRIVS
+        38 if arg2 == 1 => {
+            let mut id = crate::task::scheduler::current_linux_identity();
+            id.no_new_privs = true;
+            crate::task::scheduler::set_linux_identity(crate::task::scheduler::current_tid(), id);
+            0
+        }
+        39 => crate::task::scheduler::current_linux_identity().no_new_privs as u64,
         _ => linux_err(EINVAL),
     }
 }
@@ -1499,6 +1734,9 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
 pub(super) fn linux_prlimit64(_pid: i32, resource: u64, _new_limit: u64, old_limit: u64) -> u64 {
     if old_limit == 0 {
         return 0;
+    }
+    if !handlers::helpers::is_user_range_writable(old_limit, 16) {
+        return linux_err(EFAULT);
     }
     let (cur, max) = match resource {
         3 => (8 * 1024 * 1024, 8 * 1024 * 1024), // RLIMIT_STACK
@@ -1530,16 +1768,16 @@ fn futex_read_u32(uaddr: u64) -> Result<u32, i32> {
     Ok(unsafe { core::ptr::read_volatile(uaddr as *const u32) })
 }
 
-fn futex_add_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, uaddr: u64, tid: u32) {
-    if let Some(queue) = queues.iter_mut().find(|q| q.uaddr == uaddr) {
-        if !queue.waiters.contains(&tid) {
-            queue.waiters.push_back(tid);
+fn futex_add_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid: u32, mask: u32) {
+    if let Some(queue) = queues.iter_mut().find(|q| q.key == key) {
+        if !queue.waiters.iter().any(|&(t, _)| t == tid) {
+            queue.waiters.push_back((tid, mask));
         }
         return;
     }
     let mut waiters = alloc::collections::VecDeque::with_capacity(4);
-    waiters.push_back(tid);
-    queues.push(LinuxFutexQueue { uaddr, waiters });
+    waiters.push_back((tid, mask));
+    queues.push(LinuxFutexQueue { key, waiters });
 }
 
 /// Remove `tid` from whichever futex queue it is on. Needed after a blocking
@@ -1550,7 +1788,7 @@ fn futex_add_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, uaddr: u64, tid: u
 fn futex_remove_tid_locked(queues: &mut Vec<LinuxFutexQueue>, tid: u32) -> bool {
     for pos in 0..queues.len() {
         let before = queues[pos].waiters.len();
-        queues[pos].waiters.retain(|t| *t != tid);
+        queues[pos].waiters.retain(|(t, _)| *t != tid);
         if queues[pos].waiters.len() != before {
             if queues[pos].waiters.is_empty() {
                 queues.swap_remove(pos);
@@ -1561,10 +1799,10 @@ fn futex_remove_tid_locked(queues: &mut Vec<LinuxFutexQueue>, tid: u32) -> bool 
     false
 }
 
-fn futex_remove_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, uaddr: u64, tid: u32) -> bool {
-    if let Some(pos) = queues.iter().position(|q| q.uaddr == uaddr) {
+fn futex_remove_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid: u32) -> bool {
+    if let Some(pos) = queues.iter().position(|q| q.key == key) {
         let before = queues[pos].waiters.len();
-        queues[pos].waiters.retain(|t| *t != tid);
+        queues[pos].waiters.retain(|(t, _)| *t != tid);
         let removed = queues[pos].waiters.len() != before;
         if queues[pos].waiters.is_empty() {
             queues.swap_remove(pos);
@@ -1575,6 +1813,11 @@ fn futex_remove_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, uaddr: u64, tid
 }
 
 pub(crate) fn futex_wake_addr(uaddr: u64, max_waiters: u32) -> u32 {
+    futex_wake_masked(uaddr, max_waiters, u32::MAX, false)
+}
+
+fn futex_wake_masked(uaddr: u64, max_waiters: u32, mask: u32, private: bool) -> u32 {
+    let key = futex_key(uaddr, private);
     if uaddr == 0 || max_waiters == 0 {
         return 0;
     }
@@ -1582,9 +1825,14 @@ pub(crate) fn futex_wake_addr(uaddr: u64, max_waiters: u32) -> u32 {
     let mut tids: Vec<u32> = Vec::new();
     {
         let mut queues = LINUX_FUTEX_QUEUES.lock();
-        if let Some(pos) = queues.iter().position(|q| q.uaddr == uaddr) {
-            let take = (max_waiters as usize).min(queues[pos].waiters.len());
-            tids.extend(queues[pos].waiters.drain(..take));
+        if let Some(pos) = queues.iter().position(|q| q.key == key) {
+            queues[pos].waiters.retain(|&(tid, bits)| {
+                if bits & mask == 0 || tids.len() >= max_waiters as usize {
+                    return true;
+                }
+                tids.push(tid);
+                false
+            });
             if queues[pos].waiters.is_empty() {
                 queues.swap_remove(pos);
             }
@@ -1597,7 +1845,7 @@ pub(crate) fn futex_wake_addr(uaddr: u64, max_waiters: u32) -> u32 {
     tids.len() as u32
 }
 
-fn futex_relative_deadline(timeout_ptr: u64) -> Result<Option<u32>, i32> {
+fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool) -> Result<Option<u32>, i32> {
     if timeout_ptr == 0 {
         return Ok(None);
     }
@@ -1614,14 +1862,23 @@ fn futex_relative_deadline(timeout_ptr: u64) -> Result<Option<u32>, i32> {
     let ns = (sec as u128)
         .saturating_mul(1_000_000_000)
         .saturating_add(nsec as u128);
-    let ticks = ns.saturating_mul(hz).saturating_add(999_999_999) / 1_000_000_000;
-    let ticks = ticks.min(u32::MAX as u128) as u32;
-    Ok(Some(
-        crate::arch::hal::timer_current_ticks().wrapping_add(ticks),
-    ))
+    let now = crate::arch::hal::timer_current_ticks();
+    let remaining = if !absolute {
+        ns
+    } else {
+        let clock_ns = if realtime {
+            linux_now_seconds() as u128 * 1_000_000_000
+        } else {
+            now as u128 * 1_000_000_000 / hz
+        };
+        ns.saturating_sub(clock_ns)
+    };
+    if remaining == 0 { return Err(ETIMEDOUT); }
+    let ticks = remaining.saturating_mul(hz).saturating_add(999_999_999) / 1_000_000_000;
+    Ok(Some(now.wrapping_add(ticks.min(i32::MAX as u128) as u32)))
 }
 
-fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64) -> u64 {
+fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64, op: u64, mask: u32) -> u64 {
     let expected = expected as u32;
     match futex_read_u32(uaddr) {
         Ok(value) if value == expected => {}
@@ -1629,7 +1886,9 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64) -> u64 {
         Err(errno) => return linux_err(errno),
     }
 
-    let deadline = match futex_relative_deadline(timeout_ptr) {
+    let key = futex_key(uaddr, op & 128 != 0);
+    let absolute = op & FUTEX_CMD_MASK == FUTEX_WAIT_BITSET;
+    let deadline = match futex_deadline(timeout_ptr, absolute, op & 256 != 0) {
         Ok(deadline) => deadline,
         Err(errno) => return linux_err(errno),
     };
@@ -1637,7 +1896,7 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64) -> u64 {
 
     {
         let mut queues = LINUX_FUTEX_QUEUES.lock();
-        futex_add_waiter_locked(&mut queues, uaddr, tid);
+        futex_add_waiter_locked(&mut queues, key, tid, mask);
         match futex_read_u32(uaddr) {
             Ok(value) if value == expected => {
                 if let Some(wake_at) = deadline {
@@ -1656,11 +1915,11 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64) -> u64 {
                 }
             }
             Ok(_) => {
-                futex_remove_waiter_locked(&mut queues, uaddr, tid);
+                futex_remove_waiter_locked(&mut queues, key, tid);
                 return linux_err(EAGAIN);
             }
             Err(errno) => {
-                futex_remove_waiter_locked(&mut queues, uaddr, tid);
+                futex_remove_waiter_locked(&mut queues, key, tid);
                 return linux_err(errno);
             }
         }
@@ -1674,7 +1933,7 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64) -> u64 {
         let mut queues = LINUX_FUTEX_QUEUES.lock();
         futex_remove_tid_locked(&mut queues, tid)
     };
-    if timed_out && deadline.is_some() {
+    if timed_out && deadline.is_some_and(|d| crate::arch::hal::timer_current_ticks().wrapping_sub(d) as i32 >= 0) {
         return linux_err(ETIMEDOUT);
     }
     0
@@ -1682,15 +1941,16 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64) -> u64 {
 
 /// FUTEX_REQUEUE / FUTEX_CMP_REQUEUE: wake up to `max_wake` waiters of
 /// `uaddr`, move up to `max_requeue` of the remaining ones onto `uaddr2`.
-/// Waiters that cannot be requeued (target slot full) are woken instead —
-/// futex semantics allow spurious wakes but never lost waiters.
+/// Keep remaining waiters on the original word and preserve each bitset.
 fn futex_requeue(
     uaddr: u64,
     max_wake: u32,
     max_requeue: u32,
     uaddr2: u64,
     expected: Option<u32>,
+    private: bool,
 ) -> u64 {
+    let (key, dest) = (futex_key(uaddr, private), futex_key(uaddr2, private));
     if uaddr == 0 || uaddr2 == 0 || uaddr == uaddr2 {
         return linux_err(EINVAL);
     }
@@ -1706,43 +1966,37 @@ fn futex_requeue(
     let mut requeued = 0u32;
     {
         let mut queues = LINUX_FUTEX_QUEUES.lock();
-        if let Some(pos) = queues.iter().position(|q| q.uaddr == uaddr) {
+        if let Some(pos) = queues.iter().position(|q| q.key == key) {
             // Detach the whole source queue first; the borrow must end before
             // futex_add_waiter_locked touches the target queue.
             let mut src = queues.swap_remove(pos);
             let take = (max_wake as usize).min(src.waiters.len());
-            wake_tids.extend(src.waiters.drain(..take));
+            wake_tids.extend(src.waiters.drain(..take).map(|(tid, _)| tid));
             while requeued < max_requeue {
                 match src.waiters.pop_front() {
-                    Some(tid) => {
-                        futex_add_waiter_locked(&mut queues, uaddr2, tid);
+                    Some((tid, mask)) => {
+                        futex_add_waiter_locked(&mut queues, dest, tid, mask);
                         requeued += 1;
                     }
                     None => break,
                 }
             }
-            // Requeue budget exhausted with waiters left: wake them instead —
-            // spurious wakes are allowed by futex semantics, lost waiters are
-            // not.
-            wake_tids.extend(src.waiters.drain(..));
+            if !src.waiters.is_empty() {
+                queues.push(src);
+            }
         }
     }
     for tid in &wake_tids {
         crate::task::scheduler::wake_thread(*tid);
     }
-    if expected.is_some() {
-        // FUTEX_CMP_REQUEUE returns woken + requeued.
-        wake_tids.len() as u64 + requeued as u64
-    } else {
-        wake_tids.len() as u64
-    }
+    wake_tids.len() as u64 + requeued as u64
 }
 
 /// FUTEX_WAKE_OP: atomically read-modify-write *uaddr2 per the encoded op,
 /// wake `max_wake1` waiters on uaddr, and if the old value of *uaddr2
 /// satisfies the encoded comparison, wake `max_wake2` waiters on uaddr2.
 /// glibc uses this for pthread condition variable signalling.
-fn linux_futex_wake_op(uaddr: u64, max_wake1: u32, max_wake2: u32, uaddr2: u64, val3: u64) -> u64 {
+fn linux_futex_wake_op(uaddr: u64, max_wake1: u32, max_wake2: u32, uaddr2: u64, val3: u64, private: bool) -> u64 {
     const FUTEX_OP_OPARG_SHIFT: u32 = 8;
     let mut op = ((val3 >> 28) & 0xf) as u32;
     let cmp = ((val3 >> 24) & 0xf) as u32;
@@ -1775,7 +2029,7 @@ fn linux_futex_wake_op(uaddr: u64, max_wake1: u32, max_wake2: u32, uaddr2: u64, 
         old
     };
 
-    let mut woken = futex_wake_addr(uaddr, max_wake1) as u64;
+    let mut woken = futex_wake_masked(uaddr, max_wake1, u32::MAX, private) as u64;
     let old_signed = old as i32;
     let cmparg_signed = cmparg as i32;
     let cond = match cmp {
@@ -1788,7 +2042,7 @@ fn linux_futex_wake_op(uaddr: u64, max_wake1: u32, max_wake2: u32, uaddr2: u64, 
         _ => return linux_err(ENOSYS),
     };
     if cond {
-        woken += futex_wake_addr(uaddr2, max_wake2) as u64;
+        woken += futex_wake_masked(uaddr2, max_wake2, u32::MAX, private) as u64;
     }
     woken
 }
@@ -1802,17 +2056,25 @@ pub(super) fn linux_futex(
     val3: u64,
 ) -> u64 {
     let cmd = op & FUTEX_CMD_MASK;
+    let private = op & 128 != 0;
+    let mask = if matches!(cmd, FUTEX_WAIT_BITSET | FUTEX_WAKE_BITSET) {
+        if val3 as u32 == 0 { return linux_err(EINVAL); }
+        val3 as u32
+    } else { u32::MAX };
+    if op & 256 != 0 && cmd != FUTEX_WAIT_BITSET {
+        return linux_err(ENOSYS);
+    }
     match cmd {
-        FUTEX_WAIT | FUTEX_WAIT_BITSET => linux_futex_wait(uaddr, val, timeout_ptr),
-        FUTEX_WAKE | FUTEX_WAKE_BITSET => futex_wake_addr(uaddr, val as u32) as u64,
+        FUTEX_WAIT | FUTEX_WAIT_BITSET => linux_futex_wait(uaddr, val, timeout_ptr, op, mask),
+        FUTEX_WAKE | FUTEX_WAKE_BITSET => futex_wake_masked(uaddr, val as u32, mask, private) as u64,
         // For REQUEUE ops the 4th argument is val2 (max requeue count), not
         // a timeout pointer.
-        FUTEX_REQUEUE => futex_requeue(uaddr, val as u32, timeout_ptr as u32, uaddr2, None),
+        FUTEX_REQUEUE => futex_requeue(uaddr, val as u32, timeout_ptr as u32, uaddr2, None, private),
         FUTEX_CMP_REQUEUE => {
-            futex_requeue(uaddr, val as u32, timeout_ptr as u32, uaddr2, Some(val3 as u32))
+            futex_requeue(uaddr, val as u32, timeout_ptr as u32, uaddr2, Some(val3 as u32), private)
         }
         // For WAKE_OP the 4th argument is val2 (max wakes on uaddr2).
-        FUTEX_WAKE_OP => linux_futex_wake_op(uaddr, val as u32, timeout_ptr as u32, uaddr2, val3),
+        FUTEX_WAKE_OP => linux_futex_wake_op(uaddr, val as u32, timeout_ptr as u32, uaddr2, val3, private),
         _ => linux_err(ENOSYS),
     }
 }

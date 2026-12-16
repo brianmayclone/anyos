@@ -8,6 +8,9 @@ use libanyui_client as ui;
 
 pub(super) const TILE_HEIGHT: u32 = 256;
 const MAX_CACHED_TILES: usize = 512;
+// Limit raster memory per tab on long pages. At 1365px a fixed 512 slots
+// alone used up to 682 MiB, before images, display lists and UI canvases.
+const TILE_CACHE_BYTES: usize = 96 * 1024 * 1024;
 pub(super) const BUFFER_ZONE: i32 = 2048;
 pub(super) const MAX_TILE_CANVASES: usize = 128;
 pub(super) const MAX_TILE_CANVAS_CREATES_PER_IDLE_TICK: usize = 16;
@@ -58,11 +61,13 @@ impl TileCache {
         }
     }
 
-    pub(super) fn invalidate_row(&mut self, row: u32) {
-        if let Some(idx) = self.tiles.iter().position(|t| t.row == row) {
-            let tile = self.tiles.swap_remove(idx);
-            if self.free_bufs.len() < 32 {
-                self.free_bufs.push(tile.pixels);
+    pub(super) fn invalidate_if(&mut self, dirty: impl Fn(u32) -> bool) {
+        for idx in (0..self.tiles.len()).rev() {
+            if dirty(self.tiles[idx].row) {
+                let tile = self.tiles.swap_remove(idx);
+                if self.free_bufs.len() < 32 {
+                    self.free_bufs.push(tile.pixels);
+                }
             }
         }
     }
@@ -81,7 +86,10 @@ impl TileCache {
             return;
         }
 
-        if self.tiles.len() >= MAX_CACHED_TILES {
+        // Keep enough rows for the visible viewport and both prefetch margins.
+        let bytes = core::mem::size_of_val(pixels.as_slice()).max(1);
+        let capacity = (TILE_CACHE_BYTES / bytes).clamp(32, MAX_CACHED_TILES);
+        if self.tiles.len() >= capacity {
             let min_idx = self
                 .tiles
                 .iter()
@@ -135,6 +143,7 @@ pub(super) struct TileCanvas {
     pub(super) row: u32,
     pub(super) canvas: ui::Canvas,
     pub(super) active: bool,
+    pub(super) dirty: bool,
     pub(super) w: u32,
     pub(super) h: u32,
 }

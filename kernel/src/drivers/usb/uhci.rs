@@ -4,6 +4,9 @@
 //! Frame list (1024 entries) provides 1ms scheduling granularity.
 //! QH/TD structures in identity-mapped DMA memory.
 
+mod hci;
+pub(crate) use hci::Pipes;
+
 use super::*;
 use crate::arch::x86::pit::delay_ms;
 use crate::arch::x86::port::{inl, inw, outl, outw};
@@ -85,6 +88,14 @@ struct UhciController {
 static UHCI_CTRL: crate::sync::spinlock::Spinlock<Option<UhciController>> =
     crate::sync::spinlock::Spinlock::new(None);
 
+/// Called outside enumeration, which can run with UHCI_CTRL already locked.
+/// The poll thread is the sole owner of these asynchronous queues.
+pub(crate) fn bluetooth_pipes() -> Option<Pipes> {
+    let ctrl = UHCI_CTRL.try_lock()?;
+    let ctrl = ctrl.as_ref()?;
+    Some(Pipes::new(ctrl.qh_phys, ctrl.data_buf_phys))
+}
+
 fn reg_read16(base: u16, offset: u16) -> u16 {
     unsafe { inw(base + offset) }
 }
@@ -125,11 +136,19 @@ fn control_transfer(
     setup: &SetupPacket,
     data_in: bool,
     data_len: u16,
+    max_packet: u16,
 ) -> Result<usize, &'static str> {
     let td_base = ctrl.td_pool_phys;
     let data_buf = ctrl.data_buf_phys;
 
-    // We have room for up to 8 TDs in a page
+    // Keep the 120-entry TD pool bounded and leave the upper half of the
+    // data page to the independent asynchronous control queue.
+    if !matches!(max_packet, 8 | 16 | 32 | 64)
+        || data_len.div_ceil(max_packet) > 118
+        || 64 + data_len as u64 > hci::COMMAND_TD
+    {
+        return Err("invalid UHCI control transfer size");
+    }
     // TD 0 = Setup, TD 1..N = Data, TD N+1 = Status
 
     let setup_bytes: [u8; 8] = unsafe { core::mem::transmute_copy(setup) };
@@ -151,7 +170,6 @@ fn control_transfer(
     reg_write16(ctrl.io_base, REG_USBSTS, 0xFFFF);
 
     let mut td_count = 0u32;
-    let max_packet = 8u16; // Default for endpoint 0 before we know better
 
     // Setup TD
     let setup_td = td_base;
@@ -453,7 +471,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 8,
     };
 
-    match control_transfer(ctrl, 0, &setup, true, 8) {
+    match control_transfer(ctrl, 0, &setup, true, 8, 8) {
         Ok(n) if n >= 8 => {}
         Ok(_) => {
             crate::serial_verbose_println!("  UHCI: port {} — short device descriptor", port);
@@ -487,7 +505,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 0,
     };
 
-    if let Err(e) = control_transfer(ctrl, 0, &setup_addr, false, 0) {
+    if let Err(e) = control_transfer(ctrl, 0, &setup_addr, false, 0, max_packet) {
         crate::serial_verbose_println!("  UHCI: port {} — SET_ADDRESS failed: {}", port, e);
         return;
     }
@@ -502,7 +520,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 18,
     };
 
-    match control_transfer(ctrl, new_addr, &setup_full, true, 18) {
+    match control_transfer(ctrl, new_addr, &setup_full, true, 18, max_packet) {
         Ok(n) if n >= 18 => {}
         Ok(n) => {
             crate::serial_verbose_println!(
@@ -535,7 +553,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 9,
     };
 
-    let total_len = match control_transfer(ctrl, new_addr, &setup_cfg, true, 9) {
+    let total_len = match control_transfer(ctrl, new_addr, &setup_cfg, true, 9, max_packet) {
         Ok(n) if n >= 9 => {
             let mut hdr = [0u8; 9];
             read_transfer_data(ctrl, &mut hdr, 9);
@@ -561,7 +579,14 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
     };
 
     let mut config_buf = [0u8; 256];
-    match control_transfer(ctrl, new_addr, &setup_cfg_full, true, config_len) {
+    match control_transfer(
+        ctrl,
+        new_addr,
+        &setup_cfg_full,
+        true,
+        config_len,
+        max_packet,
+    ) {
         Ok(n) if n >= 9 => {
             read_transfer_data(ctrl, &mut config_buf, n);
         }
@@ -586,7 +611,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 0,
     };
 
-    if let Err(e) = control_transfer(ctrl, new_addr, &setup_setcfg, false, 0) {
+    if let Err(e) = control_transfer(ctrl, new_addr, &setup_setcfg, false, 0, max_packet) {
         crate::serial_verbose_println!(
             "  UHCI: device {} — SET_CONFIGURATION failed: {}",
             new_addr,
@@ -790,8 +815,8 @@ pub fn init_controller(pci: &PciDevice) {
     // Initialize QH
     unsafe {
         let qh = qh_phys as *mut UhciQh;
-        (*qh).head_link = LP_TERMINATE;
         (*qh).element_link = LP_TERMINATE;
+        Pipes::new(qh_phys, data_buf_phys).initialize();
     }
 
     // Initialize frame list: all entries point to QH
@@ -937,6 +962,9 @@ pub fn interrupt_in_transfer(
     let ctrl = guard.as_ref().ok_or("UHCI not initialized")?;
 
     let td_phys = ctrl.td_pool_phys;
+    if !(1..=64).contains(&max_packet) {
+        return Err("invalid UHCI interrupt packet size");
+    }
     let data_phys = ctrl.data_buf_phys + 128; // offset to avoid collision with control xfers
 
     // Clear any stale data
@@ -1039,10 +1067,11 @@ pub fn hid_control_transfer(
     setup: &SetupPacket,
     data_in: bool,
     data_len: u16,
+    max_packet: u16,
 ) -> Result<alloc::vec::Vec<u8>, &'static str> {
     let guard = UHCI_CTRL.lock();
     let ctrl = guard.as_ref().ok_or("UHCI not initialized")?;
-    let bytes = control_transfer(ctrl, dev_addr, setup, data_in, data_len)?;
+    let bytes = control_transfer(ctrl, dev_addr, setup, data_in, data_len, max_packet)?;
     if data_in && bytes > 0 {
         let mut buf = alloc::vec![0u8; bytes];
         read_transfer_data(ctrl, &mut buf, bytes);

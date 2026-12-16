@@ -124,7 +124,18 @@ pub fn munmap(addr: *mut u8, size: usize) -> bool {
     syscall2_u64(SYS_MUNMAP, addr as u64, size as u64) == 0
 }
 
-/// Unmap pages returned by [`mmap_large`].
+/// Reserve private, demand-zero memory that can be swapped under pressure.
+/// Returns null on failure. Use for application data, never for DMA, pinned
+/// buffers or shared device memory. Release with [`munmap_large`].
+#[cfg(target_arch = "x86_64")]
+pub fn mmap_pageable(size: usize) -> *mut u8 {
+    match syscall1_u64(SYS_MMAP_PAGEABLE, size as u64) {
+        u64::MAX => core::ptr::null_mut(),
+        addr => addr as *mut u8,
+    }
+}
+
+/// Unmap pages returned by [`mmap_large`] or `mmap_pageable`.
 #[cfg(target_pointer_width = "64")]
 pub fn munmap_large(addr: *mut u8, size: usize) -> bool {
     syscall2_u64(SYS_MUNMAP64, addr as u64, size as u64) == 0
@@ -395,6 +406,16 @@ pub fn spawn_piped(path: &str, args: &str, pipe_id: u32) -> u32 {
 /// stdout_pipe=0 means no stdout pipe, stdin_pipe=0 means no stdin pipe.
 /// Returns TID or u32::MAX on error.
 pub fn spawn_piped_full(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) -> u32 {
+    spawn_with_stdio(SYS_SPAWN, path, args, stdout_pipe, stdin_pipe)
+}
+
+/// Like spawn_piped_full, but with separate byte streams and no terminal
+/// line discipline. As for spawn(), args includes argv[0].
+pub fn spawn_streams(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) -> u32 {
+    spawn_with_stdio(SYS_SPAWN_STREAMS, path, args, stdout_pipe, stdin_pipe)
+}
+
+fn spawn_with_stdio(call: u32, path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) -> u32 {
     let mut path_buf = [0u8; 257];
     let plen = path.len().min(256);
     path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
@@ -411,7 +432,7 @@ pub fn spawn_piped_full(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u3
         args_buf.as_ptr() as u64
     };
     syscall4(
-        SYS_SPAWN,
+        call,
         path_buf.as_ptr() as u64,
         stdout_pipe as u64,
         args_ptr,

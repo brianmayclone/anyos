@@ -250,8 +250,54 @@ int do_dlib(const char *input, const char *output) {
 
 /* ── Mode: KDRV (kernel driver) ───────────────────────────────────────── */
 
+/* KDRV v2 is a small, deliberately restricted PIC format. ld.lld emits
+ * resolved PC-relative references and exactly six pointer relocations
+ * in DRIVER_EXPORTS. Reject code requiring a GOT or general ELF loader.
+ * Input, like the other anyelf modes, is a trusted compiler artifact. */
+static void check_relative_exports(const uint8_t *data, size_t size,
+                                   const Segment *segs, int count,
+                                   uint64_t exports) {
+    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)data;
+    if (eh->e_machine != 62 || eh->e_type != ET_EXEC || count != 2 ||
+        segs[0].flags != (PF_R | PF_X) || segs[1].flags != (PF_R | PF_W) ||
+        segs[0].vaddr != PAGE_SIZE || segs[0].filesz > size ||
+        segs[0].filesz != segs[0].memsz ||
+        segs[1].vaddr != PAGE_SIZE + ALIGN_UP(segs[0].filesz, PAGE_SIZE) ||
+        segs[1].filesz < 56 || segs[1].memsz < segs[1].filesz ||
+        segs[1].memsz > 0x0fe00000 || exports < segs[1].vaddr || exports % 8 ||
+        exports - segs[1].vaddr > segs[1].filesz - 56)
+        fatal("KDRV PIC requires the x86-64 driver layout and a complete export table");
+
+    for (int i = 0; i < count; ++i) {
+        if (segs[i].offset > size || segs[i].filesz > size - segs[i].offset)
+            fatal("KDRV segment exceeds ELF file");
+    }
+    unsigned fields = 0;
+    for (uint16_t i = 0; i < eh->e_shnum; ++i) {
+        const Elf64_Shdr *sh = (const Elf64_Shdr *)(data + eh->e_shoff + (uint64_t)i * eh->e_shentsize);
+        if (sh->sh_type == 9) fatal("KDRV PIC requires RELA relocations");
+        if (sh->sh_type != 4) continue; /* SHT_RELA */
+        if (sh->sh_entsize != 24 || sh->sh_size % 24 ||
+            sh->sh_offset > size || sh->sh_size > size - sh->sh_offset)
+            fatal("malformed KDRV relocations");
+        for (uint64_t n = 0; n < sh->sh_size; n += 24) {
+            uint64_t offset, info;
+            memcpy(&offset, data + sh->sh_offset + n, 8);
+            memcpy(&info, data + sh->sh_offset + n + 8, 8);
+            uint32_t type = (uint32_t)info;
+            if (type == 2 || type == 4) continue; /* PC32, PLT32 */
+            if (type != 1 || offset < exports || offset - exports >= 56 ||
+                offset % 8 || offset == exports + 8)
+                fatal("unsupported KDRV relocation outside DRIVER_EXPORTS");
+            fields |= 1U << ((offset - exports) / 8);
+        }
+    }
+    if (fields != 0x7d)
+        fatal("missing KDRV pointer relocations (link with --emit-relocs)");
+}
+
 int do_kdrv(const char *input, const char *output,
-            const char *exports_symbol) {
+            const char *exports_symbol, int relative_exports) {
     size_t size;
     uint8_t *data = read_file(input, &size);
     if (!data) return 1;
@@ -286,6 +332,13 @@ int do_kdrv(const char *input, const char *output,
     }
 
     uint64_t base_vaddr = segs[0].vaddr & ~(uint64_t)(PAGE_SIZE - 1);
+
+    uint64_t exports_addr = find_symbol_64(data, size, exports_symbol);
+    if (exports_addr == (uint64_t)-1)
+        fatal("KDRV export symbol '%s' not found", exports_symbol);
+    if (relative_exports)
+        check_relative_exports(data, size, segs, nsegs, exports_addr);
+    uint64_t exports_offset = PAGE_SIZE + (exports_addr - base_vaddr);
 
     /* First pass: determine code and data sizes */
     size_t code_size = 0;
@@ -329,14 +382,9 @@ int do_kdrv(const char *input, const char *output,
     uint32_t bss_pages = bss_size_raw > 0
         ? (uint32_t)(ALIGN_UP(bss_size_raw, PAGE_SIZE) / PAGE_SIZE) : 0;
 
-    /* Find exports symbol */
-    uint64_t exports_addr = find_symbol_64(data, size, exports_symbol);
-    uint64_t exports_offset = 0;
-    if (exports_addr == (uint64_t)-1) {
-        fprintf(stderr, "WARNING: Symbol '%s' not found — "
-                "exports_offset set to 0\n", exports_symbol);
-    } else {
-        exports_offset = PAGE_SIZE + (exports_addr - base_vaddr);
+    if (relative_exports) {
+        /* BSS in the tail of the last data page is already zero-padded. */
+        bss_pages = (uint32_t)(ALIGN_UP(segs[1].memsz, PAGE_SIZE) / PAGE_SIZE) - data_pages;
     }
 
     /* Build KDRV header */
@@ -345,7 +393,7 @@ int do_kdrv(const char *input, const char *output,
 
     memcpy(header + 0,  "KDRV", 4);
     uint32_t v32;
-    v32 = 1; memcpy(header + 4,  &v32, 4);  /* version */
+    v32 = relative_exports ? 2 : 1; memcpy(header + 4,  &v32, 4);  /* version */
     v32 = 1; memcpy(header + 8,  &v32, 4);  /* abi_version */
     v32 = 0; memcpy(header + 12, &v32, 4);  /* flags */
     memcpy(header + 16, &exports_offset, 8);

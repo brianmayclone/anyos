@@ -32,6 +32,7 @@
 #define SYS_MUNMAP64       632
 #define SYS_SWAPON         633
 #define SYS_SWAPOFF        634
+#define SYS_MMAP_PAGEABLE  635
 #define SYS_LXE_SPAWN    710
 #define SYS_WXE_SPAWN    711
 
@@ -53,6 +54,7 @@
 
 /* ---- Process spawning ---- */
 #define SYS_SPAWN           27
+#define SYS_SPAWN_STREAMS   315
 #define SYS_GETARGS         28
 #define SYS_TRY_WAITPID     29
 
@@ -284,6 +286,7 @@
 #define SYS_GPU_3D_SYNC            514
 #define SYS_GPU_3D_SURFACE_DMA     515
 #define SYS_GPU_3D_SURFACE_DMA_READ 516
+#define SYS_GPU_COMPUTE             520
 
 /* ---- Hardware virtualization (VT-x / AMD-V) ---- */
 /* VM lifecycle */

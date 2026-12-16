@@ -148,8 +148,6 @@ fn dev_zero_read(buf: &mut [u8]) -> usize {
 }
 
 fn dev_console_write(buf: &[u8]) -> usize {
-    for &byte in buf {
-        crate::drivers::serial::write_byte(byte);
-    }
+    crate::drivers::serial::write_bytes(buf);
     buf.len()
 }

@@ -38,7 +38,7 @@ const UISYS_FONT_SMOOTHING_OFFSET: u32 = 0x10;
 const UISYS_SCALE_OFFSET: u32 = 0x14;
 
 /// Cached scale factor — refreshed once per frame via `refresh_scale_cache()`.
-static mut CACHED_SCALE: u32 = 100;
+static CACHED_SCALE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(100);
 
 /// Refresh the cached scale factor from the shared DLIB page.
 /// Called once per frame in the render loop alongside `refresh_theme_cache()`.
@@ -47,14 +47,14 @@ pub(crate) fn refresh_scale_cache() {
         let v = core::ptr::read_volatile(
             (UISYS_BASE as usize + UISYS_SCALE_OFFSET as usize) as *const u32,
         );
-        CACHED_SCALE = if v >= 100 && v <= 300 { v } else { 100 };
+        CACHED_SCALE.store(if (100..=300).contains(&v) { v } else { 100 }, core::sync::atomic::Ordering::Relaxed);
     }
 }
 
 /// Current DPI scale factor as percentage (100 = 1x, 200 = 2x, etc.).
 #[inline(always)]
 pub(crate) fn scale_factor() -> u32 {
-    unsafe { CACHED_SCALE }
+    CACHED_SCALE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// Scale a u32 pixel value by the current DPI factor (with rounding).
@@ -91,9 +91,7 @@ pub fn set_scale_factor(percent: u32) {
     // Round to nearest multiple of 25.
     let rounded = ((clamped + 12) / 25) * 25;
     anyos_std::dll::set_dll_u32(UISYS_BASE, UISYS_SCALE_OFFSET, rounded);
-    unsafe {
-        CACHED_SCALE = rounded;
-    }
+    CACHED_SCALE.store(rounded, core::sync::atomic::Ordering::Relaxed);
 }
 
 /// Read the current scale factor from the shared DLIB page (uncached).
@@ -133,18 +131,18 @@ pub(crate) const COLOR_DESKTOP_BG: u32 = 0xFF1E1E1E;
 #[inline(always)]
 pub(crate) fn color_menubar_bg() -> u32 {
     if is_light() {
-        0xB3F0F0F5
+        0xD9F7F9FF
     } else {
-        0xB3303035
+        0xCD11182B
     }
 }
 
 #[inline(always)]
 pub(crate) fn color_menubar_border() -> u32 {
     if is_light() {
-        0xFFD1D1D6
+        0x4025334F
     } else {
-        0xFF404045
+        0x38FFFFFF
     }
 }
 
@@ -153,7 +151,7 @@ pub(crate) fn color_menubar_text() -> u32 {
     if is_light() {
         0xFF1D1D1F
     } else {
-        0xFFE0E0E0
+        0xFFF6F8FF
     }
 }
 

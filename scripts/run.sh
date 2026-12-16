@@ -16,6 +16,11 @@
 #   --vmware      VMware SVGA II (2D acceleration, HW cursor)
 #   --virtio      VirtIO GPU (modern transport, ARGB cursor, 2D only)
 #   --virgl       VirtIO GPU + virglrenderer (3D acceleration via host OpenGL)
+#   --list-host-gpus    List Linux DRM render nodes without starting QEMU
+#   --host-gpu ID       Select a shared GPU by vendor or PCI address for
+#                       --virgl --headless. The host driver stays attached.
+#                 For headless Linux hosts, select the DRM render node with
+#                 ANYOS_RENDER_NODE=/dev/dri/renderD129 when using --headless.
 #   --res WxH     Set display resolution. Min: 1024x768.
 #                   VirtIO/virgl: sets GPU EDID resolution (guest sees this natively).
 #                   std/vmware: sets QEMU GTK window size.
@@ -127,6 +132,8 @@ UEFI_MODE=true
 CDROM_MODE=false
 VGA="std"
 VGA_LABEL="Bochs VGA (standard)"
+HOST_GPU=""
+EXPECT_HOST_GPU=false
 IDE_MODE=false
 NVME_MODE=false
 AUDIO_FLAGS=""
@@ -178,6 +185,15 @@ QEMU_BIN="qemu-system-x86_64"
 QEMU_BIN_ESC=$(printf '%q' "$QEMU_BIN")
 
 for arg in "$@"; do
+    if [ "$EXPECT_HOST_GPU" = true ]; then
+        if [ -z "$arg" ] || [[ "$arg" == --* ]]; then
+            echo "Error: --host-gpu needs a vendor or PCI address" >&2
+            exit 1
+        fi
+        EXPECT_HOST_GPU=false
+        HOST_GPU="$arg"
+        continue
+    fi
     if [ "$EXPECT_BRIDGE" = true ]; then
         EXPECT_BRIDGE=false
         BRIDGE_IFACE="$arg"
@@ -336,6 +352,12 @@ for arg in "$@"; do
     fi
 
     case "$arg" in
+        --list-host-gpus)
+            exec python3 "$SCRIPT_DIR/host_gpu.py"
+            ;;
+        --host-gpu)
+            EXPECT_HOST_GPU=true
+            ;;
         --vmware-ws)
             VMWARE_WS=true
             ;;
@@ -483,6 +505,7 @@ for arg in "$@"; do
             ;;
         *)
             echo "Usage: $0 [--vmware | --std | --virtio | --virgl] [--res WxH] [--displays N] [--ide | --nvme] [--cdrom] [--tempdisk] [--disk PATH[:SIZE] ...] [--audio] [--usb | --tablet] [--uefi | --bios] [--kvm] [--kbd LAYOUT] [--fwd HOST:GUEST ...] [--bridge [IFACE]] [--wifi] [--spice | --spice-app | --clipboard] [--arm64] [--headless] [--snapshot] [--persist-power]"
+            echo "Shared GPU: --list-host-gpus or --virgl --headless --host-gpu VENDOR_OR_PCI_ADDRESS"
             exit 1
             ;;
     esac
@@ -502,6 +525,20 @@ if [ "$NVME_MODE" = true ] && { [ "$TEMPDISK" = true ] || [ "${#DISK_SPECS[@]}" 
     echo "Error: --nvme cannot be combined with --tempdisk/--disk yet"
     echo "Reason: extra disks are currently attached as AHCI controllers and can steal the active storage backend."
     exit 1
+fi
+
+if [ "$EXPECT_HOST_GPU" = true ]; then
+    echo "Error: --host-gpu needs a vendor or PCI address" >&2
+    exit 1
+fi
+
+if [ -n "$HOST_GPU" ]; then
+    if [ "$HEADLESS" != true ] || [ "$VGA" != virgl ] || [ "$ARM64_MODE" = true ]; then
+        echo "Error: --host-gpu requires x86-64 --virgl --headless" >&2
+        exit 1
+    fi
+    ANYOS_RENDER_NODE=$(python3 "$SCRIPT_DIR/host_gpu.py" -- "$HOST_GPU") || exit 1
+    echo "Shared VirGL render node $ANYOS_RENDER_NODE"
 fi
 
 if [ "$EXPECT_DISPLAYS" = true ]; then
@@ -985,6 +1022,12 @@ else
     fi
 fi
 
+# Apply snapshot mode to the system disk on x86 as well. Leave the
+# read-only firmware drive and explicitly supplied extra disks alone.
+if [ "$SNAPSHOT" = true ]; then
+    DRIVE_FLAGS="${DRIVE_FLAGS/format=raw/format=raw,snapshot=on}"
+fi
+
 if [ ! -f "$IMAGE" ]; then
     echo "Error: Image not found at $IMAGE"
     if [ "$CDROM_MODE" = true ]; then
@@ -1064,7 +1107,12 @@ else
     MAXOUT=""
 fi
 if [ "$VGA" = "virgl" ]; then
-    VGA_FLAGS="-vga none -device virtio-vga-gl,id=vga0${MAXOUT}"
+    GL_RES=""
+    if [ -n "$RESOLUTION" ]; then
+        GL_RES=",edid=on,xres=${RESOLUTION%%x*},yres=${RESOLUTION#*x}"
+        RES_LABEL=", res: ${RESOLUTION}"
+    fi
+    VGA_FLAGS="-vga none -device virtio-vga-gl,id=vga0${GL_RES}${MAXOUT}"
     VGA_LABEL="Virtio GPU + virgl (3D accelerated)"
 elif [ "$VGA" = "virtio" ]; then
     RES_W="${RESOLUTION%%x*}"
@@ -1082,8 +1130,22 @@ fi
 # Do NOT use zoom-to-fit — it prevents the GTK window from resizing when
 # the guest changes resolution via SET_SCANOUT. Without zoom-to-fit,
 # QEMU auto-resizes the window to match the guest framebuffer dimensions.
-if [ "$HEADLESS" = true ]; then
-    DISPLAY_FLAGS="-display none -nographic"
+if [ "$HEADLESS" = true ] && [ "$VGA" = "virgl" ]; then
+    # -display none provides no GL context. Let QEMU create an EGL
+    # context on a render node without opening a desktop window.
+    DISPLAY_FLAGS="-display egl-headless"
+    if [ -n "${ANYOS_RENDER_NODE:-}" ]; then
+        if ! [[ "$ANYOS_RENDER_NODE" =~ ^/dev/dri/renderD[0-9]+$ ]] ||
+            [ ! -c "$ANYOS_RENDER_NODE" ] || [ ! -r "$ANYOS_RENDER_NODE" ] ||
+            [ ! -w "$ANYOS_RENDER_NODE" ]; then
+            echo "Error: no accessible DRM render node at $ANYOS_RENDER_NODE"
+            exit 1
+        fi
+        DISPLAY_FLAGS="${DISPLAY_FLAGS},rendernode=$ANYOS_RENDER_NODE"
+    fi
+    DISPLAY_FLAGS="$DISPLAY_FLAGS -monitor none"
+elif [ "$HEADLESS" = true ]; then
+    DISPLAY_FLAGS="-display none -monitor none"
 elif [ "$(uname)" = "Darwin" ]; then
     DISPLAY_FLAGS="-display cocoa"
 elif [ "$DISPLAYS" -gt 1 ] && [ "$SPICE_MODE" = false ] && [ "$SPICE_APP_MODE" = false ]; then
@@ -1256,12 +1318,9 @@ fi
 # (NVIDIA proprietary driver fails GBM probe; GTK falls back anyway, but spams stderr)
 export GDK_BACKEND=x11
 
-# For virgl: force Mesa EGL instead of NVIDIA EGL.
-# NVIDIA's EGL GBM backend (10_nvidia.json) fails for virgl off-screen rendering;
-# Mesa (50_mesa.json) works correctly via renderD128.
-if [ "$VGA" = "virgl" ]; then
-    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
-fi
+# Preserve EGL vendor selection on hybrid GPU systems. Modern GLVND
+# chooses a compatible provider for the render node automatically.
+
 
 echo "Starting anyOS with $VGA_LABEL (-vga $VGA), disk: $DRIVE_LABEL$TEMPDISK_LABEL$EXTRA_DISK_LABEL$AUDIO_LABEL$USB_LABEL$KVM_LABEL$RES_LABEL$DISPLAYS_LABEL$KBD_LABEL$NET_LABEL$WIFI_LABEL$SPICE_LABEL"
 

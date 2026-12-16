@@ -22,9 +22,9 @@
 //! - RBP  = saved ctx pointer
 //! - XMM0–XMM7 = scratch registers for instruction operands
 //!
-//! Shader virtual registers (up to 128) live in memory at `[RBX + reg * 16]`.
-//! Each instruction does load → operate → store, emitting straight-line SSE
-//! instructions with zero branching overhead.
+//! Shader virtual registers live in memory at `[RBX + reg * 16]`.
+//! A forward branch over each inactive conditional block avoids sampling
+//! textures and evaluating math that cannot contribute to this pixel.
 
 extern crate alloc;
 use alloc::vec::Vec;
@@ -599,20 +599,40 @@ pub fn compile_jit(program: &Program) -> Option<JitCode> {
     e.mov_r64_mem(R14, RBP, CTX_VARYINGS_IN);     // R14 = varyings_in
     e.mov_r64_mem(R15, RBP, CTX_VARYINGS_OUT);    // R15 = varyings_out
 
-    // ── Build constant register table (SSA IR: each reg written once) ──
-    let mut const_regs: [Option<[f32; 4]>; 128] = [None; 128];
+    if program.num_regs as usize > super::ir::MAX_REGS { return None; }
+    // Only the literal prologue is immutable. Constructor temporaries can
+    // also start with LoadConst, but can then be modified by WriteMask.
+    let mut constants = alloc::vec![None; program.num_regs as usize];
     for inst in &program.instructions {
-        if let Inst::LoadConst(dst, val) = inst {
-            if (*dst as usize) < 128 {
-                const_regs[*dst as usize] = Some(*val);
-            }
-        }
+        let Inst::LoadConst(dst, value) = inst else { break };
+        *constants.get_mut(*dst as usize)? = Some(*value);
     }
 
-    // ── Emit instructions ────────────────────────────────────────────
-    for inst in &program.instructions {
-        emit_instruction(&mut e, inst, &const_regs);
+    let mut guards = program.guards.iter().peekable();
+    let mut pending = Vec::<(usize, usize)>::new();
+    for pc in 0..=program.instructions.len() {
+        while let Some(&(end, patch)) = pending.last() {
+            if end != pc { break; }
+            pending.pop();
+            let delta = i32::try_from(e.code.len().checked_sub(patch + 4)?).ok()?;
+            e.code[patch..patch + 4].copy_from_slice(&delta.to_le_bytes());
+        }
+        while let Some(guard) = guards.next_if(|g| g.start == pc) {
+            if guard.end == pc { continue; }
+            if guard.condition >= program.num_regs || guard.end < pc { return None; }
+            // test dword [rbx + condition.x], 0x7fffffff  (both signs of zero)
+            e.emit2(0xf7, 0x83);
+            e.emit_i32(reg_off(guard.condition));
+            e.emit_i32(0x7fff_ffff);
+            e.emit2(0x0f, 0x84); // jz end, displacement resolved at block exit
+            pending.push((guard.end, e.code.len()));
+            e.emit_i32(0);
+        }
+        if let Some(inst) = program.instructions.get(pc) {
+            emit_instruction(&mut e, inst, &constants);
+        }
     }
+    if guards.next().is_some() || !pending.is_empty() { return None; }
 
     // ── Epilogue: restore and return ─────────────────────────────────
     e.add_rsp_imm8(8);
@@ -633,7 +653,7 @@ pub fn compile_jit(program: &Program) -> Option<JitCode> {
 /// by `LoadConst` and never overwritten (SSA), its value is available here.
 /// Used to optimize `pow(x, 64.0)` into a multiply chain instead of calling
 /// the slow x87 FPU transcendental (~200 cycles → ~6 cycles).
-fn emit_instruction(e: &mut Emitter, inst: &Inst, const_regs: &[Option<[f32; 4]>; 128]) {
+fn emit_instruction(e: &mut Emitter, inst: &Inst, const_regs: &[Option<[f32; 4]>]) {
     match inst {
         // ── Data movement ────────────────────────────────────────────
         Inst::LoadConst(dst, val) => {

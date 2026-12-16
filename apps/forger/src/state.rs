@@ -17,7 +17,7 @@ pub enum AppMode {
     InGame,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct MiningTarget {
     pub x: i32,
     pub y: i32,
@@ -28,6 +28,10 @@ pub struct MiningTarget {
 pub struct GameState {
     pub canvas: libanyui_client::Canvas,
     pub window: libanyui_client::Window,
+    pub mode_label: libanyui_client::Label,
+    pub shadow_label: libanyui_client::Label,
+    pub rt_label: libanyui_client::Label,
+    pub rt_toggle: libanyui_client::Toggle,
     pub mode_toggle: libanyui_client::Toggle,
     pub shadow_toggle: libanyui_client::Toggle,
     pub menu_ui: MenuUi,
@@ -45,14 +49,19 @@ pub struct GameState {
     pub renderer: Renderer,
     pub player: Player,
     pub inventory: Inventory,
+    pub fps_log: bool,
     pub fps_frame_count: u32,
     pub fps_last_ms: u32,
     pub fps_display: u32,
     pub fps_label: libanyui_client::Label,
     pub sun_debug_label: libanyui_client::Label,
     pub upscale_buffer: Vec<u32>,
-    pub last_mouse_x: i32,
-    pub last_mouse_y: i32,
+    pub clock: crate::survival::Clock,
+    pub vitals: crate::survival::Vitals,
+    pub backpack: bool,
+    pub inventory_key_down: bool,
+    pub fly_key_down: bool,
+    pub rescue_notice: u32,
     pub mouse_captured: bool,
     pub fullscreen: bool,
     pub shadows_enabled: bool,
@@ -68,17 +77,15 @@ pub extern "C" fn world_query(x: i32, y: i32, z: i32) -> bool {
     unsafe { STATE.as_ref().map_or(false, |s| s.world.is_solid(x, y, z)) }
 }
 
-pub fn find_spawn_height(world: &World) -> f32 {
-    for y in (1..200).rev() {
-        if world.is_solid(0, y, 0) {
-            return y as f32 + 2.0;
-        }
-    }
-    80.0
-}
-
 pub fn apply_settings(s: &mut GameState) {
-    s.render_divisor = s.settings.render_divisor();
+    // Balanced CPU rendering preserves native HUD and pointer coordinates
+    // while tracing one sample for each 2x2 group of display pixels.
+    s.render_divisor =
+        if !libgl_client::get_hw_backend() && s.settings.graphics_quality_index() == 1 {
+            2
+        } else {
+            s.settings.render_divisor()
+        };
     s.fb_w = (s.canvas_w / s.render_divisor).max(1);
     s.fb_h = (s.canvas_h / s.render_divisor).max(1);
     s.shadows_enabled = s.settings.shadows_enabled;
@@ -117,12 +124,28 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         snapshot.inventory_selected_slot,
     );
 
-    s.player = Player::new(snapshot.player.x, snapshot.player.y, snapshot.player.z);
+    let (x, y, z) = if snapshot.player.new_spawn {
+        s.world.spawn()
+    } else {
+        (snapshot.player.x, snapshot.player.y, snapshot.player.z)
+    };
+    s.vitals = snapshot.player.vitals;
+    s.clock = crate::survival::Clock::default();
+    s.backpack = false;
+    s.rescue_notice = 0;
+    s.mining_active = false;
+    s.inventory_key_down = false;
+    s.fly_key_down = false;
+    crate::game::reset_mining(s);
+    libphysics_client::physics_init(world_query);
+    s.player = Player::new(x, y, z);
     s.player.yaw = snapshot.player.yaw;
     s.player.pitch = snapshot.player.pitch;
-    s.player.set_flying(snapshot.player.flying);
+    s.player
+        .set_flying(snapshot.player.flying && !s.vitals.survival);
+    s.mode_toggle.set_enabled(!s.vitals.survival);
     s.mode_toggle
-        .set_state(if snapshot.player.flying { 1 } else { 0 });
+        .set_state(if s.player.is_flying() { 1 } else { 0 });
     crate::game::sync_selected_block(&s.inventory, &mut s.player);
 
     s.current_world_id = snapshot.summary.id;
@@ -136,6 +159,8 @@ pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {
     }
     let (x, y, z) = s.player.position();
     Some(PlayerSnapshot {
+        new_spawn: false,
+        vitals: s.vitals,
         x,
         y,
         z,

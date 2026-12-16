@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""Boot a fresh anyOS UEFI disk, exercise WXE and Debian LXE, then cold-boot it again.
+
+Run after ninja -C build image. Requires QEMU, OVMF, LLVM, a C compiler, static libxcb/libXau/libXdmcp, Debian mirror
+access and about 5 GiB free. Uses the stock 1024x768 guest and DE keymap.
+Logs and screenshots stay in a unique folder under build, never in sysroot.
+"""
+import argparse
+from pathlib import Path
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+
+
+def make_disk(build, work, pressure=False, self_host=None):
+    root = work / "sysroot"
+    shutil.copytree(build / "sysroot", root, symlinks=True)
+    subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
+    opt = root / "System/var/lxe/rootfs/opt"
+    opt.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
+    shutil.copyfile(HERE / "tools.sh", opt / "tools.sh")
+    subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
+                    "-lXdmcp", "-o", opt / "x11"], check=True)
+    for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk"):
+        subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
+    if pressure:
+        repo = HERE.parents[1]
+        for name in ("swap", "shm", "serial", "event"):
+            subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
+                            "-mno-red-zone", "-I", repo / "include", "-c", HERE / f"native-{name}.c",
+                            "-o", work / "native.o"], check=True)
+            subprocess.run(["ld.lld", "-T", repo / "libs/stdlib/link.ld", "--oformat=binary",
+                            work / "native.o", "-o", root / f"System/bin/{name}test"], check=True)
+    if self_host:
+        subprocess.run(["python3", HERE / "selfhost/stage.py", root], check=True)
+    subprocess.run([HERE.parents[1] / "examples/compat/mosaic/build.sh", work / "mosaic"], check=True)
+    shutil.copyfile(work / "mosaic/mosaic.exe", root / "System/bin/mosaic.exe")
+    shutil.copyfile(work / "mosaic/mosaic", opt / "mosaic")
+    disk = work / "guest.img"
+    with (work / "mkimage.log").open("w") as log:
+        subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
+                        build / "bootx64.efi", "--kernel",
+                        build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
+                        "--output", disk, "--image-size", "12288" if self_host else "4096",
+                        "--sysroot", root],
+                       stdout=log, check=True)
+    shutil.rmtree(root)
+    return disk
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+class Guest:
+    def __init__(self, process, monitor, log, tcg):
+        self.process, self.monitor, self.log = process, monitor, log
+        self.delay = 0.18 if tcg else 0.105
+        self.offset = 0
+        self.response()
+
+    def response(self):
+        data = b""
+        while not data.endswith(b"(qemu) "):
+            chunk = self.monitor.recv(8192)
+            check(chunk, "monitor disconnected")
+            data += chunk
+        return data
+
+    def send(self, command):
+        self.monitor.sendall((command + "\n").encode())
+        return self.response()
+
+    def wait(self, pattern, timeout=90):
+        deadline = time.monotonic() + timeout
+        # A full self-hosting run can generate hundreds of MiB of serial
+        # output. Scan only new data, retaining a tail for split markers.
+        scan = self.offset
+        while time.monotonic() < deadline:
+            check(self.process.poll() is None, "guest stopped")
+            with self.log.open("rb") as f:
+                f.seek(scan)
+                buf = f.read()
+                match = re.search(pattern, buf)
+                end = match.end() if match else len(buf)
+                if re.search(rb"KERNEL PANIC|END PANIC|panicked at kernel/src/", buf[:end]):
+                    raise RuntimeError(f"kernel panic in {self.log}")
+                if match:
+                    start = self.offset
+                    self.offset = scan + end
+                    f.seek(start)
+                    return f.read(self.offset - start)
+                scan += max(0, len(buf) - 1024)
+            time.sleep(.2)
+        raise TimeoutError(f"{pattern!r} in {self.log}")
+
+    def key(self, key):
+        self.send("sendkey " + key + " 50")
+        time.sleep(self.delay)
+
+    def enter(self, text):
+        keys = {" ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "y": "z", "z": "y"}
+        for char in text:
+            self.key(keys.get(char, char))
+        self.key("ret")
+
+    def login(self, reboot):
+        self.wait(rb"\[UEFI\] Framebuffer:")
+        time.sleep(1)
+        self.key("v")
+        # Several boot services write to COM1 at the same time. Detect the
+        # avatar on screen so interleaved diagnostics cannot hide the login.
+        ppm = self.log.with_suffix(".ppm")
+        try:
+            for _ in range(600):
+                self.send(f'screendump "{ppm}"')
+                with ppm.open("rb") as f:
+                    if f.readline().strip() == b"P6" and f.readline().strip() == b"1024 768":
+                        f.readline()
+                        # Older images place the login surface below the menu bar.
+                        offset = f.tell()
+                        x, y, color = (510, 475, (208, 124, 41)) if reboot else (390, 417, (221, 137, 53))
+                        def avatar_at(row):
+                            f.seek(offset + 3 * (row * 1024 + x))
+                            return f.read(3) == bytes(color)
+                        if avatar_at(y) or avatar_at(y + 25):
+                            break
+                time.sleep(.2)
+            else:
+                raise TimeoutError("login screen unavailable")
+        finally:
+            ppm.unlink(missing_ok=True)
+        time.sleep(.6)
+        if not reboot:
+            self.key("right")
+            time.sleep(.5)
+        self.key("ret")
+        self.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
+        time.sleep(3.5)
+        self.key("alt-r")
+        self.wait(rb"580x64|spawn: ./System/Runner.app.")
+        time.sleep(.7)
+        self.enter("terminal")
+        result = self.wait(rb"spawn: '/Applications/Terminal.app' -> T\d+ ")
+        tid = re.search(rb"-> T(\d+) $", result)[1]
+        try:
+            self.wait(rb"first_present tid=" + tid + rb"\b|win=\d+ size=640x400", 5)
+        except TimeoutError:
+            # Kernel and compositor sometimes print interleaved fragments of
+            # first_present. Verify the 640x400 terminal background directly.
+            try:
+                for _ in range(60):
+                    self.send(f'screendump "{ppm}"')
+                    frame = ppm.read_bytes()
+                    if (frame.startswith(b"P6\n1024 768\n255\n")
+                            and frame.count(bytes((30, 30, 40))) > 180000):
+                        break
+                    time.sleep(.25)
+                else:
+                    raise
+            finally:
+                ppm.unlink(missing_ok=True)
+        self.done = rb"lxe exit: tid=\d+ parent=" + tid + rb" code=0 "
+        time.sleep(1)
+
+    def command(self, command, timeout=90):
+        print(command, flush=True)
+        self.enter(command)
+        out = self.wait(self.done, timeout)
+        check(b"[FATAL]" not in out and b"[ERROR]" not in out, f"{command} failed")
+        time.sleep(.65)
+        return out
+
+    def windows(self):
+        out = self.command("wxe run /system/bin/hello.exe")
+        marker = re.search(rb"WXE_OK pid=(\d+)", out)
+        status = re.search(rb"wxe run: process (\d+) exited with 37", out)
+        check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
+        return int(marker[1])
+
+    def screenshot(self, name):
+        time.sleep(.65)
+        path = self.log.with_name(f"{self.log.stem}-{name}.png")
+        self.send(f'screendump "{path}" -f png')
+        check(path.is_file(), f"missing screenshot {path}")
+
+    def gui(self):
+        print("WXE MessageBoxW / MessageBoxA", flush=True)
+        self.enter("wxe run /system/bin/dialog.exe")
+        for key in ["ret", "esc"]:
+            self.wait(rb"first_present tid=\d+ win=\d+ size=432x126")
+            self.screenshot("windows-" + key)
+            self.key(key)
+        check(re.search(rb"wxe run: process \d+ exited with 42", self.wait(self.done)),
+              "incorrect Windows button IDs")
+        time.sleep(.75)
+        print("LXE XCB", flush=True)
+        self.enter("lxe gui /opt/x11")
+        self.wait(rb"first_present tid=\d+ win=\d+ size=432x232")
+        self.screenshot("linux-before")
+        self.key("ret")
+        self.screenshot("linux-after")
+        self.key("spc")
+        out = self.wait(self.done)
+        check(b"XCB_OK" in out and b"[ERROR]" not in out, "X11 client failed")
+        time.sleep(.75)
+
+        for platform, command, path in [
+                ("windows", "wxe run /system/bin/mosaic.exe", b"wxe/drive_c/mosaic.bmp"),
+                ("linux", "lxe gui /opt/mosaic", b"lxe/rootfs/tmp/mosaic.bmp")]:
+            print(command, flush=True)
+            self.enter(command)
+            self.wait(rb"first_present tid=\d+ win=\d+ size=800x552")
+            time.sleep(1.5)
+            self.screenshot("editor-" + platform)
+            self.key("g")
+            time.sleep(1)
+            self.key("s")
+            self.wait(re.escape(path) + rb" size=20022 ")
+            self.screenshot("saved-" + platform)
+            self.key("esc")
+            out = self.wait(self.done)
+            if platform == "windows":
+                check(re.search(rb"wxe run: process \d+ exited with 0", out), "PE editor failed")
+            else:
+                check(b"MOSAIC_EXIT" in out and b"[ERROR]" not in out, "X11 editor failed")
+            time.sleep(.8)
+
+    def bootstrap(self):
+        print("lxe init", flush=True)
+        self.enter("lxe init")
+        out = self.wait(rb"New password:", 1800)
+        # wget can recover an interrupted package transfer. Check the completed
+        # bootstrap and the actual loader cache, independently of prior retries.
+        after = out.partition(b"bootstrap complete")[2]
+        check(b"ld.so.cache~" in after and b"exited with status" not in after,
+              "Debian bootstrap or ldconfig failed")
+        # Password is for this disposable Linux rootfs only.
+        password = secrets.token_hex(10)
+        self.enter(password)
+        self.wait(rb"Retype new password:")
+        self.enter(password)
+        check(b"root password configured" in self.wait(self.done), "passwd failed")
+        time.sleep(1)
+
+
+def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
+    name = "selfhost-boot" if built_image else ("reboot" if reboot else "install")
+    log = disk.parent / (name + ".log")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = str(Path(tmp) / "monitor")
+        cpu = (["-cpu", "qemu64,+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt"] if args.tcg
+               else ["-enable-kvm", "-cpu", "host"])
+        mem = "768M" if args.pressure else ("6144M" if args.self_host and not built_image else "4096M")
+        drive = str(disk)
+        if swap_error_lba is not None:
+            # One transient EIO in each direction on a known private page.
+            # Only the disposable pressure disk is wrapped in blkdebug.
+            cfg = disk.parent / "swap-faults.cfg"
+            cfg.write_text("".join(
+                f'[inject-error]\nevent = "{op}_aio"\nerrno = "5"\n'
+                f'sector = "{swap_error_lba}"\nonce = "on"\nimmediately = "off"\n\n'
+                for op in ("write", "read")))
+            drive = f"blkdebug:{cfg}:{disk},werror=report,rerror=report"
+        cmd = [args.qemu, *cpu, "-m", mem, "-smp", "4", "-display", "none", "-vga", "std",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
+               "-drive", f"id=disk0,if=none,format=raw,file={drive}",
+               "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
+               "-netdev", "user,id=n0" + (",restrict=on" if reboot or args.pressure or built_image else ""),
+               "-device", "virtio-net-pci,netdev=n0", "-no-reboot", "-serial", f"file:{log}",
+               "-monitor", f"unix:{path},server=on,wait=off"]
+        if built_image:
+            cmd.append("-snapshot")
+        with subprocess.Popen(cmd) as proc, socket.socket(socket.AF_UNIX) as sock:
+            try:
+                sock.settimeout(8)
+                for _ in range(100):
+                    if Path(path).exists() or proc.poll() is not None:
+                        break
+                    time.sleep(.1)
+                sock.connect(path)
+                guest = Guest(proc, sock, log, args.tcg)
+                guest.login(reboot)
+                if built_image:
+                    output = guest.command("/system/bin/uname -a")
+                    check(b".anyOS" in output and b"x86_64 4 CPU(s)" in output,
+                          "self-hosted userland and SMP detection")
+                    guest.screenshot("uname")
+                    print("SELFHOST_BOOT_OK", flush=True)
+                    return guest_diagnostics(log.read_bytes())
+                if args.pressure:
+                    for _ in range(2):
+                        check(b"NATIVE_SHM_OK" in guest.command("shmtest"), "shared mappings")
+                    output = guest.command("eventtest")
+                    timing = re.search(rb"NATIVE_EVENT_OK poll=(\d+) queued=(\d+) ping=(\d+)", output)
+                    check(timing, "native event send, wait and wake")
+                    print(timing[0].decode(), flush=True)
+                    output = guest.command("serialtest")
+                    elapsed = re.search(rb"SERTX_OK elapsed_ms=(\d+)", output)
+                    check(elapsed, "concurrent serial writers")
+                    for i in range(4):
+                        prefix = f"SERTX:{i}:".encode()
+                        payload = bytes([ord('a') + i]) * 84
+                        rows = re.findall(prefix + rb"([0-9a-f]{2}):" + payload + rb"\r?\n", output)
+                        check([int(n, 16) for n in rows] == list(range(256)),
+                              f"serial writer {i} complete records: {len(rows)}/256")
+                    print(f"SERIAL_OK frames=1024 elapsed_ms={int(elapsed[1])}", flush=True)
+                    check(b"NATIVE_SWAP_OK" in guest.command("swaptest"), "native page faults")
+                    out = guest.command("lxe run /opt/swap pressure", 180)
+                    check(b"PRESSURE_OK" in out, "LXE pressure")
+                elif not reboot:
+                    check(b"generated WXE PE DLL" in guest.command("wxe init"), "wxe init")
+                    check(guest.windows() != guest.windows(), "Windows PIDs did not change")
+                    guest.bootstrap()
+                else:
+                    guest.windows()
+                if not args.pressure:
+                    out = guest.command("lxe run /sbin/ldconfig -p")
+                    check(b"libs found in cache" in out and b"libc.so.6" in out, "ld.so.cache")
+                    out = guest.command("lxe run /bin/bash /opt/check.sh", 300)
+                    check(b"LXE_OK" in out and b"exited with status" not in out, "Linux commands")
+                check(b"EVENTS_OK" in guest.command("lxe run /opt/events"), "epoll/eventfd")
+                check(b"EXIT_GROUP_OK rounds=64" in guest.command("lxe run /opt/exitgroup", 240),
+                      "exit_group with a running sibling")
+                check(b"EXIT_GROUP_EXTRA_OK" in guest.command("lxe run /opt/exitgroup extra", 120),
+                      "exit_group and exec with running, waiting and writing siblings")
+                check(b"PT_WALK_OK rounds=16" in guest.command("lxe run /opt/ptwalk", 120),
+                      "concurrent first faults on recycled page tables")
+                check(b"SWAP_OK" in guest.command("lxe run /opt/swap"), "pageout and fault-in")
+                check(b"COW_OK" in guest.command("lxe run /opt/cow"), "fork CoW")
+                check(b"SCHED_DONE" in guest.command("lxe run /opt/sched"), "fork/yield/wait")
+                if not args.pressure:
+                    check(b"READCACHE_OK" in guest.command("lxe run /opt/readcache"), "positional read coherence")
+                    guest.gui()
+                if args.tools:
+                    if not reboot:
+                        guest.command("lxe apt install -y nodejs gh rustc cargo", 1800)
+                        guest.command("lxe ldconfig")
+                    out = guest.command("lxe run /bin/bash /opt/tools.sh", 1200)
+                    for marker in (b"NODE_OK=42", b"GH_OK", b"RUST_OK=42", b"TOOLS_OK"):
+                        check(marker in out, f"missing {marker!r}")
+                if args.self_host:
+                    if not reboot:
+                        guest.command("lxe apt install -y cmake ninja-build nasm clang lld make mawk", 2400)
+                        guest.command("lxe ldconfig")
+                    # Check the unpacked workspace again without network on reboot.
+                    target = "check" if reboot else args.self_host
+                    out = guest.command("lxe run /bin/bash /opt/selfhost/build.sh " + target, 10800)
+                    check(b"SELFHOST_WORKSPACE_OK" in out, "cargo metadata")
+                    if target != "check":
+                        check(b"SELFHOST_BUILD_OK " + target.encode() in out, "LXE build")
+                guest.command("sync")
+                time.sleep(3.5)
+                check(b"disk0:" in guest.send("info blockstats"), "missing disk")
+                data = log.read_bytes()
+                if swap_error_lba is not None:
+                    for command in ("0x35", "0x25"):  # WRITE / READ DMA EXT
+                        retry = f"AHCI: retrying command (cmd={command}, lba={swap_error_lba},"
+                        check(data.count(retry.encode()) == 1, f"expected one {retry}")
+                    print(f"SWAP_RECOVERY_OK lba={swap_error_lba}", flush=True)
+                errors = guest_diagnostics(data)
+                print(f"{name} functional checks passed, diagnostics {errors!r}", flush=True)
+                return errors
+            finally:
+                if proc.poll() is None:
+                    try:
+                        sock.sendall(f'screendump "{disk.parent / name}.png" -f png\nquit\n'.encode())
+                        proc.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        proc.kill()
+
+
+def guest_diagnostics(data):
+    return [error for error in (b"AHCI: command timeout", b"AHCI flush failed",
+            b"PANIC", b"vfs-writeerr", b"saved size mismatch", b"EXCEPTION:",
+            b"HEAP_LOCK TIMEOUT", b"SER_LOCK TIMEOUT", b"SPIN TIMEOUT") if error in data]
+
+
+def verify_built_image(args, disk):
+    from selfhost.extract import extract
+    result = disk.parent / "selfhost-uefi.img"
+    source = "/System/var/lxe/rootfs/opt/selfhost/build/anyos-uefi.img"
+    size = extract(disk, source, result)
+    print(f"Extracted {size} bytes to {result}", flush=True)
+    try:
+        return boot(args, result, False, built_image=True)
+    finally:
+        if not args.keep_image:
+            result.unlink()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, default=HERE.parents[1] / "build")
+    parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--tcg", action="store_true", help="run without KVM")
+    parser.add_argument("--tools", action="store_true", help="also install and run Node.js, gh, rustc and cargo")
+    parser.add_argument("--pressure", action="store_true",
+                        help="offline 768 MiB guest for native and Linux paging, CoW and event tests")
+    parser.add_argument("--swap-recovery", action="store_true",
+                        help="run --pressure, inspect /swap and reboot with one write and read EIO")
+    parser.add_argument("--self-host", choices=["check", "kernel", "image", "bios-image"],
+                        help="stage sources and Rust nightly, then run the chosen build in LXE")
+    parser.add_argument("--keep-image", action="store_true")
+    args = parser.parse_args()
+    if args.swap_recovery:
+        args.pressure = True
+    if args.pressure and (args.tools or args.self_host):
+        parser.error("--pressure requires a separate small guest")
+    args.build = args.build.resolve()
+    work = Path(tempfile.mkdtemp(dir=args.build, prefix="compat-"))
+    print(work, flush=True)
+    disk = make_disk(args.build, work, args.pressure, args.self_host)
+    try:
+        errors = boot(args, disk, False)
+        if args.swap_recovery:
+            from check_swap import verify
+            first_sector = verify(disk)
+            # Slot 200 is reached by the native pressure test and lies
+            # beyond any speculative read-ahead from neighboring files.
+            errors.extend(boot(args, disk, True, swap_error_lba=first_sector + 200 * 8))
+            check(verify(disk) == first_sector, "swap extent moved across reboot")
+        elif not args.pressure:
+            errors.extend(boot(args, disk, True))
+        if args.self_host == "image":
+            errors.extend(verify_built_image(args, disk))
+        check(not errors, f"guest diagnostics {errors!r} in {work}")
+    finally:
+        if not args.keep_image:
+            disk.unlink()

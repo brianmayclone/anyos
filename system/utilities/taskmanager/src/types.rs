@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-pub const MAX_CPUS: usize = 16;
+pub const MAX_CPUS: usize = anyos_std::sys::MAX_CPU_FREQ_CORES;
 pub const MAX_TASKS: usize = 128;
 pub const THREAD_ENTRY_SIZE: usize = 80;
 pub const ICON_SIZE: u32 = 16;

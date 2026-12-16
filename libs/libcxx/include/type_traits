@@ -329,8 +329,31 @@ struct is_copy_constructible : is_constructible<T, add_lvalue_reference_t<add_co
 template <class T>
 struct is_move_constructible : is_constructible<T, add_rvalue_reference_t<T>> {};
 
+// Clang 14 (Debian bookworm) lacks the destructor trait intrinsics.
+// Keep explicit specializations for references and bounded arrays, whose
+// destructibility does not correspond to spelling a destructor on T itself.
+namespace detail {
+    template <class T>
+    constexpr bool can_destroy() {
+        if constexpr (is_reference<T>::value) return true;
+        else if constexpr (is_array<T>::value) {
+            if constexpr (requires { sizeof(T); }) return can_destroy<remove_extent_t<T>>();
+            else return false;
+        } else if constexpr (is_void<T>::value || is_function<T>::value) return false;
+        else return requires (T& t) { t.~T(); };
+    }
+
+    template <class T>
+    constexpr bool can_destroy_nothrow() {
+        if constexpr (!can_destroy<T>()) return false;
+        else if constexpr (is_reference<T>::value) return true;
+        else if constexpr (is_array<T>::value) return can_destroy_nothrow<remove_extent_t<T>>();
+        else return requires (T& t) { { t.~T() } noexcept; };
+    }
+}
+
 template <class T>
-struct is_destructible : integral_constant<bool, __is_destructible(T)> {};
+struct is_destructible : integral_constant<bool, detail::can_destroy<T>()> {};
 
 /* ── is_signed / is_unsigned ───────────────────────────────────────── */
 
@@ -454,7 +477,7 @@ struct is_nothrow_move_assignable
     : is_nothrow_assignable<add_lvalue_reference_t<T>, add_rvalue_reference_t<T>> {};
 
 template <class T>
-struct is_nothrow_destructible : integral_constant<bool, __is_nothrow_destructible(T)> {};
+struct is_nothrow_destructible : integral_constant<bool, detail::can_destroy_nothrow<T>()> {};
 
 template <class T>
 inline constexpr bool is_nothrow_move_constructible_v = is_nothrow_move_constructible<T>::value;

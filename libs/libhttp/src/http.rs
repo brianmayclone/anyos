@@ -10,10 +10,7 @@ use alloc::vec::Vec;
 use crate::deflate;
 use crate::syscall;
 use crate::tls;
-use crate::url::{
-    clone_url, find_header_value, parse_hex, parse_ip, parse_u32, parse_url, push_u32, resolve_url,
-    Url,
-};
+use crate::url::{clone_url, find_header_value, parse_ip, parse_url, push_u32, resolve_url, Url};
 
 // ── Error codes ─────────────────────────────────────────────────────────────
 
@@ -45,497 +42,340 @@ struct Connection {
     tls_handle: Option<tls::TlsHandle>,
 }
 
-// ── Last request state ──────────────────────────────────────────────────────
-
-static mut LAST_STATUS: u32 = 0;
-static mut LAST_ERROR: u32 = 0;
-static mut LAST_HEADERS: Option<String> = None;
-
-/// Progress callback set by `download_to_file()` for use by body readers.
-static mut PROGRESS_CB: Option<extern "C" fn(u32, u32, u64)> = None;
-/// Userdata passed to the progress callback.
-static mut PROGRESS_UD: u64 = 0;
-
-/// Set the last HTTP status code.
-pub(crate) fn set_status(status: u32) {
-    unsafe {
-        LAST_STATUS = status;
-    }
+// The public ABI exposes the last result via separate calls. Preserve one
+// result per calling thread, bounding retention when short-lived workers exit.
+// The callback and all transport state stay on the requesting thread's stack.
+#[derive(Default)]
+struct LastResult {
+    status: u32,
+    error: u32,
+    headers: String,
 }
 
-/// Set the last error code.
+struct Results(core::cell::UnsafeCell<Vec<(u32, LastResult)>>);
+// SAFETY: with_result guards all accesses. It never calls into the network
+// stack or user callbacks while holding the lock.
+unsafe impl Sync for Results {}
+
+fn with_result<R>(f: impl FnOnce(&mut LastResult) -> R) -> R {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    const RETAINED_THREADS: usize = 64;
+    static RESULTS: Results = Results(core::cell::UnsafeCell::new(Vec::new()));
+    static LOCK: AtomicBool = AtomicBool::new(false);
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            LOCK.store(false, Ordering::Release);
+        }
+    }
+
+    let tid = syscall::get_tid();
+    while LOCK
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+    let _guard = Guard;
+    let results = unsafe { &mut *RESULTS.0.get() };
+    if let Some(i) = results.iter().position(|(id, _)| *id == tid) {
+        results[i..].rotate_left(1);
+    } else {
+        if results.len() == RETAINED_THREADS {
+            results.remove(0);
+        }
+        results.push((tid, LastResult::default()));
+    }
+    f(&mut results.last_mut().unwrap().1)
+}
+
 pub(crate) fn set_error(err: u32) {
-    unsafe {
-        LAST_ERROR = err;
-    }
+    with_result(|r| r.error = err);
 }
 
-fn set_headers(headers: &str) {
-    unsafe {
-        LAST_HEADERS = Some(String::from(headers));
-    }
-}
-
-/// Get the last HTTP status code.
 pub fn last_status() -> u32 {
-    unsafe { LAST_STATUS }
+    with_result(|r| r.status)
 }
 
-/// Get the last error code.
 pub fn last_error() -> u32 {
-    unsafe { LAST_ERROR }
+    with_result(|r| r.error)
 }
 
 pub fn last_headers() -> String {
-    unsafe { LAST_HEADERS.clone().unwrap_or_default() }
+    with_result(|r| r.headers.clone())
 }
 
-// ── HTTP GET to buffer ──────────────────────────────────────────────────────
+type Callback = Option<extern "C" fn(u32, u32, u64)>;
 
-/// Perform an HTTP(S) GET request and return the response body.
-/// Sets last_status and last_error.
-pub fn get(url_str: &str) -> Option<Vec<u8>> {
-    set_status(0);
-    set_error(ERR_NONE);
+struct Progress {
+    callback: Callback,
+    userdata: u64,
+    reported: u32,
+    step: u32,
+}
 
-    let url = match parse_url(url_str) {
-        Some(u) => u,
-        None => {
-            set_error(ERR_INVALID_URL);
-            return None;
+impl Progress {
+    fn report(&mut self, n: u32, total: u32, force: bool) {
+        if !force && n.saturating_sub(self.reported) < self.step {
+            return;
         }
-    };
-
-    match fetch_get(&url, false) {
-        Ok((status, body)) => {
-            set_status(status as u32);
-            Some(body)
+        if let Some(callback) = self.callback {
+            callback(n, total, self.userdata);
         }
-        Err(err) => {
-            set_error(err);
-            None
-        }
+        self.reported = n;
     }
 }
 
-/// Perform an HTTP(S) GET and write the response body directly to a file.
-/// Uses raw mode (no Accept-Encoding, no decompression) so the file is
-/// stored with exactly the bytes the server sends.
-pub fn download(url_str: &str, path: &str) -> bool {
-    download_to_file(url_str, path, None, 0)
+/// Keep response metadata local until completion. This also allows the
+/// progress callback to issue another HTTP request on the same thread.
+fn perform<T>(
+    url: &str,
+    fetch: impl FnOnce(&Url) -> Result<Response, u32>,
+    consume: impl FnOnce(&mut Response) -> Result<T, u32>,
+) -> Option<T> {
+    let mut last = LastResult::default();
+    let result = parse_url(url)
+        .ok_or(ERR_INVALID_URL)
+        .and_then(|url| fetch(&url))
+        .and_then(|mut response| {
+            let result = consume(&mut response);
+            last.status = response.status as u32;
+            last.headers = response.headers;
+            result
+        });
+    last.error = result.as_ref().err().copied().unwrap_or(ERR_NONE);
+    with_result(|r| *r = last);
+    result.ok()
 }
 
-/// Download a URL to a file with an optional progress callback.
-/// The callback receives `(received_bytes, total_bytes, userdata)` after each chunk.
-/// `total_bytes` is 0 if the server did not send a Content-Length header.
-pub fn download_to_file(
-    url_str: &str,
-    path: &str,
-    callback: Option<extern "C" fn(u32, u32, u64)>,
-    userdata: u64,
-) -> bool {
-    download_to_file_resume(url_str, path, callback, userdata, 0)
+pub fn get(url: &str) -> Option<Vec<u8>> {
+    perform(url, |url| fetch_get(url, false, 0), Response::body)
 }
 
-/// Download a URL to a file, resuming from `resume_from` bytes when possible.
-/// If the server ignores the Range request, the file is safely replaced.
+pub fn download(url: &str, path: &str) -> bool {
+    download_to_file(url, path, None, 0)
+}
+
+/// Download raw bytes with optional progress (received, total, userdata).
+pub fn download_to_file(url: &str, path: &str, callback: Callback, userdata: u64) -> bool {
+    download_to_file_resume(url, path, callback, userdata, 0)
+}
+
+/// Append only a matching 206 range. A server ignoring Range sends a
+/// fresh 200 response, in which case we replace the file.
 pub fn download_to_file_resume(
-    url_str: &str,
+    url: &str,
     path: &str,
-    callback: Option<extern "C" fn(u32, u32, u64)>,
+    callback: Callback,
     userdata: u64,
     resume_from: u32,
 ) -> bool {
-    set_status(0);
-    set_error(ERR_NONE);
-
-    let url = match parse_url(url_str) {
-        Some(u) => u,
-        None => {
-            set_error(ERR_INVALID_URL);
-            return false;
-        }
-    };
-
-    // Store callback in global state for use by read_body/read_chunked_body
-    unsafe {
-        PROGRESS_CB = callback;
-        PROGRESS_UD = userdata;
-    }
-
-    let result = fetch_get_to_file(&url, path, resume_from);
-
-    // Clear callback
-    unsafe {
-        PROGRESS_CB = None;
-    }
-
-    match result {
-        Ok(status) => {
-            set_status(status as u32);
-            status < 400
-        }
-        Err(err) => {
-            set_error(err);
-            false
-        }
-    }
-}
-
-/// Perform an HTTP(S) GET, consume the response body, and report progress.
-///
-/// This is intended for throughput measurements and other callers that care
-/// about bytes crossing the TCP connection but do not need to keep the body.
-pub fn drain_progress(
-    url_str: &str,
-    callback: Option<extern "C" fn(u32, u32, u64)>,
-    userdata: u64,
-) -> Option<u32> {
-    set_status(0);
-    set_error(ERR_NONE);
-
-    let url = match parse_url(url_str) {
-        Some(u) => u,
-        None => {
-            set_error(ERR_INVALID_URL);
-            return None;
-        }
-    };
-
-    unsafe {
-        PROGRESS_CB = callback;
-        PROGRESS_UD = userdata;
-    }
-
-    let result = fetch_get_drain(&url);
-
-    unsafe {
-        PROGRESS_CB = None;
-    }
-
-    match result {
-        Ok((status, received)) => {
-            set_status(status as u32);
-            if status < 400 {
-                Some(received)
-            } else {
-                None
+    perform(
+        url,
+        |url| fetch_get(url, true, resume_from),
+        |response| {
+            if !(200..300).contains(&response.status) {
+                return Ok(false);
             }
-        }
-        Err(err) => {
-            set_error(err);
-            None
-        }
-    }
+            let mut progress = Progress {
+                callback,
+                userdata,
+                reported: 0,
+                step: FILE_PROGRESS_STEP,
+            };
+            response.save(path, resume_from, &mut progress)?;
+            Ok(true)
+        },
+    )
+    .unwrap_or(false)
 }
 
-/// Perform an HTTP(S) POST request.
-pub fn post(url_str: &str, body: &[u8], content_type: &str) -> Option<Vec<u8>> {
-    set_status(0);
-    set_error(ERR_NONE);
-
-    let url = match parse_url(url_str) {
-        Some(u) => u,
-        None => {
-            set_error(ERR_INVALID_URL);
-            return None;
-        }
-    };
-
-    match fetch_post_inner(&url, body, content_type) {
-        Ok((status, resp_body)) => {
-            set_status(status as u32);
-            Some(resp_body)
-        }
-        Err(err) => {
-            set_error(err);
-            None
-        }
-    }
+/// Consume a GET without retaining the body, e.g. for throughput tests.
+pub fn drain_progress(url: &str, callback: Callback, userdata: u64) -> Option<u32> {
+    perform(
+        url,
+        |url| fetch_get(url, true, 0),
+        |response| {
+            if !(200..300).contains(&response.status) {
+                return Ok(None);
+            }
+            let mut progress = Progress {
+                callback,
+                userdata,
+                reported: 0,
+                step: DRAIN_PROGRESS_STEP,
+            };
+            let framing = response.framing()?;
+            let total = framing.length().unwrap_or(0);
+            let received = response.read_body(framing, |_, n| {
+                progress.report(n, total, false);
+                Ok(())
+            })?;
+            progress.report(received, total, true);
+            Ok(Some(received))
+        },
+    )
+    .flatten()
 }
 
-/// Perform an HTTP(S) request with custom method, body, and headers.
+pub fn post(url: &str, body: &[u8], content_type: &str) -> Option<Vec<u8>> {
+    post_with_headers(url, body, content_type, "")
+}
+
+pub fn post_with_headers(
+    url: &str,
+    body: &[u8],
+    content_type: &str,
+    extra_headers: &str,
+) -> Option<Vec<u8>> {
+    perform(
+        url,
+        |url| {
+            fetch_request(url, "POST", body, |url| {
+                build_post_request_with_headers(url, body, content_type, extra_headers)
+            })
+        },
+        Response::body,
+    )
+}
+
 pub fn request_with_headers(
-    url_str: &str,
+    url: &str,
     method: &str,
     body: &[u8],
     content_type: &str,
     extra_headers: &str,
 ) -> Option<Vec<u8>> {
-    set_status(0);
-    set_error(ERR_NONE);
+    request_with_consumer(
+        url,
+        method,
+        body,
+        content_type,
+        extra_headers,
+        Response::body,
+    )
+}
 
-    let url = match parse_url(url_str) {
-        Some(u) => u,
-        None => {
-            set_error(ERR_INVALID_URL);
-            return None;
+fn request_with_consumer<T: Default>(
+    url: &str,
+    method: &str,
+    body: &[u8],
+    content_type: &str,
+    extra_headers: &str,
+    consume: impl FnOnce(&mut Response) -> Result<T, u32>,
+) -> Option<T> {
+    let method = normalize_method(method);
+    perform(
+        url,
+        |url| {
+            fetch_request(url, &method, body, |url| {
+                build_request_with_headers(url, &method, body, content_type, extra_headers)
+            })
+        },
+        |response| {
+            if method == "HEAD" {
+                Ok(T::default())
+            } else {
+                consume(response)
+            }
+        },
+    )
+}
+
+/// Send a decoded response to a synchronous sink. A missing method selects
+/// the same GET defaults (including User-Agent) as the fixed-buffer API.
+pub(crate) fn request_stream(
+    url: &str,
+    method: Option<&str>,
+    body: &[u8],
+    content_type: &str,
+    extra_headers: &str,
+    mut write: impl FnMut(&[u8], u32) -> bool,
+) -> Option<u32> {
+    let consume = |response: &mut Response| {
+        // The decoders need a complete compressed stream. Never use the
+        // compressed Content-Length as a hint for the decoded output.
+        if find_header_value(&response.headers, "content-encoding")
+            .is_some_and(|enc| !enc.eq_ignore_ascii_case("identity"))
+        {
+            let bytes = response.body()?;
+            let n = u32::try_from(bytes.len()).map_err(|_| ERR_BUFFER_TOO_SMALL)?;
+            return write(&bytes, n).then_some(n).ok_or(ERR_BUFFER_TOO_SMALL);
         }
+        let framing = response.framing()?;
+        let total = framing.length().unwrap_or(0);
+        response.read_body(framing, |data, _| {
+            write(data, total).then_some(()).ok_or(ERR_BUFFER_TOO_SMALL)
+        })
     };
-
-    match fetch_request_headers_inner(&url, method, body, content_type, extra_headers) {
-        Ok((status, resp_body)) => {
-            set_status(status as u32);
-            Some(resp_body)
+    match method {
+        Some(method) => {
+            request_with_consumer(url, method, body, content_type, extra_headers, consume)
         }
-        Err(err) => {
-            set_error(err);
-            None
-        }
+        None => perform(url, |url| fetch_get(url, false, 0), consume),
     }
 }
 
 // ── Internal fetch logic ────────────────────────────────────────────────────
 
-/// Core GET implementation with redirect following.
-/// When `raw` is true, no Accept-Encoding is sent and the response body is
-/// returned as-is (no decompression). Use this for file downloads where the
-/// caller expects the exact bytes from the server.
-fn fetch_get(url: &Url, raw: bool) -> Result<(u16, Vec<u8>), u32> {
-    let mut current = clone_url(url);
-
-    for _redirect_n in 0..MAX_REDIRECTS {
-        for attempt in 0..=FIRST_RESPONSE_RETRIES {
-            let is_https = current.scheme == "https";
-
-            // 1. Connect
-            let conn = connect_to(&current.host, current.port, is_https)?;
-
-            // 2. Build and send GET request
-            let request = build_get_request(&current, raw);
-            if !send_data(&conn, request.as_bytes(), is_https) {
-                close_conn(conn);
-                return Err(ERR_SEND_FAILURE);
-            }
-
-            // 3. Receive and parse response
-            match receive_response(&conn, is_https, raw) {
-                Ok(ResponseAction::Redirect(_status, location)) => {
-                    close_conn(conn);
-                    current = resolve_url(&current, &location);
-                    break;
-                }
-                Ok(ResponseAction::Complete(status, body)) => {
-                    close_conn(conn);
-                    return Ok((status, body));
-                }
-                Err(ERR_NO_RESPONSE) if last_status() == 0 && attempt < FIRST_RESPONSE_RETRIES => {
-                    close_conn(conn);
-                    syscall::sleep(100);
-                    continue;
-                }
-                Err(err) => {
-                    close_conn(conn);
-                    return Err(err);
-                }
-            }
-        }
-
-        if last_status() >= 300 && last_status() < 400 {
-            continue;
-        }
-        if last_status() == 0 {
-            return Err(ERR_NO_RESPONSE);
-        }
-    }
-
-    Err(ERR_TOO_MANY_REDIRECTS)
+fn fetch_get(url: &Url, raw: bool, range_start: u32) -> Result<Response, u32> {
+    fetch_request(url, "GET", &[], |url| {
+        build_get_request_range(url, raw, range_start)
+    })
 }
 
-/// Core GET download implementation with redirect following.
-/// Streams the body directly to disk to avoid large heap copies during downloads.
-fn fetch_get_to_file(url: &Url, path: &str, resume_from: u32) -> Result<u16, u32> {
-    let mut current = clone_url(url);
-
-    for _redirect_n in 0..MAX_REDIRECTS {
-        for attempt in 0..=FIRST_RESPONSE_RETRIES {
-            let is_https = current.scheme == "https";
-
-            let conn = connect_to(&current.host, current.port, is_https)?;
-
-            let request = build_get_request_range(&current, true, resume_from);
-            if !send_data(&conn, request.as_bytes(), is_https) {
-                close_conn(conn);
-                return Err(ERR_SEND_FAILURE);
-            }
-
-            match receive_response_to_file(&conn, is_https, path, resume_from) {
-                Ok(ResponseFileAction::Redirect(_status, location)) => {
-                    close_conn(conn);
-                    current = resolve_url(&current, &location);
-                    break;
-                }
-                Ok(ResponseFileAction::Complete(status)) => {
-                    close_conn(conn);
-                    return Ok(status);
-                }
-                Err(ERR_NO_RESPONSE) if last_status() == 0 && attempt < FIRST_RESPONSE_RETRIES => {
-                    close_conn(conn);
-                    syscall::sleep(100);
-                    continue;
-                }
-                Err(err) => {
-                    close_conn(conn);
-                    return Err(err);
-                }
-            }
-        }
-
-        if last_status() >= 300 && last_status() < 400 {
-            continue;
-        }
-        if last_status() == 0 {
-            return Err(ERR_NO_RESPONSE);
-        }
-    }
-
-    Err(ERR_TOO_MANY_REDIRECTS)
-}
-
-/// Core GET drain implementation with redirect following.
-fn fetch_get_drain(url: &Url) -> Result<(u16, u32), u32> {
-    let mut current = clone_url(url);
-
-    for _redirect_n in 0..MAX_REDIRECTS {
-        for attempt in 0..=FIRST_RESPONSE_RETRIES {
-            let is_https = current.scheme == "https";
-
-            let conn = connect_to(&current.host, current.port, is_https)?;
-
-            let request = build_get_request(&current, true);
-            if !send_data(&conn, request.as_bytes(), is_https) {
-                close_conn(conn);
-                return Err(ERR_SEND_FAILURE);
-            }
-
-            match receive_response_drain(&conn, is_https) {
-                Ok(ResponseDrainAction::Redirect(_status, location)) => {
-                    close_conn(conn);
-                    current = resolve_url(&current, &location);
-                    break;
-                }
-                Ok(ResponseDrainAction::Complete(status, received)) => {
-                    close_conn(conn);
-                    return Ok((status, received));
-                }
-                Err(ERR_NO_RESPONSE) if last_status() == 0 && attempt < FIRST_RESPONSE_RETRIES => {
-                    close_conn(conn);
-                    syscall::sleep(100);
-                    continue;
-                }
-                Err(err) => {
-                    close_conn(conn);
-                    return Err(err);
-                }
-            }
-        }
-
-        if last_status() >= 300 && last_status() < 400 {
-            continue;
-        }
-        if last_status() == 0 {
-            return Err(ERR_NO_RESPONSE);
-        }
-    }
-
-    Err(ERR_TOO_MANY_REDIRECTS)
-}
-
-/// Core POST implementation with redirect following.
-///
-/// HTTP redirect behavior per RFC 7231/7538:
-/// - 301/302/303: Convert POST to GET on redirect (browser-standard behavior)
-/// - 307/308: Preserve POST method and body on redirect
-fn fetch_post_inner(url: &Url, body: &[u8], content_type: &str) -> Result<(u16, Vec<u8>), u32> {
-    let mut current = clone_url(url);
-    let mut use_post = true;
-
-    for _redirect_n in 0..MAX_REDIRECTS {
-        let is_https = current.scheme == "https";
-
-        let conn = connect_to(&current.host, current.port, is_https)?;
-
-        let request = if use_post {
-            build_post_request(&current, body, content_type)
-        } else {
-            build_get_request(&current, false)
-        };
-
-        // Combine headers and body into a single send for TLS compatibility
-        if use_post && !body.is_empty() {
-            let mut combined = Vec::with_capacity(request.len() + body.len());
-            combined.extend_from_slice(request.as_bytes());
-            combined.extend_from_slice(body);
-            if !send_data(&conn, &combined, is_https) {
-                close_conn(conn);
-                return Err(ERR_SEND_FAILURE);
-            }
-        } else {
-            if !send_data(&conn, request.as_bytes(), is_https) {
-                close_conn(conn);
-                return Err(ERR_SEND_FAILURE);
-            }
-        }
-
-        match receive_response(&conn, is_https, false)? {
-            ResponseAction::Redirect(_redir_status, location) => {
-                close_conn(conn);
-                current = resolve_url(&current, &location);
-                // 307/308: preserve POST method and body
-                // 301/302/303: convert to GET (standard browser behavior)
-                // Preserve POST method on all redirects.
-                // RFC says 301/302 may convert to GET, but in practice
-                // services like GitHub expect POST to remain POST.
-                use_post = true;
-                continue;
-            }
-            ResponseAction::Complete(status, resp_body) => {
-                close_conn(conn);
-                return Ok((status, resp_body));
-            }
-        }
-    }
-
-    Err(ERR_TOO_MANY_REDIRECTS)
-}
-
-fn fetch_request_headers_inner(
+fn fetch_request(
     url: &Url,
     method: &str,
     body: &[u8],
-    content_type: &str,
-    extra_headers: &str,
-) -> Result<(u16, Vec<u8>), u32> {
+    build: impl Fn(&Url) -> String,
+) -> Result<Response, u32> {
     let mut current = clone_url(url);
-    let method = normalize_method(method);
-
-    for _redirect_n in 0..MAX_REDIRECTS {
+    let mut see_other = false;
+    for hop in 0..=MAX_REDIRECTS {
+        let mut request = if see_other {
+            build_get_request_range(&current, false, 0)
+        } else {
+            build(&current)
+        }
+        .into_bytes();
+        if !see_other {
+            request.extend_from_slice(body);
+        }
         let is_https = current.scheme == "https";
-        let conn = connect_to(&current.host, current.port, is_https)?;
-        let request =
-            build_request_with_headers(&current, &method, body, content_type, extra_headers);
-
-        let mut combined = Vec::with_capacity(request.len() + body.len());
-        combined.extend_from_slice(request.as_bytes());
-        combined.extend_from_slice(body);
-        if !send_data(&conn, &combined, is_https) {
-            close_conn(conn);
-            return Err(ERR_SEND_FAILURE);
-        }
-
-        match receive_response(&conn, is_https, false)? {
-            ResponseAction::Redirect(_redir_status, location) => {
-                close_conn(conn);
-                current = resolve_url(&current, &location);
-                continue;
+        // Only retry safe requests, before consuming the final response
+        // headers. A redirect starts a fresh attempt budget.
+        let retry = see_other || (matches!(method, "GET" | "HEAD") && body.is_empty());
+        let mut retries = if retry { FIRST_RESPONSE_RETRIES } else { 0 };
+        let response = loop {
+            let conn = connect_to(&current.host, current.port, is_https)?;
+            if !send_data(&conn, &request, is_https) {
+                return Err(ERR_SEND_FAILURE);
             }
-            ResponseAction::Complete(status, resp_body) => {
-                close_conn(conn);
-                return Ok((status, resp_body));
+            match Response::receive(conn) {
+                Err(ERR_NO_RESPONSE) if retries > 0 => {
+                    retries -= 1;
+                    syscall::sleep(100);
+                }
+                result => break result?,
             }
+        };
+        if !is_redirect(response.status) {
+            return Ok(response);
         }
+        let Some(location) =
+            find_header_value(&response.headers, "location").filter(|s| !s.is_empty())
+        else {
+            return Ok(response);
+        };
+        if hop == MAX_REDIRECTS {
+            break;
+        }
+        // Keep POST on 301/302 for existing clients. A 303 explicitly
+        // requests retrieval of a separate resource.
+        see_other |= response.status == 303 && !matches!(method, "GET" | "HEAD");
+        current = resolve_url(&current, location).ok_or(ERR_INVALID_URL)?;
     }
-
     Err(ERR_TOO_MANY_REDIRECTS)
 }
 
@@ -561,12 +401,13 @@ fn connect_to(host: &str, port: u16, is_https: bool) -> Result<Connection, u32> 
     Ok(Connection { sock, tls_handle })
 }
 
-/// Close a connection (TLS + TCP).
-fn close_conn(conn: Connection) {
-    if let Some(handle) = conn.tls_handle {
-        tls::close(handle);
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if let Some(handle) = self.tls_handle {
+            tls::close(handle);
+        }
+        syscall::tcp_close(self.sock);
     }
-    syscall::tcp_close(conn.sock);
 }
 
 /// Resolve a hostname to an IPv4 address.
@@ -598,7 +439,7 @@ fn send_data(conn: &Connection, data: &[u8], is_https: bool) -> bool {
         let mut offset = 0;
         while offset < data.len() {
             let n = syscall::tcp_send(conn.sock, &data[offset..]);
-            if n == u32::MAX {
+            if n == 0 || n == u32::MAX {
                 return false;
             }
             offset += n as usize;
@@ -607,301 +448,314 @@ fn send_data(conn: &Connection, data: &[u8], is_https: bool) -> bool {
     }
 }
 
-/// Receive data from plain TCP or TLS.
-/// Returns bytes received, or 0 on true EOF/error.
-///
-/// For plain TCP, retries up to 3 times on timeout (u32::MAX) if the
-/// connection is still alive, to handle transient delays during large transfers.
-fn recv_some(conn: &Connection, buf: &mut [u8], is_https: bool) -> usize {
+/// Distinguish an orderly disconnect from a timeout/reset. Retrying a TLS
+/// record after a partial read can desynchronize the stream; TCP retries for
+/// TLS are handled by the transport callback while the record is in progress.
+fn recv_some(conn: &Connection, buf: &mut [u8], attempts: u32) -> Result<usize, u32> {
     if let Some(handle) = conn.tls_handle {
-        // TLS path — retry up to 3 times on failure, same patience as TCP.
-        // Servers like GitHub may take seconds to generate a response (e.g.
-        // git-upload-pack pack generation), during which tls::recv returns -1.
-        for _ in 0..3 {
-            let n = tls::recv(handle, buf);
-            if n > 0 {
-                return n as usize;
-            }
-            if n == 0 {
-                return 0;
-            } // EOF
-              // n < 0: check if connection is still alive
-            let avail = syscall::tcp_recv_available(conn.sock);
-            if avail == u32::MAX || avail == 0xFFFFFFFE {
-                return 0;
-            }
-            // Connection alive, server still thinking — wait and retry
-            syscall::sleep(100);
+        return usize::try_from(tls::recv(handle, buf)).map_err(|_| ERR_NO_RESPONSE);
+    }
+    recv_tcp(conn.sock, buf, attempts)
+}
+
+pub(crate) fn recv_tcp(sock: u32, buf: &mut [u8], attempts: u32) -> Result<usize, u32> {
+    for _ in 0..attempts {
+        let n = syscall::tcp_recv(sock, buf);
+        if n != u32::MAX {
+            return Ok(n as usize);
         }
-        0
-    } else {
-        debug_assert!(!is_https);
-        // Plain TCP path — retry on transient timeouts
-        for _ in 0..3 {
-            let n = syscall::tcp_recv(conn.sock, buf);
-            if n == 0 {
-                return 0; // EOF
-            }
-            if n != u32::MAX {
-                return n as usize; // Got data
-            }
-            // Timeout — check if connection is still alive
-            let avail = syscall::tcp_recv_available(conn.sock);
-            if avail == u32::MAX || avail == u32::MAX - 1 {
-                return 0; // Error or EOF
-            }
-            // Connection alive, retry after brief delay
-            syscall::sleep(100);
+        match syscall::tcp_recv_available(sock) {
+            u32::MAX => return Err(ERR_NO_RESPONSE),
+            0xffff_fffe => return Ok(0),
+            0 => syscall::sleep(100),
+            _ => {}
         }
-        0
+    }
+    Err(ERR_NO_RESPONSE)
+}
+
+struct OutputFile(u32);
+impl Drop for OutputFile {
+    fn drop(&mut self) {
+        syscall::close(self.0);
     }
 }
 
-// ── Response parsing ────────────────────────────────────────────────────────
-
-enum ResponseAction {
-    Redirect(u16, String),
-    Complete(u16, Vec<u8>),
+#[derive(Clone, Copy)]
+enum Framing {
+    Length(u32),
+    Chunked,
+    Close,
 }
 
-enum ResponseFileAction {
-    Redirect(u16, String),
-    Complete(u16),
+impl Framing {
+    fn length(self) -> Option<u32> {
+        match self {
+            Self::Length(n) => Some(n),
+            _ => None,
+        }
+    }
 }
 
-enum ResponseDrainAction {
-    Redirect(u16, String),
-    Complete(u16, u32),
+/// Single fixed receive window shared by headers, body and chunk trailers.
+/// A chunk can be much larger than the window and is streamed incrementally.
+struct Response {
+    conn: Connection,
+    status: u16,
+    headers: String,
+    buf: Vec<u8>,
+    start: usize,
+    end: usize,
 }
 
-/// Receive and parse an HTTP response (headers + body).
-/// When `raw` is true, body decompression is skipped.
-fn receive_response(conn: &Connection, is_https: bool, raw: bool) -> Result<ResponseAction, u32> {
-    // Receive headers
-    let mut response_buf: Vec<u8> = Vec::new();
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-    let header_end;
-
-    loop {
-        let n = recv_some(conn, &mut recv_buf, is_https);
-        if n == 0 {
-            return Err(ERR_NO_RESPONSE);
-        }
-        response_buf.extend_from_slice(&recv_buf[..n]);
-
-        if let Some(end) = find_header_end_bytes(&response_buf) {
-            header_end = end;
-            break;
-        }
-        if response_buf.len() > MAX_HEADER_SIZE {
-            return Err(ERR_NO_RESPONSE);
-        }
-    }
-
-    // Parse status line
-    let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
-    set_headers(header_str);
-    let (status, _reason) = parse_status_line(header_str);
-    set_status(status as u32);
-
-    // Handle redirects
-    if is_redirect(status) {
-        if let Some(location) = find_header_value(header_str, "location") {
-            return Ok(ResponseAction::Redirect(status, String::from(location)));
-        }
-        return Ok(ResponseAction::Complete(status, Vec::new()));
-    }
-
-    // Read body
-    let is_chunked = find_header_value(header_str, "transfer-encoding")
-        .map(|v| v.contains("chunked"))
-        .unwrap_or(false);
-    let content_length = parse_content_length(header_str);
-    let content_encoding =
-        find_header_value(header_str, "content-encoding").map(|v| String::from(v));
-
-    let mut trailing = Vec::new();
-    if header_end < response_buf.len() {
-        trailing.extend_from_slice(&response_buf[header_end..]);
-    }
-
-    let raw_body = if is_chunked {
-        read_chunked_body(conn, &trailing, is_https)
-    } else {
-        read_body(conn, &trailing, content_length, is_https)
-    }?;
-
-    // Decompress if content-encoded (skip in raw mode for file downloads)
-    let body = if raw {
-        raw_body
-    } else {
-        decompress_body(raw_body, &content_encoding)
-    };
-
-    Ok(ResponseAction::Complete(status, body))
-}
-
-/// Receive headers and stream the response body directly to a file.
-fn receive_response_to_file(
-    conn: &Connection,
-    is_https: bool,
-    path: &str,
-    resume_from: u32,
-) -> Result<ResponseFileAction, u32> {
-    let mut response_buf: Vec<u8> = Vec::new();
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-    let header_end;
-
-    loop {
-        let n = recv_some(conn, &mut recv_buf, is_https);
-        if n == 0 {
-            return Err(ERR_NO_RESPONSE);
-        }
-        response_buf.extend_from_slice(&recv_buf[..n]);
-
-        if let Some(end) = find_header_end_bytes(&response_buf) {
-            header_end = end;
-            break;
-        }
-        if response_buf.len() > MAX_HEADER_SIZE {
-            return Err(ERR_NO_RESPONSE);
-        }
-    }
-
-    let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
-    set_headers(header_str);
-    let (status, _reason) = parse_status_line(header_str);
-    set_status(status as u32);
-
-    if is_redirect(status) {
-        if let Some(location) = find_header_value(header_str, "location") {
-            return Ok(ResponseFileAction::Redirect(status, String::from(location)));
-        }
-        return Ok(ResponseFileAction::Complete(status));
-    }
-
-    if status >= 400 {
-        return Ok(ResponseFileAction::Complete(status));
-    }
-
-    let is_chunked = find_header_value(header_str, "transfer-encoding")
-        .map(|v| v.contains("chunked"))
-        .unwrap_or(false);
-    let content_length = parse_content_length(header_str);
-
-    let mut trailing = Vec::new();
-    if header_end < response_buf.len() {
-        trailing.extend_from_slice(&response_buf[header_end..]);
-    }
-
-    let resuming = status == 206 && resume_from > 0;
-    let fd_flags = if resuming {
-        syscall::O_WRITE | syscall::O_APPEND
-    } else {
-        syscall::O_WRITE | syscall::O_CREATE | syscall::O_TRUNC
-    };
-    let fd = syscall::open(path, fd_flags);
-    if fd == u32::MAX {
-        return Err(ERR_FILE_WRITE);
-    }
-
-    let initial_received = if resuming { resume_from } else { 0 };
-    let read_result = if is_chunked {
-        read_chunked_body_to_file(conn, fd, &trailing, is_https, initial_received)
-    } else {
-        read_body_to_file(
+impl Response {
+    fn receive(conn: Connection) -> Result<Self, u32> {
+        let mut response = Self {
             conn,
-            fd,
-            &trailing,
-            content_length,
-            is_https,
-            initial_received,
-        )
-    };
-
-    let received = read_result?;
-    if syscall::fsync(fd) == u32::MAX {
-        syscall::close(fd);
-        return Err(ERR_FILE_WRITE);
+            status: 0,
+            headers: String::new(),
+            buf: alloc::vec![0; RECV_BUF_SIZE],
+            start: 0,
+            end: 0,
+        };
+        let mut headers = Vec::new();
+        // Informational responses (100 Continue, 103 Early Hints) can share
+        // a packet with the final headers. Retain all unread bytes.
+        for _ in 0..16 {
+            headers.clear();
+            while response.append_line(&mut headers)? != 0 {}
+            let text = String::from_utf8_lossy(&headers);
+            let mut fields = text
+                .lines()
+                .next()
+                .ok_or(ERR_NO_RESPONSE)?
+                .split_ascii_whitespace();
+            let version = fields.next().ok_or(ERR_NO_RESPONSE)?;
+            let code = fields.next().ok_or(ERR_NO_RESPONSE)?;
+            if !matches!(version, "HTTP/1.0" | "HTTP/1.1") || code.len() != 3 {
+                return Err(ERR_NO_RESPONSE);
+            }
+            let status = crate::url::parse_u16(code).ok_or(ERR_NO_RESPONSE)?;
+            match status {
+                101 => return Err(ERR_NO_RESPONSE), // No protocol upgrade support.
+                100..=199 => continue,
+                200..=599 => {
+                    response.status = status;
+                    response.headers = text.into_owned();
+                    return Ok(response);
+                }
+                _ => return Err(ERR_NO_RESPONSE),
+            }
+        }
+        Err(ERR_NO_RESPONSE)
     }
-    let size = syscall::file_size(fd);
-    if size != received {
-        syscall::close(fd);
-        return Err(ERR_FILE_WRITE);
-    }
-    syscall::close(fd);
 
-    Ok(ResponseFileAction::Complete(status))
+    fn fill(&mut self) -> Result<bool, u32> {
+        if self.start == self.end {
+            self.start = 0;
+            // Each anyOS TCP read waits up to three seconds. Allow slow
+            // transfers to recover for roughly 30 seconds between packets.
+            let attempts = if self.status == 0 { 3 } else { 10 };
+            self.end = recv_some(&self.conn, &mut self.buf, attempts)?;
+        }
+        Ok(self.start != self.end)
+    }
+
+    /// Append exactly one CRLF-terminated line. Return its payload size.
+    fn append_line(&mut self, out: &mut Vec<u8>) -> Result<usize, u32> {
+        let before = out.len();
+        while self.fill()? {
+            let bytes = &self.buf[self.start..self.end];
+            let newline = bytes.iter().position(|b| *b == b'\n');
+            let n = newline.map_or(bytes.len(), |pos| pos + 1);
+            if out.len() + n > MAX_HEADER_SIZE {
+                return Err(ERR_NO_RESPONSE);
+            }
+            out.extend_from_slice(&bytes[..n]);
+            self.start += n;
+            if newline.is_some() {
+                if !out[before..].ends_with(b"\r\n") {
+                    return Err(ERR_NO_RESPONSE);
+                }
+                return Ok(out.len() - before - 2);
+            }
+        }
+        Err(ERR_NO_RESPONSE)
+    }
+
+    fn framing(&self) -> Result<Framing, u32> {
+        if matches!(self.status, 204 | 304) {
+            return Ok(Framing::Length(0));
+        }
+        if let Some(value) = find_header_value(&self.headers, "transfer-encoding") {
+            if value.eq_ignore_ascii_case("chunked") {
+                return Ok(Framing::Chunked);
+            }
+            if !value.eq_ignore_ascii_case("identity") {
+                return Err(ERR_NO_RESPONSE);
+            }
+        }
+        let mut length = None;
+        for (name, value) in self.headers.lines().filter_map(|line| line.split_once(':')) {
+            if name.eq_ignore_ascii_case("content-length") {
+                for part in value.split(',') {
+                    let part = part.trim();
+                    if !part.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(ERR_NO_RESPONSE);
+                    }
+                    let n = part.parse::<u32>().map_err(|_| ERR_NO_RESPONSE)?;
+                    if length.is_some_and(|prev| prev != n) {
+                        return Err(ERR_NO_RESPONSE);
+                    }
+                    length = Some(n);
+                }
+            }
+        }
+        Ok(length.map(Framing::Length).unwrap_or(Framing::Close))
+    }
+
+    fn body(&mut self) -> Result<Vec<u8>, u32> {
+        let framing = self.framing()?;
+        let mut bytes = Vec::with_capacity(framing.length().unwrap_or(65536).min(1 << 20) as usize);
+        self.read_body(framing, |data, _| {
+            bytes
+                .try_reserve(data.len())
+                .map_err(|_| ERR_BUFFER_TOO_SMALL)?;
+            bytes.extend_from_slice(data);
+            Ok(())
+        })?;
+        if matches!(self.status, 204 | 304) {
+            return Ok(bytes);
+        }
+        let encoding = find_header_value(&self.headers, "content-encoding");
+        decompress_body(bytes, encoding)
+    }
+
+    fn save(&mut self, path: &str, offset: u32, progress: &mut Progress) -> Result<(), u32> {
+        let framing = self.framing()?;
+        let (start, total, flags) = if self.status == 206 {
+            let range = find_header_value(&self.headers, "content-range").ok_or(ERR_NO_RESPONSE)?;
+            let (unit, bytes) = range.split_once(' ').ok_or(ERR_NO_RESPONSE)?;
+            let (bounds, size) = bytes.split_once('/').ok_or(ERR_NO_RESPONSE)?;
+            let (first, last) = bounds.split_once('-').ok_or(ERR_NO_RESPONSE)?;
+            let first = first.parse::<u32>().map_err(|_| ERR_NO_RESPONSE)?;
+            let last = last.parse::<u32>().map_err(|_| ERR_NO_RESPONSE)?;
+            let size = size.parse::<u32>().map_err(|_| ERR_NO_RESPONSE)?;
+            if !unit.eq_ignore_ascii_case("bytes")
+                || offset == 0
+                || first != offset
+                || first > last
+                || last.checked_add(1) != Some(size)
+                || framing.length().is_some_and(|n| n != size - first)
+            {
+                return Err(ERR_NO_RESPONSE);
+            }
+            (offset, size, syscall::O_WRITE | syscall::O_APPEND)
+        } else {
+            (
+                0,
+                framing.length().unwrap_or(0),
+                syscall::O_WRITE | syscall::O_CREATE | syscall::O_TRUNC,
+            )
+        };
+
+        let fd = syscall::open(path, flags);
+        if fd == u32::MAX {
+            return Err(ERR_FILE_WRITE);
+        }
+        let _file = OutputFile(fd);
+        if start > 0 && syscall::file_size(fd) != start {
+            return Err(ERR_FILE_WRITE);
+        }
+        let mut file_buf = Vec::with_capacity(FILE_WRITE_BUF_SIZE);
+        progress.reported = start;
+        let n = self.read_body(framing, |data, received| {
+            let received = start.checked_add(received).ok_or(ERR_FILE_WRITE)?;
+            if start > 0 && received > total {
+                return Err(ERR_NO_RESPONSE);
+            }
+            if !buffer_file_write(fd, &mut file_buf, data) {
+                return Err(ERR_FILE_WRITE);
+            }
+            if received != total {
+                progress.report(received, total, false);
+            }
+            Ok(())
+        })?;
+        let size = start + n;
+        if start > 0 && size != total {
+            return Err(ERR_NO_RESPONSE);
+        }
+        if !flush_file_buffer(fd, &mut file_buf)
+            || syscall::fsync(fd) == u32::MAX
+            || syscall::file_size(fd) != size
+        {
+            return Err(ERR_FILE_WRITE);
+        }
+        progress.report(size, total, true);
+        Ok(())
+    }
+
+    fn read_body(
+        &mut self,
+        framing: Framing,
+        mut write: impl FnMut(&[u8], u32) -> Result<(), u32>,
+    ) -> Result<u32, u32> {
+        let mut received = 0u32;
+        let mut line = Vec::new();
+        loop {
+            let mut remaining = match framing {
+                Framing::Close => u32::MAX,
+                Framing::Length(n) => n,
+                Framing::Chunked => {
+                    line.clear();
+                    self.append_line(&mut line)?;
+                    let digits = line[..line.len() - 2].split(|b| *b == b';').next().unwrap();
+                    let text = core::str::from_utf8(digits)
+                        .map_err(|_| ERR_NO_RESPONSE)?
+                        .trim();
+                    if !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(ERR_NO_RESPONSE);
+                    }
+                    let size = u32::from_str_radix(text, 16).map_err(|_| ERR_NO_RESPONSE)?;
+                    if size == 0 {
+                        line.clear();
+                        while self.append_line(&mut line)? != 0 {}
+                        return Ok(received);
+                    }
+                    size
+                }
+            };
+            while remaining != 0 {
+                if !self.fill()? {
+                    return if matches!(framing, Framing::Close) {
+                        Ok(received)
+                    } else {
+                        Err(ERR_NO_RESPONSE)
+                    };
+                }
+                let n = (self.end - self.start).min(remaining as usize);
+                received = received.checked_add(n as u32).ok_or(ERR_BUFFER_TOO_SMALL)?;
+                write(&self.buf[self.start..self.start + n], received)?;
+                self.start += n;
+                remaining -= n as u32;
+            }
+            if !matches!(framing, Framing::Chunked) {
+                return Ok(received);
+            }
+            line.clear();
+            if self.append_line(&mut line)? != 0 {
+                return Err(ERR_NO_RESPONSE);
+            }
+        }
+    }
 }
 
-/// Receive headers and consume the response body without storing it.
-fn receive_response_drain(conn: &Connection, is_https: bool) -> Result<ResponseDrainAction, u32> {
-    let mut response_buf: Vec<u8> = Vec::new();
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-    let header_end;
-
-    loop {
-        let n = recv_some(conn, &mut recv_buf, is_https);
-        if n == 0 {
-            return Err(ERR_NO_RESPONSE);
-        }
-        response_buf.extend_from_slice(&recv_buf[..n]);
-
-        if let Some(end) = find_header_end_bytes(&response_buf) {
-            header_end = end;
-            break;
-        }
-        if response_buf.len() > MAX_HEADER_SIZE {
-            return Err(ERR_NO_RESPONSE);
-        }
-    }
-
-    let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
-    set_headers(header_str);
-    let (status, _reason) = parse_status_line(header_str);
-    set_status(status as u32);
-
-    if is_redirect(status) {
-        if let Some(location) = find_header_value(header_str, "location") {
-            return Ok(ResponseDrainAction::Redirect(
-                status,
-                String::from(location),
-            ));
-        }
-        return Ok(ResponseDrainAction::Complete(status, 0));
-    }
-
-    if status >= 400 {
-        return Ok(ResponseDrainAction::Complete(status, 0));
-    }
-
-    let is_chunked = find_header_value(header_str, "transfer-encoding")
-        .map(|v| v.contains("chunked"))
-        .unwrap_or(false);
-    let content_length = parse_content_length(header_str);
-
-    let mut trailing = Vec::new();
-    if header_end < response_buf.len() {
-        trailing.extend_from_slice(&response_buf[header_end..]);
-    }
-
-    let received = if is_chunked {
-        read_chunked_body_drain(conn, &trailing, is_https)
-    } else {
-        read_body_drain(conn, &trailing, content_length, is_https)
-    }?;
-
-    Ok(ResponseDrainAction::Complete(status, received))
+fn is_redirect(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
 // ── Request building ────────────────────────────────────────────────────────
-
-/// Build an HTTP GET request string.
-/// When `raw` is true, Accept-Encoding is omitted so the server sends
-/// uncompressed bytes (important for file downloads).
-fn build_get_request(url: &Url, raw: bool) -> String {
-    build_get_request_range(url, raw, 0)
-}
 
 fn build_get_request_range(url: &Url, raw: bool, range_start: u32) -> String {
     let mut req = String::new();
@@ -915,7 +769,9 @@ fn build_get_request_range(url: &Url, raw: bool, range_start: u32) -> String {
     }
     req.push_str("\r\nUser-Agent: libhttp/1.0 (anyOS)");
     req.push_str("\r\nAccept: */*");
-    if !raw {
+    if raw {
+        req.push_str("\r\nAccept-Encoding: identity");
+    } else {
         req.push_str("\r\nAccept-Encoding: gzip, deflate");
     }
     if range_start > 0 {
@@ -926,116 +782,6 @@ fn build_get_request_range(url: &Url, raw: bool, range_start: u32) -> String {
     req.push_str("\r\nConnection: close");
     req.push_str("\r\n\r\n");
     req
-}
-
-/// Build an HTTP POST request string.
-fn build_post_request(url: &Url, body: &[u8], content_type: &str) -> String {
-    let mut req = String::new();
-    req.push_str("POST ");
-    req.push_str(&url.path);
-    req.push_str(" HTTP/1.1\r\nHost: ");
-    req.push_str(&url.host);
-    if (url.scheme == "http" && url.port != 80) || (url.scheme == "https" && url.port != 443) {
-        req.push(':');
-        push_u32(&mut req, url.port as u32);
-    }
-    req.push_str("\r\nUser-Agent: libhttp/1.0 (anyOS)");
-    req.push_str("\r\nAccept: */*");
-    req.push_str("\r\nContent-Type: ");
-    req.push_str(content_type);
-    req.push_str("\r\nContent-Length: ");
-    push_u32(&mut req, body.len() as u32);
-    req.push_str("\r\nConnection: close");
-    req.push_str("\r\n\r\n");
-    // Note: body bytes appended separately during send
-    req
-}
-
-/// Perform an HTTP(S) POST request with custom headers.
-pub fn post_with_headers(
-    url_str: &str,
-    body: &[u8],
-    content_type: &str,
-    extra_headers: &str,
-) -> Option<Vec<u8>> {
-    set_status(0);
-    set_error(ERR_NONE);
-
-    let url = match parse_url(url_str) {
-        Some(u) => u,
-        None => {
-            set_error(ERR_INVALID_URL);
-            return None;
-        }
-    };
-
-    match fetch_post_headers_inner(&url, body, content_type, extra_headers) {
-        Ok((status, resp_body)) => {
-            set_status(status as u32);
-            Some(resp_body)
-        }
-        Err(err) => {
-            set_error(err);
-            None
-        }
-    }
-}
-
-/// Core POST with custom headers — same flow as fetch_post_inner.
-fn fetch_post_headers_inner(
-    url: &Url,
-    body: &[u8],
-    content_type: &str,
-    extra_headers: &str,
-) -> Result<(u16, Vec<u8>), u32> {
-    let mut current = clone_url(url);
-    let mut use_post = true;
-
-    for _redirect_n in 0..MAX_REDIRECTS {
-        let is_https = current.scheme == "https";
-        let conn = connect_to(&current.host, current.port, is_https)?;
-
-        let request = if use_post {
-            build_post_request_with_headers(&current, body, content_type, extra_headers)
-        } else {
-            build_get_request(&current, false)
-        };
-
-        // Combine headers and body into a single buffer to send as one TLS record.
-        // Sending them separately can cause issues with some TLS implementations.
-        if use_post && !body.is_empty() {
-            let mut combined = Vec::with_capacity(request.len() + body.len());
-            combined.extend_from_slice(request.as_bytes());
-            combined.extend_from_slice(body);
-            if !send_data(&conn, &combined, is_https) {
-                close_conn(conn);
-                return Err(ERR_SEND_FAILURE);
-            }
-        } else {
-            if !send_data(&conn, request.as_bytes(), is_https) {
-                close_conn(conn);
-                return Err(ERR_SEND_FAILURE);
-            }
-        }
-
-        match receive_response(&conn, is_https, false)? {
-            ResponseAction::Redirect(_redir_status, location) => {
-                close_conn(conn);
-                current = resolve_url(&current, &location);
-                // Preserve POST method on all redirects.
-                // RFC says 301/302 may convert to GET, but in practice
-                // services like GitHub expect POST to remain POST.
-                use_post = true;
-                continue;
-            }
-            ResponseAction::Complete(status, resp_body) => {
-                close_conn(conn);
-                return Ok((status, resp_body));
-            }
-        }
-    }
-
-    Err(ERR_TOO_MANY_REDIRECTS)
 }
 
 /// Build a POST request with extra headers inserted before Connection header.
@@ -1162,568 +908,18 @@ fn eq_ignore_ascii_case(a: &str, b: &str) -> bool {
         .all(|(x, y)| crate::url::ascii_lower(x) == crate::url::ascii_lower(y))
 }
 
-// ── Body reading ────────────────────────────────────────────────────────────
-
-/// Read body with Content-Length or until connection close.
-///
-/// `recv_some` already retries internally with connection-liveness checks,
-/// so we only retry once at this layer — and only when Content-Length tells
-/// us the body is incomplete (real premature-EOF case, not normal close).
-fn read_body(
-    conn: &Connection,
-    initial: &[u8],
-    content_length: Option<u32>,
-    is_https: bool,
-) -> Result<Vec<u8>, u32> {
-    let capacity = content_length
-        .map(|cl| (cl as usize).min(32 * 1024 * 1024))
-        .unwrap_or(65536);
-    let mut body: Vec<u8> = Vec::with_capacity(capacity);
-    body.extend_from_slice(initial);
-
-    let total = content_length.unwrap_or(0);
-
-    unsafe {
-        if let Some(cb) = PROGRESS_CB {
-            cb(body.len() as u32, total, PROGRESS_UD);
+/// A malformed compressed response must not be reported as successfully
+/// decoded. Raw file downloads bypass this in-memory decoding path.
+fn decompress_body(raw: Vec<u8>, encoding: Option<&str>) -> Result<Vec<u8>, u32> {
+    match encoding {
+        Some(enc) if enc.eq_ignore_ascii_case("gzip") || enc.eq_ignore_ascii_case("x-gzip") => {
+            deflate::decompress_gzip(&raw).ok_or(ERR_NO_RESPONSE)
         }
+        Some(enc) if enc.eq_ignore_ascii_case("deflate") => deflate::decompress_zlib(&raw)
+            .or_else(|| deflate::decompress_deflate(&raw))
+            .ok_or(ERR_NO_RESPONSE),
+        _ => Ok(raw),
     }
-
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-    let mut retried = false;
-
-    loop {
-        if let Some(cl) = content_length {
-            if body.len() >= cl as usize {
-                return Ok(body);
-            }
-        }
-        let n = recv_some(conn, &mut recv_buf, is_https);
-        if n == 0 {
-            if let Some(cl) = content_length {
-                if body.len() < cl as usize && !retried {
-                    retried = true;
-                    syscall::sleep(50);
-                    continue;
-                }
-                if body.len() < cl as usize {
-                    return Err(ERR_NO_RESPONSE);
-                }
-            }
-            return Ok(body);
-        }
-        retried = false;
-        body.extend_from_slice(&recv_buf[..n]);
-
-        unsafe {
-            if let Some(cb) = PROGRESS_CB {
-                cb(body.len() as u32, total, PROGRESS_UD);
-            }
-        }
-    }
-}
-
-/// Stream a Content-Length or connection-close body directly to a file.
-fn read_body_to_file(
-    conn: &Connection,
-    fd: u32,
-    initial: &[u8],
-    content_length: Option<u32>,
-    is_https: bool,
-    initial_received: u32,
-) -> Result<u32, u32> {
-    let total = content_length
-        .map(|cl| initial_received.saturating_add(cl))
-        .unwrap_or(0);
-    let mut received = initial_received;
-    let mut body_received = 0u32;
-    let mut reported = initial_received;
-    let mut file_buf: Vec<u8> = Vec::with_capacity(FILE_WRITE_BUF_SIZE);
-
-    if !initial.is_empty() {
-        let initial_len = if let Some(cl) = content_length {
-            initial.len().min(cl.saturating_sub(body_received) as usize)
-        } else {
-            initial.len()
-        };
-        if initial_len > 0 {
-            if !buffer_file_write(fd, &mut file_buf, &initial[..initial_len]) {
-                return Err(ERR_FILE_WRITE);
-            }
-            body_received = initial_len as u32;
-            received = received.saturating_add(body_received);
-        }
-    }
-
-    report_file_progress(received, total, &mut reported, false);
-
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-    // See read_body_drain: extend tail-of-body patience past recv_some's
-    // own retry budget so a few seconds of stall near 100% don't kill an
-    // otherwise-successful download.
-    const MAX_TAIL_RETRIES: u32 = 10;
-    let mut tail_retries: u32 = 0;
-
-    loop {
-        if let Some(cl) = content_length {
-            if body_received >= cl {
-                break;
-            }
-        }
-
-        let n = recv_some(conn, &mut recv_buf, is_https);
-        if n == 0 {
-            if let Some(cl) = content_length {
-                if body_received < cl && tail_retries < MAX_TAIL_RETRIES {
-                    let avail = syscall::tcp_recv_available(conn.sock);
-                    if avail == u32::MAX || avail == u32::MAX - 1 {
-                        return Err(ERR_NO_RESPONSE);
-                    }
-                    tail_retries += 1;
-                    syscall::sleep(100);
-                    continue;
-                }
-                if body_received < cl {
-                    return Err(ERR_NO_RESPONSE);
-                }
-            }
-            break;
-        }
-        tail_retries = 0;
-
-        let write_len = if let Some(cl) = content_length {
-            let remaining = cl.saturating_sub(body_received) as usize;
-            n.min(remaining)
-        } else {
-            n
-        };
-
-        if write_len > 0 {
-            if !buffer_file_write(fd, &mut file_buf, &recv_buf[..write_len]) {
-                return Err(ERR_FILE_WRITE);
-            }
-            received = received.saturating_add(write_len as u32);
-            body_received = body_received.saturating_add(write_len as u32);
-        }
-
-        let done = content_length
-            .map(|cl| body_received >= cl)
-            .unwrap_or(false);
-        report_file_progress(received, total, &mut reported, done);
-    }
-
-    if !flush_file_buffer(fd, &mut file_buf) {
-        return Err(ERR_FILE_WRITE);
-    }
-
-    if let Some(cl) = content_length {
-        if body_received < cl {
-            return Err(ERR_NO_RESPONSE);
-        }
-    }
-
-    report_file_progress(received, total, &mut reported, true);
-    Ok(received)
-}
-
-/// Read a Content-Length or connection-close body and discard it.
-fn read_body_drain(
-    conn: &Connection,
-    initial: &[u8],
-    content_length: Option<u32>,
-    is_https: bool,
-) -> Result<u32, u32> {
-    let total = content_length.unwrap_or(0);
-    let mut received = 0u32;
-    let mut reported = 0u32;
-
-    if !initial.is_empty() {
-        let initial_len = if let Some(cl) = content_length {
-            initial.len().min(cl as usize)
-        } else {
-            initial.len()
-        };
-        received = initial_len as u32;
-    }
-
-    report_drain_progress(received, total, &mut reported, false);
-
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-    // Retry up to ~30s of patience past recv_some's own 3x3s patience.
-    // The body-tail of a slow HTTP server (or a TCP path with reordering)
-    // can stall for several seconds while the kernel waits for the final
-    // segments — speedtest at 99% is a textbook case of this.
-    const MAX_TAIL_RETRIES: u32 = 10;
-    let mut tail_retries: u32 = 0;
-
-    loop {
-        if let Some(cl) = content_length {
-            if received >= cl {
-                return Ok(received);
-            }
-        }
-
-        let n = recv_some(conn, &mut recv_buf, is_https);
-        if n == 0 {
-            if let Some(cl) = content_length {
-                if received < cl && tail_retries < MAX_TAIL_RETRIES {
-                    // Connection still alive (recv_some checks liveness
-                    // and only returns 0 on EOF/error or after exhausting
-                    // its own retries). For body-incomplete cases, give
-                    // the peer more time before declaring a hard failure.
-                    let avail = syscall::tcp_recv_available(conn.sock);
-                    if avail == u32::MAX || avail == u32::MAX - 1 {
-                        return Err(ERR_NO_RESPONSE);
-                    }
-                    tail_retries += 1;
-                    syscall::sleep(100);
-                    continue;
-                }
-                if received < cl {
-                    return Err(ERR_NO_RESPONSE);
-                }
-            }
-            return Ok(received);
-        }
-        tail_retries = 0;
-
-        let read_len = if let Some(cl) = content_length {
-            let remaining = cl.saturating_sub(received) as usize;
-            n.min(remaining)
-        } else {
-            n
-        };
-
-        received = received.saturating_add(read_len as u32);
-
-        let done = content_length.map(|cl| received >= cl).unwrap_or(false);
-        report_drain_progress(received, total, &mut reported, done);
-    }
-}
-
-/// Read a chunked transfer-encoded body.
-///
-/// `recv_some` already handles transient TCP failures with internal retries
-/// and connection-liveness checks. If it still returns 0 mid-stream, the
-/// peer is gone for good — no point spinning here.
-fn read_chunked_body(conn: &Connection, initial: &[u8], is_https: bool) -> Result<Vec<u8>, u32> {
-    let mut buf: Vec<u8> = Vec::with_capacity(RECV_BUF_SIZE * 4);
-    buf.extend_from_slice(initial);
-    let mut cursor: usize = 0;
-    let mut body: Vec<u8> = Vec::with_capacity(65536);
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-
-    loop {
-        // Find chunk size line
-        let chunk_size;
-        loop {
-            if let Some(crlf) = find_crlf(&buf[cursor..]) {
-                let size_str = core::str::from_utf8(&buf[cursor..cursor + crlf]).unwrap_or("0");
-                let hex_str = match size_str.find(';') {
-                    Some(i) => &size_str[..i],
-                    None => size_str,
-                };
-                chunk_size = parse_hex(hex_str.trim());
-                cursor += crlf + 2;
-                break;
-            }
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-
-        if chunk_size == 0 {
-            break;
-        }
-
-        // Read chunk data
-        while buf.len() - cursor < chunk_size {
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-
-        let available = (buf.len() - cursor).min(chunk_size);
-        body.extend_from_slice(&buf[cursor..cursor + available]);
-        cursor += available;
-
-        unsafe {
-            if let Some(cb) = PROGRESS_CB {
-                cb(body.len() as u32, 0, PROGRESS_UD);
-            }
-        }
-
-        // Skip trailing CRLF
-        while buf.len() - cursor < 2 {
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-        if buf[cursor] == b'\r' && buf[cursor + 1] == b'\n' {
-            cursor += 2;
-        }
-
-        if cursor > 65536 {
-            buf.drain(..cursor);
-            cursor = 0;
-        }
-    }
-
-    Ok(body)
-}
-
-/// Stream a chunked transfer-encoded body directly to a file.
-fn read_chunked_body_to_file(
-    conn: &Connection,
-    fd: u32,
-    initial: &[u8],
-    is_https: bool,
-    initial_received: u32,
-) -> Result<u32, u32> {
-    let mut buf: Vec<u8> = Vec::with_capacity(RECV_BUF_SIZE * 4);
-    buf.extend_from_slice(initial);
-    let mut cursor: usize = 0;
-    let mut received = initial_received;
-    let mut reported = initial_received;
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-    let mut file_buf: Vec<u8> = Vec::with_capacity(FILE_WRITE_BUF_SIZE);
-
-    loop {
-        let chunk_size;
-        loop {
-            if let Some(crlf) = find_crlf(&buf[cursor..]) {
-                let size_str = core::str::from_utf8(&buf[cursor..cursor + crlf]).unwrap_or("0");
-                let hex_str = match size_str.find(';') {
-                    Some(i) => &size_str[..i],
-                    None => size_str,
-                };
-                chunk_size = parse_hex(hex_str.trim());
-                cursor += crlf + 2;
-                break;
-            }
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-
-        if chunk_size == 0 {
-            break;
-        }
-
-        while buf.len() - cursor < chunk_size {
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-
-        let available = (buf.len() - cursor).min(chunk_size);
-        if available > 0 {
-            if !buffer_file_write(fd, &mut file_buf, &buf[cursor..cursor + available]) {
-                return Err(ERR_FILE_WRITE);
-            }
-            received = received.saturating_add(available as u32);
-        }
-        cursor += available;
-
-        report_file_progress(received, 0, &mut reported, false);
-
-        while buf.len() - cursor < 2 {
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-        if buf[cursor] == b'\r' && buf[cursor + 1] == b'\n' {
-            cursor += 2;
-        }
-
-        if cursor > 65536 {
-            buf.drain(..cursor);
-            cursor = 0;
-        }
-    }
-
-    if !flush_file_buffer(fd, &mut file_buf) {
-        return Err(ERR_FILE_WRITE);
-    }
-
-    report_file_progress(received, 0, &mut reported, true);
-    Ok(received)
-}
-
-/// Read a chunked transfer-encoded body and discard it.
-fn read_chunked_body_drain(conn: &Connection, initial: &[u8], is_https: bool) -> Result<u32, u32> {
-    let mut buf: Vec<u8> = Vec::with_capacity(RECV_BUF_SIZE * 4);
-    buf.extend_from_slice(initial);
-    let mut cursor: usize = 0;
-    let mut received = 0u32;
-    let mut reported = 0u32;
-    let mut recv_buf = [0u8; RECV_BUF_SIZE];
-
-    loop {
-        let chunk_size;
-        loop {
-            if let Some(crlf) = find_crlf(&buf[cursor..]) {
-                let size_str = core::str::from_utf8(&buf[cursor..cursor + crlf]).unwrap_or("0");
-                let hex_str = match size_str.find(';') {
-                    Some(i) => &size_str[..i],
-                    None => size_str,
-                };
-                chunk_size = parse_hex(hex_str.trim());
-                cursor += crlf + 2;
-                break;
-            }
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-
-        if chunk_size == 0 {
-            break;
-        }
-
-        while buf.len() - cursor < chunk_size {
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-
-        let available = (buf.len() - cursor).min(chunk_size);
-        received = received.saturating_add(available as u32);
-        cursor += available;
-
-        report_drain_progress(received, 0, &mut reported, false);
-
-        while buf.len() - cursor < 2 {
-            let n = recv_some(conn, &mut recv_buf, is_https);
-            if n == 0 {
-                return Err(ERR_NO_RESPONSE);
-            }
-            buf.extend_from_slice(&recv_buf[..n]);
-        }
-        if buf[cursor] == b'\r' && buf[cursor + 1] == b'\n' {
-            cursor += 2;
-        }
-
-        if cursor > 65536 {
-            buf.drain(..cursor);
-            cursor = 0;
-        }
-    }
-
-    report_drain_progress(received, 0, &mut reported, true);
-    Ok(received)
-}
-
-// ── Header parsing helpers ──────────────────────────────────────────────────
-
-/// Find the end of HTTP headers (\r\n\r\n) in raw bytes.
-fn find_header_end_bytes(data: &[u8]) -> Option<usize> {
-    if data.len() < 4 {
-        return None;
-    }
-    for i in 0..data.len() - 3 {
-        if data[i] == b'\r' && data[i + 1] == b'\n' && data[i + 2] == b'\r' && data[i + 3] == b'\n'
-        {
-            return Some(i + 4);
-        }
-    }
-    None
-}
-
-/// Parse the HTTP status line (e.g. "HTTP/1.1 200 OK").
-fn parse_status_line(header: &str) -> (u16, &str) {
-    let first_line = match header.find('\r') {
-        Some(i) => &header[..i],
-        None => match header.find('\n') {
-            Some(i) => &header[..i],
-            None => header,
-        },
-    };
-    let mut parts = first_line.splitn(3, ' ');
-    let _version = parts.next().unwrap_or("");
-    let code_str = parts.next().unwrap_or("0");
-    let reason = parts.next().unwrap_or("Unknown");
-    let code = crate::url::parse_u16(&code_str[..code_str.len().min(3)]).unwrap_or(0);
-    (code, reason)
-}
-
-/// Parse Content-Length header value.
-fn parse_content_length(headers: &str) -> Option<u32> {
-    let val = find_header_value(headers, "content-length")?;
-    parse_u32(val)
-}
-
-/// Check if an HTTP status code indicates a redirect.
-fn is_redirect(status: u16) -> bool {
-    matches!(status, 301 | 302 | 303 | 307 | 308)
-}
-
-/// Find \r\n in a byte slice.
-fn find_crlf(data: &[u8]) -> Option<usize> {
-    if data.len() < 2 {
-        return None;
-    }
-    for i in 0..data.len() - 1 {
-        if data[i] == b'\r' && data[i + 1] == b'\n' {
-            return Some(i);
-        }
-    }
-    None
-}
-
-/// Decompress body based on Content-Encoding header.
-fn decompress_body(raw: Vec<u8>, content_encoding: &Option<String>) -> Vec<u8> {
-    if let Some(ref enc) = content_encoding {
-        let enc_bytes = enc.as_bytes();
-        if contains_ignore_case(enc_bytes, b"gzip") {
-            if let Some(decoded) = deflate::decompress_gzip(&raw) {
-                return decoded;
-            }
-        } else if contains_ignore_case(enc_bytes, b"deflate") {
-            if let Some(decoded) =
-                deflate::decompress_zlib(&raw).or_else(|| deflate::decompress_deflate(&raw))
-            {
-                return decoded;
-            }
-        }
-    }
-    raw
-}
-
-/// Case-insensitive contains check for byte slices.
-fn contains_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.len() > haystack.len() {
-        return false;
-    }
-    for i in 0..=haystack.len() - needle.len() {
-        let mut matched = true;
-        for j in 0..needle.len() {
-            if crate::url::ascii_lower(haystack[i + j]) != crate::url::ascii_lower(needle[j]) {
-                matched = false;
-                break;
-            }
-        }
-        if matched {
-            return true;
-        }
-    }
-    false
 }
 
 // ── File I/O helpers ────────────────────────────────────────────────────────
@@ -1775,28 +971,4 @@ fn flush_file_buffer(fd: u32, file_buf: &mut Vec<u8>) -> bool {
     let ok = write_all(fd, file_buf);
     file_buf.clear();
     ok
-}
-
-fn report_file_progress(received: u32, total: u32, reported: &mut u32, force: bool) {
-    if !force && received.saturating_sub(*reported) < FILE_PROGRESS_STEP {
-        return;
-    }
-    unsafe {
-        if let Some(cb) = PROGRESS_CB {
-            cb(received, total, PROGRESS_UD);
-        }
-    }
-    *reported = received;
-}
-
-fn report_drain_progress(received: u32, total: u32, reported: &mut u32, force: bool) {
-    if !force && received.saturating_sub(*reported) < DRAIN_PROGRESS_STEP {
-        return;
-    }
-    unsafe {
-        if let Some(cb) = PROGRESS_CB {
-            cb(received, total, PROGRESS_UD);
-        }
-    }
-    *reported = received;
 }

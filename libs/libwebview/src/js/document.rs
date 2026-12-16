@@ -22,6 +22,7 @@ use super::{
 };
 
 pub fn populate_document_prototype(proto: &JsValue) {
+    proto.set_property("getElementsByName".into(), native_fn("getElementsByName", doc_get_elements_by_name));
     proto.set_property(
         String::from("querySelector"),
         native_fn("querySelector", doc_query_selector),
@@ -49,6 +50,38 @@ pub fn populate_document_prototype(proto: &JsValue) {
     proto.set_property(
         String::from("createElementNS"),
         native_fn("createElementNS", doc_create_element_ns),
+    );
+    // ── Native methods ──
+    proto.set_property("elementFromPoint".into(), native_fn("elementFromPoint", doc_element_from_point));
+    proto.set_property("getSelection".into(), native_fn("getSelection", super::selection::get_selection));
+    proto.set_property("hasFocus".into(), native_fn("hasFocus", |vm, _| {
+        JsValue::Bool(!vm.current_this.get_property("hidden").to_boolean())
+    }));
+    proto.set_property(
+        String::from("createTextNode"),
+        native_fn("createTextNode", doc_create_text_node),
+    );
+    proto.set_property("importNode".into(),native_fn("importNode",element::components::import_node));
+    proto.set_property(
+        String::from("createDocumentFragment"),
+        native_fn("createDocumentFragment", doc_create_document_fragment),
+    );
+    proto.set_property(
+        String::from("createComment"),
+        native_fn("createComment", doc_create_comment),
+    );
+    proto.set_property(
+        String::from("createEvent"),
+        native_fn("createEvent", doc_create_event),
+    );
+    // createTreeWalker / createRange stubs (used by React hydration).
+    proto.set_property(
+        String::from("createTreeWalker"),
+        native_fn("createTreeWalker", doc_create_tree_walker),
+    );
+    proto.set_property(
+        String::from("createRange"),
+        native_fn("createRange", super::selection::create_range),
     );
     proto.set_property(String::from("write"), native_fn("write", doc_write));
     proto.set_property(String::from("writeln"), native_fn("writeln", doc_writeln));
@@ -156,10 +189,8 @@ fn doc_property_hook(_data: *mut u8, key: &str, value: &libjs::JsValue) {
         return;
     }
     let mutations = unsafe {
-        if super::MUTATION_TARGET.is_null() {
-            return;
-        }
-        &mut *super::MUTATION_TARGET
+        let Some(target) = super::hook_target() else { return };
+        &mut (*target).mutations
     };
     mutations.push(DomMutation::SetCookie {
         value: value.to_js_string(),
@@ -178,36 +209,85 @@ fn queue_navigation(vm: &mut Vm, url: String, replace: bool) -> JsValue {
     JsValue::Undefined
 }
 
+fn navigate_location(vm: &mut Vm, raw: String, replace: bool) -> JsValue {
+    // Hash routers often initialize by replacing the current fragment.
+    // Re-fetching this URL destroys the app that just mounted and can make
+    // asset URLs resolve against the fragment rather than the path.
+    let location = vm.get_global("window").get_property("location");
+    let current = location.get_property("href").to_js_string();
+    let base = current.split('#').next().unwrap_or("");
+    let url = if raw.starts_with('#') {
+        alloc::format!("{base}{raw}")
+    } else {
+        raw
+    };
+    if url.split('#').next() == Some(base) && (url.contains('#') || current.contains('#')) {
+        if current == url {
+            return JsValue::Undefined;
+        }
+        super::window::update_location_object(&location, &url);
+        vm.get_global("document").set_property("URL".into(), JsValue::String(url.clone()));
+        if let Some(bridge) = get_bridge(vm) {
+            let id = bridge.next_timer_id;
+            bridge.next_timer_id += 1;
+            super::push_pending_timer(&mut bridge.timers, super::PendingTimer {
+                id,
+                callback: native_fn("hashchange", deliver_hashchange),
+                this_arg: JsValue::Undefined,
+                args: alloc::vec![JsValue::String(current), JsValue::String(url)],
+                delay_ms: 0,
+                elapsed_ms: 0,
+                repeat: false,
+                is_raf: false,
+            });
+        }
+        return JsValue::Undefined;
+    }
+    queue_navigation(vm, url, replace)
+}
+
+fn deliver_hashchange(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let win = vm.get_global("window");
+    let evt = JsValue::new_object();
+    evt.set_property("type".into(), JsValue::String("hashchange".into()));
+    evt.set_property("target".into(), win.clone());
+    evt.set_property("currentTarget".into(), win.clone());
+    evt.set_property("oldURL".into(), args[0].clone());
+    evt.set_property("newURL".into(), args[1].clone());
+    let listeners = element::synthetic_event_callbacks(vm, usize::MAX, "hashchange", None);
+    super::call_event_listener(vm, &win.get_property("onhashchange"), &evt, &win);
+    for listener in listeners {
+        super::call_event_listener(vm, &listener, &evt, &win);
+    }
+    JsValue::Undefined
+}
+
+fn location_set_hash(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let current = vm.current_this.get_property("href").to_js_string();
+    let base = current.split('#').next().unwrap_or("");
+    let raw = arg_string(args, 0);
+    if raw.is_empty() {
+        if base == current {
+            return JsValue::Undefined;
+        }
+        navigate_location(vm, String::from(base), false)
+    } else {
+        let hash = raw.strip_prefix('#').unwrap_or(&raw);
+        navigate_location(vm, alloc::format!("{base}#{hash}"), false)
+    }
+}
+
 fn location_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    queue_navigation(vm, arg_string(args, 0), false)
+    navigate_location(vm, arg_string(args, 0), false)
 }
 
 fn location_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    queue_navigation(vm, arg_string(args, 0), true)
+    navigate_location(vm, arg_string(args, 0), true)
 }
 
 fn location_reload(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let href = vm.current_this.get_property("href").to_js_string();
     queue_navigation(vm, href, true)
-}
-
-fn location_property_hook(_data: *mut u8, key: &str, value: &libjs::JsValue) {
-    if key != "href" {
-        return;
-    }
-    let pending = unsafe {
-        if super::NAVIGATION_TARGET.is_null() {
-            return;
-        }
-        &mut *super::NAVIGATION_TARGET
-    };
-    let url = value.to_js_string();
-    if !url.is_empty() && url != "undefined" {
-        pending.push(PendingNavigationRequest {
-            url,
-            replace: false,
-        });
-    }
 }
 
 /// Create the native `document` host object.
@@ -238,6 +318,47 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     obj.set(String::from("nodeValue"), JsValue::Null);
     obj.set(String::from("ownerDocument"), JsValue::Null);
     obj.set(String::from("title"), JsValue::String(title));
+    obj.set(String::from("parentNode"), JsValue::Null);
+    obj.set(String::from("parentElement"), JsValue::Null);
+    obj.set(String::from("childElementCount"), JsValue::Number(1.0));
+    let doctype = if dom.has_doctype {
+        let mut node = JsObject::new();
+        node.set("nodeName".into(), JsValue::String("html".into()));
+        node.set("name".into(), JsValue::String("html".into()));
+        node.set("nodeType".into(), JsValue::Number(10.));
+        node.set("nodeValue".into(), JsValue::Null);
+        node.set("previousSibling".into(), JsValue::Null);
+        for key in ["ownerDocument", "parentNode"] {
+            node.properties.insert(key.into(), Property::accessor(
+                Some(native_fn("get document", |vm, _| vm.get_global("document"))), None));
+        }
+        node.properties.insert("nextSibling".into(), Property::accessor(
+            Some(native_fn("get nextSibling", doc_get_document_element)), None));
+        JsValue::Object(Rc::new(RefCell::new(node)))
+    } else { JsValue::Null };
+    obj.set("doctype".into(), doctype.clone());
+    if dom.has_doctype {
+        obj.set("firstChild".into(), doctype);
+    } else {
+        obj.properties.insert("firstChild".into(), Property::accessor(
+            Some(native_fn("get firstChild", doc_get_document_element)), None));
+    }
+    for key in ["lastChild", "firstElementChild", "lastElementChild"] {
+        obj.properties.insert(key.into(), Property::accessor(
+            Some(native_fn("get root", doc_get_document_element)), None));
+    }
+    for key in ["children", "childNodes"] {
+        obj.properties.insert(key.into(), Property::accessor(
+            Some(native_fn("get document children", |vm, _| {
+                let mut children = Vec::new();
+                if vm.current_property_name == "childNodes" {
+                    let doctype = vm.current_this.get_property("doctype");
+                    if !doctype.is_null() { children.push(doctype); }
+                }
+                children.push(doc_get_document_element(vm, &[]));
+                make_array(children)
+            })), None));
+    }
     obj.properties.insert(
         String::from("documentElement"),
         Property::accessor(
@@ -283,14 +404,12 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
 
     // location sub-object — all fields populated from the current URL.
     let loc = JsValue::new_object();
-    loc.set_property(String::from("href"), JsValue::String(href));
     loc.set_property(String::from("hostname"), JsValue::String(hostname));
     loc.set_property(String::from("host"), JsValue::String(host));
     loc.set_property(String::from("port"), JsValue::String(port));
     loc.set_property(String::from("pathname"), JsValue::String(pathname));
     loc.set_property(String::from("protocol"), JsValue::String(protocol));
     loc.set_property(String::from("search"), JsValue::String(search));
-    loc.set_property(String::from("hash"), JsValue::String(hash));
     loc.set_property(String::from("origin"), JsValue::String(origin));
     loc.set_property(String::from("assign"), native_fn("assign", location_assign));
     loc.set_property(
@@ -300,8 +419,20 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     loc.set_property(String::from("reload"), native_fn("reload", location_reload));
     if let JsValue::Object(o) = &loc {
         let mut borrowed = o.borrow_mut();
-        borrowed.set_hook = Some(location_property_hook);
-        borrowed.set_hook_data = core::ptr::null_mut();
+        // Native URL resolution reads the data slot directly. JavaScript
+        // assignment goes through the setter to handle fragment navigation.
+        let mut href_prop = Property::accessor(
+            Some(native_fn("get href", |vm, _| vm.current_this.get_property("href"))),
+            Some(native_fn("set href", location_assign)),
+        );
+        href_prop.value = JsValue::String(href);
+        borrowed.properties.insert("href".into(), href_prop);
+        let mut hash_prop = Property::accessor(
+            Some(native_fn("get hash", |vm, _| vm.current_this.get_property("hash"))),
+            Some(native_fn("set hash", location_set_hash)),
+        );
+        hash_prop.value = JsValue::String(hash);
+        borrowed.properties.insert("hash".into(), hash_prop);
     }
     obj.set(String::from("location"), loc);
 
@@ -313,55 +444,10 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     );
     impl_obj.set_property(
         String::from("createHTMLDocument"),
-        native_fn("createHTMLDocument", |vm, _| vm.get_global("document")),
+        native_fn("createHTMLDocument", element::parsed::create_html_document),
     );
     obj.set(String::from("implementation"), impl_obj);
 
-    // ── Native methods ──
-    obj.set(
-        String::from("getElementById"),
-        native_fn("getElementById", doc_get_element_by_id),
-    );
-    obj.set(
-        String::from("getElementsByTagName"),
-        native_fn("getElementsByTagName", doc_get_elements_by_tag_name),
-    );
-    obj.set(
-        String::from("getElementsByClassName"),
-        native_fn("getElementsByClassName", doc_get_elements_by_class_name),
-    );
-    obj.set(
-        String::from("querySelector"),
-        native_fn("querySelector", doc_query_selector),
-    );
-    obj.set(
-        String::from("querySelectorAll"),
-        native_fn("querySelectorAll", doc_query_selector_all),
-    );
-    obj.set(
-        String::from("createElement"),
-        native_fn("createElement", doc_create_element),
-    );
-    obj.set(
-        String::from("createElementNS"),
-        native_fn("createElementNS", doc_create_element_ns),
-    );
-    obj.set(
-        String::from("createTextNode"),
-        native_fn("createTextNode", doc_create_text_node),
-    );
-    obj.set(
-        String::from("createDocumentFragment"),
-        native_fn("createDocumentFragment", doc_create_document_fragment),
-    );
-    obj.set(
-        String::from("createComment"),
-        native_fn("createComment", doc_create_comment),
-    );
-    obj.set(
-        String::from("createEvent"),
-        native_fn("createEvent", doc_create_event),
-    );
     obj.set(
         String::from("addEventListener"),
         native_fn("addEventListener", doc_add_event_listener),
@@ -378,9 +464,6 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("dispatchEvent"),
         native_fn("dispatchEvent", |_, _| JsValue::Bool(true)),
     );
-    obj.set(String::from("write"), native_fn("write", doc_write));
-    obj.set(String::from("writeln"), native_fn("writeln", doc_writeln));
-
     // W3C DOM: activeElement defaults to <body>.
     obj.properties.insert(
         String::from("activeElement"),
@@ -388,15 +471,6 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
             Some(native_fn("get activeElement", doc_get_active_element)),
             None,
         ),
-    );
-    // createTreeWalker / createRange stubs (used by React hydration).
-    obj.set(
-        String::from("createTreeWalker"),
-        native_fn("createTreeWalker", doc_create_tree_walker),
-    );
-    obj.set(
-        String::from("createRange"),
-        native_fn("createRange", doc_create_range),
     );
     // hidden (used by some React checks).
     obj.set(String::from("hidden"), JsValue::Bool(false));
@@ -409,7 +483,9 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     obj.set_hook = Some(doc_property_hook);
     obj.set_hook_data = core::ptr::null_mut();
 
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    let document = JsValue::Object(Rc::new(RefCell::new(obj)));
+    element::install_event_handler_accessors_value(&document);
+    document
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -495,75 +571,65 @@ fn doc_get_head(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn doc_get_active_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    doc_get_body(vm, &[])
+    let active = super::element::components::retarget_focus(vm, None);
+    if active.is_null() { doc_get_body(vm, &[]) } else { active }
 }
 
+mod query;
+use query::Query;
+
 fn doc_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let id = arg_string(args, 0);
-    if id.is_empty() {
-        return JsValue::Null;
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        for (i, node) in dom.nodes.iter().enumerate() {
-            if let NodeType::Element { attrs, .. } = &node.node_type {
-                if attrs.iter().any(|a| a.name == "id" && a.value == id) {
-                    return element::make_element(vm, i as i64);
-                }
-            }
-        }
-    }
-    JsValue::Null
+    Query::Id(&arg_string(args, 0)).document(vm, false)
 }
 
 fn doc_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let tag_name = arg_string(args, 0).to_ascii_uppercase();
-    let mut ids = Vec::new();
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let target = Tag::from_str(&tag_name);
-        for (i, node) in dom.nodes.iter().enumerate() {
-            if let NodeType::Element { tag, .. } = &node.node_type {
-                if *tag == target || tag_name == "*" {
-                    ids.push(i as i64);
-                }
-            }
-        }
-    }
-    let results: Vec<JsValue> = ids
-        .iter()
-        .map(|&id| element::make_element(vm, id))
-        .collect();
-    make_array(results)
+    Query::Tag(&arg_string(args, 0)).document(vm, true)
 }
 
 fn doc_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let class_name = arg_string(args, 0);
-    if class_name.is_empty() {
-        return make_array(Vec::new());
+    Query::Classes(&arg_string(args, 0)).document(vm, true)
+}
+
+fn doc_get_elements_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    Query::Name(&arg_string(args, 0)).document(vm, true)
+}
+
+/// Hit-test the most recent layout snapshot without touching UI-owned layout
+/// boxes on the JS thread. Descendants win over parents in document order.
+fn doc_element_from_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let win = vm.get_global("window");
+    let width = win.get_property("innerWidth").to_number();
+    let height = win.get_property("innerHeight").to_number();
+    let x = args.first().map_or(f64::NAN, JsValue::to_number);
+    let y = args.get(1).map_or(f64::NAN, JsValue::to_number);
+    if !(0.0 <= x && x < width && 0.0 <= y && y < height) {
+        return JsValue::Null;
     }
-    let mut ids = Vec::new();
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        for (i, node) in dom.nodes.iter().enumerate() {
-            if let NodeType::Element { attrs, .. } = &node.node_type {
-                if attrs.iter().any(|a| {
-                    a.name == "class" && a.value.split_whitespace().any(|c| c == class_name)
-                }) {
-                    ids.push(i as i64);
-                }
-            }
+    let x = (x + win.get_property("scrollX").to_number()) as i32;
+    let y = (y + win.get_property("scrollY").to_number()) as i32;
+    let Some(bridge) = get_bridge(vm) else { return JsValue::Null };
+    let dom = bridge.dom();
+    let mut hit = None;
+    for id in selector::document_order(dom) {
+        if dom.tag(id).is_none() {
+            continue;
+        }
+        let Some(Some([left,top,w,h])) = bridge.geometry.get(id).copied() else { continue };
+        if left <= x && x < left.saturating_add(w) && top <= y && y < top.saturating_add(h) {
+            hit = Some(id);
         }
     }
-    let results: Vec<JsValue> = ids
-        .iter()
-        .map(|&id| element::make_element(vm, id))
-        .collect();
-    make_array(results)
+    match hit {
+        Some(id) => element::make_element(vm, id as i64),
+        None => vm.current_this.get_property("documentElement"),
+    }
 }
 
 fn doc_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
+    if let Some(query) = Query::simple(&sel) {
+        return query.document(vm, false);
+    }
     if sel.is_empty() {
         return JsValue::Null;
     }
@@ -578,6 +644,9 @@ fn doc_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
+    if let Some(query) = Query::simple(&sel) {
+        return query.document(vm, true);
+    }
     if sel.is_empty() {
         return make_array(Vec::new());
     }
@@ -621,7 +690,14 @@ fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         -1
     };
-    element::make_element(vm, virtual_id)
+    let node=element::make_element(vm,virtual_id);
+    if tag == "SCRIPT" {
+        // Only a freshly created script is eligible. Parser-created
+        // scripts and inert markup from innerHTML never enter this path.
+        node.set_hidden_property("__freshScript".into(), JsValue::Bool(true));
+    }
+    element::components::upgrade(vm,&node,&tag);
+    node
 }
 
 /// `document.createElementNS(namespaceURI, qualifiedName)` — W3C DOM §4.5.
@@ -688,10 +764,14 @@ fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set(String::from("previousSibling"), JsValue::Null);
     obj.set_hook = Some(dom_property_hook);
     obj.set_hook_data = virtual_id as usize as *mut u8;
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    let wrapper = JsValue::Object(Rc::new(RefCell::new(obj)));
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.element_wrappers.insert(virtual_id, wrapper.clone());
+    }
+    wrapper
 }
 
-fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+pub(super) fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let mut obj = JsObject::new();
     if let JsValue::Function(func) = vm.get_global("DocumentFragment") {
         obj.prototype = func.borrow().prototype.clone();
@@ -754,15 +834,19 @@ fn doc_create_document_fragment(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
-fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let text = arg_string(args, 0);
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
-        // Comment nodes are invisible but serve as DOM anchors for React
-        bridge.mutations.push(DomMutation::CreateTextNode {
-            virtual_id: id,
-            text: String::new(),
+        bridge.virtual_nodes.push(super::VirtualNode {
+            id,
+            tag: String::from("#comment"),
+            attrs: Vec::new(),
+            text_content: text.clone(),
+            child_ids: Vec::new(),
+            parent_id: None,
         });
+        bridge.mutations.push(DomMutation::CreateComment { virtual_id: id, text: text.clone() });
         id
     } else {
         -9999
@@ -778,6 +862,7 @@ fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::String(String::from("#comment")),
     );
     obj.set(String::from("textContent"), JsValue::String(text.clone()));
+    obj.set(String::from("nodeValue"), JsValue::String(text.clone()));
     obj.set(String::from("data"), JsValue::String(text));
     obj.set(String::from("ownerDocument"), vm.get_global("document"));
     obj.set(String::from("parentNode"), JsValue::Null);
@@ -785,7 +870,11 @@ fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set(String::from("previousSibling"), JsValue::Null);
     obj.set_hook = Some(dom_property_hook);
     obj.set_hook_data = virtual_id as usize as *mut u8;
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    let wrapper = JsValue::Object(Rc::new(RefCell::new(obj)));
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.element_wrappers.insert(virtual_id, wrapper.clone());
+    }
+    wrapper
 }
 
 fn doc_create_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -903,22 +992,6 @@ fn doc_create_tree_walker(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .get(1)
         .map(|v| v.to_number() as u32)
         .unwrap_or(0xFFFFFFFF);
-    let root_id = super::element::extract_node_id_pub(&root);
-
-    // Pre-build a flat list of all matching descendant node_ids in document order.
-    let mut node_ids: Vec<i64> = Vec::new();
-    if root_id >= 0 {
-        if let Some(bridge) = get_bridge(vm) {
-            let dom = bridge.dom();
-            collect_tree_nodes(dom, root_id as usize, what_to_show, &mut node_ids);
-        }
-    }
-
-    // Store as a JS array of numbers for the walker methods to iterate.
-    let ids_arr: Vec<JsValue> = node_ids
-        .iter()
-        .map(|&id| JsValue::Number(id as f64))
-        .collect();
     let walker = JsValue::new_object();
     walker.set_property(String::from("root"), root.clone());
     walker.set_property(String::from("currentNode"), root);
@@ -926,12 +999,13 @@ fn doc_create_tree_walker(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         String::from("whatToShow"),
         JsValue::Number(what_to_show as f64),
     );
-    walker.set_property(String::from("__ids"), JsValue::new_array(ids_arr));
+    walker.set_hidden_property(String::from("__ids"), JsValue::new_array(Vec::new()));
     walker.set_property(String::from("__pos"), JsValue::Number(-1.0));
 
     walker.set_property(
         String::from("nextNode"),
         native_fn("nextNode", |vm, _| {
+            walker_rebase(vm);
             let pos = vm.current_this.get_property("__pos").to_number() as i64;
             let ids = vm.current_this.get_property("__ids");
             let next_pos = pos + 1;
@@ -942,6 +1016,7 @@ fn doc_create_tree_walker(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                         .set_property(String::from("__pos"), JsValue::Number(next_pos as f64));
                     let nid = a.elements[&(next_pos as usize)].to_number() as i64;
                     let el = super::element::make_element(vm, nid);
+                    vm.current_this.set_hidden_property("__cursor".into(), el.clone());
                     vm.current_this
                         .set_property(String::from("currentNode"), el.clone());
                     return el;
@@ -954,6 +1029,7 @@ fn doc_create_tree_walker(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     walker.set_property(
         String::from("previousNode"),
         native_fn("previousNode", |vm, _| {
+            walker_rebase(vm);
             let pos = vm.current_this.get_property("__pos").to_number() as i64;
             let ids = vm.current_this.get_property("__ids");
             let prev_pos = pos - 1;
@@ -965,6 +1041,7 @@ fn doc_create_tree_walker(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                             .set_property(String::from("__pos"), JsValue::Number(prev_pos as f64));
                         let nid = a.elements[&(prev_pos as usize)].to_number() as i64;
                         let el = super::element::make_element(vm, nid);
+                        vm.current_this.set_hidden_property("__cursor".into(), el.clone());
                         vm.current_this
                             .set_property(String::from("currentNode"), el.clone());
                         return el;
@@ -991,93 +1068,53 @@ fn doc_create_tree_walker(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     walker
 }
 
-/// Collect all node IDs matching `what_to_show` in document order (pre-order DFS).
-fn collect_tree_nodes(
-    dom: &crate::dom::Dom,
-    node_id: usize,
-    what_to_show: u32,
-    out: &mut Vec<i64>,
-) {
-    if let Some(node) = dom.nodes.get(node_id) {
-        let include = match &node.node_type {
-            crate::dom::NodeType::Element { .. } => (what_to_show & 0x1) != 0,
-            crate::dom::NodeType::Text(_) => (what_to_show & 0x4) != 0,
-            _ => (what_to_show & 0xFFFFFFFF) == 0xFFFFFFFF,
-        };
-        if include {
-            out.push(node_id as i64);
+/// A walker can be reused by setting currentNode to a template fragment or
+/// its clone. Resolve its descendants on demand, in document order, and skip
+/// the root itself. Real nodes use the DOM arena without allocating wrappers.
+fn walker_rebase(vm: &mut Vm) {
+    let walker = vm.current_this.clone();
+    let current = walker.get_property("currentNode");
+    if walker.get_property("__cursor").strict_eq(&current) {
+        return;
+    }
+    let mask = walker.get_property("whatToShow").to_number() as u32;
+    let root = super::element::extract_node_id_pub(&current);
+    let mut ids = Vec::new();
+    if root >= 0 {
+        if let Some(bridge) = get_bridge(vm) {
+            let dom = bridge.dom();
+            for id in super::selector::tree_order(dom, root as usize, false).skip(1) {
+                let show = if dom.tag(id).is_some() { 1 } else { 4 };
+                if mask & show != 0 {
+                    ids.push(JsValue::Number(id as f64));
+                }
+            }
         }
-        for &child_id in &node.children {
-            collect_tree_nodes(dom, child_id, what_to_show, out);
+    } else {
+        let mut pending = Vec::new();
+        super::element::ensure_children(vm, &current);
+        if let JsValue::Array(a) = current.get_property("childNodes") {
+            pending.extend(a.borrow().elements.values().rev().cloned());
+        }
+        let mut seen = alloc::collections::BTreeSet::new();
+        while let Some(node) = pending.pop() {
+            let id = super::element::extract_node_id_pub(&node);
+            if id == -9999 || !seen.insert(id) {
+                continue;
+            }
+            let kind = node.get_property("nodeType").to_number() as u32;
+            if (1..=32).contains(&kind) && mask & (1 << (kind - 1)) != 0 {
+                ids.push(JsValue::Number(id as f64));
+            }
+            super::element::ensure_children(vm, &node);
+            if let JsValue::Array(a) = node.get_property("childNodes") {
+                pending.extend(a.borrow().elements.values().rev().cloned());
+            }
         }
     }
-}
-
-/// createRange stub — returns a minimal Range object.
-fn doc_create_range(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let range = JsValue::new_object();
-    range.set_property(String::from("startContainer"), JsValue::Null);
-    range.set_property(String::from("startOffset"), JsValue::Number(0.0));
-    range.set_property(String::from("endContainer"), JsValue::Null);
-    range.set_property(String::from("endOffset"), JsValue::Number(0.0));
-    range.set_property(String::from("collapsed"), JsValue::Bool(true));
-    range.set_property(String::from("setStart"), native_fn("setStart", doc_noop));
-    range.set_property(String::from("setEnd"), native_fn("setEnd", doc_noop));
-    range.set_property(
-        String::from("selectNode"),
-        native_fn("selectNode", |vm, args| {
-            let node = args.first().cloned().unwrap_or(JsValue::Null);
-            if let JsValue::Object(cur) = &vm.current_this {
-                let mut r = cur.borrow_mut();
-                r.set(String::from("startContainer"), node.clone());
-                r.set(String::from("endContainer"), node);
-                r.set(String::from("collapsed"), JsValue::Bool(false));
-            }
-            JsValue::Undefined
-        }),
-    );
-    range.set_property(
-        String::from("selectNodeContents"),
-        native_fn("selectNodeContents", |vm, args| {
-            let node = args.first().cloned().unwrap_or(JsValue::Null);
-            if let JsValue::Object(cur) = &vm.current_this {
-                let mut r = cur.borrow_mut();
-                r.set(String::from("startContainer"), node.clone());
-                r.set(String::from("endContainer"), node);
-                r.set(String::from("collapsed"), JsValue::Bool(false));
-            }
-            JsValue::Undefined
-        }),
-    );
-    range.set_property(String::from("collapse"), native_fn("collapse", doc_noop));
-    range.set_property(
-        String::from("cloneRange"),
-        native_fn("cloneRange", doc_create_range),
-    );
-    range.set_property(
-        String::from("getBoundingClientRect"),
-        native_fn("getBoundingClientRect", |vm, _| {
-            let start = vm.current_this.get_property("startContainer");
-            let target = if start.is_null() || start.is_undefined() {
-                vm.current_this.get_property("endContainer")
-            } else {
-                start
-            };
-            let rect_fn = target.get_property("getBoundingClientRect");
-            if rect_fn.is_function() {
-                vm.call_value(&rect_fn, &[], target);
-                return vm.stack.pop().unwrap_or(JsValue::new_object());
-            }
-            let rect = JsValue::new_object();
-            for k in &[
-                "top", "left", "bottom", "right", "width", "height", "x", "y",
-            ] {
-                rect.set_property(String::from(*k), JsValue::Number(0.0));
-            }
-            rect
-        }),
-    );
-    range
+    walker.set_hidden_property("__ids".into(), JsValue::new_array(ids));
+    walker.set_hidden_property("__cursor".into(), current);
+    walker.set_hidden_property("__pos".into(), JsValue::Number(-1.0));
 }
 
 // ── DocumentFragment helpers ──
@@ -1110,61 +1147,16 @@ fn frag_clone_node(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 /// querySelector on a DocumentFragment — searches children by tag/id/class.
 fn frag_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let sel = arg_string(args, 0);
-    if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        if let Some(p) = o.properties.get("children") {
-            if let JsValue::Array(arr) = &p.value {
-                for (_k, child) in &arr.borrow().elements {
-                    if frag_matches_selector(child, &sel) {
-                        return child.clone();
-                    }
-                }
-            }
-        }
-    }
-    JsValue::Null
+    element::components::query_fragment(vm,&arg_string(args,0),false)
 }
 
-/// querySelectorAll on a DocumentFragment.
 fn frag_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let sel = arg_string(args, 0);
-    let mut results = Vec::new();
-    if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        if let Some(p) = o.properties.get("children") {
-            if let JsValue::Array(arr) = &p.value {
-                for (_k, child) in &arr.borrow().elements {
-                    if frag_matches_selector(child, &sel) {
-                        results.push(child.clone());
-                    }
-                }
-            }
-        }
-    }
-    make_array(results)
+    element::components::query_fragment(vm,&arg_string(args,0),true)
 }
 
 /// getElementById on a DocumentFragment.
-fn frag_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let id = arg_string(args, 0);
-    if id.is_empty() {
-        return JsValue::Null;
-    }
-    if let JsValue::Object(obj) = &vm.current_this {
-        let o = obj.borrow();
-        if let Some(p) = o.properties.get("children") {
-            if let JsValue::Array(arr) = &p.value {
-                for (_k, child) in &arr.borrow().elements {
-                    let child_id = child.get_property("id").to_js_string();
-                    if child_id == id {
-                        return child.clone();
-                    }
-                }
-            }
-        }
-    }
-    JsValue::Null
+pub(super) fn frag_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    Query::Id(&arg_string(args, 0)).fragment(vm)
 }
 
 /// prepend(child) on a DocumentFragment — inserts at the beginning.
@@ -1293,7 +1285,7 @@ fn frag_replace_js_children(fragment: &JsValue, args: &[JsValue]) {
 
 /// Simple selector matching for DocumentFragment children.
 /// Supports: tag name, #id, .class (shallow, single-level only).
-fn frag_matches_selector(el: &JsValue, sel: &str) -> bool {
+pub(super) fn frag_matches_selector(el: &JsValue, sel: &str) -> bool {
     let sel = sel.trim();
     if sel.is_empty() {
         return false;

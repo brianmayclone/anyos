@@ -13,6 +13,14 @@ pub static SUITE: TestSuite = TestSuite {
     name: "memory::vma",
     cases: &[
         TestCase {
+            name: "shared_file_fork_and_hole",
+            run: test_shared_file_fork_and_hole,
+        },
+        TestCase {
+            name: "many_fixed_remaps",
+            run: test_many_remaps,
+        },
+        TestCase {
             name: "init_process",
             run: test_init_process,
         },
@@ -251,4 +259,77 @@ fn test_alloc_exhausted(ctx: &mut TestContext) {
     ctx.expect_true(true, "alloc beyond MMAP_LIMIT returns None without panic");
 
     vma::destroy_process(pd);
+}
+
+fn test_many_remaps(ctx: &mut TestContext) {
+    let pd = fake_pd(0x5a);
+    let child = fake_pd(0x5b);
+    vma::init_process(pd, 0x7000_0000);
+    let start = vma::alloc_region64(pd, 0x1000).unwrap();
+    let mut ok = true;
+    for i in 1..8192 {
+        ok &= vma::alloc_region64(pd, 4096) == Some(start + 4096 * i);
+    }
+    ctx.expect_true(ok, "sequential anonymous reservations");
+    for i in (0..8192).step_by(2) {
+        vma::free_region64(pd, start + 4096 * i, 4096);
+    }
+    vma::clone_for_fork(pd, child);
+    for i in (0..8192).step_by(2) {
+        ok &= vma::alloc_fixed_region64(pd, start + 4096 * i, 4096);
+    }
+    ctx.expect_true(ok, "refill holes and merge adjacent VMAs");
+    vma::free_region64(child, start + 5000, 0x1000000);
+    ctx.expect_true(!vma::contains_addr(child, start + 5000), "unmap across holes");
+    ctx.expect_true(vma::contains_addr(child, start + 4999), "left remainder");
+    ctx.expect_true(vma::contains_addr(child, start + 5000 + 0x1000000), "right remainder");
+    ctx.expect_true(vma::contains_addr(pd, start + 5000), "parent unaffected");
+    ctx.expect_true(!vma::alloc_fixed_region64(pd, start, 4096), "reject overlap");
+    vma::destroy_process(child);
+    vma::destroy_process(pd);
+}
+
+fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
+    use crate::memory::vma::shared_files;
+    let parent = fake_pd(0x71);
+    let child = fake_pd(0x72);
+    let page = PAGE as u64;
+    let active = shared_files::any();
+    vma::init_process(parent, 0x7000_0000);
+    let start = vma::alloc_region64(parent, 3 * page).unwrap();
+    ctx.expect_true(
+        shared_files::register(parent, start, 3 * page, "/tmp/sample".into(), 5 * page),
+        "file metadata registered",
+    );
+    vma::clone_for_fork(parent, child);
+    vma::free_region64(child, start + page, page);
+    ctx.expect_true(
+        vma::alloc_fixed_region64(child, start + page, page),
+        "reuse the child's unmapped hole",
+    );
+    ctx.expect_true(
+        shared_files::snapshot(child, start + page, start + 2 * page).is_empty(),
+        "reusing a hole cannot write unrelated data to the original file",
+    );
+    ctx.expect_eq(
+        shared_files::snapshot(parent, start, start + 3 * page).len(),
+        1,
+        "parent file mapping stays intact",
+    );
+    vma::destroy_process(parent);
+    {
+        let right = shared_files::snapshot(child, start + 2 * page, start + 3 * page);
+        ctx.expect_true(
+            right.len() == 1 && right[0].file_offset == 7 * page && right[0].path() == "/tmp/sample",
+            "fork retains the original right-hand file offset after parent retirement",
+        );
+    }
+    vma::destroy_process(child);
+    vma::init_process(child, 0x7000_0000);
+    ctx.expect_true(
+        shared_files::snapshot(child, 0, u64::MAX).is_empty(),
+        "reused page directory inherits no file metadata",
+    );
+    ctx.expect_eq(shared_files::any(), active, "last backing reference released");
+    vma::destroy_process(child);
 }

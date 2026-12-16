@@ -521,6 +521,7 @@ pub(crate) fn forger_shadow_visibility(
     sh_z: f32,
     sh_w: f32,
     material: f32,
+    diffuse: f32,
 ) -> f32 {
     if strength <= 0.001 || data.is_null() || width == 0 || height == 0 {
         return 1.0;
@@ -543,7 +544,7 @@ pub(crate) fn forger_shadow_visibility(
         return 1.0;
     }
 
-    let cmp_depth = shadow_depth - 0.0014;
+    let cmp_depth = shadow_depth - texel_x * 1.3 / diffuse.max(0.24);
     let mut lit = 0.0;
     lit += if cmp_depth <= sample_shadow_depth(data, len, width, height, uv_x, uv_y) {
         0.36
@@ -571,7 +572,7 @@ pub(crate) fn forger_shadow_visibility(
         0.0
     };
 
-    let shadow_blocking = 1.0 - material * 0.55;
+    let shadow_blocking = (1.0 - material * 0.55) * diffuse * 0.69;
     1.0 - strength * shadow_blocking * (1.0 - lit)
 }
 
@@ -833,10 +834,8 @@ pub fn rasterize_triangle_fast(
 
 /// Fast path for Forger's block shader.
 ///
-/// This keeps the expensive fragment JIT out of the common path while preserving
-/// the visible shader work that matters for the default 60 FPS target:
-/// atlas sampling, vertex lighting, distance fog, and a material-aware water
-/// polish pass keyed by transparent blue atlas texels.
+/// Ground faces repeat a tile for each world-space unit. Water uses its
+/// own fragment shader to sample the height map and sky.
 pub fn rasterize_triangle_forger_blocks(
     ctx: &mut GlContext,
     tex: &ResolvedTexture,
@@ -849,10 +848,6 @@ pub fn rasterize_triangle_forger_blocks(
     shadow_strength: f32,
     shadow_texel_x: f32,
     shadow_texel_y: f32,
-    sun_x: f32,
-    sun_y: f32,
-    sun_z: f32,
-    sun_brightness: f32,
     v0: &ClipVertex,
     v1: &ClipVertex,
     v2: &ClipVertex,
@@ -887,10 +882,13 @@ pub fn rasterize_triangle_forger_blocks(
     let inv_w1c = 1.0 / w1_clip;
     let inv_w2c = 1.0 / w2_clip;
 
-    // Forger varying layout: 0=uv, 1=lighting, 2=clip distance, 3=shadow coord, 4=material/translucency.
-    let v0_uv = [v0.varyings[0][0] * inv_w0c, v0.varyings[0][1] * inv_w0c];
-    let v1_uv = [v1.varyings[0][0] * inv_w1c, v1.varyings[0][1] * inv_w1c];
-    let v2_uv = [v2.varyings[0][0] * inv_w2c, v2.varyings[0][1] * inv_w2c];
+    // 0=atlas cell, 1=lighting, 2=distance, 3=shadow, 4=material, 5=face uv and diffuse.
+    let tile_u = (v0.varyings[0][0] * 5.0) as u32 as f32;
+    let tile_v = (v0.varyings[0][1] * 5.0) as u32 as f32;
+    let diffuse = v0.varyings[5][2];
+    let v0_uv = [v0.varyings[5][0] * inv_w0c, v0.varyings[5][1] * inv_w0c];
+    let v1_uv = [v1.varyings[5][0] * inv_w1c, v1.varyings[5][1] * inv_w1c];
+    let v2_uv = [v2.varyings[5][0] * inv_w2c, v2.varyings[5][1] * inv_w2c];
     let v0_light = v0.varyings[1][0] * inv_w0c;
     let v1_light = v1.varyings[1][0] * inv_w1c;
     let v2_light = v2.varyings[1][0] * inv_w2c;
@@ -944,8 +942,6 @@ pub fn rasterize_triangle_forger_blocks(
     let fog_r255 = fog_r.clamp(0.0, 1.0) * 255.0;
     let fog_g255 = fog_g.clamp(0.0, 1.0) * 255.0;
     let fog_b255 = fog_b.clamp(0.0, 1.0) * 255.0;
-    let raytrace_materials = crate::cpu_raytrace_enabled();
-    let water_phase = 0.0;
     let shadow_data = shadow.map(|s| s.data).unwrap_or(core::ptr::null());
     let shadow_len = shadow.map(|s| s.len).unwrap_or(0);
     let shadow_w = shadow.map(|s| s.width).unwrap_or(0);
@@ -1049,18 +1045,11 @@ pub fn rasterize_triangle_forger_blocks(
                     let light = (bary0 * v0_light + bary1 * v1_light + bary2 * v2_light) * corr;
                     let dist = (bary0 * v0_dist + bary1 * v1_dist + bary2 * v2_dist) * corr;
                     let material = (bary0 * v0_mat + bary1 * v1_mat + bary2 * v2_mat) * corr;
-                    let u_f = u_raw - (u_raw as i32) as f32;
-                    let u_w = if u_f < 0.0 { u_f + 1.0 } else { u_f };
-                    let v_f = v_raw - (v_raw as i32) as f32;
-                    let v_w = if v_f < 0.0 { v_f + 1.0 } else { v_f };
+                    let u_w = terrain_uv(tile_u, u_raw);
+                    let v_w = terrain_uv(tile_v, v_raw);
                     let tx = ((u_w * tex_w_f) as i32).min(tex_w_max).max(0) as u32;
                     let ty = ((v_w * tex_h_f) as i32).min(tex_h_max).max(0) as u32;
                     let texel = unsafe { *tex_data.add((ty * tex_w + tx) as usize) };
-
-                    let tex_a = ((texel >> 24) & 0xFF) as u32;
-                    let tex_r = ((texel >> 16) & 0xFF) as f32;
-                    let tex_g = ((texel >> 8) & 0xFF) as f32;
-                    let tex_b = (texel & 0xFF) as f32;
 
                     let visibility = if shadow_strength > 0.001 {
                         let sh_x =
@@ -1088,53 +1077,16 @@ pub fn rasterize_triangle_forger_blocks(
                             sh_z,
                             sh_w,
                             material,
+                            diffuse,
                         )
                     } else {
                         1.0
                     };
 
-                    let lit = light * visibility;
-                    let mut r = tex_r * lit;
-                    let mut g = tex_g * lit;
-                    let mut b = tex_b * lit;
-
-                    if raytrace_materials && material > 0.9 && tex_a < 220 {
-                        let shaded = shade_forger_water(
-                            r,
-                            g,
-                            b,
-                            px,
-                            py,
-                            fb_width,
-                            fb_h as u32,
-                            target.color_ptr,
-                            target.has_color,
-                            depth,
-                            u_raw,
-                            v_raw,
-                            fog_r255,
-                            fog_g255,
-                            fog_b255,
-                            sun_x,
-                            sun_y,
-                            sun_z,
-                            sun_brightness,
-                            water_phase,
-                        );
-                        r = shaded.0;
-                        g = shaded.1;
-                        b = shaded.2;
-                    }
-
-                    let fog_t = ((dist - fog_start) * fog_inv_range).clamp(0.0, 1.0);
-                    r = r + (fog_r255 - r) * fog_t;
-                    g = g + (fog_g255 - g) * fog_t;
-                    b = b + (fog_b255 - b) * fog_t;
-
-                    let color = 0xFF000000
-                        | ((r.min(255.0).max(0.0) as u32) << 16)
-                        | ((g.min(255.0).max(0.0) as u32) << 8)
-                        | (b.min(255.0).max(0.0) as u32);
+                    let color = terrain_color(
+                        texel, light * visibility, (dist - fog_start) * fog_inv_range,
+                        [fog_r255, fog_g255, fog_b255],
+                    );
 
                     unsafe {
                         if depth_mask && target.has_depth {
@@ -1167,98 +1119,28 @@ fn fast_fract(x: f32) -> f32 {
     }
 }
 
-/// Screen-space CPU water polish for Forger.
-///
-/// This deliberately avoids UV-space line masks: large greedy quads make those
-/// show up as triangle seams. The effect is broad, screen-stable and subtle.
-pub(crate) fn shade_forger_water(
-    mut r: f32,
-    mut g: f32,
-    mut b: f32,
-    px: i32,
-    py: i32,
-    fb_w: u32,
-    fb_h: u32,
-    color_ptr: *mut u32,
-    has_color: bool,
-    depth: f32,
-    _u_raw: f32,
-    _v_raw: f32,
-    fog_r255: f32,
-    fog_g255: f32,
-    fog_b255: f32,
-    sun_x: f32,
-    sun_y: f32,
-    sun_z: f32,
-    sun_brightness: f32,
-    phase: f32,
-) -> (f32, f32, f32) {
-    let fb_w_f = fb_w.max(1) as f32;
-    let fb_h_f = fb_h.max(1) as f32;
-    let sxn = (px as f32 + 0.5) / fb_w_f;
-    let syn = (py as f32 + 0.5) / fb_h_f;
-    let ripple_a = fast_fract(sxn * 9.3 + syn * 4.7 + phase * 0.055);
-    let ripple_b = fast_fract(sxn * -5.1 + syn * 12.8 + phase * 0.041);
-    let ripple_c = fast_fract(sxn * 2.7 + syn * 6.2 + phase * 0.025);
-    let view_depth = (1.0 - depth).clamp(0.0, 1.0);
+/// The complete greedy quad belongs to one atlas tile. Only the two
+/// local coordinates are interpolated. Fractional parts wrap at each block
+/// boundary, including negative world coordinates.
+#[inline(always)]
+pub(crate) fn terrain_uv(tile: f32, position: f32) -> f32 {
+    (tile + fast_fract(position) * 0.999 + 0.0005) * 0.2
+}
 
-    let water_r = 20.0 + fog_r255 * 0.10 + view_depth * 16.0;
-    let water_g = 66.0 + fog_g255 * 0.14 + view_depth * 24.0;
-    let water_b = 132.0 + fog_b255 * 0.11 + view_depth * 34.0;
-    let tint = 0.40 + ripple_c * 0.035;
-    r = r * (1.0 - tint) + water_r * tint;
-    g = g * (1.0 - tint) + water_g * tint;
-    b = b * (1.0 - tint) + water_b * tint;
-
-    if has_color && !color_ptr.is_null() && fb_w > 1 && fb_h > 1 {
-        let ripple = (ripple_a - 0.5) * 2.0 + (ripple_b - 0.5);
-        let sample_x = (px + (ripple * 3.0) as i32).clamp(0, fb_w as i32 - 1);
-        let pull = 16 + (view_depth * 52.0) as i32;
-        let sample_y = (py - pull).clamp(0, fb_h as i32 - 1);
-        let sample = unsafe { *color_ptr.add((sample_y as u32 * fb_w + sample_x as u32) as usize) };
-        let sr = ((sample >> 16) & 0xFF) as f32;
-        let sg = ((sample >> 8) & 0xFF) as f32;
-        let sb = (sample & 0xFF) as f32;
-        let luma = sr * 0.30 + sg * 0.59 + sb * 0.11;
-        let water_like = sb > sr * 1.18 && sb > sg * 1.05;
-        let sky_like = luma > 118.0 && sb > sr * 0.82;
-        let reflect = if water_like {
-            0.035
-        } else if sky_like {
-            0.12
-        } else {
-            0.20
-        };
-        r = r * (1.0 - reflect) + sr * reflect;
-        g = g * (1.0 - reflect) + sg * reflect;
-        b = b * (1.0 - reflect) + sb * reflect;
-    }
-
-    let sun_len = super::math::sqrt(sun_x * sun_x + sun_y * sun_y + sun_z * sun_z).max(0.001);
-    let sun_nx = sun_x / sun_len;
-    let sun_ny = (sun_y / sun_len).max(0.0);
-    let sun_nz = sun_z / sun_len;
-    let glint_x = (0.5 + sun_nx * 0.22).clamp(0.18, 0.82);
-    let glint_y = (0.64 - sun_ny * 0.18 + sun_nz * 0.035).clamp(0.34, 0.78);
-    let dx = sxn - glint_x + (ripple_a - 0.5) * 0.012;
-    let dy = syn - glint_y + (ripple_b - 0.5) * 0.006;
-    let glint = (1.0 - (dx * dx * 58.0 + dy * dy * 520.0)).clamp(0.0, 1.0);
-    let sun_glint = glint * glint * sun_ny * sun_brightness.clamp(0.0, 1.2);
-    r = (r + 62.0 * sun_glint).min(255.0);
-    g = (g + 58.0 * sun_glint).min(255.0);
-    b = (b + 34.0 * sun_glint).min(255.0);
-
-    let fresnel = (0.10 + view_depth * 0.09 + sun_glint * 0.10).min(0.24);
-    r = r * (1.0 - fresnel) + (fog_r255 + 24.0).min(255.0) * fresnel;
-    g = g * (1.0 - fresnel) + (fog_g255 + 34.0).min(255.0) * fresnel;
-    b = b * (1.0 - fresnel) + 235.0 * fresnel;
-
-    let soft_wave = (ripple_a - 0.5) * 2.4 + (ripple_b - 0.5) * 1.6;
-    r = (r + soft_wave).clamp(0.0, 255.0);
-    g = (g + soft_wave * 1.2).clamp(0.0, 255.0);
-    b = (b + soft_wave * 1.7).clamp(0.0, 255.0);
-
-    (r, g, b)
+/// Match the terrain shader's light-dependent tint and smoothstep fog.
+#[inline(always)]
+pub(crate) fn terrain_color(texel: u32, light: f32, distance: f32, fog: [f32;3]) -> u32 {
+    let tint = (light - 0.18).clamp(0.0, 1.0);
+    let t = distance.clamp(0.0, 1.0);
+    let f = t * t * (3.0 - 2.0 * t);
+    let channel = |shift: u32, cold: f32, warm: f32, horizon: f32| {
+        let c = ((texel >> shift) & 255) as f32 * (cold + tint * (warm-cold)) * light;
+        (c + (horizon - c) * f).clamp(0.0, 255.0) as u32
+    };
+    0xff000000
+        | (channel(16, 0.82, 1.05, fog[0]) << 16)
+        | (channel(8, 0.90, 1.01, fog[1]) << 8)
+        | channel(0, 1.05, 0.92, fog[2])
 }
 
 /// Texture sampler using raw pointers to avoid `&CTX` / `&mut CTX` aliasing.

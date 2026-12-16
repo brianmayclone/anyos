@@ -7,8 +7,6 @@
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
-use alloc::vec;
-use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use crate::sync::spinlock::Spinlock;
@@ -16,6 +14,7 @@ use crate::sync::spinlock::Spinlock;
 const WORKER_COUNT: usize = 2;
 const WORKER_PRIORITY: u8 = 96;
 const MAX_PENDING_REQUESTS: usize = 128;
+const MAX_READ_BURST: u8 = 8;
 const MAX_ASYNC_PREFETCH_SECTORS: u32 = 128;
 const MAX_MERGED_PREFETCH_SECTORS: u32 = 1024;
 const MAX_PENDING_PREFETCH_REQUESTS: usize = 24;
@@ -36,7 +35,7 @@ enum AsyncOp {
 
 enum AsyncBuffer {
     Borrowed { addr: usize, len: usize },
-    Owned(Vec<u8>),
+    Prefetch,
 }
 
 struct AsyncRequest {
@@ -52,8 +51,38 @@ struct AsyncRequest {
     completion: Option<Arc<IoCompletion>>,
 }
 
+#[derive(Copy, Clone)]
+struct InFlight {
+    id: u64,
+    disk: u8,
+    start: u32,
+    end: u64,
+    write: bool,
+}
+
+impl InFlight {
+    fn new(req: &AsyncRequest) -> Self {
+        Self {
+            id: req.id,
+            disk: req.disk_id,
+            start: req.lba,
+            end: req.lba as u64 + req.count as u64,
+            write: req.op == AsyncOp::Write,
+        }
+    }
+
+    fn conflicts(&self, req: &AsyncRequest) -> bool {
+        self.disk == req.disk_id
+            && (self.write || req.op == AsyncOp::Write)
+            && (req.lba as u64) < self.end
+            && (self.start as u64) < req.lba as u64 + req.count as u64
+    }
+}
+
 struct AsyncQueue {
     pending: VecDeque<AsyncRequest>,
+    active: [Option<InFlight>; WORKER_COUNT],
+    read_burst: u8,
     sleeping_workers: [u32; WORKER_COUNT],
 }
 
@@ -61,24 +90,66 @@ impl AsyncQueue {
     const fn new() -> Self {
         Self {
             pending: VecDeque::new(),
+            active: [None; WORKER_COUNT],
+            read_burst: 0,
             sleeping_workers: [0; WORKER_COUNT],
         }
     }
 
     fn pop_best(&mut self) -> Option<AsyncRequest> {
         if self.pending.is_empty() {
+            self.read_burst = 0;
             return None;
         }
-
-        let mut best_idx = 0usize;
-        let mut best_priority = self.pending[0].priority;
-        for (idx, req) in self.pending.iter().enumerate().skip(1) {
-            if req.priority < best_priority {
-                best_priority = req.priority;
-                best_idx = idx;
+        let read = self.pending.iter().position(|r| r.op == AsyncOp::Read);
+        let write = self.pending.iter().position(|r| r.op == AsyncOp::Write);
+        // Keep FIFO within each class. Bound the number of reads that
+        // overtake a write. Neither class may pass an earlier overlapping
+        // operation, including one already dispatched to the other worker.
+        let idx = match (read, write) {
+            (Some(r), Some(w)) => {
+                let (preferred, fallback) = if self.read_burst < MAX_READ_BURST {
+                    (r, w)
+                } else {
+                    (w, r)
+                };
+                let range = InFlight::new(&self.pending[preferred]);
+                if self
+                    .pending
+                    .iter()
+                    .take(preferred)
+                    .any(|p| p.op != AsyncOp::Prefetch && range.conflicts(p))
+                {
+                    fallback
+                } else {
+                    preferred
+                }
             }
+            (Some(i), None) | (None, Some(i)) => i,
+            (None, None) => 0,
+        };
+        let request = &self.pending[idx];
+        if self.active.iter().flatten().any(|a| a.conflicts(request)) {
+            return None;
         }
-        self.pending.remove(best_idx)
+        let slot = self.active.iter_mut().find(|r| r.is_none())?;
+        *slot = Some(InFlight::new(request));
+        self.read_burst = if request.op == AsyncOp::Read && write.is_some() {
+            self.read_burst.saturating_add(1)
+        } else {
+            0
+        };
+        self.pending.remove(idx)
+    }
+
+    fn finish(&mut self, id: u64) {
+        if let Some(slot) = self
+            .active
+            .iter_mut()
+            .find(|s| s.is_some_and(|r| r.id == id))
+        {
+            *slot = None;
+        }
     }
 
     fn remember_sleeping_worker(&mut self, tid: u32) {
@@ -170,14 +241,8 @@ impl AsyncQueue {
                 continue;
             }
 
-            if let AsyncBuffer::Owned(buf) = &mut existing.buffer {
-                let new_len = merged as usize * 512;
-                if new_len > buf.len() {
-                    buf.resize(new_len, 0);
-                }
-                existing.count = merged;
-                return true;
-            }
+            existing.count = merged;
+            return true;
         }
         false
     }
@@ -216,6 +281,19 @@ static FALLBACK_SYNC: AtomicU64 = AtomicU64::new(0);
 static WORKER_TIDS: [AtomicU32; WORKER_COUNT] = [const { AtomicU32::new(0) }; WORKER_COUNT];
 static QUEUE: Spinlock<AsyncQueue> = Spinlock::new(AsyncQueue::new());
 
+// A second worker on a serialized controller would remove the next
+// foreground request from the priority queue before sleeping on IO_LOCK.
+// This hides demand from the prefetch loop and can strand a writer behind
+// speculative reads. Keep serialization in the queue, where priority and
+// overlapping ranges are still visible.
+fn worker_limit(serialized: bool) -> usize {
+    if serialized {
+        1
+    } else {
+        WORKER_COUNT
+    }
+}
+
 pub fn init() {
     if STARTED
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -224,8 +302,18 @@ pub fn init() {
         return;
     }
 
+    // Bound queue growth outside the IRQ-disabled lock. Speculative reads
+    // store only a range, never a heap buffer.
+    let pending = VecDeque::with_capacity(MAX_PENDING_REQUESTS);
+    {
+        let mut queue = QUEUE.lock();
+        if queue.pending.is_empty() {
+            queue.pending = pending;
+        }
+    }
     let mut spawned = 0usize;
-    for slot in &WORKER_TIDS {
+    let limit = worker_limit(super::io_lock_required(0, super::IO_OP_READ));
+    for slot in &WORKER_TIDS[..limit] {
         let tid = crate::task::scheduler::spawn(async_io_worker, WORKER_PRIORITY, "aio_blk");
         if tid != 0 {
             slot.store(tid, Ordering::Release);
@@ -238,7 +326,7 @@ pub fn init() {
         crate::serial_println!("[storage/aio] failed to start workers; using sync I/O");
     } else {
         crate::serial_println!(
-            "[storage/aio] async block I/O started ({} workers)",
+            "[storage/aio] async block I/O started (workers={})",
             spawned
         );
     }
@@ -290,7 +378,11 @@ fn wait_for_completion(completion: &Arc<IoCompletion>) -> (bool, usize) {
             }
             let tid = crate::task::scheduler::current_tid();
             if tid == 0 {
-                return (false, 0);
+                // A worker still owns a borrowed buffer. Never abandon it
+                // on a transient failure to identify the submitting task.
+                drop(state);
+                core::hint::spin_loop();
+                continue;
             }
             state.waiter_tid = tid;
             crate::task::scheduler::prepare_to_block_current();
@@ -390,7 +482,10 @@ pub fn prefetch_sectors(disk_id: u8, lba: u32, count: u32) {
     let mut done = 0u32;
     while done < count {
         let batch = (count - done).min(MAX_ASYNC_PREFETCH_SECTORS);
-        let bytes = batch as usize * 512;
+        if crate::fs::blockcache::range_cached(disk_id, lba + done, batch) {
+            done += batch;
+            continue;
+        }
         let req = AsyncRequest {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             op: AsyncOp::Prefetch,
@@ -400,7 +495,7 @@ pub fn prefetch_sectors(disk_id: u8, lba: u32, count: u32) {
             count: batch,
             op_kind: super::IO_OP_READAHEAD,
             cache_generation: super::disk_write_generation(disk_id),
-            buffer: AsyncBuffer::Owned(vec![0u8; bytes]),
+            buffer: AsyncBuffer::Prefetch,
             completion: None,
         };
         if !enqueue(req) {
@@ -430,7 +525,6 @@ extern "C" fn async_io_worker() {
 
 fn process_request(mut req: AsyncRequest) {
     let was_prefetch = req.op == AsyncOp::Prefetch;
-    let _id = req.id;
     let bytes = req.count as usize * 512;
     let (ok, completed_bytes) = match req.op {
         AsyncOp::Read => match req.buffer {
@@ -461,59 +555,74 @@ fn process_request(mut req: AsyncRequest) {
             }
             _ => (false, 0),
         },
-        AsyncOp::Prefetch => match req.buffer {
-            AsyncBuffer::Owned(ref mut buf) if buf.len() >= bytes => {
-                let ok = super::read_sectors_raw_chunked(
-                    req.disk_id,
-                    req.lba,
-                    req.count,
-                    &mut buf[..bytes],
-                    req.op_kind,
-                );
-                if ok {
-                    let generation_still_current =
-                        super::disk_write_generation(req.disk_id) == req.cache_generation;
-                    if generation_still_current {
-                        populate_prefetch_cache(req.disk_id, req.lba, req.count, &mut buf[..bytes]);
-                    }
-                }
-                (ok, if ok { bytes } else { 0 })
-            }
-            _ => (false, 0),
-        },
+        AsyncOp::Prefetch => (process_prefetch(&req), 0),
     };
 
+    // Release the range before publishing completion. A worker that slept
+    // on an overlap can now process a newly independent request.
+    let wake = {
+        let mut queue = QUEUE.lock();
+        queue.finish(req.id);
+        if queue.pending.len() > 1 {
+            queue.take_sleeping_worker()
+        } else {
+            0
+        }
+    };
+    if wake != 0 {
+        crate::task::scheduler::wake_thread(wake);
+    }
     if let Some(completion) = req.completion.take() {
         complete(completion, ok, completed_bytes);
     }
 
-    if was_prefetch {
-        throttle_prefetch_worker();
+    if was_prefetch && !foreground_waiting() {
+        crate::task::scheduler::schedule();
     }
 }
 
-fn populate_prefetch_cache(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) {
-    let mut done = 0u32;
-    while done < count {
-        let batch = (count - done).min(PREFETCH_CACHE_POPULATE_SECTORS);
-        let offset = done as usize * 512;
-        let bytes = batch as usize * 512;
-        crate::fs::blockcache::overlay_cached(
-            disk_id,
-            lba + done,
-            batch,
-            &mut buf[offset..offset + bytes],
-        );
-        crate::fs::blockcache::populate(disk_id, lba + done, batch, &buf[offset..offset + bytes]);
+fn foreground_waiting() -> bool {
+    QUEUE
+        .lock()
+        .pending
+        .iter()
+        .any(|p| p.op != AsyncOp::Prefetch)
+}
+
+fn process_prefetch(req: &AsyncRequest) -> bool {
+    // At most one small DMA burst between foreground checks. Skip
+    // speculation if the shared readahead pool is already in use.
+    let Some(mut lease) = super::acquire_readahead_slot() else {
+        return false;
+    };
+    let mut done = 0;
+    while done < req.count {
+        if super::disk_write_generation(req.disk_id) != req.cache_generation || foreground_waiting()
+        {
+            return false;
+        }
+        let batch = (req.count - done).min(PREFETCH_CACHE_POPULATE_SECTORS);
+        let buf = super::readahead_slot_bytes(&mut lease, batch as usize * 512);
+        if !super::read_sectors_raw_chunked(req.disk_id, req.lba + done, batch, buf, req.op_kind)
+            || !crate::fs::blockcache::populate(
+                req.disk_id,
+                req.lba + done,
+                batch,
+                buf,
+                req.cache_generation,
+            )
+        {
+            return false;
+        }
         done += batch;
-        if done < count {
+        if done < req.count {
+            if foreground_waiting() {
+                return false;
+            }
             crate::task::scheduler::schedule();
         }
     }
-}
-
-fn throttle_prefetch_worker() {
-    crate::task::scheduler::schedule();
+    true
 }
 
 pub fn stats() -> (u64, u64, u64, u64) {
@@ -523,4 +632,76 @@ pub fn stats() -> (u64, u64, u64, u64) {
         DROPPED.load(Ordering::Relaxed),
         FALLBACK_SYNC.load(Ordering::Relaxed),
     )
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
+    fn request(id: u64, op: AsyncOp, lba: u32) -> AsyncRequest {
+        AsyncRequest {
+            id,
+            op,
+            disk_id: 0,
+            lba,
+            count: 8,
+            op_kind: 0,
+            cache_generation: 0,
+            priority: match op {
+                AsyncOp::Read => PRIORITY_FOREGROUND,
+                AsyncOp::Write => PRIORITY_WRITE,
+                AsyncOp::Prefetch => PRIORITY_READAHEAD,
+            },
+            buffer: AsyncBuffer::Prefetch,
+            completion: None,
+        }
+    }
+
+    ctx.expect_eq(worker_limit(true), 1, "one worker for IO_LOCK controllers");
+    ctx.expect_eq(
+        worker_limit(false),
+        WORKER_COUNT,
+        "parallel controllers retain concurrency",
+    );
+    let mut q = AsyncQueue::new();
+    q.pending.push_back(request(1, AsyncOp::Prefetch, 64));
+    let adjacent = request(2, AsyncOp::Prefetch, 72);
+    ctx.expect_true(q.try_merge_prefetch(&adjacent), "merge speculative ranges");
+    ctx.expect_eq(q.pending[0].count, 16, "combined sector count");
+    q.pending.push_back(request(3, AsyncOp::Write, 8));
+    for _ in 0..MAX_READ_BURST {
+        q.pending.push_back(request(4, AsyncOp::Read, 16));
+        ctx.expect_eq(
+            q.pop_best().map(|r| r.id),
+            Some(4),
+            "read before disjoint write",
+        );
+        q.finish(4);
+    }
+    q.pending.push_back(request(5, AsyncOp::Read, 32));
+    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(3), "write cannot starve");
+    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(5), "disjoint read may run");
+    q.finish(5);
+    q.pending.push_back(request(6, AsyncOp::Read, 15));
+    ctx.expect_true(
+        q.pop_best().is_none(),
+        "read waits for active overlapping write",
+    );
+    q.finish(3);
+    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(6), "read after completion");
+    q.finish(6);
+    q.pending
+        .push_back(request(7, AsyncOp::Write, u32::MAX - 7));
+    q.pending.push_back(request(8, AsyncOp::Read, u32::MAX - 7));
+    ctx.expect_eq(
+        q.pop_best().map(|r| r.id),
+        Some(7),
+        "last LBA cannot wrap or reorder",
+    );
+    q.finish(7);
+    ctx.expect_eq(
+        q.pop_best().map(|r| r.id),
+        Some(8),
+        "last foreground request",
+    );
+    q.finish(8);
+    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(1), "prefetch last");
 }

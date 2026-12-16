@@ -41,5 +41,15 @@ impl Control for Badge {
             ctx.h / 2,
             crate::controls::chrome::accent_palette(bg, ctx.hovered, false, ctx.disabled),
         );
+        super::chrome::draw_caption(
+            surface,
+            &self.text_base,
+            ctx.x,
+            ctx.y,
+            ctx.w,
+            ctx.h,
+            true,
+            super::chrome::contrast_text(bg),
+        );
     }
 }

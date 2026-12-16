@@ -162,7 +162,8 @@ fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &str) -> JsValue
 /// `RegExp.prototype.test(string)`
 pub fn regexp_test(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
-    let input = args.first().map(|a| a.to_js_string()).unwrap_or_default();
+    let Some(input) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+        else {return JsValue::Undefined;};
     let regex = match get_regex(&this) {
         Some(r) => r,
         None => return JsValue::Bool(false),
@@ -189,7 +190,8 @@ pub fn regexp_test(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// `RegExp.prototype.exec(string)`
 pub fn regexp_exec(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
-    let input = args.first().map(|a| a.to_js_string()).unwrap_or_default();
+    let Some(input) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+        else {return JsValue::Undefined;};
     let regex = match get_regex(&this) {
         Some(r) => r,
         None => return JsValue::Null,
@@ -458,57 +460,65 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => return JsValue::String(this_str),
     };
 
-    let replace_str = replace_arg.to_js_string();
-
-    if regex.flags.global {
-        let matches = regex.exec_all(&this_str);
-        if matches.is_empty() {
-            return JsValue::String(this_str);
-        }
-        let mut result = String::new();
-        let chars: Vec<char> = this_str.chars().collect();
-        let mut last_end = 0usize;
-        for m in &matches {
-            // Append text before match
-            for i in last_end..m.start {
-                result.push(chars[i]);
-            }
-            // Append replacement (with $-substitutions)
-            apply_replacement(&mut result, &replace_str, m, &this_str);
-            last_end = m.end;
-        }
-        // Append remainder
-        for i in last_end..chars.len() {
-            result.push(chars[i]);
-        }
-        JsValue::String(result)
+    let functional = replace_arg.is_function();
+    let replace_str = if functional {String::new()} else {replace_arg.to_js_string()};
+    // Finish matching before invoking user callbacks, which can mutate
+    // lastIndex or run the same expression recursively.
+    let matches = if regex.flags.global {
+        set_last_index(&search, 0);
+        regex.exec_all(&this_str)
     } else {
-        match regex.exec(&this_str, 0) {
-            Some(m) => {
-                let chars: Vec<char> = this_str.chars().collect();
-                let mut result = String::new();
-                for i in 0..m.start {
-                    result.push(chars[i]);
-                }
-                apply_replacement(&mut result, &replace_str, &m, &this_str);
-                for i in m.end..chars.len() {
-                    result.push(chars[i]);
-                }
-                JsValue::String(result)
-            }
-            None => JsValue::String(this_str),
-        }
+        regex.exec(&this_str, 0).into_iter().collect()
+    };
+    if matches.is_empty() {
+        return JsValue::String(this_str);
     }
+    let chars: Vec<char> = this_str.chars().collect();
+    let mut result = String::with_capacity(this_str.len());
+    let mut last_end = 0usize;
+    let mut offset = 0usize;
+    for m in &matches {
+        result.extend(chars[last_end..m.start].iter());
+        if functional {
+            offset += chars[last_end..m.start].iter().map(|ch| ch.len_utf16()).sum::<usize>();
+            let mut args = Vec::with_capacity(m.groups.len() + 3);
+            for group in &m.groups {
+                args.push(group.map_or(JsValue::Undefined, |(start,end)|
+                    JsValue::String(chars[start..end].iter().collect())));
+            }
+            args.push(JsValue::Number(offset as f64));
+            args.push(JsValue::String(this_str.clone()));
+            if !m.named_groups.is_empty() {
+                let groups = JsValue::new_object();
+                for (name, index) in &m.named_groups {
+                    groups.set_property(name.clone(), args[*index as usize].clone());
+                }
+                args.push(groups);
+            }
+            let value = vm.call_value(&replace_arg, &args, JsValue::Undefined);
+            if let Some(exception) = vm.last_exception.take() {
+                vm.pending_exception = Some(exception);
+            }
+            if vm.pending_exception.is_some() {
+                return JsValue::Undefined;
+            }
+            result.push_str(&value.to_js_string());
+            offset += chars[m.start..m.end].iter().map(|ch| ch.len_utf16()).sum::<usize>();
+        } else {
+            apply_replacement(&mut result, &replace_str, m, &this_str);
+        }
+        last_end = m.end;
+    }
+    result.extend(chars[last_end..].iter());
+    JsValue::String(result)
 }
 
 /// Implements `String.prototype.split(separator)` with RegExp support.
 pub fn string_split_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let this_str = vm.current_this.to_js_string();
     let sep = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let limit = args
-        .get(1)
-        .map(|v| v.to_number() as usize)
-        .unwrap_or(usize::MAX);
+    let limit = args.get(1).filter(|v| !v.is_undefined())
+        .map_or(u32::MAX, |v| super::native_math::to_uint32(v.to_number())) as usize;
 
     let is_regexp = if let JsValue::Object(obj) = &sep {
         obj.borrow().internal_tag.as_deref() == Some(REGEXP_TAG)
@@ -525,45 +535,26 @@ pub fn string_split_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None => return JsValue::new_array(vec![JsValue::String(this_str)]),
     };
 
+    if limit == 0 || (this_str.is_empty() && regex.test("",0)) {
+        return JsValue::new_array(Vec::new());
+    }
     let chars: Vec<char> = this_str.chars().collect();
-    let len = chars.len();
     let mut result = Vec::new();
     let mut last_end = 0usize;
-    let mut pos = 0usize;
-
-    while pos <= len && result.len() < limit {
-        match regex.exec(&this_str, pos) {
-            Some(m) if m.end != last_end || (m.start != pos && m.end > m.start) => {
-                // Collect substring before match
-                let part: String = chars[last_end..m.start].iter().collect();
-                result.push(JsValue::String(part));
-                if result.len() >= limit {
-                    break;
-                }
-
-                // Collect capturing groups
-                for i in 1..m.groups.len() {
-                    if result.len() >= limit {
-                        break;
-                    }
-                    match m.group(i, &this_str) {
-                        Some(s) => result.push(JsValue::String(String::from(s))),
-                        None => result.push(JsValue::Undefined),
-                    }
-                }
-
-                last_end = m.end;
-                pos = if m.end == m.start { m.end + 1 } else { m.end };
-            }
-            _ => {
-                pos += 1;
-            }
+    regex.split_matches(&chars, |start, end, captures| {
+        result.push(JsValue::String(chars[last_end..start].iter().collect()));
+        for &capture in captures {
+            if result.len() >= limit { return false; }
+            result.push(match capture {
+                Some((a,b)) => JsValue::String(chars[a..b].iter().collect()),
+                None => JsValue::Undefined,
+            });
         }
-    }
-
+        last_end=end;
+        result.len() < limit
+    });
     if result.len() < limit {
-        let remainder: String = chars[last_end..].iter().collect();
-        result.push(JsValue::String(remainder));
+        result.push(JsValue::String(chars[last_end..].iter().collect()));
     }
 
     JsValue::new_array(result)

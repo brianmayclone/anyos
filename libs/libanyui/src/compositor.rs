@@ -146,6 +146,11 @@ pub const EVT_MOUSE_SCROLL: u32 = 0x3005;
 pub const EVT_RESIZE: u32 = 0x3006;
 pub const EVT_WINDOW_CLOSE: u32 = 0x3007;
 pub const EVT_MOUSE_MOVE: u32 = 0x300A;
+
+/// High bit of the last payload word on captured motion, button and
+/// scroll events. Motion carries signed dx/dy instead of screen positions.
+pub const POINTER_LOCKED: u32 = 1 << 31;
+
 pub const EVT_FRAME_ACK: u32 = 0x300B;
 pub const EVT_FOCUS_LOST: u32 = 0x300C;
 pub const EVT_STATUS_ICON_CLICK: u32 = 0x3009;
@@ -222,6 +227,12 @@ pub fn poll_event(channel_id: u32, sub_id: u32, window_id: u32, buf: &mut [u32; 
     (exports().poll_event)(channel_id, sub_id, window_id, buf) != 0
 }
 
+/// Poll the unfiltered subscription including events held by a synchronous
+/// request in libcompositor. The UI loop dispatches these by window ID.
+pub fn poll_any_event(channel_id: u32, sub_id: u32, event: &mut [u32; 5]) -> bool {
+    (exports().tray_poll_event)(channel_id, sub_id, event) != 0
+}
+
 /// Set window title.
 pub fn set_title(channel_id: u32, window_id: u32, title: &[u8]) {
     (exports().set_title)(channel_id, window_id, title.as_ptr(), title.len() as u32);
@@ -265,6 +276,11 @@ pub fn minimize_window(channel_id: u32, window_id: u32) {
 /// auto_enter: if non-zero, immediately enter fullscreen mode.
 pub fn set_fullscreen_capable(channel_id: u32, window_id: u32, auto_enter: u32) {
     (exports().set_fullscreen_capable)(channel_id, window_id, auto_enter);
+}
+
+/// Roll back a fullscreen request if the new shared surface cannot be allocated.
+pub fn exit_fullscreen(channel_id: u32, window_id: u32) {
+    (exports().exit_fullscreen)(channel_id, window_id);
 }
 
 /// Enable or disable blur-behind on a compositor window.

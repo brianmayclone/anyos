@@ -163,6 +163,6 @@ uint64_t find_symbol_64(const uint8_t *data, size_t size, const char *name);
 int do_bin(const char *input, const char *output);
 int do_pflat(const char *input, const char *output, uint64_t base_paddr);
 int do_dlib(const char *input, const char *output);
-int do_kdrv(const char *input, const char *output, const char *exports_symbol);
+int do_kdrv(const char *input, const char *output, const char *exports_symbol, int relative_exports);
 
 #endif /* ANYELF_H */

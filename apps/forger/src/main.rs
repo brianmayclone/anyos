@@ -22,6 +22,7 @@ mod render;
 mod save;
 mod settings;
 mod state;
+mod survival;
 mod textures;
 mod ui;
 mod world;
@@ -30,18 +31,22 @@ use inventory::Inventory;
 use player::Player;
 use render::Renderer;
 use settings::GameSettings;
-use state::{find_spawn_height, world_query, AppMode, GameState, STATE};
+use state::{world_query, AppMode, GameState, STATE};
 use world::World;
 
-fn capture_mouse(s: &mut GameState, x: i32, y: i32) {
+fn capture_mouse(s: &mut GameState) {
     s.mouse_captured = true;
-    s.last_mouse_x = x;
-    s.last_mouse_y = y;
     s.window.set_cursor_visible(false);
     gl::set_cursor_captured(true);
 }
 
 fn release_mouse(s: &mut GameState) {
+    s.player.clear_keys();
+    s.mining_active = false;
+    game::reset_mining(s);
+    if !s.mouse_captured {
+        return;
+    }
     s.mouse_captured = false;
     s.window.set_cursor_visible(true);
     gl::set_cursor_captured(false);
@@ -51,7 +56,13 @@ fn place_targeted_block(s: &mut GameState) {
     let (ex, ey, ez) = s.player.eye_position();
     if let Some(hit) = player::raycast(&s.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
         if let Some(block_id) = s.inventory.selected_block() {
-            if s.world.get_block(hit.prev_x, hit.prev_y, hit.prev_z) == block::AIR
+            if s.world.can_place(hit.prev_x, hit.prev_y, hit.prev_z)
+                && !survival::overlaps_player(
+                    s.player.position(),
+                    player::PLAYER_WIDTH,
+                    player::PLAYER_HEIGHT,
+                    (hit.prev_x, hit.prev_y, hit.prev_z),
+                )
                 && s.inventory.consume_selected()
             {
                 s.world
@@ -111,9 +122,14 @@ fn main() {
         fb_w,
         fb_h
     );
+    let mut args = [0; 128];
+    let opts = anyos_std::process::args(&mut args);
+    let fps_log = opts.split_whitespace().any(|arg| arg == "--fps-log");
     gl::gl_init(fb_w, fb_h);
+    if opts.split_whitespace().any(|arg| arg == "--software") {
+        gl::set_hw_backend(false);
+    }
     gl::set_target_refresh_hz(60);
-    gl::set_cpu_raytrace_mode(true);
     gl::enable(gl::GL_DEPTH_TEST);
     gl::depth_func(gl::GL_LESS);
     gl::enable(gl::GL_CULL_FACE);
@@ -149,29 +165,31 @@ fn main() {
     }
 
     let mode_label = libanyui_client::Label::new("Fly");
-    mode_label.set_position(6, 6);
+    mode_label.set_position(12, 9);
+    mode_label.set_size(32, 18);
     mode_label.set_text_color(0xFFFFFFFF);
     mode_label.set_font_size(13);
     window.add(&mode_label);
 
     let mode_toggle = libanyui_client::Toggle::new(false);
-    mode_toggle.set_position(30, 4);
+    mode_toggle.set_position(39, 6);
     mode_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
-        if s.player.body_id != u32::MAX {
+        if s.player.body_id != u32::MAX && !s.vitals.survival {
             s.player.set_flying(e.checked);
         }
     });
     window.add(&mode_toggle);
 
     let shadow_label = libanyui_client::Label::new("Shadow");
-    shadow_label.set_position(62, 6);
+    shadow_label.set_position(88, 9);
+    shadow_label.set_size(56, 18);
     shadow_label.set_text_color(0xFFFFFFFF);
     shadow_label.set_font_size(13);
     window.add(&shadow_label);
 
     let shadow_toggle = libanyui_client::Toggle::new(settings.shadows_enabled);
-    shadow_toggle.set_position(114, 4);
+    shadow_toggle.set_position(143, 6);
     shadow_toggle.on_checked_changed(|e| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.shadows_enabled = e.checked;
@@ -179,14 +197,32 @@ fn main() {
     });
     window.add(&shadow_toggle);
 
+    let rt_label = libanyui_client::Label::new("RT");
+    rt_label.set_position(192, 9);
+    rt_label.set_size(24, 18);
+    rt_label.set_font_size(13);
+    rt_label.set_text_color(0xFFFFFFFF);
+    window.add(&rt_label);
+    let rt_toggle = libanyui_client::Toggle::new(false);
+    rt_toggle.set_position(216, 6);
+    rt_toggle.set_enabled(renderer.reflections_available());
+    rt_toggle.set_tooltip("Wasserspiegelungen per Shader");
+    rt_toggle.on_checked_changed(|e| {
+        let s = unsafe { STATE.as_mut().unwrap() };
+        s.renderer.set_reflections(e.checked);
+    });
+    window.add(&rt_toggle);
+
     let fps_label = libanyui_client::Label::new("FPS: --");
-    fps_label.set_position(150, 4);
+    fps_label.set_position(265, 9);
+    fps_label.set_size(210, 18);
     fps_label.set_text_color(0xFFFFFFFF);
     fps_label.set_font_size(14);
     window.add(&fps_label);
 
     let sun_debug_label = libanyui_client::Label::new("Zeit --:-- | Sonne --");
-    sun_debug_label.set_position(500, 4);
+    sun_debug_label.set_position(500, 9);
+    sun_debug_label.set_size(185, 18);
     sun_debug_label.set_text_color(0xFFFFFFFF);
     sun_debug_label.set_font_size(13);
     window.add(&sun_debug_label);
@@ -198,6 +234,10 @@ fn main() {
         STATE = Some(GameState {
             canvas,
             window,
+            mode_label,
+            shadow_label,
+            rt_label,
+            rt_toggle,
             mode_toggle,
             shadow_toggle,
             menu_ui,
@@ -215,14 +255,19 @@ fn main() {
             renderer,
             player: Player::new_uninit(),
             inventory: Inventory::new(),
+            fps_log,
             fps_frame_count: 0,
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
             fps_label,
             sun_debug_label,
             upscale_buffer: vec![0u32; (canvas_w * canvas_h) as usize],
-            last_mouse_x: 400,
-            last_mouse_y: 300,
+            clock: survival::Clock::default(),
+            vitals: survival::Vitals::new(false),
+            backpack: false,
+            inventory_key_down: false,
+            fly_key_down: false,
+            rescue_notice: 0,
             mouse_captured: false,
             fullscreen: false,
             shadows_enabled: false,
@@ -233,15 +278,26 @@ fn main() {
         });
     }
 
-    physics::physics_init(world_query);
-
     unsafe {
         let s = STATE.as_mut().unwrap();
+        if opts.split_whitespace().any(|arg| arg == "--showcase") {
+            state::load_runtime_world(s, save::fresh_world(164, false));
+            s.app_mode = AppMode::InGame;
+            s.settings.shadows_enabled = true;
+            let reflections = s.renderer.set_reflections(true);
+            s.rt_toggle.set_state(reflections as u32);
+        }
         state::apply_settings(s);
         menu::refresh_menu_state(s);
     }
 
     let window_ref = unsafe { &STATE.as_ref().unwrap().window };
+    window_ref.on_blur(|_| {
+        let s = unsafe { STATE.as_mut().unwrap() };
+        s.inventory_key_down = false;
+        s.fly_key_down = false;
+        release_mouse(s);
+    });
     window_ref.on_close(|_| {
         let s = unsafe { STATE.as_ref().unwrap() };
         save_if_needed(s);
@@ -258,6 +314,25 @@ fn main() {
         }
 
         let ch = ke.char_code;
+        if ch == b'e' as u32 || ch == b'E' as u32 {
+            if !s.inventory_key_down {
+                s.inventory_key_down = true;
+                s.backpack = !s.backpack;
+                if s.backpack {
+                    release_mouse(s);
+                } else {
+                    capture_mouse(s);
+                }
+            }
+            return;
+        }
+        if s.backpack && ke.keycode == libanyui_client::KEY_ESCAPE {
+            s.backpack = false;
+            return;
+        }
+        if s.backpack && !(b'1' as u32..=b'9' as u32).contains(&ch) {
+            return;
+        }
         match ch {
             c if c == b'w' as u32 || c == b'W' as u32 => s.player.forward = true,
             c if c == b's' as u32 || c == b'S' as u32 => s.player.backward = true,
@@ -267,6 +342,10 @@ fn main() {
             c if c == b'f' as u32 || c == b'F' as u32 => s.player.ascend = true,
             c if c == b'c' as u32 || c == b'C' as u32 => s.player.descend = true,
             c if c == b'g' as u32 || c == b'G' as u32 => {
+                if s.fly_key_down || s.vitals.survival {
+                    return;
+                }
+                s.fly_key_down = true;
                 s.player.toggle_fly();
                 s.mode_toggle
                     .set_state(if s.player.is_flying() { 1 } else { 0 });
@@ -300,6 +379,12 @@ fn main() {
             return;
         }
         let ch = ke.char_code;
+        if ch == b'e' as u32 || ch == b'E' as u32 || ke.keycode == 0x12 {
+            s.inventory_key_down = false;
+        }
+        if ch == b'g' as u32 || ch == b'G' as u32 || ke.keycode == 0x22 {
+            s.fly_key_down = false;
+        }
         match ch {
             c if c == b'w' as u32 || c == b'W' as u32 => s.player.forward = false,
             c if c == b's' as u32 || c == b'S' as u32 => s.player.backward = false,
@@ -324,42 +409,49 @@ fn main() {
         if s.app_mode != AppMode::InGame {
             return;
         }
-        if !s.mouse_captured {
-            capture_mouse(s, x, y);
+        if s.backpack {
+            if button == 1 {
+                ui::inventory_click(&mut s.inventory, s.canvas_w, s.canvas_h, x, y);
+                game::sync_selected_block(&s.inventory, &mut s.player);
+            }
             return;
         }
-        let (ex, ey, ez) = s.player.eye_position();
-        if let Some(hit) = player::raycast(&s.world, ex, ey, ez, s.player.yaw, s.player.pitch) {
-            if button == 0 {
+        if !s.mouse_captured {
+            if button == 1 {
+                capture_mouse(s);
+            }
+            return;
+        }
+        match button {
+            1 => {
                 s.mining_active = true;
                 game::reset_mining(s);
-            } else if button == 2 {
-                place_targeted_block(s);
             }
+            2 => place_targeted_block(s),
+            _ => {}
         }
     });
 
     canvas_ref.on_mouse_up(|_x, _y, button| {
         let s = unsafe { STATE.as_mut().unwrap() };
-        if s.app_mode != AppMode::InGame {
-            return;
-        }
-        if button == 0 {
+        if button == 0 || button == 1 {
             s.mining_active = false;
             game::reset_mining(s);
         }
     });
 
-    canvas_ref.on_mouse_move(|x, y| {
+    canvas_ref.on_wheel(|dz| {
         let s = unsafe { STATE.as_mut().unwrap() };
-        if s.app_mode != AppMode::InGame || !s.mouse_captured {
-            return;
+        if s.app_mode == AppMode::InGame && s.mouse_captured && dz != 0 {
+            s.inventory.select_next_filled(-dz.signum());
+            game::sync_selected_block(&s.inventory, &mut s.player);
         }
-        let dx = x - s.last_mouse_x;
-        let dy = y - s.last_mouse_y;
-        s.last_mouse_x = x;
-        s.last_mouse_y = y;
-        s.player.mouse_move(dx as f32, dy as f32);
+    });
+    canvas_ref.on_mouse_delta(|dx, dy| {
+        let s = unsafe { STATE.as_mut().unwrap() };
+        if s.app_mode == AppMode::InGame && s.mouse_captured {
+            s.player.mouse_move(dx as f32, dy as f32);
+        }
     });
 
     window_ref.set_fullscreen_capable(false);
@@ -367,39 +459,17 @@ fn main() {
     window_ref.on_fullscreen_enter(|_| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.fullscreen = true;
-        if let Some(info) = libanyui_client::get_fullscreen_info() {
-            s.canvas_w = info.width;
-            s.canvas_h = info.height;
-            s.upscale_buffer
-                .resize((info.width * info.height) as usize, 0);
-            s.fb_w = (info.width / s.render_divisor).max(1);
-            s.fb_h = (info.height / s.render_divisor).max(1);
-            gl::gl_resize(s.fb_w, s.fb_h);
-            gl::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
-            menu::layout(&s.menu_ui, s.canvas_w, s.canvas_h);
-        }
-        if s.app_mode == AppMode::InGame {
-            capture_mouse(s, s.canvas_w as i32 / 2, s.canvas_h as i32 / 2);
+        game::update_canvas_size(s);
+        if s.app_mode == AppMode::InGame && !s.backpack {
+            capture_mouse(s);
         }
     });
 
     window_ref.on_fullscreen_exit(|_| {
         let s = unsafe { STATE.as_mut().unwrap() };
         s.fullscreen = false;
-        gl::gl_exit_fullscreen();
         release_mouse(s);
-        let w = s.canvas.get_stride();
-        let h = s.canvas.get_height();
-        if w > 0 && h > 0 {
-            s.canvas_w = w;
-            s.canvas_h = h;
-            s.upscale_buffer.resize((w * h) as usize, 0);
-            s.fb_w = (w / s.render_divisor).max(1);
-            s.fb_h = (h / s.render_divisor).max(1);
-            gl::gl_resize(s.fb_w, s.fb_h);
-            gl::viewport(0, 0, s.fb_w as i32, s.fb_h as i32);
-            menu::layout(&s.menu_ui, s.canvas_w, s.canvas_h);
-        }
+        game::update_canvas_size(s);
     });
 
     unsafe {
@@ -407,7 +477,9 @@ fn main() {
     }
 
     anyos_std::println!("forger: entering event loop");
-    libanyui_client::set_timer(33, || {
+    // Match the existing 60 Hz simulation step on accelerated devices.
+    let period_ms = if gl::get_hw_backend() { 16 } else { 33 };
+    libanyui_client::set_timer(period_ms, || {
         game::game_tick();
     });
     libanyui_client::run();

@@ -280,6 +280,7 @@ pub const SYS_THREAD_INFO_EX: u32 = 313;
 /// Detach a child process so it survives parent exit (no cascade kill).
 /// Sets child's parent_tid to 0. Only the direct parent may detach.
 pub const SYS_DETACH: u32 = 314;
+pub const SYS_SPAWN_STREAMS: u32 = 315;
 
 // Platform / thermal / ACPI / I2C
 pub const SYS_THERMAL_READ: u32 = 320;
@@ -305,6 +306,7 @@ pub const SYS_GPU_3D_SURFACE_DMA_READ: u32 = 516;
 pub const SYS_GPU_QUERY_TYPE: u32 = 517;
 pub const SYS_GPU_3D_RESOURCE_CREATE: u32 = 518;
 pub const SYS_GPU_3D_RESOURCE_DESTROY: u32 = 519;
+pub use libgpu_abi::SYS_GPU_COMPUTE;
 
 // Hardware virtualization (VT-x / AMD-V)
 pub const SYS_VM_CREATE: u32 = 600;
@@ -336,6 +338,7 @@ pub const SYS_MMAP64: u32 = 631;
 pub const SYS_MUNMAP64: u32 = 632;
 pub const SYS_SWAPON: u32 = 633;
 pub const SYS_SWAPOFF: u32 = 634;
+pub const SYS_MMAP_PAGEABLE: u32 = 635;
 
 // lxe - Linux Experience Extension
 pub const SYS_LXE_SPAWN: u32 = 710;
@@ -364,6 +367,7 @@ pub const SYS_DISPLAY_GET_ROTATION: u32 = 706;
 /// The layout matches the individual GPR pushes (no pushad in 64-bit mode) plus the
 /// CPU-pushed interrupt frame (RIP, CS, RFLAGS, RSP, SS - always pushed in long mode).
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SyscallRegs {
     pub r15: u64,
     pub r14: u64,

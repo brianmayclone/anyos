@@ -19,6 +19,10 @@ pub static SUITE: TestSuite = TestSuite {
     name: "heap::stress",
     cases: &[
         TestCase {
+            name: "overaligned_allocations",
+            run: test_overaligned_allocations,
+        },
+        TestCase {
             name: "small_alloc_flood",
             run: test_small_flood,
         },
@@ -297,4 +301,31 @@ fn test_alloc_after_heavy(ctx: &mut TestContext) {
     ctx.expect_true(big[0] == 0xAB && big[16383] == 0xAB, "contents correct");
     validate_heap();
     ctx.expect_true(true, "heap valid after alloc-after-heavy-use");
+}
+
+fn test_overaligned_allocations(ctx: &mut TestContext) {
+    use alloc::alloc::{alloc, dealloc, Layout};
+    for align in [64, 4096, 8192] {
+        let layout = Layout::from_size_align(align, align).unwrap();
+        let ordinary = Layout::from_size_align(align, 16).unwrap();
+        let mut blocks = [core::ptr::null_mut(); 8];
+        let mut aligned = true;
+        unsafe {
+            // Mix requests from the same size class but with different alignments.
+            for block in &mut blocks {
+                let ptr = alloc(ordinary);
+                if !ptr.is_null() {
+                    dealloc(ptr, ordinary);
+                }
+                *block = alloc(layout);
+                aligned &= !block.is_null() && (*block as usize) % align == 0;
+            }
+            for block in blocks {
+                if !block.is_null() {
+                    dealloc(block, layout);
+                }
+            }
+        }
+        ctx.expect_true(aligned, "allocator respects requested alignment on reuse");
+    }
 }

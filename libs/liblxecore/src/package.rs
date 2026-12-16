@@ -6,7 +6,7 @@ use crate::rootfs::{
     path_under_rootfs, print_path_probe, replace_with_temp_file, resolve_rootfs_symlink_path,
     symlink_points_to, write_bytes_atomic,
 };
-use alloc::collections::BTreeMap;
+use crate::index::PackageLookup;
 use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::{
@@ -326,7 +326,11 @@ pub(crate) fn resolve_install_plan(
         return None;
     }
 
-    let lookup = PackageLookup::load(config, progress)?;
+    progress.phase("apt", "Reading package lists");
+    let index = fs::read_to_vec(&config.package_index_txt()).ok()
+        .or_else(|| read_compressed_package_index(config))?;
+    let lookup = PackageLookup::new(&config.apt_arch, &index);
+    println!("Reading package lists... Done");
     let mut plan = Vec::new();
     let mut pending = Vec::new();
     for pkg in packages {
@@ -547,89 +551,6 @@ fn install_dependency_group(
     alternatives.is_empty()
 }
 
-struct PackageLookup {
-    packages: BTreeMap<String, PackageInfo>,
-    providers: BTreeMap<String, String>,
-}
-
-impl PackageLookup {
-    fn load(config: &LxeConfig, progress: &mut InstallProgress) -> Option<Self> {
-        progress.phase("apt", "Reading package lists");
-        let packages_txt = config.package_index_txt();
-        let index = match fs::read_to_vec(&packages_txt) {
-            Ok(data) => data,
-            Err(_) => {
-                println!(
-                    "lxe apt: cannot read package index '{}'; trying compressed cache",
-                    packages_txt
-                );
-                read_compressed_package_index(config)?
-            }
-        };
-        let lookup = package_lookup_from_bytes(config, &index);
-        println!("Reading package lists... Done");
-        Some(lookup)
-    }
-
-    fn find(&self, wanted: &str) -> Option<PackageInfo> {
-        let wanted = preferred_package(wanted).unwrap_or(wanted);
-        if let Some(info) = self.packages.get(wanted) {
-            return Some(info.clone());
-        }
-        let provider = self.providers.get(wanted)?;
-        self.packages.get(provider.as_str()).cloned()
-    }
-}
-
-fn package_lookup_from_bytes(config: &LxeConfig, index: &[u8]) -> PackageLookup {
-    let mut lookup = PackageLookup {
-        packages: BTreeMap::new(),
-        providers: BTreeMap::new(),
-    };
-    let mut start = 0usize;
-    let mut pos = 0usize;
-    let mut newline_run = 0usize;
-
-    while pos < index.len() {
-        let b = index[pos];
-        if b == b'\n' {
-            newline_run += 1;
-            if newline_run >= 2 {
-                add_lookup_package(config, &mut lookup, &index[start..=pos]);
-                start = pos + 1;
-                newline_run = 0;
-            }
-        } else if b != b'\r' {
-            newline_run = 0;
-        }
-        pos += 1;
-    }
-
-    if start < index.len() {
-        add_lookup_package(config, &mut lookup, &index[start..]);
-    }
-    lookup
-}
-
-fn add_lookup_package(config: &LxeConfig, lookup: &mut PackageLookup, para: &[u8]) {
-    let Some(info) = package_info_from_para_any(config, para) else {
-        return;
-    };
-    if lookup.packages.contains_key(info.package.as_str()) {
-        return;
-    }
-
-    let provides = field_value(para, b"Provides").unwrap_or_default();
-    for provided in parse_depends(&provides) {
-        for name in provided {
-            if !lookup.providers.contains_key(name.as_str()) {
-                lookup.providers.insert(name, info.package.clone());
-            }
-        }
-    }
-    lookup.packages.insert(info.package.clone(), info);
-}
-
 fn resolve_package_plan_inner(
     config: &LxeConfig,
     lookup: &PackageLookup,
@@ -651,7 +572,8 @@ fn resolve_package_plan_inner(
 
     progress.phase("apt lookup", pkg);
     let package_index_txt = config.package_index_txt();
-    let Some(info) = lookup.find(pkg) else {
+    let wanted = preferred_package(pkg).unwrap_or(pkg);
+    let Some(info) = lookup.find(wanted).and_then(|para| package_info_from_para_any(config, para)) else {
         progress.finish();
         println!("lxe apt: package '{}' not found", pkg);
         if package_name_present(&package_index_txt, pkg) {
@@ -785,7 +707,7 @@ fn missing_cached_packages(
         missing.push(info.clone());
     }
     println!(
-        "lxe apt: Checking package cache... Done ({} cached, {} missing)",
+        "lxe apt: Checking package cache... Done ({} cached, {} to download)",
         plan.len().saturating_sub(missing.len()),
         missing.len()
     );
@@ -823,6 +745,7 @@ pub(crate) fn format_bytes(bytes: usize) -> String {
 }
 
 struct PrefetchJob {
+    slot: usize,
     info: PackageInfo,
     url: String,
     dest: String,
@@ -869,7 +792,7 @@ fn prefetch_packages_with_wget(
         while !failed && active.len() < max_jobs && next < packages.len() {
             let info = packages[next].clone();
             next += 1;
-            if let Some(job) = start_prefetch_job(config, info, 1) {
+            if let Some(job) = start_prefetch_job(config, info, next, 1) {
                 active.push(job);
             } else {
                 failed = true;
@@ -908,7 +831,7 @@ fn prefetch_packages_with_wget(
             let _ = fs::unlink(&job.temp);
             if job.attempt < config.download_attempts {
                 job.attempt += 1;
-                if let Some(retry) = start_prefetch_job(config, job.info, job.attempt) {
+                if let Some(retry) = start_prefetch_job(config, job.info, job.slot, job.attempt) {
                     active.push(retry);
                 } else {
                     failed = true;
@@ -922,9 +845,9 @@ fn prefetch_packages_with_wget(
             }
         }
 
-        if failed {
-            break;
-        }
+        // Let already running workers finish their writes before closing
+        // the transaction. Terminating a worker during VFS I/O can strand
+        // its lock and hang waitpid on another worker.
         let now = sys::uptime_ms();
         if now.wrapping_sub(last_status_ms) >= 2000 {
             println!(
@@ -937,12 +860,6 @@ fn prefetch_packages_with_wget(
             last_status_ms = now;
         }
         process::sleep(20);
-    }
-
-    for job in active {
-        let _ = process::kill(job.tid);
-        let _ = process::waitpid(job.tid);
-        let _ = fs::unlink(&job.temp);
     }
 
     !failed && done == packages.len()
@@ -959,9 +876,11 @@ fn print_active_prefetch_jobs(active: &[PrefetchJob]) {
     }
 }
 
-fn start_prefetch_job(config: &LxeConfig, info: PackageInfo, attempt: u8) -> Option<PrefetchJob> {
+fn start_prefetch_job(config: &LxeConfig, info: PackageInfo, slot: usize, attempt: u8) -> Option<PrefetchJob> {
     let dest = package_deb_path(config, &info);
-    let temp = alloc::format!("{}.part-{}", dest, attempt);
+    // Keep the staging path independent of the Debian filename. The
+    // native argv slot is only 255 bytes including wget's complete URL.
+    let temp = alloc::format!("{}/.part-{}-{}", config.cache, process::getpid(), slot);
     let url = alloc::format!("{}/{}", config.apt_base, info.filename);
     let _ = fs::unlink(&temp);
     println!(
@@ -973,6 +892,10 @@ fn start_prefetch_job(config: &LxeConfig, info: PackageInfo, attempt: u8) -> Opt
         config.download_attempts
     );
     let args = alloc::format!("wget -q -O {} {}", temp, url);
+    if args.len() > 255 {
+        println!("lxe apt: wget command exceeds 255 bytes for {}", info.package);
+        return None;
+    }
     let tid = process::spawn(&config.wget, &args);
     if tid == u32::MAX {
         println!("lxe apt: failed to start wget for {}", info.package);
@@ -980,6 +903,7 @@ fn start_prefetch_job(config: &LxeConfig, info: PackageInfo, attempt: u8) -> Opt
         return None;
     }
     Some(PrefetchJob {
+        slot,
         info,
         url,
         dest,
@@ -2586,6 +2510,10 @@ fn download_url_with_wget(
     for attempt in 1..=config.download_attempts {
         let _ = fs::unlink(dest);
         let args = alloc::format!("wget -q -O {} {}", dest, url);
+        if args.len() > 255 {
+            println!("lxe download: wget command exceeds 255 bytes");
+            return false;
+        }
         let started = sys::uptime_ms();
         println!(
             "lxe download: wget attempt {}/{} -> {}",

@@ -37,8 +37,7 @@ void create_arm64_image(const Args *args)
     }
 
     if (incremental) {
-        size_t dummy;
-        image = read_file(args->output, &dummy);
+        image = read_disk_image(args->output, image_size);
         if (!image)
             fatal("cannot read existing image '%s'", args->output);
         printf("\nIncremental update mode (use --reset for full rebuild)\n");
@@ -83,11 +82,7 @@ void create_arm64_image(const Args *args)
         exfat_free(&data_exfat);
     }
 
-    FILE *fp = fopen(args->output, "wb");
-    if (!fp)
-        fatal("cannot create '%s'", args->output);
-    fwrite(image, 1, image_size, fp);
-    fclose(fp);
+    write_disk_image(args->output, image, image_size);
     free(image);
 
     printf("\nARM64 disk image %s: %s (%d MiB)\n",

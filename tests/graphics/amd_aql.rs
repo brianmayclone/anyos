@@ -1,0 +1,475 @@
+//! Exercise the real GPU queue against isolated host memory. The optional
+//! remu build executes the exact AMD machine code referenced by the packet.
+use super::{amd, native, GpuDriver, PciDevice, ACTIVE, BOOT_FB, CARD, SCREEN};
+#[cfg(remu)]
+use super::{buffer, Gemv};
+use amd::compute::gfx11::{Placement, Region, Rs64, Tables, Usage};
+use amd::compute::{Access, Allocation, AqlLease, Binding, WORKSPACE_SIZE};
+use std::alloc::{alloc_zeroed, dealloc, Layout};
+#[cfg(remu)]
+use std::ptr::read_volatile;
+use std::ptr::{copy_nonoverlapping, write_volatile};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    Arc,
+};
+
+const NAVI31: PciDevice = PciDevice {
+    device_id: 0x744c,
+    ..CARD
+};
+
+struct Pages(usize, Layout);
+impl Pages {
+    fn new(n: usize) -> Self {
+        let layout = Layout::from_size_align(n, 4096).unwrap();
+        let base = unsafe { alloc_zeroed(layout) } as usize;
+        assert_ne!(base, 0);
+        Self(base, layout)
+    }
+}
+impl Drop for Pages {
+    fn drop(&mut self) {
+        unsafe { dealloc(self.0 as *mut u8, self.1) }
+    }
+}
+impl Allocation for Pages {
+    fn va(&self) -> u64 {
+        self.0 as u64
+    }
+}
+
+#[derive(Default)]
+struct State {
+    time: AtomicU64,
+    lost: AtomicBool,
+    stall: AtomicBool,
+    #[cfg(remu)]
+    submitted: AtomicUsize,
+    program: AtomicUsize,
+    size: AtomicUsize,
+    weights: AtomicUsize,
+}
+struct EmulatedQueue {
+    _pages: Pages,
+    b: Binding,
+    state: Arc<State>,
+}
+impl EmulatedQueue {
+    fn new(state: &Arc<State>) -> Box<Self> {
+        let pages = Pages::new(WORKSPACE_SIZE + 8192);
+        let b = Binding {
+            adapter: native::Adapter {
+                pci_id: 0x744c1002,
+                location: 0x06010307,
+            },
+            gfx: (11, 0, 0),
+            ring: pages.0,
+            slots: 64,
+            producer: pages.0 + 4096,
+            consumer: pages.0 + 4104,
+            doorbell: pages.0 + 4112,
+            workspace: pages.0 + 8192,
+            workspace_va: (pages.0 + 8192) as u64,
+            bytes: WORKSPACE_SIZE,
+        };
+        unsafe {
+            for i in 0..64 {
+                write_volatile((b.ring + i * 64) as *mut u32, 1);
+            }
+            write_volatile(b.doorbell as *mut u64, u64::MAX);
+        }
+        Box::new(Self {
+            _pages: pages,
+            b,
+            state: state.clone(),
+        })
+    }
+
+    #[cfg(remu)]
+    fn consume(&self) {
+        let b = self.b;
+        // No GPU thread. Service the doorbell synchronously when the
+        // submitter polls queue state, using the published fields only.
+        unsafe {
+            let ticket = read_volatile(b.consumer as *const u64);
+            let next = read_volatile(b.producer as *const u64);
+            if ticket == next {
+                return;
+            }
+            assert_eq!(next, ticket + 1);
+            assert_eq!(read_volatile(b.doorbell as *const u64), ticket);
+            let slot = (b.ring + (ticket % 64) as usize * 64) as *mut u32;
+            let fields = std::slice::from_raw_parts(slot, 16);
+            assert_eq!(&fields[0..3], &[0x11502, 0x10020, 1]);
+            assert_eq!(&fields[4..8], &[1, 1, 0, 0]);
+            let word = |i: usize| fields[i] as usize | ((fields[i + 1] as usize) << 32);
+            assert_eq!(word(12), 0);
+            let done = word(14);
+            assert_eq!(done, b.workspace);
+            assert_eq!(read_volatile(done as *const u64), 1);
+            assert_eq!(read_volatile((done + 8) as *const u64), 1);
+            let params = word(10);
+            assert_eq!(params, done + 256);
+            let args = std::slice::from_raw_parts(params as *const u64, 4);
+            let width = args[3] as u32 as usize;
+            let rows = (args[3] >> 32) as usize;
+            assert_eq!(fields[3] as usize, rows.next_multiple_of(32));
+            assert_eq!(args[1], (done + 4096) as u64);
+            assert_eq!(args[2], args[1] + 524288);
+            let kd = word(8);
+            let base = self.state.program.load(Ordering::Relaxed);
+            let end = base + self.state.size.load(Ordering::Relaxed);
+            assert!(kd == base || kd == base + 64);
+            let stride = if kd == base {
+                width * 4
+            } else {
+                width / 32 * 34
+            };
+            assert_eq!(stride * rows, self.state.weights.load(Ordering::Relaxed));
+            let addr = kd + read_volatile((kd + 16) as *const u64) as usize;
+            assert!(addr >= base + 128 && addr < end && addr % 256 == 0);
+            let rc = run_asm(
+                addr as *const u8,
+                (end - addr) as u32,
+                fields[3] / 32,
+                1,
+                1,
+                fields[1] & 65535,
+                1,
+                1,
+                params as *const u64,
+            );
+            assert_eq!(rc, 0, "Remu rejected an instruction");
+            self.state.submitted.fetch_add(1, Ordering::Relaxed);
+            write_volatile(slot, 1);
+            write_volatile(b.consumer as *mut u64, next);
+            write_volatile((done + 8) as *mut u64, 0);
+        }
+    }
+}
+
+#[cfg(remu)]
+#[link(name = "remu")]
+extern "C" {
+    fn run_asm(
+        code: *const u8,
+        size: u32,
+        gx: u32,
+        gy: u32,
+        gz: u32,
+        lx: u32,
+        ly: u32,
+        lz: u32,
+        args: *const u64,
+    ) -> i32;
+}
+
+// All pointers are test-owned allocations. There is no physical device,
+// external writer, background worker, MMIO or asynchronous DMA here.
+unsafe impl AqlLease for EmulatedQueue {
+    fn binding(&self) -> Binding {
+        self.b
+    }
+    fn upload(&self, bytes: &[u8], access: Access) -> Option<Box<dyn Allocation>> {
+        let p = Pages::new(bytes.len());
+        unsafe { copy_nonoverlapping(bytes.as_ptr(), p.0 as *mut u8, bytes.len()) };
+        if access == Access::Program {
+            self.state.program.store(p.0, Ordering::Relaxed);
+            self.state.size.store(bytes.len(), Ordering::Relaxed);
+        } else {
+            self.state.weights.store(bytes.len(), Ordering::Relaxed);
+        }
+        Some(Box::new(p))
+    }
+    fn micros(&self) -> u64 {
+        let inc = if self.state.stall.load(Ordering::Relaxed) {
+            60000
+        } else {
+            1
+        };
+        self.state.time.fetch_add(inc, Ordering::Relaxed)
+    }
+    fn faulted(&self) -> bool {
+        #[cfg(remu)]
+        if !self.state.stall.load(Ordering::Relaxed) {
+            self.consume();
+        }
+        self.state.lost.load(Ordering::Relaxed)
+    }
+    fn quarantine(&self) {
+        self.state.lost.store(true, Ordering::Release);
+    }
+}
+
+fn display(run: impl FnOnce(&mut dyn GpuDriver)) {
+    BOOT_FB.set(Some(&SCREEN));
+    assert!(amd::init_and_register(&NAVI31));
+    ACTIVE.with_borrow_mut(|g| run(g.as_mut().unwrap().as_mut()));
+}
+
+#[test]
+fn rejects_alias_wrong_adapter_and_unknown_ip() {
+    display(|gpu| {
+        let state = Arc::new(State::default());
+        let mut bad = EmulatedQueue::new(&state);
+        bad.b.doorbell = bad.b.producer;
+        assert!(!amd::attach_compute(gpu, bad));
+        let mut bad = EmulatedQueue::new(&state);
+        bad.b.adapter.location += 1;
+        assert!(!amd::attach_compute(gpu, bad));
+        let mut bad = EmulatedQueue::new(&state);
+        bad.b.gfx = (12, 0, 0);
+        assert!(!amd::attach_compute(gpu, bad));
+        assert_eq!(state.program.load(Ordering::Relaxed), 0);
+        assert_eq!(gpu.compute_caps(), 0);
+    });
+}
+
+#[test]
+fn timeout_never_advertises_compute() {
+    display(|gpu| {
+        let state = Arc::new(State::default());
+        state.stall.store(true, Ordering::Release);
+        assert!(!amd::attach_compute(gpu, EmulatedQueue::new(&state)));
+        assert!(state.lost.load(Ordering::Acquire));
+        assert_eq!(gpu.compute_caps(), 0);
+    });
+}
+
+#[cfg(remu)]
+#[test]
+fn gfx1100_driver_runs_both_kernels_and_retires_stalled_queue() {
+    display(|gpu| {
+        let state = Arc::new(State::default());
+        assert!(amd::attach_compute(gpu, EmulatedQueue::new(&state)));
+        assert_eq!(gpu.compute_caps(), 3);
+        assert_eq!(state.submitted.load(Ordering::Relaxed), 2);
+        let mut checked = 0;
+        for (op, rows, cols, repeat) in [
+            (1, 35, 67, 2),
+            (2, 37, 96, 2),
+            // Same projection shapes as the VirGL probe. Reuse resident
+            // weights with different vectors, including a partial wave.
+            (1, 37, 384, 2),
+            (2, 37, 384, 2),
+            (2, 4104, 288, 2),
+            (2, 7, 32, 64),
+        ] {
+            let mut weights = Vec::new();
+            let mut floats = Vec::new();
+            for r in 0..rows {
+                for col in 0..cols {
+                    let v = ((r * 17 + col * 13) % 256) as u8 as i8;
+                    if op == 1 {
+                        let f = v as f32 / 64.;
+                        weights.extend(f.to_le_bytes());
+                        floats.push(f);
+                    } else {
+                        let half = if (r + col / 32) % 2 == 0 {
+                            0x2800u16
+                        } else {
+                            0xb800u16
+                        };
+                        if col % 32 == 0 {
+                            weights.extend(half.to_le_bytes());
+                        }
+                        weights.push(v as u8);
+                        floats.push(v as f32 * if half == 0x2800 { 1. / 32. } else { -0.5 });
+                    }
+                }
+            }
+            let handle = buffer(gpu, weights.len() as u32).unwrap();
+            assert!(gpu.dma_surface_upload(handle, &weights, weights.len() as u32, 1));
+            let job = Gemv::new(op, handle, cols, rows).unwrap();
+            for n in 0..repeat {
+                let x: Vec<_> = (0..cols)
+                    .map(|c| ((c * 7 + n) % 19) as f32 / 16. - 0.5)
+                    .collect();
+                let input: Vec<_> = x.iter().flat_map(|x| x.to_le_bytes()).collect();
+                let mut out = vec![0; 4 * rows];
+                assert!(gpu.compute_gemv(job, &input, &mut out));
+                for (bytes, row) in out.chunks_exact(4).zip(floats.chunks_exact(cols)) {
+                    let expected: f32 = x.iter().zip(row).map(|(x, w)| x * w).sum();
+                    assert_eq!(f32::from_le_bytes(bytes.try_into().unwrap()), expected);
+                    checked += 1;
+                }
+            }
+            if op == 2 && repeat == 64 {
+                state.stall.store(true, Ordering::Release);
+                let mut out = vec![91u8; 4 * rows];
+                assert!(!gpu.compute_gemv(job, &vec![0; 4 * cols], &mut out));
+                assert_eq!(out, vec![91u8; 4 * rows]);
+                assert_eq!(gpu.compute_caps(), 0);
+                assert!(state.lost.load(Ordering::Acquire));
+            }
+            assert!(gpu.destroy_3d_resource(handle));
+        }
+        assert_eq!(state.submitted.load(Ordering::Relaxed), 76);
+        assert_eq!(checked, 8948);
+        println!("gfx1100 Remu executed 76 AQL dispatches and matched {checked} output values");
+    });
+}
+
+#[test]
+fn gfx11_page_walk_boundaries_permissions_and_isolation() {
+    let code = Region {
+        va: 0x7f_ffff_f000,
+        dma: 0x11_1234_5000,
+        len: 8192,
+        usage: Usage::Program,
+    };
+    let data = Region {
+        va: 0x4000,
+        dma: 0x9000,
+        len: 8192,
+        usage: Usage::Weights,
+    };
+    let t = Tables::build(0x20_0000, 0x20_000, &[code, data]).unwrap();
+    // Cross a 512 GiB boundary and verify each level independently.
+    assert_eq!(t.root(), 0x20_0007);
+    for offset in [0, 4096] {
+        let va = code.va + offset;
+        let mut table = 0;
+        for shift in [39, 30, 21] {
+            let item = t.image()[table + ((va >> shift) & 511) as usize];
+            assert_eq!(item & 4095, 7);
+            table = ((item - 7 - 0x20_0000) / 8) as usize;
+        }
+        let pte = t.image()[table + ((va >> 12) & 511) as usize];
+        assert_eq!(pte, (code.dma + offset) | 0x37); // RX, never writable
+        assert_eq!(t.pte(va), Some(pte));
+    }
+    assert_eq!(t.pte(data.va), Some(data.dma | 0x27)); // read-only NX
+    assert_eq!(t.pte(0), None);
+    assert_eq!(t.pte(data.va + data.len as u64), None);
+    assert_eq!(t.pte(code.va + (1 << 48)), None);
+    for bad in [
+        Region {
+            dma: code.dma + 4096,
+            ..data
+        },
+        Region {
+            va: code.va + 4096,
+            ..data
+        },
+        Region {
+            dma: 0x20_4000,
+            ..data
+        },
+        Region { dma: 0, ..data },
+        Region { len: 2048, ..data },
+        Region {
+            va: u64::MAX - 4095,
+            ..data
+        },
+    ] {
+        assert!(Tables::build(0x20_0000, 0x20_000, &[code, bad]).is_none());
+    }
+    assert!(Tables::build(0x20_0000, 16384, &[code]).is_none());
+}
+
+#[test]
+fn gfx11_inactive_mqd_uses_the_checked_vm_and_packet_count() {
+    let mut b = EmulatedQueue::new(&Arc::new(State::default())).b;
+    b.workspace_va = 0x5_0000_0000;
+    let work = Region {
+        va: b.workspace_va,
+        dma: 0x1_0000_0000,
+        len: WORKSPACE_SIZE,
+        usage: Usage::Coherent,
+    };
+    let queue = Region {
+        va: 0x7_0000_0000,
+        dma: 0x2_0000_0000,
+        len: 3 * 4096,
+        usage: Usage::Coherent,
+    };
+    let t = Tables::build(0x4000_0000, 0x2_0000, &[work, queue]).unwrap();
+    assert_eq!(t.pte(work.va), Some(work.dma | 0x0003_0000_0000_0067));
+    let p = Placement {
+        mqd_vm0: 0x3_0000_8000,
+        ring: queue.va,
+        read_index: queue.va + 4096,
+        write_index: queue.va + 4104,
+        eop: queue.va + 8192,
+        doorbell_dword: 0x440,
+        vmid: 9,
+        atomics_ack: true,
+    };
+    let m = p.descriptor(b, &t).unwrap();
+    let pair = |i: usize| m[i] as u64 | ((m[i + 1] as u64) << 32);
+    assert_eq!(m[130], 0);
+    assert_eq!(m[131], 9);
+    assert_eq!(pair(128), p.mqd_vm0);
+    assert_eq!(pair(136) << 8, p.ring);
+    assert_eq!(pair(139), p.read_index);
+    assert_eq!(pair(141), p.write_index);
+    assert_eq!(m[143], 0x1102);
+    assert_eq!(m[145], 0x1808_4509);
+    assert_eq!(pair(165) << 8, p.eop);
+    assert_eq!(m[167], 9);
+    assert_eq!(m[181], 1);
+    for bad in [
+        Placement { vmid: 0, ..p },
+        Placement {
+            read_index: p.write_index,
+            ..p
+        },
+        Placement { ring: p.eop, ..p },
+        Placement {
+            eop: p.eop + 4096,
+            ..p
+        },
+        Placement {
+            doorbell_dword: 1 << 26,
+            ..p
+        },
+    ] {
+        assert!(bad.descriptor(b, &t).is_none());
+    }
+    let readonly = Tables::build(
+        0x4000_0000,
+        0x2_0000,
+        &[
+            work,
+            Region {
+                usage: Usage::Weights,
+                ..queue
+            },
+        ],
+    )
+    .unwrap();
+    assert!(p.descriptor(b, &readonly).is_none());
+    b.gfx = (10, 3, 6);
+    assert!(p.descriptor(b, &t).is_none());
+}
+
+#[test]
+#[ignore = "reads user-provided decompressed GFX11 CP firmware files offline"]
+fn gfx11_firmware_file_integrity() {
+    let base = std::env::var_os("ANYOS_AMD_FIRMWARE").expect("path to the firmware directory");
+    for name in ["mec", "me", "pfp"] {
+        let path = std::path::Path::new(&base).join(format!("gc_11_0_0_{name}.bin"));
+        let mut blob = std::fs::read(path).unwrap();
+        let image = Rs64::parse(&blob).unwrap();
+        assert_eq!(
+            image.instructions.len() + image.data.len() + 256,
+            blob.len()
+        );
+        println!(
+            "{name} v{} feature={} entry={:#x} code={} data={}",
+            image.version,
+            image.feature,
+            image.entry,
+            image.instructions.len(),
+            image.data.len()
+        );
+        assert!(Rs64::parse(&blob[..blob.len() - 1]).is_none());
+        for pos in [8, 12, 32, 48, 256, blob.len() - 1] {
+            blob[pos] ^= 1;
+            assert!(Rs64::parse(&blob).is_none());
+            blob[pos] ^= 1;
+        }
+    }
+}

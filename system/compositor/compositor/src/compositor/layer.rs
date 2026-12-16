@@ -96,6 +96,38 @@ impl Layer {
         }
     }
 
+    /// Identify an opaque viewport even on a window with rounded corners.
+    /// The compositor owns these pixels until compositing ends. Never infer
+    /// opacity from a client mapping that can change after the check.
+    pub(super) fn covers_opaque(&self, rect: &Rect) -> bool {
+        if !self.visible || !self.bounds().fully_contains(rect) {
+            return false;
+        }
+        if self.opaque {
+            return true;
+        }
+        if self.is_vram || !self.shm_ptr.is_null() || self.blur_behind {
+            return false;
+        }
+        let x = (rect.x - self.x) as usize;
+        let y = (rect.y - self.y) as usize;
+        let stride = self.width as usize;
+        for row in y..y + rect.height as usize {
+            let start = row * stride + x;
+            let Some(pixels) = self.pixels.get(start..start + rect.width as usize) else {
+                return false;
+            };
+            // LLVM vectorizes the reduction. Check chunks separately so
+            // translucent layers usually fail on their first cache lines.
+            for chunk in pixels.chunks(128) {
+                if chunk.iter().fold(u32::MAX, |a, p| a & *p) >> 24 != 255 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub fn bounds(&self) -> Rect {
         Rect::new(self.x, self.y, self.width, self.height)
     }
@@ -123,55 +155,4 @@ impl Layer {
             self.bounds()
         }
     }
-}
-
-// ── AccelMoveHint ────────────────────────────────────────────────────────────
-
-/// Tracks a pending GPU-accelerated layer move for RECT_COPY optimization.
-/// Multiple move_layer() calls within the same frame are coalesced: keeps the
-/// first old_bounds and updates new_bounds on each subsequent call.
-#[allow(dead_code)]
-pub(crate) struct AccelMoveHint {
-    pub(crate) layer_id: u32,
-    pub(crate) old_bounds: Rect,
-    pub(crate) new_bounds: Rect,
-}
-
-/// Compute up to 4 non-overlapping rects covering `a` minus `b`.
-/// Returns [top_strip, bottom_strip, left_strip, right_strip] (some may be empty).
-#[allow(dead_code)]
-pub(crate) fn subtract_rects(a: &Rect, b: &Rect) -> [Rect; 4] {
-    let mut result = [Rect::new(0, 0, 0, 0); 4];
-    if let Some(overlap) = a.intersect(b) {
-        // Top strip (full width of a)
-        if overlap.y > a.y {
-            result[0] = Rect::new(a.x, a.y, a.width, (overlap.y - a.y) as u32);
-        }
-        // Bottom strip (full width of a)
-        if overlap.bottom() < a.bottom() {
-            result[1] = Rect::new(
-                a.x,
-                overlap.bottom(),
-                a.width,
-                (a.bottom() - overlap.bottom()) as u32,
-            );
-        }
-        // Left strip (between top and bottom strips)
-        if overlap.x > a.x {
-            result[2] = Rect::new(a.x, overlap.y, (overlap.x - a.x) as u32, overlap.height);
-        }
-        // Right strip (between top and bottom strips)
-        if overlap.right() < a.right() {
-            result[3] = Rect::new(
-                overlap.right(),
-                overlap.y,
-                (a.right() - overlap.right()) as u32,
-                overlap.height,
-            );
-        }
-    } else {
-        // No overlap — entire a is exposed
-        result[0] = *a;
-    }
-    result
 }

@@ -430,6 +430,10 @@ pub struct WindowInfo {
     pub id: u32,
     pub layer_id: u32,
     pub title: String,
+    pub(super) pending_title: Vec<u8>,
+    /// Defer until first present, after the client has registered its
+    /// window and is ready to handle a normal resize event.
+    startup_resize: Option<(u32, u32)>,
     /// Position of the full window (including title bar).
     pub x: i32,
     pub y: i32,
@@ -442,6 +446,8 @@ pub struct WindowInfo {
     pub events: VecDeque<[u32; 5]>,
     /// Whether this window has the focused title bar style.
     pub focused: bool,
+    /// Position before hiding. Independent of maximize and snap bounds.
+    pub minimized_at: Option<(i32, i32)>,
     /// Saved bounds for maximize toggle.
     pub saved_bounds: Option<(i32, i32, u32, u32)>,
     /// Whether the window is maximized.
@@ -742,6 +748,8 @@ impl Desktop {
         let win = WindowInfo {
             id,
             layer_id,
+            pending_title: Vec::new(),
+            startup_resize: None,
             title: String::from(title),
             x,
             y,
@@ -751,6 +759,7 @@ impl Desktop {
             owner_tid,
             events: VecDeque::with_capacity(32),
             focused: false,
+            minimized_at: None,
             saved_bounds: None,
             maximized: false,
             shm_id: 0,
@@ -846,6 +855,9 @@ impl Desktop {
 
     /// Destroy a window.
     pub fn destroy_window(&mut self, id: u32) {
+        if self.fullscreen_window == Some(id) {
+            self.exit_fullscreen();
+        }
         self.release_fkey_slot(id);
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
@@ -856,8 +868,7 @@ impl Desktop {
                     w.modal_owner = 0;
                 }
             }
-            let layer_id = self.windows[idx].layer_id;
-            self.compositor.remove_layer(layer_id);
+            self.close_layer(idx);
             self.windows.remove(idx);
 
             self.menu_bar.remove_menu(id);
@@ -865,6 +876,9 @@ impl Desktop {
             if self.focused_window == Some(id) {
                 self.focused_window = None;
                 self.app_cursor = None;
+                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                    self.set_cursor_shape(super::cursors::CursorShape::Arrow);
+                }
                 self.compositor.set_focused_layer(None);
                 if let Some(last) = self.windows.last() {
                     let next_id = last.id;
@@ -948,6 +962,9 @@ impl Desktop {
 
     /// Called when system theme changes — re-render all window chrome and menubar.
     pub fn on_theme_change(&mut self) {
+        // IPC rebuilds the decorations synchronously, before the next
+        // render-loop refresh. Use the same palette as client windows.
+        super::theme::refresh_theme_cache();
         self.draw_menubar();
 
         let win_ids: Vec<u32> = self
@@ -961,6 +978,15 @@ impl Desktop {
         }
 
         self.compositor.damage_all();
+    }
+
+    fn leave_fullscreen_on_switch(&mut self, target: u32) {
+        if let Some(active) = self.fullscreen_window {
+            if active != target && self.windows.iter().any(|w| w.id == target) {
+                self.push_event(active, [EVENT_FULLSCREEN_EXIT, 0, 0, 0, 0]);
+                self.exit_fullscreen();
+            }
+        }
     }
 
     /// Focus a window (bring to front and set focused style).
@@ -983,6 +1009,7 @@ impl Desktop {
             }
         }
 
+        self.leave_fullscreen_on_switch(target_id);
         if let Some(old_id) = self.focused_window {
             if old_id != target_id {
                 if let Some(idx) = self.windows.iter().position(|w| w.id == old_id) {
@@ -993,6 +1020,9 @@ impl Desktop {
                 }
                 // Drop the previous app's cursor override on focus change.
                 self.app_cursor = None;
+                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                    self.set_cursor_shape(super::cursors::CursorShape::Arrow);
+                }
             }
         }
 
@@ -1008,7 +1038,13 @@ impl Desktop {
             self.windows.push(win);
 
             self.ensure_top_layers();
-            self.render_window(target_id);
+            // Clients may be painting into SHM during focus changes. Only
+            // their PRESENT messages publish content. Keep the last frame.
+            if owner_tid != 0 {
+                self.render_titlebar(target_id);
+            } else {
+                self.render_window(target_id);
+            }
 
             if self.menu_bar.on_focus_change(Some(target_id)) {
                 self.draw_menubar();
@@ -1027,6 +1063,7 @@ impl Desktop {
 
     /// Focus a window without re-rendering it (used when chrome was pre-rendered).
     pub(crate) fn focus_window_no_render(&mut self, id: u32) {
+        self.leave_fullscreen_on_switch(id);
         if let Some(old_id) = self.focused_window {
             if old_id != id {
                 if let Some(idx) = self.windows.iter().position(|w| w.id == old_id) {
@@ -1036,6 +1073,9 @@ impl Desktop {
                     self.push_event(win_id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
                 }
                 self.app_cursor = None;
+                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                    self.set_cursor_shape(super::cursors::CursorShape::Arrow);
+                }
             }
         }
 
@@ -1687,17 +1727,13 @@ impl Desktop {
                     let o = self.compositor.output_at(titlebar_cx, titlebar_cy);
                     (o.virtual_x, o.virtual_y, o.fb_width, o.fb_height)
                 };
-                // Menubar lives on the primary output only — secondary
-                // outputs use their full height for the maximized window.
-                let mb = if out_x == 0 && out_y == 0 {
-                    menubar_height() as i32 + 1
+                let area = if out_x == 0 && out_y == 0 {
+                    self.work_area()
                 } else {
-                    0
+                    Rect::new(out_x, out_y, out_w, out_h)
                 };
-                let new_x = out_x;
-                let new_y = out_y + mb;
-                let new_w = out_w;
-                let new_ch = out_h - mb as u32 - title_bar_height();
+                let (new_x, new_y, new_w) = (area.x, area.y, area.width);
+                let new_ch = area.height.saturating_sub(title_bar_height()).max(1);
 
                 let layer_id = self.windows[idx].layer_id;
                 self.windows[idx].x = new_x;
@@ -1733,10 +1769,8 @@ impl Desktop {
             return;
         }
 
-        let area_x = 0i32;
-        let area_y = menubar_height() as i32 + 1;
-        let area_w = self.screen_width;
-        let area_h = self.screen_height - menubar_height() - 1;
+        let area = self.work_area();
+        let (area_x, area_y, area_w, area_h) = (area.x, area.y, area.width, area.height);
 
         // Compute grid: cols x rows
         let cols = if count <= 1 {
@@ -1816,16 +1850,13 @@ impl Desktop {
             let ids: Vec<u32> = self
                 .windows
                 .iter()
-                .filter(|w| w.x < -9000 && w.saved_bounds.is_some() && w.owner_tid != 0)
+                .filter(|w| w.minimized_at.is_some() && w.owner_tid != 0)
                 .map(|w| w.id)
                 .collect();
             for id in ids {
                 if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
-                    if let Some((sx, sy, _sw, _sh)) = self.windows[idx].saved_bounds.take() {
-                        self.windows[idx].x = sx;
-                        self.windows[idx].y = sy;
-                        let layer_id = self.windows[idx].layer_id;
-                        self.compositor.move_layer(layer_id, sx, sy);
+                    if let Some((sx, sy)) = self.windows[idx].minimized_at {
+                        self.restore_window(idx);
                         self.push_event(id, [EVENT_WINDOW_MOVED, sx as u32, sy as u32, 0, 0]);
                     }
                 }
@@ -1838,9 +1869,8 @@ impl Desktop {
     /// `edge`: 0 = left, 1 = right, 2 = top (full width top half), 3 = bottom (full width bottom half).
     pub(crate) fn snap_window_to_half(&mut self, win_id: u32, edge: u32) {
         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-            let area_y = menubar_height() as i32 + 1;
-            let area_h = self.screen_height - menubar_height() - 1;
-            let area_w = self.screen_width;
+            let area = self.work_area();
+            let (area_x, area_y, area_w, area_h) = (area.x, area.y, area.width, area.height);
 
             // Save original bounds for restore
             if self.windows[idx].saved_bounds.is_none() {
@@ -1856,16 +1886,16 @@ impl Desktop {
             let tb = if borderless { 0 } else { title_bar_height() };
 
             let (wx, wy, cw, ch) = match edge {
-                0 => (0i32, area_y, area_w / 2, area_h.saturating_sub(tb)), // left
+                0 => (area_x, area_y, area_w / 2, area_h.saturating_sub(tb)), // left
                 1 => (
-                    (area_w / 2) as i32,
+                    area_x + (area_w / 2) as i32,
                     area_y,
                     area_w / 2,
                     area_h.saturating_sub(tb),
                 ), // right
-                2 => (0i32, area_y, area_w, (area_h / 2).saturating_sub(tb)), // top
+                2 => (area_x, area_y, area_w, (area_h / 2).saturating_sub(tb)), // top
                 _ => (
-                    0i32,
+                    area_x,
                     area_y + (area_h / 2) as i32,
                     area_w,
                     (area_h / 2).saturating_sub(tb),
@@ -1895,16 +1925,7 @@ impl Desktop {
     /// Minimize a window (move off-screen and save bounds for restore).
     pub(crate) fn minimize_window(&mut self, win_id: u32) {
         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-            if self.windows[idx].x >= 0 && self.windows[idx].saved_bounds.is_none() {
-                self.windows[idx].saved_bounds = Some((
-                    self.windows[idx].x,
-                    self.windows[idx].y,
-                    self.windows[idx].content_width,
-                    self.windows[idx].full_height(),
-                ));
-            }
-            let layer_id = self.windows[idx].layer_id;
-            self.compositor.move_layer(layer_id, -10000, -10000);
+            self.hide_window(idx);
             // Focus next visible window
             if let Some(next_id) = self
                 .windows
@@ -1919,6 +1940,46 @@ impl Desktop {
     }
 
     // ── IPC Window Operations ──────────────────────────────────────────
+
+    fn work_area(&self) -> Rect {
+        let menu = if self.menubar_effective_visible() {
+            menubar_height() + 1
+        } else {
+            0
+        };
+        let (edge, inset) = self
+            .dock_area
+            .filter(|(id, _, _)| self.windows.iter().any(|w| w.id == *id))
+            .map_or((0, 0), |(_, edge, size)| (edge, scale(size)));
+        super::work_area::primary(self.screen_width, self.screen_height, menu, edge, inset)
+    }
+
+    /// Apply work-area limits to auto-placed, decorated windows. Explicitly
+    /// placed windows (including hidden tools) retain their requested size.
+    fn initial_window_bounds(
+        &self,
+        raw_x: u16,
+        raw_y: u16,
+        w: u32,
+        h: u32,
+        flags: u32,
+    ) -> (i32, i32, Option<(u32, u32)>) {
+        let decorated = flags & WIN_FLAG_BORDERLESS == 0;
+        let centered = self.resolve_initial_window_position(raw_x, raw_y, w, h, decorated);
+        if !decorated
+            || raw_x != crate::ipc_protocol::CW_USEDEFAULT
+            || raw_y != crate::ipc_protocol::CW_USEDEFAULT
+        {
+            return (centered.0, centered.1, None);
+        }
+        let resize = flags & WIN_FLAG_NOT_RESIZABLE == 0;
+        let placed = super::work_area::place(self.work_area(), centered, w, h, resize);
+        let size = (placed.width != w || placed.height != h).then_some((
+            placed.width,
+            placed.height.saturating_sub(title_bar_height()).max(1),
+        ));
+        (placed.x, placed.y, size)
+    }
 
     /// Resolve the initial window position.
     /// Missing coordinates are centered on the usable desktop area per axis.
@@ -1976,7 +2037,7 @@ impl Desktop {
             content_h + title_bar_height()
         };
 
-        let (x, y) = self.resolve_initial_window_position(raw_x, raw_y, content_w, full_h, true);
+        let (x, y, startup_resize) = self.initial_window_bounds(raw_x, raw_y, content_w, full_h, flags);
 
         let layer_id = self.compositor.add_layer(x, y, content_w, full_h, false);
 
@@ -1997,6 +2058,8 @@ impl Desktop {
         let win = WindowInfo {
             id,
             layer_id,
+            pending_title: Vec::new(),
+            startup_resize,
             title: String::from("Window"),
             x,
             y,
@@ -2006,6 +2069,7 @@ impl Desktop {
             owner_tid: app_tid,
             events: VecDeque::with_capacity(32),
             focused: false,
+            minimized_at: None,
             saved_bounds: None,
             maximized: false,
             shm_id,
@@ -2074,6 +2138,8 @@ impl Desktop {
         let win = WindowInfo {
             id,
             layer_id,
+            pending_title: Vec::new(),
+            startup_resize: None,
             title: String::from("Window"),
             x,
             y,
@@ -2083,6 +2149,7 @@ impl Desktop {
             owner_tid: app_tid,
             events: VecDeque::with_capacity(32),
             focused: false,
+            minimized_at: None,
             saved_bounds: None,
             maximized: false,
             shm_id: 0,
@@ -2134,7 +2201,7 @@ impl Desktop {
             content_h + title_bar_height()
         };
 
-        let (x, y) = self.resolve_initial_window_position(raw_x, raw_y, content_w, full_h, true);
+        let (x, y, startup_resize) = self.initial_window_bounds(raw_x, raw_y, content_w, full_h, flags);
 
         let layer_id = self
             .compositor
@@ -2160,6 +2227,8 @@ impl Desktop {
         let win = WindowInfo {
             id,
             layer_id,
+            pending_title: Vec::new(),
+            startup_resize,
             title: String::from("Window"),
             x,
             y,
@@ -2169,6 +2238,7 @@ impl Desktop {
             owner_tid: app_tid,
             events: VecDeque::with_capacity(32),
             focused: false,
+            minimized_at: None,
             saved_bounds: None,
             maximized: false,
             shm_id,
@@ -2210,6 +2280,11 @@ impl Desktop {
 
         // Mark for frame ACK — render thread will send EVT_FRAME_ACK after compositing
         self.windows[win_idx].needs_frame_ack = true;
+        // The client owns the SHM stride. Let its existing resize protocol
+        // commit the new dimensions when it has a matching replacement buffer.
+        if let Some((w, h)) = self.windows[win_idx].startup_resize.take() {
+            self.push_event(window_id, [EVENT_RESIZE, w, h, 0, 0]);
+        }
 
         let layer_id = self.windows[win_idx].layer_id;
 
@@ -2262,9 +2337,12 @@ impl Desktop {
         }
 
         let needs_scale = scale_content && (shm_w != cw || shm_h != ch);
+        // Initial presentation needs all chrome and pixels. A scaled source
+        // rectangle cannot be copied one-to-one into destination space.
+        let mut dirty_rect = if was_hidden || needs_scale { None } else { dirty_rect };
 
         // Compute copy bounds — either the dirty rect or the full content area
-        let (copy_x, copy_y, copy_w, copy_h) = if let Some(ref dr) = dirty_rect {
+        let (mut copy_x, mut copy_y, mut copy_w, mut copy_h) = if let Some(ref dr) = dirty_rect {
             let rx = (dr.x.max(0) as u32).min(shm_w);
             let ry = (dr.y.max(0) as u32).min(shm_h);
             let rw = dr
@@ -2291,6 +2369,7 @@ impl Desktop {
         }
 
         if was_hidden {
+            self.open_layer(win_idx);
             println!(
                 "compositor: first_present tid={} win={} size={}x{}",
                 self.windows[win_idx].owner_tid,
@@ -2304,6 +2383,30 @@ impl Desktop {
             let stride = cw;
             let src_count = (shm_w * shm_h) as usize;
             let src_slice = unsafe { core::slice::from_raw_parts(shm_ptr, src_count) };
+
+            // The owned layer is the last presented frame. For large one-to-one
+            // canvas updates trim unchanged rows and columns before copying.
+            // Preserve first-frame, scaled and explicitly narrow updates.
+            if !was_hidden && !needs_scale && copy_x == 0 && copy_w == stride
+                && stride == shm_w && copy_h.saturating_mul(stride) >= 4096
+            {
+                let start = (copy_y * stride) as usize;
+                let dst = ((content_y + copy_y) * stride) as usize;
+                let len = (copy_h * stride) as usize;
+                if let Some(old) = pixels.get(dst..dst + len) {
+                    let Some(delta) = crate::compositor::changed_pixels(
+                        old, &src_slice[start..start + len], stride as usize,
+                    ) else {
+                        // The render thread still owes the client a frame ACK.
+                        return;
+                    };
+                    copy_x = delta.x as u32;
+                    copy_y += delta.y as u32;
+                    copy_w = delta.width;
+                    copy_h = delta.height;
+                    dirty_rect = Some(Rect::new(copy_x as i32, copy_y as i32, copy_w, copy_h));
+                }
+            }
 
             if needs_scale && dirty_rect.is_none() {
                 // Scaled path using fixed-point stepping (no per-pixel division)
@@ -2326,6 +2429,14 @@ impl Desktop {
 
                     src_y_fp += y_step;
                 }
+            } else if copy_x == 0 && copy_w == stride && stride == shm_w {
+                // A full-width update is contiguous even for a vertical slice.
+                let start = (copy_y * stride) as usize;
+                let dst = ((content_y + copy_y) * stride) as usize;
+                let len = (copy_h * stride) as usize;
+                if let Some(rows) = pixels.get_mut(dst..dst + len) {
+                    rows.copy_from_slice(&src_slice[start..start + len]);
+                }
             } else {
                 // Non-scaled path with dirty rect support
                 // Content area is always opaque — alpha transparency for
@@ -2334,9 +2445,8 @@ impl Desktop {
                     let src_off = ((copy_y + row) * shm_w + copy_x) as usize;
                     let dst_off = ((content_y + copy_y + row) * stride + copy_x) as usize;
                     let w = copy_w as usize;
-                    let src_end = (src_off + w).min(src_slice.len());
-                    let dst_end = (dst_off + w).min(pixels.len());
-                    let safe_w = (src_end - src_off).min(dst_end - dst_off);
+                    let safe_w = w.min(src_slice.len().saturating_sub(src_off))
+                        .min(pixels.len().saturating_sub(dst_off));
                     if safe_w > 0 {
                         pixels[dst_off..dst_off + safe_w]
                             .copy_from_slice(&src_slice[src_off..src_off + safe_w]);
@@ -2345,37 +2455,20 @@ impl Desktop {
             }
         }
 
-        // A partial present already gives us the exact damage rectangle. Do not
-        // mark the whole layer dirty here: collect_dirty_damage() expands dirty
-        // layers to their full bounds, which defeats present_rect and makes
-        // scrolling large windows recompose the entire browser surface.
-        if dirty_rect.is_none() {
-            self.compositor.mark_layer_dirty(layer_id);
-        } else if self
-            .compositor
-            .get_layer(layer_id)
-            .map(|layer| !layer.blur_behind)
-            .unwrap_or(false)
-        {
-            self.compositor.blur_generation = self.compositor.blur_generation.wrapping_add(1);
-        }
-
-        // Damage only the dirty region (offset by layer position + content_y).
-        if let Some(ref dr) = dirty_rect {
+        // A partial present affects the background of filters above this
+        // window. Its own cached backdrop is independent of its contents.
+        if dirty_rect.is_some() {
             if let Some(layer) = self.compositor.get_layer(layer_id) {
-                let lx = layer.x;
-                let ly = layer.y;
-                let screen_rect = crate::compositor::Rect::new(
-                    lx + dr.x.max(0),
-                    ly + content_y as i32 + dr.y.max(0),
-                    dr.width,
-                    dr.height,
+                let screen_rect = Rect::new(
+                    layer.x + copy_x as i32,
+                    layer.y + content_y as i32 + copy_y as i32,
+                    copy_w,
+                    copy_h,
                 );
-                self.compositor.add_damage(screen_rect);
+                self.compositor.add_layer_damage(layer_id, screen_rect);
             }
-        } else if let Some(layer) = self.compositor.get_layer(layer_id) {
-            let bounds = layer.damage_bounds();
-            self.compositor.add_damage(bounds);
+        } else {
+            self.compositor.mark_layer_dirty(layer_id);
         }
     }
 

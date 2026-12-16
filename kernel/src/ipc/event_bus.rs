@@ -75,9 +75,56 @@ struct Subscription {
     id: u32,
     filter: Option<u32>, // None = all events, Some(type) = only that type
     queue: VecDeque<EventData>,
-    /// TID of thread blocked in `evt_chan_wait` / `evt_sys_wait` on this subscription.
-    /// Cleared by emit (collected for wake) or by the waiter itself on timeout/return.
-    waiter_tid: Option<u32>,
+    /// Reuse storage between waits. Several threads may share a subscription.
+    waiters: Vec<u32>,
+}
+
+/// Keep the common case on the stack, without limiting broadcasts to the
+/// first 32 sleepers. Wake only after the bus guard has been dropped.
+#[derive(Default)]
+struct WakeList {
+    inline: [u32; 32],
+    count: usize,
+    extra: Vec<u32>,
+}
+
+impl WakeList {
+    fn collect(&mut self, sub: &mut Subscription) {
+        for tid in sub.waiters.drain(..) {
+            if self.count < self.inline.len() {
+                self.inline[self.count] = tid;
+                self.count += 1;
+            } else {
+                self.extra.push(tid);
+            }
+        }
+    }
+
+    fn wake(self) {
+        for tid in self.inline[..self.count].iter().chain(&self.extra) {
+            crate::task::scheduler::wake_thread(*tid);
+        }
+    }
+}
+
+impl Subscription {
+    fn enqueue(&mut self, event: EventData, wakes: &mut WakeList) {
+        if self.queue.len() >= MAX_QUEUE_DEPTH {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(event);
+        wakes.collect(self);
+    }
+}
+
+fn broadcast(subs: &mut [Subscription], event: EventData) -> WakeList {
+    let mut wakes = WakeList::default();
+    for sub in subs {
+        if sub.filter.is_none() || sub.filter == Some(event.event_type()) {
+            sub.enqueue(event, &mut wakes);
+        }
+    }
+    wakes
 }
 
 // ── System Bus ──
@@ -90,28 +137,8 @@ static NEXT_SUB_ID: AtomicU32 = AtomicU32::new(1);
 /// Collects blocked waiter TIDs under the lock, wakes them outside
 /// to avoid holding SYSTEM_BUS while acquiring SCHEDULER lock.
 pub fn system_emit(event: EventData) {
-    let mut tids_to_wake = [0u32; 32];
-    let mut wake_count = 0usize;
-    {
-        let mut bus = SYSTEM_BUS.lock();
-        for sub in bus.iter_mut() {
-            if sub.filter.is_none() || sub.filter == Some(event.event_type()) {
-                if sub.queue.len() >= MAX_QUEUE_DEPTH {
-                    sub.queue.pop_front(); // Drop oldest
-                }
-                sub.queue.push_back(event);
-                if let Some(tid) = sub.waiter_tid.take() {
-                    if wake_count < 32 {
-                        tids_to_wake[wake_count] = tid;
-                        wake_count += 1;
-                    }
-                }
-            }
-        }
-    }
-    for i in 0..wake_count {
-        crate::task::scheduler::wake_thread(tids_to_wake[i]);
-    }
+    let wakes = broadcast(&mut SYSTEM_BUS.lock(), event);
+    wakes.wake();
     // Also wake compositor — it may be blocked on a channel subscription,
     // not the system bus, but still needs to process system events.
     crate::syscall::handlers::wake_compositor_if_blocked();
@@ -127,7 +154,7 @@ pub fn system_subscribe(filter: u32) -> u32 {
         id,
         filter,
         queue: VecDeque::new(),
-        waiter_tid: None,
+        waiters: Vec::new(),
     });
     id
 }
@@ -184,7 +211,7 @@ pub fn channel_subscribe(channel_id: u32, filter: u32) -> u32 {
             id: sub_id,
             filter,
             queue: VecDeque::new(),
-            waiter_tid: None,
+            waiters: Vec::new(),
         });
     }
     sub_id
@@ -195,30 +222,14 @@ pub fn channel_subscribe(channel_id: u32, filter: u32) -> u32 {
 /// Collects blocked waiter TIDs under the lock, wakes them outside
 /// to avoid holding MODULE_BUS while acquiring SCHEDULER lock.
 pub fn channel_emit(channel_id: u32, event: EventData) {
-    let mut tids_to_wake = [0u32; 32];
-    let mut wake_count = 0usize;
-    {
+    let wakes = {
         let mut bus = MODULE_BUS.lock();
-        if let Some(channel) = bus.get_mut(&channel_id) {
-            for sub in channel.subs.iter_mut() {
-                if sub.filter.is_none() || sub.filter == Some(event.event_type()) {
-                    if sub.queue.len() >= MAX_QUEUE_DEPTH {
-                        sub.queue.pop_front();
-                    }
-                    sub.queue.push_back(event);
-                    if let Some(tid) = sub.waiter_tid.take() {
-                        if wake_count < 32 {
-                            tids_to_wake[wake_count] = tid;
-                            wake_count += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for i in 0..wake_count {
-        crate::task::scheduler::wake_thread(tids_to_wake[i]);
-    }
+        let Some(channel) = bus.get_mut(&channel_id) else {
+            return;
+        };
+        broadcast(&mut channel.subs, event)
+    };
+    wakes.wake();
 }
 
 /// Emit an event to a specific subscriber on a module channel (unicast).
@@ -227,25 +238,17 @@ pub fn channel_emit(channel_id: u32, event: EventData) {
 /// preventing other apps from receiving keyboard/mouse events for windows
 /// they don't own.
 pub fn channel_emit_to(channel_id: u32, target_sub_id: u32, event: EventData) {
-    let mut tid_to_wake: Option<u32> = None;
+    let mut wakes = WakeList::default();
     {
         let mut bus = MODULE_BUS.lock();
-        if let Some(channel) = bus.get_mut(&channel_id) {
-            for sub in channel.subs.iter_mut() {
-                if sub.id == target_sub_id {
-                    if sub.queue.len() >= MAX_QUEUE_DEPTH {
-                        sub.queue.pop_front();
-                    }
-                    sub.queue.push_back(event);
-                    tid_to_wake = sub.waiter_tid.take();
-                    break;
-                }
-            }
+        if let Some(sub) = bus
+            .get_mut(&channel_id)
+            .and_then(|ch| ch.subs.iter_mut().find(|s| s.id == target_sub_id))
+        {
+            sub.enqueue(event, &mut wakes);
         }
     }
-    if let Some(tid) = tid_to_wake {
-        crate::task::scheduler::wake_thread(tid);
-    }
+    wakes.wake();
 }
 
 /// Poll for the next event on a module channel subscription.
@@ -261,16 +264,32 @@ pub fn channel_poll(channel_id: u32, sub_id: u32) -> Option<EventData> {
 
 /// Unsubscribe from a module channel.
 pub fn channel_unsubscribe(channel_id: u32, sub_id: u32) {
-    let mut bus = MODULE_BUS.lock();
-    if let Some(channel) = bus.get_mut(&channel_id) {
-        channel.subs.retain(|s| s.id != sub_id);
+    let removed = {
+        let mut bus = MODULE_BUS.lock();
+        let Some(ch) = bus.get_mut(&channel_id) else {
+            return;
+        };
+        let Some(index) = ch.subs.iter().position(|s| s.id == sub_id) else {
+            return;
+        };
+        ch.subs.remove(index)
+    };
+    for tid in removed.waiters {
+        crate::task::scheduler::wake_thread(tid);
     }
 }
 
-/// Destroy a module channel and all its subscriptions.
+/// Destroy a module channel. Release potentially large queues and notify
+/// waiting clients outside the critical section.
 pub fn channel_destroy(channel_id: u32) {
-    let mut bus = MODULE_BUS.lock();
-    bus.remove(&channel_id);
+    let removed = MODULE_BUS.lock().remove(&channel_id);
+    if let Some(ch) = removed {
+        for sub in ch.subs {
+            for tid in sub.waiters {
+                crate::task::scheduler::wake_thread(tid);
+            }
+        }
+    }
 }
 
 /// Lock-free check if SYSTEM_BUS or MODULE_BUS lock is currently held.
@@ -280,49 +299,52 @@ pub fn is_any_bus_locked() -> bool {
 
 // ── Blocking wait helpers ──
 
-/// Register a waiter TID on a channel subscription AND mark the thread
-/// Blocked — atomically with respect to `channel_emit`/`channel_emit_to`.
-/// Returns `false` if the subscription already has queued events (the caller
-/// must not block).
-///
-/// `prepare_to_block_until` is called while the MODULE_BUS lock is still
-/// held. The emitter extracts `waiter_tid` under this same lock and calls
-/// `wake_thread` only after releasing it, so by then the thread state is
-/// guaranteed to be Blocked. The previous two-step variant (register here,
-/// `sleep_until` later in the syscall handler) lost wakes that arrived in
-/// between: `wake_thread` found the thread still Running and discarded the
-/// wake, leaving GUI apps stuck in their event wait for the full timeout —
-/// the progressive UI-freeze pattern (dock first, then app after app).
+pub enum WaitStatus {
+    Ready,
+    Unavailable,
+    Blocked,
+}
+
+/// Check readiness, register and mark the thread blocked under one lock.
+/// Emitters collect the waiter under that same lock before waking it. This
+/// closes the gap where a wake of a still-running thread would be lost.
 pub fn channel_register_waiter_and_block(
     channel_id: u32,
     sub_id: u32,
     tid: u32,
     wake_at: u32,
-) -> bool {
+) -> WaitStatus {
     let mut bus = MODULE_BUS.lock();
-    if let Some(channel) = bus.get_mut(&channel_id) {
-        if let Some(sub) = channel.subs.iter_mut().find(|s| s.id == sub_id) {
-            if !sub.queue.is_empty() {
-                return false; // Events already queued — don't block
-            }
-            sub.waiter_tid = Some(tid);
-            // Lock order MODULE_BUS → SCHEDULER, same as the emit side
-            // (MODULE_BUS → wake_thread) and the anon_pipe blocking pattern.
-            crate::task::scheduler::prepare_to_block_until(wake_at);
-            return true; // Marked blocked — caller must call schedule()
-        }
+    let Some(sub) = bus
+        .get_mut(&channel_id)
+        .and_then(|ch| ch.subs.iter_mut().find(|s| s.id == sub_id))
+    else {
+        return WaitStatus::Unavailable;
+    };
+    if !sub.queue.is_empty() {
+        return WaitStatus::Ready;
     }
-    false
+    if !sub.waiters.contains(&tid) {
+        sub.waiters.push(tid);
+    }
+    crate::task::scheduler::prepare_to_block_until(wake_at);
+    WaitStatus::Blocked
 }
 
-/// Clear the waiter TID on a channel subscription (called after waking).
-pub fn channel_unregister_waiter(channel_id: u32, sub_id: u32) {
+/// Timeouts and spurious wakes may leave a registration in place. Remove
+/// only this waiter and check readiness without reacquiring the lock.
+pub fn channel_finish_wait(channel_id: u32, sub_id: u32, tid: u32) -> bool {
     let mut bus = MODULE_BUS.lock();
-    if let Some(channel) = bus.get_mut(&channel_id) {
-        if let Some(sub) = channel.subs.iter_mut().find(|s| s.id == sub_id) {
-            sub.waiter_tid = None;
-        }
+    let Some(sub) = bus
+        .get_mut(&channel_id)
+        .and_then(|ch| ch.subs.iter_mut().find(|s| s.id == sub_id))
+    else {
+        return false;
+    };
+    if let Some(i) = sub.waiters.iter().position(|&id| id == tid) {
+        sub.waiters.swap_remove(i);
     }
+    !sub.queue.is_empty()
 }
 
 /// Non-blocking check if a channel subscription has queued events.

@@ -239,9 +239,9 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "flex-shrink" => Some(Property::FlexShrink),
         "flex-basis" => Some(Property::FlexBasis),
         "flex" => Some(Property::Flex),
-        "gap" => Some(Property::Gap),
-        "row-gap" => Some(Property::RowGap),
-        "column-gap" => Some(Property::ColumnGap),
+        "gap" | "grid-gap" => Some(Property::Gap),
+        "row-gap" | "grid-row-gap" => Some(Property::RowGap),
+        "column-gap" | "grid-column-gap" => Some(Property::ColumnGap),
         "order" => Some(Property::Order),
         // Box model
         "box-sizing" => Some(Property::BoxSizing),

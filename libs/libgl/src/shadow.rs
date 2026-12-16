@@ -215,6 +215,19 @@ pub fn begin_pass(
     if c.shadow_fbo_id == 0 {
         return 0;
     }
+    // Do not redirect GL state if the driver cannot allocate or bind the
+    // depth target. Otherwise the depth pass can overwrite the main window.
+    if unsafe { crate::USE_HW_BACKEND } {
+        let Some(begin) = drv_loader::drv().and_then(|d| {
+            d.drv_shadow_end?;
+            d.drv_shadow_bind?;
+            d.drv_shadow_begin
+        }) else { return 0; };
+        if begin(c.shadow_map_size, c.shadow_map_size) == 0 {
+            c.shadow_map_ready = false;
+            return 0;
+        }
+    }
 
     let eye = [lx, ly, lz];
     let target = [tx, ty, tz];
@@ -227,12 +240,8 @@ pub fn begin_pass(
     crate::glBindFramebuffer(GL_FRAMEBUFFER, c.shadow_fbo_id);
     crate::glViewport(0, 0, c.shadow_map_size as i32, c.shadow_map_size as i32);
 
-    if unsafe { crate::USE_HW_BACKEND } {
-        if let Some(drv) = drv_loader::drv() {
-            if let Some(begin_fn) = drv.drv_shadow_begin {
-                begin_fn(c.shadow_map_size, c.shadow_map_size);
-            }
-        }
+    if !unsafe { crate::USE_HW_BACKEND } {
+        crate::glClear(GL_DEPTH_BUFFER_BIT);
     }
 
     c.shadow_pass_active = true;

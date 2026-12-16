@@ -8,6 +8,51 @@ use crate::kunit::{TestCase, TestContext, TestSuite};
 pub static SUITE: TestSuite = TestSuite {
     name: "blockcache",
     cases: &[
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "direct_write_snapshot_order_and_partial_failure",
+            run: crate::fs::blockcache::test_direct_write_order,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "large_reads_reclaim_and_racing_writes",
+            run: crate::fs::blockcache::large_reads::test,
+        },
+        TestCase {
+            name: "swap_fragmented_page_partial_transfer",
+            run: crate::fs::exfat::test_split_page,
+        },
+        TestCase {
+            name: "exfat_private_stream_zero_on_remount",
+            run: crate::fs::exfat::test_zero_stream,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "queue_fairness_and_range_ordering",
+            run: crate::drivers::storage::async_io::test_io_priority,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "ahci_failed_slots_recover_together",
+            run: crate::drivers::storage::ahci::test_recovery,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "block_dma_requires_whole_sectors",
+            run: test_sector_range,
+        },
+        TestCase {
+            name: "sector_zero_is_not_an_empty_slot",
+            run: test_sector_zero,
+        },
+        TestCase {
+            name: "stale_read_preserves_dirty_sector",
+            run: test_stale_read_preserves_dirty_sector,
+        },
+        TestCase {
+            name: "long_probe_chain_keeps_one_dirty_copy",
+            run: test_long_probe_chain,
+        },
         TestCase {
             name: "hash_holes_preserve_lookup",
             run: test_hash_holes_preserve_lookup,
@@ -98,4 +143,69 @@ fn test_dirty_update_after_hash_hole_is_unique(ctx: &mut TestContext) {
     ctx.expect_true(ok, "dirty flush succeeded");
     ctx.expect_eq(target_writes, 1u32, "updated colliding lba flushed once");
     ctx.expect_eq(target_first_byte, 0xABu8, "dirty update kept newest data");
+}
+
+fn test_sector_zero(ctx: &mut TestContext) {
+    let mut cache = BlockCache::new();
+    cache.init();
+    let _ = cache.insert_dirty(0, 0, &sector(0xA1));
+    let mut buf = [0; 512];
+    ctx.expect_true(cache.lookup(0, 0, &mut buf), "disk 0 sector 0 is cached");
+    ctx.expect_eq(buf[0], 0xA1u8, "sector zero contents");
+    let mut writes = 0;
+    cache.flush_dirty(0, |lba, data| {
+        if lba == 0 && data[0] == 0xA1 {
+            writes += 1;
+        }
+        true
+    });
+    ctx.expect_eq(writes, 1, "sector zero is written back");
+}
+
+fn test_stale_read_preserves_dirty_sector(ctx: &mut TestContext) {
+    let mut cache = BlockCache::new();
+    cache.init();
+    let _ = cache.insert_dirty(0, 77, &sector(0xAB));
+    // A read started before the write and completes after it.
+    cache.insert(0, 77, &sector(0xCD));
+    let mut buf = [0; 512];
+    ctx.expect_true(cache.lookup(0, 77, &mut buf), "dirty sector still present");
+    ctx.expect_eq(buf[0], 0xABu8, "late read cannot replace a dirty write");
+}
+
+fn test_long_probe_chain(ctx: &mut TestContext) {
+    let lbas = colliding_lbas(0, 40);
+    ctx.expect_eq(lbas.len(), 40usize, "found enough colliding lbas");
+    if lbas.len() != 40 {
+        return;
+    }
+    let mut cache = BlockCache::new();
+    cache.init();
+    for &lba in &lbas {
+        let _ = cache.insert_dirty(0, lba, &sector(1));
+    }
+    cache.invalidate(0, lbas[1]);
+    let _ = cache.insert_dirty(0, lbas[39], &sector(2));
+    let mut writes = 0;
+    let mut last = 0;
+    cache.flush_dirty(0, |lba, data| {
+        if lba == lbas[39] {
+            writes += 1;
+            last = data[0];
+        }
+        true
+    });
+    ctx.expect_eq(writes, 1, "only one write for the last colliding sector");
+    ctx.expect_eq(last, 2u8, "latest write survives collision");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn test_sector_range(ctx: &mut TestContext) {
+    use crate::drivers::storage::{read_sectors, sector_range};
+    ctx.expect_true(sector_range(512, 1024) == Some((1, 2)), "exact DMA length");
+    ctx.expect_true(sector_range(1, 512).is_none(), "unaligned offset");
+    ctx.expect_true(sector_range(0, 511).is_none(), "partial buffer");
+    ctx.expect_true(sector_range(1 << 41, 512).is_none(), "LBA truncation");
+    ctx.expect_true(sector_range(u32::MAX as usize * 512, 1024).is_none(), "last LBA overflow");
+    ctx.expect_false(read_sectors(0, 1, &mut [0u8; 511]), "short read rejected before DMA");
 }

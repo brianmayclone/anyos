@@ -531,11 +531,11 @@ pub enum WifiState {
     Connected,
 }
 
-/// Security mode of a scanned access point.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum WifiSecurity {
-    Open,
-    Wpa2Personal,
+pub use libwifi::WifiSecurity;
+
+/// A matching device may still lack radio firmware or a usable data path.
+pub fn wifi_detected() -> bool {
+    matches!(syscall1(SYS_WIFI, 7), 1 | 2)
 }
 
 /// Information about a single scanned access point.
@@ -566,8 +566,8 @@ pub fn wifi_state() -> WifiState {
 }
 
 /// Start a new WiFi scan.  Results become available via [`wifi_scan_results`].
-pub fn wifi_scan() {
-    syscall1(SYS_WIFI, 2);
+pub fn wifi_scan() -> bool {
+    syscall1(SYS_WIFI, 2) == 0
 }
 
 /// Read scanned access points.  Returns up to `max` entries.
@@ -575,8 +575,9 @@ pub fn wifi_scan_results(max: usize) -> alloc::vec::Vec<BssInfo> {
     if max == 0 {
         return alloc::vec::Vec::new();
     }
-    let mut buf = alloc::vec![0u8; max * 48];
-    let count = syscall3(SYS_WIFI, 3, buf.as_mut_ptr() as u64, max as u64) as usize;
+    let max = max.min(libwifi::SCAN_LIMIT);
+    let mut buf = alloc::vec![0u8; max * libwifi::SCAN_ENTRY];
+    let count = syscall3(SYS_WIFI, 3, buf.as_mut_ptr() as u64, buf.len() as u64) as usize;
     let count = count.min(max);
     let mut out = alloc::vec::Vec::with_capacity(count);
     for i in 0..count {
@@ -588,11 +589,7 @@ pub fn wifi_scan_results(max: usize) -> alloc::vec::Vec<BssInfo> {
         let ssid_len = buf[off + 38] as usize;
         let channel = buf[off + 39];
         let rssi = buf[off + 40] as i8;
-        let security = if buf[off + 41] == 0 {
-            WifiSecurity::Open
-        } else {
-            WifiSecurity::Wpa2Personal
-        };
+        let security = WifiSecurity::from_wire(buf[off + 41]);
         out.push(BssInfo {
             bssid,
             ssid,
@@ -612,7 +609,7 @@ pub fn wifi_scan_results(max: usize) -> alloc::vec::Vec<BssInfo> {
 pub fn wifi_connect(ssid: &str, password: &str) -> u32 {
     let ssid_b = ssid.as_bytes();
     let pw_b = password.as_bytes();
-    if ssid_b.len() > 32 || pw_b.len() > 64 {
+    if ssid_b.is_empty() || ssid_b.len() > 32 || pw_b.len() > 64 {
         return u32::MAX;
     }
     // buf layout: [ssid_len:1, ssid:32, pw_len:1, pw:64] = 98 bytes
@@ -621,7 +618,36 @@ pub fn wifi_connect(ssid: &str, password: &str) -> u32 {
     buf[1..1 + ssid_b.len()].copy_from_slice(ssid_b);
     buf[33] = pw_b.len() as u8;
     buf[34..34 + pw_b.len()].copy_from_slice(pw_b);
-    syscall3(SYS_WIFI, 4, buf.as_ptr() as u64, 98)
+    let result = syscall3(SYS_WIFI, 4, buf.as_ptr() as u64, 98);
+    for byte in &mut buf[34..] {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    result
+}
+
+/// Check the negotiated-mode capabilities of the operational radio.
+pub fn wifi_supports(security: WifiSecurity) -> bool {
+    syscall3(SYS_WIFI, 9, security as u64, 0) == 1
+}
+
+/// Submit an exact selection. SSIDs are binary. No conversion to a string,
+/// implicit fallback or truncation of credentials is performed.
+pub fn wifi_join(bss: &BssInfo, credential: &[u8]) -> bool {
+    if !(1..=32).contains(&bss.ssid_len) || !bss.security.accepts(credential) {
+        return false;
+    }
+    let mut buf = [0u8; 105];
+    buf[0] = bss.ssid_len as u8;
+    buf[1..33].copy_from_slice(&bss.ssid);
+    buf[33] = credential.len() as u8;
+    buf[34..34+credential.len()].copy_from_slice(credential);
+    buf[98..104].copy_from_slice(&bss.bssid);
+    buf[104] = bss.security as u8;
+    let rc = syscall3(SYS_WIFI, 8, buf.as_ptr() as u64, buf.len() as u64);
+    for byte in &mut buf[34..98] {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    rc == 0
 }
 
 /// Disconnect from the current WiFi network.
@@ -660,6 +686,6 @@ pub fn wifi_status() -> WifiStatus {
         channel: buf[2],
         bssid,
         ssid,
-        ssid_len: buf[42] as usize,
+        ssid_len: (buf[42] as usize).min(32),
     }
 }

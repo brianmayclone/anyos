@@ -1,0 +1,131 @@
+// Regression for glibc's integer fd ABI, Linux exec credentials and
+// decommit of pages reserved before the allocator requests write access.
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <errno.h>
+#include <sched.h>
+#include <signal.h>
+#include <grp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/auxv.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define CHECK(expr) do { if (!(expr)) { perror(#expr); return 1; } } while (0)
+
+static int growing_file(void) {
+    char name[] = "/tmp/pwrite-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0 && ftruncate(fd, 16384) == 0);
+    CHECK(pwrite(fd, "AB", 2, 8191) == 2);
+    volatile unsigned char *view = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 4096);
+    CHECK(view != MAP_FAILED && view[4095] == 'A');
+    view = mremap((void *)view, 4096, 8192, MREMAP_MAYMOVE);
+    CHECK(view != MAP_FAILED && view[4095] == 'A' && view[4096] == 'B');
+    int writer = dup(fd);
+    CHECK(writer >= 0 && pwrite(writer, "CD", 2, 8191) == 2);
+    CHECK(view[4095] == 'C' && view[4096] == 'D');
+    CHECK(munmap((void *)view, 8192) == 0);
+    CHECK(close(fd) == 0 && close(writer) == 0 && unlink(name) == 0);
+    puts("PWRITE AND MREMAP PASS");
+    return 0;
+}
+
+static int unlinked_shm(void) {
+    char name[] = "/dev/shm/shared-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0);
+    int ro = open(name, O_RDONLY);
+    CHECK(ro >= 0 && ftruncate(fd, 8192) == 0);
+    CHECK(pwrite(fd, "A", 1, 4153) == 1 && unlink(name) == 0);
+    CHECK(open(name, O_RDONLY) == -1 && errno == ENOENT);
+    int other = open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    CHECK(other >= 0 && pwrite(other, "X", 1, 4153) == 1);
+    volatile unsigned char *rw = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(rw != MAP_FAILED && rw[4153] == 'A');
+    rw[4153] = 'B';
+    CHECK(mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, ro, 4096) == MAP_FAILED && errno == EACCES);
+    volatile unsigned char *r = mmap(NULL, 4096, PROT_READ, MAP_SHARED, ro, 4096);
+    CHECK(r != MAP_FAILED && r[57] == 'B');
+    char v = 0;
+    CHECK(pread(ro, &v, 1, 4153) == 1 && v == 'B');
+    int pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        volatile unsigned char *second = mmap(NULL, 4096, PROT_READ, MAP_SHARED, ro, 4096);
+        if (second == MAP_FAILED || second[57] != 'B') _exit(1);
+        rw[4153] = 'C';
+        _exit(second[57] != 'C');
+    }
+    int status;
+    CHECK(close(ro) == 0 && close(fd) == 0);
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(r[57] == 'C' && munmap((void *)rw, 8192) == 0);
+    CHECK(r[57] == 'C' && munmap((void *)r, 4096) == 0);
+    CHECK(pread(other, &v, 1, 4153) == 1 && v == 'X');
+    CHECK(close(other) == 0 && unlink(name) == 0);
+    puts("SHM UNLINK PASS");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 1) {
+        CHECK(setgroups(0, NULL) == 0);
+        CHECK(setgid(1000) == 0 && setuid(1000) == 0);
+        // The guest has 6 GiB, and the loader eagerly backs PT_LOAD.
+        // A failed 8 GiB request must leave our old executable intact.
+        CHECK(execl("/opt/reserve", "/opt/reserve", (char *)NULL) == -1 && errno == ENOMEM);
+        // Browser helpers relaunch the current executable by procfs link.
+        execl("/proc/self/exe", "alias", "check", (char *)NULL);
+        perror("execl");
+        return 1;
+    }
+    CHECK(argc == 2 && !strcmp(argv[0], "alias") && !strcmp(argv[1], "check"));
+    CHECK(getuid() == 1000 && getgid() == 1000);
+    CHECK(getauxval(AT_UID) == getuid() && getauxval(AT_EUID) == geteuid());
+    CHECK(getauxval(AT_GID) == getgid() && getauxval(AT_EGID) == getegid());
+    errno = 0;
+    CHECK(getauxval(AT_SECURE) == 0 && errno == 0);
+    CHECK(getgroups(0, NULL) == 0);
+    char name[] = "/dev/shm/mapping-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0);
+    CHECK(ftruncate(fd, 4096) == 0);
+    uint64_t reg = (UINT64_C(5) << 32) | (unsigned) fd;
+    unsigned char *p = (void *)syscall(SYS_mmap, NULL, 4096, PROT_READ | PROT_WRITE,
+                                       MAP_SHARED, reg, 0);
+    CHECK(p != MAP_FAILED);
+    p[139] = 71;
+    CHECK(msync(p, 4096, MS_SYNC) == 0);
+    CHECK(munmap(p, 4096) == 0);
+    unsigned char byte = 0;
+    CHECK(pread(fd, &byte, 1, 139) == 1 && byte == 71);
+    CHECK(close(fd) == 0 && unlink(name) == 0);
+    p = mmap(NULL, 16384, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, 99, 0);
+    CHECK(p != MAP_FAILED);
+    CHECK(mprotect(p, 16384, PROT_READ | PROT_WRITE) == 0);
+    p[0] = 29;
+    p[8192] = 31;
+    CHECK(madvise(p, 8192, MADV_DONTNEED) == 0);
+    CHECK(p[0] == 0 && p[8192] == 31);
+    CHECK(munmap(p, 16384) == 0);
+    // Unsupported namespaces must fail before creating an unisolated child.
+    // CLONE_NEWUSER and the PID namespace have separate positive tests.
+    CHECK(syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
+    int flags[] = {CLONE_NEWNS, CLONE_NEWNET,
+                   CLONE_NEWIPC, CLONE_NEWUTS, CLONE_NEWCGROUP};
+    for (unsigned i = 0; i < sizeof(flags) / sizeof(*flags); ++i) {
+        long ret = syscall(SYS_clone, flags[i] | SIGCHLD, 0, 0, 0, 0);
+        if (!ret) _exit(1);
+        CHECK(ret == -1 && errno == EINVAL);
+    }
+    CHECK(growing_file() == 0);
+    CHECK(unlinked_shm() == 0);
+    puts("LXE_MMAP_OK");
+    return 0;
+}

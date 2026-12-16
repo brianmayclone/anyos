@@ -10,6 +10,9 @@ use crate::memory::{physical, virtual_mem};
 use alloc::boxed::Box;
 use core::sync::atomic::{compiler_fence, fence, AtomicBool, AtomicU32, Ordering};
 
+mod polled_slot;
+use polled_slot::PolledSlot;
+
 // AHCI MMIO virtual base — after E1000 (0xD000_0000) and VMware SVGA FIFO (0xD002_0000)
 const AHCI_MMIO_VIRT: u64 = 0xFFFF_FFFF_D006_0000;
 const AHCI_MMIO_PAGES: usize = 8; // 32 KiB
@@ -198,7 +201,7 @@ struct PortDma {
     fb_phys: u64,
     ctba_phys: u64,
     bounce_phys: u64,
-    bounce_virt: u64,
+    slot: PolledSlot,
     total_sectors: u64,
 }
 
@@ -250,7 +253,7 @@ struct SecondaryAhci {
     clb_phys: u64,
     ctba_phys: u64,
     bounce_phys: u64,
-    bounce_virt: u64,
+    slot: PolledSlot,
     total_sectors: u64,
     disk_id: u8,
 }
@@ -263,12 +266,19 @@ static mut SECONDARY_AHCI_COUNT: usize = 0;
 /// Each secondary gets 8 pages (32 KiB).
 const AHCI_SECONDARY_MMIO_VIRT: u64 = 0xFFFF_FFFF_D006_8000;
 
+// Low bits own command tables and DMA buffers. The corresponding high
+// bits record owners that have stopped issuing commands and await recovery.
+// Both fields share a CAS so admission closes atomically on the first error.
+const FAILED_SHIFT: usize = 16;
+const SLOT_MASK: u32 = (1 << FAILED_SHIFT) - 1;
+const _: () = assert!(AHCI_MAX_COMMAND_SLOTS <= FAILED_SHIFT);
 static AHCI_SLOT_IN_USE: AtomicU32 = AtomicU32::new(0);
+static PRIMARY_OFFLINE: AtomicBool = AtomicBool::new(false);
 static AHCI_SLOT_SUBMITTED: AtomicU32 = AtomicU32::new(0);
 static AHCI_SLOT_IRQ_FIRED: AtomicU32 = AtomicU32::new(0);
 static AHCI_SLOT_WAITERS: [AtomicU32; AHCI_MAX_COMMAND_SLOTS] =
     [const { AtomicU32::new(0) }; AHCI_MAX_COMMAND_SLOTS];
-static AHCI_RECOVERY: AtomicBool = AtomicBool::new(false);
+static AHCI_SERIAL_GATE: AtomicBool = AtomicBool::new(false);
 
 // ── MMIO Helpers ────────────────────────────────────
 
@@ -394,14 +404,14 @@ struct PrimarySerialGate;
 
 impl Drop for PrimarySerialGate {
     fn drop(&mut self) {
-        AHCI_RECOVERY.store(false, Ordering::Release);
+        AHCI_SERIAL_GATE.store(false, Ordering::Release);
     }
 }
 
 fn acquire_primary_serial_gate() -> PrimarySerialGate {
     let mut attempts = 0u32;
     loop {
-        if AHCI_RECOVERY
+        if AHCI_SERIAL_GATE
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_ok()
         {
@@ -415,11 +425,20 @@ fn acquire_primary_serial_gate() -> PrimarySerialGate {
     }
 }
 
+#[inline]
+fn available_slots(state: u32, usable: u32) -> u32 {
+    if state >> FAILED_SHIFT != 0 {
+        0
+    } else {
+        !state & usable
+    }
+}
+
 fn acquire_primary_slot(ahci: &AhciController, owns_serial_gate: bool) -> usize {
     let usable = active_slot_mask(ahci);
     let mut attempts = 0u32;
     loop {
-        while !owns_serial_gate && AHCI_RECOVERY.load(Ordering::Acquire) {
+        while !owns_serial_gate && AHCI_SERIAL_GATE.load(Ordering::Acquire) {
             if crate::task::scheduler::current_tid() > 0 {
                 crate::task::scheduler::contention_backoff(&mut attempts);
             } else {
@@ -428,7 +447,7 @@ fn acquire_primary_slot(ahci: &AhciController, owns_serial_gate: bool) -> usize 
         }
 
         let in_use = AHCI_SLOT_IN_USE.load(Ordering::Acquire);
-        let free = (!in_use) & usable;
+        let free = available_slots(in_use, usable);
         if free != 0 {
             let slot = free.trailing_zeros() as usize;
             let bit = 1u32 << slot;
@@ -436,6 +455,12 @@ fn acquire_primary_slot(ahci: &AhciController, owns_serial_gate: bool) -> usize 
                 .compare_exchange_weak(in_use, in_use | bit, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
             {
+                // A flush/recovery may have closed admission between
+                // the initial gate check and the successful slot claim.
+                if !owns_serial_gate && AHCI_SERIAL_GATE.load(Ordering::Acquire) {
+                    release_primary_slot(slot);
+                    continue;
+                }
                 AHCI_SLOT_IRQ_FIRED.fetch_and(!bit, Ordering::AcqRel);
                 AHCI_SLOT_SUBMITTED.fetch_and(!bit, Ordering::AcqRel);
                 AHCI_SLOT_WAITERS[slot].store(0, Ordering::Release);
@@ -468,7 +493,7 @@ unsafe fn issue_command_prdt_with_slot(
         return false;
     }
     let slot = acquire_primary_slot(ahci, serialized);
-    if serialized && !wait_until_recovery_owns_port(slot) {
+    if serialized && !wait_until_slot_exclusive(slot) {
         release_primary_slot(slot);
         drop(serial_gate);
         return false;
@@ -490,7 +515,7 @@ fn release_primary_slot(slot: usize) {
     AHCI_SLOT_IN_USE.fetch_and(!bit, Ordering::AcqRel);
 }
 
-fn wait_until_recovery_owns_port(slot: usize) -> bool {
+fn wait_until_slot_exclusive(slot: usize) -> bool {
     let bit = 1u32 << slot;
     let hz = crate::arch::hal::timer_frequency_hz() as u32;
     let start = crate::arch::hal::timer_current_ticks();
@@ -508,7 +533,7 @@ fn wait_until_recovery_owns_port(slot: usize) -> bool {
         }
         if hz > 0 && crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= timeout_ticks {
             crate::serial_println!(
-                "AHCI: recovery timed out waiting for other slots, in_use={:#x}",
+                "AHCI: serialized command timed out waiting for other slots, in_use={:#x}",
                 in_use
             );
             return false;
@@ -602,8 +627,51 @@ unsafe fn log_command_timeout(
     );
 }
 
-unsafe fn recover_primary_port(ahci: &AhciController) {
-    stop_port(ahci.mmio_base, ahci.active_port);
+/// Owners keep their slots until every issued transfer has completed or
+/// the stopped engine has returned the buffers to the CPU. Two failing
+/// NCQ owners must never each wait for the other to release its slot.
+fn join_recovery(state: &AtomicU32, slot: usize) -> bool {
+    let previous = state.fetch_or(1 << (slot + FAILED_SHIFT), Ordering::AcqRel);
+    previous >> FAILED_SHIFT == 0
+}
+
+fn recovery_ready(state: u32) -> bool {
+    state != 0 && state & SLOT_MASK == state >> FAILED_SHIFT
+}
+
+fn await_recovery(mut ready: impl FnMut(u32) -> bool) {
+    let mut attempts = 0;
+    while !ready(AHCI_SLOT_IN_USE.load(Ordering::Acquire)) {
+        if crate::task::scheduler::current_tid() > 0 {
+            crate::task::scheduler::contention_backoff(&mut attempts);
+        } else {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+unsafe fn recover_primary_port(ahci: &AhciController, has_payload: bool) -> bool {
+    let base = ahci.mmio_base;
+    let port = ahci.active_port;
+    if !stop_port(base, port)
+        || port_read(base, port, PORT_CI) | port_read(base, port, PORT_SACT) != 0
+    {
+        // Never restart stale descriptors. The HBA owns a direct PRDT
+        // until CR is clear or the outstanding tags have retired.
+        PRIMARY_OFFLINE.store(true, Ordering::Release);
+        crate::serial_println!("AHCI: failed to stop port {}, disabling disk", port);
+        if has_payload
+            && port_read(base, port, PORT_CMD) & CMD_CR != 0
+            && port_read(base, port, PORT_CI) | port_read(base, port, PORT_SACT) != 0
+        {
+            // With a live DMA engine and no IOMMU we cannot safely return
+            // the caller's memory to the allocator.
+            panic!("AHCI: live DMA on unresponsive port {}", port);
+        }
+        dma_acquire_after_command();
+        return false;
+    }
+    dma_acquire_after_command();
     port_write(ahci.mmio_base, ahci.active_port, PORT_SERR, 0xFFFF_FFFF);
     port_write(ahci.mmio_base, ahci.active_port, PORT_IS, 0xFFFF_FFFF);
     AHCI_SLOT_IRQ_FIRED.store(0, Ordering::Release);
@@ -612,11 +680,12 @@ unsafe fn recover_primary_port(ahci: &AhciController) {
         waiter.store(0, Ordering::Release);
     }
     start_port(ahci.mmio_base, ahci.active_port);
+    true
 }
 
 // ── Port Start / Stop ───────────────────────────────
 
-unsafe fn stop_port(base: u64, port: u32) {
+unsafe fn stop_port(base: u64, port: u32) -> bool {
     // Clear ST
     let mut cmd = port_read(base, port, PORT_CMD);
     cmd &= !CMD_ST;
@@ -630,18 +699,22 @@ unsafe fn stop_port(base: u64, port: u32) {
         core::hint::spin_loop();
     }
 
-    // Clear FRE
+    // FRE must not be changed while the command list is running.
     cmd = port_read(base, port, PORT_CMD);
+    if cmd & (CMD_ST | CMD_CR) != 0 {
+        return false;
+    }
     cmd &= !CMD_FRE;
     port_write(base, port, PORT_CMD, cmd);
 
     // Wait for FR (FIS Receive Running) to clear
     for _ in 0..1_000_000 {
-        if port_read(base, port, PORT_CMD) & CMD_FR == 0 {
-            break;
+        if port_read(base, port, PORT_CMD) & (CMD_ST | CMD_CR | CMD_FRE | CMD_FR) == 0 {
+            return true;
         }
         core::hint::spin_loop();
     }
+    false
 }
 
 unsafe fn start_port(base: u64, port: u32) {
@@ -869,9 +942,10 @@ unsafe fn identify_disk_on_port(ahci: &AhciController, port: u32) -> u64 {
 const AHCI_TIMEOUT_MS: u64 = 5000;
 /// Flush-cache commands are allowed to take longer than ordinary MMIO command
 /// handoff, especially in virtualized setups where the host may need to commit
-/// dirty image data. Keep this below the data-command timeout but high enough
-/// to avoid false boot-time failures.
-const AHCI_FLUSH_TIMEOUT_MS: u64 = 1000;
+/// dirty image data (in particular the first 256 MiB swap allocation).
+/// Resetting the port while a slow FLUSH is still pending also affects the
+/// next DMA command. Keep a finite but longer deadline for this barrier.
+const AHCI_FLUSH_TIMEOUT_MS: u64 = 10_000;
 
 /// Number of retries after a timeout before giving up.
 const AHCI_MAX_RETRIES: u32 = 1;
@@ -1066,14 +1140,19 @@ unsafe fn wait_for_interrupt_completion(
             return false;
         }
 
-        if AHCI_SLOT_IRQ_FIRED.fetch_and(!slot_bit, Ordering::AcqRel) & slot_bit != 0 {
-            // The IRQ is only a wake hint; a shared/mid-transfer interrupt can
-            // arrive while the slot is still active. Clear the hint and yield
-            // instead of burning a CPU until the next SDB/D2H completion.
-            crate::task::scheduler::schedule();
-        } else {
-            crate::task::scheduler::sleep_until(now.wrapping_add(sleep_interval));
+        // A completion can race the check above. Register a timed sleep
+        // first, then sample both the IRQ hint and the port again. An IRQ
+        // after that point can see a blockable waiter on every CPU.
+        let flags = crate::arch::hal::save_and_disable_interrupts();
+        let tid = crate::task::scheduler::current_tid();
+        crate::task::scheduler::prepare_to_block_until(now.wrapping_add(sleep_interval));
+        if AHCI_SLOT_IRQ_FIRED.fetch_and(!slot_bit, Ordering::AcqRel) & slot_bit != 0
+            || !command_slot_active(ahci, slot, command)
+        {
+            crate::task::scheduler::wake_thread(tid);
         }
+        crate::arch::hal::restore_interrupt_state(flags);
+        crate::task::scheduler::schedule();
     }
 }
 
@@ -1097,60 +1176,48 @@ unsafe fn issue_command_prdt_on_acquired_slot(
     prdt: &[PrdtSpec],
     write: bool,
 ) -> bool {
-    // First attempt
+    if PRIMARY_OFFLINE.load(Ordering::Acquire) {
+        return false;
+    }
     if issue_command_once(ahci, slot, command, lba, count, prdt, write) {
         return true;
     }
 
-    let started_recovery = !AHCI_RECOVERY.swap(true, Ordering::AcqRel);
-    if !wait_until_recovery_owns_port(slot) {
-        if started_recovery {
-            AHCI_RECOVERY.store(false, Ordering::Release);
-        }
-        crate::serial_println!(
-            "AHCI: command recovery could not own port (slot={}, cmd={:#x}, lba={})",
-            slot,
-            command,
-            lba
-        );
+    let failed = 1u32 << (slot + FAILED_SHIFT);
+    if !join_recovery(&AHCI_SLOT_IN_USE, slot) {
+        // Another owner will stop the port for the whole group. Its
+        // release store below publishes completion before any buffer reuse.
+        await_recovery(|state| state & failed == 0);
         return false;
     }
-
-    // On failure, retry after resetting the command engine.  Even commands
-    // without retries still get a final recovery below so stale CI/SACT state
-    // cannot poison later I/O.
-    let max_retries = command_max_retries(command);
-    for retry in 0..max_retries {
+    await_recovery(recovery_ready);
+    let mut ok = false;
+    let retries = command_max_retries(command);
+    for attempt in 0..=retries {
+        if !recover_primary_port(ahci, !prdt.is_empty()) || attempt == retries {
+            break;
+        }
         crate::serial_println!(
             "AHCI: retrying command (cmd={:#x}, lba={}, attempt {}/{})",
             command,
             lba,
-            retry + 1,
-            max_retries
+            attempt + 1,
+            retries
         );
-
-        recover_primary_port(ahci);
-
         if issue_command_once(ahci, slot, command, lba, count, prdt, write) {
-            if started_recovery {
-                AHCI_RECOVERY.store(false, Ordering::Release);
-            }
-            return true;
+            ok = true;
+            break;
         }
     }
-
-    recover_primary_port(ahci);
-
-    if started_recovery {
-        AHCI_RECOVERY.store(false, Ordering::Release);
+    AHCI_SLOT_IN_USE.fetch_and(SLOT_MASK, Ordering::Release);
+    if !ok {
+        crate::serial_println!(
+            "AHCI: command failed after retries (cmd={:#x}, lba={})",
+            command,
+            lba
+        );
     }
-
-    crate::serial_println!(
-        "AHCI: command failed after retries (cmd={:#x}, lba={})",
-        command,
-        lba
-    );
-    false
+    ok
 }
 
 unsafe fn issue_command(
@@ -1189,6 +1256,11 @@ unsafe fn issue_command_on_port(
     dma_size: u32,
     write: bool,
 ) -> bool {
+    // Secondary disks use permanent bounce pages. A prior stop failure
+    // leaves ST clear. Do not reuse the command list of a disabled port.
+    if port_read(mmio_base, port, PORT_CMD) & CMD_ST == 0 {
+        return false;
+    }
     let attempts = command_max_retries(command) + 1;
     for attempt in 0..attempts {
         if attempt > 0 {
@@ -1199,11 +1271,6 @@ unsafe fn issue_command_on_port(
                 lba,
                 attempt
             );
-            // Reset port to clear stuck state before retry
-            stop_port(mmio_base, port);
-            port_write(mmio_base, port, PORT_SERR, 0xFFFF_FFFF);
-            port_write(mmio_base, port, PORT_IS, 0xFFFF_FFFF);
-            start_port(mmio_base, port);
         }
 
         let cmd_header = dma_ptr::<CmdHeader>(clb_phys);
@@ -1287,6 +1354,15 @@ unsafe fn issue_command_on_port(
                 core::hint::spin_loop();
             }
         }
+        // Retire the last failed command too, before another caller can
+        // reuse this port's bounce table.
+        if !stop_port(mmio_base, port) || port_read(mmio_base, port, PORT_CI) != 0 {
+            return false;
+        }
+        dma_acquire_after_command();
+        port_write(mmio_base, port, PORT_SERR, 0xFFFF_FFFF);
+        port_write(mmio_base, port, PORT_IS, 0xFFFF_FFFF);
+        start_port(mmio_base, port);
     }
 
     crate::serial_println!("AHCI: port {} command failed after retries", port);
@@ -1366,6 +1442,9 @@ unsafe fn poll_completion(ahci: &AhciController, slot: usize, command: u8) -> bo
 
 /// Read `count` sectors starting at `lba` into `buf` via AHCI DMA.
 pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    if buf.len() / 512 < count as usize {
+        return false;
+    }
     let ahci = match unsafe { AHCI.as_ref() } {
         Some(a) => a,
         None => return false,
@@ -1411,7 +1490,7 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
                 return false;
             }
             let slot = acquire_primary_slot(ahci, serialized);
-            if serialized && !wait_until_recovery_owns_port(slot) {
+            if serialized && !wait_until_slot_exclusive(slot) {
                 release_primary_slot(slot);
                 drop(serial_gate);
                 return false;
@@ -1457,6 +1536,9 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
 
 /// Write `count` sectors starting at `lba` from `buf` via AHCI DMA.
 pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
+    if buf.len() / 512 < count as usize {
+        return false;
+    }
     let ahci = match unsafe { AHCI.as_ref() } {
         Some(a) => a,
         None => return false,
@@ -1504,7 +1586,7 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
                 return false;
             }
             let slot = acquire_primary_slot(ahci, serialized);
-            if serialized && !wait_until_recovery_owns_port(slot) {
+            if serialized && !wait_until_slot_exclusive(slot) {
                 release_primary_slot(slot);
                 drop(serial_gate);
                 return false;
@@ -1567,7 +1649,7 @@ pub fn flush_disk(disk_id: u8) -> bool {
                 .iter()
                 .any(|&(did, p, _)| did == disk_id && p == d.port)
         }) {
-            return unsafe {
+            return port_dma.slot.flush(|| unsafe {
                 issue_command_on_port(
                     ahci.mmio_base,
                     port_dma.port,
@@ -1580,7 +1662,7 @@ pub fn flush_disk(disk_id: u8) -> bool {
                     0,
                     false,
                 )
-            };
+            });
         }
     }
 
@@ -1590,7 +1672,7 @@ pub fn flush_disk(disk_id: u8) -> bool {
             .flatten()
             .find(|s| s.disk_id == disk_id)
     } {
-        return unsafe {
+        return sec.slot.flush(|| unsafe {
             issue_command_on_port(
                 sec.mmio_base,
                 sec.port,
@@ -1603,7 +1685,7 @@ pub fn flush_disk(disk_id: u8) -> bool {
                 0,
                 false,
             )
-        };
+        });
     }
 
     false
@@ -1738,7 +1820,10 @@ pub fn init_and_register(pci: &PciDevice) {
         };
 
         // Stop port before configuring
-        stop_port(mmio_base, active_port);
+        if !stop_port(mmio_base, active_port) {
+            crate::serial_println!("AHCI: cannot stop port {} for initialization", active_port);
+            return;
+        }
 
         // ── Allocate DMA structures ──
 
@@ -1769,7 +1854,7 @@ pub fn init_and_register(pci: &PciDevice) {
             }
         };
 
-        // Bounce buffer: 128 KiB = 32 contiguous frames
+        // Only allocate bounce storage for slots that can actually issue.
         let bounce_phys = match physical::alloc_contiguous(BOUNCE_BUF_FRAMES) {
             Some(f) => f.as_u64(),
             None => {
@@ -1782,7 +1867,11 @@ pub fn init_and_register(pci: &PciDevice) {
         };
 
         let cap_slots = (((cap >> 8) & 0x1F) + 1) as usize;
-        let wanted_slots = cap_slots.min(AHCI_MAX_COMMAND_SLOTS);
+        let wanted_slots = if AHCI_ENABLE_NCQ && cap & (1 << 30) != 0 {
+            cap_slots.min(AHCI_MAX_COMMAND_SLOTS)
+        } else {
+            1
+        };
         let mut ctba_phys_slots = [0u64; AHCI_MAX_COMMAND_SLOTS];
         let mut bounce_phys_slots = [0u64; AHCI_MAX_COMMAND_SLOTS];
         let mut bounce_virt_slots = [0u64; AHCI_MAX_COMMAND_SLOTS];
@@ -1797,7 +1886,11 @@ pub fn init_and_register(pci: &PciDevice) {
             };
             let slot_bounce = match physical::alloc_contiguous(BOUNCE_BUF_FRAMES) {
                 Some(f) => f.as_u64(),
-                None => break,
+                None => {
+                    // Not published to the HBA yet.
+                    physical::free_frame(PhysAddr::new(slot_ct));
+                    break;
+                }
             };
             dma_zero(slot_ct, 4096);
             dma_zero(slot_bounce, BOUNCE_BUF_SIZE);
@@ -1853,6 +1946,7 @@ pub fn init_and_register(pci: &PciDevice) {
         let mut atapi_ctba_phys = 0u64;
         let mut atapi_bounce_phys = 0u64;
 
+        found_atapi = found_atapi.filter(|&port| stop_port(mmio_base, port));
         if let Some(atapi_port) = found_atapi {
             // Each AHCI port needs its own CLB, FB, and CT
             if let (Some(clb), Some(fb), Some(ct), Some(bounce)) = (
@@ -1877,7 +1971,6 @@ pub fn init_and_register(pci: &PciDevice) {
                 (*cmd_header).ctbau = (atapi_ctba_phys >> 32) as u32;
 
                 // Configure ATAPI port DMA addresses
-                stop_port(mmio_base, atapi_port);
                 port_write(mmio_base, atapi_port, PORT_CLB, atapi_clb_phys as u32);
                 port_write(
                     mmio_base,
@@ -1985,9 +2078,7 @@ pub fn init_and_register(pci: &PciDevice) {
                 if ahci.ncq_supported {
                     ahci.slot_count = ahci.slot_count.min(queue_depth);
                 } else {
-                    // Non-NCQ ATA DMA commands are not queueable. Keep the
-                    // extra tables allocated for diagnostics/future use, but
-                    // expose only one active slot until NCQ is available.
+                    // Non-NCQ ATA DMA commands are not queueable.
                     ahci.slot_count = 1;
                 }
             }
@@ -2075,6 +2166,9 @@ pub fn init_and_register(pci: &PciDevice) {
                 None => continue,
             };
 
+            if !stop_port(mmio_base, extra_port) {
+                continue;
+            }
             // Allocate DMA structures for this port
             let (e_clb, e_fb, e_ct, e_bounce) = match (
                 physical::alloc_frame(),
@@ -2105,7 +2199,6 @@ pub fn init_and_register(pci: &PciDevice) {
             (*cmd_header).ctbau = (e_ct >> 32) as u32;
 
             // Configure port registers
-            stop_port(mmio_base, extra_port);
             port_write(mmio_base, extra_port, PORT_CLB, e_clb as u32);
             port_write(mmio_base, extra_port, PORT_CLBU, (e_clb >> 32) as u32);
             port_write(mmio_base, extra_port, PORT_FB, e_fb as u32);
@@ -2161,7 +2254,7 @@ pub fn init_and_register(pci: &PciDevice) {
                         fb_phys: e_fb,
                         ctba_phys: e_ct,
                         bounce_phys: e_bounce,
-                        bounce_virt: dma_ptr::<u8>(e_bounce) as u64,
+                        slot: PolledSlot::new(dma_ptr::<u8>(e_bounce) as u64),
                         total_sectors: extra_total_sectors,
                     });
                     ahci.extra_disk_count += 1;
@@ -2263,6 +2356,9 @@ fn init_secondary_controller(pci: &PciDevice) {
             }
         };
 
+        if !stop_port(mmio_base, port) {
+            return;
+        }
         // Allocate DMA structures
         let clb_phys = match physical::alloc_frame() {
             Some(f) => f.as_u64(),
@@ -2290,7 +2386,6 @@ fn init_secondary_controller(pci: &PciDevice) {
         (*cmd_header).ctba = ctba_phys as u32;
         (*cmd_header).ctbau = (ctba_phys >> 32) as u32;
 
-        stop_port(mmio_base, port);
         port_write(mmio_base, port, PORT_CLB, clb_phys as u32);
         port_write(mmio_base, port, PORT_CLBU, (clb_phys >> 32) as u32);
         port_write(mmio_base, port, PORT_FB, fb_phys as u32);
@@ -2351,7 +2446,7 @@ fn init_secondary_controller(pci: &PciDevice) {
             clb_phys,
             ctba_phys,
             bounce_phys,
-            bounce_virt: dma_ptr::<u8>(bounce_phys) as u64,
+            slot: PolledSlot::new(dma_ptr::<u8>(bounce_phys) as u64),
             total_sectors,
             disk_id,
         });
@@ -2382,6 +2477,9 @@ fn init_secondary_controller(pci: &PciDevice) {
 }
 
 fn secondary_ahci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    if buf.len() / 512 < count as usize {
+        return false;
+    }
     let sec = match unsafe {
         SECONDARY_AHCI
             .iter()
@@ -2399,8 +2497,7 @@ fn secondary_ahci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> boo
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-
-        let ok = unsafe {
+        let ok = sec.slot.read(&mut buf[offset..offset + byte_count], || unsafe {
             issue_command_on_port(
                 sec.mmio_base,
                 sec.port,
@@ -2413,18 +2510,11 @@ fn secondary_ahci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> boo
                 byte_count as u32,
                 false,
             )
-        };
+        });
         if !ok {
             return false;
         }
 
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                sec.bounce_virt as *const u8,
-                buf.as_mut_ptr().add(offset),
-                byte_count,
-            );
-        }
         offset += byte_count;
         cur_lba += batch as u64;
         remaining -= batch;
@@ -2433,6 +2523,9 @@ fn secondary_ahci_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> boo
 }
 
 fn secondary_ahci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+    if buf.len() / 512 < count as usize {
+        return false;
+    }
     let sec = match unsafe {
         SECONDARY_AHCI
             .iter()
@@ -2450,16 +2543,7 @@ fn secondary_ahci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                buf.as_ptr().add(offset),
-                sec.bounce_virt as *mut u8,
-                byte_count,
-            );
-        }
-
-        let ok = unsafe {
+        let ok = sec.slot.write(&buf[offset..offset + byte_count], || unsafe {
             issue_command_on_port(
                 sec.mmio_base,
                 sec.port,
@@ -2472,7 +2556,7 @@ fn secondary_ahci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
                 byte_count as u32,
                 true,
             )
-        };
+        });
         if !ok {
             return false;
         }
@@ -2490,6 +2574,9 @@ fn secondary_ahci_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
 static mut EXTRA_DISK_MAP: [(u8, u32, u64); MAX_EXTRA_DISKS] = [(0, 0, 0); MAX_EXTRA_DISKS];
 
 fn extra_disk_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    if buf.len() / 512 < count as usize {
+        return false;
+    }
     let ahci = match unsafe { AHCI.as_ref() } {
         Some(a) => a,
         None => return false,
@@ -2511,8 +2598,7 @@ fn extra_disk_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-
-        let ok = unsafe {
+        let ok = port_dma.slot.read(&mut buf[offset..offset + byte_count], || unsafe {
             issue_command_on_port(
                 ahci.mmio_base,
                 port_dma.port,
@@ -2525,18 +2611,11 @@ fn extra_disk_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
                 byte_count as u32,
                 false,
             )
-        };
+        });
         if !ok {
             return false;
         }
 
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                port_dma.bounce_virt as *const u8,
-                buf.as_mut_ptr().add(offset),
-                byte_count,
-            );
-        }
         offset += byte_count;
         cur_lba += batch as u64;
         remaining -= batch;
@@ -2545,6 +2624,9 @@ fn extra_disk_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
 }
 
 fn extra_disk_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+    if buf.len() / 512 < count as usize {
+        return false;
+    }
     let ahci = match unsafe { AHCI.as_ref() } {
         Some(a) => a,
         None => return false,
@@ -2565,16 +2647,7 @@ fn extra_disk_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     while remaining > 0 {
         let batch = remaining.min(BOUNCE_BUF_SECTORS);
         let byte_count = batch as usize * 512;
-
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                buf.as_ptr().add(offset),
-                port_dma.bounce_virt as *mut u8,
-                byte_count,
-            );
-        }
-
-        let ok = unsafe {
+        let ok = port_dma.slot.write(&buf[offset..offset + byte_count], || unsafe {
             issue_command_on_port(
                 ahci.mmio_base,
                 port_dma.port,
@@ -2587,7 +2660,7 @@ fn extra_disk_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
                 byte_count as u32,
                 true,
             )
-        };
+        });
         if !ok {
             return false;
         }
@@ -2782,4 +2855,41 @@ unsafe fn issue_atapi_read(
 pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     init_and_register(pci);
     super::create_hal_driver("AHCI SATA Controller")
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_recovery(ctx: &mut crate::kunit::TestContext) {
+    let state = AtomicU32::new(0b0111);
+    ctx.expect_eq(
+        available_slots(state.load(Ordering::Acquire), 15),
+        8,
+        "one slot left",
+    );
+    ctx.expect_true(join_recovery(&state, 1), "first failure owns recovery");
+    ctx.expect_eq(
+        available_slots(state.load(Ordering::Acquire), 15),
+        0,
+        "admission closed",
+    );
+    ctx.expect_false(join_recovery(&state, 2), "second failure joins");
+    ctx.expect_false(
+        recovery_ready(state.load(Ordering::Acquire)),
+        "one owner still issuing",
+    );
+    state.fetch_and(!1, Ordering::Release);
+    ctx.expect_true(
+        recovery_ready(state.load(Ordering::Acquire)),
+        "all owners stopped",
+    );
+    state.fetch_and(SLOT_MASK, Ordering::Release);
+    ctx.expect_eq(
+        state.load(Ordering::Acquire),
+        6,
+        "retained owners after DMA stop",
+    );
+    ctx.expect_eq(
+        available_slots(state.load(Ordering::Acquire), 15),
+        9,
+        "no early reuse",
+    );
 }

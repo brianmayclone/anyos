@@ -113,13 +113,6 @@ context_switch:
     xor rax, [rdi + 144]
     mov [rdi + 168], rax
 
-    ; Mark old context as fully saved — MUST be the LAST store.
-    ; Other CPUs check this flag in pick_eligible() before restoring a
-    ; thread. All prior stores (registers, canary, checksum) are visible
-    ; before this store thanks to x86 TSO (total store order). This
-    ; prevents another CPU from loading a context with a stale checksum.
-    mov qword [rdi + 152], 1
-
     ; --- Validate new context before loading ---
 
     ; 1. Verify canary (detects external memory overwrites)
@@ -194,7 +187,6 @@ context_switch:
 .load_cr3:
     mov cr3, rax
 .skip_cr3:
-
     ; Load RFLAGS but keep IF (bit 9) clear to prevent nested timer interrupts
     ; during the rest of the context switch. For resumed threads, IRET will
     ; restore the original IF from the interrupt frame. For new threads, the
@@ -209,7 +201,7 @@ context_switch:
     mov rcx, [rsi + 16]
     mov rdx, [rsi + 24]
     ; skip rsi (offset 32) — loaded last since we use it as pointer
-    mov rdi, [rsi + 40]
+    ; Keep RDI pointing at the old context until RSP has switched.
     mov rbp, [rsi + 48]
     mov r8,  [rsi + 56]
     mov r9,  [rsi + 64]
@@ -222,6 +214,13 @@ context_switch:
 
     ; Load RSP (switch to new thread's stack)
     mov rsp, [rsi + 120]
+
+    ; Publish only after both CR3 and RSP have switched. In particular,
+    ; the push/popfq above must finish before another CPU may restore
+    ; the outgoing context or reclaim its stack. x86 TSO orders this
+    ; store after the register, canary and checksum stores.
+    mov qword [rdi + 152], 1
+    mov rdi, [rsi + 40]
 
     ; Push new RIP for ret (using RAX as temp)
     mov rax, [rsi + 128]

@@ -47,6 +47,28 @@ impl Color {
         let sa = self.a as u32;
         let da = 255 - sa;
 
+        if dst.a == 0 {
+            return self;
+        }
+        if dst.a != 255 {
+            // Straight-alpha source-over. Keep the weights unrounded until
+            // the final division. Antialiased edges may be composited again
+            // over the desktop, so they must retain their actual coverage.
+            let src_weight = sa * 255;
+            let dst_weight = dst.a as u32 * da;
+            let total = src_weight + dst_weight;
+            let channel = |s: u8, d: u8| {
+                ((s as u32 * src_weight + d as u32 * dst_weight + total / 2) / total) as u8
+            };
+            return Color {
+                a: ((total + 127) / 255) as u8,
+                r: channel(self.r, dst.r),
+                g: channel(self.g, dst.g),
+                b: channel(self.b, dst.b),
+            };
+        }
+
+        // Keep the existing fast path and channel rounding on opaque images.
         Color {
             a: 255,
             r: ((self.r as u32 * sa + dst.r as u32 * da) / 255) as u8,

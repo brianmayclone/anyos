@@ -10,18 +10,79 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-static mut SUPPRESS_NEXT_CANVAS_EVENT_CLICK_CTRL: u32 = 0;
+/// Preserve viewport coordinates across a JS worker handoff. Canvas rows can
+/// be recycled or their last mouse position overwritten before it returns.
+#[derive(Clone, Copy)]
+pub(crate) struct CanvasInput {
+    ctrl_id: u32,
+    point: (i32, i32, i32),
+    down: Option<bool>,
+}
 
-// ═══════════════════════════════════════════════════════════
-// Link click callback
-// ═══════════════════════════════════════════════════════════
+pub(crate) fn drain_pointer(index: usize) {
+    // Keep the queue allocated across pointer moves. Re-check the tab on
+    // every iteration because a click can navigate, start JS, or switch tabs.
+    // Navigation clears pending events before publishing the new document.
+    loop {
+        let st = crate::state();
+        let Some(tab) = st.tabs.get_mut(index) else { return };
+        if st.active_tab != index {
+            tab.pending_pointer.clear();
+            return;
+        }
+        if tab.js_worker_busy {
+            return;
+        }
+        let Some(input) = tab.pending_pointer.pop_front() else { return };
+        let (x, y, scroll) = input.point;
+        if let Some(down) = input.down {
+            let activate = tab.webview.handle_mouse_button_at_viewport(x, y, scroll, down);
+            crate::ensure_anim_timer();
+            if activate {
+                handle_page_click(input.ctrl_id, Some(input.point));
+            }
+        } else if tab.webview.handle_mouse_move_at_viewport(x, y, scroll) {
+            crate::ensure_anim_timer();
+        }
+    }
+}
 
-/// Called by libanyui when the user clicks on the page canvas or a rendered control.
-///
-/// Resolves the link URL relative to the page's base URL and navigates to it.
-/// Also handles canvas-based submit button hits (since the canvas only has one callback).
+/// A canvas reports EVENT_CLICK on both mouse-down and release. Synthesize
+/// one DOM activation from its down/up pair. Native controls use EVENT_CLICK.
 pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata: u64) {
+    use libanyui_client as ui;
+    if matches!(_event_type, ui::EVENT_MOUSE_MOVE | ui::EVENT_MOUSE_DOWN | ui::EVENT_MOUSE_UP | ui::EVENT_CLICK) {
+        let st = crate::state();
+        let index = st.active_tab;
+        let tab = &mut st.tabs[index];
+        if let Some(point) = tab.webview.canvas_viewport_point(ctrl_id) {
+            let down = match _event_type {
+                ui::EVENT_CLICK => return,
+                ui::EVENT_MOUSE_DOWN => {
+                    ui::Control::from_id(ctrl_id).focus();
+                    Some(true)
+                }
+                ui::EVENT_MOUSE_UP => Some(false),
+                _ => None,
+            };
+            let input = CanvasInput { ctrl_id, point, down };
+            let pending = &mut tab.pending_pointer;
+            if down.is_none() && pending.back().is_some_and(|p| p.down.is_none()) {
+                pending.pop_back();
+            }
+            if pending.len() >= 128 {
+                pending.clear();
+            }
+            pending.push_back(input);
+            drain_pointer(index);
+            return;
+        }
+    }
     match _event_type {
+        libanyui_client::EVENT_KEY | libanyui_client::EVENT_KEY_UP => {
+            crate::keyboard::receive(ctrl_id, _event_type == libanyui_client::EVENT_KEY);
+            return;
+        }
         libanyui_client::EVENT_MOUSE_MOVE => {
             let st = crate::state();
             let tab = &mut st.tabs[st.active_tab];
@@ -33,11 +94,8 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
         libanyui_client::EVENT_MOUSE_DOWN => {
             let st = crate::state();
             let tab = &mut st.tabs[st.active_tab];
-            let control_node = tab.webview.node_id_for_control(ctrl_id);
-            let active = control_node.or_else(|| tab.webview.hit_test_node_canvas(ctrl_id));
-            let changed =
-                tab.webview.set_active_node(active) | tab.webview.set_hovered_node(active);
-            if changed {
+            let active = tab.webview.node_id_for_control(ctrl_id);
+            if tab.webview.set_active_node(active) | tab.webview.set_hovered_node(active) {
                 crate::ensure_anim_timer();
             }
             return;
@@ -51,31 +109,11 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
             return;
         }
         libanyui_client::EVENT_MOUSE_UP => {
-            let canvas_click_node = {
-                let st = crate::state();
-                let tab = &mut st.tabs[st.active_tab];
-                let control_node = tab.webview.node_id_for_control(ctrl_id);
-                let canvas_node = tab.webview.hit_test_node_canvas(ctrl_id);
-                let hovered = control_node.or(canvas_node);
-                let changed =
-                    tab.webview.set_active_node(None) | tab.webview.set_hovered_node(hovered);
-                if changed {
-                    crate::ensure_anim_timer();
-                }
-                if control_node.is_none() {
-                    canvas_node
-                } else {
-                    None
-                }
-            };
-            if let Some(node_id) = canvas_click_node {
-                crate::surf_log!(
-                    "[surf] canvas mouse-up dispatching DOM click: ctrl={} node={}",
-                    ctrl_id,
-                    node_id
-                );
-                suppress_next_canvas_event_click(ctrl_id);
-                handle_page_click(ctrl_id);
+            let st = crate::state();
+            let tab = &mut st.tabs[st.active_tab];
+            let hovered = tab.webview.node_id_for_control(ctrl_id);
+            if tab.webview.set_active_node(None) | tab.webview.set_hovered_node(hovered) {
+                crate::ensure_anim_timer();
             }
             return;
         }
@@ -112,31 +150,10 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
     if _event_type != libanyui_client::EVENT_CLICK {
         return;
     }
-    if take_suppressed_canvas_event_click(ctrl_id) {
-        return;
-    }
-
-    handle_page_click(ctrl_id);
+    handle_page_click(ctrl_id, None);
 }
 
-fn suppress_next_canvas_event_click(ctrl_id: u32) {
-    unsafe {
-        SUPPRESS_NEXT_CANVAS_EVENT_CLICK_CTRL = ctrl_id;
-    }
-}
-
-fn take_suppressed_canvas_event_click(ctrl_id: u32) -> bool {
-    unsafe {
-        if SUPPRESS_NEXT_CANVAS_EVENT_CLICK_CTRL == ctrl_id {
-            SUPPRESS_NEXT_CANVAS_EVENT_CLICK_CTRL = 0;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-fn handle_page_click(ctrl_id: u32) {
+fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
     let st = crate::state();
     let tab = &mut st.tabs[st.active_tab];
     // DevTools element-picker mode: route the click to the inspector instead
@@ -149,11 +166,18 @@ fn handle_page_click(ctrl_id: u32) {
     }
 
     let tab_index = st.active_tab;
-    let clicked_submit_node = st.tabs[tab_index].webview.submit_node_for_control(ctrl_id);
-    if !st.tabs[tab_index]
-        .webview
-        .dispatch_click_for_control(ctrl_id)
-    {
+    let view = &mut st.tabs[tab_index].webview;
+    let (clicked_submit_node, allowed) = match point {
+        Some((x, y, scroll)) => (
+            view.hit_test_submit_viewport(x, y, scroll),
+            view.dispatch_click_at_viewport(x, y, scroll),
+        ),
+        None => (
+            view.submit_node_for_control(ctrl_id),
+            view.dispatch_click_for_control(ctrl_id),
+        ),
+    };
+    if !allowed {
         process_dom_event_side_effects(tab_index);
         crate::queue_iframe_snapshots_for_tab(tab_index);
         crate::schedule_js_runtime_timer();
@@ -172,7 +196,11 @@ fn handle_page_click(ctrl_id: u32) {
     let tab = &mut st.tabs[tab_index];
 
     // Try link hit first.
-    if let Some(link_url) = tab.webview.link_url_for(ctrl_id) {
+    let link = match point {
+        Some((x, y, scroll)) => tab.webview.hit_test_link_viewport(x, y, scroll),
+        None => tab.webview.link_url_for(ctrl_id),
+    };
+    if let Some(link_url) = link {
         let resolved = if link_url.starts_with("file://") {
             String::from(link_url)
         } else if let Some(ref base) = tab.current_url {
@@ -365,7 +393,7 @@ pub(crate) fn submit_form_data(
     }
 }
 
-fn process_dom_event_side_effects(tab_index: usize) -> bool {
+pub(crate) fn process_dom_event_side_effects(tab_index: usize) -> bool {
     crate::apply_js_host_mutations(tab_index);
     crate::connect_pending_ws(tab_index);
     crate::drain_js_navigation_for_tab(tab_index)

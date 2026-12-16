@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Script and timer handoff</title>
+<style>
+ body { margin: 40px; background: #10243b; color: white; font: 20px sans-serif; }
+ h1 { font-size: 30px; }
+ #progress { color: #61dfbd; }
+</style>
+<h1>Document scripts and repeating timers</h1>
+<p id="progress">Waiting for the document scripts</p>
+<p id="ticks">Waiting for a timer callback</p>
+<script>
+var sequence = "";
+var ticks = 0;
+var handle = setInterval(function () {
+    ticks++;
+    document.getElementById("ticks").textContent = "Timer callbacks " + ticks;
+    if (ticks === 60) {
+        clearInterval(handle);
+        console.log("HANDOFF_TICKS_OK");
+        // Let the idle worker retire before submitting a fresh batch. These
+        // callbacks have no visible mutations until the final frame.
+        setTimeout(function () {
+            var left = 12;
+            function next() {
+                if (--left > 0) {
+                    setTimeout(next, 5);
+                } else {
+                    requestAnimationFrame(function () {
+                        document.getElementById("ticks").textContent = "Timer callbacks " + ticks + " / awake";
+                        console.log(ticks === 60 ? "HANDOFF_WAKE_OK" : "HANDOFF_CANCEL_ERROR");
+                    });
+                }
+            }
+            next();
+        }, 800);
+    }
+}, 10);
+</script>
+<script>sequence += "A";</script>
+<script>sequence += "B";</script>
+<script>sequence += "C";</script>
+<script>sequence += "D";</script>
+<script>sequence += "E";</script>
+<script>sequence += "F";</script>
+<script>sequence += "G";</script>
+<script>sequence += "H";</script>
+<script>sequence += "I";</script>
+<script>sequence += "J";</script>
+<script>sequence += "K";</script>
+<script>sequence += "L";</script>
+<script>
+var result = sequence === "ABCDEFGHIJKL" ? "HANDOFF_OK" : "HANDOFF_ORDER_ERROR";
+document.getElementById("progress").textContent = result + "  " + sequence;
+console.log(result);
+</script>
+</html>

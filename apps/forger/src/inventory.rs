@@ -1,6 +1,60 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
+pub const MATERIALS: [u8; 18] = [
+    block::GRASS,
+    block::DIRT,
+    block::STONE,
+    block::SAND,
+    block::GRAVEL,
+    block::CLAY,
+    block::WOOD_LOG,
+    block::LEAVES,
+    block::WOOD_PLANKS,
+    block::BRICK,
+    block::COBBLESTONE,
+    block::GLASS,
+    block::COAL_ORE,
+    block::IRON_ORE,
+    block::GOLD_ORE,
+    block::DIAMOND_ORE,
+    block::SNOW,
+    block::TORCH,
+];
+
+pub struct Recipe {
+    pub ingredient: u8,
+    pub cost: u16,
+    pub product: u8,
+    pub yield_count: u16,
+}
+
+pub const RECIPES: [Recipe; 4] = [
+    Recipe {
+        ingredient: block::WOOD_LOG,
+        cost: 1,
+        product: block::WOOD_PLANKS,
+        yield_count: 4,
+    },
+    Recipe {
+        ingredient: block::STONE,
+        cost: 2,
+        product: block::BRICK,
+        yield_count: 2,
+    },
+    Recipe {
+        ingredient: block::SAND,
+        cost: 3,
+        product: block::GLASS,
+        yield_count: 1,
+    },
+    Recipe {
+        ingredient: block::WOOD_PLANKS,
+        cost: 2,
+        product: block::TORCH,
+        yield_count: 1,
+    },
+];
 
 pub struct Inventory {
     counts: [u16; block::BLOCK_COUNT],
@@ -17,21 +71,56 @@ impl Inventory {
         }
     }
 
-    pub fn add_block(&mut self, block_id: u8) {
-        if !block::is_collectible(block_id) {
-            return;
+    pub fn count(&self, id: u8) -> u16 {
+        self.counts.get(id as usize).copied().unwrap_or(0)
+    }
+
+    pub fn add_block(&mut self, id: u8) -> bool {
+        if !block::is_collectible(id) || self.count(id) == u16::MAX {
+            return false;
         }
-        let idx = block_id as usize;
-        self.counts[idx] = self.counts[idx].saturating_add(1);
-        if self.hotbar.contains(&block_id) {
-            return;
-        }
-        if let Some(slot) = self.hotbar.iter().position(|&id| id == block::AIR) {
-            self.hotbar[slot] = block_id;
+        self.counts[id as usize] += 1;
+        if !self.hotbar.contains(&id) {
             if self.selected_block().is_none() {
-                self.selected_slot = slot;
+                self.hotbar[self.selected_slot] = id;
+            } else if let Some(slot) = self.hotbar.iter_mut().find(|slot| **slot == block::AIR) {
+                *slot = id;
             }
         }
+        true
+    }
+
+    /// The hotbar stores references to stacks. Rebinding swaps a previous
+    /// reference and never destroys or duplicates the underlying items.
+    pub fn bind(&mut self, id: u8) -> bool {
+        if self.count(id) == 0 || !block::is_collectible(id) {
+            return false;
+        }
+        if let Some(index) = self.hotbar.iter().position(|&slot| slot == id) {
+            self.hotbar.swap(self.selected_slot, index);
+        } else {
+            self.hotbar[self.selected_slot] = id;
+        }
+        true
+    }
+
+    pub fn craft(&mut self, index: usize) -> bool {
+        let Some(recipe) = RECIPES.get(index) else {
+            return false;
+        };
+        if self.count(recipe.ingredient) < recipe.cost
+            || self
+                .count(recipe.product)
+                .checked_add(recipe.yield_count)
+                .is_none()
+        {
+            return false;
+        }
+        self.remove(recipe.ingredient, recipe.cost);
+        for _ in 0..recipe.yield_count {
+            self.add_block(recipe.product);
+        }
+        true
     }
 
     pub fn selected_slot(&self) -> usize {
@@ -40,14 +129,11 @@ impl Inventory {
 
     pub fn set_selected_slot(&mut self, slot: usize) {
         self.selected_slot = slot.min(HOTBAR_SLOTS - 1);
-        if self.selected_block().is_none() {
-            self.select_next_filled(1);
-        }
     }
 
     pub fn select_next_filled(&mut self, delta: i32) {
-        let dir = if delta < 0 { -1 } else { 1 };
-        for step in 0..HOTBAR_SLOTS {
+        let dir = delta.signum();
+        for step in 1..=HOTBAR_SLOTS {
             let idx = ((self.selected_slot as i32 + dir * step as i32)
                 .rem_euclid(HOTBAR_SLOTS as i32)) as usize;
             if self.slot_count(idx) > 0 {
@@ -58,71 +144,38 @@ impl Inventory {
     }
 
     pub fn selected_block(&self) -> Option<u8> {
-        let block_id = self.hotbar[self.selected_slot];
-        if self.counts[block_id as usize] > 0 {
-            Some(block_id)
-        } else {
-            None
-        }
-    }
-
-    pub fn selected_count(&self) -> u16 {
-        self.slot_count(self.selected_slot)
+        self.slot_block(self.selected_slot)
     }
 
     pub fn slot_block(&self, slot: usize) -> Option<u8> {
-        let block_id = self.hotbar[slot.min(HOTBAR_SLOTS - 1)];
-        if self.counts[block_id as usize] > 0 {
-            Some(block_id)
-        } else {
-            None
-        }
+        let id = *self.hotbar.get(slot)?;
+        (self.count(id) != 0).then_some(id)
     }
 
     pub fn slot_count(&self, slot: usize) -> u16 {
-        let slot = slot.min(HOTBAR_SLOTS - 1);
-        let block_id = self.hotbar[slot];
-        self.counts[block_id as usize]
+        self.slot_block(slot).map_or(0, |id| self.count(id))
     }
 
     pub fn consume_selected(&mut self) -> bool {
-        let Some(block_id) = self.selected_block() else {
+        let Some(id) = self.selected_block() else {
             return false;
         };
-        let idx = block_id as usize;
-        if self.counts[idx] == 0 {
-            return false;
-        }
-        self.counts[idx] -= 1;
-        if self.counts[idx] == 0 {
-            self.remove_from_hotbar(block_id);
-        }
+        self.remove(id, 1);
         true
     }
 
-    fn remove_from_hotbar(&mut self, block_id: u8) {
-        let mut compacted = [block::AIR; HOTBAR_SLOTS];
-        let mut write = 0usize;
-        for &entry in &self.hotbar {
-            if entry != block_id && self.counts[entry as usize] > 0 {
-                compacted[write] = entry;
-                write += 1;
+    fn remove(&mut self, id: u8, qty: u16) {
+        self.counts[id as usize] -= qty;
+        if self.count(id) == 0 {
+            if let Some(slot) = self.hotbar.iter_mut().find(|slot| **slot == id) {
+                *slot = block::AIR;
             }
-        }
-        self.hotbar = compacted;
-        if self.selected_slot >= HOTBAR_SLOTS {
-            self.selected_slot = HOTBAR_SLOTS - 1;
-        }
-        if self.selected_block().is_none() {
-            self.selected_slot = 0;
-            self.select_next_filled(1);
         }
     }
 
     pub fn counts_snapshot(&self) -> [u16; block::BLOCK_COUNT] {
         self.counts
     }
-
     pub fn hotbar_snapshot(&self) -> [u8; HOTBAR_SLOTS] {
         self.hotbar
     }
@@ -133,11 +186,15 @@ impl Inventory {
         hotbar: [u8; HOTBAR_SLOTS],
         selected_slot: usize,
     ) {
-        self.counts = counts;
-        self.hotbar = hotbar;
-        self.selected_slot = selected_slot.min(HOTBAR_SLOTS - 1);
-        if self.selected_block().is_none() {
-            self.select_next_filled(1);
+        *self = Self::new();
+        for id in MATERIALS {
+            self.counts[id as usize] = counts[id as usize];
         }
+        for (i, id) in hotbar.into_iter().enumerate() {
+            if self.count(id) > 0 && !self.hotbar.contains(&id) {
+                self.hotbar[i] = id;
+            }
+        }
+        self.set_selected_slot(selected_slot);
     }
 }

@@ -177,6 +177,9 @@ impl TlsConnection {
 
     /// Receive application data from the TLS connection.
     pub fn recv(&mut self, buf: &mut [u8]) -> i32 {
+        if self.state == ConnState::Closed || buf.is_empty() {
+            return 0;
+        }
         if self.state != ConnState::Application {
             return -1;
         }
@@ -223,31 +226,36 @@ impl TlsConnection {
                 return -1;
             }
 
-            let pt = match self.version {
-                NegotiatedVersion::Tls13 => {
-                    match decrypt_tls13_app_record(
-                        self.cipher_suite,
-                        &self.server_key,
-                        &self.server_iv,
-                        self.recv_seq,
-                        &record_body,
-                    ) {
-                        Ok(pt) => pt,
-                        Err(_) => return -1,
-                    }
+            let record = match self.version {
+                NegotiatedVersion::Tls13 => decrypt_tls13_app_record(
+                    self.cipher_suite,
+                    &self.server_key,
+                    &self.server_iv,
+                    self.recv_seq,
+                    &record_body,
+                ),
+                NegotiatedVersion::Tls12 => decrypt_tls12_record(
+                    self.cipher_suite,
+                    &self.server_key,
+                    &self.server_iv,
+                    self.recv_seq,
+                    header.content_type,
+                    &record_body,
+                ),
+            };
+            let pt = match record {
+                Ok(data) => data,
+                Err(TlsError::ConnectionClosed) => {
+                    // An authenticated close_notify ends the byte stream.
+                    // Waiting for another record turns a clean EOF into an
+                    // apparent timeout on close-delimited HTTP responses.
+                    self.state = ConnState::Closed;
+                    return 0;
                 }
-                NegotiatedVersion::Tls12 => {
-                    match decrypt_tls12_record(
-                        self.cipher_suite,
-                        &self.server_key,
-                        &self.server_iv,
-                        self.recv_seq,
-                        header.content_type,
-                        &record_body,
-                    ) {
-                        Ok(pt) => pt,
-                        Err(_) => return -1,
-                    }
+                Err(error) => {
+                    self.state = ConnState::Error;
+                    self.error = error;
+                    return -1;
                 }
             };
             self.recv_seq += 1;
@@ -791,7 +799,7 @@ fn decrypt_tls13_app_record(
         Ok(data)
     } else if content_type == ContentType::Alert as u8 {
         if data.len() >= 2 && data[0] == 1 && data[1] == 0 {
-            return Ok(Vec::new()); // close_notify
+            return Err(TlsError::ConnectionClosed); // close_notify
         }
         Err(TlsError::AlertReceived)
     } else {
@@ -835,6 +843,13 @@ fn decrypt_tls12_record(
     let ok = aead_decrypt(suite, key, &nonce, &aad, &mut data, &tag)?;
     if !ok {
         return Err(TlsError::DecryptionFailed);
+    }
+    if content_type == ContentType::Alert as u8 {
+        return Err(if data.as_slice() == [1, 0] {
+            TlsError::ConnectionClosed
+        } else {
+            TlsError::AlertReceived
+        });
     }
     Ok(data)
 }

@@ -14,6 +14,9 @@ use crate::types::*;
 struct LowerCtx {
     insts: Vec<Inst>,
     next_reg: u32,
+    predicate: Option<Reg>,
+    literals: Vec<(u32, Reg)>,
+    guards: Vec<Guard>,
     /// Variable name → register mapping.
     vars: Vec<(String, u32, u32)>, // (name, reg, components)
     /// Shader type.
@@ -25,6 +28,54 @@ struct LowerCtx {
 }
 
 impl LowerCtx {
+    /// Both backends evaluate straight-line expressions. Preserve the old
+    /// value on the unselected path, including writes inside nested blocks.
+    fn assign(&mut self, dst: Reg, src: Reg) {
+        self.insts.push(match self.predicate {
+            Some(mask) => Inst::Select(dst, mask, src, dst),
+            None => Inst::Mov(dst, src),
+        });
+    }
+
+    fn output(&mut self, name: &str, src: Reg) -> Reg {
+        let reg = match self.find_var(name) {
+            Some((reg, _)) => reg,
+            None => {
+                let reg = self.alloc_reg();
+                self.vars.push((String::from(name), reg, 4));
+                reg
+            }
+        };
+        self.assign(reg, src);
+        reg
+    }
+
+    // A literal has no lvalue. Only share immutable broadcasts, never a
+    // constructor temporary that can be changed by a WriteMask instruction.
+    fn literal(&mut self, value: f32) -> Reg {
+        let bits = value.to_bits();
+        if let Some((_, reg)) = self.literals.iter().find(|(k, _)| *k == bits) {
+            return *reg;
+        }
+        let reg = self.alloc_reg();
+        self.literals.push((bits, reg));
+        reg
+    }
+
+    fn guarded_block(&mut self, condition: Reg, statements: &[Stmt]) -> Result<(), String> {
+        let outer = self.predicate.replace(condition);
+        let scope = self.vars.len();
+        let index = self.guards.len();
+        self.guards.push(Guard { condition, start: self.insts.len(), end: 0 });
+        for statement in statements {
+            lower_stmt(self, statement)?;
+        }
+        self.guards[index].end = self.insts.len();
+        self.vars.truncate(scope);
+        self.predicate = outer;
+        Ok(())
+    }
+
     fn alloc_reg(&mut self) -> u32 {
         let r = self.next_reg;
         self.next_reg += 1;
@@ -50,6 +101,9 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
     let mut ctx = LowerCtx {
         insts: Vec::new(),
         next_reg: 0,
+        predicate: None,
+        literals: Vec::new(),
+        guards: Vec::new(),
         vars: Vec::new(),
         shader_type,
         attributes: Vec::new(),
@@ -104,16 +158,11 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
             ctx.insts.push(Inst::Swizzle(attr.reg, attr.reg, [0, 0, 0, 0], 4));
         }
     }
-    // Use running offset to match collect_uniforms layout (mat4 = 4 slots, others = 1).
+    // The JIT, software interpreter and TGSI use one vec4 slot per column.
     let mut uni_offset = 0u32;
     for uni in ctx.uniforms.iter() {
-        if uni.components == 16 {
-            for col in 0..4u32 {
-                ctx.insts.push(Inst::LoadUniform(uni.reg + col, uni_offset + col));
-            }
-            uni_offset += 4;
-        } else {
-            ctx.insts.push(Inst::LoadUniform(uni.reg, uni_offset));
+        for col in 0..uniform_slots(uni.components) {
+            ctx.insts.push(Inst::LoadUniform(uni.reg + col, uni_offset));
             uni_offset += 1;
         }
     }
@@ -136,8 +185,21 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
         }
     }
 
+    if ctx.next_reg as usize > MAX_REGS {
+        return Err(String::from("shader exceeds register storage"));
+    }
+    // A literal first encountered inside a skipped arm can still be read
+    // afterwards. Materialize the immutable pool in the shared prologue.
+    for guard in &mut ctx.guards {
+        guard.start += ctx.literals.len();
+        guard.end += ctx.literals.len();
+    }
+    ctx.insts.splice(0..0, ctx.literals.into_iter().map(|(bits, reg)| {
+        Inst::LoadConst(reg, [f32::from_bits(bits); 4])
+    }));
     Ok(Program {
         instructions: ctx.insts,
+        guards: ctx.guards,
         num_regs: ctx.next_reg,
         attributes: ctx.attributes,
         varyings: ctx.varyings,
@@ -147,6 +209,16 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
 }
 
 fn lower_function_body(ctx: &mut LowerCtx, func: &FunctionDef) -> Result<(), String> {
+    if func.name == "main" {
+        for name in if ctx.shader_type == GL_VERTEX_SHADER {
+            &["gl_Position", "gl_PointSize"][..]
+        } else {
+            &["gl_FragColor"][..]
+        } {
+            let reg = ctx.alloc_reg();
+            ctx.vars.push((String::from(*name), reg, 4));
+        }
+    }
     for stmt in &func.body {
         lower_stmt(ctx, stmt)?;
     }
@@ -167,8 +239,8 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
             ctx.vars.push((var.name.clone(), reg, comp));
             if let Some(init) = &var.initializer {
                 let src = lower_expr(ctx, init)?;
-                if comp == 16 {
-                    for c in 0..4u32 {
+                if comp == 16 || comp == 9 {
+                    for c in 0..uniform_slots(comp) {
                         ctx.insts.push(Inst::Mov(reg + c, src + c));
                     }
                 } else {
@@ -193,6 +265,9 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
             ctx.insts.push(inst);
             lower_assign(ctx, lhs, result)?;
         }
+        Stmt::Return(_) if ctx.predicate.is_some() => {
+            return Err(String::from("conditional return is unsupported"));
+        }
         Stmt::Return(Some(expr)) => {
             let val = lower_expr(ctx, expr)?;
             // In main(), return is implicit — but store output anyway
@@ -207,18 +282,26 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
             lower_expr(ctx, expr)?;
         }
         Stmt::If(cond, then_body, else_body) => {
-            // Simple flattened execution: evaluate both branches, select based on condition.
-            // For Phase 1 this is sufficient; proper control flow in Phase 3.
-            let cond_reg = lower_expr(ctx, cond)?;
-            for s in then_body {
-                lower_stmt(ctx, s)?;
+            let source = lower_expr(ctx, cond)?;
+            // The body may modify the condition's source variable. Capture
+            // it before executing either arm and broadcast scalar booleans.
+            let combined = ctx.alloc_reg();
+            ctx.insts.push(Inst::Swizzle(combined, source, [0; 4], 4));
+            let outer = ctx.predicate;
+            if let Some(parent) = outer {
+                ctx.insts.push(Inst::Mul(combined, combined, parent));
             }
+            ctx.guarded_block(combined, then_body)?;
             if let Some(else_stmts) = else_body {
-                for s in else_stmts {
-                    lower_stmt(ctx, s)?;
+                let inverse = ctx.alloc_reg();
+                if let Some(parent) = outer {
+                    ctx.insts.push(Inst::Sub(inverse, parent, combined));
+                } else {
+                    let one = ctx.literal(1.0);
+                    ctx.insts.push(Inst::Sub(inverse, one, combined));
                 }
+                ctx.guarded_block(inverse, else_stmts)?;
             }
-            let _ = cond_reg; // TODO: proper conditional execution
         }
         Stmt::For(init, cond, inc, body) => {
             // Unrolled loop support would go here; for Phase 1 just execute body once
@@ -228,6 +311,9 @@ fn lower_stmt(ctx: &mut LowerCtx, stmt: &Stmt) -> Result<(), String> {
                 lower_stmt(ctx, s)?;
             }
             lower_stmt(ctx, inc)?;
+        }
+        Stmt::Discard if ctx.predicate.is_some() => {
+            return Err(String::from("conditional discard is unsupported"));
         }
         Stmt::Discard => {
             ctx.insts.push(Inst::Discard);
@@ -240,27 +326,31 @@ fn lower_assign(ctx: &mut LowerCtx, lhs: &Expr, src: u32) -> Result<(), String> 
     match lhs {
         Expr::Ident(name) => {
             if name == "gl_Position" {
-                ctx.insts.push(Inst::StorePosition(src));
+                let reg = ctx.output(name, src);
+                ctx.insts.push(Inst::StorePosition(reg));
             } else if name == "gl_FragColor" {
-                ctx.insts.push(Inst::StoreFragColor(src));
+                let reg = ctx.output(name, src);
+                ctx.insts.push(Inst::StoreFragColor(reg));
             } else if name == "gl_PointSize" {
-                ctx.insts.push(Inst::StorePointSize(src));
+                let reg = ctx.output(name, src);
+                ctx.insts.push(Inst::StorePointSize(reg));
             } else if let Some((reg, comp)) = ctx.find_var(name) {
                 // Check if this is a varying being written in vertex shader
                 if ctx.shader_type == GL_VERTEX_SHADER {
                     for (i, v) in ctx.varyings.iter().enumerate() {
                         if v.name == *name {
-                            ctx.insts.push(Inst::StoreVarying(i as u32, src));
+                            ctx.assign(reg, src);
+                            ctx.insts.push(Inst::StoreVarying(i as u32, reg));
                             return Ok(());
                         }
                     }
                 }
-                if comp == 16 {
-                    for c in 0..4u32 {
-                        ctx.insts.push(Inst::Mov(reg + c, src + c));
+                if comp == 16 || comp == 9 {
+                    for c in 0..uniform_slots(comp) {
+                        ctx.assign(reg + c, src + c);
                     }
                 } else {
-                    ctx.insts.push(Inst::Mov(reg, src));
+                    ctx.assign(reg, src);
                 }
             }
         }
@@ -269,7 +359,10 @@ fn lower_assign(ctx: &mut LowerCtx, lhs: &Expr, src: u32) -> Result<(), String> 
                 if let Some((reg, _)) = ctx.find_var(&name) {
                     // Write-masked swizzle assignment
                     let mask = swizzle_write_mask(swiz);
-                    ctx.insts.push(Inst::WriteMask(reg, src, mask));
+                    let tmp = ctx.alloc_reg();
+                    ctx.insts.push(Inst::Mov(tmp, reg));
+                    ctx.insts.push(Inst::WriteMask(tmp, src, mask));
+                    ctx.assign(reg, tmp);
                     return Ok(());
                 }
             }
@@ -307,23 +400,9 @@ fn expr_component_hint(ctx: &LowerCtx, expr: &Expr) -> u32 {
 
 fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
     match expr {
-        Expr::FloatLit(v) => {
-            let r = ctx.alloc_reg();
-            ctx.insts.push(Inst::LoadConst(r, [*v, *v, *v, *v]));
-            Ok(r)
-        }
-        Expr::IntLit(v) => {
-            let f = *v as f32;
-            let r = ctx.alloc_reg();
-            ctx.insts.push(Inst::LoadConst(r, [f, f, f, f]));
-            Ok(r)
-        }
-        Expr::BoolLit(v) => {
-            let f = if *v { 1.0 } else { 0.0 };
-            let r = ctx.alloc_reg();
-            ctx.insts.push(Inst::LoadConst(r, [f, f, f, f]));
-            Ok(r)
-        }
+        Expr::FloatLit(v) => Ok(ctx.literal(*v)),
+        Expr::IntLit(v) => Ok(ctx.literal(*v as f32)),
+        Expr::BoolLit(v) => Ok(ctx.literal(if *v { 1.0 } else { 0.0 })),
         Expr::Ident(name) => {
             if let Some((reg, _)) = ctx.find_var(name) {
                 Ok(reg)
@@ -363,8 +442,7 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
                 BinOp::NotEq => {
                     ctx.insts.push(Inst::CmpEq(r, a, b));
                     let neg = ctx.alloc_reg();
-                    let one = ctx.alloc_reg();
-                    ctx.insts.push(Inst::LoadConst(one, [1.0; 4]));
+                    let one = ctx.literal(1.0);
                     ctx.insts.push(Inst::Sub(neg, one, r));
                     return Ok(neg);
                 }
@@ -373,8 +451,7 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
                     let (la, lb) = if matches!(op, BinOp::LessEq) { (b, a) } else { (a, b) };
                     ctx.insts.push(Inst::CmpLt(r, la, lb));
                     let neg = ctx.alloc_reg();
-                    let one = ctx.alloc_reg();
-                    ctx.insts.push(Inst::LoadConst(one, [1.0; 4]));
+                    let one = ctx.literal(1.0);
                     ctx.insts.push(Inst::Sub(neg, one, r));
                     return Ok(neg);
                 }

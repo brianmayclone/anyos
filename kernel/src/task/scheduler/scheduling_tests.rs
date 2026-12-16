@@ -1,0 +1,308 @@
+//! Context-switch tests with private queues. No live thread is switched out.
+
+use super::*;
+use crate::kunit::TestContext;
+
+fn insert(sched: &mut Scheduler, thread: ThreadBox) -> usize {
+    let idx = sched.threads.len();
+    let cpu = thread.last_cpu;
+    match thread.state.get() {
+        ThreadState::Ready => sched.per_cpu[cpu]
+            .run_queue
+            .enqueue(thread.tid, thread.priority),
+        ThreadState::Running => {
+            sched.per_cpu[cpu].current_tid = Some(thread.tid);
+            sched.per_cpu[cpu].current_idx = Some(idx);
+        }
+        _ => {}
+    }
+    sched.threads.push(thread);
+    idx
+}
+
+pub(crate) fn lone_runnable(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let thread = kunit_make_pinned_user_thread(ThreadState::Running, 0, 0);
+    let idx = insert(&mut sched, thread);
+    let mut rejected = None;
+    ctx.expect_true(
+        (0..1000).all(|_| {
+            sched
+                .select_for_switch(0, Some(idx), &mut rejected)
+                .is_none()
+        }),
+        "consecutive yields do not request a replacement",
+    );
+    ctx.expect_true(
+        sched.threads[idx].state == ThreadState::Running,
+        "still running",
+    );
+    ctx.expect_true(sched.context_saved(idx), "no pending assembly save");
+    ctx.expect_true(
+        sched.per_cpu[0].run_queue.is_empty(),
+        "never queued the current thread",
+    );
+    ctx.expect_true(rejected.is_none(), "no rejected candidates");
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn contended_ipi(ctx: &mut TestContext) {
+    let guard = SCHEDULER.lock();
+    let cpu = get_cpu_id();
+    let sample = || {
+        (
+            per_cpu_total_ticks(cpu),
+            per_cpu_idle_ticks(cpu),
+            PER_CPU_CONTENDED_BUSY[cpu].load(Ordering::Relaxed),
+        )
+    };
+    let before = sample();
+    // Force the try_lock failure path, as if another CPU held the lock.
+    for _ in 0..32 {
+        schedule_from_ipi();
+    }
+    let after = sample();
+    let inside = PER_CPU_IN_SCHEDULER[cpu].load(Ordering::Acquire);
+    drop(guard);
+    ctx.expect_true(before == after, "wake IPIs never invent timer ticks");
+    ctx.expect_false(inside, "failed try_lock clears the reentry flag");
+}
+
+pub(crate) fn early_wake(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let thread = kunit_make_movable_user_thread(ThreadState::Running, 0, 1);
+    let tid = thread.tid;
+    let idx = insert(&mut sched, thread);
+    sched.threads[idx].state.set(ThreadState::Blocked);
+    sched.threads[idx].context.save_complete = 0;
+    sched.wake_thread_inner(tid);
+    ctx.expect_eq(
+        sched.per_cpu[0].run_queue.count_tid(tid),
+        1usize,
+        "wake on owner",
+    );
+    ctx.expect_true(
+        sched.pick_from_queue(0, true).is_none(),
+        "live stack cannot migrate",
+    );
+    let next = sched.select_for_switch(0, Some(idx), &mut None);
+    ctx.expect_true(next.is_none(), "no switch on early wake");
+    ctx.expect_true(
+        sched.threads[idx].state == ThreadState::Running,
+        "wake consumed",
+    );
+    ctx.expect_eq(
+        kunit_count_tid_in_runqueues(&sched, tid),
+        0usize,
+        "no duplicate",
+    );
+}
+
+pub(crate) fn skip_incomplete(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let mut high = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+    high.context.save_complete = 0;
+    high.priority = 127;
+    let high_tid = high.tid;
+    let idx = insert(&mut sched, high);
+    let low = kunit_make_movable_user_thread(ThreadState::Ready, 0, 0);
+    let low_tid = low.tid;
+    insert(&mut sched, low);
+    ctx.expect_true(
+        sched.pick_eligible(0) == Some(low_tid),
+        "other priority can progress",
+    );
+    ctx.expect_true(sched.pick_eligible(0).is_none(), "high still unsaved");
+    sched.threads[idx].context.save_complete = 1;
+    ctx.expect_true(
+        sched.pick_eligible(0) == Some(high_tid),
+        "high eligible after save",
+    );
+    ctx.expect_true(
+        sched.per_cpu[0].run_queue.is_empty(),
+        "queue bitmap cleared",
+    );
+}
+
+pub(crate) fn cooperative_group_retirement(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let pd = crate::memory::address::PhysAddr::new(0x41000);
+    let mut sibling = |state, cpu, shared| {
+        let mut t = kunit_make_pinned_user_thread(state, cpu, cpu);
+        t.page_directory = Some(pd);
+        t.pd_shared = shared;
+        t.parent_tid = 123;
+        insert(&mut sched, t)
+    };
+    let owner = sibling(ThreadState::Running, 0, true);
+    let last = MAX_CPUS - 1;
+    let leader = sibling(ThreadState::Running, last, false);
+    let sleeper = sibling(ThreadState::Blocked, 0, true);
+    let stopped = sibling(ThreadState::Stopped, 0, true);
+    let owner_tid = sched.threads[owner].tid;
+    let leader_tid = sched.threads[leader].tid;
+    ctx.expect_eq(
+        sched.last_pd_to_retire(owner),
+        None,
+        "normal pthread exit leaves the group alive",
+    );
+    let request = sched.request_linux_retirement(owner_tid, pd, Some(77));
+    ctx.expect_true(
+        request.is_some_and(|(mask, _)| mask == 1u64 << last),
+        "kick the leader running on the highest logical CPU",
+    );
+    ctx.expect_false(sched.threads[owner].linux_retire_requested, "winner remains live");
+    ctx.expect_true(
+        sched.threads[leader].state == ThreadState::Running
+            && sched.threads[leader].linux_retire_requested
+            && sched.threads[leader].exit_code == Some(77)
+            && sched.threads[leader].parent_tid == 123,
+        "running leader keeps its parent and the winning status",
+    );
+    for i in [sleeper, stopped] {
+        let t = &sched.threads[i];
+        ctx.expect_true(
+            t.linux_retire_requested && t.page_directory == Some(pd)
+                && t.state == ThreadState::Ready && t.parent_tid == 0
+                && kunit_count_tid_in_runqueues(&sched, t.tid) == 1,
+            "wake the kernel continuation once and keep its PD",
+        );
+    }
+    ctx.expect_true(
+        sched.request_linux_retirement(leader_tid, pd, None).is_none()
+            && sched.request_linux_retirement(leader_tid, pd, Some(99)).is_none(),
+        "competing exec and exit_group cannot also own teardown",
+    );
+    ctx.expect_eq(sched.threads[leader].exit_code, Some(77), "status preserved");
+    ctx.expect_eq(
+        sched.last_pd_to_retire(owner),
+        Some(pd),
+        "only the winner may enqueue the old PD, including on a fault",
+    );
+    sched.threads[owner].state.set(ThreadState::Terminated);
+    ctx.expect_eq(
+        sched.last_pd_to_retire(leader),
+        None,
+        "a late fault or kill cannot enqueue the PD twice",
+    );
+    ctx.expect_true(pd_still_referenced(&sched, pd), "retiring threads keep the PD alive");
+}
+
+pub(crate) fn old_pd_after_switch(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let pd = crate::memory::address::PhysAddr::new(0x42000);
+    let thread = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+    let tid = thread.tid;
+    let i = insert(&mut sched, thread);
+    sched.threads[i].linux_retire_requested = true;
+    sched.threads[i].page_directory = Some(pd);
+    ctx.expect_true(pd_still_referenced(&sched, pd), "sleeping syscall owns the old PD");
+    sched.per_cpu[0].current_tid = Some(tid);
+    sched.threads[i].state.set(ThreadState::Terminated);
+    sched.threads[i].retiring_pd = Some(pd);
+    sched.threads[i].page_directory = None;
+    ctx.expect_true(pd_still_referenced(&sched, pd), "current until switch");
+    sched.threads[i].context.save_complete = 0;
+    sched.per_cpu[0].current_tid = Some(sched.idle_tid[0]);
+    ctx.expect_true(pd_still_referenced(&sched, pd), "still switching CR3");
+    sched.threads[i].context.save_complete = 1;
+    ctx.expect_false(pd_still_referenced(&sched, pd), "after CR3 and stack switch");
+}
+
+pub(crate) fn resume_during_switch(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let thread = kunit_make_movable_user_thread(ThreadState::Running, 0, 1);
+    let tid = thread.tid;
+    let idx = insert(&mut sched, thread);
+    sched.threads[idx].state.set(ThreadState::Stopped);
+    sched.resume_stopped_thread(idx);
+    ctx.expect_true(
+        sched.threads[idx].state == ThreadState::Running,
+        "still on CPU",
+    );
+    ctx.expect_eq(
+        kunit_count_tid_in_runqueues(&sched, tid),
+        0usize,
+        "no queued copy",
+    );
+
+    // The CPU has now committed to switching out. Until assembly finishes
+    // saving, the resumed thread must wait on its owner's queue.
+    sched.threads[idx].state.set(ThreadState::Stopped);
+    let replacement = sched.select_for_switch(0, Some(idx), &mut None);
+    ctx.expect_true(replacement.is_none(), "stop requires idle");
+    sched.per_cpu[0].current_tid = Some(sched.idle_tid[0]);
+    sched.resume_stopped_thread(idx);
+    ctx.expect_eq(
+        sched.per_cpu[0].run_queue.count_tid(tid),
+        1usize,
+        "queued on owner",
+    );
+    ctx.expect_true(sched.pick_next(0).is_none(), "unsaved during switch");
+    sched.threads[idx].context.save_complete = 1;
+    ctx.expect_true(sched.pick_eligible(0) == Some(tid), "ready after switch");
+}
+
+pub(crate) fn steal_past_pinned(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let pinned = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+    let first = pinned.tid;
+    insert(&mut sched, pinned);
+    let other = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+    let second = other.tid;
+    insert(&mut sched, other);
+    let movable = kunit_make_movable_user_thread(ThreadState::Ready, 0, 0);
+    let tid = movable.tid;
+    insert(&mut sched, movable);
+    ctx.expect_true(
+        sched.pick_from_queue(0, true) == Some(tid),
+        "steal movable work",
+    );
+    ctx.expect_true(
+        sched.pick_eligible(0) == Some(first),
+        "first pinned entry stays first",
+    );
+    ctx.expect_true(
+        sched.pick_eligible(0) == Some(second),
+        "second pinned entry retained",
+    );
+}
+
+pub(crate) fn reject_before_switch(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let current = kunit_make_pinned_user_thread(ThreadState::Running, 0, 0);
+    let idx = insert(&mut sched, current);
+    let mut bad = kunit_make_movable_user_thread(ThreadState::Ready, 0, 0);
+    bad.context.checksum ^= 1;
+    let candidate = insert(&mut sched, bad);
+    let mut rejected = None;
+    let next = sched.select_for_switch(0, Some(idx), &mut rejected);
+    ctx.expect_true(next.is_none(), "never switch into damaged context");
+    ctx.expect_true(
+        rejected.is_some_and(|r| r.reason == "CHECKSUM_FAIL"),
+        "diagnostic retained",
+    );
+    ctx.expect_true(
+        sched.threads[candidate].state == ThreadState::Terminated,
+        "candidate retired",
+    );
+    ctx.expect_true(
+        sched.threads[idx].state == ThreadState::Running,
+        "current stack stays active",
+    );
+    ctx.expect_true(
+        sched.per_cpu[0].run_queue.is_empty(),
+        "no live stack queued",
+    );
+}
+
+pub(crate) fn numa_tiebreak(ctx: &mut TestContext) {
+    let pick = |start, loads: [usize; 4], distances: [u8; 4]| {
+        Scheduler::by_load_and_distance(4, start, |cpu| loads[cpu], |cpu| distances[cpu])
+    };
+    ctx.expect_eq(pick(0, [0; 4], [25, 20, 0, 0]), 2, "local idle wins");
+    ctx.expect_eq(pick(3, [0; 4], [25, 20, 0, 0]), 3, "ties rotate locally");
+    ctx.expect_eq(pick(0, [0, 0, 2, 2], [25, 20, 0, 0]), 1, "nearest idle wins");
+    ctx.expect_eq(pick(0, [2, 1, 2, 2], [25, 20, 0, 0]), 1, "load first");
+    ctx.expect_eq(pick(3, [1, 1, 1, 2], [0; 4]), 0, "UMA tie wraps around");
+}

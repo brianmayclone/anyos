@@ -5,6 +5,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+mod numeric;
+
 use super::{CallFrame, Vm};
 use crate::value::*;
 
@@ -160,6 +162,7 @@ impl Vm {
                 }
 
                 let proto = Rc::new(RefCell::new(JsObject::new()));
+                proto.borrow_mut().prototype = Some(self.object_proto.clone());
                 proto.borrow_mut().set(
                     String::from("constructor"),
                     JsValue::Function(func_rc.clone()),
@@ -183,6 +186,16 @@ impl Vm {
         ctor: &JsValue,
         args: &[JsValue],
         new_target: &JsValue,
+    ) -> bool {
+        self.construct_with_receiver(ctor, args, new_target, None)
+    }
+
+    fn construct_with_receiver(
+        &mut self,
+        ctor: &JsValue,
+        args: &[JsValue],
+        new_target: &JsValue,
+        receiver: Option<JsValue>,
     ) -> bool {
         if self.frames.len() >= Self::MAX_CALL_DEPTH {
             let err = self.make_range_error("Maximum call stack size exceeded");
@@ -259,11 +272,18 @@ impl Vm {
                     let ctor_proto = self
                         .constructor_prototype_from_value(new_target)
                         .or(Some(self.object_proto.clone()));
-                    let new_obj = JsValue::Object(Rc::new(RefCell::new({
-                        let mut o = JsObject::new();
-                        o.prototype = ctor_proto;
-                        o
-                    })));
+                    let new_obj = if let Some(JsValue::Object(existing)) = &receiver {
+                        existing.borrow_mut().prototype = ctor_proto;
+                        JsValue::Object(existing.clone())
+                    } else {
+                        let mut obj = JsObject::new();
+                        obj.prototype = ctor_proto;
+                        let instance = Rc::new(RefCell::new(obj));
+                        if let Some(realm) = &mut self.realm_allocations {
+                            realm.objects.remember(&instance);
+                        }
+                        JsValue::Object(instance)
+                    };
 
                     self.current_this = new_obj.clone();
 
@@ -291,16 +311,12 @@ impl Vm {
                         FnKind::Bytecode(chunk) => {
                             let captured_upvalues = func_rc.borrow().upvalues.clone();
                             let captured_with_scopes = func_rc.borrow().with_scopes.clone();
-                            let mut locals = Vm::make_locals(&chunk);
-                            for (i, arg) in args.iter().enumerate() {
-                                if i < locals.len() {
-                                    locals[i].set(arg.clone());
-                                }
-                            }
+                            let locals = Vm::make_call_locals(&chunk, args);
                             let ctor_ref = JsValue::Function(func_rc.clone());
+                            let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
                             let frame = CallFrame {
                                 chunk,
-                                ip: 0,
+                                ip,
                                 stack_base: self.stack.len(),
                                 locals,
                                 upvalue_cells: captured_upvalues,
@@ -308,7 +324,7 @@ impl Vm {
                                 captured_with_scope_len: func_rc.borrow().with_scopes.len(),
                                 this_val: new_obj,
                                 is_constructor: true,
-                                all_args: args.to_vec(),
+                                all_args,
                                 self_ref: ctor_ref,
                                 new_target: new_target.clone(),
                             };
@@ -333,6 +349,79 @@ impl Vm {
                 _ => return false,
             }
         }
+    }
+
+    /// Transfer arguments from the operand stack straight into ordinary
+    /// bytecode frames. Native, bound-argument, generator and constructor
+    /// calls still need the complete invocation protocol below.
+    fn enter_stack_call(&mut self, callee_index: usize, method: bool) -> bool {
+        if self.frames.len() >= Self::MAX_CALL_DEPTH {
+            return false;
+        }
+        let JsValue::Function(callee) = &self.stack[callee_index] else {
+            return false;
+        };
+        let function = callee.borrow();
+        let FnKind::Bytecode(chunk) = &function.kind else {
+            return false;
+        };
+        if chunk.call_entry == 0 || !function.bound_args.is_empty()
+            || chunk.is_generator || chunk.is_class_constructor
+        {
+            return false;
+        }
+        #[cfg(feature = "host")]
+        if chunk.code.len() > 1000 && std::env::var_os("LIBJS_DEBUG_CALLS").is_some() {
+            return false;
+        }
+        if let Some((value, steps)) = self.numeric_leaf(chunk, &self.stack[callee_index + 1..]) {
+            drop(function);
+            self.steps += steps;
+            self.stack.truncate(callee_index - usize::from(method));
+            self.stack.push(JsValue::Number(value));
+            if !method {
+                self.current_this = JsValue::Undefined;
+            }
+            self.last_exception = None;
+            self.control_flow_restored = false;
+            return true;
+        }
+        let chunk = chunk.clone();
+        let bound_this = function.this_binding.clone();
+        let (mut locals, mut upvalue_cells) = self.spare_frames.pop().unwrap_or_default();
+        upvalue_cells.extend(function.upvalues.iter().cloned());
+        let with_scopes = function.with_scopes.clone();
+        drop(function);
+
+        Self::init_locals(&mut locals, &chunk, self.stack.drain(callee_index + 1..));
+        let self_ref = self.stack.pop().unwrap();
+        let receiver = if method {
+            self.stack.pop().unwrap()
+        } else {
+            self.current_this = JsValue::Undefined;
+            JsValue::Undefined
+        };
+        let mut this_val = bound_this.unwrap_or(receiver);
+        if !chunk.is_arrow && !chunk.strict && this_val.is_nullish() {
+            this_val = self.global_this_value();
+        }
+        self.frames.push(CallFrame {
+            ip: chunk.call_entry,
+            chunk,
+            stack_base: self.stack.len(),
+            locals,
+            upvalue_cells,
+            captured_with_scope_len: with_scopes.len(),
+            with_scopes,
+            this_val,
+            is_constructor: false,
+            all_args: Vec::new(),
+            self_ref,
+            new_target: JsValue::Undefined,
+        });
+        self.last_exception = None;
+        self.control_flow_restored = false;
+        true
     }
 
     /// Regular function call: Stack = [..., callee, arg1..argN]
@@ -370,9 +459,11 @@ impl Vm {
         }
         let args_start = self.stack.len() - argc;
         let callee_idx = args_start - 1;
-
-        let callee = self.stack[callee_idx].clone();
-        let args: Vec<JsValue> = self.stack[args_start..].to_vec();
+        if self.enter_stack_call(callee_idx, false) {
+            return;
+        }
+        #[cfg(feature = "host")]
+        let callee = &self.stack[callee_idx];
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_CALLFUNCTION").is_some()
             && !matches!(callee, JsValue::Function(_))
@@ -411,8 +502,8 @@ impl Vm {
                 stack_tail
             );
         }
-        self.stack.truncate(callee_idx);
-
+        let args: Vec<JsValue> = self.stack.drain(args_start..).collect();
+        let callee = self.stack.pop().unwrap();
         self.last_exception = None;
         self.current_this = JsValue::Undefined;
         self.invoke_function(&callee, &args, JsValue::Undefined);
@@ -435,11 +526,18 @@ impl Vm {
         }
         let args_start = self.stack.len() - argc;
         let method_idx = args_start - 1;
+        if self.enter_stack_call(method_idx, true) {
+            return;
+        }
+        #[cfg(feature = "host")]
         let this_idx = method_idx - 1;
 
-        let args: Vec<JsValue> = self.stack[args_start..].to_vec();
-        let callee = self.stack[method_idx].clone();
-        let this_val = self.stack[this_idx].clone();
+        // Method arguments and receiver are consumed by the call. Move
+        // their strings out of the operand stack, including large parsers'
+        // receiver strings that used to be cloned on every charCodeAt.
+        let args: Vec<JsValue> = self.stack.drain(args_start..).collect();
+        let callee = self.stack.pop().unwrap();
+        let this_val = self.stack.pop().unwrap();
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_CALLMETHOD").is_some()
             && !matches!(callee, JsValue::Function(_))
@@ -469,16 +567,15 @@ impl Vm {
                 stack_tail
             );
         }
-        self.stack.truncate(this_idx);
 
         self.last_exception = None;
-        self.current_this = this_val.clone();
         self.invoke_function(&callee, &args, this_val);
         self.control_flow_restored = false;
     }
 
-    /// Maximum call depth to prevent stack overflow (Rust stack).
-    const MAX_CALL_DEPTH: usize = 100;
+    /// Bytecode frames are heap-backed. The separate re-entrancy limit in
+    /// call_value bounds nested native calls that use Rust stack space.
+    const MAX_CALL_DEPTH: usize = 256;
 
     /// Invoke a function value with the given arguments and this binding.
     pub(super) fn invoke_function(
@@ -537,7 +634,7 @@ impl Vm {
                 };
                 let is_strict_fn = match &kind {
                     FnKind::Bytecode(c) => c.strict,
-                    _ => false,
+                    FnKind::Native(_) => true,
                 };
                 let effective_this = if !is_arrow
                     && !is_strict_fn
@@ -547,9 +644,6 @@ impl Vm {
                 } else {
                     effective_this
                 };
-                let saved_current_this = self.current_this.clone();
-                self.current_this = effective_this.clone();
-
                 // Prepend bound arguments (from Function.prototype.bind) to call args
                 // per ES2023 §10.4.1.1 [[Call]].
                 let effective_args: Vec<JsValue>;
@@ -562,6 +656,7 @@ impl Vm {
 
                 match kind {
                     FnKind::Native(native_fn) => {
+                        let saved_current_this = core::mem::replace(&mut self.current_this, effective_this);
                         let frame_depth_before_native = self.frames.len();
                         let result = native_fn(self, args);
                         // Check if the native function signalled an exception.
@@ -591,6 +686,14 @@ impl Vm {
                         self.current_this = saved_current_this;
                     }
                     FnKind::Bytecode(chunk) => {
+                        // Native callbacks (including Array.sort comparators)
+                        // also invoke bytecode without entering enter_stack_call.
+                        if let Some((value, steps)) = self.numeric_leaf(&chunk, args) {
+                            self.steps += steps;
+                            self.stack.push(JsValue::Number(value));
+                            return;
+                        }
+                        let saved_current_this = core::mem::replace(&mut self.current_this, effective_this.clone());
                         #[cfg(feature = "host")]
                         if std::env::var_os("LIBJS_DEBUG_CALLS").is_some()
                             && chunk.code.len() > 1000
@@ -603,12 +706,7 @@ impl Vm {
                                 effective_this.type_of()
                             );
                         }
-                        let mut locals = Vm::make_locals(&chunk);
-                        for (i, arg) in args.iter().enumerate() {
-                            if i < locals.len() {
-                                locals[i].set(arg.clone());
-                            }
-                        }
+                        let locals = Vm::make_call_locals(&chunk, args);
 
                         // Generator function: return a GeneratorObject instead of executing
                         if chunk.is_generator {
@@ -646,9 +744,10 @@ impl Vm {
                             JsValue::Function(f) => f.borrow().with_scopes.clone(),
                             _ => Vec::new(),
                         };
+                        let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
                         let frame = CallFrame {
                             chunk,
-                            ip: 0,
+                            ip,
                             stack_base: self.stack.len(),
                             locals,
                             upvalue_cells: captured_upvalues,
@@ -659,7 +758,7 @@ impl Vm {
                             },
                             this_val: effective_this,
                             is_constructor: false,
-                            all_args: args.to_vec(),
+                            all_args,
                             self_ref: callee.clone(),
                             new_target: JsValue::Undefined,
                         };
@@ -949,6 +1048,17 @@ impl Vm {
     /// Call a JS function value directly from Rust.
     /// Handles both native and bytecode functions, including re-entrant execution.
     pub fn call_value(&mut self, callee: &JsValue, args: &[JsValue], this_val: JsValue) -> JsValue {
+        self.call_value_inner(callee, args, this_val, false)
+    }
+
+    /// Upgrade an existing host object, e.g. a parser-created HTML custom
+    /// element, through the ordinary constructor path with its original identity.
+    /// Calling a class as a JS function still raises a TypeError.
+    pub fn construct_into(&mut self, ctor: &JsValue, args: &[JsValue], receiver: JsValue) -> JsValue {
+        self.call_value_inner(ctor, args, receiver, true)
+    }
+
+    fn call_value_inner(&mut self, callee: &JsValue, args: &[JsValue], this_val: JsValue, construct: bool) -> JsValue {
         // Guard against Rust-level stack overflow from re-entrant run() calls.
         // Each run() frame is large (~100KB on the Rust stack), so we limit depth.
         self.call_value_depth += 1;
@@ -961,7 +1071,11 @@ impl Vm {
 
         let saved_depth = self.frames.len();
         let stack_before = self.stack.len();
-        self.invoke_function(callee, args, this_val);
+        if construct {
+            self.construct_with_receiver(callee, args, callee, Some(this_val));
+        } else {
+            self.invoke_function(callee, args, this_val);
+        }
 
         // Native function: result already on stack, no new frame pushed.
         if self.frames.len() <= saved_depth {
@@ -1095,15 +1209,11 @@ impl Vm {
                     }
                     FnKind::Bytecode(chunk) => {
                         let captured_with_scopes = func_rc.borrow().with_scopes.clone();
-                        let mut locals = Vm::make_locals(&chunk);
-                        for (i, arg) in args.iter().enumerate() {
-                            if i < locals.len() {
-                                locals[i].set(arg.clone());
-                            }
-                        }
+                        let locals = Vm::make_call_locals(&chunk, &args);
+                        let (ip, all_args) = super::Vm::call_prologue(&chunk, &args);
                         let frame = CallFrame {
                             chunk,
-                            ip: 0,
+                            ip,
                             stack_base: self.stack.len(),
                             locals,
                             upvalue_cells: captured_upvalues,
@@ -1111,7 +1221,7 @@ impl Vm {
                             captured_with_scope_len: func_rc.borrow().with_scopes.len(),
                             this_val,
                             is_constructor: true,
-                            all_args: args.to_vec(),
+                            all_args,
                             self_ref: JsValue::Function(func_rc.clone()),
                             // new.target is forwarded from the derived constructor.
                             new_target,

@@ -2,14 +2,14 @@ use crate::css::{CssValue, Unit};
 
 use super::ComputedStyle;
 
-static mut VIEWPORT_W: i32 = 800;
-static mut VIEWPORT_H: i32 = 600;
+thread_slot!(static VIEWPORT: (i32, i32));
 
 pub(super) fn set_viewport_size(width: i32, height: i32) {
-    unsafe {
-        VIEWPORT_W = width;
-        VIEWPORT_H = height;
-    }
+    VIEWPORT.replace(Some((width, height)));
+}
+
+fn viewport() -> (i32, i32) {
+    VIEWPORT.with_borrow(|size| size.unwrap_or((800, 600)))
 }
 
 pub(super) fn resolve_length(val: &CssValue, parent_fs: i32, root_fs: i32) -> Option<i32> {
@@ -26,19 +26,21 @@ pub(super) fn resolve_length(val: &CssValue, parent_fs: i32, root_fs: i32) -> Op
         CssValue::Length(_, Unit::Percent) => Option::None,
         CssValue::Length(_, Unit::Fr) => Option::None,
         CssValue::Length(v, Unit::Vw) => {
-            let vw = unsafe { VIEWPORT_W };
+            let vw = viewport().0;
             Some((*v as i64 * vw as i64 / 10000) as i32)
         }
         CssValue::Length(v, Unit::Vh) => {
-            let vh = unsafe { VIEWPORT_H };
+            let vh = viewport().1;
             Some((*v as i64 * vh as i64 / 10000) as i32)
         }
         CssValue::Length(v, Unit::Vmin) => {
-            let dim = unsafe { VIEWPORT_W.min(VIEWPORT_H) };
+            let (w, h) = viewport();
+            let dim = w.min(h);
             Some((*v as i64 * dim as i64 / 10000) as i32)
         }
         CssValue::Length(v, Unit::Vmax) => {
-            let dim = unsafe { VIEWPORT_W.max(VIEWPORT_H) };
+            let (w, h) = viewport();
+            let dim = w.max(h);
             Some((*v as i64 * dim as i64 / 10000) as i32)
         }
         CssValue::Number(v) => Some(v / 100),

@@ -97,25 +97,8 @@ impl CpuFeatures {
 /// Execute CPUID instruction.
 #[inline]
 pub(crate) fn cpuid(leaf: u32, subleaf: u32) -> (u32, u32, u32, u32) {
-    let eax: u32;
-    let ebx: u32;
-    let ecx: u32;
-    let edx: u32;
-    unsafe {
-        // LLVM reserves RBX, so we must save/restore it manually
-        core::arch::asm!(
-            "push rbx",
-            "cpuid",
-            "mov {ebx_out:e}, ebx",
-            "pop rbx",
-            ebx_out = out(reg) ebx,
-            inout("eax") leaf => eax,
-            inout("ecx") subleaf => ecx,
-            out("edx") edx,
-            options(nostack, preserves_flags),
-        );
-    }
-    (eax, ebx, ecx, edx)
+    let info = core::arch::x86_64::__cpuid_count(leaf, subleaf);
+    (info.eax, info.ebx, info.ecx, info.edx)
 }
 
 /// Detect CPU features via CPUID and store globally.
@@ -410,55 +393,35 @@ pub fn enable_write_protect() {
 
 /// Enable XSAVE/XRSTOR and set XCR0 to enable x87 + SSE + AVX state.
 ///
-/// Sets CR4.OSXSAVE (bit 18) to allow XGETBV/XSETBV/XSAVE/XRSTOR, then
-/// programs XCR0 to include x87 (bit 0), SSE (bit 1), and AVX (bit 2).
-/// After this, XSAVE/XRSTOR save 832 bytes (instead of 512 for FXSAVE).
-///
-/// Safe to call from both BSP and AP initialization paths.
-pub fn enable_xsave() {
-    let f = features();
-    if !f.xsave {
-        return;
-    }
+/// Keep the OS-enabled component mask in lockstep with the standard
+/// (non-compacted) FxState layout, independently of firmware XCR0. CPUID
+/// 0xD:0 ECX is the *maximum* area including components we never enable.
+pub const USER_XSTATE_MASK: u32 = 0b111;
 
+pub fn enable_xsave() -> bool {
+    let (_, _, features, _) = cpuid(1, 0);
+    let required = (1 << 26) | (1 << 28); // XSAVE + AVX
+    if features & required != required || cpuid(0, 0).0 < 0xd
+        || cpuid(0xd, 0).0 & USER_XSTATE_MASK != USER_XSTATE_MASK {
+        return false;
+    }
+    let (len, offset, flags, _) = cpuid(0xd, 2);
+    if flags & 1 != 0 || offset != 576 || len != 256
+        || (offset + len) as usize > crate::task::thread::FPU_STATE_SIZE {
+        return false;
+    }
     unsafe {
-        // Set CR4.OSXSAVE (bit 18) — required before XGETBV/XSETBV
         let cr4: u64;
         core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nostack, nomem, preserves_flags));
         core::arch::asm!("mov cr4, {}", in(reg) cr4 | (1u64 << 18), options(nostack, nomem, preserves_flags));
-
-        // Read current XCR0
-        let xcr0_lo: u32;
-        let xcr0_hi: u32;
-        core::arch::asm!(
-            "xgetbv",
-            in("ecx") 0u32,
-            out("eax") xcr0_lo,
-            out("edx") xcr0_hi,
-            options(nostack, nomem, preserves_flags),
-        );
-
-        // Enable x87 (bit 0) + SSE (bit 1) + AVX (bit 2) if CPU supports AVX
-        let mut new_xcr0 = ((xcr0_hi as u64) << 32) | (xcr0_lo as u64);
-        new_xcr0 |= 0x3; // x87 + SSE (always)
-        if f.avx {
-            new_xcr0 |= 0x4; // AVX (YMM high halves)
-        }
-
         core::arch::asm!(
             "xsetbv",
             in("ecx") 0u32,
-            in("eax") new_xcr0 as u32,
-            in("edx") (new_xcr0 >> 32) as u32,
+            in("eax") USER_XSTATE_MASK,
+            in("edx") 0u32,
             options(nostack, nomem, preserves_flags),
         );
     }
-
     HAS_XSAVE.store(true, Ordering::Release);
-
-    crate::serial_verbose_println!(
-        "  XSAVE enabled (CR4.OSXSAVE=1, XCR0={:#x}, area={}B)",
-        if f.avx { 0x7u64 } else { 0x3u64 },
-        f.xsave_size,
-    );
+    true
 }

@@ -27,14 +27,11 @@ use super::{PendingWsClose, PendingWsConnect, PendingWsSend};
 // WebSocket ID allocator
 // ═══════════════════════════════════════════════════════════
 
-static mut NEXT_WS_ID: u64 = 1;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+static NEXT_WS_ID: AtomicU64 = AtomicU64::new(1);
 
 fn alloc_ws_id() -> u64 {
-    unsafe {
-        let id = NEXT_WS_ID;
-        NEXT_WS_ID += 1;
-        id
-    }
+    NEXT_WS_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -209,15 +206,15 @@ fn ws_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 /// Masking key counter — XORed with `ws_id` for per-connection uniqueness.
-static mut MASK_COUNTER: u32 = 0x37A5_9C21;
+static MASK_COUNTER: AtomicU32 = AtomicU32::new(0x37A5_9C21);
 
 /// Generate a pseudo-random 4-byte masking key.
 /// Uses a simple LCG seeded with a global counter + the WS id.
 fn next_mask_key(ws_id: u64) -> [u8; 4] {
-    let seed = unsafe {
-        MASK_COUNTER = MASK_COUNTER.wrapping_mul(1664525).wrapping_add(1013904223);
-        MASK_COUNTER
-    };
+    let step = |n: u32| n.wrapping_mul(1664525).wrapping_add(1013904223);
+    let old = MASK_COUNTER.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(step(n)))
+        .unwrap_or_else(|n| n);
+    let seed = step(old);
     let combined = seed ^ (ws_id as u32).wrapping_mul(2654435761);
     combined.to_le_bytes()
 }

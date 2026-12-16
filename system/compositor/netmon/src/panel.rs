@@ -1,0 +1,519 @@
+//! Compact tray surfaces. Layout and hit-testing use the same row geometry.
+use crate::{
+    ip, mac, net, radio,
+    wireless::{name, View},
+    Action, Menu, WindowHandle, ROWS, ROW_H, Y_LIST,
+};
+use anyos_std::{format, String};
+use libfont_client::{draw_string_buf, measure};
+use librender_client::Surface;
+
+#[derive(Clone, Copy)]
+struct Theme {
+    bg: u32,
+    card: u32,
+    text: u32,
+    dim: u32,
+    line: u32,
+    accent: u32,
+    over: u32,
+    off: u32,
+}
+fn palette(light: bool) -> Theme {
+    if light {
+        Theme {
+            bg: 0xfff4f4f7,
+            card: 0xffffffff,
+            text: 0xff1d1d1f,
+            dim: 0xff62636a,
+            line: 0xffdadbe0,
+            accent: 0xff007aff,
+            over: 0xffddeaff,
+            off: 0xffb7bac2,
+        }
+    } else {
+        Theme {
+            bg: 0xff292a2e,
+            card: 0xff36373b,
+            text: 0xfff5f5f7,
+            dim: 0xffb4b5bc,
+            line: 0xff494a50,
+            accent: 0xff0a84ff,
+            over: 0xff424d61,
+            off: 0xff686971,
+        }
+    }
+}
+const WHITE: u32 = 0xffffffff;
+const GREEN: u32 = 0xff34c759;
+
+fn label(ap: &net::BssInfo) -> String {
+    let bytes = name(ap);
+    if bytes.is_empty() {
+        return String::from("Hidden network");
+    }
+    if let Ok(s) = core::str::from_utf8(bytes) {
+        if !s
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        {
+            return String::from(s);
+        }
+    }
+    let mut s = String::from("0x");
+    for byte in bytes {
+        s.push_str(&format!("{:02X}", byte));
+    }
+    s
+}
+fn fitted(mut s: String, max: u32, font: u32, size: u16) -> String {
+    if measure(font, size, &s).0 <= max {
+        return s;
+    }
+    let ellipsis = measure(font, size, "…").0;
+    while !s.is_empty() && measure(font, size, &s).0 + ellipsis > max {
+        s.pop();
+    }
+    s.push('…');
+    s
+}
+
+fn eth(s: &mut Surface, x: i32, y: i32, c: u32) {
+    s.draw_rounded_rect_aa(x, y, 15, 11, 2, c);
+    s.draw_rounded_rect_aa(x + 1, y + 1, 13, 9, 1, c);
+    s.fill_rect(x + 6, y + 11, 3, 2, c);
+    s.fill_rect(x + 3, y + 13, 9, 1, c);
+}
+
+fn signal(s: &mut Surface, x: i32, y: i32, c: u32, muted: u32, bars: u8) {
+    // Antialiased, filled ring segments with fixed-size edges.
+    for yy in 0i32..14 {
+        for xx in -8i32..=8 {
+            let r2 = xx * xx + yy * yy;
+            if xx.abs() > yy + 1 {
+                continue;
+            }
+            let n = match r2 {
+                0..=4 => 0,
+                16..=34 => 1,
+                60..=89 => 2,
+                121..=166 => 3,
+                _ => continue,
+            };
+            s.put_pixel(x + xx, y - yy, if bars > n { c } else { muted });
+        }
+    }
+}
+
+pub(super) fn icon(m: &Menu) -> [u32; 256] {
+    let mut data = [0; 256];
+    let mut s = unsafe { Surface::from_raw(data.as_mut_ptr(), 16, 16) };
+    let p = palette(m.light);
+    let on = m.wifi.status.connected || m.lan.up();
+    let ink = if on { p.text } else { p.dim };
+    if m.wifi.available && (m.wifi.status.connected || !m.lan.up()) {
+        signal(
+            &mut s,
+            7,
+            14,
+            ink,
+            p.off,
+            if m.wifi.status.connected { 4 } else { 1 },
+        );
+    } else {
+        eth(&mut s, 0, 1, ink);
+    }
+    data
+}
+
+struct Panel<'a> {
+    s: Surface,
+    p: Theme,
+    m: &'a Menu,
+}
+impl Panel<'_> {
+    fn text(&self, x: i32, y: i32, c: u32, font: u32, size: u16, t: &str) {
+        draw_string_buf(
+            self.s.pixels,
+            self.s.width,
+            self.s.height,
+            x,
+            y,
+            c,
+            font,
+            size,
+            t,
+        );
+    }
+    fn right(&self, x: i32, y: i32, c: u32, t: &str) {
+        self.text(x - measure(0, 12, t).0 as i32, y, c, 0, 12, t);
+    }
+    fn title(&self, x: i32, y: i32, t: &str) {
+        self.text(x, y, self.p.text, 1, 16, t);
+    }
+    fn hint(&self, x: i32, y: i32, t: &str) {
+        self.text(x, y, self.p.dim, 0, 12, t);
+    }
+    fn card(&mut self, y: i32, h: u32, hover: bool) {
+        self.s.fill_rounded_rect_aa(
+            16,
+            y,
+            288,
+            h,
+            11,
+            if hover { self.p.over } else { self.p.card },
+        );
+    }
+    fn toggle(&mut self, y: i32, on: bool) {
+        self.s.fill_rounded_rect_aa(
+            256,
+            y,
+            38,
+            22,
+            11,
+            if on { self.p.accent } else { self.p.off },
+        );
+        self.s
+            .fill_circle_aa(if on { 283 } else { 267 }, y + 11, 9, WHITE);
+    }
+    fn button(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: u32,
+        action: Action,
+        t: &str,
+        primary: bool,
+        enabled: bool,
+    ) {
+        let hover = self.m.hover == action && enabled;
+        let bg = if !enabled {
+            self.p.card
+        } else if primary {
+            if hover {
+                0xff146ce3
+            } else {
+                self.p.accent
+            }
+        } else if hover {
+            self.p.over
+        } else {
+            self.p.card
+        };
+        let fg = if !enabled {
+            self.p.dim
+        } else if primary {
+            WHITE
+        } else {
+            self.p.text
+        };
+        self.s.fill_rounded_rect_aa(x, y, w, 32, 8, bg);
+        self.text(
+            x + (w as i32 - measure(0, 13, t).0 as i32) / 2,
+            y + 7,
+            fg,
+            0,
+            13,
+            t,
+        );
+    }
+    fn header(&self, name: &str) {
+        self.text(18, 16, self.p.accent, 0, 13, "‹  Back");
+        self.title(94, 14, name);
+    }
+    fn pair(&self, y: i32, key: &str, value: &str) {
+        self.hint(28, y, key);
+        self.right(290, y, self.p.text, value);
+    }
+
+    fn ethernet(&mut self) {
+        let info = &self.m.lan;
+        self.header("Ethernet");
+        self.card(48, 132, false);
+        for (i, (k, v)) in [
+            ("IP address", ip(info.ip)),
+            ("Subnet mask", ip(info.mask)),
+            ("Router", ip(info.gw)),
+            ("DNS server", ip(info.dns)),
+            ("MAC address", mac(info.mac)),
+        ]
+        .iter()
+        .enumerate()
+        {
+            self.pair(56 + i as i32 * 24, k, v);
+        }
+        let title = if self.m.dhcp.is_some() {
+            "Renewing…"
+        } else {
+            "Renew DHCP lease"
+        };
+        self.button(
+            16,
+            190,
+            154,
+            Action::Renew,
+            title,
+            true,
+            self.m.dhcp.is_none() && info.up(),
+        );
+        if self.m.dhcp.is_none() {
+            self.right(302, 199, self.p.dim, self.m.renewal);
+        }
+    }
+
+    fn list(&mut self) {
+        let w = &self.m.wifi;
+        let p = self.p;
+        let lan = &self.m.lan;
+        self.title(18, 14, "Network");
+        let active = lan.up() || w.status.connected;
+        let state = if active { "Connected" } else { "Offline" };
+        let start = 302 - measure(0, 12, state).0 as i32;
+        self.text(start, 17, p.dim, 0, 12, state);
+        let x = start - 10;
+        self.s
+            .fill_circle_aa(x, 24, 4, if active { GREEN } else { p.off });
+        self.card(46, 64, self.m.hover == Action::Lan);
+        self.s
+            .fill_circle_aa(48, 78, 19, if lan.up() { p.accent } else { p.off });
+        eth(&mut self.s, 41, 71, WHITE);
+        self.text(78, 57, p.text, 1, 14, "Ethernet");
+        let ip_text = ip(lan.ip);
+        let status = if !lan.nic_available {
+            "No adapter"
+        } else if !lan.nic_enabled {
+            "Off"
+        } else if !lan.link_up {
+            "Cable disconnected"
+        } else if lan.ip == [0; 4] {
+            "Waiting for IP address"
+        } else {
+            &ip_text
+        };
+        self.hint(78, 79, status);
+        if lan.nic_available {
+            self.text(222, 66, p.dim, 0, 18, "›");
+            self.toggle(67, lan.nic_enabled);
+        }
+        self.title(18, 126, "Wi-Fi");
+        if !w.available {
+            self.right(302, 129, p.dim, "Unavailable");
+            self.card(159, 62, false);
+            signal(&mut self.s, 46, 196, p.dim, p.dim, 4);
+            self.text(
+                70,
+                170,
+                p.text,
+                1,
+                13,
+                if w.detected {
+                    "Adapter detected"
+                } else {
+                    "No Wi-Fi adapter"
+                },
+            );
+            self.hint(
+                70,
+                191,
+                if w.detected {
+                    "Radio driver is not ready"
+                } else {
+                    "Connect a compatible adapter"
+                },
+            );
+            return;
+        }
+        self.toggle(126, w.enabled);
+        if !w.enabled {
+            self.hint(18, 168, "Wi-Fi is off");
+            return;
+        }
+        self.hint(
+            18,
+            164,
+            if w.status.connected {
+                "Networks"
+            } else {
+                "Available networks"
+            },
+        );
+        let action = match w.status.state {
+            net::WifiState::Scanning => "Scanning…",
+            net::WifiState::Associating | net::WifiState::Authenticating => "Joining…",
+            net::WifiState::Connected => "Connected",
+            _ => "Refresh",
+        };
+        self.right(
+            301,
+            164,
+            if self.m.hover == Action::Refresh {
+                p.text
+            } else {
+                p.accent
+            },
+            action,
+        );
+        if w.networks.is_empty() {
+            self.card(Y_LIST, 58, false);
+            self.hint(
+                31,
+                Y_LIST + 20,
+                if w.status.state == net::WifiState::Scanning {
+                    "Searching for networks…"
+                } else {
+                    "No networks found"
+                },
+            );
+            return;
+        }
+        let count = (w.networks.len() - w.offset).min(ROWS);
+        self.card(Y_LIST, count as u32 * ROW_H as u32, false);
+        for (i, ap) in w.networks.iter().skip(w.offset).take(ROWS).enumerate() {
+            let y = Y_LIST + i as i32 * ROW_H;
+            let selected = w.current(ap);
+            if i > 0 {
+                self.s.fill_rect(59, y, 229, 1, p.line);
+            }
+            if self.m.hover == Action::Select(w.offset + i) {
+                self.s
+                    .fill_rounded_rect_aa(19, y + 2, 282, ROW_H as u32 - 4, 9, p.over);
+            }
+            if selected {
+                self.s.fill_circle_aa(40, y + 19, 14, p.accent);
+            }
+            let bars = match ap.rssi {
+                i8::MIN => 0,
+                ..=-78 => 1,
+                ..=-68 => 2,
+                ..=-58 => 3,
+                _ => 4,
+            };
+            signal(
+                &mut self.s,
+                40,
+                y + 25,
+                if selected { WHITE } else { p.text },
+                if selected { 0xff81c4ff } else { p.off },
+                bars,
+            );
+            let name = fitted(label(ap), 164, 0, 13);
+            self.text(62, y + 2, p.text, 0, 13, &name);
+            self.text(62, y + 20, p.dim, 0, 11, ap.security.label());
+            if selected {
+                self.right(289, y + 11, p.accent, "Joined");
+            } else if w.known(ap) {
+                self.right(289, y + 11, p.dim, "Known");
+            } else if !matches!(
+                ap.security,
+                net::WifiSecurity::Open | net::WifiSecurity::Owe
+            ) {
+                self.s.draw_rounded_rect_aa(278, y + 12, 8, 9, 4, p.dim);
+                self.s.fill_rounded_rect_aa(276, y + 17, 12, 9, 2, p.dim);
+            }
+        }
+        if !w.message.is_empty() {
+            self.hint(18, 386, w.message);
+        } else if w.networks.len() > ROWS {
+            self.hint(
+                18,
+                386,
+                &format!(
+                    "{}–{} of {}",
+                    1 + w.offset,
+                    w.offset + count,
+                    w.networks.len()
+                ),
+            );
+        }
+        if w.offset > 0 {
+            self.text(249, 381, p.accent, 0, 18, "‹");
+        }
+        if w.offset + ROWS < w.networks.len() {
+            self.text(283, 381, p.accent, 0, 18, "›");
+        }
+    }
+
+    fn network(&mut self, ap: &net::BssInfo) {
+        let w = &self.m.wifi;
+        self.header("Wi-Fi");
+        self.card(50, 62, false);
+        self.s.fill_circle_aa(46, 81, 18, self.p.accent);
+        signal(&mut self.s, 46, 87, WHITE, WHITE, 4);
+        self.text(76, 60, self.p.text, 1, 14, &fitted(label(ap), 211, 1, 14));
+        self.hint(76, 82, ap.security.label());
+        let capable = radio::wifi_supports(ap.security) && !name(ap).is_empty();
+        let mut valid = capable;
+        let mut button = "Join";
+        if let View::Prompt { key, remember, .. } = &w.view {
+            self.s
+                .fill_rounded_rect_aa(16, 126, 288, 38, 9, self.p.card);
+            self.s
+                .draw_rounded_rect_aa(16, 126, 288, 38, 9, self.p.accent);
+            let n = core::str::from_utf8(key.value())
+                .unwrap_or("")
+                .chars()
+                .count();
+            valid &= ap.security.accepts(key.value());
+            if n == 0 {
+                self.hint(29, 137, "Password");
+            }
+            for i in 0..n.min(29) as i32 {
+                self.s.fill_circle_aa(31 + 9 * i, 145, 2, self.p.text);
+            }
+            self.s
+                .fill_rect(27 + n.min(29) as i32 * 9, 137, 1, 16, self.p.accent);
+            self.text(18, 179, self.p.text, 0, 13, "Auto-join this session");
+            self.toggle(177, *remember);
+            if w.message.is_empty() && ap.security == net::WifiSecurity::Wpa2Personal {
+                self.hint(18, 207, "8–63 ASCII characters or 64 hex digits");
+            }
+        } else {
+            self.card(126, 70, false);
+            self.pair(137, "Channel", &format!("{}", ap.channel));
+            self.pair(164, "BSSID", &mac(ap.bssid));
+            if w.current(ap) {
+                button = "Disconnect";
+                valid = true;
+            } else if !capable {
+                self.hint(18, 207, "Profile unavailable on this adapter");
+            } else if ap.security == net::WifiSecurity::Open {
+                self.hint(18, 207, "Open network · no encryption");
+            }
+        }
+        if !w.message.is_empty() {
+            self.hint(18, 207, w.message);
+        }
+        self.button(16, 236, 117, Action::Back, "Cancel", false, true);
+        self.button(144, 236, 160, Action::Join, button, true, valid);
+        if w.known(ap) {
+            self.button(
+                16,
+                282,
+                288,
+                Action::Forget,
+                "Forget this network",
+                false,
+                true,
+            );
+        }
+    }
+}
+
+pub(super) fn draw(win: &WindowHandle, m: &Menu) {
+    let mut t = Panel {
+        s: unsafe { Surface::from_raw(win.surface(), win.width, win.height) },
+        p: palette(m.light),
+        m,
+    };
+    t.s.fill(0);
+    t.s.fill_rounded_rect_aa(0, 0, win.width, win.height, 14, t.p.bg);
+    t.s.draw_rounded_rect_aa(0, 0, win.width, win.height, 14, t.p.line);
+    if m.details {
+        t.ethernet();
+    } else {
+        match &m.wifi.view {
+            View::List => t.list(),
+            View::Prompt { ap, .. } | View::Details(ap) => t.network(ap),
+        }
+    }
+}

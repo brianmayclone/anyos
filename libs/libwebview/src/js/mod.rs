@@ -5,13 +5,19 @@
 //! injection.  This mirrors how real browsers (Chromium/Blink, Gecko)
 //! expose the DOM to their JavaScript engines.
 
+mod canvas;
 mod classlist;
 mod document;
 mod element;
+mod event_target;
 mod fetch;
 mod http;
+pub(crate) mod frame_svg;
 mod selector;
+pub use selector::find_first as query_selector;
+mod selection;
 mod storage;
+mod transport;
 pub mod websocket;
 mod window;
 mod xhr;
@@ -19,10 +25,11 @@ mod xhr;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::rc::Rc;
+use alloc::sync::Arc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use libjs::value::{JsArray, JsObject};
 use libjs::vm::{native_ctor_fn, native_fn};
@@ -31,6 +38,17 @@ use libjs::{JsEngine, JsValue, Vm};
 use crate::css::{Declaration, KeyframeSet};
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{apply_timing, TimingFunction, TransitionDef};
+
+pub use transport::{ScriptRequest, ScriptResponse};
+
+/// Captured by the embedder at navigation, never read from JS.
+#[derive(Clone)]
+struct HttpTransport {
+    document_url: String,
+    load: Option<fn(&str) -> Option<(u16, String)>>,
+    cached: Option<fn(&str) -> Option<(u16, String)>>,
+    request: Option<fn(&ScriptRequest) -> Option<ScriptResponse>>,
+}
 
 const MAX_CONSOLE_MESSAGES: usize = 512;
 const MAX_PENDING_TIMERS: usize = 1024;
@@ -179,6 +197,19 @@ pub struct ScriptExecutionLimits {
     pub step_limit: Option<u64>,
 }
 
+impl ScriptExecutionLimits {
+    /// Keep a finite budget for embedded scripts in both Surf and surf-host.
+    /// Editor and chart bundles perform substantial initialization before
+    /// registering their first event handlers.
+    pub fn for_child_document(max_scripts: usize) -> Self {
+        Self {
+            max_scripts,
+            max_script_bytes: None,
+            step_limit: Some(32_000_000),
+        }
+    }
+}
+
 impl Default for ScriptExecutionLimits {
     fn default() -> Self {
         ScriptExecutionLimits {
@@ -212,7 +243,6 @@ fn configured_timer_callback_step_limit() -> u64 {
     }
     DEFAULT_TIMER_CALLBACK_STEP_LIMIT
 }
-const QUIET_SELF_RESCHEDULE_MIN_DELAY_MS: u64 = 250;
 
 macro_rules! js_trace {
     ($($arg:tt)*) => {{
@@ -255,30 +285,40 @@ fn debug_dom_apply_enabled() -> bool {
 }
 
 // ═══════════════════════════════════════════════════════════
-// Property write interception — static target for set_hook
+// Property write interception
 // ═══════════════════════════════════════════════════════════
 
-/// Points to the current DomBridge.mutations during JS execution.
-/// Set before executing JS, cleared after. Used by dom_property_hook.
-static mut MUTATION_TARGET: *mut Vec<DomMutation> = core::ptr::null_mut();
-/// Points to the current DomBridge.virtual_nodes during JS execution.
-static mut VIRTUAL_NODES_TARGET: *mut Vec<VirtualNode> = core::ptr::null_mut();
-/// Points to the current DomBridge.pending_navigation_requests during JS execution.
-static mut NAVIGATION_TARGET: *mut Vec<PendingNavigationRequest> = core::ptr::null_mut();
-/// Points to the current DomBridge.event_listeners during JS execution.
-static mut EVENT_LISTENERS_TARGET: *mut Vec<EventListener> = core::ptr::null_mut();
-/// Points to final compositor-friendly styles inferred from React/Framer props.
-static mut MOTION_FINAL_STYLES_TARGET: *mut Vec<MotionFinalStyle> = core::ptr::null_mut();
+// Property hooks do not receive a Vm argument. Scope the active DomBridge
+// to this execution turn and thread. Restore the outer bridge on reentry,
+// including when a host callback unwinds.
+thread_slot!(static HOOK_TARGET: usize);
+
+struct HookScope(Option<usize>);
+
+impl HookScope {
+    /// The caller must drop this guard before moving or destroying bridge.
+    unsafe fn enter(bridge: *mut DomBridge) -> Self {
+        Self(HOOK_TARGET.replace(Some(bridge as usize)))
+    }
+}
+
+impl Drop for HookScope {
+    fn drop(&mut self) {
+        HOOK_TARGET.replace(self.0);
+    }
+}
+
+fn hook_target() -> Option<*mut DomBridge> {
+    HOOK_TARGET.with_borrow(|slot| slot.map(|addr| addr as *mut DomBridge))
+}
 
 /// Hook called by JsObject::set() on DOM element objects.
 /// Records DOM mutations when JS writes to properties like
 /// textContent, innerHTML, className, value, etc.
 fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
     let mutations = unsafe {
-        if MUTATION_TARGET.is_null() {
-            return;
-        }
-        &mut *MUTATION_TARGET
+        let Some(target) = hook_target() else { return };
+        &mut (*target).mutations
     };
     // Decode node_id from pointer (round-trips correctly for negative i64 on 64-bit).
     let node_id = data as usize as i64;
@@ -287,10 +327,8 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
         key if key.starts_with("on") && key.len() > 2 => {
             if matches!(value, JsValue::Function(_) | JsValue::Object(_)) {
                 let listeners = unsafe {
-                    if EVENT_LISTENERS_TARGET.is_null() {
-                        return;
-                    }
-                    &mut *EVENT_LISTENERS_TARGET
+                    let Some(target) = hook_target() else { return };
+                    &mut (*target).event_listeners
                 };
                 listeners.push(EventListener {
                     node_id: event_listener_node_key(node_id),
@@ -489,10 +527,8 @@ fn event_listener_node_key(node_id: i64) -> usize {
 
 fn dataset_property_hook(data: *mut u8, key: &str, value: &JsValue) {
     let mutations = unsafe {
-        if MUTATION_TARGET.is_null() {
-            return;
-        }
-        &mut *MUTATION_TARGET
+        let Some(target) = hook_target() else { return };
+        &mut (*target).mutations
     };
     let node_id = data as usize as i64;
     let mut attr = String::from("data-");
@@ -586,11 +622,7 @@ fn apply_react_motion_final_styles(
 
     if final_opacity.is_some() || final_transform.is_some() {
         let final_styles = unsafe {
-            if MOTION_FINAL_STYLES_TARGET.is_null() {
-                None
-            } else {
-                Some(&mut *MOTION_FINAL_STYLES_TARGET)
-            }
+            hook_target().map(|target| &mut (*target).motion_final_styles)
         };
         if let Some(final_styles) = final_styles {
             if let Some(existing) = final_styles
@@ -616,10 +648,7 @@ fn apply_react_motion_final_styles(
 
 pub(super) fn motion_final_style_value(node_id: i64, property: &str) -> Option<String> {
     let final_styles = unsafe {
-        if MOTION_FINAL_STYLES_TARGET.is_null() {
-            return None;
-        }
-        &mut *MOTION_FINAL_STYLES_TARGET
+        &(*hook_target()?).motion_final_styles
     };
     let entry = final_styles.iter().find(|entry| entry.node_id == node_id)?;
     match property {
@@ -633,6 +662,14 @@ pub(super) fn motion_final_style_value(node_id: i64, property: &str) -> Option<S
 // DomBridge — stored in vm.userdata so native fns can reach the DOM
 // ═══════════════════════════════════════════════════════════
 
+/// One physical primary mouse per document. Hold arena indices only, so a
+/// captured element cannot keep its JS wrapper or a previous document alive.
+#[derive(Clone, Copy, Default)]
+pub(super) struct MousePointer {
+    pub pressed: bool,
+    pub capture: Option<usize>,
+}
+
 struct DomBridge {
     dom: *const Dom,
     mutations: Vec<DomMutation>,
@@ -644,12 +681,24 @@ struct DomBridge {
     virtual_nodes: Vec<VirtualNode>,
     /// Persistent mapping from JS virtual node IDs to real DOM node IDs.
     real_node_ids: BTreeMap<i64, usize>,
+    // JS identity for script-visible elements. Libraries keep private state
+    // and event delegation metadata on the DOM object itself.
+    geometry: Arc<Vec<Option<[i32; 4]>>>,
+    pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
+    canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
+    element_wrappers: BTreeMap<i64, JsValue>,
+    live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
+    parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     /// Pending HTTP requests from XHR / fetch.
+    http_get: Option<HttpTransport>,
     pending_http_requests: Vec<PendingHttpRequest>,
     /// Pending page navigations requested by JavaScript.
     pending_navigation_requests: Vec<PendingNavigationRequest>,
     /// Pending timers (setTimeout / setInterval).
     timers: Vec<PendingTimer>,
+    /// Includes IDs scheduled in previous script turns or in this tick's
+    /// detached list of due callbacks.
+    cancelled_timers: Vec<u32>,
     /// Pending Web Animations started from Element.animate().
     pending_style_animations: Vec<StyleAnimation>,
     /// Final visible styles inferred from React/Framer motion props.
@@ -682,17 +731,21 @@ impl DomBridge {
     }
 
     fn alloc_virtual_id(&mut self) -> i64 {
+        // -9999 marks detached wrappers with no backing arena node.
+        if self.next_virtual_id == -9999 {
+            self.next_virtual_id -= 1;
+        }
         let id = self.next_virtual_id;
         self.next_virtual_id -= 1;
         id
     }
 
     fn get_virtual(&self, id: i64) -> Option<&VirtualNode> {
-        self.virtual_nodes.iter().find(|v| v.id == id)
+        find_virtual(&self.virtual_nodes, id)
     }
 
     fn get_virtual_mut(&mut self, id: i64) -> Option<&mut VirtualNode> {
-        self.virtual_nodes.iter_mut().find(|v| v.id == id)
+        find_virtual_mut(&mut self.virtual_nodes, id)
     }
 
     fn resolve_node_id(&self, id: i64) -> Option<usize> {
@@ -737,6 +790,23 @@ struct VirtualNode {
     parent_id: Option<i64>,
 }
 
+/// Virtual nodes are appended in descending allocation order. IDs are sparse:
+/// text nodes can be queued without a VirtualNode, and -9999 is reserved.
+/// Avoid scanning the page's entire creation history for every DOM operation.
+fn virtual_index(nodes: &[VirtualNode], id: i64) -> Option<usize> {
+    nodes.binary_search_by(|node| id.cmp(&node.id)).ok()
+}
+
+fn find_virtual(nodes: &[VirtualNode], id: i64) -> Option<&VirtualNode> {
+    let index = virtual_index(nodes, id)?;
+    nodes.get(index)
+}
+
+fn find_virtual_mut(nodes: &mut [VirtualNode], id: i64) -> Option<&mut VirtualNode> {
+    let index = virtual_index(nodes, id)?;
+    nodes.get_mut(index)
+}
+
 #[derive(Clone)]
 struct MotionFinalStyle {
     node_id: i64,
@@ -764,6 +834,7 @@ pub enum DomMutation {
         virtual_id: i64,
         tag: String,
     },
+    CreateComment { virtual_id: i64, text: String },
     CreateTextNode {
         virtual_id: i64,
         text: String,
@@ -876,6 +947,12 @@ pub struct EventListener {
     pub inline: bool,
     /// True when registered with `{ capture: true }` or a bare `true` third arg.
     pub capture: bool,
+}
+
+impl EventListener {
+    fn on_path(&self, path: &[usize], event: &str) -> bool {
+        self.event == event && (self.node_id == usize::MAX || path.contains(&self.node_id))
+    }
 }
 
 fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_target: &JsValue) {
@@ -991,7 +1068,7 @@ pub enum EventData {
         tilt_x: f64,
         tilt_y: f64,
         is_primary: bool,
-        button: u8,
+        button: i16,
         buttons: u8,
         ctrl_key: bool,
         shift_key: bool,
@@ -1397,7 +1474,10 @@ pub struct ActiveAnimation {
     /// 0 = infinite.
     pub iteration_count: u32,
     pub alternate: bool,
-    /// Elapsed time since the animation started (after delay).
+    pub reverse: bool,
+    pub fill_backwards: bool,
+    pub fill_forwards: bool,
+    /// Elapsed time since the animation was registered, including delay.
     pub elapsed_ms: u64,
     /// Current iteration number (0-based).
     pub current_iteration: u32,
@@ -1419,14 +1499,25 @@ pub struct ActiveTransition {
 }
 
 pub struct JsRuntime {
-    engine: JsEngine,
+    // Worker handoff installs a temporary empty runtime. Do not initialize
+    // hundreds of builtins each time the UI pumps a timer callback.
+    engine: core::cell::LazyCell<JsEngine>,
     pub console: Vec<String>,
     pub mutations: Vec<DomMutation>,
     /// Virtual DOM nodes created by JS but not yet inserted into real DOM.
     pub virtual_nodes: Vec<VirtualNode>,
     next_virtual_id: i64,
     real_node_ids: BTreeMap<i64, usize>,
+    // JS identity for script-visible elements. Libraries keep private state
+    // and event delegation metadata on the DOM object itself.
+    pub(super) geometry: Arc<Vec<Option<[i32; 4]>>>,
+    pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
+    canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
+    element_wrappers: BTreeMap<i64, JsValue>,
+    live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
+    parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     pub event_listeners: Vec<EventListener>,
+    http_get: Option<HttpTransport>,
     pub pending_http_requests: Vec<PendingHttpRequest>,
     pub pending_navigation_requests: Vec<PendingNavigationRequest>,
     pub timers: Vec<PendingTimer>,
@@ -1444,6 +1535,9 @@ pub struct JsRuntime {
     ws_registry: Vec<(u64, JsValue)>,
     /// Currently running `@keyframes` animations.
     pub active_animations: Vec<ActiveAnimation>,
+    /// Avoid restarting a finite animation on each restyle. Only forward
+    /// fills contribute declarations after the active interval.
+    pub(crate) completed_animations: Vec<(NodeId, String, Vec<Declaration>)>,
     /// Currently running CSS transitions.
     pub active_transitions: Vec<ActiveTransition>,
     /// Native Web Animations API animations driven by the browser tick.
@@ -1489,6 +1583,25 @@ fn js_exception_summary(exc: &JsValue) -> String {
 }
 
 impl JsRuntime {
+    /// Keep a compact geometry snapshot with the JS worker. Layout trees are
+    /// owned by the UI and can be replaced while a script is running.
+    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize) {
+        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, out: &mut [Option<[i32; 4]>]) {
+            let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
+            let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
+            if let Some(slot) = b.node_id.and_then(|id| out.get_mut(id)) {
+                slot.get_or_insert([x, y, b.width.max(0), b.height.max(0)]);
+            }
+            for child in &b.children {
+                visit(child, x, y, out);
+            }
+        }
+        let out = Arc::make_mut(&mut self.geometry);
+        out.clear();
+        out.resize(node_count, None);
+        visit(root, 0, 0, out);
+    }
+
     pub fn push_console_line(&mut self, msg: String) {
         push_console_message(&mut self.console, msg);
     }
@@ -1529,7 +1642,7 @@ impl JsRuntime {
     }
 
     pub fn new() -> Self {
-        let engine = JsEngine::new();
+        let engine: core::cell::LazyCell<JsEngine> = core::cell::LazyCell::new(JsEngine::new);
         Self {
             engine,
             console: Vec::new(),
@@ -1537,7 +1650,14 @@ impl JsRuntime {
             virtual_nodes: Vec::new(),
             next_virtual_id: -1,
             real_node_ids: BTreeMap::new(),
+            geometry: Arc::new(Vec::new()),
+            mouse_pointer: Rc::default(),
+            canvases: Rc::default(),
+            element_wrappers: BTreeMap::new(),
+            live_frames: BTreeMap::new(),
+            parsed_docs: BTreeMap::new(),
             event_listeners: Vec::new(),
+            http_get: None,
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
@@ -1548,6 +1668,7 @@ impl JsRuntime {
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
             active_animations: Vec::new(),
+            completed_animations: Vec::new(),
             active_transitions: Vec::new(),
             active_style_animations: Vec::new(),
             total_elapsed_ms: 0,
@@ -1589,6 +1710,16 @@ impl JsRuntime {
     /// The host can then fetch external scripts and pass the resolved texts to
     /// [`execute_script_sources`].
     pub fn collect_script_entries(dom: &Dom) -> Vec<ScriptEntry> {
+        Self::script_nodes(dom).into_iter().map(|(i, mode, src)| {
+            if let Some(url) = src {
+                ScriptEntry::External { src: String::from(url), mode }
+            } else {
+                ScriptEntry::Inline { text: dom.text_content(i), mode }
+            }
+        }).collect()
+    }
+
+    fn script_nodes(dom: &Dom) -> Vec<(usize, ScriptMode, Option<&str>)> {
         let mut entries = Vec::new();
         for i in 0..dom.nodes.len() {
             if let NodeType::Element {
@@ -1611,6 +1742,11 @@ impl JsRuntime {
                 let is_module = type_attr
                     .map(|t| t.value.eq_ignore_ascii_case("module"))
                     .unwrap_or(false);
+                // Surf loads modules. Legacy classic-script fallbacks
+                // must be excluded before fetching and assigning indices.
+                if !is_module && attrs.iter().any(|a| a.name.eq_ignore_ascii_case("nomodule")) {
+                    continue;
+                }
                 let src = attrs
                     .iter()
                     .find(|a| a.name == "src")
@@ -1629,19 +1765,11 @@ impl JsRuntime {
                 } else {
                     ScriptMode::Blocking
                 };
-                if let Some(url) = src {
-                    if !url.is_empty() {
-                        entries.push(ScriptEntry::External {
-                            src: String::from(url),
-                            mode,
-                        });
-                    }
-                } else {
-                    let text = dom.text_content(i);
-                    if !text.is_empty() {
-                        entries.push(ScriptEntry::Inline { text, mode });
-                    }
+                if src.is_some_and(str::is_empty)
+                    || (src.is_none() && dom.get(i).children.is_empty()) {
+                    continue;
                 }
+                entries.push((i, mode, src));
             }
         }
         entries
@@ -1670,6 +1798,19 @@ impl JsRuntime {
         url: &str,
         scripts: &[String],
         limits: ScriptExecutionLimits,
+    ) {
+        self.execute_indexed_sources(dom, url, scripts, limits, &[]);
+    }
+
+    /// Keep a link to the original script node when asynchronous fetches
+    /// run out of order or a failed fetch was skipped by the host.
+    pub(crate) fn execute_indexed_sources(
+        &mut self,
+        dom: &Dom,
+        url: &str,
+        scripts: &[String],
+        limits: ScriptExecutionLimits,
+        slots: &[Option<usize>],
     ) {
         if scripts.is_empty() {
             return;
@@ -1707,9 +1848,17 @@ impl JsRuntime {
             next_virtual_id: self.next_virtual_id,
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
+            geometry: self.geometry.clone(),
+            mouse_pointer: self.mouse_pointer.clone(),
+            canvases: self.canvases.clone(),
+            element_wrappers: core::mem::take(&mut self.element_wrappers),
+            live_frames: core::mem::take(&mut self.live_frames),
+            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
+            cancelled_timers: Vec::new(),
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
@@ -1760,20 +1909,13 @@ impl JsRuntime {
 
         // Enable property-write interception.
         js_trace!("[js] setup mutation interception begin");
-        unsafe {
-            MUTATION_TARGET = &mut bridge.mutations as *mut Vec<DomMutation>;
-            VIRTUAL_NODES_TARGET = &mut bridge.virtual_nodes as *mut Vec<VirtualNode>;
-            NAVIGATION_TARGET =
-                &mut bridge.pending_navigation_requests as *mut Vec<PendingNavigationRequest>;
-            EVENT_LISTENERS_TARGET = &mut bridge.event_listeners as *mut Vec<EventListener>;
-            MOTION_FINAL_STYLES_TARGET =
-                &mut bridge.motion_final_styles as *mut Vec<MotionFinalStyle>;
-        }
+        let hooks = unsafe { HookScope::enter(core::ptr::addr_of_mut!(bridge)) };
         js_trace!(
             "[js] setup mutation interception done: mutation_target=true virtual_nodes_target=true"
         );
 
         // Execute each script (with limits to keep UI responsive).
+        let nodes = Self::script_nodes(dom);
         let script_count = scripts.len().min(limits.max_scripts);
         for (idx, script) in scripts.iter().take(script_count).enumerate() {
             // Some site loaders replace ScheduleJSWork with their own queued
@@ -1837,7 +1979,17 @@ impl JsRuntime {
                 self.engine.vm().frames.len(),
                 self.engine.vm().stack.len()
             );
+            let slot = slots.get(idx).copied().unwrap_or(Some(idx));
+            let doc = self.engine.vm().get_global("document");
+            let current = match slot.and_then(|slot| nodes.get(slot)) {
+                Some((id, mode, _)) if !matches!(mode, ScriptMode::Module) => {
+                    element::make_element(self.engine.vm(), *id as i64)
+                }
+                _ => JsValue::Null,
+            };
+            doc.set_property(String::from("currentScript"), current);
             let result = self.engine.eval(script);
+            doc.set_property(String::from("currentScript"), JsValue::Null);
 
             // --- Per-script diagnostics ---
             let steps_used = self.engine.vm().steps;
@@ -1940,22 +2092,22 @@ impl JsRuntime {
         self.install_serverjs_root_fast_path();
 
         // Disable interception.
-        unsafe {
-            MUTATION_TARGET = core::ptr::null_mut();
-            VIRTUAL_NODES_TARGET = core::ptr::null_mut();
-            NAVIGATION_TARGET = core::ptr::null_mut();
-            EVENT_LISTENERS_TARGET = core::ptr::null_mut();
-            MOTION_FINAL_STYLES_TARGET = core::ptr::null_mut();
-        }
+        drop(hooks);
 
         self.mutations = bridge.mutations;
         self.virtual_nodes = bridge.virtual_nodes;
         self.next_virtual_id = bridge.next_virtual_id;
         self.real_node_ids = bridge.real_node_ids;
+        self.element_wrappers = bridge.element_wrappers;
+        self.live_frames = bridge.live_frames;
+        self.parsed_docs = bridge.parsed_docs;
         self.event_listeners = bridge.event_listeners;
         self.pending_http_requests = bridge.pending_http_requests;
         self.pending_navigation_requests = bridge.pending_navigation_requests;
         self.next_timer_id = bridge.next_timer_id;
+        if !bridge.cancelled_timers.is_empty() {
+            self.timers.retain(|t| !bridge.cancelled_timers.contains(&t.id));
+        }
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.active_style_animations
             .extend(bridge.pending_style_animations);
@@ -2027,6 +2179,11 @@ impl JsRuntime {
         );
         js_trace!("[js] setup native api: window make done");
         js_trace!("[js] setup native api: global window begin");
+        // The global bindings and their Window properties must refer to the
+        // same realm. UMD loaders often detect the host via self.self.
+        for key in ["window", "self", "globalThis"] {
+            win.set_hidden_property(String::from(key), win.clone());
+        }
         vm.set_global("window", win.clone());
         js_trace!("[js] setup native api: global window done");
         js_trace!("[js] setup native api: global self begin");
@@ -2096,6 +2253,7 @@ impl JsRuntime {
             "Float32Array",
             "Float64Array",
             "Math",
+            "Intl",
             "JSON",
             "console",
             "parseInt",
@@ -2179,6 +2337,8 @@ impl JsRuntime {
             "NodeFilter",
             "CustomElementRegistry",
             "customElements",
+            "CSSStyleSheet",
+            "CSSStyleDeclaration",
             "MutationObserver",
             "ResizeObserver",
             "IntersectionObserver",
@@ -2186,6 +2346,7 @@ impl JsRuntime {
             "AbortSignal",
             "Blob",
             "DOMStringMap",
+            "DOMTokenList",
             "ReadableStream",
             "WritableStream",
             "TransformStream",
@@ -2207,6 +2368,7 @@ impl JsRuntime {
             "WheelEvent",
             "PointerEvent",
             "MessageChannel",
+            "MessagePort",
             "structuredClone",
             "DOMParser",
             "performance",
@@ -2215,6 +2377,9 @@ impl JsRuntime {
             "localStorage",
             "sessionStorage",
             "navigator",
+            "Navigator",
+            "PluginArray",
+            "MimeTypeArray",
             "screen",
             "visualViewport",
             "matchMedia",
@@ -2238,6 +2403,8 @@ impl JsRuntime {
             "btoa",
             "fetch",
             "XMLHttpRequest",
+            "XMLHttpRequestEventTarget",
+            "XMLHttpRequestUpload",
             "Headers",
             "Request",
             "Response",
@@ -2249,10 +2416,8 @@ impl JsRuntime {
             "clarity",
             "renderClarity",
             "getRequestUUID",
+            "Crypto",
             "crypto",
-            "__tcfapi",
-            "__cmp",
-            "__uspapi",
         ] {
             js_trace!("[js] setup native api: mirror {} begin", key);
             let val = win.get_property(key);
@@ -2268,7 +2433,6 @@ impl JsRuntime {
         js_trace!("[js] setup native api: top-level globals begin");
         vm.set_global("alert", native_fn("alert", window::native_alert));
         vm.set_global("fetch", native_fn("fetch", fetch::native_fetch));
-        vm.set_global("XMLHttpRequest", xhr::make_xhr_constructor());
         vm.set_global("WebSocket", websocket::make_ws_constructor());
         vm.set_global("Headers", fetch::make_headers_constructor());
         vm.set_global("Request", fetch::make_request_constructor());
@@ -2318,17 +2482,33 @@ impl JsRuntime {
     }
 
     pub fn eval_with_dom(&mut self, source: &str, dom: &Dom) -> JsValue {
+        self.run_with_dom(dom, |engine| engine.eval(source))
+    }
+
+    fn run_with_dom(
+        &mut self,
+        dom: &Dom,
+        action: impl FnOnce(&mut JsEngine) -> JsValue,
+    ) -> JsValue {
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
             mutations: Vec::new(),
             event_listeners: Vec::new(),
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
             next_virtual_id: self.next_virtual_id,
-            virtual_nodes: self.virtual_nodes.clone(),
-            real_node_ids: self.real_node_ids.clone(),
+            virtual_nodes: core::mem::take(&mut self.virtual_nodes),
+            real_node_ids: core::mem::take(&mut self.real_node_ids),
+            geometry: self.geometry.clone(),
+            mouse_pointer: self.mouse_pointer.clone(),
+            canvases: self.canvases.clone(),
+            element_wrappers: core::mem::take(&mut self.element_wrappers),
+            live_frames: core::mem::take(&mut self.live_frames),
+            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
+            cancelled_timers: Vec::new(),
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
@@ -2343,16 +2523,8 @@ impl JsRuntime {
         };
         self.engine.vm().userdata = &mut bridge as *mut DomBridge as *mut u8;
 
-        unsafe {
-            MUTATION_TARGET = &mut bridge.mutations as *mut Vec<DomMutation>;
-            VIRTUAL_NODES_TARGET = &mut bridge.virtual_nodes as *mut Vec<VirtualNode>;
-            NAVIGATION_TARGET =
-                &mut bridge.pending_navigation_requests as *mut Vec<PendingNavigationRequest>;
-            EVENT_LISTENERS_TARGET = &mut bridge.event_listeners as *mut Vec<EventListener>;
-            MOTION_FINAL_STYLES_TARGET =
-                &mut bridge.motion_final_styles as *mut Vec<MotionFinalStyle>;
-        }
-        let result = self.engine.eval(source);
+        let hooks = unsafe { HookScope::enter(core::ptr::addr_of_mut!(bridge)) };
+        let result = action(&mut self.engine);
         if let Some(exc) = self.engine.vm().last_exception.take() {
             self.console
                 .push(alloc::format!("[exception] {}", js_exception_summary(&exc)));
@@ -2363,19 +2535,16 @@ impl JsRuntime {
                 js_exception_summary(&exc)
             ));
         }
-        unsafe {
-            MUTATION_TARGET = core::ptr::null_mut();
-            VIRTUAL_NODES_TARGET = core::ptr::null_mut();
-            NAVIGATION_TARGET = core::ptr::null_mut();
-            EVENT_LISTENERS_TARGET = core::ptr::null_mut();
-            MOTION_FINAL_STYLES_TARGET = core::ptr::null_mut();
-        }
+        drop(hooks);
 
         self.collect_engine_console();
         self.mutations.extend(bridge.mutations);
         self.virtual_nodes = bridge.virtual_nodes;
         self.next_virtual_id = bridge.next_virtual_id;
         self.real_node_ids = bridge.real_node_ids;
+        self.element_wrappers = bridge.element_wrappers;
+        self.live_frames = bridge.live_frames;
+        self.parsed_docs = bridge.parsed_docs;
         self.event_listeners.extend(bridge.event_listeners);
         self.apply_remove_listeners(&bridge.remove_listeners);
         self.pending_http_requests
@@ -2383,6 +2552,9 @@ impl JsRuntime {
         self.pending_navigation_requests
             .extend(bridge.pending_navigation_requests);
         self.next_timer_id = bridge.next_timer_id;
+        if !bridge.cancelled_timers.is_empty() {
+            self.timers.retain(|t| !bridge.cancelled_timers.contains(&t.id));
+        }
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.active_style_animations
             .extend(bridge.pending_style_animations);
@@ -2401,13 +2573,21 @@ impl JsRuntime {
     /// Creates a fresh JS engine and clears all accumulated state
     /// (timers, event listeners, WebSocket connections, animations).
     pub fn reset(&mut self) {
-        self.engine = JsEngine::new();
+        self.engine = core::cell::LazyCell::new(JsEngine::new);
+        self.total_elapsed_ms = 0;
         self.console.clear();
         self.mutations.clear();
         self.virtual_nodes.clear();
         self.next_virtual_id = -1;
         self.real_node_ids.clear();
+        Arc::make_mut(&mut self.geometry).clear();
+        self.mouse_pointer.set(MousePointer::default());
+        self.canvases.borrow_mut().clear();
+        self.element_wrappers.clear();
+        self.live_frames.clear();
+        self.parsed_docs.clear();
         self.event_listeners.clear();
+        self.http_get = None;
         self.pending_http_requests.clear();
         self.pending_navigation_requests.clear();
         self.timers.clear();
@@ -2418,6 +2598,7 @@ impl JsRuntime {
         self.pending_ws_closes.clear();
         self.ws_registry.clear();
         self.active_animations.clear();
+        self.completed_animations.clear();
         self.active_transitions.clear();
         self.active_style_animations.clear();
         self.native_api_initialized = false;
@@ -2430,6 +2611,47 @@ impl JsRuntime {
 
     pub fn take_event_listeners(&mut self) -> Vec<EventListener> {
         core::mem::take(&mut self.event_listeners)
+    }
+
+    /// Register the embedder's GET transport for the current document.
+    /// The transport must also enforce the origin on each redirect.
+    pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, String)>) {
+        self.http_get = Some(HttpTransport {
+            document_url: String::from(document_url),
+            load: Some(load),
+            cached: None,
+            request: None,
+        });
+    }
+
+    /// Optional transport for default GETs without caller-provided headers.
+    /// Custom requests keep using the normal loader, including cache bypasses.
+    pub fn set_cacheable_same_origin_get(&mut self, load: fn(&str) -> Option<(u16, String)>) {
+        if let Some(handler) = &mut self.http_get {
+            handler.cached = Some(load);
+        }
+    }
+
+    /// Optional credential-free text transport for Fetch and XHR. This
+    /// callback must issue exactly one request without following redirects.
+    /// Origin and response visibility are enforced by the shared bridge.
+    pub fn set_script_transport(
+        &mut self,
+        document_url: &str,
+        request: fn(&ScriptRequest) -> Option<ScriptResponse>,
+    ) {
+        if let Some(handler) = self.http_get.as_mut() {
+            if handler.document_url == document_url {
+                handler.request = Some(request);
+                return;
+            }
+        }
+        self.http_get = Some(HttpTransport {
+            document_url: String::from(document_url),
+            load: None,
+            cached: None,
+            request: Some(request),
+        });
     }
 
     pub fn take_pending_http_requests(&mut self) -> Vec<PendingHttpRequest> {
@@ -2549,6 +2771,40 @@ impl JsRuntime {
         self.collect_engine_console();
     }
 
+    pub(crate) fn resolve_style_node(&self, id: i64) -> Option<usize> {
+        usize::try_from(id).ok().or_else(|| self.real_node_ids.get(&id).copied())
+    }
+
+    /// Replacing markup detaches an entire subtree. Drop the cache's
+    /// ownership of those wrappers together, then restore entries that
+    /// remain reachable (e.g. references in scripts or pending events).
+    /// The detached DOM nodes themselves remain valid for reinsertion.
+    fn release_replaced_wrappers(&mut self, dom: &Dom, roots: &[usize]) {
+        if roots.is_empty() || self.element_wrappers.is_empty() {
+            return;
+        }
+        let mut pending = roots.to_vec();
+        let mut released = Vec::new();
+        let mut remaining = dom.nodes.len();
+        while let Some(id) = pending.pop() {
+            if remaining == 0 {
+                break;
+            }
+            remaining -= 1;
+            if let Some(node) = dom.nodes.get(id) {
+                pending.extend_from_slice(&node.children);
+            }
+            if let Some(JsValue::Object(wrapper)) = self.element_wrappers.remove(&(id as i64)) {
+                released.push((id as i64, Rc::downgrade(&wrapper)));
+            }
+        }
+        for (id, weak) in released {
+            if let Some(wrapper) = weak.upgrade() {
+                self.element_wrappers.insert(id, JsValue::Object(wrapper));
+            }
+        }
+    }
+
     /// Apply recorded mutations to the real DOM.
     /// Returns a map from virtual_id → real NodeId for newly created elements.
     pub fn apply_mutations(&mut self, dom: &mut Dom) -> BTreeMap<i64, usize> {
@@ -2567,18 +2823,13 @@ impl JsRuntime {
             .collect();
         let mut id_map: BTreeMap<i64, usize> = BTreeMap::new();
         let mut created_ids: Vec<usize> = Vec::new();
-        let mut expected_parents: Vec<(usize, usize)> = Vec::new();
-        let mut explicitly_detached: Vec<usize> = Vec::new();
 
         for m in &mutations {
             match m {
                 DomMutation::CreateElement { virtual_id, tag } => {
                     let real_tag = Tag::from_str(tag);
                     // Copy attributes from virtual node if they were set before insertion
-                    let mut attrs: Vec<crate::dom::Attr> = self
-                        .virtual_nodes
-                        .iter()
-                        .find(|vn| vn.id == *virtual_id)
+                    let mut attrs: Vec<crate::dom::Attr> = find_virtual(&self.virtual_nodes, *virtual_id)
                         .map(|vn| {
                             vn.attrs
                                 .iter()
@@ -2606,8 +2857,14 @@ impl JsRuntime {
                     self.real_node_ids.insert(*virtual_id, real_id);
                     created_ids.push(real_id);
                 }
-                DomMutation::CreateTextNode { virtual_id, text } => {
-                    let real_id = dom.add_node(NodeType::Text(text.clone()), None);
+                DomMutation::CreateTextNode { virtual_id, text }
+                | DomMutation::CreateComment { virtual_id, text } => {
+                    let kind = if matches!(m, DomMutation::CreateComment { .. }) {
+                        NodeType::Comment(text.clone())
+                    } else {
+                        NodeType::Text(text.clone())
+                    };
+                    let real_id = dom.add_node(kind, None);
                     id_map.insert(*virtual_id, real_id);
                     self.real_node_ids.insert(*virtual_id, real_id);
                     created_ids.push(real_id);
@@ -2616,9 +2873,40 @@ impl JsRuntime {
             }
         }
 
+        // A virtual element becomes a real arena node at commit. Keep its
+        // object identity and update the dispatch ID, including any listeners
+        // installed by the creating script before the DOM was flushed.
+        if !self.canvases.borrow().is_empty() {
+            let mut store=self.canvases.borrow_mut();
+            for (&virtual_id, &real_id) in &id_map {
+                if let Some(canvas) = store.remove(&virtual_id) {
+                    store.insert(real_id as i64, canvas);
+                }
+            }
+        }
+        for (&virtual_id, &real_id) in &id_map {
+            if let Some(JsValue::Object(element)) = self.element_wrappers.remove(&virtual_id) {
+                {
+                    let mut obj = element.borrow_mut();
+                    obj.set_hook_data = real_id as *mut u8;
+                    obj.set(String::from("__nodeId"), JsValue::Number(real_id as f64));
+                }
+                self.element_wrappers.insert(real_id as i64, JsValue::Object(element));
+            }
+        }
+        for listener in &mut self.event_listeners {
+            if let Some(offset) = (usize::MAX - 2).checked_sub(listener.node_id) {
+                if let Ok(index) = i64::try_from(offset) {
+                    if let Some(id) = id_map.get(&(-1 - index)) {
+                        listener.node_id = *id;
+                    }
+                }
+            }
+        }
+
         for m in &mutations {
             match m {
-                DomMutation::CreateElement { .. } | DomMutation::CreateTextNode { .. } => {}
+                DomMutation::CreateElement { .. } | DomMutation::CreateTextNode { .. } | DomMutation::CreateComment { .. } => {}
                 DomMutation::SetAttribute {
                     node_id,
                     name,
@@ -2641,7 +2929,7 @@ impl JsRuntime {
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
                         dom.set_attr(real_id, name, value);
                     } else if *node_id < 0 {
-                        if let Some(vn) = self.virtual_nodes.iter_mut().find(|vn| vn.id == *node_id)
+                        if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
                         {
                             if let Some((_, existing)) =
                                 vn.attrs.iter_mut().find(|(k, _)| k == name)
@@ -2664,7 +2952,7 @@ impl JsRuntime {
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
                         dom.remove_attr(real_id, name);
                     } else if *node_id < 0 {
-                        if let Some(vn) = self.virtual_nodes.iter_mut().find(|vn| vn.id == *node_id)
+                        if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
                         {
                             vn.attrs.retain(|(k, _)| k != name);
                         }
@@ -2672,9 +2960,12 @@ impl JsRuntime {
                 }
                 DomMutation::SetTextContent { node_id, text } => {
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
+                        if let Some(node) = dom.nodes.get(real_id) {
+                            self.release_replaced_wrappers(dom, &node.children);
+                        }
                         dom.set_text(real_id, text);
                     } else if *node_id < 0 {
-                        if let Some(vn) = self.virtual_nodes.iter_mut().find(|vn| vn.id == *node_id)
+                        if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
                         {
                             vn.text_content = text.clone();
                         }
@@ -2695,7 +2986,6 @@ impl JsRuntime {
                     }
                     if let (Some(p), Some(c)) = (real_parent, real_child) {
                         dom.append_child(p, c);
-                        expected_parents.push((c, p));
                     }
                 }
                 DomMutation::RemoveChild {
@@ -2706,7 +2996,6 @@ impl JsRuntime {
                     let real_child = resolve_id(*child_id, &id_map, &self.real_node_ids);
                     if let (Some(p), Some(c)) = (real_parent, real_child) {
                         dom.remove_child(p, c);
-                        explicitly_detached.push(c);
                     }
                 }
                 DomMutation::InsertBefore {
@@ -2730,7 +3019,6 @@ impl JsRuntime {
                         } else {
                             dom.append_child(p, n);
                         }
-                        expected_parents.push((n, p));
                     }
                 }
                 DomMutation::ReplaceChild {
@@ -2743,9 +3031,7 @@ impl JsRuntime {
                     let real_old = resolve_id(*old_child_id, &id_map, &self.real_node_ids);
                     if let (Some(p), Some(n), Some(o)) = (real_parent, real_new, real_old) {
                         dom.remove_child(p, o);
-                        explicitly_detached.push(o);
                         dom.append_child(p, n);
-                        expected_parents.push((n, p));
                     }
                 }
                 DomMutation::RemoveNode { node_id } => {
@@ -2754,7 +3040,6 @@ impl JsRuntime {
                         if let Some(pid) = dom.nodes.get(real_id).and_then(|n| n.parent) {
                             dom.remove_child(pid, real_id);
                         }
-                        explicitly_detached.push(real_id);
                     }
                 }
                 DomMutation::SetInnerHTML { node_id, html } => {
@@ -2765,6 +3050,10 @@ impl JsRuntime {
                             .get(real_id)
                             .map(|n| n.children.clone())
                             .unwrap_or_default();
+                        if let Some(JsValue::Object(parent)) = self.element_wrappers.get(&(real_id as i64)) {
+                            element::defer_children(&mut parent.borrow_mut());
+                        }
+                        self.release_replaced_wrappers(dom, &children);
                         for cid in children {
                             dom.remove_child(real_id, cid);
                         }
@@ -2785,6 +3074,7 @@ impl JsRuntime {
                             .nodes
                             .get(parent_id)
                             .and_then(|p| p.children.iter().position(|&c| c == real_id));
+                        self.release_replaced_wrappers(dom, &[real_id]);
                         dom.remove_child(parent_id, real_id);
                         if !html.is_empty() {
                             let fragment = crate::html::parse_fragment(html);
@@ -2814,12 +3104,8 @@ impl JsRuntime {
                 } => {
                     // Store style as a `style` attribute for now.
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
-                        let existing = String::from(dom.attr(real_id, "style").unwrap_or(""));
-                        let new_style = if existing.is_empty() {
-                            alloc::format!("{}: {}", property, value)
-                        } else {
-                            alloc::format!("{}; {}: {}", existing, property, value)
-                        };
+                        let existing = dom.attr(real_id, "style").unwrap_or("");
+                        let new_style = crate::css::update_inline_style(existing, property, value);
                         dom.set_attr(real_id, "style", &new_style);
                     }
                 }
@@ -2839,25 +3125,12 @@ impl JsRuntime {
                 }
             }
         }
-        for (child, parent) in expected_parents {
-            if explicitly_detached.iter().any(|&id| id == child) {
-                continue;
-            }
-            if child >= dom.nodes.len() || parent >= dom.nodes.len() {
-                continue;
-            }
-            if dom.nodes[child].parent != Some(parent) {
-                if debug_dom_apply_enabled() {
-                    #[cfg(feature = "host")]
-                    eprintln!(
-                        "[js-dom-apply] repairing parent link child={} parent={}",
-                        child, parent
-                    );
-                }
-                dom.append_child(parent, child);
-            }
+        // The DOM maintains parent links on each operation. Replaying earlier
+        // appends here would resurrect children removed by a later textContent,
+        // innerHTML or replaceChildren in the same commit.
+        if !created_ids.is_empty() {
+            self.adopt_detached_framework_roots(dom, &created_ids);
         }
-        self.adopt_detached_framework_roots(dom, &created_ids);
         self.mutations.extend(host_side_effects);
         id_map
     }
@@ -2896,6 +3169,26 @@ impl JsRuntime {
         }
     }
 
+    /// Resolve script focus after any virtual node ids have been committed.
+    pub fn keyboard_target(&mut self, dom: &Dom) -> Option<usize> {
+        let doc = self.engine.get_global("document");
+        let active = doc.get_property("__activeElement");
+        let id = element::extract_node_id_pub(&active);
+        let resolved = usize::try_from(id).ok().or_else(|| self.real_node_ids.get(&id).copied());
+        if let Some(target) = resolved {
+            let mut cursor = Some(target);
+            while let Some(index) = cursor {
+                let node = dom.nodes.get(index)?;
+                if index == 0 {
+                    return Some(target);
+                }
+                cursor = node.parent;
+            }
+            doc.set_hidden_property("__activeElement".into(), JsValue::Null);
+        }
+        dom.find_body()
+    }
+
     /// Dispatch an event per the W3C DOM Events Level 3 algorithm (§10.3).
     ///
     /// Three phases in order:
@@ -2930,8 +3223,14 @@ impl JsRuntime {
         };
         let target_idx = path.len().saturating_sub(1);
 
-        // Fast exit: skip work entirely when no registered listener matches.
-        if !self.has_event_listener_on_path_slice(&path, event_name) {
+        // Installed listeners stay immutable throughout dispatch, while the
+        // bridge collects additions and removals. Filter in registration
+        // order once instead of rescanning every unrelated handler for every
+        // ancestor during both capture and bubbling.
+        let listeners: Vec<_> = self.event_listeners.iter()
+            .filter(|listener| listener.on_path(&path, event_name))
+            .collect();
+        if listeners.is_empty() {
             return true;
         }
 
@@ -2943,11 +3242,9 @@ impl JsRuntime {
         );
         let cancelable = !matches!(event_name, "scroll" | "load" | "unload");
 
-        // Build the event object with full W3C properties.
-        let target_el = element::make_element(self.engine.vm(), node_id as i64);
-        let evt = build_event_object(event_name, data, target_el, bubbles, cancelable);
-        let window_obj = self.engine.vm().get_global("window");
-
+        // A standalone event gets its own execution budget. The preceding
+        // script and older events may already have consumed theirs.
+        self.engine.vm().steps = 0;
         // Set up bridge so DOM-access and event-control native functions work.
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
@@ -2955,11 +3252,19 @@ impl JsRuntime {
             event_listeners: Vec::new(),
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
             next_virtual_id: self.next_virtual_id,
-            virtual_nodes: self.virtual_nodes.clone(),
-            real_node_ids: self.real_node_ids.clone(),
+            virtual_nodes: core::mem::take(&mut self.virtual_nodes),
+            real_node_ids: core::mem::take(&mut self.real_node_ids),
+            geometry: self.geometry.clone(),
+            mouse_pointer: self.mouse_pointer.clone(),
+            canvases: self.canvases.clone(),
+            element_wrappers: core::mem::take(&mut self.element_wrappers),
+            live_frames: core::mem::take(&mut self.live_frames),
+            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
+            cancelled_timers: Vec::new(),
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
@@ -2973,15 +3278,12 @@ impl JsRuntime {
             motion_final_styles: Vec::new(),
         };
         self.engine.vm().userdata = &mut bridge as *mut DomBridge as *mut u8;
-        unsafe {
-            MUTATION_TARGET = &mut bridge.mutations as *mut Vec<DomMutation>;
-            VIRTUAL_NODES_TARGET = &mut bridge.virtual_nodes as *mut Vec<VirtualNode>;
-            NAVIGATION_TARGET =
-                &mut bridge.pending_navigation_requests as *mut Vec<PendingNavigationRequest>;
-            EVENT_LISTENERS_TARGET = &mut bridge.event_listeners as *mut Vec<EventListener>;
-            MOTION_FINAL_STYLES_TARGET =
-                &mut bridge.motion_final_styles as *mut Vec<MotionFinalStyle>;
-        }
+        let hooks = unsafe { HookScope::enter(core::ptr::addr_of_mut!(bridge)) };
+
+        // Build the event object with full W3C properties.
+        let target_el = element::make_element(self.engine.vm(), node_id as i64);
+        let evt = build_event_object(event_name, data, target_el, bubbles, cancelable);
+        let window_obj = self.engine.vm().get_global("window");
 
         // ── Phase 1: CAPTURE (eventPhase = 1) ───────────────────────────────
         // Window is the top of the composed event path in browsers. Many
@@ -2991,14 +3293,11 @@ impl JsRuntime {
             evt.set_property(String::from("currentTarget"), window_obj.clone());
             evt.set_property(String::from("eventPhase"), JsValue::Number(1.0));
 
-            let matching: Vec<JsValue> = self
-                .event_listeners
-                .iter()
-                .filter(|l| l.node_id == usize::MAX && l.event == event_name && l.capture)
-                .map(|l| l.callback.clone())
-                .collect();
+            let matching = listeners.iter()
+                .filter(|l| l.node_id == usize::MAX && l.capture)
+                .map(|l| &l.callback);
 
-            for cb in &matching {
+            for cb in matching {
                 call_event_listener(self.engine.vm(), cb, &evt, &window_obj);
                 evt.set_property(
                     String::from("defaultPrevented"),
@@ -3016,19 +3315,15 @@ impl JsRuntime {
                 break;
             }
             let nid = path[i];
-            let cur_el = element::make_element(self.engine.vm(), nid as i64);
-            evt.set_property(String::from("currentTarget"), cur_el);
-            evt.set_property(String::from("eventPhase"), JsValue::Number(1.0));
+            let mut matching = listeners.iter()
+                .filter(|l| l.node_id == nid && l.capture)
+                .map(|l| &l.callback).peekable();
+
+            if matching.peek().is_none() { continue; }
             let this_val = element::make_element(self.engine.vm(), nid as i64);
-
-            let matching: Vec<JsValue> = self
-                .event_listeners
-                .iter()
-                .filter(|l| l.node_id == nid && l.event == event_name && l.capture)
-                .map(|l| l.callback.clone())
-                .collect();
-
-            for cb in &matching {
+            evt.set_property(String::from("currentTarget"), this_val.clone());
+            evt.set_property(String::from("eventPhase"), JsValue::Number(1.0));
+            for cb in matching {
                 call_event_listener(self.engine.vm(), cb, &evt, &this_val);
                 evt.set_property(
                     String::from("defaultPrevented"),
@@ -3046,19 +3341,15 @@ impl JsRuntime {
         // ── Phase 2: AT TARGET (eventPhase = 2) ─────────────────────────────
         // All listeners on the target node fire, both capture and bubble.
         if !bridge.propagation_stopped && !bridge.immediate_stopped {
-            let cur_el = element::make_element(self.engine.vm(), node_id as i64);
-            evt.set_property(String::from("currentTarget"), cur_el);
-            evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
             let this_val = element::make_element(self.engine.vm(), node_id as i64);
+            evt.set_property(String::from("currentTarget"), this_val.clone());
+            evt.set_property(String::from("eventPhase"), JsValue::Number(2.0));
 
-            let matching: Vec<JsValue> = self
-                .event_listeners
-                .iter()
-                .filter(|l| l.node_id == node_id && l.event == event_name)
-                .map(|l| l.callback.clone())
-                .collect();
+            let matching = listeners.iter()
+                .filter(|l| l.node_id == node_id)
+                .map(|l| &l.callback);
 
-            'target: for cb in &matching {
+            'target: for cb in matching {
                 call_event_listener(self.engine.vm(), cb, &evt, &this_val);
                 evt.set_property(
                     String::from("defaultPrevented"),
@@ -3077,19 +3368,15 @@ impl JsRuntime {
         if bubbles && !bridge.propagation_stopped && !bridge.immediate_stopped && target_idx > 0 {
             'bubble: for i in (0..target_idx).rev() {
                 let nid = path[i];
-                let cur_el = element::make_element(self.engine.vm(), nid as i64);
-                evt.set_property(String::from("currentTarget"), cur_el);
-                evt.set_property(String::from("eventPhase"), JsValue::Number(3.0));
+                let mut matching = listeners.iter()
+                    .filter(|l| l.node_id == nid && !l.capture)
+                    .map(|l| &l.callback).peekable();
+
+                if matching.peek().is_none() { continue; }
                 let this_val = element::make_element(self.engine.vm(), nid as i64);
-
-                let matching: Vec<JsValue> = self
-                    .event_listeners
-                    .iter()
-                    .filter(|l| l.node_id == nid && l.event == event_name && !l.capture)
-                    .map(|l| l.callback.clone())
-                    .collect();
-
-                for cb in &matching {
+                evt.set_property(String::from("currentTarget"), this_val.clone());
+                evt.set_property(String::from("eventPhase"), JsValue::Number(3.0));
+                for cb in matching {
                     call_event_listener(self.engine.vm(), cb, &evt, &this_val);
                     evt.set_property(
                         String::from("defaultPrevented"),
@@ -3107,14 +3394,11 @@ impl JsRuntime {
             evt.set_property(String::from("currentTarget"), window_obj.clone());
             evt.set_property(String::from("eventPhase"), JsValue::Number(3.0));
 
-            let matching: Vec<JsValue> = self
-                .event_listeners
-                .iter()
-                .filter(|l| l.node_id == usize::MAX && l.event == event_name && !l.capture)
-                .map(|l| l.callback.clone())
-                .collect();
+            let matching = listeners.iter()
+                .filter(|l| l.node_id == usize::MAX && !l.capture)
+                .map(|l| &l.callback);
 
-            for cb in &matching {
+            for cb in matching {
                 call_event_listener(self.engine.vm(), cb, &evt, &window_obj);
                 evt.set_property(
                     String::from("defaultPrevented"),
@@ -3126,17 +3410,9 @@ impl JsRuntime {
             }
         }
 
-        unsafe {
-            MUTATION_TARGET = core::ptr::null_mut();
-            VIRTUAL_NODES_TARGET = core::ptr::null_mut();
-            NAVIGATION_TARGET = core::ptr::null_mut();
-            EVENT_LISTENERS_TARGET = core::ptr::null_mut();
-            MOTION_FINAL_STYLES_TARGET = core::ptr::null_mut();
-        }
-
-        // Drain microtask queue after event dispatch (ECMAScript spec:
-        // microtasks run to completion after each task/callback).
+        // Preserve the child bridge through the microtask checkpoint.
         self.engine.vm().drain_microtasks();
+        drop(hooks);
 
         // Collect all side-effects from the dispatch.
         self.collect_engine_console();
@@ -3144,6 +3420,9 @@ impl JsRuntime {
         self.virtual_nodes = bridge.virtual_nodes;
         self.next_virtual_id = bridge.next_virtual_id;
         self.real_node_ids = bridge.real_node_ids;
+        self.element_wrappers = bridge.element_wrappers;
+        self.live_frames = bridge.live_frames;
+        self.parsed_docs = bridge.parsed_docs;
         self.event_listeners.extend(bridge.event_listeners);
         self.apply_remove_listeners(&bridge.remove_listeners);
         self.pending_http_requests
@@ -3151,6 +3430,9 @@ impl JsRuntime {
         self.pending_navigation_requests
             .extend(bridge.pending_navigation_requests);
         self.next_timer_id = bridge.next_timer_id;
+        if !bridge.cancelled_timers.is_empty() {
+            self.timers.retain(|t| !bridge.cancelled_timers.contains(&t.id));
+        }
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.engine.vm().userdata = core::ptr::null_mut();
 
@@ -3170,18 +3452,7 @@ impl JsRuntime {
             path.push(id);
             cur = dom.nodes.get(id).and_then(|n| n.parent);
         }
-        self.has_event_listener_on_path_slice(&path, event_name)
-    }
-
-    fn has_event_listener_on_path_slice(&self, path: &[usize], event_name: &str) -> bool {
-        self.event_listeners
-            .iter()
-            .any(|l| l.node_id == usize::MAX && l.event == event_name)
-            || path.iter().any(|&nid| {
-                self.event_listeners
-                    .iter()
-                    .any(|l| l.node_id == nid && l.event == event_name)
-            })
+        self.event_listeners.iter().any(|listener| listener.on_path(&path, event_name))
     }
 
     /// Advance timers by `delta_ms` and execute any that are due.
@@ -3191,15 +3462,16 @@ impl JsRuntime {
     }
 
     pub fn has_pending_microtasks(&self) -> bool {
-        self.engine.has_pending_microtasks()
+        core::cell::LazyCell::get(&self.engine).is_some_and(JsEngine::has_pending_microtasks)
     }
 
     pub fn has_pending_js_work(&self) -> bool {
         !self.timers.is_empty() || self.has_pending_microtasks()
+            || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
     fn run_microtask_checkpoint(&mut self, dom: &Dom) -> bool {
-        if !self.engine.has_pending_microtasks() {
+        if !self.has_pending_microtasks() {
             return false;
         }
 
@@ -3216,9 +3488,17 @@ impl JsRuntime {
             next_virtual_id: self.next_virtual_id,
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
+            geometry: self.geometry.clone(),
+            mouse_pointer: self.mouse_pointer.clone(),
+            canvases: self.canvases.clone(),
+            element_wrappers: core::mem::take(&mut self.element_wrappers),
+            live_frames: core::mem::take(&mut self.live_frames),
+            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
+            cancelled_timers: Vec::new(),
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
@@ -3232,15 +3512,7 @@ impl JsRuntime {
             motion_final_styles: Vec::new(),
         };
         self.engine.vm().userdata = &mut bridge as *mut DomBridge as *mut u8;
-        unsafe {
-            MUTATION_TARGET = &mut bridge.mutations as *mut Vec<DomMutation>;
-            VIRTUAL_NODES_TARGET = &mut bridge.virtual_nodes as *mut Vec<VirtualNode>;
-            NAVIGATION_TARGET =
-                &mut bridge.pending_navigation_requests as *mut Vec<PendingNavigationRequest>;
-            EVENT_LISTENERS_TARGET = &mut bridge.event_listeners as *mut Vec<EventListener>;
-            MOTION_FINAL_STYLES_TARGET =
-                &mut bridge.motion_final_styles as *mut Vec<MotionFinalStyle>;
-        }
+        let hooks = unsafe { HookScope::enter(core::ptr::addr_of_mut!(bridge)) };
 
         self.engine
             .set_step_limit(configured_timer_callback_step_limit());
@@ -3268,13 +3540,7 @@ impl JsRuntime {
         self.engine.vm().frames.clear();
         self.engine.vm().stack.clear();
 
-        unsafe {
-            MUTATION_TARGET = core::ptr::null_mut();
-            VIRTUAL_NODES_TARGET = core::ptr::null_mut();
-            NAVIGATION_TARGET = core::ptr::null_mut();
-            EVENT_LISTENERS_TARGET = core::ptr::null_mut();
-            MOTION_FINAL_STYLES_TARGET = core::ptr::null_mut();
-        }
+        drop(hooks);
         self.collect_engine_console();
         for log_msg in self.engine.vm().engine_log.iter() {
             js_trace!("[js] microtask: {}", log_msg);
@@ -3297,6 +3563,9 @@ impl JsRuntime {
         self.virtual_nodes = bridge.virtual_nodes;
         self.next_virtual_id = bridge.next_virtual_id;
         self.real_node_ids = bridge.real_node_ids;
+        self.element_wrappers = bridge.element_wrappers;
+        self.live_frames = bridge.live_frames;
+        self.parsed_docs = bridge.parsed_docs;
         self.event_listeners.extend(bridge.event_listeners);
         self.pending_http_requests
             .extend(bridge.pending_http_requests);
@@ -3305,6 +3574,9 @@ impl JsRuntime {
         self.next_timer_id = bridge.next_timer_id;
         self.active_style_animations
             .extend(bridge.pending_style_animations);
+        if !bridge.cancelled_timers.is_empty() {
+            self.timers.retain(|t| !bridge.cancelled_timers.contains(&t.id));
+        }
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.engine.vm().userdata = core::ptr::null_mut();
 
@@ -3315,7 +3587,12 @@ impl JsRuntime {
     /// callbacks. Due timers beyond the budget remain queued for the next host
     /// tick so timer-heavy pages cannot monopolize the UI thread.
     pub fn tick_with_budget(&mut self, dom: &Dom, delta_ms: u64, max_callbacks: usize) -> usize {
-        self.total_elapsed_ms += delta_ms;
+        self.total_elapsed_ms = self.total_elapsed_ms.saturating_add(delta_ms);
+        for frame in self.live_frames.values_mut() {
+            if frame.has_pending_js_work() {
+                frame.run_timers(delta_ms, max_callbacks);
+            }
+        }
 
         // Short-circuit only when neither macrotasks nor Promise jobs exist.
         if self.timers.is_empty() {
@@ -3335,7 +3612,7 @@ impl JsRuntime {
         let mut slots: Vec<Option<PendingTimer>> = timers
             .into_iter()
             .map(|mut t| {
-                t.elapsed_ms += delta_ms;
+                t.elapsed_ms = t.elapsed_ms.saturating_add(delta_ms);
                 Some(t)
             })
             .collect();
@@ -3373,9 +3650,17 @@ impl JsRuntime {
                     next_virtual_id: self.next_virtual_id,
                     virtual_nodes: core::mem::take(&mut self.virtual_nodes),
                     real_node_ids: core::mem::take(&mut self.real_node_ids),
+                    geometry: self.geometry.clone(),
+                    mouse_pointer: self.mouse_pointer.clone(),
+            canvases: self.canvases.clone(),
+                    element_wrappers: core::mem::take(&mut self.element_wrappers),
+                    live_frames: core::mem::take(&mut self.live_frames),
+                    parsed_docs: core::mem::take(&mut self.parsed_docs),
+                    http_get: self.http_get.clone(),
                     pending_http_requests: Vec::new(),
                     pending_navigation_requests: Vec::new(),
                     timers: Vec::new(),
+                    cancelled_timers: Vec::new(),
                     next_timer_id: self.next_timer_id,
                     propagation_stopped: false,
                     immediate_stopped: false,
@@ -3389,15 +3674,7 @@ impl JsRuntime {
                     motion_final_styles: Vec::new(),
                 };
                 self.engine.vm().userdata = &mut bridge as *mut DomBridge as *mut u8;
-                unsafe {
-                    MUTATION_TARGET = &mut bridge.mutations as *mut Vec<DomMutation>;
-                    VIRTUAL_NODES_TARGET = &mut bridge.virtual_nodes as *mut Vec<VirtualNode>;
-                    NAVIGATION_TARGET = &mut bridge.pending_navigation_requests
-                        as *mut Vec<PendingNavigationRequest>;
-                    EVENT_LISTENERS_TARGET = &mut bridge.event_listeners as *mut Vec<EventListener>;
-                    MOTION_FINAL_STYLES_TARGET =
-                        &mut bridge.motion_final_styles as *mut Vec<MotionFinalStyle>;
-                }
+                let hooks = unsafe { HookScope::enter(core::ptr::addr_of_mut!(bridge)) };
 
                 // Use the same browser-like default as scripts. Host tests may
                 // still set LIBJS_TIMER_CALLBACK_STEP_LIMIT for diagnostics.
@@ -3405,14 +3682,14 @@ impl JsRuntime {
                     .set_step_limit(configured_timer_callback_step_limit());
                 self.engine.vm().steps = 0;
                 // rAF callbacks receive a DOMHighResTimeStamp (W3C spec).
-                let cb_args: Vec<JsValue> = if t.is_raf {
-                    vec![JsValue::Number(self.total_elapsed_ms as f64)]
-                } else {
-                    t.args.clone()
-                };
+                let frame_time = [JsValue::Number(self.total_elapsed_ms as f64)];
+                if option_env!("SURF_TRACE_FRAMES").is_some() && !bridge.live_frames.is_empty() {
+                    anyos_std::println!("[js-timer] id={} raf={}",t.id,t.is_raf);
+                }
+                let cb_args = if t.is_raf { &frame_time[..] } else { t.args.as_slice() };
                 self.engine
                     .vm()
-                    .call_value(&t.callback, &cb_args, t.this_arg.clone());
+                    .call_value(&t.callback, cb_args, t.this_arg.clone());
 
                 // Drain microtask queue after each macrotask (ECMAScript spec:
                 // all microtasks run to completion before the next macrotask).
@@ -3436,51 +3713,34 @@ impl JsRuntime {
                     }
                 }
 
-                // Clear any timer callback exceptions so next timer can run fresh.
-                self.engine.vm().last_exception = None;
-                self.engine.vm().pending_exception = None;
+                // Report uncaught callback errors before the next timer resets
+                // the execution stack. Do not lose errors on the guest worker.
+                let vm = self.engine.vm();
+                let error = vm.last_exception.take().or(vm.pending_exception.take());
+                if let Some(exc) = error {
+                    self.push_console_line(alloc::format!("[timer {}] {}", t.id, js_exception_summary(&exc)));
+                }
                 self.engine.vm().frames.clear();
                 self.engine.vm().stack.clear();
 
-                unsafe {
-                    MUTATION_TARGET = core::ptr::null_mut();
-                    VIRTUAL_NODES_TARGET = core::ptr::null_mut();
-                    NAVIGATION_TARGET = core::ptr::null_mut();
-                    EVENT_LISTENERS_TARGET = core::ptr::null_mut();
-                    MOTION_FINAL_STYLES_TARGET = core::ptr::null_mut();
-                }
+                drop(hooks);
                 self.collect_engine_console();
                 // Print engine log from timer callback for diagnostics
                 for log_msg in self.engine.vm().engine_log.iter() {
                     js_trace!("[js] timer: {}", log_msg);
                 }
                 self.engine.vm().engine_log.clear();
-                let quiet_self_reschedule = bridge.mutations.is_empty()
-                    && bridge.event_listeners.is_empty()
-                    && bridge.remove_listeners.is_empty()
-                    && bridge.pending_http_requests.is_empty()
-                    && bridge.pending_navigation_requests.is_empty()
-                    && bridge.pending_ws_connects.is_empty()
-                    && bridge.pending_ws_sends.is_empty()
-                    && bridge.pending_ws_closes.is_empty()
-                    && bridge.pending_style_animations.is_empty()
-                    && bridge.motion_final_styles.is_empty();
-                if quiet_self_reschedule {
-                    for next in &mut bridge.timers {
-                        if !next.repeat
-                            && !next.is_raf
-                            && next.delay_ms < QUIET_SELF_RESCHEDULE_MIN_DELAY_MS
-                            && same_timer_callback(&next.callback, &t.callback)
-                        {
-                            next.delay_ms = QUIET_SELF_RESCHEDULE_MIN_DELAY_MS;
-                        }
-                    }
-                }
-
+                // The embedding event loop knows whether this document is
+                // visible. Keep callback deadlines intact here: the same
+                // function may schedule successive chunks of foreground work.
+                // New timers run in a later tick, never in the current snapshot.
                 self.mutations.extend(bridge.mutations);
                 self.virtual_nodes = bridge.virtual_nodes;
                 self.next_virtual_id = bridge.next_virtual_id;
                 self.real_node_ids = bridge.real_node_ids;
+                self.element_wrappers = bridge.element_wrappers;
+                self.live_frames = bridge.live_frames;
+                self.parsed_docs = bridge.parsed_docs;
                 self.event_listeners.extend(bridge.event_listeners);
                 self.pending_http_requests
                     .extend(bridge.pending_http_requests);
@@ -3489,6 +3749,23 @@ impl JsRuntime {
                 self.next_timer_id = bridge.next_timer_id;
                 self.active_style_animations
                     .extend(bridge.pending_style_animations);
+                self.apply_remove_listeners(&bridge.remove_listeners);
+                self.pending_ws_connects.extend(bridge.pending_ws_connects);
+                self.pending_ws_sends.extend(bridge.pending_ws_sends);
+                self.pending_ws_closes.extend(bridge.pending_ws_closes);
+                self.ws_registry.extend(bridge.ws_registry);
+                // clearInterval may cancel the current callback or another
+                // one already in this tick's snapshot.
+                if !bridge.cancelled_timers.is_empty() {
+                    let ids = &bridge.cancelled_timers;
+                    t.repeat &= !ids.contains(&t.id);
+                    keep.retain(|timer| !ids.contains(&timer.id));
+                    for slot in &mut slots {
+                        if slot.as_ref().is_some_and(|timer| ids.contains(&timer.id)) {
+                            *slot = None;
+                        }
+                    }
+                }
                 // New timers created during callback.
                 extend_pending_timers(&mut keep, bridge.timers);
                 self.engine.vm().userdata = core::ptr::null_mut();
@@ -3503,6 +3780,18 @@ impl JsRuntime {
                 keep.push(t);
             }
         }
+        // A navigation detaches the old contentDocument synchronously.
+        // Destroy its JS heap on the worker before handing state to the UI.
+        if self.live_frames.values().any(|frame|!frame.is_current()) {
+            let start=anyos_std::sys::uptime_ms();
+            if option_env!("SURF_TRACE_FRAMES").is_some() {
+                anyos_std::println!("[js-frame] releasing detached frame");
+            }
+            self.live_frames.retain(|_,frame|frame.is_current());
+            if option_env!("SURF_TRACE_FRAMES").is_some() {
+                anyos_std::println!("[js-frame] release elapsed={}ms",anyos_std::sys::uptime_ms().wrapping_sub(start));
+            }
+        }
         self.timers = keep;
         self.run_microtask_checkpoint(dom);
         fired
@@ -3512,6 +3801,7 @@ impl JsRuntime {
         self.timers
             .iter()
             .map(|timer| timer.delay_ms.saturating_sub(timer.elapsed_ms))
+            .chain(self.live_frames.values().filter_map(|frame| frame.next_timer_delay_ms()))
             .min()
     }
 
@@ -3613,9 +3903,18 @@ impl JsRuntime {
     ///
     /// Call this after `execute_scripts()` / relayout when styles change.
     pub fn start_animations(&mut self, styles: &[crate::style::ComputedStyle]) {
+        let present = |node: usize, name: &str| styles.get(node).is_some_and(|s|
+            s.animations.iter().any(|a| a.name == name && a.duration_ms > 0));
+        self.active_animations.retain(|a| present(a.node_id, &a.keyframe_name));
+        self.completed_animations.retain(|(node, name, _)| present(*node, name));
         for (node_id, style) in styles.iter().enumerate() {
             'anim: for adef in &style.animations {
                 if adef.name.is_empty() || adef.duration_ms == 0 {
+                    continue;
+                }
+                if self.completed_animations.iter().any(|(node, name, _)|
+                    *node == node_id && *name == adef.name)
+                {
                     continue;
                 }
                 // Check if this animation is already running for this node.
@@ -3632,6 +3931,9 @@ impl JsRuntime {
                     delay_ms: adef.delay_ms,
                     iteration_count: adef.iteration_count,
                     alternate: adef.alternate,
+                    reverse: adef.reverse,
+                    fill_forwards: adef.fill_forwards,
+                    fill_backwards: adef.fill_backwards,
                     elapsed_ms: 0,
                     current_iteration: 0,
                 });
@@ -3719,55 +4021,50 @@ impl JsRuntime {
         let mut any_active = false;
 
         // ── Keyframe animations ──────────────────────────────────────────────
-        let anims = core::mem::take(&mut self.active_animations);
-        let mut keep_anims = Vec::new();
-        for mut anim in anims {
-            // Respect delay.
-            if (anim.elapsed_ms as u32) < anim.delay_ms {
-                anim.elapsed_ms += delta_ms;
-                any_active = true;
-                keep_anims.push(anim);
-                continue;
-            }
-            let anim_elapsed = anim.elapsed_ms.saturating_sub(anim.delay_ms as u64) + delta_ms;
-            anim.elapsed_ms = anim_elapsed + anim.delay_ms as u64;
-
-            let dur = anim.duration_ms as u64;
-            if dur == 0 {
-                continue;
-            }
-
-            // Compute t ∈ [0, 1000] within the current iteration.
-            let iter_elapsed = anim_elapsed % dur;
-            let t_raw = ((iter_elapsed * 1000) / dur) as i32;
-            let t_raw = if anim.alternate && anim.current_iteration % 2 == 1 {
-                1000 - t_raw
-            } else {
-                t_raw
+        let completed = &mut self.completed_animations;
+        self.active_animations.retain_mut(|anim| {
+            let Some(kf) = keyframe_sets.iter().find(|k| k.name == anim.keyframe_name) else {
+                // A missing @keyframes rule must not keep the browser awake.
+                // A new stylesheet will re-register the animation on restyle.
+                return false;
             };
-            let t = apply_timing(anim.timing, t_raw).clamp(0, 1000);
-
-            if let Some(kf) = keyframe_sets.iter().find(|k| k.name == anim.keyframe_name) {
-                let decls = interpolate_keyframe(kf, t);
-                if !decls.is_empty() {
-                    overrides.push((anim.node_id, decls));
-                }
+            let duration = u64::from(anim.duration_ms);
+            if duration == 0 {
+                return false;
             }
-
-            // Derive the current iteration from total elapsed time.
-            let new_iter = (anim_elapsed / dur) as u32;
-            if new_iter > anim.current_iteration {
-                anim.current_iteration = new_iter;
+            anim.elapsed_ms = anim.elapsed_ms.saturating_add(delta_ms);
+            let delay = u64::from(anim.delay_ms);
+            if anim.elapsed_ms < delay && !anim.fill_backwards {
+                return true;
             }
-            let finished =
-                anim.iteration_count != 0 && anim.current_iteration >= anim.iteration_count;
-
-            if !finished {
-                any_active = true;
-                keep_anims.push(anim);
+            let elapsed = anim.elapsed_ms.saturating_sub(delay);
+            let iterations = u64::from(anim.iteration_count);
+            let finished = iterations > 0 && elapsed >= duration * iterations;
+            // A tick can cross the delay and several iteration boundaries.
+            // Sample the *end* of the last iteration at a finite endpoint.
+            let (iteration, progress) = if finished {
+                (iterations - 1, 1000)
+            } else {
+                (elapsed / duration, ((elapsed % duration) * 1000 / duration) as i32)
+            };
+            anim.current_iteration = iteration as u32;
+            let reverse = anim.reverse ^ (anim.alternate && iteration % 2 == 1);
+            let t = if reverse { 1000 - progress } else { progress };
+            let decls = if finished && !anim.fill_forwards {
+                // An empty override asks the renderer to restore base style.
+                Vec::new()
+            } else {
+                interpolate_keyframe(kf, apply_timing(anim.timing, t).clamp(0, 1000))
+            };
+            if finished {
+                completed.push((anim.node_id, anim.keyframe_name.clone(), decls.clone()));
             }
-        }
-        self.active_animations = keep_anims;
+            if finished || !decls.is_empty() {
+                overrides.push((anim.node_id, decls));
+            }
+            !finished
+        });
+        any_active |= !self.active_animations.is_empty();
 
         // ── CSS transitions ──────────────────────────────────────────────────
         let transitions = core::mem::take(&mut self.active_transitions);
@@ -3786,7 +4083,7 @@ impl JsRuntime {
                 overrides.push((tr.node_id, vec![d]));
             }
 
-            if t < 1000 {
+            if t_raw < 1000 {
                 any_active = true;
                 keep_transitions.push(tr);
             }
@@ -3868,7 +4165,8 @@ fn read_tag_name(vm: &mut Vm, node_id: i64) -> String {
             let dom = bridge.dom();
             if nid < dom.nodes.len() {
                 return match dom.tag(nid) {
-                    Some(tag) => String::from(tag.tag_name()),
+                    Some(tag) => dom.raw_tag_name(nid).unwrap_or(tag.tag_name()).to_ascii_uppercase(),
+                    None if matches!(dom.nodes[nid].node_type, NodeType::Comment(_)) => String::from("#comment"),
                     None => String::from("#text"),
                 };
             }
@@ -3947,12 +4245,20 @@ fn read_node_type(vm: &mut Vm, node_id: i64) -> f64 {
             if nid < dom.nodes.len() {
                 return match &dom.nodes[nid].node_type {
                     NodeType::Element { .. } => 1.0,
+                    NodeType::Comment(_) => 8.0,
                     NodeType::Text(_) => 3.0,
                 };
             }
         }
+        if let Some(node) = bridge.get_virtual(node_id) {
+            return match node.tag.as_str() {
+                "#text" => 3.0,
+                "#comment" => 8.0,
+                _ => 1.0,
+            };
+        }
     }
-    1.0 // virtual nodes are always elements
+    1.0
 }
 
 /// Read innerHTML for a real node.
@@ -3991,6 +4297,11 @@ fn read_outer_html(vm: &mut Vm, node_id: i64) -> String {
 /// Serialize a DOM node to HTML string.
 fn serialize_node(dom: &Dom, node_id: usize, out: &mut String) {
     match &dom.nodes[node_id].node_type {
+        NodeType::Comment(t) => {
+            out.push_str("<!--");
+            out.push_str(t);
+            out.push_str("-->");
+        }
         NodeType::Text(t) => out.push_str(t),
         NodeType::Element { tag, attrs } => {
             out.push('<');
@@ -4047,14 +4358,6 @@ fn resolve_id(
         map.get(&id)
             .copied()
             .or_else(|| persistent_map.get(&id).copied())
-    }
-}
-
-fn same_timer_callback(a: &JsValue, b: &JsValue) -> bool {
-    match (a, b) {
-        (JsValue::Function(a), JsValue::Function(b)) => alloc::rc::Rc::ptr_eq(a, b),
-        (JsValue::Object(a), JsValue::Object(b)) => alloc::rc::Rc::ptr_eq(a, b),
-        _ => false,
     }
 }
 
@@ -4505,6 +4808,28 @@ mod tests {
     use libjs::JsValue;
 
     #[test]
+    fn hydration_comments_preserve_sibling_order_without_rendering_as_text() {
+        let dom = html::parse("<!doctype html><body><div id='root'><!--$--><b>A</b><!--/$-->B</div></body>");
+        let mut runtime = JsRuntime::new();
+        let script = r#"
+            var parent = document.getElementById('root');
+            var start = parent.firstChild, end = start.nextSibling.nextSibling;
+            var markers = [
+                parent.textContent, parent.children.length, parent.childNodes.length,
+                start.nodeType, start.nodeName, start.data, start.nodeValue,
+                end.data, end.nextSibling.nodeValue, start.nextElementSibling.tagName
+            ].join('|');
+        "#;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        let vm = runtime.engine.vm();
+        assert!(vm.last_exception.is_none(), "JS failure: {:?}", vm.last_exception);
+        assert_eq!(
+            vm.get_global("markers").to_js_string(),
+            "AB|1|4|8|#comment|$|$|/$|B|B"
+        );
+    }
+
+    #[test]
     fn vike_page_id_is_extracted_from_json_script() {
         let dom = html::parse(
             r#"<script id="vike_pageContext" type="application/json">{"pageId":"\/src\/frontend\/pages\/generated-module-pages\/channel-1\/focus"}</script>"#,
@@ -4673,6 +4998,68 @@ mod tests {
             ),
             "global assignment was not mirrored to window"
         );
+    }
+
+    #[test]
+    fn xhr_and_fetch_share_the_navigation_origin() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/a/page.html#home";
+        runtime.set_same_origin_get(base, |url| {
+            assert_eq!(url, "https://example.test/data.json");
+            Some((200, String::from(r#"{"ok":true}"#)))
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const xhr = new XMLHttpRequest();
+            xhr.open("GET", "../data.json");
+            xhr.send();
+            window.xhrOK = xhr.status === 200 && JSON.parse(xhr.responseText).ok;
+            fetch("/data.json").then(r => r.json()).then(data => window.fetchOK = data.ok);
+            window.rejected = 0;
+            for (const address of ["https://another.test/", "http://example.test/",
+                                    "https://example.test:444/", "https://user@example.test/"]) {
+                fetch(address).catch(() => { window.rejected++; });
+            }
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert!(win.get_property("xhrOK").to_boolean());
+        assert!(win.get_property("fetchOK").to_boolean());
+        assert_eq!(win.get_property("rejected").to_number(), 4.);
+        assert!(runtime.pending_http_requests.is_empty());
+        runtime.reset();
+        assert!(runtime.http_get.is_none());
+    }
+
+    #[test]
+    fn default_get_cache_respects_fetch_and_xhr_bypasses() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/a/page.html";
+        runtime.set_same_origin_get(base, |_| Some((200, String::from("network"))));
+        runtime.set_cacheable_same_origin_get(|_| Some((200, String::from("cache"))));
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const x = new XMLHttpRequest();
+            x.open("GET", "data");
+            x.setRequestHeader("Cache-Control", "no-cache");
+            x.send();
+            window.custom = x.responseText;
+            x.open("GET", "data");
+            x.send();
+            window.plain = x.responseText;
+            fetch("data").then(r => r.text()).then(t => window.normal = t);
+            fetch("data", {cache:"no-store"}).then(r => r.text()).then(t => window.nostore = t);
+            fetch("data", {headers:{"Pragma":"no-cache"}}).then(r => r.text()).then(t => window.pragma = t);
+            fetch(new Request("data", {cache:"reload"})).then(r => r.text()).then(t => window.reloadResult = t);
+            fetch("https://other.test/").catch(() => window.blocked = true);
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        for key in ["custom", "nostore", "pragma", "reloadResult"] {
+            assert_eq!(win.get_property(key).to_js_string(), "network", "{}", key);
+        }
+        for key in ["plain", "normal"] {
+            assert_eq!(win.get_property(key).to_js_string(), "cache", "{}", key);
+        }
+        assert!(win.get_property("blocked").to_boolean());
     }
 
     #[test]
@@ -5157,6 +5544,302 @@ mod tests {
     }
 
     #[test]
+    fn lazy_collections_share_identity_and_discard_replaced_wrappers() {
+        let mut dom = html::parse("<html><body><main><b>a</b>text<i>b</i></main></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const main = document.querySelector("main");
+               const held = main.firstChild;
+               window.shared = held === main.children[0] &&
+                   held === document.querySelector("b") &&
+                   main.childNodes.length === 3 && main.children.length === 2 &&
+                   held.nextElementSibling === main.lastElementChild &&
+                   main.childNodes[1].previousSibling === held;
+               held.custom = "kept";
+               main.innerHTML = "<u>new</u>";"#,
+        )]);
+        assert!(runtime.engine.vm().get_global("window").get_property("shared").to_boolean());
+        let old = super::selector::find_first(&dom, "main > i").unwrap();
+        runtime.apply_mutations(&mut dom);
+        assert!(!runtime.element_wrappers.contains_key(&(old as i64)));
+        assert!(runtime.eval_with_dom(
+            "held.custom === 'kept' && held.parentNode === null && main.firstChild.tagName === 'U'",
+            &dom
+        ).to_boolean());
+    }
+
+    #[test]
+    fn event_target_instrumentation_includes_existing_and_new_nodes() {
+        let dom = html::parse("<html><body><input></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                const field = document.querySelector("input");
+                const install = EventTarget.prototype.addEventListener;
+                let calls = "";
+                EventTarget.prototype.addEventListener = function(name, fn) {
+                    calls += this.tagName;
+                    return install.call(this, name, fn);
+                };
+                field.addEventListener("input", () => { calls += "!"; });
+                document.createElement("button").addEventListener("click", () => {});
+                field.dispatchEvent(new Event("input"));
+                globalThis.observed = calls;
+                "#,
+            )],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "INPUTBUTTON!"
+        );
+    }
+
+    #[test]
+    fn inserted_classic_scripts_run_synchronously_once_and_restore_current_script() {
+        let dom = html::parse("<html><head><script></script></head><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                window.log = "";
+                const previous = document.currentScript;
+                const js = document.createElement('script');
+                js.textContent = "window.log += document.currentScript === js ? '1' : '0';";
+                const detached = document.createElement("div");
+                detached.appendChild(js);
+                window.log += "A";
+                document.head.appendChild(js);
+                window.log += "B";
+                document.head.appendChild(js);
+                const second = document.createElement("script");
+                second.text = "window.log += '2';";
+                document.head.insertBefore(second, js);
+                const data = document.createElement("script");
+                data.type = "application/json";
+                data.text = "window.log += 'bad';";
+                document.head.appendChild(data);
+                const remote = document.createElement("script");
+                remote.src = "/separate.js"; remote.text = "window.log += 'bad';";
+                document.head.appendChild(remote);
+                window.log += document.currentScript === previous ? "C" : "D";
+            "#,
+            )],
+        );
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("log").to_js_string(), "A1B2C");
+    }
+
+    #[test]
+    fn crypto_fills_only_integer_view_and_formats_version_four_uuids() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                const bytes = new Uint8Array(1028);
+                const view = bytes.subarray(2, 1026);
+                const same = crypto.getRandomValues(view) === view;
+                let mixed = 0, rejected = 0;
+                for(let i=2;i<1026;i++) mixed |= bytes[i];
+                for(const invalid of [new Float32Array(2), new Uint8Array(65537), {}]) {
+                    try {crypto.getRandomValues(invalid);} catch(e) { rejected++; }
+                }
+                const id = crypto.randomUUID();
+                globalThis.observed = [crypto instanceof Crypto, same, bytes[0],bytes[1],
+                    bytes[1026],bytes[1027], mixed>0, rejected, id.length,id[14],
+                    "89ab".includes(id[19])].join("/");
+            "#,
+            )],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true/true/0/0/0/0/true/3/36/4/true"
+        );
+    }
+
+    #[test]
+    fn message_ports_dispatch_in_order_after_start_and_stop_on_close() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                const channel = new MessageChannel();
+                const port = channel.port1;
+                const post = MessagePort.prototype.postMessage;
+                window.observed = [channel instanceof MessageChannel, port instanceof MessagePort,
+                    port instanceof EventTarget, port.postMessage === post].join("/");
+                const data = {n:1};
+                post.call(channel.port2, data);
+                data.n = 2;
+                port.addEventListener("message", event => window.observed += "+" + event.data.n);
+                port.onmessage = event => window.observed += "-" + event.data.n;
+                channel.port2.postMessage(data);
+                channel.port2.close();
+                channel.port2.postMessage({n:3});
+            "#,
+            )],
+        );
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(
+            win.get_property("observed").to_js_string(),
+            "true/true/true/true"
+        );
+        runtime.tick(&dom, 16);
+        assert_eq!(
+            win.get_property("observed").to_js_string(),
+            "true/true/true/true-1+1-2+2"
+        );
+    }
+
+    #[test]
+    fn class_list_views_share_token_list_methods() {
+        let dom = html::parse("<body class='first'></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                const tokens = document.body.classList;
+                const add = DOMTokenList.prototype.add;
+                add.call(tokens, "second", "third");
+                tokens.remove("second");
+                globalThis.observed = [tokens instanceof DOMTokenList,
+                    tokens.add === add, tokens.length, tokens.value,
+                    tokens.contains("third"), Array.from(tokens).join(",")].join("/");
+            "#,
+            )],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true/true/2/first third/true/first,third"
+        );
+    }
+
+    #[test]
+    fn inline_and_computed_styles_share_css_declaration_methods() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"
+                const node = document.body;
+                const style = node.style;
+                style.setProperty("background-color","red");
+                const computed = getComputedStyle(node);
+                const get = CSSStyleDeclaration.prototype.getPropertyValue;
+                let locked = false;
+                try { computed.removeProperty("color"); } catch (e) { locked = e.name === 'NoModificationAllowedError'; }
+                globalThis.observed = [style instanceof CSSStyleDeclaration,
+                    computed instanceof CSSStyleDeclaration,
+                    style.getPropertyValue === get, computed.getPropertyValue === get,
+                    get.call(style, "background-color"), get.call(computed, "display"),
+                    style.removeProperty("background-color"), locked].join("/");
+            "#,
+        )]);
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true/true/true/true/red/block/red/true"
+        );
+    }
+
+    #[test]
+    fn plugin_lists_match_browser_capabilities_and_consent_is_page_owned() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                globalThis.observed = [navigator.plugins instanceof PluginArray,
+                    navigator.plugins === navigator.plugins,
+                    navigator.plugins.length, navigator.plugins.item(0) === null,
+                    navigator.mimeTypes instanceof MimeTypeArray,
+                    navigator.mimeTypes.namedItem("application/pdf") === null,
+                    navigator.pdfViewerEnabled,
+                    typeof window.__tcfapi, typeof window.__cmp, typeof window.__uspapi,
+                    typeof window.__tcfapiLocator].join("/");
+            "#,
+            )],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true/true/0/true/true/true/false/undefined/undefined/undefined/undefined"
+        );
+    }
+
+    #[test]
+    fn navigator_interface_exposes_readonly_web_idl_attributes() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                const get = Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get;
+                let illegal = false;
+                try { new Navigator(); } catch (e) { illegal = e instanceof TypeError; }
+                globalThis.observed = [navigator instanceof Navigator,
+                    Navigator === window.Navigator,
+                    navigator.constructor === Navigator,
+                    get.call(navigator) === navigator.userAgent,
+                    typeof navigator.userAgent, navigator.languages[0] === navigator.language,
+                    typeof Navigator.prototype.sendBeacon, illegal].join("/");
+            "#,
+            )],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true/true/true/true/string/true/function/true"
+        );
+    }
+
+    #[test]
+    fn xhr_exposes_event_target_chain_and_prototype_methods() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                const xhr = new XMLHttpRequest();
+                const state = [];
+                const open = XMLHttpRequest.prototype.open;
+                XMLHttpRequest.prototype.open = function(method, url) {
+                    state.push(method); return open.call(this, method, url);
+                };
+                xhr.addEventListener("readystatechange", e => state.push(e.target.readyState));
+                xhr.upload.addEventListener("progress", e => state.push(e.type));
+                xhr.upload.dispatchEvent(new Event("progress"));
+                xhr.open("GET", "file");
+                globalThis.observed = [xhr instanceof XMLHttpRequest,
+                    XMLHttpRequest === window.XMLHttpRequest,
+                    xhr instanceof XMLHttpRequestEventTarget, xhr instanceof EventTarget,
+                    xhr.upload instanceof XMLHttpRequestUpload,
+                    xhr.upload instanceof XMLHttpRequestEventTarget,
+                    XMLHttpRequest.DONE, xhr.OPENED, state.join(",")].join("/");
+            "#,
+            )],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true/true/true/true/true/true/4/1/progress,GET,1"
+        );
+    }
+
+    #[test]
     fn element_click_dispatches_listener_and_respects_prevent_default() {
         let dom = html::parse(
             "<html><body><form id=\"f\"><button id=\"b\" name=\"go\" value=\"1\">Go</button></form></body></html>",
@@ -5214,6 +5897,453 @@ mod tests {
     }
 
     #[test]
+    fn live_id_document_lookup_tracks_insert_remove_reorder_attributes() {
+        let mut dom = html::parse("<body><main id='root'><p id='a'></p></main><template><span id='hidden'></span></template></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const lookup = id => document.getElementById(id);
+            const root = lookup("root"), first = lookup("a");
+            const el = document.createElement("span");
+            el.id = "a";
+            window.detached = lookup("a") === first && lookup("hidden") === null;
+            root.insertBefore(el, first);
+            window.inserted = lookup("a") === el;
+            root.appendChild(el);
+            window.reordered = lookup("a") === first;
+            el.setAttribute("id", "special:name 123");
+            window.literal = lookup("special:name 123") === el && el.id === "special:name 123";
+            first.id = "x";
+            window.renamed = lookup("x") === first && lookup("a") === null &&
+                first.getAttribute("id") === "x" && first.hasAttribute("ID");
+            first.remove();
+            window.removed = lookup("x") === null;
+            const frag = document.createDocumentFragment(), box = document.createElement("div");
+            box.appendChild(el);
+            frag.appendChild(box);
+            window.nested = frag.getElementById("special:name 123") === el;
+            window.moved = lookup("special:name 123") === null;
+            root.appendChild(frag);
+            window.reattached = lookup("special:name 123") === el;
+            window.inherited = document.getElementById === Document.prototype.getElementById;
+            setTimeout(() => {
+                window.committed = lookup("special:name 123") === el;
+                el.removeAttribute("id");
+                window.cleared = lookup("special:name 123") === null &&
+                    el.id === "" && !el.hasAttribute("id") && el.getAttribute("id") === null;
+            }, 0);
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        runtime.tick(&dom, 16);
+        let win = runtime.engine.vm().get_global("window");
+        let checks = ["detached", "inserted", "reordered", "literal", "renamed", "removed", "nested",
+            "moved", "reattached", "inherited", "committed", "cleared"];
+        let failures: Vec<_> = checks.iter().filter(|key| !win.get_property(key).to_boolean()).collect();
+        assert!(failures.is_empty(), "failed checks: {failures:?}");
+    }
+
+    #[test]
+    fn document_queries_handle_sparse_virtual_ids_and_interleaved_text() {
+        let mut dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        // Exercise the reserved -9999 wrapper sentinel without building a huge document.
+        runtime.next_virtual_id = -9996;
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const holder = document.createElement("section");
+            document.body.appendChild(holder);
+            for (let i=0; i<24; i++) holder.appendChild(document.createTextNode("t"));
+            const target = document.createElement("button");
+            target.id = "end";
+            holder.appendChild(target);
+            window.found = document.getElementById("end") === target;
+        "#)]);
+        assert!(runtime.engine.vm().get_global("window").get_property("found").to_boolean());
+        runtime.apply_mutations(&mut dom);
+        assert!(super::selector::find_first(&dom, "section > button#end").is_some());
+    }
+
+    #[test]
+    fn document_queries_share_prototypes_and_observe_pending_changes() {
+        let dom = html::parse("<body><div class='one two'></div><template><i id='child'></i></template></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const old = document.querySelector(".one");
+            const node = document.createElement("section");
+            node.id = "pending";
+            node.className = "two one three";
+            node.setAttribute("name", "form-field");
+            document.body.insertBefore(node, old);
+            const pair = document.getElementsByClassName("  one\ttwo ");
+            window.classes = pair.length === 2 && pair[0] === node && pair[1] === old;
+            old.className = "three";
+            window.changed = document.querySelectorAll(".one").length === 1 &&
+                document.getElementsByClassName("one two").length === 1 &&
+                document.getElementsByClassName("  ").length === 0;
+            window.selectors = document.querySelector('#pending') === node &&
+                document.querySelector(".three") === node && document.querySelector("section") === node;
+            window.collections = document.getElementsByName("form-field")[0] === node &&
+                document.getElementsByTagName("SECTION")[0] === node;
+            window.methods = ["getElementsByClassName", "querySelector", "querySelectorAll",
+                "getElementsByTagName", "createElement", "createTextNode"].every(
+                k => document[k] === Document.prototype[k] && !document.hasOwnProperty(k));
+            const fragment = document.querySelector("template").content;
+            window.scope = fragment.getElementById("pending") === null &&
+                fragment.getElementById("child").tagName === "I";
+            const shadow = node.attachShadow({mode: "open"});
+            const inner = document.createElement("span");
+            inner.id = "special:1 #2";
+            shadow.appendChild(inner);
+            window.isolated = shadow.getElementById(inner.id) === inner &&
+                document.getElementById(inner.id) === null;
+            document.body.textContent = "";
+            window.emptied = document.querySelector(".three") === null;
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        for key in ["classes", "changed", "selectors", "collections", "methods", "scope", "isolated", "emptied"] {
+            assert!(win.get_property(key).to_boolean(), "{key}");
+        }
+    }
+
+    #[test]
+    fn class_list_tracks_attribute_writes_across_dom_commits() {
+        let mut dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const field = document.createElement("input");
+               const tokens = field.classList;
+               field.setAttribute("class", "base");
+               tokens.add("first", "second");
+               window.initial = field.className === "base first second";
+               document.body.appendChild(field);
+               setTimeout(() => {
+                   field.className = "updated";
+                   tokens.add("active");
+                   window.current = tokens === field.classList &&
+                       field.getAttribute("class") === "updated active";
+                   field.removeAttribute("class");
+                   window.empty = !field.hasAttribute("class") && !tokens.contains("active");
+                   tokens.add("last");
+               }, 0);"#,
+        )]);
+        runtime.apply_mutations(&mut dom);
+        assert!(super::selector::find_first(&dom, "input.base.second").is_some());
+        runtime.tick(&dom, 16);
+        runtime.apply_mutations(&mut dom);
+        let win = runtime.engine.vm().get_global("window");
+        for key in ["initial", "current", "empty"] {
+            assert!(win.get_property(key).to_boolean(), "{key}");
+        }
+        assert!(super::selector::find_first(&dom, "input.last").is_some());
+    }
+
+    #[test]
+    fn attribute_lists_include_pending_changes_and_text_ranges_use_utf16() {
+        let dom = html::parse("<body><p title='old'>a😀z</p></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const p = document.querySelector("p");
+            p.setAttribute("title", "new");
+            p.setAttribute("lang", "de");
+            window.attrs = p.attributes.length === 2;
+            p.removeAttributeNode(p.attributes[0]);
+            window.removed = p.attributes.length === 1 && p.attributes[0].name === "lang";
+            const text = p.firstChild;
+            const selection = document.getSelection();
+            selection.collapse(text, 3);
+            selection.extend(text, 1);
+            const range = selection.getRangeAt(0);
+            window.rangeOK = selection === window.getSelection() && range.startOffset === 1 &&
+                range.endOffset === 3 && selection.toString() === "😀";
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        for key in ["attrs", "removed", "rangeOK"] {
+            assert!(win.get_property(key).to_boolean(), "{key}");
+        }
+    }
+
+    #[test]
+    fn element_queries_only_include_own_descendants() {
+        let dom = html::parse("<main><span class='a b'></span><div><span class='b'></span></div></main><span class='a b'></span>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const main = document.querySelector("main");
+               const detached = document.createElement("div");
+               const child = document.createElement("span");
+               detached.appendChild(child);
+               window.scoped = detached.getElementsByTagName("*").length === 1 &&
+                   detached.getElementsByTagName("span")[0] === child &&
+                   main.getElementsByTagName("SPAN").length === 2 &&
+                   main.getElementsByClassName("a b").length === 1 &&
+                   main.querySelectorAll("div > span.b").length === 1;"#,
+        )]);
+        assert!(runtime.engine.vm().get_global("window").get_property("scoped").to_boolean());
+    }
+
+    #[test]
+    fn temporary_document_feature_detection_preserves_the_active_page() {
+        let mut dom = html::parse("<body><main><input></main></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const separate = document.implementation.createHTMLDocument("Feature test");
+               separate.body.innerHTML = "<form></form><form></form>";
+               const div = separate.createElement("div");
+               separate.head.appendChild(div);
+               window.isolated = separate.title === "Feature test" &&
+                   separate !== document && separate.defaultView === null &&
+                   separate.body.childNodes.length === 2 &&
+                   separate.body.firstChild.ownerDocument === separate &&
+                   separate.head.lastChild === div &&
+                   separate.querySelectorAll("form").length === 2 &&
+                   document.querySelectorAll("form").length === 0;"#,
+        )]);
+        assert!(runtime.engine.vm().get_global("window").get_property("isolated").to_boolean());
+        runtime.apply_mutations(&mut dom);
+        assert!(super::selector::find_first(&dom, "main > input").is_some());
+    }
+
+    #[test]
+    fn html_parser_returns_an_inert_document_and_allows_node_adoption() {
+        let mut dom = html::parse("<html><body><main></main></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const main = document.querySelector('main');
+               const parsed = new DOMParser().parseFromString(
+                  '<ul><li class="label">Hello</li></ul>', 'text/html');
+               globalThis.separate = parsed !== document &&
+                  parsed.querySelector('main') === null &&
+                  parsed.querySelector('li').firstChild.data === 'Hello' &&
+                  document.querySelector('li') === null;
+               main.replaceChildren(...parsed.body.childNodes);"#,
+        )]);
+        assert!(runtime.engine.vm().get_global("window").get_property("separate").to_boolean());
+        runtime.apply_mutations(&mut dom);
+        let li = super::selector::find_first(&dom, "main > ul > li.label").unwrap();
+        assert_eq!(dom.text_content(li), "Hello");
+    }
+
+    #[test]
+    fn keyboard_targets_focused_virtual_node_until_blur() {
+        let mut dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const input = document.createElement("textarea");
+               document.body.appendChild(input);
+               input.addEventListener("focus", () => { window.focused = true; });
+               input.addEventListener("keydown", e => {
+                   window.pressed = e.target === input && document.activeElement === input &&
+                       e.key === "h" && e.keyCode === 72;
+                   input.blur();
+                   e.preventDefault();
+               });
+               input.focus();"#,
+        )]);
+        runtime.apply_mutations(&mut dom);
+        assert!(runtime.engine.get_global("window").get_property("focused").to_boolean());
+        let target = runtime.keyboard_target(&dom).unwrap();
+        assert_eq!(Some(target), super::selector::find_first(&dom, "textarea"));
+        let key = super::EventData::Keyboard {
+            key: String::from("h"), code: String::from("KeyH"),
+            key_code: 72, which: 72, char_code: 0,
+            ctrl_key: false, alt_key: false, shift_key: false, meta_key: false,
+            repeat: false, is_composing: false,
+        };
+        assert!(!runtime.dispatch_event(&dom, target, "keydown", &key));
+        assert!(runtime.engine.get_global("window").get_property("pressed").to_boolean());
+        assert_eq!(runtime.keyboard_target(&dom), dom.find_body());
+    }
+
+    #[test]
+    fn move_and_remove_update_live_collections_before_commit() {
+        let mut dom = html::parse("<html><body><main><i></i>text<b></b></main><div></div></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const main = document.querySelector("main");
+               const div = document.querySelector("div");
+               const nodes = main.childNodes, elems = main.children;
+               const first = main.firstChild;
+               main.insertBefore(first, first);
+               window.unchanged = first === main.firstChild && nodes.length === 3;
+               const end = document.createElement('span');
+               div.appendChild(end);
+               for (let i = 0; i < 6 && main.firstChild; i++) {
+                   div.insertBefore(main.firstChild, end);
+               }
+               window.moved = nodes.length === 0 && elems.length === 0 &&
+                   main.firstChild === null && main.lastChild === null &&
+                   div.childNodes.length === 4 && div.children.length === 3 &&
+                   first.parentNode === div && first.nextSibling.nodeType === 3 &&
+                   first.nextElementSibling === div.children[1];
+               first.remove();
+               end.remove();
+               window.removed = first.parentNode === null && first.nextSibling === null &&
+                   div.childNodes.length === 2 && div.childElementCount === 1 &&
+                   div.firstChild.previousSibling === null &&
+                   div.lastChild.nextSibling === null && div.lastChild.previousElementSibling === null;"#,
+        )]);
+        for status in ["unchanged", "moved", "removed"] {
+            assert!(runtime.engine.vm().get_global("window").get_property(status).to_boolean(), "{status}");
+        }
+        runtime.apply_mutations(&mut dom);
+        let source = super::selector::find_first(&dom, "main").unwrap();
+        let target = super::selector::find_first(&dom, "div").unwrap();
+        assert!(dom.nodes[source].children.is_empty());
+        assert_eq!(dom.nodes[target].children.len(), 2);
+        assert_eq!(dom.text_content(target), "text");
+    }
+
+    #[test]
+    fn legacy_classic_scripts_are_excluded_from_the_module_capable_loader() {
+        let dom = html::parse(r#"<body>
+            <script noModule="" defer src="old.js"></script>
+            <script nomodule="false">throw Error()</script>
+            <script id="active" src="main.js"></script>
+            <script nomodule type="module">void 0</script>
+        </body>"#);
+        let entries = JsRuntime::collect_script_entries(&dom);
+        assert!(matches!(entries.as_slice(), [
+            super::ScriptEntry::External { src, mode: super::ScriptMode::Blocking },
+            super::ScriptEntry::Inline { mode: super::ScriptMode::Module, .. }
+        ] if src == "main.js"));
+        let mut runtime = JsRuntime::new();
+        runtime.execute_indexed_sources(
+            &dom, "https://example.test/",
+            &[String::from("window.active = document.currentScript === document.querySelector('#active');")],
+            super::ScriptExecutionLimits::default(), &[Some(0)],
+        );
+        assert!(runtime.engine.vm().get_global("window").get_property("active").to_boolean());
+    }
+
+    #[test]
+    fn script_no_module_is_a_reflected_boolean() {
+        let dom = html::parse(r#"<body><script nomodule="false"></script></body>"#);
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const s = document.querySelector('script');
+            window.present = s.noModule === true;
+            s.noModule = false;
+            window.removed = !s.hasAttribute('nomodule') && s.noModule === false;
+            const d = document.createElement('script');
+            window.detected = 'noModule' in d && d.noModule === false;
+            d.noModule = true;
+            window.added = d.getAttribute('nomodule') === '' && d.noModule;
+        "#)]);
+        let window = runtime.engine.vm().get_global("window");
+        for key in ["present", "removed", "detected", "added"] {
+            assert!(window.get_property(key).to_boolean(), "{key}");
+        }
+    }
+
+    #[test]
+    fn current_script_tracks_the_fetched_node_and_resets_after_execution() {
+        let dom = html::parse(r#"<html><body>
+            <script type="application/json">{}</script>
+            <script src="first.js"></script><script async id="second" src="/second.js"></script>
+            <script type="module">void 0</script></body></html>"#);
+        let mut runtime = JsRuntime::new();
+        runtime.execute_indexed_sources(
+            &dom,
+            "https://example.test/a/page",
+            &[String::from("window.activeScript = document.currentScript; window.absSrc = document.currentScript.src; window.same = document.currentScript === document.querySelector('#second');"),
+              String::from("window.isModule = document.currentScript === null")],
+            super::ScriptExecutionLimits::default(), &[Some(1), Some(2)]);
+        let window = runtime.engine.vm().get_global("window");
+        assert_eq!(window.get_property("absSrc").to_js_string(), "https://example.test/second.js");
+        assert!(window.get_property("same").to_boolean());
+        assert!(window.get_property("isModule").to_boolean());
+        assert!(runtime.eval_with_dom("document.currentScript === null", &dom).to_boolean());
+    }
+
+    #[test]
+    fn only_the_last_replacement_in_a_script_turn_is_visible() {
+        let mut dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const title = document.createElement('span');
+               title.appendChild(document.createTextNode('old'));
+               title.textContent = 'new';
+               const row = document.createElement('div');
+               row.classList.add('line', 'active', 'old');
+               row.classList.remove('old', 'missing');
+               document.body.appendChild(row);
+               row.replaceChildren(document.createTextNode('a'));
+               row.replaceChildren(document.createTextNode('b'));
+               row.replaceChildren(title);"#,
+        )]);
+        runtime.apply_mutations(&mut dom);
+        let row = super::selector::find_first(&dom, "div.line.active").unwrap();
+        assert_eq!(dom.text_content(row), "new");
+        assert_eq!(dom.nodes[row].children.len(), 1);
+        assert!(super::selector::find_first(&dom, "div.old").is_none());
+    }
+
+    #[test]
+    fn script_created_element_keeps_identity_and_events_after_commit() {
+        let mut dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"const field = document.createElement('input');
+               field.id = 'new-entry';
+               field.customData = {hits:0};
+               field.addEventListener('keydown', function(ev) {
+                  if (ev.target === field && ev.key === 'Enter') this.customData.hits++;
+               });
+               document.body.appendChild(field);"#,
+        )]);
+        runtime.apply_mutations(&mut dom);
+        let result = runtime.eval_with_dom(
+            r#"const again = document.querySelector('#new-entry');
+               again.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter'}));
+               again === field && field.customData.hits === 1"#, &dom);
+        assert!(result.to_boolean());
+    }
+
+    #[test]
+    fn router_fragment_replace_preserves_the_document() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/a/?q=1",
+            &[String::from(
+                r#"location.replace('https://example.test/a/?q=1#/active');
+                    globalThis.__route = location.hash + ' ' + document.URL;"#,
+            )],
+        );
+        let window = runtime.engine.vm().get_global("window");
+        assert_eq!(window.get_property("__route").to_js_string(),
+                   "#/active https://example.test/a/?q=1#/active");
+        assert!(runtime.pending_navigation_requests.is_empty());
+    }
+
+    #[test]
+    fn router_changes_dispatch_hashchange_after_the_script() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/a/?q=1",
+            &[String::from(
+                r#"window.events = [];
+                   window.onhashchange = e => window.events.push(e.newURL);
+                   window.addEventListener("hashchange", e => window.events.push(e.oldURL));
+                   location.hash = 'one';
+                   location.hash = '#one';
+                   location.href = '#two';
+                   location.hash = '';
+                   window.immediate = location.href + ':' + window.events.length;"#,
+            )],
+        );
+        let window = runtime.engine.vm().get_global("window");
+        assert_eq!(window.get_property("immediate").to_js_string(), "https://example.test/a/?q=1:0");
+        assert_eq!(runtime.tick(&dom, 16), 3);
+        assert_eq!(window.get_property("events").to_js_string(), concat!(
+            "https://example.test/a/?q=1#one,https://example.test/a/?q=1,",
+            "https://example.test/a/?q=1#two,https://example.test/a/?q=1#one,",
+            "https://example.test/a/?q=1,https://example.test/a/?q=1#two"
+        ));
+        assert!(runtime.pending_navigation_requests.is_empty());
+    }
+
+    #[test]
     fn iframe_src_assignment_fires_load_and_keeps_frame_context() {
         let dom = html::parse("<html><body></body></html>");
         let mut runtime = JsRuntime::new();
@@ -5243,13 +6373,21 @@ mod tests {
                         frame.contentWindow.document === frame.contentDocument &&
                         typeof frame.contentDocument.querySelector === 'function' &&
                         typeof frame.contentWindow.requestAnimationFrame === 'function';
+                    const doc = frame.contentDocument;
                     globalThis.__iframe_query_ok =
-                        !!frame.contentDocument.querySelector('.new-todo');
+                        doc.querySelector('.new-todo') === null &&
+                        doc.querySelectorAll('.new-todo').length === 0 &&
+                        doc.getElementById('unknown') === null &&
+                        typeof frame.contentWindow.startTest === 'undefined';
                     const child = frame.contentDocument.createElement('section');
                     child.setAttribute('id', 'inside-frame');
                     child.setAttribute('class', 'todo active');
                     child.appendChild(frame.contentDocument.createTextNode('ready'));
                     frame.contentDocument.body.appendChild(child);
+                    globalThis.__iframe_query_ok = globalThis.__iframe_query_ok &&
+                        doc.querySelector('body > section.todo') === child &&
+                        doc.querySelectorAll('.todo').length === 1 &&
+                        doc.getElementById('inside-frame') === child;
                     globalThis.__iframe_first_child_ok =
                         frame.contentDocument.body.firstChild === child;
                     globalThis.__iframe_parent_ok =
@@ -5274,7 +6412,7 @@ mod tests {
                         globalThis.__iframe_fragment_ok;
                 };
                 document.body.appendChild(frame);
-                frame.src = 'resources/warmup/index.html';
+                frame.src = 'about:blank#local';
                 globalThis.__iframe_src = frame.src;
 
                 const frame2 = document.createElement('iframe');
@@ -5283,11 +6421,13 @@ mod tests {
                     globalThis.__iframe_setattr_src = frame2.src;
                 });
                 document.body.appendChild(frame2);
-                frame2.setAttribute('src', 'resources/set-attribute/index.html');
+                frame2.setAttribute('src', 'about:blank#attribute');
 
                 const frame3 = document.createElement('iframe');
                 frame3.addEventListener('load', () => {
-                    globalThis.__iframe_srcdoc_loaded = 1;
+                    const paragraph = frame3.contentDocument.querySelector('p');
+                    globalThis.__iframe_srcdoc_loaded =
+                        paragraph && paragraph.firstChild.data === 'inline' ? 1 : 0;
                     globalThis.__iframe_srcdoc = frame3.srcdoc;
                 });
                 document.body.appendChild(frame3);
@@ -5354,7 +6494,7 @@ mod tests {
         ));
         assert_eq!(
             window.get_property("__iframe_src").to_js_string(),
-            "resources/warmup/index.html"
+            "about:blank#local"
         );
         assert_eq!(
             window.get_property("__iframe_setattr_loaded").to_number() as i32,
@@ -5362,7 +6502,7 @@ mod tests {
         );
         assert_eq!(
             window.get_property("__iframe_setattr_src").to_js_string(),
-            "resources/set-attribute/index.html"
+            "about:blank#attribute"
         );
         assert_eq!(
             window.get_property("__iframe_srcdoc_loaded").to_number() as i32,
@@ -5375,7 +6515,7 @@ mod tests {
     }
 
     #[test]
-    fn speedometer_perf_dashboard_iframe_chain_reaches_score_callback() {
+    fn local_iframe_runner_dispatches_events_and_records_raf_callbacks() {
         let dom = html::parse("<html><body></body></html>");
         let mut runtime = JsRuntime::new();
         runtime.execute_script_sources(
@@ -5545,7 +6685,22 @@ mod tests {
                                 await suite.prepare(this._page);
                                 resolve();
                             };
-                            frame.src = `resources/${suite.url}`;
+                            // The test owns its local page and handlers. The
+                            // engine must not supply app-specific functions.
+                            frame.srcdoc = '<section id="app-is-ready"><canvas></canvas></section>';
+                            const w = frame.contentWindow;
+                            const section = w.document.querySelector('section');
+                            const canvas = section.querySelector('canvas');
+                            w.startTest = () => {
+                                globalThis.__keys = 0;
+                                globalThis.__moves = 0;
+                                section.addEventListener('keydown', () => ++globalThis.__keys);
+                                section.addEventListener('mousemove', () => ++globalThis.__moves);
+                            };
+                            w.serviceRAF = () => { canvas.value = globalThis.__keys; };
+                            w.openCharts = () => { section.className = 'open'; };
+                            w.getChartPane = () => section;
+                            w.getChartCanvas = () => canvas;
                         });
                     }
                     async _runTestAndRecordResults(suite, test) {
@@ -5598,7 +6753,6 @@ mod tests {
 
                 const suite = {
                     name: 'Perf-Dashboard',
-                    url: 'perf.webkit.org/public/v3/#/charts/',
                     async prepare(page) {
                         await page.waitForElement('#app-is-ready');
                         page.call('startTest');
@@ -5686,6 +6840,8 @@ mod tests {
             "",
             "speedometer mini-run threw an error"
         );
+        assert_eq!(window.get_property("__keys").to_number() as i32, 20);
+        assert_eq!(window.get_property("__moves").to_number() as i32, 4);
         assert_eq!(
             window.get_property("__speedometer_will").to_number() as i32,
             3
@@ -5990,6 +7146,9 @@ fn native_clear_timeout(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let id = args.first().map(|v| v.to_number() as u32).unwrap_or(0);
     if let Some(bridge) = get_bridge(vm) {
         bridge.timers.retain(|t| t.id != id);
+        if id > 0 && id < bridge.next_timer_id && !bridge.cancelled_timers.contains(&id) {
+            bridge.cancelled_timers.push(id);
+        }
     }
     JsValue::Undefined
 }
@@ -6036,34 +7195,19 @@ fn interpolate_keyframe(kf: &KeyframeSet, t: i32) -> Vec<crate::css::Declaration
         return Vec::new();
     }
 
-    let t_pct = t / 10; // map 0–1000 → 0–100
-
-    // Find the two surrounding stops (stops are sorted by offset 0–100).
-    let mut prev_idx = 0usize;
-    let mut next_idx = 0usize;
-    for (i, stop) in kf.stops.iter().enumerate() {
-        if stop.offset <= t_pct {
-            prev_idx = i;
-        }
+    // Keep per-mille precision. Rounding to whole percentages visibly
+    // stutters on long animations, especially for pixel translations.
+    let next = kf.stops.partition_point(|stop| stop.offset * 10 < t);
+    if next == 0 || next == kf.stops.len() {
+        return kf.stops[next.min(kf.stops.len() - 1)].declarations.clone();
     }
-    next_idx = prev_idx;
-    for (i, stop) in kf.stops.iter().enumerate() {
-        if stop.offset >= t_pct {
-            next_idx = i;
-            break;
-        }
+    let prev = &kf.stops[next - 1];
+    let next = &kf.stops[next];
+    if next.offset * 10 == t {
+        return next.declarations.clone();
     }
-
-    let prev = &kf.stops[prev_idx];
-    let next = &kf.stops[next_idx];
-
-    if prev_idx == next_idx {
-        return prev.declarations.clone();
-    }
-
-    // Local t within the segment [prev.offset, next.offset].
-    let seg_len = (next.offset - prev.offset).max(1);
-    let seg_t = ((t_pct - prev.offset) * 1000 / seg_len).clamp(0, 1000);
+    let span = ((next.offset - prev.offset) * 10).max(1);
+    let seg_t = ((t - prev.offset * 10) * 1000 / span).clamp(0, 1000);
 
     let mut result = Vec::new();
     for next_decl in &next.declarations {
@@ -6121,7 +7265,7 @@ fn interpolate_decl(
 /// Linear interpolation for i32 fixed-point values.
 #[inline]
 fn lerp_i32(a: i32, b: i32, t: i32) -> i32 {
-    a + (((b - a) as i64 * t as i64) / 1000) as i32
+    (i64::from(a) + (i64::from(b) - i64::from(a)) * i64::from(t) / 1000) as i32
 }
 
 /// Per-channel linear interpolation for packed ARGB colors.

@@ -198,6 +198,7 @@ static void usage(void) {
             "KDRV kernel driver\n"
         "               [--exports-symbol NAME]          "
             "(default: DRIVER_EXPORTS)\n"
+        "               [--relative-exports]             KDRV v2 PIC with --emit-relocs\n"
     );
     exit(1);
 }
@@ -237,16 +238,20 @@ int main(int argc, char **argv) {
             usage();
         }
         const char *exports_sym = "DRIVER_EXPORTS";
+        int relative_exports = 0;
         int i = 4;
         while (i < argc) {
             if (strcmp(argv[i], "--exports-symbol") == 0 && i + 1 < argc) {
                 exports_sym = argv[i + 1];
                 i += 2;
-            } else {
+            } else if (strcmp(argv[i], "--relative-exports") == 0) {
+                relative_exports = 1;
                 i++;
+            } else {
+                usage();
             }
         }
-        return do_kdrv(argv[2], argv[3], exports_sym);
+        return do_kdrv(argv[2], argv[3], exports_sym, relative_exports);
 
     } else {
         fprintf(stderr, "anyelf: unknown command '%s'\n", argv[1]);

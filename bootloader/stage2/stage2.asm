@@ -95,6 +95,11 @@ stage2_entry:
     ; Step 4: Set VESA VBE graphical mode (must be in real mode)
     call setup_vesa
 
+    ; Some option ROMs (including the ATI RV100 VGA BIOS) restore 64 KiB
+    ; segment limits in INT 10h. Re-establish flat DS/ES before loading
+    ; the exFAT kernel and configuration above the real-mode window.
+    call enter_unreal_mode
+
     SERIAL_OUT '5'           ; Step 5: load files
 
     ; Detect CD-ROM vs HDD via INT 13h AH=48h

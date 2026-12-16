@@ -1,12 +1,132 @@
 // Selector matching
 // ---------------------------------------------------------------------------
 
+// Only live during one pass over an immutable DOM, selector tree and event
+// state. No entry survives a mutation, a focus change or a new stylesheet.
+struct SelectorContext<'a> {
+    state: &'a SelectorState,
+    positions: Vec<ElementPosition>,
+    chains: Vec<core::cell::Cell<(usize, NodeId, bool)>>,
+}
+
+#[derive(Clone, Copy)]
+struct ElementPosition {
+    previous: NodeId,
+    index: u32,
+    total: u32,
+}
+
+impl<'a> SelectorContext<'a> {
+    fn new(
+        dom: &Dom,
+        state: &'a SelectorState,
+        flags: &AttrRecalcFeatures,
+        budgeted: bool,
+    ) -> Self {
+        let mut positions = Vec::new();
+        // Keep initial, budgeted layout proportional to the resolved prefix.
+        // Never number only part of a sibling list for :nth-last-child.
+        if flags.needs_positions && !budgeted && dom.nodes.len() >= 32 {
+            let empty = ElementPosition {
+                previous: usize::MAX,
+                index: 0,
+                total: 0,
+            };
+            positions.resize(dom.nodes.len(), empty);
+            for (parent, node) in dom.nodes.iter().enumerate() {
+                let mut previous = usize::MAX;
+                let mut index = 0;
+                for &child in &node.children {
+                    if dom.nodes[child].parent == Some(parent) && dom.tag(child).is_some() {
+                        index += 1;
+                        positions[child] = ElementPosition {
+                            previous,
+                            index,
+                            total: 0,
+                        };
+                        previous = child;
+                    }
+                }
+                for &child in &node.children {
+                    positions[child].total = index;
+                }
+            }
+        }
+        let chains = if flags.needs_chain && dom.nodes.len() >= 32 {
+            let count = dom.nodes.len().min(1024).next_power_of_two();
+            vec![core::cell::Cell::new((0, 0, false)); count]
+        } else {
+            Vec::new()
+        };
+        Self {
+            state,
+            positions,
+            chains,
+        }
+    }
+
+    fn previous(&self, dom: &Dom, node: NodeId) -> Option<NodeId> {
+        if let Some(pos) = self.positions.get(node) {
+            (pos.previous != usize::MAX).then_some(pos.previous)
+        } else {
+            preceding_element_sibling(dom, node)
+        }
+    }
+
+    /// Memoize inclusive prefixes, not just individual matches. For A ~ B
+    /// the search at the next B can reuse the answer for all earlier siblings.
+    /// For A B the same applies to the ancestor path shared by descendants.
+    fn any_predecessor(
+        &self,
+        dom: &Dom,
+        subject: NodeId,
+        selector: &Selector,
+        ancestors: bool,
+    ) -> bool {
+        let previous = |id: usize| {
+            if ancestors {
+                dom.nodes.get(id).and_then(|n| n.parent)
+            } else {
+                self.previous(dom, id)
+            }
+        };
+        let Some(start) = previous(subject) else {
+            return false;
+        };
+        // Nested selector objects are immovable throughout resolution and
+        // each belongs to one combinator. A collision is always a miss.
+        let key = selector as *const Selector as usize;
+        let mask = self.chains.len().saturating_sub(1);
+        let slot = |id: usize| self.chains.get(((key >> 4) ^ (key >> 14) ^ id) & mask);
+        let mut cur = start;
+        let found = loop {
+            if let Some(entry) = slot(cur) {
+                let (s, n, matched) = entry.get();
+                if s == key && n == cur {
+                    break matched;
+                }
+            }
+            if selector_matches_base(selector, dom, cur, self) {
+                break true;
+            }
+            let Some(next) = previous(cur) else {
+                break false;
+            };
+            cur = next;
+        };
+        if let Some(entry) = slot(start) {
+            entry.set((key, start, found));
+        }
+        found
+    }
+}
+
 /// Check if a CSS selector matches a DOM element node.
 fn selector_matches(
     selector: &Selector,
     dom: &Dom,
     node_id: NodeId,
-    selector_state: &SelectorState,
+    selector_state: &SelectorContext,
 ) -> bool {
     // Skip selectors that target ::before/::after — those are handled separately.
     if selector.pseudo_element().is_some() {
@@ -21,7 +141,7 @@ fn selector_matches_base(
     selector: &Selector,
     dom: &Dom,
     node_id: NodeId,
-    selector_state: &SelectorState,
+    selector_state: &SelectorContext,
 ) -> bool {
     // Bounds check to prevent crashes from corrupted node indices.
     if node_id >= dom.nodes.len() {
@@ -36,17 +156,7 @@ fn selector_matches_base(
             if !simple_matches(leaf, dom, node_id, selector_state) {
                 return false;
             }
-            let mut cur = dom.nodes[node_id].parent;
-            while let Some(pid) = cur {
-                if pid >= dom.nodes.len() {
-                    break;
-                }
-                if selector_matches_base(ancestor_sel, dom, pid, selector_state) {
-                    return true;
-                }
-                cur = dom.nodes[pid].parent;
-            }
-            false
+            selector_state.any_predecessor(dom, node_id, ancestor_sel, true)
         }
         Selector::Child(parent_sel, leaf) => {
             if !simple_matches(leaf, dom, node_id, selector_state) {
@@ -66,7 +176,7 @@ fn selector_matches_base(
                 return false;
             }
             // Find preceding sibling element
-            if let Some(sib) = preceding_element_sibling(dom, node_id) {
+            if let Some(sib) = selector_state.previous(dom, node_id) {
                 selector_matches_base(prev_sel, dom, sib, selector_state)
             } else {
                 false
@@ -76,15 +186,7 @@ fn selector_matches_base(
             if !simple_matches(leaf, dom, node_id, selector_state) {
                 return false;
             }
-            // Check all preceding sibling elements
-            let mut sib = preceding_element_sibling(dom, node_id);
-            while let Some(sid) = sib {
-                if selector_matches_base(prev_sel, dom, sid, selector_state) {
-                    return true;
-                }
-                sib = preceding_element_sibling(dom, sid);
-            }
-            false
+            selector_state.any_predecessor(dom, node_id, prev_sel, false)
         }
     }
 }
@@ -107,7 +209,7 @@ fn simple_matches(
     sel: &SimpleSelector,
     dom: &Dom,
     node_id: NodeId,
-    selector_state: &SelectorState,
+    selector_state: &SelectorContext,
 ) -> bool {
     if node_id >= dom.nodes.len() {
         return false;
@@ -115,7 +217,7 @@ fn simple_matches(
     let node = &dom.nodes[node_id];
     let (tag, attrs) = match &node.node_type {
         NodeType::Element { tag, attrs } => (tag, attrs),
-        NodeType::Text(_) => return false,
+        NodeType::Text(_) | NodeType::Comment(_) => return false,
     };
 
     // Tag check.
@@ -244,7 +346,7 @@ fn pseudo_class_matches(
     pc: &PseudoClass,
     dom: &Dom,
     node_id: NodeId,
-    selector_state: &SelectorState,
+    selector_state: &SelectorContext,
 ) -> bool {
     match pc {
         PseudoClass::Root => {
@@ -275,6 +377,9 @@ fn pseudo_class_matches(
             }
         }
         PseudoClass::NthChild(n) => {
+            if let Some(pos) = selector_state.positions.get(node_id) {
+                return pos.index != 0 && *n > 0 && pos.index == *n as u32;
+            }
             if let Some(pid) = dom.nodes[node_id].parent {
                 let children = &dom.nodes[pid].children;
                 let mut count = 0i32;
@@ -290,6 +395,9 @@ fn pseudo_class_matches(
             false
         }
         PseudoClass::NthLastChild(n) => {
+            if let Some(pos) = selector_state.positions.get(node_id) {
+                return pos.index != 0 && *n > 0 && pos.total + 1 - pos.index == *n as u32;
+            }
             if let Some(pid) = dom.nodes[node_id].parent {
                 let children = &dom.nodes[pid].children;
                 let mut count = 0i32;
@@ -360,10 +468,10 @@ fn pseudo_class_matches(
             .any(|sel| simple_selector_matches(sel, dom, node_id, selector_state)),
         // :has() — matches if any descendant matches the inner selector.
         PseudoClass::Has(sel) => subtree_has_match(dom, node_id, sel, selector_state),
-        PseudoClass::FocusVisible => selector_state.focus_visible_node == Some(node_id),
+        PseudoClass::FocusVisible => selector_state.state.focus_visible_node == Some(node_id),
         PseudoClass::FocusWithin => {
-            selector_state.focused_node == Some(node_id)
-                || has_descendant_node(dom, node_id, selector_state.focused_node)
+            selector_state.state.focused_node == Some(node_id)
+                || has_descendant_node(dom, node_id, selector_state.state.focused_node)
         }
         // :placeholder-shown — check if input has no value.
         PseudoClass::PlaceholderShown => {
@@ -377,14 +485,14 @@ fn pseudo_class_matches(
             }
         }
         PseudoClass::Hover => {
-            selector_state.hovered_node == Some(node_id)
-                || has_descendant_node(dom, node_id, selector_state.hovered_node)
+            selector_state.state.hovered_node == Some(node_id)
+                || has_descendant_node(dom, node_id, selector_state.state.hovered_node)
         }
         PseudoClass::Active => {
-            selector_state.active_node == Some(node_id)
-                || has_descendant_node(dom, node_id, selector_state.active_node)
+            selector_state.state.active_node == Some(node_id)
+                || has_descendant_node(dom, node_id, selector_state.state.active_node)
         }
-        PseudoClass::Focus => selector_state.focused_node == Some(node_id),
+        PseudoClass::Focus => selector_state.state.focused_node == Some(node_id),
         // Browsers restrict :visited matching for privacy; until we have a
         // history model, treat it as not matched.
         PseudoClass::Visited => false,
@@ -564,7 +672,7 @@ fn simple_selector_matches(
     sel: &SimpleSelector,
     dom: &Dom,
     node_id: NodeId,
-    selector_state: &SelectorState,
+    selector_state: &SelectorContext,
 ) -> bool {
     if let Some(tag) = sel.tag {
         if dom.tag(node_id) != Some(tag) {
@@ -671,7 +779,7 @@ fn subtree_has_match(
     dom: &Dom,
     root_id: NodeId,
     sel: &SimpleSelector,
-    selector_state: &SelectorState,
+    selector_state: &SelectorContext,
 ) -> bool {
     let children = &dom.nodes[root_id].children;
     for &child in children {
@@ -691,13 +799,7 @@ fn has_descendant_node(dom: &Dom, root_id: NodeId, target: Option<NodeId>) -> bo
     let Some(target_id) = target else {
         return false;
     };
-    let children = &dom.nodes[root_id].children;
-    for &child in children {
-        if child == target_id || has_descendant_node(dom, child, Some(target_id)) {
-            return true;
-        }
-    }
-    false
+    target_id != root_id && is_ancestor_or_self(dom, root_id, target_id)
 }
 
 fn element_has_attr(dom: &Dom, node_id: NodeId, name: &str) -> bool {

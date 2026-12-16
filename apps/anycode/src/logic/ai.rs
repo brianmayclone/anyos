@@ -400,6 +400,11 @@ impl AiClient {
 
     fn send_openai_request(&self, system_override: Option<&str>) -> Result<String, String> {
         let body = self.build_openai_body(system_override);
+        if self.config.api_url() == self.config.provider.api_url() {
+            let client = libai::Profile::new(libai::Provider::OpenAI, &self.config.model, 443, false)
+                .map_err(String::from)?;
+            return client.send_json(&self.config.api_key, &body).map_err(String::from);
+        }
         let headers = format!("Authorization: Bearer {}\r\n", self.config.api_key);
 
         let response = libhttp_client::post_with_headers(
@@ -515,6 +520,11 @@ impl AiClient {
 
     fn send_anthropic_request(&self, system_override: Option<&str>) -> Result<String, String> {
         let body = self.build_anthropic_body(system_override);
+        if self.config.api_url() == self.config.provider.api_url() {
+            let client = libai::Profile::new(libai::Provider::Claude, &self.config.model, 443, false)
+                .map_err(String::from)?;
+            return client.send_json(&self.config.api_key, &body).map_err(String::from);
+        }
         let headers = format!(
             "x-api-key: {}\r\nanthropic-version: 2023-06-01\r\n",
             self.config.api_key

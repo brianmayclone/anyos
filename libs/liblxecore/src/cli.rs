@@ -42,17 +42,14 @@ macro_rules! log_fatal {
 pub fn run_cli(raw: &str) {
     let mut config = LxeConfig::load();
     let mut verbose = false;
-    let argv: Vec<&str> = raw
-        .split_ascii_whitespace()
-        .filter(|arg| {
-            if *arg == "--verbose" || *arg == "-v" {
-                verbose = true;
-                false
-            } else {
-                true
-            }
-        })
-        .collect();
+    // Only consume LXE options before the command. In particular,
+    // `lxe run /usr/bin/gcc -v` must pass -v to the Linux process.
+    let mut args = raw.split_ascii_whitespace().peekable();
+    while matches!(args.peek(), Some(&"--verbose" | &"-v")) {
+        verbose = true;
+        args.next();
+    }
+    let argv: Vec<&str> = args.collect();
 
     match argv.first().copied() {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
@@ -60,6 +57,17 @@ pub fn run_cli(raw: &str) {
         Some("init") => init(&mut config, true, verbose),
         Some("repair") => repair(&mut config),
         Some("run") => run(&mut config, &argv[1..]),
+        Some("gui") if argv.len() > 1 => {
+            let args = alloc::format!("lxegui {}", join_args(&argv[1..]));
+            if args.len() > 255 {
+                log_error!("lxe gui: argument list too long");
+                return;
+            }
+            let child = process::spawn("/System/bin/lxegui", &args);
+            if child == u32::MAX || process::waitpid(child) != 0 {
+                log_error!("lxe gui: application failed");
+            }
+        }
         Some("shell") => shell(&mut config, &argv[1..]),
         Some("pkg") => pkg(&mut config, &argv[1..], verbose),
         Some("apt") => apt(&mut config, &argv[1..], verbose),
@@ -79,6 +87,7 @@ fn usage() {
     println!("  lxe [--verbose] init");
     println!("  lxe [--verbose] repair");
     println!("  lxe [--verbose] run <linux-elf64> [args...]");
+    println!("  lxe gui <absolute-linux-path> [args...]  (single-window X11 subset)");
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
     println!("  lxe [--verbose] apt install <package> [package...]");
@@ -203,6 +212,7 @@ fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) {
     let bootstrapped = bootstrap_rootfs(config, &config.rootfs, verbose);
     fs::sync();
     if bootstrapped {
+        crate::rootfs::repair_tool_links(&config.rootfs);
         // Generate /etc/ld.so.cache so every later Linux process starts fast
         // (one cache lookup per library instead of ~10 failed path probes).
         run_ldconfig(config);
@@ -259,6 +269,7 @@ fn pkg(config: &mut LxeConfig, args: &[&str], verbose: bool) {
                 let mut progress = InstallProgress::new(verbose, 1, "package");
                 progress.set_overall(0, 1);
                 if install_deb(config, path, &config.rootfs, None, &mut progress) {
+                    crate::rootfs::repair_tool_links(&config.rootfs);
                     progress.set_overall(1, 1);
                     progress.finish();
                     log_ok!("lxe pkg: installed '{}'", path);
@@ -307,6 +318,7 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
     };
     ensure_rootfs_layout(config);
     apt_install(config, &packages, assume_yes, verbose);
+    crate::rootfs::repair_tool_links(&config.rootfs);
     lease.release();
 }
 
@@ -627,15 +639,19 @@ fn run_linux_process(config: &LxeConfig, label: &str, path: &str, args: &str) ->
         return None;
     }
 
-    if let Err(err) = daemon::track_process(tid) {
-        log_warn!(
-            "{}: lxed process tracking failed for {}: {}",
-            label,
-            tid,
-            err
-        );
-    }
-    let code = process::waitpid(tid);
+    let tracking = daemon::track_process(tid);
+    // A short-lived child may already have exited by the time lxed
+    // handles TRACK_PROCESS. Reap it exactly once, preserving its status.
+    let code = match tracking {
+        Ok(()) => process::waitpid(tid),
+        Err(err) => match process::try_waitpid(tid) {
+            process::STILL_RUNNING => {
+                log_warn!("{}: lxed process tracking failed for {}: {}", label, tid, err);
+                process::waitpid(tid)
+            }
+            status => status,
+        },
+    };
     daemon::untrack_process(tid);
     if code == process::STILL_RUNNING {
         log_warn!("{}: process {} is still running after waitpid", label, tid);

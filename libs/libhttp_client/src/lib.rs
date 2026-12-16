@@ -268,8 +268,13 @@ mod host {
 pub use host::*;
 
 #[cfg(not(feature = "host"))]
+mod response;
+
+#[cfg(not(feature = "host"))]
 mod imp {
+    use alloc::boxed::Box;
     use alloc::string::String;
+    use core::sync::atomic::{AtomicPtr, Ordering};
 
     use super::*;
 
@@ -317,6 +322,7 @@ mod imp {
     struct LibHttp {
         _handle: dynlink::DlHandle,
         libhttp_get: GetFn,
+        libhttp_request_stream: Option<response::RequestStreamFn>,
         libhttp_download: DownloadFn,
         libhttp_drain_progress: Option<DrainProgressFn>,
         libhttp_download_progress: Option<DownloadProgressFn>,
@@ -329,11 +335,16 @@ mod imp {
         libhttp_last_error: LastErrorFn,
     }
 
-    static mut LIB: Option<LibHttp> = None;
+    static LIB: AtomicPtr<LibHttp> = AtomicPtr::new(core::ptr::null_mut());
 
-    #[allow(static_mut_refs)]
     fn lib() -> &'static LibHttp {
-        unsafe { LIB.as_ref().expect("LibHttp not loaded") }
+        // SAFETY: once published, the function table is immutable for the
+        // process lifetime. Subsequent init() calls leave it in place.
+        unsafe {
+            LIB.load(Ordering::Acquire)
+                .as_ref()
+                .expect("LibHttp not loaded")
+        }
     }
 
     fn load_get(handle: &dynlink::DlHandle) -> Option<GetFn> {
@@ -394,6 +405,9 @@ mod imp {
     }
 
     pub fn init() -> bool {
+        if !LIB.load(Ordering::Acquire).is_null() {
+            return true;
+        }
         let handle = match dynlink::dl_open(LIBHTTP_PATH) {
             Some(handle) => handle,
             None => {
@@ -423,6 +437,10 @@ mod imp {
             return false;
         };
 
+        let libhttp_request_stream =
+            dynlink::dl_sym(&handle, "libhttp_request_stream").map(|ptr| unsafe {
+                core::mem::transmute::<*const (), response::RequestStreamFn>(ptr)
+            });
         let libhttp_drain_progress = load_drain_progress(&handle);
         let libhttp_download_progress = load_download_progress(&handle);
         let libhttp_download_progress_resume = load_download_progress_resume(&handle);
@@ -433,6 +451,7 @@ mod imp {
         let lib = LibHttp {
             _handle: handle,
             libhttp_get,
+            libhttp_request_stream,
             libhttp_download,
             libhttp_drain_progress,
             libhttp_download_progress,
@@ -452,8 +471,21 @@ mod imp {
             let _ = init_fn();
         }
 
-        unsafe {
-            LIB = Some(lib);
+        let table = Box::into_raw(Box::new(lib));
+        if LIB
+            .compare_exchange(
+                core::ptr::null_mut(),
+                table,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            // Another thread published its function table first. No reader
+            // can hold a reference to this unpublished allocation.
+            unsafe {
+                drop(Box::from_raw(table));
+            }
         }
         true
     }
@@ -462,14 +494,16 @@ mod imp {
 
     /// Perform an HTTP(S) GET request and return the response body.
     ///
-    /// Allocates a 4 MiB receive buffer. For larger responses, use `get_into()`
+    /// Collects up to 4 MiB. For larger responses, use `get_into()`
     /// with a custom buffer, or use `download()` to write directly to a file.
     ///
     /// Returns `Some(body)` on success, `None` on error.
     /// Use `last_error()` to get the error code on failure.
     pub fn get(url: &str) -> Option<Vec<u8>> {
-        let buf_size: usize = 4 * 1024 * 1024; // 4 MiB
-        let mut buf = vec![0u8; buf_size];
+        if let Some(request) = lib().libhttp_request_stream {
+            return response::stream(request, url, None, &[], "", "");
+        }
+        let mut buf = vec![0u8; response::LIMIT];
         let n = (lib().libhttp_get)(
             url.as_ptr(),
             url.len() as u32,
@@ -477,15 +511,7 @@ mod imp {
             buf.len() as u32,
         );
 
-        if n == u32::MAX {
-            return None;
-        }
-        if last_error() == 8 {
-            return None;
-        }
-
-        buf.truncate(n as usize);
-        Some(buf)
+        response::finish(buf, n, last_error())
     }
 
     /// Perform an HTTP(S) GET request with a caller-provided buffer.
@@ -622,14 +648,7 @@ mod imp {
             buf.as_mut_ptr(),
             buf.len() as u32,
         );
-        if n == u32::MAX {
-            return None;
-        }
-        if last_error() == 8 {
-            return None;
-        }
-        buf.truncate(n as usize);
-        Some(buf)
+        response::finish(buf, n, last_error())
     }
 
     /// Perform an HTTP(S) POST request with custom headers.
@@ -660,14 +679,7 @@ mod imp {
             buf.as_mut_ptr(),
             buf.len() as u32,
         );
-        if n == u32::MAX {
-            return None;
-        }
-        if last_error() == 8 {
-            return None;
-        }
-        buf.truncate(n as usize);
-        Some(buf)
+        response::finish(buf, n, last_error())
     }
 
     pub fn request_with_headers(
@@ -677,6 +689,16 @@ mod imp {
         content_type: &str,
         extra_headers: &str,
     ) -> Option<Vec<u8>> {
+        if let Some(request) = lib().libhttp_request_stream {
+            return response::stream(
+                request,
+                url,
+                Some(method),
+                body,
+                content_type,
+                extra_headers,
+            );
+        }
         let Some(request_with_headers) = lib().libhttp_request_with_headers else {
             if method.eq_ignore_ascii_case("GET") && body.is_empty() {
                 return get(url);
@@ -686,7 +708,7 @@ mod imp {
             }
             return None;
         };
-        let mut buf = vec![0u8; 4 * 1024 * 1024];
+        let mut buf = vec![0u8; response::LIMIT];
         let n = request_with_headers(
             url.as_ptr(),
             url.len() as u32,
@@ -701,11 +723,7 @@ mod imp {
             buf.as_mut_ptr(),
             buf.len() as u32,
         );
-        if n == u32::MAX {
-            return None;
-        }
-        buf.truncate(n as usize);
-        Some(buf)
+        response::finish(buf, n, last_error())
     }
 
     /// Returns the HTTP status code of the last request (e.g. 200, 404, 0 if no request).

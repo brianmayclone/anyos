@@ -24,6 +24,35 @@ use core::fmt::Write;
 
 use super::ir::{Inst, Program, Reg};
 
+/// Resolve sampler operands in the same first-use order as TGSI SAMP[n].
+/// The returned values are linked uniform slots, not texture unit numbers.
+/// Unit numbers are dynamic glUniform1i state and can change on each draw.
+pub fn sampler_uniforms(prog: &Program) -> ([Option<u32>; 8], usize) {
+    let mut regs = [u32::MAX; 8];
+    let mut slots = [None; 8];
+    let mut count = 0;
+    for (i, op) in prog.instructions.iter().enumerate() {
+        let Inst::TexSample(_, sampler, _) = *op else { continue; };
+        if regs[..count].contains(&sampler) { continue; }
+        if count == regs.len() { break; }
+        regs[count] = sampler;
+        let mut reg = sampler;
+        for def in prog.instructions[..i].iter().rev() {
+            match *def {
+                Inst::LoadUniform(dst, slot) if dst == reg => {
+                    slots[count] = Some(slot);
+                    break;
+                }
+                Inst::Mov(dst, src) | Inst::Swizzle(dst, src, _, _)
+                | Inst::WriteMask(dst, src, _) if dst == reg => reg = src,
+                _ => {}
+            }
+        }
+        count += 1;
+    }
+    (slots, count)
+}
+
 /// Compile an IR program to TGSI text.
 ///
 /// `is_vertex`: true for vertex shader, false for fragment shader.
@@ -144,14 +173,12 @@ impl<'a> TgsiCtx<'a> {
 
         // Build sampler register → unit mapping from TexSample instructions
         let mut sampler_map = Vec::new();
-        sampler_map.resize(prog.num_regs as usize, 0u32);
+        sampler_map.resize(prog.num_regs as usize, u32::MAX);
         let mut next_samp = 0u32;
         for inst in &prog.instructions {
             if let Inst::TexSample(_, samp_reg, _) = inst {
-                if sampler_map[*samp_reg as usize] == 0 && next_samp == 0 {
-                    // First sampler gets unit 0
-                    next_samp = 1;
-                } else if sampler_map[*samp_reg as usize] == 0 {
+                // Unit zero is already occupied after the first sample.
+                if sampler_map[*samp_reg as usize] == u32::MAX {
                     sampler_map[*samp_reg as usize] = next_samp;
                     next_samp += 1;
                 }
@@ -161,7 +188,7 @@ impl<'a> TgsiCtx<'a> {
         Self {
             prog,
             is_vertex,
-            num_samplers,
+            num_samplers: num_samplers.min(next_samp),
             out: String::with_capacity(4096),
             pc: 0,
             immediates,
@@ -267,10 +294,34 @@ impl<'a> TgsiCtx<'a> {
     }
 
     fn emit_body(&mut self) {
-        // Clone instructions to avoid borrow issues
-        let instructions = self.prog.instructions.clone();
-        for inst in &instructions {
+        // A disabled material (shadow map, secondary rays, etc.) should
+        // never issue its texture reads or calculate intersections. Lowering
+        // provides nested half-open blocks with frozen scalar conditions.
+        // Preserve the predicate on inner assignments unless this exact
+        // branch already established it for all active fragments.
+        let program = self.prog;
+        let mut guards = program.guards.iter().filter(|g| g.start < g.end).peekable();
+        let mut blocks: Vec<(usize, Reg)> = Vec::new();
+        for (pc, inst) in program.instructions.iter().enumerate() {
+            while blocks.last().is_some_and(|&(end, _)| end == pc) {
+                blocks.pop();
+                self.emit("ENDIF");
+            }
+            while let Some(guard) = guards.next_if(|guard| guard.start == pc) {
+                let condition = self.src(guard.condition);
+                self.emit(&format!("IF {condition}.xxxx"));
+                blocks.push((guard.end, guard.condition));
+            }
+            if let Inst::Select(dst, condition, value, old) = *inst {
+                if dst == old && blocks.last().is_some_and(|&(_, active)| active == condition) {
+                    self.emit_inst(&Inst::Mov(dst, value));
+                    continue;
+                }
+            }
             self.emit_inst(inst);
+        }
+        for _ in blocks {
+            self.emit("ENDIF");
         }
     }
 
@@ -475,7 +526,11 @@ impl<'a> TgsiCtx<'a> {
                 self.emit(&fmt4("MAD", &dst, &col2, &swz(&sv, "zzzz"), &dst));
             }
 
-            Inst::Swizzle(d, s, indices, _count) => {
+            Inst::Swizzle(d, s, indices, count) => {
+                // A scalar swizzle used in vector arithmetic broadcasts its
+                // selected lane. The unused IR indices are padding zeros.
+                let scalar = [indices[0]; 4];
+                let indices = if *count == 1 { &scalar } else { indices };
                 let comps = ["x", "y", "z", "w"];
                 let swz_str = format!("{}{}{}{}",
                     comps[indices[0] as usize], comps[indices[1] as usize],

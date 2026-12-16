@@ -78,6 +78,9 @@ impl Desktop {
         F: Fn(&WindowInfo) -> bool,
     {
         for win in self.windows.iter().rev() {
+            if win.minimized_at.is_some() || self.fullscreen_window.is_some_and(|id| id != win.id) {
+                continue;
+            }
             if ipc_only && win.owner_tid == 0 {
                 continue;
             }
@@ -283,19 +286,11 @@ impl Desktop {
         // Pointer lock: when the focused app hides the cursor, skip clamping,
         // HW cursor movement, drag/resize/hover logic and forward raw deltas.
         if let Some(lock_win_id) = self.pointer_locked_window() {
-            // Accumulate unclamped so the app can compute deltas normally
-            self.mouse_x += dx;
-            self.mouse_y += dy;
-            self.push_event(
-                lock_win_id,
-                [
-                    EVENT_MOUSE_MOVE,
-                    self.mouse_x as u32,
-                    self.mouse_y as u32,
-                    0,
-                    0,
-                ],
-            );
+            // Keep the desktop cursor parked. Deliver signed physical motion
+            // independently of the content origin, DPI and hover target.
+            self.push_event(lock_win_id, [
+                EVENT_MOUSE_MOVE, dx as u32, dy as u32, crate::ipc_protocol::POINTER_LOCKED, 0,
+            ]);
             return;
         }
 
@@ -581,6 +576,12 @@ impl Desktop {
         let (vmin_x, vmin_y, vmax_x, vmax_y) = self.compositor.virtual_desktop_bounds();
         let target_x = x.clamp(vmin_x, vmax_x - 1);
         let target_y = y.clamp(vmin_y, vmax_y - 1);
+        if self.pointer_locked_window().is_some() {
+            self.locked_absolute(target_x, target_y);
+            return;
+        }
+        self.last_absolute_mouse_x = Some(target_x);
+        self.last_absolute_mouse_y = Some(target_y);
         let dx = target_x - self.mouse_x;
         let dy = target_y - self.mouse_y;
         if dx != 0 || dy != 0 {
@@ -588,6 +589,16 @@ impl Desktop {
             // hover state stays consistent — same approach the legacy
             // absolute path uses on single-output.
             self.apply_mouse_move(dx, dy);
+        }
+    }
+
+    fn locked_absolute(&mut self, x: i32, y: i32) {
+        let prev_x = self.last_absolute_mouse_x.replace(x);
+        let prev_y = self.last_absolute_mouse_y.replace(y);
+        if let (Some(px), Some(py)) = (prev_x, prev_y) {
+            if x != px || y != py {
+                self.apply_mouse_move(x - px, y - py);
+            }
         }
     }
 
@@ -638,15 +649,7 @@ impl Desktop {
         }
 
         if self.pointer_locked_window().is_some() {
-            let prev_x = self.last_absolute_mouse_x.replace(target_x);
-            let prev_y = self.last_absolute_mouse_y.replace(target_y);
-            if let (Some(px), Some(py)) = (prev_x, prev_y) {
-                let dx = target_x - px;
-                let dy = target_y - py;
-                if dx != 0 || dy != 0 {
-                    self.apply_mouse_move(dx, dy);
-                }
-            }
+            self.locked_absolute(target_x, target_y);
             return;
         }
 
@@ -715,6 +718,19 @@ impl Desktop {
     pub(crate) fn handle_mouse_button(&mut self, buttons: u32, down: bool) {
         let previous_buttons = self.mouse_buttons;
 
+        if let Some(id) = self.pointer_locked_window() {
+            let changed = if down { buttons & !previous_buttons } else { previous_buttons & !buttons };
+            self.mouse_buttons = buttons;
+            if changed != 0 {
+                if let Some(win) = self.windows.iter().find(|w| w.id == id) {
+                    let event = if down { EVENT_MOUSE_DOWN } else { EVENT_MOUSE_UP };
+                    let flags = changed | (self.current_modifiers << 8) | crate::ipc_protocol::POINTER_LOCKED;
+                    self.push_event(id, [event, win.content_width / 2, win.content_height / 2, flags, 0]);
+                }
+            }
+            return;
+        }
+
         if down {
             if buttons == previous_buttons || (buttons & !previous_buttons) == 0 {
                 return;
@@ -767,16 +783,7 @@ impl Desktop {
                         if win_id != 0 {
                             // Un-minimize if needed
                             if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                                if self.windows[idx].x < -9000 {
-                                    if let Some((sx, sy, _sw, _sh)) =
-                                        self.windows[idx].saved_bounds.take()
-                                    {
-                                        self.windows[idx].x = sx;
-                                        self.windows[idx].y = sy;
-                                        let layer_id = self.windows[idx].layer_id;
-                                        self.compositor.move_layer(layer_id, sx, sy);
-                                    }
-                                }
+                                self.restore_window(idx);
                             }
                             self.focus_window(win_id);
                         }
@@ -814,14 +821,7 @@ impl Desktop {
                                     if let Some(idx) =
                                         self.windows.iter().position(|w| w.id == win_id)
                                     {
-                                        let layer_id = self.windows[idx].layer_id;
-                                        self.windows[idx].saved_bounds = Some((
-                                            self.windows[idx].x,
-                                            self.windows[idx].y,
-                                            self.windows[idx].content_width,
-                                            self.windows[idx].full_height(),
-                                        ));
-                                        self.compositor.move_layer(layer_id, -10000, -10000);
+                                        self.hide_window(idx);
                                     }
                                     let next = self
                                         .windows
@@ -1171,16 +1171,16 @@ impl Desktop {
                     let layer_id = self.windows[idx].layer_id;
                     self.compositor.move_layer(layer_id, nx, ny);
 
-                    // Always resize the layer immediately so the compositor
-                    // repaints the exposed background in the same frame.
-                    // For IPC windows the old SHM content is clipped to the
-                    // new dimensions until the client provides new content.
-                    self.windows[idx].content_width = nw;
-                    self.windows[idx].content_height = content_h;
-                    let full_h = self.windows[idx].full_height();
-                    self.compositor.resize_layer(layer_id, nw, full_h);
-                    self.render_window(win_id);
-                    self.push_event(win_id, [EVENT_RESIZE, nw, content_h, 0, 0]);
+                    // Releasing on the resize border without changing the
+                    // dimensions must not force a new client surface.
+                    if (nw, content_h) != (self.windows[idx].content_width, self.windows[idx].content_height) {
+                        self.windows[idx].content_width = nw;
+                        self.windows[idx].content_height = content_h;
+                        let full_h = self.windows[idx].full_height();
+                        self.compositor.resize_layer(layer_id, nw, full_h);
+                        self.render_window(win_id);
+                        self.push_event(win_id, [EVENT_RESIZE, nw, content_h, 0, 0]);
+                    }
                 }
             }
 
@@ -1221,9 +1221,21 @@ impl Desktop {
 
     fn handle_scroll(&mut self, dz: i32) {
         if let Some(win_id) = self.focused_window {
+            // MouseEvent uses positive-down like PS/2 and the remote input
+            // edges below. AnyUI and captured-wheel callbacks use positive-up.
+            let dz = if crate::config::natural_scroll_enabled() {
+                dz
+            } else {
+                dz.saturating_neg()
+            };
+            let mode = if self.pointer_locked_window() == Some(win_id) {
+                crate::ipc_protocol::POINTER_LOCKED
+            } else {
+                0
+            };
             self.push_event(
                 win_id,
-                [EVENT_MOUSE_SCROLL, dz as u32, self.current_modifiers, 0, 0],
+                [EVENT_MOUSE_SCROLL, dz as u32, self.current_modifiers, mode, 0],
             );
         }
     }
@@ -1423,16 +1435,7 @@ impl Desktop {
                         if win_id != 0 {
                             // Un-minimize if needed
                             if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                                if self.windows[idx].x < -9000 {
-                                    if let Some((sx, sy, _sw, _sh)) =
-                                        self.windows[idx].saved_bounds.take()
-                                    {
-                                        self.windows[idx].x = sx;
-                                        self.windows[idx].y = sy;
-                                        let layer_id = self.windows[idx].layer_id;
-                                        self.compositor.move_layer(layer_id, sx, sy);
-                                    }
-                                }
+                                self.restore_window(idx);
                             }
                             self.focus_window(win_id);
                         }
@@ -1507,16 +1510,7 @@ impl Desktop {
                                 // Un-minimize if needed
                                 if let Some(idx) = self.windows.iter().position(|w| w.id == win_id)
                                 {
-                                    if self.windows[idx].x < -9000 {
-                                        if let Some((sx, sy, _sw, _sh)) =
-                                            self.windows[idx].saved_bounds.take()
-                                        {
-                                            self.windows[idx].x = sx;
-                                            self.windows[idx].y = sy;
-                                            let layer_id = self.windows[idx].layer_id;
-                                            self.compositor.move_layer(layer_id, sx, sy);
-                                        }
-                                    }
+                                    self.restore_window(idx);
                                 }
                                 self.focus_window(win_id);
                             }
@@ -1934,7 +1928,7 @@ impl Desktop {
     // ── Keyboard Accessibility ──────────────────────────────────────────
 
     /// Find the dock window (always-on-top borderless window named "Dock").
-    fn find_dock_window(&self) -> Option<u32> {
+    pub(super) fn find_dock_window(&self) -> Option<u32> {
         self.windows
             .iter()
             .find(|w| {
@@ -2143,14 +2137,7 @@ impl Desktop {
                     }
                     crate::menu::APP_MENU_HIDE => {
                         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                            let layer_id = self.windows[idx].layer_id;
-                            self.windows[idx].saved_bounds = Some((
-                                self.windows[idx].x,
-                                self.windows[idx].y,
-                                self.windows[idx].content_width,
-                                self.windows[idx].full_height(),
-                            ));
-                            self.compositor.move_layer(layer_id, -10000, -10000);
+                            self.hide_window(idx);
                         }
                         let next = self
                             .windows

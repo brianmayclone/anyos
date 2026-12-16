@@ -113,6 +113,22 @@ pub fn current_thread_abi() -> AbiPersonality {
     abi
 }
 
+pub fn set_thread_linux_exe(tid: u32, exe: alloc::sync::Arc<str>) {
+    let old = {
+        let mut guard = SCHEDULER.lock();
+        let Some(sched) = guard.as_mut() else { return };
+        let Some(idx) = sched.find_idx(tid) else { return };
+        sched.threads[idx].linux_exe.replace(exe)
+    };
+    drop(old);
+}
+
+pub fn thread_linux_exe(tid: u32) -> Option<alloc::sync::Arc<str>> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    sched.threads[sched.find_idx(tid)?].linux_exe.clone()
+}
+
 /// Set the lxe rootfs used by Linux ABI path translation.
 pub fn set_thread_linux_rootfs(tid: u32, rootfs: &str) {
     let cpu_id = get_cpu_id();
@@ -329,6 +345,22 @@ pub fn current_thread_pd_shared() -> bool {
     false
 }
 
+/// Linux getpid identifies the thread group. gettid still identifies the caller.
+pub fn linux_process_id() -> u32 {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return 0 };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };
+    let me = &sched.threads[idx];
+    if me.pd_shared && me.page_directory.is_some() {
+        if let Some(leader) = sched.threads.iter().find(|t| {
+            t.page_directory == me.page_directory && !t.pd_shared
+        }) {
+            return leader.tid;
+        }
+    }
+    me.tid
+}
+
 /// Check if any OTHER live thread shares the same page directory.
 pub fn has_live_pd_siblings() -> bool {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_HAS_LIVE_PD_SIBS);
@@ -352,7 +384,7 @@ pub fn has_live_pd_siblings() -> bool {
 /// Return a logical CPU mask for CPUs currently running threads that share the
 /// current thread's page directory. The calling CPU may be present in the mask;
 /// x86 TLB shootdown code skips it because local invalidation already happened.
-pub fn current_pd_active_cpu_mask() -> u32 {
+pub fn current_pd_active_cpu_mask() -> u64 {
     let guard = SCHEDULER.lock();
     let cpu_id = get_cpu_id();
     let Some(sched) = guard.as_ref() else {
@@ -365,8 +397,8 @@ pub fn current_pd_active_cpu_mask() -> u32 {
         return 0;
     };
 
-    let mut mask = 0u32;
-    for cpu in 0..crate::arch::hal::MAX_CPUS.min(32) {
+    let mut mask = 0u64;
+    for cpu in 0..crate::arch::hal::cpu_count() {
         let Some(tid) = sched.per_cpu[cpu].current_tid else {
             continue;
         };
@@ -375,7 +407,7 @@ pub fn current_pd_active_cpu_mask() -> u32 {
         };
         let thread = &sched.threads[tidx];
         if thread.state != ThreadState::Terminated && thread.page_directory == Some(pd) {
-            mask |= 1u32 << cpu;
+            mask |= 1u64 << cpu;
         }
     }
     mask

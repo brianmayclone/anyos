@@ -1,0 +1,12 @@
+[package]
+name = "ai"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+libai = { path = "../../libs/libai", features = ["inference"] }
+libmcp = { path = "../../libs/libmcp" }
+libinfer = { path = "../../libs/libinfer", features = ["gpu"] }
+libsyscall = { path = "../../libs/libsyscall" }

@@ -77,9 +77,29 @@ pub fn sys_devwrite(_handle: u32, _buf_ptr: u64, _len: u32) -> u32 {
     (-38i32) as u32
 }
 /// sys_devioctl - Send ioctl to a device by driver type.
-/// handle = DriverType as u32 (0=Block,1=Char,2=Network,3=Display,4=Input,5=Audio,6=Output,7=Sensor,8=Monitor)
-pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u32) -> u32 {
+/// handle = DriverType as u32 (0=Block,1=Char,2=Network,3=Display,4=Input,5=Audio,6=Output,7=Sensor,8=Monitor,9=Bus)
+pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
     use crate::drivers::hal::{device_ioctl_by_type, DriverType};
+    // All SYS_DEVIOCTL operations require CAP_DEVICE. The USB class driver
+    // owns Bluetooth, independently of the first bus registered in the HAL.
+    #[cfg(target_arch = "x86_64")]
+    if dtype == 9 {
+        use crate::drivers::bluetooth as bt;
+        return match cmd {
+            0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
+            0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },
+            0x0702 if arg == 0 => if bt::cancel_discovery() { 0 } else { (-16i32) as u32 },
+            0x0703 => {
+                let Some(input) = copy_user_bytes(arg, 4, 4) else { return (-14i32) as u32 };
+                let first = u32::from_le_bytes(input[..4].try_into().unwrap());
+                let mut out = [0; bt::DISCOVERY_PAGE_SIZE];
+                let count = bt::discovery_page(first as usize, &mut out);
+                // The device lock is released before touching user memory.
+                if copy_to_user_bytes(arg, &out, out.len()) { count } else { (-14i32) as u32 }
+            }
+            _ => (-22i32) as u32,
+        };
+    }
     let driver_type = match dtype {
         0 => DriverType::Block,
         1 => DriverType::Char,
@@ -92,7 +112,7 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u32) -> u32 {
         8 => DriverType::Monitor,
         _ => return (-22i32) as u32, // EINVAL
     };
-    match device_ioctl_by_type(driver_type, cmd, arg) {
+    match device_ioctl_by_type(driver_type, cmd, arg as u32) {
         Ok(val) => val,
         Err(_) => (-5i32) as u32, // EIO
     }

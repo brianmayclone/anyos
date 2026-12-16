@@ -185,9 +185,6 @@ pub fn park_timeout(dur: Duration) {
 
 /// Get the number of available CPUs.
 pub fn available_parallelism() -> crate::io::Result<core::num::NonZeroUsize> {
-    // Query from sysinfo
-    let mut buf = [0u8; 256];
-    let ret = anyos_std::sys::sysinfo(2, &mut buf); // cmd 2 = cpu info
-    let cpus = if ret > 0 { ret as usize } else { 1 };
-    Ok(core::num::NonZeroUsize::new(cpus).unwrap_or(core::num::NonZeroUsize::new(1).unwrap()))
+    use core::num::NonZeroUsize;
+    Ok(NonZeroUsize::new(anyos_std::sys::cpu_count() as usize).unwrap_or(NonZeroUsize::MIN))
 }

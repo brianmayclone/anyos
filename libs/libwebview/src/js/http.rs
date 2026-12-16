@@ -1,22 +1,78 @@
-//! Native HTTP request bridge.
-//!
-//! `__http_request(method, url, headersJson, body)` → `{status, statusText, body}`
-//!
-//! If the host registered `__http_handler` as a native global, it is
-//! called synchronously.  Otherwise the request is queued as pending.
+//! Fetch/XHR text bridge. The host supplies transport, never origin policy.
+//! This subset sends no credentials and supports simple CORS requests.
+//! Preflight, credentialed CORS and scripted redirects fail closed.
 
-use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::sync::atomic::{AtomicU64, Ordering};
+use libjs::{JsValue, Vm};
 
-use libjs::value::{FnKind, JsObject};
-use libjs::JsValue;
-use libjs::Vm;
+use super::element::live_frame::{origin, same_origin};
+use super::{get_bridge, PendingHttpRequest, ScriptRequest, ScriptResponse};
 
-use super::{arg_string, get_bridge, PendingHttpRequest};
+static NEXT_HTTP_REQ_ID: AtomicU64 = AtomicU64::new(1);
 
-static mut NEXT_HTTP_REQ_ID: u64 = 1;
+/// A snapshot of a Fetch BodyInit, taken before dispatching script callbacks.
+/// ArrayBufferViews include only the selected bytes, without text encoding.
+#[derive(Default)]
+pub(super) struct Body {
+    pub bytes: Vec<u8>,
+    pub content_type: Option<String>,
+}
+
+impl Body {
+    pub fn from_js(value: &JsValue) -> Self {
+        use libjs::vm::native_typed_array::{get_buffer, get_typed_array_info};
+        if value.is_nullish() {
+            return Self::default();
+        }
+        if let Some((buf, offset, length, _)) = get_typed_array_info(value) {
+            return Self {
+                bytes: buf.borrow()[offset..offset + length].to_vec(),
+                content_type: None,
+            };
+        }
+        if let Some(buf) = get_buffer(value) {
+            return Self {
+                bytes: buf.borrow().clone(),
+                content_type: None,
+            };
+        }
+        if let Some(text) = super::window::serialize_search_params(value) {
+            return Self {
+                bytes: text.into_bytes(),
+                content_type: Some("application/x-www-form-urlencoded;charset=UTF-8".into()),
+            };
+        }
+        if let JsValue::String(text) = value.get_property("__blobText") {
+            let mime = value.get_property("type").to_js_string();
+            return Self {
+                bytes: text.into_bytes(),
+                content_type: (!mime.is_empty()).then_some(mime),
+            };
+        }
+        Self {
+            bytes: value.to_js_string().into_bytes(),
+            content_type: Some("text/plain;charset=UTF-8".into()),
+        }
+    }
+}
+
+pub(super) struct RequestOptions<'a> {
+    pub method: String,
+    pub url: String,
+    pub body: Body,
+    pub headers: &'a JsValue,
+    pub mode: &'a str,
+    pub include_credentials: bool,
+    pub allow_cache: bool,
+}
+
+pub(super) struct Reply {
+    pub url: String,
+    pub kind: &'static str,
+    pub response: ScriptResponse,
+}
 
 fn has_url_scheme(url: &str) -> bool {
     let Some(colon_pos) = url.find(':') else {
@@ -34,7 +90,7 @@ fn split_base_url(url: &str) -> (String, String) {
     let path_start = url.find("://").map(|pos| {
         let after_scheme = pos + 3;
         url[after_scheme..]
-            .find('/')
+            .find(['/', '?', '#'])
             .map(|inner| after_scheme + inner)
             .unwrap_or(url.len())
     });
@@ -55,27 +111,30 @@ fn split_base_url(url: &str) -> (String, String) {
     (origin, String::from(base_dir))
 }
 
-fn normalize_path(path: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
+fn normalize_path(input: &str) -> String {
+    // The query may itself contain URLs, dot segments, or repeated slashes.
+    // Normalize only the path and keep empty segments in it.
+    let (path, suffix) = input.split_at(input.find(['?', '#']).unwrap_or(input.len()));
+    let mut parts = Vec::new();
+    let mut segments = path.strip_prefix('/').unwrap_or(path).split('/').peekable();
+    while let Some(segment) = segments.next() {
+        match segment {
+            "." | ".." => {
+                if segment == ".." {
+                    parts.pop();
+                }
+                if segments.peek().is_none() {
+                    parts.push("");
+                }
             }
-            _ => parts.push(part),
+            _ => parts.push(segment),
         }
     }
-    let mut normalized = String::from("/");
-    normalized.push_str(&parts.join("/"));
-    if path.ends_with('/') && !normalized.ends_with('/') {
-        normalized.push('/');
-    }
-    normalized
+    alloc::format!("/{}{}", parts.join("/"), suffix)
 }
 
-fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
-    if url.is_empty() || has_url_scheme(url) {
+pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
+    if has_url_scheme(url) {
         return String::from(url);
     }
 
@@ -85,13 +144,16 @@ fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
         return String::from(url);
     }
 
+    if url.is_empty() {
+        return String::from(base_href.split('#').next().unwrap_or(&base_href));
+    }
     let (origin, base_dir) = split_base_url(&base_href);
     if url.starts_with("//") {
         let protocol = location.get_property("protocol").to_js_string();
         return alloc::format!("{}{}", protocol, url);
     }
     if url.starts_with('/') {
-        return alloc::format!("{}{}", origin, url);
+        return alloc::format!("{}{}", origin, normalize_path(url));
     }
     if url.starts_with('?') {
         let base_without_hash = base_href.split('#').next().unwrap_or(&base_href);
@@ -110,47 +172,442 @@ fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
     alloc::format!("{}{}", origin, joined_path)
 }
 
-pub fn http_request(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let method = arg_string(args, 0);
-    let url = resolve_request_url(vm, &arg_string(args, 1));
-    let headers_json = arg_string(args, 2);
-    let body = arg_string(args, 3);
-    let resolved_args = [
-        JsValue::String(method.clone()),
-        JsValue::String(url.clone()),
-        JsValue::String(headers_json),
-        JsValue::String(body.clone()),
-    ];
+fn serialized_origin(url: &str) -> Option<String> {
+    let (scheme, host, port) = origin(url)?;
+    let mut result = alloc::format!("{scheme}://{}", host.to_ascii_lowercase());
+    if !matches!((scheme, port), ("http", 80) | ("https", 443)) {
+        result.push_str(&alloc::format!(":{port}"));
+    }
+    Some(result)
+}
 
-    // Check if host provided a synchronous handler.
-    let handler = vm.get_global("__http_handler");
-    if let JsValue::Function(f) = handler {
-        let kind = f.borrow().kind.clone();
-        if let FnKind::Native(native) = kind {
-            return native(vm, &resolved_args);
+fn simple_header(name: &str, value: &str) -> bool {
+    if value.len() > 128 {
+        return false;
+    }
+    match name {
+        "accept-language" | "content-language" => value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" *,-.;=".contains(&b)),
+        "accept" | "content-type" => {
+            if value.bytes().any(|b| b"\"():<>?@[\\]{}".contains(&b)) {
+                return false;
+            }
+            name == "accept"
+                || matches!(
+                    value
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "text/plain" | "application/x-www-form-urlencoded" | "multipart/form-data"
+                )
+        }
+        _ => false,
+    }
+}
+
+fn request_headers(
+    value: &JsValue,
+    simple_only: bool,
+    inferred: Option<String>,
+) -> Option<Vec<(String, String)>> {
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut pairs = super::fetch::header_pairs(value);
+    if let Some(content_type) =
+        inferred.filter(|_| !pairs.iter().any(|(name, _)| name == "content-type"))
+    {
+        pairs.push(("content-type".into(), content_type));
+    }
+    if pairs.len() > 128 {
+        return None;
+    }
+    for (name, value) in pairs {
+        let value = value.trim_matches([' ', '\t']);
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            || value.bytes().any(|b| b.is_ascii_control() || !b.is_ascii())
+            || value.len() > 8192
+        {
+            return None;
+        }
+        // Keep framing, credentials, origin and browser-controlled fields
+        // out of script-provided headers even for same-origin requests.
+        if name.starts_with("sec-")
+            || name.starts_with("proxy-")
+            || matches!(
+                name.as_str(),
+                "accept-charset"
+                    | "accept-encoding"
+                    | "access-control-request-headers"
+                    | "access-control-request-method"
+                    | "authorization"
+                    | "connection"
+                    | "content-length"
+                    | "cookie"
+                    | "cookie2"
+                    | "date"
+                    | "dnt"
+                    | "expect"
+                    | "host"
+                    | "keep-alive"
+                    | "origin"
+                    | "referer"
+                    | "te"
+                    | "trailer"
+                    | "transfer-encoding"
+                    | "upgrade"
+                    | "user-agent"
+                    | "via"
+                    | "x-http-method"
+                    | "x-http-method-override"
+                    | "x-method-override"
+            )
+        {
+            return None;
+        }
+        if let Some((_, combined)) = headers.iter_mut().find(|(k, _)| *k == name) {
+            if name == "content-type" || combined.len() + 2 + value.len() > 8192 {
+                return None;
+            }
+            combined.push_str(", ");
+            combined.push_str(value);
+        } else {
+            headers.push((name, String::from(value)));
         }
     }
+    if simple_only
+        && headers
+            .iter()
+            .any(|(name, value)| !simple_header(name, value))
+    {
+        return None;
+    }
+    Some(headers)
+}
 
-    // Record as pending request.
-    if let Some(bridge) = get_bridge(vm) {
-        let id = unsafe {
-            let id = NEXT_HTTP_REQ_ID;
-            NEXT_HTTP_REQ_ID += 1;
-            id
-        };
-        bridge.pending_http_requests.push(PendingHttpRequest {
-            id,
-            method,
-            url,
-            headers: Vec::new(),
-            body: if body.is_empty() { None } else { Some(body) },
-        });
+fn cors_allows(headers: &[(String, String)], expected: &str) -> bool {
+    let mut values = headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("access-control-allow-origin"));
+    let Some((_, allowed)) = values.next() else {
+        return false;
+    };
+    let allowed = allowed.trim();
+    values.next().is_none() && (allowed == "*" || allowed == expected)
+}
+
+pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<Reply> {
+    let mut url = resolve_request_url(vm, &options.url);
+    if let Some(i) = url.find('#') {
+        url.truncate(i);
+    }
+    let method = options.method.to_ascii_uppercase();
+    if !matches!(method.as_str(), "GET" | "POST")
+        || !matches!(options.mode, "cors" | "no-cors" | "same-origin")
+        || url
+            .bytes()
+            .any(|b| b.is_ascii_control() || matches!(b, b' ' | b'\\'))
+    {
+        return None;
+    }
+    let body = if method == "POST" {
+        options.body
+    } else {
+        Body::default()
+    };
+    let Some(handler) = get_bridge(vm).and_then(|b| b.http_get.clone()) else {
+        let headers = request_headers(options.headers, false, body.content_type)?;
+        if let Some(bridge) = get_bridge(vm) {
+            bridge.pending_http_requests.push(PendingHttpRequest {
+                id: NEXT_HTTP_REQ_ID.fetch_add(1, Ordering::Relaxed),
+                method,
+                url,
+                headers,
+                body: if body.bytes.is_empty() {
+                    None
+                } else {
+                    // The legacy queued interface carries only text.
+                    Some(String::from_utf8(body.bytes).ok()?)
+                },
+            });
+        }
+        return None;
+    };
+    let source = serialized_origin(&handler.document_url)?;
+    let (scheme, _, port) = origin(&url)?;
+    let cross_origin = !same_origin(&handler.document_url, &url);
+    let no_cors = options.mode == "no-cors";
+    if port == 0
+        || (source.starts_with("https://") && scheme == "http")
+        || (cross_origin && (options.mode == "same-origin" || options.include_credentials))
+    {
+        return None;
+    }
+    let headers = request_headers(options.headers, cross_origin || no_cors, body.content_type)?;
+    if method == "GET" && !cross_origin {
+        // Preserve the existing same-origin read cache for plain GETs.
+        // Never drop custom headers where the full transport is available.
+        if let Some(load) = handler
+            .load
+            .filter(|_| headers.is_empty() || handler.request.is_none())
+        {
+            let load = if options.allow_cache && headers.is_empty() {
+                handler.cached.unwrap_or(load)
+            } else {
+                load
+            };
+            let (status, body) = load(&url)?;
+            return Some(Reply {
+                url,
+                kind: "basic",
+                response: ScriptResponse {
+                    status,
+                    body,
+                    headers: Vec::new(),
+                    status_text: String::from(if status == 200 { "OK" } else { "" }),
+                },
+            });
+        }
+    }
+    let request = ScriptRequest {
+        origin: ((cross_origin && !no_cors) || method == "POST").then(|| source.clone()),
+        body: body.bytes,
+        method,
+        url,
+        headers,
+        cross_origin,
+        no_cors,
+    };
+    let mut response = handler.request?(&request)?;
+    if !(200..600).contains(&response.status)
+        || matches!(response.status, 301 | 302 | 303 | 307 | 308)
+    {
+        return None;
+    }
+    if cross_origin {
+        if no_cors {
+            return Some(Reply {
+                url: String::new(),
+                kind: "opaque",
+                response: ScriptResponse::default(),
+            });
+        }
+        if !cors_allows(&response.headers, &source) {
+            return None;
+        }
+    }
+    response.headers.retain(|(key, _)| {
+        let name = key.to_ascii_lowercase();
+        !matches!(name.as_str(), "set-cookie" | "set-cookie2")
+            && (!cross_origin
+                || matches!(
+                    name.as_str(),
+                    "cache-control"
+                        | "content-language"
+                        | "content-length"
+                        | "content-type"
+                        | "expires"
+                        | "last-modified"
+                        | "pragma"
+                ))
+    });
+    Some(Reply {
+        url: request.url,
+        kind: if cross_origin { "cors" } else { "basic" },
+        response,
+    })
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+    use crate::{html, js::JsRuntime};
+
+    #[test]
+    fn relative_urls_preserve_query_values_and_empty_path_segments() {
+        assert_eq!(
+            normalize_path("/a/../assets//file?q=https://x.test/a/../b"),
+            "/assets//file?q=https://x.test/a/../b"
+        );
+        assert_eq!(normalize_path("/a/b/.."), "/a/");
+        assert_eq!(
+            split_base_url("https://x.test?next=/a/"),
+            ("https://x.test".into(), "/".into())
+        );
     }
 
-    // Return empty response.
-    let mut obj = JsObject::new();
-    obj.set(String::from("status"), JsValue::Number(0.0));
-    obj.set(String::from("statusText"), JsValue::String(String::new()));
-    obj.set(String::from("body"), JsValue::String(String::new()));
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    #[test]
+    fn fetch_and_xhr_preserve_post_headers_and_http_errors() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test:8443/path/index.html";
+        runtime.set_script_transport(base, |req| {
+            assert_eq!(req.url, "https://example.test:8443/submit");
+            assert_eq!(req.method, "POST");
+            assert_eq!(req.origin.as_deref(), Some("https://example.test:8443"));
+            assert_eq!(req.body, b"hello");
+            assert_eq!(
+                req.headers,
+                vec![
+                    ("content-type".into(), "text/plain".into()),
+                    ("x-test".into(), "a, b".into()),
+                ]
+            );
+            Some(ScriptResponse {
+                status: 404,
+                status_text: "Not Found".into(),
+                body: "gone".into(),
+                headers: vec![
+                    ("Content-Type".into(), "text/plain".into()),
+                    ("Set-Cookie".into(), "opaque".into()),
+                ],
+            })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const h = new Headers([["Content-Type","text/plain"],["X-Test","a"]]);
+            h.append("X-Test","b");
+            fetch("../submit#section",{method:"POST",body:"hello",headers:new Headers(h)})
+                .then(r => window.info = [r.ok,r.status,r.statusText,
+                       r.headers.get("content-type"),r.headers.has("Set-Cookie")].join("/"));
+            const xhr = new XMLHttpRequest();
+            xhr.open("POST","/submit");
+            xhr.setRequestHeader("Content-Type", "text/plain");
+            xhr.setRequestHeader("X-Test","a");
+            xhr.setRequestHeader("X-test","b");
+            xhr.onload = () => window.loaded = [xhr.status,xhr.responseText,
+                    xhr.getResponseHeader("content-type"),xhr.getResponseHeader("set-cookie")===null].join("/");
+            xhr.send("hello");
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(
+            win.get_property("info").to_js_string(),
+            "false/404/Not Found/text/plain/false"
+        );
+        assert_eq!(
+            win.get_property("loaded").to_js_string(),
+            "404/gone/text/plain/true"
+        );
+    }
+
+    #[test]
+    fn fetch_and_xhr_snapshot_binary_views_and_form_bodies() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/index.html";
+        runtime.set_script_transport(base, |req| {
+            assert_eq!(req.method, "POST");
+            match req.url.as_str() {
+                "https://example.test/bytes" => {
+                    assert_eq!(req.body, [0, 0x80, 0xff]);
+                    assert_eq!(req.headers, vec![("x-test".into(), "foo, bar".into())]);
+                }
+                "https://example.test/form" => {
+                    assert_eq!(req.body, b"a=1&a=2&b=%26%3D%2B+%C3%A4&x=%7E");
+                    assert_eq!(
+                        req.headers,
+                        vec![(
+                            "content-type".into(),
+                            "application/x-www-form-urlencoded;charset=UTF-8".into()
+                        )]
+                    );
+                }
+                "https://example.test/buffer" => {
+                    assert_eq!(req.body, [1, 0, 0x80, 0xff, 5]);
+                    assert!(req.headers.is_empty());
+                }
+                _ => panic!("unexpected request URL {}", req.url),
+            }
+            Some(ScriptResponse {
+                status: 201,
+                ..ScriptResponse::default()
+            })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const bytes = new Uint8Array([1,0,128,255,5]);
+            const req = new Request('/bytes', {method:'POST',
+                headers:[['X-Test','foo'],['x-test','bar']],body:bytes.subarray(1,4)});
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST','/buffer');
+            xhr.send(bytes.buffer);
+            window.statuses = String(xhr.status);
+            bytes[1] = 42;
+            fetch(req.clone()).then(r => window.statuses += '/' + r.status);
+            const params = new URLSearchParams([['b','first'],['a',1],['b','last']]);
+            params.append('a','2');
+            params.set('b','&=+ ä');
+            params.append('a','remove');
+            params.delete('a','remove');
+            params.append('x','~');
+            params.sort();
+            window.encoded = params.toString() + '/' + params.size;
+            fetch('/form', {method: 'POST',body:params}).then(r => window.statuses += '/' + r.status);
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("statuses").to_js_string(), "201/201/201");
+        assert_eq!(
+            win.get_property("encoded").to_js_string(),
+            "a=1&a=2&b=%26%3D%2B+%C3%A4&x=%7E/4"
+        );
+    }
+
+    #[test]
+    fn cors_uses_document_origin_filters_headers_and_keeps_opaque_responses_empty() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/index.html";
+        runtime.set_script_transport(base, |req| {
+            assert!(req.cross_origin);
+            assert_eq!(
+                req.origin.as_deref(),
+                (!req.no_cors).then_some("https://example.test")
+            );
+            let mut headers = vec![("X-Metadata".into(), "private".into())];
+            let allow = (
+                "Access-Control-Allow-Origin".into(),
+                "https://example.test".into(),
+            );
+            match req.url.as_str() {
+                "https://assets.test/allowed" => headers.push(allow),
+                "https://assets.test/opaque" | "https://assets.test/denied" => {}
+                "https://assets.test/duplicate" => headers.extend([allow.clone(), allow]),
+                _ => panic!("unexpected transport URL {}", req.url),
+            }
+            Some(ScriptResponse {
+                status: 200,
+                body: "text".into(),
+                headers,
+                ..ScriptResponse::default()
+            })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            window.rejected = 0;
+            const prefix = "https://assets.test/";
+            fetch(prefix+"allowed").then(r => window.visible = [r.type,r.status,r.headers.has("X-Metadata")].join("/"));
+            fetch(prefix+"opaque",{mode:"no-cors"}).then(r => {
+                window.opaque = [r.type,r.status,r.url].join("/");
+                return r.text();
+            }).then(text => window.opaqueBody = text);
+            for (const [url, options] of [
+                [prefix+"denied",{}], [prefix+"duplicate",{}],
+                [prefix+"credentials",{credentials:"include"}],
+                [prefix+"same",{mode:"same-origin"}],
+                [prefix+"preflight",{headers:{"X-Other":"a"}}],
+                [prefix+"ambiguous",{headers:[["Content-Type","text/plain"],["content-type","text/plain"]]}],
+                [prefix+"long",{headers:[["Accept","a".repeat(90)],["accept","b".repeat(60)]]}],
+                ["http://assets.test/mixed",{}],
+                ["/origin",{headers:{"Origin":"pretend"}}],
+                ["/headers",{headers:{"X-Other":"bad\r\nvalue"}}]
+            ]) fetch(url,options).catch(() => window.rejected++);
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("visible").to_js_string(), "cors/200/false");
+        assert_eq!(win.get_property("opaque").to_js_string(), "opaque/0/");
+        assert_eq!(win.get_property("opaqueBody").to_js_string(), "");
+        assert_eq!(win.get_property("rejected").to_number(), 10.);
+    }
 }

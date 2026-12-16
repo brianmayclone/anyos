@@ -1,6 +1,6 @@
 //! Thread lifecycle: exit, kill, fault recovery.
 
-use super::deferred::{DeferredThreadCleanup, DEFERRED_PD_DESTROY, DEFERRED_THREAD_CLEANUP};
+use super::deferred::DEFERRED_PD_DESTROY;
 use super::{
     clear_per_cpu_name, close_all_fds_for_thread, force_unlock_scheduler, get_cpu_id,
     is_scheduler_locked_by_cpu, schedule, update_per_cpu_name, PER_CPU_CURRENT_TID,
@@ -8,17 +8,10 @@ use super::{
     PER_CPU_IS_USER, PER_CPU_STACK_BOTTOM, PER_CPU_STACK_TOP, SCHEDULER,
 };
 use crate::memory::address::PhysAddr;
+use crate::task::cleanup::{Cleanup, Retirement};
 use crate::task::context::CpuContext;
 use crate::task::thread::ThreadState;
 use core::sync::atomic::Ordering;
-
-#[derive(Clone, Copy)]
-struct TerminatedChildCleanup {
-    tid: u32,
-    pd_to_destroy: Option<PhysAddr>,
-}
-
-const MAX_FAULT_PROCESS_CLEANUP: usize = 128;
 
 #[inline]
 fn safe_cpu_id(cpu_id: usize) -> usize {
@@ -41,6 +34,17 @@ fn kick_resched_cpu(cpu: usize) {
     crate::arch::hal::send_ipi(cpu, 1);
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = cpu;
+}
+
+/// Notify remote victims and waiters only after releasing SCHEDULER.
+fn kick_after_exit(mut cpus: u64, waiter: Option<usize>) {
+    if let Some(cpu) = waiter {
+        cpus |= 1u64 << cpu;
+    }
+    while cpus != 0 {
+        kick_resched_cpu(cpus.trailing_zeros() as usize);
+        cpus &= cpus - 1;
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -143,6 +147,8 @@ fn enter_idle_recovery(
         try_exit_diag_mark(b'U');
     }
 
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::x86::idt::finish_fault_recovery(cpu_id);
     if idle_stack_top >= super::KERNEL_ADDR_MIN {
         try_exit_diag_mark(b'V');
         unsafe {
@@ -168,242 +174,151 @@ fn enter_idle_recovery(
     }
 }
 
-/// Collect all child TIDs of a dying thread (direct children AND transitive
-/// descendants via recursive parent chains). Called with SCHEDULER lock held.
-/// Also marks all found children as Terminated and removes them from run queues.
-fn collect_and_terminate_children(
-    sched: &mut super::Scheduler,
-    parent_tid: u32,
-    tick: u32,
-) -> alloc::vec::Vec<TerminatedChildCleanup> {
-    use alloc::vec::Vec;
-
-    // BFS: find all direct and transitive children
-    let mut to_kill: Vec<u32> = Vec::new();
-    let mut queue: Vec<u32> = Vec::new();
-    queue.push(parent_tid);
-
-    while let Some(ptid) = queue.pop() {
-        for i in 0..sched.threads.len() {
-            let t = &sched.threads[i];
-            if t.parent_tid == ptid
-                && t.tid != parent_tid
-                && !t.is_idle
-                && !sched.is_idle_tid(t.tid)
-            {
-                let child_tid = t.tid;
-                if !to_kill.contains(&child_tid) {
-                    to_kill.push(child_tid);
-                    queue.push(child_tid); // Search for grandchildren too
-                }
-            }
-        }
+pub(super) fn release_fd_kind(kind: &crate::fs::fd_table::FdKind) {
+    use crate::fs::fd_table::FdKind;
+    match kind {
+        FdKind::File { global_id } => crate::fs::vfs::decref(*global_id),
+        FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::decref_read(*pipe_id),
+        FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(*pipe_id),
+        FdKind::LinuxEvent { id } => crate::syscall::linux::event_decref(*id),
+        FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(*socket_id),
+        FdKind::Tty
+        | FdKind::PtySlave { .. }
+        | FdKind::LinuxProc { .. }
+        | FdKind::LinuxFramebuffer { .. }
+        | FdKind::None => {}
     }
-
-    // Terminate all collected children first.  We collect address spaces in a
-    // second pass so sibling checks see every cascade-killed child as dead.
-    // Once the parent is exiting/killed, none of these children has a live
-    // waiter owner any more; orphan them so the deferred reaper may drop their
-    // kernel stacks after the grace period.
-    for &child_tid in &to_kill {
-        if let Some(idx) = sched.find_idx(child_tid) {
-            if sched.threads[idx].state != ThreadState::Terminated {
-                sched.threads[idx].state.set(ThreadState::Terminated);
-                sched.threads[idx].exit_code = Some(9); // SIGKILL
-                sched.threads[idx].terminated_at_tick = Some(tick);
-            }
-            sched.remove_from_all_queues(child_tid);
-
-            // Wake anyone waiting for this child
-            if let Some(waiter_tid) = sched.threads[idx].exit_waiter_tid {
-                sched.wake_thread_inner(waiter_tid);
-            }
-            sched.threads[idx].exit_waiter_tid = None;
-            sched.threads[idx].retain_exit_status = false;
-            sched.threads[idx].parent_tid = 0;
-        }
-    }
-
-    let mut cleanup = Vec::new();
-    let mut queued_pds = Vec::new();
-    for &child_tid in &to_kill {
-        let mut pd_to_destroy = None;
-        if let Some(idx) = sched.find_idx(child_tid) {
-            if let Some(pd) = sched.threads[idx].page_directory {
-                let has_live_siblings = sched.threads.iter().any(|t| {
-                    t.tid != child_tid
-                        && t.page_directory == Some(pd)
-                        && t.state != ThreadState::Terminated
-                });
-                if !has_live_siblings && !queued_pds.iter().any(|queued| *queued == pd) {
-                    pd_to_destroy = Some(pd);
-                    queued_pds.push(pd);
-                }
-                sched.threads[idx].page_directory = None;
-            }
-        }
-        cleanup.push(TerminatedChildCleanup {
-            tid: child_tid,
-            pd_to_destroy,
-        });
-    }
-
-    cleanup
 }
 
-fn cleanup_thread_resources(tid: u32) {
-    use crate::fs::fd_table::FdKind;
-
+pub(super) fn cleanup_thread_resources(tid: u32) {
     let closed = close_all_fds_for_thread(tid);
     for kind in closed.iter() {
-        match kind {
-            FdKind::File { global_id } => crate::fs::vfs::decref(*global_id),
-            FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::decref_read(*pipe_id),
-            FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::decref_write(*pipe_id),
-            FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_decref(*socket_id),
-            FdKind::Tty
-            | FdKind::PtySlave { .. }
-            | FdKind::LinuxProc { .. }
-            | FdKind::LinuxFramebuffer { .. }
-            | FdKind::None => {}
-        }
+        release_fd_kind(kind);
     }
     crate::net::tcp::cleanup_for_thread(tid);
     crate::net::udp::cleanup_for_thread(tid);
     crate::drivers::audio::mixer::close_channels_for_pid(tid);
 }
 
-/// Clean up resources for a list of killed child TIDs.
-/// Must be called WITHOUT the scheduler lock held.
-fn cleanup_killed_children(children: &[TerminatedChildCleanup]) {
-    for child in children {
-        cleanup_thread_resources(child.tid);
-        if let Some(pd) = child.pd_to_destroy {
-            crate::syscall::windows::cleanup_process(pd.as_u64());
-            crate::task::env::cleanup(pd.as_u64());
-            DEFERRED_PD_DESTROY.lock().push(pd, child.tid);
+/// Only the winner of a concurrent group exit/exec may commit its new
+/// image. The reaper always owns final destruction of the previous PD.
+pub fn terminate_exec_siblings(current_tid: u32, old_pd: PhysAddr) -> bool {
+    terminate_linux_siblings(current_tid, old_pd, None)
+}
+
+/// Called after exec has loaded its replacement page table. A sibling
+/// can still be finishing a syscall on the previous address space.
+pub fn retire_exec_pd(pd: PhysAddr) {
+    DEFERRED_PD_DESTROY.lock().push(pd, 0);
+}
+
+/// Linux exit_group may be called by a worker. Publish its status under
+/// the thread-group leader's PID so wait4 and SIGCHLD observe the process.
+pub fn exit_linux_group(code: u32) {
+    let (tid, pd, _) = super::current_exit_info();
+    if let Some(pd) = pd {
+        if !terminate_linux_siblings(tid, pd, Some(code)) {
+            #[cfg(target_arch = "x86_64")]
+            super::stop_retired_user_thread();
         }
     }
 }
 
-/// Linux execve() replaces the whole thread group.  Our LXE pthreads are
-/// represented as scheduler threads sharing one page directory; if the execing
-/// thread destroys that old page directory while a sibling is still queued or
-/// running, the sibling can execute through freed page tables.
-///
-/// Returns true when the caller may immediately destroy `old_pd`.  If any
-/// sibling was observed running on another CPU, the caller must leave the old
-/// address space intact; the sibling has been marked terminated and kicked, but
-/// may not have left userspace yet.
-pub fn terminate_exec_siblings(current_tid: u32, old_pd: PhysAddr) -> bool {
-    let tick = crate::arch::hal::timer_current_ticks();
-    let mut cleanup_tids = alloc::vec::Vec::new();
-    let mut kick_cpus = alloc::vec::Vec::new();
-    let mut saw_running_sibling = false;
+impl super::Scheduler {
+    /// A retiring sibling keeps its address space alive for the reaper,
+    /// but ownership of teardown has already transferred to the winner.
+    fn owned_pd(&self, idx: usize) -> Option<PhysAddr> {
+        let t = &self.threads[idx];
+        t.page_directory.filter(|_| !t.linux_retire_requested)
+    }
 
-    {
-        let mut guard = SCHEDULER.lock();
-        let sched = match guard.as_mut() {
-            Some(s) => s,
-            None => return true,
-        };
+    pub(super) fn last_pd_to_retire(&self, idx: usize) -> Option<PhysAddr> {
+        let pd = self.owned_pd(idx)?;
+        let other_owner = self.threads.iter().any(|t| {
+            t.tid != self.threads[idx].tid
+                && t.page_directory == Some(pd)
+                && t.state != ThreadState::Terminated
+                && !t.linux_retire_requested
+        });
+        (!other_owner).then_some(pd)
+    }
 
-        let mut idx = 0usize;
-        while idx < sched.threads.len() {
-            let should_kill = {
-                let thread = &sched.threads[idx];
-                thread.tid != current_tid
-                    && thread.page_directory == Some(old_pd)
-                    && !thread.is_idle
-                    && !sched.is_idle_tid(thread.tid)
-                    && thread.state != ThreadState::Terminated
-            };
-            if !should_kill {
-                idx += 1;
+    /// Serialize group ownership with both another exec and clone publication.
+    /// Keep siblings schedulable: a sleeping thread may own a mutex, a DMA
+    /// completion buffer or an unfinished descriptor operation. Only the
+    /// thread itself can unwind those before it detaches its PD.
+    pub(super) fn request_linux_retirement(
+        &mut self,
+        owner: u32,
+        pd: PhysAddr,
+        group_code: Option<u32>,
+    ) -> Option<(u64, u64)> {
+        let caller = &self.threads[self.find_idx(owner)?];
+        if caller.linux_retire_requested || caller.state == ThreadState::Terminated
+            || caller.page_directory != Some(pd)
+        {
+            return None;
+        }
+        let mut running = 0u64;
+        let mut wake = 0u64;
+        for idx in 0..self.threads.len() {
+            let t = &self.threads[idx];
+            if t.tid == owner || t.page_directory != Some(pd) || t.is_idle
+                || self.is_idle_tid(t.tid) || t.state == ThreadState::Terminated
+                || t.linux_retire_requested
+            {
                 continue;
             }
 
-            let tid = sched.threads[idx].tid;
-            for (cpu_id, cpu) in sched.per_cpu.iter().enumerate() {
+            let thread = &mut self.threads[idx];
+            let tid = thread.tid;
+            thread.linux_retire_requested = true;
+            thread.exit_code = Some(group_code.unwrap_or(9));
+            // Keep the leader waitable until it reaches its own exit. All
+            // other siblings must be excluded from cascade termination.
+            if group_code.is_none() || thread.pd_shared {
+                thread.retain_exit_status = false;
+                thread.parent_tid = 0;
+            }
+            for (cpu_id, cpu) in self.per_cpu.iter().enumerate() {
                 if cpu.current_tid == Some(tid) {
-                    saw_running_sibling = true;
-                    if !kick_cpus.contains(&cpu_id) {
-                        kick_cpus.push(cpu_id);
-                    }
+                    running |= 1 << cpu_id;
                 }
             }
-
-            sched.remove_from_all_queues(tid);
-            let waiter = sched.threads[idx].exit_waiter_tid;
-            sched.threads[idx].state.set(ThreadState::Terminated);
-            sched.threads[idx].exit_code = Some(9);
-            sched.threads[idx].terminated_at_tick = Some(tick);
-            sched.threads[idx].page_directory = None;
-            sched.threads[idx].exit_waiter_tid = None;
-            sched.threads[idx].retain_exit_status = false;
-            sched.threads[idx].parent_tid = 0;
-            if let Some(waiter_tid) = waiter {
-                sched.wake_thread_inner(waiter_tid);
+            match thread.state.get() {
+                ThreadState::Blocked => {
+                    if let Some(cpu) = self.wake_thread_inner(tid) {
+                        wake |= 1 << cpu;
+                    }
+                }
+                ThreadState::Stopped => self.resume_stopped_thread(idx),
+                _ => {}
             }
-            cleanup_tids.push(tid);
-            idx += 1;
         }
+        Some((running, wake))
     }
-
-    for cpu in kick_cpus {
-        kick_resched_cpu(cpu);
-    }
-    for tid in cleanup_tids.iter().copied() {
-        cleanup_thread_resources(tid);
-    }
-    if !cleanup_tids.is_empty() {
-        crate::serial_verbose_println!(
-            "lxe execve: terminated {} sibling thread(s) sharing old pd={:#x}{}",
-            cleanup_tids.len(),
-            old_pd.as_u64(),
-            if saw_running_sibling {
-                " (old pd retained: sibling still running)"
-            } else {
-                ""
-            }
-        );
-    }
-
-    !saw_running_sibling
 }
 
-fn defer_fault_exit_cleanup(
-    current_tid: u32,
-    current_code: u32,
-    current_abi_tag: u32,
-    child_tids: &[u32],
-) {
-    let mut queue = match DEFERRED_THREAD_CLEANUP.try_lock() {
-        Some(q) => q,
-        None => {
-            crate::serial_verbose_println!(
-                "  WARN: fault-exit skipped deferred cleanup enqueue for tid={} (queue lock busy)",
-                current_tid
-            );
-            return;
+fn terminate_linux_siblings(current_tid: u32, old_pd: PhysAddr, group_code: Option<u32>) -> bool {
+    let mut kicks = {
+        let mut guard = SCHEDULER.lock();
+        let Some((running, wake)) = guard.as_mut().and_then(|sched|
+            sched.request_linux_retirement(current_tid, old_pd, group_code))
+        else {
+            return false;
+        };
+        #[cfg(target_arch = "x86_64")]
+        if running != 0 {
+            super::RETIRE_USER_CPUS.fetch_or(running, Ordering::Release);
         }
+        running | wake
     };
-    for &child_tid in child_tids {
-        queue.push(DeferredThreadCleanup {
-            tid: child_tid,
-            exit_code: 0,
-            abi_tag: 0,
-            emit_exit_event: false,
-        });
+    while kicks != 0 {
+        let cpu = kicks.trailing_zeros() as usize;
+        kicks &= kicks - 1;
+        kick_resched_cpu(cpu);
     }
-    if current_tid != 0 {
-        queue.push(DeferredThreadCleanup {
-            tid: current_tid,
-            exit_code: current_code,
-            abi_tag: current_abi_tag,
-            emit_exit_event: true,
-        });
-    }
+    true
 }
 
 fn terminate_same_pd_threads_for_fault(
@@ -412,14 +327,12 @@ fn terminate_same_pd_threads_for_fault(
     current_tid: u32,
     code: u32,
     tick: u32,
-    cleanup_tids: &mut [u32; MAX_FAULT_PROCESS_CLEANUP],
-) -> usize {
-    let mut cleanup_count = 0usize;
+) {
     for idx in 0..sched.threads.len() {
         let should_kill = {
             let t = &sched.threads[idx];
             t.tid != current_tid
-                && t.page_directory == Some(pd)
+                && sched.owned_pd(idx) == Some(pd)
                 && !t.is_idle
                 && !sched.is_idle_tid(t.tid)
         };
@@ -435,49 +348,40 @@ fn terminate_same_pd_threads_for_fault(
             sched.threads[idx].exit_code = Some(code);
             sched.threads[idx].terminated_at_tick = Some(tick);
         }
-        sched.threads[idx].page_directory = None;
+        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
         sched.threads[idx].exit_waiter_tid = None;
         sched.threads[idx].retain_exit_status = false;
         sched.threads[idx].parent_tid = 0;
         if let Some(waiter_tid) = waiter {
             sched.wake_thread_inner(waiter_tid);
         }
-        if cleanup_count < cleanup_tids.len() {
-            cleanup_tids[cleanup_count] = tid;
-            cleanup_count += 1;
-        } else {
-            crate::serial_verbose_println!(
-                "  WARN: fault-exit cleanup list full, tid={} cleanup deferred only by reap",
-                tid
-            );
-        }
+        sched.threads[idx].cleanup.request(Cleanup::Resources);
     }
-    cleanup_count
 }
 
-fn defer_fault_pd_destroy(pd: PhysAddr, tid: u32) {
-    if let Some(mut queue) = DEFERRED_PD_DESTROY.try_lock() {
-        queue.push(pd, tid);
-    } else {
-        crate::serial_verbose_println!(
-            "  WARN: fault-exit skipped deferred PD destroy for tid={} pd={:#x} (queue lock busy)",
-            tid,
-            pd.as_u64()
-        );
-    }
+/// The record owns the request. Only publish readiness after CR3 changed.
+fn complete_fault_retirement(retirement: Retirement) {
+    crate::syscall::windows::cleanup_process(retirement.pd);
+    crate::task::env::cleanup(retirement.pd);
+    retirement.switched();
 }
 
 /// Terminate the current thread with an exit code. Wakes any waitpid waiter.
 /// Also terminates all child threads (cascade kill) and frees the page directory
 /// once no live threads remain in the address space.
-pub fn exit_current(code: u32) {
-    let my_cpu = safe_cpu_id(get_cpu_id());
-    let tid: u32;
+pub fn exit_current(mut code: u32) {
+    // Release descriptors before publishing Terminated. The last close can
+    // block on writeback, and a terminated thread cannot be scheduled again.
+    let tid = super::accessors::pinned_current_tid();
+    if tid == 0 { return; }
+    cleanup_thread_resources(tid);
+    let parent_tid;
+    let waiter;
     let abi_tag: u32;
-    let mut pd_to_destroy: Option<PhysAddr> = None;
-    let killed_children: alloc::vec::Vec<TerminatedChildCleanup>;
+    let pd_to_destroy: Option<PhysAddr>;
+    let killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
-    crate::sched_diag::set(my_cpu, crate::sched_diag::PHASE_EXIT_CURRENT);
+    crate::sched_diag::set(safe_cpu_id(get_cpu_id()), crate::sched_diag::PHASE_EXIT_CURRENT);
 
     {
         let mut guard = SCHEDULER.lock();
@@ -490,7 +394,7 @@ pub fn exit_current(code: u32) {
             Some(t) => t,
             None => return,
         };
-        tid = current_tid;
+        debug_assert_eq!(tid, current_tid);
         let idx = match sched.current_idx(cpu_id) {
             Some(i) => i,
             None => return,
@@ -500,58 +404,99 @@ pub fn exit_current(code: u32) {
         }
         abi_tag = sched.threads[idx].abi.event_tag();
 
-        let parent_tid = sched.threads[idx].parent_tid;
+        // A concurrent exit_group can win while we close descriptors above.
+        // Its status belongs to the leader, even if a different pthread won.
+        let retiring = sched.threads[idx].linux_retire_requested;
+        if retiring {
+            code = sched.threads[idx].exit_code.unwrap_or(code);
+        }
+        parent_tid = sched.threads[idx].parent_tid;
+        waiter = sched.threads[idx].exit_waiter_tid;
         let tick = crate::arch::hal::timer_current_ticks();
 
-        // ── Cascade kill: terminate all child threads ──────────────
-        killed_children = collect_and_terminate_children(sched, current_tid, tick);
-        if !killed_children.is_empty() {
-            crate::serial_println!(
-                "  exit_current(tid={}): cascade-killed {} child thread(s)",
-                current_tid,
-                killed_children.len()
-            );
+        // A Linux pthread may start other workers (e.g. LLD's thread pool).
+        // SYS_exit ends only that worker. Killing its children here leaves
+        // their clear_child_tid words set and pthread_join blocked forever.
+        // Transfer descendants to the live group leader before reaping the
+        // worker. exit_group has already stopped siblings when requested.
+        let exiting = &sched.threads[idx];
+        let leader = if exiting.pd_shared
+            && exiting.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+        {
+            exiting.page_directory.and_then(|pd| {
+                sched.threads.iter().find(|t| {
+                    t.page_directory == Some(pd) && !t.pd_shared
+                        && t.state != ThreadState::Terminated
+                }).map(|t| t.tid)
+            })
+        } else {
+            None
+        };
+        if retiring {
+            killed_children = Default::default();
+        } else if let Some(leader) = leader {
+            let ticks = exiting.cpu_ticks as u64;
+            for child in &mut sched.threads {
+                if child.tid == leader {
+                    child.linux_retired_ticks = child.linux_retired_ticks.saturating_add(ticks);
+                }
+                if child.parent_tid == current_tid {
+                    child.parent_tid = leader;
+                }
+            }
+            killed_children = Default::default();
+        } else {
+            // Linux double-fork helpers must survive a normal intermediate
+            // exit. Adopt distinct child processes under the nearest live
+            // Linux parent. The outer LXE supervisor remains the lifetime
+            // boundary, and explicit termination still follows the cascade.
+            if exiting.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+                && !exiting.linux_identity.is_init(current_tid)
+                && sched.find_idx(parent_tid).is_some_and(|p| {
+                    let adopter = &sched.threads[p];
+                    adopter.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+                        && adopter.state != ThreadState::Terminated
+                        && !adopter.linux_retire_requested
+                })
+            {
+                let old_pd = exiting.page_directory;
+                for child in &mut sched.threads {
+                    if child.parent_tid == current_tid && child.page_directory != old_pd
+                        && child.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+                        && !child.pd_shared && child.state != ThreadState::Terminated
+                    {
+                        child.parent_tid = parent_tid;
+                    }
+                }
+            }
+            killed_children = sched.terminate_children(idx, tick);
         }
-
         // ── Mark self as Terminated ───────────────────────────────
         sched.threads[idx].state.set(ThreadState::Terminated);
         sched.threads[idx].exit_code = Some(code);
         sched.threads[idx].terminated_at_tick = Some(tick);
-        crate::serial_verbose_println!(
-            "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
-            current_tid,
-            parent_tid,
-            code,
-            sched.threads[idx].exit_waiter_tid.unwrap_or(0),
-            killed_children.len()
-        );
-
         // ── Page directory cleanup ────────────────────────────────
-        if let Some(pd) = sched.threads[idx].page_directory {
-            let has_live_siblings = sched.threads.iter().any(|t| {
-                t.tid != current_tid
-                    && t.page_directory == Some(pd)
-                    && t.state != ThreadState::Terminated
-            });
-            if !has_live_siblings {
-                pd_to_destroy = Some(pd);
-            }
-        }
+        // Only the group owner queues its PD. Requested siblings keep the
+        // address space pinned for the reaper until their own final switch.
+        pd_to_destroy = sched.last_pd_to_retire(idx);
         if sched.threads[idx].pd_shared {
             sched.threads[idx].parent_tid = 0;
             sched.threads[idx].retain_exit_status = false;
         }
-        sched.threads[idx].page_directory = None;
+        if let Some(pd) = sched.threads[idx].page_directory.take() {
+            sched.threads[idx].retiring_pd = Some(pd);
+        }
 
         // Wake any thread waiting via waitpid
-        if let Some(waiter_tid) = sched.threads[idx].exit_waiter_tid {
+        if let Some(waiter_tid) = waiter {
             wake_kick_cpu = sched.wake_thread_inner(waiter_tid);
         }
         // Send SIGCHLD to parent
-        if parent_tid != 0 {
+        if parent_tid != 0 && !sched.threads[idx].pd_shared {
             let child_uid = sched.threads[idx].uid as u32;
             if let Some(parent_idx) = sched.find_idx(parent_tid) {
-                sched.threads[parent_idx].signals.send_with_info(
+                super::signals::queue_signal(
+                    &mut sched.threads[parent_idx],
                     crate::ipc::signal::SIGCHLD,
                     crate::ipc::signal::SignalInfo {
                         code: 1, // CLD_EXITED
@@ -562,20 +507,34 @@ pub fn exit_current(code: u32) {
                 );
             }
         }
-    } // SCHEDULER lock released here
-
-    if let Some(cpu) = wake_kick_cpu {
-        kick_resched_cpu(cpu);
+        // Restoring IF now would allow a timer to switch away forever,
+        // losing the address space queued below. Only the next context
+        // should restore interrupt state.
+        guard.release_no_irq_restore();
     }
 
-    // ── Resource cleanup for killed children (outside lock) ───────
-    cleanup_killed_children(&killed_children);
+    kick_after_exit(killed_children.kicks, wake_kick_cpu);
 
-    // Resource cleanup for the exiting thread itself.  Reaping only drops the
-    // ThreadBox; kernel resources referenced by its FD table must be released
-    // while the TID is still known.
-    cleanup_thread_resources(tid);
+    // UART output can take milliseconds under load. Never serialize
+    // every CPU behind the exit trace. The snapshot above remains valid
+    // even if the waiter has consumed the status by now.
+    if killed_children.count != 0 {
+        crate::serial_println!(
+            "  exit_current(tid={}): cascade-killed {} child thread(s)",
+            tid,
+            killed_children.count
+        );
+    }
+    crate::serial_verbose_println!(
+        "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
+        tid,
+        parent_tid,
+        code,
+        waiter.unwrap_or(0),
+        killed_children.count
+    );
 
+    // Children have their own reaper records. Submit only the parent's PD.
     if let Some(pd) = pd_to_destroy {
         crate::syscall::windows::cleanup_process(pd.as_u64());
         crate::task::env::cleanup(pd.as_u64());
@@ -603,11 +562,8 @@ pub fn exit_current(code: u32) {
 /// generic scheduler; instead it switches directly to the per-CPU idle thread.
 pub fn try_exit_current(code: u32) -> bool {
     let my_cpu = safe_cpu_id(get_cpu_id());
-    let tid: u32;
     let abi_tag: u32;
-    let mut pd_to_destroy: Option<PhysAddr> = None;
-    let mut killed_sibling_tids = [0u32; MAX_FAULT_PROCESS_CLEANUP];
-    let mut killed_sibling_count = 0usize;
+    let mut retire = None;
     let idle_stack_top: u64;
     let idle_ctx: Option<*const CpuContext>;
     crate::sched_diag::set(my_cpu, crate::sched_diag::PHASE_TRY_EXIT_CURRENT);
@@ -632,7 +588,6 @@ pub fn try_exit_current(code: u32) -> bool {
             None => return false,
         };
         try_exit_diag_mark(b'F');
-        tid = current_tid;
         let idx = match sched.current_idx(cpu_id) {
             Some(i) => i,
             None => return false,
@@ -649,30 +604,24 @@ pub fn try_exit_current(code: u32) -> bool {
         // Fault-exit must stay small and non-blocking.  We still preserve the
         // dying address space for deferred teardown; otherwise a faulting LXE
         // process can leak its entire userspace mapping.
-        if let Some(pd) = sched.threads[idx].page_directory {
-            killed_sibling_count = terminate_same_pd_threads_for_fault(
+        if let Some(pd) = sched.owned_pd(idx) {
+            terminate_same_pd_threads_for_fault(
                 sched,
                 pd,
                 current_tid,
                 code,
                 tick,
-                &mut killed_sibling_tids,
             );
-            let has_live_siblings = sched.threads.iter().any(|t| {
-                t.tid != current_tid
-                    && t.page_directory == Some(pd)
-                    && t.state != ThreadState::Terminated
-            });
-            if !has_live_siblings {
-                pd_to_destroy = Some(pd);
-            }
+            retire = sched.last_pd_to_retire(idx)
+                .map(|pd| Retirement::begin(cpu_id, pd.as_u64()));
         }
         sched.remove_from_all_queues(current_tid);
         try_exit_diag_mark(b'I');
         sched.threads[idx].state.set(ThreadState::Terminated);
         sched.threads[idx].exit_code = Some(code);
+        sched.threads[idx].cleanup.request(Cleanup::Exit { code, abi_tag, retire });
         sched.threads[idx].terminated_at_tick = Some(tick);
-        sched.threads[idx].page_directory = None;
+        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
         sched.threads[idx].exit_waiter_tid = None;
         sched.threads[idx].retain_exit_status = false;
         sched.threads[idx].parent_tid = 0;
@@ -713,16 +662,8 @@ pub fn try_exit_current(code: u32) -> bool {
     let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
     crate::arch::hal::switch_page_table(kernel_cr3);
     try_exit_diag_mark(b'Q');
-    defer_fault_exit_cleanup(
-        tid,
-        code,
-        abi_tag,
-        &killed_sibling_tids[..killed_sibling_count],
-    );
-    if let Some(pd) = pd_to_destroy {
-        crate::syscall::windows::cleanup_process(pd.as_u64());
-        crate::task::env::cleanup(pd.as_u64());
-        defer_fault_pd_destroy(pd, tid);
+    if let Some(retirement) = retire {
+        complete_fault_retirement(retirement);
     }
     try_exit_diag_mark(b'R');
     crate::sched_diag::set(my_cpu, crate::sched_diag::PHASE_IDLE);
@@ -740,11 +681,8 @@ pub static mut BAD_RSP_SAVED: u64 = 0;
 pub extern "C" fn bad_rsp_recovery() -> ! {
     let cpu_id = safe_cpu_id(crate::arch::hal::cpu_id());
     let tid = PER_CPU_CURRENT_TID[cpu_id].load(Ordering::Relaxed);
-    let mut abi_tag = 0u32;
-    let mut pd_to_destroy: Option<PhysAddr> = None;
+    let mut retire = None;
     let mut killed_thread = false;
-    let mut killed_sibling_tids = [0u32; MAX_FAULT_PROCESS_CLEANUP];
-    let mut killed_sibling_count = 0usize;
     crate::serial_verbose_println!(
         "!RSP RECOVERY on CPU {} — killing TID={}, entering idle",
         cpu_id,
@@ -771,34 +709,28 @@ pub extern "C" fn bad_rsp_recovery() -> ! {
                     let pri = sched.threads[idx].priority;
                     sched.per_cpu[cpu_id].run_queue.enqueue(current_tid, pri);
                 } else if !sched.threads[idx].is_idle && !sched.is_idle_tid(current_tid) {
-                    abi_tag = sched.threads[idx].abi.event_tag();
-                    if let Some(pd) = sched.threads[idx].page_directory {
-                        killed_sibling_count = terminate_same_pd_threads_for_fault(
+                    let abi_tag = sched.threads[idx].abi.event_tag();
+                    if let Some(pd) = sched.owned_pd(idx) {
+                        terminate_same_pd_threads_for_fault(
                             sched,
                             pd,
                             current_tid,
                             139,
                             crate::arch::hal::timer_current_ticks(),
-                            &mut killed_sibling_tids,
                         );
-                        let has_live_siblings = sched.threads.iter().any(|t| {
-                            t.tid != current_tid
-                                && t.page_directory == Some(pd)
-                                && t.state != ThreadState::Terminated
-                        });
-                        if !has_live_siblings {
-                            pd_to_destroy = Some(pd);
-                        }
+                        retire = sched.last_pd_to_retire(idx)
+                            .map(|pd| Retirement::begin(cpu_id, pd.as_u64()));
                     }
                     sched.remove_from_all_queues(current_tid);
                     sched.threads[idx].state.set(ThreadState::Terminated);
                     sched.threads[idx].exit_code = Some(139);
+                    sched.threads[idx].cleanup.request(Cleanup::Exit { code: 139, abi_tag, retire });
                     sched.threads[idx].terminated_at_tick =
                         Some(crate::arch::hal::timer_current_ticks());
                     if let Some(waiter_tid) = sched.threads[idx].exit_waiter_tid {
                         sched.wake_thread_inner(waiter_tid);
                     }
-                    sched.threads[idx].page_directory = None;
+                    sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
                     sched.threads[idx].exit_waiter_tid = None;
                     sched.threads[idx].retain_exit_status = false;
                     sched.threads[idx].parent_tid = 0;
@@ -813,16 +745,8 @@ pub extern "C" fn bad_rsp_recovery() -> ! {
     let kcr3 = crate::memory::virtual_mem::kernel_cr3();
     crate::arch::hal::switch_page_table(kcr3);
     if killed_thread {
-        defer_fault_exit_cleanup(
-            tid,
-            139,
-            abi_tag,
-            &killed_sibling_tids[..killed_sibling_count],
-        );
-        if let Some(pd) = pd_to_destroy {
-            crate::syscall::windows::cleanup_process(pd.as_u64());
-            crate::task::env::cleanup(pd.as_u64());
-            defer_fault_pd_destroy(pd, tid);
+        if let Some(retirement) = retire {
+            complete_fault_retirement(retirement);
         }
     }
     enter_idle_recovery(cpu_id, idle_stack_top, idle_ctx);
@@ -839,10 +763,7 @@ pub fn fault_kill_and_idle(signal: u32) -> ! {
 /// on its idle stack, even if per-CPU current TID metadata has already drifted.
 pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
     let cpu_id = safe_cpu_id(crate::arch::hal::cpu_id());
-    let mut abi_tag = 0u32;
-    let mut pd_to_destroy: Option<PhysAddr> = None;
-    let mut killed_sibling_tids = [0u32; MAX_FAULT_PROCESS_CLEANUP];
-    let mut killed_sibling_count = 0usize;
+    let mut retire = None;
     crate::serial_verbose_println!(
         "  FALLBACK: manual kill TID={} signal={} on CPU {}",
         tid,
@@ -873,30 +794,24 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
         if let Some(idx) = sched.find_idx(tid) {
             if !sched.threads[idx].is_idle && !sched.is_idle_tid(tid) {
                 let tick = crate::arch::hal::timer_current_ticks();
-                abi_tag = sched.threads[idx].abi.event_tag();
-                if let Some(pd) = sched.threads[idx].page_directory {
-                    killed_sibling_count = terminate_same_pd_threads_for_fault(
+                let abi_tag = sched.threads[idx].abi.event_tag();
+                if let Some(pd) = sched.owned_pd(idx) {
+                    terminate_same_pd_threads_for_fault(
                         sched,
                         pd,
                         tid,
                         signal,
                         tick,
-                        &mut killed_sibling_tids,
                     );
-                    let has_live_siblings = sched.threads.iter().any(|t| {
-                        t.tid != tid
-                            && t.page_directory == Some(pd)
-                            && t.state != ThreadState::Terminated
-                    });
-                    if !has_live_siblings {
-                        pd_to_destroy = Some(pd);
-                    }
+                    retire = sched.last_pd_to_retire(idx)
+                        .map(|pd| Retirement::begin(cpu_id, pd.as_u64()));
                 }
                 sched.remove_from_all_queues(tid);
                 sched.threads[idx].state.set(ThreadState::Terminated);
                 sched.threads[idx].exit_code = Some(signal);
+                sched.threads[idx].cleanup.request(Cleanup::Exit { code: signal, abi_tag, retire });
                 sched.threads[idx].terminated_at_tick = Some(tick);
-                sched.threads[idx].page_directory = None;
+                sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
                 sched.threads[idx].exit_waiter_tid = None;
                 sched.threads[idx].retain_exit_status = false;
                 sched.threads[idx].parent_tid = 0;
@@ -908,16 +823,8 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
 
     let kcr3 = crate::memory::virtual_mem::kernel_cr3();
     crate::arch::hal::switch_page_table(kcr3);
-    defer_fault_exit_cleanup(
-        tid,
-        signal,
-        abi_tag,
-        &killed_sibling_tids[..killed_sibling_count],
-    );
-    if let Some(pd) = pd_to_destroy {
-        crate::syscall::windows::cleanup_process(pd.as_u64());
-        crate::task::env::cleanup(pd.as_u64());
-        defer_fault_pd_destroy(pd, tid);
+    if let Some(retirement) = retire {
+        complete_fault_retirement(retirement);
     }
     enter_idle_recovery(cpu_id, idle_stack_top, idle_ctx);
 }
@@ -933,7 +840,7 @@ pub fn kill_thread(tid: u32) -> u32 {
     let abi_tag: u32;
     let is_current;
     let running_on_other_cpu;
-    let killed_children: alloc::vec::Vec<TerminatedChildCleanup>;
+    let killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
 
     crate::sched_diag::set(
@@ -955,6 +862,14 @@ pub fn kill_thread(tid: u32) -> u32 {
         if sched.threads[target_idx].is_idle || sched.is_idle_tid(tid) {
             return u32::MAX;
         }
+        // A group owner already scheduled teardown. A duplicate kill must
+        // not strand a live kernel continuation or enqueue its PD twice.
+        if sched.threads[target_idx].linux_retire_requested
+            || (sched.threads[target_idx].state == ThreadState::Terminated
+                && sched.per_cpu[cpu_id].current_tid != Some(tid))
+        {
+            return 0;
+        }
         abi_tag = sched.threads[target_idx].abi.event_tag();
 
         is_current = sched.per_cpu[cpu_id].current_tid == Some(tid);
@@ -968,32 +883,19 @@ pub fn kill_thread(tid: u32) -> u32 {
         let tick = crate::arch::hal::timer_current_ticks();
 
         // ── Cascade kill: terminate all child threads ──────────────
-        killed_children = collect_and_terminate_children(sched, tid, tick);
-        if !killed_children.is_empty() {
-            crate::serial_println!(
-                "  kill_thread(tid={}): cascade-killed {} child thread(s)",
-                tid,
-                killed_children.len()
-            );
-        }
-
+        killed_children = sched.terminate_children(target_idx, tick);
         sched.threads[target_idx].state.set(ThreadState::Terminated);
         sched.threads[target_idx].exit_code = Some(u32::MAX - 1);
         sched.threads[target_idx].terminated_at_tick = Some(tick);
         sched.remove_from_all_queues(tid);
 
-        if let Some(pd) = sched.threads[target_idx].page_directory {
-            let has_live_siblings = sched.threads.iter().any(|t| {
-                t.tid != tid && t.page_directory == Some(pd) && t.state != ThreadState::Terminated
-            });
-            if !has_live_siblings {
-                pd_to_destroy = Some(pd);
-            }
+        if sched.threads[target_idx].page_directory.is_some() {
+            pd_to_destroy = sched.last_pd_to_retire(target_idx);
             if sched.threads[target_idx].pd_shared {
                 sched.threads[target_idx].parent_tid = 0;
                 sched.threads[target_idx].retain_exit_status = false;
             }
-            sched.threads[target_idx].page_directory = None;
+            sched.threads[target_idx].retiring_pd = sched.threads[target_idx].page_directory.take();
         }
 
         if let Some(waiter_tid) = sched.threads[target_idx].exit_waiter_tid {
@@ -1007,29 +909,18 @@ pub fn kill_thread(tid: u32) -> u32 {
         drop(guard);
     }
 
-    if let Some(cpu) = wake_kick_cpu {
-        kick_resched_cpu(cpu);
-    }
+    kick_after_exit(killed_children.kicks, wake_kick_cpu);
 
-    // ── Resource cleanup for killed children ──────────────────────
-    cleanup_killed_children(&killed_children);
+    if killed_children.count != 0 {
+        crate::serial_println!(
+            "  kill_thread(tid={}): cascade-killed {} child thread(s)",
+            tid,
+            killed_children.count
+        );
+    }
 
     // Resource cleanup for the target thread itself (FDs, TCP/UDP, audio).
     cleanup_thread_resources(tid);
-    if let Some(pd) = pd_to_destroy {
-        if is_current {
-            crate::ipc::shared_memory::cleanup_process(tid);
-        } else if !running_on_other_cpu {
-            {
-                let rflags = crate::arch::hal::save_and_disable_interrupts();
-                let old_cr3 = crate::arch::hal::current_page_table();
-                crate::arch::hal::switch_page_table(pd.as_u64());
-                crate::ipc::shared_memory::cleanup_process(tid);
-                crate::arch::hal::switch_page_table(old_cr3);
-                crate::arch::hal::restore_interrupt_state(rflags);
-            }
-        }
-    }
     if let Some(pd) = pd_to_destroy {
         crate::syscall::windows::cleanup_process(pd.as_u64());
         crate::task::env::cleanup(pd.as_u64());

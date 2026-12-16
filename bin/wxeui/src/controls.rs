@@ -1,0 +1,447 @@
+//! Translate Win32 child handles into native widgets. Only handles allocated
+//! here can be addressed, never arbitrary IDs from the compositor.
+extern crate alloc;
+use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use core::{cell::Cell, sync::atomic::Ordering};
+use libanyui_client::{self as ui, Widget};
+use libwxeui::*;
+
+struct Band {
+    hwnd: u32,
+    id: u32,
+    break_line: bool,
+    width: u32,
+    height: u32,
+}
+
+struct Child {
+    kind: u32,
+    parent: u32,
+    bands: Vec<Band>,
+    combo: Option<ui::ComboBox>,
+    items: Vec<(String, u32, u32)>,
+    hwnd: u32,
+    id: u32,
+    ctrl: ui::Control,
+    edit: Option<ui::TextArea>,
+    modified: Rc<Cell<bool>>,
+    incomplete: bool,
+    visible: bool,
+}
+
+pub struct Controls {
+    children: Vec<Child>,
+    parent: u32,
+    title: String,
+    next: u32,
+    focus: u32,
+    buf: Vec<u8>,
+}
+
+impl Controls {
+    pub fn new(parent: u32, title: &str) -> Self {
+        Self {
+            children: Vec::new(),
+            parent,
+            title: String::from(title),
+            next: 0x10000,
+            focus: 0,
+            buf: vec![0; TEXT_CAP],
+        }
+    }
+
+    pub fn poll(&mut self, win: &ui::Window, surface: &'static Surface) {
+        let cmd = &surface.command;
+        let op = cmd.op.load(Ordering::Acquire);
+        if matches!(op, OPEN_FILE_W | SAVE_FILE_W) {
+            let default = cmd.read_text(&mut self.buf).map(String::from);
+            if cmd.target.load(Ordering::Relaxed) != self.parent || default.is_none() {
+                cmd.result.store(0, Ordering::Relaxed);
+                cmd.op.store(0, Ordering::Release);
+                return;
+            }
+            // Acknowledge before the nested event loop. The guest waits on
+            // dialog_result without a command timeout while the user chooses.
+            cmd.result.store(1, Ordering::Relaxed);
+            cmd.op.store(0, Ordering::Release);
+            let path = if op == SAVE_FILE_W {
+                ui::FileDialog::save_file(default.as_deref().unwrap_or(""))
+            } else {
+                ui::FileDialog::open_file()
+            };
+            let ok = path.is_some_and(|p| !p.is_empty() && cmd.set_text(&p));
+            cmd.set_args(&[self.children.iter().any(|ch| ch.kind == RICHEDIT) as u32]);
+            surface.dialog_result.store(ok as u32, Ordering::Release);
+            return;
+        }
+        if op != 0 {
+            let result = self.execute(win, surface, op).unwrap_or(0);
+            cmd.result.store(result, Ordering::Relaxed);
+            cmd.op.store(0, Ordering::Release);
+        }
+    }
+
+    fn update_title(&self, win: &ui::Window, surface: &Surface) {
+        let incomplete = self.children.iter().any(|ch| ch.incomplete);
+        surface
+            .incomplete_edit
+            .store(incomplete as u32, Ordering::Release);
+        if incomplete {
+            win.set_title(&alloc::format!(
+                "WXE: document not loaded, Ctrl+S disabled - {}",
+                self.title
+            ));
+        } else {
+            win.set_title(&self.title);
+        }
+    }
+
+    fn layout_bands(&self, idx: usize) {
+        let bar = &self.children[idx];
+        let width = bar.ctrl.get_size().0;
+        let (mut x, mut y, mut height) = (0u32, 0u32, 0u32);
+        for band in &bar.bands {
+            let Some(ch) = self
+                .children
+                .iter()
+                .find(|ch| ch.hwnd == band.hwnd && ch.visible)
+            else {
+                continue;
+            };
+            if band.break_line || x + band.width > width {
+                x = 0;
+                y += height;
+                height = 0;
+            }
+            ch.ctrl.set_position(x as i32, y as i32);
+            ch.ctrl.set_size(band.width.min(width), band.height);
+            x += band.width;
+            height = height.max(band.height);
+        }
+        bar.ctrl.set_size(width, (y + height).min(4096));
+    }
+
+    fn execute(&mut self, win: &ui::Window, surface: &'static Surface, op: u32) -> Option<u32> {
+        let cmd = &surface.command;
+        let target = cmd.target.load(Ordering::Relaxed);
+        let [a, b, c, d, e, f] = cmd.args();
+        if op == GET_DLG_ITEM {
+            return self
+                .children
+                .iter()
+                .find(|ch| ch.parent == target && ch.id == a)
+                .map(|ch| ch.hwnd);
+        }
+        if op == CREATE_CONTROL && self.children.len() < 128 {
+            let kind = a & 0xffff;
+            let parent_view = if target == self.parent {
+                None
+            } else {
+                if kind == REBAR {
+                    return None;
+                }
+                let parent = self
+                    .children
+                    .iter()
+                    .find(|ch| ch.hwnd == target && ch.kind == REBAR)?;
+                Some(ui::View::from_id(parent.ctrl.id()))
+            };
+            let mut combo = None;
+            let text = cmd.read_text(&mut self.buf)?;
+            let hwnd = self.next;
+            self.next = self.next.checked_add(1)?;
+            let mut edit = None;
+            let modified = Rc::new(Cell::new(false));
+            let ctrl = match kind {
+                REBAR => **ui::View::new(),
+                COMBO => {
+                    let list = ui::ComboBox::new();
+                    list.set_editable(true);
+                    combo = Some(list);
+                    *list
+                }
+                EDIT | RICHEDIT => {
+                    let area = ui::TextArea::new();
+                    area.set_max_length(TEXT_CAP as u32 - 1);
+                    area.set_text(text);
+                    let dirty = modified.clone();
+                    area.on_text_changed(move |_| dirty.set(true));
+                    edit = Some(area);
+                    *area
+                }
+                STATIC | STATUS => {
+                    let label = ui::Label::new(text);
+                    let style = (a >> 16) & 0x1f;
+                    if kind == STATIC && style <= 2 {
+                        label.set_text_align(style);
+                    }
+                    *label
+                }
+                BUTTON => {
+                    let button = ui::Button::new(text);
+                    button.on_click(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
+                    *button
+                }
+                _ => return None,
+            };
+            if ctrl.id() == 0 {
+                return None;
+            }
+            if kind == REBAR {
+                ctrl.set_position(0, 0);
+                ctrl.set_size(win.get_size().0, 0);
+            } else if kind == STATUS {
+                let (width, height) = win.get_size();
+                ctrl.set_position(10, height.saturating_sub(25) as i32);
+                ctrl.set_size(width.saturating_sub(20), 25);
+            } else {
+                ctrl.set_position((c as i32).clamp(-4096, 4096), (d as i32).clamp(-4096, 4096));
+                ctrl.set_size(e.min(4096), if kind == COMBO { 26 } else { f.min(4096) });
+            }
+            if let Some(view) = parent_view {
+                view.add(&ctrl);
+            } else {
+                win.add(&ctrl);
+            }
+            self.children.push(Child {
+                parent: target,
+                kind,
+                combo,
+                bands: Vec::new(),
+                items: Vec::new(),
+                hwnd,
+                id: b,
+                ctrl,
+                edit,
+                modified,
+                incomplete: false,
+                visible: true,
+            });
+            return Some(hwnd);
+        }
+        if target == self.parent {
+            match op {
+                SHOW_DIALOG => {
+                    let data = cmd.read_text(&mut self.buf)?;
+                    let (caption, text) = data.split_at_checked(b as usize)?;
+                    return Some(crate::show_dialog(a, caption, text, Some((*win, surface))) as u32);
+                }
+                SET_TEXT_W => {
+                    self.title = String::from(cmd.read_text(&mut self.buf)?);
+                    self.update_title(win, surface);
+                    return Some(1);
+                }
+                GET_TEXT_W => return Some(cmd.set_text(&self.title) as u32),
+                _ => return None,
+            }
+        }
+        let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
+        if op == REBAR_INSERT {
+            if self.children[idx].kind != REBAR
+                || self.children[idx].bands.iter().any(|band| band.id == b)
+                || self.children[idx].bands.iter().any(|band| band.hwnd == a)
+            {
+                return None;
+            }
+            let ctrl = self
+                .children
+                .iter()
+                .find(|ch| ch.hwnd == a && ch.parent == target)?
+                .ctrl;
+            let (w, h) = ctrl.get_size();
+            self.children[idx].bands.push(Band {
+                hwnd: a,
+                id: b,
+                break_line: c & 1 != 0,
+                width: d.max(w).min(4096),
+                height: e.max(h).min(4096),
+            });
+            self.layout_bands(idx);
+            return Some(1);
+        }
+        if op == SEND_W && self.children[idx].kind == REBAR {
+            let bands = &self.children[idx].bands;
+            return match a {
+                0x410 => Some(
+                    bands
+                        .iter()
+                        .position(|band| band.id == b)
+                        .map_or(u32::MAX, |i| i as u32),
+                ),
+                0x41b => Some(self.children[idx].ctrl.get_size().1),
+                0x423 => {
+                    let hwnd = bands.get(b as usize)?.hwnd;
+                    let child = self.children.iter_mut().find(|ch| ch.hwnd == hwnd)?;
+                    child.visible = c != 0;
+                    child.ctrl.set_visible(child.visible);
+                    self.layout_bands(idx);
+                    Some(1)
+                }
+                _ => None,
+            };
+        }
+        let child = &mut self.children[idx];
+        let ctrl = child.ctrl;
+        match op {
+            EDIT_LOAD_FAILED | SET_TEXT_W => {
+                let text = cmd.read_text(&mut self.buf)?;
+                if op == EDIT_LOAD_FAILED || (child.edit.is_some() && text.len() >= TEXT_CAP) {
+                    child.edit?.set_read_only(true);
+                    child.incomplete = true;
+                    self.update_title(win, surface);
+                    return Some((op == EDIT_LOAD_FAILED) as u32);
+                }
+                ctrl.set_text(text);
+                child.modified.set(false);
+                if child.incomplete {
+                    child.edit?.set_read_only(false);
+                    child.incomplete = false;
+                    self.update_title(win, surface);
+                }
+            }
+            GET_TEXT_W => {
+                let len = ctrl.get_text(&mut self.buf) as usize;
+                return Some(cmd.set_text(core::str::from_utf8(self.buf.get(..len)?).ok()?) as u32);
+            }
+            GET_PARENT => return Some(child.parent),
+            CONTROL_KIND => return Some(child.kind),
+            IS_VISIBLE => return Some(child.visible as u32),
+            REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx),
+            COMBO_INSERT => {
+                let combo = child.combo?;
+                let text = cmd.read_text(&mut self.buf)?;
+                let idx = if a == u32::MAX {
+                    child.items.len()
+                } else {
+                    a as usize
+                };
+                if idx > child.items.len()
+                    || child.items.len() >= 128
+                    || text.len() > 256
+                    || text.contains('|')
+                {
+                    return Some(u32::MAX);
+                }
+                child.items.insert(idx, (String::from(text), b, c));
+                let items = child
+                    .items
+                    .iter()
+                    .map(|(s, ..)| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join("|");
+                combo.set_items(&items);
+                return Some(idx as u32);
+            }
+            COMBO_FIND => {
+                let text = cmd.read_text(&mut self.buf)?;
+                let len = child.items.len();
+                return Some(
+                    (0..len)
+                        .map(|i| (a.wrapping_add(1) as usize + i) % len)
+                        .find(|i| child.items[*i].0.eq_ignore_ascii_case(text))
+                        .map_or(u32::MAX, |i| i as u32),
+                );
+            }
+            COMBO_PARAM => {
+                let (_, lo, hi) = child.items.get(a as usize)?;
+                cmd.set_args(&[*lo, *hi]);
+            }
+            SEND_W if child.combo.is_some() => match a {
+                0x406 | 0x407 => return Some(child.hwnd),
+                0x14b => {
+                    child.items.clear();
+                    child.combo?.set_items("");
+                    return Some(0);
+                }
+                _ => return None,
+            },
+            GET_RECT | GET_WINDOW_RECT => {
+                let (x, y) = if op == GET_RECT {
+                    (0, 0)
+                } else {
+                    ctrl.get_abs_position()
+                };
+                let (w, h) = ctrl.get_size();
+                cmd.set_args(&[x as u32, y as u32, w, h]);
+            }
+            SET_FOCUS => {
+                ctrl.focus();
+                return Some(core::mem::replace(&mut self.focus, target));
+            }
+            SET_POS => {
+                if e & 2 == 0 {
+                    ctrl.set_position((a as i32).clamp(-4096, 4096), (b as i32).clamp(-4096, 4096));
+                }
+                if e & 1 == 0 {
+                    ctrl.set_size(c.min(4096), d.min(4096));
+                }
+            }
+            SHOW => {
+                ctrl.set_visible(a != 0);
+                return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
+            }
+            DESTROY => {
+                ctrl.remove();
+                self.children
+                    .retain(|ch| ch.hwnd != target && ch.parent != target);
+                for ch in &mut self.children {
+                    ch.bands.retain(|band| band.hwnd != target);
+                }
+                self.update_title(win, surface);
+            }
+            SEND_W => {
+                let edit = child.edit?;
+                match a {
+                    0xb0 => {
+                        let pos = edit.cursor();
+                        let (start, end) = edit.selection().unwrap_or((pos, pos));
+                        cmd.set_args(&[start, end]);
+                        return Some(if start.max(end) > 65535 {
+                            u32::MAX
+                        } else {
+                            start | (end << 16)
+                        });
+                    }
+                    0xb1 if b == 0 && c == u32::MAX => edit.select_all(),
+                    0xb1 => edit.set_selection(b, c),
+                    0xb8 => return Some(child.modified.get() as u32),
+                    0xb9 => child.modified.set(b != 0),
+                    0xbb | 0xc9 => {
+                        let n = edit.get_text(&mut self.buf) as usize;
+                        let text = core::str::from_utf8(self.buf.get(..n)?).ok()?;
+                        let pos = if b == u32::MAX { edit.cursor() } else { b } as usize;
+                        return Some(if a == 0xbb {
+                            let mut line = 0;
+                            let mut start = 0;
+                            for (i, u) in text.encode_utf16().enumerate() {
+                                if line == pos {
+                                    break;
+                                }
+                                if u == 10 {
+                                    line += 1;
+                                    start = i + 1;
+                                }
+                            }
+                            if line == pos {
+                                start as u32
+                            } else {
+                                u32::MAX
+                            }
+                        } else {
+                            text.encode_utf16().take(pos).filter(|u| *u == 10).count() as u32
+                        });
+                    }
+                    0xc1 => edit.set_max_length(if b == 0 {
+                        TEXT_CAP as u32 - 1
+                    } else {
+                        b.min(TEXT_CAP as u32 - 1)
+                    }),
+                    _ => return None,
+                }
+                return Some(0);
+            }
+            _ => return None,
+        }
+        Some(1)
+    }
+}

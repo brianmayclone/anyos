@@ -336,9 +336,7 @@ fn virtio_net_irq_handler(_irq: u8) {
     // Process received packets through the network stack outside the lock.
     // This feeds them into Ethernet → IP → TCP and wakes blocked threads.
     if has_rx {
-        while let Some(packet) = recv_packet() {
-            crate::net::ethernet::handle_frame(&packet);
-        }
+        crate::net::poll_primary_rx();
     }
 }
 

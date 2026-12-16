@@ -131,11 +131,34 @@ pub fn current_fd_close_cloexec() -> [FdKind; MAX_FDS] {
 pub fn close_all_fds_for_thread(tid: u32) -> [FdKind; MAX_FDS] {
     let mut out = [FdKind::None; MAX_FDS];
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
-    let guard = SCHEDULER.lock();
-    if let Some(sched) = guard.as_ref() {
-        if let Some(thread) = sched.threads.iter().find(|t| t.tid == tid) {
-            thread.fd_table.lock().close_all(&mut out);
+    let mut guard = SCHEDULER.lock();
+    if let Some(sched) = guard.as_mut() {
+        if let Some(idx) = sched.threads.iter().position(|t| t.tid == tid) {
+            if sched.threads[idx].fd_table_released {
+                return out;
+            }
+            // Serialize the last-owner decision with clone and other exits.
+            // Keep the Arc alive for the per-CPU pointer until switched out.
+            sched.threads[idx].fd_table_released = true;
+            let table = &sched.threads[idx].fd_table;
+            if alloc::sync::Arc::strong_count(table) == 1
+                || !sched.threads.iter().any(|t| {
+                    !t.fd_table_released && alloc::sync::Arc::ptr_eq(&t.fd_table, table)
+                })
+            {
+                table.lock().close_all(&mut out);
+            }
         }
     }
     out
+}
+
+/// Install a received descriptor and its flags in the same critical
+/// section. A concurrent exec must never observe an unset CLOEXEC bit.
+pub(crate) fn current_fd_install(entry: FdEntry) -> Option<u32> {
+    with_current_fd_table(|table| {
+        let fd = table.alloc(entry.kind)?;
+        table.entries[fd as usize] = entry;
+        Some(fd)
+    }).flatten()
 }

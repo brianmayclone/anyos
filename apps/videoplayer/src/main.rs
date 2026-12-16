@@ -1,82 +1,194 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! Video Player — plays MJV (Motion JPEG Video) files.
-
+//! Timestamp-driven video playback with a Motion JPEG fallback.
 #![no_std]
 #![no_main]
 
-use anyos_std::{vec, Vec};
+mod clock;
+use anyos_std::{format, fs, sys::uptime_ms, Vec};
 use anyui::Widget;
+use clock::{frame_ms, Playback, Update};
 use libanyui_client as anyui;
 
 anyos_std::entry!(main);
 
-const BG: u32 = 0xFF1E1E1E;
+const BG: u32 = 0xff101010;
 const CONTROLS_H: u32 = 32;
-const KEY_SPACE: u32 = 0x104;
+
+enum Source {
+    Video(libvideo::Decoder),
+    Mjv {
+        data: Vec<u8>,
+        scratch: Vec<u8>,
+        next: u32,
+        frames: u32,
+    },
+}
+
+struct Clip {
+    source: Source,
+    width: u32,
+    height: u32,
+    fps_milli: u32,
+    duration: u64,
+}
+
+fn buffer<T: Default + Clone>(len: usize) -> Option<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).ok()?;
+    v.resize(len, T::default());
+    Some(v)
+}
+
+fn read_mjv(mut file: fs::File) -> Option<Vec<u8>> {
+    use fs::Read;
+    if fs::lseek(file.fd(), 0, fs::SEEK_SET) != 0 {
+        return None;
+    }
+    let size = file.metadata().ok()?[1] as usize;
+    if size == 0 {
+        return None;
+    }
+    // Read straight into the final allocation. EOF probes on a full Vec
+    // would otherwise double capacity for large files.
+    let mut bytes = buffer(size)?;
+    let mut pos = 0;
+    while pos < size {
+        let n = file
+            .read(&mut bytes[pos..(pos + 128 * 1024).min(size)])
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+        pos += n;
+    }
+    Some(bytes)
+}
+
+impl Clip {
+    fn open(file: fs::File) -> Option<Self> {
+        let mut magic = [0; 4];
+        if fs::read(file.fd(), &mut magic) != 4 {
+            return None;
+        }
+        if &magic != b"MJV1" {
+            let decoder = libvideo::Decoder::open(file)?;
+            Some(Self {
+                width: decoder.width(),
+                height: decoder.height(),
+                fps_milli: decoder.fps_milli(),
+                duration: decoder.duration_ms(),
+                source: Source::Video(decoder),
+            })
+        } else {
+            let data = read_mjv(file)?;
+            let info = libimage_client::video_probe(&data)?;
+            let fps_milli = info.fps.checked_mul(1000)?;
+            if fps_milli == 0 || info.num_frames == 0 {
+                return None;
+            }
+            Some(Self {
+                width: info.width,
+                height: info.height,
+                fps_milli,
+                duration: frame_ms(info.num_frames, fps_milli),
+                source: Source::Mjv {
+                    data,
+                    scratch: buffer(info.scratch_needed as usize)?,
+                    next: 0,
+                    frames: info.num_frames,
+                },
+            })
+        }
+    }
+
+    fn next(&mut self, pixels: &mut [u32]) -> Result<Option<u64>, ()> {
+        match &mut self.source {
+            Source::Video(decoder) => decoder.next_frame(pixels),
+            Source::Mjv {
+                data,
+                scratch,
+                next,
+                frames,
+            } => {
+                if *next >= *frames {
+                    return Ok(None);
+                }
+                libimage_client::video_decode_frame(data, *frames, *next, pixels, scratch)
+                    .map_err(|_| ())?;
+                let pts = frame_ms(*next, self.fps_milli);
+                *next += 1;
+                Ok(Some(pts))
+            }
+        }
+    }
+
+    fn seek(&mut self, ms: u64) -> bool {
+        match &mut self.source {
+            Source::Video(decoder) => decoder.seek_ms(ms),
+            Source::Mjv { next, frames, .. } => {
+                *next = (ms.saturating_mul(self.fps_milli as u64) / 1_000_000)
+                    .min((*frames - 1) as u64) as u32;
+                true
+            }
+        }
+    }
+}
 
 struct AppState {
+    clip: Clip,
+    clock: Playback,
+    pixels: [Vec<u32>; 2],
     canvas: anyui::Canvas,
-    data: Vec<u8>,
-    num_frames: u32,
-    fps: u32,
-    vid_w: usize,
-    vid_h: usize,
-    pixels: Vec<u32>,
-    scratch: Vec<u8>,
-    render_buf: Vec<u32>,
-    current_frame: u32,
-    playing: bool,
+    canvas_size: (usize, usize),
+    columns: Vec<usize>,
+    resize: bool,
     looping: bool,
-    start_tick: u32,
-    pause_elapsed: u32,
-    tick_hz: u32,
-    needs_redraw: bool,
+    bench: bool,
+    started: Option<u32>,
+    decode_ms: u64,
+    blit_ms: u64,
+    decoded: u64,
     lbl_status: anyui::Label,
     lbl_time: anyui::Label,
     progress: anyui::ProgressBar,
+    last_second: u64,
+    last_pct: u32,
 }
 
 anyos_std::global_app_state!(AppState);
 
-fn main() {
-    let mut args_buf = [0u8; 256];
-    let path = anyos_std::process::args(&mut args_buf).trim();
-
-    if path.is_empty() {
-        anyos_std::println!("videoplayer: no file specified");
-        anyos_std::println!("Usage: videoplayer <file.mjv>");
-        return;
+fn error(bench: bool, why: &str) {
+    if bench {
+        anyos_std::println!("VIDEO_ERROR reason={}", why);
+    } else {
+        anyos_std::println!("videoplayer: {}", why);
     }
+}
 
-    let data = match read_file(path) {
-        Some(d) => d,
-        None => {
-            anyos_std::println!("videoplayer: cannot open '{}'", path);
-            return;
-        }
+fn main() {
+    let mut args_buf = [0u8; 512];
+    let args = anyos_std::process::args(&mut args_buf).trim();
+    let bench = args.split_whitespace().next() == Some("--bench");
+    let path = if bench { args[7..].trim_start() } else { args }.trim_matches('"');
+    if path.is_empty() {
+        return error(bench, "videoplayer [--bench] <video>");
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return error(bench, "cannot read file");
     };
-
-    let info = match libimage_client::video_probe(&data) {
-        Some(i) => i,
-        None => {
-            anyos_std::println!("videoplayer: unsupported format or corrupt file");
-            return;
-        }
+    let Some(clip) = Clip::open(file) else {
+        return error(bench, "unsupported or corrupt video");
     };
-
-    let vid_w = info.width as usize;
-    let vid_h = info.height as usize;
-    let pixels = vec![0u32; vid_w * vid_h];
-    let scratch = vec![0u8; info.scratch_needed as usize];
-    let num_frames = info.num_frames;
-    let fps = info.fps;
-
-    let filename = path.rsplit('/').next().unwrap_or(path);
-
+    let Some(len) = clip.width.checked_mul(clip.height).filter(|n| *n != 0) else {
+        return error(bench, "invalid dimensions");
+    };
+    let (Some(front), Some(back)) = (buffer(len as usize), buffer(len as usize)) else {
+        return error(bench, "insufficient memory");
+    };
     if !anyui::init() {
-        return;
+        return error(bench, "window system unavailable");
     }
     anyos_std::i18n::init();
 
@@ -86,14 +198,24 @@ fn main() {
     } else {
         (scr_w, scr_h)
     };
-    let win_w = (vid_w as u32 + 2).min(scr_w).max(200);
-    let win_h = (vid_h as u32 + CONTROLS_H + 2).min(scr_h).max(150);
-
-    let mut title_buf = [0u8; 128];
-    let title = format_title(&mut title_buf, filename, vid_w, vid_h, fps);
-
-    let win = anyui::Window::new(title, -1, -1, win_w, win_h);
-
+    // Preserve room for the titlebar, menu and dock even on small desktops.
+    let win_w = clip.width.max(260).min(scr_w.saturating_sub(24).max(1));
+    let win_h = clip
+        .height
+        .saturating_add(CONTROLS_H)
+        .max(150)
+        .min(scr_h.saturating_sub(128).max(CONTROLS_H + 1));
+    let filename = path.rsplit('/').next().unwrap_or(path);
+    let title = format!(
+        "{} ({}x{} @ {}.{:03} fps) - {}",
+        filename,
+        clip.width,
+        clip.height,
+        clip.fps_milli / 1000,
+        clip.fps_milli % 1000,
+        anyos_std::i18n::t("Video Player")
+    );
+    let win = anyui::Window::new(&title, -1, -1, win_w, win_h);
     // Bottom controls bar (DOCK_BOTTOM, add before DOCK_FILL)
     let controls = anyui::View::new();
     controls.set_dock(anyui::DOCK_BOTTOM);
@@ -108,13 +230,13 @@ fn main() {
 
     let lbl_time = anyui::Label::new("0:00 / 0:00");
     lbl_time.set_position(28, 8);
-    lbl_time.set_size(80, 16);
+    lbl_time.set_size(126, 16);
     lbl_time.set_text_color(0xFF888888);
     controls.add(&lbl_time);
 
     let progress = anyui::ProgressBar::new(0);
-    progress.set_position(110, 12);
-    progress.set_size(win_w.saturating_sub(120), 6);
+    progress.set_position(158, 12);
+    progress.set_size(win_w.saturating_sub(168), 6);
     controls.add(&progress);
 
     win.add(&controls);
@@ -124,34 +246,28 @@ fn main() {
     canvas.set_dock(anyui::DOCK_FILL);
     canvas.set_color(BG);
     win.add(&canvas);
-
-    let tick_hz = anyos_std::sys::tick_hz();
-
     unsafe {
         APP = Some(AppState {
+            clock: Playback::new(clip.fps_milli, clip.duration),
+            clip,
+            pixels: [front, back],
             canvas,
-            data,
-            num_frames,
-            fps,
-            vid_w,
-            vid_h,
-            pixels,
-            scratch,
-            render_buf: Vec::new(),
-            current_frame: 0,
-            playing: true,
-            looping: true,
-            start_tick: anyos_std::sys::uptime(),
-            pause_elapsed: 0,
-            tick_hz,
-            needs_redraw: true,
+            canvas_size: (0, 0),
+            columns: Vec::new(),
+            resize: true,
+            looping: !bench,
+            bench,
+            started: None,
+            decode_ms: 0,
+            blit_ms: 0,
+            decoded: 0,
             lbl_status,
             lbl_time,
             progress,
+            last_second: u64::MAX,
+            last_pct: u32::MAX,
         });
     }
-
-    // ── Menu bar ──
     let mut mb = anyui::MenuBarBuilder::new()
         .menu(anyos_std::i18n::t("File"))
         .item(1, anyos_std::i18n::t("Quit"), 0)
@@ -166,307 +282,184 @@ fn main() {
     let menu = anyui::MenuBar::set(win.id(), menu_data);
     menu.on_item(|e| match e.item_id {
         1 => anyui::quit(),
-        10 => {
-            let a = app();
-            if a.playing {
-                a.pause_elapsed = anyos_std::sys::uptime().wrapping_sub(a.start_tick);
-                a.playing = false;
-                a.lbl_status.set_text(">");
-            } else {
-                a.start_tick = anyos_std::sys::uptime().wrapping_sub(a.pause_elapsed);
-                a.playing = true;
-                a.lbl_status.set_text("||");
-            }
-        }
-        11 => {
-            let a = app();
-            a.playing = false;
-            a.current_frame = 0;
-            a.pause_elapsed = 0;
-            a.lbl_status.set_text(">");
-            a.needs_redraw = true;
-        }
+        10 => app().toggle(),
+        11 => app().seek(0, false),
         12 => {
-            app().looping = !app().looping;
+            let a = app();
+            a.looping = !a.looping;
         }
         _ => {}
     });
-
-    // Keyboard events
-    win.on_key_down(|ke| match ke.keycode {
-        anyui::KEY_ESCAPE => anyui::quit(),
-        KEY_SPACE => {
-            let a = app();
-            if a.playing {
-                a.pause_elapsed = anyos_std::sys::uptime().wrapping_sub(a.start_tick);
-                a.playing = false;
-                a.lbl_status.set_text(">");
-            } else {
-                a.start_tick = anyos_std::sys::uptime().wrapping_sub(a.pause_elapsed);
-                a.playing = true;
-                a.lbl_status.set_text("||");
-            }
-        }
-        anyui::KEY_LEFT => {
-            let a = app();
-            let back = a.fps;
-            a.current_frame = a.current_frame.saturating_sub(back);
-            seek_to_current();
-        }
-        anyui::KEY_RIGHT => {
-            let a = app();
-            let fwd = a.fps;
-            a.current_frame = (a.current_frame + fwd).min(a.num_frames - 1);
-            seek_to_current();
-        }
-        _ => {}
-    });
-
-    win.on_close(|_| anyui::quit());
-
-    // Playback timer (16ms ~ 60fps)
-    anyui::set_timer(16, || {
+    win.on_key_down(|ke| {
         let a = app();
-        if a.playing {
-            let elapsed = anyos_std::sys::uptime().wrapping_sub(a.start_tick);
-            let target_frame = (elapsed as u64 * a.fps as u64 / a.tick_hz as u64) as u32;
-            let target_frame = target_frame.min(a.num_frames - 1);
-
-            if target_frame != a.current_frame {
-                a.current_frame = target_frame;
-                a.needs_redraw = true;
-            }
-
-            if a.current_frame >= a.num_frames - 1 {
-                if a.looping {
-                    a.current_frame = 0;
-                    a.start_tick = anyos_std::sys::uptime();
-                    a.needs_redraw = true;
-                } else {
-                    a.playing = false;
-                    a.lbl_status.set_text(">");
-                }
-            }
-        }
-
-        if a.needs_redraw {
-            a.needs_redraw = false;
-            redraw();
-            update_controls();
+        let pos = a.clock.position;
+        match ke.keycode {
+            anyui::KEY_ESCAPE => anyui::quit(),
+            anyui::KEY_SPACE => a.toggle(),
+            anyui::KEY_HOME => a.seek(0, a.clock.playing),
+            anyui::KEY_LEFT => a.seek(pos.saturating_sub(1000), a.clock.playing),
+            anyui::KEY_RIGHT => a.seek(pos.saturating_add(1000), a.clock.playing),
+            _ => {}
         }
     });
-
+    win.on_resize(|_| app().resize = true);
+    win.on_close(|_| anyui::quit());
+    anyui::set_timer(4, || {
+        let a = app();
+        if let Err(why) = a.tick() {
+            error(a.bench, why);
+            anyui::quit();
+        }
+    });
     anyui::run();
-}
-
-fn seek_to_current() {
-    let a = app();
-    let frame_ticks = if a.fps > 0 {
-        (a.current_frame as u64 * a.tick_hz as u64 / a.fps as u64) as u32
-    } else {
-        0
-    };
-    if a.playing {
-        a.start_tick = anyos_std::sys::uptime().wrapping_sub(frame_ticks);
-    } else {
-        a.pause_elapsed = frame_ticks;
-    }
-    a.needs_redraw = true;
-}
-
-fn redraw() {
-    let a = app();
-
-    // Decode frame
-    let _ = libimage_client::video_decode_frame(
-        &a.data,
-        a.num_frames,
-        a.current_frame,
-        &mut a.pixels,
-        &mut a.scratch,
-    );
-
-    let w = a.canvas.get_stride() as usize;
-    let h = a.canvas.get_height() as usize;
-    if w == 0 || h == 0 {
-        return;
-    }
-
-    let needed = w * h;
-    if a.render_buf.len() != needed {
-        a.render_buf.resize(needed, BG);
-    }
-
-    for p in a.render_buf.iter_mut() {
-        *p = BG;
-    }
-
-    // Center video in canvas
-    let offset_x = if a.vid_w < w { (w - a.vid_w) / 2 } else { 0 };
-    let offset_y = if a.vid_h < h { (h - a.vid_h) / 2 } else { 0 };
-    let vis_w = a.vid_w.min(w);
-    let vis_h = a.vid_h.min(h);
-
-    for row in 0..vis_h {
-        let src_start = row * a.vid_w;
-        let dst_start = (offset_y + row) * w + offset_x;
-        a.render_buf[dst_start..dst_start + vis_w]
-            .copy_from_slice(&a.pixels[src_start..src_start + vis_w]);
-    }
-
-    a.canvas.copy_pixels_from(&a.render_buf);
-}
-
-fn update_controls() {
-    let a = app();
-    let current_sec = if a.fps > 0 {
-        a.current_frame / a.fps
-    } else {
-        0
-    };
-    let total_sec = if a.fps > 0 { a.num_frames / a.fps } else { 0 };
-    let mut time_buf = [0u8; 32];
-    let time_str = format_time(&mut time_buf, current_sec, total_sec);
-    a.lbl_time.set_text(time_str);
-
-    if a.num_frames > 0 {
-        let pct = ((a.current_frame as u64 + 1) * 100 / a.num_frames as u64) as u32;
-        a.progress.set_state(pct.min(100));
+    // Global state does not run Drop at process exit.
+    unsafe {
+        APP = None;
     }
 }
 
-fn read_file(path: &str) -> Option<Vec<u8>> {
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
+impl AppState {
+    fn playing(&mut self, playing: bool) {
+        self.clock.set_playing(uptime_ms(), playing);
+        self.lbl_status.set_text(if playing { "||" } else { ">" });
     }
-    let mut content = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        content.extend_from_slice(&buf[..n as usize]);
-    }
-    anyos_std::fs::close(fd);
-    Some(content)
-}
 
-fn format_title<'a>(
-    buf: &'a mut [u8; 128],
-    filename: &str,
-    w: usize,
-    h: usize,
-    fps: u32,
-) -> &'a str {
-    let mut pos = 0;
-    for &b in filename.as_bytes() {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
+    fn toggle(&mut self) {
+        if self.clock.ended {
+            self.seek(0, true);
+        } else {
+            self.playing(!self.clock.playing);
         }
     }
-    for &b in b" (" {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    pos = write_num(buf, pos, w);
-    if pos < 127 {
-        buf[pos] = b'x';
-        pos += 1;
-    }
-    pos = write_num(buf, pos, h);
-    for &b in b" @ " {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    pos = write_num(buf, pos, fps as usize);
-    for &b in b" fps) - " {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    for &b in anyos_std::i18n::t("Video Player").as_bytes() {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    unsafe { core::str::from_utf8_unchecked(&buf[..pos]) }
-}
 
-fn format_time<'a>(buf: &'a mut [u8; 32], current: u32, total: u32) -> &'a str {
-    let mut pos = 0usize;
-    pos = write_num_small(buf, pos, (current / 60) as usize);
-    buf[pos] = b':';
-    pos += 1;
-    let sec = (current % 60) as usize;
-    if sec < 10 {
-        buf[pos] = b'0';
-        pos += 1;
+    fn seek(&mut self, ms: u64, play: bool) {
+        let target = self.clock.seek_target(ms);
+        if !self.clip.seek(target) {
+            error(self.bench, "seek failed");
+            self.playing(false);
+            if self.bench {
+                anyui::quit();
+            }
+            return;
+        }
+        self.clock.seek(target);
+        self.playing(play);
     }
-    pos = write_num_small(buf, pos, sec);
-    buf[pos] = b' ';
-    pos += 1;
-    buf[pos] = b'/';
-    pos += 1;
-    buf[pos] = b' ';
-    pos += 1;
-    pos = write_num_small(buf, pos, (total / 60) as usize);
-    buf[pos] = b':';
-    pos += 1;
-    let sec = (total % 60) as usize;
-    if sec < 10 {
-        buf[pos] = b'0';
-        pos += 1;
-    }
-    pos = write_num_small(buf, pos, sec);
-    unsafe { core::str::from_utf8_unchecked(&buf[..pos]) }
-}
 
-fn write_num(buf: &mut [u8; 128], pos: usize, n: usize) -> usize {
-    let mut tmp = [0u8; 10];
-    let len = fmt_usize(n, &mut tmp);
-    let mut p = pos;
-    for &b in &tmp[..len] {
-        if p < 127 {
-            buf[p] = b;
-            p += 1;
+    fn tick(&mut self) -> Result<(), &'static str> {
+        let now = uptime_ms();
+        let start = *self.started.get_or_insert(now);
+        let action = self
+            .clock
+            .tick(now, |slot| {
+                let time = uptime_ms();
+                let result = self.clip.next(&mut self.pixels[slot]);
+                self.decode_ms += uptime_ms().wrapping_sub(time) as u64;
+                if matches!(result, Ok(Some(_))) {
+                    self.decoded += 1;
+                }
+                result
+            })
+            .map_err(|_| "decode failed or empty stream")?;
+
+        if action == Update::Present || (self.resize && self.clock.visible()) {
+            let time = uptime_ms();
+            self.draw()?;
+            self.blit_ms += uptime_ms().wrapping_sub(time) as u64;
+            self.update_controls();
+        }
+        if action == Update::End {
+            self.update_controls();
+            if self.bench {
+                anyos_std::println!(
+                    "VIDEO_OK frames={} dropped={} elapsed_ms={} decoded={} width={} height={} fps_milli={} duration_ms={} last_pts_ms={} decode_ms={} blit_ms={}",
+                    self.clock.displayed, self.clock.dropped, uptime_ms().wrapping_sub(start), self.decoded,
+                    self.clip.width, self.clip.height, self.clip.fps_milli, self.clip.duration,
+                    self.clock.pts.unwrap_or(0), self.decode_ms, self.blit_ms
+                );
+                anyui::quit();
+            } else if self.looping {
+                self.seek(0, true);
+            } else {
+                self.playing(false);
+            }
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self) -> Result<(), &'static str> {
+        let w = self.canvas.get_stride() as usize;
+        let h = self.canvas.get_height() as usize;
+        if w == 0 || h == 0 {
+            self.resize = true;
+            return Ok(());
+        }
+        let src = &self.pixels[self.clock.front];
+        let (sw, sh) = (self.clip.width as usize, self.clip.height as usize);
+        let (rw, rh) = clock::fit(sw, sh, w, h);
+        let changed = self.canvas_size != (w, h) || self.resize;
+        if changed {
+            self.progress.set_size(w.saturating_sub(168) as u32, 6);
+            self.canvas_size = (w, h);
+            self.resize = false;
+            self.columns.resize(rw, 0);
+            clock::columns(sw, &mut self.columns);
+        }
+        if (w, h) == (sw, sh) {
+            self.canvas.copy_pixels_from(src);
+        } else {
+            let len = w
+                .checked_mul(h)
+                .filter(|n| *n <= 16384 * 16384)
+                .ok_or("invalid canvas dimensions")?;
+            let ptr = self.canvas.get_buffer();
+            if ptr.is_null() {
+                return Err("canvas unavailable");
+            }
+            // Canvas::set_size allocates stride*height pixels. The UI thread
+            // owns the buffer until the next widget call. Never cache ptr.
+            let dst = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
+            if changed {
+                dst.fill(BG);
+            }
+            clock::scale(src, sw, dst, w, &self.columns, rh);
+            // A changed control state marks the canvas dirty without copying
+            // an extra full frame through a staging buffer.
+            self.canvas.set_state((self.clock.displayed as u32 & 1) + 1);
+        }
+        Ok(())
+    }
+
+    fn update_controls(&mut self) {
+        let ms = self.clock.position;
+        let sec = ms / 1000;
+        if self.last_second != sec {
+            let total = self.clip.duration.div_ceil(1000);
+            let label = if self.clip.duration > 0 {
+                format!(
+                    "{}:{:02} / {}:{:02}",
+                    sec / 60,
+                    sec % 60,
+                    total / 60,
+                    total % 60
+                )
+            } else {
+                format!("{}:{:02} / --:--", sec / 60, sec % 60)
+            };
+            self.lbl_time.set_text(&label);
+            self.last_second = sec;
+        }
+        let pct = if self.clock.ended {
+            100
+        } else {
+            ms.saturating_mul(100)
+                .checked_div(self.clip.duration)
+                .unwrap_or(0)
+                .min(100) as u32
+        };
+        if self.last_pct != pct {
+            self.last_pct = pct;
+            self.progress.set_state(pct);
         }
     }
-    p
-}
-
-fn write_num_small(buf: &mut [u8; 32], mut pos: usize, n: usize) -> usize {
-    let mut tmp = [0u8; 10];
-    let len = fmt_usize(n, &mut tmp);
-    for &b in &tmp[..len] {
-        if pos < 31 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    pos
-}
-
-fn fmt_usize(mut n: usize, buf: &mut [u8; 10]) -> usize {
-    if n == 0 {
-        buf[0] = b'0';
-        return 1;
-    }
-    let mut pos = 10;
-    while n > 0 && pos > 0 {
-        pos -= 1;
-        buf[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-    }
-    let len = 10 - pos;
-    buf.copy_within(pos..10, 0);
-    len
 }

@@ -164,6 +164,19 @@ impl Canvas {
         (lib().on_event_fn)(self.ctrl.id, crate::EVENT_SCROLL, thunk, ud);
     }
 
+    /// Receive relative physical-pixel motion while the focused window
+    /// hides the cursor. One visible canvas per window should subscribe.
+    /// Button events use the canvas center. Wheel input stays independent.
+    pub fn on_mouse_delta(&self, mut f: impl FnMut(i32, i32) + 'static) {
+        let canvas_id = self.ctrl.id;
+        let (thunk, ud) = events::register(move |_, _| {
+            let (mut dx, mut dy) = (0, 0);
+            (lib().canvas_get_mouse)(canvas_id, &mut dx, &mut dy, core::ptr::null_mut());
+            f(dx, dy);
+        });
+        (lib().on_event_fn)(canvas_id, crate::EVENT_MOUSE_DELTA, thunk, ud);
+    }
+
     /// Register callback for mouse move events (fires on every cursor movement over the canvas).
     pub fn on_mouse_move(&self, mut f: impl FnMut(i32, i32) + 'static) {
         let canvas_id = self.ctrl.id;

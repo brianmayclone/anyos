@@ -415,51 +415,57 @@ pub fn sys_map_framebuffer(out_info_ptr: u64) -> u32 {
         return u32::MAX;
     }
 
-    // Get framebuffer info from GPU driver. The first-page address from
-    // get_mode() is informational only; the actual per-page mapping
-    // walks framebuffer_pages() to support scatter-gather framebuffers
-    // that aren't physically contiguous (the runtime mode-change path
-    // on virtio-gpu allocates pages individually so it doesn't fail on
-    // long-running systems where contiguous physmem is fragmented).
-    let (width, height, pitch, fb_phys) = match crate::drivers::gpu::with_gpu(|g| g.get_mode()) {
-        Some(m) => m,
-        None => return u32::MAX,
+    // Keep the GPU mutex through PTE installation so the mode cannot be
+    // retired between reading its page list and mapping those frames.
+    use crate::memory::{address::{PhysAddr, VirtAddr}, physical, virtual_mem, FRAME_SIZE};
+    const FB_BASE: u64 = 0x2000_0000;
+    static LAST_PAGES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+    let Some(Some((mode, fb_phys, retired, changed))) = crate::drivers::gpu::with_gpu(|g| {
+        let mode = g.get_mode();
+        let (_, height, pitch, _) = mode;
+        let size = (height as usize).checked_mul(pitch as usize)?;
+        if size == 0 || size > 0x0400_0000 {
+            return None;
+        }
+        let count = size.div_ceil(FRAME_SIZE);
+        let pages = g.framebuffer_pages();
+        if pages.len() < count {
+            return None;
+        }
+        // PAT1 is write-combining on x86. Guest RAM already has a
+        // write-back kernel mapping and needs the same memory type.
+        let flags = (if g.supports_direct_scanout() { 0x07 } else { 0x0F })
+            | virtual_mem::PTE_VRAM;
+        let address = |i: usize| VirtAddr::new(FB_BASE + (i * FRAME_SIZE) as u64);
+        let prev = LAST_PAGES.load(Ordering::Relaxed);
+        // Map the new tail before touching existing PTEs. Only this part
+        // may need to allocate new page tables and fail under pressure.
+        for i in (0..count).rev() {
+            if !virtual_mem::map_page(address(i), PhysAddr::new(pages[i]), flags) {
+                for j in i + 1..count {
+                    virtual_mem::unmap_page(address(j));
+                }
+                return None;
+            }
+        }
+        for i in count..prev {
+            virtual_mem::unmap_page(address(i));
+        }
+        LAST_PAGES.store(count, Ordering::Relaxed);
+        let first = pages[0];
+        Some((mode, first, g.compositor_remapped(), prev != 0))
+    }) else {
+        return u32::MAX;
     };
-    let pages_vec: alloc::vec::Vec<u64> =
-        match crate::drivers::gpu::with_gpu(|g| g.framebuffer_pages()) {
-            Some(v) => v,
-            None => return u32::MAX,
-        };
-    if pages_vec.is_empty() {
-        return u32::MAX;
+    if changed {
+        // Other compositor threads may retain translations in a saved PCID.
+        virtual_mem::flush_user_translations();
     }
-
-    // Map the visible framebuffer into the compositor's address space at 0x20000000.
-    // A fixed 16 MiB mapping is not enough for 4K-ish VirtIO modes
-    // (for example 3828x2030x4 is about 29.6 MiB).
-    let fb_user_base: u64 = 0x2000_0000;
-    let fb_total_bytes = (height as usize).saturating_mul(pitch as usize);
-    if fb_total_bytes == 0 {
-        return u32::MAX;
+    for phys in retired {
+        physical::free_frame(PhysAddr::new(phys));
     }
-    let pages = (fb_total_bytes + crate::memory::FRAME_SIZE - 1) / crate::memory::FRAME_SIZE;
-    if pages > pages_vec.len() {
-        crate::serial_verbose_println!(
-            "sys_map_framebuffer: page-list short ({} < {})",
-            pages_vec.len(),
-            pages
-        );
-        return u32::MAX;
-    }
-
-    for i in 0..pages {
-        let phys_addr = crate::memory::address::PhysAddr::new(pages_vec[i]);
-        let virt_addr = crate::memory::address::VirtAddr::new(
-            fb_user_base + (i * crate::memory::FRAME_SIZE) as u64,
-        );
-        let flags = 0x0F | crate::memory::virtual_mem::PTE_VRAM;
-        crate::memory::virtual_mem::map_page(virt_addr, phys_addr, flags);
-    }
+    let (width, height, pitch, _) = mode;
+    let fb_user_base = FB_BASE;
 
     // Write FbMapInfo struct to user memory
     if out_info_ptr != 0 {
@@ -548,47 +554,38 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
         Some(v) => v,
         None => return 0,
     };
-    let mut cmds: alloc::vec::Vec<[u32; 9]> = alloc::vec::Vec::with_capacity(count);
-    for rec in raw.chunks_exact(36) {
-        let mut words = [0u32; 9];
-        for (i, w) in words.iter_mut().enumerate() {
-            *w = u32::from_le_bytes([
-                rec[i * 4],
-                rec[i * 4 + 1],
-                rec[i * 4 + 2],
-                rec[i * 4 + 3],
-            ]);
-        }
-        cmds.push(words);
-    }
-    let cmds = &cmds[..];
     let mut last_cmd_type = 0u32;
 
-    // Process all commands in a single GPU lock acquisition.
-    // UPDATE commands use transfer_rect (no flush) and accumulate a
-    // bounding box; a single flush_display at the end covers them all.
+    // Decode the immutable kernel copy in place. Keep disjoint updates
+    // separate and honour copy, sync and flip ordering within a batch.
     let result = crate::drivers::gpu::with_gpu(|g| {
         let mut executed = 0u32;
-        // Bounding box for batched UPDATE transfers
-        let mut flush_x0 = u32::MAX;
-        let mut flush_y0 = u32::MAX;
-        let mut flush_x1 = 0u32;
-        let mut flush_y1 = 0u32;
-
-        for cmd in cmds {
+        let mut updates = crate::drivers::gpu::damage::Damage::default();
+        let mut screen = None;
+        let flush = |g: &mut dyn crate::drivers::gpu::GpuDriver,
+                     updates: &mut crate::drivers::gpu::damage::Damage| {
+            for r in updates.take() {
+                g.transfer_rect(r.x, r.y, r.width(), r.height());
+                g.flush_display(r.x, r.y, r.width(), r.height());
+            }
+        };
+        for rec in raw.chunks_exact(36) {
+            let cmd: [u32; 9] = core::array::from_fn(|i| {
+                let p = i * 4;
+                u32::from_le_bytes([rec[p], rec[p + 1], rec[p + 2], rec[p + 3]])
+            });
+            if matches!(cmd[0], 2 | 3 | 7 | 8) {
+                flush(g, &mut updates);
+            }
             let cmd_type = cmd[0];
             last_cmd_type = cmd_type;
             let ok = match cmd_type {
                 1 => {
-                    // UPDATE(x, y, w, h) — accumulate bbox, defer transfer+flush
-                    let (x, y, w, h) = (cmd[1], cmd[2], cmd[3], cmd[4]);
-                    // Only expand bounding box; transfer is batched at the end
-                    if w > 0 && h > 0 {
-                        flush_x0 = flush_x0.min(x);
-                        flush_y0 = flush_y0.min(y);
-                        flush_x1 = flush_x1.max(x + w);
-                        flush_y1 = flush_y1.max(y + h);
-                    }
+                    let size = *screen.get_or_insert_with(|| {
+                        let (w, h, _, _) = g.get_mode();
+                        (w, h)
+                    });
+                    updates.add(cmd[1], cmd[2], cmd[3], cmd[4], size);
                     true
                 }
                 2 => {
@@ -621,7 +618,7 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
                     let count = cmd[7] as usize;
                     if w == 0 || h == 0 || count == 0 || ptr == 0 {
                         false
-                    } else if count != (w * h) as usize {
+                    } else if w.checked_mul(h) != Some(count as u32) {
                         false
                     } else if count > 256 * 256 {
                         false
@@ -678,14 +675,7 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
             }
         }
 
-        // Single batched transfer + flush for all UPDATE rects
-        if flush_x0 < flush_x1 && flush_y0 < flush_y1 {
-            let bw = flush_x1 - flush_x0;
-            let bh = flush_y1 - flush_y0;
-            g.transfer_rect(flush_x0, flush_y0, bw, bh);
-            g.flush_display(flush_x0, flush_y0, bw, bh);
-        }
-
+        flush(g, &mut updates);
         executed
     });
 
@@ -746,8 +736,8 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
                 if w > 0 && h > 0 {
                     flush_x0 = flush_x0.min(x);
                     flush_y0 = flush_y0.min(y);
-                    flush_x1 = flush_x1.max(x + w);
-                    flush_y1 = flush_y1.max(y + h);
+                    flush_x1 = flush_x1.max(x.saturating_add(w));
+                    flush_y1 = flush_y1.max(y.saturating_add(h));
                 }
                 update_count += 1;
                 executed += 1;
@@ -769,7 +759,7 @@ pub fn sys_gpu_command(cmd_buf_ptr: u64, cmd_count: u32) -> u32 {
                 let hoty = cmd[4];
                 let ptr = (cmd[5] as u64) | ((cmd[6] as u64) << 32);
                 let count = cmd[7] as usize;
-                if w > 0 && h > 0 && ptr != 0 && count == (w * h) as usize && count <= 256 * 256 {
+                if w > 0 && h > 0 && ptr != 0 && w.checked_mul(h) == Some(count as u32) && count <= 256 * 256 {
                     if let Some(bytes) = copy_user_bytes(ptr, count * 4, 256 * 256 * 4) {
                         let pixels: alloc::vec::Vec<u32> = bytes
                             .chunks_exact(4)
@@ -1298,16 +1288,38 @@ pub fn sys_vram_map(target_tid: u32, vram_offset: u32, num_bytes: u32) -> u32 {
 /// them as a GMR with the GPU driver. After this, `transfer_rect` uses GPU
 /// DMA from the back buffer instead of requiring a CPU memcpy to VRAM.
 ///
-/// arg1 = buffer virtual address (user-space pointer)
-/// arg2 = buffer size in bytes
-///
-/// Returns 0 on success, u32::MAX on failure.
+/// (0, 0) releases the previous registration before its pages can be freed.
+/// (0, size) returns 1 for matching off-screen RAM, 2 for a matching live
+/// firmware aperture requiring no update commands, 0 otherwise.
+/// (ptr, size) registers an actual DMA buffer. Register and release return
+/// 0 on success and u32::MAX on failure.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_register_backbuffer(buf_ptr: u64, buf_size: u32) -> u32 {
     if !is_compositor() {
         return u32::MAX;
     }
-    if buf_size == 0 || buf_ptr == 0 {
+    if buf_ptr == 0 && buf_size == 0 {
+        return match crate::drivers::gpu::with_gpu(|g| g.unregister_back_buffer()) {
+            Some(true) => 0,
+            _ => u32::MAX,
+        };
+    }
+    let Some((packed_size, direct, live)) = crate::drivers::gpu::with_gpu(|g| {
+        let (w, h, pitch, _) = g.get_mode();
+        let size = w.checked_mul(4).and_then(|row| row.checked_mul(h));
+        let direct = g.supports_direct_scanout() && w.checked_mul(4) == Some(pitch);
+        let live = g.live_scanout() && pitch.checked_mul(h) == Some(buf_size);
+        (size, direct, live)
+    }) else {
+        return u32::MAX;
+    };
+    if buf_ptr == 0 {
+        if live {
+            return 2;
+        }
+        return (direct && packed_size == Some(buf_size)) as u32;
+    }
+    if buf_size == 0 || packed_size != Some(buf_size) || !is_valid_user_ptr(buf_ptr, buf_size as u64) {
         return u32::MAX;
     }
 
@@ -1315,30 +1327,31 @@ pub fn sys_gpu_register_backbuffer(buf_ptr: u64, buf_size: u32) -> u32 {
     // first page, so we need extra page(s) to cover the tail of the buffer.
     let sub_page_offset = (buf_ptr as usize) & 0xFFF;
     let pages = (buf_size as usize + sub_page_offset + 4095) / 4096;
-    let page_base = (buf_ptr as u64) & !0xFFF; // align down to page boundary
+    let page_base = buf_ptr & !0xFFF; // align down to page boundary
     let mut phys_pages: alloc::vec::Vec<u64> = alloc::vec::Vec::with_capacity(pages);
 
     // Walk page tables to collect physical addresses for each page
     for i in 0..pages {
         let va = page_base + (i as u64) * 4096;
-        let pte = crate::memory::virtual_mem::read_pte(crate::memory::address::VirtAddr::new(va));
-        if pte & 1 == 0 {
-            // Page not present — cannot register
+        // A raw PTE can be a large-page entry. Translate every address
+        // so the 4 KiB subpage offset inside a huge mapping is preserved.
+        let Some(phys) = crate::memory::virtual_mem::virt_to_phys(
+            crate::memory::address::VirtAddr::new(va),
+        ) else {
             crate::serial_verbose_println!(
-                "GPU_REGISTER_BACKBUFFER: page {} not present (va={:#x})",
-                i,
-                va
+                "GPU_REGISTER_BACKBUFFER: page {} not present (va={:#x})", i, va
             );
             return u32::MAX;
-        }
-        let phys = pte & 0x000F_FFFF_FFFF_F000;
+        };
         phys_pages.push(phys);
     }
 
     // Register with GPU driver (pass sub-page offset so GMR blit aligns correctly)
-    let sub_page_offset = (buf_ptr as u32) & 0xFFF;
-    let ok =
-        crate::drivers::gpu::with_gpu(|g| g.register_back_buffer(&phys_pages, sub_page_offset));
+    let ok = crate::drivers::gpu::with_gpu(|g| {
+        let (w, h, _, _) = g.get_mode();
+        w.checked_mul(h).and_then(|pixels| pixels.checked_mul(4)) == Some(buf_size)
+            && g.register_back_buffer(&phys_pages, sub_page_offset as u32)
+    });
 
     match ok {
         Some(true) => {
@@ -1558,12 +1571,13 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
 // =========================================================================
 
 /// SYS_GPU_3D_QUERY (513): Query 3D GPU capabilities.
-/// query_type: 0 = has_3d, 1 = hw_version
+/// query_type: 0 = has_3d, 1 = hw_version, 2 = isolated per-process contexts
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32) -> u32 {
     crate::drivers::gpu::with_gpu(|g| match query_type {
         0 => g.has_3d() as u32,
         1 => g.hw_version_3d(),
+        2 => g.isolated_3d() as u32,
         _ => 0,
     })
     .unwrap_or(0)
@@ -1578,74 +1592,90 @@ pub fn sys_gpu_3d_query(_query_type: u32) -> u32 {
 /// buf_ptr: pointer to u32 word array in user memory
 /// word_count: number of u32 words
 ///
-/// For SVGA3D: validates command IDs are in range 1040..1099.
-/// For virgl: passes raw Gallium command words through without validation.
+/// Validate and copy the complete stream before taking the device lock.
+/// Backend-specific command checks belong to the selected driver.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_submit(buf_ptr: u64, word_count: u32) -> u32 {
-    if buf_ptr == 0 || word_count == 0 {
+    submit_stream(buf_ptr, word_count, false)
+}
+
+/// 520: query caps, submit an isolated graphics compute pass, or dispatch
+/// a named operation on resident weights. Never copy user data under GPU.lock.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_gpu_compute(op: u32, handle: u64, x: u64, out: u64, shape: u64) -> u32 {
+    use libgpu_abi::*;
+    use crate::drivers::gpu::with_gpu;
+    if op == GPU_COMPUTE_INFO {
+        if handle == 0 || x < COMPUTE_INFO_SIZE as u64 || out != COMPUTE_INFO_VERSION as u64 || shape != 0 {
+            return u32::MAX;
+        }
+        let Some(info) = with_gpu(|g| g.compute_info()) else { return u32::MAX; };
+        return if copy_to_user_bytes(handle, &info.encode(), COMPUTE_INFO_SIZE) {
+            COMPUTE_INFO_SIZE as u32
+        } else { u32::MAX };
+    }
+    let caps = with_gpu(|g| g.compute_caps()).unwrap_or(0);
+    if op == GPU_COMPUTE_QUERY { return caps; }
+    if op & caps == 0 { return u32::MAX; }
+    if op == GPU_COMPUTE_FRAGMENT {
+        if x > u32::MAX as u64 { return u32::MAX; }
+        return submit_stream(handle, x as u32, true);
+    }
+    let Some(job) = u32::try_from(handle).ok().and_then(|id| Gemv::from_shape(op, id, shape))
+    else { return u32::MAX; };
+    let len = job.rows * 4;
+    if !is_user_range_accessible(out, len as u64) { return u32::MAX; }
+    let Some(input) = copy_user_bytes(x, job.cols * 4, 131072 * 4) else { return u32::MAX; };
+    let mut result = alloc::vec::Vec::new();
+    if result.try_reserve_exact(len).is_err() { return u32::MAX; }
+    result.resize(len, 0u8);
+    if with_gpu(|g| g.compute_gemv(job, &input, &mut result)) == Some(true)
+        && copy_to_user_bytes(out, &result, len) { 0 } else { u32::MAX }
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn sys_gpu_compute(op: u32, _: u64, _: u64, _: u64, _: u64) -> u32 {
+    if op == 0 { 0 } else { u32::MAX }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn submit_stream(buf_ptr: u64, word_count: u32, compute: bool) -> u32 {
+    // A clipped stream can end halfway through a draw. Require complete
+    // submissions and leave splitting to the producer at packet boundaries.
+    if buf_ptr == 0 || !(1..=16_384).contains(&word_count) {
+        return u32::MAX;
+    }
+    let count = word_count as usize;
+    let bytes = count * core::mem::size_of::<u32>();
+    if !is_user_range_accessible(buf_ptr, bytes as u64) {
         return u32::MAX;
     }
 
-    // Cap at 16384 words (64 KiB) per submission
-    let count = word_count.min(16384) as usize;
-    let byte_size = count * 4;
-
-    // Copy the command words into kernel memory: validates every crossed page
-    // and prevents a TOCTOU where the user mutates the buffer after validation.
-    let bytes = match copy_user_bytes(buf_ptr, byte_size, 16384 * 4) {
-        Some(v) => v,
-        None => return u32::MAX,
+    // Most draws and state updates (including a 1 KiB uniform block)
+    // fit here. Use one aligned, fallibly allocated buffer for uploads.
+    let mut local = [core::mem::MaybeUninit::<u32>::uninit(); 320];
+    let mut upload = alloc::vec::Vec::<u32>::new();
+    let dst = if count <= local.len() {
+        &mut local[..count]
+    } else {
+        if upload.try_reserve_exact(count).is_err() {
+            return u32::MAX;
+        }
+        &mut upload.spare_capacity_mut()[..count]
     };
-    let words: alloc::vec::Vec<u32> = bytes
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
-    let words = &words[..];
-
-    // Driver-specific validation: SVGA3D needs command ID checks,
-    // virgl passes raw Gallium commands without structure validation.
-    let driver_type = crate::drivers::gpu::with_gpu(|g| {
-        let mut s = alloc::string::String::new();
-        s.push_str(g.driver_type_name());
-        s
-    });
-
-    if let Some(ref dt) = driver_type {
-        if dt == "svga3d" {
-            use crate::drivers::gpu::vmware_svga::{SVGA_3D_CMD_MAX, SVGA_3D_CMD_MIN};
-            // Validate SVGA3D command buffer structure
-            let mut offset = 0;
-            while offset < words.len() {
-                if offset + 2 > words.len() {
-                    return u32::MAX;
-                }
-                let cmd_id = words[offset];
-                let size_bytes = words[offset + 1];
-
-                if cmd_id < SVGA_3D_CMD_MIN || cmd_id > SVGA_3D_CMD_MAX {
-                    return u32::MAX;
-                }
-
-                let payload_words = ((size_bytes + 3) / 4) as usize;
-                if offset + 2 + payload_words > words.len() {
-                    return u32::MAX;
-                }
-
-                offset += 2 + payload_words;
-            }
-        }
-        // virgl: no structural validation needed — host renderer validates
+    // SAFETY: the source range was checked above and may be unaligned.
+    // The destination is aligned and all bit patterns are valid u32s on
+    // little-endian x86. The device consumes this snapshot synchronously.
+    let words = unsafe {
+        core::ptr::copy_nonoverlapping(buf_ptr as *const u8, dst.as_mut_ptr().cast::<u8>(), bytes);
+        core::slice::from_raw_parts(dst.as_ptr().cast::<u32>(), count)
+    };
+    match crate::drivers::gpu::with_gpu(|g| {
+        if compute { g.compute_fragment(words) } else { g.submit_3d_commands(words) }
+    }) {
+        Some(true) => 0,
+        _ => u32::MAX,
     }
-
-    // Submit to GPU
-    crate::drivers::gpu::with_gpu(|g| {
-        if g.submit_3d_commands(words) {
-            0u32
-        } else {
-            u32::MAX
-        }
-    })
-    .unwrap_or(u32::MAX)
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -1685,9 +1715,11 @@ pub fn sys_gpu_3d_surface_dma(
     if buf_ptr == 0 || buf_len == 0 || width == 0 || height == 0 {
         return u32::MAX;
     }
-    // Cap at 1 MiB per upload (matches DMA staging buffer size)
-    let len = buf_len.min(1024 * 1024) as usize;
-    let data = match copy_user_bytes(buf_ptr, len, 1024 * 1024) {
+    // SVGA also uploads byte-wide vertex buffers, so the driver checks
+    // the row layout. Never send a truncated payload to the device.
+    let len = buf_len as usize;
+    let limit = crate::drivers::gpu::surface::MAX_SURFACE_BYTES;
+    let data = match copy_user_bytes(buf_ptr, len, limit) {
         Some(v) => v,
         None => return u32::MAX,
     };
@@ -1723,14 +1755,33 @@ pub fn sys_gpu_3d_surface_dma_read(
     if buf_ptr == 0 || buf_len == 0 || width == 0 || height == 0 {
         return u32::MAX;
     }
-    let len = buf_len.min(65536 * 16) as usize; // Up to 1 MiB for readback
-    let mut tmp = alloc::vec![0u8; len];
-    let ok = crate::drivers::gpu::with_gpu(|g| g.dma_surface_download(sid, &mut tmp, width, height));
-    if ok != Some(true) {
+    let Some(texel) = crate::drivers::gpu::with_gpu(|g| g.dma_texel_bytes(sid)).flatten()
+    else { return u32::MAX; };
+    let Some(len) = crate::drivers::gpu::surface::image_bytes(width, height, texel, buf_len as usize)
+    else {
+        return u32::MAX;
+    };
+    // Lend a private buffer across the device operation. Never hold the
+    // pool lock while allocating, copying user pages or waiting for the GPU.
+    let owner = crate::memory::virtual_mem::current_cr3() & !0xfff;
+    let mut tmp = crate::drivers::gpu::READBACKS.lock().take(owner).unwrap_or_default();
+    if tmp.try_reserve_exact(len.saturating_sub(tmp.len())).is_err() {
         return u32::MAX;
     }
-    if !copy_to_user_bytes(buf_ptr, &tmp, 65536 * 16) {
+    if tmp.len() < len {
+        tmp.resize(len, 0u8);
+    }
+    let Some((true, isolated)) = crate::drivers::gpu::with_gpu(|g| {
+        (g.dma_surface_download(sid, &mut tmp[..len], width, height), g.isolated_3d())
+    }) else {
         return u32::MAX;
+    };
+    if !copy_to_user_bytes(buf_ptr, &tmp[..len], len) {
+        return u32::MAX;
+    }
+    if isolated {
+        let evicted = crate::drivers::gpu::READBACKS.lock().put(owner, tmp);
+        drop(evicted);
     }
     0
 }
@@ -2099,6 +2150,9 @@ pub fn sys_display_map_fb(output_id: u32, out_info_ptr: u64) -> u32 {
     if output_id >= crate::drivers::gpu::output::MAX_OUTPUTS as u32 {
         return u32::MAX;
     }
+    if output_id == 0 {
+        return sys_map_framebuffer(out_info_ptr);
+    }
     // Secondary outputs are activated at GPU driver init (boot time, kernel CR3
     // with full identity map). If there is no mode here, the driver either
     // hasn't been initialized yet or this scanout was disabled in the cold-boot
@@ -2121,19 +2175,8 @@ pub fn sys_display_map_fb(output_id: u32, out_info_ptr: u64) -> u32 {
         return u32::MAX;
     }
     let pages = (fb_total_bytes + crate::memory::FRAME_SIZE - 1) / crate::memory::FRAME_SIZE;
-    let primary_pages: Option<alloc::vec::Vec<u64>> = if output_id == 0 {
-        match crate::drivers::gpu::with_gpu(|g| g.framebuffer_pages()) {
-            Some(v) if v.len() >= pages => Some(v),
-            _ => return u32::MAX,
-        }
-    } else {
-        None
-    };
     for i in 0..pages {
-        let phys = primary_pages
-            .as_ref()
-            .map(|v| v[i])
-            .unwrap_or(fb_phys as u64 + (i * crate::memory::FRAME_SIZE) as u64);
+        let phys = fb_phys as u64 + (i * crate::memory::FRAME_SIZE) as u64;
         let phys_addr = crate::memory::address::PhysAddr::new(phys);
         let virt_addr = crate::memory::address::VirtAddr::new(
             fb_user_base + (i * crate::memory::FRAME_SIZE) as u64,

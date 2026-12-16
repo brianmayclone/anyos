@@ -33,41 +33,7 @@ impl<'a> Lexer<'a> {
             // template literal, `this`, `true`, `false`, `null`).
             lexer.skip_whitespace_and_comments();
             if lexer.pos < lexer.src.len() && lexer.src[lexer.pos] == b'/' {
-                let slash_is_regex = match tokens.last().map(|t: &Token| &t.kind) {
-                    None => true, // start of file
-                    Some(TokenKind::RParen) => false,
-                    Some(TokenKind::RBracket) => false,
-                    Some(TokenKind::RBrace) => false,
-                    Some(TokenKind::PlusPlus) => false,
-                    Some(TokenKind::MinusMinus) => false,
-                    Some(TokenKind::Number(_)) => false,
-                    Some(TokenKind::BigInt(_)) => false,
-                    Some(TokenKind::String(_)) => false,
-                    Some(TokenKind::Template(_)) => false,
-                    Some(TokenKind::RegExp(_, _)) => false,
-                    Some(TokenKind::Ident(name)) => {
-                        // Most identifiers end an expression → / is division.
-                        // Only certain keywords introduce an expression → / is regex.
-                        matches!(
-                            name.as_str(),
-                            "return"
-                                | "case"
-                                | "typeof"
-                                | "void"
-                                | "delete"
-                                | "throw"
-                                | "new"
-                                | "in"
-                                | "instanceof"
-                                | "of"
-                                | "yield"
-                                | "await"
-                        )
-                    }
-                    // After any operator, `(`, `[`, `{`, `,`, `;`, etc. → regex
-                    _ => true,
-                };
-                if slash_is_regex {
+                if Self::starts_regex(&tokens) {
                     let tok = lexer.read_regex();
                     tokens.push(tok);
                     continue;
@@ -81,6 +47,62 @@ impl<'a> Lexer<'a> {
             }
         }
         tokens
+    }
+
+    /// Distinguish the lexical goals InputElementRegExp and InputElementDiv
+    /// at an ambiguous slash. A control header or statement block can be
+    /// followed by a new expression statement without a semicolon. Calls,
+    /// parenthesized expressions and object literals instead allow division.
+    fn starts_regex(tokens: &[Token]) -> bool {
+        use TokenKind::*;
+        let Some((last, before)) = tokens.split_last() else {
+            return true;
+        };
+        if matches!(before.last().map(|t| &t.kind), Some(Dot | QuestionDot)) {
+            return false; // a property name may also be a keyword
+        }
+        match &last.kind {
+            RParen => Self::after_control_header(tokens),
+            RBrace => {
+                let prefix = Self::before_open(tokens, LBrace, RBrace);
+                match prefix.last().map(|t| &t.kind) {
+                    None | Some(LBrace | RBrace | Semicolon | Else | Do | Try | Finally | Catch) => true,
+                    Some(RParen) => Self::after_control_header(prefix),
+                    _ => false,
+                }
+            }
+            RBracket | PlusPlus | MinusMinus | Number(_) | BigInt(_) | String(_)
+            | Template(_, _) | RegExp(_, _) | Ident(_) | PrivateIdent(_) | Bool(_)
+            | Null | Undefined | This | Super => false,
+            _ => true,
+        }
+    }
+
+    fn after_control_header(tokens: &[Token]) -> bool {
+        use TokenKind::*;
+        let prefix = Self::before_open(tokens, LParen, RParen);
+        let Some((head, before)) = prefix.split_last() else {
+            return false;
+        };
+        matches!(head.kind, If | While | For | With | Catch | Switch)
+            && !matches!(before.last().map(|t| &t.kind), Some(Dot | QuestionDot))
+    }
+
+    /// The caller has seen a close token followed by a slash. Walk only
+    /// this group, avoiding an auxiliary stack on ordinary tokenization.
+    fn before_open(tokens: &[Token], open: TokenKind, close: TokenKind) -> &[Token] {
+        let mut depth = 0;
+        for (i, token) in tokens.iter().enumerate().rev() {
+            if token.kind == close {
+                depth += 1;
+            } else if token.kind == open {
+                depth -= 1;
+                if depth == 0 {
+                    return &tokens[..i];
+                }
+            }
+        }
+        &[]
     }
 
     fn peek(&self) -> u8 {
@@ -225,6 +247,34 @@ impl<'a> Lexer<'a> {
         self.read_punct()
     }
 
+    /// Quoted strings and cooked template chunks share escape semantics.
+    /// The raw source for tagged templates is collected separately.
+    fn read_cooked_escape(&mut self, out: &mut String) {
+        self.pos += 1; // backslash
+        if self.pos >= self.src.len() {
+            return;
+        }
+        let ch = self.read_utf8_char();
+        match ch {
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            '0' => out.push('\0'),
+            'b' => out.push('\u{0008}'),
+            'f' => out.push('\u{000C}'),
+            'v' => out.push('\u{000B}'),
+            '\n' | '\r' | '\u{2028}' | '\u{2029}' => {
+                if ch == '\r' && self.src.get(self.pos) == Some(&b'\n') {
+                    self.pos += 1;
+                }
+                self.line += 1;
+            }
+            'x' => out.push(self.read_hex_escape()),
+            'u' => out.push(self.read_unicode_escape()),
+            other => out.push(other),
+        }
+    }
+
     fn read_string(&mut self, quote: u8) -> Token {
         let start = self.pos as u32;
         let line = self.line;
@@ -233,74 +283,7 @@ impl<'a> Lexer<'a> {
 
         while self.pos < self.src.len() && self.src[self.pos] != quote {
             if self.src[self.pos] == b'\\' {
-                self.pos += 1;
-                if self.pos >= self.src.len() {
-                    break;
-                }
-                match self.src[self.pos] {
-                    b'n' => {
-                        s.push('\n');
-                        self.pos += 1;
-                    }
-                    b'r' => {
-                        s.push('\r');
-                        self.pos += 1;
-                    }
-                    b't' => {
-                        s.push('\t');
-                        self.pos += 1;
-                    }
-                    b'\\' => {
-                        s.push('\\');
-                        self.pos += 1;
-                    }
-                    b'\'' => {
-                        s.push('\'');
-                        self.pos += 1;
-                    }
-                    b'"' => {
-                        s.push('"');
-                        self.pos += 1;
-                    }
-                    b'`' => {
-                        s.push('`');
-                        self.pos += 1;
-                    }
-                    b'0' => {
-                        s.push('\0');
-                        self.pos += 1;
-                    }
-                    b'b' => {
-                        s.push('\u{0008}');
-                        self.pos += 1;
-                    }
-                    b'f' => {
-                        s.push('\u{000C}');
-                        self.pos += 1;
-                    }
-                    b'v' => {
-                        s.push('\u{000B}');
-                        self.pos += 1;
-                    }
-                    b'\n' => {
-                        self.line += 1;
-                        self.pos += 1;
-                    }
-                    b'u' => {
-                        self.pos += 1;
-                        let ch = self.read_unicode_escape();
-                        s.push(ch);
-                    }
-                    b'x' => {
-                        self.pos += 1;
-                        let ch = self.read_hex_escape();
-                        s.push(ch);
-                    }
-                    other => {
-                        s.push(other as char);
-                        self.pos += 1;
-                    }
-                }
+                self.read_cooked_escape(&mut s);
             } else {
                 if self.src[self.pos] == b'\n' {
                     self.line += 1;
@@ -333,39 +316,7 @@ impl<'a> Lexer<'a> {
 
         while self.pos < self.src.len() && self.src[self.pos] != b'`' {
             if self.src[self.pos] == b'\\' {
-                self.pos += 1;
-                if self.pos < self.src.len() {
-                    match self.src[self.pos] {
-                        b'n' => {
-                            s.push('\n');
-                            self.pos += 1;
-                        }
-                        b'r' => {
-                            s.push('\r');
-                            self.pos += 1;
-                        }
-                        b't' => {
-                            s.push('\t');
-                            self.pos += 1;
-                        }
-                        b'\\' => {
-                            s.push('\\');
-                            self.pos += 1;
-                        }
-                        b'`' => {
-                            s.push('`');
-                            self.pos += 1;
-                        }
-                        b'$' => {
-                            s.push('$');
-                            self.pos += 1;
-                        }
-                        other => {
-                            s.push(other as char);
-                            self.pos += 1;
-                        }
-                    }
-                }
+                self.read_cooked_escape(&mut s);
             } else if self.src[self.pos] == b'$'
                 && self.pos + 1 < self.src.len()
                 && self.src[self.pos + 1] == b'{'
@@ -479,12 +430,16 @@ impl<'a> Lexer<'a> {
             }
         }
 
+        let source = core::str::from_utf8(&self.src[start as usize + 1..self.pos])
+            .unwrap_or_default()
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
         if self.pos < self.src.len() {
             self.pos += 1; // skip closing `
         }
 
         Token {
-            kind: TokenKind::Template(s),
+            kind: TokenKind::Template(s, source),
             span: Span {
                 start,
                 end: self.pos as u32,
@@ -611,33 +566,27 @@ impl<'a> Lexer<'a> {
         let line = self.line;
         self.pos += 1; // skip opening /
 
-        let mut pattern = String::new();
-        let mut in_class = false; // inside [...]
+        let pattern_start = self.pos;
+        let mut in_class = false;
         while self.pos < self.src.len() {
             let ch = self.src[self.pos];
-            if ch == b'\\' && self.pos + 1 < self.src.len() {
-                // Escaped character — include both \ and next char
-                pattern.push(ch as char);
-                self.pos += 1;
-                pattern.push(self.src[self.pos] as char);
-                self.pos += 1;
-                continue;
+            match ch {
+                b'\\' if self.pos + 1 < self.src.len() => {
+                    self.pos += 2;
+                    continue;
+                }
+                b'[' => in_class = true,
+                b']' => in_class = false,
+                b'/' if !in_class => break,
+                b'\n' | b'\r' => break,
+                _ => {}
             }
-            if ch == b'[' {
-                in_class = true;
-            }
-            if ch == b']' {
-                in_class = false;
-            }
-            if ch == b'/' && !in_class {
-                self.pos += 1; // skip closing /
-                break;
-            }
-            if ch == b'\n' {
-                // Regex can't span lines — bail out
-                break;
-            }
-            pattern.push(ch as char);
+            self.pos += 1;
+        }
+        // Copy the original UTF-8 bytes once. Casting each byte to char
+        // changes all non-ASCII patterns before they reach the regexp VM.
+        let pattern = String::from(core::str::from_utf8(&self.src[pattern_start..self.pos]).unwrap_or(""));
+        if self.peek() == b'/' {
             self.pos += 1;
         }
 
@@ -1187,5 +1136,39 @@ fn hex_digit(b: u8) -> u8 {
         b'a'..=b'f' => b - b'a' + 10,
         b'A'..=b'F' => b - b'A' + 10,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod regex_context_tests {
+    use super::*;
+    use crate::JsEngine;
+
+    #[test]
+    fn statement_regex_after_control_header_and_block() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(
+            r#"let n = 0;
+            if (false && Boolean((n+1))) { const data = {a:{b:1}}; }/hello/i.test("HELLO") && n++;
+            if (n)/world/.test("world") && n++;
+            for (let k=0;k<1;k++)/ab/.test("ab") && n++;
+            if (!n) {} else { n++; }/end/.test("end") && n++;
+            n"#,
+        );
+        assert_eq!(value.to_number(), 5.);
+    }
+
+    #[test]
+    fn expression_terminators_preserve_division() {
+        for expr in ["{}", "a(1)", "(n)", "obj.if(x)", "true", "this", "function(){}"] {
+            let tokens = Lexer::tokenize(&alloc::format!("let answer = {expr} / x / y;"));
+            assert_eq!(tokens.iter().filter(|t| t.kind == TokenKind::Slash).count(), 2, "{expr}");
+        }
+    }
+
+    #[test]
+    fn regex_source_preserves_utf8() {
+        let tokens = Lexer::tokenize(r"/ä[ö\/]+/gu");
+        assert_eq!(tokens[0].kind, TokenKind::RegExp("ä[ö\\/]+".into(), "gu".into()));
     }
 }

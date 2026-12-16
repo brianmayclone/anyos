@@ -1,0 +1,279 @@
+//! Linux x86-64 AF_UNIX SOCK_SEQPACKET and SOCK_STREAM ancillary data. Take references
+//! before publishing a packet. Unread or truncated rights are released
+//! outside the pipe lock. An FD number in the sender is never reused as a
+//! receiver FD number.
+use super::*;
+use crate::{fs::fd_table::FdEntry, task::scheduler};
+use alloc::boxed::Box;
+
+const MAX_FDS: usize = 32;
+const MAX_CTRL: usize = 32 + 16 + 4 * MAX_FDS;
+const MSG_CMSG_CLOEXEC: u64 = 0x40000000;
+const MSG_CTRUNC: u32 = 8;
+const MSG_TRUNC: u32 = 32;
+
+pub(crate) struct Rights(Vec<FdEntry>, Vec<u32>);
+
+impl Drop for Rights {
+    fn drop(&mut self) {
+        for entry in self.0.drain(..) {
+            procfd_decref_kind(entry.kind);
+        }
+    }
+}
+
+impl Rights {
+    /// Pipes referenced by queued socket descriptors.
+    pub(crate) fn dependencies(&self) -> &[u32] {
+        &self.1
+    }
+
+    fn add(&mut self, fd: u32) -> Result<(), i32> {
+        if self.0.len() >= MAX_FDS {
+            return Err(EINVAL);
+        }
+        let entry = scheduler::current_fd_get(fd).ok_or(EBADF)?;
+        match entry.kind {
+            FdKind::File { global_id } => {
+                if !crate::fs::vfs::try_incref(global_id) {
+                    return Err(EBADF);
+                }
+            }
+            FdKind::LinuxSocket { socket_id } => {
+                let idx = socket_index(socket_id).ok_or(EBADF)?;
+                let mut sockets = LINUX_SOCKETS.lock();
+                let target = &mut sockets[idx];
+                if !target.in_use {
+                    return Err(EBADF);
+                }
+                match target.state {
+                    LinuxSocketState::UnixPair { rx, tx: peer, .. } => {
+                        self.1.extend_from_slice(&[rx, peer]);
+                    }
+                    _ => return Err(EOPNOTSUPP),
+                }
+                target.refs = target.refs.checked_add(1).ok_or(ENOMEM)?;
+            }
+            FdKind::PipeRead { pipe_id } => anon_pipe::incref_read(pipe_id),
+            FdKind::PipeWrite { pipe_id } => anon_pipe::incref_write(pipe_id),
+            FdKind::LinuxEvent { id } => event_incref(id),
+            FdKind::LinuxProc {
+                file: LINUX_DEV_URANDOM,
+                ..
+            } => (),
+            _ => return Err(EOPNOTSUPP),
+        }
+        // Never nest the sleeping VFS mutex under the process FD spinlock.
+        // If a concurrent close won, drop our pin and fail this whole send.
+        self.0.push(entry);
+        if !scheduler::current_fd_get(fd).is_some_and(|e| e.kind == entry.kind) {
+            return Err(EBADF);
+        }
+        Ok(())
+    }
+}
+
+fn vectors(iov: u64, count: u64, sending: bool) -> Result<Vec<(u64, usize)>, i32> {
+    let n = count as usize * 16;
+    let v = handlers::helpers::copy_user_bytes(iov, n, 1024 * 16).ok_or(EFAULT)?;
+    let mut result = Vec::new();
+    let mut left = anon_pipe::PIPE_BUF_SIZE;
+    for pair in v.chunks_exact(16) {
+        let start = u64::from_ne_bytes(pair[..8].try_into().unwrap());
+        let len = usize::from_ne_bytes(pair[8..].try_into().unwrap());
+        if len == 0 {
+            continue;
+        }
+        if len > left && sending {
+            return Err(90);
+        }
+        let size = len.min(left);
+        if !handlers::helpers::is_user_range_accessible(start, size as u64) {
+            return Err(EFAULT);
+        }
+        result.push((start, size));
+        left -= size;
+        if left == 0 && !sending {
+            break;
+        }
+    }
+    Ok(result)
+}
+
+fn aligned(n: usize) -> usize {
+    (n + 7) & !7
+}
+
+fn read_rights(msg: u64) -> Result<Option<Box<Rights>>, i32> {
+    let p = unsafe { read_u64(msg, 32) };
+    let n = unsafe { read_u64(msg, 40) } as usize;
+    if n == 0 {
+        return Ok(None);
+    }
+    if n < 16 || n > MAX_CTRL {
+        return Err(EINVAL);
+    }
+    let bytes = handlers::helpers::copy_user_bytes(p, n, MAX_CTRL).ok_or(EFAULT)?;
+    let mut rights = Box::new(Rights(Vec::new(),Vec::new()));
+    let mut pos = 0;
+    while pos + 16 <= n {
+        let ctl = &bytes[pos..];
+        let size = usize::from_ne_bytes(ctl[..8].try_into().unwrap());
+        if size < 20 || size > ctl.len() || size % 4 != 0 {
+            return Err(EINVAL);
+        }
+        if ctl[8..12] != (SOL_SOCKET as u32).to_ne_bytes() || ctl[12..16] != 1u32.to_ne_bytes() {
+            return Err(EOPNOTSUPP);
+        }
+        for word in ctl[16..size].chunks_exact(4) {
+            rights.add(u32::from_ne_bytes(word.try_into().unwrap()))?;
+        }
+        pos += aligned(size);
+    }
+    Ok(Some(rights))
+}
+
+pub(super) fn send(
+    fd: u32,
+    tx: u32,
+    msg: u64,
+    iov: u64,
+    count: u64,
+    flags: u64,
+    packet: bool,
+) -> Result<u64, i32> {
+    let mut data = Vec::new();
+    for (p, n) in vectors(iov, count, packet)? {
+        let bytes = handlers::helpers::copy_user_bytes(p, n, n).ok_or(EFAULT)?;
+        data.extend_from_slice(&bytes);
+    }
+    let info = anon_pipe::PacketInfo {
+        pid: scheduler::linux_process_id(),
+        uid: handlers::sys_getuid() as u16,
+        gid: handlers::sys_getgid() as u16,
+        len: 0,
+        rights: read_rights(msg)?,
+    };
+    let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
+    match anon_pipe::write_with_info(tx, &data, nonblock, true, info) {
+        anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
+        anon_pipe::INTERRUPTED => Err(EINTR),
+        u32::MAX => Err(32),
+        0 if !data.is_empty() => Err(EAGAIN),
+        n => Ok(n as u64),
+    }
+}
+
+pub(super) fn receive(
+    fd: u32,
+    rx: u32,
+    msg: u64,
+    iov: u64,
+    count: u64,
+    flags: u64,
+    passcred: bool,
+) -> Result<u64, i32> {
+    if flags & 2 != 0 {
+        return Err(EOPNOTSUPP);
+    } // MSG_PEEK must not consume
+    let dest = vectors(iov, count, false)?;
+    let limit = dest.iter().map(|(_, n)| n).sum();
+    let control = unsafe { read_u64(msg, 32) };
+    let cap = (unsafe { read_u64(msg, 40) } as usize).min(MAX_CTRL);
+    if cap != 0 && !handlers::helpers::is_user_range_accessible(control, cap as u64) {
+        return Err(EFAULT);
+    }
+    let mut meta = None;
+    let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
+    let mut data = alloc::vec![0u8; limit];
+    let actual = match anon_pipe::read_with_info(rx, &mut data, nonblock, true, &mut meta) {
+        anon_pipe::INTERRUPTED => return Err(EINTR),
+        u32::MAX => return Err(EAGAIN),
+        n => n as usize,
+    };
+    let mut pos = 0;
+    for (p, n) in dest {
+        if pos == actual {
+            break;
+        }
+        let end = actual.min(pos + n);
+        if !handlers::helpers::copy_to_user_bytes(p, &data[pos..end], n) {
+            return Err(EFAULT);
+        }
+        pos = end;
+    }
+    let mut out_flags = 0u32;
+    let mut used = 0usize;
+    let mut total = actual;
+    let mut out = [0u8; MAX_CTRL];
+    let mut installed = Vec::new();
+    if let Some(mut packet) = meta {
+        total = packet.len as usize;
+        if actual < total {
+            out_flags |= MSG_TRUNC;
+        }
+        if passcred && packet.pid != 0 {
+            if cap < 28 {
+                out_flags |= MSG_CTRUNC;
+            } else {
+                let identity = scheduler::current_linux_identity();
+                let uid = identity.display(true, packet.uid);
+                let gid = identity.display(false, packet.gid);
+                for (i, w) in [
+                    28u32,
+                    0,
+                    SOL_SOCKET as u32,
+                    2,
+                    scheduler::linux_pid_visible(packet.pid),
+                    uid as u32,
+                    gid as u32,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    out[4 * i..4 * i + 4].copy_from_slice(&w.to_ne_bytes());
+                }
+                used = cap.min(32);
+            }
+        }
+        if let Some(mut rights) = packet.rights.take() {
+            let room = cap.saturating_sub(used + 16) / 4;
+            for entry in rights.0.iter_mut().take(room) {
+                entry.flags.cloexec = flags & MSG_CMSG_CLOEXEC != 0;
+                let Some(fd) = scheduler::current_fd_install(*entry) else {
+                    break;
+                };
+                let i = used + 16 + installed.len() * 4;
+                out[i..i + 4].copy_from_slice(&fd.to_ne_bytes());
+                installed.push(fd);
+                entry.kind = FdKind::None;
+            }
+            if installed.len() < rights.0.len() {
+                out_flags |= MSG_CTRUNC;
+            }
+            if !installed.is_empty() {
+                let size = 16 + installed.len() * 4;
+                out[used..used + 8].copy_from_slice(&size.to_ne_bytes());
+                out[used + 8..used + 12].copy_from_slice(&(SOL_SOCKET as u32).to_ne_bytes());
+                out[used + 12..used + 16].copy_from_slice(&1u32.to_ne_bytes());
+                used = cap.min(used + aligned(size));
+            }
+        }
+    }
+    if used > 0 && !handlers::helpers::copy_to_user_bytes(control, &out[..used], MAX_CTRL) {
+        for fd in installed {
+            linux_close(fd as u64);
+        }
+        return Err(EFAULT);
+    }
+    unsafe {
+        write_u32(msg, 8, 0);
+        write_u64(msg, 40, used as u64);
+        write_u32(msg, 48, out_flags);
+    }
+    Ok(if flags & MSG_TRUNC as u64 != 0 {
+        total
+    } else {
+        actual
+    } as u64)
+}

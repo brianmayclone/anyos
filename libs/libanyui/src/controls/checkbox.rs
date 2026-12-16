@@ -4,11 +4,16 @@ use crate::control::{
 
 pub struct Checkbox {
     pub(crate) text_base: TextControlBase,
+    motion: crate::motion::Tween,
 }
 
 impl Checkbox {
-    pub fn new(text_base: TextControlBase) -> Self {
-        Self { text_base }
+    pub fn new(mut text_base: TextControlBase) -> Self {
+        super::chrome::fit_choice_caption(&mut text_base);
+        Self {
+            text_base,
+            motion: Default::default(),
+        }
     }
 }
 
@@ -29,61 +34,17 @@ impl Control for Checkbox {
         ControlKind::Checkbox
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        let b = &self.text_base.base;
+        self.motion
+            .advance(now, b.state != 0, if b.disabled { 0 } else { 112 })
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
         let ctx = prepare_render(b, ax, ay);
-        let (x, y) = (ctx.x, ctx.y);
-        let tc = crate::theme::colors();
-        let checked = b.state != 0;
-        let sz = crate::theme::scale(crate::theme::checkbox_size());
-        let corner = crate::theme::scale(5);
-
-        let palette = if checked {
-            crate::controls::chrome::accent_palette(tc.accent, ctx.hovered, false, ctx.disabled)
-        } else {
-            crate::controls::chrome::field_palette(0, ctx.hovered, ctx.focused, ctx.disabled)
-        };
-
-        if ctx.focused && !ctx.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, sz, sz, corner, palette);
-        }
-        crate::controls::chrome::draw_surface(surface, x, y, sz, sz, corner, palette);
-
-        // Checkmark — scaled diagonal lines forming a check shape
-        if checked {
-            let cm = tc.check_mark;
-            let s = |v: i32| crate::theme::scale_i32(v);
-            let ps = crate::theme::scale(2);
-            // Short leg (bottom-left to center-bottom)
-            crate::draw::fill_rect(surface, x + s(4), y + s(8), ps, ps, cm);
-            crate::draw::fill_rect(surface, x + s(5), y + s(9), ps, ps, cm);
-            crate::draw::fill_rect(surface, x + s(6), y + s(10), ps, ps, cm);
-            // Long leg (center-bottom to top-right)
-            crate::draw::fill_rect(surface, x + s(7), y + s(9), ps, ps, cm);
-            crate::draw::fill_rect(surface, x + s(8), y + s(8), ps, ps, cm);
-            crate::draw::fill_rect(surface, x + s(9), y + s(7), ps, ps, cm);
-            crate::draw::fill_rect(surface, x + s(10), y + s(6), ps, ps, cm);
-            crate::draw::fill_rect(surface, x + s(11), y + s(5), ps, ps, cm);
-            crate::draw::fill_rect(surface, x + s(12), y + s(4), ps, ps, cm);
-        }
-
-        // Label text
-        let text_color = if ctx.disabled {
-            tc.text_disabled
-        } else {
-            tc.text
-        };
-        if !self.text_base.text.is_empty() {
-            let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
-            crate::draw::draw_text_sized(
-                surface,
-                x + sz as i32 + crate::theme::scale_i32(6),
-                y + crate::theme::scale_i32(2),
-                text_color,
-                &self.text_base.text,
-                font_size,
-            );
-        }
+        let amount = self.motion.value(b.state != 0);
+        super::chrome::draw_choice(surface, &self.text_base, ctx, amount, false);
     }
 
     fn is_interactive(&self) -> bool {

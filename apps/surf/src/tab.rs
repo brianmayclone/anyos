@@ -50,7 +50,7 @@ fn register_builtin_web_fonts(wv: &mut libwebview::WebView) {
         "linux libertine",
         "charter",
     ] {
-        wv.register_web_font(family, SYSTEM_FONT_REGULAR);
+        wv.register_system_font(family, SYSTEM_FONT_REGULAR);
     }
 
     for family in [
@@ -68,7 +68,7 @@ fn register_builtin_web_fonts(wv: &mut libwebview::WebView) {
         "anonymous pro",
         "liberation mono",
     ] {
-        wv.register_web_font(family, SYSTEM_FONT_MONO);
+        wv.register_system_font(family, SYSTEM_FONT_MONO);
     }
 }
 
@@ -160,6 +160,46 @@ fn normalize_local_path(path: &str) -> String {
 fn read_local_text(path: &str) -> Option<String> {
     let bytes = anyos_std::fs::read_to_vec(path).ok()?;
     Some(crate::resources::decode_http_body(&bytes, ""))
+}
+
+/// Keep file resources on the local navigation path. Resolve URLs before
+/// decoding so the decoder can update the webview without borrowing its DOM.
+fn load_local_images(tab_index: usize, document_path: &str) -> bool {
+    let mut keys = alloc::collections::BTreeSet::new();
+    {
+        let view = &crate::state().tabs[tab_index].webview;
+        let Some(dom) = view.dom() else { return false };
+        for id in 0..dom.nodes.len() {
+            if dom.tag(id) == Some(libwebview::dom::Tag::Img) || dom.has_tag_name(id, "a-img") {
+                if let Some(src) = dom.image_url(id) {
+                    keys.insert(src);
+                }
+            }
+            if let Some(style) = view.resolved_style_ref(id) {
+                if let libwebview::style::BackgroundImageVal::Url(src) = &style.background_image {
+                    keys.insert(src.clone());
+                }
+            }
+        }
+    }
+    let mut changed = false;
+    for key in keys {
+        let (bytes, svg) = if key.starts_with("data:") {
+            let Some(data) = crate::resources::decode_data_uri(&key) else { continue };
+            data
+        } else {
+            let Some(path) = local_resource_path(document_path, &key) else { continue };
+            let Ok(bytes) = anyos_std::fs::read_to_vec(&path) else { continue };
+            (bytes, path.to_ascii_lowercase().ends_with(".svg"))
+        };
+        if svg {
+            crate::resources::decode_svg_no_relayout(&bytes, &key, tab_index);
+        } else {
+            crate::resources::decode_raster_no_relayout(&bytes, &key, tab_index);
+        }
+        changed = true;
+    }
+    changed
 }
 
 fn load_local_stylesheet_with_imports(
@@ -494,6 +534,10 @@ pub(crate) struct TabState {
     pub(crate) status_text: String,
     /// Whether this tab is currently loading (navigation in progress).
     pub(crate) is_loading: bool,
+    /// Last script destination, dispatch time, and consecutive requests.
+    /// User navigation resets this so an automatic reload loop cannot
+    /// monopolize the tab or repeatedly discard an in-flight response.
+    pub(crate) script_navigation: Option<(String, u32, u8)>,
     /// Structured loader state for the current page.
     pub(crate) load_state: PageLoadState,
     /// Pending script slots — one entry per `<script>` tag in document order.
@@ -535,6 +579,9 @@ pub(crate) struct TabState {
     pub(crate) js_console_logged_len: usize,
     /// True while DOM + JS runtime are detached and executing on the JS worker.
     pub(crate) js_worker_busy: bool,
+    pub(crate) pending_pointer: alloc::collections::VecDeque<crate::callbacks::CanvasInput>,
+    pub(crate) pending_keys: Vec<(libanyui_client::KeyEvent, bool)>,
+    pub(crate) timer_clock: crate::timer::TimerClock,
 }
 
 impl TabState {
@@ -555,6 +602,7 @@ impl TabState {
             history_pos: 0,
             status_text: String::from("Ready"),
             is_loading: false,
+            script_navigation: None,
             load_state: PageLoadState::new(),
             pending_scripts: Vec::new(),
             pending_script_modes: Vec::new(),
@@ -573,6 +621,9 @@ impl TabState {
             inline_svg_cache: Vec::new(),
             js_console_logged_len: 0,
             js_worker_busy: false,
+            pending_pointer: alloc::collections::VecDeque::new(),
+            pending_keys: Vec::new(),
+            timer_clock: crate::timer::TimerClock::default(),
         }
     }
 
@@ -618,6 +669,7 @@ impl TabState {
 /// background network worker and returns immediately.
 pub(crate) fn navigate(url_str: &str) {
     let st = crate::state();
+    st.tabs[st.active_tab].script_navigation = None;
     crate::surf_log!("[surf] navigating to: {}", url_str);
     crate::resize_active_webview_now();
 
@@ -645,10 +697,10 @@ pub(crate) fn navigate(url_str: &str) {
     st.tabs[st.active_tab].favicon_w = 0;
     st.tabs[st.active_tab].favicon_h = 0;
     st.tabs[st.active_tab].requested_favicon_url.clear();
-    if st.active_tab < st.js_timer_quiet_ticks.len() {
-        st.js_timer_quiet_ticks[st.active_tab] = 0;
-    }
+    st.tabs[st.active_tab].timer_clock.reset();
     st.tabs[st.active_tab].js_console_logged_len = 0;
+    st.tabs[st.active_tab].pending_keys.clear();
+    st.tabs[st.active_tab].pending_pointer.clear();
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -679,6 +731,7 @@ pub(crate) fn navigate(url_str: &str) {
 /// immediately, just like `navigate()`.
 pub(crate) fn navigate_post(url_str: &str, body: &str) {
     let st = crate::state();
+    st.tabs[st.active_tab].script_navigation = None;
 
     let url = match crate::http::parse_url(url_str) {
         Ok(u) => u,
@@ -697,10 +750,10 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     st.tabs[st.active_tab].favicon_w = 0;
     st.tabs[st.active_tab].favicon_h = 0;
     st.tabs[st.active_tab].requested_favicon_url.clear();
-    if st.active_tab < st.js_timer_quiet_ticks.len() {
-        st.js_timer_quiet_ticks[st.active_tab] = 0;
-    }
+    st.tabs[st.active_tab].timer_clock.reset();
     st.tabs[st.active_tab].js_console_logged_len = 0;
+    st.tabs[st.active_tab].pending_keys.clear();
+    st.tabs[st.active_tab].pending_pointer.clear();
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -730,14 +783,14 @@ fn navigate_file(path: &str) {
     let tab_idx = st.active_tab;
 
     let generation = crate::net_worker::new_generation();
+    st.tabs[tab_idx].pending_keys.clear();
+    st.tabs[tab_idx].pending_pointer.clear();
     st.tabs[tab_idx].load_state.begin_navigation(generation);
     st.tabs[tab_idx].favicon_pixels.clear();
     st.tabs[tab_idx].favicon_w = 0;
     st.tabs[tab_idx].favicon_h = 0;
     st.tabs[tab_idx].requested_favicon_url.clear();
-    if tab_idx < st.js_timer_quiet_ticks.len() {
-        st.js_timer_quiet_ticks[tab_idx] = 0;
-    }
+    st.tabs[tab_idx].timer_clock.reset();
     st.tabs[tab_idx].is_loading = true;
 
     st.tabs[tab_idx].status_text = String::from("Loading file...");
@@ -806,6 +859,12 @@ fn navigate_file(path: &str) {
         );
     }
     st.tabs[tab_idx].webview.relayout();
+
+    let images = load_local_images(tab_idx, path);
+    let icons = crate::resources::queue_inline_svgs(&st.tabs[tab_idx].webview, &base_url, tab_idx);
+    if images || icons {
+        st.tabs[tab_idx].webview.relayout();
+    }
 
     // Extract page title.
     let title = st.tabs[tab_idx]

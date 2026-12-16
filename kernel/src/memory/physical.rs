@@ -1,21 +1,10 @@
 //! Physical frame allocator.
 //!
-//! Two-stage init followed by a buddy allocator with two zones:
-//!
-//! * **Stage 1 — bootmem**: a tiny per-frame bitmap that comes up
-//!   immediately after kernel entry. Used by `virtual_mem::init`,
-//!   `physmap::init`, ACPI parsing, etc. — anything that runs before
-//!   the buddy can write its intrusive free-list link words into
-//!   freed pages safely. Only ~512 KiB BSS at the 16 GiB cap, no
-//!   per-page side effects.
-//!
-//! * **Stage 2 — buddy live**: after physmap is up, `late_init`
-//!   migrates every still-free bootmem frame into one of two
-//!   `BuddyZone`s. ZONE_DMA covers `[0, 64 MiB)` (the identity-map
-//!   region present in both kernel and user CR3s); ZONE_NORMAL
-//!   covers everything above. Every subsequent alloc/free goes
-//!   through the buddy: O(MAX_ORDER), auto-coalescing, no
-//!   fragmentation drift.
+//! Stage one tracks low RAM without writing to usable bootloader pages.
+//! After the direct map is available the BSP migrates the low bitmap and
+//! builds one buddy index for each populated GiB. The first 64 MiB on x86
+//! stay separate for low-identity callers. Zone locks are never nested on
+//! the allocation and release paths.
 //!
 //! Public API:
 //!
@@ -64,11 +53,17 @@ pub enum FrameAllocPolicy {
 // ──────────────────────────────────────────────────────────────────
 
 mod backend {
+    #[cfg(target_arch = "x86_64")]
+    mod sections;
     use super::*;
     use crate::boot_info::E820_TYPE_USABLE;
     use crate::memory::buddy::{BuddyZone, MAX_ORDER};
     use crate::sync::spinlock::Spinlock;
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    #[cfg(target_arch = "x86_64")]
+    pub(in crate::memory) use sections::{configure_numa, cow_slot};
+    #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+    pub(crate) use sections::{test_numa_locality, test_sections};
 
     const KERNEL_VIRT_BASE: u64 = 0xFFFF_FFFF_8000_0000;
     const KERNEL_LINK_PHYS_BASE: u64 = 0x0010_0000;
@@ -92,7 +87,7 @@ mod backend {
     // Stage 2 (buddy live): once virtual_mem::init has installed
     // the kernel's own CR3 and physmap is up, late_init migrates
     // every still-free frame from the bootmem bitmap into the
-    // buddy zone's intrusive free lists. After that point all
+    // buddy zone's free block index. After that point all
     // alloc/free goes through the buddy.
     //
     // The transition is announced via BUDDY_LIVE; the public
@@ -107,11 +102,9 @@ mod backend {
     /// PML4/PT setup uses it), so we don't bother with a fancy
     /// scan — the existing bitmap-backend implementation is forked
     /// inline here.
-    /// Bootmem stage-1 covers the same physmem ceiling as the buddy.
-    /// Lifting one without the other would mean the bitmap can't
-    /// represent every frame the buddy will eventually own — late_init
-    /// would silently drop frames above the bootmem cap.
-    const STAGE1_MAX_MEMORY: usize = 16 * 1024 * 1024 * 1024;
+    // Stage one can allocate only from the first arena. Other sections
+    // are untouched until the permanent direct mapping is installed.
+    const STAGE1_MAX_MEMORY: usize = crate::memory::buddy::MAX_MEMORY;
     const STAGE1_MAX_FRAMES: usize = STAGE1_MAX_MEMORY / FRAME_SIZE;
     const STAGE1_BITMAP_BYTES: usize = STAGE1_MAX_FRAMES / 8;
 
@@ -152,18 +145,53 @@ mod backend {
         bitmap: [0u8; STAGE1_BITMAP_BYTES],
     });
 
-    /// Two buddy zones, split by physical address. ZONE_DMA covers
-    /// the lower 64 MiB on x86_64 (the identity-map range present in every
-    /// CR3 — required by legacy "phys as *mut" callers). ZONE_NORMAL
-    /// covers everything above. On ARM64 there's only ZONE_NORMAL
-    /// because TTBR1 maps all RAM uniformly.
-    ///
-    /// `FrameAllocPolicy::LowIdentity` allocates only from ZONE_DMA and fails
-    /// when that low window is exhausted. `FrameAllocPolicy::Any` prefers
-    /// ZONE_NORMAL and falls back to ZONE_DMA, which preserves low memory for
-    /// device buffers and legacy raw physical pointer users.
-    static ZONE_DMA: Spinlock<BuddyZone> = Spinlock::new(BuddyZone::new());
-    static ZONE_NORMAL: Spinlock<BuddyZone> = Spinlock::new(BuddyZone::new());
+    /// Each section lock protects both the buddy and free-count publication.
+    /// Readers of the global counters never take allocator locks.
+    #[repr(C)]
+    struct LiveZone {
+        inner: Spinlock<BuddyZone>,
+        available: AtomicUsize,
+    }
+
+    impl LiveZone {
+        const fn new() -> Self {
+            Self {
+                inner: Spinlock::new(BuddyZone::new()),
+                available: AtomicUsize::new(0),
+            }
+        }
+
+        #[inline]
+        fn update<T>(&self, change: impl FnOnce(&mut BuddyZone) -> T) -> T {
+            let mut zone = self.inner.lock();
+            let old = zone.free_frames;
+            let result = change(&mut zone);
+            if !core::ptr::eq(self, &ZONE_DMA) && zone.free_frames != old {
+                NORMAL_FREE.fetch_add(zone.free_frames.wrapping_sub(old), Ordering::Relaxed);
+            }
+            self.available.store(zone.free_frames, Ordering::Relaxed);
+            result
+        }
+    }
+
+    static ZONE_DMA: LiveZone = LiveZone::new();
+    static ZONE_NORMAL: LiveZone = LiveZone::new();
+    static TOTAL_FRAMES: AtomicUsize = AtomicUsize::new(0);
+
+    static NORMAL_FREE: AtomicUsize = AtomicUsize::new(0);
+
+    fn publish_zones(dma: &BuddyZone, normal: &BuddyZone, high: usize) {
+        NORMAL_FREE.store(normal.free_frames + high, Ordering::Relaxed);
+        ZONE_DMA.available.store(dma.free_frames, Ordering::Relaxed);
+        ZONE_NORMAL
+            .available
+            .store(normal.free_frames, Ordering::Relaxed);
+        TOTAL_FRAMES.store(
+            dma.total_frames + normal.total_frames + high,
+            Ordering::Relaxed,
+        );
+        BUDDY_LIVE.store(true, Ordering::Release);
+    }
 
     /// Legacy phys-as-virt callers must stay below the identity range that every
     /// CR3 carries. Kernel CR3 maps 128 MiB, but user page directories copy only
@@ -174,6 +202,75 @@ mod backend {
     const LOW_MAX_FRAME: usize = (64 * 1024 * 1024) / FRAME_SIZE;
     #[cfg(target_arch = "aarch64")]
     const LOW_MAX_FRAME: usize = usize::MAX;
+
+    // Bulk operations on the bootmem bitmap. Never extend a firmware
+    // range to a partial page or past the stage-1 memory limit.
+    fn mark_usable(bitmap: &mut [u8], mut start: usize, end: usize) {
+        while start < end && start % 8 != 0 {
+            bitmap[start / 8] &= !(1 << (start % 8));
+            start += 1;
+        }
+        if start < end {
+            bitmap[start / 8..end / 8].fill(0);
+            for f in (end & !7)..end {
+                bitmap[f / 8] &= !(1 << (f % 8));
+            }
+        }
+    }
+
+    // Most firmware ranges span thousands of pages. Skip homogeneous
+    // 64-frame groups, retaining bit-level handling at the boundaries.
+    fn next_free_run(bitmap: &[u8], from: usize, limit: usize) -> Option<(usize, usize)> {
+        let mut start = from;
+        while start < limit {
+            let at = start & 7;
+            if at == 0 && start + 64 <= limit && bitmap[start / 8..start / 8 + 8] == [0xff; 8] {
+                start += 64;
+                continue;
+            }
+            let used = bitmap[start / 8] >> at;
+            if used & 1 == 0 {
+                break;
+            }
+            start += used.trailing_ones() as usize;
+        }
+        if start >= limit {
+            return None;
+        }
+        let mut end = start;
+        while end < limit {
+            let at = end & 7;
+            if at == 0 && end + 64 <= limit && bitmap[end / 8..end / 8 + 8] == [0; 8] {
+                end += 64;
+                continue;
+            }
+            let used = bitmap[end / 8] >> at;
+            if used & 1 != 0 {
+                break;
+            }
+            end += (used.trailing_zeros() as usize).min(8 - at);
+        }
+        Some((start, end.min(limit)))
+    }
+
+    fn framebuffer(boot_info: &BootInfo) -> (u64, u64) {
+        let fb_addr32 =
+            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_addr).read_unaligned() } as u64;
+        let fb_addr64 =
+            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_addr64).read_unaligned() };
+        let boot_mode = unsafe { core::ptr::addr_of!((*boot_info).boot_mode).read_unaligned() };
+        let fb_addr = if boot_mode == 1 && fb_addr64 != 0 {
+            fb_addr64
+        } else {
+            fb_addr32
+        };
+        let fb_pitch =
+            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_pitch).read_unaligned() } as u64;
+        let fb_height =
+            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_height).read_unaligned() } as u64;
+        let fb_size = fb_pitch.saturating_mul(fb_height);
+        (fb_addr, fb_addr.saturating_add(fb_size))
+    }
 
     /// Stage 1 (bootmem): mirror the bitmap-backend init exactly.
     /// Mark every USABLE frame free in the bootmem bitmap, then
@@ -188,7 +285,7 @@ mod backend {
         let mut max_usable_addr: u64 = 0;
         for entry in memory_map {
             if entry.entry_type == E820_TYPE_USABLE {
-                let end = entry.base_addr + entry.length;
+                let end = entry.base_addr.saturating_add(entry.length);
                 if end > max_usable_addr {
                     max_usable_addr = end;
                 }
@@ -199,42 +296,25 @@ mod backend {
         }
         bm.address_frames = (max_usable_addr as usize) / FRAME_SIZE;
 
-        let mut total_usable_bytes: u64 = 0;
+        let bitmap_bytes = bm.address_frames.div_ceil(8);
+        let bitmap = &mut bm.bitmap[..bitmap_bytes];
+        bitmap.fill(0xff);
         for entry in memory_map {
-            if entry.entry_type == E820_TYPE_USABLE {
-                let end = entry.base_addr + entry.length;
-                let capped = if end > max_usable_addr {
-                    max_usable_addr - entry.base_addr
-                } else {
-                    entry.length
-                };
-                total_usable_bytes += capped;
-            }
-        }
-        bm.total_frames = ((total_usable_bytes as usize) + FRAME_SIZE - 1) / FRAME_SIZE;
-        bm.free_frames = 0;
-
-        let bitmap_bytes_needed = (bm.address_frames + 7) / 8;
-        for byte in bm.bitmap[..bitmap_bytes_needed].iter_mut() {
-            *byte = 0xFF;
-        }
-
-        for entry in memory_map {
-            if entry.entry_type != E820_TYPE_USABLE {
+            if entry.entry_type != E820_TYPE_USABLE || entry.base_addr >= max_usable_addr {
                 continue;
             }
-            let start = PhysAddr::new(entry.base_addr).frame_align_up();
-            let end = PhysAddr::new(entry.base_addr + entry.length).frame_align_down();
-            if start.as_u64() >= end.as_u64() {
-                continue;
-            }
-            for frame in start.frame_index()..end.frame_index() {
-                if frame < STAGE1_MAX_FRAMES {
-                    bm.set_free(frame);
-                    bm.free_frames += 1;
-                }
-            }
+            let start = PhysAddr::new(entry.base_addr)
+                .frame_align_up()
+                .frame_index();
+            let end = entry
+                .base_addr
+                .saturating_add(entry.length)
+                .min(max_usable_addr);
+            mark_usable(bitmap, start, end as usize / FRAME_SIZE);
         }
+        // Count each usable frame once even if two E820 ranges overlap.
+        bm.total_frames = bitmap.iter().map(|b| b.count_zeros() as usize).sum();
+        bm.free_frames = bm.total_frames;
 
         // Reserve first 2 MiB.
         let first_mb_frames = (2 * 1024 * 1024) / FRAME_SIZE;
@@ -271,23 +351,10 @@ mod backend {
         // Reserve the boot framebuffer even when firmware reports its pages as
         // reclaimable/usable after ExitBootServices. OVMF can expose GOP memory
         // in a way that is not protected by the E820 conversion above; if the
-        // buddy later puts these frames on a free list, normal framebuffer
-        // drawing overwrites the buddy link words with pixel colors.
-        let fb_addr32 =
-            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_addr).read_unaligned() } as u64;
-        let fb_addr64 =
-            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_addr64).read_unaligned() };
-        let boot_mode = unsafe { core::ptr::addr_of!((*boot_info).boot_mode).read_unaligned() };
-        let fb_addr = if boot_mode == 1 && fb_addr64 != 0 {
-            fb_addr64
-        } else {
-            fb_addr32
-        };
-        let fb_pitch =
-            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_pitch).read_unaligned() } as u64;
-        let fb_height =
-            unsafe { core::ptr::addr_of!((*boot_info).framebuffer_height).read_unaligned() } as u64;
-        let fb_size = fb_pitch.saturating_mul(fb_height);
+        // buddy later assigns these frames to another owner, normal framebuffer
+        // drawing overwrites that owner's data.
+        let (fb_addr, fb_end) = framebuffer(boot_info);
+        let fb_size = fb_end.saturating_sub(fb_addr);
         if fb_addr != 0 && fb_size != 0 {
             let fs = PhysAddr::new(fb_addr).frame_align_down().frame_index();
             let fe = PhysAddr::new(fb_addr.saturating_add(fb_size))
@@ -338,82 +405,51 @@ mod backend {
     /// of consecutive free frames and call BuddyZone::add_free_region
     /// once per run. add_free_region splits each run into the
     /// largest aligned power-of-two blocks.
-    pub fn late_init(_boot_info: &BootInfo) {
-        let mut bm = BOOTMEM.lock();
-        let mut zd = ZONE_DMA.lock();
-        let mut zn = ZONE_NORMAL.lock();
-        let limit = bm.address_frames;
-
-        // Find every free run in the bootmem bitmap. Each run is then
-        // split at LOW_MAX_FRAME and the parts handed to the
-        // appropriate zone: ZONE_DMA gets the portion below the
-        // identity-map boundary, ZONE_NORMAL gets the rest.
-        let mut migrated: usize = 0;
-        let mut run_start: Option<usize> = None;
-        let dma_max = LOW_MAX_FRAME;
-        for f in 0..limit {
-            if !bm.is_used(f) {
-                if run_start.is_none() {
-                    run_start = Some(f);
-                }
-            } else if let Some(s) = run_start.take() {
-                migrate_run(&mut zd, &mut zn, &mut bm, s, f, dma_max);
-                migrated += f - s;
-            }
-        }
-        if let Some(s) = run_start {
-            migrate_run(&mut zd, &mut zn, &mut bm, s, limit, dma_max);
-            migrated += limit - s;
-        }
-        bm.free_frames = 0;
-
-        let migrated_mib = migrated * FRAME_SIZE / (1024 * 1024);
-        let dma_mib = zd.free_frames * FRAME_SIZE / (1024 * 1024);
-        let normal_mib = zn.free_frames * FRAME_SIZE / (1024 * 1024);
-        crate::serial_verbose_println!(
-            "Physical memory: migrated {} MiB into buddy (DMA {} MiB / NORMAL {} MiB) [buddy live]",
-            migrated_mib,
-            dma_mib,
-            normal_mib
-        );
-
-        BUDDY_LIVE.store(true, Ordering::Release);
+    pub fn late_init(boot_info: &BootInfo) {
+        late_init_common(Some(boot_info));
     }
 
-    /// Push a contiguous bootmem run into the appropriate buddy
-    /// zone(s), splitting at the DMA/NORMAL boundary if necessary.
-    /// Marks the migrated frames as used in the bootmem bitmap so
-    /// subsequent passes don't double-count.
-    fn migrate_run(
-        zd: &mut BuddyZone,
-        zn: &mut BuddyZone,
-        bm: &mut Bootmem,
-        s: usize,
-        e: usize,
-        dma_max: usize,
-    ) {
-        if e <= s {
-            return;
-        }
-        if dma_max == usize::MAX {
-            // ARM64: no zone split.
-            zd.add_free_region(s, e);
-            for ff in s..e {
-                bm.set_used(ff);
+    fn late_init_common(boot_info: Option<&BootInfo>) {
+        let mut bm = BOOTMEM.lock();
+        let limit = bm.address_frames;
+        // The BSP holds BOOTMEM until publication. Keep the two buddy
+        // locks out of the scan, and acquire only the zone being updated.
+        let mut from = 0;
+        while let Some((start, end)) = next_free_run(&bm.bitmap, from, limit) {
+            if start < LOW_MAX_FRAME {
+                ZONE_DMA
+                    .inner
+                    .lock()
+                    .add_free_region(start, end.min(LOW_MAX_FRAME));
             }
-            return;
+            if end > LOW_MAX_FRAME {
+                ZONE_NORMAL
+                    .inner
+                    .lock()
+                    .add_free_region(start.max(LOW_MAX_FRAME), end);
+            }
+            from = end;
         }
-        if e <= dma_max {
-            zd.add_free_region(s, e);
-        } else if s >= dma_max {
-            zn.add_free_region(s, e);
-        } else {
-            zd.add_free_region(s, dma_max);
-            zn.add_free_region(dma_max, e);
-        }
-        for ff in s..e {
-            bm.set_used(ff);
-        }
+        bm.bitmap[..limit.div_ceil(8)].fill(0xff);
+        bm.free_frames = 0;
+
+        #[cfg(target_arch = "x86_64")]
+        let high = sections::init(boot_info.unwrap(), &mut bm.bitmap);
+        #[cfg(not(target_arch = "x86_64"))]
+        let high = 0;
+        let (dma, normal) = {
+            let zd = ZONE_DMA.inner.lock();
+            let zn = ZONE_NORMAL.inner.lock();
+            publish_zones(&zd, &zn, high);
+            (zd.free_frames, zn.free_frames + high)
+        };
+        drop(bm);
+        crate::serial_verbose_println!(
+            "Physical memory: migrated {} MiB into buddy (DMA {} MiB / NORMAL {} MiB) [buddy live]",
+            (dma + normal) * FRAME_SIZE / (1024 * 1024),
+            dma * FRAME_SIZE / (1024 * 1024),
+            normal * FRAME_SIZE / (1024 * 1024)
+        );
     }
 
     pub fn init_arm64(ram_base: u64, ram_size: u64) {
@@ -462,31 +498,7 @@ mod backend {
 
     pub fn late_init_arm64(_ram_base: u64, _ram_size: u64) {
         // Reuse the x86 migration logic — bootmem layout is the same.
-        late_init_common();
-    }
-
-    fn late_init_common() {
-        let mut bm = BOOTMEM.lock();
-        let mut zd = ZONE_DMA.lock();
-        let mut zn = ZONE_NORMAL.lock();
-        let limit = bm.address_frames;
-        let dma_max = LOW_MAX_FRAME;
-
-        let mut run_start: Option<usize> = None;
-        for f in 0..limit {
-            if !bm.is_used(f) {
-                if run_start.is_none() {
-                    run_start = Some(f);
-                }
-            } else if let Some(s) = run_start.take() {
-                migrate_run(&mut zd, &mut zn, &mut bm, s, f, dma_max);
-            }
-        }
-        if let Some(s) = run_start {
-            migrate_run(&mut zd, &mut zn, &mut bm, s, limit, dma_max);
-        }
-        bm.free_frames = 0;
-        BUDDY_LIVE.store(true, Ordering::Release);
+        late_init_common(None);
     }
 
     #[inline]
@@ -571,6 +583,57 @@ mod backend {
         }
     }
 
+    #[inline]
+    fn allocate_normal(count: usize) -> Option<PhysAddr> {
+        #[cfg(target_arch = "x86_64")]
+        return sections::allocate(count).map(frame_to_phys);
+        #[cfg(not(target_arch = "x86_64"))]
+        ZONE_NORMAL
+            .update(|z| z.alloc_contiguous(count))
+            .map(frame_to_phys)
+    }
+
+    fn zones() -> impl Iterator<Item = &'static LiveZone> {
+        #[cfg(target_arch = "x86_64")]
+        let normal = sections::all();
+        #[cfg(not(target_arch = "x86_64"))]
+        let normal = core::iter::once(&ZONE_NORMAL);
+        core::iter::once(&ZONE_DMA).chain(normal)
+    }
+
+    fn owner(frame: usize) -> Option<&'static LiveZone> {
+        if frame < LOW_MAX_FRAME {
+            return Some(&ZONE_DMA);
+        }
+        #[cfg(target_arch = "x86_64")]
+        return sections::zone(frame / STAGE1_MAX_FRAMES);
+        #[cfg(not(target_arch = "x86_64"))]
+        Some(&ZONE_NORMAL)
+    }
+
+    /// Reclaim clean read-cache pages before hitting the pager's reserve.
+    /// Called only outside the zone locks. Each pass is bounded and does
+    /// not allocate, write dirty pages or wait for I/O.
+    #[inline]
+    fn reclaim_if_low(count: usize) {
+        #[cfg(target_arch = "x86_64")]
+        if NORMAL_FREE.load(Ordering::Relaxed) < 24 * 1024 {
+            for _ in 0..count.div_ceil(16).min(8) {
+                if !crate::fs::blockcache::large_reads::reclaim() {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn try_cache_run(count: usize) -> Option<PhysAddr> {
+        if !BUDDY_LIVE.load(Ordering::Acquire) || NORMAL_FREE.load(Ordering::Relaxed) < 64 * 1024 {
+            return None;
+        }
+        allocate_normal(count)
+    }
+
     pub fn alloc_frame_with(policy: FrameAllocPolicy) -> Option<PhysAddr> {
         if BUDDY_LIVE.load(Ordering::Acquire) {
             match policy {
@@ -578,14 +641,15 @@ mod backend {
                     // Legacy default: callers may dereference `phys as *mut`
                     // under a user CR3, so never silently fall back above
                     // LOW_MAX_FRAME.
-                    ZONE_DMA.lock().alloc_frame().map(frame_to_phys)
+                    ZONE_DMA.update(|z| z.alloc_frame()).map(frame_to_phys)
                 }
                 FrameAllocPolicy::Any => {
-                    let normal = ZONE_NORMAL.lock().alloc_frame().map(frame_to_phys);
+                    reclaim_if_low(1);
+                    let normal = allocate_normal(1);
                     if normal.is_some() {
                         return normal;
                     }
-                    ZONE_DMA.lock().alloc_frame().map(frame_to_phys)
+                    ZONE_DMA.update(|z| z.alloc_frame()).map(frame_to_phys)
                 }
             }
         } else {
@@ -613,17 +677,19 @@ mod backend {
                 FrameAllocPolicy::LowIdentity => {
                     // Legacy default: contiguous callers are mostly DMA rings,
                     // bounce buffers, and raw phys pointers.
-                    ZONE_DMA.lock().alloc_contiguous(count).map(frame_to_phys)
+                    ZONE_DMA
+                        .update(|z| z.alloc_contiguous(count))
+                        .map(frame_to_phys)
                 }
                 FrameAllocPolicy::Any => {
-                    let normal = ZONE_NORMAL
-                        .lock()
-                        .alloc_contiguous(count)
-                        .map(frame_to_phys);
+                    reclaim_if_low(count);
+                    let normal = allocate_normal(count);
                     if normal.is_some() {
                         return normal;
                     }
-                    ZONE_DMA.lock().alloc_contiguous(count).map(frame_to_phys)
+                    ZONE_DMA
+                        .update(|z| z.alloc_contiguous(count))
+                        .map(frame_to_phys)
                 }
             }
         } else {
@@ -645,15 +711,67 @@ mod backend {
         }
         let frame = addr.frame_index();
         if BUDDY_LIVE.load(Ordering::Acquire) {
-            // Route to the zone that owns this frame. ZONE_DMA owns
-            // [0, LOW_MAX_FRAME); ZONE_NORMAL owns the rest.
-            if frame < LOW_MAX_FRAME {
-                ZONE_DMA.lock().free_frame(frame);
-            } else {
-                ZONE_NORMAL.lock().free_frame(frame);
+            if let Some(zone) = owner(frame) {
+                zone.update(|z| z.free_frame(frame % STAGE1_MAX_FRAMES));
             }
         } else {
             bootmem_free_frame(frame);
+        }
+    }
+
+    /// Small stack buffer for a page-table teardown. A batch contains
+    /// frames from one zone only, so no path takes both locks. Keep each
+    /// IRQ-off interval bounded even when destroying a multi-GiB mapping.
+    pub(crate) struct FrameRelease {
+        frames: [usize; 16],
+        count: usize,
+    }
+
+    impl FrameRelease {
+        pub const fn new() -> Self {
+            Self {
+                frames: [0; 16],
+                count: 0,
+            }
+        }
+
+        pub fn push(&mut self, frame: PhysAddr) {
+            if !BUDDY_LIVE.load(Ordering::Acquire) || !frame.is_frame_aligned() {
+                free_frame(frame);
+                return;
+            }
+            let idx = frame.frame_index();
+            if self.count > 0
+                && ((idx < LOW_MAX_FRAME) != (self.frames[0] < LOW_MAX_FRAME)
+                    || idx / STAGE1_MAX_FRAMES != self.frames[0] / STAGE1_MAX_FRAMES)
+            {
+                self.flush();
+            }
+            self.frames[self.count] = idx;
+            self.count += 1;
+            if self.count == self.frames.len() {
+                self.flush();
+            }
+        }
+
+        fn flush(&mut self) {
+            if self.count == 0 {
+                return;
+            }
+            if let Some(zone) = owner(self.frames[0]) {
+                zone.update(|z| {
+                    for &frame in &self.frames[..self.count] {
+                        z.free_frame(frame % STAGE1_MAX_FRAMES);
+                    }
+                });
+            }
+            self.count = 0;
+        }
+    }
+
+    impl Drop for FrameRelease {
+        fn drop(&mut self) {
+            self.flush();
         }
     }
 
@@ -667,10 +785,8 @@ mod backend {
         }
         let frame = addr.frame_index();
         if BUDDY_LIVE.load(Ordering::Acquire) {
-            if frame < LOW_MAX_FRAME {
-                ZONE_DMA.lock().reserve_frame(frame);
-            } else {
-                ZONE_NORMAL.lock().reserve_frame(frame);
+            if let Some(zone) = owner(frame) {
+                zone.update(|z| z.reserve_frame(frame % STAGE1_MAX_FRAMES));
             }
         } else {
             let mut bm = BOOTMEM.lock();
@@ -681,9 +797,17 @@ mod backend {
         }
     }
 
+    pub(super) fn try_normal_batch(count: usize) -> Option<PhysAddr> {
+        if !BUDDY_LIVE.load(Ordering::Acquire) {
+            return None;
+        }
+        reclaim_if_low(count);
+        allocate_normal(count)
+    }
+
     pub fn free_frame_count() -> usize {
         if BUDDY_LIVE.load(Ordering::Acquire) {
-            ZONE_DMA.lock().free_frames + ZONE_NORMAL.lock().free_frames
+            ZONE_DMA.available.load(Ordering::Relaxed) + NORMAL_FREE.load(Ordering::Relaxed)
         } else {
             BOOTMEM.lock().free_frames
         }
@@ -691,7 +815,7 @@ mod backend {
 
     pub fn total_frames() -> usize {
         if BUDDY_LIVE.load(Ordering::Acquire) {
-            ZONE_DMA.lock().total_frames + ZONE_NORMAL.lock().total_frames
+            TOTAL_FRAMES.load(Ordering::Relaxed)
         } else {
             BOOTMEM.lock().total_frames
         }
@@ -699,27 +823,126 @@ mod backend {
 
     pub fn is_allocator_locked() -> bool {
         if BUDDY_LIVE.load(Ordering::Acquire) {
-            ZONE_DMA.is_locked() || ZONE_NORMAL.is_locked()
+            zones().any(|z| z.inner.is_locked())
         } else {
             BOOTMEM.is_locked()
         }
     }
     pub fn is_allocator_locked_by_cpu(cpu: u32) -> bool {
         if BUDDY_LIVE.load(Ordering::Acquire) {
-            ZONE_DMA.is_held_by_cpu(cpu) || ZONE_NORMAL.is_held_by_cpu(cpu)
+            zones().any(|z| z.inner.is_held_by_cpu(cpu))
         } else {
             BOOTMEM.is_held_by_cpu(cpu)
         }
     }
     pub unsafe fn force_unlock_allocator() {
+        force_unlock_owned(crate::arch::hal::cpu_id() as u32);
+    }
+
+    unsafe fn force_unlock_owned(cpu: u32) {
+        // The faulting CPU may own just one of the zones. Releasing the
+        // other CPU's lock would expose an unfinished index mutation.
         if BUDDY_LIVE.load(Ordering::Acquire) {
-            ZONE_DMA.force_unlock();
-            ZONE_NORMAL.force_unlock();
-        } else {
+            for zone in zones() {
+                if zone.inner.is_held_by_cpu(cpu) {
+                    zone.inner.force_unlock();
+                }
+            }
+        } else if BOOTMEM.is_held_by_cpu(cpu) {
             BOOTMEM.force_unlock();
         }
     }
+
+    #[cfg(feature = "kunit")]
+    pub(crate) fn test_bootmem_runs(ctx: &mut crate::kunit::TestContext) {
+        let mut valid = true;
+        for start in 0..=32 {
+            for end in start..=32 {
+                let mut bits = [0xffu8; 4];
+                mark_usable(&mut bits, start, end);
+                mark_usable(&mut bits, 13, 19);
+                for limit in 0..=32 {
+                    let mut migrated = 0u32;
+                    let mut from = 0;
+                    while let Some((lo, hi)) = next_free_run(&bits, from, limit) {
+                        if lo < from || hi <= lo || hi > limit {
+                            valid = false;
+                            break;
+                        }
+                        for f in lo..hi {
+                            migrated |= 1 << f;
+                        }
+                        from = hi;
+                    }
+                    for f in 0..32 {
+                        let expected =
+                            f < limit && ((start..end).contains(&f) || (13..19).contains(&f));
+                        valid &= (migrated & (1 << f) != 0) == expected;
+                    }
+                }
+            }
+        }
+        ctx.expect_true(
+            valid,
+            "overlapping ranges, holes, unaligned ends and limits",
+        );
+
+        let mut wide = [0xffu8; 34];
+        mark_usable(&mut wide, 67, 246);
+        mark_usable(&mut wide, 251, 272);
+        ctx.expect_eq(
+            next_free_run(&wide, 0, 272),
+            Some((67, 246)),
+            "skip full words",
+        );
+        ctx.expect_eq(
+            next_free_run(&wide, 70, 201),
+            Some((70, 201)),
+            "clip partial word",
+        );
+        ctx.expect_eq(
+            next_free_run(&wide, 246, 272),
+            Some((251, 272)),
+            "tail after hole",
+        );
+        ctx.expect_eq(
+            next_free_run(&wide, 0, 64),
+            None,
+            "exactly one reserved word",
+        );
+    }
+
+    #[cfg(feature = "kunit")]
+    pub(crate) fn counters_match() -> bool {
+        let higher: usize = zones()
+            .skip(2)
+            .map(|zone| zone.inner.lock().free_frames)
+            .sum();
+        let capacity: usize = zones()
+            .skip(2)
+            .map(|zone| zone.inner.lock().total_frames)
+            .sum();
+        let dma = ZONE_DMA.inner.lock();
+        let normal = ZONE_NORMAL.inner.lock();
+        // Unit tests run before AP startup. Recovery for a different CPU
+        // must leave both current guards untouched.
+        let cpu = crate::arch::hal::cpu_id() as u32;
+        unsafe { force_unlock_owned(cpu + 1) };
+        ZONE_DMA.inner.is_held_by_cpu(cpu)
+            && ZONE_NORMAL.inner.is_held_by_cpu(cpu)
+            && free_frame_count() == dma.free_frames + normal.free_frames + higher
+            && total_frames() == dma.total_frames + normal.total_frames + capacity
+    }
 }
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) use backend::try_cache_run;
+pub(crate) use backend::FrameRelease;
+#[cfg(target_arch = "x86_64")]
+pub(in crate::memory) use backend::{configure_numa, cow_slot};
+
+#[cfg(feature = "kunit")]
+pub(crate) use backend::{counters_match, test_bootmem_runs};
 
 // ──────────────────────────────────────────────────────────────────
 // Public API
@@ -743,6 +966,56 @@ pub fn init_arm64(ram_base: u64, ram_size: u64) {
 #[cfg(target_arch = "aarch64")]
 pub fn late_init_arm64(ram_base: u64, ram_size: u64) {
     backend::late_init_arm64(ram_base, ram_size);
+}
+
+/// Obtain ordinary, individually freeable user pages in small runs. This
+/// amortises the zone lock when loading stacks and libraries. Never consume
+/// scarce low DMA memory just because the normal zone is fragmented.
+pub(crate) struct UserFrames {
+    remaining: u64,
+    next: u64,
+    buffered: usize,
+}
+
+impl UserFrames {
+    pub fn new(remaining: u64) -> Self {
+        Self {
+            remaining,
+            next: 0,
+            buffered: 0,
+        }
+    }
+
+    pub fn take(&mut self) -> Option<PhysAddr> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let count = self.remaining.min(32) as usize;
+        self.remaining -= 1;
+        if self.buffered == 0 {
+            if count == 1 {
+                return alloc_frame_with(FrameAllocPolicy::Any);
+            }
+            let Some(first) = backend::try_normal_batch(count) else {
+                return alloc_frame_with(FrameAllocPolicy::Any);
+            };
+            self.next = first.as_u64();
+            self.buffered = count;
+        }
+        let frame = PhysAddr::new(self.next);
+        self.next += FRAME_SIZE as u64;
+        self.buffered -= 1;
+        Some(frame)
+    }
+}
+
+impl Drop for UserFrames {
+    fn drop(&mut self) {
+        // Partial mapping failure: the caller owns only the pages it took.
+        for i in 0..self.buffered {
+            free_frame(PhysAddr::new(self.next + (i * FRAME_SIZE) as u64));
+        }
+    }
 }
 
 #[inline]
@@ -809,3 +1082,6 @@ pub fn is_allocator_locked_by_cpu(cpu: u32) -> bool {
 pub unsafe fn force_unlock_allocator() {
     backend::force_unlock_allocator()
 }
+
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) use backend::{test_numa_locality, test_sections};

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libwxeui = { path = "../libwxeui" }
 anyos_std = { path = "../stdlib" }
 libconf_schema = { path = "../libconf_schema" }
 libhttp_client = { path = "../libhttp_client" }

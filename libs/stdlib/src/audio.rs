@@ -45,17 +45,44 @@ pub fn audio_is_available() -> bool {
     syscall2(SYS_AUDIO_CTL, 4, 0) != 0
 }
 
-/// Parse and play a WAV file from raw bytes.
-///
-/// Supports: PCM format, 8/16-bit, mono/stereo.
-/// Resamples to 48 kHz if needed (nearest-neighbor).
+const OUTPUT_RATE: u64 = 48_000;
+const BLOCK_BYTES: usize = 16 * 1024;
+
+/// Queue a PCM WAV (8/16-bit, mono/stereo). Waits for free output space
+/// but returns once the final block is queued. Poll audio_is_playing to drain.
 pub fn play_wav(data: &[u8]) -> Result<(), &'static str> {
     let wav = parse_wav(data)?;
+    if !audio_is_available() {
+        return Err("No audio device available");
+    }
+    if wav.sample_rate == OUTPUT_RATE as u32 && wav.channels == 2 && wav.bits_per_sample == 16 {
+        for block in wav.pcm_data.chunks(BLOCK_BYTES) {
+            write_all(block)?;
+        }
+        Ok(())
+    } else {
+        convert_wav(&wav)
+    }
+}
 
-    // Convert to 48 kHz 16-bit stereo
-    let pcm = convert_wav(&wav)?;
-
-    audio_write(&pcm);
+// Never sleep with a kernel or driver lock held. A partial write consumes
+// exactly the accepted prefix, and only a lack of progress times out.
+fn write_all(mut data: &[u8]) -> Result<(), &'static str> {
+    let mut last_progress = crate::sys::uptime_ms();
+    while !data.is_empty() {
+        let n = audio_write(data) as usize;
+        if n == 0 {
+            if crate::sys::uptime_ms().wrapping_sub(last_progress) >= 2000 {
+                return Err("Audio output stalled");
+            }
+            crate::process::sleep(5);
+        } else if n > data.len() || n % 4 != 0 {
+            return Err("Invalid audio write result");
+        } else {
+            data = &data[n..];
+            last_progress = crate::sys::uptime_ms();
+        }
+    }
     Ok(())
 }
 
@@ -76,127 +103,92 @@ fn parse_wav(data: &[u8]) -> Result<WavInfo<'_>, &'static str> {
         return Err("Not a WAV file");
     }
 
-    // Find "fmt " chunk
     let mut pos = 12;
-    let mut channels = 0u16;
-    let mut sample_rate = 0u32;
-    let mut bits_per_sample = 0u16;
-    let mut fmt_found = false;
-
+    let mut format = None;
     while pos + 8 <= data.len() {
-        let chunk_id = &data[pos..pos + 4];
-        let chunk_size =
-            u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
-                as usize;
+        let id = &data[pos..pos + 4];
+        let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
         pos += 8;
-
-        if chunk_id == b"fmt " {
-            if chunk_size < 16 || pos + 16 > data.len() {
+        let chunk = data[pos..].get(..size).ok_or("Truncated WAV chunk")?;
+        if id == b"fmt " {
+            if size < 16 {
                 return Err("Invalid fmt chunk");
             }
-            let audio_format = u16::from_le_bytes([data[pos], data[pos + 1]]);
-            if audio_format != 1 {
+            if u16::from_le_bytes([chunk[0], chunk[1]]) != 1 {
                 return Err("Not PCM format");
             }
-            channels = u16::from_le_bytes([data[pos + 2], data[pos + 3]]);
-            sample_rate =
-                u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]]);
-            bits_per_sample = u16::from_le_bytes([data[pos + 14], data[pos + 15]]);
-            fmt_found = true;
-            pos += chunk_size;
-            break;
-        }
-
-        pos += chunk_size;
-        // Chunks are word-aligned
-        if chunk_size & 1 != 0 {
-            pos += 1;
-        }
-    }
-
-    if !fmt_found {
-        return Err("No fmt chunk");
-    }
-
-    // Find "data" chunk
-    while pos + 8 <= data.len() {
-        let chunk_id = &data[pos..pos + 4];
-        let chunk_size =
-            u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
-                as usize;
-        pos += 8;
-
-        if chunk_id == b"data" {
-            let end = (pos + chunk_size).min(data.len());
+            let channels = u16::from_le_bytes([chunk[2], chunk[3]]);
+            let sample_rate = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+            let bits = u16::from_le_bytes([chunk[14], chunk[15]]);
+            if !(1..=2).contains(&channels) {
+                return Err("Unsupported channel count");
+            }
+            if bits != 8 && bits != 16 {
+                return Err("Unsupported bit depth");
+            }
+            if sample_rate == 0 {
+                return Err("Invalid sample rate");
+            }
+            format = Some((channels, sample_rate, bits));
+        } else if id == b"data" {
+            let (channels, sample_rate, bits_per_sample) = format.ok_or("No fmt chunk")?;
+            if chunk.is_empty() {
+                return Err("No audio data");
+            }
+            if chunk.len() % (channels * bits_per_sample / 8) as usize != 0 {
+                return Err("Incomplete PCM frame");
+            }
             return Ok(WavInfo {
                 channels,
                 sample_rate,
                 bits_per_sample,
-                pcm_data: &data[pos..end],
+                pcm_data: chunk,
             });
         }
-
-        pos += chunk_size;
-        if chunk_size & 1 != 0 {
-            pos += 1;
-        }
+        pos += size + (size & 1); // RIFF chunks are word-aligned
     }
-
     Err("No data chunk")
 }
 
-fn convert_wav(wav: &WavInfo) -> Result<alloc::vec::Vec<u8>, &'static str> {
-    if wav.channels == 0 || wav.channels > 2 {
-        return Err("Unsupported channel count");
-    }
-    if wav.bits_per_sample != 8 && wav.bits_per_sample != 16 {
-        return Err("Unsupported bit depth");
-    }
-    if wav.sample_rate == 0 {
-        return Err("Invalid sample rate");
-    }
-
-    let bytes_per_sample = (wav.bits_per_sample / 8) as usize;
-    let frame_size = bytes_per_sample * wav.channels as usize;
-    let num_frames = wav.pcm_data.len() / frame_size;
-
-    if num_frames == 0 {
-        return Err("No audio data");
-    }
-
-    // Output: 48000 Hz, 16-bit stereo = 4 bytes per frame
-    let out_frames = ((num_frames as u64 * 48000) / wav.sample_rate as u64) as usize;
-    let mut out = alloc::vec![0u8; out_frames * 4];
-
-    for i in 0..out_frames {
-        // Nearest-neighbor resample
-        let src_frame = ((i as u64 * wav.sample_rate as u64) / 48000) as usize;
-        let src_frame = src_frame.min(num_frames - 1);
-        let src_off = src_frame * frame_size;
-
-        let (left, right) = if wav.bits_per_sample == 16 {
-            let l = i16::from_le_bytes([wav.pcm_data[src_off], wav.pcm_data[src_off + 1]]);
-            let r = if wav.channels == 2 {
-                i16::from_le_bytes([wav.pcm_data[src_off + 2], wav.pcm_data[src_off + 3]])
-            } else {
-                l
-            };
-            (l, r)
+/// Linear interpolation, with one continuous rational phase across blocks.
+/// Memory stays bounded even for a long clip or a very low source rate.
+fn convert_wav(wav: &WavInfo) -> Result<(), &'static str> {
+    let width = (wav.bits_per_sample / 8) as usize;
+    let stride = width * wav.channels as usize;
+    let frames = wav.pcm_data.len() / stride;
+    let end = frames as u64 * OUTPUT_RATE;
+    let sample = |frame: usize, channel: usize| -> i32 {
+        let offset = frame * stride + channel * width;
+        if width == 1 {
+            (wav.pcm_data[offset] as i32 - 128) << 8
         } else {
-            // 8-bit unsigned → 16-bit signed
-            let l = ((wav.pcm_data[src_off] as i16) - 128) * 256;
-            let r = if wav.channels == 2 {
-                ((wav.pcm_data[src_off + 1] as i16) - 128) * 256
-            } else {
-                l
+            i16::from_le_bytes([wav.pcm_data[offset], wav.pcm_data[offset + 1]]) as i32
+        }
+    };
+    let mut out = [0u8; BLOCK_BYTES];
+    let mut phase = 0u64;
+    while phase < end {
+        let mut len = 0;
+        while phase < end && len < out.len() {
+            let i = (phase / OUTPUT_RATE) as usize;
+            let next = (i + 1).min(frames - 1);
+            let weight = (phase % OUTPUT_RATE) as i32;
+            let interpolate = |ch| {
+                let sum = sample(i, ch) * (OUTPUT_RATE as i32 - weight) + sample(next, ch) * weight;
+                (sum / OUTPUT_RATE as i32) as i16
             };
-            (l, r)
-        };
-
-        let dst = i * 4;
-        out[dst..dst + 2].copy_from_slice(&left.to_le_bytes());
-        out[dst + 2..dst + 4].copy_from_slice(&right.to_le_bytes());
+            let left = interpolate(0);
+            let right = if wav.channels == 1 {
+                left
+            } else {
+                interpolate(1)
+            };
+            out[len..len + 2].copy_from_slice(&left.to_le_bytes());
+            out[len + 2..len + 4].copy_from_slice(&right.to_le_bytes());
+            phase += wav.sample_rate as u64;
+            len += 4;
+        }
+        write_all(&out[..len])?;
     }
-
-    Ok(out)
+    Ok(())
 }

@@ -533,7 +533,7 @@ impl Parser {
         };
         let x = attr_f32(attrs, "x").unwrap_or(0.0);
         let y = attr_f32(attrs, "y").unwrap_or(0.0);
-        let transform = Transform([1.0, 0.0, 0.0, 1.0, x, y]).concat(&parse_transform_attr(attrs));
+        let transform = parse_transform_attr(attrs).concat(&Transform([1.0, 0.0, 0.0, 1.0, x, y]));
         let style = self.resolve_style("use", attrs);
         if has_style_signal(attrs) {
             apply_style_to_elements(&mut elements, &style);

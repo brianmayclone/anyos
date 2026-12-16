@@ -17,6 +17,27 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+/// A shorthand and its complement can both occur inside a class. Test their
+/// union before applying the outer negation, e.g. [^\W_] or [\s\S].
+#[derive(Clone, Copy, Debug)]
+enum ClassMember {
+    Range(char, char),
+    Digit(bool),
+    Word(bool),
+    Space(bool),
+}
+
+impl ClassMember {
+    fn matches(self, ch: char) -> bool {
+        match self {
+            Self::Range(lo, hi) => lo <= ch && ch <= hi,
+            Self::Digit(positive) => ch.is_ascii_digit() == positive,
+            Self::Word(positive) => is_word_char(ch) == positive,
+            Self::Space(positive) => is_whitespace(ch) == positive,
+        }
+    }
+}
+
 /// Compiled regex node (instruction).
 #[derive(Debug, Clone)]
 enum Node {
@@ -28,7 +49,7 @@ enum Node {
     Dot,
     /// Match a character class.
     CharClass {
-        ranges: Vec<(char, char)>,
+        members: Vec<ClassMember>,
         negated: bool,
     },
     /// Shorthand class: `\d`
@@ -459,49 +480,62 @@ impl<'a> RegexParser<'a> {
         }
     }
 
+    fn peek_class_shorthand(&self) -> Option<ClassMember> {
+        if self.peek() != Some('\\') {
+            return None;
+        }
+        let ch = *self.chars.get(self.pos + 1)?;
+        match ch {
+            'd' | 'D' => Some(ClassMember::Digit(ch == 'd')),
+            'w' | 'W' => Some(ClassMember::Word(ch == 'w')),
+            's' | 'S' => Some(ClassMember::Space(ch == 's')),
+            _ => None,
+        }
+    }
+
     fn parse_char_class(&mut self) -> Node {
         self.advance(); // skip [
         let negated = self.eat('^');
-        let mut ranges = Vec::new();
+        let mut members = Vec::new();
 
         while let Some(ch) = self.peek() {
             if ch == ']' {
                 self.advance();
                 break;
             }
+            if let Some(shorthand) = self.peek_class_shorthand() {
+                self.pos += 2;
+                members.push(shorthand);
+                continue;
+            }
 
             let start = self.parse_class_char();
-            if self.eat('-') {
-                if self.peek() == Some(']') {
-                    // Trailing dash: [a-] means 'a' and '-'
-                    ranges.push((start, start));
-                    ranges.push(('-', '-'));
-                    continue;
-                }
-                let end = self.parse_class_char();
-                if self.flags.ignore_case {
-                    ranges.push((to_lower(start), to_lower(end)));
-                    ranges.push((to_upper(start), to_upper(end)));
+            let end = if self.eat('-') {
+                // In a non-Unicode pattern [a-\d] includes a literal hyphen.
+                if matches!(self.peek(), None | Some(']')) || self.peek_class_shorthand().is_some() {
+                    members.push(ClassMember::Range('-', '-'));
+                    start
                 } else {
-                    ranges.push((start, end));
+                    self.parse_class_char()
                 }
             } else {
-                if self.flags.ignore_case {
-                    ranges.push((to_lower(start), to_lower(start)));
-                    ranges.push((to_upper(start), to_upper(start)));
-                } else {
-                    ranges.push((start, start));
-                }
+                start
+            };
+            members.push(ClassMember::Range(start, end));
+            if self.flags.ignore_case {
+                members.push(ClassMember::Range(to_lower(start), to_lower(end)));
+                members.push(ClassMember::Range(to_upper(start), to_upper(end)));
             }
         }
 
-        Node::CharClass { ranges, negated }
+        Node::CharClass { members, negated }
     }
 
     fn parse_class_char(&mut self) -> char {
         if self.eat('\\') {
             let ch = self.advance().unwrap_or('\\');
             match ch {
+                'b' => '\u{0008}',
                 'n' => '\n',
                 'r' => '\r',
                 't' => '\t',
@@ -628,6 +662,15 @@ impl<'a> RegexParser<'a> {
 
 // ── Execution engine ──
 
+// Finishing a group resumes its enclosing expression. Keeping the suffix
+// on the stack lets a greedy or lazy quantifier retry across ')' without
+// cloning or recompiling the tail of the regular expression.
+struct Continuation<'a> {
+    nodes: &'a [Node],
+    capture: Option<(usize, usize)>,
+    outer: Option<&'a Continuation<'a>>,
+}
+
 struct ExecState<'a> {
     chars: &'a [char],
     flags: RegexFlags,
@@ -635,6 +678,10 @@ struct ExecState<'a> {
     groups: Vec<Option<(usize, usize)>>,
     /// Named group name → group index mapping (for `\k<name>` backreferences).
     named_group_indices: Vec<(String, u32)>,
+    // Shared across candidate start positions. An adversarial sequence of
+    // overlapping quantifiers must not starve the browser's event loop.
+    remaining: usize,
+    depth: usize,
 }
 
 impl<'a> ExecState<'a> {
@@ -650,18 +697,64 @@ impl<'a> ExecState<'a> {
             flags,
             groups: vec![None; cap],
             named_group_indices: named_groups.to_vec(),
+            remaining: chars.len().saturating_mul(128).saturating_add(32_768),
+            depth: 0,
         }
     }
 
     /// Try to match `nodes` starting at position `pos`. Returns the end position if matched.
-    fn exec_nodes(&mut self, nodes: &[Node], mut pos: usize) -> Option<usize> {
-        for node in nodes {
-            pos = self.exec_node(node, pos)?;
+    fn exec_nodes(&mut self, nodes: &[Node], pos: usize) -> Option<usize> {
+        self.resume(nodes, pos, None)
+    }
+
+    fn resume(&mut self, nodes: &[Node], mut pos: usize, outer: Option<&Continuation>) -> Option<usize> {
+        if self.depth >= 128 || self.remaining == 0 {
+            return None;
         }
-        Some(pos)
+        self.depth += 1;
+        let result = (|| {
+            for (index, node) in nodes.iter().enumerate() {
+                let suffix = &nodes[index+1..];
+                match node {
+                    Node::Quantifier { min, max, lazy, child } => {
+                        return self.exec_quantifier(child, *min, *max, *lazy, pos, suffix, outer);
+                    }
+                    Node::Group { index, body } | Node::NamedGroup { index, body, .. } => {
+                        let after = Continuation { nodes: suffix, capture: Some((*index as usize, pos)), outer };
+                        return self.resume(body, pos, Some(&after));
+                    }
+                    Node::NonCapGroup { body } => {
+                        let after = Continuation { nodes: suffix, capture: None, outer };
+                        return self.resume(body, pos, Some(&after));
+                    }
+                    Node::Alternation(branches) => {
+                        let after = Continuation { nodes: suffix, capture: None, outer };
+                        let saved = self.groups.clone();
+                        for branch in branches {
+                            if let Some(end) = self.resume(branch, pos, Some(&after)) {
+                                return Some(end);
+                            }
+                            self.groups.clone_from(&saved);
+                        }
+                        return None;
+                    }
+                    _ => pos = self.exec_node(node, pos)?,
+                }
+            }
+            if let Some(after) = outer {
+                if let Some((index, start)) = after.capture {
+                    self.groups[index] = Some((start, pos));
+                }
+                return self.resume(after.nodes, pos, after.outer);
+            }
+            Some(pos)
+        })();
+        self.depth -= 1;
+        result
     }
 
     fn exec_node(&mut self, node: &Node, pos: usize) -> Option<usize> {
+        self.remaining = self.remaining.checked_sub(1)?;
         match node {
             Node::Literal(ch) => {
                 if pos < self.chars.len() && self.chars[pos] == *ch {
@@ -738,26 +831,9 @@ impl<'a> ExecState<'a> {
                     None
                 }
             }
-            Node::CharClass { ranges, negated } => {
-                if pos >= self.chars.len() {
-                    return None;
-                }
-                let c = self.chars[pos];
-                let mut in_class = false;
-                for &(lo, hi) in ranges {
-                    if c >= lo && c <= hi {
-                        in_class = true;
-                        break;
-                    }
-                }
-                if *negated {
-                    in_class = !in_class;
-                }
-                if in_class {
-                    Some(pos + 1)
-                } else {
-                    None
-                }
+            Node::CharClass { members, negated } => {
+                let c = *self.chars.get(pos)?;
+                (members.iter().any(|member| member.matches(c)) != *negated).then_some(pos + 1)
             }
             Node::AnchorStart => {
                 if self.flags.multiline {
@@ -823,31 +899,6 @@ impl<'a> ExecState<'a> {
                     None
                 }
             }
-            Node::Alternation(branches) => {
-                for branch in branches {
-                    let saved = self.groups.clone();
-                    if let Some(end) = self.exec_nodes(branch, pos) {
-                        return Some(end);
-                    }
-                    self.groups = saved;
-                }
-                None
-            }
-            Node::Group { index, body } => {
-                let saved = self.groups.clone();
-                let start = pos;
-                if let Some(end) = self.exec_nodes(body, pos) {
-                    let idx = *index as usize;
-                    if idx < self.groups.len() {
-                        self.groups[idx] = Some((start, end));
-                    }
-                    Some(end)
-                } else {
-                    self.groups = saved;
-                    None
-                }
-            }
-            Node::NonCapGroup { body } => self.exec_nodes(body, pos),
             Node::Lookahead(body) => {
                 // Zero-width positive lookahead: match body at pos but don't consume.
                 let saved = self.groups.clone();
@@ -904,25 +955,6 @@ impl<'a> ExecState<'a> {
                 }
                 self.groups = saved;
                 Some(pos)
-            }
-            Node::NamedGroup {
-                index,
-                name: _,
-                body,
-            } => {
-                // Same as capturing group but with a name.
-                let saved = self.groups.clone();
-                let start = pos;
-                if let Some(end) = self.exec_nodes(body, pos) {
-                    let idx = *index as usize;
-                    if idx < self.groups.len() {
-                        self.groups[idx] = Some((start, end));
-                    }
-                    Some(end)
-                } else {
-                    self.groups = saved;
-                    None
-                }
             }
             Node::NamedBackref(name) => {
                 // Find the group index for this name from the regex's named_groups.
@@ -995,12 +1027,8 @@ impl<'a> ExecState<'a> {
                     Some(pos)
                 }
             }
-            Node::Quantifier {
-                min,
-                max,
-                lazy,
-                child,
-            } => self.exec_quantifier(child, *min, *max, *lazy, pos),
+            Node::Group { .. } | Node::NamedGroup { .. } | Node::NonCapGroup { .. }
+            | Node::Alternation(_) | Node::Quantifier { .. } => unreachable!("handled in resume"),
         }
     }
 
@@ -1010,84 +1038,72 @@ impl<'a> ExecState<'a> {
         min: u32,
         max: Option<u32>,
         lazy: bool,
-        pos: usize,
+        start: usize,
+        suffix: &[Node],
+        outer: Option<&Continuation>,
     ) -> Option<usize> {
-        if lazy {
-            self.exec_quantifier_lazy(child, min, max, pos)
-        } else {
-            self.exec_quantifier_greedy(child, min, max, pos)
-        }
-    }
-
-    fn exec_quantifier_greedy(
-        &mut self,
-        child: &[Node],
-        min: u32,
-        max: Option<u32>,
-        start_pos: usize,
-    ) -> Option<usize> {
-        // Collect all possible match positions greedily
-        let mut positions = Vec::new();
-        let mut pos = start_pos;
-        let max_count = max.unwrap_or(u32::MAX);
-
-        positions.push((pos, self.groups.clone()));
+        let terminal = suffix.is_empty() && outer.is_none();
+        let max = max.unwrap_or(u32::MAX);
         let mut count = 0u32;
-        while count < max_count {
-            let saved = self.groups.clone();
-            if let Some(next) = self.exec_nodes(child, pos) {
-                if next == pos {
-                    // Prevent infinite loop on zero-width match
-                    break;
+        let mut pos = start;
+        // A run of single-character atoms has no captures to restore. Its
+        // earlier positions are implicit, even for long /[\s\S]*?/ matches.
+        let simple = matches!(child, [Node::Literal(_) | Node::LiteralI(_, _) |
+            Node::CharClass { .. } | Node::Dot | Node::Word | Node::NotWord |
+            Node::Digit | Node::NotDigit | Node::Whitespace | Node::NotWhitespace]);
+        let mut checkpoints = Vec::new();
+        loop {
+            if lazy && count >= min {
+                let saved = self.groups.clone();
+                if let Some(end) = self.resume(suffix, pos, outer) {
+                    return Some(end);
                 }
-                count += 1;
-                pos = next;
-                positions.push((pos, self.groups.clone()));
-            } else {
                 self.groups = saved;
+            }
+            if count == max || self.remaining == 0 {
                 break;
             }
+            if !simple && !lazy && !terminal && count >= min {
+                checkpoints.push((pos, self.groups.clone()));
+            }
+            let next = if simple {
+                self.exec_node(&child[0], pos)
+            } else {
+                self.exec_nodes(child, pos)
+            };
+            let Some(next) = next.filter(|&end| end != pos || count < min) else {
+                if !simple && !lazy && !terminal && count >= min {
+                    if let Some((_, groups)) = checkpoints.pop() {
+                        self.groups = groups;
+                    }
+                }
+                break;
+            };
+            pos = next;
+            count += 1;
         }
-
-        if (positions.len() as u32) < min + 1 {
+        if lazy || count < min {
             return None;
         }
-
-        // Try from most matches to fewest (greedy)
-        let start = min as usize;
-        for i in (start..positions.len()).rev() {
-            let (p, ref groups) = positions[i];
-            self.groups = groups.clone();
-            return Some(p);
+        if terminal {
+            return Some(pos);
         }
-        None
-    }
-
-    fn exec_quantifier_lazy(
-        &mut self,
-        child: &[Node],
-        min: u32,
-        _max: Option<u32>,
-        start_pos: usize,
-    ) -> Option<usize> {
-        let mut pos = start_pos;
-
-        // First, match minimum required
-        for _ in 0..min {
-            if let Some(next) = self.exec_nodes(child, pos) {
-                if next == pos {
-                    break;
-                }
-                pos = next;
-            } else {
+        let initial = simple.then(|| self.groups.clone());
+        loop {
+            if let Some(end) = self.resume(suffix, pos, outer) {
+                return Some(end);
+            }
+            if count == min || self.remaining == 0 {
                 return None;
             }
+            count -= 1;
+            if let Some(saved) = &initial {
+                pos -= 1;
+                self.groups.clone_from(saved);
+            } else {
+                (pos, self.groups) = checkpoints.pop()?;
+            }
         }
-
-        // For lazy, return the minimum match position.
-        // A full implementation would try minimum first, then expand if the
-        // rest of the pattern fails. This simplified version works for most cases.
-        Some(pos)
     }
 }
 
@@ -1118,37 +1134,56 @@ impl Regex {
         let chars: Vec<char> = input.chars().collect();
         let len = chars.len();
 
-        if self.flags.sticky {
-            // Sticky: only match at start_index
-            return self.try_match_at(&chars, start_index);
+        if start_index > len {
+            return None;
         }
-
-        // Search for the first match starting from start_index
-        for i in start_index..=len {
-            if let Some(m) = self.try_match_at(&chars, i) {
+        let mut state = ExecState::new(&chars, self.flags, self.group_count, &self.named_groups);
+        let last = if self.flags.sticky { start_index } else { len };
+        for i in start_index..=last {
+            if state.remaining == 0 {
+                break;
+            }
+            if let Some(m) = self.try_match_at(&mut state, i) {
                 return Some(m);
             }
         }
         None
     }
 
-    fn try_match_at(&self, chars: &[char], pos: usize) -> Option<Match> {
-        let mut state = ExecState::new(
-            chars,
-            self.flags,
-            self.group_count,
-            self.named_groups.as_slice(),
-        );
-        if let Some(end) = state.exec_nodes(&self.nodes, pos) {
-            state.groups[0] = Some((pos, end));
-            Some(Match {
-                start: pos,
-                end,
-                groups: state.groups,
-                named_groups: self.named_groups.clone(),
-            })
-        } else {
-            None
+    fn try_match_at(&self, state: &mut ExecState, pos: usize) -> Option<Match> {
+        state.groups.fill(None);
+        let end = state.exec_nodes(&self.nodes, pos)?;
+        state.groups[0] = Some((pos, end));
+        Some(Match {
+            start: pos,
+            end,
+            groups: state.groups.clone(),
+            named_groups: self.named_groups.clone(),
+        })
+    }
+
+    /// Scan a split delimiter at each candidate position with a single
+    /// decoded input and one bounded matcher. A failed trial advances one
+    /// character. A search from each position would rescan the entire tail.
+    pub(crate) fn split_matches(
+        &self,
+        chars: &[char],
+        mut emit: impl FnMut(usize, usize, &[Option<(usize, usize)>]) -> bool,
+    ) {
+        let mut state = ExecState::new(chars, self.flags, self.group_count, &self.named_groups);
+        let mut pos = 0;
+        let mut previous = 0;
+        while pos < chars.len() && state.remaining > 0 {
+            state.groups.fill(None);
+            if let Some(end) = state.exec_nodes(&self.nodes, pos) {
+                if end != previous {
+                    if !emit(pos, end, &state.groups[1..]) { break; }
+                    previous = end;
+                    pos = end;
+                    continue;
+                }
+            }
+            pos += 1;
         }
     }
 
@@ -1159,8 +1194,9 @@ impl Regex {
         let mut results = Vec::new();
         let mut pos = 0;
 
-        while pos <= len {
-            if let Some(m) = self.try_match_at(&chars, pos) {
+        let mut state = ExecState::new(&chars, self.flags, self.group_count, &self.named_groups);
+        while pos <= len && state.remaining > 0 {
+            if let Some(m) = self.try_match_at(&mut state, pos) {
                 let next = if m.end == m.start { m.end + 1 } else { m.end };
                 results.push(m);
                 pos = next;
@@ -1181,7 +1217,8 @@ fn is_word_char(c: char) -> bool {
 fn is_whitespace(c: char) -> bool {
     matches!(
         c,
-        ' ' | '\t' | '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{00A0}' | '\u{FEFF}'
+        ' ' | '\t'..='\r' | '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}'
+            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
     )
 }
 

@@ -1,0 +1,18 @@
+[package]
+name = "libai"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+libinfer = { path = "../libinfer", optional = true }
+anyos_std = { path = "../../libs/stdlib" }
+libmcp = { path = "../libmcp" }
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+
+[features]
+inference = ["dep:libinfer", "libinfer/gpu"]
+host = ["anyos_std/host", "libmcp/host"]
+
+[build-dependencies]
+webpki-roots = "=1.0.6"

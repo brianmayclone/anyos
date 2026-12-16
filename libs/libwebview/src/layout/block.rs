@@ -45,6 +45,9 @@ fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &
     };
     let content_w =
         (parent.width - parent.padding.left - parent.padding.right - horizontal_border).max(0);
+    // Child coordinates start at the outer edge. Compare with the
+    // content box in the same coordinate system, including the inset.
+    let content_right = parent.padding.left + parent.border_left_width + content_w;
     if content_w > 0 {
         for child in &mut parent.children {
             let auto_width = if matches!(child.box_type, BoxType::LineBox | BoxType::Anonymous) {
@@ -83,25 +86,25 @@ fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &
                     }
                 }
                 child.width = content_w;
+                // build_block already handled every descendant. Revisit
+                // only the subtree whose available width actually changed.
+                clamp_auto_width_children_to_parent_content(child, styles);
             } else if !parent_tracks_inline_positions
                 && !matches!(parent.box_type, BoxType::LineBox)
                 && !matches!(child.box_type, BoxType::Inline)
                 && !child.is_out_of_flow
                 && child.x > 0
                 && child.width <= content_w
-                && child.x + child.width > content_w
+                && child.x + child.width > content_right
             {
                 // Never apply this to inline fragments inside a line box:
                 // pulling the last word of a slightly overflowing line back
                 // onto its left sibling ate the word space and overlapped the
                 // glyphs (bild.de article text rendered as "einemAlbtraum").
-                let overflow = child.x + child.width - content_w;
+                let overflow = child.x + child.width - content_right;
                 child.x -= overflow;
             }
         }
-    }
-    for child in &mut parent.children {
-        clamp_auto_width_children_to_parent_content(child, styles);
     }
 }
 
@@ -181,6 +184,7 @@ pub fn build_block_with_budget(
         layout_budget_bottom,
         None,
         None,
+        None,
     )
 }
 
@@ -208,6 +212,7 @@ pub(super) fn build_block_with_forced_outer_height(
         None,
         None,
         Some(forced_outer_height),
+        None,
     )
 }
 
@@ -235,10 +240,11 @@ pub(super) fn build_block_with_forced_outer_width(
         None,
         Some(forced_outer_width),
         None,
+        None,
     )
 }
 
-fn build_block_internal(
+pub(super) fn build_block_internal(
     dom: &Dom,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -251,6 +257,7 @@ fn build_block_internal(
     layout_budget_bottom: Option<i32>,
     forced_outer_width: Option<i32>,
     forced_outer_height: Option<i32>,
+    ordinal: Option<u32>,
 ) -> LayoutBox {
     let style = &styles[node_id];
     let tag = dom.tag(node_id);
@@ -280,7 +287,7 @@ fn build_block_internal(
     }
     bx.text_align = style.text_align;
     bx.link_url = link_href(dom, node_id);
-    bx.list_marker = list_marker_for(dom, node_id, style);
+    bx.list_marker = list_marker_for(dom, node_id, style, ordinal);
     bx.list_marker_inside = style.list_style_position == ListStylePosition::Inside;
     // Overflow clipping: `hidden` and `scroll` always clip.
     // `auto` clips too (a scrollbar would hide overflow; since we don't render
@@ -587,19 +594,9 @@ fn build_block_internal(
     }
 
     // Handle <hr> specifically.
-    if tag == Some(Tag::Hr) {
-        bx.is_hr = true;
-        bx.height = 1 + bx.padding.top + bx.padding.bottom + vertical_border;
-        if bx.margin.top == 0 && bx.margin.bottom == 0 {
-            bx.margin.top = 8;
-            bx.margin.bottom = 8;
-        }
-        return bx;
-    }
-
     // Handle <iframe> as a replaced element.  The browser host can render the
     // subdocument into the image cache under this synthetic key.
-    if tag == Some(Tag::Iframe) {
+    if matches!(tag,Some(Tag::Iframe | Tag::Canvas)) {
         let horizontal_non_content = bx.padding.left + bx.padding.right + horizontal_border;
         let vertical_non_content = bx.padding.top + bx.padding.bottom + vertical_border;
         let resolve_specified_width = |w: i32| {
@@ -655,7 +652,7 @@ fn build_block_internal(
             .unwrap_or(150)
             .max(1);
 
-        bx.image_src = Some(crate::iframe_snapshot_key(node_id));
+        bx.image_src = Some(if tag==Some(Tag::Canvas) {crate::canvas_snapshot_key(node_id)}else{crate::iframe_snapshot_key(node_id)});
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
         bx.object_fit = style.object_fit;
@@ -1048,7 +1045,7 @@ fn build_block_internal(
         }
         return bx;
     }
-    if tag == Some(Tag::Button) && button_uses_native_control(dom, node_id) {
+    if tag == Some(Tag::Button) && super::button_uses_native_control(dom, node_id) {
         let btn_h = if let Some(h) = style.height { h } else { 45 };
         bx.height = btn_h + bx.padding.top + bx.padding.bottom + vertical_border;
         // Extract button text from children.
@@ -1203,7 +1200,7 @@ fn build_block_internal(
     // Lay out children — dispatch to flex, grid, or block flow.
     // Inject ::before / ::after block-level pseudo-element boxes.
     // Inline pseudo-elements are injected into the inline run by layout_children / layout_inline_content.
-    let children: Vec<NodeId> = dom.get(node_id).children.iter().copied().collect();
+    let children = &dom.get(node_id).children;
 
     // Determine which pseudo-elements exist and whether they are block-level.
     let before_is_block = node_id < pseudo.before.len()
@@ -1233,7 +1230,7 @@ fn build_block_internal(
             dom,
             styles,
             pseudo,
-            &children,
+            children,
             inner_w,
             parent_height,
             &mut bx,
@@ -1254,7 +1251,7 @@ fn build_block_internal(
         fh
     } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
         layout_grid(
-            dom, styles, pseudo, &children, inner_w, &mut bx, images, viewport_w, None, None, None,
+            dom, styles, pseudo, children, inner_w, &mut bx, images, viewport_w, None, None, None,
             None,
         )
     } else {
@@ -1286,7 +1283,7 @@ fn build_block_internal(
             dom,
             styles,
             pseudo,
-            &children,
+            children,
             inner_w,
             &mut bx,
             node_id,
@@ -1535,9 +1532,9 @@ fn append_out_of_flow_children(
     images: &ImageCache,
     viewport_w: i32,
 ) {
-    let child_ids: Vec<NodeId> = dom.get(node_id).children.iter().copied().collect();
+    let child_ids = &dom.get(node_id).children;
     let parent_style = &styles[node_id];
-    for &abs_id in &child_ids {
+    for &abs_id in child_ids {
         let abs_style = &styles[abs_id];
         if abs_style.display == Display::None {
             continue;
@@ -1657,38 +1654,6 @@ fn append_out_of_flow_children(
             .unwrap_or(parent.children.len());
         parent.children.insert(insert_at, abs_box);
     }
-}
-
-fn button_uses_native_control(dom: &Dom, node_id: NodeId) -> bool {
-    // Modern sites style even text-only <button>s through classes. Treating
-    // those as fixed native controls gives them the wrong intrinsic height and
-    // ignores CSS padding/line-height (CoreVM nav, Speedometer start button).
-    if dom
-        .attr(node_id, "class")
-        .is_some_and(|class| !class.trim().is_empty())
-        || dom
-            .attr(node_id, "style")
-            .is_some_and(|style| !style.trim().is_empty())
-    {
-        return false;
-    }
-
-    let children = &dom.get(node_id).children;
-    if children.is_empty() {
-        return true;
-    }
-    let mut saw_nonempty_text = false;
-    for &cid in children {
-        match &dom.get(cid).node_type {
-            crate::dom::NodeType::Text(t) => {
-                if !t.trim().is_empty() {
-                    saw_nonempty_text = true;
-                }
-            }
-            crate::dom::NodeType::Element { .. } => return false,
-        }
-    }
-    saw_nonempty_text
 }
 
 fn apply_block_align_content(bx: &mut LayoutBox, style: &ComputedStyle, vertical_border: i32) {

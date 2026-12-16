@@ -72,6 +72,7 @@ pub mod font_bitmap;
 pub mod icons;
 mod layout;
 mod marshal;
+mod motion;
 pub mod syscall;
 pub mod theme;
 mod timer;
@@ -131,6 +132,52 @@ pub(crate) struct CompWindow {
     /// would break those call sites.
     pub frame_x: i32,
     pub frame_y: i32,
+}
+
+impl CompWindow {
+    /// Keep the stride, back buffer and shared surface in sync. A resize
+    /// request may fail under memory pressure. Drawing a larger frame into
+    /// the old mapping would corrupt the adjacent user pages.
+    fn replace_surface(
+        &mut self,
+        channel: u32,
+        physical: (u32, u32),
+        logical: (u32, u32),
+    ) -> bool {
+        let (w, h) = physical;
+        // libcompositor clamps sizes before allocating its mapping.
+        if !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
+            return false;
+        }
+        // A resize notification can also end a border click or a snap at
+        // the current size. Keep the initialized surface and its pending ACK.
+        if physical == (self.width, self.height)
+            && logical == (self.logical_width, self.logical_height)
+        {
+            return true;
+        }
+        let count = w as usize * h as usize;
+        if self.back_buffer.try_reserve(count.saturating_sub(self.back_buffer.len())).is_err() {
+            return false;
+        }
+        let Some((id, surface)) = compositor::resize_shm(
+            channel, self.window_id, self.shm_id, w, h,
+        ) else {
+            return false;
+        };
+        self.shm_id = id;
+        self.surface = surface;
+        self.width = w;
+        self.height = h;
+        self.logical_width = logical.0;
+        self.logical_height = logical.1;
+        self.back_buffer.resize(count, 0);
+        self.present_pending = false;
+        self.pending_present_rect = None;
+        self.dirty = true;
+        self.dirty_rect = None;
+        true
+    }
 }
 
 // ── Context menu popup window ─────────────────────────────────────────
@@ -346,6 +393,7 @@ pub(crate) struct AnyuiState {
 
     // ── Timers ───────────────────────────────────────────────────────
     pub timers: timer::TimerState,
+    pub motion_clock: motion::Clock,
 
     // ── Dirty tracking (push-based, avoids per-frame O(n) scans) ─────
     /// True when at least one control has been marked dirty since last render.
@@ -529,6 +577,7 @@ pub extern "C" fn anyui_init() -> u32 {
             incoming_drag: None,
             incoming_release_pending: false,
             timers: timer::TimerState::new(),
+            motion_clock: motion::Clock::default(),
             needs_repaint: true,
             needs_layout: true,
             last_keycode: 0,
@@ -593,11 +642,14 @@ pub extern "C" fn anyui_create_window(
     st.next_id += 1;
 
     // Copy title
-    let len = (title_len as usize).min(63);
-    let mut title_buf = [0u8; 64];
+    let mut len = (title_len as usize).min(256);
+    let mut title_buf = [0u8; 256];
     if !title.is_null() && len > 0 {
         unsafe {
             core::ptr::copy_nonoverlapping(title, title_buf.as_mut_ptr(), len);
+        }
+        if let Err(e) = core::str::from_utf8(&title_buf[..len]) {
+            len = e.valid_up_to();
         }
     }
 
@@ -755,20 +807,11 @@ pub extern "C" fn anyui_add_child(parent: ControlId, child: ControlId) {
         c.set_parent(parent);
     }
     // Add to parent's children list
-    let parent_is_radio_group = st
-        .controls
-        .iter()
-        .find(|c| c.id() == parent)
-        .map(|c| c.kind() == control::ControlKind::RadioGroup)
-        .unwrap_or(false);
     if let Some(p) = st.controls.iter_mut().find(|c| c.id() == parent) {
+        // A newly created control already starts dirty. Attaching it to a
+        // live window must schedule the scan even without a dirty transition.
+        st.needs_repaint = true;
         p.add_child(child);
-    }
-    // If parent is a RadioGroup, set group pointer on the child RadioButton
-    if parent_is_radio_group {
-        if let Some(c) = st.controls.iter_mut().find(|c| c.id() == child) {
-            c.set_radio_group(parent);
-        }
     }
     mark_needs_layout();
 }
@@ -864,8 +907,9 @@ pub extern "C" fn anyui_set_style(id: ControlId, key: u32, value: u32) {
 #[no_mangle]
 pub extern "C" fn anyui_set_state(id: ControlId, value: u32) {
     let st = state();
-    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
-        ctrl.set_state(value);
+    if let Some(index) = control::find_idx(&st.controls, id) {
+        st.controls[index].set_state(value);
+        controls::radio_group::select(&mut st.controls, index);
     }
 }
 
@@ -1014,6 +1058,15 @@ pub extern "C" fn anyui_set_orientation(id: ControlId, orientation: u32) {
                     ControlKind::StackPanel,
                 ) {
                     sp.orientation = Orientation::from_u32(orientation);
+                }
+            }
+            ControlKind::RadioGroup => {
+                if let Some(group) = control::cast_mut::<controls::radio_group::RadioGroup>(
+                    ctrl,
+                    ControlKind::RadioGroup,
+                ) {
+                    group.orientation = Orientation::from_u32(orientation);
+                    mark_needs_layout();
                 }
             }
             ControlKind::SplitView => {
@@ -3007,7 +3060,7 @@ pub extern "C" fn anyui_treeview_set_row_height(id: ControlId, height: u32) {
 /// EVENT_MOUSE_ENTER=12, EVENT_MOUSE_LEAVE=13, EVENT_MOUSE_DOWN=14,
 /// EVENT_MOUSE_UP=15, EVENT_MOUSE_MOVE=16, EVENT_DRAG_START=21,
 /// EVENT_DRAG_ENTER=22, EVENT_DRAG_LEAVE=23, EVENT_DROP=24,
-/// EVENT_DRAG_END=25
+/// EVENT_DRAG_END=25, EVENT_CLOSE_REQUEST=26 (client owns close decision)
 #[no_mangle]
 pub extern "C" fn anyui_on_event(id: ControlId, event_type: u32, cb: Callback, userdata: u64) {
     let st = state();
@@ -3995,22 +4048,9 @@ pub extern "C" fn anyui_resize_window(win_id: ControlId, new_w: u32, new_h: u32)
         if cw.logical_width == new_w && cw.logical_height == new_h {
             return;
         }
-        if let Some((new_shm_id, new_surface)) =
-            compositor::resize_shm(st.channel_id, cw.window_id, cw.shm_id, phys_w, phys_h)
-        {
-            cw.shm_id = new_shm_id;
-            cw.surface = new_surface;
+        if !cw.replace_surface(st.channel_id, (phys_w, phys_h), (new_w, new_h)) {
+            return;
         }
-        cw.width = phys_w;
-        cw.height = phys_h;
-        cw.logical_width = new_w;
-        cw.logical_height = new_h;
-        let new_count = (phys_w as usize) * (phys_h as usize);
-        cw.back_buffer.resize(new_count, 0);
-        cw.present_pending = false;
-        cw.pending_present_rect = None;
-        cw.dirty = true;
-        cw.dirty_rect = None; // full redraw
     }
     // Control tree uses logical dimensions.
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == win_id) {
@@ -4148,6 +4188,9 @@ pub extern "C" fn anyui_set_modal(modal_id: ControlId, owner_id: ControlId) {
         // Tell compositor about the modal relationship
         compositor::set_modal_owner(st.channel_id, modal_comp_wid, owner_comp_wid);
 
+        // A shortcut can open the modal before its modifier key-up reaches
+        // the owner. Blocked owners discard input, including that release.
+        st.tracked_modifiers = 0;
         // Push onto modal stack
         st.modal_stack.push(ModalEntry {
             modal_win_id: modal_id,

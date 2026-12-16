@@ -13,8 +13,7 @@
 //! # Export Convention
 //! All public functions are `extern "C"` with `#[no_mangle]` for use via `dl_sym()`.
 
-#![no_std]
-#![no_main]
+#![cfg_attr(not(test), no_std, no_main)]
 
 extern crate alloc;
 
@@ -33,12 +32,17 @@ pub mod deflate {
     pub use libzip::zlib::zlib_decompress as decompress_zlib;
 }
 pub mod http;
+#[cfg(not(test))]
+pub mod syscall;
+#[cfg(test)]
+#[path = "host_tests.rs"]
 pub mod syscall;
 pub mod tls;
 pub mod url;
 
 // ── Allocator ───────────────────────────────────────────────────────────────
 
+#[cfg(not(test))]
 libheap::dll_allocator!(
     crate::syscall::sbrk,
     crate::syscall::mmap,
@@ -47,6 +51,7 @@ libheap::dll_allocator!(
 
 // ── Panic handler ───────────────────────────────────────────────────────────
 
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     syscall::exit(1);
@@ -61,6 +66,22 @@ pub extern "C" fn libhttp_init() -> u32 {
     // No runtime initialization needed currently.
     // TLS state is lazily initialized on first HTTPS request.
     1
+}
+
+// Fixed-buffer calls are all-or-nothing. A partially copied response can
+// look like a valid image or document to a caller checking only the count.
+fn copy_response(response: Option<alloc::vec::Vec<u8>>, out: *mut u8, capacity: u32) -> u32 {
+    let Some(bytes) = response else {
+        return u32::MAX;
+    };
+    if bytes.len() > capacity as usize {
+        http::set_error(http::ERR_BUFFER_TOO_SMALL);
+        return u32::MAX;
+    }
+    if !bytes.is_empty() {
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
+    }
+    bytes.len() as u32
 }
 
 /// Perform HTTP(S) GET request. Response body written to `out_buf`.
@@ -80,22 +101,7 @@ pub extern "C" fn libhttp_get(
         core::str::from_utf8_unchecked(core::slice::from_raw_parts(url_ptr, url_len as usize))
     };
 
-    match http::get(url_str) {
-        Some(body) => {
-            let copy_len = body.len().min(out_buf_len as usize);
-            if copy_len > 0 {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(body.as_ptr(), out_buf, copy_len);
-                }
-            }
-            if body.len() > out_buf_len as usize {
-                // Buffer too small, but we copied what we could
-                http::set_error(http::ERR_BUFFER_TOO_SMALL);
-            }
-            copy_len as u32
-        }
-        None => u32::MAX,
-    }
+    copy_response(http::get(url_str), out_buf, out_buf_len)
 }
 
 /// Download a URL directly to a file path.
@@ -167,18 +173,11 @@ pub extern "C" fn libhttp_post(
         ))
     };
 
-    match http::post(url_str, body, content_type) {
-        Some(resp_body) => {
-            let copy_len = resp_body.len().min(out_buf_len as usize);
-            if copy_len > 0 {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(resp_body.as_ptr(), out_buf, copy_len);
-                }
-            }
-            copy_len as u32
-        }
-        None => u32::MAX,
-    }
+    copy_response(
+        http::post(url_str, body, content_type),
+        out_buf,
+        out_buf_len,
+    )
 }
 
 /// Perform HTTP(S) POST request with custom headers.
@@ -216,21 +215,11 @@ pub extern "C" fn libhttp_post_with_headers(
         ))
     };
 
-    match http::post_with_headers(url_str, body, content_type, extra_headers) {
-        Some(resp_body) => {
-            let copy_len = resp_body.len().min(out_buf_len as usize);
-            if copy_len > 0 {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(resp_body.as_ptr(), out_buf, copy_len);
-                }
-            }
-            if resp_body.len() > out_buf_len as usize {
-                http::set_error(http::ERR_BUFFER_TOO_SMALL);
-            }
-            copy_len as u32
-        }
-        None => u32::MAX,
-    }
+    copy_response(
+        http::post_with_headers(url_str, body, content_type, extra_headers),
+        out_buf,
+        out_buf_len,
+    )
 }
 
 /// Perform HTTP(S) request with custom method and headers.
@@ -271,21 +260,48 @@ pub extern "C" fn libhttp_request_with_headers(
         ))
     };
 
-    match http::request_with_headers(url_str, method, body, content_type, extra_headers) {
-        Some(resp_body) => {
-            let copy_len = resp_body.len().min(out_buf_len as usize);
-            if copy_len > 0 {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(resp_body.as_ptr(), out_buf, copy_len);
-                }
-            }
-            if resp_body.len() > out_buf_len as usize {
-                http::set_error(http::ERR_BUFFER_TOO_SMALL);
-            }
-            copy_len as u32
-        }
-        None => u32::MAX,
-    }
+    copy_response(
+        http::request_with_headers(url_str, method, body, content_type, extra_headers),
+        out_buf,
+        out_buf_len,
+    )
+}
+
+/// Stream a decoded body into caller-owned storage. The callback receives
+/// (bytes, count, total or zero if unknown, userdata) and returns nonzero
+/// to continue. Only a successful return count commits the result. Discard
+/// all preceding chunks if the call returns u32::MAX.
+///
+/// # Safety
+/// All input pointers identify valid slices for the duration of the request.
+/// Text fields are UTF-8. A null method selects the ordinary GET defaults.
+/// The callback must consume each borrowed chunk before it returns.
+#[no_mangle]
+pub unsafe extern "C" fn libhttp_request_stream(
+    url_ptr: *const u8,
+    url_len: u32,
+    method_ptr: *const u8,
+    method_len: u32,
+    body_ptr: *const u8,
+    body_len: u32,
+    content_type_ptr: *const u8,
+    content_type_len: u32,
+    headers_ptr: *const u8,
+    headers_len: u32,
+    write: unsafe extern "C" fn(*const u8, u32, u32, *mut u8) -> u32,
+    userdata: *mut u8,
+) -> u32 {
+    let text =
+        |p, n: u32| core::str::from_utf8_unchecked(core::slice::from_raw_parts(p, n as usize));
+    http::request_stream(
+        text(url_ptr, url_len),
+        (!method_ptr.is_null()).then(|| text(method_ptr, method_len)),
+        core::slice::from_raw_parts(body_ptr, body_len as usize),
+        text(content_type_ptr, content_type_len),
+        text(headers_ptr, headers_len),
+        |data, total| write(data.as_ptr(), data.len() as u32, total, userdata) != 0,
+    )
+    .unwrap_or(u32::MAX)
 }
 
 /// Download a URL directly to a file path with progress reporting.

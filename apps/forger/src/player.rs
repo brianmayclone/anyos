@@ -3,7 +3,7 @@ use crate::world::World;
 use libgl_client as gl;
 use libphysics_client as physics;
 
-fn floor(x: f32) -> i32 {
+pub fn floor(x: f32) -> i32 {
     let i = x as i32;
     if (i as f32) > x {
         i - 1
@@ -92,7 +92,7 @@ impl Player {
         (x, y + EYE_HEIGHT, z)
     }
 
-    pub fn update(&mut self, dt: f32) {
+    pub fn update(&mut self, dt: f32, swimming: bool) {
         let mut look_dx = 0.0f32;
         let mut look_dy = 0.0f32;
         if self.look_left {
@@ -143,7 +143,13 @@ impl Player {
         }
 
         let flying = physics::is_flying(self.body_id);
-        let speed = if flying { FLY_SPEED } else { WALK_SPEED };
+        let speed = if flying {
+            FLY_SPEED
+        } else if swimming {
+            WALK_SPEED * 0.68
+        } else {
+            WALK_SPEED
+        };
 
         let vx = dx * speed;
         let vz = dz * speed;
@@ -157,6 +163,14 @@ impl Player {
                 v -= FLY_SPEED;
             }
             v
+        } else if swimming {
+            if self.jump || self.ascend {
+                4.0
+            } else if self.descend {
+                -3.0
+            } else {
+                0.46
+            }
         } else if self.jump && physics::is_on_ground(self.body_id) {
             JUMP_VEL
         } else {
@@ -166,6 +180,20 @@ impl Player {
 
         physics::set_velocity(self.body_id, vx, vy, vz);
         physics::step(dt);
+    }
+
+    pub fn clear_keys(&mut self) {
+        self.forward = false;
+        self.backward = false;
+        self.left = false;
+        self.right = false;
+        self.ascend = false;
+        self.descend = false;
+        self.jump = false;
+        self.look_up = false;
+        self.look_down = false;
+        self.look_left = false;
+        self.look_right = false;
     }
 
     pub fn mouse_move(&mut self, dx: f32, dy: f32) {
@@ -244,17 +272,23 @@ pub fn raycast(world: &World, ox: f32, oy: f32, oz: f32, yaw: f32, pitch: f32) -
         f32::MAX
     };
 
-    let mut t_max_x = if dir_x > 0.0 {
+    let mut t_max_x = if dir_x == 0.0 {
+        f32::MAX
+    } else if dir_x > 0.0 {
         ((x as f32 + 1.0) - ox) * t_delta_x
     } else {
         (ox - x as f32) * t_delta_x
     };
-    let mut t_max_y = if dir_y > 0.0 {
+    let mut t_max_y = if dir_y == 0.0 {
+        f32::MAX
+    } else if dir_y > 0.0 {
         ((y as f32 + 1.0) - oy) * t_delta_y
     } else {
         (oy - y as f32) * t_delta_y
     };
-    let mut t_max_z = if dir_z > 0.0 {
+    let mut t_max_z = if dir_z == 0.0 {
+        f32::MAX
+    } else if dir_z > 0.0 {
         ((z as f32 + 1.0) - oz) * t_delta_z
     } else {
         (oz - z as f32) * t_delta_z
@@ -264,18 +298,9 @@ pub fn raycast(world: &World, ox: f32, oy: f32, oz: f32, yaw: f32, pitch: f32) -
     let mut prev_y = y;
     let mut prev_z = z;
 
-    let reach_sq = REACH * REACH;
-
     loop {
-        let ddx = x as f32 + 0.5 - ox;
-        let ddy = y as f32 + 0.5 - oy;
-        let ddz = z as f32 + 0.5 - oz;
-        if ddx * ddx + ddy * ddy + ddz * ddz > reach_sq + 1.0 {
-            return None;
-        }
-
         let b = world.get_block(x, y, z);
-        if block::is_solid(b) {
+        if block::is_solid(b) || b == block::TORCH {
             return Some(RayHit {
                 x,
                 y,
@@ -286,6 +311,9 @@ pub fn raycast(world: &World, ox: f32, oy: f32, oz: f32, yaw: f32, pitch: f32) -
             });
         }
 
+        if t_max_x.min(t_max_y).min(t_max_z) > REACH {
+            return None;
+        }
         prev_x = x;
         prev_y = y;
         prev_z = z;

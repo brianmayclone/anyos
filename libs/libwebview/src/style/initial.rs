@@ -46,6 +46,7 @@ pub(super) fn default_style() -> ComputedStyle {
         min_width: 0,
         max_height: None,
         min_height: 0,
+        min_height_auto: true,
         max_width_calc: None,
         min_width_calc: None,
         max_height_calc: None,

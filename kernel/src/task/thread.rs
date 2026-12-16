@@ -33,7 +33,7 @@ struct PageAlignedStack {
     raw_layout: core::alloc::Layout,
     /// Page-aligned pointer to the actual bottom of the usable stack.
     ptr: *mut u8,
-    /// Usable stack size in bytes (= KERNEL_STACK_SIZE).
+    /// Stack size in bytes, including the first guard page.
     size: usize,
 }
 
@@ -144,7 +144,12 @@ impl AtomicThreadState {
     }
     #[inline]
     pub fn set(&self, s: ThreadState) {
-        self.0.store(s as u8, Ordering::Relaxed);
+        // Scheduler-locked transitions are serialized. A remote exit_group
+        // can terminate a CPU between the syscall's entry and its decision
+        // to sleep. A subsequent block/wake must never resurrect that task.
+        if self.get() != ThreadState::Terminated {
+            self.0.store(s as u8, Ordering::Relaxed);
+        }
     }
     /// Atomic compare-and-set. Returns true on success. For the lock-free
     /// state transitions the per-CPU run-queue lock split (stage 5) will use.
@@ -218,6 +223,15 @@ pub struct Thread {
     pub is_user: bool,
     /// Per-process page directory (None for kernel threads that share the kernel PD).
     pub page_directory: Option<PhysAddr>,
+    /// Non-owning reference for the reaper until a remote CPU has switched away.
+    pub retiring_pd: Option<PhysAddr>,
+    /// Resource work queued before releasing the scheduler lock on exit.
+    pub(crate) cleanup: super::cleanup::PendingCleanup,
+    /// Scratch links for descendant discovery while SCHEDULER is held.
+    pub(crate) cascade: super::scheduler::cascade::Link,
+    /// A sibling won exit_group/exec. Unwind any in-flight kernel operation
+    /// before detaching the address space at the next user return.
+    pub linux_retire_requested: bool,
     /// Current program break (end of data/heap segment) for user processes.
     /// 64-bit virtual address; current user space still lives below 4 GiB
     /// but the field is widened to permit a future upper-half user layout.
@@ -235,8 +249,13 @@ pub struct Thread {
     pub pty_id: u32,
     /// CPU ticks consumed by this thread (incremented each scheduler tick while running).
     pub cpu_ticks: u32,
+    /// CPU time of normally exited Linux pthreads, accumulated by the leader.
+    pub linux_retired_ticks: u64,
     /// Saved FPU/SSE/AVX register state (832 bytes, XSAVE format).
     pub fpu_state: FxState,
+    /// One-shot user return frame, owned by this child even if it is killed
+    /// before the fork trampoline runs.
+    pub(crate) pending_fork: Option<crate::task::loader::ForkChildRegs>,
     /// PIT tick at which a sleeping thread should be woken (None = not sleeping).
     pub wake_at_tick: Option<u32>,
     /// Remaining sleep ticks when stopped by SIGTSTP (restored on SIGCONT).
@@ -288,6 +307,7 @@ pub struct Thread {
     pub gid: u16,
     /// Linux real/saved/fs UID. The effective UID is stored in `uid` so native
     /// permission checks continue to use the active Linux credential.
+    pub linux_identity: crate::task::linux_identity::LinuxIdentity,
     pub linux_real_uid: u16,
     pub linux_saved_uid: u16,
     pub linux_fs_uid: u16,
@@ -307,6 +327,8 @@ pub struct Thread {
     /// thread still owns an independent table (fork/clone copy its contents),
     /// preserving the previous semantics.
     pub fd_table: Arc<Spinlock<FdTable>>,
+    /// A terminated CLONE_FILES thread can remain in the scheduler until reaped.
+    pub fd_table_released: bool,
     /// POSIX signal state: pending/blocked bitmasks and handler table.
     pub signals: SignalState,
     /// TID of the parent process (set by fork/spawn, 0 for init/kernel threads).
@@ -315,6 +337,8 @@ pub struct Thread {
     pub abi: AbiPersonality,
     /// lxe rootfs backing Linux ABI path translation.
     pub linux_rootfs: [u8; 512],
+    /// Resolved executable path in the Linux namespace, independent of argv[0].
+    pub linux_exe: Option<alloc::sync::Arc<str>>,
     /// Linux x86_64 FS base used for glibc TLS.
     pub linux_fs_base: u64,
     /// Windows x86_64 user GS base (TEB) for wxe processes. 0 for non-Windows
@@ -354,6 +378,18 @@ impl Thread {
     /// The thread is initialized in the `Ready` state with its own kernel stack
     /// and a CPU context pointing to the entry function.
     pub fn new(entry: extern "C" fn(), priority: u8, name: &str) -> Option<Self> {
+        Self::with_stack(entry, priority, name, KERNEL_STACK_SIZE)
+    }
+
+    /// The idle thread only enters the scheduler and interrupt handlers.
+    /// Keep a dedicated guarded stack per CPU without committing 128 MiB
+    /// just for the idle threads on a 64-way x86 machine.
+    pub(super) fn new_idle(entry: extern "C" fn(), name: &str) -> Option<Self> {
+        let size = if cfg!(target_arch = "x86_64") { 256 * 1024 } else { KERNEL_STACK_SIZE };
+        Self::with_stack(entry, 0, name, size)
+    }
+
+    fn with_stack(entry: extern "C" fn(), priority: u8, name: &str, size: usize) -> Option<Self> {
         let mut tid = NEXT_TID.fetch_add(1, Ordering::Relaxed);
         // TID 0 is reserved as a sentinel ("no thread"). Skip it on wraparound.
         if tid == 0 {
@@ -362,8 +398,8 @@ impl Thread {
 
         // Allocate kernel stack with 4096-byte alignment so set_guard_page()
         // marks only the first page of the stack — not adjacent heap data.
-        let stack = PageAlignedStack::alloc(KERNEL_STACK_SIZE)?;
-        let stack_top = stack.as_ptr() as u64 + KERNEL_STACK_SIZE as u64;
+        let stack = PageAlignedStack::alloc(size)?;
+        let stack_top = stack.as_ptr() as u64 + stack.len() as u64;
 
         // Write canary at the first word ABOVE the guard page.
         // Layout (low → high): [guard page 4K | canary 8B | ... usable stack ... | stack_top]
@@ -446,6 +482,10 @@ impl Thread {
             retain_exit_status: false,
             is_user: false,
             page_directory: None,
+            retiring_pd: None,
+            cleanup: Default::default(),
+            cascade: Default::default(),
+            linux_retire_requested: false,
             brk: 0,
             brk_start: 0,
             args: [0u8; 256],
@@ -453,7 +493,9 @@ impl Thread {
             stdin_pipe: 0,
             pty_id: 0,
             cpu_ticks: 0,
+            linux_retired_ticks: 0,
             fpu_state: FxState::new_default(),
+            pending_fork: None,
             wake_at_tick: None,
             sleep_remaining: 0,
             terminated_at_tick: None,
@@ -477,6 +519,7 @@ impl Thread {
             capabilities: 0,
             uid: 0,
             gid: 0,
+            linux_identity: crate::task::linux_identity::LinuxIdentity::initial(),
             linux_real_uid: 0,
             linux_saved_uid: 0,
             linux_fs_uid: 0,
@@ -484,10 +527,12 @@ impl Thread {
             linux_saved_gid: 0,
             linux_fs_gid: 0,
             fd_table: Arc::new(Spinlock::new(FdTable::new())),
+            fd_table_released: false,
             signals: SignalState::new(),
             parent_tid: 0,
             abi: AbiPersonality::AnyOs,
             linux_rootfs: [0u8; 512],
+            linux_exe: None,
             linux_fs_base: 0,
             windows_gs_base: 0,
             linux_clear_child_tid: 0,

@@ -141,8 +141,13 @@ pub(super) unsafe fn read_u64(base: u64, offset: u64) -> u64 {
     *((base + offset) as *const u64)
 }
 
-pub(super) fn linux_dir_type(file_type: crate::fs::file::FileType) -> u8 {
-    match file_type {
+pub(super) fn linux_dir_type(entry: &crate::fs::file::DirEntry) -> u8 {
+    // The VFS stores symlinks separately from FileType. Reporting DT_REG
+    // makes glibc ldconfig scan a link and its target as separate libraries.
+    if entry.is_symlink {
+        return 10; // DT_LNK
+    }
+    match entry.file_type {
         crate::fs::file::FileType::Regular => 8,   // DT_REG
         crate::fs::file::FileType::Directory => 4, // DT_DIR
         crate::fs::file::FileType::Device => 2,    // DT_CHR

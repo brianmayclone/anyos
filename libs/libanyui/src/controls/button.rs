@@ -2,6 +2,7 @@ use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextContr
 
 pub struct Button {
     pub(crate) text_base: TextControlBase,
+    motion: crate::motion::Interaction,
     pressed: bool,
 }
 
@@ -9,6 +10,7 @@ impl Button {
     pub fn new(text_base: TextControlBase) -> Self {
         Self {
             text_base,
+            motion: Default::default(),
             pressed: false,
         }
     }
@@ -16,8 +18,9 @@ impl Button {
     fn current_size(&self) -> (u32, u32) {
         let b = &self.text_base.base;
         let w = if b.auto_size {
-            let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
-            let (tw, _th) = crate::draw::text_size_at(&self.text_base.text, font_size);
+            let style = self.text_base.text_style;
+            let (tw, _) =
+                crate::draw::measure_text_ex(&self.text_base.text, style.font_id, style.font_size);
             (tw + 34).min(0xFFFF) as u32
         } else {
             b.w
@@ -43,6 +46,12 @@ impl Control for Button {
         ControlKind::Button
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        let b = &self.text_base.base;
+        self.motion
+            .advance(now, b.hovered, self.pressed, b.disabled)
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
         let (button_w, button_h) = self.current_size();
@@ -51,32 +60,35 @@ impl Control for Button {
 
         let tc = crate::theme::colors();
         let corner = crate::theme::button_corner().min(h.saturating_sub(2) / 2);
-        let palette = if b.color != 0 {
-            crate::controls::chrome::accent_palette(b.color, b.hovered, self.pressed, b.disabled)
-        } else {
-            crate::controls::chrome::neutral_palette(b.hovered, self.pressed, b.disabled)
-        };
-
-        if b.focused && !b.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
-        }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
-
-        let content_offset_y = if self.pressed && !b.disabled { 1 } else { 0 };
-        let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
-        let (tw, th) = crate::draw::text_size_at(&self.text_base.text, font_size);
-        let tx = x + ((w as i32 - tw as i32) / 2);
-        let ty = y + ((h as i32 - th as i32) / 2) + content_offset_y - 1;
-        let text_color = if b.disabled {
-            tc.text_disabled
-        } else if self.text_base.text_style.text_color != 0 {
-            self.text_base.text_style.text_color
-        } else if b.color != 0 {
-            0xFFFFFFFF
-        } else {
+        let hover = self.motion.hover.value(b.hovered);
+        let press = self.motion.press.value(self.pressed);
+        let palette = super::chrome::button_palette(b.color, hover, press, b.disabled);
+        super::chrome::draw_interactive(
+            surface,
+            x,
+            y,
+            w,
+            h,
+            corner,
+            palette,
+            b.focused && !b.disabled,
+        );
+        let dy = (crate::theme::scale(1) * press + 127) / 255;
+        let ink = if b.color == 0 {
             tc.text
+        } else {
+            super::chrome::contrast_text(b.color)
         };
-        crate::draw::draw_text_sized(surface, tx, ty, text_color, &self.text_base.text, font_size);
+        super::chrome::draw_caption(
+            surface,
+            &self.text_base,
+            x,
+            y + dy as i32,
+            w,
+            h.saturating_sub(dy),
+            true,
+            ink,
+        );
     }
 
     fn is_interactive(&self) -> bool {
@@ -84,6 +96,7 @@ impl Control for Button {
     }
 
     fn handle_mouse_down(&mut self, _lx: i32, _ly: i32, _button: u32) -> EventResponse {
+        self.motion.press.snap(true);
         self.pressed = true;
         EventResponse::CONSUMED
     }
@@ -99,6 +112,8 @@ impl Control for Button {
 
     fn handle_key_down(&mut self, keycode: u32, _char_code: u32, _modifiers: u32) -> EventResponse {
         if keycode == crate::control::KEY_SPACE || keycode == crate::control::KEY_ENTER {
+            self.motion.press.snap(true);
+            self.text_base.base.mark_dirty();
             EventResponse::CLICK
         } else {
             EventResponse::IGNORED

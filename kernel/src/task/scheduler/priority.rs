@@ -16,11 +16,9 @@ pub fn set_thread_priority(tid: u32, priority: u8) {
             }
             sched.threads[idx].priority = priority;
             if sched.threads[idx].state == crate::task::thread::ThreadState::Ready {
-                let cpu = (sched.threads[idx].affinity_cpu as usize)
-                    .min(sched.per_cpu.len().saturating_sub(1));
-                for per_cpu in sched.per_cpu.iter_mut() {
-                    per_cpu.run_queue.remove(tid);
-                }
+                sched.remove_from_all_queues(tid);
+                let cpu = sched.ready_cpu_for_thread(idx);
+                sched.adopt_affinity_if_movable(idx, cpu);
                 sched.per_cpu[cpu].run_queue.enqueue(tid, priority);
             }
         }
@@ -161,7 +159,7 @@ pub fn current_thread_linux_ids(uid: bool) -> (u16, u16, u16, u16) {
         return (0, 0, 0, 0);
     };
     let thread = &sched.threads[idx];
-    if uid {
+    let (r, e, s, f) = if uid {
         (
             thread.linux_real_uid,
             thread.uid,
@@ -175,7 +173,9 @@ pub fn current_thread_linux_ids(uid: bool) -> (u16, u16, u16, u16) {
             thread.linux_saved_gid,
             thread.linux_fs_gid,
         )
-    }
+    };
+    let translate = |v| thread.linux_identity.display(uid, v);
+    (translate(r), translate(e), translate(s), translate(f))
 }
 
 /// Set the user and group IDs for a specific thread.
@@ -282,4 +282,96 @@ pub fn set_process_identity(tid: u32, uid: u16, gid: u16) {
             thread.linux_fs_gid = gid;
         }
     }
+}
+
+pub(crate) fn current_linux_identity() -> crate::task::linux_identity::LinuxIdentity {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref().expect("LXE syscall outside scheduler");
+    let idx = sched.current_idx(get_cpu_id()).expect("LXE syscall outside process");
+    sched.threads[idx].linux_identity.clone()
+}
+
+pub(crate) fn set_linux_identity(tid: u32, state: crate::task::linux_identity::LinuxIdentity) {
+    let mut guard = SCHEDULER.lock();
+    if let Some(sched) = guard.as_mut() {
+        if let Some(idx) = sched.find_idx(tid) {
+            if let Some(ns) = &state.pids {
+                let _ = ns.init.compare_exchange(0, tid, core::sync::atomic::Ordering::Release,
+                    core::sync::atomic::Ordering::Relaxed);
+            }
+            sched.threads[idx].linux_identity = state;
+        }
+    }
+}
+
+pub(crate) fn linux_task_ids(tid: u32) -> alloc::vec::Vec<u32> {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return alloc::vec::Vec::new() };
+    let Some(index) = sched.find_idx(tid) else { return alloc::vec::Vec::new() };
+    let Some(pd) = sched.threads[index].page_directory else { return alloc::vec::Vec::new() };
+    sched.threads.iter().filter(|t| {
+        t.page_directory == Some(pd) && t.state != crate::task::thread::ThreadState::Terminated
+    }).map(|t| t.tid).collect()
+}
+
+/// Map between a scheduler TID and the current Linux PID namespace. Never
+/// accept the native ID of namespace init as a second local name for PID 1.
+pub(crate) fn linux_pid_translate(pid: u32, to_native: bool) -> Option<u32> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let me = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let Some(ns) = &me.linux_identity.pids else { return Some(pid) };
+    let init = ns.init_tid();
+    if to_native {
+        if pid == 1 { return Some(init); }
+        if pid == init { return None; }
+    } else if pid == init {
+        return Some(1);
+    }
+    let target = &sched.threads[sched.find_idx(pid)?];
+    ns.contains(target.linux_identity.pids.as_deref()).then_some(pid)
+}
+
+pub(crate) fn linux_pid_visible(pid: u32) -> u32 {
+    linux_pid_translate(pid, false).unwrap_or(0)
+}
+
+pub(crate) fn linux_pid_native(pid: u32) -> Option<u32> {
+    linux_pid_translate(pid, true)
+}
+
+pub(crate) fn linux_is_child(tid: u32) -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return false };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return false };
+    let Some(child) = sched.find_idx(tid) else { return false };
+    let t = &sched.threads[child];
+    t.parent_tid == sched.threads[me].tid && !t.pd_shared
+}
+
+/// Restrict procfs FD access to the caller's own thread group. LXE has
+/// no ptrace access checks for delegating descriptor access across groups.
+pub(crate) fn linux_owns_fds(tid: u32) -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return false };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return false };
+    let Some(target) = sched.find_idx(tid) else { return false };
+    let pd = sched.threads[me].page_directory;
+    pd.is_some() && pd == sched.threads[target].page_directory
+}
+
+/// CLOCK_THREAD_CPUTIME_ID and CLOCK_PROCESS_CPUTIME_ID use scheduler
+/// accounting. Sleeping or waiting for I/O must not advance these clocks.
+pub(crate) fn linux_cpu_ticks(thread_only: bool) -> u64 {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return 0 };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return 0 };
+    let thread = &sched.threads[me];
+    if thread_only || thread.page_directory.is_none() {
+        return thread.cpu_ticks as u64;
+    }
+    sched.threads.iter()
+        .filter(|t| t.page_directory == thread.page_directory)
+        .map(|t| t.cpu_ticks as u64 + t.linux_retired_ticks)
+        .sum()
 }

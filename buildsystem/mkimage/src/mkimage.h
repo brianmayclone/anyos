@@ -185,6 +185,8 @@ typedef struct {
 /* ── Utility functions (mkimage.c) ────────────────────────────────────── */
 
 void     fatal(const char *fmt, ...);
+uint8_t *read_disk_image(const char *path, size_t size);
+void write_disk_image(const char *path, const uint8_t *image, size_t size);
 uint8_t *read_file(const char *path, size_t *out_size);
 uint32_t crc32(const uint8_t *data, size_t len);
 void     write_le16(uint8_t *p, uint16_t v);

@@ -77,6 +77,7 @@ pub const GL_FRAGMENT_SHADER: GLenum = 0x8B30;
 pub const GL_COMPILE_STATUS: GLenum = 0x8B81;
 pub const GL_LINK_STATUS: GLenum = 0x8B82;
 pub const GL_SRC_ALPHA: GLenum = 0x0302;
+pub const GL_ONE: GLenum = 1;
 pub const GL_ONE_MINUS_SRC_ALPHA: GLenum = 0x0303;
 pub const GL_LESS: GLenum = 0x0201;
 pub const GL_LEQUAL: GLenum = 0x0203;
@@ -473,6 +474,10 @@ pub fn disable(cap: GLenum) {
 /// Set the blend function.
 pub fn blend_func(sfactor: GLenum, dfactor: GLenum) {
     (lib().blend_func)(sfactor, dfactor);
+}
+
+pub fn blend_func_separate(src: GLenum, dst: GLenum, src_alpha: GLenum, dst_alpha: GLenum) {
+    (lib().blend_func_separate)(src, dst, src_alpha, dst_alpha);
 }
 
 /// Set the depth function.

@@ -1,124 +1,193 @@
-//! Bluetooth USB HCI Transport.
-//!
-//! Bluetooth USB adapters use a well-defined interface class (E0:01:01):
-//! - Endpoint 0 (Control): HCI commands (host → controller)
-//! - Interrupt IN endpoint: HCI events (controller → host)
-//! - Bulk OUT endpoint: ACL data (host → controller)
-//! - Bulk IN endpoint: ACL data (controller → host)
-//!
-//! This module handles device detection, endpoint discovery, and raw
-//! packet send/receive over USB.
+//! One USB HCI adapter. Enumeration can hold the controller lock. It only
+//! publishes the device. All transfers run later on the USB poll thread.
 
-use crate::drivers::usb::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use super::{
+    hci::{Controller, State},
+    BdAddr,
+};
+use crate::arch::x86::pit::{get_ticks, TICK_HZ};
+use crate::drivers::usb::{
+    uhci, ControllerType, SetupPacket, UsbDevice, UsbEndpoint, UsbInterface, UsbSpeed,
+};
+use crate::sync::spinlock::Spinlock;
 
-/// Whether a Bluetooth USB adapter has been detected and attached.
-static ATTACHED: AtomicBool = AtomicBool::new(false);
-static BT_ADDRESS: AtomicU8 = AtomicU8::new(0);
-static BT_CONTROLLER: AtomicU8 = AtomicU8::new(0); // ControllerType as u8
-static BT_INT_EP: AtomicU8 = AtomicU8::new(0);
-static BT_BULK_IN_EP: AtomicU8 = AtomicU8::new(0);
-static BT_BULK_OUT_EP: AtomicU8 = AtomicU8::new(0);
-static BT_MAX_PACKET: AtomicU8 = AtomicU8::new(0);
-
-/// Check if a BT adapter is attached.
-pub fn is_attached() -> bool {
-    ATTACHED.load(Ordering::Acquire)
+struct Adapter {
+    port: u8,
+    address: u8,
+    interface: u8,
+    max_packet: u16,
+    events: UsbEndpoint,
+    pipes: Option<uhci::Pipes>,
+    toggle: u8,
+    command_active: bool,
+    hci: Controller,
 }
 
-/// Called during USB enumeration when a Bluetooth interface is detected.
-/// USB class E0h, subclass 01h, protocol 01h = Bluetooth HCI.
+static ADAPTER: Spinlock<Option<Adapter>> = Spinlock::new(None);
+
+pub fn status() -> (State, Option<BdAddr>) {
+    ADAPTER
+        .lock()
+        .as_ref()
+        .map(|a| (a.hci.state, a.hci.addr))
+        .unwrap_or((State::Detached, None))
+}
+
+pub(super) fn inquiry(cancel: bool) -> bool {
+    ADAPTER
+        .lock()
+        .as_mut()
+        .is_some_and(|a| a.hci.inquiry(cancel, get_ticks()))
+}
+
 pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
-    // Verify interface class
-    if iface.class != 0xE0 || iface.subclass != 0x01 || iface.protocol != 0x01 {
+    if (iface.class, iface.subclass, iface.protocol) != (0xE0, 1, 1) {
         return;
     }
-
-    // Find endpoints: interrupt IN, bulk IN, bulk OUT
-    let mut int_in: Option<u8> = None;
-    let mut bulk_in: Option<u8> = None;
-    let mut bulk_out: Option<u8> = None;
-
-    for ep in &iface.endpoints {
-        let is_in = ep.address & 0x80 != 0;
-        let transfer_type = ep.attributes & 0x03;
-        match (transfer_type, is_in) {
-            (3, true) if int_in.is_none() => int_in = Some(ep.address), // Interrupt IN
-            (2, true) if bulk_in.is_none() => bulk_in = Some(ep.address), // Bulk IN
-            (2, false) if bulk_out.is_none() => bulk_out = Some(ep.address), // Bulk OUT
-            _ => {}
-        }
+    // EHCI/xHCI have no usable interrupt-IN queue yet. Never report a
+    // functioning radio based solely on a USB descriptor.
+    if dev.controller != ControllerType::Uhci || dev.speed != UsbSpeed::Full {
+        crate::serial_println!("[BT] USB controller lacks HCI event support");
+        return;
     }
+    if !(1..=127).contains(&dev.address) || !matches!(dev.max_packet_size, 8 | 16 | 32 | 64) {
+        return;
+    }
+    let endpoint = |kind, direction| {
+        iface.endpoints.iter().find(|e| {
+            e.attributes & 3 == kind
+                && e.address & 0x80 == direction
+                && e.address & 0x70 == 0
+                && e.address & 15 != 0
+                && (1..=64).contains(&e.max_packet_size)
+        })
+    };
+    let Some(&events) = endpoint(3, 0x80) else {
+        return;
+    };
+    if events.interval == 0 || endpoint(2, 0x80).is_none() || endpoint(2, 0).is_none() {
+        return;
+    }
+    let mut slot = ADAPTER.lock();
+    if slot.is_some() {
+        return;
+    }
+    *slot = Some(Adapter {
+        port: dev.port,
+        address: dev.address,
+        interface: iface.number,
+        max_packet: dev.max_packet_size,
+        events,
+        pipes: None,
+        toggle: 0,
+        command_active: false,
+        hci: Controller::new(get_ticks()),
+    });
+    crate::serial_println!(
+        "[BT] USB HCI attached, addr={} ep={:#04x}",
+        dev.address,
+        events.address
+    );
+}
 
-    let int_ep = match int_in {
-        Some(ep) => ep,
-        None => {
-            crate::serial_println!("  BT USB: no interrupt IN endpoint, skipping");
+pub fn disconnect(dev: &UsbDevice) {
+    if dev.controller != ControllerType::Uhci {
+        return;
+    }
+    let mut slot = ADAPTER.lock();
+    if let Some(adapter) = slot.as_ref() {
+        if adapter.port != dev.port || adapter.address != dev.address {
             return;
         }
-    };
-
-    BT_ADDRESS.store(dev.address, Ordering::Release);
-    BT_CONTROLLER.store(dev.controller as u8, Ordering::Release);
-    BT_INT_EP.store(int_ep, Ordering::Release);
-    BT_BULK_IN_EP.store(bulk_in.unwrap_or(0), Ordering::Release);
-    BT_BULK_OUT_EP.store(bulk_out.unwrap_or(0), Ordering::Release);
-    BT_MAX_PACKET.store(dev.max_packet_size as u8, Ordering::Release);
-    ATTACHED.store(true, Ordering::Release);
-
-    crate::serial_println!(
-        "[BT] USB adapter detected (addr={}, int_ep={:#04x}, bulk_in={:#04x}, bulk_out={:#04x})",
-        dev.address,
-        int_ep,
-        bulk_in.unwrap_or(0),
-        bulk_out.unwrap_or(0),
-    );
-
-    // Initialize the controller
-    super::hci::reset();
+        if let Some(pipes) = &adapter.pipes {
+            pipes.stop();
+        }
+        *slot = None;
+        super::clear_discovered();
+        crate::serial_println!("[BT] USB HCI detached");
+    }
 }
 
-/// Send an HCI command via USB control transfer (endpoint 0).
-/// HCI commands use: bmRequestType=0x20 (class, host-to-device),
-/// bRequest=0x00, wIndex=interface.
-pub fn send_command(cmd: &[u8]) {
-    if !ATTACHED.load(Ordering::Acquire) {
+pub fn poll() {
+    if matches!(status().0, State::Detached | State::Failed) {
         return;
     }
-
-    let address = BT_ADDRESS.load(Ordering::Acquire);
-    let controller = BT_CONTROLLER.load(Ordering::Acquire);
-    let max_packet = BT_MAX_PACKET.load(Ordering::Acquire);
-
-    let setup = SetupPacket {
-        bm_request_type: 0x20, // Class, Host-to-Device, Interface
-        b_request: 0x00,       // HCI command
-        w_value: 0,
-        w_index: 0, // Interface 0
-        w_length: cmd.len() as u16,
-    };
-
-    // Use the USB subsystem's control transfer with data phase
-    let controller_type = match controller {
-        0 => ControllerType::Uhci,
-        1 => ControllerType::Ehci,
-        2 => ControllerType::Xhci,
-        _ => return,
-    };
-
-    let _ = crate::drivers::usb::hid_control_transfer(
-        address,
-        controller_type,
-        UsbSpeed::Full,
-        max_packet as u16,
-        &setup,
-        true,
-        cmd.len() as u16,
-    );
+    // Never acquire a controller lock while holding ADAPTER. Port removal
+    // and hotplug enumeration already take these in the opposite order.
+    let queues = uhci::bluetooth_pipes();
+    let mut slot = ADAPTER.lock();
+    let Some(adapter) = slot.as_mut() else { return };
+    if let Err(reason) = adapter.step(queues, get_ticks()) {
+        if let Some(pipes) = adapter.pipes.take() {
+            pipes.stop();
+        }
+        adapter.hci.state = State::Failed;
+        adapter.hci.addr = None;
+        super::clear_discovered();
+        crate::serial_println!("[BT] USB HCI stopped: {}", reason);
+    }
 }
 
-/// Send ACL data via USB bulk OUT endpoint.
-pub fn send_acl(_data: &[u8]) {
-    // TODO: implement bulk OUT transfer via USB subsystem
-    // For now, this is a stub — L2CAP data sending will use this
+impl Adapter {
+    fn step(&mut self, queues: Option<uhci::Pipes>, now: u32) -> Result<(), &'static str> {
+        if self.pipes.is_none() {
+            if let Some(pipes) = queues {
+                // Enumeration can finish well before the USB thread starts.
+                // Start the HCI response deadline at first dispatch.
+                self.hci = Controller::new(now);
+                pipes.listen(
+                    self.address,
+                    self.events.address,
+                    self.toggle,
+                    self.events.max_packet_size,
+                );
+                self.pipes = Some(pipes);
+            } else if self.hci.expired(now, TICK_HZ) {
+                return Err("controller unavailable");
+            } else {
+                return Ok(());
+            }
+        }
+        let pipes = self.pipes.as_mut().unwrap();
+        if self.command_active && pipes.command_done()? {
+            self.command_active = false;
+        }
+        // A command may have been accepted by the controller before its
+        // USB status stage has completed. Check both before issuing another.
+        if !self.command_active {
+            let mut packet = [0; 64];
+            if let Some(n) = pipes.event(&mut packet[..self.events.max_packet_size as usize])? {
+                self.toggle ^= 1;
+                self.hci.receive(&packet[..n], now)?;
+                pipes.listen(
+                    self.address,
+                    self.events.address,
+                    self.toggle,
+                    self.events.max_packet_size,
+                );
+            }
+        }
+        if self.hci.expired(now, TICK_HZ) {
+            return Err("timeout");
+        }
+        if !self.command_active {
+            if let Some(bytes) = self.hci.command() {
+                let setup = SetupPacket {
+                    bm_request_type: if self.interface == 0 { 0x20 } else { 0x21 },
+                    b_request: 0,
+                    w_value: 0,
+                    w_index: self.interface as u16,
+                    w_length: bytes.len() as u16,
+                };
+                pipes.command(self.address, self.max_packet, setup, bytes);
+                self.command_active = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// No ACL endpoint scheduling yet. Do not claim successful transmission.
+pub fn send_acl(_data: &[u8]) -> Result<(), &'static str> {
+    Err("Bluetooth ACL transport unavailable")
 }

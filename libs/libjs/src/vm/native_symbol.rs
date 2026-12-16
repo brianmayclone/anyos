@@ -26,7 +26,8 @@ pub const WELL_KNOWN_SPECIES: &str = "__symbol__0_Symbol.species";
 pub const WELL_KNOWN_UNSCOPABLES: &str = "__symbol__0_Symbol.unscopables";
 
 // Monotonically increasing symbol counter.
-static mut NEXT_SYMBOL_ID: u64 = 1;
+use core::sync::atomic::{AtomicU64, Ordering};
+static NEXT_SYMBOL_ID: AtomicU64 = AtomicU64::new(1);
 
 // ═══════════════════════════════════════════════════════════
 // Symbol constructor
@@ -37,11 +38,7 @@ static mut NEXT_SYMBOL_ID: u64 = 1;
 /// and return a string-based symbol representation.
 pub fn ctor_symbol(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let desc = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let id = unsafe {
-        let id = NEXT_SYMBOL_ID;
-        NEXT_SYMBOL_ID += 1;
-        id
-    };
+    let id = NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed);
     JsValue::String(format!("__symbol__{}_{}", id, desc))
 }
 

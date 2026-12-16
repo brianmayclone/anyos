@@ -15,87 +15,66 @@ impl DisplayList {
         }
     }
 
-    /// Build the display list from a layout tree.  Walks the tree once
-    /// in CSS2 Appendix E stacking order, emitting DrawCmds back-to-front.
-    /// The root element always forms the initial stacking context.
-    pub fn build(root: &LayoutBox) -> Self {
-        let mut dl = DisplayList {
-            cmds: Vec::new(),
-            tile_cmds: Vec::new(),
-            max_h: 0,
-            clip_stack: Vec::new(),
-            mask_stack: Vec::new(),
-            rounded_clip_stack: Vec::new(),
-            opacity_stack: Vec::new(),
-            rotation_stack: Vec::new(),
-            cull_y_range: None,
-        };
-        dl.flatten(root, 0, 0, None);
-        dl.rebuild_tile_index();
-        dl
+    /// Reuse storage between successive snapshots. All decisions about paint
+    /// order, scrolling, clips and geometry are made again from the new tree.
+    pub fn rebuild(&mut self, root: &LayoutBox, band: Option<(i32, i32)>) {
+        self.clear();
+        self.cull_y_range = band;
+        self.flatten(root, 0, 0, None);
+        self.rebuild_tile_index();
+        // A transition from a large document to a small view must not pin
+        // the former page's entire command allocation.
+        if self.cmds.capacity() > 4096 && self.cmds.len() < self.cmds.capacity() / 4 {
+            self.cmds.shrink_to_fit();
+        }
     }
 
-    /// Build only commands overlapping the given document-space Y band.
-    ///
-    /// This is used for the first visible paint so we can show a usable,
-    /// styled viewport before building the full display list on demand.
-    pub fn build_visible(root: &LayoutBox, y_start: i32, y_end: i32) -> Self {
-        let mut dl = DisplayList {
-            cmds: Vec::new(),
-            tile_cmds: Vec::new(),
-            max_h: 0,
-            clip_stack: Vec::new(),
-            mask_stack: Vec::new(),
-            rounded_clip_stack: Vec::new(),
-            opacity_stack: Vec::new(),
-            rotation_stack: Vec::new(),
-            cull_y_range: Some((y_start, y_end)),
-        };
-        dl.flatten(root, 0, 0, None);
-        dl.rebuild_tile_index();
-        dl
-    }
-
-    /// Clear the display list (called on relayout / navigation).
     pub fn clear(&mut self) {
         self.cmds.clear();
-        self.tile_cmds.clear();
+        self.clip_stack.clear();
+        self.mask_stack.clear();
+        self.rounded_clip_stack.clear();
+        self.opacity_stack.clear();
+        self.rotation_stack.clear();
+        for row in &mut self.tile_cmds {
+            row.clear();
+        }
         self.max_h = 0;
         self.cull_y_range = None;
     }
 
+    fn tile_band(&self) -> (usize, usize) {
+        let row = |y: i32| (y.max(0) / Self::INDEX_TILE_HEIGHT) as usize;
+        self.cull_y_range.map_or((0, usize::MAX), |(lo, hi)| {
+            (row(lo), row(hi.saturating_sub(1)))
+        })
+    }
+
     fn rebuild_tile_index(&mut self) {
-        self.tile_cmds.clear();
-        let mut max_row = 0usize;
-        for cmd in &self.cmds {
-            if cmd.h <= 0 {
-                continue;
-            }
-            let start_y = cmd.y.max(0);
-            let end_y = (cmd.y + cmd.h - 1).max(0);
-            let end_row = (end_y / Self::INDEX_TILE_HEIGHT) as usize;
-            let start_row = (start_y / Self::INDEX_TILE_HEIGHT) as usize;
-            max_row = max_row.max(start_row).max(end_row);
-        }
-        if self.cmds.is_empty() {
-            return;
-        }
-        self.tile_cmds
-            .resize_with(max_row.saturating_add(1), Vec::new);
+        // With progressive painting a page background may span thousands
+        // of rows while only a few rows around the viewport need an index.
+        let (first, last) = self.tile_band();
+        let mut used = 0;
         for (idx, cmd) in self.cmds.iter().enumerate() {
             if cmd.h <= 0 {
                 continue;
             }
             let start_y = cmd.y.max(0);
-            let end_y = (cmd.y + cmd.h - 1).max(0);
-            let start_row = (start_y / Self::INDEX_TILE_HEIGHT) as usize;
-            let end_row = (end_y / Self::INDEX_TILE_HEIGHT) as usize;
-            for row in start_row..=end_row {
-                if let Some(indices) = self.tile_cmds.get_mut(row) {
-                    indices.push(idx);
-                }
+            let end_y = cmd.y.saturating_add(cmd.h - 1).max(0);
+            let start = ((start_y / Self::INDEX_TILE_HEIGHT) as usize).max(first);
+            let end = ((end_y / Self::INDEX_TILE_HEIGHT) as usize).min(last);
+            if start > end {
+                continue;
+            }
+            used = used.max(end - first + 1);
+            if used > self.tile_cmds.len() {
+                self.tile_cmds.resize_with(used, Vec::new);
+            }
+            for row in &mut self.tile_cmds[start - first..=end - first] {
+                row.push(idx);
             }
         }
+        self.tile_cmds.truncate(used);
     }
 
     fn text_clip_color(&self, bx: &LayoutBox) -> Option<u32> {
@@ -191,16 +170,23 @@ impl DisplayList {
         tile_y_end: i32,
     ) {
         let row = (tile_y_start.max(0) / Self::INDEX_TILE_HEIGHT) as usize;
-        let indexed_cmds = self.tile_cmds.get(row).map(|v| v.as_slice()).unwrap_or(&[]);
-        let fallback_cmds;
-        let cmd_indices = if self.tile_cmds.is_empty() && !self.cmds.is_empty() {
-            fallback_cmds = (0..self.cmds.len()).collect::<Vec<_>>();
-            fallback_cmds.as_slice()
+        let (first, last) = self.tile_band();
+        // An edge request outside a partial index still sees the complete
+        // set of commands retained for the band. Empty rows inside it stay
+        // empty. Neither path allocates a temporary list of command indices.
+        let fallback = self.tile_cmds.is_empty() || row < first || row > last;
+        let indexed = self
+            .tile_cmds
+            .get(row.saturating_sub(first))
+            .map_or(&[][..], Vec::as_slice);
+        let count = if fallback {
+            self.cmds.len()
         } else {
-            indexed_cmds
+            indexed.len()
         };
 
-        for &i in cmd_indices {
+        for n in 0..count {
+            let i = if fallback { n } else { indexed[n] };
             let cmd = &self.cmds[i];
             // Skip commands that don't overlap the tile vertically.
             if cmd.y >= tile_y_end || cmd.y + cmd.h <= tile_y_start {
@@ -226,13 +212,30 @@ impl DisplayList {
                 (cmd.x, draw_y, cmd.w, cmd.h)
             };
 
-            if cmd.opacity == 255 && cmd.masks.is_empty() && cmd.rounded_clips.is_empty() {
+            // Filtering a transparent scratch layer would lose the backdrop.
+            if let DrawKind::BackdropBlur { radius, radii } = cmd.kind {
+                raster::blur_backdrop(
+                    images, cmd, buf, stride, buf_h, tile_y_start,
+                    (cx, cy, cw, ch), radius, radii,
+                );
+                continue;
+            }
+
+            // The font backend only clips against the destination buffer.
+            // A partially clipped run needs a bounded surface even when its
+            // parent is opaque and has square corners.
+            let clipped_text = matches!(cmd.kind, DrawKind::Text { .. })
+                && (cx, cy, cw, ch) != (cmd.x, draw_y, cmd.w, cmd.h);
+            if cmd.opacity == 255 && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+                && !clipped_text
+            {
                 rasterize_draw_cmd(
                     images,
                     cmd,
                     buf,
                     stride,
                     buf_h,
+                    0,
                     tile_y_start,
                     draw_y,
                     (cx, cy, cw, ch),
@@ -325,16 +328,6 @@ impl DisplayList {
             }
         }
 
-        let parent_opacity = self.opacity_stack.last().copied().unwrap_or(255) as i32;
-        let effective_opacity =
-            ((parent_opacity * bx.opacity.clamp(0, 255) + 127) / 255).clamp(0, 255) as u8;
-        let pushed_opacity = if effective_opacity < 255 || !self.opacity_stack.is_empty() {
-            self.opacity_stack.push(effective_opacity);
-            true
-        } else {
-            false
-        };
-
         let sticky_abs_y = if bx.is_sticky {
             if let Some(ctx) = sticky_ctx {
                 let min_y = ctx.top + bx.sticky_top;
@@ -370,6 +363,29 @@ impl DisplayList {
             (new_x, new_y, new_w, new_h)
         } else {
             (orig_abs_x, sticky_abs_y, bx.width, bx.height)
+        };
+
+        // A clip path applies to the element itself (including its background)
+        // and all its descendants. Cull empty paths before changing any stacks.
+        let path = inset_clip(bx, abs_x, abs_y, draw_w, draw_h);
+        if let Some(clip) = path {
+            if clip.rect.2 == 0 || clip.rect.3 == 0 {
+                return;
+            }
+            self.push_clip_rect(clip.rect);
+            if clip.radii[0] > 0 {
+                self.rounded_clip_stack.push(clip);
+            }
+        }
+
+        let parent_opacity = self.opacity_stack.last().copied().unwrap_or(255) as i32;
+        let effective_opacity =
+            ((parent_opacity * bx.opacity.clamp(0, 255) + 127) / 255).clamp(0, 255) as u8;
+        let pushed_opacity = if effective_opacity < 255 || !self.opacity_stack.is_empty() {
+            self.opacity_stack.push(effective_opacity);
+            true
+        } else {
+            false
         };
 
         let pushed_rotation = if bx.transform_rotate != 0 {
@@ -447,33 +463,11 @@ impl DisplayList {
             }
         }
 
-        // Backdrop-filter approximation: frosted glass overlay behind the element.
         if bx.backdrop_filter_blur > 0 {
-            let blur_strength = (bx.backdrop_filter_blur as u32).min(20);
-            let overlay_alpha = (blur_strength * 8).min(160) as u32;
-            let overlay_color = 0x00FFFFFF | (overlay_alpha << 24);
-            if has_radius {
-                self.push(
-                    abs_x,
-                    abs_y,
-                    draw_w,
-                    draw_h,
-                    DrawKind::RoundedRect {
-                        color: overlay_color,
-                        radii,
-                    },
-                );
-            } else {
-                self.push(
-                    abs_x,
-                    abs_y,
-                    draw_w,
-                    draw_h,
-                    DrawKind::Rect {
-                        color: overlay_color,
-                    },
-                );
-            }
+            self.push(abs_x, abs_y, draw_w, draw_h, DrawKind::BackdropBlur {
+                radius: bx.backdrop_filter_blur.min(64),
+                radii,
+            });
         }
 
         let (bg_x, bg_y, bg_w, bg_h) = self.background_paint_rect(abs_x, abs_y, bx);
@@ -538,8 +532,22 @@ impl DisplayList {
             }
         }
 
-        // Background image / gradient.
+        // A gradient can emit many narrow stripes. Clip those stripes as
+        // one rounded background, even when child overflow stays visible.
+        let round_gradient = has_bg_radius && matches!(bx.background_image,
+            BackgroundImageVal::LinearGradient { .. } |
+            BackgroundImageVal::RadialGradient { .. } |
+            BackgroundImageVal::ConicGradient { .. });
+        if round_gradient {
+            self.rounded_clip_stack.push(RoundedClip {
+                rect: (bg_x, bg_y, bg_w, bg_h),
+                radii: bg_radii,
+            });
+        }
         self.emit_background_image(abs_x, abs_y, bx);
+        if round_gradient {
+            self.rounded_clip_stack.pop();
+        }
 
         if pushed_bg_clip {
             self.clip_stack.pop();
@@ -730,17 +738,6 @@ impl DisplayList {
                 DrawKind::Rect {
                     color: bx.border_color,
                 },
-            );
-        }
-
-        // Horizontal rule.
-        if bx.is_hr {
-            self.push(
-                abs_x,
-                abs_y,
-                draw_w,
-                1,
-                DrawKind::Rect { color: 0xFF999999 },
             );
         }
 
@@ -1176,65 +1173,8 @@ impl DisplayList {
             (abs_x - bx.scroll_left, abs_y - bx.scroll_top)
         };
 
-        // Check if any children create stacking contexts at all.
-        let has_sc_children = bx.children.iter().any(|c| c.creates_stacking_context);
-
-        if has_sc_children {
-            // Partition children into three groups:
-            // 1. Child stacking contexts with explicit negative z-index.
-            // 2. Non-positioned children in document order, including stacking
-            //    contexts created only by opacity/transform with z-index:auto.
-            // 3. Positioned z-index:auto children in document order, also
-            //    including opacity/transform stacking contexts.
-            // 4. Child stacking contexts with explicit z-index >= 0.
-            let mut neg: Vec<(i32, usize)> = Vec::new();
-            let mut pos: Vec<(i32, usize)> = Vec::new();
-            let mut normal: Vec<usize> = Vec::new();
-            let mut positioned_auto: Vec<usize> = Vec::new();
-
-            for (i, child) in bx.children.iter().enumerate() {
-                if child.creates_stacking_context && !child.z_index_auto {
-                    if child.z_index < 0 {
-                        neg.push((child.z_index, i));
-                    } else {
-                        pos.push((child.z_index, i));
-                    }
-                } else if child.is_positioned || child.is_out_of_flow || child.is_fixed {
-                    positioned_auto.push(i);
-                } else {
-                    normal.push(i);
-                }
-            }
-
-            // Negative z-index stacking contexts (most negative first)
-            neg.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-            for &(_, idx) in &neg {
-                self.flatten(&bx.children[idx], cx, cy, next_sticky_ctx);
-            }
-
-            // Non-stacking-context non-positioned children in document order
-            for idx in normal {
-                self.flatten(&bx.children[idx], cx, cy, next_sticky_ctx);
-            }
-
-            // Positioned children with auto z-index paint after normal in-flow
-            // content/floats but before positive stacking contexts.  Keep
-            // position:relative/sticky in this bucket too; they remain in flow
-            // for layout, but their paint order is the positioned auto-z phase.
-            for idx in positioned_auto {
-                self.flatten(&bx.children[idx], cx, cy, next_sticky_ctx);
-            }
-
-            // Non-negative z-index stacking contexts (ascending)
-            pos.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-            for &(_, idx) in &pos {
-                self.flatten(&bx.children[idx], cx, cy, next_sticky_ctx);
-            }
-        } else {
-            // No children create stacking contexts — document order.
-            for child in &bx.children {
-                self.flatten(child, cx, cy, next_sticky_ctx);
-            }
+        for child in bx.paint_children() {
+            self.flatten(child, cx, cy, next_sticky_ctx);
         }
 
         if pushed_clip {
@@ -1251,6 +1191,12 @@ impl DisplayList {
         }
         if pushed_rotation {
             self.rotation_stack.pop();
+        }
+        if let Some(clip) = path {
+            self.clip_stack.pop();
+            if clip.radii[0] > 0 {
+                self.rounded_clip_stack.pop();
+            }
         }
     }
 }

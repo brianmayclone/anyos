@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: MIT
+//! Wire primitives and bounded state for one little-endian X11 connection.
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec,
+    vec::Vec,
+};
+
+pub(super) fn word(data: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([data[offset], data[offset + 1]])
+}
+pub(super) fn coord(data: &[u8], offset: usize) -> i32 {
+    word(data, offset) as i16 as i32
+}
+pub(super) fn id(data: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+}
+pub(super) fn put16(b: &mut [u8], offset: usize, n: u16) {
+    b[offset..offset + 2].copy_from_slice(&n.to_le_bytes());
+}
+pub(super) fn put32(b: &mut [u8], offset: usize, n: u32) {
+    b[offset..offset + 4].copy_from_slice(&n.to_le_bytes());
+}
+
+/// Core protocol errors are asynchronous and use the failing request's sequence.
+pub(super) fn error(sequence: u16, code: u8, opcode: u8, value: u32) -> [u8; 32] {
+    let mut packet = [0; 32];
+    packet[1] = code;
+    put16(&mut packet, 2, sequence);
+    put32(&mut packet, 4, value);
+    packet[10] = opcode;
+    packet
+}
+// Predefined protocol IDs. Index zero is None.
+const PREDEFINED: &[&[u8]] = &[
+    b"",
+    b"PRIMARY",
+    b"SECONDARY",
+    b"ARC",
+    b"ATOM",
+    b"BITMAP",
+    b"CARDINAL",
+    b"COLORMAP",
+    b"CURSOR",
+    b"CUT_BUFFER0",
+    b"CUT_BUFFER1",
+    b"CUT_BUFFER2",
+    b"CUT_BUFFER3",
+    b"CUT_BUFFER4",
+    b"CUT_BUFFER5",
+    b"CUT_BUFFER6",
+    b"CUT_BUFFER7",
+    b"DRAWABLE",
+    b"FONT",
+    b"INTEGER",
+    b"PIXMAP",
+    b"POINT",
+    b"RECTANGLE",
+    b"RESOURCE_MANAGER",
+    b"RGB_COLOR_MAP",
+    b"RGB_BEST_MAP",
+    b"RGB_BLUE_MAP",
+    b"RGB_DEFAULT_MAP",
+    b"RGB_GRAY_MAP",
+    b"RGB_GREEN_MAP",
+    b"RGB_RED_MAP",
+    b"STRING",
+    b"VISUALID",
+    b"WINDOW",
+    b"WM_COMMAND",
+    b"WM_HINTS",
+    b"WM_CLIENT_MACHINE",
+    b"WM_ICON_NAME",
+    b"WM_ICON_SIZE",
+    b"WM_NAME",
+    b"WM_NORMAL_HINTS",
+    b"WM_SIZE_HINTS",
+    b"WM_ZOOM_HINTS",
+    b"MIN_SPACE",
+    b"NORM_SPACE",
+    b"MAX_SPACE",
+    b"END_SPACE",
+    b"SUPERSCRIPT_X",
+    b"SUPERSCRIPT_Y",
+    b"SUBSCRIPT_X",
+    b"SUBSCRIPT_Y",
+    b"UNDERLINE_POSITION",
+    b"UNDERLINE_THICKNESS",
+    b"STRIKEOUT_ASCENT",
+    b"STRIKEOUT_DESCENT",
+    b"ITALIC_ANGLE",
+    b"X_HEIGHT",
+    b"QUAD_WIDTH",
+    b"WEIGHT",
+    b"POINT_SIZE",
+    b"RESOLUTION",
+    b"COPYRIGHT",
+    b"NOTICE",
+    b"FONT_NAME",
+    b"FAMILY_NAME",
+    b"FULL_NAME",
+    b"CAP_HEIGHT",
+    b"WM_CLASS",
+    b"WM_TRANSIENT_FOR",
+];
+type Result<T> = core::result::Result<T, &'static str>;
+
+pub(super) fn reply(seq: u16, extra: usize) -> Vec<u8> {
+    let words = extra.div_ceil(4);
+    let mut out = vec![0; 32 + words * 4];
+    out[0] = 1;
+    put16(&mut out, 2, seq);
+    put32(&mut out, 4, words as u32);
+    out
+}
+
+struct Property {
+    kind: u32,
+    format: u8,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    atoms: Vec<Vec<u8>>,
+    cursor_fonts: BTreeSet<u32>,
+    glyph_cursors: BTreeSet<u32>,
+    properties: BTreeMap<(u32, u32), Property>,
+}
+
+impl State {
+    fn atom(&self, name: &[u8]) -> Option<u32> {
+        PREDEFINED
+            .iter()
+            .copied()
+            .chain(self.atoms.iter().map(Vec::as_slice))
+            .position(|n| n == name)
+            .map(|i| i as u32)
+    }
+
+    fn name(&self, atom: u32) -> Option<&[u8]> {
+        PREDEFINED.get(atom as usize).copied().or_else(|| {
+            self.atoms
+                .get((atom as usize).checked_sub(PREDEFINED.len())?)
+                .map(Vec::as_slice)
+        })
+    }
+
+    pub(super) fn title(&self, window: u32) -> Option<&[u8]> {
+        let name = self
+            .atom(b"_NET_WM_NAME")
+            .and_then(|id| self.properties.get(&(window, id)))
+            .or_else(|| self.properties.get(&(window, 39)))?;
+        (name.format == 8).then(|| &name.bytes[..name.bytes.len().min(255)])
+    }
+
+    fn change(&mut self, b: &[u8]) -> Result<()> {
+        let key = (id(b, 4), id(b, 8));
+        let kind = id(b, 12);
+        let format = b[16];
+        if !matches!(format, 8 | 16 | 32) || b[1] > 2 {
+            return Err("invalid property format");
+        }
+        let bytes = (id(b, 20) as usize)
+            .checked_mul(format as usize / 8)
+            .ok_or("property size")?;
+        let data = b.get(24..24 + bytes).ok_or("short property")?;
+        let old = self.properties.get(&key);
+        let keep = b[1] != 0 && old.is_some();
+        if keep && old.is_some_and(|p| p.kind != kind || p.format != format) {
+            return Err("mismatched property");
+        }
+        if old.is_none() && self.properties.len() >= 512 {
+            return Err("too many properties");
+        }
+        let total: usize = self.properties.values().map(|p| p.bytes.len()).sum();
+        let cleared = if keep {
+            0
+        } else {
+            old.map_or(0, |p| p.bytes.len())
+        };
+        if total - cleared + bytes > 2 * 1024 * 1024 {
+            return Err("property storage exhausted");
+        }
+        let value = self.properties.entry(key).or_insert(Property {
+            kind,
+            format,
+            bytes: Vec::new(),
+        });
+        if !keep {
+            value.kind = kind;
+            value.format = format;
+            value.bytes.clear();
+        }
+        if b[1] == 1 {
+            value.bytes.splice(..0, data.iter().copied());
+        } else {
+            value.bytes.extend_from_slice(data);
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, seq: u16, b: &[u8]) -> Result<Vec<u8>> {
+        let key = (id(b, 4), id(b, 8));
+        let Some(p) = self.properties.get(&key) else {
+            return Ok(reply(seq, 0));
+        };
+        let wanted = id(b, 12);
+        let matching = wanted == 0 || p.kind == wanted;
+        let offset = if matching { 4 * id(b, 16) as usize } else { 0 };
+        let rest = p.bytes.get(offset..).ok_or("invalid property offset")?;
+        let n = if matching {
+            rest.len().min(id(b, 20) as usize * 4)
+        } else {
+            0
+        };
+        let mut out = reply(seq, n);
+        out[1] = p.format;
+        put32(&mut out, 8, p.kind);
+        put32(&mut out, 12, (rest.len() - n) as u32);
+        put32(&mut out, 16, (n / (p.format as usize / 8)) as u32);
+        out[32..32 + n].copy_from_slice(&rest[..n]);
+        if matching && b[1] != 0 && rest.len() == n {
+            self.properties.remove(&key);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn handle(&mut self, seq: u16, b: &[u8]) -> Result<Option<Vec<u8>>> {
+        match b[0] {
+            16 if b.len() >= 8 => {
+                let name = b.get(8..8 + word(b, 4) as usize).ok_or("short atom name")?;
+                let atom = match self.atom(name) {
+                    Some(atom) => atom,
+                    None if b[1] != 0 => 0,
+                    None if self.atoms.len() < 4096 && name.len() <= 1024 => {
+                        let next = (PREDEFINED.len() + self.atoms.len()) as u32;
+                        self.atoms.push(name.to_vec());
+                        next
+                    }
+                    None => return Err("atom storage exhausted"),
+                };
+                let mut out = reply(seq, 0);
+                put32(&mut out, 8, atom);
+                Ok(Some(out))
+            }
+            17 if b.len() == 8 => {
+                let name = self.name(id(b, 4)).ok_or("unknown atom")?;
+                let mut out = reply(seq, name.len());
+                put16(&mut out, 8, name.len() as u16);
+                out[32..32 + name.len()].copy_from_slice(name);
+                Ok(Some(out))
+            }
+            18 if b.len() >= 24 => {
+                self.change(b)?;
+                Ok(None)
+            }
+            19 if b.len() == 12 => {
+                self.properties.remove(&(id(b, 4), id(b, 8)));
+                Ok(None)
+            }
+            20 if b.len() == 24 => Ok(Some(self.read(seq, b)?)),
+            21 if b.len() == 8 => {
+                let win = id(b, 4);
+                let keys: Vec<u32> = self
+                    .properties
+                    .keys()
+                    .filter_map(|&(w, atom)| (w == win).then_some(atom))
+                    .collect();
+                let mut out = reply(seq, 4 * keys.len());
+                put16(&mut out, 8, keys.len() as u16);
+                for (n, key) in keys.into_iter().enumerate() {
+                    put32(&mut out, 32 + n * 4, key);
+                }
+                Ok(Some(out))
+            }
+            // The desktop supplies its native pointer. Retain the X11 cursor
+            // resources for their full lifetime even when shape selection is
+            // unavailable on the host window.
+            45 if b.len() >= 12 && b.get(12..12 + word(b, 8) as usize) == Some(b"cursor") => {
+                if self.cursor_fonts.len() >= 64 {
+                    return Err("too many cursor fonts");
+                }
+                self.cursor_fonts.insert(id(b, 4));
+                Ok(None)
+            }
+            46 if b.len() == 8 && self.cursor_fonts.remove(&id(b, 4)) => Ok(None),
+            94 if b.len() == 32
+                && self.cursor_fonts.contains(&id(b, 8))
+                && (id(b, 12) == 0 || self.cursor_fonts.contains(&id(b, 12))) =>
+            {
+                if self.glyph_cursors.len() >= 1024 {
+                    return Err("too many glyph cursors");
+                }
+                self.glyph_cursors.insert(id(b, 4));
+                Ok(None)
+            }
+            95 if b.len() == 8 && self.glyph_cursors.remove(&id(b, 4)) => Ok(None),
+            84 if b.len() == 16 => {
+                let mut out = reply(seq, 0);
+                let mut pixel = 0u32;
+                for i in [8, 10, 12] {
+                    let channel = word(b, i) >> 8;
+                    put16(&mut out, i, channel * 257);
+                    pixel = (pixel << 8) | channel as u32;
+                }
+                put32(&mut out, 16, pixel);
+                Ok(Some(out))
+            }
+            // TrueColor visuals have immutable, shared color ramps.
+            88 if b.len() >= 12 => Ok(None),
+            91 if b.len() >= 8 => {
+                let n = (b.len() - 8) / 4;
+                let mut out = reply(seq, 8 * n);
+                put16(&mut out, 8, n as u16);
+                for i in 0..n {
+                    let pixel = id(b, 8 + 4 * i);
+                    for (j, shift) in [16, 8, 0].into_iter().enumerate() {
+                        put16(
+                            &mut out,
+                            32 + 8 * i + 2 * j,
+                            ((pixel >> shift) & 255) as u16 * 257,
+                        );
+                    }
+                }
+                Ok(Some(out))
+            }
+            97 if b.len() == 12 => {
+                let mut out = reply(seq, 0);
+                out[8..12].copy_from_slice(&b[8..12]);
+                Ok(Some(out))
+            }
+            101 if b.len() == 8 => {
+                let mut out = reply(seq, 8 * b[5] as usize);
+                out[1] = 2;
+                for i in 0..b[5] as usize {
+                    let (plain, shift) = keysyms(b[4] as usize + i);
+                    put32(&mut out, 32 + 8 * i, plain);
+                    put32(&mut out, 36 + 8 * i, shift);
+                }
+                Ok(Some(out))
+            }
+            119 if b.len() == 4 => {
+                let mut out = reply(seq, 16);
+                out[1] = 2;
+                out[32..40].copy_from_slice(&[50, 62, 66, 0, 37, 105, 64, 108]);
+                Ok(Some(out))
+            }
+            _ => Err("invalid X11 property or key request"),
+        }
+    }
+}
+
+fn keysyms(code: usize) -> (u32, u32) {
+    for (base, lo, hi) in [
+        (10, &b"1234567890"[..], &b"!@#$%^&*()"[..]),
+        (24, b"qwertyuiop", b"QWERTYUIOP"),
+        (38, b"asdfghjkl", b"ASDFGHJKL"),
+        (52, b"zxcvbnm", b"ZXCVBNM"),
+    ] {
+        if (base..base + lo.len()).contains(&code) {
+            return (lo[code - base] as u32, hi[code - base] as u32);
+        }
+    }
+    let sym = match code {
+        9 => 0xff1b,
+        22 => 0xff08,
+        23 => 0xff09,
+        36 => 0xff0d,
+        37 => 0xffe3,
+        50 => 0xffe1,
+        62 => 0xffe2,
+        64 => 0xffe9,
+        65 => 32,
+        66 => 0xffe5,
+        105 => 0xffe4,
+        108 => 0xffea,
+        111 => 0xff52,
+        113 => 0xff51,
+        114 => 0xff53,
+        116 => 0xff54,
+        119 => 0xffff,
+        _ => 0,
+    };
+    (sym, 0)
+}

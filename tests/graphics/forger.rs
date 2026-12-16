@@ -1,0 +1,149 @@
+//! Exercise production rules without a window or a running anyOS image.
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../apps/forger/src/block.rs"]
+mod block;
+#[path = "../../apps/forger/src/inventory.rs"]
+mod inventory;
+#[path = "../../apps/forger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/survival.rs"]
+mod survival;
+#[path = "../../apps/forger/src/world.rs"]
+mod world;
+
+use inventory::{Inventory, MATERIALS};
+use survival::{Clock, Vitals};
+
+#[test]
+fn full_palette_rebind_and_wheel() {
+    let mut inv = Inventory::new();
+    for b in MATERIALS {
+        assert!(inv.add_block(b));
+    }
+    let first = inv.selected_block();
+    inv.select_next_filled(1);
+    assert_ne!(inv.selected_block(), first);
+    inv.select_next_filled(-1);
+    assert_eq!(inv.selected_block(), first);
+    assert!(inv.bind(block::GLASS));
+    assert_eq!(inv.selected_block(), Some(block::GLASS));
+    assert!(inv.bind(block::STONE));
+    assert_eq!(inv.slot_block(2), Some(block::GLASS));
+    assert!(inv.consume_selected());
+    assert_eq!(inv.selected_block(), None);
+    assert_eq!(inv.slot_block(2), Some(block::GLASS));
+    assert_eq!(inv.count(block::GRASS), 1);
+}
+
+#[test]
+fn crafting_is_atomic_and_round_trips() {
+    let mut inv = Inventory::new();
+    assert!(!inv.craft(0));
+    inv.add_block(block::WOOD_LOG);
+    assert!(inv.craft(0));
+    assert!(!inv.craft(0));
+    assert_eq!(inv.count(block::WOOD_LOG), 0);
+    assert_eq!(inv.count(block::WOOD_PLANKS), 4);
+    assert!(inv.craft(3));
+    let mut restored = Inventory::new();
+    restored.restore_snapshot(
+        inv.counts_snapshot(),
+        inv.hotbar_snapshot(),
+        inv.selected_slot(),
+    );
+    assert_eq!(restored.count(block::TORCH), 1);
+    assert_eq!(restored.count(block::WOOD_PLANKS), 2);
+    assert_eq!(restored.selected_block(), inv.selected_block());
+}
+
+#[test]
+fn stale_and_malformed_snapshot_is_sanitized() {
+    let mut inv = Inventory::new();
+    inv.restore_snapshot(
+        [65535; block::BLOCK_COUNT],
+        [255, 0, 6, 18, 1, 1, 1, 1, 1],
+        99,
+    );
+    assert_eq!(inv.hotbar_snapshot(), [0, 0, 0, 0, 1, 0, 0, 0, 0]);
+    assert!(!inv.add_block(255));
+    assert!(!inv.add_block(block::WOOD_PLANKS));
+    assert!(!inv.craft(0));
+    assert_eq!(inv.count(block::WOOD_LOG), 65535);
+}
+
+#[test]
+fn ground_fall_water_and_rescue() {
+    let mut v = Vitals::new(true);
+    assert!(!v.step(17.0, false, false, false));
+    assert!(!v.step(10.0, true, false, false));
+    assert!((v.health - 72.0).abs() < 0.001);
+    v.step(40.0, false, false, false);
+    v.step(10.0, true, true, true);
+    assert!((v.health - 72.0).abs() < 0.001);
+    for _ in 0..1100 {
+        if v.step(10.0, false, true, true) {
+            break;
+        }
+    }
+    assert!(v.health <= 0.0);
+    v.rescue();
+    assert_eq!(v.rescues, 1);
+    assert_eq!(v.health, 100.0);
+    assert_eq!(v.air, survival::MAX_AIR);
+    let mut free = Vitals::new(false);
+    for _ in 0..1200 {
+        assert!(!free.step(0.0, false, true, true));
+    }
+}
+
+#[test]
+fn motion_uses_wall_time_and_caps_catchup() {
+    for fps in [15u32, 30, 60, 144] {
+        let mut clock = Clock::default();
+        let ticks: u32 = (0..=fps)
+            .map(|i| clock.steps((u32::MAX - 100).wrapping_add(i * 1000 / fps)))
+            .sum();
+        assert_eq!(ticks, 60);
+        assert!(clock.steps(10_000) <= 9);
+    }
+}
+
+#[test]
+fn spawn_has_headroom_and_no_cell_can_be_placed_inside_player() {
+    for seed in [42, 164, 1, 99] {
+        let mut w = world::World::new(seed);
+        w.ensure_chunks_around(0, 0, 2);
+        let spawn = w.spawn();
+        let (x, y, z) = (
+            spawn.0.floor() as i32,
+            spawn.1 as i32,
+            spawn.2.floor() as i32,
+        );
+        assert!(!w.is_solid(x, y, z) && !w.is_solid(x, y + 1, z));
+        assert!(w.is_solid(x, y - 1, z) || w.get_block(x, y - 1, z) == block::WATER);
+        for dy in [0, 1] {
+            assert!(survival::overlaps_player(spawn, 0.6, 1.8, (x, y + dy, z)));
+        }
+        assert!(!survival::overlaps_player(spawn, 0.6, 1.8, (x, y - 1, z)));
+        assert!(!w.can_place(x, -1, z));
+        assert!(!w.can_place(1000, y, 1000));
+    }
+}
+
+#[test]
+fn streaming_evicts_far_chunks_and_replays_player_edits() {
+    let mut w = world::World::new(164);
+    w.stream(-1, -1, 1, |_, _| panic!());
+    w.set_block(-1, 180, -1, block::TORCH);
+    assert!(!w.is_solid(-1, 180, -1));
+    let mut freed = Vec::new();
+    for x in 0..15 {
+        w.stream(x * 16, 0, 1, |x, z| freed.push((x, z)));
+        assert!(w.chunks.len() <= 25);
+    }
+    assert!(freed.contains(&(-1, -1)));
+    assert_eq!(w.get_block(-1, 180, -1), block::AIR);
+    w.stream(-1, -1, 1, |_, _| {});
+    assert_eq!(w.get_block(-1, 180, -1), block::TORCH);
+}

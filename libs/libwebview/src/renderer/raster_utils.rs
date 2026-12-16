@@ -52,9 +52,7 @@ pub(super) fn blit_image_scaled(
     dh: i32,
     clip: (i32, i32, i32, i32),
     radii: [i32; 4],
-    src: &[u32],
-    src_w: u32,
-    src_h: u32,
+    image: &ImageEntry,
     fit: crate::style::ObjectFit,
     pos_x: i32,
     pos_x_is_percent: bool,
@@ -62,13 +60,14 @@ pub(super) fn blit_image_scaled(
     pos_y_is_percent: bool,
 ) {
     use crate::style::ObjectFit;
-    if dw <= 0 || dh <= 0 || src.is_empty() || src_w == 0 || src_h == 0 {
+    let (src_w, src_h) = (image.width, image.height);
+    if dw <= 0 || dh <= 0 || image.pixels.is_empty() || src_w == 0 || src_h == 0 {
         return;
     }
     match fit {
         ObjectFit::Fill => {
             blit_image_buf_clipped(
-                buf, stride, buf_h, dx, dy, dw, dh, clip, radii, src, src_w, src_h,
+                buf, stride, buf_h, dx, dy, dw, dh, clip, radii, image,
             );
         }
         ObjectFit::Contain | ObjectFit::ScaleDown => {
@@ -84,7 +83,7 @@ pub(super) fn blit_image_scaled(
             let ox = dx + resolve_object_position_offset(dw - fw, pos_x, pos_x_is_percent);
             let oy = dy + resolve_object_position_offset(dh - fh, pos_y, pos_y_is_percent);
             blit_image_buf_clipped(
-                buf, stride, buf_h, ox, oy, fw, fh, clip, radii, src, src_w, src_h,
+                buf, stride, buf_h, ox, oy, fw, fh, clip, radii, image,
             );
         }
         ObjectFit::Cover => {
@@ -92,7 +91,7 @@ pub(super) fn blit_image_scaled(
             let ox = dx + resolve_object_position_offset(dw - fw, pos_x, pos_x_is_percent);
             let oy = dy + resolve_object_position_offset(dh - fh, pos_y, pos_y_is_percent);
             blit_image_buf_clipped(
-                buf, stride, buf_h, ox, oy, fw, fh, clip, radii, src, src_w, src_h,
+                buf, stride, buf_h, ox, oy, fw, fh, clip, radii, image,
             );
         }
         ObjectFit::None => {
@@ -101,7 +100,7 @@ pub(super) fn blit_image_scaled(
             let ox = dx + resolve_object_position_offset(dw - nw, pos_x, pos_x_is_percent);
             let oy = dy + resolve_object_position_offset(dh - nh, pos_y, pos_y_is_percent);
             blit_image_buf_clipped(
-                buf, stride, buf_h, ox, oy, nw, nh, clip, radii, src, src_w, src_h,
+                buf, stride, buf_h, ox, oy, nw, nh, clip, radii, image,
             );
         }
     }
@@ -176,210 +175,6 @@ pub(super) fn lighten_color(color: u32, amount: u32) -> u32 {
 }
 
 // ---------------------------------------------------------------------------
-// Rounded rectangle rendering
-// ---------------------------------------------------------------------------
-
-/// Fill a rounded rectangle. `radii` = [top-left, top-right, bottom-right, bottom-left].
-/// Uses a simple per-pixel distance check against corner circles.
-pub(super) fn fill_rounded_rect_buf(
-    buf: *mut u32,
-    stride: u32,
-    buf_h: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    color: u32,
-    radii: [i32; 4],
-) {
-    if w <= 0 || h <= 0 || buf.is_null() {
-        return;
-    }
-    let s = stride as i32;
-    let bh = buf_h as i32;
-
-    let x0 = x.max(0);
-    let y0 = y.max(0);
-    let x1 = (x + w).min(s);
-    let y1 = (y + h).min(bh);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-
-    let alpha = (color >> 24) & 0xFF;
-    if alpha == 0 {
-        return;
-    }
-
-    let max_radius = (w.min(h) / 2).max(0);
-    let [rtl, rtr, rbr, rbl] = [
-        radii[0].max(0).min(max_radius),
-        radii[1].max(0).min(max_radius),
-        radii[2].max(0).min(max_radius),
-        radii[3].max(0).min(max_radius),
-    ];
-
-    unsafe {
-        for row in y0..y1 {
-            let ry = row - y; // relative y within rect
-            let offset = row as usize * stride as usize;
-            for col in x0..x1 {
-                let rx = col - x; // relative x within rect
-
-                // Check if this pixel falls inside a rounded corner.
-                let inside = is_inside_rounded_rect(rx, ry, w, h, rtl, rtr, rbr, rbl);
-                if !inside {
-                    continue;
-                }
-
-                let dst_idx = offset + col as usize;
-                if alpha >= 255 {
-                    *buf.add(dst_idx) = color;
-                } else {
-                    let dst = *buf.add(dst_idx);
-                    let inv_a = 255 - alpha;
-                    let r = (((color >> 16) & 0xFF) * alpha + ((dst >> 16) & 0xFF) * inv_a) / 255;
-                    let g = (((color >> 8) & 0xFF) * alpha + ((dst >> 8) & 0xFF) * inv_a) / 255;
-                    let b = ((color & 0xFF) * alpha + (dst & 0xFF) * inv_a) / 255;
-                    *buf.add(dst_idx) = 0xFF000000 | (r << 16) | (g << 8) | b;
-                }
-            }
-        }
-    }
-}
-
-/// Stroke a rounded rectangle border. `widths` = [top, right, bottom, left].
-pub(super) fn fill_rounded_border_buf(
-    buf: *mut u32,
-    stride: u32,
-    buf_h: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    color: u32,
-    radii: [i32; 4],
-    widths: [i32; 4],
-) {
-    if w <= 0 || h <= 0 || buf.is_null() {
-        return;
-    }
-    let s = stride as i32;
-    let bh = buf_h as i32;
-    let x0 = x.max(0);
-    let y0 = y.max(0);
-    let x1 = (x + w).min(s);
-    let y1 = (y + h).min(bh);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-
-    let alpha = (color >> 24) & 0xFF;
-    if alpha == 0 {
-        return;
-    }
-
-    let max_radius = (w.min(h) / 2).max(0);
-    let outer = [
-        radii[0].max(0).min(max_radius),
-        radii[1].max(0).min(max_radius),
-        radii[2].max(0).min(max_radius),
-        radii[3].max(0).min(max_radius),
-    ];
-    let top = widths[0].max(0).min(h);
-    let right = widths[1].max(0).min(w);
-    let bottom = widths[2].max(0).min(h);
-    let left = widths[3].max(0).min(w);
-    let inner_w = (w - left - right).max(0);
-    let inner_h = (h - top - bottom).max(0);
-    let inner = [
-        (outer[0] - left.max(top)).max(0),
-        (outer[1] - right.max(top)).max(0),
-        (outer[2] - right.max(bottom)).max(0),
-        (outer[3] - left.max(bottom)).max(0),
-    ];
-
-    unsafe {
-        for row in y0..y1 {
-            let ry = row - y;
-            let offset = row as usize * stride as usize;
-            for col in x0..x1 {
-                let rx = col - x;
-                if !is_inside_rounded_rect(rx, ry, w, h, outer[0], outer[1], outer[2], outer[3]) {
-                    continue;
-                }
-                let inner_rx = rx - left;
-                let inner_ry = ry - top;
-                if inner_w > 0
-                    && inner_h > 0
-                    && inner_rx >= 0
-                    && inner_ry >= 0
-                    && inner_rx < inner_w
-                    && inner_ry < inner_h
-                    && is_inside_rounded_rect(
-                        inner_rx, inner_ry, inner_w, inner_h, inner[0], inner[1], inner[2],
-                        inner[3],
-                    )
-                {
-                    continue;
-                }
-
-                let dst_idx = offset + col as usize;
-                if alpha >= 255 {
-                    *buf.add(dst_idx) = color;
-                } else {
-                    let dst = *buf.add(dst_idx);
-                    let inv_a = 255 - alpha;
-                    let r = (((color >> 16) & 0xFF) * alpha + ((dst >> 16) & 0xFF) * inv_a) / 255;
-                    let g = (((color >> 8) & 0xFF) * alpha + ((dst >> 8) & 0xFF) * inv_a) / 255;
-                    let b = ((color & 0xFF) * alpha + (dst & 0xFF) * inv_a) / 255;
-                    *buf.add(dst_idx) = 0xFF000000 | (r << 16) | (g << 8) | b;
-                }
-            }
-        }
-    }
-}
-
-/// Check if point (px, py) relative to rect origin is inside a rounded rect.
-#[inline]
-fn is_inside_rounded_rect(
-    px: i32,
-    py: i32,
-    w: i32,
-    h: i32,
-    rtl: i32,
-    rtr: i32,
-    rbr: i32,
-    rbl: i32,
-) -> bool {
-    // Top-left corner
-    if px < rtl && py < rtl {
-        let dx = rtl - px;
-        let dy = rtl - py;
-        return dx * dx + dy * dy <= rtl * rtl;
-    }
-    // Top-right corner
-    if px >= w - rtr && py < rtr {
-        let dx = px - (w - rtr - 1);
-        let dy = rtr - py;
-        return dx * dx + dy * dy <= rtr * rtr;
-    }
-    // Bottom-right corner
-    if px >= w - rbr && py >= h - rbr {
-        let dx = px - (w - rbr - 1);
-        let dy = py - (h - rbr - 1);
-        return dx * dx + dy * dy <= rbr * rbr;
-    }
-    // Bottom-left corner
-    if px < rbl && py >= h - rbl {
-        let dx = rbl - px;
-        let dy = py - (h - rbl - 1);
-        return dx * dx + dy * dy <= rbl * rbl;
-    }
-    true
-}
-
-// ---------------------------------------------------------------------------
 // Dashed / dotted border rendering
 // ---------------------------------------------------------------------------
 
@@ -433,7 +228,7 @@ pub(super) fn fill_dashed_buf(
 // ---------------------------------------------------------------------------
 
 /// Sine approximation using Bhaskara I's formula. Input in radians.
-pub(super) fn sin_approx(x: f32) -> f32 {
+pub(crate) fn sin_approx(x: f32) -> f32 {
     // Normalize to [0, 2*PI)
     let pi = core::f32::consts::PI;
     let two_pi = 2.0 * pi;
@@ -460,6 +255,6 @@ pub(super) fn sin_approx(x: f32) -> f32 {
 }
 
 /// Cosine approximation: cos(x) = sin(x + PI/2).
-pub(super) fn cos_approx(x: f32) -> f32 {
+pub(crate) fn cos_approx(x: f32) -> f32 {
     sin_approx(x + core::f32::consts::FRAC_PI_2)
 }

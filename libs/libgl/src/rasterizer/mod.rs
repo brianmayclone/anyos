@@ -651,8 +651,7 @@ pub enum FastPathInfo {
         mat_g: f32,
         mat_b: f32,
     },
-    /// Forger's block shader without active shadow sampling:
-    /// atlas texture, scalar vertex light, fog, and material-aware water polish.
+    /// Tiled terrain with scalar vertex light, PCF shadows and distance fog.
     ForgerBlocks {
         tex: raster::ResolvedTexture,
         shadow: Option<raster::ResolvedDepthTexture>,
@@ -664,10 +663,6 @@ pub enum FastPathInfo {
         shadow_strength: f32,
         shadow_texel_x: f32,
         shadow_texel_y: f32,
-        sun_x: f32,
-        sun_y: f32,
-        sun_z: f32,
-        sun_brightness: f32,
     },
 }
 
@@ -690,8 +685,6 @@ fn detect_fast_path(
         let fog_range = (fog_end - fog_start).abs().max(0.001);
         let texel = uniform_vec2(program, uniforms, "uShadowTexelSize")
             .unwrap_or([1.0 / 1024.0, 1.0 / 1024.0]);
-        let sun = uniform_vec3(program, uniforms, "uSunDir").unwrap_or([0.25, 0.85, -0.45]);
-        let sun_brightness = uniform_scalar(program, uniforms, "uSunBrightness").unwrap_or(1.0);
         let shadow_unit = uniform_scalar(program, uniforms, "uShadowMap")
             .map(|v| (v + 0.5).clamp(0.0, (crate::state::MAX_TEXTURE_UNITS - 1) as f32) as usize)
             .unwrap_or(7);
@@ -715,14 +708,14 @@ fn detect_fast_path(
             },
             shadow_texel_x: texel[0],
             shadow_texel_y: texel[1],
-            sun_x: sun[0],
-            sun_y: sun[1],
-            sun_z: sun[2],
-            sun_brightness,
         });
     }
 
-    if fs_ir.instructions.len() <= 20 && program.varyings.len() == 2 {
+    if fs_ir.instructions.len() <= 20 && program.varyings.len() == 2
+        && program.varyings[0].name == "vLighting" && program.varyings[0].components == 3
+        && program.varyings[1].name == "vTexCoord" && program.varyings[1].components == 2
+        && fs_ir.instructions.iter().any(|op| matches!(op, crate::compiler::ir::Inst::TexSample(..)))
+    {
         return raster::ResolvedTexture::resolve_unit0().map(|tex| FastPathInfo::Simple {
             tex,
             mat_r: mat_color[0],
@@ -735,7 +728,7 @@ fn detect_fast_path(
 }
 
 fn is_forger_block_program(program: &crate::shader::GlProgram) -> bool {
-    if program.varyings.len() < 5 {
+    if program.varyings.len() != 6 {
         return false;
     }
     program.varyings[0].name == "vTexCoord"
@@ -743,6 +736,7 @@ fn is_forger_block_program(program: &crate::shader::GlProgram) -> bool {
         && program.varyings[2].name == "vDist"
         && program.varyings[3].name == "vShadowCoord"
         && program.varyings[4].name == "vTranslucency"
+        && program.varyings[5].name == "vFaceUV" && program.varyings[5].components == 3
         && find_uniform_slot(program, "uTexture").is_some()
         && find_uniform_slot(program, "uFogColor").is_some()
         && find_uniform_slot(program, "uFogStart").is_some()
@@ -783,7 +777,7 @@ fn find_uniform_slot(program: &crate::shader::GlProgram, name: &str) -> Option<u
         if u.name == name {
             return Some(slot);
         }
-        slot += if u.size == 16 { 4 } else { 1 };
+        slot += crate::compiler::ir::uniform_slots(u.size) as usize;
     }
     None
 }
@@ -1081,10 +1075,6 @@ fn process_triangle(
                 shadow_strength,
                 shadow_texel_x,
                 shadow_texel_y,
-                sun_x,
-                sun_y,
-                sun_z,
-                sun_brightness,
             }) => {
                 raster::rasterize_triangle_forger_blocks(
                     ctx,
@@ -1098,10 +1088,6 @@ fn process_triangle(
                     *shadow_strength,
                     *shadow_texel_x,
                     *shadow_texel_y,
-                    *sun_x,
-                    *sun_y,
-                    *sun_z,
-                    *sun_brightness,
                     v0,
                     v1,
                     v2,
@@ -1204,10 +1190,6 @@ fn process_triangle(
                 shadow_strength,
                 shadow_texel_x,
                 shadow_texel_y,
-                sun_x,
-                sun_y,
-                sun_z,
-                sun_brightness,
             }) => {
                 raster::rasterize_triangle_forger_blocks(
                     ctx,
@@ -1221,10 +1203,6 @@ fn process_triangle(
                     *shadow_strength,
                     *shadow_texel_x,
                     *shadow_texel_y,
-                    *sun_x,
-                    *sun_y,
-                    *sun_z,
-                    *sun_brightness,
                     &t[0],
                     &t[1],
                     &t[2],
@@ -1289,23 +1267,12 @@ pub fn collect_uniforms_stack(
     let mut unis = [[0.0f32; 4]; MAX_UNIFORM_SLOTS];
     let mut n = 0usize;
     for u in &program.uniforms {
-        if u.size == 16 {
-            for col in 0..4 {
-                if n < MAX_UNIFORM_SLOTS {
-                    unis[n] = [
-                        u.value[col * 4],
-                        u.value[col * 4 + 1],
-                        u.value[col * 4 + 2],
-                        u.value[col * 4 + 3],
-                    ];
-                    n += 1;
-                }
-            }
-        } else {
-            if n < MAX_UNIFORM_SLOTS {
-                unis[n] = [u.value[0], u.value[1], u.value[2], u.value[3]];
-                n += 1;
-            }
+        let columns = crate::compiler::ir::uniform_slots(u.size) as usize;
+        let width = if columns == 3 { 3 } else { 4 };
+        for col in 0..columns {
+            if n == MAX_UNIFORM_SLOTS { return (unis, n); }
+            unis[n][..width].copy_from_slice(&u.value[col * width..(col + 1) * width]);
+            n += 1;
         }
     }
     (unis, n)

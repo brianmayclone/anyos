@@ -152,6 +152,47 @@ pub fn global_is_finite(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(n.is_finite())
 }
 
+/// Legacy escape/unescape use UTF-16 code units, not URI UTF-8 bytes.
+pub(super) fn global_escape(vm:&mut Vm, args:&[JsValue])->JsValue {
+    use core::fmt::Write;
+    let Some(input) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+        else {return JsValue::Undefined;};
+    let mut out = String::new();
+    for unit in input.encode_utf16() {
+        let byte=unit as u8;
+        if unit < 128 && (byte.is_ascii_alphanumeric() || b"@*_+-./".contains(&byte)) {
+            out.push(byte as char);
+        } else if unit < 256 {
+            let _ = write!(out,"%{unit:02X}");
+        } else {
+            let _ = write!(out,"%u{unit:04X}");
+        }
+    }
+    JsValue::String(out)
+}
+
+pub(super) fn global_unescape(vm:&mut Vm, args:&[JsValue])->JsValue {
+    let Some(input) = super::native_string::arg_to_string_checked(vm, args.first().unwrap_or(&JsValue::Undefined))
+        else {return JsValue::Undefined;};
+    let mut units=Vec::new();
+    let mut rest = input.as_str();
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if c=='%' {
+            let (n,digits) = if let Some(after)=rest.strip_prefix('u') {(5,after.get(..4))} else {(2,rest.get(..2))};
+            if let Some(digits)=digits.filter(|s|s.bytes().all(|b|b.is_ascii_hexdigit())) {
+                if let Ok(value)=u16::from_str_radix(digits,16) {
+                    units.push(value);
+                    rest=&rest[n..];
+                    continue;
+                }
+            }
+        }
+        units.extend_from_slice(c.encode_utf16(&mut [0;2]));
+    }
+    JsValue::String(String::from_utf16_lossy(&units))
+}
+
 pub fn global_encode_uri_component(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     JsValue::String(percent_encode_uri(&s, true))
@@ -242,50 +283,31 @@ fn is_uri_reserved(b: u8) -> bool {
 // ═══════════════════════════════════════════════════════════
 
 /// `Object()` / `new Object()` — returns an empty object or wraps a value.
-pub fn ctor_object(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    match args.first() {
-        Some(val @ JsValue::Object(_)) => val.clone(),
-        Some(val @ JsValue::Array(_)) => val.clone(),
-        Some(val @ JsValue::Function(_)) => val.clone(),
-        Some(JsValue::String(s)) => {
+pub fn ctor_object(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = args.first().unwrap_or(&JsValue::Undefined);
+    let (tag, proto) = match value {
+        JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => return value.clone(),
+        JsValue::String(_) if super::is_symbol_value(value) => ("__symbol__", &vm.symbol_proto),
+        JsValue::String(_) => ("__string__", &vm.string_proto),
+        JsValue::Number(_) => ("__number__", &vm.number_proto),
+        JsValue::Bool(_) => ("__boolean__", &vm.boolean_proto),
+        JsValue::BigInt(_) => ("__bigint__", &vm.object_proto),
+        _ => {
             let obj = JsValue::new_object();
             if let JsValue::Object(rc) = &obj {
-                let mut o = rc.borrow_mut();
-                o.internal_tag = Some(String::from("__string__"));
-                o.primitive_value = Some(Box::new(JsValue::String(s.clone())));
+                rc.borrow_mut().prototype = Some(vm.object_proto.clone());
             }
-            obj
+            return obj;
         }
-        Some(JsValue::Number(n)) => {
-            let obj = JsValue::new_object();
-            if let JsValue::Object(rc) = &obj {
-                let mut o = rc.borrow_mut();
-                o.internal_tag = Some(String::from("__number__"));
-                o.primitive_value = Some(Box::new(JsValue::Number(*n)));
-            }
-            obj
-        }
-        Some(JsValue::Bool(b)) => {
-            let obj = JsValue::new_object();
-            if let JsValue::Object(rc) = &obj {
-                let mut o = rc.borrow_mut();
-                o.internal_tag = Some(String::from("__boolean__"));
-                o.primitive_value = Some(Box::new(JsValue::Bool(*b)));
-            }
-            obj
-        }
-        Some(JsValue::BigInt(bi)) => {
-            let obj = JsValue::new_object();
-            if let JsValue::Object(rc) = &obj {
-                let mut o = rc.borrow_mut();
-                o.internal_tag = Some(String::from("__bigint__"));
-                o.primitive_value = Some(Box::new(JsValue::BigInt(bi.clone())));
-            }
-            obj
-        }
-        None | Some(JsValue::Undefined) | Some(JsValue::Null) => JsValue::new_object(),
-        _ => JsValue::new_object(),
+    };
+    let obj = JsValue::new_object();
+    if let JsValue::Object(rc) = &obj {
+        let mut wrapper = rc.borrow_mut();
+        wrapper.prototype = Some(proto.clone());
+        wrapper.internal_tag = Some(String::from(tag));
+        wrapper.primitive_value = Some(Box::new(value.clone()));
     }
+    obj
 }
 
 /// `Array(len)` / `Array(...items)` / `new Array(...)`.
@@ -336,7 +358,10 @@ pub fn ctor_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `Number(value)` — converts to number.
 pub fn ctor_number(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let n = args.first().map(|v| v.to_number()).unwrap_or(0.0);
+    let n = args.first().map(|v| super::native_array::to_number_vm(vm, v)).unwrap_or(0.0);
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
     // Only constructor calls entered via `new` may create wrapper objects.
     if vm.is_in_constructor_call() {
         if let JsValue::Object(obj) = vm.current_this.clone() {
@@ -515,19 +540,23 @@ fn expr_contains_strict_with(expr: &Expr, is_strict: bool) -> bool {
 /// This is a deliberately small but real implementation because many modern
 /// sites use `new Function(code)()` for deferred actions or configuration hooks.
 pub fn ctor_function(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let body = args
-        .last()
-        .map(|v| v.to_js_string())
-        .unwrap_or_else(String::new);
-    let params = if args.len() > 1 {
-        args[..args.len() - 1]
-            .iter()
-            .map(|v| v.to_js_string())
-            .collect::<Vec<_>>()
-            .join(",")
-    } else {
-        String::new()
-    };
+    // The Function constructor converts each argument to source text, in
+    // order. Code generators often pass objects with a custom toString().
+    let mut parts = Vec::with_capacity(args.len());
+    for value in args {
+        let text = vm.to_primitive_for_op(value.clone(), "string");
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
+        }
+        if super::is_symbol_value(&text) {
+            let error = vm.make_type_error("Cannot convert a Symbol value to a string");
+            vm.throw_native(error);
+            return JsValue::Undefined;
+        }
+        parts.push(text.to_js_string());
+    }
+    let body = parts.pop().unwrap_or_default();
+    let params = parts.join(",");
 
     let source = if params.is_empty() {
         alloc::format!("(function anonymous() {{\n{}\n}})", body)

@@ -103,7 +103,8 @@ fn compute_magnified_sizes(
 fn draw_shadow(fb: &mut Framebuffer, x: i32, y: i32, w: u32, h: u32, r: i32, offset_y: i32, spread: i32, max_alpha: u32) {
     // 4 evenly spaced rings instead of `spread` (typically 12) — 3× faster
     let steps: i32 = 4;
-    for s in 1..=steps {
+    // Paint the outermost layer first, then build up the penumbra.
+    for s in (1..=steps).rev() {
         let i = s * spread / steps;
         let alpha = max_alpha * (spread - i) as u32 / spread as u32;
         if alpha == 0 { continue; }
@@ -241,8 +242,8 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     // Border radius based on effective icon size
     let border_radius = ((icon_size / 3) as i32).clamp(8, 24);
 
-    // Shadow + pill background (constant height)
-    draw_shadow(fb, dock_x, dock_y, total_w, pill_h, border_radius, 4, 12, 40);
+    draw_shadow(fb, dock_x, dock_y, total_w, pill_h, border_radius, 2, 10, 32);
+    fb.fill_rounded_rect(dock_x - 1, dock_y - 1, total_w + 2, pill_h + 2, border_radius + 1, 0x46FFFFFF);
     fb.fill_rounded_rect(dock_x, dock_y, total_w, pill_h, border_radius, dock_bg());
 
     // Top highlight line
@@ -306,7 +307,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             if item.running {
                 let dot_x = ix + icon_size as i32 / 2;
                 let dot_y = icon_baseline_y + 5;
-                fb.fill_circle(dot_x, dot_y, 2, COLOR_WHITE);
+                fb.fill_rounded_rect(dot_x - 5, dot_y - 2, 10, 3, 1, indicator_color());
             }
 
             // Keyboard focus highlight
@@ -355,7 +356,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             if item.running {
                 let dot_x = ix + draw_size as i32 / 2;
                 let dot_y = icon_baseline_y + 5;
-                fb.fill_circle(dot_x, dot_y, 2, COLOR_WHITE);
+                fb.fill_rounded_rect(dot_x - 5, dot_y - 2, 10, 3, 1, indicator_color());
             }
 
             // Keyboard focus highlight
@@ -433,18 +434,18 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
         + geom.h_padding * 2;
 
     let dock_y = (screen_h as i32 - total_h as i32) / 2;
-    // Pill flush with screen edge; tooltip space is on the inner side
     let dock_x = if is_left {
-        0
+        EDGE_GAP
     } else {
-        fb.width as i32 - pill_w as i32
+        fb.width as i32 - pill_w as i32 - EDGE_GAP
     };
 
     // Border radius based on effective icon size
     let border_radius = ((icon_size / 3) as i32).clamp(8, 24);
 
     // Shadow + pill background (constant width)
-    draw_shadow(fb, dock_x, dock_y, pill_w, total_h, border_radius, 0, 12, 40);
+    draw_shadow(fb, dock_x, dock_y, pill_w, total_h, border_radius, 1, 10, 32);
+    fb.fill_rounded_rect(dock_x - 1, dock_y - 1, pill_w + 2, total_h + 2, border_radius + 1, 0x46FFFFFF);
     fb.fill_rounded_rect(dock_x, dock_y, pill_w, total_h, border_radius, dock_bg());
 
     // Side highlight line
@@ -495,10 +496,10 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
             let dot_y = iy + draw_size as i32 / 2;
             if is_left {
                 let dot_x = dock_x + pill_w as i32 - 3;
-                fb.fill_circle(dot_x, dot_y, 2, COLOR_WHITE);
+                fb.fill_rounded_rect(dot_x - 1, dot_y - 5, 3, 10, 1, indicator_color());
             } else {
                 let dot_x = dock_x + 3;
-                fb.fill_circle(dot_x, dot_y, 2, COLOR_WHITE);
+                fb.fill_rounded_rect(dot_x - 1, dot_y - 5, 3, 10, 1, indicator_color());
             }
         }
 
@@ -557,86 +558,48 @@ pub fn dock_hit_test(x: i32, y: i32, screen_w: u32, screen_h: u32, items: &[Dock
         return None;
     }
 
-    match geom.position {
-        POS_LEFT => hit_test_vertical(x, y, screen_h, items, geom, true),
-        POS_BOTTOM => hit_test_horizontal(x, y, screen_w, items, geom),
-        _ => hit_test_vertical(x, y, screen_h, items, geom, false),
-    }
-}
-
-fn hit_test_horizontal(x: i32, y: i32, screen_width: u32, items: &[DockItem], geom: &DockGeometry) -> Option<usize> {
-    let item_count = items.len() as u32;
-    let max_w = screen_width.saturating_sub(40);
-    let (icon_size, spacing) = fit_icon_size(item_count, geom.icon_size, geom.icon_spacing, geom.h_padding, max_w);
-    let pill_h = icon_size + 16;
-
-    let total_width = item_count * icon_size
-        + (item_count - 1) * spacing
-        + geom.h_padding * 2;
-
-    let dock_x = (screen_width as i32 - total_width as i32) / 2;
-    let dock_y = geom.margin as i32;
-
-    if x < dock_x || x >= dock_x + total_width as i32 {
-        return None;
-    }
-    if y < dock_y || y >= dock_y + pill_h as i32 {
-        return None;
-    }
-
-    let local_x = x - dock_x - geom.h_padding as i32;
-    if local_x < 0 {
-        return None;
-    }
-
-    let item_stride = icon_size + spacing;
-    let idx = local_x as u32 / item_stride;
-    if idx < item_count {
-        Some(idx as usize)
-    } else {
-        None
-    }
-}
-
-fn hit_test_vertical(x: i32, y: i32, screen_height: u32, items: &[DockItem], geom: &DockGeometry, is_left: bool) -> Option<usize> {
-    let item_count = items.len() as u32;
-    let max_h = screen_height.saturating_sub(40);
-    let (icon_size, spacing) = fit_icon_size(item_count, geom.icon_size, geom.icon_spacing, geom.h_padding, max_h);
-    let pill_w = icon_size + 16;
-
-    let total_h = item_count * icon_size
-        + (item_count - 1) * spacing
-        + geom.h_padding * 2;
-
-    let dock_y = (screen_height as i32 - total_h as i32) / 2;
-    // Pill flush with screen edge
-    let dock_x = if is_left {
-        0
-    } else {
-        // Right dock: pill at right edge of framebuffer
-        let fb_w = geom.total_h as i32 + crate::TOOLTIP_EXTRA_W as i32;
-        fb_w - pill_w as i32
+    // Use the rendered sizes and centred origin, including magnification.
+    // The old fixed-stride hit boxes selected neighbours near the ends.
+    let horizontal = geom.position == POS_BOTTOM;
+    let length = if horizontal { screen_w } else { screen_h };
+    let (along, across) = if horizontal { (x, y) } else { (y, x) };
+    let (size, spacing) = fit_icon_size(
+        item_count, geom.icon_size, geom.icon_spacing, geom.h_padding, length.saturating_sub(40),
+    );
+    let thickness = size as i32 + 16;
+    let first = match geom.position {
+        POS_BOTTOM => geom.margin as i32,
+        POS_LEFT => EDGE_GAP,
+        _ => geom.total_h as i32 + crate::TOOLTIP_EXTRA_W as i32 - thickness - EDGE_GAP,
     };
-
-    if x < dock_x || x >= dock_x + pill_w as i32 {
-        return None;
-    }
-    if y < dock_y || y >= dock_y + total_h as i32 {
-        return None;
-    }
-
-    let local_y = y - dock_y - geom.h_padding as i32;
-    if local_y < 0 {
-        return None;
+    let padding = geom.h_padding * 2 + (item_count - 1) * spacing;
+    let base = (length as i32 - (padding + item_count * size) as i32) / 2;
+    if size != geom.icon_size || mag_progress <= 0 || !settings.magnification {
+        if across < first || across >= first + thickness {
+            return None;
+        }
+        let offset = along - base - geom.h_padding as i32;
+        let index = u32::try_from(offset).ok()? / (size + spacing);
+        return (index < item_count).then_some(index as usize);
     }
 
-    let item_stride = icon_size + spacing;
-    let idx = local_y as u32 / item_stride;
-    if idx < item_count {
-        Some(idx as usize)
-    } else {
-        None
+    let sizes = compute_magnified_sizes(items.len(), geom, settings, mouse_along, mag_progress, base);
+    let extent = padding + sizes.iter().sum::<u32>();
+    let mut origin = (length as i32 - extent as i32) / 2 + geom.h_padding as i32;
+    for (index, width) in sizes.iter().enumerate() {
+        let extra = width.saturating_sub(size) as i32;
+        let (lo, hi) = if geom.position == POS_LEFT {
+            (first, first + thickness + extra)
+        } else {
+            (first - extra, first + thickness)
+        };
+        let next = origin + (*width + spacing) as i32;
+        if along >= origin && along < next && across >= lo && across < hi {
+            return Some(index);
+        }
+        origin = next;
     }
+    None
 }
 
 // ── Drag helpers ─────────────────────────────────────────────────────────────

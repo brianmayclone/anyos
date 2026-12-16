@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use libanyui_client as ui_lib;
+use anyos_std::ipc;
 
 pub(crate) enum JsWorkerJob {
     Script {
@@ -54,6 +55,10 @@ pub(crate) struct JsWorkerResult {
 static REQUEST_LOCK: AtomicBool = AtomicBool::new(false);
 static RESULT_LOCK: AtomicBool = AtomicBool::new(false);
 static RESULT_NOTIFY_PENDING: AtomicBool = AtomicBool::new(false);
+// Only the sleeping worker publishes a subscription. The event carries no
+// request data. REQUEST_QUEUE remains the authoritative source of work.
+static WAKE_CHANNEL: AtomicU32 = AtomicU32::new(0);
+static WAITING_SUB: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_WORKERS: AtomicU32 = AtomicU32::new(0);
 static BUSY_WORKERS: AtomicU32 = AtomicU32::new(0);
 const JS_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
@@ -75,6 +80,7 @@ fn release(lock: &AtomicBool) {
 }
 
 pub(crate) fn init() {
+    WAKE_CHANNEL.store(ipc::evt_chan_create("surf.js.worker"), Ordering::Release);
     acquire(&REQUEST_LOCK);
     acquire(&RESULT_LOCK);
     unsafe {
@@ -109,7 +115,11 @@ pub(crate) fn submit(req: JsWorkerRequest) -> Result<(), JsWorkerRequest> {
             queue.push_back(req);
         }
     }
+    let waiting = WAITING_SUB.swap(0, Ordering::AcqRel);
     release(&REQUEST_LOCK);
+    if waiting != 0 {
+        ipc::evt_chan_emit_to(WAKE_CHANNEL.load(Ordering::Acquire), waiting, &[0; 5]);
+    }
     if ensure_worker() {
         Ok(())
     } else {
@@ -183,7 +193,7 @@ fn ensure_worker() -> bool {
     }
 }
 
-fn take_request() -> Option<JsWorkerRequest> {
+fn take_request(sub: u32) -> Option<JsWorkerRequest> {
     acquire(&REQUEST_LOCK);
     let req = unsafe {
         REQUEST_QUEUE.as_mut().and_then(|queue| {
@@ -194,6 +204,11 @@ fn take_request() -> Option<JsWorkerRequest> {
             }
         })
     };
+    // Publish before unlocking to close the gap between checking the
+    // queue and waiting. A pre-wait notification stays in the inbox.
+    if req.is_none() {
+        WAITING_SUB.store(sub, Ordering::Release);
+    }
     release(&REQUEST_LOCK);
     req
 }
@@ -217,17 +232,23 @@ fn push_result(result: JsWorkerResult) {
 }
 
 fn worker_entry() {
-    let mut idle_loops = 0u32;
+    let channel = WAKE_CHANNEL.load(Ordering::Acquire);
+    let sub = ipc::evt_chan_subscribe(channel, 0);
+    let mut last_active = anyos_std::sys::uptime_ms();
     loop {
-        let Some(mut req) = take_request() else {
-            idle_loops += 1;
-            if idle_loops >= 100 {
+        let Some(mut req) = take_request(sub) else {
+            let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(last_active);
+            if elapsed >= 500 {
                 break;
             }
-            anyos_std::process::sleep(5);
+            if sub == 0 || channel == 0 {
+                anyos_std::process::sleep(5);
+            } else {
+                ipc::evt_chan_wait(channel, sub, 500 - elapsed);
+                ipc::evt_chan_poll(channel, sub, &mut [0; 5]);
+            }
             continue;
         };
-        idle_loops = 0;
         BUSY_WORKERS.fetch_add(1, Ordering::SeqCst);
         let start_ms = anyos_std::sys::uptime_ms();
         let kind = match req.job {
@@ -237,7 +258,7 @@ fn worker_entry() {
                 script_label,
                 script,
             } => {
-                req.state.execute_script_source(script);
+                req.state.execute_script_at(Some(slot), script);
                 JsWorkerResultKind::Script {
                     slot,
                     label,
@@ -252,7 +273,18 @@ fn worker_entry() {
                 JsWorkerResultKind::Timer { fired }
             }
         };
-        let exec_ms = anyos_std::sys::uptime_ms().wrapping_sub(start_ms);
+        let script_end = anyos_std::sys::uptime_ms();
+        // Keep headless frame layout, SVG rasterization and pixel inspection
+        // off the UI thread. The UI validates the generation before commit.
+        let prepared = req.state.prepare_child_snapshots();
+        last_active = anyos_std::sys::uptime_ms();
+        let exec_ms = script_end.wrapping_sub(start_ms);
+        if option_env!("SURF_TRACE_WORKERS").is_some() && prepared != 0 {
+            crate::surf_log!(
+                "[surf-perf] JS worker prepared {} frames: tab={} render_ms={}",
+                prepared, req.tab_index, last_active.wrapping_sub(script_end)
+            );
+        }
         BUSY_WORKERS.fetch_sub(1, Ordering::SeqCst);
         push_result(JsWorkerResult {
             tab_index: req.tab_index,
@@ -261,6 +293,10 @@ fn worker_entry() {
             exec_ms,
             generation: req.generation,
         });
+    }
+    WAITING_SUB.store(0, Ordering::Release);
+    if sub != 0 {
+        ipc::evt_chan_unsubscribe(channel, sub);
     }
     ACTIVE_WORKERS.store(0, Ordering::SeqCst);
     if request_pending() {

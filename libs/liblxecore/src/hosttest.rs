@@ -1,5 +1,6 @@
 use crate::config::LxeConfig;
 use crate::model::PackageInfo;
+use crate::index::PackageLookup;
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -52,20 +53,21 @@ pub fn run_full_download_test(tmp_root: &Path) -> Result<DownloadReport, String>
     fs::write(config.package_index_txt(), &index)
         .map_err(|err| format!("write package index text: {err}"))?;
 
+    let lookup = PackageLookup::new(&config.apt_arch, &index);
     for pkg in &config.index_required_packages {
-        find_package_in_bytes(&config, &index, pkg)
+        find_package(&config, &lookup, pkg)
             .ok_or_else(|| format!("required package '{pkg}' not found in index"))?;
     }
 
     let mut resolved = BTreeSet::new();
     let mut visiting = BTreeSet::new();
     for pkg in &config.bootstrap_seed {
-        resolve_package(&config, &index, pkg, &mut resolved, &mut visiting, 0)?;
+        resolve_package(&config, &lookup, pkg, &mut resolved, &mut visiting, 0)?;
     }
 
     let mut downloaded_bytes = 0u64;
     for package in &resolved {
-        let info = find_package_in_bytes(&config, &index, package)
+        let info = find_package(&config, &lookup, package)
             .ok_or_else(|| format!("resolved package '{package}' disappeared from index"))?;
         let url = format!("{}/{}", config.apt_base, info.filename);
         let data = http_get(&url, 0)?;
@@ -87,7 +89,7 @@ pub fn run_full_download_test(tmp_root: &Path) -> Result<DownloadReport, String>
 
 fn resolve_package(
     config: &LxeConfig,
-    index: &[u8],
+    index: &PackageLookup,
     wanted: &str,
     resolved: &mut BTreeSet<String>,
     visiting: &mut BTreeSet<String>,
@@ -97,7 +99,7 @@ fn resolve_package(
         return Err(format!("dependency recursion too deep at '{wanted}'"));
     }
     let wanted = preferred_package(wanted).unwrap_or(wanted);
-    let info = find_package_in_bytes(config, index, wanted)
+    let info = find_package(config, index, wanted)
         .ok_or_else(|| format!("package '{wanted}' not found in index"))?;
     if resolved.contains(&info.package) {
         return Ok(());
@@ -120,7 +122,7 @@ fn resolve_package(
 
 fn resolve_dependency_group(
     config: &LxeConfig,
-    index: &[u8],
+    index: &PackageLookup,
     alternatives: &[String],
     resolved: &mut BTreeSet<String>,
     visiting: &mut BTreeSet<String>,
@@ -128,7 +130,7 @@ fn resolve_dependency_group(
 ) -> Result<(), String> {
     for dep in alternatives {
         let dep = preferred_package(dep).unwrap_or(dep);
-        if find_package_in_bytes(config, index, dep).is_none() {
+        if find_package(config, index, dep).is_none() {
             continue;
         }
         return resolve_package(config, index, dep, resolved, visiting, depth);
@@ -143,33 +145,8 @@ fn resolve_dependency_group(
     }
 }
 
-fn find_package_in_bytes(config: &LxeConfig, index: &[u8], wanted: &str) -> Option<PackageInfo> {
-    let mut start = 0usize;
-    let mut pos = 0usize;
-    let mut newline_run = 0usize;
-
-    while pos < index.len() {
-        let b = index[pos];
-        if b == b'\n' {
-            newline_run += 1;
-            if newline_run >= 2 {
-                if let Some(info) = package_info_from_para(config, &index[start..=pos], wanted) {
-                    return Some(info);
-                }
-                start = pos + 1;
-                newline_run = 0;
-            }
-        } else if b != b'\r' {
-            newline_run = 0;
-        }
-        pos += 1;
-    }
-
-    if start < index.len() {
-        package_info_from_para(config, &index[start..], wanted)
-    } else {
-        None
-    }
+fn find_package(config: &LxeConfig, index: &PackageLookup, wanted: &str) -> Option<PackageInfo> {
+    package_info_from_para(config, index.find(wanted)?, wanted)
 }
 
 fn package_info_from_para(config: &LxeConfig, para: &[u8], wanted: &str) -> Option<PackageInfo> {

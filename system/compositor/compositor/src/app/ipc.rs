@@ -33,6 +33,7 @@ pub(crate) fn handle_ipc_commands(
     compositor_sub: u32,
     ipc_buf: &mut [u32; 5],
 ) -> bool {
+    let mut ipc_gpu_cmds = Vec::new();
     let mut cmds = [[0u32; 5]; 64];
     let mut cmd_count = 0usize;
     for i in 0..cmds.len() {
@@ -147,10 +148,13 @@ pub(crate) fn handle_ipc_commands(
                 };
                 acquire_lock();
                 let desktop = unsafe { desktop_ref() };
-                if let Some(resp) = desktop.handle_resize_shm_pre_mapped(&cmd, shm_addr as usize) {
-                    responses.push(resp);
-                }
+                let retired = desktop.handle_resize_shm_pre_mapped(&cmd, shm_addr as usize);
                 release_lock();
+                // Unmapping may require waiting for a remote TLB flush.
+                // Neither the render thread nor input should be blocked by it.
+                if let Some(shm_id) = retired {
+                    ipc::shm_unmap(shm_id);
+                }
                 i += 1;
             }
             ipc_protocol::CMD_SET_FONT_SMOOTHING => {
@@ -273,6 +277,7 @@ pub(crate) fn handle_ipc_commands(
                     match c[0] {
                         ipc_protocol::CMD_CREATE_WINDOW
                         | ipc_protocol::CMD_RESIZE_SHM
+                        | ipc_protocol::CMD_LIST_WINDOW_TIDS
                         | ipc_protocol::CMD_SET_THEME
                         | ipc_protocol::CMD_SET_FONT_SMOOTHING
                         | ipc_protocol::CMD_SET_SCALE => break,
@@ -283,9 +288,9 @@ pub(crate) fn handle_ipc_commands(
                     }
                     i += 1;
                 }
-                let ipc_gpu_cmds = desktop.compositor.drain_gpu_cmds();
+                desktop.compositor.drain_gpu_cmds(&mut ipc_gpu_cmds);
                 release_lock();
-                crate::compositor::Compositor::submit_cmds(ipc_gpu_cmds);
+                crate::compositor::Compositor::submit_cmds(&ipc_gpu_cmds);
             }
         }
     }

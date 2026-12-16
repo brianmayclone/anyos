@@ -1,0 +1,115 @@
+use anyos_std::ipc;
+use core::sync::atomic::Ordering;
+use libanyui_client::{self as ui, Widget};
+use libwxeui::*;
+
+pub fn run(args: &str) {
+    let mut fields = args.splitn(4, ' ');
+    let mut number = || fields.next()?.parse::<u32>().ok();
+    let (Some(shm), Some(width), Some(height)) = (number(), number(), number()) else {
+        return;
+    };
+    if surface_size(width, height).is_none() || !ui::init() {
+        return;
+    }
+    let addr = ipc::shm_map(shm) as usize;
+    if addr == 0 || addr == u32::MAX as usize {
+        return;
+    }
+    // The WXE owner publishes exactly one complete frame at a time.
+    let surface = unsafe { &*(addr as *const Surface) };
+    let title = fields.next().unwrap_or("Windows");
+    let win = ui::Window::new_with_flags(
+        title,
+        -1,
+        -1,
+        width,
+        height,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
+    );
+    let canvas = ui::Canvas::new(width, height);
+    canvas.set_size(width, height);
+    canvas.set_interactive(true);
+    win.add(&canvas);
+    let xy = |x: i32, y: i32| (x as u16 as u32) | ((y as u32) << 16);
+    // EVENT_CHANGE only fires for a drag *outside* the hovered control.
+    // EVENT_MOUSE_MOVE covers both paths. The native canvas has already
+    // cleared its button by the time the matching mouse-up callback runs.
+    static BUTTON: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    canvas.on_mouse_down(move |x, y, button| {
+        let message = match button {
+            1 => WM_LBUTTONDOWN,
+            2 => WM_RBUTTONDOWN,
+            _ => return,
+        };
+        BUTTON.store(button, Ordering::Relaxed);
+        surface.push(message, button, xy(x, y));
+    });
+    canvas.on_mouse_up(move |x, y, _| {
+        let message = match BUTTON.swap(0, Ordering::Relaxed) {
+            1 => WM_LBUTTONUP,
+            2 => WM_RBUTTONUP,
+            _ => return,
+        };
+        surface.push(message, 0, xy(x, y));
+    });
+    canvas.on_mouse_move(move |x, y| {
+        surface.push(WM_MOUSEMOVE, BUTTON.load(Ordering::Relaxed), xy(x, y))
+    });
+    win.on_key_down(move |k| {
+        let vk = match k.keycode {
+            ui::KEY_BACKSPACE => 8,
+            ui::KEY_TAB => 9,
+            ui::KEY_ENTER => 13,
+            ui::KEY_ESCAPE => 27,
+            ui::KEY_LEFT => 37,
+            ui::KEY_UP => 38,
+            ui::KEY_RIGHT => 39,
+            ui::KEY_DOWN => 40,
+            _ if k.char_code == b'+' as u32 => 0xbb, // VK_OEM_PLUS
+            _ if k.char_code == b'-' as u32 => 0xbd,
+            _ if k.char_code == b'.' as u32 => 0xbe,
+            _ if k.char_code == 0 => return,
+            _ if k.ctrl() && k.char_code <= 26 => k.char_code + 64,
+            _ if k.char_code <= 127 => (k.char_code as u8).to_ascii_uppercase() as u32,
+            _ => return,
+        };
+        // Preserve the translated character until TranslateMessage. The
+        // kernel publishes the normal Win32 repeat count in MSG.lParam.
+        let ch = match vk {
+            8 | 9 | 13 | 27 => vk,
+            _ => k.char_code,
+        };
+        // Preserve Shift, Control and Alt on the event itself. Looking up
+        // current state after a delayed dequeue loses short key chords.
+        let flags = (k.shift() as u32) << 2 | (k.ctrl() as u32) << 3 | (k.alt() as u32) << 4;
+        surface.push(WM_KEYDOWN, vk | (flags << 16), ch);
+    });
+    win.on_close_request(move |_| {
+        surface.push(WM_CLOSE, 0, 0);
+    });
+    let mut pixels = anyos_std::vec![0u32;(width*height) as usize];
+    let mut controls = crate::controls::Controls::new(shm, title);
+    let timer = ui::set_timer(10, move || {
+        if surface.closed.load(Ordering::Acquire) != 0 {
+            ui::quit();
+            return;
+        }
+        controls.poll(&win, surface);
+        if surface.frame_ready.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let src = (addr + PIXELS) as *const u32;
+        for (i, p) in pixels.iter_mut().enumerate() {
+            *p = unsafe { src.add(i).read_volatile() } | 0xff000000;
+        }
+        surface.frame_ready.store(0, Ordering::Release);
+        canvas.copy_pixels_from(&pixels);
+    });
+    surface.push(WM_SIZE, 0, width | (height << 16));
+    surface.push(WM_PAINT, 0, 0);
+    ui::run();
+    ui::kill_timer(timer);
+    surface.closed.store(1, Ordering::Release);
+    ipc::shm_unmap(shm);
+}

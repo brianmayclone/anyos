@@ -444,19 +444,27 @@ pub fn apply_declaration(
             }
         },
         Property::MinHeight => {
-            if let CssValue::Inherit = decl.value {
+            if matches!(decl.value, CssValue::Auto) {
+                style.min_height = 0;
+                style.min_height_auto = true;
+                style.min_height_calc = Option::None;
+            } else if let CssValue::Inherit = decl.value {
                 if let Some(parent) = parent_style {
                     style.min_height = parent.min_height;
+                    style.min_height_auto = parent.min_height_auto;
                     style.min_height_calc = parent.min_height_calc;
                 } else {
                     style.min_height = 0;
+                    style.min_height_auto = true;
                     style.min_height_calc = Option::None;
                 }
             } else if let CssValue::Calc(px, pct) = decl.value {
                 style.min_height = 0;
                 style.min_height_calc = Some((px, pct));
+                style.min_height_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.min_height = px;
+                style.min_height_auto = false;
                 style.min_height_calc = Option::None;
             }
         }
@@ -1057,14 +1065,17 @@ pub fn apply_declaration(
                 style.text_transform = TextTransform::None;
             }
         }
-        Property::OverflowX => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.overflow_x = parse_overflow_keyword(kw);
-            }
-        }
-        Property::OverflowY => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.overflow_y = parse_overflow_keyword(kw);
+        Property::OverflowX | Property::OverflowY => {
+            // The CSS value parser canonicalizes "auto" before dispatch.
+            let overflow = match &decl.value {
+                CssValue::Auto => OverflowVal::Auto,
+                CssValue::Keyword(kw) => parse_overflow_keyword(kw),
+                _ => return,
+            };
+            if matches!(decl.property, Property::OverflowX) {
+                style.overflow_x = overflow;
+            } else {
+                style.overflow_y = overflow;
             }
         }
         // Transitions
@@ -1161,6 +1172,9 @@ pub fn apply_declaration(
                         delay_ms: 0,
                         iteration_count: 1,
                         alternate: false,
+                        reverse: false,
+                        fill_backwards: false,
+                        fill_forwards: false,
                     });
                 for (i, name) in names.iter().enumerate() {
                     if i < style.animations.len() {
@@ -1180,6 +1194,9 @@ pub fn apply_declaration(
                         delay_ms: 0,
                         iteration_count: 1,
                         alternate: false,
+                        reverse: false,
+                        fill_backwards: false,
+                        fill_forwards: false,
                     });
                 } else {
                     for a in &mut style.animations {
@@ -1226,10 +1243,19 @@ pub fn apply_declaration(
                 let alt = kw == "alternate" || kw == "alternate-reverse";
                 for a in &mut style.animations {
                     a.alternate = alt;
+                    a.reverse = kw == "reverse" || kw == "alternate-reverse";
                 }
             }
         }
-        Property::AnimationFillMode | Property::AnimationPlayState => {}
+        Property::AnimationFillMode => {
+            if let CssValue::Keyword(ref kw) = decl.value {
+                for a in &mut style.animations {
+                    a.fill_forwards = matches!(kw.as_str(), "both" | "forwards");
+                    a.fill_backwards = matches!(kw.as_str(), "both" | "backwards");
+                }
+            }
+        }
+        Property::AnimationPlayState => {}
         Property::TextIndent => {
             if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.text_indent = px;
@@ -2123,6 +2149,9 @@ pub fn apply_declaration(
                 let (start, end) = parse_grid_line_pair(kw);
                 style.grid_column_start = start;
                 style.grid_column_end = end;
+            } else if let Some(n) = try_integer(&decl.value) {
+                style.grid_column_start = GridLine::Index(n);
+                style.grid_column_end = GridLine::Auto;
             }
         }
         Property::GridColumnStart => {
@@ -2144,6 +2173,9 @@ pub fn apply_declaration(
                 let (start, end) = parse_grid_line_pair(kw);
                 style.grid_row_start = start;
                 style.grid_row_end = end;
+            } else if let Some(n) = try_integer(&decl.value) {
+                style.grid_row_start = GridLine::Index(n);
+                style.grid_row_end = GridLine::Auto;
             }
         }
         Property::GridRowStart => {

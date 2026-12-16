@@ -2,6 +2,8 @@
 //! Delegates to the mounted filesystem (exFAT or FAT16) and manages the global open file table.
 
 mod cache;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod shm;
 pub(crate) mod path;
 mod types;
 
@@ -25,6 +27,15 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Maximum number of simultaneously open file descriptors (system-wide).
 const MAX_OPEN_FILES: usize = 1024;
+
+// An exFAT append can drop VFS for disk I/O. Serialize its snapshot,
+// execution and completion with writers, metadata commits and final close
+// on that slot. Always take ONE slot lock before VFS, never in reverse.
+static SLOT_WRITERS: [Mutex<()>; MAX_OPEN_FILES] = [const { Mutex::new(()) }; MAX_OPEN_FILES];
+
+fn slot_writer(slot_id: FileDescriptor) -> Result<MutexGuard<'static, ()>, FsError> {
+    Ok(SLOT_WRITERS.get(slot_id as usize).ok_or(FsError::BadFd)?.lock())
+}
 const EXFAT_APPEND_BUFFER_MAX: usize = 256 * 1024;
 // Read-ahead window/cap tuning. `pub(crate)` so the kunit `vfs_readahead`
 // suite asserts the *policy* (min window, doubling, per-tier caps) against these
@@ -345,7 +356,18 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
 
     let mut disks_to_flush = Vec::new();
     for slot in slots {
-        flush_exfat_append_buffer(slot as FileDescriptor)?;
+        let _writer = slot_writer(slot as FileDescriptor)?;
+        // A close/rename can finish between collecting the list and
+        // acquiring the slot. Never commit an unrelated replacement.
+        {
+            let vfs = vfs_lock();
+            let state = vfs.as_ref().ok_or(FsError::IoError)?;
+            let Some(Some(file)) = state.open_files.get(slot) else { continue };
+            if file.path != path || !matches!(file.fs_id, 3 | 6) {
+                continue;
+            }
+        }
+        flush_exfat_append_locked(slot as FileDescriptor, &_writer)?;
         let commit = {
             let vfs = vfs_lock();
             let state = vfs.as_ref().ok_or(FsError::IoError)?;
@@ -741,12 +763,10 @@ pub(crate) fn exfat_readahead_decision(
         };
     }
 
-    let sequential = position == current.next_offset;
-
-    if read_len as u64 >= memory_cap as u64 {
-        state.next_offset = read_end;
-        state.window_bytes = 0;
-        state.prefetched_until = read_end;
+    // A seek followed by a small read is not yet a sequential stream.
+    // Wait for a second adjacent read before scheduling speculative I/O.
+    if position != current.next_offset || read_len as u64 >= memory_cap as u64 {
+        state.reset(read_end);
         return ExFatReadAheadDecision {
             state,
             prefetch: None,
@@ -754,22 +774,9 @@ pub(crate) fn exfat_readahead_decision(
         };
     }
 
-    let next_window = if sequential {
-        let base = if current.window_bytes == 0 {
-            EXFAT_READAHEAD_MIN_BYTES
-        } else {
-            current.window_bytes.saturating_mul(2)
-        };
-        base.min(memory_cap)
-    } else {
-        EXFAT_READAHEAD_MIN_BYTES.min(memory_cap)
-    };
-
-    let previous_prefetch_end = if sequential {
-        current.prefetched_until.max(read_end)
-    } else {
-        read_end
-    };
+    let next_window = current.window_bytes.saturating_mul(2)
+        .clamp(EXFAT_READAHEAD_MIN_BYTES, memory_cap);
+    let previous_prefetch_end = current.prefetched_until.max(read_end);
     let target_end = read_end.saturating_add(next_window as u64).min(size);
     let prefetch_start = previous_prefetch_end.min(target_end);
     let prefetch = if target_end > prefetch_start {
@@ -906,7 +913,13 @@ struct DetachedOpen {
     fs_id: u32,
 }
 
+// Lookup and insertion are deliberately detached. Revalidate opens
+// spanning a swap reservation before exposing an old cluster to a caller.
+static SWAP_RESERVATION: AtomicU32 = AtomicU32::new(0);
+
 struct DetachedOpenResult {
+    swap_reservation: u32,
+    mtime: u32,
     path: String,
     file_type: FileType,
     flags: FileFlags,
@@ -1113,6 +1126,8 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
             };
 
             Ok(DetachedOpenResult {
+                swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
+                mtime: 0,
                 path: plan.path,
                 file_type,
                 flags: plan.flags,
@@ -1130,12 +1145,17 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                 plan.lookup_path.as_str()
             };
             let lookup_result = if plan.flags.write || plan.flags.create || plan.flags.truncate {
-                exfat.lookup(q)
+                exfat.lookup_with_mtime(q)
             } else {
-                resolve_exfat_path(&exfat, q, true).map(|r| (r.inode, r.file_type, r.size))
+                resolve_exfat_path(&exfat, q, true).map(|r| (r.inode, r.file_type, r.size, r.mtime))
             };
-            let (inode, file_type, size, parent_cluster) = match lookup_result {
-                Ok((inode, file_type, size)) => {
+            let (inode, file_type, size, parent_cluster, mtime) = match lookup_result {
+                Ok((inode, file_type, size, mtime)) => {
+                    if plan.flags.write && !plan.flags.truncate
+                        && exfat.is_unwritten(crate::fs::exfat::decode_inode(inode).0)
+                    {
+                        return Err(FsError::PermissionDenied);
+                    }
                     if plan.flags.truncate && plan.flags.write {
                         let (parent_path, filename) = split_parent_name(q)?;
                         let (pr_inode, _, _) = if plan.fs_id == 3 {
@@ -1146,7 +1166,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                         };
                         let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
                         exfat.truncate_file(pc, filename)?;
-                        (0u32, file_type, 0u64, pc)
+                        (0u32, file_type, 0u64, pc, 0)
                     } else {
                         let parent_cluster = if plan.flags.write {
                             let (parent_path, _) = split_parent_name(q)?;
@@ -1163,7 +1183,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                         } else {
                             0
                         };
-                        (inode, file_type, size, parent_cluster)
+                        (inode, file_type, size, parent_cluster, mtime)
                     }
                 }
                 Err(FsError::NotFound) if plan.flags.create => {
@@ -1179,18 +1199,20 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                     }
                     let pc = crate::fs::exfat::decode_inode(pr_inode).0;
                     exfat.create_file(pc, filename)?;
-                    (0u32, FileType::Regular, 0u64, pc)
+                    (0u32, FileType::Regular, 0u64, pc, 0)
                 }
                 Err(e) => return Err(e),
             };
 
             Ok(DetachedOpenResult {
+                swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
                 path: plan.path,
                 file_type,
                 flags: plan.flags,
                 size,
                 fs_id: plan.fs_id,
                 inode,
+                mtime,
                 parent_cluster,
             })
         }
@@ -1201,6 +1223,16 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
+    if result.fs_id == 3 && result.swap_reservation != SWAP_RESERVATION.load(Ordering::Acquire) {
+        let fs = state.exfat_fs.as_ref().ok_or(FsError::IoError)?.lock_inner();
+        let current = resolve_exfat_path(&fs, &result.path, true)?;
+        if current.inode != result.inode || current.size != result.size
+            || (result.flags.write && fs.is_unwritten(crate::fs::exfat::decode_inode(result.inode).0))
+        {
+            return Err(FsError::PermissionDenied);
+        }
+    }
+
     let active_count = state.open_files.iter().filter(|e| e.is_some()).count();
     if active_count >= MAX_OPEN_FILES {
         return Err(FsError::TooManyOpenFiles);
@@ -1209,6 +1241,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
+        mtime: result.mtime,
         fd: slot_id,
         path: result.path,
         file_type: result.file_type,
@@ -1224,6 +1257,10 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
         entry_dirty: false,
         append_buffer_offset: 0,
         append_buffer: Vec::new(),
+        advisory_lock: None,
+        lock_cookie: 0,
+        #[cfg(target_arch = "x86_64")]
+        shm: None,
         readahead: ReadAheadState::new(position),
     };
     state.open_files[slot_id as usize] = Some(file);
@@ -2361,6 +2398,15 @@ pub fn mount_devfs() {
     crate::serial_verbose_println!("  Mounted DevFs at '/dev'");
 }
 
+/// Add newly registered HAL devices without replacing existing /dev entries.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn refresh_devfs() {
+    let mut vfs = vfs_lock();
+    if let Some(devfs) = vfs.as_mut().and_then(|state| state.devfs.as_mut()) {
+        devfs.populate_from_hal();
+    }
+}
+
 /// Enable the OverlayFS: writable RAM layer over the ISO 9660 root filesystem.
 /// Call this after mounting ISO 9660 as root (CD-ROM boot without a disk filesystem).
 pub fn enable_overlay() {
@@ -2411,6 +2457,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
 
         let file = OpenFile {
+            mtime: 0,
             fd: slot_id,
             path: String::from(path),
             file_type: FileType::Device,
@@ -2426,6 +2473,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
             entry_dirty: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
+            advisory_lock: None,
+            lock_cookie: 0,
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
             readahead: ReadAheadState::new(0),
         };
 
@@ -2443,6 +2494,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     let size = size as u64;
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        mtime: 0,
                         fd: slot_id,
                         path: String::from(path),
                         file_type,
@@ -2458,6 +2510,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         entry_dirty: false,
                         append_buffer_offset: 0,
                         append_buffer: Vec::new(),
+                        advisory_lock: None,
+                        lock_cookie: 0,
+                        #[cfg(target_arch = "x86_64")]
+                        shm: None,
                         readahead: ReadAheadState::new(0),
                     };
                     state.open_files[slot_id as usize] = Some(file);
@@ -2476,6 +2532,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     };
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        mtime: 0,
                         fd: slot_id,
                         path: String::from(path),
                         file_type,
@@ -2491,6 +2548,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         entry_dirty: false,
                         append_buffer_offset: 0,
                         append_buffer: Vec::new(),
+                        advisory_lock: None,
+                        lock_cookie: 0,
+                        #[cfg(target_arch = "x86_64")]
+                        shm: None,
                         readahead: ReadAheadState::new(0),
                     };
                     state.open_files[slot_id as usize] = Some(file);
@@ -2508,19 +2569,19 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     .ok_or(FsError::IoError)?;
                 let mut exfat = exfat.lock_inner();
                 let lookup_result = if flags.write || flags.create || flags.truncate {
-                    exfat.lookup(relative_path)
+                    exfat.lookup_with_mtime(relative_path)
                 } else {
                     resolve_exfat_path(&exfat, relative_path, true)
-                        .map(|r| (r.inode, r.file_type, r.size))
+                        .map(|r| (r.inode, r.file_type, r.size, r.mtime))
                 };
-                let (inode, file_type, size, parent_cluster) = match lookup_result {
-                    Ok((inode, file_type, size)) => {
+                let (inode, file_type, size, parent_cluster, mtime) = match lookup_result {
+                    Ok((inode, file_type, size, mtime)) => {
                         if flags.truncate && flags.write {
                             let (parent_path, filename) = split_parent_name(relative_path)?;
                             let (pr_inode, _, _) = exfat.lookup(parent_path)?;
                             let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
                             exfat.truncate_file(pc, filename)?;
-                            (0u32, file_type, 0u64, pc)
+                            (0u32, file_type, 0u64, pc, 0)
                         } else {
                             let pc = if flags.write {
                                 let (parent_path, _) = split_parent_name(relative_path)?;
@@ -2531,7 +2592,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                             } else {
                                 0
                             };
-                            (inode, file_type, size, pc)
+                            (inode, file_type, size, pc, mtime)
                         }
                     }
                     Err(FsError::NotFound) if flags.create => {
@@ -2542,7 +2603,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         }
                         let pc = crate::fs::exfat::decode_inode(pr_inode).0;
                         exfat.create_file(pc, filename)?;
-                        (0u32, FileType::Regular, 0u64, pc)
+                        (0u32, FileType::Regular, 0u64, pc, 0)
                     }
                     Err(e) => return Err(e),
                 };
@@ -2550,6 +2611,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
+                    mtime,
                     fd: slot_id,
                     path: String::from(path),
                     file_type,
@@ -2565,6 +2627,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     entry_dirty: false,
                     append_buffer_offset: 0,
                     append_buffer: Vec::new(),
+                    advisory_lock: None,
+                    lock_cookie: 0,
+                    #[cfg(target_arch = "x86_64")]
+                    shm: None,
                     readahead: ReadAheadState::new(position),
                 };
                 state.open_files[slot_id as usize] = Some(file);
@@ -2610,6 +2676,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
+                    mtime: 0,
                     fd: slot_id,
                     path: String::from(path),
                     file_type,
@@ -2625,6 +2692,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     entry_dirty: false,
                     append_buffer_offset: 0,
                     append_buffer: Vec::new(),
+                    advisory_lock: None,
+                    lock_cookie: 0,
+                    #[cfg(target_arch = "x86_64")]
+                    shm: None,
                     readahead: ReadAheadState::new(position),
                 };
                 state.open_files[slot_id as usize] = Some(file);
@@ -2664,6 +2735,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 };
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let file = OpenFile {
+                    mtime: 0,
                     fd: slot_id,
                     path: String::from(path),
                     file_type,
@@ -2679,6 +2751,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     entry_dirty: false,
                     append_buffer_offset: 0,
                     append_buffer: Vec::new(),
+                    advisory_lock: None,
+                    lock_cookie: 0,
+                    #[cfg(target_arch = "x86_64")]
+                    shm: None,
                     readahead: ReadAheadState::new(0),
                 };
                 state.open_files[slot_id as usize] = Some(file);
@@ -2692,7 +2768,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 
     // --- exFAT path (primary OS filesystem, with symlink resolution) ---
     if state.exfat_fs.is_some() {
-        let (inode, file_type, size, parent_cluster) = {
+        let (inode, file_type, size, parent_cluster, mtime) = {
             let exfat_drv = state.exfat_fs.as_ref().unwrap();
             let mut exfat_guard = exfat_drv.lock_inner();
             let exfat = &mut *exfat_guard;
@@ -2705,7 +2781,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         let pr = resolve_exfat_path(exfat, parent_path, true)?;
                         let (pc, _) = crate::fs::exfat::decode_inode(pr.inode);
                         exfat.truncate_file(pc, filename)?;
-                        (0u32, r.file_type, 0u64, pc)
+                        (0u32, r.file_type, 0u64, pc, 0)
                     } else {
                         let parent_cluster = if flags.write {
                             let (parent_path, _) = split_parent_name(path)?;
@@ -2715,7 +2791,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         } else {
                             0
                         };
-                        (r.inode, r.file_type, r.size, parent_cluster)
+                        (r.inode, r.file_type, r.size, parent_cluster, r.mtime)
                     }
                 }
                 Err(FsError::NotFound) if flags.create => {
@@ -2726,7 +2802,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     }
                     let pc = crate::fs::exfat::decode_inode(pr.inode).0;
                     exfat.create_file(pc, filename)?;
-                    (0u32, FileType::Regular, 0u64, pc)
+                    (0u32, FileType::Regular, 0u64, pc, 0)
                 }
                 Err(e) => return Err(e),
             }
@@ -2735,6 +2811,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            mtime,
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2750,6 +2827,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
             entry_dirty: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
+            advisory_lock: None,
+            lock_cookie: 0,
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
             readahead: ReadAheadState::new(position),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -2799,6 +2880,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let position = if flags.append { size } else { 0 };
 
         let file = OpenFile {
+            mtime: 0,
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2814,6 +2896,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
             entry_dirty: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
+            advisory_lock: None,
+            lock_cookie: 0,
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
             readahead: ReadAheadState::new(position),
         };
 
@@ -2832,6 +2918,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         };
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            mtime: 0,
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2847,6 +2934,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
             entry_dirty: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
+            advisory_lock: None,
+            lock_cookie: 0,
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
             readahead: ReadAheadState::new(0),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -2885,6 +2976,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            mtime: 0,
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2900,6 +2992,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
             entry_dirty: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
+            advisory_lock: None,
+            lock_cookie: 0,
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
             readahead: ReadAheadState::new(position),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -2932,6 +3028,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            mtime: 0,
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2947,6 +3044,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
             entry_dirty: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
+            advisory_lock: None,
+            lock_cookie: 0,
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
             readahead: ReadAheadState::new(position),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -2962,6 +3063,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let size = size as u64;
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            mtime: 0,
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2977,6 +3079,10 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
             entry_dirty: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
+            advisory_lock: None,
+            lock_cookie: 0,
+            #[cfg(target_arch = "x86_64")]
+            shm: None,
             readahead: ReadAheadState::new(0),
         };
         state.open_files[slot_id as usize] = Some(file);
@@ -2988,7 +3094,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 
 /// Close a global open file slot (by slot_id). Decrements refcount, frees if 0.
 pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
-    flush_exfat_append_buffer(slot_id)?;
+    let writer = slot_writer(slot_id)?;
+    flush_exfat_append_locked(slot_id, &writer)?;
     let mut do_writeback = false;
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut exfat_commit: Option<DetachedExFatCommit> = None;
@@ -3059,6 +3166,7 @@ pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         state.free_slot(slot_id);
     }
+    drop(writer);
     if let Some((session, req)) = fuse_release {
         let _ = crate::fs::fuse::fuse_call(&session, &req);
     }
@@ -3074,12 +3182,22 @@ pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
 
 /// Increment the reference count on a global open file slot (for fork/dup).
 pub fn incref(slot_id: u32) {
+    let _ = try_incref(slot_id);
+}
+
+/// Pin a global file while transferring it between Linux descriptor tables.
+/// The caller still has to recheck its local slot after acquiring this pin.
+pub(crate) fn try_incref(slot_id: u32) -> bool {
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {
         if let Some(Some(file)) = state.open_files.get_mut(slot_id as usize) {
-            file.refcount += 1;
+            if let Some(next) = file.refcount.checked_add(1) {
+                file.refcount = next;
+                return true;
+            }
         }
     }
+    false
 }
 
 /// Preferred userspace copy chunk for writes into this global file slot.
@@ -3107,7 +3225,8 @@ pub fn preferred_write_chunk(slot_id: FileDescriptor) -> usize {
 /// Frees the slot if refcount drops to 0. On last close of a writable exFAT
 /// file, flushes deferred metadata to disk.
 pub fn decref(slot_id: u32) {
-    let _ = flush_exfat_append_buffer(slot_id);
+    let Ok(writer) = slot_writer(slot_id) else { return };
+    let _ = flush_exfat_append_locked(slot_id, &writer);
     let mut do_writeback = false;
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut exfat_commit: Option<DetachedExFatCommit> = None;
@@ -3183,6 +3302,7 @@ pub fn decref(slot_id: u32) {
             state.free_slot(slot_id);
         }
     }
+    drop(writer);
     if let Some((session, req)) = fuse_release {
         let _ = crate::fs::fuse::fuse_call(&session, &req);
     }
@@ -3346,7 +3466,7 @@ fn prepare_detached_read_at(
         return Ok(DetachedReadPrep::Eof);
     }
 
-    let (path, size, inode, backend) = {
+    let (path, size, inode, backend, seek_hint) = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         let file = state
@@ -3378,7 +3498,11 @@ fn prepare_detached_read_at(
             }
             _ => return Ok(DetachedReadPrep::Unsupported),
         };
-        (path, file.size, file.inode, backend)
+        // Sequential pread/mmap chunks must not walk the FAT from the
+        // beginning on every read. A positional read leaves f_pos alone.
+        let hint = (file.seek_cache_cluster >= 2 && file.seek_cache_offset <= offset)
+            .then_some((file.seek_cache_offset, file.seek_cache_cluster));
+        (path, file.size, file.inode, backend, hint)
     };
 
     if offset >= size {
@@ -3389,11 +3513,17 @@ fn prepare_detached_read_at(
     let exfat_plan = match &backend {
         DetachedReadBackend::ExFat(driver) => {
             let exfat = driver.lock_inner();
-            Some(exfat.get_file_read_plan_range(inode, size, offset, reserved, None))
+            Some(exfat.get_file_read_plan_range(inode, size, offset, reserved, seek_hint))
         }
         DetachedReadBackend::CoreFs(_) => None,
     };
 
+    let exfat_read_hint = exfat_plan.as_ref().and_then(|plan| {
+        (plan.hint_cluster >= 2).then_some(ExFatReadHint {
+            offset: plan.hint_offset,
+            cluster: plan.hint_cluster,
+        })
+    });
     Ok(DetachedReadPrep::Ready(DetachedRead {
         backend,
         exfat_plan,
@@ -3403,7 +3533,7 @@ fn prepare_detached_read_at(
         size,
         reserved,
         path,
-        exfat_read_hint: None,
+        exfat_read_hint,
     }))
 }
 
@@ -3871,6 +4001,14 @@ fn finish_exfat_append_flush(
 }
 
 fn flush_exfat_append_buffer(slot_id: FileDescriptor) -> Result<(), FsError> {
+    let writer = slot_writer(slot_id)?;
+    flush_exfat_append_locked(slot_id, &writer)
+}
+
+fn flush_exfat_append_locked(
+    slot_id: FileDescriptor,
+    _writer: &MutexGuard<'_, ()>,
+) -> Result<(), FsError> {
     let pending = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
@@ -3886,6 +4024,7 @@ fn flush_exfat_append_buffer(slot_id: FileDescriptor) -> Result<(), FsError> {
 fn prepare_exfat_append_buffer_write(
     slot_id: FileDescriptor,
     buf: &[u8],
+    writer: &MutexGuard<'_, ()>,
 ) -> Result<ExFatAppendBufferWrite, FsError> {
     if buf.is_empty() {
         return Ok(ExFatAppendBufferWrite::NotApplicable);
@@ -3937,7 +4076,7 @@ fn prepare_exfat_append_buffer_write(
     }
 
     if flush_after {
-        flush_exfat_append_buffer(slot_id)?;
+        flush_exfat_append_locked(slot_id, writer)?;
     }
     Ok(ExFatAppendBufferWrite::Buffered(buf.len()))
 }
@@ -3991,6 +4130,8 @@ fn maybe_flush_exfat_metadata_periodic() {
 /// Read bytes from an open file into `buf`. `slot_id` is the global open_files index.
 /// Returns the number of bytes read (0 at EOF).
 pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
     flush_exfat_append_buffer(slot_id)?;
     match prepare_detached_read(slot_id, buf.len())? {
         DetachedReadPrep::Eof => return Ok(0),
@@ -4210,6 +4351,8 @@ pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
 
 /// Read bytes from an open file at a fixed offset without changing its seek position.
 pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(result) = shm::io(slot_id, Some(offset), buf.as_mut_ptr(), buf.len(), false) { return result; }
     // read_at is the Linux-only positional/mmap read path (pread64, mmap fill).
     // A fresh reader (often a different process from the writer, e.g.
     // apt-extracttemplates after the http method wrote the .deb) must observe
@@ -4231,7 +4374,21 @@ pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<u
     }
     match prepare_detached_read_at(slot_id, offset, buf.len())? {
         DetachedReadPrep::Eof => Ok(0),
-        DetachedReadPrep::Ready(plan) => execute_detached_read(&plan, buf),
+        DetachedReadPrep::Ready(plan) => {
+            #[cfg(target_arch = "x86_64")]
+            let n = match &plan.exfat_plan {
+                Some(exfat) => exfat.read_at(plan.position, &mut buf[..plan.reserved])?,
+                None => execute_detached_read(&plan, buf)?,
+            };
+            #[cfg(not(target_arch = "x86_64"))]
+            let n = execute_detached_read(&plan, buf)?;
+            if n == plan.reserved {
+                if let Some(hint) = plan.exfat_read_hint {
+                    update_detached_read_hint(slot_id, &plan, hint);
+                }
+            }
+            Ok(n)
+        }
         DetachedReadPrep::Unsupported => Err(FsError::NotSupported),
     }
 }
@@ -4278,13 +4435,16 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<(), FsError> {
 }
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
+    let writer = slot_writer(slot_id)?;
     seek_append_handle_to_eof(slot_id)?;
-    match prepare_exfat_append_buffer_write(slot_id, buf)? {
+    match prepare_exfat_append_buffer_write(slot_id, buf, &writer)? {
         ExFatAppendBufferWrite::Buffered(buffered) => return Ok(buffered),
         ExFatAppendBufferWrite::NeedsFlush => {
-            flush_exfat_append_buffer(slot_id)?;
+            flush_exfat_append_locked(slot_id, &writer)?;
             if let ExFatAppendBufferWrite::Buffered(buffered) =
-                prepare_exfat_append_buffer_write(slot_id, buf)?
+                prepare_exfat_append_buffer_write(slot_id, buf, &writer)?
             {
                 return Ok(buffered);
             }
@@ -4300,6 +4460,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
         DetachedWritePrep::Unsupported => {}
     }
 
+    drop(writer);
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
@@ -4855,12 +5016,9 @@ fn add_virtual_root_entries_snapshot(add_dev: bool, add_mnt: bool, entries: &mut
 
 /// Read an entire file into a Vec<u8>.
 ///
-/// Phase 1 holds the VFS Mutex during lookup (directory traversal, may do
-/// disk I/O) and cluster-chain plan building (in-memory FAT cache).
-/// Phase 2 releases the lock and performs the actual data read.
-///
-/// Because the VFS uses a scheduler-integrated [`Mutex`] (not a spinlock),
-/// interrupts remain enabled even during Phase 1 disk I/O.
+/// exFAT directory traversal may read cold directory clusters and sleep
+/// on storage. Keep an Arc to the selected volume while looking up the
+/// path, so other filesystem operations can still acquire the VFS mutex.
 pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
     use crate::fs::exfat::ExFatReadPlan;
     use crate::fs::fat::FileReadPlan;
@@ -4904,10 +5062,12 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
                         .mounted_exfat
                         .iter()
                         .find(|(p, _)| *p == mount_path_owned)
-                        .map(|(_, fs)| fs)
+                        .map(|(_, fs)| Arc::clone(fs))
                         .ok_or(FsError::IoError)?;
+                    let relative_path = String::from(relative_path);
+                    drop(vfs);
                     let exfat = exfat.lock_inner();
-                    let r = resolve_exfat_path(&exfat, relative_path, true)?;
+                    let r = resolve_exfat_path(&exfat, &relative_path, true)?;
                     let inode = r.inode;
                     let file_type = r.file_type;
                     let size = r.size;
@@ -4941,11 +5101,12 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
         }
     }
 
-    // Phase 1: Under VFS lock — lookup + build read plan (no disk I/O)
+    // Select the root volume and build a bounded read plan.
     let plan = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        if let Some(exfat_drv) = state.exfat_fs.as_ref() {
+        if let Some(exfat_drv) = state.exfat_fs.as_ref().map(Arc::clone) {
+            drop(vfs);
             let exfat_guard = exfat_drv.lock_inner();
             let exfat = &*exfat_guard;
             let r = resolve_exfat_path(exfat, path, true)?;
@@ -4986,9 +5147,9 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
         } else {
             return Err(FsError::NotFound);
         }
-    }; // VFS lock dropped — interrupts re-enabled
+    };
 
-    // Phase 2: Without lock — perform disk I/O with interrupts enabled
+    // The volume and VFS locks have both been released.
     let result = match plan {
         ReadPlan::Fat(p) => p.execute(),
         ReadPlan::ExFat(p) => p.execute(),
@@ -5371,8 +5532,11 @@ pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, F
     }
     let new_pos = new_pos as u64;
 
-    file.position = new_pos;
-    file.readahead.reset(file.position);
+    if file.position != new_pos {
+        // Preserve the expected offset so the predictor sees the discontinuity.
+        file.readahead.reset(file.position);
+        file.position = new_pos;
+    }
     Ok(new_pos)
 }
 
@@ -5623,9 +5787,7 @@ pub fn fstat(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, u32), FsErr
     // mtime here: apt/dpkg call fstat constantly, and the old path-based mtime
     // lookup held the global VFS lock during disk I/O. Path stat/lstat still
     // returns filesystem mtimes; fstat reports the cheap open-file snapshot.
-    let mtime = 0;
-
-    Ok((ft, sz, pos, mtime))
+    Ok((ft, sz, pos, file.mtime))
 }
 
 /// Get the path associated with an open file descriptor.
@@ -5640,6 +5802,83 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
     Ok(file.path.clone())
 }
 
+static NEXT_COOKIE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+/// Identify the open file description, not its reusable slot or path.
+/// The cookie is shared by dup and fork and retired with the description.
+pub(crate) fn file_mapping_source(slot: FileDescriptor) -> Option<(alloc::string::String, u64)> {
+    let mut vfs = vfs_lock();
+    let file = vfs.as_mut()?.open_files.get_mut(slot as usize)?.as_mut()?;
+    if file.refcount == 0 { return None; }
+    if file.lock_cookie == 0 {
+        file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+    Some((file.path.clone(), file.lock_cookie))
+}
+
+/// Temporarily retain the same description when extending an existing
+/// mapping. Never reopen by path (it might designate a different file).
+pub(crate) fn pin_file_mapping(cookie: u64) -> Option<FileDescriptor> {
+    if cookie == 0 { return None; }
+    let mut vfs = vfs_lock();
+    for (i, slot) in vfs.as_mut()?.open_files.iter_mut().enumerate() {
+        let Some(file) = slot else { continue };
+        if file.refcount != 0 && file.lock_cookie == cookie {
+            file.refcount = file.refcount.checked_add(1)?;
+            return Some(i as FileDescriptor);
+        }
+    }
+    None
+}
+
+pub(crate) fn file_mapping_cookie(slot: FileDescriptor) -> Option<u64> {
+    let vfs = vfs_lock();
+    let file = vfs.as_ref()?.open_files.get(slot as usize)?.as_ref()?;
+    (file.refcount != 0 && file.lock_cookie != 0).then_some(file.lock_cookie)
+}
+
+/// Attempt one flock operation without sleeping while VFS is held.
+/// A blocked conversion drops the previous lock before waiting, allowing
+/// two readers to upgrade without deadlocking. Empty exFAT files have no
+/// start cluster yet, so use the normalized path for them as well.
+pub fn try_file_lock(
+    slot: FileDescriptor,
+    exclusive: Option<bool>,
+    cookie: &mut u64,
+) -> Result<bool, FsError> {
+    use core::sync::atomic::Ordering;
+    let mut vfs = vfs_lock();
+    let files = &mut vfs.as_mut().ok_or(FsError::IoError)?.open_files;
+    let index = slot as usize;
+    let file = files.get(index).and_then(Option::as_ref).ok_or(FsError::BadFd)?;
+    if file.refcount == 0 || (*cookie != 0 && file.lock_cookie != *cookie) {
+        return Err(FsError::BadFd);
+    }
+    if file.advisory_lock == exclusive {
+        return Ok(true);
+    }
+    let conflict = exclusive.is_some_and(|write| {
+        files.iter().enumerate().any(|(i, other)| {
+            let Some(other) = other else { return false };
+            i != index && other.refcount != 0 && file.fs_id == other.fs_id
+                && other.advisory_lock.is_some_and(|locked| locked || write)
+                && (file.path == other.path || (matches!(file.fs_id, 3 | 6)
+                    && file.path.eq_ignore_ascii_case(&other.path)))
+        })
+    });
+    let target = files[index].as_mut().ok_or(FsError::BadFd)?;
+    if conflict {
+        target.advisory_lock = None;
+        if target.lock_cookie == 0 {
+            target.lock_cookie = NEXT_COOKIE.fetch_add(1, Ordering::Relaxed);
+        }
+        *cookie = target.lock_cookie;
+    } else {
+        target.advisory_lock = exclusive;
+    }
+    Ok(!conflict)
+}
+
 /// Get the open-mode flags associated with a global VFS file descriptor.
 pub fn get_fd_flags(slot_id: FileDescriptor) -> Result<FileFlags, FsError> {
     let vfs = vfs_lock();
@@ -5650,6 +5889,62 @@ pub fn get_fd_flags(slot_id: FileDescriptor) -> Result<FileFlags, FsError> {
         .and_then(|e| e.as_ref())
         .ok_or(FsError::BadFd)?;
     Ok(file.flags)
+}
+
+/// Reserve a private stream on the root exFAT volume. Check for aliases by
+/// cluster as well as by name before granting exclusive use to the pager.
+/// The returned pin prevents delete, truncate or rename during page I/O.
+pub(crate) fn reserve_swap(
+    path: &str,
+    bytes: u64,
+    prepare: bool,
+) -> Result<crate::fs::exfat::SwapExtent, FsError> {
+    let vfs = vfs_lock();
+    let state = vfs.as_ref().ok_or(FsError::IoError)?;
+    if state.root_fs_type != Some(FsType::ExFat)
+        || find_submount(path, &state.mount_points).is_some()
+    {
+        return Err(FsError::NotSupported);
+    }
+    let driver = state.exfat_fs.clone().ok_or(FsError::IoError)?;
+    let mut fs = driver.lock_inner();
+    let (parent, name) = split_parent_name(path)?;
+    let (inode, kind, _) = fs.lookup(parent)?;
+    if kind != FileType::Directory {
+        return Err(FsError::NotADirectory);
+    }
+    let pc = crate::fs::exfat::decode_inode(inode).0;
+    let first = match fs.lookup_in_dir(pc, name) {
+        Ok((inode, FileType::Regular, size, false, uid, ..)) => {
+            let first = crate::fs::exfat::decode_inode(inode).0;
+            if !prepare && !fs.is_unwritten(first) {
+                // A normal swapon must never convert or resize a user file.
+                return Err(FsError::NotSupported);
+            }
+            if uid != 0 || (!prepare && size != bytes) {
+                return Err(FsError::PermissionDenied);
+            }
+            first
+        }
+        Ok(_) => return Err(FsError::PermissionDenied),
+        Err(FsError::NotFound) if prepare => {
+            fs.create_entry(pc, name, false, 0, 0, false)?;
+            0
+        }
+        Err(err) => return Err(err),
+    };
+    if state.open_files.iter().flatten().any(|f| {
+        f.fs_id == 3 && (f.path.eq_ignore_ascii_case(path)
+            || (first >= 2 && crate::fs::exfat::decode_inode(f.inode).0 == first))
+    }) {
+        return Err(FsError::PermissionDenied);
+    }
+    // The exFAT mutex serializes open/rename/delete against installing
+    // the pin. No reason to block unrelated filesystems during allocation
+    // or the two persistence barriers.
+    SWAP_RESERVATION.fetch_add(1, Ordering::Release);
+    drop(vfs);
+    fs.reserve_swap(Arc::clone(&driver), pc, name, bytes)
 }
 
 /// Truncate a file to zero length.
@@ -5764,6 +6059,11 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
 
 /// Resize an open file description.
 pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsError> {
+    #[cfg(target_arch = "x86_64")]
+    if let Some((obj, flags)) = shm::get(slot_id) {
+        if !flags.write { return Err(FsError::PermissionDenied); }
+        return if new_size == obj.size { Ok(()) } else { Err(FsError::NotSupported) };
+    }
     // Flush EVERY open writer for this path (not just this fd) before touching
     // the chain, so no stale append buffer later writes into freed clusters.
     // sync_open_exfat_path locks the VFS internally, so fetch the path first.
@@ -6085,7 +6385,10 @@ pub fn fdatasync(slot_id: FileDescriptor) -> Result<(), FsError> {
 }
 
 fn sync_file(slot_id: FileDescriptor, flush_hardware: bool) -> Result<(), FsError> {
-    flush_exfat_append_buffer(slot_id)?;
+    #[cfg(target_arch = "x86_64")]
+    if shm::get(slot_id).is_some() { return Ok(()); }
+    let writer = slot_writer(slot_id)?;
+    flush_exfat_append_locked(slot_id, &writer)?;
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut exfat_commit: Option<DetachedExFatCommit> = None;
     let mut corefs_to_flush: Option<Arc<crate::fs::corefs::CoreFsDriver>> = None;
@@ -6135,7 +6438,7 @@ fn sync_file(slot_id: FileDescriptor, flush_hardware: bool) -> Result<(), FsErro
 
 fn sync_all_inner(flush_hardware: bool) {
     let mut disks_to_flush: Vec<u8> = Vec::new();
-    let mut exfat_commits: Vec<(usize, DetachedExFatCommit)> = Vec::new();
+    let mut pending_slots = Vec::new();
     let mut exfat_drivers: Vec<Arc<ExFatFsDriver>> = Vec::new();
     let mut corefs_drivers: Vec<Arc<crate::fs::corefs::CoreFsDriver>> = Vec::new();
     {
@@ -6143,16 +6446,12 @@ fn sync_all_inner(flush_hardware: bool) {
         let Some(state) = vfs.as_mut() else {
             return;
         };
-        for idx in 0..state.open_files.len() {
-            let needs_commit = state
-                .open_files
-                .get(idx)
-                .and_then(|e| e.as_ref())
-                .map(|file| (file.fs_id == 3 || file.fs_id == 6) && file.entry_dirty)
-                .unwrap_or(false);
-            if needs_commit {
-                if let Ok(Some(commit)) = snapshot_open_exfat_commit(state, idx, false) {
-                    exfat_commits.push((idx, commit));
+        for (idx, slot) in state.open_files.iter().enumerate() {
+            if let Some(file) = slot {
+                if matches!(file.fs_id, 3 | 6)
+                    && (file.entry_dirty || (flush_hardware && !file.append_buffer.is_empty()))
+                {
+                    pending_slots.push(idx);
                 }
             }
         }
@@ -6170,12 +6469,31 @@ fn sync_all_inner(flush_hardware: bool) {
         }
     }
 
-    for (idx, commit) in &exfat_commits {
-        if let Ok(disk_id) = finish_detached_exfat_commit(commit) {
+    // A snapshot taken above could be stale by the time another CPU
+    // completes close or a larger write. Capture it only after admission.
+    for idx in pending_slots {
+        let writer = SLOT_WRITERS[idx].lock();
+        if flush_hardware && flush_exfat_append_locked(idx as u32, &writer).is_err() {
+            continue;
+        }
+        let commit = {
+            let vfs = vfs_lock();
+            let Some(state) = vfs.as_ref() else { return };
+            let Some(Some(file)) = state.open_files.get(idx) else { continue };
+            // Never publish the buffered end of file before its data.
+            if !file.entry_dirty || !file.append_buffer.is_empty() {
+                continue;
+            }
+            let Ok(Some(commit)) = snapshot_open_exfat_commit(state, idx, false) else {
+                continue;
+            };
+            commit
+        };
+        if let Ok(disk_id) = finish_detached_exfat_commit(&commit) {
             queue_disk_flush(&mut disks_to_flush, disk_id);
             let mut vfs = vfs_lock();
             if let Some(state) = vfs.as_mut() {
-                mark_detached_exfat_commit_clean(state, *idx, commit);
+                mark_detached_exfat_commit_clean(state, idx, &commit);
             }
         }
     }
@@ -6221,47 +6539,10 @@ pub extern "C" fn writeback_daemon() {
 
         cycle = cycle.wrapping_add(1);
         let flush_hardware = cycle % HARDWARE_FLUSH_EVERY == 0;
-        if flush_hardware {
-            flush_idle_append_buffers();
-        }
         sync_all_inner(flush_hardware);
     }
 }
 
-/// Write out append buffers that are still pending on open files. Called from
-/// the writeback daemon on its hardware-flush cycle so a long-lived fd with a
-/// small buffered tail (e.g. a log file) cannot hold data in RAM forever.
-/// Active high-throughput writers self-flush at EXFAT_APPEND_BUFFER_MAX long
-/// before this fires, so batching is not hurt.
-fn flush_idle_append_buffers() {
-    let slots: Vec<usize> = {
-        let vfs = vfs_lock();
-        let Some(state) = vfs.as_ref() else {
-            return;
-        };
-        state
-            .open_files
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, entry)| {
-                let file = entry.as_ref()?;
-                if (file.fs_id == 3 || file.fs_id == 6) && !file.append_buffer.is_empty() {
-                    Some(idx)
-                } else {
-                    None
-                }
-            })
-            .collect()
-    };
-    for slot in slots {
-        let _ = flush_exfat_append_buffer(slot as FileDescriptor);
-    }
-}
-
-/// Flush filesystem metadata and write-back data without forcing the drive's
-/// hardware cache. This is used for LXE Linux sync-style syscalls where doing
-/// an AHCI FLUSH CACHE EXT for every package-manager durability point stalls
-/// the whole guest much harder than Linux's block layer normally would.
 pub fn sync_all_data_only() {
     sync_all_inner(false);
 }
@@ -7086,6 +7367,7 @@ fn fuse_open_entry(
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if flags.append { attr.size } else { 0 };
     let file = OpenFile {
+        mtime: 0,
         fd: slot_id,
         path: String::from(full_path),
         file_type: crate::fs::fuse::attr_kind_to_file_type(attr.kind),
@@ -7101,6 +7383,10 @@ fn fuse_open_entry(
         entry_dirty: false,
         append_buffer_offset: 0,
         append_buffer: Vec::new(),
+        advisory_lock: None,
+        lock_cookie: 0,
+        #[cfg(target_arch = "x86_64")]
+        shm: None,
         readahead: ReadAheadState::new(position),
     };
     state.open_files[slot_id as usize] = Some(file);

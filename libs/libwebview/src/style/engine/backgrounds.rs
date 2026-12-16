@@ -1,10 +1,16 @@
 // Background image parsing (litehtml-inspired)
 // ---------------------------------------------------------------------------
 
-fn extract_css_url_function(s: &str) -> Option<String> {
-    let lower = s.to_ascii_lowercase();
-    let start = lower.find("url(")?;
-    let mut i = start + 4;
+/// Return the URL and the unconsumed portion containing any image-set descriptors.
+fn css_image_url_and_tail(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim();
+    if let Some(quote @ ('"' | '\'')) = s.chars().next() {
+        return s[1..].split_once(quote);
+    }
+    if !s.get(..4)?.eq_ignore_ascii_case("url(") {
+        return None;
+    }
+    let mut i = 4;
     let bytes = s.as_bytes();
     let mut quote: Option<u8> = None;
     let mut depth: i32 = 1;
@@ -27,13 +33,62 @@ fn extract_css_url_function(s: &str) -> Option<String> {
         } else if b == b')' {
             depth -= 1;
             if depth == 0 {
-                let inner = s[start + 4..i].trim();
-                return Some(String::from(inner.trim_matches('"').trim_matches('\'')));
+                let inner = s[4..i].trim();
+                return Some((inner.trim_matches('"').trim_matches('\''), &s[i + 1..]));
             }
         }
         i += 1;
     }
     None
+}
+
+fn css_image_density(s: &str) -> Option<i32> {
+    use crate::dom::{parse_density_score, supports_image_mime};
+
+    let mut density = None;
+    for descriptor in s.split_ascii_whitespace() {
+        if let Some(mime) = descriptor
+            .strip_prefix("type(")
+            .and_then(|d| d.strip_suffix(')'))
+        {
+            if !supports_image_mime(mime.trim_matches(['"', '\''])) {
+                return None;
+            }
+            continue;
+        }
+        if density.is_some() {
+            return None;
+        }
+        let d = if let Some(n) = descriptor.strip_suffix("dpi") {
+            parse_density_score(n)? / 96
+        } else if let Some(n) = descriptor.strip_suffix("dpcm") {
+            (parse_density_score(n)? as i64 * 254 / 9600) as i32
+        } else {
+            parse_density_score(
+                descriptor
+                    .strip_suffix("dppx")
+                    .or_else(|| descriptor.strip_suffix('x'))?,
+            )?
+        };
+        density = Some(d.max(1));
+    }
+    Some(density.unwrap_or(1000))
+}
+
+fn css_image_set(s: &str) -> Option<String> {
+    let (_, values) = s.strip_suffix(')')?.split_once('(')?;
+    split_comma_respecting_parens(values)
+        .into_iter()
+        .filter_map(|candidate| {
+            let (url, tail) = css_image_url_and_tail(candidate)?;
+            let d = css_image_density(&tail.to_ascii_lowercase())?;
+            // A declared MIME type determines support. If absent, prefer
+            // recognized extensions but keep a URL for unknown server formats.
+            let unsupported = !crate::dom::supports_image_url(url);
+            Some(((unsupported, crate::dom::density_rank(d)), url))
+        })
+        .min_by_key(|&(rank, _)| rank)
+        .map(|(_, url)| String::from(url))
 }
 
 /// Parse `background-image` value: `url(...)`, `image-set(...)`, or CSS gradients.
@@ -43,11 +98,12 @@ fn parse_background_image_val(s: &str) -> Option<BackgroundImageVal> {
     if lower == "none" {
         return Some(BackgroundImageVal::None);
     }
-    if lower.starts_with("url(")
-        || lower.starts_with("image-set(")
-        || lower.starts_with("-webkit-image-set(")
-    {
-        return extract_css_url_function(trimmed).map(BackgroundImageVal::Url);
+    if lower.starts_with("url(") {
+        return css_image_url_and_tail(trimmed)
+            .map(|(url, _)| BackgroundImageVal::Url(String::from(url)));
+    }
+    if lower.starts_with("image-set(") || lower.starts_with("-webkit-image-set(") {
+        return css_image_set(trimmed).map(BackgroundImageVal::Url);
     }
     if lower.starts_with("linear-gradient(") && lower.ends_with(')') {
         let inner = &lower["linear-gradient(".len()..lower.len() - 1];
@@ -469,8 +525,25 @@ fn split_comma_respecting_parens(s: &str) -> Vec<&str> {
     let bytes = s.as_bytes();
     let mut start = 0;
     let mut depth: u32 = 0;
+    let mut quote = None;
+    let mut escaped = false;
     for i in 0..bytes.len() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if bytes[i] == q {
+                quote = None;
+            }
+            continue;
+        }
         match bytes[i] {
+            b'"' | b'\'' => quote = Some(bytes[i]),
             b'(' => depth += 1,
             b')' => {
                 if depth > 0 {
@@ -825,6 +898,27 @@ mod declaration_tests {
             parsed,
             Some(BackgroundImageVal::Url(ref src)) if src == "/Images/HeroLarge.PNG"
         ));
+    }
+
+    #[test]
+    fn background_set_matches_dpr_and_supported_formats() {
+        for (css, expected) in [
+            (
+                r#"image-set(url("hi.png") 2x, url("normal.png") 1x)"#,
+                "normal.png",
+            ),
+            (
+                r#"-webkit-image-set("hi.png" 2dppx, "P,ic.png" 96dpi)"#,
+                "P,ic.png",
+            ),
+            (
+                r#"image-set("hi.png" type("image/avif"), url(alt.png) 2x)"#,
+                "alt.png",
+            ),
+            (r#"image-set("hero.avif" 1x, "alt.jpg" 2x)"#, "alt.jpg"),
+        ] {
+            assert_eq!(css_image_set(css).as_deref(), Some(expected));
+        }
     }
 
     #[test]

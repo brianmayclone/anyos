@@ -19,6 +19,86 @@ state through the scheduler fork snapshot.
 Normal anyOS `spawn` is unchanged. The Linux path is explicit so native apps do
 not accidentally enter Linux syscall semantics.
 
+## Fork and shared memory on x86-64
+
+Fork normally shares private user frames until the first write. A child
+gets its own page tables. The kernel preserves read-only text permissions
+and shares the contents of writable private pages using copy-on-write.
+When only one reference remains, a write can reuse the existing frame.
+
+`MAP_SHARED` anonymous pages are allocated when mapped, including pages
+that no process has touched yet. A fork keeps the same backing pages in the
+parent and child. Shared file mappings also inherit the write-back path
+and file offsets. Removing part of a mapping cuts the corresponding hole
+out of that process's write-back metadata. The metadata expires when the
+address space is destroyed, even if its root frame is reused immediately.
+
+These guarantees cover inherited resident mappings. Separate `mmap` calls
+on the same file still get separate buffers. Write-back tracks dirty bits
+per address space. A process that modified a mapping should use `msync`
+before a forced exit. Moving a mapping through the copying `mremap` path
+does not preserve shared backing.
+
+## Linux thread teardown and demand faults
+
+`exit_group` and `execve` choose a single owner for teardown under the
+scheduler lock. A sibling finishes pending kernel work, including any
+borrowed I/O buffer, and exits before returning to user code. The reaper
+waits for the final switch away from the old address space before freeing
+its page tables. This can delay cleanup while a device completes an I/O.
+
+On x86-64, a CPU must clear each newly allocated paging structure through
+the kernel's direct map before setting the parent entry's present bit.
+Hardware walkers on other CPUs can read that entry even while the kernel
+holds its page-table lock. Demand faults check and install a missing leaf
+under the same lock as fork and unmap. A reserved-bit fault reports the
+faulting address and a snapshot of all four paging levels.
+
+## Repeated positional reads on exFAT
+
+Large `pread` and file-mapping reads can reuse clean data from a repeated
+contiguous disk extent. The first read records its key. A repeat can fill
+64 KiB cache lines. The cache uses ordinary RAM frames, grows only when
+needed and skips small machines with less than 2 GiB of managed RAM.
+The limit is one eighth of managed RAM, rounded down in 64 MiB steps and
+capped at 512 MiB. Allocation stops below 256 MiB of free normal memory.
+Below 96 MiB the physical allocator starts reclaiming unpinned cache lines.
+
+Buffered and direct writes invalidate overlapping lines. An in-progress
+reader pins its data, and a fill racing a write cannot publish stale bytes.
+The cache bypasses zero-filled exFAT streams and direct swap transfers.
+It holds clean bytes only. File write-back and durability still use the
+normal filesystem paths.
+
+## Memory regression checks
+
+The compatibility runner stages the test binaries in `/opt` inside LXE.
+Use a disposable guest. The stress variant runs 60 forks in groups of up
+to 32 children, checks page contents and prints elapsed times. Compare
+runs with the same virtual CPU count, memory size and acceleration mode.
+
+```sh
+lxe run /opt/cow
+lxe run /opt/readcache
+lxe run /opt/sched stress
+lxe run /opt/exitgroup
+lxe run /opt/exitgroup extra
+lxe run /opt/ptwalk 1024
+```
+
+The expected completion markers are `FORK_SHARED_OK`, `COW_OK`,
+`READCACHE_OK`, `SCHED_DONE`, `EXIT_GROUP_OK`, `EXIT_GROUP_EXTRA_OK` and
+`PT_WALK_OK`. The extra cases cover a busy loop, a pipe read, a futex,
+sleep, write-back and self-exec. For the page-table race, use KVM with
+at least four virtual CPUs. Each round starts four threads' first reads
+and writes in 32 freshly mapped 2 MiB spans after recycling nonzero RAM.
+This tests concurrent page faults. Linux `mprotect` still accepts the
+requested permission change without enforcing it.
+
+The host command
+`python3 tests/compat/run.py --tcg --swap-recovery` additionally checks
+native SHM inheritance and swap under memory pressure across a reboot.
+
 ## Syscall Entry and Dispatch
 
 x86_64 `SYSCALL` still enters the common kernel syscall path. In

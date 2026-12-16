@@ -7,14 +7,14 @@
 //! Uses MMIO registers (BAR2) for control, and descriptor rings for DMA.
 //! Supports basic TX/RX with interrupt-driven receive.
 
+use super::rtl_ring::{Rings, RX_BUF_SIZE};
 use crate::drivers::pci::PciDevice;
-use crate::memory::address::{PhysAddr, VirtAddr};
-use crate::memory::{physical, virtual_mem};
+use crate::memory::address::PhysAddr;
+use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
-use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 // ── MMIO Register Offsets ───────────────────────────────────────────────────
 
@@ -49,55 +49,16 @@ const INT_TOK: u16 = 1 << 2; // TX OK
 const INT_LINK_CHG: u16 = 1 << 5; // Link Change
 const INT_RDU: u16 = 1 << 4; // RX Descriptor Unavailable
 
-// TX descriptor command bits
-const TX_OWN: u32 = 1 << 31; // Owned by hardware
-const TX_EOR: u32 = 1 << 30; // End Of Ring
-const TX_FS: u32 = 1 << 29; // First Segment
-const TX_LS: u32 = 1 << 28; // Last Segment
-
-// RX descriptor status bits
-const RX_OWN: u32 = 1 << 31; // Owned by hardware
-const RX_EOR: u32 = 1 << 30; // End Of Ring
-
-// PHY status bits
 const PHY_LINK_STATUS: u32 = 1 << 1;
-
-// ── Descriptor Rings ────────────────────────────────────────────────────────
-
-const NUM_RX_DESC: usize = 256;
-const NUM_TX_DESC: usize = 256;
-const RX_BUF_SIZE: usize = 2048;
-
-/// RTL8168 RX/TX descriptor (16 bytes each).
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RtlDescriptor {
-    opts1: u32,   // OWN, EOR, FS, LS, length
-    opts2: u32,   // VLAN, checksum offload
-    addr_lo: u32, // Buffer physical address (low)
-    addr_hi: u32, // Buffer physical address (high)
-}
-
-// ── Driver State ────────────────────────────────────────────────────────────
+const DRIVER_NAME: &str = "Realtek RTL8168";
 
 struct Rtl8168 {
     mmio_base: u64,
     mac: [u8; 6],
-    rx_descs_phys: u64,
-    rx_descs_virt: u64,
-    rx_bufs_phys: [u64; NUM_RX_DESC],
-    rx_tail: u16,
-    tx_descs_phys: u64,
-    tx_descs_virt: u64,
-    tx_bufs_phys: [u64; NUM_TX_DESC],
-    tx_bufs_virt: [u64; NUM_TX_DESC],
-    tx_tail: u16,
-    rx_queue: VecDeque<Vec<u8>>,
-    irq: u8,
-    rx_packets: u64,
-    tx_packets: u64,
+    rings: Rings,
 }
 
+static IRQ_MMIO: AtomicU64 = AtomicU64::new(0);
 static RTL_STATE: Spinlock<Option<Rtl8168>> = Spinlock::new(None);
 
 // ── MMIO Helpers ────────────────────────────────────────────────────────────
@@ -144,7 +105,14 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         return false;
     }
 
-    // Enable bus mastering + memory space
+    if RTL_STATE.lock().is_some() {
+        return false;
+    }
+    let Some(rings) = Rings::allocate() else {
+        crate::serial_println!("  RTL8168: insufficient DMA memory");
+        return false;
+    };
+
     let cmd = crate::drivers::pci::pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
     crate::drivers::pci::pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x07);
 
@@ -199,53 +167,17 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         // Set TX max packet size (in units of 128 bytes, so 0x3B = 7552 bytes)
         mmio_write8(mmio_virt, REG_MTPS, 0x3B);
 
-        // Allocate RX descriptor ring
-        let rx_ring_frame = physical::alloc_frame().expect("RTL8168: RX ring alloc");
-        let rx_descs_phys = rx_ring_frame.as_u64();
-        let rx_descs_virt = rx_descs_phys; // identity-mapped
-        core::ptr::write_bytes(rx_descs_virt as *mut u8, 0, 4096);
-
-        // Allocate RX buffers
-        let mut rx_bufs_phys = [0u64; NUM_RX_DESC];
-        for i in 0..NUM_RX_DESC {
-            let frame = physical::alloc_frame().expect("RTL8168: RX buf alloc");
-            rx_bufs_phys[i] = frame.as_u64();
-
-            let desc = (rx_descs_virt + (i * 16) as u64) as *mut RtlDescriptor;
-            let is_last = i == NUM_RX_DESC - 1;
-            (*desc).opts1 = RX_OWN | if is_last { RX_EOR } else { 0 } | (RX_BUF_SIZE as u32);
-            (*desc).opts2 = 0;
-            (*desc).addr_lo = rx_bufs_phys[i] as u32;
-            (*desc).addr_hi = (rx_bufs_phys[i] >> 32) as u32;
+        // A live DMA ring must never be replaced while its device is armed.
+        let mut state = RTL_STATE.lock();
+        if state.is_some() {
+            return false;
         }
-
-        // Allocate TX descriptor ring
-        let tx_ring_frame = physical::alloc_frame().expect("RTL8168: TX ring alloc");
-        let tx_descs_phys = tx_ring_frame.as_u64();
-        let tx_descs_virt = tx_descs_phys;
-        core::ptr::write_bytes(tx_descs_virt as *mut u8, 0, 4096);
-
-        // Allocate TX buffers
-        let mut tx_bufs_phys = [0u64; NUM_TX_DESC];
-        let mut tx_bufs_virt = [0u64; NUM_TX_DESC];
-        for i in 0..NUM_TX_DESC {
-            let frame = physical::alloc_frame().expect("RTL8168: TX buf alloc");
-            tx_bufs_phys[i] = frame.as_u64();
-            tx_bufs_virt[i] = frame.as_u64(); // identity-mapped
-
-            let desc = (tx_descs_virt + (i * 16) as u64) as *mut RtlDescriptor;
-            let is_last = i == NUM_TX_DESC - 1;
-            (*desc).opts1 = if is_last { TX_EOR } else { 0 }; // OWN=0 (host owns)
-            (*desc).opts2 = 0;
-            (*desc).addr_lo = tx_bufs_phys[i] as u32;
-            (*desc).addr_hi = (tx_bufs_phys[i] >> 32) as u32;
-        }
-
+        let (rx_phys, tx_phys) = rings.bases();
         // Program descriptor ring addresses
-        mmio_write32(mmio_virt, REG_RDSAR_LO, rx_descs_phys as u32);
-        mmio_write32(mmio_virt, REG_RDSAR_HI, (rx_descs_phys >> 32) as u32);
-        mmio_write32(mmio_virt, REG_TNPDS_LO, tx_descs_phys as u32);
-        mmio_write32(mmio_virt, REG_TNPDS_HI, (tx_descs_phys >> 32) as u32);
+        mmio_write32(mmio_virt, REG_RDSAR_LO, rx_phys as u32);
+        mmio_write32(mmio_virt, REG_RDSAR_HI, (rx_phys >> 32) as u32);
+        mmio_write32(mmio_virt, REG_TNPDS_LO, tx_phys as u32);
+        mmio_write32(mmio_virt, REG_TNPDS_HI, (tx_phys >> 32) as u32);
 
         // RX config: accept broadcast, accept physical match, no wrap
         mmio_write32(mmio_virt, REG_RX_CONFIG, 0x0000_E70F);
@@ -270,25 +202,14 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
         mmio_write8(mmio_virt, REG_9346CR, 0x00);
 
         // Store state
-        *RTL_STATE.lock() = Some(Rtl8168 {
+        *state = Some(Rtl8168 {
             mmio_base: mmio_virt,
             mac,
-            rx_descs_phys,
-            rx_descs_virt,
-            rx_bufs_phys,
-            rx_tail: 0,
-            tx_descs_phys,
-            tx_descs_virt,
-            tx_bufs_phys,
-            tx_bufs_virt,
-            tx_tail: 0,
-            rx_queue: VecDeque::new(),
-            irq,
-            rx_packets: 0,
-            tx_packets: 0,
+            rings,
         });
+        IRQ_MMIO.store(mmio_virt, Ordering::Release);
+        drop(state);
 
-        // Register IRQ handler
         if irq > 0 && irq < 32 {
             crate::arch::x86::irq::register_irq(irq, rtl_irq_handler);
             if crate::arch::x86::apic::is_initialized() {
@@ -312,131 +233,47 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
 // ── TX ──────────────────────────────────────────────────────────────────────
 
 fn transmit(data: &[u8]) -> bool {
-    if data.len() > 1536 || data.is_empty() {
-        return false;
-    }
     let mut state = RTL_STATE.lock();
-    let rtl = match state.as_mut() {
-        Some(r) => r,
-        None => return false,
+    let Some(rtl) = state.as_mut() else {
+        return false;
     };
-
-    let idx = rtl.tx_tail as usize;
-    let desc = unsafe { &mut *((rtl.tx_descs_virt + (idx * 16) as u64) as *mut RtlDescriptor) };
-
-    // Check OWN bit — if set, hardware still owns this descriptor
-    if desc.opts1 & TX_OWN != 0 {
+    if !rtl.rings.transmit(data) {
         return false;
     }
-
-    // Copy data to TX buffer
-    let dst = rtl.tx_bufs_virt[idx] as *mut u8;
-    unsafe {
-        core::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
-    }
-
-    // Set descriptor
-    let is_last = idx == NUM_TX_DESC - 1;
-    desc.opts1 = TX_OWN | TX_FS | TX_LS | if is_last { TX_EOR } else { 0 } | (data.len() as u32);
-    desc.opts2 = 0;
-
-    rtl.tx_tail = ((idx + 1) % NUM_TX_DESC) as u16;
-    rtl.tx_packets += 1;
-
-    // Notify hardware
-    unsafe {
-        mmio_write8(rtl.mmio_base, REG_TPPOLL, 0x40);
-    } // NPQ poll
-
+    unsafe { mmio_write8(rtl.mmio_base, REG_TPPOLL, 0x40) };
     true
 }
 
-// ── RX ──────────────────────────────────────────────────────────────────────
-
-fn process_rx(rtl: &mut Rtl8168) {
-    for _ in 0..NUM_RX_DESC {
-        let idx = rtl.rx_tail as usize;
-        let desc = unsafe { &mut *((rtl.rx_descs_virt + (idx * 16) as u64) as *mut RtlDescriptor) };
-
-        if desc.opts1 & RX_OWN != 0 {
-            break;
-        } // Hardware still owns it
-
-        let len = (desc.opts1 & 0x3FFF) as usize;
-        if len > 0 && len <= RX_BUF_SIZE {
-            let src = rtl.rx_bufs_phys[idx] as *const u8;
-            let mut pkt = vec![0u8; len];
-            unsafe {
-                core::ptr::copy_nonoverlapping(src, pkt.as_mut_ptr(), len);
-            }
-            if rtl.rx_queue.len() < 1024 {
-                rtl.rx_queue.push_back(pkt);
-            }
-            rtl.rx_packets += 1;
-        }
-
-        // Return descriptor to hardware
-        let is_last = idx == NUM_RX_DESC - 1;
-        desc.opts1 = RX_OWN | if is_last { RX_EOR } else { 0 } | (RX_BUF_SIZE as u32);
-
-        rtl.rx_tail = ((idx + 1) % NUM_RX_DESC) as u16;
-    }
-}
-
-pub fn recv_packet() -> Option<Vec<u8>> {
-    RTL_STATE.lock().as_mut()?.rx_queue.pop_front()
-}
-
-pub fn poll_rx() {
-    if let Some(rtl) = RTL_STATE.lock().as_mut() {
-        process_rx(rtl);
-    }
-}
-
-// ── IRQ Handler ─────────────────────────────────────────────────────────────
-
 fn rtl_irq_handler(_irq: u8) {
-    if let Some(rtl) = RTL_STATE
-        .try_lock()
-        .and_then(|mut g| if g.is_some() { Some(g) } else { None })
-    {
-        // We need to use try_lock properly
-        drop(rtl);
+    // Acknowledge the shared IRQ without acquiring the NIC lock. Only the
+    // selected interface may deliver frames, in the same order as polling.
+    let base = IRQ_MMIO.load(Ordering::Acquire);
+    if base == 0 {
+        return;
     }
-
-    if let Some(mut guard) = RTL_STATE.try_lock() {
-        if let Some(rtl) = guard.as_mut() {
-            let isr = unsafe { mmio_read16(rtl.mmio_base, REG_ISR) };
-            if isr == 0 {
-                return;
-            }
-            // Acknowledge all interrupts
-            unsafe {
-                mmio_write16(rtl.mmio_base, REG_ISR, isr);
-            }
-
-            if isr & (INT_ROK | INT_RDU) != 0 {
-                process_rx(rtl);
-            }
-        }
+    let status = unsafe { mmio_read16(base, REG_ISR) };
+    if status == 0 || status == u16::MAX {
+        return;
     }
-
-    // Route packets to network stack
-    while let Some(pkt) = recv_packet() {
-        crate::net::ethernet::handle_frame(&pkt);
+    unsafe { mmio_write16(base, REG_ISR, status) };
+    if status & (INT_ROK | INT_RDU) as u16 != 0 && super::is_primary_driver(DRIVER_NAME) {
+        crate::net::poll_primary_rx();
     }
 }
-
-// ── NetworkDriver trait ─────────────────────────────────────────────────────
 
 pub struct Rtl8168Driver;
 
 impl super::NetworkDriver for Rtl8168Driver {
     fn name(&self) -> &str {
-        "Realtek RTL8168"
+        DRIVER_NAME
     }
     fn transmit(&mut self, data: &[u8]) -> bool {
         transmit(data)
+    }
+    fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
+        if let Some(rtl) = RTL_STATE.lock().as_mut() {
+            rtl.rings.poll(out);
+        }
     }
     fn get_mac(&self) -> [u8; 6] {
         RTL_STATE.lock().as_ref().map(|r| r.mac).unwrap_or([0; 6])

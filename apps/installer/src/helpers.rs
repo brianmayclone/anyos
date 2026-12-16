@@ -107,11 +107,10 @@ pub fn format_size(sectors: u64) -> String {
 
 /// Check if the system was booted via UEFI (boot_mode == 1).
 pub fn is_uefi_boot() -> bool {
-    // sysinfo cmd=2 (CPU info) returns boot_mode at offset 72
-    let mut buf = [0u8; 128];
-    sys::sysinfo(2, &mut buf);
-    let boot_mode = u32::from_le_bytes([buf[72], buf[73], buf[74], buf[75]]);
-    boot_mode == 1
+    // The base hardware record contains the boot mode at offset 72.
+    let mut buf = [0u8; 96];
+    sys::sysinfo(4, &mut buf) == buf.len() as u32
+        && u32::from_le_bytes([buf[72], buf[73], buf[74], buf[75]]) == 1
 }
 
 /// Try to detect an existing operating system on a disk by reading sector 0.

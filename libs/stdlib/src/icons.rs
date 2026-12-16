@@ -33,6 +33,14 @@ rs|/Applications/anyOS Code.app|/System/media/icons/code.ico\n\
 py|/Applications/anyOS Code.app|/System/media/icons/code.ico\n\
 js|/Applications/anyOS Code.app|/System/media/icons/code.ico\n\
 mjv|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+mpg|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+mpeg|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+mp4|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+m4v|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+mov|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+h264|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+h265|/Applications/Video Player.app|/System/media/icons/video.ico\n\
+hevc|/Applications/Video Player.app|/System/media/icons/video.ico\n\
 png|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 jpg|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 jpeg|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\

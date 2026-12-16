@@ -738,6 +738,14 @@ pub fn compositor_channel() -> (u32, u32) {
     (st.channel_id, st.sub_id)
 }
 
+/// Resolve an existing tray client's inbox without registering another
+/// subscription or replacing the compositor's event route for this thread.
+pub fn tray_reply_channel() -> u32 {
+    let (name, len) = make_compositor_reply_channel_name(crate::process::getpid());
+    let channel = core::str::from_utf8(&name[..len as usize]).unwrap_or("");
+    crate::ipc::evt_chan_create(channel)
+}
+
 /// Get the compositor reply channel ID and subscription ID.
 pub fn compositor_reply_channel() -> (u32, u32) {
     if !ensure_init() {

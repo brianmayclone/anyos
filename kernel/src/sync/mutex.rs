@@ -21,7 +21,8 @@ use core::ops::{Deref, DerefMut};
 /// events are processed normally even during long-held locks (e.g. VFS
 /// disk I/O).
 pub struct Mutex<T> {
-    inner: Spinlock<bool>,
+    // Track the thread (not the CPU). A holder can migrate between retries.
+    inner: Spinlock<Option<u32>>,
     data: UnsafeCell<T>,
 }
 
@@ -40,7 +41,7 @@ impl<T> Mutex<T> {
     /// Create a new unlocked mutex wrapping the given data.
     pub const fn new(data: T) -> Self {
         Mutex {
-            inner: Spinlock::new(false),
+            inner: Spinlock::new(None),
             data: UnsafeCell::new(data),
         }
     }
@@ -51,8 +52,8 @@ impl<T> Mutex<T> {
         loop {
             {
                 let mut locked = self.inner.lock();
-                if !*locked {
-                    *locked = true;
+                if locked.is_none() {
+                    *locked = Some(crate::task::scheduler::debug_current_tid());
                     return MutexGuard { mutex: self };
                 }
             } // Spinlock released — interrupts re-enabled
@@ -67,9 +68,9 @@ impl<T> Mutex<T> {
     /// held. Never blocks or yields. Safe to call from any context including
     /// panic handlers where yielding is not possible.
     pub fn try_lock(&self) -> Option<MutexGuard<T>> {
-        let mut locked = self.inner.lock();
-        if !*locked {
-            *locked = true;
+        let mut locked = self.inner.try_lock()?;
+        if locked.is_none() {
+            *locked = Some(crate::task::scheduler::debug_current_tid());
             Some(MutexGuard { mutex: self })
         } else {
             None
@@ -78,7 +79,12 @@ impl<T> Mutex<T> {
 
     /// Check if this mutex is currently held (by any thread).
     pub fn is_locked(&self) -> bool {
-        *self.inner.lock()
+        self.inner.lock().is_some()
+    }
+
+    /// Fault recovery cannot wait for the lock or release another thread's guard.
+    pub fn is_owned_by_thread(&self, tid: u32) -> bool {
+        tid != 0 && self.inner.try_lock().is_some_and(|owner| *owner == Some(tid))
     }
 
     /// Force-release the mutex unconditionally.
@@ -92,7 +98,7 @@ impl<T> Mutex<T> {
         // the inner spinlock is held for microseconds), skip: the lock will be
         // released by its holder momentarily anyway.
         if let Some(mut locked) = self.inner.try_lock() {
-            *locked = false;
+            *locked = None;
         }
     }
 }
@@ -113,6 +119,6 @@ impl<'a, T> DerefMut for MutexGuard<'a, T> {
 impl<'a, T> Drop for MutexGuard<'a, T> {
     fn drop(&mut self) {
         let mut locked = self.mutex.inner.lock();
-        *locked = false;
+        *locked = None;
     }
 }

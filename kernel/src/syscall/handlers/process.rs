@@ -48,6 +48,9 @@ pub fn sys_exit(status: u32) -> u32 {
                 FdKind::PipeWrite { pipe_id } => {
                     crate::ipc::anon_pipe::decref_write(*pipe_id);
                 }
+                FdKind::LinuxEvent { id } => {
+                    crate::syscall::linux::event_decref(*id);
+                }
                 FdKind::LinuxSocket { socket_id } => {
                     crate::syscall::linux::socket_decref(*socket_id);
                 }
@@ -60,32 +63,15 @@ pub fn sys_exit(status: u32) -> u32 {
         }
     }
 
-    // Write MAP_SHARED file mappings back to their files while the user
-    // address space is still active — the dirty pages are read through
-    // their user virtual addresses. Only the last thread of the address
-    // space drops the registry entries.
+    // Write back while the user's address space is still active.
+    // The VMA registry drops backing metadata on final PD retirement.
     if let Some(pd_phys) = pd {
-        crate::syscall::linux::shared_mmap_writeback_on_exit(
-            pd_phys.as_u64(),
-            !crate::task::scheduler::has_live_pd_siblings(),
-        );
-    }
-
-    // Clean up shared memory mappings while still in user PD context.
-    // Must happen BEFORE switching CR3, so unmap_page operates on the
-    // correct page tables via recursive mapping.
-    if pd.is_some() {
-        crate::ipc::shared_memory::cleanup_process(tid);
+        crate::syscall::linux::shared_mmap_writeback_on_exit(pd_phys);
     }
 
     // Clean up TCP connections/listeners owned by this thread
     crate::net::tcp::cleanup_for_thread(tid);
     crate::net::udp::cleanup_for_thread(tid);
-
-    // Clean up environment variables for this process
-    if let Some(pd_phys) = pd {
-        crate::task::env::cleanup(pd_phys.as_u64());
-    }
 
     // Switch to kernel CR3 before exit_current — the scheduler will destroy
     // the user page directory exclusively (in exit_current) after marking the
@@ -245,18 +231,87 @@ fn busy_wait_us(us: u32) {
     }
 }
 
+/// Release pages removed by sbrk shrink and munmap. A concurrent fork or
+/// write fault can change both the frame and the CoW bit, so account the
+/// exact PTE removed under the page-table lock. Siblings can still read via
+/// a cached TLB entry until the shootdown has completed.
+fn release_process_pages(start: u64, end: u64) {
+    let freed = discard_process_pages(start, end);
+    if freed != 0 {
+        crate::task::scheduler::adjust_current_user_pages(-freed);
+    }
+}
+
+/// Also used by failed mmap operations, before accounting was published.
+fn discard_process_pages(start: u64, end: u64) -> i32 {
+    use crate::memory::{address::VirtAddr, virtual_mem as vm, FRAME_SIZE};
+    use crate::task::scheduler;
+
+    let mut freed = 0i32;
+    #[cfg(target_arch = "x86_64")]
+    let (shared, mut pending, mut count) =
+        (scheduler::has_live_pd_siblings(), [0u64; 128], 0usize);
+    for addr in (start..end).step_by(FRAME_SIZE) {
+        let virt = VirtAddr::new(addr);
+        #[cfg(target_arch = "x86_64")]
+        {
+            let pte = vm::take_page(virt);
+            if pte & 1 == 0 {
+                continue;
+            }
+            pending[count] = pte;
+            count += 1;
+            if count == pending.len() {
+                if shared {
+                    vm::flush_user_translations();
+                }
+                vm::release_user_frames(&pending);
+                count = 0;
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            let Some(phys) = vm::virt_to_phys(virt) else { continue };
+            vm::unmap_page(virt);
+            crate::memory::physical::free_frame(crate::memory::address::PhysAddr::new(phys));
+        }
+        freed += 1;
+    }
+    if freed == 0 {
+        return 0;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        vm::reclaim_empty_user_tables(VirtAddr::new(start), end - start, shared);
+        vm::release_user_frames(&pending[..count]);
+    }
+    #[cfg(target_arch = "aarch64")]
+    vm::reclaim_empty_user_tables(VirtAddr::new(start), end - start);
+    freed
+}
+
+mod break_guard;
+
 /// sys_sbrk_u64 - Grow/shrink the process heap (full 64-bit ABI).
 ///
 /// This is the SYS_SBRK entry point used by syscall_dispatch_64. brk
 /// addresses can live anywhere in the canonical-low half (including
 /// above 4 GiB, once programs are relinked into the upper half).
 pub fn sys_sbrk_u64(increment: i64) -> u64 {
+    break_guard::update(break_guard::Request::Increment(increment), change_program_break)
+}
+
+pub(crate) fn sys_linux_brk_u64(target: u64) -> u64 {
+    break_guard::update(break_guard::Request::Absolute(target), change_program_break)
+}
+
+// Called only while the matching page directory's break guard is held.
+fn change_program_break(old_brk: u64, increment: i64) -> u64 {
     use crate::memory::address::{PhysAddr, VirtAddr};
     use crate::memory::physical;
     use crate::memory::user_vmap::{DLIB_REGION_START, HEAP_LIMIT};
     use crate::memory::virtual_mem;
 
-    let old_brk = crate::task::scheduler::current_thread_brk();
     if old_brk == 0 {
         if crate::task::scheduler::current_thread_abi()
             == crate::task::abi::AbiPersonality::LinuxX86_64
@@ -442,42 +497,7 @@ pub fn sys_sbrk_u64(increment: i64) -> u64 {
             None => return u64::MAX,
         };
 
-        let mut freed = 0u32;
-        let mut addr = new_page_end;
-        while addr < old_page_end {
-            let pte = virtual_mem::read_pte(VirtAddr::new(addr));
-            if pte & 1 != 0 {
-                virtual_mem::unmap_page(VirtAddr::new(addr));
-                // Heap pages can be CoW-shared after fork — release_user_frame
-                // frees only when this was the last referent.
-                virtual_mem::release_user_frame(pte);
-                freed += 1;
-            }
-            addr += PAGE_SIZE;
-        }
-
-        if freed > 0 {
-            virtual_mem::reclaim_empty_user_tables(
-                VirtAddr::new(new_page_end),
-                old_page_end - new_page_end,
-            );
-            crate::task::scheduler::adjust_current_user_pages(-(freed as i32));
-
-            #[cfg(target_arch = "x86_64")]
-            if crate::memory::virtual_mem::pcid_enabled() {
-                // No-flush PCID switches keep this process's translations
-                // alive on every CPU it ever ran on — even a single-threaded
-                // process can migrate back onto a stale entry for the freed
-                // heap pages. Invalidate the PCID on all CPUs.
-                crate::arch::x86::smp::tlb_shootdown_pcid(
-                    crate::memory::virtual_mem::current_pcid(),
-                );
-            } else if crate::task::scheduler::has_live_pd_siblings() {
-                let cpu_mask = crate::task::scheduler::current_pd_active_cpu_mask();
-                crate::arch::x86::smp::tlb_shootdown_mask(u64::MAX, cpu_mask);
-            }
-        }
-
+        release_process_pages(new_page_end, old_page_end);
         crate::task::scheduler::set_current_thread_brk(new_brk);
         old_brk
     }
@@ -505,7 +525,7 @@ pub fn sys_sbrk(increment: i32) -> u32 {
 /// NOTE: kept for the legacy in-kernel u32-only call sites. The 64-bit
 /// SYSCALL ABI for SYS_MMAP routes through `sys_mmap_u64` instead.
 pub fn sys_mmap(size: u32) -> u32 {
-    let addr = sys_mmap_impl(size as u64, false);
+    let addr = sys_mmap_impl(size as u64, false, 0);
     if addr > u32::MAX as u64 {
         u32::MAX
     } else {
@@ -521,7 +541,7 @@ pub fn sys_mmap(size: u32) -> u32 {
 /// PROGRAM_LOAD_ADDR / DLIB region. Callers must propagate the address as
 /// u64 throughout (libsyscall::mmap and stdlib::process::mmap).
 pub fn sys_mmap_u64(size: u64) -> u64 {
-    sys_mmap_impl(size, true)
+    sys_mmap_impl(size, true, 0)
 }
 
 /// sys_munmap_u64 - Unmap pages mapped via sys_mmap_u64 (high-VA region).
@@ -536,7 +556,7 @@ pub fn sys_munmap_u64(addr: u64, size: u64) -> u64 {
 /// low addresses. Large native-only buffers, such as ASL guest RAM, can use this
 /// high-VA path and pass the resulting pointer to 64-bit-aware syscalls.
 pub fn sys_mmap64(size: u64) -> u64 {
-    sys_mmap_impl(size, true)
+    sys_mmap_impl(size, true, 0)
 }
 
 /// Reserve native 64-bit mmap address space without immediately backing it
@@ -587,7 +607,17 @@ pub fn sys_mmap_reserve_u64(size: u64) -> u64 {
     base
 }
 
-fn sys_mmap_impl(size: u64, high: bool) -> u64 {
+/// Shared pages must carry their inheritance flag from the moment their
+/// PTE is published, even when a sibling thread forks during mmap.
+pub(crate) fn mmap_shared(size: u64) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    let extra_flags = crate::memory::virtual_mem::PTE_SHARED;
+    #[cfg(not(target_arch = "x86_64"))]
+    let extra_flags = 0;
+    sys_mmap_impl(size, true, extra_flags)
+}
+
+fn sys_mmap_impl(size: u64, high: bool, extra_flags: u64) -> u64 {
     use crate::memory::address::VirtAddr;
     use crate::memory::physical;
     use crate::memory::virtual_mem;
@@ -668,82 +698,25 @@ fn sys_mmap_impl(size: u64, high: bool) -> u64 {
     }
 
     // Allocate and map physical pages.
+    let mut frames = physical::UserFrames::new(num_pages);
     let mut addr = base;
-    for _ in 0..num_pages {
-        if let Some(phys) = physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-            if !virtual_mem::zero_frame(phys) {
-                physical::free_frame(phys);
-                let mut cleanup = base;
-                while cleanup < addr {
-                    let pte = virtual_mem::read_pte(VirtAddr::new(cleanup as u64));
-                    if pte & 1 != 0 {
-                        let phys_addr =
-                            crate::memory::address::PhysAddr::new(pte & 0x000F_FFFF_FFFF_F000);
-                        virtual_mem::unmap_page(VirtAddr::new(cleanup as u64));
-                        physical::free_frame(phys_addr);
-                    }
-                    cleanup += PAGE_SIZE;
-                }
-                crate::memory::vma::free_region64(pd, base, aligned_size);
-                return u64::MAX;
+    while addr < base + aligned_size {
+        let mapped = frames.take().is_some_and(|phys| {
+            if virtual_mem::zero_frame(phys)
+                && virtual_mem::map_page(VirtAddr::new(addr), phys, 0x06 | extra_flags)
+            {
+                return true;
             }
-            if virtual_mem::map_page(
-                VirtAddr::new(addr as u64),
-                phys,
-                0x02 | 0x04, // PAGE_WRITABLE | PAGE_USER
-            ) {
-            } else {
-                physical::free_frame(phys);
-                let mut cleanup = base;
-                while cleanup < addr {
-                    let pte = virtual_mem::read_pte(VirtAddr::new(cleanup as u64));
-                    if pte & 1 != 0 {
-                        let phys_addr =
-                            crate::memory::address::PhysAddr::new(pte & 0x000F_FFFF_FFFF_F000);
-                        virtual_mem::unmap_page(VirtAddr::new(cleanup as u64));
-                        physical::free_frame(phys_addr);
-                    }
-                    cleanup += PAGE_SIZE;
-                }
-                crate::memory::vma::free_region64(pd, base, aligned_size);
-                crate::serial_println!(
-                    "sys_mmap: map_page failed base={:#x} addr={:#x} size={:#x} pd={:#x}",
-                    base,
-                    addr,
-                    aligned_size,
-                    pd.as_u64()
-                );
-                mmap_diag_log(
-                    b"!mm-map-fail",
-                    tid,
-                    aligned_size as u32,
-                    pd.as_u64(),
-                    addr as u32,
-                );
-                return u64::MAX;
-            }
-        } else {
-            // Out of physical memory — unmap what we already mapped and free VMA.
-            let mut cleanup = base;
-            while cleanup < addr {
-                let pte = virtual_mem::read_pte(VirtAddr::new(cleanup as u64));
-                if pte & 1 != 0 {
-                    let phys_addr =
-                        crate::memory::address::PhysAddr::new(pte & 0x000F_FFFF_FFFF_F000);
-                    virtual_mem::unmap_page(VirtAddr::new(cleanup as u64));
-                    physical::free_frame(phys_addr);
-                }
-                cleanup += PAGE_SIZE;
-            }
+            physical::free_frame(phys);
+            false
+        });
+        if !mapped {
+            // A sibling may have forked while the range was being built.
+            // Roll back using exact PTE ownership, including shared refs.
+            discard_process_pages(base, addr);
             crate::memory::vma::free_region64(pd, base, aligned_size);
-            crate::serial_verbose_println!("sys_mmap: out of physical memory");
-            mmap_diag_log(
-                b"!mm-phys-oom",
-                tid,
-                aligned_size as u32,
-                pd.as_u64(),
-                addr as u32,
-            );
+            crate::serial_verbose_println!("sys_mmap: allocation failed at {:#x}", addr);
+            mmap_diag_log(b"!mm-map-fail", tid, aligned_size as u32, pd.as_u64(), addr as u32);
             return u64::MAX;
         }
         addr += PAGE_SIZE;
@@ -790,10 +763,6 @@ pub fn sys_munmap64(addr: u64, size: u64) -> u64 {
 }
 
 fn sys_munmap_impl(addr: u64, size: u64, high: bool) -> u64 {
-    use crate::memory::address::VirtAddr;
-    use crate::memory::physical;
-    use crate::memory::virtual_mem;
-
     use crate::memory::user_vmap::{MMAP64_BASE, MMAP_BASE, MMAP_LIMIT};
     const MMAP64_LIMIT: u64 = 0x0000_4000_0000_0000;
     const PAGE_SIZE: u64 = 4096;
@@ -822,56 +791,11 @@ fn sys_munmap_impl(addr: u64, size: u64, high: bool) -> u64 {
         return u64::MAX;
     }
 
-    let num_pages = aligned_size / PAGE_SIZE;
-    let mut freed = 0u32;
-    let mut page_addr = addr;
-
-    for _ in 0..num_pages {
-        let pte = virtual_mem::read_pte(VirtAddr::new(page_addr as u64));
-        if pte & 1 != 0 {
-            virtual_mem::unmap_page(VirtAddr::new(page_addr as u64));
-            // CoW/VRAM aware: a fork-shared frame is only freed by its last
-            // referent; blindly free_frame()ing it here would corrupt the
-            // sibling process still mapping it.
-            virtual_mem::release_user_frame(pte);
-            freed += 1;
-        }
-        page_addr += PAGE_SIZE;
-    }
-
-    if freed > 0 {
-        virtual_mem::reclaim_empty_user_tables(VirtAddr::new(addr as u64), aligned_size as u64);
-    }
-
-    if freed > 0 {
-        crate::task::scheduler::adjust_current_user_pages(-(freed as i32));
-    }
+    release_process_pages(addr, addr + aligned_size);
 
     // Update VMA bookkeeping so the freed virtual addresses can be reused.
     if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
         crate::memory::vma::free_region64(pd, addr, aligned_size);
-    }
-
-    // Only shared address spaces need a remote shootdown. `unmap_page()`
-    // already invalidates the local CPU's TLB entry, and CPUs running other
-    // page directories cannot legally use this translation. kstress is
-    // typically single-threaded here, so an unconditional global shootdown on
-    // every munmap needlessly drives the most fragile SMP path and can wedge
-    // the whole machine if one CPU misses the ack.
-    #[cfg(target_arch = "x86_64")]
-    if freed > 0 {
-        if crate::memory::virtual_mem::pcid_enabled() {
-            // See sbrk shrink: under PCID the unmapped translations survive
-            // on every CPU this process ever ran on, siblings or not. The
-            // freed frames are reused immediately, so a stale entry is a
-            // silent cross-process corruption. INVPCID keeps it targeted.
-            crate::arch::x86::smp::tlb_shootdown_pcid(
-                crate::memory::virtual_mem::current_pcid(),
-            );
-        } else if crate::task::scheduler::has_live_pd_siblings() {
-            let cpu_mask = crate::task::scheduler::current_pd_active_cpu_mask();
-            crate::arch::x86::smp::tlb_shootdown_mask(u64::MAX, cpu_mask);
-        }
     }
 
     0
@@ -954,6 +878,19 @@ fn destroy_created_spawn_stdio(stdio: crate::task::loader::SpawnStdio, created_p
 /// arg1=path_ptr, arg2=stdout_pipe_id (0=none), arg3=args_ptr (0=none), arg4=stdin_pipe_id (0=none)
 /// Returns TID, u32::MAX on error, or PERM_NEEDED if a permission dialog is required.
 pub fn sys_spawn(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32) -> u32 {
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, true)
+}
+
+/// Start a protocol peer with byte streams. A PTY would echo requests
+/// into stdout and translate newlines, corrupting framed protocols.
+pub fn sys_spawn_streams(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32) -> u32 {
+    if stdout_pipe == 0 || stdin_pipe == 0 || stdout_pipe == stdin_pipe {
+        return u32::MAX;
+    }
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, false)
+}
+
+fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, terminal: bool) -> u32 {
     let path = unsafe { read_user_str(path_ptr) };
     let args = if args_ptr != 0 {
         unsafe { read_user_str(args_ptr) }
@@ -1044,7 +981,11 @@ pub fn sys_spawn(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32
         }
     }
 
-    let (stdio, created_pty) = create_spawn_stdio(stdout_pipe, stdin_pipe, false);
+    let (stdio, created_pty) = if terminal {
+        create_spawn_stdio(stdout_pipe, stdin_pipe, false)
+    } else {
+        (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id: 0 }, false)
+    };
 
     match crate::task::loader::load_and_run_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
@@ -1191,10 +1132,21 @@ pub fn sys_fork_with_child_tidptr(
     child_tidptr: u64,
     clear_child_tidptr: u64,
 ) -> u32 {
+    sys_fork_scoped(regs, child_tidptr, clear_child_tidptr, None, None)
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn sys_fork_scoped(
+    regs: &super::super::SyscallRegs,
+    child_tidptr: u64,
+    clear_child_tidptr: u64,
+    identity: Option<crate::task::linux_identity::LinuxIdentity>,
+    child_tls: Option<u64>,
+) -> u32 {
     use crate::memory::virtual_mem;
     use crate::task::dll;
     use crate::task::env;
-    use crate::task::loader::{fork_child_trampoline, store_pending_fork, ForkChildRegs};
+    use crate::task::loader::{fork_child_trampoline, ForkChildRegs};
     use crate::task::scheduler;
 
     // 1. Capture parent state in a single lock
@@ -1242,8 +1194,8 @@ pub fn sys_fork_with_child_tidptr(
     };
     let child_tid = scheduler::spawn_blocked(fork_child_trampoline, child_priority, parent_name);
     if child_tid == 0 {
-        crate::memory::virtual_mem::destroy_user_page_directory(child_pd);
         crate::memory::vma::destroy_process(child_pd);
+        crate::memory::virtual_mem::destroy_user_page_directory(child_pd);
         crate::serial_verbose_println!("sys_fork: child thread allocation failed");
         return u32::MAX;
     }
@@ -1260,6 +1212,9 @@ pub fn sys_fork_with_child_tidptr(
         }
     }
 
+    if let Some(exe) = &snap.linux_exe {
+        scheduler::set_thread_linux_exe(child_tid, exe.clone());
+    }
     let linux_rootfs_len = snap.linux_rootfs.iter().position(|&b| b == 0).unwrap_or(0);
     if linux_rootfs_len > 0 {
         if let Ok(rootfs) = core::str::from_utf8(&snap.linux_rootfs[..linux_rootfs_len]) {
@@ -1296,8 +1251,9 @@ pub fn sys_fork_with_child_tidptr(
     );
     scheduler::set_thread_abi(child_tid, snap.abi);
     if snap.abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
-        scheduler::set_thread_linux_fs_base(child_tid, snap.linux_fs_base);
+        scheduler::set_thread_linux_fs_base(child_tid, child_tls.unwrap_or(snap.linux_fs_base));
         scheduler::set_thread_linux_clear_child_tid(child_tid, clear_child_tidptr);
+        scheduler::set_linux_identity(child_tid, identity.unwrap_or_else(|| snap.linux_identity.forked()));
     }
 
     // Pipes
@@ -1330,6 +1286,9 @@ pub fn sys_fork_with_child_tidptr(
                 }
                 FdKind::PipeWrite { pipe_id } => {
                     crate::ipc::anon_pipe::incref_write(pipe_id);
+                }
+                FdKind::LinuxEvent { id } => {
+                    crate::syscall::linux::event_incref(id);
                 }
                 FdKind::LinuxSocket { socket_id } => {
                     crate::syscall::linux::socket_incref(socket_id);
@@ -1380,10 +1339,13 @@ pub fn sys_fork_with_child_tidptr(
         rflags: regs.rflags,
         rsp: regs.rsp,
         ss: regs.ss,
-        fs_base: snap.linux_fs_base,
+        fs_base: child_tls.unwrap_or(snap.linux_fs_base),
         child_tidptr,
     };
-    store_pending_fork(child_tid, child_regs);
+    if !scheduler::store_pending_fork(child_tid, child_regs) {
+        // The child was cancelled or woke prematurely. Never wake it again.
+        return u32::MAX;
+    }
 
     // 9. Wake child — it will run fork_child_trampoline and IRETQ with RAX=0
     scheduler::wake_thread(child_tid);
@@ -1408,7 +1370,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     use crate::memory::virtual_mem;
     use crate::task::dll;
     use crate::task::env;
-    use crate::task::loader::{fork_child_trampoline, store_pending_fork, ForkChildRegs};
+    use crate::task::loader::{fork_child_trampoline, ForkChildRegs};
     use crate::task::scheduler;
 
     let snap = match scheduler::current_thread_fork_snapshot() {
@@ -1447,8 +1409,8 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     };
     let child_tid = scheduler::spawn_blocked(fork_child_trampoline, child_priority, parent_name);
     if child_tid == 0 {
-        crate::memory::virtual_mem::destroy_user_page_directory(child_pd);
         crate::memory::vma::destroy_process(child_pd);
+        crate::memory::virtual_mem::destroy_user_page_directory(child_pd);
         crate::serial_verbose_println!("sys_fork: child thread allocation failed");
         return u32::MAX;
     }
@@ -1463,6 +1425,9 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
         }
     }
 
+    if let Some(exe) = &snap.linux_exe {
+        scheduler::set_thread_linux_exe(child_tid, exe.clone());
+    }
     let linux_rootfs_len = snap.linux_rootfs.iter().position(|&b| b == 0).unwrap_or(0);
     if linux_rootfs_len > 0 {
         if let Ok(rootfs) = core::str::from_utf8(&snap.linux_rootfs[..linux_rootfs_len]) {
@@ -1498,6 +1463,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     scheduler::set_thread_abi(child_tid, snap.abi);
     if snap.abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
         scheduler::set_thread_linux_fs_base(child_tid, snap.linux_fs_base);
+        scheduler::set_linux_identity(child_tid, snap.linux_identity);
     }
 
     if snap.stdout_pipe != 0 {
@@ -1522,6 +1488,9 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
                 FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
                 FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
                 FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
+                FdKind::LinuxEvent { id } => {
+                    crate::syscall::linux::event_incref(id)
+                }
                 FdKind::LinuxSocket { socket_id } => {
                     crate::syscall::linux::socket_incref(socket_id)
                 }
@@ -1557,7 +1526,10 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
         spsr_el1: frame.spsr_el1,
         tpidr_el0,
     };
-    store_pending_fork(child_tid, child_regs);
+    if !scheduler::store_pending_fork(child_tid, child_regs) {
+        // The child was cancelled or woke prematurely. Never wake it again.
+        return u32::MAX;
+    }
 
     scheduler::wake_thread(child_tid);
     let t_fork_total = crate::arch::hal::timer_current_ticks();

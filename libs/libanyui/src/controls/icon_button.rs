@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 pub struct IconButton {
     pub(crate) text_base: TextControlBase,
+    motion: crate::motion::Interaction,
     pressed: bool,
     pub(crate) flat: bool,
     /// Pre-rendered ARGB icon pixels (from SVG rasterizer).
@@ -15,6 +16,7 @@ impl IconButton {
     pub fn new(text_base: TextControlBase) -> Self {
         Self {
             text_base,
+            motion: Default::default(),
             pressed: false,
             flat: false,
             icon_pixels: Vec::new(),
@@ -88,6 +90,12 @@ impl Control for IconButton {
         ControlKind::IconButton
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        let b = &self.text_base.base;
+        self.motion
+            .advance(now, b.hovered, self.pressed, b.disabled)
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
 
@@ -132,11 +140,11 @@ impl Control for IconButton {
         let icon_text_gap = crate::theme::scale_i32(Self::ICON_TEXT_GAP);
         let default_icon_sz = crate::theme::scale_i32(16);
 
+        let hover = self.motion.hover.value(hovered);
+        let press = self.motion.press.value(self.pressed);
         if self.flat {
-            if focused && !disabled {
-                crate::draw::draw_rounded_border(surface, x, y, w, h, corner, tc.accent);
-            }
-            if !disabled && self.pressed {
+            let alpha = (hover * 18 + press * 28) / 255;
+            if !disabled && alpha != 0 {
                 crate::draw::fill_rounded_rect(
                     surface,
                     x,
@@ -144,26 +152,32 @@ impl Control for IconButton {
                     w,
                     h,
                     corner,
-                    crate::theme::with_alpha(tc.text, 32),
+                    crate::theme::with_alpha(tc.text, alpha),
                 );
             }
-        } else {
-            let palette = if custom != 0 {
-                crate::controls::chrome::accent_palette(custom, hovered, self.pressed, disabled)
-            } else {
-                crate::controls::chrome::neutral_palette(hovered, self.pressed, disabled)
-            };
             if focused && !disabled {
-                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+                crate::draw::draw_rounded_border(surface, x, y, w, h, corner, tc.accent);
             }
-            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
+        } else {
+            let palette = super::chrome::button_palette(custom, hover, press, disabled);
+            super::chrome::draw_interactive(
+                surface,
+                x,
+                y,
+                w,
+                h,
+                crate::theme::button_corner(),
+                palette,
+                focused && !disabled,
+            );
         }
-
         let has_text = !self.text_base.text.is_empty();
         let text_color = if disabled {
             tc.text_disabled
         } else if self.text_base.text_style.text_color != 0 {
             self.text_base.text_style.text_color
+        } else if custom != 0 && !self.flat {
+            super::chrome::contrast_text(custom)
         } else {
             tc.text
         };
@@ -171,6 +185,8 @@ impl Control for IconButton {
             tc.text_disabled
         } else if self.text_base.text_style.text_color != 0 {
             self.text_base.text_style.text_color
+        } else if custom != 0 && !self.flat {
+            super::chrome::contrast_text(custom)
         } else {
             tc.text_secondary
         };
@@ -207,16 +223,16 @@ impl Control for IconButton {
                 crate::icons::draw_icon(surface, ix, iy, icon_id, icon_color);
             }
 
-            let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
             let tx = ix + iw + icon_text_gap;
-            let ty = y + (h as i32 - font_size as i32) / 2;
-            crate::draw::draw_text_sized(
+            super::chrome::draw_caption(
                 surface,
+                &self.text_base,
                 tx,
-                ty,
+                y,
+                w.saturating_sub((tx - x) as u32),
+                h,
+                false,
                 text_color,
-                &self.text_base.text,
-                font_size,
             );
         } else if has_icon {
             // ── Icon only: centered ──
@@ -238,19 +254,7 @@ impl Control for IconButton {
                 crate::icons::draw_icon(surface, ix, iy, icon_id, icon_color);
             }
         } else if has_text {
-            // ── Text only: centered ──
-            let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
-            let (tw, _) = crate::draw::text_size_at(&self.text_base.text, font_size);
-            let tx = x + (w as i32 - tw as i32) / 2;
-            let ty = y + (h as i32 - font_size as i32) / 2;
-            crate::draw::draw_text_sized(
-                surface,
-                tx,
-                ty,
-                text_color,
-                &self.text_base.text,
-                font_size,
-            );
+            super::chrome::draw_caption(surface, &self.text_base, x, y, w, h, true, text_color);
         }
     }
 
@@ -259,6 +263,7 @@ impl Control for IconButton {
     }
 
     fn handle_mouse_down(&mut self, _lx: i32, _ly: i32, _button: u32) -> EventResponse {
+        self.motion.press.snap(true);
         self.pressed = true;
         EventResponse::CONSUMED
     }
@@ -274,6 +279,8 @@ impl Control for IconButton {
 
     fn handle_key_down(&mut self, keycode: u32, _char_code: u32, _modifiers: u32) -> EventResponse {
         if keycode == crate::control::KEY_SPACE || keycode == crate::control::KEY_ENTER {
+            self.motion.press.snap(true);
+            self.text_base.base.mark_dirty();
             EventResponse::CLICK
         } else {
             EventResponse::IGNORED

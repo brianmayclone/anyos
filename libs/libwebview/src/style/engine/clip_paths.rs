@@ -1,7 +1,6 @@
 // Clip-path parsing
 // ---------------------------------------------------------------------------
 
-/// Parse `clip-path: circle(...)` or `clip-path: inset(...)`.
 /// Parse `clip: rect(top, right, bottom, left)` into [top, right, bottom, left] in px.
 /// Also accepts space-separated values (legacy syntax).
 fn parse_clip_rect(s: &str, parent_fs: i32, root_fs: i32) -> Option<[i32; 4]> {
@@ -337,47 +336,44 @@ fn parse_clip_path_value(s: &str, parent_fs: i32, root_fs: i32) -> ClipPathVal {
         return ClipPathVal::Circle { radius, cx, cy };
     }
 
-    if s.starts_with("inset(") {
-        let inner = s.trim_start_matches("inset(").trim_end_matches(')').trim();
-        // Split on "round" for optional border-radius
-        let (dims_str, radius) = if let Some(round_pos) = inner.find("round") {
-            let r_str = inner[round_pos + 5..].trim();
-            let r = resolve_clip_dim(r_str, parent_fs, root_fs);
-            (&inner[..round_pos], r)
-        } else {
-            (inner, 0)
-        };
-        let parts: Vec<&str> = dims_str.split_whitespace().collect();
-        let (t, r, b, l) = match parts.len() {
-            1 => {
-                let v = resolve_clip_dim(parts[0], parent_fs, root_fs);
-                (v, v, v, v)
+    if let Some(inner) = s.strip_prefix("inset(").and_then(|v| v.strip_suffix(')')) {
+        let dimension = |value: &str| {
+            let dim = crate::css::try_parse_dimension_pub(value)?;
+            match dim {
+                CssValue::Percentage(pct) => Some(ClipLength::Percent(pct)),
+                _ => resolve_length(&dim, parent_fs, root_fs).map(ClipLength::Px),
             }
-            2 => {
-                let tb = resolve_clip_dim(parts[0], parent_fs, root_fs);
-                let lr = resolve_clip_dim(parts[1], parent_fs, root_fs);
-                (tb, lr, tb, lr)
-            }
-            3 => {
-                let t = resolve_clip_dim(parts[0], parent_fs, root_fs);
-                let lr = resolve_clip_dim(parts[1], parent_fs, root_fs);
-                let b = resolve_clip_dim(parts[2], parent_fs, root_fs);
-                (t, lr, b, lr)
-            }
-            _ => (
-                resolve_clip_dim(parts[0], parent_fs, root_fs),
-                resolve_clip_dim(parts[1], parent_fs, root_fs),
-                resolve_clip_dim(parts[2], parent_fs, root_fs),
-                resolve_clip_dim(parts[3], parent_fs, root_fs),
-            ),
         };
-        return ClipPathVal::Inset {
-            top: t,
-            right: r,
-            bottom: b,
-            left: l,
-            radius,
+        let mut tokens = inner.split_ascii_whitespace();
+        let mut edges = [ClipLength::Px(0); 4];
+        let mut count = 0;
+        let mut radius = ClipLength::Px(0);
+        while let Some(token) = tokens.next() {
+            if token == "round" {
+                let Some(r) = tokens.next().and_then(dimension) else {
+                    return ClipPathVal::None;
+                };
+                radius = r;
+                break;
+            }
+            let Some(length) = dimension(token) else {
+                return ClipPathVal::None;
+            };
+            if count == 4 {
+                return ClipPathVal::None;
+            }
+            edges[count] = length;
+            count += 1;
+        }
+        let [top, right, bottom, _] = edges;
+        edges = match count {
+            1 => [top; 4],
+            2 => [top, right, top, right],
+            3 => [top, right, bottom, right],
+            4 => edges,
+            _ => return ClipPathVal::None,
         };
+        return ClipPathVal::Inset { edges, radius };
     }
 
     ClipPathVal::None

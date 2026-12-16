@@ -14,12 +14,6 @@ use crate::memory::{physical, physmap};
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
-/// Spinlock for serializing demand page faults across CPUs.
-/// Prevents TOCTOU race where two CPUs fault on the same unmapped page simultaneously,
-/// both allocate frames, and the second overwrites the first's PTE (leaking the frame
-/// and zeroing data the first CPU already wrote).
-static DEMAND_PAGE_LOCK: AtomicBool = AtomicBool::new(false);
-
 /// Spinlock for serializing recursive page-table mutations.
 ///
 /// `map_page()` and `unmap_page()` walk and modify the live recursive page table
@@ -27,10 +21,6 @@ static DEMAND_PAGE_LOCK: AtomicBool = AtomicBool::new(false);
 /// address space can race while creating intermediate tables and briefly expose
 /// partially initialized paging structures to other CPUs.
 static PAGE_TABLE_LOCK: AtomicBool = AtomicBool::new(false);
-
-/// Serialize use of the fixed temporary kernel mapping used to initialize
-/// freshly allocated physical frames.
-static ZERO_FRAME_LOCK: AtomicBool = AtomicBool::new(false);
 
 // =============================================================================
 // PCID (Process Context Identifier) support
@@ -119,9 +109,11 @@ const PAGE_PWT: u64 = 1 << 3;
 /// Page directory/table flag: leaf entry maps a huge page.
 const PAGE_HUGE: u64 = 1 << 7;
 
-/// OS-available PTE bit 9: VRAM page — do NOT free_frame on process exit.
-/// Used for pages mapped from the GPU's framebuffer into user processes.
-pub const PTE_VRAM: u64 = 1 << 9;
+/// The registry or device owns this frame, never the address space.
+/// Set at map time. Virtual addresses and identity PDEs cannot reliably
+/// distinguish native DLL code from private Linux or Windows mappings.
+pub const PTE_BORROWED: u64 = 1 << 9;
+pub const PTE_VRAM: u64 = PTE_BORROWED;
 
 /// OS-available PTE bit 10: kernel stack guard page marker.
 ///
@@ -518,12 +510,57 @@ fn unlock_page_table_mutation(saved_flags: u64) {
     crate::arch::hal::restore_interrupt_state(saved_flags);
 }
 
+/// A hardware page walker on a sibling CPU does not take PAGE_TABLE_LOCK.
+/// Clear every entry through the direct map *before* setting Present in the
+/// parent. Publishing first, then zeroing through the recursive alias exposes
+/// recycled RAM as translations (including reserved bits) to concurrent CPUs.
+/// The caller owns an empty parent slot protected by PAGE_TABLE_LOCK.
+unsafe fn install_empty_table(slot: *mut u64, flags: u64) -> Option<PhysAddr> {
+    let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+    if !zero_frame(frame) {
+        physical::free_frame(frame);
+        return None;
+    }
+    let entry = frame.as_u64() | PAGE_PRESENT | PAGE_WRITABLE | (flags & PAGE_USER);
+    AtomicU64::from_ptr(slot).store(entry, Ordering::Release);
+    Some(frame)
+}
+
+/// Snapshot the faulting hierarchy without following a potentially invalid
+/// recursive alias. Only for a user exception, after CR2 has been saved.
+/// A sibling can have changed the entries since the CPU raised the fault.
+pub(crate) fn fault_walk(addr: u64) -> (u64, [u64; 4]) {
+    let saved = lock_page_table_mutation();
+    let cr3 = current_cr3();
+    let mut phys = cr3 & ADDR_MASK;
+    let mut entries = [0; 4];
+    for (entry, shift) in entries.iter_mut().zip([39, 30, 21, 12]) {
+        let Some(ptr) = physmap::phys_to_virt(PhysAddr::new(phys)) else { break };
+        let index = ((addr >> shift) & 511) as usize;
+        *entry = unsafe { ptr.cast::<u64>().add(index).read_volatile() };
+        if *entry & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
+            break;
+        }
+        phys = *entry & ADDR_MASK;
+    }
+    unlock_page_table_mutation(saved);
+    (cr3, entries)
+}
+
 /// Map a single 4K page: virtual -> physical.
 ///
 /// Uses recursive mapping via PML4[510] to access page table structures.
 /// Returns false if a page table frame could not be allocated (OOM).
 pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
-    let saved_flags = lock_page_table_mutation();
+    let saved = lock_page_table_mutation();
+    let result = map_page_locked(virt, phys, flags);
+    unlock_page_table_mutation(saved);
+    result
+}
+
+/// Caller holds PAGE_TABLE_LOCK, including for the preceding presence check
+/// when resolving a demand fault.
+fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
     let pml4_ptr = RECURSIVE_PML4_BASE as *mut u64;
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
@@ -534,19 +571,10 @@ pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
         // Ensure PDPT exists
         let pml4e = pml4_ptr.add(pml4i).read_volatile();
         if pml4e & PAGE_PRESENT == 0 {
-            let new_frame = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-                Some(f) => f,
-                None => {
-                    unlock_page_table_mutation(saved_flags);
-                    return false;
-                }
-            };
-            pml4_ptr.add(pml4i).write_volatile(
-                new_frame.as_u64() | PAGE_PRESENT | PAGE_WRITABLE | (flags & PAGE_USER),
-            );
-            let pdpt_base = recursive_pdpt_base(virt) as *mut u8;
-            asm!("invlpg [{}]", in(reg) pdpt_base, options(nostack, preserves_flags));
-            core::ptr::write_bytes(pdpt_base, 0, FRAME_SIZE);
+            if install_empty_table(pml4_ptr.add(pml4i), flags).is_none() {
+                return false;
+            }
+            asm!("invlpg [{}]", in(reg) recursive_pdpt_base(virt), options(nostack, preserves_flags));
         } else if flags & PAGE_USER != 0 && pml4e & PAGE_USER == 0 {
             // Promote existing entry to user-accessible
             pml4_ptr.add(pml4i).write_volatile(pml4e | PAGE_USER);
@@ -556,19 +584,10 @@ pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
         let pdpt_ptr = recursive_pdpt_base(virt) as *mut u64;
         let pdpte = pdpt_ptr.add(pdpti).read_volatile();
         if pdpte & PAGE_PRESENT == 0 {
-            let new_frame = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-                Some(f) => f,
-                None => {
-                    unlock_page_table_mutation(saved_flags);
-                    return false;
-                }
-            };
-            pdpt_ptr.add(pdpti).write_volatile(
-                new_frame.as_u64() | PAGE_PRESENT | PAGE_WRITABLE | (flags & PAGE_USER),
-            );
-            let pd_base = recursive_pd_base(virt) as *mut u8;
-            asm!("invlpg [{}]", in(reg) pd_base, options(nostack, preserves_flags));
-            core::ptr::write_bytes(pd_base, 0, FRAME_SIZE);
+            if install_empty_table(pdpt_ptr.add(pdpti), flags).is_none() {
+                return false;
+            }
+            asm!("invlpg [{}]", in(reg) recursive_pd_base(virt), options(nostack, preserves_flags));
         } else if flags & PAGE_USER != 0 && pdpte & PAGE_USER == 0 {
             // Promote existing entry to user-accessible
             pdpt_ptr.add(pdpti).write_volatile(pdpte | PAGE_USER);
@@ -578,19 +597,10 @@ pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
         let pd_ptr = recursive_pd_base(virt) as *mut u64;
         let pde = pd_ptr.add(pdi).read_volatile();
         if pde & PAGE_PRESENT == 0 {
-            let new_frame = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-                Some(f) => f,
-                None => {
-                    unlock_page_table_mutation(saved_flags);
-                    return false;
-                }
-            };
-            pd_ptr.add(pdi).write_volatile(
-                new_frame.as_u64() | PAGE_PRESENT | PAGE_WRITABLE | (flags & PAGE_USER),
-            );
-            let pt_base = recursive_pt_base(virt) as *mut u8;
-            asm!("invlpg [{}]", in(reg) pt_base, options(nostack, preserves_flags));
-            core::ptr::write_bytes(pt_base, 0, FRAME_SIZE);
+            if install_empty_table(pd_ptr.add(pdi), flags).is_none() {
+                return false;
+            }
+            asm!("invlpg [{}]", in(reg) recursive_pt_base(virt), options(nostack, preserves_flags));
         } else if flags & PAGE_USER != 0 && pde & PAGE_USER == 0 {
             // Promote existing entry to user-accessible
             pd_ptr.add(pdi).write_volatile(pde | PAGE_USER);
@@ -605,7 +615,6 @@ pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
         // Invalidate TLB for the mapped page
         asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
     }
-    unlock_page_table_mutation(saved_flags);
     true
 }
 
@@ -652,38 +661,58 @@ pub fn map_framebuffer_region(fb_addr: u64, fb_size: u64) -> bool {
     true
 }
 
-/// Zero a physical frame through a private kernel mapping.
-///
-/// User pages must not be initialized by writing through their eventual user
-/// virtual address: a stale PCID/TLB entry or a CR3 mismatch can turn that into
-/// a kernel page fault on a lower-half address.  Initializing via a kernel temp
-/// mapping is independent of the target address space.
+/// Clear an allocator-owned RAM frame before publishing its user mapping.
+/// The permanent kernel alias works in every process. A shared temporary PTE
+/// required two page-table mutations and a global lock whose holder could be
+/// preempted by a fault or a thread waiting for that very same lock.
 pub fn zero_frame(phys: PhysAddr) -> bool {
-    let temp = VirtAddr::new(0xFFFF_FFFF_BFF1_0000);
-
-    while ZERO_FRAME_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-
-    let ok = if map_page(temp, phys, PAGE_WRITABLE) {
-        unsafe {
-            core::ptr::write_bytes(temp.as_u64() as *mut u8, 0, FRAME_SIZE);
-        }
-        unmap_page(temp);
-        true
-    } else {
-        false
+    let Some(ptr) = physmap::phys_to_virt(phys) else {
+        return false;
     };
+    unsafe { core::ptr::write_bytes(ptr, 0, FRAME_SIZE) };
+    true
+}
 
-    ZERO_FRAME_LOCK.store(false, Ordering::Release);
-    ok
+/// Mirror bytes already committed to disk through the direct map. This
+/// leaves the user PTE's permissions and dirty bit intact. The caller
+/// holds the mapping registry lock for the lifetime of this lookup.
+pub(super) fn mirror_shared_page(addr: u64, data: &[u8]) {
+    let off = (addr & 4095) as usize;
+    if data.len() > FRAME_SIZE - off { return; }
+    let saved = lock_page_table_mutation();
+    let pte = read_pte(VirtAddr::new(addr));
+    let required = PAGE_PRESENT | PAGE_USER | PTE_SHARED;
+    if pte & (required | PTE_BORROWED | PTE_COW) == required {
+        if let Some(ptr) = physmap::phys_to_virt(PhysAddr::new(pte & ADDR_MASK)) {
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), ptr.add(off), data.len()) };
+        }
+    }
+    unlock_page_table_mutation(saved);
+}
+
+/// Clear a tracked private anonymous page without removing its mapping.
+/// With live sibling threads, unmapping and freeing the frame could race
+/// a user copy on a different CPU. Keep the PTE and frame stable under
+/// the same lock as fork, unmap and CoW faults.
+pub(super) fn zero_private_page(virt: VirtAddr) -> bool {
+    let saved = lock_page_table_mutation();
+    let pte = read_pte(virt);
+    let valid = PAGE_PRESENT | PAGE_USER;
+    let cleared = pte & PAGE_PRESENT == 0
+        || (pte & (valid | PTE_SHARED | PTE_BORROWED | PTE_COW) == valid
+            && zero_frame(PhysAddr::new(pte & ADDR_MASK)));
+    unlock_page_table_mutation(saved);
+    cleared
 }
 
 /// Unmap a single 4K page.
 pub fn unmap_page(virt: VirtAddr) {
+    let _ = take_page(virt);
+}
+
+/// Return the PTE actually removed while holding the same lock as fork and
+/// CoW faults. A read_pte() before unmap could refer to a different frame.
+pub fn take_page(virt: VirtAddr) -> u64 {
     let saved_flags = lock_page_table_mutation();
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
@@ -696,32 +725,34 @@ pub fn unmap_page(virt: VirtAddr) {
         let pml4e = pml4_ptr.add(pml4i).read_volatile();
         if pml4e & PAGE_PRESENT == 0 {
             unlock_page_table_mutation(saved_flags);
-            return;
+            return 0;
         }
 
         // Check PDPT
         let pdpt_ptr = recursive_pdpt_base(virt) as *mut u64;
         let pdpte = pdpt_ptr.add(pdpti).read_volatile();
-        if pdpte & PAGE_PRESENT == 0 {
+        if pdpte & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
             unlock_page_table_mutation(saved_flags);
-            return;
+            return 0;
         }
 
         // Check PD
         let pd_ptr = recursive_pd_base(virt) as *mut u64;
         let pde = pd_ptr.add(pdi).read_volatile();
-        if pde & PAGE_PRESENT == 0 {
+        if pde & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
             unlock_page_table_mutation(saved_flags);
-            return;
+            return 0;
         }
 
         // Clear PTE
         let pt_ptr = recursive_pt_base(virt) as *mut u64;
+        let pte = pt_ptr.add(pti).read_volatile();
         pt_ptr.add(pti).write_volatile(0);
 
         asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
+        unlock_page_table_mutation(saved_flags);
+        pte
     }
-    unlock_page_table_mutation(saved_flags);
 }
 
 #[inline]
@@ -739,18 +770,37 @@ unsafe fn table_is_zero(table: *mut u64) -> bool {
 /// `unmap_page()` clears leaf PTEs only. Large mmap/munmap bursts can otherwise
 /// keep one empty PT page around per 2 MiB of address space, which is exactly the
 /// leak pattern kstress reports as 96 pages after a 192 MiB mmap cycle.
-pub fn reclaim_empty_user_tables(start: VirtAddr, size: u64) {
+pub(crate) fn reclaim_empty_user_tables(start: VirtAddr, size: u64, shared: bool) {
     if size == 0 {
         return;
     }
 
-    const USER_PML4_LIMIT: usize = 256;
+    const PT_SPAN: u64 = (FRAME_SIZE * ENTRIES_PER_TABLE) as u64;
+    const BATCH: usize = 16;
+    let end = start.as_u64().saturating_add(size).min(1 << 47);
+    let mut addr = start.as_u64() & !(PT_SPAN - 1);
+    let mut pending = [PhysAddr::new(0); BATCH * 3];
+    while addr < end {
+        let limit = end.min(addr + BATCH as u64 * PT_SPAN);
+        let count = detach_empty_tables(addr, limit, &mut pending);
+        // Keep detached paging structures alive until remote walkers
+        // have stopped using them. Never wait for an IPI under the
+        // page-table lock. The last flush also covers removed leaves.
+        if (shared || pcid_enabled()) && (count != 0 || limit == end) {
+            flush_user_translations();
+        }
+        let mut batch = physical::FrameRelease::new();
+        for &frame in &pending[..count] {
+            batch.push(frame);
+        }
+        addr = limit;
+    }
+}
 
+fn detach_empty_tables(mut addr: u64, end_addr: u64, pending: &mut [PhysAddr]) -> usize {
+    const PT_SPAN: u64 = (FRAME_SIZE * ENTRIES_PER_TABLE) as u64;
+    let mut count = 0;
     let saved_flags = lock_page_table_mutation();
-    let start_addr = start.as_u64();
-    let end_addr = start_addr.saturating_add(size);
-    let mut addr = start_addr & !((FRAME_SIZE as u64 * ENTRIES_PER_TABLE as u64) - 1);
-
     unsafe {
         while addr < end_addr {
             let virt = VirtAddr::new(addr);
@@ -758,33 +808,29 @@ pub fn reclaim_empty_user_tables(start: VirtAddr, size: u64) {
             let pdpti = virt.pdpt_index();
             let pdi = virt.pd_index();
 
-            if pml4i >= USER_PML4_LIMIT {
-                addr = addr.saturating_add(FRAME_SIZE as u64 * ENTRIES_PER_TABLE as u64);
-                continue;
-            }
-
             let pml4_ptr = RECURSIVE_PML4_BASE as *mut u64;
             let pml4e = pml4_ptr.add(pml4i).read_volatile();
             if pml4e & PAGE_PRESENT == 0 {
-                addr = addr.saturating_add(FRAME_SIZE as u64 * ENTRIES_PER_TABLE as u64);
+                addr += PT_SPAN;
                 continue;
             }
 
             let pdpt_ptr = recursive_pdpt_base(virt) as *mut u64;
             let pdpte = pdpt_ptr.add(pdpti).read_volatile();
-            if pdpte & PAGE_PRESENT == 0 {
-                addr = addr.saturating_add(FRAME_SIZE as u64 * ENTRIES_PER_TABLE as u64);
+            if pdpte & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
+                addr += PT_SPAN;
                 continue;
             }
 
             let pd_ptr = recursive_pd_base(virt) as *mut u64;
             let pde = pd_ptr.add(pdi).read_volatile();
-            if pde & PAGE_PRESENT != 0 {
+            if pde & (PAGE_PRESENT | PAGE_HUGE) == PAGE_PRESENT {
                 let pt_ptr = recursive_pt_base(virt) as *mut u64;
                 if table_is_zero(pt_ptr) {
                     pd_ptr.add(pdi).write_volatile(0);
                     asm!("invlpg [{}]", in(reg) recursive_pt_base(virt), options(nostack, preserves_flags));
-                    physical::free_frame(PhysAddr::new(pde & ADDR_MASK));
+                    pending[count] = PhysAddr::new(pde & ADDR_MASK);
+                    count += 1;
                 }
             }
 
@@ -792,21 +838,24 @@ pub fn reclaim_empty_user_tables(start: VirtAddr, size: u64) {
             if pdpte_after & PAGE_PRESENT != 0 && table_is_zero(pd_ptr) {
                 pdpt_ptr.add(pdpti).write_volatile(0);
                 asm!("invlpg [{}]", in(reg) recursive_pd_base(virt), options(nostack, preserves_flags));
-                physical::free_frame(PhysAddr::new(pdpte_after & ADDR_MASK));
+                pending[count] = PhysAddr::new(pdpte_after & ADDR_MASK);
+                count += 1;
             }
 
             let pml4e_after = pml4_ptr.add(pml4i).read_volatile();
             if pml4e_after & PAGE_PRESENT != 0 && table_is_zero(pdpt_ptr) {
                 pml4_ptr.add(pml4i).write_volatile(0);
                 asm!("invlpg [{}]", in(reg) recursive_pdpt_base(virt), options(nostack, preserves_flags));
-                physical::free_frame(PhysAddr::new(pml4e_after & ADDR_MASK));
+                pending[count] = PhysAddr::new(pml4e_after & ADDR_MASK);
+                count += 1;
             }
 
-            addr = addr.saturating_add(FRAME_SIZE as u64 * ENTRIES_PER_TABLE as u64);
+            addr += PT_SPAN;
         }
     }
 
     unlock_page_table_mutation(saved_flags);
+    count
 }
 
 /// Check if a virtual address is mapped in the current page directory.
@@ -1285,104 +1334,28 @@ fn create_user_page_directory_inner(map_low_identity: bool) -> Option<PhysAddr> 
     Some(new_pml4_phys)
 }
 
-/// Per-CPU temp page addresses for clone_user_page_directory.
-/// Each CPU gets its own pair of temp VAs, eliminating contention on fork.
-/// Layout: CPU 0 = 0xBFF03000/BFF04000, CPU 1 = 0xBFF05000/BFF06000, etc.
-/// Up to 8 CPUs supported (16 pages = 64 KiB of reserved VA space).
-const MAX_CLONE_CPUS: usize = 8;
-/// Per-CPU lock (one bool per CPU, no cross-CPU contention).
-static CLONE_TEMP_LOCKS: [core::sync::atomic::AtomicBool; MAX_CLONE_CPUS] = {
-    const INIT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    [INIT; MAX_CLONE_CPUS]
-};
-
-/// Clone a user process's entire address space for fork().
-///
-/// Creates a new PML4 with copied kernel mappings (like create_user_page_directory),
-/// then walks the parent's user-space page tables and copies all user pages:
-/// - Identity-map entries (PD[0..31]): skipped only for native anyOS tasks
-///   that actually have the low compatibility window mapped.
-/// - DLL RO pages (PD[32..63], no PAGE_WRITABLE): shared (same physical frame)
-/// - DLL writable pages (.data/.bss): copied (new frame)
-/// - All other user pages: copied (new frame)
-///
-/// Returns the physical address of the child's new PML4, or None on OOM.
 // =============================================================================
 // Copy-on-write fork support
 // =============================================================================
 
-/// PTE bit 10 (OS-available): page is a copy-on-write share created by fork.
-/// The frame's reference count lives in `COW_REFCOUNTS`. Only pages that were
-/// WRITABLE at fork time ever get this bit — genuinely read-only pages are
-/// eager-copied so a user write to them still faults fatally instead of
-/// silently becoming writable through CoW resolution.
+/// Present, user-owned frame shared by fork. Bit 10 is also used for guard
+/// pages, but only on non-present entries.
 pub const PTE_COW: u64 = 1 << 10;
+/// A genuinely read-only user mapping (for example ELF text). Share and
+/// account it like writable data but never grant it write access on a fault.
+const PTE_COW_READONLY: u64 = 1 << 11;
 
-/// Per-frame CoW share counts, indexed by physical frame number. Lock-free
-/// (atomics only) so the fork walk and `destroy_user_page_directory` can use
-/// it with interrupts disabled without risking cross-CPU spinlock stalls.
-/// 0 = frame is not CoW-shared; N >= 1 = number of PTEs referencing the frame
-/// with PTE_COW set. Allocated lazily at the first fork.
-static COW_REFCOUNTS_PTR: core::sync::atomic::AtomicUsize =
-    core::sync::atomic::AtomicUsize::new(0);
-static COW_REFCOUNTS_LEN: core::sync::atomic::AtomicUsize =
-    core::sync::atomic::AtomicUsize::new(0);
-static COW_TABLE_INIT_LOCK: AtomicBool = AtomicBool::new(false);
-/// Serializes CoW fault resolution (PTE rewrite + copy). Page copies are ~4 KiB
-/// memcpys, so the hold time is short; correctness first, sharding later.
-static COW_FAULT_LOCK: AtomicBool = AtomicBool::new(false);
-/// Temp VA for the fault-path page copy — past the per-CPU clone temp pages.
-const COW_TEMP_VA: u64 = 0xFFFF_FFFF_BFF0_3000u64 + (MAX_CLONE_CPUS as u64 * 2 * 0x1000);
-/// Share counts saturate here; saturated frames fall back to eager copy.
+/// Software bit 52 in a 4 KiB leaf. A shared Linux mapping remains
+/// writable across fork. Combined with BORROWED it identifies SHM whose
+/// lifetime is managed by the IPC registry, independently of page refs.
+pub const PTE_SHARED: u64 = 1 << 52;
+
+/// Each populated arena has a pinned byte per frame. Zero means the
+/// original owner has never shared this page. Saturation uses eager copy.
 const COW_REFCOUNT_MAX: u8 = 250;
 
-fn cow_refcounts() -> Option<&'static [core::sync::atomic::AtomicU8]> {
-    let ptr = COW_REFCOUNTS_PTR.load(Ordering::Acquire);
-    if ptr == 0 {
-        return None;
-    }
-    let len = COW_REFCOUNTS_LEN.load(Ordering::Relaxed);
-    Some(unsafe { core::slice::from_raw_parts(ptr as *const core::sync::atomic::AtomicU8, len) })
-}
-
-/// Allocate the per-frame CoW count table (one byte per physical frame).
-/// Returns false if allocation fails — fork then falls back to eager copies.
-fn ensure_cow_table() -> bool {
-    if COW_REFCOUNTS_PTR.load(Ordering::Acquire) != 0 {
-        return true;
-    }
-    while COW_TABLE_INIT_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-    if COW_REFCOUNTS_PTR.load(Ordering::Acquire) != 0 {
-        COW_TABLE_INIT_LOCK.store(false, Ordering::Release);
-        return true;
-    }
-    let frames = physical::total_frames();
-    let mut table: alloc::vec::Vec<core::sync::atomic::AtomicU8> =
-        alloc::vec::Vec::with_capacity(frames);
-    for _ in 0..frames {
-        table.push(core::sync::atomic::AtomicU8::new(0));
-    }
-    let leaked: &'static mut [core::sync::atomic::AtomicU8] =
-        alloc::vec::Vec::leak(table);
-    COW_REFCOUNTS_LEN.store(leaked.len(), Ordering::Relaxed);
-    COW_REFCOUNTS_PTR.store(leaked.as_ptr() as usize, Ordering::Release);
-    COW_TABLE_INIT_LOCK.store(false, Ordering::Release);
-    crate::serial_verbose_println!(
-        "  CoW: refcount table ready ({} frames, {} KiB)",
-        frames,
-        frames / 1024
-    );
-    true
-}
-
 fn cow_slot(phys: u64) -> Option<&'static core::sync::atomic::AtomicU8> {
-    let table = cow_refcounts()?;
-    table.get((phys / FRAME_SIZE as u64) as usize)
+    physical::cow_slot((phys / FRAME_SIZE as u64) as usize)
 }
 
 /// Fork: account one more CoW reference for `phys`. A frame entering CoW for
@@ -1424,135 +1397,335 @@ fn cow_refcount_release(phys: u64) -> bool {
     }
 }
 
-/// Free or release a user frame according to its PTE: VRAM frames are owned
-/// by the GPU, CoW frames are refcounted, everything else goes back to the
-/// physical allocator. Shared-memory and DLL policy stays with the callers,
-/// which know those ranges.
-pub fn release_user_frame(pte: u64) {
-    if pte & PAGE_PRESENT == 0 || pte & PTE_VRAM != 0 {
-        return;
-    }
-    let phys = pte & ADDR_MASK;
-    if pte & PTE_COW != 0 {
-        if cow_refcount_release(phys) {
-            physical::free_frame(PhysAddr::new(phys));
-        }
-        return;
-    }
-    physical::free_frame(PhysAddr::new(phys));
+/// A shared memory object owns one reference independently of its VMAs.
+pub(crate) fn retain_shared_frame(frame: PhysAddr) -> bool {
+    cow_refcount_inc_for_fork(frame.as_u64())
 }
 
-/// Resolve a write fault on a copy-on-write page. Returns true when the fault
-/// was a CoW fault and has been resolved (the instruction can be retried);
-/// false when the fault is not CoW-related and normal handling should follow.
-///
-/// Works for user-mode writes and for kernel-mode writes into user buffers
-/// (CR0.WP=1 makes those fault too).
-pub fn handle_cow_fault(cr2: u64) -> bool {
-    // CoW pages only exist in the lower (user) half.
+pub(crate) fn release_shared_frame(frame: PhysAddr) {
+    if cow_refcount_release(frame.as_u64()) {
+        physical::free_frame(frame);
+    }
+}
+
+/// Return the frame only when this PTE owned its last reference.
+/// Registry mappings and device pages are released by their own owners.
+fn detach_user_frame(pte: u64) -> Option<PhysAddr> {
+    if pte & (PAGE_PRESENT | PTE_BORROWED) != PAGE_PRESENT {
+        return None;
+    }
+    let phys = pte & ADDR_MASK;
+    if pte & (PTE_COW | PTE_SHARED) != 0 && !cow_refcount_release(phys) {
+        return None;
+    }
+    Some(PhysAddr::new(phys))
+}
+
+pub fn release_user_frame(pte: u64) {
+    if let Some(frame) = detach_user_frame(pte) {
+        physical::free_frame(frame);
+    }
+}
+
+/// The caller has already invalidated translations for these removed PTEs.
+pub(crate) fn release_user_frames(ptes: &[u64]) {
+    let mut batch = physical::FrameRelease::new();
+    for &pte in ptes {
+        if let Some(frame) = detach_user_frame(pte) {
+            batch.push(frame);
+        }
+    }
+}
+
+/// Copy an allocator-owned RAM page using the permanent kernel alias. Neither
+/// user addresses nor shared temporary kernel PTEs are needed on the fault path.
+fn copy_private_frame(source: u64) -> Option<PhysAddr> {
+    let src = physmap::phys_to_virt(PhysAddr::new(source))?;
+    let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+    if frame.as_u64() == source {
+        // Never put a live source page back on the free list.
+        return None;
+    }
+    let Some(dst) = physmap::phys_to_virt(frame) else {
+        physical::free_frame(frame);
+        return None;
+    };
+    unsafe { core::ptr::copy_nonoverlapping(src, dst, FRAME_SIZE) };
+    Some(frame)
+}
+
+/// A kernel copy into user memory may fault while holding a spinlock. Keep
+/// replaced frames pinned until the syscall can safely wait for remote TLBs.
+/// Use physical pages, never the heap or the scheduler on this IRQ-off path.
+#[repr(C)]
+struct CowPins {
+    next: u64,
+    owner_cr3: u64,
+    len: usize,
+    entries: [u64; FRAME_SIZE / 8 - 3],
+}
+
+static COW_PINS: AtomicU64 = AtomicU64::new(0);
+
+/// Reserve space under PAGE_TABLE_LOCK, before changing the faulting PTE.
+/// The returned slot stays private until the same lock is dropped.
+fn reserve_cow_pin() -> Option<*mut CowPins> {
+    let head = COW_PINS.load(Ordering::Relaxed);
+    let mut owner = current_cr3();
+    if head != 0 {
+        let pins = unsafe { &mut *physmap::phys_to_virt(PhysAddr::new(head))?.cast::<CowPins>() };
+        if pins.owner_cr3 != owner {
+            owner = 0; // multiple address spaces need a full flush
+        }
+        if pins.len < pins.entries.len() {
+            pins.owner_cr3 = owner;
+            return Some(pins);
+        }
+    }
+    let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+    if !zero_frame(frame) {
+        physical::free_frame(frame);
+        return None;
+    }
+    let pins = unsafe { &mut *physmap::phys_to_virt(frame)?.cast::<CowPins>() };
+    pins.next = head;
+    pins.owner_cr3 = owner;
+    COW_PINS.store(frame.as_u64(), Ordering::Release);
+    Some(pins)
+}
+
+/// Complete a batch of user page-table changes in ordinary thread context.
+/// Reload locally in case the thread migrated during the batch, then target
+/// running siblings and invalidate retained translations on other CPUs.
+pub(crate) fn flush_user_translations() {
+    let cr3 = current_cr3();
+    unsafe { asm!("mov cr3, {}", in(reg) cr3, options(nostack, preserves_flags)) };
+    crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
+}
+
+/// Called outside IRQ-disabling locks before returning from a syscall.
+/// A single atomic read is the entire cost when there are no deferred pins.
+pub(crate) fn finish_cow_writes() {
+    if COW_PINS.load(Ordering::Acquire) == 0 || !crate::arch::hal::interrupts_enabled() {
+        return;
+    }
+    let saved = lock_page_table_mutation();
+    let mut head = COW_PINS.swap(0, Ordering::AcqRel);
+    unlock_page_table_mutation(saved);
+    if head == 0 {
+        return;
+    }
+    // A previous CPU can have faulted on behalf of this address space.
+    // Inactive PCIDs were already marked pending when the PTE was replaced.
+    let first = physmap::phys_to_virt(PhysAddr::new(head)).expect("CoW pin page");
+    let owner = unsafe { (*first.cast::<CowPins>()).owner_cr3 };
+    let cr3 = current_cr3();
+    unsafe { asm!("mov cr3, {}", in(reg) cr3, options(nostack, preserves_flags)) };
+    if owner == cr3 {
+        crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
+    } else {
+        crate::arch::x86::smp::tlb_shootdown_full();
+    }
+    while head != 0 {
+        let frame = PhysAddr::new(head);
+        let ptr = physmap::phys_to_virt(frame).expect("CoW pin page");
+        let pins = unsafe { &*ptr.cast::<CowPins>() };
+        for &pte in &pins.entries[..pins.len] {
+            release_user_frame(pte);
+        }
+        head = pins.next;
+        physical::free_frame(frame);
+    }
+}
+
+/// Handle writes from both userspace and the kernel (CR0.WP). CR2 and the
+/// interrupted context's IF state must already be saved by the exception stub.
+pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
     if cr2 >= 0x0000_8000_0000_0000 {
         return false;
     }
     let virt = VirtAddr::new(cr2 & !(FRAME_SIZE as u64 - 1));
+    let saved = lock_page_table_mutation();
+    let defer = !may_enable_irqs && crate::arch::x86::smp::cpu_count() > 1;
+    let result = handle_cow_fault_locked(virt, defer);
+    unlock_page_table_mutation(saved);
 
-    // Quick unlocked check to keep non-CoW faults cheap.
-    {
-        let pte = read_pte(virt);
-        if pte & PAGE_PRESENT == 0 {
-            return false;
+    let Some(old_pte) = result else { return false };
+    if old_pte != 0 {
+        // A read-only TLB entry still permits reads of the old frame.
+        // Invalidate it before dropping the pin held by this fault. Never
+        // synchronously wait for an IPI under PAGE_TABLE_LOCK or with IF=0.
+        let pcid = current_pcid();
+        if may_enable_irqs {
+            crate::arch::hal::enable_interrupts();
+            crate::arch::x86::smp::tlb_shootdown_pcid(pcid);
+            crate::arch::hal::disable_interrupts();
         }
-        if pte & PTE_COW == 0 {
-            if pte & PAGE_WRITABLE != 0 && pte & PAGE_USER != 0 {
-                // The PTE permits this write — the fault came from a stale
-                // TLB entry cached before another CPU resolved the CoW on
-                // this page. Flush locally and retry the instruction; a
-                // genuine protection violation never has a writable PTE.
-                unsafe {
-                    asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
-                }
-                return true;
-            }
-            return false;
-        }
+        release_user_frame(old_pte);
     }
-
-    while COW_FAULT_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-    let resolved = handle_cow_fault_locked(virt);
-    COW_FAULT_LOCK.store(false, Ordering::Release);
-    resolved
+    true
 }
 
-fn handle_cow_fault_locked(virt: VirtAddr) -> bool {
-    let pte = read_pte(virt);
-    if pte & PAGE_PRESENT == 0 || pte & PTE_COW == 0 {
+/// Return an anonymous CoW page to its original writable state for swap
+/// reclaim. The pager calls this only in an address space with no siblings.
+/// No allocation, copy, I/O or remote shootdown is needed: the frame stays
+/// the same and stale read-only translations simply fault on a later write.
+/// Eviction itself still needs the normal unmap and TLB invalidation.
+pub fn try_reclaim_exclusive_cow(virt: VirtAddr) -> bool {
+    if virt.as_u64() >= 1u64 << 47 {
         return false;
+    }
+    let saved = lock_page_table_mutation();
+    let pte = read_pte(virt);
+    let required = PAGE_PRESENT | PAGE_USER | PTE_COW;
+    let eligible = pte & (required | PTE_COW_READONLY | PTE_VRAM | PAGE_WRITABLE) == required;
+    let exclusive = eligible
+        && cow_slot(pte & ADDR_MASK).is_some_and(|count| count.load(Ordering::Acquire) == 1)
+        && claim_exclusive_cow_locked(virt, pte);
+    unlock_page_table_mutation(saved);
+    exclusive
+}
+
+/// Under PAGE_TABLE_LOCK, count one means only this PTE owns the frame.
+/// Fork cannot re-share it until the write permission and count agree.
+fn claim_exclusive_cow_locked(virt: VirtAddr, pte: u64) -> bool {
+    if !write_leaf_pte(virt, (pte | PAGE_WRITABLE) & !PTE_COW) {
+        return false;
+    }
+    cow_refcount_release(pte & ADDR_MASK)
+}
+
+/// Returns the replaced PTE to release after the TLB flush, zero if the
+/// underlying frame did not change, or None for a genuine protection fault.
+fn handle_cow_fault_locked(virt: VirtAddr, defer: bool) -> Option<u64> {
+    // Recheck under the mutation lock. A sibling may have resolved the same
+    // fault or unmapped the page while we were waiting for this lock.
+    let pte = read_pte(virt);
+    if pte & (PAGE_PRESENT | PAGE_USER) != PAGE_PRESENT | PAGE_USER {
+        return None;
     }
     if pte & PAGE_WRITABLE != 0 {
-        // Another thread of this address space resolved it while we waited
-        // on the lock — just retry the instruction.
-        return true;
+        unsafe { asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags)) };
+        return Some(0);
     }
+    if pte & (PTE_COW | PTE_COW_READONLY | PTE_VRAM) != PTE_COW {
+        return None;
+    }
+
     let old_phys = pte & ADDR_MASK;
-
-    if cow_refcount_release(old_phys) {
-        // Last reference: take ownership in place, no copy needed.
-        let new_pte = (pte | PAGE_WRITABLE) & !PTE_COW;
-        if !write_leaf_pte(virt, new_pte) {
-            return false;
-        }
-    } else {
-        // Frame still shared: copy it into a private frame.
-        let Some(new_frame) = physical::alloc_frame_with(physical::FrameAllocPolicy::Any) else {
-            // OOM — restore our reference so accounting stays consistent and
-            // let the normal fault path kill the thread.
-            let _ = cow_refcount_inc_after_failed_copy(old_phys);
-            return false;
-        };
-        let temp = VirtAddr::new(COW_TEMP_VA);
-        unsafe {
-            if !map_page(temp, new_frame, PAGE_WRITABLE) {
-                let _ = cow_refcount_inc_after_failed_copy(old_phys);
+    let flags = (pte & !(ADDR_MASK | PTE_COW)) | PAGE_WRITABLE;
+    match cow_slot(old_phys)?.load(Ordering::Acquire) {
+        0 => None,
+        1 => claim_exclusive_cow_locked(virt, pte).then_some(0),
+        _ => {
+            // Keep our original reference until after the copy and PTE
+            // replacement. A simultaneous exit can drop every OTHER share.
+            // Allocation failure leaves the old PTE and count untouched.
+            let new_frame = copy_private_frame(old_phys)?;
+            let pending = if defer {
+                let Some(slot) = reserve_cow_pin() else {
+                    physical::free_frame(new_frame);
+                    return None;
+                };
+                Some(slot)
+            } else {
+                None
+            };
+            if !write_leaf_pte(virt, new_frame.as_u64() | flags) {
                 physical::free_frame(new_frame);
-                return false;
+                return None;
             }
-            // The old page is present and readable at its user VA in the
-            // current address space — copy straight from it.
-            core::ptr::copy_nonoverlapping(
-                virt.as_u64() as *const u8,
-                temp.as_u64() as *mut u8,
-                FRAME_SIZE,
-            );
-            unmap_page(temp);
-        }
-        let new_pte =
-            (new_frame.as_u64() & ADDR_MASK) | ((pte & !ADDR_MASK) | PAGE_WRITABLE) & !PTE_COW;
-        if !write_leaf_pte(virt, new_pte) {
-            let _ = cow_refcount_inc_after_failed_copy(old_phys);
-            physical::free_frame(new_frame);
-            return false;
+            if let Some(ptr) = pending {
+                let pins = unsafe { &mut *ptr };
+                pins.entries[pins.len] = pte;
+                pins.len += 1;
+                let pcid = current_pcid();
+                if pcid != 0 {
+                    crate::arch::x86::smp::pcid_mark_flush_pending_all_cpus(pcid);
+                }
+                Some(0)
+            } else {
+                Some(pte)
+            }
         }
     }
-
-    // Local TLB entry was invalidated by write_leaf_pte; sibling threads of
-    // this address space on other CPUs may still cache the read-only entry.
-    // They would just re-fault and see the resolved PTE, which is harmless,
-    // so no synchronous shootdown is required here.
-    true
 }
 
-/// Re-add a reference dropped by `cow_refcount_release` when the copy could
-/// not be completed. Saturation is impossible here (we just released one).
-fn cow_refcount_inc_after_failed_copy(phys: u64) -> bool {
-    let Some(slot) = cow_slot(phys) else {
-        return false;
-    };
-    slot.fetch_add(1, Ordering::AcqRel);
-    true
+// Supervisor-only resident pages still own their frames. Distinguish a
+// PROT_NONE user page from mappings that belong to the kernel itself.
+const PTE_USER_NONE: u64 = 1 << 53;
+pub(crate) const PTE_SHARED_READONLY: u64 = 1 << 54;
+
+pub(crate) fn user_page_writable(addr: u64) -> bool {
+    let pte = read_pte(VirtAddr::new(addr));
+    pte & (PAGE_PRESENT | PAGE_USER) == PAGE_PRESENT | PAGE_USER
+        && (pte & PAGE_WRITABLE != 0 || pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW)
+}
+
+/// Protect existing user pages. Skip holes in large lazy reservations by
+/// page-table level. Release the mutation lock between leaf tables.
+pub(crate) fn protect_user_pages(mut addr: u64, end: u64, prot: u64) -> bool {
+    if addr & 4095 != 0 || addr >= end || end > 1 << 47 { return false; }
+    let nx = page_nx_flag();
+    let mut changed = false;
+    let mut allowed = true;
+    while addr < end && allowed {
+        let saved = lock_page_table_mutation();
+        let va = VirtAddr::new(addr);
+        // SAFETY: active recursive page tables cannot be removed while
+        // the page-table mutation lock is held.
+        unsafe {
+            let pml4 = RECURSIVE_PML4_BASE as *const u64;
+            let pdpt = recursive_pdpt_base(va) as *const u64;
+            let pd = recursive_pd_base(va) as *const u64;
+            if pml4.add(va.pml4_index()).read_volatile() & (PAGE_PRESENT | PAGE_USER) != PAGE_PRESENT | PAGE_USER {
+                addr = ((addr >> 39) + 1) << 39;
+            } else if pdpt.add(va.pdpt_index()).read_volatile() & (PAGE_PRESENT | PAGE_USER | PAGE_HUGE) != PAGE_PRESENT | PAGE_USER {
+                addr = ((addr >> 30) + 1) << 30;
+            } else if pd.add(va.pd_index()).read_volatile() & (PAGE_PRESENT | PAGE_USER | PAGE_HUGE) != PAGE_PRESENT | PAGE_USER {
+                addr = ((addr >> 21) + 1) << 21;
+            } else {
+                let table = recursive_pt_base(va) as *const AtomicU64;
+                let limit = end.min(((addr >> 21) + 1) << 21);
+                while addr < limit {
+                    let pte = &*table.add(VirtAddr::new(addr).pt_index());
+                    let old = pte.load(Ordering::Acquire);
+                    if old & PAGE_PRESENT != 0 {
+                        if old & (PAGE_USER | PTE_USER_NONE) == 0 || old & PTE_BORROWED != 0 ||
+                           (prot & 2 != 0 && old & PTE_SHARED_READONLY != 0) {
+                            allowed = false;
+                            break;
+                        }
+                        let mut flags = if prot == 0 { PTE_USER_NONE } else { PAGE_USER };
+                        if prot & 4 == 0 { flags |= nx; }
+                        if old & PTE_COW != 0 {
+                            if prot & 2 == 0 { flags |= PTE_COW_READONLY; }
+                        } else if prot & 2 != 0 {
+                            flags |= PAGE_WRITABLE;
+                        }
+                        let mask = PAGE_USER | PAGE_WRITABLE | PAGE_NX | PTE_COW_READONLY | PTE_USER_NONE;
+                        if old & mask != flags {
+                            // Preserve hardware updates to the dirty and accessed bits.
+                            let _ = pte.fetch_update(Ordering::AcqRel, Ordering::Acquire,
+                                |bits| Some((bits & !mask) | flags));
+                            asm!("invlpg [{}]", in(reg) addr, options(nostack, preserves_flags));
+                            changed = true;
+                        }
+                    }
+                    addr += 4096;
+                }
+            }
+        }
+        unlock_page_table_mutation(saved);
+    }
+    if changed {
+        if pcid_enabled() {
+            crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
+        } else {
+            crate::arch::x86::smp::tlb_shootdown_full();
+        }
+    }
+    allowed
 }
 
 /// Rewrite the leaf PTE for `virt` in the current address space and
@@ -1590,9 +1763,6 @@ fn write_leaf_pte(virt: VirtAddr, new_pte: u64) -> bool {
 /// while another process still maps it.
 #[cfg(feature = "kunit")]
 pub fn kunit_cow_refcount_roundtrip() -> bool {
-    if !ensure_cow_table() {
-        return false;
-    }
     let Some(frame) = physical::alloc_frame_with(physical::FrameAllocPolicy::Any) else {
         return false;
     };
@@ -1623,6 +1793,169 @@ pub fn kunit_cow_refcount_roundtrip() -> bool {
     ok
 }
 
+/// Exercise the real page tables, ownership counts and fault resolver. Keep
+/// these address spaces off the scheduler so no resident task is modified.
+#[cfg(feature = "kunit")]
+pub fn kunit_cow_fork_and_fault() -> bool {
+    const DATA: u64 = 0x0600_0000; // native DLL .data range
+    const TEXT: u64 = 0x1000_0000;
+    const ANON: u64 = TEXT + FRAME_SIZE as u64;
+    const SHARED: u64 = TEXT + 0x100000;
+    const PRIVATE_PAGES: u64 = 64;
+
+    struct TestPd(PhysAddr);
+    impl Drop for TestPd {
+        fn drop(&mut self) {
+            destroy_user_page_directory(self.0);
+        }
+    }
+    impl TestPd {
+        fn map(&self, addr: u64, flags: u64) -> Option<PhysAddr> {
+            let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+            if !zero_frame(frame) || !map_page_in_pd(self.0, VirtAddr::new(addr), frame, flags) {
+                physical::free_frame(frame);
+                return None;
+            }
+            Some(frame)
+        }
+        fn with_tables<T>(&self, check: impl FnOnce() -> T) -> T {
+            let saved = crate::arch::hal::save_and_disable_interrupts();
+            let old = current_cr3();
+            unsafe { asm!("mov cr3, {}", in(reg) self.0.as_u64()) };
+            let result = check();
+            unsafe { asm!("mov cr3, {}", in(reg) old) };
+            crate::arch::hal::restore_interrupt_state(saved);
+            result
+        }
+    }
+
+    fn check() -> Option<bool> {
+        let parent = TestPd(create_user_page_directory()?);
+        let data = parent.map(DATA, PAGE_USER | PAGE_WRITABLE | page_nx_flag())?;
+        // A newly installed PT must have no present entries except the
+        // requested mapping. Check the physical walk independently of
+        // the recursive TLB aliases used to build the hierarchy.
+        let fresh = parent.with_tables(|| {
+            let (cr3, [top, pdpt, pd, leaf]) = fault_walk(DATA);
+            let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
+            if cr3 & ADDR_MASK != parent.0.as_u64()
+                || [top, pdpt, pd].iter().any(|e| e & (required | PAGE_HUGE) != required)
+                || leaf & (ADDR_MASK | required) != data.as_u64() | required
+            {
+                return false;
+            }
+            let Some(pt) = physmap::phys_to_virt(PhysAddr::new(pd & ADDR_MASK)) else {
+                return false;
+            };
+            if !(1..ENTRIES_PER_TABLE)
+                .all(|i| unsafe { pt.cast::<u64>().add(i).read_volatile() == 0 })
+            {
+                return false;
+            }
+            let page = VirtAddr::new(DATA + FRAME_SIZE as u64);
+            if demand_zero_page(page, PAGE_USER | PAGE_WRITABLE) != Some(true) {
+                return false;
+            }
+            let installed = read_pte(page);
+            let mut ok = demand_zero_page(page, PAGE_USER | PAGE_WRITABLE) == Some(false)
+                && read_pte(page) == installed;
+            set_guard_page(page);
+            ok &= demand_zero_page(page, PAGE_WRITABLE).is_none();
+            restore_guard_page(page);
+            let removed = take_page(page);
+            release_user_frame(removed);
+            ok && removed == installed
+        });
+        if !fresh {
+            return Some(false);
+        }
+        let text = parent.map(TEXT, PAGE_USER)?;
+        let anon = parent.map(ANON, PAGE_USER | PAGE_WRITABLE | page_nx_flag())?;
+        for i in 1..PRIVATE_PAGES {
+            parent.map(ANON + i * FRAME_SIZE as u64, PAGE_USER | PAGE_WRITABLE)?;
+        }
+        let shared_frame = parent.map(SHARED, PAGE_USER | PAGE_WRITABLE | PTE_SHARED)?;
+        let shared_ptr = physmap::phys_to_virt(shared_frame)?;
+        let data_ptr = physmap::phys_to_virt(data)?;
+        unsafe { data_ptr.write_volatile(0xa5) };
+        let before = physical::free_frame_count();
+        let child = TestPd(clone_user_page_directory(parent.0)?);
+        let sibling = TestPd(clone_user_page_directory(parent.0)?);
+        let shared = physical::free_frame_count();
+        let count = cow_slot(data.as_u64())?;
+        let ro_count = cow_slot(text.as_u64())?;
+        let shared_count = cow_slot(shared_frame.as_u64())?;
+        // Each child needs one PML4, one PDPT, one PD and two leaf tables.
+        // No physical data or text pages should have been copied.
+        let mut ok = before == shared + 10;
+        ok &= count.load(Ordering::Acquire) == 3 && ro_count.load(Ordering::Acquire) == 3;
+        ok &= shared_count.load(Ordering::Acquire) == 3;
+        ok &= child.with_tables(|| {
+            let pte = read_pte(VirtAddr::new(SHARED));
+            if pte & (ADDR_MASK | PTE_SHARED | PTE_COW | PAGE_WRITABLE)
+                != shared_frame.as_u64() | PTE_SHARED | PAGE_WRITABLE
+            {
+                return false;
+            }
+            unsafe { (SHARED as *mut u8).write_volatile(0x42) };
+            true
+        });
+        ok &= unsafe { shared_ptr.read_volatile() } == 0x42;
+        ok &= parent.with_tables(|| !try_reclaim_exclusive_cow(VirtAddr::new(ANON)));
+        ok &= child.with_tables(|| {
+            let before = read_pte(VirtAddr::new(DATA));
+            if before & ADDR_MASK != data.as_u64()
+                || before & (PTE_COW | PAGE_WRITABLE) != PTE_COW
+                || handle_cow_fault(TEXT, false)
+                || !handle_cow_fault(DATA, false)
+            {
+                return false;
+            }
+            let after = read_pte(VirtAddr::new(DATA));
+            if after & ADDR_MASK == data.as_u64()
+                || after & (PTE_COW | PAGE_WRITABLE) != PAGE_WRITABLE
+                || after & PAGE_NX != before & PAGE_NX
+                || unsafe { (DATA as *const u8).read_volatile() } != 0xa5
+            {
+                return false;
+            }
+            unsafe { (DATA as *mut u8).write_volatile(0x5a) };
+            // Simulate a sibling's stale, read-only TLB entry.
+            handle_cow_fault(DATA, false)
+                && read_pte(VirtAddr::new(DATA)) & ADDR_MASK == after & ADDR_MASK
+        });
+        ok &= count.load(Ordering::Acquire) == 2 && unsafe { data_ptr.read_volatile() } == 0xa5;
+        let written = physical::free_frame_count();
+        ok &= shared == written + 1;
+        crate::serial_println!(
+            "  CoW: 2 forks of {} resident pages used {} frames, first write used {}",
+            PRIVATE_PAGES + 2,
+            before.saturating_sub(shared),
+            shared.saturating_sub(written)
+        );
+        drop(child);
+        drop(sibling);
+        ok &= physical::free_frame_count() == before;
+        ok &= count.load(Ordering::Acquire) == 1 && ro_count.load(Ordering::Acquire) == 1;
+        ok &= parent.with_tables(|| {
+            handle_cow_fault(DATA, false)
+                && read_pte(VirtAddr::new(DATA)) & ADDR_MASK == data.as_u64()
+                && !handle_cow_fault(TEXT, false)
+                && !try_reclaim_exclusive_cow(VirtAddr::new(TEXT))
+                && try_reclaim_exclusive_cow(VirtAddr::new(ANON))
+                && read_pte(VirtAddr::new(ANON)) & (ADDR_MASK | PTE_COW | PAGE_WRITABLE | PAGE_NX)
+                    == anon.as_u64() | PAGE_WRITABLE | page_nx_flag()
+        });
+        ok &= physical::free_frame_count() == before;
+        ok &= cow_slot(anon.as_u64())?.load(Ordering::Acquire) == 0;
+        ok &= count.load(Ordering::Acquire) == 0;
+        ok &= shared_count.load(Ordering::Acquire) == 1;
+        drop(parent);
+        Some(ok && ro_count.load(Ordering::Acquire) == 0 && shared_count.load(Ordering::Acquire) == 0)
+    }
+    check() == Some(true)
+}
+
 pub fn clone_user_page_directory(parent_pd: PhysAddr) -> Option<PhysAddr> {
     clone_user_page_directory_inner(parent_pd, true)
 }
@@ -1637,330 +1970,133 @@ pub fn clone_user_page_directory_no_low_identity(parent_pd: PhysAddr) -> Option<
     clone_user_page_directory_inner(parent_pd, false)
 }
 
+/// Walk one 2 MiB range under the page-table mutation lock. Missing levels
+/// skip an entire 512 GiB / 1 GiB / 2 MiB hole in the sparse address space.
+/// The child is not runnable yet, so its page tables can be populated through
+/// physmap without a CR3 switch or a TLB invalidation for each page.
+fn fork_page_table(
+    parent_pd: PhysAddr,
+    child_pd: PhysAddr,
+    base: u64,
+    cow_enabled: bool,
+    shm: &mut crate::ipc::shared_memory::ForkMappings,
+) -> Option<u64> {
+    let mut parent = physmap::phys_to_virt(parent_pd)?.cast::<u64>();
+    let mut child = physmap::phys_to_virt(child_pd)?.cast::<u64>();
+    for shift in [39, 30, 21] {
+        let index = ((base >> shift) & 511) as usize;
+        let entry = unsafe { parent.add(index).read_volatile() };
+        if entry & PAGE_PRESENT == 0 {
+            // Sparse mappings can leave hundreds of adjacent entries empty.
+            // Skip the run in one visit to avoid repeated IRQ transitions
+            // and repeated walks of the upper levels.
+            let limit = if shift == 39 { 256 } else { ENTRIES_PER_TABLE };
+            let mut next = index + 1;
+            while next < limit && unsafe { parent.add(next).read_volatile() } & PAGE_PRESENT == 0 {
+                next += 1;
+            }
+            return Some(((base >> shift) + (next - index) as u64) << shift);
+        }
+        if entry & PAGE_HUGE != 0 {
+            // User huge pages require different ownership and splitting.
+            return None;
+        }
+        parent = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?.cast();
+        let slot = unsafe { child.add(index) };
+        let existing = unsafe { slot.read_volatile() };
+        if existing & PAGE_PRESENT == 0 {
+            // On any later failure the address-space destructor owns this frame.
+            let frame = unsafe { install_empty_table(slot, PAGE_USER)? };
+            child = physmap::phys_to_virt(frame)?.cast();
+        } else {
+            child = physmap::phys_to_virt(PhysAddr::new(existing & ADDR_MASK))?.cast();
+        }
+    }
+
+    for index in 0..ENTRIES_PER_TABLE {
+        let slot = unsafe { parent.add(index) };
+        let pte = unsafe { slot.read_volatile() };
+        if pte & PAGE_PRESENT == 0 {
+            continue;
+        }
+        let phys = pte & ADDR_MASK;
+        let child_pte = if pte & PTE_BORROWED != 0 {
+            if pte & PTE_SHARED != 0
+                && !shm.visit(base + (index * FRAME_SIZE) as u64, PhysAddr::new(phys))
+            {
+                return None;
+            }
+            pte
+        } else if pte & PTE_SHARED != 0 {
+            // A private fallback would silently break interprocess IPC.
+            if !cow_enabled || !cow_refcount_inc_for_fork(phys) {
+                return None;
+            }
+            pte
+        } else if cow_enabled
+            && pte & PAGE_USER != 0
+            && cow_refcount_inc_for_fork(phys)
+        {
+            // Preserve all permissions, including NX and true read-only text.
+            let mut protected = (pte & !PAGE_WRITABLE) | PTE_COW;
+            if pte & (PAGE_WRITABLE | PTE_COW) == 0 {
+                protected |= PTE_COW_READONLY;
+            }
+            if protected != pte {
+                unsafe { slot.write_volatile(protected) };
+            }
+            protected
+        } else {
+            // Saturation and unavailable refcounts fall back to a
+            // privately owned copy of private pages only. A copy of
+            // an existing CoW mapping must not inherit its ownership bits.
+            let frame = copy_private_frame(phys)?;
+            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY);
+            if pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW {
+                flags |= PAGE_WRITABLE;
+            }
+            frame.as_u64() | flags
+        };
+        unsafe { child.add(index).write_volatile(child_pte) };
+    }
+    Some(base + (1 << 21))
+}
+
 fn clone_user_page_directory_inner(
     parent_pd: PhysAddr,
     map_low_identity: bool,
 ) -> Option<PhysAddr> {
-    // Step 1: Create a fresh PML4 with kernel mappings, optionally including
-    // the low identity-map compatibility window for native anyOS tasks.
     let child_pd = create_user_page_directory_inner(map_low_identity)?;
-
-    // Per-CPU temp addresses for page content copy (no cross-CPU contention)
-    let cpu = crate::arch::hal::cpu_id().min(MAX_CLONE_CPUS - 1);
-    let base = 0xFFFF_FFFF_BFF0_3000u64 + (cpu as u64 * 2 * 0x1000);
-    let temp_src = VirtAddr::new(base);
-    let temp_dst = VirtAddr::new(base + 0x1000);
-
-    // Acquire per-CPU clone temp lock
-    while CLONE_TEMP_LOCKS[cpu]
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-
-    // Copy-on-write setup. When the refcount table is unavailable every page
-    // falls back to the eager-copy path, so fork never fails because of CoW.
-    let cow_enabled = ensure_cow_table();
-    // SHM frames are shared with other processes (compositor window buffers);
-    // write-protecting the parent's view would make its next present() fault
-    // and CoW-copy it away from the compositor. Eager-copy those, like before.
-    // Pre-collected before cli so the per-page check is a lock-free search.
-    let shm_frames = crate::ipc::shared_memory::collect_sorted_shm_frames();
-
-    /// How a parent page reaches the child address space.
-    #[derive(Clone, Copy, PartialEq)]
-    enum PageCopyMode {
-        /// Allocate a child frame and copy the contents (pre-CoW behavior).
-        Eager,
-        /// DLL RO page: share the frame, ownership stays with task::dll.
-        SharedDll,
-        /// Copy-on-write: share the frame read-only, refcounted.
-        Cow,
-    }
-
-    // Collect pages to copy/share: (vaddr, parent_phys, child_flags, mode)
-    // We do this in two phases:
-    //   Phase A: Walk parent tables under cli (CR3 switched), collect page
-    //            info and write-protect CoW pages in the parent
-    //   Phase B: Map CoW pages / copy eager pages with kernel CR3
-    // This minimizes the time spent with interrupts disabled.
-
-    // Use a Vec on the heap to avoid stack overflow (could be thousands of pages)
-    let mut pages_to_copy: alloc::vec::Vec<(u64, u64, u64, PageCopyMode)> =
-        alloc::vec::Vec::new();
-
-    unsafe {
-        // Phase A: Walk parent's page tables
-        let old_cr3 = current_cr3();
-        let rflags: u64;
-        asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
-        asm!("cli", options(nomem, nostack));
-        asm!("mov cr3, {}", in(reg) parent_pd.as_u64());
-
-        let pml4_ptr = RECURSIVE_PML4_BASE as *const u64;
-
-        for pml4i in 0..256usize {
-            let pml4e = pml4_ptr.add(pml4i).read_volatile();
-            if pml4e & PAGE_PRESENT == 0 {
-                continue;
-            }
-
-            let pdpt_base = sign_extend(
-                (RECURSIVE_INDEX as u64) << 39
-                    | (RECURSIVE_INDEX as u64) << 30
-                    | (RECURSIVE_INDEX as u64) << 21
-                    | (pml4i as u64) << 12,
-            );
-            let pdpt_ptr = pdpt_base as *const u64;
-
-            for pdpti in 0..ENTRIES_PER_TABLE {
-                let pdpte = pdpt_ptr.add(pdpti).read_volatile();
-                if pdpte & PAGE_PRESENT == 0 {
-                    continue;
-                }
-
-                let pd_base = sign_extend(
-                    (RECURSIVE_INDEX as u64) << 39
-                        | (RECURSIVE_INDEX as u64) << 30
-                        | (pml4i as u64) << 21
-                        | (pdpti as u64) << 12,
-                );
-                let pd_ptr = pd_base as *const u64;
-
-                for pdi in 0..ENTRIES_PER_TABLE {
-                    let pde = pd_ptr.add(pdi).read_volatile();
-                    if pde & PAGE_PRESENT == 0 {
-                        continue;
-                    }
-
-                    // Skip identity-map entries only when this clone was
-                    // created with the native anyOS low compatibility window.
-                    // Linux ET_EXEC binaries legitimately map text/data in
-                    // this range (for example Debian cpp at 0x400000), so the
-                    // no-low-identity fork path must copy those pages.
-                    let is_identity_map = map_low_identity && pml4i == 0 && pdpti == 0 && pdi < 32;
-                    if is_identity_map {
-                        continue;
-                    }
-
-                    let is_dll = pml4i == 0 && pdpti == 0 && pdi >= 32 && pdi <= 63;
-
-                    let pt_base = sign_extend(
-                        (RECURSIVE_INDEX as u64) << 39
-                            | (pml4i as u64) << 30
-                            | (pdpti as u64) << 21
-                            | (pdi as u64) << 12,
-                    );
-                    let pt_ptr = pt_base as *mut u64;
-
-                    for pti in 0..ENTRIES_PER_TABLE {
-                        let pte = pt_ptr.add(pti).read_volatile();
-                        if pte & PAGE_PRESENT == 0 {
-                            continue;
-                        }
-
-                        let parent_phys = pte & ADDR_MASK;
-                        // Preserve bits 0-11 (standard flags) and bit 63 (NX).
-                        // A plain `& 0xFFF` would strip the NX bit, causing the
-                        // child's pages to become executable even when the parent
-                        // mapped them as non-executable (data/stack segments).
-                        let pte_flags = (pte & 0xFFF) | (pte & PAGE_NX);
-
-                        // Compute virtual address
-                        let vaddr = (pml4i as u64) << 39
-                            | (pdpti as u64) << 30
-                            | (pdi as u64) << 21
-                            | (pti as u64) << 12;
-
-                        // DLL RO pages: share same physical frame
-                        if is_dll && (pte & PAGE_WRITABLE == 0) {
-                            pages_to_copy.push((vaddr, parent_phys, pte_flags, PageCopyMode::SharedDll));
-                            continue;
-                        }
-
-                        // CoW eligibility: only pages that are writable now or
-                        // already CoW from an earlier fork. VRAM frames belong
-                        // to the GPU and SHM frames to other processes — write-
-                        // protecting the parent's view of those would CoW-copy
-                        // it away from the shared resource on the next write.
-                        let cow_eligible = cow_enabled
-                            && (pte & PAGE_WRITABLE != 0 || pte & PTE_COW != 0)
-                            && pte & PTE_VRAM == 0
-                            && !crate::ipc::shared_memory::is_shm_frame_sorted(
-                                &shm_frames,
-                                PhysAddr::new(parent_phys),
-                            );
-
-                        if cow_eligible && cow_refcount_inc_for_fork(parent_phys) {
-                            // The refcount is published BEFORE the parent loses
-                            // write access: a sibling thread faulting on this
-                            // page mid-fork must see itself as a sharer, never
-                            // as the exclusive owner.
-                            let protected = (pte & !PAGE_WRITABLE) | PTE_COW;
-                            if protected != pte {
-                                pt_ptr.add(pti).write_volatile(protected);
-                            }
-                            let child_flags = (pte_flags & !PAGE_WRITABLE) | PTE_COW;
-                            pages_to_copy.push((vaddr, parent_phys, child_flags, PageCopyMode::Cow));
-                        } else {
-                            pages_to_copy.push((vaddr, parent_phys, pte_flags, PageCopyMode::Eager));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Restore CR3 and interrupts
-        asm!("mov cr3, {}", in(reg) old_cr3);
-        asm!("push {}; popfq", in(reg) rflags, options(nomem));
-    }
-
-    // The CR3 reload above flushed this CPU's TLB. Without PCID, remote CPUs
-    // only matter if they are actively running this address space — any other
-    // thread gets a clean TLB from the CR3 load at its next context switch.
-    // WITH PCID + no-flush switches, parent translations survive on every CPU
-    // under the parent's PCID tag, so the CoW write-protect must broadcast a
-    // full all-PCID flush; a stale writable entry would let the parent write
-    // into a frame the child now shares.
-    #[cfg(target_arch = "x86_64")]
-    {
-        if pcid_enabled() {
-            // Targeted: drop only the parent's translations on every CPU.
-            crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
-        } else {
-            let cpu_mask = crate::task::scheduler::current_pd_active_cpu_mask();
-            crate::arch::x86::smp::tlb_shootdown_mask(u64::MAX, cpu_mask);
-        }
-    }
-
-    // If a live private parent frame has accidentally reached the allocator's
-    // free lists, a fork copy can hand that exact frame back to the child.
-    // That creates a parent/child physical alias even though the PTEs differ,
-    // so later helper-process writes corrupt the parent's heap. Keep a sorted
-    // list of every private parent frame and reject such allocations below.
-    let mut parent_private_frames: alloc::vec::Vec<u64> = pages_to_copy
-        .iter()
-        .filter_map(|(_, parent_phys, _, mode)| {
-            if *mode == PageCopyMode::Eager {
-                Some(*parent_phys)
-            } else {
-                None
-            }
-        })
-        .collect();
-    parent_private_frames.sort_unstable();
-    parent_private_frames.dedup();
-
-    // On a Phase B failure the child PD is destroyed (which releases the CoW
-    // references already mapped into it), but entries not yet mapped still
-    // carry the reservation taken in Phase A — drop those explicitly. The
-    // "now exclusive" result is deliberately ignored: the parent still maps
-    // the frame, its own destroy/fault path performs the final free.
-    let release_pending_cow = |entries: &[(u64, u64, u64, PageCopyMode)]| {
-        for &(_, phys, _, mode) in entries {
-            if mode == PageCopyMode::Cow {
-                let _ = cow_refcount_release(phys);
-            }
-        }
+    let cow_enabled = crate::memory::physmap::is_ready();
+    let Some(mut shm) = crate::ipc::shared_memory::ForkMappings::inherit(parent_pd, child_pd) else {
+        destroy_user_page_directory(child_pd);
+        return None;
     };
 
-    // Phase B: Map CoW/shared pages and copy eager pages into the child PD
-    for (page_idx, &(vaddr, parent_phys, pte_flags, mode)) in pages_to_copy.iter().enumerate() {
-        if mode == PageCopyMode::SharedDll || mode == PageCopyMode::Cow {
-            // Share the parent's frame: DLL RO pages are owned by task::dll,
-            // CoW pages carry PTE_COW + a reference taken in Phase A.
-            if !map_page_in_pd(
-                child_pd,
-                VirtAddr::new(vaddr),
-                PhysAddr::new(parent_phys),
-                pte_flags,
-            ) {
-                CLONE_TEMP_LOCKS[cpu].store(false, Ordering::Release);
-                release_pending_cow(&pages_to_copy[page_idx..]);
-                destroy_user_page_directory(child_pd);
-                return None;
-            }
-        } else {
-            // Allocate a new frame for the child. If the allocator offers a
-            // frame still present in the parent's private page set, consume it
-            // as quarantine and keep going; freeing it again would leave the
-            // double-free entry in circulation.
-            let mut quarantined_parent_frames = 0u32;
-            let child_phys = loop {
-                let candidate = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-                    Some(f) => f,
-                    None => {
-                        // OOM — clean up child PD and release lock
-                        CLONE_TEMP_LOCKS[cpu].store(false, Ordering::Release);
-                        release_pending_cow(&pages_to_copy[page_idx..]);
-                        destroy_user_page_directory(child_pd);
-                        return None;
-                    }
-                };
-
-                if parent_private_frames
-                    .binary_search(&candidate.as_u64())
-                    .is_err()
-                {
-                    if quarantined_parent_frames != 0 {
-                        crate::serial_println!(
-                            "fork: quarantined {} live parent frame(s) while copying vaddr={:#x}",
-                            quarantined_parent_frames,
-                            vaddr
-                        );
-                    }
-                    break candidate;
-                }
-
-                quarantined_parent_frames += 1;
-                if quarantined_parent_frames <= 8 || quarantined_parent_frames % 64 == 0 {
-                    crate::serial_println!(
-                        "fork: allocator returned live parent frame phys={:#x} while copying vaddr={:#x}; quarantining",
-                        candidate.as_u64(),
-                        vaddr
-                    );
-                }
-            };
-
-            // Copy page contents via temp mappings (kernel CR3 is fine)
-            unsafe {
-                if !map_page(temp_src, PhysAddr::new(parent_phys), PAGE_WRITABLE) {
-                    CLONE_TEMP_LOCKS[cpu].store(false, Ordering::Release);
-                    physical::free_frame(child_phys);
-                    release_pending_cow(&pages_to_copy[page_idx..]);
-                    destroy_user_page_directory(child_pd);
-                    return None;
-                }
-                if !map_page(temp_dst, child_phys, PAGE_WRITABLE) {
-                    unmap_page(temp_src);
-                    CLONE_TEMP_LOCKS[cpu].store(false, Ordering::Release);
-                    physical::free_frame(child_phys);
-                    release_pending_cow(&pages_to_copy[page_idx..]);
-                    destroy_user_page_directory(child_pd);
-                    return None;
-                }
-                core::ptr::copy_nonoverlapping(
-                    temp_src.as_u64() as *const u8,
-                    temp_dst.as_u64() as *mut u8,
-                    FRAME_SIZE,
-                );
-                unmap_page(temp_src);
-                unmap_page(temp_dst);
-            }
-
-            // Map new frame in child's PD
-            if !map_page_in_pd(child_pd, VirtAddr::new(vaddr), child_phys, pte_flags) {
-                CLONE_TEMP_LOCKS[cpu].store(false, Ordering::Release);
-                physical::free_frame(child_phys);
-                release_pending_cow(&pages_to_copy[page_idx..]);
-                destroy_user_page_directory(child_pd);
-                return None;
-            }
-        }
+    // Native processes share the first 64 MiB with the kernel. Linux ET_EXEC
+    // may use these same addresses for normal, private text and data.
+    let mut base = if map_low_identity { 0x0400_0000 } else { 0 };
+    let end = 1u64 << 47;
+    while base < end {
+        let saved = lock_page_table_mutation();
+        let next = fork_page_table(
+            parent_pd, child_pd, base, cow_enabled, &mut shm,
+        );
+        unlock_page_table_mutation(saved);
+        let Some(next) = next else { break };
+        base = next;
     }
 
-    CLONE_TEMP_LOCKS[cpu].store(false, Ordering::Release);
+    // Drop stale writable parent translations locally and remotely before
+    // the child becomes visible. This also applies after a partial failure:
+    // a later fork can encounter already-protected pages in the parent.
+    if current_cr3() & ADDR_MASK == parent_pd.as_u64() {
+        flush_user_translations();
+    }
+    if base != end || !shm.complete() {
+        destroy_user_page_directory(child_pd);
+        return None;
+    }
     Some(child_pd)
 }
 
@@ -2020,6 +2156,7 @@ pub fn map_pages_range_in_pd(
     // so IRQs, IPC, and timer ticks can fire on this CPU.
     const CHUNK_SIZE: u64 = 64;
 
+    let mut frames = physical::UserFrames::new(count);
     let mut mapped = 0u32;
     let mut i = 0u64;
 
@@ -2036,7 +2173,7 @@ pub fn map_pages_range_in_pd(
             let mut err = false;
             for j in i..chunk_end {
                 let virt = VirtAddr::new(start_virt.as_u64() + j * FRAME_SIZE as u64);
-                match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
+                match frames.take() {
                     Some(phys) => {
                         if zero && !zero_frame(phys) {
                             physical::free_frame(phys);
@@ -2156,288 +2293,122 @@ pub fn set_page_flags_in_pd(pd_phys: PhysAddr, virt: VirtAddr, flags: u64) -> bo
     }
 }
 
-/// Destroy a user PML4: free all user-space pages, page tables, and the PML4.
-/// Must NOT be the currently active page directory.
+/// Reclaim an inactive user PML4 after its last CPU has switched away.
+/// Walk through the permanent physical map so a preempted reaper never
+/// saves a dying CR3, and timer interrupts and TLB IPIs can run between
+/// bounded frame batches. A teardown never enables IRQs for its caller.
 pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
-    // Pre-collect all SHM frames BEFORE disabling interrupts so the per-page
-    // membership check during the walk is a lock-free binary search.
-    //
-    // Why needed: forked children inherit the parent's SHM physical frames in
-    // their page tables without a ShmMapping entry, so cleanup_process() cannot
-    // clear those PTEs. Without this guard, destroy_user_page_directory would
-    // free frames still mapped by the compositor or other processes.
-    //
-    // Why pre-collected (not per-page is_shm_frame): acquiring SHARED_REGIONS
-    // on every page (potentially thousands) while interrupts are disabled causes
-    // SPIN TIMEOUT on other CPUs waiting for the same lock.
-    let shm_frames = crate::ipc::shared_memory::collect_sorted_shm_frames();
-
+    debug_assert_ne!(current_cr3() & ADDR_MASK, pml4_phys.as_u64());
+    crate::drivers::gpu::release_process(pml4_phys.as_u64());
+    let mut batch = physical::FrameRelease::new();
+    let table = |phys: PhysAddr| {
+        physmap::phys_to_virt(phys).expect("user page table outside RAM").cast::<u64>()
+    };
+    let pml4 = table(pml4_phys);
+    // SAFETY: the caller has retired this address space. The permanent
+    // kernel alias remains stable across preemption and page-table pages
+    // are returned only after visiting their last entry.
     unsafe {
-        // Save flags and disable interrupts FIRST — CRITICAL for SMP safety.
-        // We must read CR3 AFTER cli to prevent a timer interrupt between
-        // the read and the switch from causing the scheduler to save
-        // the wrong CR3, corrupting page tables of other processes.
-        let rflags: u64;
-        asm!("pushfq; pop {}", out(reg) rflags);
-        asm!("cli");
-
-        let old_cr3 = current_cr3();
-
-        // Switch to the target PML4 so recursive mapping works on it
-        asm!("mov cr3, {}", in(reg) pml4_phys.as_u64());
-
-        let pml4_ptr = RECURSIVE_PML4_BASE as *const u64;
-
-        // Walk user-space PML4 entries (0-255) and free mapped pages + tables.
-        // DLL shared pages (vaddr 0x04000000-0x07FFFFFF, PML4[0] region)
-        // have their frames managed by task::dll — free page tables but NOT frames.
         for pml4i in 0..256 {
-            let pml4e = pml4_ptr.add(pml4i).read_volatile();
+            let pml4e = pml4.add(pml4i).read_volatile();
             if pml4e & PAGE_PRESENT == 0 {
                 continue;
             }
-
-            let pdpt_base = sign_extend(
-                (RECURSIVE_INDEX as u64) << 39
-                    | (RECURSIVE_INDEX as u64) << 30
-                    | (RECURSIVE_INDEX as u64) << 21
-                    | (pml4i as u64) << 12,
-            );
-            let pdpt_ptr = pdpt_base as *const u64;
-
+            let pdpt_frame = PhysAddr::new(pml4e & ADDR_MASK);
+            let pdpt = table(pdpt_frame);
             for pdpti in 0..ENTRIES_PER_TABLE {
-                let pdpte = pdpt_ptr.add(pdpti).read_volatile();
-                if pdpte & PAGE_PRESENT == 0 {
+                let pdpte = pdpt.add(pdpti).read_volatile();
+                // User huge pages are unsupported. Never interpret a leaf
+                // (e.g. a device mapping) as a table of physical addresses.
+                if pdpte & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT {
                     continue;
                 }
-
-                let pd_base = sign_extend(
-                    (RECURSIVE_INDEX as u64) << 39
-                        | (RECURSIVE_INDEX as u64) << 30
-                        | (pml4i as u64) << 21
-                        | (pdpti as u64) << 12,
-                );
-                let pd_ptr = pd_base as *const u64;
-
+                let pd_frame = PhysAddr::new(pdpte & ADDR_MASK);
+                let pd = table(pd_frame);
                 for pdi in 0..ENTRIES_PER_TABLE {
-                    let pde = pd_ptr.add(pdi).read_volatile();
-                    if pde & PAGE_PRESENT == 0 {
+                    let pde = pd.add(pdi).read_volatile();
+                    if pde & (PAGE_PRESENT | PAGE_HUGE) != PAGE_PRESENT
+                        || is_kernel_low_identity_pde(pml4i, pdpti, pdi, pde)
+                    {
                         continue;
                     }
-
-                    // Check if this is in the DLL virtual address range
-                    // DLLs at 0x04000000-0x07FFFFFF: PML4[0], PDPT[0], PD[32..63]
-                    let is_dll = pml4i == 0 && pdpti == 0 && pdi >= 32 && pdi <= 63;
-
-                    // Native anyOS low-identity entries share PTs with the
-                    // kernel. No-low-identity processes may legitimately have
-                    // private user mappings in this same virtual range, so
-                    // compare the PT frame against the kernel's real PDE.
-                    let is_identity_map = is_kernel_low_identity_pde(pml4i, pdpti, pdi, pde);
-
-                    if is_identity_map {
-                        continue; // Skip entirely — kernel owns these PTs
-                    }
-
-                    let pt_base = sign_extend(
-                        (RECURSIVE_INDEX as u64) << 39
-                            | (pml4i as u64) << 30
-                            | (pdpti as u64) << 21
-                            | (pdi as u64) << 12,
-                    );
-                    let pt_ptr = pt_base as *const u64;
-
+                    let pt_frame = PhysAddr::new(pde & ADDR_MASK);
+                    let pt = table(pt_frame);
                     for pti in 0..ENTRIES_PER_TABLE {
-                        let pte = pt_ptr.add(pti).read_volatile();
-                        if pte & PAGE_PRESENT != 0 {
-                            // VRAM pages: physical frames belong to GPU, not our allocator.
-                            if pte & PTE_VRAM != 0 {
-                                continue;
-                            }
-                            let frame = PhysAddr::new(pte & ADDR_MASK);
-                            // Skip frames that still belong to an active SHM region.
-                            // Freeing them would corrupt other processes that have them
-                            // mapped (e.g. the compositor's window buffers).
-                            // shm_frames was pre-collected before cli; binary_search is
-                            // lock-free and safe here.
-                            if crate::ipc::shared_memory::is_shm_frame_sorted(&shm_frames, frame) {
-                                continue;
-                            }
-                            // CoW frame: refcounted — free only as the last
-                            // referent. Lock-free atomics, safe under cli.
-                            if pte & PTE_COW != 0 {
-                                if cow_refcount_release(frame.as_u64()) {
-                                    physical::free_frame(frame);
-                                }
-                                continue;
-                            }
-                            // In DLL range: free ONLY per-process writable pages (.data/.bss).
-                            // Shared RO pages (no PAGE_WRITABLE) are owned by the global
-                            // LOADED_DLLS registry and must NOT be freed.
-                            if !is_dll || (pte & PAGE_WRITABLE != 0) {
-                                physical::free_frame(frame);
-                            }
+                        if let Some(frame) = detach_user_frame(pt.add(pti).read_volatile()) {
+                            batch.push(frame);
                         }
                     }
-
-                    // Free the page table frame
-                    physical::free_frame(PhysAddr::new(pde & ADDR_MASK));
+                    batch.push(pt_frame);
                 }
-
-                // Free the PD frame
-                physical::free_frame(PhysAddr::new(pdpte & ADDR_MASK));
+                batch.push(pd_frame);
             }
-
-            // Free the PDPT frame
-            physical::free_frame(PhysAddr::new(pml4e & ADDR_MASK));
+            batch.push(pdpt_frame);
         }
-
-        // Switch back to previous PML4
-        asm!("mov cr3, {}", in(reg) old_cr3);
-
-        // Restore interrupt flag
-        asm!("push {}; popfq", in(reg) rflags);
     }
-
-    // Free the PML4 frame itself
+    drop(batch);
+    // Registry keys must be gone before the root can be reused.
+    crate::ipc::shared_memory::cleanup_address_space(pml4_phys);
     physical::free_frame(pml4_phys);
 }
 
-/// Handle a demand-page fault for the kernel heap.
-///
-/// Called from the page fault handler (ISR 14) when a "not present" fault occurs.
-/// If the faulting address is within the committed heap range, allocates a physical
-/// frame, maps it, zeroes it, and returns `true` so the faulting instruction can retry.
-///
-/// Returns `false` if the address is not in the committed heap range (real fault).
-pub fn handle_heap_demand_page(vaddr: u64) -> bool {
-    let heap_start = crate::memory::heap::HEAP_START;
-    let committed = crate::memory::heap::HEAP_COMMITTED.load(core::sync::atomic::Ordering::Acquire);
-    let heap_end = heap_start + committed as u64;
-
-    if vaddr < heap_start || vaddr >= heap_end {
-        return false;
-    }
-
-    let page_addr = VirtAddr::new(vaddr & !0xFFF);
-
-    // Guard-page check: if the PTE has PTE_GUARD set (PRESENT=0 but physical
-    // address retained), this is a kernel stack overflow — refuse to map and
-    // let the caller print a stack-overflow diagnostic.
-    let raw_pte = read_pte(page_addr);
-    if raw_pte & PTE_GUARD != 0 {
-        return false; // stack overflow into guard page — not a demand fault
-    }
-
-    // Serialize demand page faults across CPUs. This prevents the TOCTOU race
-    // where two CPUs fault on the same unmapped page simultaneously — without
-    // the lock, both would allocate frames and the second map_page overwrites
-    // the first's PTE, leaking a frame and zeroing live data.
-    // ISR 14 runs with IF=0, so this spin won't be interrupted.
-    while DEMAND_PAGE_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-
-    // Check if already mapped (another CPU may have just mapped it while we waited,
-    // or our TLB had a stale not-present entry).
-    if is_page_mapped(page_addr) {
-        DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-        unsafe {
-            asm!("invlpg [{}]", in(reg) page_addr.as_u64(), options(nostack, preserves_flags));
+/// Resolve a demand-zero fault under the same lock as map, unmap and fork.
+/// Some user faults enter with IRQs enabled, whereas a nested kernel heap
+/// fault cannot wait on a separate lock owned by the interrupted thread.
+/// Return Some(true) only to the CPU that installed the page.
+fn demand_zero_page(virt: VirtAddr, flags: u64) -> Option<bool> {
+    let saved = lock_page_table_mutation();
+    let result = (|| {
+        let pte = read_pte(virt);
+        if pte & PAGE_PRESENT != 0 {
+            // A sibling installed this mapping while we entered the fault.
+            // A write to a CoW page retries with a protection fault.
+            unsafe { asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags)) };
+            return Some(false);
         }
-        return true;
-    }
-
-    // Allocate a physical frame
-    let phys = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-        Some(p) => p,
-        None => {
-            DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-            return false;
+        // Never replace a non-present kernel stack guard (retained frame).
+        if pte & PTE_GUARD != 0 {
+            return None;
         }
-    };
-
-    // Zero through a kernel alias before exposing the frame at its final VA.
-    if !zero_frame(phys) {
-        physical::free_frame(phys);
-        DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-        return false;
-    }
-
-    // Map the page (Present + Writable, kernel-only)
-    if !map_page(page_addr, phys, 0x03) {
-        physical::free_frame(phys);
-        DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-        return false;
-    }
-
-    // Release lock BEFORE zeroing — the page is mapped and won't be faulted again
-    // by another CPU (is_page_mapped check at top catches this). Zeroing under the
-    // lock was the main bottleneck: 4 KiB memset blocked all other demand faults.
-    DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-
-    true
+        let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+        if !zero_frame(phys) || !map_page_locked(virt, phys, flags) {
+            physical::free_frame(phys);
+            return None;
+        }
+        Some(true)
+    })();
+    unlock_page_table_mutation(saved);
+    result
 }
 
-/// Handle a demand-page fault for a live userspace mmap VMA.
-///
-/// `sys_mmap` normally maps pages eagerly. This path is a conservative repair
-/// for cases where a valid VMA is visible to userspace but one leaf PTE is
-/// missing, e.g. after cross-CPU page-table visibility races. Faults outside a
-/// registered VMA are still fatal and are not papered over.
+/// Handle a non-present page fault inside the committed kernel heap.
+pub fn handle_heap_demand_page(vaddr: u64) -> bool {
+    let heap_start = crate::memory::heap::HEAP_START;
+    let committed = crate::memory::heap::HEAP_COMMITTED.load(Ordering::Acquire);
+    if vaddr < heap_start || vaddr >= heap_start + committed as u64 {
+        return false;
+    }
+    let page = VirtAddr::new(vaddr & !(FRAME_SIZE as u64 - 1));
+    demand_zero_page(page, PAGE_WRITABLE).is_some()
+}
+
+/// Resolve a fault in a live userspace mmap VMA. Complete swap I/O before
+/// taking any page-table lock and never overwrite an existing mapping.
 pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
-    let pd = match crate::task::scheduler::current_thread_page_directory() {
-        Some(pd) => pd,
-        None => return false,
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+        return false;
     };
-
-    if !crate::memory::vma::contains_addr(pd, vaddr) {
-        return false;
+    let page = VirtAddr::new(vaddr & !(FRAME_SIZE as u64 - 1));
+    if let Some(restored) = super::pager::restore(pd, page.as_u64()) {
+        return restored;
     }
-
-    let page_addr = VirtAddr::new(vaddr & !(FRAME_SIZE as u64 - 1));
-
-    while DEMAND_PAGE_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
+    let result = super::vma::with_live_mmap(pd, vaddr, || {
+        demand_zero_page(page, PAGE_WRITABLE | PAGE_USER)
+    });
+    if result == Some(true) {
+        crate::task::scheduler::adjust_current_user_pages(1);
     }
-
-    if is_page_mapped(page_addr) {
-        DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-        unsafe {
-            asm!("invlpg [{}]", in(reg) page_addr.as_u64(), options(nostack, preserves_flags));
-        }
-        return true;
-    }
-
-    let phys = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-        Some(phys) => phys,
-        None => {
-            DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-            return false;
-        }
-    };
-
-    if !zero_frame(phys) {
-        physical::free_frame(phys);
-        DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-        return false;
-    }
-
-    if !map_page(page_addr, phys, PAGE_WRITABLE | PAGE_USER) {
-        physical::free_frame(phys);
-        DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-        return false;
-    }
-
-    DEMAND_PAGE_LOCK.store(false, Ordering::Release);
-    crate::task::scheduler::adjust_current_user_pages(1);
-    true
+    result.is_some()
 }
 
 // ── Dynamic MMIO Allocator ──────────────────────────────────────────────────

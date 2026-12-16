@@ -17,7 +17,10 @@ ole32.dll
 user32.dll
 gdi32.dll
 win32u.dll
+wxegdi.dll
+msimg32.dll
 comctl32.dll
+riched20.dll
 comdlg32.dll
 api-ms-win-core-file-l1-1-0.dll
 api-ms-win-core-processthreads-l1-1-0.dll
@@ -40,6 +43,8 @@ api-ms-win-core-namedpipe-l1-1-0.dll
 const DLL_ROUTES: &str = "\
 # WXE DLL route manifest v1
 # format: dll!export=route
+ole32.dll!CoCreateInstance=crt:leaf
+ole32.dll!CreateStreamOnHGlobal=crt:leaf
 ntdll.dll!NtTerminateProcess=nt:0x0001
 ntdll.dll!ZwTerminateProcess=nt:0x0001
 ntdll.dll!NtTerminateThread=nt:0x0002
@@ -79,6 +84,70 @@ ntdll.dll!RtlDosPathNameToNtPathName_U=rtl:path:dos-to-nt
 ntdll.dll!RtlAllocateHeap=rtl:heap:alloc
 ntdll.dll!RtlFreeHeap=rtl:heap:free
 ntdll.dll!RtlReAllocateHeap=rtl:heap:realloc
+advapi32.dll!RegOpenKeyW=win32:registry:unsupported
+advapi32.dll!RegOpenKeyExW=win32:registry:unsupported
+advapi32.dll!RegCreateKeyExW=win32:registry:unsupported
+advapi32.dll!RegQueryValueExW=win32:registry:unsupported
+advapi32.dll!RegSetValueExW=win32:registry:unsupported
+advapi32.dll!RegCloseKey=win32:registry:unsupported
+ucrtbase.dll!_wcsdup=crt:leaf
+ucrtbase.dll!wcscat=crt:leaf
+ucrtbase.dll!strlen=crt:leaf
+ucrtbase.dll!strncmp=crt:leaf
+ucrtbase.dll!wcslen=crt:leaf
+ucrtbase.dll!wcscpy=crt:leaf
+ucrtbase.dll!wcsncpy=crt:leaf
+ucrtbase.dll!wcschr=crt:leaf
+ucrtbase.dll!wcscmp=crt:leaf
+ucrtbase.dll!_wtof=crt:leaf
+msvcrt.dll!_wcsdup=crt:leaf
+msvcrt.dll!wcscat=crt:leaf
+msvcrt.dll!strlen=crt:leaf
+msvcrt.dll!strncmp=crt:leaf
+msvcrt.dll!wcslen=crt:leaf
+msvcrt.dll!wcscpy=crt:leaf
+msvcrt.dll!wcsncpy=crt:leaf
+msvcrt.dll!wcschr=crt:leaf
+msvcrt.dll!wcscmp=crt:leaf
+msvcrt.dll!_wtof=crt:leaf
+msvcrt.dll!memcpy=ucrt:memcpy
+msvcrt.dll!memmove=ucrt:memmove
+msvcrt.dll!memcmp=ucrt:memcmp
+msvcrt.dll!memset=ucrt:memset
+vcruntime140.dll!memcpy=ucrt:memcpy
+vcruntime140.dll!memmove=ucrt:memmove
+vcruntime140.dll!memcmp=ucrt:memcmp
+vcruntime140.dll!memset=ucrt:memset
+msvcrt.dll!malloc=ucrt:malloc
+msvcrt.dll!calloc=ucrt:calloc
+msvcrt.dll!free=ucrt:free
+msvcrt.dll!realloc=ucrt:realloc
+msvcrt.dll!exit=ucrt:exit
+msvcrt.dll!__wgetmainargs=crt:wgetmainargs
+msvcrt.dll!_errno=ucrt:errno-ptr
+msvcrt.dll!_initterm=ucrt:initterm
+msvcrt.dll!__iob_func=ucrt:iob
+msvcrt.dll!localeconv=crt:localeconv
+ucrtbase.dll!__p___argc=ucrt:argc-ptr
+ucrtbase.dll!__p___argv=ucrt:argv-ptr
+ucrtbase.dll!__p___wargv=ucrt:wargv-ptr
+ucrtbase.dll!_errno=ucrt:errno-ptr
+ucrtbase.dll!_get_initial_narrow_environment=ucrt:narrow-env-get
+ucrtbase.dll!__stdio_common_vswprintf=ucrt:vswprintf
+ucrtbase.dll!_initterm=ucrt:initterm
+ucrtbase.dll!_initterm_e=ucrt:initterm-e
+ucrtbase.dll!exit=ucrt:exit
+ucrtbase.dll!_exit=ucrt:exit
+ucrtbase.dll!malloc=ucrt:malloc
+ucrtbase.dll!calloc=ucrt:calloc
+ucrtbase.dll!realloc=ucrt:realloc
+ucrtbase.dll!free=ucrt:free
+ucrtbase.dll!memcpy=ucrt:memcpy
+ucrtbase.dll!memmove=ucrt:memmove
+ucrtbase.dll!memset=ucrt:memset
+ucrtbase.dll!memcmp=ucrt:memcmp
+kernel32.dll!GetStartupInfoA=win32:startup-info-w
+kernel32.dll!GetStartupInfoW=win32:startup-info-w
 kernelbase.dll!ExitProcess=win32:process:exit
 kernelbase.dll!GetCommandLineA=win32:process:cmdline-a
 kernelbase.dll!GetCommandLineW=win32:process:cmdline-w
@@ -106,7 +175,15 @@ kernelbase.dll!CloseHandle=win32:handle:close
 kernelbase.dll!GetFileType=win32:file:type
 kernelbase.dll!GetFileAttributesA=win32:file:attributes-a
 kernelbase.dll!GetFileAttributesW=win32:file:attributes-w
+kernelbase.dll!GetFileSize=win32:file:size
+kernelbase.dll!SetEndOfFile=win32:file:end
+kernelbase.dll!FindFirstFileW=win32:file:find-first-w
+kernelbase.dll!FindClose=win32:file:find-close
+kernelbase.dll!MultiByteToWideChar=win32:text:to-wide
+kernelbase.dll!WideCharToMultiByte=win32:text:from-wide
+kernelbase.dll!lstrcmpW=win32:text:compare-w
 kernelbase.dll!GetFileSizeEx=win32:file:size-ex
+kernelbase.dll!SetFilePointer=win32:file:pointer
 kernelbase.dll!SetFilePointerEx=win32:file:pointer-ex
 kernelbase.dll!Sleep=win32:time:sleep
 kernelbase.dll!QueryPerformanceCounter=win32:time:qpc
@@ -133,6 +210,12 @@ kernelbase.dll!ReadConsoleA=win32:console:read-a
 kernelbase.dll!ReadConsoleW=win32:console:read-w
 kernelbase.dll!WriteConsoleA=win32:console:write-a
 kernelbase.dll!WriteConsoleW=win32:console:write-w
+kernel32.dll!GetModuleFileNameW=win32:module:filename-w
+kernel32.dll!GetPrivateProfileIntW=forward:wxegdi.dll!GetPrivateProfileIntW
+msvcrt.dll!wcsrchr=forward:wxegdi.dll!wcsrchr
+msvcrt.dll!wcscpy_s=forward:wxegdi.dll!wcscpy_s
+msvcrt.dll!wcscat_s=forward:wxegdi.dll!wcscat_s
+msvcrt.dll!_wcsicmp=forward:wxegdi.dll!_wcsicmp
 kernel32.dll!ExitProcess=forward:kernelbase.dll!ExitProcess
 kernel32.dll!GetCommandLineA=forward:kernelbase.dll!GetCommandLineA
 kernel32.dll!GetCommandLineW=forward:kernelbase.dll!GetCommandLineW
@@ -160,7 +243,15 @@ kernel32.dll!CloseHandle=forward:kernelbase.dll!CloseHandle
 kernel32.dll!GetFileType=forward:kernelbase.dll!GetFileType
 kernel32.dll!GetFileAttributesA=forward:kernelbase.dll!GetFileAttributesA
 kernel32.dll!GetFileAttributesW=forward:kernelbase.dll!GetFileAttributesW
+kernel32.dll!GetFileSize=forward:kernelbase.dll!GetFileSize
+kernel32.dll!SetEndOfFile=forward:kernelbase.dll!SetEndOfFile
+kernel32.dll!FindFirstFileW=forward:kernelbase.dll!FindFirstFileW
+kernel32.dll!FindClose=forward:kernelbase.dll!FindClose
+kernel32.dll!MultiByteToWideChar=forward:kernelbase.dll!MultiByteToWideChar
+kernel32.dll!WideCharToMultiByte=forward:kernelbase.dll!WideCharToMultiByte
+kernel32.dll!lstrcmpW=forward:kernelbase.dll!lstrcmpW
 kernel32.dll!GetFileSizeEx=forward:kernelbase.dll!GetFileSizeEx
+kernel32.dll!SetFilePointer=forward:kernelbase.dll!SetFilePointer
 kernel32.dll!SetFilePointerEx=forward:kernelbase.dll!SetFilePointerEx
 kernel32.dll!Sleep=forward:kernelbase.dll!Sleep
 kernel32.dll!QueryPerformanceCounter=forward:kernelbase.dll!QueryPerformanceCounter
@@ -223,9 +314,41 @@ const UI_ROUTES: &str = "\
 # format: dll!export=route
 user32.dll!MessageBoxA=anyui:dialog:message-box-a
 user32.dll!MessageBoxW=anyui:dialog:message-box-w
+user32.dll!MessageBoxIndirectW=anyui:dialog:message-box-indirect-w
 user32.dll!GetDesktopWindow=wxe-ui:pseudo:desktop-window
+user32.dll!InvalidateRect=anyui:window:invalidate
+user32.dll!GetKeyState=anyui:window:key-state
+user32.dll!GetCursorPos=anyui:window:cursor-pos
+user32.dll!ScreenToClient=anyui:window:screen-to-client
 user32.dll!GetDC=anyui:dc:get
-user32.dll!ReleaseDC=anyui:dc:release
+user32.dll!ReleaseDC=forward:wxegdi.dll!ReleaseDC
+user32.dll!GetClientRect=anyui:window:client-rect
+user32.dll!GetWindowRect=anyui:window:rect
+user32.dll!LoadStringW=wxe-ui:string:load-w
+user32.dll!SetWindowTextW=anyui:window:text-set-w
+user32.dll!SetWindowTextA=anyui:window:text-set-a
+comdlg32.dll!GetFileTitleW=crt:leaf
+comdlg32.dll!GetOpenFileNameW=anyui:dialog:open-file-w
+comdlg32.dll!GetSaveFileNameW=anyui:dialog:save-file-w
+comdlg32.dll!CommDlgExtendedError=anyui:dialog:error
+shlwapi.dll!PathFindFileNameW=crt:leaf
+shlwapi.dll!wnsprintfW=crt:leaf
+advapi32.dll!IsTextUnicode=win32:text:is-unicode
+user32.dll!LoadAcceleratorsW=wxe-ui:accel:load-w
+user32.dll!TranslateAcceleratorW=crt:leaf
+user32.dll!GetWindowTextW=anyui:window:text-get-w
+user32.dll!GetWindowTextA=anyui:window:text-get-a
+user32.dll!GetWindowTextLengthW=anyui:window:text-len-w
+user32.dll!GetWindowTextLengthA=anyui:window:text-len-a
+comctl32.dll!CreateStatusWindowW=anyui:window:status-w
+gdi32.dll!EnumFontFamiliesExW=crt:leaf
+user32.dll!wsprintfW=crt:leaf
+user32.dll!IsWindowVisible=anyui:window:visible
+user32.dll!SetFocus=anyui:window:focus
+user32.dll!GetDlgItem=anyui:window:child
+user32.dll!SetWindowPos=anyui:window:position
+user32.dll!MoveWindow=anyui:window:move
+user32.dll!GetParent=anyui:window:parent
 user32.dll!GetSystemMetrics=anyui:profile:system-metrics
 user32.dll!RegisterClassA=wxe-ui:class:register-a
 user32.dll!RegisterClassW=wxe-ui:class:register-w
@@ -252,29 +375,50 @@ user32.dll!SendMessageA=wxe-ui:message:send-a
 user32.dll!SendMessageW=wxe-ui:message:send-w
 user32.dll!SetTimer=wxe-ui:timer:set
 user32.dll!KillTimer=wxe-ui:timer:kill
-gdi32.dll!CreateCompatibleDC=anyui:gdi:dc:create-compatible
-gdi32.dll!DeleteDC=anyui:gdi:dc:delete
+user32.dll!BeginPaint=forward:wxegdi.dll!BeginPaint
+user32.dll!EndPaint=forward:wxegdi.dll!EndPaint
+user32.dll!FillRect=forward:wxegdi.dll!FillRect
+user32.dll!FrameRect=forward:wxegdi.dll!FrameRect
+user32.dll!DrawTextW=forward:wxegdi.dll!DrawTextW
+user32.dll!DrawTextA=forward:wxegdi.dll!DrawTextA
+msimg32.dll!AlphaBlend=forward:wxegdi.dll!AlphaBlend
+gdi32.dll!StretchBlt=forward:wxegdi.dll!StretchBlt
+gdi32.dll!CreateCompatibleBitmap=forward:wxegdi.dll!CreateCompatibleBitmap
+gdi32.dll!SetPixel=forward:wxegdi.dll!SetPixel
+gdi32.dll!GetPixel=forward:wxegdi.dll!GetPixel
+gdi32.dll!CreateDIBSection=forward:wxegdi.dll!CreateDIBSection
+gdi32.dll!GetDIBits=forward:wxegdi.dll!GetDIBits
+gdi32.dll!SetDIBits=forward:wxegdi.dll!SetDIBits
+gdi32.dll!LineTo=forward:wxegdi.dll!LineTo
+gdi32.dll!MoveToEx=forward:wxegdi.dll!MoveToEx
+gdi32.dll!SetROP2=forward:wxegdi.dll!SetROP2
+gdi32.dll!SetBrushOrgEx=forward:wxegdi.dll!SetBrushOrgEx
+gdi32.dll!SetStretchBltMode=forward:wxegdi.dll!SetStretchBltMode
+gdi32.dll!GdiFlush=forward:wxegdi.dll!GdiFlush
+gdi32.dll!SetDIBitsToDevice=anyui:gdi:dib:set
+gdi32.dll!CreateCompatibleDC=forward:wxegdi.dll!CreateCompatibleDC
+gdi32.dll!DeleteDC=forward:wxegdi.dll!DeleteDC
 gdi32.dll!SaveDC=wxe-ui:gdi:dc:save
 gdi32.dll!RestoreDC=wxe-ui:gdi:dc:restore
-gdi32.dll!GetStockObject=wxe-ui:gdi:object:stock
-gdi32.dll!SelectObject=wxe-ui:gdi:object:select
-gdi32.dll!DeleteObject=wxe-ui:gdi:object:delete
-gdi32.dll!CreateSolidBrush=wxe-ui:gdi:brush:solid
-gdi32.dll!CreatePen=wxe-ui:gdi:pen:create
-gdi32.dll!SetTextColor=wxe-ui:gdi:text:color
-gdi32.dll!SetBkColor=wxe-ui:gdi:background:color
-gdi32.dll!SetBkMode=wxe-ui:gdi:background:mode
-gdi32.dll!TextOutA=anyui:gdi:text:out-a
-gdi32.dll!TextOutW=anyui:gdi:text:out-w
+gdi32.dll!GetStockObject=forward:wxegdi.dll!GetStockObject
+gdi32.dll!SelectObject=forward:wxegdi.dll!SelectObject
+gdi32.dll!DeleteObject=forward:wxegdi.dll!DeleteObject
+gdi32.dll!CreateSolidBrush=forward:wxegdi.dll!CreateSolidBrush
+gdi32.dll!CreatePen=forward:wxegdi.dll!CreatePen
+gdi32.dll!SetTextColor=forward:wxegdi.dll!SetTextColor
+gdi32.dll!SetBkColor=forward:wxegdi.dll!SetBkColor
+gdi32.dll!SetBkMode=forward:wxegdi.dll!SetBkMode
+gdi32.dll!TextOutA=forward:wxegdi.dll!TextOutA
+gdi32.dll!TextOutW=forward:wxegdi.dll!TextOutW
 gdi32.dll!ExtTextOutA=anyui:gdi:text:ext-out-a
 gdi32.dll!ExtTextOutW=anyui:gdi:text:ext-out-w
-gdi32.dll!GetTextExtentPoint32A=anyui:gdi:text:extent-a
-gdi32.dll!GetTextExtentPoint32W=anyui:gdi:text:extent-w
+gdi32.dll!GetTextExtentPoint32A=forward:wxegdi.dll!GetTextExtentPoint32A
+gdi32.dll!GetTextExtentPoint32W=forward:wxegdi.dll!GetTextExtentPoint32W
 gdi32.dll!CreateFontIndirectA=wxe-ui:gdi:font:create-a
 gdi32.dll!CreateFontIndirectW=wxe-ui:gdi:font:create-w
-gdi32.dll!Rectangle=anyui:gdi:shape:rectangle
+gdi32.dll!Rectangle=forward:wxegdi.dll!Rectangle
 gdi32.dll!PatBlt=anyui:gdi:blit:pat
-gdi32.dll!BitBlt=anyui:gdi:blit:bit
+gdi32.dll!BitBlt=forward:wxegdi.dll!BitBlt
 win32u.dll!NtUserCreateWindowEx=anyui-kernel:user:create-window
 win32u.dll!NtUserDestroyWindow=anyui-kernel:user:destroy-window
 win32u.dll!NtUserGetMessage=anyui-kernel:user:get-message
@@ -381,7 +525,10 @@ const BASE_DLLS: &[&str] = &[
     "user32.dll",
     "gdi32.dll",
     "win32u.dll",
+    "wxegdi.dll",
+    "msimg32.dll",
     "comctl32.dll",
+    "riched20.dll",
     "comdlg32.dll",
 ];
 
@@ -475,7 +622,13 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     // the loader's logged 0-stub.
     let cmd_routes = crate::cmdroutes::build_cmd_routes();
     for dll in crate::cmdroutes::cmd_dlls() {
-        let image = crate::wxedll::build_profile_dll(dll, &[&cmd_routes], seed);
+        // The cmd import list is only a subset of the native services.
+        // Keep the canonical NT routes first when both tables name a symbol.
+        let image = if dll.eq_ignore_ascii_case("ntdll.dll") {
+            crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, &cmd_routes], seed)
+        } else {
+            crate::wxedll::build_profile_dll(dll, &[&cmd_routes], seed)
+        };
         seed += 1;
         if fs::write_bytes(&installed_dll_path(config, dll), &image).is_err() {
             ok = false;
@@ -484,7 +637,11 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
 
     // Common Win32/CRT DLLs for non-cmd binaries.
     for dll in BASE_DLLS {
-        let image = crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed);
+        let image = if *dll == "wxegdi.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll")).to_vec()
+        } else {
+            crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed)
+        };
         seed += 1;
         if fs::write_bytes(&installed_dll_path(config, dll), &image).is_err() {
             ok = false;

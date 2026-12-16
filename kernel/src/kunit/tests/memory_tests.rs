@@ -18,12 +18,25 @@ pub static SUITE: TestSuite = TestSuite {
     name: "memory",
     cases: &[
         TestCase {
+            name: "bootmem_runs",
+            run: crate::memory::physical::test_bootmem_runs,
+        },
+        TestCase {
+            name: "swap_pins_active_readers_and_writers",
+            run: crate::memory::swap::test_slot_lifetime,
+        },
+        TestCase {
             name: "heap_committed_nonzero",
             run: test_heap_committed_nonzero,
         },
         TestCase {
             name: "cow_refcount_roundtrip",
             run: test_cow_refcount_roundtrip,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "cow_fork_and_fault",
+            run: test_cow_fork_and_fault,
         },
         TestCase {
             name: "heap_stats_nonzero",
@@ -268,5 +281,13 @@ fn test_cow_refcount_roundtrip(ctx: &mut TestContext) {
     ctx.expect_true(
         crate::memory::virtual_mem::kunit_cow_refcount_roundtrip(),
         "CoW refcount fork-inc/release/saturation invariants",
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+fn test_cow_fork_and_fault(ctx: &mut TestContext) {
+    ctx.expect_true(
+        crate::memory::virtual_mem::kunit_cow_fork_and_fault(),
+        "fork twice, isolate DLL data, preserve read-only text and reuse the sole remaining frame",
     );
 }

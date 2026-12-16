@@ -18,7 +18,7 @@
 //! assert_eq!(result.to_number(), 3.0);
 //!
 //! engine.eval("var x = 'hello'; console.log(x + ' world');");
-//! for msg in &engine.console_output() {
+//! for msg in engine.console_output() {
 //!     // prints: "hello world"
 //! }
 //! ```
@@ -285,6 +285,170 @@ fn debug_chunk_ops(chunk: &bytecode::Chunk, label: &str, limit: usize) {
 mod tests {
     use super::{JsEngine, JsValue};
     use alloc::string::String;
+
+    #[test]
+    fn splitting_long_multiline_text_honors_captures_empty_matches_and_limit() {
+        let mut e = JsEngine::new();
+        let value = e.eval(r#"
+            const s = "hello\r\n".repeat(4000) + "Ω";
+            [s.split(/\r?\n/).length, s.split(/\r?\n/)[4000], 'ab'.split(/(?:)/).join('-'),
+                'x-y-z'.split(/(-)/,3).join(''), ''.split(/(?:)/).length, 'x,'.split(/,/).length].join('|')
+        "#);
+        assert_eq!(value.to_js_string(),"4001|Ω|a-b|x-y|0|2");
+    }
+
+    #[test]
+    fn proxy_assignments_invoke_the_set_trap_for_named_and_computed_keys() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const events = [];
+            const p = new Proxy({}, {
+                set(target, key, value) {
+                    if (key === "readonly") return false;
+                    if (key === "fail") throw "trap error";
+                    events.push(key);
+                    target[key] = value * 2;
+                    return true;
+                }
+            });
+            p.x = 2;
+            let name = "y";
+            p[name] = 3;
+            let caught = false;
+            try { p.fail = 9; } catch (e) { caught = e === "trap error"; }
+            let strict = false;
+            try { (function(){ "use strict"; p.readonly = true; })(); } catch (e) { strict = true; }
+            caught && strict && p.x === 4 && p.y === 6 && events.join(",") === "x,y"
+        "#);
+        assert!(value.to_boolean());
+    }
+
+    #[test]
+    fn proxy_own_keys_and_primitive_conversion_preserve_user_code() {
+        let mut e = JsEngine::new();
+        let result = e.eval(r#"
+            const source = new Proxy({}, { ownKeys(){ return ["name"]; },
+                getOwnPropertyDescriptor(){ return {enumerable:true, configurable:true}; } });
+            const outer = new Proxy(source, {ownKeys:Reflect.ownKeys});
+            Object.keys(outer).join() === "name" && /^ok$/.test({toString(){return 'ok';}})
+                && unescape(escape("Ä /+=😀")) === "Ä /+=😀" && unescape("%uzzzz") === "%uzzzz"
+        "#);
+        assert!(result.to_boolean());
+    }
+
+    #[test]
+    fn slice_preserves_utf16_offsets_and_optional_end() {
+        let mut e = JsEngine::new();
+        let result = e.eval(r#"
+            const source = "0123456789".repeat(9000);
+            source.slice(84000,84003) === "012" && source.charCodeAt(84001) === 49 &&
+                "abcde".slice(-2.8,undefined) === "de" && "a😀z".slice(1,3) === "😀" &&
+                "a😀z".slice(-1) === "z" && "abc".slice(-0.2) === "abc"
+        "#);
+        assert!(result.to_boolean());
+    }
+
+    #[test]
+    fn captured_string_scan_preserves_alias_writes_and_argument_order() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function exercise(text) {
+                function first() { return text.charCodeAt(0); }
+                function replace(value) { text = value; return 0; }
+                function sliceAndReplace() { return text.slice(replace("C".repeat(4096)), 2); }
+                const a = first();
+                text = "B".repeat(4096);
+                const b = first(), c = sliceAndReplace(), d = first();
+                replace("😀".repeat(2048));
+                return [a,b,c,d,first(),text.slice(0,2)].join(",");
+            }
+            exercise("A".repeat(4096))
+        "#);
+        assert_eq!(result.to_js_string(), "65,66,BB,67,55357,😀");
+    }
+
+    #[test]
+    fn captured_string_scan_observes_overrides_getters_and_bound_methods() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function scanner(text) {
+                return function() { return text.charCodeAt(0); };
+            }
+            const read = scanner("A".repeat(4096));
+            const native = String.prototype.charCodeAt;
+            const a = read();
+            String.prototype.charCodeAt = native.bind("B");
+            const b = read();
+            String.prototype.charCodeAt = function() { return 67; };
+            const c = read();
+            let hits = 0;
+            Object.defineProperty(String.prototype, "charCodeAt", {
+                get() { hits++; return native; }
+            });
+            [a,b,c,read(),hits].join(",");
+        "#);
+        assert_eq!(result.to_js_string(), "65,66,67,65,1");
+    }
+
+    #[test]
+    fn typed_array_intrinsic_and_iterable_filter() {
+        let mut e = JsEngine::new();
+        let v = e.eval(r#"
+            const Base=Object.getPrototypeOf(Uint8Array);
+            const bytes=Uint32Array.from([1,2,3]).filter(x=>x>1).map(x=>2*x);
+            let sum=0;
+            for (const n of bytes) sum+=n;
+            bytes instanceof Base && bytes instanceof Uint32Array && !(bytes instanceof Uint8Array) && sum===10
+        "#);
+        assert!(v.to_boolean());
+    }
+
+    #[test]
+    fn enumeration_respects_index_order_insertion_and_recreation() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const obj = {z:1, b:2, a:3, 10:4, 2:5, "01":6};
+            Object.defineProperty(obj,"z",{value:0});
+            delete obj.b;
+            obj.b = 4;
+            Object.keys(obj).join(',')
+        "#);
+        assert_eq!(value.to_js_string(), "2,10,z,a,01,b");
+    }
+
+    #[test]
+    fn typed_array_from_and_sort_use_numeric_order_and_the_original_view() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const bytes = Uint32Array.from([7,3,11], function(n,i){return this.scale*n+i}, {scale:2});
+            const view = bytes.subarray(1);
+            view.sort((a,b) => b-a);
+            const first = bytes[1];
+            bytes.sort();
+            [first,bytes[0],bytes[1], bytes[2]].join(',')
+        "#);
+        assert_eq!(value.to_js_string(), "24,7,14,24");
+    }
+
+    #[test]
+    fn legacy_proto_accessor_preserves_the_derived_class() {
+        let mut engine = JsEngine::new();
+        assert!(engine.eval("class A { type(){ return this.__proto__.constructor; } } class B extends A {} new B().type() === B").to_boolean());
+    }
+
+    #[test]
+    fn named_function_with_contextual_keyword_does_not_consume_following_statements() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval("const convert = function from(x) { return x + 1; }; const after = convert(2); after");
+        assert_eq!(result.to_number(), 3.);
+    }
+
+    #[test]
+    fn char_code_at_uses_utf16_indices_after_ascii_prefix() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval("const s = 'a😀z'; [0,1,2,3,4].map(i => s.charCodeAt(i)).join(',')");
+        assert_eq!(result.to_js_string(), "97,55357,56832,122,NaN");
+    }
 
     #[test]
     fn array_iterators_expose_a_real_prototype_with_next() {
@@ -1107,6 +1271,50 @@ mod tests {
     }
 
     #[test]
+    fn block_functions_are_hoisted_inside_their_lexical_scope() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function run() {
+                "use strict";
+                const output = [];
+                const record = x => output.push("outer" + x);
+                try {
+                    const prefix = "inner";
+                    for (const x of [1,2]) record(x);
+                    function record(x) { output.push(prefix + x); }
+                } catch (e) {
+                    output.push(message());
+                    function message() { return "error"; }
+                } finally {
+                    finish();
+                    function finish() { output.push("done"); }
+                }
+                record(3);
+                return output.join(",");
+            }
+            run()
+        "#);
+        assert_eq!(result.to_js_string(), "inner1,inner2,done,outer3");
+    }
+
+    #[test]
+    fn block_functions_support_forward_calls_and_sloppy_legacy_bindings() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function run(take) {
+                if (take) {
+                    var value = start();
+                    function start() { return next() + 1; }
+                    function next() { return 7; }
+                }
+                return typeof start + ":" + String(value);
+            }
+            run(true) + "/" + run(false)
+        "#);
+        assert_eq!(result.to_js_string(), "function:8/undefined:undefined");
+    }
+
+    #[test]
     fn vike_server_routing_hydration_keeps_on_render_client() {
         let mut engine = JsEngine::new();
         engine.set_step_limit(1_000_000);
@@ -1391,6 +1599,33 @@ mod tests {
         let mut engine = JsEngine::new();
         let result = engine.eval("/o+/[Symbol.match]('fooo')[0]");
         assert_eq!(result.to_js_string(), "ooo");
+    }
+
+    #[test]
+    fn template_literals_decode_cursor_sequences_and_unicode() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(
+            r#"const col = 24;
+               `\x1b[${col}G` === "\u001b[24G" &&
+               `\u{1f642}\u00e4\b\f\v` === "🙂ä\b\f\v" &&
+               `\\x1b` === "\\x1b""#,
+        );
+        assert!(result.to_boolean());
+    }
+
+    #[test]
+    fn object_boxes_symbols_with_their_intrinsic_prototype() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(
+            r#"const sym = Symbol("test"), boxed = Object(sym);
+               typeof Symbol.iterator === "symbol" && String(sym) === "Symbol(test)" &&
+               boxed instanceof Symbol && !(boxed instanceof String) &&
+               Object.prototype.toString.call(boxed) === "[object Symbol]" &&
+               boxed.valueOf() === sym && boxed.description === "test" &&
+               Object("str") instanceof String && Object(true) instanceof Boolean &&
+               Object(1) instanceof Number && Object(boxed) === boxed"#,
+        );
+        assert!(result.to_boolean());
     }
 
     #[test]

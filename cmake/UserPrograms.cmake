@@ -69,6 +69,11 @@ add_custom_command(
 set(ANYOS_SELFHOST_ROOT "${SYSROOT_DIR}/Libraries/system/src/anyos")
 file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/anyrc/*"
+  "${CMAKE_SOURCE_DIR}/libs/libwifi/*"
+  "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
+  "${CMAKE_SOURCE_DIR}/libs/libinfer/*"
+  "${CMAKE_SOURCE_DIR}/libs/libai/*"
+  "${CMAKE_SOURCE_DIR}/libs/libmcp/*"
   "${CMAKE_SOURCE_DIR}/libs/stdlib/*"
   "${CMAKE_SOURCE_DIR}/libs/libstd/*"
   "${CMAKE_SOURCE_DIR}/libs/libheap/*"
@@ -98,6 +103,26 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/anyrc
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/anyrc
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libwifi
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libwifi
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libgpu_abi
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libgpu_abi
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libinfer
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libinfer
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libai
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libai
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libmcp
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libmcp
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/stdlib
@@ -164,6 +189,11 @@ file(GLOB_RECURSE ANYOS_SOURCE_MIRROR_DEPS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/build.rs"
   "${CMAKE_SOURCE_DIR}/bin/*/src/*"
   "${CMAKE_SOURCE_DIR}/libs/anyrc/*"
+  "${CMAKE_SOURCE_DIR}/libs/libwifi/*"
+  "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
+  "${CMAKE_SOURCE_DIR}/libs/libinfer/*"
+  "${CMAKE_SOURCE_DIR}/libs/libai/*"
+  "${CMAKE_SOURCE_DIR}/libs/libmcp/*"
   "${CMAKE_SOURCE_DIR}/libs/stdlib/*"
   "${CMAKE_SOURCE_DIR}/libs/libstd/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libstd/Cargo.lock"
@@ -198,6 +228,26 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/anyrc
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/anyrc
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libwifi
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libwifi
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libgpu_abi
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libgpu_abi
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libinfer
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libinfer
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libai
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libai
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libmcp
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libmcp
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/stdlib
@@ -300,13 +350,40 @@ set(STDLIB_DEPS
 # target-dir lockfile), one workspace build lets Cargo parallelize
 # compilation across all CPU cores.
 
+file(GLOB_RECURSE _GPU_API CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/libs/libgpu/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libgpu/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libsyscall/src/*.rs"
+)
 file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/apps/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libzip/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libnode/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libuv/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/liblxecore/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libhttp_client/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libvideo/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwebview/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libjs/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libanyui_client/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/build.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/msvcrt.asm"
+  "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libai/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libai/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libai/build.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libai/https.c"
+  "${CMAKE_SOURCE_DIR}/libs/libinfer/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libinfer/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libmcp/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libmcp/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libwifi/src/*"
+  "${CMAKE_SOURCE_DIR}/libs/libwifi/build.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libwifi/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libwxeui/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/daemons/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/compositor/*/src/*.rs"
@@ -319,6 +396,13 @@ file(GLOB _WS_TOMLS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libzip/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libnode/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libuv/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/liblxecore/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libhttp_client/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libvideo/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libwebview/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libjs/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libanyui_client/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libwxeui/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/system/*/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/system/daemons/*/Cargo.toml"
@@ -336,6 +420,7 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/build.rs"
 )
 
+list(APPEND _WS_RS ${_GPU_API})
 set(WORKSPACE_STAMP "${USER_TARGET_DIR}/.workspace-stamp")
 
 # Optional features for workspace build
@@ -594,6 +679,7 @@ set(DRIVER_BINS "")
 # add_driver(example_drv ${CMAKE_SOURCE_DIR}/drivers/example "Example Driver" "network")
 
 set(DLL_BINS "")
+include("${CMAKE_SOURCE_DIR}/cmake/Video.cmake")
 add_dll(uisys ${CMAKE_SOURCE_DIR}/libs/uisys)
 add_dll(libimage ${CMAKE_SOURCE_DIR}/libs/libimage)
 add_dll(librender ${CMAKE_SOURCE_DIR}/libs/librender)
@@ -606,6 +692,9 @@ function(add_shared_lib NAME SRC_DIR)
   set(LIB_A "${SHLIB_TARGET_DIR}/${USER_TARGET_TRIPLE}/release/lib${NAME}.a")
   set(LIB_SO "${CMAKE_BINARY_DIR}/shlib/${NAME}.so")
   file(GLOB_RECURSE _SL_RS CONFIGURE_DEPENDS "${SRC_DIR}/src/*.rs")
+  if(NAME STREQUAL "libgl")
+    list(APPEND _SL_RS ${_GPU_API})
+  endif()
   # Step 1: Cargo -> static archive (.a)
   add_custom_command(
     OUTPUT ${LIB_A}
@@ -697,6 +786,7 @@ function(add_gpu_driver NAME SRC_DIR)
       ${ANYOS_BUILD_STD_ARGS}
     DEPENDS
       ${SRC_DIR}/Cargo.toml
+      ${_GPU_API}
       ${_DRV_RS}
       ${USER_TARGET_JSON}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -847,6 +937,7 @@ add_rust_user_program(cat)
 add_rust_user_program(ifconfig)
 add_rust_user_program(arp)
 add_rust_user_program(sysinfo)
+add_rust_user_program(gpuinfo)
 add_rust_user_program(dmesg)
 add_rust_user_program(mkdir)
 add_rust_user_program(rm)
@@ -923,6 +1014,12 @@ add_rust_user_program(su)
 add_rust_user_program(sudo)
 add_rust_user_program(echoserver)
 add_rust_user_program(wifi)
+add_rust_user_program(ai)
+file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/Library/Models")
+foreach(_model_asset stories260K.gguf README.txt)
+  configure_file("${CMAKE_SOURCE_DIR}/sysroot/System/Library/Models/${_model_asset}"
+                 "${SYSROOT_DIR}/System/Library/Models/${_model_asset}" COPYONLY)
+endforeach()
 add_rust_user_program(netstat)
 add_rust_user_program(route)
 add_rust_user_program(dcpdump)
@@ -944,7 +1041,9 @@ add_rust_user_program(vmd)
 add_rust_user_program(vmctl)
 add_rust_user_program(aslctl)
 add_rust_user_program(lxe)
+add_rust_user_program(lxegui)
 add_rust_user_program(wxe)
+add_rust_user_program(wxeui)
 add_rust_user_program(lxed)
 add_rust_user_program(ftpd)
 add_rust_user_program(zip)
@@ -1116,6 +1215,7 @@ add_rust_system_program(init)
 add_rust_system_program(audiomon)
 add_rust_system_program(wifimon)
 add_rust_system_program(netmon)
+add_rust_system_program(btmon)
 add_rust_system_program(inputmon)
 add_rust_system_program(login)
 add_rust_system_program(permdialog)
@@ -1206,6 +1306,7 @@ add_app_in_folder(lxemanager ${CMAKE_SOURCE_DIR}/apps/lxemanager "LXE Manager" "
 if(NOT ANYOS_ARCH STREQUAL "arm64")
   add_app_in_folder(lxeshell ${CMAKE_SOURCE_DIR}/apps/lxeshell "LXE Shell" "Management")
 endif()
+add_app(assistant ${CMAKE_SOURCE_DIR}/apps/assistant "Assistant")
 add_app(notifications ${CMAKE_SOURCE_DIR}/apps/notifications "Notifications")
 add_app(installer    ${CMAKE_SOURCE_DIR}/apps/installer     "Installer")
 add_app(keyboard     ${CMAKE_SOURCE_DIR}/apps/keyboard      "Keyboard")

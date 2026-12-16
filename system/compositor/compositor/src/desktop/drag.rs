@@ -135,7 +135,7 @@ impl Desktop {
             if img.last_drawn {
                 let r =
                     crate::compositor::Rect::new(img.last_x, img.last_y, img.image_w, img.image_h);
-                self.compositor.add_damage(r);
+                self.compositor.add_overlay_damage(r);
             }
             anyos_std::ipc::shm_unmap(img.shm_id);
         }

@@ -50,8 +50,12 @@ x
 *.old
 *.orig
 *.lock
+!examples/drivers/pci_identity/Cargo.lock
 # Optional ASL bundling source (see ANYOS_BUNDLE_DEBIAN_RAW in CMake)
 *.raw
 *.iso   
 
 sysroot/System/var/wxe/contrib/**
+
+# Local Python test bytecode
+__pycache__/

@@ -1,0 +1,141 @@
+//! Native open/save picker for the Win64 OPENFILENAMEW single-file ABI.
+use super::*;
+use crate::fs::{file::FileType, vfs};
+
+const INIT: u32 = 2;
+const INVALID_NAME: u32 = 0x3002;
+const TOO_SMALL: u32 = 0x3003;
+const ALLOW_MULTISELECT: u32 = 0x200;
+const OVERWRITE_PROMPT: u32 = 2;
+
+fn patterns(mut addr: u64) -> Option<Vec<String>> {
+    let mut list = Vec::new();
+    if addr == 0 {
+        return Some(list);
+    }
+    // Each entry is a display string and a wildcard pattern, both terminated.
+    for _ in 0..32 {
+        let label = files::terminated(addr, 1024, true)?;
+        if label.len() == 2 {
+            return Some(list);
+        }
+        addr = addr.checked_add(label.len() as u64)?;
+        let pattern = read_user_utf16_z(addr, 512)?;
+        addr = addr.checked_add((pattern.encode_utf16().count() as u64 + 1) * 2)?;
+        list.push(pattern);
+    }
+    None
+}
+
+pub(super) fn choose(s: WindowState, surface: &Surface, ptr: u64, op: u32) -> Result<bool, u32> {
+    let save = op == SAVE_FILE_W;
+    // Snapshot the shared prefix once, before entering the native event loop.
+    let bytes = helpers::copy_user_bytes(ptr, 112, 112).ok_or(INIT)?;
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let addr = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    if !matches!(word(0), 136 | 152) {
+        return Err(1);
+    }
+    let file = addr(48);
+    let capacity = word(56) as usize;
+    let flags = word(96);
+    if (addr(8) != 0 && addr(8) != s.shm as u64)
+        || file == 0
+        || capacity == 0
+        || flags & ALLOW_MULTISELECT != 0
+        || (save && surface.incomplete_edit.load(Ordering::Acquire) != 0)
+    {
+        return Err(INIT);
+    }
+    let initial = read_user_utf16_z(file, capacity.min(MAX_WXE_STRING)).ok_or(INVALID_NAME)?;
+    let name = initial
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.contains(['*', '?']))
+        .unwrap_or("");
+    let extension = if addr(104) != 0 {
+        read_user_utf16_z(addr(104), 32).ok_or(INVALID_NAME)?
+    } else {
+        String::new()
+    };
+    let filters = patterns(addr(24)).ok_or(INIT)?;
+    surface
+        .dialog_result
+        .store(DIALOG_PENDING, Ordering::Relaxed);
+    if request(surface, s.shm, op, &[], name).unwrap_or(0) == 0 {
+        return Err(INIT);
+    }
+    match wait_dialog(s, surface) {
+        Some(0) => return Ok(false),
+        Some(1) => (),
+        _ => return Err(INIT),
+    }
+    let mut buf = [0; 256];
+    let path = surface.command.read_text(&mut buf).ok_or(INVALID_NAME)?;
+    let path =
+        filename::selected_path(path, if save { &extension } else { "" }).ok_or(INVALID_NAME)?;
+    if dos_path_to_native(&path).as_ref() != Some(&path) {
+        return Err(INVALID_NAME);
+    }
+    let matching = filename::select_filter(&path, &filters, word(44));
+    // The RichEdit stream backend currently writes plain text only. Never
+    // return a rich-text destination that the application might truncate.
+    if save
+        && surface.command.args()[0] != 0
+        && (!path.to_ascii_lowercase().ends_with(".txt") || matching.is_none())
+    {
+        let _ = dialog(
+            s.shm as u64,
+            0,
+            "Save As",
+            "RichEdit can currently save plain text only. Choose a .txt file.",
+        );
+        return Ok(false);
+    }
+    match vfs::stat(&path) {
+        Ok(info) if info.file_type == FileType::Regular => {
+            if save
+                && flags & OVERWRITE_PROMPT != 0
+                && dialog(
+                    s.shm as u64,
+                    0x104,
+                    "Confirm Save As",
+                    &alloc::format!("Replace the existing file {}?", path),
+                ) != Some(6)
+            {
+                return Ok(false);
+            }
+        }
+        Err(vfs::FsError::NotFound) if save => {
+            let parent = path.rsplit_once('/').ok_or(INVALID_NAME)?.0;
+            if !vfs::stat(if parent.is_empty() { "/" } else { parent })
+                .is_ok_and(|s| s.file_type == FileType::Directory)
+            {
+                return Err(INVALID_NAME);
+            }
+        }
+        _ => return Err(INVALID_NAME),
+    }
+    let wide = filename::wide_bytes(&path);
+    let title = filename::wide_bytes(path.rsplit('/').next().ok_or(INVALID_NAME)?);
+    let has_title = addr(64) != 0 && word(72) != 0;
+    if wide.len() / 2 > capacity || (has_title && title.len() / 2 > word(72) as usize) {
+        let required = (wide.len() / 2) as u16;
+        if !helpers::copy_to_user_bytes(file, &required.to_le_bytes(), 2) {
+            return Err(INIT);
+        }
+        return Err(TOO_SMALL);
+    }
+    let (offset, ext) = filename::offsets(&path);
+    if !helpers::is_user_range_accessible(file, wide.len() as u64)
+        || (has_title && !helpers::is_user_range_accessible(addr(64), title.len() as u64))
+        || !helpers::is_user_range_accessible(ptr, 112)
+        || !helpers::copy_to_user_bytes(file, &wide, 512)
+        || (has_title && !helpers::copy_to_user_bytes(addr(64), &title, 512))
+        || !write_user_u32(ptr + 100, offset as u32 | ((ext as u32) << 16))
+        || !write_user_u32(ptr + 44, matching.unwrap_or(word(44).max(1)))
+    {
+        return Err(INIT);
+    }
+    Ok(true)
+}

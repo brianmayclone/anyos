@@ -33,9 +33,10 @@ pub(super) fn init_storage_and_userspace(
     crate::boot::reset_root_tmp_dir_or_halt();
 
     drivers::kdrv::probe_external_drivers();
+    #[cfg(not(test))]
+    drivers::gpu::nvidia_fb::check_firmware();
     task::users::init();
     net::load_config_files();
-    drivers::input::mouse::init();
     drivers::input::vmmouse::init();
 
     ipc::event_bus::system_emit(ipc::event_bus::EventData::new(

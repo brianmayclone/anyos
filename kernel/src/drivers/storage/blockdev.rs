@@ -106,6 +106,11 @@ impl BlockDevice {
                 let f = handler.write_fn;
                 let did = self.disk_id;
                 drop(overrides);
+                #[cfg(target_arch = "x86_64")]
+                return super::ordered_direct_write(did, abs_lba, count, || {
+                    f(did, abs_lba, count, buf)
+                });
+                #[cfg(not(target_arch = "x86_64"))]
                 return f(did, abs_lba, count, buf);
             }
         }

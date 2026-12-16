@@ -10,6 +10,12 @@ opt-in, process-level ABI personality for smaller Linux programs and for
 incrementally bootstrapping one Debian-based Linux base inside an anyOS
 directory.
 
+The [guest tests](../../tests/compat/README.md) cover Debian setup,
+package extraction, execution after reboot and tools including Node.js,
+gh and Rust. The [X11 tests](../../tests/compat/linux_gui.md) exercise
+desktop applications. Chrome startup is under development. The browser
+still lacks a usable rendered window.
+
 ## Documents
 
 - [Kernel Extensions](kernel-extensions.md)
@@ -92,7 +98,7 @@ needs them and when the anyOS behavior can be made explicit.
 ```sh
 lxe status
 lxe init
-lxe run /usr/bin/passwd root
+lxe run /usr/bin/uname -m
 ```
 
 During active development, also watch the serial log for lines beginning with:

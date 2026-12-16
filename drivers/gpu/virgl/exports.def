@@ -12,6 +12,7 @@ EXPORTS
     drv_use_program
     drv_set_viewport
     drv_set_blend
+    drv_set_blend_separate
     drv_set_depth_test
     drv_clear
     drv_set_uniform_f32
@@ -25,9 +26,21 @@ EXPORTS
     drv_resize
     drv_upload_texture
     drv_bind_sampler_view
+    drv_bind_sampler_filtered
+    drv_release_texture
     drv_upload_vbo
     drv_draw_vbo
+    drv_upload_ibo
+    drv_draw_indexed_vbo
     drv_destroy_vbo
     drv_shadow_begin
     drv_shadow_end
     drv_shadow_bind
+    drv_init_2d
+    drv_enable_paints_2d
+    drv_draw_2d
+    drv_features_v1
+    drv_replace_rect_2d
+    drv_prefer_rect_2d
+    drv_init_compute
+    drv_upload_tensor

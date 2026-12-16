@@ -75,26 +75,26 @@ struct BackdoorResult {
 #[inline(always)]
 fn backdoor(cmd: u32, arg: u32) -> BackdoorResult {
     let eax: u32;
-    let ebx: u32;
+    let ebx: u64;
     let ecx: u32;
     let edx: u32;
 
     unsafe {
         core::arch::asm!(
-            "push rbx",
-            "mov ebx, {arg:e}",
+            // A generic out(reg) may itself be EBX. Preserve the full RBX
+            // in a fixed scratch register, then return the low response word.
+            "xchg rbx, r8",
             "in eax, dx",
-            "mov {out_ebx:e}, ebx",
-            "pop rbx",
-            arg = in(reg) arg,
-            out_ebx = out(reg) ebx,
+            "xchg rbx, r8",
+            inout("r8") arg as u64 => ebx,
             inout("eax") VMWARE_MAGIC => eax,
             inout("ecx") cmd => ecx,
             inout("edx") VMWARE_PORT as u32 => edx,
+            options(nostack),
         );
     }
 
-    BackdoorResult { eax, ebx, ecx, edx }
+    BackdoorResult { eax, ebx: ebx as u32, ecx, edx }
 }
 
 /// Detect if the VMware backdoor is present.
@@ -187,6 +187,19 @@ pub fn is_active() -> bool {
 /// Returns `true` if backdoor data was available and processed, `false` if the
 /// backdoor was empty (caller should fall through to normal PS/2 processing).
 pub fn handle_irq() -> bool {
+    // A broadcast or rerouted IRQ can reach two CPUs at once. STATUS and
+    // DATA operate on one device queue. A second consumer seeing the same
+    // pending word count can read past the queue and disable absolute input.
+    static READING: AtomicBool = AtomicBool::new(false);
+    if READING.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        return true;
+    }
+    let processed = drain_packets();
+    READING.store(false, Ordering::Release);
+    processed
+}
+
+fn drain_packets() -> bool {
     // Check if the backdoor has pending data BEFORE reading port 0x60.
     // If the backdoor is empty (e.g. QEMU in grab mode routes events via PS/2
     // instead of the VMware backdoor), we must NOT consume the PS/2 byte —
@@ -239,8 +252,9 @@ pub fn handle_irq() -> bool {
         let raw_x = data.ebx;
         let raw_y = data.ecx;
 
-        // data.edx = scroll wheel delta (signed byte in low bits)
-        let dz = -(data.edx as i8 as i32); // Invert scroll wheel
+        // VMMouse already uses the PS/2 convention (+1 scrolls down).
+        // The compositor converts kernel deltas to application events.
+        let dz = data.edx as i8 as i32;
 
         if is_relative {
             let dx = raw_x as i32;

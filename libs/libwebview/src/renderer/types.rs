@@ -106,6 +106,8 @@ pub(super) struct RoundedClip {
 }
 
 pub(super) enum DrawKind {
+    /// Read pixels already painted beneath this clipped tile region.
+    BackdropBlur { radius: i32, radii: [i32; 4] },
     /// Fill a rectangle with a solid or alpha-blended color.
     Rect { color: u32 },
     /// Fill a rounded rectangle with corner radii.
@@ -129,6 +131,10 @@ pub(super) enum DrawKind {
         dash_len: i32,
         gap_len: i32,
         vertical: bool,
+    },
+    LinearGradient {
+        angle_deg: i32,
+        stops: Vec<crate::style::GradientStop>,
     },
     RadialGradient {
         center_x: i32,
