@@ -44,6 +44,15 @@ def main():
             if b"Total of 2 processors activated" not in log:
                 raise AssertionError("Linux did not report both virtual processors")
             print("AVM LINUX SMP PASS")
+            # Some small test kernels omit the built-in AT keyboard driver.
+            # When present, it must initialize without delayed replies.
+            for line in log.splitlines():
+                if b"atkbd serio" in line and (
+                    b"Failed to enable keyboard" in line or b"Spurious ACK" in line
+                ):
+                    raise AssertionError(line)
+            if b"/devices/platform/i8042/serio0/input/" in log:
+                print("AVM LINUX KEYBOARD PASS")
 
 
 if __name__ == "__main__":

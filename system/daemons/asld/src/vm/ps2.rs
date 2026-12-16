@@ -1,4 +1,4 @@
-//! i8042 controller with translated set-1 keyboard and a three-byte
+//! i8042 controller with raw set 2, translated set 1 and a three-byte
 //! relative PS/2 mouse. The output queue carries its source on every byte.
 use alloc::collections::VecDeque;
 
@@ -10,10 +10,28 @@ pub(super) struct Controller {
     delivered: bool,
     params: [u8; 2],
     mouse_stream: bool,
+    mouse_remote: bool,
+    keyboard_disabled: bool,
+    set_one: bool,
+    extended: bool,
     buttons: u8,
     output: u8,
 }
 impl Controller {
+    fn set_mode(&mut self, value: u8) {
+        if let Some((_, mouse)) = self.queue.front() {
+            let bit = 1 << (*mouse as u8);
+            // Re-enabling the port or its interrupt with unread output
+            // reasserts the corresponding line. Preserve data on the other
+            // channel if only the unrelated mode bit was changed.
+            if (value & !self.command_byte & bit) != 0
+                || (!value & self.command_byte & (bit << 4)) != 0
+            {
+                self.delivered = false;
+            }
+        }
+        self.command_byte = value;
+    }
     fn send(&mut self, data: &[u8], mouse: bool) {
         if self.queue.len() + data.len() <= 256 {
             self.queue.extend(data.iter().copied().map(|b| (b, mouse)));
@@ -49,10 +67,10 @@ impl Controller {
                 self.send(&[0x55], false);
             }
             0xab | 0xa9 => self.send(&[0], false),
-            0xad => self.command_byte |= 0x10,
-            0xae => self.command_byte &= !0x10,
-            0xa7 => self.command_byte |= 0x20,
-            0xa8 => self.command_byte &= !0x20,
+            0xad => self.set_mode(self.command_byte | 0x10),
+            0xae => self.set_mode(self.command_byte & !0x10),
+            0xa7 => self.set_mode(self.command_byte | 0x20),
+            0xa8 => self.set_mode(self.command_byte & !0x20),
             0xd0 => self.send(&[self.output | 3], false),
             _ => {}
         }
@@ -62,7 +80,7 @@ impl Controller {
         let mouse = command == 0xd4;
         match command {
             0x60 => {
-                self.command_byte = value;
+                self.set_mode(value);
                 return;
             }
             0xd1 => {
@@ -76,49 +94,191 @@ impl Controller {
             _ => {}
         }
         let param = core::mem::take(&mut self.params[mouse as usize]);
+        if param == 0 && !mouse && value == 0xee {
+            // Keyboard Echo replaces the normal acknowledgement.
+            self.send(&[0xee], false);
+            return;
+        }
+        if !mouse && param == 0xf0 && value > 2 {
+            self.send(&[0xfe], false);
+            return;
+        }
         self.send(&[0xfa], mouse);
         if param != 0 {
-            if param == 0xf0 && value == 0 {
-                self.send(&[2], mouse);
+            if !mouse && param == 0xf0 {
+                if value == 0 {
+                    let report = match (self.command_byte & 0x40 != 0, self.set_one) {
+                        (false, false) => 2,
+                        (false, true) => 1,
+                        (true, false) => 0x41,
+                        (true, true) => 0x43,
+                    };
+                    self.send(&[report], false);
+                } else {
+                    self.set_one = value == 1;
+                }
             }
             return;
         }
-        match value {
-            0xff => {
-                if mouse {
-                    self.mouse_stream = false;
-                    self.send(&[0xaa, 0], true);
-                } else {
+        match (mouse, value) {
+            (false, 0xff | 0xf5 | 0xf6) => {
+                self.keyboard_disabled = value == 0xf5;
+                self.set_one = false;
+                self.extended = false;
+                if value == 0xff {
                     self.send(&[0xaa], false);
                 }
             }
-            0xf2 => {
-                if mouse {
-                    self.send(&[0], true);
-                } else {
-                    self.send(&[0xab, 0x83], false);
+            (false, 0xf2) => self.send(
+                &[
+                    0xab,
+                    if self.command_byte & 0x40 != 0 {
+                        0x41
+                    } else {
+                        0x83
+                    },
+                ],
+                false,
+            ),
+            (false, 0xf4) => self.keyboard_disabled = false,
+            (true, 0xff | 0xf6) => {
+                self.mouse_remote = false;
+                self.mouse_stream = false;
+                if value == 0xff {
+                    self.send(&[0xaa, 0], true);
                 }
             }
-            0xed | 0xe8 | 0xf0 | 0xf3 => self.params[mouse as usize] = value,
-            0xf4 if mouse => self.mouse_stream = true,
-            0xf5 | 0xf6 if mouse => self.mouse_stream = false,
-            0xe9 if mouse => self.send(&[self.buttons, 2, 100], true),
+            (true, 0xf2) => self.send(&[0], true),
+            (false, 0xed | 0xf0) | (true, 0xe8) | (_, 0xf3) => self.params[mouse as usize] = value,
+            (true, 0xf4) => self.mouse_stream = true,
+            (true, 0xf5) => self.mouse_stream = false,
+            (true, 0xf0) => self.mouse_remote = true,
+            (true, 0xea) => self.mouse_remote = false,
+            (true, 0xeb) => self.send(&[8 | self.buttons, 0, 0], true),
+            (true, 0xe9) => self.send(
+                &[
+                    self.buttons
+                        | ((self.mouse_stream as u8) << 5)
+                        | ((self.mouse_remote as u8) << 6),
+                    2,
+                    100,
+                ],
+                true,
+            ),
             _ => {}
         }
     }
+
     pub(super) fn key(&mut self, key: u8) {
-        if self.command_byte & 0x10 == 0 {
-            self.send(&[key], false);
+        if self.command_byte & 0x10 != 0 || self.keyboard_disabled {
+            self.extended = false;
+            return;
         }
+        if key == 0xe0 {
+            self.extended = true;
+            return;
+        }
+        // The UI uses set-1 positions. Firmware typically enables
+        // translation. A direct-boot kernel can leave it off and expect
+        // the PS/2 keyboard's native set-2 make and break sequence.
+        let mut bytes = [0u8; 3];
+        let mut pos = 0;
+        if core::mem::take(&mut self.extended) {
+            bytes[pos] = 0xe0;
+            pos += 1;
+        }
+        if self.set_one || self.command_byte & 0x40 != 0 {
+            bytes[pos] = key;
+        } else {
+            let code = SET_TWO[(key & 0x7f) as usize];
+            if code == 0 {
+                return;
+            }
+            if key & 0x80 != 0 {
+                bytes[pos] = 0xf0;
+                pos += 1;
+            }
+            bytes[pos] = code;
+        }
+        self.send(&bytes[..=pos], false);
     }
     pub(super) fn mouse(&mut self, buttons: u8, x: i8, y: i8) {
         self.buttons = buttons & 7;
-        if !self.mouse_stream || self.command_byte & 0x20 != 0 {
+        if !self.mouse_stream || self.mouse_remote || self.command_byte & 0x20 != 0 {
             return;
         }
         let y = -(y as i16);
         let flags = 8 | self.buttons | (((x < 0) as u8) << 4) | (((y < 0) as u8) << 5);
         self.send(&[flags, x as u8, y as u8], true);
+    }
+}
+
+// Set-1 position to set-2 code. E0 prefixes are preserved separately.
+#[rustfmt::skip]
+const SET_TWO:[u8;128]=[
+    0x00,0x76,0x16,0x1e,0x26,0x25,0x2e,0x36,0x3d,0x3e,0x46,0x45,0x4e,0x55,0x66,0x0d,
+    0x15,0x1d,0x24,0x2d,0x2c,0x35,0x3c,0x43,0x44,0x4d,0x54,0x5b,0x5a,0x14,0x1c,0x1b,
+    0x23,0x2b,0x34,0x33,0x3b,0x42,0x4b,0x4c,0x52,0x0e,0x12,0x5d,0x1a,0x22,0x21,0x2a,
+    0x32,0x31,0x3a,0x41,0x49,0x4a,0x59,0x7c,0x11,0x29,0x58,0x05,0x06,0x04,0x0c,0x03,
+    0x0b,0x83,0x0a,0x01,0x09,0x77,0x7e,0x6c,0x75,0x7d,0x7b,0x6b,0x73,0x74,0x79,0x69,
+    0x72,0x7a,0x70,0x71,0,0,0x61,0x78,0x07,0,0,0x1f,0x27,0x2f,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+];
+
+#[test]
+fn enable_reasserts_pending_ack_without_duplicating_it() {
+    let mut c = Controller::default();
+    c.command(0x60);
+    c.data(0x43);
+    c.data(0xf4);
+    assert_eq!(c.pending(), Some(1));
+    c.ack();
+    c.command(0x60);
+    c.data(0x42);
+    assert_eq!(c.pending(), None);
+    c.command(0x60);
+    c.data(0x43);
+    assert_eq!(c.pending(), Some(1));
+    assert_eq!(c.read(), 0xfa);
+    assert_eq!(c.pending(), None);
+    c.data(0xee);
+    assert_eq!(c.read(), 0xee);
+    assert_eq!(c.status() & 1, 0);
+}
+
+#[test]
+fn keyboard_modes_and_aux_parameters_are_independent() {
+    let mut c = Controller::default();
+    c.data(0xf0);
+    c.command(0xd4);
+    c.data(0xf0);
+    c.data(0);
+    for expected in [0xfa, 0xfa, 0xfa, 2] {
+        assert_eq!(c.read(), expected);
+    }
+    c.command(0xd4);
+    c.data(0xf2);
+    assert_eq!(c.read(), 0xfa);
+    assert_eq!(c.status() & 0x21, 0x21);
+    assert_eq!(c.read(), 0);
+    for key in [0x1e, 0x9e, 0xe0, 0xd3] {
+        c.key(key);
+    }
+    for expected in [0x1c, 0xf0, 0x1c, 0xe0, 0xf0, 0x71] {
+        assert_eq!(c.read(), expected);
+    }
+    c.command(0x60);
+    c.data(0x41);
+    c.data(0xf5);
+    c.key(0x1e);
+    assert_eq!(c.read(), 0xfa);
+    assert_eq!(c.pending(), None);
+    c.data(0xf4);
+    c.key(0x1e);
+    c.key(0x9e);
+    for expected in [0xfa, 0x1e, 0x9e] {
+        assert_eq!(c.read(), expected);
     }
 }
 #[test]
