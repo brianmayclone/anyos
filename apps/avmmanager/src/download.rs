@@ -326,16 +326,6 @@ impl App {
             && fs::stat(&self.fetch.path, &mut [0; 7]) == 0
         {
             self.media.medium.set_text(&self.fetch.path);
-            if self.kind == Source::Linux
-                && self.index.is_none()
-                && value(self.media.name) == "Linux"
-                && !self
-                    .vms
-                    .iter()
-                    .any(|m| m.name.eq_ignore_ascii_case("Ubuntu Desktop"))
-            {
-                self.media.name.set_text("Ubuntu Desktop");
-            }
             self.hw.order.set_state(0);
             self.source_page();
         } else if s.stopping {

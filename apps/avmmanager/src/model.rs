@@ -46,6 +46,31 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// Defaults for a new profile only. Existing ConfD records keep their settings.
+    pub fn preset(source: Source, kernel_name: &str, existing: &[Self]) -> Self {
+        let base = match source {
+            Source::Linux => "Ubuntu Desktop",
+            Source::Windows => "Windows",
+            Source::Kernel => kernel_name,
+        };
+        let mut vm = Self::new();
+        vm.source = source;
+        vm.name = String::from(base);
+        let mut n = 2;
+        while existing.iter().any(|m| m.name.eq_ignore_ascii_case(&vm.name)) {
+            vm.name = format!("{} {}", base, n);
+            n += 1;
+        }
+        vm.iso_first = source != Source::Kernel;
+        if vm.iso_first {
+            vm.ram = 2048;
+        }
+        if source == Source::Linux {
+            vm.cpus = 2;
+        }
+        vm
+    }
+
     pub fn new() -> Self {
         Self {
             source: Source::Kernel,

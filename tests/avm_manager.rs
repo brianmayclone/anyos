@@ -5,6 +5,23 @@ extern crate alloc;
 mod model;
 use model::*;
 
+#[test]
+fn ubuntu_is_the_default_linux_installer_and_accepts_local_media() {
+    let mut vm = Machine::preset(Source::Linux, "Linux kernel", &[]);
+    assert_eq!(vm.name, "Ubuntu Desktop");
+    assert_eq!((vm.cpus, vm.ram, vm.iso_first), (2, 2048, true));
+    assert!(vm.medium.is_empty());
+    vm.medium = "/Volumes/disk1/other.iso".into();
+    assert!(vm.boot_config().unwrap().contains("iso=/Volumes/disk1/other.iso\n"));
+    vm.name = "ubuntu desktop".into();
+    let next = Machine::preset(Source::Linux, "Linux kernel", &[vm.clone()]);
+    assert_eq!(next.name, "Ubuntu Desktop 2");
+    assert_eq!(Machine::preset(Source::Windows, "", &[]).cpus, 1);
+    let direct = Machine::preset(Source::Kernel, "Linux-Kernel", &[]);
+    assert_eq!(direct.name, "Linux-Kernel");
+    assert!(!direct.iso_first);
+}
+
 fn direct() -> Machine {
     Machine {
         name: "Küche α : + 2".into(),

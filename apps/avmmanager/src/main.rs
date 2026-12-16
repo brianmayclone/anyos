@@ -12,7 +12,7 @@ mod model;
 mod viewport;
 mod views;
 
-use anyos_std::{format, i18n::t, String, Vec};
+use anyos_std::{format, i18n::t, Vec};
 use io::{Session, Task};
 use libanyui_client::{self as ui, theme::colors};
 use model::{Machine, Source};
@@ -203,23 +203,7 @@ impl App {
 
     fn select(&mut self, i: usize) {
         if self.choosing {
-            let mut vm = Machine::new();
-            vm.source = CHOICES[i];
-            vm.name = String::from(match vm.source {
-                Source::Windows => "Windows",
-                Source::Linux => "Linux",
-                Source::Kernel => t("Linux kernel"),
-            });
-            let base = vm.name.clone();
-            let mut n = 2;
-            while self.vms.iter().any(|m| m.name == vm.name) {
-                vm.name = format!("{} {}", base, n);
-                n += 1;
-            }
-            vm.iso_first = vm.source != Source::Kernel;
-            if vm.iso_first {
-                vm.ram = 2048;
-            }
+            let vm = Machine::preset(CHOICES[i], t("Linux kernel"), &self.vms);
             self.edit_form(None, &vm);
         } else {
             self.launch(Task::Guest, Some(self.offset + i));
