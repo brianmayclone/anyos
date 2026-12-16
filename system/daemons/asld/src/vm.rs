@@ -1182,15 +1182,14 @@ fn inject_pending_platform_irq(
     instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
 ) -> Result<bool, AsldError> {
-    let Some(irq) = instance.platform_io.pending_irq() else {
-        return Ok(false);
-    };
-    if inject_device_irq(instance, vcpu, irq)? {
-        instance.platform_io.ack_irq(irq);
-        Ok(true)
-    } else {
-        Ok(false)
+    let lines = instance.platform_io.pending_irqs(anyos_std::sys::uptime_ms());
+    for irq in lines.into_iter().flatten() {
+        if inject_device_irq(instance, vcpu, irq)? {
+            instance.platform_io.ack_irq(irq);
+            return Ok(true);
+        }
     }
+    Ok(false)
 }
 
 #[cfg(not(target_os = "linux"))]

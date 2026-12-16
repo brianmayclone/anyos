@@ -184,14 +184,12 @@ impl PlatformIoState {
             }
         }
     }
-    pub(super) fn pending_irq(&mut self) -> Option<u8> {
-        let now = anyos_std::sys::uptime_ms();
+    // Sample all sources at the same instant. A masked IRQ must stay pending
+    // without preventing delivery of other lines on the two controllers.
+    pub(super) fn pending_irqs(&mut self, now: u32) -> [Option<u8>; 3] {
         self.pit.refresh(now);
         self.rtc_tick(now);
-        if self.rtc_pending {
-            return Some(8);
-        }
-        self.ps2.pending().or_else(|| self.pit.pending_irq())
+        [self.pit.pending_irq(), self.ps2.pending(), self.rtc_pending.then_some(8)]
     }
 
     pub(super) fn ack_irq(&mut self, irq: u8) {
@@ -530,6 +528,22 @@ mod tests {
         assert_eq!(state.pit.pending_irq(), Some(0));
         state.ack_irq(0);
         assert_eq!(state.pit.pending_irq(), None);
+    }
+
+    #[test]
+    fn masked_rtc_does_not_hide_timer_and_keeps_its_pending_edge() {
+        let mut state = PlatformIoState::default();
+        state.pic1.mask = 0xfe;
+        state.rtc_pending = true;
+        state.pit.program_reload(1193, 10);
+        assert_eq!(state.pending_irqs(10), [None, None, Some(8)]);
+        assert_eq!(state.pending_irqs(11), [Some(0), None, Some(8)]);
+        assert!(state.irq_vector(8).is_none());
+        assert_eq!(state.irq_vector(0), Some(8));
+        state.ack_irq(0);
+        assert_eq!(state.pending_irqs(11), [None, None, Some(8)]);
+        state.ack_irq(8);
+        assert_eq!(state.pending_irqs(12), [Some(0), None, None]);
     }
 
     #[test]
