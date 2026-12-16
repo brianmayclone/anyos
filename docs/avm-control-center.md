@@ -23,7 +23,7 @@ them.
    Evaluation. **Linux kernel** accepts a local x86-64 kernel image and
    optional initrd and kernel parameters for direct boot.
 2. On Hardware, choose RAM and the requested processor count. The profile
-   carries 128, 256, 512, 1024 or 2048 MiB and 1 to 16 vCPUs. The Ubuntu
+   carries 128, 256, 512, 1024, 2048 or 3072 MiB and 1 to 16 vCPUs. The Ubuntu
    Desktop preset starts with two vCPUs and Windows with one. Both start
    with 2048 MiB. The host needs additional memory for anyOS.
 3. Choose **New** beside System disk for an installation target. Optionally
@@ -37,8 +37,10 @@ them.
 
 ![Selecting a virtual volume and ISO name for Ubuntu in anyOS](avm/installer.png)
 
-Choose a destination folder and ISO filename. A second volume such as
-`/Volumes/disk1` is useful when the system disk is too small. The displayed
+Choose a destination folder and ISO filename. Each ISO exceeds the capacity
+of the 4 GiB development system image. On this image use a larger exFAT
+volume such as `/Volumes/disk1` for the ISO and allow extra room for
+the growing virtual disk on its own backing volume. The displayed
 space requirement includes a 16 MiB reserve. AVM calls
 `/System/bin/avmfetch` asynchronously. It attaches the destination only
 after the worker reports success and the file exists. Cancelling asks the
@@ -126,8 +128,17 @@ assistant then attached the local files from those volumes. In the Ubuntu
 test, the kernel brought up both processors and detected the system disk
 and DVD. After [graphical startup](avm/ubuntu-boot.png), the live system
 mounted its compressed file systems and started systemd. The extended
-run used a serial console selected in GRUB. Alt+F2 opened GNOME's Run
-a Command dialog and the installer accepted a switch to German.
+run used a serial console selected in GRUB. Alt+F2 opened GNOME's
+**Run a Command** dialog. A second run with unchanged boot options also
+reached the graphical installer and accepted a switch to German. If the
+login screen appears, select **Live session user** and press Enter.
+
+Cold boots are still inconsistent. During repeated testing, Plymouth
+sometimes failed while the boot continued. Other attempts stopped in
+the guest kernel or failed to find the live medium. The register and
+DVD interrupt fixes have separate tests. The cause of all boot failures
+has yet to be established.
+
 A separate Windows test used the keyboard to select Standard
 Evaluation with Desktop Experience and stopped at the license screen.
 
@@ -164,12 +175,16 @@ python3 tests/storage/avm_media.py --full windows --output build/check-windows
 The following offline tests reuse those two volumes on disposable snapshots.
 The wizard creates a new boot profile with the default hardware. For Ubuntu,
 the harness temporarily selects the serial console in GRUB and checks for
-the live system reaching systemd without lost interrupts. For Windows, it
+the live system reaching systemd without a kernel oops or lost interrupts.
+With `--desktop` it boots the default Ubuntu entry unchanged, selects the
+highlighted **Live session user** if prompted and waits up to ten minutes
+for the graphical language selector. For Windows, it
 checks the language selectors in the graphical installer. Neither test
 installs to disk or accepts license terms.
 
 ```sh
 python3 tests/graphics/avm_installers.py --linux build/check-ubuntu/data.img --output build/boot-ubuntu
+python3 tests/graphics/avm_installers.py --linux build/check-ubuntu/data.img --desktop --output build/ubuntu-desktop
 python3 tests/graphics/avm_installers.py --windows build/check-windows/data.img --output build/boot-windows
 ```
 

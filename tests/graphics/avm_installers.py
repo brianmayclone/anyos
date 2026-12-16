@@ -3,8 +3,9 @@
 
 Use --linux or --windows with the corresponding exFAT data.img. Runs
 offline on disposable snapshots. No installation or license acceptance.
-The Ubuntu check changes only the running GRUB console to expose the
-kernel log. Both checks use the GUI's default CPU, RAM and disk settings.
+The short Ubuntu check switches to a serial console in GRUB. --desktop
+leaves the boot options untouched and waits for the graphical installer.
+All checks use the GUI's default CPU, RAM and disk settings.
 """
 import argparse
 from pathlib import Path
@@ -41,10 +42,41 @@ def pixels(frame, box, color):
                if rgb == color)
 
 
-def ubuntu(guest):
+def ubuntu_language_page(frame):
+    # Require the light installer panel, Ubuntu logo and language list.
+    # The orange Plymouth logo alone also appears early during boot.
+    return (pixels(frame, (211, 212, 812, 663), (255, 255, 255)) > 240000
+            and pixels(frame, (270, 390, 420, 480), (233, 84, 32)) > 500
+            and pixels(frame, (470, 315, 792, 565), (232, 232, 232)) > 400)
+
+
+def ubuntu_live_login(frame):
+    # GDM sometimes shows a focused "Live session user" instead of
+    # logging in automatically. Match the user tile and the Ubuntu logo.
+    return (pixels(frame, (409, 384, 615, 432), (60, 56, 55)) > 7000
+            and pixels(frame, (409, 384, 615, 432), (191, 125, 102)) > 350
+            and pixels(frame, (450, 606, 565, 654), (233, 84, 32)) > 500)
+
+
+def ubuntu(guest, graphical):
     # The first entry in Ubuntu Desktop 26.04.1 is selected by default.
     wait_frame(guest, "grub", lambda f: pixels(
         f, (170, 281, 856, 300), (170, 170, 170)) > 8000, 25)
+    if graphical:
+        guest.key("ret")
+        selected_user = False
+
+        def ready(frame):
+            nonlocal selected_user
+            if not selected_user and ubuntu_live_login(frame):
+                selected_user = True
+                guest.screenshot("ubuntu-login")
+                guest.key("ret")
+            return ubuntu_language_page(frame)
+
+        wait_frame(guest, "ubuntu-language", ready, 600)
+        print("PASS Ubuntu Desktop reached the graphical language selector")
+        return
     guest.key("e")
     time.sleep(3)
     for key in ("down", "down", "down", "end"):
@@ -56,8 +88,10 @@ def ubuntu(guest):
         guest.key(keys.get(c, c))
     guest.screenshot("console")
     guest.key("ctrl-x")
-    result = guest.wait(rb"systemd\[1\]: systemd |Kernel panic|AVM ERROR|VM stopped|"
+    result = guest.wait(rb"systemd\[1\]: systemd |Kernel panic|Oops:|BUG:|AVM ERROR|VM stopped|"
                         rb"Unable to find a medium|lost interrupt|No irq handler for", 300)
+    for error in (b"Kernel panic", b"Oops:", b"BUG:"):
+        check(error not in result, f"{error!r} in {guest.log}")
     for marker in (b"2 processors activated", b"[sda]", b"[sr0]", b"loop0:",
                    b"casper-bottom", b"systemd[1]: systemd "):
         check(marker in result, f"Missing {marker!r}, see {guest.log}")
@@ -106,7 +140,10 @@ def run(args):
         cpus = b"2" if args.linux else b"1"
         guest.wait(rb"AVM START  cpus=" + cpus + rb" memory=2048 MiB boot=iso", 35)
         guest.wait(rb"Booting from DVD/CD", 90)
-        (ubuntu if args.linux else windows)(guest)
+        if args.linux:
+            ubuntu(guest, args.desktop)
+        else:
+            windows(guest)
         mouse.drag(832, 178)
         guest.wait(rb"avmmanager: Guest exited 0", 25)
 
@@ -117,4 +154,9 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--linux", type=Path)
     group.add_argument("--windows", type=Path)
-    run(parser.parse_args())
+    parser.add_argument("--desktop", action="store_true",
+                        help="boot Ubuntu with stock options through graphical setup")
+    args = parser.parse_args()
+    if args.desktop and not args.linux:
+        parser.error("--desktop requires --linux")
+    run(args)
