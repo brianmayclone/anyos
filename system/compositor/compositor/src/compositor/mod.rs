@@ -1083,6 +1083,18 @@ impl Compositor {
         }
     }
 
+    /// Insert the new shell surface above the wallpaper, even when apps
+    /// finished launching before the desktop service. The first present
+    /// will publish damage once the surface is ready.
+    pub(crate) fn above_wallpaper(&mut self, id: u32, background: u32) {
+        if let (Some(pos), Some(bg)) = (self.layer_index(id), self.layer_index(background)) {
+            if pos > bg + 1 {
+                let layer = self.layers.remove(pos);
+                self.layers.insert(bg + 1, layer);
+            }
+        }
+    }
+
     /// Bring a layer to the top of the z-order.
     pub fn raise_layer(&mut self, id: u32) {
         if let Some(idx) = self.layer_index(id) {

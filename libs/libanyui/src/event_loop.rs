@@ -2194,6 +2194,14 @@ pub fn run_once() -> u32 {
                     let packed_meta = ev[4];
                     let allowed_effects = packed_meta & 0xFF;
                     let source_tid = (packed_meta >> 8) & 0x00FF_FFFF;
+                    // A LEAVE and re-entry may be batched in one dispatch.
+                    // Unmap the previous target once before replacing it.
+                    st.incoming_release_pending = false;
+                    if let Some(previous) = st.incoming_drag.take() {
+                        if previous.payload_addr != 0 {
+                            crate::syscall::shm_unmap(previous.payload_shm_id);
+                        }
+                    }
                     // Map the payload SHM read-only into our address space.
                     let addr = crate::syscall::shm_map(payload_shm_id) as u32;
                     st.incoming_drag = Some(crate::IncomingDrag {
@@ -2220,8 +2228,8 @@ pub fn run_once() -> u32 {
                     let payload_len = ev[2];
                     let packed_xy = ev[3];
                     let packed_mod_eff = ev[4];
-                    let lx = (packed_xy >> 16) as i32;
-                    let ly = (packed_xy & 0xFFFF) as i32;
+                    let lx = crate::theme::unscale_pointer((packed_xy >> 16) as i32);
+                    let ly = crate::theme::unscale_pointer((packed_xy & 0xFFFF) as i32);
                     let modifiers = packed_mod_eff & 0xFF;
                     if let Some(inc) = st.incoming_drag.as_mut() {
                         inc.payload_len = payload_len;
@@ -2246,18 +2254,17 @@ pub fn run_once() -> u32 {
                         inc.target_accepted = false;
                         inc.negotiated_effect = 0;
                     }
-                    // Don't drop the SHM mapping here — the drag may re-enter
-                    // this window. The mapping is released on EVT_DROP, on
-                    // EVT_DRAG_END (when the source-side cleanup fires for
-                    // the same app), or when a new EVT_DRAG_ENTER arrives.
+                    // Other processes never receive source-side DRAG_END.
+                    // Keep the mapping only until the LEAVE callback returns.
+                    st.incoming_release_pending = true;
                 }
 
                 compositor::EVT_DROP => {
                     // [EVT, target_window_id, packed_xy, negotiated_effect, source_tid]
                     let packed_xy = ev[2];
                     let negotiated_effect = ev[3];
-                    let lx = (packed_xy >> 16) as i32;
-                    let ly = (packed_xy & 0xFFFF) as i32;
+                    let lx = crate::theme::unscale_pointer((packed_xy >> 16) as i32);
+                    let ly = crate::theme::unscale_pointer((packed_xy & 0xFFFF) as i32);
                     let target_control = st.incoming_drag.as_ref().and_then(|i| i.target_control);
                     if let Some(inc) = st.incoming_drag.as_mut() {
                         inc.pointer_x = lx;

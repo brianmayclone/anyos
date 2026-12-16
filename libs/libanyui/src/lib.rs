@@ -3217,8 +3217,11 @@ pub extern "C" fn anyui_drag_get_payload(buf: *mut u8, cap: u32, format_out: *mu
 
 #[no_mangle]
 pub extern "C" fn anyui_drag_get_format() -> u32 {
-    state()
-        .drag
+    let st = state();
+    if let Some(incoming) = st.incoming_drag.as_ref() {
+        return incoming.format;
+    }
+    st.drag
         .as_ref()
         .map(|d| d.format)
         .unwrap_or(dnd::DND_FORMAT_NONE)
@@ -3226,8 +3229,11 @@ pub extern "C" fn anyui_drag_get_format() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn anyui_drag_get_allowed_effects() -> u32 {
-    state()
-        .drag
+    let st = state();
+    if let Some(incoming) = st.incoming_drag.as_ref() {
+        return incoming.allowed_effects;
+    }
+    st.drag
         .as_ref()
         .map(|d| d.allowed_effects)
         .unwrap_or(dnd::DND_EFFECT_NONE)
@@ -3281,8 +3287,11 @@ pub extern "C" fn anyui_drag_reject() {
 
 #[no_mangle]
 pub extern "C" fn anyui_drag_get_effect() -> u32 {
-    state()
-        .drag
+    let st = state();
+    if let Some(incoming) = st.incoming_drag.as_ref() {
+        return incoming.negotiated_effect;
+    }
+    st.drag
         .as_ref()
         .map(|d| d.negotiated_effect)
         .unwrap_or(dnd::DND_EFFECT_NONE)
@@ -3294,31 +3303,21 @@ pub extern "C" fn anyui_drag_get_effect() -> u32 {
 #[no_mangle]
 pub extern "C" fn anyui_drag_get_pos(x_out: *mut i32, y_out: *mut i32) -> u32 {
     let st = state();
-    match st.drag.as_ref() {
-        Some(d) => {
-            if !x_out.is_null() {
-                unsafe {
-                    *x_out = d.pointer_x;
-                }
-            }
-            if !y_out.is_null() {
-                unsafe {
-                    *y_out = d.pointer_y;
-                }
-            }
-            1
-        }
-        None => 0,
-    }
+    // A receiving window has no local source. Even for a drag within
+    // the same window, its last motion event predates compositor capture.
+    let position = st.incoming_drag.as_ref()
+        .map(|d| (d.pointer_x, d.pointer_y))
+        .or_else(|| st.drag.as_ref().map(|d| (d.pointer_x, d.pointer_y)));
+    let Some((x, y)) = position else { return 0 };
+    if !x_out.is_null() { unsafe { *x_out = x; } }
+    if !y_out.is_null() { unsafe { *y_out = y; } }
+    1
 }
 
 #[no_mangle]
 pub extern "C" fn anyui_drag_is_active() -> u32 {
-    if state().drag.is_some() {
-        1
-    } else {
-        0
-    }
+    let st = state();
+    (st.drag.is_some() || st.incoming_drag.is_some()) as u32
 }
 
 #[no_mangle]
@@ -3328,7 +3327,9 @@ pub extern "C" fn anyui_drag_get_source() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn anyui_drag_get_target() -> u32 {
-    state().drag.as_ref().and_then(|d| d.target_id).unwrap_or(0)
+    let st = state();
+    st.incoming_drag.as_ref().and_then(|d| d.target_control)
+        .or_else(|| st.drag.as_ref().and_then(|d| d.target_id)).unwrap_or(0)
 }
 
 /// Attach a drag-image (ghost) to the active drag. Pixels are ARGB8888,

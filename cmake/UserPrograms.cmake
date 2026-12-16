@@ -1418,6 +1418,11 @@ list(APPEND SYSTEM_BINS ${SYSROOT_DIR}/System/Sessionhost)
 
 # Desktop shell (standalone workspace, kernel target)
 set(DESKTOPD_SRC_DIR ${CMAKE_SOURCE_DIR}/system/daemons/desktopd)
+file(GLOB_RECURSE DESKTOPD_SOURCES CONFIGURE_DEPENDS
+  ${DESKTOPD_SRC_DIR}/src/*.rs
+  ${CMAKE_SOURCE_DIR}/libs/libanyui_client/src/*.rs
+  ${CMAKE_SOURCE_DIR}/libs/libconf_schema/src/*.rs
+)
 set(DESKTOPD_ELF "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/desktopd.elf")
 add_custom_command(
   OUTPUT ${DESKTOPD_ELF}
@@ -1430,8 +1435,9 @@ add_custom_command(
   DEPENDS
     ${DESKTOPD_SRC_DIR}/Cargo.toml
     ${DESKTOPD_SRC_DIR}/build.rs
-    ${DESKTOPD_SRC_DIR}/src/main.rs
-    ${DESKTOPD_SRC_DIR}/src/ipc.rs
+    ${DESKTOPD_SOURCES}
+    ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
+    ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/transfers.rs
     ${STDLIB_DEPS}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: desktopd"

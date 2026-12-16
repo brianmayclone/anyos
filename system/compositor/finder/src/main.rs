@@ -92,18 +92,9 @@ struct Location {
     path: String,
 }
 
-/// A mounted volume shown in the sidebar (removable, network, etc.)
-struct Volume {
-    name: String,
-    mount_path: String,
-    fs_type: String,
-    /// True if this is a removable device (USB, SD, hot-plug SATA)
-    removable: bool,
-    /// True if this is a network mount (SMB)
-    network: bool,
-    /// Disk ID for eject (0 = not ejectable)
-    disk_id: u32,
-}
+mod volumes;
+mod transfers;
+use volumes::{Volume, discover_volumes};
 
 fn load_locations() -> Vec<Location> {
     let _ = finder_schema().register();
@@ -142,6 +133,11 @@ fn load_locations() -> Vec<Location> {
         }
     }
 
+    if let Some(path) = volumes::desktop_path() {
+        if locations.len() < MAX_LOCATIONS && !locations.iter().any(|loc| loc.path == path) {
+            locations.insert(0, Location { name: String::from(i18n::t("Desktop")), path });
+        }
+    }
     locations
 }
 
@@ -168,84 +164,6 @@ fn location_name_for_path(path: &str) -> String {
     } else {
         String::from(last)
     }
-}
-
-/// Discover mounted volumes by reading mount points and disk list.
-/// Returns volumes suitable for sidebar display (excludes root, /dev, /mnt/cdrom).
-fn discover_volumes() -> Vec<Volume> {
-    let mut volumes = Vec::new();
-
-    // Read mount points
-    let mut mount_buf = [0u8; 4096];
-    let n = fs::list_mounts(&mut mount_buf);
-    if n == 0 || n == u32::MAX {
-        return volumes;
-    }
-
-    let mount_str = core::str::from_utf8(&mount_buf[..n as usize]).unwrap_or("");
-    for line in mount_str.split('\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let mut parts = line.split('\t');
-        let path = match parts.next() {
-            Some(p) => p,
-            None => continue,
-        };
-        let fstype = parts.next().unwrap_or("");
-
-        // Skip system mounts
-        if path == "/" || path == "/dev" {
-            continue;
-        }
-
-        let is_network = fstype == "smb";
-        let is_removable = path.starts_with("/Volumes/") || path.starts_with("/mnt/");
-        let is_cdrom = path.contains("cdrom");
-
-        // Generate friendly name
-        let name = if is_network {
-            // SMB: //server/share → "share on server"
-            let trimmed = path.trim_start_matches("/mnt/");
-            String::from(if trimmed.is_empty() { path } else { trimmed })
-        } else if path.starts_with("/Volumes/") {
-            let vol_name = path.trim_start_matches("/Volumes/");
-            String::from(if vol_name.is_empty() {
-                "Volume"
-            } else {
-                vol_name
-            })
-        } else if is_cdrom {
-            String::from("CD/DVD")
-        } else {
-            // Use last path component
-            let last = path.rsplit('/').next().unwrap_or(path);
-            String::from(last)
-        };
-
-        // Get disk_id from path (for eject support)
-        let disk_id = if path.starts_with("/Volumes/disk") {
-            // /Volumes/disk2p1 → disk_id = 2
-            let rest = path.trim_start_matches("/Volumes/disk");
-            rest.split('p')
-                .next()
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0)
-        } else {
-            0
-        };
-
-        volumes.push(Volume {
-            name,
-            mount_path: String::from(path),
-            fs_type: String::from(fstype),
-            removable: is_removable || is_cdrom,
-            network: is_network,
-            disk_id,
-        });
-    }
-
-    volumes
 }
 
 // ============================================================================
@@ -656,63 +574,6 @@ fn move_to_trash_single(source_path: &str) -> bool {
 // Recursive file copy
 // ============================================================================
 
-/// Copy a single file. Returns true on success.
-fn copy_file(src: &str, dst: &str) -> bool {
-    let fd = fs::open(src, 0);
-    if fd == u32::MAX {
-        return false;
-    }
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    fs::close(fd);
-    fs::write_bytes(dst, &data).is_ok()
-}
-
-/// Recursively copy a directory.
-fn copy_dir_recursive(src: &str, dst: &str) -> bool {
-    fs::mkdir(dst);
-    let mut buf = [0u8; 256 * 64];
-    let count = fs::readdir(src, &mut buf);
-    if count == u32::MAX {
-        return false;
-    }
-
-    for i in 0..count as usize {
-        let off = i * 64;
-        let entry_type = buf[off];
-        let name_len = buf[off + 1] as usize;
-        let name_bytes = &buf[off + 8..off + 8 + name_len.min(55)];
-        let name = match core::str::from_utf8(name_bytes) {
-            Ok(n) => n,
-            Err(_) => continue,
-        };
-        if name == "." || name == ".." {
-            continue;
-        }
-
-        let child_src = build_full_path(src, name);
-        let child_dst = build_full_path(dst, name);
-
-        if entry_type == TYPE_DIR {
-            if !copy_dir_recursive(&child_src, &child_dst) {
-                return false;
-            }
-        } else {
-            if !copy_file(&child_src, &child_dst) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
 /// Count files recursively in a path (file=1, dir=recurse).
 #[allow(dead_code)]
 fn count_files_recursive(path: &str) -> u32 {
@@ -999,18 +860,22 @@ fn open_volume(idx: usize) {
 }
 
 fn eject_volume(idx: usize) {
-    let s = app();
-    if idx < s.volumes.len() {
-        let vol = &s.volumes[idx];
-        if vol.network {
-            let path = vol.mount_path.clone();
-            fs::umount(&path);
-            navigate("/");
-        } else if vol.disk_id > 0 {
-            anyos_std::sys::disk_eject(vol.disk_id);
-            navigate("/");
-        }
+    if app().volumes.get(idx).is_some_and(Volume::eject) {
+        navigate("/");
+        rebuild_sidebar();
+    } else {
+        ui::show_notification("Finder", i18n::t("Could not eject this volume."), None, 3500);
     }
+}
+
+fn update_volumes() {
+    let volumes = discover_volumes();
+    let s = app();
+    if s.volumes == volumes { return; }
+    let lost = s.volumes.iter().any(|v| !volumes.contains(v) &&
+        (s.cwd == v.mount_path || s.cwd.strip_prefix(&v.mount_path).is_some_and(|p| p.starts_with('/'))));
+    rebuild_sidebar();
+    if lost { navigate("/"); }
 }
 
 extern "C" fn sidebar_menu_handler(control_id: u32, _event_type: u32, userdata: u64) {
@@ -1145,7 +1010,7 @@ fn add_quick_access_path(path: &str, mut insert_at: usize) {
 }
 
 fn handle_quick_access_drop(target_idx: Option<usize>) {
-    let payload = ui::drag_get_text();
+    let payload = ui::drag_get_files().into_iter().next().unwrap_or_else(ui::drag_get_text);
     if payload.is_empty() {
         return;
     }
@@ -1180,6 +1045,7 @@ extern "C" fn sidebar_drag_enter_handler(control_id: u32, _event_type: u32, _use
         .sidebar_item_ids
         .iter()
         .position(|&id| id == control_id);
+    ui::drag_accept(ui::DND_EFFECT_COPY);
     set_quick_access_drop_preview(idx, false);
 }
 
@@ -1196,6 +1062,7 @@ extern "C" fn quick_access_header_drag_enter(control_id: u32, _event_type: u32, 
     let ctrl = ui::Control::from_id(control_id);
     ctrl.set_color(0x223C7CFF);
     ctrl.set_text_color(0xFFB0C7FF);
+    ui::drag_accept(ui::DND_EFFECT_COPY);
     set_quick_access_drop_preview(None, true);
 }
 
@@ -1268,7 +1135,7 @@ fn rebuild_sidebar() {
     s.sidebar_panel.add(&root_label);
 
     for (vi, vol) in s.volumes.iter().enumerate() {
-        if !vol.removable {
+        if vol.network {
             continue;
         }
 
@@ -1283,18 +1150,18 @@ fn rebuild_sidebar() {
         vlabel.set_text_color(tc.text);
         vlabel.set_padding(28, 4, 4, 4);
         vlabel.on_click_raw(volume_click_handler, vi as u64);
-        attach_volume_menu(&vlabel, &s.sidebar_panel, vi, false, vol.disk_id > 0);
+        attach_volume_menu(&vlabel, &s.sidebar_panel, vi, false, vol.can_eject());
         s.volume_item_ids.push(vlabel.id());
         row.add(&vlabel);
 
-        if vol.disk_id > 0 {
+        if vol.can_eject() {
             let eject = ui::Label::new("\u{23CF}");
             eject.set_dock(ui::DOCK_RIGHT);
             eject.set_size(22, 26);
             eject.set_font_size(11);
             eject.set_text_color(tc.text_disabled);
             eject.set_padding(4, 4, 4, 4);
-            eject.on_click_raw(eject_click_handler, vol.disk_id as u64);
+            eject.on_click_raw(eject_click_handler, vi as u64);
             s.volume_eject_ids.push(eject.id());
             row.add(&eject);
         }
@@ -1331,7 +1198,7 @@ fn rebuild_sidebar() {
             eject.set_font_size(11);
             eject.set_text_color(tc.text_disabled);
             eject.set_padding(4, 4, 4, 4);
-            eject.on_click_raw(network_eject_handler, vi as u64);
+            eject.on_click_raw(eject_click_handler, vi as u64);
             s.volume_eject_ids.push(eject.id());
             row.add(&eject);
 
@@ -1405,16 +1272,7 @@ fn paste_entry() {
             return;
         }
 
-        let dest = unique_dest_path(&dest_dir, src_name);
-        let mut stat_buf = [0u32; 7];
-        let is_dir = fs::stat(src, &mut stat_buf) == 0 && stat_buf[0] == TYPE_DIR as u32;
-
-        let ok = if is_dir {
-            copy_dir_recursive(src, &dest)
-        } else {
-            copy_file(src, &dest)
-        };
-
+        let ok = transfers::copy_to(src, &dest_dir).is_some();
         if ok {
             app().sb_sel_label.set_text("Pasted");
         } else {
@@ -1579,18 +1437,11 @@ fn copy_operation_tick() {
     let verb = if is_cut { "Moving" } else { "Copying" };
     ui::Control::from_id(op.file_label_id).set_text(&anyos_std::format!("{}: {}", verb, src_name));
 
-    let dest = unique_dest_path(&dest_dir, src_name);
-    let mut stat_buf = [0u32; 7];
-    let is_dir = fs::stat(&src, &mut stat_buf) == 0 && stat_buf[0] == TYPE_DIR as u32;
-
     let ok = if is_cut {
-        fs::rename(&src, &dest) != u32::MAX
-    } else if is_dir {
-        copy_dir_recursive(&src, &dest)
+        fs::rename(&src, &unique_dest_path(&dest_dir, src_name)) != u32::MAX
     } else {
-        copy_file(&src, &dest)
+        transfers::copy_to(&src, &dest_dir).is_some()
     };
-
     let op = app().copy_op.as_mut().unwrap();
     op.current_idx += 1;
     if ok {
@@ -2830,13 +2681,32 @@ fn icon_cols_per_row() -> usize {
 }
 
 fn set_drag_payload_for_entry(idx: usize) {
-    let s = app();
-    if idx >= s.entries.len() || s.entries[idx].entry_type != TYPE_DIR {
-        ui::drag_set_text("");
-        return;
+    let mut selected = get_selected_indices();
+    if !selected.contains(&idx) {
+        selected.clear();
+        selected.push(idx);
     }
-    let path = build_full_path(&s.cwd, s.entries[idx].name_str());
-    ui::drag_set_text(&path);
+    let s = app();
+    let paths: Vec<String> = selected.into_iter().filter_map(|index| {
+        let entry = s.entries.get(index)?;
+        Some(build_full_path(&s.cwd, entry.name_str()))
+    }).collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    if !refs.is_empty() {
+        ui::drag_set_files(&refs, ui::DND_EFFECT_COPY);
+        if let Some(icon) = Icon::load(&resolve_icon_path(s, idx), 40) {
+            ui::drag_set_image(&icon.pixels, icon.width, icon.height, 8, 8);
+        }
+    }
+}
+
+fn receive_files() {
+    let dir = app().cwd.clone();
+    let sources: Vec<String> = ui::drag_get_files().into_iter()
+        .filter(|src| !transfers::in_directory(src, &dir)).collect();
+    if !sources.is_empty() && app().copy_op.is_none() {
+        start_copy_operation(sources, dir, false);
+    }
 }
 
 extern "C" fn icon_item_click_handler(_control_id: u32, _event_type: u32, userdata: u64) {
@@ -2845,7 +2715,7 @@ extern "C" fn icon_item_click_handler(_control_id: u32, _event_type: u32, userda
 
 extern "C" fn icon_item_drag_start_handler(_control_id: u32, _event_type: u32, userdata: u64) {
     let idx = userdata as usize;
-    select_icon_item(idx);
+    if !get_selected_indices().contains(&idx) { select_icon_item(idx); }
     set_drag_payload_for_entry(idx);
 }
 
@@ -3079,6 +2949,10 @@ fn main() {
     icon_scroll.add(&icon_flow);
 
     content_panel.add(&icon_scroll);
+    content_panel.set_drop_target(true);
+    content_panel.set_drop_formats(ui::dnd_format_mask(ui::DND_FORMAT_FILES));
+    content_panel.on_drag_enter(|_| { ui::drag_accept(ui::DND_EFFECT_COPY); });
+    content_panel.on_drop(|_| receive_files());
 
     split.add(&content_panel);
 
@@ -3378,6 +3252,15 @@ fn main() {
     });
 
     // ── Run ──────────────────────────────────────────────────────────────
+    let subscription = anyos_std::ipc::evt_sys_subscribe(0);
+    let mut ticks = 0;
+    ui::set_timer(500, move || {
+        ticks += 1;
+        if volumes::mounts_changed(subscription) || ticks >= 6 {
+            ticks = 0;
+            update_volumes();
+        }
+    });
     ui::run();
 }
 
@@ -3404,19 +3287,5 @@ extern "C" fn volume_click_handler(_control_id: u32, _event_type: u32, userdata:
 }
 
 extern "C" fn eject_click_handler(_control_id: u32, _event_type: u32, userdata: u64) {
-    let disk_id = userdata as u32;
-    if disk_id > 0 {
-        anyos_std::sys::disk_eject(disk_id);
-        navigate("/");
-    }
-}
-
-extern "C" fn network_eject_handler(_control_id: u32, _event_type: u32, userdata: u64) {
-    let idx = userdata as usize;
-    let s = app();
-    if idx < s.volumes.len() && s.volumes[idx].network {
-        let path = s.volumes[idx].mount_path.clone();
-        fs::umount(&path);
-        navigate("/");
-    }
+    eject_volume(userdata as usize);
 }

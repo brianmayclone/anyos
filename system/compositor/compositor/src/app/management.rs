@@ -424,6 +424,10 @@ pub(crate) fn management_loop(
                 service_tids.push(dock_tid);
             }
             println!("compositor: dock spawned");
+            let icons = process::spawn("/System/Desktop", "Desktop");
+            if icons != 0 && icons != u32::MAX {
+                service_tids.push(icons);
+            }
             service_tids.extend(config::launch_autostart());
             *dock_spawned = true;
         }

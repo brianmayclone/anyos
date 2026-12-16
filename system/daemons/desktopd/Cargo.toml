@@ -6,6 +6,10 @@ edition = "2021"
 [dependencies]
 anyos_std = { path = "../../../libs/stdlib" }
 
+libconf_schema = { path = "../../../libs/libconf_schema" }
+libanyui_client = { path = "../../../libs/libanyui_client" }
+libimage_client = { path = "../../../libs/libimage_client" }
+
 [profile.dev]
 panic = "abort"
 opt-level = 2

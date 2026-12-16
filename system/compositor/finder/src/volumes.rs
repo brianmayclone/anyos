@@ -1,0 +1,175 @@
+//! Shared view of public mounts for Finder and the desktop service.
+//! The device ID in list_mounts refers to a partition, not the physical disk.
+use alloc::{format, string::String, vec::Vec};
+#[cfg(not(test))]
+use anyos_std::{fs, ipc, process, sys};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Volume {
+    pub name: String,
+    pub mount_path: String,
+    pub fs_type: String,
+    pub network: bool,
+    pub removable: bool,
+    pub disk_id: u32,
+    pub device_id: Option<u8>,
+}
+
+impl Volume {
+    pub fn can_eject(&self) -> bool {
+        self.network || self.removable && self.disk_id != 0
+    }
+
+    #[cfg(not(test))]
+    pub fn eject(&self) -> bool {
+        // Refresh identities before acting on a menu that may have been open
+        // while the volume disappeared or another device took its place.
+        if !self.can_eject() || !discover_volumes().contains(self) {
+            return false;
+        }
+        if self.network {
+            fs::umount(&self.mount_path) == 0
+        } else {
+            sys::disk_eject(self.disk_id) == 0
+        }
+    }
+}
+
+fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
+    let mut list = Vec::new();
+    for line in mounts.split_terminator('\n') {
+        let mut fields = line.split('\t');
+        let Some(path) = fields.next() else { continue };
+        let Some(fs_type) = fields.next() else {
+            continue;
+        };
+        let device_id = fields.next().and_then(|s| s.parse::<u8>().ok());
+        let Some(name) = path.rsplit('/').next().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let network = fs_type.eq_ignore_ascii_case("smb");
+        let cd = fs_type.eq_ignore_ascii_case("iso9660");
+        if !(network || cd || path.starts_with("/Volumes/") || path.starts_with("/mnt/")) {
+            continue;
+        }
+        let record = devices.chunks_exact(64).find(|r| Some(r[0]) == device_id);
+        let disk_id = record.map_or(0, |r| r[1] as u32);
+        let removable = !network && record.is_some_and(|r| r[3] & 1 != 0);
+        let mut label = String::from(name);
+        if cd {
+            label = String::from("CD/DVD");
+        } else if let Some(record) = record.filter(|_| path.starts_with("/Volumes/disk")) {
+            let model = &record[24..64];
+            let end = model.iter().position(|&b| b == 0).unwrap_or(model.len());
+            let model = core::str::from_utf8(&model[..end]).unwrap_or("").trim();
+            let title = if model.is_empty() || model.starts_with("disk") {
+                if removable {
+                    "USB Drive"
+                } else {
+                    "Disk"
+                }
+            } else {
+                model
+            };
+            label = if record[2] == 255 {
+                format!("{} {}", title, disk_id)
+            } else {
+                format!("{} {}.{}", title, disk_id, record[2] as u32 + 1)
+            };
+        }
+        list.push(Volume {
+            name: label,
+            mount_path: String::from(path),
+            fs_type: String::from(fs_type),
+            network,
+            removable,
+            disk_id,
+            device_id,
+        });
+    }
+    list
+}
+
+#[cfg(not(test))]
+pub fn discover_volumes() -> Vec<Volume> {
+    let mut buf = [0; 16384];
+    let n = fs::list_mounts(&mut buf) as usize;
+    let Some(bytes) = buf.get(..n) else {
+        return Vec::new();
+    };
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    let mut devices = [0; 64 * 256];
+    let count = sys::disk_list(&mut devices) as usize;
+    let available = if count <= 256 { count * 64 } else { 0 };
+    parse_mounts(text, &devices[..available])
+}
+
+#[cfg(not(test))]
+pub fn mounts_changed(subscription: u32) -> bool {
+    let mut event = [0; 5];
+    let mut changed = false;
+    for _ in 0..64 {
+        if !ipc::evt_sys_poll(subscription, &mut event) {
+            break;
+        }
+        // EVT_VOLUME_MOUNTED / UNMOUNTED / EJECTED
+        changed |= matches!(event[0], 0x32..=0x34);
+    }
+    changed
+}
+
+#[cfg(not(test))]
+pub fn desktop_path() -> Option<String> {
+    fn path(bytes: &[u8], n: u32) -> Option<String> {
+        let home = core::str::from_utf8(bytes.get(..n as usize)?).ok()?;
+        home.starts_with('/')
+            .then(|| format!("{}/Desktop", home.trim_end_matches('/')))
+    }
+    let uid = process::getuid();
+    let mut buf = [0; 256];
+    let n = process::gethomedir(uid, &mut buf);
+    if let Some(dir) = path(&buf, n) {
+        return Some(dir);
+    }
+    // Compatibility with kernels predating gethomedir.
+    let n = anyos_std::env::get("HOME", &mut buf);
+    if let Some(dir) = path(&buf, n).filter(|dir| uid != 0 || dir != "/Users/root/Desktop") {
+        return Some(dir);
+    }
+    if uid == 0 {
+        return Some(String::from("/Desktop"));
+    }
+    let n = process::getusername(uid, &mut buf);
+    let username = core::str::from_utf8(buf.get(..n as usize)?).ok()?;
+    (!username.is_empty()).then(|| format!("/Users/{}/Desktop", username))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn internal_mounts_hidden_usb_eject_by_disk_id() {
+        let mut devices = [0u8; 128];
+        devices[0..4].copy_from_slice(&[7, 2, 1, 1]);
+        devices[24..27].copy_from_slice(b"USB");
+        devices[64..68].copy_from_slice(&[8, 3, 255, 0]);
+        let list=parse_mounts("/\texfat\t1\n/boot\tfat16\t2\n/dev\tdevfs\t0\n/Volumes/disk2p2\texfat\t7\n/Volumes/disk3\tfat\t8\n/mnt/files\tsmb\t0\n",&devices);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].name, "USB 2.2");
+        assert_eq!(list[0].disk_id, 2);
+        assert!(list[0].can_eject());
+        assert!(!list[1].can_eject());
+        assert!(list[2].network);
+    }
+    #[test]
+    fn never_infer_ejectable_from_name() {
+        let list = parse_mounts(
+            "/Volumes/disk99p2\texfat\t87\n/mnt/cdrom0\tiso9660\t0\n",
+            &[],
+        );
+        assert!(!list[0].can_eject());
+        assert_eq!(list[1].name, "CD/DVD");
+    }
+}

@@ -33,6 +33,8 @@ pub const WIN_FLAG_FULLSCREEN_CAPABLE: u32 = 0x400;
 pub const WIN_FLAG_ALPHA_HIT_TEST: u32 = 0x800;
 /// Leave keyboard focus on the active window until the user clicks this one.
 pub const WIN_FLAG_NO_ACTIVATE: u32 = 0x1000;
+/// Borderless shell surface. Remains immediately above the wallpaper.
+pub const WIN_FLAG_DESKTOP: u32 = 0x2000;
 
 // ── Dimensions ─────────────────────────────────────────────────────────────
 
@@ -1033,10 +1035,11 @@ impl Desktop {
             let owner_tid = self.windows[idx].owner_tid;
             let layer_id = self.windows[idx].layer_id;
             self.compositor.set_focused_layer(Some(layer_id));
-            self.compositor.raise_layer(layer_id);
-
-            let win = self.windows.remove(idx);
-            self.windows.push(win);
+            if self.windows[idx].flags & WIN_FLAG_DESKTOP == 0 {
+                self.compositor.raise_layer(layer_id);
+                let win = self.windows.remove(idx);
+                self.windows.push(win);
+            }
 
             self.ensure_top_layers();
             // Clients may be painting into SHM during focus changes. Only
@@ -1086,10 +1089,11 @@ impl Desktop {
             let owner_tid = self.windows[idx].owner_tid;
             let layer_id = self.windows[idx].layer_id;
             self.compositor.set_focused_layer(Some(layer_id));
-            self.compositor.raise_layer(layer_id);
-
-            let win = self.windows.remove(idx);
-            self.windows.push(win);
+            if self.windows[idx].flags & WIN_FLAG_DESKTOP == 0 {
+                self.compositor.raise_layer(layer_id);
+                let win = self.windows.remove(idx);
+                self.windows.push(win);
+            }
 
             self.ensure_top_layers();
             self.compositor.mark_layer_dirty(layer_id);
@@ -2280,10 +2284,15 @@ impl Desktop {
             shortcut_slot: 0,
         };
 
-        self.windows.push(win);
-        self.assign_fkey_slot(id);
-        if flags & WIN_FLAG_NO_ACTIVATE == 0 {
-            self.focus_window_no_render(id);
+        if flags & WIN_FLAG_DESKTOP != 0 {
+            self.windows.insert(0, win);
+            self.compositor.above_wallpaper(layer_id, self.bg_layer_id);
+        } else {
+            self.windows.push(win);
+            self.assign_fkey_slot(id);
+            if flags & WIN_FLAG_NO_ACTIVATE == 0 {
+                self.focus_window_no_render(id);
+            }
         }
         println!(
             "compositor: create_window tid={} win={} size={}x{} flags={:#x} shm={}",
