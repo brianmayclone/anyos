@@ -9,13 +9,15 @@ if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; the
     exit 1
 fi
 mkdir -p build/ci-tests dist
-for file in tests/{compositor_pixels,anyui_controls,anyui_damage,graphics/render_alpha,desktop_components,system_update}.rs \
+for file in tests/{compositor_pixels,anyui_controls,anyui_damage,graphics/render_alpha,desktop_components,desktop_files,system_update}.rs \
             tests/compat/{virpipe,x11_protocol,linux_glx_transform}.rs \
             system/utilities/taskmanager/tests/metrics.rs libs/libgpu_abi/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
     rustc --edition 2021 -Awarnings --test -O "$file" -o "$binary"
     "$binary"
 done
+cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p asld --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 cmake -S . -B build -G Ninja -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
 xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests/boot.log

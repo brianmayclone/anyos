@@ -6,6 +6,8 @@
 
 #![no_std]
 
+pub mod media;
+
 pub const AVM_SYSTEM_HANDLE: u64 = 0;
 pub const AVM_API_VERSION: u32 = 1;
 
