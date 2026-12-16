@@ -128,7 +128,7 @@ pub(crate) fn management_loop(
     let mut last_reap_ms: u32 = 0;
     const REAP_INTERVAL_MS: u32 = 250;
     let mut last_display_poll_ms: u32 = 0;
-    const DISPLAY_POLL_INTERVAL_MS: u32 = 500;
+    const DISPLAY_POLL_INTERVAL_MS: u32 = 100;
     let mut last_input_cfg_poll_ms: u32 = 0;
     const INPUT_CFG_POLL_INTERVAL_MS: u32 = 500;
     let mut last_cursor_report_ms: u32 = sys::uptime_ms();
@@ -198,32 +198,46 @@ pub(crate) fn management_loop(
             }
         }
 
-        // Poll the kernel for display events (hot-plug, layout
-        // changes from displayd's profile auto-switch). At 500ms
-        // cadence — fast enough that the user feels the layout
-        // settle when they plug a monitor, slow enough that idle
-        // CPU is essentially zero. SYS_DISPLAY_POLL_EVENT only
-        // works on the registered compositor (us).
+        // Drain/coalesce hot-plug and layout changes, then remap once.
         if now_ms.wrapping_sub(last_display_poll_ms) >= DISPLAY_POLL_INTERVAL_MS {
+            use anyos_std::display::DisplayEvent;
             last_display_poll_ms = now_ms;
+            let mut remap = false;
+            let mut primary_scale = None;
             loop {
-                let ev = anyos_std::display::poll_event();
-                match ev {
-                    anyos_std::display::DisplayEvent::None => break,
-                    anyos_std::display::DisplayEvent::HotplugChanged
-                    | anyos_std::display::DisplayEvent::LayoutApplied
-                    | anyos_std::display::DisplayEvent::PreferredModeChanged { .. } => {
-                        // Remapping replaces the primary framebuffer in place.
-                        // Exclude the render thread until its geometry also agrees.
-                        acquire_lock();
-                        let desktop = unsafe { desktop_ref() };
-                        desktop.handle_resolution_change();
-                        desktop.refresh_outputs_and_reflow();
-                        desktop.compositor.damage_all();
-                        release_lock();
-                        signal_render();
+                match anyos_std::display::poll_event() {
+                    DisplayEvent::None => break,
+                    DisplayEvent::LayoutApplied {
+                        scale,
+                        remap: changed,
+                    } => {
+                        primary_scale = Some(scale);
+                        remap |= changed;
+                    }
+                    DisplayEvent::HotplugChanged | DisplayEvent::PreferredModeChanged { .. } => {
+                        remap = true;
                     }
                 }
+            }
+            if remap || primary_scale.is_some() {
+                acquire_lock();
+                let desktop = unsafe { desktop_ref() };
+                // Compute maximized client bounds once at the final DPI
+                // instead of first sending a resize at the old DPI.
+                let event = primary_scale.and_then(super::ipc::update_scale);
+                if remap {
+                    desktop.handle_resolution_change();
+                }
+                if event.is_some() {
+                    desktop.handle_scale_change();
+                }
+                desktop.refresh_outputs_and_reflow();
+                desktop.compositor.damage_all();
+                release_lock();
+                if let Some(event) = event {
+                    emit_to_registered_apps(&event);
+                }
+                signal_render();
             }
         }
 
@@ -349,20 +363,37 @@ pub(crate) fn management_loop(
                     let exit_uid = status;
                     println!("compositor: authentication complete, uid={}", exit_uid);
 
+                    // System-scoped state belongs to the login transition.
+                    // Read the previous value before switching user scope.
+                    let mut name_buf = [0u8; 32];
+                    let nlen = process::getusername(exit_uid as u16, &mut name_buf);
+                    let username = name_buf
+                        .get(..nlen as usize)
+                        .and_then(|b| core::str::from_utf8(b).ok())
+                        .filter(|s| !s.is_empty());
+                    let welcome = username.is_some_and(persist_last_login_user);
+
                     if exit_uid != 0 {
                         process::set_identity(exit_uid as u16);
                         println!("compositor: identity switched to uid={}", exit_uid);
                     }
 
                     let uid = process::getuid();
-                    let mut name_buf = [0u8; 32];
-                    let nlen = process::getusername(uid, &mut name_buf);
-                    if nlen != u32::MAX && nlen > 0 {
-                        if let Ok(username) = core::str::from_utf8(&name_buf[..nlen as usize]) {
-                            persist_last_login_user(username);
-                            anyos_std::env::set("USER", username);
-                            let home = alloc::format!("/Users/{}", username);
-                            anyos_std::env::set("HOME", &home);
+                    load_profile(uid);
+                    if let Some(username) = username {
+                        anyos_std::env::set("USER", username);
+                        let home = alloc::format!("/Users/{}", username);
+                        anyos_std::env::set("HOME", &home);
+                    }
+                    if welcome {
+                        let tid = process::spawn(
+                            "/Applications/Management/LXE Manager.app",
+                            "lxemanager --welcome",
+                        );
+                        if tid != 0 && tid < 0x8000_0000 {
+                            service_tids.push(tid);
+                        } else {
+                            println!("compositor: could not start LXE welcome");
                         }
                     }
                 }
@@ -498,11 +529,21 @@ pub(crate) fn management_loop(
         {
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
+            let wallpaper = desktop.wallpaper_to_save.take();
             let logout = desktop.logout_requested;
             if logout {
                 desktop.logout_requested = false;
             }
             release_lock();
+
+            if let Some(path) = wallpaper {
+                if libconf_schema::profile("compositor")
+                    .write_string("wallpaper", &path)
+                    .is_err()
+                {
+                    println!("compositor: could not persist wallpaper via ConfD");
+                }
+            }
 
             if logout {
                 perform_logout(login_tid, login_pending, dock_spawned, service_tids);
@@ -526,27 +567,71 @@ pub(crate) fn management_loop(
     }
 }
 
-fn persist_last_login_user(username: &str) {
+/// Offer optional setup on the first successful desktop login only. An
+/// unreadable profile is not evidence that this is a fresh installation.
+fn persist_last_login_user(username: &str) -> bool {
+    const LAST_USER: &str = "system/login/state/last_user";
     if username.is_empty() {
-        println!("compositor: persist_last_login_user skipped (empty username)");
-        return;
+        return false;
     }
-    if let Ok(mut client) = ConfClient::connect("compositor") {
-        match client.set(
-            RegistryScope::System,
-            "system/login/state/last_user",
-            ConfValue::String(alloc::string::String::from(username)),
-        ) {
-            Ok(_) => println!("compositor: persisted last_user='{}' via confd", username),
-            Err(err) => println!(
-                "compositor: FAILED to persist last_user='{}' via confd: {:?}",
-                username, err
-            ),
+    let Ok(mut client) = ConfClient::connect("compositor") else {
+        println!("compositor: ConfD unavailable for last login");
+        return false;
+    };
+    let first = matches!(
+        client.get(RegistryScope::System, LAST_USER).ok().and_then(|item| item.value),
+        Some(ConfValue::String(value)) if value.is_empty()
+    );
+    match client.set(
+        RegistryScope::System,
+        LAST_USER,
+        ConfValue::String(alloc::string::String::from(username)),
+    ) {
+        Ok(_) => first,
+        Err(err) => {
+            println!("compositor: could not save last login: {:?}", err);
+            false
         }
-    } else {
-        println!(
-            "compositor: FAILED to connect to confd for last_user='{}'",
-            username
-        );
     }
+}
+
+/// Read the profile only after set_identity. Never wait for ConfD while
+/// holding the desktop lock. Legacy files are read once per missing key.
+fn load_profile(uid: u16) {
+    use alloc::string::String;
+    let profile = libconf_schema::profile("compositor");
+    let _ = profile.register();
+    let migrate = |key: &str, legacy: &str| {
+        profile.read_string(key).or_else(|| {
+            let text = anyos_std::fs::read_to_string(legacy).ok()?;
+            let value = if key == "wallpaper" {
+                text.lines().find_map(|line| {
+                    let (owner, path) = line.split_once(':')?;
+                    (owner.parse::<u16>().ok() == Some(uid)).then_some(path.trim())
+                })?
+            } else {
+                text.trim()
+            };
+            if value.is_empty() {
+                return None;
+            }
+            let _ = profile.write_string(key, value);
+            Some(String::from(value))
+        })
+    };
+    let lang = migrate("language", "/System/settings/language.conf");
+    let lang = lang
+        .as_deref()
+        .filter(|v| matches!(*v, "en" | "de" | "fr" | "it" | "gsw"))
+        .unwrap_or("en");
+    anyos_std::env::set("LANG", lang);
+    let _ = migrate("accent", "/System/compositor/themes/current_style");
+    let path = migrate("wallpaper", "/System/users/wallpapers");
+    let path = path.as_deref().unwrap_or("/media/wallpapers/bridge.png");
+    acquire_lock();
+    let desktop = unsafe { desktop_ref() };
+    if &desktop.wallpaper_path[..desktop.wallpaper_path_len] != path.as_bytes() {
+        desktop.apply_wallpaper(path);
+    }
+    release_lock();
 }

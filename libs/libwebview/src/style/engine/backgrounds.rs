@@ -695,16 +695,25 @@ fn parse_individual_rotate(value: &CssValue) -> Option<i32> {
 }
 
 fn parse_angle_deg100(s: &str) -> Option<i32> {
+    // Convert units before rounding to hundredths of a degree. For example,
+    // quantizing 0.125turn first turns an exact 45 degrees into 43.2.
     let s = s.trim();
-    if let Some(num) = s.strip_suffix("deg") {
-        parse_decimal_fixed100(num)
+    let (number, factor) = if let Some(num) = s.strip_suffix("deg") {
+        (num, 100.0)
     } else if let Some(num) = s.strip_suffix("turn") {
-        parse_decimal_fixed100(num).map(|v| v * 360)
+        (num, 36000.0)
+    } else if let Some(num) = s.strip_suffix("grad") {
+        (num, 90.0)
     } else if let Some(num) = s.strip_suffix("rad") {
-        parse_decimal_fixed100(num).map(|v| (v as i64 * 18000 / 314) as i32)
+        (num, 18000.0 / core::f64::consts::PI)
     } else {
-        parse_decimal_fixed100(s)
+        (s, 100.0)
+    };
+    let value = number.parse::<f64>().ok()? * factor;
+    if !value.is_finite() {
+        return None;
     }
+    Some((value + if value < 0.0 { -0.5 } else { 0.5 }) as i32)
 }
 
 fn parse_decimal_fixed100(s: &str) -> Option<i32> {
@@ -838,6 +847,22 @@ mod declaration_tests {
         assert_eq!(style.transform_sx, 1050);
         assert_eq!(style.transform_sy, 950);
         assert_eq!(style.transform_rotate, 9000);
+    }
+
+    #[test]
+    fn rotate_units_keep_precision_until_conversion() {
+        for (input, expected) in [
+            ("rotate: 0.125turn", 4500),
+            ("transform: rotateZ(-100grad)", -9000),
+            ("transform: rotate(1.57079632679rad)", 9000),
+            ("transform: rotate(0.125turn) rotate(-5deg)", 4000),
+        ] {
+            let mut style = default_style();
+            for decl in crate::css::parse_inline_style(input) {
+                apply_declaration(&mut style, &decl, None, 16, 16);
+            }
+            assert_eq!(style.transform_rotate, expected, "{input}");
+        }
     }
 
     #[test]

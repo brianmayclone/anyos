@@ -33,8 +33,7 @@ def verify(guest):
     guest.wait(rb"\[UEFI\] Framebuffer:")
     time.sleep(1)
     guest.key("v")
-    # Service logs can split the presentation marker on a busy COM1.
-    guest.wait(rb"first_present tid=[\s\S]{0,256}?\d+ win=\d+ size=1024x768", 50)
+    guest.wait_login_ready(50)
     time.sleep(.8)
     guest.key("right")
     time.sleep(.5)
@@ -197,30 +196,31 @@ def glx_window(image, background):
     return x, y
 
 
-def glx(guest, ram):
-    """Run the indirect Mesa client staged at /opt/glxgpu in the LXE rootfs."""
+def glx(guest, ram, direct=False):
+    """Run the Mesa client staged at /opt/glxgpu in the LXE rootfs."""
     framebuffer = scanout(guest, ram)
     start = guest.offset
-    guest.enter("lxe gui --indirect /opt/glxgpu")
+    prefix = "virpipe" if direct else "glx"
+    guest.enter("lxe gui --virgl /opt/glxgpu" if direct else "lxe gui --indirect /opt/glxgpu")
     done = guest.done.replace(b"code=0 ", rb"code=\d+ ")
     failure = rb"GLXGPU_ERROR|EXCEPTION:|Thread Crash Report|KERNEL PANIC|" + done
     for i, background in enumerate(((18, 46, 87), (153, 54, 24))):
         marker = f"GLXGPU frame={i}".encode()
         status = guest.wait(marker + b"|" + failure, 60)
         if not status.endswith(marker):
-            framebuffer().save(guest.log.parent / f"glx-{i}-failed.png")
+            framebuffer().save(guest.log.parent / f"{prefix}-{i}-failed.png")
             raise RuntimeError(f"GLX readback failed, see {guest.log}")
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             image = framebuffer()
             where = glx_window(image, background)
             if where is not None:
-                image.save(guest.log.parent / f"glx-{i}.png")
+                image.save(guest.log.parent / f"{prefix}-{i}.png")
                 print("GLX frame", i, "visible at", where, flush=True)
                 break
             time.sleep(.2)
         else:
-            image.save(guest.log.parent / f"glx-{i}-failed.png")
+            image.save(guest.log.parent / f"{prefix}-{i}-failed.png")
             raise TimeoutError(f"GLX frame {i} missing from the desktop, see {guest.log}")
         guest.key("spc")
     status = guest.wait(done, 30)
@@ -230,13 +230,20 @@ def glx(guest, ram):
           re.search(rb"lxe exit: tid=\d+ parent=" + launch[1] + rb" code=0 ", log) and
           b"GLXGPU_OK" in log and b"GLXGPU_ERROR" not in log,
           f"GLX client or launcher failed, see {guest.log}")
-    renderer = re.search(rb"GLXGPU indirect vendor=anyOS renderer=[^\r\n]*anyOS virgl[^\r\n]*", log)
-    check(renderer, "wrong or missing indirect GLX renderer")
+    pattern = (rb"GLXGPU direct vendor=[^\r\n]+ renderer=virgl[^\r\n]*" if direct else
+               rb"GLXGPU indirect vendor=anyOS renderer=[^\r\n]*anyOS virgl[^\r\n]*")
+    renderer = re.search(pattern, log)
+    check(renderer, "wrong or missing VirGL renderer")
+    check(b"GLXGPU transformed triangle and quad PASS" in log,
+          "missing GLX transform check, restage /opt/glxgpu from tests/compat/linux_glx_gpu.c")
+    if direct:
+        check(b"GLXGPU ES profile PASS" in log, "GLX ES profile readback missing")
     timing = re.search(rb"GLXGPU swaps=120 elapsed_ms=\d+", log)
     check(timing, "incomplete GLX swap sequence")
     print(renderer[0].decode(errors="replace"))
     print(timing[0].decode())
-    print("PASS Linux indirect GLX triangle, two readbacks and swaps, keys and clean exit")
+    print("PASS Linux", "direct Mesa" if direct else "indirect",
+          "GLX, two desktop frames, transformed triangle and quad, keys and clean exit")
     time.sleep(.65)
 
 
@@ -306,6 +313,8 @@ def main():
     parser.add_argument("--paths", action="store_true", help="render and open the 64-sample path preview")
     parser.add_argument("--glx", action="store_true",
                         help="test indirect Linux GLX with tests/compat/linux_glx_gpu.c installed as /opt/glxgpu")
+    parser.add_argument("--virpipe", action="store_true",
+                        help="test direct Mesa VirGL via lxe gui --virgl with /opt/glxgpu")
     parser.add_argument("--forger", action="store_true", help="test and record Forger with ffmpeg")
     parser.add_argument("--capture-fps", type=int, choices=(30, 60), default=30)
     args = parser.parse_args()
@@ -315,7 +324,7 @@ def main():
     print(work, flush=True)
     print("Shared EGL", pci, vendor, chip, driver, node, flush=True)
     serial = work / "guest.log"
-    capture = args.forger or args.paths or args.glx
+    capture = args.forger or args.paths or args.glx or args.virpipe
     with tempfile.TemporaryDirectory(dir="/dev/shm" if capture else None) as tmp, \
             socket.socket(socket.AF_UNIX) as sock:
         monitor = str(Path(tmp) / "monitor")
@@ -345,6 +354,9 @@ def main():
                 if args.glx:
                     with ram.open("rb") as backing:
                         glx(guest, backing)
+                if args.virpipe:
+                    with ram.open("rb") as backing:
+                        glx(guest, backing, direct=True)
                 if args.inference:
                     inference(guest, args.inference)
                 if args.qwen or args.qwen_coder:

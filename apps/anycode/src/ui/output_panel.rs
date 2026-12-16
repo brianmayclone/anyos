@@ -1,23 +1,77 @@
+use alloc::string::String;
+use core::cell::RefCell;
 use libanyui_client as ui;
 
 use crate::logic::config::Config;
 
+/// Keep the newest console output and avoid a widget round-trip per line.
+/// All three text areas are read-only, so only this code changes their text.
+struct Console {
+    area: ui::TextArea,
+    text: RefCell<String>,
+}
+
+impl Console {
+    fn new(area: ui::TextArea) -> Self {
+        area.set_read_only(true);
+        Self {
+            area,
+            text: RefCell::new(String::new()),
+        }
+    }
+
+    fn clear(&self) {
+        self.text.borrow_mut().clear();
+        self.area.set_text("");
+    }
+
+    fn append(&self, text: &str, line: bool) {
+        const LIMIT: usize = 32 * 1024;
+        let mut tail = self.text.borrow_mut();
+        let limit = LIMIT - usize::from(line);
+        if text.len() >= limit {
+            tail.clear();
+            let mut drop = text.len() - limit;
+            while !text.is_char_boundary(drop) {
+                drop += 1;
+            }
+            tail.push_str(&text[drop..]);
+        } else {
+            let mut drop = (tail.len() + text.len()).saturating_sub(limit);
+            if drop > 0 {
+                while !tail.is_char_boundary(drop) {
+                    drop += 1;
+                }
+                tail.drain(..drop);
+            }
+            tail.push_str(text);
+        }
+        if line {
+            tail.push('\n');
+        }
+        self.area.set_text(&tail);
+        self.area.set_cursor(tail.len() as u32);
+    }
+}
+
 /// The bottom panel with Output, Problems, Terminal, and Debug Console tabs.
 pub struct OutputPanel {
     pub panel: ui::View,
+    split: ui::SplitView,
+    ratio: core::cell::Cell<u32>,
     pub tab_bar: ui::TabBar,
     // Output sub-panel
     output_panel: ui::View,
-    output_area: ui::TextArea,
+    output_area: Console,
     // Problems sub-panel
     pub problems_panel_view: ui::View,
     // Terminal sub-panel
     terminal_panel: ui::View,
-    terminal_area: ui::TextArea,
+    terminal_area: Console,
     pub terminal_input: ui::TextField,
     // Debug console sub-panel
     debug_console_panel: ui::View,
-    debug_console_area: ui::TextArea,
+    debug_console_area: Console,
     // Shell process state
     pub shell_stdout_pipe: u32,
     pub shell_stdin_pipe: u32,
@@ -26,7 +80,7 @@ pub struct OutputPanel {
 
 impl OutputPanel {
     /// Create the bottom panel with Output + Problems + Terminal tabs.
-    pub fn new(config: &Config) -> Self {
+    pub fn new(config: &Config, split: ui::SplitView) -> Self {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
         panel.set_color(tc.editor_bg);
@@ -61,14 +115,6 @@ impl OutputPanel {
         output_panel_view.set_color(tc.editor_bg);
         panel.add(&output_panel_view);
 
-        let output_status = ui::Label::new("Build output");
-        output_status.set_dock(ui::DOCK_TOP);
-        output_status.set_size(400, 22);
-        output_status.set_font_size(11);
-        output_status.set_text_color(tc.text_secondary);
-        output_status.set_margin(10, 4, 0, 0);
-        output_panel_view.add(&output_status);
-
         let output_area = ui::TextArea::new();
         output_area.set_dock(ui::DOCK_FILL);
         output_area.set_font(4); // monospace
@@ -91,21 +137,12 @@ impl OutputPanel {
         terminal_panel.set_visible(false);
         panel.add(&terminal_panel);
 
-        let terminal_status = ui::Label::new("Interactive shell");
-        terminal_status.set_dock(ui::DOCK_TOP);
-        terminal_status.set_size(400, 22);
-        terminal_status.set_font_size(11);
-        terminal_status.set_text_color(tc.text_secondary);
-        terminal_status.set_margin(10, 4, 0, 0);
-        terminal_panel.add(&terminal_status);
-
         let terminal_area = ui::TextArea::new();
         terminal_area.set_dock(ui::DOCK_FILL);
         terminal_area.set_font(4);
         terminal_area.set_font_size(config.terminal_font_size);
         terminal_area.set_color(tc.editor_bg);
         terminal_area.set_text_color(tc.success);
-        terminal_panel.add(&terminal_area);
 
         let terminal_input = ui::TextField::new();
         terminal_input.set_dock(ui::DOCK_BOTTOM);
@@ -116,6 +153,7 @@ impl OutputPanel {
         terminal_input.set_text_color(tc.text);
         terminal_input.set_placeholder("$ ");
         terminal_panel.add(&terminal_input);
+        terminal_panel.add(&terminal_area);
 
         // ── Debug Console sub-panel ──
         let debug_console_panel = ui::View::new();
@@ -123,14 +161,6 @@ impl OutputPanel {
         debug_console_panel.set_color(tc.editor_bg);
         debug_console_panel.set_visible(false);
         panel.add(&debug_console_panel);
-
-        let debug_status = ui::Label::new("Debug console");
-        debug_status.set_dock(ui::DOCK_TOP);
-        debug_status.set_size(400, 22);
-        debug_status.set_font_size(11);
-        debug_status.set_text_color(tc.text_secondary);
-        debug_status.set_margin(10, 4, 0, 0);
-        debug_console_panel.add(&debug_status);
 
         let debug_console_area = ui::TextArea::new();
         debug_console_area.set_dock(ui::DOCK_FILL);
@@ -148,17 +178,25 @@ impl OutputPanel {
             &debug_console_panel,
         ]);
 
+        split.on_split_changed(|e| {
+            if (50..=85).contains(&e.value) {
+                crate::app().config.output_height = 100 - e.value;
+            }
+        });
+        split.add(&panel);
         Self {
+            split,
+            ratio: core::cell::Cell::new(100 - config.output_height.clamp(15, 50)),
             panel,
             tab_bar,
             output_panel: output_panel_view,
-            output_area,
+            output_area: Console::new(output_area),
             problems_panel_view,
             terminal_panel,
-            terminal_area,
+            terminal_area: Console::new(terminal_area),
             terminal_input,
             debug_console_panel,
-            debug_console_area,
+            debug_console_area: Console::new(debug_console_area),
             shell_stdout_pipe: 0,
             shell_stdin_pipe: 0,
             shell_tid: 0,
@@ -169,82 +207,91 @@ impl OutputPanel {
 
     /// Clear all output.
     pub fn clear(&self) {
-        self.output_area.set_text("");
+        self.output_area.clear();
     }
 
-    /// Append text to the output (read existing + concat).
     pub fn append(&self, text: &str) {
-        let mut buf = [0u8; 32768];
-        let existing = self.output_area.get_text(&mut buf) as usize;
-        let add = text.len().min(buf.len() - existing);
-        buf[existing..existing + add].copy_from_slice(&text.as_bytes()[..add]);
-        let total = existing + add;
-        if let Ok(full) = core::str::from_utf8(&buf[..total]) {
-            self.output_area.set_text(full);
-        }
+        self.output_area.append(text, false);
     }
 
-    /// Append a line to the output (with trailing newline).
     pub fn append_line(&self, text: &str) {
-        let mut buf = [0u8; 32768];
-        let existing = self.output_area.get_text(&mut buf) as usize;
-        let add = text.len().min(buf.len() - existing - 1);
-        buf[existing..existing + add].copy_from_slice(&text.as_bytes()[..add]);
-        let mut total = existing + add;
-        if total < buf.len() {
-            buf[total] = b'\n';
-            total += 1;
+        self.output_area.append(text, true);
+    }
+
+    pub fn set_expanded(&self, expanded: bool) {
+        let previous = self.split.get_state();
+        if previous < 100 && previous >= 50 {
+            self.ratio.set(previous);
         }
-        if let Ok(full) = core::str::from_utf8(&buf[..total]) {
-            self.output_area.set_text(full);
+        self.split
+            .set_split_ratio(if expanded { self.ratio.get() } else { 100 });
+        self.split.set_resizable(expanded);
+        self.panel.set_visible(expanded);
+    }
+
+    pub fn editor_ratio(&self) -> u32 {
+        self.split.get_state().min(100)
+    }
+
+    pub fn toggle(&self) {
+        self.set_expanded(self.split.get_state() == 100);
+    }
+
+    fn select(&self, index: u32) {
+        self.set_expanded(true);
+        self.tab_bar.set_state(index);
+        // Programmatic selection does not fire the tab change callback.
+        for (i, p) in [
+            &self.output_panel,
+            &self.problems_panel_view,
+            &self.terminal_panel,
+            &self.debug_console_panel,
+        ]
+        .iter()
+        .enumerate()
+        {
+            p.set_visible(index == i as u32);
         }
     }
 
-    /// Switch to the output tab.
     pub fn show_output(&self) {
-        self.tab_bar.set_state(0);
+        self.select(0);
     }
-
-    /// Switch to the problems tab.
     pub fn show_problems(&self) {
-        self.tab_bar.set_state(1);
+        self.select(1);
     }
-
-    /// Switch to the terminal tab.
     pub fn show_terminal(&self) {
-        self.tab_bar.set_state(2);
+        self.select(2);
+        self.terminal_input.focus();
     }
-
-    /// Switch to the debug console tab.
     pub fn show_debug_console(&self) {
-        self.tab_bar.set_state(3);
+        self.select(3);
     }
 
     pub fn apply_config(&self, config: &Config) {
-        self.output_area.set_font_size(config.terminal_font_size);
-        self.terminal_area.set_font_size(config.terminal_font_size);
+        self.ratio.set(100 - config.output_height);
+        if self.editor_ratio() < 100 {
+            self.split.set_split_ratio(self.ratio.get());
+        }
+
+        self.output_area
+            .area
+            .set_font_size(config.terminal_font_size);
+        self.terminal_area
+            .area
+            .set_font_size(config.terminal_font_size);
         self.terminal_input.set_font_size(config.terminal_font_size);
         self.debug_console_area
+            .area
             .set_font_size(config.terminal_font_size);
     }
 
     pub fn clear_debug_console(&self) {
-        self.debug_console_area.set_text("");
+        self.debug_console_area.clear();
     }
 
     pub fn append_debug_line(&self, text: &str) {
-        let mut buf = [0u8; 32768];
-        let existing = self.debug_console_area.get_text(&mut buf) as usize;
-        let add = text.len().min(buf.len() - existing - 1);
-        buf[existing..existing + add].copy_from_slice(&text.as_bytes()[..add]);
-        let mut total = existing + add;
-        if total < buf.len() {
-            buf[total] = b'\n';
-            total += 1;
-        }
-        if let Ok(full) = core::str::from_utf8(&buf[..total]) {
-            self.debug_console_area.set_text(full);
-        }
+        self.debug_console_area.append(text, true);
     }
 
     // ── Terminal methods ──
@@ -263,6 +310,12 @@ impl OutputPanel {
         let stdout_pipe = anyos_std::ipc::pipe_create("anycode:term:out");
         let stdin_pipe = anyos_std::ipc::pipe_create("anycode:term:in");
         if stdout_pipe == 0 || stdin_pipe == 0 {
+            if stdout_pipe != 0 {
+                anyos_std::ipc::pipe_close(stdout_pipe);
+            }
+            if stdin_pipe != 0 {
+                anyos_std::ipc::pipe_close(stdin_pipe);
+            }
             return;
         }
 
@@ -289,10 +342,8 @@ impl OutputPanel {
         if self.shell_stdin_pipe == 0 {
             return;
         }
-        // Echo command to terminal area
-        self.append_terminal("$ ");
-        self.append_terminal(cmd);
-        self.append_terminal("\n");
+        self.terminal_area
+            .append(&alloc::format!("$ {}", cmd), true);
         // Send command + newline to shell
         let mut buf = [0u8; 512];
         let len = cmd.len().min(buf.len() - 1);
@@ -306,27 +357,19 @@ impl OutputPanel {
         if self.shell_stdout_pipe == 0 {
             return;
         }
-        let mut buf = [0u8; 1024];
-        loop {
-            let n = anyos_std::ipc::pipe_read(self.shell_stdout_pipe, &mut buf);
+        // Drain a bounded chunk per tick, then update the widget once.
+        let mut buf = [0u8; 16384];
+        let mut used = 0;
+        while used < buf.len() {
+            let n = anyos_std::ipc::pipe_read(self.shell_stdout_pipe, &mut buf[used..]);
             if n == 0 || n == u32::MAX {
                 break;
             }
-            if let Ok(text) = core::str::from_utf8(&buf[..n as usize]) {
-                self.append_terminal(text);
-            }
+            used += n as usize;
         }
-    }
-
-    /// Append text to the terminal output area.
-    fn append_terminal(&self, text: &str) {
-        let mut buf = [0u8; 32768];
-        let existing = self.terminal_area.get_text(&mut buf) as usize;
-        let add = text.len().min(buf.len() - existing);
-        buf[existing..existing + add].copy_from_slice(&text.as_bytes()[..add]);
-        let total = existing + add;
-        if let Ok(full) = core::str::from_utf8(&buf[..total]) {
-            self.terminal_area.set_text(full);
+        if used > 0 {
+            self.terminal_area
+                .append(&String::from_utf8_lossy(&buf[..used]), false);
         }
     }
 

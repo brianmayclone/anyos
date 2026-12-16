@@ -358,8 +358,8 @@ pub(super) fn build_block_internal(
         || style.transform_tx_pct != 0
         || style.transform_ty_pct != 0
         || style.transform_sx != 1000
-        || style.transform_sy != 1000
-        || style.transform_rotate != 0;
+        || style.transform_sy != 1000;
+    super::apply_transform_rotation(&mut bx, style);
     // Per-side border styles
     bx.border_top_style = style.border_top.style;
     bx.border_right_style = style.border_right.style;
@@ -1509,16 +1509,11 @@ pub(super) fn build_block_internal(
     // Apply CSS transform: translate offsets.
     apply_transform_translation(&mut bx, style);
 
-    // Apply CSS transform: scale and rotate.
+    // Apply CSS transform: scale.
     bx.transform_tx_pct = style.transform_tx_pct;
     bx.transform_ty_pct = style.transform_ty_pct;
     bx.transform_sx = style.transform_sx;
     bx.transform_sy = style.transform_sy;
-    bx.transform_origin_x = style.transform_origin_x;
-    bx.transform_origin_x_is_percent = style.transform_origin_x_is_percent;
-    bx.transform_origin_y = style.transform_origin_y;
-    bx.transform_origin_y_is_percent = style.transform_origin_y_is_percent;
-    bx.transform_rotate = style.transform_rotate;
     bx
 }
 

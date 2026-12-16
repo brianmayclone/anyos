@@ -14,25 +14,32 @@ const FIELD_X: i32 = 190;
 const FIELD_W: u32 = 340;
 
 pub fn show() {
-    let config = Config::load();
+    open(0);
+}
+
+pub fn show_toolchains() {
+    open(2);
+}
+
+fn open(initial: usize) {
+    let config = crate::app().config.clone();
     let ai_config = AiConfig::load();
     let tc = ui::theme::colors();
     let t = anyos_std::i18n::t;
 
     let win = ui::Window::new(t("Settings"), -1, -1, DLG_W, DLG_H);
     let win_id = win.id();
+    win.on_key_down(move |e| {
+        if e.keycode == ui::KEY_ESCAPE {
+            ui::Window::from_id(win_id).destroy();
+        }
+    });
 
     let header = ui::View::new();
     header.set_dock(ui::DOCK_TOP);
-    header.set_size(DLG_W, 56);
+    header.set_size(DLG_W, 62);
     header.set_color(tc.sidebar_bg);
     win.add(&header);
-
-    let stripe = ui::View::new();
-    stripe.set_dock(ui::DOCK_TOP);
-    stripe.set_size(DLG_W, 3);
-    stripe.set_color(tc.accent);
-    header.add(&stripe);
 
     let title = ui::Label::new(t("Settings"));
     title.set_position(22, 15);
@@ -56,13 +63,13 @@ pub fn show() {
 
     let btn_save = ui::Button::new(t("Save"));
     btn_save.set_size(92, 32);
-    btn_save.set_position((DLG_W as i32) - 210, 12);
+    btn_save.set_position((DLG_W as i32) - 106, 12);
     btn_save.set_color(tc.accent);
     btn_bar.add(&btn_save);
 
     let btn_cancel = ui::Button::new(t("Cancel"));
     btn_cancel.set_size(92, 32);
-    btn_cancel.set_position((DLG_W as i32) - 106, 12);
+    btn_cancel.set_position((DLG_W as i32) - 210, 12);
     btn_cancel.set_color(tc.control_bg);
     btn_bar.add(&btn_cancel);
 
@@ -90,7 +97,7 @@ pub fn show() {
     let nav_title = ui::Label::new(t("Categories"));
     nav_title.set_dock(ui::DOCK_TOP);
     nav_title.set_size(NAV_W, 22);
-    nav_title.set_font_size(10);
+    nav_title.set_font_size(12);
     nav_title.set_text_color(tc.text_secondary);
     nav_title.set_margin(12, 0, 0, 2);
     tab_bar.add(&nav_title);
@@ -533,6 +540,13 @@ pub fn show() {
         page_appearance.id(),
     ];
 
+    switch_settings_page(
+        page_ids,
+        tab_row_ids,
+        tab_marker_ids,
+        tab_label_ids,
+        initial,
+    );
     // ── Tab switching ──
     for i in 0..4 {
         let pages = page_ids;
@@ -663,7 +677,7 @@ pub fn show() {
 
     btn_save.on_click(move |_| {
         // Save editor config
-        let mut cfg = Config::load();
+        let mut cfg = crate::app().config.clone();
         cfg.font_size = read_u32(fs_id, cfg.font_size);
         cfg.tab_width = read_u32(tw_id, cfg.tab_width);
         cfg.line_height = read_u32(lh_id, cfg.line_height);
@@ -682,6 +696,7 @@ pub fn show() {
         cfg.npm_path = read_string(npm_id);
         cfg.eslint_path = read_string(eslint_id);
         cfg.git_path = String::from("/System/bin/git");
+        cfg.normalize();
         cfg.auto_discover();
         cfg.save();
 
@@ -722,7 +737,10 @@ pub fn show() {
 
         // Update running app
         let s = crate::app();
-        s.config = Config::load();
+        s.config = cfg;
+        s.sidebar_split.set_split_ratio(s.config.sidebar_width);
+        s.side_editor_view.apply_config(&s.config);
+        s.fit_workspace();
         s.editor_view.apply_config(&s.config);
         s.output.apply_config(&s.config);
         s.ai_client.config = AiConfig::load();

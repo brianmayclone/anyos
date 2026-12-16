@@ -18,6 +18,7 @@ int HeapFree(Handle heap, unsigned flags, void *p) {
   return 1;
 }
 Handle GetDC(Handle id) { return (!id || id == 42) ? 42 : 0; }
+int WxeGetDisplayCaps(int index) { return index == 88 ? 144 : 0; }
 int GetClientRect(Handle id, Rect *out) {
   assert(id == 42);
   *out = (Rect){0, 0, 6, 4};
@@ -39,6 +40,8 @@ int main(void) {
   Handle window = BeginPaint(42, &ps);
   assert(window == 42 && ps.dc == 42 && ps.rect.bottom == 4);
   Handle a = CreateCompatibleDC(window), b = CreateCompatibleDC(0);
+  assert(GetDeviceCaps(window, 88) == 144 && GetDeviceCaps(a, 88) == 144);
+  assert(!GetDeviceCaps(0, 88) && !GetDeviceCaps(453, 88));
   assert(!CreateCompatibleBitmap(a, -1, 1) &&
          !CreateCompatibleBitmap(b, 1, 8193));
   Handle small = CreateCompatibleBitmap(window, 3, 2);

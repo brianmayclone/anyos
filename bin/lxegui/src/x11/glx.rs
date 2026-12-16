@@ -21,7 +21,7 @@ const VISUAL_ID: u32 = 0x800b;
 const SCREEN: u32 = 0x800c;
 const RGBA_TYPE: u32 = 0x8014;
 const RENDER_TYPE: u32 = 0x8011;
-const EXTENSIONS:&[u8]=b"GLX_ARB_create_context GLX_ARB_create_context_profile GLX_EXT_visual_info GLX_EXT_visual_rating";
+const EXTENSIONS:&[u8]=b"GLX_ARB_create_context GLX_ARB_create_context_profile GLX_EXT_create_context_es_profile GLX_EXT_create_context_es2_profile GLX_EXT_visual_info GLX_EXT_visual_rating";
 const MAX_RESOURCES: usize = 256;
 
 pub(super) fn query(seq: u16, b: &[u8]) -> Vec<u8> {

@@ -28,6 +28,21 @@ pub(crate) fn emit_to_registered_apps(event: &[u32; 5]) {
     }
 }
 
+/// Keep the exported scale and scaled desktop geometry in sync under
+/// the render lock. Only notify clients after releasing that lock.
+pub(super) fn update_scale(requested: u32) -> Option<[u32; 5]> {
+    if !(100..=300).contains(&requested) {
+        return None;
+    }
+    let old = desktop::theme::read_scale_factor();
+    let scale = ((requested + 12) / 25) * 25;
+    if old == scale {
+        return None;
+    }
+    desktop::theme::set_scale_factor(scale);
+    Some([ipc_protocol::EVT_SCALE_CHANGED, scale, old, 0, 0])
+}
+
 pub(crate) fn handle_ipc_commands(
     compositor_channel: u32,
     compositor_sub: u32,
@@ -200,23 +215,16 @@ pub(crate) fn handle_ipc_commands(
                 i += 1;
             }
             ipc_protocol::CMD_SET_SCALE => {
-                let new_scale = cmd[1];
-                let old_scale = desktop::theme::read_scale_factor();
-                if new_scale != old_scale && (100..=300).contains(&new_scale) {
-                    desktop::theme::set_scale_factor(new_scale);
-                    config::save_scale_factor(new_scale);
-                    emit_to_registered_apps(&[
-                        ipc_protocol::EVT_SCALE_CHANGED,
-                        new_scale,
-                        old_scale,
-                        0,
-                        0,
-                    ]);
-                    acquire_lock();
-                    let desktop = unsafe { desktop_ref() };
-                    desktop.handle_scale_change();
-                    release_lock();
+                acquire_lock();
+                let event = update_scale(cmd[1]);
+                if event.is_some() {
+                    unsafe { desktop_ref() }.handle_scale_change();
+                }
+                release_lock();
+                if let Some(event) = event {
+                    emit_to_registered_apps(&event);
                     signal_render();
+                    config::save_scale_factor(event[1]);
                 }
                 i += 1;
             }

@@ -47,6 +47,8 @@
 //!   evt[1] = 0
 
 use anyos_std::{display, ipc};
+use libconf_schema::ConfValue::{Bool, Int, String as Text};
+use crate::Change;
 
 pub const CMD_LIST_OUTPUTS: u32 = 0x7001;
 pub const EVT_OUTPUT_COUNT: u32 = 0x7002;
@@ -107,44 +109,9 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
             [EVT_OUTPUT_COUNT, infos.len() as u32, 0, 0, 0]
         }
         CMD_REAPPLY_LAYOUT => {
-            // Re-derive and apply. We use the same code path the boot
-            // sequence does — see main::apply_persisted_layout.
-            // Duplicated logic here is acceptable for a 30-line helper;
-            // factoring it out is cosmetic until display.conf parsing
-            // lands and the helper grows.
-            let infos = display::list(16);
-            let mut entries: anyos_std::Vec<display::LayoutEntry> =
-                anyos_std::Vec::with_capacity(infos.len());
-            let mut next_x: i32 = 0;
-            let mut primary_assigned = false;
-            for info in &infos {
-                if !info.is_connected() {
-                    continue;
-                }
-                let w = if info.current_w > 0 {
-                    info.current_w
-                } else {
-                    info.preferred_w
-                };
-                let h = if info.current_h > 0 {
-                    info.current_h
-                } else {
-                    info.preferred_h
-                };
-                if w == 0 || h == 0 {
-                    continue;
-                }
-                let entry = if !primary_assigned {
-                    primary_assigned = true;
-                    display::LayoutEntry::primary(info.id, next_x, 0, w, h)
-                } else {
-                    display::LayoutEntry::secondary(info.id, next_x, 0, w, h)
-                };
-                entries.push(entry);
-                next_x += w as i32;
-            }
-            let r = display::set_layout(&entries);
-            [EVT_LAYOUT_CHANGED, r, entries.len() as u32, 0, 0]
+            let r = crate::apply_persisted_layout();
+            let count = display::list(16).iter().filter(|o| o.is_connected()).count();
+            [EVT_LAYOUT_CHANGED, r, count as u32, 0, 0]
         }
         CMD_PROBE_HOTPLUG => {
             // Drain whatever the kernel has queued; the main loop will
@@ -163,8 +130,6 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
             }
             let r = unsafe { write_output_config(addr as u64) };
             ipc::shm_unmap(shm_id);
-            // Persisted; now re-apply so the kernel sees the change.
-            crate::apply_persisted_layout();
             [EVT_OUTPUT_CONFIG_OK, r, 0, 0, 0]
         }
         CMD_GET_OUTPUT_CONFIG => {
@@ -203,7 +168,6 @@ pub fn handle_request(evt: &[u32; 5]) -> [u32; 5] {
             }
             let r = unsafe { write_global_config(addr as u64) };
             ipc::shm_unmap(shm_id);
-            crate::apply_persisted_layout();
             [EVT_GLOBAL_CONFIG_OK, r, 0, 0, 0]
         }
         // Auto-keyed setups: CMD_SET_SETUP_NAME / CMD_SAVE_PROFILE
@@ -306,6 +270,18 @@ unsafe fn write_output_config(addr: u64) -> u32 {
     if edid_hash == 0 {
         return 1;
     }
+    let mode = (read_u32(OFF_MODE_W), read_u32(OFF_MODE_H));
+    let scale = read_u32(OFF_SCALE);
+    if scale != 0 && (!(100..=300).contains(&scale) || scale % 25 != 0) {
+        return 6; // LayoutError::ScaleOutOfRange
+    }
+    if read_u32(OFF_ENABLED) != 0 && mode != (0, 0) {
+        if let Some(output) = display::list(16).iter().find(|o| o.is_connected() && o.edid_hash == edid_hash) {
+            if !display::modes(output.id).contains(&mode) {
+                return 5; // LayoutError::ModeUnsupported, do not persist
+            }
+        }
+    }
     let mirror_hash = read_u64(OFF_MIRROR_OF);
     let mirror_str = if mirror_hash == 0 {
         anyos_std::String::new()
@@ -320,21 +296,24 @@ unsafe fn write_output_config(addr: u64) -> u32 {
     } else {
         ""
     };
-    crate::write_output_to_live_and_active_setup(
-        edid_hash,
-        read_u32(OFF_ENABLED) != 0,
-        read_u32(OFF_ORIENTATION) as i64,
-        read_u32(OFF_MODE_W) as i64,
-        read_u32(OFF_MODE_H) as i64,
-        read_u32(OFF_MODE_REFRESH) as i64,
-        read_u32(OFF_SCALE) as i64,
-        read_u32(OFF_FRACTIONAL) != 0,
-        read_i32(OFF_VIRTUAL_X) as i64,
-        read_i32(OFF_VIRTUAL_Y) as i64,
-        &mirror_str,
-        friendly,
-    );
-    0
+    let hex = crate::schema::edid_hex(edid_hash);
+    let mut change = Change::default();
+    for (field, value) in [
+        ("enabled", Bool(read_u32(OFF_ENABLED) != 0)),
+        ("orientation", Int(read_u32(OFF_ORIENTATION) as i64)),
+        ("mode_w", Int(mode.0 as i64)),
+        ("mode_h", Int(mode.1 as i64)),
+        ("mode_refresh_mhz", Int(read_u32(OFF_MODE_REFRESH) as i64)),
+        ("scale_percent", Int(scale as i64)),
+        ("fractional_scale", Bool(read_u32(OFF_FRACTIONAL) != 0)),
+        ("virtual_x", Int(read_i32(OFF_VIRTUAL_X) as i64)),
+        ("virtual_y", Int(read_i32(OFF_VIRTUAL_Y) as i64)),
+        ("mirror_of", Text(mirror_str)),
+        ("friendly_name", Text(friendly.into())),
+    ] {
+        change.0.push((crate::schema::output_key(&hex, field), value));
+    }
+    change.apply_and_save(Some(edid_hash))
 }
 
 /// Marshal the persisted live OutputConfig for `edid_hash` into the
@@ -448,19 +427,20 @@ unsafe fn read_profile_name(shm_id: u32) -> alloc::string::String {
 /// Read a GlobalConfigBlob and persist `mirror_mode` and the
 /// canonical primary EDID hex string.
 unsafe fn write_global_config(addr: u64) -> u32 {
-    use crate::schema::{edid_hex, DISPLAYD_SCHEMA};
+    use crate::schema::edid_hex;
     let bytes = core::slice::from_raw_parts(addr as *const u8, 32);
     let mirror = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != 0;
     let primary_hash = u64::from_le_bytes([
         bytes[8], bytes[9], bytes[10], bytes[11],
         bytes[12], bytes[13], bytes[14], bytes[15],
     ]);
-    let _ = DISPLAYD_SCHEMA.write_bool("config/global/mirror_mode", mirror);
+    let mut change = Change::default();
+    change.0.push(("config/global/mirror_mode".into(), Bool(mirror)));
     let primary_str = if primary_hash == 0 {
         anyos_std::String::new()
     } else {
         edid_hex(primary_hash)
     };
-    let _ = DISPLAYD_SCHEMA.write_string("config/global/primary_edid_hash", &primary_str);
-    0
+    change.0.push(("config/global/primary_edid_hash".into(), Text(primary_str)));
+    change.apply_and_save(None)
 }

@@ -27,6 +27,7 @@ pub enum PaletteMode {
 
 pub struct CommandPalette {
     pub overlay: ui::View,
+    palette: ui::View,
     pub input_field: ui::TextField,
     pub list: ui::TreeView,
     title_label: ui::Label,
@@ -50,26 +51,26 @@ impl CommandPalette {
         parent.add(&overlay);
 
         let palette = ui::View::new();
-        palette.set_position(176, 34);
-        palette.set_size(672, 430);
+        palette.set_size(640, 420);
         palette.set_color(tc.sidebar_bg);
         overlay.add(&palette);
 
         let title_bar = ui::View::new();
         title_bar.set_dock(ui::DOCK_TOP);
-        title_bar.set_size(672, 30);
+        title_bar.set_size(672, 36);
         title_bar.set_color(tc.editor_bg);
         palette.add(&title_bar);
 
         let title_label = ui::Label::new("Command Palette");
-        title_label.set_position(12, 8);
-        title_label.set_font_size(12);
+        title_label.set_position(14, 9);
+        title_label.set_font_size(14);
         title_label.set_text_color(tc.text);
         title_bar.add(&title_label);
 
         let input_field = ui::TextField::new();
         input_field.set_dock(ui::DOCK_TOP);
-        input_field.set_size(672, 38);
+        input_field.set_size(672, 36);
+        input_field.set_margin(10, 8, 10, 0);
         input_field.set_font(4);
         input_field.set_font_size(14);
         input_field.set_color(tc.control_bg);
@@ -79,13 +80,13 @@ impl CommandPalette {
 
         let hint_bar = ui::View::new();
         hint_bar.set_dock(ui::DOCK_TOP);
-        hint_bar.set_size(672, 24);
+        hint_bar.set_size(672, 28);
         hint_bar.set_color(tc.sidebar_bg);
         palette.add(&hint_bar);
 
         let hint_label = ui::Label::new("Ctrl+Shift+P for commands");
-        hint_label.set_position(12, 5);
-        hint_label.set_font_size(10);
+        hint_label.set_position(14, 6);
+        hint_label.set_font_size(11);
         hint_label.set_text_color(tc.text_secondary);
         hint_bar.add(&hint_label);
 
@@ -103,6 +104,7 @@ impl CommandPalette {
 
         let mut cp = Self {
             overlay,
+            palette,
             input_field,
             list,
             title_label,
@@ -118,12 +120,23 @@ impl CommandPalette {
         cp
     }
 
+    pub fn fit(&self, width: u32, height: u32) {
+        let w = width.saturating_sub(114).clamp(236, 640);
+        let h = height.saturating_sub(116).clamp(148, 420);
+        // Snap the list to a whole number of rows.
+        let h = 109 + (h.saturating_sub(109) / 28) * 28;
+        self.palette.set_size(w, h);
+        self.palette
+            .set_position((width.saturating_sub(48 + w) / 2) as i32, 18);
+    }
+
     fn register_commands(&mut self) {
         let cmds = [
-            (100, "New File", "File", ""),
+            (100, "New Item", "File", ""),
+            (99, "New File", "File", "Ctrl+N"),
             (108, "New Project", "File", ""),
             (109, "New Storyboard / Workflow", "File", ""),
-            (101, "Open Folder", "File", ""),
+            (101, "Open Folder", "File", "Ctrl+O"),
             (102, "Save", "File", "Ctrl+S"),
             (103, "Save All", "File", "Ctrl+Shift+S"),
             (104, "Close Tab", "File", "Ctrl+W"),

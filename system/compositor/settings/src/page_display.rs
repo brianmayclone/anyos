@@ -58,46 +58,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         i18n::t("Monitors, theme, resolution and wallpaper"),
     );
 
-    // ── GPU info card ───────────────────────────────────────────────────
-    let info_card = layout::build_auto_card(&panel);
-
-    let gpu = window::gpu_name();
-    layout::build_info_row(&info_card, i18n::t("GPU Driver"), &gpu, true);
-
-    layout::build_separator(&info_card);
-
-    let tc = ui::theme::colors();
-    let accel_2d = window::gpu_has_accel();
-    layout::build_info_row_colored(
-        &info_card,
-        i18n::t("2D Acceleration"),
-        if accel_2d {
-            i18n::t("Available")
-        } else {
-            i18n::t("Not available")
-        },
-        if accel_2d { tc.success } else { tc.destructive },
-        false,
-    );
-
-    layout::build_separator(&info_card);
-
-    let accel_3d = window::gpu_has_3d();
-    layout::build_info_row_colored(
-        &info_card,
-        i18n::t("3D Acceleration"),
-        if accel_3d {
-            i18n::t("Available")
-        } else {
-            i18n::t("Not available")
-        },
-        if accel_3d { tc.success } else { tc.destructive },
-        false,
-    );
-
     // ── Multi-monitor section (mode, drag-arrange, per-output detail) ──
     crate::page_display_multimon::build(&panel);
 
+    layout::section_title(&panel, i18n::t("Appearance"));
     // ── Theme Appearance card ─────────────────────────────────────────────
     build_theme_card(&panel);
 
@@ -248,7 +212,6 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
             let click_path = path.clone();
             canvas.on_click(move |_| {
                 set_wallpaper_ipc(&click_path);
-                save_wallpaper_pref(&click_path);
             });
             cell.add(&canvas);
 
@@ -273,6 +236,22 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         }
     }
 
+    layout::section_title(&panel, i18n::t("Graphics"));
+    let info = layout::build_auto_card(&panel);
+    layout::build_info_row(&info, i18n::t("GPU Driver"), &window::gpu_name(), true);
+    for (label, available) in [
+        ("2D Acceleration", window::gpu_has_accel()),
+        ("3D Acceleration", window::gpu_has_3d()),
+    ] {
+        layout::build_separator(&info);
+        let value = if available {
+            i18n::t("Available")
+        } else {
+            i18n::t("Not available")
+        };
+        layout::build_info_row(&info, i18n::t(label), value, false);
+    }
+
     parent.add(&panel);
     panel.id()
 }
@@ -288,7 +267,8 @@ fn build_theme_card(panel: &ui::View) {
 
     let theme_items = format!("{}|{}", i18n::t("Dark"), i18n::t("Light"));
     let theme_dd = ui::DropDown::new(&theme_items);
-    theme_dd.set_position(200, 8);
+    theme_dd.set_dock(ui::DOCK_FILL);
+    theme_dd.set_margin(196, 8, 0, 8);
     theme_dd.set_size(280, 28);
     theme_dd.set_selected_index(ui::get_theme()); // 0=dark, 1=light
 
@@ -352,8 +332,19 @@ fn build_theme_card(panel: &ui::View) {
         let name = style.name.clone();
 
         swatch.on_click(move |_| {
+            if libconf_schema::profile("settings")
+                .write_string("accent", &name)
+                .is_err()
+            {
+                ui::show_notification(
+                    i18n::t("Settings"),
+                    i18n::t("Could not save your preference."),
+                    None,
+                    3500,
+                );
+                return;
+            }
             ui::theme::apply_accent_style(da, dh, la, lh);
-            save_current_style(&name);
             crate::invalidate_all_pages();
         });
 
@@ -384,7 +375,8 @@ fn build_font_smoothing_card(panel: &ui::View) {
         i18n::t("Subpixel (LCD)")
     );
     let dd = ui::DropDown::new(&smoothing_items);
-    dd.set_position(200, 8);
+    dd.set_dock(ui::DOCK_FILL);
+    dd.set_margin(196, 8, 0, 8);
     dd.set_size(280, 28);
     dd.set_selected_index(ui::theme::get_font_smoothing());
 
@@ -507,31 +499,16 @@ fn parse_hex_color(s: &str) -> Option<u32> {
 
 // ── Style preference persistence ─────────────────────────────────────────────
 
-/// Read the current accent style name from disk.
+/// Prefer ConfD, retaining the old file only as a migration source.
 fn read_current_style_name() -> String {
-    let fd = fs::open(CURRENT_STYLE_PATH, 0);
-    if fd == u32::MAX {
-        return String::from("blue");
-    }
-    let mut buf = [0u8; 64];
-    let n = fs::read(fd, &mut buf) as usize;
-    fs::close(fd);
-    if n == 0 {
-        return String::from("blue");
-    }
-    match core::str::from_utf8(&buf[..n]) {
-        Ok(s) => String::from(s.trim()),
-        Err(_) => String::from("blue"),
-    }
-}
-
-/// Save the accent style name to disk for persistence across restarts.
-fn save_current_style(name: &str) {
-    let fd = fs::open(CURRENT_STYLE_PATH, fs::O_CREATE | fs::O_TRUNC);
-    if fd != u32::MAX {
-        fs::write(fd, name.as_bytes());
-        fs::close(fd);
-    }
+    libconf_schema::profile("settings")
+        .read_string("accent")
+        .or_else(|| {
+            fs::read_to_string(CURRENT_STYLE_PATH)
+                .ok()
+                .map(|s| String::from(s.trim()))
+        })
+        .unwrap_or_else(|| String::from("blue"))
 }
 
 // ── Wallpaper scanning ──────────────────────────────────────────────────────
@@ -684,89 +661,6 @@ fn set_wallpaper_ipc(path: &str) {
     ipc::shm_destroy(shm_id);
 }
 
-// ── Wallpaper preference persistence ────────────────────────────────────────
-
-fn save_wallpaper_pref(path: &str) {
-    let uid = process::getuid() as u32;
-    let pref_path = "/System/users/wallpapers";
-
-    // Read existing prefs
-    let mut existing = [0u8; 512];
-    let mut existing_len = 0usize;
-    let fd = fs::open(pref_path, 0);
-    if fd != u32::MAX {
-        existing_len = fs::read(fd, &mut existing) as usize;
-        fs::close(fd);
-    }
-
-    // Rebuild: replace line for our UID or append
-    let mut out = [0u8; 512];
-    let mut op = 0usize;
-    let mut found = false;
-
-    let data = &existing[..existing_len];
-    let mut pos = 0;
-    while pos < data.len() {
-        let line_end = data[pos..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map(|p| pos + p)
-            .unwrap_or(data.len());
-        let line = &data[pos..line_end];
-        pos = line_end + 1;
-
-        if line.is_empty() {
-            continue;
-        }
-
-        let is_our = if let Some(colon) = line.iter().position(|&b| b == b':') {
-            parse_uid_bytes(&line[..colon]) == Some(uid)
-        } else {
-            false
-        };
-
-        if is_our {
-            let uid_s = fmt_u32_bytes(uid);
-            if op + uid_s.len() + 1 + path.len() + 1 < out.len() {
-                out[op..op + uid_s.len()].copy_from_slice(uid_s);
-                op += uid_s.len();
-                out[op] = b':';
-                op += 1;
-                out[op..op + path.len()].copy_from_slice(path.as_bytes());
-                op += path.len();
-                out[op] = b'\n';
-                op += 1;
-            }
-            found = true;
-        } else if op + line.len() + 1 < out.len() {
-            out[op..op + line.len()].copy_from_slice(line);
-            op += line.len();
-            out[op] = b'\n';
-            op += 1;
-        }
-    }
-
-    if !found {
-        let uid_s = fmt_u32_bytes(uid);
-        if op + uid_s.len() + 1 + path.len() + 1 < out.len() {
-            out[op..op + uid_s.len()].copy_from_slice(uid_s);
-            op += uid_s.len();
-            out[op] = b':';
-            op += 1;
-            out[op..op + path.len()].copy_from_slice(path.as_bytes());
-            op += path.len();
-            out[op] = b'\n';
-            op += 1;
-        }
-    }
-
-    let fd = fs::open(pref_path, fs::O_CREATE | fs::O_TRUNC);
-    if fd != u32::MAX {
-        fs::write(fd, &out[..op]);
-        fs::close(fd);
-    }
-}
-
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 fn is_image(name: &str) -> bool {
@@ -775,43 +669,4 @@ fn is_image(name: &str) -> bool {
         || lower.ends_with(".jpg")
         || lower.ends_with(".jpeg")
         || lower.ends_with(".bmp")
-}
-
-fn parse_uid_bytes(bytes: &[u8]) -> Option<u32> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let mut val: u32 = 0;
-    for &b in bytes {
-        if b < b'0' || b > b'9' {
-            return None;
-        }
-        val = val * 10 + (b - b'0') as u32;
-    }
-    Some(val)
-}
-
-fn fmt_u32_bytes(val: u32) -> &'static [u8] {
-    static mut BUF: [u8; 10] = [0; 10];
-    static mut LEN: usize = 0;
-    unsafe {
-        if val == 0 {
-            BUF[0] = b'0';
-            LEN = 1;
-        } else {
-            let mut v = val;
-            let mut tmp = [0u8; 10];
-            let mut n = 0;
-            while v > 0 {
-                tmp[n] = b'0' + (v % 10) as u8;
-                v /= 10;
-                n += 1;
-            }
-            for i in 0..n {
-                BUF[i] = tmp[n - 1 - i];
-            }
-            LEN = n;
-        }
-        &BUF[..LEN]
-    }
 }

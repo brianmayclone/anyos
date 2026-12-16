@@ -142,6 +142,13 @@ fn default_steps() -> Vec<InstallStep> {
         },
     });
     s.push(InstallStep {
+        label: String::from("Installing libraries"),
+        action: StepAction::Copy {
+            source: String::from("/Libraries"),
+            target: String::from("/mnt/target/Libraries"),
+        },
+    });
+    s.push(InstallStep {
         label: String::from("Setting up user accounts"),
         action: StepAction::Users,
     });

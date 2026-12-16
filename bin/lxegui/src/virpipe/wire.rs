@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MIT
+//! Mesa vtest v0 uses byte counts for CREATE_RENDERER, dword counts for
+//! other requests, and an unpadded final payload for TRANSFER_PUT.
+use super::Result;
+
+pub const MAX_TRANSFER: usize = 32 * 1024 * 1024;
+pub const CREATE: u32 = 2;
+pub const UNREF: u32 = 3;
+pub const GET: u32 = 4;
+pub const PUT: u32 = 5;
+pub const SUBMIT: u32 = 6;
+pub const WAIT: u32 = 7;
+pub const INIT: u32 = 8;
+
+pub fn word(b: &[u8]) -> u32 {
+    u32::from_le_bytes(b[..4].try_into().unwrap())
+}
+
+pub fn frame(input: &[u8]) -> Result<Option<(u32, usize)>> {
+    if input.len() < 8 {
+        return Ok(None);
+    }
+    let count = word(input) as usize;
+    let op = word(&input[4..]);
+    let size = match (op, count) {
+        (INIT, 1..=64) => count,
+        (1 | 9 | 10, 0)
+        | (CREATE, 10)
+        | (UNREF, 1)
+        | (GET, 11)
+        | (SUBMIT, 1..=16384)
+        | (WAIT, 2) => count * 4,
+        (PUT, 11..) => {
+            if input.len() < 52 {
+                return Ok(None);
+            }
+            let bytes = word(&input[48..]) as usize;
+            if bytes > MAX_TRANSFER || count != 11 + bytes.div_ceil(4) {
+                return Err("invalid transfer size");
+            }
+            44 + bytes
+        }
+        _ => return Err("invalid vtest request"),
+    };
+    Ok((input.len() >= 8 + size).then_some((op, 8 + size)))
+}
+
+/// Remap only resource IDs. Object IDs are already local to the VirGL
+/// context. Unknown packets must never reach the native queue.
+pub fn relocate(mut words: &mut [u32], lookup: impl Fn(u32) -> Option<u32>) -> Result<()> {
+    while !words.is_empty() {
+        let header = words[0];
+        let op = header & 255;
+        let object = (header >> 8) & 255;
+        let count = (header >> 16) as usize;
+        if count >= words.len() {
+            return Err("short VirGL packet");
+        }
+        let (packet, rest) = words.split_at_mut(count + 1);
+        let mut remap = |i: usize| -> Result<()> {
+            let id = packet.get_mut(i).ok_or("short VirGL resource field")?;
+            if *id != 0 {
+                *id = lookup(*id).ok_or("unknown VirGL resource")?;
+            }
+            Ok(())
+        };
+        match op {
+            1 => match object {
+                6 | 8 | 10 | 11 => remap(2)?,
+                9 => remap(4)?,
+                1..=5 | 7 => (),
+                _ => return Err("unsupported VirGL object"),
+            },
+            6 if count % 3 == 0 => {
+                for i in (3..=count).step_by(3) {
+                    remap(i)?;
+                }
+            }
+            8 if count == 20 => {
+                remap(15)?;
+                remap(20)?;
+            }
+            8 if count == 12 || count == 14 => (),
+            9 => remap(1)?,
+            11 if count == 0 => (),
+            11 => remap(1)?,
+            16 => {
+                remap(4)?;
+                remap(13)?;
+            }
+            17 => {
+                remap(1)?;
+                remap(6)?;
+            }
+            27 => remap(5)?,
+            0 | 2..=5 | 7 | 10 | 12..=15 | 18..=26 | 28..=33 | 36 | 38 | 39 | 46 => (),
+            _ => return Err("unsupported VirGL command"),
+        }
+        words = rest;
+    }
+    Ok(())
+}
+
+/// Resolve a transfer at the requested mip level. Each dimension clamps
+/// independently to one texel. Array and cube layers do not shrink.
+pub fn transfer_fits(
+    extent: [u32; 3],
+    last: u32,
+    volume: bool,
+    level: u32,
+    origin: [u32; 3],
+    region: [u32; 3],
+) -> bool {
+    if level > last || level >= 32 {
+        return false;
+    }
+    for i in 0..3 {
+        let n = if i < 2 || volume {
+            (extent[i] >> level).max(1)
+        } else {
+            extent[i]
+        };
+        if region[i] == 0 || origin[i] >= n || region[i] > n - origin[i] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Build complete RESOURCE_INLINE_WRITE packets, including subresources and
+/// partial rows. The kernel accepts at most 16,384 words per submission.
+pub fn upload_region(
+    id: u32,
+    level: u32,
+    [x, y, z]: [u32; 3],
+    [width, height]: [u32; 2],
+    pitch: u32,
+    texel: u32,
+    data: &[u8],
+    mut submit: impl FnMut(&[u32]) -> bool,
+) -> Result<()> {
+    const LIMIT: u32 = 48 * 1024;
+    if !(1..=16).contains(&texel)
+        || width == 0
+        || height == 0
+        || width.checked_mul(texel).is_none_or(|n| n > pitch)
+        || pitch.checked_mul(height).map(|v| v as usize) != Some(data.len())
+        || x.checked_add(width).is_none()
+        || y.checked_add(height).is_none()
+    {
+        return Err("invalid inline transfer");
+    }
+    let mut cmd = alloc::vec::Vec::new();
+    for left in (0..width).step_by((LIMIT / texel) as usize) {
+        let w = (width - left).min(LIMIT / texel);
+        let stride = w * texel;
+        for top in (0..height).step_by((LIMIT / stride) as usize) {
+            let h = (height - top).min(LIMIT / stride);
+            let len = h * stride;
+            cmd.clear();
+            cmd.extend_from_slice(&[
+                ((11 + len.div_ceil(4)) << 16) | 9,
+                id,
+                level,
+                0,
+                stride,
+                len,
+                x + left,
+                y + top,
+                z,
+                w,
+                h,
+                1,
+            ]);
+            cmd.resize(12 + len.div_ceil(4) as usize, 0u32);
+            // SAFETY: the initialized payload is at least len bytes long.
+            let dst = unsafe {
+                core::slice::from_raw_parts_mut(cmd[12..].as_mut_ptr().cast::<u8>(), len as usize)
+            };
+            for (row, line) in dst.chunks_exact_mut(stride as usize).enumerate() {
+                let src = ((top + row as u32) * pitch + left * texel) as usize;
+                line.copy_from_slice(&data[src..src + stride as usize]);
+            }
+            if !submit(&cmd) {
+                return Err("VirGL inline upload failed");
+            }
+        }
+    }
+    Ok(())
+}

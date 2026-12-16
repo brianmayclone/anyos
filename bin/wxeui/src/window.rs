@@ -1,6 +1,6 @@
 use anyos_std::ipc;
 use core::sync::atomic::Ordering;
-use libanyui_client::{self as ui, Widget};
+use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
 
 pub fn run(args: &str) {
@@ -18,20 +18,30 @@ pub fn run(args: &str) {
     }
     // The WXE owner publishes exactly one complete frame at a time.
     let surface = unsafe { &*(addr as *const Surface) };
+    let scale = surface.coordinate_scale.load(Ordering::Acquire).clamp(100, 300);
+    let lw = dpi::logical_size(width, scale).max(1);
+    let lh = dpi::logical_size(height, scale).max(1);
     let title = fields.next().unwrap_or("Windows");
     let win = ui::Window::new_with_flags(
         title,
         -1,
         -1,
-        width,
-        height,
+        lw,
+        lh,
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
-    let canvas = ui::Canvas::new(width, height);
-    canvas.set_size(width, height);
+    let canvas = ui::Canvas::new(lw, lh);
+    if scale != 100 && !canvas.set_pixel_size(width, height) {
+        surface.closed.store(1, Ordering::Release);
+        ipc::shm_unmap(shm);
+        return;
+    }
+    canvas.set_size(lw, lh);
     canvas.set_interactive(true);
     win.add(&canvas);
-    let xy = |x: i32, y: i32| (x as u16 as u32) | ((y as u32) << 16);
+    let xy = move |x: i32, y: i32| {
+        (dpi::edge(x, scale) as u16 as u32) | ((dpi::edge(y, scale) as u32) << 16)
+    };
     // EVENT_CHANGE only fires for a drag *outside* the hovered control.
     // EVENT_MOUSE_MOVE covers both paths. The native canvas has already
     // cleared its button by the time the matching mouse-up callback runs.
@@ -89,7 +99,7 @@ pub fn run(args: &str) {
         surface.push(WM_CLOSE, 0, 0);
     });
     let mut pixels = anyos_std::vec![0u32;(width*height) as usize];
-    let mut controls = crate::controls::Controls::new(shm, title);
+    let mut controls = crate::controls::Controls::new(shm, title, scale);
     let timer = ui::set_timer(10, move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();

@@ -216,12 +216,27 @@ pub fn open_folder() {
     }
 }
 
+pub fn quit() {
+    crate::ui::unsaved_dialog::before(None, || {
+        persist_session();
+        app().config.save_layout();
+        libanyui_client::quit();
+    });
+}
+
 pub fn save() {
+    save_tab(app().file_mgr.active);
+}
+
+pub fn save_tab(active: usize) {
     let s = app();
-    let active = s.file_mgr.active;
-    save_current(s);
+    if active >= s.file_mgr.count() {
+        return;
+    }
+    save_index(s, active);
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+    update_status();
     schedule_live_check(active);
 }
 
@@ -229,6 +244,7 @@ pub fn save_all() {
     let s = app();
     let count = s.file_mgr.count();
     save_all_files(s);
+    update_status();
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
     for idx in 0..count {
@@ -478,7 +494,7 @@ pub fn search_in_project() {
 pub fn about() {
     libanyui_client::MessageBox::show(
         libanyui_client::MessageBoxType::Info,
-        "anyOS Code v2.0\n\nRust-first professional IDE for anyOS\n\nSupports: Rust, ccargo, crust, anyrc\n\nFeatures:\n- Rust project and target discovery\n- Live diagnostics\n- Symbol outline\n- Codex integration\n- Native plugin foundation\n- Git integration\n- Project-wide search & replace",
+        "AnyCode Studio\n\nDevelop and debug apps for anyOS with the editor, visual designer, terminal and Git tools.",
         Some("OK"),
     );
 }
@@ -974,18 +990,25 @@ pub fn open_file(file_path: &str) {
         schedule_live_check(idx);
         return;
     }
-    let content = file_manager::read_file(file_path);
+    let Some(content) = file_manager::read_file(file_path) else {
+        s.status
+            .set_analysis_status("Could not read the selected file");
+        update_status();
+        return;
+    };
     let idx = s.file_mgr.add_file(file_path);
     s.editor_view
-        .create_editor(file_path, content.as_deref(), &s.config);
+        .create_editor(file_path, Some(&content), &s.config);
     s.file_mgr.set_active(idx);
     s.editor_view.set_active(idx);
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
     refresh_editor_diagnostics();
     refresh_inspector_for_file(file_path);
-    schedule_live_check(idx);
-    persist_session();
+    if !s.restoring_session {
+        schedule_live_check(idx);
+        persist_session();
+    }
 }
 
 fn refresh_inspector_for_file(file_path: &str) {
@@ -1938,10 +1961,8 @@ fn apply_designer_history_document(
 pub fn toggle_inspector() {
     let s = app();
     s.config.inspector_visible = !s.config.inspector_visible;
-    s.inspector_panel
-        .panel
-        .set_visible(s.config.inspector_visible);
-    s.config.save();
+    s.fit_workspace();
+    s.config.save_layout();
 }
 
 pub fn show_new_ui_form_dialog() {
@@ -2494,6 +2515,10 @@ pub fn open_active_file_to_side() {
 }
 
 pub fn close_tab(index: usize) {
+    crate::ui::unsaved_dialog::before(Some(index), move || close_confirmed(index));
+}
+
+fn close_confirmed(index: usize) {
     let s = app();
     if index >= s.file_mgr.count() {
         return;
@@ -2506,6 +2531,7 @@ pub fn close_tab(index: usize) {
             .update_tab_labels(&s.file_mgr.tab_labels(), new_active);
     } else {
         s.editor_view.update_tab_labels("", 0);
+        s.status.set_analysis_status("");
     }
     update_status();
     persist_session();
@@ -2541,13 +2567,6 @@ pub fn toggle_editor_split() {
     }
 }
 
-fn save_current(s: &mut AppState) {
-    if s.file_mgr.count() == 0 {
-        return;
-    }
-    save_index(s, s.file_mgr.active);
-}
-
 fn save_all_files(s: &mut AppState) {
     for i in 0..s.file_mgr.count() {
         if s.file_mgr.files[i].modified {
@@ -2562,18 +2581,47 @@ fn save_index(s: &mut AppState, index: usize) {
             .set_analysis_status("This viewer does not edit text content");
         return;
     }
-    let mut buf = vec![0u8; 128 * 1024];
-    let len = s.editor_view.get_editor_text(index, &mut buf);
-    if let Some(f) = s.file_mgr.files.get(index) {
-        if file_manager::write_file(&f.path, &buf[..len as usize]) {
-            s.file_mgr.mark_saved(index);
+    let Some(f) = s.file_mgr.files.get(index) else {
+        return;
+    };
+    let path = if f.is_untitled {
+        let Some(path) = libanyui_client::FileDialog::save_file(path::basename(&f.path)) else {
+            return;
+        };
+        if s.file_mgr.find_open(&path).is_some_and(|i| i != index) {
+            s.status.set_analysis_status("File is already open");
+            return;
         }
+        path
+    } else {
+        f.path.clone()
+    };
+    // get_text returns the copied length. Grow until the entire document fits.
+    let mut buf = vec![0u8; 32 * 1024];
+    let len = loop {
+        let n = s.editor_view.get_editor_text(index, &mut buf) as usize;
+        if n < buf.len() {
+            break n;
+        }
+        if buf.try_reserve_exact(buf.len()).is_err() {
+            s.status
+                .set_analysis_status("Not enough memory to save this file");
+            return;
+        }
+        buf.resize(buf.len() * 2, 0);
+    };
+    if file_manager::write_file(&path, &buf[..len]) {
+        s.file_mgr.files[index].is_untitled = false;
+        s.file_mgr.files[index].path = path;
+        s.file_mgr.mark_saved(index);
+    } else {
+        s.status.set_analysis_status("Unable to save file");
     }
 }
 
 pub fn autosave_editor(index: usize) {
     let s = app();
-    if !s.config.auto_save || index >= s.file_mgr.count() {
+    if !s.config.auto_save || index >= s.file_mgr.count() || s.file_mgr.files[index].is_untitled {
         return;
     }
     save_index(s, index);
@@ -3444,16 +3492,32 @@ fn can_use_legacy_build_fallback(s: &AppState) -> bool {
 
 pub fn update_status() {
     let s = app();
+    let editing = s.file_mgr.count() > 0;
+    s.welcome.panel.set_visible(!editing);
+    s.editor_view.tab_bar.set_visible(editing);
+    s.tools.set_visible(s.current_project.is_none());
+    s.sidebar
+        .explorer_panel
+        .set_visible(s.current_project.is_some());
+    if !editing {
+        s.welcome
+            .set_workspace(s.current_project.as_ref().map(|p| p.root.as_str()));
+    }
     if let Some(f) = s.file_mgr.active_file() {
         let filename = path::basename(&f.path);
         s.status.set_filename(filename);
         let lang = language::language_for_filename(filename);
         s.status.set_language(lang.id.display_name());
-        s.editor_view.set_breadcrumb(&f.path);
+        let path = s
+            .current_project
+            .as_ref()
+            .and_then(|project| f.path.strip_prefix(project.root.as_str()))
+            .unwrap_or(&f.path);
+        s.editor_view.set_breadcrumb(path);
     } else {
-        s.status.set_filename("No file open");
+        s.status.set_filename("AnyCode Studio");
         s.status.set_language("Plain Text");
-        s.editor_view.set_breadcrumb("No file open");
+        s.editor_view.set_breadcrumb("");
     }
     s.status.set_branch(&s.git_state.branch);
     s.status
@@ -3485,21 +3549,27 @@ pub fn update_action_state() {
     let can_step_debug = debug_stopped;
     let can_stop_debug = process_running || debug_active;
 
-    set_enabled(s.toolbar_save_id, has_files);
-    set_enabled(s.toolbar_save_all_id, has_files);
-    set_enabled(s.toolbar_build_id, has_build && !process_running);
-    set_enabled(
-        s.toolbar_run_config_button_id,
-        has_project && !process_running,
-    );
-    set_enabled(s.run_config_dropdown_id, has_project && !process_running);
-    set_enabled(s.debug_profile_dropdown_id, has_project && !process_running);
-    set_enabled(s.toolbar_run_id, has_run && !process_running);
-    set_enabled(s.toolbar_debug_id, has_run && !process_running);
-    set_enabled(s.toolbar_debug_continue_id, can_continue_debug);
-    set_enabled(s.toolbar_debug_pause_id, can_pause_debug);
-    set_enabled(s.toolbar_debug_step_id, can_step_debug);
-    set_enabled(s.toolbar_stop_id, can_stop_debug);
+    s.fit_workspace();
+    s.toolbar.btn_save.set_enabled(has_files);
+    s.toolbar.btn_save_all.set_enabled(has_files);
+    s.toolbar
+        .btn_build
+        .set_enabled(has_build && !process_running);
+    s.toolbar
+        .btn_run_config
+        .set_enabled(has_project && !process_running);
+    s.toolbar
+        .run_config
+        .set_enabled(has_project && !process_running);
+    s.toolbar
+        .debug_profile
+        .set_enabled(has_project && !process_running);
+    s.toolbar.btn_run.set_enabled(has_run && !process_running);
+    s.toolbar.btn_debug.set_enabled(has_run && !process_running);
+    s.toolbar.btn_debug_continue.set_enabled(can_continue_debug);
+    s.toolbar.btn_debug_pause.set_enabled(can_pause_debug);
+    s.toolbar.btn_debug_step.set_enabled(can_step_debug);
+    s.toolbar.btn_stop.set_enabled(can_stop_debug);
 
     s.run_panel
         .btn_build
@@ -3515,10 +3585,6 @@ pub fn update_action_state() {
     s.run_panel.btn_pause.set_enabled(can_pause_debug);
     s.run_panel.btn_step_over.set_enabled(can_step_debug);
     s.run_panel.btn_stop.set_enabled(can_stop_debug);
-}
-
-fn set_enabled(id: u32, enabled: bool) {
-    libanyui_client::Control::from_id(id).set_enabled(enabled);
 }
 
 fn is_valid_project_name(name: &str) -> bool {
@@ -3672,7 +3738,7 @@ pub fn set_build_configuration(config: project::BuildConfiguration) {
 
 pub fn refresh_run_config_selector() {
     let s = app();
-    let dropdown = libanyui_client::Control::from_id(s.run_config_dropdown_id);
+    let dropdown = &s.toolbar.run_config;
     if s.current_project.is_none() {
         dropdown.set_text("No project open");
         dropdown.set_state(0);
@@ -3726,6 +3792,13 @@ pub fn rebuild_symbol_index() {
 }
 
 pub fn open_workspace(folder: &str, should_restore_session: bool) {
+    let folder = String::from(folder);
+    crate::ui::unsaved_dialog::before(None, move || {
+        open_confirmed(&folder, should_restore_session)
+    });
+}
+
+fn open_confirmed(folder: &str, should_restore_session: bool) {
     let s = app();
     reset_workspace_views();
     let proj = project::Project::open(folder);
@@ -3743,8 +3816,11 @@ pub fn open_workspace(folder: &str, should_restore_session: bool) {
     s.run_panel.update_debug_session(&s.debug_session);
     s.sidebar.populate_project(&proj, &s.task_mgr);
     s.status.set_project_type(&project_context);
+    libanyui_client::Window::from_id(s.window)
+        .set_title(&format!("{}  —  AnyCode Studio", proj.name));
 
     s.status.set_branch("");
+    s.output.set_expanded(false);
     s.output.start_shell(&workspace_root);
 
     s.solution = Some(solution);
@@ -3772,7 +3848,7 @@ pub fn open_workspace(folder: &str, should_restore_session: bool) {
         .set_analysis_status(&format!("Symbol index: {} symbols", indexed_symbols));
     s.config.last_project = workspace_root.clone();
     s.config.push_recent_project(&workspace_root);
-    s.config.save();
+    s.config.save_workspace();
     update_status();
     auto_restore_node_packages_on_open();
 
@@ -3796,6 +3872,9 @@ pub fn restore_session() {
         return;
     }
 
+    // Restoring N tabs must not overwrite the saved workspace N times
+    // with an incomplete file list or start N external analysis processes.
+    s.restoring_session = true;
     let files = s.config.session_files.clone();
     let active_file = s.config.session_active_file.clone();
     for file in files {
@@ -3813,11 +3892,18 @@ pub fn restore_session() {
                 .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
         }
     }
+    s.restoring_session = false;
+    if s.file_mgr.count() > 0 {
+        schedule_live_check(s.file_mgr.active);
+    }
     update_status();
 }
 
 pub fn persist_session() {
     let s = app();
+    if s.restoring_session {
+        return;
+    }
     s.config.session_project = s
         .current_project
         .as_ref()
@@ -3834,7 +3920,7 @@ pub fn persist_session() {
         .active_file()
         .map(|f| f.path.clone())
         .unwrap_or_else(String::new);
-    s.config.save();
+    s.config.save_workspace();
 }
 
 fn ensure_split_visible() {
@@ -3864,7 +3950,7 @@ fn reset_workspace_views() {
         s.file_mgr.remove(s.file_mgr.count() - 1);
     }
     s.editor_view.update_tab_labels("", 0);
-    s.editor_view.set_breadcrumb("No file open");
+    s.editor_view.set_breadcrumb("");
 
     while s.side_file_mgr.count() > 0 {
         s.side_editor_view

@@ -190,6 +190,7 @@ struct AnyuiLib {
     canvas_get_buffer: extern "C" fn(u32) -> *mut u32,
     canvas_get_stride: extern "C" fn(u32) -> u32,
     canvas_get_height: extern "C" fn(u32) -> u32,
+    canvas_set_pixel_size: Option<extern "C" fn(u32, u32, u32) -> u32>,
     // Canvas extensions
     canvas_set_interactive: extern "C" fn(u32, u32),
     canvas_get_mouse: extern "C" fn(u32, *mut i32, *mut i32, *mut u32),
@@ -526,6 +527,7 @@ pub fn init() -> bool {
             canvas_get_buffer: resolve(&handle, "anyui_canvas_get_buffer"),
             canvas_get_stride: resolve(&handle, "anyui_canvas_get_stride"),
             canvas_get_height: resolve(&handle, "anyui_canvas_get_height"),
+            canvas_set_pixel_size: resolve_optional(&handle, "anyui_canvas_set_pixel_size"),
             // Canvas extensions
             canvas_set_interactive: resolve(&handle, "anyui_canvas_set_interactive"),
             canvas_get_mouse: resolve(&handle, "anyui_canvas_get_mouse"),
@@ -1613,7 +1615,13 @@ pub fn set_timer(interval_ms: u32, mut f: impl FnMut() + 'static) -> u32 {
     let (thunk, ud) = events::register(move |_id, _event_type| {
         f();
     });
-    (lib().set_timer_fn)(interval_ms, thunk, ud)
+    set_timer_raw(interval_ms, thunk, ud)
+}
+
+/// Register a callback directly. Useful for short-lived animations which
+/// repeatedly start and stop without allocating a new closure each time.
+pub fn set_timer_raw(interval_ms: u32, cb: Callback, userdata: u64) -> u32 {
+    (lib().set_timer_fn)(interval_ms, cb, userdata)
 }
 
 /// Remove a previously registered timer. No-op if the ID is invalid.

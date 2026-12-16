@@ -12,10 +12,6 @@ if(ANYOS_ARCH STREQUAL "arm64")
   return()
 endif()
 
-# C_TOOLCHAIN_DEPS is unused after 32-bit removal; kept empty for callers
-# that still reference the variable.
-set(C_TOOLCHAIN_DEPS "")
-
 # ============================================================
 # 64-bit C Library (libc64 — uses clang, no cross-compiler needed)
 # ============================================================
@@ -50,6 +46,23 @@ if(WIN32)
 else()
   set(CLANG_ENV "")
 endif()
+
+# LXE's user launcher is a Linux ELF. It runs before the requested program
+# and must not depend on either the native libc or a guest package.
+set(LXE_USER_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/local/bin")
+set(LXE_USER_ELF "${LXE_USER_DIR}/lxe-user")
+add_custom_command(
+  OUTPUT "${LXE_USER_ELF}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}" "${SYSROOT_DIR}/System/var/lxe/rootfs/home"
+  COMMAND ${CLANG_ENV} ${CLANG_EXECUTABLE}
+    --target=x86_64-linux-gnu -Oz -Wall -Wextra -ffreestanding
+    -fno-stack-protector -fno-pie -nostdlib -static -fuse-ld=lld -Wl,-s
+    -o "${LXE_USER_ELF}" "${CMAKE_SOURCE_DIR}/bin/lxe/linux/user.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/bin/lxe/linux/user.c"
+  COMMENT "Building unprivileged Linux launcher for LXE"
+  VERBATIM
+)
+set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}")
 
 set(LIBC64_DIR "${CMAKE_SOURCE_DIR}/libs/libc64")
 set(LIBC64_A "${LIBC64_DIR}/libc64.a")

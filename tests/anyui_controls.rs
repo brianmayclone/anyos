@@ -3,6 +3,8 @@
 //! because the anyOS DLL table and compositor are absent on the host.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../libs/libanyui/src/dpi.rs"]
+mod dpi;
 #[path = "../libs/libanyui/src/controls/button.rs"]
 mod button;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]
@@ -73,12 +75,9 @@ mod draw {
         }
     }
     pub fn scale_bounds(ax: i32, ay: i32, x: i32, y: i32, w: u32, h: u32) -> Bounds {
-        Bounds {
-            x: theme::scale_i32(ax + x),
-            y: theme::scale_i32(ay + y),
-            w: theme::scale(w),
-            h: theme::scale(h),
-        }
+        let (x, w) = crate::dpi::span(ax + x, w, theme::scale_factor());
+        let (y, h) = crate::dpi::span(ay + y, h, theme::scale_factor());
+        Bounds { x, y, w, h }
     }
     pub fn scale_font(n: u16) -> u16 {
         theme::scale(n as u32) as u16

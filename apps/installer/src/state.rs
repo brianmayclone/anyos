@@ -1,18 +1,20 @@
 //! Shared installer state: global app struct, atomic worker flags.
 
+use crate::target::DiskEntry;
 use anyos_std::{String, Vec};
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use libanyui_client as ui;
 
 // ── Worker thread atomics ──────────────────────────────────────────────────
 
+pub static COPIED_FILES: AtomicU32 = AtomicU32::new(0);
 pub static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub static WORKER_DONE: AtomicBool = AtomicBool::new(false);
 pub static WORKER_ERROR: AtomicBool = AtomicBool::new(false);
 pub static WORKER_PROGRESS: AtomicU32 = AtomicU32::new(0);
-pub static INSTALL_DISK_ID: AtomicU32 = AtomicU32::new(u32::MAX);
-pub static INSTALL_MODE: AtomicU32 = AtomicU32::new(0); // 0=whole disk, 1=existing partition
-pub static INSTALL_OPERATION: AtomicU32 = AtomicU32::new(0); // 0=fresh install, 1=upgrade
+// Published once by the UI before the worker starts. The worker rechecks
+// the full device identity and layout before performing the first write.
+pub static mut REVIEWED_TARGET: Option<DiskEntry> = None;
 
 /// System-filesystem layout chosen by the user on Page 2.
 ///
@@ -30,19 +32,44 @@ pub const SYSTEM_FS_COREFS: u32 = 1;
 /// Only read when `SYSTEM_FS == SYSTEM_FS_COREFS`.  Default: 128 MiB.
 pub static SYSTEM_FS_COREFS_SIZE_MIB: AtomicU32 = AtomicU32::new(128);
 
-// Marshal IDs for cross-thread UI updates
-pub static mut PROGRESS_BAR_ID: u32 = 0;
-pub static mut STATUS_LABEL_ID: u32 = 0;
+// Only the phase label is marshaled. The main thread owns progress,
+// final state, navigation and window lifetime.
 pub static mut PHASE_LABEL_ID: u32 = 0;
-pub static mut BTN_REBOOT_ID: u32 = 0;
-
-// Installation start time (for elapsed display)
 pub static INSTALL_START_MS: AtomicU32 = AtomicU32::new(0);
 
-// Install log: worker appends lines, UI reads via marshal
-pub static LOG_SEQ: AtomicU32 = AtomicU32::new(0);
-pub static LOG_LINE_LEN: AtomicU32 = AtomicU32::new(0);
-pub static mut LOG_LINE_BUF: [u8; 512] = [0u8; 512];
+// One worker appends complete lines. The UI only reads the published prefix.
+// The complete log is also streamed to disk after the target is mounted.
+static LOG: [AtomicU8; 65536] = [const { AtomicU8::new(0) }; 65536];
+static LOG_LEN: AtomicU32 = AtomicU32::new(0);
+
+pub fn append_log(line: &str) {
+    let start = LOG_LEN.load(Ordering::Relaxed) as usize;
+    let end = start + line.len();
+    if end >= LOG.len() {
+        return;
+    }
+    for (byte, ch) in LOG[start..end].iter().zip(line.bytes()) {
+        byte.store(ch, Ordering::Relaxed);
+    }
+    LOG[end].store(b'\n', Ordering::Relaxed);
+    LOG_LEN.store((end + 1) as u32, Ordering::Release);
+}
+
+pub fn read_log(text: &mut String) -> bool {
+    let end = LOG_LEN.load(Ordering::Acquire) as usize;
+    if end <= text.len() {
+        return false;
+    }
+    let bytes: Vec<_> = LOG[text.len()..end]
+        .iter()
+        .map(|b| b.load(Ordering::Relaxed))
+        .collect();
+    if let Ok(chunk) = core::str::from_utf8(&bytes) {
+        text.push_str(chunk);
+        return true;
+    }
+    false
+}
 
 // Password chosen on the password page (worker reads after install starts)
 pub static mut ROOT_PASSWORD: [u8; 128] = [0u8; 128];
@@ -52,71 +79,72 @@ pub static ROOT_PASSWORD_LEN: AtomicU32 = AtomicU32::new(0);
 
 pub const SECTOR_SIZE: u32 = 512;
 pub const PARTITION_START: u32 = 128;
-pub const FAT_OFFSET: u32 = 32;
-pub const SPC: u32 = 8;
-pub const SPC_SHIFT: u8 = 3;
 pub const FS_TYPE_EXFAT: u32 = 7;
 
 /// MBR partition-type byte for CoreFS volumes (matches
 /// `kernel/src/fs/partition.rs:115`).
 pub const FS_TYPE_COREFS: u32 = 0xCF;
 
-pub const WIN_W: u32 = 780;
-pub const WIN_H: u32 = 520;
+pub const WIN_W: u32 = 760;
+pub const WIN_H: u32 = 494;
+pub const SIDE: u32 = 198;
+pub const BODY: u32 = WIN_W - SIDE;
+pub const INSET: i32 = 36;
+pub const INNER: u32 = BODY - 2 * INSET as u32;
+pub const ROWS: usize = 3;
 
-pub const ACCENT: u32 = 0xFF007AFF;
-
-// ── Disk entry ─────────────────────────────────────────────────────────────
-
-pub struct DiskEntry {
-    pub device_id: u8,
-    pub disk_id: u8,
-    pub partition_index: Option<u8>,
-    pub size_sectors: u64,
-    pub partition_count: u32,
-    pub label: String,
-    pub part_type_id: u8,
-    pub existing_os: Option<String>,
-    pub upgrade_candidate: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Welcome,
+    License,
+    Destination,
+    Account,
+    Review,
+    Install,
 }
 
-// ── App state singleton ────────────────────────────────────────────────────
+pub struct Row {
+    pub card: ui::Card,
+    pub name: ui::Label,
+    pub detail: ui::Label,
+    pub size: ui::Label,
+    pub mark: ui::ImageView,
+}
 
 pub struct InstallerApp {
     pub win: ui::Window,
-    // Pages: 0=Welcome, 1=License, 2=Select Disk, 3=Password, 4=Installing/Done
-    pub page0: ui::View,
-    pub page1: ui::View,
-    pub page2: ui::View,
-    pub page3: ui::View,
-    pub page4: ui::View,
-    // Page 2 (disk selection)
-    pub disk_grid: ui::DataGrid,
-    pub disk_container_id: u32,
-    pub disk_card_ids: Vec<u32>,
-    // Page 3 (password)
+    pub pages: [ui::View; 6],
+    pub steps: Vec<(ui::ImageView, ui::Label, ui::ImageView)>,
+    pub rows: Vec<Row>,
+    pub prev: ui::Button,
+    pub more: ui::Button,
+    pub page_offset: usize,
+    pub position: ui::Label,
+    pub disk_hint: ui::Label,
+    pub corefs: ui::Checkbox,
     pub pw_field1: ui::TextField,
     pub pw_field2: ui::TextField,
     pub pw_error_label: ui::Label,
-    // Page 4 (progress + completion)
+    pub review_title: ui::Label,
+    pub review_name: ui::Label,
+    pub review_detail: ui::Label,
+    pub review_action: ui::Label,
+    pub review_hint: ui::Label,
+    pub confirm: ui::Checkbox,
     pub progress_bar: ui::ProgressBar,
     pub phase_label: ui::Label,
     pub status_label: ui::Label,
-    pub btn_reboot: ui::Button,
-    pub progress_card_id: u32,
-    pub complete_label_id: u32,
-    pub complete_sub_id: u32,
-    // Bottom bar buttons
-    pub btn_back_id: u32,
-    pub btn_next_id: u32,
-    // State
+    pub install_title: ui::Label,
+    pub install_icon: ui::ImageView,
+    pub install_detail: ui::Label,
+    pub back: ui::Button,
+    pub next: ui::Button,
+    pub show_log: ui::Button,
     pub disks: Vec<DiskEntry>,
     pub selected_disk: Option<usize>,
-    pub current_step: u32,
+    pub page: Page,
     pub timer_id: u32,
-    pub last_log_seq: u32,
     pub license_accepted: bool,
-    // Install log (full text, shown in log window)
     pub log_text: String,
     pub log_win: Option<ui::Window>,
     pub log_textarea: Option<ui::TextArea>,

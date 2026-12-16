@@ -185,6 +185,7 @@ fn hgsmi_checksum_two(a: &[u8], b: &[u8]) -> u32 {
 pub struct VBoxVgaGpu {
     fb_phys: u32,
     vram_size: u32,
+    supported: alloc::vec::Vec<(u32, u32)>,
     width: u32,
     height: u32,
     pitch: u32,
@@ -363,7 +364,17 @@ impl GpuDriver for VBoxVgaGpu {
         }
     }
 
+    fn supported_modes(&self) -> &[(u32, u32)] {
+        &self.supported
+    }
+
     fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)> {
+        // The HGSMI command heap at the end of VRAM is not pixel storage.
+        if bpp != 32 || !(8..=4096).contains(&width) || width % 8 != 0
+            || !(1..=4096).contains(&height) || width * height * 4 > self.hgsmi_heap_offset
+        {
+            return None;
+        }
         // Disable VBE
         dispi_write(VBE_DISPI_INDEX_ENABLE, 0);
 
@@ -391,7 +402,8 @@ impl GpuDriver for VBoxVgaGpu {
         self.width = actual_w;
         self.height = actual_h;
         self.pitch = pitch;
-        self.double_buffered = actual_virt_h >= actual_h * 2;
+        self.double_buffered = actual_virt_h >= actual_h * 2
+            && actual_h * pitch <= self.hgsmi_heap_offset / 2;
         self.front_page = 0;
 
         dispi_write(VBE_DISPI_INDEX_Y_OFFSET, 0);
@@ -833,6 +845,7 @@ pub fn init_and_register(pci_dev: &PciDevice) {
     let mut gpu = VBoxVgaGpu {
         fb_phys,
         vram_size,
+        supported: super::virtual_modes_in(heap_offset),
         width,
         height,
         pitch,

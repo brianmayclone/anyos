@@ -5,6 +5,9 @@ use anyos_std::{args, println, process, sys, vec, String};
 
 anyos_std::entry!(main);
 
+// SYS_DISK_LIST picks the extended record when every device fits.
+const DISK_RECORD: usize = 64;
+const DISK_TABLE: usize = 256 * DISK_RECORD;
 const SECTOR_SIZE: u32 = 512;
 const BYTES_PER_SECTOR_SHIFT: u8 = 9;
 const SECTORS_PER_CLUSTER_SHIFT: u8 = 3;
@@ -195,15 +198,15 @@ fn resolve_device_arg(value: &str) -> Option<u32> {
 fn resolve_device_path(path: &str) -> Option<u32> {
     let name = path.strip_prefix("/dev/").unwrap_or(path);
     let (disk_id, partition) = parse_storage_name(name)?;
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; DISK_TABLE];
     let count = sys::disk_list(&mut buf);
     if count == u32::MAX {
         return None;
     }
     let wanted_part = partition.unwrap_or(0xFF);
-    let n = (count as usize).min(buf.len() / 32);
+    let n = (count as usize).min(buf.len() / DISK_RECORD);
     for idx in 0..n {
-        let base = idx * 32;
+        let base = idx * DISK_RECORD;
         if buf[base + 1] == disk_id && buf[base + 2] == wanted_part {
             return Some(buf[base] as u32);
         }
@@ -246,14 +249,14 @@ fn parse_storage_name(name: &str) -> Option<(u8, Option<u8>)> {
 }
 
 fn device_size_sectors(device_id: u32) -> Result<u64, &'static str> {
-    let mut buf = [0u8; 4096];
+    let mut buf = [0u8; DISK_TABLE];
     let count = sys::disk_list(&mut buf);
     if count == u32::MAX {
         return Err("disk_list fehlgeschlagen");
     }
-    let n = (count as usize).min(buf.len() / 32);
+    let n = (count as usize).min(buf.len() / DISK_RECORD);
     for idx in 0..n {
-        let base = idx * 32;
+        let base = idx * DISK_RECORD;
         if buf[base] as u32 == device_id {
             return Ok(read_le64(&buf, base + 16));
         }
@@ -271,12 +274,9 @@ fn compute_layout(fs_sectors: u64) -> Result<Layout, &'static str> {
 
     let sectors = fs_sectors as u32;
     let est_clusters = sectors.saturating_sub(FAT_OFFSET) / SECTORS_PER_CLUSTER;
-    let mut fat_length = div_ceil((est_clusters + 2) * 4, SECTOR_SIZE);
-    let mut cluster_heap_offset = FAT_OFFSET + fat_length;
-    let mut cluster_count = sectors.saturating_sub(cluster_heap_offset) / SECTORS_PER_CLUSTER;
-    fat_length = div_ceil((cluster_count + 2) * 4, SECTOR_SIZE);
-    cluster_heap_offset = FAT_OFFSET + fat_length;
-    cluster_count = sectors.saturating_sub(cluster_heap_offset) / SECTORS_PER_CLUSTER;
+    let fat_length = div_ceil((est_clusters + 2) * 4, SECTOR_SIZE);
+    let cluster_heap_offset = FAT_OFFSET + fat_length;
+    let cluster_count = sectors.saturating_sub(cluster_heap_offset) / SECTORS_PER_CLUSTER;
 
     if cluster_count < EXFAT_MIN_CLUSTERS {
         return Err("Volume hat zu wenige Cluster");
@@ -312,31 +312,33 @@ fn zero_reserved_area(device_id: u32) -> Result<(), &'static str> {
 }
 
 fn write_fat(device_id: u32, layout: &Layout) -> Result<(), &'static str> {
-    let entries_per_sector = SECTOR_SIZE as usize / 4;
-    let mut sector = [0u8; SECTOR_SIZE as usize];
-    for s in 0..layout.fat_length {
-        sector.fill(0);
-        let first_entry = s as usize * entries_per_sector;
-        for i in 0..entries_per_sector {
-            let entry = (first_entry + i) as u32;
-            let value = fat_entry_value(entry, layout);
-            if value != 0 {
-                write_le32(&mut sector, i * 4, value);
-            }
+    // Clear the complete FAT, including any previous filesystem contents.
+    // 64 KiB fits the ATA and AHCI paths and avoids a flush per 512 bytes.
+    const BATCH: u32 = 128;
+    let mut buffer = vec![0u8; (BATCH * SECTOR_SIZE) as usize];
+    let mut start = 0;
+    while start < layout.fat_length {
+        let n = BATCH.min(layout.fat_length - start);
+        let batch = &mut buffer[..(n * SECTOR_SIZE) as usize];
+        batch.fill(0);
+        let first = start * (SECTOR_SIZE / 4);
+        let last = ((start + n) * (SECTOR_SIZE / 4)).min(layout.root_cluster + 1);
+        for entry in first..last {
+            let value = if entry == 0 {
+                EXFAT_MEDIA
+            } else if entry >= layout.bitmap_cluster && entry + 1 < layout.upcase_cluster {
+                entry + 1
+            } else {
+                EXFAT_EOC
+            };
+            write_le32(batch, ((entry - first) * 4) as usize, value);
         }
-        write_sector(device_id, (FAT_OFFSET + s) as u64, &sector)?;
+        if sys::disk_write(device_id, (FAT_OFFSET + start) as u64, n, batch) != n {
+            return Err("FAT konnte nicht geschrieben werden");
+        }
+        start += n;
     }
     Ok(())
-}
-
-fn fat_entry_value(entry: u32, layout: &Layout) -> u32 {
-    if entry == 0 {
-        EXFAT_MEDIA
-    } else if entry == 1 || entry == layout.upcase_cluster || entry == layout.root_cluster {
-        EXFAT_EOC
-    } else {
-        0
-    }
 }
 
 fn write_bitmap(device_id: u32, layout: &Layout) -> Result<(), &'static str> {

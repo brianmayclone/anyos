@@ -76,45 +76,6 @@ pub(crate) fn read_file_bounded(path: &str, max_size: usize) -> Option<Vec<u8>> 
     }
 }
 
-/// Format a wallpaper preference entry: "UID:PATH\n"
-/// Returns (buffer, length).
-fn format_wallpaper_entry(uid: u32, path: &[u8]) -> ([u8; 160], usize) {
-    let mut buf = [0u8; 160];
-    let mut pos = 0;
-
-    // Write UID digits
-    if uid == 0 {
-        buf[pos] = b'0';
-        pos += 1;
-    } else {
-        let mut digits = [0u8; 10];
-        let mut d = 0;
-        let mut n = uid;
-        while n > 0 {
-            digits[d] = b'0' + (n % 10) as u8;
-            d += 1;
-            n /= 10;
-        }
-        while d > 0 {
-            d -= 1;
-            buf[pos] = digits[d];
-            pos += 1;
-        }
-    }
-
-    buf[pos] = b':';
-    pos += 1;
-
-    let plen = path.len().min(buf.len() - pos - 1);
-    buf[pos..pos + plen].copy_from_slice(&path[..plen]);
-    pos += plen;
-
-    buf[pos] = b'\n';
-    pos += 1;
-
-    (buf, pos)
-}
-
 fn scale_logo_rgba(src: &[u32], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u32> {
     if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
         return Vec::new();
@@ -219,6 +180,7 @@ pub struct Desktop {
     pub(crate) app_subs: Vec<(u32, AppIpcTarget)>,
     /// Deferred wallpaper reload after resolution change.
     pub(crate) wallpaper_pending: bool,
+    pub(crate) wallpaper_to_save: Option<alloc::string::String>,
     /// Tray icon events for windowless apps.
     pub(crate) tray_ipc_events: Vec<(Option<AppIpcTarget>, [u32; 5])>,
     /// Current wallpaper path (for reload on resolution change).
@@ -246,6 +208,9 @@ pub struct Desktop {
     /// Set by the system menu, consumed by the management loop.
     pub(crate) shutdown_mode: u8,
 
+    /// Keep the originals for live rescaling without I/O on the render lock.
+    logo_sources: [Vec<u32>; 2],
+    logo_source_size: (u32, u32),
     /// Menu logo (white variant for dark mode, ARGB pixels).
     pub(crate) logo_white: Vec<u32>,
     /// Menu logo (black variant for light mode, ARGB pixels).
@@ -354,6 +319,7 @@ impl Desktop {
             has_hw_cursor: anyos_std::ui::window::gpu_has_hw_cursor(),
             app_subs: Vec::with_capacity(16),
             wallpaper_pending: false,
+            wallpaper_to_save: None,
             tray_ipc_events: Vec::new(),
             wallpaper_path: [0u8; 128],
             wallpaper_path_len: 0,
@@ -366,6 +332,8 @@ impl Desktop {
             frame_ack_queue: Vec::new(),
             logout_requested: false,
             shutdown_mode: 0,
+            logo_sources: [Vec::new(), Vec::new()],
+            logo_source_size: (0, 0),
             logo_white: Vec::new(),
             logo_black: Vec::new(),
             logo_w: 0,
@@ -525,6 +493,7 @@ impl Desktop {
         anyos_std::println!("compositor: load_menu_logos begin");
         self.load_one_logo("/System/media/menulogo_white.png", true);
         self.load_one_logo("/System/media/menulogo_black.png", false);
+        self.rescale_menu_logos();
         anyos_std::println!("compositor: load_menu_logos done");
     }
 
@@ -591,214 +560,53 @@ impl Desktop {
             return;
         }
 
-        // Scale to fit menubar (14px height — compact, like macOS Apple logo)
-        let target_h: u32 = 14;
-        let target_w = (src_w * target_h + src_h / 2) / src_h.max(1);
-        if target_w == 0 {
+        if self.logo_source_size != (0, 0) && self.logo_source_size != (src_w, src_h) {
             return;
         }
+        self.logo_source_size = (src_w, src_h);
+        self.logo_sources[is_white as usize] = pixels;
+    }
 
-        // Use a local scaler for the tiny menubar logos to keep this path
-        // deterministic and avoid depending on the general image scaler for a
-        // very small fixed-size asset.
-        anyos_std::println!(
-            "compositor: load_logo scale '{}' -> {}x{}",
-            path,
-            target_w,
-            target_h
-        );
-        let scaled = scale_logo_rgba(&pixels, src_w, src_h, target_w, target_h);
-        if scaled.len() != (target_w * target_h) as usize {
+    fn rescale_menu_logos(&mut self) {
+        let (w, h) = self.logo_source_size;
+        if h == 0 || self.logo_h == scale(14) {
             return;
         }
-
-        if is_white {
-            self.logo_white = scaled;
-        } else {
-            self.logo_black = scaled;
-        }
-        self.logo_w = target_w;
-        self.logo_h = target_h;
-
-        anyos_std::println!(
-            "compositor: loaded menu logo '{}' ({}x{} → {}x{})",
-            path,
-            src_w,
-            src_h,
-            target_w,
-            target_h
-        );
+        self.logo_h = scale(14);
+        self.logo_w = ((w * self.logo_h + h / 2) / h).max(1);
+        let resize = |pixels: &[u32]| {
+            if pixels.is_empty() {
+                Vec::new()
+            } else {
+                scale_logo_rgba(pixels, w, h, self.logo_w, self.logo_h)
+            }
+        };
+        self.logo_black = resize(&self.logo_sources[0]);
+        self.logo_white = resize(&self.logo_sources[1]);
     }
 
     // ── Wallpaper ──────────────────────────────────────────────────────
 
-    /// Load wallpaper from per-user preferences file.
+    /// The pre-login desktop uses a neutral default. Resolve user settings
+    /// after authentication, outside the render lock.
     fn load_user_wallpaper(&mut self) {
-        use anyos_std::fs;
-        use anyos_std::process;
-
-        let uid = process::getuid() as u32;
-        let mut path_found = false;
-
-        let fd = fs::open("/System/users/wallpapers", 0);
-        if fd != u32::MAX {
-            let mut buf = [0u8; 512];
-            let n = fs::read(fd, &mut buf) as usize;
-            fs::close(fd);
-
-            let data = &buf[..n];
-            let mut pos = 0;
-            while pos < data.len() {
-                let line_end = data[pos..]
-                    .iter()
-                    .position(|&b| b == b'\n')
-                    .map(|p| pos + p)
-                    .unwrap_or(data.len());
-                let line = &data[pos..line_end];
-                pos = line_end + 1;
-
-                if let Some(colon) = line.iter().position(|&b| b == b':') {
-                    let uid_str = &line[..colon];
-                    let mut parsed_uid: u32 = 0;
-                    let mut valid = uid_str.len() > 0;
-                    for &b in uid_str {
-                        if b >= b'0' && b <= b'9' {
-                            parsed_uid = parsed_uid * 10 + (b - b'0') as u32;
-                        } else {
-                            valid = false;
-                            break;
-                        }
-                    }
-                    if valid && parsed_uid == uid {
-                        let path_bytes = &line[colon + 1..];
-                        let len = path_bytes.len().min(127);
-                        self.wallpaper_path[..len].copy_from_slice(&path_bytes[..len]);
-                        self.wallpaper_path_len = len;
-                        path_found = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if path_found {
-            let mut tmp = [0u8; 128];
-            let len = self.wallpaper_path_len;
-            tmp[..len].copy_from_slice(&self.wallpaper_path[..len]);
-            if let Ok(path) = core::str::from_utf8(&tmp[..len]) {
-                if self.load_wallpaper(path) {
-                    return;
-                }
-            }
-        }
-
-        let default_path = b"/media/wallpapers/bridge.png";
-        self.wallpaper_path[..default_path.len()].copy_from_slice(default_path);
-        self.wallpaper_path_len = default_path.len();
-        if !self.load_wallpaper("/media/wallpapers/bridge.png") {
-            self.draw_gradient_background();
-        }
+        self.apply_wallpaper("/media/wallpapers/bridge.png");
     }
 
-    /// Save the current wallpaper path to the per-user preferences file.
-    fn save_user_wallpaper(&self) {
-        use anyos_std::fs;
-        use anyos_std::process;
-
-        if self.wallpaper_path_len == 0 {
-            return;
-        }
-
-        let uid = process::getuid() as u32;
-        let wp_path = &self.wallpaper_path[..self.wallpaper_path_len];
-
-        // Read existing file to preserve other users' entries
-        let mut existing = [0u8; 512];
-        let mut existing_len = 0usize;
-        let fd = fs::open("/System/users/wallpapers", 0);
-        if fd != u32::MAX {
-            let n = fs::read(fd, &mut existing);
-            if (n as i32) > 0 {
-                existing_len = n as usize;
+    pub(crate) fn apply_wallpaper(&mut self, path: &str) {
+        let path = if path.len() < self.wallpaper_path.len() && path.starts_with('/')
+            && self.load_wallpaper(path) {
+            path
+        } else {
+            let default = "/media/wallpapers/bridge.png";
+            if !self.load_wallpaper(default) {
+                self.draw_gradient_background();
             }
-            fs::close(fd);
-        }
-
-        // Build new file content: keep lines for other UIDs, replace/add ours
-        let mut out = [0u8; 512];
-        let mut out_pos = 0usize;
-        let mut replaced = false;
-
-        if existing_len > 0 {
-            let data = &existing[..existing_len];
-            let mut pos = 0;
-            while pos < data.len() {
-                let line_end = data[pos..]
-                    .iter()
-                    .position(|&b| b == b'\n')
-                    .map(|p| pos + p)
-                    .unwrap_or(data.len());
-                let line = &data[pos..line_end];
-                pos = line_end + 1;
-
-                if line.is_empty() {
-                    continue;
-                }
-
-                // Check if this line is for our UID
-                let is_our_uid = if let Some(colon) = line.iter().position(|&b| b == b':') {
-                    let uid_str = &line[..colon];
-                    let mut parsed_uid: u32 = 0;
-                    let mut valid = !uid_str.is_empty();
-                    for &b in uid_str {
-                        if b >= b'0' && b <= b'9' {
-                            parsed_uid = parsed_uid * 10 + (b - b'0') as u32;
-                        } else {
-                            valid = false;
-                            break;
-                        }
-                    }
-                    valid && parsed_uid == uid
-                } else {
-                    false
-                };
-
-                if is_our_uid {
-                    // Replace with our new entry
-                    let (entry, elen) = format_wallpaper_entry(uid, wp_path);
-                    let elen = elen.min(out.len() - out_pos);
-                    out[out_pos..out_pos + elen].copy_from_slice(&entry[..elen]);
-                    out_pos += elen;
-                    replaced = true;
-                } else {
-                    // Keep other user's line
-                    let llen = line.len().min(out.len() - out_pos - 1);
-                    out[out_pos..out_pos + llen].copy_from_slice(&line[..llen]);
-                    out_pos += llen;
-                    if out_pos < out.len() {
-                        out[out_pos] = b'\n';
-                        out_pos += 1;
-                    }
-                }
-            }
-        }
-
-        if !replaced {
-            let (entry, elen) = format_wallpaper_entry(uid, wp_path);
-            let elen = elen.min(out.len() - out_pos);
-            out[out_pos..out_pos + elen].copy_from_slice(&entry[..elen]);
-            out_pos += elen;
-        }
-
-        // Write back
-        let wfd = fs::open(
-            "/System/users/wallpapers",
-            fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC,
-        );
-        if wfd != u32::MAX {
-            fs::write(wfd, &out[..out_pos]);
-            fs::close(wfd);
-        }
+            default
+        };
+        self.wallpaper_path[..path.len()].copy_from_slice(path.as_bytes());
+        self.wallpaper_path_len = path.len();
+        self.compositor.damage_all();
     }
 
     /// Process deferred wallpaper reload (after resolution change).
@@ -990,7 +798,7 @@ impl Desktop {
                 &self.logo_white
             };
             if !logo.is_empty() && self.logo_w > 0 && self.logo_h > 0 {
-                let lx = 10i32;
+                let lx = scale_i32(10);
                 let ly = ((mb_h as i32 - self.logo_h as i32) / 2).max(0);
                 for row in 0..self.logo_h {
                     let py = ly + row as i32;
@@ -1150,9 +958,13 @@ impl Desktop {
             self.screen_width, self.screen_height, new_w, new_h
         );
 
+        let old_screen = Rect::new(0, 0, self.screen_width, self.screen_height);
         self.screen_width = new_w;
         self.screen_height = new_h;
         self.publish_work_area();
+        if new_w < old_screen.width || new_h < old_screen.height {
+            self.fit_after_shrink(old_screen);
+        }
 
         self.mouse_x = self.mouse_x.min(new_w as i32 - 1);
         self.mouse_y = self.mouse_y.min(new_h as i32 - 1);
@@ -1175,6 +987,7 @@ impl Desktop {
     /// height) and all window layers (title bar height changes), then forces
     /// a full redraw.
     pub fn handle_scale_change(&mut self) {
+        self.rescale_menu_logos();
         self.publish_work_area();
         // Resize menubar layer to new scaled height.
         let sw = self.screen_width;
@@ -1185,10 +998,12 @@ impl Desktop {
 
         // Resize every window layer — title bar height changed, so the
         // compositor-owned pixel buffer for each window needs to grow/shrink.
-        for win in &self.windows {
-            let new_full_h = win.full_height();
-            self.compositor
-                .resize_layer(win.layer_id, win.content_width, new_full_h);
+        for idx in 0..self.windows.len() {
+            let win = &self.windows[idx];
+            if !win.is_borderless() {
+                self.compositor.resize_layer(win.layer_id, win.content_width, win.full_height());
+                self.render_window(win.id);
+            }
         }
 
         // Invalidate all shadow caches (spread/offset changed).

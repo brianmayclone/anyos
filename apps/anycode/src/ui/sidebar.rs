@@ -35,6 +35,21 @@ impl IconCache {
         }
     }
 
+    fn symbol(&mut self, name: &str, color: u32) -> Option<(&[u32], u32, u32)> {
+        let key = format!("{}-{}", name, color);
+        let idx = match self.entries.iter().position(|e| e.0 == key) {
+            Some(idx) => idx,
+            None => {
+                let icon = ui::Icon::system(name, ui::IconType::Outline, color, 16)?;
+                self.entries
+                    .push((key, icon.pixels, icon.width, icon.height));
+                self.entries.len() - 1
+            }
+        };
+        let item = &self.entries[idx];
+        Some((&item.1, item.2, item.3))
+    }
+
     /// Get or load an icon from an ICO file. Returns (pixels, w, h) or None.
     fn get_or_load(&mut self, icon_path: &str) -> Option<(&[u32], u32, u32)> {
         // Check cache first
@@ -89,25 +104,38 @@ impl Sidebar {
         panel.add(&explorer_panel);
 
         let t = anyos_std::i18n::t;
-        let header = ui::Label::new(t("EXPLORER"));
-        header.set_dock(ui::DOCK_TOP);
-        header.set_size(200, 20);
-        header.set_font_size(11);
-        header.set_text_color(tc.text_secondary);
-        header.set_margin(8, 4, 0, 2);
-        explorer_panel.add(&header);
+        let strip = ui::View::new();
+        strip.set_dock(ui::DOCK_TOP);
+        strip.set_size(220, 38);
+        strip.set_margin(14, 3, 8, 2);
+        explorer_panel.add(&strip);
+        let create = ui::PlainButton::new("");
+        create.set_system_icon("plus", ui::IconType::Outline, tc.text, 17);
+        create.set_size(26, 26);
+        create.set_dock(ui::DOCK_RIGHT);
+        create.set_margin(0, 6, 0, 6);
+        create.set_tooltip(t("New Item"));
+        create.on_click(|_| crate::logic::commands::new_file());
+        strip.add(&create);
+        let header = ui::Label::new(t("Explorer"));
+        header.set_dock(ui::DOCK_FILL);
+        header.set_font_size(14);
+        header.set_font(1);
+        header.set_text_color(tc.text);
+        header.set_margin(0, 10, 0, 4);
+        strip.add(&header);
 
         let search = ui::SearchField::new();
         search.set_dock(ui::DOCK_TOP);
         search.set_size(200, 28);
-        search.set_margin(4, 0, 4, 4);
+        search.set_margin(11, 0, 11, 10);
         search.set_placeholder(t("Filter files..."));
         explorer_panel.add(&search);
 
         let tree = ui::TreeView::new(200, 400);
         tree.set_dock(ui::DOCK_FILL);
-        tree.set_indent_width(16);
-        tree.set_row_height(22);
+        tree.set_indent_width(12);
+        tree.set_row_height(26);
         tree.set_draggable(true);
         tree.set_drop_target(true);
         explorer_panel.add(&tree);
@@ -152,48 +180,32 @@ impl Sidebar {
     }
 
     pub fn populate_project(&mut self, project: &Project, task_mgr: &TaskManager) {
-        self.tree.clear();
-        self.paths.clear();
-        self.virtual_nodes.clear();
-
+        // A filesystem root at index zero also keeps live filtering anchored
+        // to an actual directory. Keep project actions as a separate branch
+        // instead of nesting every source file below four virtual ancestors.
+        self.populate(&project.root);
         let tc = ui::theme::colors();
-        let solution_label = format!("Solution '{}'", project.name);
-        let solution = self.tree.add_root(&solution_label);
-        self.remember_virtual(solution);
-        self.tree.set_node_style(solution, STYLE_BOLD);
-        self.tree.set_node_text_color(solution, tc.text);
-        self.tree.set_expanded(solution, true);
-
-        let project_label = format!("{} ({})", project.name, project.project_type.display_name());
-        let project_node = self.tree.add_child(solution, &project_label);
+        let project_node = self.tree.add_root(anyos_std::i18n::t("Project"));
         self.remember_path(project_node, "anycode://project", true);
         self.tree.set_node_style(project_node, STYLE_BOLD);
-        self.tree.set_node_text_color(project_node, tc.text);
+        self.set_system_icon(project_node, "settings", tc.text_secondary);
         self.tree.set_expanded(project_node, true);
-        self.set_folder_icon(project_node);
 
         self.add_solution_nodes(project_node, project);
         self.add_config_nodes(project_node, project);
-        self.add_target_nodes(project_node, project);
-        self.add_crate_nodes(project_node, project);
-        self.add_connected_service_nodes(project_node, project);
-        self.add_task_nodes(project_node, task_mgr);
-
-        let files_node = self.tree.add_child(project_node, "Files");
-        self.remember_virtual(files_node);
-        self.tree.set_node_style(files_node, STYLE_BOLD);
-        self.tree.set_node_text_color(files_node, tc.text);
-        self.set_system_icon(files_node, "files", tc.text_secondary);
-        self.tree.set_expanded(files_node, true);
-
-        let root_name = path::basename(&project.root);
-        let root_node = self.tree.add_child(files_node, root_name);
-        self.remember_path(root_node, &project.root, false);
-        self.tree.set_node_style(root_node, STYLE_BOLD);
-        self.tree.set_node_text_color(root_node, tc.text);
-        self.set_folder_icon(root_node);
-        self.add_dir_entries(root_node, &project.root, 0, false);
-        self.tree.set_expanded(root_node, true);
+        if project.target_count() > 0 {
+            self.add_target_nodes(project_node, project);
+        }
+        if matches!(
+            project.project_type,
+            ProjectType::Cargo | ProjectType::RustFolder | ProjectType::NodeJS
+        ) {
+            self.add_crate_nodes(project_node, project);
+            self.add_connected_service_nodes(project_node, project);
+        }
+        if !task_mgr.tasks.is_empty() {
+            self.add_task_nodes(project_node, task_mgr);
+        }
     }
 
     fn add_solution_nodes(&mut self, parent: u32, project: &Project) {
@@ -205,7 +217,6 @@ impl Sidebar {
         let tc = ui::theme::colors();
         let root = self.tree.add_child(parent, "Solution");
         self.remember_path(root, "anycode://solution", true);
-        self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.text);
         self.set_system_icon(root, "layout-dashboard", tc.text_secondary);
 
@@ -331,7 +342,6 @@ impl Sidebar {
             .tree
             .add_child(parent, &format!("Connected Services ({})", services.len()));
         self.remember_path(root, "anycode://connected-services", true);
-        self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.text);
         self.set_system_icon(root, "cloud", tc.text_secondary);
 
@@ -653,7 +663,7 @@ impl Sidebar {
         let tc = ui::theme::colors();
 
         for entry in entries {
-            if entry.name == "." || entry.name == ".." {
+            if matches!(entry.name.as_str(), "." | ".." | ".anycode-workspace") {
                 continue;
             }
             if entry.is_dir() && is_hidden_dir(&entry.name) {
@@ -675,13 +685,6 @@ impl Sidebar {
                 if name_lower.contains(filter_lower.as_str()) {
                     let node = self.tree.add_child(parent_node, &entry.name);
                     self.remember_path(node, &full, false);
-                    let icon_color =
-                        language_icon_color(syntax_map::language_for_filename(&entry.name));
-                    if icon_color != 0 {
-                        self.tree.set_node_text_color(node, icon_color);
-                    } else {
-                        self.tree.set_node_text_color(node, tc.text_secondary);
-                    }
                     self.set_file_icon(node, &entry.name);
                 }
             }
@@ -696,7 +699,7 @@ impl Sidebar {
 
     /// Set a folder icon on a tree node.
     fn set_folder_icon(&mut self, node: u32) {
-        if let Some((pixels, w, h)) = self.icon_cache.get_or_load(anyos_std::icons::FOLDER_ICON) {
+        if let Some((pixels, w, h)) = self.icon_cache.symbol("folder", ui::theme::colors().accent) {
             self.tree.set_node_icon(node, pixels, w, h);
         }
     }
@@ -710,6 +713,12 @@ impl Sidebar {
 
     /// Set a file icon on a tree node based on its filename extension.
     fn set_file_icon(&mut self, node: u32, filename: &str) {
+        if let Some((glyph, tint)) = file_symbol(filename) {
+            if let Some((pixels, w, h)) = self.icon_cache.symbol(glyph, tint) {
+                self.tree.set_node_icon(node, pixels, w, h);
+                return;
+            }
+        }
         let ext = match filename.rsplit('.').next() {
             Some(e) if e != filename => e,
             _ => return, // no extension
@@ -740,7 +749,7 @@ impl Sidebar {
         let mut files: Vec<(String, String)> = Vec::new();
 
         for entry in entries {
-            if entry.name == "." || entry.name == ".." {
+            if matches!(entry.name.as_str(), "." | ".." | ".anycode-workspace") {
                 continue;
             }
             // Hide common build/VCS directories
@@ -758,12 +767,9 @@ impl Sidebar {
         dirs.sort_by(|a, b| a.0.cmp(&b.0));
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
-        let tc = ui::theme::colors();
         for (name, full_path) in &dirs {
             let node = self.tree.add_child(parent_node, name);
             self.remember_path(node, full_path, false);
-            self.tree.set_node_style(node, STYLE_BOLD);
-            self.tree.set_node_text_color(node, tc.text);
             self.set_folder_icon(node);
             let source_dir = parent_is_source || is_source_dir(name);
             self.add_dir_entries(node, full_path, depth + 1, source_dir);
@@ -774,12 +780,6 @@ impl Sidebar {
             let node = self.tree.add_child(parent_node, name);
             self.remember_path(node, full_path, false);
 
-            let icon_color = language_icon_color(syntax_map::language_for_filename(name));
-            if icon_color != 0 {
-                self.tree.set_node_text_color(node, icon_color);
-            } else {
-                self.tree.set_node_text_color(node, tc.text_secondary);
-            }
             self.set_file_icon(node, name);
         }
     }
@@ -788,7 +788,6 @@ impl Sidebar {
         let tc = ui::theme::colors();
         let root = self.tree.add_child(project_node, "Configurations");
         self.remember_path(root, "anycode://configurations", true);
-        self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.text);
         self.set_system_icon(root, "settings", tc.text_secondary);
         self.tree.set_expanded(root, false);
@@ -820,7 +819,6 @@ impl Sidebar {
         let label = format!("Targets ({})", count);
         let root = self.tree.add_child(project_node, &label);
         self.remember_path(root, "anycode://targets", true);
-        self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.text);
         self.set_system_icon(root, "crosshair", tc.text_secondary);
         self.tree.set_expanded(root, false);
@@ -887,9 +885,8 @@ impl Sidebar {
         let label = format!("Build & Run ({})", task_mgr.tasks.len());
         let root = self.tree.add_child(project_node, &label);
         self.remember_path(root, "anycode://build-run", true);
-        self.tree.set_node_style(root, STYLE_BOLD);
         self.tree.set_node_text_color(root, tc.text);
-        self.set_system_icon(root, "play", tc.text_secondary);
+        self.set_system_icon(root, "player-play", tc.text_secondary);
         self.tree.set_expanded(root, false);
 
         for category in [
@@ -1047,17 +1044,25 @@ fn is_hidden_dir(name: &str) -> bool {
     )
 }
 
-fn language_icon_color(lang: &str) -> u32 {
-    match lang {
-        "C" => 0xFF569CD6,
-        "Rust" => 0xFFDEA584,
-        "Python" => 0xFF4EC9B0,
-        "JavaScript" => 0xFFDCDCAA,
-        "TypeScript" => 0xFF569CD6,
-        "JSON" => 0xFFCE9178,
-        "Shell" => 0xFF6A9955,
-        "Makefile" => 0xFFDCDCAA,
-        "Markdown" => 0xFF9CDCFE,
-        _ => 0,
-    }
+pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
+    let light = ui::get_theme() == 1;
+    let accent = ui::theme::colors().accent;
+    let violet = if light { 0xFF7641AB } else { 0xFFBE96F7 };
+    let amber = if light { 0xFFA85910 } else { 0xFFFFB269 };
+    let mint = if light { 0xFF08765E } else { 0xFF58CEBF };
+    Some(match syntax_map::language_for_filename(name) {
+        "Rust" => ("code", amber),
+        "C" | "TypeScript" => ("code", accent),
+        "Python" => ("code", mint),
+        "JavaScript" => ("braces", amber),
+        "JSON" | "TOML" => ("braces", violet),
+        "Shell" => ("terminal", mint),
+        "Makefile" => ("hammer", amber),
+        "Markdown" => ("file-text", accent),
+        _ if name.ends_with(".Designer") => ("layout", mint),
+        _ if name.ends_with(".Storyboard") => ("sitemap", violet),
+        _ if name.ends_with(".css") => ("palette", violet),
+        _ if name.ends_with(".html") => ("code", amber),
+        _ => return None,
+    })
 }

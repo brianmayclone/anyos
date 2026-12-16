@@ -1998,6 +1998,7 @@ dependencies = [
  "libanyui_client",
  "libgpu",
  "liblxecore",
+ "libsyscall",
 ]
 
 [[package]]
@@ -2007,6 +2008,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libconf_schema",
  "liblxecore",
 ]
 
@@ -2674,6 +2676,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sh"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libshellcommon",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2859,6 +2869,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysupdate"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libhttp_client",
+ "libtls",
+]
+
+[[package]]
 name = "tail"
 version = "0.1.0"
 dependencies = [
@@ -2881,6 +2901,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libconf_schema",
  "libimage_client",
 ]
 

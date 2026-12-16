@@ -37,8 +37,7 @@ pub use types::{FormControl, HitKind};
 
 use raster::{parse_date_value, parse_time_value, rasterize_draw_cmd, rasterize_masked_cmd};
 use raster_utils::{
-    alpha_blend, cos_approx, darken_color, interpolate_gradient_color, lighten_color,
-    resolve_axis_origin, sin_approx,
+    alpha_blend, darken_color, interpolate_gradient_color, lighten_color, resolve_axis_origin,
 };
 use tile::{
     TileCache, TileCanvas, BUFFER_ZONE, IDLE_PRERENDER_CANVAS_VIEWPORTS_AFTER,
@@ -64,6 +63,7 @@ fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedC
     let height = h.saturating_sub(top).saturating_sub(bottom.resolve(h)).max(0);
     let radius = radius.resolve(width.min(height)).max(0).min(width.min(height) / 2);
     Some(RoundedClip {
+        inverse: None,
         rect: (x.saturating_add(left), y.saturating_add(top), width, height),
         radii: [radius; 4],
     })
@@ -107,3 +107,6 @@ include!("runtime/tiles.rs");
 
 #[cfg(all(test, feature = "host"))]
 mod repeated_layout;
+
+#[cfg(all(test, feature = "host"))]
+mod rotation_tests;

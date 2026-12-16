@@ -75,15 +75,16 @@ pub(super) struct DrawCmd {
     pub(super) rounded_clips: Vec<RoundedClip>,
     /// Approximate composited opacity inherited from CSS opacity ancestors.
     pub(super) opacity: u8,
-    /// Active rotation transforms inherited from ancestors and this element.
-    pub(super) rotations: Vec<DrawRotation>,
+    /// Composed rotation inherited from ancestors and this element.
+    pub(super) rotation: Option<DrawRotation>,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct DrawRotation {
-    pub(super) origin_x: i32,
-    pub(super) origin_y: i32,
-    pub(super) angle_deg100: i32,
+    pub(super) cos: f32,
+    pub(super) sin: f32,
+    pub(super) tx: f32,
+    pub(super) ty: f32,
 }
 
 #[derive(Clone)]
@@ -101,6 +102,8 @@ pub(super) struct MaskLayer {
 
 #[derive(Clone, Copy)]
 pub(super) struct RoundedClip {
+    /// Document pixels map into the local coordinates of the clipping ancestor.
+    pub(super) inverse: Option<DrawRotation>,
     pub(super) rect: (i32, i32, i32, i32),
     pub(super) radii: [i32; 4],
 }
@@ -179,8 +182,8 @@ pub(crate) struct DisplayList {
     /// Per-256px tile-row index into `cmds`.  Indices stay in paint order
     /// because they are appended while scanning `cmds` front-to-back.
     pub(super) tile_cmds: Vec<Vec<usize>>,
-    /// Current clip rect during flatten (None = no clipping).
-    pub(super) clip_stack: Vec<(i32, i32, i32, i32)>,
+    /// Document-space intersection and the previous number of nonrectangular clips.
+    pub(super) clip_stack: Vec<((i32, i32, i32, i32), usize)>,
     /// Current CSS mask layers during flatten.
     pub(super) mask_stack: Vec<MaskLayer>,
     /// Current rounded overflow clips during flatten.

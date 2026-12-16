@@ -101,21 +101,8 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
     }
 
     match result {
-        Some(Some(_)) => {
-            // Update kernel-side cursor bounds for the new resolution
-            crate::drivers::gpu::update_cursor_bounds(width, height);
-            // Update VMMDev screen size for absolute mouse coordinate scaling
-            crate::drivers::vmmdev::set_screen_size(width as u16, height as u16);
-            // Update vmmouse screen size for backdoor coordinate scaling
-            crate::drivers::input::vmmouse::update_screen_size(width, height);
-            // Notify all subscribers about the resolution change
-            crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
-                crate::ipc::event_bus::EVT_RESOLUTION_CHANGED,
-                width,
-                height,
-                0,
-                0,
-            ));
+        Some(Some((w, h, _, _))) => {
+            notify_resolution_changed(w, h, false);
             0
         }
         _ => u32::MAX,
@@ -133,6 +120,24 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
+    // Update kernel-side cursor bounds for the new resolution
+    crate::drivers::gpu::update_cursor_bounds(width, height);
+    // Update VMMDev screen size for absolute mouse coordinate scaling
+    crate::drivers::vmmdev::set_screen_size(width as u16, height as u16);
+    // Update vmmouse screen size for backdoor coordinate scaling
+    crate::drivers::input::vmmouse::update_screen_size(width, height);
+    // Notify all subscribers about the resolution change
+    crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
+        crate::ipc::event_bus::EVT_RESOLUTION_CHANGED,
+        width,
+        height,
+        managed as u32, // LayoutApplied owns the compositor remap.
+        0,
+    ));
+}
+
 /// sys_list_resolutions - List supported display resolutions.
 /// Writes (width, height) pairs as u32 pairs to buf. Returns number of modes.
 #[cfg(target_arch = "x86_64")]
@@ -140,8 +145,8 @@ pub fn sys_list_resolutions(buf_ptr: u64, buf_len: u32) -> u32 {
     let modes = crate::drivers::gpu::with_gpu(|g| {
         let m = g.supported_modes();
         // Copy to a fixed-size buffer to return outside the lock
-        let mut result = [(0u32, 0u32); 16];
-        let count = m.len().min(16);
+        let mut result = [(0u32, 0u32); 32];
+        let count = m.len().min(result.len());
         for i in 0..count {
             result[i] = m[i];
         }
@@ -152,7 +157,7 @@ pub fn sys_list_resolutions(buf_ptr: u64, buf_len: u32) -> u32 {
         Some((mode_list, count)) => {
             if buf_ptr != 0 && buf_len > 0 {
                 let max_entries = (buf_len as usize / 8).min(count); // 8 bytes per (u32, u32)
-                let mut out = [0u8; 128]; // up to 16 entries * 8 bytes
+                let mut out = [0u8; 32 * 8];
                 let mut n = 0usize;
                 for i in 0..max_entries {
                     out[n..n + 4].copy_from_slice(&mode_list[i].0.to_le_bytes());
@@ -160,7 +165,7 @@ pub fn sys_list_resolutions(buf_ptr: u64, buf_len: u32) -> u32 {
                     n += 8;
                 }
                 if n > 0 {
-                    let _ = copy_to_user_bytes(buf_ptr, &out[..n], 128);
+                    let _ = copy_to_user_bytes(buf_ptr, &out[..n], out.len());
                 }
             }
             count as u32
@@ -1571,9 +1576,24 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
 // =========================================================================
 
 /// SYS_GPU_3D_QUERY (513): Query 3D GPU capabilities.
-/// query_type: 0 = has_3d, 1 = hw_version, 2 = isolated per-process contexts
+/// query_type: 0 = has_3d, 1 = hw_version, 2 = isolated per-process contexts,
+/// 3 = copy the VIRGL capset to a 308-byte destination.
 #[cfg(target_arch = "x86_64")]
-pub fn sys_gpu_3d_query(query_type: u32) -> u32 {
+pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
+    // Query 3 copies capset 1 into an exactly sized caller buffer. No user
+    // memory access while holding the GPU lock.
+    if query_type == 3 {
+        let mut caps = [0u8; 308];
+        if len != caps.len() as u64 || !is_user_range_accessible(dst, len) {
+            return 0;
+        }
+        if crate::drivers::gpu::with_gpu(|g| g.virgl_caps_v1(&mut caps)) == Some(true)
+            && copy_to_user_bytes(dst, &caps, caps.len())
+        {
+            return caps.len() as u32;
+        }
+        return 0;
+    }
     crate::drivers::gpu::with_gpu(|g| match query_type {
         0 => g.has_3d() as u32,
         1 => g.hw_version_3d(),
@@ -1584,7 +1604,7 @@ pub fn sys_gpu_3d_query(query_type: u32) -> u32 {
 }
 
 #[cfg(target_arch = "aarch64")]
-pub fn sys_gpu_3d_query(_query_type: u32) -> u32 {
+pub fn sys_gpu_3d_query(_query_type: u32, _dst: u64, _len: u64) -> u32 {
     0
 }
 
@@ -1843,6 +1863,22 @@ pub fn sys_gpu_query_type(buf_ptr: u64, buf_len: u32) -> u32 {
 // GPU 3D Resource Management (virgl control plane)
 // =========================================================================
 
+/// Extended resource allocation with a complete snapshot before locking.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_gpu_3d_resource_create_ext(ptr: u64, size: u64) -> u32 {
+    if size != 36 { return u32::MAX; }
+    let Some(bytes) = copy_user_bytes(ptr, 36, 36) else { return u32::MAX; };
+    let desc = core::array::from_fn(|i| u32::from_le_bytes(bytes[i*4..i*4+4].try_into().unwrap()));
+    if !libgpu_abi::valid_resource_shape(&desc) { return u32::MAX; }
+    let [target, format, bind, w, h, depth, layers, last, samples] = desc;
+    crate::drivers::gpu::with_gpu(|g| {
+        g.create_3d_resource(target, format, bind, w, h, depth, layers, last, samples, 0)
+    }).flatten().unwrap_or(u32::MAX)
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn sys_gpu_3d_resource_create_ext(_ptr: u64, _size: u64) -> u32 { u32::MAX }
+
 /// SYS_GPU_3D_RESOURCE_CREATE (518): Create a virgl 3D resource via the control plane.
 /// arg1=target, arg2=format, arg3=bind, arg4=width, arg5=height
 /// Uses defaults: depth=1, array_size=1, last_level=0, nr_samples=0, flags=0.
@@ -1944,6 +1980,37 @@ pub struct LayoutEntryFfi {
     pub mirror_of: u32,        // 32  (0xFFFFFFFF = none)
 }
 
+/// Copy up to 64 (width, height) pairs for one output. Query the driver
+/// under its lock, then perform the user copy after releasing it.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_display_modes(output_id: u32, ptr: u64, capacity: u32) -> u32 {
+    if ptr == 0 || capacity == 0 || capacity > 64 {
+        return u32::MAX;
+    }
+    let Some(Some(info)) = crate::drivers::gpu::with_gpu(|g| g.output_info(output_id)) else {
+        return 0;
+    };
+    if !info.connected {
+        return 0;
+    }
+    let mut buf = [0u8; 64 * 8];
+    let mut bytes = 0;
+    for m in info.modes.iter().take(capacity as usize) {
+        buf[bytes..bytes + 4].copy_from_slice(&m.width.to_le_bytes());
+        buf[bytes + 4..bytes + 8].copy_from_slice(&m.height.to_le_bytes());
+        bytes += 8;
+    }
+    if bytes != 0 && !copy_to_user_bytes(ptr, &buf[..bytes], buf.len()) {
+        return u32::MAX;
+    }
+    (bytes / 8) as u32
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn sys_display_modes(_output_id: u32, _ptr: u64, _capacity: u32) -> u32 {
+    0
+}
+
 /// SYS_DISPLAY_LIST (700): enumerate all advertised display outputs.
 /// `buf_ptr` points to a `[DisplayInfoFfi; N]`; `buf_count` is N.
 /// Returns the number of entries written (≤ N), or `u32::MAX` on error.
@@ -1966,6 +2033,9 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
             };
             let mut e = DisplayInfoFfi::default();
             e.id = info.id;
+            if i == crate::drivers::gpu::PRIMARY_OUTPUT.load(Ordering::Relaxed) {
+                e.flags |= 1;
+            }
             e.connected = if info.connected { 1 } else { 0 };
             if let Some(m) = info.current_mode {
                 e.current_w = m.width;
@@ -1981,7 +2051,14 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
                 }
             }
             e.physical_mm = (info.physical_mm.0 as u32) | ((info.physical_mm.1 as u32) << 16);
-            e.edid_hash = info.edid_hash;
+            // A virtual connector can lack EDID entirely. Give it a stable
+            // key across mode changes so displayd can persist its settings.
+            e.edid_hash = if info.edid_hash == 0 && info.connected {
+                let key = crate::drivers::gpu::output::edid_hash(g.name().as_bytes());
+                (key & !0xff) | 0x80 | i as u64
+            } else {
+                info.edid_hash
+            };
             e.manufacturer = u32::from_le_bytes(info.manufacturer);
             if let Some(target) = info.mirror_of {
                 e.flags |= 2;
@@ -2108,11 +2185,17 @@ pub fn sys_display_set_layout(entries_ptr: u64, entry_count: u32) -> u32 {
             rotation,
         });
     }
-    crate::drivers::gpu::with_gpu(|g| match g.apply_layout(&layout) {
-        Ok(()) => 0u32,
-        Err(err) => err.code(),
-    })
-    .unwrap_or(u32::MAX)
+    let Some((result, before, after)) = crate::drivers::gpu::with_gpu(|g| {
+        let before = g.get_mode();
+        let result = g.apply_layout(&layout);
+        (result, before, g.get_mode())
+    }) else {
+        return u32::MAX;
+    };
+    if (before.0, before.1) != (after.0, after.1) {
+        notify_resolution_changed(after.0, after.1, result.is_ok());
+    }
+    result.map_or_else(|err| err.code(), |_| 0)
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -2289,10 +2372,12 @@ pub fn sys_register_display_owner() -> u32 {
 ///  - `0` if no event pending
 ///  - `1 | (output_id << 8)` for HotplugChanged (output_id ignored, =0)
 ///  - `2 | (output_id << 8)` for PreferredModeChanged
-///  - `3` for LayoutApplied
+///  - `3 | (primary_scale_percent << 8)` for LayoutApplied.
+///    Callers passing the little-endian tag "DPI1" in arg1 can also
+///    receive bit 24, indicating the compositor may reuse its mapping.
 ///  - `u32::MAX` on error
 #[cfg(target_arch = "x86_64")]
-pub fn sys_display_poll_event() -> u32 {
+pub fn sys_display_poll_event(format: u32) -> u32 {
     if !is_compositor() {
         return u32::MAX;
     }
@@ -2301,12 +2386,15 @@ pub fn sys_display_poll_event() -> u32 {
         None => 0u32,
         Some(DisplayEvent::HotplugChanged) => 1,
         Some(DisplayEvent::PreferredModeChanged { output }) => 2 | (output << 8),
-        Some(DisplayEvent::LayoutApplied) => 3,
+        Some(DisplayEvent::LayoutApplied { scale, remap }) => {
+            let reuse = !remap && format == u32::from_le_bytes(*b"DPI1");
+            3 | ((scale as u32) << 8) | ((reuse as u32) << 24)
+        }
     })
     .unwrap_or(u32::MAX)
 }
 
 #[cfg(target_arch = "aarch64")]
-pub fn sys_display_poll_event() -> u32 {
+pub fn sys_display_poll_event(_format: u32) -> u32 {
     0
 }

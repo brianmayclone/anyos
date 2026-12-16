@@ -50,7 +50,15 @@ pub const INVALIDATE: u32 = 0x013a;
 pub const KEY_STATE: u32 = 0x013b;
 pub const CURSOR_POS: u32 = 0x013c;
 pub const SCREEN_TO_CLIENT: u32 = 0x013d;
-pub const LAST_SERVICE: u32 = SCREEN_TO_CLIENT;
+pub const SYSTEM_DPI: u32 = 0x013e;
+pub const WINDOW_DPI: u32 = 0x013f;
+pub const DPI_METRICS: u32 = 0x0140;
+pub const SET_DPI_AWARE: u32 = 0x0141;
+pub const SET_DPI_CONTEXT: u32 = 0x0142;
+pub const IS_DPI_AWARE: u32 = 0x0143;
+pub const DISPLAY_CAPS: u32 = 0x0144;
+pub const LAST_SERVICE: u32 = DISPLAY_CAPS;
+pub mod display;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
 pub const WM_PAINT: u32 = 15;
@@ -152,11 +160,14 @@ pub struct Surface {
     /// At least one native edit control rejected a document. The owner
     /// may have ignored the failing Win32 return value.
     pub incomplete_edit: AtomicU32,
+    /// Scale of Win32 coordinates relative to the AnyUI logical window.
+    /// Zero in older hosts, 100 for DPI-virtualized programs.
+    pub coordinate_scale: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 
 pub fn surface_size(w: u32, h: u32) -> Option<usize> {
-    if w == 0 || h == 0 || w > 2048 || h > 2048 {
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
         return None;
     }
     Some(PIXELS + (w * h * 4) as usize)

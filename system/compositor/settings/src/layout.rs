@@ -31,13 +31,38 @@ pub fn accent() -> u32 {
     ui::theme::colors().accent
 }
 
-// Keep old constants as aliases so pages that still reference them compile.
-// TODO: remove once all call sites are migrated.
-pub const BG: u32 = 0xFF1E1E1E;
-pub const CARD_BG: u32 = 0xFF2D2D30;
-pub const TEXT: u32 = 0xFFCCCCCC;
-pub const TEXT_DIM: u32 = 0xFF969696;
-pub const ACCENT: u32 = 0xFF007AFF;
+/// Blend the active accent over the sidebar, keeping the theme's text colour.
+pub fn selection() -> u32 {
+    let base = ui::theme::colors().sidebar_bg;
+    let tint = accent();
+    let channel = |shift: u32| {
+        let v = (((base >> shift) & 255) * 3 + ((tint >> shift) & 255)) / 4;
+        v << shift
+    };
+    0xFF000000 | channel(16) | channel(8) | channel(0)
+}
+
+pub fn symbol(name: &str, size: u32) -> Option<ui::ImageView> {
+    let color = match name {
+        "user" | "world" | "home" | "wifi" => 0xFF398DDE,
+        "refresh" | "bolt" | "check" => 0xFF2CB07E,
+        "volume" | "apps" | "layout-bottombar" => 0xFFA36CDA,
+        "devices" | "database" | "cpu" => 0xFFE88B39,
+        _ => 0xFF469CC0,
+    };
+    ui::Icon::system(name, ui::IconType::Outline, color, size)
+        .map(|icon| icon.into_image_view(size, size))
+}
+
+pub fn section_title(parent: &ui::View, title: &str) {
+    let label = ui::Label::new(title);
+    label.set_dock(ui::DOCK_TOP);
+    label.set_size(552, 21);
+    label.set_font_size(14);
+    label.set_margin(26, 10, 24, 0);
+    label.set_text_color(text());
+    parent.add(&label);
+}
 
 // ── Page header ─────────────────────────────────────────────────────────────
 
@@ -100,11 +125,11 @@ pub fn build_setting_row(card: &ui::Card, label_text: &str, first: bool) -> ui::
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 44);
-    row.set_margin(24, if first { 8 } else { 0 }, 24, 0);
+    row.set_margin(20, if first { 5 } else { 0 }, 20, 4);
 
     let lbl = ui::Label::new(label_text);
     lbl.set_position(0, 12);
-    lbl.set_size(200, 20);
+    lbl.set_size(192, 20);
     lbl.set_text_color(text());
     lbl.set_font_size(13);
     row.add(&lbl);
@@ -119,7 +144,8 @@ pub fn build_setting_row(card: &ui::Card, label_text: &str, first: bool) -> ui::
 pub fn build_info_row(card: &ui::Card, label_text: &str, value_text: &str, first: bool) {
     let row = build_setting_row(card, label_text, first);
     let val = ui::Label::new(value_text);
-    val.set_position(200, 12);
+    val.set_dock(ui::DOCK_FILL);
+    val.set_margin(196, 12, 0, 12);
     val.set_size(340, 20);
     val.set_text_color(text_dim());
     val.set_font_size(13);
@@ -136,7 +162,8 @@ pub fn build_info_row_colored(
 ) {
     let row = build_setting_row(card, label_text, first);
     let val = ui::Label::new(value_text);
-    val.set_position(200, 12);
+    val.set_dock(ui::DOCK_FILL);
+    val.set_margin(196, 12, 0, 12);
     val.set_size(340, 20);
     val.set_text_color(color);
     val.set_font_size(13);
@@ -148,7 +175,9 @@ pub fn build_info_row_colored(
 /// Add a toggle switch to an existing setting row, positioned at the right edge.
 pub fn add_toggle_to_row(row: &ui::View, initial: bool) -> ui::Toggle {
     let toggle = ui::Toggle::new(initial);
-    toggle.set_position(500, 8);
+    toggle.set_dock(ui::DOCK_RIGHT);
+    toggle.set_size(40, 24);
+    toggle.set_margin(8, 10, 0, 10);
     row.add(&toggle);
     toggle
 }
@@ -160,6 +189,6 @@ pub fn build_separator(card: &ui::Card) {
     let div = ui::Divider::new();
     div.set_dock(ui::DOCK_TOP);
     div.set_size(552, 1);
-    div.set_margin(24, 4, 24, 4);
+    div.set_margin(20, 0, 20, 0);
     card.add(&div);
 }

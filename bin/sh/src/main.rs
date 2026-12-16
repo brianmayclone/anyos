@@ -1,0 +1,272 @@
+//! Pipe-based anyOS command shell. Reuse the native shell interpreter without
+//! creating a graphical terminal or persisting batch commands in user history.
+#![no_std]
+#![no_main]
+
+use anyos_std::{format, fs, ipc, println, process, shell, String, Vec};
+use libshellcommon::{
+    interpreter::{self, NoAppBuiltins, ShellAction, ShellOutput, ShellState},
+    LogicalOp,
+};
+
+anyos_std::entry!(main);
+
+fn cwd() -> String {
+    let mut buf = [0; 512];
+    let len = fs::getcwd(&mut buf) as usize;
+    buf.get(..len)
+        .and_then(|b| core::str::from_utf8(b).ok())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("/")
+        .into()
+}
+
+// The graphical shell prefixes each submission with a line break. A stream
+// already has line boundaries, so omit just that initial separator.
+struct Output(bool);
+impl ShellOutput for Output {
+    fn write_str(&mut self, s: &str) {
+        self.0 = false;
+        fs::write(1, s.as_bytes());
+    }
+    fn write_char(&mut self, ch: char) {
+        if self.0 && ch == '\n' {
+            self.0 = false;
+            return;
+        }
+        self.write_str(ch.encode_utf8(&mut [0; 4]));
+    }
+}
+
+fn relay(tid: u32, pipe: u32, mut redirect: Option<shell::Redirect>) -> u32 {
+    let mut buf = [0u8; 4096];
+    let mut exit = None;
+    loop {
+        if exit.is_none() {
+            let code = process::try_waitpid(tid);
+            if code != process::STILL_RUNNING && code != process::STOPPED {
+                exit = Some(code);
+            }
+        }
+        let count = ipc::pipe_read(pipe, &mut buf);
+        if count == 0 || count == u32::MAX {
+            if let Some(code) = exit {
+                ipc::pipe_close(pipe);
+                return code;
+            }
+            process::sleep(5);
+            continue;
+        }
+        let data = &buf[..count as usize];
+        if let Some(target) = redirect.as_mut() {
+            shell::write_redirect(target, &String::from_utf8_lossy(data));
+        } else {
+            fs::write(1, data);
+        }
+    }
+}
+
+fn foreground(
+    path: &str,
+    args: &str,
+    redirect: Option<shell::Redirect>,
+    input: Option<String>,
+) -> u32 {
+    let pipe = ipc::pipe_create(&format!("sh:out:{}", process::getpid()));
+    if pipe == 0 || pipe == u32::MAX {
+        return 1;
+    }
+    let mut stdin = 0;
+    if let Some(data) = input {
+        stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
+        if stdin == 0
+            || stdin == u32::MAX
+            || ipc::pipe_write(stdin, data.as_bytes()) as usize != data.len()
+        {
+            if stdin != 0 && stdin != u32::MAX {
+                ipc::pipe_close(stdin);
+            }
+            ipc::pipe_close(pipe);
+            return 1;
+        }
+    }
+    let tid = process::spawn_piped_full(path, args, pipe, stdin);
+    let status = if tid == 0 || tid >= process::STOPPED {
+        ipc::pipe_close(pipe);
+        println!("sh: cannot start {}", path);
+        127
+    } else {
+        relay(tid, pipe, redirect)
+    };
+    if stdin != 0 {
+        ipc::pipe_close(stdin);
+    }
+    status
+}
+
+fn command(state: &mut ShellState, line: &str) -> u32 {
+    if line.is_empty() || line.starts_with('#') {
+        return 0;
+    }
+    if let Some(value) = line.strip_prefix("exit ") {
+        process::exit(value.trim().parse().unwrap_or(2));
+    }
+    if let Some(args) = line.strip_prefix("exec ") {
+        let tokens = shell::tokenize(args);
+        let Some(cmd) = tokens.first() else { return 2 };
+        let path = shell::resolve_cmd_path(cmd, &state.cwd);
+        process::exit(foreground(&path, &shell::join(&tokens), None, None));
+    }
+    if line == "cd" || line.starts_with("cd ") {
+        let args = shell::tokenize(line);
+        let dir = args
+            .get(1)
+            .map(|s| shell::expand_tilde(s))
+            .unwrap_or_else(|| String::from("/"));
+        if args.len() > 2 || fs::chdir(&dir) != 0 {
+            println!("sh: cannot change directory to {}", dir);
+            return 1;
+        }
+        state.cwd = cwd();
+        anyos_std::env::set("PWD", &state.cwd);
+        return 0;
+    }
+    state
+        .pending_chain
+        .push((interpreter::LogicalOp::None, String::from(line)));
+    let actions = state.resume_pending_chain(&mut Output(true), &mut NoAppBuiltins);
+    let mut status = 0;
+    for action in actions {
+        status = match action {
+            ShellAction::Done => 0,
+            ShellAction::Exit => process::exit(0),
+            ShellAction::RunForeground {
+                path,
+                args,
+                redirect,
+                input_data,
+                ..
+            } => foreground(&path, &args, redirect, input_data),
+            ShellAction::RunPipeline { line, redirect } => {
+                let Some(p) = shell::run_pipeline(&line, &state.cwd, &mut state.pipe_counter)
+                else {
+                    return 1;
+                };
+                let code = relay(p.last_tid, p.display_pipe, redirect);
+                for pipe in p.extra_pipes {
+                    ipc::pipe_close(pipe);
+                }
+                code
+            }
+            ShellAction::RunBackground {
+                path,
+                args,
+                command,
+            } => {
+                let tid = process::spawn(&path, &args);
+                if tid == 0 || tid >= process::STOPPED {
+                    127
+                } else {
+                    state.add_bg_job(tid, &command);
+                    0
+                }
+            }
+            ShellAction::PromptPassword { .. } | ShellAction::Reboot | ShellAction::Shutdown => {
+                println!("sh: use the system terminal for this action");
+                1
+            }
+        };
+    }
+    status
+}
+
+fn run(state: &mut ShellState, line: &str) -> u32 {
+    let Some(chain) = libshellcommon::split_logical_operators(line) else {
+        return command(state, line.trim());
+    };
+    let mut status = 0;
+    for (op, cmd) in chain {
+        if (op == LogicalOp::And && status != 0) || (op == LogicalOp::Or && status == 0) {
+            continue;
+        }
+        status = command(state, cmd.trim());
+    }
+    status
+}
+
+// Decode the outer double-quoted command passed by spawn("sh -lc …").
+// Keep inner quoting intact for the shell's regular tokenizer.
+fn script(raw: &str) -> String {
+    let Some(body) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return raw
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .unwrap_or(raw)
+            .into();
+    };
+    let mut chars = body.chars().peekable();
+    let mut result = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.peek(), Some('\\' | '"' | '$' | '`')) {
+            result.push(chars.next().unwrap());
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn main() -> u32 {
+    let mut args = [0; 512];
+    let raw = process::args(&mut args).trim();
+    let mut state = ShellState::new();
+    state.cwd = cwd();
+    state.pipe_counter = process::getpid().wrapping_mul(65536);
+    if let Some(line) = raw.strip_prefix("-c ").or_else(|| raw.strip_prefix("-lc ")) {
+        return run(&mut state, &script(line.trim()));
+    }
+    if !matches!(raw, "" | "-i") {
+        println!("Usage: sh [-i | -c command | -lc command]");
+        return 2;
+    }
+    let mut input = [0u8; 512];
+    let mut line = Vec::new();
+    let mut status = 0;
+    loop {
+        let n = fs::read(0, &mut input);
+        if n == u32::MAX {
+            break;
+        }
+        if n == 0 {
+            if raw != "-i" {
+                break;
+            }
+            process::sleep(16);
+            continue;
+        }
+        for &c in &input[..n as usize] {
+            match c {
+                b'\r' | b'\n' => {
+                    if !line.is_empty() {
+                        status = run(&mut state, &String::from_utf8_lossy(&line));
+                        line.clear();
+                    }
+                }
+                4 => return status,
+                8 | 127 => {
+                    line.pop();
+                }
+                _ if line.len() < 16384 => line.push(c),
+                _ => {
+                    println!("sh: input line too long");
+                    return 2;
+                }
+            }
+        }
+    }
+    if line.is_empty() {
+        status
+    } else {
+        run(&mut state, &String::from_utf8_lossy(&line))
+    }
+}

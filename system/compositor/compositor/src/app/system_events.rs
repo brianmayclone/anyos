@@ -21,7 +21,9 @@ pub(crate) fn handle_system_events(_compositor_channel: u32, sys_sub: u32) -> bo
 
             release_lock();
             emit_to_registered_apps(&[ipc_protocol::EVT_WINDOW_CLOSED, exited_tid, 0, 0, 0]);
-        } else if sys_buf[0] == 0x0040 {
+        } else if sys_buf[0] == 0x0040 && sys_buf[3] == 0 {
+            // Direct legacy mode switch. Layout-managed changes are
+            // persisted by displayd and remapped with their scale event.
             let new_w = sys_buf[1];
             let new_h = sys_buf[2];
             desktop.handle_resolution_change();

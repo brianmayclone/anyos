@@ -4,7 +4,7 @@ use super::Socket;
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use anyos_std::{net, process, sys};
 use core::sync::atomic::{AtomicU16, Ordering};
-use libanyui_client::{self as ui, Widget};
+use libanyui_client::{self as ui, dpi, Widget};
 
 type Result<T> = core::result::Result<T, &'static str>;
 const ROOT: u32 = 1;
@@ -30,7 +30,45 @@ fn send(fd: u32, mut data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn setup(fd: u32, base: u32) -> Result<()> {
+/// X11 clients, including GLX drawables, always address real pixels. Only
+/// the surrounding AnyUI window and its mouse events use logical units.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Desktop {
+    screen: (u32, u32),
+    area: (u32, u32, u32, u32),
+    scale: u32,
+}
+
+impl Desktop {
+    fn read() -> Self {
+        let scale = ui::theme::get_scale_factor();
+        let (mut w, mut h) = (0, 0);
+        libsyscall::screen_size(&mut w, &mut h);
+        let (lw, lh) = (dpi::logical_size(w, scale), dpi::logical_size(h, scale));
+        let (x, y, aw, ah) = anyos_std::display::primary_work_area(lw, lh)
+            .unwrap_or((0, 0, lw, lh));
+        // A rounded logical screen edge must still reach the last real pixel.
+        let edge = |v, limit, full| if v == limit { full } else { dpi::scale_size(v, scale) };
+        let right = edge(x + aw, lw, w);
+        let bottom = edge(y + ah, lh, h);
+        let (x, y) = (dpi::scale_size(x, scale), dpi::scale_size(y, scale));
+        Self {
+            screen: (w, h),
+            area: (x, y, right.saturating_sub(x), bottom.saturating_sub(y)),
+            scale,
+        }
+    }
+
+    fn dpi(self) -> u32 {
+        dpi::scale_size(96, self.scale)
+    }
+
+    fn logical(self, w: u32, h: u32) -> (u32, u32) {
+        (dpi::logical_size(w, self.scale).max(1), dpi::logical_size(h, self.scale).max(1))
+    }
+}
+
+fn setup(fd: u32, base: u32, desktop: Desktop) -> Result<()> {
     // SetupSuccess, vendor, one pixmap format, screen, depth and TrueColor visual.
     let mut b = [0u8; 128];
     b[0] = 1;
@@ -47,8 +85,9 @@ fn setup(fd: u32, base: u32) -> Result<()> {
     put32(&mut b, 56, ROOT);
     put32(&mut b, 60, 2);
     put32(&mut b, 64, 0xffffff);
-    let (w, h) = ui::screen_size();
-    for (i, n) in [w, h, w * 254 / 960, h * 254 / 960, 1, 1]
+    let (w, h) = desktop.screen;
+    let mm = |px| protocol::screen_mm(px, desktop.dpi());
+    for (i, n) in [w, h, mm(w), mm(h), 1, 1]
         .iter()
         .enumerate()
     {
@@ -131,11 +170,12 @@ struct Display {
     base: u32,
     glx: glx::Glx,
     renderer: Option<indirect::Renderer>,
-    area: Option<(u32, u32, u32, u32)>,
+    desktop: Desktop,
     inputs: Events,
     title: String,
     state: State,
     root_events: u32,
+    do_not_propagate: BTreeMap<u32, u32>,
     focus: Option<(u32, u8)>,
     pointer: (i32, i32, u16),
     selections: BTreeMap<u32, u32>,
@@ -144,36 +184,80 @@ struct Display {
     pixels: Vec<u32>,
     dirty: bool,
     destroyed: Option<u32>,
+    opened: bool,
     window: Option<ui::Window>,
 }
 
 impl Display {
-    // Update the root properties lazily on queries after a dock or
-    // resolution change. No compositor round trip on image transfers.
-    fn update_desktop(&mut self) {
-        let area = ui::work_area();
-        if self.area != Some(area) {
-            self.state.set_desktop(ui::screen_size(), area);
-            self.area = Some(area);
+    fn update_desktop(&mut self, fd: u32, desktop: Desktop) -> Result<()> {
+        let old = self.desktop;
+        if old == desktop {
+            return Ok(());
         }
+        self.desktop = desktop;
+        self.state.set_desktop(desktop.screen, desktop.area);
+        if old.scale != desktop.scale {
+            self.state.set_dpi(desktop.dpi());
+            if self.window.is_some() {
+                let s = self.tree.get(self.tree.top)?;
+                self.resize_window(s.w as u32, s.h as u32)?;
+            }
+        }
+        if old.scale != 0 && self.root_events & (1 << 22) != 0 {
+            for (changed, name) in [
+                (old.scale != desktop.scale, b"RESOURCE_MANAGER".as_slice()),
+                (old.scale != desktop.scale, b"_XSETTINGS_SETTINGS"),
+                (old.screen != desktop.screen, b"_NET_DESKTOP_GEOMETRY"),
+                (old.area != desktop.area, b"_NET_WORKAREA"),
+            ] {
+                if changed {
+                    if let Some(atom) = self.state.atom(name) {
+                        let mut event = packet(28);
+                        put32(&mut event, 4, ROOT);
+                        put32(&mut event, 8, atom);
+                        put32(&mut event, 12, sys::uptime_ms());
+                        send(fd, &event)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resize_window(&mut self, w: u32, h: u32) -> Result<()> {
+        if let (Some(win), Some(canvas)) = (&self.window, &self.canvas) {
+            let (lw, lh) = self.desktop.logical(w, h);
+            if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
+                return Err("device pixel canvas unavailable");
+            }
+            win.resize(lw, lh);
+            canvas.set_size(lw, lh);
+            self.dirty = true;
+        }
+        Ok(())
     }
 
     fn open(&mut self) -> Result<()> {
         let surface = self.tree.get(self.tree.top)?;
         let (w, h) = (surface.w as u32, surface.h as u32);
-        if w > 2048 || h > 2048 || self.window.is_some() {
+        if self.window.is_some() {
             return Err("unsupported window dimensions or second window");
         }
+        let (lw, lh) = self.desktop.logical(w, h);
         let win = ui::Window::new_with_flags(
             &self.title,
             -1,
             -1,
-            w,
-            h,
+            lw,
+            lh,
             ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
         );
-        let canvas = ui::Canvas::new(w, h);
-        canvas.set_size(w, h);
+        let canvas = ui::Canvas::new(lw, lh);
+        if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
+            win.destroy();
+            return Err("device pixel canvas unavailable");
+        }
+        canvas.set_size(lw, lh);
         canvas.clear(surface.bg);
         win.add(&canvas);
         let keys = |events: Events, kind| {
@@ -201,6 +285,7 @@ impl Display {
         win.on_close(|_| ui::quit());
         self.canvas = Some(canvas);
         self.window = Some(win);
+        self.opened = true;
         Ok(())
     }
 
@@ -208,6 +293,8 @@ impl Display {
         let top = self.tree.top;
         let main = self.tree.get(top)?;
         for (kind, detail, x, y, state) in self.inputs.borrow_mut().drain(..) {
+            let x = dpi::edge(x, self.desktop.scale);
+            let y = dpi::edge(y, self.desktop.scale);
             let mask = if kind == 6 {
                 (1 << 6) | (1 << 8) | (1 << 13)
             } else {
@@ -327,6 +414,83 @@ impl Display {
         }
     }
 
+    fn pointer_window(&self) -> u32 {
+        let (x, y, _) = self.pointer;
+        let child = |win| self.tree.translate(ROOT, win, x, y).ok().map_or(0, |v| v.0);
+        let top = child(ROOT);
+        if top == 0 {
+            return ROOT;
+        }
+        match child(top) {
+            0 => top,
+            xid => xid,
+        }
+    }
+
+    /// Window events may target another X11 connection. Deliver the event
+    /// there, but report a failed request on its originating connection.
+    fn window_event(&mut self, fd: u32, b: &[u8], recipient: u32, seq: u16) -> Result<()> {
+        let error = |code, value| {
+            send(
+                fd,
+                &protocol::error(SEQUENCE.load(Ordering::Relaxed), code, b[0], value),
+            )
+        };
+        match b[0] {
+            10 if b.len() == 8 => {
+                let xid = id(b, 4);
+                let events = match protocol::unmap(
+                    &mut self.tree,
+                    &mut self.focus,
+                    xid,
+                    self.root_events,
+                    seq,
+                ) {
+                    Ok(Some(events)) => events,
+                    Ok(None) => return Ok(()),
+                    Err(code) => return error(code, xid),
+                };
+                if xid == self.tree.top {
+                    self.inputs.borrow_mut().clear();
+                    self.canvas = None;
+                    if let Some(window) = self.window.take() {
+                        window.destroy();
+                    }
+                }
+                self.dirty = true;
+                for event in events {
+                    send(recipient, &event)?;
+                }
+            }
+            25 if b.len() == 44 => {
+                let target = match id(b, 4) {
+                    0 => self.pointer_window(),
+                    // This display's root XID also denotes InputFocus. WM
+                    // substructure messages explicitly target the root.
+                    ROOT if id(b, 8) & ((1 << 19) | (1 << 20)) == 0 => {
+                        self.focus.map_or(ROOT, |f| f.0)
+                    }
+                    xid => xid,
+                };
+                let outcome = protocol::send_event(b, target, seq, |xid| {
+                    if xid == ROOT {
+                        return Some((0, self.root_events, 0));
+                    }
+                    let s = self.tree.get(xid).ok()?;
+                    let blocked = self.do_not_propagate.get(&xid).copied().unwrap_or(0);
+                    (s.parent != 0).then_some((s.parent, s.events, blocked))
+                });
+                match outcome {
+                    Ok(Some(event)) => send(recipient, &event)?,
+                    Ok(None) => {}
+                    Err((code, value)) => return error(code, value),
+                }
+            }
+            _ => return error(16, 0), // BadLength
+        }
+        Ok(())
+    }
+
     /// The requester owns the GC and the reply stream. An auxiliary
     /// process may target a drawable on the launch's main X connection.
     fn request(&mut self, fd: u32, b: &[u8], requester: Option<&Display>) -> Result<()> {
@@ -358,6 +522,9 @@ impl Display {
         match b[0] {
             1 if b.len() >= 32 => {
                 self.tree.create(b)?;
+                if let Some(mask) = value(id(b, 28), &b[32..], 1 << 12)? {
+                    self.do_not_propagate.insert(id(b, 4), mask);
+                }
                 if self.tree.top == id(b, 4) {
                     self.title = String::from("Linux");
                 }
@@ -387,7 +554,12 @@ impl Display {
                     self.root_events = events;
                 }
             }
-            2 if b.len() >= 12 => self.tree.attributes(id(b, 4), id(b, 8), &b[12..])?,
+            2 if b.len() >= 12 => {
+                self.tree.attributes(id(b, 4), id(b, 8), &b[12..])?;
+                if let Some(mask) = value(id(b, 8), &b[12..], 1 << 12)? {
+                    self.do_not_propagate.insert(id(b, 4), mask);
+                }
+            }
             3 if b.len() == 8 => {
                 let mut out = protocol::reply(SEQUENCE.load(Ordering::Relaxed), 12);
                 put32(&mut out, 8, VISUAL);
@@ -402,15 +574,12 @@ impl Display {
                     put32(&mut out, 36, self.root_events);
                 } else {
                     let s = self.tree.get(id(b, 4))?;
-                    out[26] = if !s.mapped {
-                        0
-                    } else if self.window.is_some() {
-                        2
-                    } else {
-                        1
-                    };
+                    out[26] = protocol::map_state(&self.tree, id(b, 4));
                     put32(&mut out, 32, s.events);
                     put32(&mut out, 36, if requester.is_none() { s.events } else { 0 });
+                    if let Some(&mask) = self.do_not_propagate.get(&id(b, 4)) {
+                        put16(&mut out, 40, mask as u16);
+                    }
                 }
                 send(fd, &out)?;
             }
@@ -419,7 +588,7 @@ impl Display {
                 out[1] = 24;
                 put32(&mut out, 8, ROOT);
                 let (w, h) = if id(b, 4) == ROOT {
-                    let (w, h) = ui::screen_size();
+                    let (w, h) = self.desktop.screen;
                     (w as u16, h as u16)
                 } else {
                     let s = self.tree.get(id(b, 4))?;
@@ -452,7 +621,7 @@ impl Display {
                 send(fd, &out)?;
             }
             4 if b.len() == 8 => {
-                if id(b, 4) == self.tree.top && self.window.is_some() {
+                if id(b, 4) == self.tree.top && self.opened {
                     self.destroyed = Some(sys::uptime_ms());
                     return Ok(());
                 }
@@ -461,9 +630,12 @@ impl Display {
                 }
                 self.selections.retain(|_, owner| *owner != id(b, 4));
                 self.tree.remove(id(b, 4));
+                self.do_not_propagate
+                    .retain(|id, _| self.tree.surfaces.contains_key(id));
                 self.dirty = true;
             }
             8 if b.len() == 8 => self.map(fd, id(b, 4))?,
+            10 | 25 => self.window_event(fd, b, fd, SEQUENCE.load(Ordering::Relaxed))?,
             9 if b.len() == 8 && id(b, 4) == self.tree.top => {
                 for i in 0..self.tree.children.len() {
                     self.map(fd, self.tree.children[i])?;
@@ -480,19 +652,14 @@ impl Display {
                 let resized = (w, h) != (s.w as u32, s.h as u32);
                 let moved = (x, y) != (s.x, s.y);
                 if resized {
-                    if (xid == self.tree.top && (w > 2048 || h > 2048))
-                        || self.tree.resize(xid, w, h).is_err()
-                    {
+                    if self.tree.resize(xid, w, h).is_err() {
                         return send(
                             fd,
                             &protocol::error(SEQUENCE.load(Ordering::Relaxed), 2, 12, xid),
                         );
                     }
                     if xid == self.tree.top {
-                        if let (Some(win), Some(canvas)) = (&self.window, &self.canvas) {
-                            win.resize(w, h);
-                            canvas.set_size(w, h);
-                        }
+                        self.resize_window(w, h)?;
                     }
                 }
                 let s = self.tree.get_mut(xid)?;
@@ -514,9 +681,6 @@ impl Display {
                 self.dirty = true;
             }
             16..=21 | 45 | 46 | 94 | 95 | 84 | 88 | 91 | 97 | 101 | 119 => {
-                if matches!(b[0], 20 | 21) && b.len() >= 8 && id(b, 4) == ROOT {
-                    self.update_desktop();
-                }
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                 }
@@ -565,11 +729,13 @@ impl Display {
             }
             23 if b.len() == 8 => {
                 let mut out = packet(1);
-                put32(
-                    &mut out,
-                    8,
-                    self.selections.get(&id(b, 4)).copied().unwrap_or(0),
-                );
+                let atom = id(b, 4);
+                let owner = if self.state.settings_selection(atom) {
+                    ROOT
+                } else {
+                    self.selections.get(&atom).copied().unwrap_or(0)
+                };
+                put32(&mut out, 8, owner);
                 send(fd, &out)?;
             }
             // GrabServer/UngrabServer are exclusive by construction. No
@@ -613,7 +779,7 @@ impl Display {
                     2
                 } else if target > ROOT && self.tree.get(target).is_err() {
                     3
-                } else if target > ROOT && !self.tree.get(target)?.mapped {
+                } else if target > ROOT && protocol::map_state(&self.tree, target) != 2 {
                     8
                 } else {
                     0
@@ -829,8 +995,8 @@ impl Connection {
                 break;
             }
             if !self.ready {
-                self.display.update_desktop();
-                setup(fd, self.base)?;
+                self.display.update_desktop(fd, Desktop::read())?;
+                setup(fd, self.base, self.display.desktop)?;
                 self.ready = true;
             } else {
                 let request = &b[..size];
@@ -848,7 +1014,12 @@ impl Connection {
                         .chain(after.iter_mut())
                         .find(|c| c.ready && c.base == owner)
                     {
-                        peer.display.request(fd, request, Some(&self.display))?;
+                        if matches!(request[0], 10 | 25) {
+                            peer.display
+                                .window_event(fd, request, peer.socket.0, peer.sequence)?;
+                        } else {
+                            peer.display.request(fd, request, Some(&self.display))?;
+                        }
                     } else {
                         let code = if matches!(request[0], 14 | 70 | 72 | 73) {
                             9
@@ -872,11 +1043,13 @@ impl Connection {
     }
 }
 
-pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
+pub(super) fn serve(listener: Socket, primary: Socket, mut mesa: Option<crate::virpipe::Server>) -> Result<()> {
     let mut clients = alloc::vec![Connection::new(primary, 0x200000)];
     let mut next = 2u32;
     let mut buf = alloc::vec![0u8; 65536];
     let mut last_frame = sys::uptime_ms();
+    let mut last_traffic = last_frame;
+    let mut last_desktop = last_frame;
     loop {
         if clients.len() < 8 {
             if let Some(socket) = listener.accept_local() {
@@ -888,7 +1061,16 @@ pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
             }
         }
         let now = sys::uptime_ms();
-        let mut pending = false;
+        // Share one geometry query across X11 connections. Do not query
+        // display configuration on the image and event hot paths.
+        let desktop = (now.wrapping_sub(last_desktop) >= 250).then(|| {
+            last_desktop = now;
+            Desktop::read()
+        });
+        let mut pending = match mesa.as_mut() {
+            Some(server) => server.poll(&mut buf)?,
+            None => false,
+        };
         let mut index = 0;
         while index < clients.len() {
             let (before, remaining) = clients.split_at_mut(index);
@@ -903,7 +1085,7 @@ pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
             let timeout = now.wrapping_sub(client.started) > 60000;
             let result = if gone || done {
                 Err("X11 connection lost")
-            } else if timeout && (!client.ready || index == 0 && client.display.window.is_none()) {
+            } else if timeout && (!client.ready || index == 0 && !client.display.opened) {
                 Err("no window mapped")
             } else if available > 0 {
                 pending = true;
@@ -911,6 +1093,13 @@ pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
             } else {
                 Ok(())
             };
+            let result = result.and_then(|()| {
+                if let Some(desktop) = desktop.filter(|_| client.ready) {
+                    SEQUENCE.store(client.sequence, Ordering::Relaxed);
+                    client.display.update_desktop(client.socket.0, desktop)?;
+                }
+                Ok(())
+            });
             if let Err(message) = result {
                 if index == 0 {
                     return if done { Ok(()) } else { Err(message) };
@@ -939,7 +1128,13 @@ pub(super) fn serve(listener: Socket, primary: Socket) -> Result<()> {
             }
             last_frame = now;
         }
-        if !pending {
+        if pending {
+            last_traffic = now;
+        } else if mesa.is_some() && now.wrapping_sub(last_traffic) < 32 {
+            // Mesa alternates between short fence exchanges and X11 writes.
+            // Avoid an entire idle interval between messages of a hot frame.
+            process::sleep(1);
+        } else {
             process::sleep(if visible { 8 } else { 2 });
         }
     }

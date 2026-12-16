@@ -1,10 +1,9 @@
 //! User Profile settings page.
 //!
-//! Lets the user manage their avatar (image picked via FileDialog, path
-//! persisted in confd under `system/profiles/avatars/<username>`) and change
-//! their password. The avatar preview mirrors the login screen rendering:
-//! a circular badge with the user's initials on a hashed palette colour, or
-//! the chosen image cropped to a circle.
+//! The login picker and Settings share the user-scoped profiles/avatar key.
+
+#[path = "../../../../libs/librender/src/coverage.rs"]
+mod coverage;
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -13,26 +12,12 @@ use alloc::vec::Vec;
 
 use anyos_std::{env, fs, i18n, println, process, users};
 use libanyui_client as ui;
-use libconf_schema::{manifest, RegistryManifest, RegistryScope, ServiceSchema};
 use ui::Widget;
 
 use crate::layout;
 
-// ── Confd schema for profiles (shared with login) ───────────────────────────
-//
-// User scope so the user owns and can write their own profile data. The login
-// screen runs as root and reads each user's User-scope entries directly via
-// ConfClient::get_for_user(), avoiding the System-scope write-permission gate.
-
-const PROFILES_MANIFEST: RegistryManifest<'static> =
-    manifest("profiles", RegistryScope::User, 1, &[], &[], &[]);
-
-fn profiles_schema() -> ServiceSchema<'static> {
-    ServiceSchema::new("settings", &PROFILES_MANIFEST)
-}
-
 pub fn read_avatar_path() -> Option<String> {
-    let s = profiles_schema().read_string("avatar")?;
+    let s = libconf_schema::profile("settings").read_string("avatar")?;
     if s.is_empty() {
         None
     } else {
@@ -42,6 +27,16 @@ pub fn read_avatar_path() -> Option<String> {
 
 // ── Static state for the page (one preview canvas) ──────────────────────────
 
+const PRESETS: [(&str, &str); 6] = [
+    ("Fox", "/System/media/avatars/fox.png"),
+    ("Owl", "/System/media/avatars/owl.png"),
+    ("Cat", "/System/media/avatars/cat.png"),
+    ("Frog", "/System/media/avatars/frog.png"),
+    ("Penguin", "/System/media/avatars/penguin.png"),
+    ("Panda", "/System/media/avatars/panda.png"),
+];
+static mut THUMBS: [Option<ui::Canvas>; 6] = [None; 6];
+const THUMB: u32 = 56;
 const AVATAR_SIZE: u32 = 96;
 static mut AVATAR_CANVAS: Option<ui::Canvas> = None;
 static mut CURRENT_USERNAME: Option<String> = None;
@@ -50,7 +45,7 @@ static mut CURRENT_DISPLAYNAME: Option<String> = None;
 // ── Public entry point ──────────────────────────────────────────────────────
 
 pub fn build(parent: &ui::ScrollView) -> u32 {
-    let _ = profiles_schema().register();
+    let _ = libconf_schema::profile("settings").register();
 
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
@@ -95,8 +90,6 @@ fn build_avatar_card(panel: &ui::View) {
     unsafe {
         AVATAR_CANVAS = Some(canvas);
     }
-    refresh_avatar();
-
     // Description
     let title = ui::Label::new(i18n::t("Avatar"));
     title.set_position(120, 12);
@@ -105,7 +98,7 @@ fn build_avatar_card(panel: &ui::View) {
     title.set_text_color(layout::text());
     row.add(&title);
 
-    let hint = ui::Label::new(i18n::t("Shown on the login screen and the deskbar."));
+    let hint = ui::Label::new(i18n::t("Shown when you sign in."));
     hint.set_position(120, 36);
     hint.set_size(420, 20);
     hint.set_font_size(12);
@@ -120,12 +113,30 @@ fn build_avatar_card(panel: &ui::View) {
     row.add(&choose);
 
     let reset = ui::Button::new(i18n::t("Reset"));
-    reset.set_position(280, 70);
+    reset.set_position(278, 70);
     reset.set_size(90, 28);
     reset.on_click(|_| clear_avatar());
     row.add(&reset);
 
     card.add(&row);
+
+    let gallery = ui::View::new();
+    gallery.set_dock(ui::DOCK_TOP);
+    gallery.set_size(400, THUMB);
+    gallery.set_margin(24, 0, 24, 18);
+    for (i, &(label, path)) in PRESETS.iter().enumerate() {
+        let thumb = ui::Canvas::new(THUMB, THUMB);
+        thumb.set_position(i as i32 * 64, 0);
+        thumb.set_tooltip(i18n::t(label));
+        thumb.set_interactive(true);
+        thumb.on_click(move |_| select_avatar(path));
+        gallery.add(&thumb);
+        unsafe {
+            THUMBS[i] = Some(thumb);
+        }
+    }
+    card.add(&gallery);
+    refresh_avatar();
 }
 
 fn pick_avatar() {
@@ -141,27 +152,34 @@ fn pick_avatar() {
         );
         return;
     }
-    match profiles_schema().write_string("avatar", &path) {
-        Ok(_) => println!("settings/profile: avatar set to '{}'", path),
-        Err(e) => {
-            println!("settings/profile: avatar write FAILED: {:?}", e);
-            ui::MessageBox::show(
-                ui::MessageBoxType::Alert,
-                i18n::t("Could not save avatar setting."),
-                Some(i18n::t("OK")),
-            );
-            return;
-        }
+    select_avatar(&path);
+}
+
+fn select_avatar(path: &str) {
+    if !path.is_empty() && load_image(path, AVATAR_SIZE).is_none() {
+        ui::MessageBox::show(
+            ui::MessageBoxType::Alert,
+            i18n::t("The image could not be opened."),
+            Some(i18n::t("OK")),
+        );
+        return;
+    }
+    if libconf_schema::profile("settings")
+        .write_string("avatar", path)
+        .is_err()
+    {
+        ui::MessageBox::show(
+            ui::MessageBoxType::Alert,
+            i18n::t("Could not save avatar setting."),
+            Some(i18n::t("OK")),
+        );
+        return;
     }
     refresh_avatar();
 }
 
 fn clear_avatar() {
-    match profiles_schema().write_string("avatar", "") {
-        Ok(_) => println!("settings/profile: avatar cleared"),
-        Err(e) => println!("settings/profile: avatar clear FAILED: {:?}", e),
-    }
-    refresh_avatar();
+    select_avatar("");
 }
 
 fn is_supported_image(path: &str) -> bool {
@@ -198,7 +216,8 @@ fn build_password_card(panel: &ui::View) {
     row.add(&val);
 
     let btn = ui::Button::new(i18n::t("Change..."));
-    btn.set_position(420, 8);
+    btn.set_dock(ui::DOCK_RIGHT);
+    btn.set_margin(8, 8, 0, 8);
     btn.set_size(110, 28);
     btn.on_click(|_| open_password_dialog());
     row.add(&btn);
@@ -375,152 +394,132 @@ fn compute_initials(display: &str, fallback: &str) -> String {
 }
 
 fn refresh_avatar() {
-    let canvas = match unsafe { AVATAR_CANVAS } {
-        Some(c) => c,
-        None => return,
+    let Some(canvas) = (unsafe { AVATAR_CANVAS }) else {
+        return;
     };
-    canvas.clear(layout::card_bg());
-
-    let username = unsafe { CURRENT_USERNAME.clone() }.unwrap_or_default();
-    let displayname = unsafe { CURRENT_DISPLAYNAME.clone() }.unwrap_or_default();
-
-    // Try the user-chosen image first.
-    match read_avatar_path() {
-        Some(path) => match load_image(&path) {
-            Some((pixels, w, h)) => {
-                println!(
-                    "settings/profile: rendering avatar from '{}' ({}x{})",
-                    path, w, h
-                );
-                blit_circular_buffer(&canvas, &pixels, w, h, layout::card_bg());
-                return;
-            }
-            None => {
-                println!(
-                    "settings/profile: avatar path '{}' could not be decoded",
-                    path
-                );
-            }
-        },
-        None => {}
+    let path = read_avatar_path();
+    let scale = ui::theme::get_scale_factor();
+    for (i, &(_, preset)) in PRESETS.iter().enumerate() {
+        if let Some(thumb) = unsafe { THUMBS[i] } {
+            render_portrait(
+                &thumb,
+                THUMB,
+                scale,
+                Some(preset),
+                path.as_deref() == Some(preset),
+            );
+        }
     }
-
-    // Fallback: initials on a hashed colour.
-    let half = (AVATAR_SIZE as i32) / 2;
-    canvas.fill_circle(half, half, half - 1, avatar_color(&username));
-
-    let initials = compute_initials(&displayname, &username);
-    let font_size: u16 = 40;
-    let glyph_w = (font_size as i32) * 6 / 10;
-    let text_w = glyph_w * (initials.chars().count() as i32);
-    canvas.draw_text(
-        half - text_w / 2,
-        half - (font_size as i32) / 2 - 2,
-        0xFFFFFFFF,
-        1,
-        font_size,
-        &initials,
-    );
+    render_portrait(&canvas, AVATAR_SIZE, scale, path.as_deref(), false);
 }
 
-fn load_image(path: &str) -> Option<(Vec<u32>, u32, u32)> {
-    let fd = fs::open(path, 0);
-    if fd == u32::MAX {
-        println!("settings/profile: load_image: fs::open('{}') failed", path);
-        return None;
-    }
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    fs::close(fd);
-    println!(
-        "settings/profile: load_image: read {} bytes from '{}'",
-        data.len(),
-        path
-    );
-    if data.len() >= 16 {
-        let h = &data[..16];
-        println!(
-            "settings/profile: load_image: first 16 bytes = {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X}",
-            h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7],
-            h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15]
-        );
-    }
-    let info = match libimage_client::probe(&data) {
-        Some(i) => i,
-        None => {
-            println!("settings/profile: load_image: probe failed (unrecognized format)");
-            return None;
-        }
-    };
-    println!(
-        "settings/profile: load_image: probe ok format={} {}x{} scratch={}",
-        info.format, info.width, info.height, info.scratch_needed
-    );
-    let w = info.width;
-    let h = info.height;
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let mut pixels = vec![0u32; (w as usize).saturating_mul(h as usize)];
-    let mut scratch = vec![0u8; info.scratch_needed as usize];
-    if let Err(e) = libimage_client::decode(&data, &mut pixels, &mut scratch) {
-        println!("settings/profile: load_image: decode failed: {:?}", e);
-        return None;
-    }
-    // Center-crop to square then scale to AVATAR_SIZE.
-    let side = w.min(h);
-    let ox = (w - side) / 2;
-    let oy = (h - side) / 2;
-    let mut cropped = vec![0u32; (side as usize) * (side as usize)];
-    for y in 0..side {
-        let src_off = ((oy + y) * w + ox) as usize;
-        let dst_off = (y * side) as usize;
-        cropped[dst_off..dst_off + side as usize]
-            .copy_from_slice(&pixels[src_off..src_off + side as usize]);
-    }
-    let mut scaled = vec![0u32; (AVATAR_SIZE as usize) * (AVATAR_SIZE as usize)];
-    if libimage_client::scale_image(
-        &cropped,
-        side,
-        side,
-        &mut scaled,
-        AVATAR_SIZE,
-        AVATAR_SIZE,
-        libimage_client::MODE_SCALE,
-    ) {
-        Some((scaled, AVATAR_SIZE, AVATAR_SIZE))
+fn render_portrait(
+    canvas: &ui::Canvas,
+    logical: u32,
+    scale: u32,
+    path: Option<&str>,
+    selected: bool,
+) {
+    let size = ui::dpi::scale_size(logical, scale);
+    let size = if canvas.set_pixel_size(size, size) {
+        size
     } else {
-        Some((cropped, side, side))
-    }
-}
-
-fn blit_circular_buffer(canvas: &ui::Canvas, pixels: &[u32], w: u32, h: u32, bg: u32) {
-    let size = AVATAR_SIZE as usize;
-    let mut buf = vec![bg; size * size];
-    let cx = (AVATAR_SIZE as i32) / 2;
-    let cy = (AVATAR_SIZE as i32) / 2;
-    let r = cx - 1;
-    let r2 = r * r;
-    let lim_w = w.min(AVATAR_SIZE);
-    let lim_h = h.min(AVATAR_SIZE);
-    for y in 0..lim_h {
-        for x in 0..lim_w {
-            let dx = x as i32 - cx;
-            let dy = y as i32 - cy;
-            if dx * dx + dy * dy <= r2 {
-                let p = pixels[(y * w + x) as usize];
-                buf[(y as usize) * size + x as usize] = p | 0xFF000000;
+        logical
+    };
+    let pad = if logical == THUMB {
+        ui::dpi::scale_size(4, scale)
+    } else {
+        0
+    };
+    let d = size.saturating_sub(2 * pad);
+    let ink = layout::accent();
+    let username = unsafe { CURRENT_USERNAME.clone() }.unwrap_or_default();
+    let image = path.and_then(|p| load_image(p, d));
+    let color = avatar_color(&username);
+    let mut buf = vec![0; (size * size) as usize];
+    // Keep the outside transparent so the card's hover colour is visible.
+    let masked = |c: u32, q: u32| (c & 0x00ff_ffff) | ((((c >> 24) * q + 32) / 64) << 24);
+    let ring = ui::dpi::scale_size(2, scale);
+    for y in 0..size {
+        for x in 0..size {
+            let px = &mut buf[(y * size + x) as usize];
+            if selected {
+                let outer = coverage::disc_samples(x as i32, y as i32, size as i32);
+                let inner = if (ring..size - ring).contains(&x) && (ring..size - ring).contains(&y)
+                {
+                    coverage::disc_samples(
+                        (x - ring) as i32,
+                        (y - ring) as i32,
+                        (size - 2 * ring) as i32,
+                    )
+                } else {
+                    0
+                };
+                *px = masked(ink, outer - inner);
+            }
+            if (pad..size - pad).contains(&x) && (pad..size - pad).contains(&y) {
+                let q = coverage::disc_samples((x - pad) as i32, (y - pad) as i32, d as i32);
+                let c = image
+                    .as_ref()
+                    .map_or(color, |im| im[((y - pad) * d + x - pad) as usize]);
+                if q != 0 {
+                    *px = masked(c, q);
+                }
             }
         }
     }
     canvas.copy_pixels_from(&buf);
+    if image.is_none() {
+        let display = unsafe { CURRENT_DISPLAYNAME.clone() }.unwrap_or_default();
+        let initials = compute_initials(&display, &username);
+        let font = (size * 5 / 12) as u16;
+        let (w, h) = ui::measure_text(&initials, 1, font);
+        canvas.draw_text(
+            (size.saturating_sub(w) / 2) as i32,
+            (size.saturating_sub(h) / 2) as i32,
+            0xffffffff,
+            1,
+            font,
+            &initials,
+        );
+    }
+}
+
+fn load_image(path: &str, size: u32) -> Option<Vec<u32>> {
+    let mut st = [0; 7];
+    if fs::stat(path, &mut st) == u32::MAX || st[1] > 16 * 1024 * 1024 {
+        return None;
+    }
+    let data = fs::read_to_vec(path).ok()?;
+    let info = libimage_client::probe(&data)?;
+    let (w, h) = (info.width, info.height);
+    if w == 0
+        || h == 0
+        || w.checked_mul(h)? > 16 * 1024 * 1024
+        || info.scratch_needed > 64 * 1024 * 1024
+    {
+        return None;
+    }
+    let mut pixels = vec![0u32; (w * h) as usize];
+    let mut scratch = vec![0u8; info.scratch_needed as usize];
+    libimage_client::decode(&data, &mut pixels, &mut scratch).ok()?;
+    let side = w.min(h);
+    let offset = ((h - side) / 2) * w + (w - side) / 2;
+    for y in 0..side {
+        let start = (offset + y * w) as usize;
+        pixels.copy_within(start..start + side as usize, (y * side) as usize);
+    }
+    let mut scaled = vec![0u32; (size * size) as usize];
+    libimage_client::scale_image(
+        &pixels[..(side * side) as usize],
+        side,
+        side,
+        &mut scaled,
+        size,
+        size,
+        libimage_client::MODE_SCALE,
+    )
+    .then_some(scaled)
 }
 
 // ── User identity resolution (uid, username, displayname, home) ─────────────

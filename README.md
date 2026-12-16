@@ -17,6 +17,32 @@ target is x86-64. The experimental AArch64 port is on hold.
 
 ## Desktop
 
+| Login · Separate profiles | Settings · Account picture |
+|:---:|:---:|
+| [![Three accounts with individual portraits](assets/screenshots/anyos-login.png)](assets/screenshots/anyos-login.png) | [![Profile and six animal portraits](assets/screenshots/anyos-profile.png)](assets/screenshots/anyos-profile.png) |
+
+Choose one of [six portraits](docs/profile-art.md) or an image file under
+**Settings → Profile**. The account picker reads the selection from
+[ConfD](docs/confd.md). Reset restores initials.
+
+| AnyCode Studio · Editor | Activity Monitor · Live overview |
+|:---:|:---:|
+| [![AnyCode Studio with a JavaScript project](assets/screenshots/anyos-studio.png)](assets/screenshots/anyos-studio.png) | [![Activity Monitor with CPU, memory, disk and network graphs](assets/screenshots/anyos-activity.png)](assets/screenshots/anyos-activity.png) |
+
+[Open a project](assets/screenshots/anyos-studio-home.png) in AnyCode Studio
+and use Quick Open to jump between files. Activity Monitor can pause its
+graphs and remembers the refresh interval for each user.
+
+| Settings · Overview | Dock · Position, size and auto-hide |
+|:---:|:---:|
+| [![Settings with search, quick access and system information](assets/screenshots/anyos-settings.png)](assets/screenshots/anyos-settings.png) | [![Dock preferences and the live dock](assets/screenshots/anyos-dock-settings.png)](assets/screenshots/anyos-dock-settings.png) |
+
+Settings lists the modes reported by the display driver and lets you
+preview a change before saving it. The desktop was tested up to
+3840 × 2160 at 200% in KVM. [Display tests](tests/graphics/README.md)
+cover the compositor and window controls. Linux X11 and DPI-aware
+Windows test programs also rendered at native pixel density.
+
 | Forger on a shared GeForce RTX 5090 | Assistant running Qwen locally |
 |:---:|:---:|
 | [![Forger with reflected scenery and water on the anyOS desktop](assets/screenshots/anyos-forger.png)](assets/screenshots/anyos-forger.png) | [![Assistant answering a question using a local GGUF model](assets/screenshots/anyos-assistant.png)](assets/screenshots/anyos-assistant.png) |
@@ -29,11 +55,17 @@ ships with a tiny English story model. The Qwen model shown above is installed s
 |:---:|:---:|
 | [![Chrome displaying a local chart through LXE](assets/screenshots/anyos-chrome-lxe.png)](assets/screenshots/anyos-chrome-lxe.png) | [![Native file picker with location sidebar](assets/screenshots/anyos-save.png)](assets/screenshots/anyos-save.png) |
 
-[Chrome on LXE](tests/compat/linux_gui.md) rendered a local interactive
-page in one- and four-vCPU guests. The test followed a link, filtered records,
-redrew a canvas and scrolled the page. Chrome used Mesa llvmpipe on the CPU. A separate
-[Linux GLX demo](docs/lxe/glx.md) rendered through the anyOS driver on
-a shared RTX 5090. Chrome and the Debian graphics packages are installed separately.
+[Chrome on LXE](tests/compat/linux_gui.md) opened a local interactive
+page, followed a link, filtered records, redrew a canvas and scrolled.
+The standard VGA tests used Mesa llvmpipe. With `lxe chrome --virgl`,
+Chrome 159 also ran **WebGL 2** on a shared RTX 5090. The test compiled
+two shaders, changed the triangle color on keyboard input and checked
+pixels inside and outside the triangle. Chrome and the Debian graphics
+packages are installed separately. Linux sandbox support remains incomplete.
+
+| Chrome 159 · WebGL 2 through ANGLE | Linux GLX · Shared VirGL |
+|:---:|:---:|
+| [![Chrome WebGL 2 triangle and pixel readback](assets/screenshots/anyos-chrome-webgl2.png)](assets/screenshots/anyos-chrome-webgl2.png) | [![GLX triangle rendered by the anyOS graphics driver](assets/screenshots/anyos-glx-gpu.png)](docs/lxe/glx.md) |
 
 | Mosaic Studio · Linux x86-64 | Mosaic Studio · Windows x64 |
 |:---:|:---:|
@@ -41,6 +73,24 @@ a shared RTX 5090. Chrome and the Debian graphics packages are installed separat
 
 These are separate guest captures of the [same editor](examples/compat/mosaic/).
 The compatibility tests draw on the canvas, save the image and check the result.
+
+## Installation and updates
+
+| Installer · Choose the destination | LXE · Optional Linux environment |
+|:---:|:---:|
+| [![Installer showing a blank virtual disk](assets/screenshots/anyos-install.png)](assets/screenshots/anyos-install.png) | [![Linux environment setup](assets/screenshots/anyos-lxe-setup.png)](assets/screenshots/anyos-lxe-setup.png) |
+
+Use the [latest x86-64 release](https://github.com/brianmayclone/anyos/releases/latest)
+in a disposable VM. The installer ISO boots in legacy BIOS mode. Use an
+empty virtual disk for installation. The prebuilt UEFI and BIOS images are
+compressed with Zstandard and contain a demo administrator without a
+password. Keep them on an isolated network. The ISO installer lets you
+configure the administrator.
+
+The desktop offers LXE at first sign-in. You can also start LXE Manager
+later. Under **Settings → Update**, review the download size and number
+of changed files, then install as administrator and restart.
+Read the [update guide](docs/system-updates.md) before upgrading.
 
 ## Build and boot
 
@@ -57,7 +107,7 @@ cd anyos
 rustup toolchain install nightly-2026-06-11 --component rust-src --component llvm-tools-preview
 export RUSTUP_TOOLCHAIN=nightly-2026-06-11
 cmake -S . -B build -G Ninja -DANYOS_OVMF_CODE=/usr/share/qemu/OVMF.fd -DRUSTUP_EXECUTABLE=OFF
-ninja -C build -j 6 image bios-image
+ninja -C build -j 6 image bios-image iso
 bash scripts/run.sh --uefi --kvm --std --snapshot
 ```
 
@@ -76,8 +126,8 @@ for workloads and limitations.
 |---|---|
 | Kernel | SMP scheduling up to 64 logical CPUs, NUMA topology, copy-on-write and swap for eligible pages. Sparse high-address tests do not establish operation under a full 1 TiB workload. [Memory and I/O tests](tests/compat/README.md) |
 | Graphics | [VirGL](tests/graphics/virgl.md) can share a host GPU. [Forger](tests/graphics/forger.md) runs in a window and fullscreen. The [path tracing preview](tests/graphics/paths.md) uses shaders or the CPU. Dedicated ray-tracing cores remain unused. Direct [AMD](tests/graphics/amd.md) and [NVIDIA](tests/graphics/nvidia.md) support is experimental. |
-| Browser | [Surf](docs/surf.md) scored **1.26 ± 0.087** in the latest complete Speedometer 3.1 run under concurrent load. Earlier runs reached **1.45 ± 0.098** and **1.57 ± 0.082** on four vCPUs with standard VGA. The score gauge still clips. Complex layouts and JavaScript performance remain active work. |
-| Linux | [LXE](docs/lxe/README.md) bootstraps Debian and runs selected command-line and [X11 applications](tests/compat/linux_gui.md). Smoke tests cover Node.js, gh, rustc and Cargo. Chrome passed repeated local tests on four vCPUs. WebGL remains blocked on llvmpipe. |
+| Browser | [Surf](docs/surf.md) scored **1.24 ± 0.061** in the latest complete Speedometer 3.1 run under concurrent load. Earlier runs reached **1.45 ± 0.098** and **1.57 ± 0.082** on four vCPUs with standard VGA. The maximized window shows the gauge. Complex layouts and JavaScript performance remain active work. |
+| Linux | [LXE](docs/lxe/README.md) bootstraps Debian and runs selected command-line and [X11 applications](tests/compat/linux_gui.md). Smoke tests cover Node.js, gh, rustc and Cargo. Chrome passed repeated local tests on four vCPUs. [WebGL 2](docs/lxe/glx.md) passed on VirGL. Chrome blocks WebGL on llvmpipe. |
 | Windows | [WXE](docs/wxe/README.md) runs selected PE32+ programs. [Desktop tests](tests/compat/windows_apps.md) cover Wine builds of Notepad and WordPad and a calculator example. Compatibility with arbitrary Windows applications is limited. |
 | Local inference | [libinfer](libs/libinfer/README.md) runs supported Llama and Qwen2 GGUF models. In the [Qwen2.5-Coder 1.5B guest test](docs/ai-inferenz.md), three warm 24-token answers took 2.10 s on a shared RTX 5090 with CPU assistance and 8.13 s on the CPU alone. Cold starts vary by prompt. |
 | Media | [External codecs](docs/video-codecs.md) provide user-space decoding. See [playback tests](tests/graphics/video.md) for codec and performance limits. |

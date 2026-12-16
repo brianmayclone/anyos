@@ -711,20 +711,15 @@ impl Desktop {
                 }
                 let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, 256) };
                 let path_len = data.iter().position(|&b| b == 0).unwrap_or(256);
-                let path_len = path_len.min(127);
-                if path_len > 0 {
-                    self.wallpaper_path[..path_len].copy_from_slice(&data[..path_len]);
-                    self.wallpaper_path_len = path_len;
-                    if let Ok(_path) = core::str::from_utf8(&self.wallpaper_path[..path_len]) {
-                        let mut path_buf = [0u8; 128];
-                        path_buf[..path_len].copy_from_slice(&data[..path_len]);
-                        let path_str = core::str::from_utf8(&path_buf[..path_len]).unwrap_or("");
-                        if self.load_wallpaper(path_str) {
+                if path_len < self.wallpaper_path.len() {
+                    if let Ok(path) = core::str::from_utf8(&data[..path_len]) {
+                        if path.starts_with('/') && self.load_wallpaper(path) {
+                            self.wallpaper_path[..path_len].copy_from_slice(path.as_bytes());
+                            self.wallpaper_path_len = path_len;
+                            self.wallpaper_to_save = Some(alloc::string::String::from(path));
                             self.compositor.damage_all();
                         }
                     }
-                    // Persist the wallpaper preference to disk
-                    self.save_user_wallpaper();
                 }
                 anyos_std::ipc::shm_unmap(shm_id);
                 None

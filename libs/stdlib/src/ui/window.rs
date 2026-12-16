@@ -770,7 +770,7 @@ pub fn set_resolution(width: u32, height: u32) -> bool {
 
 /// List supported display resolutions.
 pub fn list_resolutions() -> alloc::vec::Vec<(u32, u32)> {
-    let mut buf = [0u32; 32];
+    let mut buf = [0u32; 64];
     let count = syscall2(
         SYS_LIST_RESOLUTIONS,
         buf.as_mut_ptr() as u64,

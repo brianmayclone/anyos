@@ -13,10 +13,10 @@ mod boot;
 
 // ── Storage I/O helpers (cfg-gated for ARM64 compilation) ──
 
-/// Arch-abstracted storage read. Returns `false` on ARM64 (no storage driver yet).
+/// Read from the boot disk through the platform storage driver.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn storage_read_sectors(abs_lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    storage_read_sectors(abs_lba, count, buf)
+    crate::drivers::storage::read_sectors(abs_lba, count, buf)
 }
 
 #[cfg(target_arch = "aarch64")]

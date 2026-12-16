@@ -68,6 +68,9 @@ impl FileManager {
     pub fn remove(&mut self, index: usize) -> usize {
         if index < self.files.len() {
             self.files.remove(index);
+            if index < self.active {
+                self.active -= 1;
+            }
         }
         if self.files.is_empty() {
             self.active = 0;

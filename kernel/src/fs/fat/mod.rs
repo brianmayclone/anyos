@@ -11,6 +11,7 @@
 pub mod bpb;
 pub mod datetime;
 mod dir;
+pub(crate) mod esp;
 mod file;
 pub mod lfn;
 mod table;

@@ -42,88 +42,125 @@ fn read_avatar_path(uid: u32) -> Option<String> {
     }
 }
 
-const CURRENT_AVATAR_SIZE: u32 = 76;
-const PICKER_AVATAR_SIZE: u32 = 68;
-const PASS_H: u32 = 38;
-const AVATAR_RING_OUTER: u32 = 0x2AFFFFFF;
-const AVATAR_RING_INNER: u32 = 0x30000000;
+mod avatar;
+mod motion;
+use avatar::Portrait;
+use motion::{ease, interpolate, Layout};
 
-#[derive(Clone, Copy)]
-struct LoginPalette {
-    text: u32,
-    text_soft: u32,
-    shadow_soft: u32,
-    shadow_near: u32,
-    avatar_glow_outer: u32,
-    avatar_glow_inner: u32,
-    panel: u32,
-}
+const PASS_H: u32 = 40;
 
-/// Set by the login callback on success; read after ui::run() returns.
 static mut LOGIN_UID: u32 = u32::MAX;
-
-/// Available users (uid, username, fullname). Includes root.
 static mut USERS: Option<Vec<(u32, String, String)>> = None;
-/// Index of the currently selected user in USERS.
 static mut CURRENT_USER: usize = 0;
-/// Avatar canvas (updated when user switches). Canvas is Copy.
-static mut AVATAR: Option<ui::Canvas> = None;
-/// Username label control (updated when user switches).
-static mut NAME_LBL_ID: u32 = 0;
-/// Password field control.
-static mut PASS_ID: u32 = 0;
-static mut DATE_LBL_ID: u32 = 0;
-static mut TIME_LBL_ID: u32 = 0;
-static mut DATE_SHADOW_SOFT_ID: u32 = 0;
-static mut DATE_SHADOW_ID: u32 = 0;
-static mut TIME_SHADOW_SOFT_ID: u32 = 0;
-static mut TIME_SHADOW_ID: u32 = 0;
-static mut NAME_SHADOW_SOFT_ID: u32 = 0;
-static mut NAME_SHADOW_ID: u32 = 0;
-static mut ERROR_SHADOW_SOFT_ID: u32 = 0;
-static mut ERROR_SHADOW_ID: u32 = 0;
-static mut ERROR_LBL_ID: u32 = 0;
-static mut LOGIN_CONTROLS: Option<Vec<u32>> = None;
-static mut PICKER_CONTROLS: Option<Vec<u32>> = None;
-static mut AVATAR_GLOW: Option<ui::Canvas> = None;
-static mut CENTER_AVATAR_POS: (i32, i32) = (0, 0);
-static mut CENTER_GLOW_POS: (i32, i32) = (0, 0);
-static mut CENTER_GLOW_SIZE: u32 = 0;
-static mut PICKER_AVATARS: Option<Vec<AvatarAnim>> = None;
-static mut SELECT_ANIM: Option<SelectAnim> = None;
-static mut AVATAR_TIMER_ID: u32 = 0;
+static mut SCREEN: Option<Screen> = None;
 
-#[derive(Clone, Copy)]
-struct AvatarAnim {
-    glow: ui::Canvas,
-    avatar: ui::Canvas,
-    avatar_x: i32,
-    avatar_y: i32,
-    glow_x: i32,
-    glow_y: i32,
-    avatar_size: u32,
-    glow_size: u32,
-    pad: u32,
-    hover: u16,
-    target: u16,
-    pressed: bool,
-    shown_pressed: bool,
+struct Account {
+    portrait: Portrait,
+    label: ui::Label,
+    hit: ui::Canvas,
+    origin: (i32, i32),
+    hover: i32,
+    start: i32,
+    target: i32,
+    since: u32,
 }
 
-#[derive(Clone, Copy)]
-struct SelectAnim {
-    ticks: u8,
-    from_avatar_x: i32,
-    from_avatar_y: i32,
-    from_glow_x: i32,
-    from_glow_y: i32,
-    to_avatar_x: i32,
-    to_avatar_y: i32,
-    to_glow_x: i32,
-    to_glow_y: i32,
-    returning_to_picker: bool,
+impl Account {
+    fn target(&mut self, value: i32) {
+        if self.target == value {
+            return;
+        }
+        self.start = self.hover;
+        self.target = value;
+        self.since = sys::uptime_ms();
+    }
+
+    fn rest(&mut self) {
+        self.hover = 0;
+        self.start = 0;
+        self.target = 0;
+        self.portrait.emphasis(0);
+        self.portrait.place(self.origin.0, self.origin.1);
+    }
 }
 
+struct Transition {
+    index: usize,
+    from: (i32, i32),
+    to: (i32, i32),
+    since: u32,
+    back: bool,
+}
+
+struct Screen {
+    layout: Layout,
+    accounts: Vec<Account>,
+    name: ui::Label,
+    error: ui::Label,
+    field: ui::TextField,
+    back: ui::IconButton,
+    submit: ui::IconButton,
+    prev: ui::IconButton,
+    next: ui::IconButton,
+    page: usize,
+    selected: Option<usize>,
+    focused: Option<usize>,
+    transition: Option<Transition>,
+    timer: u32,
+}
+
+fn screen() -> &'static mut Screen {
+    // All callbacks run on the single AnyUI dispatch thread.
+    unsafe { SCREEN.as_mut().unwrap() }
+}
+
+fn label(
+    win: &ui::Window,
+    text: &str,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    size: u32,
+    font: u32,
+) -> ui::Label {
+    let l = ui::Label::new(text);
+    l.set_position(x, y);
+    l.set_size(w, h);
+    l.set_font_size(size);
+    l.set_font(font);
+    l.set_text_color(0xFFFFFFFF);
+    l.set_text_align(ui::TEXT_ALIGN_CENTER);
+    win.add(&l);
+    l
+}
+
+fn icon(win: &ui::Window, name: &str, x: i32, y: i32, size: u32) -> ui::IconButton {
+    let button = ui::IconButton::new("");
+    button.set_system_icon(name, IconType::Outline, 0xFFFFFFFF, size);
+    button.set_flat_style(true);
+    button.set_position(x, y);
+    button.set_size(PASS_H, PASS_H);
+    win.add(&button);
+    button
+}
+
+fn fitted(text: &str, width: u32, font: u16, size: u16) -> String {
+    if ui::measure_text(text, font, size).0 <= width {
+        return text.into();
+    }
+    let mut fitted = String::new();
+    let limit = width.saturating_sub(ui::measure_text("…", font, size).0);
+    for c in text.chars() {
+        fitted.push(c);
+        if ui::measure_text(&fitted, font, size).0 > limit {
+            fitted.pop();
+            break;
+        }
+    }
+    fitted.push('…');
+    fitted
+}
 fn user_list() -> &'static mut Vec<(u32, String, String)> {
     unsafe { USERS.as_mut().unwrap() }
 }
@@ -194,475 +231,146 @@ fn main() -> u32 {
         | ui::WIN_FLAG_NO_MINIMIZE
         | ui::WIN_FLAG_NO_MAXIMIZE;
     let win = ui::Window::new_with_flags(i18n::t("Login"), 0, 0, sw, sh, flags);
-    win.set_color(0x00000000);
-    ui::set_blur_behind(&win, 18);
-
-    let scrim = ui::Canvas::new(sw, sh);
-    scrim.set_position(0, 0);
-    scrim.set_size(sw, sh);
-    draw_login_scrim(&scrim, sw, sh);
-    win.add(&scrim);
-
-    let palette = choose_login_palette(sw, sh, current_uid());
-    let mut login_ids: Vec<u32> = Vec::new();
-    let mut picker_ids: Vec<u32> = Vec::new();
-    let text = palette.text;
-    let text_soft = palette.text_soft;
-    let shadow_soft = palette.shadow_soft;
-    let shadow_near = palette.shadow_near;
-    let avatar_glow_outer = palette.avatar_glow_outer;
-    let avatar_glow_inner = palette.avatar_glow_inner;
-    let panel = palette.panel;
-
-    // ── Large lock-screen clock ─────────────────────────────────────────
-    let clock_top = (sh as i32 * 9) / 100;
-    let clock_time_y = (sh as i32 * 12) / 100;
-    let clock_h = (clock_time_y - clock_top).max(0) as u32 + (sh / 6).max(90) + 18;
-    let clock_filter = ui::AntiAliasFilterContainer::new();
-    clock_filter.set_position(0, clock_top);
-    clock_filter.set_size(sw + 10, clock_h);
-    clock_filter.set_style(ui::STYLE_FILTER_STRENGTH, 72);
-    clock_filter.set_style(ui::STYLE_FILTER_QUALITY, 1);
-    win.add(&clock_filter);
-
-    let date_shadow_soft = ui::Label::new("");
-    date_shadow_soft.set_font_size((sh / 42).clamp(15, 28));
-    date_shadow_soft.set_font(1);
-    date_shadow_soft.set_text_color(shadow_soft);
-    date_shadow_soft.set_text_align(ui::TEXT_ALIGN_CENTER);
-    date_shadow_soft.set_position(2, 3);
-    date_shadow_soft.set_size(sw, (sh / 22).max(24));
-    clock_filter.add(&date_shadow_soft);
-    unsafe {
-        DATE_SHADOW_SOFT_ID = date_shadow_soft.id();
-    }
-
-    let date_shadow = ui::Label::new("");
-    date_shadow.set_font_size((sh / 42).clamp(15, 28));
-    date_shadow.set_font(1);
-    date_shadow.set_text_color(shadow_near);
-    date_shadow.set_text_align(ui::TEXT_ALIGN_CENTER);
-    date_shadow.set_position(1, 1);
-    date_shadow.set_size(sw, (sh / 22).max(24));
-    clock_filter.add(&date_shadow);
-    unsafe {
-        DATE_SHADOW_ID = date_shadow.id();
-    }
-
-    let date_lbl = ui::Label::new("");
-    date_lbl.set_font_size((sh / 42).clamp(15, 28));
-    date_lbl.set_font(1);
-    date_lbl.set_text_color(text_soft);
-    date_lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
-    date_lbl.set_position(0, 0);
-    date_lbl.set_size(sw, (sh / 22).max(24));
-    clock_filter.add(&date_lbl);
-    unsafe {
-        DATE_LBL_ID = date_lbl.id();
-    }
-
-    let time_shadow_soft = ui::Label::new("");
-    time_shadow_soft.set_font_size((sh / 8).clamp(58, 128));
-    time_shadow_soft.set_font(1);
-    time_shadow_soft.set_text_color(shadow_soft);
-    time_shadow_soft.set_text_align(ui::TEXT_ALIGN_CENTER);
-    time_shadow_soft.set_position(3, clock_time_y - clock_top + 5);
-    time_shadow_soft.set_size(sw, (sh / 6).max(90));
-    clock_filter.add(&time_shadow_soft);
-    unsafe {
-        TIME_SHADOW_SOFT_ID = time_shadow_soft.id();
-    }
-
-    let time_shadow = ui::Label::new("");
-    time_shadow.set_font_size((sh / 8).clamp(58, 128));
-    time_shadow.set_font(1);
-    time_shadow.set_text_color(shadow_near);
-    time_shadow.set_text_align(ui::TEXT_ALIGN_CENTER);
-    time_shadow.set_position(1, clock_time_y - clock_top + 2);
-    time_shadow.set_size(sw, (sh / 6).max(90));
-    clock_filter.add(&time_shadow);
-    unsafe {
-        TIME_SHADOW_ID = time_shadow.id();
-    }
-
-    let time_lbl = ui::Label::new("");
-    time_lbl.set_font_size((sh / 8).clamp(58, 128));
-    time_lbl.set_font(1);
-    time_lbl.set_text_color(text_soft);
-    time_lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
-    time_lbl.set_position(0, clock_time_y - clock_top);
-    time_lbl.set_size(sw, (sh / 6).max(90));
-    clock_filter.add(&time_lbl);
-    unsafe {
-        TIME_LBL_ID = time_lbl.id();
-    }
-    update_clock_labels();
-    ui::set_timer(1000, || update_clock_labels());
-
-    // ── Top-right power control ─────────────────────────────────────────
-    let top_power = ui::IconButton::new("");
-    top_power.set_system_icon(
-        "power",
-        IconType::Outline,
-        text_soft,
-        (sh / 45).clamp(18, 28),
+    // Keep the horizon visible under a dark neutral tint. A single window
+    // fill also avoids allocating and repainting a second full-screen bitmap.
+    win.set_color(0x50090B19);
+    ui::set_blur_behind(&win, 9);
+    let count = user_list().len();
+    let layout = Layout::new(sw, sh, count);
+    let center = layout.center;
+    let date_y = (sh / 10).clamp(16, 158) as i32;
+    let date_h = (sh / 28).clamp(24, 36);
+    let time_h = (sh / 7).clamp(68, 160);
+    let date = label(&win, "", 0, date_y, sw, date_h, (sh / 43).clamp(15, 24), 1);
+    let time = label(
+        &win,
+        "",
+        0,
+        date_y + date_h as i32,
+        sw,
+        time_h,
+        (sh / 8).clamp(56, 130),
+        0,
     );
-    top_power.set_flat_style(true);
-    top_power.set_position((sw as i32 * 94) / 100, (sh as i32 * 35) / 1000);
-    top_power.set_size((sh / 24).clamp(30, 42), (sh / 24).clamp(30, 42));
-    top_power.on_click(|_| process::shutdown());
-    win.add(&top_power);
+    let mut shown = [0u8; 6];
+    update_clock(&date, &time, &mut shown);
+    ui::set_timer(1000, move || update_clock(&date, &time, &mut shown));
 
-    // ── Selected-user login block ───────────────────────────────────────
-    let center_x = sw as i32 / 2;
-    let avatar_y = (sh as i32 * 54) / 100;
-    let avatar_x = center_x - CURRENT_AVATAR_SIZE as i32 / 2;
-    let current_glow_pad = 16;
-    let avatar_glow = ui::Canvas::new(
-        CURRENT_AVATAR_SIZE + current_glow_pad * 2,
-        CURRENT_AVATAR_SIZE + current_glow_pad * 2,
-    );
-    avatar_glow.set_position(
-        avatar_x - current_glow_pad as i32,
-        avatar_y - current_glow_pad as i32,
-    );
-    avatar_glow.set_size(
-        CURRENT_AVATAR_SIZE + current_glow_pad * 2,
-        CURRENT_AVATAR_SIZE + current_glow_pad * 2,
-    );
-    avatar_glow.set_visible(has_last_user);
-    draw_avatar_ring(
-        &avatar_glow,
-        CURRENT_AVATAR_SIZE,
-        current_glow_pad,
-        avatar_glow_outer,
-        avatar_glow_inner,
-        118,
-    );
-    win.add(&avatar_glow);
-    login_ids.push(avatar_glow.id());
-    unsafe {
-        AVATAR_GLOW = Some(avatar_glow);
-        CENTER_AVATAR_POS = (avatar_x, avatar_y);
-        CENTER_GLOW_POS = (
-            avatar_x - current_glow_pad as i32,
-            avatar_y - current_glow_pad as i32,
+    let power = icon(&win, "power", sw as i32 - 60, 18, 21);
+    power.on_click(|_| process::shutdown());
+
+    let mut accounts = Vec::new();
+    for (idx, (uid, username, display)) in user_list().iter().enumerate() {
+        let origin = layout.origin(idx, count);
+        let x = origin.0 + layout.diameter as i32 / 2 - layout.cell as i32 / 2;
+        let y = origin.1;
+        let portrait = Portrait::new(layout.diameter, *uid, username, display);
+        portrait.place(origin.0, origin.1);
+        win.add(&portrait.canvas);
+        let size = if layout.cell < 150 { 12 } else { 14 };
+        let short = fitted(display, layout.cell.saturating_sub(12), 1, size);
+        let name = label(
+            &win,
+            &short,
+            x,
+            y + layout.diameter as i32 + 12,
+            layout.cell,
+            24,
+            size as u32,
+            1,
         );
-        CENTER_GLOW_SIZE = CURRENT_AVATAR_SIZE + current_glow_pad * 2;
-    }
 
-    let avatar = ui::Canvas::new(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-    avatar.set_position(avatar_x, avatar_y);
-    avatar.set_size(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-    avatar.set_visible(has_last_user);
-    win.add(&avatar);
-    login_ids.push(avatar.id());
-    unsafe {
-        AVATAR = Some(avatar);
-    }
-    update_avatar();
+        // A stable hit region includes the name. Lifting a portrait on
+        // hover cannot cause spurious enter/leave pairs at its edge.
+        let hit = ui::Canvas::new(layout.cell.saturating_sub(8), layout.diameter + 54);
+        hit.set_position(x + 4, y - 12);
+        hit.set_pixel_size(1, 1);
+        hit.on_mouse_enter(move |_| screen().highlight(idx, 255));
+        hit.on_mouse_leave(move |_| screen().highlight(idx, 0));
+        hit.on_mouse_down(move |_, _, _| screen().highlight(idx, 120));
+        hit.on_mouse_up(move |_, _, _| screen().highlight(idx, 255));
+        hit.on_click(move |_| screen().open(idx, true));
+        win.add(&hit);
 
-    let name_y = avatar_y + CURRENT_AVATAR_SIZE as i32 + (sh as i32 * 2) / 100;
-    let name_shadow_soft = ui::Label::new("");
-    name_shadow_soft.set_font_size((sh / 38).clamp(18, 28));
-    name_shadow_soft.set_font(1);
-    name_shadow_soft.set_text_color(shadow_soft);
-    name_shadow_soft.set_position(2, name_y + 3);
-    name_shadow_soft.set_size(sw, 34);
-    name_shadow_soft.set_text_align(ui::TEXT_ALIGN_CENTER);
-    name_shadow_soft.set_visible(has_last_user);
-    win.add(&name_shadow_soft);
-    login_ids.push(name_shadow_soft.id());
-    unsafe {
-        NAME_SHADOW_SOFT_ID = name_shadow_soft.id();
-    }
-
-    let name_shadow = ui::Label::new("");
-    name_shadow.set_font_size((sh / 38).clamp(18, 28));
-    name_shadow.set_font(1);
-    name_shadow.set_text_color(shadow_near);
-    name_shadow.set_position(1, name_y + 1);
-    name_shadow.set_size(sw, 34);
-    name_shadow.set_text_align(ui::TEXT_ALIGN_CENTER);
-    name_shadow.set_visible(has_last_user);
-    win.add(&name_shadow);
-    login_ids.push(name_shadow.id());
-    unsafe {
-        NAME_SHADOW_ID = name_shadow.id();
-    }
-
-    let name_lbl = ui::Label::new("");
-    name_lbl.set_font_size((sh / 38).clamp(18, 28));
-    name_lbl.set_font(1);
-    name_lbl.set_text_color(text);
-    name_lbl.set_position(0, name_y);
-    name_lbl.set_size(sw, 34);
-    name_lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
-    name_lbl.set_visible(has_last_user);
-    win.add(&name_lbl);
-    login_ids.push(name_lbl.id());
-    unsafe {
-        NAME_LBL_ID = name_lbl.id();
-    }
-    update_name_label();
-
-    let pass_w = (sw / 5).clamp(300, 360);
-    let pass_y = name_y + 46;
-    let pass_x = center_x - pass_w as i32 / 2;
-    let back_size = PASS_H + 8;
-    let back_btn = ui::IconButton::new("");
-    back_btn.set_system_icon("chevron-left", IconType::Outline, text_soft, 24);
-    back_btn.set_flat_style(true);
-    back_btn.set_position(pass_x - back_size as i32 - 14, pass_y - 4);
-    back_btn.set_size(back_size, back_size);
-    back_btn.set_visible(has_last_user);
-    win.add(&back_btn);
-    login_ids.push(back_btn.id());
-
-    let pass_field = ui::TextField::new();
-    pass_field.set_password_mode(true);
-    pass_field.set_placeholder(i18n::t("Enter Password"));
-    pass_field.set_color(panel);
-    pass_field.set_text_color(text);
-    pass_field.set_style(ui::STYLE_BORDER, 0x38FFFFFF);
-    pass_field.set_style(ui::STYLE_ACCENT, 0xCCFFFFFF);
-    pass_field.set_style(ui::STYLE_RADIUS, PASS_H / 2);
-    pass_field.set_position(pass_x, pass_y);
-    pass_field.set_size(pass_w, PASS_H);
-    pass_field.set_visible(has_last_user);
-    win.add(&pass_field);
-    login_ids.push(pass_field.id());
-    unsafe {
-        PASS_ID = pass_field.id();
-    }
-    pass_field.focus();
-
-    let submit_btn = ui::IconButton::new("");
-    submit_btn.set_system_icon("arrow-right", IconType::Outline, text_soft, 22);
-    submit_btn.set_flat_style(true);
-    submit_btn.set_position(pass_x + pass_w as i32 + 14, pass_y - 4);
-    submit_btn.set_size(back_size, back_size);
-    submit_btn.set_visible(has_last_user);
-    win.add(&submit_btn);
-    login_ids.push(submit_btn.id());
-
-    let error_text = "";
-    let error_color = 0xFFFF453A;
-    let error_shadow_soft = ui::Label::new(error_text);
-    error_shadow_soft.set_font_size((sh / 58).clamp(12, 17));
-    error_shadow_soft.set_font(1);
-    error_shadow_soft.set_text_color(0x26000000);
-    error_shadow_soft.set_text_align(ui::TEXT_ALIGN_CENTER);
-    error_shadow_soft.set_position(
-        center_x - pass_w as i32 / 2 - 29,
-        pass_y + PASS_H as i32 + 8,
-    );
-    error_shadow_soft.set_size(pass_w + 60, 24);
-    error_shadow_soft.set_visible(has_last_user);
-    win.add(&error_shadow_soft);
-    login_ids.push(error_shadow_soft.id());
-    unsafe {
-        ERROR_SHADOW_SOFT_ID = error_shadow_soft.id();
-    }
-
-    let error_shadow = ui::Label::new(error_text);
-    error_shadow.set_font_size((sh / 58).clamp(12, 17));
-    error_shadow.set_font(1);
-    error_shadow.set_text_color(0x40000000);
-    error_shadow.set_text_align(ui::TEXT_ALIGN_CENTER);
-    error_shadow.set_position(
-        center_x - pass_w as i32 / 2 - 29,
-        pass_y + PASS_H as i32 + 7,
-    );
-    error_shadow.set_size(pass_w + 60, 24);
-    error_shadow.set_visible(has_last_user);
-    win.add(&error_shadow);
-    login_ids.push(error_shadow.id());
-    unsafe {
-        ERROR_SHADOW_ID = error_shadow.id();
-    }
-
-    let error_lbl = ui::Label::new(error_text);
-    error_lbl.set_font_size((sh / 58).clamp(12, 17));
-    error_lbl.set_font(1);
-    error_lbl.set_text_color(error_color);
-    error_lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
-    error_lbl.set_position(
-        center_x - pass_w as i32 / 2 - 30,
-        pass_y + PASS_H as i32 + 6,
-    );
-    error_lbl.set_size(pass_w + 60, 24);
-    error_lbl.set_visible(has_last_user);
-    win.add(&error_lbl);
-    login_ids.push(error_lbl.id());
-    unsafe {
-        ERROR_LBL_ID = error_lbl.id();
-    }
-
-    let help = ui::Label::new(i18n::t("Your password is required to log in"));
-    let help_shadow_soft = ui::Label::new(i18n::t("Your password is required to log in"));
-    help_shadow_soft.set_font_size((sh / 55).clamp(13, 18));
-    help_shadow_soft.set_font(1);
-    help_shadow_soft.set_text_color(shadow_soft);
-    help_shadow_soft.set_text_align(ui::TEXT_ALIGN_CENTER);
-    help_shadow_soft.set_position(
-        center_x - pass_w as i32 / 2 - 29,
-        pass_y + PASS_H as i32 + 32,
-    );
-    help_shadow_soft.set_size(pass_w + 60, 48);
-    help_shadow_soft.set_visible(has_last_user);
-    win.add(&help_shadow_soft);
-    login_ids.push(help_shadow_soft.id());
-
-    let help_shadow = ui::Label::new(i18n::t("Your password is required to log in"));
-    help_shadow.set_font_size((sh / 55).clamp(13, 18));
-    help_shadow.set_font(1);
-    help_shadow.set_text_color(shadow_near);
-    help_shadow.set_text_align(ui::TEXT_ALIGN_CENTER);
-    help_shadow.set_position(
-        center_x - pass_w as i32 / 2 - 29,
-        pass_y + PASS_H as i32 + 31,
-    );
-    help_shadow.set_size(pass_w + 60, 48);
-    help_shadow.set_visible(has_last_user);
-    win.add(&help_shadow);
-    login_ids.push(help_shadow.id());
-
-    help.set_font_size((sh / 55).clamp(13, 18));
-    help.set_font(1);
-    help.set_text_color(text);
-    help.set_text_align(ui::TEXT_ALIGN_CENTER);
-    help.set_position(
-        center_x - pass_w as i32 / 2 - 30,
-        pass_y + PASS_H as i32 + 30,
-    );
-    help.set_size(pass_w + 60, 48);
-    help.set_visible(has_last_user);
-    win.add(&help);
-    login_ids.push(help.id());
-
-    // ── User picker row ─────────────────────────────────────────────────
-    let count = user_list().len().max(1) as u32;
-    let cell_w = ((PICKER_AVATAR_SIZE + 52).max(sw / 12)).min(150);
-    let total_w = (cell_w * count).min(sw.saturating_sub(40));
-    let picker_x = sw as i32 / 2 - total_w as i32 / 2;
-    let picker_y = (sh as i32 * 50) / 100;
-    let mut avatar_anims: Vec<AvatarAnim> = Vec::new();
-    for idx in 0..user_list().len() {
-        let (uid, username, display) = {
-            let users = user_list();
-            let (uid, username, display) = &users[idx];
-            (*uid, username.clone(), display.clone())
-        };
-        let cell_x = picker_x + idx as i32 * cell_w as i32;
-        let picker_glow_pad = 14;
-        let glow_size = PICKER_AVATAR_SIZE + picker_glow_pad * 2;
-        let glow_x =
-            cell_x + (cell_w as i32 - PICKER_AVATAR_SIZE as i32) / 2 - picker_glow_pad as i32;
-        let glow = ui::Canvas::new(glow_size, glow_size);
-        glow.set_position(glow_x, picker_y - picker_glow_pad as i32);
-        glow.set_size(glow_size, glow_size);
-        glow.set_visible(false);
-        draw_avatar_ring(
-            &glow,
-            PICKER_AVATAR_SIZE,
-            picker_glow_pad,
-            avatar_glow_outer,
-            avatar_glow_inner,
-            0,
-        );
-        win.add(&glow);
-
-        let av = ui::Canvas::new(PICKER_AVATAR_SIZE, PICKER_AVATAR_SIZE);
-        let av_x = cell_x + (cell_w as i32 - PICKER_AVATAR_SIZE as i32) / 2;
-        av.set_position(av_x, picker_y);
-        av.set_size(PICKER_AVATAR_SIZE, PICKER_AVATAR_SIZE);
-        av.set_interactive(true);
-        av.set_visible(!has_last_user);
-        draw_avatar_for(&av, PICKER_AVATAR_SIZE, uid, &username, &display);
-        av.on_mouse_enter(move |_| set_avatar_hover(idx, true));
-        av.on_mouse_leave(move |_| set_avatar_hover(idx, false));
-        av.on_mouse_down(move |_, _, _| set_avatar_pressed(idx, true));
-        av.on_mouse_up(move |_, _, _| set_avatar_pressed(idx, false));
-        av.on_click(move |_| select_user_animated(idx));
-        win.add(&av);
-        picker_ids.push(av.id());
-        avatar_anims.push(AvatarAnim {
-            glow,
-            avatar: av,
-            avatar_x: av_x,
-            avatar_y: picker_y,
-            glow_x,
-            glow_y: picker_y - picker_glow_pad as i32,
-            avatar_size: PICKER_AVATAR_SIZE,
-            glow_size,
-            pad: picker_glow_pad,
+        accounts.push(Account {
+            portrait,
+            label: name,
+            hit,
+            origin,
             hover: 0,
+            start: 0,
             target: 0,
-            pressed: false,
-            shown_pressed: false,
+            since: 0,
         });
-
-        let label_y = picker_y + PICKER_AVATAR_SIZE as i32 + 18;
-        let lbl = ui::Label::new(&display);
-        let lbl_shadow_soft = ui::Label::new(&display);
-        lbl_shadow_soft.set_font_size((sh / 70).clamp(11, 15));
-        lbl_shadow_soft.set_font(1);
-        lbl_shadow_soft.set_text_color(shadow_soft);
-        lbl_shadow_soft.set_text_align(ui::TEXT_ALIGN_CENTER);
-        lbl_shadow_soft.set_position(cell_x + 2, label_y + 3);
-        lbl_shadow_soft.set_size(cell_w, 22);
-        lbl_shadow_soft.set_visible(!has_last_user);
-        win.add(&lbl_shadow_soft);
-        picker_ids.push(lbl_shadow_soft.id());
-
-        let lbl_shadow = ui::Label::new(&display);
-        lbl_shadow.set_font_size((sh / 70).clamp(11, 15));
-        lbl_shadow.set_font(1);
-        lbl_shadow.set_text_color(shadow_near);
-        lbl_shadow.set_text_align(ui::TEXT_ALIGN_CENTER);
-        lbl_shadow.set_position(cell_x + 1, label_y + 1);
-        lbl_shadow.set_size(cell_w, 22);
-        lbl_shadow.set_visible(!has_last_user);
-        win.add(&lbl_shadow);
-        picker_ids.push(lbl_shadow.id());
-
-        lbl.set_font_size((sh / 70).clamp(11, 15));
-        lbl.set_font(1);
-        lbl.set_text_color(text);
-        lbl.set_text_align(ui::TEXT_ALIGN_CENTER);
-        lbl.set_position(cell_x, label_y);
-        lbl.set_size(cell_w, 22);
-        lbl.set_visible(!has_last_user);
-        win.add(&lbl);
-        picker_ids.push(lbl.id());
     }
+    let pager_y = layout.picker_y + layout.diameter as i32 / 2 - 20;
+    let prev = icon(&win, "chevron-left", 8, pager_y, 23);
+    let next = icon(&win, "chevron-right", sw as i32 - 48, pager_y, 23);
+    prev.on_click(|_| screen().page_by(-1));
+    next.on_click(|_| screen().page_by(1));
 
-    let pf_id = pass_field.id();
-    submit_btn.on_click(move |_| {
-        if attempt_login(pf_id) {
-            ui::quit();
-        }
-    });
-    pass_field.on_submit(move |_| {
-        if attempt_login(pf_id) {
-            ui::quit();
-        }
-    });
-    back_btn.on_click(|_| show_picker_animated());
+    let name_y = layout.form_y + layout.diameter as i32 + 12;
+    let name = label(&win, "", 0, name_y, sw, 30, 20, 1);
+    let field_y = name_y + 46;
+    let field_x = center - layout.field_width as i32 / 2;
+    let back = icon(&win, "chevron-left", field_x - 50, field_y, 23);
+    let submit = icon(
+        &win,
+        "arrow-right",
+        field_x + layout.field_width as i32 + 10,
+        field_y,
+        23,
+    );
+    let field = ui::TextField::new();
+    field.set_password_mode(true);
+    field.set_placeholder(i18n::t("Enter password"));
+    field.set_font_size(15);
+    field.set_color(0xA7161929);
+    field.set_text_color(0xFFFFFFFF);
+    field.set_style(ui::STYLE_BORDER, 0x60FFFFFF);
+    field.set_style(ui::STYLE_ACCENT, 0xC6FFFFFF);
+    field.set_position(field_x, field_y);
+    field.set_size(layout.field_width, PASS_H);
+    win.add(&field);
+    let error = label(&win, "", 0, field_y + PASS_H as i32 + 10, sw, 24, 14, 1);
+    error.set_text_color(0xFFFFC4BF);
 
     unsafe {
-        LOGIN_CONTROLS = Some(login_ids);
-        PICKER_CONTROLS = Some(picker_ids);
-        PICKER_AVATARS = Some(avatar_anims);
-        AVATAR_TIMER_ID = ui::set_timer(16, || tick_avatar_animation());
+        SCREEN = Some(Screen {
+            layout,
+            accounts,
+            name,
+            error,
+            field,
+            back,
+            submit,
+            prev,
+            next,
+            page: current / layout.visible,
+            selected: None,
+            focused: None,
+            transition: None,
+            timer: 0,
+        });
     }
+    let pf_id = field.id();
+    let submitted = move || {
+        if screen().selected.is_some() && attempt_login(pf_id) {
+            ui::quit();
+        }
+    };
+    submit.on_click(move |_| submitted());
+    field.on_submit(move |_| submitted());
+    field.on_text_changed(|_| set_login_error(""));
+    back.on_click(|_| screen().close());
+    win.on_key_down(|key| screen().key(key));
     if has_last_user {
-        show_login();
+        screen().open(current, false);
     } else {
-        show_picker();
+        screen().show_picker();
     }
 
+    println!("login: ui ready");
     ui::run();
 
     let login_uid = unsafe { LOGIN_UID };
@@ -678,488 +386,239 @@ fn current_username() -> &'static str {
     users.get(idx).map(|(_, u, _)| u.as_str()).unwrap_or("")
 }
 
-fn current_uid() -> u32 {
-    let users = user_list();
-    let idx = unsafe { CURRENT_USER };
-    users.get(idx).map(|(uid, _, _)| *uid).unwrap_or(0)
-}
-
 fn current_displayname() -> &'static str {
     let users = user_list();
     let idx = unsafe { CURRENT_USER };
     users.get(idx).map(|(_, _, d)| d.as_str()).unwrap_or("")
 }
 
-fn choose_login_palette(_sw: u32, _sh: u32, _uid: u32) -> LoginPalette {
-    LoginPalette {
-        text: 0xFFFFFFFF,
-        text_soft: 0xE8FFFFFF,
-        shadow_soft: 0x20000000,
-        shadow_near: 0x4A000000,
-        avatar_glow_outer: AVATAR_RING_OUTER,
-        avatar_glow_inner: AVATAR_RING_INNER,
-        panel: 0x520A1014,
-    }
-}
-
-fn draw_login_scrim(canvas: &ui::Canvas, w: u32, h: u32) {
-    let count = (w as usize).saturating_mul(h as usize);
-    if count == 0 || count > 16 * 1024 * 1024 {
-        canvas.clear(0x40000000);
-        return;
-    }
-
-    let mut pixels = alloc::vec![0u32; count];
-    let cx = (w as i32) / 2;
-    let focus_y = (h as i32 * 56) / 100;
-    let half_w = (w / 2).max(1);
-    let half_h = (h / 2).max(1);
-    let mid_y = h / 2;
-
-    for y in 0..h {
-        let vertical = if y < mid_y {
-            44i32 - ((y * 16) / half_h) as i32
-        } else {
-            28i32 + (((y - mid_y) * 58) / half_h) as i32
-        };
-        for x in 0..w {
-            let dx = (x as i32 - cx).abs() as u32;
-            let dy = (y as i32 - focus_y).abs() as u32;
-            let nx = (dx * 255) / half_w;
-            let ny = (dy * 255) / half_h;
-            let edge = ((nx * nx + ny * ny) / 255).min(255);
-            let alpha = (vertical.max(0) as u32 + (edge * 34) / 255).min(118);
-            pixels[(y * w + x) as usize] = rgba(alpha, 0, 0, 0);
-        }
-    }
-
-    canvas.copy_pixels_from(&pixels);
-}
-
-fn update_name_label() {
-    let text = current_displayname();
-    let id = unsafe { NAME_LBL_ID };
-    if id != 0 {
-        ui::Control::from_id(id).set_text(text);
-    }
-    let shadow_id = unsafe { NAME_SHADOW_ID };
-    if shadow_id != 0 {
-        ui::Control::from_id(shadow_id).set_text(text);
-    }
-    let shadow_soft_id = unsafe { NAME_SHADOW_SOFT_ID };
-    if shadow_soft_id != 0 {
-        ui::Control::from_id(shadow_soft_id).set_text(text);
-    }
-}
-
 fn set_login_error(message: &str) {
-    unsafe {
-        if ERROR_LBL_ID != 0 {
-            ui::Control::from_id(ERROR_LBL_ID).set_text(message);
-        }
-        if ERROR_SHADOW_ID != 0 {
-            ui::Control::from_id(ERROR_SHADOW_ID).set_text(message);
-        }
-        if ERROR_SHADOW_SOFT_ID != 0 {
-            ui::Control::from_id(ERROR_SHADOW_SOFT_ID).set_text(message);
+    screen().error.set_text(message);
+}
+
+extern "C" fn animate(_: u32, _: u32, _: u64) {
+    screen().tick();
+}
+
+impl Screen {
+    fn wake(&mut self) {
+        if self.timer == 0 {
+            self.timer = ui::set_timer_raw(16, animate, 0);
         }
     }
-}
 
-fn clear_login_error() {
-    set_login_error("");
-}
+    fn set_form(&self, visible: bool) {
+        self.name.set_visible(visible);
+        self.field.set_visible(visible);
+        self.back.set_visible(visible);
+        self.submit.set_visible(visible);
+        self.error.set_visible(visible);
+    }
 
-fn set_controls_visible(ids: &Option<Vec<u32>>, visible: bool) {
-    if let Some(list) = ids {
-        for id in list.iter() {
-            ui::Control::from_id(*id).set_visible(visible);
+    fn show_picker(&mut self) {
+        self.transition = None;
+        self.selected = None;
+        self.set_form(false);
+        self.prev.set_visible(self.page > 0);
+        self.next
+            .set_visible((self.page + 1) * self.layout.visible < self.accounts.len());
+        for (i, p) in self.accounts.iter_mut().enumerate() {
+            let on_page = i / self.layout.visible == self.page;
+            p.portrait.canvas.set_visible(on_page);
+            p.hit.set_visible(on_page);
+            p.label.set_visible(on_page);
+            p.rest();
+        }
+        let index = self.focused.unwrap_or(self.page * self.layout.visible);
+        self.accounts[index].hit.focus();
+        if self.focused.is_some() {
+            self.highlight(index, 255);
         }
     }
-}
 
-fn show_login() {
-    clear_login_error();
-    unsafe {
-        if let Some(glow) = AVATAR_GLOW {
-            let (x, y) = CENTER_GLOW_POS;
-            glow.set_position(x, y);
-            glow.set_size(CENTER_GLOW_SIZE, CENTER_GLOW_SIZE);
-            draw_avatar_ring(
-                &glow,
-                CURRENT_AVATAR_SIZE,
-                16,
-                AVATAR_RING_OUTER,
-                AVATAR_RING_INNER,
-                118,
-            );
-        }
-        if let Some(list) = PICKER_AVATARS.as_mut() {
-            for picker in list.iter_mut() {
-                picker.glow.set_visible(false);
+    fn page_by(&mut self, step: i32) {
+        self.page = (self.page as i32 + step)
+            .clamp(0, ((self.accounts.len() - 1) / self.layout.visible) as i32)
+            as usize;
+        self.focused = None;
+        self.show_picker();
+    }
+
+    fn key(&mut self, key: &ui::KeyEvent) {
+        if self.selected.is_some() {
+            if key.keycode == ui::KEY_ESCAPE {
+                self.close();
             }
+            return;
         }
-        set_controls_visible(&LOGIN_CONTROLS, true);
-        set_controls_visible(&PICKER_CONTROLS, false);
-    }
-    ui::Control::from_id(unsafe { PASS_ID }).focus();
-}
-
-fn show_picker() {
-    clear_login_error();
-    unsafe {
-        SELECT_ANIM = None;
-        if let Some(avatar) = AVATAR {
-            let (x, y) = CENTER_AVATAR_POS;
-            avatar.set_position(x, y);
-            avatar.set_size(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-            update_avatar();
-        }
-        if let Some(glow) = AVATAR_GLOW {
-            let (x, y) = CENTER_GLOW_POS;
-            glow.set_position(x, y);
-            glow.set_size(CENTER_GLOW_SIZE, CENTER_GLOW_SIZE);
-            draw_avatar_ring(
-                &glow,
-                CURRENT_AVATAR_SIZE,
-                16,
-                AVATAR_RING_OUTER,
-                AVATAR_RING_INNER,
-                0,
-            );
-        }
-        if let Some(list) = PICKER_AVATARS.as_mut() {
-            for picker in list.iter_mut() {
-                picker.hover = 0;
-                picker.target = 0;
-                picker.pressed = false;
-                picker.shown_pressed = false;
-                picker.glow.set_position(picker.glow_x, picker.glow_y);
-                picker.glow.set_size(picker.glow_size, picker.glow_size);
-                picker.glow.set_visible(false);
+        let count = self.accounts.len();
+        let first = self.page * self.layout.visible;
+        let active = self.focused.unwrap_or(first);
+        match key.keycode {
+            ui::KEY_TAB | ui::KEY_UP | ui::KEY_DOWN => {
+                let reverse = key.keycode == ui::KEY_UP || key.shift();
+                let idx = if reverse {
+                    (active + count - 1) % count
+                } else if self.focused.is_none() {
+                    first
+                } else {
+                    (active + 1) % count
+                };
+                self.page = idx / self.layout.visible;
+                self.focused = Some(idx);
+                self.show_picker();
             }
+            // The first horizontal key opens the default account. Nothing
+            // can be typed or submitted until its field is actually visible.
+            ui::KEY_LEFT | ui::KEY_RIGHT | ui::KEY_ENTER => self.open(active, true),
+            _ => {}
         }
-        set_controls_visible(&LOGIN_CONTROLS, false);
-        set_controls_visible(&PICKER_CONTROLS, true);
     }
-}
 
-fn show_picker_animated() {
-    clear_login_error();
-    unsafe {
-        let idx = CURRENT_USER;
-        let Some(list) = PICKER_AVATARS.as_ref() else {
-            show_picker();
+    fn highlight(&mut self, idx: usize, strength: i32) {
+        if self.selected.is_some()
+            || self.transition.is_some()
+            || idx / self.layout.visible != self.page
+        {
+            return;
+        }
+        if strength > 0 {
+            if let Some(old) = self.focused {
+                if old != idx {
+                    self.accounts[old].target(0);
+                }
+            }
+            self.focused = Some(idx);
+        } else if self.focused == Some(idx) {
+            self.focused = None;
+        }
+        self.accounts[idx].target(strength);
+        self.wake();
+    }
+
+    fn open(&mut self, idx: usize, animated: bool) {
+        if self.selected.is_some() || idx >= self.accounts.len() {
+            return;
+        }
+        self.selected = Some(idx);
+        self.focused = Some(idx);
+        unsafe {
+            CURRENT_USER = idx;
+        }
+        let full = current_displayname();
+        let name = fitted(full, self.layout.field_width + 60, 1, 20);
+        self.name.set_text(&name);
+        self.error.set_text("");
+        self.field.set_text("");
+        self.prev.set_visible(false);
+        self.next.set_visible(false);
+        for (i, p) in self.accounts.iter_mut().enumerate() {
+            p.portrait.canvas.set_visible(i == idx);
+            p.label.set_visible(false);
+            p.hit.set_visible(false);
+        }
+        self.set_form(true);
+        self.field.focus();
+        let active = &mut self.accounts[idx];
+        active.portrait.emphasis(165);
+        let to = (
+            self.layout.center - self.layout.diameter as i32 / 2,
+            self.layout.form_y,
+        );
+        if animated {
+            let (x, y) = active.portrait.canvas.get_position();
+            self.transition = Some(Transition {
+                index: idx,
+                from: (x + avatar::PAD, y + avatar::PAD),
+                to,
+                since: sys::uptime_ms(),
+                back: false,
+            });
+            self.wake();
+        } else {
+            active.portrait.place(to.0, to.1);
+        }
+    }
+
+    fn close(&mut self) {
+        let Some(idx) = self.selected.take() else {
             return;
         };
-        let Some(anim) = list.get(idx) else {
-            show_picker();
-            return;
-        };
-        set_controls_visible(&PICKER_CONTROLS, true);
-        for picker in list.iter() {
-            picker.glow.set_visible(false);
-            picker.avatar.set_visible(false);
-        }
-        if let Some(avatar) = AVATAR {
-            let (x, y) = CENTER_AVATAR_POS;
-            avatar.set_position(x, y);
-            avatar.set_size(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-            update_avatar();
-        }
-        if let Some(glow) = AVATAR_GLOW {
-            let (x, y) = CENTER_GLOW_POS;
-            glow.set_position(x, y);
-            glow.set_size(CENTER_GLOW_SIZE, CENTER_GLOW_SIZE);
-            draw_avatar_ring(
-                &glow,
-                CURRENT_AVATAR_SIZE,
-                16,
-                AVATAR_RING_OUTER,
-                AVATAR_RING_INNER,
-                120,
-            );
-        }
-        let to_avatar_x = anim.avatar_x - ((CURRENT_AVATAR_SIZE - anim.avatar_size) / 2) as i32;
-        let to_avatar_y = anim.avatar_y - ((CURRENT_AVATAR_SIZE - anim.avatar_size) / 2) as i32;
-        let to_glow_x = anim.glow_x - ((CENTER_GLOW_SIZE - anim.glow_size) / 2) as i32;
-        let to_glow_y = anim.glow_y - ((CENTER_GLOW_SIZE - anim.glow_size) / 2) as i32;
-        let (from_avatar_x, from_avatar_y) = CENTER_AVATAR_POS;
-        let (from_glow_x, from_glow_y) = CENTER_GLOW_POS;
-        SELECT_ANIM = Some(SelectAnim {
-            ticks: 0,
-            from_avatar_x,
-            from_avatar_y,
-            from_glow_x,
-            from_glow_y,
-            to_avatar_x,
-            to_avatar_y,
-            to_glow_x,
-            to_glow_y,
-            returning_to_picker: true,
+        self.set_form(false);
+        let active = &self.accounts[idx];
+        let (x, y) = active.portrait.canvas.get_position();
+        active.hit.focus();
+        self.field.set_text("");
+        self.error.set_text("");
+        self.transition = Some(Transition {
+            index: idx,
+            from: (x + avatar::PAD, y + avatar::PAD),
+            to: active.origin,
+            since: sys::uptime_ms(),
+            back: true,
         });
+        self.wake();
     }
-}
 
-fn select_user_animated(idx: usize) {
-    if idx >= user_list().len() {
-        return;
-    }
-    unsafe {
-        CURRENT_USER = idx;
-    }
-    update_avatar();
-    update_name_label();
-    ui::Control::from_id(unsafe { PASS_ID }).set_text("");
-    clear_login_error();
-    unsafe {
-        set_controls_visible(&LOGIN_CONTROLS, true);
-        set_controls_visible(&PICKER_CONTROLS, false);
-        if let Some(list) = PICKER_AVATARS.as_ref() {
-            for picker in list.iter() {
-                picker.glow.set_visible(false);
-            }
-            if let Some(anim) = list.get(idx) {
-                let from_avatar_x =
-                    anim.avatar_x - ((CURRENT_AVATAR_SIZE - anim.avatar_size) / 2) as i32;
-                let from_avatar_y =
-                    anim.avatar_y - ((CURRENT_AVATAR_SIZE - anim.avatar_size) / 2) as i32;
-                let from_glow_x = anim.glow_x - ((CENTER_GLOW_SIZE - anim.glow_size) / 2) as i32;
-                let from_glow_y = anim.glow_y - ((CENTER_GLOW_SIZE - anim.glow_size) / 2) as i32;
-                if let Some(avatar) = AVATAR {
-                    avatar.set_position(from_avatar_x, from_avatar_y);
-                    avatar.set_size(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-                    update_avatar();
-                }
-                if let Some(glow) = AVATAR_GLOW {
-                    glow.set_position(from_glow_x, from_glow_y);
-                    glow.set_size(CENTER_GLOW_SIZE, CENTER_GLOW_SIZE);
-                    draw_avatar_ring(
-                        &glow,
-                        CURRENT_AVATAR_SIZE,
-                        16,
-                        AVATAR_RING_OUTER,
-                        AVATAR_RING_INNER,
-                        180,
-                    );
-                }
-                let (to_avatar_x, to_avatar_y) = CENTER_AVATAR_POS;
-                let (to_glow_x, to_glow_y) = CENTER_GLOW_POS;
-                SELECT_ANIM = Some(SelectAnim {
-                    ticks: 0,
-                    from_avatar_x,
-                    from_avatar_y,
-                    from_glow_x,
-                    from_glow_y,
-                    to_avatar_x,
-                    to_avatar_y,
-                    to_glow_x,
-                    to_glow_y,
-                    returning_to_picker: false,
-                });
+    fn tick(&mut self) {
+        let now = sys::uptime_ms();
+        let mut running = false;
+        if let Some(m) = &self.transition {
+            let progress = ease(now, m.since, 190);
+            let x = interpolate(m.from.0, m.to.0, progress);
+            let y = interpolate(m.from.1, m.to.1, progress);
+            self.accounts[m.index].portrait.place(x, y);
+            if progress < 1024 {
                 return;
             }
-        }
-    }
-    show_login();
-}
-
-fn set_avatar_hover(idx: usize, hovering: bool) {
-    unsafe {
-        if let Some(list) = PICKER_AVATARS.as_mut() {
-            if let Some(anim) = list.get_mut(idx) {
-                anim.target = if hovering { 255 } else { 0 };
-                if !hovering {
-                    anim.pressed = false;
-                }
+            let back = m.back;
+            self.transition = None;
+            if back {
+                self.show_picker();
             }
         }
-    }
-}
-
-fn set_avatar_pressed(idx: usize, pressed: bool) {
-    unsafe {
-        if let Some(list) = PICKER_AVATARS.as_mut() {
-            if let Some(anim) = list.get_mut(idx) {
-                anim.pressed = pressed;
-                anim.target = if pressed { 255 } else { anim.target };
-            }
-        }
-    }
-}
-
-fn tick_avatar_animation() {
-    unsafe {
-        if let Some(list) = PICKER_AVATARS.as_mut() {
-            for anim in list.iter_mut() {
-                let target = anim.target;
-                let old_hover = anim.hover;
-                if anim.hover < target {
-                    anim.hover = (anim.hover + 26).min(target);
-                } else if anim.hover > target {
-                    anim.hover = anim.hover.saturating_sub(22).max(target);
-                }
-                if old_hover == anim.hover && anim.shown_pressed == anim.pressed {
+        if self.selected.is_none() {
+            for p in &mut self.accounts {
+                if p.hover == p.target {
                     continue;
                 }
-                anim.shown_pressed = anim.pressed;
-                let inset = if anim.pressed { 2 } else { 0 };
-                anim.avatar
-                    .set_position(anim.avatar_x + inset, anim.avatar_y + inset);
-                anim.avatar.set_size(anim.avatar_size, anim.avatar_size);
-                anim.glow.set_position(anim.glow_x, anim.glow_y);
-                anim.glow.set_size(anim.glow_size, anim.glow_size);
-                anim.glow.set_visible(anim.hover > 0 || target > 0);
-                draw_avatar_ring(
-                    &anim.glow,
-                    anim.avatar_size,
-                    anim.pad,
-                    AVATAR_RING_OUTER,
-                    AVATAR_RING_INNER,
-                    anim.hover,
-                );
-                if anim.hover == 0 && target == 0 {
-                    anim.glow.set_visible(false);
-                }
+                let progress = ease(now, p.since, 126);
+                p.hover = interpolate(p.start, p.target, progress);
+                p.portrait.emphasis(p.hover as u32);
+                p.portrait
+                    .place(p.origin.0, p.origin.1 - (p.hover * 4 + 127) / 255);
+                running |= p.hover != p.target;
             }
         }
-
-        if let Some(sel) = SELECT_ANIM.as_mut() {
-            sel.ticks = sel.ticks.saturating_add(1);
-            let t = sel.ticks.min(14) as i32;
-            let eased = t * t * (42 - 2 * t) / (14 * 14);
-            let av_x = lerp_i32(sel.from_avatar_x, sel.to_avatar_x, eased, 14);
-            let av_y = lerp_i32(sel.from_avatar_y, sel.to_avatar_y, eased, 14);
-            let gl_x = lerp_i32(sel.from_glow_x, sel.to_glow_x, eased, 14);
-            let gl_y = lerp_i32(sel.from_glow_y, sel.to_glow_y, eased, 14);
-            if let Some(avatar) = AVATAR {
-                avatar.set_position(av_x, av_y);
-                avatar.set_size(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-            }
-            if let Some(glow) = AVATAR_GLOW {
-                glow.set_position(gl_x, gl_y);
-                glow.set_size(CENTER_GLOW_SIZE, CENTER_GLOW_SIZE);
-                draw_avatar_ring(
-                    &glow,
-                    CURRENT_AVATAR_SIZE,
-                    16,
-                    AVATAR_RING_OUTER,
-                    AVATAR_RING_INNER,
-                    160,
-                );
-            }
-            if sel.ticks >= 14 {
-                let returning_to_picker = sel.returning_to_picker;
-                if let Some(avatar) = AVATAR {
-                    avatar.set_position(sel.to_avatar_x, sel.to_avatar_y);
-                    avatar.set_size(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-                    update_avatar();
-                }
-                if let Some(glow) = AVATAR_GLOW {
-                    glow.set_position(sel.to_glow_x, sel.to_glow_y);
-                    glow.set_size(CENTER_GLOW_SIZE, CENTER_GLOW_SIZE);
-                    let final_glow = if returning_to_picker { 0 } else { 118 };
-                    draw_avatar_ring(
-                        &glow,
-                        CURRENT_AVATAR_SIZE,
-                        16,
-                        AVATAR_RING_OUTER,
-                        AVATAR_RING_INNER,
-                        final_glow,
-                    );
-                }
-                SELECT_ANIM = None;
-                if returning_to_picker {
-                    if let Some(list) = PICKER_AVATARS.as_mut() {
-                        for anim in list.iter_mut() {
-                            anim.hover = 0;
-                            anim.target = 0;
-                            anim.pressed = false;
-                            anim.shown_pressed = false;
-                            anim.avatar.set_position(anim.avatar_x, anim.avatar_y);
-                            anim.avatar.set_size(anim.avatar_size, anim.avatar_size);
-                            anim.avatar.set_visible(true);
-                            anim.glow.set_position(anim.glow_x, anim.glow_y);
-                            anim.glow.set_size(anim.glow_size, anim.glow_size);
-                            anim.glow.set_visible(false);
-                            draw_avatar_ring(
-                                &anim.glow,
-                                anim.avatar_size,
-                                anim.pad,
-                                AVATAR_RING_OUTER,
-                                AVATAR_RING_INNER,
-                                0,
-                            );
-                        }
-                    }
-                    set_controls_visible(&LOGIN_CONTROLS, false);
-                    set_controls_visible(&PICKER_CONTROLS, true);
-                } else {
-                    let (to_ax, to_ay) = CENTER_AVATAR_POS;
-                    let (to_gx, to_gy) = CENTER_GLOW_POS;
-                    if let Some(avatar) = AVATAR {
-                        avatar.set_position(to_ax, to_ay);
-                        avatar.set_size(CURRENT_AVATAR_SIZE, CURRENT_AVATAR_SIZE);
-                        update_avatar();
-                    }
-                    if let Some(glow) = AVATAR_GLOW {
-                        glow.set_position(to_gx, to_gy);
-                        glow.set_size(CENTER_GLOW_SIZE, CENTER_GLOW_SIZE);
-                        draw_avatar_ring(
-                            &glow,
-                            CURRENT_AVATAR_SIZE,
-                            16,
-                            AVATAR_RING_OUTER,
-                            AVATAR_RING_INNER,
-                            118,
-                        );
-                    }
-                    ui::Control::from_id(PASS_ID).focus();
-                }
-            }
+        if !running {
+            ui::kill_timer(self.timer);
+            self.timer = 0;
         }
     }
 }
 
-fn lerp_i32(a: i32, b: i32, t: i32, denom: i32) -> i32 {
-    a + ((b - a) * t) / denom
-}
-
-fn update_clock_labels() {
+fn update_clock(date_label: &ui::Label, time_label: &ui::Label, shown: &mut [u8; 6]) {
     let mut b = [0u8; 8];
     sys::time(&mut b);
-    let year = (b[0] as u32) | ((b[1] as u32) << 8);
-    let month = b[2].max(1).min(12) as u32;
-    let day = b[3].max(1).min(31) as u32;
+    if b[..6] == *shown {
+        return;
+    }
     let hour = b[4];
     let minute = b[5];
-    let time = format!("{:02}:{:02}", hour, minute);
-    let date = format!(
-        "{}, {} {}",
-        weekday_name(year, month, day),
-        month_name(month),
-        day
-    );
-    unsafe {
-        if TIME_LBL_ID != 0 {
-            ui::Control::from_id(TIME_LBL_ID).set_text(&time);
-        }
-        if TIME_SHADOW_ID != 0 {
-            ui::Control::from_id(TIME_SHADOW_ID).set_text(&time);
-        }
-        if TIME_SHADOW_SOFT_ID != 0 {
-            ui::Control::from_id(TIME_SHADOW_SOFT_ID).set_text(&time);
-        }
-        if DATE_LBL_ID != 0 {
-            ui::Control::from_id(DATE_LBL_ID).set_text(&date);
-        }
-        if DATE_SHADOW_ID != 0 {
-            ui::Control::from_id(DATE_SHADOW_ID).set_text(&date);
-        }
-        if DATE_SHADOW_SOFT_ID != 0 {
-            ui::Control::from_id(DATE_SHADOW_SOFT_ID).set_text(&date);
-        }
+    time_label.set_text(&format!("{:02}:{:02}", hour, minute));
+    if b[..4] != shown[..4] {
+        let year = u16::from_le_bytes([b[0], b[1]]).max(1) as u32;
+        let month = b[2].clamp(1, 12) as u32;
+        let day = b[3].clamp(1, 31) as u32;
+        let date = format!(
+            "{}, {} {}",
+            i18n::t(weekday_name(year, month, day)),
+            i18n::t(month_name(month)),
+            day
+        );
+        date_label.set_text(&date);
     }
+    shown.copy_from_slice(&b[..6]);
 }
 
 fn month_name(month: u32) -> &'static str {
@@ -1199,382 +658,6 @@ fn weekday_name(year: u32, month: u32, day: u32) -> &'static str {
     }
 }
 
-/// Pleasant palette for initials backgrounds (avoids reds/yellows for readability).
-const AVATAR_PALETTE: [u32; 8] = [
-    0xFF4E79A7, 0xFFF28E2B, 0xFFE15759, 0xFF76B7B2, 0xFF59A14F, 0xFFB07AA1, 0xFF9C755F, 0xFF5470C6,
-];
-
-fn avatar_color(seed: &str) -> u32 {
-    let mut h: u32 = 0x811C9DC5;
-    for b in seed.bytes() {
-        h = h.wrapping_mul(0x01000193) ^ b as u32;
-    }
-    AVATAR_PALETTE[(h as usize) % AVATAR_PALETTE.len()]
-}
-
-fn compute_initials(display: &str, fallback: &str) -> String {
-    let src = if display.trim().is_empty() {
-        fallback
-    } else {
-        display
-    };
-    let mut out = String::new();
-    let mut prev_space = true;
-    for c in src.chars() {
-        if c.is_whitespace() {
-            prev_space = true;
-            continue;
-        }
-        if prev_space {
-            for u in c.to_uppercase() {
-                out.push(u);
-            }
-            if out.chars().count() >= 2 {
-                break;
-            }
-            prev_space = false;
-        }
-    }
-    if out.is_empty() {
-        out.push('?');
-    }
-    out
-}
-
-fn update_avatar() {
-    let canvas = match unsafe { AVATAR } {
-        Some(v) => v,
-        None => return,
-    };
-    let username = current_username();
-    let displayname = current_displayname();
-
-    draw_avatar_for(
-        &canvas,
-        CURRENT_AVATAR_SIZE,
-        current_uid(),
-        username,
-        displayname,
-    );
-}
-
-fn draw_avatar_for(canvas: &ui::Canvas, size: u32, uid: u32, username: &str, displayname: &str) {
-    if let Some(path) = read_avatar_path(uid) {
-        if let Some((pixels, w, h)) = load_avatar_image(&path, size) {
-            blit_circular(canvas, &pixels, w, h, size);
-            return;
-        }
-    }
-
-    let half = (size as i32) / 2;
-    let bg = avatar_color(username);
-    let top = blend_rgb(bg, 0xFFFFFFFF, 34);
-    let bottom = blend_rgb(bg, 0xFF000000, 44);
-    let radius_q8 = (size as i32 * AA_SCALE) / 2 - 5;
-    let mut pixels = alloc::vec![0u32; (size as usize) * (size as usize)];
-
-    for y in 0..size {
-        let t = if size > 1 { (y * 255) / (size - 1) } else { 0 };
-        let row_color = blend_rgb(top, bottom, t);
-        for x in 0..size {
-            let coverage = circle_coverage_q8(size, x, y, radius_q8);
-            if coverage == 0 {
-                continue;
-            }
-            let idx = (y * size + x) as usize;
-            let mut px = with_alpha(row_color, coverage);
-            if y < size / 2 {
-                let highlight = ((size / 2 - y) * 34) / (size / 2).max(1);
-                let hl = rgba((highlight * coverage) / 255, 255, 255, 255);
-                px = blend_over(px, hl);
-            }
-            pixels[idx] = px;
-        }
-    }
-    canvas.copy_pixels_from(&pixels);
-
-    let initials = compute_initials(displayname, username);
-    let font_size: u16 = (size * 5 / 12).clamp(24, 42) as u16;
-    let (text_w, text_h) = ui::measure_text(&initials, 1, font_size);
-    let tx = half - text_w as i32 / 2;
-    let ty = half - text_h as i32 / 2 - 1;
-    canvas.draw_text(tx + 1, ty + 1, 0x33000000, 1, font_size, &initials);
-    canvas.draw_text(tx, ty, 0xFFFFFFFF, 1, font_size, &initials);
-}
-
-fn draw_avatar_ring(
-    canvas: &ui::Canvas,
-    avatar_size: u32,
-    pad: u32,
-    outer: u32,
-    inner: u32,
-    glow: u16,
-) {
-    let size = avatar_size + pad * 2;
-    let mut pixels = alloc::vec![0u32; (size as usize) * (size as usize)];
-    if glow == 0 {
-        canvas.copy_pixels_from(&pixels);
-        return;
-    }
-
-    let glow_i = glow as u32;
-    let avatar_r_q8 = (avatar_size as i32 * AA_SCALE) / 2;
-    let ring_inner_q8 = avatar_r_q8 + 12;
-    let ring_outer_q8 = avatar_r_q8 + 36;
-    let shadow_outer_q8 = ring_outer_q8 + 12;
-    let halo_inner_q8 = ring_outer_q8 + 2;
-    let halo_outer_q8 = avatar_r_q8 + (pad as i32 * AA_SCALE) - 18;
-    let outer_alpha = ((outer >> 24) & 0xFF).max(24);
-    let inner_alpha = ((inner >> 24) & 0xFF).max(24);
-
-    for y in 0..size {
-        for x in 0..size {
-            let mut px = 0;
-            let dist = center_distance_q8(size, x, y);
-
-            if dist > halo_inner_q8 && dist < halo_outer_q8 {
-                let span = (halo_outer_q8 - halo_inner_q8).max(1) as u32;
-                let falloff = ((halo_outer_q8 - dist).max(0) as u32 * 255) / span;
-                let alpha = (outer_alpha * glow_i * falloff) / (180 * 255);
-                if alpha > 0 {
-                    px = blend_over(px, with_alpha(outer, alpha.min(72)));
-                }
-            }
-
-            let separator_cov = annulus_coverage_q8(size, x, y, avatar_r_q8 - 8, ring_inner_q8);
-            if separator_cov > 0 {
-                let alpha = (separator_cov * inner_alpha.min(54) * glow_i) / (255 * 255);
-                px = blend_over(px, rgba(alpha, 0, 0, 0));
-            }
-
-            let shadow_cov = annulus_coverage_q8(size, x, y, ring_outer_q8 - 2, shadow_outer_q8);
-            if shadow_cov > 0 {
-                let alpha = (shadow_cov * (28 + (glow_i * 42) / 255)) / 255;
-                px = blend_over(px, rgba(alpha.min(70), 0, 0, 0));
-            }
-
-            let ring_cov = annulus_coverage_q8(size, x, y, ring_inner_q8, ring_outer_q8);
-            if ring_cov > 0 {
-                let alpha = (ring_cov * (176 + (glow_i * 48) / 255)) / 255;
-                px = blend_over(px, rgba(alpha.min(230), 255, 255, 255));
-            }
-
-            if px != 0 {
-                pixels[(y * size + x) as usize] = px;
-            }
-        }
-    }
-
-    canvas.copy_pixels_from(&pixels);
-}
-
-fn rgba(a: u32, r: u32, g: u32, b: u32) -> u32 {
-    ((a.min(255)) << 24) | ((r.min(255)) << 16) | ((g.min(255)) << 8) | b.min(255)
-}
-
-fn with_alpha(color: u32, alpha: u32) -> u32 {
-    rgba(
-        alpha,
-        (color >> 16) & 0xFF,
-        (color >> 8) & 0xFF,
-        color & 0xFF,
-    )
-}
-
-fn blend_rgb(a: u32, b: u32, t: u32) -> u32 {
-    let t = t.min(255);
-    let inv = 255 - t;
-    let aa = (a >> 24) & 0xFF;
-    let ar = (a >> 16) & 0xFF;
-    let ag = (a >> 8) & 0xFF;
-    let ab = a & 0xFF;
-    let ba = (b >> 24) & 0xFF;
-    let br = (b >> 16) & 0xFF;
-    let bg = (b >> 8) & 0xFF;
-    let bb = b & 0xFF;
-    rgba(
-        (aa * inv + ba * t) / 255,
-        (ar * inv + br * t) / 255,
-        (ag * inv + bg * t) / 255,
-        (ab * inv + bb * t) / 255,
-    )
-}
-
-fn blend_over(dst: u32, src: u32) -> u32 {
-    let sa = (src >> 24) & 0xFF;
-    if sa == 0 {
-        return dst;
-    }
-    let da = (dst >> 24) & 0xFF;
-    if da == 0 {
-        return src;
-    }
-
-    let inv = 255 - sa;
-    let out_a = sa + (da * inv) / 255;
-    if out_a == 0 {
-        return 0;
-    }
-
-    let sr = (src >> 16) & 0xFF;
-    let sg = (src >> 8) & 0xFF;
-    let sb = src & 0xFF;
-    let dr = (dst >> 16) & 0xFF;
-    let dg = (dst >> 8) & 0xFF;
-    let db = dst & 0xFF;
-    let dst_weight = (da * inv) / 255;
-    rgba(
-        out_a,
-        (sr * sa + dr * dst_weight) / out_a,
-        (sg * sa + dg * dst_weight) / out_a,
-        (sb * sa + db * dst_weight) / out_a,
-    )
-}
-
-const AA_SCALE: i32 = 8;
-const AA_OFFSETS: [i32; 4] = [1, 3, 5, 7];
-
-fn circle_coverage_q8(size: u32, x: u32, y: u32, radius_q8: i32) -> u32 {
-    let center = (size as i32 * AA_SCALE) / 2;
-    let r2 = radius_q8 * radius_q8;
-    let mut inside = 0u32;
-    for sy in AA_OFFSETS {
-        let py = y as i32 * AA_SCALE + sy - center;
-        for sx in AA_OFFSETS {
-            let px = x as i32 * AA_SCALE + sx - center;
-            if px * px + py * py <= r2 {
-                inside += 1;
-            }
-        }
-    }
-    (inside * 255) / 16
-}
-
-fn annulus_coverage_q8(size: u32, x: u32, y: u32, inner_q8: i32, outer_q8: i32) -> u32 {
-    let center = (size as i32 * AA_SCALE) / 2;
-    let inner2 = inner_q8 * inner_q8;
-    let outer2 = outer_q8 * outer_q8;
-    let mut inside = 0u32;
-    for sy in AA_OFFSETS {
-        let py = y as i32 * AA_SCALE + sy - center;
-        for sx in AA_OFFSETS {
-            let px = x as i32 * AA_SCALE + sx - center;
-            let d2 = px * px + py * py;
-            if d2 >= inner2 && d2 <= outer2 {
-                inside += 1;
-            }
-        }
-    }
-    (inside * 255) / 16
-}
-
-fn center_distance_q8(size: u32, x: u32, y: u32) -> i32 {
-    let center = (size as i32 * AA_SCALE) / 2;
-    let px = x as i32 * AA_SCALE + AA_SCALE / 2 - center;
-    let py = y as i32 * AA_SCALE + AA_SCALE / 2 - center;
-    isqrt((px * px + py * py) as u32) as i32
-}
-
-fn isqrt(n: u32) -> u32 {
-    let mut x = n;
-    let mut y = (x + 1) / 2;
-    while y < x {
-        x = y;
-        y = (x + n / x) / 2;
-    }
-    x
-}
-
-fn load_image_pixels(path: &str, max_pixels: usize) -> Option<(Vec<u32>, u32, u32)> {
-    use anyos_std::fs;
-    let fd = fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-    let mut data: Vec<u8> = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    fs::close(fd);
-    let info = libimage_client::probe(&data)?;
-    let w = info.width;
-    let h = info.height;
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let pixel_count = (w as usize).saturating_mul(h as usize);
-    if pixel_count == 0 || pixel_count > max_pixels {
-        return None;
-    }
-    let mut pixels = alloc::vec![0u32; pixel_count];
-    let mut scratch = alloc::vec![0u8; info.scratch_needed as usize];
-    libimage_client::decode(&data, &mut pixels, &mut scratch).ok()?;
-    Some((pixels, w, h))
-}
-
-fn load_avatar_image(path: &str, target_size: u32) -> Option<(Vec<u32>, u32, u32)> {
-    let (pixels, w, h) = load_image_pixels(path, 4 * 1024 * 1024)?;
-    let side = w.min(h);
-    let ox = (w - side) / 2;
-    let oy = (h - side) / 2;
-    let mut cropped = alloc::vec![0u32; (side as usize) * (side as usize)];
-    for y in 0..side {
-        let src_off = ((oy + y) * w + ox) as usize;
-        let dst_off = (y * side) as usize;
-        cropped[dst_off..dst_off + side as usize]
-            .copy_from_slice(&pixels[src_off..src_off + side as usize]);
-    }
-    let mut scaled = alloc::vec![0u32; (target_size as usize) * (target_size as usize)];
-    if libimage_client::scale_image(
-        &cropped,
-        side,
-        side,
-        &mut scaled,
-        target_size,
-        target_size,
-        libimage_client::MODE_SCALE,
-    ) {
-        Some((scaled, target_size, target_size))
-    } else {
-        Some((cropped, side, side))
-    }
-}
-
-fn blit_circular(canvas: &ui::Canvas, pixels: &[u32], w: u32, h: u32, size: u32) {
-    if w == 0 || h == 0 || size == 0 {
-        canvas.clear(0);
-        return;
-    }
-
-    let radius_q8 = (size as i32 * AA_SCALE) / 2 - 5;
-    let mut out = alloc::vec![0u32; (size as usize) * (size as usize)];
-    for y in 0..size {
-        let sy = ((y as u64 * h as u64) / size as u64) as u32;
-        for x in 0..size {
-            let coverage = circle_coverage_q8(size, x, y, radius_q8);
-            if coverage == 0 {
-                continue;
-            }
-            let sx = ((x as u64 * w as u64) / size as u64) as u32;
-            let src_idx = (sy * w + sx) as usize;
-            if src_idx >= pixels.len() {
-                continue;
-            }
-            let p = pixels[src_idx];
-            let raw_a = (p >> 24) & 0xFF;
-            let src_a = if raw_a == 0 { 255 } else { raw_a };
-            let alpha = (src_a * coverage) / 255;
-            out[(y * size + x) as usize] = rgba(alpha, (p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
-        }
-    }
-    canvas.copy_pixels_from(&out);
-}
-
 fn attempt_login(pf_id: u32) -> bool {
     let username = current_username();
     if username.is_empty() {
@@ -1586,8 +669,8 @@ fn attempt_login(pf_id: u32) -> bool {
     let password = core::str::from_utf8(&pbuf[..plen as usize]).unwrap_or("");
 
     if process::authenticate(username, password) {
-        // Persist last successful user for next boot.
-        let _ = login_schema().write_string("state/last_user", username);
+        // The compositor persists the system-wide last_user exactly once
+        // before switching to this user's identity.
         unsafe {
             LOGIN_UID = process::getuid() as u32;
         }

@@ -9,11 +9,22 @@ use super::{
 use alloc::vec::Vec;
 use libgpu::{Adapter, DrvAttrib, GpuDrv};
 
+#[path = "indirect/transform.rs"]
+mod transform;
+use transform::{state_reply, Matrices};
+
+// OpenGL stores the four columns of P * MV consecutively. Keep the W
+// coordinate for clipping and perspective-correct color interpolation.
 const VS: &[u8] = b"VERT
 DCL IN[0..1]
 DCL OUT[0], POSITION
 DCL OUT[1], GENERIC[0]
-MOV OUT[0], IN[0]
+DCL CONST[0][0..3]
+DCL TEMP[0]
+MUL TEMP[0], CONST[0][0], IN[0].xxxx
+MAD TEMP[0], CONST[0][1], IN[0].yyyy, TEMP[0]
+MAD TEMP[0], CONST[0][2], IN[0].zzzz, TEMP[0]
+MAD OUT[0], CONST[0][3], IN[0].wwww, TEMP[0]
 MOV OUT[1], IN[1]
 END
 ";
@@ -26,6 +37,8 @@ END
 const TAG: u32 = 1;
 const BACK: u32 = 0x405;
 const FRONT: u32 = 0x404;
+const GL_TRIANGLES: u32 = 4;
+const GL_QUADS: u32 = 7;
 const GL_INVALID_ENUM: u32 = 0x500;
 const GL_INVALID_VALUE: u32 = 0x501;
 const GL_INVALID_OPERATION: u32 = 0x502;
@@ -33,7 +46,7 @@ const GL_INVALID_OPERATION: u32 = 0x502;
 pub(super) fn handles(op: u8) -> bool {
     matches!(
         op,
-        1 | 5 | 8 | 9 | 11 | 26 | 108..=111 | 115 | 117 | 129 | 142
+        1 | 5 | 8 | 9 | 11 | 26 | 108..=112 | 114..=117 | 129 | 142
     )
 }
 
@@ -43,6 +56,9 @@ pub(super) struct Renderer {
     drawable: u32,
     w: u32,
     h: u32,
+    viewport: [u32; 4],
+    matrices: Matrices,
+    quad_indices: Vec<u16>,
     colors: [f32; 4],
     clear: [f32; 4],
     vertices: Vec<[f32; 8]>,
@@ -75,6 +91,9 @@ impl Renderer {
             drawable: 0,
             w: 4,
             h: 4,
+            viewport: [0; 4],
+            matrices: Matrices::default(),
+            quad_indices: Vec::new(),
             colors: [1.; 4],
             clear: [0.; 4],
             vertices: Vec::new(),
@@ -133,7 +152,14 @@ impl Renderer {
         }
         self.valid
     }
-    fn draw(&mut self, mode: u32) {
+    fn draw(&mut self, mode: u32) -> Result<(), u32> {
+        let count = self.vertices.len();
+        if count < if mode == GL_QUADS { 4 } else { 3 } {
+            return Ok(());
+        }
+        if let Some(matrix) = self.matrices.uniform()? {
+            (self.device.drv_set_uniform_mat4)(0, matrix.as_ptr());
+        }
         let attrs = [0, 1].map(|i| DrvAttrib {
             location: i,
             components: 4,
@@ -141,7 +167,20 @@ impl Renderer {
             offset: i * 16,
             normalized: 0,
         });
-        if self.vertices.len() >= 3 {
+        if mode == GL_QUADS {
+            // Complete quads only. Reuse the index prefix across batches.
+            let indices = quad_indices(&mut self.quad_indices, count);
+            (self.device.drv_draw_elements)(
+                GL_TRIANGLES,
+                indices.len() as u32,
+                0x1403, // GL_UNSIGNED_SHORT
+                indices.as_ptr().cast(),
+                self.vertices.as_ptr().cast(),
+                32,
+                attrs.as_ptr(),
+                2,
+            );
+        } else {
             (self.device.drv_draw_arrays)(
                 mode,
                 0,
@@ -151,10 +190,17 @@ impl Renderer {
                 attrs.as_ptr(),
                 2,
             );
-            self.valid = false;
         }
-        self.vertices.clear();
+        self.valid = false;
+        Ok(())
     }
+
+    fn set_error(&mut self, error: u32) {
+        if self.err == 0 {
+            self.err = error;
+        }
+    }
+
     fn render(&mut self, mut commands: &[u8]) -> bool {
         while !commands.is_empty() {
             if commands.len() < 4 {
@@ -167,7 +213,7 @@ impl Renderer {
             let op = word(commands, 2);
             let args = &commands[4..len];
             if let Err(code) = self.command(op, args) {
-                self.err = if self.err == 0 { code } else { self.err };
+                self.set_error(code);
                 if option_env!("LXE_X11_TRACE").is_some() {
                     anyos_std::println!("lxe GLX: render op={} bytes={} error={}", op, len, code);
                 }
@@ -185,7 +231,7 @@ impl Renderer {
         match (op, b.len()) {
             (4, 4) => {
                 let mode = id(b, 0);
-                if !matches!(mode, 4..=6) {
+                if !matches!(mode, GL_TRIANGLES..=GL_QUADS) {
                     return Err(GL_INVALID_ENUM);
                 }
                 self.primitive = Some(mode);
@@ -218,7 +264,9 @@ impl Renderer {
             }
             (23, 0) => {
                 let mode = self.primitive.take().ok_or(GL_INVALID_OPERATION)?;
-                self.draw(mode)
+                let result = self.draw(mode);
+                self.vertices.clear();
+                result?;
             }
             (130, 16) => self.clear = [f(0), f(4), f(8), f(12)].map(|v| v.clamp(0., 1.)),
             (127, 4) => {
@@ -239,10 +287,10 @@ impl Renderer {
                 if x.saturating_add(w) > self.w || y.saturating_add(h) > self.h {
                     return Err(GL_INVALID_VALUE);
                 }
+                self.viewport = [x, y, w, h];
                 (self.device.drv_set_viewport)(x, self.h - y - h, w, h);
             }
-            (176, 0) => {} // identity is the only supported transform
-            (179, 4) if matches!(id(b, 0), 0x1700 | 0x1701) => {}
+            (175..=190, _) => self.matrices.command(op, b)?,
             (126, 4) if id(b, 0) == BACK => {}
             (104, 4) if id(b, 0) == 0x1d01 => {}
             _ => return Err(GL_INVALID_OPERATION),
@@ -257,7 +305,7 @@ impl Renderer {
             || x.saturating_add(w) > self.w
             || y.saturating_add(h) > self.h
         {
-            self.err = GL_INVALID_VALUE;
+            self.set_error(GL_INVALID_VALUE);
             return Some(reply(seq, 0));
         }
         let src = if self.read_buffer == FRONT {
@@ -324,6 +372,7 @@ impl Renderer {
             }
             self.drawable = target;
             self.valid = false;
+            self.viewport = [0, 0, self.w, self.h];
             (self.device.drv_set_viewport)(0, 0, self.w, self.h);
             put32(&mut out, 8, TAG);
             return Some(out);
@@ -393,7 +442,7 @@ impl Renderer {
                     0x1f02 => "1.2 anyOS indirect subset",
                     0x1f03 => "",
                     _ => {
-                        self.err = GL_INVALID_ENUM;
+                        self.set_error(GL_INVALID_ENUM);
                         ""
                     }
                 };
@@ -403,15 +452,17 @@ impl Renderer {
                 out[32..32 + n].copy_from_slice(value.as_bytes());
                 Some(out)
             }
-            (117, 12) => {
-                let value = match id(b, 8) {
-                    0xba2 => {
-                        let mut out = reply(seq, 16);
-                        put32(&mut out, 12, 4);
-                        put32(&mut out, 40, self.w);
-                        put32(&mut out, 44, self.h);
-                        return Some(out);
-                    }
+            (112 | 114 | 116 | 117, 12) => {
+                if self.primitive.is_some() {
+                    self.set_error(GL_INVALID_OPERATION);
+                    return Some(reply(seq, 0));
+                }
+                let param = id(b, 8);
+                if let Some(response) = self.matrices.query(seq, op, param) {
+                    return Some(response);
+                }
+                let value = match param {
+                    0xba2 => return Some(state_reply(seq, op, &self.viewport.map(f64::from))),
                     0xc02 => self.read_buffer,
                     0xc01 => BACK,
                     0xd52..=0xd55 => 8,
@@ -419,16 +470,24 @@ impl Renderer {
                     0xd57 => 8,
                     0xd05 | 0xcf5 => 4,
                     _ => {
-                        self.err = GL_INVALID_ENUM;
-                        0
+                        self.set_error(GL_INVALID_ENUM);
+                        return Some(reply(seq, 0));
                     }
                 };
-                let mut out = reply(seq, 0);
-                put32(&mut out, 12, 1);
-                put32(&mut out, 16, value);
-                Some(out)
+                Some(state_reply(seq, op, &[value as f64]))
             }
             _ => fail(1, 0),
         }
     }
+}
+
+/// Convert each four-vertex face into two triangles. Keep the last vertex
+/// as the provoking vertex for both triangles. The GLX vertex cap is 65536.
+fn quad_indices(cache: &mut Vec<u16>, vertices: usize) -> &[u16] {
+    let count = vertices / 4 * 6;
+    while cache.len() < count {
+        let i = (cache.len() / 6 * 4) as u16;
+        cache.extend_from_slice(&[i, i + 1, i + 3, i + 1, i + 2, i + 3]);
+    }
+    &cache[..count]
 }

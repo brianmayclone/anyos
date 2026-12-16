@@ -20,7 +20,7 @@ LLVM and runs both programs from the guest terminal.
 * The window DC accepts a full 32-bit BI_RGB image via `SetDIBitsToDevice`.
   Both top-down and bottom-up rows are handled. The producer waits for the
   host to acknowledge the previous frame before writing the next one.
-  Each dimension is bounded to 2048 pixels. Window and dialog launch
+  Each dimension is bounded to 4096 pixels. Window and dialog launch
   arguments must fit in the 255-byte native argument string.
 
 * Multiple class registrations, `WM_CREATE`, UTF-16 resource strings,
@@ -46,6 +46,27 @@ LLVM and runs both programs from the guest terminal.
   clears the warning for that control. This protects the shortcut only.
   Direct writes and autosave remain possible, so use test files.
 
+## Display scaling
+
+Run `wxe init` after upgrading to regenerate USER32, GDI32 and wxegdi.
+By default WXE exposes a logical 96 DPI desktop. System-aware programs
+render directly in physical pixels, with coordinate conversion for the
+native window, child controls and pointer events. A system-aware program
+keeps its initial scale until restart.
+
+WXE recognizes `SetProcessDPIAware` and the unaware and system-aware
+contexts of `SetProcessDpiAwarenessContext` before window creation.
+Embedded executable manifests (RT_MANIFEST 1, up to 32 KiB) can select
+these modes with `dpiAware` or `dpiAwareness`. The modern ordered list
+takes priority when it contains a supported mode. Per-monitor contexts
+and WM_DPICHANGED remain unsupported.
+
+`GetDpiForSystem`, `GetDpiForWindow`, `IsProcessDPIAware`, `GetSystemMetrics`,
+`GetSystemMetricsForDpi` and `GetDeviceCaps` share this policy. For example,
+at 3840×2160 with 200% scaling an unaware process sees 1920×1080 at
+96 DPI, while a system-aware process sees 3840×2160 at 192 DPI.
+The [guest tests](../../tests/compat/README.md#dpi) check both paths.
+
 ## User-mode software GDI
 
 The WXE build uses Clang and lld-link to produce a freestanding x64
@@ -67,7 +88,7 @@ InvalidateRect coalesces into one low-priority WM_PAINT for the full
 client area. BeginPaint, EndPaint and ReleaseDC share one window
 buffer. GdiFlush submits dirty window pixels through SetDIBitsToDevice.
 For oversized resizable windows using default placement, WXE caps
-the initial canvas to the screen width and reserves 144 vertical
+the initial canvas to the screen width and reserves 144 logical
 pixels for native chrome. The host still uses a fixed-size canvas.
 Screen coordinates currently use a virtual window origin of (0,0).
 

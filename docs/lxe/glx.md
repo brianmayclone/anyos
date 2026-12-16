@@ -9,11 +9,35 @@ It does not tell you which processor rendered the scene.
 |---|---|---|
 | `lxe gui /path/to/client` | Mesa in the Linux process, tested with CPU llvmpipe | X11 PutImage and the native compositor |
 | `lxe gui --indirect /path/to/client` | LXE translates a subset of legacy GLX Render commands into the anyOS graphics driver | Driver readback to the X11 window and the native compositor |
+| `lxe gui --virgl /path/to/client` | Mesa virpipe in the Linux process sends Gallium commands to a native VirGL context | DMA readback, X11 PutImage and the native compositor |
 
-Both examples use absolute **Linux** paths. The optional switch sets
+Use absolute **Linux** paths. The `--indirect` switch sets
 `LIBGL_ALWAYS_INDIRECT=1` for the launched application only. A program
 that ignores this Mesa setting can still choose a different backend.
 The command does not change installed drivers or system-wide settings.
+
+### Direct Mesa rendering
+
+`--virgl` sets `GALLIUM_DRIVER=virpipe` for one launch. The [native
+endpoint](../../bin/lxegui/src/virpipe.rs) speaks Mesa vtest v0 on
+`/tmp/.virgl_test` in the guest. The LXE socket listener accepts descendants
+of the launcher, including the user helper after it drops privileges.
+The display reads the actual VirGL capset from virtio-gpu. It maps Linux
+resource handles to its context's resources, submits complete commands
+and releases the resources on disconnect. On the shared RTX 5090, Mesa
+reported `GLXGPU direct vendor=Mesa/X.org renderer=virgl`. A 448 × 256
+test took 3,099 ms for 120 swaps in the first working version and 585 ms
+after optimizing transfers. An integrated desktop retest took 771 ms.
+The timings measure guest swap calls and
+include IPC. They do not measure displayed frames per second.
+
+This experimental path supports one active Mesa client and a subset of
+VirGL packets. Contiguous base-level transfers use DMA. Inline uploads
+handle partial regions, row padding, mip levels and individual slices.
+Readback is limited to level zero and the first slice. Unsupported
+operations fail the launch. The display, IPC and X11 copies still cost
+time. The GLX client does not own the physical device. Keep the default
+path on graphics backends without isolated VirGL contexts.
 
 ## Reproducing the driver test
 
@@ -35,24 +59,48 @@ With a shared NVIDIA render node on a Linux KVM host, the optional test
 boots this image in a disposable, offline snapshot.
 
 ```sh
-python3 tests/graphics/shared_gpu.py --host-gpu nvidia --image build/lxe-glx/guest.img --glx
+python3 tests/graphics/shared_gpu.py --host-gpu nvidia --image build/lxe-glx/guest.img --glx --virpipe
 ```
 
 For manual operation, boot the prepared image with VirGL and run
 `lxe gui --indirect /opt/glxgpu` in the anyOS terminal. Press Space after
 each of the two colored frames. The program checks the vendor, renderer,
 a background pixel and four interpolated colors per frame. The test
-harness separately samples the desktop after each swap. A final burst
-of 120 swaps ends with XSync and a read of the X11 front buffer.
-The elapsed time covers the burst, including readback. It is not a
-display FPS measurement.
+harness separately samples the desktop after each of these two swaps.
+
+The third frame runs automatically. It uses an orthographic projection
+and rotates a scaled triangle by 90 degrees on the right. After restoring
+the modelview matrix, the client translates a quad to the left. It checks
+the matrix values, restored stack depth, three interpolated colors, both
+halves of the quad and the clear region between the shapes. The checks
+read the back buffer before swapping. Look for
+`GLXGPU transformed triangle and quad PASS` in the guest log.
+
+A final burst of 120 swaps ends with XSync and a read of the X11 front
+buffer. The time covers the burst and driver readback. Monitor refresh
+and compositor presentation rates require separate measurements.
 
 The RTX 5090 run returned `anyOS virgl indirect GLX`. Both desktop
-captures matched, and the client and launcher exited successfully.
-The 448 × 256 burst took 51 ms before eliminating an extra CPU buffer
-copy and 58, 55 and 68 ms afterwards in separate runs under concurrent load. These
-observations do not establish a speedup. The GPU remained shared via
-the host's EGL context. A different VirGL host can use a CPU renderer.
+captures matched, the transformed frame passed all six pixel checks,
+and the client and launcher exited successfully. The 448 × 256 burst
+took 44 ms on that run. Earlier runs with the two original frames
+measured 51–68 ms under varying load. The GPU remained shared via the
+host's EGL context. A different VirGL host can use a CPU renderer.
+
+## Matrix and protocol checks
+
+The [wire tests](../../tests/compat/linux_glx_transform.rs) use a recording
+driver and require no display. They check the uniform and index data
+submitted by the GLX renderer, stack limits and error handling, typed
+query replies, matrix order, axis normalization and perspective clip
+coordinates. Run from the repository root.
+
+```sh
+d=$(mktemp -d)
+rustc --edition 2021 --test tests/compat/linux_glx_transform.rs -o "$d/transform"
+"$d/transform" >"$d/transform.log" 2>&1
+cat "$d/transform.log"
+```
 
 ## Implementation and limits
 
@@ -63,10 +111,21 @@ the host's EGL context. A different VirGL host can use a CPU renderer.
   [the usable work area](https://specifications.freedesktop.org/wm/latest/ar01s03.html).
 * [Indirect rendering](../../bin/lxegui/src/x11/indirect.rs) requires an
   isolated graphics context, shader creation and a successful color probe.
-  The implementation supports a single current indirect context, an
-  identity transform, colored triangles, strips and fans, clear,
-  viewport, a subset of depth state, RGBA8 reads and swaps. It uses
-  server-owned shaders. General fixed-function lighting, texture
+  The implementation supports one current indirect context, colored
+  triangles, strips, fans and quads, clear, viewport, a subset of
+  depth state, RGBA8 reads and swaps. Each complete quad becomes two
+  indexed triangles. The GL version string identifies an experimental
+  subset. Full OpenGL conformance remains untested.
+* [Matrix state](../../bin/lxegui/src/x11/indirect/transform.rs) supports
+  modelview and projection stacks with 32 and 8 entries, respectively.
+  Both start at identity. Supported operations include push, pop,
+  load, multiply, rotation, scaling, translation, ortho and frustum.
+  The server postmultiplies in double precision and uploads the combined
+  projection × modelview matrix as 16 floats when the state changes.
+  The driver's vertex shader transforms each vertex in homogeneous
+  coordinates. The renderer supports boolean, integer, float and double
+  queries for these matrices and their stack state.
+* General fixed-function lighting, texture
   operations, client shaders, shared indirect contexts and RenderLarge
   are unavailable. Choose the ordinary launcher for other applications.
 * Normal swaps read into X11's backing store. If an earlier
@@ -76,8 +135,21 @@ the host's EGL context. A different VirGL host can use a CPU renderer.
   would be needed to remove the GPU-to-CPU readback.
 * The direct path was tested with Debian Mesa, including a 64 × 48
   pbuffer and matching back and front pixels. Chrome's ANGLE used Mesa
-  llvmpipe. Chrome's local HTML, keyboard, canvas and scroll tests passed.
-  The separate WebGL test remains blocked by Chrome's renderer policy.
-  The legacy indirect path cannot provide Chrome's modern GL context.
+  llvmpipe on standard VGA. Chrome's renderer policy blocked WebGL there.
+* The direct VirGL run created a separate ES profile, reported OpenGL ES
+  3.0 and returned the expected pixel. The legacy indirect implementation
+  serves a smaller set of applications.
+
+## Chrome WebGL 2
+
+With Chrome and the [local test page](../../tests/compat/chrome_webgl.html)
+installed, `lxe chrome --virgl /opt/webgl.html` passed on the shared
+RTX 5090. The guest showed `WebGL 2.0 (OpenGL ES 3.0 Chromium)` and
+`ANGLE (Mesa/X.org, virgl, OpenGL 4.1)`. The shader test verified the
+triangle and background using `gl.readPixels`, then checked red and blue
+frames in the desktop scanout. Chrome and the X11 server exited with code
+zero. These checks cover an isolated, local page. See the [test
+instructions](../../tests/compat/linux_gui.md) for graphics requirements
+and Linux sandbox limitations.
   Review [the current isolation limits](../../tests/compat/linux_gui.md#current-isolation-limits)
   before running Linux programs.

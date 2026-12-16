@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT
+// Freestanding Linux x86-64 ELF for LXE. Keep the privilege drop independent
+// of the installed distribution, account database, libc and shell.
+enum {
+    SYS_write = 1, SYS_lstat = 6, SYS_execve = 59, SYS_exit = 60,
+    SYS_mkdir = 83, SYS_umask = 95, SYS_getuid = 102, SYS_getgid = 104,
+    SYS_getgroups = 115, SYS_setgroups = 116, SYS_setresuid = 117,
+    SYS_getresuid = 118, SYS_setresgid = 119, SYS_getresgid = 120,
+    SYS_prctl = 157, PR_SET_NO_NEW_PRIVS = 38, EEXIST = 17,
+};
+
+static long call(long number, long a, long b, long c) {
+    // PR_SET_NO_NEW_PRIVS requires both remaining arguments to be zero.
+    register long d __asm__("r10") = 0;
+    register long e __asm__("r8") = 0;
+    __asm__ volatile ("syscall" : "+a"(number)
+                      : "D"(a), "S"(b), "d"(c), "r"(d), "r"(e)
+                      : "rcx", "r11", "memory", "cc");
+    return number;
+}
+
+__attribute__((noreturn)) static void die(const char *text) {
+    long len = 0;
+    while (text[len]) ++len;
+    call(SYS_write, 2, (long)text, len);
+    call(SYS_exit, 126, 0, 0);
+    __builtin_unreachable();
+}
+
+static int ids_match(long syscall, unsigned expected) {
+    unsigned real, effective, saved;
+    return call(syscall, (long)&real, (long)&effective, (long)&saved) == 0 &&
+           real == expected && effective == expected && saved == expected;
+}
+
+static int starts_with(const char *s, const char *prefix) {
+    while (*prefix)
+        if (*s++ != *prefix++) return 0;
+    return 1;
+}
+
+// Each suffix has space for a 16-bit LXE identity and a terminator.
+static void append_id(char *s, unsigned id) {
+    while (*s) ++s;
+    char digits[5];
+    unsigned n = 0;
+    do { digits[n++] = '0' + id % 10; } while ((id /= 10));
+    while (n) *s++ = digits[--n];
+    *s = 0;
+}
+
+__asm__(".global _start\n_start: mov %rsp,%rdi; call launch; ud2");
+
+__attribute__((noreturn)) void launch(long *stack) {
+    long argc = stack[0];
+    char **argv = (char **)(stack + 1);
+    char **env = argv + argc + 1;
+    if (argc < 2 || argv[1][0] != '/')
+        die("lxe --user: expected an absolute Linux executable path\n");
+
+    unsigned caller = call(SYS_getuid, 0, 0, 0);
+    unsigned uid = caller ? caller : 1000;
+    unsigned gid = caller ? call(SYS_getgid, 0, 0, 0) : 1000;
+    if (uid >= 65535 || !gid || gid >= 65535)
+        die("lxe --user: invalid Linux user or group\n");
+    if (!caller && (call(SYS_setgroups, 0, 0, 0) ||
+                    call(SYS_setresgid, gid, gid, gid) ||
+                    call(SYS_setresuid, uid, uid, uid)))
+        die("lxe --user: cannot drop root credentials\n");
+
+    unsigned group = 0;
+    long count = call(SYS_getgroups, 1, (long)&group, 0);
+    if (!ids_match(SYS_getresuid, uid) || !ids_match(SYS_getresgid, gid) ||
+        (count != 0 && !(caller && count == 1 && group == gid)) ||
+        call(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1, 0))
+        die("lxe --user: failed to verify unprivileged credentials\n");
+
+    // Separate the desktop root account from a native account with UID 1000.
+    char home[32] = "HOME=/home/lxe-";
+    char user[24] = "USER=lxe-";
+    char login[24] = "LOGNAME=lxe-";
+    append_id(home, caller);
+    append_id(user, caller);
+    append_id(login, caller);
+    call(SYS_umask, 0077, 0, 0);
+    long result = call(SYS_mkdir, (long)(home + 5), 0700, 0);
+    // Linux x86-64 struct stat has st_mode at offset 24 and st_uid at 28.
+    unsigned st[36] __attribute__((aligned(8)));
+    if ((result && result != -EEXIST) ||
+        call(SYS_lstat, (long)(home + 5), (long)st, 0) ||
+        (st[6] & 0170077) != 0040000 || st[7] != uid)
+        die("lxe --user: private home directory unavailable\n");
+    int have_home = 0;
+    for (char **p = env; *p; ++p) {
+        if (starts_with(*p, "HOME=")) { *p = home; have_home = 1; }
+        else if (starts_with(*p, "USER=")) *p = user;
+        else if (starts_with(*p, "LOGNAME=")) *p = login;
+    }
+    if (!have_home) die("lxe --user: missing HOME environment entry\n");
+    call(SYS_execve, (long)argv[1], (long)(argv + 1), (long)env);
+    die("lxe --user: cannot execute Linux program\n");
+}

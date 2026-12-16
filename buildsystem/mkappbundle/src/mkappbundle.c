@@ -362,6 +362,9 @@ static int validate_info_conf(const char *path, InfoConf *info) {
                     warn("Info.conf:%d: unknown capability '%s'", lineno, tok);
                 tok = strtok(NULL, ",");
             }
+        } else if (strcmp(key, "keywords") == 0) {
+            /* Runner reads these optional localized aliases from Info.conf. */
+            if (!*val) warn("Info.conf:%d: empty keyword list", lineno);
         } else if (strcmp(key, "working_dir") == 0) {
             strncpy(info->working_dir, val, sizeof(info->working_dir) - 1);
             if (strcmp(val, "bundle") != 0)

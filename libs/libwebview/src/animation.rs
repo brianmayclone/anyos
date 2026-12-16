@@ -98,7 +98,7 @@ impl WebView {
         // A single walk handles all animated nodes, including multiple
         // fragments of the same element. Use subtree bounds for opacity.
         let mut ranges = Vec::new();
-        if !apply(root, 0, updates, &mut ranges) || updates.values().any(|u| !u.matched) {
+        if !apply(root, 0, false, updates, &mut ranges) || updates.values().any(|u| !u.matched) {
             return false;
         }
         // Two animations at opposite ends must not invalidate every tile
@@ -126,6 +126,7 @@ impl WebView {
 fn apply(
     bx: &mut LayoutBox,
     parent_y: i32,
+    rotated_parent: bool,
     updates: &mut BTreeMap<usize, Paint>,
     ranges: &mut Vec<(i32, i32)>,
 ) -> bool {
@@ -136,7 +137,8 @@ fn apply(
         if bx.is_fixed
             || bx.is_sticky
             || bx.subtree_has_viewport_positioned
-            || bx.transform_rotate != 0
+            || rotated_parent
+            || bx.subtree_has_rotation
             || bx.transform_sx != 1000
             || bx.transform_sy != 1000
             || !bx.box_shadows.is_empty()
@@ -158,7 +160,7 @@ fn apply(
         }
     }
     for child in &mut bx.children {
-        if !apply(child, y, updates, ranges) {
+        if !apply(child, y, rotated_parent || bx.transform_rotate != 0, updates, ranges) {
             return false;
         }
     }

@@ -107,6 +107,20 @@ fn resource(base: u64, kind: u32, name: u32, named: Option<&str>) -> Option<(u64
     Some((base + addr, len))
 }
 
+/// RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID. Probe only the
+/// executable's embedded manifest, once on its first USER32/GDI service.
+pub(super) fn system_dpi_aware() -> Option<bool> {
+    let (ptr, len) = resource(0, 24, 1, None)?;
+    let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, len as usize, 32768)?;
+    if let Some(utf16) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let units: Vec<_> = utf16.chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        return libwxeui::display::manifest_awareness(&String::from_utf16(&units).ok()?);
+    }
+    libwxeui::display::manifest_awareness(core::str::from_utf8(&bytes).ok()?)
+}
+
 fn string_range(base: u64, id: u32) -> Option<(u64, usize)> {
     let (mut p, len) = resource(base, 6, 1 + (id >> 4), None)?;
     let end = p + len;

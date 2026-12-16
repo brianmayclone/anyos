@@ -7,6 +7,7 @@ mod blend;
 mod buffer;
 use buffer::BackBuffer;
 mod compositing;
+pub(crate) mod corners;
 pub(crate) mod gpu;
 mod layer;
 mod rect;
@@ -555,15 +556,9 @@ impl Compositor {
         //     per frame because secondary frames are far less frequent
         //     and the simpler code is easier to keep correct.
         //
-        //   * the same windows have rounded corners — pixels closer than
-        //     CORNER_RADIUS to a corner get an alpha multiplier that
-        //     fades to 0 at the corner (rough quarter-circle mask).
-        //
-        // Blur and the hardware cursor remain primary-only for now;
-        // those need a heavier composite_rect refactor (parameterising
-        // the destination buffer + stride) to share the existing baked
-        // caches between outputs.
-        const CORNER_RADIUS: i32 = 8;
+        //   * layer pixels already contain straight-alpha edge coverage,
+        //     including dock surfaces with their own radius.
+        // Hardware cursors remain primary-only.
         let shadow_spread_px = crate::desktop::theme::scale_i32(16);
         let shadow_offset_y_px = crate::desktop::theme::scale_i32(6);
 
@@ -726,7 +721,7 @@ impl Compositor {
                 }
             }
 
-            // ── Pass 2: layer pixels with optional rounded corners ────
+            // ── Pass 2: layer pixels with embedded coverage ────
             for li in 0..n_layers {
                 if used_wallpaper && li == 0 {
                     // Already drawn as the scaled background; skipping
@@ -752,9 +747,6 @@ impl Compositor {
                 if ix >= ix2 || iy >= iy2 {
                     continue;
                 }
-                let layer_w_i = layer.width as i32;
-                let layer_h_i = layer.height as i32;
-                let rounded = layer.has_shadow;
                 let blur_behind = layer.blur_behind;
                 let blur_radius = layer.blur_radius;
 
@@ -821,45 +813,7 @@ impl Compositor {
                         }
                         let p = unsafe { core::ptr::read(src_pixels.add(src_idx)) };
 
-                        // Per-pixel alpha multiplier from rounded-corner
-                        // mask. 256 = unmodified; 0 = fully transparent.
-                        let mut corner_mul: u32 = 256;
-                        if rounded {
-                            let cr = CORNER_RADIUS;
-                            // Distance from each corner in (cx,cy)
-                            // measured from the corner's *inner pixel*.
-                            let near_left = layer_local_x < cr;
-                            let near_right = layer_local_x >= layer_w_i - cr;
-                            let near_top = layer_local_y < cr;
-                            let near_bottom = layer_local_y >= layer_h_i - cr;
-                            if (near_left || near_right) && (near_top || near_bottom) {
-                                let cx = if near_left {
-                                    cr - 1 - layer_local_x
-                                } else {
-                                    layer_local_x - (layer_w_i - cr)
-                                };
-                                let cy = if near_top {
-                                    cr - 1 - layer_local_y
-                                } else {
-                                    layer_local_y - (layer_h_i - cr)
-                                };
-                                let dist_sq = (cx * cx + cy * cy) as i32;
-                                let r_sq = cr * cr;
-                                if dist_sq >= r_sq {
-                                    corner_mul = 0;
-                                } else {
-                                    // Soft 1-pixel anti-aliased edge.
-                                    let r_inner_sq = (cr - 1) * (cr - 1);
-                                    if dist_sq > r_inner_sq {
-                                        let frac =
-                                            ((r_sq - dist_sq) * 256) / (r_sq - r_inner_sq).max(1);
-                                        corner_mul = frac.clamp(0, 256) as u32;
-                                    }
-                                }
-                            }
-                        }
-
-                        let a = ((p >> 24) & 0xFF) * corner_mul / 256;
+                        let a = p >> 24;
                         bb[dst_idx] = if a == 0 {
                             bb[dst_idx]
                         } else if !layer.opaque && a < 255 {

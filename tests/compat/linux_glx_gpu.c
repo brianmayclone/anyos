@@ -63,10 +63,89 @@ static void frame(Display *dpy, Window window, int i) {
     printf("GLXGPU frame=%d\n", i);
 }
 
+static void transformed(Display *dpy, Window window) {
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(-2, 2, -1, 1, -1, 1);
+    GLdouble projection[16] = {0};
+    glGetDoublev(GL_PROJECTION_MATRIX, projection);
+    require(projection[0] == 0.5 && projection[5] == 1, "orthographic projection");
+
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glTranslatef(1, 0, 0);
+    glRotatef(90, 0, 0, 2);
+    glScalef(0.75f, 1, 1);
+    GLfloat model[16] = {0};
+    glGetFloatv(GL_MODELVIEW_MATRIX, model);
+    require(model[1] == 0.75f && model[4] == -1 && model[12] == 1, "modelview order");
+    // The projected vertices should land at (392,32), (392,224), (280,128).
+    glBegin(GL_TRIANGLES);
+    glColor3f(1, 0, 0); glVertex3f(-1, -0.5f, 0);
+    glColor3f(0, 1, 0); glVertex3f( 1, -0.5f, 0);
+    glColor3f(0, 0, 1); glVertex3f( 0,  0.5f, 0);
+    glEnd();
+    glPopMatrix();
+
+    glPushMatrix();
+    glTranslated(-1, 0, 0);
+    glBegin(GL_QUADS);
+    glColor3f(1, 0.5f, 0.25f);
+    glVertex2f(-0.5f, -0.5f); glVertex2f(0.5f, -0.5f);
+    glVertex2f( 0.5f,  0.5f); glVertex2f(-0.5f, 0.5f);
+    glEnd();
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    GLint depth = 0;
+    glGetIntegerv(GL_MODELVIEW_STACK_DEPTH, &depth);
+    require(depth == 1 && glGetError() == GL_NO_ERROR, "stack restoration");
+    pixel(364, 80, 159, 33, 63);
+    pixel(364, 176, 32, 161, 63);
+    pixel(308, 128, 32, 33, 190);
+    pixel(84, 96, 255, 128, 64);
+    pixel(140, 160, 255, 128, 64);
+    pixel(224, 128, 0, 0, 0);
+    glXSwapBuffers(dpy, window);
+    XSync(dpy, False);
+    puts("GLXGPU transformed triangle and quad PASS");
+}
+
+static void check_es_profile(Display *dpy, Window window, GLXContext old) {
+    PFNGLXCREATECONTEXTATTRIBSARBPROC create = (PFNGLXCREATECONTEXTATTRIBSARBPROC)
+        glXGetProcAddress((const GLubyte *)"glXCreateContextAttribsARB");
+    require(create != NULL, "GLX_ARB_create_context");
+    int n = 0;
+    int config_args[] = { GLX_DOUBLEBUFFER, True, GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT,
+                          GLX_RENDER_TYPE, GLX_RGBA_BIT, None };
+    GLXFBConfig *configs = glXChooseFBConfig(dpy, DefaultScreen(dpy), config_args, &n);
+    require(configs && n > 0, "GLX ES FBConfig");
+    int attribs[] = { GLX_CONTEXT_MAJOR_VERSION_ARB, 2, GLX_CONTEXT_MINOR_VERSION_ARB, 0,
+                      GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_ES_PROFILE_BIT_EXT, None };
+    GLXContext es = create(dpy, configs[0], NULL, True, attribs);
+    XFree(configs);
+    require(es && glXMakeCurrent(dpy, window, es) && glXIsDirect(dpy, es), "GLX ES profile");
+    const char *version = (const char *)glGetString(GL_VERSION);
+    require(version && !strncmp(version, "OpenGL ES ", 10), "actual ES driver");
+    printf("GLXGPU ES profile %s\n", version);
+    glClearColor(0.25f, 0.5f, 0.75f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    pixel(17, 18, 64, 128, 191);
+    require(glXMakeCurrent(dpy, window, old), "restore GLX context");
+    glXDestroyContext(dpy, es);
+    puts("GLXGPU ES profile PASS");
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     const char *indirect = getenv("LIBGL_ALWAYS_INDIRECT");
-    require(indirect && !strcmp(indirect, "1"), "launch via lxe gui --indirect");
+    const char *driver = getenv("GALLIUM_DRIVER");
+    int direct = driver && !strcmp(driver, "virpipe");
+    require(direct || (indirect && !strcmp(indirect, "1")), "launch via lxe gui --indirect or --virgl");
     Display *dpy = XOpenDisplay(NULL);
     require(dpy != NULL, "XOpenDisplay");
     XSetErrorHandler(xerror);
@@ -91,12 +170,17 @@ int main(void) {
     GLXContext context = glXCreateContext(dpy, visual, NULL, True);
     require(context != NULL, "glXCreateContext");
     require(glXMakeCurrent(dpy, window, context), "glXMakeCurrent");
-    require(!glXIsDirect(dpy, context), "direct context");
+    require(!!glXIsDirect(dpy, context) == direct, "unexpected GLX context type");
     const char *renderer = (const char *)glGetString(GL_RENDERER);
     const char *vendor = (const char *)glGetString(GL_VENDOR);
     require(renderer && vendor, "glGetString");
-    printf("GLXGPU indirect vendor=%s renderer=%s\n", vendor, renderer);
-    require(!strcmp(vendor, "anyOS") && strstr(renderer, "anyOS virgl"), "renderer");
+    printf("GLXGPU %s vendor=%s renderer=%s\n", direct ? "direct" : "indirect", vendor, renderer);
+    if (direct) {
+        printf("GLXGPU GL version=%s\n", glGetString(GL_VERSION));
+        require(strstr(renderer, "virgl") && !strstr(renderer, "llvmpipe"), "Mesa VirGL renderer");
+    } else {
+        require(!strcmp(vendor, "anyOS") && strstr(renderer, "anyOS virgl"), "renderer");
+    }
     for (int i = 0; i < 2; ++i) {
         frame(dpy, window, i);
         XEvent e;
@@ -104,6 +188,7 @@ int main(void) {
             XNextEvent(dpy, &e);
         } while (e.type != KeyPress || XLookupKeysym(&e.xkey, 0) != XK_space);
     }
+    transformed(dpy, window);
     // Measure submitted swaps with driver readback, not monitor refreshes.
     struct timespec start, end;
     require(!clock_gettime(CLOCK_MONOTONIC, &start), "start clock");
@@ -121,6 +206,7 @@ int main(void) {
     require(front && (XGetPixel(front, 0, 0) & 0xffffff) == 0x993618,
             "final X11 front buffer");
     XDestroyImage(front);
+    if (direct) check_es_profile(dpy, window, context);
     require(glXMakeCurrent(dpy, None, NULL), "release context");
     glXDestroyContext(dpy, context);
     XDestroyWindow(dpy, window);

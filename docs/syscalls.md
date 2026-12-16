@@ -231,6 +231,14 @@ unmaps the region or exits.
 | 138 | `gpu_has_hw_cursor` | — | 1 or 0 | Query if GPU hardware cursor is available |
 | 161 | `capture_screen` | buf_ptr, buf_size, info_ptr | 0, 1 (no GPU), or 2 (too small) | Capture framebuffer to user buffer |
 | 258 | `gpu_register_backbuffer` | buf_ptr, buf_size | 0 or error | Register GPU backbuffer for DMA write (compositor-only) |
+| 700 | `display_list` | buf_ptr, entry_count | output_count | Read connector state. Each `DisplayInfo` includes current and preferred dimensions, a stable monitor or connector key and a primary flag. |
+| 701 | `display_set_layout` | entries_ptr, entry_count | 0 or layout error | Apply up to 32 layout entries. Requires the compositor or registered display owner. Error 5 indicates an unsupported or failed mode. |
+| 702 | `display_map_fb` | output_id, info_ptr | 0 or error | Map a scanout for the compositor. The result holds the user address, width, height and byte pitch. |
+| 703 | `display_flush` | output_id, xy, wh | 0 or error | Flush a physical rectangle. The high 16 bits hold X and width. |
+| 704 | `display_poll_event` | format | event | Drain a compositor event. The low byte is 0 for idle, 1 for hotplug, 2 for a preferred-mode change or 3 for a committed layout. Layout bits 8–23 carry the primary scale in percent. Pass `0x31495044` (DPI1) to receive bit 24 when the existing primary mapping is reusable. |
+| 705 | `register_display_owner` | — | 0 or error | Register the layout daemon. |
+| 706 | `display_get_rotation` | output_id | quarter turns | Read the currently committed output rotation. |
+| 707 | `display_modes` | output_id, buf_ptr, capacity | pairs written | Read 1–64 physical mode pairs of two little-endian u32 values, width then height. Capacity counts pairs. An absent connector returns 0. |
 
 ## Audio
 

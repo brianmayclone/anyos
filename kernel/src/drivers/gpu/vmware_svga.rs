@@ -1188,10 +1188,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     let max_w = gpu.reg_read(SVGA_REG_MAX_WIDTH);
     let max_h = gpu.reg_read(SVGA_REG_MAX_HEIGHT);
     crate::serial_verbose_println!("  SVGA II: max resolution {}x{}", max_w, max_h);
-    gpu.supported = super::COMMON_MODES
-        .iter()
-        .copied()
-        .filter(|&(w, h)| w <= max_w && h <= max_h)
+    gpu.supported = super::virtual_modes()
+        .filter(|&(w, h)| w <= max_w && h <= max_h && w * h * 4 <= gpu.vram_size_bytes)
         .collect();
 
     // 7. Read FIFO info and map FIFO memory

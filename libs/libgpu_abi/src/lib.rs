@@ -2,6 +2,57 @@
 //! are needed to validate a request in the kernel.
 #![no_std]
 pub const SYS_GPU_COMPUTE: u32 = 520;
+/// Extended VirGL allocations use nine u32 values in protocol order:
+/// target, format, bind, width, height, depth, layers, mip level, samples.
+pub const SYS_GPU_3D_RESOURCE_CREATE_EXT: u32 = 521;
+
+/// Linear (uncompressed) formats used by the VirGL DMA transport.
+/// A pipe buffer is byte-addressed even when it backs typed vertices.
+pub fn virgl_texel_bytes(target: u32, format: u32) -> Option<u32> {
+    if target == 0 { return Some(1); }
+    match format {
+        1..=4 | 20 | 68 | 98..=104 | 121 | 134 => Some(4),
+        5..=7 | 12 | 96 | 170 | 171 | 263 => Some(2),
+        9..=11 | 95 => Some(1),
+        28..=31 => Some((format - 27) * 4),
+        48..=51 => Some((format - 47) * 2),
+        56..=59 => Some((format - 55) * 2),
+        64..=67 => Some(format - 63),
+        74..=77 => Some(format - 73),
+        91..=94 => Some((format - 90) * 2),
+        _ => None,
+    }
+}
+
+/// Limit the total number of texels before the backend allocates storage.
+pub fn valid_resource_shape(desc: &[u32; 9]) -> bool {
+    let [target, _, _, w, h, depth, layers, last, samples] = *desc;
+    if target == 0 {
+        return (1..=33554432).contains(&w) && h == 1 && depth == 1 && layers == 1
+            && last == 0 && samples == 0;
+    }
+    if !(1..=4096).contains(&w) || !(1..=4096).contains(&h)
+        || !(1..=256).contains(&depth) || !(1..=256).contains(&layers)
+        || last > w.max(h).max(depth).ilog2()
+        || !matches!(samples, 0 | 1 | 2 | 4 | 8)
+        || samples > 1 && (last != 0 || !matches!(target, 2 | 7))
+        || (w as u64) * (h as u64) * (depth as u64) * (layers as u64) * (samples.max(1) as u64) > 16777216
+    {
+        return false;
+    }
+    match target {
+        1 => depth == 1 && h == 1 && layers == 1,
+        2 => depth == 1 && layers == 1,
+        3 => layers == 1,
+        4 => w == h && depth == 1 && layers == 6,
+        5 => depth == 1 && layers == 1 && last == 0,
+        6 => depth == 1 && h == 1,
+        7 => depth == 1,
+        8 => w == h && depth == 1 && layers % 6 == 0,
+        _ => false,
+    }
+}
+
 pub const GPU_COMPUTE_QUERY: u32 = 0;
 pub const GPU_COMPUTE_GEMV_F32: u32 = 1;
 pub const GPU_COMPUTE_GEMV_Q8_0: u32 = 2;
@@ -56,6 +107,28 @@ impl Gemv {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn texture_shapes() {
+        assert!(valid_resource_shape(&[0, 64, 16, 524288, 1, 1, 1, 0, 0]));
+        assert!(valid_resource_shape(&[2, 1, 138, 1004, 649, 1, 1, 0, 0]));
+        assert!(valid_resource_shape(&[4, 1, 8, 128, 128, 1, 6, 7, 0]));
+        assert!(valid_resource_shape(&[7, 67, 8, 32, 32, 1, 20, 0, 4]));
+        assert!(!valid_resource_shape(&[2, 1, 138, 0, 649, 1, 1, 0, 0]));
+        assert!(!valid_resource_shape(&[7, 1, 8, 4096, 4096, 1, 256, 0, 8]));
+        assert!(!valid_resource_shape(&[4, 1, 8, 128, 128, 1, 6, 8, 0]));
+        assert!(!valid_resource_shape(&[2, 67, 8, 32, 32, 1, 1, 1, 4]));
+        assert!(!valid_resource_shape(&[u32::MAX; 9]));
+    }
+
+    #[test]
+    fn transfer_sizes() {
+        assert_eq!(virgl_texel_bytes(0, 64), Some(1));
+        for (format, bytes) in [(64, 1), (65, 2), (67, 4), (94, 8), (31, 16)] {
+            assert_eq!(virgl_texel_bytes(2, format), Some(bytes));
+        }
+        assert_eq!(virgl_texel_bytes(2, u32::MAX), None);
+    }
+
     #[test]
     fn geometry() {
         for (op, bytes) in [(GPU_COMPUTE_GEMV_F32, 3072), (GPU_COMPUTE_GEMV_Q8_0, 816)] {

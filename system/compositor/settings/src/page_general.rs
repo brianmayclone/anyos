@@ -5,7 +5,7 @@
 
 use alloc::format;
 use alloc::string::String;
-use anyos_std::{env, fs, i18n, kbd, process, sys};
+use anyos_std::{env, i18n, kbd, process, sys};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -73,7 +73,8 @@ fn build_hostname_card(panel: &ui::View) {
 
     let val_id = val_lbl.id();
     let btn = ui::Button::new(i18n::t("Rename..."));
-    btn.set_position(420, 8);
+    btn.set_dock(ui::DOCK_RIGHT);
+    btn.set_margin(8, 8, 0, 8);
     btn.set_size(90, 28);
     btn.on_click(move |_| {
         open_rename_dialog(val_id);
@@ -292,7 +293,8 @@ fn build_keyboard_card(panel: &ui::View) {
     row.add(&lbl);
 
     let dd = ui::DropDown::new(&items);
-    dd.set_position(130, 8);
+    dd.set_dock(ui::DOCK_FILL);
+    dd.set_margin(196, 8, 0, 8);
     dd.set_size(240, 28);
     dd.set_selected_index(selected_idx);
 
@@ -315,7 +317,6 @@ fn build_keyboard_card(panel: &ui::View) {
 
 // ── Language card ──────────────────────────────────────────────────────────
 
-const LANG_CONF_PATH: &str = "/System/settings/language.conf";
 const LANG_CODES: [&str; 5] = ["en", "de", "fr", "it", "gsw"];
 const LANG_NAMES: &str = "English|Deutsch|Français|Italiano|Schwizerdütsch";
 
@@ -354,7 +355,8 @@ fn build_language_card(panel: &ui::View) {
     row.add(&lbl);
 
     let dd = ui::DropDown::new(LANG_NAMES);
-    dd.set_position(130, 8);
+    dd.set_dock(ui::DOCK_FILL);
+    dd.set_margin(196, 8, 0, 8);
     dd.set_size(240, 28);
     dd.set_selected_index(selected_idx);
 
@@ -371,8 +373,18 @@ fn build_language_card(panel: &ui::View) {
         let idx = e.index as usize;
         if idx < LANG_CODES.len() {
             let code = LANG_CODES[idx];
-            // Save to config file
-            let _ = fs::write_bytes(LANG_CONF_PATH, code.as_bytes());
+            if libconf_schema::profile("settings")
+                .write_string("language", code)
+                .is_err()
+            {
+                ui::show_notification(
+                    i18n::t("Settings"),
+                    i18n::t("Could not save your preference."),
+                    None,
+                    3500,
+                );
+                return;
+            }
             // Set environment variable for current session
             env::set("LANG", code);
             // Immediately refresh the Settings app UI with the new language

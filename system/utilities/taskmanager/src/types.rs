@@ -1,7 +1,6 @@
-use alloc::vec::Vec;
-
 pub const MAX_CPUS: usize = anyos_std::sys::MAX_CPU_FREQ_CORES;
-pub const MAX_TASKS: usize = 128;
+// SYS_SYSINFO(1) currently exports at most 256 records per snapshot.
+pub const MAX_TASKS: usize = 256;
 pub const THREAD_ENTRY_SIZE: usize = 80;
 pub const ICON_SIZE: u32 = 16;
 pub const GRAPH_SAMPLES: usize = 120;
@@ -43,82 +42,62 @@ impl ResourceView {
             Self::System => "System",
         }
     }
-
-    pub fn subtitle(self) -> &'static str {
-        match self {
-            Self::Overview => "Live resources",
-            Self::Processes => "Threads and applications",
-            Self::Cpu => "Utilization and clock",
-            Self::Memory => "RAM, swap, and kernel heap",
-            Self::Disk => "I/O activity",
-            Self::Network => "Throughput and TCP",
-            Self::System => "Hardware and display",
-        }
-    }
-
-    pub fn accent(self) -> u32 {
-        match self {
-            Self::Overview => 0xFF8AB4F8,
-            Self::Processes => 0xFFE8EAED,
-            Self::Cpu => 0xFF4EA1FF,
-            Self::Memory => 0xFFE044A7,
-            Self::Disk => 0xFFFF8A00,
-            Self::Network => 0xFF26A6B8,
-            Self::System => 0xFF8BC34A,
-        }
-    }
 }
 
+#[derive(Default, Clone, Copy)]
+pub struct Counters {
+    pub ticks: u32,
+    pub read: u64,
+    pub write: u64,
+    pub rx: u64,
+    pub tx: u64,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Usage {
+    pub cpu: u32, // tenths of one percent of total CPU capacity
+    pub pages: u32,
+    pub read: u64,
+    pub write: u64,
+    pub rx: u64,
+    pub tx: u64,
+    pub state: u8,
+}
+
+#[derive(Default)]
 pub struct TaskEntry {
     pub tid: u32,
     pub name: [u8; 24],
-    pub name_len: usize,
-    pub state: u8,
     pub priority: u8,
     pub arch: u8,
     pub uid: u16,
-    pub user_pages: u32,
-    pub cpu_pct_x10: u32,
-    pub io_read_bytes: u64,
-    pub io_write_bytes: u64,
-    pub io_read_bps: u32,
-    pub io_write_bps: u32,
     pub parent_tid: u32,
     pub is_child_thread: bool,
-    /// Network rate in kbit/s (tx+rx combined).
-    pub net_kbit: u32,
-    pub net_rx_bps: u32,
-    pub net_tx_bps: u32,
+    pub usage: Usage,
 }
 
-/// Describes one visible row in the process grid.
+impl TaskEntry {
+    pub fn name(&self) -> &str {
+        let n = self
+            .name
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.name.len());
+        core::str::from_utf8(&self.name[..n]).unwrap_or("?")
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct DisplayRow {
-    /// 0 = standalone process (single thread), 1 = group header, 2 = child thread row
-    pub kind: u8,
-    /// Index into the tasks Vec.
-    pub task_idx: u16,
-    /// Number of threads in the group (only meaningful for kind==1).
-    pub thread_count: u16,
-    /// Aggregated CPU% x10 for group headers (sum of all threads).
-    pub agg_cpu: u32,
-    /// Aggregated network rate in kbit/s for group headers (sum of all threads).
-    pub agg_net: u32,
-    pub agg_pages: u32,
-    pub agg_read_bps: u32,
-    pub agg_write_bps: u32,
-    /// Best state among group threads for headers.
-    pub agg_state: u8,
-}
-
-pub struct PrevTicks {
-    pub entries: [(u32, u32); MAX_TASKS],
-    pub net_entries: [(u32, u64, u64); MAX_TASKS],
-    pub io_entries: [(u32, u64, u64); MAX_TASKS],
+    pub task_idx: usize,
     pub count: usize,
-    pub prev_total: u32,
+    pub child: bool,
+    pub usage: Usage,
 }
 
+pub type PrevTicks = alloc::collections::BTreeMap<u32, Counters>;
+
+#[derive(Default)]
 pub struct MemInfo {
     pub total_frames: u32,
     pub free_frames: u32,
@@ -166,7 +145,7 @@ pub struct CpuState {
     pub total_sched_ticks: u32,
     pub overall_pct: u32,
     pub avg_freq_mhz: u32,
-    pub total_freq_mhz: u32,
+
     pub max_freq_mhz: u32,
     pub core_pct: [u32; MAX_CPUS],
     pub core_freq_mhz: [u32; MAX_CPUS],
@@ -183,7 +162,7 @@ impl CpuState {
             total_sched_ticks: 0,
             overall_pct: 0,
             avg_freq_mhz: 0,
-            total_freq_mhz: 0,
+
             max_freq_mhz: 0,
             core_pct: [0; MAX_CPUS],
             core_freq_mhz: [0; MAX_CPUS],
@@ -230,10 +209,9 @@ impl CpuHistory {
 }
 
 pub struct MetricHistory {
-    pub samples: [u32; GRAPH_SAMPLES],
+    pub samples: [u64; GRAPH_SAMPLES],
     pub pos: usize,
     pub count: usize,
-    pub last_was_decay: bool,
 }
 
 impl MetricHistory {
@@ -242,40 +220,18 @@ impl MetricHistory {
             samples: [0; GRAPH_SAMPLES],
             pos: 0,
             count: 0,
-            last_was_decay: false,
         }
     }
 
-    pub fn push(&mut self, value: u32) {
+    pub fn push(&mut self, value: u64) {
         self.samples[self.pos] = value;
         self.pos = (self.pos + 1) % GRAPH_SAMPLES;
         if self.count < GRAPH_SAMPLES {
             self.count += 1;
         }
-        self.last_was_decay = false;
     }
 
-    pub fn push_burst_smoothed(&mut self, value: u32) {
-        if value > 0 {
-            self.push(value);
-            return;
-        }
-
-        let decayed = if self.count > 0 && !self.last_was_decay {
-            self.get(0) / 2
-        } else {
-            0
-        };
-
-        self.samples[self.pos] = decayed;
-        self.pos = (self.pos + 1) % GRAPH_SAMPLES;
-        if self.count < GRAPH_SAMPLES {
-            self.count += 1;
-        }
-        self.last_was_decay = decayed > 0;
-    }
-
-    pub fn get(&self, age: usize) -> u32 {
+    pub fn get(&self, age: usize) -> u64 {
         if age >= self.count {
             return 0;
         }
@@ -283,7 +239,7 @@ impl MetricHistory {
         self.samples[idx]
     }
 
-    pub fn max(&self) -> u32 {
+    pub fn max(&self) -> u64 {
         let mut m = 0;
         for i in 0..self.count {
             let v = self.get(i);
@@ -323,9 +279,4 @@ impl ActivityHistory {
             process_count: MetricHistory::new(),
         }
     }
-}
-
-pub struct IconEntry {
-    pub name: alloc::string::String,
-    pub pixels: Vec<u32>,
 }

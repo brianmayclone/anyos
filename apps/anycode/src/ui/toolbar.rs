@@ -1,11 +1,9 @@
+use anyos_std::i18n::t;
 use libanyui_client as ui;
 use ui::IconType;
 
-use crate::logic::config::Config;
-
-/// Main IDE toolbar with product context and borderless action buttons.
 pub struct AppToolbar {
-    pub toolbar: ui::Toolbar,
+    pub toolbar: ui::View,
     pub btn_new: ui::PlainButton,
     pub btn_open: ui::PlainButton,
     pub btn_save: ui::PlainButton,
@@ -21,189 +19,120 @@ pub struct AppToolbar {
     pub btn_debug_step: ui::PlainButton,
     pub btn_stop: ui::PlainButton,
     pub btn_settings: ui::PlainButton,
+    pub btn_inspector: ui::PlainButton,
+    pub btn_output: ui::PlainButton,
+    pub btn_commands: ui::PlainButton,
+    pub btn_split: ui::PlainButton,
+    shortcuts: ui::Label,
+    quick_open: ui::View,
+    separator: ui::View,
 }
 
 impl AppToolbar {
-    pub fn new(_parent: &impl ui::Widget, config: &Config) -> Self {
+    pub fn new() -> Self {
         let tc = ui::theme::colors();
-        let toolbar_h = (config.font_size + 24).max(38);
-        let icon_sz = (config.font_size + 9).min(24);
-        let toolbar = ui::Toolbar::new();
+        let toolbar = ui::View::new();
         toolbar.set_dock(ui::DOCK_TOP);
-        toolbar.set_size(1024, toolbar_h);
+        toolbar.set_size(1024, 44);
         toolbar.set_color(tc.toolbar_bg);
-        toolbar.set_padding(10, 5, 10, 5);
+        let line = ui::View::new();
+        line.set_dock(ui::DOCK_BOTTOM);
+        line.set_size(1024, 1);
+        line.set_color(tc.separator);
+        toolbar.add(&line);
+        toolbar.set_padding(7, 0, 7, 0);
 
-        let brand = ui::View::new();
-        brand.set_size(188, toolbar_h.saturating_sub(10).max(30));
-        brand.set_color(tc.toolbar_bg);
+        let button = |icon: &str, label: &str, color, dock| {
+            let b = ui::PlainButton::new("");
+            b.set_dock(dock);
+            b.set_size(32, 32);
+            b.set_margin(1, 5, 1, 6);
+            b.set_system_icon(icon, IconType::Outline, color, 19);
+            b.set_tooltip(label);
+            toolbar.add(&b);
+            b
+        };
+        let left = |icon: &str, label: &str, color| button(icon, label, color, ui::DOCK_LEFT);
+        let right = |icon: &str, label: &str| button(icon, label, tc.text, ui::DOCK_RIGHT);
+        let btn_new = left("file-plus", t("New..."), tc.text);
+        let btn_open = left("folder-open", t("Open Folder"), tc.text);
+        let btn_save = left("device-floppy", t("Save"), tc.text);
+        let btn_save_all = left("files", t("Save All"), tc.text);
+        let separator = ui::View::new();
+        separator.set_dock(ui::DOCK_LEFT);
+        separator.set_size(1, 20);
+        separator.set_margin(8, 12, 8, 11);
+        separator.set_color(tc.separator);
+        toolbar.add(&separator);
 
-        let brand_accent = ui::View::new();
-        brand_accent.set_dock(ui::DOCK_LEFT);
-        brand_accent.set_size(3, toolbar_h.saturating_sub(10).max(30));
-        brand_accent.set_color(tc.accent);
-        brand.add(&brand_accent);
-
-        let brand_title = ui::Label::new("anyCode");
-        brand_title.set_position(12, 2);
-        brand_title.set_size(82, 15);
-        brand_title.set_font_size(13);
-        brand_title.set_text_color(tc.text);
-        brand.add(&brand_title);
-
-        let brand_subtitle = ui::Label::new("Rust Studio");
-        brand_subtitle.set_position(12, 18);
-        brand_subtitle.set_size(112, 12);
-        brand_subtitle.set_font_size(10);
-        brand_subtitle.set_text_color(tc.text_secondary);
-        brand.add(&brand_subtitle);
-
-        let brand_pill = ui::Label::new("ccargo");
-        brand_pill.set_position(124, 8);
-        brand_pill.set_size(58, 16);
-        brand_pill.set_font_size(10);
-        brand_pill.set_text_color(tc.accent);
-        brand_pill.set_text_align(ui::TEXT_ALIGN_CENTER);
-        brand.add(&brand_pill);
-
-        toolbar.add(&brand);
-        toolbar.add_separator();
-
-        let t = anyos_std::i18n::t;
-
-        let btn_new = make_plain_btn(
-            &toolbar,
-            "file-plus",
-            tc.text,
-            t("New..."),
-            toolbar_h,
-            icon_sz,
-        );
-        let btn_open = make_plain_btn(
-            &toolbar,
-            "folder-open",
-            tc.text,
-            t("Open Folder"),
-            toolbar_h,
-            icon_sz,
-        );
-        let btn_save = make_plain_btn(
-            &toolbar,
-            "device-floppy",
-            tc.text,
-            t("Save"),
-            toolbar_h,
-            icon_sz,
-        );
-        let btn_save_all = make_plain_btn(
-            &toolbar,
-            "files",
-            tc.text,
-            t("Save All"),
-            toolbar_h,
-            icon_sz,
-        );
-
-        toolbar.add_separator();
-
-        let btn_build = make_plain_btn(
-            &toolbar,
-            "hammer",
-            tc.accent,
-            t("Build"),
-            toolbar_h,
-            icon_sz,
-        );
-        let run_config = ui::DropDown::new(t("No run target"));
-        run_config.set_size(190, toolbar_h.saturating_sub(10).max(28));
-        run_config.set_tooltip(t("Active run configuration"));
-        toolbar.add(&run_config);
-        let btn_run_config = make_plain_btn(
-            &toolbar,
-            "settings",
-            tc.text_secondary,
+        let dropdown = |text: &str, w, tooltip: &str| {
+            let list = ui::DropDown::new(text);
+            list.set_dock(ui::DOCK_LEFT);
+            list.set_size(w, 28);
+            list.set_margin(5, 7, 5, 8);
+            list.set_tooltip(tooltip);
+            toolbar.add(&list);
+            list
+        };
+        let btn_build = left("hammer", t("Build"), tc.accent);
+        let run_config = dropdown(t("No run target"), 164, t("Active run configuration"));
+        let btn_run_config = left(
+            "adjustments",
             t("Configure Run Profiles"),
-            toolbar_h,
-            icon_sz.saturating_sub(2).max(16),
-        );
-        let btn_run = make_plain_btn(
-            &toolbar,
-            "player-play",
-            tc.success,
-            t("Run"),
-            toolbar_h,
-            icon_sz,
-        );
-        let debug_profile = ui::DropDown::new("Debug|Release");
-        debug_profile.set_size(104, toolbar_h.saturating_sub(10).max(28));
-        debug_profile.set_tooltip(t("Build profile for debugging"));
-        toolbar.add(&debug_profile);
-        let btn_debug = make_plain_btn(
-            &toolbar,
-            "bug",
-            tc.warning,
-            t("Start Debugging"),
-            toolbar_h,
-            icon_sz,
-        );
-        let btn_debug_continue = make_plain_btn(
-            &toolbar,
-            "player-skip-forward",
             tc.text_secondary,
-            t("Continue"),
-            toolbar_h,
-            icon_sz.saturating_sub(2).max(16),
         );
-        let btn_debug_pause = make_plain_btn(
-            &toolbar,
-            "player-pause",
-            tc.text_secondary,
-            t("Pause"),
-            toolbar_h,
-            icon_sz.saturating_sub(2).max(16),
-        );
-        let btn_debug_step = make_plain_btn(
-            &toolbar,
-            "corner-down-right",
-            tc.text_secondary,
-            t("Step Over"),
-            toolbar_h,
-            icon_sz.saturating_sub(2).max(16),
-        );
-        let btn_stop = make_plain_btn(
-            &toolbar,
-            "player-stop",
-            tc.text_secondary,
-            t("Stop"),
-            toolbar_h,
-            icon_sz,
-        );
+        let debug_profile = dropdown("Debug|Release", 98, t("Build profile for debugging"));
+        let btn_run = left("player-play", t("Run"), tc.success);
+        let btn_debug = left("bug", t("Start Debugging"), tc.warning);
+        let btn_debug_continue = left("player-skip-forward", t("Continue"), tc.success);
+        let btn_debug_pause = left("player-pause", t("Pause"), tc.warning);
+        let btn_debug_step = left("corner-down-right", t("Step Over"), tc.text);
+        let btn_stop = left("player-stop", t("Stop"), tc.badge_red);
 
-        toolbar.add_separator();
+        let quick_open = ui::View::new();
+        quick_open.set_dock(ui::DOCK_LEFT);
+        quick_open.set_size(172, 30);
+        quick_open.set_margin(4, 6, 0, 7);
+        if let Some(icon) = ui::Icon::system("search", IconType::Outline, tc.text, 17) {
+            let search = icon.into_image_view(17, 17);
+            search.set_dock(ui::DOCK_LEFT);
+            search.set_margin(6, 7, 9, 6);
+            quick_open.add(&search);
+        }
+        let label = ui::Label::new(t("Quick Open"));
+        label.set_dock(ui::DOCK_LEFT);
+        label.set_margin(0, 7, 6, 0);
+        label.set_size(74, 20);
+        label.set_font_size(13);
+        label.set_text_color(tc.text);
+        quick_open.add(&label);
+        let hint = ui::Label::new("Ctrl + P");
+        hint.set_dock(ui::DOCK_FILL);
+        hint.set_margin(0, 8, 0, 0);
+        hint.set_font_size(12);
+        hint.set_text_color(tc.text_secondary);
+        quick_open.add(&hint);
+        quick_open.on_click_raw(open_files, 0);
+        quick_open.on_mouse_enter(|id| {
+            ui::Control::from_id(id).set_color(ui::theme::colors().control_bg)
+        });
+        quick_open.on_mouse_leave(|id| ui::Control::from_id(id).set_color(0));
+        toolbar.add(&quick_open);
+        let btn_settings = right("settings", t("Settings"));
+        let btn_inspector = right("layout-sidebar-right", t("Properties"));
+        let btn_output = right("layout-bottombar", t("Output"));
+        let btn_split = right("layout-columns", t("Split Editor Right"));
+        let btn_commands = right("command", t("Command Palette"));
 
-        let spacer = ui::View::new();
-        spacer.set_size(18, toolbar_h.saturating_sub(8).max(30));
-        spacer.set_color(tc.toolbar_bg);
-        toolbar.add(&spacer);
-
-        let status = ui::Label::new("Ready");
-        status.set_size(68, toolbar_h.saturating_sub(10).max(28));
-        status.set_font_size(11);
-        status.set_text_color(tc.text_secondary);
-        status.set_text_align(ui::TEXT_ALIGN_CENTER);
-        toolbar.add(&status);
-
-        toolbar.add_separator();
-
-        let btn_settings = make_plain_btn(
-            &toolbar,
-            "settings",
-            tc.text,
-            t("Settings"),
-            toolbar_h,
-            icon_sz,
-        );
-
+        let shortcuts = ui::Label::new("Ctrl + Shift + P");
+        shortcuts.set_dock(ui::DOCK_RIGHT);
+        shortcuts.set_size(98, 26);
+        shortcuts.set_margin(0, 14, 0, 3);
+        shortcuts.set_font_size(12);
+        shortcuts.set_text_color(tc.text_secondary);
+        shortcuts.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        shortcuts.on_click_raw(open_commands, 0);
+        toolbar.add(&shortcuts);
         Self {
             toolbar,
             btn_new,
@@ -221,23 +150,48 @@ impl AppToolbar {
             btn_debug_step,
             btn_stop,
             btn_settings,
+            btn_inspector,
+            btn_output,
+            btn_commands,
+            btn_split,
+            shortcuts,
+            quick_open,
+            separator,
         }
     }
+
+    pub fn fit(&self, width: u32, workspace: bool, project: bool, running: bool) {
+        self.btn_save_all.set_visible(width >= 660);
+        self.separator.set_visible(workspace);
+        self.quick_open
+            .set_visible(workspace && !project && !running && width >= 580);
+        self.btn_build.set_visible(project);
+        self.btn_run.set_visible(project);
+        self.btn_debug.set_visible(project);
+        self.run_config
+            .set_visible(project && width >= if running { 874 } else { 734 });
+        self.debug_profile
+            .set_visible(project && width >= if running { 980 } else { 850 });
+        self.btn_run_config
+            .set_visible(project && (!running || width >= 640));
+        self.btn_stop.set_visible(running);
+        self.btn_debug_continue.set_visible(running);
+        self.btn_debug_pause.set_visible(running);
+        self.btn_debug_step.set_visible(running);
+        self.btn_split.set_visible(width >= 680);
+        self.shortcuts.set_visible(
+            !workspace
+                || (!project && !running && width >= 685)
+                || width >= if running { 1080 } else { 944 },
+        );
+    }
+}
+extern "C" fn open_commands(_: u32, _: u32, _: u64) {
+    crate::app().command_palette.show_commands();
 }
 
-fn make_plain_btn(
-    toolbar: &ui::Toolbar,
-    icon: &str,
-    color: u32,
-    tooltip: &str,
-    toolbar_h: u32,
-    icon_sz: u32,
-) -> ui::PlainButton {
-    let btn = ui::PlainButton::new("");
-    let btn_size = toolbar_h.saturating_sub(8).max(30);
-    btn.set_size(btn_size, btn_size);
-    btn.set_system_icon(icon, IconType::Outline, color, icon_sz);
-    btn.set_tooltip(tooltip);
-    toolbar.add(&btn);
-    btn
+extern "C" fn open_files(_: u32, _: u32, _: u64) {
+    let s = crate::app();
+    s.command_palette
+        .show_files(s.current_project.as_ref().map(|p| p.root.as_str()));
 }

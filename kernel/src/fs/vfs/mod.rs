@@ -2,6 +2,9 @@
 //! Delegates to the mounted filesystem (exFAT or FAT16) and manages the global open file table.
 
 mod cache;
+mod esp;
+#[cfg(target_arch = "x86_64")]
+pub use esp::mount_uefi_boot;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod shm;
 pub(crate) mod path;
@@ -637,6 +640,7 @@ struct VfsState {
     exfat_fs: Option<Arc<ExFatFsDriver>>,
     /// FAT12/16/32 root driver.
     fat_fs: Option<FatFsDriver>,
+    esp: Option<esp::Volume>,
     /// NTFS root driver (read-only).
     ntfs_fs: Option<NtfsFsDriver>,
     /// Catch-all slot for future plug-in filesystems whose driver
@@ -651,6 +655,7 @@ struct VfsState {
 }
 
 enum DetachedReadBackend {
+    Esp(esp::Volume),
     CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
@@ -804,6 +809,7 @@ pub(crate) fn exfat_readahead_decision(
 }
 
 enum DetachedWriteBackend {
+    Esp(esp::Volume),
     CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
@@ -842,6 +848,7 @@ struct PendingExFatAppendFlush {
 }
 
 enum DetachedWriteResult {
+    Esp { inode: u32 },
     CoreFs { bytes_written: usize },
     ExFat(DetachedExFatWriteResult),
 }
@@ -960,6 +967,7 @@ struct DetachedReadDir {
     path: String,
     add_dev: bool,
     add_mnt: bool,
+    add_boot: bool,
 }
 
 struct DetachedSymlink {
@@ -1387,6 +1395,7 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
                     path: String::from(q),
                     add_dev: false,
                     add_mnt: false,
+                    add_boot: false,
                 }))
             }
             FsType::ExFat => {
@@ -1406,6 +1415,7 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
                     path: String::from(q),
                     add_dev: false,
                     add_mnt: false,
+                    add_boot: false,
                 }))
             }
             _ => Ok(None),
@@ -1429,6 +1439,7 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
             path: String::from(q),
             add_dev,
             add_mnt,
+            add_boot: path == "/" && state.esp.is_some(),
         }));
     }
     if state.root_fs_type == Some(FsType::ExFat) {
@@ -1437,6 +1448,7 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
             path: String::from(q),
             add_dev,
             add_mnt,
+            add_boot: path == "/" && state.esp.is_some(),
         }));
     }
     Ok(None)
@@ -1467,7 +1479,7 @@ fn execute_detached_read_dir(plan: DetachedReadDir) -> Result<Vec<DirEntry>, FsE
     if file_type != FileType::Directory {
         return Err(FsError::NotADirectory);
     }
-    add_virtual_root_entries_snapshot(plan.add_dev, plan.add_mnt, &mut entries);
+    add_virtual_root_entries_snapshot(plan.add_dev, plan.add_mnt, plan.add_boot, &mut entries);
     Ok(entries)
 }
 
@@ -2060,6 +2072,7 @@ pub fn init() {
         corefs_driver: None,
         exfat_fs: None,
         fat_fs: None,
+        esp: None,
         ntfs_fs: None,
         root_other: None,
         root_fs_type: None,
@@ -2430,6 +2443,9 @@ pub fn has_overlay() -> bool {
 
 /// Open a file by path with the given flags. Returns a file descriptor on success.
 pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
+    if let Some((driver, rel)) = esp::volume(path) {
+        return esp::open(&driver, path, rel, flags);
+    }
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_open(path, flags)? {
         let result = execute_detached_open(plan)?;
@@ -3350,6 +3366,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
                     .ok_or(FsError::IoError)?;
                 DetachedReadBackend::CoreFs(driver)
             }
+            esp::ID => DetachedReadBackend::Esp(state.esp.clone().ok_or(FsError::IoError)?),
             _ => return Ok(DetachedReadPrep::Unsupported),
         };
         let seek_hint = if file.seek_cache_cluster >= 2 && file.seek_cache_offset <= file.position {
@@ -3419,7 +3436,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
                 (Some(read_plan), hint)
             }
         }
-        DetachedReadBackend::CoreFs(_) => (None, None),
+        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) => (None, None),
     };
 
     {
@@ -3496,6 +3513,7 @@ fn prepare_detached_read_at(
                     .ok_or(FsError::IoError)?;
                 DetachedReadBackend::CoreFs(driver)
             }
+            esp::ID => DetachedReadBackend::Esp(state.esp.clone().ok_or(FsError::IoError)?),
             _ => return Ok(DetachedReadPrep::Unsupported),
         };
         // Sequential pread/mmap chunks must not walk the FAT from the
@@ -3515,7 +3533,7 @@ fn prepare_detached_read_at(
             let exfat = driver.lock_inner();
             Some(exfat.get_file_read_plan_range(inode, size, offset, reserved, seek_hint))
         }
-        DetachedReadBackend::CoreFs(_) => None,
+        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) => None,
     };
 
     let exfat_read_hint = exfat_plan.as_ref().and_then(|plan| {
@@ -3600,6 +3618,15 @@ fn execute_detached_read(plan: &DetachedRead, buf: &mut [u8]) -> Result<usize, F
         let offset = plan.position.saturating_add(total as u64);
         let chunk = &mut buf[total..plan.reserved];
         let n = match &plan.backend {
+            DetachedReadBackend::Esp(driver) => {
+                let driver = driver.lock();
+                let fs = driver.reader();
+                let rel = plan.path.strip_prefix("/boot").ok_or(FsError::BadFd)?;
+                if fs.lookup(rel)?.0 != plan.inode {
+                    return Err(FsError::BadFd);
+                }
+                fs.read_file(plan.inode, offset as u32, chunk)
+            }
             DetachedReadBackend::CoreFs(driver) => {
                 Filesystem::read(driver.as_ref(), plan.inode, offset, chunk)
             }
@@ -3712,6 +3739,7 @@ fn prepare_detached_write(
                 .ok_or(FsError::IoError)?;
             DetachedWriteBackend::CoreFs(driver)
         }
+        esp::ID => DetachedWriteBackend::Esp(state.esp.clone().ok_or(FsError::IoError)?),
         _ => return Ok(DetachedWritePrep::Unsupported),
     };
 
@@ -3769,6 +3797,11 @@ fn execute_detached_write(
     buf: &[u8],
 ) -> Result<DetachedWriteResult, FsError> {
     match &plan.backend {
+        DetachedWriteBackend::Esp(driver) => {
+            let rel = plan.path.strip_prefix("/boot").ok_or(FsError::BadFd)?;
+            let inode = driver.lock().append(rel, plan.inode, plan.position, buf)?;
+            Ok(DetachedWriteResult::Esp { inode })
+        }
         DetachedWriteBackend::CoreFs(driver) => {
             let bytes_written = Filesystem::write(driver.as_ref(), plan.inode, plan.position, buf)?;
             Ok(DetachedWriteResult::CoreFs { bytes_written })
@@ -3817,6 +3850,20 @@ fn finish_detached_write(
     };
 
     match result {
+        DetachedWriteResult::Esp { inode } => {
+            let mut vfs = vfs_lock();
+            let file = vfs
+                .as_mut()
+                .and_then(|s| s.open_files.get_mut(slot_id as usize))
+                .and_then(Option::as_mut)
+                .ok_or(FsError::BadFd)?;
+            if file.fs_id != esp::ID || file.inode != plan.inode || file.path != plan.path {
+                return Err(FsError::BadFd);
+            }
+            file.size = plan.position + plan.reserved as u64;
+            file.inode = inode;
+            Ok(plan.reserved)
+        }
         DetachedWriteResult::CoreFs { bytes_written } => {
             let unread = plan.reserved.saturating_sub(bytes_written);
             if unread > 0 {
@@ -3965,7 +4012,7 @@ fn execute_exfat_append_flush(
                 hint_cluster,
             })
         }
-        DetachedWriteBackend::CoreFs(_) => Err(FsError::IoError),
+        DetachedWriteBackend::CoreFs(_) | DetachedWriteBackend::Esp(_) => Err(FsError::IoError),
     }
 }
 
@@ -4749,6 +4796,9 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
 
 /// Read directory entries at a given path.
 pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
+    if let Some((driver, rel)) = esp::volume(path) {
+        return esp::read_dir(&driver, rel);
+    }
     if let Some(plan) = prepare_detached_read_dir(path)? {
         return execute_detached_read_dir(plan);
     }
@@ -4985,11 +5035,28 @@ fn add_virtual_root_entries(state: &VfsState, entries: &mut Vec<DirEntry>) {
             .mount_points
             .iter()
             .any(|mp| mp.path.starts_with("/mnt/")),
+        state.esp.is_some(),
         entries,
     );
 }
 
-fn add_virtual_root_entries_snapshot(add_dev: bool, add_mnt: bool, entries: &mut Vec<DirEntry>) {
+fn add_virtual_root_entries_snapshot(
+    add_dev: bool,
+    add_mnt: bool,
+    add_boot: bool,
+    entries: &mut Vec<DirEntry>,
+) {
+    if add_boot && !entries.iter().any(|e| e.name == "boot") {
+        entries.push(DirEntry {
+            name: String::from("boot"),
+            file_type: FileType::Directory,
+            size: 0,
+            is_symlink: false,
+            uid: 0,
+            gid: 0,
+            mode: 0o755,
+        });
+    }
     if add_dev {
         entries.push(DirEntry {
             name: String::from("dev"),
@@ -5020,6 +5087,9 @@ fn add_virtual_root_entries_snapshot(add_dev: bool, add_mnt: bool, entries: &mut
 /// on storage. Keep an Arc to the selected volume while looking up the
 /// path, so other filesystem operations can still acquire the VFS mutex.
 pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
+    if let Some((driver, rel)) = esp::volume(path) {
+        return esp::read_all(&driver, rel);
+    }
     use crate::fs::exfat::ExFatReadPlan;
     use crate::fs::fat::FileReadPlan;
     use crate::fs::ntfs::NtfsReadPlan;
@@ -5171,6 +5241,9 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
 /// Delete a file, directory, or symlink at the given path.
 /// Symlinks are deleted without following (only the link is removed).
 pub fn delete(path: &str) -> Result<(), FsError> {
+    if let Some((driver, rel)) = esp::volume(path) {
+        return driver.lock().delete(rel);
+    }
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
@@ -5280,6 +5353,9 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
+    if esp::rename(old_path, new_path)?.is_some() {
+        return Ok(());
+    }
     if is_dev_path(old_path) || is_dev_path(new_path) {
         return Err(FsError::PermissionDenied);
     }
@@ -5400,6 +5476,9 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
 
 /// Create a directory at the given path.
 pub fn mkdir(path: &str) -> Result<(), FsError> {
+    if esp::volume(path).is_some() {
+        return Err(FsError::PermissionDenied);
+    }
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
@@ -5551,6 +5630,9 @@ pub fn lstat(path: &str) -> Result<StatResult, FsError> {
 }
 
 fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
+    if let Some((driver, rel)) = esp::volume(path) {
+        return esp::stat(&driver, rel);
+    }
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_stat(path, follow_last) {
         return execute_detached_stat(&plan);
@@ -5954,6 +6036,9 @@ pub fn truncate(path: &str) -> Result<(), FsError> {
 
 /// Resize a file to `new_size` bytes where the backing filesystem supports it.
 pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
+    if esp::volume(path).is_some() {
+        return Err(FsError::PermissionDenied);
+    }
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
@@ -6219,6 +6304,9 @@ fn resolve_mount_device(
 ///
 /// Returns Ok(()) on success.
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
+    if esp::volume(mount_path).is_some() {
+        return Err(FsError::PermissionDenied);
+    }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
@@ -6413,6 +6501,12 @@ fn sync_file(slot_id: FileDescriptor, flush_hardware: bool) -> Result<(), FsErro
                         .ok_or(FsError::IoError)?,
                 );
             }
+            esp::ID => {
+                let volume = state.esp.clone().ok_or(FsError::IoError)?;
+                drop(vfs);
+                let result = volume.lock().flush();
+                return result;
+            }
             _ => {} // Other filesystems flush synchronously already
         }
     }
@@ -6548,6 +6642,9 @@ pub fn sync_all_data_only() {
 }
 
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
+    if esp::volume(mount_path).is_some() {
+        return Err(FsError::PermissionDenied);
+    }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
@@ -6631,6 +6728,9 @@ pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
 /// Create a symbolic link at `link_path` pointing to `target`.
 /// Only supported on exFAT filesystems.
 pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
+    if esp::volume(link_path).is_some() {
+        return Err(FsError::PermissionDenied);
+    }
     if is_dev_path(link_path) {
         return Err(FsError::PermissionDenied);
     }
@@ -6957,6 +7057,9 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
 
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
+    if esp::volume(path).is_some() {
+        return Err(FsError::PermissionDenied);
+    }
     if let Some(plan) = prepare_detached_attrs(path, DetachedAttrsOp::Mode(mode))? {
         return execute_detached_attrs(plan);
     }
@@ -7003,6 +7106,9 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
 
 /// Set the owner (uid, gid) for a path.
 pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
+    if esp::volume(path).is_some() {
+        return Err(FsError::PermissionDenied);
+    }
     if let Some(plan) = prepare_detached_attrs(path, DetachedAttrsOp::Owner { uid, gid })? {
         return execute_detached_attrs(plan);
     }
@@ -7072,6 +7178,9 @@ pub fn root_is_iso9660() -> bool {
 /// lock here used to stall the entire VFS for the duration of concurrent
 /// write I/O (Surf asset bursts → multi-hundred-ms "VFS lock held").
 pub fn statfs(path: &str) -> Option<StatFs> {
+    if let Some((driver, _)) = esp::volume(path) {
+        return Some(driver.lock().stats());
+    }
     enum StatfsSource {
         Ready(StatFs),
         CoreFs(alloc::sync::Arc<crate::fs::corefs::CoreFsDriver>),

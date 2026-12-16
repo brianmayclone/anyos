@@ -1,118 +1,21 @@
-//! Dock settings page.
-//!
-//! Provides controls for dock icon size, magnification toggle, magnified size,
-//! and dock position (bottom/left/right). Changes are saved to confd and an
-//! IPC signal is sent to the dock to reload.
-
+//! Live dock preferences, backed by the same per-user schema as the dock.
 use alloc::format;
+use anyos_std::i18n::t;
 use libanyui_client as ui;
-use libconf_schema::{default_bool, default_int, manifest, RegistryScope, ServiceSchema};
 use ui::Widget;
 
 use crate::layout;
 
-// ── Dock settings config (mirrors dock's settings.rs) ───────────────────────
+#[path = "../../dock/src/settings.rs"]
+mod preferences;
 
-const POS_BOTTOM: u32 = 0;
-const POS_LEFT: u32 = 1;
-const POS_RIGHT: u32 = 2;
-
-const DOCK_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_int("config/icon_size", 48),
-    default_bool("config/magnification", true),
-    default_int("config/mag_size", 80),
-    default_int("config/position", 0),
-    default_bool("config/auto_hide", false),
-];
-const DOCK_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
-const DOCK_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
-    "profile/dock_settings",
-    RegistryScope::User,
-    1,
-    &["config"],
-    DOCK_SETTINGS_DEFAULTS,
-    DOCK_SETTINGS_MIGRATIONS,
-);
-
-fn dock_settings_schema() -> ServiceSchema<'static> {
-    ServiceSchema::new("settings", &DOCK_SETTINGS_MANIFEST)
-}
-
-struct DockSettings {
-    icon_size: u32,
-    magnification: bool,
-    mag_size: u32,
-    position: u32,
-    auto_hide: bool,
-}
-
-impl DockSettings {
-    fn default() -> Self {
-        Self {
-            icon_size: 48,
-            magnification: true,
-            mag_size: 80,
-            position: POS_BOTTOM,
-            auto_hide: false,
-        }
+fn notify_dock(saved: bool) {
+    if !saved {
+        ui::show_notification(t("Dock"), t("Could not save your settings."), None, 3500);
+        return;
     }
-
-    fn validate(&mut self) {
-        self.icon_size = self.icon_size.clamp(20, 128);
-        let min_mag = self.icon_size + 1;
-        if min_mag > 128 {
-            self.mag_size = 128;
-        } else {
-            self.mag_size = self.mag_size.clamp(min_mag, 128);
-        }
-        if self.position > POS_RIGHT {
-            self.position = POS_BOTTOM;
-        }
-    }
-}
-
-fn load_settings() -> DockSettings {
-    let _ = dock_settings_schema().register();
-    let mut confd = DockSettings::default();
-    let mut found = false;
-    if let Some(v) = dock_settings_schema().read_i64("config/icon_size") {
-        confd.icon_size = v.max(0) as u32;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_bool("config/magnification") {
-        confd.magnification = v;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_i64("config/mag_size") {
-        confd.mag_size = v.max(0) as u32;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_i64("config/position") {
-        confd.position = v.max(0) as u32;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_bool("config/auto_hide") {
-        confd.auto_hide = v;
-        found = true;
-    }
-    confd.validate();
-    confd
-}
-
-fn save_settings(s: &DockSettings) {
-    let _ = dock_settings_schema().register();
-    let _ = dock_settings_schema().write_i64("config/icon_size", s.icon_size as i64);
-    let _ = dock_settings_schema().write_bool("config/magnification", s.magnification);
-    let _ = dock_settings_schema().write_i64("config/mag_size", s.mag_size as i64);
-    let _ = dock_settings_schema().write_i64("config/position", s.position as i64);
-    let _ = dock_settings_schema().write_bool("config/auto_hide", s.auto_hide);
-}
-
-/// Send an IPC reload-settings signal to the dock process.
-fn notify_dock() {
     let chan = anyos_std::ipc::evt_chan_create("dock");
-    let cmd: [u32; 5] = [2, 0, 0, 0, 0]; // 2 = reload settings
-    anyos_std::ipc::evt_chan_emit(chan, &cmd);
+    anyos_std::ipc::evt_chan_emit(chan, &[2, 0, 0, 0, 0]);
 }
 
 // ── Slider ↔ value mapping ─────────────────────────────────────────────────
@@ -156,176 +59,101 @@ fn mag_size_to_slider(mag_size: u32, icon_size: u32) -> u32 {
     (mag_size - min_mag) * 100 / range
 }
 
-// ── Page builder ───────────────────────────────────────────────────────────
+fn slider_row(card: &ui::Card, title: &str, value: u32, position: u32, first: bool) -> (ui::Slider, u32) {
+    let row = layout::build_setting_row(card, title, first);
+    let label = ui::Label::new(&format!("{} px", value));
+    label.set_dock(ui::DOCK_RIGHT);
+    label.set_size(58, 20);
+    label.set_margin(14, 12, 0, 12);
+    label.set_text_color(layout::text_dim());
+    row.add(&label);
+    let slider = ui::Slider::new(position);
+    slider.set_dock(ui::DOCK_FILL);
+    slider.set_size(190, 24);
+    slider.set_margin(196, 10, 0, 10);
+    row.add(&slider);
+    (slider, label.id())
+}
 
-/// Build the Dock settings panel inside `parent`. Returns the panel View ID.
 pub fn build(parent: &ui::ScrollView) -> u32 {
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
     panel.set_color(layout::bg());
+    layout::build_page_header(&panel, t("Dock"), t("Changes take effect immediately."));
+    let settings = preferences::load_dock_settings("settings");
 
-    layout::build_page_header(&panel, "Dock", "Customize dock appearance and behavior");
-
-    let settings = load_settings();
-    build_size_card(&panel, &settings);
-    build_position_card(&panel, &settings);
-    build_behavior_card(&panel, &settings);
-
-    parent.add(&panel);
-    panel.id()
-}
-
-// ── Size & magnification card ──────────────────────────────────────────────
-
-fn build_size_card(panel: &ui::View, settings: &DockSettings) {
-    let card = layout::build_auto_card(panel);
-
-    // ── Size slider row ──
-    let size_row = layout::build_setting_row(&card, "Size", true);
-
-    let size_val_lbl = ui::Label::new(&format!("{}px", settings.icon_size));
-    size_val_lbl.set_position(400, 12);
-    size_val_lbl.set_size(60, 20);
-    size_val_lbl.set_text_color(layout::text_dim());
-    size_val_lbl.set_font_size(13);
-    size_row.add(&size_val_lbl);
-
-    let size_slider = ui::Slider::new(icon_size_to_slider(settings.icon_size));
-    size_slider.set_position(200, 10);
-    size_slider.set_size(190, 24);
-    size_row.add(&size_slider);
-
-    let size_lbl_id = size_val_lbl.id();
-
-    layout::build_separator(&card);
-
-    // ── Magnification toggle row ──
-    let mag_row = layout::build_setting_row(&card, "Magnification", false);
-    let mag_toggle = layout::add_toggle_to_row(&mag_row, settings.magnification);
-
-    layout::build_separator(&card);
-
-    // ── Magnified size slider row ──
-    let zoom_row = layout::build_setting_row(&card, "Max Zoom Size", false);
-
-    let zoom_val_lbl = ui::Label::new(&format!("{}px", settings.mag_size));
-    zoom_val_lbl.set_position(400, 12);
-    zoom_val_lbl.set_size(60, 20);
-    zoom_val_lbl.set_text_color(layout::text_dim());
-    zoom_val_lbl.set_font_size(13);
-    zoom_row.add(&zoom_val_lbl);
-
-    let zoom_slider = ui::Slider::new(mag_size_to_slider(settings.mag_size, settings.icon_size));
-    zoom_slider.set_position(200, 10);
-    zoom_slider.set_size(190, 24);
-    zoom_row.add(&zoom_slider);
-
-    let zoom_lbl_id = zoom_val_lbl.id();
-    let zoom_slider_id = zoom_slider.id();
-
-    // ── Size slider change handler ──
-    size_slider.on_value_changed(move |e| {
-        let icon_size = slider_to_icon_size(e.value);
-        let mut s = load_settings();
-        s.icon_size = icon_size;
-        // Re-clamp mag_size if it fell below icon_size + 1
-        if s.mag_size <= icon_size {
-            s.mag_size = (icon_size + 1).min(128);
-        }
-        s.validate();
-        save_settings(&s);
-
-        // Update size label
-        let lbl = ui::Control::from_id(size_lbl_id);
-        lbl.set_text(&format!("{}px", s.icon_size));
-
-        // Update zoom slider position + label (range changed)
-        let zoom_ctrl = ui::Control::from_id(zoom_slider_id);
-        zoom_ctrl.set_state(mag_size_to_slider(s.mag_size, s.icon_size));
-        let zoom_lbl = ui::Control::from_id(zoom_lbl_id);
-        zoom_lbl.set_text(&format!("{}px", s.mag_size));
-
-        notify_dock();
-    });
-
-    // ── Magnification toggle change handler ──
-    mag_toggle.on_checked_changed(move |e| {
-        let mut s = load_settings();
-        s.magnification = e.checked;
-        save_settings(&s);
-        notify_dock();
-    });
-
-    // ── Zoom size slider change handler ──
-    zoom_slider.on_value_changed(move |e| {
-        let s_cur = load_settings();
-        let mag_size = slider_to_mag_size(e.value, s_cur.icon_size);
-        let mut s = s_cur;
-        s.mag_size = mag_size;
-        s.validate();
-        save_settings(&s);
-
-        let lbl = ui::Control::from_id(zoom_lbl_id);
-        lbl.set_text(&format!("{}px", s.mag_size));
-
-        notify_dock();
-    });
-}
-
-// ── Position card ──────────────────────────────────────────────────────────
-
-fn build_position_card(panel: &ui::View, settings: &DockSettings) {
-    let card = layout::build_auto_card(panel);
-
-    let row = ui::View::new();
-    row.set_dock(ui::DOCK_TOP);
-    row.set_size(552, 52);
-    row.set_margin(24, 8, 24, 8);
-
-    let lbl = ui::Label::new("Position on screen");
-    lbl.set_position(0, 16);
-    lbl.set_size(180, 20);
-    lbl.set_text_color(layout::text());
-    lbl.set_font_size(13);
-    row.add(&lbl);
-
-    let seg = ui::SegmentedControl::new("Bottom|Left|Right");
-    seg.set_position(200, 10);
+    layout::section_title(&panel, t("Position and visibility"));
+    let card = layout::build_auto_card(&panel);
+    let row = layout::build_setting_row(&card, t("Screen edge"), true);
+    let edges = format!("{}|{}|{}", t("Bottom"), t("Left"), t("Right"));
+    let seg = ui::SegmentedControl::new(&edges);
+    seg.set_dock(ui::DOCK_FILL);
+    seg.set_margin(196, 6, 0, 6);
     seg.set_size(240, 32);
     seg.set_state(settings.position);
     row.add(&seg);
-
     seg.on_active_changed(move |e| {
-        let mut s = load_settings();
-        s.position = e.index;
-        s.validate();
-        save_settings(&s);
-        notify_dock();
+        notify_dock(preferences::schema("settings").write_i64("config/position", e.index as i64).is_ok());
     });
-
-    card.add(&row);
-}
-
-// ── Behavior card ──────────────────────────────────────────────────────────
-
-fn build_behavior_card(panel: &ui::View, settings: &DockSettings) {
-    let card = layout::build_auto_card(panel);
-
-    let row = layout::build_setting_row(&card, "Auto-hide", true);
-
-    let hint = ui::Label::new("Blendet das Dock aus und zeigt es am Bildschirmrand wieder an.");
-    hint.set_position(200, 12);
-    hint.set_size(250, 20);
-    hint.set_text_color(layout::text_dim());
-    hint.set_font_size(12);
-    row.add(&hint);
-
+    layout::build_separator(&card);
+    let row = layout::build_setting_row(&card, t("Auto-hide"), false);
     let toggle = layout::add_toggle_to_row(&row, settings.auto_hide);
     toggle.on_checked_changed(move |e| {
-        let mut s = load_settings();
-        s.auto_hide = e.checked;
-        save_settings(&s);
-        notify_dock();
+        notify_dock(preferences::schema("settings").write_bool("config/auto_hide", e.checked).is_ok());
     });
+    let hint = ui::Label::new(t("Move the pointer to the screen edge to show the Dock."));
+    hint.set_dock(ui::DOCK_TOP);
+    hint.set_size(500, 20);
+    hint.set_margin(20, 0, 20, 12);
+    hint.set_text_color(layout::text_dim());
+    hint.set_font_size(12);
+    card.add(&hint);
+
+    layout::section_title(&panel, t("Icons"));
+    let icons = layout::build_auto_card(&panel);
+    let (size, size_label) = slider_row(&icons, t("Icon size"), settings.icon_size,
+        icon_size_to_slider(settings.icon_size), true);
+    layout::build_separator(&icons);
+    let row = layout::build_setting_row(&icons, t("Magnify on hover"), false);
+    let magnify = layout::add_toggle_to_row(&row, settings.magnification);
+    layout::build_separator(&icons);
+    let (zoom, zoom_label) = slider_row(&icons, t("Maximum size"), settings.mag_size,
+        mag_size_to_slider(settings.mag_size, settings.icon_size), false);
+    let zoom_id = zoom.id();
+    let size_id = size.id();
+    let magnify_id = magnify.id();
+    zoom.set_enabled(settings.magnification && settings.icon_size < 128);
+
+    // Keep the relative zoom slider in sync while the lower limit changes.
+    // Only the modified keys are written, avoiding a full schema reload on
+    // every pointer sample and preserving unrelated preferences.
+    size.on_value_changed(move |e| {
+        let icon = slider_to_icon_size(e.value);
+        let schema = preferences::schema("settings");
+        let mag = schema.read_i64("config/mag_size").unwrap_or(settings.mag_size as i64);
+        let maximum = mag.clamp((icon + 1).min(128) as i64, 128) as u32;
+        let saved = schema.write_i64("config/icon_size", icon as i64).is_ok()
+            && (maximum as i64 == mag || schema.write_i64("config/mag_size", maximum as i64).is_ok());
+        ui::Control::from_id(size_label).set_text(&format!("{} px", icon));
+        let zoom = ui::Control::from_id(zoom_id);
+        zoom.set_state(mag_size_to_slider(maximum, icon));
+        zoom.set_enabled(ui::Control::from_id(magnify_id).get_state() != 0 && icon < 128);
+        ui::Control::from_id(zoom_label).set_text(&format!("{} px", maximum));
+        notify_dock(saved);
+    });
+    magnify.on_checked_changed(move |e| {
+        let icon = slider_to_icon_size(ui::Control::from_id(size_id).get_state());
+        ui::Control::from_id(zoom_id).set_enabled(e.checked && icon < 128);
+        notify_dock(preferences::schema("settings").write_bool("config/magnification", e.checked).is_ok());
+    });
+    zoom.on_value_changed(move |e| {
+        let icon = slider_to_icon_size(ui::Control::from_id(size_id).get_state());
+        let maximum = slider_to_mag_size(e.value, icon);
+        ui::Control::from_id(zoom_label).set_text(&format!("{} px", maximum));
+        notify_dock(preferences::schema("settings").write_i64("config/mag_size", maximum as i64).is_ok());
+    });
+
+    parent.add(&panel);
+    panel.id()
 }

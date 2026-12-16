@@ -1,0 +1,165 @@
+//! Strict, bounded release format shared with scripts/pack_update.py.
+use alloc::{collections::BTreeSet, vec::Vec};
+
+type Result<T> = core::result::Result<T, &'static str>;
+const INVALID: &str = "manifest";
+pub const KERNEL: &str = "/System/krnl64";
+
+pub fn version(text: &str) -> Result<[u32; 3]> {
+    let mut parts = text.split('.');
+    let mut numbers = [0; 3];
+    for n in &mut numbers {
+        let s = parts.next().ok_or(INVALID)?;
+        if (s.starts_with('0') && s.len() > 1) || !s.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(INVALID);
+        }
+        *n = s.parse().map_err(|_| INVALID)?;
+    }
+    if parts.next().is_some() {
+        return Err(INVALID);
+    }
+    Ok(numbers)
+}
+
+fn allowed(path: &str) -> bool {
+    if path.len() > 232
+        || !path.starts_with('/')
+        || !path
+            .bytes()
+            .all(|c| (32..=126).contains(&c) && c != b'\\' && c != b':')
+    {
+        return false;
+    }
+    if path[1..]
+        .split('/')
+        .any(|p| p.is_empty() || p.starts_with('.') || p.ends_with([' ', '.']))
+    {
+        return false;
+    }
+    let lower = path.to_ascii_lowercase();
+    let mut parts = lower[1..].split('/');
+    match (parts.next(), parts.next()) {
+        (Some("applications"), Some(_)) => true,
+        (Some("libraries"), Some(name)) => name != "sources",
+        (Some("system"), Some(name)) => match name {
+            "etc" | "users" | "settings" | "var" | "sysdb" | "env" | "kernel.bin"
+            | "kernel.new" | "kernel.bak" => false,
+            "krnl64" => path == KERNEL,
+            _ => true,
+        },
+        _ => false,
+    }
+}
+
+pub struct FileEntry<'a> {
+    pub path: &'a str,
+    pub size: u32,
+    pub offset: u32,
+    pub hash: [u8; 32],
+}
+
+pub struct Manifest<'a> {
+    pub tag: &'a str,
+    pub size: u32,
+    pub files: Vec<FileEntry<'a>>,
+}
+
+pub fn parse(data: &[u8]) -> Result<Manifest<'_>> {
+    let mut lines = core::str::from_utf8(data).map_err(|_| INVALID)?.lines();
+    let mut h = lines.next().ok_or(INVALID)?.split('\t');
+    if h.next() != Some("ANYOS-1") || h.next() != Some("x86_64") {
+        return Err(INVALID);
+    }
+    let tag = h.next().ok_or(INVALID)?;
+    version(tag)?;
+    let size: u32 = h.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+    if h.next().is_some() || size == 0 || size > i32::MAX as u32 {
+        return Err(INVALID);
+    }
+    let mut files = Vec::new();
+    let mut paths = BTreeSet::new();
+    let mut offset = 0u32;
+    for line in lines {
+        let mut cols = line.split('\t');
+        let hex = cols.next().ok_or(INVALID)?;
+        let len: u32 = cols.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+        let path = cols.next().ok_or(INVALID)?;
+        if cols.next().is_some()
+            || !allowed(path)
+            || !paths.insert(path.to_ascii_lowercase())
+            || files.len() >= 8192
+            || hex.len() != 64
+            || !hex.is_ascii()
+        {
+            return Err(INVALID);
+        }
+        let mut hash = [0; 32];
+        for (i, b) in hash.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| INVALID)?;
+        }
+        files.push(FileEntry {
+            path,
+            size: len,
+            offset,
+            hash,
+        });
+        offset = offset.checked_add(len).ok_or(INVALID)?;
+    }
+    if offset != size
+        || !files
+            .last()
+            .is_some_and(|f| f.path == KERNEL && f.size != 0)
+    {
+        return Err(INVALID);
+    }
+    Ok(Manifest { tag, size, files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+    #[test]
+    fn numeric_order() {
+        assert!(version("1.10.0").unwrap() > version("1.9.9").unwrap());
+        for v in ["v2.0.0", "1.+3.0", "01.03.4", "1.2", "1.0.1-dev", "1.2.3.4"] {
+            assert!(version(v).is_err());
+        }
+    }
+    #[test]
+    fn avoid_user_state() {
+        for p in [
+            "/Users/A",
+            "/System/USERS/a",
+            "/System/etc/a",
+            "/system/settings/x",
+            "/System/sysdb/x",
+            "/System/bin/../users/x",
+            "/System//x",
+            "/System/.update/x",
+            "/boot/kernel.bin",
+            "/System/bin/a\\b",
+            "/Applications/A/./test",
+            "/System/var/x",
+            "/Libraries/sources/x",
+        ] {
+            assert!(!allowed(p), "{p}");
+        }
+        assert!(allowed("/Applications/Text Editor.app/Text Editor"));
+    }
+    #[test]
+    fn verify_offsets_and_sizes() {
+        let hash = "00".repeat(32);
+        let s = format!("ANYOS-1\tx86_64\t1.2.3\t5\n{hash}\t2\t/System/a\n{hash}\t3\t{KERNEL}\n");
+        let p = parse(s.as_bytes()).unwrap();
+        assert_eq!(p.files[1].offset, 2);
+        for bad in [
+            s.replace("x86_64", "arm64"),
+            s.replace("\t5\n", "\t6\n"),
+            s.replace("/System/a", "/System/KRNL64"),
+            s.replace("krnl64", "other"),
+        ] {
+            assert!(parse(bad.as_bytes()).is_err());
+        }
+    }
+}

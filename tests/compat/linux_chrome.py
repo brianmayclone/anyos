@@ -42,7 +42,7 @@ def check_browser(guest, offset):
     check(not re.search(failure + guest.done, log), f"browser process failed, see {guest.log}")
 
 
-def await_marker(guest, offset, name, color, *, control=True, webgl=False):
+def await_marker(guest, offset, name, color, *, control=True, webgl=False, virgl=False):
     frame = guest.log.with_suffix(".ppm")
     try:
         for _ in range(360):
@@ -52,6 +52,9 @@ def await_marker(guest, offset, name, color, *, control=True, webgl=False):
             if webgl and pixels.count(bytes.fromhex("a21230")) >= 4096:
                 guest.screenshot("webgl-error")
                 raise RuntimeError(f"WebGL reported a failure, see {guest.log}")
+            if virgl and pixels.count(bytes.fromhex("19754d")) < 240:
+                time.sleep(.25)
+                continue
             # Allow for scaling and the dock obscuring some of the image.
             if pixels.count(color) >= 4096 and (not control or pixels.count(LIGHT) >= 4096):
                 guest.screenshot(name)
@@ -83,14 +86,54 @@ def verify_demo(guest, offset):
     print("PASS Chrome link navigation, text search, canvas redraw and scrolling")
 
 
+def close_window(guest, tid):
+    guest.key("ctrl-w")
+    log = guest.wait(guest.done, 60)
+    check(re.search(rb"lxe exit: tid=\d+ parent=" + tid + rb" code=0 ", log)
+          and re.search(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=0 ", log)
+          and not re.search(rb"unsupported X11 request (10|25)\b|Thread Crash Report|EXCEPTION:|FATAL:", log),
+          f"unclean Chrome or X11 exit, see {guest.log}")
+    time.sleep(.8)
+
+
+def verify_reopen(guest, tid):
+    close_window(guest, tid)
+    # Guest.enter only handles lower-case letters. Send the original case
+    # of the profile name and the URL colon with German keyboard scan codes.
+    def enter(command):
+        keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot",
+                "-": "slash", "y": "z", "z": "y"}
+        print(command, flush=True)
+        for char in command:
+            shift = "shift-" if char.isupper() else ""
+            guest.key(shift + keys.get(char.lower(), char.lower()))
+        guest.key("ret")
+
+    enter("lxe run --user /usr/bin/test -s /home/lxe-0/.config/google-chrome/Default/History")
+    log = guest.wait(guest.done, 45)
+    check(b"[ERROR]" not in log and b"[FATAL]" not in log,
+          f"missing Chrome History after exit, see {guest.log}")
+    time.sleep(.8)
+    start = guest.offset
+    enter("lxe chrome file:///opt/blank.html")
+    output = guest.wait(rb"spawn: '/System/bin/lxegui' -> T\d+ ", 30)
+    tid = re.search(rb"-> T(\d+) $", output)[1]
+    await_marker(guest, start, "reopened", RED)
+    guest.key("spc")
+    await_marker(guest, start, "reopened-input", BLUE)
+    close_window(guest, tid)
+    print("PASS Chrome closed, reused its LXE profile, handled input and closed again")
+
+
 def setup(args):
     def prepare(root, opt):
         shutil.copyfile(args.chrome_deb, root / "chrome.deb")
         (opt / "blank.html").write_text(PROBE_HTML)
         shutil.copyfile(HERE / "chrome_demo.html", opt / "demo.html")
         shutil.copyfile(HERE / "chrome_webgl.html", opt / "webgl.html")
-        subprocess.run(["cc", "-static", "-O2", HERE / "chrome_probe.c", "-o", opt / "launch"],
-                       check=True)
+        if not args.installed:
+            subprocess.run(["cc", "-static", "-O2", HERE / "chrome_probe.c", "-o", opt / "launch"],
+                           check=True)
 
     disk = stage(args, prepare)
     with boot(args, disk, install=True) as guest:
@@ -114,6 +157,10 @@ def main():
     cli.description = __doc__
     cli.add_argument("--chrome-deb", type=Path, help="local original amd64 .deb, never launched on host")
     cli.add_argument("--version-only", action="store_true")
+    cli.add_argument("--installed", action="store_true",
+                     help="use lxe chrome and lxe run --user without the test launcher")
+    cli.add_argument("--virgl", action="store_true", help="request lxe chrome --virgl in a configured guest")
+    cli.add_argument("--reopen", action="store_true", help="close and reopen the installed browser with a file URL")
     cli.add_argument("--software", action="store_true", help="explicitly request CPU rendering")
     cli.add_argument("--demo", action="store_true", help="follow the local link and exercise the dashboard")
     cli.add_argument("--webgl", action="store_true", help="run a separate WebGL context and readback check")
@@ -129,7 +176,13 @@ def main():
     if args.version_only and (args.demo or args.software):
         cli.error("--demo and --software require a GUI run")
     if args.webgl and (args.demo or args.software or args.version_only):
-        cli.error("--webgl requires a separate run with the default graphics backend")
+        cli.error("--webgl requires a separate GUI run")
+    if args.installed and args.software:
+        cli.error("--software requires the test launcher")
+    if args.virgl and (not args.installed or args.version_only):
+        cli.error("--virgl requires --installed and a GUI run")
+    if args.reopen and (not args.installed or args.version_only or args.virgl or args.webgl):
+        cli.error("--reopen requires a standard --installed GUI run")
     if args.repeat < 1:
         cli.error("--repeat must be positive")
     disk = args.image or setup(args)
@@ -139,11 +192,21 @@ def main():
             check(b"NAMESPACE PASS" in log and b"Thread Crash Report" not in log,
                   f"credential test failed, see {guest.log}")
             print("PASS Linux user namespace and credential tests", flush=True)
+        if args.installed:
+            identity = guest.command("lxe run --user /usr/bin/id", 45)
+            check(re.search(rb"uid=1000\b.*gid=1000\b.*groups=1000\b", identity),
+                  f"unexpected LXE user identity, see {guest.log}")
+            print("PASS LXE unprivileged user", flush=True)
+            launcher = b"usr/local/bin/lxe-user"
+            command = "lxe run --user /opt/google/chrome/chrome --version"
+        else:
+            launcher = b"opt/launch"
+            command = "lxe run /opt/launch --version"
         for i in range(args.repeat):
-            log = guest.command("lxe run /opt/launch --version", 120)
+            log = guest.command(command, 120)
             version = re.search(rb"Google Chrome [0-9.]+", log)
-            launch = re.search(rb"spawn: '/System/var/lxe/rootfs/opt/launch' -> T(\d+) ", log)
-            check(version and b"Launching Chrome as uid=1000 gid=1000" in log
+            launch = re.search(rb"spawn: '/System/var/lxe/rootfs/" + launcher + rb"' -> T(\d+) ", log)
+            check(version and (args.installed or b"Launching Chrome as uid=1000 gid=1000" in log)
                   and b"EXCEPTION:" not in log and launch
                   and re.search(rb"lxe exit: tid=" + launch[1] + rb" parent=\d+ code=0 ", log),
                   f"Chrome version check {i + 1} failed, see {guest.log}")
@@ -154,7 +217,13 @@ def main():
 
         start = guest.offset
         option = " --webgl" if args.webgl else " --software" if args.software else ""
-        guest.enter("lxe gui /opt/launch" + option)
+        if args.installed:
+            page = "/opt/webgl.html" if args.webgl else "/opt/blank.html"
+            command = "lxe chrome " + ("--virgl " if args.virgl else "") + page
+        else:
+            command = "lxe gui /opt/launch" + option
+        print(command, flush=True)
+        guest.enter(command)
         output = guest.wait(rb"spawn: '/System/bin/lxegui' -> T\d+ ", 30)
         tid = re.search(rb"-> T(\d+) $", output)[1]
         # Hidden toolkit windows (typically 1 x 1) do not count as a browser.
@@ -165,14 +234,16 @@ def main():
         guest.screenshot("startup")
         if args.software:
             check(b"Requesting Chrome software rendering" in log, "restage the launcher for --software")
-        if args.webgl:
+        if args.webgl and not args.installed:
             check(b"Requesting Chrome WebGL probe" in log, "restage the launcher for --webgl")
         check(re.search(presented, log), f"Chrome failed before first presentation, see {guest.log}")
         if args.webgl:
-            await_marker(guest, start, "webgl-red", RED, webgl=True)
+            await_marker(guest, start, "webgl-red", RED, webgl=True, virgl=args.virgl)
             guest.key("spc")
-            await_marker(guest, start, "webgl-blue", BLUE, webgl=True)
-            print("PASS Chrome WebGL red and blue gl.readPixels checks on the desktop")
+            await_marker(guest, start, "webgl-blue", BLUE, webgl=True, virgl=args.virgl)
+            close_window(guest, tid)
+            print("PASS Chrome", "WebGL 2 VirGL" if args.virgl else "WebGL",
+                  "shaders, readbacks, red and blue desktop frames and clean exit")
             return
         await_marker(guest, start, "page", RED)
         guest.key("spc")
@@ -180,6 +251,8 @@ def main():
         print("PASS Chrome rendered the LXE test page and handled keyboard input", flush=True)
         if args.demo:
             verify_demo(guest, start)
+        if args.reopen:
+            verify_reopen(guest, tid)
 
 
 if __name__ == "__main__":

@@ -43,6 +43,8 @@ const VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D: u32 = 0x0205;
 const VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D: u32 = 0x0206;
 const VIRTIO_GPU_CMD_SUBMIT_3D: u32 = 0x0207;
 
+const VIRTIO_GPU_CMD_GET_CAPSET: u32 = 0x0109;
+
 // EDID query (QEMU 3.1+, requires edid=on in device config)
 const VIRTIO_GPU_CMD_GET_EDID: u32 = 0x010A;
 
@@ -59,6 +61,7 @@ const VIRTIO_GPU_F_EDID: u64 = 1 << 1;
 
 const VIRTIO_GPU_RESP_OK_NODATA: u32 = 0x1100;
 const VIRTIO_GPU_RESP_OK_DISPLAY_INFO: u32 = 0x1101;
+const VIRTIO_GPU_RESP_OK_CAPSET: u32 = 0x1103;
 const VIRTIO_GPU_RESP_OK_EDID: u32 = 0x1104;
 
 static LAST_CTRL_CMD_TYPE: AtomicU32 = AtomicU32::new(0);
@@ -464,7 +467,10 @@ pub struct VirtioGpu {
     // are guest-physical DMA addresses for the virtqueue descriptors; CPU
     // accesses must translate them through physmap because GPU commands can be
     // submitted from syscalls while a user CR3 is active.
-    cmd_buf: u64,  // 1 page (4096 bytes) for command payloads
+    cmd_buf: u64,  // First page of control commands
+    // Additional DMA pages for fragmented RESOURCE_ATTACH_BACKING tables.
+    // Reused under the GPU lock, separate from the 3D staging area.
+    attach_pages: Vec<u64>,
     resp_buf: u64, // 1 page (4096 bytes) for response payloads
 
     // Pre-allocated cursor backing store (64x64x4 = 16 KiB = 4 pages).
@@ -565,15 +571,22 @@ impl VirtioGpu {
 
     fn alloc_scatter_gather_fb(num_pages: usize) -> Option<alloc::vec::Vec<u64>> {
         let mut pages = alloc::vec::Vec::with_capacity(num_pages);
-        for _ in 0..num_pages {
-            let frame = match physical::alloc_frame_with(physical::FrameAllocPolicy::Any) {
-                Some(frame) => frame.as_u64(),
+        // Try 2 MiB runs first, dropping to single pages on fragmented
+        // guests. This avoids thousands of calls into the frame allocator
+        // on a normal 4K mode change while retaining the full fallback.
+        let mut chunk = 512;
+        while pages.len() < num_pages {
+            chunk = chunk.min(num_pages - pages.len());
+            match physical::alloc_contiguous_with(chunk, physical::FrameAllocPolicy::Any) {
+                Some(base) => {
+                    pages.extend((0..chunk).map(|i| base.as_u64() + (i * 4096) as u64));
+                }
+                None if chunk > 1 => chunk /= 2,
                 None => {
                     Self::free_page_list(&pages);
                     return None;
                 }
-            };
-            pages.push(frame);
+            }
         }
         Some(pages)
     }
@@ -904,19 +917,29 @@ impl VirtioGpu {
         let hdr_size = core::mem::size_of::<ResourceAttachBacking>();
         let entry_size = core::mem::size_of::<MemEntry>();
 
-        // Hard cap: cmd_buf is 4 KiB, hdr is 24 B, each entry is 16 B
-        // → max ~248 entries. After coalescing this comfortably fits any
-        // reasonable framebuffer (a 4K mode allocated as ~7600 random
-        // pages still coalesces to dozens-to-hundreds of runs in
-        // practice). If the run count still doesn't fit, fail loudly so
-        // we know to grow cmd_buf.
+        // A 4K scanout alone may span 8100 disjoint physical pages.
+        // Chain readable virtqueue descriptors instead of assuming that
+        // all coalesced runs fit into the 4 KiB command page. Keep DMA
+        // pages owned by the device even if a queue operation times out.
+        const PAGE: usize = crate::memory::FRAME_SIZE;
+        const _: () = assert!(core::mem::size_of::<ResourceAttachBacking>() == 32);
+        const _: () = assert!(core::mem::size_of::<MemEntry>() == 16);
         let total = hdr_size + runs.len() * entry_size;
-        if total > 4096 {
-            crate::serial_verbose_println!(
-                "  VirtIO GPU: attach_backing too fragmented ({} runs > 248 max)",
-                runs.len()
-            );
+        let count = total.div_ceil(PAGE);
+        let (_, _, _, free, broken) = self.controlq.debug_state();
+        if broken || count + 1 > free as usize {
             return false;
+        }
+        while self.attach_pages.len() < count - 1 {
+            let Some(frame) = physical::alloc_frame_with(physical::FrameAllocPolicy::Any) else {
+                return false;
+            };
+            self.attach_pages.push(frame.as_u64());
+        }
+        let mut readable = Vec::with_capacity(count);
+        for i in 0..count {
+            let page = if i == 0 { self.cmd_buf } else { self.attach_pages[i - 1] };
+            readable.push((page, (total - i * PAGE).min(PAGE) as u32));
         }
 
         let hdr = ResourceAttachBacking {
@@ -934,19 +957,21 @@ impl VirtioGpu {
                     length,
                     padding: 0,
                 };
+                // Entries are aligned and cannot straddle descriptors.
+                let offset = hdr_size + i * entry_size;
+                let dst = Self::dma_ptr(readable[offset / PAGE].0).add(offset % PAGE);
                 core::ptr::copy_nonoverlapping(
                     &entry as *const _ as *const u8,
-                    dst.add(hdr_size + i * entry_size),
+                    dst,
                     entry_size,
                 );
             }
             core::ptr::write_bytes(self.resp_buf_ptr(), 0, 24);
         }
 
-        let cmd_len = total;
         let notify_virt = self.control_notify;
         let result = self.controlq.execute_sync(
-            &[(self.cmd_buf, cmd_len as u32)],
+            &readable,
             &[(self.resp_buf, 24)],
             || {
                 virtio::mmio_write16(notify_virt, 0);
@@ -1441,6 +1466,23 @@ impl GpuDriver for VirtioGpu {
         !words.is_empty() && self.submit_3d_commands(words)
     }
 
+    fn virgl_caps_v1(&mut self, out: &mut [u8; 308]) -> bool {
+        if !self.virgl_capable { return false; }
+        // GET_CAPSET (0x109), capset ID 1, version 1. Clear the payload as
+        // well as the header so a short reply never reveals previous DMA data.
+        let mut request = [0u64; 4];
+        request[0] = VIRTIO_GPU_CMD_GET_CAPSET as u64;
+        request[3] = 1 | (1 << 32); // u32 capset_id, u32 capset_version
+        let payload = unsafe { self.resp_buf_ptr().add(24) };
+        unsafe { core::ptr::write_bytes(payload, 0, out.len()); }
+        let bytes = unsafe { core::slice::from_raw_parts(request.as_ptr().cast(), 32) };
+        if self.send_ctrl_cmd(bytes) != VIRTIO_GPU_RESP_OK_CAPSET {
+            return false;
+        }
+        unsafe { core::ptr::copy_nonoverlapping(payload, out.as_mut_ptr(), out.len()); }
+        out[0..4] == 1u32.to_le_bytes()
+    }
+
     fn isolated_3d(&self) -> bool {
         self.virgl_capable
     }
@@ -1539,10 +1581,7 @@ impl GpuDriver for VirtioGpu {
 
         self.contexts.find(owner)?.resources.push(super::contexts::Resource {
             id: resource_id, width, height,
-            // PIPE_FORMAT_R32{G32{B32{A32}}}_FLOAT on 2D textures.
-            texel: if target == 2 && (28..=31).contains(&format) {
-                (format - 27) as usize * 4
-            } else { 4 },
+            texel: libgpu_abi::virgl_texel_bytes(target, format).unwrap_or(4) as usize,
         });
         Some(resource_id)
     }
@@ -2465,29 +2504,9 @@ impl GpuDriver for VirtioGpu {
                 info.mirror_of = scanout.mirror_of;
             }
         }
-        // Modes list = COMMON_MODES filtered to <= preferred (best effort).
-        // Also offer rotated variants within the same longest-edge cap so
-        // portrait mode can be requested even when the host reports landscape
-        // as the preferred native geometry.
-        // Drivers without per-output mode lists treat the union as candidates;
-        // displayd's UI shows only entries that fit the connected monitor.
-        let cap = info
-            .preferred_mode
-            .map(|m| (m.width, m.height))
-            .unwrap_or((u32::MAX, u32::MAX));
-        let long_cap = cap.0.max(cap.1);
-        for &(w, h) in super::COMMON_MODES {
-            if w <= cap.0 && h <= cap.1 {
-                info.modes.push(OutputMode::new(w, h));
-            }
-            if h <= long_cap
-                && w <= long_cap
-                && h != w
-                && !info.modes.iter().any(|m| m.width == h && m.height == w)
-            {
-                info.modes.push(OutputMode::new(h, w));
-            }
-        }
+        // GET_DISPLAY_INFO gives the host's preferred window size, not
+        // a scanout limit. The primary framebuffer can span 64 MiB.
+        info.modes.extend(super::virtual_modes().map(|(w, h)| OutputMode::new(w, h)));
         // Preferred mode may not be in COMMON_MODES (e.g. 1280×800 laptop
         // panels, ultrawide 3440×1440). Layout validation requires an exact
         // match against `modes`, so make sure the preferred entry is always
@@ -2787,6 +2806,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         cursor_x: 0,
         cursor_y: 0,
         cmd_buf,
+        attach_pages: Vec::new(),
         resp_buf,
         cursor_buf_phys,
         supported: Vec::new(),
@@ -2842,8 +2862,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     // Cache all display/scanout info for monitor detection.
     gpu.query_all_display_infos();
 
-    // Build supported modes: start with COMMON_MODES, add native if not already present
-    let mut modes: Vec<(u32, u32)> = super::COMMON_MODES.to_vec();
+    // Build supported modes: start with virtual modes, add native if not already present
+    let mut modes: Vec<(u32, u32)> = super::virtual_modes().collect();
     if !modes.contains(&native) && native.0 > 0 && native.1 > 0 {
         modes.insert(0, native);
     }

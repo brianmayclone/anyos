@@ -18,40 +18,48 @@ pub fn wire_keyboard(win: &anyui::Window) {
     win.on_key_down(|e| {
         let s = app();
 
+        // Printable shortcuts follow the translated character (including layouts
+        // such as QWERTZ). Function and navigation keys use keycode instead.
+        let key = if e.char_code < 128 {
+            (e.char_code as u8).to_ascii_uppercase() as u32
+        } else {
+            e.char_code
+        };
+
         // Quick Open: Ctrl+P
-        if e.ctrl() && !e.shift() && e.keycode == b'P' as u32 {
+        if e.ctrl() && !e.shift() && key == b'P' as u32 {
             let root = s.current_project.as_ref().map(|p| p.root.as_str());
             s.command_palette.show_files(root);
             return;
         }
 
         // Command palette: Ctrl+Shift+P
-        if e.ctrl() && e.shift() && e.keycode == b'P' as u32 {
+        if e.ctrl() && e.shift() && key == b'P' as u32 {
             s.command_palette.show_commands();
             return;
         }
 
         // Designer undo/redo. Keep this scoped to active Designer tabs so text editors
         // can keep their own editing semantics.
-        if e.ctrl() && !e.shift() && e.keycode == b'Z' as u32 && active_tab_is_selected_designer() {
+        if e.ctrl() && !e.shift() && key == b'Z' as u32 && active_tab_is_selected_designer() {
             if commands::undo_designer_action() {
                 return;
             }
         }
-        if e.ctrl() && e.keycode == b'Y' as u32 && active_tab_is_selected_designer() {
+        if e.ctrl() && key == b'Y' as u32 && active_tab_is_selected_designer() {
             if commands::redo_designer_action() {
                 return;
             }
         }
-        if e.ctrl() && !e.shift() && e.keycode == b'C' as u32 && active_tab_is_selected_designer() {
+        if e.ctrl() && !e.shift() && key == b'C' as u32 && active_tab_is_selected_designer() {
             commands::designer_copy_selected_control();
             return;
         }
-        if e.ctrl() && !e.shift() && e.keycode == b'V' as u32 && active_tab_is_selected_designer() {
+        if e.ctrl() && !e.shift() && key == b'V' as u32 && active_tab_is_selected_designer() {
             commands::designer_paste_control();
             return;
         }
-        if e.ctrl() && !e.shift() && e.keycode == b'X' as u32 && active_tab_is_selected_designer() {
+        if e.ctrl() && !e.shift() && key == b'X' as u32 && active_tab_is_selected_designer() {
             if commands::designer_copy_selected_control() {
                 commands::delete_selected_designer_control();
             }
@@ -59,7 +67,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
         }
 
         // Split editor: Ctrl+\
-        if e.ctrl() && e.keycode == b'\\' as u32 {
+        if e.ctrl() && key == b'\\' as u32 {
             commands::toggle_editor_split();
             return;
         }
@@ -67,30 +75,33 @@ pub fn wire_keyboard(win: &anyui::Window) {
         // Close command palette on Escape
         if e.keycode == anyui::KEY_ESCAPE && s.command_palette.visible {
             s.command_palette.hide();
+            if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+                editor.focus();
+            }
             return;
         }
 
         // Save: Ctrl+S
-        if e.ctrl() && !e.shift() && e.keycode == b'S' as u32 {
+        if e.ctrl() && !e.shift() && key == b'S' as u32 {
             commands::save();
             return;
         }
 
         // Save All: Ctrl+Shift+S
-        if e.ctrl() && e.shift() && e.keycode == b'S' as u32 {
+        if e.ctrl() && e.shift() && key == b'S' as u32 {
             commands::save_all();
             return;
         }
 
         // Find in Files: Ctrl+Shift+F
-        if e.ctrl() && e.shift() && e.keycode == b'F' as u32 {
+        if e.ctrl() && e.shift() && key == b'F' as u32 {
             commands::switch_sidebar_view(2);
             app().search_panel.search_field.focus();
             return;
         }
 
         // AI Assistant: Ctrl+Shift+A
-        if e.ctrl() && e.shift() && e.keycode == b'A' as u32 {
+        if e.ctrl() && e.shift() && key == b'A' as u32 {
             commands::switch_sidebar_view(5);
             return;
         }
@@ -102,7 +113,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
         }
 
         // Run: F5
-        if e.keycode == anyui::KEY_F5 {
+        if !e.shift() && e.keycode == anyui::KEY_F5 {
             commands::run();
             return;
         }
@@ -128,14 +139,18 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        if e.ctrl() && key == b'O' as u32 {
+            commands::open_folder();
+            return;
+        }
         // New File: Ctrl+N
-        if e.ctrl() && e.keycode == b'N' as u32 {
-            commands::new_file();
+        if e.ctrl() && key == b'N' as u32 {
+            commands::new_text_file();
             return;
         }
 
         // Close Tab: Ctrl+W
-        if e.ctrl() && e.keycode == b'W' as u32 {
+        if e.ctrl() && key == b'W' as u32 {
             let s = app();
             if s.file_mgr.count() > 0 {
                 commands::close_tab(s.file_mgr.active);
@@ -144,7 +159,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
         }
 
         // Toggle Terminal: Ctrl+` (backtick = 0x60)
-        if e.ctrl() && e.keycode == 0x60 {
+        if e.ctrl() && key == 0x60 {
             app().output.show_terminal();
             return;
         }
@@ -202,6 +217,14 @@ pub fn wire_activity_bar() {
 // ── Toolbar ────────────────────────────────────────────────────
 
 pub fn wire_toolbar(tb: &AppToolbar) {
+    tb.btn_split.on_click(|_| commands::toggle_editor_split());
+    tb.btn_commands
+        .on_click(|_| app().command_palette.show_commands());
+    tb.btn_output.on_click(|_| {
+        app().output.toggle();
+        app().fit_workspace();
+    });
+    tb.btn_inspector.on_click(|_| commands::toggle_inspector());
     tb.btn_new.on_click(|_| commands::new_file());
     tb.btn_open.on_click(|_| commands::open_folder());
     tb.btn_save.on_click(|_| commands::save());
@@ -267,10 +290,13 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         2 => commands::open_folder(),
         3 => commands::save(),
         4 => commands::save_all(),
-        5 => anyui::quit(),
+        5 => commands::quit(),
         6 => commands::show_new_project_dialog(),
         7 => commands::show_new_storyboard_dialog(),
-        10..=13 => {}
+        10 => commands::editor_cut(),
+        11 => commands::editor_copy(),
+        12 => commands::editor_paste(),
+        13 => commands::editor_select_all(),
         14 => commands::switch_sidebar_view(2),
         15 => commands::show_new_ui_form_dialog(),
         20 => commands::switch_sidebar_view(0),
@@ -884,13 +910,16 @@ pub fn wire_editor() {
 pub fn wire_editor_text_changed(editor_index: usize) {
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(editor_index) {
+        // Tab indices shift as other tabs close. Resolve the widget at dispatch
+        // time so edits always mark (and auto-save) the corresponding file.
+        let editor_id = anyui::Widget::id(editor);
         editor.on_key_down(move |e| {
-            if editor_index != app().file_mgr.active {
+            if app().editor_view.index_of(editor_id) != Some(app().file_mgr.active) {
                 return;
             }
             if e.ctrl() && e.keycode == anyui::KEY_SPACE {
                 commands::show_completion_list();
-            } else if e.ctrl() && e.keycode == b'M' as u32 {
+            } else if e.ctrl() && matches!(e.char_code, 0x4d | 0x6d) {
                 commands::fold_block_at_cursor();
             } else if e.keycode == anyui::KEY_F12 {
                 commands::go_to_definition_at_cursor();
@@ -899,17 +928,25 @@ pub fn wire_editor_text_changed(editor_index: usize) {
             }
         });
         editor.on_mouse_enter(move |_| {
-            if editor_index == app().file_mgr.active {
+            if app().editor_view.index_of(editor_id) == Some(app().file_mgr.active) {
                 commands::update_editor_hover();
             }
         });
         editor.on_text_changed(move |_| {
             let s = app();
+            let Some(editor_index) = s.editor_view.index_of(editor_id) else {
+                return;
+            };
+            let Some(file) = s.file_mgr.files.get(editor_index) else {
+                return;
+            };
+            let first_edit = !file.modified;
             s.file_mgr.mark_modified(editor_index);
-            s.editor_view
-                .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
-            if editor_index == s.file_mgr.active {
-                commands::update_status();
+            if first_edit {
+                s.editor_view
+                    .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+            }
+            if editor_index == s.file_mgr.active && s.activity_bar.shows_outline() {
                 commands::refresh_symbols();
             }
             if s.config.auto_save {
@@ -920,31 +957,6 @@ pub fn wire_editor_text_changed(editor_index: usize) {
             commands::maybe_show_auto_completion(editor_index);
         });
     }
-}
-
-// ── Welcome tab ────────────────────────────────────────────────
-
-pub fn wire_welcome_tab() {
-    app()
-        .welcome
-        .btn_new_project
-        .on_click(|_| commands::show_new_project_dialog());
-    app()
-        .welcome
-        .btn_new_file
-        .on_click(|_| commands::new_file());
-    app()
-        .welcome
-        .btn_open_folder
-        .on_click(|_| commands::open_folder());
-    app()
-        .welcome
-        .btn_open_recent
-        .on_click(|_| commands::show_recent_projects());
-    app()
-        .welcome
-        .btn_ai_setup
-        .on_click(|_| commands::ai_settings());
 }
 
 // ── Command palette ────────────────────────────────────────────
@@ -1005,6 +1017,7 @@ pub fn wire_command_palette() {
 fn execute_palette_command(cmd_id: u32) {
     match cmd_id {
         100 => commands::new_file(),
+        99 => commands::new_text_file(),
         101 => commands::open_folder(),
         108 => commands::show_new_project_dialog(),
         109 => commands::show_new_storyboard_dialog(),
@@ -1078,6 +1091,14 @@ pub fn wire_terminal() {
         let len = s.output.terminal_input.get_text(&mut buf);
         if len > 0 {
             if let Ok(cmd) = core::str::from_utf8(&buf[..len as usize]) {
+                if s.output.shell_tid == 0 {
+                    let root = s
+                        .current_project
+                        .as_ref()
+                        .map(|p| p.root.as_str())
+                        .unwrap_or("/Users/Shared");
+                    s.output.start_shell(root);
+                }
                 s.output.send_to_shell(cmd);
             }
         }

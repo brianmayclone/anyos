@@ -14,6 +14,8 @@ anyos_std::entry!(main);
 mod config;
 mod events;
 mod framebuffer;
+mod motion;
+mod raster;
 mod render;
 mod settings;
 mod theme;
@@ -63,32 +65,15 @@ const TIMER_IDLE_MS: u32 = 200; // 5 Hz for idle polling
 const MAG_ANIM_MS: u32 = 150;
 /// Duration of dock slide animation for auto-hide.
 const AUTO_HIDE_ANIM_MS: u32 = 180;
-/// Edge trigger band kept active when auto-hide is enabled.
-const AUTO_HIDE_TRIGGER_PX: u32 = 18;
-/// Total size of the invisible edge trigger window.
-const AUTO_HIDE_TRIGGER_BAND_PX: u32 = 28;
-/// How long the dock stays visible after the mouse leaves it.
-const AUTO_HIDE_HIDE_DELAY_MS: u32 = 2500;
-/// How long stale dock hover is tolerated after a missed MouseLeave event.
-const HOVER_STALE_TIMEOUT_MS: u32 = 3000;
+/// Only the edge needs to receive pointer events while the dock is off-screen.
+const AUTO_HIDE_TRIGGER_BAND_PX: u32 = 2;
+const AUTO_HIDE_HIDE_DELAY_MS: u32 = 450;
 
 /// Extra width for vertical dock windows (tooltip display area).
 const TOOLTIP_EXTRA_W: u32 = 200;
 
 fn unscale_cursor_coord(v: i32) -> i32 {
-    let scale = anyui::theme::get_scale_factor().max(1) as i32;
-    if v >= 0 {
-        (v * 100 + scale / 2) / scale
-    } else {
-        -((-v * 100 + scale / 2) / scale)
-    }
-}
-
-fn hover_stale_timeout_ticks() -> u32 {
-    anyos_std::sys::tick_hz()
-        .max(1)
-        .saturating_mul(HOVER_STALE_TIMEOUT_MS)
-        / 1000
+    anyui::dpi::pixel(v, anyui::theme::get_scale_factor())
 }
 
 struct DockApp {
@@ -153,7 +138,7 @@ struct DockApp {
     trigger_visible: bool,
     screen_mouse_x: i32,
     screen_mouse_y: i32,
-    last_cursor_in_dock_window: u32,
+    pointer_moved: bool,
 }
 
 anyos_std::global_app_state!(DockApp);
@@ -171,11 +156,11 @@ fn dock_window_rect(geom: &DockGeometry, screen_w: u32, screen_h: u32) -> (i32, 
     }
 }
 
-fn dock_hidden_pos(geom: &DockGeometry, screen_w: u32, screen_h: u32, ww: u32, wh: u32) -> (i32, i32) {
+fn dock_hidden_pos(geom: &DockGeometry, screen_w: u32, screen_h: u32, ww: u32) -> (i32, i32) {
     match geom.position {
-        POS_LEFT => (-(ww as i32) + AUTO_HIDE_TRIGGER_PX as i32, 0),
-        POS_BOTTOM => (0, screen_h as i32 - AUTO_HIDE_TRIGGER_PX as i32),
-        _ => (screen_w as i32 - AUTO_HIDE_TRIGGER_PX as i32, 0),
+        POS_LEFT => (-(ww as i32), 0),
+        POS_BOTTOM => (0, screen_h as i32),
+        _ => (screen_w as i32, 0),
     }
 }
 
@@ -186,7 +171,7 @@ fn dock_window_rect_for_progress(
     progress: i32,
 ) -> (i32, i32, u32, u32) {
     let (shown_x, shown_y, ww, wh) = dock_window_rect(geom, screen_w, screen_h);
-    let (hidden_x, hidden_y) = dock_hidden_pos(geom, screen_w, screen_h, ww, wh);
+    let (hidden_x, hidden_y) = dock_hidden_pos(geom, screen_w, screen_h, ww);
     let p = progress.clamp(0, 1000);
     let x = hidden_x + (shown_x - hidden_x) * p / 1000;
     let y = hidden_y + (shown_y - hidden_y) * p / 1000;
@@ -214,7 +199,7 @@ fn trigger_window_rect(geom: &DockGeometry, screen_w: u32, screen_h: u32) -> (i3
 fn desired_slide_target() -> i32 {
     let a = app();
     let now = anyos_std::sys::uptime();
-    let hold_open = a.hold_open_until != 0 && now <= a.hold_open_until;
+    let hold_open = a.hold_open_until != 0 && (a.hold_open_until.wrapping_sub(now) as i32) > 0;
     if !a.settings.auto_hide
         || a.drag_active
         || a.drag_mouse_down
@@ -272,8 +257,6 @@ fn update_trigger_window() {
             a.trigger_canvas.set_size(tw, th);
             a.trigger_win.move_to(tx, ty);
             a.trigger_visible = true;
-        } else {
-            a.trigger_win.move_to(tx, ty);
         }
     } else if a.trigger_visible {
         a.trigger_win.move_to(-10000, -10000);
@@ -346,19 +329,12 @@ fn thread_name_for_tid(tid: u32) -> Option<String> {
 
 fn update_auto_hide_hot_from_cursor() {
     let a = app();
-    let (dx, dy, dw, dh) = dock_window_rect_for_progress(
-        geometry(),
-        a.screen_width,
-        a.screen_height,
-        a.slide_progress,
+    let (tx, ty, tw, th) = trigger_window_rect(geometry(), a.screen_width, a.screen_height);
+    // Keep the edge active as the trigger window moves out of the way.
+    let trigger_hot = point_in_rect(a.screen_mouse_x, a.screen_mouse_y, tx, ty, tw, th);
+    let dock_hot = a.slide_progress > 0 && mouse_in_dock_zone(
+        a.screen_mouse_x - a.win_x, a.screen_mouse_y - a.win_y,
     );
-    let dock_hot = point_in_rect(a.screen_mouse_x, a.screen_mouse_y, dx, dy, dw, dh);
-    let trigger_hot = if a.trigger_visible {
-        let (tx, ty, tw, th) = trigger_window_rect(geometry(), a.screen_width, a.screen_height);
-        point_in_rect(a.screen_mouse_x, a.screen_mouse_y, tx, ty, tw, th)
-    } else {
-        false
-    };
 
     if dock_hot != a.auto_hide_hot {
         a.auto_hide_hot = dock_hot;
@@ -380,29 +356,38 @@ fn update_auto_hide_hot_from_cursor() {
 
 fn poll_compositor_cursor() {
     let a = app();
-    let request = [CMD_GET_CURSOR_POS, a.compositor_sub, a.compositor_reply_chan, 0, 0];
-    anyos_std::ipc::evt_chan_emit(a.compositor_chan, &request);
+    // Drain replies before requesting a fresh sample. A local move is newer.
 
     let mut buf = [0u32; 5];
     while anyos_std::ipc::evt_chan_poll(a.compositor_reply_chan, a.compositor_sub, &mut buf) {
-        if buf[0] == EVT_CURSOR_POS {
+        if buf[0] == EVT_CURSOR_POS && !a.pointer_moved {
             let a = app();
             a.screen_mouse_x = unscale_cursor_coord(buf[1] as i32);
             a.screen_mouse_y = unscale_cursor_coord(buf[2] as i32);
         }
     }
+    a.pointer_moved = false;
+    let request = [CMD_GET_CURSOR_POS, a.compositor_sub, a.compositor_reply_chan, 0, 0];
+    anyos_std::ipc::evt_chan_emit(a.compositor_chan, &request);
 }
 
-/// Check if the mouse cursor (in local/canvas coordinates) is within the dock zone.
-fn mouse_in_dock_zone(lx: i32, ly: i32, fb_w: u32) -> bool {
-    let geom = geometry();
-    match geom.position {
-        POS_BOTTOM => ly >= (geom.margin as i32 - 8),
-        // Left: pill flush at x=0, zone extends pill_w + 8px into the window
-        POS_LEFT => lx <= (geom.dock_height as i32 + EDGE_GAP + 8),
-        // Right: pill flush at right edge of framebuffer
-        _ => lx >= (fb_w as i32 - geom.dock_height as i32 - EDGE_GAP - 8),
+/// Do not treat the transparent margins and tooltip area as a giant hit target.
+fn mouse_in_dock_zone(lx: i32, ly: i32) -> bool {
+    let a = app();
+    let g = geometry();
+    if !point_in_rect(lx, ly, 0, 0, a.fb.width, a.fb.height) || a.items.is_empty() {
+        return false;
     }
+    let (axis, length, depth) = match g.position {
+        POS_BOTTOM => (lx, a.fb.width, a.fb.height as i32 - ly),
+        POS_LEFT => (ly, a.fb.height, lx),
+        _ => (ly, a.fb.height, a.fb.width as i32 - lx),
+    };
+    let n = a.items.len() as u32;
+    let extension = a.settings.mag_size.saturating_sub(g.icon_size) * a.mag_progress as u32 / 1000;
+    let span = n * (g.icon_size + g.icon_spacing) - g.icon_spacing + 2 * g.h_padding;
+    depth <= (g.dock_height + extension) as i32 + EDGE_GAP + 3
+        && (axis * 2 - length as i32).unsigned_abs() <= span + 3 * extension
 }
 
 /// Returns true when the dock needs the fast 16ms timer.
@@ -449,7 +434,7 @@ fn main() {
     }
 
     // Load settings and initialize geometry
-    let dock_settings = settings::load_dock_settings();
+    let dock_settings = settings::load_dock_settings("dock");
     set_geometry(DockGeometry::from_settings(&dock_settings));
 
     let initial_slide = if dock_settings.auto_hide { 0 } else { 1000 };
@@ -510,7 +495,7 @@ fn main() {
         load_icons_hires(&mut items, dock_settings.mag_size);
     }
 
-    let fb = Framebuffer::new(ww, wh);
+    let fb = Framebuffer::new(&canvas, ww, wh);
     let has_gpu = anyos_std::ui::window::gpu_has_accel();
 
     unsafe {
@@ -567,7 +552,7 @@ fn main() {
             trigger_visible: initial_trigger_visible,
             screen_mouse_x: 0,
             screen_mouse_y: 0,
-            last_cursor_in_dock_window: anyos_std::sys::uptime(),
+            pointer_moved: false,
         });
     }
 
@@ -583,94 +568,45 @@ fn main() {
             mag_progress: 0,
             settings: &a.settings,
             kb_focus: a.kb_focus,
+            pressed: a.drag_mouse_down,
         };
         render_dock(&mut a.fb, &a.items, a.screen_width, a.screen_height, &rs);
         a.canvas.copy_pixels_from(&a.fb.pixels);
         a.needs_redraw = false;
     }
 
-    // Mouse move — immediate magnification render for smooth swiping
+    // A resize can also be the result of a live DPI change.
+    app().win.on_resize(|_| refresh_display_geometry());
+
+    // Coalesce bursts of motion into one frame. Do not rely on canvas.get_mouse()
+    // after leaving an alpha-tested window, where local coordinates can be stale.
     app().canvas.on_mouse_move(|mx, my| {
         let a = app();
-        a.last_cursor_in_dock_window = anyos_std::sys::uptime();
-        // Mouse movement exits keyboard navigation mode
-        if a.kb_focus {
-            a.kb_focus = false;
-            a.needs_redraw = true;
-        }
-        // Only do immediate render when magnification is active
-        if !a.settings.magnification || a.mag_progress <= 0 || a.drag_active {
-            return;
-        }
-        let mouse_along = match geometry().position {
-            POS_BOTTOM => mx,
-            _ => my,
-        };
-
-        // Update hover
-        let new_hover = dock_hit_test(
-            mx, my, a.screen_width, a.screen_height,
-            &a.items, &a.settings, mouse_along, a.mag_progress,
-        );
-        if new_hover != a.hovered_idx {
-            a.hovered_idx = new_hover;
-            update_context_menu();
-        }
-
-        // Immediate render — no waiting for next timer tick
-        let now = anyos_std::sys::uptime();
-        let rs = RenderState {
-            hover_idx: a.hovered_idx,
-            bounce_items: &a.bounce_items,
-            now,
-            drag: None,
-            mouse_along,
-            mag_progress: a.mag_progress,
-            settings: &a.settings,
-            kb_focus: a.kb_focus,
-        };
-        render_dock(&mut a.fb, &a.items, a.screen_width, a.screen_height, &rs);
-        a.canvas.copy_pixels_from(&a.fb.pixels);
-        a.needs_redraw = false;
+        a.screen_mouse_x = a.win_x + mx;
+        a.screen_mouse_y = a.win_y + my;
+        a.pointer_moved = true;
+        a.kb_focus = false;
+        a.needs_redraw |= a.mag_progress > 0;
+        ensure_fast_timer();
     });
 
     app().canvas.on_mouse_enter(|_| {
-        let a = app();
-        a.last_cursor_in_dock_window = anyos_std::sys::uptime();
-        a.auto_hide_hot = true;
-        a.trigger_hot = false;
-        a.hold_open_until = 0;
         ensure_slide_target(true);
         ensure_fast_timer();
     });
 
     app().canvas.on_mouse_leave(|_| {
         let a = app();
-        let now = anyos_std::sys::uptime();
-        a.last_cursor_in_dock_window = now.wrapping_sub(hover_stale_timeout_ticks().max(1));
-        a.hovered_idx = None;
-        a.mouse_in_dock = false;
-        a.mag_start_val = a.mag_progress;
-        a.mag_target = 0;
-        a.mag_start_time = now;
-        a.auto_hide_hot = false;
+        a.screen_mouse_x = -1;
+        a.screen_mouse_y = -1;
+        a.pointer_moved = true;
         start_hide_delay();
-        ensure_slide_target(desired_slide_target() != 0);
-        a.needs_redraw = true;
         ensure_fast_timer();
     });
 
     app().trigger_canvas.on_mouse_enter(|_| {
-        let a = app();
-        a.trigger_hot = true;
-        a.hold_open_until = 0;
-        ensure_fast_timer();
-    });
-
-    app().trigger_canvas.on_mouse_leave(|_| {
-        let a = app();
-        a.trigger_hot = false;
         start_hide_delay();
+        ensure_slide_target(true);
         ensure_fast_timer();
     });
 
@@ -688,6 +624,10 @@ fn main() {
                 &a.items, &a.settings, mouse_along, a.mag_progress,
             ) {
                 a.drag_mouse_down = true;
+                a.needs_redraw = true;
+                a.screen_mouse_x = a.win_x + x;
+                a.screen_mouse_y = a.win_y + y;
+                a.pointer_moved = true;
                 a.drag_start_x = x;
                 a.drag_start_y = y;
                 a.drag_idx = idx;
@@ -714,6 +654,17 @@ fn main() {
     // Keyboard navigation — activated when dock window receives focus (e.g. via Tab from desktop)
     app().win.on_key_down(|e| {
         handle_dock_key(e.keycode);
+    });
+
+    app().win.on_blur(|_| {
+        let a = app();
+        if a.kb_focus {
+            a.kb_focus = false;
+            a.hovered_idx = None;
+            a.needs_redraw = true;
+            start_hide_delay();
+            ensure_fast_timer();
+        }
     });
 
     // Window lifecycle: add transient items only when a window is actually opened
@@ -757,30 +708,16 @@ fn tick() {
     poll_compositor_cursor();
     update_auto_hide_hot_from_cursor();
 
-    // Check hover via the compositor cursor position.  `canvas.get_mouse()`
-    // can be stale if a rapid exit skips MouseLeave, so this timer tick acts
-    // as a watchdog and collapses magnification/tooltip state when the global
-    // cursor is no longer over the dock window.
-    let cursor_in_window = point_in_rect(
-        a.screen_mouse_x,
-        a.screen_mouse_y,
-        a.win_x,
-        a.win_y,
-        a.fb.width,
-        a.fb.height,
-    );
-    if cursor_in_window {
-        a.last_cursor_in_dock_window = now;
-    }
-    let cursor_recently_in_window = cursor_in_window
-        || now.wrapping_sub(a.last_cursor_in_dock_window) < hover_stale_timeout_ticks();
-    let (mx, my, _) = a.canvas.get_mouse();
+    let (mx, my) = (a.screen_mouse_x - a.win_x, a.screen_mouse_y - a.win_y);
     let mouse_along = match geometry().position {
         POS_BOTTOM => mx,
         _ => my,
     };
 
-    let new_hover = if a.drag_active || !cursor_recently_in_window {
+    let new_hover = if a.kb_focus {
+        a.kb_selected = a.kb_selected.min(a.items.len().saturating_sub(1));
+        (!a.items.is_empty()).then_some(a.kb_selected)
+    } else if a.drag_active || !a.auto_hide_hot {
         None // Suppress hover tooltip during drag
     } else {
         dock_hit_test(
@@ -800,8 +737,8 @@ fn tick() {
     let in_zone = !a.items.is_empty()
         && a.settings.magnification
         && !a.drag_active
-        && cursor_recently_in_window
-        && mouse_in_dock_zone(mx, my, a.fb.width);
+        && !a.kb_focus
+        && a.auto_hide_hot;
 
     if in_zone != a.mouse_in_dock {
         a.mouse_in_dock = in_zone;
@@ -823,14 +760,7 @@ fn tick() {
     }
     if a.slide_progress != a.slide_target {
         let elapsed_ms = now.wrapping_sub(a.slide_start_time) * 1000 / hz;
-        if elapsed_ms >= AUTO_HIDE_ANIM_MS {
-            a.slide_progress = a.slide_target;
-        } else {
-            let t = (elapsed_ms * 1000 / AUTO_HIDE_ANIM_MS) as i32;
-            let eased = t * (2000 - t) / 1000;
-            let diff = a.slide_target - a.slide_start_val;
-            a.slide_progress = a.slide_start_val + diff * eased / 1000;
-        }
+        a.slide_progress = motion::ease(a.slide_start_val, a.slide_target, elapsed_ms, AUTO_HIDE_ANIM_MS);
         apply_window_position(a.slide_progress);
     }
     update_trigger_window();
@@ -838,20 +768,9 @@ fn tick() {
     // Animate magnification progress
     if a.mag_progress != a.mag_target {
         let elapsed_ms = now.wrapping_sub(a.mag_start_time) * 1000 / hz;
-        if elapsed_ms >= MAG_ANIM_MS {
-            a.mag_progress = a.mag_target;
-        } else {
-            let t = (elapsed_ms * 1000 / MAG_ANIM_MS) as i32;
-            // EaseOut: t * (2 - t)
-            let eased = t * (2000 - t) / 1000;
-            let diff = a.mag_target - a.mag_start_val;
-            a.mag_progress = a.mag_start_val + diff * eased / 1000;
-        }
+        a.mag_progress = motion::ease(a.mag_start_val, a.mag_target, elapsed_ms, MAG_ANIM_MS);
         a.needs_redraw = true;
     }
-
-    // Mouse movement is already drawn synchronously in on_mouse_move.
-    // A stationary pointer needs no new frame after the animation settles.
 
     // Check drag activation (button held, moved > 5px along dock axis)
     if a.drag_mouse_down && !a.drag_active {
@@ -925,6 +844,7 @@ fn tick() {
             mag_progress: a.mag_progress,
             settings: &a.settings,
             kb_focus: a.kb_focus,
+            pressed: a.drag_mouse_down,
         };
         render_dock(&mut a.fb, &a.items, a.screen_width, a.screen_height, &rs);
         a.canvas.copy_pixels_from(&a.fb.pixels);
@@ -1346,14 +1266,19 @@ fn poll_dock_channel() {
     let chan = a.dock_chan;
     let sub = a.dock_sub;
 
+    // A slider can send many changes in one idle tick. Read only the
+    // latest stored values and decode icons once per frame.
     let mut buf = [0u32; 5];
+    let (mut items_changed, mut settings_changed) = (false, false);
     while anyos_std::ipc::evt_chan_poll(chan, sub, &mut buf) {
         match buf[0] {
-            1 => reload_dock_items(),
-            2 => reload_settings(),
+            1 => items_changed = true,
+            2 => settings_changed = true,
             _ => {}
         }
     }
+    if settings_changed { reload_settings(); }
+    if items_changed { reload_dock_items(); }
 }
 
 /// Reload dock config and merge new items into the current list.
@@ -1399,7 +1324,7 @@ fn reload_dock_items() {
 
 /// Reload dock settings from config file and apply changes.
 fn reload_settings() {
-    let new_settings = settings::load_dock_settings();
+    let new_settings = settings::load_dock_settings("dock");
     let a = app();
 
     let size_changed = new_settings.icon_size != a.settings.icon_size;
@@ -1427,26 +1352,31 @@ fn reload_settings() {
     }
 
     // Reposition/resize window if geometry changed
-    if size_changed || position_changed {
-        // Move off-screen first so the compositor marks the OLD area as dirty
-        a.win.move_to(-10000, -10000);
+    if size_changed || position_changed || mag_changed || mag_size_changed {
+        a.win_x = i32::MIN;
+        a.win_y = i32::MIN;
+        a.mag_progress = 0;
+        a.mag_target = 0;
+        a.mouse_in_dock = false;
+        a.hovered_idx = None;
 
         let (_, _, ww, wh) = dock_window_rect(geometry(), a.screen_width, a.screen_height);
-        a.fb = Framebuffer::new(ww, wh);
         a.win.resize(ww, wh);
         a.canvas.set_size(ww, wh);
+        a.fb = Framebuffer::new(&a.canvas, ww, wh);
         a.bounce_items.clear();
     }
 
-    let desired_target = if a.settings.auto_hide { 0 } else { 1000 };
+    apply_window_position(a.slide_progress);
     a.auto_hide_hot = false;
     a.trigger_hot = false;
     a.hold_open_until = 0;
-    a.slide_start_val = a.slide_progress;
-    a.slide_target = desired_target;
-    a.slide_progress = desired_target;
-    a.slide_start_time = anyos_std::sys::uptime();
-    apply_window_position(a.slide_progress);
+    if a.trigger_visible {
+        a.trigger_win.move_to(-10000, -10000);
+        a.trigger_visible = false;
+    }
+    update_auto_hide_hot_from_cursor();
+    ensure_slide_target(desired_slide_target() != 0);
     update_trigger_window();
 
     a.needs_redraw = true;
@@ -1463,11 +1393,17 @@ fn refresh_display_geometry() {
     }
     a.screen_width = screen_w;
     a.screen_height = screen_h;
-    a.scale_factor = scale;
+    if a.scale_factor != scale {
+        a.scale_factor = scale;
+        load_icons(&mut a.items, a.settings.icon_size);
+        if a.settings.magnification {
+            load_icons_hires(&mut a.items, a.settings.mag_size);
+        }
+    }
     let (x, y, w, h) = dock_window_rect_for_progress(geometry(), screen_w, screen_h, a.slide_progress);
-    a.fb = Framebuffer::new(w, h);
     a.win.resize(w, h);
     a.canvas.set_size(w, h);
+    a.fb = Framebuffer::new(&a.canvas, w, h);
     // A logical coordinate can stay unchanged while its device position moves.
     a.win.move_to(x, y);
     a.win_x = x;
@@ -1475,10 +1411,10 @@ fn refresh_display_geometry() {
     a.bounce_items.clear();
     a.hovered_idx = None;
     a.needs_redraw = true;
+    announce_work_area(&a.settings);
     if a.trigger_visible {
-        let (_, _, w, h) = trigger_window_rect(geometry(), screen_w, screen_h);
-        a.trigger_win.resize(w, h);
-        a.trigger_canvas.set_size(w, h);
+        a.trigger_win.move_to(-10000, -10000);
+        a.trigger_visible = false;
     }
     update_trigger_window();
 }

@@ -7,6 +7,7 @@ use anyos_std::{net, process, sys};
 use libanyui_client as ui;
 use liblxecore::{config::LxeConfig, daemon};
 
+mod virpipe;
 mod x11;
 anyos_std::entry!(main);
 
@@ -43,9 +44,12 @@ fn accept(listener: &Socket, client: u32) -> Result<Socket, &'static str> {
 }
 
 fn launch(args: &str) -> Result<(), &'static str> {
-    let (render, args) = match args.strip_prefix("--indirect ") {
-        Some(program) => ("LIBGL_ALWAYS_INDIRECT=1 ", program.trim_start()),
-        None => ("", args),
+    let (render, args, direct) = if let Some(program) = args.strip_prefix("--virgl ") {
+        ("GALLIUM_DRIVER=virpipe ", program.trim_start(), true)
+    } else if let Some(program) = args.strip_prefix("--indirect ") {
+        ("LIBGL_ALWAYS_INDIRECT=1 ", program.trim_start(), false)
+    } else {
+        ("", args, false)
     };
     if !args.starts_with('/') || !ui::init() {
         return Err("expected an absolute Linux path and a running desktop");
@@ -57,6 +61,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
     if cmd.len() > 255 {
         return Err("argument list too long");
     }
+    let mesa = direct.then(virpipe::Server::new).transpose()?;
     let listener = net::tcp_listen((6000 + display) as u16, 8);
     if listener == u32::MAX {
         return Err("display unavailable");
@@ -68,7 +73,7 @@ fn launch(args: &str) -> Result<(), &'static str> {
         return Err("cannot launch /usr/bin/env, run lxe init first");
     }
     let _ = daemon::track_process(tid);
-    let result = accept(&listener, tid).and_then(|socket| x11::serve(listener, socket));
+    let result = accept(&listener, tid).and_then(|socket| x11::serve(listener, socket, mesa));
     let code = if result.is_err() && process::try_waitpid(tid) != process::STILL_RUNNING {
         u32::MAX
     } else {

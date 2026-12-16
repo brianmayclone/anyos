@@ -112,7 +112,8 @@ fn build_profile_card(panel: &ui::View, profile: u32) {
     let row = layout::build_setting_row(&card, i18n::t("Energy Profile"), true);
 
     let dd = ui::DropDown::new(PROFILE_ITEMS);
-    dd.set_position(250, 8);
+    dd.set_dock(ui::DOCK_FILL);
+    dd.set_margin(196, 8, 0, 8);
     dd.set_size(220, 28);
     dd.set_selected_index(profile);
     dd.on_selection_changed(|e| {
@@ -129,7 +130,8 @@ fn build_scheduler_card(panel: &ui::View) {
     let placement_row = layout::build_setting_row(&card, i18n::t("Task Placement"), true);
     let placement = read_placement();
     let dd = ui::DropDown::new(PLACEMENT_ITEMS);
-    dd.set_position(250, 8);
+    dd.set_dock(ui::DOCK_FILL);
+    dd.set_margin(196, 8, 0, 8);
     dd.set_size(220, 28);
     dd.set_selected_index(placement);
     dd.on_selection_changed(|e| {
@@ -143,7 +145,8 @@ fn build_scheduler_card(panel: &ui::View) {
     let bias_row = layout::build_setting_row(&card, i18n::t("Efficiency Bias"), false);
     let bias = read_efficiency_bias();
     let val = ui::Label::new(&format!("{}%", bias));
-    val.set_position(250, 12);
+    val.set_dock(ui::DOCK_RIGHT);
+    val.set_margin(12, 12, 0, 12);
     val.set_size(60, 20);
     val.set_text_color(layout::text_dim());
     val.set_font_size(13);
@@ -151,7 +154,8 @@ fn build_scheduler_card(panel: &ui::View) {
     let val_id = val.id();
 
     let slider = ui::Slider::new(bias);
-    slider.set_position(320, 10);
+    slider.set_dock(ui::DOCK_FILL);
+    slider.set_margin(196, 10, 0, 10);
     slider.set_size(150, 24);
     slider.on_value_changed(move |e| {
         let value = e.value.min(100);

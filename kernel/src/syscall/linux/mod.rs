@@ -37,7 +37,7 @@ use socket::*;
 pub(crate) use event::{event_decref, event_incref};
 pub(crate) use process::futex_wake_addr;
 pub(crate) use shared_mmap::writeback_on_exit as shared_mmap_writeback_on_exit;
-pub(crate) use socket::{socket_decref, socket_incref, Rights};
+pub(crate) use socket::{native_unix, socket_decref, socket_incref, Rights};
 
 pub(crate) fn set_trace_enabled(enabled: bool) {
     trace::set_enabled(enabled);

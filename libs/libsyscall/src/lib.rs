@@ -821,6 +821,13 @@ pub fn gpu_3d_hw_version() -> u32 {
     syscall1(SYS_GPU_3D_QUERY, 1) as u32
 }
 
+/// Read the fixed-size VIRGL capset 1 from an active virtio GPU.
+pub fn gpu_3d_virgl_caps() -> Option<[u32; 77]> {
+    let mut caps = [0u32; 77];
+    let size = core::mem::size_of_val(&caps) as u64;
+    (syscall3(SYS_GPU_3D_QUERY, 3, caps.as_mut_ptr() as u64, size) == size).then_some(caps)
+}
+
 /// Submit raw SVGA3D command words to the GPU. Returns 0 on success.
 pub fn gpu_3d_submit(words: &[u32]) -> u32 {
     if words.is_empty() {
@@ -875,6 +882,11 @@ pub fn gpu_3d_resource_create(target: u32, format: u32, bind: u32, width: u32, h
         width as u64,
         height as u64,
     ) as u32
+}
+
+/// Create a VirGL resource including layers, mip levels and samples.
+pub fn gpu_3d_resource_create_ext(desc: &[u32; 9]) -> u32 {
+    syscall2(SYS_GPU_3D_RESOURCE_CREATE_EXT, desc.as_ptr() as u64, 36) as u32
 }
 
 /// Destroy a virgl 3D resource. Returns 0 on success, u32::MAX on failure.

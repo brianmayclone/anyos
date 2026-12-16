@@ -70,19 +70,12 @@ pub struct AppState {
     pub split_visible: bool,
     pub panel_ids: [u32; 7],
 
-    // Toolbar and global action IDs
-    pub toolbar_save_id: u32,
-    pub toolbar_save_all_id: u32,
-    pub toolbar_build_id: u32,
-    pub toolbar_run_config_button_id: u32,
-    pub toolbar_run_id: u32,
-    pub toolbar_debug_id: u32,
-    pub toolbar_debug_continue_id: u32,
-    pub toolbar_debug_pause_id: u32,
-    pub toolbar_debug_step_id: u32,
-    pub toolbar_stop_id: u32,
-    pub run_config_dropdown_id: u32,
-    pub debug_profile_dropdown_id: u32,
+    pub restoring_session: bool,
+    pub toolbar: crate::ui::toolbar::AppToolbar,
+    pub window: u32,
+    pub workbench_split: anyui::SplitView,
+    pub sidebar_split: anyui::SplitView,
+    pub tools: anyui::ScrollView,
 
     // Designer interaction state
     pub selected_designer_file: String,
@@ -117,4 +110,33 @@ pub struct DesignerHistoryEntry {
     pub after: designer::DesignerDocument,
     pub selected_before: String,
     pub selected_after: String,
+}
+
+impl AppState {
+    pub fn fit_workspace(&self) {
+        let (w, h) = anyui::Control::from_id(self.window).get_size();
+        let editing = self.file_mgr.count() > 0;
+        self.status.fit(w, editing);
+        if !editing {
+            self.welcome
+                .fit(h.saturating_sub(72) * self.output.editor_ratio() / 100);
+        }
+        self.toolbar.fit(
+            w,
+            self.current_project.is_some(),
+            self.current_project
+                .as_ref()
+                .is_some_and(|p| p.project_type != crate::logic::project::ProjectType::Generic)
+                || !self.task_mgr.tasks.is_empty(),
+            self.build_process.is_some()
+                || self.debug_session.status != debug_session::DebugSessionStatus::Idle,
+        );
+        let inspect = self.config.inspector_visible;
+        let width = self.config.inspector_width.clamp(16, 45);
+        self.workbench_split
+            .set_split_ratio(if inspect { 100 - width } else { 100 });
+        self.workbench_split.set_resizable(inspect);
+        self.inspector_panel.panel.set_visible(inspect);
+        self.command_palette.fit(w, h);
+    }
 }

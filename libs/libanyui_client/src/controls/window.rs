@@ -18,6 +18,8 @@ pub const WIN_FLAG_NO_MINIMIZE: u32 = 0x10;
 pub const WIN_FLAG_NO_MAXIMIZE: u32 = 0x20;
 pub const WIN_FLAG_SHADOW: u32 = 0x40;
 pub const WIN_FLAG_ALPHA_HIT_TEST: u32 = 0x800;
+/// Leave keyboard focus on the active window until the user clicks this one.
+pub const WIN_FLAG_NO_ACTIVATE: u32 = 0x1000;
 
 impl Window {
     /// Wrap an existing top-level window control ID.

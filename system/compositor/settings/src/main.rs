@@ -1,7 +1,6 @@
 #![no_std]
 #![no_main]
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use libanyui_client as ui;
@@ -29,28 +28,18 @@ use types::*;
 
 anyos_std::entry!(main);
 
-/// Get the app's bundle directory (CWD).
-pub(crate) fn bundle_dir() -> String {
-    let mut buf = [0u8; 256];
-    let len = anyos_std::fs::getcwd(&mut buf);
-    if len != u32::MAX && len > 0 {
-        String::from(core::str::from_utf8(&buf[..len as usize]).unwrap_or("/"))
-    } else {
-        String::from("/")
-    }
-}
-
-/// Build the full path to a resource icon file.
-pub(crate) fn icon_path(filename: &str) -> String {
-    format!("{}/resources/icons/{}", bundle_dir(), filename)
-}
-
 // ── Global state ────────────────────────────────────────────────────────────
 
 struct AppState {
     pages: Vec<PageEntry>,
     sidebar_ids: Vec<u32>,
     sidebar_label_ids: Vec<u32>,
+    group_ids: Vec<(u32, &'static str)>,
+    title_area_id: u32,
+    search_id: u32,
+    empty_id: u32,
+    compact: bool,
+    screen: (u32, u32),
     active_idx: usize,
     content_scroll: ui::ScrollView,
     sidebar_scroll_id: u32,
@@ -72,31 +61,26 @@ fn main() {
 
     let pages = module_loader::builtin_pages();
 
-    let win = ui::Window::new(t("Settings"), -1, -1, 900, 600);
-
-    // ── SplitView (DOCK_FILL) ───────────────────────────────────────
-    let split = ui::SplitView::new();
-    split.set_dock(ui::DOCK_FILL);
-    split.set_orientation(ui::ORIENTATION_HORIZONTAL);
-    split.set_split_ratio(24);
-    split.set_min_split(18);
-    split.set_max_split(35);
-    win.add(&split);
+    let screen = ui::screen_size();
+    let (width, height) = preferred_size(screen);
+    let win = ui::Window::new(t("Settings"), -1, -1, width, height);
 
     // ── Left: Sidebar ───────────────────────────────────────────────
     let tc = ui::theme::colors();
     let sidebar_scroll = ui::ScrollView::new();
-    sidebar_scroll.set_dock(ui::DOCK_FILL);
+    sidebar_scroll.set_dock(ui::DOCK_LEFT);
+    sidebar_scroll.set_size(208, height);
     sidebar_scroll.set_color(tc.sidebar_bg);
 
     let sidebar_panel = ui::View::new();
-    sidebar_panel.set_dock(ui::DOCK_FILL);
+    sidebar_panel.set_dock(ui::DOCK_TOP);
+    sidebar_panel.set_auto_size(true);
     sidebar_panel.set_color(tc.sidebar_bg);
 
     // Title area
     let title_area = ui::View::new();
     title_area.set_dock(ui::DOCK_TOP);
-    title_area.set_size(220, 52);
+    title_area.set_size(208, 46);
 
     let title_lbl = ui::Label::new(t("Settings"));
     title_lbl.set_position(16, 16);
@@ -113,58 +97,51 @@ fn main() {
     search.set_size(188, 28);
     search.set_margin(16, 4, 16, 12);
     search.set_placeholder(t("Search settings"));
+    search.on_text_changed(|_| { filter_pages(); });
+    search.on_submit(|_| {
+        if let Some(idx) = filter_pages() {
+            switch_page(idx);
+        }
+    });
     sidebar_panel.add(&search);
 
     // Page items
     let mut sidebar_ids: Vec<u32> = Vec::new();
     let mut sidebar_label_ids: Vec<u32> = Vec::new();
-    let mut last_category = String::new();
+    let mut group_ids = Vec::new();
+    let mut last_group = "";
 
     for (i, page) in pages.iter().enumerate() {
-        if page.category != last_category {
-            if !last_category.is_empty() {
-                let spacer = ui::View::new();
-                spacer.set_dock(ui::DOCK_TOP);
-                spacer.set_size(220, 8);
-                sidebar_panel.add(&spacer);
-            }
-            if page.category != "System" {
-                let cat_label = ui::Label::new(&page.category);
-                cat_label.set_dock(ui::DOCK_TOP);
-                cat_label.set_size(220, 22);
-                cat_label.set_font_size(11);
-                cat_label.set_text_color(tc.text_disabled);
-                cat_label.set_margin(16, 4, 16, 2);
-                sidebar_panel.add(&cat_label);
-            }
-            last_category = page.category.clone();
+        if page.group != last_group {
+            let group = ui::Label::new(t(page.group));
+            group.set_dock(ui::DOCK_TOP);
+            group.set_size(208, 18);
+            group.set_font_size(11);
+            group.set_text_color(tc.text_secondary);
+            group.set_margin(18, 8, 8, 2);
+            sidebar_panel.add(&group);
+            group_ids.push((group.id(), page.group));
+            last_group = page.group;
         }
 
-        // Row container for icon + label
         let item = ui::View::new();
         item.set_dock(ui::DOCK_TOP);
-        item.set_size(220, 34);
-        item.set_margin(4, 1, 4, 1);
-        if i == 0 {
-            item.set_color(tc.selection);
-        }
+        item.set_size(208, 32);
+        item.set_margin(8, 1, 8, 1);
+        item.set_tooltip(&page.name);
+        if i == 0 { item.set_color(layout::selection()); }
 
-        // Icon (24x24, loaded from bundle resources)
-        if !page.icon.is_empty() {
-            let path = icon_path(&page.icon);
-            if let Some(icon) = ui::Icon::load(&path, 24) {
-                let iv = icon.into_image_view(24, 24);
-                iv.set_dock(ui::DOCK_LEFT);
-                iv.set_margin(12, 5, 4, 5);
-                item.add(&iv);
-            }
+        if let Some(icon) = layout::symbol(page.icon, 18) {
+            icon.set_dock(ui::DOCK_LEFT);
+            icon.set_margin(10, 7, 8, 7);
+            item.add(&icon);
         }
 
         // Label
         let lbl = ui::Label::new(&page.name);
         lbl.set_dock(ui::DOCK_FILL);
         lbl.set_font_size(13);
-        lbl.set_text_color(if i == 0 { tc.text } else { tc.text });
+        lbl.set_text_color(tc.text);
         lbl.set_padding(4, 8, 8, 8);
         item.add(&lbl);
 
@@ -174,15 +151,22 @@ fn main() {
         sidebar_panel.add(&item);
     }
 
+    let empty = ui::Label::new(t("No matching settings"));
+    empty.set_dock(ui::DOCK_TOP);
+    empty.set_size(180, 32);
+    empty.set_margin(16, 8, 8, 8);
+    empty.set_text_color(tc.text_secondary);
+    empty.set_visible(false);
+    sidebar_panel.add(&empty);
     sidebar_scroll.add(&sidebar_panel);
-    split.add(&sidebar_scroll);
+    win.add(&sidebar_scroll);
 
     // ── Right: Content ScrollView ───────────────────────────────────
     let content_scroll = ui::ScrollView::new();
     content_scroll.set_dock(ui::DOCK_FILL);
     content_scroll.set_color(tc.window_bg);
 
-    split.add(&content_scroll);
+    win.add(&content_scroll);
 
     // ── Initialize state ────────────────────────────────────────────
     unsafe {
@@ -190,6 +174,12 @@ fn main() {
             pages,
             sidebar_ids,
             sidebar_label_ids,
+            group_ids,
+            title_area_id: title_area.id(),
+            search_id: search.id(),
+            empty_id: empty.id(),
+            compact: false,
+            screen,
             active_idx: 0,
             content_scroll,
             sidebar_scroll_id: sidebar_scroll.id(),
@@ -199,6 +189,22 @@ fn main() {
         });
     }
 
+    resize_navigation(width);
+    win.on_resize(|_| {
+        let s = app();
+        let screen = ui::screen_size();
+        let mut width = ui::Control::from_id(s.win_id).get_size().0;
+        if s.screen != screen && screen.0 > 0 && screen.1 > 0 {
+            s.screen = screen;
+            let (w, h) = preferred_size(screen);
+            width = w;
+            let win = ui::Window::from_id(s.win_id);
+            win.resize(w, h);
+            win.move_to(((screen.0 - w) / 2) as i32, (screen.1.saturating_sub(h + 62) / 2).max(28) as i32);
+        }
+        resize_navigation(width);
+    });
+
     // ── Menu bar ─────────────────────────────────────────────────
     let mut mb = ui::MenuBarBuilder::new()
         .menu(t("File"))
@@ -207,7 +213,7 @@ fn main() {
     let menu_data = mb.build();
     let menu = ui::MenuBar::set(win.id(), menu_data);
     menu.on_item(|e| match e.item_id {
-        1 => ui::quit(),
+        1 => quit(),
         _ => {}
     });
 
@@ -217,15 +223,80 @@ fn main() {
     // ── Keyboard shortcuts ──────────────────────────────────────────
     win.on_key_down(|e| {
         if e.keycode == ui::KEY_ESCAPE {
-            ui::quit();
+            if search_text().is_empty() {
+                quit();
+            } else {
+                ui::Control::from_id(app().search_id).set_text("");
+                filter_pages();
+            }
         }
     });
 
     win.on_close(|_| {
-        ui::quit();
+        quit();
     });
 
     ui::run();
+}
+
+fn quit() {
+    page_update::shutdown();
+    page_display_multimon::rollback_pending();
+    ui::quit();
+}
+
+fn preferred_size(screen: (u32, u32)) -> (u32, u32) {
+    (screen.0.saturating_sub(24).clamp(1, 960), screen.1.saturating_sub(142).clamp(1, 680))
+}
+
+fn resize_navigation(width: u32) {
+    let compact = width < 820;
+    let s = app();
+    if compact == s.compact { return; }
+    s.compact = compact;
+    let sidebar = ui::Control::from_id(s.sidebar_scroll_id);
+    sidebar.set_size(if compact { 60 } else { 208 }, sidebar.get_size().1);
+    ui::Control::from_id(s.title_area_id).set_visible(!compact);
+    ui::Control::from_id(s.search_id).set_visible(!compact);
+    for &id in &s.sidebar_label_ids {
+        ui::Control::from_id(id).set_visible(!compact);
+    }
+    filter_pages();
+}
+
+fn search_text() -> String {
+    let mut text = [0u8; 128];
+    let len = ui::Control::from_id(app().search_id).get_text(&mut text) as usize;
+    core::str::from_utf8(&text[..len.min(text.len())]).unwrap_or("").trim().to_lowercase()
+}
+
+fn filter_pages() -> Option<usize> {
+    let query = search_text();
+    let s = app();
+    let unfiltered = query.is_empty() || s.compact;
+    for &(id, _) in &s.group_ids {
+        ui::Control::from_id(id).set_visible(unfiltered && !s.compact);
+    }
+    let mut first = None;
+    for (i, page) in s.pages.iter().enumerate() {
+        let visible = unfiltered || page.name.to_lowercase().contains(&query)
+            || page.keywords.contains(&query);
+        ui::Control::from_id(s.sidebar_ids[i]).set_visible(visible);
+        if visible && first.is_none() { first = Some(i); }
+    }
+    ui::Control::from_id(s.empty_id).set_visible(first.is_none());
+    ui::ScrollView::from_id(s.sidebar_scroll_id).set_scroll_offsets(0, 0);
+    first
+}
+
+pub(crate) fn open_page(id: BuiltinId) {
+    if let Some(idx) = app().pages.iter().position(|page| page.id == id) {
+        if !search_text().is_empty() {
+            ui::Control::from_id(app().search_id).set_text("");
+            filter_pages();
+        }
+        switch_page(idx);
+    }
 }
 
 // ── Sidebar click handler ───────────────────────────────────────────────────
@@ -252,17 +323,23 @@ fn switch_page(idx: usize) {
     }
     if idx < s.sidebar_ids.len() {
         let new_lbl = ui::Control::from_id(s.sidebar_ids[idx]);
-        new_lbl.set_color(tc.selection);
+        new_lbl.set_color(layout::selection());
         new_lbl.set_text_color(tc.text);
     }
 
     // Hide old panel
     if s.pages[old_idx].panel_id != 0 {
         let old_panel = ui::Control::from_id(s.pages[old_idx].panel_id);
-        old_panel.set_visible(false);
+        // Re-read hardware, network and usage data on each visit.
+        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Network) {
+            old_panel.remove();
+            s.pages[old_idx].panel_id = 0;
+        } else {
+            old_panel.set_visible(false);
+        }
     }
 
-    // Show/build new panel
+    s.content_scroll.set_scroll_offsets(0, 0);
     build_page(idx);
 }
 
@@ -294,6 +371,9 @@ fn build_page(idx: usize) {
         BuiltinId::Network => page_network::build(scroll),
         BuiltinId::Update => page_update::build(scroll),
     };
+    // Leave room for ScrollView's vertical bar so taller pages do not
+    // acquire an unnecessary horizontal scrollbar in narrow windows.
+    ui::Control::from_id(panel_id).set_margin(0, 0, 14, 0);
     s.pages[idx].panel_id = panel_id;
 }
 
@@ -321,9 +401,18 @@ pub(crate) fn refresh_after_language_change() {
         }
     }
 
+    for &(id, group) in &s.group_ids {
+        ui::Control::from_id(id).set_text(t(group));
+    }
+    for (idx, id) in s.sidebar_ids.iter().enumerate() {
+        ui::Control::from_id(*id).set_tooltip(&s.pages[idx].name);
+    }
+    ui::Control::from_id(s.empty_id).set_text(t("No matching settings"));
+    filter_pages();
+
     // Update sidebar title and window title
     ui::Control::from_id(s.title_label_id).set_text(t("Settings"));
-    let win: ui::Window = unsafe { core::mem::transmute(s.win_id) };
+    let win = ui::Window::from_id(s.win_id);
     win.set_title(t("Settings"));
 
     // Rebuild all content pages with new translations
@@ -334,6 +423,7 @@ pub(crate) fn refresh_after_language_change() {
 ///
 /// Called after a theme change so that every page picks up the new palette.
 pub(crate) fn invalidate_all_pages() {
+    page_display_multimon::rollback_pending();
     let s = app();
     let tc = ui::theme::colors();
 
@@ -342,11 +432,18 @@ pub(crate) fn invalidate_all_pages() {
     ui::Control::from_id(s.sidebar_panel_id).set_color(tc.sidebar_bg);
     s.content_scroll.set_color(tc.window_bg);
 
+    ui::Control::from_id(s.title_label_id).set_text_color(tc.text);
+    for &id in &s.sidebar_label_ids {
+        ui::Control::from_id(id).set_text_color(tc.text);
+    }
+    for &(id, _) in &s.group_ids {
+        ui::Control::from_id(id).set_text_color(tc.text_secondary);
+    }
     // Update sidebar item highlights
     for (i, &sid) in s.sidebar_ids.iter().enumerate() {
         let item = ui::Control::from_id(sid);
         if i == s.active_idx {
-            item.set_color(tc.selection);
+            item.set_color(layout::selection());
         } else {
             item.set_color(0x00000000);
         }

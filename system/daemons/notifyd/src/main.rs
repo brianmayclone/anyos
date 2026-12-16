@@ -117,8 +117,6 @@ fn now_string() -> String {
 const CMD_SHOW_NOTIFICATION: u32 = 0x1020;
 /// CMD_DISMISS_NOTIFICATION from compositor IPC protocol.
 const CMD_DISMISS_NOTIFICATION: u32 = 0x1021;
-/// EVT_RESOLUTION_CHANGED from system events.
-const EVT_RESOLUTION_CHANGED: u32 = 0x0040;
 
 // ── Timer Constants ─────────────────────────────────────────────────────────
 
@@ -143,8 +141,9 @@ const WIN_W: u32 = BANNER_W + MARGIN_RIGHT;
 /// Window height: enough for MAX_VISIBLE stacked banners.
 const WIN_H: u32 = MARGIN_TOP + (BANNER_H + STACK_GAP) * MAX_VISIBLE as u32 + STACK_GAP;
 
-/// Menubar height (logical pixels). Must match compositor's menubar.
-const MENUBAR_H: i32 = 25;
+/// Window creation packs unsigned coordinates. Subsequent move_to uses
+/// signed coordinates and can park the banner above the desktop.
+const PARK: i32 = 10_000;
 /// Gap between menubar bottom and first notification.
 const MENUBAR_GAP: i32 = 4;
 
@@ -199,19 +198,15 @@ struct NotifyApp {
     fb: Framebuffer,
     notifications: Vec<Notification>,
     next_id: u32,
-    screen_width: u32,
-    screen_height: u32,
     /// Compositor event channel and subscription.
     comp_chan: u32,
     comp_sub: u32,
-    /// System event subscription.
-    sys_sub: u32,
     /// Current timer ID.
     timer_id: u32,
     /// Whether we're using the fast timer.
     fast_timer: bool,
-    /// Whether the window is currently on-screen.
-    on_screen: bool,
+    /// Logical anchor plus scale, because move_to converts to device pixels.
+    anchor: Option<(i32, i32, u32)>,
     /// Whether a redraw is needed.
     needs_redraw: bool,
 }
@@ -242,13 +237,13 @@ fn main() {
     // due to u16 packing in libcompositor). Then immediately move_to off-screen.
     let win = anyui::Window::new_with_flags(
         "notifyd",
-        screen_width as i32 + 1000,
-        screen_height as i32 + 1000,
+        PARK,
+        PARK,
         WIN_W,
         WIN_H,
         flags,
     );
-    win.move_to(screen_width as i32 + 1000, screen_height as i32 + 1000);
+    win.move_to(-PARK, -PARK);
 
     let canvas = anyui::Canvas::new(WIN_W, WIN_H);
     canvas.set_dock(anyui::DOCK_FILL);
@@ -259,9 +254,6 @@ fn main() {
     let comp_chan = anyos_std::ipc::evt_chan_create("compositor");
     let comp_sub = anyos_std::ipc::evt_chan_subscribe(comp_chan, 0);
 
-    // Subscribe to system events (resolution changes)
-    let sys_sub = anyos_std::ipc::evt_sys_subscribe(0);
-
     let fb = Framebuffer::new(WIN_W, WIN_H);
 
     unsafe {
@@ -271,14 +263,11 @@ fn main() {
             fb,
             notifications: Vec::with_capacity(8),
             next_id: 1,
-            screen_width,
-            screen_height,
             comp_chan,
             comp_sub,
-            sys_sub,
             timer_id: 0,
             fast_timer: false,
-            on_screen: false,
+            anchor: None,
             needs_redraw: false,
         });
     }
@@ -309,7 +298,6 @@ fn tick() {
 
     // Poll events
     poll_compositor_channel();
-    poll_system_events();
 
     // Update slide animations (horizontal)
     update_animations(now, hz);
@@ -327,16 +315,20 @@ fn tick() {
     // Move window on/off screen
     let a = app();
     let has_active = a.notifications.iter().any(|n| n.visible);
-    if has_active && !a.on_screen {
-        // Position: top-right, below menubar
-        let wx = a.screen_width as i32 - WIN_W as i32;
-        let wy = MENUBAR_H + MENUBAR_GAP;
-        a.win.move_to(wx, wy);
-        a.on_screen = true;
-    } else if !has_active && a.on_screen {
-        a.win
-            .move_to(a.screen_width as i32 + 1000, a.screen_height as i32 + 1000);
-        a.on_screen = false;
+    if has_active {
+        // Use the logical work area, including a right-hand dock, rather
+        // than raw physical resolution events. DPI-only changes have no
+        // resolution event and may leave the logical width unchanged.
+        let (x, y, w, _) = anyui::work_area();
+        let wx = (x + w.saturating_sub(WIN_W)) as i32;
+        let wy = y as i32 + MENUBAR_GAP;
+        let anchor = Some((wx, wy, anyui::theme::get_scale_factor()));
+        if a.anchor != anchor {
+            a.win.move_to(wx, wy);
+            a.anchor = anchor;
+        }
+    } else if a.anchor.take().is_some() {
+        a.win.move_to(-PARK, -PARK);
     }
 
     // Render if needed
@@ -391,30 +383,6 @@ fn poll_compositor_channel() {
                 dismiss_notification(notif_id);
             }
             _ => {}
-        }
-    }
-}
-
-/// Poll system events (resolution changes).
-fn poll_system_events() {
-    let a = app();
-    let sub = a.sys_sub;
-
-    let mut buf = [0u32; 5];
-    while anyos_std::ipc::evt_sys_poll(sub, &mut buf) {
-        if buf[0] == EVT_RESOLUTION_CHANGED {
-            let new_w = buf[1];
-            let new_h = buf[2];
-            let a = app();
-            if new_w != a.screen_width || new_h != a.screen_height {
-                a.screen_width = new_w;
-                a.screen_height = new_h;
-                if a.on_screen {
-                    let wx = new_w as i32 - WIN_W as i32;
-                    let wy = MENUBAR_H + MENUBAR_GAP;
-                    a.win.move_to(wx, wy);
-                }
-            }
         }
     }
 }

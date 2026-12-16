@@ -1,226 +1,122 @@
-//! Dashboard page — Windows 11 Settings Home-style overview.
-//!
-//! Shows a hero card with computer identity, quick-access navigation tiles,
-//! and system information cards (CPU, memory, GPU, network, uptime).
+//! Settings home. The summary rows double as shortcuts to the corresponding page.
 
 use alloc::format;
 use alloc::string::String;
+use anyos_std::i18n::t;
 use anyos_std::ui::window;
-use anyos_std::{i18n, net, process, sys};
+use anyos_std::{net, sys};
 use libanyui_client as ui;
 use ui::Widget;
 
-use crate::layout;
+use crate::{layout, module_loader, types::BuiltinId};
 
-// ── Public entry point ──────────────────────────────────────────────────────
-
-/// Build the Dashboard panel inside `parent`. Returns the panel View ID.
 pub fn build(parent: &ui::ScrollView) -> u32 {
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
     panel.set_color(layout::bg());
+    layout::build_page_header(&panel, t("Dashboard"), "");
 
-    layout::build_page_header(&panel, i18n::t("Dashboard"), "");
+    let mut host = [0u8; 64];
+    let len = sys::get_hostname(&mut host) as usize;
+    let hostname = host.get(..len).and_then(|b| core::str::from_utf8(b).ok())
+        .filter(|s| !s.is_empty()).unwrap_or(t("anyOS Computer"));
+    let (_, user, _) = module_loader::resolve_user();
+    let identity = layout::build_section_card(&panel, 84);
+    if let Some(icon) = layout::symbol("user", 40) {
+        icon.set_dock(ui::DOCK_LEFT);
+        icon.set_margin(18, 22, 16, 22);
+        identity.add(&icon);
+    }
+    let title = ui::Label::new(hostname);
+    title.set_dock(ui::DOCK_TOP);
+    title.set_size(320, 28);
+    title.set_font_size(20);
+    title.set_text_color(layout::text());
+    title.set_margin(0, 16, 12, 0);
+    identity.add(&title);
+    let subtitle = ui::Label::new(&format!("anyOS {}    ·    {} {}", env!("ANYOS_VERSION"), t("Signed in as"), user));
+    subtitle.set_dock(ui::DOCK_TOP);
+    subtitle.set_size(360, 20);
+    subtitle.set_font_size(13);
+    subtitle.set_text_color(layout::text_dim());
+    subtitle.set_margin(0, 3, 12, 0);
+    identity.add(&subtitle);
+    identity.on_click_raw(open_shortcut, BuiltinId::Profile as u64);
 
-    build_hero_section(&panel);
-    build_quick_access(&panel);
-    build_system_info(&panel);
+    layout::section_title(&panel, t("Quick access"));
+    let quick = layout::build_auto_card(&panel);
+    let (w, h) = ui::screen_size();
+    let scale = ui::theme::get_scale_factor();
+    let size = format!("{} × {}   ·   {} %", w * scale / 100, h * scale / 100, scale);
+    shortcut(&quick, BuiltinId::Display, "device-desktop", t("Display"), &size);
+    layout::build_separator(&quick);
+    let mut config = [0; 24];
+    net::get_config(&mut config);
+    let address = if config[22] != 0 {
+        format!("{}.{}.{}.{}", config[0], config[1], config[2], config[3])
+    } else {
+        String::from(t("Disconnected"))
+    };
+    shortcut(&quick, BuiltinId::Network, "world", t("Network"), &address);
+    layout::build_separator(&quick);
+    shortcut(&quick, BuiltinId::Dock, "layout-bottombar", t("Dock"), t("Position, size and auto-hide"));
+    layout::build_separator(&quick);
+    shortcut(&quick, BuiltinId::Apps, "apps", t("Apps"), t("Applications and permissions"));
+
+    layout::section_title(&panel, t("System information"));
+    let hardware = layout::build_auto_card(&panel);
+    let mut mem = [0u8; 8];
+    sys::sysinfo(0, &mut mem);
+    let total = u32::from_le_bytes([mem[0], mem[1], mem[2], mem[3]]) / 256;
+    let free = u32::from_le_bytes([mem[4], mem[5], mem[6], mem[7]]) / 256;
+    let summary = format!("{} {}   ·   {} / {} MiB", sys::cpu_count(), t("cores"), total.saturating_sub(free), total);
+    shortcut(&hardware, BuiltinId::Devices, "cpu", t("CPU and memory"), &summary);
+    layout::build_separator(&hardware);
+    shortcut(&hardware, BuiltinId::Devices, "devices", t("Graphics"), &window::gpu_name());
+    layout::build_separator(&hardware);
+    let secs = sys::uptime() / sys::tick_hz().max(1);
+    layout::build_info_row(&hardware, t("Uptime"), &format!("{}h {}m {}s", secs / 3600, secs / 60 % 60, secs % 60), false);
 
     parent.add(&panel);
     panel.id()
 }
 
-// ── Hero section ────────────────────────────────────────────────────────────
-
-fn build_hero_section(panel: &ui::View) {
-    let card = layout::build_auto_card(panel);
-
-    // Hostname
-    let mut host_buf = [0u8; 64];
-    let hlen = sys::get_hostname(&mut host_buf);
-    let hostname = if hlen != u32::MAX && hlen > 0 {
-        core::str::from_utf8(&host_buf[..hlen as usize]).unwrap_or(i18n::t("anyOS Computer"))
-    } else {
-        i18n::t("anyOS Computer")
-    };
-
-    let name_lbl = ui::Label::new(hostname);
-    name_lbl.set_dock(ui::DOCK_TOP);
-    name_lbl.set_size(350, 28);
-    name_lbl.set_font_size(18);
-    name_lbl.set_text_color(layout::text());
-    name_lbl.set_margin(24, 16, 24, 0);
-    card.add(&name_lbl);
-
-    // OS version subtitle
-    let os_ver = anyos_std::format!("anyOS {}", env!("ANYOS_VERSION"));
-    let os_lbl = ui::Label::new(&os_ver);
-    os_lbl.set_dock(ui::DOCK_TOP);
-    os_lbl.set_size(200, 18);
-    os_lbl.set_font_size(12);
-    os_lbl.set_text_color(layout::text_dim());
-    os_lbl.set_margin(24, 2, 24, 0);
-    card.add(&os_lbl);
-
-    // Username
-    let uid = process::getuid();
-    let mut name_buf = [0u8; 64];
-    let nlen = process::getusername(uid, &mut name_buf);
-    let username = if nlen != u32::MAX && nlen > 0 {
-        core::str::from_utf8(&name_buf[..nlen as usize]).unwrap_or("user")
-    } else {
-        "user"
-    };
-    let user_text = format!("{} {}", i18n::t("Signed in as"), username);
-    let user_lbl = ui::Label::new(&user_text);
-    user_lbl.set_dock(ui::DOCK_TOP);
-    user_lbl.set_size(350, 18);
-    user_lbl.set_font_size(12);
-    user_lbl.set_text_color(layout::TEXT_DIM);
-    user_lbl.set_margin(24, 4, 24, 12);
-    card.add(&user_lbl);
-}
-
-// ── Quick access tiles ──────────────────────────────────────────────────────
-
-fn build_quick_access(panel: &ui::View) {
-    // Section label
-    let section_lbl = ui::Label::new(i18n::t("Quick access"));
-    section_lbl.set_dock(ui::DOCK_TOP);
-    section_lbl.set_size(600, 24);
-    section_lbl.set_font_size(13);
-    section_lbl.set_text_color(layout::text());
-    section_lbl.set_margin(24, 12, 24, 0);
-    panel.add(&section_lbl);
-
-    let flow = ui::FlowPanel::new();
-    flow.set_dock(ui::DOCK_TOP);
-    flow.set_size(600, 96);
-    flow.set_margin(20, 4, 20, 4);
-
-    static TILES: &[&str] = &["Display", "Network", "Apps", "Devices"];
-    for &label in TILES {
-        let tile = ui::Card::new();
-        tile.set_size(130, 80);
-        tile.set_margin(4, 4, 4, 4);
-        tile.set_color(layout::card_bg());
-
-        let lbl = ui::Label::new(i18n::t(label));
-        lbl.set_position(12, 30);
-        lbl.set_size(106, 20);
-        lbl.set_font_size(13);
-        lbl.set_text_color(layout::text());
-        tile.add(&lbl);
-
-        flow.add(&tile);
+fn shortcut(card: &ui::Card, page: BuiltinId, icon: &str, name: &str, detail: &str) {
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(540, 46);
+    row.set_margin(6, 1, 6, 1);
+    if let Some(icon) = layout::symbol(icon, 22) {
+        icon.set_dock(ui::DOCK_LEFT);
+        icon.set_margin(14, 12, 12, 12);
+        row.add(&icon);
     }
-
-    panel.add(&flow);
+    if let Some(arrow) = layout::symbol("chevron-right", 16) {
+        arrow.set_dock(ui::DOCK_RIGHT);
+        arrow.set_margin(4, 15, 14, 15);
+        row.add(&arrow);
+    }
+    let label = ui::Label::new(name);
+    label.set_dock(ui::DOCK_LEFT);
+    label.set_size(158, 20);
+    label.set_margin(0, 13, 4, 13);
+    label.set_font_size(14);
+    label.set_text_color(layout::text());
+    row.add(&label);
+    let hint = ui::Label::new(detail);
+    hint.set_dock(ui::DOCK_FILL);
+    hint.set_margin(0, 14, 0, 12);
+    hint.set_font_size(13);
+    hint.set_text_color(layout::text_dim());
+    hint.set_tooltip(detail);
+    row.add(&hint);
+    row.on_click_raw(open_shortcut, page as u64);
+    card.add(&row);
 }
 
-// ── System information cards ────────────────────────────────────────────────
-
-fn build_system_info(panel: &ui::View) {
-    // Section label
-    let section_lbl = ui::Label::new(i18n::t("System information"));
-    section_lbl.set_dock(ui::DOCK_TOP);
-    section_lbl.set_size(600, 24);
-    section_lbl.set_font_size(13);
-    section_lbl.set_text_color(layout::text());
-    section_lbl.set_margin(24, 12, 24, 0);
-    panel.add(&section_lbl);
-
-    // Use a flow panel for info tiles
-    let flow = ui::FlowPanel::new();
-    flow.set_dock(ui::DOCK_TOP);
-    flow.set_size(600, 210);
-    flow.set_margin(20, 4, 20, 8);
-
-    // CPU card
-    let cpu_count = sys::cpu_count();
-    let cpu_str = format!("{} {}", cpu_count, i18n::t("cores"));
-    build_info_tile(&flow, i18n::t("CPU"), &cpu_str);
-
-    // Memory card
-    let mut mem = [0u8; 8];
-    sys::sysinfo(0, &mut mem);
-    let total = u32::from_le_bytes([mem[0], mem[1], mem[2], mem[3]]);
-    let free = u32::from_le_bytes([mem[4], mem[5], mem[6], mem[7]]);
-    let total_mb = (total * 4) / 1024;
-    let free_mb = (free * 4) / 1024;
-    let used_mb = total_mb.saturating_sub(free_mb);
-    let mem_str = format!("{} / {} MB", used_mb, total_mb);
-    build_info_tile(&flow, i18n::t("Memory"), &mem_str);
-
-    // GPU card
-    let gpu_name = window::gpu_name();
-    let accel = window::gpu_has_accel();
-    let gpu_str = if accel {
-        format!("{} (HW)", gpu_name)
-    } else {
-        gpu_name
-    };
-    build_info_tile(&flow, i18n::t("GPU"), &gpu_str);
-
-    // Network card
-    let mut net_buf = [0u8; 24];
-    net::get_config(&mut net_buf);
-    let link_up = net_buf[22] != 0;
-    let net_str = if link_up {
-        let ip = [net_buf[0], net_buf[1], net_buf[2], net_buf[3]];
-        format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
-    } else {
-        String::from(i18n::t("Disconnected"))
-    };
-    build_info_tile_colored(
-        &flow,
-        i18n::t("Network"),
-        &net_str,
-        if link_up {
-            ui::theme::colors().success
-        } else {
-            ui::theme::colors().destructive
-        },
-    );
-
-    // Uptime card
-    let hz = sys::tick_hz().max(1);
-    let secs = sys::uptime() / hz;
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let s = secs % 60;
-    let uptime_str = format!("{}h {}m {}s", h, m, s);
-    build_info_tile(&flow, i18n::t("Uptime"), &uptime_str);
-
-    panel.add(&flow);
-}
-
-// ── Info tile helper ────────────────────────────────────────────────────────
-
-fn build_info_tile(flow: &ui::FlowPanel, title: &str, value: &str) {
-    build_info_tile_colored(flow, title, value, layout::TEXT_DIM);
-}
-
-fn build_info_tile_colored(flow: &ui::FlowPanel, title: &str, value: &str, color: u32) {
-    let tile = ui::Card::new();
-    tile.set_size(170, 88);
-    tile.set_margin(4, 4, 4, 4);
-    tile.set_color(layout::card_bg());
-
-    let title_lbl = ui::Label::new(title);
-    title_lbl.set_position(14, 12);
-    title_lbl.set_size(142, 20);
-    title_lbl.set_font_size(11);
-    title_lbl.set_text_color(layout::text_dim());
-    tile.add(&title_lbl);
-
-    let val_lbl = ui::Label::new(value);
-    val_lbl.set_position(14, 36);
-    val_lbl.set_size(142, 40);
-    val_lbl.set_font_size(13);
-    val_lbl.set_text_color(color);
-    tile.add(&val_lbl);
-
-    flow.add(&tile);
+extern "C" fn open_shortcut(_: u32, _: u32, key: u64) {
+    if let Some(page) = crate::app().pages.iter().find(|p| p.id as u64 == key).map(|p| p.id) {
+        crate::open_page(page);
+    }
 }

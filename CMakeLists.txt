@@ -75,6 +75,7 @@ endif()
 
 # Version — passed from build.sh/build.ps1 via -DANYOS_VERSION or read from VERSION file
 if(NOT ANYOS_VERSION)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
   file(READ "${CMAKE_SOURCE_DIR}/VERSION" ANYOS_VERSION)
   string(STRIP "${ANYOS_VERSION}" ANYOS_VERSION)
 endif()

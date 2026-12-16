@@ -1,0 +1,189 @@
+//! Single-display Win32 coordinate model. A DPI-unaware client sees a
+//! virtual 96 DPI desktop. An aware one draws directly in device pixels.
+#[derive(Clone, Copy)]
+pub struct DisplayMetrics {
+    pub scale: u32,
+    pub dpi: u32,
+    screen: (u32, u32),
+    physical: (u32, u32),
+}
+
+impl DisplayMetrics {
+    pub fn new(physical: (u32, u32), desktop: u32, client: u32) -> Self {
+        // A system-aware app pins its coordinate space at launch. After
+        // a live desktop change the native window tracks the new scale.
+        let desktop = desktop.clamp(100, 300);
+        let scale = client.clamp(100, 300);
+        let virtualized = |n: u32| (n * scale + desktop / 2) / desktop;
+        let screen = (virtualized(physical.0), virtualized(physical.1));
+        Self {
+            scale,
+            dpi: (96 * scale + 50) / 100,
+            screen,
+            physical,
+        }
+    }
+
+    pub fn metric(self, index: u32, dpi: u32) -> u32 {
+        if dpi == 0 {
+            return 0;
+        }
+        let base = match index {
+            0 | 78 => return self.screen.0, // SM_CXSCREEN, SM_CXVIRTUALSCREEN
+            1 | 79 => return self.screen.1,
+            80 => return (self.screen.0 != 0 && self.screen.1 != 0) as u32,
+            2 | 3 | 9 | 10 | 20 | 21 => 17, // scroll bars
+            4 | 30 | 31 => 23,              // caption, caption buttons
+            5 | 6 => 1,                     // borders
+            7 | 8 => 3,                     // fixed frame
+            11..=14 => 32,                  // icons, cursors
+            15 => 19,                       // menu
+            32 | 33 => 4,                   // sizing frame
+            45 | 46 => 2,                   // 3D edge
+            49 | 50 => 16,                  // small icons
+            _ => return 0,
+        };
+        ((base * dpi as u64 + 48) / 96) as u32
+    }
+
+    pub fn caps(self, index: u32) -> u32 {
+        let mm = |n: u32| (n * 254 + self.dpi * 5) / (self.dpi * 10);
+        match index {
+            2 => 1, // DT_RASDISPLAY
+            4 => mm(self.screen.0),
+            6 => mm(self.screen.1),
+            8 => self.screen.0, // HORZRES
+            10 => self.screen.1,
+            12 => 32,               // BITSPIXEL
+            14 => 1,                // PLANES
+            24 => 0xffff_ffff,      // NUMCOLORS on TrueColor
+            88 | 90 => self.dpi,    // LOGPIXELSX/Y
+            117 => self.physical.1, // DESKTOPVERTRES
+            118 => self.physical.0,
+            _ => 0,
+        }
+    }
+}
+
+/// Read the two plain-text DPI policy elements in a Windows application
+/// manifest. No entity expansion or external resource loading. Accept
+/// namespace prefixes and the modern ordered fallback list.
+pub fn manifest_awareness(mut xml: &str) -> Option<bool> {
+    let mut legacy = None;
+    let mut settings = false;
+    while let Some((_, rest)) = xml.split_once('<') {
+        if let Some(comment) = rest.strip_prefix("!--") {
+            xml = comment.split_once("-->")?.1;
+            continue;
+        }
+        if rest.starts_with('!') {
+            return None;
+        }
+        let (tag, rest) = rest.split_once('>')?;
+        xml = rest;
+        let full = tag.split_ascii_whitespace().next()?;
+        let closing = full.starts_with('/');
+        let name = full.trim_start_matches('/').rsplit(':').next()?;
+        if name == "windowsSettings" {
+            settings = !closing;
+            continue;
+        }
+        if !settings || closing || !matches!(name, "dpiAware" | "dpiAwareness") {
+            continue;
+        }
+        let (text, end) = xml.split_once('<')?;
+        if end.strip_prefix('/')?.split_once('>')?.0.trim() != full {
+            return None;
+        }
+        let value = text.trim();
+        if name == "dpiAwareness" {
+            for entry in value.split(',').map(str::trim) {
+                if entry.eq_ignore_ascii_case("system") {
+                    return Some(true);
+                }
+                if entry.eq_ignore_ascii_case("unaware") {
+                    return Some(false);
+                }
+            }
+        } else if value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("true/pm") {
+            legacy = Some(true);
+        } else if value.eq_ignore_ascii_case("false") {
+            legacy = Some(false);
+        }
+    }
+    legacy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn manifest_prefers_modern_supported_modes_and_ignores_comments() {
+        assert_eq!(
+            manifest_awareness("<windowsSettings><dpiAware>true/pm</dpiAware></windowsSettings>"),
+            Some(true)
+        );
+        assert_eq!(
+            manifest_awareness(
+                r#"
+          <asm:windowsSettings>
+            <dpiAware>false</dpiAware>
+            <!-- <dpiAwareness>unaware</dpiAwareness> -->
+            <ws:dpiAwareness xmlns:ws="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+              PerMonitorV2, System
+            </ws:dpiAwareness>
+          </asm:windowsSettings>"#
+            ),
+            Some(true)
+        );
+        assert_eq!(manifest_awareness("<windowsSettings><dpiAware>true</dpiAware><dpiAwareness>unaware</dpiAwareness></windowsSettings>"), Some(false));
+        assert_eq!(
+            manifest_awareness(
+                "<windowsSettings><dpiAwareness>PerMonitorV2</dpiAwareness></windowsSettings>"
+            ),
+            None
+        );
+        assert_eq!(manifest_awareness("<dpiAware>true</dpiAware>"), None);
+        assert_eq!(
+            manifest_awareness("<windowsSettings><dpiAware>true</other>"),
+            None
+        );
+    }
+    #[test]
+    fn one_scale_for_the_window_and_the_display_context() {
+        for percent in (100..=300).step_by(25) {
+            let client = DisplayMetrics::new((3840, 2160), percent, 100);
+            let native = DisplayMetrics::new((3840, 2160), percent, percent);
+            assert_eq!(native.metric(0, native.dpi), 3840);
+            assert_eq!(native.caps(10), 2160);
+            assert_eq!(native.caps(88), 96 * percent / 100);
+            assert_eq!(client.caps(90), 96);
+            assert_eq!(client.metric(11, client.dpi), 32);
+            assert_eq!(client.metric(49, native.dpi), 16 * percent / 100);
+            assert_eq!(client.caps(118), native.caps(8));
+            assert_eq!(client.caps(117), native.caps(10));
+            assert_eq!(client.caps(8), client.metric(78, client.dpi));
+            assert_eq!(client.caps(10), client.metric(79, client.dpi));
+            assert!(client.caps(4).abs_diff(native.caps(4)) <= 1);
+            assert_eq!(native.metric(80, native.dpi), 1);
+            assert_eq!(client.metric(11, 0), 0);
+        }
+        let d = DisplayMetrics::new((3840, 2160), 150, 100);
+        assert_eq!((d.caps(8), d.caps(10)), (2560, 1440));
+        assert_eq!(d.metric(11, 144), 48);
+        let pinned = DisplayMetrics::new((3840, 2160), 200, 150);
+        assert_eq!((pinned.caps(8), pinned.caps(10)), (2880, 1620));
+        assert_eq!((pinned.caps(118), pinned.caps(88)), (3840, 144));
+    }
+
+    #[test]
+    fn accepts_4k_and_preserves_a_bounded_shared_surface() {
+        assert_eq!(
+            crate::surface_size(3840, 2160),
+            Some(crate::PIXELS + 33_177_600)
+        );
+        assert!(crate::surface_size(0, 1024).is_none());
+        assert!(crate::surface_size(4097, 100).is_none());
+        assert!(crate::surface_size(1920, u32::MAX).is_none());
+    }
+}

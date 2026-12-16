@@ -42,6 +42,7 @@ struct SharedSink;
 
 impl ManagerProgressSink for SharedSink {
     fn update(&mut self, progress: &ManagerProgress) {
+        PROGRESS_SEQ.fetch_add(1, Ordering::AcqRel);
         PROGRESS_PERCENT.store(progress.percent, Ordering::Release);
         PROGRESS_STEP.store(progress.step, Ordering::Release);
         PROGRESS_STEPS.store(progress.steps, Ordering::Release);

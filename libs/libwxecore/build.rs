@@ -51,7 +51,7 @@ fn build_graphics() {
             "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle",
         ),
         ("user32", "GetDC GetClientRect"),
-        ("gdi32", "SetDIBitsToDevice"),
+        ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");

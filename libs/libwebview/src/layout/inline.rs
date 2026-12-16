@@ -1123,6 +1123,7 @@ fn collect_inline_fragments(
             if *tag == Tag::Img || dom.has_tag_name(node_id, "a-img") {
                 let (iw, ih) = image_dimensions(dom, node_id, available_width, images);
                 let mut img = build_empty_inline_visual_box(node_id, style);
+                super::apply_transform_rotation(&mut img, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
                     resolve_margins(style, available_width);
                 img.box_type = BoxType::Inline;
@@ -1258,6 +1259,7 @@ fn collect_inline_fragments(
                 let key = super::svg_inline_key(node_id);
                 let (iw, ih) = super::svg_intrinsic_dimensions(dom, images, node_id);
                 let mut img = build_empty_inline_visual_box(node_id, style);
+                super::apply_transform_rotation(&mut img, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
                     resolve_margins(style, available_width);
                 img.box_type = BoxType::Inline;

@@ -9,6 +9,8 @@ struct Binding {
     token: u32,
     address: Option<Vec<u8>>,
     owner: u32,
+    // Native endpoints are private to the launching task and its children.
+    launcher: Option<u32>,
     group: u32,
     backlog: usize,
     pending: VecDeque<u32>,
@@ -52,7 +54,7 @@ fn install(id: u32, state: LinuxSocketState) -> bool {
     true
 }
 
-pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
+pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
     let address = match address(ptr, len, true) {
         Ok(value) => value,
         Err(e) => return linux_err(e),
@@ -77,6 +79,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
         token,
         address: Some(address),
         owner,
+        launcher,
         group,
         backlog: 0,
         pending: VecDeque::new(),
@@ -140,7 +143,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         Err(e) => return linux_err(e),
     };
     let uid = handlers::sys_getuid();
-    let token = {
+    let (token, launcher) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings
             .iter()
@@ -152,7 +155,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
                 ENOENT
             });
         };
-        if uid != 0 && b.owner != uid {
+        if b.launcher.is_none() && uid != 0 && b.owner != uid {
             return linux_err(EACCES);
         }
         if b.backlog == 0 {
@@ -161,12 +164,27 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         if b.pending.len() >= b.backlog {
             return linux_err(EAGAIN);
         }
-        b.token
+        (b.token, b.launcher)
     };
+    if let Some(root) = launcher {
+        // The Linux user launcher drops its UID before exec. Check its
+        // ancestry instead of opening the socket to unrelated LXE tasks.
+        // Never acquire scheduler locks under BINDINGS.
+        let mut parent = scheduler::current_parent_tid();
+        for _ in 0..32 {
+            if parent == root || parent == 0 { break; }
+            parent = scheduler::get_thread_parent_tid(parent);
+        }
+        if parent != root { return linux_err(EACCES); }
+    }
     let Some(peer) = socket_alloc(LinuxSocketKind::UnixStream, 0) else {
         return linux_err(ENOMEM);
     };
-    let rx = anon_pipe::create_socket(false);
+    let rx = if launcher.is_some() {
+        anon_pipe::create_service_stream()
+    } else {
+        anon_pipe::create_socket(false)
+    };
     let tx = anon_pipe::create_socket(false);
     if rx == 0 || tx == 0 {
         for p in [rx, tx] {

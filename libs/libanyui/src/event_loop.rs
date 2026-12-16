@@ -189,6 +189,42 @@ pub fn run_once() -> u32 {
         }
     }
 
+    // Scale changes may arrive together with a physical resize. A new
+    // surface must be ready before dispatching input or exposing it to apps.
+    if all_events.iter().any(|e| e[0] == 0x0052) {
+        crate::theme::refresh_scale_cache();
+    }
+    let scale = crate::theme::scale_factor();
+    if st.applied_scale != scale {
+        st.applied_scale = scale;
+        dismiss_popup(st);
+        st.tooltip_pending_id = None;
+        for (wi, cw) in st.comp_windows.iter_mut().enumerate() {
+            if all_events.iter().any(|e| e[0] == compositor::EVT_RESIZE && e[1] == cw.window_id) {
+                continue;
+            }
+            let win_id = st.windows[wi];
+            let logical = (cw.logical_width, cw.logical_height);
+            let physical = (crate::theme::scale(logical.0), crate::theme::scale(logical.1));
+            if cw.saved_logical_size_fs.is_some() ||
+                !cw.replace_surface(st.channel_id, physical, logical) {
+                // Keep fullscreen at the output resolution. A failed
+                // allocation must keep the original mapping and stride.
+                cw.logical_width = crate::theme::unscale_u32(cw.width).max(1);
+                cw.logical_height = crate::theme::unscale_u32(cw.height).max(1);
+            }
+            cw.dirty = true;
+            cw.dirty_rect = None;
+            if let Some(idx) = control::find_idx(&st.controls, win_id) {
+                st.controls[idx].set_size(cw.logical_width, cw.logical_height);
+                mark_tree_dirty(&mut st.controls, idx);
+                crate::layout::perform_layout(&mut st.controls, win_id);
+                fire_event_callback(&st.controls, win_id, control::EVENT_RESIZE, &mut pending_cbs);
+            }
+        }
+        st.needs_layout = true;
+    }
+
     // ── Phase 1.05: Dispatch tray icon click events ───────────────
     // EVT_STATUS_ICON_CLICK uses icon_id in ev[1], not a window_id,
     // so it would be filtered out by the per-window loop below.
@@ -221,8 +257,8 @@ pub fn run_once() -> u32 {
                         compositor::EVT_MOUSE_MOVE => {
                             // Physical pixels from compositor — convert to logical
                             // so bounds checks align with the menu control's logical dimensions.
-                            let mx = crate::theme::unscale(ev[2] as i32);
-                            let my = crate::theme::unscale(ev[3] as i32);
+                            let mx = crate::theme::unscale_pointer(ev[2] as i32);
+                            let my = crate::theme::unscale_pointer(ev[3] as i32);
                             // Extract popup data to release borrow before accessing controls
                             let popup_data = st.popup.as_ref().map(|p| (p.margin, p.menu_id));
                             if let Some((margin, menu_id)) = popup_data {
@@ -253,8 +289,8 @@ pub fn run_once() -> u32 {
                         }
                         compositor::EVT_MOUSE_DOWN => {
                             // Physical pixels from compositor — convert to logical.
-                            let mx = crate::theme::unscale(ev[2] as i32);
-                            let my = crate::theme::unscale(ev[3] as i32);
+                            let mx = crate::theme::unscale_pointer(ev[2] as i32);
+                            let my = crate::theme::unscale_pointer(ev[3] as i32);
                             let popup_data = st.popup.as_ref().map(|p| (p.margin, p.menu_id));
                             if let Some((margin, menu_id)) = popup_data {
                                 if let Some(idx) = control::find_idx(&st.controls, menu_id) {
@@ -276,8 +312,8 @@ pub fn run_once() -> u32 {
                         }
                         compositor::EVT_MOUSE_UP => {
                             // Physical pixels from compositor — convert to logical.
-                            let mx = crate::theme::unscale(ev[2] as i32);
-                            let my = crate::theme::unscale(ev[3] as i32);
+                            let mx = crate::theme::unscale_pointer(ev[2] as i32);
+                            let my = crate::theme::unscale_pointer(ev[3] as i32);
                             if let Some(menu_id) = st.pressed.take() {
                                 let margin = st.popup.as_ref().map(|p| p.margin).unwrap_or(0);
                                 if let Some(idx) = control::find_idx(&st.controls, menu_id) {
@@ -375,26 +411,8 @@ pub fn run_once() -> u32 {
                     }
                 }
             }
-            // EVT_SCALE_CHANGED (0x0052): DPI scale factor changed at runtime.
-            // Refresh cached scale, resize SHM buffers to new physical dimensions,
-            // and force a full redraw of all windows.
-            0x0052 => {
-                crate::theme::refresh_scale_cache();
-                for cw in st.comp_windows.iter_mut() {
-                    let phys_w = crate::theme::scale(cw.logical_width);
-                    let phys_h = crate::theme::scale(cw.logical_height);
-                    if phys_w != cw.width || phys_h != cw.height {
-                        let logical = (cw.logical_width, cw.logical_height);
-                        cw.replace_surface(st.channel_id, (phys_w, phys_h), logical);
-                    }
-                }
-                for &win_id in &st.windows {
-                    if let Some(idx) = crate::control::find_idx(&st.controls, win_id) {
-                        mark_tree_dirty(&mut st.controls, idx);
-                    }
-                }
-                st.needs_layout = true;
-            }
+            // The scale snapshot above also handles coalesced or lost broadcasts.
+            0x0052 => {}
             0x0060 => {
                 // EVT_WINDOW_OPENED: ev[1] = app_tid
                 if let Some((cb, ud)) = st.on_window_opened {
@@ -551,8 +569,8 @@ pub fn run_once() -> u32 {
                 compositor::EVT_MOUSE_MOVE => {
                     // arg1=local_x, arg2=local_y (physical pixels from compositor).
                     // Convert to logical pixels for the control tree.
-                    let mx = crate::theme::unscale(ev[2] as i32);
-                    let my = crate::theme::unscale(ev[3] as i32);
+                    let mx = crate::theme::unscale_pointer(ev[2] as i32);
+                    let my = crate::theme::unscale_pointer(ev[3] as i32);
                     st.last_mouse_x = mx;
                     st.last_mouse_y = my;
 
@@ -695,8 +713,8 @@ pub fn run_once() -> u32 {
                 compositor::EVT_MOUSE_DOWN => {
                     // arg1=local_x, arg2=local_y (physical), arg3=buttons|modifiers<<8.
                     // Convert to logical pixels for the control tree.
-                    let mx = crate::theme::unscale(ev[2] as i32);
-                    let my = crate::theme::unscale(ev[3] as i32);
+                    let mx = crate::theme::unscale_pointer(ev[2] as i32);
+                    let my = crate::theme::unscale_pointer(ev[3] as i32);
                     let button = ev[4] & 0xFF;
                     st.last_modifiers = (ev[4] >> 8) & 0xFF;
 
@@ -797,8 +815,8 @@ pub fn run_once() -> u32 {
                 compositor::EVT_MOUSE_UP => {
                     // arg1=local_x, arg2=local_y (physical), arg3=modifiers<<8.
                     // Convert to logical pixels for the control tree.
-                    let mx = crate::theme::unscale(ev[2] as i32);
-                    let my = crate::theme::unscale(ev[3] as i32);
+                    let mx = crate::theme::unscale_pointer(ev[2] as i32);
+                    let my = crate::theme::unscale_pointer(ev[3] as i32);
                     let button = ev[4] & 0xFF;
                     st.last_modifiers = (ev[4] >> 8) & 0xFF;
 
@@ -2527,7 +2545,14 @@ pub fn run_once() -> u32 {
             let full_surf = crate::draw::Surface::new(back_buf, sw, sh);
 
             // Scrolling can only reuse pixels from an initialized frame.
-            let scroll_blit = logical_dr.and_then(|_| find_scroll_blit_damage(&st.controls, win_id));
+            let scroll_blit = logical_dr
+                .and_then(|_| find_scroll_blit_damage(&st.controls, win_id))
+                .filter(|d| {
+                    // Fractional translations change the pixel phase of glyphs
+                    // and edges. Repaint the damaged viewport for this step.
+                    let s = crate::theme::scale_factor() as i64;
+                    (d.dx as i64 * s) % 100 == 0 && (d.dy as i64 * s) % 100 == 0
+                });
             if let Some(scroll_damage) = scroll_blit {
                 let mut scroll_present_rect = scale_and_clamp_rect(
                     (
@@ -2577,20 +2602,7 @@ pub fn run_once() -> u32 {
                 st.comp_windows[wi].pending_present_rect = staged_rect;
             } else {
                 // Scale dirty rect to physical space (for Surface clip, SHM copy, present_rect)
-                let physical_dr = logical_dr
-                    .map(|(dx, dy, dw, dh)| {
-                        let px = crate::theme::scale_i32(dx);
-                        let py = crate::theme::scale_i32(dy);
-                        let pw = crate::theme::scale(dw as u32);
-                        let ph = crate::theme::scale(dh as u32);
-                        // Clamp to physical surface bounds
-                        let px = px.max(0);
-                        let py = py.max(0);
-                        let pw = pw.min(sw.saturating_sub(px as u32));
-                        let ph = ph.min(sh.saturating_sub(py as u32));
-                        (px, py, pw, ph)
-                    })
-                    .filter(|&(_, _, w, h)| w > 0 && h > 0);
+                let physical_dr = logical_dr.and_then(|rect| scale_and_clamp_rect(rect, sw, sh));
 
                 let surf = if let Some((dx, dy, dw, dh)) = physical_dr {
                     full_surf.with_clip(dx, dy, dw, dh)
@@ -3555,24 +3567,13 @@ fn scale_and_clamp_rect(
     sh: u32,
 ) -> Option<(i32, i32, u32, u32)> {
     let (x, y, w, h) = rect;
-    let px = crate::theme::scale_i32(x).max(0);
-    let py = crate::theme::scale_i32(y).max(0);
-    let pw = crate::theme::scale(w);
-    let ph = crate::theme::scale(h);
-    let pw = pw.min(sw.saturating_sub(px as u32));
-    let ph = ph.min(sh.saturating_sub(py as u32));
+    let scale = crate::theme::scale_factor();
+    let (px, pw) = crate::dpi::clip(x, w, sw, scale);
+    let (py, ph) = crate::dpi::clip(y, h, sh, scale);
     if pw == 0 || ph == 0 {
         return None;
     }
     Some((px, py, pw, ph))
-}
-
-fn scale_delta_i32(v: i32) -> i32 {
-    if v < 0 {
-        -crate::theme::scale_i32(-v)
-    } else {
-        crate::theme::scale_i32(v)
-    }
 }
 
 fn find_scroll_blit_damage(
@@ -3638,7 +3639,8 @@ fn find_scroll_blit_damage_walk(
             *rejected = true;
             return;
         }
-        if (dx == 0 && dy == 0)
+        if sv.content_changed
+            || (dx == 0 && dy == 0)
             || view_w == 0
             || view_h == 0
             || dx.abs() as u32 >= view_w
@@ -3768,12 +3770,11 @@ fn blit_back_buffer_scroll(back_buf: *mut u32, stride: u32, height: u32, d: Scro
         return;
     }
 
-    let vx = crate::theme::scale_i32(d.abs_x).max(0);
-    let vy = crate::theme::scale_i32(d.abs_y).max(0);
-    let vw = crate::theme::scale(d.view_w).min(stride.saturating_sub(vx as u32));
-    let vh = crate::theme::scale(d.view_h).min(height.saturating_sub(vy as u32));
-    let dx = scale_delta_i32(d.dx);
-    let dy = scale_delta_i32(d.dy);
+    let scale = crate::theme::scale_factor();
+    let (vx, vw) = crate::dpi::clip(d.abs_x, d.view_w, stride, scale);
+    let (vy, vh) = crate::dpi::clip(d.abs_y, d.view_h, height, scale);
+    let dx = crate::theme::scale_i32(d.dx);
+    let dy = crate::theme::scale_i32(d.dy);
     let abs_dx = dx.abs() as u32;
     let abs_dy = dy.abs() as u32;
     if vw == 0 || vh == 0 || abs_dx >= vw || abs_dy >= vh {

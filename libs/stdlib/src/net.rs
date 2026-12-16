@@ -689,3 +689,43 @@ pub fn wifi_status() -> WifiStatus {
         ssid_len: (buf[42] as usize).min(32),
     }
 }
+
+/// A non-blocking local UNIX stream in the LXE root filesystem. The listener
+/// accepts only descendants of its creator. Accepted descriptors and the
+/// listener are close-on-exec. Errors are negated Linux errno values.
+pub struct LxeStream(u32);
+
+impl LxeStream {
+    pub fn listen(path: &str) -> Result<Self, i32> {
+        if !path.starts_with('/') || path.len() > 107 || path.as_bytes().contains(&0) {
+            return Err(-22);
+        }
+        let mut addr = [0u8; 110];
+        addr[0] = 1; // AF_UNIX
+        addr[2..2 + path.len()].copy_from_slice(path.as_bytes());
+        let fd = syscall4(SYS_LXE_UNIX, 0, 0, addr.as_ptr() as u64, 3 + path.len() as u64) as i32;
+        if fd < 0 { Err(fd) } else { Ok(Self(fd as u32)) }
+    }
+
+    pub fn accept(&self) -> Result<Option<Self>, i32> {
+        match syscall4(SYS_LXE_UNIX, 1, self.0 as u64, 0, 0) as i32 {
+            -11 => Ok(None),
+            n if n < 0 => Err(n),
+            fd => Ok(Some(Self(fd as u32))),
+        }
+    }
+
+    pub fn read(&self, out: &mut [u8]) -> i32 {
+        syscall4(SYS_LXE_UNIX, 2, self.0 as u64, out.as_mut_ptr() as u64, out.len() as u64) as i32
+    }
+
+    pub fn write(&self, data: &[u8]) -> i32 {
+        syscall4(SYS_LXE_UNIX, 3, self.0 as u64, data.as_ptr() as u64, data.len() as u64) as i32
+    }
+}
+
+impl Drop for LxeStream {
+    fn drop(&mut self) {
+        crate::fs::close(self.0);
+    }
+}

@@ -1,0 +1,80 @@
+# Updating an x86-64 test installation
+
+Use a virtual machine and take a snapshot with the VM powered off. The first
+release is experimental. Keep a copy of the previous disk until the upgraded
+system has booted. Do not interrupt installation or power off during file
+replacement. Recovery after a power loss is not automatic.
+
+## Settings
+
+Open **Settings → Update**. The page starts a separate process that reads
+the latest public release of brianmayclone/anyos from GitHub. A missing
+release, a network error and an up-to-date system have distinct messages.
+The three numeric version components are compared in order. Only newer
+versions are offered. The page displays the download size of the full
+payload, the number of replacements and their size on disk.
+
+Save open work. Log in as administrator to install. The installer checks
+the version again and stops if the release changed after the check.
+Installation continues if Settings is closed. Restart after completion.
+
+## What changes
+
+The manifest covers selected files under /Applications, /Libraries and
+/System plus the flat kernel. It excludes user directories, ConfD data,
+configuration, LXE state, build sources under /Libraries/sources and symlinks.
+There is no automatic deletion of obsolete files. The updater does not
+replace a bootloader, change partitions or migrate data between filesystems.
+
+The native client verifies an RSA-3072 signature on the manifest using its
+embedded public key. It checks paths, sizes, architecture and per-file
+SHA-256 hashes, stages changed files and reads them back before publishing.
+Renames preserve backups during replacement. On failure it tries to roll
+back in reverse order. A recovery error requires restoring the snapshot.
+The kernel is published last. A recognized anyOS EFI partition keeps
+/boot/System/kernel.bak. The BIOS image uses /System/krnl64. The update
+is refused if no supported kernel path exists.
+
+## Command line
+
+The check command prints one line describing the plan. Replace VERSION
+below with the three numbers printed by the command, without a leading v.
+
+```sh
+sysupdate check
+sysupdate install VERSION
+```
+
+For offline use, copy the matching anyos-x86_64.manifest, anyos-x86_64.sig
+and anyos-x86_64.payload into /pkg and use the same signature checks.
+
+```sh
+sysupdate check-local /pkg
+sysupdate install-local /pkg VERSION
+```
+
+## Building and verification
+
+GitHub Actions runs scripts/ci-x86.sh on main, version tags, pull requests
+and manual dispatch. The workflow pins CoreFS and the Rust toolchain.
+It builds the ISO and both disk images, verifies the boot catalog and
+compressed streams, and uploads an unsigned build artifact. Only a
+publisher with the matching private key can produce a signed update.
+Keep that key outside the checkout and the CI artifact. The signature
+covers the exact bytes of the manifest with RSA PKCS#1 v1.5 and SHA-256.
+
+The host tests validate version comparison, manifest rules, UI message
+parsing and the installer target list. On Linux with KVM and OVMF, run
+the following after building all three images.
+
+```sh
+python3 tests/graphics/system_update.py
+python3 tests/graphics/profiles.py
+```
+
+The update test substitutes an ephemeral public key in a private copy
+of the guest program. It rejects a bad signature and damaged payload,
+stages a new file, replaces another file and the EFI kernel, cold boots
+the copy and checks that all hashes match. The profile test provisions
+isolated accounts, selects distinct portraits and verifies their pixels
+after reboot.

@@ -83,3 +83,50 @@ fn popup_corner_coverage_survives_an_intermediate_transparent_surface() {
         "expected anti-aliased edges, got {partial} pixels"
     );
 }
+
+#[test]
+fn rounded_tiles_match_whole_surface_and_strokes_are_inside_the_silhouette() {
+    use rect::Rect;
+    let draw = |bounds: Rect, radius, stroke: bool, tiles: bool| {
+        let mut pixels = vec![0; 132 * 128];
+        let mut surface =
+            unsafe { surface::RenderSurface::from_raw(pixels.as_mut_ptr(), 132, 128) };
+        let mut painter = renderer::Renderer::new(&mut surface);
+        let color = Color::with_alpha(163, 246, 71, 19);
+        if tiles {
+            for y in (0..128).step_by(23) {
+                for x in (0..132).step_by(19) {
+                    let clip = Rect::new(x, y, 19, 23);
+                    if stroke {
+                        painter.draw_rounded_rect_aa_clipped(bounds, radius, color, clip);
+                    } else {
+                        painter.fill_rounded_rect_aa_clipped(bounds, radius, color, clip);
+                    }
+                }
+            }
+        } else if stroke {
+            painter.draw_rounded_rect_aa(bounds, radius, color);
+        } else {
+            painter.fill_rounded_rect_aa(bounds, radius, color);
+        }
+        pixels
+    };
+    for bounds in [
+        Rect::new(1, 1, 129, 124),
+        Rect::new(-8, 14, 144, 195),
+        Rect::new(0, 0, 1, 8),
+    ] {
+        for r in [0, 1, 2, 7, 10, 13, 16, 24, 52, 64] {
+            let fill = draw(bounds, r, false, false);
+            let line = draw(bounds, r, true, false);
+            assert_eq!(fill, draw(bounds, r, false, true));
+            assert_eq!(line, draw(bounds, r, true, true));
+            for (&p, &q) in line.iter().zip(&fill) {
+                assert!(p >> 24 <= q >> 24 && q >> 24 <= 163);
+                if p != 0 {
+                    assert_eq!(p & 0x00ff_ffff, 0xf64713);
+                }
+            }
+        }
+    }
+}

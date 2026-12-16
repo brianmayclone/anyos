@@ -250,6 +250,8 @@ pub struct LayoutBox {
     /// move descendants independently of the normal parent offset chain.
     /// Visible-band culling must stay conservative in that case.
     pub subtree_has_viewport_positioned: bool,
+    /// Unrotated subtree bounds cannot exclude a rotated descendant from a tile.
+    pub subtree_has_rotation: bool,
     /// Scroll offset for overflow:auto/scroll containers (set via JS scrollTop).
     pub scroll_top: i32,
     /// Scroll offset for overflow:auto/scroll containers (set via JS scrollLeft).
@@ -523,6 +525,7 @@ impl LayoutBox {
             subtree_top: 0,
             subtree_bottom: 0,
             subtree_has_viewport_positioned: false,
+            subtree_has_rotation: false,
             clip_rect: None,
             transform_tx_pct: 0,
             transform_ty_pct: 0,
@@ -558,6 +561,17 @@ impl LayoutBox {
 // ---------------------------------------------------------------------------
 // Shared helpers (pub(super) for sub-modules)
 // ---------------------------------------------------------------------------
+
+/// Replaced elements can finish layout before the ordinary block epilogue.
+/// Keep their transform origin and rotation in the same coordinate system.
+fn apply_transform_rotation(bx: &mut LayoutBox, style: &ComputedStyle) {
+    bx.transform_origin_x = style.transform_origin_x;
+    bx.transform_origin_x_is_percent = style.transform_origin_x_is_percent;
+    bx.transform_origin_y = style.transform_origin_y;
+    bx.transform_origin_y_is_percent = style.transform_origin_y_is_percent;
+    bx.transform_rotate = style.transform_rotate;
+    bx.creates_stacking_context |= style.transform_rotate != 0;
+}
 
 pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedStyle) {
     if style.transform_tx == 0
@@ -1952,6 +1966,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox) {
     let mut min_t = 0;
     let mut max_b = bx.height;
     let mut has_viewport_positioned = bx.is_fixed || bx.is_sticky;
+    let mut has_rotation = bx.transform_rotate != 0;
     for child in &mut bx.children {
         compute_subtree_bottom(child);
         let ct = child.y + child.subtree_top;
@@ -1963,10 +1978,12 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox) {
             max_b = cb;
         }
         has_viewport_positioned |= child.subtree_has_viewport_positioned;
+        has_rotation |= child.subtree_has_rotation;
     }
     bx.subtree_top = min_t;
     bx.subtree_bottom = max_b;
     bx.subtree_has_viewport_positioned = has_viewport_positioned;
+    bx.subtree_has_rotation = has_rotation;
 }
 
 // ---------------------------------------------------------------------------

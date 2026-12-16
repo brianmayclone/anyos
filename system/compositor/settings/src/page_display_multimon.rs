@@ -45,11 +45,10 @@ struct State {
 struct OutputUi {
     idx: usize,
     enabled_id: u32,
-    res_combo_id: u32,
-    orient_combo_id: u32,
+    res_combo: ui::ComboBox,
+    orient_combo: ui::ComboBox,
     scale_seg_id: u32,
-    frac_toggle_id: u32,
-    mirror_combo_id: u32,
+    mirror_combo: Option<ui::ComboBox>,
     resolution_opts: Vec<(u32, u32)>,
 }
 
@@ -91,9 +90,6 @@ fn pnpid(info: &display::DisplayInfo) -> String {
             s.push(b as char);
         }
     }
-    if s.is_empty() {
-        s.push_str("???");
-    }
     s
 }
 
@@ -108,15 +104,19 @@ fn diagonal_inches(info: &display::DisplayInfo) -> u32 {
 
 fn friendly_name(info: &display::DisplayInfo) -> String {
     let m = pnpid(info);
-    if info.is_primary() || info.id == 0 {
-        format!("{} ({})", m, i18n::t("Built-in display"))
-    } else {
-        let inches = diagonal_inches(info);
-        if inches > 0 {
-            format!("{} {}\u{0022}", m, inches)
+    let primary = info.is_primary();
+    if m.is_empty() || m == "UNK" {
+        return if primary {
+            String::from(i18n::t("Main display"))
         } else {
-            format!("{} #{}", m, info.id)
-        }
+            format!("{} {}", i18n::t("Display"), info.id + 1)
+        };
+    }
+    let inches = diagonal_inches(info);
+    if inches > 0 {
+        format!("{}   {}″", m, inches)
+    } else {
+        format!("{}   ·   {} {}", m, i18n::t("Display"), info.id + 1)
     }
 }
 
@@ -135,42 +135,14 @@ fn effective_size(info: &display::DisplayInfo) -> (u32, u32) {
 }
 
 fn resolution_options(info: &display::DisplayInfo) -> Vec<(u32, u32)> {
-    let cap_w = if info.preferred_w > 0 {
-        info.preferred_w
-    } else {
-        u32::MAX
-    };
-    let cap_h = if info.preferred_h > 0 {
-        info.preferred_h
-    } else {
-        u32::MAX
-    };
-    let mut out: Vec<(u32, u32)> = Vec::new();
-    let common: &[(u32, u32)] = &[
-        (640, 480),
-        (800, 600),
-        (1024, 768),
-        (1280, 720),
-        (1280, 800),
-        (1280, 1024),
-        (1440, 900),
-        (1600, 900),
-        (1600, 1200),
-        (1680, 1050),
-        (1920, 1080),
-        (1920, 1200),
-        (2560, 1440),
-        (3440, 1440),
-        (3840, 2160),
-    ];
-    for &(w, h) in common {
-        if w <= cap_w && h <= cap_h {
-            out.push((w, h));
-        }
-    }
-    if cap_w != u32::MAX && cap_h != u32::MAX && !out.iter().any(|&(w, h)| w == cap_w && h == cap_h)
-    {
-        out.push((cap_w, cap_h));
+    // A monitor's preferred resolution is not an upper bound. Only offer
+    // real modes reported by this output, including its current boot mode.
+    let mut out = display::modes(info.id);
+    out.retain(|&(w, h)| w > 0 && h > 0);
+    let current = (info.current_w, info.current_h);
+    if current.0 != 0 && current.1 != 0 && !out.contains(&current) {
+        out.push(current);
+        out.sort_unstable();
     }
     out
 }
@@ -300,7 +272,7 @@ fn mirror_target_hash(ui: &OutputUi, state: u32) -> u64 {
 
 fn output_config_from_controls(ui_state: &OutputUi) -> displayd::OutputConfig {
     let info = st().infos[ui_state.idx];
-    let res_idx = ui::Control::from_id(ui_state.res_combo_id).get_state() as usize;
+    let res_idx = ui_state.res_combo.selected_index().unwrap_or(0) as usize;
     let (w, h) = ui_state
         .resolution_opts
         .get(res_idx)
@@ -308,12 +280,12 @@ fn output_config_from_controls(ui_state: &OutputUi) -> displayd::OutputConfig {
         .unwrap_or_else(|| effective_size(&info));
     let mut cfg = displayd::OutputConfig::default();
     cfg.edid_hash = info.edid_hash;
-    cfg.enabled = if ui::Control::from_id(ui_state.enabled_id).get_state() != 0 {
+    cfg.enabled = if ui_state.enabled_id == 0 || ui::Control::from_id(ui_state.enabled_id).get_state() != 0 {
         1
     } else {
         0
     };
-    cfg.orientation = ui::Control::from_id(ui_state.orient_combo_id).get_state();
+    cfg.orientation = ui_state.orient_combo.selected_index().unwrap_or(0);
     cfg.mode_w = w;
     cfg.mode_h = h;
     cfg.mode_refresh_mhz = if info.refresh_mhz > 0 {
@@ -328,16 +300,12 @@ fn output_config_from_controls(ui_state: &OutputUi) -> displayd::OutputConfig {
         .get_state()
         .min(8);
     cfg.scale_percent = 100 + scale_idx * 25;
-    cfg.fractional_scale = if ui::Control::from_id(ui_state.frac_toggle_id).get_state() != 0 {
-        1
-    } else {
-        0
-    };
+    cfg.fractional_scale = u32::from(cfg.scale_percent % 100 != 0);
     cfg.virtual_x = st().layout_x.get(ui_state.idx).copied().unwrap_or(0);
     cfg.virtual_y = 0;
     cfg.mirror_of_hash = mirror_target_hash(
         ui_state,
-        ui::Control::from_id(ui_state.mirror_combo_id).get_state(),
+        ui_state.mirror_combo.and_then(|m| m.selected_index()).unwrap_or(0),
     );
     cfg
 }
@@ -366,14 +334,50 @@ fn apply_configs(outputs: &[displayd::OutputConfig], global: &displayd::GlobalCo
     ok
 }
 
-fn rollback_pending() {
+/// Keep the widgets and drag layout aligned with the actual rollback, so
+/// pressing Apply again cannot silently reapply a rejected mode or scale.
+fn restore_controls(outputs: &[displayd::OutputConfig], global: &displayd::GlobalConfig) {
+    let state = st();
+    state.layout_x.clone_from(&state.initial_layout_x);
+    if state.global_mode_id != 0 {
+        ui::Control::from_id(state.global_mode_id).set_state(global.mirror_mode);
+    }
+    for output in &state.output_uis {
+        let hash = state.infos[output.idx].edid_hash;
+        let Some(cfg) = outputs.iter().find(|cfg| cfg.edid_hash == hash) else { continue; };
+        if let Some(idx) = select_combo_index(&output.resolution_opts, (cfg.mode_w, cfg.mode_h)) {
+            output.res_combo.set_selected_index(Some(idx));
+        }
+        let scale = cfg.scale_percent.clamp(100, 300);
+        ui::Control::from_id(output.scale_seg_id).set_state((scale - 100) / 25);
+        output.orient_combo.set_selected_index(Some(cfg.orientation));
+        if output.enabled_id != 0 {
+            ui::Control::from_id(output.enabled_id).set_state(cfg.enabled);
+        }
+        if let Some(mirror) = output.mirror_combo {
+            let index = state.infos.iter().enumerate()
+                .filter(|(i, o)| *i != output.idx && o.is_connected())
+                .position(|(_, o)| o.edid_hash == cfg.mirror_of_hash)
+                .map(|n| n as u32 + 1).unwrap_or(0);
+            mirror.set_selected_index(Some(index));
+        }
+    }
+}
+
+pub(crate) fn rollback_pending() {
+    if unsafe { STATE.is_none() } { return; }
     let Some(pending) = st().pending_confirm.take() else {
         return;
     };
     ui::kill_timer(pending.timer_id);
-    let _ = apply_configs(&pending.previous_outputs, &pending.previous_global);
+    let restored = apply_configs(&pending.previous_outputs, &pending.previous_global);
     ui::Window::from_id(pending.win_id).destroy();
-    set_status(i18n::t("Display changes were reverted."));
+    if restored { restore_controls(&pending.previous_outputs, &pending.previous_global); }
+    set_status(if restored {
+        i18n::t("Display changes were reverted.")
+    } else {
+        i18n::t("Could not restore the previous display settings.")
+    });
 }
 
 fn confirm_pending() {
@@ -382,6 +386,13 @@ fn confirm_pending() {
     };
     ui::kill_timer(pending.timer_id);
     ui::Window::from_id(pending.win_id).destroy();
+    let state = st();
+    state.initial_layout_x.clone_from(&state.layout_x);
+    for live in display::list(16) {
+        if let Some(info) = state.infos.iter_mut().find(|info| info.id == live.id) {
+            *info = live;
+        }
+    }
     set_status(i18n::t("Display changes applied."));
 }
 
@@ -397,9 +408,6 @@ fn show_confirm_window(
     previous_outputs: Vec<displayd::OutputConfig>,
     previous_global: displayd::GlobalConfig,
 ) {
-    if st().pending_confirm.is_some() {
-        rollback_pending();
-    }
     let win = ui::Window::new_with_flags(
         i18n::t("Keep display settings?"),
         -1,
@@ -468,6 +476,9 @@ fn show_confirm_window(
 }
 
 fn apply_pending_settings() {
+    if st().pending_confirm.is_some() {
+        return;
+    }
     let previous_outputs = capture_current_configs();
     let previous_global = current_global_config();
     let mut outputs = Vec::new();
@@ -494,6 +505,10 @@ fn apply_pending_settings() {
         set_status(i18n::t("Confirm the display change."));
         show_confirm_window(previous_outputs, previous_global);
     } else {
+        // Some outputs may have succeeded before a later request failed.
+        if apply_configs(&previous_outputs, &previous_global) {
+            restore_controls(&previous_outputs, &previous_global);
+        }
         set_status(i18n::t("Could not apply display settings."));
     }
 }
@@ -641,7 +656,8 @@ pub(crate) fn build(panel: &ui::View) {
         let mode_row = layout::build_setting_row(&mode_card, i18n::t("Display mode"), true);
         let mode_seg =
             ui::SegmentedControl::new(&format!("{}|{}", i18n::t("Extend"), i18n::t("Mirror")));
-        mode_seg.set_position(200, 8);
+        mode_seg.set_dock(ui::DOCK_FILL);
+    mode_seg.set_margin(196, 8, 0, 8);
         mode_seg.set_size(220, 28);
         mode_seg.set_state(if active_global_mode_is_mirror() { 1 } else { 0 });
         st().global_mode_id = mode_seg.id();
@@ -730,7 +746,7 @@ pub(crate) fn build(panel: &ui::View) {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(0, 52);
-    row.set_margin(24, 8, 24, 8);
+    row.set_margin(20, 2, 20, 2);
     // Apply button docks to the right edge of the row so it stays
     // visible even when the panel is narrower than the original
     // 552-px design (small viewports, e.g. 640×480). The status label
@@ -773,11 +789,17 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     let enabled_default = persisted
         .map(|p| p.enabled != 0)
         .unwrap_or(info.is_connected());
-    let enabled_toggle = ui::Toggle::new(enabled_default);
-    enabled_toggle.set_position(480, 8);
-    enabled_toggle.set_size(60, 26);
-    hdr.add(&enabled_toggle);
-    let enabled_id = enabled_toggle.id();
+    let multiple = st().infos.iter().filter(|o| o.is_connected()).count() > 1;
+    let enabled_id = if multiple {
+        layout::add_toggle_to_row(&hdr, enabled_default).id()
+    } else {
+        if let Some(icon) = layout::symbol("device-desktop", 24) {
+            icon.set_dock(ui::DOCK_RIGHT);
+            icon.set_margin(0, 10, 0, 10);
+            hdr.add(&icon);
+        }
+        0
+    };
 
     layout::build_separator(&card);
 
@@ -785,25 +807,26 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     let res_row = layout::build_setting_row(&card, i18n::t("Resolution"), false);
     let opts = resolution_options(&info);
     let res_combo = ui::ComboBox::new();
-    res_combo.set_position(200, 8);
+    res_combo.set_dock(ui::DOCK_FILL);
+    res_combo.set_margin(196, 8, 0, 8);
     res_combo.set_size(280, 28);
     res_combo.set_items(&build_combo_items(&opts));
     let cur = match persisted {
-        Some(p) if p.mode_w > 0 && p.mode_h > 0 => (p.mode_w, p.mode_h),
+        Some(p) if opts.contains(&(p.mode_w, p.mode_h)) => (p.mode_w, p.mode_h),
         _ => (info.current_w, info.current_h),
     };
     if let Some(i) = select_combo_index(&opts, cur) {
         res_combo.set_selected_index(Some(i));
     }
     res_row.add(&res_combo);
-    let res_combo_id = res_combo.id();
 
     layout::build_separator(&card);
 
     // Orientation combo
     let orient_row = layout::build_setting_row(&card, i18n::t("Orientation"), false);
     let orient_combo = ui::ComboBox::new();
-    orient_combo.set_position(200, 8);
+    orient_combo.set_dock(ui::DOCK_FILL);
+    orient_combo.set_margin(196, 8, 0, 8);
     orient_combo.set_size(280, 28);
     orient_combo.set_items(&format!(
         "{}|{}|{}|{}",
@@ -815,7 +838,6 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     let orient_idx = persisted.map(|p| p.orientation).unwrap_or(0);
     orient_combo.set_selected_index(Some(orient_idx.min(3)));
     orient_row.add(&orient_combo);
-    let orient_combo_id = orient_combo.id();
 
     layout::build_separator(&card);
 
@@ -825,27 +847,17 @@ fn build_output_card(panel: &ui::View, idx: usize) {
     // page so all anyui apps pick it up. Index n → percent = 100 + n*25.
     let scale_row = layout::build_setting_row(&card, i18n::t("Scale"), false);
     let scale_seg = ui::DropDown::new("100 %|125 %|150 %|175 %|200 %|225 %|250 %|275 %|300 %");
-    scale_seg.set_position(200, 8);
+    scale_seg.set_dock(ui::DOCK_FILL);
+    scale_seg.set_margin(196, 8, 0, 8);
     scale_seg.set_size(280, 28);
-    let saved_scale = persisted.map(|p| p.scale_percent).unwrap_or(100);
+    let saved_scale = persisted.map(|p| p.scale_percent).filter(|v| *v >= 100).unwrap_or_else(ui::theme::get_scale_factor);
     let scale_idx = (saved_scale.saturating_sub(100) / 25).min(8);
     scale_seg.set_selected_index(scale_idx);
     scale_row.add(&scale_seg);
     let scale_seg_id = scale_seg.id();
 
-    layout::build_separator(&card);
-
-    // Fractional scale toggle
-    let frac_row = layout::build_setting_row(&card, i18n::t("Fractional scaling"), false);
-    let frac_default = persisted.map(|p| p.fractional_scale != 0).unwrap_or(false);
-    let frac_toggle = ui::Toggle::new(frac_default);
-    frac_toggle.set_position(480, 8);
-    frac_toggle.set_size(60, 26);
-    frac_row.add(&frac_toggle);
-    let frac_toggle_id = frac_toggle.id();
-
-    layout::build_separator(&card);
-
+    let mirror_combo = if multiple {
+        layout::build_separator(&card);
     // Per-output mirror target. "Extend" leaves this output independent;
     // choosing another display persists mirror_of for mixed 3-monitor setups.
     let mirror_row = layout::build_setting_row(&card, i18n::t("Use as"), false);
@@ -863,21 +875,22 @@ fn build_output_card(panel: &ui::View, idx: usize) {
         }
     }
     let mirror_combo = ui::ComboBox::new();
-    mirror_combo.set_position(200, 8);
+    mirror_combo.set_dock(ui::DOCK_FILL);
+    mirror_combo.set_margin(196, 8, 0, 8);
     mirror_combo.set_size(280, 28);
     mirror_combo.set_items(&mirror_items);
     mirror_combo.set_selected_index(Some(selected_mirror));
     mirror_row.add(&mirror_combo);
-    let mirror_combo_id = mirror_combo.id();
+        Some(mirror_combo)
+    } else { None };
 
     st().output_uis.push(OutputUi {
         idx,
         enabled_id,
-        res_combo_id,
-        orient_combo_id,
+        res_combo,
+        orient_combo,
         scale_seg_id,
-        frac_toggle_id,
-        mirror_combo_id,
+        mirror_combo,
         resolution_opts: opts,
     });
 }

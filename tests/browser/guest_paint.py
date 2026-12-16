@@ -52,15 +52,11 @@ def framebuffer(guest):
 
 
 def launch_terminal(guest):
-    # Both the login screen and the final pixels come from guest memory.
     # A GL scanout can leave QEMU's ordinary screendump frozen at boot.
     guest.wait(rb"\[UEFI\] Framebuffer:")
     time.sleep(1)
     guest.key("v")
-    guest.wait(rb"compositor: first_present tid=")
-    wait_until(lambda: framebuffer(guest),
-               lambda im: any(im.getpixel((390, y)) == (221, 137, 53) for y in (417, 442)),
-               "login", 40)
+    guest.wait_login_ready(40)
     time.sleep(.6)
     guest.key("right")
     time.sleep(.5)

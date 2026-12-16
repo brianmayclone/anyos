@@ -189,7 +189,7 @@ impl DisplayList {
             let i = if fallback { n } else { indexed[n] };
             let cmd = &self.cmds[i];
             // Skip commands that don't overlap the tile vertically.
-            if cmd.y >= tile_y_end || cmd.y + cmd.h <= tile_y_start {
+            if cmd.y >= tile_y_end || cmd.y.saturating_add(cmd.h) <= tile_y_start {
                 continue;
             }
 
@@ -312,7 +312,11 @@ impl DisplayList {
         }
 
         if let Some((y_start, y_end)) = self.cull_y_range {
-            if !bx.subtree_has_viewport_positioned {
+            // The unrotated Y interval omits content rotated into the band.
+            // Still cull individual commands against their transformed bounds.
+            if !bx.subtree_has_viewport_positioned && !bx.subtree_has_rotation
+                && self.rotation_stack.is_empty()
+            {
                 let subtree_abs_top = orig_abs_y + bx.subtree_top;
                 let subtree_abs_bottom = orig_abs_y + bx.subtree_bottom;
                 if subtree_abs_bottom <= y_start || subtree_abs_top >= y_end {
@@ -368,14 +372,8 @@ impl DisplayList {
         // A clip path applies to the element itself (including its background)
         // and all its descendants. Cull empty paths before changing any stacks.
         let path = inset_clip(bx, abs_x, abs_y, draw_w, draw_h);
-        if let Some(clip) = path {
-            if clip.rect.2 == 0 || clip.rect.3 == 0 {
-                return;
-            }
-            self.push_clip_rect(clip.rect);
-            if clip.radii[0] > 0 {
-                self.rounded_clip_stack.push(clip);
-            }
+        if path.is_some_and(|clip| clip.rect.2 == 0 || clip.rect.3 == 0) {
+            return;
         }
 
         let parent_opacity = self.opacity_stack.last().copied().unwrap_or(255) as i32;
@@ -388,28 +386,20 @@ impl DisplayList {
             false
         };
 
-        let pushed_rotation = if bx.transform_rotate != 0 {
-            let origin_x = resolve_axis_origin(
-                abs_x,
-                draw_w,
-                bx.transform_origin_x,
-                bx.transform_origin_x_is_percent,
-            );
-            let origin_y = resolve_axis_origin(
-                abs_y,
-                draw_h,
-                bx.transform_origin_y,
-                bx.transform_origin_y_is_percent,
-            );
-            self.rotation_stack.push(DrawRotation {
-                origin_x,
-                origin_y,
-                angle_deg100: bx.transform_rotate,
-            });
-            true
-        } else {
-            false
-        };
+        let pushed_rotation = bx.transform_rotate != 0;
+        if pushed_rotation {
+            // Preserve fractional pivots, notably the center of odd-sized boxes.
+            let origin = |start: i32, size: i32, value: i32, pct: bool| {
+                start as f32 + if pct { size as f32 * value as f32 / 10000.0 } else { value as f32 }
+            };
+            let ox = origin(abs_x, draw_w, bx.transform_origin_x, bx.transform_origin_x_is_percent);
+            let oy = origin(abs_y, draw_h, bx.transform_origin_y, bx.transform_origin_y_is_percent);
+            let parent = self.rotation_stack.last().copied();
+            self.rotation_stack.push(DrawRotation::around(parent, ox, oy, bx.transform_rotate));
+        }
+        if let Some(clip) = path {
+            self.push_clip(clip.rect, clip.radii);
+        }
 
         // Check if we have border-radius.
         let radii = self.border_radii_for_rect(bx, draw_w, draw_h);
@@ -502,11 +492,10 @@ impl DisplayList {
             }
         }
 
-        let pushed_bg_clip = if self.should_clip_background(bx) && bg_w > 0 && bg_h > 0 {
-            self.push_clip_rect((bg_x, bg_y, bg_w, bg_h))
-        } else {
-            false
-        };
+        let pushed_bg_clip = self.should_clip_background(bx) && bg_w > 0 && bg_h > 0;
+        if pushed_bg_clip {
+            self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
+        }
 
         // Background.
         if !blurred_bg && bx.bg_color != 0 && bx.bg_color != 0x00000000 && bg_w > 0 && bg_h > 0 {
@@ -539,18 +528,14 @@ impl DisplayList {
             BackgroundImageVal::RadialGradient { .. } |
             BackgroundImageVal::ConicGradient { .. });
         if round_gradient {
-            self.rounded_clip_stack.push(RoundedClip {
-                rect: (bg_x, bg_y, bg_w, bg_h),
-                radii: bg_radii,
-            });
+            self.push_clip((bg_x, bg_y, bg_w, bg_h), bg_radii);
         }
         self.emit_background_image(abs_x, abs_y, bx);
         if round_gradient {
-            self.rounded_clip_stack.pop();
+            self.pop_clip();
         }
-
         if pushed_bg_clip {
-            self.clip_stack.pop();
+            self.pop_clip();
         }
 
         let mut pushed_mask = false;
@@ -1109,41 +1094,10 @@ impl DisplayList {
         // Recurse into children, with optional clip rect for overflow:hidden.
         // Note: draw_h == 0 is intentionally allowed here (height: 0; overflow: hidden
         // must clip ALL child content — a zero-height clip rect achieves this).
-        let pushed_clip = if bx.overflow_hidden && draw_w > 0 {
-            // Intersect with any existing clip rect.
-            let new_clip = (abs_x, abs_y, draw_w, draw_h);
-            let clip = if let Some(&(cx, cy, cw, ch)) = self.clip_stack.last() {
-                let x0 = abs_x.max(cx);
-                let y0 = abs_y.max(cy);
-                let x1 = (abs_x + draw_w).min(cx + cw);
-                let y1 = (abs_y + draw_h).min(cy + ch);
-                if x1 > x0 && y1 > y0 {
-                    (x0, y0, x1 - x0, y1 - y0)
-                } else {
-                    (0, 0, 0, 0) // fully clipped
-                }
-            } else {
-                new_clip
-            };
-            self.clip_stack.push(clip);
-            true
-        } else {
-            false
-        };
-        let pushed_rounded_clip = if bx.overflow_hidden && draw_w > 0 && draw_h > 0 {
-            let radii = self.border_radii_for_rect(bx, draw_w, draw_h);
-            if radii.iter().any(|&r| r > 0) {
-                self.rounded_clip_stack.push(RoundedClip {
-                    rect: (abs_x, abs_y, draw_w, draw_h),
-                    radii,
-                });
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let pushed_clip = bx.overflow_hidden && draw_w > 0;
+        if pushed_clip {
+            self.push_clip((abs_x, abs_y, draw_w, draw_h), radii);
+        }
 
         let next_sticky_ctx = if bx.overflow_hidden {
             let content_top = abs_y + bx.border_width + bx.padding.top;
@@ -1178,10 +1132,7 @@ impl DisplayList {
         }
 
         if pushed_clip {
-            self.clip_stack.pop();
-        }
-        if pushed_rounded_clip {
-            self.rounded_clip_stack.pop();
+            self.pop_clip();
         }
         if pushed_mask {
             self.mask_stack.pop();
@@ -1192,11 +1143,8 @@ impl DisplayList {
         if pushed_rotation {
             self.rotation_stack.pop();
         }
-        if let Some(clip) = path {
-            self.clip_stack.pop();
-            if clip.radii[0] > 0 {
-                self.rounded_clip_stack.pop();
-            }
+        if path.is_some() {
+            self.pop_clip();
         }
     }
 }

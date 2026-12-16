@@ -192,6 +192,7 @@ pub(crate) fn dispatch_inner(
         SYS_KILL => handlers::sys_kill(arg1 as u32, arg2 as u32),
         SYS_SPAWN => handlers::sys_spawn(arg1, arg2 as u32, arg3, arg4 as u32),
         SYS_SPAWN_STREAMS => handlers::sys_spawn_streams(arg1, arg2 as u32, arg3, arg4 as u32),
+        SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2),
         SYS_DETACH => handlers::sys_detach(arg1 as u32),
@@ -320,9 +321,10 @@ pub(crate) fn dispatch_inner(
         SYS_DISPLAY_SET_LAYOUT => handlers::sys_display_set_layout(arg1, arg2 as u32),
         SYS_DISPLAY_MAP_FB => handlers::sys_display_map_fb(arg1 as u32, arg2),
         SYS_DISPLAY_FLUSH => handlers::sys_display_flush(arg1 as u32, arg2 as u32, arg3 as u32),
-        SYS_DISPLAY_POLL_EVENT => handlers::sys_display_poll_event(),
+        SYS_DISPLAY_POLL_EVENT => handlers::sys_display_poll_event(arg1 as u32),
         SYS_REGISTER_DISPLAY_OWNER => handlers::sys_register_display_owner(),
         SYS_DISPLAY_GET_ROTATION => handlers::sys_display_get_rotation(arg1 as u32),
+        SYS_DISPLAY_MODES => handlers::sys_display_modes(arg1 as u32, arg2, arg3 as u32),
 
         // Audio
         SYS_AUDIO_WRITE => handlers::sys_audio_write(arg1, arg2 as u32),
@@ -436,7 +438,7 @@ pub(crate) fn dispatch_inner(
 
         // GPU 3D acceleration (SVGA3D)
         SYS_GPU_3D_SUBMIT => handlers::sys_gpu_3d_submit(arg1, arg2 as u32),
-        SYS_GPU_3D_QUERY => handlers::sys_gpu_3d_query(arg1 as u32),
+        SYS_GPU_3D_QUERY => handlers::sys_gpu_3d_query(arg1 as u32, arg2, arg3),
         SYS_GPU_3D_SYNC => handlers::sys_gpu_3d_sync(),
         SYS_GPU_3D_SURFACE_DMA => handlers::sys_gpu_3d_surface_dma(
             arg1 as u32,
@@ -460,6 +462,7 @@ pub(crate) fn dispatch_inner(
             arg4 as u32,
             arg5 as u32,
         ),
+        SYS_GPU_3D_RESOURCE_CREATE_EXT => handlers::sys_gpu_3d_resource_create_ext(arg1, arg2),
         SYS_GPU_3D_RESOURCE_DESTROY => handlers::sys_gpu_3d_resource_destroy(arg1 as u32),
         SYS_GPU_COMPUTE => handlers::sys_gpu_compute(arg1 as u32, arg2, arg3, arg4, arg5),
 

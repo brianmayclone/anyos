@@ -413,7 +413,7 @@ impl DisplayList {
                         5000 | 10000 => bg_y,
                         px => bg_y + px,
                     };
-                    let pushed_clip = self.push_clip_rect((bg_x, bg_y, bg_w, bg_h));
+                    self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
                     self.push(
                         img_x,
                         img_y,
@@ -429,9 +429,7 @@ impl DisplayList {
                             object_position_y_is_percent: true,
                         },
                     );
-                    if pushed_clip {
-                        self.clip_stack.pop();
-                    }
+                    self.pop_clip();
                 }
             }
             _ => {}
@@ -564,21 +562,31 @@ impl DisplayList {
         )
     }
 
-    fn push_clip_rect(&mut self, new_clip: (i32, i32, i32, i32)) -> bool {
-        let clip = if let Some(&(cx, cy, cw, ch)) = self.clip_stack.last() {
-            let x0 = new_clip.0.max(cx);
-            let y0 = new_clip.1.max(cy);
-            let x1 = (new_clip.0 + new_clip.2).min(cx + cw);
-            let y1 = (new_clip.1 + new_clip.3).min(cy + ch);
-            if x1 > x0 && y1 > y0 {
-                (x0, y0, x1 - x0, y1 - y0)
-            } else {
-                (0, 0, 0, 0)
-            }
+    /// Keep a cheap rectangular intersection for tile culling. Rotated or
+    /// rounded edges also need a coverage check in the clip's local space.
+    fn push_clip(&mut self, rect: (i32, i32, i32, i32), radii: [i32; 4]) {
+        let rotation = self.rotation_stack.last().copied();
+        let bounds = rotation.map_or(rect, |r| r.bounds(rect));
+        let clip = if let Some(&((cx, cy, cw, ch), _)) = self.clip_stack.last() {
+            let x0 = bounds.0.max(cx);
+            let y0 = bounds.1.max(cy);
+            let x1 = bounds.0.saturating_add(bounds.2).min(cx.saturating_add(cw));
+            let y1 = bounds.1.saturating_add(bounds.3).min(cy.saturating_add(ch));
+            (x0, y0, x1.saturating_sub(x0).max(0), y1.saturating_sub(y0).max(0))
         } else {
-            new_clip
+            bounds
         };
-        self.clip_stack.push(clip);
-        true
+        self.clip_stack.push((clip, self.rounded_clip_stack.len()));
+        if rotation.is_some() || radii.iter().any(|&radius| radius > 0) {
+            self.rounded_clip_stack.push(RoundedClip {
+                rect, radii, inverse: rotation.map(DrawRotation::inverse),
+            });
+        }
+    }
+
+    fn pop_clip(&mut self) {
+        if let Some((_, depth)) = self.clip_stack.pop() {
+            self.rounded_clip_stack.truncate(depth);
+        }
     }
 }

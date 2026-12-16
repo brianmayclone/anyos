@@ -306,7 +306,7 @@ pub const SYS_GPU_3D_SURFACE_DMA_READ: u32 = 516;
 pub const SYS_GPU_QUERY_TYPE: u32 = 517;
 pub const SYS_GPU_3D_RESOURCE_CREATE: u32 = 518;
 pub const SYS_GPU_3D_RESOURCE_DESTROY: u32 = 519;
-pub use libgpu_abi::SYS_GPU_COMPUTE;
+pub use libgpu_abi::{SYS_GPU_3D_RESOURCE_CREATE_EXT, SYS_GPU_COMPUTE};
 
 // Hardware virtualization (VT-x / AMD-V)
 pub const SYS_VM_CREATE: u32 = 600;
@@ -342,6 +342,7 @@ pub const SYS_MMAP_PAGEABLE: u32 = 635;
 
 // lxe - Linux Experience Extension
 pub const SYS_LXE_SPAWN: u32 = 710;
+pub const SYS_LXE_UNIX: u32 = 712;
 
 // wxe - Windows Experience Extension
 pub const SYS_WXE_SPAWN: u32 = 711;
@@ -361,6 +362,7 @@ pub const SYS_REGISTER_DISPLAY_OWNER: u32 = 705;
 /// compositor to decide whether to apply software rotation when blitting
 /// window pixels into this output's framebuffer.
 pub const SYS_DISPLAY_GET_ROTATION: u32 = 706;
+pub const SYS_DISPLAY_MODES: u32 = 707;
 
 /// Register frame pushed by `syscall_fast.asm`.
 ///

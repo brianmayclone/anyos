@@ -26,6 +26,9 @@ pub(super) fn init_storage_and_userspace(
     // filesystem while user-facing paths (/System, /Applications, /Users)
     // all live on the larger root partition.
     fs::vfs::mount_boot_if_present();
+    if boot_info.boot_mode == 1 && !SETUP_MODE.load(Ordering::Relaxed) {
+        fs::vfs::mount_uefi_boot();
+    }
     fs::vfs::mount_devfs();
     drivers::storage::async_io::init();
     maybe_mount_cdrom_root();

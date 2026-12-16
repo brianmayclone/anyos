@@ -1733,6 +1733,20 @@ pub struct ThreadInfoEx {
 | `get_theme` | `fn get_theme() -> u32` | Get current UI theme ID. |
 | `set_theme` | `fn set_theme(theme: u32)` | Set UI theme. |
 
+For the display settings UI, enumerate connected outputs through
+`anyos_std::display::list(16)` and pass their IDs to
+`anyos_std::display::modes(output_id)`. The returned width and height pairs
+are physical scanout sizes. A virtual display can offer modes larger than
+its preferred size. The driver filters the list against its backing memory
+and device limits. A runtime allocation can still fail.
+
+Use `libdisplay_client::DisplaydClient::set_output_config` to apply and
+persist a mode. The primary output controls the shared desktop scale in
+25-point steps from 100% through 300%. The compositor updates window
+decorations and the work area before broadcasting `EVT_SCALE_CHANGED`.
+Read logical dimensions through `libanyui_client::screen_size()` and the
+usable rectangle through `libanyui_client::work_area()`.
+
 ### Window Management
 
 | Function | Signature | Description |

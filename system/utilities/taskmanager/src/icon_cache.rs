@@ -1,21 +1,49 @@
-use crate::types::{IconEntry, ICON_SIZE};
+use crate::types::ICON_SIZE;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use anyos_std::fs;
 use anyos_std::icons;
 
-pub fn load_app_icon(name: &str) -> Vec<u32> {
-    let bin_path = {
-        if let Some(app_path) = icons::find_app_bundle_by_stem(name) {
-            app_path
-        } else {
-            alloc::format!("/System/bin/{}", name)
-        }
-    };
-    let icon_path = icons::app_icon_path(&bin_path);
+/// Look up installed bundles once. The previous per-thread directory walk
+/// prevented the first process table frame from appearing promptly.
+#[derive(Default)]
+pub struct Icons {
+    bundles: Option<Vec<String>>,
+    paths: BTreeMap<String, String>,
+    cache: BTreeMap<String, Vec<u32>>,
+}
 
-    let fd = fs::open(&icon_path, 0);
+impl Icons {
+    pub fn get(&mut self, name: &str) -> &[u32] {
+        // Avoid filesystem lookups when rows change order. Bound both
+        // maps for long-running sessions with many short-lived clients.
+        if !self.paths.contains_key(name) {
+            if self.paths.len() >= 512 {
+                self.paths.clear();
+                self.cache.clear();
+            }
+            let bundles = self.bundles.get_or_insert_with(icons::collect_app_bundles);
+            let path = bundles.iter().find(|p| {
+                p.rsplit('/')
+                    .next()
+                    .and_then(|f| f.strip_suffix(".app"))
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+            });
+            let file = icons::app_icon_path(path.map(String::as_str).unwrap_or(name));
+            self.paths.insert(name.into(), file);
+        }
+        let file = &self.paths[name];
+        if !self.cache.contains_key(file) {
+            let pixels = load_app_icon(file);
+            self.cache.insert(file.clone(), pixels);
+        }
+        &self.cache[file]
+    }
+}
+fn load_app_icon(icon_path: &str) -> Vec<u32> {
+    let fd = fs::open(icon_path, 0);
     if fd == u32::MAX {
         return Vec::new();
     }
@@ -25,6 +53,10 @@ pub fn load_app_icon(name: &str) -> Vec<u32> {
     loop {
         let n = fs::read(fd, &mut buf);
         if n == 0 || n == u32::MAX {
+            break;
+        }
+        if data.len() + n as usize > 4 * 1024 * 1024 {
+            data.clear();
             break;
         }
         data.extend_from_slice(&buf[..n as usize]);
@@ -45,6 +77,14 @@ pub fn load_app_icon(name: &str) -> Vec<u32> {
 
     let src_w = info.width;
     let src_h = info.height;
+    if src_w == 0
+        || src_h == 0
+        || src_w > 1024
+        || src_h > 1024
+        || info.scratch_needed > 16 * 1024 * 1024
+    {
+        return Vec::new();
+    }
     let mut pixels = vec![0u32; (src_w * src_h) as usize];
     let mut scratch = vec![0u8; info.scratch_needed as usize];
 
@@ -72,23 +112,4 @@ pub fn load_app_icon(name: &str) -> Vec<u32> {
         libimage_client::MODE_SCALE,
     );
     dst
-}
-
-pub fn ensure_icon_cached(cache: &mut Vec<IconEntry>, name: &str) {
-    if cache.iter().any(|e| e.name == name) {
-        return;
-    }
-    let pixels = load_app_icon(name);
-    cache.push(IconEntry {
-        name: String::from(name),
-        pixels,
-    });
-}
-
-pub fn find_icon<'a>(cache: &'a [IconEntry], name: &str) -> Option<&'a [u32]> {
-    cache
-        .iter()
-        .find(|e| e.name == name)
-        .map(|e| e.pixels.as_slice())
-        .filter(|p| !p.is_empty())
 }

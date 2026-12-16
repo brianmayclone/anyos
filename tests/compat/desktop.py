@@ -19,18 +19,21 @@ def options(parser, output):
 
 
 @contextmanager
-def desktop(args, *, extra_devices=(), reboot=False, memory_mib=2048):
+def desktop(args, *, extra_devices=(), reboot=False, memory_mib=2048, vga="std",
+            login=True, snapshot=True, network=False, record=False):
     args.output.mkdir(parents=True, exist_ok=True)
     log = args.output.resolve() / "guest.log"
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as sock:
         monitor = str(Path(work) / "monitor")
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", str(memory_mib),
-               "-display", "none", "-vga", "std", "-no-reboot", "-nic", "none",
+               "-display", "none", "-vga", vga, "-no-reboot", "-nic", "user,model=virtio-net-pci" if network else "none",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-               "-drive", f"if=none,id=os,format=raw,snapshot=on,file={args.image}",
+               "-drive", f"if=none,id=os,format=raw,snapshot={'on' if snapshot else 'off'},file={args.image}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
                "-qmp", f"unix:{work}/qmp,server=on,wait=off",
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off"]
+        if record:
+            cmd.extend(["-monitor", f"unix:{work}/capture,server=on,wait=off"])
         for device in extra_devices:
             cmd.extend(["-device", device])
         with subprocess.Popen(cmd) as proc:
@@ -42,7 +45,8 @@ def desktop(args, *, extra_devices=(), reboot=False, memory_mib=2048):
                 sock.settimeout(8)
                 sock.connect(monitor)
                 guest = Guest(proc, sock, log, False)
-                guest.login(reboot)
+                if login:
+                    guest.login(reboot)
                 yield guest, Mouse(Path(work) / "qmp")
             finally:
                 proc.terminate()

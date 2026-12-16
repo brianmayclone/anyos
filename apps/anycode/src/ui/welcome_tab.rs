@@ -1,142 +1,253 @@
-use alloc::format;
-use alloc::string::String;
-
+use crate::logic::{commands, config::Config};
+use crate::util::path;
+use anyos_std::i18n::t;
 use libanyui_client as ui;
 
-use crate::logic::config::Config;
-use crate::util::path;
+/// The same action rows are used for the start page and creation dialog.
+/// Clicks belong to the whole row, including its non-interactive labels.
+pub fn action(icon: &str, color: u32, title: &str, hint: &str) -> ui::View {
+    let tc = ui::theme::colors();
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(400, 44);
+    row.set_margin(5, 1, 5, 1);
+    if let Some(icon) = ui::Icon::system(icon, ui::IconType::Outline, color, 20) {
+        let image = icon.into_image_view(20, 20);
+        image.set_dock(ui::DOCK_LEFT);
+        image.set_margin(13, 12, 12, 12);
+        row.add(&image);
+    }
+    let right = ui::Label::new(hint);
+    right.set_dock(ui::DOCK_RIGHT);
+    right.set_size(106, 20);
+    right.set_margin(0, 12, 16, 12);
+    right.set_text_color(tc.text_secondary);
+    right.set_text_align(ui::TEXT_ALIGN_RIGHT);
+    right.set_font_size(12);
+    row.add(&right);
 
-// Welcome tab shown when no file is open, inside the editor panel.
+    let label = ui::Label::new(title);
+    label.set_dock(ui::DOCK_FILL);
+    label.set_font_size(14);
+    label.set_text_color(tc.text);
+    label.set_margin(0, 12, 0, 12);
+    row.add(&label);
+    row.on_mouse_enter(|id| ui::Control::from_id(id).set_color(ui::theme::colors().control_bg));
+    row.on_mouse_leave(|id| ui::Control::from_id(id).set_color(0));
+    row
+}
+
+fn section(parent: &ui::View, title: &str) {
+    let caption = ui::Label::new(title);
+    caption.set_dock(ui::DOCK_TOP);
+    caption.set_font(1);
+    caption.set_font_size(15);
+    caption.set_text_color(ui::theme::colors().text);
+    caption.set_size(400, 22);
+    caption.set_margin(26, 18, 24, 7);
+    parent.add(&caption);
+}
+
+fn tile(parent: &ui::SplitView, id: u64, glyph: &str, tint: u32, title: &str, detail: &str) {
+    let tc = ui::theme::colors();
+    let cell = ui::View::new();
+    let card = ui::Card::new();
+    card.set_dock(ui::DOCK_FILL);
+    card.set_margin(5, 5, 5, 5);
+    cell.add(&card);
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_FILL);
+    row.set_margin(4, 4, 4, 4);
+    if let Some(icon) = ui::Icon::system(glyph, ui::IconType::Outline, tint, 26) {
+        let image = icon.into_image_view(26, 26);
+        image.set_dock(ui::DOCK_LEFT);
+        image.set_margin(12, 18, 14, 18);
+        row.add(&image);
+    }
+    let label = ui::Label::new(title);
+    label.set_dock(ui::DOCK_TOP);
+    label.set_size(180, 23);
+    label.set_font_size(15);
+    label.set_margin(0, 10, 8, 1);
+    label.set_text_color(tc.text);
+    row.add(&label);
+    let hint = ui::Label::new(detail);
+    hint.set_dock(ui::DOCK_FILL);
+    hint.set_font_size(12);
+    hint.set_text_color(tc.text_secondary);
+    row.add(&hint);
+    row.on_click_raw(activate, id);
+    row.on_mouse_enter(|id| ui::Control::from_id(id).set_color(ui::theme::colors().control_bg));
+    row.on_mouse_leave(|id| ui::Control::from_id(id).set_color(0));
+    card.add(&row);
+    parent.add(&cell);
+}
 
 pub struct WelcomeTab {
-    pub panel: ui::View,
-    pub btn_open_folder: ui::LinkLabel,
-    pub btn_new_project: ui::LinkLabel,
-    pub btn_new_file: ui::LinkLabel,
-    pub btn_open_recent: ui::LinkLabel,
-    pub btn_ai_setup: ui::LinkLabel,
+    pub panel: ui::ScrollView,
+    context: ui::Label,
+    header: ui::View,
+    title: ui::Label,
+    body: ui::View,
+    compact: core::cell::Cell<Option<(bool, bool)>>,
 }
 
 impl WelcomeTab {
-    pub fn new(config: &Config) -> Self {
+    pub fn new(_config: &Config) -> Self {
         let tc = ui::theme::colors();
-        let panel = ui::View::new();
+        let panel = ui::ScrollView::new();
         panel.set_dock(ui::DOCK_FILL);
         panel.set_color(tc.editor_bg);
+        let body = ui::View::new();
+        body.set_dock(ui::DOCK_TOP);
+        body.set_auto_size(true);
+        body.set_color(tc.editor_bg);
+        panel.add(&body);
 
-        let t = anyos_std::i18n::t;
+        let header = ui::View::new();
+        header.set_dock(ui::DOCK_TOP);
+        header.set_size(640, 130);
+        header.set_color(0xFF082049);
+        body.add(&header);
+        let bg = crate::logic::config::bundle_path("assets/bezier_neon_start.jpg");
+        let waves = ui::ImageView::from_file(&bg, 640, 130);
+        waves.set_dock(ui::DOCK_FILL);
+        waves.set_scale_mode(ui::SCALE_FILL);
+        header.add(&waves);
 
-        let title = ui::Label::new("anyOS Code");
-        title.set_position(56, 46);
-        title.set_font_size((config.font_size + 12).max(22));
-        title.set_text_color(tc.text);
-        panel.add(&title);
+        let overlay = ui::View::new();
+        overlay.set_dock(ui::DOCK_FILL);
+        overlay.set_color(0x55071D46);
+        header.add(&overlay);
+        let title = ui::Label::new("AnyCode Studio");
+        title.set_dock(ui::DOCK_TOP);
+        title.set_size(640, 42);
+        title.set_text_align(ui::TEXT_ALIGN_CENTER);
+        title.set_margin(0, 30, 0, 1);
+        title.set_font_size(31);
+        title.set_font(1);
+        title.set_text_color(0xFFFFFFFF);
+        overlay.add(&title);
+        let context = ui::Label::new("");
+        context.set_dock(ui::DOCK_TOP);
+        context.set_size(640, 22);
+        context.set_text_align(ui::TEXT_ALIGN_CENTER);
+        context.set_font_size(14);
+        context.set_text_color(0xFFD8E9FF);
+        overlay.add(&context);
 
-        let subtitle = ui::Label::new(t("Open a workspace to start building anyOS software."));
-        subtitle.set_position(58, 78);
-        subtitle.set_font_size(13);
-        subtitle.set_text_color(tc.text_secondary);
-        panel.add(&subtitle);
+        section(&body, t("Workspace"));
+        let light = ui::get_theme() == 1;
+        let violet = if light { 0xFF7541AC } else { 0xFFC09AF5 };
+        let mint = if light { 0xFF087662 } else { 0xFF5AD2B5 };
+        let amber = if light { 0xFFAD5719 } else { 0xFFFFB261 };
+        let pair = || {
+            let pair = ui::SplitView::new();
+            pair.set_dock(ui::DOCK_TOP);
+            pair.set_size(600, 80);
+            pair.set_margin(19, 0, 19, 0);
+            pair.set_resizable(false);
+            pair.set_split_ratio(50);
+            body.add(&pair);
+            pair
+        };
+        let open = pair();
+        tile(
+            &open,
+            0,
+            "folder-open",
+            tc.accent,
+            t("Open Folder"),
+            "Ctrl + O",
+        );
+        tile(
+            &open,
+            1,
+            "apps",
+            mint,
+            t("New Project"),
+            t("Rust or Node.js"),
+        );
+        let create = pair();
+        tile(&create, 2, "file-plus", amber, t("New File"), "Ctrl + N");
+        tile(
+            &create,
+            3,
+            "history",
+            violet,
+            t("Open Recent"),
+            t("Project history"),
+        );
 
-        let divider = ui::View::new();
-        divider.set_position(56, 114);
-        divider.set_size(760, 1);
-        divider.set_color(tc.tab_border_active);
-        panel.add(&divider);
-
-        let start_label = ui::Label::new(t("Start"));
-        start_label.set_position(58, 146);
-        start_label.set_font_size(13);
-        start_label.set_text_color(tc.text);
-        panel.add(&start_label);
-
-        let btn_open_folder = make_start_link(t("Open a folder or workspace..."));
-        btn_open_folder.set_position(58, 174);
-        panel.add(&btn_open_folder);
-
-        let btn_new_project = make_start_link(t("Create a new UI app..."));
-        btn_new_project.set_position(58, 202);
-        panel.add(&btn_new_project);
-
-        let btn_new_file = make_start_link(t("Create a new file..."));
-        btn_new_file.set_position(58, 230);
-        panel.add(&btn_new_file);
-
-        let btn_open_recent = make_start_link(t("Open a recent workspace..."));
-        btn_open_recent.set_position(58, 258);
-        panel.add(&btn_open_recent);
-
-        let tool_label = ui::Label::new(t("Tools"));
-        tool_label.set_position(58, 344);
-        tool_label.set_font_size(13);
-        tool_label.set_text_color(tc.text);
-        panel.add(&tool_label);
-
-        let btn_ai_setup = make_start_link(t("Configure AI assistant..."));
-        btn_ai_setup.set_position(58, 372);
-        panel.add(&btn_ai_setup);
-
-        let recent_label = ui::Label::new(t("Recent Workspaces"));
-        recent_label.set_position(332, 146);
-        recent_label.set_font_size(13);
-        recent_label.set_text_color(tc.text);
-        panel.add(&recent_label);
-
-        let recent = ui::Label::new(&recent_workspace_text(config));
-        recent.set_position(332, 176);
-        recent.set_font_size(12);
-        recent.set_text_color(tc.text_secondary);
-        panel.add(&recent);
-
-        let workspace_label = ui::Label::new(t("Workspace"));
-        workspace_label.set_position(332, 316);
-        workspace_label.set_font_size(13);
-        workspace_label.set_text_color(tc.text);
-        panel.add(&workspace_label);
-
-        let workspace_hint = ui::Label::new(t("No workspace loaded."));
-        workspace_hint.set_position(332, 346);
-        workspace_hint.set_font_size(12);
-        workspace_hint.set_text_color(tc.text_secondary);
-        panel.add(&workspace_hint);
-
+        section(&body, t("Tools"));
+        let tools = ui::Card::new();
+        tools.set_dock(ui::DOCK_TOP);
+        tools.set_margin(24, 5, 24, 8);
+        tools.set_padding(0, 4, 0, 4);
+        tools.set_auto_size(true);
+        body.add(&tools);
+        let commands = action(
+            "command",
+            tc.accent,
+            t("Command Palette"),
+            "Ctrl + Shift + P",
+        );
+        commands.on_click_raw(activate, 4);
+        tools.add(&commands);
+        let rule = ui::Divider::new();
+        rule.set_dock(ui::DOCK_TOP);
+        rule.set_size(400, 1);
+        rule.set_margin(50, 0, 18, 0);
+        tools.add(&rule);
+        let ai = action("sparkles", violet, t("AI Settings"), "");
+        ai.on_click_raw(activate, 5);
+        tools.add(&ai);
         Self {
             panel,
-            btn_open_folder,
-            btn_new_project,
-            btn_new_file,
-            btn_open_recent,
-            btn_ai_setup,
+            context,
+            header,
+            title,
+            body,
+            compact: core::cell::Cell::new(None),
         }
+    }
+
+    pub fn fit(&self, height: u32) {
+        let compact = height < 512;
+        let scroll = height < 452;
+        if self.compact.replace(Some((compact, scroll))) == Some((compact, scroll)) {
+            return;
+        }
+        self.header.set_size(640, if compact { 82 } else { 134 });
+        self.title.set_margin(0, if compact { 6 } else { 30 }, 0, 1);
+        self.title.set_font_size(if compact { 26 } else { 31 });
+        self.body.set_margin(0, 0, if scroll { 16 } else { 0 }, 0);
+    }
+
+    pub fn set_workspace(&self, folder: Option<&str>) {
+        self.context.set_text(
+            folder
+                .map(path::basename)
+                .unwrap_or(t("Open a folder or start a new project.")),
+        );
     }
 
     pub fn show(&self) {
         self.panel.set_visible(true);
     }
-
     pub fn hide(&self) {
         self.panel.set_visible(false);
     }
 }
 
-fn make_start_link(text: &str) -> ui::LinkLabel {
-    let link = ui::LinkLabel::new(text);
-    link.set_size(260, 24);
-    link.set_font_size(13);
-    link
-}
-
-fn recent_workspace_text(config: &Config) -> String {
-    if config.recent_projects.is_empty() {
-        return String::from(anyos_std::i18n::t("No recent workspaces yet."));
+extern "C" fn activate(_: u32, _: u32, id: u64) {
+    match id {
+        0 => commands::open_folder(),
+        1 => commands::show_new_project_dialog(),
+        2 => commands::new_text_file(),
+        3 => commands::show_recent_projects(),
+        4 => crate::app().command_palette.show_commands(),
+        5 => commands::ai_settings(),
+        _ => {}
     }
-
-    let mut text = String::new();
-    for (idx, project) in config.recent_projects.iter().take(5).enumerate() {
-        if idx > 0 {
-            text.push('\n');
-        }
-        text.push_str(&format!("{}  {}", path::basename(project), project));
-    }
-    text
 }

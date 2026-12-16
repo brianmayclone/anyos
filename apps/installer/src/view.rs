@@ -1,0 +1,375 @@
+//! One fixed-size assistant in logical pixels; all pages share the same footer.
+use crate::state::*;
+use anyos_std::{String, Vec};
+use libanyui_client as ui;
+use ui::Widget;
+
+const LICENSE: &str = concat!(
+    "anyOS Software License Agreement\nMIT License\n\n",
+    "Copyright (c) 2024-2026 Christian Moeller, Mike Stratmann\n\n",
+    "Permission is hereby granted, free of charge, to any person \n",
+    "obtaining a copy of this software and associated documentation \n",
+    "files (the \"Software\"), to deal in the Software without \n",
+    "restriction, including without limitation the rights to use, \n",
+    "copy, modify, merge, publish, distribute, sublicense, and/or \n",
+    "sell copies of the Software, and to permit persons to whom the \n",
+    "Software is furnished to do so, subject to the following \n",
+    "conditions:\n\n",
+    "The above copyright notice and this permission notice shall be \n",
+    "included in all copies or substantial portions of the Software.\n\n",
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, \n",
+    "EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES \n",
+    "OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND \n",
+    "NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT \n",
+    "HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, \n",
+    "WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING \n",
+    "FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR \n",
+    "OTHER DEALINGS IN THE SOFTWARE.\n\n",
+    "By clicking \"Agree\", you accept these terms and conditions.",
+);
+
+pub const STEPS: [(&str, &str); 6] = [
+    ("Welcome", "sparkles"),
+    ("License", "file-text"),
+    ("Destination", "device-desktop"),
+    ("Administrator", "user"),
+    ("Review", "list-check"),
+    ("Install", "download"),
+];
+
+fn text(s: &str, x: i32, y: i32, w: u32, sz: u32, color: u32) -> ui::Label {
+    let v = ui::Label::new(s);
+    v.set_position(x, y);
+    v.set_size(w, sz + 10);
+    v.set_font_size(sz);
+    v.set_color(0);
+    v.set_text_color(color);
+    if sz > 15 {
+        v.set_font(1);
+    }
+    v
+}
+
+fn center(page: &ui::View, s: &str, y: i32, sz: u32, color: u32) -> ui::Label {
+    let v = text(s, INSET, y, INNER, sz, color);
+    v.set_text_align(ui::TEXT_ALIGN_CENTER);
+    page.add(&v);
+    v
+}
+
+fn heading(page: &ui::View, title: &str, desc: &str) -> ui::Label {
+    let tc = ui::theme::colors();
+    let v = text(title, INSET, 40, INNER, 25, tc.text);
+    page.add(&v);
+    page.add(&text(desc, INSET, 82, INNER, 14, tc.text_secondary));
+    v
+}
+
+fn button(title: &str, x: i32, y: i32, w: u32) -> ui::Button {
+    let b = ui::Button::new(title);
+    b.set_position(x, y);
+    b.set_size(w, 34);
+    b
+}
+
+fn check(page: &ui::View, title: &str, y: i32) -> ui::Checkbox {
+    let v = ui::Checkbox::new(title);
+    v.set_position(INSET, y);
+    v.set_size(INNER, 26);
+    v.set_text_color(ui::theme::colors().text);
+    page.add(&v);
+    v
+}
+
+pub fn symbol(iv: &ui::ImageView, name: &str, color: u32, sz: u32) {
+    if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, sz) {
+        iv.set_pixels(&icon.pixels, sz, sz);
+    }
+}
+
+fn icon(name: &str, x: i32, y: i32, size: u32, color: u32) -> ui::ImageView {
+    let iv = ui::ImageView::new(size, size);
+    iv.set_position(x, y);
+    symbol(&iv, name, color, size);
+    iv
+}
+
+// A flat, shadow-free selection. Reusing the renderer’s edge coverage
+// keeps the corners smooth when the scale is fractional.
+#[path = "../../../libs/librender/src/coverage.rs"]
+mod coverage;
+
+fn selection() -> ui::ImageView {
+    let logical_w = SIDE - 28;
+    let scale = ui::theme::get_scale_factor();
+    let px = |n| ui::dpi::scale_size(n, scale) as i32;
+    let (w, h) = (px(logical_w), px(38));
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    let tint = ui::theme::colors().accent & 0x00ffffff;
+    for y in 0..h {
+        for x in 0..w {
+            let alpha = coverage::samples(x.min(w - x - 1), y.min(h - y - 1), px(10)) * 255 / 64;
+            pixels.push(tint | (alpha << 24));
+        }
+    }
+    let iv = ui::ImageView::new(logical_w, 38);
+    iv.set_pixels(&pixels, w as u32, h as u32);
+    iv.set_scale_mode(ui::SCALE_STRETCH);
+    iv
+}
+
+fn sidebar(win: &ui::Window) -> Vec<(ui::ImageView, ui::Label, ui::ImageView)> {
+    let tc = ui::theme::colors();
+    let bar = ui::View::new();
+    bar.set_size(SIDE, WIN_H);
+    bar.set_color(tc.sidebar_bg);
+    win.add(&bar);
+    let logo = ui::ImageView::from_file(
+        if tc.sidebar_bg & 255 < 128 {
+            "/System/media/anyos_w.png"
+        } else {
+            "/System/media/anyos_b.png"
+        },
+        132,
+        46,
+    );
+    logo.set_position(24, 30);
+    logo.set_scale_mode(ui::SCALE_FIT);
+    bar.add(&logo);
+    let mut steps = Vec::new();
+    for (i, (name, _)) in STEPS.iter().enumerate() {
+        let card = selection();
+        card.set_position(14, 104 + 46 * i as i32);
+        bar.add(&card);
+        let iv = ui::ImageView::new(19, 19);
+        iv.set_position(28, 113 + 46 * i as i32);
+        bar.add(&iv);
+        let title = text(name, 58, 111 + 46 * i as i32, SIDE - 72, 14, tc.text);
+        bar.add(&title);
+        steps.push((card, title, iv));
+    }
+    let version = option_env!("ANYOS_VERSION").unwrap_or("");
+    bar.add(&text(
+        &anyos_std::format!("anyOS {}", version),
+        28,
+        WIN_H as i32 - 46,
+        SIDE - 40,
+        12,
+        tc.text_secondary,
+    ));
+    steps
+}
+
+fn disk_row(page: &ui::View, i: usize) -> Row {
+    let tc = ui::theme::colors();
+    let card = ui::Card::new();
+    card.set_position(INSET, 125 + 74 * i as i32);
+    card.set_size(INNER, 66);
+    card.add(&icon("database", 16, 19, 28, tc.text));
+    let name = text("", 58, 8, 302, 15, tc.text);
+    let detail = text("", 58, 33, 360, 13, tc.text_secondary);
+    let size = text("", 352, 9, 92, 14, tc.text);
+    size.set_text_align(ui::TEXT_ALIGN_RIGHT);
+    let mark = icon("circle-check", 453, 22, 22, tc.accent);
+    card.add(&name);
+    card.add(&detail);
+    card.add(&size);
+    card.add(&mark);
+    let hit = text("", 0, 0, INNER, 12, 0);
+    hit.set_size(INNER, 66);
+    hit.on_click(move |_| crate::select_slot(i));
+    card.add(&hit);
+    page.add(&card);
+    Row {
+        card,
+        name,
+        detail,
+        size,
+        mark,
+    }
+}
+
+fn password(page: &ui::View, title: &str, placeholder: &str, y: i32) -> ui::TextField {
+    page.add(&text(title, INSET, y, INNER, 14, ui::theme::colors().text));
+    let field = ui::TextField::new();
+    field.set_position(INSET, y + 30);
+    field.set_size(INNER, 38);
+    field.set_password_mode(true);
+    field.set_font_size(15);
+    field.set_placeholder(placeholder);
+    field.set_max_length(64);
+    page.add(&field);
+    field
+}
+
+pub fn build() -> InstallerApp {
+    let tc = ui::theme::colors();
+    let win = ui::Window::new_with_flags(
+        "Install anyOS",
+        -1,
+        -1,
+        WIN_W,
+        WIN_H,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE,
+    );
+    let steps = sidebar(&win);
+    let pages = core::array::from_fn(|i| {
+        let v = ui::View::new();
+        v.set_position(SIDE as i32, 0);
+        v.set_size(BODY, WIN_H - 72);
+        v.set_color(tc.window_bg);
+        v.set_visible(i == 0);
+        win.add(&v);
+        v
+    });
+    let welcome = &pages[Page::Welcome as usize];
+    let hero = ui::ImageView::new(128, 128);
+    hero.load_ico("/Applications/Installer.app/Icon.ico", 128);
+    hero.set_position((BODY as i32 - 128) / 2, 66);
+    welcome.add(&hero);
+    center(welcome, "Welcome to anyOS", 212, 30, tc.text);
+    center(
+        welcome,
+        "Choose a destination and set up an administrator account.",
+        273,
+        15,
+        tc.text_secondary,
+    );
+    center(
+        welcome,
+        "You can review your choices before anything changes.",
+        297,
+        15,
+        tc.text_secondary,
+    );
+
+    let license = &pages[Page::License as usize];
+    heading(
+        license,
+        "Software license",
+        "Read the terms and select Agree to continue.",
+    );
+    let agreement = ui::TextArea::new();
+    agreement.set_position(INSET, 126);
+    agreement.set_size(INNER, 276);
+    agreement.set_font_size(13);
+    agreement.set_text(LICENSE);
+    agreement.set_read_only(true);
+    license.add(&agreement);
+
+    let destination = &pages[Page::Destination as usize];
+    heading(
+        destination,
+        "Where should anyOS go?",
+        "Choose a disk or partition. You’ll confirm the destination later.",
+    );
+    let mut rows = Vec::new();
+    for i in 0..ROWS {
+        rows.push(disk_row(destination, i));
+    }
+    let prev = button("Previous", INSET, 350, 90);
+    let more = button("Next", INSET + INNER as i32 - 90, 350, 90);
+    destination.add(&prev);
+    destination.add(&more);
+    let position = center(destination, "", 355, 13, tc.text_secondary);
+    let disk_hint = center(destination, "", 209, 14, tc.text_secondary);
+    let corefs = check(
+        destination,
+        "Add a CoreFS partition (128 MiB, experimental)",
+        387,
+    );
+    let account = &pages[Page::Account as usize];
+    heading(
+        account,
+        "Administrator password",
+        "Use this password to sign in as root after installation.",
+    );
+    let pw_field1 = password(account, "Password", "At least 4 characters", 141);
+    let pw_field2 = password(account, "Confirm password", "Repeat your password", 239);
+    let pw_error_label = text("", INSET, 326, INNER, 13, tc.destructive);
+    account.add(&pw_error_label);
+    account.add(&text(
+        "The root account has full access to this computer.",
+        INSET,
+        377,
+        INNER,
+        13,
+        tc.text_secondary,
+    ));
+
+    let review = &pages[Page::Review as usize];
+    let review_title = heading(review, "", "Check the destination before continuing.");
+    let target = ui::Card::new();
+    target.set_position(INSET, 130);
+    target.set_size(INNER, 97);
+    target.set_color(tc.card_bg);
+    target.add(&icon("database", 20, 30, 36, tc.accent));
+    let review_name = text("", 76, 18, INNER - 94, 17, tc.text);
+    let review_detail = text("", 76, 50, INNER - 94, 14, tc.text_secondary);
+    target.add(&review_name);
+    target.add(&review_detail);
+    review.add(&target);
+    let review_action = text("", INSET, 251, INNER, 15, tc.text);
+    let review_hint = text("", INSET, 285, INNER, 14, tc.text_secondary);
+    review.add(&review_action);
+    review.add(&review_hint);
+    let confirm = check(review, "", 354);
+    let progress = &pages[Page::Install as usize];
+    let install_icon = icon("download", (BODY as i32 - 48) / 2, 86, 48, tc.accent);
+    progress.add(&install_icon);
+    let install_title = center(progress, "Installing anyOS", 172, 26, tc.text);
+    let install_detail = center(progress, "", 226, 14, tc.text_secondary);
+    let progress_bar = ui::ProgressBar::new(0);
+    progress_bar.set_position(INSET, 279);
+    progress_bar.set_size(INNER, 12);
+    progress.add(&progress_bar);
+    let phase_label = center(progress, "Preparing installation…", 307, 14, tc.text);
+    let status_label = center(progress, "", 337, 13, tc.text_secondary);
+
+    let footer_y = WIN_H as i32 - 54;
+    let back = button("Back", WIN_W as i32 - INSET - 264, footer_y, 96);
+    let next = button("Continue", WIN_W as i32 - INSET - 156, footer_y, 156);
+    let show_log = button("View log", SIDE as i32 + INSET, footer_y, 100);
+    win.add(&back);
+    win.add(&next);
+    win.add(&show_log);
+
+    InstallerApp {
+        win,
+        pages,
+        steps,
+        rows,
+        prev,
+        more,
+        position,
+        corefs,
+        disk_hint,
+        pw_field1,
+        pw_field2,
+        pw_error_label,
+        review_title,
+        review_name,
+        review_detail,
+        review_action,
+        review_hint,
+        confirm,
+        progress_bar,
+        phase_label,
+        status_label,
+        install_title,
+        install_icon,
+        install_detail,
+        back,
+        next,
+        show_log,
+        page_offset: 0,
+        disks: Vec::new(),
+        selected_disk: None,
+        page: Page::Welcome,
+        timer_id: 0,
+        license_accepted: false,
+        log_text: String::new(),
+        log_win: None,
+        log_textarea: None,
+    }
+}

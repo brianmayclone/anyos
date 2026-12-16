@@ -8,12 +8,16 @@
 //! EVENT_CHANGE callbacks, enabling drag-to-draw behavior.
 
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
-use alloc::vec;
 use alloc::vec::Vec;
 
 pub struct Canvas {
     pub(crate) base: ControlBase,
     pub pixels: Vec<u32>,
+    // Pixel coordinates are independent of logical positions and pointer
+    // events. Normally the buffer tracks the control's logical dimensions.
+    pixel_width: u32,
+    pixel_height: u32,
+    fixed_pixels: bool,
     /// Last known mouse position (local coordinates).
     pub last_mouse_x: i32,
     pub last_mouse_y: i32,
@@ -30,30 +34,79 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(base: ControlBase) -> Self {
-        let size = (base.w as usize)
-            .saturating_mul(base.h as usize)
-            .min(16384 * 16384);
-        Self {
-            pixels: vec![0; size],
+        let mut canvas = Self {
+            pixels: Vec::new(),
+            pixel_width: 0,
+            pixel_height: 0,
+            fixed_pixels: false,
             base,
             last_mouse_x: 0,
             last_mouse_y: 0,
             mouse_button: 0,
             last_wheel_dz: 0,
             interactive: false,
-        }
+        };
+        canvas.resize_pixels(canvas.base.w, canvas.base.h);
+        canvas
     }
 
     // ── Drawing primitives ───────────────────────────────────────────
 
     #[inline]
-    fn stride(&self) -> u32 {
-        self.base.w
+    pub(crate) fn stride(&self) -> u32 {
+        self.pixel_width
     }
 
     #[inline]
-    fn height(&self) -> u32 {
-        self.base.h
+    pub(crate) fn height(&self) -> u32 {
+        self.pixel_height
+    }
+
+    pub fn set_pixel_size(&mut self, w: u32, h: u32) -> bool {
+        let fixed = (w, h) != (0, 0);
+        if fixed && (w == 0 || h == 0 || w > 16384 || h > 16384) {
+            return false;
+        }
+        let (w, h) = if fixed {
+            (w, h)
+        } else {
+            (self.base.w, self.base.h)
+        };
+        if self.fixed_pixels == fixed && (w, h) == (self.pixel_width, self.pixel_height) {
+            return true;
+        }
+        if !self.resize_pixels(w, h) {
+            return false;
+        }
+        self.fixed_pixels = fixed;
+        self.base.mark_dirty();
+        true
+    }
+
+    fn resize_pixels(&mut self, w: u32, h: u32) -> bool {
+        if (w, h) == (self.pixel_width, self.pixel_height) {
+            return true;
+        }
+        let count = (w as usize).saturating_mul(h as usize);
+        let mut pixels = Vec::new();
+        if count > 16384 * 16384 || pixels.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        pixels.resize(count, 0);
+        // Keep the intersection row by row, even across stride changes.
+        let cols = self.pixel_width.min(w) as usize;
+        if cols > 0 {
+            for (dst, src) in pixels
+                .chunks_exact_mut(w as usize)
+                .zip(self.pixels.chunks_exact(self.pixel_width as usize))
+            {
+                dst[..cols].copy_from_slice(&src[..cols]);
+            }
+        }
+        self.pixels = pixels;
+        self.pixel_width = w;
+        self.pixel_height = h;
+        true
     }
 
     pub fn set_pixel(&mut self, x: i32, y: i32, color: u32) {
@@ -418,34 +471,15 @@ impl Control for Canvas {
     }
 
     fn set_size(&mut self, w: u32, h: u32) {
-        if self.base.w != w || self.base.h != h {
-            let old_w = self.base.w;
-            let old_h = self.base.h;
-            let old_pixels = core::mem::take(&mut self.pixels);
-            self.base.w = w;
-            self.base.h = h;
-            self.base.mark_dirty();
-
-            // Re-stride the pixel buffer when layout changes the canvas size.
-            // A plain Vec::resize preserves the old linear memory layout, which
-            // corrupts rows visually when the stride changes after docking.
-            let expected = (w * h) as usize;
-            self.pixels = vec![0; expected];
-            if expected > 0 && old_w > 0 && old_h > 0 && !old_pixels.is_empty() {
-                let copy_w = old_w.min(w) as usize;
-                let copy_h = old_h.min(h) as usize;
-                let old_stride = old_w as usize;
-                let new_stride = w as usize;
-                for row in 0..copy_h {
-                    let src = row * old_stride;
-                    let dst = row * new_stride;
-                    if src + copy_w <= old_pixels.len() && dst + copy_w <= self.pixels.len() {
-                        self.pixels[dst..dst + copy_w]
-                            .copy_from_slice(&old_pixels[src..src + copy_w]);
-                    }
-                }
-            }
+        if (self.base.w, self.base.h) == (w, h) {
+            return;
         }
+        if !self.fixed_pixels && !self.resize_pixels(w, h) {
+            return;
+        }
+        self.base.w = w;
+        self.base.h = h;
+        self.base.mark_dirty();
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
@@ -454,13 +488,11 @@ impl Control for Canvas {
         }
         let b = self.base();
         let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
-        // Canvas pixel buffer is in logical resolution. At 1x the sizes
-        // match and we do a fast 1:1 copy. At higher DPI we nearest-neighbor
-        // upscale from logical (b.w × b.h) to physical (p.w × p.h).
-        if b.w == p.w && b.h == p.h {
-            crate::draw::blit_argb(surface, p.x, p.y, b.w, b.h, &self.pixels);
+        let (w, h) = (self.stride(), self.height());
+        if w == p.w && h == p.h {
+            crate::draw::blit_argb(surface, p.x, p.y, w, h, &self.pixels);
         } else {
-            crate::draw::blit_argb_scaled(surface, p.x, p.y, p.w, p.h, b.w, b.h, &self.pixels);
+            crate::draw::blit_argb_scaled(surface, p.x, p.y, p.w, p.h, w, h, &self.pixels);
         }
     }
 

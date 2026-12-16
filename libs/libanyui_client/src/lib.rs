@@ -7,6 +7,11 @@
 
 extern crate alloc;
 
+// Keep native layouts, input conversion and device-pixel canvases on the
+// same rounding rules as the renderer, including at fractional scales.
+#[path = "../../libanyui/src/dpi.rs"]
+pub mod dpi;
+
 // ── Host mode: stub implementations ─────────────────────────────────────────
 #[cfg(feature = "host")]
 mod host;

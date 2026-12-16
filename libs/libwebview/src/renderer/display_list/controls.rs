@@ -655,7 +655,9 @@ impl DisplayList {
     }
 
     fn push(&mut self, x: i32, y: i32, w: i32, h: i32, kind: DrawKind) {
-        let (draw_x, draw_y, draw_w, draw_h) = transformed_bounds(x, y, w, h, &self.rotation_stack);
+        let rotation = self.rotation_stack.last().copied();
+        let rect = (x, y, w, h);
+        let (draw_x, draw_y, draw_w, draw_h) = rotation.map_or(rect, |r| r.bounds(rect));
         if !self.rotation_stack.is_empty() {
             crate::debug_surf!(
                 "[renderer] push rotated src=({},{} {}x{}) dst=({},{} {}x{}) rotations={}",
@@ -671,14 +673,14 @@ impl DisplayList {
             );
         }
         if let Some((y_start, y_end)) = self.cull_y_range {
-            if draw_y + draw_h <= y_start || draw_y >= y_end {
+            if draw_y.saturating_add(draw_h) <= y_start || draw_y >= y_end {
                 return;
             }
         }
         if draw_h > self.max_h {
             self.max_h = draw_h;
         }
-        let clip = self.clip_stack.last().copied();
+        let clip = self.clip_stack.last().map(|entry| entry.0);
         let opacity = self.opacity_stack.last().copied().unwrap_or(255);
         self.cmds.push(DrawCmd {
             x: draw_x,
@@ -695,6 +697,9 @@ impl DisplayList {
             // Only commands that may cross an edge need a scratch buffer.
             // In particular, text inside rounded windows stays on the fast path.
             rounded_clips: self.rounded_clip_stack.iter().copied().filter(|clip| {
+                if clip.inverse.is_some() {
+                    return true;
+                }
                 let (left, top, width, height) = clip.rect;
                 let radius = clip.radii.iter().copied().max().unwrap_or(0)
                     .clamp(0, width.min(height).max(0).saturating_add(1) / 2);
@@ -706,7 +711,7 @@ impl DisplayList {
                     (x.min(right) < radius && y.min(bottom) < radius)
             }).collect(),
             opacity,
-            rotations: self.rotation_stack.clone(),
+            rotation,
         });
     }
 }

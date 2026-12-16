@@ -218,16 +218,23 @@ pub fn load_from_disk() {
     load_current_style();
 }
 
-/// Read the current style name from disk and apply accent overrides.
+/// Use the signed-in user's preference, with a fallback for older desktops.
 fn load_current_style() {
-    let Some(data) = read_file(CURRENT_STYLE_PATH) else {
+    #[cfg(target_os = "none")]
+    let preferred = libconf_schema::profile("libanyui").read_string("accent");
+    #[cfg(not(target_os = "none"))]
+    let preferred: Option<alloc::string::String> = None;
+    let data = preferred
+        .map(|s| s.into_bytes())
+        .or_else(|| read_file(CURRENT_STYLE_PATH));
+    let Some(data) = data else {
         return;
     };
-    let name = match core::str::from_utf8(&data) {
-        Ok(s) => s.trim(),
-        Err(_) => return,
+    let Ok(name) = core::str::from_utf8(&data) else {
+        return;
     };
-    if name.is_empty() {
+    let name = name.trim();
+    if name.is_empty() || name.contains(['/', '\\']) {
         return;
     }
 
@@ -465,26 +472,30 @@ pub fn scale_factor() -> u32 {
 /// Scale a u32 pixel value by the current DPI factor (with rounding).
 #[inline(always)]
 pub fn scale(val: u32) -> u32 {
-    (val * scale_factor() + 50) / 100
+    crate::dpi::scale_size(val, scale_factor())
 }
 
 /// Scale an i32 pixel value by the current DPI factor (with rounding).
 #[inline(always)]
 pub fn scale_i32(val: i32) -> i32 {
-    (val * scale_factor() as i32 + 50) / 100
+    crate::dpi::edge(val, scale_factor())
 }
 
 /// Reverse-scale a physical pixel value to logical pixels.
 #[inline(always)]
 pub fn unscale(val: i32) -> i32 {
-    let s = scale_factor() as i32;
-    (val * 100 + s / 2) / s
+    crate::dpi::logical_edge(val, scale_factor())
+}
+
+#[inline(always)]
+pub fn unscale_pointer(pixel: i32) -> i32 {
+    crate::dpi::pixel(pixel, scale_factor())
 }
 
 /// Reverse-scale a physical u32 value to logical pixels.
 #[inline(always)]
 pub fn unscale_u32(val: u32) -> u32 {
-    (val * 100 + scale_factor() / 2) / scale_factor()
+    crate::dpi::logical_size(val, scale_factor())
 }
 
 // ── Sizing constants (theme-independent, DPI-scaled) ──────────────

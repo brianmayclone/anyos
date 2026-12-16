@@ -1,24 +1,8 @@
 //! displayd — Multi-monitor layout daemon for anyOS.
 //!
-//! Owns the active display layout. Behaviour mirrors what
-//! wlr-output-management does in the Wayland world: the compositor
-//! pushes pixels, displayd pushes layouts. Concrete responsibilities:
-//!
-//!   * On boot, read `/System/etc/display.conf` (libini), translate it
-//!     into a kernel `OutputLayout`, and `SYS_DISPLAY_SET_LAYOUT` it
-//!     atomically.
-//!   * Listen on the `displayd` event channel for client requests
-//!     (display-settings, anyui apps that want per-screen geometry).
-//!     Apps call `libdisplay_client::list_outputs / get_layout /
-//!     apply_layout`.
-//!   * Poll `SYS_DISPLAY_POLL_EVENT` on a timer; on a HotplugChanged
-//!     event, re-derive a layout from `display.conf` (matching saved
-//!     entries by EDID hash) and re-apply.
-//!
-//! For the first cut persistence is intentionally minimal — boot-time
-//! `display.conf` parsing is in place, the runtime "save layout"
-//! command lives behind a TODO so the IPC surface settles before we
-//! commit a config schema.
+//! Restore monitor profiles from confd, seeded by /System/etc/display.conf.
+//! Live requests go through the same layout builder and kernel validation as
+//! boot. Only commit accepted changes to the live and active setup keys.
 
 #![no_std]
 #![no_main]
@@ -26,7 +10,8 @@
 mod protocol;
 mod schema;
 
-use anyos_std::{display, ipc, println};
+use anyos_std::{display, ipc, println, String, Vec};
+use libconf_schema::{ConfClient, ConfValue, RegistryScope};
 use schema::{
     compute_setup_hash, edid_hex, output_key, setup_key, setup_output_key, DISPLAYD_SCHEMA,
 };
@@ -130,7 +115,7 @@ fn main() {
                     apply_persisted_layout();
                     ipc::evt_chan_emit(chan, &[protocol::EVT_LAYOUT_CHANGED, 0, 0, 0, 0]);
                 }
-                display::DisplayEvent::LayoutApplied => {
+                display::DisplayEvent::LayoutApplied { .. } => {
                     // Confirmation that *some* layout was applied
                     // (could be ours, could be the compositor's
                     // boot-time setup). Notify subscribers so the
@@ -260,56 +245,74 @@ pub(crate) fn activate_current_setup() {
     }
 }
 
-/// Persist a single OutputConfig under both the live keys (so the
-/// next apply_persisted_layout picks it up) and the active setup's
-/// per-output keys (so re-plugging the same set later restores the
-/// change).
-pub(crate) fn write_output_to_live_and_active_setup(
-    edid_hash: u64,
-    enabled: bool,
-    orientation: i64,
-    mode_w: i64,
-    mode_h: i64,
-    refresh_mhz: i64,
-    scale_percent: i64,
-    fractional: bool,
-    virtual_x: i64,
-    virtual_y: i64,
-    mirror_of: &str,
-    friendly_name: &str,
-) {
-    let hex = edid_hex(edid_hash);
-    let live = |k: &str| output_key(&hex, k);
-    let _ = DISPLAYD_SCHEMA.write_bool(&live("enabled"), enabled);
-    let _ = DISPLAYD_SCHEMA.write_i64(&live("orientation"), orientation);
-    let _ = DISPLAYD_SCHEMA.write_i64(&live("mode_w"), mode_w);
-    let _ = DISPLAYD_SCHEMA.write_i64(&live("mode_h"), mode_h);
-    let _ = DISPLAYD_SCHEMA.write_i64(&live("mode_refresh_mhz"), refresh_mhz);
-    let _ = DISPLAYD_SCHEMA.write_i64(&live("scale_percent"), scale_percent);
-    let _ = DISPLAYD_SCHEMA.write_bool(&live("fractional_scale"), fractional);
-    let _ = DISPLAYD_SCHEMA.write_i64(&live("virtual_x"), virtual_x);
-    let _ = DISPLAYD_SCHEMA.write_i64(&live("virtual_y"), virtual_y);
-    let _ = DISPLAYD_SCHEMA.write_string(&live("mirror_of"), mirror_of);
-    let _ = DISPLAYD_SCHEMA.write_string(&live("friendly_name"), friendly_name);
+/// One pending change, with keys relative to the displayd namespace.
+/// Read through the pending values while building the proposed layout.
+#[derive(Default)]
+struct Change(Vec<(String, ConfValue)>);
 
-    // Mirror to the active setup so re-plugging the same combination
-    // restores this exact value.
-    let setup = DISPLAYD_SCHEMA
-        .read_string("config/active_setup")
-        .unwrap_or_default();
-    if !setup.is_empty() {
-        let s = |k: &str| setup_output_key(&setup, &hex, k);
-        let _ = DISPLAYD_SCHEMA.write_bool(&s("enabled"), enabled);
-        let _ = DISPLAYD_SCHEMA.write_i64(&s("orientation"), orientation);
-        let _ = DISPLAYD_SCHEMA.write_i64(&s("mode_w"), mode_w);
-        let _ = DISPLAYD_SCHEMA.write_i64(&s("mode_h"), mode_h);
-        let _ = DISPLAYD_SCHEMA.write_i64(&s("mode_refresh_mhz"), refresh_mhz);
-        let _ = DISPLAYD_SCHEMA.write_i64(&s("scale_percent"), scale_percent);
-        let _ = DISPLAYD_SCHEMA.write_bool(&s("fractional_scale"), fractional);
-        let _ = DISPLAYD_SCHEMA.write_i64(&s("virtual_x"), virtual_x);
-        let _ = DISPLAYD_SCHEMA.write_i64(&s("virtual_y"), virtual_y);
-        let _ = DISPLAYD_SCHEMA.write_string(&s("mirror_of"), mirror_of);
-        let _ = DISPLAYD_SCHEMA.write_string(&s("friendly_name"), friendly_name);
+impl Change {
+    fn get(&self, key: &str) -> Option<&ConfValue> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    fn read_bool(&self, key: &str) -> Option<bool> {
+        match self.get(key) {
+            Some(ConfValue::Bool(v)) => Some(*v),
+            _ => DISPLAYD_SCHEMA.read_bool(key),
+        }
+    }
+
+    fn read_i64(&self, key: &str) -> Option<i64> {
+        match self.get(key) {
+            Some(ConfValue::Int(v)) => Some(*v),
+            _ => DISPLAYD_SCHEMA.read_i64(key),
+        }
+    }
+
+    fn read_string(&self, key: &str) -> Option<String> {
+        match self.get(key) {
+            Some(ConfValue::String(v)) => Some(v.clone()),
+            _ => DISPLAYD_SCHEMA.read_string(key),
+        }
+    }
+
+    /// Keep a single connection for the entire edit. The confd backend
+    /// makes each SET durable, so avoid rewriting unchanged values.
+    fn apply_and_save(&self, output: Option<u64>) -> u32 {
+        let Ok(mut client) = ConfClient::connect("displayd") else {
+            return u32::MAX;
+        };
+        let status = apply_layout(self);
+        if status != 0 {
+            return status;
+        }
+        let setup = DISPLAYD_SCHEMA.read_string("config/active_setup").unwrap_or_default();
+        let scope = RegistryScope::System;
+        let mut folders = Vec::new();
+        if let Some(hash) = output {
+            let hex = edid_hex(hash);
+            folders.push(output_key(&hex, ""));
+            if !setup.is_empty() {
+                folders.push(setup_output_key(&setup, &hex, ""));
+            }
+        } else {
+            folders.push(String::from("config/global/"));
+        }
+        for folder in folders {
+            let prefix = DISPLAYD_SCHEMA.full_path(folder.trim_end_matches('/'));
+            let current = client.list(scope, &prefix).unwrap_or_default();
+            for (key, value) in &self.0 {
+                let field = key.rsplit('/').next().unwrap_or_default();
+                let path = DISPLAYD_SCHEMA.full_path(&alloc::format!("{}{}", folder, field));
+                if current.iter().any(|i| i.path == path && i.value.as_ref() == Some(value)) {
+                    continue;
+                }
+                if client.set(scope, &path, value.clone()).is_err() {
+                    return u32::MAX;
+                }
+            }
+        }
+        0
     }
 }
 
@@ -397,37 +400,16 @@ fn apply_seed_file() {
     }
 }
 
-// Common display modes used as a safe fallback for mirror groups. The
-// kernel still performs exact validation against each output's mode list.
-const DISPLAY_COMMON_MODES: &[(u32, u32)] = &[
-    (640, 480),
-    (800, 600),
-    (1024, 768),
-    (1152, 864),
-    (1280, 720),
-    (1280, 1024),
-    (1440, 900),
-    (1600, 900),
-    (1600, 1200),
-    (1920, 1080),
-];
-
-fn is_portrait_orientation(orientation: i64) -> bool {
-    orientation == 1 || orientation == 3
-}
-
 /// Look up the persisted rotation (0..=3) for an output identified by
 /// EDID hash. 0 = native landscape, 1 = 90° CCW (portrait),
 /// 2 = 180° (landscape flipped), 3 = 270° (portrait flipped). Default
 /// 0 when no setting is present.
-fn rotation_for_output(edid_hash: u64) -> u32 {
-    use crate::schema::{edid_hex, output_key, DISPLAYD_SCHEMA};
+fn rotation_for_output(change: &Change, edid_hash: u64) -> u32 {
     if edid_hash == 0 {
         return 0;
     }
     let hex = edid_hex(edid_hash);
-    let v = DISPLAYD_SCHEMA
-        .read_i64(&output_key(&hex, "orientation"))
+    let v = change.read_i64(&output_key(&hex, "orientation"))
         .unwrap_or(0);
     if !(0..=3).contains(&v) {
         0
@@ -436,49 +418,21 @@ fn rotation_for_output(edid_hash: u64) -> u32 {
     }
 }
 
-fn output_cap(info: &display::DisplayInfo) -> (u32, u32) {
-    if info.preferred_w > 0 && info.preferred_h > 0 {
-        (info.preferred_w, info.preferred_h)
-    } else if info.current_w > 0 && info.current_h > 0 {
-        (info.current_w, info.current_h)
-    } else {
-        (u32::MAX, u32::MAX)
-    }
-}
-
-fn mode_fits_output(info: &display::DisplayInfo, w: u32, h: u32) -> bool {
-    let (cap_w, cap_h) = output_cap(info);
-    w <= cap_w && h <= cap_h
-}
-
+/// A virtual output may support larger modes than its preferred size.
+/// Keep only complete width/height pairs supported by every connector.
 fn choose_global_mirror_mode(
     infos: &[display::DisplayInfo],
-    preferred_w: u32,
-    preferred_h: u32,
-) -> (u32, u32) {
-    if infos
-        .iter()
-        .filter(|info| info.is_connected())
-        .all(|info| mode_fits_output(info, preferred_w, preferred_h))
-    {
-        return (preferred_w, preferred_h);
+    preferred: (u32, u32),
+) -> Option<(u32, u32)> {
+    let mut lists = infos.iter().filter(|o| o.is_connected()).map(|o| display::modes(o.id));
+    let mut common = lists.next()?;
+    for modes in lists {
+        common.retain(|pair| modes.contains(pair));
     }
-
-    let mut cap_w = u32::MAX;
-    let mut cap_h = u32::MAX;
-    for info in infos.iter().filter(|info| info.is_connected()) {
-        let (w, h) = output_cap(info);
-        cap_w = cap_w.min(w);
-        cap_h = cap_h.min(h);
+    if common.contains(&preferred) {
+        return Some(preferred);
     }
-
-    let mut best = None;
-    for &(w, h) in DISPLAY_COMMON_MODES {
-        if w <= cap_w && h <= cap_h {
-            best = Some((w, h));
-        }
-    }
-    best.unwrap_or((cap_w.min(1024), cap_h.min(768)))
+    common.into_iter().max_by_key(|&(w, h)| u64::from(w) * u64::from(h))
 }
 
 /// Apply the layout derived from confd if any, falling back to a sane
@@ -488,18 +442,22 @@ fn choose_global_mirror_mode(
 /// Persistence layer is now confd (`services/displayd/config/...`).
 /// A fresh boot with no entries still works — the per-output queries
 /// just return None and we use the kernel's reported preferred mode.
-pub(crate) fn apply_persisted_layout() {
+pub(crate) fn apply_persisted_layout() -> u32 {
+    apply_layout(&Change::default())
+}
+
+fn apply_layout(change: &Change) -> u32 {
     use anyos_std::display::LayoutEntry;
     let infos = display::list(16);
     if infos.is_empty() {
-        return;
+        return 1;
     }
 
     // Globals.
-    let mirror_mode = DISPLAYD_SCHEMA
+    let mirror_mode = change
         .read_bool("config/global/mirror_mode")
         .unwrap_or(false);
-    let primary_hash_pref = DISPLAYD_SCHEMA
+    let primary_hash_pref = change
         .read_string("config/global/primary_edid_hash")
         .unwrap_or_default();
 
@@ -525,7 +483,7 @@ pub(crate) fn apply_persisted_layout() {
     }
     let Some(primary_idx) = primary_idx else {
         println!("[displayd] no connected outputs — skipping layout apply");
-        return;
+        return 1;
     };
 
     let mut entries: anyos_std::Vec<LayoutEntry> = anyos_std::Vec::with_capacity(infos.len());
@@ -535,13 +493,13 @@ pub(crate) fn apply_persisted_layout() {
     let resolve = |info: &display::DisplayInfo| -> Option<(u32, u32, u32, u16, bool)> {
         let hex = edid_hex(info.edid_hash);
         // enabled?
-        let enabled = DISPLAYD_SCHEMA
+        let enabled = change
             .read_bool(&output_key(&hex, "enabled"))
             .unwrap_or(true);
         if !enabled {
             return None;
         }
-        let mut w = DISPLAYD_SCHEMA
+        let mut w = change
             .read_i64(&output_key(&hex, "mode_w"))
             .filter(|&v| v > 0)
             .map(|v| v as u32)
@@ -554,7 +512,7 @@ pub(crate) fn apply_persisted_layout() {
                     None
                 }
             })?;
-        let mut h = DISPLAYD_SCHEMA
+        let mut h = change
             .read_i64(&output_key(&hex, "mode_h"))
             .filter(|&v| v > 0)
             .map(|v| v as u32)
@@ -567,7 +525,18 @@ pub(crate) fn apply_persisted_layout() {
                     None
                 }
             })?;
-        let refresh = DISPLAYD_SCHEMA
+        // The stored mode can become unavailable if VM graphics memory
+        // shrinks. Keep the current scanout and still restore its scale.
+        let modes = display::modes(info.id);
+        if change.get(&output_key(&hex, "mode_w")).is_none()
+            && !modes.is_empty() && !modes.contains(&(w, h))
+        {
+            (w, h) = [(info.current_w, info.current_h), (info.preferred_w, info.preferred_h)]
+                .into_iter()
+                .find(|pair| modes.contains(pair))
+                .unwrap_or(modes[0]);
+        }
+        let refresh = change
             .read_i64(&output_key(&hex, "mode_refresh_mhz"))
             .filter(|&v| v > 0)
             .map(|v| v as u32)
@@ -576,24 +545,16 @@ pub(crate) fn apply_persisted_layout() {
             } else {
                 60_000
             });
-        let scale = DISPLAYD_SCHEMA
+        let scale = change
             .read_i64(&output_key(&hex, "scale_percent"))
-            .filter(|&v| (50..=400).contains(&v))
-            .map(|v| v as u16)
+            .filter(|&v| (100..=300).contains(&v))
+            .map(|v| ((v as u16 + 12) / 25) * 25)
             .unwrap_or(100);
-        let frac = DISPLAYD_SCHEMA
-            .read_bool(&output_key(&hex, "fractional_scale"))
-            .unwrap_or(false);
-        let orientation = DISPLAYD_SCHEMA
-            .read_i64(&output_key(&hex, "orientation"))
-            .unwrap_or(0);
         // The mode itself (w,h) stays at the panel's native landscape
         // resolution — that's what the hardware scanout always produces.
         // The rotation is encoded in LayoutEntry.flags and applied by
         // the compositor when blitting; the kernel sees virtual_w/h
         // already swapped for layout purposes.
-        let _ = orientation;
-        let _ = frac;
         Some((w, h, refresh, scale, true))
     };
 
@@ -604,10 +565,13 @@ pub(crate) fn apply_persisted_layout() {
         let primary = &infos[primary_idx];
         let (mut pw, mut ph, prefresh, pscale, _) = match resolve(primary) {
             Some(v) => v,
-            None => return,
+            None => return 1,
         };
-        (pw, ph) = choose_global_mirror_mode(&infos, pw, ph);
-        let prot = rotation_for_output(primary.edid_hash);
+        let Some(mode) = choose_global_mirror_mode(&infos, (pw, ph)) else {
+            return 5; // LayoutError::ModeUnsupported
+        };
+        (pw, ph) = mode;
+        let prot = rotation_for_output(change, primary.edid_hash);
         let mut e = LayoutEntry::primary(primary.id, 0, 0, pw, ph);
         e.mode_refresh_mhz = prefresh;
         e.scale = pscale as u32;
@@ -635,9 +599,9 @@ pub(crate) fn apply_persisted_layout() {
         let primary = &infos[primary_idx];
         let (pw, ph, prefresh, pscale, _) = match resolve(primary) {
             Some(v) => v,
-            None => return,
+            None => return 1,
         };
-        let prot = rotation_for_output(primary.edid_hash);
+        let prot = rotation_for_output(change, primary.edid_hash);
         let mut e = LayoutEntry::primary(primary.id, 0, 0, pw, ph);
         e.mode_refresh_mhz = prefresh;
         e.scale = pscale as u32;
@@ -661,8 +625,8 @@ pub(crate) fn apply_persisted_layout() {
                 continue;
             };
             let hex = edid_hex(info.edid_hash);
-            let saved_x = DISPLAYD_SCHEMA.read_i64(&output_key(&hex, "virtual_x"));
-            let saved_y = DISPLAYD_SCHEMA.read_i64(&output_key(&hex, "virtual_y"));
+            let saved_x = change.read_i64(&output_key(&hex, "virtual_x"));
+            let saved_y = change.read_i64(&output_key(&hex, "virtual_y"));
             let (vx, vy) = match (saved_x, saved_y) {
                 (Some(x), Some(y)) => (x as i32, y as i32),
                 _ => {
@@ -676,7 +640,7 @@ pub(crate) fn apply_persisted_layout() {
             // output. Resolve to that output's id. Mirror entries must
             // use the source mode; the kernel validator rejects mode
             // mismatches because a mirror shares one framebuffer resource.
-            let mirror_of_hex = DISPLAYD_SCHEMA
+            let mirror_of_hex = change
                 .read_string(&output_key(&hex, "mirror_of"))
                 .unwrap_or_default();
             let mut mirror_target_id = None;
@@ -708,10 +672,10 @@ pub(crate) fn apply_persisted_layout() {
                 infos
                     .iter()
                     .find(|o| o.id == target_id)
-                    .map(|o| rotation_for_output(o.edid_hash))
+                    .map(|o| rotation_for_output(change, o.edid_hash))
                     .unwrap_or(0)
             } else {
-                rotation_for_output(info.edid_hash)
+                rotation_for_output(change, info.edid_hash)
             };
             e.flags = LayoutEntry::flags_with_rotation(e.flags, rot);
             // If we placed this output via the default "stack to the
@@ -734,7 +698,7 @@ pub(crate) fn apply_persisted_layout() {
 
     if entries.is_empty() {
         println!("[displayd] no enabled outputs — skipping layout apply");
-        return;
+        return 1;
     }
 
     let r = display::set_layout(&entries);
@@ -745,30 +709,12 @@ pub(crate) fn apply_persisted_layout() {
             mirror_mode
         );
 
-        // Mirror the primary output's scale_percent into the UISYS
-        // shared page so all anyui apps pick up the new DPI factor
-        // immediately. The primary entry is the one with FLAG_PRIMARY
-        // set; falls back to the first entry if the flag-search misses
-        // (which shouldn't happen because the validator requires
-        // exactly one primary).
-        // FLAG bit 0 = primary (matches kernel LayoutEntryFfi.flags
-        // and LayoutEntry::primary's `flags: 1` initializer).
-        let primary_scale = entries
-            .iter()
-            .find(|e| (e.flags & 1) != 0)
-            .or_else(|| entries.first())
-            .map(|e| e.scale)
-            .unwrap_or(100);
-        // UISYS layout (see compositor/desktop/theme.rs):
-        //   base = 0x0400_0000, scale offset = 0x14
-        // Clamp + round to a 25 % step the way set_scale_factor does
-        // so a stray "13" or "150 %"-vs-"125 %" mismatch can't slip in.
-        let clamped = primary_scale.max(100).min(300);
-        let rounded = ((clamped + 12) / 25) * 25;
-        let _ = anyos_std::dll::set_dll_u32(0x0400_0000, 0x14, rounded);
+        // The compositor publishes the committed scale after remapping
+        // the display, then updates its work area and notifies clients.
     } else if r == u32::MAX {
         println!("[displayd] set_layout failed (hard error)");
     } else {
         println!("[displayd] set_layout rejected (LayoutError code {})", r);
     }
+    r
 }

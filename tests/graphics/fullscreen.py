@@ -45,10 +45,7 @@ def verify(guest, work, cycles, virgl):
         guest.send(f'pmemsave {address:#x} {1024 * 768 * 4} "{raw}"')
         return Image.frombytes("RGB", (1024, 768), raw.read_bytes(), "raw", "BGRX")
 
-    def login(frame):
-        return any(frame.getpixel((390, y)) == (221, 137, 53) for y in (417, 442))
-
-    wait_until(screen, login, "desktop login", 35)
+    guest.wait_login_ready(35)
     time.sleep(.4)
     guest.key("right")
     time.sleep(.45)

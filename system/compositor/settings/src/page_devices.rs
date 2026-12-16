@@ -2,7 +2,7 @@
 //!
 //! Calls `sys::devlist()` to get all devices, groups them by type
 //! (Storage, Display, Input, Network, Audio, Other), and displays
-//! each group as an expandable section with device details.
+//! each group with optional driver paths and monitor details.
 
 use alloc::format;
 use alloc::string::String;
@@ -40,7 +40,7 @@ struct DeviceInfo {
 fn type_name(t: u8) -> &'static str {
     match t {
         DEV_BLOCK => "Storage",
-        DEV_CHAR => "Character",
+        DEV_CHAR => "System devices",
         DEV_NETWORK => "Network",
         DEV_DISPLAY => "Display & GPU",
         DEV_INPUT => "Input",
@@ -48,20 +48,19 @@ fn type_name(t: u8) -> &'static str {
         DEV_OUTPUT => "Output",
         DEV_SENSOR => "Sensor",
         DEV_MONITOR => "Monitors",
-        DEV_BUS => "Bus",
+        DEV_BUS => "Controllers",
         _ => "Other",
     }
 }
 
 fn type_icon(t: u8) -> &'static str {
     match t {
-        DEV_BLOCK => "dev_disk.ico",
-        DEV_NETWORK => "dev_network.ico",
-        DEV_DISPLAY => "dev_monitor.ico",
-        DEV_MONITOR => "dev_monitor.ico",
-        DEV_INPUT => "dev_keyboard.ico",
-        DEV_AUDIO => "dev_audio.ico",
-        _ => "devices.ico",
+        DEV_BLOCK => "database",
+        DEV_NETWORK => "world",
+        DEV_DISPLAY | DEV_MONITOR => "device-desktop",
+        DEV_INPUT => "keyboard",
+        DEV_AUDIO => "volume",
+        _ => "devices",
     }
 }
 
@@ -107,180 +106,133 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         empty.set_margin(24, 8, 24, 0);
         panel.add(&empty);
     } else {
-        // Summary card
         let summary = layout::build_auto_card(&panel);
-        let count_str = format!("{} {}", devices.len(), i18n::t("devices"));
-        layout::build_info_row(&summary, i18n::t("Total"), &count_str, true);
+        let row = layout::build_setting_row(&summary, i18n::t("Technical details"), true);
+        let toggle = layout::add_toggle_to_row(&row, false);
+        let count = ui::Label::new(&format!("{} {}", devices.len(), i18n::t("devices")));
+        count.set_dock(ui::DOCK_FILL);
+        count.set_margin(196, 12, 0, 12);
+        count.set_text_color(layout::text_dim());
+        row.add(&count);
 
-        // Group by type
+        let mut details = Vec::new();
         for &gt in GROUP_ORDER {
-            let group: Vec<&DeviceInfo> = devices.iter().filter(|d| d.dev_type == gt).collect();
-            if group.is_empty() {
-                continue;
-            }
-            if gt == DEV_MONITOR {
-                build_monitor_group(&panel);
-            } else {
-                build_device_group(&panel, i18n::t(type_name(gt)), &group, type_icon(gt));
+            let group: Vec<&DeviceInfo> = devices.iter().filter(|d| d.dev_type.min(10) == gt).collect();
+            if group.is_empty() { continue; }
+            let title = format!("{}   ·   {}", i18n::t(type_name(gt)), group.len());
+            layout::section_title(&panel, &title);
+            let card = layout::build_auto_card(&panel);
+            for (i, device) in group.iter().enumerate() {
+                if i > 0 { layout::build_separator(&card); }
+                let monitor = if gt == DEV_MONITOR { sys::monitor_info(i as u32) } else { None };
+                let (name, description) = match &monitor {
+                    Some(info) => monitor_description(info, i as u32),
+                    None => device_description(device, i),
+                };
+                device_row(&card, type_icon(gt), &name, &description);
+                let path = ui::Label::new(&format!("{}    ·    {}", device.path, device.driver));
+                path.set_dock(ui::DOCK_TOP);
+                path.set_size(420, 20);
+                path.set_margin(58, 0, 18, 8);
+                path.set_font_size(12);
+                path.set_text_color(layout::text_dim());
+                path.set_visible(false);
+                details.push(path.id());
+                card.add(&path);
+                if let Some(info) = monitor {
+                    if info.has_edid != 0 {
+                        let extra = ui::Card::new();
+                        extra.set_dock(ui::DOCK_TOP);
+                        extra.set_margin(12, 0, 12, 8);
+                        extra.set_auto_size(true);
+                        build_monitor_details(&extra, &info);
+                        extra.set_visible(false);
+                        details.push(extra.id());
+                        card.add(&extra);
+                    }
+                }
             }
         }
+        toggle.on_checked_changed(move |event| {
+            for &id in &details {
+                ui::Control::from_id(id).set_visible(event.checked);
+            }
+        });
     }
-
     parent.add(&panel);
     panel.id()
 }
 
-// ── Device group card ───────────────────────────────────────────────────────
-
-fn build_device_group(
-    panel: &ui::View,
-    group_name: &str,
-    devices: &[&DeviceInfo],
-    icon_file: &str,
-) {
-    // Group header row with icon
-    let header_row = ui::View::new();
-    header_row.set_dock(ui::DOCK_TOP);
-    header_row.set_size(600, 28);
-    header_row.set_margin(24, 12, 24, 0);
-
-    let path = crate::icon_path(icon_file);
-    if let Some(icon) = ui::Icon::load(&path, 20) {
-        let iv = icon.into_image_view(20, 20);
-        iv.set_dock(ui::DOCK_LEFT);
-        iv.set_margin(0, 4, 6, 4);
-        header_row.add(&iv);
+fn device_row(card: &ui::Card, symbol: &str, title: &str, subtitle: &str) {
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(552, 58);
+    row.set_margin(20, 2, 20, 2);
+    if let Some(icon) = layout::symbol(symbol, 24) {
+        icon.set_dock(ui::DOCK_LEFT);
+        icon.set_margin(0, 17, 14, 17);
+        row.add(&icon);
     }
-
-    let header_text = format!("{} ({})", group_name, devices.len());
-    let header = ui::Label::new(&header_text);
-    header.set_dock(ui::DOCK_FILL);
-    header.set_font_size(13);
-    header.set_text_color(layout::text());
-    header.set_padding(0, 4, 0, 4);
-    header_row.add(&header);
-
-    panel.add(&header_row);
-
-    let card = layout::build_auto_card(panel);
-
-    for (i, dev) in devices.iter().enumerate() {
-        let row = ui::View::new();
-        row.set_dock(ui::DOCK_TOP);
-        row.set_size(552, 44);
-        row.set_margin(24, if i == 0 { 8 } else { 0 }, 24, 0);
-
-        // Device path
-        let path_lbl = ui::Label::new(&dev.path);
-        path_lbl.set_position(0, 4);
-        path_lbl.set_size(200, 18);
-        path_lbl.set_text_color(layout::text());
-        path_lbl.set_font_size(13);
-        row.add(&path_lbl);
-
-        // Driver name
-        let drv_lbl = ui::Label::new(&dev.driver);
-        drv_lbl.set_position(0, 24);
-        drv_lbl.set_size(200, 16);
-        drv_lbl.set_text_color(layout::text_dim());
-        drv_lbl.set_font_size(11);
-        row.add(&drv_lbl);
-
-        // Type badge on the right
-        let type_lbl = ui::Label::new(i18n::t(type_name(dev.dev_type)));
-        type_lbl.set_position(400, 12);
-        type_lbl.set_size(120, 20);
-        type_lbl.set_text_color(layout::text_dim());
-        type_lbl.set_font_size(11);
-        row.add(&type_lbl);
-
-        card.add(&row);
-
-        if i + 1 < devices.len() {
-            layout::build_separator(&card);
-        }
-    }
-
-    // Bottom padding
-    let pad = ui::View::new();
-    pad.set_dock(ui::DOCK_TOP);
-    pad.set_size(552, 8);
-    card.add(&pad);
+    let label = ui::Label::new(title);
+    label.set_dock(ui::DOCK_TOP);
+    label.set_size(420, 21);
+    label.set_font_size(14);
+    label.set_text_color(layout::text());
+    label.set_margin(0, 9, 0, 1);
+    row.add(&label);
+    let hint = ui::Label::new(subtitle);
+    hint.set_dock(ui::DOCK_TOP);
+    hint.set_size(420, 18);
+    hint.set_font_size(12);
+    hint.set_text_color(layout::text_dim());
+    hint.set_tooltip(subtitle);
+    row.add(&hint);
+    card.add(&row);
 }
 
-// ── Monitor group (rich details from EDID) ─────────────────────────────────
-
-fn build_monitor_group(panel: &ui::View) {
-    let count = sys::monitor_count();
-    if count == 0 {
-        return;
-    }
-
-    // Group header
-    let header_row = ui::View::new();
-    header_row.set_dock(ui::DOCK_TOP);
-    header_row.set_size(600, 28);
-    header_row.set_margin(24, 12, 24, 0);
-
-    let path = crate::icon_path("dev_monitor.ico");
-    if let Some(icon) = ui::Icon::load(&path, 20) {
-        let iv = icon.into_image_view(20, 20);
-        iv.set_dock(ui::DOCK_LEFT);
-        iv.set_margin(0, 4, 6, 4);
-        header_row.add(&iv);
-    }
-
-    let header_text = format!("{} ({})", i18n::t("Monitors"), count);
-    let header = ui::Label::new(&header_text);
-    header.set_dock(ui::DOCK_FILL);
-    header.set_font_size(13);
-    header.set_text_color(layout::text());
-    header.set_padding(0, 4, 0, 4);
-    header_row.add(&header);
-    panel.add(&header_row);
-
-    for i in 0..count {
-        if let Some(info) = sys::monitor_info(i) {
-            let card = layout::build_auto_card(panel);
-            build_monitor_card(&card, &info, i);
-        }
-    }
+fn device_description(device: &DeviceInfo, index: usize) -> (String, String) {
+    let title = match device.dev_type {
+        DEV_BLOCK => "Drive",
+        DEV_NETWORK => "Network adapter",
+        DEV_DISPLAY => "Graphics adapter",
+        DEV_INPUT if device.driver.to_lowercase().contains("mouse") => "Mouse",
+        DEV_INPUT if device.driver.to_lowercase().contains("keyboard") => "Keyboard",
+        DEV_INPUT => "Input device",
+        DEV_AUDIO => "Audio device",
+        DEV_BUS => "Controller",
+        _ => type_name(device.dev_type),
+    };
+    let driver = if device.driver.is_empty() || device.driver.eq_ignore_ascii_case("unknown") {
+        String::from(i18n::t("No driver information"))
+    } else {
+        device.driver.clone()
+    };
+    (format!("{} {}", i18n::t(title), index + 1), driver)
 }
 
-fn build_monitor_card(card: &ui::Card, info: &sys::MonitorInfoFlat, index: u32) {
-    // Manufacturer + model
-    let mfr = str_from_bytes(&info.manufacturer);
+fn monitor_description(info: &sys::MonitorInfoFlat, index: u32) -> (String, String) {
+    let manufacturer = str_from_bytes(&info.manufacturer);
     let model = str_from_bytes(&info.model_name);
-    let title = if model.is_empty() {
-        if mfr.is_empty() {
-            format!("{} {}", i18n::t("Monitor"), index)
-        } else {
-            format!("{} {}", mfr, i18n::t("Monitor"))
-        }
+    let title = if !model.is_empty() {
+        model
+    } else if manufacturer.is_empty() || manufacturer == "UNK" {
+        format!("{} {}", i18n::t("Display"), index + 1)
     } else {
-        format!("{} {}", mfr, model)
+        format!("{} {}", manufacturer, i18n::t("Monitor"))
     };
-    layout::build_info_row(card, i18n::t("Monitor"), &title, true);
-    layout::build_separator(card);
-
-    // Native resolution
-    let nw = unsafe { core::ptr::addr_of!(info.native_width).read_unaligned() };
-    let nh = unsafe { core::ptr::addr_of!(info.native_height).read_unaligned() };
-    let refresh = unsafe { core::ptr::addr_of!(info.native_refresh_100).read_unaligned() };
-    let res_str = if refresh > 0 {
-        format!(
-            "{} x {} @ {}.{:02} Hz",
-            nw,
-            nh,
-            refresh / 100,
-            refresh % 100
-        )
+    let (w, h) = (info.native_width, info.native_height);
+    let refresh = info.native_refresh_100;
+    let summary = if w == 0 || h == 0 {
+        String::from(i18n::t("Connected"))
+    } else if refresh != 0 {
+        format!("{} × {}   ·   {} Hz", w, h, (refresh + 50) / 100)
     } else {
-        format!("{} x {}", nw, nh)
+        format!("{} × {}", w, h)
     };
-    layout::build_info_row(card, i18n::t("Native Resolution"), &res_str, false);
-    layout::build_separator(card);
+    (title, summary)
+}
 
+fn build_monitor_details(card: &ui::Card, info: &sys::MonitorInfoFlat) {
     // Physical size
     let wmm = unsafe { core::ptr::addr_of!(info.width_mm).read_unaligned() };
     let hmm = unsafe { core::ptr::addr_of!(info.height_mm).read_unaligned() };
@@ -288,7 +240,7 @@ fn build_monitor_card(card: &ui::Card, info: &sys::MonitorInfoFlat, index: u32) 
         // Calculate diagonal in inches: sqrt(w² + h²) / 25.4
         let diag_mm_sq = (wmm as u32) * (wmm as u32) + (hmm as u32) * (hmm as u32);
         let diag_mm = isqrt(diag_mm_sq);
-        let diag_inch_10 = diag_mm * 10 / 254; // ×10 for one decimal
+        let diag_inch_10 = diag_mm * 100 / 254; // ×10 for one decimal
         let size_str = format!(
             "{} x {} mm ({}.{}\")",
             wmm,
@@ -309,42 +261,14 @@ fn build_monitor_card(card: &ui::Card, info: &sys::MonitorInfoFlat, index: u32) 
     layout::build_info_row(card, i18n::t("Connection"), conn, false);
     layout::build_separator(card);
 
-    // Color depth
-    let depth = info.color_depth;
-    let depth_str = if depth > 0 {
-        format!("{} bit", depth)
-    } else {
-        String::from(i18n::t("Unknown"))
-    };
-    layout::build_info_row(card, i18n::t("Color Depth"), &depth_str, false);
-    layout::build_separator(card);
-
-    // Gamma
-    let gamma = unsafe { core::ptr::addr_of!(info.gamma).read_unaligned() };
+    if info.color_depth > 0 {
+        layout::build_info_row(card, i18n::t("Color Depth"), &format!("{} bit", info.color_depth), false);
+    }
+    let gamma = info.gamma;
     if gamma > 0 {
         let gamma_str = format!("{}.{:02}", gamma / 100, gamma % 100);
         layout::build_info_row(card, i18n::t("Gamma"), &gamma_str, false);
-        layout::build_separator(card);
     }
-
-    // EDID status
-    let edid_str = if info.has_edid != 0 {
-        i18n::t("Available")
-    } else {
-        i18n::t("Not available")
-    };
-    let tc = ui::theme::colors();
-    layout::build_info_row_colored(
-        card,
-        "EDID",
-        edid_str,
-        if info.has_edid != 0 {
-            tc.success
-        } else {
-            tc.destructive
-        },
-        false,
-    );
 
     // Serial (if available)
     let serial = str_from_bytes(&info.serial_string);

@@ -4,6 +4,7 @@
 use super::*;
 use crate::{ipc::shared_memory as shm, syscall::handlers::helpers, task::scheduler};
 use core::sync::atomic::Ordering;
+use libwxeui::display::DisplayMetrics;
 use libwxeui::*;
 
 mod filename;
@@ -19,6 +20,10 @@ pub(super) struct WindowState {
     address: u64,
     width: u32,
     height: u32,
+    // None until an explicit process policy is chosen. Zero means
+    // DPI-unaware. A system-aware app retains its startup DPI.
+    dpi_policy: Option<u32>,
+    manifest_checked: bool,
     quit: Option<u32>,
     close_sent: bool,
     key: Option<(u32, u32, u32)>,
@@ -335,7 +340,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             Some(helpers::copy_to_user_bytes(a, &rect, 16) as u64)
         }
-        SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE => send(nr, &[], ""),
+        SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | WINDOW_DPI => send(nr, &[], ""),
         SHOW | GET_DLG_ITEM => send(nr, &[a as u32], ""),
         SET_POS => send(
             nr,
@@ -487,12 +492,23 @@ fn screen_size() -> Option<(u32, u32)> {
     size
 }
 
-fn create(pd: u64, regs: &SyscallRegs, wide: bool) -> Option<u64> {
+impl WindowState {
+    fn metrics(&self, screen: (u32, u32)) -> DisplayMetrics {
+        DisplayMetrics::new(
+            screen,
+            crate::task::dll::ui_scale_percent(),
+            self.dpi_policy.unwrap_or(100).max(100),
+        )
+    }
+}
+
+fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
     let procedure = lookup(pd, regs.rdx, wide)?;
     let width = stack_arg(regs, 7)? as u32;
     let height = stack_arg(regs, 8)? as u32;
     let (mut width, mut height) = if width == 0x80000000 {
-        (640, 480)
+        let scale = s.metrics((0, 0)).scale;
+        (640 * scale / 100, 480 * scale / 100)
     } else {
         (width, height)
     };
@@ -500,9 +516,12 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool) -> Option<u64> {
     // windows with default placement before exposing their client geometry.
     // Leave space for native chrome, the menu bar and the dock.
     if regs.r9 & 0x40000 != 0 && stack_arg(regs, 5)? as u32 == 0x80000000 {
-        if let Some((w, h)) = screen_size() {
+        if let Some(screen) = screen_size() {
+            let display = s.metrics(screen);
+            let w = display.metric(0, display.dpi);
+            let h = display.metric(1, display.dpi);
             width = width.min(w);
-            height = height.min(h.saturating_sub(144).max(1));
+            height = height.min(h.saturating_sub(144 * display.scale / 100).max(1));
         }
     }
     let size = surface_size(width, height)?;
@@ -537,6 +556,12 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool) -> Option<u64> {
         shm::destroy(region, owner);
         return None;
     }
+    // Publish before the host starts. Keep the existing command line and
+    // its full title budget, including when the client uses high DPI.
+    let surface = unsafe { &*(address as *const Surface) };
+    surface
+        .coordinate_scale
+        .store(s.metrics((0, 0)).scale, Ordering::Release);
     let Ok(host) = crate::task::loader::load_and_run_with_args("/System/bin/wxeui", "wxeui", &args)
     else {
         shm::unmap_from_current(region);
@@ -553,6 +578,8 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool) -> Option<u64> {
             address,
             width,
             height,
+            dpi_policy: s.dpi_policy,
+            manifest_checked: true,
             quit: None,
             close_sent: false,
             key: None,
@@ -713,7 +740,27 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
-    let Some(s) = state(pd, |s| *s) else { return 0 };
+    let Some(mut s) = state(pd, |s| *s) else { return 0 };
+    if !s.manifest_checked {
+        // Inspect PE resources outside the WXE process table lock.
+        let policy = resources::system_dpi_aware().map(|aware| {
+            if aware {
+                crate::task::dll::ui_scale_percent()
+            } else {
+                0
+            }
+        });
+        let Some(current) = state(pd, |w| {
+            if !w.manifest_checked {
+                w.dpi_policy = policy;
+                w.manifest_checked = true;
+            }
+            *w
+        }) else {
+            return 0;
+        };
+        s = current;
+    }
     let arg = regs.r10;
     if nr == MESSAGE_BOX_INDIRECT_W {
         return indirect_message(arg).unwrap_or(0);
@@ -721,16 +768,46 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == DIALOG_ERROR {
         return s.dialog_error as u64;
     }
-    if nr == METRICS {
-        let size = screen_size();
-        return match arg as u32 {
-            0 | 78 => size.map_or(0, |m| m.0 as u64), // SM_CXSCREEN, SM_CXVIRTUALSCREEN
-            1 | 79 => size.map_or(0, |m| m.1 as u64),
-            11 | 12 => 32, // SM_CXICON / SM_CYICON
-            49 | 50 => 16, // SM_CXSMICON / SM_CYSMICON
-            80 => size.is_some() as u64,
-            _ => 0,
+    if matches!(nr, SET_DPI_AWARE | SET_DPI_CONTEXT) {
+        let scale = match (nr, arg as i64) {
+            (SET_DPI_CONTEXT, -1) => 0, // DPI_AWARENESS_CONTEXT_UNAWARE
+            (SET_DPI_AWARE, _) | (SET_DPI_CONTEXT, -2) => crate::task::dll::ui_scale_percent(),
+            _ => return 0, // Per-monitor awareness requires WM_DPICHANGED.
         };
+        return state(pd, |s| {
+            if s.host != 0 || s.dpi_policy.is_some() {
+                return 0;
+            }
+            s.dpi_policy = Some(scale);
+            1
+        })
+        .unwrap_or(0);
+    }
+    if nr == IS_DPI_AWARE {
+        return (s.dpi_policy.unwrap_or(0) != 0) as u64;
+    }
+    if nr == SYSTEM_DPI {
+        return s.metrics((0, 0)).dpi as u64;
+    }
+    if nr == GET_DC && arg == 0 && s.host == 0 {
+        // A display DC is also valid for capability queries before CreateWindowEx.
+        return u32::MAX as u64;
+    }
+    if matches!(nr, METRICS | DPI_METRICS | DISPLAY_CAPS) {
+        // Most callers ask about fonts, icons or borders. Avoid taking
+        // the GPU lock unless the requested value depends on its mode.
+        let needs_mode = if nr == DISPLAY_CAPS {
+            matches!(arg as u32, 4 | 6 | 8 | 10 | 117 | 118)
+        } else {
+            matches!(arg as u32, 0 | 1 | 78..=80)
+        };
+        let screen = if needs_mode { screen_size().unwrap_or_default() } else { (0, 0) };
+        let display = s.metrics(screen);
+        return match nr {
+            DISPLAY_CAPS => display.caps(arg as u32),
+            DPI_METRICS => display.metric(arg as u32, regs.rdx as u32),
+            _ => display.metric(arg as u32, display.dpi),
+        } as u64;
     }
     if nr == LOAD_ACCEL_W {
         return resources::load_accelerators_w(pd, arg, regs.rdx).unwrap_or(0);
@@ -743,7 +820,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return register(pd, arg, nr == REGISTER_W).unwrap_or(0);
     }
     if matches!(nr, CREATE_A | CREATE_W) && s.host == 0 {
-        return create(pd, regs, nr == CREATE_W).unwrap_or(0);
+        return create(pd, regs, nr == CREATE_W, s).unwrap_or(0);
     }
     if s.host == 0 || s.owner != scheduler::current_tid() {
         return 0;
@@ -827,6 +904,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         // GetDC(NULL) selects the screen. In the single-window backend
         // the screen and the top-level window share a display context.
         GET_DC if arg == 0 || arg == s.shm as u64 => s.shm as u64,
+        WINDOW_DPI if arg == s.shm as u64 => s.metrics((0, 0)).dpi as u64,
         TRANSLATE_ACCEL if arg == s.shm as u64 => {
             let Some((vk, _, flags)) = s.key else {
                 return 0;

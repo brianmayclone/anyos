@@ -436,137 +436,19 @@ pub(super) fn rasterize_draw_cmd(
     draw_y: i32,
     clip: (i32, i32, i32, i32),
 ) {
-    if cmd.rotations.is_empty() {
+    let Some(rotation) = cmd.rotation else {
         // Masked commands paint into a cropped scratch buffer. Its origin
         // differs on both axes, including for glyphs and scaled images.
         let draw_x = cmd.src_x.saturating_sub(tile_x_start);
         rasterize_draw_cmd_basic(images, cmd, buf, stride, buf_h, draw_x, draw_y, clip);
         return;
-    }
+    };
 
     let sw = cmd.src_w.max(0);
     let sh = cmd.src_h.max(0);
     if sw == 0 || sh == 0 {
         return;
     }
-
-    let mut scratch = vec![0u32; (sw as usize).saturating_mul(sh as usize)];
-    let scratch_cmd = DrawCmd {
-        x: 0,
-        y: 0,
-        w: sw,
-        h: sh,
-        src_x: 0,
-        src_y: 0,
-        src_w: sw,
-        src_h: sh,
-        kind: match &cmd.kind {
-            DrawKind::BackdropBlur { .. } => return,
-            DrawKind::Rect { color } => DrawKind::Rect { color: *color },
-            DrawKind::RoundedRect { color, radii } => DrawKind::RoundedRect {
-                color: *color,
-                radii: *radii,
-            },
-            DrawKind::RoundedBorder {
-                color,
-                radii,
-                widths,
-            } => DrawKind::RoundedBorder {
-                color: *color,
-                radii: *radii,
-                widths: *widths,
-            },
-            DrawKind::Triangle { color, p0, p1, p2 } => DrawKind::Triangle {
-                color: *color,
-                p0: *p0,
-                p1: *p1,
-                p2: *p2,
-            },
-            DrawKind::DashedLine {
-                color,
-                dash_len,
-                gap_len,
-                vertical,
-            } => DrawKind::DashedLine {
-                color: *color,
-                dash_len: *dash_len,
-                gap_len: *gap_len,
-                vertical: *vertical,
-            },
-            DrawKind::LinearGradient { angle_deg, stops } => DrawKind::LinearGradient {
-                angle_deg: *angle_deg,
-                stops: stops.clone(),
-            },
-            DrawKind::RadialGradient {
-                center_x,
-                center_y,
-                stops,
-            } => DrawKind::RadialGradient {
-                center_x: *center_x,
-                center_y: *center_y,
-                stops: stops.clone(),
-            },
-            DrawKind::ConicGradient {
-                from_deg,
-                center_x,
-                center_y,
-                stops,
-            } => DrawKind::ConicGradient {
-                from_deg: *from_deg,
-                center_x: *center_x,
-                center_y: *center_y,
-                stops: stops.clone(),
-            },
-            DrawKind::Text {
-                color,
-                font_id,
-                font_size,
-                scale_x_percent,
-                synthetic_bold,
-                text,
-            } => DrawKind::Text {
-                color: *color,
-                font_id: *font_id,
-                font_size: *font_size,
-                scale_x_percent: *scale_x_percent,
-                synthetic_bold: *synthetic_bold,
-                text: text.clone(),
-            },
-            DrawKind::Image {
-                src,
-                radii,
-                object_fit,
-                object_position_x,
-                object_position_x_is_percent,
-                object_position_y,
-                object_position_y_is_percent,
-            } => DrawKind::Image {
-                src: src.clone(),
-                radii: *radii,
-                object_fit: *object_fit,
-                object_position_x: *object_position_x,
-                object_position_x_is_percent: *object_position_x_is_percent,
-                object_position_y: *object_position_y,
-                object_position_y_is_percent: *object_position_y_is_percent,
-            },
-        },
-        clip: None,
-        masks: Vec::new(),
-        rounded_clips: Vec::new(),
-        opacity: 255,
-        rotations: Vec::new(),
-    };
-    rasterize_draw_cmd_basic(
-        images,
-        &scratch_cmd,
-        scratch.as_mut_ptr(),
-        sw as u32,
-        sh as u32,
-        0,
-        0,
-        (0, 0, sw, sh),
-    );
-    premultiply_glyphs(cmd, &mut scratch);
 
     let (cx, cy, cw, ch) = clip;
     if cw <= 0 || ch <= 0 || buf.is_null() {
@@ -578,27 +460,39 @@ pub(super) fn rasterize_draw_cmd(
     let x1 = cx.saturating_add(cw).min(stride as i32);
     let y1 = cy.saturating_add(ch).min(buf_h as i32);
     if x0 >= x1 || y0 >= y1 { return; }
-    // Compute rotation coefficients once per command instead of doing two
-    // trigonometric evaluations per pixel and per nested rotation.
-    let turns: Vec<_> = cmd.rotations.iter().map(|rot| {
-        let rad = rot.angle_deg100 as f32 / 100.0 * core::f32::consts::PI / 180.0;
-        (rot.origin_x as f32, rot.origin_y as f32, sin_approx(rad), cos_approx(rad))
-    }).collect();
+    // A solid transformed rectangle (e.g. a rotating indicator) only
+    // needs one premultiplied texel, even if its pivot is far off screen.
+    let mut scratch = Vec::new();
+    let solid = if let DrawKind::Rect { color } = cmd.kind {
+        Some(blend_src_over(0, color))
+    } else {
+        // The basic painter uses the source dimensions and explicit origin.
+        // Borrow the command instead of cloning text, URLs and gradient stops.
+        let len = (sw as usize).saturating_mul(sh as usize);
+        if scratch.try_reserve_exact(len).is_err() {
+            return;
+        }
+        scratch.resize(len, 0u32);
+        rasterize_draw_cmd_basic(
+            images, cmd, scratch.as_mut_ptr(), sw as u32, sh as u32, 0, 0, (0, 0, sw, sh),
+        );
+        premultiply_glyphs(cmd, &mut scratch);
+        None
+    };
+
+    // One inverse map per sample, regardless of transform depth.
+    let inverse = rotation.inverse();
     let cpu = |dest: *mut u32, pitch: u32| unsafe {
         for row in 0..(y1-y0) {
             for col in 0..(x1-x0) {
-                let mut sx = (tile_x_start + x0 + col) as f32 + 0.5;
-                let mut sy = (tile_y_start + y0 + row) as f32 + 0.5;
-                for &(ox, oy, sin, cos) in turns.iter().rev() {
-                    let dx = sx - ox;
-                    let dy = sy - oy;
-                    sx = ox + dx * cos + dy * sin;
-                    sy = oy - dx * sin + dy * cos;
-                }
-                let src_x = floor_f32(sx) - cmd.src_x;
-                let src_y = floor_f32(sy) - cmd.src_y;
+                let (sx, sy) = inverse.map(
+                    (tile_x_start + x0 + col) as f32 + 0.5,
+                    (tile_y_start + y0 + row) as f32 + 0.5,
+                );
+                let src_x = floor_f32(sx).saturating_sub(cmd.src_x);
+                let src_y = floor_f32(sy).saturating_sub(cmd.src_y);
                 if src_x < 0 || src_y < 0 || src_x >= sw || src_y >= sh { continue; }
-                let src = scratch[src_y as usize * sw as usize + src_x as usize];
+                let src = solid.unwrap_or_else(|| scratch[src_y as usize * sw as usize + src_x as usize]);
                 if src >> 24 != 0 {
                     let pixel = dest.add(row as usize * pitch as usize + col as usize);
                     *pixel = src_over(src, *pixel);
@@ -609,23 +503,21 @@ pub(super) fn rasterize_draw_cmd(
     #[cfg(target_os = "none")]
     if (x1-x0) as i64 * (y1-y0) as i64 >= 65536 {
         let quad = [[0.,0.], [1.,0.], [0.,1.], [1.,1.]].map(|[u,v]| {
-            let mut px = cmd.src_x as f32 + u * sw as f32;
-            let mut py = cmd.src_y as f32 + v * sh as f32;
-            for &(ox, oy, sin, cos) in &turns {
-                // Invert the exact approximate CPU matrix. Its determinant
-                // is close to, but not necessarily equal to, one.
-                let inv = 1.0 / (cos * cos + sin * sin);
-                let dx = px - ox;
-                let dy = py - oy;
-                px = ox + (dx * cos - dy * sin) * inv;
-                py = oy + (dx * sin + dy * cos) * inv;
-            }
+            let (px, py) = rotation.map(
+                cmd.src_x as f32 + u * sw as f32,
+                cmd.src_y as f32 + v * sh as f32,
+            );
             let x = (px - (tile_x_start + x0) as f32) / (x1-x0) as f32;
             let y = (py - (tile_y_start + y0) as f32) / (y1-y0) as f32;
             [2. * x - 1., 1. - 2. * y, u, v]
         });
         let dest = unsafe { core::slice::from_raw_parts_mut(buf, stride as usize * buf_h as usize) };
-        let brush = super::gpu::Brush::Transform { pixels: &scratch, size: [sw as u32, sh as u32], quad };
+        let (pixels, size) = if solid.is_some() {
+            (solid.as_slice(), [1, 1])
+        } else {
+            (scratch.as_slice(), [sw as u32, sh as u32])
+        };
+        let brush = super::gpu::Brush::Transform { pixels, size, quad };
         if super::gpu::paint(dest, stride as usize, [x0, y0, x1, y1], brush, cpu) { return; }
     }
     cpu(unsafe { buf.add(y0 as usize * stride as usize + x0 as usize) }, stride);
@@ -645,7 +537,7 @@ pub(super) fn rasterize_masked_cmd(
     // A solid primitive under uniform opacity needs neither a scratch
     // surface nor a second traversal. Spatial masks and transformed shapes
     // still require the generic compositing path.
-    if cmd.rotations.is_empty() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
+    if cmd.rotation.is_none() && cmd.masks.is_empty() && cmd.rounded_clips.is_empty()
         && spans::paint_solid(
             buf, stride, buf_h, (cmd.x, draw_y, cmd.w, cmd.h), clip, &cmd.kind, Some(cmd.opacity),
         )
@@ -681,7 +573,7 @@ pub(super) fn rasterize_masked_cmd(
         draw_y - clipped_y0,
         (cmd.x - clipped_x0, draw_y - clipped_y0, cmd.w, cmd.h),
     );
-    if cmd.rotations.is_empty() {
+    if cmd.rotation.is_none() {
         premultiply_glyphs(cmd, &mut scratch);
     }
     composite_masked_scratch(
@@ -744,7 +636,8 @@ fn composite_masked_scratch(
                 let mut coverage = 4;
                 for clip in rounded_clips {
                     let (x, y, w, h) = clip.rect;
-                    coverage = coverage.min(rounded_rect_coverage(doc_x, doc_y, x, y, w, h, clip.radii));
+                    let (px, py) = clip.local_pixel(doc_x, doc_y);
+                    coverage = coverage.min(rounded_rect_coverage(px, py, x, y, w, h, clip.radii));
                     if coverage == 0 { break; }
                 }
                 if coverage == 0 { continue; }
@@ -790,7 +683,20 @@ fn rounded_clips_contain(doc_x: i32, doc_y: i32, clips: &[RoundedClip]) -> bool 
     true
 }
 
+impl RoundedClip {
+    #[inline]
+    fn local_pixel(&self, x: i32, y: i32) -> (i32, i32) {
+        if let Some(inverse) = self.inverse {
+            let (u, v) = inverse.map(x as f32 + 0.5, y as f32 + 0.5);
+            (floor_f32(u), floor_f32(v))
+        } else {
+            (x, y)
+        }
+    }
+}
+
 pub(super) fn rounded_clip_contains(clip: RoundedClip, doc_x: i32, doc_y: i32) -> bool {
+    let (doc_x, doc_y) = clip.local_pixel(doc_x, doc_y);
     let (x, y, w, h) = clip.rect;
     if w <= 0 || h <= 0 || doc_x < x || doc_y < y || doc_x >= x + w || doc_y >= y + h {
         return false;
@@ -1038,20 +944,20 @@ fn src_over(src: u32, dst: u32) -> u32 {
 }
 
 #[inline]
-fn floor_f32(v: f32) -> i32 {
+pub(super) fn floor_f32(v: f32) -> i32 {
     let i = v as i32;
     if v < i as f32 {
-        i - 1
+        i.saturating_sub(1)
     } else {
         i
     }
 }
 
 #[inline]
-fn ceil_f32(v: f32) -> i32 {
+pub(super) fn ceil_f32(v: f32) -> i32 {
     let i = v as i32;
     if v > i as f32 {
-        i + 1
+        i.saturating_add(1)
     } else {
         i
     }
@@ -1903,7 +1809,7 @@ mod tests {
             masks: Vec::new(),
             rounded_clips: Vec::new(),
             opacity: 128,
-            rotations: Vec::new(),
+            rotation: None,
         };
 
         let mut buf = vec![0xFF000000; 992];

@@ -421,7 +421,7 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/build.rs"
 )
 
-list(APPEND _WS_RS ${_GPU_API})
+list(APPEND _WS_RS ${_GPU_API} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
 set(WORKSPACE_STAMP "${USER_TARGET_DIR}/.workspace-stamp")
 
 # Optional features for workspace build
@@ -1052,6 +1052,10 @@ add_rust_user_program(unzip)
 add_rust_user_program(gzip)
 add_rust_user_program(tar)
 add_rust_user_program(apkg)
+add_rust_user_program(sh)
+if(NOT ANYOS_ARCH STREQUAL "arm64")
+  add_rust_user_program(sysupdate)
+endif()
 add_rust_user_program(mode)
 add_rust_user_program(bcedit)
 add_rust_user_program(sstore)

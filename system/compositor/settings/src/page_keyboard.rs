@@ -181,17 +181,18 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         for (i, entry) in entries.iter().enumerate() {
             let row = layout::build_setting_row(&card, &entry.combo, i == 0);
             let val = ui::Label::new(action_display(&entry.action));
-            val.set_position(200, 12);
+            val.set_dock(ui::DOCK_FILL);
+            val.set_margin(196, 12, 0, 12);
             val.set_size(260, 20);
             val.set_text_color(layout::text_dim());
             val.set_font_size(13);
-            row.add(&val);
-
             // Delete button
             let del_btn = ui::Button::new("\u{00D7}"); // × character
-            del_btn.set_position(480, 8);
+            del_btn.set_dock(ui::DOCK_RIGHT);
+            del_btn.set_margin(8, 8, 0, 8);
             del_btn.set_size(28, 28);
             row.add(&del_btn);
+            row.add(&val);
 
             del_btn.on_click_raw(delete_shortcut_handler, i as u64);
 

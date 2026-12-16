@@ -400,5 +400,10 @@ pub enum DisplayEvent {
 
     /// The kernel applied a new layout — emitted *after* a successful
     /// `apply_layout` so observers can update their state mirrors.
-    LayoutApplied,
+    LayoutApplied {
+        scale: u16,
+        /// Output 0 changed backing or rotation. DPI-only edits do not
+        /// need a new framebuffer mapping and TLB shootdown.
+        remap: bool,
+    },
 }

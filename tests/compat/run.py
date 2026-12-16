@@ -112,32 +112,17 @@ class Guest:
             self.key(keys.get(char, char))
         self.key("ret")
 
+    def wait_login_ready(self, timeout=90):
+        # The picker and returning-user panel share the fullscreen surface.
+        # Neither an avatar colour nor its position is a stable signal. Use
+        # first presentation for older images or interleaved COM1 messages.
+        self.wait(rb"login: ui ready|first_present tid=[\s\S]{0,256}?\d+ win=\d+ size=1024x768", timeout)
+
     def login(self, reboot):
         self.wait(rb"\[UEFI\] Framebuffer:")
         time.sleep(1)
         self.key("v")
-        # Several boot services write to COM1 at the same time. Detect the
-        # avatar on screen so interleaved diagnostics cannot hide the login.
-        ppm = self.log.with_suffix(".ppm")
-        try:
-            for _ in range(600):
-                self.send(f'screendump "{ppm}"')
-                with ppm.open("rb") as f:
-                    if f.readline().strip() == b"P6" and f.readline().strip() == b"1024 768":
-                        f.readline()
-                        # Older images place the login surface below the menu bar.
-                        offset = f.tell()
-                        x, y, color = (510, 475, (208, 124, 41)) if reboot else (390, 417, (221, 137, 53))
-                        def avatar_at(row):
-                            f.seek(offset + 3 * (row * 1024 + x))
-                            return f.read(3) == bytes(color)
-                        if avatar_at(y) or avatar_at(y + 25):
-                            break
-                time.sleep(.2)
-            else:
-                raise TimeoutError("login screen unavailable")
-        finally:
-            ppm.unlink(missing_ok=True)
+        self.wait_login_ready()
         time.sleep(.6)
         if not reboot:
             self.key("right")
@@ -156,6 +141,7 @@ class Guest:
         except TimeoutError:
             # Kernel and compositor sometimes print interleaved fragments of
             # first_present. Verify the 640x400 terminal background directly.
+            ppm = self.log.with_name("terminal-ready.ppm")
             try:
                 for _ in range(60):
                     self.send(f'screendump "{ppm}"')

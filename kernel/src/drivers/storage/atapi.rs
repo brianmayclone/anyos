@@ -36,14 +36,9 @@ const SCSI_READ_CAPACITY: u8 = 0x25;
 
 /// CD-ROM logical block size (2048 bytes).
 pub const CDROM_SECTOR_SIZE: usize = 2048;
-/// Preferred READ(10) batch size for IDE ATAPI.
-///
-/// The data phase itself is still limited by the device's 16-bit byte-count
-/// register (~64 KiB per DRQ phase), but larger READ(10) requests let the
-/// drive stream multiple phases for one PACKET command. That avoids paying the
-/// command-setup latency for every 64 KiB chunk, which was especially painful
-/// when booting large assets from CD-ROM.
-const MAX_READ10_BLOCKS: u32 = 256; // 512 KiB per PACKET command
+/// Keep each transfer within the 16-bit, sector-aligned byte count.
+/// A 32-block request wraps at 64 KiB on older IDE controllers.
+const MAX_READ10_BLOCKS: u32 = u16::MAX as u32 / CDROM_SECTOR_SIZE as u32;
 
 /// Detected ATAPI drive information.
 pub struct AtapiDrive {
@@ -74,15 +69,19 @@ pub fn capacity_lba() -> u32 {
     unsafe { ATAPI_DRIVE.capacity_lba }
 }
 
-fn wait_bsy(base: u16) {
+fn wait_bsy(base: u16) -> bool {
     unsafe {
         for _ in 0..500_000u32 {
             if inb(base + REG_STATUS) & STATUS_BSY == 0 {
-                return;
+                return true;
             }
-            core::hint::spin_loop();
+            // Leave time for the backing I/O to complete between status polls.
+            for _ in 0..64 {
+                core::hint::spin_loop();
+            }
         }
     }
+    false
 }
 
 fn wait_drq(base: u16) -> bool {
@@ -95,7 +94,10 @@ fn wait_drq(base: u16) -> bool {
             if status & STATUS_DRQ != 0 {
                 return true;
             }
-            core::hint::spin_loop();
+            // Leave time for the backing I/O to complete between status polls.
+            for _ in 0..64 {
+                core::hint::spin_loop();
+            }
         }
     }
     false
@@ -128,7 +130,9 @@ fn try_identify_atapi(base: u16, ctrl: u16, slave: bool) -> Option<AtapiDrive> {
             return None;
         }
 
-        wait_bsy(base);
+        if !wait_bsy(base) {
+            return None;
+        }
 
         // Check ATAPI signature: LBA_MID=0x14, LBA_HI=0xEB
         let sig_mid = inb(base + REG_BYTE_COUNT_LO);
@@ -140,7 +144,9 @@ fn try_identify_atapi(base: u16, ctrl: u16, slave: bool) -> Option<AtapiDrive> {
 
         // It's ATAPI — issue IDENTIFY PACKET DEVICE (0xA1)
         outb(base + REG_COMMAND, CMD_IDENTIFY_PACKET);
-        wait_bsy(base);
+        if !wait_bsy(base) {
+            return None;
+        }
 
         if !wait_drq(base) {
             return None;
@@ -197,16 +203,21 @@ fn send_packet_read(drive: &AtapiDrive, packet: &[u8; 12], buf: &mut [u8]) -> bo
             inb(ctrl);
         }
 
-        wait_bsy(base);
+        if !wait_bsy(base) {
+            return false;
+        }
 
-        // Set max byte count limit
         outb(base + REG_FEATURES, 0);
-        outb(base + REG_BYTE_COUNT_LO, 0xFE);
-        outb(base + REG_BYTE_COUNT_HI, 0xFF);
+        // Keep phases block aligned. A 0xfffe-byte phase can split an ISO sector.
+        let limit = buf.len() as u16;
+        outb(base + REG_BYTE_COUNT_LO, limit as u8);
+        outb(base + REG_BYTE_COUNT_HI, (limit >> 8) as u8);
 
         // Issue PACKET command
         outb(base + REG_COMMAND, CMD_PACKET);
-        wait_bsy(base);
+        if !wait_bsy(base) {
+            return false;
+        }
 
         if !wait_drq(base) {
             return false;
@@ -221,33 +232,35 @@ fn send_packet_read(drive: &AtapiDrive, packet: &[u8; 12], buf: &mut [u8]) -> bo
         // Read data in DRQ phases
         let mut offset = 0usize;
         loop {
-            wait_bsy(base);
+            if !wait_bsy(base) {
+                return false;
+            }
 
             let status = inb(base + REG_STATUS);
-            if status & STATUS_ERR != 0 {
-                return offset > 0; // Partial read OK
+            if status & (STATUS_BSY | STATUS_ERR) != 0 {
+                return false;
             }
             if status & STATUS_DRQ == 0 {
-                break; // Done
+                // Both READ CAPACITY and READ(10) have exact transfer lengths.
+                return offset == buf.len();
             }
 
             let byte_count = (inb(base + REG_BYTE_COUNT_HI) as usize) << 8
                 | inb(base + REG_BYTE_COUNT_LO) as usize;
-
-            let words = byte_count / 2;
-            for _ in 0..words {
-                let word = inw(base + REG_DATA);
-                if offset < buf.len() {
-                    buf[offset] = word as u8;
-                }
-                if offset + 1 < buf.len() {
-                    buf[offset + 1] = (word >> 8) as u8;
-                }
-                offset += 2;
+            if byte_count == 0 || byte_count % 2 != 0 || byte_count > buf.len() - offset {
+                return false;
             }
+            // Read a complete PIO phase in one string operation. A word-at-a-time
+            // loop would require a VM exit for every two bytes of the ISO.
+            core::arch::asm!(
+                "rep insw",
+                in("dx") base + REG_DATA,
+                inout("rdi") buf.as_mut_ptr().add(offset) => _,
+                inout("rcx") byte_count / 2 => _,
+                options(nostack, preserves_flags)
+            );
+            offset += byte_count;
         }
-
-        true
     }
 }
 

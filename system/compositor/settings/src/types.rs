@@ -28,9 +28,9 @@ pub enum BuiltinId {
 pub struct PageEntry {
     pub id: BuiltinId,
     pub name: String,
-    pub icon: String,
-    pub category: String,
-    pub order: i64,
+    pub icon: &'static str,
+    pub group: &'static str,
+    pub keywords: &'static str,
     /// Control ID of the panel View (0 = not yet built).
     pub panel_id: u32,
 }

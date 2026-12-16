@@ -10,7 +10,10 @@ of named root filesystems.
 lxe status
 lxe init
 lxe repair
-lxe run <linux-elf64> [args...]
+lxe run [--user] <linux-elf64> [args...]
+lxe gui [--user] [--indirect] <absolute-linux-path> [args...]
+lxe gui [--user] --virgl <absolute-linux-path> [args...]
+lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]
 lxe pkg install <file.deb>
 lxe apt install <package> [package...]
 ```
@@ -117,6 +120,68 @@ Before spawning, the CLI diagnoses the ELF header:
 
 The spawned Linux process inherits Terminal stdin/stdout pipes. `lxe` waits
 for the child and prints a non-zero exit status.
+
+## Running Linux applications without root
+
+Use `--user` before an absolute Linux executable path to start a command
+or an X11 program with a separate home. For example, after installing
+Debian's `feh` and placing a picture inside the Linux base, run
+
+```sh
+lxe run --user /usr/bin/id
+lxe gui --user /usr/bin/feh /opt/photo.png
+```
+
+The x86-64 system image includes a freestanding Linux executable at
+`/usr/local/bin/lxe-user` in the default Linux base. For the desktop
+root account it clears supplementary groups, sets the real, effective and
+saved Linux UID and GID to 1000 and verifies the result. A non-root
+caller keeps its nonzero UID and GID. The launcher sets
+`PR_SET_NO_NEW_PRIVS` before executing the application. It refuses to
+launch if the credential checks or home directory setup fail.
+
+The home directory is `/home/lxe-<original UID>` inside the Linux base.
+For example, the desktop root account uses `/home/lxe-0`, separate
+from `/root` and `/home/lxe-1000`. These directories separate profiles.
+LXE's partial Linux permissions and sandbox support limit isolation.
+
+Use `--indirect` for compatible legacy [GLX applications](glx.md).
+The experimental `--virgl` option requests Mesa virpipe on VirGL.
+It cannot be combined with `--indirect` and requires a compatible
+graphics driver. `lxe chrome --virgl` also uses the non-root launcher.
+
+## Starting an installed Google Chrome
+
+Use an isolated x86-64 guest for local files. The [Chrome guest
+tests](../../tests/compat/linux_gui.md) document current sandbox and WebGL
+limitations. Copy the original Google Chrome Debian amd64 package to
+`/chrome.deb` on the anyOS filesystem. After `lxe init`, install the
+runtime dependencies and the package from an anyOS terminal.
+
+```sh
+lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1
+lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils
+lxe ldconfig
+lxe run /usr/bin/fc-cache
+lxe pkg install /chrome.deb
+lxe run --user /opt/google/chrome/chrome --version
+```
+
+Place a local HTML file at `/System/var/lxe/rootfs/opt/page.html` on
+anyOS. Either command below opens that file in the installed Chrome.
+
+```sh
+lxe chrome /opt/page.html
+lxe chrome file:///opt/page.html
+```
+
+Without an argument Chrome opens `about:blank`. Use a short local path
+and URL-encode spaces as `%20`. The LXE command line is limited to 255
+bytes including the launcher and display options. The shortcut launches
+`/opt/google/chrome/chrome` through the same unprivileged X11 path,
+disables background networking and skips first-run prompts. It keeps
+Chrome's default graphics policy. The persistent browser profile lives
+under `$HOME/.config/google-chrome`. This path needs no test launcher.
 
 ## Bootstrap Seed
 

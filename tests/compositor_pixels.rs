@@ -332,3 +332,95 @@ fn live_firmware_scanout_preserves_wc_blit_and_skips_empty_notifications() {
     c.drain_gpu_cmds(&mut batch);
     assert!(!batch.is_empty());
 }
+
+#[test]
+fn rounded_frame_is_symmetric_straight_alpha_and_stable_across_presents() {
+    use compositor::corners::{bottom, changed, title_row};
+    for r in [10, 13, 15, 18, 20, 25, 30] {
+        let w = WIDTH as usize;
+        let h = HEIGHT as usize;
+        let raw = vec![0xeeb4_93fb; w*h];
+        let mut layer = raw.clone();
+        let all = Rect::new(0, 0, WIDTH, HEIGHT);
+        bottom(&mut layer, WIDTH, HEIGHT, r, all);
+        let mut top = vec![u32::MAX; w];
+        let mut edge_count = 0;
+        for dy in 0..r {
+            title_row(&mut top, dy, r, raw[0]);
+            let i = (h-1-dy as usize)*w;
+            assert_eq!(top, &layer[i..i+w]);
+            assert!(top.iter().eq(top.iter().rev()));
+            let mut last = 0;
+            for x in 0..r as usize {
+                let v = top[x];
+                if v != 0 { assert_eq!(v & 0x00ff_ffff, raw[0] & 0x00ff_ffff); }
+                assert!(v >= last && v <= raw[0]);
+                if v != 0 && v != raw[0] { edge_count += 1; }
+                last = v;
+            }
+        }
+        assert!(edge_count > r);
+        assert!(changed(&layer, &raw, WIDTH, HEIGHT, 0, r).is_none());
+        for area in [Rect::new(0, 80, 8, 17), Rect::new(115, 77, 16, 20), Rect::new(60, 90, 8, 7)] {
+            let initial = layer.clone();
+            for _ in 0..25 {
+                for y in area.y..area.bottom() {
+                    let i = y as usize*w+area.x as usize;
+                    layer[i..i+area.width as usize].copy_from_slice(&raw[i..i+area.width as usize]);
+                }
+                bottom(&mut layer, WIDTH, HEIGHT, r, area);
+            }
+            assert_eq!(layer, initial);
+        }
+        let mut new = raw.clone();
+        // Changes in invisible corners must not inflate damage.
+        new[w*h-1] = 0xffff_ffff;
+        new[w*(h-2)+w/2] = 0xff00_ff00;
+        let from = (h-5)*w;
+        let delta = changed(&layer[from..], &new[from..], WIDTH, HEIGHT, HEIGHT-5, r).unwrap();
+        assert_eq!((delta.x, delta.y, delta.width, delta.height), ((w/2) as i32, 3, 1, 1));
+    }
+}
+
+#[test]
+fn tiny_and_borderless_layers_never_lose_unrelated_pixels() {
+    use compositor::corners::{bottom, changed};
+    for w in 1..16 {
+        for h in 1..16 {
+            let raw = vec![0xffa4_f7ff; (w*h) as usize];
+            let mut out = raw.clone();
+            bottom(&mut out, w, h, 0, Rect::new(0,0,w,h));
+            assert_eq!(raw, out);
+            bottom(&mut out, w, h, 30, Rect::new(0,0,w,h));
+            assert!(changed(&out,&raw,w,h,0,30).is_none());
+        }
+    }
+}
+
+#[path = "../system/compositor/compositor/src/desktop/drawing.rs"]
+mod drawing;
+
+#[test]
+fn title_buttons_have_exact_diameter_symmetric_poles_and_no_duplicate_blending() {
+    for diameter in [1u32, 2, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36] {
+        let w = diameter + 4;
+        let mut pixels = vec![0xff00_0000; (w * w) as usize];
+        drawing::fill_disc(&mut pixels, w, w, 2, 2, diameter, 0x80ff_ffff);
+        let at = |x: u32, y: u32| pixels[(y * w + x) as usize] & 255;
+        let mut sum = 0;
+        for y in 0..w {
+            for x in 0..w {
+                let v = at(x,y);
+                assert_eq!(v, at(y,x));
+                assert_eq!(v, at(w - x - 1,y));
+                assert!(v <= 128);
+                if x < 2 || y < 2 || x >= w-2 || y >= w-2 {
+                    assert_eq!(v, 0);
+                }
+                sum += v;
+            }
+        }
+        let area = std::f64::consts::PI * (diameter as f64 / 2.0).powi(2);
+        assert!((sum as f64 / 128.0 - area).abs() < 1.0);
+    }
+}

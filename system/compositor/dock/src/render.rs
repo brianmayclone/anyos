@@ -28,6 +28,7 @@ pub struct RenderState<'a> {
     pub settings: &'a DockSettings,
     /// Whether the dock is in keyboard focus mode (draws focus ring on hover_idx).
     pub kb_focus: bool,
+    pub pressed: bool,
 }
 
 /// Compute bounce Y-offset for an icon being launched.
@@ -69,7 +70,7 @@ fn compute_magnified_sizes(
     }
 
     let stride = (icon_size + geom.icon_spacing) as i32;
-    let max_range = stride * 3; // falloff over ~3 icon widths
+    let max_range = stride * 2;
     let max_extra = settings.mag_size as i32 - icon_size as i32;
 
     let mut sizes = Vec::with_capacity(item_count);
@@ -81,22 +82,39 @@ fn compute_magnified_sizes(
 
         let distance = (center - mouse_along).abs();
 
-        let extra = if distance >= max_range || max_extra <= 0 {
-            0i32
-        } else {
-            // Quadratic falloff: f(t) = (1 - t)^2
-            let t = distance * 1000 / max_range; // 0..1000
-            let inv = 1000 - t;
-            let factor = inv * inv / 1000; // 0..1000
-            factor * max_extra / 1000
-        };
+        let extra = crate::motion::magnify(distance, max_range, max_extra, mag_progress);
+        sizes.push(icon_size + extra);
+    }
 
-        // Scale extra by magnification animation progress
-        let scaled_extra = extra * mag_progress / 1000;
-        sizes.push((icon_size as i32 + scaled_extra) as u32);
+    // Do not push the outer icons off the screen when the base dock only
+    // just fits. Rendering and hit-testing share this exact computation.
+    let extra: u32 = sizes.iter().map(|size| size - icon_size).sum();
+    let room = (dock_origin - 6).max(0) as u32 * 2;
+    if extra > room {
+        for size in &mut sizes {
+            *size = icon_size + (*size - icon_size) * room / extra;
+        }
     }
 
     sizes
+}
+
+fn draw_selection(fb: &mut Framebuffer, rs: &RenderState, i: usize, x: i32, y: i32, size: u32) {
+    if rs.hover_idx != Some(i) { return; }
+    let radius = (size / 4).clamp(6, 24) as i32;
+    let colour = if rs.kb_focus {
+        indicator_color()
+    } else if rs.pressed {
+        0x980A84FF
+    } else if is_light() {
+        0x361A5797
+    } else {
+        0x38FFFFFF
+    };
+    fb.fill_rounded_rect(x - 4, y - 4, size + 8, size + 8, radius + 3, colour);
+    if rs.kb_focus {
+        fb.fill_rounded_rect(x - 2, y - 2, size + 4, size + 4, radius + 1, dock_bg());
+    }
 }
 
 /// Draw a soft shadow around a rounded rectangle (4 steps for performance).
@@ -117,30 +135,6 @@ fn draw_shadow(fb: &mut Framebuffer, x: i32, y: i32, w: u32, h: u32, r: i32, off
             r + i,
             color,
         );
-    }
-}
-
-/// Blit an icon with alpha blending at reduced opacity (for drag ghost).
-fn blit_icon_ghost(fb: &mut Framebuffer, icon: &crate::types::Icon, x: i32, y: i32) {
-    let stride = fb.width as i32;
-    for row in 0..icon.height as i32 {
-        let dy = y + row;
-        if dy < 0 || dy >= fb.height as i32 { continue; }
-        for col in 0..icon.width as i32 {
-            let dx = x + col;
-            if dx < 0 || dx >= stride { continue; }
-            let src = icon.pixels[(row as u32 * icon.width + col as u32) as usize];
-            let src_a = (src >> 24) & 0xFF;
-            if src_a == 0 { continue; }
-            let ghost_a = src_a / 2;
-            let dst_idx = (dy * stride + dx) as usize;
-            let dst = fb.pixels[dst_idx];
-            let inv_a = 255 - ghost_a;
-            let r = ((((src >> 16) & 0xFF) * ghost_a + ((dst >> 16) & 0xFF) * inv_a) / 255) & 0xFF;
-            let g = ((((src >> 8) & 0xFF) * ghost_a + ((dst >> 8) & 0xFF) * inv_a) / 255) & 0xFF;
-            let b = (((src & 0xFF) * ghost_a + (dst & 0xFF) * inv_a) / 255) & 0xFF;
-            fb.pixels[dst_idx] = 0xFF000000 | (r << 16) | (g << 8) | b;
-        }
     }
 }
 
@@ -240,7 +234,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     let dock_y = geom.margin as i32;
 
     // Border radius based on effective icon size
-    let border_radius = ((icon_size / 3) as i32).clamp(8, 24);
+    let border_radius = ((icon_size * 2 / 5) as i32).clamp(10, 28);
 
     draw_shadow(fb, dock_x, dock_y, total_w, pill_h, border_radius, 2, 10, 32);
     fb.fill_rounded_rect(dock_x - 1, dock_y - 1, total_w + 2, pill_h + 2, border_radius + 1, 0x46FFFFFF);
@@ -249,13 +243,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     // Top highlight line
     let hl_inset = border_radius as u32;
     if total_w > hl_inset * 2 {
-        fb.fill_rect(
-            dock_x + border_radius,
-            dock_y,
-            total_w - hl_inset * 2,
-            1,
-            COLOR_HIGHLIGHT,
-        );
+        fb.highlight(dock_x + border_radius, dock_y, total_w - hl_inset * 2, true, COLOR_HIGHLIGHT);
     }
 
     let hz = anyos_std::sys::tick_hz().max(1);
@@ -299,7 +287,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             let icon_y = base_icon_y - bounce_y;
 
             if let Some(ref icon) = item.icon {
-                fb.blit_icon(icon, ix, icon_y);
+                fb.blit_icon(icon, ix, icon_y, icon_size, false);
             } else {
                 fb.fill_rounded_rect(ix, icon_y, icon_size, icon_size, 10, 0xFF3C3C41);
             }
@@ -323,7 +311,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
         if let Some(ref drag) = rs.drag {
             if let Some((base_y, icon)) = dragged_icon_info {
                 let ghost_x = drag.mouse_x - icon_size as i32 / 2;
-                blit_icon_ghost(fb, icon, ghost_x, base_y);
+                fb.blit_icon(icon, ghost_x, base_y, icon_size, true);
             }
         }
     } else {
@@ -342,12 +330,9 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             // Icon is centered within its draw_size slot
             let icon_x = ix;
 
+            draw_selection(fb, rs, i, icon_x, icon_y, draw_size);
             if let Some(icon) = pick_icon(item, draw_size, icon_size) {
-                if draw_size != icon.width {
-                    fb.blit_icon_scaled(icon, icon_x, icon_y, draw_size, draw_size);
-                } else {
-                    fb.blit_icon(icon, icon_x, icon_y);
-                }
+                fb.blit_icon(icon, icon_x, icon_y, draw_size, false);
             } else {
                 fb.fill_rounded_rect(icon_x, icon_y, draw_size, draw_size, 10, 0xFF3C3C41);
             }
@@ -357,11 +342,6 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
                 let dot_x = ix + draw_size as i32 / 2;
                 let dot_y = icon_baseline_y + 5;
                 fb.fill_rounded_rect(dot_x - 5, dot_y - 2, 10, 3, 1, indicator_color());
-            }
-
-            // Keyboard focus highlight
-            if rs.kb_focus && rs.hover_idx == Some(i) {
-                fb.fill_rounded_rect(icon_x - 4, icon_y - 4, draw_size + 8, draw_size + 8, 10, FOCUS_HIGHLIGHT);
             }
 
             // Advance by THIS icon's magnified width + spacing
@@ -387,7 +367,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
 
                 // Position tooltip above the magnified icon's top edge (constant gap)
                 let icon_top_y = icon_baseline_y - sizes[idx] as i32;
-                let pill_x = cx - pill_w as i32 / 2;
+                let pill_x = (cx - pill_w as i32 / 2).clamp(0, fb.width.saturating_sub(pill_w) as i32);
                 let pill_y = icon_top_y - pill_tooltip_h as i32 - 4;
 
                 fb.fill_rounded_rect(pill_x, pill_y, pill_w, pill_tooltip_h, 6, tooltip_bg());
@@ -441,7 +421,7 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
     };
 
     // Border radius based on effective icon size
-    let border_radius = ((icon_size / 3) as i32).clamp(8, 24);
+    let border_radius = ((icon_size * 2 / 5) as i32).clamp(10, 28);
 
     // Shadow + pill background (constant width)
     draw_shadow(fb, dock_x, dock_y, pill_w, total_h, border_radius, 1, 10, 32);
@@ -452,9 +432,9 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
     let hl_inset = border_radius as u32;
     if total_h > hl_inset * 2 {
         if is_left {
-            fb.fill_rect(dock_x + pill_w as i32 - 1, dock_y + border_radius, 1, total_h - hl_inset * 2, COLOR_HIGHLIGHT);
+            fb.highlight(dock_x + pill_w as i32 - 1, dock_y + border_radius, total_h - hl_inset * 2, false, COLOR_HIGHLIGHT);
         } else {
-            fb.fill_rect(dock_x, dock_y + border_radius, 1, total_h - hl_inset * 2, COLOR_HIGHLIGHT);
+            fb.highlight(dock_x, dock_y + border_radius, total_h - hl_inset * 2, false, COLOR_HIGHLIGHT);
         }
     }
 
@@ -481,12 +461,9 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
         let bounce_x = get_bounce_offset(i, rs.bounce_items, rs.now, hz);
         let icon_x_final = if is_left { icon_x + bounce_x } else { icon_x - bounce_x };
 
+        draw_selection(fb, rs, i, icon_x_final, icon_y, draw_size);
         if let Some(icon) = pick_icon(item, draw_size, icon_size) {
-            if draw_size != icon.width {
-                fb.blit_icon_scaled(icon, icon_x_final, icon_y, draw_size, draw_size);
-            } else {
-                fb.blit_icon(icon, icon_x_final, icon_y);
-            }
+            fb.blit_icon(icon, icon_x_final, icon_y, draw_size, false);
         } else {
             fb.fill_rounded_rect(icon_x_final, icon_y, draw_size, draw_size, 10, 0xFF3C3C41);
         }
@@ -501,11 +478,6 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
                 let dot_x = dock_x + 3;
                 fb.fill_rounded_rect(dot_x - 1, dot_y - 5, 3, 10, 1, indicator_color());
             }
-        }
-
-        // Keyboard focus highlight
-        if rs.kb_focus && rs.hover_idx == Some(i) {
-            fb.fill_rounded_rect(icon_x_final - 4, icon_y - 4, draw_size + 8, draw_size + 8, 10, FOCUS_HIGHLIGHT);
         }
 
         // Advance by THIS icon's magnified height + spacing
@@ -570,7 +542,7 @@ pub fn dock_hit_test(x: i32, y: i32, screen_w: u32, screen_h: u32, items: &[Dock
     let first = match geom.position {
         POS_BOTTOM => geom.margin as i32,
         POS_LEFT => EDGE_GAP,
-        _ => geom.total_h as i32 + crate::TOOLTIP_EXTRA_W as i32 - thickness - EDGE_GAP,
+        _ => (geom.total_h + crate::TOOLTIP_EXTRA_W).min(screen_w) as i32 - thickness - EDGE_GAP,
     };
     let padding = geom.h_padding * 2 + (item_count - 1) * spacing;
     let base = (length as i32 - (padding + item_count * size) as i32) / 2;

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// PE32+ test for both DPI virtualization and system-aware device pixels.
+typedef unsigned int UINT;
+typedef unsigned long long Handle;
+#define IMPORT __declspec(dllimport)
+
+IMPORT Handle GetStdHandle(UINT);
+IMPORT int WriteFile(Handle, const void *, UINT, UINT *, void *);
+IMPORT __declspec(noreturn) void ExitProcess(UINT);
+IMPORT void Sleep(UINT);
+IMPORT int GetSystemMetrics(int);
+IMPORT int GetSystemMetricsForDpi(int, UINT);
+IMPORT UINT GetDpiForSystem(void);
+IMPORT UINT GetDpiForWindow(Handle);
+IMPORT int SetProcessDPIAware(void);
+IMPORT int SetProcessDpiAwarenessContext(Handle);
+IMPORT int IsProcessDPIAware(void);
+IMPORT Handle GetDC(Handle);
+IMPORT int ReleaseDC(Handle, Handle);
+IMPORT int GetDeviceCaps(Handle, int);
+IMPORT int GetClientRect(Handle, int *);
+IMPORT unsigned short RegisterClassExA(const void *);
+IMPORT Handle CreateWindowExA(UINT, const char *, const char *, UINT, int, int,
+                              int, int, Handle, Handle, Handle, void *);
+IMPORT int SetDIBitsToDevice(Handle, int, int, UINT, UINT, int, int, UINT, UINT,
+                             const void *, const void *, UINT);
+IMPORT void PostQuitMessage(int);
+
+static Handle window_proc(Handle window, UINT msg, Handle wp, Handle lp) {
+  return 0;
+}
+
+void mainCRTStartup(void) {
+  Handle dc;
+#ifdef DPI_MANIFEST
+  if (!IsProcessDPIAware() || SetProcessDpiAwarenessContext((Handle)-1))
+    ExitProcess(19);
+#else
+  if (IsProcessDPIAware() || GetDpiForSystem() != 96 || GetDpiForWindow(0))
+    ExitProcess(10);
+  dc = GetDC(0);
+  if (!dc || GetDeviceCaps(dc, 88) != 96 ||
+      GetDeviceCaps(dc, 8) != (SCREEN_W * 96 + DPI / 2) / DPI ||
+      GetDeviceCaps(dc, 10) != (SCREEN_H * 96 + DPI / 2) / DPI ||
+      GetDeviceCaps(dc, 118) != SCREEN_W ||
+      GetDeviceCaps(dc, 117) != SCREEN_H || !ReleaseDC(0, dc))
+    ExitProcess(11);
+  if (GetSystemMetrics(11) != 32 || GetSystemMetricsForDpi(11, 144) != 48)
+    ExitProcess(12);
+  if (SetProcessDpiAwarenessContext((Handle)-4) || !SetProcessDPIAware() ||
+      !IsProcessDPIAware() || SetProcessDpiAwarenessContext((Handle)-1))
+    ExitProcess(13);
+#endif
+  if (GetDpiForSystem() != DPI || GetSystemMetrics(11) != 32 * DPI / 96 ||
+      GetSystemMetrics(0) != SCREEN_W || GetSystemMetrics(1) != SCREEN_H)
+    ExitProcess(14);
+  static const char name[] = "DPI";
+  static const Handle cls[10] = {80, (Handle)window_proc, 0, 0, 0,
+                                 0, 0, 0, (Handle)name, 0};
+  if (!RegisterClassExA(cls))
+    ExitProcess(15);
+  Handle window = CreateWindowExA(0, name, name, 0x10000000, 0, 0, 480, 240,
+                                  0, 0, 0, 0);
+  int rect[4];
+  if (!window || GetDpiForWindow(window) != DPI ||
+      !GetClientRect(window, rect) || rect[2] != 480 || rect[3] != 240)
+    ExitProcess(16);
+  dc = GetDC(window);
+  if (!dc || GetDeviceCaps(dc, 90) != DPI || GetDeviceCaps(dc, 8) != SCREEN_W)
+    ExitProcess(17);
+  static UINT pixels[480 * 240];
+  for (UINT i = 0; i < 480 * 240; i++)
+    pixels[i] = (i & 1) ? 0xff0000 : 0x00ff00;
+  static const UINT info[10] = {40, 480, -240, 0x200001};
+  if (SetDIBitsToDevice(dc, 0, 0, 480, 240, 0, 0, 0, 240, pixels, info, 0) !=
+          240 ||
+      !ReleaseDC(window, dc))
+    ExitProcess(18);
+#ifdef DPI_MANIFEST
+  const char message[] = "WXE_MANIFEST_DPI_OK\r\n";
+#else
+  const char message[] = "WXE_DPI_OK\r\n";
+#endif
+  UINT count;
+  WriteFile(GetStdHandle((UINT)-11), message, sizeof(message) - 1, &count, 0);
+  Sleep(4000);
+  PostQuitMessage(0);
+  ExitProcess(0);
+}

@@ -12,6 +12,13 @@ impl Canvas {
         }
     }
 
+    /// Use a fixed pixel backing for drawing. Layout and mouse positions
+    /// stay logical. Pass (0, 0) to track the widget size again. Refresh
+    /// cached buffer pointers after success. Older runtimes return false.
+    pub fn set_pixel_size(&self, w: u32, h: u32) -> bool {
+        lib().canvas_set_pixel_size.is_some_and(|set| set(self.ctrl.id, w, h) != 0)
+    }
+
     pub fn set_pixel(&self, x: i32, y: i32, color: u32) {
         (lib().canvas_set_pixel)(self.ctrl.id, x, y, color);
     }

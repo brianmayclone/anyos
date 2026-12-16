@@ -281,19 +281,28 @@ fn open_details_window(
 
         let is_on = (current_granted & group.mask) != 0;
         let toggle = ui::Toggle::new(is_on);
-        toggle.set_position(300, 6);
+        toggle.set_dock(ui::DOCK_RIGHT);
+        toggle.set_size(40, 24);
+        toggle.set_margin(8, 8, 0, 8);
 
         let mask = group.mask;
         let aid = String::from(app_id);
-        let old_granted = current_granted;
         toggle.on_checked_changed(move |e| {
+            // Preserve changes made to other permission groups in this dialog.
+            let uid = process::getuid();
+            let old_granted = match permissions::perm_check(&aid, uid) {
+                u32::MAX => 0,
+                value => value,
+            };
             let new_granted = if e.checked {
                 old_granted | mask
             } else {
                 old_granted & !mask
             };
-            let uid = process::getuid();
-            permissions::perm_store(&aid, new_granted, uid);
+            if !permissions::perm_store(&aid, new_granted, uid) {
+                toggle.set_state(u32::from(!e.checked));
+                ui::show_notification(i18n::t("Apps"), i18n::t("Could not save your settings."), None, 3500);
+            }
         });
 
         row.add(&toggle);

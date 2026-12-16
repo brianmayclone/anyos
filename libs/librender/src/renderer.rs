@@ -1,5 +1,8 @@
 //! High-level 2D renderer providing geometric primitives on top of a RenderSurface.
 
+#[path = "coverage.rs"]
+mod coverage;
+
 use crate::color::Color;
 use crate::rect::Rect;
 use crate::surface::RenderSurface;
@@ -16,29 +19,6 @@ fn isqrt(n: i32) -> i32 {
         y = (x + n / x) / 2;
     }
     x
-}
-
-/// Keep the exact integer root for odd and even bit lengths. A Newton
-/// iteration seeded below the root used to stop on its first step, producing
-/// square corners on circles with common UI radii such as 8 and 16 pixels.
-#[inline]
-fn isqrt64(n: i64) -> i64 {
-    n.max(0).isqrt()
-}
-
-/// Signed distance from pixel center to circle boundary.
-/// dx, dy: sub-pixel coords (2x resolution, centered on circle origin).
-/// r: radius in sub-pixel units (2x pixel radius).
-/// Returns signed distance scaled so that 128 = 1 pixel (positive = outside).
-fn circle_signed_dist_128(dx: i32, dy: i32, r: i32) -> i32 {
-    let dist_sq = dx as i64 * dx as i64 + dy as i64 * dy as i64;
-    // Scale up by 256² before sqrt for sub-pixel precision.
-    // The old approximation (dist²-r²)/(2r) overestimated by up to 2x at 45°
-    // for small radii, causing corner-tip pixels to be skipped entirely.
-    let dist_scaled = isqrt64(dist_sq * 65536); // ≈ dist * 256
-    let r_scaled = r as i64 * 256;
-    // Convert to 64-per-subpixel = 128-per-pixel units: divide by 256/64 = 4
-    ((dist_scaled - r_scaled) / 4) as i32
 }
 
 /// 2D renderer that draws primitives onto a surface.
@@ -195,61 +175,7 @@ impl<'a> Renderer<'a> {
     }
 
     pub fn fill_rounded_rect_aa(&mut self, rect: Rect, radius: i32, color: Color) {
-        let r = radius.min(rect.width as i32 / 2).min(rect.height as i32 / 2);
-        if r <= 0 {
-            self.surface.fill_rect(rect, color);
-            return;
-        }
-        let ru = r as u32;
-        // Sub-pixel coords: multiply by 2 for center-of-pixel sampling
-        let r2 = r * 2;
-
-        // Central rectangle (full opacity)
-        if rect.height > ru * 2 {
-            self.surface.fill_rect(
-                Rect::new(rect.x, rect.y + r, rect.width, rect.height - ru * 2), color,
-            );
-        }
-        if rect.width > ru * 2 {
-            self.surface.fill_rect(Rect::new(rect.x + r, rect.y, rect.width - ru * 2, ru), color);
-            self.surface.fill_rect(Rect::new(rect.x + r, rect.bottom() - r, rect.width - ru * 2, ru), color);
-        }
-
-        // Corner quadrants with sub-pixel AA
-        for dy in 0..r {
-            let cy = 2 * dy + 1 - r2; // sub-pixel center Y
-
-            let mut fill_start = r;
-            for dx in 0..r {
-                let cx = 2 * dx + 1 - r2;
-                let sd = circle_signed_dist_128(cx, cy, r2);
-                if sd <= -128 { fill_start = dx; break; }
-            }
-
-            let fill_width = (r - fill_start) as u32;
-            if fill_width > 0 {
-                self.surface.fill_rect(Rect::new(rect.x + fill_start, rect.y + dy, fill_width, 1), color);
-                self.surface.fill_rect(Rect::new(rect.right() - r, rect.y + dy, fill_width, 1), color);
-                self.surface.fill_rect(Rect::new(rect.x + fill_start, rect.bottom() - 1 - dy, fill_width, 1), color);
-                self.surface.fill_rect(Rect::new(rect.right() - r, rect.bottom() - 1 - dy, fill_width, 1), color);
-            }
-
-            for dx in 0..fill_start {
-                let cx = 2 * dx + 1 - r2;
-                let sd = circle_signed_dist_128(cx, cy, r2);
-                if sd >= 128 { continue; }
-                let coverage = 128 - sd; // 0..256
-                let alpha = coverage.min(255);
-                if alpha <= 0 { continue; }
-                let a = (alpha as u32 * color.a as u32 / 255) as u8;
-                if a == 0 { continue; }
-                let aa_color = Color::with_alpha(a, color.r, color.g, color.b);
-                self.surface.put_pixel(rect.x + dx, rect.y + dy, aa_color);
-                self.surface.put_pixel(rect.right() - 1 - dx, rect.y + dy, aa_color);
-                self.surface.put_pixel(rect.x + dx, rect.bottom() - 1 - dy, aa_color);
-                self.surface.put_pixel(rect.right() - 1 - dx, rect.bottom() - 1 - dy, aa_color);
-            }
-        }
+        self.fill_rounded_rect_aa_clipped(rect, radius, color, rect);
     }
 
     /// Like `fill_rounded_rect_aa` but clips all drawing to `clip`.
@@ -285,19 +211,11 @@ impl<'a> Renderer<'a> {
             ), color);
         }
 
-        let r2 = r * 2;
         for dy in 0..r {
             let yt = rect.y + dy;
             let yb = rect.bottom() - 1 - dy;
-            let cy = 2 * dy + 1 - r2;
-
-            let mut fill_start = r;
-            for dx in 0..r {
-                let cx = 2 * dx + 1 - r2;
-                let sd = circle_signed_dist_128(cx, cy, r2);
-                if sd <= -128 { fill_start = dx; break; }
-            }
-
+            if (yt < cy0 || yt >= cy1) && (yb < cy0 || yb >= cy1) { continue; }
+            let (start, fill_start) = coverage::span(dy, r);
             let fill_width = (r - fill_start) as u32;
             if fill_width > 0 {
                 if yt >= cy0 && yt < cy1 {
@@ -314,14 +232,9 @@ impl<'a> Renderer<'a> {
                 }
             }
 
-            for dx in 0..fill_start {
-                let cx = 2 * dx + 1 - r2;
-                let sd = circle_signed_dist_128(cx, cy, r2);
-                if sd >= 128 { continue; }
-                let coverage = 128 - sd;
-                let alpha = coverage.min(255);
-                if alpha <= 0 { continue; }
-                let a = (alpha as u32 * color.a as u32 / 255) as u8;
+            for dx in start..fill_start {
+                let samples = coverage::samples(dx, dy, r);
+                let a = ((samples * color.a as u32 + 32) / 64) as u8;
                 if a == 0 { continue; }
                 let aa_color = Color::with_alpha(a, color.r, color.g, color.b);
                 let xt = rect.x + dx;
@@ -339,39 +252,9 @@ impl<'a> Renderer<'a> {
     }
 
     pub fn fill_circle_aa(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
-        if radius <= 0 {
-            return;
-        }
-        for dy in -radius..=radius {
-            let y = cy + dy;
-            let inner_sq = radius * radius - dy * dy;
-            let dx_max = isqrt(inner_sq);
-
-            if dx_max > 1 {
-                self.surface.fill_rect(
-                    Rect::new(cx - dx_max + 1, y, (dx_max * 2 - 1) as u32, 1),
-                    color,
-                );
-            }
-
-            let r_sq = radius * radius;
-            for &dx in &[-dx_max - 1, -dx_max, dx_max, dx_max + 1] {
-                let dist_sq = dx * dx + dy * dy;
-                if dist_sq >= (radius + 1) * (radius + 1) {
-                    continue;
-                }
-                if dist_sq <= (radius - 1) * (radius - 1) {
-                    continue;
-                }
-                let alpha = 255 * (r_sq + radius - dist_sq) / (2 * radius);
-                if alpha <= 0 {
-                    continue;
-                }
-                let a = (alpha.min(255) as u32 * color.a as u32 / 255) as u8;
-                let aa_color = Color::with_alpha(a, color.r, color.g, color.b);
-                self.surface.put_pixel(cx + dx, y, aa_color);
-            }
-        }
+        if radius <= 0 { return; }
+        let d = 2 * radius as u32;
+        self.fill_rounded_rect_aa(Rect::new(cx - radius, cy - radius, d, d), radius, color);
     }
 
     pub fn draw_circle_aa(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
@@ -379,50 +262,8 @@ impl<'a> Renderer<'a> {
             self.surface.put_pixel(cx, cy, color);
             return;
         }
-        let mut x = radius;
-        let mut y = 0;
-        let r_sq = radius * radius;
-
-        while x >= y {
-            let dist_sq = x * x + y * y;
-            let err = dist_sq - r_sq;
-            let outer_alpha = if radius > 0 {
-                255 - (err.abs() * 255 / (2 * radius)).min(255)
-            } else {
-                255
-            };
-            let inner_alpha = 255 - outer_alpha;
-
-            if outer_alpha > 0 {
-                let a = (outer_alpha.min(255) as u32 * color.a as u32 / 255) as u8;
-                let c = Color::with_alpha(a, color.r, color.g, color.b);
-                self.surface.put_pixel(cx + x, cy + y, c);
-                self.surface.put_pixel(cx - x, cy + y, c);
-                self.surface.put_pixel(cx + x, cy - y, c);
-                self.surface.put_pixel(cx - x, cy - y, c);
-                self.surface.put_pixel(cx + y, cy + x, c);
-                self.surface.put_pixel(cx - y, cy + x, c);
-                self.surface.put_pixel(cx + y, cy - x, c);
-                self.surface.put_pixel(cx - y, cy - x, c);
-            }
-            if inner_alpha > 0 && x > y {
-                let a = (inner_alpha.min(255) as u32 * color.a as u32 / 255) as u8;
-                let c = Color::with_alpha(a, color.r, color.g, color.b);
-                self.surface.put_pixel(cx + x - 1, cy + y, c);
-                self.surface.put_pixel(cx - x + 1, cy + y, c);
-                self.surface.put_pixel(cx + x - 1, cy - y, c);
-                self.surface.put_pixel(cx - x + 1, cy - y, c);
-                self.surface.put_pixel(cx + y, cy + x - 1, c);
-                self.surface.put_pixel(cx - y, cy + x - 1, c);
-                self.surface.put_pixel(cx + y, cy - x + 1, c);
-                self.surface.put_pixel(cx - y, cy - x + 1, c);
-            }
-
-            y += 1;
-            if 2 * (x * x + y * y - r_sq) + 1 > 0 {
-                x -= 1;
-            }
-        }
+        let d = 2 * radius as u32;
+        self.draw_rounded_rect_aa(Rect::new(cx - radius, cy - radius, d, d), radius, color);
     }
 
     pub fn draw_rounded_rect_aa(&mut self, rect: Rect, radius: i32, color: Color) {
@@ -443,6 +284,21 @@ impl<'a> Renderer<'a> {
         {
             return;
         }
+        if r == 0 {
+            self.surface.fill_rect(Rect::clipped(Rect::new(rect.x, rect.y, rect.width, 1),
+                clip.x, clip.y, clip.right(), clip.bottom()), color);
+            if h > 1 {
+                self.surface.fill_rect(Rect::clipped(Rect::new(rect.x, rect.bottom() - 1, rect.width, 1),
+                    clip.x, clip.y, clip.right(), clip.bottom()), color);
+            }
+            for y in (rect.y + 1).max(clip.y)..(rect.bottom() - 1).min(clip.bottom()) {
+                if clip.contains(rect.x, y) { self.surface.put_pixel(rect.x, y, color); }
+                if w > 1 && clip.contains(rect.right() - 1, y) {
+                    self.surface.put_pixel(rect.right() - 1, y, color);
+                }
+            }
+            return;
+        }
         let mut put = |x, y, ink| {
             if clip.contains(x, y) {
                 self.surface.put_pixel(x, y, ink);
@@ -456,19 +312,17 @@ impl<'a> Renderer<'a> {
             put(rect.x, py, color);
             put(rect.right() - 1, py, color);
         }
-        if r <= 0 { return; }
-        // Corner arcs with integer-based sub-pixel AA
-        let r2 = r * 2;
+        // A one-pixel stroke is the outer disc minus the concentric
+        // inset disc. Their sampled grids coincide, even at small radii.
         for dy in 0..r {
-            let cy = 2 * dy + 1 - r2;
-            for dx in 0..r {
-                let cx = 2 * dx + 1 - r2;
-                let sd = circle_signed_dist_128(cx, cy, r2);
-                // Only draw pixels near the outline (within ±256 = ±1 pixel)
-                if sd < -128 || sd > 128 { continue; }
-                let alpha = 255 - (sd.abs() * 255 / 128).min(255);
-                if alpha <= 0 { continue; }
-                let a = (alpha as u32 * color.a as u32 / 255) as u8;
+            let (start, _) = coverage::span(dy, r);
+            let end = if dy == 0 { r } else { 1 + coverage::span(dy - 1, r - 1).1 };
+            for dx in start..end {
+                let outer = coverage::samples(dx, dy, r);
+                let inner = if dx == 0 || dy == 0 { 0 } else {
+                    coverage::samples(dx - 1, dy - 1, r - 1)
+                };
+                let a = (((outer - inner) * color.a as u32 + 32) / 64) as u8;
                 if a == 0 { continue; }
                 let aa_color = Color::with_alpha(a, color.r, color.g, color.b);
 

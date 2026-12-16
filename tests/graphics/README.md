@@ -35,6 +35,21 @@ visibility, resizing and both single and double buffering. A seeded test
 adds 125 mixed frames. A one-pixel update above a valid blur cache must
 preserve that cache and retain its small dirty area.
 
+The window tests check straight-alpha edge coverage, repeated partial
+updates, per-button symmetry and fractional DPI. Run these from the root
+after building the UEFI image. The Python checks use Pillow, KVM and QEMU
+snapshots at the default 1024 × 768 resolution.
+
+```sh
+rustc --edition 2021 -O --test tests/graphics/render_alpha.rs -o build/render_alpha
+build/render_alpha
+python3 tests/graphics/terminal_tabs.py
+python3 tests/graphics/window_chrome.py
+```
+
+The last check searches for Settings, opens the Dock page through both
+navigation paths and checks that the previous page was fully erased.
+
 ## GPU contexts, readback and fullscreen
 
 The host checks cover per-process context lifetimes, staging stripes,
@@ -61,6 +76,22 @@ The test samples the framebuffer outside the window, checks animation
 while fullscreen and verifies that the desktop reappears. For VirGL it
 also checks the retirement of the app context. For supported devices,
 transfer costs and limitations, see [VirGL](virgl.md).
+
+## Live display modes and DPI
+
+After building x86-64 anyOS, run `python3 tests/graphics/display_modes.py`
+from the repository root with the project nightly toolchain. The test
+stages a temporary UEFI image and launches offline KVM snapshots. It uses
+standard VGA with 16 and 64 MiB of VRAM and a VirtIO display without GL.
+Pass `--adapter virtio` to run a single configuration.
+
+The guest maximizes Terminal and requests physical modes through displayd.
+It checks the output key, persisted settings, live DPI, default menu and
+dock insets, and rejection of an unsupported size. The 16 MiB adapter
+must keep its current mode on a 4K request. The other guests must switch
+to 3840 × 2160 at 200% and return to 1024 × 768 at 100%. The harness
+verifies the QEMU scanout dimensions and saves frames and serial logs
+under `build/display-modes/`.
 
 ## Disposable x86-64 guest
 

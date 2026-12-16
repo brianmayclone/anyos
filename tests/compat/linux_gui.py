@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -58,13 +59,39 @@ def stage(args, prepare=None):
     return disk
 
 
+class SharedGuest(Guest):
+    """EGL headless has no HMP screen. Read the actual anyOS scanout."""
+    def send(self, command):
+        if not command.startswith("screendump "):
+            return super().send(command)
+        from graphics.shared_gpu import scanout
+        path = Path(command.split('"')[1])
+        if not self.framebuffer:
+            self.wait(rb"Framebuffer mapped to compositor at [^\r\n]+phys=0x[0-9a-f]+", 45)
+            self.framebuffer = scanout(self, self.ram)
+        self.framebuffer().save(path)
+        return b""
+
+
 @contextmanager
 def boot(args, disk, install=False):
     log = args.output / ("install.log" if install else "verify.log")
-    with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as sock:
+    gpu = getattr(args, "host_gpu", None) if not install else None
+    with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock:
         monitor = str(Path(work) / "monitor")
+        graphics = ["-display", "none", "-vga", "std"]
+        if gpu:
+            sys.path.insert(0, str(HERE.parent))
+            from graphics.shared_gpu import adapters, resolve
+            pci, vendor, _, _, node = resolve(gpu, adapters())
+            print("Shared EGL", pci, vendor, node, flush=True)
+            ram = Path(work) / "ram"
+            graphics = ["-display", f"egl-headless,rendernode={node}", "-vga", "none",
+                        "-device", "virtio-vga-gl,xres=1024,yres=768",
+                        "-object", f"memory-backend-file,id=ram,size=6144M,mem-path={ram},share=on",
+                        "-machine", "memory-backend=ram"]
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "6144",
-               "-display", "none", "-vga", "std", "-no-reboot",
+               *graphics, "-no-reboot",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                "-drive", f"if=none,id=os,format=raw,file={disk}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
@@ -81,9 +108,17 @@ def boot(args, disk, install=False):
                     time.sleep(.1)
                 sock.settimeout(8)
                 sock.connect(monitor)
-                guest = Guest(proc, sock, log, False)
-                guest.login(not install)
-                yield guest
+                if gpu:
+                    guest = SharedGuest(proc, sock, log, False)
+                    with ram.open("rb") as backing:
+                        guest.ram = backing
+                        guest.framebuffer = None
+                        guest.login(True)
+                        yield guest
+                else:
+                    guest = Guest(proc, sock, log, False)
+                    guest.login(not install)
+                    yield guest
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)
@@ -140,6 +175,7 @@ def verify_bulk(guest):
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--host-gpu", help="opt in to shared EGL on a specific render node for verification")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--build", type=Path, default=Path("build"))

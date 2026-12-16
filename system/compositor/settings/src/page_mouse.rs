@@ -220,7 +220,8 @@ fn build_int_stepper<F>(
     F: Fn(i64) -> String + Copy + 'static,
 {
     let btn_minus = ui::IconButton::new("-");
-    btn_minus.set_position(330, 6);
+    btn_minus.set_dock(ui::DOCK_RIGHT);
+    btn_minus.set_margin(6, 7, 0, 7);
     btn_minus.set_size(36, 30);
     let key_minus = confd_key;
     btn_minus.on_click(move |_| {
@@ -232,20 +233,20 @@ fn build_int_stepper<F>(
             update_label(id, &formatter(new_val));
         }
     });
-    row.add(&btn_minus);
 
     let value_label = ui::Label::new(&formatter(initial));
-    value_label.set_position(372, 12);
+    value_label.set_dock(ui::DOCK_RIGHT);
+    value_label.set_margin(6, 12, 0, 12);
     value_label.set_size(80, 20);
     value_label.set_text_color(layout::text());
     value_label.set_font_size(13);
     unsafe {
         *label_slot = value_label.id();
     }
-    row.add(&value_label);
 
     let btn_plus = ui::IconButton::new("+");
-    btn_plus.set_position(456, 6);
+    btn_plus.set_dock(ui::DOCK_RIGHT);
+    btn_plus.set_margin(6, 7, 0, 7);
     btn_plus.set_size(36, 30);
     let key_plus = confd_key;
     btn_plus.on_click(move |_| {
@@ -258,4 +259,6 @@ fn build_int_stepper<F>(
         }
     });
     row.add(&btn_plus);
+    row.add(&value_label);
+    row.add(&btn_minus);
 }

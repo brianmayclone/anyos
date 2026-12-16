@@ -1,0 +1,189 @@
+//! Exercise the display list and tile rasterizer without GUI, network or scripts.
+use super::{DisplayList, ImageCache, LayoutBox};
+use crate::layout::{compute_subtree_bottom, BoxType};
+use crate::style::{ClipLength, ClipPathVal};
+
+const COLOR: u32 = 0xffeb7120;
+
+fn block(x: i32, y: i32, width: i32, height: i32, degrees: i32) -> LayoutBox {
+    let mut node = LayoutBox::new(None, BoxType::Block);
+    node.x = x;
+    node.y = y;
+    node.width = width;
+    node.height = height;
+    node.transform_origin_x = 0;
+    node.transform_origin_y = 0;
+    node.transform_rotate = degrees * 100;
+    node
+}
+
+fn tile(root: &mut LayoutBox, y: i32, partial: bool) -> Vec<u32> {
+    compute_subtree_bottom(root);
+    let mut list = DisplayList::new();
+    list.rebuild(root, partial.then_some((y, y + 256)));
+    let mut pixels = vec![0; 64 * 256];
+    list.rasterize_tile(&ImageCache::new(), pixels.as_mut_ptr(), 64, 256, y, y + 256);
+    pixels
+}
+
+fn check_pixels(pixels: &[u32], inside: impl Fn(i32, i32) -> bool) {
+    for (i, &color) in pixels.iter().enumerate() {
+        let (x, y) = (i as i32 % 64, i as i32 / 64);
+        assert_eq!(color, if inside(x, y) { COLOR } else { 0 }, "pixel {x},{y}");
+    }
+}
+
+#[test]
+fn nested_opposite_rotations_about_distinct_origins_translate_the_child() {
+    let mut parent = block(20, 20, 24, 24, 90);
+    let mut child = block(12, 4, 10, 4, -90);
+    child.bg_color = COLOR;
+    parent.children.push(child);
+    check_pixels(&tile(&mut parent, 0, true), |x, y| {
+        (16..26).contains(&x) && (32..36).contains(&y)
+    });
+}
+
+#[test]
+fn overflow_clip_moves_with_its_parent_but_not_with_the_child() {
+    let mut parent = block(40, 20, 20, 8, 90);
+    parent.overflow_hidden = true;
+    let mut child = block(8, 2, 20, 18, -90);
+    child.bg_color = COLOR;
+    parent.children.push(child);
+    check_pixels(&tile(&mut parent, 0, true), |x, y| {
+        (38..40).contains(&x) && (28..40).contains(&y)
+    });
+}
+
+#[test]
+fn diagonal_clip_is_more_than_its_bounding_box() {
+    let mut parent = block(30, 20, 20, 8, 45);
+    parent.overflow_hidden = true;
+    let mut child = block(-30, -30, 80, 80, 0);
+    child.bg_color = COLOR;
+    parent.children.push(child);
+    check_pixels(&tile(&mut parent, 0, false), |x, y| {
+        let u = (x + y - 49) as f64 * core::f64::consts::FRAC_1_SQRT_2;
+        let v = (y - x + 10) as f64 * core::f64::consts::FRAC_1_SQRT_2;
+        (0.0..20.0).contains(&u) && (0.0..8.0).contains(&v)
+    });
+}
+
+#[test]
+fn inset_is_applied_in_local_space_inside_an_unrotated_window() {
+    let mut parent = block(24, 20, 16, 10, 0);
+    parent.overflow_hidden = true;
+    let mut child = block(12, -6, 40, 8, 90);
+    child.bg_color = COLOR;
+    child.clip_path = ClipPathVal::Inset {
+        edges: [ClipLength::Px(2); 4],
+        radius: ClipLength::Px(0),
+    };
+    parent.children.push(child);
+    check_pixels(&tile(&mut parent, 0, true), |x, y| {
+        (30..34).contains(&x) && (20..30).contains(&y)
+    });
+}
+
+#[test]
+fn partial_index_keeps_content_rotated_into_a_different_tile() {
+    let mut root = block(0, 0, 64, 10, 0);
+    let mut parent = block(24, 0, 320, 10, 90);
+    let mut child = block(0, 0, 320, 10, 0);
+    child.bg_color = COLOR;
+    parent.children.push(child);
+    root.children.push(parent);
+    let full = tile(&mut root, 256, false);
+    check_pixels(&full, |x, y| (14..24).contains(&x) && y < 64);
+    assert!(tile(&mut root, 256, true) == full);
+}
+
+#[test]
+fn css_rotates_replaced_images_and_svg_in_block_and_inline_layout() {
+    use crate::{css, dom::Tag, html, layout, style};
+    for tag in [Tag::Svg, Tag::Img] {
+        let markup = if tag == Tag::Svg {
+            "<svg width='12' height='4'></svg>"
+        } else {
+            "<img src='icon' width='12' height='4'>"
+        };
+        let dom = html::parse(&format!("<html><body>{markup}</body></html>"));
+        let id = (0..dom.nodes.len())
+            .find(|&id| dom.tag(id) == Some(tag))
+            .unwrap();
+        let key = if tag == Tag::Svg {
+            layout::svg_inline_key(id)
+        } else {
+            "icon".into()
+        };
+        let mut images = ImageCache::new();
+        images.add(key, vec![COLOR; 12 * 4], 12, 4);
+        for display in ["inline", "block"] {
+            let sheet = css::parse_stylesheet(&format!(
+                "html,body {{padding:0; margin:0}}
+                 svg,img {{display:{display}; width:12px; height:4px; vertical-align:top;
+                 transform-origin: 4px 4px; transform:rotate(0.25turn)}}"
+            ));
+            let sheets = style::PreparedStylesheets::prepare(&[&sheet], 64, 256);
+            let (resolved, mut pseudo) =
+                style::resolve_styles_prepared(&dom, &sheets, 64, 256, &mut Vec::new());
+            let root = layout::layout(&dom, &resolved, &mut pseudo, 64, 256, &images);
+            let mut list = DisplayList::new();
+            list.rebuild(&root, Some((0, 256)));
+            let mut pixels = vec![0; 64 * 256];
+            list.rasterize_tile(&images, pixels.as_mut_ptr(), 64, 256, 0, 256);
+            for (i, &color) in pixels.iter().enumerate() {
+                let (x, y) = (i % 64, i / 64);
+                assert_eq!(
+                    color == COLOR,
+                    (4..8).contains(&x) && y < 12,
+                    "{markup} display={display} pixel {x},{y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn odd_size_rotates_around_its_fractional_center() {
+    let mut node = block(3, 5, 9, 3, 90);
+    node.bg_color = COLOR;
+    node.transform_origin_x = 5000;
+    node.transform_origin_y = 5000;
+    check_pixels(&tile(&mut node, 0, true), |x, y| {
+        (6..9).contains(&x) && (2..11).contains(&y)
+    });
+}
+
+#[test]
+fn narrow_window_clips_an_oblique_indicator_with_an_external_pivot() {
+    // The thin source lies completely to the right of the viewport, and its
+    // pivot lies below the window. Only the rotated middle intersects the tile.
+    let mut window = block(8, 260, 52, 22, 0);
+    window.overflow_hidden = true;
+    let mut indicator = block(130, -137, 4, 192, 0);
+    indicator.transform_rotate = -6920;
+    indicator.transform_origin_x = 5000;
+    indicator.transform_origin_y = 10000;
+    indicator.bg_color = 0x80e67020;
+    window.children.push(indicator);
+    let pixels = tile(&mut window, 256, true);
+    let mut visible = 0;
+    let (sin, cos) = (-69.2f64).to_radians().sin_cos();
+    for (i, &color) in pixels.iter().enumerate() {
+        let x = (i % 64) as f64 + 0.5;
+        let y = (i / 64) as f64 + 256.5;
+        let dx = x - 140.0;
+        let dy = y - 315.0;
+        let u = cos * dx + sin * dy;
+        let v = cos * dy - sin * dx;
+        let inside = (8.0..60.0).contains(&x)
+            && (260.0..282.0).contains(&y)
+            && (-2.0..2.0).contains(&u)
+            && (-192.0..0.0).contains(&v);
+        visible += usize::from(inside);
+        assert_eq!(color, if inside { 0x80733810 } else { 0 }, "pixel {x},{y}");
+    }
+    assert!(visible > 100);
+}

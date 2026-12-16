@@ -57,7 +57,10 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   [the XCB presenter test](linux_x11_bulk.c). The build host needs XCB
   headers and libxcb. The guest uses Debian's libxcb from the viewers'
   dependencies. The primary connection creates a 960 × 640 window and
-  receives keyboard input. A second connection queries the window and
+  receives keyboard input. A second connection sends a synthetic
+  ClientMessage and unmaps the window twice. The owner checks the
+  payload, receiving sequence and a single UnmapNotify, remaps the
+  window and checks MapNotify. The second connection then
   delivers three 2,457,600-byte frames over loopback. Each frame exceeds
   the TCP receive buffer. The desktop must show at least 98% of each
   frame in red, blue and red order. The remaining area accounts for
@@ -115,7 +118,7 @@ triangle, front-buffer readback and keyboard handling on shared VirGL.
 ## Google Chrome and ELF allocation regression
 
 Provide an original locally downloaded Google Chrome Debian amd64 package.
-The package is only unpacked inside the private guest. The launcher drops
+The package is only unpacked inside the private guest. The test launcher drops
 UID and GID to 1000 and uses a new temporary profile. It loads a local
 file containing two colored blocks. The test checks their presence on
 the actual desktop and sends Space to change the red block to blue via
@@ -133,9 +136,24 @@ python3 tests/compat/linux_chrome.py --chrome-deb /path/to/google-chrome-stable_
     --output build/lxe-chrome --namespace-test --version-only --repeat 4
 python3 tests/compat/linux_chrome.py --image build/lxe-chrome/guest.img \
     --output build/lxe-chrome-gui --namespace-test --demo
+python3 tests/compat/linux_chrome.py --image build/lxe-chrome/guest.img \
+    --output build/lxe-chrome-installed --installed --namespace-test --demo --reopen
 cargo test --manifest-path libs/libzip/Cargo.toml --features host --offline --locked \
     --target-dir build/lxe-zip --lib
 ```
+
+The `--installed` run exercises the [normal LXE commands](../../docs/lxe/cli.md#starting-an-installed-google-chrome).
+It checks `lxe run --user /usr/bin/id`, executes the installed Chrome
+binary with `--version` and opens the interactive page with
+`lxe chrome /opt/blank.html`. This run uses the image's generic
+`/usr/local/bin/lxe-user` helper and Chrome's default profile inside
+`/home/lxe-0`. It never executes `/opt/launch`. Creating an image with
+`--installed` omits this test launcher entirely. With `--reopen`, the test
+closes the window with Ctrl+W, checks its exit status and History file,
+reopens the browser with a `file:///` URL and checks keyboard input and
+exit again. The QEMU snapshot keeps profile changes local to each run.
+Use `--installed --virgl` only with a configured VirGL guest. The
+`--software` diagnostic requires the test launcher.
 
 The measured package was Google Chrome 159.0.8154.107-1, SHA-256
 `eba0cc859cf5a41516fc74caffcfda5630da3a44cb89742500fd172424685fb2`.
@@ -169,6 +187,21 @@ reported `WebGL2 blocklisted` and `WebGL1 blocklisted` before context
 creation, so this diagnostic **fails** before drawing. The separate
 Linux GLX client still passed. The test keeps Chrome's default graphics
 policy and records any context creation failure on the desktop.
+
+On a prepared image, run the direct Mesa test with the same graphics
+policy and an explicitly selected shared render node. The image must
+contain the current test page in the LXE root filesystem.
+
+```sh
+python3 tests/compat/linux_chrome.py --installed --virgl --host-gpu nvidia \
+    --image build/lxe-chrome/guest.img --output build/lxe-chrome-virgl --webgl
+```
+
+The test checks the renderer reported by WebGL, compiles a vertex and
+fragment shader, draws a triangle and reads a pixel inside and outside
+it. A key event changes the triangle color. Both images must reach the
+guest desktop. The VirGL option requires WebGL 2 and a VirGL renderer.
+The test requires 6 GiB of available shared memory for the virtual machine.
 
 An earlier Chrome launch stalled after opening its window. Diagnostics
 showed blocked IPC, an exhausted 64-pipe table and repeated DNS datagram

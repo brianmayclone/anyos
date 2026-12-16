@@ -42,6 +42,7 @@ IMPORT Handle GetProcessHeap(void);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
 IMPORT Handle GetDC(Handle);
+IMPORT int WxeGetDisplayCaps(int);
 IMPORT int GetClientRect(Handle, Rect *);
 IMPORT int SetDIBitsToDevice(Handle, int, int, unsigned, unsigned, int, int,
                              unsigned, unsigned, const void *, const Header *,
@@ -220,8 +221,14 @@ EXPORT int EndPaint(Handle window, const Paint *ps) {
 EXPORT int ReleaseDC(Handle window, Handle id) {
   return id && GetDC(window) == id && GdiFlush();
 }
+EXPORT int GetDeviceCaps(Handle id, int index) {
+  // Querying monitor DPI before CreateWindow must not allocate a bitmap.
+  if (!id || (id != GetDC(0) && contexts[id % DCS].id != id))
+    return 0;
+  return WxeGetDisplayCaps(index);
+}
 EXPORT Handle CreateCompatibleDC(Handle source) {
-  if (source && !context(source))
+  if (source && source != GetDC(0) && !context(source))
     return 0;
   for (unsigned i = 0; i < DCS; i++) {
     if (contexts[i].id)

@@ -74,7 +74,7 @@ impl ActivityBar {
             let ind = ui::View::new();
             ind.set_dock(ui::DOCK_LEFT);
             ind.set_size(2, BTN_SIZE);
-            ind.set_color(if i == 0 { tc.check_mark } else { 0x00000000 });
+            ind.set_color(if i == 0 { tc.accent } else { 0x00000000 });
             row.add(&ind);
 
             let btn = ui::PlainButton::new("");
@@ -135,6 +135,10 @@ impl ActivityBar {
     }
 
     pub fn set_active(&mut self, index: u32) {
+        let previous = self.active_index as usize;
+        if previous == index as usize || index as usize >= BUTTON_COUNT {
+            return;
+        }
         self.active_index = index;
         let tc = ui::theme::colors();
         let btns: [&ui::PlainButton; BUTTON_COUNT] = [
@@ -146,28 +150,17 @@ impl ActivityBar {
             &self.btn_ai,
             &self.btn_extensions,
         ];
-        for (i, btn) in btns.iter().enumerate() {
-            let color = if i as u32 == index {
-                tc.text
-            } else {
-                tc.text_secondary
-            };
-            btn.set_system_icon(ICON_NAMES[i], IconType::Outline, color, ICON_SZ);
+        for i in [previous, index as usize] {
+            let active = i == index as usize;
+            let color = if active { tc.text } else { tc.text_secondary };
+            btns[i].set_system_icon(ICON_NAMES[i], IconType::Outline, color, ICON_SZ);
+            self.indicators[i].set_color(if active { tc.accent } else { 0 });
+            self.rows[i].set_color(if active { tc.sidebar_bg } else { tc.window_bg });
         }
-        for (i, ind) in self.indicators.iter().enumerate() {
-            ind.set_color(if i as u32 == index {
-                tc.check_mark
-            } else {
-                0x00000000
-            });
-        }
-        for (i, row) in self.rows.iter().enumerate() {
-            row.set_color(if i as u32 == index {
-                tc.sidebar_bg
-            } else {
-                tc.window_bg
-            });
-        }
+    }
+
+    pub fn shows_outline(&self) -> bool {
+        self.active_index == 4
     }
 
     pub fn set_git_change_count(&self, count: usize) {

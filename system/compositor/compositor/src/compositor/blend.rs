@@ -172,7 +172,7 @@ pub(crate) fn compute_shadow_cache(layer_w: u32, layer_h: u32) -> ShadowCache {
     let spread = shadow_spread();
     let lw = layer_w as i32;
     let lh = layer_h as i32;
-    let corner_r = 8i32; // must match the window corner radius
+    let corner_r = super::corners::radius().min(layer_w / 2).min(layer_h / 2) as i32;
     let s = spread as u32;
 
     let cache_w = (lw + spread * 2) as u32;

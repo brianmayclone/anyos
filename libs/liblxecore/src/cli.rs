@@ -15,6 +15,9 @@ use crate::rootfs::{
     print_path_probe, repair_rootfs_runtime, write_bytes_atomic,
 };
 
+const USER_LAUNCHER: &str = "/usr/local/bin/lxe-user";
+const CHROME: &str = "/opt/google/chrome/chrome";
+
 macro_rules! log_ok {
     ($($arg:tt)*) => {
         println!("[OK]\t{}", alloc::format!($($arg)*))
@@ -57,17 +60,8 @@ pub fn run_cli(raw: &str) {
         Some("init") => init(&mut config, true, verbose),
         Some("repair") => repair(&mut config),
         Some("run") => run(&mut config, &argv[1..]),
-        Some("gui") if argv.len() > 1 => {
-            let args = alloc::format!("lxegui {}", join_args(&argv[1..]));
-            if args.len() > 255 {
-                log_error!("lxe gui: argument list too long");
-                return;
-            }
-            let child = process::spawn("/System/bin/lxegui", &args);
-            if child == u32::MAX || process::waitpid(child) != 0 {
-                log_error!("lxe gui: application failed");
-            }
-        }
+        Some("gui") => gui(&config, &argv[1..]),
+        Some("chrome") => chrome(&config, &argv[1..]),
         Some("shell") => shell(&mut config, &argv[1..]),
         Some("pkg") => pkg(&mut config, &argv[1..], verbose),
         Some("apt") => apt(&mut config, &argv[1..], verbose),
@@ -86,13 +80,86 @@ fn usage() {
     println!("  lxe [--verbose] status");
     println!("  lxe [--verbose] init");
     println!("  lxe [--verbose] repair");
-    println!("  lxe [--verbose] run <linux-elf64> [args...]");
-    println!("  lxe gui [--indirect] <absolute-linux-path> [args...]  (single-window X11)");
+    println!("  lxe [--verbose] run [--user] <linux-elf64> [args...]");
+    println!("  lxe gui [--user] [--indirect] <absolute-linux-path> [args...]");
+    println!("  lxe gui [--user] --virgl <absolute-linux-path> [args...]");
+    println!("      --user runs as a non-root Linux user with a separate home");
     println!("      --indirect requests driver-backed legacy GLX for compatible Mesa clients");
+    println!("      --virgl requests experimental Mesa virpipe on VirGL");
+    println!("  lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]");
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
     println!("  lxe [--verbose] apt install <package> [package...]");
     println!("  lxe [--verbose] ldconfig    (regenerate /etc/ld.so.cache)");
+}
+
+fn user_launcher_installed(config: &LxeConfig) -> bool {
+    if !path_exists(&linux_path_in_rootfs(&config.rootfs, USER_LAUNCHER)) {
+        log_error!("lxe --user: missing {} in the Linux base", USER_LAUNCHER);
+        return false;
+    }
+    true
+}
+
+fn gui(config: &LxeConfig, mut args: &[&str]) {
+    let mut user = false;
+    let mut mode = "";
+    while let Some((option, rest)) = args.split_first() {
+        match *option {
+            "--user" if !user => user = true,
+            "--indirect" | "--virgl" if mode.is_empty() => mode = option,
+            _ => break,
+        }
+        args = rest;
+    }
+    if !args.first().is_some_and(|path| path.starts_with('/')) {
+        log_error!("lxe gui: expected an absolute Linux executable path");
+        return;
+    }
+    let mut command = String::from("lxegui ");
+    if !mode.is_empty() {
+        command.push_str(mode);
+        command.push(' ');
+    }
+    if user {
+        if !user_launcher_installed(config) {
+            return;
+        }
+        command.push_str(USER_LAUNCHER);
+        command.push(' ');
+    }
+    command.push_str(&join_args(args));
+    // lxegui independently checks the expanded /usr/bin/env command.
+    if command.len() > 255 {
+        log_error!("lxe gui: argument list too long");
+        return;
+    }
+    let child = process::spawn("/System/bin/lxegui", &command);
+    if child == u32::MAX || process::waitpid(child) != 0 {
+        log_error!("lxe gui: application failed");
+    }
+}
+
+fn chrome(config: &LxeConfig, args: &[&str]) {
+    let virgl = args.first() == Some(&"--virgl");
+    let url = match &args[virgl as usize..] {
+        [] => String::from("about:blank"),
+        [file] if file.starts_with('/') && !file.starts_with("//") => alloc::format!("file://{}", file),
+        [url] if url.starts_with("file:///") && !url.starts_with("file:////") => String::from(*url),
+        _ => {
+            log_error!("lxe chrome: expected one absolute Linux file path or file:/// URL");
+            return;
+        }
+    };
+    if !path_exists(&linux_path_in_rootfs(&config.rootfs, CHROME)) {
+        log_error!("lxe chrome: install the Google Chrome amd64 .deb with lxe pkg install first");
+        return;
+    }
+    let command = [
+        "--virgl", "--user", CHROME, "--no-first-run", "--no-default-browser-check",
+        "--disable-background-networking", "--ozone-platform=x11", &url,
+    ];
+    gui(config, &command[(!virgl) as usize..]);
 }
 
 fn status(config: &LxeConfig) {
@@ -126,6 +193,18 @@ fn run(config: &mut LxeConfig, args: &[&str]) {
         return;
     }
 
+    let (program, params) = if args[0] == "--user" {
+        if !args.get(1).is_some_and(|path| path.starts_with('/')) {
+            log_error!("lxe run --user: expected an absolute Linux executable path");
+            return;
+        }
+        if !user_launcher_installed(config) {
+            return;
+        }
+        (USER_LAUNCHER, &args[1..])
+    } else {
+        (args[0], &args[1..])
+    };
     let lease = match daemon::acquire_run(config, "run") {
         Ok(lease) => lease,
         Err(err) => {
@@ -133,8 +212,8 @@ fn run(config: &mut LxeConfig, args: &[&str]) {
             return;
         }
     };
-    let path = resolve_run_path(&config.rootfs, args[0]);
-    let child_args = join_args(&args[1..]);
+    let path = resolve_run_path(&config.rootfs, program);
+    let child_args = join_args(params);
     run_linux_process(config, "lxe run", &path, &child_args);
     lease.release();
 }

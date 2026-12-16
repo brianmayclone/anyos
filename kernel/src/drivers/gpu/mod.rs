@@ -141,6 +141,29 @@ pub static COMMON_MODES: &[(u32, u32)] = &[
     (1920, 1080),
 ];
 
+/// Virtual displays can use a guest-selected scanout larger than their
+/// initial window. Always check the device's limits before advertising it.
+fn virtual_modes() -> impl Iterator<Item = (u32, u32)> {
+    COMMON_MODES.iter().copied().chain([
+        (1280, 800),
+        (1360, 768),
+        (1680, 1050),
+        (1920, 1200),
+        (2048, 1152),
+        (2560, 1080),
+        (2560, 1440),
+        (2560, 1600),
+        (3440, 1440),
+        (3840, 2160),
+    ])
+}
+
+fn virtual_modes_in(vram: u32) -> alloc::vec::Vec<(u32, u32)> {
+    virtual_modes().filter(|&(w, h)| w * h * 4 <= vram).collect()
+}
+
+pub(crate) static PRIMARY_OUTPUT: AtomicU32 = AtomicU32::new(0);
+
 /// GPU driver trait — implemented by Bochs VGA, VMware SVGA II, etc.
 pub trait GpuDriver: Send {
     /// Human-readable driver name
@@ -360,6 +383,11 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// The fixed-size VIRGL capset 1, version 1 (77 little-endian words).
+    fn virgl_caps_v1(&mut self, _out: &mut [u8; 308]) -> bool {
+        false
+    }
+
     fn release_3d_context(&mut self, _owner: u64) {}
 
     /// Get the 3D hardware version (0 if no 3D support).
@@ -538,8 +566,15 @@ pub trait GpuDriver: Send {
         }
         if output_id == 0 {
             let (w, h, _, _) = self.get_mode();
+            info.modes.extend(
+                self.supported_modes().iter().map(|&(w, h)| output::OutputMode::new(w, h)),
+            );
             if w > 0 && h > 0 {
-                info.current_mode = Some(output::OutputMode::new(w, h));
+                let current = output::OutputMode::new(w, h);
+                info.current_mode = Some(current);
+                if !info.modes.iter().any(|m| (m.width, m.height) == (w, h)) {
+                    info.modes.push(current);
+                }
             }
         }
         // Hash whichever EDID block we can read — used by displayd to
@@ -584,8 +619,8 @@ pub trait GpuDriver: Send {
     /// (e.g. virtio-gpu can batch SET_SCANOUTs in the control queue) may
     /// override this.
     ///
-    /// Errors leave the previous layout untouched: validation runs before
-    /// any device-side side effect.
+    /// Validation errors leave the previous layout untouched. A runtime
+    /// device error can occur after earlier outputs have changed.
     fn apply_layout(&mut self, layout: &output::OutputLayout) -> Result<(), output::LayoutError> {
         // Build the "currently present" snapshot to validate against.
         let total = self.display_count();
@@ -607,13 +642,26 @@ pub trait GpuDriver: Send {
         }
 
         // Pass 2: reconfigure / enable own-framebuffer outputs.
+        let mut remap = false;
         for entry in layout.entries.iter().filter(|e| e.mirror_of.is_none()) {
-            self.set_mode_for_output(
-                entry.id,
-                entry.mode.width,
-                entry.mode.height,
-                entry.mode.bpp as u32,
-            );
+            let (width, height) = (entry.mode.width, entry.mode.height);
+            // A DPI-only change must not reset a scanout or its front page.
+            if present.iter().any(|info| {
+                info.id == entry.id
+                    && info.mirror_of.is_none()
+                    && info.current_mode.map(|m| (m.width, m.height)) == Some((width, height))
+            }) {
+                continue;
+            }
+            remap |= entry.id == 0;
+            let actual = self.set_mode_for_output(entry.id, width, height, entry.mode.bpp as u32);
+            if actual.map(|(w, h, _, _)| (w, h)) != Some((width, height)) {
+                return Err(output::LayoutError::ModeUnsupported {
+                    output: entry.id,
+                    width,
+                    height,
+                });
+            }
         }
 
         // Pass 3: wire up mirrors. Source outputs are guaranteed to be
@@ -637,6 +685,7 @@ pub trait GpuDriver: Send {
                 .find(|e| e.id == id)
                 .map(|e| e.rotation)
                 .unwrap_or(0);
+            remap |= id == 0 && output_rotation(id) != rot as u32;
             set_output_rotation(id, rot);
         }
 
@@ -644,7 +693,13 @@ pub trait GpuDriver: Send {
         // refreshes per-output state (back buffer dimensions, etc.) when
         // it sees a layout-level change. Without this the compositor
         // never learns that an output just rotated.
-        push_display_event(output::DisplayEvent::LayoutApplied);
+        if let Some(primary) = layout.primary() {
+            PRIMARY_OUTPUT.store(primary.id, Ordering::Relaxed);
+            push_display_event(output::DisplayEvent::LayoutApplied {
+                scale: primary.scale,
+                remap,
+            });
+        }
 
         Ok(())
     }
@@ -740,16 +795,21 @@ static GLOBAL_DISPLAY_EVENTS: Mutex<alloc::collections::VecDeque<output::Display
 /// orientation toggles, virtual rect on a layout change, etc.).
 pub fn push_display_event(ev: output::DisplayEvent) {
     let mut q = GLOBAL_DISPLAY_EVENTS.lock();
-    // Coalesce: if the same event type is already pending, drop the
-    // duplicate. Compositor refreshes are idempotent so it doesn't
-    // matter whether one or three LayoutApplied events arrive.
-    if !q.iter().any(|existing| match (existing, &ev) {
-        (output::DisplayEvent::LayoutApplied, output::DisplayEvent::LayoutApplied) => true,
-        (output::DisplayEvent::HotplugChanged, output::DisplayEvent::HotplugChanged) => true,
-        _ => false,
-    }) {
-        q.push_back(ev);
+    use output::DisplayEvent::{HotplugChanged, LayoutApplied};
+    for pending in q.iter_mut() {
+        match (pending, &ev) {
+            (LayoutApplied { scale, remap }, LayoutApplied { scale: new_scale, remap: changed }) => {
+                // Latest scale wins, but never forget an earlier mode
+                // switch even if the final edit changed only the DPI.
+                *scale = *new_scale;
+                *remap |= *changed;
+                return;
+            }
+            (HotplugChanged, HotplugChanged) => return,
+            _ => {}
+        }
     }
+    q.push_back(ev);
 }
 
 /// Drain one event from the global queue. Drivers call this from

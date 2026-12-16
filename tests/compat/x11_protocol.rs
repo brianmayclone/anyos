@@ -218,7 +218,7 @@ fn resize_preserves_rows_and_fills_gaps_with_window_background() {
 #[test]
 fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
     let (main, helper) = (0x20_0000, 0x40_0000);
-    for op in [3, 14, 15, 38, 70, 72] {
+    for op in [3, 10, 14, 15, 25, 38, 70, 72] {
         let mut b = req(op, 0, 24);
         put32(&mut b, 4, main | 2);
         put32(&mut b, 8, helper | 4);
@@ -235,6 +235,90 @@ fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
         assert!(protocol::valid_allocation(&b, main));
     }
     assert_eq!(protocol::drawable_owner(&[72, 0, 1, 0]), None);
+}
+
+#[test]
+fn unmap_preserves_children_and_notifies_each_selected_window_once() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 50, 30)).unwrap();
+    tree.create(&window(5, 4, 8, 8)).unwrap();
+    tree.get_mut(4).unwrap().mapped = true;
+    tree.get_mut(5).unwrap().mapped = true;
+    tree.get_mut(4).unwrap().events = 1 << 17;
+    tree.get_mut(5).unwrap().events = 1 << 21;
+    let mut focus = Some((5, 2));
+    let mut unmap_top =
+        |tree: &mut Drawables| protocol::unmap(tree, &mut focus, 4, 1 << 19, 456).unwrap();
+    assert_eq!(protocol::map_state(&tree, 5), 2);
+    let events = unmap_top(&mut tree).unwrap();
+    assert_eq!(events.len(), 3);
+    for (event, target) in events.iter().zip([4, 1]) {
+        assert_eq!((event[0], word(event, 2)), (18, 456));
+        assert_eq!((id(event, 4), id(event, 8), event[12]), (target, 4, 0));
+    }
+    assert_eq!((events[2][0], id(&events[2], 4)), (10, 5));
+    assert_eq!(protocol::map_state(&tree, 4), 0);
+    assert_eq!(protocol::map_state(&tree, 5), 1);
+    assert_eq!(unmap_top(&mut tree), None);
+    assert_eq!(focus, Some((1, 0)));
+    tree.get_mut(4).unwrap().mapped = true;
+    assert_eq!(protocol::map_state(&tree, 5), 2);
+    assert_eq!(protocol::unmap(&mut tree, &mut focus, 1, 0, 0), Ok(None));
+    assert_eq!(protocol::unmap(&mut tree, &mut focus, 9, 0, 0), Err(3));
+}
+
+#[test]
+fn synthetic_client_messages_preserve_data_and_use_recipient_sequence() {
+    let mut b = req(25, 0, 44);
+    put32(&mut b, 4, 4);
+    b[12] = 33;
+    b[13] = 32;
+    put16(&mut b, 14, 77);
+    put32(&mut b, 16, 4);
+    put32(&mut b, 24, 0xaa00_ff17);
+    let destination = |id| (id == 4).then_some((1, 0, 0));
+    let out = protocol::send_event(&b, 4, 156, destination)
+        .unwrap()
+        .unwrap();
+    assert_eq!(out[0], 33 | 0x80);
+    assert_eq!(word(&out, 2), 156);
+    assert_eq!(&out[4..], &b[16..]);
+    assert_eq!(protocol::send_event(&b, 7, 0, destination), Err((3, 7)));
+    b[13] = 24;
+    assert_eq!(protocol::send_event(&b, 4, 0, destination), Err((2, 24)));
+    assert_eq!(
+        protocol::send_event(&b[..40], 4, 0, destination),
+        Err((16, 0))
+    );
+    b[12] = 11;
+    let keymap = protocol::send_event(&b, 4, 156, destination)
+        .unwrap()
+        .unwrap();
+    assert_eq!(&keymap[1..], &b[13..]);
+}
+
+#[test]
+fn send_event_honors_selection_propagation_and_do_not_propagate_mask() {
+    let mut b = req(25, 0, 44);
+    b[12] = 2;
+    put32(&mut b, 8, 1);
+    let send = |b: &[u8], blocked| {
+        protocol::send_event(b, 5, 9, |id| match id {
+            5 => Some((4, 0, blocked)),
+            4 => Some((1, 1, 0)),
+            1 => Some((0, 0, 0)),
+            _ => None,
+        })
+    };
+    assert_eq!(send(&b, 0), Ok(None));
+    b[1] = 1;
+    assert_eq!(send(&b, 0).unwrap().unwrap()[0], 0x82);
+    assert_eq!(send(&b, 1), Ok(None));
+    b[1] = 2;
+    assert_eq!(send(&b, 0), Err((2, 2)));
+    b[1] = 1;
+    put32(&mut b, 8, 1 << 25);
+    assert_eq!(send(&b, 0), Err((2, 1 << 25)));
 }
 
 const VISUAL: u32 = 3;
@@ -452,4 +536,53 @@ fn glx_window_alias_uses_existing_x11_backing_store() {
         .is_none());
     assert_eq!(gl.target(0x200002), 0x200002);
     assert_eq!(tree.get(0x200001).unwrap().w, 640);
+}
+
+#[test]
+fn xft_and_gdk_follow_the_same_fractional_resolution() {
+    let mut state = State::default();
+    assert_eq!(protocol::screen_mm(2560, 144), 452);
+    assert_eq!(protocol::screen_mm(1440, 144), 254);
+    let mut b = req(20, 0, 24);
+    put32(&mut b, 4, 1);
+    put32(&mut b, 20, 128);
+    let mut prev = 0;
+    for dpi in [96u32, 120, 144, 168, 192, 216, 240, 264, 288] {
+        state.set_dpi(dpi);
+        let selection = intern(&mut state, b"_XSETTINGS_S0", true);
+        let settings = intern(&mut state, b"_XSETTINGS_SETTINGS", true);
+        assert!(selection != 0 && state.settings_selection(selection));
+        assert!(settings != 0 && !state.settings_selection(settings));
+        put32(&mut b, 8, 23);
+        let r = reply(&mut state, &b);
+        assert_eq!((r[1], id(&r, 8)), (8, 31));
+        assert_eq!(&r[32..32 + id(&r, 16) as usize], format!("Xft.dpi:\t{dpi}\n").as_bytes());
+        put32(&mut b, 8, settings);
+        put32(&mut b, 12, settings);
+        let r = reply(&mut state, &b);
+        put32(&mut b, 12, 0);
+        assert_eq!((r[1], id(&r, 8)), (8, settings));
+        let p = &r[32..];
+        let serial = id(p, 4);
+        assert_eq!((id(p, 0), serial, id(p, 8)), (0, prev + 1, 3));
+        prev = serial;
+        let mut offset = 12;
+        let mut read = |key: &[u8]| {
+            assert_eq!(word(p, offset), 0);
+            let len = word(p, offset + 2) as usize;
+            offset += 4;
+            assert_eq!(&p[offset..offset + len], key);
+            offset = (offset + len + 3) & !3;
+            assert_eq!(id(p, offset), serial);
+            offset += 8;
+            id(p, offset - 4)
+        };
+        let xft = read(b"Xft/DPI");
+        let scale = read(b"Gdk/WindowScalingFactor");
+        let unscaled = read(b"Gdk/UnscaledDPI");
+        assert_eq!(offset, p.len());
+        assert_eq!(xft, dpi * 1024);
+        assert_eq!(scale, dpi / 96);
+        assert_eq!(unscaled * scale, xft);
+    }
 }

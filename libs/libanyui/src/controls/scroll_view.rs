@@ -27,6 +27,8 @@ pub struct ScrollView {
     /// existing pixels and painting only newly exposed bands.
     pub(crate) rendered_scroll_x: i32,
     pub(crate) rendered_scroll_y: i32,
+    /// Old viewport pixels include a child that has since been detached.
+    pub(crate) content_changed: bool,
     /// Total content width (computed from children bounds).
     pub(crate) content_width: u32,
     /// Total content height (computed from children bounds).
@@ -49,6 +51,7 @@ impl ScrollView {
             scroll_y: 0,
             rendered_scroll_x: 0,
             rendered_scroll_y: 0,
+            content_changed: false,
             content_width: 0,
             content_height: 0,
             dragging_v_thumb: false,
@@ -103,6 +106,7 @@ impl ScrollView {
     }
 
     pub(crate) fn sync_rendered_scroll_offsets(&mut self) {
+        self.content_changed = false;
         self.rendered_scroll_x = self.scroll_x;
         self.rendered_scroll_y = self.scroll_y;
     }

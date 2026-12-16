@@ -41,6 +41,43 @@ Node-Timer und Dateizugriff, lokale CLI-Hilfe von gh sowie ein offline mit
 Cargo gebautes und gestartetes Rust-Projekt. Die Tests benötigen kein
 GitHub-Konto. Sie prüfen keine angemeldeten GitHub-Operationen.
 
+## DPI
+
+Für einen Gast mit 2560×1440 bei 150 % (144 DPI) baut der folgende Aufruf
+eine XCB-Anwendung und zwei PE32+-Programme. Die Argumente nach dem
+Ausgabeordner sind Breite, Höhe und effektive DPI. Ohne diese Angaben gilt
+1024×768 bei 96 DPI. Für 4K bei 200 % lauten die Werte `3840 2160 192`.
+
+```bash
+tests/compat/build-dpi.sh build/diagnose/dpi 2560 1440 144
+```
+
+In einer Testkopie des Images gehört `xdpi` nach
+`/System/var/lxe/rootfs/opt/`, die beiden EXE-Dateien nach `/System/bin/`.
+Debian in LXE benötigt libxcb. Nach dem Wechsel in den gewählten
+Anzeigemodus im Gast ausführen
+
+```sh
+lxe gui /opt/xdpi
+wxe init
+wxe run /system/bin/wdpi.exe
+wxe run /system/bin/wmanifest.exe
+```
+
+Die Programme melden `LXE_DPI_OK`, `WXE_DPI_OK` und `WXE_MANIFEST_DPI_OK`.
+Jedes zeigt vier Sekunden lang ein 480×240 Pixel großes Streifenmuster.
+Im unskalierten Bildschirminhalt müssen in der Fenstermitte in allen 240
+Zeilen abwechselnd ein grüner und ein roter Pixel erscheinen. Abgerundete
+Fensterecken können die äußeren Spalten verdecken. Die erste Windows-Probe
+prüft zunächst die virtualisierten 96 DPI und aktiviert dann die
+System-DPI. Die zweite bezieht die Einstellung aus dem PE-Manifest.
+
+Für den Live-Test die XCB-Probe mit der erwarteten nächsten DPI starten.
+Bei `lxe gui /opt/xdpi 192` und dem Wechsel von 150 % auf 200 % innerhalb
+von 30 Sekunden erwartet sie je eine Benachrichtigung für die Xft-Ressourcen
+und XSETTINGS. Erst nach dem erneuten Auslesen der 192 DPI meldet sie
+`LXE_DPI_LIVE_OK`.
+
 ## Kernel und Swap
 
 ```bash

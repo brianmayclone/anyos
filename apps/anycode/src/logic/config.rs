@@ -6,7 +6,8 @@ use libconf_schema::{default_bool, default_string, manifest, RegistryScope, Serv
 
 use crate::util::path;
 
-/// Application settings, loaded from and saved to JSON.
+/// User preferences and editor state persisted by ConfD.
+#[derive(Clone)]
 pub struct Config {
     // Display settings
     pub font_size: u32,
@@ -22,7 +23,6 @@ pub struct Config {
     pub inspector_width: u32,
     pub inspector_visible: bool,
     // Path settings (auto-discovered on first launch)
-    pub settings_path: String,
     pub syntax_dir: String,
     pub plugin_dir: String,
     pub system_plugin_dir: String,
@@ -48,7 +48,7 @@ pub struct Config {
     pub rust_use_anyrc_library: bool,
 }
 
-const DEFAULT_SETTINGS_PATH: &str = "/Users/settings/anycode.json";
+const LEGACY_SETTINGS_PATH: &str = "/Users/settings/anycode.json";
 const SYSTEM_GIT_PATH: &str = "/System/bin/git";
 const FONT_MONO: u32 = 4;
 const ANYCODE_DIRS: &[&str] = &["config"];
@@ -126,7 +126,7 @@ const ANYCODE_NODE_SCHEMA: ServiceSchema<'static> =
 
 const ANYCODE_LAYOUT_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/dock_layout_json", ""),
-    default_bool("config/inspector_visible", true),
+    default_bool("config/inspector_visible", false),
 ];
 const ANYCODE_LAYOUT_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/anycode_layout",
@@ -140,7 +140,7 @@ const ANYCODE_LAYOUT_SCHEMA: ServiceSchema<'static> =
     ServiceSchema::new("anycode", &ANYCODE_LAYOUT_MANIFEST);
 
 impl Config {
-    /// Load settings from disk, or return defaults with auto-discovery.
+    /// An existing ConfD record always takes precedence over the old file.
     pub fn load() -> Self {
         let _ = ANYCODE_SCHEMA.register();
         let _ = ANYCODE_SYSTEM_SCHEMA.register();
@@ -148,23 +148,25 @@ impl Config {
         let _ = ANYCODE_NODE_SCHEMA.register();
         let _ = ANYCODE_LAYOUT_SCHEMA.register();
         let defaults = Self::defaults();
-        let data = match ANYCODE_SCHEMA.read_string("config/settings_json") {
-            Some(s) if !s.is_empty() => s,
-            _ => {
-                let mut cfg = defaults;
-                cfg.apply_scoped_confd();
-                cfg.auto_discover();
-                cfg.save();
-                return cfg;
-            }
+        let stored = ANYCODE_SCHEMA.read_string("config/settings_json");
+        let importing = stored.as_deref() == Some("");
+        // Only import when ConfD confirmed an empty profile. A temporary
+        // connection failure must never overwrite established preferences.
+        let data = if importing {
+            anyos_std::fs::read_to_string(LEGACY_SETTINGS_PATH).unwrap_or_default()
+        } else {
+            stored.unwrap_or_default()
         };
         let val = match Value::parse(&data) {
             Ok(v) => v,
             Err(_) => {
                 let mut cfg = defaults;
                 cfg.apply_scoped_confd();
+                cfg.normalize();
                 cfg.auto_discover();
-                cfg.save();
+                if importing && data.is_empty() {
+                    cfg.save_workspace();
+                }
                 return cfg;
             }
         };
@@ -185,7 +187,6 @@ impl Config {
             output_height: json_u32(&val, "output_height", defaults.output_height),
             inspector_width: json_u32(&val, "inspector_width", defaults.inspector_width),
             inspector_visible: json_bool(&val, "inspector_visible", defaults.inspector_visible),
-            settings_path: json_str(&val, "settings_path", DEFAULT_SETTINGS_PATH),
             // Always derive syntax_dir from current bundle (path changes between installs)
             syntax_dir: defaults.syntax_dir,
             plugin_dir: json_str(&val, "plugin_dir", &defaults.plugin_dir),
@@ -223,25 +224,30 @@ impl Config {
                 defaults.rust_use_anyrc_library,
             ),
         };
-        cfg.apply_scoped_confd();
-        cfg.git_path = String::from(SYSTEM_GIT_PATH);
-        // Re-discover any empty tool paths
-        if cfg.crust_path.is_empty()
-            || cfg.ccargo_path.is_empty()
-            || cfg.make_path.is_empty()
-            || cfg.cc_path.is_empty()
-            || cfg.cxx_path.is_empty()
-            || cfg.node_path.is_empty()
-            || cfg.npm_path.is_empty()
-        {
-            cfg.auto_discover();
+        if !importing {
+            cfg.apply_scoped_confd();
+        }
+        cfg.normalize();
+        cfg.auto_discover();
+        if importing {
             cfg.save();
         }
         cfg
     }
 
-    /// Save settings to disk.
-    pub fn save(&self) {
+    pub fn normalize(&mut self) {
+        self.font_size = self.font_size.clamp(9, 40);
+        self.line_height = self.line_height.clamp(self.font_size + 4, 72);
+        self.tab_width = self.tab_width.clamp(1, 16);
+        self.terminal_font_size = self.terminal_font_size.clamp(9, 40);
+        self.sidebar_width = self.sidebar_width.clamp(18, 40);
+        self.output_height = self.output_height.clamp(15, 50);
+        self.inspector_width = self.inspector_width.clamp(16, 45);
+    }
+
+    /// Opening a file changes only the workspace record, never the
+    /// independent toolchain, AI or layout settings.
+    pub fn save_workspace(&self) {
         let mut obj = Value::new_object();
         obj.set(
             "font_size",
@@ -276,7 +282,6 @@ impl Config {
             Value::Number(Number::Int(self.inspector_width as i64)),
         );
         obj.set("inspector_visible", Value::Bool(self.inspector_visible));
-        obj.set("settings_path", Value::String(self.settings_path.clone()));
         obj.set("syntax_dir", Value::String(self.syntax_dir.clone()));
         obj.set("plugin_dir", Value::String(self.plugin_dir.clone()));
         obj.set(
@@ -318,8 +323,12 @@ impl Config {
             "rust_use_anyrc_library",
             Value::Bool(self.rust_use_anyrc_library),
         );
-        let json = obj.to_json_string_pretty();
+        let json = obj.to_json_string();
         let _ = ANYCODE_SCHEMA.write_string("config/settings_json", &json);
+    }
+
+    pub fn save(&self) {
+        self.save_workspace();
         let _ = ANYCODE_RUST_SCHEMA.write_bool("config/check_on_save", self.rust_check_on_save);
         let _ = ANYCODE_RUST_SCHEMA.write_bool("config/format_on_save", self.rust_format_on_save);
         let _ =
@@ -331,6 +340,10 @@ impl Config {
             "config/auto_install_on_open",
             self.node_auto_install_on_open,
         );
+        self.save_layout();
+    }
+
+    pub fn save_layout(&self) {
         let layout = self.layout_json();
         let _ = ANYCODE_LAYOUT_SCHEMA.write_string("config/dock_layout_json", &layout);
         let _ =
@@ -342,19 +355,18 @@ impl Config {
         let syntax_dir = bundle_path("syntax");
 
         Self {
-            font_size: 13,
-            line_height: 20,
+            font_size: 15,
+            line_height: 23,
             font_id: FONT_MONO,
             tab_width: 4,
             show_line_numbers: true,
             auto_save: false,
             reopen_last_project: true,
-            terminal_font_size: 12,
-            sidebar_width: 28,
+            terminal_font_size: 13,
+            sidebar_width: 27,
             output_height: 25,
-            inspector_width: 22,
-            inspector_visible: true,
-            settings_path: String::from(DEFAULT_SETTINGS_PATH),
+            inspector_width: 30,
+            inspector_visible: false,
             syntax_dir,
             plugin_dir: String::from(
                 "/System/Library/anycode/plugins|/Users/Shared/Library/anycode/plugins",

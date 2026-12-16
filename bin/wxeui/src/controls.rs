@@ -3,7 +3,7 @@
 extern crate alloc;
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
 use core::{cell::Cell, sync::atomic::Ordering};
-use libanyui_client::{self as ui, Widget};
+use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
 
 struct Band {
@@ -30,6 +30,7 @@ struct Child {
 }
 
 pub struct Controls {
+    scale: u32,
     children: Vec<Child>,
     parent: u32,
     title: String,
@@ -39,8 +40,9 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn new(parent: u32, title: &str) -> Self {
+    pub fn new(parent: u32, title: &str, scale: u32) -> Self {
         Self {
+            scale,
             children: Vec::new(),
             parent,
             title: String::from(title),
@@ -125,6 +127,9 @@ impl Controls {
         let cmd = &surface.command;
         let target = cmd.target.load(Ordering::Relaxed);
         let [a, b, c, d, e, f] = cmd.args();
+        let scale = self.scale;
+        let pos = |v: u32| dpi::logical_edge((v as i32).clamp(-4096, 4096), scale);
+        let size = |v: u32| dpi::logical_size(v.min(4096), scale).max(u32::from(v != 0));
         if op == GET_DLG_ITEM {
             return self
                 .children
@@ -195,8 +200,8 @@ impl Controls {
                 ctrl.set_position(10, height.saturating_sub(25) as i32);
                 ctrl.set_size(width.saturating_sub(20), 25);
             } else {
-                ctrl.set_position((c as i32).clamp(-4096, 4096), (d as i32).clamp(-4096, 4096));
-                ctrl.set_size(e.min(4096), if kind == COMBO { 26 } else { f.min(4096) });
+                ctrl.set_position(pos(c), pos(d));
+                ctrl.set_size(size(e), if kind == COMBO { 26 } else { size(f) });
             }
             if let Some(view) = parent_view {
                 view.add(&ctrl);
@@ -236,6 +241,9 @@ impl Controls {
             }
         }
         let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
+        if op == WINDOW_DPI {
+            return Some(dpi::scale_size(96, scale));
+        }
         if op == REBAR_INSERT {
             if self.children[idx].kind != REBAR
                 || self.children[idx].bands.iter().any(|band| band.id == b)
@@ -253,8 +261,8 @@ impl Controls {
                 hwnd: a,
                 id: b,
                 break_line: c & 1 != 0,
-                width: d.max(w).min(4096),
-                height: e.max(h).min(4096),
+                width: size(d).max(w),
+                height: size(e).max(h),
             });
             self.layout_bands(idx);
             return Some(1);
@@ -268,7 +276,7 @@ impl Controls {
                         .position(|band| band.id == b)
                         .map_or(u32::MAX, |i| i as u32),
                 ),
-                0x41b => Some(self.children[idx].ctrl.get_size().1),
+                0x41b => Some(dpi::scale_size(self.children[idx].ctrl.get_size().1, scale)),
                 0x423 => {
                     let hwnd = bands.get(b as usize)?.hwnd;
                     let child = self.children.iter_mut().find(|ch| ch.hwnd == hwnd)?;
@@ -362,6 +370,8 @@ impl Controls {
                     ctrl.get_abs_position()
                 };
                 let (w, h) = ctrl.get_size();
+                let (x, w) = dpi::span(x, w, scale);
+                let (y, h) = dpi::span(y, h, scale);
                 cmd.set_args(&[x as u32, y as u32, w, h]);
             }
             SET_FOCUS => {
@@ -370,10 +380,10 @@ impl Controls {
             }
             SET_POS => {
                 if e & 2 == 0 {
-                    ctrl.set_position((a as i32).clamp(-4096, 4096), (b as i32).clamp(-4096, 4096));
+                    ctrl.set_position(pos(a), pos(b));
                 }
                 if e & 1 == 0 {
-                    ctrl.set_size(c.min(4096), d.min(4096));
+                    ctrl.set_size(size(c), size(d));
                 }
             }
             SHOW => {

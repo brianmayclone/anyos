@@ -13,108 +13,27 @@ use crate::types::*;
 
 pub fn builtin_pages() -> Vec<PageEntry> {
     let mut m = Vec::new();
-    let b = |id: BuiltinId, name: &str, icon: &str, cat: &str, order: i64| PageEntry {
-        id,
-        name: String::from(name),
-        icon: String::from(icon),
-        category: String::from(cat),
-        order,
-        panel_id: 0,
-    };
-    m.push(b(
-        BuiltinId::Dashboard,
-        i18n::t("Dashboard"),
-        "home.ico",
-        i18n::t("System"),
-        0,
-    ));
-    m.push(b(
-        BuiltinId::General,
-        i18n::t("General"),
-        "dev_cpu.ico",
-        i18n::t("System"),
-        1,
-    ));
-    m.push(b(
-        BuiltinId::Profile,
-        i18n::t("Profile"),
-        "dev_cpu.ico",
-        i18n::t("System"),
-        1,
-    ));
-    m.push(b(
-        BuiltinId::Power,
-        i18n::t("Power"),
-        "dev_cpu.ico",
-        i18n::t("System"),
-        2,
-    ));
-    m.push(b(
-        BuiltinId::Display,
-        i18n::t("Display"),
-        "display.ico",
-        i18n::t("System"),
-        3,
-    ));
-    m.push(b(
-        BuiltinId::Dock,
-        i18n::t("Dock"),
-        "dock.ico",
-        i18n::t("System"),
-        4,
-    ));
-    m.push(b(
-        BuiltinId::Sound,
-        i18n::t("Sound"),
-        "dev_disk.ico",
-        i18n::t("System"),
-        5,
-    ));
-    m.push(b(
-        BuiltinId::Apps,
-        i18n::t("Apps"),
-        "dev_disk.ico",
-        i18n::t("System"),
-        6,
-    ));
-    m.push(b(
-        BuiltinId::Devices,
-        i18n::t("Devices"),
-        "devices.ico",
-        i18n::t("System"),
-        6,
-    ));
-    // Input devices group: keyboard shortcuts and mouse settings live
-    // together under their own sidebar category instead of the catch-
-    // all "System" bucket.
-    m.push(b(
-        BuiltinId::Mouse,
-        i18n::t("Mouse"),
-        "dev_keyboard.ico",
-        i18n::t("Input Devices"),
-        0,
-    ));
-    m.push(b(
-        BuiltinId::Keyboard,
-        i18n::t("Keyboard Shortcuts"),
-        "dev_keyboard.ico",
-        i18n::t("Input Devices"),
-        1,
-    ));
-    m.push(b(
-        BuiltinId::Network,
-        i18n::t("Network"),
-        "dev_network.ico",
-        i18n::t("System"),
-        8,
-    ));
-    m.push(b(
-        BuiltinId::Update,
-        i18n::t("Update"),
-        "update.ico",
-        i18n::t("System"),
-        9,
-    ));
+    use BuiltinId::*;
+    let entries = [
+        (Dashboard, "Dashboard", "home", "", "overview system computer übersicht"),
+        (Profile, "Profile", "user", "", "account user password konto benutzer passwort"),
+        (General, "General", "settings", "", "language time date hostname sprache zeit datum name"),
+        (Update, "Update", "refresh", "", "upgrade version software aktualisieren"),
+        (Display, "Display", "device-desktop", "Desktop", "resolution screen monitor scale dpi wallpaper color theme dark light schrift hintergrund auflösung skalierung bildschirm"),
+        (Dock, "Dock", "layout-bottombar", "Desktop", "position zoom auto hide icons ausblenden symbole"),
+        (Apps, "Apps", "apps", "Desktop", "applications permissions programmes anwendungen berechtigungen"),
+        (Devices, "Devices", "devices", "Hardware", "drivers hardware usb pci graphics treiber geräte"),
+        (Network, "Network", "world", "Hardware", "internet ethernet ip dhcp dns netzwerk"),
+        (Sound, "Sound", "volume", "Hardware", "audio volume speaker lautstärke ton"),
+        (Mouse, "Mouse", "mouse", "Hardware", "pointer speed cursor scroll maus zeiger"),
+        (Keyboard, "Keyboard Shortcuts", "keyboard", "Hardware", "hotkey shortcut tastatur kürzel"),
+        (Power, "Power", "bolt", "Hardware", "energy battery sleep standby energie akku"),
+    ];
+    for (id, name, icon, group, keywords) in entries {
+        m.push(PageEntry {
+            id, name: String::from(i18n::t(name)), icon, group, keywords, panel_id: 0,
+        });
+    }
     m
 }
 

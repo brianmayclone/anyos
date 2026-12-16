@@ -106,6 +106,16 @@
 #define SYS_MONITOR_EDID    329
 #define SYS_MONITOR_MODES   330
 
+/* ---- Display outputs and layout ---- */
+#define SYS_DISPLAY_LIST             700
+#define SYS_DISPLAY_SET_LAYOUT       701
+#define SYS_DISPLAY_MAP_FB           702
+#define SYS_DISPLAY_FLUSH            703
+#define SYS_DISPLAY_POLL_EVENT       704
+#define SYS_REGISTER_DISPLAY_OWNER   705
+#define SYS_DISPLAY_GET_ROTATION     706
+#define SYS_DISPLAY_MODES            707
+
 /* ---- DLL loading ---- */
 #define SYS_DLL_LOAD        80
 

@@ -3,6 +3,8 @@
 //! as drawing the entire widget and leaves every other pixel untouched.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../libs/libanyui/src/dpi.rs"]
+mod dpi;
 #[path = "../libs/librender/src/color.rs"]
 mod color;
 #[path = "../libs/libanyui/src/draw.rs"]

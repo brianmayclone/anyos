@@ -10,6 +10,14 @@ pub use libconf::{
     MigrationStep, NodeKind, RegistryManifest, RegistryScope,
 };
 
+/// Per-user desktop preferences. Login uses get_for_user for the portrait,
+/// normal clients resolve the current identity through ConfD.
+pub fn profile(client: &str) -> ServiceSchema<'_> {
+    const PROFILE: RegistryManifest<'static> =
+        manifest("profiles", RegistryScope::User, 1, &[], &[], &[]);
+    ServiceSchema::new(client, &PROFILE)
+}
+
 pub const fn default_string(path: &'static str, value: &'static str) -> DefaultEntry<'static> {
     DefaultEntry {
         path,

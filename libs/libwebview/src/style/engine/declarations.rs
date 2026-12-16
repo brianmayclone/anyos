@@ -1605,6 +1605,7 @@ pub fn apply_declaration(
                         return;
                     }
                 }
+                let mut rotation: Option<i32> = None;
                 let mut pos = 0usize;
                 let bytes = s.as_bytes();
                 while pos < bytes.len() {
@@ -1696,25 +1697,9 @@ pub fn apply_declaration(
                                     style.transform_sy = (sy * 1000.0) as i32;
                                 }
                             }
-                            "rotate" => {
-                                let s = args.trim();
-                                let deg = if s.ends_with("deg") {
-                                    s.trim_end_matches("deg").parse::<f32>().ok()
-                                } else if s.ends_with("rad") {
-                                    s.trim_end_matches("rad")
-                                        .parse::<f32>()
-                                        .ok()
-                                        .map(|r| r * 180.0 / 3.14159265)
-                                } else if s.ends_with("turn") {
-                                    s.trim_end_matches("turn")
-                                        .parse::<f32>()
-                                        .ok()
-                                        .map(|t| t * 360.0)
-                                } else {
-                                    s.parse::<f32>().ok()
-                                };
-                                if let Some(d) = deg {
-                                    style.transform_rotate = (d * 100.0) as i32;
+                            "rotate" | "rotatez" | "rotateZ" => {
+                                if let Some(angle) = parse_angle_deg100(args) {
+                                    rotation = Some(rotation.unwrap_or(0).saturating_add(angle));
                                 }
                             }
                             _ => {}
@@ -1722,6 +1707,9 @@ pub fn apply_declaration(
                     } else {
                         break;
                     }
+                }
+                if let Some(angle) = rotation {
+                    style.transform_rotate = angle;
                 }
                 style.transform_tx = tx;
                 style.transform_ty = ty;

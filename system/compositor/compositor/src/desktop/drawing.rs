@@ -1,6 +1,6 @@
 //! 2D drawing primitives — rectangles, rounded rects, circles.
 
-use crate::compositor::alpha_blend;
+use crate::compositor::{alpha_blend, corners::arc};
 
 /// Fill a solid or alpha-blended rectangle.
 /// Uses pre-clamped bounds and bulk slice::fill() for opaque fills.
@@ -21,8 +21,8 @@ pub(crate) fn fill_rect(
     // Pre-clamp bounds — eliminates per-pixel branch checks
     let x0 = x.max(0) as u32;
     let y0 = y.max(0) as u32;
-    let x1 = ((x + w as i32) as u32).min(stride);
-    let y1 = ((y + h as i32) as u32).min(buf_h);
+    let x1 = (x.saturating_add_unsigned(w).max(0) as u32).min(stride);
+    let y1 = (y.saturating_add_unsigned(h).max(0) as u32).min(buf_h);
     if x0 >= x1 || y0 >= y1 {
         return;
     }
@@ -83,62 +83,19 @@ pub(crate) fn fill_rounded_rect(
             color,
         );
     }
-    // Corners
-    let r2x4 = (2 * r as i32) * (2 * r as i32);
-    for dy in 0..r {
-        let cy = 2 * dy as i32 + 1 - 2 * r as i32;
-        let cy2 = cy * cy;
-        let mut fill_start = r;
-        for dx in 0..r {
-            let cx = 2 * dx as i32 + 1 - 2 * r as i32;
-            if cx * cx + cy2 <= r2x4 {
-                fill_start = dx;
-                break;
+    for dy in 0..r as i32 {
+        let (start, solid) = arc::span(dy, r as i32);
+        for py in [y + dy, y + h as i32 - 1 - dy] {
+            for dx in start..solid {
+                let n = arc::samples(dx, dy, r as i32);
+                let a = ((color >> 24) * n + 32) / 64;
+                let edge = (color & 0x00ff_ffff) | (a << 24);
+                fill_rect(pixels, stride, buf_h, x + dx, py, 1, 1, edge);
+                fill_rect(pixels, stride, buf_h, x + w as i32 - 1 - dx, py, 1, 1, edge);
             }
-        }
-        let fill_width = r - fill_start;
-        if fill_width > 0 {
-            let fs = fill_start as i32;
-            fill_rect(
-                pixels,
-                stride,
-                buf_h,
-                x + fs,
-                y + dy as i32,
-                fill_width,
-                1,
-                color,
-            );
-            fill_rect(
-                pixels,
-                stride,
-                buf_h,
-                x + (w - r) as i32,
-                y + dy as i32,
-                fill_width,
-                1,
-                color,
-            );
-            fill_rect(
-                pixels,
-                stride,
-                buf_h,
-                x + fs,
-                y + h as i32 - 1 - dy as i32,
-                fill_width,
-                1,
-                color,
-            );
-            fill_rect(
-                pixels,
-                stride,
-                buf_h,
-                x + (w - r) as i32,
-                y + h as i32 - 1 - dy as i32,
-                fill_width,
-                1,
-                color,
-            );
+            let run = r - solid as u32;
+            fill_rect(pixels, stride, buf_h, x + solid, py, run, 1, color);
+            fill_rect(pixels, stride, buf_h, x + (w - r) as i32, py, run, 1, color);
         }
     }
 }
@@ -292,158 +249,47 @@ fn lerp_color(c0: u32, c1: u32, t: u32, total: u32) -> u32 {
     (a << 24) | (r << 16) | (g << 8) | b
 }
 
-/// Fill a rounded-top rect with a vertical gradient (top_color → bottom_color).
-/// Only top corners are rounded; bottom edge is square.
-pub(crate) fn fill_rounded_rect_top_gradient(
+/// The title spans the whole window. Write straight alpha, including the
+/// transparent outside of the corners when the focus gradient changes.
+pub(crate) fn paint_title_gradient(
     pixels: &mut [u32],
     stride: u32,
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
-    r: u32,
+    height: u32,
     top_color: u32,
     bottom_color: u32,
 ) {
-    if h == 0 || w == 0 {
-        return;
-    }
-    let buf_h = stride; // assume buffer height >= stride
-    let r = if w < r * 2 { 0 } else { r };
-    let denom = h.saturating_sub(1).max(1);
-
-    for dy in 0..h {
-        let color = lerp_color(top_color, bottom_color, dy, denom);
-        if r > 0 && dy < r {
-            // Row within the corner zone: compute horizontal inset
-            let r2x4 = (2 * r as i32) * (2 * r as i32);
-            let cy = 2 * dy as i32 + 1 - 2 * r as i32;
-            let cy2 = cy * cy;
-            let mut fill_start = r;
-            for dx in 0..r {
-                let cx = 2 * dx as i32 + 1 - 2 * r as i32;
-                if cx * cx + cy2 <= r2x4 {
-                    fill_start = dx;
-                    break;
-                }
-            }
-            let fs = fill_start as i32;
-            // Left corner pixels
-            let lw = r - fill_start;
-            if lw > 0 {
-                fill_rect(pixels, stride, buf_h, x + fs, y + dy as i32, lw, 1, color);
-            }
-            // Center band
-            if w > r * 2 {
-                fill_rect(
-                    pixels,
-                    stride,
-                    buf_h,
-                    x + r as i32,
-                    y + dy as i32,
-                    w - r * 2,
-                    1,
-                    color,
-                );
-            }
-            // Right corner pixels
-            if lw > 0 {
-                fill_rect(
-                    pixels,
-                    stride,
-                    buf_h,
-                    x + (w - r) as i32,
-                    y + dy as i32,
-                    lw,
-                    1,
-                    color,
-                );
-            }
-        } else {
-            // Full-width row
-            fill_rect(pixels, stride, buf_h, x, y + dy as i32, w, 1, color);
-        }
+    if stride == 0 { return; }
+    let r = crate::compositor::corners::radius().min(height);
+    let denom = height.saturating_sub(1).max(1);
+    for (y, row) in pixels.chunks_exact_mut(stride as usize).take(height as usize).enumerate() {
+        let color = lerp_color(top_color, bottom_color, y as u32, denom);
+        crate::compositor::corners::title_row(row, y as u32, r, color);
     }
 }
 
-/// Integer square root (no floating point needed).
-pub(crate) fn isqrt(n: i32) -> i32 {
-    if n <= 0 {
-        return 0;
-    }
-    let mut x = n;
-    let mut y = (x + 1) / 2;
-    while y < x {
-        x = y;
-        y = (x + n / x) / 2;
-    }
-    x
-}
-
-/// Anti-aliased filled circle.
-pub(crate) fn fill_circle(
+/// Pixel-aligned title button. Paint each destination once, including
+/// the poles. The bounding square exactly matches the click target.
+pub(crate) fn fill_disc(
     pixels: &mut [u32],
     stride: u32,
     buf_h: u32,
-    cx: i32,
-    cy: i32,
-    r: i32,
+    left: i32,
+    top: i32,
+    diameter: u32,
     color: u32,
 ) {
-    if r <= 0 {
-        return;
-    }
-    let r_sq = r * r;
-    let cr = (color >> 16) & 0xFF;
-    let cg = (color >> 8) & 0xFF;
-    let cb = color & 0xFF;
-    let ca = (color >> 24) & 0xFF;
-
-    for dy in -r..=r {
-        let y = cy + dy;
-        if y < 0 || y >= buf_h as i32 {
-            continue;
-        }
-        let inner_sq = r_sq - dy * dy;
-        let dx_max = isqrt(inner_sq);
-
-        // Fill solid interior row
-        if dx_max > 1 {
-            fill_rect(
-                pixels,
-                stride,
-                buf_h,
-                cx - dx_max + 1,
-                y,
-                (dx_max * 2 - 1) as u32,
-                1,
-                color,
-            );
-        }
-
-        // Alpha-blend edge pixels
-        for &dx in &[-dx_max - 1, -dx_max, dx_max, dx_max + 1] {
-            let px = cx + dx;
-            if px < 0 || px >= stride as i32 {
-                continue;
-            }
-            let dist_sq = dx * dx + dy * dy;
-            if dist_sq >= (r + 1) * (r + 1) || dist_sq <= (r - 1) * (r - 1) {
-                continue;
-            }
-            let alpha = 255 * (r_sq + r - dist_sq) / (2 * r);
-            if alpha <= 0 {
-                continue;
-            }
-            let a = (alpha.min(255) as u32 * ca / 255).min(255);
-            let aa_color = (a << 24) | (cr << 16) | (cg << 8) | cb;
-            let idx = (y as u32 * stride + px as u32) as usize;
-            if idx < pixels.len() {
-                if a >= 255 {
-                    pixels[idx] = aa_color;
-                } else {
-                    pixels[idx] = alpha_blend(aa_color, pixels[idx]);
-                }
+    let d = diameter as i32;
+    for y in 0..d {
+        let py = top + y;
+        if py < 0 || py >= buf_h as i32 { continue; }
+        for x in 0..d {
+            let px = left + x;
+            if px < 0 || px >= stride as i32 { continue; }
+            let n = arc::disc_samples(x, y, d);
+            let a = ((color >> 24) * n + 32) / 64;
+            if a == 0 { continue; }
+            if let Some(dst) = pixels.get_mut((py as u32 * stride + px as u32) as usize) {
+                *dst = alpha_blend((a << 24) | (color & 0x00ff_ffff), *dst);
             }
         }
     }

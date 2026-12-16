@@ -66,15 +66,15 @@ pub(crate) fn scale(val: u32) -> u32 {
 /// Scale an i32 pixel value by the current DPI factor (with rounding).
 #[inline(always)]
 pub(crate) fn scale_i32(val: i32) -> i32 {
-    (val * scale_factor() as i32 + 50) / 100
+    ((val as i64 * scale_factor() as i64 + val.signum() as i64 * 50) / 100) as i32
 }
 
 /// Reverse-scale a physical pixel value to logical pixels.
 #[inline(always)]
 #[allow(dead_code)]
 pub(crate) fn unscale(val: i32) -> i32 {
-    let s = scale_factor() as i32;
-    (val * 100 + s / 2) / s
+    let s = scale_factor() as i64;
+    ((val as i64 * 100 + val.signum() as i64 * (s / 2)) / s) as i32
 }
 
 /// Scale a font size from logical to physical pixels.

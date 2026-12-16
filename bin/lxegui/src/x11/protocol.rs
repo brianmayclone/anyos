@@ -7,12 +7,12 @@ use alloc::{
 };
 
 /// XIDs carry the base granted in SetupSuccess plus a client-local ID.
-/// Only queries and raster requests resolve a foreign drawable. In
-/// particular never treat a graphics context or an atom as a window.
+/// Only route requests whose first argument names the target window or
+/// drawable. Never treat a graphics context or an atom as a window.
 pub(super) const RESOURCE_MASK: u32 = 0x1f_ffff;
 
 pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
-    if request.len() < 8 || !matches!(request[0], 3 | 14 | 15 | 38 | 70 | 72 | 73) {
+    if request.len() < 8 || !matches!(request[0], 3 | 10 | 14 | 15 | 25 | 38 | 70 | 72 | 73) {
         return None;
     }
     let base = id(request, 4) & !RESOURCE_MASK;
@@ -50,6 +50,137 @@ pub(super) fn error(sequence: u16, code: u8, opcode: u8, value: u32) -> [u8; 32]
     packet[10] = opcode;
     packet
 }
+
+const ROOT: u32 = 1;
+const STRUCTURE_NOTIFY: u32 = 1 << 17;
+const SUBSTRUCTURE_NOTIFY: u32 = 1 << 19;
+const FOCUS_CHANGE: u32 = 1 << 21;
+
+/// MapState distinguishes mapped children of an unmapped parent from
+/// genuinely unmapped windows. LXE supports the top level and its children.
+pub(super) fn map_state(tree: &super::drawable::Drawables, xid: u32) -> u8 {
+    match tree.get(xid) {
+        Ok(s) if s.mapped && s.parent != 0 => {
+            if xid == tree.top
+                || (s.parent == tree.top && tree.get(tree.top).is_ok_and(|t| t.mapped))
+            {
+                2
+            } else {
+                1
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Unmapping preserves the drawable and the children's map bits. The
+/// caller removes the native surface only when the top level changes.
+pub(super) fn unmap(
+    tree: &mut super::drawable::Drawables,
+    focus: &mut Option<(u32, u8)>,
+    xid: u32,
+    root_events: u32,
+    sequence: u16,
+) -> core::result::Result<Option<Vec<[u8; 32]>>, u8> {
+    if xid == ROOT {
+        return Ok(None);
+    }
+    let s = tree.get_mut(xid).map_err(|_| 3u8)?;
+    if s.parent == 0 {
+        return Err(3); // BadWindow
+    }
+    if !s.mapped {
+        return Ok(None);
+    }
+    s.mapped = false;
+    let parent = s.parent;
+    let selected = |id| {
+        if id == ROOT {
+            root_events
+        } else {
+            tree.get(id).map_or(0, |w| w.events)
+        }
+    };
+    let mut events = Vec::new();
+    for (target, mask) in [(xid, STRUCTURE_NOTIFY), (parent, SUBSTRUCTURE_NOTIFY)] {
+        if selected(target) & mask != 0 {
+            let mut event = [0; 32];
+            event[0] = 18; // UnmapNotify, from_configure = False
+            put16(&mut event, 2, sequence);
+            put32(&mut event, 4, target);
+            put32(&mut event, 8, xid);
+            events.push(event);
+        }
+    }
+    if let Some((old, revert)) = *focus {
+        if old == xid || tree.get(old).is_ok_and(|w| w.parent == xid) {
+            let next = match revert {
+                0 => 0, // None
+                2 if map_state(tree, parent) == 2 => parent,
+                _ => ROOT,
+            };
+            *focus = Some((next, 0));
+            for (target, kind) in [(old, 10), (next, 9)] {
+                if selected(target) & FOCUS_CHANGE != 0 {
+                    let mut event = [0; 32];
+                    event[0] = kind;
+                    event[1] = 3; // NotifyNonlinear
+                    put16(&mut event, 2, sequence);
+                    put32(&mut event, 4, target);
+                    events.push(event);
+                }
+            }
+        }
+    }
+    Ok(Some(events))
+}
+
+/// SendEvent delivers one synthetic core event to the selected window
+/// owner. Sequence numbers belong to the receiving X connection. KeymapNotify
+/// has 31 key-state bytes instead of a sequence field.
+pub(super) fn send_event(
+    request: &[u8],
+    mut target: u32,
+    sequence: u16,
+    window: impl Fn(u32) -> Option<(u32, u32, u32)>,
+) -> core::result::Result<Option<[u8; 32]>, (u8, u32)> {
+    if request.len() != 44 {
+        return Err((16, 0)); // BadLength
+    }
+    if request[1] > 1 {
+        return Err((2, request[1] as u32));
+    }
+    let mut mask = id(request, 8);
+    if mask & !0x01ff_ffff != 0 {
+        return Err((2, mask));
+    }
+    let kind = request[12] & 0x7f;
+    if !(2..=34).contains(&kind) {
+        return Err((2, kind as u32));
+    }
+    if kind == 33 && !matches!(request[13], 8 | 16 | 32) {
+        return Err((2, request[13] as u32));
+    }
+    while target != 0 {
+        let (parent, selected, blocked) = window(target).ok_or((3, target))?;
+        if (mask == 0 && target != ROOT) || selected & mask != 0 {
+            let mut event = [0; 32];
+            event.copy_from_slice(&request[12..]);
+            event[0] |= 0x80;
+            if kind != 11 {
+                put16(&mut event, 2, sequence);
+            }
+            return Ok(Some(event));
+        }
+        mask &= !blocked;
+        if request[1] == 0 || mask == 0 {
+            break;
+        }
+        target = parent;
+    }
+    Ok(None)
+}
+
 // Predefined protocol IDs. Index zero is None.
 const PREDEFINED: &[&[u8]] = &[
     b"",
@@ -139,15 +270,73 @@ struct Property {
     bytes: Vec<u8>,
 }
 
+/// Effective screen dimensions for Xlib clients that infer the X server's
+/// resolution from DisplayWidthMM instead of consulting the Xft resources.
+pub(super) fn screen_mm(pixels: u32, dpi: u32) -> u32 {
+    ((pixels * 254 + dpi * 5) / (dpi * 10)).max(1)
+}
+
 #[derive(Default)]
 pub(super) struct State {
     atoms: Vec<Vec<u8>>,
     cursor_fonts: BTreeSet<u32>,
     glyph_cursors: BTreeSet<u32>,
     properties: BTreeMap<(u32, u32), Property>,
+    settings_serial: u32,
 }
 
 impl State {
+    fn intern(&mut self, name: &[u8]) -> u32 {
+        self.atom(name).unwrap_or_else(|| {
+            let next = (PREDEFINED.len() + self.atoms.len()) as u32;
+            self.atoms.push(name.to_vec());
+            next
+        })
+    }
+
+    /// Xlib/Xft use the root resource database. GTK also looks for an
+    /// XSETTINGS manager, hosted here on the permanent root window.
+    pub(super) fn set_dpi(&mut self, dpi: u32) {
+        self.properties.insert(
+            (1, 23), // XA_RESOURCE_MANAGER
+            Property {
+                kind: 31, // XA_STRING
+                format: 8,
+                bytes: alloc::format!("Xft.dpi:\t{dpi}\n").into_bytes(),
+            },
+        );
+        self.intern(b"_XSETTINGS_S0");
+        let atom = self.intern(b"_XSETTINGS_SETTINGS");
+        self.settings_serial = self.settings_serial.wrapping_add(1);
+        let serial = self.settings_serial.to_le_bytes();
+        let mut bytes = vec![0; 4]; // LSBFirst + padding
+        bytes.extend(serial);
+        bytes.extend(3u32.to_le_bytes());
+        // GDK consumes UnscaledDPI before applying its integer window
+        // scale. Keep the fractional remainder in the font resolution.
+        let scale = (dpi / 96).max(1);
+        for (name, value) in [
+            (b"Xft/DPI".as_slice(), dpi * 1024),
+            (b"Gdk/WindowScalingFactor", scale),
+            (b"Gdk/UnscaledDPI", dpi * 1024 / scale),
+        ] {
+            bytes.extend([0, 0]); // integer + pad
+            bytes.extend((name.len() as u16).to_le_bytes());
+            bytes.extend_from_slice(name);
+            bytes.resize((bytes.len() + 3) & !3, 0);
+            bytes.extend(serial);
+            bytes.extend(value.to_le_bytes());
+        }
+        self.properties.insert(
+            (1, atom),
+            Property { kind: atom, format: 8, bytes },
+        );
+    }
+
+    pub(super) fn settings_selection(&self, atom: u32) -> bool {
+        self.name(atom) == Some(b"_XSETTINGS_S0")
+    }
+
     /// Each LXE display covers the primary monitor and exposes one desktop.
     /// Populate EWMH before the first request (including only-if-exists
     /// atom queries). Use stable atom IDs when the desktop insets change.
@@ -162,11 +351,7 @@ impl State {
             [0, 0, w, h]
         };
         let mut set = |name: &[u8], kind, values: &[u32]| {
-            let atom = self.atom(name).unwrap_or_else(|| {
-                let next = (PREDEFINED.len() + self.atoms.len()) as u32;
-                self.atoms.push(name.to_vec());
-                next
-            });
+            let atom = self.intern(name);
             self.properties.insert(
                 (1, atom),
                 Property {
@@ -187,7 +372,7 @@ impl State {
         set(b"_NET_SUPPORTED", ATOM, &supported);
     }
 
-    fn atom(&self, name: &[u8]) -> Option<u32> {
+    pub(super) fn atom(&self, name: &[u8]) -> Option<u32> {
         PREDEFINED
             .iter()
             .copied()

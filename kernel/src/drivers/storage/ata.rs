@@ -235,11 +235,14 @@ pub fn read_sectors(lba: u32, count: u8, buf: &mut [u8]) -> bool {
             }
 
             let offset = sector * 512;
-            for i in (0..512).step_by(2) {
-                let word = inw(ATA_DATA);
-                buf[offset + i] = word as u8;
-                buf[offset + i + 1] = (word >> 8) as u8;
-            }
+            // One PIO transfer per DRQ, including on virtual controllers.
+            core::arch::asm!(
+                "rep insw",
+                in("dx") ATA_DATA,
+                inout("rdi") buf.as_mut_ptr().add(offset) => _,
+                inout("rcx") 256usize => _,
+                options(nostack, preserves_flags)
+            );
 
             // Reading the Status register (0x1F7) after the data clears the
             // interrupt condition inside the device, allowing it to assert DRQ
@@ -283,18 +286,26 @@ pub fn write_sectors(lba: u32, count: u8, buf: &[u8]) -> bool {
             }
 
             let offset = sector * 512;
-            for i in (0..512).step_by(2) {
-                let word = (buf[offset + i + 1] as u16) << 8 | buf[offset + i] as u16;
-                crate::arch::x86::port::outw(ATA_DATA, word);
-            }
+            core::arch::asm!(
+                "rep outsw",
+                in("dx") ATA_DATA,
+                inout("rsi") buf.as_ptr().add(offset) => _,
+                inout("rcx") 256usize => _,
+                options(nostack, preserves_flags, readonly)
+            );
 
             let _ = inb(ATA_STATUS);
         }
 
-        // Flush cache
+        // Wait for the final sector to complete before issuing FLUSH CACHE.
+        if !wait_bsy() || inb(ATA_STATUS) & STATUS_ERR != 0 {
+            return false;
+        }
         outb(ATA_COMMAND, 0xE7);
         ata_delay_400ns();
-        let _ = wait_bsy();
+        if !wait_bsy() || inb(ATA_STATUS) & STATUS_ERR != 0 {
+            return false;
+        }
     }
 
     true

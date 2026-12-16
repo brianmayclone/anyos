@@ -55,6 +55,7 @@ const MAX_PACKETS: usize = 512;
 struct AnonPipe {
     id: u32,
     buffer: VecDeque<u8>,
+    capacity: usize,
     // Edge-triggered clients can drain and refill a queue between polls.
     // Observe these generations under the buffer lock along with readiness.
     reads: u32,
@@ -84,23 +85,29 @@ static PIPES: Spinlock<[Option<AnonPipe>; MAX_PIPES]> = Spinlock::new([const { N
 
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
 pub fn create() -> u32 {
-    allocate(false, false)
+    allocate(false, false, PIPE_BUF_SIZE)
 }
 
 /// Unix stream sockets accept short writes, whereas pipes must preserve
 /// atomic writes of up to PIPE_BUF_SIZE and seqpacket preserves boundaries.
 pub(crate) fn create_socket(packet: bool) -> u32 {
-    allocate(packet, !packet)
+    allocate(packet, !packet, PIPE_BUF_SIZE)
 }
 
-fn allocate(packet: bool, stream: bool) -> u32 {
+/// A display server can send an entire row burst without a wakeup per
+/// page. Keep stream-rights byte offsets representable as u16.
+pub(crate) fn create_service_stream() -> u32 {
+    allocate(false, true, 60 * 1024)
+}
+
+fn allocate(packet: bool, stream: bool, capacity: usize) -> u32 {
     // Allocate before taking PIPES. A failed reservation releases the
     // other buffers and follows the same error path as a full table.
     let mut buffer = VecDeque::new();
     let mut packets = VecDeque::new();
     let mut readers = Vec::new();
     let mut writers = Vec::new();
-    if buffer.try_reserve_exact(PIPE_BUF_SIZE).is_err()
+    if buffer.try_reserve_exact(capacity).is_err()
         || (packet && packets.try_reserve_exact(MAX_PACKETS).is_err())
         || readers.try_reserve_exact(MAX_BLOCKED).is_err()
         || writers.try_reserve_exact(MAX_BLOCKED).is_err()
@@ -121,6 +128,7 @@ fn allocate(packet: bool, stream: bool) -> u32 {
             *slot = Some(AnonPipe {
                 id,
                 buffer,
+                capacity,
                 reads: 0,
                 writes: 0,
                 stream,
@@ -437,7 +445,7 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
             }
 
             // Write as much as we can fit — batch extend instead of byte-by-byte
-            let space = PIPE_BUF_SIZE.saturating_sub(pipe.buffer.len());
+            let space = pipe.capacity.saturating_sub(pipe.buffer.len());
             let room = if let Some(packets) = &pipe.packets {
                 if data.len() > PIPE_BUF_SIZE { return u32::MAX; }
                 packets.len() < MAX_PACKETS && data.len() <= space
@@ -554,7 +562,7 @@ pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
 /// Space available, broken pipe, read generation.
 pub(crate) fn write_status(pipe_id: u32) -> (bool, bool, u32) {
     find_pipe(&mut PIPES.lock(), pipe_id).map_or((false, true, 0), |pipe| {
-        let room = pipe.buffer.len() < PIPE_BUF_SIZE
+        let room = pipe.buffer.len() < pipe.capacity
             && pipe.packets.as_ref().is_none_or(|q| q.len() < MAX_PACKETS);
         (room, pipe.read_refs == 0, pipe.reads)
     })

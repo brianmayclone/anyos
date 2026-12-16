@@ -638,8 +638,18 @@ fn on_click(&self, f: impl FnMut(&ClickEvent) + 'static)
 
 Pixel drawing surface with full drawing primitives.
 
+By default the pixel buffer follows the widget's logical size. Use
+`set_pixel_size` to supply a device-resolution buffer while keeping layout
+and pointer events in logical units. At 150% a 320×160 widget can display
+a 480×240 buffer with a direct pixel copy. Recalculate the backing size
+after a scale change with `libanyui_client::dpi::scale_size` or `dpi::span`
+for adjoining tiles. Always reacquire raw pointers after resizing.
+Passing (0, 0) restores automatic sizing. Invalid sizes, allocation
+failure or an older runtime return false and leave the old buffer intact.
+
 ```rust
 Canvas::new(w: u32, h: u32) -> Self
+fn set_pixel_size(&self, w: u32, h: u32) -> bool
 
 // Drawing primitives
 fn set_pixel(&self, x: i32, y: i32, color: u32)

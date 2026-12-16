@@ -15,9 +15,25 @@ package extraction, execution after reboot and tools including Node.js,
 gh and Rust. The [X11 tests](../../tests/compat/linux_gui.md) exercise
 desktop applications. Chrome 159 passed local navigation, keyboard, canvas
 and scrolling checks on one and four virtual CPUs. Mesa llvmpipe
-passed the direct GLX pixel tests. A separate [indirect GLX path](glx.md)
-renders colored triangles through the anyOS driver. Chrome WebGL is
-blocked on llvmpipe. The Chrome tests use local pages only.
+passed the direct GLX pixel tests. [GLX on LXE](glx.md) also supports
+experimental indirect rendering and direct Mesa virpipe through the
+anyOS driver. Chrome blocked WebGL on llvmpipe. With `lxe chrome --virgl`
+it passed a WebGL 2 shader and pixel readback test on a shared RTX 5090.
+The Chrome tests use local pages only. Linux sandbox support is incomplete.
+
+### Desktop scaling
+
+`lxe gui` exposes the primary display in physical X11 pixels. Setup dimensions
+in millimetres describe the selected effective DPI. The root window supplies
+`RESOURCE_MANAGER` with `Xft.dpi`, XSETTINGS with `Xft/DPI` and the GDK integer
+window factor and unscaled font resolution. The EWMH work area accounts for
+desktop insets. X11 drawables use a device-pixel canvas with a logical AnyUI
+window around it. The bridge converts pointer coordinates back to X11 units.
+
+On desktop changes, clients selecting PropertyChangeMask receive updates for
+changed root properties. Applications that cache the initial geometry or ignore
+Xft and XSETTINGS may require a restart or their own scale setting. There is
+no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.md#dpi).
 
 ## Documents
 

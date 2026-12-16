@@ -77,12 +77,9 @@ pub fn scale_bounds(
     ctrl_h: u32,
 ) -> ScaledBounds {
     let s = crate::theme::scale_factor();
-    ScaledBounds {
-        x: ((parent_abs_x + ctrl_x) * s as i32 + 50) / 100,
-        y: ((parent_abs_y + ctrl_y) * s as i32 + 50) / 100,
-        w: (ctrl_w * s + 50) / 100,
-        h: (ctrl_h * s + 50) / 100,
-    }
+    let (x, w) = crate::dpi::span(parent_abs_x.saturating_add(ctrl_x), ctrl_w, s);
+    let (y, h) = crate::dpi::span(parent_abs_y.saturating_add(ctrl_y), ctrl_h, s);
+    ScaledBounds { x, y, w, h }
 }
 
 /// Scale a font size from logical to physical pixels for libfont calls.

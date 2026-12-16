@@ -3,23 +3,38 @@
 //! Optimised for the dock's hot path: clear → shadow → pill → scaled icons.
 
 use alloc::vec;
+use libanyui_client::{dpi, Canvas, theme};
 use alloc::vec::Vec;
 
 use crate::theme::COLOR_TRANSPARENT;
 use crate::types::Icon;
+use crate::raster::{alpha_blend, coverage};
 
 pub struct Framebuffer {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u32>,
+    scale: u32,
+    stride: u32,
+    rows: u32,
 }
 
 impl Framebuffer {
-    pub fn new(width: u32, height: u32) -> Self {
+    /// Keep hit testing logical but rasterize at display resolution, including
+    /// on fractional scales. Older UI libraries use a logical canvas.
+    pub fn new(canvas: &Canvas, width: u32, height: u32) -> Self {
+        let mut scale = theme::get_scale_factor();
+        let stride = dpi::scale_size(width, scale);
+        let rows = dpi::scale_size(height, scale);
+        if !canvas.set_pixel_size(stride, rows) {
+            canvas.set_pixel_size(0, 0);
+            scale = 100;
+        }
+        let stride = dpi::scale_size(width, scale);
+        let rows = dpi::scale_size(height, scale);
         Framebuffer {
-            width,
-            height,
-            pixels: vec![COLOR_TRANSPARENT; (width as usize).saturating_mul(height as usize)],
+            width, height, stride, rows, scale,
+            pixels: vec![COLOR_TRANSPARENT; (stride * rows) as usize],
         }
     }
 
@@ -31,13 +46,30 @@ impl Framebuffer {
         }
     }
 
-    /// Fill a rectangle, clipping once then iterating without per-pixel bounds checks.
-    pub fn fill_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: u32) {
+    /// One logical pixel along the inside edge. Derive the fade from this
+    /// frame's actual width, so it remains centred throughout magnification.
+    pub fn highlight(&mut self, x: i32, y: i32, length: u32, horizontal: bool, colour: u32) {
+        let (w, h) = if horizontal { (length, 1) } else { (1, length) };
+        let (x, w) = dpi::span(x, w, self.scale);
+        let (y, h) = dpi::span(y, h, self.scale);
+        let length = if horizontal { w } else { h };
+        let fade = dpi::scale_size(72, self.scale);
+        for i in 0..length {
+            let pixel = crate::raster::highlight_at(i, length, fade, colour);
+            if horizontal {
+                self.fill_pixels(x + i as i32, y, 1, h, pixel);
+            } else {
+                self.fill_pixels(x, y + i as i32, w, 1, pixel);
+            }
+        }
+    }
+
+    fn fill_pixels(&mut self, x: i32, y: i32, w: u32, h: u32, color: u32) {
         let a = (color >> 24) & 0xFF;
         if a == 0 { return; }
 
-        let fb_w = self.width as i32;
-        let fb_h = self.height as i32;
+        let fb_w = self.stride as i32;
+        let fb_h = self.rows as i32;
 
         // Clip to framebuffer
         let x0 = x.max(0) as usize;
@@ -46,7 +78,7 @@ impl Framebuffer {
         let y1 = y.saturating_add(h as i32).clamp(0, fb_h) as usize;
         if x0 >= x1 || y0 >= y1 { return; }
 
-        let stride = self.width as usize;
+        let stride = self.stride as usize;
 
         if a >= 255 {
             // Opaque — fill rows directly (compiler can vectorise)
@@ -68,165 +100,62 @@ impl Framebuffer {
 
     /// Fill a rounded rectangle.
     pub fn fill_rounded_rect(&mut self, x: i32, y: i32, w: u32, h: u32, r: i32, color: u32) {
+        let (x, w) = dpi::span(x, w, self.scale);
+        let (y, h) = dpi::span(y, h, self.scale);
+        let r = dpi::edge(r, self.scale).min((w.min(h) / 2) as i32);
         let ru = r as u32;
         if ru == 0 || w < ru * 2 || h < ru * 2 {
-            self.fill_rect(x, y, w, h, color);
+            self.fill_pixels(x, y, w, h, color);
             return;
         }
         // Centre body
         if h > ru * 2 {
-            self.fill_rect(x, y + r, w, h - ru * 2, color);
+            self.fill_pixels(x, y + r, w, h - ru * 2, color);
         }
         // Top/bottom strips between corners
         if w > ru * 2 {
-            self.fill_rect(x + r, y, w - ru * 2, ru, color);
-            self.fill_rect(x + r, y + h as i32 - r, w - ru * 2, ru, color);
+            self.fill_pixels(x + r, y, w - ru * 2, ru, color);
+            self.fill_pixels(x + r, y + h as i32 - r, w - ru * 2, ru, color);
         }
-        // Corner arcs
-        let r2x4 = (2 * r) * (2 * r);
-        for dy in 0..ru {
-            let cy = 2 * dy as i32 + 1 - 2 * r;
-            let cy2 = cy * cy;
-            let mut fill_start = ru;
-            for dx in 0..ru {
-                let cx = 2 * dx as i32 + 1 - 2 * r;
-                if cx * cx + cy2 <= r2x4 {
-                    fill_start = dx;
-                    break;
+        // Blend partial edge pixels symmetrically. Solid runs stay contiguous.
+        for dy in 0..r {
+            let top = y + dy;
+            let bottom = y + h as i32 - 1 - dy;
+            for dx in 0..r {
+                let c = coverage(dx, dy, r);
+                if c == 0 { continue; }
+                let right = x + w as i32 - 1 - dx;
+                let width = if c == 64 { (r - dx) as u32 } else { 1 };
+                let edge = (color & 0xFFFFFF) | ((((color >> 24) * c + 32) / 64) << 24);
+                for yy in [top, bottom] {
+                    self.fill_pixels(x + dx, yy, width, 1, edge);
+                    self.fill_pixels(right + 1 - width as i32, yy, width, 1, edge);
                 }
-            }
-            let fill_width = ru - fill_start;
-            if fill_width > 0 {
-                let fs = fill_start as i32;
-                self.fill_rect(x + fs, y + dy as i32, fill_width, 1, color);
-                self.fill_rect(x + (w - ru) as i32, y + dy as i32, fill_width, 1, color);
-                self.fill_rect(x + fs, y + (h as i32 - 1 - dy as i32), fill_width, 1, color);
-                self.fill_rect(x + (w - ru) as i32, y + (h as i32 - 1 - dy as i32), fill_width, 1, color);
+                if c == 64 { break; }
             }
         }
     }
 
-    /// Fill a small circle (for running indicator dots).
-    pub fn fill_circle(&mut self, cx: i32, cy: i32, r: i32, color: u32) {
-        let r2 = r * r;
-        for dy in -r..=r {
-            let py = cy + dy;
-            if py < 0 || py >= self.height as i32 { continue; }
-            let dy2 = dy * dy;
-            for dx in -r..=r {
-                if dx * dx + dy2 <= r2 {
-                    let px = cx + dx;
-                    if px >= 0 && px < self.width as i32 {
-                        self.pixels[(py as u32 * self.width + px as u32) as usize] = color;
-                    }
-                }
-            }
-        }
-    }
-
-    /// Blit an icon at 1:1 scale with fast path for fully in-bounds icons.
-    pub fn blit_icon(&mut self, icon: &Icon, dst_x: i32, dst_y: i32) {
-        let iw = icon.width as usize;
-        let ih = icon.height as usize;
-        let stride = self.width as usize;
-
-        // Fast path: entirely within framebuffer
-        if dst_x >= 0 && dst_y >= 0
-            && (dst_x as usize + iw) <= self.width as usize
-            && (dst_y as usize + ih) <= self.height as usize
-        {
-            let dx = dst_x as usize;
-            let dy = dst_y as usize;
-            for row in 0..ih {
-                let dst_row = (dy + row) * stride + dx;
-                let src_row = row * iw;
-                for col in 0..iw {
-                    let src_pixel = icon.pixels[src_row + col];
-                    let a = (src_pixel >> 24) & 0xFF;
-                    if a == 0 { continue; }
-                    if a >= 255 {
-                        self.pixels[dst_row + col] = src_pixel;
-                    } else {
-                        self.pixels[dst_row + col] = alpha_blend(src_pixel, self.pixels[dst_row + col]);
-                    }
-                }
-            }
-            return;
-        }
-
-        // Clipped path
-        for row in 0..icon.height as i32 {
-            let py = dst_y + row;
-            if py < 0 || py >= self.height as i32 { continue; }
-            for col in 0..icon.width as i32 {
-                let px = dst_x + col;
-                if px < 0 || px >= self.width as i32 { continue; }
-                let src_pixel = icon.pixels[(row as u32 * icon.width + col as u32) as usize];
-                let a = (src_pixel >> 24) & 0xFF;
-                if a == 0 { continue; }
-                let dst_idx = (py as u32 * self.width + px as u32) as usize;
-                if a >= 255 {
-                    self.pixels[dst_idx] = src_pixel;
-                } else {
-                    self.pixels[dst_idx] = alpha_blend(src_pixel, self.pixels[dst_idx]);
-                }
-            }
-        }
-    }
-
-    /// Blit a scaled icon (nearest-neighbour) with fast path for in-bounds rendering.
-    pub fn blit_icon_scaled(&mut self, icon: &Icon, dst_x: i32, dst_y: i32, dst_w: u32, dst_h: u32) {
-        let src_w = icon.width;
-        let src_h = icon.height;
-        if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 { return; }
-
-        let stride = self.width as usize;
-        let src_stride = src_w as usize;
-
-        // Fast path: entirely within framebuffer (no per-pixel bounds checks)
-        if dst_x >= 0 && dst_y >= 0
-            && (dst_x as u32 + dst_w) <= self.width
-            && (dst_y as u32 + dst_h) <= self.height
-        {
-            let dx = dst_x as usize;
-            let dy = dst_y as usize;
-            for y in 0..dst_h as usize {
-                let sy = y * src_h as usize / dst_h as usize;
-                let dst_row = (dy + y) * stride + dx;
-                let src_row = sy * src_stride;
-                for x in 0..dst_w as usize {
-                    let sx = x * src_w as usize / dst_w as usize;
-                    let src_pixel = icon.pixels[src_row + sx];
-                    let a = (src_pixel >> 24) & 0xFF;
-                    if a == 0 { continue; }
-                    if a >= 255 {
-                        self.pixels[dst_row + x] = src_pixel;
-                    } else {
-                        self.pixels[dst_row + x] = alpha_blend(src_pixel, self.pixels[dst_row + x]);
-                    }
-                }
-            }
-            return;
-        }
-
-        // Clipped path
-        for dy in 0..dst_h as i32 {
-            let py = dst_y + dy;
-            if py < 0 || py >= self.height as i32 { continue; }
-            let sy = (dy as u32 * src_h / dst_h) as usize;
-            for dx in 0..dst_w as i32 {
-                let px = dst_x + dx;
-                if px < 0 || px >= self.width as i32 { continue; }
-                let sx = (dx as u32 * src_w / dst_w) as usize;
-                let src_pixel = icon.pixels[sy * src_stride + sx];
-                let a = (src_pixel >> 24) & 0xFF;
-                if a == 0 { continue; }
-                let dst_idx = (py as u32 * self.width + px as u32) as usize;
-                if a >= 255 {
-                    self.pixels[dst_idx] = src_pixel;
-                } else {
-                    self.pixels[dst_idx] = alpha_blend(src_pixel, self.pixels[dst_idx]);
-                }
+    /// Render clipped and scaled icons from the cached physical-resolution source.
+    pub fn blit_icon(&mut self, icon: &Icon, x: i32, y: i32, size: u32, ghost: bool) {
+        let (x, w) = dpi::span(x, size, self.scale);
+        let (y, h) = dpi::span(y, size, self.scale);
+        if icon.width == 0 || icon.height == 0 || w == 0 || h == 0 { return; }
+        let x0 = (-x).max(0) as u32;
+        let x1 = w.min((self.stride as i32 - x).max(0) as u32);
+        let y0 = (-y).max(0) as u32;
+        let y1 = h.min((self.rows as i32 - y).max(0) as u32);
+        let sx = (icon.width << 16) / w;
+        let sy = (icon.height << 16) / h;
+        for dy in y0..y1 {
+            let from = ((dy * sy + sy / 2) >> 16) * icon.width;
+            let to = (y + dy as i32) as u32 * self.stride;
+            for dx in x0..x1 {
+                let col = (dx * sx + sx / 2) >> 16;
+                let mut pixel = icon.pixels[(from + col) as usize];
+                if ghost { pixel = (pixel & 0xFFFFFF) | ((pixel >> 25) << 24); }
+                let dest = &mut self.pixels[(to + (x + dx as i32) as u32) as usize];
+                *dest = alpha_blend(pixel, *dest);
             }
         }
     }
@@ -234,26 +163,8 @@ impl Framebuffer {
     /// Render text into the framebuffer via the system font renderer.
     pub fn draw_text(&mut self, x: i32, y: i32, text: &str, color: u32) {
         anyos_std::ui::window::font_render_buf(
-            crate::theme::FONT_ID, crate::theme::FONT_SIZE,
-            &mut self.pixels, self.width, self.height, x, y, color, text,
+            crate::theme::FONT_ID, dpi::scale_size(crate::theme::FONT_SIZE as u32, self.scale) as u16,
+            &mut self.pixels, self.stride, self.rows, dpi::edge(x, self.scale), dpi::edge(y, self.scale), color, text,
         );
     }
-}
-
-/// Alpha-blend src over dst (ARGB format).
-#[inline(always)]
-pub fn alpha_blend(src: u32, dst: u32) -> u32 {
-    let sa = (src >> 24) & 0xFF;
-    let sr = (src >> 16) & 0xFF;
-    let sg = (src >> 8) & 0xFF;
-    let sb = src & 0xFF;
-    let dr = (dst >> 16) & 0xFF;
-    let dg = (dst >> 8) & 0xFF;
-    let db = dst & 0xFF;
-    let inv = 255 - sa;
-    let or = (sr * sa + dr * inv) / 255;
-    let og = (sg * sa + dg * inv) / 255;
-    let ob = (sb * sa + db * inv) / 255;
-    let oa = sa + ((dst >> 24) & 0xFF) * inv / 255;
-    (oa << 24) | (or << 16) | (og << 8) | ob
 }

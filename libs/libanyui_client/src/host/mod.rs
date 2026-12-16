@@ -491,6 +491,8 @@ impl Window {
 pub const WIN_FLAG_BORDERLESS: u32 = 0x01;
 pub const WIN_FLAG_NOT_RESIZABLE: u32 = 0x02;
 pub const WIN_FLAG_ALPHA_HIT_TEST: u32 = 0x800;
+/// Leave keyboard focus on the active window until the user clicks this one.
+pub const WIN_FLAG_NO_ACTIVATE: u32 = 0x1000;
 
 // ── TextField ────────────────────────────────────────────────────────────────
 

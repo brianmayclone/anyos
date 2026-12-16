@@ -11,6 +11,7 @@ pub const ICON_SIZE: u32 = 20;
 /// Metadata for an installed application bundle.
 pub struct AppEntry {
     pub name: String,
+    pub keywords: String,
     pub path: String,
     /// Decoded ARGB8888 icon pixels (ICON_SIZE x ICON_SIZE), or empty if missing.
     pub icon: Vec<u32>,
@@ -21,11 +22,12 @@ pub fn scan_apps() -> Vec<AppEntry> {
     let mut apps = Vec::new();
     for path in icons::collect_app_bundles() {
         let folder_name = path.rsplit('/').next().unwrap_or(path.as_str());
-        let display_name = read_app_name(&path, folder_name);
+        let (display_name, keywords) = read_app_info(&path, folder_name);
         let icon = load_icon(&path);
 
         apps.push(AppEntry {
             name: display_name,
+            keywords,
             path,
             icon,
         });
@@ -45,32 +47,31 @@ pub fn scan_apps() -> Vec<AppEntry> {
     apps
 }
 
-/// Reads the display name from `Info.conf` inside a bundle, falling back to
-/// the folder name (minus `.app` suffix).
-fn read_app_name(bundle_path: &str, folder_name: &str) -> String {
+/// Read the display name and optional comma-separated search terms.
+fn read_app_info(bundle_path: &str, folder_name: &str) -> (String, String) {
+    let mut name = String::from(folder_name.strip_suffix(".app").unwrap_or(folder_name));
+    let mut keywords = String::new();
     let mut conf = String::from(bundle_path);
     conf.push_str("/Info.conf");
     let fd = anyos_std::fs::open(&conf, 0);
     if fd != u32::MAX {
-        let mut fbuf = [0u8; 512];
+        let mut fbuf = [0u8; 1024];
         let n = anyos_std::fs::read(fd, &mut fbuf);
         anyos_std::fs::close(fd);
-        if n > 0 && n != u32::MAX {
-            if let Ok(text) = core::str::from_utf8(&fbuf[..n as usize]) {
-                for line in text.split('\n') {
-                    let line = line.trim();
-                    if let Some(rest) = line.strip_prefix("name=") {
-                        let rest = rest.trim();
-                        if !rest.is_empty() {
-                            return String::from(rest);
-                        }
-                    }
+        if let Some(data) = fbuf.get(..n as usize) {
+            for line in data.split(|&b| b == b'\n') {
+                let Ok(text) = core::str::from_utf8(line) else { continue };
+                let Some((key, value)) = text.trim().split_once('=') else { continue };
+                let value = value.trim();
+                match key {
+                    "name" if !value.is_empty() => name = String::from(value),
+                    "keywords" => keywords = String::from(value),
+                    _ => {}
                 }
             }
         }
     }
-    let base = &folder_name[..folder_name.len().saturating_sub(4)];
-    String::from(base)
+    (name, keywords)
 }
 
 /// Load and decode the Icon.ico from an app bundle at ICON_SIZE.

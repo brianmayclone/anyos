@@ -254,7 +254,8 @@ fn decode_icon_at_size(data: &[u8], target_size: u32) -> Option<Icon> {
 /// Load and decode an ICO icon at the given target size.
 pub fn load_ico_icon(path: &str, target_size: u32) -> Option<Icon> {
     let data = read_icon_file(path)?;
-    decode_icon_at_size(&data, target_size)
+    let scale = libanyui_client::theme::get_scale_factor();
+    decode_icon_at_size(&data, libanyui_client::dpi::scale_size(target_size, scale))
 }
 
 /// Load icons for all dock items at base icon_size.

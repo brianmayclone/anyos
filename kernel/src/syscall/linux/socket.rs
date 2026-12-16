@@ -403,7 +403,7 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             }
             0
         }
-        LinuxSocketKind::UnixStream => unix::bind(socket_id, addr_ptr, addr_len),
+        LinuxSocketKind::UnixStream => unix::bind(socket_id, addr_ptr, addr_len, None),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
 }
@@ -1915,4 +1915,44 @@ fn socket_send_iov(fd: u32, name: u64, namelen: u64, iov: u64, iovlen: u64, flag
     } else {
         total
     }
+}
+
+/// Native endpoints for local LXE services. Reuse Linux path translation,
+/// ownership checks, descriptor lifetime and bounded nonblocking streams.
+/// Returns a descriptor/byte count or a negative Linux errno.
+pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
+    if op == 0 {
+        let new = linux_socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (new as i64) < 0 { return new as u32; }
+        let bound = match fd_socket_id(new as u32) {
+            Ok(id) => unix::bind(id, ptr, len, Some(crate::task::scheduler::current_tid())),
+            Err(err) => linux_err(err),
+        };
+        let rc = if bound == 0 { linux_listen(new as u32, 1) } else { bound };
+        if rc != 0 {
+            handlers::sys_close(new as u32);
+            return rc as u32;
+        }
+        return new as u32;
+    }
+    let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };
+    let Some(entry) = socket_entry(id) else { return linux_err(EBADF) as u32; };
+    let result = match (op, entry.state) {
+        (1, LinuxSocketState::UnixBound { token }) if fd_nonblock(fd) => {
+            let client = unix::accept(fd, token, 0, 0);
+            if client as i64 >= 0 {
+                crate::task::scheduler::current_fd_set_cloexec(client as u32, true);
+            }
+            client
+        }
+        (2, LinuxSocketState::UnixPair { rx, packet: false, .. }) => {
+            // Avoid allocating a scratch page on every idle poll.
+            let (ready, closed, _) = anon_pipe::read_status(rx);
+            if !ready && !closed && len != 0 { linux_err(EAGAIN) }
+            else { pair_read(rx, ptr, len, true) }
+        }
+        (3, LinuxSocketState::UnixPair { tx, packet: false, .. }) => pair_write(tx, false, ptr, len, true),
+        _ => linux_err(EINVAL),
+    };
+    result as u32
 }

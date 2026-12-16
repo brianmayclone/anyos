@@ -19,6 +19,7 @@ const VBE_DISPI_INDEX_ENABLE: u16 = 0x04;
 const VBE_DISPI_INDEX_VIRT_WIDTH: u16 = 0x06;
 const VBE_DISPI_INDEX_VIRT_HEIGHT: u16 = 0x07;
 const VBE_DISPI_INDEX_Y_OFFSET: u16 = 0x09;
+const VBE_DISPI_INDEX_VIDEO_MEMORY_64K: u16 = 0x0A;
 
 // DISPI enable flags
 const VBE_DISPI_ENABLED: u16 = 0x01;
@@ -42,6 +43,8 @@ fn dispi_read(index: u16) -> u16 {
 /// Bochs VGA GPU driver state, tracking framebuffer address and double-buffer page.
 pub struct BochsVgaGpu {
     fb_phys: u64,
+    vram: u32,
+    supported: alloc::vec::Vec<(u32, u32)>,
     width: u32,
     height: u32,
     pitch: u32,
@@ -53,7 +56,12 @@ impl BochsVgaGpu {
     fn new(fb_phys: u64, width: u32, height: u32, pitch: u32) -> Self {
         // Try to set up double buffering via virtual height
         let virt_height = dispi_read(VBE_DISPI_INDEX_VIRT_HEIGHT) as u32;
-        let double_buffered = virt_height >= height * 2;
+        let vram = match dispi_read(VBE_DISPI_INDEX_VIDEO_MEMORY_64K) {
+            // Older DISPI implementations lack the VRAM register.
+            0 | u16::MAX => pitch.saturating_mul(virt_height.max(height)),
+            units => (units as u32) << 16,
+        };
+        let double_buffered = virt_height >= height * 2 && height * pitch <= vram / 2;
 
         if double_buffered {
             crate::serial_verbose_println!(
@@ -64,6 +72,8 @@ impl BochsVgaGpu {
 
         BochsVgaGpu {
             fb_phys,
+            vram,
+            supported: super::virtual_modes_in(vram),
             width,
             height,
             pitch,
@@ -78,7 +88,20 @@ impl GpuDriver for BochsVgaGpu {
         "Bochs/QEMU VGA"
     }
 
+    fn supported_modes(&self) -> &[(u32, u32)] {
+        &self.supported
+    }
+
+    fn vram_size(&self) -> u32 {
+        self.vram
+    }
+
     fn set_mode(&mut self, width: u32, height: u32, bpp: u32) -> Option<(u32, u32, u32, u32)> {
+        if bpp != 32 || !(8..=4096).contains(&width) || width % 8 != 0
+            || !(1..=4096).contains(&height) || width * height * 4 > self.vram
+        {
+            return None;
+        }
         // Disable VBE
         dispi_write(VBE_DISPI_INDEX_ENABLE, 0);
 
@@ -106,7 +129,7 @@ impl GpuDriver for BochsVgaGpu {
         self.width = actual_w;
         self.height = actual_h;
         self.pitch = pitch;
-        self.double_buffered = actual_virt_h >= actual_h * 2;
+        self.double_buffered = actual_virt_h >= actual_h * 2 && actual_h * pitch <= self.vram / 2;
         self.front_page = 0;
 
         // Reset Y offset

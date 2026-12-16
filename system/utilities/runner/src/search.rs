@@ -79,16 +79,35 @@ const MAX_PER_FILE_CAT: usize = 4;
 
 /// Fast local-only filter (never blocks).
 pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
-    let qb = query.as_bytes();
-    let mut results = Vec::new();
-    let mut count = 0;
+    let qb = query.trim().as_bytes();
+    // Rank before truncating. A full name such as "Settings" must
+    // outrank "FTP Settings" even if five partial matches sort first.
+    // Groups retain the sorted app order without sorting on each key.
+    let mut groups = [[0usize; MAX_APPS]; 4];
+    let mut lengths = [0usize; 4];
     for (i, app) in apps.iter().enumerate() {
-        if count >= MAX_APPS {
-            break;
+        let name = app.name.as_bytes();
+        let rank = if name.eq_ignore_ascii_case(qb) {
+            0
+        } else if name.get(..qb.len()).is_some_and(|s| s.eq_ignore_ascii_case(qb)) {
+            1
+        } else if app.keywords.split(',').any(|s| s.trim().as_bytes().eq_ignore_ascii_case(qb)) {
+            2
+        } else if contains_ci(name, qb) || app.keywords.split(',').any(|s| contains_ci(s.as_bytes(), qb)) {
+            3
+        } else {
+            continue;
+        };
+        if lengths[rank] < MAX_APPS {
+            groups[rank][lengths[rank]] = i;
+            lengths[rank] += 1;
         }
-        if query.is_empty() || contains_ci(app.name.as_bytes(), qb) {
-            results.push(SearchResult::App { app_idx: i });
-            count += 1;
+    }
+    let mut results = Vec::new();
+    for (group, n) in groups.iter().zip(lengths) {
+        for &app_idx in &group[..n] {
+            results.push(SearchResult::App { app_idx });
+            if results.len() == MAX_APPS { return results; }
         }
     }
     results

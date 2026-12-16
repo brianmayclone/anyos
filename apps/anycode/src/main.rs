@@ -1,4 +1,4 @@
-//! anyOS Code — Professional IDE for anyOS
+//! AnyCode Studio — Professional IDE for anyOS
 //!
 //! Architecture:
 //!   logic/    — Business logic (no UI imports)
@@ -8,7 +8,7 @@
 //! Key files:
 //!   logic/commands.rs  — All IDE commands (build, run, open, save, etc.)
 //!   ui/events.rs       — Event wiring (connects UI → commands)
-//!   ui/splash.rs       — Splash screen with prerequisite check
+//!   ui/toolchain.rs    — Local development tool availability
 
 #![no_std]
 #![no_main]
@@ -29,8 +29,8 @@ use crate::logic::{
 };
 use crate::ui::{
     activity_bar, ai_panel, command_palette, editor_view, events, extensions_panel, git_panel,
-    inspector_panel, output_panel, problems_panel, run_panel, search_panel, sidebar, splash,
-    status_bar, symbols_panel, toolbar, welcome_tab,
+    inspector_panel, output_panel, problems_panel, run_panel, search_panel, sidebar, status_bar,
+    symbols_panel, toolbar, toolchain, welcome_tab,
 };
 use crate::util::path;
 pub use app_state::AppState;
@@ -49,11 +49,6 @@ fn main() {
         return;
     }
     anyos_std::i18n::init();
-
-    // ── Splash screen ──
-    if !splash::show(&build::check_prerequisites()) {
-        return;
-    }
 
     // ── Configuration ──
     let config = config::Config::load();
@@ -87,10 +82,18 @@ fn build_and_run(
     let tc = anyui::theme::colors();
 
     // ── Window ──
-    let win = anyui::Window::new(t("anyOS Code"), -1, -1, 1024, 700);
+    let (sw, sh) = anyui::screen_size();
+    let win = anyui::Window::new(
+        t("AnyCode Studio"),
+        -1,
+        -1,
+        sw.saturating_sub(48).clamp(580, 1320),
+        sh.saturating_sub(166).clamp(396, 860),
+    );
+    win.set_min_size(580, 396);
 
     // ── Toolbar (DOCK_TOP) ──
-    let tb = toolbar::AppToolbar::new(&win, &config);
+    let tb = toolbar::AppToolbar::new();
     win.add(&tb.toolbar);
 
     // ── Status bar (DOCK_BOTTOM) ──
@@ -105,7 +108,7 @@ fn build_and_run(
     // ── Main split: sidebar | editor ──
     let main_split = anyui::SplitView::new();
     main_split.set_dock(anyui::DOCK_FILL);
-    main_split.set_split_ratio(config.sidebar_width);
+    main_split.set_split_ratio(config.sidebar_width.clamp(18, 40));
     main_split.set_min_split(15);
     main_split.set_max_split(40);
     win.add(&main_split);
@@ -115,6 +118,10 @@ fn build_and_run(
     sidebar_container.set_color(tc.sidebar_bg);
 
     let mut sidebar = sidebar::Sidebar::new();
+    let tools = toolchain::build();
+    sidebar.explorer_panel.set_visible(open_folder.is_some());
+    tools.set_visible(open_folder.is_none());
+    sidebar.panel.add(&tools);
     sidebar_container.add(&sidebar.panel);
 
     let git_panel = git_panel::GitPanel::new();
@@ -158,7 +165,7 @@ fn build_and_run(
 
     // ── Workbench split: editor/output | inspector ──
     let workbench_split = anyui::SplitView::new();
-    workbench_split.set_split_ratio(100 - config.inspector_width);
+    workbench_split.set_split_ratio(100 - config.inspector_width.clamp(16, 45));
     workbench_split.set_min_split(55);
     workbench_split.set_max_split(95);
     main_split.add(&workbench_split);
@@ -166,7 +173,7 @@ fn build_and_run(
     // ── Editor + Output split ──
     let editor_split = anyui::SplitView::new();
     editor_split.set_orientation(anyui::ORIENTATION_VERTICAL);
-    editor_split.set_split_ratio(100 - config.output_height);
+    editor_split.set_split_ratio(100 - config.output_height.clamp(15, 50));
     editor_split.set_min_split(50);
     editor_split.set_max_split(95);
     workbench_split.add(&editor_split);
@@ -191,8 +198,8 @@ fn build_and_run(
     side_editor_view.set_breadcrumb("Open a file to the side for reference");
     editor_groups_split.add(&side_editor_view.panel);
 
-    let output = output_panel::OutputPanel::new(&config);
-    editor_split.add(&output.panel);
+    let output = output_panel::OutputPanel::new(&config, editor_split);
+    output.set_expanded(false);
 
     let problems_panel = problems_panel::ProblemsPanel::new();
     output.problems_panel_view.add(&problems_panel.panel);
@@ -280,18 +287,12 @@ fn build_and_run(
             side_file_mgr: file_manager::FileManager::new(),
             split_visible: false,
             panel_ids,
-            toolbar_save_id: tb.btn_save.id(),
-            toolbar_save_all_id: tb.btn_save_all.id(),
-            toolbar_build_id: tb.btn_build.id(),
-            toolbar_run_config_button_id: tb.btn_run_config.id(),
-            toolbar_run_id: tb.btn_run.id(),
-            toolbar_debug_id: tb.btn_debug.id(),
-            toolbar_debug_continue_id: tb.btn_debug_continue.id(),
-            toolbar_debug_pause_id: tb.btn_debug_pause.id(),
-            toolbar_debug_step_id: tb.btn_debug_step.id(),
-            toolbar_stop_id: tb.btn_stop.id(),
-            run_config_dropdown_id: tb.run_config.id(),
-            debug_profile_dropdown_id: tb.debug_profile.id(),
+            restoring_session: false,
+            toolbar: tb,
+            window: win.id(),
+            workbench_split,
+            sidebar_split: main_split,
+            tools,
             selected_designer_file: String::new(),
             selected_designer_control: String::new(),
             selected_storyboard_file: String::new(),
@@ -319,12 +320,17 @@ fn build_and_run(
     }
 
     if let Some(ref proj) = app().current_project {
-        app().config.push_recent_project(&proj.root);
-        app().config.save();
+        win.set_title(&format!("{}  —  AnyCode Studio", proj.name));
+        if app().config.last_project != proj.root
+            || app().config.recent_projects.first() != Some(&proj.root)
+        {
+            app().config.push_recent_project(&proj.root);
+            app().config.last_project = proj.root.clone();
+            app().config.save_workspace();
+        }
         app()
             .status
             .set_project_type(proj.project_type.display_name());
-        app().output.start_shell(&proj.root);
     } else {
         app().status.set_project_type("");
     }
@@ -391,7 +397,7 @@ fn build_and_run(
         .item(57, t("AI Settings..."), 0)
         .end_menu()
         .menu(t("Help"))
-        .item(40, t("About anyOS Code"), 0)
+        .item(40, t("About AnyCode Studio"), 0)
         .item(41, t("Command Palette"), 0)
         .end_menu();
     let menu_data = mb.build();
@@ -400,7 +406,17 @@ fn build_and_run(
     // ── Wire all events ──
     events::wire_keyboard(&win);
     events::wire_menu(&menu);
-    events::wire_toolbar(&tb);
+    events::wire_toolbar(&app().toolbar);
+    win.on_resize(|_| app().fit_workspace());
+    win.on_close_request(|_| logic::commands::quit());
+    app()
+        .sidebar_split
+        .on_split_changed(|e| app().config.sidebar_width = e.value.clamp(18, 40));
+    app().workbench_split.on_split_changed(|e| {
+        if e.value < 100 {
+            app().config.inspector_width = 100 - e.value;
+        }
+    });
     events::wire_activity_bar();
     events::wire_sidebar();
     events::wire_search_panel();
@@ -412,7 +428,6 @@ fn build_and_run(
     events::wire_ai_panel();
     events::wire_inspector();
     events::wire_editor();
-    events::wire_welcome_tab();
     events::wire_command_palette();
     events::wire_terminal();
     events::wire_timers();
@@ -453,6 +468,9 @@ fn build_and_run(
         if let Some(ref proj) = s.current_project {
             s.status.set_project_type(&proj.display_context());
             s.output.start_shell(&proj.root);
+        } else {
+            // Native file dialogs start at the process working directory.
+            anyos_std::fs::chdir("/Users/Shared");
         }
 
         if s.current_project.is_some() && s.config.reopen_last_project {
@@ -491,12 +509,23 @@ pub fn stop_build_timer() {
 fn poll_build_output() {
     let s = app();
     if let Some(ref mut proc) = s.build_process {
-        let mut buf = [0u8; 1024];
-        while let Some(n) = proc.poll_output(&mut buf) {
-            if let Ok(text) = core::str::from_utf8(&buf[..n]) {
-                s.output.append(text);
-                s.build_output_buffer.push_str(text);
-            }
+        let mut buf = [0u8; 16384];
+        let mut used = 0;
+        while used < buf.len() {
+            let Some(n) = proc.poll_output(&mut buf[used..]) else {
+                break;
+            };
+            used += n;
+        }
+        if used > 0 {
+            let text = String::from_utf8_lossy(&buf[..used]);
+            s.output.append(&text);
+            s.build_output_buffer.push_str(&text);
+        }
+        // Checking completion closes the pipe. A full buffer can mean more
+        // output remains, so resume at the next tick before reaping the job.
+        if used == buf.len() {
+            return;
         }
         if let Some(exit_code) = proc.check_finished() {
             let msg = format!("\n[Process exited with code {}]\n", exit_code);

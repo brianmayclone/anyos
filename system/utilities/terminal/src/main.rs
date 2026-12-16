@@ -343,31 +343,55 @@ fn color_256(idx: u32, colors: &[u32; 8], bright: &[u32; 8]) -> u32 {
     }
 }
 
-/// Fill a rectangle in a raw pixel buffer.
-fn fill_rect_buf(
+/// Keep the PTY grid, selection and profile in logical coordinates, but
+/// rasterize glyphs, highlights and the caret at the actual display DPI.
+struct TerminalSurface<'a> {
+    canvas: &'a anyui::Canvas,
+    scale: u32,
     pixels: *mut u32,
     stride: u32,
-    buf_h: u32,
-    x: i32,
-    y: i32,
-    w: u16,
-    h: u16,
-    color: u32,
-) {
-    for row in 0..h as i32 {
-        let py = y + row;
-        if py < 0 || py >= buf_h as i32 {
-            continue;
+    height: u32,
+}
+
+impl<'a> TerminalSurface<'a> {
+    fn begin(canvas: &'a anyui::Canvas, background: u32) -> Option<Self> {
+        let (w, h) = canvas.get_size();
+        if w == 0 || h == 0 { return None; }
+        let mut scale = anyui::theme::get_scale_factor().clamp(100, 300);
+        let width = anyui::dpi::scale_size(w, scale);
+        let height = anyui::dpi::scale_size(h, scale);
+        if (canvas.get_stride(), canvas.get_height()) != (width, height)
+            && !canvas.set_pixel_size(width, height)
+        {
+            // Older AnyUI versions track the logical widget size.
+            canvas.set_pixel_size(0, 0);
+            scale = 100;
         }
-        for col in 0..w as i32 {
-            let px = x + col;
-            if px >= 0 && px < stride as i32 {
-                let di = py as usize * stride as usize + px as usize;
-                unsafe {
-                    *pixels.add(di) = color;
-                }
+        canvas.clear(background);
+        let pixels = canvas.get_buffer();
+        if pixels.is_null() { return None; }
+        Some(Self { canvas, scale, pixels, stride: canvas.get_stride(), height: canvas.get_height() })
+    }
+
+    fn fill(&self, x: i32, y: i32, w: u16, h: u16, color: u32) {
+        let (x, width) = anyui::dpi::clip(x, w as u32, self.stride, self.scale);
+        let (y, height) = anyui::dpi::clip(y, h as u32, self.height, self.scale);
+        if width == 0 || height == 0 { return; }
+        for row in y as u32..y as u32 + height {
+            let start = (row * self.stride + x as u32) as usize;
+            // begin() obtains the buffer after the last resize. No layout or
+            // resize occurs during this synchronous paint. Both axes are clipped.
+            unsafe {
+                core::slice::from_raw_parts_mut(self.pixels.add(start), width as usize).fill(color);
             }
         }
+    }
+
+    fn draw_text(&self, x: i32, y: i32, color: u32, font: u32, size: u16, text: &str) {
+        self.canvas.draw_text(
+            anyui::dpi::edge(x, self.scale), anyui::dpi::edge(y, self.scale),
+            color, font, anyui::dpi::scale_size(size as u32, self.scale) as u16, text,
+        );
     }
 }
 
@@ -5541,16 +5565,13 @@ fn find_url_at(line: &[Cell], col: usize) -> Option<(usize, usize)> {
 }
 
 /// Render a scrollbar on the right edge of a pane.
-fn render_scrollbar(pixels: *mut u32, stride: u32, buf_h: u32, buf: &TerminalBuffer, rect: Rect) {
+fn render_scrollbar(canvas: &TerminalSurface, buf: &TerminalBuffer, rect: Rect) {
     let total_lines = buf.lines.len();
     if total_lines <= buf.visible_rows {
         // No scrollbar needed — all content fits
         // Just draw a thin track background
         let track_x = (rect.x + rect.w).saturating_sub(SCROLLBAR_WIDTH as u16);
-        fill_rect_buf(
-            pixels,
-            stride,
-            buf_h,
+        canvas.fill(
             track_x as i32,
             rect.y as i32,
             SCROLLBAR_WIDTH as u16,
@@ -5564,10 +5585,7 @@ fn render_scrollbar(pixels: *mut u32, stride: u32, buf_h: u32, buf: &TerminalBuf
     let track_h = rect.h as u32;
 
     // Draw track background
-    fill_rect_buf(
-        pixels,
-        stride,
-        buf_h,
+    canvas.fill(
         track_x as i32,
         rect.y as i32,
         SCROLLBAR_WIDTH as u16,
@@ -5590,10 +5608,7 @@ fn render_scrollbar(pixels: *mut u32, stride: u32, buf_h: u32, buf: &TerminalBuf
     let thumb_x = track_x as i32 + 2;
     let thumb_w = (SCROLLBAR_WIDTH as u16).saturating_sub(4);
     let thumb_py = rect.y as i32 + thumb_y as i32;
-    fill_rect_buf(
-        pixels,
-        stride,
-        buf_h,
+    canvas.fill(
         thumb_x,
         thumb_py,
         thumb_w,
@@ -5625,7 +5640,7 @@ fn scrollbar_geometry(buf: &TerminalBuffer, rect: Rect) -> (u16, u16, u32, u32, 
 
 /// Render a single pane's terminal content into a Canvas pixel buffer.
 fn render_pane_to_canvas(
-    canvas: &anyui::Canvas,
+    canvas: &TerminalSurface,
     buf: &TerminalBuffer,
     rect: Rect,
     sel: Option<&Selection>,
@@ -5634,12 +5649,6 @@ fn render_pane_to_canvas(
     cell_w: u16,
     cell_h: u16,
 ) {
-    let pixels = canvas.get_buffer();
-    if pixels.is_null() {
-        return;
-    }
-    let stride = canvas.get_stride();
-    let buf_h = canvas.get_height();
     let a = app();
     let prof = &a.active_profile;
     let bg = prof.color_bg;
@@ -5647,10 +5656,7 @@ fn render_pane_to_canvas(
     let sel_fg = prof.color_select_fg;
 
     // Clear pane background
-    fill_rect_buf(
-        pixels,
-        stride,
-        buf_h,
+    canvas.fill(
         rect.x as i32,
         rect.y as i32,
         rect.w,
@@ -5725,7 +5731,7 @@ fn render_pane_to_canvas(
                     if run_bg != 0 {
                         let rpx =
                             rect.x as i32 + TEXT_PAD as i32 + (run_start as i32) * cell_w as i32;
-                        fill_rect_buf(pixels, stride, buf_h, rpx, py, rw, cell_h, run_bg);
+                        canvas.fill(rpx, py, rw, cell_h, run_bg);
                     }
                     let px = rect.x as i32 + TEXT_PAD as i32 + (run_start as i32) * cell_w as i32;
                     canvas.draw_text(
@@ -5738,11 +5744,11 @@ fn render_pane_to_canvas(
                     );
                     if run_attr & ATTR_UNDERLINE != 0 {
                         let uy = py + cell_h as i32 - 1;
-                        fill_rect_buf(pixels, stride, buf_h, px, uy, rw, 1, run_fg);
+                        canvas.fill(px, uy, rw, 1, run_fg);
                     }
                     if run_attr & ATTR_STRIKETHROUGH != 0 {
                         let sy = py + cell_h as i32 / 2;
-                        fill_rect_buf(pixels, stride, buf_h, px, sy, rw, 1, run_fg);
+                        canvas.fill(px, sy, rw, 1, run_fg);
                     }
                     run_len = 0;
                     run_cols = 0;
@@ -5757,10 +5763,7 @@ fn render_pane_to_canvas(
                 let highlight_fg = if selected { sel_fg } else { 0xFF000000 };
                 let px = rect.x as i32 + TEXT_PAD as i32 + (col as i32) * cell_w as i32;
                 let char_px_w = (cw as u16) * cell_w;
-                fill_rect_buf(
-                    pixels,
-                    stride,
-                    buf_h,
+                canvas.fill(
                     px,
                     py,
                     char_px_w,
@@ -5801,7 +5804,7 @@ fn render_pane_to_canvas(
                     if run_bg != 0 {
                         let rpx =
                             rect.x as i32 + TEXT_PAD as i32 + (run_start as i32) * cell_w as i32;
-                        fill_rect_buf(pixels, stride, buf_h, rpx, py, rw, cell_h, run_bg);
+                        canvas.fill(rpx, py, rw, cell_h, run_bg);
                     }
                     let px = rect.x as i32 + TEXT_PAD as i32 + (run_start as i32) * cell_w as i32;
                     canvas.draw_text(
@@ -5814,11 +5817,11 @@ fn render_pane_to_canvas(
                     );
                     if run_attr & ATTR_UNDERLINE != 0 {
                         let uy = py + cell_h as i32 - 1;
-                        fill_rect_buf(pixels, stride, buf_h, px, uy, rw, 1, run_fg);
+                        canvas.fill(px, uy, rw, 1, run_fg);
                     }
                     if run_attr & ATTR_STRIKETHROUGH != 0 {
                         let sy = py + cell_h as i32 / 2;
-                        fill_rect_buf(pixels, stride, buf_h, px, sy, rw, 1, run_fg);
+                        canvas.fill(px, sy, rw, 1, run_fg);
                     }
                     run_len = 0;
                     run_cols = 0;
@@ -5829,7 +5832,7 @@ fn render_pane_to_canvas(
                     let px = rect.x as i32 + TEXT_PAD as i32 + (col as i32) * cell_w as i32;
                     let char_px_w = (cw as u16) * cell_w;
                     if display_bg != 0 {
-                        fill_rect_buf(pixels, stride, buf_h, px, py, char_px_w, cell_h, display_bg);
+                        canvas.fill(px, py, char_px_w, cell_h, display_bg);
                     }
                     let mut tmp = [0u8; 8];
                     let mut tlen = ch.encode_utf8(&mut tmp).len();
@@ -5847,11 +5850,11 @@ fn render_pane_to_canvas(
                     );
                     if attr & ATTR_UNDERLINE != 0 {
                         let uy = py + cell_h as i32 - 1;
-                        fill_rect_buf(pixels, stride, buf_h, px, uy, char_px_w, 1, display_fg);
+                        canvas.fill(px, uy, char_px_w, 1, display_fg);
                     }
                     if attr & ATTR_STRIKETHROUGH != 0 {
                         let sy = py + cell_h as i32 / 2;
-                        fill_rect_buf(pixels, stride, buf_h, px, sy, char_px_w, 1, display_fg);
+                        canvas.fill(px, sy, char_px_w, 1, display_fg);
                     }
                 } else {
                     if run_len == 0 {
@@ -5876,7 +5879,7 @@ fn render_pane_to_canvas(
                     let px = rect.x as i32 + TEXT_PAD as i32 + (col as i32) * cell_w as i32;
                     let uy = py + cell_h as i32 - 1;
                     let url_w = (cw as u16) * cell_w;
-                    fill_rect_buf(pixels, stride, buf_h, px, uy, url_w, 1, 0xFF5599FF);
+                    canvas.fill(px, uy, url_w, 1, 0xFF5599FF);
                 }
             }
             col += cw;
@@ -5887,7 +5890,7 @@ fn render_pane_to_canvas(
             let rw = (run_cols as u16) * cell_w;
             if run_bg != 0 {
                 let rpx = rect.x as i32 + TEXT_PAD as i32 + (run_start as i32) * cell_w as i32;
-                fill_rect_buf(pixels, stride, buf_h, rpx, py, rw, cell_h, run_bg);
+                canvas.fill(rpx, py, rw, cell_h, run_bg);
             }
             let px = rect.x as i32 + TEXT_PAD as i32 + (run_start as i32) * cell_w as i32;
             canvas.draw_text(
@@ -5900,11 +5903,11 @@ fn render_pane_to_canvas(
             );
             if run_attr & ATTR_UNDERLINE != 0 {
                 let uy = py + cell_h as i32 - 1;
-                fill_rect_buf(pixels, stride, buf_h, px, uy, rw, 1, run_fg);
+                canvas.fill(px, uy, rw, 1, run_fg);
             }
             if run_attr & ATTR_STRIKETHROUGH != 0 {
                 let sy = py + cell_h as i32 / 2;
-                fill_rect_buf(pixels, stride, buf_h, px, sy, rw, 1, run_fg);
+                canvas.fill(px, sy, rw, 1, run_fg);
             }
         }
 
@@ -5913,7 +5916,7 @@ fn render_pane_to_canvas(
             if line_idx > s.row && line_idx < e.row && line.len() < buf.cols {
                 let rx = rect.x as i32 + TEXT_PAD as i32 + (line.len() as i32) * cell_w as i32;
                 let rw = ((buf.cols - line.len()) as u16) * cell_w;
-                fill_rect_buf(pixels, stride, buf_h, rx, py, rw, cell_h, sel_bg);
+                canvas.fill(rx, py, rw, cell_h, sel_bg);
             }
         }
     }
@@ -5924,32 +5927,23 @@ fn render_pane_to_canvas(
         if cursor_screen_row >= 0 && (cursor_screen_row as usize) < buf.visible_rows {
             let cx = rect.x as i32 + TEXT_PAD as i32 + (buf.cursor_col as i32) * cell_w as i32;
             let cy = rect.y as i32 + TEXT_PAD as i32 + cursor_screen_row * cell_h as i32;
-            fill_rect_buf(pixels, stride, buf_h, cx, cy, cell_w, cell_h, prof.color_fg);
+            canvas.fill(cx, cy, cell_w, cell_h, prof.color_fg);
         }
     }
 
     // Draw scrollbar on right edge
-    render_scrollbar(pixels, stride, buf_h, buf, rect);
+    render_scrollbar(canvas, buf, rect);
 }
 
 /// Render pane borders for splits into the canvas.
-fn render_pane_borders_to_canvas(canvas: &anyui::Canvas, node: &PaneNode, area: Rect) {
-    let pixels = canvas.get_buffer();
-    if pixels.is_null() {
-        return;
-    }
-    let stride = canvas.get_stride();
-    let buf_h = canvas.get_height();
+fn render_pane_borders_to_canvas(canvas: &TerminalSurface, node: &PaneNode, area: Rect) {
 
     match node {
         PaneNode::Leaf { .. } => {}
         PaneNode::HSplit { left, right, ratio } => {
             let left_w = ((area.w as f32) * ratio) as u16;
             let border_x = area.x + left_w;
-            fill_rect_buf(
-                pixels,
-                stride,
-                buf_h,
+            canvas.fill(
                 border_x as i32,
                 area.y as i32,
                 PANE_BORDER,
@@ -5981,10 +5975,7 @@ fn render_pane_borders_to_canvas(canvas: &anyui::Canvas, node: &PaneNode, area: 
         PaneNode::VSplit { top, bottom, ratio } => {
             let top_h = ((area.h as f32) * ratio) as u16;
             let border_y = area.y + top_h;
-            fill_rect_buf(
-                pixels,
-                stride,
-                buf_h,
+            canvas.fill(
                 area.x as i32,
                 border_y as i32,
                 area.w,
@@ -6018,16 +6009,14 @@ fn render_pane_borders_to_canvas(canvas: &anyui::Canvas, node: &PaneNode, area: 
 
 /// Full render: all panes in active tab to the canvas.
 fn render_to_canvas(app: &TerminalApp, canvas: &anyui::Canvas) {
-    // Clear entire canvas
-    canvas.clear(app.active_profile.color_bg);
+    let Some(ref canvas) = TerminalSurface::begin(canvas, app.active_profile.color_bg) else {
+        return;
+    };
 
     let area = app.content_area();
     let tab = &app.tabs[app.active_tab];
     let layout = tab.root.layout(area);
 
-    let pixels = canvas.get_buffer();
-    let stride = canvas.get_stride();
-    let buf_h = canvas.get_height();
 
     // Track active pane's font metrics for search/status bars
     let mut active_cell_h: u16 = DEFAULT_CELL_H;
@@ -6052,41 +6041,29 @@ fn render_to_canvas(app: &TerminalApp, canvas: &anyui::Canvas) {
             );
 
             // Draw active pane border highlight
-            if is_active && layout.len() > 1 && !pixels.is_null() {
-                fill_rect_buf(
-                    pixels,
-                    stride,
-                    buf_h,
+            if is_active && layout.len() > 1 {
+                canvas.fill(
                     rect.x as i32,
                     rect.y as i32,
                     rect.w,
                     1,
                     COLOR_PANE_ACTIVE_BORDER,
                 );
-                fill_rect_buf(
-                    pixels,
-                    stride,
-                    buf_h,
+                canvas.fill(
                     rect.x as i32,
                     (rect.y + rect.h - 1) as i32,
                     rect.w,
                     1,
                     COLOR_PANE_ACTIVE_BORDER,
                 );
-                fill_rect_buf(
-                    pixels,
-                    stride,
-                    buf_h,
+                canvas.fill(
                     rect.x as i32,
                     rect.y as i32,
                     1,
                     rect.h,
                     COLOR_PANE_ACTIVE_BORDER,
                 );
-                fill_rect_buf(
-                    pixels,
-                    stride,
-                    buf_h,
+                canvas.fill(
                     (rect.x + rect.w - 1) as i32,
                     rect.y as i32,
                     1,
@@ -6101,13 +6078,10 @@ fn render_to_canvas(app: &TerminalApp, canvas: &anyui::Canvas) {
     render_pane_borders_to_canvas(canvas, &tab.root, area);
 
     // Draw search bar if active
-    if app.search.active && !pixels.is_null() {
+    if app.search.active {
         let bar_h = active_cell_h + 4;
-        let bar_y = (buf_h as u16).saturating_sub(bar_h);
-        fill_rect_buf(
-            pixels,
-            stride,
-            buf_h,
+        let bar_y = area.h.saturating_sub(bar_h);
+        canvas.fill(
             0,
             bar_y as i32,
             area.w,
@@ -6135,13 +6109,10 @@ fn render_to_canvas(app: &TerminalApp, canvas: &anyui::Canvas) {
     }
 
     // Draw reverse search indicator if active
-    if app.reverse_search.active && !pixels.is_null() {
+    if app.reverse_search.active {
         let bar_h = active_cell_h + 4;
-        let bar_y = (buf_h as u16).saturating_sub(bar_h);
-        fill_rect_buf(
-            pixels,
-            stride,
-            buf_h,
+        let bar_y = area.h.saturating_sub(bar_h);
+        canvas.fill(
             0,
             bar_y as i32,
             area.w,
@@ -8937,14 +8908,12 @@ fn main() {
     win.on_resize(|_| {
         let a = app();
         let canvas = get_canvas();
-        let stride = canvas.get_stride();
-        let h = canvas.get_height();
-        if stride > 0 && h > 0 {
-            a.canvas_w = stride;
+        let (w, h) = canvas.get_size();
+        if w > 0 && h > 0 {
+            a.canvas_w = w;
             a.canvas_h = h;
-            // Remember window size in profile (canvas + tab row height)
-            a.active_profile.win_w = stride;
-            a.active_profile.win_h = h + 28; // 28 = tab row height
+            a.active_profile.win_w = w;
+            a.active_profile.win_h = h + 28;
         }
         a.update_pane_sizes();
         let (new_cols, new_rows) = a.content_cols_rows();

@@ -66,6 +66,7 @@ mod controls;
 mod dialogs;
 pub mod dnd;
 pub mod dnd_ipc;
+mod dpi;
 pub mod draw;
 mod event_loop;
 pub mod font_bitmap;
@@ -331,6 +332,8 @@ pub(crate) struct AnyuiState {
     pub windows: Vec<ControlId>,
     /// Compositor window handles, parallel to `windows`.
     pub comp_windows: Vec<CompWindow>,
+    /// Scale applied to window surfaces, independent of temporary size queries.
+    pub applied_scale: u32,
     /// Set to true when anyui_quit() is called.
     pub quit_requested: bool,
 
@@ -553,6 +556,7 @@ pub extern "C" fn anyui_init() -> u32 {
             next_id: 1,
             windows: Vec::new(),
             comp_windows: Vec::new(),
+            applied_scale: theme::scale_factor(),
             quit_requested: false,
             channel_id,
             reply_channel_id,
@@ -1683,27 +1687,25 @@ pub extern "C" fn anyui_canvas_get_buffer(id: ControlId) -> *mut u32 {
     core::ptr::null_mut()
 }
 
+/// Set a fixed pixel buffer without changing the logical widget bounds.
+/// (0, 0) resumes automatic sizing. The previous buffer survives a failure.
+#[no_mangle]
+pub extern "C" fn anyui_canvas_set_pixel_size(id: ControlId, w: u32, h: u32) -> u32 {
+    state().controls.iter_mut().find(|c| c.id() == id)
+        .and_then(as_canvas).is_some_and(|cv| cv.set_pixel_size(w, h)) as u32
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_canvas_get_stride(id: ControlId) -> u32 {
-    let st = state();
-    if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
-        if ctrl.kind() == ControlKind::Canvas {
-            return ctrl.base().w;
-        }
-    }
-    0
+    state().controls.iter().find(|c| c.id() == id)
+        .and_then(as_canvas_ref).map_or(0, |cv| cv.stride())
 }
 
 /// Get the canvas height (in pixels).
 #[no_mangle]
 pub extern "C" fn anyui_canvas_get_height(id: ControlId) -> u32 {
-    let st = state();
-    if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
-        if ctrl.kind() == ControlKind::Canvas {
-            return ctrl.base().h;
-        }
-    }
-    0
+    state().controls.iter().find(|c| c.id() == id)
+        .and_then(as_canvas_ref).map_or(0, |cv| cv.height())
 }
 
 // ── Canvas extensions (interactive, drawing primitives) ──────────────
@@ -1901,8 +1903,8 @@ pub extern "C" fn anyui_canvas_draw_text(
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(cv) = as_canvas(ctrl) {
-            let w = cv.base.w;
-            let h = cv.base.h;
+            let w = cv.stride();
+            let h = cv.height();
             let ptr = cv.pixels.as_mut_ptr();
             draw::ensure_libfont();
             let text = unsafe { core::slice::from_raw_parts(text_ptr, text_len as usize) };
@@ -3820,6 +3822,21 @@ pub extern "C" fn anyui_bring_to_front(id: ControlId) {
 
 // ── Control removal ──────────────────────────────────────────────────
 
+// Once detached, the child no longer participates in damage collection.
+// Invalidate its container before walking the new tree, even if a shorter
+// replacement panel is added in the very same event.
+fn invalidate_removed_children(st: &mut AnyuiState, parent: ControlId) {
+    let Some(p) = st.controls.iter_mut().find(|c| c.id() == parent) else { return };
+    p.base_mut().dirty = true;
+    if let Some(scroll) = control::cast_mut::<controls::scroll_view::ScrollView>(
+        p, ControlKind::ScrollView,
+    ) {
+        scroll.content_changed = true;
+    }
+    st.needs_layout = true;
+    st.needs_repaint = true;
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_remove(id: ControlId) {
     let st = state();
@@ -3847,6 +3864,7 @@ pub extern "C" fn anyui_remove(id: ControlId) {
         let parent = ctrl.parent_id();
         if let Some(p) = st.controls.iter_mut().find(|c| c.id() == parent) {
             p.remove_child(id);
+            invalidate_removed_children(st, parent);
         }
     }
 
@@ -3908,6 +3926,9 @@ pub extern "C" fn anyui_clear_children(parent: ControlId) {
     // Clear parent's children list
     if let Some(p) = st.controls.iter_mut().find(|c| c.id() == parent) {
         p.base_mut().children.clear();
+        if !children.is_empty() {
+            invalidate_removed_children(st, parent);
+        }
     }
 
     // Remove all collected controls

@@ -19,7 +19,7 @@ fn command([x, y, w, h]: [i32; 4], kind: DrawKind, opacity: u8) -> DrawCmd {
         masks: Vec::new(),
         rounded_clips: Vec::new(),
         opacity,
-        rotations: Vec::new(),
+        rotation: None,
     }
 }
 

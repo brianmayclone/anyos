@@ -32,6 +32,24 @@ ist in den unten genannten Startzeiten enthalten.
 | UEFI bis Anmeldung auf vier KVM-CPUs, 4 GiB und AHCI | Median einer Serie von 12,427 auf 9,399 Sekunden. Andere Serien schwankten mit der Hostlast. |
 | Compositor, 180 Verschiebungen einer transparenten Fläche über Terminal | 2,494 auf 2,466 Sekunden bei gleichbleibendem Präsentationstakt. QEMU-CPU-Zeit 1,11 auf 0,70 Sekunden. |
 
+### Fenster und Skalierung
+
+Die Fensterdekoration und der Inhalt erhalten dieselbe Kantenglättung.
+Der Compositor speichert die Deckkraft der Rundung in seiner eigenen
+Fensterkopie. Beim Aktualisieren eines Ausschnitts behandelt er nur neu
+kopierte Pixel. Auf dem zweiten Bildschirm entfällt die bisherige zweite
+Maske. Das Dock und die Fenster verwenden dasselbe 8 × 8-Abtastraster für
+die Randpixel. Der [Pixeltest](../tests/compositor_pixels.rs) prüft
+Symmetrie, Durchmesser, Deckkraft und wiederholtes Neuzeichnen.
+
+Ein KVM-Gast mit 64 MiB VGA-Speicher wechselte bei geöffnetem Terminal von
+1024 × 768 über 1920 × 1080 bei 125 %, 2560 × 1440 bei 150 % und 3840 × 2160
+bei 200 % zurück zur Ausgangsauflösung. Die Schriften werden auf der
+physischen Zeichenfläche gerastert. Das leere Benachrichtigungsfenster
+blieb bei der Vergrößerung außerhalb der sichtbaren Fläche. Die
+4K-Ausgabe wurde auch mit VirtIO ohne GL geprüft. Auf VGA mit 16 MiB
+reicht der Grafikspeicher für 4K in 32 Bit Farbtiefe nicht aus.
+
 ### Speedometer 3.1
 
 Alle Messungen in der Tabelle stammen von der unveränderten Seite
@@ -58,6 +76,13 @@ Spalte summiert die zehn gemessenen Runden einschließlich Vorbereitung.
 | 128 mit direktem Indexzugriff in zusammenhängenden JS-Arrays | 1,57 ± 0,082 | 348,567 |
 | 129 mit neuer Positionssuche und parallelen Gasttests | 1,45 ± 0,098 | 381,325 |
 | 130 mit schnellerer Suche in der Prototypkette und parallelen Builds | 1,26 ± 0,087 | 434,333 |
+| 131 mit korrigierten CSS-Drehungen, maximiertem Fenster und parallelen GPU-Tests | 1,24 ± 0,061 | 430,635 |
+
+Lauf 131 endete mit 200 Frames und 580 vollständigen Aktionspaaren.
+Die Aufnahme `build/videos/speedometer-anyos-131.mp4` dauert 440,167 Sekunden.
+Von 13.205 Ausgabe-Frames wurden bei 90 Abtastzeitpunkten Bilder wiederholt.
+Der Test mit der höchsten medianen Zeit ohne Vorbereitung war
+`TodoMVC-Preact-Complex-DOM` mit 6.213 ms.
 
 Die Last war unterschiedlich. Für Lauf 129 und 130 bestätigte der Prüfer jeweils alle 580
 Messpaare. Der isolierte Bibliothekstest mit 2.000 Listeneinträgen und
@@ -342,19 +367,31 @@ belässt die Privilegstufen unverändert.
 
 ### Linux-OpenGL und Chrome
 
-[LXE mit GLX](lxe/glx.md) unterstützt zwei Wege. Im Standard-VGA-Gast
+[LXE mit GLX](lxe/glx.md) unterstützt drei Wege. Im Standard-VGA-Gast
 lief Mesa llvmpipe im Linux-Prozess. Der Test verglich Farben im
 Vorder- und Rückpuffer nach dem Tausch. Mit `lxe gui --indirect`
 verarbeitete der anyOS-Treiber einen Teil der GLX-Zeichenbefehle auf der
 geteilten RTX 5090. Der Test verglich die Farben eines Dreiecks im Gast
-und auf dem Desktop. Der Fensterserver liest das Bild weiterhin zurück.
+und auf dem Desktop. Mit `lxe gui --virgl` erzeugt das Debian-Mesa des
+Linux-Prozesses die Grafikbefehle. Der direkte Test meldete
+`vendor=Mesa/X.org renderer=virgl`. Beide Pfade bestanden zusätzlich
+sechs Pixelvergleiche für ein transformiertes Dreieck und ein Viereck.
+Für 120 Pufferwechsel bei 448 × 256 Pixeln benötigte der direkte Pfad
+in zwei Entwicklungsständen 3.099 und 585 ms. Der Fensterserver liest
+das Bild weiterhin zurück.
 
 Chrome 159 hat mit vier vCPUs und 6 GiB mehrfach die lokale Seite geladen,
 auf die Tastatur reagiert, eine zweite Seite geöffnet, per Suchfeld ein
-Canvas-Diagramm aktualisiert und gescrollt. Der separate WebGL-Test
-scheiterte an der Sperre für den erkannten Software-Renderer. Der
-Grafikprozess meldete `Sandboxed = no`. Die Tests liefen in einem
-abgeschotteten Gast mit temporärem Profil. Linux-Seccomp bleibt offen.
+Canvas-Diagramm aktualisiert und gescrollt. Mit Standard-VGA sperrte
+Chrome WebGL für den erkannten Software-Renderer. Über
+`lxe chrome --virgl /opt/webgl.html` funktionierte WebGL 2 auf der
+geteilten RTX 5090. Die Seite kompilierte zwei Shader, zeichnete ein
+Dreieck und bestätigte die Farben per `gl.readPixels` im Dreieck und
+im Hintergrund. Die Desktopprüfung bestätigte den Farbwechsel und das
+saubere Beenden. Chrome lief als UID 1000 mit getrenntem Profil.
+Die Tests verwendeten lokale Dateien im abgeschotteten Gast. Der
+Grafikprozess meldete bei der VGA-Prüfung `Sandboxed = no`.
+Linux-Seccomp bleibt offen.
 
 ## Kernel
 

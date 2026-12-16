@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use anyos_std::println;
 use anyos_std::process;
 
-use crate::compositor::Rect;
+use crate::compositor::{corners, Rect};
 
 use super::drawing::*;
 use super::theme::*;
@@ -31,6 +31,8 @@ pub const WIN_FLAG_FULLSCREEN_CAPABLE: u32 = 0x400;
 /// Borderless window input follows the surface alpha channel.
 /// Fully transparent pixels are treated as click-through.
 pub const WIN_FLAG_ALPHA_HIT_TEST: u32 = 0x800;
+/// Leave keyboard focus on the active window until the user clicks this one.
+pub const WIN_FLAG_NO_ACTIVATE: u32 = 0x1000;
 
 // ── Dimensions ─────────────────────────────────────────────────────────────
 
@@ -608,23 +610,18 @@ impl WindowInfo {
         if wy < tb_h {
             let btn_y_pos = title_btn_y() as i32;
             let btn_sz = title_btn_size() as i32;
-            let btn_r = btn_sz / 2;
             let btn_sp = title_btn_spacing() as i32;
             if wy >= btn_y_pos && wy < btn_y_pos + btn_sz {
-                // Close button
-                let cx = crate::desktop::theme::scale_i32(8) + btn_r;
-                if (wx - cx).abs() <= btn_r && (wy - btn_y_pos - btn_r).abs() <= btn_r {
-                    return HitTest::CloseButton;
-                }
-                // Minimize button
-                let cx = crate::desktop::theme::scale_i32(8) + btn_sp + btn_r;
-                if (wx - cx).abs() <= btn_r && (wy - btn_y_pos - btn_r).abs() <= btn_r {
-                    return HitTest::MinButton;
-                }
-                // Maximize button
-                let cx = crate::desktop::theme::scale_i32(8) + 2 * btn_sp + btn_r;
-                if (wx - cx).abs() <= btn_r && (wy - btn_y_pos - btn_r).abs() <= btn_r {
-                    return HitTest::MaxButton;
+                let left = crate::desktop::theme::scale_i32(8);
+                for (i, (disabled, hit)) in [
+                    (WIN_FLAG_NO_CLOSE, HitTest::CloseButton),
+                    (WIN_FLAG_NO_MINIMIZE, HitTest::MinButton),
+                    (WIN_FLAG_NO_MAXIMIZE, HitTest::MaxButton),
+                ].into_iter().enumerate() {
+                    let x = left + i as i32 * btn_sp;
+                    if self.flags & disabled == 0 && (x..x + btn_sz).contains(&wx) {
+                        return hit;
+                    }
                 }
             }
             // Shortcut button (only if this window has a slot assigned)
@@ -1191,33 +1188,7 @@ impl Desktop {
                     *p = 0x00000000;
                 }
             } else {
-                for p in pixels.iter_mut() {
-                    *p = 0x00000000;
-                }
-
-                fill_rounded_rect(
-                    pixels,
-                    stride,
-                    full_h,
-                    0,
-                    0,
-                    cw,
-                    full_h,
-                    8,
-                    color_window_bg(),
-                );
-
-                draw_rounded_rect_outline(
-                    pixels,
-                    stride,
-                    full_h,
-                    0,
-                    0,
-                    cw,
-                    full_h,
-                    8,
-                    color_window_border(),
-                );
+                paint_window_body(pixels, stride, full_h);
 
                 let (tb_top, tb_bot) = if focused {
                     (
@@ -1231,7 +1202,7 @@ impl Desktop {
                     )
                 };
                 let tb_h = title_bar_height();
-                fill_rounded_rect_top_gradient(pixels, stride, 0, 0, cw, tb_h, 8, tb_top, tb_bot);
+                paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot);
 
                 let border_y = tb_h - 1;
                 for x in 0..cw {
@@ -1277,9 +1248,8 @@ impl Desktop {
                     } else {
                         base
                     };
-                    let cx = btn_left + i as i32 * btn_sp as i32 + btn_sz as i32 / 2;
-                    let cy = btn_y_pos as i32 + btn_sz as i32 / 2;
-                    fill_circle(pixels, stride, full_h, cx, cy, (btn_sz / 2) as i32, color);
+                    let left = btn_left + i as i32 * btn_sp as i32;
+                    fill_disc(pixels, stride, full_h, left, btn_y_pos as i32, btn_sz, color);
                 }
 
                 // Shortcut button (F1..F12 badge)
@@ -1389,7 +1359,7 @@ impl Desktop {
                     color_titlebar_unfocused_bottom(),
                 )
             };
-            fill_rounded_rect_top_gradient(pixels, stride, 0, 0, cw, tb_h, 8, tb_top, tb_bot);
+            paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot);
 
             let border_y = tb_h - 1;
             for x in 0..cw {
@@ -1426,9 +1396,8 @@ impl Desktop {
                 } else {
                     base
                 };
-                let cx = btn_left + i as i32 * btn_sp as i32 + btn_sz as i32 / 2;
-                let cy = btn_y_pos as i32 + btn_sz as i32 / 2;
-                fill_circle(pixels, stride, full_h, cx, cy, (btn_sz / 2) as i32, color);
+                let left = btn_left + i as i32 * btn_sp as i32;
+                fill_disc(pixels, stride, full_h, left, btn_y_pos as i32, btn_sz, color);
             }
 
             // Shortcut button (F1..F12 badge)
@@ -1736,25 +1705,55 @@ impl Desktop {
                 } else {
                     Rect::new(out_x, out_y, out_w, out_h)
                 };
-                let (new_x, new_y, new_w) = (area.x, area.y, area.width);
-                let new_ch = area.height.saturating_sub(title_bar_height()).max(1);
-
-                let layer_id = self.windows[idx].layer_id;
-                self.windows[idx].x = new_x;
-                self.windows[idx].y = new_y;
-                self.windows[idx].content_width = new_w;
-                self.windows[idx].content_height = new_ch;
-
-                let full_h = self.windows[idx].full_height();
-                self.compositor.move_layer(layer_id, new_x, new_y);
-                self.compositor.resize_layer(layer_id, new_w, full_h);
-                self.render_window(win_id);
-                self.push_event(win_id, [EVENT_RESIZE, new_w, new_ch, 0, 0]);
-                self.push_event(
-                    win_id,
-                    [EVENT_WINDOW_MOVED, new_x as u32, new_y as u32, 0, 0],
-                );
+                self.fit_window_to_area(idx, area);
             }
+        }
+    }
+
+    /// Keep client-owned SHM dimensions untouched until the client
+    /// acknowledges the resize with a replacement backing store.
+    fn fit_window_to_area(&mut self, idx: usize, area: Rect) {
+        let win = &mut self.windows[idx];
+        let (id, layer) = (win.id, win.layer_id);
+        let height = area.height.saturating_sub(title_bar_height()).max(1);
+        let moved = (win.x, win.y) != (area.x, area.y);
+        let resized = (win.content_width, win.content_height) != (area.width, height);
+        if !moved && !resized {
+            return;
+        }
+        win.x = area.x;
+        win.y = area.y;
+        win.content_width = area.width;
+        win.content_height = height;
+        if moved {
+            self.compositor.move_layer(layer, area.x, area.y);
+        }
+        if resized {
+            self.compositor.resize_layer(layer, area.width, win.full_height());
+            self.push_event(id, [EVENT_RESIZE, area.width, height, 0, 0]);
+        }
+        if moved {
+            self.push_event(id, [EVENT_WINDOW_MOVED, area.x as u32, area.y as u32, 0, 0]);
+        }
+        self.render_window(id);
+    }
+
+    /// Rescue normal windows that would become unreachable after switching
+    /// to a smaller desktop. Never move a hidden app or another monitor's
+    /// window onto the primary.
+    pub(super) fn fit_after_shrink(&mut self, old_screen: Rect) {
+        let area = self.work_area();
+        for idx in 0..self.windows.len() {
+            let win = &self.windows[idx];
+            if win.is_borderless() || win.maximized || win.minimized_at.is_some()
+                || !old_screen.contains(win.x + (win.content_width / 2) as i32, win.y)
+            {
+                continue;
+            }
+            let placed = super::work_area::place(
+                area, (win.x, win.y), win.content_width, win.full_height(), win.is_resizable(),
+            );
+            self.fit_window_to_area(idx, placed);
         }
     }
 
@@ -1948,7 +1947,7 @@ impl Desktop {
     /// Publish the same rectangle we use for maximized windows. Insets
     /// stay in logical units across resolution changes and fit one shared
     /// word, so apps can query them without waiting for a compositor reply.
-    pub(super) fn publish_work_area(&self) {
+    pub(super) fn publish_work_area(&mut self) {
         let area = self.work_area();
         // Include the single device-pixel border even at 225–300% DPI.
         let top = (area.y as u32 * 100).div_ceil(scale_factor());
@@ -1958,6 +1957,18 @@ impl Desktop {
             unscale(self.screen_width as i32 - area.right()) as u32,
             unscale(self.screen_height as i32 - area.bottom()) as u32,
         );
+        // A maximized client follows live dock insets and DPI changes.
+        // Leave saved_bounds intact for the subsequent Restore command.
+        if self.fullscreen_window.is_none() {
+            for idx in 0..self.windows.len() {
+                let w = &self.windows[idx];
+                if w.maximized && w.minimized_at.is_none()
+                    && self.compositor.output_at(w.x, w.y).primary
+                {
+                    self.fit_window_to_area(idx, area);
+                }
+            }
+        }
     }
 
     fn work_area(&self) -> Rect {
@@ -2271,7 +2282,9 @@ impl Desktop {
 
         self.windows.push(win);
         self.assign_fkey_slot(id);
-        self.focus_window_no_render(id);
+        if flags & WIN_FLAG_NO_ACTIVATE == 0 {
+            self.focus_window_no_render(id);
+        }
         println!(
             "compositor: create_window tid={} win={} size={}x{} flags={:#x} shm={}",
             app_tid, id, content_w, content_h, flags, shm_id
@@ -2343,6 +2356,7 @@ impl Desktop {
         let ch = self.windows[win_idx].content_height;
         let borderless = self.windows[win_idx].is_borderless();
         let content_y = if borderless { 0 } else { title_bar_height() };
+        let radius = if borderless { 0 } else { corners::radius() };
         let scale_content = self.windows[win_idx].flags & WIN_FLAG_SCALE_CONTENT != 0;
 
         let shm_w = self.windows[win_idx].shm_width;
@@ -2409,8 +2423,8 @@ impl Desktop {
                 let dst = ((content_y + copy_y) * stride) as usize;
                 let len = (copy_h * stride) as usize;
                 if let Some(old) = pixels.get(dst..dst + len) {
-                    let Some(delta) = crate::compositor::changed_pixels(
-                        old, &src_slice[start..start + len], stride as usize,
+                    let Some(delta) = corners::changed(
+                        old, &src_slice[start..start + len], stride, ch, copy_y, radius,
                     ) else {
                         // The render thread still owes the client a frame ACK.
                         return;
@@ -2435,7 +2449,6 @@ impl Desktop {
                     let dst_off = ((content_y + dst_row) * stride) as usize;
                     let mut src_x_fp: u32 = 0;
 
-                    // Content area is always opaque — no alpha check needed
                     for dst_col in 0..cw {
                         let src_x = (src_x_fp >> 16).min(shm_w - 1) as usize;
                         pixels[dst_off + dst_col as usize] = src_slice[src_row_off + src_x];
@@ -2454,8 +2467,6 @@ impl Desktop {
                 }
             } else {
                 // Non-scaled path with dirty rect support
-                // Content area is always opaque — alpha transparency for
-                // window chrome corners is handled during compositing.
                 for row in 0..copy_h {
                     let src_off = ((copy_y + row) * shm_w + copy_x) as usize;
                     let dst_off = ((content_y + copy_y + row) * stride + copy_x) as usize;
@@ -2466,6 +2477,16 @@ impl Desktop {
                         pixels[dst_off..dst_off + safe_w]
                             .copy_from_slice(&src_slice[src_off..src_off + safe_w]);
                     }
+                }
+            }
+            if radius != 0 {
+                let area = if needs_scale {
+                    Rect::new(0, 0, cw, ch)
+                } else {
+                    Rect::new(copy_x as i32, copy_y as i32, copy_w, copy_h)
+                };
+                if let Some(content) = pixels.get_mut((content_y * stride) as usize..) {
+                    corners::bottom(content, stride, ch, radius, area);
                 }
             }
         }
@@ -3068,6 +3089,22 @@ impl Desktop {
 
 // ── Pre-render Chrome (called OUTSIDE lock) ────────────────────────────────
 
+/// A newly allocated or resized surface can be visible before the client
+/// supplies its first frame. Use the same silhouette for its placeholder.
+fn paint_window_body(pixels: &mut [u32], width: u32, height: u32) {
+    if width == 0 { return; }
+    pixels.fill(color_window_bg());
+    let border = color_window_border();
+    for row in pixels.chunks_exact_mut(width as usize) {
+        row[0] = border;
+        row[width as usize - 1] = border;
+    }
+    if let Some(row) = pixels.chunks_exact_mut(width as usize).next_back() {
+        row.fill(border);
+    }
+    corners::bottom(pixels, width, height, corners::radius(), Rect::new(0, 0, width, height));
+}
+
 /// Pre-render window chrome (title bar, buttons, body) into a pixel buffer.
 pub fn pre_render_chrome(pixels: &mut [u32], stride: u32, full_h: u32, title: &str, focused: bool) {
     pre_render_chrome_ex(pixels, stride, full_h, title, focused, 0);
@@ -3082,33 +3119,7 @@ pub fn pre_render_chrome_ex(
     focused: bool,
     flags: u32,
 ) {
-    for p in pixels.iter_mut() {
-        *p = 0x00000000;
-    }
-
-    fill_rounded_rect(
-        pixels,
-        stride,
-        full_h,
-        0,
-        0,
-        stride,
-        full_h,
-        8,
-        color_window_bg(),
-    );
-    draw_rounded_rect_outline(
-        pixels,
-        stride,
-        full_h,
-        0,
-        0,
-        stride,
-        full_h,
-        8,
-        color_window_border(),
-    );
-
+    paint_window_body(pixels, stride, full_h);
     let tb_h = title_bar_height();
     let (tb_top, tb_bot) = if focused {
         (
@@ -3121,7 +3132,7 @@ pub fn pre_render_chrome_ex(
             color_titlebar_unfocused_bottom(),
         )
     };
-    fill_rounded_rect_top_gradient(pixels, stride, 0, 0, stride, tb_h, 8, tb_top, tb_bot);
+    paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot);
 
     let border_y = tb_h - 1;
     for x in 0..stride {
@@ -3153,9 +3164,8 @@ pub fn pre_render_chrome_ex(
         if btn_hidden[i] {
             continue;
         }
-        let cx = btn_left + i as i32 * btn_sp as i32 + btn_sz as i32 / 2;
-        let cy = btn_y_pos as i32 + btn_sz as i32 / 2;
-        fill_circle(pixels, stride, full_h, cx, cy, (btn_sz / 2) as i32, color);
+        let left = btn_left + i as i32 * btn_sp as i32;
+        fill_disc(pixels, stride, full_h, left, btn_y_pos as i32, btn_sz, color);
     }
 
     let cw = stride;
@@ -3215,16 +3225,15 @@ pub fn copy_shm_to_pixels(
     }
     let src_count = (shm_w * shm_h) as usize;
     let src_slice = unsafe { core::slice::from_raw_parts(shm_ptr, src_count) };
-    let copy_w = shm_w.min(stride) as usize;
-    for row in 0..shm_h {
-        let src_off = (row * shm_w) as usize;
-        let dst_off = ((content_y + row) * stride) as usize;
-        let src_end = (src_off + copy_w).min(src_slice.len());
-        let dst_end = (dst_off + copy_w).min(pixels.len());
-        let safe_w = (src_end - src_off).min(dst_end - dst_off);
-        if safe_w > 0 {
-            pixels[dst_off..dst_off + safe_w]
-                .copy_from_slice(&src_slice[src_off..src_off + safe_w]);
-        }
+    let Some(content) = pixels.get_mut((content_y * stride) as usize..) else { return };
+    if stride == 0 { return; }
+    let width = shm_w.min(stride);
+    let height = (content.len() / stride as usize) as u32;
+    for (dst, src) in content.chunks_exact_mut(stride as usize).zip(src_slice.chunks_exact(shm_w as usize)) {
+        dst[..width as usize].copy_from_slice(&src[..width as usize]);
+    }
+    if content_y != 0 {
+        corners::bottom(content, stride, height, corners::radius(),
+            Rect::new(0, 0, width, shm_h.min(height)));
     }
 }

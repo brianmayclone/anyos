@@ -9,6 +9,7 @@
   p { line-height: 1.4 }
   #result { clear: both; padding: 16px; border-radius: 8px }
   .ok { background: #f1f2f3 }
+  .accelerated { display: flow-root; padding-left: 12px; border-left: 18px solid #19754d }
   .error { color: white; background: #a21230 }
 </style>
 <main>
@@ -43,10 +44,42 @@ function initialize() {
   document.getElementById("version").textContent = version;
   document.getElementById("renderer").textContent = renderer;
   console.log("LXE WebGL " + version + " / " + renderer);
+  function shader(type, source) {
+    const obj = gl.createShader(type);
+    gl.shaderSource(obj, source);
+    gl.compileShader(obj);
+    if (!gl.getShaderParameter(obj, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(obj));
+    return obj;
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, `
+    attribute vec2 position;
+    void main() { gl_Position = vec4(position, 0.0, 1.0); }`));
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `
+    precision mediump float;
+    uniform vec3 tint;
+    void main() { gl_FragColor = vec4(tint, 1.0); }`));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-.9,-.85, .9,-.85, 0,.9]), gl.STATIC_DRAW);
+  const location = gl.getAttribLocation(program, "position");
+  gl.vertexAttribPointer(location, 2, gl.FLOAT, false, 0, 0);
+  gl.enableVertexAttribArray(location);
+  const tint = gl.getUniformLocation(program, "tint");
+  if (version.startsWith("WebGL 2") && /\bvirgl\b/i.test(renderer)) {
+    document.getElementById("renderer").classList.add("accelerated");
+  }
   function paint(r, g, b) {
-    gl.clearColor(r / 255, g / 255, b / 255, 1);
+    gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform3f(tint, r / 255, g / 255, b / 255);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
     const pixel = new Uint8Array(4);
+    gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (pixel.join() !== "0,0,0,255") return fail("clear pixel " + pixel);
     gl.readPixels(120, 72, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const error = gl.getError();
     if (error || pixel.join() !== [r, g, b, 255].join()) {
@@ -55,7 +88,7 @@ function initialize() {
     const rgb = Array.from(pixel.subarray(0, 3), x => x.toString(16).padStart(2, "0")).join("");
     document.title = "LXE WebGL " + rgb;
     result.className = "ok";
-    report("gl.readPixels #" + rgb + " · OK · Leertaste für Blau");
+    report("Shader und gl.readPixels #" + rgb + " · OK" + (r === 225 ? " · Leertaste für Blau" : ""));
   }
   paint(225, 21, 37);
   addEventListener("keydown", event => {

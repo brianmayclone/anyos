@@ -146,7 +146,8 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         let iface_buf_copy = iface_buf;
 
         let btn = ui::Button::new(i18n::t("Configure..."));
-        btn.set_position(400, 8);
+        btn.set_dock(ui::DOCK_RIGHT);
+        btn.set_margin(8, 8, 0, 8);
         btn.set_size(110, 28);
         btn.on_click(move |_| {
             open_configure_dialog("eth0", cur_method, &iface_buf_copy, method_lbl_id);

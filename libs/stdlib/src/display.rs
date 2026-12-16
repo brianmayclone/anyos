@@ -1,13 +1,12 @@
 //! Low-level multi-monitor display API.
 //!
-//! Wraps the kernel `SYS_DISPLAY_*` syscalls (700–704). Higher-level
+//! Wraps the kernel `SYS_DISPLAY_*` syscalls (700–707). Higher-level
 //! ergonomic accessors (`Screen::list`, `Screen::primary`) live in
 //! `libanyui_client` so GUI apps don't have to depend on this module
 //! directly.
 //!
-//! The display syscalls are compositor-only on the kernel side
-//! (`is_compositor()` check) — calling them from a non-compositor
-//! process returns an error.
+//! Output and mode queries are public. Mapping and display events belong
+//! to the compositor. The registered layout owner can also set layouts.
 
 use crate::raw::{
     syscall0, syscall1, syscall1_u64, syscall2, syscall2_u64, syscall3, SYS_DISPLAY_FLUSH,
@@ -189,7 +188,7 @@ pub enum DisplayEvent {
     None,
     HotplugChanged,
     PreferredModeChanged { output: u32 },
-    LayoutApplied,
+    LayoutApplied { scale: u32, remap: bool },
 }
 
 /// Enumerate all advertised display outputs. Returns up to `max` entries.
@@ -207,6 +206,25 @@ pub fn list(max: usize) -> Vec<DisplayInfo> {
     }
     buf.truncate(count as usize);
     buf
+}
+
+/// Return the physical modes of one connected output, ordered by width
+/// and height. The preferred mode is a hint, not a maximum resolution.
+pub fn modes(output_id: u32) -> Vec<(u32, u32)> {
+    let mut pairs = [[0u32; 2]; 64];
+    let count = syscall3(
+        crate::raw::SYS_DISPLAY_MODES,
+        output_id as u64,
+        pairs.as_mut_ptr() as u64,
+        pairs.len() as u64,
+    ) as usize;
+    if count > pairs.len() {
+        return Vec::new();
+    }
+    let mut modes: Vec<_> = pairs[..count].iter().map(|&[w, h]| (w, h)).collect();
+    modes.sort_unstable();
+    modes.dedup();
+    modes
 }
 
 /// Atomically apply a complete layout. Returns 0 on success, a non-zero
@@ -272,7 +290,7 @@ pub fn get_rotation(output_id: u32) -> u32 {
 /// Drain one display event. Returns `DisplayEvent::None` if no event is
 /// pending.
 pub fn poll_event() -> DisplayEvent {
-    let raw = syscall0(SYS_DISPLAY_POLL_EVENT);
+    let raw = syscall1(SYS_DISPLAY_POLL_EVENT, u32::from_le_bytes(*b"DPI1") as u64);
     let _ = syscall1_u64;
     let _ = syscall2_u64;
     match raw & 0xFF {
@@ -281,7 +299,10 @@ pub fn poll_event() -> DisplayEvent {
         2 => DisplayEvent::PreferredModeChanged {
             output: (raw >> 8) & 0xFF,
         },
-        3 => DisplayEvent::LayoutApplied,
+        3 => DisplayEvent::LayoutApplied {
+            scale: (raw >> 8) & 0xFFFF,
+            remap: raw & (1 << 24) == 0,
+        },
         _ => DisplayEvent::None,
     }
 }

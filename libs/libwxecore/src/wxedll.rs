@@ -304,6 +304,13 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:message:send-a" => send_message_stub(libwxeui::SEND_A),
         "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),
         "anyui:profile:system-metrics" => raw_syscall_stub(libwxeui::METRICS),
+        "anyui:profile:dpi-metrics" => raw_syscall_stub(libwxeui::DPI_METRICS),
+        "anyui:profile:system-dpi" => raw_syscall_stub(libwxeui::SYSTEM_DPI),
+        "anyui:profile:window-dpi" => raw_syscall_stub(libwxeui::WINDOW_DPI),
+        "anyui:profile:set-dpi-aware" => raw_syscall_stub(libwxeui::SET_DPI_AWARE),
+        "anyui:profile:set-dpi-context" => raw_syscall_stub(libwxeui::SET_DPI_CONTEXT),
+        "anyui:profile:is-dpi-aware" => raw_syscall_stub(libwxeui::IS_DPI_AWARE),
+        "anyui:profile:display-caps" => raw_syscall_stub(libwxeui::DISPLAY_CAPS),
         "anyui:window:show" => raw_syscall_stub(libwxeui::SHOW),
         "anyui:window:destroy" => destroy_window_stub(),
         "wxe-ui:window:defproc-a" | "wxe-ui:window:defproc-w" => {

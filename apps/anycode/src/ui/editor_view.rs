@@ -39,7 +39,7 @@ impl EditorView {
 
         let tab_bar = ui::TabBar::new("");
         tab_bar.set_dock(ui::DOCK_TOP);
-        tab_bar.set_size(600, 32);
+        tab_bar.set_size(600, 38);
         tab_bar.set_color(tc.toolbar_bg);
         tab_bar.set_style(ui::STYLE_BG, tc.toolbar_bg);
         tab_bar.set_style(ui::STYLE_BORDER, tc.separator);
@@ -49,13 +49,13 @@ impl EditorView {
         tab_bar.set_style(ui::STYLE_INACTIVE_TEXT, tc.text_secondary);
         tab_bar.set_style(ui::STYLE_HOVER_BG, tc.sidebar_bg);
         tab_bar.set_style(ui::STYLE_ACCENT, tc.accent);
-        tab_bar.set_style(ui::STYLE_RADIUS, 2);
+        tab_bar.set_style(ui::STYLE_RADIUS, 6);
         panel.add(&tab_bar);
 
         let breadcrumb_bar = ui::View::new();
         breadcrumb_bar.set_dock(ui::DOCK_TOP);
-        breadcrumb_bar.set_size(600, 24);
-        breadcrumb_bar.set_color(tc.toolbar_bg);
+        breadcrumb_bar.set_size(600, 30);
+        breadcrumb_bar.set_color(tc.editor_bg);
         panel.add(&breadcrumb_bar);
 
         let breadcrumb_accent = ui::View::new();
@@ -65,9 +65,10 @@ impl EditorView {
         breadcrumb_bar.add(&breadcrumb_accent);
 
         let breadcrumb_label = ui::Label::new("No file open");
-        breadcrumb_label.set_position(12, 4);
+        breadcrumb_label.set_dock(ui::DOCK_FILL);
+        breadcrumb_label.set_margin(16, 6, 12, 6);
         breadcrumb_label.set_size(560, 15);
-        breadcrumb_label.set_font_size(11);
+        breadcrumb_label.set_font_size(12);
         breadcrumb_label.set_text_color(tc.text_secondary);
         breadcrumb_bar.add(&breadcrumb_label);
 
@@ -181,6 +182,7 @@ impl EditorView {
 
         let editor = ui::TextEditor::new(600, 400);
         editor.set_dock(ui::DOCK_FILL);
+        editor.set_margin(0, 6, 4, 0);
         config.apply_to_editor(&editor);
         editor.set_read_only(read_only);
         editor.set_context_menu(&self.context_menu);
@@ -192,17 +194,17 @@ impl EditorView {
 
         // Load syntax highlighting
         let filename = path::basename(file_path);
-        anyos_std::println!(
-            "[SYNTAX] syntax_dir='{}', filename='{}'",
-            config.syntax_dir,
-            filename
-        );
         if let Some(syn_path) = syntax_map::syntax_for_filename(&config.syntax_dir, filename) {
-            anyos_std::println!("[SYNTAX] loading syn file: '{}'", syn_path);
-            editor.load_syntax(&syn_path);
-            anyos_std::println!("[SYNTAX] load_syntax() returned");
-        } else {
-            anyos_std::println!("[SYNTAX] no syntax mapping for '{}'", filename);
+            if let Ok(mut syntax) = anyos_std::fs::read_to_vec(&syn_path) {
+                // Syntax files are shared with dark-only tools. The parser
+                // honors the last assignment, so use a separate light palette.
+                syntax.extend_from_slice(if ui::get_theme()==1 {
+                    b"\nkeyword_color=0xFF7D329C\ntype_color=0xFF086F83\nbuiltin_color=0xFF965315\nstring_color=0xFF9B401F\ncomment_color=0xFF4F785B\nnumber_color=0xFF2255B8\noperator_color=0xFF4A5E75\n"
+                } else {
+                    b"\nkeyword_color=0xFFC9A3FF\ntype_color=0xFF75D4CB\nbuiltin_color=0xFFFFCC83\nstring_color=0xFFAEDE91\ncomment_color=0xFF86A395\nnumber_color=0xFFFFAC7F\noperator_color=0xFF92C7F5\n"
+                });
+                editor.load_syntax_from_bytes(&syntax);
+            }
         }
 
         self.panel.add(&editor);
@@ -271,6 +273,9 @@ impl EditorView {
             tab.set_visible(i == index);
         }
         self.tab_bar.set_state(index as u32);
+        if let Some(EditorTab::Text { editor }) = self.editors.get(index) {
+            editor.focus();
+        }
     }
 
     /// Remove an editor tab at the given index.
@@ -285,11 +290,23 @@ impl EditorView {
     pub fn update_tab_labels(&self, labels: &str, active: usize) {
         self.tab_bar.set_text(labels);
         self.tab_bar.set_state(active as u32);
+        for (i, label) in labels.split('|').filter(|l| !l.is_empty()).enumerate() {
+            let name = label.trim_end_matches(" *");
+            let (glyph, tint) = super::sidebar::file_symbol(name)
+                .unwrap_or(("file-text", ui::theme::colors().text_secondary));
+            if let Some(icon) = ui::Icon::system(glyph, ui::IconType::Outline, tint, 16) {
+                self.tab_bar
+                    .set_tab_icon(i as u32, &icon.pixels, icon.width, icon.height);
+            }
+        }
     }
 
     pub fn set_breadcrumb(&self, text: &str) {
-        self.breadcrumb_label.set_text(text);
-        self.breadcrumb_bar.set_visible(true);
+        self.breadcrumb_label.set_tooltip(text);
+        let path = text.trim_start_matches('/');
+        let trail = path.replace('/', "   ›   ");
+        self.breadcrumb_label.set_text(&trail);
+        self.breadcrumb_bar.set_visible(!text.is_empty());
     }
 
     pub fn apply_config(&self, config: &Config) {
@@ -348,6 +365,12 @@ impl EditorView {
     }
 
     /// Get the active editor's TextEditor widget (for event wiring).
+    pub fn index_of(&self, id: u32) -> Option<usize> {
+        self.editors.iter().position(
+            |tab| matches!(tab, EditorTab::Text { editor } if ui::Widget::id(editor) == id),
+        )
+    }
+
     pub fn editor_widget(&self, index: usize) -> Option<&ui::TextEditor> {
         self.editors.get(index).and_then(|tab| match tab {
             EditorTab::Text { editor } => Some(editor),

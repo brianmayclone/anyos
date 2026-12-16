@@ -41,6 +41,7 @@ pub(crate) const SYS_SWAPON: u32 = 633;
 pub(crate) const SYS_SWAPOFF: u32 = 634;
 pub(crate) const SYS_MMAP_PAGEABLE: u32 = 635;
 pub(crate) const SYS_LXE_SPAWN: u32 = 710;
+pub(crate) const SYS_LXE_UNIX: u32 = 712;
 pub(crate) const SYS_WXE_SPAWN: u32 = 711;
 pub(crate) const SYS_KILL: u32 = 13;
 pub(crate) const SYS_SPAWN: u32 = 27;
@@ -165,6 +166,7 @@ pub(crate) const SYS_DISPLAY_FLUSH: u32 = 703;
 pub(crate) const SYS_DISPLAY_POLL_EVENT: u32 = 704;
 pub(crate) const SYS_REGISTER_DISPLAY_OWNER: u32 = 705;
 pub(crate) const SYS_DISPLAY_GET_ROTATION: u32 = 706;
+pub(crate) const SYS_DISPLAY_MODES: u32 = 707;
 
 // Screen capture
 pub(crate) const SYS_CAPTURE_SCREEN: u32 = 161;

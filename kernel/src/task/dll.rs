@@ -18,7 +18,7 @@ use crate::memory::user_vmap::{DLIB_REGION_END, DLIB_REGION_START};
 use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const PAGE_SIZE: u64 = 4096;
 const PAGE_USER: u64 = 0x04;
@@ -1313,6 +1313,14 @@ pub fn is_dll_pd(pd_idx: usize) -> bool {
     pd_idx >= DLL_PD_START && pd_idx <= DLL_PD_END
 }
 
+// PE processes do not map the native uisys DLIB. Mirror its display scale
+// here so reading it never depends on the active process's address space.
+static UI_SCALE_PERCENT: AtomicU32 = AtomicU32::new(100);
+
+pub fn ui_scale_percent() -> u32 {
+    UI_SCALE_PERCENT.load(Ordering::Acquire)
+}
+
 /// Write a u32 value to a shared DLIB page at the specified offset.
 /// Used by SYS_SET_DLL_U32 to allow processes (e.g., compositor) to write
 /// to shared read-only DLIB pages (e.g., theme field in uisys exports).
@@ -1338,6 +1346,10 @@ pub fn set_dll_u32(dll_base: u64, offset: u64, value: u32) -> bool {
                 let ptr = base.add(page_offset) as *mut u32;
                 core::ptr::write_volatile(ptr, value);
             });
+            if dll_base == 0x0400_0000 && offset == 0x14 {
+                let percent = if (100..=300).contains(&value) { value } else { 100 };
+                UI_SCALE_PERCENT.store(percent, Ordering::Release);
+            }
             return true;
         }
     }

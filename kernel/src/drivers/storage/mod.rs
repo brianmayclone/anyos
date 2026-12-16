@@ -1204,3 +1204,19 @@ pub(crate) fn create_hal_driver(name: &'static str) -> Option<Box<dyn Driver>> {
 pub fn ide_probe(_pci: &crate::drivers::pci::PciDevice) -> Option<Box<dyn Driver>> {
     create_hal_driver("IDE Controller")
 }
+
+/// Synchronous ESP update. Only a volume validated by the FAT boot probe
+/// can authorize this path. Never widen the general write-back range.
+pub(crate) fn write_esp_sectors(esp: &crate::fs::fat::esp::Esp, lba: u32, data: &[u8]) -> bool {
+    let count = (data.len() / 512) as u32;
+    if data.len() % 512 != 0
+        || !esp.permits(lba, count)
+        || !check_backend_io_bounds(0, lba, count, "ESP")
+    {
+        return false;
+    }
+    IO_OPS_TOTAL.fetch_add(1, Ordering::Relaxed);
+    ordered_direct_write(0, lba, count, || {
+        async_io::write_sectors_wait(0, lba, count, data, IO_OP_WRITE)
+    })
+}

@@ -7,6 +7,7 @@ pub const POS_LEFT: u32 = 1;
 pub const POS_RIGHT: u32 = 2;
 
 /// Dock appearance and behavior settings.
+#[derive(Clone, Copy)]
 pub struct DockSettings {
     /// Icon size in pixels (20..=128).
     pub icon_size: u32,
@@ -65,45 +66,22 @@ const DOCK_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manife
     DOCK_SETTINGS_MIGRATIONS,
 );
 
-fn dock_settings_schema() -> ServiceSchema<'static> {
-    ServiceSchema::new("dock", &DOCK_SETTINGS_MANIFEST)
+pub fn schema(client: &'static str) -> ServiceSchema<'static> {
+    ServiceSchema::new(client, &DOCK_SETTINGS_MANIFEST)
 }
 
-/// Load dock settings from the settings file. Returns defaults on failure.
-pub fn load_dock_settings() -> DockSettings {
-    let _ = dock_settings_schema().register();
-    let mut confd = DockSettings::default();
-    let mut found = false;
-    if let Some(v) = dock_settings_schema().read_i64("config/icon_size") {
-        confd.icon_size = v.max(0) as u32;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_bool("config/magnification") {
-        confd.magnification = v;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_i64("config/mag_size") {
-        confd.mag_size = v.max(0) as u32;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_i64("config/position") {
-        confd.position = v.max(0) as u32;
-        found = true;
-    }
-    if let Some(v) = dock_settings_schema().read_bool("config/auto_hide") {
-        confd.auto_hide = v;
-        found = true;
-    }
-    confd.validate();
-    confd
-}
-
-/// Save dock settings to the settings file.
-pub fn save_dock_settings(s: &DockSettings) {
-    let _ = dock_settings_schema().register();
-    let _ = dock_settings_schema().write_i64("config/icon_size", s.icon_size as i64);
-    let _ = dock_settings_schema().write_bool("config/magnification", s.magnification);
-    let _ = dock_settings_schema().write_i64("config/mag_size", s.mag_size as i64);
-    let _ = dock_settings_schema().write_i64("config/position", s.position as i64);
-    let _ = dock_settings_schema().write_bool("config/auto_hide", s.auto_hide);
+/// Both the dock and the settings app use the same schema and validation.
+pub fn load_dock_settings(client: &'static str) -> DockSettings {
+    let conf = schema(client);
+    let _ = conf.register();
+    let mut dock = DockSettings::default();
+    let integer = |key: &str, fallback| conf.read_i64(key)
+        .and_then(|v| u32::try_from(v).ok()).unwrap_or(fallback);
+    dock.icon_size = integer("config/icon_size", dock.icon_size);
+    dock.mag_size = integer("config/mag_size", dock.mag_size);
+    dock.position = integer("config/position", dock.position);
+    dock.auto_hide = conf.read_bool("config/auto_hide").unwrap_or(dock.auto_hide);
+    dock.magnification = conf.read_bool("config/magnification").unwrap_or(dock.magnification);
+    dock.validate();
+    dock
 }

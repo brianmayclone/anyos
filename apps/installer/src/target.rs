@@ -1,0 +1,128 @@
+//! Decoding and selection policy for SYS_DISK_LIST's 64-byte records.
+//! Keep the reviewed device identity together through to the worker.
+
+extern crate alloc;
+use alloc::{format, string::String};
+
+const MIN_SECTORS: u64 = 256 * 1024 * 1024 / 512;
+pub const RECORD_SIZE: usize = 64;
+pub const MAX_DEVICES: usize = 256;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiskEntry {
+    pub device_id: u8,
+    pub disk_id: u8,
+    pub partition_index: Option<u8>,
+    pub start_lba: u64,
+    pub size_sectors: u64,
+    pub label: String,
+    pub upgrade_candidate: bool,
+    pub blank_header: bool,
+}
+
+impl DiskEntry {
+    pub fn from_record(record: &[u8]) -> Self {
+        let raw = &record[24..64];
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+        Self {
+            device_id: record[0],
+            disk_id: record[1],
+            partition_index: (record[2] != 0xff).then_some(record[2]),
+            start_lba: u64::from_le_bytes(record[8..16].try_into().unwrap()),
+            size_sectors: u64::from_le_bytes(record[16..24].try_into().unwrap()),
+            label: String::from_utf8_lossy(&raw[..end])
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect(),
+            upgrade_candidate: false,
+            blank_header: false,
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self.partition_index {
+            Some(part) => format!("Disk {}  ·  Partition {}", self.disk_id, part as u16 + 1),
+            None => format!("Disk {}", self.disk_id),
+        }
+    }
+
+    pub fn size(&self) -> String {
+        if self.size_sectors >= 2 * 1024 * 1024 {
+            let tenths = self.size_sectors * 10 / (2 * 1024 * 1024);
+            format!("{}.{} GiB", tenths / 10, tenths % 10)
+        } else {
+            format!("{} MiB", self.size_sectors / 2048)
+        }
+    }
+
+    pub fn supports_corefs(&self) -> bool {
+        !self.upgrade_candidate
+            && self.partition_index.is_none()
+            && self.size_sectors >= MIN_SECTORS + 128 * 2048
+    }
+
+    pub fn eligible(&self, devices: &[Self]) -> bool {
+        // The BIOS installer and raw disk interface both address 32-bit sectors.
+        self.size_sectors >= MIN_SECTORS
+            && self.start_lba.saturating_add(self.size_sectors) <= u32::MAX as u64
+            && (self.partition_index.is_some()
+                || !devices
+                    .iter()
+                    .any(|e| e.disk_id == self.disk_id && e.partition_index.is_some()))
+    }
+}
+
+pub fn default_target(devices: &[DiskEntry]) -> Option<usize> {
+    match devices {
+        [one] if one.partition_index.is_none() && one.blank_header && !one.upgrade_candidate => {
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn disk() -> DiskEntry {
+        let mut r = [0; 64];
+        r[2] = 0xff;
+        r[16..24].copy_from_slice(&8388608u64.to_le_bytes());
+        r[24..33].copy_from_slice(b"QEMU DISK");
+        DiskEntry::from_record(&r)
+    }
+
+    #[test]
+    fn layout_matches_kernel() {
+        let d = disk();
+        assert_eq!(d.size(), "4.0 GiB");
+        assert_eq!(d.label, "QEMU DISK");
+        assert!(d.eligible(&[]));
+    }
+
+    #[test]
+    fn default_requires_one_blank_disk() {
+        let mut d = disk();
+        assert_eq!(default_target(&[d.clone()]), None);
+        d.blank_header = true;
+        assert_eq!(default_target(&[d.clone()]), Some(0));
+        assert_eq!(default_target(&[d.clone(), d.clone()]), None);
+        d.partition_index = Some(0);
+        assert_eq!(default_target(&[d.clone()]), None);
+        assert!(!disk().eligible(&[d.clone()]));
+        assert!(d.eligible(&[disk()]));
+    }
+
+    #[test]
+    fn reject_unsupported_extents() {
+        let mut d = disk();
+        d.size_sectors = MIN_SECTORS - 1;
+        assert!(!d.eligible(&[]));
+        d.size_sectors = 1u64 << 32;
+        assert!(!d.eligible(&[]));
+        d.size_sectors = MIN_SECTORS;
+        assert!(d.eligible(&[]));
+        assert!(!d.supports_corefs());
+    }
+}
