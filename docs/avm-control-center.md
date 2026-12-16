@@ -42,6 +42,32 @@ after the worker reports success and the file exists. Cancelling asks the
 worker to remove the temporary data. An existing image remains separate
 and can be attached with **Browse**.
 
+### Sources and interrupted transfers
+
+The default Linux installer is [Ubuntu Desktop 26.04.1 LTS for AMD64](https://releases.ubuntu.com/26.04/).
+The Windows preset uses [Windows Server 2022 Evaluation in German](https://www.microsoft.com/de-de/evalcenter/download-windows-server-2022).
+For a different version or edition, choose your own ISO. The user must
+choose **Download** to start a transfer. Neither image is bundled with anyOS.
+
+The [shared catalog](../libs/libavm/src/media.rs) records file sizes and
+SHA-256 digests. The Ubuntu digest comes from Canonical’s checksum list.
+The Windows digest was measured on the ISO obtained from Microsoft.
+The worker requests at most 4 MiB at a time and records progress on disk.
+After a restart, select the same installer, folder and name. **Resume**
+rechecks the saved prefix and requests the remaining bytes. The ISO is
+published only after the combined digest matches. **Cancel** removes the
+staging files. If a release moves on the publisher’s site, use **Browse**
+or update the entire catalog entry after checking the new release.
+
+The same worker can run from a terminal. The last line is for resuming
+an interrupted transfer in place of starting a fresh download.
+
+```sh
+avmfetch linux /Volumes/disk1/ubuntu.iso
+avmfetch windows /Volumes/disk1/windows.iso
+avmfetch linux --resume /Volumes/disk1/ubuntu.iso
+```
+
 ## Data and console
 
 ![Three example profiles in the AVM library](avm/library.png)
@@ -78,3 +104,33 @@ snapshot. The optional `--media` flag needs the test images and serial
 markers listed in the script. The optional `--download` flag enables
 guest networking, creates a temporary sparse exFAT volume, starts the
 Ubuntu download twice and verifies cleanup after both cancellations.
+
+## Test coverage
+
+The AMD-V guest ran under KVM with nested virtualization. A self-test executed
+instructions, wrote memory, performed port I/O and halted. The test installer
+then wrote an MBR and data to both sparse disks. Booting from disk read the
+test data back, including a location beyond 2 GiB. The direct Linux path used
+an Ubuntu x86-64 kernel with a small test initramfs and started two CPUs.
+Full desktop installations, general USB passthrough and Intel hardware
+remain unverified. Keep a backup of virtual disks before experimenting.
+
+To reproduce the boot test, run `bash tests/compat/avm/fixtures.sh STAGE /path/to/vmlinuz`
+with a new staging directory. Add that directory to the root of a disposable
+anyOS image with mkimage. Run `python3 tests/compat/avm/check.py --linux --image IMAGE`.
+The guest test requires nested virtualization, NASM, xorriso, cpio and a C
+compiler with static library support.
+
+For download tests, use a fresh anyOS image. The default checks a 4 KiB
+range above the 4 GiB offset on each server. The restart test stops after
+a durable checkpoint, reopens the volume, resumes the download and cancels.
+Full tests consume several gigabytes each and leave the volume in their
+output folder. The test verifies the exFAT metadata and hashes the ISO
+independently after QEMU exits. Use separate, empty output folders.
+
+```sh
+python3 tests/storage/avm_media.py
+python3 tests/storage/avm_media.py --restart
+python3 tests/storage/avm_media.py --full linux --output build/check-ubuntu
+python3 tests/storage/avm_media.py --full windows --output build/check-windows
+```

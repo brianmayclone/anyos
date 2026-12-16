@@ -3,7 +3,6 @@
 
 import argparse
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +18,7 @@ def provision(args, tmp):
     root = tmp / "root"
     source = Path(args.image).resolve()
     args.image = tmp / "profiles.img"
-    shutil.copyfile(source, args.image)
+    subprocess.run(["cp", "--sparse=always", source, args.image], check=True)
     conf = tmp / "users.conf"
     conf.write_text(
         "".join(

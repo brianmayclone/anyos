@@ -74,6 +74,22 @@ packages are installed separately. Linux sandbox support remains incomplete.
 These are separate guest captures of the [same editor](examples/compat/mosaic/).
 The compatibility tests draw on the canvas, save the image and check the result.
 
+## Anywhere Virtual Machine
+
+[![AVM assistant for Ubuntu Desktop, Windows or a local Linux kernel](docs/avm/assistant.png)](docs/avm-control-center.md)
+
+The [AVM control center](docs/avm-control-center.md) is in the development
+build following [0.4.1426](https://github.com/brianmayclone/anyos/releases/tag/v0.4.1426).
+Choose **Linux → Download Ubuntu Desktop**, download the Windows Server 2022
+evaluation ISO or browse for a local ISO. The wizard lets you select a save
+location, set RAM and processor count and attach up to two virtual disks.
+Use a separate volume for the installers on a default 4 GiB system image.
+
+In nested AMD-V tests AVM booted a Linux kernel with two virtual processors
+and a small initramfs. A separate bootable test ISO wrote to two virtual
+disks and the guest restarted from the first disk. Full Windows and Ubuntu
+Desktop installations are still being tested.
+
 ## Desktop and storage
 
 | Desktop · Per-user files and volumes | Disk Utility · GPT layout |
@@ -140,6 +156,7 @@ for workloads and limitations.
 
 | Area | Tested behavior and limits |
 |---|---|
+| [AVM](docs/avm-control-center.md) | Tested on nested AMD-V with SeaBIOS, virtual ATA disks, ATAPI CD/DVD, VGA and PS/2 input. Intel hardware and complete guest installations still need verification. |
 | Kernel | SMP scheduling up to 64 logical CPUs, NUMA topology, copy-on-write and swap for eligible pages. Sparse high-address tests do not establish operation under a full 1 TiB workload. [Memory and I/O tests](tests/compat/README.md) |
 | Graphics | [VirGL](tests/graphics/virgl.md) can share a host GPU. [Forger](tests/graphics/forger.md) runs in a window and fullscreen. The [path tracing preview](tests/graphics/paths.md) uses shaders or the CPU. Dedicated ray-tracing cores remain unused. Direct [AMD](tests/graphics/amd.md) and [NVIDIA](tests/graphics/nvidia.md) support is experimental. |
 | Browser | [Surf](docs/surf.md) scored **1.24 ± 0.061** in the latest complete Speedometer 3.1 run under concurrent load. Earlier runs reached **1.45 ± 0.098** and **1.57 ± 0.082** on four vCPUs with standard VGA. The maximized window shows the gauge. Complex layouts and JavaScript performance remain active work. |

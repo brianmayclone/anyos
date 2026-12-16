@@ -19,7 +19,7 @@ def run(*cmd):
 
 def setup(args, tmp):
     disk = tmp / "test.img"
-    shutil.copyfile(args.image, disk)
+    subprocess.run(["cp", "--sparse=always", args.image, disk], check=True)
     args.image = disk
     root = tmp / "root"
     tools = root / "System/bin"

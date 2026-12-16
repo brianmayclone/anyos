@@ -9,6 +9,7 @@ completed test image without network access or booting another VM.
 
 import argparse
 import hashlib
+import tempfile
 from pathlib import Path
 import re
 import struct
@@ -88,12 +89,8 @@ def probe(args):
         print("PASS both installer sources beyond 4 GiB")
 
 
-def download(args, kind):
-    image = args.output.resolve() / "data.img"
-    args.output.mkdir(exist_ok=True, parents=True)
-    with image.open("xb") as f:
-        f.truncate(8 << 30)
-    subprocess.run(["mkfs.exfat", "-L", "AVM", image], check=True)
+def transfer(args, image, kind, checkpoint=None):
+    """Stop at a durable checkpoint, cancel a resumed transfer or finish it."""
     drives = [f"if=none,id=data,format=raw,file={image}"]
     with desktop(args, network=True, memory_mib=3072, extra_drives=drives,
                  extra_devices=["ide-hd,drive=data,bus=ahci0.1"]) as (guest, mouse):
@@ -107,6 +104,9 @@ def download(args, kind):
             write(guest, value)
         guest.screenshot("ready")
         mouse.drag(832, 623)
+        if checkpoint == "resume":
+            result = guest.wait(rb"AVMFETCH VERIFY \d+", 30)
+            assert int(result.rsplit(b" ", 1)[1]) >= 64 << 20
         milestone = -1
         last = -1
         while True:
@@ -118,6 +118,17 @@ def download(args, kind):
             done, total = map(int, match.groups())
             assert last < done <= total == size
             last = done
+            if checkpoint == "stop" and done >= 64 << 20:
+                guest.screenshot("interrupted")
+                guest.send("stop")
+                return
+            if checkpoint == "resume" and done >= 76 << 20:
+                mouse.drag(667, 621)
+                result = guest.wait(rb"avmmanager: Fetch exited 1", 60)
+                assert b"Download cancelled." in result
+                time.sleep(.8)
+                guest.screenshot("cancelled")
+                return
             if (done >> 30) > milestone:
                 milestone = done >> 30
                 print(done, total, flush=True)
@@ -126,19 +137,50 @@ def download(args, kind):
         time.sleep(1)
         guest.screenshot("attached")
         guest.send("stop")
+
+
+def create_volume(image):
+    with image.open("xb") as f:
+        f.truncate(8 << 30)
+    subprocess.run(["mkfs.exfat", "-L", "AVM", image], check=True)
+
+
+def restart(args):
+    with tempfile.TemporaryDirectory() as work:
+        image = Path(work) / "resume.img"
+        create_volume(image)
+        base = args.output.resolve()
+        for step in ("stop", "resume"):
+            args.output = base / step
+            transfer(args, image, "linux", step)
+            result = subprocess.check_output(["fsck.exfat", "-n", image], text=True)
+            assert ("directories 2, files 2" if step == "stop"
+                    else "directories 1, files 0") in result, result
+    print("PASS clean partial file after reboot, verified resume and cancellation")
+
+
+def download(args, kind):
+    args.output.mkdir(exist_ok=True, parents=True)
+    image = args.output.resolve() / "data.img"
+    create_volume(image)
+    transfer(args, image, kind)
     verify(image, kind)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     options(p, "build/diagnose/avm-media-test")
-    p.add_argument("--full", choices=IMAGES)
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--full", choices=IMAGES)
+    mode.add_argument("--restart", action="store_true")
     p.add_argument("--verify", type=Path)
     args = p.parse_args()
     if args.verify:
         if not args.full:
             p.error("--verify needs --full linux or --full windows")
         verify(args.verify, args.full)
+    elif args.restart:
+        restart(args)
     elif args.full:
         download(args, args.full)
     else:
