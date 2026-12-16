@@ -176,54 +176,37 @@ pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64) -
         return u32::MAX;
     }
 
-    // mmap_large() may back guest RAM with non-contiguous host frames. Translate
-    // and map each page independently, while the full slot remains registered
-    // above for dirty logging and KVM-style memory-slot accounting.
-    let pages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
-    for i in 0..pages {
-        let page_uva = uva + i * PAGE_SIZE;
+    // mmap_large() can scatter host pages. Translate each one but walk
+    // the nested page table and acquire the VM lock only once per batch.
+    // The fixed 512-byte scratch array bounds stack use and IRQ latency.
+    let pages = size / PAGE_SIZE;
+    let mut frames = [0u64; 64];
+    let mut i = 0;
+    while i < pages {
         let page_gpa = gpa + i * PAGE_SIZE;
-
-        // Translate user virtual address → physical address via recursive mapping.
-        let page_hpa = match crate::memory::virtual_mem::virt_to_phys(
-            crate::memory::address::VirtAddr::new(page_uva),
-        ) {
-            Some(p) => p & !0xFFF, // page-aligned physical address
-            None => {
-                crate::serial_println!(
-                    "[virt] sys_vm_set_memory: uva {:#x} not mapped (page {})",
-                    page_uva,
-                    i
-                );
-                crate::serial_verbose_println!(
-                    "[avm] set_memory failed backend={} vm={} slot={} reason=uva-unmapped page={} uva={:#x}",
-                    backend,
-                    vm_id,
-                    slot,
-                    i,
-                    page_uva
-                );
+        let remaining_in_pt = 512 - ((page_gpa >> 12) & 511);
+        let count = (pages - i).min(frames.len() as u64).min(remaining_in_pt) as usize;
+        let batch = &mut frames[..count];
+        for (offset, frame) in batch.iter_mut().enumerate() {
+            let page_uva = uva + (i + offset as u64) * PAGE_SIZE;
+            let Some(physical) = crate::memory::virtual_mem::virt_to_phys(
+                crate::memory::address::VirtAddr::new(page_uva),
+            ) else {
+                crate::serial_verbose_println!("[avm] set_memory failed backend={} vm={} slot={} reason=uva-unmapped uva={:#x}",backend,vm_id,slot,page_uva);
                 return u32::MAX;
-            }
-        };
-
+            };
+            *frame = physical & !0xfff;
+        }
         let mapped = match super::virt_type() {
-            super::VirtType::Vmx => super::vmx::map_page_in_ept(vm_id, page_gpa, page_hpa),
-            super::VirtType::Svm => super::svm::map_page_in_npt(vm_id, page_gpa, page_hpa),
-            super::VirtType::None => false,
+            VirtType::Svm => super::svm::map_user_pages(vm_id, page_gpa, batch),
+            VirtType::Vmx => super::vmx::map_user_pages(vm_id, page_gpa, batch),
+            VirtType::None => false,
         };
         if !mapped {
-            crate::serial_verbose_println!(
-                "[avm] set_memory failed backend={} vm={} slot={} reason=map-page page={} gpa={:#x} hpa={:#x}",
-                backend,
-                vm_id,
-                slot,
-                i,
-                page_gpa,
-                page_hpa
-            );
+            crate::serial_verbose_println!("[avm] set_memory failed backend={} vm={} slot={} reason=map-pages gpa={:#x} pages={}",backend,vm_id,slot,page_gpa,count);
             return u32::MAX;
         }
+        i += count as u64;
     }
 
     crate::serial_verbose_println!(

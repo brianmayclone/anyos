@@ -358,6 +358,55 @@ fn npt_map_large_page(root: u64, gpa: u64, hpa: u64, writable: bool) {
     }
 }
 
+/// Register a short run of individually translated user frames. Both
+/// architectures use 512 entries per PT and 0x07 for non-leaf entries.
+/// Holding the per-VM lock is required across the complete operation.
+pub(super) fn map_user_pages(
+    root: u64,
+    gpa: u64,
+    frames: &[u64],
+    backend: super::VirtType,
+) -> bool {
+    let (parent, leaf) = match backend {
+        super::VirtType::Vmx => (
+            EPT_READ | EPT_WRITE | EPT_EXECUTE,
+            EPT_MEMTYPE_WB | EPT_READ | EPT_WRITE | EPT_EXECUTE,
+        ),
+        super::VirtType::Svm => (
+            NPT_PRESENT | NPT_RW | NPT_USER,
+            NPT_PRESENT | NPT_RW | NPT_USER | NPT_ACCESSED | NPT_DIRTY,
+        ),
+        super::VirtType::None => return false,
+    };
+    let start = ((gpa >> 12) & 511) as usize;
+    if frames.len() > 512 - start
+        || frames.is_empty()
+        || frames.iter().any(|hpa| hpa & !ADDR_MASK != 0)
+    {
+        return false;
+    }
+    unsafe {
+        let mut table = phys_to_virt(root) as *mut u64;
+        for shift in [39, 30, 21] {
+            let entry = table.add(((gpa >> shift) & 511) as usize);
+            if *entry == 0 {
+                let Some(page) = alloc_page_zeroed() else {
+                    return false;
+                };
+                *entry = page | parent;
+            } else if *entry & (1 << 7) != 0 {
+                // A large-page leaf cannot be reused as a page table.
+                return false;
+            }
+            table = phys_to_virt(*entry & ADDR_MASK) as *mut u64;
+        }
+        for (i, &frame) in frames.iter().enumerate() {
+            table.add(start + i).write(frame | leaf);
+        }
+    }
+    true
+}
+
 // ── Teardown helpers ─────────────────────────────────────────────────────
 
 /// Recursively free an EPT hierarchy.

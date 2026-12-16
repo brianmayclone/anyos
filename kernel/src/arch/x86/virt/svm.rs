@@ -367,17 +367,17 @@ pub fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u64) -> bool 
     true
 }
 
-/// Map a single 4KB page in the NPT for a VM (used by sys_vm_set_memory for pages
-/// beyond the first, which are mapped without slot re-registration).
-pub fn map_page_in_npt(vm_id: u32, gpa: u64, hpa: u64) -> bool {
+/// Map one bounded slice of the current PT while holding the VM lock.
+pub(super) fn map_user_pages(vm_id: u32, gpa: u64, frames: &[u64]) -> bool {
     let mut vms = VMS.lock();
-    if let Some(vm) = find_vm_mut(&mut vms, vm_id) {
-        super::ept::npt_map_range(vm.npt_root, gpa, hpa, 0x1000, true, true);
-
-        super::ept::npt_translate(vm.npt_root, gpa) == Some(hpa)
-    } else {
-        false
+    let Some(vm) = find_vm_mut(&mut vms, vm_id) else {
+        return false;
+    };
+    if vm.vcpus.iter().flatten().any(|cpu| cpu.running) {
+        return false;
     }
+    let mapped = super::ept::map_user_pages(vm.npt_root, gpa, frames, super::VirtType::Svm);
+    mapped
 }
 
 pub fn set_cpuid(vm_id: u32, entries: &[CpuidEntry]) -> bool {
