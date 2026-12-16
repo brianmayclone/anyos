@@ -377,6 +377,8 @@ These syscalls require prior `register_compositor()` call (first caller wins).
 | 231 | `listgroups` | buf_ptr, buf_len | bytes_written | List all groups |
 | 232 | `getusername` | uid, buf_ptr, buf_len | bytes_written | Get username for UID |
 | 235 | `gethomedir` | uid, buf_ptr, buf_len | bytes or -1 | Read the entire configured absolute home path, without a terminator |
+| 236 | `lseek64` | fd, offset (i64), whence, position_out | 0 or error | Seek with a full-width offset and store the resulting u64 position |
+| 237 | `shm_size` | shm_id | bytes or 0 | Query the capacity of a shared memory region |
 | 233 | `set_identity` | uid | 0 or error | Set uid/gid on calling process. Root only |
 | 234 | `chpasswd` | data_ptr | 0 or error | Change password. data_ptr: 3 u64 pointers [username, old_pass, new_pass] |
 

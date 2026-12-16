@@ -243,6 +243,8 @@
 #define SYS_LISTGROUPS       231
 #define SYS_GETUSERNAME      232
 #define SYS_GETHOMEDIR       235
+#define SYS_LSEEK64          236
+#define SYS_SHM_SIZE         237
 #define SYS_SET_IDENTITY     233
 #define SYS_CHPASSWD         234
 

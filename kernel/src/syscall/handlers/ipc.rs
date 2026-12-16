@@ -304,6 +304,11 @@ pub fn sys_shm_create(size: u32) -> u32 {
     }
 }
 
+/// Byte capacity of an existing shared memory region. Zero means unavailable.
+pub fn sys_shm_size(shm_id: u32) -> u32 {
+    u32::try_from(crate::ipc::shared_memory::region_size(shm_id)).unwrap_or(0)
+}
+
 /// Map a shared memory region into the caller's address space.
 /// ebx=shm_id. Returns virtual address (u32) or 0 on failure.
 pub fn sys_shm_map(shm_id: u32) -> u32 {

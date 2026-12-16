@@ -120,6 +120,7 @@ pub(crate) const SYS_GPU_INFO: u32 = 112;
 // Filesystem (POSIX-like)
 pub(crate) const SYS_GETCWD: u32 = 25;
 pub(crate) const SYS_CHDIR: u32 = 26;
+pub(crate) const SYS_LSEEK64: u32 = 236;
 pub(crate) const SYS_LSEEK: u32 = 105;
 pub(crate) const SYS_FSTAT: u32 = 106;
 pub(crate) const SYS_FTRUNCATE: u32 = 107;
@@ -146,6 +147,7 @@ pub(crate) const SYS_GPU_HAS_HW_CURSOR: u32 = 138;
 
 // Shared memory
 pub(crate) const SYS_SHM_CREATE: u32 = 140;
+pub(crate) const SYS_SHM_SIZE: u32 = 237;
 pub(crate) const SYS_SHM_MAP: u32 = 141;
 pub(crate) const SYS_SHM_UNMAP: u32 = 142;
 pub(crate) const SYS_SHM_DESTROY: u32 = 143;

@@ -534,6 +534,22 @@ pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>
     (ret, closed)
 }
 
+/// Full-width seek. Return status separately to avoid truncating image offsets
+/// or interpreting a valid position as a 32-bit errno.
+pub fn sys_lseek64(fd: u32, offset: i64, whence: u32, out: u64) -> u32 {
+    use crate::fs::fd_table::FdKind;
+    if out == 0 || !is_valid_user_ptr(out, 8) {
+        return u32::MAX;
+    }
+    let Some(entry) = crate::task::scheduler::current_fd_get(fd) else { return u32::MAX; };
+    let FdKind::File { global_id } = entry.kind else { return u32::MAX; };
+    match crate::fs::vfs::lseek(global_id, offset, whence) {
+        Ok(pos) if copy_to_user_bytes(out, &pos.to_le_bytes(), 8) => 0,
+        Ok(_) => u32::MAX,
+        Err(e) => fs_err(e),
+    }
+}
+
 /// sys_lseek - Seek within an open file.
 /// arg1=fd, arg2=offset (signed i32), arg3=whence (0=SET, 1=CUR, 2=END)
 /// Returns new position, or u32::MAX on error.

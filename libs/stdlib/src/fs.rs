@@ -272,7 +272,20 @@ pub const SEEK_SET: u32 = 0;
 pub const SEEK_CUR: u32 = 1;
 pub const SEEK_END: u32 = 2;
 
-/// Seek within an open file. Returns new position or u32::MAX on error.
+/// Seek within an open file. Returns the full 64-bit position, or None on error.
+pub fn lseek64(fd: u32, offset: i64, whence: u32) -> Option<u64> {
+    let mut position = 0u64;
+    let status = syscall4(
+        SYS_LSEEK64,
+        fd as u64,
+        offset as u64,
+        whence as u64,
+        &mut position as *mut u64 as u64,
+    );
+    (status == 0).then_some(position)
+}
+
+/// Seek using the legacy signed 32-bit offset interface.
 pub fn lseek(fd: u32, offset: i32, whence: u32) -> u32 {
     sys_err(syscall3(
         SYS_LSEEK,

@@ -110,6 +110,7 @@ pub const SYS_TCP_SEND: u32 = 101;
 pub const SYS_TCP_RECV: u32 = 102;
 pub const SYS_TCP_CLOSE: u32 = 103;
 pub const SYS_TCP_STATUS: u32 = 104;
+pub const SYS_LSEEK64: u32 = 236;
 pub const SYS_LSEEK: u32 = 105;
 pub const SYS_FSTAT: u32 = 106;
 pub const SYS_FTRUNCATE: u32 = 107;
@@ -135,6 +136,7 @@ pub const SYS_GPU_HAS_HW_CURSOR: u32 = 138;
 
 // Shared memory
 pub const SYS_SHM_CREATE: u32 = 140;
+pub const SYS_SHM_SIZE: u32 = 237;
 pub const SYS_SHM_MAP: u32 = 141;
 pub const SYS_SHM_UNMAP: u32 = 142;
 pub const SYS_SHM_DESTROY: u32 = 143;

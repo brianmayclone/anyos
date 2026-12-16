@@ -156,6 +156,15 @@ pub fn shm_create(size: u32) -> u32 {
     syscall1(SYS_SHM_CREATE, size as u64)
 }
 
+/// Check the mapped capacity before interpreting a shared buffer.
+/// A missing region or unsupported query returns zero.
+pub fn shm_size(shm_id: u32) -> u32 {
+    match syscall1(SYS_SHM_SIZE, shm_id as u64) {
+        u32::MAX => 0,
+        size => size,
+    }
+}
+
 /// Map a shared memory region into the caller's address space.
 /// Returns virtual address or 0 on failure.
 pub fn shm_map(shm_id: u32) -> u32 {

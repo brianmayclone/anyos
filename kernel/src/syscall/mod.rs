@@ -226,6 +226,7 @@ pub(crate) fn dispatch_inner(
         SYS_LIST_MOUNTS => handlers::sys_list_mounts(arg1, arg2 as u32),
         SYS_STATFS => handlers::sys_statfs(arg1, arg2 as u32, arg3),
         SYS_RENAME => handlers::sys_rename(arg1, arg2),
+        SYS_LSEEK64 => handlers::sys_lseek64(arg1 as u32, arg2 as i64, arg3 as u32, arg4),
         SYS_LSEEK => handlers::sys_lseek(arg1 as u32, arg2 as u32, arg3 as u32),
         SYS_FSTAT => handlers::sys_fstat(arg1 as u32, arg2),
         SYS_FTRUNCATE => handlers::sys_ftruncate(arg1 as u32, arg2 as u32),
@@ -332,6 +333,7 @@ pub(crate) fn dispatch_inner(
 
         // Shared memory
         SYS_SHM_CREATE => handlers::sys_shm_create(arg1 as u32),
+        SYS_SHM_SIZE => handlers::sys_shm_size(arg1 as u32),
         SYS_SHM_MAP => handlers::sys_shm_map(arg1 as u32),
         SYS_SHM_UNMAP => handlers::sys_shm_unmap(arg1 as u32),
         SYS_SHM_DESTROY => handlers::sys_shm_destroy(arg1 as u32),
