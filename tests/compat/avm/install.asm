@@ -44,6 +44,11 @@ jz shutdown
 out 0xe9, al
 jmp print
 shutdown:
+%ifdef INSTALL
+mov dx, 0xcf9
+mov al, 6
+out dx, al
+%endif
 mov dx, 0xb004
 mov ax, 0x2000
 out dx, ax

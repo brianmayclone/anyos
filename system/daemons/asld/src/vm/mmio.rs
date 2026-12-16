@@ -17,6 +17,7 @@ enum MmioAccess {
     Read {
         dest: Register,
         width: u8,
+        result_width: u8,
         instruction_len: u32,
     },
     Write {
@@ -63,17 +64,23 @@ pub(super) fn prepare_mmio_exit(
         .sregs()
         .map_err(|_| AsldError::BackendUnavailable("avm get_sregs failed"))?;
 
+    // Translate once for the common case. Do not fetch a speculative
+    // second page if a short instruction ends just before a page boundary.
     let mut instruction = [0u8; MAX_INSTRUCTION_BYTES];
-    for index in 0..MAX_INSTRUCTION_BYTES {
+    let start = sregs.cs_base.wrapping_add(sregs.rip);
+    let len = (4096 - (start as usize & 4095)).min(instruction.len());
+    read_guest_bytes(instance, vcpu, start, &mut instruction[..len])?;
+    let mut access = decode_mmio_access(&instruction[..len], &regs, sregs.efer);
+    if access.is_none() && len < MAX_INSTRUCTION_BYTES {
         read_guest_bytes(
             instance,
             vcpu,
-            sregs.rip.wrapping_add(index as u64),
-            &mut instruction[index..index + 1],
+            start.wrapping_add(len as u64),
+            &mut instruction[len..],
         )?;
+        access = decode_mmio_access(&instruction, &regs, sregs.efer);
     }
-
-    if let Some(access) = decode_mmio_access(&instruction, &regs, sregs.efer) {
+    if let Some(access) = access {
         match access {
             MmioAccess::Read {
                 width,
@@ -98,6 +105,11 @@ pub(super) fn prepare_mmio_exit(
         prepared.access = Some(access);
     }
 
+    if prepared.instruction_len() == 0 {
+        return Err(AsldError::BackendUnavailable(
+            "unsupported MMIO instruction",
+        ));
+    }
     Ok(prepared)
 }
 
@@ -110,8 +122,18 @@ pub(super) fn complete_mmio_read(
         .regs()
         .map_err(|_| AsldError::BackendUnavailable("avm get_regs failed"))?;
     match prepared.access {
-        Some(MmioAccess::Read { dest, width, .. }) => {
-            write_register(&mut regs, dest, width, value as u64);
+        Some(MmioAccess::Read {
+            dest,
+            width,
+            result_width,
+            ..
+        }) => {
+            let value = match width {
+                1 => value & 0xff,
+                2 => value & 0xffff,
+                _ => value,
+            };
+            write_register(&mut regs, dest, result_width, value as u64);
         }
         _ => {
             write_register(
@@ -149,9 +171,25 @@ fn decode_mmio_access(bytes: &[u8], regs: &libavm::AvmRegs, efer: u64) -> Option
     index += 1;
 
     match opcode {
+        0x0f => {
+            let width = match *bytes.get(index)? {
+                0xb6 => 1,
+                0xb7 => 2,
+                _ => return None,
+            };
+            index += 1;
+            let modrm = *bytes.get(index)?;
+            let instruction_len = modrm_memory_len(bytes, index, address16 && !long_mode)? as u32;
+            Some(MmioAccess::Read {
+                dest: decode_reg((modrm >> 3) & 7, rex, false),
+                width,
+                result_width: operand_width(operand16, rex, long_mode),
+                instruction_len,
+            })
+        }
         0x88 | 0x89 | 0x8a | 0x8b => {
             let modrm = *bytes.get(index)?;
-            let memory_len = modrm_memory_len(bytes, index, address16)?;
+            let memory_len = modrm_memory_len(bytes, index, address16 && !long_mode)?;
             let reg = decode_reg((modrm >> 3) & 0x7, rex, opcode == 0x88 || opcode == 0x8a);
             let width = if opcode == 0x88 || opcode == 0x8a {
                 1
@@ -163,6 +201,7 @@ fn decode_mmio_access(bytes: &[u8], regs: &libavm::AvmRegs, efer: u64) -> Option
             if opcode == 0x8a || opcode == 0x8b {
                 Some(MmioAccess::Read {
                     dest: reg,
+                    result_width: width,
                     width,
                     instruction_len,
                 })
@@ -179,7 +218,7 @@ fn decode_mmio_access(bytes: &[u8], regs: &libavm::AvmRegs, efer: u64) -> Option
             if ((modrm >> 3) & 0x7) != 0 {
                 return None;
             }
-            let memory_len = modrm_memory_len(bytes, index, address16)?;
+            let memory_len = modrm_memory_len(bytes, index, address16 && !long_mode)?;
             let width = if opcode == 0xc6 {
                 1
             } else {
@@ -208,16 +247,21 @@ fn decode_mmio_access(bytes: &[u8], regs: &libavm::AvmRegs, efer: u64) -> Option
                 operand_width(operand16, rex, long_mode)
             };
             let address_len = if address16 {
-                2
+                if long_mode {
+                    4
+                } else {
+                    2
+                }
             } else if long_mode {
                 8
             } else {
                 4
             };
-            let instruction_len = index.checked_add(address_len)? as u32;
+            let instruction_len = checked_len(bytes, index, address_len)? as u32;
             if opcode == 0xa0 || opcode == 0xa1 {
                 Some(MmioAccess::Read {
                     dest: Register::Gpr(0),
+                    result_width: width,
                     width,
                     instruction_len,
                 })
@@ -423,6 +467,7 @@ mod tests {
             access,
             MmioAccess::Read {
                 dest: Register::Gpr(1),
+                result_width: 4,
                 width: 4,
                 instruction_len: 3,
             }
@@ -460,6 +505,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn movzx_uses_register_size_independent_of_mmio_width() {
+        assert_eq!(
+            decode_mmio_access(&[0x44, 0x0f, 0xb6, 0x01], &regs(), EFER_LMA),
+            Some(MmioAccess::Read {
+                dest: Register::Gpr(8),
+                width: 1,
+                result_width: 4,
+                instruction_len: 4
+            })
+        );
+        assert!(decode_mmio_access(&[0x67, 0xa0, 1, 2], &regs(), EFER_LMA).is_none());
+    }
     #[test]
     fn register_write_zero_extends_32bit_values() {
         let mut regs = regs();

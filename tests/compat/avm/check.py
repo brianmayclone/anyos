@@ -32,6 +32,10 @@ def main():
             guest.enter(cmd)
             expect(guest, marker)
             guest.wait(rb"\[avm\] destroy_vm [^\n]*result=ok", 20)
+            if marker == b"AVM INSTALL PASS":
+                expect(guest, b"AVM RESTART")
+                expect(guest, b"AVM DISK PASS")
+                guest.wait(rb"\[avm\] destroy_vm [^\n]*result=ok", 20)
             time.sleep(.5)
         if args.linux:
             guest.enter("avm boot --config /linux.vm")

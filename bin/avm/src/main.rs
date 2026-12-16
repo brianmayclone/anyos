@@ -211,18 +211,29 @@ fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
             "disk"
         }
     );
-    let mut inst = asld::vm::start_machine(MachineOptions {
+    let mut machine = MachineOptions {
         cmdline: &cmd,
         ..opts
-    })
-    .map_err(|e| {
-        println!("{}", e.message());
-        "cannot initialize VM"
-    })?;
-    let result = drive(&mut inst, &mut screen);
-    let stopped = asld::vm::stop_vm(&inst);
-    stopped.map_err(|_| "could not stop VM")?;
-    result
+    };
+    loop {
+        let mut inst = asld::vm::start_machine(machine).map_err(|e| {
+            println!("{}", e.message());
+            "cannot initialize VM"
+        })?;
+        let result = drive(&mut inst, &mut screen);
+        let reboot = inst.reset_requested();
+        asld::vm::stop_vm(&inst).map_err(|_| "could not stop VM")?;
+        result?;
+        if !reboot {
+            return Ok(());
+        }
+        // Keep installation media attached for the second stage, but prefer
+        // the newly installed disk on a guest-driven reset.
+        if !machine.disk.is_empty() {
+            machine.boot_iso = false;
+        }
+        println!("AVM RESTART");
+    }
 }
 
 fn drive(inst: &mut asld::vm::VmInstance, screen: &mut Option<display::Display>) -> Result<()> {
@@ -250,7 +261,7 @@ fn drive(inst: &mut asld::vm::VmInstance, screen: &mut Option<display::Display>)
                 output.clear();
             }
         }
-        if inst.powered_off() {
+        if inst.powered_off() || inst.reset_requested() {
             return Ok(());
         }
     }

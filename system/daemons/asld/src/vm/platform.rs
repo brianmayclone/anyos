@@ -30,6 +30,7 @@ pub(super) struct PlatformIoState {
     power_control: u16,
     pm_enable: u16,
     pub(super) powered_off: bool,
+    pub(super) reset: bool,
     channel2_low: Option<u8>,
     channel2_reload: u16,
     channel2_start: u32,
@@ -100,6 +101,7 @@ impl Default for PlatformIoState {
             power_control: 1,
             pm_enable: 0,
             powered_off: false,
+            reset: false,
             channel2_low: None,
             channel2_reload: 0,
             channel2_start: 0,
@@ -273,6 +275,11 @@ pub(super) fn platform_io_action(
         IO_PORT_PIT_CMD => state.pit.write_command(value, anyos_std::sys::uptime_ms()),
         IO_PORT_CMOS_INDEX => state.cmos_index = value & 0x7f,
         IO_PORT_KBD_DATA => state.ps2.data(value),
+        // CPU reset through the i8042, Fast A20 System Control Port A
+        // or the chipset reset control register.
+        IO_PORT_KBD_STATUS if value == 0xfe => state.reset = true,
+        0x92 if value & 1 != 0 => state.reset = true,
+        0xcf9 if value & 4 != 0 => state.reset = true,
         IO_PORT_KBD_STATUS => state.ps2.command(value),
         IO_PORT_POST_DELAY => {}
         _ => {}
@@ -350,7 +357,7 @@ fn cmos_read(state: &mut PlatformIoState, index: u8) -> u32 {
 fn is_platform_io_port(port: u16) -> bool {
     matches!(
         port,
-        IO_PORT_POST_DELAY | 0x61 | 0x92 | 0xb2 | 0xb3 | 0xb000
+        IO_PORT_POST_DELAY | 0x61 | 0x92 | 0xcf9 | 0xb2 | 0xb3 | 0xb000
             ..=0xb03f
                 | IO_PORT_PIC1_CMD
                 | IO_PORT_PIC1_DATA
@@ -534,6 +541,18 @@ mod tests {
         write_port(&mut state, 0x21, 0x01);
         write_port(&mut state, IO_PORT_PIC1_DATA, 0xfe);
         assert_eq!(state.irq_vector(0), Some(0x20));
+    }
+
+    #[test]
+    fn guest_reset_and_power_are_distinct() {
+        for (port, preparation, reset) in [(0xcf9, 2, 6), (0x92, 2, 3), (0x64, 0x20, 0xfe)] {
+            let mut s = PlatformIoState::default();
+            write_port(&mut s, port, preparation);
+            assert!(!s.reset);
+            write_port(&mut s, port, reset);
+            assert!(s.reset);
+            assert!(!s.powered_off);
+        }
     }
 
     fn write_port(state: &mut PlatformIoState, port: u16, value: u8) {

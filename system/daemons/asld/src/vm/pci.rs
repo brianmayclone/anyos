@@ -56,6 +56,14 @@ impl Default for PciBus {
 }
 
 impl PciBus {
+    // The foreground machine has a direct framebuffer and no ASL network
+    // broker. Do not offer the two ASL devices to the guest OS.
+    pub(super) fn foreground() -> Self {
+        let mut bus = Self::default();
+        bus.devices.retain(|d| d.device != 3 && d.device != 4);
+        bus
+    }
+
     pub(super) fn io_action(&mut self, exit: &VmExitInfo) -> Option<PciIoAction> {
         if exit.reason != exit_reason::IO_INSTRUCTION || !is_pci_config_port(exit.io_port) {
             return None;

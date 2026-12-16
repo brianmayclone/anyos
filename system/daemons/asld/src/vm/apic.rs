@@ -512,6 +512,24 @@ mod tests {
     }
 
     #[test]
+    fn irq_priority_and_latched_ipi_survive_masking() {
+        let mut state = ApicState::default();
+        state.lapic.raise(0x2f);
+        assert_eq!(mmio_read(&mut state, LAPIC_MMIO_BASE + 0x210), 1 << 15);
+        assert!(!state.lapic.eligible(0x2f, 2));
+        assert!(state.lapic.eligible(0x2f, 1));
+        state.lapic.accept(0x2f);
+        assert_eq!(mmio_read(&mut state, LAPIC_MMIO_BASE + 0x210), 0);
+        assert_eq!(mmio_read(&mut state, LAPIC_MMIO_BASE + 0x110), 1 << 15);
+        assert!(!state.lapic.eligible(0x2f, 0));
+        assert!(state.lapic.eligible(0x30, 0));
+        state.lapic.accept(0x30);
+        mmio_write(&mut state, LAPIC_MMIO_BASE + 0xb0, 0);
+        assert!(!state.lapic.eligible(0x2f, 0));
+        mmio_write(&mut state, LAPIC_MMIO_BASE + 0xb0, 0);
+        assert!(state.lapic.eligible(0x2f, 0));
+    }
+    #[test]
     fn lapic_exposes_version_and_eoi() {
         let mut state = ApicState::default();
         assert_eq!(mmio_read(&mut state, LAPIC_MMIO_BASE + 0x30) & 0xff, 0x14);

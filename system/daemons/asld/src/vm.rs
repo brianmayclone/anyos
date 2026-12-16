@@ -261,6 +261,9 @@ pub fn start_machine(options: MachineOptions<'_>) -> Result<VmInstance, AsldErro
 }
 
 impl VmInstance {
+    pub fn reset_requested(&self) -> bool {
+        self.direct_console.is_some() && self.platform_io.reset
+    }
     pub fn powered_off(&self) -> bool {
         self.platform_io.powered_off
     }
@@ -478,7 +481,11 @@ fn start_with_plan(
         halted: false,
         serial: SerialPortState::default(),
         platform_io,
-        pci: PciBus::default(),
+        pci: if direct {
+            PciBus::foreground()
+        } else {
+            PciBus::default()
+        },
         ide,
         net: AslNetDevice::default(),
         e1000: E1000Device::default(),
@@ -513,7 +520,7 @@ fn boot_probe_impl(instance: &mut VmInstance) -> Result<VmBootReport, AsldError>
         }
         record_vm_exit_sample(instance, &exit);
         if handle_emulated_exit(instance, &vcpu, &exit)? {
-            if instance.powered_off() {
+            if instance.powered_off() || instance.reset_requested() {
                 break;
             }
             continue;
@@ -613,7 +620,7 @@ fn poll_runtime_impl(instance: &mut VmInstance) -> Result<Option<VmRuntimeEvent>
         }
         record_vm_exit_sample(instance, &exit);
         if handle_emulated_exit(instance, &vcpu, &exit)? {
-            if instance.powered_off() {
+            if instance.powered_off() || instance.reset_requested() {
                 break;
             }
             continue;
@@ -696,7 +703,7 @@ fn handle_emulated_exit(
     if handle_ide_io_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
-    if handle_asl_net_io_exit(instance, vcpu, exit)? {
+    if instance.direct_console.is_none() && handle_asl_net_io_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_pci_io_exit(instance, vcpu, exit)? {
@@ -708,10 +715,10 @@ fn handle_emulated_exit(
     if vga::handle_vga_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
-    if virtio::handle_virtio_gpu_exit(instance, vcpu, exit)? {
+    if instance.direct_console.is_none() && virtio::handle_virtio_gpu_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
-    if handle_e1000_mmio_exit(instance, vcpu, exit)? {
+    if instance.direct_console.is_none() && handle_e1000_mmio_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_apic_mmio_exit(instance, vcpu, exit)? {
