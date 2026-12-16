@@ -1,61 +1,25 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::sys;
-use anyos_std::{format, String};
+use anyos_std::{
+    format,
+    i18n::{self, t},
+    sys,
+};
 use libanyui_client as ui;
+use ui::Widget;
 
 anyos_std::entry!(main);
 
-// ---- Colors ----
-const BG: u32 = 0xFF1E1E1E;
-const FACE_BG: u32 = 0xFF2A2A2C;
-const FACE_RIM: u32 = 0xFF4A4A4C;
-const TICK_MAJOR: u32 = 0xFFE0E0E0;
-const TICK_MINOR: u32 = 0xFF606060;
-const HAND_HOUR: u32 = 0xFFE0E0E0;
-const HAND_MIN: u32 = 0xFFE0E0E0;
-const HAND_SEC: u32 = 0xFFFF3B30;
-const CENTER_DOT: u32 = 0xFFFF3B30;
-const TEXT_PRIMARY: u32 = 0xFFE0E0E0;
-const TEXT_DIM: u32 = 0xFF808080;
-const TZ_BG: u32 = 0xFF2A2A2C;
-const BTN_BG: u32 = 0xFF3A3A3C;
-const BTN_BG_ACTIVE: u32 = 0xFF0A84FF;
-const BTN_TEXT: u32 = 0xFFE0E0E0;
-const TIMER_RUNNING: u32 = 0xFF30D158;
-const TIMER_DONE: u32 = 0xFFFF3B30;
-
-// ---- Layout ----
-const WIN_W: u32 = 300;
-const WIN_H: u32 = 700;
-const CLOCK_CX: i32 = 150;
-const CLOCK_CY: i32 = 140;
-const CLOCK_R: i32 = 110;
-const CLOCK_CANVAS_H: u32 = 310;
-
-// Timer section Y positions (relative to window)
-const TIMER_Y: i32 = 318;
-const TIMER_DISPLAY_Y: i32 = TIMER_Y + 20;
-const TIMER_INPUT_Y: i32 = TIMER_Y + 56;
-const TIMER_PRESETS_Y: i32 = TIMER_Y + 90;
-const TIMER_BTNS_Y: i32 = TIMER_Y + 118;
-const TIMER_END_Y: i32 = TIMER_Y + 150;
-
-// World clocks
-const WC_LABEL_Y: i32 = TIMER_END_Y + 8;
-
-// Preset buttons
-const PRESET_BTN_W: u32 = 40;
-const PRESET_BTN_H: u32 = 22;
-const PRESET_BTN_GAP: i32 = 6;
-const PRESET_BTN_X0: i32 = 14;
-
-// Control buttons
-const CTRL_BTN_W: u32 = 130;
-const CTRL_BTN_H: u32 = 28;
-const CTRL_BTN_X0: i32 = 14;
-const CTRL_BTN_GAP: i32 = 12;
+const CLOCK_W: u32 = 300;
+const DIAL: u32 = 180;
+const WORLD_W: u32 = 284;
+const COLUMN_H: u32 = 432;
+// anyUI's ScrollView reserves a ten-pixel track and two pixels on each side.
+const SCROLLBAR_W: u32 = 14;
+const MARGIN: i32 = 16;
+const PRESET_W: u32 = 40;
+const BUTTON_W: u32 = 128;
 
 // ---- Sin/Cos lookup table (60 positions, scaled by 10000) ----
 const SIN60: [i32; 60] = [
@@ -77,49 +41,49 @@ const COS60: [i32; 60] = [
 struct Timezone {
     name: &'static str,
     city: &'static str,
-    offset_h: i32,
+    offset_min: i32,
 }
 
 const TIMEZONES: [Timezone; 8] = [
     Timezone {
         name: "UTC",
         city: "London",
-        offset_h: 0,
+        offset_min: 0,
     },
     Timezone {
         name: "CET",
         city: "Berlin",
-        offset_h: 1,
+        offset_min: 60,
     },
     Timezone {
         name: "EET",
         city: "Helsinki",
-        offset_h: 2,
+        offset_min: 120,
     },
     Timezone {
         name: "MSK",
         city: "Moscow",
-        offset_h: 3,
+        offset_min: 180,
     },
     Timezone {
         name: "IST",
         city: "Mumbai",
-        offset_h: 5,
+        offset_min: 330,
     },
     Timezone {
         name: "CST",
         city: "Shanghai",
-        offset_h: 8,
+        offset_min: 480,
     },
     Timezone {
         name: "JST",
         city: "Tokyo",
-        offset_h: 9,
+        offset_min: 540,
     },
     Timezone {
         name: "EST",
         city: "New York",
-        offset_h: -5,
+        offset_min: -300,
     },
 ];
 
@@ -158,13 +122,21 @@ const PRESETS: [Preset; 6] = [
 
 // ---- App state ----
 struct AppState {
-    clock_canvas: ui::Canvas,
-    wc_canvas: ui::Canvas,
+    win: ui::Window,
+    left: ui::View,
+    right: ui::View,
+    dial: ui::Canvas,
+    scale: u32,
+    time: ui::Label,
+    date: ui::Label,
+    world_times: [ui::Label; TIMEZONES.len()],
+    zone_names: [ui::Label; TIMEZONES.len()],
+    last_minute: Option<(u32, u32, u32, u32)>,
     timer_display: ui::Label,
     timer_status: ui::Label,
     timer_input: ui::TextField,
     start_btn: ui::Button,
-    preset_btns: [ui::Button; 6],
+    preset_btns: [ui::Button; PRESETS.len()],
     // Timer state
     timer_remaining: u32,
     timer_set: u32,
@@ -189,14 +161,9 @@ fn get_time() -> (u32, u32, u32, u32, u32, u32) {
     )
 }
 
-fn apply_offset(hour: u32, min: u32, offset_h: i32) -> (u32, u32) {
-    let total_min = hour as i32 * 60 + min as i32 + offset_h * 60;
-    let total_min = ((total_min % 1440) + 1440) % 1440;
-    ((total_min / 60) as u32, (total_min % 60) as u32)
-}
-
-fn fmt_02(val: u32) -> [u8; 2] {
-    [b'0' + (val / 10 % 10) as u8, b'0' + (val % 10) as u8]
+fn apply_offset(hour: u32, min: u32, offset_min: i32) -> (u32, u32) {
+    let minutes = (hour as i32 * 60 + min as i32 + offset_min).rem_euclid(1440) as u32;
+    (minutes / 60, minutes % 60)
 }
 
 // ---- Timer actions ----
@@ -211,9 +178,6 @@ fn start_timer(secs: u32) {
 
 fn toggle_timer() {
     let a = app();
-    if a.timer_remaining == 0 && !a.timer_active {
-        return;
-    }
     if a.timer_active {
         a.timer_active = false;
     } else if a.timer_remaining > 0 {
@@ -244,7 +208,7 @@ fn tick_timer() {
             a.timer_active = false;
             if !a.timer_notified {
                 a.timer_notified = true;
-                ui::show_notification("Timer", "Timer abgelaufen!", None, 5000);
+                ui::show_notification(t("Timer"), t("Time is up"), None, 5000);
             }
         }
         update_timer_ui();
@@ -256,51 +220,66 @@ fn update_timer_ui() {
     let remaining = a.timer_remaining;
     let mins = remaining / 60;
     let secs = remaining % 60;
-    let m2 = fmt_02(mins);
-    let s2 = fmt_02(secs);
-    let display = format!(
-        "{}{}:{}{}",
-        m2[0] as char, m2[1] as char, s2[0] as char, s2[1] as char
-    );
-
-    let color = if a.timer_active {
-        TIMER_RUNNING
-    } else if remaining == 0 && a.timer_set > 0 && a.timer_notified {
-        TIMER_DONE
+    let tc = ui::theme::colors();
+    let display = format!("{:02}:{:02}", mins, secs);
+    let expired = remaining == 0 && a.timer_notified;
+    let (color, status, action) = if a.timer_active {
+        (
+            if ui::theme::is_light() {
+                0xFF137644
+            } else {
+                tc.success
+            },
+            t("Running"),
+            t("Pause"),
+        )
+    } else if expired {
+        (tc.destructive, t("Time is up"), t("Restart"))
+    } else if remaining > 0 {
+        (tc.text, t("Paused"), t("Resume"))
     } else {
-        TEXT_PRIMARY
+        (tc.text, "", t("Start"))
     };
+    a.timer_display
+        .set_font_size(if mins > 999 { 18 } else { 26 });
     a.timer_display.set_text(&display);
     a.timer_display.set_text_color(color);
-
-    let status = if a.timer_active {
-        "Laeuft..."
-    } else if remaining == 0 && a.timer_set > 0 && a.timer_notified {
-        "Abgelaufen!"
-    } else if remaining > 0 {
-        "Pausiert"
-    } else {
-        ""
-    };
     a.timer_status.set_text(status);
+    a.timer_status.set_text_color(tc.text_secondary);
+    a.start_btn.set_text(action);
+    a.start_btn.set_color(tc.accent);
+    a.start_btn.set_text_color(0xFFFFFFFF);
 
-    let btn_label = if a.timer_active {
-        "Pause"
-    } else if a.timer_remaining > 0 {
-        "Weiter"
-    } else {
-        "Start"
-    };
-    a.start_btn.set_text(btn_label);
+    for (preset, btn) in PRESETS.iter().zip(&a.preset_btns) {
+        let selected = a.timer_set == preset.secs && remaining != 0;
+        btn.set_color(if selected { tc.accent } else { tc.control_bg });
+        btn.set_text_color(if selected { 0xFFFFFFFF } else { tc.text });
+    }
+}
 
-    // Highlight active preset
-    for i in 0..6 {
-        let bg = if a.timer_set == PRESETS[i].secs && (a.timer_active || a.timer_remaining > 0) {
-            BTN_BG_ACTIVE
+/// Both Return and Start accept typed durations. Invalid text must not
+/// silently start an unrelated five-minute timer.
+fn submit_timer() {
+    let mut buf = [0; 64];
+    let input = app().timer_input;
+    let n = input.get_text(&mut buf) as usize;
+    if n == 0 {
+        if app().timer_set > 0 {
+            toggle_timer();
         } else {
-            BTN_BG
-        };
-        a.preset_btns[i].set_color(bg);
+            start_timer(300);
+        }
+    } else if let Some(duration) = core::str::from_utf8(&buf[..n.min(buf.len())])
+        .ok()
+        .and_then(parse_timer_input)
+    {
+        input.set_text("");
+        start_timer(duration);
+    } else {
+        app().timer_status.set_text(t("Use minutes or mm:ss"));
+        app()
+            .timer_status
+            .set_text_color(ui::theme::colors().destructive);
     }
 }
 
@@ -319,7 +298,7 @@ fn parse_timer_input(input: &str) -> Option<u32> {
         if secs >= 60 {
             return None;
         }
-        let total = mins * 60 + secs;
+        let total = mins.checked_mul(60)?.checked_add(secs)?;
         if total == 0 {
             return None;
         }
@@ -330,7 +309,7 @@ fn parse_timer_input(input: &str) -> Option<u32> {
     if val == 0 {
         return None;
     }
-    Some(val * 60)
+    val.checked_mul(60)
 }
 
 fn parse_u32(s: &str) -> Option<u32> {
@@ -348,139 +327,145 @@ fn parse_u32(s: &str) -> Option<u32> {
     Some(result)
 }
 
-// ---- Clock canvas rendering ----
+// Only the dial is a canvas. Labels and list rows use the normal anyUI
+// text renderer at the current display resolution.
 fn render_clock() {
+    let (_, month, day, hour, minute, second) = get_time();
     let a = app();
-    let canvas = &a.clock_canvas;
-
-    canvas.clear(BG);
-
-    let (_year, _month, _day, utc_h, utc_m, utc_s) = get_time();
-    let hour = utc_h;
-    let min = utc_m;
-    let sec = utc_s;
-
-    // Clock face
-    canvas.fill_circle(CLOCK_CX, CLOCK_CY, CLOCK_R, FACE_BG);
-    canvas.draw_circle(CLOCK_CX, CLOCK_CY, CLOCK_R, FACE_RIM);
-    canvas.draw_circle(CLOCK_CX, CLOCK_CY, CLOCK_R + 1, FACE_RIM);
-
-    // Tick marks
+    let canvas = &a.dial;
+    let tc = ui::theme::colors();
+    let px = |value: i32| ui::dpi::edge(value, a.scale);
+    let center = px(DIAL as i32 / 2);
+    let radius = px(84);
+    let point = |index: usize, length: i32| {
+        (
+            center + SIN60[index] * length / 10000,
+            center - COS60[index] * length / 10000,
+        )
+    };
+    canvas.clear(tc.window_bg);
+    canvas.fill_circle(center, center, radius, tc.card_bg);
+    canvas.draw_circle(center, center, radius, tc.card_border);
     for i in 0..60 {
-        let inner = if i % 5 == 0 {
-            CLOCK_R - 14
+        let major = i % 5 == 0;
+        let (x0, y0) = point(i, radius - px(if major { 13 } else { 8 }));
+        let (x1, y1) = point(i, radius - px(4));
+        if major {
+            canvas.draw_thick_line(x0, y0, x1, y1, tc.text, px(2) as u32);
         } else {
-            CLOCK_R - 6
-        };
-        let outer = CLOCK_R - 3;
-        let color = if i % 5 == 0 { TICK_MAJOR } else { TICK_MINOR };
-        let x0 = CLOCK_CX + SIN60[i] * inner / 10000;
-        let y0 = CLOCK_CY - COS60[i] * inner / 10000;
-        let x1 = CLOCK_CX + SIN60[i] * outer / 10000;
-        let y1 = CLOCK_CY - COS60[i] * outer / 10000;
-        if i % 5 == 0 {
-            canvas.draw_thick_line(x0, y0, x1, y1, TICK_MAJOR, 2);
-        } else {
-            canvas.draw_line(x0, y0, x1, y1, color);
+            canvas.draw_thick_line(x0, y0, x1, y1, tc.text_secondary, px(1) as u32);
         }
     }
 
-    // Hour hand
-    let hour_pos = ((hour % 12) * 5 + min / 12) as usize % 60;
-    let hx = CLOCK_CX + SIN60[hour_pos] * 60 / 10000;
-    let hy = CLOCK_CY - COS60[hour_pos] * 60 / 10000;
-    canvas.draw_thick_line(CLOCK_CX, CLOCK_CY, hx, hy, HAND_HOUR, 4);
+    let (x, y) = point(((hour % 12) * 5 + minute / 12) as usize, px(43));
+    canvas.draw_thick_line(center, center, x, y, tc.text, px(4) as u32);
+    let (x, y) = point(minute as usize % 60, px(63));
+    canvas.draw_thick_line(center, center, x, y, tc.text, px(3) as u32);
+    let (x, y) = point(second as usize % 60, px(73));
+    let (tail_x, tail_y) = point(second as usize % 60, -px(15));
+    canvas.draw_thick_line(tail_x, tail_y, x, y, tc.destructive, px(1) as u32);
+    canvas.fill_circle(center, center, px(4), tc.destructive);
+    a.time
+        .set_text(&format!("{:02}:{:02}:{:02}", hour, minute, second));
 
-    // Minute hand
-    let min_pos = min as usize % 60;
-    let mx = CLOCK_CX + SIN60[min_pos] * 85 / 10000;
-    let my = CLOCK_CY - COS60[min_pos] * 85 / 10000;
-    canvas.draw_thick_line(CLOCK_CX, CLOCK_CY, mx, my, HAND_MIN, 3);
-
-    // Second hand
-    let sec_pos = sec as usize % 60;
-    let sx = CLOCK_CX + SIN60[sec_pos] * 95 / 10000;
-    let sy = CLOCK_CY - COS60[sec_pos] * 95 / 10000;
-    let stx = CLOCK_CX - SIN60[sec_pos] * 20 / 10000;
-    let sty = CLOCK_CY + COS60[sec_pos] * 20 / 10000;
-    canvas.draw_line(stx, sty, sx, sy, HAND_SEC);
-
-    // Center dot
-    canvas.fill_circle(CLOCK_CX, CLOCK_CY, 4, CENTER_DOT);
-
-    // Digital time
-    let h1 = fmt_02(hour);
-    let m1 = fmt_02(min);
-    let s1 = fmt_02(sec);
-    let time_str = format!(
-        "{}{}:{}{}:{}{}",
-        h1[0] as char, h1[1] as char, m1[0] as char, m1[1] as char, s1[0] as char, s1[1] as char
-    );
-    let (tw, _) = ui::measure_text(&time_str, 0, 28);
-    let tx = (WIN_W as i32 - tw as i32) / 2;
-    canvas.draw_text(tx, 260, TEXT_PRIMARY, 0, 28, &time_str);
-
-    // Date
-    let (_year, month, day, _, _, _) = get_time();
-    let month_name = match month {
-        1 => "January",
-        2 => "February",
-        3 => "March",
-        4 => "April",
-        5 => "May",
-        6 => "June",
-        7 => "July",
-        8 => "August",
-        9 => "September",
-        10 => "October",
-        11 => "November",
-        12 => "December",
-        _ => "?",
+    let stamp = (month, day, hour, minute);
+    if a.last_minute == Some(stamp) {
+        return;
+    }
+    a.last_minute = Some(stamp);
+    let months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let name = t(months.get(month.wrapping_sub(1) as usize).unwrap_or(&""));
+    let date = if i18n::lang() == "de" {
+        format!("{}. {}", day, name)
+    } else {
+        format!("{} {}", name, day)
     };
-    let date_str = format!("{} {}", month_name, day);
-    let (tw, _) = ui::measure_text(&date_str, 0, 14);
-    let tx = (WIN_W as i32 - tw as i32) / 2;
-    canvas.draw_text(tx, 292, TEXT_DIM, 0, 14, &date_str);
+    a.date.set_text(&date);
+    for (zone, label) in TIMEZONES.iter().zip(&a.world_times) {
+        let (h, m) = apply_offset(hour, minute, zone.offset_min);
+        label.set_text(&format!("{:02}:{:02}", h, m));
+    }
 }
 
-// ---- World clocks rendering ----
-fn render_world_clocks() {
-    let a = app();
-    let canvas = &a.wc_canvas;
-    let w = WIN_W - 24;
-    let (_year, _month, _day, utc_h, utc_m, _utc_s) = get_time();
+fn refresh_theme() {
+    let tc = ui::theme::colors();
+    app().date.set_text_color(tc.text_secondary);
+    for label in &app().zone_names {
+        label.set_text_color(tc.text_secondary);
+    }
+    update_timer_ui();
+    render_clock();
+}
 
-    canvas.clear(BG);
+fn label(text: &str, x: i32, y: i32, w: u32, h: u32, size: u32) -> ui::Label {
+    let l = ui::Label::new(text);
+    l.set_position(x, y);
+    l.set_size(w, h);
+    l.set_font_size(size);
+    l
+}
 
-    // "WORLD CLOCKS" header
-    canvas.draw_text(4, 0, TEXT_DIM, 0, 11, "WORLD CLOCKS");
+struct Layout {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    stacked: bool,
+}
 
-    let tz_h: i32 = 38;
-    let gap: i32 = 4;
-    let start_y: i32 = 18;
+impl Layout {
+    fn current() -> Self {
+        let (x, y, w, h) = ui::work_area();
+        let available = h.saturating_sub(44).max(1);
+        let stacked = w < CLOCK_W + WORLD_W + 16;
+        let width = if stacked {
+            CLOCK_W + 16
+        } else {
+            CLOCK_W + WORLD_W
+        };
+        let height = if stacked { COLUMN_H * 2 } else { COLUMN_H };
+        let width = (width + if height > available { SCROLLBAR_W } else { 0 }).min(w);
+        let height = height.min(available);
+        Self {
+            x: (x + w.saturating_sub(width) / 2) as i32,
+            y: (y + h.saturating_sub(height + 28) / 2) as i32,
+            width,
+            height,
+            stacked,
+        }
+    }
 
-    for (i, tz) in TIMEZONES.iter().enumerate() {
-        let ty = start_y + i as i32 * (tz_h + gap);
-
-        // Background
-        canvas.fill_rect(0, ty, w, tz_h as u32, TZ_BG);
-
-        // City name
-        canvas.draw_text(8, ty + 4, TEXT_PRIMARY, 0, 13, tz.city);
-        // Timezone abbreviation
-        canvas.draw_text(8, ty + 20, TEXT_DIM, 0, 11, tz.name);
-
-        // Time
-        let (th, tm) = apply_offset(utc_h, utc_m, tz.offset_h);
-        let h2 = fmt_02(th);
-        let m2 = fmt_02(tm);
-        let tz_time = format!(
-            "{}{}:{}{}",
-            h2[0] as char, h2[1] as char, m2[0] as char, m2[1] as char
-        );
-        let (tw, _) = ui::measure_text(&tz_time, 0, 20);
-        let tx = w as i32 - 8 - tw as i32;
-        canvas.draw_text(tx, ty + 8, TEXT_PRIMARY, 0, 20, &tz_time);
+    fn arrange(&self) {
+        let a = app();
+        let scale = ui::theme::get_scale_factor();
+        if scale != a.scale {
+            let size = ui::dpi::scale_size(DIAL, scale);
+            a.scale = if a.dial.set_pixel_size(size, size) {
+                scale
+            } else {
+                100
+            };
+        }
+        let left = if self.stacked { 8 } else { 0 };
+        a.left.set_position(left, 0);
+        if self.stacked {
+            a.right.set_position(left + 8, COLUMN_H as i32);
+        } else {
+            a.right.set_position(CLOCK_W as i32, 0);
+        }
     }
 }
 
@@ -488,145 +473,121 @@ fn main() {
     if !ui::init() {
         return;
     }
+    i18n::init();
+    let layout = Layout::current();
+    let win = ui::Window::new_with_flags(
+        t("Clock"),
+        layout.x,
+        layout.y,
+        layout.width,
+        layout.height,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
+    );
+    let scroll = ui::ScrollView::new();
+    scroll.set_dock(ui::DOCK_FILL);
+    let left = ui::View::new();
+    left.set_size(CLOCK_W, COLUMN_H);
+    let right = ui::View::new();
+    right.set_size(WORLD_W, COLUMN_H);
+    let dial = ui::Canvas::new(DIAL, DIAL);
+    dial.set_position((CLOCK_W - DIAL) as i32 / 2, 8);
+    left.add(&dial);
+    let time = label("", 0, 190, CLOCK_W, 34, 27);
+    time.set_text_align(ui::TEXT_ALIGN_CENTER);
+    left.add(&time);
+    let date = label("", 0, 224, CLOCK_W, 19, 14);
+    date.set_text_align(ui::TEXT_ALIGN_CENTER);
+    left.add(&date);
 
-    let win = ui::Window::new_with_flags("Clock", -1, -1, WIN_W, WIN_H, ui::WIN_FLAG_NOT_RESIZABLE);
-
-    // ---- Clock canvas (analog clock + digital time + date) ----
-    let clock_canvas = ui::Canvas::new(WIN_W, CLOCK_CANVAS_H);
-    clock_canvas.set_position(0, 0);
-    win.add(&clock_canvas);
-
-    // ---- Divider before timer ----
-    let div1 = ui::Divider::new();
-    div1.set_position(16, TIMER_Y - 4);
-    div1.set_size(WIN_W - 32, 1);
-    win.add(&div1);
-
-    // ---- Timer section ----
-    let timer_header = ui::Label::new("TIMER");
-    timer_header.set_position(16, TIMER_Y);
-    timer_header.set_size(100, 16);
-    timer_header.set_text_color(TEXT_DIM);
-    timer_header.set_font_size(11);
-    win.add(&timer_header);
-
-    let timer_display = ui::Label::new("00:00");
-    timer_display.set_position(0, TIMER_DISPLAY_Y);
-    timer_display.set_size(WIN_W, 32);
-    timer_display.set_text_color(TEXT_PRIMARY);
-    timer_display.set_font_size(28);
-    timer_display.set_text_align(ui::TEXT_ALIGN_CENTER);
-    win.add(&timer_display);
-
-    let timer_status = ui::Label::new("");
-    timer_status.set_position(0, TIMER_DISPLAY_Y + 32);
-    timer_status.set_size(WIN_W, 16);
-    timer_status.set_text_color(TEXT_DIM);
-    timer_status.set_font_size(11);
-    timer_status.set_text_align(ui::TEXT_ALIGN_CENTER);
-    win.add(&timer_status);
-
-    // ---- Manual timer input ----
+    let div = ui::Divider::new();
+    div.set_position(MARGIN, 255);
+    div.set_size(CLOCK_W - 32, 1);
+    left.add(&div);
+    let timer_header = label(t("Timer"), MARGIN, 267, 95, 20, 15);
+    timer_header.set_font(1);
+    left.add(&timer_header);
+    let timer_status = label("", 110, 269, 174, 18, 12);
+    timer_status.set_text_align(ui::TEXT_ALIGN_RIGHT);
+    left.add(&timer_status);
+    let timer_display = label("00:00", MARGIN, 292, 121, 34, 26);
+    left.add(&timer_display);
     let timer_input = ui::TextField::new();
-    timer_input.set_position(70, TIMER_INPUT_Y);
-    timer_input.set_size(160, 26);
-    timer_input.set_placeholder("mm:ss oder Minuten");
-    win.add(&timer_input);
+    timer_input.set_position(138, 294);
+    timer_input.set_size(146, 29);
+    timer_input.set_placeholder(t("mm:ss or minutes"));
+    timer_input.on_submit(|_| submit_timer());
+    left.add(&timer_input);
 
-    timer_input.on_submit(|_e| {
-        let a = app();
-        let mut buf = [0u8; 64];
-        let len = a.timer_input.get_text(&mut buf);
-        if len > 0 {
-            let text = unsafe { core::str::from_utf8_unchecked(&buf[..len as usize]) };
-            if let Some(secs) = parse_timer_input(text) {
-                start_timer(secs);
-                a.timer_input.set_text("");
-            }
-        }
-    });
-
-    // ---- Preset buttons ----
-    // Create a dummy button first to fill the array, then overwrite
-    let dummy = ui::Button::new("");
-    let mut preset_btns = [dummy; 6];
-    for i in 0..6 {
-        let bx = PRESET_BTN_X0 + i as i32 * (PRESET_BTN_W as i32 + PRESET_BTN_GAP);
-        let btn = ui::Button::new(PRESETS[i].label);
-        btn.set_position(bx, TIMER_PRESETS_Y);
-        btn.set_size(PRESET_BTN_W, PRESET_BTN_H);
-        btn.set_color(BTN_BG);
-        btn.set_text_color(BTN_TEXT);
+    let preset_btns = PRESETS.map(|p| {
+        let btn = ui::Button::new(p.label);
+        btn.set_size(PRESET_W, 26);
         btn.set_font_size(12);
-        preset_btns[i] = btn;
-        win.add(&btn);
-
-        let secs = PRESETS[i].secs;
         btn.on_click(move |_| {
-            start_timer(secs);
+            app().timer_input.set_text("");
+            start_timer(p.secs);
         });
-    }
-
-    // ---- Start/Pause button ----
-    let start_btn = ui::Button::new("Start");
-    start_btn.set_position(CTRL_BTN_X0, TIMER_BTNS_Y);
-    start_btn.set_size(CTRL_BTN_W, CTRL_BTN_H);
-    start_btn.set_color(BTN_BG_ACTIVE);
-    start_btn.set_text_color(BTN_TEXT);
-    start_btn.set_font_size(13);
-    win.add(&start_btn);
-
-    start_btn.on_click(|_| {
-        let a = app();
-        if a.timer_set == 0 {
-            // Try to read from input field first
-            let mut buf = [0u8; 64];
-            let len = a.timer_input.get_text(&mut buf);
-            if len > 0 {
-                let text = unsafe { core::str::from_utf8_unchecked(&buf[..len as usize]) };
-                if let Some(secs) = parse_timer_input(text) {
-                    start_timer(secs);
-                    app().timer_input.set_text("");
-                    return;
-                }
-            }
-            start_timer(300);
-        } else {
-            toggle_timer();
-        }
+        btn
     });
-
-    // ---- Reset button ----
-    let reset_btn = ui::Button::new("Reset");
-    let reset_x = CTRL_BTN_X0 + CTRL_BTN_W as i32 + CTRL_BTN_GAP;
-    reset_btn.set_position(reset_x, TIMER_BTNS_Y);
-    reset_btn.set_size(CTRL_BTN_W, CTRL_BTN_H);
-    reset_btn.set_color(BTN_BG);
-    reset_btn.set_text_color(BTN_TEXT);
-    reset_btn.set_font_size(13);
-    win.add(&reset_btn);
-
+    for (i, btn) in preset_btns.iter().enumerate() {
+        btn.set_position(MARGIN + i as i32 * 46, 337);
+        left.add(btn);
+    }
+    let start_btn = ui::Button::new(t("Start"));
+    start_btn.set_position(MARGIN, 380);
+    start_btn.set_size(BUTTON_W, 34);
+    start_btn.on_click(|_| submit_timer());
+    left.add(&start_btn);
+    let reset_btn = ui::Button::new(t("Reset"));
+    reset_btn.set_position(156, 380);
+    reset_btn.set_size(BUTTON_W, 34);
     reset_btn.on_click(|_| {
+        app().timer_input.set_text("");
         reset_timer();
     });
+    left.add(&reset_btn);
 
-    // ---- Divider before world clocks ----
-    let div2 = ui::Divider::new();
-    div2.set_position(16, TIMER_END_Y);
-    div2.set_size(WIN_W - 32, 1);
-    win.add(&div2);
-
-    // ---- World clocks canvas ----
-    let wc_canvas_h = WIN_H - WC_LABEL_Y as u32 - 4;
-    let wc_canvas = ui::Canvas::new(WIN_W - 24, wc_canvas_h);
-    wc_canvas.set_position(12, WC_LABEL_Y);
-    win.add(&wc_canvas);
-
-    // ---- Initialize state ----
+    let heading = label(t("World clocks"), 10, 17, WORLD_W - 26, 24, 18);
+    heading.set_font(1);
+    right.add(&heading);
+    let card = ui::Card::new();
+    card.set_position(6, 54);
+    card.set_size(WORLD_W - 22, 360);
+    let zone_names = core::array::from_fn(|i| {
+        let y = 8 + i as i32 * 44;
+        if i > 0 {
+            let divider = ui::Divider::new();
+            divider.set_position(14, y - 4);
+            divider.set_size(WORLD_W - 50, 1);
+            card.add(&divider);
+        }
+        let name = label(t(TIMEZONES[i].city), 14, y, 140, 20, 14);
+        card.add(&name);
+        let zone = label(TIMEZONES[i].name, 14, y + 19, 140, 16, 11);
+        card.add(&zone);
+        zone
+    });
+    let world_times = core::array::from_fn(|i| {
+        let time = label("", 150, 14 + i as i32 * 44, 98, 26, 20);
+        time.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        card.add(&time);
+        time
+    });
+    right.add(&card);
+    scroll.add(&left);
+    scroll.add(&right);
+    win.add(&scroll);
     unsafe {
         APP = Some(AppState {
-            clock_canvas,
-            wc_canvas,
+            win,
+            left,
+            right,
+            dial,
+            scale: 0,
+            last_minute: None,
+            time,
+            date,
+            world_times,
+            zone_names,
             timer_display,
             timer_status,
             timer_input,
@@ -638,22 +599,23 @@ fn main() {
             timer_notified: false,
         });
     }
-
-    // Initial render
-    render_clock();
-    render_world_clocks();
-
-    // ---- 1-second timer for updates ----
+    layout.arrange();
+    refresh_theme();
+    win.on_theme_changed(|_| refresh_theme());
+    win.on_resize(|_| {
+        let layout = Layout::current();
+        let win = app().win;
+        if win.get_size() != (layout.width, layout.height) {
+            win.resize(layout.width, layout.height);
+            win.move_to(layout.x, layout.y);
+        }
+        layout.arrange();
+        render_clock();
+    });
     ui::set_timer(1000, || {
         tick_timer();
         render_clock();
-        render_world_clocks();
     });
-
-    // ---- Close handler ----
-    win.on_close(|_| {
-        ui::quit();
-    });
-
+    win.on_close(|_| ui::quit());
     ui::run();
 }

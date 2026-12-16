@@ -1,0 +1,157 @@
+//! Device-pixel backing for the desktop's raw status panels.
+//!
+//! Keep the layout, font measurements and hit targets in logical units.
+//! Each window owns the scale used to allocate its buffer, even if a mode
+//! change arrives between an input event and the next paint.
+
+use core::marker::PhantomData;
+use core::ops::Deref;
+use libcompositor_client::{TrayClient, WindowHandle};
+use librender_client::Surface as Raster;
+
+#[path = "../../../../libs/libanyui/src/dpi.rs"]
+mod dpi;
+
+pub struct Popup {
+    window: WindowHandle,
+    scale: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Deref for Popup {
+    type Target = WindowHandle;
+    fn deref(&self) -> &WindowHandle {
+        &self.window
+    }
+}
+
+impl Popup {
+    pub fn open(client: &TrayClient, width: u32, height: u32, flags: u32) -> Option<Self> {
+        let screen = client.screen_size();
+        let preferred = anyos_std::display::primary_scale_percent();
+        let w = dpi::logical_size(screen.0, preferred);
+        let h = dpi::logical_size(screen.1, preferred);
+        let (_, _, free_w, free_h) =
+            anyos_std::display::primary_work_area(w, h).unwrap_or((0, 25, w, h.saturating_sub(25)));
+        // A long device list can exceed a small high-DPI work area. Fit it
+        // as a unit, keeping native-size text as the lower bound.
+        let scale = preferred
+            .min(free_w.saturating_sub(16) * preferred / width)
+            .min(free_h.saturating_sub(6) * preferred / height)
+            .max(100);
+        let px_w = dpi::scale_size(width, scale);
+        let px_h = dpi::scale_size(height, scale);
+        let (x, y) = anyos_std::display::tray_popup_origin(screen, px_w);
+        let window = client.create_window(x, y, px_w, px_h, flags)?;
+        Some(Self {
+            window,
+            scale,
+            width,
+            height,
+        })
+    }
+
+    pub fn logical(&self, coordinate: u32) -> i32 {
+        dpi::pixel(coordinate as i32, self.scale)
+    }
+
+    pub fn canvas(&self) -> Surface<'_> {
+        let w = &self.window;
+        Surface {
+            pixels: unsafe { Raster::from_raw(w.surface(), w.width, w.height) },
+            scale: self.scale,
+            owner: PhantomData,
+        }
+    }
+}
+
+pub struct Surface<'a> {
+    pixels: Raster,
+    scale: u32,
+    owner: PhantomData<&'a [u32]>,
+}
+
+// Each panel uses a different subset of the drawing primitives.
+#[allow(dead_code)]
+impl<'a> Surface<'a> {
+    pub fn icon(data: &'a mut [u32; 256]) -> Self {
+        Self {
+            pixels: unsafe { Raster::from_raw(data.as_mut_ptr(), 16, 16) },
+            scale: 100,
+            owner: PhantomData,
+        }
+    }
+
+    fn px(&self, x: i32) -> i32 {
+        dpi::edge(x, self.scale)
+    }
+
+    fn font_size(&self, size: u16) -> u16 {
+        dpi::scale_size(size as u32, self.scale) as u16
+    }
+
+    pub fn text_width(&self, font: u32, size: u16, text: &str) -> u32 {
+        let (w, _) = libfont_client::measure(font, self.font_size(size), text);
+        dpi::logical_size(w, self.scale)
+    }
+
+    pub fn line_height(&self, font: u32, size: u16) -> i32 {
+        let h = libfont_client::line_height(font, self.font_size(size));
+        dpi::logical_size(h as u32, self.scale) as i32
+    }
+
+    pub fn text(&self, x: i32, y: i32, color: u32, font: u32, size: u16, text: &str) {
+        let p = &self.pixels;
+        libfont_client::draw_string_buf(
+            p.pixels,
+            p.width,
+            p.height,
+            self.px(x),
+            self.px(y),
+            color,
+            font,
+            self.font_size(size),
+            text,
+        );
+    }
+
+    pub fn fill(&mut self, color: u32) {
+        self.pixels.fill(color);
+    }
+
+    pub fn put_pixel(&mut self, x: i32, y: i32, color: u32) {
+        self.fill_rect(x, y, 1, 1, color);
+    }
+
+    fn rect(&self, x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+        let (x, w) = dpi::span(x, w, self.scale);
+        let (y, h) = dpi::span(y, h, self.scale);
+        (x, y, w, h)
+    }
+
+    pub fn fill_rect(&mut self, x: i32, y: i32, w: u32, h: u32, color: u32) {
+        let (x, y, w, h) = self.rect(x, y, w, h);
+        self.pixels.fill_rect(x, y, w, h, color);
+    }
+
+    pub fn fill_rounded_rect_aa(&mut self, x: i32, y: i32, w: u32, h: u32, r: i32, c: u32) {
+        let (x, y, w, h) = self.rect(x, y, w, h);
+        self.pixels.fill_rounded_rect_aa(x, y, w, h, self.px(r), c);
+    }
+
+    pub fn draw_rounded_rect_aa(&mut self, x: i32, y: i32, w: u32, h: u32, r: i32, c: u32) {
+        let (x, y, w, h) = self.rect(x, y, w, h);
+        self.pixels.draw_rounded_rect_aa(x, y, w, h, self.px(r), c);
+    }
+
+    pub fn fill_circle_aa(&mut self, x: i32, y: i32, r: i32, c: u32) {
+        self.pixels
+            .fill_circle_aa(self.px(x), self.px(y), self.px(r), c);
+    }
+
+    pub fn draw_circle_aa(&mut self, x: i32, y: i32, r: i32, c: u32) {
+        self.pixels
+            .draw_circle_aa(self.px(x), self.px(y), self.px(r), c);
+    }
+}

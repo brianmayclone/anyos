@@ -1,12 +1,11 @@
 //! Compact tray surfaces. Layout and hit-testing use the same row geometry.
+use crate::tray::Surface;
 use crate::{
     ip, mac, net, radio,
     wireless::{name, View},
-    Action, Menu, WindowHandle, ROWS, ROW_H, Y_LIST,
+    Action, Menu, Popup, ROWS, ROW_H, Y_LIST,
 };
 use anyos_std::{format, String};
-use libfont_client::{draw_string_buf, measure};
-use librender_client::Surface;
 
 #[derive(Clone, Copy)]
 struct Theme {
@@ -66,12 +65,12 @@ fn label(ap: &net::BssInfo) -> String {
     }
     s
 }
-fn fitted(mut s: String, max: u32, font: u32, size: u16) -> String {
-    if measure(font, size, &s).0 <= max {
+fn fitted(surface: &Surface, mut s: String, max: u32, font: u32, size: u16) -> String {
+    if surface.text_width(font, size, &s) <= max {
         return s;
     }
-    let ellipsis = measure(font, size, "…").0;
-    while !s.is_empty() && measure(font, size, &s).0 + ellipsis > max {
+    let ellipsis = surface.text_width(font, size, "…");
+    while !s.is_empty() && surface.text_width(font, size, &s) + ellipsis > max {
         s.pop();
     }
     s.push('…');
@@ -107,7 +106,7 @@ fn signal(s: &mut Surface, x: i32, y: i32, c: u32, muted: u32, bars: u8) {
 
 pub(super) fn icon(m: &Menu) -> [u32; 256] {
     let mut data = [0; 256];
-    let mut s = unsafe { Surface::from_raw(data.as_mut_ptr(), 16, 16) };
+    let mut s = Surface::icon(&mut data);
     let p = palette(m.light);
     let on = m.wifi.status.connected || m.lan.up();
     let ink = if on { p.text } else { p.dim };
@@ -127,26 +126,16 @@ pub(super) fn icon(m: &Menu) -> [u32; 256] {
 }
 
 struct Panel<'a> {
-    s: Surface,
+    s: Surface<'a>,
     p: Theme,
     m: &'a Menu,
 }
 impl Panel<'_> {
     fn text(&self, x: i32, y: i32, c: u32, font: u32, size: u16, t: &str) {
-        draw_string_buf(
-            self.s.pixels,
-            self.s.width,
-            self.s.height,
-            x,
-            y,
-            c,
-            font,
-            size,
-            t,
-        );
+        self.s.text(x, y, c, font, size, t);
     }
     fn right(&self, x: i32, y: i32, c: u32, t: &str) {
-        self.text(x - measure(0, 12, t).0 as i32, y, c, 0, 12, t);
+        self.text(x - self.s.text_width(0, 12, t) as i32, y, c, 0, 12, t);
     }
     fn title(&self, x: i32, y: i32, t: &str) {
         self.text(x, y, self.p.text, 1, 16, t);
@@ -209,7 +198,7 @@ impl Panel<'_> {
         };
         self.s.fill_rounded_rect_aa(x, y, w, 32, 8, bg);
         self.text(
-            x + (w as i32 - measure(0, 13, t).0 as i32) / 2,
+            x + (w as i32 - self.s.text_width(0, 13, t) as i32) / 2,
             y + 7,
             fg,
             0,
@@ -268,7 +257,7 @@ impl Panel<'_> {
         self.title(18, 14, "Network");
         let active = lan.up() || w.status.connected;
         let state = if active { "Connected" } else { "Offline" };
-        let start = 302 - measure(0, 12, state).0 as i32;
+        let start = 302 - self.s.text_width(0, 12, state) as i32;
         self.text(start, 17, p.dim, 0, 12, state);
         let x = start - 10;
         self.s
@@ -396,7 +385,7 @@ impl Panel<'_> {
                 if selected { 0xff81c4ff } else { p.off },
                 bars,
             );
-            let name = fitted(label(ap), 164, 0, 13);
+            let name = fitted(&self.s, label(ap), 164, 0, 13);
             self.text(62, y + 2, p.text, 0, 13, &name);
             self.text(62, y + 20, p.dim, 0, 11, ap.security.label());
             if selected {
@@ -439,7 +428,14 @@ impl Panel<'_> {
         self.card(50, 62, false);
         self.s.fill_circle_aa(46, 81, 18, self.p.accent);
         signal(&mut self.s, 46, 87, WHITE, WHITE, 4);
-        self.text(76, 60, self.p.text, 1, 14, &fitted(label(ap), 211, 1, 14));
+        self.text(
+            76,
+            60,
+            self.p.text,
+            1,
+            14,
+            &fitted(&self.s, label(ap), 211, 1, 14),
+        );
         self.hint(76, 82, ap.security.label());
         let capable = radio::wifi_supports(ap.security) && !name(ap).is_empty();
         let mut valid = capable;
@@ -499,9 +495,9 @@ impl Panel<'_> {
     }
 }
 
-pub(super) fn draw(win: &WindowHandle, m: &Menu) {
+pub(super) fn draw(win: &Popup, m: &Menu) {
     let mut t = Panel {
-        s: unsafe { Surface::from_raw(win.surface(), win.width, win.height) },
+        s: win.canvas(),
         p: palette(m.light),
         m,
     };

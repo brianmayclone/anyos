@@ -6,6 +6,10 @@
 
 anyos_std::entry!(main);
 
+#[path = "../../shared/src/tray.rs"]
+mod tray;
+use tray::Popup;
+
 mod panel;
 use anyos_std::{
     process,
@@ -13,8 +17,8 @@ use anyos_std::{
     Vec,
 };
 use libcompositor_client::{
-    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE,
-    EVT_MOUSE_SCROLL, EVT_MOUSE_UP, EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
+    TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_SCROLL,
+    EVT_MOUSE_UP, EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
 };
 
 const ICON: u32 = 0x4254;
@@ -148,7 +152,7 @@ fn main() {
     let reply = anyos_std::ui::window::tray_reply_channel();
     let mut model = Monitor::new();
     client.set_icon(ICON, &panel::icon(&model));
-    let mut popup: Option<WindowHandle> = None;
+    let mut popup: Option<Popup> = None;
     let mut last_update = 0;
     loop {
         let mut dirty = false;
@@ -160,16 +164,18 @@ fn main() {
                     model.pressed = None;
                     model.hover = None;
                     model.first = 0;
-                    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), WIDTH);
-                    popup = client.create_window(x, y, WIDTH, HEIGHT, FLAGS);
+                    popup = Popup::open(&client, WIDTH, HEIGHT, FLAGS);
                     dirty = true;
                 }
                 continue;
             }
-            if !popup.as_ref().is_some_and(|win| win.id == event.window_id) {
+            let Some(win) = popup.as_ref().filter(|w| w.id == event.window_id) else {
                 continue;
-            }
-            let hit = model.hit(event.arg1, event.arg2);
+            };
+            let hit = model.hit(
+                win.logical(event.arg1) as u32,
+                win.logical(event.arg2) as u32,
+            );
             match event.event_type {
                 EVT_MOUSE_MOVE if model.hover != hit => model.hover = hit,
                 EVT_MOUSE_DOWN => model.pressed = hit,

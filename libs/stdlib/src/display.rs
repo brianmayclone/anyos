@@ -51,11 +51,16 @@ pub fn primary_work_area(width: u32, height: u32) -> Option<(u32, u32, u32, u32)
     Some((x, y, w, h))
 }
 
+/// Read a GUI application's current display scale from the shared UI page.
+pub fn primary_scale_percent() -> u32 {
+    let ptr = (UISYS_BASE as usize + SCALE_OFFSET as usize) as *const u32;
+    unsafe { core::ptr::read_volatile(ptr) }.clamp(100, 300)
+}
+
 /// Anchor a raw tray window below the menu bar and clear of a side Dock.
 /// TrayClient takes device pixels. The compositor publishes logical insets.
 pub fn tray_popup_origin(screen: (u32, u32), popup_width: u32) -> (i32, i32) {
-    let ptr = (UISYS_BASE as usize + SCALE_OFFSET as usize) as *const u32;
-    let scale = unsafe { core::ptr::read_volatile(ptr) }.clamp(100, 300);
+    let scale = primary_scale_percent();
     let logical = |v: u32| (v * 100 + scale / 2) / scale;
     let physical = |v: u32| (v * scale + 50) / 100;
     let (w, h) = (logical(screen.0), logical(screen.1));

@@ -3,10 +3,14 @@
 
 anyos_std::entry!(main);
 
+#[path = "../../shared/src/tray.rs"]
+mod tray;
+use tray::Popup;
+
 use anyos_std::{format, ipc, net, process, sys, ui::window, String};
 use libcompositor_client::{
-    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE,
-    EVT_MOUSE_SCROLL, EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
+    TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_SCROLL,
+    EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
 };
 
 mod panel;
@@ -264,9 +268,8 @@ impl Menu {
     }
 }
 
-fn open(client: &TrayClient, menu: &Menu) -> Option<WindowHandle> {
-    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), WIDTH);
-    client.create_window(x, y, WIDTH, menu.height(), FLAGS)
+fn open(client: &TrayClient, menu: &Menu) -> Option<Popup> {
+    Popup::open(client, WIDTH, menu.height(), FLAGS)
 }
 
 fn main() {
@@ -286,7 +289,7 @@ fn main() {
         dhcp: None,
         renewal: "",
     };
-    let mut popup: Option<WindowHandle> = None;
+    let mut popup: Option<Popup> = None;
     let reply = window::tray_reply_channel();
     let trigger = ipc::evt_chan_create("netmon.show");
     let listener = ipc::evt_chan_subscribe(trigger, 0);
@@ -307,10 +310,10 @@ fn main() {
                 }
                 continue;
             }
-            if close || popup.as_ref().is_none_or(|w| w.id != event.window_id) {
+            let Some(win) = popup.as_ref().filter(|w| !close && w.id == event.window_id) else {
                 continue;
-            }
-            let hit = menu.hit(event.arg1 as i32, event.arg2 as i32);
+            };
+            let hit = menu.hit(win.logical(event.arg1), win.logical(event.arg2));
             match event.event_type {
                 EVT_MOUSE_MOVE => {
                     dirty |= hit != menu.hover;

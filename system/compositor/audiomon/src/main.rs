@@ -3,12 +3,14 @@
 
 anyos_std::entry!(main);
 
+#[path = "../../shared/src/tray.rs"]
+mod tray;
+use tray::Popup;
+
 use libcompositor_client::{
-    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_UP,
+    TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_UP,
     EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
 };
-
-use librender_client::Surface;
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -195,7 +197,7 @@ fn fmt_volume<'a>(buf: &'a mut [u8; 8], vol: u32) -> &'a str {
 
 // ── Popup drawing ────────────────────────────────────────────────────────────
 
-fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
+fn draw_popup(win: &Popup, state: &mut PopupState, available: bool) {
     let light = anyos_std::ui::window::get_theme() != 0;
     let dim = if light { 0xFF58585F } else { COLOR_TEXT_DIM };
     let text = if light { 0xFF1D1D1F } else { COLOR_TEXT };
@@ -208,59 +210,25 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
     } else {
         POPUP_H_NO_DEVICE
     };
-    let buf = win.surface();
-    let mut surface = unsafe { Surface::from_raw(buf, POPUP_W, popup_h) };
+    let mut surface = win.canvas();
 
     surface.fill(0x00000000);
     surface.fill_rounded_rect_aa(0, 0, POPUP_W, popup_h, 8, bg);
 
     if !available {
-        libfont_client::draw_string_buf(
-            buf,
-            POPUP_W,
-            popup_h,
-            PAD,
-            PAD + 4,
-            text,
-            0,
-            FONT_LARGE,
-            "Sound",
-        );
+        surface.text(PAD, PAD + 4, text, 0, FONT_LARGE, "Sound");
         surface.fill_rect(PAD, PAD + 30, POPUP_W - PAD as u32 * 2, 1, divider);
-        libfont_client::draw_string_buf(
-            buf,
-            POPUP_W,
-            popup_h,
-            PAD,
-            PAD + 38,
-            dim,
-            0,
-            FONT_NORMAL,
-            "No Audio Device Found",
-        );
+        surface.text(PAD, PAD + 38, dim, 0, FONT_NORMAL, "No Audio Device Found");
         return;
     }
 
     // Title row: "Sound" + volume percentage
-    libfont_client::draw_string_buf(
-        buf,
-        POPUP_W,
-        popup_h,
-        PAD,
-        PAD + 4,
-        text,
-        0,
-        FONT_LARGE,
-        "Sound",
-    );
+    surface.text(PAD, PAD + 4, text, 0, FONT_LARGE, "Sound");
     let vol_display = if state.muted { 0 } else { state.slider_value };
     let mut vbuf = [0u8; 8];
     let vol_str = fmt_volume(&mut vbuf, vol_display);
-    let (tw, _) = libfont_client::measure(0, FONT_NORMAL, vol_str);
-    libfont_client::draw_string_buf(
-        buf,
-        POPUP_W,
-        popup_h,
+    let tw = surface.text_width(0, FONT_NORMAL, vol_str);
+    surface.text(
         POPUP_W as i32 - PAD - tw as i32,
         PAD + 6,
         dim,
@@ -297,36 +265,16 @@ fn draw_popup(win: &WindowHandle, state: &mut PopupState, available: bool) {
         button,
     );
     let mute_label = if state.muted { "Unmute" } else { "Mute" };
-    let (tw, _) = libfont_client::measure(0, FONT_NORMAL, mute_label);
+    let tw = surface.text_width(0, FONT_NORMAL, mute_label);
     let text_x = state.btn_x + (state.btn_w as i32 - tw as i32) / 2;
-    libfont_client::draw_string_buf(
-        buf,
-        POPUP_W,
-        popup_h,
-        text_x,
-        state.btn_y + 8,
-        text,
-        0,
-        FONT_NORMAL,
-        mute_label,
-    );
+    surface.text(text_x, state.btn_y + 8, text, 0, FONT_NORMAL, mute_label);
 
     // Playing indicator
     let playing = anyos_std::audio::audio_is_playing();
     if playing {
         let status_y = sy + 36;
         surface.fill_circle_aa(PAD + 5, status_y + 6, 4, COLOR_GREEN);
-        libfont_client::draw_string_buf(
-            buf,
-            POPUP_W,
-            popup_h,
-            PAD + 16,
-            status_y + 2,
-            text,
-            0,
-            FONT_NORMAL,
-            "Playing",
-        );
+        surface.text(PAD + 16, status_y + 2, text, 0, FONT_NORMAL, "Playing");
     }
 }
 
@@ -360,7 +308,7 @@ fn main() {
     draw_speaker_icon(&mut icon_pixels, volume, muted, available);
     client.set_icon(ICON_ID, &icon_pixels);
 
-    let mut popup: Option<WindowHandle> = None;
+    let mut popup: Option<Popup> = None;
     let mut popup_state: Option<PopupState> = None;
     let mut theme = anyos_std::ui::window::get_theme();
     let mut tick_count: u32 = 0;
@@ -397,8 +345,8 @@ fn main() {
                                 if !available {
                                     continue;
                                 }
-                                let mx = event.arg1 as i32;
-                                let my = event.arg2 as i32;
+                                let mx = win.logical(event.arg1);
+                                let my = win.logical(event.arg2);
 
                                 if state.hit_slider(mx, my) {
                                     state.slider_dragging = true;
@@ -457,7 +405,7 @@ fn main() {
                                 if !available || !state.slider_dragging {
                                     continue;
                                 }
-                                let mx = event.arg1 as i32;
+                                let mx = win.logical(event.arg1);
                                 let new_val = state.slider_value_from_x(mx);
                                 state.slider_value = new_val;
                                 if new_val > 0 {
@@ -532,7 +480,7 @@ fn main() {
 
 fn open_popup(
     client: &TrayClient,
-    popup: &mut Option<WindowHandle>,
+    popup: &mut Option<Popup>,
     popup_state: &mut Option<PopupState>,
     volume: u8,
     muted: bool,
@@ -543,8 +491,7 @@ fn open_popup(
     } else {
         POPUP_H_NO_DEVICE
     };
-    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), POPUP_W);
-    let win = match client.create_window(x, y, POPUP_W, popup_h, BORDERLESS) {
+    let win = match Popup::open(client, POPUP_W, popup_h, BORDERLESS) {
         Some(w) => w,
         None => return,
     };

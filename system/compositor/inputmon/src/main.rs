@@ -3,13 +3,15 @@
 
 anyos_std::entry!(main);
 
+#[path = "../../shared/src/tray.rs"]
+mod tray;
+use tray::Popup;
+
 use libcompositor_client::{
-    TrayClient, WindowHandle, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_STATUS_ICON_CLICK,
+    TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_STATUS_ICON_CLICK,
     EVT_WINDOW_CLOSE,
 };
 use libconf_schema::{default_int, manifest, RegistryScope, ServiceSchema};
-
-use librender_client::Surface;
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -200,14 +202,13 @@ fn popup_height(layout_count: usize) -> u32 {
 }
 
 fn draw_popup(
-    win: &WindowHandle,
+    win: &Popup,
     layouts: &[anyos_std::kbd::LayoutInfo],
     layout_count: usize,
     current_id: u32,
 ) {
     let h = popup_height(layout_count);
-    let buf = win.surface();
-    let mut surface = unsafe { Surface::from_raw(buf, POPUP_W, h) };
+    let mut surface = win.canvas();
 
     let light = anyos_std::ui::window::get_theme() != 0;
     let ink = if light { 0xFF20232A } else { COLOR_TEXT };
@@ -225,17 +226,7 @@ fn draw_popup(
     let mut y = PAD;
 
     // Title
-    libfont_client::draw_string_buf(
-        buf,
-        POPUP_W,
-        h,
-        PAD,
-        y + 4,
-        ink,
-        0,
-        FONT_SIZE_LARGE,
-        "Keyboard",
-    );
+    surface.text(PAD, y + 4, ink, 0, FONT_SIZE_LARGE, "Keyboard");
     y += 28;
 
     // Divider
@@ -268,17 +259,7 @@ fn draw_popup(
         let mut text_buf = [0u8; 16];
         let tlen = fmt_layout_text(label_text, code, &mut text_buf);
         let text = core::str::from_utf8(&text_buf[..tlen]).unwrap_or("");
-        libfont_client::draw_string_buf(
-            buf,
-            POPUP_W,
-            h,
-            PAD + 28,
-            y + 8,
-            ink,
-            0,
-            FONT_SIZE_NORMAL,
-            text,
-        );
+        surface.text(PAD + 28, y + 8, ink, 0, FONT_SIZE_NORMAL, text);
 
         y += ROW_H;
     }
@@ -346,7 +327,7 @@ fn main() {
     draw_layout_icon(&mut icon_pixels, &layouts[..layout_count], current_id);
     client.set_icon(ICON_ID, &icon_pixels);
 
-    let mut popup: Option<WindowHandle> = None;
+    let mut popup: Option<Popup> = None;
     let mut theme = anyos_std::ui::window::get_theme();
 
     loop {
@@ -371,7 +352,7 @@ fn main() {
                 EVT_MOUSE_DOWN => {
                     if let Some(ref win) = popup {
                         if event.window_id == win.id {
-                            let click_y = event.arg2 as i32;
+                            let click_y = win.logical(event.arg2);
                             let first_row_y = PAD + 28 + 8;
                             if click_y >= first_row_y {
                                 let row = ((click_y - first_row_y) / ROW_H) as usize;
@@ -423,14 +404,13 @@ fn main() {
 
 fn open_popup(
     client: &TrayClient,
-    popup: &mut Option<WindowHandle>,
+    popup: &mut Option<Popup>,
     layouts: &[anyos_std::kbd::LayoutInfo],
     layout_count: usize,
     current_id: u32,
 ) {
     let h = popup_height(layout_count);
-    let (x, y) = anyos_std::display::tray_popup_origin(client.screen_size(), POPUP_W);
-    let win = match client.create_window(x, y, POPUP_W, h, BORDERLESS) {
+    let win = match Popup::open(client, POPUP_W, h, BORDERLESS) {
         Some(w) => w,
         None => return,
     };

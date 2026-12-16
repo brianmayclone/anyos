@@ -1,6 +1,6 @@
-use super::{Action, Monitor, State, WindowHandle, HEIGHT, WIDTH};
+use super::{Action, Monitor, Popup, State, HEIGHT, WIDTH};
+use crate::tray::Surface;
 use anyos_std::{format, String};
-use librender_client::Surface;
 
 struct Palette {
     bg: u32,
@@ -81,33 +81,23 @@ pub(super) fn icon(model: &Monitor) -> [u32; 256] {
 
 fn label(s: &Surface, x: i32, center: i32, color: u32, bold: bool, size: u16, text: &str) {
     let id = bold as u32;
-    let h = libfont_client::line_height(id, size) as i32;
-    libfont_client::draw_string_buf(
-        s.pixels,
-        WIDTH,
-        HEIGHT,
-        x,
-        center - h / 2,
-        color,
-        id,
-        size,
-        text,
-    );
+    let h = s.line_height(id, size);
+    s.text(x, center - h / 2, color, id, size, text);
 }
 
 fn centered(s: &Surface, cx: i32, y: i32, color: u32, bold: bool, size: u16, text: &str) {
-    let width = libfont_client::measure(bold as u32, size, text).0 as i32;
+    let width = s.text_width(bold as u32, size, text) as i32;
     label(s, cx - width / 2, y, color, bold, size, text);
 }
 
-fn fit_name(name: &str) -> String {
+fn fit_name(s: &Surface, name: &str) -> String {
     let mut clean: String = name
         .chars()
         .filter(|ch| !ch.is_control())
         .take(48)
         .collect();
-    if libfont_client::measure(0, 13, &clean).0 > 166 {
-        while !clean.is_empty() && libfont_client::measure(0, 13, &clean).0 > 150 {
+    if s.text_width(0, 13, &clean) > 166 {
+        while !clean.is_empty() && s.text_width(0, 13, &clean) > 150 {
             clean.pop();
         }
         clean.push_str("...");
@@ -154,9 +144,9 @@ fn empty(model: &Monitor) -> (&'static str, &'static str) {
     }
 }
 
-pub(super) fn draw(win: &WindowHandle, model: &Monitor) {
+pub(super) fn draw(win: &Popup, model: &Monitor) {
     let c = palette(model.light);
-    let mut s = unsafe { Surface::from_raw(win.surface(), WIDTH, HEIGHT) };
+    let mut s = win.canvas();
     s.fill(0);
     s.fill_rounded_rect_aa(0, 0, WIDTH, HEIGHT, 14, c.edge);
     s.fill_rounded_rect_aa(1, 1, WIDTH - 2, HEIGHT - 2, 13, c.bg);
@@ -206,7 +196,7 @@ pub(super) fn draw(win: &WindowHandle, model: &Monitor) {
             (model.first + 4).min(model.total),
             model.total
         );
-        let width = libfont_client::measure(0, 12, &text).0 as i32;
+        let width = s.text_width(0, 12, &text) as i32;
         label(&s, 244 - width, 75, c.dim, false, 12, &text);
         for (x, d, a, enabled) in [
             (262, -1, Action::Previous, model.first > 0),
@@ -229,7 +219,7 @@ pub(super) fn draw(win: &WindowHandle, model: &Monitor) {
         s.fill_circle_aa(158, 127, 7, c.accent);
         s.fill_circle_aa(158, 127, 5, c.tint);
         for i in 0..6 {
-            s.fill_circle(163 + i, 132 + i, 1, c.accent);
+            s.fill_circle_aa(163 + i, 132 + i, 1, c.accent);
         }
         centered(&s, 160, 164, c.text, true, 13, title);
         centered(&s, 160, 185, c.dim, false, 12, details);
@@ -241,7 +231,7 @@ pub(super) fn draw(win: &WindowHandle, model: &Monitor) {
             s.fill_rect(52, y - 17, 244, 1, c.edge);
         }
         let addr = device.address;
-        let mut name = fit_name(&device.name);
+        let mut name = fit_name(&s, &device.name);
         if name.trim().is_empty() {
             name = format!(
                 "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
@@ -265,7 +255,7 @@ pub(super) fn draw(win: &WindowHandle, model: &Monitor) {
             }
         }
         label(&s, 52, y, c.text, false, 13, &name);
-        let width = libfont_client::measure(0, 12, kind).0 as i32;
+        let width = s.text_width(0, 12, kind) as i32;
         label(&s, 294 - width, y, c.dim, false, 12, kind);
     }
 }
