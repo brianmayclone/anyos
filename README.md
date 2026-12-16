@@ -85,13 +85,15 @@ evaluation ISO or browse for a local ISO. The wizard lets you select a save
 location, set RAM and processor count and attach up to two virtual disks.
 Use a separate volume for the installers on a default 4 GiB system image.
 
-| Ubuntu Desktop · Boot splash | Windows Server · Setup |
+| Ubuntu Desktop · GNOME live session | Windows Server · Setup |
 |:---:|:---:|
-| [![Ubuntu Desktop starting in AVM](docs/avm/ubuntu-boot.png)](docs/avm/ubuntu-boot.png) | [![German Windows Setup in AVM](docs/avm/windows-setup.png)](docs/avm/windows-setup.png) |
+| [![Ubuntu Desktop running in AVM](docs/avm/ubuntu-desktop.png)](docs/avm/ubuntu-desktop.png) | [![German Windows Setup in AVM](docs/avm/windows-setup.png)](docs/avm/windows-setup.png) |
 
-Both installer images were downloaded and verified in anyOS. The captures
-show nested AMD-V test runs. Startup is still intermittent. Neither
-capture establishes a complete installation. A separate test ISO wrote
+Both installer images were downloaded and verified in anyOS. On nested
+AMD-V, Ubuntu Desktop 26.04.1 LTS reached GNOME and the
+[Ubuntu installer in German](docs/avm/ubuntu-setup.png). Windows Server
+2022 Evaluation reached the license dialog. Complete installations of
+these operating systems are still unverified. A separate test ISO wrote
 to two virtual disks and restarted from the first disk.
 
 ## Desktop and storage

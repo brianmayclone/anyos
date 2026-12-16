@@ -114,7 +114,7 @@ Ubuntu download twice and verifies cleanup after both cancellations.
 
 | Installer | Downloaded bytes | Observed boot stage |
 | --- | ---: | --- |
-| Ubuntu Desktop 26.04.1 LTS | 6,482,409,472 | [Graphical startup](avm/ubuntu-boot.png) with two vCPUs and a 32 GiB sparse disk |
+| Ubuntu Desktop 26.04.1 LTS | 6,482,409,472 | [GNOME live session](avm/ubuntu-desktop.png) with two vCPUs and a 32 GiB sparse disk |
 | Windows Server 2022 Evaluation | 5,091,317,760 | [German Setup language selection](avm/windows-setup.png) with one vCPU and a 64 GiB sparse disk |
 
 Both transfers used the native worker and resumed in the anyOS terminal
@@ -124,9 +124,14 @@ matched [Canonical's list](https://releases.ubuntu.com/26.04/SHA256SUMS)
 and a separate copy of the Microsoft download respectively. The AVM
 assistant then attached the local files from those volumes. In the Ubuntu
 test, the kernel brought up both processors and detected the system disk
-and DVD. The live system mounted its compressed file systems and started
-systemd. A separate Windows test used the keyboard to select Standard
+and DVD. After [graphical startup](avm/ubuntu-boot.png), the live system
+mounted its compressed file systems and started systemd. The extended
+run used a serial console selected in GRUB. Alt+F2 opened GNOME's Run
+a Command dialog and the installer accepted a switch to German.
+A separate Windows test used the keyboard to select Standard
 Evaluation with Desktop Experience and stopped at the license screen.
+
+![Ubuntu Desktop language selection inside AVM](avm/ubuntu-setup.png)
 
 The AMD-V guest ran under KVM with nested virtualization. A self-test executed
 instructions, wrote memory, performed port I/O and halted. The test installer
@@ -172,5 +177,6 @@ To exercise keyboard and mouse delivery, assemble the small test guest
 with `nasm -f bin tests/graphics/avm_input.asm -o key.img`. Include
 `/key.img` in the disposable test image, then run
 `python3 tests/graphics/avm.py --input`. The test confirms the A key,
-left button press and release, and the total PS/2 movement after a motion
+Tab and Shift+Tab followed by Space, left button press and release,
+and the total PS/2 movement after a motion
 longer than a single packet can encode.
