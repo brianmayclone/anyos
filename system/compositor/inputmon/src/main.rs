@@ -23,7 +23,6 @@ const ROW_H: i32 = 32;
 // Theme colors
 const COLOR_CARD_BG: u32 = 0xFF2C2C2C;
 const COLOR_TEXT: u32 = 0xFFE6E6E6;
-const COLOR_TEXT_TITLE: u32 = 0xFFE6E6E6;
 const COLOR_DIVIDER: u32 = 0xFF444444;
 const COLOR_RADIO_ON: u32 = 0xFF007AFF;
 const COLOR_RADIO_OFF: u32 = 0xFF666666;
@@ -158,12 +157,17 @@ fn draw_layout_icon(
     for p in pixels.iter_mut() {
         *p = 0;
     }
+    let ink = if anyos_std::ui::window::get_theme() == 0 {
+        0xFFE0E0E0
+    } else {
+        0xFF20232A
+    };
     let label = find_label(layouts, current_id);
     if label.len() >= 1 {
-        draw_mini_char(pixels, 2, 5, label[0], 0xFFE0E0E0);
+        draw_mini_char(pixels, 2, 5, label[0], ink);
     }
     if label.len() >= 2 {
-        draw_mini_char(pixels, 9, 5, label[1], 0xFFE0E0E0);
+        draw_mini_char(pixels, 9, 5, label[1], ink);
     }
 }
 
@@ -205,9 +209,18 @@ fn draw_popup(
     let buf = win.surface();
     let mut surface = unsafe { Surface::from_raw(buf, POPUP_W, h) };
 
+    let light = anyos_std::ui::window::get_theme() != 0;
+    let ink = if light { 0xFF20232A } else { COLOR_TEXT };
     // Card background
     surface.fill(0x00000000);
-    surface.fill_rounded_rect_aa(0, 0, POPUP_W, h, 8, COLOR_CARD_BG);
+    surface.fill_rounded_rect_aa(
+        0,
+        0,
+        POPUP_W,
+        h,
+        8,
+        if light { 0xFFFAFAFC } else { COLOR_CARD_BG },
+    );
 
     let mut y = PAD;
 
@@ -218,7 +231,7 @@ fn draw_popup(
         h,
         PAD,
         y + 4,
-        COLOR_TEXT_TITLE,
+        ink,
         0,
         FONT_SIZE_LARGE,
         "Keyboard",
@@ -226,7 +239,13 @@ fn draw_popup(
     y += 28;
 
     // Divider
-    surface.fill_rect(PAD, y, POPUP_W - PAD as u32 * 2, 1, COLOR_DIVIDER);
+    surface.fill_rect(
+        PAD,
+        y,
+        POPUP_W - PAD as u32 * 2,
+        1,
+        if light { 0xFFDDDDE3 } else { COLOR_DIVIDER },
+    );
     y += 8;
 
     // Layout rows with radio buttons
@@ -255,7 +274,7 @@ fn draw_popup(
             h,
             PAD + 28,
             y + 8,
-            COLOR_TEXT,
+            ink,
             0,
             FONT_SIZE_NORMAL,
             text,
@@ -328,6 +347,7 @@ fn main() {
     client.set_icon(ICON_ID, &icon_pixels);
 
     let mut popup: Option<WindowHandle> = None;
+    let mut theme = anyos_std::ui::window::get_theme();
 
     loop {
         while let Some(event) = client.poll_event() {
@@ -384,6 +404,16 @@ fn main() {
                     }
                 }
                 _ => {}
+            }
+        }
+        let next = anyos_std::ui::window::get_theme();
+        if theme != next {
+            theme = next;
+            draw_layout_icon(&mut icon_pixels, &layouts[..layout_count], current_id);
+            client.set_icon(ICON_ID, &icon_pixels);
+            if let Some(ref win) = popup {
+                draw_popup(win, &layouts[..layout_count], layout_count, current_id);
+                client.present(win);
             }
         }
         anyos_std::process::sleep(100);

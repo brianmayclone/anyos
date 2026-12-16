@@ -2405,7 +2405,12 @@ fn refresh_ui() {
 
     s.path_field.set_text(&s.cwd);
 
-    let count_str = anyos_std::format!("{} items", s.entries.len());
+    let unit = if s.entries.len() == 1 {
+        i18n::t("item")
+    } else {
+        i18n::t("items")
+    };
+    let count_str = anyos_std::format!("{} {}", s.entries.len(), unit);
     s.sb_items_label.set_text(&count_str);
     s.sb_sel_label.set_text("");
 
@@ -2844,19 +2849,19 @@ fn main() {
     let status_bar = ui::View::new();
     status_bar.set_size(0, 22);
     status_bar.set_dock(ui::DOCK_BOTTOM);
-    status_bar.set_color(tc.accent);
+    status_bar.set_color(tc.card_bg);
     win.add(&status_bar);
 
     let sb_items_label = ui::Label::new("0 items");
     sb_items_label.set_position(8, 3);
     sb_items_label.set_font_size(11);
-    sb_items_label.set_text_color(tc.check_mark);
+    sb_items_label.set_text_color(tc.text_secondary);
     status_bar.add(&sb_items_label);
 
     let sb_sel_label = ui::Label::new("");
     sb_sel_label.set_position(140, 3);
     sb_sel_label.set_font_size(11);
-    sb_sel_label.set_text_color(tc.check_mark);
+    sb_sel_label.set_text_color(tc.text_secondary);
     status_bar.add(&sb_sel_label);
 
     // ── Rename panel (DOCK_BOTTOM, hidden by default) ────────────────────

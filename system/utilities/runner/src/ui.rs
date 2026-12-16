@@ -146,7 +146,11 @@ fn move_selection(delta: i32) {
 fn on_submit() {
     let s = state::get();
     if let Some(result) = s.results.get(s.selected) {
-        launch_result(result, &s.apps);
+        s.launch = Some(match result {
+            SearchResult::App { app_idx } => state::Launch::App(s.apps[*app_idx].path.clone()),
+            SearchResult::File { path, .. } => state::Launch::File(path.clone()),
+        });
+        ui::quit();
     }
 }
 
@@ -155,24 +159,7 @@ fn on_canvas_click() {
     let (_mx, my, _btn) = s.canvas.get_mouse();
     if let Some(idx) = render::hit_test(&s.results, my) {
         s.selected = idx;
-        if let Some(result) = s.results.get(idx) {
-            launch_result(result, &s.apps);
-        }
-    }
-}
-
-fn launch_result(result: &SearchResult, apps: &[crate::apps::AppEntry]) {
-    match result {
-        SearchResult::App { app_idx } => {
-            let path = apps[*app_idx].path.clone();
-            ui::quit();
-            anyos_std::process::launch_app(&path, "");
-        }
-        SearchResult::File { path, .. } => {
-            let p = path.clone();
-            ui::quit();
-            anyos_std::process::spawn("/System/bin/open", &p);
-        }
+        on_submit();
     }
 }
 

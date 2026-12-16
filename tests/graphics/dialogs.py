@@ -53,7 +53,7 @@ def exercise(guest, mouse):
     # Longer than the short readdir record's 56 bytes. Verify Open returns
     # the same full path that Save wrote, including the final extension.
     filename = "dialog-name-longer-than-the-legacy-directory-record-width.txt"
-    path = re.escape(("/Applications/Notepad.app/" + filename).encode())
+    path = re.escape(("/Desktop/" + filename).encode())
     guest.enter(filename)
     guest.wait(rb"path=" + path + rb" size=4 ", 10)
     saved = capture(guest, "saved")

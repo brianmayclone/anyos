@@ -7,7 +7,13 @@ use crate::search::SearchResult;
 use anyos_std::Vec;
 use libanyui_client as ui;
 
+pub enum Launch {
+    App(anyos_std::String),
+    File(anyos_std::String),
+}
+
 pub struct RunnerState {
+    pub launch: Option<Launch>,
     pub apps: Vec<AppEntry>,
     pub results: Vec<SearchResult>,
     pub selected: usize,
@@ -26,6 +32,7 @@ static mut STATE: Option<RunnerState> = None;
 pub fn init(apps: Vec<AppEntry>, field_id: u32, canvas: ui::Canvas, win: ui::Window) {
     unsafe {
         STATE = Some(RunnerState {
+            launch: None,
             apps,
             results: Vec::new(),
             selected: 0,

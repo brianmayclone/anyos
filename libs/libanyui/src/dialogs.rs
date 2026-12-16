@@ -73,20 +73,16 @@ const PLACE_COUNT: usize = STATIC_PLACE_COUNT + RECENT_PLACE_COUNT;
 const PLACE_LABELS: [&[u8]; STATIC_PLACE_COUNT] = [
     b"Working folder",
     b"Root",
+    b"Home",
+    b"Desktop",
+    b"Documents",
     b"Applications",
-    b"Users",
-    b"System",
-    b"Libraries",
 ];
 
-const PLACE_PATHS: [&[u8]; STATIC_PLACE_COUNT] = [
-    b"",
-    b"/",
-    b"/Applications",
-    b"/Users",
-    b"/System",
-    b"/Libraries",
-];
+// These paths belong to the authenticated user. Never assume a /Users/name
+// layout or derive a save directory from the application bundle.
+static mut USER_DIRS: [[u8; 257]; 3] = [[0; 257]; 3];
+static mut USER_DIR_LENS: [usize; 3] = [0; 3];
 
 const FILE_DIALOG_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] =
     &[default_string("config/recent_places", "")];
@@ -160,21 +156,54 @@ fn copy_path_to_dialog(path: &[u8]) {
 }
 
 fn init_dialog_dir() {
-    let mut cwd_buf = [0u8; 257];
-    let cwd_len = syscall::getcwd(&mut cwd_buf);
-    let cwd_len = if cwd_len != u32::MAX && cwd_len > 0 {
-        cwd_len as usize
-    } else {
-        cwd_buf[0] = b'/';
-        cwd_buf[1] = 0;
-        1
-    };
-    let cwd_len = cwd_len.min(256);
-    unsafe {
-        DIALOG_INITIAL_DIR[..cwd_len].copy_from_slice(&cwd_buf[..cwd_len]);
-        DIALOG_INITIAL_DIR_LEN = cwd_len;
+    use anyos_std::{fs, process};
+    let mut buf = [0u8; 256];
+    let len = process::gethomedir(process::getuid(), &mut buf) as usize;
+    let home = buf
+        .get(..len)
+        .and_then(|bytes| core::str::from_utf8(bytes).ok())
+        .filter(|s| s.starts_with('/'))
+        .unwrap_or("/");
+    let base = home.trim_end_matches('/');
+    let paths = [
+        String::from(home),
+        format!("{}/Desktop", base),
+        format!("{}/Documents", base),
+    ];
+    for (i, path) in paths.iter().enumerate() {
+        let mut stat = [0; 7];
+        let len = if path.len() <= 256 && fs::stat(path, &mut stat) == 0 && stat[0] == 1 {
+            path.len()
+        } else {
+            0
+        };
+        unsafe {
+            USER_DIR_LENS[i] = len;
+            USER_DIRS[i][..len].copy_from_slice(&path.as_bytes()[..len]);
+        }
     }
-    copy_path_to_dialog(&cwd_buf[..cwd_len]);
+
+    let mut cwd_buf = [0u8; 257];
+    let n = syscall::getcwd(&mut cwd_buf) as usize;
+    let cwd = cwd_buf.get(..n).unwrap_or_default();
+    let in_bundle = cwd
+        .split(|&b| b == b'/')
+        .any(|part| part.len() >= 4 && part[part.len() - 4..].eq_ignore_ascii_case(b".app"));
+    // Keep an explicit working directory supplied by a terminal or project.
+    let initial = if cwd.len() > 1 && cwd.len() <= 256 && cwd.starts_with(b"/") && !in_bundle {
+        cwd
+    } else {
+        [3, 4, 2, 1]
+            .into_iter()
+            .map(place_path)
+            .find(|p| !p.is_empty())
+            .unwrap_or(b"/")
+    };
+    unsafe {
+        DIALOG_INITIAL_DIR[..initial.len()].copy_from_slice(initial);
+        DIALOG_INITIAL_DIR_LEN = initial.len();
+    }
+    copy_path_to_dialog(initial);
 }
 
 fn set_control_text(id: ControlId, text: &[u8], text_color: Option<u32>) {
@@ -269,7 +298,7 @@ fn push_recent_place(path: &[u8]) {
     if path.is_empty() || path[0] != b'/' {
         return;
     }
-    if path == b"/" || PLACE_PATHS.iter().any(|p| !p.is_empty() && *p == path) {
+    if path == b"/" || (1..STATIC_PLACE_COUNT).any(|i| place_path(i) == path) {
         return;
     }
 
@@ -310,7 +339,11 @@ fn place_path(index: usize) -> &'static [u8] {
         if index == PLACE_CURRENT {
             unsafe { &DIALOG_INITIAL_DIR[..DIALOG_INITIAL_DIR_LEN] }
         } else {
-            PLACE_PATHS[index]
+            match index {
+                1 => b"/",
+                2..=4 => unsafe { &USER_DIRS[index - 2][..USER_DIR_LENS[index - 2]] },
+                _ => b"/Applications",
+            }
         }
     } else {
         let recent_idx = index - STATIC_PLACE_COUNT;
@@ -753,17 +786,17 @@ fn build_places(window: ControlId, width: u32) {
     let icons = [
         "folder",
         "device-desktop",
+        "home",
+        "device-desktop",
+        "files",
         "apps",
-        "users",
-        "settings",
-        "books",
     ];
     let mut ids = [0; PLACE_COUNT];
     let mut recent_heading = false;
     for (index, id) in ids.iter_mut().enumerate() {
         let path = place_path(index);
         let recent = index >= STATIC_PLACE_COUNT;
-        if path.is_empty() || (index != PLACE_CURRENT && path == place_path(PLACE_CURRENT)) {
+        if path.is_empty() || (0..index).any(|i| place_path(i) == path) {
             continue;
         }
         if index == 0 || (recent && !recent_heading) {
@@ -780,7 +813,10 @@ fn build_places(window: ControlId, width: u32) {
                 .find(|s| !s.is_empty())
                 .unwrap_or(path)
         } else {
-            PLACE_LABELS[index]
+            let canonical = (1..STATIC_PLACE_COUNT)
+                .find(|&i| place_path(i) == path)
+                .unwrap_or(index);
+            PLACE_LABELS[canonical]
         };
         *id = child(list, ControlKind::LinkLabel, DockStyle::Top, 31, label);
         anyui_set_margin(*id, 8, 0, 8, 2);

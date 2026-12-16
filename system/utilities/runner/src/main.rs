@@ -26,4 +26,18 @@ fn main() {
     }
     ui::build();
     anyui::run();
+    // Launching can wait synchronously for a permission dialog. Remove the
+    // always-on-top search window after its event callback has returned.
+    let runner = state::get();
+    if let Some(action) = runner.launch.take() {
+        runner.win.destroy();
+        match action {
+            state::Launch::App(path) => {
+                anyos_std::process::launch_app(&path, "");
+            }
+            state::Launch::File(path) => {
+                anyos_std::process::spawn("/System/bin/open", &path);
+            }
+        }
+    }
 }

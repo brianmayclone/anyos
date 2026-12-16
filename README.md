@@ -74,6 +74,22 @@ packages are installed separately. Linux sandbox support remains incomplete.
 These are separate guest captures of the [same editor](examples/compat/mosaic/).
 The compatibility tests draw on the canvas, save the image and check the result.
 
+## Desktop and storage
+
+| Desktop · Per-user files and volumes | Disk Utility · GPT layout |
+|:---:|:---:|
+| [![Desktop after a cold boot with two dropped documents](assets/screenshots/anyos-desktop-files.png)](assets/screenshots/anyos-desktop-files.png) | [![Disk Utility showing exFAT and CoreFS partitions on a test disk](assets/screenshots/anyos-disk-utility.png)](docs/volume-editing.md) |
+
+Drag documents between Finder and the desktop. ConfD remembers icon
+positions for each account. Additional exFAT drives appear under
+`/Volumes`. KVM tests cover a second SATA disk and hot-plugged USB storage
+on emulated EHCI and xHCI controllers. Physical hardware coverage is limited.
+
+[Disk Utility and fdisk](docs/volume-editing.md) support offline MBR and
+GPT editing. The exFAT editor can move data when shrinking a volume.
+CoreFS resizing requires free space at the boundary. Back up files first
+and use disposable virtual disks while testing.
+
 ## Installation and updates
 
 | Installer · Choose the destination | LXE · Optional Linux environment |
