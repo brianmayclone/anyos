@@ -585,7 +585,7 @@ fn handle_ide_string_io_exit(
     let Some(string_io) = io_string_info(exit) else {
         return Ok(false);
     };
-    if exit.access_size != 2 {
+    if !matches!(exit.io_port, 0x170 | 0x1f0) || !matches!(exit.access_size, 2 | 4) {
         return Ok(false);
     }
     if exit.is_read == 0 {
@@ -869,6 +869,12 @@ fn inject_pending_device_irqs(
     }
     if inject_pending_platform_irq(instance, vcpu)? {
         return Ok(true);
+    }
+    if let Some(line) = instance.ide.pending_irq() {
+        if inject_device_irq(instance, vcpu, line)? {
+            instance.ide.ack_irq(line);
+            return Ok(true);
+        }
     }
     if instance.e1000.interrupt_pending() {
         return inject_device_irq(instance, vcpu, E1000_IRQ);
