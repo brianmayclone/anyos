@@ -3,6 +3,8 @@ use alloc::string::String;
 const IMAGE_DOS_SIGNATURE: u16 = 0x5A4D;
 const IMAGE_NT_SIGNATURE: u32 = 0x0000_4550;
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+const IMAGE_FILE_DLL: u16 = 0x2000;
+const IMAGE_NT_OPTIONAL_HDR32_MAGIC: u16 = 0x10B;
 const IMAGE_NT_OPTIONAL_HDR64_MAGIC: u16 = 0x20B;
 
 #[derive(Clone, Copy)]
@@ -10,6 +12,7 @@ pub struct PeInfo {
     pub machine: u16,
     pub sections: u16,
     pub optional_magic: u16,
+    pub is_dll: bool,
     pub subsystem: u16,
     pub entry_rva: u32,
     pub image_base: u64,
@@ -23,6 +26,14 @@ pub struct PeInfo {
 }
 
 impl PeInfo {
+    pub fn format_name(&self) -> &'static str {
+        match self.optional_magic {
+            IMAGE_NT_OPTIONAL_HDR32_MAGIC => "PE32",
+            IMAGE_NT_OPTIONAL_HDR64_MAGIC => "PE32+",
+            _ => "unknown",
+        }
+    }
+
     pub fn machine_name(&self) -> &'static str {
         match self.machine {
             IMAGE_FILE_MACHINE_AMD64 => "amd64",
@@ -46,6 +57,7 @@ impl PeInfo {
     pub fn launchable_tier0(&self) -> bool {
         self.machine == IMAGE_FILE_MACHINE_AMD64
             && self.optional_magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC
+            && !self.is_dll
             && matches!(self.subsystem, 2 | 3)
     }
 }
@@ -74,35 +86,42 @@ pub fn inspect(data: &[u8]) -> Result<PeInfo, &'static str> {
     let sections = read_u16(data, coff + 2)?;
     let optional_size = read_u16(data, coff + 16)? as usize;
     let opt = coff + 20;
-    if opt
+    let end = opt
         .checked_add(optional_size)
-        .map_or(true, |end| end > data.len())
-    {
-        return Err("optional header out of bounds");
-    }
-    if optional_size < 112 {
+        .ok_or("optional header out of bounds")?;
+    let header = data.get(opt..end).ok_or("optional header out of bounds")?;
+    let optional_magic = read_u16(header, 0)?;
+    // NumberOfRvaAndSizes immediately precedes the data directories.
+    // PE32 includes BaseOfData and has narrower image and stack fields.
+    let data_dirs = match optional_magic {
+        IMAGE_NT_OPTIONAL_HDR32_MAGIC => 96,
+        IMAGE_NT_OPTIONAL_HDR64_MAGIC => 112,
+        _ => return Err("unsupported PE optional header magic"),
+    };
+    if optional_size < data_dirs {
         return Err("optional header too small");
     }
-
-    let optional_magic = read_u16(data, opt)?;
-    if optional_magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC {
-        return Err("not a PE32+ x86_64-compatible image");
+    let count = read_u32(header, data_dirs - 4)?;
+    if count as usize > (optional_size - data_dirs) / 8 {
+        return Err("data directories exceed optional header");
     }
-
-    let number_of_rva_and_sizes = read_u32(data, opt + 108)?;
-    let data_dirs = opt + 112;
-    let (import_rva, import_size) = read_data_dir(data, data_dirs, number_of_rva_and_sizes, 1)?;
-    let (reloc_rva, reloc_size) = read_data_dir(data, data_dirs, number_of_rva_and_sizes, 5)?;
-    let (tls_rva, tls_size) = read_data_dir(data, data_dirs, number_of_rva_and_sizes, 9)?;
+    let (import_rva, import_size) = read_data_dir(header, data_dirs, count, 1)?;
+    let (reloc_rva, reloc_size) = read_data_dir(header, data_dirs, count, 5)?;
+    let (tls_rva, tls_size) = read_data_dir(header, data_dirs, count, 9)?;
 
     Ok(PeInfo {
         machine,
         sections,
         optional_magic,
-        subsystem: read_u16(data, opt + 68)?,
-        entry_rva: read_u32(data, opt + 16)?,
-        image_base: read_u64(data, opt + 24)?,
-        size_of_image: read_u32(data, opt + 56)?,
+        is_dll: read_u16(data, coff + 18)? & IMAGE_FILE_DLL != 0,
+        subsystem: read_u16(header, 68)?,
+        entry_rva: read_u32(header, 16)?,
+        image_base: if optional_magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC {
+            read_u32(header, 28)? as u64
+        } else {
+            read_u64(header, 24)?
+        },
+        size_of_image: read_u32(header, 56)?,
         import_rva,
         import_size,
         reloc_rva,
@@ -116,7 +135,8 @@ pub fn diagnose(data: &[u8]) -> String {
     match inspect(data) {
         Ok(info) => {
             let mut out = String::new();
-            out.push_str("PE32+ image\n");
+            out.push_str(info.format_name());
+            out.push_str(if info.is_dll { " DLL\n" } else { " image\n" });
             out.push_str(&alloc::format!(
                 "  machine: {} ({:#06x})\n",
                 info.machine_name(),

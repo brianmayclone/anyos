@@ -45,7 +45,11 @@ pub fn run_cli(raw: &str) {
         Some("repair") => repair(&config),
         Some("bootstrap-ms") => bootstrap_ms(&config, &argv[1..]),
         Some("inspect") => inspect(&config, &argv[1..]),
-        Some("run") => run(&config, &argv[1..]),
+        Some("run") => {
+            if !run(&config, &argv[1..]) {
+                process::exit(1);
+            }
+        }
         Some("libreoffice") => {
             if !libreoffice(&config, &argv[1..]) {
                 process::exit(1);
@@ -331,17 +335,17 @@ fn gimp(config: &WxeConfig, args: &[&str]) -> bool {
     false
 }
 
-fn run(config: &WxeConfig, args: &[&str]) {
+fn run(config: &WxeConfig, args: &[&str]) -> bool {
     let Some(path) = args.first() else {
         log_error!("wxe run: missing PE path");
-        return;
+        return false;
     };
     let native_path =
         resolve_windows_path(config, &config.default_drive, &config.default_cwd, path)
             .unwrap_or_else(|| String::from(*path));
-    if ensure_runtime(config) {
-        launch(&native_path, &args[1..]);
-    }
+    // Report launcher failures to the shell. A started PE reports its own
+    // exit code separately, including for nonzero application-specific results.
+    ensure_runtime(config) && launch(&native_path, &args[1..]).is_some()
 }
 
 fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
@@ -350,8 +354,17 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
         return None;
     };
     print!("{}", crate::pe::diagnose(&data));
-    if !crate::pe::inspect(&data).is_ok_and(|pe| pe.launchable_tier0()) {
-        log_error!("wxe run: expected an extracted Windows x64 program");
+    let Ok(pe) = crate::pe::inspect(&data) else {
+        log_error!("wxe run: invalid or unsupported PE header");
+        return None;
+    };
+    if !pe.launchable_tier0() {
+        log_error!(
+            "wxe run: unsupported {} {} {}. Requires a PE32+ amd64 console or GUI executable.",
+            pe.format_name(),
+            pe.machine_name(),
+            if pe.is_dll { "DLL" } else { pe.subsystem_name() }
+        );
         return None;
     }
     drop(data);
@@ -588,7 +601,7 @@ fn shell_help() {
     println!("  cls              clear the screen");
     println!("  path             show WXE executable search path");
     println!("  where <cmd>      locate an executable");
-    println!("  inspect <exe>    inspect a PE32+ image");
+    println!("  inspect <exe>    inspect a PE32 or PE32+ image");
     println!("  run <exe> [args] run a PE32+ console image");
     println!("  exit             leave WXE shell");
 }

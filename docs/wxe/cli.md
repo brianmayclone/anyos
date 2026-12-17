@@ -77,12 +77,15 @@ creates a missing user registry in the WXE Default profile on first use.
 | `wxe bootstrap-ms` | Download, unpack and install Microsoft-provided bootstrap payloads after explicit license acceptance |
 | `wxe run` | Start an x64 Windows console or GUI executable through `SYS_WXE_SPAWN` |
 | `wxe shell` | Open the WXE shell app or run the PTY bridge mode |
-| `wxe inspect` | Print PE machine, subsystem, imports, relocations and missing DLLs/exports |
+| `wxe inspect` | Show PE32 or PE32+ architecture, subsystem, import, relocation and TLS directory metadata |
 | `wxe dlls` | List installed WXE DLLs and exported API subsets |
 | `wxe import-ms` | Future opt-in import path for Microsoft payloads after license acceptance |
 
-`bin/wxe` should be tiny, with most behavior in `libs/libwxecore`, matching
-the LXE split.
+`wxe run` returns status 1 if it cannot prepare WXE, read the file, validate
+the image or start the process. A successful launch returns status 0 and
+prints the Windows process exit code separately. Check that code when
+verifying an installer. A PE32 i386 bootstrapper requires a 32-bit Windows
+runtime even when the application it installs targets x64.
 
 ## Config
 
