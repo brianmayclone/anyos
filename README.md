@@ -1,12 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="sysroot/System/media/menulogo_white.png">
-  <source media="(prefers-color-scheme: light)" srcset="sysroot/System/media/menulogo_black.png">
-  <img src="sysroot/System/media/menulogo_black.png" alt="anyOS .a" width="62" height="60">
-</picture>
-
-# anyOS
+<img src="assets/images/logo_bw.png" alt="anyOS" width="240">
 
 **An experimental x86-64 operating system written in Rust and assembly**
 
