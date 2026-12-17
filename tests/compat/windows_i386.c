@@ -39,6 +39,7 @@ API const uint16_t *LockResource(u32);
 API u32 CoCreateGuid(void *);
 API void *CoTaskMemAlloc(u32);
 API void CoTaskMemFree(void *);
+#include "windows_folders.h"
 API int StringFromGUID2(const void *, uint16_t *, int);
 API u32 StringFromCLSID(const void *, uint16_t **);
 API u32 StringFromIID(const void *, uint16_t **);
@@ -1685,6 +1686,8 @@ int mainCRTStartup(void) {
     _clearfp();
     if (_clearfp() || !timer_test())
         return 76;
+    if (!known_folder_test())
+        return 187;
     if (!package_test())
         return 185;
     if (!error_info_test())

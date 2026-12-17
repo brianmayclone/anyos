@@ -45,6 +45,7 @@ IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
 IMPORT unsigned StringFromCLSID(const uint8_t *, Unit **);
 IMPORT unsigned StringFromIID(const uint8_t *, Unit **);
 IMPORT void CoTaskMemFree(void *);
+#include "windows_folders.h"
 IMPORT int tolower(int);
 IMPORT int strncpy_s(char *, size_t, const char *, size_t);
 IMPORT int _ui64toa_s(uint64_t, char *, size_t, int);
@@ -168,6 +169,7 @@ void test_runtime(void) {
     test_tokens();
     test_locale();
     test_shell_paths();
+    if (!known_folder_test()) ExitProcess(187);
     int sc_error = test_services();
     if (sc_error) ExitProcess(sc_error);
     int inventory = test_inventory();
