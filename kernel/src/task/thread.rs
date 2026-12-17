@@ -363,7 +363,7 @@ pub struct Thread {
     pub debug_event: Option<(u32, u64)>,
 }
 
-/// Size of each thread's kernel-mode stack.
+/// Default size of a thread's kernel-mode stack.
 /// 2 MiB gives headroom for deep VFS/exFAT, compositor startup, DLL loading,
 /// and IRQ frames landing on top of in-progress syscall stacks.
 const KERNEL_STACK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB per thread
@@ -379,6 +379,22 @@ impl Thread {
     /// and a CPU context pointing to the entry function.
     pub fn new(entry: extern "C" fn(), priority: u8, name: &str) -> Option<Self> {
         Self::with_stack(entry, priority, name, KERNEL_STACK_SIZE)
+    }
+
+    /// CLONE_THREAD workers enter through the fork trampoline, with the
+    /// Linux user stack supplied by the caller. Keep the kernel guard page
+    /// and canary, but avoid reserving a full loader stack per pthread.
+    pub(super) fn new_linux_worker(
+        entry: extern "C" fn(),
+        priority: u8,
+        name: &str,
+    ) -> Option<Self> {
+        let size = if cfg!(target_arch = "x86_64") {
+            1024 * 1024
+        } else {
+            KERNEL_STACK_SIZE
+        };
+        Self::with_stack(entry, priority, name, size)
     }
 
     /// The idle thread only enters the scheduler and interrupt handlers.

@@ -14,7 +14,8 @@ python3 tests/compat/mozilla.py --output /tmp/anyos-mozilla
 
 The test uses the standard LXE package manager, runs both original
 executables with `--version` as an unprivileged user, then checks each
-Finder bundle for its desktop ID, launcher and icon. Use `--install-only`
+Finder bundle for its desktop ID, launcher and icon. It also checks that
+320 pthreads can coexist and join successfully. Use `--install-only`
 to stop there. To repeat only the offline checks, pass
 `--image /tmp/anyos-mozilla/guest.img` and a fresh output directory.
 

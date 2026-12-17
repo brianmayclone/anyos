@@ -52,6 +52,12 @@ read maps only for a thread sharing its address space.
 
 ## Linux thread teardown and demand faults
 
+On x86-64 each Linux `CLONE_THREAD` worker gets a 1 MiB kernel stack,
+including the guard page and canary. Process startup keeps the standard
+2 MiB kernel stack. glibc still controls the user stack. The
+[worker test](../../tests/compat/linux_workers.c) holds 320 pthreads open
+at once, wakes them with a futex and checks every join result.
+
 `waitid` accepts `P_PID` or `P_ALL` with `WEXITED`. A monitoring thread
 can inspect a sibling thread's child with `WNOWAIT` and leave the status
 for a later `waitpid` or `waitid`. With `WNOHANG`, a live child yields

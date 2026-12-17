@@ -3,6 +3,7 @@
 from copy import copy
 import re
 import shutil
+import subprocess
 import time
 
 from linux_chrome import PROBE_HTML, await_marker, check_browser
@@ -13,6 +14,8 @@ APPS = {"firefox-esr": "Firefox ESR", "thunderbird": "Thunderbird"}
 
 
 def prepare(root, opt):
+    subprocess.run(["cc", "-O2", "-static", "-pthread", HERE / "linux_workers.c",
+                    "-o", opt / "workers"], check=True)
     (opt / "probe.html").write_text(PROBE_HTML)
     shutil.copyfile(HERE / "chrome_demo.html", opt / "demo.html")
 
@@ -29,6 +32,8 @@ def install(args):
             check(version and name.split()[0].encode() in version[0], f"Missing {name} version")
             print(version[0].decode(), flush=True)
         guest.command("lxe apps")
+        check(b"LXE_WORKERS_OK" in guest.command("lxe run --user /opt/workers"),
+              "Worker creation or join failed")
         guest.enter("sync")
         time.sleep(3)
     return disk

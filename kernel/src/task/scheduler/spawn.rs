@@ -330,7 +330,7 @@ pub fn create_linux_clone_thread(
     let priority = parent_pri.min(crate::task::abi::LINUX_MAX_USER_PRIORITY);
     // Build the child in private. Neither a deferred wake nor exit_group
     // may observe a partially initialized stack, FD table or fork frame.
-    let Some(mut thread) = Thread::new(
+    let Some(mut thread) = Thread::new_linux_worker(
         crate::task::loader::fork_child_trampoline, clamp_priority(priority, name), name,
     ).and_then(alloc_thread_box) else {
         return 0;
