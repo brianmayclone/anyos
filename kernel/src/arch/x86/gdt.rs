@@ -274,11 +274,14 @@ pub unsafe fn install_user_tls(cpu: usize, base: u32) {
         offset: entries as u64,
     };
     asm!("lgdt [{}]", in(reg) &desc, options(nostack, preserves_flags));
+    let selector = if base == 0 { 0 } else { (TLS_INDEX << 3 | 3) as u16 };
+    super::syscall_msr::set_i386_tls_selector(cpu, selector);
 }
 
 pub unsafe fn restore_kernel_gdt(cpu: usize) {
     use core::sync::atomic::Ordering;
     if !USER_TLS_ACTIVE[cpu].load(Ordering::Relaxed) { return; }
     USER_TLS_ACTIVE[cpu].store(false, Ordering::Relaxed);
+    super::syscall_msr::set_i386_tls_selector(cpu, 0);
     asm!("lgdt [{}]", in(reg) &raw const GDT_DESC, options(nostack, preserves_flags));
 }

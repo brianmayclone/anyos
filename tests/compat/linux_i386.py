@@ -60,6 +60,7 @@ def main():
             print("PASS glibc statvfs64 and fstatvfs64 on both Linux ABIs")
             print("PASS i386 symlink, symlinkat, readlinkat and relative target resolution")
             print("PASS i386 PT_INTERP, glibc fork, pthread_create/join, shared heap and private TLS")
+            print("PASS i386 GS selector across 20 amd64 exec and i386 pthread cycles")
 
 
 if __name__ == "__main__":

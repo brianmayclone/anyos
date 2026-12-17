@@ -134,8 +134,8 @@ linker. Valve’s original [Steam updater](https://github.com/brianmayclone/anyo
 now opens an X11 window. The offline test displayed the full error
 message and its OK button. In an online guest, the updater fetched
 Valve’s HTTPS manifest, downloaded all 504,927 KB, extracted 13,352
-files and started installing the update. Sign-in and gameplay remain
-untested.
+files and installed the update. The new build verified its files and
+started fetching the 64-bit runtime. Sign-in and gameplay remain untested.
 
 [![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)
 

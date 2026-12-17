@@ -48,7 +48,9 @@ server, glibc resolved the update host and Steam fetched its manifest and
 downloaded all 504,927 KB over HTTPS for manifest 1792618285. Extraction
 initially stopped at a relative symbolic link. After LXE added i386
 `symlink` and `symlinkat`, the updater reused its cached download,
-extracted 13,352 files and displayed “Installing update…”.
+extracted 13,352 files and completed the first update on an 8 GiB
+guest volume. The updated build restarted, verified the local files
+and began fetching `steam_client_steamrt64` version 1797451042.
 This test does not cover sign-in, game rendering, sound or input. Reading a local Steam Snap is a separate
 [package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).
 

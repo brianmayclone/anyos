@@ -43,6 +43,7 @@ extern int recvmsg(int, struct msghdr *, int);
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/statvfs.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -199,7 +200,9 @@ static int check_capacity(void) {
 }
 
 #ifndef __i386__
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--tls-child"))
+        return 43;
     int messages = check_messages(0);
     return messages ? messages : check_capacity();
 }
@@ -210,6 +213,8 @@ extern int snprintf(char *, unsigned, const char *, ...);
 extern int memcmp(const void *, const void *, unsigned);
 extern int getppid(void);
 extern int fork(void);
+extern int execl(const char *, const char *, ...);
+extern int usleep(unsigned);
 extern int waitpid(int, int *, int);
 extern void _exit(int) __attribute__((noreturn));
 extern int sched_yield(void);
@@ -221,6 +226,15 @@ extern int pthread_create(pthread_t *, const void *, void *(*)(void *), void *);
 extern int pthread_join(pthread_t, void **);
 
 static __thread volatile int marker = 37;
+static unsigned short initial_gs;
+
+// SWAPGS alone can preserve the TLS data while leaving the selector that
+// glibc uses for the next CLONE_SETTLS pointing at another task's segment.
+static unsigned short tls_selector(void) {
+    unsigned short selector;
+    __asm__ volatile ("mov %%gs,%0" : "=r"(selector) :: "memory");
+    return selector;
+}
 
 // Exercise the direct symlink and the directory-relative symlinkat ABI.
 // The target string must survive unchanged and resolve from the link's
@@ -256,13 +270,16 @@ static void *worker(void *data) {
     marker = 99;
     p[32767] = 17;
     for (int i = 0; i < 10; ++i) {
-        if (sched_yield() || marker != 99)
+        if (sched_yield() || marker != 99 || tls_selector() != initial_gs)
             return 0;
     }
     return data;
 }
 
 __attribute__((force_align_arg_pointer)) void _start(void) {
+    initial_gs = tls_selector();
+    if (!initial_gs || initial_gs == 0x23)
+        exit(57);
     int links = check_links();
     if (links)
         exit(links);
@@ -302,12 +319,27 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     if (waitpid(child, &status, 0) != child || status != (43 << 8)
         || marker != 19 || p[32767] != 42)
         exit(17);
-    pthread_t thread;
-    void *result = 0;
-    if (pthread_create(&thread, 0, worker, (void *)p))
-        exit(18);
-    if (pthread_join(thread, &result) || result != p || marker != 19 || p[32767] != 17)
-        exit(19);
+    // Alternate a 64-bit exec with 32-bit thread creation. Both a delayed
+    // return from the timer and a yield must restore the original selector.
+    for (int i = 0; i < 20; ++i) {
+        child = fork();
+        if (child == 0) {
+            execl("/opt/space64", "space64", "--tls-child", (void *)0);
+            _exit(58);
+        }
+        if (child < 0 || waitpid(child, &status, 0) != child || status != (43 << 8))
+            exit(59);
+        if (usleep(3000) || sched_yield() || tls_selector() != initial_gs)
+            exit(60);
+        pthread_t thread;
+        void *result = 0;
+        p[32767] = 42;
+        if (pthread_create(&thread, 0, worker, (void *)p))
+            exit(18);
+        if (pthread_join(thread, &result) || result != p || marker != 19 ||
+            p[32767] != 17 || tls_selector() != initial_gs)
+            exit(19);
+    }
     free((void *)p);
     puts("LXE_I386_LIBC_OK");
     exit(0);

@@ -117,6 +117,7 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 ///   [gs:20] = logical CPU ID (same value as IA32_TSC_AUX when available)
 ///   [gs:24] = scratch_rax (used by pre-stack-switch LAPIC check)
 ///   [gs:32] / [gs:40] = RCX and RDX across RDTSCP
+///   [gs:48] = i386 TLS selector on IRQ/ISR return (interrupts.asm)
 #[repr(C, align(64))]
 struct SyscallPerCpu {
     kernel_rsp: u64,
@@ -127,6 +128,7 @@ struct SyscallPerCpu {
     scratch_rax: u64,
     scratch_rcx: u64,
     scratch_rdx: u64,
+    i386_tls_selector: u16,
 }
 
 const _: () = {
@@ -135,6 +137,7 @@ const _: () = {
     assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rax) == 24);
     assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rcx) == 32);
     assert!(core::mem::offset_of!(SyscallPerCpu, scratch_rdx) == 40);
+    assert!(core::mem::offset_of!(SyscallPerCpu, i386_tls_selector) == 48);
 };
 
 static mut PERCPU: [SyscallPerCpu; MAX_CPUS] = {
@@ -147,9 +150,16 @@ static mut PERCPU: [SyscallPerCpu; MAX_CPUS] = {
         scratch_rax: 0,
         scratch_rcx: 0,
         scratch_rdx: 0,
+        i386_tls_selector: 0,
     };
     [INIT; MAX_CPUS]
 };
+
+/// Publish only a selector backed by the current CPU's private GDT. The
+/// caller changes that GDT with interrupts disabled on this same CPU.
+pub(super) unsafe fn set_i386_tls_selector(cpu: usize, selector: u16) {
+    PERCPU[cpu].i386_tls_selector = selector;
+}
 
 /// Lookup table: LAPIC_ID → PERCPU address.
 /// Used by syscall_fast_entry to find the correct PERCPU slot when

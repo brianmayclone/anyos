@@ -191,6 +191,34 @@ IRQ 23, 55      ; Reserved APIC slot
 %endrep
 
 ; =============================================================================
+; Ring-3 return with [RIP, CS, RFLAGS, RSP, SS] at RSP. IRETQ does not
+; restore DS/ES. SWAPGS restores the hidden base but leaves the visible
+; selector from the last task on this CPU. i386 glibc uses GS >> 3 for
+; the CLONE_SETTLS descriptor when starting another pthread.
+%macro RESTORE_USER_SEGMENTS 0
+    cli
+    push rax
+    mov ax, 0x23
+    mov ds, ax
+    mov es, ax
+    or qword [rsp + 40], 3          ; SS.RPL for VirtualBox NEM/Hyper-V
+    cmp word [rsp + 16], 0x1b      ; user compat CS
+    jne %%ordinary
+    mov ax, gs
+    cmp ax, [gs:48]                ; SyscallPerCpu.i386_tls_selector
+    je %%ordinary
+    mov ax, [gs:48]
+    test ax, ax                    ; PE32 or no Linux TLS descriptor
+    jz %%ordinary
+    swapgs                         ; keep PERCPU intact until this point
+    mov gs, ax                     ; load this CPU's i386 TLS descriptor
+    jmp %%done
+%%ordinary:
+    swapgs
+%%done:
+    pop rax
+%endmacro
+
 ; Common ISR stub - saves all GPRs, calls Rust isr_handler, restores state
 ; =============================================================================
 isr_common_stub:
@@ -276,21 +304,9 @@ isr_common_stub:
 
     VALIDATE_KERNEL_IRET 0
 
-    ; Restore user data segment and sanitise SS before IRETQ when returning to ring 3.
-    ; The entry code sets DS/ES to kernel 0x10; IRETQ does NOT restore DS/ES.
-    ; If we leave DS=0x10 (DPL=0), the CPU nulls DS on the CPL 0→3 transition,
-    ; causing #GP(0) on the first user-mode memory access (affects 32-bit compat procs).
-    ; Also fix SS.RPL for VirtualBox NEM/Hyper-V (see irq_common_stub comment).
     test qword [rsp + 8], 3        ; check CS.RPL (bits 0-1)
     jz .isr_iret_done              ; kernel return (RPL=0) — no fix needed
-    cli
-    push rax
-    mov ax, 0x23                   ; user data segment (GDT entry 4 | RPL=3)
-    mov ds, ax
-    mov es, ax
-    pop rax
-    or qword [rsp + 32], 3         ; force SS.RPL = 3 for user-mode return
-    swapgs                         ; restore user GS before IRETQ
+    RESTORE_USER_SEGMENTS
 .isr_iret_done:
     iretq
 
@@ -399,17 +415,9 @@ irq_common_stub:
 
     VALIDATE_KERNEL_IRET 1
 
-    ; Restore user data segment and sanitise SS before IRETQ (same fix as isr_common_stub).
     test qword [rsp + 8], 3        ; check CS.RPL
     jz .irq_iret_done
-    cli
-    push rax
-    mov ax, 0x23                   ; user data segment (GDT entry 4 | RPL=3)
-    mov ds, ax
-    mov es, ax
-    pop rax
-    or qword [rsp + 32], 3         ; force SS.RPL = 3
-    swapgs                         ; restore user GS before IRETQ
+    RESTORE_USER_SEGMENTS
 .irq_iret_done:
     iretq
 
