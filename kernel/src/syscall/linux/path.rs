@@ -420,5 +420,13 @@ pub(super) fn linux_path_inode(path: &str) -> u64 {
         hash ^= b as u64;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    hash & 0x7fff_ffff_ffff_ffff
+    // Both directory enumeration and stat* use these synthetic identities.
+    // i386 glibc's default ino_t is 32 bits and rejects a wider inode with
+    // EOVERFLOW, even on an empty file. Fold the path hash here so stat64,
+    // statx and getdents64 also agree. Keep actual file sizes full width.
+    if compat32() {
+        (hash as u32 ^ (hash >> 32) as u32).max(1) as u64
+    } else {
+        hash & 0x7fff_ffff_ffff_ffff
+    }
 }

@@ -7,6 +7,10 @@ extern long syscall(long, ...);
 extern int open(const char *, int, ...);
 extern int close(int);
 extern int fsync(int);
+extern int stat(const char *, void *);
+extern int fstat(int, void *);
+extern int fstatat(int, const char *, void *, int);
+extern int strcmp(const char *, const char *);
 extern int fchmod(int, unsigned);
 extern int chmod(const char *, unsigned);
 extern int access(const char *, int);
@@ -23,10 +27,49 @@ extern int pthread_create(unsigned long *, const void *, void *(*)(void *), void
 extern int pthread_join(unsigned long, void **);
 
 #ifdef __i386__
-enum { open_nr = 5, creat_nr = 8, fchmodat_nr = 306, statx_nr = 383 };
+enum { open_nr = 5, creat_nr = 8, getdents64_nr = 220, fchmodat_nr = 306, statx_nr = 383 };
 #else
-enum { open_nr = 2, creat_nr = 85, fchmodat_nr = 268, statx_nr = 332 };
+enum { open_nr = 2, creat_nr = 85, getdents64_nr = 217, fchmodat_nr = 268, statx_nr = 332 };
 #endif
+
+// Use the ordinary glibc ABI. In particular, stat() on i386 rejects an
+// unrepresentable inode even when the file is small and stat64() succeeds.
+static unsigned long stat_inode(const unsigned long long *info) {
+#ifdef __i386__
+    return info[1] >> 32; // st_ino at offset 12
+#else
+    return info[1];       // st_ino at offset 8
+#endif
+}
+
+static int check_inode(int dir, const char *name, const char *path, int fd) {
+    unsigned long long info[32] = {0};
+    if (stat(path, info))
+        return 14;
+    unsigned long ino = stat_inode(info);
+    if (!ino || fstat(fd, info) || stat_inode(info) != ino ||
+        fstatat(dir, name, info, 0) || stat_inode(info) != ino)
+        return 15;
+    if (syscall(statx_nr, dir, name, 0, 0x7ff, info) || info[4] != ino)
+        return 16;
+    char entries[4096];
+    long n;
+    while ((n = syscall(getdents64_nr, dir, entries, sizeof entries)) > 0) {
+        for (long pos = 0; pos + 20 <= n; ) {
+            unsigned short len;
+            __builtin_memcpy(&len, entries + pos + 16, sizeof len);
+            if (len < 20 || pos + len > n || !__builtin_memchr(entries + pos + 19, 0, len - 19))
+                return 17;
+            if (!strcmp(entries + pos + 19, name)) {
+                unsigned long long entry_ino;
+                __builtin_memcpy(&entry_ino, entries + pos, sizeof entry_ino);
+                return entry_ino == ino ? 0 : 18;
+            }
+            pos += len;
+        }
+    }
+    return 19;
+}
 
 static int mode_at(int fd, const char *path) {
     // Both ABIs have the same statx layout, stx_mode is at offset 28.
@@ -53,6 +96,12 @@ static int check(void) {
     int fd = open(path, 0xc2, 0777); // O_CREAT | O_EXCL | O_RDWR
     if (fd < 0 || mode_at(dir, name) != 0750 || mode_at(fd, "") != 0750 || access(path, 1))
         return 3;
+    int identity = check_inode(dir, name, path, fd);
+    if (identity) {
+        close(fd);
+        unlink(path);
+        return identity;
+    }
     if (fchmod(fd, 0711) || fsync(fd) || mode_at(fd, "") != 0711 || close(fd))
         return 4;
     fd = syscall(open_nr, path, 0x42, 0600);
