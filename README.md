@@ -82,6 +82,8 @@ The [App Store](docs/app-store.md) combines native anyOS packages and Debian
 desktop apps. Browse categories, search by name or start with a featured
 app. The store asks before setting up LXE and marks untested Debian entries
 as **Experimental**. The catalog syncs from GitHub and also works offline.
+Google Chrome appears on the first Discover page. Select your original
+Linux amd64 `.deb` to install it. See the [local browsing tests](docs/lxe/cli.md#starting-an-installed-google-chrome).
 
 [Claude Desktop and ChatGPT](docs/lxe/vendor-desktops.md) install from
 their original Linux packages and appear in Finder. Both entries carry

@@ -30,12 +30,12 @@ const INSTALLED: usize = 3;
 const UPDATES: usize = 4;
 const PICKS: &[&str] = &[
     "GIMP",
-    "Surf",
+    "Google Chrome",
     "LibreOffice",
     "anyOS Code",
     "Audacity",
     "Calculator",
-    "Google Chrome",
+    "Surf",
     "Minesweeper",
     "Minecraft Launcher",
     "Blender",
