@@ -168,6 +168,7 @@ pub fn build() {
                 "once32.obj",
                 "/export:InitOnceBeginInitialize=_InitOnceBeginInitialize@16",
                 "/export:InitOnceComplete=_InitOnceComplete@12",
+                "/export:InitOnceExecuteOnce=_InitOnceExecuteOnce@16",
                 "ws2_3232.obj",
                 "/export:WSAGetLastError=_WSAGetLastError@0,@111",
                 "/export:WSASetLastError=_WSASetLastError@4,@112",

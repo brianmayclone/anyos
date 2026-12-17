@@ -93,6 +93,7 @@ EXPORTS
  CompareStringOrdinal
  InitOnceBeginInitialize
  InitOnceComplete
+ InitOnceExecuteOnce
  GetProcessHeap
  HeapAlloc
  HeapFree

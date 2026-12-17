@@ -57,3 +57,28 @@ EXPORT int InitOnceComplete(uintptr_t *once, unsigned flags, uintptr_t context) 
         return fail(31);
     return 1;
 }
+
+typedef int (__stdcall *Initializer)(uintptr_t *, void *, uintptr_t *);
+EXPORT int InitOnceExecuteOnce(uintptr_t *once, Initializer init, void *parameter, uintptr_t *out) {
+    if (!init)
+        return fail(87);
+    int pending;
+    uintptr_t context = 0;
+    if (!InitOnceBeginInitialize(once, 0, &pending, &context))
+        return 0;
+    if (pending) {
+        if (!init(once, parameter, &context)) {
+            InitOnceComplete(once, FAILED, 0);
+            return 0;
+        }
+        if (!InitOnceComplete(once, 0, context)) {
+            // An unaligned context cannot be published. Release synchronous
+            // waiters so that the next owner can retry initialization.
+            InitOnceComplete(once, FAILED, 0);
+            return 0;
+        }
+    }
+    if (out)
+        *out = context;
+    return 1;
+}

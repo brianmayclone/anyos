@@ -16,10 +16,26 @@ with external networking disabled. Each test used the built-in WXE loader.
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Progressed past URLMON and the CRT worker imports. The last run logged `abort` and returned 3 |
-| Retail `Office/Setup64.exe` | i386 | Presented a 352 × 216 surface and passed the earlier [window storage fault #110](https://github.com/brianmayclone/anyos/issues/110) and [dialog dispatch exception #111](https://github.com/brianmayclone/anyos/issues/111). With the x64 bootstrap cabinets present, setup passed [nested exceptions #115](https://github.com/brianmayclone/anyos/issues/115), [service lookup #116](https://github.com/brianmayclone/anyos/issues/116) and [WinRT class-name handling #118](https://github.com/brianmayclone/anyos/issues/118). After [OLEAUT32 error transfer #119](https://github.com/brianmayclone/anyos/issues/119) and [WinRT package discovery #120](https://github.com/brianmayclone/anyos/issues/120), setup passed [drive-type queries #121](https://github.com/brianmayclone/anyos/issues/121) and [known folder resolution #125](https://github.com/brianmayclone/anyos/issues/125). The next run faulted while reading a null string at RVA `0xb2a5` |
+| Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
 | `IntegratedOffice.exe` | AMD64 | Launched the adjacent `OfficeC2RClient.exe`. In a follow-up run the parent returned 3 and the client continued independently until its C++ exception |
+
+The retail probe passed the [window storage fault #110](https://github.com/brianmayclone/anyos/issues/110),
+[dialog dispatch #111](https://github.com/brianmayclone/anyos/issues/111),
+[nested exceptions #115](https://github.com/brianmayclone/anyos/issues/115),
+[service lookup #116](https://github.com/brianmayclone/anyos/issues/116),
+[WinRT string handling #118](https://github.com/brianmayclone/anyos/issues/118),
+[COM error transfer #119](https://github.com/brianmayclone/anyos/issues/119),
+[package discovery #120](https://github.com/brianmayclone/anyos/issues/120),
+[drive-type queries #121](https://github.com/brianmayclone/anyos/issues/121)
+and [known folder resolution #125](https://github.com/brianmayclone/anyos/issues/125).
+A [32-bit stack trace #129](https://github.com/brianmayclone/anyos/issues/129)
+identified a null string read at RVA `0xb2a5` following a request for
+`FOLDERID_UserProfiles`. The [profile root #132](https://github.com/brianmayclone/anyos/issues/132)
+now resolves to `C:\Users`. Both runtimes also support retrying a failed
+[InitOnceExecuteOnce callback #130](https://github.com/brianmayclone/anyos/issues/130)
+and publishing its result after success.
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. The setup probe

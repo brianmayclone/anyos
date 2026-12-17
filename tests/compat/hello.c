@@ -18,6 +18,7 @@ IMPORT DWORD GetCurrentProcessId(void);
 IMPORT DWORD GetCurrentThreadId(void);
 IMPORT void SetLastError(DWORD);
 IMPORT DWORD GetLastError(void);
+#include "windows_once.h"
 IMPORT int CompareStringEx(const Unit *, DWORD, const Unit *, int, const Unit *, int,
                            const void *, const void *, long long);
 IMPORT int CompareStringOrdinal(const Unit *, int, const Unit *, int, int);
@@ -121,6 +122,8 @@ void mainCRTStartup(void) {
       context != &count || InitOnceComplete(&once, 0, 0))
     ExitProcess(32);
   HANDLE parallel = 0;
+  if (!test_once_callback())
+    ExitProcess(188);
   if (!InitOnceBeginInitialize(&parallel, 2, &pending, 0) || !pending ||
       InitOnceBeginInitialize(&parallel, 0, &pending, 0) ||
       InitOnceComplete(&parallel, 0, 0) || !InitOnceComplete(&parallel, 2, &count) ||

@@ -501,6 +501,7 @@ const CMD_IMPORTS: &[(&str, &[&str])] = &[
     ]),
     ("api-ms-win-core-synch-l1-2-0.dll", &[
         "InitOnceComplete",
+        "InitOnceExecuteOnce",
         "InitOnceBeginInitialize",
     ]),
     ("api-ms-win-core-processthreads-l1-1-1.dll", &[

@@ -10,6 +10,7 @@ API u32 GetCurrentProcessId(void);
 API int ProcessIdToSessionId(u32, u32 *);
 API void SetLastError(u32);
 API u32 GetLastError(void);
+#include "windows_once.h"
 API u32 GetStdHandle(int);
 API int WriteFile(u32, const void *, u32, u32 *, void *);
 API int GetDiskFreeSpaceExW(const uint16_t *, uint64_t *, uint64_t *, uint64_t *);
@@ -1686,6 +1687,8 @@ int mainCRTStartup(void) {
     _clearfp();
     if (_clearfp() || !timer_test())
         return 76;
+    if (!test_once_callback())
+        return 188;
     if (!known_folder_test())
         return 187;
     if (!package_test())
