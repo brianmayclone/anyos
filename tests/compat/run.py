@@ -22,6 +22,7 @@ def make_disk(build, work, pressure=False, self_host=None):
     root = work / "sysroot"
     shutil.copytree(build / "sysroot", root, symlinks=True)
     subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
+    subprocess.run([HERE / "build-pe32.sh", root / "System/bin/i386.exe"], check=True)
     opt = root / "System/var/lxe/rootfs/opt"
     opt.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
@@ -186,6 +187,9 @@ class Guest:
         check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
         dll = self.command("wxe run /system/bin/tls.exe")
         check(re.search(rb"wxe run: process \d+ exited with 43", dll), "DLL/TLS/event test failed")
+        pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
+        check(b"WXE32_I386_OK" in pe32 and re.search(rb"wxe run: process \d+ exited with 32", pe32),
+              "PE32 compatibility mode, TLS or runtime test failed")
         return int(marker[1])
 
     def screenshot(self, name):
@@ -203,6 +207,14 @@ class Guest:
             self.key(key)
         check(re.search(rb"wxe run: process \d+ exited with 42", self.wait(self.done)),
               "incorrect Windows button IDs")
+        time.sleep(.75)
+        print("WXE i386 MessageBoxW", flush=True)
+        self.enter("wxe run /system/bin/i386.exe dialog")
+        self.wait(rb"first_present tid=\d+ win=\d+ size=432x126")
+        self.screenshot("windows-i386")
+        self.key("esc")
+        check(re.search(rb"wxe run: process \d+ exited with 33", self.wait(self.done)),
+              "incorrect PE32 dialog result")
         time.sleep(.75)
         print("LXE XCB", flush=True)
         self.enter("lxe gui /opt/x11")

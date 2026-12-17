@@ -1,5 +1,8 @@
 use std::{env, path::PathBuf, process::Command};
 
+#[path = "win32/build.rs"]
+mod win32;
+
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-env-changed=NASM");
@@ -11,6 +14,7 @@ fn main() {
         .expect("assembling the Win64 CRT requires NASM");
     assert!(status.success(), "failed to assemble WXE CRT");
     build_graphics();
+    win32::build();
 }
 
 // A normal PE DLL keeps painting, bitmap storage and per-process handles

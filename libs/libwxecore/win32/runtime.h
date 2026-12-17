@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uint32_t u32;
+typedef uint16_t u16;
+typedef unsigned char u8;
+typedef void(__stdcall *Callback)(void *, u32, void *);
+#define WIN(name, bytes) __pragma(comment(linker, "/export:" #name "=_" #name "@" #bytes)) __stdcall
+#define CRT __declspec(dllexport)
+#define U(p) ((u32)(uintptr_t)(p))
+#define PTR(addr) ((void *)(uintptr_t)(addr))
+#define DWORD(addr) (*(u32 *)PTR(addr))
+
+extern u32 wxe_call(u32, u32, u32, u32, u32);
+void __stdcall SetLastError(u32);
+static inline u32 teb(void) {
+    u32 t;
+    __asm__ volatile("movl %%fs:0x18, %0" : "=r"(t));
+    return t;
+}
+void __stdcall Sleep(u32);
+u32 __stdcall GetTickCount(void);
+extern u32 wxe_call8(u32, u32, u32, u32, u32, u32, u32, u32, u32);

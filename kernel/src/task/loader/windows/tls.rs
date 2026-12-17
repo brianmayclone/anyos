@@ -6,7 +6,7 @@ use crate::syscall::windows::{register_module, ThreadModule};
 const SLOT_ARRAY: u64 = WXE_IMPORT_STUB_ADDR + PAGE_SIZE;
 const TEMPLATE: u64 = SLOT_ARRAY + PAGE_SIZE;
 
-fn section_contains(data: &[u8], info: &PeImageInfo, rva: u32, len: u32, flags: u32) -> bool {
+pub(super) fn section_contains(data: &[u8], info: &PeImageInfo, rva: u32, len: u32, flags: u32) -> bool {
     (0..info.section_count as usize).any(|i| {
         let Ok(s) = parse_section(data, info.sections_offset + i * 40) else {
             return false;

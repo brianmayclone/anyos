@@ -1368,9 +1368,9 @@ pub extern "C" fn thread_create_trampoline() {
     }
 }
 
-/// Transition to Ring 3 (user mode) for 64-bit programs.
+/// Transition to Ring 3 (user mode).
 ///
-/// On x86_64: builds an `iretq` frame with user CS=0x2B / SS=0x23 and jumps.
+/// On x86_64: use CS=0x1B for WXE32 or 0x2B for native 64-bit, SS=0x23.
 /// On AArch64: sets ELR_EL1/SP_EL0/SPSR_EL1 and issues `eret` to EL0.
 #[cfg(target_arch = "x86_64")]
 unsafe fn jump_to_user_mode(entry: u64, user_stack: u64) -> ! {
@@ -1380,6 +1380,9 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64) -> ! {
     // accesses (TEB/PEB/stack-cookie) resolve. Non-Windows threads report 0 here,
     // which keeps the legacy "GS.base = 0 in ring 3" behavior unchanged.
     let user_gs_base = crate::task::scheduler::current_thread_windows_gs_base();
+    let compat = crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386;
+    let fs_base = if compat { crate::task::scheduler::current_thread_linux_fs_base() } else { 0 };
     // Use explicit R14/R15 to avoid `mov ax, 0x23` clobbering an in(reg) operand
     // (MEMORY.md: hardcoded AX in asm! corrupts any in(reg) that the compiler
     //  allocates to RAX — and `pop rax` would clobber it too)
@@ -1390,6 +1393,15 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64) -> ! {
         "mov ds, ax",
         "mov es, ax",
         "mov fs, ax",
+        // Loading FS cleared the base set during the context switch.
+        // Restore the 32-bit TEB after loading the selector.
+        "test r11, r11",
+        "jz 2f",
+        "mov eax, r11d",
+        "xor edx, edx",
+        "mov ecx, 0xC0000100",
+        "wrmsr",
+        "2:",
         // Build iretq frame on the kernel stack:
         //   SS, RSP, RFLAGS, CS, RIP
         "push 0x23",       // SS = user data segment
@@ -1398,7 +1410,7 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64) -> ! {
         "pop rax",
         "or rax, 0x200",   // Set IF (interrupts enabled)
         "push rax",
-        "push 0x2B",       // CS = user code 64-bit segment
+        "push r12",        // Ring 3, 32-bit compatibility or native 64-bit
         "push r15",        // RIP = program entry point
         // Preserve the PERCPU invariant across the ring 3 transition:
         // KERNEL_GS_BASE ← PERCPU, GS.base ← 0. See CLAUDE.md.
@@ -1434,6 +1446,8 @@ unsafe fn jump_to_user_mode(entry: u64, user_stack: u64) -> ! {
         in("r14") user_stack,
         in("r15") entry,
         in("r13") user_gs_base,
+        in("r12") if compat { 0x1bu64 } else { 0x2bu64 },
+        in("r11") fs_base,
         options(noreturn)
     );
 }

@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: MIT
-// Win64 string and CRT startup helpers. All pointers refer to PE user memory.
+// Win32 and Win64 string and CRT startup helpers. All pointers refer to PE user memory.
 #include <stdint.h>
 #include <stddef.h>
 
 #define EXPORT __declspec(dllexport)
 #define IMPORT __declspec(dllimport)
 typedef uint16_t Unit;
+#ifdef _M_IX86
+#include "win32/runtime.h"
+Unit *__stdcall GetCommandLineW(void);
+unsigned char *__stdcall GetCommandLineA(void);
+int *_errno(void);
+#define API(name, n) WIN(name, n)
+#else
+#define API(name, n) EXPORT
 IMPORT void SetLastError(unsigned);
 IMPORT Unit *GetCommandLineW(void);
 IMPORT unsigned char *GetCommandLineA(void);
 IMPORT int *_errno(void);
+#endif
 
 static Unit uppercase(Unit c) {
     if (c < 128)
@@ -61,7 +70,7 @@ static int compare(const Unit *a, int na, const Unit *b, int nb, int fold, int l
     }
 }
 
-EXPORT int CompareStringOrdinal(const Unit *a, int na, const Unit *b, int nb, int fold) {
+API(CompareStringOrdinal, 20) int CompareStringOrdinal(const Unit *a, int na, const Unit *b, int nb, int fold) {
     if (na < -1 || nb < -1 || (unsigned)fold > 1) {
         SetLastError(INVALID_PARAMETER);
         return 0;
@@ -71,7 +80,7 @@ EXPORT int CompareStringOrdinal(const Unit *a, int na, const Unit *b, int nb, in
 
 // WXE currently exposes one locale. Support its default and invariant
 // comparisons and reject unsupported collation options explicitly.
-EXPORT int CompareStringEx(const Unit *locale, unsigned flags, const Unit *a, int na,
+API(CompareStringEx, 36) int CompareStringEx(const Unit *locale, unsigned flags, const Unit *a, int na,
                            const Unit *b, int nb, const void *version,
                            const void *reserved, intptr_t param) {
     enum { IGNORE_CASE = 1, STRING_SORT = 0x1000 };
@@ -88,7 +97,7 @@ EXPORT int CompareStringEx(const Unit *locale, unsigned flags, const Unit *a, in
     return compare(a, na, b, nb, flags & IGNORE_CASE, 1);
 }
 
-EXPORT int StringFromGUID2(const uint8_t *guid, Unit *out, int capacity) {
+API(StringFromGUID2, 12) int StringFromGUID2(const uint8_t *guid, Unit *out, int capacity) {
     if (!guid || !out || capacity < 39)
         return 0;
     static const char hex[] = "0123456789ABCDEF";
@@ -111,6 +120,7 @@ EXPORT size_t strnlen(const char *s, size_t max) {
     return i;
 }
 
+#ifndef _M_IX86
 EXPORT int _ui64toa_s(uint64_t value, char *out, size_t cap, int radix) {
     if (!out || !cap)
         return *_errno() = 22;
@@ -129,6 +139,8 @@ EXPORT int _ui64toa_s(uint64_t value, char *out, size_t cap, int radix) {
     out[n] = 0;
     return 0;
 }
+
+#endif
 
 // Count elements, including when a caller supplies a byte rather than
 // a wide string. Preserve the final slot for the required NUL.
@@ -207,3 +219,40 @@ EXPORT int _wtol(const Unit *s) {
     }
 WINMAIN_TAIL(_get_narrow_winmain_command_line, unsigned char, GetCommandLineA)
 WINMAIN_TAIL(_get_wide_winmain_command_line, Unit, GetCommandLineW)
+
+
+#ifdef _M_IX86
+EXPORT size_t wcsnlen(const Unit *s, size_t max) {
+    size_t i = 0;
+    while (i < max && s[i]) i++;
+    return i;
+}
+EXPORT int _wcsnicmp(const Unit *a, const Unit *b, size_t count) {
+    while (count--) {
+        Unit x = uppercase(*a++), y = uppercase(*b++);
+        if (x != y || !x) return (int)x - y;
+    }
+    return 0;
+}
+EXPORT int _wcsicmp(const Unit *a, const Unit *b) {
+    return _wcsnicmp(a, b, SIZE_MAX);
+}
+EXPORT int _strnicmp(const char *a, const char *b, size_t count) {
+    while (count--) {
+        unsigned x = (uint8_t)*a++, y = (uint8_t)*b++;
+        if (x >= 'a' && x <= 'z') x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32;
+        if (x != y || !x) return (int)x - (int)y;
+    }
+    return 0;
+}
+EXPORT int _stricmp(const char *a, const char *b) {
+    return _strnicmp(a, b, SIZE_MAX);
+}
+EXPORT int strcpy_s(char *out, size_t cap, const char *src) {
+    return copy_bounded(out, cap, src, SIZE_MAX-1, 0);
+}
+EXPORT int wcscpy_s(Unit *out, size_t cap, const Unit *src) {
+    return copy_bounded(out, cap, src, SIZE_MAX-1, 1);
+}
+#endif

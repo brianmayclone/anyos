@@ -49,3 +49,26 @@ fn rejects_bad_blocks_and_targets() {
         assert!(reloc::apply(&mut image(), dir, 1, 8192, |_, rva, _| Some(rva as usize)).is_err());
     }
 }
+
+#[test]
+fn i386_highlow_rebases_only_four_bytes_and_checks_machine() {
+    for base in [0x10000000_u32, 0x98000000] {
+        let mut data = image();
+        data[9] = 0x30;
+        let delta = u64::from(base).wrapping_sub(0x80000000);
+        reloc::apply_image(&mut data, 0..12, delta, 8192, true, |_, rva, width| {
+            assert_eq!(width, 4);
+            Some(rva as usize)
+        })
+        .unwrap();
+        assert_eq!(&data[4097..4101], &(base + 512).to_le_bytes());
+        assert_eq!(&data[4101..], &image()[4101..]);
+        assert!(reloc::apply(&mut data, 0..12, 1, 8192, |_, rva, _| Some(rva as usize)).is_err());
+    }
+    assert!(
+        reloc::apply_image(&mut image(), 0..12, 1, 8192, true, |_, rva, _| Some(
+            rva as usize
+        ))
+        .is_err()
+    );
+}

@@ -184,6 +184,26 @@ pub(crate) fn stop_retired_user_thread() {
     }
 }
 
+// A user thread can be in a system call when the timer fires. Sample
+// the saved CS before dispatch instead of inferring the mode from is_user.
+#[cfg(target_arch = "x86_64")]
+static TIMER_FROM_USER: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn record_timer_origin(user: bool) {
+    if let Some(origin) = TIMER_FROM_USER.get(get_cpu_id()) {
+        origin.store(user, Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn current_cpu_times() -> Option<(u64, u64)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let thread = &sched.threads[sched.current_idx(get_cpu_id())?];
+    Some((thread.kernel_ticks as u64, thread.cpu_ticks.wrapping_sub(thread.kernel_ticks) as u64))
+}
+
 /// True when the current thread on this CPU is a user process.
 static PER_CPU_IS_USER: [AtomicBool; MAX_CPUS] = {
     const INIT: AtomicBool = AtomicBool::new(false);
@@ -229,7 +249,7 @@ static PER_CPU_LAST_SYSCALL_ABI: [AtomicU32; MAX_CPUS] = {
 };
 
 /// ABI personality of the thread currently running on each CPU, stored as an
-/// `AbiPersonality::event_tag()` (0=AnyOs, 1=LinuxX86_64, 2=WindowsX86_64).
+/// `AbiPersonality::event_tag()` (0=AnyOs, 1=LinuxX86_64, 2=WindowsX86_64, 3=WindowsI386).
 ///
 /// Lock-free mirror of the running thread's `abi`, updated by
 /// `update_per_cpu_name` at every context switch — the abi is a *required*
@@ -2858,6 +2878,10 @@ fn schedule_inner(source: ScheduleSource) {
             } else if let Some(idx) = outgoing_idx {
                 if sched.threads[idx].state == ThreadState::Running {
                     sched.threads[idx].cpu_ticks += 1;
+                    #[cfg(target_arch = "x86_64")]
+                    if !TIMER_FROM_USER[cpu_id].load(Ordering::Relaxed) {
+                        sched.threads[idx].kernel_ticks += 1;
+                    }
                 }
             }
         }
@@ -3083,14 +3107,15 @@ fn schedule_inner(source: ScheduleSource) {
     // must not reacquire that lock twice while running with interrupts off
     // and a context that assembly has not saved yet.
     #[cfg(target_arch = "x86_64")]
-    let (fs_base, gs_base) = if switch_info.is_some() {
+    let (fs_base, gs_base, compat_fs) = if switch_info.is_some() {
         let sched = guard.as_ref().unwrap();
-        sched.current_idx(cpu_id).map_or((0, 0), |idx| {
+        sched.current_idx(cpu_id).map_or((0, 0, false), |idx| {
             let thread = &sched.threads[idx];
-            (thread.linux_fs_base, thread.windows_gs_base)
+            (thread.linux_fs_base, thread.windows_gs_base,
+             thread.abi == crate::task::abi::AbiPersonality::WindowsI386)
         })
     } else {
-        (0, 0)
+        (0, 0, false)
     };
 
     // Release lock WITHOUT restoring IF — keeps interrupts disabled through context_switch
@@ -3163,6 +3188,11 @@ fn schedule_inner(source: ScheduleSource) {
 
         #[cfg(target_arch = "x86_64")]
         unsafe {
+            // Compatibility mode also requires a usable FS selector. A previous
+            // 64-bit process may have left FS null on this CPU.
+            if compat_fs {
+                core::arch::asm!("mov fs, ax", in("ax") 0x23u16, options(nostack, preserves_flags));
+            }
             crate::arch::x86::power::wrmsr(0xC000_0100, fs_base);
             // Restore the incoming thread's user GS base into KERNEL_GS_BASE so the
             // ring-3 return `swapgs` loads the right TEB for wxe (Windows) threads.

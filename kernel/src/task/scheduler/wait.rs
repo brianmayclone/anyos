@@ -486,6 +486,29 @@ pub fn try_waitpid(tid: u32) -> u32 {
     u32::MAX // Not found
 }
 
+/// Poll an owned PE child without conflating a DWORD exit code with a
+/// waitpid sentinel. The WXE runtime caches the result for both handles.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn poll_windows_child(tid: u32, release: bool) -> Option<Option<u32>> {
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut()?;
+    let owner = sched.per_cpu[get_cpu_id()].current_tid?;
+    let child = sched.threads.iter_mut().find(|t| t.tid == tid && t.parent_tid == owner)?;
+    use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
+    if child.pd_shared || !matches!(child.abi, WindowsI386 | WindowsX86_64) {
+        return None;
+    }
+    if child.state == ThreadState::Terminated {
+        child.exit_code?;
+        return Some(Some(consume_exit_status(child)));
+    }
+    child.retain_exit_status = !release;
+    if release {
+        child.parent_tid = 0;
+    }
+    Some(None)
+}
+
 /// Mark the current thread Blocked with a wake deadline, but do NOT
 /// invoke the scheduler. The caller must call [`schedule`] afterwards,
 /// after dropping any subsystem locks.

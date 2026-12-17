@@ -123,7 +123,7 @@ fn status(config: &WxeConfig) {
     );
     println!("  comspec: {}", config.comspec);
     println!("  spawn-syscall: SYS_WXE_SPAWN");
-    println!("  loader: PE32+ console and GUI, System32 and application DLLs");
+    println!("  loader: PE32+ amd64 and experimental PE32 i386, console and GUI");
     println!(
         "  routes: {} NT services, {} DLL routes, {} UI routes, {} libanyui bindings",
         crate::rootfs::nt_service_count(),
@@ -360,7 +360,7 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
     };
     if !pe.launchable_tier0() {
         log_error!(
-            "wxe run: unsupported {} {} {}. Requires a PE32+ amd64 console or GUI executable.",
+            "wxe run: unsupported {} {} {}. Requires a PE32+ amd64 or PE32 i386 console or GUI executable.",
             pe.format_name(),
             pe.machine_name(),
             if pe.is_dll { "DLL" } else { pe.subsystem_name() }
@@ -602,7 +602,7 @@ fn shell_help() {
     println!("  path             show WXE executable search path");
     println!("  where <cmd>      locate an executable");
     println!("  inspect <exe>    inspect a PE32 or PE32+ image");
-    println!("  run <exe> [args] run a PE32+ console image");
+    println!("  run <exe> [args] run a PE32 or PE32+ program");
     println!("  exit             leave WXE shell");
 }
 

@@ -1,0 +1,59 @@
+; SPDX-License-Identifier: MIT
+; All transitions here stay at CPL 3. Only the normal WXE syscall enters
+; the kernel. Use 32-bit cdecl for the five arguments, zero extend DWORDs
+; to the WXE service registers, and preserve the Win32 nonvolatile registers.
+bits 32
+section .text
+global _wxe_call
+_wxe_call:
+    jmp 0x2b:long_mode
+global _wxe_call8
+_wxe_call8:
+    jmp 0x2b:long_mode8
+bits 64
+long_mode:
+    mov esp, esp
+    mov eax, [rsp + 4]
+    mov r10d, [rsp + 8]
+    mov edx, [rsp + 12]
+    mov r8d, [rsp + 16]
+    mov r9d, [rsp + 20]
+    syscall
+    jmp back
+
+; Place DWORD arguments 5..8 above the return slot and shadow space at
+; the same offsets used by x64 WXE stack_arg(). Do not read past argc.
+long_mode8:
+    mov esp, esp
+    mov eax, [rsp + 4]
+    mov r10d, [rsp + 8]
+    mov edx, [rsp + 12]
+    mov r8d, [rsp + 16]
+    mov r9d, [rsp + 20]
+    sub rsp, 72
+%assign i 0
+%rep 4
+    mov ecx, [rsp + 72 + 24 + 4*i]
+    mov [rsp + 40 + 8*i], rcx
+%assign i i+1
+%endrep
+    syscall
+    add rsp, 72
+back:
+    push 0x1b
+    lea rcx, [rel compat]
+    push rcx
+    o64 retf
+bits 32
+compat:
+    ret
+
+; Each deferred import has a distinct five-byte call site. The common
+; failure path can identify the DLL and symbol without guessing whether
+; the caller uses cdecl or stdcall. See loader/windows/pe32.rs.
+global _Wxe32Missing
+extern _missing_import
+_Wxe32Missing:
+%rep 4096
+    call _missing_import
+%endrep

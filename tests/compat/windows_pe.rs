@@ -33,7 +33,7 @@ fn header(wide: bool) -> Vec<u8> {
 }
 
 #[test]
-fn pe32_is_inspectable_and_only_amd64_executables_are_candidates() {
+fn paired_i386_and_amd64_executables_are_candidates() {
     for wide in [false, true] {
         let mut image = header(wide);
         let info = pe::inspect(&image).unwrap();
@@ -48,7 +48,7 @@ fn pe32_is_inspectable_and_only_amd64_executables_are_candidates() {
         assert_eq!((info.import_rva, info.import_size), (1, 2));
         assert_eq!((info.reloc_rva, info.reloc_size), (5, 10));
         assert_eq!((info.tls_rva, info.tls_size), (9, 18));
-        assert_eq!(info.launchable_tier0(), wide);
+        assert!(info.launchable_tier0());
         let label = if wide {
             "PE32+ image\n  machine: amd64"
         } else {
@@ -58,6 +58,9 @@ fn pe32_is_inspectable_and_only_amd64_executables_are_candidates() {
         image[PE + 23] = 0x20;
         assert!(!pe::inspect(&image).unwrap().launchable_tier0());
         image[PE + 23] = 0;
+        let wrong: u16 = if wide { 0x14c } else { 0x8664 };
+        image[PE + 4..PE + 6].copy_from_slice(&wrong.to_le_bytes());
+        assert!(!pe::inspect(&image).unwrap().launchable_tier0());
         image[PE + 4..PE + 6].copy_from_slice(&0xaa64u16.to_le_bytes());
         assert!(!pe::inspect(&image).unwrap().launchable_tier0());
     }

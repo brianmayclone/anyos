@@ -55,8 +55,11 @@ impl PeInfo {
     }
 
     pub fn launchable_tier0(&self) -> bool {
-        self.machine == IMAGE_FILE_MACHINE_AMD64
-            && self.optional_magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC
+        matches!(
+            (self.machine, self.optional_magic),
+            (IMAGE_FILE_MACHINE_AMD64, IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+                | (0x14c, IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+        )
             && !self.is_dll
             && matches!(self.subsystem, 2 | 3)
     }

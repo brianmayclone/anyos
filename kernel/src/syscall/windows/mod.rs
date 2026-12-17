@@ -285,6 +285,25 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
         WXE_PRIV_CREATE_FILE_A => return wxe_create_file(regs, a1, a2, false),
         WXE_PRIV_CREATE_FILE_W => return wxe_create_file(regs, a1, a2, true),
+        #[cfg(target_arch = "x86_64")]
+        0x029e => {
+            let Some((kernel, user)) = crate::task::scheduler::current_cpu_times() else {
+                return 0;
+            };
+            let hz = crate::arch::hal::timer_frequency_hz().max(1);
+            return (write_user_u64(a1, kernel * WINDOWS_TICK_HZ / hz)
+                && write_user_u64(a2, user * WINDOWS_TICK_HZ / hz)) as u64;
+        }
+        #[cfg(target_arch = "x86_64")]
+        0x029f => return spawn_child(a1, a2, a3 != 0),
+        #[cfg(target_arch = "x86_64")]
+        0x02a0 => {
+            return match crate::task::scheduler::poll_windows_child(a1 as u32, a3 != 0) {
+                Some(Some(code)) if a3 != 0 || write_user_u32(a2, code) => 1,
+                Some(None) => 2,
+                _ => 0,
+            };
+        }
         0x0296 => {
             let ms = crate::time::wall_clock_unix_ms();
             let mut timeb = [0u8; 16]; // _timeb64 in UTC, no daylight adjustment
@@ -1392,6 +1411,36 @@ pub(crate) fn normalize_module_name(name: &str) -> String {
         | "api-ms-win-crt-filesystem-l1-1-0.dll"
         | "api-ms-win-crt-stdio-l1-1-0.dll" => String::from("ucrtbase.dll"),
         _ => out,
+    }
+}
+
+/// Create a new WXE address space. The regular Windows loader enforces
+/// file access, PE validation, identity and capabilities for the child.
+#[cfg(target_arch = "x86_64")]
+fn spawn_child(image: u64, tail: u64, wide: bool) -> u64 {
+    use crate::task::{loader, scheduler};
+    let Some(path) = read_wxe_string(image, wide).and_then(|s| dos_path_to_native(&s)) else {
+        return 0;
+    };
+    let args = if tail == 0 {
+        String::new()
+    } else if let Some(s) = read_wxe_string(tail, wide) {
+        s
+    } else {
+        return 0;
+    };
+    let name = path.rsplit('/').next().unwrap_or("windows");
+    let stdio = loader::SpawnStdio {
+        stdout_pipe: scheduler::current_thread_stdout_pipe(),
+        stdin_pipe: scheduler::current_thread_stdin_pipe(),
+        pty_id: scheduler::current_thread_pty_id(),
+    };
+    match loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio) {
+        Ok(tid) => tid as u64,
+        Err(e) => {
+            crate::serial_verbose_println!("wxe: child image rejected ({})", e);
+            0
+        }
     }
 }
 

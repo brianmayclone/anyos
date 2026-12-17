@@ -1,0 +1,941 @@
+// SPDX-License-Identifier: MIT
+// Bootstrap for x86 applications running directly in IA-32e compatibility mode.
+#include "runtime.h"
+extern void Wxe32Missing(void);
+static u32 image(void) { return DWORD(DWORD(teb() + 0x30) + 8); }
+
+void WIN(SetLastError, 4) SetLastError(u32 e) { DWORD(teb() + 0x34) = e; }
+u32 WIN(GetLastError, 0) GetLastError(void) { return DWORD(teb() + 0x34); }
+u32 WIN(GetCurrentThreadId, 0) GetCurrentThreadId(void) { return DWORD(teb() + 0x24); }
+u32 WIN(GetCurrentProcessId, 0) GetCurrentProcessId(void) { return DWORD(teb() + 0x20); }
+u32 WIN(GetCurrentProcess, 0) GetCurrentProcess(void) { return UINT32_MAX; }
+u32 WIN(GetCurrentThread, 0) GetCurrentThread(void) { return UINT32_MAX - 1; }
+u8 *WIN(GetCommandLineA, 0) GetCommandLineA(void) { return PTR(teb() + 0x3000); }
+u16 *WIN(GetCommandLineW, 0) GetCommandLineW(void) { return PTR(teb() + 0x3800); }
+u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
+    return wxe_call(0x227, mod, U(out), n, 0);
+}
+u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
+    return wxe_call(0x223, mod, U(out), n, 0);
+}
+u32 WIN(GetStdHandle, 4) GetStdHandle(int id) {
+    if (id >= -12 && id <= -10)
+        return DWORD(teb() + 0x2018 + (-10 - id) * 4);
+    SetLastError(87);
+    return UINT32_MAX;
+}
+int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *written, void *reserved) {
+    if (reserved) {
+        SetLastError(87);
+        return 0;
+    }
+    return wxe_call(0x212, fd, U(s), n, U(written));
+}
+int WIN(WriteFile, 20) WriteFile(u32 fd, const void *s, u32 n, u32 *written, void *overlap) {
+    if (overlap || fd > 2) {
+        SetLastError(50);
+        return 0;
+    }
+    return WriteConsoleA(fd, s, n, written, NULL);
+}
+static void print(const char *s) {
+    u32 n = 0;
+    while (s[n] && n < 1024)
+        n++;
+    WriteConsoleA(2, s, n, NULL, NULL);
+}
+__declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
+    wxe_call(1, 0, code, 0, 0);
+    __builtin_trap();
+}
+__declspec(noreturn) void missing_import(void) {
+    u32 index = (U(__builtin_return_address(0)) - U(Wxe32Missing)) / 5 - 1;
+    if (index < 4096) {
+        u32 slot = teb() + 0x10000 + index * 8;
+        char text[576];
+        const char *parts[] = {"WXE32: missing ", PTR(DWORD(slot)), "!",
+                               DWORD(slot + 4) ? PTR(DWORD(slot + 4)) : "<ordinal>", "\n"};
+        unsigned pos = 0;
+        for (unsigned i = 0; i < 5; i++)
+            for (const char *s = parts[i]; *s && pos < sizeof text - 1; ++s)
+                text[pos++] = *s;
+        text[pos] = 0;
+        print(text);
+    }
+    ExitProcess(127);
+}
+void WIN(OutputDebugStringA, 4) OutputDebugStringA(const char *s) {
+    if (s)
+        print(s);
+}
+int WIN(QueryPerformanceCounter, 4) QueryPerformanceCounter(int64_t *t) {
+    return t && wxe_call(8, U(t), 0, 0, 0) == 0;
+}
+int WIN(QueryPerformanceFrequency, 4) QueryPerformanceFrequency(int64_t *f) {
+    int64_t now;
+    return f && wxe_call(8, U(&now), U(f), 0, 0) == 0;
+}
+void WIN(GetSystemTimeAsFileTime, 4) GetSystemTimeAsFileTime(int64_t *t) { wxe_call(7, U(t), 0, 0, 0); }
+void WIN(Sleep, 4) Sleep(u32 ms) {
+    int64_t interval = -(int64_t)ms * 10000;
+    wxe_call(6, 0, U(&interval), 0, 0);
+}
+int WIN(IsDebuggerPresent, 0) IsDebuggerPresent(void) { return *(u8 *)PTR(DWORD(teb() + 0x30) + 2); }
+int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
+    if (handle != UINT32_MAX || !out) {
+        SetLastError(handle != UINT32_MAX ? 6 : 87);
+        return 0;
+    }
+    *out = 1;
+    return 1;
+}
+CRT void *malloc(size_t n) { return PTR(wxe_call(0x200, n, 0, 0, 0)); }
+CRT void free(void *p) { wxe_call(0x201, U(p), 0, 0, 0); }
+CRT void *calloc(size_t n, size_t width) {
+    if (width && n > UINT32_MAX / width)
+        return NULL;
+    return malloc(n * width);
+}
+CRT void *realloc(void *p, size_t n) { return PTR(wxe_call(0x202, U(p), n, 0, 0)); }
+CRT size_t _msize(void *p) { return wxe_call(0x203, U(p), 0, 0, 0); }
+u32 WIN(GetProcessHeap, 0) GetProcessHeap(void) { return DWORD(DWORD(teb() + 0x30) + 0x18); }
+void *WIN(HeapAlloc, 12) HeapAlloc(u32 heap, u32 flags, u32 n) {
+    if (heap != GetProcessHeap() || (flags & ~9u)) {
+        SetLastError(87);
+        return NULL;
+    }
+    return malloc(n);
+}
+int WIN(HeapFree, 12) HeapFree(u32 heap, u32 flags, void *p) {
+    if (heap != GetProcessHeap() || (flags & ~1u)) {
+        SetLastError(87);
+        return 0;
+    }
+    free(p);
+    return 1;
+}
+
+__declspec(noreturn) void Wxe32Entry(void) {
+    Callback *list = PTR(teb() + 0x9000);
+    for (unsigned i = 0; i < 64 && list[i]; i++)
+        list[i](PTR(image()), 1, NULL);
+    int(__cdecl * start)(void) = PTR(DWORD(teb() + 0x800));
+    ExitProcess(start());
+}
+
+int WIN(IsProcessorFeaturePresent, 4) IsProcessorFeaturePresent(u32 id) {
+    u32 a, b, c, d;
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
+    switch (id) {
+    case 2:
+        return (d >> 8) & 1; // CMPXCHG8B
+    case 3:
+        return (d >> 23) & 1; // MMX
+    case 6:
+        return (d >> 25) & 1; // SSE
+    case 8:
+        return (d >> 4) & 1; // TSC
+    case 9:
+        return 1; // PAE is required by long mode
+    case 10:
+        return (d >> 26) & 1; // SSE2
+    case 13:
+        return c & 1; // SSE3
+    case 17:
+        return (c >> 27) & 1; // OSXSAVE
+    case 28:
+        return (c >> 30) & 1; // RDRAND
+    case 36:
+        return (c >> 9) & 1; // SSSE3
+    case 37:
+        return (c >> 19) & 1; // SSE4.1
+    case 38:
+        return (c >> 20) & 1; // SSE4.2
+    default:
+        return 0;
+    }
+}
+void WIN(InitializeSListHead, 4) InitializeSListHead(uint64_t *head) { *head = 0; }
+static void startup_info(u32 *out) {
+    for (unsigned i = 0; i < 17; i++)
+        out[i] = 0;
+    out[0] = 68;
+    out[11] = 0x100;
+    for (int i = 0; i < 3; i++)
+        out[14 + i] = GetStdHandle(-10 - i);
+}
+void WIN(GetStartupInfoW, 4) GetStartupInfoW(u32 *out) { startup_info(out); }
+void WIN(GetStartupInfoA, 4) GetStartupInfoA(u32 *out) { startup_info(out); }
+static u32 cookie;
+u32 WIN(EncodePointer, 4) EncodePointer(u32 p) {
+    if (!cookie) {
+        uint64_t counter = 0;
+        wxe_call(8, U(&counter), 0, 0, 0);
+        cookie = ((u32)counter ^ image() ^ GetCurrentProcessId()) | 1;
+    }
+    return p ^ cookie;
+}
+u32 WIN(DecodePointer, 4) DecodePointer(u32 p) { return EncodePointer(p); }
+
+// All supported PE32 processes currently have one thread and one fiber.
+typedef void(__stdcall *Cleanup)(void *);
+static struct {
+    int used;
+    Cleanup cleanup;
+    void *value;
+} fls[128];
+u32 WIN(FlsAlloc, 4) FlsAlloc(Cleanup cb) {
+    for (u32 i = 1; i < 128; i++)
+        if (!fls[i].used) {
+            fls[i].used = 1;
+            fls[i].cleanup = cb;
+            fls[i].value = NULL;
+            return i;
+        }
+    SetLastError(8);
+    return UINT32_MAX;
+}
+int WIN(FlsSetValue, 8) FlsSetValue(u32 index, void *v) {
+    if (index >= 128 || !fls[index].used) {
+        SetLastError(87);
+        return 0;
+    }
+    fls[index].value = v;
+    return 1;
+}
+void *WIN(FlsGetValue, 4) FlsGetValue(u32 index) {
+    if (index >= 128 || !fls[index].used) {
+        SetLastError(87);
+        return NULL;
+    }
+    SetLastError(0);
+    return fls[index].value;
+}
+int WIN(FlsFree, 4) FlsFree(u32 index) {
+    if (index >= 128 || !fls[index].used) {
+        SetLastError(87);
+        return 0;
+    }
+    void *value = fls[index].value;
+    Cleanup cleanup = fls[index].cleanup;
+    fls[index].used = 0;
+    if (value && cleanup)
+        cleanup(value);
+    return 1;
+}
+
+typedef void(__cdecl *Init)(void);
+typedef int(__cdecl *Check)(void);
+typedef struct {
+    Init *begin, *end, *limit;
+} ExitTable;
+static ExitTable process_exit;
+static Callback tls_exit;
+static int app_type, file_mode, new_mode, commit_mode, crt_errno;
+CRT int *_errno(void) { return &crt_errno; }
+CRT void _set_app_type(int type) { app_type = type; }
+CRT int _query_app_type(void) { return app_type; }
+CRT int _set_fmode(int mode) {
+    if (mode != 0x4000 && mode != 0x8000 && mode != 0x10000)
+        return crt_errno = 22;
+    file_mode = mode;
+    return 0;
+}
+CRT int *__p__fmode(void) { return &file_mode; }
+CRT int *__p__commode(void) { return &commit_mode; }
+CRT int _set_new_mode(int mode) {
+    int previous = new_mode;
+    if (mode != 0 && mode != 1) {
+        crt_errno = 22;
+        return -1;
+    }
+    new_mode = mode;
+    return previous;
+}
+CRT void _initterm(Init *start, Init *end) {
+    for (; start < end; start++)
+        if (*start)
+            (*start)();
+}
+CRT int _initterm_e(Check *start, Check *end) {
+    for (; start < end; start++)
+        if (*start) {
+            int status = (*start)();
+            if (status)
+                return status;
+        }
+    return 0;
+}
+CRT int _initialize_onexit_table(ExitTable *t) {
+    if (!t)
+        return -1;
+    t->begin = t->end = t->limit = NULL;
+    return 0;
+}
+CRT int _register_onexit_function(ExitTable *t, Init function) {
+    if (!t || !function)
+        return -1;
+    if (t->end == t->limit) {
+        u32 n = t->begin ? (u32)(t->end - t->begin) : 0;
+        if (n > 65536)
+            return -1;
+        Init *items = realloc(t->begin, (n + 16) * sizeof(Init));
+        if (!items)
+            return -1;
+        t->begin = items;
+        t->end = items + n;
+        t->limit = t->end + 16;
+    }
+    *t->end++ = function;
+    return 0;
+}
+CRT int _execute_onexit_table(ExitTable *t) {
+    if (!t)
+        return -1;
+    while (t->begin != t->end)
+        (*--t->end)();
+    free(t->begin);
+    return _initialize_onexit_table(t);
+}
+CRT int _crt_atexit(Init fn) { return _register_onexit_function(&process_exit, fn); }
+CRT void _register_thread_local_exe_atexit_callback(Callback cb) { tls_exit = cb; }
+CRT void _cexit(void) {
+    if (tls_exit) {
+        Callback cb = tls_exit;
+        tls_exit = NULL;
+        cb(NULL, 0, NULL);
+    }
+    _execute_onexit_table(&process_exit);
+}
+CRT __declspec(noreturn) void exit(int code) {
+    _cexit();
+    ExitProcess(code);
+}
+CRT __declspec(noreturn) void _exit(int code) { ExitProcess(code); }
+CRT __declspec(noreturn) void abort(void) {
+    print("WXE32: abort\n");
+    ExitProcess(3);
+}
+
+typedef struct {
+    u32 debug;
+    int lock, depth;
+    u32 owner, sem, spin;
+} CS;
+int WIN(InitializeCriticalSectionEx, 12) InitializeCriticalSectionEx(CS *c, u32 spin, u32 flags) {
+    if (!c || (flags & ~0x01000000u)) {
+        SetLastError(87);
+        return 0;
+    }
+    c->debug = 0;
+    c->lock = -1;
+    c->depth = 0;
+    c->owner = c->sem = 0;
+    c->spin = spin;
+    return 1;
+}
+void WIN(InitializeCriticalSection, 4) InitializeCriticalSection(CS *c) {
+    InitializeCriticalSectionEx(c, 0, 0);
+}
+int WIN(InitializeCriticalSectionAndSpinCount, 8) InitializeCriticalSectionAndSpinCount(CS *c, u32 spin) {
+    return InitializeCriticalSectionEx(c, spin, 0);
+}
+int WIN(TryEnterCriticalSection, 4) TryEnterCriticalSection(CS *c) {
+    u32 me = GetCurrentThreadId(), expected = 0;
+    if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) != me &&
+        !__atomic_compare_exchange_n(&c->owner, &expected, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return 0;
+    c->lock++;
+    c->depth++;
+    return 1;
+}
+void WIN(EnterCriticalSection, 4) EnterCriticalSection(CS *c) {
+    while (!TryEnterCriticalSection(c))
+        Sleep(1);
+}
+void WIN(LeaveCriticalSection, 4) LeaveCriticalSection(CS *c) {
+    if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) != GetCurrentThreadId()) {
+        SetLastError(288);
+        return;
+    }
+    c->lock--;
+    if (!--c->depth)
+        __atomic_store_n(&c->owner, 0, __ATOMIC_RELEASE);
+}
+void WIN(DeleteCriticalSection, 4) DeleteCriticalSection(CS *c) {
+    if (c->owner) {
+        SetLastError(170);
+        return;
+    }
+    c->debug = c->sem = c->spin = 0;
+    c->lock = 0;
+}
+u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {
+    u32 wide[12];
+    if (!out || bytes < 28) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!wxe_call(0x228, U(p), U(wide), sizeof wide, 0)) {
+        SetLastError(487);
+        return 0;
+    }
+    out[0] = wide[0];
+    out[1] = wide[2];
+    out[2] = wide[4];
+    out[3] = wide[6];
+    out[4] = wide[8];
+    out[5] = wide[9];
+    out[6] = wide[10];
+    return 28;
+}
+
+extern const u8 __ImageBase;
+static int equals(const char *a, const char *b) {
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+static u32 module(const void *raw, int wide) {
+    if (!raw)
+        return image();
+    char name[256];
+    u32 i = 0;
+    for (; i < sizeof name - 1; i++) {
+        unsigned ch = wide ? ((const u16 *)raw)[i] : ((const u8 *)raw)[i];
+        if (!ch)
+            break;
+        if (ch > 127) {
+            SetLastError(126);
+            return 0;
+        }
+        name[i] = (char)(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
+    }
+    name[i] = 0;
+    // The core API set is provided by the single in-process PE32 runtime.
+    if (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
+        equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") ||
+        equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))
+        return U(&__ImageBase);
+    u32 base = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
+    if (!base)
+        SetLastError(126);
+    return base;
+}
+u32 WIN(GetModuleHandleA, 4) GetModuleHandleA(const char *s) { return module(s, 0); }
+u32 WIN(GetModuleHandleW, 4) GetModuleHandleW(const u16 *s) { return module(s, 1); }
+static u32 load(const void *s, int wide, u32 file, u32 flags) {
+    if (!s || file || (flags & ~0x1f00u)) {
+        SetLastError(87);
+        return 0;
+    }
+    return module(s, wide);
+}
+u32 WIN(LoadLibraryExW, 12) LoadLibraryExW(const u16 *s, u32 file, u32 flags) {
+    return load(s, 1, file, flags);
+}
+u32 WIN(LoadLibraryExA, 12) LoadLibraryExA(const char *s, u32 file, u32 flags) {
+    return load(s, 0, file, flags);
+}
+u32 WIN(LoadLibraryW, 4) LoadLibraryW(const u16 *s) { return load(s, 1, 0, 0); }
+u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); }
+int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
+    // Implicit dependencies stay loaded for the life of the process.
+    if (base == U(&__ImageBase))
+        return 1;
+    SetLastError(6);
+    return 0;
+}
+void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
+    if (base != U(&__ImageBase) && base != image()) {
+        SetLastError(6);
+        return NULL;
+    }
+    u32 header = base + DWORD(base + 0x3c);
+    u32 rva = DWORD(header + 24 + 96), size = DWORD(header + 24 + 100);
+    if (rva && size >= 40) {
+        u32 *dir = PTR(base + rva);
+        u32 *functions = PTR(base + dir[7]), *labels = PTR(base + dir[8]);
+        u16 *ordinals = PTR(base + dir[9]);
+        u32 idx = UINT32_MAX;
+        if (U(name) <= 65535)
+            idx = U(name) - dir[4];
+        else
+            for (u32 i = 0; i < dir[6]; i++)
+                if (equals(PTR(base + labels[i]), name)) {
+                    idx = ordinals[i];
+                    break;
+                }
+        if (idx < dir[5] && functions[idx] && functions[idx] - rva >= size)
+            return PTR(base + functions[idx]);
+    }
+    // A failed optional lookup is not fatal. Keep it separate from
+    // calls through unresolved imports, which cannot safely return.
+    if (U(name) > 65535) {
+        char msg[160] = "WXE32: unresolved ";
+        unsigned pos = sizeof("WXE32: unresolved ") - 1;
+        while (*name && pos < sizeof(msg) - 2) {
+            unsigned char ch = *name++;
+            msg[pos++] = ch >= 33 && ch < 127 ? ch : '?';
+        }
+        msg[pos++] = '\n';
+        msg[pos] = 0;
+        print(msg);
+    }
+    SetLastError(127);
+    return NULL;
+}
+
+// Dynamic TLS slots are separate from the loader's static TLS vector.
+// Store the first 64 slots at TEB.TlsSlots for code that reads them directly.
+static uint64_t tls_used;
+u32 WIN(TlsAlloc, 0) TlsAlloc(void) {
+    for (u32 slot = 0; slot < 64; ++slot) {
+        uint64_t bit = UINT64_C(1) << slot;
+        if (!(tls_used & bit)) {
+            tls_used |= bit;
+            DWORD(teb() + 0xe10 + 4 * slot) = 0;
+            return slot;
+        }
+    }
+    SetLastError(8);
+    return UINT32_MAX;
+}
+static int tls_valid(u32 slot) {
+    if (slot < 64 && (tls_used & (UINT64_C(1) << slot)))
+        return 1;
+    SetLastError(87);
+    return 0;
+}
+int WIN(TlsFree, 4) TlsFree(u32 slot) {
+    if (!tls_valid(slot))
+        return 0;
+    tls_used &= ~(UINT64_C(1) << slot);
+    DWORD(teb() + 0xe10 + 4 * slot) = 0;
+    return 1;
+}
+void *WIN(TlsGetValue, 4) TlsGetValue(u32 slot) {
+    if (!tls_valid(slot))
+        return NULL;
+    SetLastError(0);
+    return PTR(DWORD(teb() + 0xe10 + 4 * slot));
+}
+int WIN(TlsSetValue, 8) TlsSetValue(u32 slot, void *v) {
+    if (!tls_valid(slot))
+        return 0;
+    DWORD(teb() + 0xe10 + 4 * slot) = U(v);
+    return 1;
+}
+
+// The loader splits the command line once and constructs both sets of
+// null-terminated vectors. Keep the CRT's mutable view separate.
+static int argc;
+static char **argv, **envp;
+static u16 **wargv, **wenvp;
+CRT int *__p___argc(void) { return &argc; }
+CRT char ***__p___argv(void) { return &argv; }
+CRT u16 ***__p___wargv(void) { return &wargv; }
+CRT char ***__p__environ(void) { return &envp; }
+CRT u16 ***__p__wenviron(void) { return &wenvp; }
+static int configure_argv(int mode, int wide) {
+    if (!mode)
+        return 0;
+    if (mode != 1)
+        return crt_errno = mode == 2 ? 40 : 22;
+    argc = DWORD(teb() + 0xb000);
+    if (wide)
+        wargv = PTR(DWORD(teb() + 0xb008));
+    else
+        argv = PTR(DWORD(teb() + 0xb004));
+    return 0;
+}
+CRT int _configure_narrow_argv(int mode) { return configure_argv(mode, 0); }
+CRT int _configure_wide_argv(int mode) { return configure_argv(mode, 1); }
+CRT char **_get_initial_narrow_environment(void) { return PTR(DWORD(teb() + 0xb00c)); }
+CRT u16 **_get_initial_wide_environment(void) { return PTR(DWORD(teb() + 0xb010)); }
+CRT int _initialize_narrow_environment(void) {
+    envp = _get_initial_narrow_environment();
+    return 0;
+}
+CRT int _initialize_wide_environment(void) {
+    wenvp = _get_initial_wide_environment();
+    return 0;
+}
+u32 WIN(GetFileType, 4) GetFileType(u32 handle) {
+    u32 kind = wxe_call(0x290, handle, 0, 0, 0);
+    if (!kind)
+        SetLastError(6);
+    return kind;
+}
+static int locale_mode = 2;
+CRT int _configthreadlocale(int mode) {
+    int old = locale_mode;
+    if (mode < 0 || mode > 2) {
+        crt_errno = 22;
+        return -1;
+    }
+    if (mode)
+        locale_mode = mode;
+    return old;
+}
+typedef int(__cdecl *MathHandler)(void *);
+static MathHandler math_handler;
+CRT void __setusermatherr(MathHandler handler) { math_handler = handler; }
+CRT int _matherr(void *exception) { return math_handler ? math_handler(exception) : 0; }
+typedef int(__stdcall *Filter)(void *);
+static Filter unhandled;
+Filter WIN(SetUnhandledExceptionFilter, 4) SetUnhandledExceptionFilter(Filter next) {
+    Filter old = unhandled;
+    unhandled = next;
+    return old;
+}
+int WIN(UnhandledExceptionFilter, 4) UnhandledExceptionFilter(void *info) {
+    return unhandled ? unhandled(info) : 1;
+}
+
+// Translate the MS CRT mask to the independent x87 control word and MXCSR.
+// _controlfp_s leaves the denormal-operand exception mask alone.
+CRT int _controlfp_s(u32 *out, u32 value, u32 mask) {
+    static const u32 em[6] = {0x10, 0x80000, 8, 4, 2, 1};
+    static const u32 pc[4] = {0x20000, 0x30000, 0x10000, 0};
+    u16 cw;
+    u32 mx;
+    __asm__ volatile("fnstcw %0" : "=m"(cw));
+    __asm__ volatile("stmxcsr %0" : "=m"(mx));
+    if ((mask & value & ~0x030f031fu) || (mask & value & 0x30000) == 0x30000)
+        return crt_errno = 22;
+    for (unsigned i = 0; i < 6; i++)
+        if (i != 1 && (mask & em[i])) {
+            unsigned bit = (value & em[i]) != 0;
+            cw = (cw & ~(1u << i)) | (bit << i);
+            mx = (mx & ~(128u << i)) | ((bit << 7) << i);
+        }
+    if (mask & 0x300) {
+        cw = (cw & ~0xc00) | ((value & 0x300) << 2);
+        mx = (mx & ~0x6000) | ((value & 0x300) << 5);
+    }
+    if (mask & 0x40000)
+        cw = (cw & ~0x1000) | ((value & 0x40000) >> 6);
+    if (mask & 0x30000) {
+        for (unsigned i = 0; i < 4; i++)
+            if ((value & 0x30000) == pc[i])
+                cw = (cw & ~0x300) | (i << 8);
+    }
+    if (mask & 0x3000000) {
+        unsigned dn = (value >> 24) & 3;
+        mx = (mx & ~0x8040u) | ((dn == 1 || dn == 2) ? 0x8000 : 0) | ((dn == 1 || dn == 3) ? 64 : 0);
+    }
+    if (mask) {
+        __asm__ volatile("fldcw %0" : : "m"(cw));
+        __asm__ volatile("ldmxcsr %0" : : "m"(mx));
+    }
+    if (out) {
+        u32 flags = pc[(cw >> 8) & 3] | ((cw >> 2) & 0x300) | ((cw & 0x1000) << 6);
+        for (unsigned i = 0; i < 6; i++)
+            if (cw & (1 << i))
+                flags |= em[i];
+        if (((cw ^ (mx >> 7)) & 63) || (((cw >> 10) ^ (mx >> 13)) & 3))
+            flags |= 0x80000000u;
+        if (mx & 0x8000)
+            flags |= (mx & 64) ? 0x1000000 : 0x2000000;
+        else if (mx & 64)
+            flags |= 0x3000000;
+        *out = flags;
+    }
+    return 0;
+}
+
+// Give the caller an independent snapshot, including the final empty string.
+static void *copy_environment(u32 offset, unsigned width) {
+    u8 *src = PTR(teb() + offset);
+    int last_empty = 0;
+    for (unsigned n = width; n <= 4096; n += width) {
+        if (src[n - width] || (width == 2 && src[n - 1])) {
+            last_empty = 0;
+            continue;
+        }
+        if (!last_empty) {
+            last_empty = 1;
+            continue;
+        }
+        u8 *copy = malloc(n);
+        if (!copy) {
+            SetLastError(8);
+            return NULL;
+        }
+        for (unsigned i = 0; i < n; ++i)
+            copy[i] = src[i];
+        return copy;
+    }
+    SetLastError(13);
+    return NULL;
+}
+u16 *WIN(GetEnvironmentStringsW, 0) GetEnvironmentStringsW(void) { return copy_environment(0x6000, 2); }
+char *WIN(GetEnvironmentStrings, 0) GetEnvironmentStrings(void) { return copy_environment(0x5000, 1); }
+int WIN(FreeEnvironmentStringsW, 4) FreeEnvironmentStringsW(u16 *block) {
+    if (!block) {
+        SetLastError(87);
+        return 0;
+    }
+    free(block);
+    return 1;
+}
+int WIN(FreeEnvironmentStringsA, 4) FreeEnvironmentStringsA(char *block) {
+    return FreeEnvironmentStringsW((u16 *)block);
+}
+
+// This runtime currently supports only the initial thread of a PE32 image.
+static int times(u32 handle, u32 expected, uint64_t *created, uint64_t *ended, uint64_t *kernel,
+                 uint64_t *user) {
+    if (handle != expected) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!created || !ended || !kernel || !user) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!wxe_call(0x29e, U(kernel), U(user), 0, 0)) {
+        SetLastError(998);
+        return 0;
+    }
+    *created = *(uint64_t *)PTR(teb() + 0x808);
+    *ended = 0;
+    return 1;
+}
+int WIN(GetThreadTimes, 20) GetThreadTimes(u32 h, uint64_t *c, uint64_t *e, uint64_t *k, uint64_t *u) {
+    return times(h, GetCurrentThread(), c, e, k, u);
+}
+int WIN(GetProcessTimes, 20) GetProcessTimes(u32 h, uint64_t *c, uint64_t *e, uint64_t *k, uint64_t *u) {
+    return times(h, GetCurrentProcess(), c, e, k, u);
+}
+uint64_t WIN(GetTickCount64, 0) GetTickCount64(void) {
+    int64_t ticks;
+    return QueryPerformanceCounter(&ticks) ? ticks : 0;
+}
+u32 WIN(GetTickCount, 0) GetTickCount(void) { return (u32)GetTickCount64(); }
+
+// Unbuffered standard streams. UCRT clients request the addresses of the
+// three buffer fields and take their slow path while the count is zero.
+typedef struct {
+    char *ptr, *base;
+    int count;
+    u32 fd;
+    int error;
+    CS lock;
+} Stream;
+static Stream standard[3];
+CRT Stream *__acrt_iob_func(unsigned i) {
+    if (i >= 3) {
+        crt_errno = 22;
+        return NULL;
+    }
+    Stream *s = &standard[i];
+    if (!s->lock.lock && !s->lock.depth) {
+        s->fd = GetStdHandle(-10 - (int)i);
+        InitializeCriticalSection(&s->lock);
+    }
+    return s;
+}
+CRT int _get_stream_buffer_pointers(Stream *s, char ***base, char ***ptr, int **count) {
+    if (!s)
+        return crt_errno = 22;
+    if (base)
+        *base = &s->base;
+    if (ptr)
+        *ptr = &s->ptr;
+    if (count)
+        *count = &s->count;
+    return 0;
+}
+CRT void _lock_file(Stream *s) { EnterCriticalSection(&s->lock); }
+CRT void _unlock_file(Stream *s) { LeaveCriticalSection(&s->lock); }
+CRT int _fileno(Stream *s) { return s ? (int)s->fd : -1; }
+CRT int fflush(Stream *s) { return s && s->error ? -1 : 0; }
+CRT int ferror(Stream *s) { return s ? s->error : 1; }
+CRT size_t fwrite(const void *src, size_t width, size_t count, Stream *s) {
+    if (!width || !count)
+        return 0;
+    if (!src || !s || s == standard || count > UINT32_MAX / width) {
+        crt_errno = 22;
+        return 0;
+    }
+    u32 done = 0;
+    if (!WriteFile(s->fd, src, count * width, &done, NULL)) {
+        s->error = 1;
+        crt_errno = 5;
+        return 0;
+    }
+    return done / width;
+}
+CRT int fputc(int c, Stream *s) {
+    u8 ch = (u8)c;
+    return fwrite(&ch, 1, 1, s) == 1 ? ch : -1;
+}
+CRT int fputs(const char *text, Stream *s) {
+    unsigned n = 0;
+    while (text[n])
+        n++;
+    return fwrite(text, 1, n, s) == n ? 0 : -1;
+}
+
+static CS locale_lock;
+CRT void _lock_locales(void) {
+    if (!locale_lock.lock && !locale_lock.depth)
+        InitializeCriticalSection(&locale_lock);
+    EnterCriticalSection(&locale_lock);
+}
+CRT void _unlock_locales(void) { LeaveCriticalSection(&locale_lock); }
+
+u16 **WIN(CommandLineToArgvW, 8) CommandLineToArgvW(const u16 *line, int *count) {
+    if (!line || !count) {
+        SetLastError(87);
+        return NULL;
+    }
+    return PTR(wxe_call(0x233, U(line), U(count), 0, 0));
+}
+void *WIN(LocalFree, 4) LocalFree(void *p) {
+    free(p);
+    return NULL;
+}
+u32 WIN(ExpandEnvironmentStringsW, 12) ExpandEnvironmentStringsW(const u16 *src, u16 *dst, u32 count) {
+    return wxe_call(0x224, U(src), U(dst), count, 0);
+}
+
+u32 WIN(GetFileAttributesW, 4) GetFileAttributesW(const u16 *name) {
+    u32 attrs = wxe_call(0x108, U(name), 0, 0, 0);
+    if (attrs == UINT32_MAX)
+        SetLastError(2);
+    return attrs;
+}
+u32 WIN(GetFileAttributesA, 4) GetFileAttributesA(const char *name) {
+    u32 attrs = wxe_call(0x107, U(name), 0, 0, 0);
+    if (attrs == UINT32_MAX)
+        SetLastError(2);
+    return attrs;
+}
+CRT int _access(const char *path, int mode) {
+    if (!path || (mode & ~6)) {
+        crt_errno = 22;
+        return -1;
+    }
+    u32 attrs = GetFileAttributesA(path);
+    if (attrs == UINT32_MAX) {
+        crt_errno = 2;
+        return -1;
+    }
+    if ((mode & 2) && (attrs & 1) && !(attrs & 16)) {
+        crt_errno = 13;
+        return -1;
+    }
+    return 0;
+}
+u32 WIN(GetEnvironmentVariableW, 12) GetEnvironmentVariableW(const u16 *name, u16 *dst, u32 count) {
+    return wxe_call(0x221, U(name), U(dst), count, 0);
+}
+
+int WIN(MessageBoxW, 16) MessageBoxW(u32 owner, const u16 *text, const u16 *caption, u32 flags) {
+    return wxe_call(0x10c, owner, U(text), U(caption), flags);
+}
+int WIN(MessageBoxA, 16) MessageBoxA(u32 owner, const char *text, const char *caption, u32 flags) {
+    return wxe_call(0x10b, owner, U(text), U(caption), flags);
+}
+static void system_info(u32 *out, int native) {
+    u32 wide[12];
+    if (!out || !wxe_call(0x229, U(wide), 0, 0, 0))
+        return;
+    out[0] = native ? wide[0] : 0;
+    out[1] = wide[1];
+    out[2] = wide[2];
+    out[3] = 0x7ffeffff;
+    out[4] = wide[6];
+    out[5] = wide[8] > 32 ? 32 : wide[8];
+    out[6] = native ? wide[9] : 586;
+    out[7] = wide[10];
+    out[8] = wide[11];
+}
+void WIN(GetNativeSystemInfo, 4) GetNativeSystemInfo(u32 *out) { system_info(out, 1); }
+void WIN(GetSystemInfo, 4) GetSystemInfo(u32 *out) { system_info(out, 0); }
+static u32 system_dir(void *out, u32 cap, int wide) {
+    static const char name[] = "C:\\Windows\\SysWOW64";
+    if (cap < sizeof name)
+        return sizeof name;
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    for (u32 i = 0; i < sizeof name; i++) {
+        if (wide)
+            ((u16 *)out)[i] = name[i];
+        else
+            ((char *)out)[i] = name[i];
+    }
+    return sizeof name - 1;
+}
+u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1); }
+u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0); }
+
+// WXE's virtual drive does not maintain a second namespace of 8.3 aliases.
+// Check the backing object and return its existing name, including for
+// in-place calls. The size query includes the NUL, the copied count does not.
+static u32 short_path(const void *src, void *dst, u32 cap, int wide) {
+    if (!src || (!dst && cap)) {
+        SetLastError(87);
+        return 0;
+    }
+    if ((wide ? GetFileAttributesW(src) : GetFileAttributesA(src)) == UINT32_MAX)
+        return 0;
+    unsigned n = 0;
+    while (wide ? ((const u16 *)src)[n] : ((const u8 *)src)[n])
+        n++;
+    if (cap <= n)
+        return n + 1;
+    unsigned bytes = (n + 1) * (wide ? 2 : 1);
+    if (src != dst)
+        for (unsigned i = 0; i < bytes; i++)
+            ((u8 *)dst)[i] = ((const u8 *)src)[i];
+    return n;
+}
+u32 WIN(GetShortPathNameA, 12) GetShortPathNameA(const char *src, char *out, u32 cap) {
+    return short_path(src, out, cap, 0);
+}
+u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 cap) {
+    return short_path(src, out, cap, 1);
+}
+
+CRT void *memcpy(void *dst, const void *src, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        ((u8 *)dst)[i] = ((const u8 *)src)[i];
+    return dst;
+}
+CRT void *memmove(void *dst, const void *src, size_t count) {
+    if (U(dst) <= U(src) || U(dst) - U(src) >= count)
+        return memcpy(dst, src, count);
+    while (count) {
+        count--;
+        ((u8 *)dst)[count] = ((const u8 *)src)[count];
+    }
+    return dst;
+}
+CRT void *memset(void *dst, int value, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        ((u8 *)dst)[i] = (u8)value;
+    return dst;
+}
+CRT int memcmp(const void *a, const void *b, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        int diff = ((const u8 *)a)[i] - ((const u8 *)b)[i];
+        if (diff)
+            return diff;
+    }
+    return 0;
+}
+
+int WIN(SetWindowTextW, 8) SetWindowTextW(u32 win, const u16 *text) {
+    return wxe_call(0x120, win, U(text), 0, 0);
+}
+int WIN(SetWindowTextA, 8) SetWindowTextA(u32 win, const char *text) {
+    return wxe_call(0x121, win, U(text), 0, 0);
+}

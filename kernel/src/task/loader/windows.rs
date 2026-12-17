@@ -6,6 +6,8 @@ pub(crate) use args::split as split_command_line;
 
 #[cfg(target_arch = "x86_64")]
 mod tls;
+#[cfg(target_arch = "x86_64")]
+mod pe32;
 
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
@@ -73,6 +75,7 @@ const WXE_IMPORT_STUB_ADDR: u64 = WXE_PROCESS_BLOCK_BASE + WXE_PROCESS_BLOCK_SIZ
 
 #[derive(Clone, Copy)]
 struct PeImageInfo {
+    i386: bool,
     is_dll: bool,
     entry_rva: u32,
     image_base: u64,
@@ -177,14 +180,22 @@ fn load_and_run_with_args_x86_64(
         return Err("Program file is empty");
     }
 
-    let info = inspect_pe64(&data)?;
+    let info = inspect_pe(&data, true)?;
+    if info.is_dll {
+        return Err("wxe: DLL is not a process image");
+    }
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::memory::vma::init_process(pd_phys, mmap_start);
-    let result = match load_pe_image_into_pd(&data, pd_phys, &info, path, name, args) {
+    let loaded = if info.i386 {
+        pe32::load(data, pd_phys, info, path, args)
+    } else {
+        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args)
+    };
+    let result = match loaded {
         Ok(result) => result,
         Err(err) => {
             crate::syscall::windows::cleanup_process(pd_phys.as_u64());
@@ -208,16 +219,21 @@ fn load_and_run_with_args_x86_64(
 
     // CLIENT_ID belongs to the new process. Its initial thread is also
     // the process leader in anyOS. Publish both before it can enter user mode.
-    let id = (tid as u64).to_le_bytes();
-    copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x40, &id);
-    copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x48, &id);
-
-    crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
-    crate::task::scheduler::set_thread_user_info(tid, pd_phys, result.brk);
-    crate::task::scheduler::set_thread_abi(tid, crate::task::abi::AbiPersonality::WindowsX86_64);
-    // Windows x64 code reaches the TEB/PEB through GS (`gs:[0x30]`, `gs:[0x60]`),
-    // so the user GS base must point at the TEB for the whole process lifetime.
-    crate::task::scheduler::set_thread_windows_gs_base(tid, WXE_TEB_BASE);
+    use crate::task::{abi::AbiPersonality, scheduler};
+    scheduler::set_thread_mmap_next(tid, mmap_start);
+    scheduler::set_thread_user_info(tid, pd_phys, result.brk);
+    if info.i386 {
+        copy_to_user_pd(pd_phys, pe32::TEB + 0x20, &tid.to_le_bytes());
+        copy_to_user_pd(pd_phys, pe32::TEB + 0x24, &tid.to_le_bytes());
+        scheduler::set_thread_abi(tid, AbiPersonality::WindowsI386);
+        scheduler::set_thread_linux_fs_base(tid, pe32::TEB);
+    } else {
+        let id = (tid as u64).to_le_bytes();
+        copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x40, &id);
+        copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x48, &id);
+        scheduler::set_thread_abi(tid, AbiPersonality::WindowsX86_64);
+        scheduler::set_thread_windows_gs_base(tid, WXE_TEB_BASE);
+    }
     crate::task::scheduler::set_thread_cwd(tid, "/System/var/wxe/drive_c");
     if result.user_pages > 0 {
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);
@@ -250,9 +266,10 @@ fn load_and_run_with_args_x86_64(
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
 
     crate::serial_verbose_println!(
-        "wxe spawn: '{}' -> T{} (pe32+, {} pages, image={:#x}, entry={:#x})",
+        "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",
         path,
         tid,
+        if info.i386 { "pe32" } else { "pe32+" },
         result.user_pages,
         info.image_base,
         result.entry
@@ -881,6 +898,9 @@ fn map_pe_module_into_pd(
     // Two MSVC-built DLLs commonly have the same default ImageBase.
     // Check both committed pages and reserved, uncommitted ranges.
     if occupied(image_start, size) || reserve_image(pd_phys, image_start, size / PAGE_SIZE).is_err() {
+        if info.i386 {
+            return Err("wxe: PE32 address range occupied");
+        }
         if !info.dynamic_data && (info.reloc_rva == 0 || info.reloc_size == 0) {
             return Err("wxe: fixed DLL base is occupied");
         }
@@ -1568,6 +1588,10 @@ fn parse_decimal_u16(value: &str) -> Option<u16> {
 }
 
 fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
+    inspect_pe(data, false)
+}
+
+fn inspect_pe(data: &[u8], allow_i386: bool) -> Result<PeImageInfo, &'static str> {
     if data.len() < 0x40 {
         return Err("wxe: file too small for DOS header");
     }
@@ -1597,17 +1621,18 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
     {
         return Err("wxe: optional header out of bounds");
     }
-    if optional_size < 112 {
+    let i386 = machine == 0x14c && allow_i386;
+    let directory_offset = if i386 { 96 } else { 112 };
+    if optional_size < directory_offset {
         return Err("wxe: optional header too small");
     }
     if section_count as usize > MAX_PE_SECTIONS {
         return Err("wxe: too many PE sections");
     }
-    if machine != IMAGE_FILE_MACHINE_AMD64 {
-        return Err("wxe: expected AMD64 PE image");
-    }
-    if read_u16(data, opt)? != IMAGE_NT_OPTIONAL_HDR64_MAGIC {
-        return Err("wxe: expected PE32+ optional header");
+    if (!i386 && machine != IMAGE_FILE_MACHINE_AMD64)
+        || read_u16(data, opt)? != (if i386 { 0x10b } else { IMAGE_NT_OPTIONAL_HDR64_MAGIC })
+    {
+        return Err("wxe: PE machine and optional header mismatch");
     }
 
     let subsystem = read_u16(data, opt + 68)?;
@@ -1615,13 +1640,25 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
         return Err("wxe: expected Windows console or GUI subsystem");
     }
 
-    let image_base = read_u64(data, opt + 24)?;
+    let image_base = if i386 { read_u32(data, opt + 28)? as u64 } else { read_u64(data, opt + 24)? };
     let size_of_image = read_u32(data, opt + 56)?;
     let size_of_headers = read_u32(data, opt + 60)?;
-    validate_user_image_range(image_base, size_of_image as u64)?;
+    if i386 {
+        if image_base < 0x10000 || image_base % 65536 != 0 || size_of_image == 0
+            || size_of_image as u64 > MAX_PE_IMAGE_SIZE
+            || image_base + size_of_image as u64 > 1u64 << 32
+        {
+            return Err("wxe: invalid PE32 image range");
+        }
+    } else {
+        validate_user_image_range(image_base, size_of_image as u64)?;
+    }
 
-    let number_of_rva_and_sizes = read_u32(data, opt + 108)?;
-    let data_dirs = opt + 112;
+    let data_dirs = opt + directory_offset;
+    let number_of_rva_and_sizes = read_u32(data, data_dirs - 4)?;
+    if number_of_rva_and_sizes as usize > (optional_size - directory_offset) / 8 {
+        return Err("wxe: data directories exceed the optional header");
+    }
     let (export_rva, export_size) = read_data_dir(
         data,
         data_dirs,
@@ -1634,7 +1671,7 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
         number_of_rva_and_sizes,
         IMAGE_DIRECTORY_ENTRY_IMPORT,
     )?;
-    let (reloc_rva, reloc_size) = if number_of_rva_and_sizes > 5 && optional_size >= 112 + 6 * 8
+    let (reloc_rva, reloc_size) = if number_of_rva_and_sizes > 5 && optional_size >= directory_offset + 6 * 8
         && read_u16(data, coff + 18)? & 1 == 0
     {
         read_data_dir(data, data_dirs, number_of_rva_and_sizes, IMAGE_DIRECTORY_ENTRY_BASERELOC)?
@@ -1678,6 +1715,7 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
         }
     }
     Ok(PeImageInfo {
+        i386,
         is_dll: read_u16(data, coff + 18)? & 0x2000 != 0,
         entry_rva: read_u32(data, opt + 16)?,
         image_base,

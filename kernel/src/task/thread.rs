@@ -249,6 +249,9 @@ pub struct Thread {
     pub pty_id: u32,
     /// CPU ticks consumed by this thread (incremented each scheduler tick while running).
     pub cpu_ticks: u32,
+    /// CPU samples taken in kernel mode, a subset of cpu_ticks.
+    #[cfg(target_arch = "x86_64")]
+    pub kernel_ticks: u32,
     /// CPU time of normally exited Linux pthreads, accumulated by the leader.
     pub linux_retired_ticks: u64,
     /// Saved FPU/SSE/AVX register state (832 bytes, XSAVE format).
@@ -509,6 +512,8 @@ impl Thread {
             stdin_pipe: 0,
             pty_id: 0,
             cpu_ticks: 0,
+            #[cfg(target_arch = "x86_64")]
+            kernel_ticks: 0,
             linux_retired_ticks: 0,
             fpu_state: FxState::new_default(),
             pending_fork: None,

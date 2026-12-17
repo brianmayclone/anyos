@@ -82,7 +82,15 @@ def diagnose(guest, target):
     started = re.search(rb"wxe run: process \d+ exited with (\d+)", output)
     if started:
         status = int(started[1])
-        print(f"{target}  Windows exit {status}", flush=True)
+        missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
+        detail = f"  missing {missing[1].decode('ascii')}" if missing else ""
+        # GetProcAddress can legitimately fail for optional APIs. Report
+        # only the last miss and keep it distinct from a fatal import.
+        if status and not missing:
+            lookups = re.findall(rb"WXE32: unresolved ([a-zA-Z0-9._@-]{1,144})", output)
+            if lookups:
+                detail = f"  last unresolved lookup {lookups[-1].decode('ascii')}"
+        print(f"{target}  Windows exit {status}{detail}", flush=True)
         return status == 0
     check(re.search(rb"code=[1-9]\d* $", output), f"{target} missing PE result or launcher failure")
     if b"unsupported PE32 i386" in output:

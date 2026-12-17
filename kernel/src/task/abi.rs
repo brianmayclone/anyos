@@ -13,6 +13,8 @@ pub enum AbiPersonality {
     AnyOs,
     LinuxX86_64,
     WindowsX86_64,
+    /// i386 Windows application, using WXE services via an in-process 64-bit gate.
+    WindowsI386,
 }
 
 impl AbiPersonality {
@@ -21,6 +23,7 @@ impl AbiPersonality {
             AbiPersonality::AnyOs => 0,
             AbiPersonality::LinuxX86_64 => 1,
             AbiPersonality::WindowsX86_64 => 2,
+            AbiPersonality::WindowsI386 => 3,
         }
     }
 
@@ -31,6 +34,7 @@ impl AbiPersonality {
         match tag {
             1 => AbiPersonality::LinuxX86_64,
             2 => AbiPersonality::WindowsX86_64,
+            3 => AbiPersonality::WindowsI386,
             _ => AbiPersonality::AnyOs,
         }
     }

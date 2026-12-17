@@ -2207,6 +2207,12 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
 pub extern "C" fn irq_handler(frame: &InterruptFrame) {
     let irq = (frame.int_no - 32) as u8;
 
+    // Retain the interrupted privilege level through legacy IRQ dispatch,
+    // where the timer handler only receives the IRQ number.
+    if irq == 16 || (irq == 0 && !crate::arch::x86::apic::is_initialized()) {
+        crate::task::scheduler::record_timer_origin(frame.cs & 3 == 3);
+    }
+
     // LAPIC timer (IRQ 16): per-tick safety checks + debug tick-rate output.
     if irq == 16 {
         // Use current_cpu_id() for correctness — it maps the hardware LAPIC ID

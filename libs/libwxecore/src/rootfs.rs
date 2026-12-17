@@ -838,6 +838,10 @@ const BASE_DLLS: &[&str] = &[
 /// Starting a second program must leave installed DLLs alone. Check the
 /// complete generated set so an interrupted first installation can resume.
 pub fn runtime_ready(config: &WxeConfig) -> bool {
+    if !fs::read_to_vec(&join(&config.drive_c, "Windows/SysWOW64/wxe32.dll"))
+        .is_ok_and(|bytes| bytes.as_slice() == WXE32) {
+        return false;
+    }
     fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
         && crate::cmdroutes::cmd_dlls()
             .chain(BASE_DLLS.iter().copied())
@@ -866,6 +870,7 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
     for dir in [
         join(&config.drive_c, "Windows"),
         join(&config.drive_c, "Windows/System32"),
+        join(&config.drive_c, "Windows/SysWOW64"),
         join(&config.drive_c, "Windows/Temp"),
         join(&config.drive_c, "Users"),
         join(&config.drive_c, "Users/Default"),
@@ -937,8 +942,10 @@ pub fn expected_dlls() -> &'static [&'static str] {
     BASE_DLLS
 }
 
+const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
+
 pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
-    let mut ok = true;
+    let mut ok = fs::write_bytes(&join(&config.drive_c, "Windows/SysWOW64/wxe32.dll"), WXE32).is_ok();
     let mut seed = 1u32;
 
     // DLLs cmd.exe imports from: each export carries real implementation code

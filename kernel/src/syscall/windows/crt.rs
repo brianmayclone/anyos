@@ -30,7 +30,13 @@ pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
         return 0;
     }
     let total = align_up(req + WXE_HEAP_HEADER, PAGE_SIZE);
-    let base = crate::syscall::handlers::sys_mmap_u64(total);
+    let base = if is_pe32() {
+        let address = crate::syscall::handlers::sys_mmap(total as u32);
+        if address == u32::MAX { return 0; }
+        address as u64
+    } else {
+        crate::syscall::handlers::sys_mmap_u64(total)
+    };
     if base == u64::MAX || base == 0 {
         return 0;
     }
@@ -48,7 +54,13 @@ pub(super) fn wxe_heap_free(ptr: u64) -> u64 {
     let base = ptr - WXE_HEAP_HEADER;
     let total = read_user_u64(base).unwrap_or(0);
     if total >= WXE_HEAP_HEADER && total <= WXE_HEAP_MAX_BLOCK + PAGE_SIZE {
-        let _ = crate::syscall::handlers::sys_munmap_u64(base, total);
+        if is_pe32() {
+            if base <= u32::MAX as u64 {
+                let _ = crate::syscall::handlers::sys_munmap(base as u32, total as u32);
+            }
+        } else {
+            let _ = crate::syscall::handlers::sys_munmap_u64(base, total);
+        }
     }
     1
 }
@@ -319,10 +331,11 @@ pub(super) fn command_line_argv(ptr: u64, argc: u64) -> u64 {
     } else if command.starts_with([' ', '\t']) {
         args.insert(0, String::new());
     }
-    let mut bytes = alloc::vec![0u8; (args.len() + 1) * 8];
+    let width = if is_pe32() { 4 } else { 8 };
+    let mut bytes = alloc::vec![0u8; (args.len() + 1) * width];
     for (i, arg) in args.iter().enumerate() {
         let offset = bytes.len() as u64;
-        bytes[8 * i..8 * i + 8].copy_from_slice(&offset.to_le_bytes());
+        bytes[width * i..width * (i+1)].copy_from_slice(&offset.to_le_bytes()[..width]);
         for unit in arg.encode_utf16().chain(core::iter::once(0)) {
             bytes.extend_from_slice(&unit.to_le_bytes());
         }
@@ -331,9 +344,11 @@ pub(super) fn command_line_argv(ptr: u64, argc: u64) -> u64 {
     if base == 0 {
         return 0;
     }
-    for offset in bytes.chunks_exact_mut(8).take(args.len()) {
-        let addr = base + u64::from_le_bytes((&*offset).try_into().unwrap());
-        offset.copy_from_slice(&addr.to_le_bytes());
+    for offset in bytes.chunks_exact_mut(width).take(args.len()) {
+        let mut relative = [0u8; 8];
+        relative[..width].copy_from_slice(offset);
+        let addr = base + u64::from_le_bytes(relative);
+        offset.copy_from_slice(&addr.to_le_bytes()[..width]);
     }
     if !crate::syscall::handlers::helpers::copy_to_user_bytes(base, &bytes, bytes.len())
         || !write_user_u32(argc, args.len() as u32)
@@ -877,4 +892,9 @@ pub(super) fn fputc(byte: u8, stream: u64) -> u64 {
         }
     }
     u32::MAX as u64
+}
+
+fn is_pe32() -> bool {
+    crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386
 }

@@ -458,8 +458,11 @@ struct Waiter {
 pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
     use crate::syscall::handlers::{sys_sleep, sys_uptime_ms};
     let tid = crate::task::scheduler::current_tid();
+    let compat = crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386;
     if op == QUEUE_CONDITION {
-        if !crate::syscall::handlers::helpers::is_user_range_writable(address, 8) {
+        let size = if compat { 4 } else { 8 };
+        if !crate::syscall::handlers::helpers::is_user_range_writable(address, size) {
             return 0;
         }
         let ready = Arc::new(AtomicBool::new(false));
@@ -511,7 +514,7 @@ pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
     if ready.load(Ordering::Acquire) {
         1
     } else {
-        write_user_u32(current_process_teb_base() + 0x68, 1460); // ERROR_TIMEOUT
+        write_user_u32(current_process_teb_base() + if compat { 0x34 } else { 0x68 }, 1460);
         0
     }
 }

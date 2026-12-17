@@ -738,7 +738,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
             let result = linux::dispatch(regs);
             return handlers::deliver_pending_signal_linux64(regs, result);
         }
-        if abi == crate::task::abi::AbiPersonality::WindowsX86_64 {
+        if matches!(abi, crate::task::abi::AbiPersonality::WindowsX86_64 | crate::task::abi::AbiPersonality::WindowsI386) {
             return windows::dispatch(regs);
         }
     }
