@@ -15,13 +15,90 @@ extern int fstatvfs64(int, struct statvfs64 *);
 extern int open(const char *, int, ...);
 extern int close(int);
 extern int printf(const char *, ...);
+extern long syscall(long, ...);
+extern int socketpair(int, int, int, int *);
+extern int setsockopt(int, int, int, const void *, unsigned);
+struct iovec { void *base; unsigned len; };
+struct msghdr {
+    void *name;
+    unsigned namelen;
+    struct iovec *iov;
+    unsigned count;
+    void *control;
+    unsigned controllen;
+    int flags;
+};
+_Static_assert(sizeof(struct msghdr) == 28, "i386 struct msghdr");
 #else
 #define _LARGEFILE64_SOURCE
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/statvfs.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #endif
+
+// A single fd and SCM_CREDENTIALS have different cmsg sizes and
+// alignment on the two ABIs. Exercise both i386 entry points explicitly.
+static int check_messages(int multiplexed) {
+    int pair[2], yes = 1;
+    enum { unix_domain = 1, seqpacket = 5, socket_level = 1, passcred = 16 };
+    if (socketpair(unix_domain, seqpacket, 0, pair) ||
+        setsockopt(pair[1], socket_level, passcred, &yes, sizeof yes))
+        return 30;
+    int file = open("/opt/elf32", 0);
+    if (file < 0)
+        return 31;
+    struct rights {
+        unsigned long length;
+        int level, kind, fd;
+    } send_fd = {sizeof(long) + 12, 1, 1, file};
+    struct {
+        unsigned long length;
+        int level, kind, pid, uid, gid;
+        struct rights file;
+    } control = {0};
+    struct iovec out[] = {{"AB", 2}, {"C", 1}};
+    struct msghdr tx = {0, 0, out, 2, &send_fd, sizeof send_fd, 0};
+    char dst[4] = "xxx";
+    struct iovec in[] = {{dst, 1}, {dst + 1, 2}};
+    struct {
+        struct msghdr msg;
+        unsigned canary;
+    } rx = {{0, 0, in, 2, &control, sizeof control, 0}, 0x3210abef};
+#ifdef __i386__
+    unsigned send_args[] = {pair[0], (unsigned)&tx, 0};
+    long sent = multiplexed ? syscall(102, 16, send_args) : syscall(370, pair[0], &tx, 0);
+#else
+    (void)multiplexed;
+    long sent = sendmsg(pair[0], &tx, 0);
+#endif
+    if (sent != 3 || close(file))
+        return 32;
+#ifdef __i386__
+    unsigned recv_args[] = {pair[1], (unsigned)&rx.msg, 0x40};
+    long got = multiplexed ? syscall(102, 17, recv_args) : syscall(372, pair[1], &rx.msg, 0x40);
+    unsigned used = rx.msg.controllen;
+    int flags = rx.msg.flags;
+#else
+    long got = recvmsg(pair[1], &rx.msg, 0x40);
+    unsigned used = rx.msg.msg_controllen;
+    int flags = rx.msg.msg_flags;
+#endif
+    if (got != 3 || dst[0] != 'A' || dst[1] != 'B' || dst[2] != 'C' || dst[3])
+        return 33;
+    if (rx.canary != 0x3210abef || flags || used != sizeof control ||
+        control.length != sizeof(long) + 20 || control.level != 1 || control.kind != 2 ||
+        control.pid <= 0 || control.file.length != send_fd.length ||
+        control.file.level != 1 || control.file.kind != 1)
+        return 34;
+    struct statvfs64 info;
+    if (fstatvfs64(control.file.fd, &info) || !info.f_blocks || close(control.file.fd)
+        || close(pair[0]) || close(pair[1]))
+        return 35;
+    return 0;
+}
 
 static int check_capacity(void) {
     struct statvfs64 path, handle, proc;
@@ -44,7 +121,8 @@ static int check_capacity(void) {
 
 #ifndef __i386__
 int main(void) {
-    return check_capacity();
+    int messages = check_messages(0);
+    return messages ? messages : check_capacity();
 }
 #else
 extern int puts(const char *);
@@ -77,6 +155,11 @@ static void *worker(void *data) {
 }
 
 __attribute__((force_align_arg_pointer)) void _start(void) {
+    for (int multiplexed = 0; multiplexed < 2; ++multiplexed) {
+        int messages = check_messages(multiplexed);
+        if (messages)
+            exit(messages);
+    }
     int capacity = check_capacity();
     if (capacity)
         exit(capacity);

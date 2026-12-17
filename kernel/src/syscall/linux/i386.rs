@@ -41,9 +41,11 @@ fn unpack_socketcall(call: u64, ptr: u64) -> Result<(u32, [u64; 6]), u64> {
         13 => (373, 2),
         14 => (366, 5),
         15 => (365, 5),
+        16 => (370, 3),
+        17 => (372, 3),
         18 => (364, 4),
-        // msghdr, mmsghdr and ancillary data need i386 layout conversion.
-        16 | 17 | 19 | 20 => return Err(linux_err(ENOSYS)),
+        // mmsghdr still requires i386 layout conversion.
+        19 | 20 => return Err(linux_err(ENOSYS)),
         _ => return Err(linux_err(EINVAL)),
     };
     let len = words * 4;
@@ -185,7 +187,9 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         367 => LINUX_SYS_GETSOCKNAME,
         368 => LINUX_SYS_GETPEERNAME,
         369 => LINUX_SYS_SENDTO,
+        370 => LINUX_SYS_SENDMSG,
         371 => LINUX_SYS_RECVFROM,
+        372 => LINUX_SYS_RECVMSG,
         373 => LINUX_SYS_SHUTDOWN,
         383 => LINUX_SYS_STATX,
         393 => LINUX_SYS_SEMGET,

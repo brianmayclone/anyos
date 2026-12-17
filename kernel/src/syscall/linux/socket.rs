@@ -1,6 +1,8 @@
 use super::*;
 pub(super) mod unix;
+mod message;
 mod rights;
+use message::Message;
 mod route;
 mod uevent;
 pub(crate) use rights::Rights;
@@ -682,12 +684,12 @@ pub(super) fn linux_recvfrom(
     };
     match entry.state {
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => {
-            uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, 0)
+            uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None)
         }
         LinuxSocketState::Route(_) => route::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr),
         LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
-            socket_read(fd, buf_ptr, len)
+            socket_read_flags(fd, buf_ptr, len, flags)
         }
         LinuxSocketState::Udp { local_port, .. } if local_port != 0 => {
             if buf_ptr == 0 || len > u32::MAX as u64 {
@@ -761,19 +763,18 @@ pub(super) fn linux_recvfrom(
 }
 
 pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
-    let (name, namelen, iov, iovlen) = match read_msghdr(msg_ptr) {
+    let msg = match Message::read(msg_ptr, false) {
         Ok(v) => v,
         Err(errno) => return linux_err(errno),
     };
     if let Some(entry) = fd_socket_id(fd).ok().and_then(socket_entry) {
         if let LinuxSocketState::UnixPair { tx, packet, .. } = entry.state {
-            let clen = unsafe { read_u64(msg_ptr, 40) };
-            if packet || clen != 0 {
-                return rights::send(fd, tx, msg_ptr, iov, iovlen, flags, packet).unwrap_or_else(linux_err);
+            if packet || msg.capacity != 0 {
+                return rights::send(fd, tx, &msg, flags, packet).unwrap_or_else(linux_err);
             }
         }
     }
-    socket_send_iov(fd, name, namelen, iov, iovlen, flags)
+    socket_send_iov(fd, &msg, flags)
 }
 
 pub(super) fn linux_sendmmsg(fd: u32, msgvec_ptr: u64, vlen: u64, flags: u64) -> u64 {
@@ -809,41 +810,51 @@ pub(super) fn linux_sendmmsg(fd: u32, msgvec_ptr: u64, vlen: u64, flags: u64) ->
 }
 
 pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
-    let (name, _namelen, iov, iovlen) = match read_msghdr(msg_ptr) {
+    let msg = match Message::read(msg_ptr, true) {
         Ok(v) => v,
         Err(errno) => return linux_err(errno),
     };
-    if iovlen == 0 {
+    if msg.count == 0 {
         return 0;
     }
-    if iov == 0 || !handlers::helpers::is_user_range_accessible(iov, 16) {
-        return linux_err(EFAULT);
+    let id = match fd_socket_id(fd) {
+        Ok(id) => id,
+        Err(errno) => return linux_err(errno),
+    };
+    let Some(entry) = socket_entry(id) else { return linux_err(EBADF); };
+    if let LinuxSocketState::UnixPair { rx, .. } = entry.state {
+        return rights::receive(fd, rx, &msg, flags, entry.passcred).unwrap_or_else(linux_err);
     }
-    let base = unsafe { read_u64(iov, 0) };
-    let len = unsafe { read_u64(iov, 8) };
-    if let Ok(id) = fd_socket_id(fd) {
-        if matches!(socket_entry(id), Some(LinuxSocketEntry {
-            protocol: uevent::PROTOCOL, state: LinuxSocketState::Route(_), ..
-        })) {
-            return uevent::recv(id, base, len, flags, name, msg_ptr + 8, msg_ptr);
+    let tcp = matches!(entry.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream);
+    let mut total = 0;
+    for index in 0..msg.count {
+        let (base, len) = match msg.vector(index) {
+            Ok(pair) => pair,
+            Err(errno) => return if total == 0 { linux_err(errno) } else { total },
+        };
+        if len == 0 && tcp {
+            continue;
+        }
+        if matches!(entry.state, LinuxSocketState::Route(_)) && entry.protocol == uevent::PROTOCOL {
+            return uevent::recv(id, base, len, flags, msg.name, msg.namelen_ptr(), Some(&msg));
+        }
+        // A short stream read may complete immediately. Don't wait for
+        // another TCP segment to fill a subsequent iovec.
+        let read_flags = if total == 0 { flags } else { flags | 0x40 };
+        let ret = linux_recvfrom(fd, base, len, read_flags, msg.name, msg.namelen_ptr());
+        if (ret as i64) < 0 {
+            if total == 0 { return ret; }
+            break;
+        }
+        total += ret;
+        if !tcp || ret < len {
+            break;
         }
     }
-    if let Some(LinuxSocketEntry {
-        passcred,
-        state: LinuxSocketState::UnixPair { rx, .. },
-        ..
-    }) = fd_socket_id(fd).ok().and_then(socket_entry) {
-        return rights::receive(fd, rx, msg_ptr, iov, iovlen, flags, passcred).unwrap_or_else(linux_err);
+    match msg.finish(0, 0) {
+        Ok(()) => total,
+        Err(errno) => linux_err(errno),
     }
-    let ret = linux_recvfrom(fd, base, len, flags, name, msg_ptr + 8);
-    if (ret as i64) >= 0 {
-        unsafe {
-            // No ancillary data support. Never expose the input capacity as received control messages.
-            write_u64(msg_ptr, 40, 0);
-            write_u32(msg_ptr, 48, 0);
-        }
-    }
-    ret
 }
 
 pub(super) fn linux_shutdown(fd: u32, _how: u64) -> u64 {
@@ -1172,6 +1183,10 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
 }
 
 pub(super) fn socket_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
+    socket_read_flags(fd, buf_ptr, len, 0)
+}
+
+fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
     let socket_id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
@@ -1199,7 +1214,7 @@ pub(super) fn socket_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
             if !handlers::helpers::is_user_range_accessible(buf_ptr, recv_len as u64) {
                 return linux_err(EFAULT);
             }
-            let nonblock = fd_nonblock(fd);
+            let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
             if nonblock {
                 match crate::net::tcp::recv_available(tcp_id) {
                     u32::MAX => return linux_err(EAGAIN),
@@ -1920,30 +1935,11 @@ fn ipv4_mapped_v6(ip: Ipv4Addr) -> Ipv6Addr {
     Ipv6Addr(out)
 }
 
-fn read_msghdr(msg_ptr: u64) -> Result<(u64, u64, u64, u64), i32> {
-    if msg_ptr == 0 || !handlers::helpers::is_user_range_accessible(msg_ptr, 56) {
-        return Err(EFAULT);
-    }
-    let name = unsafe { read_u64(msg_ptr, 0) };
-    let namelen = unsafe { *((msg_ptr + 8) as *const u32) } as u64;
-    let iov = unsafe { read_u64(msg_ptr, 16) };
-    let iovlen = unsafe { read_u64(msg_ptr, 24) };
-    if iovlen > 1024 {
-        return Err(EINVAL);
-    }
-    Ok((name, namelen, iov, iovlen))
-}
-
-fn socket_send_iov(fd: u32, name: u64, namelen: u64, iov: u64, iovlen: u64, flags: u64) -> u64 {
-    if iovlen == 0 {
+fn socket_send_iov(fd: u32, msg: &Message, flags: u64) -> u64 {
+    if msg.count == 0 {
         return 0;
     }
-    let Some(iov_bytes) = iovlen.checked_mul(16) else {
-        return linux_err(EINVAL);
-    };
-    if iov == 0 || !handlers::helpers::is_user_range_accessible(iov, iov_bytes) {
-        return linux_err(EFAULT);
-    }
+    let (name, namelen) = (msg.name, msg.namelen);
     let mut total = 0u64;
     let mut datagram = Vec::new();
     let socket_kind = fd_socket_id(fd)
@@ -1953,9 +1949,11 @@ fn socket_send_iov(fd: u32, name: u64, namelen: u64, iov: u64, iovlen: u64, flag
         .unwrap_or(LinuxSocketKind::Empty);
     let is_udp = socket_kind == LinuxSocketKind::InetDatagram
         || socket_kind == LinuxSocketKind::Inet6Datagram;
-    for idx in 0..iovlen {
-        let base = unsafe { read_u64(iov, idx * 16) };
-        let len = unsafe { read_u64(iov, idx * 16 + 8) };
+    for idx in 0..msg.count {
+        let (base, len) = match msg.vector(idx) {
+            Ok(pair) => pair,
+            Err(errno) => return if is_udp || total == 0 { linux_err(errno) } else { total },
+        };
         if len == 0 {
             continue;
         }

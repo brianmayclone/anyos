@@ -210,6 +210,13 @@ _start:
     jne .bad
     cmp dword [esp+24], 'LXE_'
     jne .bad
+    ; No compat msghdr may wrap past 4 GiB, even with no data ready.
+    mov ecx, -24
+    mov edx, 0x40                   ; MSG_DONTWAIT
+    mov eax, 372                    ; recvmsg
+    int 0x80
+    cmp eax, -14
+    jne .bad
     ; Fork inherits the descriptor table and resumes after INT 0x80.
     mov eax, 2
     int 0x80

@@ -49,6 +49,7 @@ def main():
             native, compat = re.search(pattern, baseline), re.search(pattern, result)
             check(native and compat and native.groups()[:2] == compat.groups()[:2],
                   "statvfs64 geometry differs between x86-64 and i386")
+            print("PASS sendmsg/recvmsg vectors, SCM_RIGHTS and SCM_CREDENTIALS on both ABIs")
             print("PASS glibc statvfs64 and fstatvfs64 on both Linux ABIs")
             print("PASS i386 PT_INTERP, glibc fork, pthread_create/join, shared heap and private TLS")
 

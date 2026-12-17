@@ -1,4 +1,4 @@
-//! Linux x86-64 AF_UNIX SOCK_SEQPACKET and SOCK_STREAM ancillary data. Take references
+//! Linux AF_UNIX SOCK_SEQPACKET and SOCK_STREAM ancillary data. Take references
 //! before publishing a packet. Unread or truncated rights are released
 //! outside the pipe lock. An FD number in the sender is never reused as a
 //! receiver FD number.
@@ -75,14 +75,12 @@ impl Rights {
     }
 }
 
-fn vectors(iov: u64, count: u64, sending: bool) -> Result<Vec<(u64, usize)>, i32> {
-    let n = count as usize * 16;
-    let v = handlers::helpers::copy_user_bytes(iov, n, 1024 * 16).ok_or(EFAULT)?;
+fn vectors(msg: &Message, sending: bool) -> Result<Vec<(u64, usize)>, i32> {
     let mut result = Vec::new();
     let mut left = anon_pipe::PIPE_BUF_SIZE;
-    for pair in v.chunks_exact(16) {
-        let start = u64::from_ne_bytes(pair[..8].try_into().unwrap());
-        let len = usize::from_ne_bytes(pair[8..].try_into().unwrap());
+    for index in 0..msg.count {
+        let (start, len) = msg.vector(index)?;
+        let len = len as usize;
         if len == 0 {
             continue;
         }
@@ -102,35 +100,32 @@ fn vectors(iov: u64, count: u64, sending: bool) -> Result<Vec<(u64, usize)>, i32
     Ok(result)
 }
 
-fn aligned(n: usize) -> usize {
-    (n + 7) & !7
-}
-
-fn read_rights(msg: u64) -> Result<Option<Box<Rights>>, i32> {
-    let p = unsafe { read_u64(msg, 32) };
-    let n = unsafe { read_u64(msg, 40) } as usize;
+fn read_rights(msg: &Message) -> Result<Option<Box<Rights>>, i32> {
+    let p = msg.control;
+    let n = msg.capacity;
+    let header = msg.header_len();
     if n == 0 {
         return Ok(None);
     }
-    if n < 16 || n > MAX_CTRL {
+    if n < header || n > MAX_CTRL {
         return Err(EINVAL);
     }
     let bytes = handlers::helpers::copy_user_bytes(p, n, MAX_CTRL).ok_or(EFAULT)?;
     let mut rights = Box::new(Rights(Vec::new(),Vec::new()));
     let mut pos = 0;
-    while pos + 16 <= n {
+    while pos + header <= n {
         let ctl = &bytes[pos..];
-        let size = usize::from_ne_bytes(ctl[..8].try_into().unwrap());
-        if size < 20 || size > ctl.len() || size % 4 != 0 {
+        let (size, level, kind) = msg.read_cmsg(ctl)?;
+        if size < header + 4 || size > ctl.len() || size % 4 != 0 {
             return Err(EINVAL);
         }
-        if ctl[8..12] != (SOL_SOCKET as u32).to_ne_bytes() || ctl[12..16] != 1u32.to_ne_bytes() {
+        if level != SOL_SOCKET as u32 || kind != 1 {
             return Err(EOPNOTSUPP);
         }
-        for word in ctl[16..size].chunks_exact(4) {
+        for word in ctl[header..size].chunks_exact(4) {
             rights.add(u32::from_ne_bytes(word.try_into().unwrap()))?;
         }
-        pos += aligned(size);
+        pos += msg.aligned(size);
     }
     Ok(Some(rights))
 }
@@ -138,14 +133,12 @@ fn read_rights(msg: u64) -> Result<Option<Box<Rights>>, i32> {
 pub(super) fn send(
     fd: u32,
     tx: u32,
-    msg: u64,
-    iov: u64,
-    count: u64,
+    msg: &Message,
     flags: u64,
     packet: bool,
 ) -> Result<u64, i32> {
     let mut data = Vec::new();
-    for (p, n) in vectors(iov, count, packet)? {
+    for (p, n) in vectors(msg, packet)? {
         let bytes = handlers::helpers::copy_user_bytes(p, n, n).ok_or(EFAULT)?;
         data.extend_from_slice(&bytes);
     }
@@ -169,20 +162,19 @@ pub(super) fn send(
 pub(super) fn receive(
     fd: u32,
     rx: u32,
-    msg: u64,
-    iov: u64,
-    count: u64,
+    msg: &Message,
     flags: u64,
     passcred: bool,
 ) -> Result<u64, i32> {
     if flags & 2 != 0 {
         return Err(EOPNOTSUPP);
     } // MSG_PEEK must not consume
-    let dest = vectors(iov, count, false)?;
+    let dest = vectors(msg, false)?;
     let limit = dest.iter().map(|(_, n)| n).sum();
-    let control = unsafe { read_u64(msg, 32) };
-    let cap = (unsafe { read_u64(msg, 40) } as usize).min(MAX_CTRL);
-    if cap != 0 && !handlers::helpers::is_user_range_accessible(control, cap as u64) {
+    let header = msg.header_len();
+    let control = msg.control;
+    let cap = msg.capacity.min(MAX_CTRL);
+    if cap != 0 && !handlers::helpers::is_user_range_writable(control, cap as u64) {
         return Err(EFAULT);
     }
     let mut meta = None;
@@ -215,17 +207,15 @@ pub(super) fn receive(
             out_flags |= MSG_TRUNC;
         }
         if passcred && packet.pid != 0 {
-            if cap < 28 {
+            let size = header + 12;
+            if cap < size {
                 out_flags |= MSG_CTRUNC;
             } else {
                 let identity = scheduler::current_linux_identity();
                 let uid = identity.display(true, packet.uid);
                 let gid = identity.display(false, packet.gid);
+                msg.write_cmsg(&mut out, 2, size); // SCM_CREDENTIALS
                 for (i, w) in [
-                    28u32,
-                    0,
-                    SOL_SOCKET as u32,
-                    2,
                     scheduler::linux_pid_visible(packet.pid),
                     uid as u32,
                     gid as u32,
@@ -233,13 +223,13 @@ pub(super) fn receive(
                 .into_iter()
                 .enumerate()
                 {
-                    out[4 * i..4 * i + 4].copy_from_slice(&w.to_ne_bytes());
+                    out[header + 4 * i..header + 4 * i + 4].copy_from_slice(&w.to_ne_bytes());
                 }
-                used = cap.min(32);
+                used = cap.min(msg.aligned(size));
             }
         }
         if let Some(mut rights) = packet.rights.take() {
-            let room = cap.saturating_sub(used + 16) / 4;
+            let room = cap.saturating_sub(used + header) / 4;
             for entry in rights.0.iter_mut().take(room) {
                 // Check the recipient, including when a queued message has
                 // survived a fork. Keep the existing truncation and cleanup
@@ -258,7 +248,7 @@ pub(super) fn receive(
                 let Some(fd) = scheduler::current_fd_install(*entry) else {
                     break;
                 };
-                let i = used + 16 + installed.len() * 4;
+                let i = used + header + installed.len() * 4;
                 out[i..i + 4].copy_from_slice(&fd.to_ne_bytes());
                 installed.push(fd);
                 entry.kind = FdKind::None;
@@ -267,24 +257,20 @@ pub(super) fn receive(
                 out_flags |= MSG_CTRUNC;
             }
             if !installed.is_empty() {
-                let size = 16 + installed.len() * 4;
-                out[used..used + 8].copy_from_slice(&size.to_ne_bytes());
-                out[used + 8..used + 12].copy_from_slice(&(SOL_SOCKET as u32).to_ne_bytes());
-                out[used + 12..used + 16].copy_from_slice(&1u32.to_ne_bytes());
-                used = cap.min(used + aligned(size));
+                let size = header + installed.len() * 4;
+                msg.write_cmsg(&mut out[used..], 1, size); // SCM_RIGHTS
+                used = cap.min(used + msg.aligned(size));
             }
         }
     }
-    if used > 0 && !handlers::helpers::copy_to_user_bytes(control, &out[..used], MAX_CTRL) {
+    if (used > 0 && !handlers::helpers::copy_to_user_bytes(control, &out[..used], MAX_CTRL))
+        || !handlers::helpers::copy_to_user_bytes(msg.namelen_ptr(), &[0u8; 4], 4)
+        || msg.finish(used, out_flags).is_err()
+    {
         for fd in installed {
             linux_close(fd as u64);
         }
         return Err(EFAULT);
-    }
-    unsafe {
-        write_u32(msg, 8, 0);
-        write_u64(msg, 40, used as u64);
-        write_u32(msg, 48, out_flags);
     }
     Ok(if flags & MSG_TRUNC as u64 != 0 {
         total

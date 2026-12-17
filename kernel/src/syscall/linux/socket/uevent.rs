@@ -47,33 +47,23 @@ fn packet(change: hotplug::UsbChange, seq: u64, group: u32) -> Vec<u8> {
 
 /// Only the registry can publish on these sockets. A received message has
 /// kernel credentials (PID, UID and GID all zero) and no user-controlled data.
-fn control(msg: u64, passcred: bool, truncated: bool) -> Result<(), i32> {
-    if !handlers::helpers::is_user_range_writable(msg, 56) {
-        return Err(EFAULT);
-    }
+fn control(msg: &Message, passcred: bool, truncated: bool) -> Result<(), i32> {
     let mut flags = if truncated { MSG_TRUNC } else { 0 };
     let mut used = 0;
     if passcred {
-        let control = unsafe { read_u64(msg, 32) };
-        let cap = unsafe { read_u64(msg, 40) };
-        if cap < 28 {
+        let size = msg.header_len() + 12;
+        if msg.capacity < size {
             flags |= MSG_CTRUNC;
         } else {
-            used = cap.min(32);
+            used = msg.capacity.min(msg.aligned(size));
             let mut cred = [0u8; 32];
-            cred[..8].copy_from_slice(&28u64.to_ne_bytes());
-            cred[8..12].copy_from_slice(&(SOL_SOCKET as u32).to_ne_bytes());
-            cred[12..16].copy_from_slice(&2u32.to_ne_bytes()); // SCM_CREDENTIALS
-            if !handlers::helpers::copy_to_user_bytes(control, &cred[..used as usize], 32) {
+            msg.write_cmsg(&mut cred, 2, size); // SCM_CREDENTIALS
+            if !handlers::helpers::copy_to_user_bytes(msg.control, &cred[..used], 32) {
                 return Err(EFAULT);
             }
         }
     }
-    unsafe {
-        write_u64(msg, 40, used);
-        write_u32(msg, 48, flags);
-    }
-    Ok(())
+    msg.finish(used, flags)
 }
 
 pub(super) fn recv(
@@ -83,7 +73,7 @@ pub(super) fn recv(
     flags: u64,
     src: u64,
     src_len: u64,
-    msg: u64,
+    msg: Option<&Message>,
 ) -> u64 {
     let Some(index) = socket_index(id) else {
         return linux_err(EBADF);
@@ -129,7 +119,7 @@ pub(super) fn recv(
     if rc != 0 {
         return rc;
     }
-    if msg != 0 {
+    if let Some(msg) = msg {
         if let Err(errno) = control(msg, passcred, n < payload.len()) {
             return linux_err(errno);
         }
