@@ -567,6 +567,39 @@ pub(super) fn delete_file(ptr: u64) -> Result<u64, u32> {
     Ok(1)
 }
 
+/// MoveFileExW on regular files within the WXE drive. Reuse the same
+/// permission checks and durable replacement path as ReplaceFileW.
+pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
+    use crate::fs::vfs::{self, FsError};
+    if dst == 0 || flags & !0xb != 0 {
+        return Err(50);
+    }
+    let old = existing_file(src)?;
+    let new = edit_path(&read_wxe_string(dst, true).ok_or(87u32)?, true)?;
+    if old == new {
+        return Ok(1);
+    }
+    match vfs::stat(&new) {
+        Ok(_) if flags & 1 == 0 => return Err(183),
+        Ok(_) => return replace_file(dst, src, 0, (flags >> 3) & 1),
+        Err(FsError::NotFound) => {}
+        Err(e) => return Err(file_error(e)),
+    }
+    if flags & 8 != 0 {
+        sync_path(&old)?;
+    }
+    vfs::rename(&old, &new).map_err(file_error)?;
+    Ok(1)
+}
+
+fn sync_path(path: &str) -> Result<(), u32> {
+    use crate::fs::vfs;
+    let fd = vfs::open(path, crate::fs::file::FileFlags::READ_ONLY).map_err(file_error)?;
+    let result = vfs::fsync(fd);
+    vfs::decref(fd);
+    result.map_err(file_error)
+}
+
 /// ReplaceFileW without a backup. Keep both regular files intact until
 /// the filesystem performs its rename. Never delete the destination first.
 pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Result<u64, u32> {
@@ -581,11 +614,7 @@ pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Resul
     }
     // REPLACEFILE_WRITE_THROUGH requests durable replacement data.
     if flags & 1 != 0 {
-        let fd = crate::fs::vfs::open(&new, crate::fs::file::FileFlags::READ_ONLY)
-            .map_err(file_error)?;
-        let result = crate::fs::vfs::fsync(fd);
-        crate::fs::vfs::decref(fd);
-        result.map_err(file_error)?;
+        sync_path(&new)?;
     }
     crate::fs::vfs::rename(&new, &old).map_err(file_error)?;
     Ok(1)
@@ -611,4 +640,31 @@ pub(super) fn peek_pipe(handle: u64, dst: u64, size: u32) -> Option<u32> {
     let n = limit.min(count);
     crate::syscall::handlers::helpers::copy_to_user_bytes(dst, &data[..n], n)
         .then_some(count as u32)
+}
+
+/// Resolve a directory against the longest matching anyOS mount, including
+/// a separately mounted WXE drive. anyOS has no per-user disk quota.
+pub(super) fn disk_space(dir: u64, available: u64, total: u64, free: u64) -> Result<u64, u32> {
+    use crate::fs::vfs;
+    let path = if dir == 0 {
+        let mut buf = [0; 512];
+        let n = crate::task::scheduler::current_thread_cwd(&mut buf);
+        String::from(core::str::from_utf8(&buf[..n]).map_err(|_| 123u32)?)
+    } else {
+        dos_path_to_native(&read_wxe_string(dir, true).ok_or(87u32)?).ok_or(123u32)?
+    };
+    if vfs::stat(&path).map_err(file_error)?.file_type != crate::fs::file::FileType::Directory {
+        return Err(267);
+    }
+    let mount = vfs::list_mounts().into_iter()
+        .filter(|(root, _, _)| root == "/" || path == *root
+            || path.strip_prefix(root.as_str()).is_some_and(|s| s.starts_with('/')))
+        .max_by_key(|(root, _, _)| root.len()).ok_or(3u32)?;
+    let st = vfs::statfs(&mount.0).ok_or(21u32)?;
+    for (ptr, val) in [(available, st.free_bytes), (total, st.total_bytes), (free, st.free_bytes)] {
+        if ptr != 0 && !write_user_u64(ptr, val) {
+            return Err(87);
+        }
+    }
+    Ok(1)
 }

@@ -11,6 +11,18 @@ API void SetLastError(u32);
 API u32 GetLastError(void);
 API u32 GetStdHandle(int);
 API int WriteFile(u32, const void *, u32, u32 *, void *);
+API int GetDiskFreeSpaceExW(const uint16_t *, uint64_t *, uint64_t *, uint64_t *);
+API u32 GetTempPathW(u32, uint16_t *);
+API u32 GetTempFileNameW(const uint16_t *, const uint16_t *, u32, uint16_t *);
+API int DeleteFileW(const uint16_t *);
+API int MoveFileExW(const uint16_t *, const uint16_t *, u32);
+API u32 CreateFileW(const uint16_t *, u32, u32, void *, u32, u32, u32);
+API int GetFileSizeEx(u32, uint64_t *);
+__declspec(dllimport) int __stdio_common_vsprintf_s(uint64_t, char *, u32, const char *, void *, const u32 *);
+__declspec(dllimport) int __stdio_common_vsnprintf_s(uint64_t, char *, u32, u32, const char *, void *,
+                                                     const u32 *);
+__declspec(dllimport) int __stdio_common_vswprintf_s(uint64_t, uint16_t *, u32, const uint16_t *, void *,
+                                                     const u32 *);
 API int ReadFile(u32, void *, u32, u32 *, void *);
 API u32 GetFileType(u32);
 API int PeekNamedPipe(u32, void *, u32, u32 *, u32 *, u32 *);
@@ -196,6 +208,42 @@ static int exception_test(void) {
     __asm__ volatile("movl %0,%%fs:0" ::"r"(reg[0]) : "memory");
     return dispatch_count == 1;
 }
+static int file_test(void) {
+    uint16_t dir[260], a[260], b[260];
+    uint64_t avail, total, free_bytes, len;
+    if (!GetTempPathW(260, dir) || !GetDiskFreeSpaceExW(dir, &avail, &total, &free_bytes) || !total ||
+        free_bytes > total || avail > free_bytes)
+        return 52;
+    if (!GetTempFileNameW(dir, L"WXE", 0, a) || !GetTempFileNameW(dir, L"WXE", 0, b))
+        return 53;
+    if (MoveFileExW(a, b, 0) || GetLastError() != 183 || !DeleteFileW(b) || !MoveFileExW(a, b, 0))
+        return 54;
+    u32 h = CreateFileW(b, 0x40000000, 0, 0, 3, 0, 0), n = 0;
+    if (h == ~0u || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))
+        return 55;
+    h = CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0);
+    if (h == ~0u || !GetFileSizeEx(h, &len) || len != 4 || !CloseHandle(h) || !DeleteFileW(b))
+        return 56;
+    return 0;
+}
+static int format_test(void) {
+    char text[64];
+    uint16_t wide[16];
+    const char expected[] = "v17 0x001f -4294967296 ABC %";
+    const u32 args[] = {17, 31, 0, 0xffffffff, (u32)L"ABCD"};
+    if (__stdio_common_vsprintf_s(0, text, sizeof text, "v%u %#06x %I64d %.3ls %%", 0, args) !=
+        sizeof expected - 1)
+        return 0;
+    for (unsigned i = 0; i < sizeof expected; i++)
+        if (text[i] != expected[i])
+            return 0;
+    if (__stdio_common_vsprintf_s(0, text, 2, "%u", 0, args) != -1 || *text)
+        return 0;
+    if (__stdio_common_vsnprintf_s(0, text, 2, ~0u, "%u", 0, args) != -1 || text[0] != '1' || text[1])
+        return 0;
+    return __stdio_common_vswprintf_s(4, wide, 16, L"%s!", 0, args + 4) == 5 && wide[0] == 'A' &&
+           wide[4] == '!' && !wide[5];
+}
 static int pipe_test(void) {
     u32 r, w, flags = 0, n = 0, buf = 0, word = 12345678, attrs[] = {12, 0, 1};
     if (!CreatePipe(&r, &w, attrs, 0) || r == w || r < 3 || GetFileType(r) != 3 ||
@@ -378,6 +426,11 @@ int mainCRTStartup(void) {
         return 35;
     if (!winsock_test())
         return 36;
+    if (!format_test())
+        return 57;
+    int file_error = file_test();
+    if (file_error)
+        return file_error;
     if (!pipe_test())
         return 37;
     static const char ok[] = "WXE32_I386_OK\n";

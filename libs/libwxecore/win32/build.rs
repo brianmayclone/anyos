@@ -19,6 +19,7 @@ pub fn build() {
         "process",
         "sync",
         "events",
+        "format",
         "dialog",
         "crypt",
         "once",
@@ -41,11 +42,13 @@ pub fn build() {
                 ])
                 .arg("-I")
                 .arg(&dir)
-                .arg(if matches!(unit, "apartment" | "once" | "strings" | "ws2_32") {
-                    format!("{unit}.c")
-                } else {
-                    format!("win32/{unit}.c")
-                })
+                .arg(
+                    if matches!(unit, "apartment" | "once" | "strings" | "ws2_32") {
+                        format!("{unit}.c")
+                    } else {
+                        format!("win32/{unit}.c")
+                    },
+                )
                 .arg("-o")
                 .arg(dir.join(format!("{unit}32.obj"))),
         );
@@ -71,6 +74,7 @@ pub fn build() {
                 "process32.obj",
                 "sync32.obj",
                 "events32.obj",
+                "format32.obj",
                 "dialog32.obj",
                 "crypt32.obj",
                 "once32.obj",

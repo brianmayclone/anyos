@@ -14,6 +14,13 @@ EXPORTS
  GetStdHandle@4
  WriteFile@20
  ReadFile@20
+ GetDiskFreeSpaceExW@16
+ GetTempPathW@8
+ GetTempFileNameW@16
+ DeleteFileW@4
+ MoveFileExW@12
+ CreateFileW@28
+ GetFileSizeEx@8
  GetFileType@4
  CreatePipe@16
  PeekNamedPipe@24
@@ -85,6 +92,9 @@ EXPORTS
  __p___argc
  __p___argv
  __p___wargv
+ __stdio_common_vsprintf_s
+ __stdio_common_vsnprintf_s
+ __stdio_common_vswprintf_s
  _controlfp_s
  __initialize_lconv_for_unsigned_char
 DEF

@@ -489,9 +489,10 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     // The core API set is provided by the single in-process PE32 runtime.
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
-         equals(name, "ole32.dll") || equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") || equals(name, "gdi32.dll") ||
-         equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") ||
-         equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
+         equals(name, "ole32.dll") || equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") ||
+         equals(name, "advapi32.dll") || equals(name, "gdi32.dll") || equals(name, "user32.dll") ||
+         equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") ||
+         equals(name, "wxe32.dll")))
         return U(&__ImageBase);
     if ((search & 0x200) && prefer_system)
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
@@ -1235,4 +1236,42 @@ int WIN(PeekNamedPipe, 24)
     if (copied && buf)
         *copied = count < capacity ? count : capacity;
     return 1;
+}
+
+int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) {
+    return wxe_call(0x2a8, U(from), U(to), flags, 0);
+}
+int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) { return MoveFileExW(from, to, 2); }
+int WIN(DeleteFileW, 4) DeleteFileW(const u16 *name) { return wxe_call(0x29a, U(name), 0, 0, 0); }
+int WIN(CreateDirectoryW, 8) CreateDirectoryW(const u16 *path, const u32 *attrs) {
+    if (attrs && (attrs[0] < 12 || attrs[1])) {
+        SetLastError(50);
+        return 0;
+    }
+    return wxe_call(0x297, U(path), 0, 0, 0);
+}
+u32 WIN(GetTempFileNameW, 16) GetTempFileNameW(const u16 *dir, const u16 *prefix, u32 id, u16 *out) {
+    return wxe_call(0x299, U(dir), U(prefix), id, U(out));
+}
+u32 WIN(CreateFileW, 28)
+    CreateFileW(const u16 *name, u32 access, u32 share, const u32 *attrs, u32 mode, u32 flags, u32 source) {
+    if ((attrs && (attrs[0] < 12 || attrs[1])) || source || (flags & 0x40000000)) {
+        SetLastError(50);
+        return UINT32_MAX;
+    }
+    u32 h = wxe_call8(0x106, U(name), access, share, 0, mode, flags, 0, 0);
+    if (h != UINT32_MAX && !SetHandleInformation(h, 1, attrs && attrs[2] ? 1 : 0)) {
+        wxe_call(3, h, 0, 0, 0);
+        return UINT32_MAX;
+    }
+    return h;
+}
+int WIN(GetFileSizeEx, 8) GetFileSizeEx(u32 h, int64_t *size) { return wxe_call(0x109, h, U(size), 0, 0); }
+int WIN(GetDiskFreeSpaceExW, 16)
+    GetDiskFreeSpaceExW(const u16 *dir, uint64_t *available, uint64_t *total, uint64_t *free_bytes) {
+    return wxe_call(0x2a9, U(dir), U(available), U(total), U(free_bytes));
+}
+u32 WIN(GetFileSize, 8) GetFileSize(u32 h, u32 *hi) { return wxe_call(0x260, h, U(hi), 0, 0); }
+u32 WIN(SetFilePointer, 16) SetFilePointer(u32 h, int offset, int *hi, u32 method) {
+    return wxe_call(0x267, h, offset, U(hi), method);
 }

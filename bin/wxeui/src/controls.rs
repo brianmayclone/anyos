@@ -329,6 +329,7 @@ impl Controls {
             CONTROL_KIND => return Some(child.kind),
             IS_VISIBLE => return Some(child.visible as u32),
             IS_ENABLED => return Some(child.enabled as u32),
+            FONT_SIZE if (1..=256).contains(&a) => ctrl.set_font_size(size(a).max(1)),
             ENABLE_WINDOW => {
                 let was_disabled = !child.enabled;
                 child.enabled = a != 0;

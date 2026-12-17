@@ -274,6 +274,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
 
     match nr {
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
+        0x02ab => return crate::task::scheduler::current_thread_uid() as u64,
         0x02a1 => return net::lookup(a1, a2, a3),
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
         0x02a6 if super::syscall_capability_allowed(super::SYS_PIPE_BYTES_AVAILABLE) => {
@@ -345,12 +346,14 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 0x8000_4003 // E_POINTER
             };
         }
-        0x0297..=0x029b => {
+        0x0297..=0x029b | 0x02a8..=0x02a9 => {
             let result = match nr {
                 0x0297 => files::create_directory(a1),
                 0x0298 => files::temp_path(a1 as u32, a2),
                 0x0299 => files::temp_file(a1, a2, a3 as u32, a4),
                 0x029a => files::delete_file(a1),
+                0x02a8 => files::move_file(a1, a2, a3 as u32),
+                0x02a9 => files::disk_space(a1, a2, a3, a4),
                 _ => files::replace_file(a1, a2, a3, a4 as u32),
             };
             return result.unwrap_or_else(|error| {

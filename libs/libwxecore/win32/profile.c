@@ -376,3 +376,45 @@ int WIN(SystemParametersInfoW, 16) SystemParametersInfoW(u32 action, u32 size, u
     SetLastError(87);
     return 0;
 }
+
+// LOGFONTA has a 32-byte family field in place of LOGFONTW's 32 WCHARs.
+static void narrow_font(u32 *out, const u32 *font) {
+    for (unsigned i = 0; i < 7; i++)
+        out[i] = font[i];
+    for (unsigned i = 0; i < 32; i++)
+        ((u8 *)(out + 7))[i] = (u8)((const u16 *)(font + 7))[i];
+}
+int WIN(SystemParametersInfoA, 16) SystemParametersInfoA(u32 action, u32 size, u32 *out, u32 flags) {
+    if (action != 0x1f && action != 0x29)
+        return SystemParametersInfoW(action, size, out, flags);
+    u32 buf[126];
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    if (action == 0x1f && size >= 60) {
+        ui_font(buf);
+        narrow_font(out, buf);
+        return 1;
+    }
+    if (action != 0x29 || (size != 340 && size != 344) || *out != size) {
+        SetLastError(87);
+        return 0;
+    }
+    buf[0] = size + 160;
+    if (!SystemParametersInfoW(action, buf[0], buf, flags))
+        return 0;
+    for (unsigned i = 1; i < 6; i++)
+        out[i] = buf[i];
+    narrow_font(out + 6, buf + 6);
+    out[21] = buf[29];
+    out[22] = buf[30];
+    narrow_font(out + 23, buf + 31);
+    out[38] = buf[54];
+    out[39] = buf[55];
+    for (unsigned i = 0; i < 3; i++)
+        narrow_font(out + 40 + 15 * i, buf + 56 + 23 * i);
+    if (size == 344)
+        out[85] = buf[125];
+    return 1;
+}

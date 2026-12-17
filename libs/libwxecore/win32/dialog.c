@@ -161,7 +161,93 @@ u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) { return wxe_call(0x126, hwnd, 0, 0, 0);
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
 int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return wxe_call(0x11d, hwnd, U(rect), 0, 0); }
 int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return wxe_call(0x11e, hwnd, U(rect), 0, 0); }
+// Logical fonts are PE-local objects. The host gets a bounded pixel
+// height, never a LOGFONT pointer or an arbitrary widget ID.
+enum { FONT_BASE = 0x5e000000 };
+static struct {
+    u32 live;
+    u8 data[60];
+} fonts[64];
+static struct {
+    u32 hwnd, font;
+} selected[128];
+u32 WIN(CreateFontIndirectA, 4) CreateFontIndirectA(const u8 *font) {
+    if (!font) {
+        SetLastError(87);
+        return 0;
+    }
+    for (unsigned i = 0; i < 64; i++)
+        if (!fonts[i].live) {
+            for (unsigned j = 0; j < 60; j++)
+                fonts[i].data[j] = font[j];
+            fonts[i].live = 1;
+            return FONT_BASE + i;
+        }
+    SetLastError(8);
+    return 0;
+}
+int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) {
+    u32 index = h - FONT_BASE;
+    if (index >= 64 || !fonts[index].live) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out)
+        return 60;
+    if (size < 60) {
+        SetLastError(122);
+        return 0;
+    }
+    for (unsigned i = 0; i < 60; i++)
+        out[i] = fonts[index].data[i];
+    return 60;
+}
+int WIN(DeleteObject, 4) DeleteObject(u32 h) {
+    u32 index = h - FONT_BASE;
+    if (index >= 64 || !fonts[index].live) {
+        SetLastError(6);
+        return 0;
+    }
+    for (unsigned i = 0; i < 128; i++)
+        if (selected[i].font == h)
+            return 0;
+    fonts[index].live = 0;
+    return 1;
+}
+static u32 font_message(u32 hwnd, u32 msg, u32 h) {
+    unsigned slot = 128;
+    for (unsigned i = 0; i < 128; i++) {
+        if (selected[i].hwnd == hwnd) {
+            slot = i;
+            break;
+        }
+        if (!selected[i].hwnd && slot == 128)
+            slot = i;
+    }
+    if (!hwnd || slot == 128)
+        return 0;
+    if (msg == 0x31)
+        return selected[slot].font;
+    int height = 13;
+    if (h) {
+        u32 index = h - FONT_BASE;
+        if (index >= 64 || !fonts[index].live)
+            return 0;
+        int n = (int)DWORD(fonts[index].data);
+        if (n < -256 || n > 256)
+            return 0;
+        if (n)
+            height = n < 0 ? -n : n;
+    }
+    if (wxe_call(0x149, hwnd, height, 0, 0)) {
+        selected[slot].hwnd = h ? hwnd : 0;
+        selected[slot].font = h;
+    }
+    return 0;
+}
 int WIN(SendMessageW, 16) SendMessageW(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if (msg == 0x30 || msg == 0x31)
+        return font_message(hwnd, msg, w);
     if (active && active->hwnd == hwnd && msg >= 0x400)
         return forward(hwnd, msg, w, l);
     return wxe_call(0x12a, hwnd, msg, w, l);
@@ -268,6 +354,8 @@ static void close_session(Session *s) {
         active = NULL;
     }
     if (s->hwnd) {
+        for (unsigned i = 0; i < 128; i++)
+            selected[i].hwnd = selected[i].font = 0;
         wxe_call(0x119, s->hwnd, 0, 0, 0);
         wxe_call(0x116, 0, 0, 0, 0);
         s->hwnd = 0;
@@ -354,3 +442,13 @@ int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
     uint64_t wide[6] = {msg[0], msg[1], msg[2], msg[3], 0, 0};
     return wxe_call(0x12e, U(wide), 0, 0, 0);
 }
+
+int WIN(SendMessageA, 16) SendMessageA(u32 h, u32 msg, u32 w, u32 l) {
+    if (msg == 0xc || msg == 0xd || msg == 0xe)
+        return wxe_call(0x12b, h, msg, w, l);
+    return SendMessageW(h, msg, w, l);
+}
+int WIN(GetMessageA, 16) GetMessageA(u32 *out, u32 hwnd, u32 low, u32 high) {
+    return GetMessageW(out, hwnd, low, high);
+}
+int WIN(DispatchMessageA, 4) DispatchMessageA(const u32 *msg) { return DispatchMessageW(msg); }

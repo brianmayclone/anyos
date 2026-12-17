@@ -343,7 +343,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             Some(helpers::copy_to_user_bytes(a, &rect, 16) as u64)
         }
         SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | IS_ENABLED | WINDOW_DPI => send(nr, &[], ""),
-        SHOW | GET_DLG_ITEM | ENABLE_WINDOW => send(nr, &[a as u32], ""),
+        SHOW | GET_DLG_ITEM | ENABLE_WINDOW | FONT_SIZE => send(nr, &[a as u32], ""),
         SET_POS => send(
             nr,
             &[
