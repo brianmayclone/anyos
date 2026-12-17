@@ -182,3 +182,110 @@ void *WIN(FreeSid, 4) FreeSid(void *s) {
         free(s);
     return NULL;
 }
+
+// There is no impersonation token on an anyOS worker. All authority
+// remains with the process principal, including after RevertToSelf.
+int WIN(OpenThreadToken, 16) OpenThreadToken(u32 thread, u32 access, int self, u32 *out) {
+    (void)access;
+    (void)self;
+    if (!out)
+        return error(87);
+    *out = 0;
+    return error(thread == UINT32_MAX - 1 ? 1008 : 6);
+}
+int WIN(RevertToSelf, 0) RevertToSelf(void) {
+    u32 identity;
+    return wxe_call(0x2aa, U(&identity), 0, 0, 0) ? 1 : error(5);
+}
+int WIN(IsValidSid, 4) IsValidSid(const u8 *s) { return s && s[0] == 1 && s[1] <= 15; }
+u32 WIN(GetLengthSid, 4) GetLengthSid(const u8 *s) { return IsValidSid(s) ? 8 + 4 * s[1] : error(1337); }
+u8 *WIN(GetSidSubAuthorityCount, 4) GetSidSubAuthorityCount(u8 *s) {
+    if (!IsValidSid(s)) {
+        error(1337);
+        return NULL;
+    }
+    return s + 1;
+}
+u32 *WIN(GetSidSubAuthority, 8) GetSidSubAuthority(u8 *s, u32 index) {
+    if (!IsValidSid(s) || index >= s[1]) {
+        error(87);
+        return NULL;
+    }
+    return (u32 *)(s + 8 + 4 * index);
+}
+int WIN(CopySid, 12) CopySid(u32 cap, u8 *out, const u8 *src) {
+    u32 n = GetLengthSid(src);
+    if (!n)
+        return 0;
+    if (!out || cap < n)
+        return error(122);
+    for (u32 i = 0; i < n; i++)
+        out[i] = src[i];
+    return 1;
+}
+
+// Construct the absolute NT SIDs that do not require a domain. Creating
+// a well-known identifier does not give the process membership in it.
+int WIN(CreateWellKnownSid, 16) CreateWellKnownSid(u32 kind, const u8 *domain, u32 *out, u32 *cap) {
+    if (!cap || domain)
+        return error(87);
+    u32 tmp[4] = {0};
+    static const u8 nt[] = {1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14};
+    static const u16 aliases[] = {544, 545, 546, 547, 548, 549, 550, 551, 552, 554, 555, 556};
+    if (kind < 3)
+        sid(tmp, kind, 0, 0);
+    else if (kind <= 6)
+        sid(tmp, 3, kind - 3, 0);
+    else if (kind == 7)
+        sid(tmp, 5, 0, 0);
+    else if (kind <= 20)
+        sid(tmp, 5, nt[kind - 8], 0);
+    else if (kind >= 22 && kind <= 24)
+        sid(tmp, 5, kind - 4, 0);
+    else if (kind == 25)
+        sid(tmp, 5, 32, 0);
+    else if (kind >= 26 && kind <= 37)
+        sid(tmp, 5, 32, aliases[kind - 26]);
+    else
+        return error(87);
+    if (kind < 26)
+        tmp[0] = kind == 7 ? 1 : 0x101;
+    u32 size = GetLengthSid((const u8 *)tmp), available = *cap;
+    *cap = size;
+    return CopySid(available, (u8 *)out, (const u8 *)tmp);
+}
+
+int WIN(CheckTokenMembership, 12) CheckTokenMembership(u32 h, const u8 *group, int *member) {
+    if (!member)
+        return error(87);
+    *member = 0;
+    if (!IsValidSid(group))
+        return error(1337);
+    u32 identity;
+    if (!h) {
+        if (!wxe_call(0x2aa, U(&identity), 0, 0, 0))
+            return error(5);
+    } else {
+        unsigned idx = h % MAX_TOKENS;
+        if (tokens[idx].handle != h)
+            return error(6);
+        if (tokens[idx].type != 2 || !(tokens[idx].rights & 8))
+            return error(1349);
+        identity = tokens[idx].principal;
+    }
+    u32 tmp[4];
+    sid(tmp, 22, 2, identity >> 16);
+    if (EqualSid(group, (const u8 *)tmp))
+        *member = 1;
+    sid(tmp, 22, 1, identity & 65535);
+    if (EqualSid(group, (const u8 *)tmp))
+        *member = 1;
+    sid(tmp, 5, 32, 544);
+    if (!(identity & 65535) && EqualSid(group, (const u8 *)tmp))
+        *member = 1;
+    sid(tmp, 1, 0, 0);
+    tmp[0] = 0x101;
+    if (EqualSid(group, (const u8 *)tmp))
+        *member = 1;
+    return 1;
+}

@@ -153,19 +153,19 @@ static int check_version(const W *path, const char *ansi, unsigned build, unsign
 }
 
 static int check_versions(void) {
-    if (GetFileVersionInfoSizeW(L"/system/bin/odt/checkcrypt.exe", NULL))
+    if (GetFileVersionInfoSizeW(L"C:/Users/Default/odt/checkcrypt.exe", NULL))
         return 150;
-    int err = check_version(L"/system/bin/odt/odt.exe", "/system/bin/odt/odt.exe",
+    int err = check_version(L"C:/Users/Default/odt/odt.exe", "C:/Users/Default/odt/odt.exe",
                             20527, 20150, "16.0.20527.20150");
     if (!err)
-        err = check_version(L"/system/bin/odt/setup.exe", "/system/bin/odt/setup.exe",
+        err = check_version(L"C:/Users/Default/odt/setup.exe", "C:/Users/Default/odt/setup.exe",
                             20527, 20150, "16.0.20527.20150");
-    if (!err && GetFileAttributesW(L"/system/bin/odt/setup64.exe") != UINT32_MAX)
-        err = check_version(L"/system/bin/odt/setup64.exe", "/system/bin/odt/setup64.exe",
+    if (!err && GetFileAttributesW(L"C:/Users/Default/odt/setup64.exe") != UINT32_MAX)
+        err = check_version(L"C:/Users/Default/odt/setup64.exe", "C:/Users/Default/odt/setup64.exe",
                             17928, 20148, "16.0.17928.20148");
-    if (!err && GetFileAttributesW(L"/system/bin/odt/c2r/officeclicktorun.exe") != UINT32_MAX)
-        err = check_version(L"/system/bin/odt/c2r/officeclicktorun.exe",
-                            "/system/bin/odt/c2r/officeclicktorun.exe", 17928, 20148, "16.0.17928.20148");
+    if (!err && GetFileAttributesW(L"C:/Users/Default/odt/c2r/officeclicktorun.exe") != UINT32_MAX)
+        err = check_version(L"C:/Users/Default/odt/c2r/officeclicktorun.exe",
+                            "C:/Users/Default/odt/c2r/officeclicktorun.exe", 17928, 20148, "16.0.17928.20148");
     return err;
 }
 
@@ -191,7 +191,7 @@ int mainCRTStartup(void) {
     if (inventory)
         return inventory;
     U msg = 1;
-    if (CryptQueryObject(1, L"/system/bin/odt/checkcrypt.exe", 1 << 10, 2, 0, NULL, NULL, NULL, NULL, &msg,
+    if (CryptQueryObject(1, L"C:/Users/Default/odt/checkcrypt.exe", 1 << 10, 2, 0, NULL, NULL, NULL, NULL, &msg,
                          NULL) ||
         msg || GetLastError() != 0x80092009)
         return 119;
@@ -199,10 +199,10 @@ int mainCRTStartup(void) {
     Blob malformed = {sizeof indefinite, indefinite};
     if (CryptQueryObject(2, &malformed, 1 << 8, 2, 0, NULL, NULL, NULL, NULL, &msg, NULL) || msg)
         return 120;
-    int code = check_signed(L"/system/bin/odt/odt.exe");
+    int code = check_signed(L"C:/Users/Default/odt/odt.exe");
     if (!code)
-        code = check_signed(L"/system/bin/odt/setup.exe");
-    if (!code && GetFileAttributesW(L"/system/bin/odt/setup64.exe") != UINT32_MAX)
-        code = check_signed(L"/system/bin/odt/setup64.exe");
+        code = check_signed(L"C:/Users/Default/odt/setup.exe");
+    if (!code && GetFileAttributesW(L"C:/Users/Default/odt/setup64.exe") != UINT32_MAX)
+        code = check_signed(L"C:/Users/Default/odt/setup64.exe");
     return code;
 }

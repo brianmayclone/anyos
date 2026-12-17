@@ -615,9 +615,9 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
          equals(name, "ole32.dll") || equals(name, "msi.dll") || equals(name, "cabinet.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
-         equals(name, "version.dll") || equals(name, "comctl32.dll") || equals(name, "gdi32.dll") ||
-         equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") ||
-         equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
+         equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
+         equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
+         equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
     if ((search & 0x200) && prefer_system)
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
@@ -1638,3 +1638,42 @@ static u32 fp_status(int clear) {
 }
 CRT u32 _clearfp(void) { return fp_status(1); }
 CRT u32 _statusfp(void) { return fp_status(0); }
+
+u32 WIN(K32GetModuleFileNameExW, 16) K32GetModuleFileNameExW(u32 process, u32 module, u16 *out, u32 cap) {
+    if (process != GetCurrentProcess()) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out || !cap) {
+        SetLastError(87);
+        return 0;
+    }
+    return GetModuleFileNameW(module, out, cap);
+}
+u32 WIN(K32GetModuleFileNameExA, 16) K32GetModuleFileNameExA(u32 process, u32 module, char *out, u32 cap) {
+    if (process != GetCurrentProcess()) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out || !cap) {
+        SetLastError(87);
+        return 0;
+    }
+    return GetModuleFileNameA(module, out, cap);
+}
+int WIN(QueryFullProcessImageNameW, 16)
+    QueryFullProcessImageNameW(u32 process, u32 flags, u16 *out, u32 *cap) {
+    if (!cap || flags) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 n = K32GetModuleFileNameExW(process, 0, out, *cap);
+    if (!n)
+        return 0;
+    if (n >= *cap) {
+        SetLastError(122);
+        return 0;
+    }
+    *cap = n;
+    return 1;
+}

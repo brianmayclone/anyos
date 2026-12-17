@@ -42,9 +42,12 @@ def stage(args, work):
     build = args.build.resolve()
     root = work / "root"
     shutil.copytree(build / "sysroot", root, symlinks=True)
-    office = root / "System/bin/odt"
+    # Launch from the WXE profile so the PE sees a round-trippable DOS
+    # module name. A native /System/bin path has no backslash component.
     drive = root / "System/var/wxe/drive_c"
-    for folder in (office, drive):
+    profile = drive / "Users/Default"
+    office = profile / "odt"
+    for folder in (drive, profile, office):
         check(folder.resolve() == folder, "unexpected link in private sysroot")
         folder.mkdir(parents=True)
         (folder / "odt.xml").write_text(CONFIG)
@@ -81,7 +84,7 @@ def stage(args, work):
 
 
 def diagnose(guest, target):
-    guest.enter("wxe run /system/bin/odt/" + target)
+    guest.enter("wxe run odt/" + target)
     output = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), 60)
     time.sleep(.65)
     started = re.search(rb"wxe run: process \d+ exited with (\d+)", output)
