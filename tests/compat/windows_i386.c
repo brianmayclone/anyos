@@ -16,6 +16,8 @@ API int GetDiskFreeSpaceExW(const uint16_t *, uint64_t *, uint64_t *, uint64_t *
 API u32 GetTempPathW(u32, uint16_t *);
 API u32 GetTempFileNameW(const uint16_t *, const uint16_t *, u32, uint16_t *);
 API u32 FindFirstFileExW(const uint16_t *, u32, void *, u32, const void *, u32);
+API u32 GetFullPathNameW(const uint16_t *, u32, uint16_t *, uint16_t **);
+API u32 GetLongPathNameW(const uint16_t *, uint16_t *, u32);
 API int FindNextFileW(u32, void *);
 API int FindClose(u32);
 API int DeleteFileW(const uint16_t *);
@@ -630,6 +632,12 @@ static int list_test(void) {
 }
 static int file_test(void) {
     uint16_t dir[260], a[260], b[260];
+    uint16_t *parts[2] = {0, b};
+    const uint16_t *name = L"C:\\folder\\..\\x.txt";
+    if (GetFullPathNameW(name, 0, 0, parts) != 9 || parts[0] ||
+        GetFullPathNameW(name, 260, a, parts) != 8 || parts[0] != a + 3 || parts[1] != b ||
+        !text_equal(a, L"C:\\x.txt"))
+        return 54;
     uint64_t avail, total, free_bytes, len;
     if (!GetTempPathW(260, dir) || !GetDiskFreeSpaceExW(dir, &avail, &total, &free_bytes) || !total ||
         free_bytes > total || avail > free_bytes)
@@ -637,6 +645,8 @@ static int file_test(void) {
     if (!GetTempFileNameW(dir, L"WXE", 0, a) || !GetTempFileNameW(dir, L"WXE", 0, b))
         return 53;
     if (MoveFileExW(a, b, 0) || GetLastError() != 183 || !DeleteFileW(b) || !MoveFileExW(a, b, 0))
+        return 54;
+    if (!GetLongPathNameW(b, a, 260) || !text_equal(a, b))
         return 54;
     u32 h = CreateFileW(b, 0x40000000, 0, 0, 3, 0, 0), n = 0;
     if (h == ~0u || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))

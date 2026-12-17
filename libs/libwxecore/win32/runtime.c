@@ -1192,6 +1192,22 @@ int WIN(GetSystemMetricsForDpi, 8) GetSystemMetricsForDpi(int index, u32 dpi) {
 int WIN(SetEnvironmentVariableW, 8) SetEnvironmentVariableW(const u16 *key, const u16 *value) {
     return wxe_call(0x222, U(key), U(value), 0, 0);
 }
+u32 WIN(GetFullPathNameW, 16) GetFullPathNameW(const u16 *path, u32 cap, u16 *out, u16 **part) {
+    // The WXE path service returns a 64-bit address even for a PE32 buffer.
+    uint64_t start = 0;
+    u32 n = wxe_call(0x293, U(path), cap, U(out), part ? U(&start) : 0);
+    if (part && n && n < cap)
+        *part = PTR(start);
+    if (!n)
+        SetLastError(123);
+    return n;
+}
+u32 WIN(GetLongPathNameW, 12) GetLongPathNameW(const u16 *path, u16 *out, u32 cap) {
+    u32 n = wxe_call(0x294, U(path), U(out), cap, 0);
+    if (!n)
+        SetLastError(2);
+    return n;
+}
 u32 WIN(GetCurrentDirectoryW, 8) GetCurrentDirectoryW(u32 cap, u16 *out) {
     return wxe_call(0x225, cap, U(out), 0, 0);
 }

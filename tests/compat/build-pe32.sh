@@ -24,6 +24,8 @@ EXPORTS
  GetTempPathW@8
  GetTempFileNameW@16
  FindFirstFileExW@24
+ GetFullPathNameW@16
+ GetLongPathNameW@12
  FindNextFileW@8
  FindClose@4
  DeleteFileW@4
