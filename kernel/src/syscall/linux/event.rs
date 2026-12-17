@@ -3,6 +3,7 @@
 //! event lock held. IDs are independent of descriptor numbers (dup/fork).
 use super::*;
 pub(super) mod inotify;
+pub(super) mod signalfd;
 use crate::{
     fs::fd_table::{FdKind, MAX_FDS},
     sync::spinlock::Spinlock,
@@ -29,6 +30,7 @@ struct Handle {
 
 enum Object {
     Inotify(inotify::Notify),
+    Signal(signalfd::SignalFd),
     Counter {
         state: Spinlock<Counter>,
         semaphore: bool,
@@ -88,6 +90,7 @@ pub(super) fn name(id: u32) -> &'static str {
     match lookup(id).as_deref() {
         Some(Object::Epoll(_)) => "anon_inode:[eventpoll]",
         Some(Object::Inotify(_)) => "anon_inode:inotify",
+        Some(Object::Signal(_)) => "anon_inode:[signalfd]",
         _ => "anon_inode:[eventfd]",
     }
 }
@@ -147,6 +150,9 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
     let Some(obj) = lookup(id) else {
         return linux_err(EBADF);
     };
+    if let Object::Signal(signal) = obj.as_ref() {
+        return if write { linux_err(EINVAL) } else { signal.read(ptr, len) };
+    }
     if let Object::Inotify(notify) = obj.as_ref() {
         return if write { linux_err(EINVAL) } else { notify.read(ptr, len, nonblock) };
     }
@@ -203,6 +209,7 @@ pub(super) fn counter_io(id: u32, ptr: u64, len: u64, nonblock: bool, write: boo
 fn counter_ready(id: u32, events: i16) -> (i16, u64) {
     match lookup(id).as_deref() {
         Some(Object::Inotify(notify)) => notify.ready(events),
+        Some(Object::Signal(signal)) => signal.ready(events),
         Some(Object::Counter { state, .. }) => {
             let counter = state.lock();
             let n = counter.value;

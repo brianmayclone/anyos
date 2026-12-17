@@ -320,6 +320,8 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_EPOLL_PWAIT
         | LINUX_SYS_EVENTFD
         | LINUX_SYS_EVENTFD2
+        | LINUX_SYS_SIGNALFD
+        | LINUX_SYS_SIGNALFD4
         | LINUX_SYS_PIPE
         | LINUX_SYS_PIPE2
         | LINUX_SYS_POLL

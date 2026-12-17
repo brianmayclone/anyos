@@ -918,6 +918,11 @@ pub(super) fn linux_wait4(
 }
 
 pub(super) fn linux_kill(pid: i64, sig: u64) -> u64 {
+    linux_send_signal(pid, sig, 0) // SI_USER
+}
+
+fn linux_send_signal(pid: i64, sig: u64, code: i32) -> u64 {
+    if sig > 64 { return linux_err(EINVAL); }
     let tid = if pid > 0 {
         let Some(target) = crate::task::scheduler::linux_pid_native(pid as u32) else { return linux_err(ESRCH) };
         target
@@ -933,7 +938,13 @@ pub(super) fn linux_kill(pid: i64, sig: u64) -> u64 {
             linux_err(ESRCH)
         };
     }
-    if handlers::sys_kill(tid, sig as u32) == u32::MAX {
+    let info = crate::ipc::signal::SignalInfo {
+        code,
+        pid: crate::task::scheduler::linux_process_id(),
+        uid: crate::task::scheduler::current_thread_linux_ids(true).0 as u32,
+        status: 0,
+    };
+    if handlers::sys_kill_with_info(tid, sig as u32, info) == u32::MAX {
         linux_err(ESRCH)
     } else {
         0
@@ -944,7 +955,7 @@ pub(super) fn linux_tgkill(_tgid: i32, tid: i32, sig: u64) -> u64 {
     if tid <= 0 {
         return linux_err(EINVAL);
     }
-    linux_kill(tid as i64, sig)
+    linux_send_signal(tid as i64, sig, -6) // SI_TKILL
 }
 
 fn job_pid(pid: i32) -> Option<u32> {
@@ -1277,7 +1288,7 @@ pub(super) fn linux_getrandom(buf_ptr: u64, len: u64) -> u64 {
 }
 
 #[inline]
-fn linux_signal_mask(mask: u64) -> u32 {
+pub(super) fn linux_signal_mask(mask: u64) -> u32 {
     use crate::ipc::signal::{SIGKILL, SIGSTOP};
     let mut internal = 0u32;
     for sig in 1..32u32 {

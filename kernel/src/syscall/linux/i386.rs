@@ -91,6 +91,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         20 => LINUX_SYS_GETPID,
         30 => LINUX_SYS_UTIME,
         33 => LINUX_SYS_ACCESS,
+        37 => LINUX_SYS_KILL,
         38 => LINUX_SYS_RENAME,
         39 => LINUX_SYS_MKDIR,
         40 => LINUX_SYS_RMDIR,
@@ -143,6 +144,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         168 => LINUX_SYS_POLL,
         172 => LINUX_SYS_PRCTL,
         175 => LINUX_SYS_RT_SIGPROCMASK,
+        176 => LINUX_SYS_RT_SIGPENDING,
         183 => LINUX_SYS_GETCWD,
         191 => return getrlimit(a, b),
         192 => return linux_mmap(a, b, c, d, e as u32, f << 12),
@@ -202,7 +204,9 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
             args[4] = u64::from(number == 320);
             LINUX_SYS_UTIMENSAT
         }
+        321 => LINUX_SYS_SIGNALFD,
         323 => LINUX_SYS_EVENTFD,
+        327 => LINUX_SYS_SIGNALFD4,
         328 => LINUX_SYS_EVENTFD2,
         329 => LINUX_SYS_EPOLL_CREATE1,
         330 => LINUX_SYS_DUP3,

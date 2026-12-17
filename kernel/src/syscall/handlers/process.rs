@@ -110,6 +110,10 @@ pub fn sys_exit(status: u32) -> u32 {
 /// If sig == SIGKILL: force-kill (existing behavior).
 /// Otherwise: set pending signal bit on the target thread.
 pub fn sys_kill(tid: u32, sig: u32) -> u32 {
+    sys_kill_with_info(tid, sig, crate::ipc::signal::SignalInfo::empty())
+}
+
+pub(crate) fn sys_kill_with_info(tid: u32, sig: u32, info: crate::ipc::signal::SignalInfo) -> u32 {
     if tid == 0 {
         return u32::MAX;
     }
@@ -134,7 +138,7 @@ pub fn sys_kill(tid: u32, sig: u32) -> u32 {
 
     // Send the signal (set pending bit)
     crate::debug_println!("sys_kill({}, {})", tid, effective_sig);
-    if crate::task::scheduler::send_signal_to_thread(tid, effective_sig) {
+    if crate::task::scheduler::send_signal_to_thread_with_info(tid, effective_sig, info) {
         0
     } else {
         u32::MAX

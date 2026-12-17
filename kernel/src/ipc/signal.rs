@@ -81,6 +81,9 @@ pub struct SignalState {
     pub masks: [u64; 65],
     /// Last queued siginfo payload for each pending signal.
     pub infos: [SignalInfo; 32],
+    /// Count new arrivals per signal so epoll can distinguish a drain
+    /// and refill between waits, without counting unrelated signals.
+    pub arrivals: [u32; 32],
 }
 
 impl SignalState {
@@ -96,6 +99,7 @@ impl SignalState {
             restorers: [0; 65],
             masks: [0; 65],
             infos: [SignalInfo::empty(); 32],
+            arrivals: [0; 32],
         }
     }
 
@@ -106,6 +110,10 @@ impl SignalState {
 
     pub fn send_with_info(&mut self, sig: u32, info: SignalInfo) {
         if sig > 0 && sig < 32 {
+            if self.pending & (1 << sig) == 0 {
+                let seq = &mut self.arrivals[sig as usize];
+                *seq = seq.wrapping_add(1);
+            }
             self.pending |= 1 << sig;
             self.infos[sig as usize] = info;
         }

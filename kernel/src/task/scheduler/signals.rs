@@ -35,7 +35,17 @@ fn remember_empty(tid: u32, state: &crate::ipc::signal::SignalState) {
     }
 }
 
-pub(super) fn queue_signal(thread: &mut Thread, sig: u32, info: SignalInfo) {
+pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) {
+    if thread.abi.is_linux() {
+        // Classic Linux signals coalesce. Keep the first sender and status.
+        if sig < 32 && thread.signals.pending & (1 << sig) != 0 {
+            return;
+        }
+        if info.pid != 0 && thread.linux_identity.is_init(info.pid) {
+            info.pid = 1;
+        }
+        info.uid = thread.linux_identity.display(true, info.uid as u16) as u32;
+    }
     slot(thread.tid).store(0, Ordering::Release);
     thread.signals.send_with_info(sig, info);
 }
@@ -60,6 +70,10 @@ impl super::Scheduler {
 
 /// Send a signal to a thread by TID. Returns true if the thread exists.
 pub fn send_signal_to_thread(tid: u32, sig: u32) -> bool {
+    send_signal_to_thread_with_info(tid, sig, SignalInfo::empty())
+}
+
+pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, mut info: SignalInfo) -> bool {
     use crate::ipc::signal::{SIGCONT, SIGSTOP, SIGTSTP, SIG_DFL};
 
     let mut guard = SCHEDULER.lock();
@@ -142,7 +156,16 @@ pub fn send_signal_to_thread(tid: u32, sig: u32) -> bool {
             return true;
         }
 
-        queue_signal(&mut sched.threads[idx], sig, SignalInfo::empty());
+        // A sender outside the receiver's PID namespace has no visible PID.
+        // Translate before it can exit or be reaped.
+        if let Some(ns) = &sched.threads[idx].linux_identity.pids {
+            if !sched.find_idx(info.pid).is_some_and(|sender| {
+                ns.contains(sched.threads[sender].linux_identity.pids.as_deref())
+            }) {
+                info.pid = 0;
+            }
+        }
+        queue_signal(&mut sched.threads[idx], sig, info);
         return true;
     }
     false
@@ -343,6 +366,39 @@ pub fn current_signal_pending_blocked() -> u32 {
     let Some(i) = sched.current_idx(get_cpu_id()) else { return 0 };
     let state = &sched.threads[i].signals;
     state.pending & state.blocked
+}
+
+/// signalfd is a view of the calling task's pending set, never a queue
+/// owned by the descriptor's creator. Do not mix in other parents' SIGCHLD.
+pub(crate) fn current_signalfd_ready(mask: u32) -> (bool, u64) {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return (false, 0) };
+    let Some(i) = sched.current_idx(get_cpu_id()) else { return (false, 0) };
+    let state = &sched.threads[i].signals;
+    if state.pending & mask == 0 {
+        return (false, 0);
+    }
+    let mut bits = mask;
+    let mut sequence = 0u64;
+    while bits != 0 {
+        sequence += state.arrivals[bits.trailing_zeros() as usize] as u64;
+        bits &= bits - 1;
+    }
+    (true, sequence)
+}
+
+/// Select, copy metadata, and remove one signal under a single lock.
+pub(crate) fn current_signalfd_dequeue(mask: u32) -> Option<(u32, SignalInfo)> {
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut()?;
+    let i = sched.current_idx(get_cpu_id())?;
+    let t = &mut sched.threads[i];
+    let pending = t.signals.pending & mask;
+    if pending == 0 { return None; }
+    let sig = pending.trailing_zeros();
+    t.signals.pending &= !(1 << sig);
+    remember_empty(t.tid, &t.signals);
+    Some((sig, t.signals.get_info(sig)))
 }
 
 fn defer_mask_restore(thread: &mut Thread, mask: u32) {

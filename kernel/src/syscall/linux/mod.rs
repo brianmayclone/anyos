@@ -98,6 +98,8 @@ const LINUX_SYS_EPOLL_CREATE: u64 = 213;
 const LINUX_SYS_EPOLL_WAIT: u64 = 232;
 const LINUX_SYS_EPOLL_CTL: u64 = 233;
 const LINUX_SYS_EPOLL_PWAIT: u64 = 281;
+const LINUX_SYS_SIGNALFD: u64 = 282;
+const LINUX_SYS_SIGNALFD4: u64 = 289;
 const LINUX_SYS_EVENTFD: u64 = 284;
 const LINUX_SYS_EVENTFD2: u64 = 290;
 const LINUX_SYS_EPOLL_CREATE1: u64 = 291;
@@ -453,6 +455,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_EPOLL_WAIT => event::wait(a1 as u32, a2, a3 as i32, a4 as i32),
         LINUX_SYS_EPOLL_CTL => event::control(a1 as u32, a2 as u32, a3 as u32, a4),
         LINUX_SYS_EPOLL_PWAIT => event::pwait(a1 as u32, a2, a3 as i32, a4 as i32, a5, a6),
+        LINUX_SYS_SIGNALFD => event::signalfd::configure(a1 as i32, a2, a3, 0),
+        LINUX_SYS_SIGNALFD4 => event::signalfd::configure(a1 as i32, a2, a3, a4 as u32),
         LINUX_SYS_EVENTFD => event::create(Some(a1 as u32), 0),
         LINUX_SYS_EVENTFD2 => event::create(Some(a1 as u32), a2 as u32),
         LINUX_SYS_EPOLL_CREATE1 => event::create(None, a1 as u32),
@@ -750,6 +754,8 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_EPOLL_WAIT => "epoll_wait",
         LINUX_SYS_EPOLL_CTL => "epoll_ctl",
         LINUX_SYS_EPOLL_PWAIT => "epoll_pwait",
+        LINUX_SYS_SIGNALFD => "signalfd",
+        LINUX_SYS_SIGNALFD4 => "signalfd4",
         LINUX_SYS_EVENTFD => "eventfd",
         LINUX_SYS_EVENTFD2 => "eventfd2",
         LINUX_SYS_EPOLL_CREATE1 => "epoll_create1",

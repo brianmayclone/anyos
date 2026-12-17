@@ -139,10 +139,13 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     const F_UNLCK: u16 = 2;
     match cmd {
         F_GETFL => linux_fcntl_getfl(fd),
-        F_SETFL => match handlers::sys_fcntl(fd, cmd, arg as u32) {
-            u32::MAX => linux_err(EBADF),
-            ret => anyos_u32_ret(ret),
-        },
+        F_SETFL => {
+            if handlers::sys_fcntl(fd, cmd, arg as u32) == u32::MAX {
+                return linux_err(EBADF);
+            }
+            event::signalfd::set_nonblock(fd, arg & 0x800 != 0);
+            0
+        }
         F_GETLK => {
             if crate::task::scheduler::current_fd_get(fd).is_none() {
                 return linux_err(EBADF);
@@ -197,12 +200,15 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
                 Err(_) => return linux_err(EBADF),
             }
         }
+        crate::fs::fd_table::FdKind::LinuxEvent { id } => {
+            if let Some(status) = event::signalfd::status(id) { return status; }
+            O_RDWR
+        }
         crate::fs::fd_table::FdKind::PipeRead { .. }
         | crate::fs::fd_table::FdKind::LinuxProc { .. } => 0,
         crate::fs::fd_table::FdKind::PipeWrite { .. } => O_WRONLY,
         crate::fs::fd_table::FdKind::Tty
         | crate::fs::fd_table::FdKind::PtySlave { .. }
-        | crate::fs::fd_table::FdKind::LinuxEvent { .. }
         | crate::fs::fd_table::FdKind::LinuxSocket { .. }
         | crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => O_RDWR,
         crate::fs::fd_table::FdKind::None => return linux_err(EBADF),
@@ -1385,7 +1391,9 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
                 return linux_err(EFAULT);
             };
-            crate::task::scheduler::current_fd_set_nonblock(fd, bytes.iter().any(|&v| v != 0));
+            let nonblock = bytes.iter().any(|&v| v != 0);
+            crate::task::scheduler::current_fd_set_nonblock(fd, nonblock);
+            event::signalfd::set_nonblock(fd, nonblock);
             0
         }
         FIONREAD => {
