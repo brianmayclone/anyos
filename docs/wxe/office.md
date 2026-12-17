@@ -16,7 +16,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Progressed past URLMON and the CRT worker imports. The last run logged `abort` and returned 3 |
-| Retail `Office/Setup64.exe` | i386 | Passed the earlier icon and cursor lookups. A 50-second offline probe reported missing `CreateSolidBrush` and `FormatMessageW` on separate workers and timed out |
+| Retail `Office/Setup64.exe` | i386 | After the icon, cursor, solid brush and message formatting changes, a 48-second run reached the Windows Runtime core and string API sets and logged `0xc06d007e` on two workers. The parent timed out |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
 | `IntegratedOffice.exe` | AMD64 | Launched the adjacent `OfficeC2RClient.exe`. In a follow-up run the parent returned 3 and the client continued independently until its C++ exception |

@@ -29,6 +29,7 @@ extern void free(void *);
 u32 __stdcall GetDpiForSystem(void);
 int __stdcall SetWindowTextW(u32, const u16 *);
 int __stdcall MulDiv(int, int, int);
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 static void skip(Reader *r, u32 n) {
     if (r->bad || n > r->remaining) {
@@ -276,7 +277,76 @@ u32 WIN(CreateFontIndirectA, 4) CreateFontIndirectA(const u8 *font) {
     SetLastError(8);
     return 0;
 }
+// A LOGBRUSH contains three DWORDs on PE32. Keep its original COLORREF
+// (including palette selectors) until a DC resolves it to a display color.
+enum { BRUSH_BASE = 0x5b000000 };
+static u32 brushes[128], brush_ids[128], brush_counter;
+static int brush(u32 h) {
+    return (h >> 24) == (BRUSH_BASE >> 24) &&
+           __atomic_load_n(brush_ids + (h & 127), __ATOMIC_ACQUIRE) == h;
+}
+u32 WIN(CreateSolidBrush, 4) CreateSolidBrush(u32 color) {
+    for (unsigned j = 0; j < 128; j++) {
+        u32 empty = 0;
+        if (!__atomic_compare_exchange_n(&brush_ids[j], &empty, UINT32_MAX, 0,
+                                         __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            continue;
+        u32 serial = __atomic_add_fetch(&brush_counter, 1, __ATOMIC_RELAXED);
+        u32 id = BRUSH_BASE | ((serial & 0x1ffff) << 7) | j;
+        __atomic_store_n(brushes + j, color, __ATOMIC_RELAXED);
+        __atomic_store_n(brush_ids + j, id, __ATOMIC_RELEASE);
+        return id;
+    }
+    SetLastError(8);
+    return 0;
+}
+static int get_brush(u32 h, int size, u8 *out) {
+    if (!brush(h)) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out)
+        return 12;
+    if (size < 12) {
+        SetLastError(122);
+        return 0;
+    }
+    u32 value[3] = {0, __atomic_load_n(brushes + (h & 127), __ATOMIC_RELAXED), 0};
+    if (!brush(h)) {
+        SetLastError(6);
+        return 0;
+    }
+    __builtin_memcpy(out, value, sizeof value);
+    return 12;
+}
+int WIN(GetObjectW, 12) GetObjectW(u32 h, int size, u8 *out) {
+    if ((h >> 24) == (BRUSH_BASE >> 24))
+        return get_brush(h, size, out);
+    u32 index = h - FONT_BASE;
+    if (index >= 64 || !fonts[index].live) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out)
+        return 92;
+    if (size < 92) {
+        SetLastError(122);
+        return 0;
+    }
+    u8 *font = fonts[index].data;
+    u16 name[32] = {0};
+    int len = 0;
+    while (len < 32 && font[28 + len])
+        len++;
+    if (len && !MultiByteToWideChar(0, 0, (const char *)font + 28, len, name, 32))
+        return 0;
+    __builtin_memcpy(out, font, 28);
+    __builtin_memcpy(out + 28, name, 64);
+    return 92;
+}
 int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) {
+    if ((h >> 24) == (BRUSH_BASE >> 24))
+        return get_brush(h, size, out);
     u32 index = h - FONT_BASE;
     if (index >= 64 || !fonts[index].live) {
         SetLastError(6);
@@ -293,6 +363,12 @@ int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) {
     return 60;
 }
 int WIN(DeleteObject, 4) DeleteObject(u32 h) {
+    if ((h >> 24) == (BRUSH_BASE >> 24)) {
+        if (__atomic_compare_exchange_n(brush_ids + (h & 127), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+            return 1;
+        SetLastError(6);
+        return 0;
+    }
     u32 index = h - FONT_BASE;
     if (index >= 64 || !fonts[index].live) {
         SetLastError(6);
@@ -564,7 +640,6 @@ int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
 
 // Both registrations use the session's USER atom table. WXE already
 // provides per-user name interning, including stable IDs across processes.
-int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 u32 WIN(RegisterWindowMessageW, 4) RegisterWindowMessageW(const u16 *name) {
     return wxe_call(0x145, U(name), 0, 0, 0);
 }

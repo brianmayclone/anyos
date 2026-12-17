@@ -313,6 +313,36 @@ const struct {
     u32 zero_fill, flags;
 } _tls_used = {&value, &value + 1, &index, callbacks, sizeof(u32), 0};
 
+API u32 CreateSolidBrush(u32);
+API int GetObjectA(u32, int, void *);
+API int GetObjectW(u32, int, void *);
+API int DeleteObject(u32);
+API u32 FormatMessageW(u32, const void *, u32, u32, void *, u32, const u32 *);
+static int resource_objects(void) {
+    u32 brush = CreateSolidBrush(0xa04523), object[4] = {1, 0, 1, 0x1234};
+    if (!brush || GetObjectA(brush, 0, 0) != 12 || GetObjectW(brush, 11, object) ||
+        GetLastError() != 122 || GetObjectW(brush, 12, object) != 12 || object[0] ||
+        object[1] != 0xa04523 || object[2] || object[3] != 0x1234 || !DeleteObject(brush) ||
+        DeleteObject(brush) || GetObjectA(brush, 0, 0))
+        return 0;
+    u32 next = CreateSolidBrush(0);
+    if (!next || next == brush || DeleteObject(brush) || !DeleteObject(next))
+        return 0;
+    uint16_t *text = 0, line[48];
+    u32 args[] = {42, (u32)L"ok"}, va = (u32)args;
+    if (FormatMessageW(0x1300, 0, 5, 0x409, &text, 0, 0) != 19 || !text ||
+        text[0] != 'A' || text[18] != '\n' || text[19] || LocalFree(text) ||
+        FormatMessageW(0x1000, 0, 5, 0, line, 19, 0) || GetLastError() != 122 ||
+        FormatMessageW(0x1000, 0, 0xdead, 0, line, 48, 0) || GetLastError() != 317)
+        return 0;
+    if (FormatMessageW(0x2400, L"%1!04X! %2%%%n%0end", 0, 0, line, 48, args) != 10 ||
+        line[0] != '0' || line[3] != 'A' || line[5] != 'o' || line[7] != '%' ||
+        line[9] != '\n' || line[10] || FormatMessageW(0x400, L"%2", 0, 0, line, 48, &va) != 2 ||
+        line[0] != 'o' || line[1] != 'k' || line[2])
+        return 0;
+    return FormatMessageW(0x800, (void *)loaded, 42, 0, line, 48, 0) == 3 &&
+           line[0] == 'A' && line[1] == 'B' && line[2] == 'C' && !line[3];
+}
 static int test_random(void) {
     typedef unsigned char(__stdcall *Random)(void *, u32);
     u32 prov = LoadLibraryExA("api-ms-win-security-systemfunctions-l1-1-0", 0, 0x800);
@@ -1186,6 +1216,8 @@ int mainCRTStartup(void) {
         return 73;
     if (!cabinet_test())
         return 70;
+    if (!resource_objects())
+        return 97;
     if (!test_random())
         return 96;
     if (!resource_test())

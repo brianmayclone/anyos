@@ -338,3 +338,205 @@ CRT int _itoa_s(int n, char *out, u32 cap, int base) {
 }
 CRT int _ultoa_s(u32 n, char *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 0); }
 CRT int _ui64toa_s(uint64_t n, char *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 0); }
+
+// FormatMessage works in UTF-16 code units. The PE32 va_list starts with
+// a pointer to the first argument. An argument array points there directly.
+enum {
+    ALLOCATE = 0x100,
+    IGNORE_INSERTS = 0x200,
+    FROM_STRING = 0x400,
+    FROM_MODULE = 0x800,
+    FROM_SYSTEM = 0x1000,
+    ARG_ARRAY = 0x2000,
+    MSG_CAP = 65535
+};
+static const u16 *system_text(u32 id) {
+    switch (id) {
+    case 0:
+        return L"The operation completed successfully.\r\n";
+    case 2:
+        return L"The system cannot find the file specified.\r\n";
+    case 3:
+        return L"The system cannot find the path specified.\r\n";
+    case 5:
+        return L"Access is denied.\r\n";
+    case 6:
+        return L"The handle is invalid.\r\n";
+    case 8:
+        return L"Not enough memory resources are available to process this command.\r\n";
+    case 13:
+        return L"The data is invalid.\r\n";
+    case 14:
+        return L"Not enough storage is available to complete this operation.\r\n";
+    case 31:
+        return L"A device attached to the system is not functioning.\r\n";
+    case 50:
+        return L"The request is not supported.\r\n";
+    case 87:
+        return L"The parameter is incorrect.\r\n";
+    case 112:
+        return L"There is not enough space on the disk.\r\n";
+    case 120:
+        return L"This function is not supported on this system.\r\n";
+    case 122:
+        return L"The data area passed to a system call is too small.\r\n";
+    case 126:
+        return L"The specified module could not be found.\r\n";
+    case 127:
+        return L"The specified procedure could not be found.\r\n";
+    case 259:
+        return L"No more data is available.\r\n";
+    case 995:
+        return L"The I/O operation has been aborted.\r\n";
+    case 1223:
+        return L"The operation was canceled by the user.\r\n";
+    case 1460:
+        return L"This operation returned because the timeout period expired.\r\n";
+    default:
+        return NULL;
+    }
+}
+
+// Read the conventional RT_MESSAGETABLE #1. Validate every variable-size
+// entry inside the resource before following the next offset.
+static const u16 *module_text(u32 module, u32 id) {
+    u32 size = 0, table = wxe_call(0x2a2, module, 11, 1, U(&size));
+    if (!table || size < 4 || table > UINT32_MAX - size || (table & 3))
+        return NULL;
+    u32 count = DWORD(table);
+    if (count > 4096 || count > (size - 4) / 12)
+        return NULL;
+    for (u32 j = 0; j < count; ++j) {
+        u32 block = table + 4 + 12 * j;
+        u32 lo = DWORD(block), hi = DWORD(block + 4), off = DWORD(block + 8);
+        if (id < lo || id > hi)
+            continue;
+        if (off < 4 + 12 * count || id - lo > 65535)
+            return NULL;
+        for (u32 k = 0; k <= id - lo; ++k) {
+            if (off > size - 4 || off % 4)
+                return NULL;
+            u32 record = DWORD(table + off), len = record & 65535;
+            if (len < 4 || len > size - off)
+                return NULL;
+            if (k == id - lo) {
+                if (record >> 16 != 1)
+                    return NULL;
+                const u16 *s = PTR(table + off + 4);
+                for (u32 i = 0; i < (len - 4) / 2; ++i)
+                    if (!s[i])
+                        return s;
+                return NULL;
+            }
+            off += len;
+        }
+    }
+    return NULL;
+}
+
+static int message(Buffer *b, const u16 *s, u32 flags, const u32 *args) {
+    u32 p = 0;
+    while (p < MSG_CAP && b->used < MSG_CAP) {
+        u16 ch = s[p++];
+        if (!ch)
+            return 1;
+        if ((flags & 255) == 255 && (ch == '\r' || ch == '\n')) {
+            if (ch == '\r' && s[p] == '\n')
+                ++p;
+            if (p < MSG_CAP && s[p])
+                put(b, b->used++, ' ');
+            continue;
+        }
+        if (ch != '%' || flags & IGNORE_INSERTS) {
+            put(b, b->used++, ch);
+            continue;
+        }
+        if (p >= MSG_CAP || !s[p])
+            return 0;
+        ch = s[p++];
+        if (ch == '0')
+            return 1;
+        if (ch < '1' || ch > '9') {
+            if (ch == 'n')
+                put(b, b->used++, '\r');
+            put(b, b->used++, ch == 'n' ? '\n' : ch == 'r' ? '\r' : ch == 't' ? '\t' : ch);
+            continue;
+        }
+        if (!args || p >= MSG_CAP)
+            return 0;
+        u32 slot = ch - '0';
+        if (s[p] >= '0' && s[p] <= '9')
+            slot = slot * 10 + s[p++] - '0';
+        const u32 *values = flags & ARG_ARRAY ? args : PTR(*args);
+        if (!values || p >= MSG_CAP)
+            return 0;
+        u16 spec[16] = {'%', 's', 0};
+        if (s[p] == '!') {
+            u32 i = 1;
+            ++p;
+            while (p < MSG_CAP && i < 13 && s[p] >= '0' && s[p] <= '9')
+                spec[i++] = s[p++];
+            if (p + 1 >= MSG_CAP || s[p + 1] != '!')
+                return 0;
+            u16 type = s[p];
+            if (type != 's' && type != 'd' && type != 'u' && type != 'x' && type != 'X')
+                return 0;
+            spec[i] = type;
+            p += 2;
+        }
+        if (!render(b, spec, values + slot - 1, 4))
+            return 0;
+    }
+    return 0;
+}
+
+static u32 failed(u32 error) {
+    SetLastError(error);
+    return 0;
+}
+
+u32 WIN(FormatMessageW, 28)
+    FormatMessageW(u32 flags, const void *source, u32 id, u32 lang, u16 *dst, u32 cap, const u32 *args) {
+    if (!dst || (flags & ~0x3fffu) || !(flags & (FROM_MODULE | FROM_SYSTEM | FROM_STRING)) ||
+        ((flags & FROM_STRING) && (!source || (flags & (FROM_MODULE | FROM_SYSTEM)))))
+        return failed(87);
+    if ((flags & 255) && (flags & 255) != 255)
+        return failed(50);
+    if (!(flags & FROM_STRING) && lang && lang != 0x400 && lang != 0x800 && lang != 0x409)
+        return failed(1815);
+    const u16 *s = flags & FROM_STRING ? source : NULL;
+    if (flags & FROM_MODULE)
+        s = module_text(U(source), id);
+    if (!s && flags & FROM_SYSTEM)
+        s = system_text(id);
+    if (!s)
+        return failed(317);
+    Buffer b = {NULL, 0, 0, 1};
+    if (!message(&b, s, flags, args))
+        return failed(b.used >= MSG_CAP ? 234 : 87);
+    u32 len = b.used;
+    if (flags & ALLOCATE) {
+        if (cap > MSG_CAP)
+            return failed(234);
+        if (cap <= len)
+            cap = len + 1;
+        b.dest = malloc(2 * cap);
+        if (!b.dest)
+            return failed(8);
+    } else {
+        if (cap <= len)
+            return failed(122);
+        b.dest = dst;
+    }
+    b.size = len + 1;
+    b.used = 0;
+    if (!message(&b, s, flags, args) || b.used != len) {
+        if (flags & ALLOCATE)
+            free(b.dest);
+        return failed(87);
+    }
+    put(&b, len, 0);
+    if (flags & ALLOCATE)
+        *(void **)dst = b.dest;
+    return len;
+}

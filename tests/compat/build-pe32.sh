@@ -16,6 +16,7 @@ EXPORTS
  WriteFile@20
  ReadFile@20
  FindResourceW@12
+ FormatMessageW@28
  FindResourceA@12
  SizeofResource@8
  LoadResource@8
@@ -128,7 +129,7 @@ printf 'LIBRARY USER32.dll\nEXPORTS\n LoadCursorW@8\n SetCursor@4\n GetCursor@0\
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW@20\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
-printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n' > "$work/gdi.def"
+printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n CreateSolidBrush@4\n GetObjectA@12\n GetObjectW@12\n DeleteObject@4\n' > "$work/gdi.def"
 llvm-dlltool -m i386 -k -d "$work/gdi.def" -l "$work/gdi.lib"
 cat > "$work/gdiplus.def" <<'DEF'
 LIBRARY gdiplus.dll
