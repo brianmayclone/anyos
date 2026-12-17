@@ -9,6 +9,10 @@ EXPORTS
  GetStdHandle
  WriteFile
  ReadFile
+ CreatePipe
+ SetHandleInformation
+ GetHandleInformation
+ PeekNamedPipe
  CreateFileA
  CreateFileW
  DeleteFileW

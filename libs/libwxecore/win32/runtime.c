@@ -62,51 +62,7 @@ int WIN(WriteFile, 20) WriteFile(u32 fd, const void *buf, u32 len, u32 *done, vo
 int WIN(ReadFile, 20) ReadFile(u32 fd, void *buf, u32 len, u32 *done, void *overlap) {
     return transfer(4, fd, buf, len, done, overlap);
 }
-int WIN(CreatePipe, 16) CreatePipe(u32 *read, u32 *write, const u32 *attrs, u32 hint) {
-    (void)hint; // Anonymous pipes have a kernel-managed capacity.
-    if (!read || !write || read == write || (attrs && attrs[0] < 12)) {
-        SetLastError(87);
-        return 0;
-    }
-    if (attrs && attrs[1]) {
-        SetLastError(50);
-        return 0;
-    }
-    u32 fds[2];
-    if (wxe_call(0x2a3, U(fds), attrs && attrs[2] ? 0 : 0x10, 0, 0)) {
-        SetLastError(8);
-        return 0;
-    }
-    *read = fds[0];
-    *write = fds[1];
-    return 1;
-}
-int WIN(GetHandleInformation, 8) GetHandleInformation(u32 h, u32 *flags) {
-    if (!flags) {
-        SetLastError(87);
-        return 0;
-    }
-    u32 value = wxe_call(0x2a4, h, 1, 0, 0);
-    if (value > 1) {
-        SetLastError(6);
-        return 0;
-    }
-    *flags = value ^ 1;
-    return 1;
-}
-int WIN(SetHandleInformation, 12) SetHandleInformation(u32 h, u32 mask, u32 flags) {
-    if (mask & ~1u) {
-        SetLastError(50);
-        return 0;
-    }
-    if (!mask)
-        return GetHandleInformation(h, &flags);
-    if (wxe_call(0x2a4, h, 2, (flags & 1) ^ 1, 0)) {
-        SetLastError(6);
-        return 0;
-    }
-    return 1;
-}
+int __stdcall SetHandleInformation(u32, u32, u32);
 static void print(const char *s) {
     u32 n = 0;
     while (s[n] && n < 1024)
@@ -1344,28 +1300,6 @@ int WIN(WriteConsoleW, 20) WriteConsoleW(u32 handle, const u16 *s, u32 n, u32 *w
         return 0;
     }
     return wxe_call(0x210, handle, U(s), n, U(written));
-}
-
-// WXE currently creates byte-mode pipes, so bytes left in the current
-// message is always zero. The available count includes the copied prefix.
-int WIN(PeekNamedPipe, 24)
-    PeekNamedPipe(u32 handle, void *buf, u32 capacity, u32 *copied, u32 *available, u32 *left) {
-    if (copied)
-        *copied = 0;
-    if (available)
-        *available = 0;
-    if (left)
-        *left = 0;
-    u32 count = wxe_call(0x2a6, handle, U(buf), buf ? capacity : 0, 0);
-    if ((int)count < 0) {
-        SetLastError(count == UINT32_MAX - 1 ? 109 : 6);
-        return 0;
-    }
-    if (available)
-        *available = count;
-    if (copied && buf)
-        *copied = count < capacity ? count : capacity;
-    return 1;
 }
 
 int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) {

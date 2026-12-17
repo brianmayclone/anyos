@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+// Both ABIs use native anonymous pipes. Validate handles before converting
+// them to 32-bit file descriptors, including on the private fcntl path.
+#include "dispatcher.h"
+
+typedef struct {
+    u32 length;
+    void *descriptor;
+    int inherit;
+} SecurityAttributes;
+_Static_assert(sizeof(SecurityAttributes) == (sizeof(void *) == 4 ? 12 : 24), "SECURITY_ATTRIBUTES");
+#ifdef _M_IX86
+#define WxePipe(fds, flags) wxe_call(0x2a3, U(fds), flags, 0, 0)
+#define WxeDescriptor(fd, op, flags) wxe_call(0x2a4, fd, op, flags, 0)
+#define WxePeek(fd, buffer, length) wxe_call(0x2a6, fd, U(buffer), length, 0)
+#else
+DISPATCH_IMPORT u32 WxePipe(u32 *, u32);
+DISPATCH_IMPORT u32 WxeDescriptor(u32, u32, u32);
+DISPATCH_IMPORT u32 WxePeek(u32, void *, u32);
+DISPATCH_IMPORT u32 GetFileType(uintptr_t);
+DISPATCH_IMPORT int WxeReadFile(uintptr_t, void *, u32, u32 *, void *);
+
+// Preserve successful zero-byte reads for regular files. An empty
+// synchronous read on a pipe with no writers is ERROR_BROKEN_PIPE.
+WIN(WxeDispatchRead, 20) int WxeDispatchRead(uintptr_t h, void *data, u32 bytes, u32 *read, void *overlap) {
+    if (read)
+        *read = 0;
+    if (overlap || (!data && bytes)) {
+        SetLastError(overlap ? 50 : 87);
+        return 0;
+    }
+    u32 actual = 0;
+    if (!WxeReadFile(h, data, bytes, &actual, NULL)) {
+        SetLastError(6);
+        return 0;
+    }
+    if (bytes && !actual && GetFileType(h) == 3) {
+        SetLastError(109);
+        return 0;
+    }
+    if (read)
+        *read = actual;
+    return 1;
+}
+#endif
+
+int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const SecurityAttributes *attrs, u32 hint) {
+    (void)hint; // Anonymous pipes have a kernel-managed capacity.
+    if (!read || !write || read == write || (attrs && attrs->length < sizeof(*attrs))) {
+        SetLastError(87);
+        return 0;
+    }
+    if (attrs && attrs->descriptor) {
+        SetLastError(50);
+        return 0;
+    }
+    u32 fds[2];
+    if (WxePipe(fds, attrs && attrs->inherit ? 0 : 0x10)) {
+        SetLastError(8);
+        return 0;
+    }
+    *read = fds[0];
+    *write = fds[1];
+    return 1;
+}
+int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t h, u32 *flags) {
+    if (!flags) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 value = h > UINT32_MAX ? UINT32_MAX : WxeDescriptor((u32)h, 1, 0);
+    if (value > 1) {
+        SetLastError(6);
+        return 0;
+    }
+    *flags = value ^ 1;
+    return 1;
+}
+int WIN(SetHandleInformation, 12) SetHandleInformation(uintptr_t h, u32 mask, u32 flags) {
+    if (mask & ~1u) {
+        SetLastError(50);
+        return 0;
+    }
+    if (!mask)
+        return GetHandleInformation(h, &flags);
+    if (h > UINT32_MAX || WxeDescriptor((u32)h, 2, (flags & 1) ^ 1)) {
+        SetLastError(6);
+        return 0;
+    }
+    return 1;
+}
+
+// WXE currently creates byte-mode pipes, so bytes left in the current
+// message is always zero. The available count includes the copied prefix.
+int WIN(PeekNamedPipe, 24)
+    PeekNamedPipe(uintptr_t handle, void *buf, u32 capacity, u32 *copied, u32 *available, u32 *left) {
+    if (copied)
+        *copied = 0;
+    if (available)
+        *available = 0;
+    if (left)
+        *left = 0;
+    u32 count = handle > UINT32_MAX ? UINT32_MAX : WxePeek((u32)handle, buf, buf ? capacity : 0);
+    if ((int)count < 0) {
+        SetLastError(count == UINT32_MAX - 1 ? 109 : 6);
+        return 0;
+    }
+    if (available)
+        *available = count;
+    if (copied && buf)
+        *copied = count < capacity ? count : capacity;
+    return 1;
+}

@@ -53,6 +53,7 @@ IMPORT void __std_type_info_destroy_list(void *);
 #include "windows_dispatch.h"
 #include "windows_process.h"
 #include "windows_version.h"
+#include "windows_children.h"
 #include "windows_nls.h"
 
 static int equal(const char *a, const char *b) {
@@ -151,6 +152,7 @@ void test_runtime(void) {
     test_messages();
     test_process();
     test_file_version();
+    test_pipes();
     test_tokens();
     test_locale();
     test_shell_paths();
