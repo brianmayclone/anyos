@@ -23,6 +23,9 @@ EXPORTS
  GetDiskFreeSpaceExW@16
  GetTempPathW@8
  GetTempFileNameW@16
+ FindFirstFileExW@24
+ FindNextFileW@8
+ FindClose@4
  DeleteFileW@4
  MoveFileExW@12
  CreateFileW@28

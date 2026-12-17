@@ -15,6 +15,9 @@ API int WriteFile(u32, const void *, u32, u32 *, void *);
 API int GetDiskFreeSpaceExW(const uint16_t *, uint64_t *, uint64_t *, uint64_t *);
 API u32 GetTempPathW(u32, uint16_t *);
 API u32 GetTempFileNameW(const uint16_t *, const uint16_t *, u32, uint16_t *);
+API u32 FindFirstFileExW(const uint16_t *, u32, void *, u32, const void *, u32);
+API int FindNextFileW(u32, void *);
+API int FindClose(u32);
 API int DeleteFileW(const uint16_t *);
 API int MoveFileExW(const uint16_t *, const uint16_t *, u32);
 API u32 CreateFileW(const uint16_t *, u32, u32, void *, u32, u32, u32);
@@ -584,6 +587,14 @@ static int file_test(void) {
     u32 h = CreateFileW(b, 0x40000000, 0, 0, 3, 0, 0), n = 0;
     if (h == ~0u || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))
         return 55;
+    u32 record[592 / 4];
+    if (FindFirstFileExW(b, 2, record, 0, 0, 0) != ~0u || GetLastError() != 87 ||
+        FindFirstFileExW(b, 0, record, 2, 0, 0) != ~0u || GetLastError() != 50)
+        return 56;
+    h = FindFirstFileExW(b, 1, record, 0, 0, 2);
+    if (h == ~0u || record[8] != 4 || !record[11] || record[141] || FindNextFileW(h, record) ||
+        GetLastError() != 18 || !FindClose(h))
+        return 56;
     h = CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0);
     if (h == ~0u || !GetFileSizeEx(h, &len) || len != 4 || !CloseHandle(h) || !DeleteFileW(b))
         return 56;
