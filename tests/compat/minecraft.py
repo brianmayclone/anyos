@@ -18,7 +18,7 @@ PACKAGES = (
     "base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 "
     "libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 "
     "fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0",
-    "libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers libglfw3",
+    "libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers libglfw3 libudev1",
 )
 
 
@@ -26,16 +26,32 @@ def prepare(opt):
     for source, output, flags in [
         ("linux_sigfault.c", "sigfault", ["-static"]),
         ("linux_interfaces.c", "ifaces", []),
+        ("linux_uevents.c", "uevents", ["-l:libudev.so.1"]),
         ("java_graphics.c", "libgraphics.so", ["-fPIC", "-shared", "-lglfw", "-lGL"]),
     ]:
         subprocess.run(["cc", "-O2", HERE / source, *flags, "-o", opt / output], check=True)
     shutil.copyfile(HERE / "virtualmachine.java", opt / "virtualmachine.java")
 
 
+def verify_hotplug(guest):
+    """Compare native USB registration and removal via two Linux listeners."""
+    guest.enter("lxe run --user /opt/uevents hotplug")
+    guest.wait(b"LXE_UEVENT_READY", 20)
+    guest.send("device_add usb-mouse,bus=usbx.0,id=plug")
+    guest.wait(b"LXE_UEVENT_add", 15)
+    guest.send("device_del plug")
+    out = guest.wait(guest.done, 20)
+    check(b"LXE_UEVENT_remove" in out and b"LXE_UEVENT_OK" in out,
+          "Linux device monitors did not agree on the USB change")
+    print("PASS xHCI USB registration and removal via libudev and netlink")
+    time.sleep(.65)
+
+
 def verify(guest):
     for path, marker in [
         ("/opt/sigfault", b"LXE_SIGFAULT_OK"),
         ("/opt/ifaces", b"LXE_INTERFACES_OK"),
+        ("/opt/uevents", b"LXE_UEVENT_OK"),
         ("/usr/bin/java -version", b"OpenJDK 64-Bit Server VM"),
     ]:
         out = guest.command("lxe run --user " + path)
@@ -47,7 +63,7 @@ def verify(guest):
     for line in out.splitlines():
         if line.startswith((b"Java GL ", b"GLFW vulkan")):
             print(line.decode("utf-8", "replace"))
-    print("PASS synchronous Linux faults, network interfaces, Java and GLFW")
+    print("PASS synchronous Linux faults, network interfaces, libudev, Java and GLFW")
 
 
 def verify_launcher(guest):
@@ -75,6 +91,8 @@ def main():
     cli.description = __doc__
     cli.add_argument("--launcher-deb", type=Path,
                      help="local official Minecraft.deb, enables online bootstrap observation")
+    cli.add_argument("--usb-hotplug", action="store_true",
+                     help="attach and detach a USB mouse during the libudev test")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -97,6 +115,8 @@ def main():
             guest.enter("sync")
             time.sleep(3)
     with boot(args, disk, online=bool(args.launcher_deb)) as guest:
+        if args.usb_hotplug:
+            verify_hotplug(guest)
         verify(guest)
         if args.launcher_deb:
             verify_launcher(guest)

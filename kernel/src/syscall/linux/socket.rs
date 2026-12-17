@@ -2,6 +2,7 @@ use super::*;
 pub(super) mod unix;
 mod rights;
 mod route;
+mod uevent;
 pub(crate) use rights::Rights;
 use crate::ipc::anon_pipe;
 use crate::fs::fd_table::FdKind;
@@ -162,6 +163,8 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         }
         (AF_INET6, _) => return linux_err(EPROTONOSUPPORT),
         (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == 0 => LinuxSocketKind::Route,
+        #[cfg(target_arch = "x86_64")]
+        (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == uevent::PROTOCOL as u64 => LinuxSocketKind::Route,
         (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
         (AF_UNIX, _) => return linux_err(EPROTONOSUPPORT),
         _ => return linux_err(EAFNOSUPPORT),
@@ -577,6 +580,7 @@ pub(super) fn linux_sendto(
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => linux_err(EOPNOTSUPP),
         LinuxSocketState::Route(_) => route::send(socket_id, buf_ptr, len, addr_ptr, addr_len),
         LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
@@ -677,6 +681,9 @@ pub(super) fn linux_recvfrom(
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => {
+            uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, 0)
+        }
         LinuxSocketState::Route(_) => route::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr),
         LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
@@ -814,6 +821,13 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
     }
     let base = unsafe { read_u64(iov, 0) };
     let len = unsafe { read_u64(iov, 8) };
+    if let Ok(id) = fd_socket_id(fd) {
+        if matches!(socket_entry(id), Some(LinuxSocketEntry {
+            protocol: uevent::PROTOCOL, state: LinuxSocketState::Route(_), ..
+        })) {
+            return uevent::recv(id, base, len, flags, name, msg_ptr + 8, msg_ptr);
+        }
+    }
     if let Some(LinuxSocketEntry {
         passcred,
         state: LinuxSocketState::UnixPair { rx, .. },
@@ -862,7 +876,7 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         None => return linux_err(EBADF),
     };
     let port = match entry.state {
-        LinuxSocketState::Route(r) => return route::write_addr(addr_ptr, addrlen_ptr, r.port),
+        LinuxSocketState::Route(r) => return route::write_addr(addr_ptr, addrlen_ptr, r.port, r.groups),
         LinuxSocketState::TcpBound {
             local_port,
             address,
@@ -1064,7 +1078,9 @@ pub(super) fn linux_setsockopt(
         let Some(data) = handlers::helpers::copy_user_bytes(optval, 4, 4) else { return linux_err(EFAULT) };
         let Some(i) = socket_index(id) else { return linux_err(EBADF) };
         let mut table = LINUX_SOCKETS.lock();
-        if !matches!(table[i].state, LinuxSocketState::UnixPair { packet: true, .. }) {
+        if !matches!(table[i].state, LinuxSocketState::UnixPair { packet: true, .. })
+            && !(matches!(table[i].state, LinuxSocketState::Route(_)) && table[i].protocol == uevent::PROTOCOL)
+        {
             return linux_err(EOPNOTSUPP);
         }
         table[i].passcred = data != [0; 4];

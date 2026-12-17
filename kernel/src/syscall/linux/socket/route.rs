@@ -1,4 +1,4 @@
-//! Read-only NETLINK_ROUTE interface dumps. Keep a single request on the
+//! Netlink addressing and read-only NETLINK_ROUTE dumps. Keep a single request on the
 //! socket. The bounded reply comes from the same anyOS configuration that
 //! services IP traffic, with no host or virtual-machine dependencies.
 use super::*;
@@ -25,6 +25,9 @@ const NIC: u32 = 2;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Route {
     pub port: u32,
+    pub groups: u32,
+    pub cursor: u64,
+    pub raw_read: bool,
     kind: u16,
     family: u8,
     seq: u32,
@@ -33,21 +36,25 @@ pub(super) struct Route {
 impl Route {
     pub fn readable(self) -> bool {
         self.kind != 0
+            || (self.groups != 0 && self.cursor < crate::drivers::hotplug::next_sequence())
     }
 }
 
-fn sockaddr(ptr: u64, len: u64) -> Result<u32, i32> {
+fn sockaddr(ptr: u64, len: u64) -> Result<(u32, u32), i32> {
     if len < 12 {
         return Err(EINVAL);
     }
     let bytes = handlers::helpers::copy_user_bytes(ptr, 12, 12).ok_or(EFAULT)?;
-    if bytes[..2] != (AF_NETLINK as u16).to_le_bytes() || bytes[8..] != [0; 4] {
+    if bytes[..2] != (AF_NETLINK as u16).to_le_bytes() {
         return Err(EOPNOTSUPP);
     }
-    Ok(u32::from_le_bytes(bytes[4..8].try_into().unwrap()))
+    Ok((
+        u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+        u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
+    ))
 }
 
-pub(super) fn write_addr(ptr: u64, len_ptr: u64, port: u32) -> u64 {
+pub(super) fn write_addr(ptr: u64, len_ptr: u64, port: u32, groups: u32) -> u64 {
     if ptr == 0 {
         return 0;
     }
@@ -58,6 +65,7 @@ pub(super) fn write_addr(ptr: u64, len_ptr: u64, port: u32) -> u64 {
     let mut addr = [0u8; 12];
     addr[..2].copy_from_slice(&(AF_NETLINK as u16).to_le_bytes());
     addr[4..8].copy_from_slice(&port.to_le_bytes());
+    addr[8..].copy_from_slice(&groups.to_le_bytes());
     if size != 0 && !handlers::helpers::copy_to_user_bytes(ptr, &addr[..size], 12) {
         return linux_err(EFAULT);
     }
@@ -68,8 +76,8 @@ pub(super) fn write_addr(ptr: u64, len_ptr: u64, port: u32) -> u64 {
 }
 
 pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
-    let want = match sockaddr(ptr, len) {
-        Ok(pid) => pid,
+    let (want, groups) = match sockaddr(ptr, len) {
+        Ok(addr) => addr,
         Err(err) => return linux_err(err),
     };
     // A nonzero port is unique per route socket, independent of process IDs.
@@ -80,27 +88,40 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64) -> u64 {
     let LinuxSocketState::Route(r) = table[index].state else {
         return linux_err(EBADF);
     };
+    let protocol = table[index].protocol;
+    if groups != 0 && (protocol != uevent::PROTOCOL || groups & !3 != 0) {
+        return linux_err(EOPNOTSUPP);
+    }
     if r.port != 0 {
         return linux_err(EINVAL);
     }
     let mut port = if want == 0 { 0x80000000 | id } else { want };
-    while table
-        .iter()
-        .any(|e| matches!(e.state, LinuxSocketState::Route(s) if s.port == port))
-    {
+    while table.iter().any(|e| {
+        e.protocol == protocol && matches!(e.state, LinuxSocketState::Route(s) if s.port == port)
+    }) {
         if want != 0 {
             return linux_err(EADDRINUSE);
         }
         port = port.wrapping_add(1);
     }
-    table[index].state = LinuxSocketState::Route(Route { port, ..r });
+    let cursor = if groups != 0 {
+        crate::drivers::hotplug::next_sequence()
+    } else {
+        0
+    };
+    table[index].state = LinuxSocketState::Route(Route {
+        port,
+        groups,
+        cursor,
+        ..r
+    });
     0
 }
 
 pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64 {
     if dest != 0 {
         match sockaddr(dest, dest_len) {
-            Ok(0) => {}
+            Ok((0, 0)) => {}
             Ok(_) => return linux_err(EOPNOTSUPP),
             Err(err) => return linux_err(err),
         }
@@ -171,7 +192,7 @@ pub(super) fn recv(id: u32, ptr: u64, len: u64, flags: u64, src: u64, src_len: u
     if n > 0 && !handlers::helpers::copy_to_user_bytes(ptr, &dump.bytes[..n], 4096) {
         return linux_err(EFAULT);
     }
-    let rc = write_addr(src, src_len, 0);
+    let rc = write_addr(src, src_len, 0, 0);
     if rc != 0 {
         return rc;
     }

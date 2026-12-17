@@ -134,7 +134,10 @@ pub fn register_device(dev: UsbDevice) {
         }
     }
 
-    USB_DEVICES.lock().push(dev);
+    let change = super::hotplug::UsbChange::from_device(&dev, true);
+    let mut devices = USB_DEVICES.lock();
+    devices.push(dev);
+    super::hotplug::publish(change);
 }
 
 pub fn devices() -> Vec<UsbDevice> {
@@ -149,6 +152,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         .position(|d| d.port == port && d.controller == controller)
     {
         let dev = devs.remove(pos);
+        super::hotplug::publish(super::hotplug::UsbChange::from_device(&dev, false));
         drop(devs);
         hid::disconnect(&dev);
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
