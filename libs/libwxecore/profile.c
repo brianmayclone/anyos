@@ -351,3 +351,35 @@ EXPORT unsigned GetTickCount(void) {
   QueryPerformanceCounter(&ticks);
   return (unsigned)ticks;
 }
+
+IMPORT unsigned WxeKeyboardLayout(void);
+IMPORT unsigned GetCurrentThreadId(void);
+
+// anyOS has one active global layout. The other compiled layouts are
+// available for selection but are not simultaneously active input locales.
+EXPORT uintptr_t GetKeyboardLayout(unsigned thread) {
+  if (thread && thread != GetCurrentThreadId()) {
+    SetLastError(50);
+    return 0;
+  }
+  // LayoutId in kernel/src/drivers/input/layout. HKL carries LANGID in
+  // its low word. Use that same ID as the device for a standard layout.
+  static const unsigned ids[] = {0x0409, 0x0407, 0x0807, 0x040c, 0x0415};
+  unsigned index = WxeKeyboardLayout();
+  if (index >= sizeof ids / sizeof ids[0]) {
+    SetLastError(50);
+    return 0;
+  }
+  return ids[index] * 0x10001u;
+}
+
+EXPORT int GetKeyboardLayoutList(int count, uintptr_t *layouts) {
+  if (count < 0 || (count && !layouts)) {
+    SetLastError(87);
+    return 0;
+  }
+  uintptr_t layout = GetKeyboardLayout(0);
+  if (!layout) return 0;
+  if (count) layouts[0] = layout;
+  return 1;
+}

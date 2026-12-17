@@ -275,6 +275,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     match nr {
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
         0x02a1 => return net::lookup(a1, a2, a3),
+        0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
         0x02a2 => return resources::find(a1, a2 as u32, a3, a4).unwrap_or(0),
         // The WXE runtime owns Windows handle semantics. Reuse the native
         // pipe and descriptor table, including their close-on-exec flags.

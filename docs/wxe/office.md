@@ -18,8 +18,8 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Reached missing `KERNEL32!RaiseException` and exited with 127 |
 | Retail `Office/Setup64.exe` | i386 | Reached missing `ADVAPI32!EventRegister` and exited with 127 |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | Passed the earlier RTTI failure. Reached unresolved `_CxxThrowException` and faulted at RVA `0x1984f2` with exit 139 |
-| `OfficeClickToRun.exe` | AMD64 | Passed static TLS initialization. Delay-loading `WS2_32.dll` failed, followed by unresolved `RaiseException` and exit 139 |
-| `IntegratedOffice.exe` | AMD64 | Reached missing `msi.dll`, then unresolved `RaiseException` and exit 139 |
+| `OfficeClickToRun.exe` | AMD64 | Loaded Winsock, created an event and initialized a COM apartment. The next delay-load lookup was `CoInitializeSecurity`, followed by unresolved `RaiseException` and exit 139 |
+| `IntegratedOffice.exe` | AMD64 | Queried the local MSI inventory and active keyboard layout. Reached unresolved completion port, timer and list operations, then faulted at RVA `0x1ba11` with exit 139 |
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. The setup probe
@@ -31,6 +31,12 @@ individually. They do not verify deployment, service installation,
 activation, Word or Excel. The client also calls unresolved resource,
 formatting and CRT functions before the throw. The original cause of that
 exception remains undetermined.
+
+The Win64 runtime now provides [read-only MSI queries](installer.md),
+Winsock startup and address resolution, COM apartment lifetime and
+anonymous event creation with wait and modify access. The service still
+needs [COM security #52](https://github.com/brianmayclone/anyos/issues/52).
+The integration helper also needs [worker synchronization #55](https://github.com/brianmayclone/anyos/issues/55).
 
 Track [Office installation #38](https://github.com/brianmayclone/anyos/issues/38),
 [native PE32 execution #41](https://github.com/brianmayclone/anyos/issues/41),

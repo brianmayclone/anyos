@@ -80,7 +80,7 @@ printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n' > "$t
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoGetApartmentType\n StringFromGUID2\n' > "$tmp/ole32.def"
 printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n' > "$tmp/advapi32.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __std_type_info_name\n __std_type_info_compare\n __std_type_info_destroy_list\n' > "$tmp/rt.def"
-printf 'LIBRARY USER32.dll\nEXPORTS\n MessageBoxA\n MessageBoxW\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
+printf 'LIBRARY USER32.dll\nEXPORTS\n GetKeyboardLayout\n GetKeyboardLayoutList\n MessageBoxA\n MessageBoxW\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
 for dll in ucrt string user32 convert ole32 advapi32 rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done

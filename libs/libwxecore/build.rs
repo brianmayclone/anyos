@@ -66,7 +66,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),

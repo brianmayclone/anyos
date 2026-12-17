@@ -21,6 +21,8 @@ IMPORT unsigned CoInitialize(void *);
 IMPORT unsigned CoGetApartmentType(int *, int *);
 IMPORT void CoUninitialize(void);
 IMPORT unsigned GetTickCount(void);
+IMPORT uintptr_t GetKeyboardLayout(unsigned);
+IMPORT int GetKeyboardLayoutList(int, uintptr_t *);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
@@ -74,6 +76,12 @@ static void test_apartments(void) {
 
 void test_runtime(void) {
     test_apartments();
+    uintptr_t layout[2] = {0, 123};
+    if (GetKeyboardLayoutList(0, NULL) != 1 || GetKeyboardLayoutList(2, layout) != 1 ||
+        !layout[0] || layout[1] != 123 || GetKeyboardLayout(0) != layout[0] ||
+        GetKeyboardLayoutList(1, NULL) || GetLastError() != 87 ||
+        GetKeyboardLayoutList(-1, layout) || GetLastError() != 87)
+        ExitProcess(86);
     Unit root[16];
     root[0] = 123;
     if (ExpandEnvironmentStringsW(L"%SystemRoot%", NULL, 0) != 11 ||
