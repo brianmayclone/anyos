@@ -22,7 +22,9 @@ const REDIR_MASKED: u64 = 1 << 16;
 const REDIR_LEVEL: u64 = 1 << 15; // Level-triggered
 const REDIR_ACTIVELOW: u64 = 1 << 13; // Active-low polarity
 
-/// Maximum number of redirection entries reported by the I/O APIC.
+/// Serialize indirect register accesses after the boot-only setup.
+static REG_ACCESS: crate::sync::spinlock::Spinlock<()> = crate::sync::spinlock::Spinlock::new(());
+static mut GSI_BASE: u32 = u32::MAX;
 static mut IOAPIC_MAX_ENTRIES: u32 = 0;
 
 /// ISO overrides: for each ISA IRQ (0-15), store the actual GSI it maps to.
@@ -53,6 +55,7 @@ pub fn init(io_apic_info: &[IoApicInfo], isos: &[IsoInfo]) {
     let max_entries = ((version >> 16) & 0xFF) + 1;
     unsafe {
         IOAPIC_MAX_ENTRIES = max_entries;
+        GSI_BASE = info.gsi_base;
     }
 
     crate::serial_verbose_println!(
@@ -157,6 +160,7 @@ pub fn unmask(gsi: u32) {
         return;
     }
 
+    let _guard = REG_ACCESS.lock();
     let entry = read_redir(gsi);
     write_redir(gsi, entry & !REDIR_MASKED);
 }
@@ -178,6 +182,7 @@ pub fn mask(gsi: u32) {
         return;
     }
 
+    let _guard = REG_ACCESS.lock();
     let entry = read_redir(gsi);
     write_redir(gsi, entry | REDIR_MASKED);
 }
@@ -189,6 +194,7 @@ pub fn set_destination(gsi: u32, lapic_id: u8) {
         return;
     }
 
+    let _guard = REG_ACCESS.lock();
     let entry = read_redir(gsi);
     // Clear destination bits (56-63) and set new destination
     let entry = (entry & 0x00FFFFFF_FFFFFFFF) | ((lapic_id as u64) << 56);
@@ -237,4 +243,24 @@ pub fn disable_legacy_pic() {
         crate::arch::x86::port::outb(0xA1, 0xFF);
     }
     crate::serial_verbose_println!("  Legacy 8259 PIC disabled");
+}
+
+/// Bind only an unassigned, masked non-ISA pin on the first I/O APIC.
+/// The caller provides a reserved IDT vector and unmasks after installing
+/// its handler. Synchronize IOREGSEL + IOWIN across the IRQ and worker.
+pub(crate) fn claim_level_low(gsi: u32, vector: u8) -> bool {
+    let _guard = REG_ACCESS.lock();
+    if gsi < 16
+        || gsi >= unsafe { IOAPIC_MAX_ENTRIES }
+        || unsafe { GSI_BASE } != 0
+        || read_redir(gsi) != REDIR_MASKED
+    {
+        return false;
+    }
+    let destination = (crate::arch::x86::smp::bsp_lapic_id() as u64) << 56;
+    write_redir(
+        gsi,
+        destination | REDIR_MASKED | REDIR_ACTIVELOW | REDIR_LEVEL | u64::from(vector),
+    );
+    true
 }

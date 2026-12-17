@@ -166,7 +166,13 @@ pub fn init(rsdp_hint: u32) {
                 fadt.pm_tmr_blk,
                 fadt.sci_interrupt
             );
+            let dsdt = if fadt.x_dsdt != 0 {
+                fadt.x_dsdt
+            } else {
+                u64::from(fadt.dsdt)
+            };
             *FADT.lock() = Some(fadt);
+            inspect_input_table(dsdt);
         }
         None => {
             crate::serial_verbose_println!("  ACPI PM: FADT not found or parse failed");
@@ -883,4 +889,23 @@ unsafe fn wrmsr(msr: u32, value: u64) {
         in("edx") hi,
         options(nostack, preserves_flags),
     );
+}
+
+/// Borrow the boot-only mapping before SMP. The DSDT can start near a
+/// page boundary. Neither the header nor the table may exceed this window.
+fn inspect_input_table(phys: u64) {
+    if phys == 0 || phys > u32::MAX as u64 - 36 {
+        return;
+    }
+    let off = (phys & 4095) as usize;
+    let header = pm_map(phys as u32, 36);
+    let len = unsafe { core::ptr::read_unaligned((header + 4) as *const u32) } as usize;
+    pm_unmap((off + 36).div_ceil(4096));
+    if len < 36 || off + len > ACPI_PM_MAP_PAGES * 4096 || phys + len as u64 > 1 << 32 {
+        return;
+    }
+    let va = pm_map(phys as u32, len as u32);
+    let data = unsafe { core::slice::from_raw_parts(va as *const u8, len) };
+    crate::drivers::input::i2c_hid::discover(data);
+    pm_unmap((off + len).div_ceil(4096));
 }

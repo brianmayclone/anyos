@@ -45,6 +45,9 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
     );
     task::scheduler::spawn(task::cpu_monitor::start, 10, "cpu_monitor");
     task::scheduler::spawn(drivers::usb::poll_thread, 50, "usb_poll");
+    if drivers::input::i2c_hid::has_candidate() {
+        task::scheduler::spawn(drivers::input::i2c_hid::worker, 50, "i2c_hid");
+    }
     task::scheduler::spawn(crate::fs::vfs::writeback_daemon, 50, "fs_writeback");
     // Opt-in (boot param `schedstress`): concurrent SMP scheduler stress test,
     // the safety net for the Phase 4b run-queue lock split. Prints

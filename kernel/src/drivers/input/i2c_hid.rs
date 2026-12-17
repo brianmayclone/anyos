@@ -1,214 +1,184 @@
-//! HID-over-I2C framing and touchpad input. A board must provide the ACPI
-//! bus, address, descriptor register, reset completion and interrupt source.
-//! SMBus-only hosts cannot execute these combined transactions.
+//! Single-controller native HID-over-I2C. Boot discovery is read-only.
+//! One worker exclusively owns the mapped controller and HID decoder.
+//! The interrupt only masks the active-low line and publishes work.
+mod acpi;
+mod designware;
+mod event;
 use super::pointer::{Kind, Pointer};
+use acpi::Target;
+use crate::arch::x86::{ioapic, pit};
+use crate::drivers::{pci, pci_msi};
+use crate::memory::{address::PhysAddr, virtual_mem};
 use crate::sync::spinlock::Spinlock;
-use alloc::vec;
-use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-// ── I2C-HID Protocol Constants ──────────────────────────────────────────────
+static CANDIDATE: Spinlock<Option<Target>> = Spinlock::new(None);
+static GSI: AtomicU32 = AtomicU32::new(u32::MAX);
+static LINE: event::Line = event::Line::new();
+static ONLINE: AtomicBool = AtomicBool::new(false);
 
-/// I2C-HID register addresses (from HID descriptor)
-const I2C_HID_DESC_REGISTER: u16 = 0x0001; // Default, overridden by ACPI
-const I2C_HID_REPORT_DESC_REG: u16 = 0x0002;
-const I2C_HID_INPUT_REG: u16 = 0x0003;
-const I2C_HID_OUTPUT_REG: u16 = 0x0004;
-const I2C_HID_COMMAND_REG: u16 = 0x0005;
-const I2C_HID_DATA_REG: u16 = 0x0006;
-
-/// I2C-HID commands (written to command register)
-const CMD_RESET: u8 = 0x01;
-const CMD_GET_REPORT: u8 = 0x02;
-const CMD_SET_REPORT: u8 = 0x03;
-const CMD_SET_POWER: u8 = 0x08;
-
-/// Power states
-const POWER_ON: u8 = 0x00;
-const POWER_SLEEP: u8 = 0x01;
-
-// ── I2C-HID Descriptor (returned by device at desc register) ────────────────
-
-/// The HID descriptor returned by the I2C device.
-/// 30 bytes, defines register addresses and report sizes.
-#[repr(C, packed)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct I2cHidDescriptor {
-    pub desc_length: u16,        // Total descriptor length (should be 30)
-    pub bcd_version: u16,        // I2C-HID version (0x0100 = 1.0)
-    pub report_desc_length: u16, // Length of HID report descriptor
-    pub report_desc_register: u16,
-    pub input_register: u16,
-    pub max_input_length: u16,
-    pub output_register: u16,
-    pub max_output_length: u16,
-    pub command_register: u16,
-    pub data_register: u16,
-    pub vendor_id: u16,
-    pub product_id: u16,
-    pub version_id: u16,
-    pub reserved: u32,
+pub(crate) fn discover(table: &[u8]) {
+    *CANDIDATE.lock() = acpi::discover(table);
+}
+pub(crate) fn has_candidate() -> bool {
+    CANDIDATE.lock().is_some()
+}
+pub fn is_available() -> bool {
+    ONLINE.load(Ordering::Acquire)
+}
+pub fn device_count() -> usize {
+    usize::from(is_available())
 }
 
-struct I2cHidDevice {
-    i2c_addr: u8,
-    irq: u8,
-    hid_desc: I2cHidDescriptor,
-    pointer: Pointer,
-    buttons: u8,
-}
-
-static DEVICES: Spinlock<Vec<I2cHidDevice>> = Spinlock::new(Vec::new());
-
-// ── I2C Transport ───────────────────────────────────────────────────────────
-
-/// Read bytes from an I2C-HID device register.
-/// Uses the kernel's SMBus/I2C driver for the actual bus transaction.
-fn i2c_read_register(i2c_addr: u8, register: u16, buf: &mut [u8]) -> bool {
-    // Write the 2-byte register address, then read the response
-    let reg_bytes = register.to_le_bytes();
-    crate::drivers::i2c::write_then_read(i2c_addr, &reg_bytes, buf)
-}
-
-/// Write bytes to an I2C-HID device.
-fn i2c_write(i2c_addr: u8, data: &[u8]) -> bool {
-    crate::drivers::i2c::write(i2c_addr, data)
-}
-
-/// For SET_POWER and RESET the argument precedes the opcode.
-fn send_command(addr: u8, reg: u16, opcode: u8, argument: u8) -> bool {
-    let [lo, hi] = reg.to_le_bytes();
-    i2c_write(addr, &[lo, hi, argument, opcode])
-}
-
-// ── Device Initialization ───────────────────────────────────────────────────
-
-/// Initialize an I2C-HID device at the given address.
-/// Requires a controller with repeated-start support.
-pub fn probe_device(i2c_addr: u8, desc_register: u16, irq: u8) -> bool {
-    crate::serial_println!(
-        "  I2C-HID: probing addr={:#04x} desc_reg={:#06x} irq={}",
-        i2c_addr,
-        desc_register,
-        irq
-    );
-
-    // Read HID descriptor
-    let mut desc_buf = [0u8; 30];
-    if !i2c_read_register(i2c_addr, desc_register, &mut desc_buf) {
-        crate::serial_println!("  I2C-HID: failed to read descriptor");
-        return false;
+struct Controller(u64);
+impl designware::Registers for Controller {
+    fn read(&mut self, reg: u32) -> u32 {
+        unsafe { core::ptr::read_volatile((self.0 + u64::from(reg)) as *const u32) }
     }
-
-    let hid_desc: I2cHidDescriptor =
-        unsafe { core::ptr::read_unaligned(desc_buf.as_ptr() as *const _) };
-
-    // Copy fields out of packed struct to avoid unaligned references
-    let desc_len = { hid_desc.desc_length };
-    let bcd_ver = { hid_desc.bcd_version };
-    let vid = { hid_desc.vendor_id };
-    let pid = { hid_desc.product_id };
-    let ver = { hid_desc.version_id };
-    let rd_length = { hid_desc.report_desc_length };
-
-    if desc_len != 30 || bcd_ver != 0x100 || hid_desc.max_input_length < 3 {
-        crate::serial_println!(
-            "  I2C-HID: invalid descriptor (len={}, ver={:#06x})",
-            desc_len,
-            bcd_ver
-        );
-        return false;
+    fn write(&mut self, reg: u32, value: u32) {
+        unsafe { core::ptr::write_volatile((self.0 + u64::from(reg)) as *mut u32, value) }
     }
+    fn millis(&self) -> u64 {
+        pit::real_ms_since_boot()
+    }
+}
 
-    crate::serial_println!(
-        "  I2C-HID: VID={:#06x} PID={:#06x} ver={:#06x} report_desc_len={}",
-        vid,
-        pid,
-        ver,
-        rd_length
-    );
-
-    if !send_command(i2c_addr, hid_desc.command_register, CMD_SET_POWER, POWER_ON)
-        || !send_command(i2c_addr, hid_desc.command_register, CMD_RESET, 0)
+fn controller(target: Target) -> Option<Controller> {
+    let devices = pci::devices();
+    let p = devices
+        .iter()
+        .find(|p| p.bus == 0 && p.device == target.slot && p.function == target.function)?;
+    // Sunrise Point-LP I2C, already powered and memory decoding enabled.
+    // No PCI writes, no reset of a shared LPSS block and no bus mastering.
+    if p.vendor_id != 0x8086
+        || !matches!(p.device_id, 0x9d60..=0x9d65)
+        || pci::pci_config_read16(0, p.device, p.function, 4) & 2 == 0
     {
-        return false;
+        return None;
     }
-    // Reset completes with a zero-length input report.
-    let mut reset = [0xffu8; 2];
-    let mut complete = false;
-    for _ in 0..50 {
-        crate::arch::x86::pit::delay_ms(2);
-        if i2c_read_register(i2c_addr, hid_desc.input_register, &mut reset) && reset == [0, 0] {
-            complete = true;
+    let high = match p.bars[0] & 15 {
+        0 => 0,
+        4 => u64::from(p.bars[1]) << 32,
+        _ => return None,
+    };
+    let address = high | u64::from(p.bars[0] & !15);
+    if address < 0x100000 || address & 4095 != 0 || address >= 1 << 52 {
+        return None;
+    }
+    let va = virtual_mem::map_mmio(PhysAddr::new(address), 1)?;
+    Some(Controller(va.as_u64()))
+}
+
+fn irq(_: u8) {
+    ioapic::mask(GSI.load(Ordering::Acquire));
+    LINE.notify();
+}
+
+fn arm(gsi: u32) {
+    LINE.arm();
+    ioapic::unmask(gsi);
+}
+
+fn bind(gsi: u32) -> Option<()> {
+    // Share the kernel's vector allocator with PCI, not its device setup.
+    let vector = pci_msi::alloc_vector()?;
+    if !ioapic::claim_level_low(gsi, vector) {
+        pci_msi::free_vector(vector);
+        return None;
+    }
+    GSI.store(gsi, Ordering::Release);
+    pci_msi::register_msi_handler(vector, irq);
+    Some(())
+}
+
+fn sleep(ms: u32) {
+    let ticks = (pit::TICK_HZ * ms).div_ceil(1000).max(1);
+    crate::task::scheduler::sleep_until(pit::get_ticks().wrapping_add(ticks));
+}
+
+fn run(t: Target) -> Option<()> {
+    let mut bus = controller(t)?;
+    let mut transfer = |tx: &[u8], rx: &mut [u8]| {
+        designware::transfer(&mut bus, t.address, t.hz, tx, rx).then_some(())
+    };
+    let mut hid = [0u8; 30];
+    transfer(&t.descriptor.to_le_bytes(), &mut hid)?;
+    let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
+    let rd_len = usize::from(word(4));
+    let input_len = usize::from(word(10));
+    let command = word(16);
+    if word(0) != 30
+        || word(2) != 0x100
+        || !(1..=4096).contains(&rd_len)
+        || !(3..=1026).contains(&input_len)
+        || command == 0
+        || word(6) == 0
+    {
+        return None;
+    }
+    bind(t.gsi)?;
+    let [lo, hi] = command.to_le_bytes();
+    transfer(&[lo, hi, 0, 8], &mut [])?; // SET_POWER
+    sleep(20);
+    transfer(&[lo, hi, 0, 1], &mut [])?; // RESET
+    arm(t.gsi);
+    let mut input = alloc::vec![0u8;input_len];
+    let mut reset = false;
+    for _ in 0..250 {
+        if LINE.take() {
+            // An interrupt-driven input read has no register-write prefix.
+            transfer(&[], &mut input)?;
+            if event::input(&input)? == event::Input::Reset {
+                reset = true;
+                break;
+            }
+            arm(t.gsi);
+        }
+        sleep(2);
+    }
+    if !reset {
+        return None;
+    }
+    let mut report = alloc::vec![0u8;rd_len];
+    transfer(&word(6).to_le_bytes(), &mut report)?;
+    let mut pointer = Pointer::parse(&report)?;
+    if pointer.kind != Kind::Touchpad || pointer.bytes() + 2 > input_len {
+        return None;
+    }
+    ONLINE.store(true, Ordering::Release);
+    crate::serial_println!("[OK] I2C-HID touchpad initialized");
+    let mut buttons = 0;
+    arm(t.gsi);
+    loop {
+        if !LINE.take() {
+            sleep(4);
+            continue;
+        }
+        if transfer(&[], &mut input).is_none() {
             break;
         }
+        let Some(event::Input::Report(data)) = event::input(&input) else {
+            break;
+        };
+        let screen = super::vmmouse::get_screen_size_pub();
+        if let Some((dx, dy, dz, b)) = pointer.decode(data, screen) {
+            super::mouse::inject_relative(dx, dy, dz, b, &mut buttons);
+        }
+        arm(t.gsi);
     }
-    if !complete {
-        return false;
-    }
-    // Read HID report descriptor
-    let rd_len = rd_length as usize;
-    if rd_len == 0 || rd_len > 4096 {
-        crate::serial_println!("  I2C-HID: invalid report desc length {}", rd_len);
-        return false;
-    }
-
-    let mut report_desc = vec![0u8; rd_len];
-    let rd_register = { hid_desc.report_desc_register };
-    if !i2c_read_register(i2c_addr, rd_register, &mut report_desc) {
-        crate::serial_println!("  I2C-HID: failed to read report descriptor");
-        return false;
-    }
-
-    let Some(pointer) = Pointer::parse(&report_desc) else {
-        return false;
-    };
-    if pointer.kind != Kind::Touchpad
-        || pointer.bytes() + 2 > usize::from(hid_desc.max_input_length)
-    {
-        return false;
-    }
-    DEVICES.lock().push(I2cHidDevice {
-        i2c_addr,
-        irq,
-        hid_desc,
-        pointer,
-        buttons: 0,
-    });
-    true
+    super::mouse::inject_relative(0, 0, 0, 0, &mut buttons);
+    None
 }
 
-pub fn handle_input_report(i2c_addr: u8, report: &[u8]) {
-    let mut devs = DEVICES.lock();
-    let dev = match devs.iter_mut().find(|d| d.i2c_addr == i2c_addr) {
-        Some(d) => d,
-        None => return,
-    };
-
-    if report.len() < 2 {
-        return;
+pub extern "C" fn worker() {
+    let target = CANDIDATE.lock().take();
+    if let Some(t) = target {
+        let _ = run(t);
+        if GSI.load(Ordering::Acquire) == t.gsi {
+            ioapic::mask(t.gsi);
+        }
+        ONLINE.store(false, Ordering::Release);
+        crate::serial_verbose_println!("I2C-HID: input path inactive");
     }
-
-    // First 2 bytes = report length (I2C-HID framing)
-    let report_len = u16::from_le_bytes([report[0], report[1]]) as usize;
-    if report_len < 3 || report_len > report.len() {
-        return;
-    }
-    let data = &report[2..report_len]; // Skip length prefix
-
-    if report_len > usize::from(dev.hid_desc.max_input_length) {
-        return;
-    }
-    let screen = super::vmmouse::get_screen_size_pub();
-    if let Some((dx, dy, dz, buttons)) = dev.pointer.decode(data, screen) {
-        super::mouse::inject_relative(dx, dy, dz, buttons, &mut dev.buttons);
-    }
-}
-
-pub fn is_available() -> bool {
-    !DEVICES.lock().is_empty()
-}
-
-/// Get the number of registered I2C-HID devices.
-pub fn device_count() -> usize {
-    DEVICES.lock().len()
+    crate::task::scheduler::exit_current(0);
 }
