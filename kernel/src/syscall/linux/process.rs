@@ -687,38 +687,48 @@ fn read_exec_string_array(ptr: u64, max_entries: usize) -> Result<Vec<String>, i
     Err(E2BIG)
 }
 
-/// waitid(P_ALL/P_PID, WEXITED), using the same single-consumer child
-/// exit queue as wait4. Return siginfo_t, not an encoded wait status.
+/// waitid(P_ALL/P_PID, WEXITED). WNOWAIT observes an exit while leaving
+/// both the status and SIGCHLD available to a subsequent reaper.
 pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) -> u64 {
-    use crate::task::scheduler;
+    use crate::task::scheduler::{self, LinuxChildStatus};
     const WEXITED: u64 = 4;
     const WNOHANG: u64 = 1;
-    if opts & WEXITED == 0 || opts & !(WEXITED | WNOHANG) != 0 { return linux_err(EINVAL); }
-    if !handlers::helpers::is_user_range_accessible(ptr, 128)
-        || (usage != 0 && !handlers::helpers::is_user_range_accessible(usage, 144)) {
+    const WNOWAIT: u64 = 0x0100_0000;
+    if opts & WEXITED == 0 || opts & !(WEXITED | WNOHANG | WNOWAIT) != 0 {
+        return linux_err(EINVAL);
+    }
+    if !handlers::helpers::is_user_range_writable(ptr, 128)
+        || (usage != 0 && !handlers::helpers::is_user_range_writable(usage, 144))
+    {
         return linux_err(EFAULT);
     }
-    let nowait = opts & WNOHANG != 0;
-    let (pid, code) = match kind {
-        0 => if nowait { scheduler::try_waitpid_any() } else { scheduler::waitpid_any() },
+    let target = match kind {
+        0 => None,
         1 if id > 0 && id <= i32::MAX as u64 => {
-            let Some(tid) = scheduler::linux_pid_native(id as u32) else { return linux_err(ECHILD) };
-            if !scheduler::linux_is_child(tid) { return linux_err(ECHILD); }
-            (tid, if nowait { scheduler::try_waitpid(tid) } else { scheduler::waitpid(tid) })
+            let Some(tid) = scheduler::linux_pid_native(id as u32) else {
+                return linux_err(ECHILD);
+            };
+            Some(tid)
         }
         _ => return linux_err(EINVAL),
     };
-    if pid == u32::MAX || code == u32::MAX { return linux_err(ECHILD); }
+    let keep = opts & WNOWAIT != 0;
     let mut info = [0u8; 128];
-    if pid < u32::MAX - 1 && code < u32::MAX - 2 {
-        let uid = current_linux_real_id(true);
-        for (off, field) in [(0, 17u32), (8, 1), (16, pid), (20, uid), (24, code & 0xff)] {
-            info[off..off+4].copy_from_slice(&field.to_le_bytes());
+    match scheduler::linux_wait_child(target, opts & WNOHANG != 0, keep) {
+        LinuxChildStatus::Missing => return linux_err(ECHILD),
+        LinuxChildStatus::Running => {}
+        LinuxChildStatus::Exited { pid, uid, code } => {
+            for (off, field) in [(0, 17u32), (8, 1), (16, pid), (20, uid), (24, code & 0xff)] {
+                info[off..off + 4].copy_from_slice(&field.to_le_bytes());
+            }
+            if !keep {
+                scheduler::current_signal_clear_pending(crate::ipc::signal::SIGCHLD);
+            }
         }
-        scheduler::current_signal_clear_pending(crate::ipc::signal::SIGCHLD);
     }
-    if !handlers::helpers::copy_to_user_bytes(ptr, &info, 128) ||
-        (usage != 0 && !handlers::helpers::copy_to_user_bytes(usage, &[0;144], 144)) {
+    if !handlers::helpers::copy_to_user_bytes(ptr, &info, 128)
+        || (usage != 0 && !handlers::helpers::copy_to_user_bytes(usage, &[0; 144], 144))
+    {
         return linux_err(EFAULT);
     }
     0

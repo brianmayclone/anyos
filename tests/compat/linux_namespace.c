@@ -294,8 +294,50 @@ static int init_process(void *arg) {
     CHECK(pid >= 0);
     if (!pid) _exit(47);
     siginfo_t info;
+    CHECK(waitid(P_PID, pid, &info, WEXITED | WNOWAIT) == 0);
+    CHECK(info.si_pid == pid && info.si_signo == SIGCHLD && info.si_status == 47);
+    CHECK(waitid(P_ALL, 0, &info, WEXITED | WNOWAIT | WNOHANG) == 0);
+    CHECK(info.si_pid == pid && info.si_status == 47);
     CHECK(waitid(P_ALL, 0, &info, WEXITED) == 0);
     CHECK(info.si_pid == pid && info.si_signo == SIGCHLD && info.si_status == 47 && info.si_code == CLD_EXITED);
+    return 0;
+}
+
+// A process watcher can be a different pthread from the one that forked.
+static void *observe_child(void *arg) {
+    pid_t pid = *(pid_t *)arg;
+    siginfo_t info;
+    if (waitid(P_PID, pid, &info, WEXITED | WNOWAIT) != 0
+            || info.si_pid != pid || info.si_code != CLD_EXITED || info.si_status != 54)
+        return (void *)1;
+    return NULL;
+}
+
+static int observe_exit(void) {
+    int gate[2];
+    CHECK(pipe(gate) == 0);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        char c;
+        close(gate[1]);
+        _exit(read(gate[0], &c, 1) == 1 ? 54 : 55);
+    }
+    close(gate[0]);
+    siginfo_t info;
+    memset(&info, 0xff, sizeof(info));
+    CHECK(waitid(P_PID, pid, &info, WEXITED | WNOWAIT | WNOHANG) == 0);
+    CHECK(info.si_pid == 0 && info.si_signo == 0);
+    pthread_t watcher;
+    CHECK(pthread_create(&watcher, NULL, observe_child, &pid) == 0);
+    CHECK(write(gate[1], "x", 1) == 1);
+    close(gate[1]);
+    void *result;
+    CHECK(pthread_join(watcher, &result) == 0 && result == NULL);
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 54);
+    CHECK(waitid(P_PID, pid, &info, WEXITED | WNOWAIT | WNOHANG) == -1 && errno == ECHILD);
+    puts("WAITID OBSERVE PASS");
     return 0;
 }
 
@@ -485,6 +527,7 @@ int main(void) {
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     CHECK(stat("/proc/self/task", &before) == 0 && getpid() != 1);
     puts("PID AND SHARED ROOT PASS");
+    CHECK(observe_exit() == 0);
     CHECK(edge_notifications() == 0);
     CHECK(udp_route() == 0);
     CHECK(local_socket() == 0);

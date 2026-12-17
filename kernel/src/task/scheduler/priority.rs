@@ -347,15 +347,6 @@ pub(crate) fn linux_pid_native(pid: u32) -> Option<u32> {
     linux_pid_translate(pid, true)
 }
 
-pub(crate) fn linux_is_child(tid: u32) -> bool {
-    let guard = SCHEDULER.lock();
-    let Some(sched) = guard.as_ref() else { return false };
-    let Some(me) = sched.current_idx(get_cpu_id()) else { return false };
-    let Some(child) = sched.find_idx(tid) else { return false };
-    let t = &sched.threads[child];
-    t.parent_tid == sched.threads[me].tid && !t.pd_shared
-}
-
 /// Restrict procfs FD access to the caller's own thread group. LXE has
 /// no ptrace access checks for delegating descriptor access across groups.
 pub(crate) fn linux_owns_fds(tid: u32) -> bool {

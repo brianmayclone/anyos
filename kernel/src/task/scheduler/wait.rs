@@ -176,6 +176,85 @@ fn wait_backstop_deadline() -> u32 {
     crate::arch::hal::timer_current_ticks().wrapping_add(interval)
 }
 
+/// A Linux thread can wait for a process forked by any member of its
+/// thread group. Keep selection and reaping under a single lock so that
+/// WNOWAIT observers never consume a status another thread still needs.
+pub(crate) enum LinuxChildStatus {
+    Missing,
+    Running,
+    Exited { pid: u32, uid: u32, code: u32 },
+}
+
+pub(crate) fn linux_wait_child(
+    target: Option<u32>,
+    nonblock: bool,
+    keep: bool,
+) -> LinuxChildStatus {
+    use LinuxChildStatus::*;
+    loop {
+        {
+            let mut guard = SCHEDULER.lock();
+            let Some(sched) = guard.as_mut() else {
+                return Missing;
+            };
+            let cpu = get_cpu_id();
+            let Some(me) = sched.current_idx(cpu) else {
+                return Missing;
+            };
+            let caller = &sched.threads[me];
+            if caller.linux_retire_requested {
+                return Missing;
+            }
+            let waiter = caller.tid;
+            let pd = caller.page_directory;
+            let mut found = false;
+            for i in 0..sched.threads.len() {
+                let t = &sched.threads[i];
+                if t.pd_shared || t.parent_tid == 0 || target.is_some_and(|tid| tid != t.tid) {
+                    continue;
+                }
+                if t.parent_tid != waiter
+                    && !(pd.is_some()
+                        && sched
+                            .find_idx(t.parent_tid)
+                            .is_some_and(|p| sched.threads[p].page_directory == pd))
+                {
+                    continue;
+                }
+                if t.state == ThreadState::Terminated {
+                    let Some(code) = t.exit_code else { continue };
+                    let pid = t.tid;
+                    let uid = sched.threads[me]
+                        .linux_identity
+                        .display(true, t.linux_real_uid) as u32;
+                    if !keep {
+                        consume_exit_status(&mut sched.threads[i]);
+                    }
+                    return Exited { pid, uid, code };
+                }
+                found = true;
+                if !nonblock {
+                    sched.threads[i].exit_waiter_tid = Some(waiter);
+                }
+            }
+            if !found {
+                return Missing;
+            }
+            if nonblock {
+                return Running;
+            }
+            let backstop = wait_backstop_deadline();
+            let current = &mut sched.threads[me];
+            current.last_cpu = cpu;
+            current.state.set(ThreadState::Blocked);
+            current.context.save_complete = 0;
+            current.wake_at_tick = Some(backstop);
+            super::note_sleeper_deadline(backstop);
+        }
+        schedule();
+    }
+}
+
 /// Wait for a thread to terminate and return its exit code.
 pub fn waitpid(tid: u32) -> u32 {
     loop {
