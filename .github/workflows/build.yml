@@ -51,3 +51,45 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 10
+
+  build-issue:
+    name: Track main build failures
+    needs: images
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (needs.images.result == 'success' || needs.images.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Update the build issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.images.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          # Ignore reruns of old commits. Never act on reports by contributors.
+          current=$(gh api "$repo/commits/main" --jq .sha)
+          [[ "$current" == "$GITHUB_SHA" ]] || exit 0
+          marker='<!-- anyos-ci-x86-main -->'
+          issues=$(gh api --paginate "$repo/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100")
+          number=$(jq -sr --arg marker "$marker" '
+            [ .[][] | select(.pull_request == null and .user.login == "github-actions[bot]"
+              and ((.body // "") | startswith($marker))) ][0].number // empty' <<< "$issues")
+          link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          report="[Build $GITHUB_RUN_NUMBER]($link) at $GITHUB_SHA"
+          if [[ "$RESULT" == failure ]]; then
+            body=$(printf '%s\n\n%s failed. Check the first failing step and reproduce locally with `bash scripts/ci-x86.sh`. A successful build on main closes this issue.' "$marker" "$report")
+            if [[ -z "$number" ]]; then
+              gh api "$repo/issues" -f title="CI: x86-64 build failed on main" -f body="$body" -f 'labels[]=bug' --silent
+            else
+              gh api -X PATCH "$repo/issues/$number" -f body="$body" --silent
+            fi
+          elif [[ -n "$number" ]]; then
+            gh api "$repo/issues/$number/comments" -f body="$report passed." --silent
+            gh api -X PATCH "$repo/issues/$number" -f state=closed -f state_reason=completed --silent
+          fi

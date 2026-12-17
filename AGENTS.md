@@ -1,5 +1,12 @@
 # anyOS Project Notes
 
+## GitHub Issues
+
+- Track development work in [GitHub Issues](https://github.com/brianmayclone/anyos/issues). At the start of a task, search open and closed issues for the same scope. Reuse an existing issue when possible. Automatically open an issue for a new feature, reproducible bug or independent follow-up.
+- Use a concise technical title, the affected subsystem, reproduction steps or acceptance criteria, and an appropriate label. Keep chats, personal information, private paths, credentials, raw logs and third-party binaries out of public issues and commits.
+- Update the issue when a test changes the diagnosis, a blocker appears or a fix lands. Link commits with `Refs #N`. Use `Fixes #N` only when the acceptance criteria have been verified and the change will land on the default branch. Confirm the resulting issue state after pushing. Keep partial work open with a concrete next step.
+- When GitHub is unavailable, retain a private pending update and retry when access is restored. Avoid duplicating issues or posting repeated status messages.
+
 ## Build System
 
 - **Build**: `cd build && cmake .. -G Ninja && ninja`
