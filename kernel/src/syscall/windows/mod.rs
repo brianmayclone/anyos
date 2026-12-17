@@ -252,15 +252,19 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let a3 = regs.r8;
     let a4 = regs.r9;
 
-    // Verbose bring-up trace: log every WXE service call with the caller RIP so
-    // the pre-crash sequence is visible in anyos.log. The highest-frequency
-    // services (heap + mem*) are skipped to keep the trace readable.
+    // Keep the pre-crash sequence visible without serializing every tick
+    // of an idle GUI thread on the serial port. A zero-timeout handle
+    // probe can run on every message poll. Keep actual blocking waits.
     if !matches!(
         nr,
         WXE_PRIV_HEAP_ALLOC..=WXE_PRIV_HEAP_SIZE
             | WXE_PRIV_MEMCPY..=WXE_PRIV_MEMCMP
             | WXE_PRIV_UNRESOLVED_STUB
-    ) {
+            | WXE_NT_QUERY_PERFORMANCE_COUNTER
+            | WXE_NT_QUERY_SYSTEM_TIME
+            | WXE_NT_DELAY_EXECUTION
+            | libwxeui::TRY_MESSAGE
+    ) && !(nr == handles::WAIT && a2 == 0) {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
             nr,
