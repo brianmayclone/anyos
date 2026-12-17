@@ -17,6 +17,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Progressed past URLMON and the CRT worker imports. The last run logged `abort` and returned 3 |
 | Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. The independent child exited with 3 |
+| `InspectorOfficeGadget.exe` from `i320.cab` | i386 managed PE | A separate launch stopped at `mscoree.dll!_CorExeMain` with code 127 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
@@ -130,6 +131,14 @@ python3 tests/compat/windows_office.py \
   --retail-root /path/to/mounted/media \
   --output build/office-retail-check
 ```
+
+Add `--inspector-probe` to extract the package inspector with
+`cabextract` and run it independently on a fresh snapshot. The
+[managed runtime #141](https://github.com/brianmayclone/anyos/issues/141)
+is missing. In a separate diagnostic run with the inspector in the
+launcher's working directory, the original installer started it and
+encountered the same missing entry point. Whether this optional package
+check is necessary for installation remains unknown.
 
 For the individual retail component probes, either command also accepts
 the following options.

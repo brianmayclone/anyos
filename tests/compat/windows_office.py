@@ -23,6 +23,7 @@ HASHES = {
     "v32": "ac9a7979451678f35f0ac04a29fa78aca189fa4a9d2dee615bafae930153cf5b",
     "v64": "1077e6a67ca29ca7b38e888480bbca9c4835240cc2bbd881a4e8d8cc97042d54",
     "i320": "f6fec1d4df65055bca7bb36b0743eefa6cefb1b98878b21888a7cf4a0def097d",
+    "inspector": "b7fa6bfcb0b15d4ed424ce7332357b6bf40dcc7b8817d04c3a64f3b4f695fa07",
     "i640": "0299bac30e3d9e959339e8e847842cdd073f4a7eccecc2d9599844601655c490",
 }
 RETAIL_LAUNCH = "setup.exe /autorun"
@@ -99,6 +100,14 @@ def stage(args, work):
             commands.extend(["odt.exe", "setup.exe /configure odt.xml"])
         if args.retail_root:
             stage_retail(args.retail_root, profile)
+            if args.inspector_probe:
+                # This is a separate dependency probe. The stock medium
+                # keeps the managed helper inside the installation cabinet.
+                name = "InspectorOfficeGadget.exe"
+                cabinet = next(profile / file for file, kind in RETAIL_FILES.items() if kind == "i320")
+                run("cabextract", "-F", name, "-d", office, cabinet)
+                verify(office / name, "inspector")
+                commands.append("inspectorofficegadget.exe isinstalled --displayname microsoft.office.desktop")
             commands.append(RETAIL_LAUNCH)
         if args.setup64:
             shutil.copyfile(args.setup64, office / "setup64.exe")
@@ -201,6 +210,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--odt", type=Path, help="Microsoft ODT 16.0.20527.20150")
     parser.add_argument("--retail-root", type=Path, help="Root of mounted en-US retail 16.0.17928.20148 media")
+    parser.add_argument("--inspector-probe", action="store_true",
+                        help="Also test the managed desktop package inspector from the retail cabinet")
     parser.add_argument("--setup64", type=Path, help="Office/Setup64.exe from 16.0.17928.20148")
     parser.add_argument("--i640", type=Path, help="Office/Data/16.0.17928.20148/i640.cab")
     parser.add_argument("--crypto-probe", action="store_true",
@@ -214,6 +225,8 @@ def main():
     args = parser.parse_args()
     if not (args.odt or args.retail_root):
         parser.error("provide --odt or --retail-root")
+    if args.inspector_probe and not args.retail_root:
+        parser.error("--inspector-probe requires --retail-root")
     args.output = args.output.resolve()
     check(not args.output.is_relative_to((args.build / "sysroot").resolve()),
           "keep the diagnostic output outside the distribution sysroot")
