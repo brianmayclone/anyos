@@ -203,6 +203,15 @@ Programm seine Versionszeile ausgeben und mit Code 0 enden. Der Start der
 grafischen Oberfläche wird getrennt in [#7](https://github.com/brianmayclone/anyos/issues/7)
 verfolgt.
 
+## Java 25 und LWJGL
+
+Der [Java-Test](../../docs/lxe/java.md) prüft mit einem entpackten Linux-JDK
+virtuelle Threads, ZIP-Dateien, TCP, NIO und OpenGL. Mit `--lwjgl` lädt der
+Host zusätzlich die geprüften JAR-Dateien von Maven Central. Der Gast rendert
+ein Dreieck und spielt einen Prüfton. Der Test misst die Frequenz am
+AC’97-Ausgang. Den [Minecraft Launcher](../../docs/lxe/minecraft.md) prüft
+ein eigener Test.
+
 ## GIMP und Geekbench
 
 Nach einem aktuellen Image-Build startet der GIMP-Test mit einer leeren

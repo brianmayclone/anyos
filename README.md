@@ -108,7 +108,9 @@ Neither client has reached a verified sign-in window yet.
 
 The [Minecraft Launcher](docs/lxe/minecraft.md) updated over HTTPS and
 displayed the sign-in screen with software rendering and VirGL. Keyboard
-navigation worked. The launcher warned about older Linux distributions.
+navigation opened the Microsoft account prompt. The launcher warned about
+older Linux distributions. In a separate [Java 25 and LWJGL test](docs/lxe/java.md),
+LXE rendered a triangle using GLSL shaders and played a 440 Hz tone.
 Sign-in and gameplay remain [open](https://github.com/brianmayclone/anyos/issues/13).
 
 | Finder · Debian apps | Audacity 3.2.4 · LXE |
@@ -144,6 +146,11 @@ Use `lxe libreoffice --calc` for a spreadsheet. On anyOS, Writer saved and
 reopened an ODT file and Calc evaluated `=A1+A2` with 12 and 30. Draw and
 Impress also opened. On [WXE](docs/wxe/cli.md#libreoffice), the Windows x64
 build reports its version. [Windows desktop support is in progress](https://github.com/brianmayclone/anyos/issues/7).
+
+[Microsoft Office installation on WXE](docs/wxe/office.md) is blocked.
+The deployment tool and the tested 64-bit Office media use 32-bit startup
+programs. WXE can identify these executables. Running them requires
+[PE32 support](https://github.com/brianmayclone/anyos/issues/41).
 
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |
 |:---:|:---:|

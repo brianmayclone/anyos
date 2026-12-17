@@ -39,7 +39,7 @@ If you installed an earlier set of prerequisites, run
 
 ## Try a world manually
 
-The [official Java Edition demo](https://help.minecraft.net/hc/en-us/articles/4408948974989-Minecraft-Java-Edition-Demo-)
+The [official Java Edition demo](https://help.minecraft.net/hc/en-us/articles/4408948974989-Minecraft-Java-Edition-Demo-Mode-)
 requires a Microsoft account. Players who do not own the game can try
 single-player Survival for about 100 minutes after signing in.
 
@@ -75,9 +75,11 @@ including account state, downloads and saved worlds.
 
 ## Runtime details
 
-* LXE follows Debian's default-java selection for the Java command and
-  preserves user alternatives. Minecraft versions may require a separate
-  Java runtime provided by the official launcher.
+* [Java Edition 26.1](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-1)
+  requires Java 25 and includes Microsoft's build of OpenJDK. Leave the
+  launcher's Java selection at its default. Debian's OpenJDK 17 test covers
+  the system Java command. The separate [Java 25 and LWJGL checks](java.md)
+  run independently of the launcher and keep Debian's alternatives intact.
 * Linux x86-64 processes can handle synchronous page faults using SIGSEGV
   and resume via ucontext. This lets HotSpot complete its CPU checks.
 * The read-only NETLINK_ROUTE interface dumps expose the anyOS loopback and

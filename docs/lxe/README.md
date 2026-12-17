@@ -29,7 +29,7 @@ Use the [App Store](../app-store.md) or install Debian packages with
 for [Audacity](cli.md#audacity), [Blender](cli.md#blender),
 [LibreOffice](cli.md#libreoffice), [Google Chrome](cli.md#starting-an-installed-google-chrome),
 [Firefox ESR and Thunderbird](cli.md#firefox-esr-and-thunderbird),
-[Java and Minecraft Launcher](minecraft.md) and
+[Java 25 and LWJGL](java.md), [Minecraft Launcher](minecraft.md) and
 [ChatGPT and Claude](vendor-desktops.md).
 
 ### Desktop scaling
