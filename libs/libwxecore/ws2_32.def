@@ -1,0 +1,9 @@
+LIBRARY WS2_32.dll
+EXPORTS
+    WSAGetLastError @111
+    WSASetLastError @112
+    WSAStartup @115
+    WSACleanup @116
+    FreeAddrInfoW
+    GetAddrInfoW
+    InetNtopW

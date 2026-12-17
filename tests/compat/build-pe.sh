@@ -38,6 +38,7 @@ EXPORTS
  GetCurrentProcess
  IsWow64Process
  GetVersionExW
+ ExpandEnvironmentStringsW
  CompareStringEx
  CompareStringOrdinal
  InitOnceBeginInitialize
@@ -50,6 +51,7 @@ EXPORTS
  LoadLibraryExA
  GetProcAddress
  CreateEventW
+ CreateEventExW
  SetEvent
  ResetEvent
  WaitForSingleObject
@@ -81,8 +83,9 @@ for dll in ucrt string user32 convert ole32 advapi32 rt; do
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_runtime.c" -o "$tmp/runtime.obj"
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_winsock.c" -o "$tmp/winsock.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out" "$tmp/hello.obj" \
-    "$tmp/runtime.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
+    "$tmp/runtime.obj" "$tmp/winsock.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
     "$tmp/convert.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/rt.lib"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/dialog.c" -o "$tmp/dialog.obj"
 lld-link /entry:mainCRTStartup /subsystem:windows /nodefaultlib /out:"$(dirname "$out")/dialog.exe" "$tmp/dialog.obj" "$tmp/kernel32.lib" "$tmp/user32.lib"

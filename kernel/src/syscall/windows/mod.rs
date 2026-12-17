@@ -15,6 +15,7 @@ mod codepage;
 mod crt;
 mod files;
 mod handles;
+mod net;
 #[cfg(target_arch = "x86_64")]
 mod sections;
 #[cfg(target_arch = "x86_64")]
@@ -273,6 +274,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
 
     match nr {
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
+        0x02a1 => return net::lookup(a1, a2, a3),
         WXE_PRIV_GET_MODULE_HANDLE_EX_A | WXE_PRIV_GET_MODULE_HANDLE_EX_W => {
             return module_handle_ex(a1 as u32, a2, a3, nr == WXE_PRIV_GET_MODULE_HANDLE_EX_W);
         }
@@ -1617,6 +1619,9 @@ fn resolve_user_export_by_ordinal_index(
     }
     let function_rva =
         read_user_u32(module_base + export.address_of_functions as u64 + ordinal_index as u64 * 4)?;
+    if function_rva == 0 {
+        return None; // Hole in a sparse export table, not a pointer to the DOS header.
+    }
     let export_end = export.export_rva.checked_add(export.export_size)?;
     if function_rva >= export.export_rva && function_rva < export_end {
         let forwarder = read_user_cstr_owned(module_base + function_rva as u64, 512)?;

@@ -1463,6 +1463,10 @@ fn resolve_export_by_ordinal_index(
         )
         .ok_or("wxe: export address table OOB")?;
         let function_rva = read_u32(&module.data, func_off)?;
+        // A sparse export table leaves absent ordinals at RVA zero.
+        if function_rva == 0 {
+            return Err("wxe: unassigned export ordinal");
+        }
         let forwarder = if function_rva >= module.info.export_rva
             && function_rva
                 < module

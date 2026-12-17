@@ -287,6 +287,7 @@ kernelbase.dll!GetCommandLineA=win32:process:cmdline-a
 kernelbase.dll!GetCommandLineW=win32:process:cmdline-w
 kernelbase.dll!GetEnvironmentStringsA=win32:env:block-a
 kernelbase.dll!GetEnvironmentStringsW=win32:env:block-w
+kernelbase.dll!ExpandEnvironmentStringsW=win32:env:expand-w
 kernelbase.dll!FreeEnvironmentStringsA=win32:env:free
 kernelbase.dll!FreeEnvironmentStringsW=win32:env:free
 kernelbase.dll!GetCurrentProcess=win32:pseudo:process
@@ -390,6 +391,7 @@ kernelbase.dll!CreateSemaphoreW=win32:semaphore:create
 kernelbase.dll!ReleaseSemaphore=win32:semaphore:release
 kernelbase.dll!CreateEventA=win32:event:create
 kernelbase.dll!CreateEventW=win32:event:create
+kernelbase.dll!CreateEventExW=forward:wxegdi.dll!CreateEventExW
 kernelbase.dll!SetEvent=win32:event:set
 kernelbase.dll!ResetEvent=win32:event:reset
 kernelbase.dll!DuplicateHandle=win32:handle:duplicate
@@ -431,6 +433,7 @@ kernel32.dll!GetCommandLineA=forward:kernelbase.dll!GetCommandLineA
 kernel32.dll!GetCommandLineW=forward:kernelbase.dll!GetCommandLineW
 kernel32.dll!GetEnvironmentStringsA=forward:kernelbase.dll!GetEnvironmentStringsA
 kernel32.dll!GetEnvironmentStringsW=forward:kernelbase.dll!GetEnvironmentStringsW
+kernel32.dll!ExpandEnvironmentStringsW=forward:kernelbase.dll!ExpandEnvironmentStringsW
 kernel32.dll!FreeEnvironmentStringsA=forward:kernelbase.dll!FreeEnvironmentStringsA
 kernel32.dll!FreeEnvironmentStringsW=forward:kernelbase.dll!FreeEnvironmentStringsW
 kernel32.dll!GetCurrentProcess=forward:kernelbase.dll!GetCurrentProcess
@@ -520,6 +523,7 @@ kernel32.dll!HeapFree=forward:kernelbase.dll!HeapFree
 kernel32.dll!HeapReAlloc=forward:kernelbase.dll!HeapReAlloc
 kernel32.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 kernel32.dll!GetLastError=forward:kernelbase.dll!GetLastError
+kernel32.dll!WxeLookupAddress=win32:net:lookup
 kernel32.dll!SetLastError=forward:kernelbase.dll!SetLastError
 kernel32.dll!GetSystemInfo=forward:kernelbase.dll!GetSystemInfo
 kernel32.dll!GetNativeSystemInfo=forward:kernelbase.dll!GetNativeSystemInfo
@@ -531,6 +535,7 @@ kernel32.dll!CreateSemaphoreW=forward:kernelbase.dll!CreateSemaphoreW
 kernel32.dll!ReleaseSemaphore=forward:kernelbase.dll!ReleaseSemaphore
 kernel32.dll!CreateEventA=forward:kernelbase.dll!CreateEventA
 kernel32.dll!CreateEventW=forward:kernelbase.dll!CreateEventW
+kernel32.dll!CreateEventExW=forward:wxegdi.dll!CreateEventExW
 kernel32.dll!SetEvent=forward:kernelbase.dll!SetEvent
 kernel32.dll!ResetEvent=forward:kernelbase.dll!ResetEvent
 kernel32.dll!DuplicateHandle=forward:kernelbase.dll!DuplicateHandle
@@ -833,6 +838,7 @@ const BASE_DLLS: &[&str] = &[
     "uxtheme.dll",
     "imm32.dll",
     "winspool.drv",
+    "ws2_32.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the
@@ -974,6 +980,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll")).to_vec()
         } else if *dll == "secur32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/secur32.dll")).to_vec()
+        } else if *dll == "ws2_32.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
         } else {
             crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed)
         };

@@ -66,7 +66,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle SetLastError GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle SetLastError GetLastError CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),
@@ -93,7 +93,9 @@ fn build_graphics() {
         assert!(status.success(), "creating {lib}");
         link.arg(lib);
     }
-    for source in ["gdi", "profile", "strings", "once", "typeinfo", "secur32", "locale"] {
+    for source in [
+        "gdi", "profile", "strings", "once", "typeinfo", "secur32", "locale", "ws2_32",
+    ] {
         let file = format!("{source}.c");
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");
@@ -116,30 +118,33 @@ fn build_graphics() {
             .status()
             .expect("WXE requires clang");
         assert!(status.success(), "compiling {file}");
-        if matches!(source, "secur32" | "locale") {
-            let base = if source == "locale" {
-                "/base:0x232000000"
-            } else {
-                "/base:0x231000000"
-            };
-            let status = Command::new(&linker)
-                .current_dir(&dir)
-                .args([
-                    "/dll",
-                    "/noentry",
-                    "/nodefaultlib",
-                    "/machine:x64",
-                    "/timestamp:0",
-                    base,
-                    &format!("/out:{source}.dll"),
-                    &obj,
-                ])
-                .status()
-                .expect("linking WXE runtime library");
-            assert!(status.success(), "linking WXE runtime library");
-        } else {
-            link.arg(obj);
+        let base = match source {
+            "secur32" => "/base:0x231000000",
+            "locale" => "/base:0x232000000",
+            "ws2_32" => "/base:0x233000000",
+            _ => {
+                link.arg(obj);
+                continue;
+            }
+        };
+        let mut dll = Command::new(&linker);
+        dll.current_dir(&dir).args([
+            "/dll",
+            "/noentry",
+            "/nodefaultlib",
+            "/machine:x64",
+            "/timestamp:0",
+            base,
+            &format!("/out:{source}.dll"),
+            &obj,
+        ]);
+        if source == "ws2_32" {
+            println!("cargo:rerun-if-changed={source}.def");
+            let def = std::fs::canonicalize(format!("{source}.def")).unwrap();
+            dll.arg(format!("/def:{}", def.display()))
+                .arg("kernel32.lib");
         }
+        assert!(dll.status().expect("linking WXE runtime library").success());
     }
     assert!(link.status().expect("linking wxegdi.dll").success());
 }

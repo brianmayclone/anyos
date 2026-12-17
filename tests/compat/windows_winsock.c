@@ -1,0 +1,91 @@
+// Exercise a delay-loaded ws2_32.dll in the Win64 PE fixture.
+#include <stdint.h>
+#include <stddef.h>
+
+#define IMPORT __declspec(dllimport)
+typedef uint16_t Unit;
+IMPORT __declspec(noreturn) void ExitProcess(unsigned);
+IMPORT uintptr_t LoadLibraryA(const char *);
+IMPORT void *GetProcAddress(uintptr_t, const char *);
+
+struct Info {
+    int flags, family, type, protocol;
+    size_t len;
+    Unit *canon;
+    uint8_t *addr;
+    struct Info *next;
+};
+
+static int same(const Unit *a, const Unit *b) {
+    if (!a || !b)
+        return 0;
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+void test_winsock(void) {
+    uintptr_t dll = LoadLibraryA("WS2_32.dll");
+    if (!dll)
+        ExitProcess(70);
+    int (*start)(uint16_t, void *) = GetProcAddress(dll, (const char *)115);
+    int (*stop)(void) = GetProcAddress(dll, (const char *)116);
+    int (*error)(void) = GetProcAddress(dll, "WSAGetLastError");
+    int (*lookup)(const Unit *, const Unit *, const struct Info *, struct Info **) =
+        GetProcAddress(dll, "GetAddrInfoW");
+    void (*release)(struct Info *) = GetProcAddress(dll, "FreeAddrInfoW");
+    const Unit *(*ntop)(int, const uint8_t *, Unit *, size_t) = GetProcAddress(dll, "InetNtopW");
+    if (!start || !stop || !lookup || !release || !ntop || !error ||
+        start != GetProcAddress(dll, "WSAStartup") || stop != GetProcAddress(dll, "WSACleanup") ||
+        GetProcAddress(dll, (const char *)113))
+        ExitProcess(71);
+    Unit text[48];
+    uint8_t v4[4] = {192, 0, 2, 45};
+    text[0] = 123;
+    if (ntop(2, v4, text, 10) || error() != 87 || text[0] != 123 || ntop(99, v4, text, 48) ||
+        error() != 10047 || ntop(2, v4, text, 11) != text || !same(text, L"192.0.2.45"))
+        ExitProcess(72);
+    struct Info *list = NULL;
+    uint16_t data[205];
+    data[204] = 123;
+    if (stop() != -1 || error() != 10093 || start(0, data) != 10092 ||
+        start(0x202, NULL) != 10014 || lookup(L"localhost", NULL, NULL, &list) != 10093 ||
+        start(0x201, data) || data[0] != 0x101 || data[1] != 0x202 || start(0x202, data) ||
+        data[0] != 0x202 || data[204] != 123 || stop())
+        ExitProcess(73);
+    static struct Info hints = {.flags = 4, .family = 23, .type = 1};
+    if (lookup(L"2001:0db8:0:1:0:0:0:9", L"https", &hints, &list) || !list || list->next ||
+        list->family != 23 || list->protocol != 6 || list->len != 28 || list->addr[2] != 1 ||
+        list->addr[3] != 187 || !same(ntop(23, list->addr + 8, text, 48), L"2001:db8:0:1::9"))
+        ExitProcess(74);
+    release(list);
+    if (lookup(L"::ffff:192.0.2.45", NULL, &hints, &list) || !list ||
+        !same(ntop(23, list->addr + 8, text, 48), L"::ffff:192.0.2.45"))
+        ExitProcess(75);
+    release(list);
+    if (lookup(L"1::2::3", NULL, &hints, &list) != 11001 || list ||
+        lookup(L"localhost", NULL, &hints, &list) != 11001 || list ||
+        lookup(L"::1", L"65536", &hints, &list) != 10109 || list)
+        ExitProcess(76);
+    hints.flags = 2;
+    hints.family = 0;
+    if (lookup(L"localhost", L"8080", &hints, &list) || !list || !list->next || list->family != 2 ||
+        list->next->family != 23 || !same(list->canon, L"localhost") || list->len != 16 ||
+        list->addr[2] != 31 || list->addr[3] != 144 ||
+        !same(ntop(2, list->addr + 4, text, 48), L"127.0.0.1") ||
+        !same(ntop(23, list->next->addr + 8, text, 48), L"::1"))
+        ExitProcess(77);
+    release(list);
+    // A fully qualified hostname exercises the native anyOS hosts table.
+    hints.family = 2;
+    int code = lookup(L"localhost.", NULL, &hints, &list);
+    if (code)
+        ExitProcess(78);
+    if (!list || !same(ntop(2, list->addr + 4, text, 48), L"127.0.0.1"))
+        ExitProcess(78);
+    release(list);
+    if (stop() || stop() != -1 || error() != 10093)
+        ExitProcess(79);
+}

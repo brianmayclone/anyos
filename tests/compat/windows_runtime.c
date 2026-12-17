@@ -7,7 +7,13 @@ IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 IMPORT uintptr_t GetCurrentProcess(void);
 IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
+IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+IMPORT uintptr_t CreateEventExW(const void *, const Unit *, unsigned, unsigned);
+IMPORT int ResetEvent(uintptr_t);
+IMPORT int SetEvent(uintptr_t);
+IMPORT unsigned WaitForSingleObject(uintptr_t, unsigned);
+IMPORT int CloseHandle(uintptr_t);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
@@ -26,6 +32,24 @@ static int equal(const char *a, const char *b) {
 }
 
 void test_runtime(void) {
+    Unit root[16];
+    root[0] = 123;
+    if (ExpandEnvironmentStringsW(L"%SystemRoot%", NULL, 0) != 11 ||
+        ExpandEnvironmentStringsW(L"%SystemRoot%", root, 10) != 11 || root[0] != 123 ||
+        ExpandEnvironmentStringsW(L"%SystemRoot%", root, 16) != 11) ExitProcess(82);
+    for (unsigned i = 0; i < 11; i++)
+        if (root[i] != L"C:\\Windows"[i]) ExitProcess(82);
+    uintptr_t event = CreateEventExW(NULL, NULL, 3, 0x1f0003);
+    if (!event || WaitForSingleObject(event, 0) || WaitForSingleObject(event, 0) ||
+        !ResetEvent(event) || WaitForSingleObject(event, 0) != 258 || !CloseHandle(event))
+        ExitProcess(80);
+    event = CreateEventExW(NULL, NULL, 0, 0x100002);
+    if (!event || !SetEvent(event) || WaitForSingleObject(event, 0) ||
+        WaitForSingleObject(event, 0) != 258 || !CloseHandle(event) ||
+        CreateEventExW(NULL, NULL, 4, 0x1f0003) || GetLastError() != 87 ||
+        CreateEventExW(NULL, NULL, 0, 0x100000) || GetLastError() != 50 ||
+        CreateEventExW(NULL, L"named", 0, 0x1f0003) || GetLastError() != 50)
+        ExitProcess(81);
     // The vtable is outside the data argument passed to VCRUNTIME.
     static struct {
         const char *cached;

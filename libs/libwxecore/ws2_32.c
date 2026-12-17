@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: MIT
+// Winsock startup and address APIs. All lifetime state lives in
+// the PE process. The kernel supplies DNS and the anyOS hosts table.
+#include <stdint.h>
+#include <stddef.h>
+
+#if defined(_M_IX86)
+// PE32 links directly against the WXE32 runtime.
+#define IMPORT
+#define API __stdcall
+#elif defined(WXE_HOST_TEST)
+#define IMPORT
+#define API
+#else
+#define IMPORT __declspec(dllimport)
+#define API
+#endif
+IMPORT unsigned API GetLastError(void);
+IMPORT void API SetLastError(unsigned);
+IMPORT uintptr_t API GetProcessHeap(void);
+IMPORT void *API HeapAlloc(uintptr_t, unsigned, size_t);
+IMPORT int API HeapFree(uintptr_t, unsigned, void *);
+IMPORT int API WxeLookupAddress(const char *, unsigned, uint8_t *);
+
+typedef uint16_t Unit;
+enum {
+    INET = 2,
+    INET6 = 23,
+    STREAM = 1,
+    DGRAM = 2,
+    TCP = 6,
+    UDP = 17,
+    PASSIVE = 1,
+    CANONNAME = 2,
+    NUMERICHOST = 4,
+    NUMERICSERV = 8,
+    INVALID_PARAMETER = 87,
+    NO_MEMORY = 8,
+    WSAEFAULT = 10014,
+    WSAEINVAL = 10022,
+    WSAEPROTONOSUPPORT = 10043,
+    WSAESOCKTNOSUPPORT = 10044,
+    WSAEAFNOSUPPORT = 10047,
+    WSAVERNOTSUPPORTED = 10092,
+    WSANOTINITIALISED = 10093,
+    WSATYPE_NOT_FOUND = 10109,
+    WSAHOST_NOT_FOUND = 11001,
+    WSAEPROCLIM = 10067
+};
+struct Startup {
+    uint16_t version, high;
+#if defined(_M_IX86)
+    char description[257], status[129];
+    uint16_t max_sockets, max_datagram;
+    char *vendor;
+#else
+    uint16_t max_sockets, max_datagram;
+    char *vendor;
+    char description[257], status[129];
+#endif
+};
+struct Info {
+    int flags, family, type, protocol;
+    size_t len;
+    Unit *canon;
+    uint8_t *addr;
+    struct Info *next;
+};
+#if defined(_M_IX86)
+_Static_assert(sizeof(struct Startup) == 400 && offsetof(struct Startup, vendor) == 396,
+               "WSADATA32");
+_Static_assert(sizeof(struct Info) == 32, "ADDRINFOW32");
+#else
+_Static_assert(sizeof(struct Startup) == 408 && offsetof(struct Startup, vendor) == 8, "WSADATA64");
+_Static_assert(sizeof(struct Info) == 48, "ADDRINFOW64");
+#endif
+static unsigned references;
+
+int API WSAGetLastError(void) { return (int)GetLastError(); }
+void API WSASetLastError(int error) { SetLastError(error); }
+
+int API WSAStartup(uint16_t requested, struct Startup *data) {
+    unsigned major = requested & 255, minor = requested >> 8;
+    if (!data)
+        return WSAEFAULT;
+    if (!major)
+        return WSAVERNOTSUPPORTED;
+    unsigned n = __atomic_load_n(&references, __ATOMIC_RELAXED);
+    do {
+        if (n == UINT32_MAX)
+            return WSAEPROCLIM;
+    } while (!__atomic_compare_exchange_n(&references, &n, n + 1, 0, __ATOMIC_RELAXED,
+                                          __ATOMIC_RELAXED));
+    // Volatile stores avoid a dependency on the caller's CRT memset.
+    for (size_t i = 0; i < sizeof *data; i++)
+        ((volatile uint8_t *)data)[i] = 0;
+    data->high = 0x0202;
+    if (major == 1)
+        data->version = minor ? 0x0101 : 1;
+    else
+        data->version = major > 2 || minor > 2 ? data->high : requested;
+    static const char description[] = "anyOS Winsock";
+    static const char status[] = "Running";
+    for (unsigned i = 0; i < sizeof description; i++)
+        data->description[i] = description[i];
+    for (unsigned i = 0; i < sizeof status; i++)
+        data->status[i] = status[i];
+    return 0;
+}
+
+int API WSACleanup(void) {
+    unsigned n = __atomic_load_n(&references, __ATOMIC_RELAXED);
+    do {
+        if (!n) {
+            SetLastError(WSANOTINITIALISED);
+            return -1;
+        }
+    } while (!__atomic_compare_exchange_n(&references, &n, n - 1, 0, __ATOMIC_RELAXED,
+                                          __ATOMIC_RELAXED));
+    return 0;
+}
+
+static Unit *digits(Unit *out, unsigned n, unsigned base) {
+    if (n >= base)
+        out = digits(out, n / base, base);
+    *out++ = "0123456789abcdef"[n % base];
+    return out;
+}
+
+static Unit *format4(Unit *out, const uint8_t *addr) {
+    for (unsigned i = 0; i < 4; i++) {
+        if (i)
+            *out++ = '.';
+        out = digits(out, addr[i], 10);
+    }
+    return out;
+}
+
+static Unit *format6(Unit *out, const uint8_t *addr) {
+    // Compress only the longest run of at least two zero groups.
+    unsigned start = 8, best = 1, run = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        run = addr[2 * i] || addr[2 * i + 1] ? 0 : run + 1;
+        if (run > best) {
+            start = i + 1 - run;
+            best = run;
+        }
+    }
+    if (!start && best == 5 && addr[10] == 255 && addr[11] == 255) {
+        const char *prefix = "::ffff:";
+        while (*prefix)
+            *out++ = *prefix++;
+        return format4(out, addr + 12);
+    }
+    for (unsigned i = 0; i < 8;) {
+        if (i == start) {
+            *out++ = ':';
+            *out++ = ':';
+            i += best;
+        } else {
+            if (i && i != start + best)
+                *out++ = ':';
+            out = digits(out, (addr[2 * i] << 8) | addr[2 * i + 1], 16);
+            i++;
+        }
+    }
+    return out;
+}
+
+// InetNtopW works even before a process calls WSAStartup.
+const Unit *API InetNtopW(int family, const uint8_t *addr, Unit *out, size_t cap) {
+    if (family != INET && family != INET6) {
+        SetLastError(WSAEAFNOSUPPORT);
+        return NULL;
+    }
+    Unit value[46];
+    if (addr && out) {
+        Unit *end = family == INET ? format4(value, addr) : format6(value, addr);
+        if ((size_t)(end - value) < cap) {
+            *end = 0;
+            for (Unit *p = value; p <= end; p++)
+                out[p - value] = *p;
+            return out;
+        }
+    }
+    SetLastError(INVALID_PARAMETER);
+    return NULL;
+}
+
+static int decimal(const Unit **s, unsigned limit, unsigned *out) {
+    const Unit *p = *s;
+    unsigned n = 0;
+    while (*p >= '0' && *p <= '9') {
+        unsigned digit = *p++ - '0';
+        if (n > (limit - digit) / 10)
+            return 0;
+        n = n * 10 + digit;
+    }
+    if (p == *s)
+        return 0;
+    *s = p;
+    *out = n;
+    return 1;
+}
+
+static int parse4(const Unit *s, uint8_t *addr) {
+    for (unsigned i = 0; i < 4; i++) {
+        unsigned n;
+        if (!decimal(&s, 255, &n))
+            return 0;
+        addr[i] = n;
+        if (i < 3 && *s++ != '.')
+            return 0;
+    }
+    return !*s;
+}
+
+static int parse6(const Unit *s, uint8_t *addr) {
+    unsigned used = 0, gap = 16;
+    if (*s == ':') {
+        if (s[1] != ':')
+            return 0;
+        s += 2;
+        gap = 0;
+    }
+    while (*s) {
+        if (used == 16)
+            return 0;
+        const Unit *group = s;
+        unsigned n = 0;
+        for (; *s && *s != ':'; s++) {
+            if (*s == '.') {
+                if (used > 12 || !parse4(group, addr + used))
+                    return 0;
+                used += 4;
+                goto expand;
+            }
+            if (s - group >= 4)
+                return 0;
+            n <<= 4;
+            if (*s >= '0' && *s <= '9')
+                n |= *s - '0';
+            else if ((*s | 32) >= 'a' && (*s | 32) <= 'f')
+                n |= (*s | 32) - 'a' + 10;
+            else
+                return 0;
+        }
+        if (group == s)
+            return 0;
+        addr[used++] = n >> 8;
+        addr[used++] = n;
+        if (!*s)
+            break;
+        s++;
+        if (!*s)
+            return 0;
+        if (*s == ':') {
+            if (gap != 16 || used == 16)
+                return 0;
+            gap = used;
+            s++;
+        }
+    }
+expand:
+    if (gap == 16)
+        return used == 16;
+    if (used == 16)
+        return 0;
+    unsigned tail = 16;
+    while (used > gap)
+        addr[--tail] = addr[--used];
+    while (tail > gap)
+        addr[--tail] = 0;
+    return 1;
+}
+
+static int is_name(const Unit *s, const char *name) {
+    while (*name && *s && (*s | 32) == (unsigned)*name) {
+        name++;
+        s++;
+    }
+    return !*name && !*s;
+}
+
+static int port_number(const Unit *service, int flags, int protocol, unsigned *port) {
+    if (!service)
+        return 0;
+    if (*service >= '0' && *service <= '9')
+        return decimal(&service, 65535, port) && !*service ? 0 : WSATYPE_NOT_FOUND;
+    if (flags & NUMERICSERV)
+        return WSAHOST_NOT_FOUND;
+    if (is_name(service, "domain"))
+        *port = 53;
+    else if (protocol != UDP && is_name(service, "http"))
+        *port = 80;
+    else if (protocol != UDP && is_name(service, "https"))
+        *port = 443;
+    else
+        return WSATYPE_NOT_FOUND;
+    return 0;
+}
+
+void API FreeAddrInfoW(struct Info *info) {
+    while (info) {
+        struct Info *next = info->next;
+        HeapFree(GetProcessHeap(), 0, info);
+        info = next;
+    }
+}
+
+// One allocation holds ADDRINFOW, the aligned sockaddr and any canonical
+// name. Both address families store the port in network byte order.
+static struct Info *entry(int family, int type, int protocol, unsigned port, const uint8_t *addr,
+                          const Unit *canon, size_t length) {
+    size_t socklen = family == INET ? 16 : 28;
+    size_t size = sizeof(struct Info) + socklen + (canon ? (length + 1) * 2 : 0);
+    struct Info *item = HeapAlloc(GetProcessHeap(), 8 /* HEAP_ZERO_MEMORY */, size);
+    if (!item)
+        return NULL;
+    item->type = type;
+    item->protocol = protocol;
+    item->family = family;
+    item->len = socklen;
+    item->addr = (uint8_t *)(item + 1);
+    item->addr[0] = family;
+    item->addr[2] = port >> 8;
+    item->addr[3] = port;
+    unsigned offset = family == INET ? 4 : 8;
+    for (unsigned i = 0; i < (family == INET ? 4u : 16u); i++)
+        item->addr[offset + i] = addr[i];
+    if (canon) {
+        item->canon = (Unit *)(item->addr + socklen);
+        for (size_t i = 0; i <= length; i++)
+            item->canon[i] = canon[i];
+    }
+    return item;
+}
+
+static int resolve(const Unit *node, const Unit *service, const struct Info *hints,
+                   struct Info **result) {
+    if (!result)
+        return WSAEFAULT;
+    *result = NULL;
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED))
+        return WSANOTINITIALISED;
+    if (!node && !service)
+        return WSAHOST_NOT_FOUND;
+    int flags = hints ? hints->flags : 0;
+    int family = hints ? hints->family : 0;
+    int type = hints ? hints->type : 0;
+    int protocol = hints ? hints->protocol : 0;
+    if (flags & ~(PASSIVE | CANONNAME | NUMERICHOST | NUMERICSERV))
+        return WSAEINVAL;
+    if (family && family != INET && family != INET6)
+        return WSAEAFNOSUPPORT;
+    if (type && type != STREAM && type != DGRAM)
+        return WSAESOCKTNOSUPPORT;
+    if ((protocol && protocol != TCP && protocol != UDP) || (type == DGRAM && protocol == TCP) ||
+        (type == STREAM && protocol == UDP))
+        return WSAEPROTONOSUPPORT;
+    if (type && !protocol)
+        protocol = type == STREAM ? TCP : UDP;
+    if (protocol && !type)
+        type = protocol == TCP ? STREAM : DGRAM;
+    unsigned port = 0;
+    int error = port_number(service, flags, protocol, &port);
+    if (error)
+        return error;
+
+    char host[255];
+    size_t length = 0;
+    uint8_t literal[16] = {0};
+    int numeric = 0, local = !node;
+    if (node) {
+        while (node[length]) {
+            if (length == sizeof host - 1 || node[length] > 127)
+                return WSAHOST_NOT_FOUND;
+            host[length] = (char)node[length];
+            length++;
+        }
+        if (!length)
+            return WSAHOST_NOT_FOUND;
+        host[length] = 0;
+        if (host[length - 1] == '.')
+            host[length - 1] = 0;
+        if (parse4(node, literal))
+            numeric = INET;
+        else if (parse6(node, literal))
+            numeric = INET6;
+        else {
+            if (flags & NUMERICHOST)
+                return WSAHOST_NOT_FOUND;
+            for (size_t i = 0; host[i]; i++) {
+                char c = host[i];
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == '-' || c == '_' || c == '.'))
+                    return WSAHOST_NOT_FOUND;
+            }
+            local = is_name(node, "localhost");
+        }
+    }
+
+    struct Info **tail = result;
+    error = WSAHOST_NOT_FOUND;
+    const int families[] = {INET, INET6};
+    for (int i = 0; i < 2; i++) {
+        int f = families[i];
+        if ((family && family != f) || (numeric && numeric != f))
+            continue;
+        uint8_t addr[16] = {0};
+        if (local) {
+            if (node || !(flags & PASSIVE)) {
+                if (f == INET)
+                    addr[0] = 127;
+                addr[f == INET ? 3 : 15] = 1;
+            }
+        } else if (!numeric) {
+            int rc = WxeLookupAddress(host, f, addr);
+            if (rc) {
+                error = rc;
+                continue;
+            }
+        }
+        const Unit *canon = (flags & CANONNAME) && !*result ? node : NULL;
+        *tail = entry(f, type, protocol, port, numeric ? literal : addr, canon, length);
+        if (!*tail) {
+            FreeAddrInfoW(*result);
+            *result = NULL;
+            return NO_MEMORY;
+        }
+        tail = &(*tail)->next;
+    }
+    return *result ? 0 : error;
+}
+
+int API GetAddrInfoW(const Unit *node, const Unit *service, const struct Info *hints,
+                     struct Info **result) {
+    int status = resolve(node, service, hints, result);
+    SetLastError(status);
+    return status;
+}
