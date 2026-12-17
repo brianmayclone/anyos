@@ -32,3 +32,51 @@ static void test_pipes(void) {
         !CloseHandle(r) || GetHandleInformation(r, &flags) || GetLastError() != 6)
         ExitProcess(222);
 }
+
+typedef struct {
+    uintptr_t process, thread;
+    unsigned pid, tid;
+} ChildInfo;
+IMPORT int CreateProcessW(const Unit *, Unit *, void *, void *, int, unsigned, void *, const Unit *,
+                          const void *, ChildInfo *);
+IMPORT unsigned GetPriorityClass(uintptr_t);
+IMPORT int GetExitCodeProcess(uintptr_t, unsigned *);
+
+static void test_children(void) {
+    // This is the same PE32 pipe child used by the i386 regression.
+    static Unit line[] = L"\"/system/bin/i386.exe\" p";
+    union { uintptr_t handles[13]; unsigned words[26]; } startup;
+    for (unsigned i = 0; i < 13; ++i) startup.handles[i] = 0;
+    SecurityAttributes sa = {sizeof sa, NULL, 1};
+    ChildInfo child;
+    uintptr_t r, w;
+    if (GetPriorityClass(GetCurrentProcess()) != 0x20 ||
+        GetPriorityClass(0xffffffff) || GetLastError() != 6 ||
+        CreateProcessW(NULL, line, NULL, NULL, 0, 0, NULL, NULL, &startup, &child) ||
+        GetLastError() != 87 || !CreatePipe(&r, &w, &sa, 0) || !SetHandleInformation(r, 1, 0))
+        ExitProcess(223);
+    startup.words[0] = sizeof(startup);
+    startup.words[15] = 0x100;
+    startup.handles[10] = (uintptr_t)-10;
+    startup.handles[11] = startup.handles[12] = w;
+    if (CreateProcessW(NULL, line, NULL, NULL, 0, 0, NULL, NULL, &startup, &child) ||
+        GetLastError() != 50 || !CreateProcessW(NULL, line, NULL, NULL, 1, 0x08000020,
+                                                NULL, NULL, &startup, &child) ||
+        !CloseHandle(w) || !child.pid || child.pid != child.tid ||
+        child.process == child.thread || child.process <= UINT32_MAX)
+        ExitProcess(224);
+    unsigned status, session, mine;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &mine) ||
+        !ProcessIdToSessionId(child.pid, &session) || session != mine ||
+        GetPriorityClass(child.process) != 0x20 || GetPriorityClass(child.thread) ||
+        WaitForSingleObject(child.thread, 5000) || WaitForSingleObject(child.process, 0) ||
+        !GetExitCodeProcess(child.process, &status) || status != 43 ||
+        !CloseHandle(child.process) || GetExitCodeProcess(child.process, &status) ||
+        GetLastError() != 6 || !CloseHandle(child.thread) || CloseHandle(child.thread))
+        ExitProcess(225);
+    char data[8];
+    if (!ReadFile(r, data, sizeof data, &status, NULL) || status != 6 || !CloseHandle(r))
+        ExitProcess(226);
+    for (unsigned i = 0; i < status; ++i)
+        if (data[i] != "outerr"[i]) ExitProcess(226);
+}

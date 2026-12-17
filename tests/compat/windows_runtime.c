@@ -153,6 +153,7 @@ void test_runtime(void) {
     test_process();
     test_file_version();
     test_pipes();
+    test_children();
     test_tokens();
     test_locale();
     test_shell_paths();

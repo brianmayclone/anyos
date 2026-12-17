@@ -7,8 +7,6 @@
 #define IMPORT __declspec(dllimport)
 
 IMPORT uintptr_t GetCurrentProcess(void);
-IMPORT unsigned GetCurrentProcessId(void);
-IMPORT const uint8_t *RtlGetCurrentPeb(void);
 IMPORT void SetLastError(unsigned);
 IMPORT unsigned GetModuleFileNameW(uintptr_t, uint16_t *, unsigned);
 IMPORT unsigned GetModuleFileNameA(uintptr_t, char *, unsigned);
@@ -16,20 +14,6 @@ IMPORT unsigned GetModuleFileNameA(uintptr_t, char *, unsigned);
 static int reject(unsigned error) {
     SetLastError(error);
     return 0;
-}
-
-// Only the current process has a Win64 PEB available in this address
-// space. A request for another process must not expose our session.
-EXPORT int ProcessIdToSessionId(unsigned pid, unsigned *out) {
-    if (!pid || !out)
-        return reject(87);
-    if (pid != GetCurrentProcessId())
-        return reject(5);
-    const uint8_t *peb = RtlGetCurrentPeb();
-    if (!peb)
-        return reject(31);
-    *out = *(const unsigned *)(peb + 0x2c0);
-    return 1;
 }
 
 static unsigned module_path(uintptr_t process, uintptr_t module, void *out, unsigned cap, int wide) {

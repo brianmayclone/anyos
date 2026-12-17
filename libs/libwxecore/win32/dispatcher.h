@@ -7,6 +7,7 @@
 typedef uintptr_t DispatchHandle;
 #ifdef _M_IX86
 #include "runtime.h"
+#define DISPATCH_CHILD ((DispatchHandle)0x51000000)
 #define DISPATCH_TOKEN ((DispatchHandle)0x5a000000)
 #define DISPATCH_PORT  ((DispatchHandle)0x53000000)
 #define DISPATCH_TIMER ((DispatchHandle)0x54000000)
@@ -20,6 +21,7 @@ typedef uint16_t u16;
 #define DISPATCH_IMPORT __declspec(dllimport)
 // Keep the low 24 bits for slot and generation on both architectures.
 // Win64 kernel objects, file searches and CRT handles have their own tags.
+#define DISPATCH_CHILD ((DispatchHandle)0x5100000000)
 #define DISPATCH_TOKEN ((DispatchHandle)0x5a00000000)
 #define DISPATCH_PORT  ((DispatchHandle)0x5300000000)
 #define DISPATCH_TIMER ((DispatchHandle)0x5400000000)
@@ -36,3 +38,5 @@ int close_token(DispatchHandle);
 int close_port(DispatchHandle);
 int close_timer(DispatchHandle);
 u32 wait_timer(DispatchHandle, u32);
+int close_child(DispatchHandle);
+u32 wait_child(DispatchHandle, u32);

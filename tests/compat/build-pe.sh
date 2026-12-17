@@ -10,6 +10,9 @@ EXPORTS
  WriteFile
  ReadFile
  CreatePipe
+ CreateProcessW
+ GetPriorityClass
+ GetExitCodeProcess
  SetHandleInformation
  GetHandleInformation
  PeekNamedPipe

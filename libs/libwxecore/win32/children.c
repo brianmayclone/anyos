@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: MIT
+// The initial thread and process have independent handles but one lifetime.
+// Only the native loader can create the child. Cache its actual exit code
+// while either handle survives, serializing poll and close across threads.
+#include "dispatcher.h"
+
+#ifdef _M_IX86
+#define WxeSpawnChild(app, args, wide, fds) wxe_call(0x29f, U(app), U(args), wide, U(fds))
+#define WxePollChild(tid, code, detach) wxe_call(0x2a0, tid, U(code), detach, 0)
+#else
+DISPATCH_IMPORT u32 WxeSpawnChild(const void *, const void *, int, const u32 *);
+DISPATCH_IMPORT u32 WxePollChild(u32, u32 *, u32);
+DISPATCH_IMPORT const uint8_t *RtlGetCurrentPeb(void);
+#endif
+DISPATCH_IMPORT u32 __stdcall GetCurrentProcessId(void);
+
+typedef struct {
+    u32 size;
+    void *reserved, *desktop, *title;
+    u32 x, y, width, height, cols, rows, fill, flags;
+    u16 show, reserved_size;
+    void *reserved_data;
+    uintptr_t standard[3];
+} Startup;
+typedef struct {
+    uintptr_t process, thread;
+    u32 pid, tid;
+} Result;
+_Static_assert(sizeof(Startup) == (sizeof(void *) == 4 ? 68 : 104), "STARTUPINFO");
+_Static_assert(sizeof(Result) == (sizeof(void *) == 4 ? 16 : 24), "PROCESS_INFORMATION");
+
+enum { COUNT = 64 };
+typedef struct {
+    uintptr_t handle;
+    u32 tid, open, done, code;
+} Child;
+static Child children[COUNT];
+static u32 lock, generation;
+static void enter(void) {
+    while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
+
+// Keep the low bit for the initial thread and the next six for the slot.
+// The remaining bits distinguish handles from earlier uses of the slot.
+static Child *lookup(uintptr_t h) {
+    Child *c = children + ((h >> 1) & (COUNT - 1));
+    if (c->handle == (h & ~(uintptr_t)1) && (c->open & (1u << (h & 1))))
+        return c;
+    SetLastError(6);
+    return NULL;
+}
+
+int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
+    if (!pid || !session) {
+        SetLastError(87);
+        return 0;
+    }
+    // The WXE loader uses the caller's desktop for owned children.
+    if (pid != GetCurrentProcessId()) {
+        enter();
+        unsigned i = 0;
+        while (i < COUNT && (!(children[i].open & 1) || children[i].tid != pid))
+            i++;
+        leave();
+        if (i == COUNT) {
+            SetLastError(5);
+            return 0;
+        }
+    }
+#ifdef _M_IX86
+    *session = DWORD(DWORD(teb() + 0x30) + 0x1d4);
+#else
+    const uint8_t *peb = RtlGetCurrentPeb();
+    if (!peb) {
+        SetLastError(31);
+        return 0;
+    }
+    *session = *(const u32 *)(peb + 0x2c0);
+#endif
+    return 1;
+}
+
+static u32 unit(const void *p, unsigned pos, int wide) {
+    return wide ? ((const u16 *)p)[pos] : ((const uint8_t *)p)[pos];
+}
+static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
+                 const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
+    if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
+        SetLastError(87);
+        return 0;
+    }
+    // WXE starts console children without allocating a new console and
+    // uses NORMAL_PRIORITY_CLASS. STARTF_USESTDHANDLES selects a remap.
+    if (pa || ta || (flags & ~0x08000020u) || env || cwd || (startup->flags & ~0x100u) ||
+        (startup->flags && !inherit)) {
+        SetLastError(50);
+        return 0;
+    }
+    u16 name[512];
+    const void *tail = NULL;
+    if (line) {
+        unsigned n = 0, i = 0;
+        int quoted = 0;
+        while (unit(line, i, wide) == ' ' || unit(line, i, wide) == '\t')
+            i++;
+        while (unit(line, i, wide)) {
+            u32 ch = unit(line, i++, wide);
+            if (ch == '"') {
+                quoted = !quoted;
+                continue;
+            }
+            if (!quoted && (ch == ' ' || ch == '\t'))
+                break;
+            if (n >= 511) {
+                SetLastError(206);
+                return 0;
+            }
+            if (wide)
+                name[n++] = ch;
+            else
+                ((uint8_t *)name)[n++] = ch;
+        }
+        if (quoted) {
+            SetLastError(87);
+            return 0;
+        }
+        if (wide)
+            name[n] = 0;
+        else
+            ((uint8_t *)name)[n] = 0;
+        if (!app)
+            app = name;
+        while (unit(line, i, wide) == ' ' || unit(line, i, wide) == '\t')
+            i++;
+        if (unit(line, i, wide))
+            tail = (const uint8_t *)line + i * (wide ? 2 : 1);
+    }
+    if (!app || !unit(app, 0, wide)) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 streams[3] = {0, 1, 2};
+    if (startup->flags & 0x100) {
+        for (u32 i = 0; i < 3; ++i) {
+            uintptr_t value = startup->standard[i];
+            // Win64 GetStdHandle returns sign-extended console constants.
+            if (value >= (uintptr_t)-12 && value <= (uintptr_t)-10)
+                value = (uintptr_t)-10 - value;
+            if (value > UINT32_MAX) {
+                SetLastError(6);
+                return 0;
+            }
+            streams[i] = (u32)value;
+        }
+    }
+    enter();
+    unsigned slot = 0;
+    while (slot < COUNT && children[slot].open)
+        slot++;
+    if (slot == COUNT) {
+        leave();
+        SetLastError(4);
+        return 0;
+    }
+    Child *child = children + slot;
+    child->open = 4; // Reserve the slot while the native loader is running.
+    leave();
+    u32 tid = WxeSpawnChild(app, tail, wide, inherit ? streams : NULL);
+    enter();
+    if (!tid) {
+        child->open = 0;
+        leave();
+        SetLastError(2);
+        return 0;
+    }
+    uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
+    *child = (Child){handle, tid, 3, 0, 0};
+    leave();
+    *out = (Result){handle, handle + 1, tid, tid};
+    return 1;
+}
+int WIN(CreateProcessW, 40) CreateProcessW(const u16 *app, u16 *line, void *pa, void *ta, int inherit,
+                                           u32 flags, void *env, const u16 *cwd, Startup *si, Result *out) {
+    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1);
+}
+int WIN(CreateProcessA, 40) CreateProcessA(const char *app, char *line, void *pa, void *ta, int inherit,
+                                           u32 flags, void *env, const char *cwd, Startup *si, Result *out) {
+    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 0);
+}
+
+static u32 poll(uintptr_t h, u32 *code) {
+    enter();
+    Child *c = lookup(h);
+    u32 state = 0;
+    if (c) {
+        state = c->done ? 1 : WxePollChild(c->tid, &c->code, 0);
+        if (state == 1)
+            c->done = 1;
+        if (state && code)
+            *code = c->done ? c->code : 259;
+    }
+    leave();
+    if (!state)
+        SetLastError(6);
+    return state;
+}
+int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(uintptr_t h, u32 *out) {
+    if (!out || (h & 1)) {
+        SetLastError(!out ? 87 : 6);
+        return 0;
+    }
+    return poll(h, out) != 0;
+}
+u32 wait_child(uintptr_t h, u32 ms) {
+    u32 start = GetTickCount();
+    for (;;) {
+        u32 state = poll(h, NULL);
+        if (!state)
+            return UINT32_MAX;
+        if (state == 1)
+            return 0;
+        if (ms != UINT32_MAX && GetTickCount() - start >= ms)
+            return 258;
+        Sleep(1);
+    }
+}
+int close_child(uintptr_t h) {
+    enter();
+    Child *c = lookup(h);
+    if (!c) {
+        leave();
+        return 0;
+    }
+    c->open &= ~(1u << (h & 1));
+    if (!c->open && !c->done)
+        WxePollChild(c->tid, NULL, 1);
+    leave();
+    return 1;
+}
+
+// The native loader starts each process in NORMAL_PRIORITY_CLASS.
+// Individual scheduler thread priorities are relative to that base.
+u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) {
+    if (handle != UINTPTR_MAX) {
+        enter();
+        int valid = !(handle & 1) && lookup(handle);
+        leave();
+        if (!valid) {
+            SetLastError(6);
+            return 0;
+        }
+    }
+    return 0x20;
+}

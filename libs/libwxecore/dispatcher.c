@@ -6,6 +6,8 @@
 
 EXPORT int WxeDispatchClose(DispatchHandle h) {
     switch (h & ~DISPATCH_ID_MASK) {
+    case DISPATCH_CHILD:
+        return close_child(h);
     case DISPATCH_TOKEN:
         return close_token(h);
     case DISPATCH_TIMER:
@@ -18,6 +20,8 @@ EXPORT int WxeDispatchClose(DispatchHandle h) {
 }
 
 EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
+    if ((h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD)
+        return wait_child(h, ms);
     if ((h & ~DISPATCH_ID_MASK) == DISPATCH_TIMER)
         return wait_timer(h, ms);
     u32 result = dispatch_wait(h, ms);
