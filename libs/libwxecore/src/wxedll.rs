@@ -309,6 +309,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:net:lookup" => priv_syscall_stub(0x02a1),
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
         "win32:security:principal" => priv_syscall_stub(0x02aa),
+        "win32:security:local-user" => priv_syscall_stub(0x02ab),
+        "win32:security:local-host" => priv_syscall_stub(0x02ac),
         "crt:localeconv" => return_u64(WXE_CRT_SCRATCH_BASE + 0x680),
         "ucrt:malloc" => priv_syscall_stub(0x0200),
         "ucrt:free" => priv_syscall_stub(0x0201),

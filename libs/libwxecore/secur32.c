@@ -59,3 +59,5 @@ EXPORT uint32_t EnumerateSecurityPackagesA(uint32_t *count, void **packages) { r
 EXPORT uint32_t EnumerateSecurityPackagesW(uint32_t *count, void **packages) { return enumerate(count, packages); }
 EXPORT uint32_t QuerySecurityPackageInfoA(const char *name, void **out) { return query(name, out); }
 EXPORT uint32_t QuerySecurityPackageInfoW(const uint16_t *name, void **out) { return query(name, out); }
+
+#include "identity.h"

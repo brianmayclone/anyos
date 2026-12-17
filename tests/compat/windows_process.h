@@ -9,6 +9,27 @@ IMPORT int GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
 IMPORT void GetSystemInfo(void *);
 IMPORT uintptr_t EncodePointer(uintptr_t);
 IMPORT uintptr_t DecodePointer(uintptr_t);
+IMPORT int GetComputerNameW(Unit *, unsigned *);
+IMPORT int GetUserNameW(Unit *, unsigned *);
+IMPORT unsigned char GetUserNameExW(int, Unit *, unsigned *);
+
+static void test_identity(void) {
+    // Check the relationship between the names without logging them.
+    Unit computer[257], user[257], qualified[515];
+    unsigned a = 257, b = 257, n = 0;
+    if (!GetComputerNameW(computer, &a) || !a || a >= 257 || computer[a] ||
+        !GetUserNameW(user, &b) || b < 2 || b > 257 || user[b - 1] ||
+        GetUserNameExW(2, NULL, &n) || GetLastError() != 234 || n != a + b + 1 ||
+        !GetUserNameExW(2, qualified, &n) || n != a + b || qualified[a] != '\\')
+        ExitProcess(189);
+    for (unsigned i = 0; i < a; ++i)
+        if (qualified[i] != computer[i]) ExitProcess(190);
+    for (unsigned i = 0; i < b; ++i)
+        if (qualified[a + 1 + i] != user[i]) ExitProcess(190);
+    if (GetUserNameExW(8, qualified, &n) || GetLastError() != 1332 ||
+        GetUserNameW(user, NULL) || GetLastError() != 87)
+        ExitProcess(191);
+}
 
 static unsigned pointer_worker(void *arg) {
     uintptr_t *values = arg;
@@ -16,6 +37,7 @@ static unsigned pointer_worker(void *arg) {
 }
 
 static void test_process(void) {
+    test_identity();
     uintptr_t self = GetCurrentProcess(), allowed, active, info[6];
     Unit path[260], wide[260];
     char ansi[260];
