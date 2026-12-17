@@ -306,3 +306,103 @@ CoCreateInstance(const Guid *id, void *outer, uint32_t context, const Guid *iid,
     object->vt->release(object);
     return hr;
 }
+
+// COM class names are resolved through the WXE registry in this process's
+// architecture view. Lookup never writes a CLSID or activates a server.
+long API RegGetValueW(uintptr_t, const uint16_t *, const uint16_t *, unsigned,
+                      unsigned *, void *, unsigned *);
+enum { BAD_CLASS = 0x800401f3u, PROGID_LIMIT = 39 };
+
+static int digit(uint16_t c) {
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    return -1;
+}
+
+static uint32_t parse_class(const uint16_t *text, Guid *out) {
+    static const uint8_t order[] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    Guid value;
+    if (*text++ != '{')
+        return BAD_CLASS;
+    for (unsigned i = 0; i < 16; ++i) {
+        if ((i == 4 || i == 6 || i == 8 || i == 10) && *text++ != '-')
+            return BAD_CLASS;
+        int high = digit(*text++);
+        if (high < 0)
+            return BAD_CLASS;
+        int low = digit(*text++);
+        if (low < 0)
+            return BAD_CLASS;
+        value.bytes[order[i]] = (uint8_t)(high * 16 + low);
+    }
+    if (*text++ != '}' || *text)
+        return BAD_CLASS;
+    *out = value;
+    return 0;
+}
+
+static void null_class(Guid *out) {
+    for (unsigned i = 0; i < 16; ++i)
+        out->bytes[i] = 0;
+}
+
+uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out) {
+    if (!out)
+        return INVALID_ARG;
+    null_class(out);
+    if (!name)
+        return INVALID_ARG;
+    static const uint16_t prefix[] = L"Software\\Classes\\";
+    static const uint16_t suffix[] = L"\\CLSID";
+    enum { PREFIX = sizeof(prefix) / 2 - 1 };
+    uint16_t path[PREFIX + PROGID_LIMIT + sizeof(suffix) / 2];
+    for (unsigned i = 0; i < PREFIX; ++i)
+        path[i] = prefix[i];
+    unsigned n = 0;
+    while (*name) {
+        uint16_t c = *name++;
+        if (n == PROGID_LIMIT || !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                    (n && ((c >= '0' && c <= '9') || c == '.'))))
+            return BAD_CLASS;
+        path[PREFIX + n++] = c;
+    }
+    if (!n || path[PREFIX + n - 1] == '.')
+        return BAD_CLASS;
+    for (unsigned i = 0; i < sizeof(suffix) / 2; ++i)
+        path[PREFIX + n + i] = suffix[i];
+
+    // HKCU takes precedence over machine defaults. WXE can also hold
+    // registrations written directly to its classes root.
+    static const uint32_t roots[] = {0x80000001u, 0x80000000u, 0x80000002u};
+    for (unsigned i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
+        uint16_t text[39];
+        unsigned bytes = sizeof(text);
+        const uint16_t *subkey = path + (roots[i] == 0x80000000u ? PREFIX : 0);
+        long err = RegGetValueW(roots[i], subkey, NULL, 2, NULL, text, &bytes); // REG_SZ only
+        if (err == 2 || err == 3)
+            continue;
+        if (err == 234 || err == 1630)
+            return BAD_CLASS;
+        if (err)
+            return 0x80070000u | ((uint32_t)err & 0xffff);
+        if (bytes != 76 && (bytes != 78 || text[38]))
+            return BAD_CLASS;
+        text[38] = 0;
+        return parse_class(text, out);
+    }
+    // There is no OLE 1 registration service in WXE.
+    return CLASS_NOT_REG;
+}
+
+uint32_t WIN(CLSIDFromString, 8) CLSIDFromString(const uint16_t *text, Guid *out) {
+    if (!out)
+        return INVALID_ARG;
+    if (text && *text != '{')
+        return CLSIDFromProgID(text, out);
+    null_class(out);
+    return text ? parse_class(text, out) : 0;
+}

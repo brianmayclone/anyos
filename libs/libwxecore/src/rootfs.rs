@@ -53,6 +53,8 @@ api-ms-win-core-namedpipe-l1-1-0.dll
 const DLL_ROUTES: &str = "\
 # WXE DLL route manifest v3
 # format: dll!export=route
+ole32.dll!CLSIDFromString=forward:wxegdi.dll!CLSIDFromString
+ole32.dll!CLSIDFromProgID=forward:wxegdi.dll!CLSIDFromProgID
 ole32.dll!CoInitializeSecurity=forward:wxegdi.dll!CoInitializeSecurity
 ole32.dll!CoQueryAuthenticationServices=forward:wxegdi.dll!CoQueryAuthenticationServices
 ole32.dll!CoRegisterClassObject=forward:wxegdi.dll!CoRegisterClassObject

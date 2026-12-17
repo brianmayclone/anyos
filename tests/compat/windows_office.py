@@ -111,7 +111,7 @@ def main():
     parser.add_argument("--setup64", type=Path, help="Office/Setup64.exe from 16.0.17928.20148")
     parser.add_argument("--i640", type=Path, help="Office/Data/16.0.17928.20148/i640.cab")
     parser.add_argument("--crypto-probe", action="store_true",
-                        help="Check PE32 COM and embedded signature metadata before the installers")
+                        help="Check PE32 COM, registry, file versions and embedded signature metadata first")
     parser.add_argument("--output", type=Path, required=True, help="new directory for diagnostic logs")
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--qemu", default="qemu-system-x86_64")

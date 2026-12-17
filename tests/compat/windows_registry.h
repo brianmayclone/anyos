@@ -17,6 +17,51 @@ REGIMPORT RegEnumValueW(TestKey, unsigned, uint16_t *, unsigned *, unsigned *, u
 REGIMPORT RegEnumKeyExW(TestKey, unsigned, uint16_t *, unsigned *, unsigned *, uint16_t *, unsigned *, unsigned *);
 #undef REGIMPORT
 
+__declspec(dllimport) unsigned __stdcall CLSIDFromString(const uint16_t *, uint8_t *);
+__declspec(dllimport) unsigned __stdcall CLSIDFromProgID(const uint16_t *, uint8_t *);
+
+static int class_matches(const uint8_t *id) {
+    static const uint8_t bytes[] = {0x67, 0x45, 0x23, 0x01, 0xab, 0x89, 0xef, 0xcd,
+                                    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef};
+    for (unsigned i = 0; i < sizeof(bytes); ++i)
+        if (id[i] != bytes[i])
+            return 0;
+    return 1;
+}
+
+static int test_class_names(void) {
+    static const uint16_t value[] = L"{01234567-89aB-CDEF-0123-456789abcdef}";
+    static const uint16_t name[] = L"WXEProbe.Test.1";
+    static const uint16_t path[] = L"Software\\Classes\\WXEProbe.Test.1\\CLSID";
+    TestKey user = (TestKey)(int32_t)0x80000001u;
+    TestKey key;
+    uint8_t id[16];
+    if (CLSIDFromString(value, id) || !class_matches(id) || CLSIDFromString(NULL, id))
+        return 164;
+    for (unsigned i = 0; i < sizeof(id); ++i)
+        if (id[i])
+            return 165;
+    if (CLSIDFromString(value, NULL) != 0x80070057 ||
+        CLSIDFromString(L"{01234567-89AB-CDEF-0123-456789abcdex}", id) != 0x800401f3 ||
+        CLSIDFromString(L"{01234567-89AB-CDEF-0123-456789abcdef}x", id) != 0x800401f3 ||
+        CLSIDFromProgID(L"Class\\CLSID", id) != 0x800401f3 ||
+        CLSIDFromProgID(L"9Bad.Name", id) != 0x800401f3)
+        return 166;
+    if (CLSIDFromProgID(L"WXEProbe.Unregistered", id) != 0x80040154 ||
+        RegOpenKeyExW(user, L"Software\\Classes\\WXEProbe.Unregistered", 0, 1, &key) != 2)
+        return 167;
+    if (RegCreateKeyExW(user, path, 0, NULL, 0, 3, NULL, &key, NULL) ||
+        RegSetValueExW(key, NULL, 0, 1, value, sizeof(value)) ||
+        CLSIDFromProgID(L"wxeprobe.test.1", id) || !class_matches(id) ||
+        CLSIDFromString(name, id) || !class_matches(id))
+        return 168;
+    if (RegSetValueExW(key, NULL, 0, 4, value, 4) || CLSIDFromProgID(name, id) != 0x800401f3 ||
+        RegSetValueExW(key, NULL, 0, 1, L"broken", 14) || CLSIDFromProgID(name, id) != 0x800401f3 ||
+        RegDeleteValueW(key, NULL) || RegCloseKey(key) || CLSIDFromProgID(name, id) != 0x80040154)
+        return 169;
+    return 0;
+}
+
 static int test_enumeration(TestKey key) {
     unsigned n = 8, cls = 1, written[2];
     uint16_t name[8], kind[1];
@@ -64,6 +109,9 @@ static int test_enumeration(TestKey key) {
 }
 
 static int test_inventory(void) {
+    int classes = test_class_names();
+    if (classes)
+        return classes;
     const uint16_t *path = sizeof(TestKey) == 4 ? L"Software\\WXE Test\\Inventory32"
                                                : L"Software\\WXE Test\\Inventory64";
     static const uint16_t name[] = {0xd83d, 0xde00, '.', 'x', 'y', 'z', 0};

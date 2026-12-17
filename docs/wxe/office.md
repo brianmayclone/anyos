@@ -108,6 +108,15 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
 - The Win64 probe and optional PE32 `--crypto-probe` exercise COM activation,
   repeated security initialization, unavailable authentication packages,
   registry inventories, buffer limits, access rights and end of enumeration.
+- `CLSIDFromString` parses braced class identifiers. Both runtimes resolve
+  [registered ProgIDs #61](https://github.com/brianmayclone/anyos/issues/61)
+  through the native registry. Missing classes stay unregistered. Legacy
+  OLE 1 registration and external activation are unavailable.
+- The PE32 media probe also checks [file version resources #59](https://github.com/brianmayclone/anyos/issues/59).
+  It reads fixed versions, translation pairs and version strings via ANSI
+  and UTF-16 entry points. WXE accepts PE32 and PE32+ files under 2 GiB,
+  selects the neutral or first numeric language from the embedded resource
+  and reports insufficient capacity. External MUI resources are unsupported.
 - `CoCreateGuid` requires a hardware or paravirtual random source.
   `StringFromGUID2` checks the UTF-16 output capacity before writing.
 - MSVC type metadata supports primitive types and qualified class, struct,
