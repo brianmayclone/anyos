@@ -38,25 +38,75 @@ static void API release(void *state) {
     }
 }
 
-static uint32_t apartment_slot(void) {
-    uint32_t index = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
+static uint32_t reserve_slot(uint32_t *target, void (API *destructor)(void *)) {
+    uint32_t index = __atomic_load_n(target, __ATOMIC_ACQUIRE);
     if (index != UINT32_MAX)
         return index;
-    uint32_t candidate = FlsAlloc(release);
+    uint32_t candidate = FlsAlloc(destructor);
     if (candidate == UINT32_MAX)
         return candidate;
-    if (__atomic_compare_exchange_n(&slot, &index, candidate, 0, __ATOMIC_ACQ_REL,
+    if (__atomic_compare_exchange_n(target, &index, candidate, 0, __ATOMIC_ACQ_REL,
                                     __ATOMIC_ACQUIRE))
         return candidate;
     FlsFree(candidate);
     return index;
 }
 
+// Only the IUnknown prefix of a caller-supplied IErrorInfo is needed.
+// The FLS value owns one reference until replaced, retrieved or destroyed.
+typedef struct ErrorInfo ErrorInfo;
+typedef struct {
+    uint32_t (API *query)(ErrorInfo *, const void *, void **);
+    uint32_t (API *addref)(ErrorInfo *);
+    uint32_t (API *release)(ErrorInfo *);
+} ErrorMethods;
+struct ErrorInfo { const ErrorMethods *methods; };
+static uint32_t errors = UINT32_MAX;
+
+static void API drop_error(void *value) {
+    ErrorInfo *info = value;
+    if (info)
+        info->methods->release(info);
+}
+
+uint32_t WIN(SetErrorInfo, 8) SetErrorInfo(uint32_t reserved, ErrorInfo *info) {
+    if (reserved)
+        return 0x80070057;
+    uint32_t index = info ? reserve_slot(&errors, drop_error) :
+                            __atomic_load_n(&errors, __ATOMIC_ACQUIRE);
+    if (index == UINT32_MAX)
+        return info ? 0x8007000e : 0;
+    if (info)
+        info->methods->addref(info);
+    ErrorInfo *previous = FlsGetValue(index);
+    if (!FlsSetValue(index, info)) {
+        drop_error(info);
+        return 0x8007000e;
+    }
+    // Release can re-enter COM. Publish the new value first.
+    drop_error(previous);
+    return 0;
+}
+
+uint32_t WIN(GetErrorInfo, 8) GetErrorInfo(uint32_t reserved, ErrorInfo **out) {
+    if (!out || reserved)
+        return 0x80070057;
+    *out = NULL;
+    uint32_t index = __atomic_load_n(&errors, __ATOMIC_ACQUIRE);
+    ErrorInfo *info = index == UINT32_MAX ? NULL : FlsGetValue(index);
+    if (!info)
+        return 1; // S_FALSE
+    if (!FlsSetValue(index, NULL))
+        return 0x8007000e;
+    *out = info;
+    return 0;
+}
+
 uint32_t WIN(CoInitializeEx, 8) CoInitializeEx(void *reserved, uint32_t mode) {
     const uint32_t oom = 0x8007000e;
     if (reserved || (mode & ~14u))
         return 0x80070057; // E_INVALIDARG
-    uint32_t index = apartment_slot();
+    uint32_t index = reserve_slot(&slot, release);
     if (index == UINT32_MAX)
         return oom;
     uintptr_t state = (uintptr_t)FlsGetValue(index);

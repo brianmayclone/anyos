@@ -11,6 +11,8 @@ IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+IMPORT unsigned GetErrorInfo(unsigned, void **);
+IMPORT unsigned SetErrorInfo(unsigned, void *);
 #include "windows_services.h"
 IMPORT uintptr_t FindFirstFileExW(const Unit *, unsigned, void *, unsigned, const void *, unsigned);
 IMPORT int FindClose(uintptr_t);
@@ -147,6 +149,14 @@ static void test_apartments(void) {
 }
 
 void test_runtime(void) {
+    static const TestTable table = {factory_query, factory_add, factory_release, factory_create};
+    Factory error = {&table};
+    void *info = &error;
+    refs = 1;
+    if (GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, &error) || refs != 2 ||
+        GetErrorInfo(0, &info) || info != &error || refs != 2 || factory_release(info) != 1 ||
+        GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, &error) || SetErrorInfo(0, 0) || refs != 1)
+        ExitProcess(183);
     test_apartments();
     test_dispatch();
     test_calendar();

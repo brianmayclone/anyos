@@ -789,6 +789,43 @@ API u32 FlsAlloc(void(__stdcall *)(void *));
 API void *FlsGetValue(u32);
 API int FlsSetValue(u32, void *);
 API int FlsFree(u32);
+API u32 GetErrorInfo(u32, void **);
+API u32 SetErrorInfo(u32, void *);
+typedef struct {
+    void **vtable;
+    u32 count;
+} ProbeError;
+static u32 __stdcall error_add(ProbeError *error) {
+    return __atomic_add_fetch(&error->count, 1, __ATOMIC_SEQ_CST);
+}
+static u32 __stdcall error_drop(ProbeError *error) {
+    return __atomic_sub_fetch(&error->count, 1, __ATOMIC_SEQ_CST);
+}
+static u32 __stdcall error_worker(void *arg) {
+    void *info = arg;
+    if (GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, arg))
+        return 1;
+    return 0; // the worker still owns a reference at thread exit
+}
+static int error_info_test(void) {
+    static void *methods[] = {0, error_add, error_drop};
+    ProbeError a = {methods, 1}, b = {methods, 1};
+    void *info = &a;
+    u32 module = LoadLibraryExA("oleaut32.dll", 0, 0x800);
+    if (!module || GetProcAddress(module, (const char *)200) != GetProcAddress(module, "GetErrorInfo") ||
+        GetProcAddress(module, (const char *)201) != GetProcAddress(module, "SetErrorInfo") ||
+        GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, &a) || a.count != 2 ||
+        SetErrorInfo(0, &a) || a.count != 2 || SetErrorInfo(0, &b) || a.count != 1 || b.count != 2)
+        return 0;
+    u32 tid, code;
+    u32 thread = CreateThread(0, 0, error_worker, &a, 0, &tid);
+    if (!thread || WaitForSingleObject(thread, 3000) || !GetExitCodeThread(thread, &code) || code ||
+        !CloseHandle(thread) || a.count != 1 || GetErrorInfo(0, &info) || info != &b || b.count != 2 ||
+        error_drop(info) != 1 || GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, &a) ||
+        SetErrorInfo(0, 0) || a.count != 1)
+        return 0;
+    return 1;
+}
 API u32 CreateWaitableTimerW(void *, int, const uint16_t *);
 API int SetWaitableTimerEx(u32, const int64_t *, int, void *, void *, void *, u32);
 API int CancelWaitableTimer(u32);
@@ -1560,6 +1597,8 @@ int mainCRTStartup(void) {
     _clearfp();
     if (_clearfp() || !timer_test())
         return 76;
+    if (!error_info_test())
+        return 184;
     if (!thread_test() || !crt_thread_test())
         return 77;
     if (!window_test())

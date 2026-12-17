@@ -184,6 +184,8 @@ pub fn build() {
                 "/export:VariantInit=_VariantInit@4,@8",
                 "/export:VariantClear=_VariantClear@4,@9",
                 "/export:SysStringByteLen=_SysStringByteLen@4,@149",
+                "/export:GetErrorInfo=_GetErrorInfo@8,@200",
+                "/export:SetErrorInfo=_SetErrorInfo@8,@201",
                 "xml_parser32.obj",
                 "xml_dom32.obj",
                 "strings32.obj",
