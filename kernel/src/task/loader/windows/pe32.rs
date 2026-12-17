@@ -412,6 +412,7 @@ pub(super) fn load(
         (0x10a4, 10),
         (0x10ac, 19041),
         (0x10b0, 2),
+        (0x11d4, desktop_session_id() as u64),
         (0x2018, 0),
         (0x201c, 1),
         (0x2020, 2),

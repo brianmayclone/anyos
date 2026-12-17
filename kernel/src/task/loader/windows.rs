@@ -584,6 +584,17 @@ fn write_teb(block: &mut [u8], stack_top: u64, stack_bottom: u64) {
     put_block_u64(block, WXE_TEB_BASE + 0x60, WXE_PEB_BASE); // ProcessEnvironmentBlock
 }
 
+// Snapshot the compositor's login generation at process creation. A process
+// outside the active user's desktop belongs to the noninteractive session.
+fn desktop_session_id() -> u32 {
+    let session = crate::syscall::handlers::sys_desktop_session(0);
+    if session as u16 == crate::task::scheduler::current_thread_uid() {
+        session >> 16
+    } else {
+        0
+    }
+}
+
 fn write_peb(block: &mut [u8], image_base: u64) {
     put_block_u8(block, WXE_PEB_BASE + 0x02, 0);
     put_block_u64(block, WXE_PEB_BASE + 0x10, image_base);
@@ -592,6 +603,7 @@ fn write_peb(block: &mut [u8], image_base: u64) {
     put_block_u32(block, WXE_PEB_BASE + 0x118, 10);
     put_block_u32(block, WXE_PEB_BASE + 0x11C, 0);
     put_block_u32(block, WXE_PEB_BASE + 0x120, 19041);
+    put_block_u32(block, WXE_PEB_BASE + 0x2c0, desktop_session_id());
 }
 
 fn write_process_parameters(

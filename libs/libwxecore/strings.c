@@ -11,6 +11,7 @@ typedef uint16_t Unit;
 Unit *__stdcall GetCommandLineW(void);
 unsigned char *__stdcall GetCommandLineA(void);
 int *_errno(void);
+void *__stdcall CoTaskMemAlloc(uint32_t);
 #define API(name, n) WIN(name, n)
 #else
 #define API(name, n) EXPORT
@@ -18,6 +19,8 @@ IMPORT void SetLastError(unsigned);
 IMPORT Unit *GetCommandLineW(void);
 IMPORT unsigned char *GetCommandLineA(void);
 IMPORT int *_errno(void);
+IMPORT uintptr_t GetProcessHeap(void);
+IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
 #endif
 
 Unit wxe_uppercase(Unit c) {
@@ -112,6 +115,29 @@ API(StringFromGUID2, 12) int StringFromGUID2(const uint8_t *guid, Unit *out, int
     *out++ = '}';
     *out = 0;
     return 39;
+}
+
+API(StringFromCLSID, 8) uint32_t StringFromCLSID(const uint8_t *guid, Unit **out) {
+    if (!out)
+        return 0x80070057;
+    *out = NULL;
+    if (!guid)
+        return 0x80070057;
+#ifdef _M_IX86
+    Unit *text = CoTaskMemAlloc(39 * sizeof(Unit));
+#else
+    // The WXE64 task allocator uses the process heap.
+    Unit *text = HeapAlloc(GetProcessHeap(), 0, 39 * sizeof(Unit));
+#endif
+    if (!text)
+        return 0x8007000e;
+    StringFromGUID2(guid, text, 39);
+    *out = text;
+    return 0;
+}
+
+API(StringFromIID, 8) uint32_t StringFromIID(const uint8_t *guid, Unit **out) {
+    return StringFromCLSID(guid, out);
 }
 
 EXPORT size_t strnlen(const char *s, size_t max) {

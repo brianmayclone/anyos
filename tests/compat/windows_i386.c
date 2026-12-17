@@ -7,6 +7,7 @@ typedef uint32_t u32;
 API void Sleep(u32);
 API u32 GetCurrentThreadId(void);
 API u32 GetCurrentProcessId(void);
+API int ProcessIdToSessionId(u32, u32 *);
 API void SetLastError(u32);
 API u32 GetLastError(void);
 API u32 GetStdHandle(int);
@@ -32,6 +33,8 @@ API u32 CoCreateGuid(void *);
 API void *CoTaskMemAlloc(u32);
 API void CoTaskMemFree(void *);
 API int StringFromGUID2(const void *, uint16_t *, int);
+API u32 StringFromCLSID(const void *, uint16_t **);
+API u32 StringFromIID(const void *, uint16_t **);
 static int resource_test(void) {
     u32 item = FindResourceW(0, L"PROBE", (const uint16_t *)10);
     if (!item || FindResourceA(0, "PROBE", "#10") != item || SizeofResource(0, item) != 4 ||
@@ -45,6 +48,14 @@ static int resource_test(void) {
     if (!guid || CoCreateGuid(guid) || (guid[7] >> 4) != 4 || (guid[8] >> 6) != 2 ||
         StringFromGUID2(guid, text, 39) != 39 || text[0] != '{' || text[37] != '}' || text[38])
         return 0;
+    uint16_t *clsid = 0, *iid = 0;
+    if (StringFromCLSID(guid, &clsid) || StringFromIID(guid, &iid) || !clsid || !iid || clsid == iid)
+        return 0;
+    for (unsigned i = 0; i < 39; i++)
+        if (clsid[i] != text[i] || iid[i] != text[i])
+            return 0;
+    CoTaskMemFree(clsid);
+    CoTaskMemFree(iid);
     CoTaskMemFree(guid);
     return 1;
 }
@@ -631,6 +642,10 @@ int mainCRTStartup(void) {
         return 1;
     if (!teb[8] || teb[8] != GetCurrentProcessId() || teb[9] != GetCurrentThreadId())
         return 2;
+    u32 session = ~0u;
+    if (ProcessIdToSessionId(0, &session) || session != ~0u || ProcessIdToSessionId(teb[8], 0) ||
+        !ProcessIdToSessionId(teb[8], &session) || session != ((u32 *)teb[12])[0x1d4 / 4])
+        return 2;
     if (((u32 *)teb[12])[2] != loaded || !*GetCommandLineA())
         return 3;
     int wow = 0;
@@ -722,6 +737,9 @@ int mainCRTStartup(void) {
     line[n++] = 'c';
     line[n] = 0;
     if (!CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, si, pi) || !pi[2] || pi[2] == GetCurrentProcessId())
+        return 20;
+    u32 child_session;
+    if (!ProcessIdToSessionId(pi[2], &child_session) || child_session != session)
         return 20;
     if (!CloseHandle(pi[1]) || CloseHandle(pi[1]))
         return 21;

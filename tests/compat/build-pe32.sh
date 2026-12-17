@@ -9,6 +9,7 @@ EXPORTS
  Sleep@4
  GetCurrentThreadId@0
  GetCurrentProcessId@0
+ ProcessIdToSessionId@8
  SetLastError@4
  GetLastError@0
  GetStdHandle@4
@@ -138,7 +139,7 @@ EXPORTS
  RegDeleteValueW@8
 DEF
 llvm-dlltool -m i386 -k -d "$work/events.def" -l "$work/events.lib"
-printf 'LIBRARY OLE32.dll\nEXPORTS\n CoCreateGuid@4\n CoTaskMemAlloc@4\n CoTaskMemFree@4\n StringFromGUID2@12\n' > "$work/ole.def"
+printf 'LIBRARY OLE32.dll\nEXPORTS\n CoCreateGuid@4\n CoTaskMemAlloc@4\n CoTaskMemFree@4\n StringFromGUID2@12\n StringFromCLSID@8\n StringFromIID@8\n' > "$work/ole.def"
 llvm-dlltool -m i386 -k -d "$work/ole.def" -l "$work/ole.lib"
 python3 "$(dirname "$0")/windows_cabinet.py" > "$work/cabinet.inc"
 printf 'LIBRARY CABINET.dll\nEXPORTS\n FDICreate @20 NONAME\n FDICopy @22 NONAME\n FDIDestroy @23 NONAME\n' > "$work/cabinet.def"

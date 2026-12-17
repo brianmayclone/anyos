@@ -9,6 +9,26 @@ typedef struct {
 } Child;
 static Child children[COUNT];
 
+int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
+    if (!pid || !session) {
+        SetLastError(87);
+        return 0;
+    }
+    // WXE starts owned children in the caller's desktop. Only the current
+    // process and children with a retained process handle are queryable.
+    if (pid != DWORD(teb() + 0x20)) {
+        unsigned i = 0;
+        while (i < COUNT && (!(children[i].open & 1) || children[i].tid != pid))
+            i++;
+        if (i == COUNT) {
+            SetLastError(5);
+            return 0;
+        }
+    }
+    *session = DWORD(DWORD(teb() + 0x30) + 0x1d4);
+    return 1;
+}
+
 static Child *lookup(u32 h) {
     unsigned id = (h - HANDLES) / 2;
     if (id < COUNT && (children[id].open & (1u << (h & 1))))
