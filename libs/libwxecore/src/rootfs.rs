@@ -34,6 +34,7 @@ ws2_32.dll
 msi.dll
 normaliz.dll
 version.dll
+winhttp.dll
 api-ms-win-core-file-l1-1-0.dll
 api-ms-win-core-processthreads-l1-1-0.dll
 api-ms-win-core-memory-l1-1-0.dll
@@ -444,6 +445,23 @@ kernel32.dll!CreateProcessA=forward:wxegdi.dll!CreateProcessA
 kernel32.dll!GetPriorityClass=forward:wxegdi.dll!GetPriorityClass
 kernel32.dll!GetExitCodeProcess=forward:wxegdi.dll!GetExitCodeProcess
 kernel32.dll!WxePipe=win32:pipe:create
+kernel32.dll!WxeHttpStart=win32:http:start
+winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser=forward:wxegdi.dll!WinHttpGetIEProxyConfigForCurrentUser
+kernel32.dll!GlobalFree=forward:wxegdi.dll!GlobalFree
+winhttp.dll!WinHttpCloseHandle=forward:wxegdi.dll!WinHttpCloseHandle
+winhttp.dll!WinHttpOpen=forward:wxegdi.dll!WinHttpOpen
+winhttp.dll!WinHttpConnect=forward:wxegdi.dll!WinHttpConnect
+winhttp.dll!WinHttpOpenRequest=forward:wxegdi.dll!WinHttpOpenRequest
+winhttp.dll!WinHttpSetTimeouts=forward:wxegdi.dll!WinHttpSetTimeouts
+winhttp.dll!WinHttpAddRequestHeaders=forward:wxegdi.dll!WinHttpAddRequestHeaders
+winhttp.dll!WinHttpSetStatusCallback=forward:wxegdi.dll!WinHttpSetStatusCallback
+winhttp.dll!WinHttpSetOption=forward:wxegdi.dll!WinHttpSetOption
+winhttp.dll!WinHttpQueryOption=forward:wxegdi.dll!WinHttpQueryOption
+winhttp.dll!WinHttpSendRequest=forward:wxegdi.dll!WinHttpSendRequest
+winhttp.dll!WinHttpReceiveResponse=forward:wxegdi.dll!WinHttpReceiveResponse
+winhttp.dll!WinHttpQueryDataAvailable=forward:wxegdi.dll!WinHttpQueryDataAvailable
+winhttp.dll!WinHttpReadData=forward:wxegdi.dll!WinHttpReadData
+winhttp.dll!WinHttpQueryHeaders=forward:wxegdi.dll!WinHttpQueryHeaders
 kernel32.dll!WxeDescriptor=win32:pipe:descriptor
 kernel32.dll!WxePeek=win32:pipe:peek
 kernel32.dll!WxeReadFile=win32:file:read
@@ -1059,6 +1077,7 @@ const BASE_DLLS: &[&str] = &[
     "msi.dll",
     "normaliz.dll",
     "version.dll",
+    "winhttp.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

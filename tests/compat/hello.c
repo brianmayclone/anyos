@@ -43,7 +43,14 @@ void test_runtime(void);
 void test_winsock(void);
 void test_msi(void);
 
+#include <stdint.h>
+#include <stddef.h>
+#include "windows_winhttp.h"
+
 void mainCRTStartup(void) {
+  const Unit *mode = _get_wide_winmain_command_line();
+  if (mode && CompareStringOrdinal(mode, -1, L"http", -1, 0) == 2)
+    ExitProcess(test_winhttp());
   const char path[] = "C:\\compat.txt";
   const char data[] = "anyOS";
   DWORD count = 0;

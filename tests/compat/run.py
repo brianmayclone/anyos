@@ -200,9 +200,10 @@ class Guest:
               "PE32 compatibility mode, TLS or runtime test failed")
         # The guest's own httpd serves a known missing path. Check response
         # status, header sizes and body framing without an external endpoint.
-        http = self.command("wxe run /system/bin/i386.exe http")
-        check(re.search(rb"wxe run: process \d+ exited with 0\b", http),
-              "PE32 WinHTTP loopback exchange failed")
+        for executable in ("i386", "hello"):
+            http = self.command(f"wxe run /system/bin/{executable}.exe http")
+            check(re.search(rb"wxe run: process \d+ exited with 0\b", http),
+                  f"{executable} WinHTTP loopback exchange failed")
         return int(marker[1])
 
     def screenshot(self, name):
