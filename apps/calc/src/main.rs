@@ -19,15 +19,9 @@ const BTN_W: u32 = 53;
 const BTN_H: u32 = 44;
 const GAP: i32 = 4;
 
-// ---- Colors (macOS dark calculator) ----
-const BG: u32 = 0xFF1C1C1E;
-const COL_NUM: u32 = 0xFF333333;
+// The display, window and number keys inherit the anyUI palette.
 const COL_FN: u32 = 0xFFA5A5A5;
 const COL_OP: u32 = 0xFFFF9500;
-const COL_OP_ACT: u32 = 0xFFFFFFFF;
-const TXT_WHITE: u32 = 0xFFFFFFFF;
-const TXT_BLACK: u32 = 0xFF000000;
-const TXT_OP_ACT: u32 = 0xFFFF9500;
 
 // ---- Button definitions ----
 #[derive(Clone, Copy, PartialEq)]
@@ -201,12 +195,21 @@ fn press(key: &str) {
     a.display_label.set_text(&text);
     a.btns[0].set_text(a.calc.clear_label());
     a.btns[17].set_text(a.calc.decimal_label());
+    refresh_operators(a);
+}
+
+fn refresh_operators(a: &AppState) {
     let active = a.calc.active_operator();
+    // Invert the pending key against the window. anyUI chooses contrasting
+    // caption colors for custom button backgrounds.
+    let selected = ui::theme::colors().text;
     for (button, def) in a.btns.iter().zip(BUTTONS.iter()) {
         if def.kind == BKind::Op && def.label != "=" {
-            let selected = active == Some(def.label);
-            button.set_color(if selected { COL_OP_ACT } else { COL_OP });
-            button.set_text_color(if selected { TXT_OP_ACT } else { TXT_WHITE });
+            button.set_color(if active == Some(def.label) {
+                selected
+            } else {
+                COL_OP
+            });
         }
     }
 }
@@ -248,7 +251,6 @@ fn main() {
         WIN_H,
         ui::WIN_FLAG_NOT_RESIZABLE,
     );
-    win.set_color(BG);
 
     // Menu
     let mut mb = ui::MenuBarBuilder::new()
@@ -269,7 +271,6 @@ fn main() {
     let display_label = ui::Label::new("0");
     display_label.set_position(PAD, PAD);
     display_label.set_size(WIN_W - PAD as u32 * 2, DISPLAY_H);
-    display_label.set_text_color(TXT_WHITE);
     display_label.set_font_size(36);
     display_label.set_text_align(ui::TEXT_ALIGN_RIGHT);
     win.add(&display_label);
@@ -303,18 +304,9 @@ fn main() {
         btn.set_font_size(18);
 
         match b.kind {
-            BKind::Num => {
-                btn.set_color(COL_NUM);
-                btn.set_text_color(TXT_WHITE);
-            }
-            BKind::Fn => {
-                btn.set_color(COL_FN);
-                btn.set_text_color(TXT_BLACK);
-            }
-            BKind::Op => {
-                btn.set_color(COL_OP);
-                btn.set_text_color(TXT_WHITE);
-            }
+            BKind::Num => {}
+            BKind::Fn => btn.set_color(COL_FN),
+            BKind::Op => btn.set_color(COL_OP),
         }
 
         btns[i] = btn;
@@ -334,6 +326,8 @@ fn main() {
             btns,
         });
     }
+
+    win.on_theme_changed(|_| refresh_operators(app()));
 
     // Keyboard input
     win.on_key_down(|ke| {
