@@ -1,0 +1,426 @@
+//! Data-only catalogs. A row can identify a package but can never supply a
+//! command, URL, path, or flags to an installer.
+use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
+
+const HEADER: &str = "anyos-store-v1\tbookworm\tamd64";
+const TESTED: &str = include_str!("../catalog.tsv");
+const DEBIAN: &str = include_str!("../debian.tsv");
+pub const MAX_BYTES: usize = 128 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Coverage {
+    Tested,
+    Limited,
+    Experimental,
+}
+
+impl Coverage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tested => "Tested",
+            Self::Limited => "Tested, limited",
+            Self::Experimental => "Experimental",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Entry {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub coverage: Coverage,
+    aliases: String,
+}
+
+pub fn valid_package(id: &str) -> bool {
+    (2..=96).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-".contains(&b))
+}
+
+fn normalized(input: &str) -> String {
+    let lower = input.trim().to_ascii_lowercase();
+    let key = lower.strip_suffix(".desktop").unwrap_or(&lower);
+    key.bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase() as char)
+        .collect()
+}
+
+fn names(app: &Entry) -> impl Iterator<Item = String> + '_ {
+    core::iter::once(app.id.as_str())
+        .chain(core::iter::once(app.name.as_str()))
+        .chain(app.aliases.split(','))
+        .map(normalized)
+        .filter(|key| !key.is_empty())
+}
+
+impl Entry {
+    fn matches_id(&self, key: &str) -> bool {
+        !key.is_empty() && names(self).any(|name| name == key)
+    }
+
+    pub fn matches(&self, query: &str) -> bool {
+        let q = query.trim().to_ascii_lowercase();
+        let q = q
+            .strip_suffix(":amd64")
+            .or_else(|| q.strip_suffix(":any"))
+            .unwrap_or(&q);
+        self.id.contains(q)
+            || self.name.to_ascii_lowercase().contains(q)
+            || self.description.to_ascii_lowercase().contains(q)
+            || (!self.aliases.is_empty()
+                && (self.aliases.to_ascii_lowercase().contains(q)
+                    || self.matches_id(&normalized(q))))
+    }
+
+    fn experimental(id: &str, name: &str, category: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            category: category.into(),
+            description: format!("Debian · {id}"),
+            coverage: Coverage::Experimental,
+            aliases: String::new(),
+        }
+    }
+
+    pub fn command(&self) -> Option<String> {
+        match self.id.as_str() {
+            "blender" | "libreoffice" | "gimp" => Some(format!("lxe {} --setup", self.id)),
+            "chatgpt" | "claude-desktop" => Some(format!("lxe desktop-install {}", self.id)),
+            "vulkan-tools" => Some(String::from("lxe vulkan --setup")),
+            "google-chrome-stable" | "minecraft-launcher" | "geekbench" | "mosaic" => None,
+            id if valid_package(id) => Some(format!("lxe apt install -y {id}")),
+            _ => None,
+        }
+    }
+}
+
+/// Validate the complete file before replacing a usable catalog.
+pub fn parse(input: &str) -> Option<Vec<Entry>> {
+    if input.len() > MAX_BYTES || !input.ends_with('\n') {
+        return None;
+    }
+    let mut lines = input.lines();
+    if lines.next() != Some(HEADER) {
+        return None;
+    }
+    let mut entries: Vec<Entry> = Vec::new();
+    for row in lines {
+        let mut fields = row.split('\t');
+        let coverage = match fields.next()? {
+            "tested" => Coverage::Tested,
+            "limited" => Coverage::Limited,
+            "experimental" => Coverage::Experimental,
+            _ => return None,
+        };
+        let (id, name, category, description, aliases) = (
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+        );
+        if fields.next().is_some()
+            || !valid_package(id)
+            || entries.len() >= 512
+            || entries.iter().any(|e| e.id == id)
+            || name.is_empty()
+            || name.len() > 96
+            || category.len() > 24
+            || description.len() > 200
+            || aliases.len() > 500
+            || [name, category, description, aliases]
+                .iter()
+                .any(|s| s.chars().any(char::is_control))
+        {
+            return None;
+        }
+        entries.push(Entry {
+            id: id.into(),
+            name: name.into(),
+            category: category.into(),
+            description: description.into(),
+            coverage,
+            aliases: aliases.into(),
+        });
+    }
+    (!entries.is_empty()).then_some(entries)
+}
+
+pub fn tested(remote: Option<&str>) -> Vec<Entry> {
+    let mut entries = parse(TESTED).expect("built-in catalog");
+    if let Some(mut remote) = remote.and_then(parse) {
+        remote.sort_by_key(|row| row.coverage == Coverage::Experimental);
+        let mut reserved: BTreeSet<_> = entries.iter().flat_map(names).collect();
+        for row in remote {
+            // Preserve all locally tested identifiers and aliases if a release
+            // predates a test or the server has a shorter list.
+            if let Some(old) = entries.iter_mut().find(|e| e.id == row.id) {
+                if (old.coverage == Coverage::Limited && row.coverage == Coverage::Tested)
+                    || (old.coverage == Coverage::Experimental
+                        && row.coverage != Coverage::Experimental)
+                {
+                    old.coverage = row.coverage;
+                    old.description = row.description;
+                }
+                // An older vendor entry must never gain the aliases of a
+                // different, tested application.
+                for alias in row.aliases.split(',').filter(|s| !s.is_empty()) {
+                    if reserved.insert(normalized(alias)) {
+                        old.aliases.push(',');
+                        old.aliases.push_str(alias);
+                    }
+                }
+            } else if !names(&row).any(|key| reserved.contains(&key)) {
+                reserved.extend(names(&row));
+                entries.push(row);
+            }
+        }
+    }
+    entries
+}
+
+/// Resolve aliases before creating a Debian result, including exact package
+/// names typed by the user that are missing from the offline AppStream data.
+pub fn debian(known: &[Entry], query: &str) -> Vec<Entry> {
+    let query = query.trim().to_ascii_lowercase();
+    let q = query
+        .strip_suffix(":amd64")
+        .or_else(|| query.strip_suffix(":any"))
+        .unwrap_or(&query);
+    let key = normalized(q);
+    let mut results = Vec::new();
+    let reserved: BTreeSet<_> = known.iter().flat_map(names).collect();
+    if reserved.contains(&key) {
+        return results;
+    }
+    for line in DEBIAN.lines() {
+        let mut fields = line.split('\t');
+        let (Some(id), Some(name), Some(category)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if !q.is_empty() && !id.contains(q) && !name.to_ascii_lowercase().contains(q) {
+            continue;
+        }
+        if !valid_package(id)
+            || reserved.contains(&normalized(id))
+            || reserved.contains(&normalized(name))
+        {
+            continue;
+        }
+        let entry = Entry::experimental(id, name, category);
+        if id == q {
+            results.insert(0, entry);
+        } else {
+            results.push(entry);
+        }
+    }
+    if results.is_empty() && valid_package(q) && !known.iter().any(|app| app.matches(q)) {
+        results.push(Entry::experimental(q, q, "utils"));
+    }
+    results
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Gate {
+    OfferSetup,
+    Install,
+    Failed,
+}
+
+pub fn gate(ready: bool, setup_attempted: bool) -> Gate {
+    match (ready, setup_attempted) {
+        (true, _) => Gate::Install,
+        (false, false) => Gate::OfferSetup,
+        (false, true) => Gate::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn protected_even_offline_or_with_old_catalog() {
+        let older = format!("{HEADER}\ntested\tinkscape\tInkscape\tgraphics\tVector editor\torg.inkscape.Inkscape\n");
+        for input in [None, Some("bad data"), Some(older.as_str())] {
+            let apps = tested(input);
+            for query in [
+                "GIMP",
+                "GNU Image Manipulation Program",
+                "Gimp-2.10",
+                "org.gimp.GIMP",
+                "Libre Office Writer",
+                "libreoffice-calc:amd64",
+                "LibreOffice Draw",
+                "LibreOffice Impress",
+                "vkcube",
+                "BLENDER",
+                "Blender-Data",
+                "AuDaCiTy",
+                "audacity-data",
+                "Google-Chrome",
+                "chrome",
+                "Geekbench7",
+                "Mosaic Studio",
+                "node",
+                "cargo",
+                "Minecraft",
+                "minecraft-launcher",
+                "minecraft.deb",
+                "Default-JRE",
+                "Feh",
+                "xloadimage",
+                "org.blender.Blender.desktop",
+                "org.gimp.GIMP.desktop",
+                "LibreOffice-Calc.desktop",
+                "libreoffice-calc:any",
+            ] {
+                assert!(apps.iter().any(|app| app.matches(query)), "{query}");
+                assert!(debian(&apps, query).is_empty(), "{query}");
+            }
+            assert!(debian(&apps, "").iter().all(|entry| ![
+                "gimp",
+                "audacity",
+                "libreoffice-writer",
+                "blender"
+            ]
+            .contains(&entry.id.as_str())));
+            assert_eq!(
+                apps.iter()
+                    .find(|app| app.id == "audacity")
+                    .unwrap()
+                    .coverage,
+                Coverage::Limited
+            );
+        }
+        let apps = tested(Some(&older));
+        assert!(debian(&apps, "inkscape").is_empty());
+    }
+    #[test]
+    fn mixed_catalog_never_downgrades_or_duplicates_tested_apps() {
+        let local = tested(None);
+        let remote=format!("{HEADER}\nlimited\tgimp\tImage editor\tgraphics\tOld status\told-gimp\ntested\tunrelated\tBlender\tgraphics\tCollision\tbad\n");
+        let merged = tested(Some(&remote));
+        assert_eq!(merged.len(), local.len());
+        assert_eq!(
+            merged.iter().find(|e| e.id == "gimp").unwrap().coverage,
+            Coverage::Tested
+        );
+        assert!(debian(&merged, "old-gimp").is_empty());
+        for query in ["", "libreoffice", "gimp", "blen", "aud", "writer"] {
+            for entry in debian(&merged, query) {
+                for key in names(&entry) {
+                    assert!(!merged.iter().any(|row| row.matches_id(&key)));
+                }
+            }
+        }
+        let forged = remote.replace("limited", "experimental");
+        assert_eq!(
+            tested(Some(&forged))
+                .iter()
+                .find(|app| app.id == "gimp")
+                .unwrap()
+                .coverage,
+            Coverage::Tested
+        );
+        assert_eq!(tested(Some(&forged)).len(), local.len());
+        let aliases=format!("{HEADER}\nexperimental\tchatgpt\tChatGPT\toffice\tStale aliases\tblender,org.gimp.GIMP\nexperimental\tstale-id\tOld app\tgraphics\tOld status\tNew App\ntested\tnew-app\tNew App\tgraphics\tCurrent status\tnewapp\n");
+        let merged = tested(Some(&aliases));
+        for query in ["blender", "org.gimp.GIMP", "new-app"] {
+            assert!(!merged
+                .iter()
+                .any(|entry| entry.matches(query) && entry.coverage == Coverage::Experimental));
+            assert!(debian(&merged, query).is_empty());
+        }
+    }
+
+    #[test]
+    fn desktop_clients_use_vendor_installers_even_through_aliases() {
+        let apps = tested(None);
+        for (query, id) in [
+            ("ChatGPT", "chatgpt"),
+            ("openai-chatgpt", "chatgpt"),
+            ("Claude Desktop", "claude-desktop"),
+            ("anthropic-claude", "claude-desktop"),
+            ("com.anthropic.Claude.desktop", "claude-desktop"),
+        ] {
+            let app = apps.iter().find(|app| app.matches(query)).unwrap();
+            assert_eq!(app.command(), Some(format!("lxe desktop-install {id}")));
+            assert!(debian(&apps, query).is_empty());
+        }
+    }
+
+    #[test]
+    fn bundled_index_is_well_formed() {
+        let mut packages = BTreeSet::new();
+        for line in DEBIAN.lines() {
+            let row = line.split('\t').collect::<Vec<_>>();
+            assert_eq!(row.len(), 3);
+            assert!(valid_package(row[0]) && packages.insert(row[0]));
+            assert!(!row[1].is_empty() && !row[2].is_empty());
+        }
+        for entry in tested(None) {
+            assert!(!entry.coverage.label().is_empty() && !entry.category.is_empty());
+            if entry.coverage == Coverage::Experimental {
+                assert!(matches!(entry.id.as_str(), "chatgpt" | "claude-desktop"));
+            }
+        }
+    }
+
+    #[test]
+    fn appstream_and_manual_packages() {
+        let apps = tested(None);
+        assert!(debian(&apps, "").len() > 1500);
+        for id in ["vlc", "some-editor-5.0+amd64"] {
+            let entries = debian(&apps, id);
+            let e = entries.first().unwrap();
+            assert_eq!(e.coverage, Coverage::Experimental);
+            assert_eq!(e.command(), Some(format!("lxe apt install -y {id}")));
+        }
+        assert_eq!(
+            apps.iter()
+                .find(|e| e.id == "libreoffice")
+                .unwrap()
+                .command()
+                .unwrap(),
+            "lxe libreoffice --setup"
+        );
+    }
+    #[test]
+    fn never_accept_shell_text_or_options() {
+        for id in [
+            "--help",
+            "./file.deb",
+            "vlc;echo x",
+            "a b",
+            "a|b",
+            "$(id)",
+            "x\ny",
+            "/evil",
+            "a\0b",
+            "1",
+        ] {
+            assert!(!valid_package(id), "{id}");
+            assert!(parse(&format!(
+                "{HEADER}\ntested\t{id}\tName\tgraphics\tDesc\taliases\n"
+            ))
+            .is_none());
+        }
+        assert!(parse(&TESTED.replace("bookworm", "other")).is_none());
+        assert!(parse(TESTED.trim_end()).is_none());
+    }
+    #[test]
+    fn setup_must_finish_before_app_installation() {
+        assert_eq!(gate(false, false), Gate::OfferSetup);
+        assert_eq!(gate(false, true), Gate::Failed);
+        assert_eq!(gate(true, true), Gate::Install);
+        assert_eq!(gate(true, false), Gate::Install);
+    }
+}

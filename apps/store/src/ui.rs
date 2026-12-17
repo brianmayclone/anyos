@@ -1,8 +1,11 @@
 //! UI helpers — card creation, detail view population, category icons.
 
-use crate::apkg::{format_size, PackageInfo, PkgStatus};
-use alloc::string::String;
+use crate::apkg::{format_size, PkgStatus};
+use crate::catalog::Coverage;
+use crate::{apkg, art, lxe, AppState};
 use alloc::vec::Vec;
+use alloc::{format, string::String};
+use anyos_std::i18n::t;
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -12,12 +15,15 @@ use ui::Widget;
 pub fn category_icon(category: &str) -> &'static str {
     match category {
         "system" => "settings",
-        "network" => "network",
+        "net" | "network" => "network",
         "dev" => "code",
         "editor" => "edit",
         "media" => "player-play",
+        "audio" => "music",
+        "office" => "file-text",
+        "education" => "school",
         "graphics" => "palette",
-        "games" => "device-gamepad-2",
+        "games" | "game" => "device-gamepad-2",
         "utils" => "tool",
         "lib" => "package",
         "security" => "shield-lock",
@@ -33,12 +39,14 @@ pub fn category_icon(category: &str) -> &'static str {
 pub fn category_color(category: &str) -> u32 {
     match category {
         "system" => 0xFF64D2FF,
-        "network" => 0xFF5AC8FA,
+        "net" | "network" => 0xFF5AC8FA,
         "dev" => 0xFFFF9F0A,
         "editor" => 0xFFBF5AF2,
-        "media" => 0xFFFF375F,
+        "media" | "audio" => 0xFFFF375F,
+        "office" => 0xFF32ADE6,
+        "education" => 0xFFBF5AF2,
         "graphics" => 0xFF30D158,
-        "games" => 0xFFFF6482,
+        "games" | "game" => 0xFFFF6482,
         "utils" => 0xFFFFD60A,
         "lib" => 0xFF64D2FF,
         "security" => 0xFF30D158,
@@ -50,206 +58,620 @@ pub fn category_color(category: &str) -> u32 {
     }
 }
 
-// ─── Card Creation ─────────────────────────────────────────────────
+pub const SIDE: u32 = 192;
+const M: u32 = 26;
+const NAV: &[(&str, &str, &[&str])] = &[
+    ("Discover", "compass", &[]),
+    ("anyOS", "apps", &[]),
+    ("Debian", "package", &[]),
+    ("Installed", "circle-check", &[]),
+    ("Updates", "refresh", &[]),
+    (
+        "Creativity",
+        "palette",
+        &["audio", "media", "graphics", "editor"],
+    ),
+    ("Productivity", "briefcase", &["office", "productivity"]),
+    ("Games", "device-gamepad-2", &["game", "games"]),
+    ("Development", "code", &["dev", "shell"]),
+    ("Internet", "world", &["network", "net", "web"]),
+    ("Education", "school", &["education"]),
+    (
+        "Utilities",
+        "tool",
+        &[
+            "system", "utils", "driver", "lib", "security", "font", "misc",
+        ],
+    ),
+];
 
-/// Width and height of a package card in the grid.
-pub const CARD_W: u32 = 280;
-pub const CARD_H: u32 = 140;
-
-/// Create a package card and add it to the given parent container.
-/// Returns the action button so the caller can wire the on_click event.
-pub fn create_card(
-    parent: &ui::FlowPanel,
-    pkg: &PackageInfo,
-    status: PkgStatus,
-    index: usize,
-) -> ui::Button {
+fn link() -> u32 {
     let tc = ui::theme::colors();
-
-    let card = ui::Card::new();
-    card.set_size(CARD_W, CARD_H);
-    card.set_margin(6, 6, 6, 6);
-    parent.add(&card);
-
-    // Category icon (top-left)
-    let icon_name = category_icon(&pkg.category);
-    let icon_color = category_color(&pkg.category);
-    let icon_btn = ui::IconButton::new("");
-    icon_btn.set_position(12, 12);
-    icon_btn.set_size(36, 36);
-    icon_btn.set_system_icon(icon_name, ui::IconType::Outline, icon_color, 28);
-    icon_btn.set_enabled(false); // decorative only
-    card.add(&icon_btn);
-
-    // App name (bold)
-    let name_label = ui::Label::new(&pkg.name);
-    name_label.set_position(56, 12);
-    name_label.set_size(CARD_W - 68, 20);
-    name_label.set_font(1); // SF Pro Bold
-    name_label.set_text_color(tc.text);
-    card.add(&name_label);
-
-    // Version
-    let ver_label = ui::Label::new(&pkg.version);
-    ver_label.set_position(56, 32);
-    ver_label.set_size(100, 16);
-    ver_label.set_font_size(11);
-    ver_label.set_text_color(tc.text_secondary);
-    card.add(&ver_label);
-
-    // Description (2-line area)
-    let desc = if pkg.description.len() > 80 {
-        let mut s = String::from(&pkg.description[..77]);
-        s.push_str("...");
-        s
+    if tc.window_bg & 255 < 128 {
+        0xff75bbff
     } else {
-        pkg.description.clone()
-    };
-    let desc_label = ui::Label::new(&desc);
-    desc_label.set_position(12, 56);
-    desc_label.set_size(CARD_W - 24, 32);
-    desc_label.set_font_size(11);
-    desc_label.set_text_color(tc.text_secondary);
-    card.add(&desc_label);
-
-    // Category tag (bottom-left)
-    let tag = ui::Tag::new(&pkg.category);
-    tag.set_position(12, CARD_H as i32 - 34);
-    tag.set_size(80, 22);
-    card.add(&tag);
-
-    // Size label (bottom-center)
-    let size_str = format_size(pkg.size);
-    let size_label = ui::Label::new(&size_str);
-    size_label.set_position(100, CARD_H as i32 - 32);
-    size_label.set_size(80, 18);
-    size_label.set_font_size(10);
-    size_label.set_text_color(tc.text_disabled);
-    card.add(&size_label);
-
-    // Action button (bottom-right)
-    let t = anyos_std::i18n::t;
-    let (btn_text, btn_color) = match status {
-        PkgStatus::Available => (t("Get"), tc.accent),
-        PkgStatus::Installed => (t("Installed"), tc.success),
-        PkgStatus::Updatable => (t("Update"), tc.warning),
-    };
-    let action_btn = ui::Button::new(btn_text);
-    action_btn.set_position(CARD_W as i32 - 88, CARD_H as i32 - 38);
-    action_btn.set_size(76, 28);
-    action_btn.set_color(btn_color);
-    action_btn.set_text_color(0xFFFFFFFF);
-    action_btn.set_font_size(12);
-    if status == PkgStatus::Installed {
-        action_btn.set_enabled(false);
+        0xff0752b6
     }
-    card.add(&action_btn);
-
-    action_btn
 }
 
-// ─── Detail View ───────────────────────────────────────────────────
+pub fn matches(tab: usize, category: &str) -> bool {
+    NAV.get(tab)
+        .is_some_and(|(_, _, categories)| categories.contains(&category))
+}
 
-/// Populate the detail view with info about the given package.
-pub fn populate_detail(detail: &ui::View, pkg: &PackageInfo, status: PkgStatus) {
+fn text(s: &str, x: i32, y: i32, w: u32, size: u32, color: u32, bold: bool) -> ui::Label {
+    let l = ui::Label::new(s);
+    l.set_position(x, y);
+    l.set_size(w, size + 10);
+    l.set_color(0);
+    l.set_font_size(size);
+    l.set_text_color(color);
+    if bold {
+        l.set_font(1);
+    }
+    l
+}
+
+fn glyph(name: &str, size: u32, color: u32) -> ui::ImageView {
+    let iv = ui::ImageView::new(size, size);
+    if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, size) {
+        iv.set_pixels(&icon.pixels, size, size);
+    }
+    iv
+}
+
+pub struct Sidebar {
+    bar: ui::View,
+    pub search: ui::SearchField,
+    header: ui::Label,
+    items: Vec<(ui::ImageView, ui::ImageView, ui::Label, ui::Label)>,
+    refresh: ui::Label,
+    refresh_icon: ui::ImageView,
+}
+
+impl Sidebar {
+    pub fn new(win: &ui::Window) -> Self {
+        let tc = ui::theme::colors();
+        let bar = ui::View::new();
+        bar.set_color(tc.sidebar_bg);
+        win.add(&bar);
+        let search = ui::SearchField::new();
+        search.set_position(13, 17);
+        search.set_size(SIDE - 26, 30);
+        search.set_placeholder(t("Search"));
+        bar.add(&search);
+        let header = text(
+            t("Categories"),
+            22,
+            0,
+            SIDE - 30,
+            12,
+            tc.text_secondary,
+            true,
+        );
+        bar.add(&header);
+        let mut items = Vec::new();
+        for (i, (title, name, _)) in NAV.iter().enumerate() {
+            let bg = art::rounded(SIDE - 20, 32, 8, tc.control_hover);
+            bar.add(&bg);
+            let icon = glyph(name, 19, tc.accent);
+            bar.add(&icon);
+            let label = text(t(title), 46, 0, SIDE - 56, 14, tc.text, false);
+            label.set_size(SIDE - 48, 26);
+            label.on_click(move |_| crate::select(i));
+            bar.add(&label);
+            // Extend the same click target across the glyph.
+            let hit = text("", 10, 0, 36, 14, tc.text, false);
+            hit.set_size(36, 32);
+            hit.on_click(move |_| crate::select(i));
+            bar.add(&hit);
+            items.push((bg, icon, label, hit));
+        }
+        let refresh_icon = glyph("refresh", 16, tc.text_secondary);
+        bar.add(&refresh_icon);
+        let refresh = text(t("Refresh"), 46, 0, SIDE - 52, 13, tc.text_secondary, false);
+        refresh.on_click(|_| crate::refresh());
+        bar.add(&refresh);
+        Self {
+            bar,
+            search,
+            header,
+            items,
+            refresh,
+            refresh_icon,
+        }
+    }
+    pub fn position(&self, h: u32, tab: usize) {
+        let tc = ui::theme::colors();
+        self.bar.set_size(SIDE, h);
+        let stride = ((h as i32 - 141) / NAV.len() as i32).clamp(29, 38);
+        self.header.set_position(22, 67 + stride * 5);
+        for (i, (bg, icon, label, hit)) in self.items.iter().enumerate() {
+            let y = 60 + stride * i as i32 + if i >= 5 { 36 } else { 0 };
+            bg.set_position(10, y);
+            bg.set_visible(i == tab);
+            icon.set_position(20, y + 6);
+            label.set_position(46, y + 6);
+            hit.set_position(10, y);
+            label.set_text_color(if i == tab { link() } else { tc.text });
+            label.set_font(u32::from(i == tab));
+        }
+        self.refresh.set_position(46, h as i32 - 39);
+        self.refresh_icon.set_position(22, h as i32 - 36);
+    }
+}
+
+fn pill(
+    view: &ui::View,
+    x: i32,
+    y: i32,
+    w: u32,
+    name: &str,
+    bg: u32,
+    fg: u32,
+    click: impl FnMut(&ui::ClickEvent) + 'static,
+) {
+    let shape = art::rounded(w, 28, 14, bg);
+    shape.set_position(x, y);
+    view.add(&shape);
+    let button = text(name, x, y, w, 12, fg, true);
+    button.set_size(w, 28);
+    button.set_text_align(ui::TEXT_ALIGN_CENTER);
+    button.on_click(click);
+    view.add(&button);
+}
+
+fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
+    let view = &state.content;
+    let (name, tag, subtitle) = if blender {
+        ("Blender", "3D SPOTLIGHT", "Rendered on anyOS")
+    } else {
+        ("Paint", "BUILT INTO ANYOS", "Sketch in color")
+    };
+    let Some(index) = state.packages.iter().position(|p| p.name == name) else {
+        return;
+    };
+    let pkg = &state.packages[index];
+    let art = state.artwork.banner(w, h, blender);
+    art.set_position(x, y);
+    view.add(&art);
+    let inset = if w < 300 { 16 } else { 22 };
+    view.add(&text(
+        t(tag),
+        x + inset,
+        y + 17,
+        w - 24,
+        11,
+        0xffdeddff,
+        true,
+    ));
+    view.add(&text(name, x + inset, y + 43, w - 24, 31, 0xffffffff, true));
+    view.add(&text(
+        t(subtitle),
+        x + inset,
+        y + 88,
+        w - 24,
+        14,
+        0xfff4efff,
+        false,
+    ));
+    let size = if blender { 44 } else { (w / 3).clamp(70, 122) };
+    let icon = state.artwork.icon(pkg, size);
+    if blender {
+        icon.set_position(x + w as i32 - 58, y + 14);
+    } else {
+        icon.set_position(x + (w - size) as i32 - 12, y + ((h - size) / 2) as i32);
+    }
+    view.add(&icon);
+    pill(
+        view,
+        x + inset,
+        y + h as i32 - 48,
+        98,
+        t(if pkg.present && pkg.bundle.is_some() {
+            "Open"
+        } else {
+            "Details"
+        }),
+        0xfff8f8ff,
+        0xff28417a,
+        move |_| crate::action(index),
+    );
+}
+
+fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
+    let pkg = &state.packages[index];
+    let status = apkg::get_status(pkg, &state.installed);
     let tc = ui::theme::colors();
-
-    // Clear existing children (remove all, then re-add)
-    // We build a fresh set of controls each time.
-
-    // Category icon (large)
-    let icon_name = category_icon(&pkg.category);
-    let icon_color = category_color(&pkg.category);
-    let icon_btn = ui::IconButton::new("");
-    icon_btn.set_position(24, 16);
-    icon_btn.set_size(56, 56);
-    icon_btn.set_system_icon(icon_name, ui::IconType::Outline, icon_color, 48);
-    icon_btn.set_enabled(false);
-    detail.add(&icon_btn);
-
-    // App name (large, bold)
-    let name_label = ui::Label::new(&pkg.name);
-    name_label.set_position(92, 16);
-    name_label.set_size(400, 28);
-    name_label.set_font(1);
-    name_label.set_font_size(20);
-    name_label.set_text_color(tc.text);
-    detail.add(&name_label);
-
-    // Category + version subtitle
-    let subtitle = alloc::format!("{}  •  v{}", pkg.category, pkg.version);
-    let sub_label = ui::Label::new(&subtitle);
-    sub_label.set_position(92, 46);
-    sub_label.set_size(400, 18);
-    sub_label.set_font_size(12);
-    sub_label.set_text_color(tc.text_secondary);
-    detail.add(&sub_label);
-
-    // Divider
-    let div = ui::Divider::new();
-    div.set_position(24, 84);
-    div.set_size(600, 1);
-    detail.add(&div);
-
-    // Info grid (left column)
-    let mut y = 100;
-    let t = anyos_std::i18n::t;
-    let pairs: Vec<(&str, String)> = alloc::vec![
-        (t("Type:"), String::from(&pkg.pkg_type)),
-        (t("Size:"), format_size(pkg.size)),
-        (t("Installed Size:"), format_size(pkg.size_installed)),
-    ];
-    for (label, value) in &pairs {
-        let lbl = ui::Label::new(label);
-        lbl.set_position(24, y);
-        lbl.set_size(120, 20);
-        lbl.set_text_color(tc.text_secondary);
-        lbl.set_font_size(12);
-        detail.add(&lbl);
-
-        let val = ui::Label::new(value);
-        val.set_position(150, y);
-        val.set_size(200, 20);
-        val.set_text_color(tc.text);
-        val.set_font_size(12);
-        detail.add(&val);
-        y += 24;
+    let view = &state.content;
+    let icon = state.artwork.icon(pkg, 48);
+    icon.set_position(x, y + 9);
+    view.add(&icon);
+    let hit = text("", x, y + 5, 50, 12, tc.text, false);
+    hit.set_size(50, 56);
+    hit.on_click(move |_| crate::action(index));
+    view.add(&hit);
+    let label_width = width - 148;
+    let mut name = if pkg.name == "surf" {
+        String::from("Surf")
+    } else {
+        pkg.name.clone()
+    };
+    if ui::measure_text(&name, 1, 14).0 > label_width {
+        while ui::measure_text(&name, 1, 14).0 + 15 > label_width && !name.is_empty() {
+            name.pop();
+        }
+        name.push('…');
     }
+    let title = text(&name, x + 60, y + 8, label_width, 14, tc.text, true);
+    title.on_click(move |_| {
+        let s = crate::app();
+        s.detail = Some(index);
+        s.render();
+    });
+    view.add(&title);
+    let (subtitle, color) = if let Some(entry) = &pkg.linux {
+        let color = if entry.coverage == Coverage::Experimental {
+            tc.warning
+        } else {
+            tc.text_secondary
+        };
+        (format!("LXE  ·  {}", t(entry.coverage.label())), color)
+    } else {
+        (format!("anyOS  ·  {}", pkg.version), tc.text_secondary)
+    };
+    view.add(&text(
+        &subtitle,
+        x + 60,
+        y + 31,
+        label_width,
+        12,
+        color,
+        false,
+    ));
+    let action = if pkg.present && pkg.bundle.is_some() && status != PkgStatus::Updatable {
+        t("Open")
+    } else {
+        match status {
+            PkgStatus::Installed => t("Installed"),
+            PkgStatus::Available => t("Get"),
+            PkgStatus::Updatable => t("Update"),
+        }
+    };
+    pill(
+        view,
+        x + width as i32 - 84,
+        y + 19,
+        84,
+        action,
+        tc.control_hover,
+        link(),
+        move |_| crate::action(index),
+    );
+    let divider = ui::Divider::new();
+    divider.set_size(width - 60, 1);
+    divider.set_position(x + 60, y + 66);
+    view.add(&divider);
+}
 
-    // Dependencies
-    if !pkg.depends.is_empty() {
-        let dep_label = ui::Label::new(t("Dependencies:"));
-        dep_label.set_position(24, y);
-        dep_label.set_size(120, 20);
-        dep_label.set_text_color(tc.text_secondary);
-        dep_label.set_font_size(12);
-        detail.add(&dep_label);
-
-        let deps_str = pkg.depends.join(", ");
-        let deps_val = ui::Label::new(&deps_str);
-        deps_val.set_position(150, y);
-        deps_val.set_size(450, 20);
-        deps_val.set_text_color(tc.text);
-        deps_val.set_font_size(12);
-        detail.add(&deps_val);
-        y += 24;
+pub fn browse(state: &mut AppState, w: u32, h: u32) {
+    let view = &state.content;
+    let tc = ui::theme::colors();
+    let inner = w - 2 * M;
+    let discover = state.discover();
+    let title = if !state.search.is_empty() {
+        t("Search results")
+    } else {
+        t(NAV[state.tab].0)
+    };
+    view.add(&text(title, M as i32, 14, inner - 136, 28, tc.text, true));
+    let rows = state.results();
+    let mut top = 68;
+    if discover {
+        let hero_h = (h / 3).clamp(160, 208);
+        if inner >= 635 {
+            let first = (inner - 14) * 56 / 100;
+            feature(state, M as i32, 64, first, hero_h, true);
+            feature(
+                state,
+                (M + first + 14) as i32,
+                64,
+                inner - first - 14,
+                hero_h,
+                false,
+            );
+        } else {
+            feature(state, M as i32, 64, inner, hero_h, true);
+        }
+        top = hero_h + 80;
     }
+    let cols = (inner / 326).clamp(1, 3);
+    let height = 74;
+    let page_size = ((h.saturating_sub(top + 74)) / height).max(1) * cols;
+    let pages = rows.len().div_ceil(page_size as usize).max(1);
+    state.page = state.page.min(pages - 1);
+    let header = if discover {
+        t("Editor’s picks").into()
+    } else if rows.len() == 1 {
+        t("1 app").into()
+    } else {
+        format!("{} {}", rows.len(), t("apps"))
+    };
+    view.add(&text(
+        &header,
+        M as i32,
+        top as i32,
+        inner - 120,
+        18,
+        tc.text,
+        true,
+    ));
+    if pages > 1 {
+        let right = (w - M) as i32;
+        let count = text(
+            &format!("{} / {}", state.page + 1, pages),
+            right - 165,
+            top as i32 + 2,
+            90,
+            12,
+            tc.text_secondary,
+            false,
+        );
+        count.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        view.add(&count);
+        for forward in [false, true] {
+            let enabled = if forward {
+                state.page + 1 < pages
+            } else {
+                state.page > 0
+            };
+            let arrow = ui::IconButton::new("");
+            arrow.set_system_icon(
+                if forward {
+                    "chevron-right"
+                } else {
+                    "chevron-left"
+                },
+                ui::IconType::Outline,
+                if enabled { tc.accent } else { tc.text_disabled },
+                20,
+            );
+            arrow.set_position(right - if forward { 28 } else { 60 }, top as i32);
+            arrow.set_flat_style(true);
+            arrow.set_size(28, 28);
+            arrow.set_enabled(enabled);
+            arrow.on_click(move |_| {
+                let s = crate::app();
+                if forward {
+                    s.page += 1;
+                } else {
+                    s.page = s.page.saturating_sub(1);
+                }
+                s.render();
+            });
+            view.add(&arrow);
+        }
+    }
+    top += 36;
+    let col_width = (inner + 26) / cols;
+    for (pos, &index) in rows
+        .iter()
+        .skip(state.page * page_size as usize)
+        .take(page_size as usize)
+        .enumerate()
+    {
+        let i = pos as u32;
+        row(
+            state,
+            index,
+            (M + (i % cols) * col_width) as i32,
+            (top + (i / cols) * height) as i32,
+            col_width - 26,
+        );
+    }
+    if rows.is_empty() {
+        let empty = if state.tab == crate::UPDATES {
+            t("No updates available.")
+        } else {
+            t("No matching apps.")
+        };
+        view.add(&text(
+            empty,
+            M as i32,
+            top as i32,
+            inner,
+            14,
+            tc.text_secondary,
+            false,
+        ));
+    }
+}
 
-    // Description section
-    y += 8;
-    let desc_header = ui::Label::new(t("Description"));
-    desc_header.set_position(24, y);
-    desc_header.set_size(200, 22);
-    desc_header.set_font(1);
-    desc_header.set_font_size(14);
-    desc_header.set_text_color(tc.text);
-    detail.add(&desc_header);
-    y += 26;
-
-    let desc_text = ui::Label::new(&pkg.description);
-    desc_text.set_position(24, y);
-    desc_text.set_size(600, 80);
-    desc_text.set_font_size(12);
-    desc_text.set_text_color(tc.text_secondary);
-    detail.add(&desc_text);
+pub fn detail(state: &AppState, index: usize, w: u32) {
+    let view = &state.content;
+    let pkg = &state.packages[index];
+    let tc = ui::theme::colors();
+    let inner = w - 2 * M;
+    let x = M as i32;
+    pill(
+        view,
+        x,
+        24,
+        100,
+        t("Back"),
+        tc.control_hover,
+        link(),
+        |_| {
+            let s = crate::app();
+            s.detail = None;
+            s.render();
+        },
+    );
+    let icon = state.artwork.icon(pkg, 90);
+    icon.set_position(x, 86);
+    view.add(&icon);
+    view.add(&text(
+        &pkg.name,
+        x + 110,
+        89,
+        inner - 110,
+        24,
+        tc.text,
+        true,
+    ));
+    let subtitle = if let Some(app) = &pkg.linux {
+        format!("LXE  ·  {}  ·  {}", t(app.coverage.label()), app.id)
+    } else {
+        format!("anyOS  ·  {}  ·  {}", pkg.version, pkg.category)
+    };
+    view.add(&text(
+        &subtitle,
+        x + 110,
+        130,
+        inner - 110,
+        14,
+        tc.text_secondary,
+        false,
+    ));
+    let line = |s: &str, y: i32, sz: u32, color: u32| {
+        let mut part = String::new();
+        let mut offset = y;
+        for word in s.split_whitespace() {
+            if ui::measure_text(&format!("{part} {word}"), 0, sz as u16).0 > inner {
+                view.add(&text(&part, x, offset, inner, sz, color, false));
+                offset += sz as i32 + 6;
+                part.clear();
+            }
+            if !part.is_empty() {
+                part.push(' ');
+            }
+            part.push_str(word);
+        }
+        view.add(&text(&part, x, offset, inner, sz, color, false));
+    };
+    line(&pkg.description, 193, 15, tc.text);
+    if let Some(entry) = &pkg.linux {
+        let note=match entry.id.as_str(){
+            "audacity"=>"A plug-in helper can close unexpectedly on exit.",
+            "chatgpt"|"claude-desktop"=>"LXE downloads the official Linux package and verifies it before installation.",
+            "geekbench"=>"Downloaded from Primate Labs. Use lxe geekbench in Terminal. Benchmarks may upload system details.",
+            "google-chrome-stable"=>"Select your original Linux x64 package. Use Chrome for local files in an isolated environment.",
+            "minecraft-launcher"=>"Choose the official Minecraft.deb package. Playing requires an account and a game license.",
+            "mosaic"=>"Select the Linux x86-64 executable built from the anyOS Mosaic example.",
+            "vulkan-tools"=>"Run lxe vulkan --cube to open the demo.",
+            "feh"|"xloadimage"=>"Open images with this viewer from the LXE shell.",
+            "default-jre"|"nodejs"|"gh"|"rustc"|"cargo"=>"Use this command-line tool in LXE Shell.",
+            _ if entry.coverage==Coverage::Experimental=>"This Debian package has not been tested on anyOS. It may fail to install or run.",
+            _=>"Desktop launchers appear directly in Applications.",
+        };
+        line(t(note), 244, 13, tc.text_secondary);
+        let ready = lxe::ready(&liblxecore::config::LxeConfig::load());
+        if pkg.present && ready {
+            if pkg.bundle.is_some() {
+                pill(
+                    view,
+                    x,
+                    312,
+                    124,
+                    t("Open"),
+                    tc.accent,
+                    0xffffffff,
+                    move |_| crate::action(index),
+                );
+            } else {
+                line(t("Installed"), 312, 15, tc.success);
+            }
+            return;
+        }
+        let choice = if !ready {
+            line(t("This app needs LXE. Set it up first?"), 310, 16, tc.text);
+            line(
+                t("The store will download the Linux environment, then install this app."),
+                340,
+                13,
+                tc.text_secondary,
+            );
+            t("Install LXE and app")
+        } else {
+            line(t("LXE is ready"), 310, 15, tc.success);
+            line(
+                t("Installation may download additional packages."),
+                340,
+                13,
+                tc.text_secondary,
+            );
+            match entry.id.as_str() {
+                "google-chrome-stable" | "minecraft-launcher" | "mosaic" => t("Choose file"),
+                _ => t("Install"),
+            }
+        };
+        let confirm = ui::Button::new(choice);
+        confirm.set_position(x, 399);
+        confirm.set_size(232, 34);
+        confirm.set_color(tc.accent);
+        confirm.set_enabled(state.install.is_none());
+        view.add(&confirm);
+        confirm.on_click(move |_| crate::install_linux(index, !ready));
+        let cancel = ui::Button::new(t("Cancel"));
+        cancel.set_position(x + 246, 399);
+        cancel.set_size(118, 34);
+        view.add(&cancel);
+        cancel.on_click(|_| {
+            let s = crate::app();
+            s.detail = None;
+            s.render();
+        });
+    } else {
+        let status = apkg::get_status(pkg, &state.installed);
+        if pkg.size != 0 {
+            line(
+                &format!("{}  ·  {}", pkg.pkg_type, format_size(pkg.size)),
+                260,
+                13,
+                tc.text_secondary,
+            );
+        }
+        if !pkg.depends.is_empty() {
+            line(&pkg.depends.join(", "), 290, 13, tc.text_secondary);
+        }
+        if status != PkgStatus::Installed {
+            pill(
+                view,
+                x,
+                398,
+                122,
+                if status == PkgStatus::Updatable {
+                    t("Update")
+                } else {
+                    t("Install")
+                },
+                tc.accent,
+                0xffffffff,
+                move |_| crate::install_native(index, false),
+            );
+        } else if pkg.bundle.is_some() {
+            pill(
+                view,
+                x,
+                398,
+                122,
+                t("Open"),
+                tc.accent,
+                0xffffffff,
+                move |_| crate::action(index),
+            );
+        }
+        if state.installed.iter().any(|p| p.name == pkg.name) {
+            pill(
+                view,
+                x + 140,
+                398,
+                130,
+                t("Remove"),
+                tc.control_hover,
+                tc.destructive,
+                move |_| crate::install_native(index, true),
+            );
+        }
+    }
 }

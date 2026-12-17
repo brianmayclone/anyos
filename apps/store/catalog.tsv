@@ -1,0 +1,19 @@
+anyos-store-v1	bookworm	amd64
+tested	blender	Blender	graphics	3D modeling and rendering with Cycles.	blender-data,org.blender.Blender
+tested	gimp	GIMP	graphics	Image editor with layers, brushes and filters.	gimp-2.10,gimp-data,org.gimp.GIMP,GNU Image Manipulation Program
+tested	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
+limited	audacity	Audacity	audio	WAV import, editing and playback tested. Recording is unavailable.	audacity-data,org.audacityteam.Audacity
+limited	google-chrome-stable	Google Chrome	web	Choose the original amd64 .deb. Tested on local pages.	google-chrome,chrome,com.google.Chrome
+tested	vulkan-tools	Vulkan Tools	graphics	Vulkan device information and rotating cube demo.	vkcube,vulkaninfo,vulkan
+limited	geekbench	Geekbench 7	utils	CLI benchmark. CPU tested. GPU support varies.	geekbench7,geekbench-7.1.2
+tested	mosaic	Mosaic Studio	graphics	Import the Linux build of the anyOS pixel editor.	mosaic-studio
+limited	nodejs	Node.js	dev	JavaScript runtime. Command-line smoke test.	node
+limited	gh	GitHub CLI	dev	GitHub command-line client. Smoke test.	github-cli
+limited	rustc	Rust compiler	dev	Command-line Rust compiler. Smoke test.	rust
+limited	cargo	Cargo	dev	Rust package manager. Command-line smoke test.	rust-cargo
+tested	feh	feh	graphics	Image viewer with keyboard navigation.	feh-viewer
+tested	xloadimage	xloadimage	graphics	X11 image viewer.	xview,xsetbg
+limited	minecraft-launcher	Minecraft Launcher	games	Original Linux launcher. Update and sign-in under review.	minecraft,minecraft-java,minecraft-java-edition,com.mojang.Minecraft,Minecraft.deb
+limited	default-jre	OpenJDK 17	dev	Java runtime. Command-line smoke test.	java,openjdk-17-jre,openjdk17,default-jre-headless,openjdk-17-jre-headless
+experimental	chatgpt	ChatGPT	office	Desktop client from OpenAI. Sign-in requires an account.	chatgpt-desktop,openai-chatgpt
+experimental	claude-desktop	Claude	office	Desktop client from Anthropic. Sign-in requires an account.	claude,anthropic-claude,com.anthropic.Claude

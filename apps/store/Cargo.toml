@@ -8,6 +8,10 @@ anyos_std = { path = "../../libs/stdlib" }
 dynlink = { path = "../../libs/dynlink" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 libhttp_client = { path = "../../libs/libhttp_client" }
+libimage_client = { path = "../../libs/libimage_client" }
+liblxecore = { path = "../../libs/liblxecore" }
+libtls = { path = "../../libs/libtls" }
+libzip_client = { path = "../../libs/libzip_client" }
 
 [profile.dev]
 panic = "abort"

@@ -76,6 +76,13 @@ The compatibility tests draw on the canvas, save the image and check the result.
 
 ## Applications, remote access and automation
 
+[![App Store with featured apps, categories and Debian titles](assets/screenshots/anyos-store-discover.png)](docs/app-store.md)
+
+The [App Store](docs/app-store.md) combines native anyOS packages and Debian
+desktop apps. Browse categories, search by name or start with a featured
+app. The store asks before setting up LXE and marks untested Debian entries
+as **Experimental**. The catalog syncs from GitHub and also works offline.
+
 | Finder · Debian apps | Audacity 3.2.4 · LXE |
 |:---:|:---:|
 | [![Audacity and Blender next to Calculator in Finder](assets/screenshots/anyos-lxe-applications.png)](docs/lxe/cli.md#desktop-applications-in-finder) | [![Four-second test recording in Audacity on anyOS](assets/screenshots/anyos-audacity-lxe.png)](tests/compat/audacity.py) |

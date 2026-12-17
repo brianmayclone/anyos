@@ -1,8 +1,8 @@
 //! Package data layer — reads apkg index/installed JSON, provides version
 //! comparison and CLI wrappers for install/remove/upgrade.
 
-use alloc::string::String;
 use alloc::vec::Vec;
+use alloc::{format, string::String};
 use anyos_std::fs;
 use anyos_std::json::Value;
 
@@ -18,6 +18,9 @@ const CACHE_DIR: &str = "/System/etc/apkg/cache";
 /// A package from the repository index.
 #[derive(Clone)]
 pub struct PackageInfo {
+    pub linux: Option<crate::catalog::Entry>,
+    pub present: bool,
+    pub bundle: Option<String>,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -27,6 +30,25 @@ pub struct PackageInfo {
     pub size_installed: u64,
     pub depends: Vec<String>,
     pub filename: String,
+}
+
+impl PackageInfo {
+    pub fn linux(app: crate::catalog::Entry, present: bool) -> Self {
+        Self {
+            name: app.name.clone(),
+            version: String::from("LXE"),
+            description: anyos_std::i18n::t(&app.description).into(),
+            category: app.category.clone(),
+            pkg_type: String::from("LXE"),
+            size: 0,
+            size_installed: 0,
+            depends: Vec::new(),
+            filename: String::new(),
+            linux: Some(app),
+            present,
+            bundle: None,
+        }
+    }
 }
 
 /// An installed package record.
@@ -81,6 +103,9 @@ pub fn load_index() -> Vec<PackageInfo> {
         let filename: String = pkg["filename"].as_str().unwrap_or("").into();
 
         out.push(PackageInfo {
+            linux: None,
+            present: false,
+            bundle: None,
             name,
             version,
             description,
@@ -127,6 +152,14 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
 /// Determine installation status of a package.
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
+    if pkg.linux.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
+    {
+        return if pkg.present {
+            PkgStatus::Installed
+        } else {
+            PkgStatus::Available
+        };
+    }
     match installed.iter().find(|i| i.name == pkg.name) {
         None => PkgStatus::Available,
         Some(inst) => {
@@ -197,14 +230,13 @@ pub fn upgrade_package(name: &str) -> u32 {
     run_apkg(&alloc::format!("upgrade {} -y", name))
 }
 
-/// Update the package index via the apkg CLI. Returns the exit code.
-pub fn update_index() -> u32 {
-    run_apkg("update")
-}
-
 /// Spawn apkg with the given arguments, wait for completion, return exit code.
 fn run_apkg(args: &str) -> u32 {
-    let pid = anyos_std::process::spawn("/System/bin/apkg", args);
+    let command = alloc::format!("apkg {args}");
+    if command.len() > 255 {
+        return 1;
+    }
+    let pid = anyos_std::process::spawn("/System/bin/apkg", &command);
     if pid == u32::MAX {
         return 1;
     }
@@ -305,4 +337,101 @@ fn to_lower(s: &str) -> String {
         }
     }
     out
+}
+
+/// Resolve icon paths late. A user can move bundles into personal subfolders.
+pub fn discover(
+    entries: &mut Vec<PackageInfo>,
+    bundles: &mut alloc::collections::BTreeMap<String, String>,
+    root: &str,
+    depth: usize,
+) {
+    let Ok(files) = fs::read_dir(root) else {
+        return;
+    };
+    for file in files {
+        if !file.is_dir()
+            || file.is_symlink
+            || file.name.starts_with('.')
+            || file.name.contains('/')
+        {
+            continue;
+        }
+        let path = format!("{root}/{}", file.name);
+        if path.len() > 230 {
+            continue;
+        }
+        let Some(stem) = file.name.strip_suffix(".app") else {
+            if depth < 6 {
+                discover(entries, bundles, &path, depth + 1);
+            }
+            continue;
+        };
+        let conf = format!("{path}/Info.conf");
+        let mut st = [0; 7];
+        if fs::lstat(&conf, &mut st) != 0 || st[0] != 0 || st[1] > 8192 || st[2] & 1 != 0 {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&conf) else {
+            continue;
+        };
+        let prop = |prefix: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(prefix))
+                .map(str::trim)
+        };
+        let name = prop("name=").filter(|s| !s.is_empty()).unwrap_or(stem);
+        if let Some(id) = prop("lxe_desktop=").and_then(|s| s.strip_suffix(".desktop")) {
+            bundles.insert(id.into(), path.clone());
+            bundles.insert(name.into(), path.clone());
+            if let Some(pkg) = entries.iter_mut().find(|e| {
+                e.linux.as_ref().is_some_and(|app| {
+                    app.id.eq_ignore_ascii_case(id)
+                        || app.name.eq_ignore_ascii_case(name)
+                        || matches!(
+                            (app.id.as_str(), id),
+                            ("google-chrome-stable", "google-chrome")
+                                | ("libreoffice", "libreoffice-writer")
+                                | ("mosaic", "anyos-mosaic")
+                        )
+                })
+            }) {
+                pkg.bundle = Some(path);
+            }
+            continue;
+        }
+        let version = prop("version=").unwrap_or("");
+        if let Some(pkg) = entries
+            .iter_mut()
+            .find(|e| e.linux.is_none() && e.name.eq_ignore_ascii_case(name))
+        {
+            pkg.bundle = Some(path);
+            pkg.present = true;
+            continue;
+        }
+        let category = prop("category=")
+            .unwrap_or("Utilities")
+            .to_ascii_lowercase();
+        let kind = match category.as_str() {
+            "utilities" | "utility" => "utils",
+            "productivity" => "office",
+            "development" => "dev",
+            "entertainment" => "media",
+            other => other,
+        };
+        entries.push(PackageInfo {
+            name: name.into(),
+            version: version.into(),
+            category: kind.into(),
+            description: String::new(),
+            pkg_type: "anyOS".into(),
+            size: 0,
+            size_installed: 0,
+            depends: Vec::new(),
+            filename: String::new(),
+            linux: None,
+            present: true,
+            bundle: Some(path),
+        });
+    }
 }

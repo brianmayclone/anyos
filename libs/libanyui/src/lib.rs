@@ -1279,17 +1279,25 @@ pub extern "C" fn anyui_textfield_set_password(id: ControlId, enabled: u32) {
 pub extern "C" fn anyui_textfield_set_placeholder(id: ControlId, text: *const u8, len: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
-        if let Some(tf) = as_textfield(ctrl) {
-            let new_text = if !text.is_null() && len > 0 {
-                unsafe { core::slice::from_raw_parts(text, len as usize) }
-            } else {
-                &[]
-            };
-            if tf.placeholder.as_slice() != new_text {
-                tf.placeholder.clear();
-                tf.placeholder.extend_from_slice(new_text);
-                tf.text_base.base.mark_dirty();
-            }
+        let (placeholder, base) = if let Some(tf) = as_textfield(ctrl) {
+            (&mut tf.placeholder, &mut tf.text_base.base)
+        } else if let Some(sf) = control::cast_mut::<controls::searchfield::SearchField>(
+            ctrl,
+            ControlKind::SearchField,
+        ) {
+            (&mut sf.placeholder, &mut sf.text_base.base)
+        } else {
+            return;
+        };
+        let new_text = if !text.is_null() && len > 0 {
+            unsafe { core::slice::from_raw_parts(text, len as usize) }
+        } else {
+            &[]
+        };
+        if placeholder.as_slice() != new_text {
+            placeholder.clear();
+            placeholder.extend_from_slice(new_text);
+            base.mark_dirty();
         }
     }
 }

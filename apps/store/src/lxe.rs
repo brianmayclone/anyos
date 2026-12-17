@@ -1,0 +1,289 @@
+//! LXE setup and install transactions. The worker never accesses anyUI.
+use crate::catalog::{self, Entry, Gate};
+use alloc::{boxed::Box, format, string::String};
+use anyos_std::{fs, process};
+use core::{
+    ptr,
+    sync::atomic::{AtomicPtr, AtomicU32, Ordering},
+};
+use liblxecore::{config::LxeConfig, readiness, runtime};
+
+fn file(path: &str) -> bool {
+    let mut stat = [0; 7];
+    fs::stat(path, &mut stat) == 0 && stat[0] == 0 && stat[1] > 0
+}
+
+pub fn ready(config: &LxeConfig) -> bool {
+    readiness::shell_availability(config).is_ready()
+        && file(&format!("{}/usr/bin/env", config.rootfs))
+        && file(&format!("{}/usr/local/bin/lxe-user", config.rootfs))
+}
+
+pub fn installed(config: &LxeConfig, id: &str) -> bool {
+    let present = |path: &str| file(&format!("{}{path}", config.rootfs));
+    match id {
+        "minecraft-launcher" => present("/usr/bin/minecraft-launcher"),
+        "google-chrome-stable" => present("/opt/google/chrome/chrome"),
+        "mosaic" => present("/opt/mosaic"),
+        "geekbench" => GEEK_FILES
+            .iter()
+            .all(|n| present(&format!("/opt/geekbench/{n}"))),
+        "libreoffice" => {
+            present("/usr/lib/libreoffice/program/soffice.bin")
+                && present("/etc/libreoffice/registry/writer.xcd")
+                && present("/etc/libreoffice/registry/calc.xcd")
+        }
+        "gimp" => present("/usr/bin/gimp-2.10") && present("/usr/share/mime/mime.cache"),
+        "blender" => {
+            present("/usr/bin/blender") && present("/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so")
+        }
+        _ => runtime::installed_package_path(config, id).is_some_and(|path| file(&path)),
+    }
+}
+
+pub struct Install {
+    pub app: Entry,
+    pub setup: bool,
+    pub local: Option<String>,
+}
+
+type Result = core::result::Result<(), &'static str>;
+static REQUEST: AtomicPtr<Install> = AtomicPtr::new(ptr::null_mut());
+static RESULT: AtomicPtr<Result> = AtomicPtr::new(ptr::null_mut());
+static PHASE: AtomicU32 = AtomicU32::new(0);
+
+/// Exactly one worker can be active. A swap transfers ownership to the reader.
+fn take<T>(slot: &AtomicPtr<T>) -> Option<Box<T>> {
+    let p = slot.swap(ptr::null_mut(), Ordering::AcqRel);
+    (!p.is_null()).then(|| unsafe { Box::from_raw(p) })
+}
+
+pub fn start(request: Install) -> Option<process::Thread> {
+    PHASE.store(u32::from(request.setup), Ordering::Release);
+    REQUEST.store(Box::into_raw(Box::new(request)), Ordering::Release);
+    let worker = process::Thread::spawn_with_stack(worker, 512 * 1024, "store-lxe").ok();
+    if worker.is_none() {
+        drop(take(&REQUEST));
+    }
+    worker
+}
+
+fn worker() {
+    let Some(request) = take(&REQUEST) else {
+        return;
+    };
+    let result = install(&request);
+    RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
+}
+
+pub fn finish() -> Result {
+    take(&RESULT)
+        .map(|result| *result)
+        .unwrap_or(Err("The installer stopped unexpectedly."))
+}
+
+pub fn phase() -> &'static str {
+    match PHASE.load(Ordering::Acquire) {
+        1 => "Installing LXE",
+        2 => "Downloading Geekbench",
+        3 => "Updating Applications",
+        _ => "Installing",
+    }
+}
+
+fn run(command: &str) -> Result {
+    if command.len() > 255 {
+        return Err("The file path is too long.");
+    }
+    let tid = process::spawn("/System/bin/lxe", command);
+    if tid == u32::MAX || process::waitpid(tid) != 0 {
+        return Err("LXE could not complete installation. Check the network and available space.");
+    }
+    Ok(())
+}
+
+fn install(request: &Install) -> Result {
+    let mut cfg = LxeConfig::load();
+    if !ready(&cfg) && request.setup {
+        run("lxe setup").map_err(|_| "LXE setup stopped")?;
+        cfg = LxeConfig::load();
+    }
+    match catalog::gate(ready(&cfg), request.setup) {
+        Gate::Install => {}
+        Gate::OfferSetup | Gate::Failed => {
+            return Err("LXE is unavailable. Reopen this app to set up LXE.")
+        }
+    }
+    PHASE.store(0, Ordering::Release);
+    let local = request.local.as_deref().unwrap_or("");
+    match request.app.id.as_str() {
+        "google-chrome-stable" | "minecraft-launcher" => vendor_deb(&request.app.id, local)?,
+        "geekbench" => geekbench(&mut cfg)?,
+        "mosaic" => mosaic(&mut cfg, local)?,
+        _ => run(&request
+            .app
+            .command()
+            .ok_or("Invalid Debian package name.")?)?,
+    }
+    if !installed(&cfg, &request.app.id) {
+        return Err("LXE could not verify the installed files.");
+    }
+    Ok(())
+}
+
+fn vendor_deb(id: &str, path: &str) -> Result {
+    if !path.starts_with('/')
+        || !path.ends_with(".deb")
+        || path.len() > 230
+        || path.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !file(path)
+    {
+        return Err("Choose a local .deb file with no spaces in the path.");
+    }
+    if id == "minecraft-launcher" {
+        run("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libgl1-mesa-dri libglx-mesa0")?;
+    } else {
+        // Same dependency groups as the Chrome compatibility test.
+        run("lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1")?;
+        run("lxe apt install -y fonts-liberation ca-certificates libcups2 libatk-bridge2.0-0 libatspi2.0-0 libcurl4 libdbus-1-3 libexpat1 libnspr4 libpango-1.0-0 wget xdg-utils")?;
+    }
+    run(&format!("lxe pkg install {path}"))
+}
+
+const WRITE_ERROR: &str = "Could not save the application files.";
+const BUSY: &str = "LXE is busy. Close Linux apps and try again.";
+
+/// Create directories only under the configured root and never traverse guest
+/// symlinks when importing an application.
+fn directory(root: &str, relative: &str) -> core::result::Result<String, &'static str> {
+    let mut path = String::from(root);
+    for name in relative.split('/') {
+        path.push('/');
+        path.push_str(name);
+        let mut st = [0; 7];
+        if fs::lstat(&path, &mut st) != 0 && fs::mkdir(&path) != 0 {
+            return Err(WRITE_ERROR);
+        }
+        if fs::lstat(&path, &mut st) != 0 || st[0] != 1 || st[2] & 1 != 0 {
+            return Err(WRITE_ERROR);
+        }
+    }
+    Ok(path)
+}
+
+fn create(path: &str, bytes: &[u8], mode: u16) -> Result {
+    if fs::lstat(path, &mut [0; 7]) == 0 {
+        return Err("A file already exists at the installation path.");
+    }
+    if fs::write_bytes(path, bytes).is_err() || fs::chmod(path, mode) != 0 {
+        let _ = fs::unlink(path);
+        return Err(WRITE_ERROR);
+    }
+    Ok(())
+}
+
+fn mosaic(config: &mut LxeConfig, path: &str) -> Result {
+    let mut st = [0; 7];
+    if fs::stat(path, &mut st) != 0 || st[0] != 0 || st[1] > 16 * 1024 * 1024 {
+        return Err("Choose the Linux x86-64 build of Mosaic.");
+    }
+    let binary = fs::read_to_vec(path).map_err(|_| "Could not read the file.")?;
+    if !binary.starts_with(b"\x7fELF\x02\x01") || binary.get(18..20) != Some(&[62, 0]) {
+        return Err("Choose the Linux x86-64 build of Mosaic.");
+    }
+    let lease = liblxecore::daemon::acquire_write(config, "store-mosaic").map_err(|_| BUSY)?;
+    let dest = directory(&config.rootfs, "opt")?;
+    let apps = directory(&config.rootfs, "usr/share/applications")?;
+    let path = format!("{dest}/mosaic");
+    create(&path, &binary, 0o755)?;
+    if let Err(e)=create(&format!("{apps}/anyos-mosaic.desktop"),b"[Desktop Entry]\nType=Application\nName=Mosaic Studio\nExec=/opt/mosaic\nTerminal=false\n",0o644){
+        let _=fs::unlink(&path);
+        return Err(e);
+    }
+    lease.release();
+    PHASE.store(3, Ordering::Release);
+    run("lxe apps")
+}
+
+// This is the same unmodified Linux x64 package as scripts/stage-compat-apps.py.
+// Never accept URLs, hashes or extraction paths from the online catalog.
+const GEEK_URL: &str = "https://geekbench-cdn.b-cdn.net/Geekbench-7.1.2-Linux.tar.gz";
+const GEEK_SHA256: &str = "95bf6b6daaa69114fec0f512220e2465600151bd75af799a6548dcf427247c5f";
+const GEEK_FILES: [&str; 3] = ["geekbench7", "geekbench_x86_64", "geekbench-workload.plxr"];
+
+fn geekbench(config: &mut LxeConfig) -> Result {
+    PHASE.store(2, Ordering::Release);
+    let archive = format!("{}/.geekbench-{}.tar.gz", config.cache, process::getpid());
+    if !libzip_client::init() || fs::lstat(&archive, &mut [0; 7]) == 0 {
+        return Err(WRITE_ERROR);
+    }
+    let result = if libhttp_client::download(GEEK_URL, &archive) {
+        extract_geekbench(config, &archive)
+    } else {
+        Err("Geekbench download failed.")
+    };
+    let _ = fs::unlink(&archive);
+    result
+}
+
+fn extract_geekbench(config: &mut LxeConfig, archive: &str) -> Result {
+    const INVALID: &str = "Geekbench package verification failed.";
+    let mut st = [0; 7];
+    if fs::stat(archive, &mut st) != 0 || st[1] > 256 * 1024 * 1024 {
+        return Err(INVALID);
+    }
+    let bytes = fs::read_to_vec(archive).map_err(|_| INVALID)?;
+    if !crate::sha256_matches(&bytes, GEEK_SHA256) {
+        return Err(INVALID);
+    }
+    let tar = libzip_client::TarReader::from_bytes(&bytes).ok_or(INVALID)?;
+    let _lease = liblxecore::daemon::acquire_write(config, "store-geekbench").map_err(|_| BUSY)?;
+    let dir = directory(&config.rootfs, "opt")?;
+    let dest = format!("{dir}/geekbench");
+    let stage = format!("{dir}/.geekbench-{}", process::getpid());
+    if fs::lstat(&dest, &mut [0; 7]) == 0 || fs::mkdir(&stage) != 0 {
+        return Err(WRITE_ERROR);
+    }
+    let result = (|| {
+        for index in 0..tar.entry_count() {
+            if !matches!(tar.entry_typeflag(index), 0 | 48) {
+                continue;
+            }
+            let name = tar.entry_name(index);
+            let name = name.rsplit('/').next().ok_or(INVALID)?;
+            if name.is_empty() || name.starts_with('.') || name.contains('\\') {
+                return Err(INVALID);
+            }
+            let path = format!("{stage}/{name}");
+            let mode = if tar.entry_mode(index) & 0o111 != 0 {
+                0o755
+            } else {
+                0o644
+            };
+            if !tar.extract_to_file(index, &path) || fs::chmod(&path, mode) != 0 {
+                return Err(WRITE_ERROR);
+            }
+        }
+        if !GEEK_FILES
+            .iter()
+            .all(|name| file(&format!("{stage}/{name}")))
+        {
+            return Err(INVALID);
+        }
+        if fs::rename(&stage, &dest) != 0 {
+            return Err(WRITE_ERROR);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        if let Ok(files) = fs::read_dir(&stage) {
+            for file in files {
+                if file.is_file() {
+                    let _ = fs::unlink(&format!("{stage}/{}", file.name));
+                }
+            }
+        }
+        let _ = fs::unlink(&stage);
+    }
+    result
+}

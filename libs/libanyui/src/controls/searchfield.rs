@@ -4,6 +4,7 @@ use crate::control::{
 use alloc::vec::Vec;
 
 pub struct SearchField {
+    pub(crate) placeholder: Vec<u8>,
     pub(crate) text_base: TextControlBase,
     pub(crate) cursor_pos: usize,
     pub(crate) focused: bool,
@@ -19,6 +20,7 @@ impl SearchField {
     pub fn new(text_base: TextControlBase) -> Self {
         Self {
             text_base,
+            placeholder: Vec::from(&b"Search"[..]),
             cursor_pos: 0,
             focused: false,
             scroll_x: 0,
@@ -208,7 +210,7 @@ impl Control for SearchField {
                 x + text_left,
                 text_y,
                 tc.text_secondary,
-                b"Search",
+                &self.placeholder,
                 font_size,
             );
         } else {

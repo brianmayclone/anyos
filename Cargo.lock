@@ -2836,6 +2836,10 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libhttp_client",
+ "libimage_client",
+ "liblxecore",
+ "libtls",
+ "libzip_client",
 ]
 
 [[package]]

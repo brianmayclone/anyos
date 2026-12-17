@@ -482,20 +482,20 @@ Capture and save screenshots:
 ---
 
 ### App Store
-**Package manager GUI**
+**Native anyOS software and Linux desktop apps**
 
 | | |
 |---|---|
 | ID | `com.anyos.store` |
 | Category | System |
-| Capabilities | filesystem, dll, event, thread, pipe, process, shm |
+| Capabilities | filesystem, network, display, dll, event, thread, pipe, process, shm |
 
-Browse and manage software packages:
-- **Tabs**: All packages, Installed, Updates available
-- Package listing with name, version, description, icon
-- Install/uninstall/update actions
-- Backend: apkg package repositories
-- Category filtering
+Discover features selected apps, categories and a search field. Browse native
+anyOS bundles and manage packages from `apkg`. Search Debian desktop apps by
+name or package ID and inspect their LXE test status before installing. The
+Store offers to set up LXE if needed. Visible desktop launchers appear directly
+in Applications. See the [App Store guide](app-store.md) for catalog sources,
+offline use and test coverage.
 
 ---
 
