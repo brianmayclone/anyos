@@ -30,6 +30,8 @@ EXPORTS
  LoadResource@8
  LockResource@4
  GetDiskFreeSpaceExW@16
+ GetDriveTypeW@4
+ GetDriveTypeA@4
  GetTempPathW@8
  GetTempFileNameW@16
  FindFirstFileExW@24

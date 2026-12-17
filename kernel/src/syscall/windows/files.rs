@@ -653,24 +653,55 @@ pub(super) fn peek_pipe(handle: u64, dst: u64, size: u32) -> Option<u32> {
         .then_some(count as u32)
 }
 
-/// Resolve a directory against the longest matching anyOS mount, including
-/// a separately mounted WXE drive. anyOS has no per-user disk quota.
-pub(super) fn disk_space(dir: u64, available: u64, total: u64, free: u64) -> Result<u64, u32> {
+/// Resolve a mapped directory once for both the capacity and drive-type
+/// calls. UNC shares without a WXE mapping must not fall through to C:.
+fn volume(dir: u64, wide: bool) -> Result<(String, &'static str, u32), u32> {
     use crate::fs::vfs;
     let path = if dir == 0 {
         let mut buf = [0; 512];
         let n = crate::task::scheduler::current_thread_cwd(&mut buf);
         String::from(core::str::from_utf8(&buf[..n]).map_err(|_| 123u32)?)
     } else {
-        dos_path_to_native(&read_wxe_string(dir, true).ok_or(87u32)?).ok_or(123u32)?
+        let name = read_wxe_string(dir, wide).ok_or(87u32)?;
+        if name.starts_with("\\\\") && !name.starts_with("\\\\?\\") {
+            return Err(3);
+        }
+        dos_path_to_native(&name).ok_or(123u32)?
     };
     if vfs::stat(&path).map_err(file_error)?.file_type != crate::fs::file::FileType::Directory {
         return Err(267);
     }
-    let mount = vfs::list_mounts().into_iter()
+    vfs::list_mounts().into_iter()
         .filter(|(root, _, _)| root == "/" || path == *root
             || path.strip_prefix(root.as_str()).is_some_and(|s| s.starts_with('/')))
-        .max_by_key(|(root, _, _)| root.len()).ok_or(3u32)?;
+        .max_by_key(|(root, _, _)| root.len()).ok_or(3u32)
+}
+
+pub(super) fn drive_type(dir: u64, wide: bool) -> u64 {
+    use crate::drivers::storage::blockdev;
+    let (_, kind, device) = match volume(dir, wide) {
+        Ok(mount) => mount,
+        Err(2 | 3 | 123 | 267) => return 1, // DRIVE_NO_ROOT_DIR
+        Err(_) => return 0,
+    };
+    match kind {
+        "smb" => 4, // DRIVE_REMOTE
+        "iso9660" => 5, // DRIVE_CDROM
+        "exfat" | "fat16" | "ntfs" | "corefs" => {
+            match u8::try_from(device).ok().and_then(blockdev::get_device) {
+                Some(dev) if blockdev::is_removable(dev.disk_id) => 2,
+                Some(_) => 3,
+                None => 0,
+            }
+        }
+        _ => 0, // A virtual filesystem need not have a known medium.
+    }
+}
+
+/// anyOS has no per-user disk quota.
+pub(super) fn disk_space(dir: u64, available: u64, total: u64, free: u64) -> Result<u64, u32> {
+    let mount = volume(dir, true)?;
+    use crate::fs::vfs;
     let st = vfs::statfs(&mount.0).ok_or(21u32)?;
     for (ptr, val) in [(available, st.free_bytes), (total, st.total_bytes), (free, st.free_bytes)] {
         if ptr != 0 && !write_user_u64(ptr, val) {

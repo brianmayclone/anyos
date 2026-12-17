@@ -13,6 +13,8 @@ API u32 GetLastError(void);
 API u32 GetStdHandle(int);
 API int WriteFile(u32, const void *, u32, u32 *, void *);
 API int GetDiskFreeSpaceExW(const uint16_t *, uint64_t *, uint64_t *, uint64_t *);
+API u32 GetDriveTypeW(const uint16_t *);
+API u32 GetDriveTypeA(const char *);
 API u32 GetTempPathW(u32, uint16_t *);
 API u32 GetTempFileNameW(const uint16_t *, const uint16_t *, u32, uint16_t *);
 API u32 FindFirstFileExW(const uint16_t *, u32, void *, u32, const void *, u32);
@@ -1415,6 +1417,10 @@ static int file_test(void) {
         parts[0] != a + 3 || parts[1] != b || !text_equal(a, L"C:\\x.txt"))
         return 54;
     uint64_t avail, total, free_bytes, len;
+    if (GetDriveTypeW(L"C:\\") != 3 || GetDriveTypeA("c:\\") != 3 ||
+        GetDriveTypeW(0) != 3 || GetDriveTypeW(L"\\\\?\\C:\\") != 3 ||
+        GetDriveTypeA("Q:\\") != 1 || GetDriveTypeW(L"\\\\server\\share\\") != 1)
+        return 186;
     if (!GetTempPathW(260, dir) || !GetDiskFreeSpaceExW(dir, &avail, &total, &free_bytes) || !total ||
         free_bytes > total || avail > free_bytes)
         return 52;

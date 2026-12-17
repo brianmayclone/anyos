@@ -400,6 +400,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 0
             });
         }
+        0x02b1 => return files::drive_type(a1, a2 != 0),
         0x0290 => return files::file_type(a1).unwrap_or(0),
         0x0291 => return files::handle_info(a1, a2).unwrap_or(0),
         0x0292 => return files::attributes_ex(a1, a2 as u32, a3).unwrap_or(0),
