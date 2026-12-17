@@ -19,7 +19,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Retail `Office/Setup64.exe` | i386 | Reached missing `ADVAPI32!EventRegister` and exited with 127 |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
-| `IntegratedOffice.exe` | AMD64 | Queried MSI, shell folders, process paths and the local identity, registered USER messages and reached the native message wait. Exited with code 3 |
+| `IntegratedOffice.exe` | AMD64 | Read the executable version and launched the original adjacent OfficeC2RClient.exe through WXE. The parent then exited with code 3 |
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. The setup probe
@@ -46,9 +46,13 @@ isolated missing [current-process path queries #64](https://github.com/brianmayc
 A later worker needed [system directory queries #63](https://github.com/brianmayclone/anyos/issues/63).
 With those paths, [local account queries #67](https://github.com/brianmayclone/anyos/issues/67)
 and [message waits #68](https://github.com/brianmayclone/anyos/issues/68),
-the helper exited with code 3 in two runs. This exit does not identify a
-specific Windows error. Missing locale, version and token queries remain
-under investigation.
+the helper progressed to [locale and version queries #69](https://github.com/brianmayclone/anyos/issues/69),
+[process tokens #70](https://github.com/brianmayclone/anyos/issues/70)
+and the current desktop session. With [VERSION.dll #72](https://github.com/brianmayclone/anyos/issues/72)
+and [native child processes #73](https://github.com/brianmayclone/anyos/issues/73)
+it reached the adjacent client by its relative name. WXE started the client
+in a separate address space. The helper exited with code 3 during client
+initialization. That code alone does not establish a specific Windows error.
 
 Track [Office installation #38](https://github.com/brianmayclone/anyos/issues/38),
 [native PE32 execution #41](https://github.com/brianmayclone/anyos/issues/41),
@@ -119,6 +123,12 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
 - The Win64 profile answers `IsWow64Process` for the current process
   pseudo-handle. `GetVersionExW` and the read-only HKLM CurrentVersion
   major, minor and build values use `RtlGetVersion`.
+- The Win64 probe checks a PE32+ version resource with fixed numbers and
+  an ANSI string. It also launches a PE32 child, receives both output
+  streams through an inherited pipe and queries the child's actual exit
+  status. Both ABIs check [WinHTTP #66](https://github.com/brianmayclone/anyos/issues/66)
+  using the local guest HTTP server and a missing path. The probe verifies
+  the 404 response, headers and body without external network access.
 - Both runtimes share [file-backed registry keys and typed values #57](https://github.com/brianmayclone/anyos/issues/57).
   `RegQueryInfoKeyW` counts subkeys and values and reports maximum lengths
   in UTF-16 units and value data in bytes. `RegEnumKeyExW` and
