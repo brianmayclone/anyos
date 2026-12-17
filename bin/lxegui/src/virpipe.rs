@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Optional in-guest Mesa virpipe endpoint. Mesa owns the GL context and
 //! produces Gallium packets. The native process owns the VirGL resources.
-//! One client per launch, vtest v0 only (no shared file descriptors).
+//! One active client at a time, vtest v0 only (no shared file descriptors).
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 use anyos_std::net::LxeStream;
 use libsyscall as gpu;
@@ -29,11 +29,12 @@ impl Drop for Resource {
 }
 
 pub struct Server {
-    listener: Option<LxeStream>,
+    listener: LxeStream,
     client: Option<LxeStream>,
     caps: [u32; 77],
     resources: BTreeMap<u32, Resource>,
     initialized: bool,
+    display_closed: bool,
     input: Vec<u8>,
     output: Vec<u8>,
     sent: usize,
@@ -61,11 +62,12 @@ impl Server {
             anyos_std::println!("virpipe listening GLSL {}", caps[66]);
         }
         Ok(Self {
-            listener: Some(listener),
+            listener,
             client: None,
             caps,
             resources: BTreeMap::new(),
             initialized: false,
+            display_closed: false,
             input: Vec::new(),
             output: Vec::new(),
             sent: 0,
@@ -74,14 +76,20 @@ impl Server {
         })
     }
 
+    pub fn display_closed(&mut self) {
+        self.display_closed = self.client.is_some();
+    }
+
     /// Keep X11 events flowing even when a client stops reading mid-frame.
     pub fn poll(&mut self, scratch: &mut [u8]) -> Result<bool> {
-        if let Some(listener) = self.listener.as_ref() {
-            self.client = listener.accept().map_err(|_| "Mesa accept failed")?;
+        if self.client.is_none() {
+            self.client = self.listener.accept().map_err(|_| "Mesa accept failed")?;
             if self.client.is_none() {
                 return Ok(false);
             }
-            self.listener = None;
+            if TRACE {
+                anyos_std::println!("virpipe accepted client");
+            }
         }
         let mut busy = false;
         for _ in 0..64 {
@@ -122,6 +130,23 @@ impl Server {
                 self.input = input;
             } else {
                 let read = client.read(scratch);
+                if read == -11
+                    && self.display_closed
+                    && self.resources.is_empty()
+                    && self.input.is_empty()
+                    && self.front.is_empty()
+                {
+                    // Mesa can retain an idle descriptor until process exit.
+                    // Hand off only after XCloseDisplay, the final UNREF and
+                    // all replies, and only if a replacement is waiting.
+                    if let Some(next) = self.listener.accept().map_err(|_| "Mesa accept failed")? {
+                        self.client = Some(next);
+                        self.initialized = false;
+                        self.display_closed = false;
+                        self.stalls = 0;
+                        continue;
+                    }
+                }
                 if read == -11 || read == -4 {
                     break;
                 }
@@ -133,6 +158,14 @@ impl Server {
                     self.resources.clear();
                     if !self.input.is_empty() || !self.front.is_empty() {
                         return Err("truncated Mesa stream");
+                    }
+                    // Closing a splash display may tear down Gallium before
+                    // another client in the same process tree reconnects.
+                    self.initialized = false;
+                    self.display_closed = false;
+                    self.stalls = 0;
+                    if TRACE {
+                        anyos_std::println!("virpipe closed client");
                     }
                     break;
                 }

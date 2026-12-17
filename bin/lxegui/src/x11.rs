@@ -691,7 +691,13 @@ impl Display {
 
     /// The requester owns the GC and the reply stream. An auxiliary
     /// process may target a drawable on the launch's main X connection.
-    fn request(&mut self, fd: u32, b: &[u8], requester: Option<&Display>) -> Result<()> {
+    fn request(
+        &mut self,
+        fd: u32,
+        b: &[u8],
+        requester: Option<&Display>,
+        owner: (u32, u16),
+    ) -> Result<()> {
         if option_env!("LXE_X11_TRACE").is_some() && b[0] != 16 {
             anyos_std::println!(
                 "lxe X11 request op={} detail={} bytes={}",
@@ -964,7 +970,8 @@ impl Display {
                         put32(&mut event, 8, id(b, 8));
                         put32(&mut event, 12, sys::uptime_ms());
                         event[16] = b[0] - 18;
-                        send(fd, &event)?;
+                        put16(&mut event, 2, owner.1);
+                        send(owner.0, &event)?;
                     }
                 }
                 if b[0] == 18 {
@@ -1042,17 +1049,6 @@ impl Display {
                     put16(&mut out, 16 + 2 * i, v as u16);
                 }
                 put16(&mut out, 24, mask);
-                send(fd, &out)?;
-            }
-            40 if b.len() == 16 => {
-                let (child, x, y) =
-                    self.tree
-                        .translate(id(b, 4), id(b, 8), coord(b, 12), coord(b, 14))?;
-                let mut out = packet(1);
-                out[1] = 1;
-                put32(&mut out, 8, child);
-                put16(&mut out, 12, x as u16);
-                put16(&mut out, 14, y as u16);
                 send(fd, &out)?;
             }
             41 if b.len() == 24 => {
@@ -1317,6 +1313,7 @@ struct Connection {
     base: u32,
     display: Display,
     ready: bool,
+    big_requests: bool,
     queue: Vec<u8>,
     sequence: u16,
     started: u32,
@@ -1332,6 +1329,7 @@ impl Connection {
                 ..Display::default()
             },
             ready: false,
+            big_requests: false,
             queue: Vec::new(),
             sequence: 0,
             started: sys::uptime_ms(),
@@ -1356,8 +1354,8 @@ impl Connection {
         queue.extend_from_slice(&buf[..got]);
         let mut used = 0;
         loop {
-            let b = &queue[used..];
-            let size = if !self.ready {
+            let b = &mut queue[used..];
+            let (size, offset) = if !self.ready {
                 if b.len() < 12 {
                     break;
                 }
@@ -1365,16 +1363,13 @@ impl Connection {
                     return Err("expected little-endian X11");
                 }
                 let padded = |i| (word(b, i) as usize + 3) & !3;
-                12 + padded(6) + padded(8)
+                (12 + padded(6) + padded(8), 0)
             } else {
-                if b.len() < 4 {
+                let Some(frame) = protocol::request_frame(b, self.big_requests)? else {
                     break;
-                }
-                word(b, 2) as usize * 4
+                };
+                frame
             };
-            if size == 0 {
-                return Err("BIG-REQUESTS not supported");
-            }
             if b.len() < size {
                 break;
             }
@@ -1383,9 +1378,36 @@ impl Connection {
                 setup(fd, self.base, self.display.desktop)?;
                 self.ready = true;
             } else {
-                let request = &b[..size];
+                let request = &b[offset..size];
                 let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-                if !protocol::valid_allocation(request, self.base) {
+                if request[0] == protocol::BIG_REQUESTS {
+                    if request.len() == 4 && request[1] == 0 {
+                        self.big_requests = true;
+                        let mut reply = protocol::reply(sequence, 0);
+                        put32(&mut reply, 8, protocol::MAX_REQUEST_WORDS);
+                        send(fd, &reply)?;
+                    } else {
+                        let code = if request[1] == 0 { 16 } else { 1 };
+                        send(fd, &protocol::error(sequence, code, request[0], 0))?;
+                    }
+                } else if request[0] == 40 {
+                    let reply = protocol::translate_coordinates(
+                        sequence,
+                        request,
+                        &self.display.tree,
+                        |owner| {
+                            if owner == self.base {
+                                return Some(&self.display.tree);
+                            }
+                            before
+                                .iter()
+                                .chain(after.iter())
+                                .find(|c| c.ready && c.base == owner)
+                                .map(|c| &c.display.tree)
+                        },
+                    );
+                    send(fd, &reply)?;
+                } else if !protocol::valid_allocation(request, self.base) {
                     send(
                         fd,
                         &protocol::error(sequence, 14, request[0], id(request, 4)),
@@ -1402,7 +1424,12 @@ impl Connection {
                             peer.display
                                 .window_event(fd, request, peer.socket.0, peer.sequence)?;
                         } else {
-                            peer.display.request(fd, request, Some(&self.display))?;
+                            peer.display.request(
+                                fd,
+                                request,
+                                Some(&self.display),
+                                (peer.socket.0, peer.sequence),
+                            )?;
                         }
                     } else {
                         let code = if matches!(request[0], 14 | 64..=67 | 69 | 70 | 72 | 73) {
@@ -1416,7 +1443,7 @@ impl Connection {
                         )?;
                     }
                 } else {
-                    self.display.request(fd, request, None)?;
+                    self.display.request(fd, request, None, (fd, sequence))?;
                 }
             }
             used += size;
@@ -1441,12 +1468,26 @@ pub(super) fn serve(
     let mut last_desktop = last_frame;
     let started = last_frame;
     loop {
+        // A mapped splash screen can be the last X11 connection before an
+        // updater execs its UI. Keep the listener for the lifetime of the
+        // original child, just as launch() would otherwise wait for it.
+        if clients.is_empty() {
+            let code = process::try_waitpid(child.tid);
+            if code != process::STILL_RUNNING {
+                child.exit = Some(code);
+                return Ok(());
+            }
+        }
         if clients.len() < 8 {
             if let Some(socket) = listener.accept_local() {
                 while clients.iter().any(|c| c.base == (next << 21)) {
                     next = (next - 1) % 126 + 2;
                 }
-                clients.push(Connection::new(socket, next << 21));
+                let mut connection = Connection::new(socket, next << 21);
+                if let Some(first) = clients.first() {
+                    connection.display.state.share_atoms(&first.display.state);
+                }
+                clients.push(connection);
                 next = (next - 1) % 126 + 2;
             }
         }
@@ -1518,9 +1559,21 @@ pub(super) fn serve(
                     let closed = gone && client.display.opened && client.queue.is_empty();
                     // A toolkit may still be flushing its helper display.
                     // Keep servicing those requests until XCloseDisplay.
-                    if closed && !after.is_empty() {
+                    if closed || (done && !gone && client.queue.is_empty()) {
+                        for view in client.display.views.values() {
+                            view.window.destroy();
+                        }
                         clients.remove(0);
-                        if let Some(active) = clients.iter().position(|c| !c.display.views.is_empty()) {
+                        if clients.is_empty() {
+                            if let Some(server) = mesa.as_mut() {
+                                server.display_closed();
+                            }
+                            next = 1;
+                            break;
+                        }
+                        if let Some(active) =
+                            clients.iter().position(|c| !c.display.views.is_empty())
+                        {
                             clients.swap(0, active);
                         } else {
                             clients[0].display.opened = true;
@@ -1528,7 +1581,7 @@ pub(super) fn serve(
                         }
                         continue;
                     }
-                    return if done || closed { Ok(()) } else { Err(message) };
+                    return Err(message);
                 }
                 if option_env!("LXE_X11_TRACE").is_some() {
                     anyos_std::println!("lxe gui: helper connection closed ({})", message);
@@ -1561,7 +1614,7 @@ pub(super) fn serve(
             // Avoid an entire idle interval between messages of a hot frame.
             process::sleep(1);
         } else {
-            process::sleep(if visible { 8 } else { 2 });
+            process::sleep(if visible || clients.is_empty() { 8 } else { 2 });
         }
     }
 }

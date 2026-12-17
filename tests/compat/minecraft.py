@@ -5,6 +5,7 @@ The optional, user-supplied official launcher runs only in the disposable
 guest. This test never supplies account details or signs in.
 """
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -16,7 +17,8 @@ HERE = Path(__file__).resolve().parent
 PACKAGES = (
     "base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 "
     "libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 "
-    "fontconfig fonts-dejavu-core ca-certificates libgl1-mesa-dri libglx-mesa0 libglfw3"
+    "fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0",
+    "libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers libglfw3",
 )
 
 
@@ -40,10 +42,32 @@ def verify(guest):
         check(marker in out, f"missing {marker!r}")
     out = guest.command("lxe gui --user /usr/bin/java /opt/virtualmachine.java gl")
     check(b"LXE_JAVA_OK" in out and b"LXE_JAVA_GL_OK" in out, "JVM or GL readback failed")
+    check(out.count(b"Java GL renderer:") == 2, "GLFW did not reconnect")
+    check(out.count(b"GLFW vulkan loader and ICD: 1") == 2, "GLFW could not find a Vulkan ICD")
     for line in out.splitlines():
         if line.startswith((b"Java GL ", b"GLFW vulkan")):
             print(line.decode("utf-8", "replace"))
     print("PASS synchronous Linux faults, network interfaces, Java and GLFW")
+
+
+def verify_launcher(guest):
+    """Observe the original updater handing off to the downloaded client."""
+    guest.enter("lxe gui --user /usr/bin/minecraft-launcher")
+    failed = rb"error while loading shared libraries|lxe gui: application exited|MessageBox\(Minecraft Launcher\): Unable"
+    try:
+        for marker, description, timeout in [
+            (rb"\.minecraft/staging/", "official update download", 120),
+            (rb"execve: [^\r\n]*\.minecraft/launcher/minecraft-launcher", "updated executable", 360),
+            (rb"\.minecraft/launcher_log\.txt size=[1-9]", "updated launcher startup", 120),
+        ]:
+            output = guest.wait(marker + b"|" + failed, timeout)
+            check(re.search(marker, output), f"Failed during {description}. Check the guest log.")
+            print("PASS", description)
+        # A first launch can require additional runtime and artwork downloads.
+        time.sleep(90)
+    finally:
+        guest.screenshot("launcher")
+    print("Inspect the launcher screenshot separately. Sign-in is manual.")
 
 
 def main():
@@ -65,7 +89,8 @@ def main():
 
         disk = stage(args, install_files)
         with boot(args, disk, install=True) as guest:
-            guest.command("lxe apt install -y " + PACKAGES, 1500)
+            for packages in PACKAGES:
+                guest.command("lxe apt install -y " + packages, 1500)
             if args.launcher_deb:
                 out = guest.command("lxe pkg install /launcher.deb")
                 check(b"lxe pkg: installed" in out, "Launcher package installation failed")
@@ -74,14 +99,7 @@ def main():
     with boot(args, disk, online=bool(args.launcher_deb)) as guest:
         verify(guest)
         if args.launcher_deb:
-            guest.enter("lxe gui --user /usr/bin/minecraft-launcher")
-            try:
-                guest.wait(rb"\.minecraft/staging/", 90)
-                print("PASS official launcher started the update download")
-                time.sleep(60)
-            finally:
-                guest.screenshot("launcher")
-            print("Inspect the launcher screenshot separately. Sign-in is manual.")
+            verify_launcher(guest)
 
 
 if __name__ == "__main__":

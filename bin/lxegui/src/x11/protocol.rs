@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Wire primitives and bounded state for one little-endian X11 connection.
+use core::cell::RefCell;
 use alloc::{
+    rc::Rc,
     collections::{BTreeMap, BTreeSet},
     vec,
     vec::Vec,
@@ -13,15 +15,18 @@ pub(super) const RESOURCE_MASK: u32 = 0x1f_ffff;
 pub(super) const DEFAULT_COLORMAP: u32 = 2;
 pub(super) const PRESENT: u8 = 151;
 pub(super) const XFIXES: u8 = 152;
+pub(super) const BIG_REQUESTS: u8 = 153;
+pub(super) const MAX_REQUEST_WORDS: u32 = 512 * 1024;
 const SELECTION_NOTIFY: u8 = 92;
 const BAD_REGION: u8 = 180;
 
 pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
     use super::glx;
     if b[0] == 99 && b.len() == 4 {
-        let mut out = reply(seq, 19);
-        out[1] = 3;
-        out[32..51].copy_from_slice(b"\x03GLX\x07Present\x06XFIXES");
+        let names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS";
+        let mut out = reply(seq, names.len());
+        out[1] = 4;
+        out[32..].copy_from_slice(names);
         return out;
     }
     if b[0] != 98 || b.len() < 8 || b.len() != 8 + (word(b, 4) as usize).div_ceil(4) * 4 {
@@ -32,9 +37,40 @@ pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
         b"GLX" => out[8..12].copy_from_slice(&[1, glx::OPCODE, glx::EVENT, glx::ERROR]),
         b"Present" => out[8..12].copy_from_slice(&[1, PRESENT, 0, 0]),
         b"XFIXES" => out[8..12].copy_from_slice(&[1, XFIXES, SELECTION_NOTIFY, BAD_REGION]),
+        b"BIG-REQUESTS" => out[8..12].copy_from_slice(&[1, BIG_REQUESTS, 0, 0]),
         _ => {}
     }
     out
+}
+
+/// Return the wire size and the offset of the normalized request. A large
+/// property such as a 256×256 ARGB icon exceeds the 16-bit X11 length field.
+/// Never alter a fragmented frame or wait on an unbounded allocation.
+pub(super) fn request_frame(bytes: &mut [u8], big: bool) -> Result<Option<(usize, usize)>> {
+    if bytes.len() < 4 {
+        return Ok(None);
+    }
+    let words = word(bytes, 2);
+    if words != 0 {
+        let n = usize::from(words) * 4;
+        return Ok((bytes.len() >= n).then_some((n, 0)));
+    }
+    if !big {
+        return Err("BIG-REQUESTS not enabled");
+    }
+    if bytes.len() < 8 {
+        return Ok(None);
+    }
+    let words = id(bytes, 4);
+    if !(2..=MAX_REQUEST_WORDS).contains(&words) {
+        return Err("invalid extended X11 length");
+    }
+    let n = words as usize * 4;
+    if bytes.len() < n {
+        return Ok(None);
+    }
+    bytes.copy_within(..4, 4);
+    Ok(Some((n, 4)))
 }
 
 /// GTK monitors selections as soon as the server advertises XFixes.
@@ -172,13 +208,57 @@ pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
     if request.len() < 8
         || !matches!(
             request[0],
-            3 | 10 | 14 | 15 | 25 | 38 | 64..=67 | 69 | 70 | 72 | 73
+            3 | 10 | 14 | 15 | 18..=21 | 25 | 38 | 64..=67 | 69 | 70 | 72 | 73
         )
     {
         return None;
     }
     let base = id(request, 4) & !RESOURCE_MASK;
     (base != 0).then_some(base)
+}
+
+/// TranslateCoordinates can name windows owned by two separate clients.
+/// Translate through the shared root, retaining the requester's sequence.
+pub(super) fn translate_coordinates<'a>(
+    seq: u16,
+    b: &[u8],
+    local: &'a super::drawable::Drawables,
+    owner: impl Fn(u32) -> Option<&'a super::drawable::Drawables>,
+) -> [u8; 32] {
+    if b.len() != 16 {
+        return error(seq, 16, 40, 0);
+    }
+    let (src, dst) = (id(b, 4), id(b, 8));
+    let from = if src == ROOT {
+        Some(local)
+    } else {
+        owner(src & !RESOURCE_MASK)
+    };
+    let Some(from) = from else {
+        return error(seq, 3, 40, src);
+    };
+    let Ok((_, x, y)) = from.translate(src, ROOT, coord(b, 12), coord(b, 14)) else {
+        return error(seq, 3, 40, src);
+    };
+    let to = if dst == ROOT {
+        Some(from)
+    } else {
+        owner(dst & !RESOURCE_MASK)
+    };
+    let Some(to) = to else {
+        return error(seq, 3, 40, dst);
+    };
+    let Ok((child, x, y)) = to.translate(ROOT, dst, x, y) else {
+        return error(seq, 3, 40, dst);
+    };
+    let mut out = [0; 32];
+    out[0] = 1;
+    out[1] = 1;
+    put16(&mut out, 2, seq);
+    put32(&mut out, 8, child);
+    put16(&mut out, 12, x as u16);
+    put16(&mut out, 14, y as u16);
+    out
 }
 
 pub(super) fn valid_allocation(request: &[u8], base: u32) -> bool {
@@ -456,7 +536,7 @@ pub(super) fn screen_mm(pixels: u32, dpi: u32) -> u32 {
 
 #[derive(Default)]
 pub(super) struct State {
-    atoms: Vec<Vec<u8>>,
+    atoms: Rc<RefCell<Vec<Vec<u8>>>>,
     cursor_fonts: BTreeSet<u32>,
     glyph_cursors: BTreeSet<u32>,
     colormaps: BTreeSet<u32>,
@@ -467,6 +547,12 @@ pub(super) struct State {
 }
 
 impl State {
+    // Atoms name properties throughout one X display. Only the names are
+    // shared, property values stay with the owner of the target window.
+    pub(super) fn share_atoms(&mut self, display: &Self) {
+        self.atoms = display.atoms.clone();
+    }
+
     pub(super) fn key_event(&mut self, code: u8, down: bool) {
         let byte = &mut self.keys[usize::from(code / 8)];
         let bit = 1 << (code % 8);
@@ -491,8 +577,8 @@ impl State {
 
     fn intern(&mut self, name: &[u8]) -> u32 {
         self.atom(name).unwrap_or_else(|| {
-            let next = (PREDEFINED.len() + self.atoms.len()) as u32;
-            self.atoms.push(name.to_vec());
+            let next = (PREDEFINED.len() + self.atoms.borrow().len()) as u32;
+            self.atoms.borrow_mut().push(name.to_vec());
             next
         })
     }
@@ -537,7 +623,7 @@ impl State {
     }
 
     pub(super) fn settings_selection(&self, atom: u32) -> bool {
-        self.name(atom) == Some(b"_XSETTINGS_S0")
+        self.atom(b"_XSETTINGS_S0") == Some(atom)
     }
 
     /// Each LXE display covers the primary monitor and exposes one desktop.
@@ -579,17 +665,21 @@ impl State {
         PREDEFINED
             .iter()
             .copied()
-            .chain(self.atoms.iter().map(Vec::as_slice))
+            .chain(self.atoms.borrow().iter().map(Vec::as_slice))
             .position(|n| n == name)
             .map(|i| i as u32)
     }
 
-    fn name(&self, atom: u32) -> Option<&[u8]> {
-        PREDEFINED.get(atom as usize).copied().or_else(|| {
-            self.atoms
-                .get((atom as usize).checked_sub(PREDEFINED.len())?)
-                .map(Vec::as_slice)
-        })
+    fn name(&self, atom: u32) -> Option<Vec<u8>> {
+        PREDEFINED
+            .get(atom as usize)
+            .map(|name| name.to_vec())
+            .or_else(|| {
+                self.atoms
+                    .borrow()
+                    .get((atom as usize).checked_sub(PREDEFINED.len())?)
+                    .cloned()
+            })
     }
 
     pub(super) fn delete_protocol(&self, window: u32) -> Option<(u32, u32)> {
@@ -687,9 +777,9 @@ impl State {
                 let atom = match self.atom(name) {
                     Some(atom) => atom,
                     None if b[1] != 0 => 0,
-                    None if self.atoms.len() < 4096 && name.len() <= 1024 => {
-                        let next = (PREDEFINED.len() + self.atoms.len()) as u32;
-                        self.atoms.push(name.to_vec());
+                    None if self.atoms.borrow().len() < 4096 && name.len() <= 1024 => {
+                        let next = (PREDEFINED.len() + self.atoms.borrow().len()) as u32;
+                        self.atoms.borrow_mut().push(name.to_vec());
                         next
                     }
                     None => return Err("atom storage exhausted"),
@@ -702,7 +792,7 @@ impl State {
                 let name = self.name(id(b, 4)).ok_or("unknown atom")?;
                 let mut out = reply(seq, name.len());
                 put16(&mut out, 8, name.len() as u16);
-                out[32..32 + name.len()].copy_from_slice(name);
+                out[32..32 + name.len()].copy_from_slice(&name);
                 Ok(Some(out))
             }
             18 if b.len() >= 24 => {

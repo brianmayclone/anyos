@@ -326,7 +326,7 @@ fn resize_preserves_rows_and_fills_gaps_with_window_background() {
 #[test]
 fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
     let (main, helper) = (0x20_0000, 0x40_0000);
-    for op in [3, 10, 14, 15, 25, 38, 70, 72] {
+    for op in [3, 10, 14, 15, 18, 19, 20, 21, 25, 38, 70, 72] {
         let mut b = req(op, 0, 24);
         put32(&mut b, 4, main | 2);
         put32(&mut b, 8, helper | 4);
@@ -343,6 +343,111 @@ fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
         assert!(protocol::valid_allocation(&b, main));
     }
     assert_eq!(protocol::drawable_owner(&[72, 0, 1, 0]), None);
+}
+
+#[test]
+fn extended_property_frame_is_bounded_and_survives_fragmentation() {
+    let mut ext = req(98, 0, 20);
+    put16(&mut ext, 4, 12);
+    ext[8..].copy_from_slice(b"BIG-REQUESTS");
+    let answer = protocol::query_extension(7, &ext);
+    assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
+    let names = protocol::query_extension(8, &req(99, 0, 4));
+    assert_eq!(names[1], 4);
+    assert_eq!(&names[51..], b"\x0cBIG-REQUESTS");
+
+    let count = 256 * 256;
+    let size = 28 + count * 4;
+    let mut data = vec![0; size + 4];
+    data[0] = 18;
+    put32(&mut data, 4, (size / 4) as u32);
+    put32(&mut data, 8, 0x200001);
+    put32(&mut data, 12, 35);
+    put32(&mut data, 16, 6);
+    data[20] = 32;
+    put32(&mut data, 24, count as u32);
+    data[size..].copy_from_slice(&req(43, 0, 4));
+    assert!(protocol::request_frame(&mut data, false).is_err());
+    for len in [2, 4, 6, 8, 0xffff, size - 1] {
+        assert_eq!(protocol::request_frame(&mut data[..len], true), Ok(None));
+        assert_eq!(id(&data, 4), (size / 4) as u32);
+    }
+    let (n, offset) = protocol::request_frame(&mut data, true).unwrap().unwrap();
+    assert_eq!((n, offset), (size, 4));
+    assert!(State::default()
+        .handle(1, &data[offset..n])
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        protocol::request_frame(&mut data[n..], true),
+        Ok(Some((4, 0)))
+    );
+    for words in [0, 1, protocol::MAX_REQUEST_WORDS + 1, u32::MAX] {
+        put32(&mut data, 4, words);
+        assert!(protocol::request_frame(&mut data, true).is_err());
+    }
+}
+
+#[test]
+fn property_atoms_span_connections_but_are_scoped_to_one_display() {
+    let mut main = State::default();
+    let mut helper = State::default();
+    helper.share_atoms(&main);
+    let one = intern(&mut main, b"APP_HELPER", false);
+    let two = intern(&mut helper, b"APP_EXTRA", false);
+    assert_ne!(one, two);
+    assert_eq!(intern(&mut helper, b"APP_HELPER", true), one);
+    assert_eq!(intern(&mut main, b"APP_EXTRA", true), two);
+    assert_eq!(intern(&mut State::default(), b"APP_EXTRA", true), 0);
+    let mut request = req(17, 0, 8);
+    put32(&mut request, 4, two);
+    assert_eq!(&reply(&mut main, &request)[32..41], b"APP_EXTRA");
+}
+
+#[test]
+fn coordinate_translation_crosses_clients_and_keeps_bad_windows_recoverable() {
+    let (main, helper) = (0x20_0000, 0x40_0000);
+    let (a, b, child) = (main | 1, helper | 1, helper | 2);
+    let mut first = Drawables::default();
+    let mut second = Drawables::default();
+    first.create(&window(a, 1, 120, 70)).unwrap();
+    first.get_mut(a).unwrap().x = 30;
+    first.get_mut(a).unwrap().y = -4;
+    second.create(&window(b, 1, 80, 60)).unwrap();
+    second.get_mut(b).unwrap().x = 20;
+    second.create(&window(child, b, 12, 12)).unwrap();
+    second.get_mut(child).unwrap().mapped = true;
+    let lookup = |owner| match owner {
+        x if x == main => Some(&first),
+        x if x == helper => Some(&second),
+        _ => None,
+    };
+    let mut r = req(40, 0, 16);
+    put32(&mut r, 4, a);
+    put32(&mut r, 8, b);
+    put16(&mut r, 12, (-3i16) as u16);
+    put16(&mut r, 14, 8);
+    let answer = protocol::translate_coordinates(0x1234, &r, &second, lookup);
+    assert_eq!(&answer[..4], &[1, 1, 0x34, 0x12]);
+    assert_eq!(id(&answer, 8), child);
+    assert_eq!((word(&answer, 12), word(&answer, 14)), (7, 4));
+    put32(&mut r, 8, 1);
+    let root = protocol::translate_coordinates(2, &r, &second, lookup);
+    assert_eq!((word(&root, 12), word(&root, 14)), (27, 4));
+    put32(&mut r, 8, b + 4);
+    assert_eq!(
+        protocol::translate_coordinates(3, &r, &first, lookup),
+        protocol::error(3, 3, 40, b + 4)
+    );
+    put32(&mut r, 4, 0x600001);
+    assert_eq!(
+        protocol::translate_coordinates(4, &r, &first, lookup),
+        protocol::error(4, 3, 40, 0x600001)
+    );
+    assert_eq!(
+        protocol::translate_coordinates(5, &r[..12], &first, lookup),
+        protocol::error(5, 16, 40, 0)
+    );
 }
 
 #[test]

@@ -141,7 +141,8 @@ fn vendor_deb(id: &str, path: &str) -> Result {
         return Err("Choose a local .deb file with no spaces in the path.");
     }
     if id == "minecraft-launcher" {
-        run("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libgl1-mesa-dri libglx-mesa0")?;
+        run("lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0")?;
+        run("lxe apt install -y libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers")?;
     } else {
         // Same dependency groups as the Chrome compatibility test.
         run("lxe apt install -y libgtk-3-0 libnss3 libgbm1 libasound2 libvulkan1 libxkbcommon0 libgl1 libglx-mesa0 fontconfig libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libudev1")?;

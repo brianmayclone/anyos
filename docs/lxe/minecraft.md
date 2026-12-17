@@ -2,9 +2,12 @@
 
 **Tested with limitations on x86-64.** The Debian Bookworm guest starts OpenJDK
 17.0.19 and the official Minecraft Launcher 2.1.3 bootstrap. The bootstrap
-reached the official update service over HTTPS and started staging files.
-The interactive sign-in window, game runtime, audio and gameplay still need
-verification. Use a licensed account only through the official launcher.
+downloaded the launcher over HTTPS and started its updated executable.
+The executable fetched the browser runtime and created its local profile.
+Chromium Embedded Framework 127 initialized and opened a 1280×720 window
+on the anyOS desktop. Its content area remained white during observation.
+Sign-in, the game runtime, game audio and gameplay still need verification.
+Use a licensed account only through the official launcher.
 Track [launcher progress](https://github.com/brianmayclone/anyos/issues/13)
 and [GLFW window setup](https://github.com/brianmayclone/anyos/issues/18).
 
@@ -16,7 +19,8 @@ as /Downloads/Minecraft.deb on the anyOS volume, or substitute its actual
 anyOS path. Run these commands in the anyOS terminal.
 
 ~~~sh
-lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libgl1-mesa-dri libglx-mesa0
+lxe apt install -y base-files libc-bin coreutils dash bash default-jre libgtk-3-0 libnspr4 libnss3 libxss1 libxtst6 libx11-xcb1 libgbm1 libasound2 wget libcurl4 fontconfig fonts-dejavu-core ca-certificates libopengl0 libgl1-mesa-dri libglx-mesa0
+lxe apt install -y libegl1 libsecret-1-0 hostname libvulkan1 mesa-vulkan-drivers
 lxe pkg install /Downloads/Minecraft.deb
 lxe run --user /usr/bin/java -version
 lxe gui --user /usr/bin/minecraft-launcher
@@ -25,6 +29,9 @@ lxe gui --user /usr/bin/minecraft-launcher
 The package's desktop entry appears as **Minecraft Launcher** directly in
 Applications. The updater uses a private Linux home. Keep the network
 connected and allow space for the launcher's own runtime and game files.
+If you installed an earlier set of prerequisites, run
+`lxe apt install -y libopengl0`. The updated launcher needs Debian's
+`libOpenGL.so.0` in addition to the GLX implementation.
 
 ## Runtime details
 
@@ -40,6 +47,11 @@ connected and allow space for the launcher's own runtime and game files.
   certificate list. An existing bundle remains untouched. When
   /etc/ca-certificates.conf exists, only explicitly selected entries are
   included and exclusions win. Keep TLS certificate verification enabled.
+* LXEGUI keeps the local X11 display available when an updater closes
+  its first window and the next client starts in the same launch.
+  GTK and Chromium use multiple X11 connections. They share atom names,
+  route window properties and translate coordinates across connections.
+  BIG-REQUESTS accepts extended X11 frames up to 2 MiB.
 * GLFW uses the available GLX driver. Check the renderer reported by the
   Java probe before attributing results to hardware. The separate GLFW
   Vulkan availability check only detects a loader with an ICD. Use
@@ -51,7 +63,9 @@ The Java GLFW test created a core context, cleared two frames to different
 colors and verified both pixels with GL readback. The standard VGA guest
 reported OpenGL 4.5 on llvmpipe. On a shared NVIDIA render node the same
 command automatically selected VirGL and reported OpenGL 4.1. Both runs
-used Mesa 22.3.6. GLFW found no Vulkan ICD in that Linux installation.
+used Mesa 22.3.6. After installing `libvulkan1` and `mesa-vulkan-drivers`,
+GLFW detected a Vulkan loader and ICD on both opens. This check also
+succeeds on a software Vulkan implementation.
 These tests cover the JVM graphics path. Actual Minecraft frame rates
 and native NVIDIA initialization on physical hardware remain unverified.
 
@@ -67,6 +81,10 @@ python3 tests/compat/minecraft.py --output /tmp/lxe-java
 The test installs Debian dependencies and runs signal, interface and Java
 checks. The Java source exercises native threads, direct buffers and JNI.
 The graphics check requests an OpenGL 3.3 core context, reads back two
-colors and swaps buffers. Adding --launcher-deb /path/to/Minecraft.deb
-enables online updater observation and a screenshot. Sign-in remains
-manual. Keep launcher binaries, game files, logs and account data private.
+colors and swaps buffers. It closes the display, initializes GLFW again
+and repeats the test in a second window. Adding
+`--launcher-deb /path/to/Minecraft.deb` checks the online update, handoff
+to the downloaded client and startup log before taking a screenshot.
+Use `--host-gpu` with a supported render node to test the shared EGL path.
+Sign-in remains manual. Keep launcher binaries, game files, logs and
+account data private.

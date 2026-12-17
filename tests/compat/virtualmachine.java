@@ -27,8 +27,13 @@ class VirtualMachineTest {
         System.out.println("LXE_JAVA_OK");
         if (args.length > 0) {
             System.load("/opt/libgraphics.so");
-            int status = graphics();
-            if (status != 0) throw new AssertionError("GLFW error " + status);
+            // Terminate the first display and reconnect, like a splash
+            // screen handing off to an independently initialized client.
+            for (int pass = 1; pass <= 2; ++pass) {
+                if (pass == 2) Thread.sleep(250);
+                int status = graphics();
+                if (status != 0) throw new AssertionError("GLFW pass " + pass + " error " + status);
+            }
             System.out.println("LXE_JAVA_GL_OK");
         }
     }

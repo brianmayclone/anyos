@@ -21,6 +21,16 @@ anyOS driver. Chrome blocked WebGL on llvmpipe. With `lxe chrome --virgl`
 it passed a WebGL 2 shader and pixel readback test on a shared RTX 5090.
 The Chrome tests use local pages only. Linux sandbox support is incomplete.
 
+### Desktop applications
+
+Use the [App Store](../app-store.md) or install Debian packages with
+`lxe apt install -y <package>`. Visible desktop entries appear directly in
+[Finder](cli.md#desktop-applications-in-finder). Check the tested workflows
+for [Audacity](cli.md#audacity), [Blender](cli.md#blender),
+[LibreOffice](cli.md#libreoffice), [Google Chrome](cli.md#starting-an-installed-google-chrome),
+[Java and Minecraft Launcher](minecraft.md) and
+[ChatGPT and Claude](vendor-desktops.md).
+
 ### Desktop scaling
 
 `lxe gui` exposes the primary display in physical X11 pixels. Setup dimensions

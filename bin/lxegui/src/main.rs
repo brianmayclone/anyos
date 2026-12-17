@@ -36,7 +36,8 @@ struct Client {
 
 fn accept(listener: &Socket, client: &mut Client) -> Result<Socket, &'static str> {
     let start = sys::uptime_ms();
-    while sys::uptime_ms().wrapping_sub(start) < 30_000 {
+    // Java and browser-based apps may initialize their runtime before XOpenDisplay.
+    while sys::uptime_ms().wrapping_sub(start) < 120_000 {
         if let Some(socket) = listener.accept_local() {
             return Ok(socket);
         }
