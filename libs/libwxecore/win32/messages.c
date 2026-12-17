@@ -1,20 +1,47 @@
 // SPDX-License-Identifier: MIT
 // Application-posted messages stay in process. WXE's single-reader
 // surface queue is drained only by its owner. No user pointer crosses
-// the kernel boundary when another PE32 thread posts a message.
-#include "runtime.h"
+// the kernel boundary when another thread posts a message.
+#include "dispatcher.h"
 
 enum { THREADS = 128, WINDOWS = 128, LIMIT = 512 };
 typedef struct {
+    uintptr_t h;
+    u32 msg;
+    uintptr_t w, l;
+    u32 ticks;
+    int x, y;
+#ifdef _M_X64
+    u32 reserved;
+#endif
+} WinMessage;
+_Static_assert(sizeof(WinMessage) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MSG ABI");
+typedef struct {
+    u32 tid, category, seen;
+    WinMessage data;
+} Message;
+static u32 threads[THREADS], count, lock, reserved;
+static Message queue[LIMIT];
+#ifdef _M_IX86
+typedef struct {
     u32 h, tid;
 } Owner;
-typedef struct {
-    u32 tid, category, seen, words[7];
-} Message;
 static Owner owners[WINDOWS];
-static u32 threads[THREADS], count, lock;
-static Message queue[LIMIT];
 static u32 me(void) { return DWORD(teb() + 0x24); }
+#else
+DISPATCH_IMPORT u32 WxeWindowOwner(uintptr_t);
+DISPATCH_IMPORT int WxeTryMessage(uint64_t *);
+DISPATCH_IMPORT void WxePostQuit(int);
+DISPATCH_IMPORT u32 GetCurrentThreadId(void);
+DISPATCH_IMPORT u32 GetCurrentProcessId(void);
+DISPATCH_IMPORT u32 FlsAlloc(void (*)(void *));
+DISPATCH_IMPORT int FlsSetValue(u32, void *);
+static u32 me(void) { return GetCurrentThreadId(); }
+// PE32 cleans up at thread exit in its bootstrap. Win64 uses the same
+// FLS destructor path as its COM apartments.
+static u32 slot = UINT32_MAX;
+static void release_queue(void *);
+#endif
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
         Sleep(0);
@@ -36,11 +63,22 @@ static int ensure_queue(void) {
         if (!threads[i])
             free_slot = i;
     }
+#ifndef _M_IX86
+    if (free_slot >= 0) {
+        if (slot == UINT32_MAX)
+            slot = FlsAlloc(release_queue);
+        if (slot == UINT32_MAX || !FlsSetValue(slot, (void *)(uintptr_t)tid)) {
+            leave();
+            return fail(8);
+        }
+    }
+#endif
     if (free_slot >= 0)
         threads[free_slot] = tid;
     leave();
     return free_slot >= 0 ? 1 : fail(8);
 }
+#ifdef _M_IX86
 int bind_window(u32 h) {
     if (!ensure_queue())
         return 0;
@@ -54,13 +92,15 @@ int bind_window(u32 h) {
     leave();
     return fail(8);
 }
-static void discard(u32 tid, u32 h) {
+#endif
+static void discard(u32 tid, uintptr_t h) {
     u32 keep = 0;
     for (u32 i = 0; i < count; i++)
-        if (queue[i].tid != tid || (h && queue[i].words[0] != h))
+        if (queue[i].tid != tid || (h && queue[i].data.h != h))
             queue[keep++] = queue[i];
     count = keep;
 }
+#ifdef _M_IX86
 void unbind_window(u32 h) {
     enter();
     for (unsigned i = 0; i < WINDOWS; i++)
@@ -75,15 +115,21 @@ void release_queue(void) {
     for (unsigned i = 0; i < WINDOWS; i++)
         if (owners[i].tid == tid)
             owners[i] = (Owner){0};
+#else
+static void release_queue(void *token) {
+    u32 tid = (u32)(uintptr_t)token;
+    enter();
+#endif
     for (unsigned i = 0; i < THREADS; i++)
         if (threads[i] == tid)
             threads[i] = 0;
     discard(tid, 0);
     leave();
 }
-u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(u32 h, u32 *pid) {
+u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *pid) {
     if (!h)
         return fail(1400);
+#ifdef _M_IX86
     enter();
     u32 tid = 0;
     for (unsigned i = 0; i < WINDOWS; i++)
@@ -92,13 +138,20 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(u32 h, u32 *pid) {
             break;
         }
     leave();
+#else
+    u32 tid = WxeWindowOwner(h);
+#endif
     if (!tid)
         return fail(1400);
     if (pid)
+#ifdef _M_IX86
         *pid = DWORD(teb() + 0x20);
+#else
+        *pid = GetCurrentProcessId();
+#endif
     return tid;
 }
-static int enqueue(u32 tid, u32 h, u32 msg, u32 w, u32 l, u32 category) {
+static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 category) {
     u32 ticks = GetTickCount();
     enter();
     unsigned i = 0;
@@ -108,44 +161,60 @@ static int enqueue(u32 tid, u32 h, u32 msg, u32 w, u32 l, u32 category) {
         leave();
         return fail(1444);
     }
-    if (count == LIMIT) {
+    if (count + reserved == LIMIT) {
         leave();
         return fail(1816);
     }
-    queue[count++] = (Message){tid, category, 0, {h, msg, w, l, ticks, 0, 0}};
+    queue[count++] = (Message){.tid = tid, .category = category,
+                               .data = {.h = h, .msg = msg, .w = w, .l = l, .ticks = ticks}};
     leave();
     return 1;
 }
-int WIN(PostMessageW, 16) PostMessageW(u32 h, u32 msg, u32 w, u32 l) {
-    if (!h && !ensure_queue())
+int WIN(PostMessageW, 16) PostMessageW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
+    if (!ensure_queue())
         return 0;
     u32 tid = h ? GetWindowThreadProcessId(h, NULL) : me();
     return tid && enqueue(tid, h, msg, w, l, 0x108);
 }
-int WIN(PostMessageA, 16) PostMessageA(u32 h, u32 msg, u32 w, u32 l) { return PostMessageW(h, msg, w, l); }
-int WIN(PostThreadMessageW, 16) PostThreadMessageW(u32 tid, u32 msg, u32 w, u32 l) {
+int WIN(PostMessageA, 16) PostMessageA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) { return PostMessageW(h, msg, w, l); }
+int WIN(PostThreadMessageW, 16) PostThreadMessageW(u32 tid, u32 msg, uintptr_t w, uintptr_t l) {
     return enqueue(tid, 0, msg, w, l, 0x108);
 }
-int WIN(PostThreadMessageA, 16) PostThreadMessageA(u32 tid, u32 msg, u32 w, u32 l) {
+int WIN(PostThreadMessageA, 16) PostThreadMessageA(u32 tid, u32 msg, uintptr_t w, uintptr_t l) {
     return PostThreadMessageW(tid, msg, w, l);
 }
 void WIN(PostQuitMessage, 4) PostQuitMessage(int code) {
-    if (ensure_queue())
-        enqueue(me(), 0, 0x12, code, 0, 0x108);
+    if (ensure_queue() && enqueue(me(), 0, 0x12, code, 0, 0x108)) {
+#ifndef _M_IX86
+        WxePostQuit(code); // Preserve native surface shutdown.
+#endif
+    }
 }
 
 // Stage one native event. Peek without removal and filtered waits must
 // preserve the event until it matches an actual dequeue.
 static void poll_native(void) {
     enter();
-    int full = count == LIMIT;
+    if (count + reserved == LIMIT) {
+        leave();
+        return;
+    }
+    // Reserve capacity across the native dequeue. A simultaneous post
+    // must not displace a key or button event already removed from anyUI.
+    ++reserved;
     leave();
-    if (full)
-        return;
     uint64_t event[6];
+#ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
-    if (status < 0 || status == 2)
+#else
+    int status = WxeTryMessage(event);
+#endif
+    enter();
+    --reserved;
+    if (status < 0 || status == 2) {
+        leave();
         return;
+    }
     u32 msg = event[1];
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
@@ -153,9 +222,12 @@ static void poll_native(void) {
                    : msg == 0x200                 ? 2
                    : msg > 0x200 && msg <= 0x20e  ? 4
                                                   : 0x108;
-    enqueue(me(), event[0], msg, event[2], event[3], category);
+    queue[count++] = (Message){.tid = me(), .category = category,
+                               .data = {.h = event[0], .msg = msg, .w = event[2], .l = event[3],
+                                        .ticks = GetTickCount()}};
+    leave();
 }
-static int find(u32 *out, u32 h, u32 low, u32 high, u32 flags, u32 mask, int waiting) {
+static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask, int waiting) {
     u32 tid = me();
     enter();
     for (u32 i = 0; i < count; i++) {
@@ -169,16 +241,15 @@ static int find(u32 *out, u32 h, u32 low, u32 high, u32 flags, u32 mask, int wai
             leave();
             return 1;
         }
-        if (m->words[1] != 0x12) {
-            if (h && m->words[0] != (h == UINT32_MAX ? 0 : h))
+        if (m->data.msg != 0x12) {
+            if (h && m->data.h != (h == UINTPTR_MAX ? 0 : h))
                 continue;
-            if ((low || high) && (m->words[1] < low || m->words[1] > high))
+            if ((low || high) && (m->data.msg < low || m->data.msg > high))
                 continue;
             if (mask && !(m->category & mask))
                 continue;
         }
-        for (unsigned j = 0; j < 7; j++)
-            out[j] = m->words[j];
+        *out = m->data;
         m->seen = 1;
         if (flags & 1) {
             --count;
@@ -191,7 +262,7 @@ static int find(u32 *out, u32 h, u32 low, u32 high, u32 flags, u32 mask, int wai
     leave();
     return 0;
 }
-int WIN(PeekMessageW, 20) PeekMessageW(u32 *out, u32 h, u32 low, u32 high, u32 flags) {
+int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     if (!out)
         return fail(87);
     if (!ensure_queue())
@@ -201,11 +272,11 @@ int WIN(PeekMessageW, 20) PeekMessageW(u32 *out, u32 h, u32 low, u32 high, u32 f
     poll_native();
     return find(out, h, low, high, flags, flags >> 16, 0);
 }
-int WIN(PeekMessageA, 20) PeekMessageA(u32 *out, u32 h, u32 low, u32 high, u32 flags) {
+int WIN(PeekMessageA, 20) PeekMessageA(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     return PeekMessageW(out, h, low, high, flags);
 }
-int WIN(GetMessageW, 16) GetMessageW(u32 *out, u32 h, u32 low, u32 high) {
-    if (!out || (h && h != UINT32_MAX && GetWindowThreadProcessId(h, NULL) != me())) {
+int WIN(GetMessageW, 16) GetMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high) {
+    if (!out || (h && h != UINTPTR_MAX && GetWindowThreadProcessId(h, NULL) != me())) {
         SetLastError(!out ? 87 : 1400);
         return -1;
     }
@@ -213,16 +284,16 @@ int WIN(GetMessageW, 16) GetMessageW(u32 *out, u32 h, u32 low, u32 high) {
         return -1;
     while (!PeekMessageW(out, h, low, high, 1))
         Sleep(1);
-    return out[1] != 0x12;
+    return out->msg != 0x12;
 }
-extern u32 __stdcall WaitForMultipleObjectsEx(u32, const u32 *, int, u32, int);
+extern u32 __stdcall WaitForMultipleObjectsEx(u32, const uintptr_t *, int, u32, int);
 u32 WIN(MsgWaitForMultipleObjectsEx, 20)
-    MsgWaitForMultipleObjectsEx(u32 n, const u32 *handles, u32 ms, u32 mask, u32 flags) {
+    MsgWaitForMultipleObjectsEx(u32 n, const uintptr_t *handles, u32 ms, u32 mask, u32 flags) {
     if (n >= 64 || (n && !handles) || (flags & ~7u)) {
         fail(87);
         return UINT32_MAX;
     }
-    if (n && (flags & 1)) {
+    if ((n && (flags & 1)) || (flags & 2)) {
         fail(50);
         return UINT32_MAX;
     }
@@ -246,6 +317,6 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
     }
 }
 u32 WIN(MsgWaitForMultipleObjects, 20)
-    MsgWaitForMultipleObjects(u32 n, const u32 *handles, int all, u32 ms, u32 mask) {
+    MsgWaitForMultipleObjects(u32 n, const uintptr_t *handles, int all, u32 ms, u32 mask) {
     return MsgWaitForMultipleObjectsEx(n, handles, ms, mask, !!all);
 }

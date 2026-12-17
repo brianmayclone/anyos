@@ -31,3 +31,35 @@ EXPORT u32 WaitForSingleObjectEx(DispatchHandle h, u32 ms, int alertable) {
     }
     return WaitForSingleObject(h, ms);
 }
+
+// Wait-any consumes just the first signaled object, in array order.
+// Atomic wait-all across different object types needs kernel support.
+EXPORT u32 WaitForMultipleObjectsEx(u32 count, const DispatchHandle *handles,
+                                    int all, u32 ms, int alertable) {
+    if (!count || count > 64 || !handles) {
+        SetLastError(87);
+        return UINT32_MAX;
+    }
+    if (alertable || (all && count > 1)) {
+        SetLastError(50);
+        return UINT32_MAX;
+    }
+    if (count == 1)
+        return WaitForSingleObject(handles[0], ms);
+    u32 start = GetTickCount();
+    for (;;) {
+        for (u32 i = 0; i < count; ++i) {
+            u32 status = WaitForSingleObject(handles[i], 0);
+            if (status == 0 || status == 0x80)
+                return status + i;
+            if (status != 258)
+                return status;
+        }
+        if (ms != UINT32_MAX && GetTickCount() - start >= ms)
+            return 258;
+        Sleep(1);
+    }
+}
+EXPORT u32 WaitForMultipleObjects(u32 count, const DispatchHandle *handles, int all, u32 ms) {
+    return WaitForMultipleObjectsEx(count, handles, all, ms, 0);
+}

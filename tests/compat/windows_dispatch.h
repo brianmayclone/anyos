@@ -82,3 +82,67 @@ static void test_dispatch(void) {
         GetLastError() != 6)
         ExitProcess(176);
 }
+
+typedef struct {
+    uintptr_t h;
+    unsigned message;
+    uintptr_t w, l;
+    unsigned time;
+    int x, y;
+    unsigned reserved;
+} ProbeMessage;
+IMPORT unsigned GetCurrentThreadId(void);
+IMPORT unsigned GetCurrentProcessId(void);
+IMPORT unsigned GetWindowThreadProcessId(uintptr_t, unsigned *);
+IMPORT uint16_t RegisterClassExW(const void *);
+IMPORT uintptr_t CreateWindowExW(unsigned, uintptr_t, const Unit *, unsigned, int, int,
+                                 int, int, uintptr_t, uintptr_t, uintptr_t, void *);
+IMPORT int DestroyWindow(uintptr_t);
+IMPORT int PostThreadMessageW(unsigned, unsigned, uintptr_t, uintptr_t);
+IMPORT int PostMessageW(uintptr_t, unsigned, uintptr_t, uintptr_t);
+IMPORT int PeekMessageW(ProbeMessage *, uintptr_t, unsigned, unsigned, unsigned);
+IMPORT int GetMessageW(ProbeMessage *, uintptr_t, unsigned, unsigned);
+IMPORT uintptr_t DispatchMessageW(const ProbeMessage *);
+IMPORT unsigned MsgWaitForMultipleObjectsEx(unsigned, const uintptr_t *, unsigned, unsigned, unsigned);
+IMPORT unsigned MsgWaitForMultipleObjects(unsigned, const uintptr_t *, int, unsigned, unsigned);
+
+static uintptr_t window_proc(uintptr_t h, unsigned message, uintptr_t w, uintptr_t l) {
+    (void)h;
+    return message == 0x401 ? w + l : message == 0x81;
+}
+static unsigned message_worker(void *arg) {
+    return !PostThreadMessageW(*(unsigned *)arg, 0x402, test_key, test_overlapped);
+}
+static void test_messages(void) {
+    static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0, 0, 0, 0, 0, 0, (uintptr_t)L"WXE64Queue", 0};
+    uint16_t atom = RegisterClassExW(wc);
+    uintptr_t hwnd = CreateWindowExW(0, atom, L"worker", 0, 0, 0, 0, 0, UINTPTR_MAX - 2, 0, 0, NULL);
+    unsigned pid, self = GetCurrentThreadId();
+    if (!atom || !hwnd || GetWindowThreadProcessId(hwnd, &pid) != self || pid != GetCurrentProcessId() ||
+        !PostMessageW(hwnd, 0x401, test_key, 7) || MsgWaitForMultipleObjects(0, NULL, 0, 0, 1) != 258 ||
+        MsgWaitForMultipleObjectsEx(0, NULL, 0, 8, 0))
+        ExitProcess(192);
+    ProbeMessage msg;
+    if (!PeekMessageW(&msg, hwnd, 0, 0, 0) || msg.message != 0x401 || msg.w != test_key ||
+        MsgWaitForMultipleObjectsEx(0, NULL, 0, 8, 0) != 258 ||
+        MsgWaitForMultipleObjectsEx(0, NULL, 0, 8, 4) ||
+        GetMessageW(&msg, hwnd, 0, 0) != 1 || DispatchMessageW(&msg) != test_key + 7 ||
+        PeekMessageW(&msg, hwnd, 0, 0, 1) || !DestroyWindow(hwnd) ||
+        GetWindowThreadProcessId(hwnd, NULL) || GetLastError() != 1400)
+        ExitProcess(193);
+    uintptr_t handles[2] = {CreateEventExW(NULL, NULL, 0, 0x100002),
+                            CreateEventExW(NULL, NULL, 2, 0x100002)};
+    if (!handles[0] || !handles[1] || MsgWaitForMultipleObjects(2, handles, 0, 20, 8) != 1 ||
+        MsgWaitForMultipleObjects(2, handles, 0, 2, 8) != 258 ||
+        MsgWaitForMultipleObjectsEx(2, handles, 0, 8, 1) != UINT32_MAX || GetLastError() != 50 ||
+        MsgWaitForMultipleObjectsEx(64, handles, 0, 8, 0) != UINT32_MAX || GetLastError() != 87)
+        ExitProcess(194);
+    unsigned id, code;
+    uintptr_t thread = CreateThread(NULL, 0, message_worker, &self, 0, &id);
+    if (!thread || MsgWaitForMultipleObjects(2, handles, 0, 5000, 8) != 2 ||
+        !PeekMessageW(&msg, UINTPTR_MAX, 0x402, 0x402, 1) ||
+        msg.h || msg.w != test_key || msg.l != test_overlapped ||
+        WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) || code ||
+        !CloseHandle(thread) || !CloseHandle(handles[0]) || !CloseHandle(handles[1]))
+        ExitProcess(195);
+}

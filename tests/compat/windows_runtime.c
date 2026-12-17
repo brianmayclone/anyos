@@ -132,6 +132,7 @@ static void test_apartments(void) {
 void test_runtime(void) {
     test_apartments();
     test_dispatch();
+    test_messages();
     test_process();
     test_shell_paths();
     int inventory = test_inventory();

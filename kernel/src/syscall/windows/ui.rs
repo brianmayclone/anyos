@@ -842,6 +842,19 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, REGISTER_CLIPBOARD_FORMAT_W | CLIPBOARD_FORMAT_NAME_W) {
         return formats::dispatch(nr, regs);
     }
+    if nr == WINDOW_OWNER {
+        let handle = regs.r10;
+        if s.host != 0 && !s.close_sent && s.quit.is_none() && handle == s.shm as u64 {
+            return s.owner as u64;
+        }
+        // Helper HWNDs are local to the current address space.
+        let Some(index) = handle.checked_sub(HELPER_BASE) else { return 0 };
+        let table = WXE_PROCESSES.lock();
+        return table.iter().find(|p| p.pd == pd)
+            .and_then(|p| p.helper_windows.get(index as usize))
+            .and_then(|window| *window)
+            .map_or(0, |window| window.owner as u64);
+    }
     if nr == TRY_MESSAGE {
         if s.host == 0 || s.owner != scheduler::current_tid() || s.quit.is_some() {
             return 2;

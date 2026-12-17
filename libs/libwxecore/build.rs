@@ -69,9 +69,9 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetSystemInfo MultiByteToWideChar GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateEventW SetEvent ResetEvent WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "GetModuleHandleExA GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateEventW SetEvent ResetEvent WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
-        ("user32", "GetDC GetClientRect RegisterWindowMessageW"),
+        ("user32", "GetDC GetClientRect RegisterWindowMessageW WxeWindowOwner WxeTryMessage WxePostQuit"),
         ("ntdll", "RtlGetVersion"),
         ("ole32", "CoCreateGuid"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
@@ -118,6 +118,7 @@ fn build_graphics() {
         "dispatcher",
         "process",
         "completion",
+        "messages",
         "timer",
         "slist",
         "gdi",
@@ -134,7 +135,7 @@ fn build_graphics() {
         "msi",
     ] {
         let file = match source {
-            "completion" | "timer" => format!("win32/{source}.c"),
+            "completion" | "timer" | "messages" => format!("win32/{source}.c"),
             _ => format!("{source}.c"),
         };
         let obj = format!("{source}.obj");
