@@ -1,0 +1,141 @@
+//! Native HTTP worker for both PE ABIs. The only input is the request
+//! pipe. No network request is made until the complete record is checked.
+use alloc::{format, string::String, vec, vec::Vec};
+use anyos_std::fs;
+use libhttps::{exchange_with_timeouts, Result, Timeouts};
+#[path = "http_response.rs"]
+mod response;
+
+fn read(mut out: &mut [u8]) -> Result<()> {
+    while !out.is_empty() {
+        let n = fs::read(0, out) as usize;
+        if n == 0 || n > out.len() {
+            return Err("Request pipe");
+        }
+        out = &mut out[n..];
+    }
+    Ok(())
+}
+fn send(mut data: &[u8]) -> Result<()> {
+    while !data.is_empty() {
+        let n = fs::write(1, data) as usize;
+        if n == 0 || n > data.len() {
+            return Err("Response pipe");
+        }
+        data = &data[n..];
+    }
+    Ok(())
+}
+fn string(len: u32, max: u32) -> Result<String> {
+    if len > max {
+        return Err("Invalid request");
+    }
+    let mut bytes = vec![0; len as usize];
+    read(&mut bytes)?;
+    String::from_utf8(bytes).map_err(|_| "Invalid request")
+}
+
+fn request(started: &mut bool) -> Result<()> {
+    let mut words = [0; 12];
+    for word in &mut words {
+        let mut value = [0; 4];
+        read(&mut value)?;
+        *word = u32::from_le_bytes(value);
+    }
+    let [magic, host_len, port, secure, method_len, path_len, header_len, body_len, resolve, connect, send_ms, receive] =
+        words;
+    if magic != 0x31504857 || port == 0 || port > 65535 || secure > 1 || body_len > 16 * 1024 * 1024
+    {
+        return Err("Invalid request");
+    }
+    let host = string(host_len, 253)?;
+    let method = string(method_len, 32)?;
+    let path = string(path_len, 16384)?;
+    let headers = string(header_len, 65536)?;
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        || method.is_empty()
+        || !method.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+        || method.eq_ignore_ascii_case("CONNECT")
+        || !path.starts_with('/')
+        || path.bytes().any(|b| b <= 32 || b == 127)
+    {
+        return Err("Invalid request");
+    }
+    let mut wire =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n");
+    for line in headers.split_terminator("\r\n") {
+        let (key, value) = line.split_once(':').ok_or("Invalid request")?;
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+            || value.bytes().any(|b| (b < 32 && b != 9) || b == 127)
+            || [
+                "host",
+                "content-length",
+                "transfer-encoding",
+                "connection",
+                "proxy-authorization",
+                "upgrade",
+                "expect",
+            ]
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(key))
+        {
+            return Err("Invalid request");
+        }
+        wire.push_str(line);
+        wire.push_str("\r\n");
+    }
+    if body_len > 0 || matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
+        wire.push_str(&format!("Content-Length: {body_len}\r\n"));
+    }
+    wire.push_str("\r\n");
+    let mut wire: Vec<_> = wire.into_bytes();
+    let n = wire.len();
+    wire.resize(n + body_len as usize, 0);
+    read(&mut wire[n..])?;
+    exchange_with_timeouts(
+        &host,
+        port as u16,
+        secure != 0,
+        &wire,
+        Timeouts {
+            resolve,
+            connect,
+            send: send_ms,
+            receive,
+        },
+        |recv| {
+            response::forward(
+                recv,
+                method.eq_ignore_ascii_case("HEAD"),
+                &mut send,
+                started,
+            )
+        },
+    )
+}
+pub(super) fn run() {
+    let mut started = false;
+    if let Err(error) = request(&mut started) {
+        let code: u32 = if started {
+            u32::MAX
+        } else {
+            match error {
+                "DNS lookup failed" => 12007,
+                "Timeout" => 12002,
+                "Cannot connect to server" => 12029,
+                "TLS handshake or authenticated write failed"
+                | "Invalid system clock"
+                | "TLS needs clock and entropy" => 12175,
+                "Invalid request" => 87,
+                _ => 12152,
+            }
+        };
+        let _ = send(&code.to_le_bytes());
+    }
+}

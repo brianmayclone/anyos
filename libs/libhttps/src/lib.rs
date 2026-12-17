@@ -9,6 +9,16 @@ use alloc::{format, vec};
 use zeroize::Zeroizing;
 pub type Result<T> = core::result::Result<T, &'static str>;
 
+/// Budgets in milliseconds. DNS is a blocking native operation, so a
+/// resolver overrun can only be reported when the lookup returns.
+#[derive(Clone, Copy)]
+pub struct Timeouts {
+    pub resolve: u32,
+    pub connect: u32,
+    pub send: u32,
+    pub receive: u32,
+}
+
 type Handle = *mut u64;
 extern "C" {
     fn https_tls_size() -> usize;
@@ -30,32 +40,38 @@ extern "C" {
 mod native {
     use crate::Result;
     use anyos_std::{net, process, sys};
-    pub struct Socket(u32, u32);
+    pub struct Socket(u32, u32, super::Timeouts);
     impl Drop for Socket {
         fn drop(&mut self) {
             net::tcp_close(self.0);
         }
     }
     impl Socket {
-        pub fn connect(host: &str, port: u16) -> Result<Self> {
+        pub fn connect(host: &str, port: u16, timeouts: super::Timeouts) -> Result<Self> {
+            let start = sys::uptime_ms();
             let mut ip = [127, 0, 0, 1];
-            if host != "127.0.0.1" && net::dns(host, &mut ip) != 0 {
+            if let Ok(addr) = host.parse::<core::net::Ipv4Addr>() {
+                ip = addr.octets();
+            } else if net::dns(host, &mut ip) != 0 {
                 return Err("DNS lookup failed");
             }
-            let fd = net::tcp_connect(&ip, port, 10000);
+            if sys::uptime_ms().wrapping_sub(start) >= timeouts.resolve {
+                return Err("Timeout");
+            }
+            let fd = net::tcp_connect(&ip, port, timeouts.connect);
             if fd == u32::MAX {
                 return Err("Cannot connect to server");
             }
-            Ok(Self(fd, sys::uptime_ms()))
+            Ok(Self(fd, sys::uptime_ms(), timeouts))
         }
         pub fn write(&mut self, data: &[u8]) -> i32 {
-            if sys::uptime_ms().wrapping_sub(self.1) > 180000 {
+            if sys::uptime_ms().wrapping_sub(self.1) > self.2.send {
                 return -1;
             }
             net::tcp_send(self.0, &data[..data.len().min(8192)]) as i32
         }
         pub fn read(&mut self, out: &mut [u8]) -> i32 {
-            while sys::uptime_ms().wrapping_sub(self.1) < 180000 {
+            while sys::uptime_ms().wrapping_sub(self.1) < self.2.receive {
                 let n = net::tcp_recv(self.0, out);
                 if n != u32::MAX {
                     return n as i32;
@@ -123,10 +139,13 @@ mod native {
     };
     pub struct Socket(TcpStream);
     impl Socket {
-        pub fn connect(host: &str, port: u16) -> Result<Self> {
+        pub fn connect(host: &str, port: u16, timeouts: super::Timeouts) -> Result<Self> {
             let stream = TcpStream::connect((host, port)).map_err(|_| "connect")?;
             stream
-                .set_read_timeout(Some(Duration::from_secs(10)))
+                .set_read_timeout(Some(Duration::from_millis(timeouts.receive as u64)))
+                .map_err(|_| "timeout")?;
+            stream
+                .set_write_timeout(Some(Duration::from_millis(timeouts.send as u64)))
                 .map_err(|_| "timeout")?;
             Ok(Self(stream))
         }
@@ -175,10 +194,37 @@ pub fn exchange<T>(
     req: &[u8],
     consume: impl FnOnce(&mut dyn FnMut(&mut [u8]) -> i32) -> Result<T>,
 ) -> Result<T> {
+    exchange_with_timeouts(
+        host,
+        port,
+        secure,
+        req,
+        Timeouts {
+            resolve: u32::MAX,
+            connect: 10000,
+            send: 180000,
+            receive: if cfg!(feature = "host") {
+                10000
+            } else {
+                180000
+            },
+        },
+        consume,
+    )
+}
+
+pub fn exchange_with_timeouts<T>(
+    host: &str,
+    port: u16,
+    secure: bool,
+    req: &[u8],
+    timeouts: Timeouts,
+    consume: impl FnOnce(&mut dyn FnMut(&mut [u8]) -> i32) -> Result<T>,
+) -> Result<T> {
     if host.is_empty() || host.len() > 253 || host.bytes().any(|b| b <= 32 || b >= 127) {
         return Err("Invalid server name");
     }
-    let mut socket = Socket::connect(host, port)?;
+    let mut socket = Socket::connect(host, port, timeouts)?;
     let name = format!("{host}\0");
     let mut state = Zeroizing::new(vec![
         0u64;

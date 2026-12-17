@@ -6,6 +6,22 @@ const WSAEFAULT: u64 = 10014;
 const WSAEAFNOSUPPORT: u64 = 10047;
 const WSAHOST_NOT_FOUND: u64 = 11001;
 
+/// HTTP and TLS are implemented in WXE user space. No URL, request
+/// headers or body data are passed via command-line arguments.
+pub(super) fn start_http(input: u32, output: u32) -> u64 {
+    if ![syscall::SYS_TCP_CONNECT, syscall::SYS_NET_DNS, syscall::SYS_PIPE2, syscall::SYS_SPAWN]
+        .iter()
+        .all(|&service| syscall::syscall_capability_allowed(service))
+    {
+        return 0;
+    }
+    let Some(files) = crate::task::scheduler::InheritedFiles::pipe_pair(input, output) else {
+        return 0;
+    };
+    crate::task::loader::load_with_files("/System/bin/wxe", "wxe", "--http-pipe", files)
+        .unwrap_or(0) as u64
+}
+
 pub(super) fn lookup(name: u64, family: u64, result: u64) -> u64 {
     let service = match family {
         2 => syscall::SYS_NET_DNS,

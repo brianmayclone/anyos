@@ -3,6 +3,8 @@
 extern crate alloc;
 
 pub mod config;
+#[cfg(not(feature = "host"))]
+mod http;
 
 #[cfg(not(feature = "host"))]
 pub mod bootstrap;

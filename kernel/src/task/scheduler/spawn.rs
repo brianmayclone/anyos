@@ -433,6 +433,26 @@ fn incref_fd_table(table: &FdTable) {
 pub(crate) struct InheritedFiles(Option<alloc::boxed::Box<FdTable>>);
 
 impl InheritedFiles {
+    /// Map only the two explicitly supplied anonymous pipe ends for a
+    /// native request worker. No unrelated inheritable files cross over.
+    pub(crate) fn pipe_pair(input: u32, output: u32) -> Option<Self> {
+        let mut files = alloc::boxed::Box::new(FdTable::new());
+        super::with_current_fd_table(|source| {
+            let reader = *source.get(input)?;
+            let writer = *source.get(output)?;
+            let FdKind::PipeRead { pipe_id: a } = reader.kind else { return None };
+            let FdKind::PipeWrite { pipe_id: b } = writer.kind else { return None };
+            if a == b || reader.flags.nonblock || writer.flags.nonblock {
+                return None;
+            }
+            files.entries[0] = reader;
+            files.entries[1] = writer;
+            Some(())
+        })??;
+        incref_fd_table(&files);
+        Some(Self(Some(files)))
+    }
+
     pub(crate) fn capture(streams: [u32; 3]) -> Option<Self> {
         let mut files = alloc::boxed::Box::new(FdTable::new());
         super::with_current_fd_table(|source| {

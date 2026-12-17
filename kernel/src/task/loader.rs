@@ -902,6 +902,18 @@ pub fn load_and_run_with_args_stdio(
         args,
         crate::task::abi::AbiPersonality::AnyOs,
         stdio,
+        None,
+    )
+}
+
+pub(crate) fn load_with_files(
+    path: &str,
+    name: &str,
+    args: &str,
+    files: crate::task::scheduler::InheritedFiles,
+) -> Result<u32, &'static str> {
+    load_and_run_with_args_abi_stdio(
+        path, name, args, crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, Some(files),
     )
 }
 
@@ -947,6 +959,7 @@ fn load_and_run_with_args_abi_stdio(
     args: &str,
     abi: crate::task::abi::AbiPersonality,
     stdio: SpawnStdio,
+    files: Option<crate::task::scheduler::InheritedFiles>,
 ) -> Result<u32, &'static str> {
     if abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
         return linux::load_and_run_with_args_stdio(path, name, args, stdio);
@@ -1309,6 +1322,9 @@ fn load_and_run_with_args_abi_stdio(
     // Stdio must be visible before the first userspace instruction. Shells
     // probe fd 0/1/2 during startup and cache TTY/termios behavior.
     apply_spawn_stdio(tid, stdio);
+    if let Some(files) = files {
+        files.install(tid);
+    }
 
     // All setup complete (CR3, pending data, args, CWD, caps). Now make the thread runnable.
     crate::task::scheduler::wake_thread(tid);
