@@ -8,11 +8,13 @@
 #define WxeSpawnChild(app, args, wide, fds) wxe_call(0x29f, U(app), U(args), wide, U(fds))
 #define WxePollChild(tid, code, detach) wxe_call(0x2a0, tid, U(code), detach, 0)
 #else
-DISPATCH_IMPORT u32 WxeSpawnChild(const void *, const void *, int, const u32 *);
+DISPATCH_IMPORT u32 WxeSpawnChild(const void *, const void *, int, const void *);
 DISPATCH_IMPORT u32 WxePollChild(u32, u32 *, u32);
 DISPATCH_IMPORT const uint8_t *RtlGetCurrentPeb(void);
 #endif
 DISPATCH_IMPORT u32 __stdcall GetCurrentProcessId(void);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT u32 __stdcall ExpandEnvironmentStringsW(const u16 *, u16 *, u32);
 
 typedef struct {
     u32 size;
@@ -85,6 +87,8 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
 static u32 unit(const void *p, unsigned pos, int wide) {
     return wide ? ((const u16 *)p)[pos] : ((const uint8_t *)p)[pos];
 }
+static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
+                  Result *out, int wide);
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
     if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
@@ -93,7 +97,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     }
     // WXE starts console children without allocating a new console and
     // uses NORMAL_PRIORITY_CLASS. STARTF_USESTDHANDLES selects a remap.
-    if (pa || ta || (flags & ~0x08000020u) || env || cwd || (startup->flags & ~0x100u) ||
+    if (pa || ta || (flags & ~0x08000020u) || env || (startup->flags & ~0x100u) ||
         (startup->flags && !inherit)) {
         SetLastError(50);
         return 0;
@@ -155,6 +159,10 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             streams[i] = (u32)value;
         }
     }
+    return launch(app, tail, cwd, inherit ? streams : NULL, out, wide);
+}
+static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
+                  Result *out, int wide) {
     enter();
     unsigned slot = 0;
     while (slot < COUNT && children[slot].open)
@@ -167,7 +175,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     Child *child = children + slot;
     child->open = 4; // Reserve the slot while the native loader is running.
     leave();
-    u32 tid = WxeSpawnChild(app, tail, wide, inherit ? streams : NULL);
+    uint64_t options[2] = {(uintptr_t)streams, (uintptr_t)cwd};
+    u32 tid = WxeSpawnChild(app, tail, wide | (cwd ? 2 : 0), cwd ? (const void *)options : streams);
     enter();
     if (!tid) {
         child->open = 0;
@@ -189,6 +198,87 @@ int WIN(CreateProcessA, 40) CreateProcessA(const char *app, char *line, void *pa
                                            u32 flags, void *env, const char *cwd, Startup *si, Result *out) {
     return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 0);
 }
+
+typedef struct {
+    u32 size, mask;
+    uintptr_t owner;
+    const void *verb, *file, *parameters, *directory;
+    int show;
+    uintptr_t instance, id_list, class_name, class_key;
+    u32 hot_key;
+    uintptr_t icon, process;
+} ShellInfo;
+_Static_assert(sizeof(ShellInfo) == (sizeof(void *) == 4 ? 60 : 112), "SHELLEXECUTEINFO");
+
+static int shell_equal(const void *p, unsigned pos, int wide, const char *literal) {
+    while (*literal) {
+        u32 ch = unit(p, pos++, wide);
+        if (ch >= 'A' && ch <= 'Z')
+            ch += 'a' - 'A';
+        if (ch != (unsigned char)*literal++)
+            return 0;
+    }
+    return !unit(p, pos, wide);
+}
+static int shell_error(ShellInfo *info, u32 error, u32 legacy) {
+    info->instance = legacy;
+    SetLastError(error);
+    return 0;
+}
+static int execute(ShellInfo *info, int wide) {
+    if (!info || info->size != sizeof *info) {
+        SetLastError(87);
+        return 0;
+    }
+    info->process = 0;
+    // Direct executable launches are synchronous up to process creation.
+    // No implicit association, elevation, class activation or URL handler.
+    enum { KEEP_PROCESS = 0x40, NO_ASYNC = 0x100, EXPAND_ENV = 0x200, NO_UI = 0x400, UNICODE_INFO = 0x4000,
+           NO_CONSOLE = 0x8000, ASYNC_OK = 0x100000 };
+    if (info->mask & ~(KEEP_PROCESS | NO_ASYNC | NO_UI | UNICODE_INFO | NO_CONSOLE | ASYNC_OK |
+                       (wide ? EXPAND_ENV : 0)))
+        return shell_error(info, 50, 31);
+    if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open"))
+        return shell_error(info, 1155, 31);
+    if (!info->file || !unit(info->file, 0, wide))
+        return shell_error(info, 2, 2);
+    const void *file = info->file, *dir = info->directory;
+    u16 file_buf[512], dir_buf[512];
+    if (info->mask & EXPAND_ENV) {
+        u32 length = ExpandEnvironmentStringsW(file, file_buf, 512);
+        if (!length || length > 512)
+            return shell_error(info, 206, 3);
+        file = file_buf;
+        if (dir) {
+            length = ExpandEnvironmentStringsW(dir, dir_buf, 512);
+            if (!length || length > 512)
+                return shell_error(info, 206, 3);
+            dir = dir_buf;
+        }
+    }
+    unsigned n = 0;
+    while (n < 4096 && unit(file, n, wide))
+        n++;
+    if (n == 4096)
+        return shell_error(info, 206, 3);
+    if (n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
+        return shell_error(info, 1155, 31);
+    Result child;
+    if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
+                NULL, &child, wide)) {
+        u32 err = GetLastError();
+        return shell_error(info, err, err == 2 ? 2 : 8);
+    }
+    close_child(child.thread);
+    if (info->mask & KEEP_PROCESS)
+        info->process = child.process;
+    else
+        close_child(child.process);
+    info->instance = 33;
+    return 1;
+}
+int WIN(ShellExecuteExW, 4) ShellExecuteExW(ShellInfo *info) { return execute(info, 1); }
+int WIN(ShellExecuteExA, 4) ShellExecuteExA(ShellInfo *info) { return execute(info, 0); }
 
 static u32 poll(uintptr_t h, u32 *code) {
     enter();

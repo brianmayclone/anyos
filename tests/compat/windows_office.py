@@ -17,8 +17,23 @@ from run import check
 HASHES = {
     "odt": "28bc762075c758b5ef841fe94487565168deeed59f78ded5d5dfdfb08a9e827a",
     "setup.exe": "daea2a1c2beef16e88dded58916b9c4d816ff247e76ee5ebb41c3810fee16be1",
+    "dvd": "904975153a6b622162103b4793b1de0d1cc4ec9507e783e6b6025e7658be7b20",
+    "setup32": "0d3430a02a560459ad5c0d02fe0872d4f794b6247537da4274f3c13f48c764e9",
     "setup64": "2ec4b58e3dc672cab15f7222e3098594db305562ec50e1385c73faaf439858b1",
+    "v32": "ac9a7979451678f35f0ac04a29fa78aca189fa4a9d2dee615bafae930153cf5b",
+    "v64": "1077e6a67ca29ca7b38e888480bbca9c4835240cc2bbd881a4e8d8cc97042d54",
+    "i320": "f6fec1d4df65055bca7bb36b0743eefa6cefb1b98878b21888a7cf4a0def097d",
     "i640": "0299bac30e3d9e959339e8e847842cdd073f4a7eccecc2d9599844601655c490",
+}
+RETAIL_LAUNCH = "setup.exe /autorun"
+RETAIL_FILES = {
+    "Setup.exe": "dvd",
+    "Office/Setup32.exe": "setup32",
+    "Office/Setup64.exe": "setup64",
+    "Office/Data/v32.cab": "v32",
+    "Office/Data/v64.cab": "v64",
+    "Office/Data/16.0.17928.20148/i320.cab": "i320",
+    "Office/Data/16.0.17928.20148/i640.cab": "i640",
 }
 CONFIG = """<Configuration>
   <Add OfficeClientEdition="64" Channel="Current">
@@ -38,6 +53,17 @@ def verify(path, kind):
           f"unexpected {kind} SHA-256, see docs/wxe/office.md")
 
 
+def stage_retail(source, profile):
+    # Preserve the relative layout used by the root launcher. Only copy
+    # the bootstrap files listed here, never a full mounted volume.
+    for relative, kind in RETAIL_FILES.items():
+        target = profile / relative
+        check(target.resolve() == target and not target.exists(), "unexpected retail destination")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / relative, target)
+        verify(target, kind)
+
+
 def stage(args, work):
     build = args.build.resolve()
     root = work / "root"
@@ -51,7 +77,7 @@ def stage(args, work):
         check(folder.resolve() == folder, "unexpected link in private sysroot")
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "odt.xml").write_text(CONFIG)
-    commands = ["odt.exe", "setup.exe /configure odt.xml"]
+    commands = []
     with (args.output / "stage.log").open("w") as log:
         def run(*cmd):
             subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -65,10 +91,15 @@ def stage(args, work):
             run("bash", probe, office / "xml.exe")
             commands.insert(0, "xml.exe")
 
-        shutil.copyfile(args.odt, office / "odt.exe")
-        verify(office / "odt.exe", "odt")
-        run("cabextract", "-F", "setup.exe", "-d", office, office / "odt.exe")
-        verify(office / "setup.exe", "setup.exe")
+        if args.odt:
+            shutil.copyfile(args.odt, office / "odt.exe")
+            verify(office / "odt.exe", "odt")
+            run("cabextract", "-F", "setup.exe", "-d", office, office / "odt.exe")
+            verify(office / "setup.exe", "setup.exe")
+            commands.extend(["odt.exe", "setup.exe /configure odt.xml"])
+        if args.retail_root:
+            stage_retail(args.retail_root, profile)
+            commands.append(RETAIL_LAUNCH)
         if args.setup64:
             shutil.copyfile(args.setup64, office / "setup64.exe")
             verify(office / "setup64.exe", "setup64")
@@ -114,23 +145,48 @@ def process_result(output, timed_out):
     return result, not timed_out and status == 0 and not failure
 
 
+def retail_child(output):
+    child = re.search(rb"(?i)wxe spawn: '[^'\r\n]*/office/setup(32|64)\.exe' -> T(\d+) ", output)
+    if child is None:
+        return None
+    return child[1], rb"lxe exit: tid=" + child[2] + rb" parent=\d+ code=(\d+) "
+
+
 def diagnose(guest, target):
-    guest.enter("wxe run odt/" + target)
+    guest.enter("wxe run " + (target if target == RETAIL_LAUNCH else "odt/" + target))
     timed_out = False
+    begin = guest.offset
+    deadline = time.monotonic() + 60
     try:
         output = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), 60)
+        if target == RETAIL_LAUNCH:
+            # ShellExecuteEx can release the child and return immediately.
+            # A zero exit from the DVD launcher alone proves no installation.
+            child = retail_child(output)
+            if child and not re.search(child[1], output):
+                output += guest.wait(child[1], max(0, deadline - time.monotonic()))
     except TimeoutError:
         # A modal prompt or worker wait must not prevent testing the
         # remaining executables. Never send input to a possible EULA.
         timed_out = True
         guest.screenshot("timeout")
         with guest.log.open("rb") as log:
-            log.seek(guest.offset)
+            log.seek(begin)
             output = log.read()
     time.sleep(.65)
     outcome = process_result(output, timed_out)
     if outcome is not None:
         result, success = outcome
+        if target == RETAIL_LAUNCH:
+            child = retail_child(output)
+            if not child:
+                result += "  no retail child observed"
+                success = False
+            else:
+                bits, pattern = child
+                status = re.search(pattern, output)
+                result += f"  Setup{bits.decode()}.exe exit {int(status[1]) if status else 'unknown'}"
+                success = success and status is not None and int(status[1]) == 0
         print(f"{target}  {result}", flush=True)
         return success
     check(re.search(rb"code=[1-9]\d* $", output), f"{target} missing PE result or launcher failure")
@@ -143,7 +199,8 @@ def diagnose(guest, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--odt", type=Path, required=True, help="Microsoft ODT 16.0.20527.20150")
+    parser.add_argument("--odt", type=Path, help="Microsoft ODT 16.0.20527.20150")
+    parser.add_argument("--retail-root", type=Path, help="Root of mounted en-US retail 16.0.17928.20148 media")
     parser.add_argument("--setup64", type=Path, help="Office/Setup64.exe from 16.0.17928.20148")
     parser.add_argument("--i640", type=Path, help="Office/Data/16.0.17928.20148/i640.cab")
     parser.add_argument("--crypto-probe", action="store_true",
@@ -155,6 +212,8 @@ def main():
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     args = parser.parse_args()
+    if not (args.odt or args.retail_root):
+        parser.error("provide --odt or --retail-root")
     args.output = args.output.resolve()
     check(not args.output.is_relative_to((args.build / "sysroot").resolve()),
           "keep the diagnostic output outside the distribution sysroot")
@@ -165,7 +224,7 @@ def main():
         # Click-to-Run child running or files in the virtual registry.
         results = []
         for target in commands:
-            folder = args.output / Path(target.split()[0]).stem
+            folder = args.output / ("retail" if target == RETAIL_LAUNCH else Path(target.split()[0]).stem)
             folder.mkdir(mode=0o700)
             run_args = argparse.Namespace(**vars(args))
             run_args.output = folder

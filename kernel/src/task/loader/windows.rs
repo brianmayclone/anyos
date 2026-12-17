@@ -144,7 +144,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -154,6 +154,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     args: &str,
     stdio: super::SpawnStdio,
     inherited: Option<crate::task::scheduler::InheritedFiles>,
+    working_directory: Option<&str>,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -250,7 +251,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
         scheduler::current_thread_abi(),
         AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386
     );
-    let cwd = if !inherited_cwd.is_empty() && (windows_parent || on_c_drive(inherited_cwd)) {
+    let cwd = if let Some(dir) = working_directory {
+        dir
+    } else if !inherited_cwd.is_empty() && (windows_parent || on_c_drive(inherited_cwd)) {
         inherited_cwd
     } else {
         path.rsplit_once('/')

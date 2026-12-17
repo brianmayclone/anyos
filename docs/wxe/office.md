@@ -1,6 +1,6 @@
 # Microsoft Office on WXE
 
-**Office installation remains blocked.** All three original i386 bootstrap
+**Office installation remains blocked.** The original i386 bootstrap
 programs now run code in [WXE compatibility mode](pe32.md). Selecting
 `OfficeClientEdition="64"` in the configuration changes the requested
 application architecture. The installer itself still needs Win32 support.
@@ -16,6 +16,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Progressed past URLMON and the CRT worker imports. The last run logged `abort` and returned 3 |
+| Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. The independent child exited with 3 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
@@ -36,6 +37,15 @@ identified a null string read at RVA `0xb2a5` following a request for
 now resolves to `C:\Users`. Both runtimes also support retrying a failed
 [InitOnceExecuteOnce callback #130](https://github.com/brianmayclone/anyos/issues/130)
 and publishing its result after success.
+
+[ShellExecuteEx #138](https://github.com/brianmayclone/anyos/issues/138)
+uses the native WXE child loader. Both Windows ABIs can open a local
+executable by path, optionally keep its process handle and specify a
+working directory without changing the parent. The Unicode version
+can expand environment variables in the file and directory names. The
+guest probes exercise quoted arguments, mixed-case `open`, child exit
+status and handle ownership. File associations, elevation, alternate
+verbs, window show hints and URI launch are outside this subset.
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. The setup probe
@@ -109,8 +119,20 @@ python3 tests/compat/windows_office.py \
   --output build/office-check
 ```
 
-For the optional retail checks, add one or both of the following options
-using files from Microsoft 365 `O365ProPlusRetail.img` (en-US).
+To test the original disc launcher, point the runner at a mounted
+Microsoft 365 `O365ProPlusRetail.img` (en-US, 16.0.17928.20148).
+This probe runs offline with only the root executable, two setup
+executables, two version cabinets and two installer cabinets. It
+matches the child process ID in the serial log to its own exit code.
+
+```sh
+python3 tests/compat/windows_office.py \
+  --retail-root /path/to/mounted/media \
+  --output build/office-retail-check
+```
+
+For the individual retail component probes, either command also accepts
+the following options.
 
 ```text
 --setup64 /path/to/Office/Setup64.exe

@@ -42,7 +42,10 @@ IMPORT int CreateProcessW(const Unit *, Unit *, void *, void *, int, unsigned, v
 IMPORT unsigned GetPriorityClass(uintptr_t);
 IMPORT int GetExitCodeProcess(uintptr_t, unsigned *);
 
+#include "windows_shell.h"
+
 static void test_children(void) {
+    if (!test_shell_launch()) ExitProcess(233);
     // This is the same PE32 pipe child used by the i386 regression.
     static Unit line[] = L"\"/system/bin/i386.exe\" p";
     union { uintptr_t handles[13]; unsigned words[26]; } startup;

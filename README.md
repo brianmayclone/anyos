@@ -134,8 +134,11 @@ linker. Valve’s original [Steam updater](https://github.com/brianmayclone/anyo
 now opens an X11 window. The offline test displayed the full error
 message and its OK button. In an online guest, the updater fetched
 Valve’s HTTPS manifest, downloaded all 504,927 KB, extracted 13,352
-files and installed the update. The new build verified its files and
-started fetching the 64-bit runtime. Sign-in and gameplay remain untested.
+files and installed the update. The second update also completed. The
+client started `steamsysinfo`, `steamwebhelper.sh` and the Steam runtime
+checks. [Mount namespaces](https://github.com/brianmayclone/anyos/issues/140)
+and [graphics context creation](https://github.com/brianmayclone/anyos/issues/137)
+are under test. Sign-in and gameplay remain unverified.
 
 [![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)
 
@@ -167,7 +170,9 @@ build reports its version. [Windows desktop support is in progress](https://gith
 [Microsoft Office installation on WXE](docs/wxe/office.md) is blocked.
 The deployment and retail installers start Windows worker threads through
 [WXE on x86-64](docs/wxe/pe32.md). The retail bootstrap opened its first
-352 × 216 window. The original 64-bit integration helper launches
+352 × 216 window. The retail disc launcher now starts `Setup32.exe`
+through WXE. The launcher returned 0 and its child exited with 3.
+The original 64-bit integration helper launches
 the Click-to-Run client as a separate process. The client
 exits with a C++ exception. Guest tests cover HTTP over loopback, pipes,
 timers and registry data across both Windows architectures. Word and

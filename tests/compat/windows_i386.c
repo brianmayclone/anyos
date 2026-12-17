@@ -7,6 +7,7 @@ typedef uint32_t u32;
 API void Sleep(u32);
 API u32 GetCurrentThreadId(void);
 API u32 GetCurrentProcessId(void);
+API u32 GetCurrentDirectoryW(u32, uint16_t *);
 API int ProcessIdToSessionId(u32, u32 *);
 API void SetLastError(u32);
 API u32 GetLastError(void);
@@ -262,6 +263,7 @@ API int CreateProcessW(const uint16_t *, uint16_t *, void *, void *, int, u32, v
 API u32 WaitForSingleObject(u32, u32);
 API int GetExitCodeProcess(u32, u32 *);
 API int CloseHandle(u32);
+#include "windows_shell.h"
 API int GetThreadTimes(u32, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
 API int GetProcessTimes(u32, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
 API int MultiByteToWideChar(u32, u32, const char *, int, uint16_t *, int);
@@ -1510,6 +1512,16 @@ int mainCRTStartup(void) {
                        ? 43
                        : 45;
         }
+        if (av[1][0] == 's') {
+            uint16_t path[256];
+            const uint16_t *expected = L"C:\\Windows";
+            if (GetCurrentDirectoryW(256, path) != 10 || av[1][1] != ' ' || av[1][2] != 'x' || av[1][3])
+                return 47;
+            for (unsigned i = 0; i <= 10; i++)
+                if (path[i] != expected[i])
+                    return 48;
+            return 46;
+        }
         if (av[1][0] == 'c')
             return 42;
         if (av[1][0] == 'v')
@@ -1550,6 +1562,8 @@ int mainCRTStartup(void) {
     if (!GetThreadTimes(~1u, &created, &ended, &kernel, &user) || !created || ended ||
         !GetProcessTimes(~0u, &parent, &ended, &kernel, &user) || parent != created)
         return 19;
+    if (!test_shell_launch())
+        return 159;
     u32 si[17], pi[4], status = 0;
     for (unsigned i = 0; i < 17; i++)
         si[i] = 0;

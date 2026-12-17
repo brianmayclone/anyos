@@ -1,10 +1,27 @@
 """Offline diagnostic output checks. No vendor binaries needed."""
+import contextlib
+import io
 import unittest
+from unittest.mock import Mock
 
-from windows_office import process_result
+from windows_office import RETAIL_LAUNCH, diagnose, process_result
 
 
 class InstallerResult(unittest.TestCase):
+    def test_detached_retail_child(self):
+        guest = Mock(offset=0, done=b"code=0 ")
+        first = (b"wxe spawn: '/Users/Default/Office/Setup64.exe' -> T127 (pe32)\n"
+                 b"wxe run: process 99 exited with 0\n"
+                 b"lxe exit: tid=1270 parent=0 code=0 waiter=0\n")
+        for code in (0, 3):
+            guest.wait.side_effect = [first, f"lxe exit: tid=127 parent=0 code={code} waiter=0\n".encode()]
+            with contextlib.redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(diagnose(guest, RETAIL_LAUNCH), code == 0)
+            self.assertIn(f"Setup64.exe exit {code}", log.getvalue())
+        guest.wait.side_effect = [b"wxe run: process 99 exited with 0\n"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(diagnose(guest, RETAIL_LAUNCH))
+
     def test_worker_exception_precedes_other_lookups(self):
         result, ok = process_result(
             b"WXE32: unresolved IsDialogMessageW\n"
