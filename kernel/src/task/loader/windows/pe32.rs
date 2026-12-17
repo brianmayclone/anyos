@@ -147,6 +147,7 @@ fn link(
                 | "imm32.dll"
                 | "secur32.dll"
                 | "winhttp.dll"
+                | "iphlpapi.dll"
                 | "normaliz.dll"
                 | "ws2_32.dll"
                 | "user32.dll"

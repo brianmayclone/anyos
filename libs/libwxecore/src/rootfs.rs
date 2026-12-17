@@ -35,6 +35,7 @@ msi.dll
 normaliz.dll
 version.dll
 winhttp.dll
+iphlpapi.dll
 api-ms-win-core-file-l1-1-0.dll
 api-ms-win-core-processthreads-l1-1-0.dll
 api-ms-win-core-memory-l1-1-0.dll
@@ -451,6 +452,8 @@ kernel32.dll!GetPriorityClass=forward:wxegdi.dll!GetPriorityClass
 kernel32.dll!GetExitCodeProcess=forward:wxegdi.dll!GetExitCodeProcess
 kernel32.dll!WxePipe=win32:pipe:create
 kernel32.dll!WxeHttpStart=win32:http:start
+kernel32.dll!WxeNetworkInfo=win32:net:info
+iphlpapi.dll!GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
 winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser=forward:wxegdi.dll!WinHttpGetIEProxyConfigForCurrentUser
 kernel32.dll!GlobalFree=forward:wxegdi.dll!GlobalFree
 winhttp.dll!WinHttpCloseHandle=forward:wxegdi.dll!WinHttpCloseHandle
@@ -1083,6 +1086,7 @@ const BASE_DLLS: &[&str] = &[
     "normaliz.dll",
     "version.dll",
     "winhttp.dll",
+    "iphlpapi.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

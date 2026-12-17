@@ -794,7 +794,17 @@ static int pipe_test(void) {
         return 0;
     return 1;
 }
+API u32 GetAdaptersInfo(void *, u32 *);
 static int winsock_test(void) {
+    u32 record[161], size = 0;
+    record[0] = record[160] = 0x12345678;
+    if (GetAdaptersInfo(0, &size) != 111 || size != 640 || GetAdaptersInfo(record, 0) != 87)
+        return 0;
+    size--;
+    if (GetAdaptersInfo(record, &size) != 111 || size != 640 || record[0] != 0x12345678 ||
+        GetAdaptersInfo(record, &size) || record[0] || !record[2] || record[100] != 6 ||
+        !record[103] || !record[108] || record[160] != 0x12345678)
+        return 0;
     u32 data[101], policy = 4, flags = 0;
     data[100] = 0x12345678;
     if (!SetDefaultDllDirectories(0x1000) || !SetProcessMitigationPolicy(10, &policy, 4) ||
