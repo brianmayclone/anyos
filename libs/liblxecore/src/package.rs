@@ -347,6 +347,51 @@ pub(crate) fn resolve_install_plan(
             return None;
         }
     }
+    // Minimal roots lack Debian's Essential packages and the recommended
+    // helper packages that supply GTK loaders and the Mesa GLX vendor.
+    let uses = |name| plan_contains(&plan, name) || is_installed(config, name, rootfs);
+    let mut support = Vec::new();
+    if uses("libx11-6") {
+        support.extend([
+            "base-files",
+            "libc-bin",
+            "coreutils",
+            "dash",
+            "bash",
+            "fontconfig",
+            "fonts-dejavu-core",
+        ]);
+    }
+    let gtk2 = uses("libgtk2.0-0");
+    if gtk2 || uses("libgtk-3-0") || uses("libgtk-4-1") {
+        support.extend([
+            "libgdk-pixbuf2.0-bin",
+            "shared-mime-info",
+            "librsvg2-common",
+            "libglib2.0-bin",
+            "adwaita-icon-theme",
+        ]);
+    }
+    if gtk2 {
+        support.push("gtk2-engines-pixbuf");
+    }
+    if uses("libgl1") || uses("libglx0") {
+        support.extend(["libgl1-mesa-dri", "libglx-mesa0"]);
+    }
+    for pkg in support {
+        if !resolve_package_plan_inner(
+            config,
+            &lookup,
+            pkg,
+            rootfs,
+            0,
+            &mut pending,
+            &mut plan,
+            progress,
+        ) {
+            return None;
+        }
+    }
     println!("Building dependency tree... Done");
     println!("Reading state information... Done");
     Some(plan)
@@ -1592,6 +1637,13 @@ pub(crate) fn install_deb(
             progress.finish();
             return false;
         }
+        if info.package == "ca-certificates"
+            && !crate::rootfs::certificates::bootstrap(rootfs, &manifest)
+        {
+            progress.finish();
+            println!("lxe apt: could not generate Debian CA bundle");
+            return false;
+        }
         mark_installed(config, info, rootfs, files, &manifest);
         progress.package_done(files);
         if progress.verbose() {
@@ -2268,7 +2320,7 @@ fn valid_manifest_relative_path(rel: &str) -> bool {
             .all(|component| !component.is_empty() && component != "." && component != "..")
 }
 
-fn installed_package_path(config: &LxeConfig, pkg: &str, rootfs: &str) -> String {
+pub(crate) fn installed_package_path(config: &LxeConfig, pkg: &str, rootfs: &str) -> String {
     let mut package_key = String::new();
     push_cache_safe(&mut package_key, pkg);
     alloc::format!("{}/{}", installed_db_dir(config, rootfs), package_key)

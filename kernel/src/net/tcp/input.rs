@@ -80,7 +80,11 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                 if seg.flags & SYN != 0 && seg.flags & ACK == 0 {
                     let listener_idx = table.iter().position(|slot| {
                         if let Some(tcb) = slot {
-                            tcb.state == TcpState::Listen && tcb.local_port == seg.dst_port
+                            tcb.state == TcpState::Listen
+                                && tcb.local_port == seg.dst_port
+                                && tcb.listen_addr.is_none_or(|ip| {
+                                    ip == crate::net::types::IpAddr::V4(seg.dst_ip)
+                                })
                         } else {
                             false
                         }
@@ -630,7 +634,11 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
                 if seg.flags & SYN != 0 && seg.flags & ACK == 0 {
                     let listener_idx = table.iter().position(|slot| {
                         if let Some(tcb) = slot {
-                            tcb.state == TcpState::Listen && tcb.local_port == seg.dst_port
+                            tcb.state == TcpState::Listen
+                                && tcb.local_port == seg.dst_port
+                                && tcb
+                                    .listen_addr
+                                    .is_none_or(|ip| ip == crate::net::types::IpAddr::V6(dst_ip6))
                         } else {
                             false
                         }
@@ -638,7 +646,9 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
 
                     if let Some(lid) = listener_idx {
                         let cfg = crate::net::config();
-                        let local_ip6 = if dst_ip6.is_link_local() {
+                        let local_ip6 = if dst_ip6.is_loopback() {
+                            dst_ip6
+                        } else if dst_ip6.is_link_local() {
                             cfg.ipv6_link_local
                         } else {
                             cfg.ipv6_addr

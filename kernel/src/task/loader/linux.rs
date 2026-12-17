@@ -812,6 +812,7 @@ pub fn exec_current_linux_process(
     drop(argv);
     drop(load_path);
     crate::task::env::rekey_env(old_pd.0, new_pd.0);
+    crate::syscall::linux::exec_semaphores(old_pd, new_pd);
 
     // A context switch saves the hardware CR3 back into thread.context.
     // Publish the new page table with interrupts off until it is active,

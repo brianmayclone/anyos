@@ -1,0 +1,128 @@
+//! Linux System V segments share the native zeroed pages and fork bookkeeping.
+//! Keys and permissions are private to the Linux user. Never expose a native
+//! compositor region through shmat, or a Linux segment via native SHM IDs.
+use super::*;
+
+pub(super) struct Segment {
+    pub(super) removed: bool,
+    uid: u32,
+    mode: u32,
+    key: u32,
+    bytes: usize,
+}
+
+impl Segment {
+    pub(super) fn can_map(&self, uid: u32, read_only: bool) -> bool {
+        self.uid == uid && self.mode & 0o400 != 0 && (read_only || self.mode & 0o200 != 0)
+    }
+}
+
+pub(crate) fn get(uid: u32, key: u32, bytes: usize, flags: u32) -> Result<u32, i32> {
+    const LIMIT: usize = 64 * 1024 * 1024;
+    let lookup = |regions: &[SharedRegion]| -> Result<Option<u32>, i32> {
+        let mut total = 0;
+        let mut count = 0;
+        for r in regions {
+            let Some(s) = &r.sysv else { continue };
+            if key != 0 && !s.removed && s.key == key && s.uid == uid {
+                if flags & 0o3000 == 0o3000 {
+                    return Err(17);
+                } // EEXIST
+                if bytes > s.bytes {
+                    return Err(22);
+                }
+                if flags & 0o600 & !s.mode != 0 {
+                    return Err(13);
+                }
+                return Ok(Some(r.id));
+            }
+            total += r.size;
+            count += 1;
+        }
+        if key != 0 && flags & 0o1000 == 0 {
+            return Err(2);
+        }
+        if bytes == 0 || bytes > LIMIT {
+            return Err(22);
+        }
+        if count >= 256 || bytes > LIMIT.saturating_sub(total) {
+            return Err(28);
+        }
+        Ok(None)
+    };
+    if let Some(id) = lookup(&SHARED_REGIONS.lock())? {
+        return Ok(id);
+    }
+    let pages = bytes.div_ceil(FRAME_SIZE);
+    let backing = Arc::new(RegionPages(allocate_zeroed(pages).ok_or(12)?));
+    let mut regions = SHARED_REGIONS.lock();
+    // Two processes may have concurrently requested IPC_CREAT.
+    if let Some(id) = lookup(&regions)? {
+        return Ok(id);
+    }
+    let mut next = NEXT_REGION_ID.lock();
+    let id = *next;
+    *next += 1;
+    regions.push(SharedRegion {
+        id,
+        physical_frames: backing,
+        size: pages * FRAME_SIZE,
+        owner_pd: None,
+        owner_tid: 0,
+        sysv: Some(Segment {
+            uid,
+            key,
+            mode: flags & 0o777,
+            bytes,
+            removed: false,
+        }),
+        mappings: Vec::new(),
+    });
+    Ok(id)
+}
+
+pub(crate) fn attach(uid: u32, id: u32, read_only: bool) -> Result<u64, i32> {
+    {
+        let regions = SHARED_REGIONS.lock();
+        let seg = regions
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.sysv.as_ref())
+            .ok_or(22)?;
+        if !seg.can_map(uid, read_only) {
+            return Err(13);
+        }
+    }
+    let addr = map_region(id, None, Some((uid, read_only)));
+    if addr == 0 {
+        Err(12)
+    } else {
+        Ok(addr)
+    }
+}
+
+pub(crate) fn detach(addr: u64) -> bool {
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+        return false;
+    };
+    let id = SHARED_REGIONS
+        .lock()
+        .iter()
+        .find(|r| r.sysv.is_some() && r.mappings.iter().any(|m| m.pd == pd && m.vaddr == addr))
+        .map(|r| r.id);
+    id.is_some_and(|id| unmap(id, Some((addr, u64::MAX))))
+}
+
+pub(crate) fn remove(uid: u32, id: u32) -> Result<(), i32> {
+    let mut regions = SHARED_REGIONS.lock();
+    let idx = regions.iter().position(|r| r.id == id).ok_or(22)?;
+    let seg = regions[idx].sysv.as_mut().ok_or(22)?;
+    if seg.uid != uid {
+        return Err(1);
+    }
+    seg.removed = true;
+    let dead = take_unused(&mut regions, idx);
+    drop(regions);
+    drop(dead);
+    Ok(())
+}

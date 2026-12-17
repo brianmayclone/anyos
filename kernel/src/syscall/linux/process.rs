@@ -1327,13 +1327,13 @@ pub(super) fn linux_rt_sigprocmask(how: u64, set: u64, oldset: u64, sigsetsize: 
 
 pub(super) fn linux_gettimeofday(tv_ptr: u64, tz_ptr: u64) -> u64 {
     if tv_ptr != 0 {
-        let sec = linux_now_seconds();
+        let ms = crate::time::wall_clock_unix_ms();
         if !handlers::helpers::is_user_range_accessible(tv_ptr, 16) {
             return linux_err(EFAULT);
         }
         unsafe {
-            write_u64(tv_ptr, 0, sec);
-            write_u64(tv_ptr, 8, 0);
+            write_u64(tv_ptr, 0, ms / 1000);
+            write_u64(tv_ptr, 8, (ms % 1000) * 1000);
         }
     }
     if tz_ptr != 0 {
@@ -1372,7 +1372,10 @@ pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64) -> u64 {
         return linux_err(EFAULT);
     }
     let (sec, nsec) = match clock_id {
-        CLOCK_REALTIME | CLOCK_REALTIME_COARSE => (linux_now_seconds(), 0),
+        CLOCK_REALTIME | CLOCK_REALTIME_COARSE => {
+            let ms = crate::time::wall_clock_unix_ms();
+            (ms / 1000, (ms % 1000) * 1_000_000)
+        }
         // CLOCK_PROCESS_CPUTIME_ID / CLOCK_THREAD_CPUTIME_ID
         2 | 3 => {
             let ticks = crate::task::scheduler::linux_cpu_ticks(clock_id == 3);

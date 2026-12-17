@@ -11,8 +11,10 @@ lxe status
 lxe setup
 lxe init
 lxe repair
+lxe apps
+lxe gui <program> [args...]
 lxe run [--user] <linux-elf64> [args...]
-lxe gui [--user] [--indirect] <absolute-linux-path> [args...]
+lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]
 lxe gui [--user] --virgl <absolute-linux-path> [args...]
 lxe gimp [--setup | --version | /absolute/path/to/image]
 lxe blender [--setup | --version | --background | --virgl] [Blender arguments]
@@ -41,6 +43,69 @@ Prints the current configuration:
 password. Use `lxe init` for interactive password configuration.
 New Linux bases take their initial DNS server from the active anyOS
 interface when available. Setup preserves an existing `/etc/resolv.conf`.
+
+### Desktop applications in Finder
+
+Install a Debian desktop package by name. These examples use the same
+dependency resolver and desktop integration.
+
+```sh
+lxe apt install -y audacity
+lxe apt install -y blender
+```
+
+Open **Applications** in Finder and double-click **Audacity** or **Blender**.
+The first launch uses the usual anyOS permission dialog. LXE runs the
+application through the unprivileged user helper. You can rename the bundle
+or move it into a folder you create. The bundle records the desktop file ID
+and looks up the current command on every launch.
+
+- LXE imports earlier installations at daemon startup. Run `lxe apps` to
+  restore missing bundles. It looks for existing entries in Applications
+  and its subfolders and leaves native apps and custom names alone.
+- `lxe gui audacity /opt/tone.wav` resolves a command inside the Linux base
+  and runs it as the Linux user. Absolute paths still support `--user`.
+- Both `lxe apt install` and `lxe pkg install` inspect system entries in
+  `/usr/share/applications`. Only visible `Type=Application` entries with
+  an installed executable qualify. The launcher skips hidden entries,
+  terminal commands and desktop-specific helpers, and imports available
+  PNG and SVG icons. It uses the primary action, without a document.
+- The launcher parses the argument list directly. Arguments containing
+  embedded whitespace, shell syntax and unsupported field codes are skipped
+  with their entry. A package without a usable desktop file can still be
+  started from the terminal.
+- The LXE package manager resolves Debian dependencies, adds runtime tools
+  for X11, GTK and Mesa, and builds the installed toolkit caches. It does
+  not run arbitrary Debian maintainer scripts. Some packages need additional
+  configuration. A visible icon establishes that the package is installed.
+  Consult the Store for the tested functionality of each app.
+
+### Audacity
+
+The x86-64 Debian Bookworm package uses the same desktop path as other
+applications. The first launch scans plug-ins and opens the welcome dialog.
+The main editor can open, play, cut and export PCM WAV audio. The plug-in
+helper can fault during teardown even when the editor runs and exits cleanly.
+[Issue #11](https://github.com/brianmayclone/anyos/issues/11) tracks the
+remaining work.
+
+The optional [ALSA plug-in](../../bin/lxe/linux/alsa/pcm.c) uses the normal
+Linux ALSA default playback device. Install `libasound2-dev` on a Linux
+x86-64 build host before configuring CMake. The driver accepts stereo
+16-bit PCM at 48 kHz. ALSA converts other rates and formats. Playback
+requires audio permission and an active anyOS audio driver. AC’97 and
+Intel HDA expose queued frames from the DMA cursor. The guest test covers
+AC’97 playback. Microphone capture and independent mixing of concurrent
+applications remain open.
+
+Run the [guest test](../../tests/compat/audacity.py) with a new output directory.
+It downloads the distribution packages to a disposable image and checks the
+waveform export and recorded output. The host needs Python, a C compiler
+with static libc, QEMU, OVMF and KVM access.
+
+```sh
+python3 tests/compat/audacity.py --output build/lxe-audacity
+```
 
 ### GIMP
 

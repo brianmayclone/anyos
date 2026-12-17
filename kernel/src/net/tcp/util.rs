@@ -40,6 +40,18 @@ pub(crate) fn alloc_ephemeral_port() -> u16 {
     p
 }
 
+/// A Linux socket's last descriptor (including fork/dup) owns its lifetime.
+/// Its accepting or connecting pthread can exit while another still uses it.
+pub(crate) fn own_by_descriptor(id: u32) {
+    let mut connections = TCP_CONNECTIONS.lock();
+    if let Some(Some(tcb)) = connections
+        .as_mut()
+        .and_then(|table| table.get_mut(id as usize))
+    {
+        tcb.owner_tid = 0;
+    }
+}
+
 /// Insert an IPv4 connection into the fast 4-tuple hash.
 pub(crate) fn insert_slot_hash(table: &[Option<Tcb>], idx: usize) {
     if let Some(tcb) = table.get(idx).and_then(|slot| slot.as_ref()) {

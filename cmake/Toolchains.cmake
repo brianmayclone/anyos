@@ -67,6 +67,30 @@ set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}")
 # Build the opt-in Linux ICD with the host's Linux libc and Vulkan headers.
 # Keep its manifest outside the loader's default scan directories.
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  # ALSA applications discover a plug PCM routed to the anyOS audio driver.
+  find_path(LXE_ALSA_INCLUDE_DIR NAMES alsa/pcm_external.h)
+  find_library(LXE_ASOUND_LIBRARY NAMES asound PATH_SUFFIXES x86_64-linux-gnu)
+  if(LXE_ALSA_INCLUDE_DIR AND LXE_ASOUND_LIBRARY)
+    set(LXE_ALSA_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/alsa")
+    set(LXE_ALSA_ROOT "${SYSROOT_DIR}/System/var/lxe/rootfs")
+    set(LXE_ALSA_FILES "${LXE_ALSA_ROOT}/usr/local/lib/libasound_module_pcm_anyos.so"
+      "${LXE_ALSA_ROOT}/etc/alsa/conf.d/99-anyos.conf")
+    add_custom_command(
+      OUTPUT ${LXE_ALSA_FILES}
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_ALSA_ROOT}/usr/local/lib" "${LXE_ALSA_ROOT}/etc/alsa/conf.d"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -DPIC -fPIC -shared
+        -Wl,-z,defs -Wl,-s "-I${LXE_ALSA_INCLUDE_DIR}" "${LXE_ALSA_SRC}/pcm.c" "${LXE_ASOUND_LIBRARY}"
+        -o "${LXE_ALSA_ROOT}/usr/local/lib/libasound_module_pcm_anyos.so"
+      COMMAND ${CMAKE_COMMAND} -E copy "${LXE_ALSA_SRC}/99-anyos.conf" "${LXE_ALSA_ROOT}/etc/alsa/conf.d/99-anyos.conf"
+      DEPENDS "${LXE_ALSA_SRC}/pcm.c" "${LXE_ALSA_SRC}/99-anyos.conf"
+      COMMENT "Building LXE ALSA output plugin"
+      VERBATIM
+    )
+    add_custom_target(lxe-alsa DEPENDS ${LXE_ALSA_FILES})
+    list(APPEND C_TOOLCHAIN_DEPS ${LXE_ALSA_FILES})
+  else()
+    message(STATUS "LXE playback disabled (install libasound2-dev to enable it)")
+  endif()
   find_path(LXE_VULKAN_INCLUDE_DIR NAMES vulkan/vk_icd.h HINTS "$ENV{VULKAN_SDK}/include")
   if(LXE_VULKAN_INCLUDE_DIR)
     set(LXE_ICD_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/vulkan")

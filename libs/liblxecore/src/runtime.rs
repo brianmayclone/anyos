@@ -3,5 +3,27 @@ use crate::config::LxeConfig;
 pub fn prepare_rootfs(config: &LxeConfig) {
     crate::rootfs::ensure_rootfs_layout(config);
     crate::rootfs::repair_rootfs_runtime(&config.rootfs);
+    // Import packages installed before desktop integration was available.
+    if !crate::desktop::sync(config, false) {
+        anyos_std::println!("lxed: could not publish all desktop applications");
+    }
     anyos_std::fs::sync();
+}
+
+/// Resolve a Debian package's installation marker without running repair or
+/// modifying the package database. Reject option strings and path components.
+pub fn installed_package_path(config: &LxeConfig, name: &str) -> Option<alloc::string::String> {
+    if name.len() < 2
+        || !name.as_bytes()[0].is_ascii_alphanumeric()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-".contains(&b))
+    {
+        return None;
+    }
+    Some(crate::package::installed_package_path(
+        config,
+        name,
+        &config.rootfs,
+    ))
 }

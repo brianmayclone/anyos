@@ -1,0 +1,221 @@
+//! Project Debian applications into Finder. Only write new bundles. The list
+//! of published IDs lives outside the Linux root and survives Finder moves.
+use crate::{
+    config::LxeConfig,
+    desktop_entry::{self as entry, Entry},
+    rootfs::{
+        copy_file, file_size, linux_path_in_rootfs, path_exists_no_follow, path_under_rootfs,
+        resolve_rootfs_symlink_path, write_bytes_atomic,
+    },
+};
+use alloc::{format, string::String, vec::Vec};
+use anyos_std::{fs, println, process};
+
+const SOURCE: &str = "/usr/share/applications";
+const APPLICATIONS: &str = "/Applications";
+const LAUNCHER: &str = "/System/bin/lxelaunch";
+
+fn guest_file(root: &str, path: &str, max: u32) -> Option<String> {
+    let path = linux_path_in_rootfs(root, path);
+    if path.len() > 255 {
+        return None;
+    }
+    let file = resolve_rootfs_symlink_path(root, &path)?;
+    if !path_under_rootfs(root, &file) || file.len() > 255 {
+        return None;
+    }
+    let mut stat = [0; 7];
+    (fs::stat(&file, &mut stat) == 0 && stat[0] == 0 && (1..=max).contains(&stat[1]))
+        .then_some(file)
+}
+
+pub(crate) fn executable(root: &str, name: &str) -> Option<String> {
+    if entry::valid_path(name) {
+        guest_file(root, name, u32::MAX)?;
+        return Some(name.into());
+    }
+    if !entry::leaf(name) || name.starts_with('-') {
+        return None;
+    }
+    ["/usr/local/bin", "/usr/bin", "/bin", "/usr/games"]
+        .iter()
+        .map(|dir| format!("{dir}/{name}"))
+        .find(|path| guest_file(root, path, u32::MAX).is_some())
+}
+
+pub(crate) fn lookup(config: &LxeConfig, id: &str) -> Option<Entry> {
+    if !entry::valid_id(id) {
+        return None;
+    }
+    let file = guest_file(&config.rootfs, &format!("{SOURCE}/{id}"), 128 * 1024)?;
+    let source = fs::read_to_string(&file).ok()?;
+    let app = entry::parse(&source, id, |cmd| executable(&config.rootfs, cmd))?;
+    // Allow space for DISPLAY and the private user launcher in lxegui's argv.
+    (app.argv.join(" ").len() <= 200).then_some(app)
+}
+
+fn icon(root: &str, name: &str) -> Option<Vec<u8>> {
+    let read = |path: &str| {
+        let path = guest_file(root, path, 512 * 1024)?;
+        let data = fs::read_to_vec(&path).ok()?;
+        if !path.ends_with(".svg") {
+            return entry::png_icon(&data);
+        }
+        if !libsvg_client::init() {
+            return None;
+        }
+        let mut pixels = alloc::vec![0; 96 * 96];
+        if !libsvg_client::render_to_size(&data, &mut pixels, 96, 96, 0) {
+            return None;
+        }
+        entry::argb_icon(&pixels, 96)
+    };
+    if name.is_empty() {
+        return None;
+    }
+    if name.starts_with('/') {
+        return read(name);
+    }
+    let stem = name.strip_suffix(".png").unwrap_or(name);
+    for size in [128, 64, 48, 256, 96, 32, 24, 16] {
+        let path = format!("/usr/share/icons/hicolor/{size}x{size}/apps/{stem}.png");
+        if let Some(data) = read(&path) {
+            return Some(data);
+        }
+    }
+    let stem = stem.strip_suffix(".svg").unwrap_or(stem);
+    read(&format!("/usr/share/pixmaps/{stem}.png"))
+        .or_else(|| {
+            read(&format!(
+                "/usr/share/icons/hicolor/scalable/apps/{stem}.svg"
+            ))
+        })
+        .or_else(|| {
+            read(&format!(
+                "/usr/share/icons/hicolor/symbolic/apps/{stem}.svg"
+            ))
+        })
+        .or_else(|| read(&format!("/usr/share/pixmaps/{stem}.svg")))
+}
+
+fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
+    let mut name = app.name.clone();
+    while name.len() > 80 {
+        name.pop();
+    }
+    let mut path = format!("{APPLICATIONS}/{name}.app");
+    // Reserve a new path even if a native application has the same name.
+    for n in 2..=100 {
+        if !path_exists_no_follow(&path) {
+            break;
+        }
+        path = format!("{APPLICATIONS}/{name} ({n}).app");
+    }
+    if path_exists_no_follow(&path) {
+        return false;
+    }
+    let stage = format!("{APPLICATIONS}/.lxe-{}", process::getpid());
+    if path_exists_no_follow(&stage) || fs::mkdir(&stage) != 0 {
+        return false;
+    }
+    let info = format!("id=org.lxe.{id}\nname={name}\nexec=Launch\nversion=1.0\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\nlxe_desktop={id}\n");
+    let ready = copy_file(LAUNCHER, &format!("{stage}/Launch"))
+        && fs::write_bytes(&format!("{stage}/Info.conf"), info.as_bytes()).is_ok();
+    if ready {
+        if let Some(data) = icon(&config.rootfs, &app.icon) {
+            let _ = fs::write_bytes(&format!("{stage}/Icon.ico"), &data);
+        }
+        if !path_exists_no_follow(&path) && fs::rename(&stage, &path) == 0 {
+            println!("lxe: installed {}", path);
+            return true;
+        }
+    }
+    for file in ["Launch", "Info.conf", "Icon.ico"] {
+        let _ = fs::unlink(&format!("{stage}/{file}"));
+    }
+    let _ = fs::unlink(&stage);
+    false
+}
+
+fn existing(dir: &str, depth: usize, ids: &mut Vec<String>) {
+    if depth > 12 || dir.len() > 220 {
+        return;
+    }
+    let Ok(items) = fs::read_dir(dir) else {
+        return;
+    };
+    for item in items {
+        if !item.is_dir() || item.is_symlink || item.name.starts_with('.') {
+            continue;
+        }
+        let path = format!("{dir}/{}", item.name);
+        if !item.name.ends_with(".app") {
+            existing(&path, depth + 1, ids);
+            continue;
+        }
+        let info = format!("{path}/Info.conf");
+        if info.len() > 255 || !(1..=16384).contains(&file_size(&info)) {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&info) {
+            if let Some(id) = text
+                .lines()
+                .find_map(|line| line.strip_prefix("lxe_desktop="))
+            {
+                if entry::valid_id(id) {
+                    ids.push(id.into());
+                }
+            }
+        }
+    }
+}
+
+/// Called under the package write lease or during lxed startup. A manual
+/// refresh also restores missing launchers and respects custom subfolders.
+pub(crate) fn sync(config: &LxeConfig, restore: bool) -> bool {
+    let source = linux_path_in_rootfs(&config.rootfs, SOURCE);
+    let Ok(items) = fs::read_dir(&source) else {
+        return !path_exists_no_follow(&source);
+    };
+    let registry = format!("{}/desktop-apps", config.db);
+    let previous = fs::read_to_string(&registry).unwrap_or_default();
+    let mut ids: Vec<String> = previous
+        .lines()
+        .filter(|id| entry::valid_id(id))
+        .map(String::from)
+        .collect();
+    let mut names: Vec<_> = items
+        .map(|f| f.name)
+        .filter(|id| entry::valid_id(id))
+        .collect();
+    names.sort_unstable();
+    if !restore {
+        names.retain(|name| !ids.contains(name));
+    }
+    if names.is_empty() {
+        return true;
+    }
+    let mut present = Vec::new();
+    existing(APPLICATIONS, 0, &mut present);
+    let mut ok = true;
+    for id in names {
+        if !present.contains(&id) {
+            let Some(app) = lookup(config, &id) else {
+                continue;
+            };
+            if !publish(config, &id, &app) {
+                println!("lxe: cannot create application for {}", id);
+                ok = false;
+                continue;
+            }
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let current = ids.join("\n");
+    if previous != current && !write_bytes_atomic(&registry, current.as_bytes()) {
+        return false;
+    }
+    ok
+}

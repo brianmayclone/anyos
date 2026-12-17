@@ -20,6 +20,9 @@ pub trait AudioDriver: Send {
     fn name(&self) -> &str;
     /// Write PCM samples (16-bit signed LE stereo, 48 kHz). Returns bytes consumed.
     fn write_pcm(&mut self, data: &[u8]) -> usize;
+    /// Frames accepted but not yet consumed by DMA. Synchronous sinks
+    /// return zero after handing the samples to the device.
+    fn queued_frames(&self) -> usize { 0 }
     /// Stop all playback.
     fn stop(&mut self);
     /// Set master volume (0–100).

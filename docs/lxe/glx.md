@@ -7,11 +7,20 @@ It does not tell you which processor rendered the scene.
 
 | Launch | GL command execution | How the window reaches anyOS |
 |---|---|---|
-| `lxe gui /path/to/client` | Mesa in the Linux process, tested with CPU llvmpipe | X11 PutImage and the native compositor |
+| `lxe gui /path/to/client` | Automatic Mesa selection in the Linux process | X11 PutImage and the native compositor |
 | `lxe gui --indirect /path/to/client` | LXE translates a subset of legacy GLX Render commands into the anyOS graphics driver | Driver readback to the X11 window and the native compositor |
 | `lxe gui --virgl /path/to/client` | Mesa virpipe in the Linux process sends Gallium commands to a native VirGL context | DMA readback, X11 PutImage and the native compositor |
 
-Use absolute **Linux** paths. The `--indirect` switch sets
+The default checks for a native isolated VirGL context, a usable capset,
+a free local Mesa endpoint and the guest DRI module. If any of these are
+unavailable, the Linux driver loader chooses the renderer. Standard VGA
+uses llvmpipe. To request software GL explicitly, use
+`lxe gui --user --software /path/to/client`. An explicit `--virgl` request
+reports initialization failures. The selection applies before the program
+starts. LXE does not restart an application that fails to create its own
+context. Vulkan uses the installed [ICD manifests](vulkan.md) independently.
+
+Use absolute **Linux** paths for programs outside the usual binary directories. The `--indirect` switch sets
 `LIBGL_ALWAYS_INDIRECT=1` for the launched application only. A program
 that ignores this Mesa setting can still choose a different backend.
 The command does not change installed drivers or system-wide settings.

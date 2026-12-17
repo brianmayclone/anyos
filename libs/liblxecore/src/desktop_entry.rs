@@ -1,0 +1,293 @@
+//! Freedesktop metadata shared by publication and activation. LXE currently
+//! transports arguments as whitespace-delimited text. Reject entries whose
+//! argument boundaries would change instead of evaluating them in a shell.
+use alloc::{format, string::String, vec::Vec};
+
+pub(crate) struct Entry {
+    pub name: String,
+    pub icon: String,
+    pub argv: Vec<String>,
+}
+
+pub(crate) fn valid_id(id: &str) -> bool {
+    id.len() <= 160 && id.ends_with(".desktop") && leaf(id)
+}
+
+pub(crate) fn leaf(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('.')
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.+".contains(&c))
+}
+
+pub(crate) fn valid_path(path: &str) -> bool {
+    path.strip_prefix('/')
+        .is_some_and(|p| p.split('/').all(leaf))
+}
+
+fn words(exec: &str) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for ch in exec.chars().chain(core::iter::once(' ')) {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            ' ' | '\t' if !quoted => {
+                if started {
+                    if word.is_empty() {
+                        return None;
+                    }
+                    args.push(core::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            c if c.is_whitespace() || c.is_control() || "\\'\x60$<>|&;".contains(c) => return None,
+            c => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    (!quoted).then_some(args)
+}
+
+pub(crate) fn parse(
+    text: &str,
+    id: &str,
+    resolve: impl Fn(&str) -> Option<String>,
+) -> Option<Entry> {
+    if !valid_id(id) {
+        return None;
+    }
+    let mut inside = false;
+    let (mut name, mut icon, mut exec, mut kind) = ("", "", "", "");
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            if inside {
+                break;
+            }
+            inside = line == "[Desktop Entry]";
+            continue;
+        }
+        if !inside || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let v = val.trim();
+        match key.trim() {
+            "Name" => name = v,
+            "Icon" if leaf(v) || valid_path(v) => icon = v,
+            "Type" => kind = v,
+            "Exec" => exec = v,
+            "Hidden" | "NoDisplay" | "Terminal" if v.eq_ignore_ascii_case("true") || v == "1" => {
+                return None
+            }
+            "OnlyShowIn" if !v.split(';').any(|s| s.eq_ignore_ascii_case("anyOS")) => return None,
+            "NotShowIn" if v.split(';').any(|s| s.eq_ignore_ascii_case("anyOS")) => return None,
+            "TryExec" if !v.is_empty() => {
+                resolve(v)?;
+            }
+            _ => {}
+        }
+    }
+    if kind != "Application"
+        || name.is_empty()
+        || name.starts_with('.')
+        || name
+            .chars()
+            .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+    {
+        return None;
+    }
+    let mut argv = words(exec)?;
+    let executable = resolve(argv.first()?)?;
+    argv[0] = executable;
+    // env KEY=value program ... is common in toolkit launchers. Resolve both
+    // executables within the guest. The entire chain runs after lxe-user.
+    let mut program = 0;
+    if argv[0].ends_with("/env") {
+        program = 1;
+        while argv
+            .get(program)
+            .is_some_and(|s| s.contains('=') && !s.starts_with('-') && !s.contains('%'))
+        {
+            program += 1;
+        }
+        argv[program] = resolve(argv.get(program)?)?;
+    }
+    let mut result = argv[..=program].to_vec();
+    for arg in &argv[program + 1..] {
+        let value = match arg.as_str() {
+            "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => continue,
+            "%i" if icon.is_empty() => continue,
+            "%i" => {
+                result.push("--icon".into());
+                icon.into()
+            }
+            "%c" if !name.contains(char::is_whitespace) => name.into(),
+            "%k" => format!("/usr/share/applications/{}", id),
+            _ if !arg.replace("%%", "").contains('%') => arg.replace("%%", "%"),
+            _ => return None,
+        };
+        result.push(value);
+    }
+    Some(Entry {
+        name: name.into(),
+        icon: icon.into(),
+        argv: result,
+    })
+}
+
+/// Embed the original PNG in an ICO directory entry for the native icon loader.
+pub(crate) fn png_icon(png: &[u8]) -> Option<Vec<u8>> {
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    if width == 0 || width > 256 || height != width {
+        return None;
+    }
+    let mut ico = alloc::vec![
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        width as u8,
+        height as u8,
+        0,
+        0,
+        1,
+        0,
+        32,
+        0
+    ];
+    ico.extend_from_slice(&(png.len() as u32).to_le_bytes());
+    ico.extend_from_slice(&22u32.to_le_bytes());
+    ico.extend_from_slice(png);
+    Some(ico)
+}
+
+/// 32-bit DIB in ICO. Store scan lines bottom-up, followed by the AND mask.
+pub(crate) fn argb_icon(pixels: &[u32], size: u32) -> Option<Vec<u8>> {
+    if !(1..=256).contains(&size)
+        || pixels.len() != (size * size) as usize
+        || pixels.iter().all(|p| p >> 24 == 0)
+    {
+        return None;
+    }
+    let stride = size.div_ceil(32) * 4;
+    let bytes = 40 + size * (size * 4 + stride);
+    let mut ico = alloc::vec![0, 0, 1, 0, 1, 0, size as u8, size as u8, 0, 0, 1, 0, 32, 0];
+    for field in [
+        bytes,
+        22,
+        40,
+        size,
+        size * 2,
+        1 | (32 << 16),
+        0,
+        size * size * 4,
+        0,
+        0,
+        0,
+        0,
+    ] {
+        ico.extend_from_slice(&field.to_le_bytes());
+    }
+    for row in pixels.chunks_exact(size as usize).rev() {
+        for pixel in row {
+            ico.extend_from_slice(&pixel.to_le_bytes());
+        }
+    }
+    let start = ico.len();
+    ico.resize(start + (stride * size) as usize, 0);
+    for (y, row) in pixels.chunks_exact(size as usize).rev().enumerate() {
+        for (x, pixel) in row.iter().enumerate() {
+            if pixel >> 24 == 0 {
+                ico[start + y * stride as usize + x / 8] |= 0x80 >> (x % 8);
+            }
+        }
+    }
+    Some(ico)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn entry(lines: &str) -> Option<Entry> {
+        parse(
+            &format!("[Desktop Entry]\nType=Application\nName=Editor\nIcon=test\n{lines}"),
+            "test.desktop",
+            |cmd| matches!(cmd, "editor" | "env").then(|| format!("/usr/bin/{cmd}")),
+        )
+    }
+
+    #[test]
+    fn primary_action_and_fields() {
+        let e = entry(
+            "Exec=\"editor\" %F --zoom=100%% %i %c %k\n[Desktop Action Help]\nExec=help\nName=Help",
+        )
+        .unwrap();
+        assert_eq!(e.name, "Editor");
+        assert_eq!(e.icon, "test");
+        assert_eq!(
+            e.argv,
+            [
+                "/usr/bin/editor",
+                "--zoom=100%",
+                "--icon",
+                "test",
+                "Editor",
+                "/usr/share/applications/test.desktop"
+            ]
+        );
+        assert_eq!(
+            entry("Exec=env GDK_BACKEND=x11 editor %U").unwrap().argv,
+            ["/usr/bin/env", "GDK_BACKEND=x11", "/usr/bin/editor"]
+        );
+    }
+
+    #[test]
+    fn skip_helpers_and_invalid_commands() {
+        for line in [
+            "Terminal=true",
+            "Hidden=true",
+            "NoDisplay=true",
+            "TryExec=missing",
+            "OnlyShowIn=GNOME;",
+            "NotShowIn=anyOS;",
+            "Type=Link",
+            "Name=../bad",
+            "Exec=editor %x",
+            "Exec=editor \"two words\"",
+            "Exec=editor; echo",
+            "Exec=env X=y missing",
+        ] {
+            assert!(entry(&format!("Exec=editor\n{line}")).is_none(), "{line}");
+        }
+        assert!(!valid_id("../foo.desktop"));
+        assert!(!valid_path("/usr/bin/../../bad"));
+        assert!(valid_path("/usr/bin/gimp-2.10"));
+    }
+
+    #[test]
+    fn ico_offset_and_dimensions() {
+        let dib = argb_icon(&[0, 0, 0xffaabbcc, 0], 2).unwrap();
+        assert_eq!(&dib[62..66], &[0xcc, 0xbb, 0xaa, 0xff]);
+        assert_eq!(&dib[78..], &[0x40, 0, 0, 0, 0xc0, 0, 0, 0]);
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x80\0\0\0\x80";
+        let ico = png_icon(png).unwrap();
+        assert_eq!(&ico[6..8], &[128, 128]);
+        assert_eq!(&ico[22..], png);
+        assert!(png_icon(&png[..19]).is_none());
+    }
+}

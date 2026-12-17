@@ -1072,7 +1072,7 @@ fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
 /// faults. For user-mode faults the offending thread is terminated; for
 /// kernel faults panic mode is entered (halts other CPUs) and this CPU halts.
 #[no_mangle]
-pub extern "C" fn isr_handler(frame: &InterruptFrame) {
+pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
     // CRITICAL: Detect corrupt RSP before doing ANYTHING that uses the stack.
     // If TSS.RSP0 was 0/corrupt, `frame` points to near-zero addresses and
     // ANY function call or serial_println! will loop forever with IF=0.
@@ -1910,6 +1910,11 @@ pub extern "C" fn isr_handler(frame: &InterruptFrame) {
                 // The old address space may have been retired on a different
                 // CPU between the first check and demand-page lookup.
                 crate::task::scheduler::stop_retired_user_thread();
+                // Only unresolved user faults reach Linux. Leave demand paging,
+                // CoW, the vsyscall page and native fault handling unchanged.
+                if crate::syscall::handlers::deliver_linux_page_fault(frame, cr2) {
+                    return;
+                }
                 let tid = crate::task::scheduler::current_tid();
                 // Detect stack guard page hit (stack overflow)
                 let is_stack_area =

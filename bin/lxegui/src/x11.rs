@@ -560,6 +560,15 @@ impl Display {
         }
         Ok(())
     }
+    fn newly_visible(&self, fd: u32, xid: u32) -> Result<()> {
+        if let Some(event) =
+            protocol::visibility_on_map(&self.tree, xid, SEQUENCE.load(Ordering::Relaxed))
+        {
+            send(fd, &event)?;
+        }
+        self.expose(fd, xid)
+    }
+
     fn map(&mut self, fd: u32, xid: u32) -> Result<()> {
         if self.tree.roots.contains(&xid) {
             self.tree.select_top(xid);
@@ -588,10 +597,10 @@ impl Display {
                 Self::set_focus(&self.tree, &mut self.focus, fd, xid, 1)?;
             }
             for &child in &self.tree.children {
-                self.expose(fd, child)?;
+                self.newly_visible(fd, child)?;
             }
         }
-        self.expose(fd, xid)
+        self.newly_visible(fd, xid)
     }
     fn present(&mut self) {
         if !self.dirty {

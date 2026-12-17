@@ -279,7 +279,25 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
 }
 
 /// Passive open: listen on a local port. Returns listener socket ID or u32::MAX.
-pub fn listen(port: u16, _backlog: u16) -> u32 {
+pub fn listen(port: u16, backlog: u16) -> u32 {
+    listen_on(port, backlog, None)
+}
+
+/// Choose a port from the same sequence as outgoing connections and skip
+/// existing native listeners and connections. LXE also checks its bound FDs.
+pub(crate) fn available_port() -> Option<u16> {
+    let conns = TCP_CONNECTIONS.lock();
+    let table = conns.as_ref()?;
+    (0..=table.len())
+        .map(|_| alloc_ephemeral_port())
+        .find(|port| !table.iter().flatten().any(|tcb| tcb.local_port == *port))
+}
+
+pub(crate) fn listen_on(
+    port: u16,
+    _backlog: u16,
+    address: Option<crate::net::types::IpAddr>,
+) -> u32 {
     let cfg = crate::net::config();
     let tid = crate::task::scheduler::current_tid();
     let mut conns = TCP_CONNECTIONS.lock();
@@ -309,6 +327,7 @@ pub fn listen(port: u16, _backlog: u16) -> u32 {
         if slot.is_none() {
             let mut tcb = Tcb::new(cfg.ip, port, Ipv4Addr([0, 0, 0, 0]), 0);
             tcb.state = TcpState::Listen;
+            tcb.listen_addr = address;
             tcb.owner_tid = tid;
             *slot = Some(tcb);
             found = Some(i);

@@ -51,24 +51,38 @@ fn accept(listener: &Socket, client: &mut Client) -> Result<Socket, &'static str
 }
 
 fn launch(args: &str) -> Result<(), &'static str> {
-    let (render, args, direct) = if let Some(program) = args.strip_prefix("--virgl ") {
-        ("GALLIUM_DRIVER=virpipe ", program.trim_start(), true)
-    } else if let Some(program) = args.strip_prefix("--indirect ") {
-        ("LIBGL_ALWAYS_INDIRECT=1 ", program.trim_start(), false)
-    } else {
-        ("", args, false)
-    };
+    let (mode, args) = args.split_once(' ')
+        .filter(|(mode, _)| matches!(*mode, "--virgl" | "--indirect" | "--software"))
+        .map_or(("", args), |(mode, rest)| (mode, rest.trim_start()));
     if !args.starts_with('/') || !ui::init() {
         return Err("expected an absolute Linux path and a running desktop");
     }
     let mut config = LxeConfig::load();
     let lease = daemon::acquire_run(&mut config, "gui").map_err(|_| "lxed unavailable")?;
     let display = 10 + process::getpid() % 4096;
+    // Keep normal Mesa/Vulkan discovery on physical cards. Only select
+    // virpipe when the native anyOS driver offers an isolated VirGL context
+    // and the Linux root actually has the Gallium DRI module.
+    let mesa = match mode {
+        "--virgl" => Some(virpipe::Server::new()?),
+        "" if libsyscall::gpu_3d_isolated() && anyos_std::fs::stat(
+            &alloc::format!("{}/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so", config.rootfs),
+            &mut [0; 7]) == 0 => virpipe::Server::new().ok(),
+        _ => None,
+    };
+    let render = match mode {
+        "--software" => "LIBGL_ALWAYS_SOFTWARE=1 ",
+        "--indirect" => "LIBGL_ALWAYS_INDIRECT=1 ",
+        _ if mesa.is_some() => "GALLIUM_DRIVER=virpipe ",
+        _ => "",
+    };
     let cmd = alloc::format!("DISPLAY=127.0.0.1:{} {}{}", display, render, args);
     if cmd.len() > 255 {
         return Err("argument list too long");
     }
-    let mesa = direct.then(virpipe::Server::new).transpose()?;
+    if mesa.is_some() {
+        anyos_std::println!("lxe gui: Mesa virpipe on isolated VirGL context");
+    }
     let listener = net::tcp_listen((6000 + display) as u16, 8);
     if listener == u32::MAX {
         return Err("display unavailable");

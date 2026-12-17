@@ -1788,6 +1788,7 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libhttp_client",
+ "libsvg_client",
  "libsyscall",
  "libzip_client",
 ]
@@ -2051,6 +2052,13 @@ dependencies = [
  "libgpu",
  "liblxecore",
  "libsyscall",
+]
+
+[[package]]
+name = "lxelaunch"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]

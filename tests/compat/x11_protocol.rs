@@ -346,6 +346,22 @@ fn raster_target_resolves_the_window_owner_independently_of_the_gc_owner() {
 }
 
 #[test]
+fn visibility_notifications_follow_map_state_and_selection() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 50, 30)).unwrap();
+    tree.create(&window(5, 4, 8, 8)).unwrap();
+    tree.get_mut(5).unwrap().mapped = true;
+    tree.get_mut(5).unwrap().events = 1 << 16;
+    assert!(protocol::visibility_on_map(&tree, 5, 1).is_none());
+    tree.get_mut(4).unwrap().mapped = true;
+    assert!(protocol::visibility_on_map(&tree, 4, 2).is_none());
+    let event = protocol::visibility_on_map(&tree, 5, 0x1234).unwrap();
+    assert_eq!(&event[..9], &[15, 0, 0x34, 0x12, 5, 0, 0, 0, 0]);
+    tree.get_mut(5).unwrap().mapped = false;
+    assert!(protocol::visibility_on_map(&tree, 5, 3).is_none());
+}
+
+#[test]
 fn unmap_preserves_children_and_notifies_each_selected_window_once() {
     let mut tree = Drawables::default();
     tree.create(&window(4, 1, 50, 30)).unwrap();

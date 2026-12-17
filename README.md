@@ -76,6 +76,18 @@ The compatibility tests draw on the canvas, save the image and check the result.
 
 ## Applications, remote access and automation
 
+| Finder · Debian apps | Audacity 3.2.4 · LXE |
+|:---:|:---:|
+| [![Audacity and Blender next to Calculator in Finder](assets/screenshots/anyos-lxe-applications.png)](docs/lxe/cli.md#desktop-applications-in-finder) | [![Four-second test recording in Audacity on anyOS](assets/screenshots/anyos-audacity-lxe.png)](tests/compat/audacity.py) |
+
+Run `lxe apt install -y audacity` or `lxe apt install -y blender`.
+LXE reads Debian desktop entries and places the applications directly in
+**Applications**. Finder opens them with the standard permission prompt
+and the unprivileged Linux launcher. The [Audacity test](tests/compat/audacity.py)
+plays a two-tone WAV through the anyOS AC’97 driver, captures both tones,
+cuts the first one and checks the exported audio independently.
+[Known limitations](docs/lxe/cli.md#audacity) include capture and plug-in teardown.
+
 | Blender 3.4.1 · LXE | Cycles · CPU render |
 |:---:|:---:|
 | [![Blender viewport after scaling the cube and orbiting the view on anyOS](assets/screenshots/anyos-blender-lxe.png)](assets/screenshots/anyos-blender-lxe.png) | [![Blue anyOS key rendered in Blender on LXE](assets/screenshots/anyos-blender-cycles.png)](examples/compat/blender/keycaps.py) |

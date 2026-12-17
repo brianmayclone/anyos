@@ -856,6 +856,14 @@ impl super::AudioDriver for HdaDriver {
     fn write_pcm(&mut self, data: &[u8]) -> usize {
         write_pcm(data)
     }
+    fn queued_frames(&self) -> usize {
+        let mut guard = HDA.lock();
+        let Some(state) = guard.as_mut() else { return 0; };
+        state.service();
+        if !state.playing { return 0; }
+        let pos = unsafe { mmio_read32(state.mmio, state.out_stream_base + SD_LPIB) } as usize;
+        state.queued.saturating_sub((pos + RING_BYTES - state.head) % RING_BYTES) / 4
+    }
     fn stop(&mut self) {
         stop();
     }

@@ -1116,7 +1116,7 @@ fn select_timeval_ticks(timeout: u64) -> Result<Option<u32>, i32> {
     Ok(Some(ms_to_ticks(ms)))
 }
 
-fn select_timespec_ticks(timeout: u64) -> Result<Option<u32>, i32> {
+pub(super) fn select_timespec_ticks(timeout: u64) -> Result<Option<u32>, i32> {
     if timeout == 0 {
         return Ok(None);
     }

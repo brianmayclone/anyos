@@ -147,9 +147,11 @@ const LINUX_KERNEL_SIGSET_SIZE: u64 = 8;
 const LINUX_UCONTEXT_SIZE: u64 = LINUX_UCONTEXT_SIGMASK_OFFSET + LINUX_KERNEL_SIGSET_SIZE;
 const LINUX_SIGINFO_OFFSET: u64 = LINUX_UCONTEXT_OFFSET + LINUX_UCONTEXT_SIZE;
 const LINUX_RT_SIGFRAME_MAGIC_OFFSET: u64 = LINUX_SIGINFO_OFFSET + LINUX_SIGINFO_SIZE;
-const LINUX_RT_SIGFRAME_REGS_OFFSET: u64 = LINUX_RT_SIGFRAME_MAGIC_OFFSET + 8;
-const LINUX_RT_SIGFRAME_BLOCKED_OFFSET: u64 = LINUX_RT_SIGFRAME_REGS_OFFSET + 20 * 8;
-const LINUX_RT_SIGFRAME_SIZE: u64 = LINUX_RT_SIGFRAME_BLOCKED_OFFSET + 8;
+// The return address at frame_base is 8 mod 16. Align the public fpstate
+// to 16 bytes. Transfer via a kernel-owned 64-byte aligned XSAVE area.
+const LINUX_FPSTATE_OFFSET: u64 = LINUX_RT_SIGFRAME_MAGIC_OFFSET + 16;
+const LINUX_RT_SIGFRAME_SIZE: u64 =
+    LINUX_FPSTATE_OFFSET + crate::task::thread::FPU_STATE_SIZE as u64;
 const LINUX_X86_64_RED_ZONE_SIZE: u64 = 128;
 const LINUX_SA_NODEFER: u64 = 0x4000_0000;
 const LINUX_UC_SIGCONTEXT_SS: u64 = 0x2;
@@ -216,43 +218,112 @@ unsafe fn write_ucontext(
     *((base + LINUX_UCONTEXT_SIGMASK_OFFSET) as *mut u64) = linux_mask_from_internal(old_blocked);
 }
 
-unsafe fn write_sigframe_regs(base: u64, regs: &super::super::SyscallRegs, result: u64) {
-    let values = [
-        regs.r15,
-        regs.r14,
-        regs.r13,
-        regs.r12,
-        regs.r11,
-        regs.r10,
-        regs.r9,
-        regs.r8,
-        regs.rbp,
-        regs.rdi,
-        regs.rsi,
-        regs.rdx,
-        regs.rcx,
-        regs.rbx,
-        result,
-        regs.rip,
-        regs.cs,
-        regs.rflags,
-        regs.rsp,
-        regs.ss,
-    ];
-    for (idx, value) in values.iter().enumerate() {
-        *((base + LINUX_RT_SIGFRAME_REGS_OFFSET + (idx as u64) * 8) as *mut u64) = *value;
+#[cfg(target_arch = "x86_64")]
+fn transfer_fpstate(frame_base: u64, restore: bool) {
+    use crate::{arch::hal, task::thread::FxState};
+
+    // Never pass a user pointer or an unchecked state header to XRSTOR.
+    let mut state = FxState::new_default();
+    let fp = (frame_base + LINUX_FPSTATE_OFFSET) as *mut u8;
+    if restore {
+        unsafe {
+            core::ptr::copy_nonoverlapping(fp, state.data.as_mut_ptr(), state.data.len());
+        }
+        // Only x87, SSE and AVX are enabled in XCR0. Require standard
+        // (non-compacted) layout and mask reserved MXCSR bits.
+        state.data[512] &= crate::arch::x86::cpuid::USER_XSTATE_MASK as u8;
+        state.data[513..576].fill(0);
+    }
+    let flags = hal::save_and_disable_interrupts();
+    crate::task::scheduler::handle_device_not_available();
+    if restore {
+        // DAZ is optional, even on a processor with SSE2. Use the actual
+        // hardware mask rather than the mutable mask from the signal frame.
+        let mut current = FxState::new_default();
+        hal::fpu_save(current.data.as_mut_ptr());
+        let mask = u32::from_le_bytes(current.data[28..32].try_into().unwrap());
+        let mask = if mask == 0 { 0xffbf } else { mask };
+        let mxcsr = u32::from_le_bytes(state.data[24..28].try_into().unwrap());
+        state.data[24..28].copy_from_slice(&(mxcsr & mask).to_le_bytes());
+        hal::fpu_restore(state.data.as_ptr());
+    } else {
+        hal::fpu_save(state.data.as_mut_ptr());
+    }
+    hal::restore_interrupt_state(flags);
+    if !restore {
+        unsafe {
+            core::ptr::copy_nonoverlapping(state.data.as_ptr(), fp, state.data.len());
+        }
     }
 }
 
-unsafe fn read_sigframe_reg(base: u64, idx: u64) -> u64 {
-    *((base + LINUX_RT_SIGFRAME_REGS_OFFSET + idx * 8) as *const u64)
+/// A caught synchronous fault must build the signal frame now, before the
+/// faulting instruction can be retried. Never enqueue it as a pending signal.
+#[cfg(target_arch = "x86_64")]
+pub fn deliver_linux_page_fault(
+    frame: &mut crate::arch::x86::idt::InterruptFrame,
+    addr: u64,
+) -> bool {
+    use crate::{
+        ipc::signal::SIGSEGV,
+        task::{abi::AbiPersonality, scheduler},
+    };
+    if frame.cs != 0x2b || scheduler::current_thread_abi() != AbiPersonality::LinuxX86_64 {
+        return false;
+    }
+    let blocked = scheduler::current_signal_get_blocked();
+    if blocked & (1 << SIGSEGV) != 0 {
+        return false;
+    }
+    let action = scheduler::current_signal_action(SIGSEGV);
+    if action.0 <= 1 || action.2 == 0 {
+        return false;
+    }
+    let mut regs = super::super::SyscallRegs {
+        r15: frame.r15,
+        r14: frame.r14,
+        r13: frame.r13,
+        r12: frame.r12,
+        r11: frame.r11,
+        r10: frame.r10,
+        r9: frame.r9,
+        r8: frame.r8,
+        rbp: frame.rbp,
+        rdi: frame.rdi,
+        rsi: frame.rsi,
+        rdx: frame.rdx,
+        rcx: frame.rcx,
+        rbx: frame.rbx,
+        rax: frame.rax,
+        rip: frame.rip,
+        cs: frame.cs,
+        rflags: frame.rflags,
+        rsp: frame.rsp,
+        ss: frame.ss,
+    };
+    if !install_linux_signal(
+        &mut regs,
+        frame.rax,
+        SIGSEGV,
+        action,
+        blocked,
+        blocked,
+        Some((addr, frame.err_code)),
+    ) {
+        return false;
+    }
+    frame.rax = regs.rax;
+    frame.rdi = regs.rdi;
+    frame.rsi = regs.rsi;
+    frame.rdx = regs.rdx;
+    frame.rip = regs.rip;
+    frame.rsp = regs.rsp;
+    frame.rflags = regs.rflags;
+    true
 }
 
-/// Deliver one pending Linux x86_64 signal by building a minimal rt_sigframe.
-///
-/// The userspace restorer still performs the real `rt_sigreturn` syscall. Our
-/// private restore state lives after the Linux-shaped rt_sigframe so libc,
-/// unwinders and SA_SIGINFO handlers can inspect the public part safely.
+/// Deliver one pending Linux x86_64 signal using the same user-visible
+/// rt_sigframe as synchronous exceptions.
 pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, result: u64) -> u64 {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
@@ -260,8 +331,8 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
         return result;
     };
 
-    let siginfo = crate::task::scheduler::current_signal_info(sig);
-    let (handler, flags, restorer, mask) = crate::task::scheduler::current_signal_action(sig);
+    let action = crate::task::scheduler::current_signal_action(sig);
+    let (handler, _, restorer, _) = action;
 
     if handler == SIG_DFL {
         if SignalState::default_is_terminate(sig) {
@@ -284,6 +355,26 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
         return result;
     }
 
+    if !install_linux_signal(regs, result, sig, action, active_mask, old_blocked, None) {
+        super::sys_exit(128 + crate::ipc::signal::SIGSEGV);
+        return result;
+    }
+    0
+}
+
+fn install_linux_signal(
+    regs: &mut super::super::SyscallRegs,
+    result: u64,
+    sig: u32,
+    (handler, flags, restorer, mask): (u64, u64, u64, u64),
+    active_mask: u32,
+    old_blocked: u32,
+    fault: Option<(u64, u64)>,
+) -> bool {
+    if !is_valid_user_ptr(handler, 1) || !is_valid_user_ptr(restorer, 1) {
+        return false;
+    }
+    let siginfo = crate::task::scheduler::current_signal_info(sig);
     // Linux signal delivery must preserve the SysV x86_64 red zone. Shells
     // like dash can keep wait/job state there across a blocking wait4; placing
     // the rt frame directly below RSP corrupts that state before rt_sigreturn.
@@ -299,10 +390,9 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
     let frame_base =
         ((signal_stack_top.wrapping_sub(LINUX_RT_SIGFRAME_SIZE)) & !0xf).wrapping_sub(8);
     if ((switch || on_stack) && frame_base < alt_base)
-        || !super::helpers::is_user_range_accessible(frame_base, LINUX_RT_SIGFRAME_SIZE)
+        || !super::helpers::is_user_range_writable(frame_base, LINUX_RT_SIGFRAME_SIZE)
     {
-        super::sys_exit(128 + crate::ipc::signal::SIGSEGV);
-        return result;
+        return false;
     }
 
     unsafe {
@@ -317,10 +407,22 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
         *(uc_stack as *mut u64) = alt_base;
         *((uc_stack + 8) as *mut u32) = if alt_size == 0 { 2 } else { on_stack as u32 };
         *((uc_stack + 16) as *mut u64) = alt_size;
-        write_siginfo(frame_base + LINUX_SIGINFO_OFFSET, sig, siginfo);
+        let info = frame_base + LINUX_SIGINFO_OFFSET;
+        let uc = frame_base + LINUX_UCONTEXT_OFFSET;
+        write_siginfo(info, sig, siginfo);
+        if let Some((addr, err)) = fault {
+            *((info + 8) as *mut i32) = if err & 1 == 0 { 1 } else { 2 }; // MAPERR / ACCERR
+            *((info + 16) as *mut u64) = addr;
+            write_ucontext_greg(uc, 19, err);
+            write_ucontext_greg(uc, 20, 14); // #PF
+            write_ucontext_greg(uc, 22, addr);
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            transfer_fpstate(frame_base, false);
+            write_ucontext_greg(uc, 23, frame_base + LINUX_FPSTATE_OFFSET);
+        }
         *((frame_base + LINUX_RT_SIGFRAME_MAGIC_OFFSET) as *mut u64) = LINUX_RT_SIGFRAME_MAGIC;
-        write_sigframe_regs(frame_base, regs, result);
-        *((frame_base + LINUX_RT_SIGFRAME_BLOCKED_OFFSET) as *mut u64) = old_blocked as u64;
     }
 
     let mut new_blocked = active_mask | (mask as u32);
@@ -353,7 +455,8 @@ pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, resu
     regs.rax = 0;
     regs.rsi = frame_base + LINUX_SIGINFO_OFFSET;
     regs.rdx = frame_base + LINUX_UCONTEXT_OFFSET;
-    0
+    regs.rflags &= !0x10500; // clear RF, DF and TF for the handler
+    true
 }
 
 pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
@@ -361,8 +464,8 @@ pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
         return (-14i64) as u64;
     }
     let frame_base = regs.rsp - 8;
-    if frame_base == 0
-        || !super::helpers::is_user_range_accessible(frame_base, LINUX_RT_SIGFRAME_SIZE)
+    if frame_base & 15 != 8
+        || !super::helpers::is_user_range_writable(frame_base, LINUX_RT_SIGFRAME_SIZE)
     {
         return (-14i64) as u64;
     }
@@ -376,31 +479,41 @@ pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
         return (-14i64) as u64;
     }
 
-    let old_blocked = unsafe { *((frame_base + LINUX_RT_SIGFRAME_BLOCKED_OFFSET) as *const u64) };
-    crate::task::scheduler::current_signal_set_blocked(old_blocked as u32);
-
-    unsafe {
-        regs.r15 = read_sigframe_reg(frame_base, 0);
-        regs.r14 = read_sigframe_reg(frame_base, 1);
-        regs.r13 = read_sigframe_reg(frame_base, 2);
-        regs.r12 = read_sigframe_reg(frame_base, 3);
-        regs.r11 = read_sigframe_reg(frame_base, 4);
-        regs.r10 = read_sigframe_reg(frame_base, 5);
-        regs.r9 = read_sigframe_reg(frame_base, 6);
-        regs.r8 = read_sigframe_reg(frame_base, 7);
-        regs.rbp = read_sigframe_reg(frame_base, 8);
-        regs.rdi = read_sigframe_reg(frame_base, 9);
-        regs.rsi = read_sigframe_reg(frame_base, 10);
-        regs.rdx = read_sigframe_reg(frame_base, 11);
-        regs.rcx = read_sigframe_reg(frame_base, 12);
-        regs.rbx = read_sigframe_reg(frame_base, 13);
-        regs.rax = read_sigframe_reg(frame_base, 14);
-        regs.rip = read_sigframe_reg(frame_base, 15);
-        regs.cs = read_sigframe_reg(frame_base, 16);
-        regs.rflags = read_sigframe_reg(frame_base, 17);
-        regs.rsp = read_sigframe_reg(frame_base, 18);
-        regs.ss = read_sigframe_reg(frame_base, 19);
+    // POSIX handlers can edit the interrupted context, including RIP.
+    // Copy each value once. Never take selectors, privileged flags or a
+    // kernel-space return address from the user-controlled signal frame.
+    let uc = frame_base + LINUX_UCONTEXT_OFFSET;
+    let get =
+        |index: u64| unsafe { *((uc + LINUX_UCONTEXT_MCONTEXT_OFFSET + index * 8) as *const u64) };
+    let (rip, rsp) = (get(16), get(15));
+    if !is_valid_user_ptr(rip, 1) || !is_valid_user_ptr(rsp, 1) {
+        return (-14i64) as u64;
     }
+    let mask = unsafe { *((uc + LINUX_UCONTEXT_SIGMASK_OFFSET) as *const u64) };
+    use crate::ipc::signal::{SIGKILL, SIGSTOP};
+    let old_blocked = ((mask as u32) << 1) & !((1 << SIGKILL) | (1 << SIGSTOP));
+    crate::task::scheduler::current_signal_set_blocked(old_blocked);
+
+    regs.r8 = get(0);
+    regs.r9 = get(1);
+    regs.r10 = get(2);
+    regs.r11 = get(3);
+    regs.r12 = get(4);
+    regs.r13 = get(5);
+    regs.r14 = get(6);
+    regs.r15 = get(7);
+    regs.rdi = get(8);
+    regs.rsi = get(9);
+    regs.rbp = get(10);
+    regs.rbx = get(11);
+    regs.rdx = get(12);
+    regs.rax = get(13);
+    regs.rcx = get(14);
+    regs.rsp = rsp;
+    regs.rip = rip;
+    regs.rflags = (get(17) & 0x250dd5) | 0x202;
+    #[cfg(target_arch = "x86_64")]
+    transfer_fpstate(frame_base, true);
 
     crate::serial_verbose_println!(
         "lxe linux rt_sigreturn: ok tid={} restore rax={:#x} rip={:#x} rsp={:#x} rbp={:#x} blocked={:#x}",

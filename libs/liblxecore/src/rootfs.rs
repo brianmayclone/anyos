@@ -1,3 +1,4 @@
+pub(crate) mod certificates;
 use crate::config::LxeConfig;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -729,6 +730,15 @@ pub(crate) fn repair_rootfs_runtime(rootfs: &str) {
     ensure_linux_timezone_files(rootfs);
     repair_dynamic_loader(rootfs);
     repair_tool_links(rootfs);
+    // Migrate older installations that have anchors but no generated bundle.
+    let certs = linux_path_in_rootfs(rootfs, "/var/lib/dpkg/info/ca-certificates.list");
+    if !path_exists_no_follow(&linux_path_in_rootfs(rootfs, "/etc/ssl/certs/ca-certificates.crt")) {
+        if let Ok(list) = fs::read_to_string(&certs) {
+            if !certificates::bootstrap(rootfs, &list) {
+                println!("[WARN] lxe repair: could not generate Debian CA bundle");
+            }
+        }
+    }
     repair_common_library_links(rootfs, "/lib/x86_64-linux-gnu");
     repair_common_library_links(rootfs, "/usr/lib/x86_64-linux-gnu");
 }
@@ -755,6 +765,22 @@ pub(crate) fn repair_tool_links(rootfs: &str) {
         let alias = join_path_component(&dir, name);
         if !path_exists_no_follow(&alias) && path_exists_no_follow(&join_path_component(&dir, target)) {
             let _ = fs::symlink(target, &alias);
+        }
+    }
+    // Debian's default-jre-headless selects the distribution JVM. Resolve
+    // that link in the guest namespace rather than guessing a Java version.
+    let home = linux_path_in_rootfs(rootfs, "/usr/lib/jvm/default-java");
+    if path_exists_no_follow(&home) {
+        for name in ["java", "keytool", "jar", "javac"] {
+            let alias = join_path_component(&dir, name);
+            let tool = alloc::format!("{}/bin/{}", home, name);
+            if !path_exists_no_follow(&alias)
+                && resolve_rootfs_symlink_path(rootfs, &tool)
+                    .is_some_and(|path| path_under_rootfs(rootfs, &path) && is_elf_file(&path))
+            {
+                let target = alloc::format!("../lib/jvm/default-java/bin/{}", name);
+                let _ = fs::symlink(&target, &alias);
+            }
         }
     }
 }

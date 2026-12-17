@@ -3914,6 +3914,27 @@ fn finish_detached_write(
     }
 }
 
+/// exFAT stores the first cluster and length in each open file description.
+/// Publish changes to other handles too. A WAL reader can open an empty
+/// journal before the writer allocates its first cluster. Flushing metadata
+/// alone would leave that reader returning EOF forever. Keep independent
+/// offsets and never discard a different handle's pending append data.
+fn publish_exfat_extent(state: &mut VfsState, slot: usize, old_inode: u32) {
+    let (before, tail) = state.open_files.split_at_mut(slot);
+    let Some((Some(writer), after)) = tail.split_first_mut() else { return; };
+    for peer in before.iter_mut().chain(after).flatten() {
+        if peer.fs_id != writer.fs_id || peer.path != writer.path
+            || peer.inode != old_inode || !peer.append_buffer.is_empty() {
+            continue;
+        }
+        peer.inode = writer.inode;
+        peer.size = writer.size;
+        peer.seek_cache_cluster = 0;
+        peer.seek_cache_offset = 0;
+        peer.readahead.reset(peer.position);
+    }
+}
+
 fn finish_detached_exfat_write(
     slot_id: FileDescriptor,
     plan: &DetachedWrite,
@@ -3939,6 +3960,7 @@ fn finish_detached_exfat_write(
         file.seek_cache_cluster = result.hint_cluster;
         if result.new_cluster != plan.old_inode || result.new_size != plan.old_size {
             file.entry_dirty = true;
+            publish_exfat_extent(state, slot_id as usize, plan.old_inode);
         }
         if plan.sync_write {
             exfat_commit = snapshot_open_exfat_commit(state, slot_id as usize, true)?;
@@ -4054,6 +4076,7 @@ fn finish_exfat_append_flush(
     }
     file.append_buffer.clear();
     file.append_buffer_offset = file.size;
+    publish_exfat_extent(state, slot_id as usize, pending.old_inode);
     Ok(())
 }
 
@@ -4602,6 +4625,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
             file.entry_dirty = true;
         }
         drop(exfat);
+        if new_cluster != old_inode || new_size != old_size { publish_exfat_extent(state, slot_id as usize, old_inode); }
         if sync_write {
             let mut disks_to_flush = Vec::new();
             if let Some(disk_id) = commit_open_exfat_entry(state, slot_id as usize, true)? {
@@ -4748,6 +4772,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
         file.seek_cache_cluster = hint_cluster;
         if new_cluster != old_inode || new_size != old_size {
             file.entry_dirty = true;
+            publish_exfat_extent(state, slot_id as usize, old_inode);
         }
         if sync_write {
             let mut disks_to_flush = Vec::new();
@@ -6230,6 +6255,7 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
             // cached seek cluster, which would otherwise misdirect later reads.
             file.seek_cache_offset = 0;
             file.seek_cache_cluster = 0;
+            publish_exfat_extent(state, slot_id as usize, inode);
         }
         return Ok(());
     }

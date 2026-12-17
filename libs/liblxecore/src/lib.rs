@@ -3,6 +3,10 @@
 extern crate alloc;
 
 mod index;
+#[cfg(any(not(feature = "host"), test))]
+mod desktop_entry;
+#[cfg(not(feature = "host"))]
+mod desktop;
 pub mod config;
 pub mod model;
 

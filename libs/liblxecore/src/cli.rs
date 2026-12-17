@@ -71,6 +71,33 @@ pub fn run_cli(raw: &str) {
             }
         }
         Some("repair") => repair(&mut config),
+        Some("apps") => {
+            let Ok(lease) = daemon::acquire_write(&mut config, "apps") else {
+                log_error!("lxe apps: Linux base busy");
+                process::exit(1);
+            };
+            let success = crate::desktop::sync(&config, true);
+            fs::sync();
+            lease.release();
+            if !success {
+                process::exit(1);
+            }
+            log_ok!("Applications refreshed");
+        }
+        Some("desktop-run") => {
+            let Some(entry) = argv
+                .get(1)
+                .and_then(|id| crate::desktop::lookup(&config, id))
+            else {
+                log_error!("lxe: missing or unsupported desktop entry");
+                process::exit(1);
+            };
+            let mut command = alloc::vec!["--user"];
+            command.extend(entry.argv.iter().map(String::as_str));
+            if !gui(&config, &command) {
+                process::exit(1);
+            }
+        }
         Some("run") => run(&mut config, &argv[1..]),
         Some("gui") => {
             if !gui(&config, &argv[1..]) {
@@ -122,8 +149,10 @@ fn usage() {
     println!("  lxe [--verbose] setup    (unattended Debian installation)");
     println!("  lxe [--verbose] init    (also configure the Linux root password)");
     println!("  lxe [--verbose] repair");
+    println!("  lxe apps                    (refresh Finder applications)");
+    println!("  lxe gui <program> [args...] (start an installed program as user)");
     println!("  lxe [--verbose] run [--user] <linux-elf64> [args...]");
-    println!("  lxe gui [--user] [--indirect] <absolute-linux-path> [args...]");
+    println!("  lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]");
     println!("  lxe gui [--user] --virgl <absolute-linux-path> [args...]");
     println!("      --user runs as a non-root Linux user with a separate home");
     println!("      --indirect requests driver-backed legacy GLX for compatible Mesa clients");
@@ -165,15 +194,24 @@ fn gui_status(config: &LxeConfig, mut args: &[&str]) -> Option<u32> {
     while let Some((option, rest)) = args.split_first() {
         match *option {
             "--user" if !user => user = true,
-            "--indirect" | "--virgl" if mode.is_empty() => mode = option,
+            "--indirect" | "--virgl" | "--software" if mode.is_empty() => mode = option,
             _ => break,
         }
         args = rest;
     }
-    if !args.first().is_some_and(|path| path.starts_with('/')) {
-        log_error!("lxe gui: expected an absolute Linux executable path");
-        return None;
-    }
+    let (path, rest) = args.split_first()?;
+    let resolved;
+    let path = if path.starts_with('/') {
+        *path
+    } else {
+        let Some(program) = crate::desktop::executable(&config.rootfs, path) else {
+            log_error!("lxe gui: program not found: {}", path);
+            return None;
+        };
+        resolved = program;
+        user = true;
+        &resolved
+    };
     let mut command = String::from("lxegui ");
     if !mode.is_empty() {
         command.push_str(mode);
@@ -186,7 +224,11 @@ fn gui_status(config: &LxeConfig, mut args: &[&str]) -> Option<u32> {
         command.push_str(USER_LAUNCHER);
         command.push(' ');
     }
-    command.push_str(&join_args(args));
+    command.push_str(path);
+    for arg in rest {
+        command.push(' ');
+        command.push_str(arg);
+    }
     // lxegui independently checks the expanded /usr/bin/env command.
     if command.len() > 255 {
         log_error!("lxe gui: argument list too long");
@@ -200,8 +242,6 @@ fn gui_status(config: &LxeConfig, mut args: &[&str]) -> Option<u32> {
     Some(process::waitpid(child))
 }
 
-// LXE extracts Debian archives without running maintainer scripts. Generate the
-// desktop caches explicitly, while we still have the exclusive rootfs lease.
 fn prepare_gimp(config: &mut LxeConfig, verbose: bool) -> bool {
     let lease = match daemon::acquire_write(config, "gimp") {
         Ok(lease) => lease,
@@ -211,40 +251,10 @@ fn prepare_gimp(config: &mut LxeConfig, verbose: bool) -> bool {
         }
     };
     ensure_rootfs_layout(config);
-    let packages = [
-        "base-files",
-        "libc-bin",
-        "coreutils",
-        "dash",
-        "bash",
-        "gimp",
-        "fonts-dejavu-core",
-        "fontconfig",
-        "libgdk-pixbuf2.0-bin",
-        "shared-mime-info",
-        "gtk2-engines-pixbuf",
-        "libasound2",
-        "librsvg2-common",
-        "iso-codes",
-    ]
-    .map(String::from);
+    let packages = ["gimp", "iso-codes", "libasound2"].map(String::from);
     if !apt_install(config, &packages, true, verbose) {
         log_error!("lxe gimp: installation incomplete. Run lxe gimp again to resume.");
         return false;
-    }
-    crate::rootfs::repair_tool_links(&config.rootfs);
-    for (tool, args) in [
-        (
-            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders",
-            "--update-cache",
-        ),
-        ("/usr/bin/update-mime-database", "/usr/share/mime"),
-        ("/usr/bin/fc-cache", ""),
-    ] {
-        let path = linux_path_in_rootfs(&config.rootfs, tool);
-        if run_linux_process(config, "lxe gimp", &path, args) != Some(0) {
-            return false;
-        }
     }
     fs::sync();
     lease.release();
@@ -564,6 +574,9 @@ fn repair(config: &mut LxeConfig) {
     };
     ensure_rootfs_layout(config);
     repair_rootfs_runtime(&config.rootfs);
+    if !crate::desktop::sync(config, true) {
+        log_warn!("lxe repair: could not refresh all applications");
+    }
     fs::sync();
     log_ok!("lxe repair: Linux base repaired at {}", config.rootfs);
     lease.release();
@@ -597,7 +610,9 @@ fn pkg(config: &mut LxeConfig, args: &[&str], verbose: bool) {
                 let mut progress = InstallProgress::new(verbose, 1, "package");
                 progress.set_overall(0, 1);
                 if install_deb(config, path, &config.rootfs, None, &mut progress) {
-                    crate::rootfs::repair_tool_links(&config.rootfs);
+                    if !finish_install(config, true) {
+                        log_warn!("lxe pkg: application setup incomplete");
+                    }
                     progress.set_overall(1, 1);
                     progress.finish();
                     log_ok!("lxe pkg: installed '{}'", path);
@@ -645,9 +660,11 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
         }
     };
     ensure_rootfs_layout(config);
-    apt_install(config, &packages, assume_yes, verbose);
-    crate::rootfs::repair_tool_links(&config.rootfs);
+    let success = apt_install(config, &packages, assume_yes, verbose);
     lease.release();
+    if !success {
+        process::exit(1);
+    }
 }
 
 /// `apt-get install`-style flow: resolve ONE combined dependency plan for all
@@ -677,10 +694,7 @@ fn apt_install(
             println!("{} is already the newest version.", pkg);
         }
         println!("0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.");
-        // A previous installation may have stopped before the cache was generated.
-        return crate::rootfs::file_size(&linux_path_in_rootfs(&config.rootfs, "/etc/ld.so.cache"))
-            != 0
-            || run_ldconfig(config);
+        return finish_install(config, false);
     }
 
     print_install_list(&new_packages);
@@ -709,9 +723,59 @@ fn apt_install(
     }
 
     sync_dpkg_status(config, &config.rootfs);
-    // Newly installed packages may add shared libraries; refresh
-    // /etc/ld.so.cache so subsequent process starts stay fast.
-    run_ldconfig(config)
+    finish_install(config, true)
+}
+
+// LXE extracts archives without running Debian maintainer scripts. Do the
+// toolkit setup once under the same write lease, regardless of the frontend.
+fn finish_install(config: &LxeConfig, changed: bool) -> bool {
+    crate::rootfs::repair_tool_links(&config.rootfs);
+    let installed =
+        |name| crate::rootfs::file_size(&linux_path_in_rootfs(&config.rootfs, name)) != 0;
+    if (changed || !installed("/etc/ld.so.cache"))
+        && (installed("/usr/sbin/ldconfig") || installed("/sbin/ldconfig"))
+        && !run_ldconfig(config)
+    {
+        return false;
+    }
+    for (tool, args, cache) in [
+        (
+            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders",
+            "--update-cache",
+            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+        ),
+        (
+            "/usr/bin/glib-compile-schemas",
+            "/usr/share/glib-2.0/schemas",
+            "/usr/share/glib-2.0/schemas/gschemas.compiled",
+        ),
+        (
+            "/usr/bin/update-mime-database",
+            "/usr/share/mime",
+            "/usr/share/mime/mime.cache",
+        ),
+        (
+            "/usr/bin/fc-cache",
+            "",
+            "/var/cache/fontconfig/CACHEDIR.TAG",
+        ),
+    ] {
+        if installed(tool)
+            && (changed || !installed(cache))
+            && (args.is_empty()
+                || args.starts_with('-')
+                || path_exists(&linux_path_in_rootfs(&config.rootfs, args)))
+        {
+            let path = linux_path_in_rootfs(&config.rootfs, tool);
+            if run_linux_process(config, "lxe apt", &path, args) != Some(0) {
+                log_warn!("lxe apt: {} failed", tool);
+                return false;
+            }
+        }
+    }
+    let published = crate::desktop::sync(config, false);
+    fs::sync();
+    published
 }
 
 /// Print the apt-style "The following NEW packages will be installed:" block,

@@ -214,6 +214,7 @@ pub(super) fn error(sequence: u16, code: u8, opcode: u8, value: u32) -> [u8; 32]
 }
 
 const ROOT: u32 = 1;
+const VISIBILITY_CHANGE: u32 = 1 << 16;
 const STRUCTURE_NOTIFY: u32 = 1 << 17;
 const SUBSTRUCTURE_NOTIFY: u32 = 1 << 19;
 const FOCUS_CHANGE: u32 = 1 << 21;
@@ -231,6 +232,23 @@ pub(super) fn map_state(tree: &super::drawable::Drawables, xid: u32) -> u8 {
         }
         _ => 0,
     }
+}
+
+/// A mapped child becomes viewable when its unmapped parent is shown.
+/// This transition precedes exposure. Ordinary redraws must not repeat it.
+pub(super) fn visibility_on_map(
+    tree: &super::drawable::Drawables,
+    xid: u32,
+    sequence: u16,
+) -> Option<[u8; 32]> {
+    if tree.get(xid).ok()?.events & VISIBILITY_CHANGE == 0 || map_state(tree, xid) != 2 {
+        return None;
+    }
+    let mut event = [0; 32];
+    event[0] = 15; // VisibilityNotify, state = VisibilityUnobscured
+    put16(&mut event, 2, sequence);
+    put32(&mut event, 4, xid);
+    Some(event)
 }
 
 /// Unmapping preserves the drawable and the children's map bits. The

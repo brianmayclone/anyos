@@ -5,6 +5,11 @@
 
 use crate::arch::x86::port::{inb, outb};
 
+// The CMOS index register is shared by all CPUs. Keep a complete RTC
+// sample (including mode B) or NVRAM operation under one IRQ-safe lock.
+// A racing index write can otherwise interpret a BCD year 0x26 as 2038.
+static CMOS: crate::sync::spinlock::Spinlock<()> = crate::sync::spinlock::Spinlock::new(());
+
 /// Time from RTC
 #[derive(Debug, Clone, Copy)]
 pub struct RtcTime {
@@ -47,18 +52,23 @@ fn is_updating() -> bool {
 
 /// Read the current time from the RTC
 pub fn read_time() -> RtcTime {
-    // Wait for any update to finish
-    while is_updating() {}
-
-    let mut seconds = read_cmos(0x00);
-    let mut minutes = read_cmos(0x02);
-    let mut hours = read_cmos(0x04);
-    let mut day = read_cmos(0x07);
-    let mut month = read_cmos(0x08);
-    let mut year = read_cmos(0x09) as u16;
-
-    // Read register B to check format
-    let reg_b = read_cmos(0x0B);
+    let (mut seconds, mut minutes, mut hours, mut day, mut month, mut year, reg_b) = loop {
+        let _guard = CMOS.lock();
+        if is_updating() {
+            core::hint::spin_loop();
+            continue;
+        }
+        let seconds = read_cmos(0x00);
+        let minutes = read_cmos(0x02);
+        let hours = read_cmos(0x04);
+        let day = read_cmos(0x07);
+        let month = read_cmos(0x08);
+        let year = read_cmos(0x09) as u16;
+        let mode = read_cmos(0x0B);
+        if !is_updating() && read_cmos(0x00) == seconds {
+            break (seconds, minutes, hours, day, month, year, mode);
+        }
+    };
 
     // Convert BCD to binary if needed
     if reg_b & 0x04 == 0 {
@@ -71,8 +81,8 @@ pub fn read_time() -> RtcTime {
     }
 
     // Convert 12-hour to 24-hour if needed
-    if reg_b & 0x02 == 0 && hours & 0x80 != 0 {
-        hours = ((hours & 0x7F) + 12) % 24;
+    if reg_b & 0x02 == 0 {
+        hours = ((hours & 0x7F) % 12) + if hours & 0x80 != 0 { 12 } else { 0 };
     }
 
     // Assume 21st century
@@ -98,6 +108,7 @@ pub fn read_datetime() -> (u16, u8, u8, u8, u8, u8) {
 ///
 /// Disables RTC update cycle, writes all registers, re-enables updates.
 pub fn set_time(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) {
+    let _guard = CMOS.lock();
     // Read register B to determine BCD vs binary mode.
     let reg_b = read_cmos(0x0B);
     let is_bcd = reg_b & 0x04 == 0;
@@ -108,10 +119,15 @@ pub fn set_time(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) {
     // Year: RTC stores only 2-digit year (0-99), we assume 21st century.
     let year2 = (year % 100) as u8;
 
+    let hour = if reg_b & 0x02 == 0 {
+        let value = if hour % 12 == 0 { 12 } else { hour % 12 };
+        let encoded = if is_bcd { binary_to_bcd(value) } else { value };
+        encoded | if hour >= 12 { 0x80 } else { 0 }
+    } else if is_bcd { binary_to_bcd(hour) } else { hour };
     if is_bcd {
         write_cmos(0x00, binary_to_bcd(sec));
         write_cmos(0x02, binary_to_bcd(min));
-        write_cmos(0x04, binary_to_bcd(hour));
+        write_cmos(0x04, hour);
         write_cmos(0x07, binary_to_bcd(day));
         write_cmos(0x08, binary_to_bcd(month));
         write_cmos(0x09, binary_to_bcd(year2));
@@ -138,6 +154,7 @@ const NVRAM_END: u8 = 0x7F;
 /// Read a single byte from CMOS NVRAM.
 /// `addr` is the CMOS register (0x10–0x7F). Returns 0 if out of range.
 pub fn nvram_read(addr: u8) -> u8 {
+    let _guard = CMOS.lock();
     if addr < NVRAM_START || addr > NVRAM_END {
         return 0;
     }
@@ -147,6 +164,7 @@ pub fn nvram_read(addr: u8) -> u8 {
 /// Write a single byte to CMOS NVRAM.
 /// `addr` is the CMOS register (0x10–0x7F). Ignored if out of range.
 pub fn nvram_write(addr: u8, val: u8) {
+    let _guard = CMOS.lock();
     if addr < NVRAM_START || addr > NVRAM_END {
         return;
     }
@@ -156,6 +174,7 @@ pub fn nvram_write(addr: u8, val: u8) {
 /// Read a block of bytes from CMOS NVRAM starting at `start_addr`.
 /// Returns the number of bytes read.
 pub fn nvram_read_block(start_addr: u8, buf: &mut [u8]) -> usize {
+    let _guard = CMOS.lock();
     let mut count = 0;
     let mut addr = start_addr;
     for byte in buf.iter_mut() {
@@ -172,6 +191,7 @@ pub fn nvram_read_block(start_addr: u8, buf: &mut [u8]) -> usize {
 /// Write a block of bytes to CMOS NVRAM starting at `start_addr`.
 /// Returns the number of bytes written.
 pub fn nvram_write_block(start_addr: u8, data: &[u8]) -> usize {
+    let _guard = CMOS.lock();
     let mut count = 0;
     let mut addr = start_addr;
     for &byte in data {

@@ -100,6 +100,9 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off",
                "-netdev", "user,id=n0" + ("" if install or online else ",restrict=on"),
                "-device", "virtio-net-pci,netdev=n0"]
+        if getattr(args, "audio_capture", None):
+            cmd += ["-audiodev", f"wav,id=pcm,path={args.audio_capture},out.frequency=48000",
+                    "-device", "AC97,audiodev=pcm"]
         if rdp_port is not None:
             check(not install and not online and 1024 <= rdp_port <= 65535,
                   "RDP test requires an isolated snapshot and an unprivileged port")

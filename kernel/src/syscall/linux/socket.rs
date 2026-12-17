@@ -1,6 +1,7 @@
 use super::*;
 pub(super) mod unix;
 mod rights;
+mod route;
 pub(crate) use rights::Rights;
 use crate::ipc::anon_pipe;
 use crate::fs::fd_table::FdKind;
@@ -57,6 +58,7 @@ static NEXT_EPHEMERAL: AtomicU32 = AtomicU32::new(EPHEMERAL_FIRST as u32);
 enum LinuxSocketKind {
     Empty,
     UnixStream,
+    Route,
     InetStream,
     InetDatagram,
     Inet6Stream,
@@ -65,14 +67,17 @@ enum LinuxSocketKind {
 
 #[derive(Clone, Copy)]
 enum LinuxSocketState {
+    Route(route::Route),
     UnixBound { token: u32 },
     UnixPair { rx: u32, tx: u32, packet: bool },
     Empty,
     New,
     TcpBound {
+        address: IpAddr,
         local_port: u16,
     },
     TcpListener {
+        address: IpAddr,
         listener_id: u32,
         local_port: u16,
     },
@@ -154,6 +159,7 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
             LinuxSocketKind::Inet6Datagram
         }
         (AF_INET6, _) => return linux_err(EPROTONOSUPPORT),
+        (route::AF_NETLINK, SOCK_DGRAM | 3) if protocol == 0 => LinuxSocketKind::Route,
         (AF_UNIX, SOCK_STREAM) if protocol == 0 => LinuxSocketKind::UnixStream,
         (AF_UNIX, _) => return linux_err(EPROTONOSUPPORT),
         _ => return linux_err(EAFNOSUPPORT),
@@ -325,8 +331,47 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             0
         }
         LinuxSocketKind::UnixStream => unix::connect(socket_id, addr_ptr, addr_len),
+        LinuxSocketKind::Route => linux_err(EOPNOTSUPP),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
+}
+
+// bind(port=0) allocates immediately: programs pass getsockname() to
+// child processes before accepting the first local connection.
+fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
+    const EADDRINUSE: i32 = 98;
+    let Some(index) = socket_index(socket_id) else {
+        return linux_err(EBADF);
+    };
+    for _ in 0..=MAX_LINUX_SOCKETS {
+        let port = if requested == 0 {
+            let Some(port) = crate::net::tcp::connect::available_port() else {
+                break;
+            };
+            port
+        } else {
+            requested
+        };
+        let mut table = LINUX_SOCKETS.lock();
+        if !table[index].in_use {
+            return linux_err(EBADF);
+        }
+        if !matches!(table[index].state, LinuxSocketState::New) {
+            return linux_err(EINVAL);
+        }
+        if table.iter().any(|s| s.in_use && matches!(s.state,
+            LinuxSocketState::TcpBound { local_port, .. } | LinuxSocketState::TcpListener { local_port, .. }
+            if local_port == port)) {
+            if requested != 0 { break; }
+            continue;
+        }
+        table[index].state = LinuxSocketState::TcpBound {
+            address,
+            local_port: port,
+        };
+        return 0;
+    }
+    linux_err(EADDRINUSE)
 }
 
 pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
@@ -340,24 +385,18 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
     };
     match entry.kind {
         LinuxSocketKind::InetStream => {
-            let (_ip, port) = match read_sockaddr_in(addr_ptr, addr_len) {
+            let (ip, port) = match read_sockaddr_in(addr_ptr, addr_len) {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !socket_set_state(socket_id, LinuxSocketState::TcpBound { local_port: port }) {
-                return linux_err(EBADF);
-            }
-            0
+            bind_tcp(socket_id, IpAddr::V4(ip), port)
         }
         LinuxSocketKind::Inet6Stream => {
-            let (_ip, port) = match read_sockaddr_in6(addr_ptr, addr_len) {
+            let (ip, port) = match read_sockaddr_in6(addr_ptr, addr_len) {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            if !socket_set_state(socket_id, LinuxSocketState::TcpBound { local_port: port }) {
-                return linux_err(EBADF);
-            }
-            0
+            bind_tcp(socket_id, IpAddr::V6(ip), port)
         }
         LinuxSocketKind::InetDatagram => {
             let (_ip, port) = match read_sockaddr_in(addr_ptr, addr_len) {
@@ -404,6 +443,7 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             0
         }
         LinuxSocketKind::UnixStream => unix::bind(socket_id, addr_ptr, addr_len, None),
+        LinuxSocketKind::Route => route::bind(socket_id, addr_ptr, addr_len),
         LinuxSocketKind::Empty => linux_err(EBADF),
     }
 }
@@ -417,19 +457,27 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
         Some(entry) => entry,
         None => return linux_err(EBADF),
     };
-    let local_port = match entry.state {
+    let (local_port, address) = match entry.state {
         LinuxSocketState::UnixBound { token } => return unix::listen(token, backlog),
-        LinuxSocketState::TcpBound { local_port } => local_port,
+        LinuxSocketState::TcpBound {
+            local_port,
+            address,
+        } => (local_port, address),
         LinuxSocketState::TcpListener { .. } => return 0,
         _ => return linux_err(EINVAL),
     };
-    let listener_id = crate::net::tcp::listen(local_port, backlog.min(16) as u16);
+    let listener_id = crate::net::tcp::connect::listen_on(
+        local_port,
+        backlog.min(16) as u16,
+        (!address.is_unspecified()).then_some(address),
+    );
     if listener_id == u32::MAX {
         return linux_err(EAGAIN);
     }
     if socket_set_state(
         socket_id,
         LinuxSocketState::TcpListener {
+            address,
             listener_id,
             local_port,
         },
@@ -527,6 +575,7 @@ pub(super) fn linux_sendto(
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Route(_) => route::send(socket_id, buf_ptr, len, addr_ptr, addr_len),
         LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_write(fd, buf_ptr, len)
@@ -626,6 +675,7 @@ pub(super) fn linux_recvfrom(
         None => return linux_err(EBADF),
     };
     match entry.state {
+        LinuxSocketState::Route(_) => route::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr),
         LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_read(fd, buf_ptr, len)
@@ -810,10 +860,24 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         None => return linux_err(EBADF),
     };
     let port = match entry.state {
-        LinuxSocketState::TcpBound { local_port }
-        | LinuxSocketState::TcpListener { local_port, .. }
-        | LinuxSocketState::Udp { local_port, .. }
-        | LinuxSocketState::UdpV6 { local_port, .. } => local_port,
+        LinuxSocketState::Route(r) => return route::write_addr(addr_ptr, addrlen_ptr, r.port),
+        LinuxSocketState::TcpBound {
+            local_port,
+            address,
+        }
+        | LinuxSocketState::TcpListener {
+            local_port,
+            address,
+            ..
+        } => {
+            return match address {
+                IpAddr::V4(ip) => write_sockaddr_in(addr_ptr, addrlen_ptr, ip, local_port),
+                IpAddr::V6(ip) => write_sockaddr_in6(addr_ptr, addrlen_ptr, ip, local_port),
+            }
+        }
+        LinuxSocketState::Udp { local_port, .. } | LinuxSocketState::UdpV6 { local_port, .. } => {
+            local_port
+        }
         _ => 0,
     };
     if entry.kind == LinuxSocketKind::Inet6Stream || entry.kind == LinuxSocketKind::Inet6Datagram {
@@ -1231,6 +1295,7 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
     };
 
     let ready = match state {
+        LinuxSocketState::Route(r) => events & if r.readable() { POLLIN | POLLOUT } else { POLLOUT },
         LinuxSocketState::UnixBound { token } if unix::ready(token) => events & POLLIN,
         LinuxSocketState::UnixPair { rx, tx, .. } => {
             let (available, eof, writes) = anon_pipe::read_status(rx);
@@ -1354,6 +1419,7 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
                         LinuxSocketState::New
                     }
                     LinuxSocketKind::UnixStream => LinuxSocketState::New,
+                    LinuxSocketKind::Route => LinuxSocketState::Route(route::Route::default()),
                     LinuxSocketKind::Empty => LinuxSocketState::Empty,
                 },
             };
@@ -1427,6 +1493,19 @@ fn socket_set_state(socket_id: u32, state: LinuxSocketState) -> bool {
     let mut table = LINUX_SOCKETS.lock();
     if !table[idx].in_use {
         return false;
+    }
+    match state {
+        LinuxSocketState::TcpConnected { tcp_id, .. }
+        | LinuxSocketState::TcpConnecting { tcp_id, .. }
+        | LinuxSocketState::TcpConnectedV6 { tcp_id, .. }
+        | LinuxSocketState::TcpConnectingV6 { tcp_id, .. }
+        | LinuxSocketState::TcpListener {
+            listener_id: tcp_id,
+            ..
+        } => {
+            crate::net::tcp::util::own_by_descriptor(tcp_id);
+        }
+        _ => {}
     }
     table[idx].state = state;
     true

@@ -436,6 +436,24 @@ impl super::AudioDriver for Ac97Driver {
     fn write_pcm(&mut self, data: &[u8]) -> usize {
         write_pcm(data)
     }
+    fn queued_frames(&self) -> usize {
+        let mut guard = AC97.lock();
+        let Some(state) = guard.as_mut() else { return 0; };
+        state.service();
+        if !state.playing || state.draining { return 0; }
+        let bdl = phys_to_virt_or_identity(PhysAddr::new(state.bdl_phys as u64)) as *const BdlEntry;
+        // PICB is the number of remaining 16-bit samples in the current
+        // descriptor. Descriptors after CIV may be partially filled.
+        let mut idx = unsafe { port::inb(state.nabmbar + NABM_PO_CIV) as usize } % BDL_ENTRIES;
+        if idx == state.write_idx as usize { return 0; }
+        let mut samples = unsafe { port::inw(state.nabmbar + NABM_PO_PICB) as usize };
+        idx = (idx + 1) % BDL_ENTRIES;
+        while idx != state.write_idx as usize {
+            samples += unsafe { (*bdl.add(idx)).ctl_len as usize } & 0xffff;
+            idx = (idx + 1) % BDL_ENTRIES;
+        }
+        samples / 2
+    }
     fn stop(&mut self) {
         stop();
     }

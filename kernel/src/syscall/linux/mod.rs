@@ -28,6 +28,7 @@ use fb::*;
 use fs::*;
 use io::*;
 use ipc::*;
+pub(crate) use ipc::{exec_semaphores, undo_semaphores};
 use memory::*;
 use path::*;
 use process::*;
@@ -150,6 +151,7 @@ const LINUX_SYS_KILL: u64 = 62;
 const LINUX_SYS_UNAME: u64 = 63;
 const LINUX_SYS_SEMGET: u64 = 64;
 const LINUX_SYS_SEMOP: u64 = 65;
+const LINUX_SYS_SEMTIMEDOP: u64 = 220;
 const LINUX_SYS_SEMCTL: u64 = 66;
 const LINUX_SYS_SHMDT: u64 = 67;
 const LINUX_SYS_MSGGET: u64 = 68;
@@ -384,6 +386,30 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     }
 
     let result = match nr {
+        // ALSA output: 48 kHz stereo S16_LE. No global stop, capture or
+        // volume controls are exposed to Linux clients.
+        #[cfg(target_arch = "x86_64")]
+        0x4159_5043 => {
+            use crate::{drivers::audio, task::{capabilities::CAP_AUDIO, scheduler}};
+            if scheduler::current_thread_capabilities() & CAP_AUDIO == 0 {
+                linux_err(EACCES)
+            } else if !audio::is_available() {
+                linux_err(ENODEV)
+            } else {
+                match a1 {
+                    0 => 48000,
+                    1 if a3 <= 4096 => {
+                        let bytes = (a3 * 4) as usize;
+                        let Some(pcm) = handlers::helpers::copy_user_bytes(a2, bytes, 16384) else {
+                            return linux_err(EFAULT);
+                        };
+                        (audio::write_pcm(&pcm) / 4) as u64
+                    }
+                    2 => audio::with_audio(|d| d.queued_frames() as u64).unwrap_or(0),
+                    _ => linux_err(EINVAL),
+                }
+            }
+        }
         // Private anyOS extension for the in-guest Vulkan ICD. Only expose
         // the bounded, device-independent compute API to Linux callers.
         0x4159_4750 => match a1 {
@@ -430,8 +456,11 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_MPROTECT => linux_mprotect(a1, a2, a3),
         LINUX_SYS_MUNMAP => linux_munmap(a1, a2),
         LINUX_SYS_MREMAP => linux_mremap(a1, a2, a3, a4, a5),
+        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMGET => linux_shmget(a1, a2, a3),
+        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMAT => linux_shmat(a1, a2, a3),
+        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMCTL => linux_shmctl(a1, a2, a3),
         LINUX_SYS_RT_SIGACTION => linux_rt_sigaction(a1, a2, a3, a4),
         LINUX_SYS_RT_SIGPROCMASK => linux_rt_sigprocmask(a1, a2, a3, a4),
@@ -501,8 +530,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_WAIT4 => linux_wait4(regs.rip, linux_i32_arg(a1) as i64, a2, a3, a4),
         LINUX_SYS_KILL => linux_kill(linux_i32_arg(a1) as i64, a2),
         LINUX_SYS_SEMGET => linux_semget(a1, a2, a3),
-        LINUX_SYS_SEMOP => linux_semop(a1, a2, a3),
+        LINUX_SYS_SEMOP => linux_semop(a1, a2, a3, 0),
+        LINUX_SYS_SEMTIMEDOP => linux_semop(a1, a2, a3, a4),
         LINUX_SYS_SEMCTL => linux_semctl(a1, a2, a3, a4),
+        #[cfg(target_arch = "x86_64")]
         LINUX_SYS_SHMDT => linux_shmdt(a1),
         LINUX_SYS_MSGGET => linux_msgget(a1, a2),
         LINUX_SYS_MSGSND => linux_msgsnd(a1, a2, a3, a4),
@@ -609,10 +640,21 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4),
         // Linux reports only the low eight bits to wait4. In particular,
         // exit(-1) must not collide with the native waitpid error sentinel.
-        LINUX_SYS_EXIT => handlers::sys_exit(a1 as u8 as u32) as u64,
+        LINUX_SYS_EXIT => {
+            if !crate::task::scheduler::has_live_pd_siblings() {
+                if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+                    undo_semaphores(pd);
+                }
+            }
+            handlers::sys_exit(a1 as u8 as u32) as u64
+        }
         LINUX_SYS_EXIT_GROUP => {
             let code = a1 as u8 as u32;
             crate::task::scheduler::exit_linux_group(code);
+            // wait4 must see SEM_UNDO before the deferred PD reaper runs.
+            if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+                undo_semaphores(pd);
+            }
             handlers::sys_exit(code) as u64
         }
         LINUX_SYS_TGKILL => linux_tgkill(linux_i32_arg(a1), linux_i32_arg(a2), a3),

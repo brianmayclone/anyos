@@ -197,6 +197,8 @@ pub(crate) struct Tcb {
 
     // ── Ownership tracking ──
     pub owner_tid: u32,
+    /// Optional bind address for listeners. Native wildcard sockets accept both families.
+    pub listen_addr: Option<crate::net::types::IpAddr>,
 
     // ── Blocking I/O ──
     pub waiting_tid: u32,
@@ -238,6 +240,7 @@ impl Tcb {
             parent_listener: None,
             accepted: false,
             owner_tid: 0,
+            listen_addr: None,
             waiting_tid: 0,
         }
     }

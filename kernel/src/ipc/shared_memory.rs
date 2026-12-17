@@ -16,6 +16,9 @@ use crate::sync::spinlock::Spinlock;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod sysv;
+
 /// Base virtual address for SHM mappings in user processes.
 const SHM_BASE: u64 = 0x1000_0000;
 
@@ -37,6 +40,8 @@ pub struct SharedRegion {
     /// TID of the creating process (0 = owner released / destroyed).
     pub owner_tid: u32,
     owner_pd: Option<PhysAddr>,
+    #[cfg(target_arch = "x86_64")]
+    sysv: Option<sysv::Segment>,
     /// Active per-process mappings.
     mappings: Vec<ShmMapping>,
 }
@@ -125,6 +130,8 @@ pub fn create(size: usize, owner_tid: u32) -> Option<u32> {
         size: pages * FRAME_SIZE,
         owner_tid,
         owner_pd: Some(owner_pd),
+        #[cfg(target_arch = "x86_64")]
+        sysv: None,
         mappings: Vec::new(),
     };
 
@@ -165,6 +172,8 @@ pub fn create_kernel(size: usize) -> Option<u32> {
         size: pages * FRAME_SIZE,
         owner_tid: 0,
         owner_pd: None,
+        #[cfg(target_arch = "x86_64")]
+        sysv: None,
         mappings: Vec::new(),
     });
     Some(id)
@@ -177,7 +186,7 @@ pub fn create_kernel(size: usize) -> Option<u32> {
 /// on failure. If the region is already mapped in this address space, returns the
 /// existing mapping address.
 pub fn map_into_current(region_id: u32) -> u64 {
-    map_region(region_id, None)
+    map_region(region_id, None, None)
 }
 
 /// A temporary IPC reader must never accidentally borrow and then unmap an
@@ -190,10 +199,14 @@ pub fn map_transfer(region_id: u32, owner_tid: u32, bytes: usize) -> u64 {
     let Some(end) = bytes.checked_add(FRAME_SIZE - 1) else {
         return 0;
     };
-    map_region(region_id, Some((owner_tid, end / FRAME_SIZE * FRAME_SIZE)))
+    map_region(
+        region_id,
+        Some((owner_tid, end / FRAME_SIZE * FRAME_SIZE)),
+        None,
+    )
 }
 
-fn map_region(region_id: u32, transfer: Option<(u32, usize)>) -> u64 {
+fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32, bool)>) -> u64 {
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
         return 0;
     };
@@ -204,13 +217,23 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>) -> u64 {
         None => return 0,
     };
 
-    if transfer.is_some_and(|(owner, size)| {
-        regions[idx].owner_tid != owner || regions[idx].size != size
-    }) {
+    #[cfg(target_arch = "x86_64")]
+    match (regions[idx].sysv.as_ref(), linux) {
+        (None, None) => {}
+        (Some(seg), Some((uid, read_only))) if seg.can_map(uid, read_only) => {}
+        _ => return 0,
+    }
+    if transfer
+        .is_some_and(|(owner, size)| regions[idx].owner_tid != owner || regions[idx].size != size)
+    {
         return 0;
     }
     // Return existing mapping if already mapped in this address space
-    if let Some(mapping) = regions[idx].mappings.iter().find(|m| m.pd == pd) {
+    if let Some(mapping) = regions[idx]
+        .mappings
+        .iter()
+        .find(|m| m.pd == pd && linux.is_none())
+    {
         return if transfer.is_some() || mapping.retiring {
             0
         } else {
@@ -224,7 +247,12 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>) -> u64 {
     };
     let pages = regions[idx].physical_frames.0.len();
     #[cfg(target_arch = "x86_64")]
-    let flags = 0x07 | virtual_mem::PTE_BORROWED | virtual_mem::PTE_SHARED;
+    let flags = (if matches!(linux, Some((_, true))) {
+        0x05
+    } else {
+        0x07
+    }) | virtual_mem::PTE_BORROWED
+        | virtual_mem::PTE_SHARED;
     #[cfg(not(target_arch = "x86_64"))]
     let flags = 0x07;
 
@@ -270,7 +298,11 @@ fn unmap(region_id: u32, range: Option<(u64, u64)>) -> bool {
         let Some(region) = regions.iter_mut().find(|r| r.id == region_id) else {
             return false;
         };
-        let Some(mapping) = region.mappings.iter_mut().find(|m| m.pd == pd) else {
+        let Some(mapping) = region
+            .mappings
+            .iter_mut()
+            .find(|m| m.pd == pd && range.is_none_or(|(addr, _)| m.vaddr == addr))
+        else {
             return false;
         };
         if mapping.retiring
@@ -289,7 +321,9 @@ fn unmap(region_id: u32, range: Option<(u64, u64)>) -> bool {
     virtual_mem::flush_user_translations();
     let mut regions = SHARED_REGIONS.lock();
     if let Some(idx) = regions.iter().position(|r| r.id == region_id) {
-        regions[idx].mappings.retain(|m| m.pd != pd);
+        regions[idx].mappings.retain(|m| {
+            m.pd != pd || !m.retiring || range.is_some_and(|(addr, _)| addr != m.vaddr)
+        });
         if let Some(dead) = take_unused(&mut regions, idx) {
             drop(regions);
             drop(dead);
@@ -333,6 +367,8 @@ pub fn region_size(region_id: u32) -> usize {
 /// address space, before its root frame can be reused. A worker's exit must
 /// never tear down mappings that are still in use by its siblings.
 pub(crate) fn cleanup_address_space(pd: PhysAddr) {
+    #[cfg(target_arch = "x86_64")]
+    crate::syscall::linux::undo_semaphores(pd);
     let mut dead = Vec::new();
     let mut regions = SHARED_REGIONS.lock();
     for i in (0..regions.len()).rev() {
@@ -384,17 +420,24 @@ impl ForkMappings {
         let mut ranges = Vec::new();
         let mut regions = SHARED_REGIONS.lock();
         for region in regions.iter_mut() {
-            let Some(mapping) = region.mappings.iter().find(|m| m.pd == parent) else {
-                continue;
-            };
-            if mapping.retiring {
-                return None;
+            for index in 0..region.mappings.len() {
+                let mapping = &region.mappings[index];
+                if mapping.pd != parent {
+                    continue;
+                }
+                if mapping.retiring {
+                    return None;
+                }
+                let vaddr = mapping.vaddr;
+                region.mappings.try_reserve(1).ok()?;
+                ranges.try_reserve(1).ok()?;
+                region.mappings.push(ShmMapping {
+                    pd: child,
+                    vaddr,
+                    retiring: false,
+                });
+                ranges.push((vaddr, region.physical_frames.clone()));
             }
-            let vaddr = mapping.vaddr;
-            region.mappings.try_reserve(1).ok()?;
-            ranges.try_reserve(1).ok()?;
-            region.mappings.push(ShmMapping { pd: child, vaddr, retiring: false });
-            ranges.push((vaddr, region.physical_frames.clone()));
         }
         drop(regions);
         ranges.sort_unstable_by_key(|r| r.0);
@@ -424,6 +467,10 @@ impl ForkMappings {
 }
 
 fn take_unused(regions: &mut Vec<SharedRegion>, idx: usize) -> Option<SharedRegion> {
+    #[cfg(target_arch = "x86_64")]
+    if regions[idx].sysv.as_ref().is_some_and(|seg| !seg.removed) {
+        return None;
+    }
     (regions[idx].mappings.is_empty() && regions[idx].owner_pd.is_none())
         .then(|| regions.swap_remove(idx))
 }

@@ -3,7 +3,7 @@ use super::{
     apt_install, daemon, ensure_rootfs_layout, fs, gui, join_args, linux_path_in_rootfs, println,
     run_user_command, user_launcher_installed, LxeConfig, String,
 };
-use crate::rootfs::{file_size, repair_tool_links};
+use crate::rootfs::file_size;
 
 const BLENDER: &str = "/usr/bin/blender";
 
@@ -30,26 +30,10 @@ fn prepare(config: &mut LxeConfig, verbose: bool) -> bool {
         }
     };
     ensure_rootfs_layout(config);
-    let packages = [
-        "base-files",
-        "libc-bin",
-        "coreutils",
-        "dash",
-        "bash",
-        "blender",
-        "blender-data",
-        "python3",
-        "python3-numpy",
-        "libgl1-mesa-dri",
-        "libglx-mesa0",
-        "fontconfig",
-        "fonts-dejavu-core",
-    ]
-    .map(String::from);
+    let packages = ["blender", "python3-numpy"].map(String::from);
     if !apt_install(config, &packages, true, verbose) {
         return false;
     }
-    repair_tool_links(&config.rootfs);
     fs::sync();
     ready(config)
 }
