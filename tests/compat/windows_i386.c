@@ -8,6 +8,8 @@ API void Sleep(u32);
 API u32 GetCurrentThreadId(void);
 API u32 GetCurrentProcessId(void);
 API u32 GetCurrentDirectoryW(u32, uint16_t *);
+API void OutputDebugStringA(const char *);
+API void OutputDebugStringW(const uint16_t *);
 API int ProcessIdToSessionId(u32, u32 *);
 API void SetLastError(u32);
 API u32 GetLastError(void);
@@ -1504,6 +1506,9 @@ int mainCRTStartup(void) {
     uint16_t **wv = *__p___wargv();
     if (*__p___argc() == 2 && av && av[1]) {
         if (av[1][0] == 'p') {
+            // These must never appear in the six-byte stdout/stderr pipe.
+            OutputDebugStringA("WXE32_DEBUG_A\n");
+            OutputDebugStringW(L"WXE32_DEBUG_W_\u03a9\n");
             u32 n = 0;
             if (GetFileType(1) != 3 || GetFileType(2) != 3 || GetFileType(3) != 0)
                 return 44;

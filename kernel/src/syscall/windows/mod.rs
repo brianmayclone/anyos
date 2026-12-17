@@ -263,6 +263,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             | WXE_NT_QUERY_PERFORMANCE_COUNTER
             | WXE_NT_QUERY_SYSTEM_TIME
             | WXE_NT_DELAY_EXECUTION
+            | 0x02b2 | 0x02b3 // OutputDebugStringA/W already log their payload
             | libwxeui::TRY_MESSAGE
     ) && !(nr == handles::WAIT && a2 == 0) {
         crate::serial_verbose_println!(
@@ -401,6 +402,20 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             });
         }
         0x02b1 => return files::drive_type(a1, a2 != 0),
+        // Debugger output is independent of the application's standard
+        // streams. A redirected pipe may contain a private child protocol.
+        0x02b2 | 0x02b3 => {
+            if a1 != 0 && crate::drivers::serial::is_verbose() {
+                if nr == 0x02b3 {
+                    if let Some(text) = read_user_utf16_z(a1, MAX_WXE_STRING) {
+                        crate::drivers::serial::write_bytes(text.as_bytes());
+                    }
+                } else if let Some(bytes) = files::terminated(a1, MAX_WXE_STRING, false) {
+                    crate::drivers::serial::write_bytes(&bytes[..bytes.len() - 1]);
+                }
+            }
+            return 0;
+        }
         0x0290 => return files::file_type(a1).unwrap_or(0),
         0x0291 => return files::handle_info(a1, a2).unwrap_or(0),
         0x0292 => return files::attributes_ex(a1, a2 as u32, a3).unwrap_or(0),

@@ -41,10 +41,14 @@ IMPORT int CreateProcessW(const Unit *, Unit *, void *, void *, int, unsigned, v
                           const void *, ChildInfo *);
 IMPORT unsigned GetPriorityClass(uintptr_t);
 IMPORT int GetExitCodeProcess(uintptr_t, unsigned *);
+IMPORT void OutputDebugStringA(const char *);
+IMPORT void OutputDebugStringW(const Unit *);
 
 #include "windows_shell.h"
 
 static void test_children(void) {
+    OutputDebugStringA("WXE64_DEBUG_A\n");
+    OutputDebugStringW(L"WXE64_DEBUG_W_\u03a9\n");
     if (!test_shell_launch()) ExitProcess(233);
     // This is the same PE32 pipe child used by the i386 regression.
     static Unit line[] = L"\"/system/bin/i386.exe\" p";

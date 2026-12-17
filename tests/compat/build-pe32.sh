@@ -10,6 +10,8 @@ EXPORTS
  GetCurrentThreadId@0
  GetCurrentProcessId@0
  GetCurrentDirectoryW@8
+ OutputDebugStringA@4
+ OutputDebugStringW@4
  ProcessIdToSessionId@8
  SetLastError@4
  GetLastError@0

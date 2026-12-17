@@ -201,6 +201,9 @@ class Guest:
         marker = re.search(rb"WXE_OK pid=(\d+)", out)
         status = re.search(rb"wxe run: process (\d+) exited with 37", out)
         check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
+        for abi in (32, 64):
+            check(f"WXE{abi}_DEBUG_A".encode() in out and f"WXE{abi}_DEBUG_W_Ω".encode() in out,
+                  f"PE{abi} ANSI or Unicode debug output missing from verbose serial log")
         dll = self.command("wxe run /system/bin/tls.exe")
         check(re.search(rb"wxe run: process \d+ exited with 43", dll), "DLL/TLS/event test failed")
         for arg, expected in (("", 57), ("unhandled", 0xE0123456),

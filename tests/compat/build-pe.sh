@@ -32,6 +32,8 @@ EXPORTS
  UnmapViewOfFile
  CloseHandle
  GetCurrentProcessId
+ OutputDebugStringA
+ OutputDebugStringW
  GetCurrentDirectoryW
  SetCurrentDirectoryW
  Sleep

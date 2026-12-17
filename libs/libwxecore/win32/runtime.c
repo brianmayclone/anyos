@@ -64,10 +64,7 @@ int WIN(ReadFile, 20) ReadFile(u32 fd, void *buf, u32 len, u32 *done, void *over
 }
 int __stdcall SetHandleInformation(u32, u32, u32);
 static void print(const char *s) {
-    u32 n = 0;
-    while (s[n] && n < 1024)
-        n++;
-    WriteConsoleA(2, s, n, NULL, NULL);
+    wxe_call(0x2b2, U(s), 0, 0, 0);
 }
 void release_children(void);
 __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
@@ -94,6 +91,10 @@ __declspec(noreturn) void missing_import(void) {
 void WIN(OutputDebugStringA, 4) OutputDebugStringA(const char *s) {
     if (s)
         print(s);
+}
+void WIN(OutputDebugStringW, 4) OutputDebugStringW(const u16 *s) {
+    if (s)
+        wxe_call(0x2b3, U(s), 0, 0, 0);
 }
 int WIN(QueryPerformanceCounter, 4) QueryPerformanceCounter(int64_t *t) {
     return t && wxe_call(8, U(t), 0, 0, 0) == 0;
