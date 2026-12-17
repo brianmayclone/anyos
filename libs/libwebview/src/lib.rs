@@ -291,6 +291,7 @@ const STYLE_AFFECTING_ATTRS: &[&str] = &[
     "hidden",
     "indeterminate",
     "lang",
+    "media",
     "multiple",
     "name",
     "open",
@@ -492,7 +493,7 @@ pub struct WebView {
     external_sheets: Vec<css::Stylesheet>,
     /// Cached inline `<style>` blocks — parsed once in `set_html()`, reused on relayout.
     /// Invalidated only by `set_html()` (new page) or JS mutations that alter `<style>` tags.
-    inline_sheets: Vec<css::Stylesheet>,
+    inline_sheets: Vec<(css::MediaList, css::Stylesheet)>,
     /// Whether inline sheets need re-parsing (set by JS mutations, cleared after parse).
     inline_sheets_dirty: bool,
     /// Whether the keyframes collection needs rebuilding from sheets.
@@ -582,6 +583,8 @@ pub struct WebView {
     /// Headless mode: never create or touch compositor controls. Set for
     /// WebViews that render off the UI thread (iframe snapshots).
     headless: bool,
+    #[cfg(feature = "host")]
+    full_render_us: [u128; 3],
     frame_svg: Option<js::frame_svg::FrameSvg>,
 }
 
@@ -677,6 +680,8 @@ impl WebView {
             js_quiet_timer_ticks: 0,
             js_timer_throttle_accum_ms: 0,
             headless: false,
+            #[cfg(feature = "host")]
+            full_render_us: [0; 3],
             frame_svg: None,
         };
         webview.js_runtime.set_viewport(w, h);
@@ -837,7 +842,10 @@ impl WebView {
                 result.push(ff);
             }
         }
-        for sheet in &self.inline_sheets {
+        for (media, sheet) in &self.inline_sheets {
+            if !media.matches(self.viewport_width, self.viewport_height as i32) {
+                continue;
+            }
             for ff in &sheet.font_faces {
                 result.push(ff);
             }
@@ -912,7 +920,8 @@ impl WebView {
             {
                 let css_text = dom.text_content(i);
                 if !css_text.is_empty() {
-                    self.inline_sheets.push(css::parse_stylesheet(&css_text));
+                    let media = css::MediaList::parse(dom.attr(i, "media").unwrap_or(""));
+                    self.inline_sheets.push((media, css::parse_stylesheet(&css_text)));
                     inline_count += 1;
                 }
             }
@@ -1527,6 +1536,13 @@ impl WebView {
         self.layout_root.as_ref()
     }
 
+    /// Style resolution, box layout and painting for the last full render.
+    /// A fresh view avoids incremental updates when comparing static captures.
+    #[cfg(feature = "host")]
+    pub fn full_render_us(&self) -> [u128; 3] {
+        self.full_render_us
+    }
+
     /// Return the last fully resolved computed style for a DOM node.
     pub fn resolved_style_ref(&self, node_id: usize) -> Option<&style::ComputedStyle> {
         self.resolved_styles_cache.get(node_id)
@@ -1636,6 +1652,7 @@ impl WebView {
         self.viewport_width = w as i32;
         self.viewport_height = h;
         self.prepared_stylesheets = None;
+        self.keyframes_dirty = true;
         self.js_runtime.set_viewport(w, h);
         if !self.headless {
             self.scroll_view.set_size(w, h);
@@ -3919,6 +3936,9 @@ impl WebView {
     fn mutations_may_change_stylesheets(mutations: &[js::DomMutation]) -> bool {
         use js::DomMutation::*;
         mutations.iter().any(|mutation| {
+            if let SetAttribute { name, .. } | RemoveAttribute { name, .. } = mutation {
+                return name.eq_ignore_ascii_case("media");
+            }
             matches!(
                 mutation,
                 SetTextContent { .. }
@@ -5004,7 +5024,10 @@ impl WebView {
                 self.keyframes.push(kf.clone());
             }
         }
-        for sheet in &self.inline_sheets {
+        for (media, sheet) in &self.inline_sheets {
+            if !media.matches(self.viewport_width, self.viewport_height as i32) {
+                continue;
+            }
             for kf in &sheet.keyframes {
                 self.keyframes.push(kf.clone());
             }
@@ -5472,32 +5495,8 @@ impl WebView {
         // Phase A: Parse inline <style> blocks — cached across relayouts.
         // Only re-parsed when dirty (new page via set_html, or JS mutations).
         if self.inline_sheets_dirty {
-            self.inline_sheets.clear();
-            let mut inline_count = 0u32;
-            for (i, node) in d.nodes.iter().enumerate() {
-                if let dom::NodeType::Element {
-                    tag: dom::Tag::Style,
-                    ..
-                } = &node.node_type
-                {
-                    let css_text = d.text_content(i);
-                    if !css_text.is_empty() {
-                        debug_surf!(
-                            "[webview] parse inline <style> #{}: {} bytes",
-                            inline_count,
-                            css_text.len()
-                        );
-                        self.inline_sheets.push(css::parse_stylesheet(&css_text));
-                        inline_count += 1;
-                    }
-                }
-            }
-            self.inline_sheets_dirty = false;
-            self.keyframes_dirty = true;
-            self.prepared_stylesheets = None;
-            debug_surf!("[webview] parsed {} inline <style> blocks", inline_count);
+            self.prime_inline_stylesheets_from_dom(d);
         }
-
         debug_surf!(
             "[webview] total stylesheets: {} (1 default + {} external + {} inline)",
             1 + self.external_sheets.len() + self.inline_sheets.len(),
@@ -5514,6 +5513,8 @@ impl WebView {
         };
         debug_surf!("[webview] resolve_styles start ({} nodes)", d.nodes.len());
         let style_start_ms = anyos_std::sys::uptime_ms();
+        #[cfg(feature = "host")]
+        let style_start = std::time::Instant::now();
         if self.prepared_stylesheets.is_none() {
             let mut all_sheets: Vec<&css::Stylesheet> =
                 Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
@@ -5521,8 +5522,10 @@ impl WebView {
             for sheet in &self.external_sheets {
                 all_sheets.push(sheet);
             }
-            for sheet in &self.inline_sheets {
-                all_sheets.push(sheet);
+            for (media, sheet) in &self.inline_sheets {
+                if media.matches(vw, vh) {
+                    all_sheets.push(sheet);
+                }
             }
             self.prepared_stylesheets =
                 Some(style::PreparedStylesheets::prepare(&all_sheets, vw, vh));
@@ -5553,6 +5556,8 @@ impl WebView {
         // the same base cascade. Only mutation/animation overlays need a copy.
         let mut styles = Arc::new(styles);
         let _style_elapsed_ms = anyos_std::sys::uptime_ms().wrapping_sub(style_start_ms);
+        #[cfg(feature = "host")]
+        let style_us = style_start.elapsed().as_micros();
         debug_surf!(
             "[webview] resolve_styles done: {} styles elapsed={}ms style_budget={}",
             styles.len(),
@@ -5632,6 +5637,8 @@ impl WebView {
         );
         let layout_budget = self.layout_budget_for_document(d);
         let layout_start_ms = anyos_std::sys::uptime_ms();
+        #[cfg(feature = "host")]
+        let layout_start = std::time::Instant::now();
         let mut root = layout::layout_with_budget(
             d,
             &styles,
@@ -5658,6 +5665,8 @@ impl WebView {
             self.clear_deferred_layout_state();
         }
         let _layout_elapsed_ms = anyos_std::sys::uptime_ms().wrapping_sub(layout_start_ms);
+        #[cfg(feature = "host")]
+        let layout_us = layout_start.elapsed().as_micros();
         #[cfg(feature = "debug_surf")]
         {
             let box_count = count_layout_boxes(&root);
@@ -5719,6 +5728,8 @@ impl WebView {
         };
         debug_surf!("[webview] renderer start");
         let render_start_ms = anyos_std::sys::uptime_ms();
+        #[cfg(feature = "host")]
+        let paint_start = std::time::Instant::now();
         self.pending_tiles = self.renderer.render(
             &root,
             &self.content_view,
@@ -5735,6 +5746,10 @@ impl WebView {
             !dom_only_first_render,
         );
         let _render_elapsed_ms = anyos_std::sys::uptime_ms().wrapping_sub(render_start_ms);
+        #[cfg(feature = "host")]
+        {
+            self.full_render_us = [style_us, layout_us, paint_start.elapsed().as_micros()];
+        }
         debug_surf!(
             "[webview] renderer done: pending_tiles={} elapsed={}ms",
             self.pending_tiles,

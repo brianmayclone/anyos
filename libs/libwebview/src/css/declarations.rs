@@ -63,14 +63,7 @@ fn parse_declarations(p: &mut Parser) -> Vec<Declaration> {
 
         let trimmed = value_str.trim();
         let (trimmed, important) = strip_important(trimmed);
-        let decl_ast = CssDeclarationAst {
-            name: prop_name,
-            value: parse_value_ast(trimmed),
-            important,
-        };
-        for decl in lower_declaration_ast(&decl_ast) {
-            decls.push(decl);
-        }
+        append_declaration(&mut decls, &prop_name, trimmed, important);
     }
 
     decls

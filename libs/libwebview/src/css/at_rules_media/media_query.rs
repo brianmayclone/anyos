@@ -1,3 +1,16 @@
+/// Keep media attributes with their parsed sheets so resize only refilters rules.
+pub(crate) struct MediaList(Vec<MediaQuery>);
+
+impl MediaList {
+    pub(crate) fn parse(text: &str) -> Self {
+        Self(split_selector_list_text(text).iter().map(|query| parse_media_query(query)).collect())
+    }
+
+    pub(crate) fn matches(&self, width: i32, height: i32) -> bool {
+        self.0.is_empty() || self.0.iter().any(|q| evaluate_media_query(q, width, height))
+    }
+}
+
 fn parse_media_query(text: &str) -> MediaQuery {
     let mut conditions = Vec::new();
     let trimmed = text.trim();
@@ -25,9 +38,7 @@ fn parse_media_query(text: &str) -> MediaQuery {
             query_negated = true;
             continue;
         }
-        if lower == "only" {
-            continue;
-        }
+        let lower = lower.strip_prefix("only ").unwrap_or(&lower).trim();
         if lower == "screen" {
             media_type = MediaType::Screen;
             continue;
@@ -123,7 +134,8 @@ fn parse_media_condition(inner: &str) -> Option<MediaCondition> {
         "prefers-reduced-data" | "prefers-reduced-transparency" => Some(MediaCondition::Known(value_str == "no-preference")),
         "color-gamut" => Some(MediaCondition::Known(value_str == "srgb")),
         "resolution" | "min-resolution" | "max-resolution" => Some(MediaCondition::Known(true)),
-        "orientation" => Some(MediaCondition::Known(value_str == "landscape")),
+        "orientation" if value_str.eq_ignore_ascii_case("landscape") => Some(MediaCondition::Landscape(true)),
+        "orientation" if value_str.eq_ignore_ascii_case("portrait") => Some(MediaCondition::Landscape(false)),
         "dynamic-viewport-height" | "environment" => Some(MediaCondition::Unsupported),
         _ => Some(MediaCondition::Unsupported),
     }
@@ -144,6 +156,7 @@ pub fn evaluate_media_query(query: &MediaQuery, viewport_width: i32, viewport_he
             MediaCondition::MinHeight(h) => viewport_height >= *h,
             MediaCondition::MaxHeight(h) => viewport_height <= *h,
             MediaCondition::PrefersColorScheme(scheme) => scheme == "light",
+            MediaCondition::Landscape(wide) => *wide == (viewport_width > viewport_height),
             MediaCondition::Known(v) => *v,
             MediaCondition::Unsupported => false,
         };

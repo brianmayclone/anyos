@@ -88,14 +88,17 @@ pub enum MediaCondition {
     MinHeight(i32),
     MaxHeight(i32),
     PrefersColorScheme(String),
+    Landscape(bool),
     Known(bool),
     Unsupported,
 }
 
 #[derive(Clone)]
 pub struct Rule {
-    pub selectors: Vec<Selector>,
-    pub declarations: Vec<Declaration>,
+    // Parsed selectors and declarations stay immutable when the cascade
+    // resolves layer order and filters media rules for each viewport.
+    pub selectors: alloc::sync::Arc<[Selector]>,
+    pub declarations: alloc::sync::Arc<[Declaration]>,
     pub layer_name: Option<String>,
     pub layer_index: Option<usize>,
     pub container_query: Option<ContainerQuery>,

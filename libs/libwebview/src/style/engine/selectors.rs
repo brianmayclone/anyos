@@ -465,7 +465,7 @@ fn pseudo_class_matches(
         // :is() — matches if any selector in the list matches.
         PseudoClass::Is(selectors) | PseudoClass::Where(selectors) => selectors
             .iter()
-            .any(|sel| simple_selector_matches(sel, dom, node_id, selector_state)),
+            .any(|sel| simple_matches(sel, dom, node_id, selector_state)),
         // :has() — matches if any descendant matches the inner selector.
         PseudoClass::Has(sel) => subtree_has_match(dom, node_id, sel, selector_state),
         PseudoClass::FocusVisible => selector_state.state.focus_visible_node == Some(node_id),
@@ -667,70 +667,6 @@ fn pseudo_class_matches(
     }
 }
 
-/// Check if a SimpleSelector matches a node (used for :is/:where/:has).
-fn simple_selector_matches(
-    sel: &SimpleSelector,
-    dom: &Dom,
-    node_id: NodeId,
-    selector_state: &SelectorContext,
-) -> bool {
-    if let Some(tag) = sel.tag {
-        if dom.tag(node_id) != Some(tag) {
-            return false;
-        }
-        if tag == Tag::Unknown {
-            if let Some(ref custom) = sel.custom_tag {
-                if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-                    let node_custom = attrs
-                        .iter()
-                        .find(|a| a.name == "\x00")
-                        .map(|a| a.value.as_str());
-                    if node_custom != Some(custom.as_str()) {
-                        return false;
-                    }
-                } else {
-                    return false;
-                }
-            }
-        }
-    }
-    if let Some(ref id) = sel.id {
-        if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-            let has_id = attrs
-                .iter()
-                .any(|a| eq_ignore_ascii_case(&a.name, "id") && eq_ignore_ascii_case(&a.value, id));
-            if !has_id {
-                return false;
-            }
-        } else {
-            return false;
-        }
-    }
-    for cls in &sel.classes {
-        if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-            let class_attr = attrs
-                .iter()
-                .find(|a| eq_ignore_ascii_case(&a.name, "class"));
-            let has_class = class_attr.map_or(false, |a| {
-                a.value
-                    .split_whitespace()
-                    .any(|c| eq_ignore_ascii_case(c, cls))
-            });
-            if !has_class {
-                return false;
-            }
-        } else {
-            return false;
-        }
-    }
-    for pc in &sel.pseudo_classes {
-        if !pseudo_class_matches(pc, dom, node_id, selector_state) {
-            return false;
-        }
-    }
-    true
-}
-
 /// Check if any radio button with the given name in the form is checked.
 fn radio_group_has_checked(dom: &Dom, radio_node: NodeId, name: &str) -> bool {
     // Find the parent <form> (or document root).
@@ -784,7 +720,7 @@ fn subtree_has_match(
     let children = &dom.nodes[root_id].children;
     for &child in children {
         if matches!(dom.nodes[child].node_type, NodeType::Element { .. })
-            && simple_selector_matches(sel, dom, child, selector_state)
+            && simple_matches(sel, dom, child, selector_state)
         {
             return true;
         }

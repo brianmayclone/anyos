@@ -18,11 +18,17 @@ fn lower_qualified_rule_ast_inner(
     if selectors.is_empty() {
         return rules;
     }
-    let declarations = lower_declaration_list_ast(&parse_declaration_list_ast(&node.block.source));
+    let mut declarations = Vec::new();
+    visit_declarations(&node.block.source, |name, raw| {
+        let (value, important) = strip_important(raw);
+        if !name.is_empty() && !value.is_empty() {
+            append_declaration(&mut declarations, name, value, important);
+        }
+    });
     if !declarations.is_empty() {
         rules.push(Rule {
-            selectors,
-            declarations,
+            selectors: selectors.into(),
+            declarations: declarations.into(),
             layer_name: current_layer.map(String::from),
             layer_index: None,
             container_query: None,

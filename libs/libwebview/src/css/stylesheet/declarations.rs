@@ -1,66 +1,47 @@
-fn lower_declaration_list_ast(ast: &[CssDeclarationAst]) -> Vec<Declaration> {
-    let mut decls = Vec::new();
-    for decl in ast {
-        decls.extend(lower_declaration_ast(decl));
-    }
-    decls
-}
-
-fn lower_declaration_ast(decl: &CssDeclarationAst) -> Vec<Declaration> {
-    if decl.name.starts_with("--") {
-        let mut decls = Vec::new();
+/// Lower directly into the rule. Unknown properties need no value AST,
+/// and custom properties and shorthands consume their original source.
+fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, important: bool) {
+    if name.starts_with("--") {
         decls.push(Declaration {
-            property: Property::CustomProperty(String::from(&decl.name)),
-            value: lower_custom_property_value_ast(&decl.value),
-            important: decl.important,
+            property: Property::CustomProperty(String::from(name)),
+            value: CssValue::Keyword(String::from(raw)),
+            important,
         });
-        return decls;
+        return;
     }
-
-    if decl.name.eq_ignore_ascii_case("font") {
-        let mut expanded = expand_font_shorthand(&decl.value.raw);
-        if decl.important {
-            for d in &mut expanded {
-                d.important = true;
-            }
-        }
-        return expanded;
-    }
-
-    let Some(property) = parse_property(&decl.name) else {
-        return Vec::new();
-    };
-
-    if is_expandable_shorthand(&property) {
-        let mut expanded = expand_shorthand(property, &decl.value.raw);
-        if decl.important {
-            for d in &mut expanded {
-                d.important = true;
-            }
-        }
-        expanded
+    let mut expanded = if name.eq_ignore_ascii_case("font") {
+        expand_font_shorthand(raw)
     } else {
-        let value = lower_property_value_ast(&property, &decl.value);
-        let mut decls = Vec::new();
-        decls.push(Declaration {
-            property,
-            value,
-            important: decl.important,
-        });
-        decls
+        let Some(property) = parse_property(name) else {
+            return;
+        };
+        if !is_expandable_shorthand(&property) {
+            decls.push(Declaration {
+                value: parse_property_value_ast(&property, raw),
+                property,
+                important,
+            });
+            return;
+        }
+        expand_shorthand(property, raw)
+    };
+    if important {
+        for d in &mut expanded {
+            d.important = true;
+        }
     }
+    decls.extend(expanded);
 }
 
 fn parse_property_value_ast(property: &Property, value_str: &str) -> CssValue {
+    if value_str.as_bytes().windows(4).any(|s| s.eq_ignore_ascii_case(b"var(")) {
+        return CssValue::Keyword(String::from(value_str.trim()));
+    }
     let value_ast = parse_value_ast(value_str);
     lower_property_value_ast(property, &value_ast)
 }
 
 fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValue {
-    if to_ascii_lower(&value.raw).contains("var(") {
-        return CssValue::Keyword(value.raw.clone());
-    }
-
     if value.components.len() == 1 {
         match &value.components[0] {
             CssValueComponentAst::Ident(ident) => {
@@ -135,8 +116,4 @@ fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValu
     }
 
     parse_value(property, &value.raw)
-}
-
-fn lower_custom_property_value_ast(value: &CssValueAst) -> CssValue {
-    CssValue::Keyword(value.raw.clone())
 }

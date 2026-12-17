@@ -52,5 +52,16 @@ pub fn read_file(path: &[u8]) -> Option<alloc::vec::Vec<u8>> {
     let path_str = core::str::from_utf8(path).ok()?;
     // Strip null terminator if present
     let path_str = path_str.trim_end_matches('\0');
+    // Keep the host renderer's built-in font slots in sync with the guest.
+    // An ordinary Linux host has no /System mount.
+    if let Some(name) = path_str.strip_prefix("/System/fonts/") {
+        if !name.contains('/') && name.ends_with(".ttf") {
+            let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../sysroot/System/fonts");
+            if let Ok(bytes) = std::fs::read(fonts.join(name)) {
+                return Some(bytes);
+            }
+        }
+    }
     std::fs::read(path_str).ok()
 }

@@ -99,7 +99,19 @@ fn lex_css(input: &str) -> Vec<CssToken> {
                 CssTokenKind::Whitespace
             }
             _ => {
+                // Rule parsing consumes spans of ordinary text. Keep one
+                // token per run, including complete UTF-8 sequences. The
+                // prelude and declaration parsers still read the source.
                 i += 1;
+                while i < bytes.len()
+                    && !matches!(
+                        bytes[i],
+                        b'{' | b'}' | b'(' | b')' | b';' | b'"' | b'\'' | b'/'
+                            | b'@' | b' ' | b'\t' | b'\n' | b'\r'
+                    )
+                {
+                    i += 1;
+                }
                 CssTokenKind::Other
             }
         };

@@ -384,3 +384,59 @@ fn selector_lists_use_the_strongest_matching_branch_for_each_target() {
         assert_eq!(pseudo.after[id].as_ref().and_then(|s| s.content.as_deref()), after);
     }
 }
+
+#[test]
+fn attributes_inside_functional_selectors_keep_their_conditions() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(r#"<style>
+        body { margin: 0 }
+        div { height: 24px }
+        :where([data-theme=dark]) { background-color: #123456 }
+        div:is([data-open], .selected) { width: 120px }
+        div:has(span[data-kind=hot]) { height: 64px }
+        </style><body>
+        <div id="a"><span data-kind="cold">one</span></div>
+        <div id="b" data-theme="dark" data-open><span data-kind="hot">two</span></div>
+        <div id="c" class="selected"></div>
+        </body>"#);
+    assert_eq!(rect(&view, "a"), (0, 0, 640, 24));
+    assert_eq!(rect(&view, "b"), (0, 24, 120, 64));
+    assert_eq!(rect(&view, "c"), (0, 88, 120, 24));
+    let mut pixels = vec![0; 640 * 480];
+    view.snapshot_viewport_pixels(&mut pixels, 640, 480, 0);
+    assert_eq!(pixels[639], 0xffffffff);
+    assert_eq!(pixels[640 * 70 + 90], 0xff123456);
+}
+
+#[test]
+fn style_media_lists_track_resizes_and_dom_mutations() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_dom_only(
+        r#"<style>body{margin:0}div{height:20px}</style>
+           <style media="print, screen and (orientation: portrait)">div{height:45px}</style>
+           <style id="conditional" media="only screen and (min-width:800px)">div{height:60px}</style>
+           <style media="only print">div{height:100px}</style>
+           <body><div id="panel"></div></body>"#,
+    );
+    view.relayout();
+    assert_eq!(rect(&view, "panel").3, 20);
+    view.resize(480, 640);
+    assert_eq!(rect(&view, "panel").3, 45);
+    view.resize(800, 640);
+    assert_eq!(rect(&view, "panel").3, 60);
+    view.execute_js(&["document.getElementById('conditional').setAttribute('media','print')".into()]);
+    assert_eq!(rect(&view, "panel").3, 20);
+}
+
+#[test]
+fn grouped_css_tokens_preserve_boundaries_and_raw_values() {
+    let mut view = WebView::new_headless(400, 200);
+    view.set_html_no_js(
+        r#"<style>/* marker */body{margin:0}#card{--size:33px !important;--size:12px;
+           width:var(--size);background-image:url("https://example.invalid/a;b");}
+           @media screen and (min-width:300px){#card{height:27px}}
+           #card::after{content:"→;{}"}</style>
+           <body><div id="card"></div></body>"#,
+    );
+    assert_eq!(rect(&view, "card"), (0, 0, 33, 27));
+}

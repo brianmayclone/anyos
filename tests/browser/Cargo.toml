@@ -1,0 +1,15 @@
+[package]
+name = "surf-frame"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "surf-frame"
+path = "frame.rs"
+
+[dependencies]
+libwebview = { path = "../../libs/libwebview", features = ["host"] }
+libfont = { path = "../../libs/libfont", features = ["host"] }
+
+[workspace]

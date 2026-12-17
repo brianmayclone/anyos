@@ -1,4 +1,4 @@
-fn normalize_stylesheet_input(css: &str) -> String {
+fn normalize_stylesheet_input(css: &str) -> &str {
     let mut text = css.trim();
     if let Some(stripped) = text.strip_prefix("<!--") {
         text = stripped.trim_start();
@@ -12,13 +12,13 @@ fn normalize_stylesheet_input(css: &str) -> String {
     if let Some(stripped) = text.strip_suffix("]]>") {
         text = stripped.trim_end();
     }
-    String::from(text)
+    text
 }
 
 pub fn parse_stylesheet(css: &str) -> Stylesheet {
     crate::debug_surf!("[css] parse_stylesheet: {} bytes", css.len());
     let css_text = normalize_stylesheet_input(css);
-    let ast = parse_stylesheet_ast(&css_text);
+    let ast = parse_stylesheet_ast(css_text);
     let mut rules = Vec::new();
     let mut media_rules = Vec::new();
     let mut keyframes = Vec::new();

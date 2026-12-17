@@ -24,8 +24,8 @@ fn parse_rule(p: &mut Parser, current_layer: Option<&str>) -> Option<Rule> {
     }
 
     Some(Rule {
-        selectors,
-        declarations,
+        selectors: selectors.into(),
+        declarations: declarations.into(),
         layer_name: current_layer.map(String::from),
         layer_index: None,
         container_query: None,

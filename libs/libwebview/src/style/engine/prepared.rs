@@ -188,7 +188,7 @@ impl PreparedStylesheets {
         // excluding them keeps the set tight without losing correctness).
         let mut attr_features = AttrRecalcFeatures::default();
         for (rule, _order) in &rules {
-            for sel in &rule.selectors {
+            for sel in rule.selectors.iter() {
                 attr_features.collect_selector(sel);
             }
         }
@@ -239,7 +239,7 @@ impl RuleIndex {
                     .iter()
                     .any(|d| matches!(d.property, Property::Content));
             let mut phases = 0;
-            for decl in &rule.declarations {
+            for decl in rule.declarations.iter() {
                 phases |= if decl.important { IMPORTANT } else { NORMAL };
                 if matches!(decl.property, Property::CustomProperty(_)) {
                     phases |= if decl.important {
@@ -401,7 +401,7 @@ fn resolve_pseudo_matches(
     for important in [false, true] {
         sort_matches_for_phase(matches, all_rules, important, layer_count);
         for &(_, idx) in matches.iter() {
-            for decl in &all_rules[idx].0.declarations {
+            for decl in all_rules[idx].0.declarations.iter() {
                 if decl.important == important {
                     apply_declaration(ps, decl, Some(base), base.font_size, 16);
                 }
@@ -427,11 +427,7 @@ fn apply_decl_with_vars(
     root_fs: i32,
     set_flags: &mut u32,
 ) {
-    if let Property::CustomProperty(ref name) = decl.property {
-        if let Some(val) = custom_property_value_to_string(&decl.value) {
-            store_custom_prop(node_cp, name, &val);
-        }
-    } else if let CssValue::Var(_, _) = &decl.value {
+    if let CssValue::Var(_, _) = &decl.value {
         let resolved = resolve_var_in_decl(decl, dom, node_id, node_cp, ancestors_cp);
         *set_flags |= decl_set_flag(&resolved.property);
         apply_declaration(style, &resolved, parent_style, parent_fs, root_fs);
@@ -475,9 +471,11 @@ fn apply_decls_two_pass(
     root_fs: i32,
     set_flags: &mut u32,
 ) {
-    // A single declaration is already in font-before-length order.
+    // Both callers have already cascaded all custom properties, including
+    // !important ones. Replaying a normal custom property here would
+    // overwrite the winning value before resolving a var() reference.
     if let [decl] = declarations {
-        if decl.important == important {
+        if decl.important == important && !matches!(decl.property, Property::CustomProperty(_)) {
             apply_decl_with_vars(
                 style,
                 decl,
@@ -493,13 +491,8 @@ fn apply_decls_two_pass(
         }
         return;
     }
-    apply_custom_props_from_decls(declarations, important, node_cp);
-
     for decl in declarations {
-        if decl.important == important
-            && matches!(decl.property, Property::FontSize)
-            && !matches!(decl.property, Property::CustomProperty(_))
-        {
+        if decl.important == important && matches!(decl.property, Property::FontSize) {
             apply_decl_with_vars(
                 style,
                 decl,
