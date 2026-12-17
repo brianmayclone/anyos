@@ -36,10 +36,26 @@ pub fn run_cli(raw: &str) {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
         Some("status") => status(&config),
         Some("init") => init(&config, &argv[1..]),
+        Some("setup") => {
+            if !ensure_runtime(&config) {
+                process::exit(1);
+            }
+            log_ok!("wxe: ready at {}", config.drive_c);
+        }
         Some("repair") => repair(&config),
         Some("bootstrap-ms") => bootstrap_ms(&config, &argv[1..]),
         Some("inspect") => inspect(&config, &argv[1..]),
         Some("run") => run(&config, &argv[1..]),
+        Some("geekbench") => {
+            if !geekbench(&config, &argv[1..]) {
+                process::exit(1);
+            }
+        }
+        Some("gimp") => {
+            if !gimp(&config, &argv[1..]) {
+                process::exit(1);
+            }
+        }
         Some("shell") => shell(&config, &argv[1..]),
         Some("dlls") => dlls(&config),
         Some("import-ms") => import_ms(&config, &argv[1..]),
@@ -55,11 +71,14 @@ fn usage() {
     println!();
     println!("Usage:");
     println!("  wxe status");
+    println!("  wxe setup    (offline, also automatic on first launch)");
     println!("  wxe init [--bootstrap-ms --accept-microsoft-licenses]");
     println!("  wxe repair");
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
     println!("  wxe inspect <windows-pe>");
     println!("  wxe run <windows-pe> [args...]");
+    println!("  wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]    (experimental, installed x64 Geekbench 7)");
+    println!("  wxe gimp [--version]    (experimental, installed x64 GIMP)");
     println!("  wxe shell");
     println!("  wxe dlls");
     println!("  wxe import-ms <source>");
@@ -67,7 +86,15 @@ fn usage() {
 
 fn status(config: &WxeConfig) {
     println!("wxe status");
-    println!("  abi: windows-x86_64 skeleton");
+    println!("  abi: windows-x86_64");
+    println!(
+        "  runtime: {}",
+        if crate::rootfs::runtime_ready(config) {
+            "ready"
+        } else {
+            "will be initialized on first launch"
+        }
+    );
     println!("  nt-profile: {}", config.nt_profile);
     println!("  root: {}", config.root);
     println!("  drive-c: {}", config.drive_c);
@@ -86,7 +113,7 @@ fn status(config: &WxeConfig) {
     );
     println!("  comspec: {}", config.comspec);
     println!("  spawn-syscall: SYS_WXE_SPAWN");
-    println!("  loader: PE32+ console tier, WXE DLL imports and console file APIs");
+    println!("  loader: PE32+ console and GUI, System32 and application DLLs");
     println!(
         "  routes: {} NT services, {} DLL routes, {} UI routes, {} libanyui bindings",
         crate::rootfs::nt_service_count(),
@@ -142,6 +169,101 @@ fn inspect(config: &WxeConfig, args: &[&str]) {
     }
 }
 
+fn ensure_runtime(config: &WxeConfig) -> bool {
+    if crate::rootfs::runtime_ready(config) {
+        return true;
+    }
+    log_ok!("wxe: setting up drive C: and WXE libraries");
+    if !crate::rootfs::ensure_rootfs_layout(config) {
+        log_error!("wxe: setup failed. Check free space and run wxe repair.");
+        return false;
+    }
+    true
+}
+
+fn geekbench(config: &WxeConfig, args: &[&str]) -> bool {
+    let option = match args {
+        [] | ["--sysinfo"] => "--sysinfo",
+        ["--cpu"] => "--cpu",
+        ["--gpu-list"] => "--gpu-list",
+        ["--gpu"] => "--gpu",
+        ["--help"] => "--help",
+        _ => {
+            log_error!("Usage: wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]");
+            return false;
+        }
+    };
+    if !ensure_runtime(config) {
+        return false;
+    }
+    for dir in ["Program Files/Geekbench 7", "Geekbench"] {
+        let directory = join_native(&config.drive_c, dir);
+        let path = join_native(&directory, "geekbench7.exe");
+        if crate::rootfs::path_exists(&path) {
+            // The x64 console program imports these Visual C++ DLLs before
+            // it parses any command line options. Missing them can cause
+            // an unbounded allocation loop during C++ initialization.
+            let mut missing = false;
+            for name in ["MSVCP140.dll", "VCRUNTIME140_1.dll"] {
+                if !crate::rootfs::path_exists(&join_native(&directory, name))
+                    && !crate::rootfs::path_exists(&join_native(&config.system32(), name))
+                {
+                    log_error!("wxe geekbench: missing x64 runtime {} in {} or System32", name, directory);
+                    missing = true;
+                }
+            }
+            if missing {
+                return false;
+            }
+            log_warn!("wxe geekbench: experimental. Visual C++ support is incomplete.");
+            if matches!(option, "--cpu" | "--gpu") {
+                log_warn!(
+                    "Geekbench Free uploads benchmark results to Geekbench Browser when online."
+                );
+            }
+            return launch(&path, &[option]) == Some(0);
+        }
+    }
+    log_error!(
+        "wxe geekbench: copy the installed x64 folder to {}/Geekbench, including geekbench7.exe.",
+        config.drive_c
+    );
+    false
+}
+
+fn gimp(config: &WxeConfig, args: &[&str]) -> bool {
+    let console = args == ["--version"];
+    if !args.is_empty() && !console {
+        log_error!("Usage: wxe gimp [--version]");
+        return false;
+    }
+    if !ensure_runtime(config) {
+        return false;
+    }
+    for dir in ["Program Files/GIMP 2", "GIMP", "Program Files/GIMP 3"] {
+        let bin = join_native(&join_native(&config.drive_c, dir), "bin");
+        let prefix = if console { "gimp-console" } else { "gimp" };
+        for version in ["2.10", "3.0", "3.2"] {
+            let path = join_native(&bin, &alloc::format!("{}-{}.exe", prefix, version));
+            if crate::rootfs::path_exists(&path) {
+                for dll in ["libglib-2.0-0.dll", "libgobject-2.0-0.dll"] {
+                    if !crate::rootfs::path_exists(&join_native(&bin, dll)) {
+                        log_error!(
+                            "wxe gimp: missing {}. Copy the complete x64 GIMP directory.",
+                            dll
+                        );
+                        return false;
+                    }
+                }
+                log_warn!("wxe gimp: experimental. GTK and Win32 support is incomplete.");
+                return launch(&path, args) == Some(0);
+            }
+        }
+    }
+    log_error!("wxe gimp: copy the extracted Windows x64 GIMP folder to {}/GIMP (including bin, lib, etc and share).", config.drive_c);
+    false
+}
+
 fn run(config: &WxeConfig, args: &[&str]) {
     let Some(path) = args.first() else {
         log_error!("wxe run: missing PE path");
@@ -150,26 +272,39 @@ fn run(config: &WxeConfig, args: &[&str]) {
     let native_path =
         resolve_windows_path(config, &config.default_drive, &config.default_cwd, path)
             .unwrap_or_else(|| String::from(*path));
-    if let Ok(data) = fs::read_to_vec(&native_path) {
-        print!("{}", crate::pe::diagnose(&data));
-    } else {
-        log_warn!("wxe run: could not inspect '{}'", native_path);
+    if ensure_runtime(config) {
+        launch(&native_path, &args[1..]);
     }
+}
 
-    let child_args = join_args(&args[1..]);
-    let tid = process::wxe_spawn(&native_path, &child_args);
+fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
+    let Ok(data) = fs::read_to_vec(native_path) else {
+        log_error!("wxe run: could not read '{}'", native_path);
+        return None;
+    };
+    print!("{}", crate::pe::diagnose(&data));
+    if !crate::pe::inspect(&data).is_ok_and(|pe| pe.launchable_tier0()) {
+        log_error!("wxe run: expected an extracted Windows x64 program");
+        return None;
+    }
+    drop(data);
+    let tid = process::wxe_spawn(native_path, &join_args(args));
     if tid == u32::MAX {
         log_fatal!("wxe run: failed to start '{}'", native_path);
         log_error!("wxe run: check PE subsystem, TLS callbacks, imports and WXE DLL status");
-        return;
+        return None;
     }
-
     let code = process::waitpid(tid);
-    println!("wxe run: process {} exited with {}", tid, code);
+    // Keep the entire status in one write when the kernel is logging exits.
+    let status = alloc::format!("wxe run: process {} exited with {}\n", tid, code);
+    anyos_std::io::_print_str(&status);
+    Some(code)
 }
 
 fn shell(config: &WxeConfig, args: &[&str]) {
-    let _ = crate::rootfs::ensure_rootfs_layout(config);
+    if !ensure_runtime(config) {
+        return;
+    }
     let force_builtin = args.iter().any(|arg| *arg == "--builtin");
     if !force_builtin && start_comspec(config) {
         return;

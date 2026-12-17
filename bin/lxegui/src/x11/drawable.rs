@@ -12,6 +12,146 @@ pub(super) fn value(mask: u32, data: &[u8], bit: u32) -> Result<Option<u32>> {
     Ok((mask & bit != 0).then(|| id(data, 4 * (mask & (bit - 1)).count_ones() as usize)))
 }
 
+#[derive(Clone, Copy)]
+struct Rect {
+    x: i32,
+    y: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl Rect {
+    fn new(x: i32, y: i32, w: u16, h: u16) -> Self {
+        Self {
+            x,
+            y,
+            right: x + w as i32,
+            bottom: y + h as i32,
+        }
+    }
+
+    fn intersect(self, other: Self) -> Option<Self> {
+        let r = Self {
+            x: self.x.max(other.x),
+            y: self.y.max(other.y),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (r.x < r.right && r.y < r.bottom).then_some(r)
+    }
+}
+
+/// GTK double-buffers into pixmaps and copies only damaged rectangles.
+pub(super) struct GraphicsContext {
+    pub color: u32,
+    background: u32,
+    pub exposures: bool,
+    origin: (i32, i32),
+    clips: Option<Vec<Rect>>,
+}
+
+impl Default for GraphicsContext {
+    fn default() -> Self {
+        Self {
+            color: 0xff000000,
+            background: 1,
+            exposures: true,
+            origin: (0, 0),
+            clips: None,
+        }
+    }
+}
+
+impl GraphicsContext {
+    pub fn change(&mut self, mask: u32, values: &[u8]) -> Result<()> {
+        if let Some(color) = value(mask, values, 4)? {
+            self.color = color | 0xff000000;
+        }
+        if let Some(bg) = value(mask, values, 8)? {
+            self.background = bg;
+        }
+        if let Some(exposures) = value(mask, values, 1 << 16)? {
+            self.exposures = exposures != 0;
+        }
+        if let Some(x) = value(mask, values, 1 << 17)? {
+            self.origin.0 = x as i16 as i32;
+        }
+        if let Some(y) = value(mask, values, 1 << 18)? {
+            self.origin.1 = y as i16 as i32;
+        }
+        if value(mask, values, 1 << 19)? == Some(0) {
+            self.clips = None;
+        }
+        Ok(())
+    }
+
+    pub fn copy_from(&mut self, other: &Self, mask: u32) {
+        if mask & 4 != 0 {
+            self.color = other.color;
+        }
+        if mask & 8 != 0 {
+            self.background = other.background;
+        }
+        if mask & (1 << 16) != 0 {
+            self.exposures = other.exposures;
+        }
+        if mask & (1 << 17) != 0 {
+            self.origin.0 = other.origin.0;
+        }
+        if mask & (1 << 18) != 0 {
+            self.origin.1 = other.origin.1;
+        }
+        if mask & (1 << 19) != 0 {
+            self.clips.clone_from(&other.clips);
+        }
+    }
+
+    pub fn set_clip(&mut self, b: &[u8]) -> Result<()> {
+        if b.len() < 12 || (b.len() - 12) % 8 != 0 || b.len() > 12 + 4096 * 8 {
+            return Err("invalid clip rectangle list");
+        }
+        self.origin = (coord(b, 8), coord(b, 10));
+        self.clips = Some(
+            b[12..]
+                .chunks_exact(8)
+                .map(|r| Rect::new(coord(r, 0), coord(r, 2), word(r, 4), word(r, 6)))
+                .collect(),
+        );
+        Ok(())
+    }
+
+    fn clipped(&self, area: Rect, mut paint: impl FnMut(Rect)) {
+        let Some(clips) = &self.clips else {
+            return paint(area);
+        };
+        let (x, y) = self.origin;
+        for clip in clips {
+            let translated = Rect {
+                x: x + clip.x,
+                y: y + clip.y,
+                right: x + clip.right,
+                bottom: y + clip.bottom,
+            };
+            if let Some(r) = area.intersect(translated) {
+                paint(r);
+            }
+        }
+    }
+
+    pub fn fill(&self, dest: &mut Surface, rect: &[u8]) {
+        let area = Rect::new(coord(rect, 0), coord(rect, 2), word(rect, 4), word(rect, 6));
+        self.clipped(area, |r| {
+            dest.rect(
+                r.x,
+                r.y,
+                (r.right - r.x) as u16,
+                (r.bottom - r.y) as u16,
+                self.color,
+            );
+        });
+    }
+}
+
 struct Tile {
     pixels: Vec<u32>,
     width: usize,
@@ -19,6 +159,7 @@ struct Tile {
 
 pub(super) struct Surface {
     pub parent: u32,
+    pub depth: u8,
     pub w: u16,
     pub h: u16,
     pub x: i32,
@@ -70,26 +211,79 @@ impl Surface {
             }
         }
     }
-    pub fn put_image(&mut self, b: &[u8]) -> Result<()> {
-        let (w, h) = (word(b, 12) as usize, word(b, 14) as usize);
-        let (dx, dy) = (coord(b, 16), coord(b, 18));
-        if b[1] != 2 || b[20] != 0 || b[21] != 24 || b.len() != 24 + 4 * w * h {
-            return Err("unsupported image format");
-        }
-        let x1 = (-dx).max(0) as usize;
-        let x2 = w.min((self.w as i32 - dx).max(0) as usize);
-        if x1 >= x2 {
-            return Ok(());
-        }
-        let count = x2 - x1;
-        for y in (-dy).max(0) as usize..h.min((self.h as i32 - dy).max(0) as usize) {
-            let off = (dy + y as i32) as usize * self.w as usize + (dx + x1 as i32) as usize;
-            let src = 24 + (y * w + x1) * 4;
-            let row = b[src..src + count * 4].chunks_exact(4);
-            for (dst, pixel) in self.pixels[off..off + count].iter_mut().zip(row) {
-                *dst = id(pixel, 0) | 0xff00_0000;
+    /// Zero-width solid PolySegment (including the last pixel).
+    pub fn segment(&mut self, seg: &[u8], gc: &GraphicsContext) {
+        let (mut x, mut y) = (coord(seg, 0), coord(seg, 2));
+        let (tx, ty) = (coord(seg, 4), coord(seg, 6));
+        let (dx, dy) = ((tx - x).abs(), -(ty - y).abs());
+        let (sx, sy) = ((tx - x).signum(), (ty - y).signum());
+        let mut err = dx + dy;
+        loop {
+            if x >= 0 && y >= 0 && x < self.w as i32 && y < self.h as i32 {
+                gc.clipped(Rect::new(x, y, 1, 1), |_| {
+                    self.pixels[y as usize * self.w as usize + x as usize] = gc.color;
+                });
+            }
+            if (x, y) == (tx, ty) {
+                break;
+            }
+            let twice = err * 2;
+            if twice >= dy {
+                err += dy;
+                x += sx;
+            }
+            if twice <= dx {
+                err += dx;
+                y += sy;
             }
         }
+    }
+
+    pub fn put_image(&mut self, b: &[u8], gc: &GraphicsContext) -> Result<()> {
+        let (w, h) = (word(b, 12), word(b, 14));
+        let (dx, dy) = (coord(b, 16), coord(b, 18));
+        let pad = b[20] as usize;
+        let stride = match (self.depth, b[21], b[1], pad) {
+            (1, 1, 0..=1, 0..=31) | (1, 1, 2, 0) => (w as usize + pad).div_ceil(32) * 4,
+            (24, 24, 2, 0) => w as usize * 4,
+            _ => return Err("unsupported image format"),
+        };
+        if b.len() != 24 + stride * h as usize {
+            return Err("invalid image size");
+        }
+        let Some(area) = Rect::new(dx, dy, w, h).intersect(Rect::new(0, 0, self.w, self.h)) else {
+            return Ok(());
+        };
+        gc.clipped(area, |r| {
+            let count = (r.right - r.x) as usize;
+            let x = (r.x - dx) as usize;
+            for y in r.y..r.bottom {
+                let off = y as usize * self.w as usize + r.x as usize;
+                let dst = &mut self.pixels[off..off + count];
+                let src = 24 + (y - dy) as usize * stride;
+                if self.depth == 1 {
+                    for (i, dst) in dst.iter_mut().enumerate() {
+                        let bit = x + i + pad;
+                        let set = (b[src + bit / 8] >> (bit % 8)) & 1;
+                        let value = if b[1] == 0 {
+                            if set == 1 {
+                                gc.color
+                            } else {
+                                gc.background
+                            }
+                        } else {
+                            set as u32
+                        };
+                        *dst = 0xff000000 | (value & 1);
+                    }
+                } else {
+                    let row = b[src + x * 4..src + (x + count) * 4].chunks_exact(4);
+                    for (dst, pixel) in dst.iter_mut().zip(row) {
+                        *dst = id(pixel, 0) | 0xff00_0000;
+                    }
+                }
+            }
+        });
         Ok(())
     }
 }
@@ -161,6 +355,7 @@ impl Drawables {
         }
         let mut s = Surface {
             parent,
+            depth: if pixmap { b[1] } else { 24 },
             w,
             h,
             x,
@@ -319,14 +514,27 @@ impl Drawables {
         }
         let mut header = [0; 32];
         header[0] = 1;
-        header[1] = 24;
+        header[1] = s.depth;
         put16(&mut header, 2, seq);
-        put32(&mut header, 4, (w * h) as u32);
+        let words = if s.depth == 1 { w.div_ceil(32) } else { w };
+        put32(&mut header, 4, (words * h) as u32);
         if s.parent != 0 {
             put32(&mut header, 8, super::VISUAL);
         }
         emit(&header)?;
         let mask = id(b, 16) & 0x00ff_ffff;
+        if s.depth == 1 {
+            let mut row = alloc::vec![0u8; words * 4];
+            for y in y as usize..y as usize + h {
+                row.fill(0);
+                let start = y * s.w as usize + x as usize;
+                for (i, pixel) in s.pixels[start..start + w].iter().enumerate() {
+                    row[i / 8] |= ((pixel & mask & 1) as u8) << (i % 8);
+                }
+                emit(&row)?;
+            }
+            return Ok(());
+        }
         let pixels = if xid == self.top {
             self.compose(scratch).unwrap_or(&s.pixels)
         } else {
@@ -344,6 +552,43 @@ impl Drawables {
             }
         }
         emit(&data)
+    }
+
+    /// Core CopyArea, with source and destination clipping in destination
+    /// coordinates. Snapshot the source for overlapping copies within a window.
+    pub fn copy_area(&mut self, b: &[u8], gc: &GraphicsContext) -> Result<()> {
+        let (src, dst) = (id(b, 4), id(b, 8));
+        let (x, y) = (coord(b, 20), coord(b, 22));
+        let (dx, dy) = (coord(b, 16) - x, coord(b, 18) - y);
+        let source = self.get(src)?;
+        let dest = self.get(dst)?;
+        let Some(area) = Rect::new(x, y, word(b, 24), word(b, 26))
+            .intersect(Rect::new(0, 0, dest.w, dest.h))
+            .and_then(|r| r.intersect(Rect::new(-dx, -dy, source.w, source.h)))
+        else {
+            return Ok(());
+        };
+        let copy = |pixels: &[u32], stride: usize, dest: &mut Surface| {
+            gc.clipped(area, |r| {
+                let width = (r.right - r.x) as usize;
+                for row in r.y..r.bottom {
+                    let from = (row + dy) as usize * stride + (r.x + dx) as usize;
+                    let to = row as usize * dest.w as usize + r.x as usize;
+                    dest.pixels[to..to + width].copy_from_slice(&pixels[from..from + width]);
+                }
+            });
+        };
+        if src == dst {
+            let pixels = source.pixels.clone();
+            let stride = source.w as usize;
+            copy(&pixels, stride, self.get_mut(dst)?);
+        } else {
+            let mut dest = self.surfaces.remove(&dst).unwrap();
+            let source = &self.surfaces[&src];
+            copy(&source.pixels, source.w as usize, &mut dest);
+            self.surfaces.insert(dst, dest);
+        }
+        Ok(())
     }
 
     pub fn compose<'a>(&'a self, buffer: &'a mut Vec<u32>) -> Option<&'a [u32]> {

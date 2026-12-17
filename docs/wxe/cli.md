@@ -1,26 +1,44 @@
 # WXE CLI, Shell and Root
 
-This document describes the planned userland surface for the Windows
-Experience Extension.
+The Windows Experience Extension runs x64 PE executables in anyOS.
+`wxe run`, `wxe shell`, `wxe gimp` and `wxe geekbench` prepare drive C and
+generate the WXE libraries automatically. Use `wxe setup` for the same
+offline preparation ahead of time. Microsoft payloads remain opt-in.
 
 ## Commands
 
-The first CLI should mirror LXE's shape:
-
 ```text
 wxe status
+wxe setup
 wxe init
 wxe init --bootstrap-ms --accept-microsoft-licenses
 wxe repair
 wxe bootstrap-ms --accept-microsoft-licenses
 wxe run <windows-pe> [args...]
+wxe gimp [--version]
+wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
 wxe shell [--builtin]
 wxe inspect <windows-pe>
 wxe dlls
 wxe import-ms <source>
 ```
 
-Planned responsibilities:
+### Optional applications
+
+The [staging helper](../../scripts/stage-compat-apps.py) extracts the vendor
+packages into a private image tree. You can also copy an installed Windows
+x64 application directory to the mapped C drive. Keep all subdirectories
+together. The x86 bootstrap installers cannot run as PE32+ applications.
+
+| Application | Directory on C | Current coverage |
+| --- | --- | --- |
+| GIMP 2.10.34 | `GIMP` or `Program Files/GIMP 2` | `wxe gimp --version` runs the console executable. The GUI reads `gimprc` and stops at Pango's DirectWrite initialization. |
+| Geekbench 7.1.2 | `Geekbench` or `Program Files/Geekbench 7` | `wxe geekbench` checks for the required x64 `MSVCP140.dll` and `VCRUNTIME140_1.dll` beside the executable or in System32. The C++ runtime and Windows API support are still incomplete. |
+
+`wxe geekbench --cpu` requests a CPU run. The free edition can publish
+results and system information to Geekbench Browser automatically.
+
+### Command reference
 
 | Command | Purpose |
 | --- | --- |
@@ -29,7 +47,7 @@ Planned responsibilities:
 | `wxe init --bootstrap-ms --accept-microsoft-licenses` | Download, unpack and install Microsoft-provided bootstrap payloads from official sources |
 | `wxe repair` | Reinstall missing WXE DLLs and repair default drive directories |
 | `wxe bootstrap-ms` | Download, unpack and install Microsoft-provided bootstrap payloads after explicit license acceptance |
-| `wxe run` | Start one Windows console executable through `SYS_WXE_SPAWN` |
+| `wxe run` | Start an x64 Windows console or GUI executable through `SYS_WXE_SPAWN` |
 | `wxe shell` | Open the WXE shell app or run the PTY bridge mode |
 | `wxe inspect` | Print PE machine, subsystem, imports, relocations and missing DLLs/exports |
 | `wxe dlls` | List installed WXE DLLs and exported API subsets |

@@ -1,0 +1,16 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer Data { uint words[]; };
+layout(push_constant) uniform Params {
+    uint bias;
+    layout(offset = 124) uint mask;
+} pc;
+layout(constant_id = 7) const uint factor = 33u;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    // Both additions must use one grid register and one push literal.
+    uint a = words[i] + pc.bias;
+    uint b = words[i] + pc.bias;
+    words[i] = ((a * factor) ^ pc.mask) + b + i;
+}

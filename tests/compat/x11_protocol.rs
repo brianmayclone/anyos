@@ -2,9 +2,11 @@
 extern crate alloc;
 #[path = "../../bin/lxegui/src/x11/drawable.rs"]
 mod drawable;
+#[path = "../../bin/lxegui/src/x11/present.rs"]
+mod present;
 #[path = "../../bin/lxegui/src/x11/protocol.rs"]
 mod protocol;
-use drawable::Drawables;
+use drawable::{Drawables, GraphicsContext};
 use protocol::{id, put16, put32, word, State};
 
 #[test]
@@ -142,7 +144,7 @@ fn offscreen_image_survives_free_and_clipped_child_motion() {
     let c = 0xffddeeff;
     put32(&mut b, 24, a);
     put32(&mut b, 28, c);
-    tree.get_mut(6).unwrap().put_image(&b).unwrap();
+    tree.get_mut(6).unwrap().put_image(&b, &GraphicsContext::default()).unwrap();
     tree.attributes(5, 1, &6u32.to_le_bytes()).unwrap();
     tree.remove(6);
     let child = tree.get_mut(5).unwrap();
@@ -171,7 +173,7 @@ fn oversized_surfaces_and_short_attributes_are_rejected() {
     tree.create(&window(4, 1, 32, 8)).unwrap();
     assert!(tree.attributes(4, 1 << 11, &[]).is_err());
     assert!(tree.create(&window(4, 4, 32, 8)).is_err());
-    assert!(tree.get_mut(4).unwrap().put_image(&req(72, 2, 24)).is_err());
+    assert!(tree.get_mut(4).unwrap().put_image(&req(72, 2, 24), &GraphicsContext::default()).is_err());
 }
 
 #[test]
@@ -326,17 +328,126 @@ const VISUAL: u32 = 3;
 mod glx;
 
 #[test]
+fn xfixes_selection_subscription_and_owner_changes() {
+    let mut events = protocol::SelectionEvents::default();
+    let mut request = req(protocol::XFIXES, 2, 16);
+    put32(&mut request, 4, 17);
+    put32(&mut request, 8, 22);
+    put32(&mut request, 12, 3);
+    assert_eq!(events.select(2, &request, false)[1], 3);
+    assert!(events.select(3, &request, true).is_empty());
+    assert!(events.notify(4, 23, 1, 100, 0).is_empty());
+    let packet = events.notify(5, 22, 18, 110, 0);
+    assert_eq!(&packet[..4], &[92, 0, 5, 0]);
+    assert_eq!((id(&packet, 4), id(&packet, 8), id(&packet, 12)), (17, 18, 22));
+    assert_eq!((id(&packet, 16), id(&packet, 20)), (110, 110));
+    assert_eq!(events.notify(6, 22, 0, 120, 1)[1], 1);
+    assert!(events.notify(7, 22, 0, 130, 2).is_empty());
+    put32(&mut request, 12, 0);
+    assert!(events.select(8, &request, true).is_empty());
+    assert!(events.notify(9, 22, 0, 140, 0).is_empty());
+}
+
+#[test]
+fn xfixes_swapchain_damage_region_lifecycle() {
+    let op = protocol::XFIXES;
+    let mut regions = protocol::Regions::default();
+    let mut version = req(op, 0, 12);
+    put32(&mut version, 4, 6);
+    assert_eq!(id(&regions.request(1, &version, 0), 8), 2);
+    let base = 0x200000;
+    let mut create = req(op, 5, 8);
+    put32(&mut create, 4, base + 1);
+    assert_eq!(regions.request(2, &create, 0x400000)[1], 14);
+    assert!(regions.request(3, &create, base).is_empty());
+    assert_eq!(regions.request(4, &create, base)[1], 14);
+    let mut set = req(op, 11, 24);
+    put32(&mut set, 4, base + 1);
+    for (i, n) in [-3i16, 5, 7, 8, 4, 12, 3, 10].into_iter().enumerate() {
+        put16(&mut set, 8 + 2 * i, n as u16);
+    }
+    assert!(regions.request(5, &set, base).is_empty());
+    let mut fetch = create.clone();
+    fetch[1] = 19;
+    let response = regions.request(6, &fetch, base);
+    assert_eq!(&response[32..], &set[8..]);
+    assert_eq!(word(&response, 8) as i16, -3);
+    assert_eq!((word(&response, 12), word(&response, 14)), (10, 17));
+    create[1] = 10;
+    assert!(regions.request(7, &create, base).is_empty());
+    assert_eq!(regions.request(8, &fetch, base)[0], 0);
+}
+
+#[test]
+fn present_selection_configure_copy_and_retirement() {
+    let mut ext = req(98, 0, 16);
+    put16(&mut ext, 4, 7);
+    ext[8..15].copy_from_slice(b"Present");
+    let op = protocol::PRESENT;
+    assert_eq!(&protocol::query_extension(1, &ext)[8..12], &[1, op, 0, 0]);
+    let base = 0x200000;
+    let (win, pixmap, eid) = (base + 1, base + 2, base + 3);
+    let mut tree = Drawables::default();
+    tree.create(&window(win, 1, 3, 1)).unwrap();
+    let mut pix = req(53, 24, 16);
+    put32(&mut pix, 4, pixmap);
+    put32(&mut pix, 8, win);
+    put16(&mut pix, 12, 2);
+    put16(&mut pix, 14, 1);
+    tree.create(&pix).unwrap();
+    tree.get_mut(pixmap).unwrap().pixels.copy_from_slice(&[11, 22]);
+    let mut state = present::Present::default();
+    let (version, _) = state.request(2, &req(op, 0, 12), base, &mut tree, 0);
+    assert_eq!((id(&version, 8), id(&version, 12)), (1, 0));
+    let mut select = req(op, 3, 16);
+    put32(&mut select, 4, eid);
+    put32(&mut select, 8, win);
+    put32(&mut select, 12, 7);
+    assert_eq!(state.request(3, &select, 0x400000, &mut tree, 0).0[1], 14);
+    assert!(state.request(4, &select, base, &mut tree, 0).0.is_empty());
+    let config = state.configure(5, win, tree.get(win).unwrap());
+    assert_eq!(&config[..4], &[35, op, 5, 0]);
+    assert_eq!((id(&config, 12), id(&config, 16)), (eid, win));
+    assert_eq!((word(&config, 24), word(&config, 26)), (3, 1));
+    let mut copy = req(op, 1, 72);
+    put32(&mut copy, 4, win);
+    put32(&mut copy, 8, pixmap);
+    put32(&mut copy, 12, 202);
+    put16(&mut copy, 24, 1);
+    put32(&mut copy, 32, 99); // Refuse unknown wait fences.
+    let (failure, changed) = state.request(6, &copy, base, &mut tree, 0);
+    assert!(!changed);
+    assert_eq!((failure[1], word(&failure, 8)), (8, 1));
+    put32(&mut copy, 32, 0);
+    let (events, changed) = state.request(7, &copy, base, &mut tree, 4567);
+    assert!(changed);
+    assert_eq!(&tree.get(win).unwrap().pixels[1..], &[11, 22]);
+    assert_eq!(events.len(), 72);
+    assert_eq!((word(&events, 8), id(&events, 20), id(&events, 24)), (1, 202, 4567));
+    assert_eq!((word(&events, 48), id(&events, 64)), (2, pixmap));
+    put32(&mut select, 12, 0);
+    state.request(8, &select, base, &mut tree, 0);
+    assert!(state.configure(9, win, tree.get(win).unwrap()).is_empty());
+    put32(&mut select, 12, 1);
+    state.request(10, &select, base, &mut tree, 0);
+    tree.remove(win);
+    state.retire(&tree);
+    tree.create(&window(win, 1, 1, 1)).unwrap();
+    assert!(state.configure(11, win, tree.get(win).unwrap()).is_empty());
+}
+
+#[test]
 fn glx_discovery_and_wire_formats() {
     let mut ext = req(98, 0, 12);
     put16(&mut ext, 4, 3);
     ext[8..11].copy_from_slice(b"GLX");
-    let r = glx::query(4, &ext);
+    let r = protocol::query_extension(4, &ext);
     assert_eq!(word(&r, 2), 4);
     assert_eq!(&r[8..10], &[1, glx::OPCODE]);
     assert!(r[10] >= 64 && r[11] >= 128);
     ext[8..11].copy_from_slice(b"DRI");
-    assert_eq!(glx::query(5, &ext)[8], 0);
-    assert_eq!(&glx::query(6, &req(99, 0, 4))[32..], b"\x03GLX");
+    assert_eq!(protocol::query_extension(5, &ext)[8], 0);
+    assert_eq!(&protocol::query_extension(6, &req(99, 0, 4))[32..51], b"\x03GLX\x07Present\x06XFIXES");
     let mut gl = glx::Glx::default();
     let mut tree = Drawables::default();
     for minor in [14, 18, 19, 21] {
@@ -585,4 +696,76 @@ fn xft_and_gdk_follow_the_same_fractional_resolution() {
         assert_eq!(scale, dpi / 96);
         assert_eq!(unscaled * scale, xft);
     }
+}
+
+#[test]
+fn monochrome_mask_roundtrips_with_row_padding_and_plane_mask() {
+    let mut tree = Drawables::default();
+    let mut pix = req(53, 1, 16);
+    put32(&mut pix, 4, 6);
+    put32(&mut pix, 8, 1);
+    put16(&mut pix, 12, 9);
+    put16(&mut pix, 14, 2);
+    tree.create(&pix).unwrap();
+    let gc = GraphicsContext::default();
+    let mut put = req(72, 2, 32);
+    put16(&mut put, 12, 9);
+    put16(&mut put, 14, 2);
+    put[21] = 1;
+    put[24..].copy_from_slice(&[0x42, 0xff, 9, 9, 0x81, 0, 8, 8]);
+    let mask = tree.get_mut(6).unwrap();
+    assert!(mask.put_image(&put[..28], &gc).is_err());
+    mask.put_image(&put, &gc).unwrap();
+    let mut get = req(73, 2, 20);
+    put32(&mut get, 4, 6);
+    put16(&mut get, 12, 9);
+    put16(&mut get, 14, 2);
+    for plane in [0, 1] {
+        put32(&mut get, 16, plane);
+        let mut reply = Vec::new();
+        tree.get_image(3, &get, &mut Vec::new(), |part| {
+            reply.extend_from_slice(part);
+            Ok(())
+        }).unwrap();
+        assert_eq!(reply[1], 1);
+        assert_eq!(id(&reply, 4), 2);
+        let expected = if plane == 0 { [0; 8] } else { [0x42, 1, 0, 0, 0x81, 0, 0, 0] };
+        assert_eq!(reply[32..], expected);
+    }
+}
+
+#[test]
+fn gtk_clip_origin_copy_and_overlapping_scroll() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 6, 1)).unwrap();
+    let mut put = req(72, 2, 48);
+    put16(&mut put, 12, 6);
+    put16(&mut put, 14, 1);
+    put[21] = 24;
+    for i in 0..6 {
+        put32(&mut put, 24 + i * 4, i as u32 + 1);
+    }
+    let mut clip = req(59, 0, 20);
+    put16(&mut clip, 8, (-1i16) as u16);
+    put16(&mut clip, 12, 2);
+    put16(&mut clip, 16, 3);
+    put16(&mut clip, 18, 1);
+    let mut gc = GraphicsContext::default();
+    gc.set_clip(&clip).unwrap();
+    let mut copy = GraphicsContext::default();
+    copy.copy_from(&gc, (1 << 17) | (1 << 19));
+    gc.change(1 << 19, &0u32.to_le_bytes()).unwrap();
+    let window = tree.get_mut(4).unwrap();
+    window.pixels.fill(0);
+    window.put_image(&put, &copy).unwrap();
+    assert_eq!(window.pixels, [0, 0xff000002, 0xff000003, 0xff000004, 0, 0]);
+    window.put_image(&put, &gc).unwrap();
+    let mut scroll = req(62, 0, 28);
+    put32(&mut scroll, 4, 4);
+    put32(&mut scroll, 8, 4);
+    put16(&mut scroll, 20, 1);
+    put16(&mut scroll, 24, 6);
+    put16(&mut scroll, 26, 1);
+    tree.copy_area(&scroll, &copy).unwrap();
+    assert_eq!(tree.get(4).unwrap().pixels, [1, 1, 2, 3, 5, 6].map(|x| x | 0xff000000));
 }

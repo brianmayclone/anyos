@@ -7,6 +7,7 @@
 //!
 //! QEMU: `-vga virtio` (virtio-vga with VGA BIOS compat) or `-device virtio-gpu-pci`.
 
+mod grid;
 use super::GpuDriver;
 use crate::drivers::pci::PciDevice;
 use crate::drivers::virtio::virtqueue::VirtQueue;
@@ -413,6 +414,8 @@ impl ScanoutState {
 pub struct VirtioGpu {
     // VirtIO device handle
     device: VirtioDevice,
+    pci_id: u32,
+    pci_location: u32,
 
     // Queues
     controlq: VirtQueue,
@@ -491,6 +494,8 @@ pub struct VirtioGpu {
 
     // 3D (virgl) state
     virgl_capable: bool,
+    grid_capable: bool,
+    grid_cache: Option<grid::CachedGrid>,
     contexts: super::contexts::Contexts,
     cmd_3d_buf: u64,   // Shared by synchronous 3D submission and surface DMA
     staging_pages: usize,
@@ -674,7 +679,7 @@ impl VirtioGpu {
         }
 
         // Execute: cmd_buf (readable) → resp_buf (writable, enough for any response)
-        let resp_len = 1024u32; // Large enough for display info response
+        let resp_len = 4096u32; // Capset 2 can exceed the display info reply.
         let notify_virt = self.control_notify;
         let result = self.controlq.execute_sync(
             &[(self.cmd_buf, cmd_len as u32)],
@@ -1079,7 +1084,7 @@ impl VirtioGpu {
         resp == VIRTIO_GPU_RESP_OK_NODATA
     }
 
-    fn cmd_detach_backing(&mut self, resource_id: u32) {
+    fn cmd_detach_backing(&mut self, resource_id: u32) -> bool {
         let cmd = ResourceDetachBacking {
             hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING),
             resource_id,
@@ -1091,7 +1096,7 @@ impl VirtioGpu {
                 core::mem::size_of::<ResourceDetachBacking>(),
             )
         };
-        self.send_ctrl_cmd(bytes);
+        self.send_ctrl_cmd(bytes) == VIRTIO_GPU_RESP_OK_NODATA
     }
 
     // ── 3D (virgl) operations ──
@@ -1451,7 +1456,26 @@ impl GpuDriver for VirtioGpu {
     }
 
     fn compute_caps(&self) -> u32 {
-        if self.virgl_capable { libgpu_abi::GPU_COMPUTE_FRAGMENT } else { 0 }
+        let mut caps = 0;
+        if self.virgl_capable { caps |= libgpu_abi::GPU_COMPUTE_FRAGMENT; }
+        if self.grid_capable { caps |= libgpu_abi::GPU_COMPUTE_GRID; }
+        caps
+    }
+
+    fn compute_info(&self) -> libgpu_abi::ComputeInfo {
+        let caps = self.compute_caps();
+        libgpu_abi::ComputeInfo {
+            caps,
+            flags: libgpu_abi::INFO_PCI | libgpu_abi::INFO_VIRTUAL,
+            pci_id: self.pci_id,
+            location: self.pci_location,
+            max_upload_bytes: if caps == 0 { 0 } else { libgpu_abi::MAX_COMPUTE_UPLOAD },
+            process_budget_bytes: 0,
+        }
+    }
+
+    fn compute_grid(&mut self, job: libgpu_abi::Grid<'_>, data: &mut [u8]) -> bool {
+        self.grid_capable && self.run_grid(job, data)
     }
 
     fn compute_fragment(&mut self, words: &[u32]) -> bool {
@@ -1488,6 +1512,7 @@ impl GpuDriver for VirtioGpu {
     }
 
     fn release_3d_context(&mut self, owner: u64) {
+        self.release_grid(owner);
         if let Some(ctx) = self.contexts.take(owner) {
             for resource in ctx.resources {
                 let id = resource.id;
@@ -1811,6 +1836,16 @@ impl GpuDriver for VirtioGpu {
 
     fn get_mode(&self) -> (u32, u32, u32, u32) {
         (self.width, self.height, self.pitch, self.fb_phys as u32)
+    }
+
+    fn capture_mapping(&self) -> Option<*const u8> {
+        if self.fb_phys == 0 {
+            return None;
+        }
+        if self.fb_page_list.is_empty() {
+            return physmap::phys_to_virt(PhysAddr::new(self.fb_phys)).map(|p| p.cast_const());
+        }
+        (self.fb_kernel_virt != 0).then_some(self.fb_kernel_virt as *const u8)
     }
 
     fn framebuffer_kernel_addr(&self) -> u64 {
@@ -2782,6 +2817,10 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
 
     let mut gpu = VirtioGpu {
         device,
+        pci_id: pci_dev.vendor_id as u32 | ((pci_dev.device_id as u32) << 16),
+        pci_location: u32::from_le_bytes([
+            pci_dev.bus, pci_dev.device, pci_dev.function, pci_dev.revision_id,
+        ]),
         controlq,
         cursorq,
         control_notify,
@@ -2812,12 +2851,19 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         supported: Vec::new(),
         edid_capable,
         virgl_capable,
+        grid_capable: false,
+        grid_cache: None,
         contexts: super::contexts::Contexts::default(),
         cmd_3d_buf,
         staging_pages,
         display_infos: Vec::new(),
         enabled_scanout_count: 0,
     };
+
+    if virgl_capable {
+        gpu.grid_capable = gpu.probe_grid();
+        crate::serial_println!("  VirtIO GPU: compute grid verified={}", gpu.grid_capable);
+    }
 
     // 9. Query native display resolution and build supported modes list.
     //

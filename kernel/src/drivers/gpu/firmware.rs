@@ -182,6 +182,10 @@ impl GpuDriver for FirmwareGpu {
         self.queue.dispatch(owner(), job, input, output)
     }
 
+    fn compute_grid(&mut self, job: libgpu_abi::Grid<'_>, data: &mut [u8]) -> bool {
+        self.queue.grid(job, data)
+    }
+
     fn destroy_3d_resource(&mut self, id: u32) -> bool {
         self.queue.destroy(owner(), id)
     }
@@ -217,6 +221,21 @@ pub(super) fn register_2d(
     let Some(fb) = crate::drivers::framebuffer::info() else {
         return false;
     };
+    // The first PCI display need not own the active GOP. On legacy
+    // firmware only bind a vendor to a single, unambiguous display.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let owns = match fb.gop_owner {
+            Some(bdf) => bdf == (pci.bus, pci.device, pci.function),
+            None => crate::drivers::pci::devices()
+                .iter()
+                .filter(|d| d.class_code == 3)
+                .count() == 1,
+        };
+        if !owns || pci.class_code != 3 {
+            return false;
+        }
+    }
     let Some(mut gpu) = FirmwareGpu::from_firmware(fb, pci, name, driver_type) else {
         crate::serial_println!("{}: no usable 32-bit firmware framebuffer", vendor);
         return false;

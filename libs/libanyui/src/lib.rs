@@ -548,7 +548,13 @@ pub extern "C" fn anyui_init() -> u32 {
 
     // Load theme palettes from /System/compositor/themes/{dark,light}.conf.
     // Falls back to built-in defaults for missing files / keys.
-    theme::load_from_disk();
+    // Sandboxed GUI apps can use the built-in palettes without requesting
+    // file access solely for optional theme files.
+    const CAP_FILESYSTEM: u32 = 1;
+    let caps = anyos_std::process::get_capabilities();
+    if caps != u32::MAX && caps & CAP_FILESYSTEM != 0 {
+        theme::load_from_disk();
+    }
 
     // Read the current DPI scale factor from the shared page so that
     // scale()/scale_i32() return correct values from the very first call

@@ -10,6 +10,7 @@ use crate::boot_info::BootInfo;
 
 /// Framebuffer information from VESA VBE mode
 pub struct FramebufferInfo {
+    pub gop_owner: Option<(u8, u8, u8)>,
     pub addr: u64,
     pub pitch: u32,
     pub width: u32,
@@ -43,8 +44,13 @@ pub fn init(boot_info: &BootInfo) {
         return;
     }
 
+    let gop_owner = boot_info.gop_owner();
+    if let Some((bus, slot, function)) = gop_owner {
+        crate::serial_verbose_println!("GOP owner PCI {:02x}:{:02x}.{}", bus, slot, function);
+    }
     unsafe {
         FB_INFO = Some(FramebufferInfo {
+            gop_owner,
             addr,
             pitch,
             width,
@@ -68,6 +74,7 @@ pub fn init(boot_info: &BootInfo) {
 pub fn update(addr: u64, pitch: u32, width: u32, height: u32, bpp: u8) {
     unsafe {
         FB_INFO = Some(FramebufferInfo {
+            gop_owner: None,
             addr,
             pitch,
             width,

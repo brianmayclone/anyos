@@ -378,6 +378,33 @@ add_custom_command(
 add_custom_target(uefi-bootloader DEPENDS ${UEFI_BOOTLOADER_EFI})
 add_custom_target(uefi-image DEPENDS ${UEFI_DISK_IMAGE} programs)
 
+# Local diagnostic build. Firmware stays out of the regular sysroot and
+# release images. Publish only after both mkimage passes succeed.
+set(ANYOS_GPU_FIRMWARE_DIR "/lib/firmware" CACHE PATH "Local firmware tree for uefi-gpu-image")
+set(ANYOS_GPU_VENDOR "both" CACHE STRING "Firmware selection for uefi-gpu-image")
+set_property(CACHE ANYOS_GPU_VENDOR PROPERTY STRINGS amd nvidia both)
+set(GPU_BOOT_DIR "${CMAKE_BINARY_DIR}/gpu-init")
+set(GPU_BOOT_IMAGE "${GPU_BOOT_DIR}/anyos-gpu-test.img")
+set(GPU_BOOT_OVERLAY "${GPU_BOOT_DIR}/firmware-${ANYOS_GPU_VENDOR}")
+add_custom_target(uefi-gpu-image
+  COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/stage-gpu-firmware.py
+    --vendor ${ANYOS_GPU_VENDOR} --source ${ANYOS_GPU_FIRMWARE_DIR} --sysroot ${GPU_BOOT_OVERLAY}
+  COMMAND ${MKIMAGE_EXECUTABLE} --uefi --reset
+    --bootloader ${UEFI_BOOTLOADER_EFI} --kernel ${KERNEL_ELF}
+    --output ${GPU_BOOT_IMAGE}.partial --image-size ${ANYOS_IMAGE_SIZE_MIB}
+    --sysroot ${SYSROOT_DIR}
+  COMMAND ${MKIMAGE_EXECUTABLE} --uefi
+    --bootloader ${UEFI_BOOTLOADER_EFI} --kernel ${KERNEL_ELF}
+    --output ${GPU_BOOT_IMAGE}.partial --image-size ${ANYOS_IMAGE_SIZE_MIB}
+    --sysroot ${GPU_BOOT_OVERLAY}
+  COMMAND ${CMAKE_COMMAND} -E rename ${GPU_BOOT_IMAGE}.partial ${GPU_BOOT_IMAGE}
+  DEPENDS ${UEFI_BOOTLOADER_EFI} ${KERNEL_ELF} ${MKIMAGE_EXECUTABLE}
+    programs ${PROVISION_DEPS}
+  BYPRODUCTS ${GPU_BOOT_IMAGE}
+  COMMENT "Creating a private UEFI image with verified GPU firmware"
+  VERBATIM
+)
+
 # ── Fast KUnit image: kernel + UEFI bootloader only, NO userspace ────────────
 # The in-kernel KUnit self-tests run during early boot (before the root FS is
 # mounted / userspace starts) and then exit QEMU via isa-debug-exit, so a tiny

@@ -18,6 +18,9 @@ mod anyos;
 mod image;
 mod linux;
 mod windows;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use windows::load_plugin as load_windows_plugin;
+pub(crate) use windows::split_command_line as split_windows_command_line;
 
 pub use anyos::exec_current_process;
 pub use linux::exec_current_linux_process;

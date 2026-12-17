@@ -2,6 +2,13 @@
 
 use super::{clamp_priority, get_cpu_id, SCHEDULER};
 
+pub(crate) fn thread_priority(tid: u32) -> Option<u8> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let thread = &sched.threads[sched.find_idx(tid)?];
+    (thread.state != crate::task::thread::ThreadState::Terminated).then_some(thread.priority)
+}
+
 /// Set the priority of a thread by TID (clamped to 0–127).
 pub fn set_thread_priority(tid: u32, priority: u8) {
     let mut priority = clamp_priority(priority, "set_thread_priority");

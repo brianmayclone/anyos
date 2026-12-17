@@ -17,6 +17,10 @@ pub const O_APPEND: u32 = 2;
 pub const O_CREATE: u32 = 4;
 pub const O_TRUNC: u32 = 8;
 pub const O_SYNC: u32 = 0x20;
+pub const O_EXLOCK: u32 = 0x40;
+pub const SEEK_SET: u32 = 0;
+pub const SEEK_CUR: u32 = 1;
+pub const SEEK_END: u32 = 2;
 
 enum HostHandle {
     File(File),
@@ -33,9 +37,13 @@ fn next_fd() -> u32 {
 }
 
 pub fn open(path: &str, flags: u32) -> u32 {
+    let exclusive = flags & O_EXLOCK != 0;
+    if exclusive && flags & (O_CREATE | O_TRUNC) != 0 {
+        return u32::MAX;
+    }
     let mut options = OpenOptions::new();
     let wants_write = (flags & (O_WRITE | O_APPEND | O_CREATE | O_TRUNC | O_SYNC)) != 0;
-    options.read(!wants_write || (flags & O_WRITE) == 0);
+    options.read(exclusive || !wants_write || (flags & O_WRITE) == 0);
     options.write(wants_write);
     options.append((flags & O_APPEND) != 0);
     options.create((flags & O_CREATE) != 0);
@@ -43,6 +51,9 @@ pub fn open(path: &str, flags: u32) -> u32 {
 
     match options.open(path) {
         Ok(mut file) => {
+            if exclusive && file.try_lock().is_err() {
+                return u32::MAX;
+            }
             if (flags & O_APPEND) != 0 {
                 let _ = file.seek(SeekFrom::End(0));
             }
@@ -57,6 +68,26 @@ pub fn open(path: &str, flags: u32) -> u32 {
 pub fn close(fd: u32) -> u32 {
     handles().lock().unwrap().remove(&fd);
     0
+}
+
+pub fn lseek64(fd: u32, offset: i64, whence: u32) -> Option<u64> {
+    let mut guard = handles().lock().unwrap();
+    let HostHandle::File(file) = guard.get_mut(&fd)?;
+    let pos = match whence {
+        SEEK_SET => SeekFrom::Start(u64::try_from(offset).ok()?),
+        SEEK_CUR => SeekFrom::Current(offset),
+        SEEK_END => SeekFrom::End(offset),
+        _ => return None,
+    };
+    file.seek(pos).ok()
+}
+
+pub fn fsync(fd: i32) -> bool {
+    let guard = handles().lock().unwrap();
+    let Some(HostHandle::File(file)) = guard.get(&(fd as u32)) else {
+        return false;
+    };
+    file.sync_all().is_ok()
 }
 
 pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
@@ -163,8 +194,27 @@ pub fn lstat(path: &str, stat_buf: &mut [u32; 7]) -> u32 {
     }
 }
 
-pub fn fstat(_fd: u32, _stat_buf: &mut [u32; 4]) -> u32 {
-    u32::MAX
+pub fn fstat(fd: u32, stat_buf: &mut [u32; 4]) -> u32 {
+    let mut guard = handles().lock().unwrap();
+    let Some(HostHandle::File(file)) = guard.get_mut(&fd) else {
+        return u32::MAX;
+    };
+    let (Ok(meta), Ok(pos)) = (file.metadata(), file.stream_position()) else {
+        return u32::MAX;
+    };
+    *stat_buf = [
+        if meta.is_file() {
+            0
+        } else if meta.is_dir() {
+            1
+        } else {
+            2
+        },
+        meta.len().min(u32::MAX as u64) as u32,
+        pos.min(u32::MAX as u64) as u32,
+        mtime(&meta),
+    ];
+    0
 }
 
 pub fn readdir(_path: &str, _buf: &mut [u8]) -> u32 {

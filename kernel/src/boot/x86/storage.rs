@@ -13,7 +13,7 @@ use core::sync::atomic::Ordering;
 
 pub(super) fn init_storage_and_userspace(
     boot_info: &BootInfo,
-    acpi_info: Option<arch::x86::acpi::AcpiInfo>,
+    mut acpi_info: Option<arch::x86::acpi::AcpiInfo>,
 ) -> ! {
     detect_and_register_root_partition();
 
@@ -38,9 +38,9 @@ pub(super) fn init_storage_and_userspace(
     }
     crate::boot::reset_root_tmp_dir_or_halt();
 
-    drivers::kdrv::probe_external_drivers();
     #[cfg(not(test))]
-    drivers::gpu::nvidia_fb::check_firmware();
+    drivers::gpu::video::probe::init(boot_info, acpi_info.as_mut().and_then(|a| a.vfct.take()));
+    drivers::kdrv::probe_external_drivers();
     task::users::init();
     net::load_config_files();
     drivers::input::vmmouse::init();

@@ -1,7 +1,9 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::String;
+mod calculator;
+
+use calculator::Calculator;
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -179,280 +181,56 @@ const BUTTONS: [BtnDef; 19] = [
     },
 ];
 
-// ---- Operator enum ----
-#[derive(Clone, Copy, PartialEq)]
-enum Op {
-    Add,
-    Sub,
-    Mul,
-    Div,
-}
-
-// ---- Calculator state ----
 struct AppState {
-    display: String,
-    acc: f64,
-    pending: Option<Op>,
-    new_input: bool,
-    active_op: Option<Op>,
+    calc: Calculator,
     display_label: ui::Label,
     btns: [ui::Button; 19],
 }
 
 anyos_std::global_app_state!(AppState);
 
-// ---- Number formatting ----
-fn fmt_f64(val: f64) -> String {
-    if val != val || val == f64::INFINITY || val == f64::NEG_INFINITY {
-        return String::from("Error");
-    }
-    anyos_std::fmt::fmt_f64(val)
-}
-
-fn parse_f64(s: &str) -> f64 {
-    let s = s.trim();
-    if s.is_empty() || s == "Error" {
-        return 0.0;
-    }
-    let neg = s.starts_with('-');
-    let s = if neg { &s[1..] } else { s };
-    let mut int_part: u64 = 0;
-    let mut frac_part: f64 = 0.0;
-    let mut in_frac = false;
-    let mut frac_div: f64 = 1.0;
-    for b in s.bytes() {
-        if b == b'.' {
-            in_frac = true;
-            continue;
-        }
-        if b < b'0' || b > b'9' {
-            continue;
-        }
-        let d = (b - b'0') as u64;
-        if in_frac {
-            frac_div *= 10.0;
-            frac_part += d as f64 / frac_div;
-        } else {
-            int_part = int_part * 10 + d;
-        }
-    }
-    let val = int_part as f64 + frac_part;
-    if neg {
-        -val
-    } else {
-        val
-    }
-}
-
-// ---- Calculator logic ----
-fn display_val() -> f64 {
-    parse_f64(&app().display)
-}
-
-fn update_display() {
+fn press(key: &str) {
     let a = app();
-    let sz = if a.display.len() > 10 { 24 } else { 36 };
-    a.display_label.set_text(&a.display);
-    a.display_label.set_font_size(sz);
-    // Update AC/C label
-    let clear_label = if a.display == "0" || a.new_input {
-        "AC"
-    } else {
-        "C"
+    a.calc.press(key);
+    let text = a.calc.display();
+    a.display_label.set_font_size(match text.len() {
+        0..=10 => 36,
+        11..=14 => 24,
+        _ => 18,
+    });
+    a.display_label.set_text(&text);
+    a.btns[0].set_text(a.calc.clear_label());
+    a.btns[17].set_text(a.calc.decimal_label());
+    let active = a.calc.active_operator();
+    for (button, def) in a.btns.iter().zip(BUTTONS.iter()) {
+        if def.kind == BKind::Op && def.label != "=" {
+            let selected = active == Some(def.label);
+            button.set_color(if selected { COL_OP_ACT } else { COL_OP });
+            button.set_text_color(if selected { TXT_OP_ACT } else { TXT_WHITE });
+        }
+    }
+}
+
+fn handle_button(index: usize) {
+    let label = match BUTTONS[index].label {
+        "AC" => app().calc.clear_label(),
+        "." => app().calc.decimal_label(),
+        label => label,
     };
-    a.btns[0].set_text(clear_label);
-}
-
-fn update_op_buttons() {
-    let a = app();
-    // Op button indices: / = 3, x = 7, - = 11, + = 15, = = 18
-    let op_indices: [(usize, Op); 4] = [(3, Op::Div), (7, Op::Mul), (11, Op::Sub), (15, Op::Add)];
-    for &(idx, op) in &op_indices {
-        let is_active = a.active_op == Some(op);
-        let bg = if is_active { COL_OP_ACT } else { COL_OP };
-        let fg = if is_active { TXT_OP_ACT } else { TXT_WHITE };
-        a.btns[idx].set_color(bg);
-        a.btns[idx].set_text_color(fg);
-    }
-}
-
-fn evaluate() {
-    let a = app();
-    if let Some(op) = a.pending.take() {
-        let rhs = parse_f64(&a.display);
-        let result = match op {
-            Op::Add => a.acc + rhs,
-            Op::Sub => a.acc - rhs,
-            Op::Mul => a.acc * rhs,
-            Op::Div => {
-                if rhs == 0.0 {
-                    f64::INFINITY
-                } else {
-                    a.acc / rhs
-                }
-            }
-        };
-        a.acc = result;
-        a.display = fmt_f64(result);
-        a.new_input = true;
-    }
-}
-
-fn press_digit(d: u8) {
-    let a = app();
-    a.active_op = None;
-    update_op_buttons();
-    if a.new_input {
-        a.display.clear();
-        if d == 0 {
-            a.display.push('0');
-        }
-        a.new_input = false;
-    }
-    let digits: usize = a.display.bytes().filter(|b| b.is_ascii_digit()).count();
-    if digits >= 12 {
-        return;
-    }
-    if a.display == "0" && d != 0 {
-        a.display.clear();
-    }
-    a.display.push((b'0' + d) as char);
-    update_display();
-}
-
-fn press_decimal() {
-    let a = app();
-    a.active_op = None;
-    update_op_buttons();
-    if a.new_input {
-        a.display = String::from("0.");
-        a.new_input = false;
-        update_display();
-        return;
-    }
-    if !a.display.contains('.') {
-        a.display.push('.');
-    }
-    update_display();
-}
-
-fn press_op(op: Op) {
-    let a = app();
-    if !a.new_input && a.pending.is_some() {
-        evaluate();
-    } else if a.new_input && a.pending.is_some() {
-        // Just change the operator
-    } else {
-        a.acc = display_val();
-    }
-    let a = app();
-    a.pending = Some(op);
-    a.active_op = Some(op);
-    a.new_input = true;
-    update_op_buttons();
-    update_display();
-}
-
-fn press_equals() {
-    app().active_op = None;
-    evaluate();
-    update_op_buttons();
-    update_display();
-}
-
-fn press_clear() {
-    let a = app();
-    if a.display == "0" || a.new_input {
-        a.acc = 0.0;
-        a.pending = None;
-        a.active_op = None;
-    }
-    a.display = String::from("0");
-    a.new_input = true;
-    update_op_buttons();
-    update_display();
-}
-
-fn press_negate() {
-    let a = app();
-    if a.display == "0" {
-        return;
-    }
-    if a.display.starts_with('-') {
-        a.display = String::from(&a.display[1..]);
-    } else {
-        let mut s = String::from("-");
-        s.push_str(&a.display);
-        a.display = s;
-    }
-    update_display();
-}
-
-fn press_percent() {
-    let val = display_val() / 100.0;
-    app().display = fmt_f64(val);
-    app().new_input = true;
-    update_display();
-}
-
-fn handle_button(idx: usize) {
-    match BUTTONS[idx].label {
-        "0" => press_digit(0),
-        "1" => press_digit(1),
-        "2" => press_digit(2),
-        "3" => press_digit(3),
-        "4" => press_digit(4),
-        "5" => press_digit(5),
-        "6" => press_digit(6),
-        "7" => press_digit(7),
-        "8" => press_digit(8),
-        "9" => press_digit(9),
-        "." => press_decimal(),
-        "+" => press_op(Op::Add),
-        "-" => press_op(Op::Sub),
-        "x" => press_op(Op::Mul),
-        "/" => press_op(Op::Div),
-        "=" => press_equals(),
-        "AC" => press_clear(),
-        "+/-" => press_negate(),
-        "%" => press_percent(),
-        _ => {}
-    }
+    press(label);
 }
 
 fn handle_key(ke: &ui::KeyEvent) {
-    match ke.char_code {
-        c if c == b'0' as u32 => press_digit(0),
-        c if c == b'1' as u32 => press_digit(1),
-        c if c == b'2' as u32 => press_digit(2),
-        c if c == b'3' as u32 => press_digit(3),
-        c if c == b'4' as u32 => press_digit(4),
-        c if c == b'5' as u32 => press_digit(5),
-        c if c == b'6' as u32 => press_digit(6),
-        c if c == b'7' as u32 => press_digit(7),
-        c if c == b'8' as u32 => press_digit(8),
-        c if c == b'9' as u32 => press_digit(9),
-        c if c == b'.' as u32 => press_decimal(),
-        c if c == b'+' as u32 => press_op(Op::Add),
-        c if c == b'-' as u32 => press_op(Op::Sub),
-        c if c == b'*' as u32 => press_op(Op::Mul),
-        c if c == b'/' as u32 => press_op(Op::Div),
-        c if c == b'=' as u32 => press_equals(),
-        _ => match ke.keycode {
-            ui::KEY_ENTER => press_equals(),
-            ui::KEY_ESCAPE => press_clear(),
-            ui::KEY_BACKSPACE => {
-                let a = app();
-                if !a.new_input && a.display.len() > 1 {
-                    a.display.pop();
-                } else {
-                    a.display = String::from("0");
-                    a.new_input = true;
-                }
-                update_display();
+    match ke.keycode {
+        ui::KEY_ENTER => press("="),
+        ui::KEY_ESCAPE => press("AC"),
+        ui::KEY_DELETE => press("C"),
+        ui::KEY_BACKSPACE => press("Backspace"),
+        _ => {
+            if let Some(c) = char::from_u32(ke.char_code) {
+                press(c.encode_utf8(&mut [0; 4]));
             }
-            _ => {}
-        },
+        }
     }
 }
 
@@ -496,6 +274,15 @@ fn main() {
     display_label.set_text_align(ui::TEXT_ALIGN_RIGHT);
     win.add(&display_label);
 
+    // Use the session locale without requesting filesystem privileges.
+    let mut lang = [0; 16];
+    let len = anyos_std::env::get("LANG", &mut lang) as usize;
+    let comma = matches!(
+        lang.get(..len).and_then(|s| s.get(..2)),
+        Some(b"de" | b"fr" | b"it" | b"es")
+    );
+    let calc = Calculator::new(comma);
+
     // Create buttons
     let dummy = ui::Button::new("");
     let mut btns = [dummy; 19];
@@ -505,7 +292,12 @@ fn main() {
         let y = GRID_Y + b.row * (BTN_H as i32 + GAP);
         let w = b.span as u32 * BTN_W + (b.span - 1) as u32 * GAP as u32;
 
-        let btn = ui::Button::new(b.label);
+        let label = if b.label == "." {
+            calc.decimal_label()
+        } else {
+            b.label
+        };
+        let btn = ui::Button::new(label);
         btn.set_position(x, y);
         btn.set_size(w, BTN_H);
         btn.set_font_size(18);
@@ -537,11 +329,7 @@ fn main() {
     // Initialize global state
     unsafe {
         APP = Some(AppState {
-            display: String::from("0"),
-            acc: 0.0,
-            pending: None,
-            new_input: true,
-            active_op: None,
+            calc,
             display_label,
             btns,
         });

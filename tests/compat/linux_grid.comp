@@ -1,0 +1,9 @@
+#version 450
+layout(local_size_x = 32) in;
+layout(set = 0, binding = 0, std430) buffer Data { uint words[]; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint t = (words[i] + 123u) ^ (i << 2u);
+    words[i] = ((t >> 1u) | 0x80000000u) - (i & 15u);
+}

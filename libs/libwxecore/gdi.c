@@ -75,7 +75,7 @@ typedef struct {
   Handle id;
   Object *selected[5];
   Point pos, brush_origin;
-  int bk_mode, rop, stretch;
+  int bk_mode, rop, stretch, screen;
   Color text, background;
 } Context;
 
@@ -183,6 +183,8 @@ static Context *context(Handle id) {
 static Image *image(Context *d) {
   if (!d)
     return NULL;
+  if (d->screen)
+    return image(context(GetDC(0)));
   Image *im = &d->selected[BITMAP]->image;
   return im->bits ? im : NULL;
 }
@@ -190,7 +192,7 @@ static Color *row(const Image *im, int y) {
   return im->bits + (im->bottom_up ? im->h - y - 1 : y) * im->w;
 }
 static void changed(Context *d) {
-  if (d == &display)
+  if (d && (d == &display || d->screen))
     dirty = 1;
 }
 EXPORT int GdiFlush(void) {
@@ -227,6 +229,67 @@ EXPORT int GetDeviceCaps(Handle id, int index) {
     return 0;
   return WxeGetDisplayCaps(index);
 }
+
+// WXE presents one logical monitor per desktop. Use the same DPI policy
+// and dimensions as GetDeviceCaps, including before the first window.
+typedef struct {
+  uint32_t size;
+  Rect monitor, work;
+  uint32_t flags;
+} MonitorInfo;
+typedef int (*MonitorProc)(Handle, Handle, const Rect *, intptr_t);
+
+static Rect screen_rect(void) {
+  return (Rect){0, 0, WxeGetDisplayCaps(8), WxeGetDisplayCaps(10)};
+}
+EXPORT int EnumDisplayMonitors(Handle dc, const Rect *clip, MonitorProc callback,
+                               intptr_t data) {
+  if (!callback || (dc && dc != GetDC(0)))
+    return 0;
+  Rect r = screen_rect();
+  if (clip) {
+    r.left = max_i(r.left, clip->left);
+    r.top = max_i(r.top, clip->top);
+    r.right = min_i(r.right, clip->right);
+    r.bottom = min_i(r.bottom, clip->bottom);
+  }
+  if (r.left >= r.right || r.top >= r.bottom)
+    return 1;
+  return callback(1, dc, &r, data);
+}
+static int monitor_info(Handle monitor, MonitorInfo *info, int wide) {
+  if (monitor != 1 || !info)
+    return 0;
+  unsigned extra = wide ? 64 : 32;
+  if (info->size != sizeof(*info) && info->size != sizeof(*info) + extra)
+    return 0;
+  info->work = info->monitor = screen_rect();
+  info->flags = 1; // MONITORINFOF_PRIMARY
+  if (info->size > sizeof(*info)) {
+    const char name[] = "\\\\.\\DISPLAY1";
+    for (unsigned i = 0; i < sizeof(name); ++i) {
+      if (wide)
+        ((uint16_t *)(info + 1))[i] = name[i];
+      else
+        ((char *)(info + 1))[i] = name[i];
+    }
+  }
+  return 1;
+}
+EXPORT int GetMonitorInfoA(Handle monitor, MonitorInfo *info) {
+  return monitor_info(monitor, info, 0);
+}
+EXPORT int GetMonitorInfoW(Handle monitor, MonitorInfo *info) {
+  return monitor_info(monitor, info, 1);
+}
+EXPORT Handle MonitorFromPoint(Point pt, unsigned flags) {
+  Rect r = screen_rect();
+  return (pt.x >= 0 && pt.y >= 0 && pt.x < r.right && pt.y < r.bottom)
+      || flags == 1 || flags == 2;
+}
+EXPORT Handle MonitorFromWindow(Handle window, unsigned flags) {
+  return window == 1 || (window && GetDC(window)) || flags == 1 || flags == 2;
+}
 EXPORT Handle CreateCompatibleDC(Handle source) {
   if (source && source != GetDC(0) && !context(source))
     return 0;
@@ -238,6 +301,32 @@ EXPORT Handle CreateCompatibleDC(Handle source) {
     return id;
   }
   return 0;
+}
+// A DISPLAY DC has independent drawing state but shares the window surface.
+// The display capabilities are available before the first window exists.
+static Handle display_dc(const void *name, int wide) {
+  const char expected[] = "DISPLAY";
+  if (!name || !GetDC(0))
+    return 0;
+  for (size_t i = 0; i < sizeof(expected); ++i) {
+    unsigned ch = wide ? ((const uint16_t *)name)[i] : ((const uint8_t *)name)[i];
+    if (ch >= 'a' && ch <= 'z')
+      ch -= 'a' - 'A';
+    if (ch != (unsigned)expected[i])
+      return 0;
+  }
+  Handle id = CreateCompatibleDC(0);
+  if (id)
+    contexts[id % DCS].screen = 1;
+  return id;
+}
+EXPORT Handle CreateDCA(const char *driver, const char *device, const char *output,
+                        const void *mode) {
+  return device || output || mode ? 0 : display_dc(driver, 0);
+}
+EXPORT Handle CreateDCW(const uint16_t *driver, const uint16_t *device,
+                        const uint16_t *output, const void *mode) {
+  return device || output || mode ? 0 : display_dc(driver, 1);
 }
 EXPORT int DeleteDC(Handle id) {
   Context *d = context(id);
@@ -263,7 +352,7 @@ EXPORT Handle SelectObject(Handle id, Handle obj) {
     return 0;
   Object *old = d->selected[o->kind];
   if (o->kind == BITMAP &&
-      (d == &display || (o != stock(DEFAULT_BITMAP) && o->refs && o != old)))
+      (d == &display || d->screen || (o != stock(DEFAULT_BITMAP) && o->refs && o != old)))
     return 0;
   select_into(d, o);
   return old->id;

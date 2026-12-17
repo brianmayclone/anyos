@@ -14,6 +14,13 @@ use alloc::{
 mod codepage;
 mod crt;
 mod files;
+mod handles;
+#[cfg(target_arch = "x86_64")]
+mod sections;
+#[cfg(target_arch = "x86_64")]
+mod threads;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use threads::{register_module, ThreadModule, NORMAL_PRIORITY};
 mod resources;
 mod ui;
 
@@ -71,6 +78,8 @@ const WXE_PRIV_GET_CONSOLE_SCREEN_INFO: u32 = 0x0213;
 const WXE_PRIV_GET_STARTUP_INFO_W: u32 = 0x0220;
 const WXE_PRIV_GET_ENV_VAR_W: u32 = 0x0221;
 const WXE_PRIV_SET_ENV_VAR_W: u32 = 0x0222;
+const WXE_PRIV_VIRTUAL_QUERY: u32 = 0x0228;
+const WXE_PRIV_GET_MODULE_FILENAME_A: u32 = 0x0227;
 const WXE_PRIV_GET_MODULE_FILENAME_W: u32 = 0x0223;
 const WXE_PRIV_EXPAND_ENV_W: u32 = 0x0224;
 const WXE_PRIV_GET_CURRENT_DIR_W: u32 = 0x0225;
@@ -83,6 +92,11 @@ const WXE_PRIV_MULTIBYTE_TO_WIDE: u32 = 0x0264;
 const WXE_PRIV_WIDE_TO_MULTIBYTE: u32 = 0x0265;
 const WXE_PRIV_IS_TEXT_UNICODE: u32 = 0x0266;
 const WXE_PRIV_SET_FILE_POINTER: u32 = 0x0267;
+const WXE_PRIV_SYSTEM_INFO: u32 = 0x0229;
+const WXE_PRIV_FWRITE: u32 = 0x0231;
+const WXE_PRIV_FPUTC: u32 = 0x0232;
+const WXE_PRIV_PLUGIN_FAILURE: u32 = 0x0279;
+const WXE_PRIV_COMMAND_LINE_ARGV: u32 = 0x0233;
 const WXE_PRIV_VSWPRINTF: u32 = 0x0230;
 const WXE_PRIV_OSF_HANDLE: u32 = 0x0240;
 const WXE_PRIV_MEMCPY: u32 = 0x0250;
@@ -121,7 +135,7 @@ const FILE_BEGIN: u64 = 0;
 const FILE_CURRENT: u64 = 1;
 const FILE_END: u64 = 2;
 const MAX_WXE_STRING: usize = 4096;
-const MAX_WXE_MODULES_PER_PROCESS: usize = 96;
+pub(crate) const MAX_WXE_MODULES_PER_PROCESS: usize = 192;
 const MAX_WXE_EXPORTS: usize = 8192;
 const MAX_WXE_FORWARD_DEPTH: u32 = 8;
 const WXE_DRIVE_C_ROOT: &str = "/System/var/wxe/drive_c";
@@ -130,6 +144,7 @@ const WXE_DRIVE_C_ROOT: &str = "/System/var/wxe/drive_c";
 pub struct WxeProcessModuleInit {
     pub name: String,
     pub base: u64,
+    pub size: u32,
 }
 
 pub struct WxeProcessInit {
@@ -143,11 +158,14 @@ pub struct WxeProcessInit {
     pub environment_w: u64,
     /// DOS path of the main image (e.g. `C:\Windows\System32\cmd.exe`).
     pub image_path: String,
+    pub app_dir: String,
     pub modules: Vec<WxeProcessModuleInit>,
 }
 
 #[derive(Clone)]
 struct WxeProcessModule {
+    path: String,
+    size: u32,
     name: String,
     base: u64,
 }
@@ -162,10 +180,17 @@ struct WxeProcessState {
     environment_a: u64,
     environment_w: u64,
     image_path: String,
+    app_dir: String,
     modules: Vec<WxeProcessModule>,
     ui: ui::WindowState,
     classes: Vec<ui::Class>,
+    handles: handles::Handles,
+    #[cfg(target_arch = "x86_64")]
+    views: Vec<(u64, u64)>,
+    #[cfg(target_arch = "x86_64")]
+    workers: threads::Workers,
     find_slots: u64,
+    crt_searches: Vec<Option<files::CrtSearch>>,
     accelerators: [Option<(u64, u64)>; 8],
 }
 
@@ -176,6 +201,8 @@ pub fn register_process(init: WxeProcessInit) {
     for module in init.modules.into_iter().take(MAX_WXE_MODULES_PER_PROCESS) {
         modules.push(WxeProcessModule {
             name: normalize_module_name(&module.name),
+            path: module.name,
+            size: module.size,
             base: module.base,
         });
     }
@@ -192,9 +219,16 @@ pub fn register_process(init: WxeProcessInit) {
         environment_a: init.environment_a,
         environment_w: init.environment_w,
         image_path: init.image_path,
+        app_dir: init.app_dir,
         ui: ui::WindowState::default(),
         classes: Vec::new(),
+        handles: handles::Handles::default(),
+        #[cfg(target_arch = "x86_64")]
+        views: Vec::new(),
+        #[cfg(target_arch = "x86_64")]
+        workers: threads::Workers::default(),
         find_slots: 0,
+        crt_searches: Vec::new(),
         accelerators: [None; 8],
         modules,
     });
@@ -237,15 +271,29 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_MODULE_HANDLE_A => return wxe_get_module_handle(a1, false),
         WXE_PRIV_GET_MODULE_HANDLE_W => return wxe_get_module_handle(a1, true),
         WXE_PRIV_GET_PROC_ADDRESS => return wxe_get_proc_address(a1, a2),
-        WXE_PRIV_LOAD_LIBRARY_A => return wxe_load_library(a1, false),
-        WXE_PRIV_LOAD_LIBRARY_W => return wxe_load_library(a1, true),
+        WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W => {
+            return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a4);
+        }
+        WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
         WXE_PRIV_CREATE_FILE_A => return wxe_create_file(regs, a1, a2, false),
         WXE_PRIV_CREATE_FILE_W => return wxe_create_file(regs, a1, a2, true),
         WXE_PRIV_GET_FILE_ATTRIBUTES_A => return wxe_get_file_attributes(a1, false),
         WXE_PRIV_GET_FILE_ATTRIBUTES_W => return wxe_get_file_attributes(a1, true),
         WXE_PRIV_GET_FILE_SIZE_EX => return files::file_size(a1, a2, true).unwrap_or(0),
+        #[cfg(target_arch = "x86_64")]
+        sections::CREATE => return sections::create(regs).unwrap_or(0),
+        #[cfg(target_arch = "x86_64")]
+        sections::MAP => return sections::map(regs).unwrap_or(0),
+        #[cfg(target_arch = "x86_64")]
+        sections::UNMAP => return sections::unmap(a1).unwrap_or(0),
+        files::CRT_OPEN_HANDLE..=files::CRT_FSTAT64 => {
+            return files::crt_descriptor(nr, a1, a2).unwrap_or(u64::MAX);
+        }
         WXE_PRIV_GET_FILE_SIZE => return files::file_size(a1, a2, false).unwrap_or(u32::MAX as u64),
         WXE_PRIV_SET_END_OF_FILE => return files::set_end(a1).unwrap_or(0),
+        files::CRT_FIND_FIRST..=files::CRT_FIND_CLOSE => {
+            return files::crt_find(nr, a1, a2).unwrap_or(INVALID_HANDLE_VALUE);
+        }
         WXE_PRIV_FIND_FIRST_W => return files::find_first(a1, a2).unwrap_or(INVALID_HANDLE_VALUE),
         WXE_PRIV_FIND_CLOSE => return files::find_close(a1).unwrap_or(0),
         WXE_PRIV_MULTIBYTE_TO_WIDE => return files::convert(regs, true).unwrap_or(0),
@@ -267,10 +315,40 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
         WXE_PRIV_GET_ENV_VAR_W => return crt::wxe_get_env_var_w(a1, a2, a3),
         WXE_PRIV_SET_ENV_VAR_W => return crt::wxe_set_env_var_w(a1, a2),
-        WXE_PRIV_GET_MODULE_FILENAME_W => return crt::wxe_get_module_filename_w(a1, a2, a3),
+        handles::CREATE_EVENT => return handles::create_event(a2, a3, a4),
+        handles::SET_EVENT | handles::RESET_EVENT => {
+            return handles::set_event(a1, nr == handles::SET_EVENT)
+        }
+        handles::WAIT => return handles::wait(a1, a2 as u32),
+        handles::DUPLICATE => return handles::duplicate(regs, a1, a2, a3, a4),
+        handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),
+        handles::TLS_ALLOC..=handles::TLS_SET => return handles::tls(nr, a1 as u32, a2),
+        #[cfg(target_arch = "x86_64")]
+        threads::CREATE => return threads::create(regs).unwrap_or(0),
+        #[cfg(target_arch = "x86_64")]
+        threads::RESUME => return threads::resume(a1),
+        #[cfg(target_arch = "x86_64")]
+        threads::EXIT_CODE => return threads::exit_code(a1, a2),
+        #[cfg(target_arch = "x86_64")]
+        threads::GET_PRIORITY | threads::SET_PRIORITY => {
+            return threads::priority(nr, a1, a2 as i32)
+        }
+        WXE_PRIV_VIRTUAL_QUERY => return query_image_memory(a1, a2, a3),
+        WXE_PRIV_GET_MODULE_FILENAME_W | WXE_PRIV_GET_MODULE_FILENAME_A => {
+            return crt::module_filename(
+                a1,
+                a2,
+                a3 as u32 as usize,
+                nr == WXE_PRIV_GET_MODULE_FILENAME_W,
+            );
+        }
         WXE_PRIV_EXPAND_ENV_W => return crt::wxe_expand_env_w(a1, a2, a3),
         WXE_PRIV_GET_CURRENT_DIR_W => return crt::wxe_get_current_dir_w(a1, a2),
         WXE_PRIV_SET_CURRENT_DIR_W => return crt::wxe_set_current_dir_w(a1),
+        WXE_PRIV_SYSTEM_INFO => return system_info(a1),
+        WXE_PRIV_FWRITE => return crt::fwrite(a1, a2, a3, a4),
+        WXE_PRIV_FPUTC => return crt::fputc(a1 as u8, a2),
+        WXE_PRIV_COMMAND_LINE_ARGV => return crt::command_line_argv(a1, a2),
         WXE_PRIV_VSWPRINTF => return crt::wxe_vswprintf(regs, a1, a2, a3, a4),
         WXE_PRIV_OSF_HANDLE => return crt::wxe_osf_handle(a1),
         WXE_PRIV_MEMCPY => return crt::wxe_memcpy(a1, a2, a3, false),
@@ -320,6 +398,20 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     status as u64
 }
 
+fn system_info(out: u64) -> u64 {
+    let count = (crate::arch::hal::cpu_count() as u32).clamp(1, 64);
+    let mut info = [0u8; 48];
+    info[0] = 9; // PROCESSOR_ARCHITECTURE_AMD64
+    info[4..8].copy_from_slice(&(PAGE_SIZE as u32).to_le_bytes());
+    info[8..16].copy_from_slice(&0x10000u64.to_le_bytes());
+    info[16..24].copy_from_slice(&0x7fff_fffe_ffffu64.to_le_bytes());
+    info[24..32].copy_from_slice(&(u64::MAX >> (64 - count)).to_le_bytes());
+    info[32..36].copy_from_slice(&count.to_le_bytes());
+    info[36..40].copy_from_slice(&8664u32.to_le_bytes());
+    info[40..44].copy_from_slice(&65536u32.to_le_bytes());
+    crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, info.len()) as u64
+}
+
 fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
     if process_handle == 0 || process_handle == NT_CURRENT_PROCESS {
         crate::syscall::handlers::sys_exit(exit_status as u32);
@@ -331,6 +423,8 @@ fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
 
 fn nt_terminate_thread(thread_handle: u64, exit_status: u64) -> u32 {
     if thread_handle == 0 || thread_handle == NT_CURRENT_THREAD {
+        #[cfg(target_arch = "x86_64")]
+        threads::finish(exit_status as u32);
         crate::syscall::handlers::sys_exit(exit_status as u32);
         STATUS_SUCCESS
     } else {
@@ -348,6 +442,7 @@ fn nt_close(handle: u64) -> u32 {
                 STATUS_INVALID_HANDLE
             }
         }
+        None if handles::close(handle) => STATUS_SUCCESS,
         None => STATUS_INVALID_HANDLE,
     }
 }
@@ -502,12 +597,76 @@ fn nt_free_virtual_memory(
         return STATUS_INVALID_PARAMETER;
     }
     let aligned = align_up(size, PAGE_SIZE);
+    #[cfg(target_arch = "x86_64")]
+    if sections::overlaps(base, aligned) {
+        return STATUS_INVALID_PARAMETER;
+    }
     if crate::syscall::handlers::sys_munmap_u64(base, aligned) == 0 {
         let _ = write_user_u64(base_address_ptr, 0);
         let _ = write_user_u64(region_size_ptr, 0);
         STATUS_SUCCESS
     } else {
         STATUS_INVALID_PARAMETER
+    }
+}
+
+/// VirtualQuery for mapped PE images. The loader owns allocation boundaries.
+/// Derive current protection from the user mapping, never from a caller's PE.
+fn image_region(address: u64) -> Option<(u64, u64)> {
+    let pd = current_process_pd()?;
+    let table = WXE_PROCESSES.lock();
+    let process = table.iter().find(|p| p.pd == pd)?;
+    for module in &process.modules {
+        let end = align_up(module.base + module.size as u64, PAGE_SIZE);
+        if (module.base..end).contains(&address) {
+            return Some((module.base, end));
+        }
+    }
+    None
+}
+
+fn image_protection(page: u64) -> u32 {
+    use crate::memory::{address::VirtAddr, virtual_mem};
+    let pte = virtual_mem::read_pte(VirtAddr::new(page));
+    if pte & 5 != 5 {
+        return 0;
+    } // present user page
+    match (pte & virtual_mem::page_nx_flag() == 0, pte & 2 != 0) {
+        (false, false) => 0x02, // PAGE_READONLY
+        (false, true) => 0x04,  // PAGE_READWRITE
+        (true, false) => 0x20,  // PAGE_EXECUTE_READ
+        (true, true) => 0x40,   // PAGE_EXECUTE_READWRITE
+    }
+}
+
+fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
+    let Some((allocation, end)) = image_region(address) else {
+        return 0;
+    };
+    if len < 48 {
+        return 0;
+    }
+    let base = address & !(PAGE_SIZE - 1);
+    let prot = image_protection(base);
+    if prot == 0 {
+        return 0;
+    }
+    let mut next = base + PAGE_SIZE;
+    while next < end && image_protection(next) == prot {
+        next += PAGE_SIZE;
+    }
+    let mut info = [0; 48];
+    info[..8].copy_from_slice(&base.to_le_bytes());
+    info[8..16].copy_from_slice(&allocation.to_le_bytes());
+    info[16..20].copy_from_slice(&0x80u32.to_le_bytes()); // PAGE_EXECUTE_WRITECOPY
+    info[24..32].copy_from_slice(&(next - base).to_le_bytes());
+    info[32..36].copy_from_slice(&0x1000u32.to_le_bytes()); // MEM_COMMIT
+    info[36..40].copy_from_slice(&prot.to_le_bytes());
+    info[40..44].copy_from_slice(&0x1000000u32.to_le_bytes()); // MEM_IMAGE
+    if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) {
+        48
+    } else {
+        0
     }
 }
 
@@ -521,12 +680,37 @@ fn nt_protect_virtual_memory(
     if process_handle != 0 && process_handle != NT_CURRENT_PROCESS {
         return STATUS_INVALID_HANDLE;
     }
-    if read_user_u64(base_address_ptr).is_none() || read_user_u64(region_size_ptr).is_none() {
+    let (Some(addr), Some(size)) = (
+        read_user_u64(base_address_ptr),
+        read_user_u64(region_size_ptr),
+    ) else {
         return STATUS_ACCESS_VIOLATION;
-    }
+    };
     let old_protect_ptr = stack_arg(regs, 5).unwrap_or(0);
-    let _ = new_protect;
-    if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
+    // MinGW temporarily makes read-only data writable for pseudo-relocations.
+    // Restrict changes to non-executable pages in one registered image.
+    #[cfg(target_arch = "x86_64")]
+    if let Some((_, limit)) = image_region(addr) {
+        let start = addr & !(PAGE_SIZE - 1);
+        let end = align_up(addr.saturating_add(size), PAGE_SIZE);
+        if size == 0 || end > limit || !matches!(new_protect as u32, 2 | 4) {
+            return STATUS_INVALID_PARAMETER;
+        }
+        let old = image_protection(start);
+        if !(start..end)
+            .step_by(PAGE_SIZE as usize)
+            .all(|p| matches!(image_protection(p), 2 | 4))
+        {
+            return STATUS_ACCESS_DENIED;
+        }
+        if !write_user_u32(old_protect_ptr, old) {
+            return STATUS_ACCESS_VIOLATION;
+        }
+        let prot = if new_protect as u32 == 4 { 3 } else { 1 };
+        if !crate::memory::virtual_mem::protect_user_pages(start, end, prot) {
+            return STATUS_ACCESS_DENIED;
+        }
+    } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
         return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS
@@ -563,10 +747,88 @@ fn wxe_get_module_handle(name_ptr: u64, wide: bool) -> u64 {
         .unwrap_or(0)
 }
 
-fn wxe_load_library(name_ptr: u64, wide: bool) -> u64 {
-    // Dynamic PE mapping is intentionally not done from the syscall handler yet.
-    // Return handles only for modules the loader already imported into this PD.
-    wxe_get_module_handle(name_ptr, wide)
+fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
+    let base = wxe_get_module_handle(name_ptr, wide);
+    if base != 0 {
+        return base;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(name) = read_wxe_string(name_ptr, wide) {
+        if let Some(base) = load_plugin(&name, callback) {
+            return base;
+        }
+    }
+    write_user_u32(current_process_teb_base() + 0x68, 126); // ERROR_MOD_NOT_FOUND
+    0
+}
+
+#[cfg(target_arch = "x86_64")]
+fn load_plugin(name: &str, callback: u64) -> Option<u64> {
+    if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
+        return None;
+    }
+    let pd = current_process_pd()?;
+    let (index, app_dir) = {
+        let processes = WXE_PROCESSES.lock();
+        let process = processes.iter().find(|p| p.pd == pd)?;
+        if process.modules.len() >= MAX_WXE_MODULES_PER_PROCESS {
+            return None;
+        }
+        (process.modules.len(), process.app_dir.clone())
+    };
+    let dll = normalize_module_name(name);
+    let path = if name.contains(['/', '\\', ':']) {
+        let path = dos_path_to_native(name)?;
+        if !path.starts_with("/System/var/wxe/drive_c/") {
+            return None;
+        }
+        path
+    } else {
+        let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dll);
+        if crate::fs::vfs::stat(&system).is_ok() {
+            system
+        } else if !app_dir.is_empty() {
+            alloc::format!("{}/{}", app_dir, dll)
+        } else {
+            return None;
+        }
+    };
+    let (module, entry) = match crate::task::loader::load_windows_plugin(&path, index) {
+        Ok(result) => result,
+        Err(err) => {
+            crate::serial_verbose_println!("wxe: LoadLibrary '{}' failed ({})", path, err);
+            return None;
+        }
+    };
+    if !write_user_u64(callback, entry) {
+        return None;
+    }
+    let mut processes = WXE_PROCESSES.lock();
+    let process = processes.iter_mut().find(|p| p.pd == pd)?;
+    process.modules.push(WxeProcessModule {
+        path: module.name,
+        size: module.size,
+        base: module.base,
+        name: dll,
+    });
+    Some(module.base)
+}
+
+fn plugin_failure(base: u64) -> u64 {
+    if let Some(pd) = current_process_pd() {
+        let mut table = WXE_PROCESSES.lock();
+        if let Some(proc) = table.iter_mut().find(|p| p.pd == pd) {
+            // Reserve the slot until process teardown, as the failed
+            // plugin's code may still be on the user stack.
+            if let Some(module) = proc.modules.iter_mut().find(|m| m.base == base) {
+                module.name.clear();
+            }
+            #[cfg(target_arch = "x86_64")]
+            proc.workers.modules.retain(|m| m.base != base);
+        }
+    }
+    write_user_u32(current_process_teb_base() + 0x68, 1114); // ERROR_DLL_INIT_FAILED
+    0
 }
 
 fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
@@ -931,6 +1193,13 @@ fn current_process_peb_base() -> u64 {
 }
 
 fn current_process_teb_base() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let teb = crate::task::scheduler::current_thread_windows_gs_base();
+        if teb != 0 {
+            return teb;
+        }
+    }
     let Some(pd) = current_process_pd() else {
         return WXE_TEB_BASE;
     };
@@ -994,7 +1263,7 @@ fn read_user_utf16_z(ptr: u64, max_units: usize) -> Option<String> {
     Some(core::char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
 }
 
-fn normalize_module_name(name: &str) -> String {
+pub(crate) fn normalize_module_name(name: &str) -> String {
     let trimmed = name
         .rsplit(|c| c == '\\' || c == '/')
         .next()
@@ -1007,7 +1276,14 @@ fn normalize_module_name(name: &str) -> String {
     if !out.is_empty() && !out.ends_with(".dll") && !out.ends_with(".exe") {
         out.push_str(".dll");
     }
-    out
+    // The CRT API set contracts share the same state and exports. Keep
+    // private command-interpreter routes on their own compatibility DLL.
+    match out.as_str() {
+        "api-ms-win-crt-runtime-l1-1-0.dll"
+        | "api-ms-win-crt-heap-l1-1-0.dll"
+        | "api-ms-win-crt-stdio-l1-1-0.dll" => String::from("ucrtbase.dll"),
+        _ => out,
+    }
 }
 
 fn dos_path_to_native(path: &str) -> Option<String> {
@@ -1123,7 +1399,7 @@ fn read_user_export_directory(module_base: u64) -> Option<UserExportDirectory> {
     })
 }
 
-fn resolve_user_export_by_name(module_base: u64, name: &str, depth: u32) -> Option<u64> {
+pub(crate) fn resolve_user_export_by_name(module_base: u64, name: &str, depth: u32) -> Option<u64> {
     if depth > MAX_WXE_FORWARD_DEPTH {
         return None;
     }
@@ -1131,11 +1407,17 @@ fn resolve_user_export_by_name(module_base: u64, name: &str, depth: u32) -> Opti
     if export.number_of_names as usize > MAX_WXE_EXPORTS {
         return None;
     }
-    for idx in 0..export.number_of_names {
+    let (mut lo, mut hi) = (0, export.number_of_names);
+    while lo < hi {
+        let idx = lo + (hi - lo) / 2;
         let name_rva =
             read_user_u32(module_base + export.address_of_names as u64 + idx as u64 * 4)?;
         let export_name = read_user_cstr_owned(module_base + name_rva as u64, 512)?;
-        if export_name == name {
+        if export_name.as_str() < name {
+            lo = idx + 1;
+        } else if export_name.as_str() > name {
+            hi = idx;
+        } else {
             let ordinal_index =
                 read_user_u16(module_base + export.address_of_ordinals as u64 + idx as u64 * 2)?
                     as u32;
@@ -1150,7 +1432,11 @@ fn resolve_user_export_by_name(module_base: u64, name: &str, depth: u32) -> Opti
     None
 }
 
-fn resolve_user_export_by_ordinal(module_base: u64, ordinal: u16, depth: u32) -> Option<u64> {
+pub(crate) fn resolve_user_export_by_ordinal(
+    module_base: u64,
+    ordinal: u16,
+    depth: u32,
+) -> Option<u64> {
     let export = read_user_export_directory(module_base)?;
     let ordinal = ordinal as u32;
     if ordinal < export.ordinal_base {
@@ -1198,7 +1484,7 @@ fn resolve_user_forwarder(target: &str, depth: u32) -> Option<u64> {
     }
 }
 
-fn lookup_current_module_base(name: &str) -> Option<u64> {
+pub(crate) fn lookup_current_module_base(name: &str) -> Option<u64> {
     let pd = current_process_pd()?;
     let wanted = normalize_module_name(name);
     let table = WXE_PROCESSES.lock();

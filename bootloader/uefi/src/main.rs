@@ -21,7 +21,7 @@ extern crate alloc;
 
 use core::{arch::asm, fmt::Write, time::Duration};
 use uefi::boot::{self, AllocateType, MemoryType};
-use uefi::mem::memory_map::MemoryMap;
+use uefi::mem::memory_map::{MemoryAttribute, MemoryMap};
 use uefi::prelude::*;
 use uefi::proto::console::gop::{GraphicsOutput, PixelFormat};
 use uefi::proto::console::text::{Key, ScanCode};
@@ -143,7 +143,7 @@ struct BootInfo {
     boot_params: [u8; 64],
     edid_data: [u8; 128],
     edid_valid: u8,
-    _padding2: [u8; 3],
+    gop_pci: [u8; 3],
     framebuffer_addr64: u64,
 }
 
@@ -191,7 +191,7 @@ impl Write for TextBuffer {
     }
 }
 
-const BOOT_ENTRIES: [BootEntry; 5] = [
+const BOOT_ENTRIES: [BootEntry; 9] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -213,6 +213,22 @@ const BOOT_ENTRIES: [BootEntry; 5] = [
         // after userspace init. Watch the serial log for "SCHEDSTRESS: PASS".
         title: "anyOS (Scheduler stress test)",
         params: b"schedstress",
+    },
+    BootEntry {
+        title: "anyOS (Intel VT-d for E1000)",
+        params: b"verbose vtd=e1000",
+    },
+    BootEntry {
+        title: "anyOS (Check GPU firmware in RAM)",
+        params: b"verbose gpu=stage",
+    },
+    BootEntry {
+        title: "anyOS (AMD GPU initialization test)",
+        params: b"verbose gpu=amd",
+    },
+    BootEntry {
+        title: "anyOS (NVIDIA GPU initialization test)",
+        params: b"verbose gpu=nvidia",
     },
 ];
 
@@ -312,7 +328,9 @@ fn main() -> Status {
 
     // -- Step 1: Set up GOP framebuffer ---------------------------------------
     serial_print("[UEFI] Querying GOP...\n");
-    let (fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format) = setup_gop();
+    let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>().expect("GOP not available");
+    let gop_pci = gop_location(gop_handle).unwrap_or([0; 3]);
+    let (fb_addr, fb_width, fb_height, fb_pitch, fb_bpp, fb_format) = setup_gop(gop_handle);
     serial_print("[UEFI] Framebuffer: ");
     serial_print_hex(fb_addr);
     serial_print(" ");
@@ -375,7 +393,7 @@ fn main() -> Status {
     );
     boot_info.edid_data = [0u8; 128];
     boot_info.edid_valid = 0;
-    boot_info._padding2 = [0u8; 3];
+    boot_info.gop_pci = gop_pci;
     boot_info.framebuffer_addr64 = fb_addr;
 
     // -- Step 4: ExitBootServices ---------------------------------------------
@@ -417,7 +435,18 @@ fn main() -> Status {
             base_addr: base,
             length,
             entry_type: e820_type,
-            acpi_extended: 0,
+            // The common E820 reserved type also includes loader data,
+            // runtime services and NVS. Preserve the two types the native
+            // GPU driver needs without changing the boot info layout.
+            acpi_extended: if desc.att.contains(MemoryAttribute::RUNTIME) {
+                0
+            } else if desc.ty == MemoryType::RESERVED {
+                0x5545_0001
+            } else if desc.ty == MemoryType::MMIO {
+                0x5545_0003
+            } else {
+                0
+            },
         };
         e820_count += 1;
     }
@@ -445,9 +474,44 @@ fn main() -> Status {
 
 // -- GOP setup ----------------------------------------------------------------
 
-fn setup_gop() -> (u64, u32, u32, u32, u8, FramebufferFormat) {
-    let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>().expect("GOP not available");
+/// EFI_PCI_IO_PROTOCOL through GetLocation (UEFI 2.10, section 14.4).
+/// PollMem/PollIo, three pairs of Read/Write, CopyMem, Map, Unmap,
+/// AllocateBuffer, FreeBuffer and Flush precede GetLocation.
+#[repr(C)]
+#[uefi::proto::unsafe_protocol("4cf5b200-68b8-4ca5-9eec-b23e3f50029a")]
+struct PciIo {
+    unused: [usize; 14],
+    get_location: unsafe extern "efiapi" fn(
+        *const Self, *mut usize, *mut usize, *mut usize, *mut usize,
+    ) -> Status,
+}
 
+fn gop_location(gop: Handle) -> Option<[u8; 3]> {
+    use uefi::proto::device_path::DevicePath;
+    let params = |handle| boot::OpenProtocolParams {
+        handle,
+        agent: boot::image_handle(),
+        controller: None,
+    };
+    // GET_PROTOCOL leaves the firmware display driver attached. Restrict
+    // both borrows to this synchronous lookup, before any GOP mode switch.
+    let get = boot::OpenProtocolAttributes::GetProtocol;
+    let path = unsafe { boot::open_protocol::<DevicePath>(params(gop), get).ok()? };
+    let mut remaining = path.get()?;
+    let handle = boot::locate_device_path::<PciIo>(&mut remaining).ok()?;
+    let pci = unsafe {
+        boot::open_protocol::<PciIo>(params(handle), boot::OpenProtocolAttributes::GetProtocol).ok()?
+    };
+    let io = pci.get()?;
+    let (mut segment, mut bus, mut slot, mut function) = (usize::MAX, usize::MAX, usize::MAX, usize::MAX);
+    let status = unsafe { (io.get_location)(io, &mut segment, &mut bus, &mut slot, &mut function) };
+    if status != Status::SUCCESS || segment != 0 || bus > 255 || slot > 31 || function > 7 {
+        return None;
+    }
+    Some([0xb7, bus as u8, (slot << 3 | function) as u8])
+}
+
+fn setup_gop(gop_handle: Handle) -> (u64, u32, u32, u32, u8, FramebufferFormat) {
     let mut gop =
         boot::open_protocol_exclusive::<GraphicsOutput>(gop_handle).expect("Failed to open GOP");
 
@@ -547,6 +611,9 @@ fn poll_splash_key() -> Option<BootDecision> {
             '2' => Some(BootDecision::Entry(1)),
             '3' => Some(BootDecision::Entry(2)),
             '4' => Some(BootDecision::Entry(3)),
+            '6' => Some(BootDecision::Entry(5)),
+            // Active hardware tests require entering the menu explicitly.
+            '7' => Some(BootDecision::Entry(6)),
             _ => None,
         },
         _ => None,
@@ -605,6 +672,10 @@ fn wait_for_menu_key() -> MenuKey {
                     '3' => return MenuKey::Entry(2),
                     '4' => return MenuKey::Entry(3),
                     '5' => return MenuKey::Entry(4),
+                    '6' => return MenuKey::Entry(5),
+                    '7' => return MenuKey::Entry(6),
+                    '8' => return MenuKey::Entry(7),
+                    '9' => return MenuKey::Entry(8),
                     _ => return MenuKey::Ignored,
                 },
                 _ => return MenuKey::Ignored,
@@ -771,7 +842,9 @@ fn draw_menu_text(
     fb_format: FramebufferFormat,
     selected: usize,
 ) {
-    let start_y = fb_height / 2;
+    let start_y = (fb_height / 2).min(
+        fb_height.saturating_sub((BOOT_ENTRIES.len() as u32 + 3) * FONT_HEIGHT),
+    );
 
     draw_centered_text(
         fb_addr,

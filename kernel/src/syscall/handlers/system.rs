@@ -629,6 +629,10 @@ pub fn sys_kbd_set_layout(layout_id: u32) -> u32 {
 /// Uses the kernel crypto entropy pipeline.
 /// Returns number of bytes written.
 pub fn sys_random(buf_ptr: u64, len: u32) -> u32 {
+    sys_random_impl(buf_ptr, len, false)
+}
+
+pub fn sys_random_impl(buf_ptr: u64, len: u32, strong: bool) -> u32 {
     let len = (len as usize).min(256);
     if len == 0 {
         return 0;
@@ -638,7 +642,13 @@ pub fn sys_random(buf_ptr: u64, len: u32) -> u32 {
     // out through the mapping-validated helper instead of writing a raw user
     // slice.
     let mut tmp = [0u8; 256];
-    crate::crypto::random::fill_random(&mut tmp[..len]);
+    if strong {
+        if crate::crypto::random::fill_from_rng(&mut tmp[..len]) != len {
+            return 0;
+        }
+    } else {
+        crate::crypto::random::fill_random(&mut tmp[..len]);
+    }
     if !copy_to_user_bytes(buf_ptr, &tmp[..len], len) {
         return 0;
     }

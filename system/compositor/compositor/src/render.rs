@@ -195,6 +195,9 @@ pub fn render_thread_entry() {
                 // Both calls are now outside the lock: the management thread is free to
                 // process input and IPC commands while we wait on the kernel.
                 crate::compositor::Compositor::submit_cmds(&gpu_cmds);
+                if had_damage {
+                    process::publish_desktop_frame();
+                }
 
                 // VSync callback — notify apps that their frame is on screen.
                 for (target, window_id) in frame_acks.drain(..) {

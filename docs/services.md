@@ -278,17 +278,49 @@ The following daemons already publish lifecycle state through `libsvc`:
 
 ### Thread Detection
 
-Unlike traditional init systems that use PID files, `svc` queries the kernel's live thread list via the `sysinfo` syscall (command 1). Each 60-byte thread entry contains:
+Unlike traditional init systems that use PID files, `svc` queries the kernel's live thread list via the `sysinfo` syscall (command 1). Each 80-byte thread entry includes the following fields.
 
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | TID (u32 LE) |
-| 5 | 1 | State (0=ready, 1=running, 2=blocked, 3=dead) |
+| 5 | 1 | State (0=ready, 1=running, 2=blocked, 3=dead, 4=stopped) |
 | 8 | 23 | Thread name (null-terminated) |
 
 The kernel assigns the thread name from the binary filename (e.g., `/System/bin/sshd` becomes `sshd`). A service is considered **running** if any non-terminated thread (state 0, 1, or 2) matches the service name.
 
 This approach is crash-safe: if a service crashes, there is no stale PID file to clean up. The next `svc status` call will correctly report it as stopped.
+
+### Bounded logd recovery
+
+When root starts the enabled, stock `/System/bin/logd` using `svc`, a
+detached supervisor waits for its exact TID. Custom binaries, arguments
+and dependency overrides bypass automatic recovery. Other services retain
+their existing startup policies. A restart is attempted after 1, 2 and
+4 seconds. The retry budget resets after 60 seconds of continuous
+operation following a verified startup. A manual `svc start logd` can
+rearm the supervisor after exhaustion.
+
+`svc status logd` also prints the latest recovery state. AMI exposes
+`svc.logd.recovery`, `svc.logd.supervisor_tid` and the raw exit status
+`svc.logd.last_exit`. The monitor checks daemon readiness, process
+identity and a new log pipe. A live daemon that misses the initial
+readiness timeout is reported as `unready` and left running. A missing
+registry, unavailable AMI or ambiguous process list inhibits automatic
+relaunch. Use `svc stop logd` for an intentional stop. This cancels
+pending retries before terminating the process.
+
+Run the deterministic policy and pipe tests with the following commands.
+
+```sh
+rustc --edition 2021 --test tests/service_recovery.rs -o /tmp/service_recovery
+/tmp/service_recovery
+```
+
+In a disposable anyOS guest, inspect `svc status logd`, use
+`killall logd` once to simulate an unexpected exit, and check that
+`svc status logd` shows a new TID and `monitoring attempts=1`.
+After `svc stop logd`, wait five seconds and check for `manual-stop`.
+Use `svc start logd` to restore logging.
 
 ### Boot Integration
 
@@ -478,14 +510,13 @@ Example: `/System/bin/httpd` becomes `httpd`.
 
 ### Lazy Pipe Initialization
 
-The pipe to logd is opened lazily on first use:
-
-1. First `log_*!()` call tries `pipe_open("log")`
-2. On success: pipe ID is cached in an `AtomicU32` for subsequent calls
-3. On failure (logd not running): `u32::MAX` is stored, preventing retry on every call
-4. If logd is not running, log messages are silently dropped (no crash, no error)
-
-To reset the connection after a logd restart, call `anyos_std::log::reset()`.
+The first log call opens the named pipe and caches its ID. An absent
+daemon leaves the cache empty so later calls can discover it. When a
+restarted logger replaces the endpoint, a write to the obsolete ID
+returns `u32::MAX`. The client invalidates this exact cached ID and
+retries the atomic record once on the new pipe. A full pipe returns
+zero and the client drops the record without blocking or retransmission.
+Records buffered in a dead daemon or its old endpoint can be lost.
 
 ---
 

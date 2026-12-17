@@ -20,8 +20,11 @@ mod page_mouse;
 mod page_network;
 mod page_power;
 mod page_profile;
+mod page_rdp;
 mod page_sound;
 mod page_update;
+#[path = "../../../daemons/rdpd/src/config.rs"]
+mod rdp_config;
 mod types;
 
 use types::*;
@@ -46,6 +49,7 @@ struct AppState {
     sidebar_panel_id: u32,
     win_id: u32,
     title_label_id: u32,
+    rdp_watch: Option<page_rdp::FingerprintWatch>,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -60,12 +64,17 @@ fn main() {
     let t = anyos_std::i18n::t;
 
     let pages = module_loader::builtin_pages();
-    let update = anyos_std::process::args(&mut [0u8; 256]).trim() == "--update";
-    let initial = if update {
-        pages.iter().position(|page| page.id == BuiltinId::Update).unwrap_or(0)
-    } else {
-        0
+    // Sessionhost sends the bundle arguments without argv[0]. A command
+    // line launched by the shell includes the program path.
+    let mut args = [0; 256];
+    let len = anyos_std::process::getargs(&mut args);
+    let command = core::str::from_utf8(&args[..len]).unwrap_or("");
+    let start_page = match command.split_whitespace().last().unwrap_or("") {
+        "--update" => BuiltinId::Update,
+        "--rdp" => BuiltinId::Rdp,
+        _ => BuiltinId::Dashboard,
     };
+    let initial = pages.iter().position(|page| page.id == start_page).unwrap_or(0);
 
     let screen = ui::screen_size();
     let (width, height) = preferred_size(screen);
@@ -192,6 +201,7 @@ fn main() {
             sidebar_panel_id: sidebar_panel.id(),
             win_id: win.id(),
             title_label_id: title_lbl.id(),
+            rdp_watch: None,
         });
     }
 
@@ -247,6 +257,7 @@ fn main() {
 }
 
 fn quit() {
+    app().rdp_watch = None;
     page_update::shutdown();
     page_display_multimon::rollback_pending();
     ui::quit();
@@ -319,6 +330,7 @@ fn switch_page(idx: usize) {
     }
 
     let old_idx = s.active_idx;
+    s.rdp_watch = None;
     s.active_idx = idx;
 
     // Update sidebar highlight
@@ -338,7 +350,7 @@ fn switch_page(idx: usize) {
     if s.pages[old_idx].panel_id != 0 {
         let old_panel = ui::Control::from_id(s.pages[old_idx].panel_id);
         // Re-read hardware, network and usage data on each visit.
-        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Network) {
+        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Network | BuiltinId::Rdp) {
             old_panel.remove();
             s.pages[old_idx].panel_id = 0;
         } else {
@@ -376,6 +388,7 @@ fn build_page(idx: usize) {
         BuiltinId::Keyboard => page_keyboard::build(scroll),
         BuiltinId::Mouse => page_mouse::build(scroll),
         BuiltinId::Network => page_network::build(scroll),
+        BuiltinId::Rdp => page_rdp::build(scroll, &mut s.rdp_watch),
         BuiltinId::Update => page_update::build(scroll),
     };
     // Leave room for ScrollView's vertical bar so taller pages do not
@@ -432,6 +445,7 @@ pub(crate) fn refresh_after_language_change() {
 pub(crate) fn invalidate_all_pages() {
     page_display_multimon::rollback_pending();
     let s = app();
+    s.rdp_watch = None;
     let tc = ui::theme::colors();
 
     // Update sidebar colours

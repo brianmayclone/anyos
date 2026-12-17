@@ -20,3 +20,4 @@ pub mod smp;
 pub mod syscall_msr;
 pub mod tss;
 pub mod virt;
+pub(crate) mod vtd;

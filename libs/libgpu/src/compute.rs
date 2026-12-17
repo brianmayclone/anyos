@@ -7,7 +7,12 @@ use libsyscall::{Gemv, GPU_COMPUTE_FRAGMENT, GPU_COMPUTE_GEMV_F32, GPU_COMPUTE_G
 
 mod fragment;
 
-pub use libsyscall::{ComputeInfo, INFO_FIRMWARE_SCANOUT, INFO_PCI};
+pub use libsyscall::{encode, encoder, gpu_compute_grid, grid, ComputeInfo, INFO_FIRMWARE_SCANOUT, INFO_PCI};
+
+/// Element-wise integer dispatch is independent of resident matrix support.
+pub fn grid_available() -> bool {
+    libsyscall::gpu_compute_caps() & libsyscall::GPU_COMPUTE_GRID != 0
+}
 
 /// Active driver's device and dispatch limits. Legacy kernels return None.
 pub fn device_info() -> Option<ComputeInfo> {

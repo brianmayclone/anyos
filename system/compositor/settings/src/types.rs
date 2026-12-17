@@ -13,6 +13,7 @@ pub enum BuiltinId {
     Profile,
     Power,
     Display,
+    Rdp,
     Dock,
     Sound,
     Apps,

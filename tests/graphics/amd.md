@@ -135,6 +135,13 @@ Die [OpenCL-Quelle](../../drivers/gpu/amd/gemv.cl) enthält zwei feste
 Projektionen für FP32 und das GGUF-Format Q8_0. Eine Workgroup umfasst
 eine Wave mit 32 Ausgabewerten. Die letzte Wave prüft die Zeilenanzahl.
 
+[grid.cl](../../drivers/gpu/amd/grid.cl) führt die vom Kernel geprüften
+[Integerprogramme](compute.md) auf der GPU aus. Der Treiber lädt den
+festen Maschinencode zusammen mit den Projektionsprogrammen hoch.
+Die Anwendungsbefehle liegen als Daten im kohärenten Arbeitsbereich.
+Pro Paket verarbeitet die Queue bis zu 131.072 Werte. Der globale Index
+läuft über Paketgrenzen weiter.
+
 `amd_fb::attach_compute` nimmt eine exklusiv bereitgestellte AQL-Queue an.
 Die Gerätekennung muss mit der ausgewählten PCI-Funktion übereinstimmen.
 Der Treiber legt pro Matrix einen schreibgeschützten Puffer an. Jeder
@@ -145,7 +152,7 @@ steuert die Wiederverwendung des Arbeitsspeichers. Bei Fehler oder
 Zeitüberschreitung muss der Gerätemanager DMA stoppen oder die Seiten
 bis zum Abbau des Geräts reserviert halten. Die Queue meldet dann keine
 Compute-Funktionen mehr. Bevor der Treiber sie überhaupt freigibt, müssen
-beide Projektionen exakte Kontrollwerte liefern.
+beide Projektionen und ein Test mit 64 Integerwerten exakte Ergebnisse liefern.
 
 ## Vorbereitung von GFX11-Geräten
 
@@ -174,7 +181,7 @@ inaktiven Gerätekontext vor. Freigabe und Hardwarestart bleiben getrennt.
 
 ## Offline-Tests ohne physische GPU
 
-LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die beiden Binärdateien.
+LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die vier Binärdateien.
 `--check` vergleicht den Build bytegenau. Andere LLVM-Versionen können
 abweichende Maschinencodes erzeugen. Das reguläre System benötigt keinen
 OpenCL-Compiler. Alle Tests laufen ohne Zugriff auf Grafikgeräte.
@@ -204,12 +211,13 @@ done
 "$d/amd-isa" --include-ignored --nocapture --test-threads=1
 ```
 
-Der vollständige Lauf bestand zwölf Tests. Das [Testgerät](amd_aql.rs)
+Alle 15 Tests einschließlich der Firmwareprüfung bestanden. Das [Testgerät](amd_aql.rs)
 bildet nur Speicher, Ringkonsument, Doorbell und Signale in Prozessspeicher
 nach. [Remu](https://github.com/Qazalin/remu) führt die echten GFX1100-
-Instruktionen aus dem vom AQL-Paket adressierten Kernel aus. 76 Aufträge
+Instruktionen aus dem vom AQL-Paket adressierten Kernel aus. 80 Aufträge
 einschließlich Ringumlauf lieferten exakt die 8.948 erwarteten FP32- und
-Q8_0-Ausgabewerte. Zu den geprüften Formen gehören wie beim VirGL-Test
+Q8_0-Ausgabewerte sowie 131.198 geprüfte Integerwerte. Der längere
+Integerlauf umfasst zwei Pakete und eine unvollständige letzte Wave. Zu den geprüften Formen gehören wie beim VirGL-Test
 37 × 384 und 4.104 × 288. Ein simulierter Stillstand entzog die Fähigkeiten.
 GFX1036 wurde kompiliert und auf sein Binärformat geprüft. Remu führt
 diese Generation nicht aus.

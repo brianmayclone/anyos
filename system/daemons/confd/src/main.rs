@@ -8,11 +8,13 @@
 #![no_std]
 #![no_main]
 
+mod identity;
 mod ipc;
 mod schema;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use identity::{MAX_THREADS, THREAD_ENTRY_SIZE};
 use libsvc::ServiceLifecycle;
 
 anyos_std::entry!(main);
@@ -20,8 +22,6 @@ anyos_std::entry!(main);
 pub(crate) const DB_DIR: &str = "/System/sysdb";
 pub(crate) const DB_PATH: &str = "/System/sysdb/config.db";
 pub(crate) const PIPE_NAME: &str = "confd";
-const THREAD_ENTRY_SIZE: usize = 80;
-const MAX_THREADS: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -71,6 +71,7 @@ pub(crate) struct ClientInfo {
     pub tid: u32,
     pub uid: u16,
     pub reply_pipe_name: String,
+    pub reply_pipe_id: u32,
     pub name: String,
 }
 
@@ -95,22 +96,21 @@ impl ConfState {
         }
     }
 
-    pub fn set_client(&mut self, tid: u32, reply_pipe_name: &str, uid: u16, name: &str) {
-        if let Some(client) = self
-            .clients
-            .iter_mut()
-            .find(|client| client.tid == tid && client.reply_pipe_name == reply_pipe_name)
-        {
-            client.uid = uid;
-            client.name.clear();
-            client.name.push_str(name);
-            return;
-        }
-
+    pub fn set_client(
+        &mut self,
+        tid: u32,
+        reply_pipe_name: &str,
+        reply_pipe_id: u32,
+        uid: u16,
+        name: &str,
+    ) {
+        // A newly created pipe with the same name must not inherit watches.
+        self.remove_client(tid, reply_pipe_name);
         self.clients.push(ClientInfo {
             tid,
             uid,
             reply_pipe_name: String::from(reply_pipe_name),
+            reply_pipe_id,
             name: String::from(name),
         });
     }

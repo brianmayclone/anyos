@@ -38,7 +38,10 @@ pub struct McfgSegment {
     pub end_bus: u8,
 }
 
-/// Parsed ACPI information extracted from MADT and MCFG.
+/// A malformed or ambiguous table must not be interpreted as absent.
+pub(crate) type Vfct = Option<Result<Vec<u8>, &'static str>>;
+
+/// Parsed ACPI information and the temporary VBIOS data for early GPU boot.
 pub struct AcpiInfo {
     /// Physical base address of the Local APIC MMIO registers.
     pub lapic_address: u32,
@@ -50,6 +53,9 @@ pub struct AcpiInfo {
     pub isos: Vec<IsoInfo>,
     /// PCIe ECAM segments (from MCFG table). Empty if no MCFG found.
     pub mcfg_segments: Vec<McfgSegment>,
+    /// Validated VT-d register location or the reason this DMAR cannot be used.
+    pub(crate) dmar: Option<super::vtd::Result<super::vtd::Unit>>,
+    pub(crate) vfct: Vfct,
 }
 
 // RSDP signature: "RSD PTR "
@@ -177,6 +183,8 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     let mut mcfg_segments: Vec<McfgSegment> = Vec::new();
     let mut srat = Vec::new();
     let mut slit = Vec::new();
+    let mut dmar = None;
+    let mut vfct = None;
 
     for table_phys in table_addrs {
         if table_phys == 0 {
@@ -190,6 +198,11 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         let table_len = unsafe { core::ptr::addr_of!((*table).length).read_unaligned() };
         let capacity = ACPI_MAP_PAGES * 4096 - (table_phys as usize & 4095);
         if !(header_size as usize..=capacity).contains(&(table_len as usize)) {
+            if &table_sig == b"DMAR" {
+                dmar = Some(Err("invalid DMAR length"));
+            } else if &table_sig == b"VFCT" {
+                vfct = Some(Err("invalid VFCT length"));
+            }
             acpi_unmap(ACPI_MAP_PAGES);
             continue;
         }
@@ -208,6 +221,29 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
             let base = acpi_map(table_phys, table_len) as *const u8;
             let target = if &table_sig == b"SRAT" { &mut srat } else { &mut slit };
             *target = unsafe { core::slice::from_raw_parts(base, table_len as usize) }.to_vec();
+        } else if &table_sig == b"VFCT" {
+            // The mapping is reused by the next SDT. Keep a bounded copy
+            // until the PCI scan can match a VBIOS to an exact function.
+            let mut copy = Vec::new();
+            vfct = Some(if vfct.is_some() {
+                Err("duplicate VFCT")
+            } else if copy.try_reserve_exact(table_len as usize).is_err() {
+                Err("VFCT allocation failed")
+            } else {
+                let base = acpi_map(table_phys, table_len) as *const u8;
+                let bytes = unsafe { core::slice::from_raw_parts(base, table_len as usize) };
+                copy.extend_from_slice(bytes);
+                crate::serial_verbose_println!("  ACPI: VFCT found (len={})", table_len);
+                Ok(copy)
+            });
+        } else if &table_sig == b"DMAR" {
+            let base = acpi_map(table_phys, table_len) as *const u8;
+            let bytes = unsafe { core::slice::from_raw_parts(base, table_len as usize) };
+            dmar = Some(if dmar.is_some() {
+                Err("duplicate DMAR")
+            } else {
+                super::vtd::parse(bytes)
+            });
         } else if &table_sig == b"MCFG" {
             crate::serial_verbose_println!(
                 "  ACPI: MCFG found at phys {:#010x} (len={})",
@@ -226,6 +262,11 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     // Attach MCFG segments to acpi_info
     if let Some(ref mut info) = acpi_info {
         info.mcfg_segments = mcfg_segments;
+        if let Some(result) = dmar {
+            crate::serial_verbose_println!("  ACPI: DMAR {:?}", result);
+        }
+        info.dmar = dmar;
+        info.vfct = vfct;
     }
 
     if acpi_info.is_none() {
@@ -431,6 +472,8 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         io_apics,
         isos,
         mcfg_segments: Vec::new(), // Populated by caller from MCFG table
+        dmar: None,
+        vfct: None,
     })
 }
 

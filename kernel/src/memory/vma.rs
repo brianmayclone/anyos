@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 pub(crate) mod shared_files;
 
 /// End (exclusive) of the native 64-bit high mmap region.
-const MMAP64_LIMIT: u64 = 0x0000_4000_0000_0000;
+pub(crate) const MMAP64_LIMIT: u64 = 0x0000_4000_0000_0000;
 
 /// Disjoint half-open intervals. Sequential allocations extend the last
 /// interval in place. A fixed remap only touches the overlapping intervals,

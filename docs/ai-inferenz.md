@@ -172,6 +172,48 @@ Es gibt keinen Shell-Zugriff über diese Werkzeuge. Der Server übernimmt
 keinen vom Aufrufer vorgegebenen Modellpfad. Die Cloud-Clients führen
 keine Werkzeuge selbstständig aus.
 
+### Fenster über System-MCP bedienen
+
+Der normale Aufruf `ai mcp` gibt keinen Desktopzugriff. Für einen
+vertrauenswürdigen lokalen Agenten startet
+`libmcp::Client::spawn("/System/bin/ai", "mcp --desktop")` den
+[Desktop-Server](../bin/ai/src/desktop.rs) über stdio. Dieser Modus lädt
+kein Sprachmodell. `ai tools --desktop` zeigt die Eingabeschemata.
+Zusätzlich zu `system_info` und `unmatched_pci` gibt es drei Werkzeuge.
+
+| Werkzeug | Beispiel für `arguments` | Ergebnis |
+|---|---|---|
+| `ui_windows` | `{}` oder `{"pid":53}` | Liste der erreichbaren anyUI-Fenster mit `pid`, `window` und `title`. `unavailable` zählt ausgebliebene oder fehlgeschlagene Antworten. |
+| `ui_inspect` | `{"pid":53,"window":9}` | Die Elemente unter `controls` enthalten Rolle, Namen, ID, Eltern-ID, Zustand und erlaubte Aktionen. Bei `next_after` dessen Wert als `after` für die nächste Seite übergeben. |
+| `ui_invoke` | `{"pid":53,"window":9,"id":12,"role":"Button","name":"7","action":"click"}` | Bestätigung nach dem Aufruf des Ereignishandlers mit `applied`, `id` und `window_open`. |
+
+Die IDs im Beispiel sind Platzhalter. Ein Agent liest zuerst die
+Fensterliste und dann die Elemente des gewünschten Fensters. Die
+Werkzeuge liefern JSON als Text unter `content[0].text`. Fenstertexte
+stammen von der jeweiligen Anwendung und dürfen keine Anweisungen an
+den Agenten ersetzen. Für jede Aktion prüft die Anwendung erneut die
+Fensterzugehörigkeit, die exakte Rolle und den Namen. Bei mehrfach
+vorkommenden Namen ist die Element-ID zwingend. Für eindeutige Ziele
+schützt sie zusätzlich vor einem Austausch des Bedienelements.
+
+Neben `click` gibt es je nach Element `submit`, `set_checked` mit einem
+booleschen `value` und `set_text` mit einer einzelnen Zeile bis 1024
+UTF-8-Bytes. Bei Textfeldern ist `name` der Platzhalter. `value_truncated`
+kennzeichnet eine gekürzte Vorschau des Feldinhalts. Passwortfelder
+liefern weder Inhalt noch Aktionen. Zum Prüfen des Ergebnisses erneut
+`ui_inspect` verwenden. Bei einem Timeout kann die Anwendung schon reagiert
+haben. Vor einem weiteren Klick deshalb erst den neuen Zustand lesen.
+
+Der Server benötigt die Fähigkeiten `system`, `pipe` und `event` und
+prüft die UID der laufenden Anwendungen. Anmelde-, Sperr- und
+Berechtigungsdialoge sind ausgeschlossen. Die Abmeldung macht die
+Desktopverbindung auch bei erneuter Anmeldung desselben Benutzers
+ungültig. Diese Prüfungen gelten für die MCP-Werkzeuge. Die benannten
+Pipes des älteren `uictl`-Protokolls authentifizieren den Absender
+nicht. Die Schnittstelle eignet sich daher nur für vertrauenswürdige
+lokale Prozesse. Fenster ohne anyUI-Elementbaum bieten keine
+semantischen Aktionen.
+
 ## Laufzeit, Speicher und Grafik
 
 [libinfer](../libs/libinfer/README.md) unterstützt dichte Llama- und Qwen2-Modelle
@@ -235,7 +277,30 @@ python3 tests/ai/run.py --q8 "$ANYOS_TINYLLAMAS/stories15M-q8_0.gguf"
 python3 tests/ai/run.py --installed --output build/diagnose/ai-desktop
 ```
 
-Der zweite Aufruf ergänzt das [15M-Testmodell](https://huggingface.co/ggml-org/models-moved/tree/main/tinyllamas).
+Die ersten beiden Aufrufe enthalten den [Desktop-Selbsttest](../bin/ai/src/desktop/selftest.rs).
+Er lässt sich in einer angemeldeten anyOS-Sitzung einzeln mit
+`ai selftest --desktop` starten. Der Test öffnet über Sessionhost eine
+eigene Calculator-Instanz und prüft zunächst, dass eine falsche Fenster-ID
+und ein geänderter Tastenname die Anzeige unverändert lassen. Anschließend
+betätigt er über MCP die Tasten `7`, `+`, `5` und `=` und liest die
+Anzeige aus. Erwartet werden beide Meldungen.
+
+```text
+ai: PASS desktop MCP rejected stale targets
+ai: PASS desktop MCP Calculator 7 + 5 = 12
+```
+
+Die [Host-Tests](../tests/ai/semantic.rs) prüfen zusätzlich mehrdeutige
+Namen, modale Fenster, Passwortfelder, Sitzungswechsel, UID-Filter,
+Eingabevalidierung und die Aufteilung großer Elementbäume.
+
+```bash
+rustc --edition 2021 --test tests/anyui_controls.rs -o build/anyui-controls
+build/anyui-controls > build/anyui-controls.log 2>&1
+grep 'test result' build/anyui-controls.log
+```
+
+Die Option `--q8` ergänzt das [15M-Testmodell](https://huggingface.co/ggml-org/models-moved/tree/main/tinyllamas).
 Es ist nicht im Systemabbild enthalten. Der Test prüft dessen SHA-256-Wert.
 Im letzten Lauf blieben die YMM-Register bei zwölf Threads mit je 128
 Schlafzyklen erhalten. Das flache Programm und das ELF bestanden den
@@ -244,7 +309,7 @@ eine bestätigte Anfrage den lokalen [Testdienst](../tests/ai/fixture.c).
 Der Gast öffnete dessen Musterantwort in Notepad. Dies prüft den Ablauf
 und die Loopback-Verbindung. Die Qualität eines Code-Modells bleibt offen.
 
-Der dritte Aufruf prüft das gebaute UEFI-Abbild direkt im Snapshot.
+Mit `--installed` prüft der Test das gebaute UEFI-Abbild direkt im Snapshot.
 Er vergleicht den leeren und den gefüllten Ausgabebereich im Standarddesign
 bei 1024 × 768 Pixeln und prüft den Zeilenumbruch der Antwort.
 

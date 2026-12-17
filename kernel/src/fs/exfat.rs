@@ -2,6 +2,7 @@
 //! Supports reading and writing files/directories on an exFAT partition.
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
+mod overwrite;
 mod swap;
 pub(crate) use swap::SwapExtent;
 #[cfg(feature = "kunit")]
@@ -749,56 +750,20 @@ impl ExFatReadPlan {
         if self.zero_filled {
             return Err(FsError::PermissionDenied);
         }
-        if data.is_empty() || file_offset >= self.file_size {
+        if data.is_empty() {
             return Ok(0);
         }
         if file_offset % 512 != 0 || data.len() % 512 != 0 {
             return Err(FsError::NotSupported);
         }
-
-        let wanted = (self.file_size - file_offset).min(data.len() as u64) as usize;
-        let write_start = file_offset;
-        let write_end = file_offset + wanted as u64;
-        let mut written = 0usize;
-        let mut run_file_start = 0u64;
-
-        for &(abs_lba, sector_count) in &self.runs {
-            let run_bytes = sector_count as u64 * 512;
-            let run_file_end = run_file_start + run_bytes;
-
-            if run_file_end <= write_start {
-                run_file_start = run_file_end;
-                continue;
-            }
-            if run_file_start >= write_end {
-                break;
-            }
-
-            let overlap_start = write_start.max(run_file_start);
-            let overlap_end = write_end.min(run_file_end);
-            let rel_start = overlap_start - run_file_start;
-            let rel_end = overlap_end - run_file_start;
-            if rel_start % 512 != 0 || rel_end % 512 != 0 {
-                return Err(FsError::NotSupported);
-            }
-
-            let first_sector = (rel_start / 512) as u32;
-            let sectors = ((rel_end - rel_start) / 512) as u32;
-            let src_start = (overlap_start - write_start) as usize;
-            let bytes = sectors as usize * 512;
-            if !disk_write_sectors(
-                self.disk_id,
-                abs_lba + first_sector,
-                sectors,
-                &data[src_start..src_start + bytes],
-            ) {
-                return Err(FsError::IoError);
-            }
-            written += bytes;
-            run_file_start = run_file_end;
+        if data.len() as u64 > self.file_size.saturating_sub(file_offset)
+            || !overwrite::write(&self.runs, self.base_offset, file_offset, data, |lba, n, src| {
+                disk_write_sectors(self.disk_id, lba, n, src)
+            })
+        {
+            return Err(FsError::IoError);
         }
-
-        Ok(written)
+        Ok(data.len())
     }
 }
 
@@ -2876,8 +2841,26 @@ impl ExFatFs {
         let first_idx = offset / cs;
         let base_offset = first_idx.saturating_mul(cs);
         let bytes_from_base = offset - base_offset + wanted;
-        // Cluster count after u64 division — bounded by request length, fits u32.
-        let needed_clusters = (((bytes_from_base + cs - 1) / cs).max(1)) as u32;
+        // A corrupt stream length must not wrap a cluster number or let an
+        // aligned overwrite run off the end of the volume.
+        let needed = bytes_from_base.div_ceil(cs);
+        let available = if contiguous {
+            self.cluster_count.saturating_sub(start_cluster - 2)
+        } else {
+            self.cluster_count
+        };
+        if first_idx + needed > u64::from(available) {
+            return ExFatReadPlan {
+                runs,
+                base_offset,
+                zero_filled,
+                file_size,
+                disk_id: self.device_id,
+                hint_offset: 0,
+                hint_cluster: 0,
+            };
+        }
+        let needed_clusters = needed as u32;
 
         if contiguous {
             // Cluster index after u64 division — exFAT cluster numbers are u32 on disk.
@@ -2984,42 +2967,17 @@ impl ExFatFs {
         }
     }
 
-    pub fn invalidate_file_range(&self, inode: u32, offset: u64, len: usize) {
-        if len == 0 {
-            return;
-        }
-        let (start_cluster, contiguous) = decode_inode(inode);
-        if start_cluster < 2 {
-            return;
-        }
-        let cs = self.cluster_size() as u64;
-        let first_idx = offset / cs;
-        let last_idx = offset.saturating_add(len as u64).saturating_sub(1) / cs;
+    /// The bounded overwrite plan already lists exactly the affected
+    /// clusters. Invalidate those runs directly, even after a partial I/O
+    /// failure, without walking a multi-GiB file's FAT chain a second time.
+    pub(super) fn invalidate_overwrite(&self, plan: &ExFatReadPlan) {
+        let heap = self.partition_start_lba + self.cluster_heap_offset;
+        let spc = self.sectors_per_cluster();
         let cache = unsafe { &mut *self.cluster_cache.get() };
-
-        if contiguous {
-            for idx in first_idx..=last_idx {
-                // Cluster index after u64 division — exFAT cluster numbers are u32 on disk.
-                cache.invalidate(start_cluster + idx as u32);
-            }
-            return;
-        }
-
-        let mut cluster = start_cluster;
-        let mut idx = 0u64;
-        loop {
-            if idx >= first_idx && idx <= last_idx {
-                cache.invalidate(cluster);
-            }
-            if idx >= last_idx {
-                break;
-            }
-            match self.next_cluster(cluster) {
-                Some(next) => {
-                    cluster = next;
-                    idx += 1;
-                }
-                None => break,
+        for &(lba, sectors) in &plan.runs {
+            let first = (lba - heap) / spc + 2;
+            for i in 0..sectors / spc {
+                cache.invalidate(first + i);
             }
         }
     }

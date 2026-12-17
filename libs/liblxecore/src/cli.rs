@@ -16,6 +16,7 @@ use crate::rootfs::{
 };
 
 const USER_LAUNCHER: &str = "/usr/local/bin/lxe-user";
+const GIMP: &str = "/usr/bin/gimp-2.10";
 const CHROME: &str = "/opt/google/chrome/chrome";
 
 macro_rules! log_ok {
@@ -42,6 +43,9 @@ macro_rules! log_fatal {
     };
 }
 
+#[path = "vulkan.rs"]
+mod vulkan;
+
 pub fn run_cli(raw: &str) {
     let mut config = LxeConfig::load();
     let mut verbose = false;
@@ -57,10 +61,33 @@ pub fn run_cli(raw: &str) {
     match argv.first().copied() {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
         Some("status") => status(&config),
-        Some("init") => init(&mut config, true, verbose),
+        Some("init" | "setup") => {
+            if !init(&mut config, argv[0] == "init", verbose) {
+                process::exit(1);
+            }
+        }
         Some("repair") => repair(&mut config),
         Some("run") => run(&mut config, &argv[1..]),
-        Some("gui") => gui(&config, &argv[1..]),
+        Some("gui") => {
+            if !gui(&config, &argv[1..]) {
+                process::exit(1);
+            }
+        }
+        Some("vulkan") => {
+            if !vulkan::run(&mut config, &argv[1..], verbose) {
+                process::exit(1);
+            }
+        }
+        Some("geekbench") => {
+            if !geekbench(&mut config, &argv[1..], verbose) {
+                process::exit(1);
+            }
+        }
+        Some("gimp") => {
+            if !gimp(&mut config, &argv[1..], verbose) {
+                process::exit(1);
+            }
+        }
         Some("chrome") => chrome(&config, &argv[1..]),
         Some("shell") => shell(&mut config, &argv[1..]),
         Some("pkg") => pkg(&mut config, &argv[1..], verbose),
@@ -78,7 +105,8 @@ fn usage() {
     println!();
     println!("Usage:");
     println!("  lxe [--verbose] status");
-    println!("  lxe [--verbose] init");
+    println!("  lxe [--verbose] setup    (unattended Debian installation)");
+    println!("  lxe [--verbose] init    (also configure the Linux root password)");
     println!("  lxe [--verbose] repair");
     println!("  lxe [--verbose] run [--user] <linux-elf64> [args...]");
     println!("  lxe gui [--user] [--indirect] <absolute-linux-path> [args...]");
@@ -86,6 +114,9 @@ fn usage() {
     println!("      --user runs as a non-root Linux user with a separate home");
     println!("      --indirect requests driver-backed legacy GLX for compatible Mesa clients");
     println!("      --virgl requests experimental Mesa virpipe on VirGL");
+    println!("  lxe vulkan [--setup | --cube | --compute [/program args...]]");
+    println!("  lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]    (Geekbench 7 in /opt/geekbench)");
+    println!("  lxe gimp [--setup | --version | /path/to/image]    (auto-install on first use)");
     println!("  lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]");
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
@@ -101,7 +132,7 @@ fn user_launcher_installed(config: &LxeConfig) -> bool {
     true
 }
 
-fn gui(config: &LxeConfig, mut args: &[&str]) {
+fn gui(config: &LxeConfig, mut args: &[&str]) -> bool {
     let mut user = false;
     let mut mode = "";
     while let Some((option, rest)) = args.split_first() {
@@ -114,7 +145,7 @@ fn gui(config: &LxeConfig, mut args: &[&str]) {
     }
     if !args.first().is_some_and(|path| path.starts_with('/')) {
         log_error!("lxe gui: expected an absolute Linux executable path");
-        return;
+        return false;
     }
     let mut command = String::from("lxegui ");
     if !mode.is_empty() {
@@ -123,7 +154,7 @@ fn gui(config: &LxeConfig, mut args: &[&str]) {
     }
     if user {
         if !user_launcher_installed(config) {
-            return;
+            return false;
         }
         command.push_str(USER_LAUNCHER);
         command.push(' ');
@@ -132,12 +163,201 @@ fn gui(config: &LxeConfig, mut args: &[&str]) {
     // lxegui independently checks the expanded /usr/bin/env command.
     if command.len() > 255 {
         log_error!("lxe gui: argument list too long");
-        return;
+        return false;
     }
     let child = process::spawn("/System/bin/lxegui", &command);
     if child == u32::MAX || process::waitpid(child) != 0 {
         log_error!("lxe gui: application failed");
+        return false;
     }
+    true
+}
+
+// LXE extracts Debian archives without running maintainer scripts. Generate the
+// desktop caches explicitly, while we still have the exclusive rootfs lease.
+fn prepare_gimp(config: &mut LxeConfig, verbose: bool) -> bool {
+    let lease = match daemon::acquire_write(config, "gimp") {
+        Ok(lease) => lease,
+        Err(err) => {
+            log_error!("lxe gimp: {}", err);
+            return false;
+        }
+    };
+    ensure_rootfs_layout(config);
+    let packages = [
+        "base-files",
+        "libc-bin",
+        "coreutils",
+        "dash",
+        "bash",
+        "gimp",
+        "fonts-dejavu-core",
+        "fontconfig",
+        "libgdk-pixbuf2.0-bin",
+        "shared-mime-info",
+        "gtk2-engines-pixbuf",
+        "libasound2",
+        "librsvg2-common",
+        "iso-codes",
+    ]
+    .map(String::from);
+    if !apt_install(config, &packages, true, verbose) {
+        log_error!("lxe gimp: installation incomplete. Run lxe gimp again to resume.");
+        return false;
+    }
+    crate::rootfs::repair_tool_links(&config.rootfs);
+    for (tool, args) in [
+        (
+            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders",
+            "--update-cache",
+        ),
+        ("/usr/bin/update-mime-database", "/usr/share/mime"),
+        ("/usr/bin/fc-cache", ""),
+    ] {
+        let path = linux_path_in_rootfs(&config.rootfs, tool);
+        if run_linux_process(config, "lxe gimp", &path, args) != Some(0) {
+            return false;
+        }
+    }
+    fs::sync();
+    lease.release();
+    true
+}
+
+fn gimp(config: &mut LxeConfig, args: &[&str], verbose: bool) -> bool {
+    let image = match args {
+        [] | ["--setup"] | ["--version"] => None,
+        [file] if file.starts_with('/') && !file.starts_with("//") => Some(*file),
+        _ => {
+            log_error!("Usage: lxe gimp [--setup | --version | /path/to/image]");
+            return false;
+        }
+    };
+    if !user_launcher_installed(config) {
+        return false;
+    }
+    let ready = |cfg: &LxeConfig| {
+        [
+            GIMP,
+            "/usr/bin/env",
+            "/etc/ld.so.cache",
+            "/usr/share/mime/mime.cache",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/gimp/2.0/themes/Dark/gtkrc",
+            "/usr/share/iso-codes/json/iso_639-2.json",
+            "/usr/lib/gimp/2.0/plug-ins/file-pnm/file-pnm",
+            "/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+            "/usr/lib/x86_64-linux-gnu/gtk-2.0/2.10.0/engines/libpixmap.so",
+        ]
+        .iter()
+        .all(|p| crate::rootfs::file_size(&linux_path_in_rootfs(&cfg.rootfs, p)) != 0)
+    };
+    if args == ["--setup"] || !ready(config) {
+        log_ok!("lxe gimp: preparing Debian and GIMP. First use requires network access.");
+        if !prepare_gimp(config, verbose) || !ready(config) {
+            log_error!("lxe gimp: missing runtime files or desktop caches");
+            return false;
+        }
+    }
+    if args == ["--setup"] {
+        log_ok!("lxe gimp: ready");
+        return true;
+    }
+    if args == ["--version"] {
+        return run_user_command(config, "gimp", GIMP, "--version");
+    }
+    // Each LXE application owns a private X display. Skip the splash window.
+    let mut command = alloc::vec!["--user", GIMP, "--new-instance", "--no-splash"];
+    if let Some(path) = image {
+        command.push(path);
+    }
+    gui(config, &command)
+}
+
+fn run_user_command(config: &mut LxeConfig, name: &str, program: &str, option: &str) -> bool {
+    let _lease = match daemon::acquire_run(config, name) {
+        Ok(lease) => lease,
+        Err(err) => {
+            log_error!("lxe {}: {}", name, err);
+            return false;
+        }
+    };
+    let path = linux_path_in_rootfs(&config.rootfs, USER_LAUNCHER);
+    let args = alloc::format!("{} {}", program, option);
+    run_linux_process(config, name, &path, &args) == Some(0)
+}
+
+fn geekbench(config: &mut LxeConfig, args: &[&str], verbose: bool) -> bool {
+    let option = match args {
+        [] | ["--sysinfo"] => "--sysinfo",
+        ["--cpu"] => "--cpu",
+        ["--gpu-list"] => "--gpu-list",
+        ["--gpu"] => "--gpu Vulkan",
+        ["--gpu", api] if api.eq_ignore_ascii_case("vulkan") => "--gpu Vulkan",
+        ["--gpu", api] if api.eq_ignore_ascii_case("opencl") => "--gpu OpenCL",
+        ["--gpu", api] if api.eq_ignore_ascii_case("cuda") => "--gpu CUDA",
+        ["--help"] => "--help",
+        _ => {
+            log_error!("Usage: lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]");
+            return false;
+        }
+    };
+    if !user_launcher_installed(config) {
+        return false;
+    }
+    let program = "/opt/geekbench/geekbench7";
+    for file in [
+        program,
+        "/opt/geekbench/geekbench_x86_64",
+        "/opt/geekbench/geekbench-workload.plxr",
+    ] {
+        if crate::rootfs::file_size(&linux_path_in_rootfs(&config.rootfs, file)) == 0 {
+            log_error!(
+                "lxe geekbench: missing {}. Extract the Linux x64 package into {}/opt/geekbench.",
+                file,
+                config.rootfs
+            );
+            return false;
+        }
+    }
+    let installed =
+        |path| crate::rootfs::file_size(&linux_path_in_rootfs(&config.rootfs, path)) > 0;
+    // Debian archives can use either layout, depending on usrmerge.
+    let libgcc = installed("/lib/x86_64-linux-gnu/libgcc_s.so.1")
+        || installed("/usr/lib/x86_64-linux-gnu/libgcc_s.so.1");
+    if !installed("/etc/ld.so.cache") || !installed("/usr/bin/env") || !libgcc
+    {
+        let _lease = match daemon::acquire_write(config, "geekbench") {
+            Ok(lease) => lease,
+            Err(err) => {
+                log_error!("lxe geekbench: {}", err);
+                return false;
+            }
+        };
+        ensure_rootfs_layout(config);
+        let deps = ["base-files", "libc-bin", "libgcc-s1", "bash", "coreutils"].map(String::from);
+        if !apt_install(config, &deps, true, verbose) {
+            return false;
+        }
+        fs::sync();
+    }
+    if option == "--gpu Vulkan"
+        && !path_exists(&linux_path_in_rootfs(
+            &config.rootfs,
+            "/usr/lib/x86_64-linux-gnu/libvulkan.so.1",
+        ))
+    {
+        log_error!(
+            "lxe geekbench: run lxe vulkan first to install Vulkan and check the device type."
+        );
+        return false;
+    }
+    if option == "--cpu" || option.starts_with("--gpu ") {
+        log_warn!("Geekbench Free uploads benchmark results to Geekbench Browser when online.");
+    } else if args.is_empty() {
+        println!("Use --cpu to benchmark or --gpu-list to check devices. Geekbench Free uploads results when online.");
+    }
+    run_user_command(config, "geekbench", program, option)
 }
 
 fn chrome(config: &LxeConfig, args: &[&str]) {
@@ -277,12 +497,12 @@ fn open_shell_app(config: &LxeConfig) {
     }
 }
 
-fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) {
+fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) -> bool {
     let lease = match daemon::acquire_write(config, "init") {
         Ok(lease) => lease,
         Err(err) => {
             log_fatal!("lxe init: lxed unavailable: {}", err);
-            return;
+            return false;
         }
     };
     ensure_rootfs_layout(config);
@@ -304,6 +524,7 @@ fn init(config: &mut LxeConfig, configure_password: bool, verbose: bool) {
         log_warn!("lxe init: bootstrap incomplete; skipping root password setup");
     }
     lease.release();
+    bootstrapped
 }
 
 fn repair(config: &mut LxeConfig) {
@@ -406,12 +627,17 @@ fn apt(config: &mut LxeConfig, args: &[&str], verbose: bool) {
 /// requested packages + their dependencies up front, print an apt-style
 /// summary, confirm (unless `--yes`), then download archives in parallel and
 /// unpack/configure.
-fn apt_install(config: &mut LxeConfig, packages: &[String], assume_yes: bool, verbose: bool) {
+fn apt_install(
+    config: &mut LxeConfig,
+    packages: &[String],
+    assume_yes: bool,
+    verbose: bool,
+) -> bool {
     let mut progress = InstallProgress::new(verbose, packages.len() as u32, "packages");
 
     let Some(plan) = resolve_install_plan(config, packages, &config.rootfs, &mut progress) else {
         println!("E: Unable to resolve the dependency plan.");
-        return;
+        return false;
     };
 
     let new_packages: Vec<&PackageInfo> = plan
@@ -424,7 +650,10 @@ fn apt_install(config: &mut LxeConfig, packages: &[String], assume_yes: bool, ve
             println!("{} is already the newest version.", pkg);
         }
         println!("0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.");
-        return;
+        // A previous installation may have stopped before the cache was generated.
+        return crate::rootfs::file_size(&linux_path_in_rootfs(&config.rootfs, "/etc/ld.so.cache"))
+            != 0
+            || run_ldconfig(config);
     }
 
     print_install_list(&new_packages);
@@ -441,7 +670,7 @@ fn apt_install(config: &mut LxeConfig, packages: &[String], assume_yes: bool, ve
 
     if !assume_yes && !confirm_continue() {
         println!("Abort.");
-        return;
+        return false;
     }
 
     if !prefetch_install_plan(config, &plan, &mut progress) {
@@ -449,13 +678,13 @@ fn apt_install(config: &mut LxeConfig, packages: &[String], assume_yes: bool, ve
     }
     if !install_resolved_plan(config, &plan, &config.rootfs, &mut progress) {
         println!("E: Sub-process returned an error code.");
-        return;
+        return false;
     }
 
     sync_dpkg_status(config, &config.rootfs);
     // Newly installed packages may add shared libraries; refresh
     // /etc/ld.so.cache so subsequent process starts stay fast.
-    run_ldconfig(config);
+    run_ldconfig(config)
 }
 
 /// Print the apt-style "The following NEW packages will be installed:" block,
@@ -683,16 +912,16 @@ fn find_passwd_binary(rootfs: &str) -> Option<String> {
 /// `open()` through the path-translation + VFS layer). With it, every library
 /// resolves in a single cache lookup. This is the largest per-process-start
 /// win for apt/dpkg, which fork+exec thousands of short-lived glibc processes.
-fn run_ldconfig(config: &LxeConfig) {
+fn run_ldconfig(config: &LxeConfig) -> bool {
     for candidate in ["/usr/sbin/ldconfig", "/sbin/ldconfig"] {
         let path = linux_path_in_rootfs(&config.rootfs, candidate);
         if path_exists(&path) {
             println!("lxe: regenerating /etc/ld.so.cache (ldconfig)...");
-            run_linux_process(config, "lxe ldconfig", &path, "");
-            return;
+            return run_linux_process(config, "lxe ldconfig", &path, "") == Some(0);
         }
     }
     log_warn!("lxe ldconfig: ldconfig not found in rootfs; ld.so.cache not generated (library lookups stay slow)");
+    false
 }
 
 fn ldconfig(config: &mut LxeConfig) {

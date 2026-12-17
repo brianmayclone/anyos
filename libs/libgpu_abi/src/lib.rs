@@ -1,6 +1,13 @@
 //! Shared no_std compute ABI. No pointers or floating-point instructions
 //! are needed to validate a request in the kernel.
 #![no_std]
+pub mod grid;
+pub mod video;
+pub mod encode;
+pub const SYS_GPU_VIDEO: u32 = 522;
+pub use grid::Grid;
+/// 520(GRID, code_ptr, code_words, data_ptr, groups_x << 32 | buffer_bytes).
+pub const GPU_COMPUTE_GRID: u32 = 16;
 pub const SYS_GPU_COMPUTE: u32 = 520;
 /// Extended VirGL allocations use nine u32 values in protocol order:
 /// target, format, bind, width, height, depth, layers, mip level, samples.
@@ -156,7 +163,10 @@ pub const COMPUTE_INFO_VERSION: u32 = 1;
 pub const COMPUTE_INFO_SIZE: usize = 32;
 pub const INFO_PCI: u32 = 1;
 pub const INFO_FIRMWARE_SCANOUT: u32 = 2;
-pub const NATIVE_OPS: u32 = GPU_COMPUTE_GEMV_F32 | GPU_COMPUTE_GEMV_Q8_0;
+/// The driver controls a virtual device. Its PCI identity belongs to
+/// the virtual adapter, independently of any host-side renderer.
+pub const INFO_VIRTUAL: u32 = 4;
+pub const NATIVE_OPS: u32 = GPU_COMPUTE_GEMV_F32 | GPU_COMPUTE_GEMV_Q8_0 | GPU_COMPUTE_GRID;
 pub const MAX_COMPUTE_UPLOAD: u32 = 4096 * 2160 * 4;
 pub const WEIGHT_BUFFER_TARGET: u32 = 0;
 pub const WEIGHT_BUFFER_FORMAT: u32 = 64;

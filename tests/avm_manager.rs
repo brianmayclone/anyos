@@ -108,6 +108,54 @@ fn boot_profiles_preserve_all_choices() {
 }
 
 #[test]
+fn installer_ejection_persists_a_disk_only_cold_boot() {
+    for source in [Source::Linux, Source::Windows] {
+        for iso_first in [true, false] {
+            let original = Machine {
+                source,
+                iso_first,
+                ..installer()
+            };
+            let mut changed = original.clone();
+            assert!(changed.can_eject_and_boot());
+            assert!(changed.eject_and_boot());
+            let saved = decode(&encode(&[direct(), changed])).unwrap();
+            assert_eq!(saved[0], direct());
+            assert_eq!(
+                saved[1],
+                Machine {
+                    medium: String::new(),
+                    iso_first: false,
+                    ..original
+                }
+            );
+            assert_eq!(
+                saved[1].boot_config().unwrap(),
+                "memory=2048\ncpus=4\ndisk=/Lab/System.avm/Disk.avmdisk\ndisk2=/Lab/Data.img\nboot=disk\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_dvd_guests_with_a_system_disk_can_eject_and_boot() {
+    let mut kernel = direct();
+    kernel.disk = "/Linux.raw".into();
+    let mut live = installer();
+    live.disk.clear();
+    live.disk2.clear();
+    let mut installed = installer();
+    installed.medium.clear();
+    installed.iso_first = false;
+    for vm in [kernel, live, installed] {
+        let mut unchanged = vm.clone();
+        assert!(!unchanged.can_eject_and_boot());
+        assert!(!unchanged.eject_and_boot());
+        assert_eq!(unchanged, vm);
+    }
+}
+
+#[test]
 fn invalid_options_never_launch() {
     for cpus in [0, 17, u32::MAX] {
         assert!(Machine {

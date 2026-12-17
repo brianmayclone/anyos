@@ -11,6 +11,8 @@ use libconf_schema::{default_bool, default_int, default_string, manifest, Servic
 
 anyos_std::entry!(main);
 
+mod recovery;
+
 const SVC_NAMESPACE: &str = "services";
 const THREAD_ENTRY_SIZE: usize = 80;
 const MAX_THREADS: usize = 256;
@@ -31,6 +33,7 @@ const SERVICE_NAMES: &[&str] = &[
     "networkd",
     "vdagent",
     "vncd",
+    "rdpd",
 ];
 
 const SVC_DIRS: &[&str] = &[
@@ -62,6 +65,8 @@ const SVC_DIRS: &[&str] = &[
     "vdagent/config",
     "vncd",
     "vncd/config",
+    "rdpd",
+    "rdpd/config",
 ];
 
 const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
@@ -169,6 +174,13 @@ const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("vncd/config/wants", "networkd,logd"),
     default_string("vncd/config/after", "networkd,logd"),
     default_int("vncd/config/startup_timeout_ms", 5000),
+    default_string("rdpd/config/exec", "/System/bin/rdpd"),
+    default_string("rdpd/config/args", ""),
+    default_bool("rdpd/config/enabled", true),
+    default_string("rdpd/config/depends", ""),
+    default_string("rdpd/config/wants", "networkd,logd"),
+    default_string("rdpd/config/after", "networkd,logd"),
+    default_int("rdpd/config/startup_timeout_ms", 5000),
 ];
 
 const SVC_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
@@ -747,6 +759,35 @@ fn ensure_named_dependency(
 }
 
 fn spawn_service(name: &str, config: &ServiceConfig, extra_args: &str) -> Option<u32> {
+    if name == "logd" {
+        return recovery::start(config, extra_args);
+    }
+    // A fast daemon can notify_ready before spawn_detached returns. Clear
+    // stale readiness first, then publish only its TID after spawning.
+    let mut ami = AmiClient::connect("svc").ok();
+    if let Some(client) = ami.as_mut() {
+        let _ = client.set(&format!("svc.{}.ready", name), AmiValue::Bool(false));
+        let _ = client.set(
+            &format!("svc.{}.state", name),
+            AmiValue::String(String::from("starting")),
+        );
+        let _ = client.del(&format!("svc.{}.error", name));
+    }
+    let started = spawn_detached(name, config, extra_args);
+    if let Some(mut client) = ami.or_else(|| AmiClient::connect("svc").ok()) {
+        if let Some(tid) = started {
+            let _ = client.set(&format!("svc.{}.tid", name), AmiValue::Int(tid as i64));
+        } else {
+            let _ = client.set(
+                &format!("svc.{}.state", name),
+                AmiValue::String(String::from("failed")),
+            );
+        }
+    }
+    started
+}
+
+fn spawn_detached(name: &str, config: &ServiceConfig, extra_args: &str) -> Option<u32> {
     let mut stat_buf = [0u32; 7];
     if anyos_std::fs::stat(&config.exec, &mut stat_buf) != 0 {
         anyos_std::println!(
@@ -773,8 +814,10 @@ fn spawn_service(name: &str, config: &ServiceConfig, extra_args: &str) -> Option
         return None;
     }
 
-    anyos_std::process::detach(tid);
-    publish_spawned_tid(name, tid);
+    if !anyos_std::process::detach(tid) {
+        anyos_std::println!("svc: failed to detach {}", name);
+        return None;
+    }
     anyos_std::println!("{}: started (TID {})", name, tid);
     Some(tid)
 }
@@ -975,18 +1018,6 @@ fn is_thread_alive(tid: u32) -> bool {
     false
 }
 
-fn publish_spawned_tid(name: &str, tid: u32) {
-    let Ok(mut ami) = AmiClient::connect("svc") else {
-        return;
-    };
-    let _ = ami.set(&format!("svc.{}.tid", name), AmiValue::Int(tid as i64));
-    let _ = ami.set(
-        &format!("svc.{}.state", name),
-        AmiValue::String(String::from("starting")),
-    );
-    let _ = ami.set(&format!("svc.{}.ready", name), AmiValue::Bool(false));
-}
-
 fn read_service_state(name: &str) -> Option<String> {
     let mut ami = AmiClient::connect("svc").ok()?;
     let key = format!("svc.{}.state", name);
@@ -1050,6 +1081,13 @@ fn cmd_start(name: &str, extra_args: &str) {
 }
 
 fn cmd_stop(name: &str) {
+    if name == "logd" {
+        return recovery::stop();
+    }
+    stop_process(name);
+}
+
+fn stop_process(name: &str) {
     let tid = running_service_tid(name);
     if tid == 0 {
         anyos_std::println!("{}: not running", name);
@@ -1070,6 +1108,16 @@ fn cmd_status(name: &str) {
         }
     } else {
         anyos_std::println!("{}: stopped", name);
+    }
+    if name == "rdpd" && tid != 0 {
+        if let Some(AmiValue::String(health)) = AmiClient::connect("svc").ok()
+            .and_then(|mut ami| ami.get("svc.rdpd.health").ok()).map(|item| item.value)
+        {
+            anyos_std::println!("rdpd: {}", health);
+        }
+    }
+    if name == "logd" {
+        recovery::show();
     }
 }
 
@@ -1380,6 +1428,11 @@ fn main() {
     };
 
     match cmd {
+        "supervise-logd" => {
+            if let Ok(tid) = name.parse::<u32>() {
+                let _ = recovery::supervise(tid);
+            }
+        }
         "start" => cmd_start(name, &extra),
         "stop" => cmd_stop(name),
         "status" => cmd_status(name),

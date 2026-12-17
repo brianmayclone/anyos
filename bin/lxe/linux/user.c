@@ -49,6 +49,16 @@ static void append_id(char *s, unsigned id) {
     *s = 0;
 }
 
+static int private_directory(const char *path, unsigned uid) {
+    long result = call(SYS_mkdir, (long)path, 0700, 0);
+    // Linux x86-64 struct stat has st_mode at offset 24 and st_uid at 28.
+    // Reject symlinks, foreign owners and group/world-accessible directories.
+    unsigned st[36] __attribute__((aligned(8)));
+    return (!result || result == -EEXIST) &&
+           !call(SYS_lstat, (long)path, (long)st, 0) &&
+           (st[6] & 0170777) == 0040700 && st[7] == uid;
+}
+
 __asm__(".global _start\n_start: mov %rsp,%rdi; call launch; ud2");
 
 __attribute__((noreturn)) void launch(long *stack) {
@@ -83,20 +93,32 @@ __attribute__((noreturn)) void launch(long *stack) {
     append_id(user, caller);
     append_id(login, caller);
     call(SYS_umask, 0077, 0, 0);
-    long result = call(SYS_mkdir, (long)(home + 5), 0700, 0);
-    // Linux x86-64 struct stat has st_mode at offset 24 and st_uid at 28.
-    unsigned st[36] __attribute__((aligned(8)));
-    if ((result && result != -EEXIST) ||
-        call(SYS_lstat, (long)(home + 5), (long)st, 0) ||
-        (st[6] & 0170077) != 0040000 || st[7] != uid)
+    if (!private_directory(home + 5, uid))
         die("lxe --user: private home directory unavailable\n");
-    int have_home = 0;
+
+    // A minimal Linux base has no login manager to provision /run/user.
+    // Vulkan and desktop clients need a private place for runtime sockets.
+    char runtime[64] = "XDG_RUNTIME_DIR=";
+    char *dir = runtime + sizeof("XDG_RUNTIME_DIR=") - 1;
+    char *end = dir;
+    for (const char *s = home + 5; *s; ++s) *end++ = *s;
+    for (const char *s = "/.runtime"; *s; ++s) *end++ = *s;
+    if (!private_directory(dir, uid))
+        die("lxe --user: private runtime directory unavailable\n");
+
+    unsigned size = 0, used = 0;
+    while (env[size]) ++size;
+    char *child_env[size + 5];
     for (char **p = env; *p; ++p) {
-        if (starts_with(*p, "HOME=")) { *p = home; have_home = 1; }
-        else if (starts_with(*p, "USER=")) *p = user;
-        else if (starts_with(*p, "LOGNAME=")) *p = login;
+        if (starts_with(*p, "HOME=") || starts_with(*p, "USER=") ||
+            starts_with(*p, "LOGNAME=") || starts_with(*p, "XDG_RUNTIME_DIR=")) continue;
+        child_env[used++] = *p;
     }
-    if (!have_home) die("lxe --user: missing HOME environment entry\n");
-    call(SYS_execve, (long)argv[1], (long)(argv + 1), (long)env);
+    child_env[used++] = home;
+    child_env[used++] = user;
+    child_env[used++] = login;
+    child_env[used++] = runtime;
+    child_env[used] = 0;
+    call(SYS_execve, (long)argv[1], (long)(argv + 1), (long)child_env);
     die("lxe --user: cannot execute Linux program\n");
 }

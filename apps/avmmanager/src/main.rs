@@ -183,6 +183,10 @@ impl App {
     }
 
     fn error(&self, msg: &'static str) {
+        if self.active.get() == self.console.root.id() {
+            self.console.status.set_text(t(msg));
+            return;
+        }
         if self.win.get_size().0 == LIST_W {
             let h = self.library_height() + 32;
             self.fit_window(self.lib.root, LIST_W, h);
@@ -194,6 +198,7 @@ impl App {
 
     fn library(&mut self, choose: bool) {
         self.index = None;
+        self.console.ejectable = None;
         self.choose_page(choose);
         self.show(self.lib.root);
         if !self.available {
@@ -322,11 +327,17 @@ impl App {
         {
             return self.error("A machine already has this name.");
         }
-        if value(self.media.medium).is_empty() {
-            if self.kind == Source::Kernel {
-                return self.error("Choose a Linux kernel.");
-            }
+        let attached = !value(self.media.medium).is_empty();
+        if !attached && self.kind == Source::Kernel {
+            return self.error("Choose a Linux kernel.");
+        }
+        self.hw.order.set_enabled(attached);
+        if !attached {
             self.hw.order.set_state(1);
+        } else if self.kind != Source::Kernel && value(self.hw.disks[0]).is_empty() {
+            // Going back to attach an ISO to a diskless machine restores
+            // live boot. With both drives present keep the user's choice.
+            self.hw.order.set_state(0);
         }
         self.show(self.hw.root);
         title_text(self.hw.platform, &name, 16);
@@ -386,14 +397,44 @@ impl App {
     }
 
     fn store(&mut self, changed: Vec<Machine>, idx: usize) {
+        if self.persist(changed, idx) {
+            self.library(false);
+        }
+    }
+
+    fn persist(&mut self, changed: Vec<Machine>, idx: usize) -> bool {
         if !self.available || changed.len() > model::MAX_MACHINES || !io::save(&self.vms, &changed)
         {
-            return self.error("Library changed or unavailable. Reopen AVM to retry.");
+            self.error("Library changed or unavailable. Reopen AVM to retry.");
+            return false;
         }
         self.vms = changed;
         self.offset = idx / 3 * 3;
-        self.library(false);
         anyos_std::println!("avmmanager: library saved, {} machines", self.vms.len());
+        true
+    }
+
+    // Guest serial output shares a pipe with worker messages. Only a
+    // confirmed user action may change the saved boot medium.
+    fn eject_and_start(&mut self) {
+        if self.session.is_some() || self.active.get() != self.console.root.id() {
+            return;
+        }
+        let Some(idx) = self.console.ejectable else {
+            return;
+        };
+        let mut changed = self.vms.clone();
+        if !changed.get_mut(idx).is_some_and(Machine::eject_and_boot) {
+            return;
+        }
+        if let Err(e) = io::check_media(&changed[idx]) {
+            return self.error(e);
+        }
+        if self.persist(changed, idx) {
+            self.console.ejectable = None;
+            self.console_bar();
+            self.launch(Task::Guest, Some(idx));
+        }
     }
 
     fn confirm_remove(&self) {
@@ -419,6 +460,11 @@ impl App {
         match Session::spawn(task, vm) {
             Ok(session) => {
                 if task != Task::Probe {
+                    self.console.ejectable = if vm.is_some_and(Machine::can_eject_and_boot) {
+                        index
+                    } else {
+                        None
+                    };
                     self.show(self.console.root);
                     let title = vm.map_or(t("Hardware test"), |v| &v.name);
                     self.win.set_title(title);
@@ -526,12 +572,17 @@ impl App {
             }
             return;
         }
+        if code != 0 {
+            self.console.ejectable = None;
+        }
         self.console.view(false, false);
         self.console_bar();
         self.console.status.set_text(t(if code != 0 {
             "The machine stopped with an error."
         } else if s.task == Task::Test && s.log.contains("AVM TEST PASS") {
             "Hardware test passed."
+        } else if self.console.ejectable.is_some() {
+            "Stopped. Eject the ISO to start from disk. The ISO file is kept."
         } else {
             "Stopped"
         }));

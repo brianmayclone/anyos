@@ -6,7 +6,7 @@
 |---|---|
 | Linux-Host, geteilte GeForce RTX 5090 | Der CUDA-Treiber führte den neuen Shader aus. FP32 mit 5 × 33 und Q8_0 mit 5 × 64 ergaben je fünf exakte CPU-Vergleichswerte. Alle sechs Randwächter blieben unverändert. |
 | CPU-Test der anyOS-Warteschlange | 18 aufgezeichnete Starts, 141 korrekte Zeilen bei Interpretation der disassemblierten Instruktionen. Fünf Rust-Tests bestanden. |
-| Original-Firmware GB202 570.144 auf der Festplatte | Header, FMC-CRC, Kopie des RM-Payloads, Radix3 und Startparameter mit synthetischen DMA-Adressen geprüft. |
+| Original-Firmware GB202 570.144 auf der Festplatte | Elf Offline-Tests bestanden. Sie prüfen unter anderem SHA-256, Radix3, Startparameter, Speicherfreigabe und FSP-Protokollfehler mit synthetischen Adressen und Registerantworten. |
 | Nativer NVIDIA-Treiber in anyOS | Firmware-Framebuffer. Die Initialisierung eines eigenen Kanals durch GSP-RM fehlt. Der Treiber meldet deshalb keine Compute-Fähigkeiten. |
 
 Die Messung auf der RTX verwendete den normalen CUDA-Treiber des Hosts im
@@ -43,37 +43,101 @@ Der vorhandene Kernel hat bislang keinen Anbieter für `ChannelLease`.
 
 ## Geräteinitialisierung
 
-Nach dem Einhängen des Dateisystems prüft `check_firmware` bei aktivem
-NVIDIA-Framebuffer ein optionales Paket im Verzeichnis
-`/System/Drivers/nvidia/gb202/gsp/`. Es erwartet die entpackten Dateien
-`fmc-570.144.bin`, `bootloader-570.144.bin` und `gsp-570.144.bin`.
-Die Dateien sind nicht Teil des Images. Für die Erkennung müssen weniger
-als 2 KiB der großen RM-Datei gelesen werden. Die CRC prüft Übertragungsfehler.
-Die Signaturprüfung durch FSP/GSP bleibt erforderlich.
+Der [PCI-Startpfad](../../kernel/src/drivers/gpu/video/probe.rs) prüft
+nach dem Einhängen des Dateisystems Geräteklasse, PCI-ID `10de:2b85` und
+Chipkennung `0x1b2` aus `PMC_BOOT_0`. Der [GB202-Treiber](../../kernel/src/drivers/gpu/nvidia_fb/bootstrap.rs)
+erwartet die entpackten Dateien `fmc-570.144.bin`, `bootloader-570.144.bin`
+und `gsp-570.144.bin` unter `/System/Drivers/nvidia/gb202/gsp/`. Das
+[Installationsskript](../../scripts/stage-gpu-firmware.py) übernimmt sie
+optional aus einer lokalen Installation. Das Repository enthält keine dieser Dateien.
 
-[gsp.rs](../../drivers/gpu/nvidia/gsp.rs) prüft
+| Bootparameter | Verhalten bei GB202 |
+|---|---|
+| Ohne `gpu=` | Liest bei bestätigtem Chip Firmwareheader und FMC-CRC. `IMAGE_OK` allein bestätigt diese Erkennung. Sie liest weniger als 2 KiB der großen RM-Datei. |
+| `gpu=stage` | Prüft und kopiert die vollständige Firmware in Kernel-Speicher. Funktioniert auch ohne PCI-Gerät. Die GPU erhält keine Adressen. Das Bootprotokoll meldet `GPU-STAGE nvidia` und prüft die Freigabe der Seiten. |
+| `gpu=nvidia` | Erlaubt bei genau einem passenden und bestätigten Gerät die FSP-Abfrage. Die vollständige Speicherprüfung läuft auch bei fehlgeschlagener Abfrage. |
+
+### FSP und Zustand des GSP
+
+[fsp.rs](../../drivers/gpu/nvidia/fsp.rs) wartet auf den Wert `0xff` im
+[GB202-Startregister](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/fsp/arch/blackwell/kern_fsp_gb202.c).
+Er liest die [Speichergröße in MiB](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ga102.c)
+über die auch für [GB202](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gb202.c)
+definierte Abfrage. Ein gesetztes [WPR2](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c),
+laufende Speicherbereinigung, ein aktiver [RISC-V-Kern](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/falcon/arch/ampere/kernel_falcon_ga102.c)
+oder belegte Warteschlangen führen zu `IN_USE`. Bei gesperrtem GSP oder
+aktivem Reset bleibt das RISC-V-Steuerregister unangetastet.
+
+Bei freiem RM-Port fragt der Treiber mit [CAPS_QUERY](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/fsp/arch/blackwell/kern_fsp_gb100.c)
+die Verfügbarkeit des Befehls `CLOCK_BOOST` ab. Der Takt bleibt unverändert.
+Nur die [EMEM-Schnittstelle](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/fsp/arch/hopper/kern_fsp_gh100.c)
+wird beschrieben. Die Wartezeiten sind auf 5.000 Abfragen beim Start und
+1.000 Abfragen für die Antwort mit je maximal etwa einer Millisekunde Pause
+begrenzt. `FSP_READY` setzt eine passende Antwort voraus. Eine gültige
+Negativantwort zum Taktbefehl zeigt ebenfalls einen funktionsfähigen FSP.
+Eine fremde Antwort bleibt unbestätigt.
+
+### Firmware im Arbeitsspeicher
+
+[gsp.rs](../../drivers/gpu/nvidia/gsp.rs) prüft die
 [GB20x-Abschnitte](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/gb202.c)
 und den [FMC-Container](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/gh100.c).
-Der Aufrufer kann die 63.541.248 Byte von `.fwimage` in Blöcken von höchstens
-64 KiB übernehmen. Für 15.513 Datenseiten entstehen 33
-[Radix3-Tabellenseiten](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/gsp.c).
-Die [R570-Startstrukturen](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r570/nvrm/gsp.h)
-sind 256 und 80 Byte groß. Die Felder für die Signaturfreigabe bleiben leer.
+[stage.rs](../../drivers/gpu/nvidia/stage.rs) übernimmt die 63.541.248 Byte
+von `.fwimage` in 970 Blöcken von höchstens 64 KiB und erstellt für 15.513
+Datenseiten 33 [Radix3-Tabellenseiten](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/gsp.c).
+Die SHA-256-Prüfung umfasst alle drei vollständigen Dateien. Sie verwendet
+die bereits kopierten Daten und liest nur die Lücken nach. Eine Abweichung
+verhindert `IMAGE_OK` und `DMA_STAGED`.
 
-Für den nativen Betrieb fehlen noch diese Schritte auf einem System, das die
-GPU selbst verwaltet.
+Der Treiber legt [LibOS-Regionen](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/uproc/os/common/include/libos_init_args.h)
+für `LOGINIT`, `LOGINTR`, `LOGRM` und `RMARGS`, je 256 KiB für Befehle und
+Antworten sowie die [R570-Startstrukturen](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r570/nvrm/gsp.h)
+an. Die CPU initialisiert nur ihre Befehlswarteschlange. Der GSP muss die
+Antwortseite selbst einrichten.
 
-1. Chip und Topologie ermitteln. Die von GOP gemeldete Adresse allein
-   reicht dafür nicht. DMA-Domäne und dauerhaft gebundene Seiten einrichten.
-2. Speicher für Bootloader, FMC, Signaturen, LibOS-Argumente, RPC-Queues
-   und Benachrichtigungen bereitstellen. Die vorbereiteten Tabellen mit
-   echten DMA-Adressen füllen. FSP-Start und Firmware-Authentifizierung abwarten.
+Nach gültiger FSP-Antwort und bestätigter UEFI-GOP-Zuordnung bereitet
+[RPC](../../drivers/gpu/nvidia/encode/rpc.rs) die beiden
+[asynchronen Startbefehle](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/vgpu/rpc.c)
+in der Befehlswarteschlange vor. `GSP_SET_SYSTEM_INFO` (72) enthält die
+[928 Byte große Systembeschreibung](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r570/nvrm/gsp.h).
+Dafür prüft der Treiber alle drei Speicher-BARs gegen die laufende PCI-Funktion.
+Bei 32-Bit-BAR0 und 64-Bit-BAR1 sind die unteren Register 0, 1 und 3.
+`SET_REGISTRY` (73) enthält ausschließlich `RMForcePcieConfigSave=1`.
+Sekundärbus-Reset und Ausnahmen von der PCI-ID-Prüfung bleiben unangefordert.
+Die [MSGQ-Hüllen](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/rpc.c)
+tragen die Folgenummern 0 und 1. In beiden VRPC-Köpfen bleibt die
+Folgenummer null. Ohne zugehöriges PCI-Gerät bleiben die Nachrichten aus.
+
+Das 868 Byte lange [COT-Paket](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/inc/kernel/gpu/fsp/kern_fsp_cot_payload.h)
+bleibt im Arbeitsspeicher. Die GPU erhält weder das Paket noch DMA-Adressen.
+Bei Erfolg meldet der Kernel `DMA_STAGED` und gibt alle 15.826 Seiten wieder frei.
+
+### Voraussetzungen für den Start
+
+Für eine 32-GiB-Karte ergibt die [Heap-Berechnung](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/inc/kernel/gpu/gsp/gsp_fw_heap.h)
+135 MiB. Der Treiber berechnet die Mindestbelegung im oberen 256-MiB-Bereich.
+Bei fehlender Größenangabe gilt die 32-GiB-Annahme ausschließlich für die
+Speicherprüfung ohne Übergabe. Die [ACR-Firmware](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/gsp/arch/hopper/kernel_gsp_gh100.c)
+bestimmt die endgültige WPR2-Platzierung. Selbst wenn `FSP_READY` und
+`DMA_STAGED` vorliegen, meldet der Treiber `UNSUPPORTED`, solange die
+folgenden Voraussetzungen fehlen.
+
+1. Den benötigten VRAM einschließlich Ausrichtung und Firmware-Reserven
+   gegen den aktiven Scanout und andere Belegungen abgrenzen. DMA-Adressen
+   in der Domäne des Geräts bestätigen, die Seiten dauerhaft binden und
+   Fehlerfälle bis zum nachgewiesenen DMA-Stillstand absichern.
+2. Die vorbereiteten Startbefehle und das COT-Paket an die GPU übergeben,
+   Signaturprüfung und Start des GSP abwarten. Die Antwortwarteschlange,
+   Ereignisse und Benachrichtigungen müssen funktionieren.
 3. Über RM einen Client, Geräte- und Untergeräteobjekte, einen privaten
-   GPU-Adressraum, eine Kanalgruppe sowie C96F und CEC0 zuweisen. USERD,
-   Übermittlungstoken und Fehlerbehandlung an den Kanal binden.
+   GPU-Adressraum, eine Kanalgruppe sowie die benötigten Engine-Klassen
+   zuweisen. USERD, Übermittlungstoken und Fehlerbehandlung an den Kanal binden.
 4. Eine `ChannelLease` mit gesicherter Speicherlebensdauer an
-   `nvidia_fb::attach_compute` übergeben. Vollständige Gasttests für
-   Ressourcenfreigabe, gleichzeitige Clients und Gerätefehler durchführen.
+   `nvidia_fb::attach_compute` übergeben. Für NVENC ist zusätzlich das
+   GB202-spezifische Format der H.264-Aufträge erforderlich.
+
+Kein Offline-Test meldet `GSP_READY`. Ein nativer Start auf der RTX 5090
+und ein damit kodiertes Bild stehen aus.
 
 ## Tests
 
@@ -102,8 +166,12 @@ for i in fmc bootloader gsp; do
     f="$i-570.144.bin"
     zstd -qd -c "$(realpath "/lib/firmware/nvidia/gb202/gsp/$f.zst")" > "$d/$f"
 done
-rustc --edition 2021 -O --test tests/graphics/nvidia_gsp.rs -o "$d/gsp"
-NV_FIRMWARE="$d" "$d/gsp" --include-ignored
+rustc +stable --edition 2021 -O -D warnings --test tests/graphics/nvidia_gsp.rs -o "$d/gsp"
+NV_FIRMWARE="$d" "$d/gsp" --include-ignored --test-threads=1 > "$d/gsp.log" 2>&1
+cat "$d/gsp.log"
+rustc +stable --edition 2021 -O -D warnings --test tests/graphics/nvidia_encode.rs -o "$d/encode"
+"$d/encode" --test-threads=1 > "$d/encode.log" 2>&1
+cat "$d/encode.log"
 ```
 
 Der folgende **optionale physische Test** benötigt Linux mit

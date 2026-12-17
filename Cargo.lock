@@ -1788,6 +1788,7 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libhttp_client",
+ "libsyscall",
  "libzip_client",
 ]
 
@@ -1890,6 +1891,14 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+]
+
+[[package]]
+name = "libvideo_encoder"
+version = "0.1.0"
+dependencies = [
+ "libgpu_abi",
+ "libsyscall",
 ]
 
 [[package]]
@@ -2505,6 +2514,16 @@ dependencies = [
  "rustls-pki-types",
  "time 0.3.47",
  "yasna",
+]
+
+[[package]]
+name = "rdpd"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf_schema",
+ "libsvc",
+ "libvideo_encoder",
 ]
 
 [[package]]

@@ -24,7 +24,9 @@ impl Drop for Object {
 }
 
 impl Object {
-    fn load(slot: u32, size: u64) -> Result<Self, FsError> {
+    /// Snapshot a pinned, readable file into zero-tailed shared frames.
+    /// Used for unlinked LXE files and read-only WXE file sections.
+    pub(crate) fn load(slot: u32, size: u64) -> Result<Self, FsError> {
         if size > MAX_SHM_BYTES {
             return Err(FsError::NoSpace);
         }

@@ -188,6 +188,7 @@ pub const SYS_KBD_LIST_LAYOUTS: u32 = 202;
 
 // Random number generation
 pub const SYS_RANDOM: u32 = 210;
+pub const SYS_RANDOM_STRONG: u32 = 211;
 
 // Capabilities query
 pub const SYS_GET_CAPABILITIES: u32 = 220;
@@ -310,7 +311,7 @@ pub const SYS_GPU_3D_SURFACE_DMA_READ: u32 = 516;
 pub const SYS_GPU_QUERY_TYPE: u32 = 517;
 pub const SYS_GPU_3D_RESOURCE_CREATE: u32 = 518;
 pub const SYS_GPU_3D_RESOURCE_DESTROY: u32 = 519;
-pub use libgpu_abi::{SYS_GPU_3D_RESOURCE_CREATE_EXT, SYS_GPU_COMPUTE};
+pub use libgpu_abi::{SYS_GPU_3D_RESOURCE_CREATE_EXT, SYS_GPU_COMPUTE, SYS_GPU_VIDEO};
 
 // Hardware virtualization (VT-x / AMD-V)
 pub const SYS_VM_CREATE: u32 = 600;
@@ -367,6 +368,7 @@ pub const SYS_REGISTER_DISPLAY_OWNER: u32 = 705;
 /// window pixels into this output's framebuffer.
 pub const SYS_DISPLAY_GET_ROTATION: u32 = 706;
 pub const SYS_DISPLAY_MODES: u32 = 707;
+pub const SYS_DESKTOP_SESSION: u32 = 708;
 
 /// Register frame pushed by `syscall_fast.asm`.
 ///

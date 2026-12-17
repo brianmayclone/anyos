@@ -964,15 +964,91 @@ fn linux_proc_uptime() -> String {
     format!("{}.{:02} {}.{:02}\n", seconds, centis, seconds, centis)
 }
 
+/// Split the APIC IDs of the online processors at the SMT and package
+/// boundaries reported by CPUID. The ID space can contain holes.
+#[cfg(target_arch = "x86_64")]
+fn cpu_topology() -> Option<(u32, u32)> {
+    use crate::arch::x86::cpuid::cpuid;
+    let max = cpuid(0, 0).0;
+    for leaf in [0x1f, 0xb] {
+        if max < leaf {
+            continue;
+        }
+        let mut smt = 0;
+        let mut package = None;
+        for level in 0..8 {
+            let (eax, ebx, ecx, _) = cpuid(leaf, level);
+            let kind = (ecx >> 8) & 0xff;
+            if kind == 0 || ebx & 0xffff == 0 {
+                break;
+            }
+            if kind == 1 {
+                smt = eax & 31;
+            } else {
+                package = Some(eax & 31);
+            }
+        }
+        if let Some(width) = package.filter(|&bits| bits >= smt) {
+            return Some((smt, width));
+        }
+    }
+    None
+}
+
 fn linux_proc_cpuinfo() -> String {
     let mut out = String::new();
     let cpu_count = crate::arch::hal::cpu_count().max(1);
+    #[cfg(target_arch = "x86_64")]
+    let topology = cpu_topology();
     for cpu in 0..cpu_count {
+        let (mut cores, mut siblings) = (cpu_count, cpu_count);
         let _ = writeln!(out, "processor\t: {}", cpu);
-        let _ = writeln!(out, "vendor_id\t: anyOS");
-        let _ = writeln!(out, "model name\t: anyOS virtual CPU");
-        let _ = writeln!(out, "cpu cores\t: {}", cpu_count);
-        let _ = writeln!(out, "siblings\t: {}", cpu_count);
+        #[cfg(target_arch = "x86_64")]
+        {
+            use crate::arch::x86::{cpuid, pit, smp};
+            if let (Some((smt, width)), Some(id)) = (topology, smp::lapic_id_for_cpu(cpu as usize))
+            {
+                let package = (id as u32) >> width;
+                let core = ((id as u32) & ((1 << width) - 1)) >> smt;
+                let mut seen = [false; 256];
+                siblings = 0;
+                cores = 0;
+                for other in (0..cpu_count as usize).filter_map(smp::lapic_id_for_cpu) {
+                    if (other as u32) >> width == package {
+                        siblings += 1;
+                        let key = (other as usize) >> smt;
+                        if !seen[key] {
+                            seen[key] = true;
+                            cores += 1;
+                        }
+                    }
+                }
+                let _ = writeln!(out, "physical id\t: {}", package);
+                let _ = writeln!(out, "core id\t\t: {}", core);
+                let _ = writeln!(out, "apicid\t\t: {}", id);
+            }
+            let vendor = core::str::from_utf8(cpuid::vendor())
+                .unwrap_or("")
+                .trim_matches('\0');
+            let brand = core::str::from_utf8(cpuid::brand())
+                .unwrap_or("")
+                .trim_matches('\0')
+                .trim();
+            let _ = writeln!(out, "vendor_id\t: {}", vendor);
+            let _ = writeln!(out, "model name\t: {}", brand);
+            // Without a cpufreq driver use the calibrated reference clock.
+            let khz = pit::tsc_hz() / 1000;
+            if khz > 0 {
+                let _ = writeln!(out, "cpu MHz\t\t: {}.{:03}", khz / 1000, khz % 1000);
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = writeln!(out, "vendor_id\t: anyOS");
+            let _ = writeln!(out, "model name\t: anyOS virtual CPU");
+        }
+        let _ = writeln!(out, "cpu cores\t: {}", cores);
+        let _ = writeln!(out, "siblings\t: {}", siblings);
         let _ = writeln!(out);
     }
     out

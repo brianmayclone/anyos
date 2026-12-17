@@ -7,6 +7,8 @@ use libai::{Profile, Provider, Result, DEMO};
 use libmcp::{int, no_arguments, object, string, Server, Tool};
 anyos_std::entry!(main);
 
+mod desktop;
+
 fn empty(v: &Value) -> Result<()> {
     if v.as_object().is_some_and(|o| o.is_empty()) {
         Ok(())
@@ -100,6 +102,9 @@ fn completion_args(args: &Value) -> Result<(&str, usize)> {
 }
 
 fn serve(args: &str) -> Result<()> {
+    if args == "--desktop" {
+        return desktop::serve();
+    }
     // Keep mapped weights, packed CPU rows and calibrated GPU resources
     // for the connection. Each call gets a fresh sequence and KV cache.
     let (option, tail) = args.split_once(' ').unwrap_or((args, ""));
@@ -141,7 +146,11 @@ fn serve(args: &str) -> Result<()> {
             ..TOOLS[2]
         },
     ];
-    let mut server = Server::new("anyOS", &tools);
+    serve_tools(&tools)
+}
+
+fn serve_tools(tools: &[Tool]) -> Result<()> {
+    let mut server = Server::new("anyOS", tools);
     let mut buf = [0u8; 4096];
     loop {
         let n = fs::read(0, &mut buf);
@@ -338,6 +347,7 @@ fn run(args: &str) -> Result<()> {
     let rest = rest.trim();
     match action {
         "mcp" => return serve(rest),
+        "tools" if rest == "--desktop" => println!("{}", desktop::list()),
         "tools" => println!("{}", Server::new("anyOS", TOOLS).list().to_json_string()),
         "devices" => println!("{}", devices()?),
         "draft-native" => {
@@ -393,6 +403,7 @@ fn run(args: &str) -> Result<()> {
         "bench" => return infer(rest, Mode::Bench),
         "bench-chat" => return infer(rest, Mode::BenchChat),
         "infer" => return infer(rest, Mode::Infer),
+        "selftest" if rest == "--desktop" => return desktop::test(),
         "selftest" if rest.is_empty() => return selftest(),
         "selftest" => {
             let path = rest
@@ -411,6 +422,7 @@ fn run(args: &str) -> Result<()> {
         _ => {
             println!("ai [ui|ask TEXT|tools|devices|status|selftest [--gpu PATH]]");
             println!("ai mcp [--cpu|--gpu] [PATH]");
+            println!("ai mcp --desktop | ai tools --desktop | ai selftest --desktop");
             println!("ai infer|bench|bench-chat [--cpu|--gpu] [demo|PATH [N [PROMPT]]]");
             println!("ai draft-native /model.gguf VVVV:DDDD");
             println!("ai setup native|local[:PORT]|openai|claude MODEL");

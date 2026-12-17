@@ -6,6 +6,8 @@ anyos_std::entry!(main);
 
 use anyos_std::println;
 
+mod encode;
+mod pattern;
 mod preview;
 use libgpu::{compute, cpu, rays, Adapter, Capabilities, Device2d};
 
@@ -20,9 +22,118 @@ fn describe(name: &str, c: Capabilities) {
     );
 }
 
+// Exercise multiple staging chunks, a partial transfer and a guard word.
+// The reference is evaluated only after a successful device readback.
+fn test_grid() -> bool {
+    use compute::grid::{ADD, LITERAL, MAGIC, MUL, XOR};
+    const GROUPS: u32 = 8193;
+    const N: usize = GROUPS as usize * 64;
+    let code = [
+        MAGIC,
+        64,
+        5,
+        LITERAL,
+        33,
+        MUL | (1 << 8) | (2 << 16),
+        0,
+        XOR | (3 << 8),
+        0,
+        ADD | (4 << 8) | (1 << 16),
+        0,
+    ];
+    let mut words = anyos_std::Vec::new();
+    if !compute::grid_available() || words.try_reserve_exact(N + 1).is_err() {
+        return false;
+    }
+    words.extend((0..=N as u32).map(|i| i + 17));
+    if !compute::gpu_compute_grid(&code, GROUPS, &mut words) || words[N] != N as u32 + 17 {
+        return false;
+    }
+    for (i, &v) in words[..N].iter().enumerate() {
+        let x = i as u32 + 17;
+        let expected = (x * 33 ^ i as u32) + x;
+        if v != expected {
+            println!(
+                "Grid mismatch word={} actual={} expected={}",
+                i, v, expected
+            );
+            return false;
+        }
+    }
+    println!("Grid test passed words={} guard=ok", N);
+    true
+}
+
+fn boot_checks(checks: u32) {
+    use compute::encode::*;
+    for (flag, label) in [
+        (MMIO_UNAVAILABLE, "PCI register window unavailable"),
+        (FIRMWARE_MISSING, "firmware missing"),
+        (ALLOC_FAILED, "memory allocation failed"),
+        (IN_USE, "device busy or ambiguous"),
+        (UNSUPPORTED, "unsupported device state"),
+        (TIMEOUT, "device timeout"),
+        (FAULT, "validation or device failure"),
+        (QUARANTINED, "device resources quarantined"),
+    ] {
+        if checks & flag != 0 { println!("  {}", label); }
+    }
+}
+
+fn video() {
+    use compute::encode::*;
+    let stage = compute::encoder::stage_report();
+    if let Some([amd, nv]) = stage {
+        for (name, flags) in [("AMD", amd), ("NVIDIA", nv)] {
+            println!("RAM test {} firmware-checked={} staged={} checks={:08x}",
+                name, flags & IMAGE_OK != 0, flags & DMA_STAGED != 0, flags);
+            boot_checks(flags);
+        }
+    }
+    let mut count = 0;
+    for info in compute::encoder::adapters() {
+        let backend = match info.backend {
+            BACKEND_NVENC => "NVENC",
+            BACKEND_VCN => "VCN",
+            _ => "none",
+        };
+        println!("Video {:04x}:{:04x} driver={} hardware-avc420={} max={}x{}",
+            info.pci_id & 65535, info.pci_id >> 16, backend, info.caps.supports(16, 16),
+            info.caps.max_width, info.caps.max_height);
+        if info.backend != BACKEND_NONE && stage.is_none() {
+            let flags=info.checks;
+            let [bus,slot,function,_]=info.location.to_le_bytes();
+            println!("  PCI {:02x}:{:02x}.{} init-requested={} chip-verified={} firmware-checked={}",
+                bus,slot,function,flags & INIT_REQUESTED != 0,flags & CHIP_OK != 0,flags & IMAGE_OK != 0);
+            let (manager,manager_bit,engine,engine_bit) = if info.backend == BACKEND_VCN {
+                ("PSP", PSP_READY, "VCN", VCPU_READY)
+            } else {
+                ("FSP", FSP_READY, "GSP", GSP_READY)
+            };
+            println!("  staged={} {}-ready={} {}-ready={} checks={:08x}",
+                flags & DMA_STAGED != 0, manager,flags & manager_bit != 0,
+                engine,flags & engine_bit != 0,flags);
+            boot_checks(flags);
+        }
+        count += 1;
+    }
+    if count == 0 { println!("Video hardware-avc420=false (no native video adapter)"); }
+}
+
 fn main() {
     let mut args = [0; 512];
     let raw = anyos_std::process::args(&mut args);
+    if let Some(path) = raw.strip_prefix("--encode ") {
+        if let Err(message) = encode::run(path.trim()) {
+            println!("gpuinfo: {}", message);
+            anyos_std::process::exit(1);
+        }
+        return;
+    }
+    if raw.trim() == "--video" {
+        video();
+        return;
+    }
     if let Some(dest) = raw.strip_prefix("--paths ") {
         if let Err(message) = preview::save(dest.trim()) {
             println!("gpuinfo: {}", message);
@@ -32,7 +143,7 @@ fn main() {
     }
     if raw.contains("--help") || raw == "--paths" {
         println!(
-            "gpuinfo [--test]  List available interfaces and optionally verify rendered pixels\ngpuinfo --paths FILE.bmp  Render a 64-sample path-traced image"
+            "gpuinfo [--test]  List available interfaces and optionally verify rendered pixels\ngpuinfo --video  List native H.264 video engines and verified limits\ngpuinfo --encode NEW.h264  Encode 66 synthetic frames with native hardware\ngpuinfo --grid  Verify integer compute and readback\ngpuinfo --paths FILE.bmp  Render a 64-sample path-traced image"
         );
         return;
     }
@@ -50,6 +161,14 @@ fn main() {
         "Compute native-f32={} native-q8={} fragment-dispatch={}",
         support.native_f32, support.native_q8, support.fragment
     );
+    println!("Compute grid-u32={}", compute::grid_available());
+    if raw.trim() == "--grid" {
+        if !test_grid() {
+            println!("Grid test failed or unavailable");
+            anyos_std::process::exit(1);
+        }
+        return;
+    }
     if let Some(info) = compute::device_info() {
         if info.flags & compute::INFO_PCI != 0 {
             let [bus, slot, func, rev] = info.location.to_le_bytes();

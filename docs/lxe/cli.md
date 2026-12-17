@@ -8,11 +8,15 @@ of named root filesystems.
 
 ```sh
 lxe status
+lxe setup
 lxe init
 lxe repair
 lxe run [--user] <linux-elf64> [args...]
 lxe gui [--user] [--indirect] <absolute-linux-path> [args...]
 lxe gui [--user] --virgl <absolute-linux-path> [args...]
+lxe gimp [--setup | --version | /absolute/path/to/image]
+lxe vulkan [--setup | --cube | --compute [/path/to/program args...]]
+lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]
 lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]
 lxe pkg install <file.deb>
 lxe apt install <package> [package...]
@@ -28,6 +32,62 @@ Prints the current configuration:
 - configured Debian package index URL.
 - config source.
 - supported package archive payloads.
+
+## Quick start
+
+`lxe setup` installs the configured base packages without asking for a root
+password. Use `lxe init` for interactive password configuration.
+New Linux bases take their initial DNS server from the active anyOS
+interface when available. Setup preserves an existing `/etc/resolv.conf`.
+
+### GIMP
+
+Run `lxe gimp` to install and launch Debian Bookworm GIMP 2.10. The first
+launch needs network access and enough space for the archives, packages and
+caches. A clean installation took about 144 MiB of downloads. LXE prepares
+the font, image loader, MIME and dynamic linker caches under the rootfs write
+lease. The editor runs as the non-root Linux user on a private X display.
+The first plugin scan can take a while. Subsequent launches work offline.
+
+```sh
+lxe gimp --setup
+lxe gimp --version
+lxe gimp /opt/red.ppm
+```
+
+All three commands work independently. Use `--setup` to refresh the caches
+after an interrupted setup. File names refer to the Linux base. For example,
+`/opt/red.ppm` corresponds to `/System/var/lxe/rootfs/opt/red.ppm` with the
+default configuration. The CLI currently splits arguments at whitespace.
+
+### Vulkan
+
+`lxe vulkan` installs the runtime on first use and lists the usual devices.
+`lxe vulkan --cube` opens an X11 window. Use `gpuinfo --grid` to check the
+active anyOS driver and `lxe vulkan --compute` to select the experimental
+[anyOS compute driver](vulkan.md) for one process. Its limited integer
+shader support is insufficient for Geekbench GPU or Resolve.
+
+### Geekbench 7
+
+Extract the Linux x64 package directly into `/opt/geekbench` inside the Linux
+base. The [staging helper](../../scripts/stage-compat-apps.py) can do this for
+private disk images. The first launch installs missing Debian runtime packages.
+`lxe geekbench` prints system information. Use `lxe geekbench --cpu` for the
+CPU workloads. The free edition automatically submits results and system
+details to Geekbench Browser when connected. With networking disabled the
+workloads can finish but the upload fails and no score is displayed.
+For online use make sure the Linux base can resolve
+`browser.geekbench.com` and has a current CA bundle. The staging helper
+only installs the application files.
+
+Run [`lxe vulkan`](vulkan.md) to install the Vulkan loader and inspect the
+physical device type, then `lxe geekbench --gpu-list` to see which devices
+Geekbench accepts. `lxe geekbench --gpu` selects Vulkan explicitly because
+the default API in Geekbench 7.1.2 can be OpenCL even on a Vulkan-only
+system. A Vulkan score from llvmpipe measures CPU software rendering.
+Use `--gpu OpenCL` or `--gpu CUDA` only if that API appears in the device
+list. The same publication rules apply to GPU runs.
 
 ## `lxe init`
 

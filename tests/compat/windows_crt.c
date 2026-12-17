@@ -6,6 +6,15 @@
 
 typedef char16_t W;
 #define WIN64 __attribute__((ms_abi))
+WIN64 char *test_strstr(const char *, const char *);
+WIN64 int test__stricmp(const char *, const char *);
+WIN64 uint32_t test_RtlGetVersion(uint32_t *);
+WIN64 char *test_strcpy(char *, const char *);
+WIN64 char *test_strncpy(char *, const char *, size_t);
+WIN64 char *test_strcat(char *, const char *);
+WIN64 char *test_strchr(const char *, int);
+WIN64 char *test_strrchr(const char *, int);
+WIN64 int test_strcmp(const char *, const char *);
 WIN64 size_t test_strlen(const char *);
 WIN64 int test_strncmp(const char *, const char *, size_t);
 WIN64 size_t test_wcslen(const W *);
@@ -58,6 +67,27 @@ int main(void) {
     assert(test__wtof(u"+1.25e2") == 125.0);
     assert(test__wtof(u"123E-1") == 12.3);
     assert(test__wtof(u"") == 0);
+    char text[16];
+    test_strcpy(text, "123456");
+    assert(test_strncpy(text, "x", 5) == text);
+    assert(text[0] == 'x' && !text[1] && !text[4] && text[5] == '6');
+    assert(test_strncpy(text, "abcdef", 5) == text && text[4] == 'e' && text[5] == '6');
+    assert(test_strncpy(text, "", 0) == text && text[0] == 'a');
+    assert(test_strcpy(text, "aba") == text);
+    assert(test_strcat(text, "ca") == text);
+    assert(test_strcmp(text, "abaca") == 0);
+    assert(test_strcmp("abc", "ab") > 0 && test_strcmp("a", "aa") < 0);
+    assert(test_strcmp("\xff", "a") > 0);
+    assert(test_strchr(text, 'a') == text && test_strrchr(text, 'a') == text + 4);
+    assert(test_strchr(text, 0) == text + 5 && test_strrchr(text, 0) == text + 5);
+    assert(!test_strchr(text, 'd') && !test_strrchr(text, 'd'));
+    assert(test_strstr(text, "aca") == text + 2 && !test_strstr(text, "abaca!"));
+    assert(test_strstr(text, "") == text);
+    assert(test__stricmp("ABAcA", text) == 0 && test__stricmp("Z", "a") > 0);
+    uint32_t version[71] = {284};
+    assert(test_RtlGetVersion(version) == 0 && version[1] == 10 && version[3] == 19041);
+    version[0] = 4;
+    assert(test_RtlGetVersion(version) != 0);
     assert(test_strlen("hello") == 5);
     assert(test_strncmp("a", "ab", 1) == 0);
     assert(test_strncmp("abc", "abd", 3) < 0);

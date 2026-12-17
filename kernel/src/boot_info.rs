@@ -32,7 +32,8 @@ pub struct BootInfo {
     pub edid_data: [u8; 128],
     /// 1 if EDID was successfully read by the bootloader, 0 otherwise.
     pub edid_valid: u8,
-    pub _padding2: [u8; 3],
+    /// Former padding. A tag, bus number and PCI devfn of the GOP owner.
+    pub gop_pci: [u8; 3],
     /// Full 64-bit framebuffer physical address for UEFI GOP.
     ///
     /// `framebuffer_addr` remains for the legacy BIOS layout and old low
@@ -54,6 +55,11 @@ pub struct E820Entry {
     pub acpi_extended: u32,
 }
 
+/// The UEFI loader preserves these two distinctions in acpi_extended.
+/// Older loaders leave zero, which cannot establish UMA ownership.
+pub const UEFI_RESERVED: u32 = 0x5545_0001;
+pub const UEFI_MMIO: u32 = 0x5545_0003;
+
 /// E820 memory type: usable RAM.
 pub const E820_TYPE_USABLE: u32 = 1;
 /// E820 memory type: reserved by firmware.
@@ -62,6 +68,12 @@ pub const E820_TYPE_RESERVED: u32 = 2;
 pub const E820_TYPE_ACPI_RECLAIMABLE: u32 = 3;
 
 impl BootInfo {
+    pub fn gop_owner(&self) -> Option<(u8, u8, u8)> {
+        let [tag, bus, devfn] = self.gop_pci;
+        (self.validate() && self.boot_mode == 1 && tag == 0xb7)
+            .then_some((bus, devfn >> 3, devfn & 7))
+    }
+
     /// Returns `true` if the magic field matches [`BOOT_INFO_MAGIC`].
     pub fn validate(&self) -> bool {
         self.magic == BOOT_INFO_MAGIC

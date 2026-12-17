@@ -156,3 +156,75 @@ teardown request or spin timeout is allowed. The guest check exercises
 recovery and responsiveness. The host test separately exercises 4,096
 requests, arrivals during draining, and a delayed page-table switch on
 64 simulated CPUs. Neither test measures the total memory reclaimed.
+
+## GIMP und Geekbench
+
+Nach einem aktuellen Image-Build startet der GIMP-Test mit einer leeren
+Linux-Basis. Er installiert GIMP beim ersten Aufruf, öffnet ein Testbild,
+zeichnet mit der Maus und vergleicht den Bildausschnitt nach Rückgängig
+pixelgenau. Der zweite Durchlauf startet dieselbe Platte offline. Für die
+Bildprüfung wird Pillow benötigt.
+
+```bash
+python3 tests/compat/gimp.py --output build/check-gimp
+```
+
+Für optionale Herstellerpakete erstellt das folgende Beispiel eine separate
+Verzeichnisstruktur. Das Skript verifiziert die SHA-256-Prüfsummen und
+überschreibt keine vorhandenen Installationen. Für die Windows-Pakete werden
+`7z` und `innoextract` benötigt. Die Pakete können einzeln ausgewählt werden.
+Die Verzeichnisstruktur kann mit `mkimage --sysroot` in ein eigenes, gestopptes
+Testimage integriert werden. Für alle drei Pakete eine ausreichend große
+Platte wählen, etwa 8 GiB. Keine Herstellerpakete in reguläre Images aufnehmen.
+
+```bash
+python3 scripts/stage-compat-apps.py --sysroot build/private-apps geekbench-linux geekbench-windows gimp-windows
+```
+
+Mit eingerichtetem LXE und installiertem Geekbench 7 prüft der Test zuerst
+die Systeminformationen. Der optionale CPU-Test prüft alle 16 Einzelkern-
+und 8 Mehrkernaufgaben. Standardmäßig sperrt QEMU das Internet. In diesem
+Fall erwartet der Test den fehlgeschlagenen Upload der Free Edition.
+`--upload` erlaubt ausdrücklich das Veröffentlichen von Messwerten und
+Systeminformationen im Geekbench Browser. Pro Upload ein neues
+Ausgabeverzeichnis wählen. Das serielle Protokoll kann einen privaten
+Link zur Zuordnung des Ergebnisses enthalten. Für die Weitergabe nur
+den öffentlichen Ergebnislink aus der Testzusammenfassung verwenden.
+
+Für den Vulkan-Test nach `lxe vulkan` einen eigenen Durchlauf mit `--gpu`
+starten. Der Test protokolliert die Geräteliste. Bei `llvmpipe` läuft der
+Vulkan-Test auf der CPU. CPU- und Vulkan-Test lassen sich einzeln starten,
+damit andere Testprozesse während der Messung ruhen können.
+
+```bash
+python3 tests/compat/geekbench.py --image build/private.img --output build/check-geekbench --cpu
+```
+
+Der Windows-Test in `run.py` baut zusätzlich zu den bisherigen Programmen
+zwei eigene DLLs mit TLS-Callbacks. Er prüft statische und dynamische Importe,
+die Reihenfolge der Initialisierung, TLS-Indizes und Ereignishandles.
+Der Dateitest prüft eine schreibgeschützte Abbildung nach dem Schließen
+beider Handles. Er prüft auch, dass Windows ungültige Offsets und
+Schreibzugriffe auf die Abbildung zurückweist.
+Ein angehaltener Windows-Thread prüft nach dem Fortsetzen seine lokale
+Speicherung und seine Kennung. Der Hauptthread prüft den Rückgabewert
+und den Aufruf des TLS-Callbacks beim Threadende.
+
+## Vulkan in LXE
+
+`tests/compat/lxe_vk_icd.sh` prüft den Vulkan-Loader, die Übersetzung
+von SPIR-V, Befehlsfolgen und Fehlerfälle auf dem Build-Rechner. Für den
+Gasttest das anyOS-Abbild auf Linux x86-64 mit Vulkan-Entwicklungsheadern
+bauen. Der Test benötigt zusätzlich `glslangValidator` und Zugriff auf
+den ausgewählten Renderknoten.
+
+```bash
+python3 tests/compat/linux_vulkan.py --anyos-compute --host-gpu amd --output build/lxe-grid
+python3 tests/compat/linux_vulkan.py --no-anyos-compute --image build/lxe-grid/guest.img --output build/lxe-vga
+```
+
+Der erste Lauf prüft `gpuinfo --grid`, zwei verschiedene Compute-Shader
+im [experimentellen anyOS-Treiber](../../docs/lxe/vulkan.md) und die
+normale Vulkan-Auswahl samt X11-Fenster. Der zweite Lauf erwartet bei
+expliziter Treiberwahl einen Fehler auf Standard-VGA. Beide Läufe
+vergleichen einzelne Rechenergebnisse. Sie liefern keine Benchmarkpunkte.

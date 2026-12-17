@@ -2,7 +2,7 @@
 //! argv[0] comes from the independently resolved executable path.
 use alloc::{string::String, vec::Vec};
 
-pub(super) fn split(args: &str) -> Vec<String> {
+pub(crate) fn split(args: &str) -> Vec<String> {
     let mut result = Vec::new();
     let mut chars = args.chars().peekable();
     while chars.peek().is_some() {

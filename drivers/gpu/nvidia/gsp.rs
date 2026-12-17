@@ -17,6 +17,7 @@ pub enum Error {
     Section,
     Version,
     Checksum,
+    Digest,
     Descriptor,
     Dma,
     Memory,

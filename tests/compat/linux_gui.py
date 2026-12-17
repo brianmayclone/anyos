@@ -67,14 +67,16 @@ class SharedGuest(Guest):
         from graphics.shared_gpu import scanout
         path = Path(command.split('"')[1])
         if not self.framebuffer:
-            self.wait(rb"Framebuffer mapped to compositor at [^\r\n]+phys=0x[0-9a-f]+", 45)
+            # Login already consumed the mapping message. scanout() reads
+            # the full boot log without advancing the command output cursor.
             self.framebuffer = scanout(self, self.ram)
         self.framebuffer().save(path)
         return b""
 
 
 @contextmanager
-def boot(args, disk, install=False):
+def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
+         boot_keys=("v",), fresh=False):
     log = args.output / ("install.log" if install else "verify.log")
     gpu = getattr(args, "host_gpu", None) if not install else None
     with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock:
@@ -96,8 +98,14 @@ def boot(args, disk, install=False):
                "-drive", f"if=none,id=os,format=raw,file={disk}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off",
-               "-netdev", "user,id=n0" + ("" if install else ",restrict=on"),
+               "-netdev", "user,id=n0" + ("" if install or online else ",restrict=on"),
                "-device", "virtio-net-pci,netdev=n0"]
+        if rdp_port is not None:
+            check(not install and not online and 1024 <= rdp_port <= 65535,
+                  "RDP test requires an isolated snapshot and an unprivileged port")
+            cmd[cmd.index("-netdev") + 1] += f",hostfwd=tcp:127.0.0.1:{rdp_port}-:3389"
+        if qmp:
+            cmd += ["-qmp", f"unix:{qmp},server=on,wait=off"]
         if not install:
             cmd.append("-snapshot")
         with subprocess.Popen(cmd) as proc:
@@ -113,11 +121,11 @@ def boot(args, disk, install=False):
                     with ram.open("rb") as backing:
                         guest.ram = backing
                         guest.framebuffer = None
-                        guest.login(True)
+                        guest.login(not fresh, boot_keys=boot_keys)
                         yield guest
                 else:
                     guest = Guest(proc, sock, log, False)
-                    guest.login(not install)
+                    guest.login(not (install or fresh), boot_keys=boot_keys)
                     yield guest
             finally:
                 proc.terminate()

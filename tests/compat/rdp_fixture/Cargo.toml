@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "rdptest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "rdptest"
+path = "main.rs"
+
+[dependencies]
+anyos_std = { path = "../../../libs/stdlib" }
+libconf_schema = { path = "../../../libs/libconf_schema" }
+
+[profile.release]
+panic = "abort"

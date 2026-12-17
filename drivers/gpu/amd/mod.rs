@@ -3,13 +3,16 @@
 //! See tests/graphics/amd.md for the queue contract and offline ISA tests.
 pub mod gfx11;
 use super::native::{Adapter, Engine, Resident};
-use alloc::{boxed::Box, sync::Arc};
+use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::{
     hint::spin_loop,
     ptr::{copy_nonoverlapping, write_bytes, write_volatile},
     sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
-use libgpu_abi::{Gemv, GPU_COMPUTE_GEMV_F32, GPU_COMPUTE_GEMV_Q8_0, MAX_COMPUTE_UPLOAD};
+use libgpu_abi::{
+    grid, Gemv, Grid, GPU_COMPUTE_GEMV_F32, GPU_COMPUTE_GEMV_Q8_0, GPU_COMPUTE_GRID,
+    MAX_COMPUTE_UPLOAD,
+};
 
 const DESCRIPTOR_SIZE: u64 = 64;
 const PACKET_INVALID: u32 = 1;
@@ -18,6 +21,7 @@ const HEADER: u32 = 2 | (1 << 8) | (2 << 9) | (2 << 11) | (1 << 16);
 // A single host-visible coherent allocation. The signal is a 64-byte
 // amd_signal_t without an event mailbox. Kernargs and vectors are disjoint.
 const ARGS: usize = 256;
+const GRID_CODE: usize = 512;
 const X: usize = 4096;
 const Y: usize = X + 131072 * 4;
 pub const WORKSPACE_SIZE: usize = Y + 262144 * 4;
@@ -49,10 +53,16 @@ fn interval(va: u64, size: usize, align: u64) -> bool {
 }
 
 impl Binding {
-    fn program(self) -> Option<&'static [u8]> {
+    fn programs(self) -> Option<(&'static [u8], &'static [u8])> {
         match self.gfx {
-            (10, 3, 6) => Some(include_bytes!("gemv.gfx1036")),
-            (11, 0, 0) => Some(include_bytes!("gemv.gfx1100")),
+            (10, 3, 6) => Some((
+                include_bytes!("gemv.gfx1036"),
+                include_bytes!("grid.gfx1036"),
+            )),
+            (11, 0, 0) => Some((
+                include_bytes!("gemv.gfx1100"),
+                include_bytes!("grid.gfx1100"),
+            )),
             _ => None,
         }
     }
@@ -127,6 +137,7 @@ struct Queue {
     b: Binding,
     program: Box<dyn Allocation>,
     program_size: usize,
+    grid_offset: u64,
     busy: AtomicBool,
     lost: AtomicBool,
     // Keep the queue alive until all allocations have been released.
@@ -148,8 +159,18 @@ impl Engine for Device {
         if self.0.lost.load(Ordering::Acquire) {
             0
         } else {
-            GPU_COMPUTE_GEMV_F32 | GPU_COMPUTE_GEMV_Q8_0
+            GPU_COMPUTE_GEMV_F32 | GPU_COMPUTE_GEMV_Q8_0 | GPU_COMPUTE_GRID
         }
+    }
+
+    fn grid(&mut self, job: Grid<'_>, data: &mut [u8]) -> bool {
+        let queue = &self.0;
+        if data.len() != job.bytes() || queue.busy.swap(true, Ordering::Acquire) {
+            return false;
+        }
+        let ok = !queue.lost.load(Ordering::Acquire) && queue.run_grid(job, data);
+        queue.busy.store(false, Ordering::Release);
+        ok
     }
 
     fn upload(&mut self, data: &[u8]) -> Option<Box<dyn Resident>> {
@@ -198,7 +219,6 @@ impl Queue {
     }
 
     fn run(&self, job: Gemv, weights: u64, x: &[u8], y: &mut [u8]) -> bool {
-        let b = self.b;
         if self.lease.faulted() {
             return self.fail();
         }
@@ -208,18 +228,64 @@ impl Queue {
             } else {
                 0
             };
+        // SAFETY: Matrix::gemv checked the length and acquired the queue.
+        unsafe {
+            copy_nonoverlapping(x.as_ptr(), (self.b.workspace + X) as *mut u8, x.len());
+        }
+        self.dispatch(kernel, weights, job.shape(), y)
+    }
+
+    fn run_grid(&self, job: Grid<'_>, data: &mut [u8]) -> bool {
+        if self.lease.faulted() {
+            return self.fail();
+        }
+        let mut code = [0u32; grid::MAX_WORDS];
+        let instructions = &job.words()[3..];
+        code[0] = job.output();
+        code[1] = (instructions.len() / 2) as u32;
+        code[2..2 + instructions.len()].copy_from_slice(instructions);
+        const {
+            assert!(GRID_CODE + grid::MAX_WORDS * 4 <= X);
+        }
+        // SAFETY: the exclusively held workspace is coherent and the code
+        // is data for the driver-owned evaluator, never executable memory.
+        unsafe {
+            copy_nonoverlapping(
+                code.as_ptr(),
+                (self.b.workspace + GRID_CODE) as *mut u32,
+                code.len(),
+            );
+        }
+        let kernel = self.program.va() + self.grid_offset;
+        data.chunks_mut(Y - X).enumerate().all(|(index, chunk)| {
+            let first = index * ((Y - X) / 4);
+            let shape = (((chunk.len() / 4) as u64) << 32) | first as u64;
+            // SAFETY: the previous packet completed before workspace reuse.
+            unsafe {
+                copy_nonoverlapping(
+                    chunk.as_ptr(),
+                    (self.b.workspace + X) as *mut u8,
+                    chunk.len(),
+                );
+            }
+            self.dispatch(kernel, self.b.workspace_va + GRID_CODE as u64, shape, chunk)
+        })
+    }
+
+    fn dispatch(&self, kernel: u64, source: u64, shape: u64, y: &mut [u8]) -> bool {
+        let b = self.b;
         let args = [
-            weights,
+            source,
             b.workspace_va + X as u64,
             b.workspace_va + Y as u64,
-            job.shape(),
+            shape,
         ];
         // First word (header and setup) is published last. The remaining
         // fields follow hsa_kernel_dispatch_packet_t, little endian.
         let payload = [
             32 | (1u32 << 16),
             1,
-            (job.rows as u32).next_multiple_of(32),
+            ((shape >> 32) as u32).next_multiple_of(32),
             1,
             1,
             0,
@@ -251,7 +317,6 @@ impl Queue {
         // required before this workspace or completion signal can be reused.
         unsafe {
             copy_nonoverlapping(args.as_ptr(), (b.workspace + ARGS) as *mut u64, 4);
-            copy_nonoverlapping(x.as_ptr(), (b.workspace + X) as *mut u8, x.len());
             write_bytes((b.workspace + Y) as *mut u8, 0, y.len());
             done.store(1, Ordering::Release);
             producer.store(ticket.wrapping_add(1), Ordering::Release);
@@ -286,15 +351,21 @@ impl Queue {
     }
 }
 
-/// Validate both projections with exact binary32 values before publishing
+/// Validate grid dispatch and both projections before publishing
 /// compute capabilities. The kernel does no floating-point work.
 pub(super) fn verified(adapter: Adapter, lease: Box<dyn AqlLease>) -> Option<Box<dyn Engine>> {
     let b = lease.binding();
     if adapter != b.adapter || !b.valid() || lease.faulted() {
         return None;
     }
-    let code = b.program()?;
-    let program = lease.upload(code, Access::Program)?;
+    let (gemv, grid) = b.programs()?;
+    let offset = gemv.len().next_multiple_of(256);
+    let mut code = Vec::new();
+    code.try_reserve_exact(offset + grid.len()).ok()?;
+    code.extend_from_slice(gemv);
+    code.resize(offset, 0);
+    code.extend_from_slice(grid);
+    let program = lease.upload(&code, Access::Program)?;
     if !b.distinct(program.va(), code.len(), 256) {
         return None;
     }
@@ -308,6 +379,7 @@ pub(super) fn verified(adapter: Adapter, lease: Box<dyn AqlLease>) -> Option<Box
         b,
         program,
         program_size: code.len(),
+        grid_offset: offset as u64,
         lease,
         busy: AtomicBool::new(false),
         lost: AtomicBool::new(false),
@@ -337,6 +409,9 @@ pub(super) fn verified(adapter: Adapter, lease: Box<dyn AqlLease>) -> Option<Box
         if !matrix.gemv(job, &x[..cols * 4], &mut y) || y[..4] != two || y[4..] != minus_one {
             return None;
         }
+    }
+    if !grid::probe(|job, data| device.grid(job, data)) {
+        return None;
     }
     Some(Box::new(device))
 }

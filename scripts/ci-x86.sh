@@ -11,7 +11,9 @@ fi
 mkdir -p build/ci-tests dist
 for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update}.rs \
             tests/compat/{virpipe,x11_protocol,linux_glx_transform}.rs \
-            system/utilities/taskmanager/tests/metrics.rs bin/avm/src/profile.rs libs/libgpu_abi/src/lib.rs; do
+            tests/intel_vtd.rs tests/graphics/{gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
+            system/utilities/taskmanager/tests/metrics.rs bin/avm/src/profile.rs kernel/src/fs/exfat/overwrite.rs \
+            libs/libgpu_abi/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
     rustc --edition 2021 -Awarnings --test -O "$file" -o "$binary"
     "$binary"

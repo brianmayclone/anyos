@@ -1,4 +1,4 @@
-# Matrix projections on x86-64 anyOS
+# Compute on x86-64 anyOS
 
 ## Device selection
 
@@ -11,8 +11,44 @@ working 3D context alone gives no information about compute support.
 | 1 | Native FP32 matrix-vector product |
 | 2 | Native GGUF Q8_0 matrix-vector product |
 | 4 | Isolated fragment program submission |
+| 16 | Verified integer grid dispatch |
 
-A native backend must implement process-owned buffer creation, upload,
+## Integer grid dispatch
+
+`libgpu::compute::grid_available()` checks the flag with value 16. The native call
+`gpu_compute_grid(code, groups_x, data)` invokes syscall 520 with operation
+16, a program address, its length in words, a buffer address and
+`groups_x << 32 | buffer_bytes`. The [LXE Vulkan driver](../../docs/lxe/vulkan.md)
+uses private syscall `0x41594750` for operations 0 (query the grid flag),
+8 (read the versioned adapter descriptor) and 16 (submit). The
+`INFO_VIRTUAL` flag distinguishes virtual adapters from physical ones.
+The PCI identity belongs to the device the anyOS driver actually sees. The kernel copies and validates the program and snapshots the
+active prefix of the writable buffer before taking the GPU lock. It copies
+results back only after completion.
+
+[Grid v1](../../libs/libgpu_abi/src/grid.rs) has a three-word header with
+magic `AGD1`, local width and output register index. The first two registers
+hold the global index and input word. Each subsequent pair defines one
+immutable register. A zero opcode loads the literal from the second word.
+Otherwise the first word contains the opcode and two previous register
+indices in the low three bytes. The second word must be zero. Shifts use
+the low five bits of the count. Programs have at most 16 registers and
+operate on at most 16 MiB. No device addresses cross the user ABI.
+
+The [VirGL driver](../../kernel/src/drivers/gpu/virtio_gpu/grid.rs) checks
+the compute limits in capset 2 and keeps one isolated context per device.
+The cache key includes the address space, instruction stream and active
+buffer length. Push and specialization values are uploaded as TGSI
+constants. Changing a value reuses the same shader. Dispatch uses a
+shader storage buffer, a memory barrier and synchronous DMA readback.
+The driver evicts on mismatch, failure and owner exit. The [AMD driver](amd.md) submits the program as data to a trusted
+GPU kernel on a provisioned AQL queue. Both backends verify a 64-word
+result before exposing the capability. `gpuinfo --grid` tests 524,352 words
+plus an untouched guard word. This exceeds the 2 MiB VirGL staging area.
+
+## Matrix projections
+
+A native matrix backend must implement process-owned buffer creation, upload,
 destruction and `GpuDriver::compute_gemv` before advertising the corresponding
 flag. The library uses byte-wide shader buffers and a checked `libgpu_abi::Gemv`
 descriptor. The AMD and NVIDIA framebuffer drivers report zero compute flags until a

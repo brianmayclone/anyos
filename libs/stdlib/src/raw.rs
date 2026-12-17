@@ -170,6 +170,7 @@ pub(crate) const SYS_DISPLAY_POLL_EVENT: u32 = 704;
 pub(crate) const SYS_REGISTER_DISPLAY_OWNER: u32 = 705;
 pub(crate) const SYS_DISPLAY_GET_ROTATION: u32 = 706;
 pub(crate) const SYS_DISPLAY_MODES: u32 = 707;
+pub(crate) const SYS_DESKTOP_SESSION: u32 = 708;
 
 // Screen capture
 pub(crate) const SYS_CAPTURE_SCREEN: u32 = 161;
@@ -212,6 +213,7 @@ pub(crate) const SYS_KBD_LIST_LAYOUTS: u32 = 202;
 
 // Random number generation
 pub(crate) const SYS_RANDOM: u32 = 210;
+pub(crate) const SYS_RANDOM_STRONG: u32 = 211;
 
 // Capabilities query
 pub(crate) const SYS_GET_CAPABILITIES: u32 = 220;

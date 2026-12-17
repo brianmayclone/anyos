@@ -118,10 +118,11 @@ class Guest:
         # first presentation for older images or interleaved COM1 messages.
         self.wait(rb"login: ui ready|first_present tid=[\s\S]{0,256}?\d+ win=\d+ size=1024x768", timeout)
 
-    def login(self, reboot):
+    def login(self, reboot, *, boot_keys=("v",)):
         self.wait(rb"\[UEFI\] Framebuffer:")
         time.sleep(1)
-        self.key("v")
+        for key in boot_keys:
+            self.key(key)
         self.wait_login_ready()
         time.sleep(.6)
         if not reboot:
@@ -170,6 +171,8 @@ class Guest:
         marker = re.search(rb"WXE_OK pid=(\d+)", out)
         status = re.search(rb"wxe run: process (\d+) exited with 37", out)
         check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
+        dll = self.command("wxe run /system/bin/tls.exe")
+        check(re.search(rb"wxe run: process \d+ exited with 43", dll), "DLL/TLS/event test failed")
         return int(marker[1])
 
     def screenshot(self, name):

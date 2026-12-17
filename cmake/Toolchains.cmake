@@ -64,6 +64,34 @@ add_custom_command(
 )
 set(C_TOOLCHAIN_DEPS "${LXE_USER_ELF}")
 
+# Build the opt-in Linux ICD with the host's Linux libc and Vulkan headers.
+# Keep its manifest outside the loader's default scan directories.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  find_path(LXE_VULKAN_INCLUDE_DIR NAMES vulkan/vk_icd.h HINTS "$ENV{VULKAN_SDK}/include")
+  if(LXE_VULKAN_INCLUDE_DIR)
+    set(LXE_ICD_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/vulkan")
+    set(LXE_ICD_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/local/lib")
+    set(LXE_ICD_FILES "${LXE_ICD_DIR}/libanyos_vk.so" "${LXE_ICD_DIR}/anyos.json")
+    add_custom_command(
+      OUTPUT ${LXE_ICD_FILES}
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_ICD_DIR}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -fPIC -shared
+        -fvisibility=hidden -Wl,-Bsymbolic -Wl,-z,defs -Wl,-s "-I${LXE_VULKAN_INCLUDE_DIR}"
+        "${LXE_ICD_SRC}/icd.c" "${LXE_ICD_SRC}/compute.c" -o "${LXE_ICD_DIR}/libanyos_vk.so"
+      COMMAND ${CMAKE_COMMAND} -E copy "${LXE_ICD_SRC}/anyos.json" "${LXE_ICD_DIR}/anyos.json"
+      DEPENDS "${LXE_ICD_SRC}/icd.c" "${LXE_ICD_SRC}/compute.c" "${LXE_ICD_SRC}/compute.h"
+        "${LXE_ICD_SRC}/anyos.json" "${LXE_VULKAN_INCLUDE_DIR}/vulkan/vk_icd.h"
+        "${LXE_VULKAN_INCLUDE_DIR}/vulkan/vulkan_core.h"
+      COMMENT "Building experimental LXE Vulkan compute ICD"
+      VERBATIM
+    )
+    add_custom_target(lxe-vulkan-icd DEPENDS ${LXE_ICD_FILES})
+    list(APPEND C_TOOLCHAIN_DEPS ${LXE_ICD_FILES})
+  else()
+    message(STATUS "LXE Vulkan compute ICD disabled (missing Vulkan development headers)")
+  endif()
+endif()
+
 set(LIBC64_DIR "${CMAKE_SOURCE_DIR}/libs/libc64")
 set(LIBC64_A "${LIBC64_DIR}/libc64.a")
 set(LIBC64_CRT0 "${LIBC64_DIR}/obj/crt0.o")

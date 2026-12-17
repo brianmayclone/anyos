@@ -3,7 +3,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use libdb_client::Database;
 
-use crate::{schema, ConfState, ConfValue, NodeKind, RegistryEntry, Scope};
+use crate::{identity, schema, ConfState, ConfValue, NodeKind, RegistryEntry, Scope};
 
 const MAX_PENDING_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_REQUEST_LINE_BYTES: usize = 192 * 1024;
@@ -63,7 +63,7 @@ fn handle_single_request(db: &Database, state: &mut ConfState, line: &str) {
     } else {
         ("", rest.trim())
     };
-    if cmd.is_empty() {
+    if cmd.is_empty() || !identity::valid_reply_name(tid, reply_pipe_name) {
         return;
     }
     dispatch(db, state, tid, reply_pipe_name, cmd);
@@ -115,7 +115,14 @@ fn dispatch(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &st
 }
 
 fn cmd_hello(state: &mut ConfState, tid: u32, reply_pipe_name: &str, rest: &str) {
-    let uid = uid_for_tid(tid).unwrap_or(0);
+    let pipe = reply_pipe(reply_pipe_name, tid);
+    if pipe == 0 || pipe == u32::MAX {
+        return;
+    }
+    let Some(uid) = uid_for_tid(tid) else {
+        send_line(reply_pipe_name, tid, "ERR forbidden");
+        return;
+    };
     let mut name = rest.trim();
     if name.is_empty() {
         name = if uid == 0 { "service" } else { "app" };
@@ -124,10 +131,11 @@ fn cmd_hello(state: &mut ConfState, tid: u32, reply_pipe_name: &str, rest: &str)
         send_line(reply_pipe_name, tid, "ERR invalid_client_name");
         return;
     }
-    state.set_client(tid, reply_pipe_name, uid, name);
     let mut resp = String::from("OK hello ");
     push_u32(&mut resp, uid as u32);
-    send_line(reply_pipe_name, tid, &resp);
+    if send_line(reply_pipe_name, tid, &resp) {
+        state.set_client(tid, reply_pipe_name, pipe, uid, name);
+    }
 }
 
 fn cmd_mkdir(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &str, rest: &str) {
@@ -270,7 +278,9 @@ fn cmd_register(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name:
         return;
     };
 
-    let actor_uid = uid_for_tid(tid).unwrap_or(0);
+    let Some(actor_uid) = registered_uid(state, tid, reply_pipe_name) else {
+        return;
+    };
     let actor_name = String::from(state.client_name(tid, reply_pipe_name));
     let owner_uid = owner_uid_for_scope(scope, actor_uid, requested_owner_uid);
     if !can_write(scope, actor_uid, owner_uid) {
@@ -1049,7 +1059,7 @@ fn cmd_list_children(state: &ConfState, tid: u32, reply_pipe_name: &str, rest: &
     }
 }
 
-fn cmd_audit(db: &Database, _state: &ConfState, tid: u32, reply_pipe_name: &str, rest: &str) {
+fn cmd_audit(db: &Database, state: &ConfState, tid: u32, reply_pipe_name: &str, rest: &str) {
     let mut parts = rest.split_whitespace();
     let Some(scope_token) = parts.next() else {
         send_line(reply_pipe_name, tid, "ERR invalid_audit");
@@ -1072,7 +1082,9 @@ fn cmd_audit(db: &Database, _state: &ConfState, tid: u32, reply_pipe_name: &str,
         send_line(reply_pipe_name, tid, "ERR invalid_scope");
         return;
     };
-    let actor_uid = uid_for_tid(tid).unwrap_or(0);
+    let Some(actor_uid) = registered_uid(state, tid, reply_pipe_name) else {
+        return;
+    };
     let owner_uid = owner_uid_for_scope(scope, actor_uid, requested_owner_uid);
     if !can_read(scope, actor_uid, owner_uid) {
         send_line(reply_pipe_name, tid, "ERR forbidden");
@@ -1134,7 +1146,7 @@ fn parse_scope_and_path(
         send_line(reply_pipe_name, tid, "ERR invalid_path");
         return None;
     }
-    let actor_uid = uid_for_tid(tid).unwrap_or(0);
+    let actor_uid = registered_uid(state, tid, reply_pipe_name)?;
     let actor_name = String::from(state.client_name(tid, reply_pipe_name));
     let owner_uid = owner_uid_for_scope(scope, actor_uid, requested_owner_uid);
     if !can_read(scope, actor_uid, owner_uid) {
@@ -1510,7 +1522,9 @@ fn parse_scope_spec(raw: &str) -> Option<(Scope, Option<u16>)> {
                 .strip_prefix("user@")
                 .or_else(|| raw.strip_prefix("USER@"))
             {
-                return parse_u32(uid_raw).map(|uid| (Scope::User, Some(uid as u16)));
+                return u16::try_from(parse_u32(uid_raw)?)
+                    .ok()
+                    .map(|uid| (Scope::User, Some(uid)));
             }
             None
         }
@@ -1719,25 +1733,27 @@ fn hex_nibble(b: u8) -> Option<u8> {
 }
 
 fn uid_for_tid(tid: u32) -> Option<u16> {
-    const ENTRY_SIZE: usize = 80;
-    const MAX_THREADS: usize = 256;
-
-    let mut buf = [0u8; ENTRY_SIZE * MAX_THREADS];
+    let mut buf = [0u8; identity::THREAD_ENTRY_SIZE * identity::MAX_THREADS];
     let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX {
-        return None;
-    }
+    identity::live_uid(&buf, count, tid)
+}
 
-    for i in 0..count as usize {
-        let off = i * ENTRY_SIZE;
-        if off + ENTRY_SIZE > buf.len() {
-            break;
-        }
-        let entry_tid = u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]);
-        if entry_tid == tid {
-            return Some(u16::from_le_bytes([buf[off + 56], buf[off + 57]]));
+fn registered_uid(state: &ConfState, tid: u32, name: &str) -> Option<u16> {
+    let client = state
+        .clients
+        .iter()
+        .find(|c| c.tid == tid && c.reply_pipe_name == name);
+    if let Some(client) = client {
+        if identity::matches_registration(
+            client.uid,
+            client.reply_pipe_id,
+            uid_for_tid(tid),
+            reply_pipe(name, tid),
+        ) {
+            return Some(client.uid);
         }
     }
+    send_line(name, tid, "ERR forbidden");
     None
 }
 
@@ -1767,15 +1783,16 @@ fn is_valid_logical_path(path: &str) -> bool {
     })
 }
 
-fn send_line(reply_pipe_name: &str, tid: u32, line: &str) -> bool {
-    let resolved_reply_name;
-    let reply_pipe_name = if reply_pipe_name.is_empty() {
-        resolved_reply_name = format!("confd-{}", tid);
-        resolved_reply_name.as_str()
+fn reply_pipe(name: &str, tid: u32) -> u32 {
+    if name.is_empty() {
+        anyos_std::ipc::pipe_open(&format!("confd-{}", tid))
     } else {
-        reply_pipe_name
-    };
-    let reply_pipe = anyos_std::ipc::pipe_open(reply_pipe_name);
+        anyos_std::ipc::pipe_open(name)
+    }
+}
+
+fn send_line(reply_pipe_name: &str, tid: u32, line: &str) -> bool {
+    let reply_pipe = reply_pipe(reply_pipe_name, tid);
     if reply_pipe == 0 || reply_pipe == u32::MAX {
         return false;
     }

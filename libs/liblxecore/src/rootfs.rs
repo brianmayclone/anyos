@@ -298,12 +298,18 @@ fn ensure_linux_network_files(rootfs: &str) {
         b"127.0.0.1\tlocalhost localhost.localdomain\n::1\tlocalhost ip6-localhost ip6-loopback\n",
         0o644,
     );
-    ensure_rootfs_file(
-        rootfs,
-        "/etc/resolv.conf",
-        b"nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2\n",
-        0o644,
-    );
+    // Seed new roots from the active anyOS interface, including DHCP on
+    // physical machines. Preserve an existing resolver configuration.
+    let mut nic = [0; 24];
+    let resolver = if anyos_std::net::get_config(&mut nic) == 0 && nic[12..16] != [0; 4] {
+        alloc::format!(
+            "nameserver {}.{}.{}.{}\noptions timeout:2 attempts:2\n",
+            nic[12], nic[13], nic[14], nic[15]
+        )
+    } else {
+        String::from("nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2\n")
+    };
+    ensure_rootfs_file(rootfs, "/etc/resolv.conf", resolver.as_bytes(), 0o644);
     ensure_rootfs_file(rootfs, "/etc/host.conf", b"multi on\n", 0o644);
     ensure_rootfs_file(rootfs, "/etc/hostname", b"anyos\n", 0o644);
     ensure_rootfs_file(
@@ -731,6 +737,19 @@ pub(crate) fn repair_rootfs_runtime(rootfs: &str) {
 /// archive bootstrap does not run update-alternatives. Keep explicit choices
 /// and existing alternatives intact, including symlinks.
 pub(crate) fn repair_tool_links(rootfs: &str) {
+    // Debian normally registers BLAS and LAPACK via update-alternatives.
+    // GEGL loads the SONAMEs from the multiarch directory.
+    let lib = linux_path_in_rootfs(rootfs, "/usr/lib/x86_64-linux-gnu");
+    for name in ["blas", "lapack"] {
+        let soname = alloc::format!("lib{}.so.3", name);
+        let target = alloc::format!("{}/{}", name, soname);
+        let alias = join_path_component(&lib, &soname);
+        if !path_exists_no_follow(&alias)
+            && path_exists_no_follow(&join_path_component(&lib, &target))
+        {
+            let _ = fs::symlink(&target, &alias);
+        }
+    }
     let dir = linux_path_in_rootfs(rootfs, "/usr/bin");
     for (name, target) in [("cc", "gcc"), ("c++", "g++"), ("awk", "mawk"), ("awk", "gawk")] {
         let alias = join_path_component(&dir, name);

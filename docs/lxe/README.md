@@ -44,6 +44,9 @@ no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.m
 - [CLI and Linux Base](cli.md)
   describes `/System/bin/lxe`, Linux base initialization, Debian package installation,
   configuration keys and the download/extract pipeline.
+- [Vulkan on LXE](vulkan.md)
+  covers device discovery, Mesa software rendering, X11 presentation and
+  the compute and readback test.
 - [Debugging](debugging.md)
   describes the current diagnostics for missing syscalls, loader failures,
   package downloads, gzip/tar extraction and Linux process crashes.

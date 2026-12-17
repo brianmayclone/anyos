@@ -9,6 +9,9 @@ IMPORT int WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
 IMPORT int ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
 IMPORT HANDLE CreateFileA(const char *, DWORD, DWORD, void *, DWORD, DWORD,
                           HANDLE);
+IMPORT HANDLE CreateFileMappingA(HANDLE, void *, DWORD, DWORD, DWORD, const char *);
+IMPORT const char *MapViewOfFile(HANDLE, DWORD, DWORD, DWORD, unsigned long long);
+IMPORT int UnmapViewOfFile(const void *);
 IMPORT int CloseHandle(HANDLE);
 IMPORT DWORD GetCurrentProcessId(void);
 IMPORT DWORD GetCurrentThreadId(void);
@@ -50,8 +53,23 @@ void mainCRTStartup(void) {
   for (DWORD i = 0; i < count; ++i)
     if (buf[i] != data[i])
       ExitProcess(18);
+  // The file position is at EOF. The section starts at byte zero, and
+  // the view must survive closing both the file and section handles.
+  HANDLE section = CreateFileMappingA(file, 0, 2, 0, 0, 0);
+  if (!section || MapViewOfFile(section, 2, 0, 0, 0)
+      || MapViewOfFile(section, 4, 0, 1, 0)
+      || MapViewOfFile(section, 4, 0, 0, sizeof(data) + 1))
+    ExitProcess(21);
   if (!CloseHandle(file) || !HeapFree(heap, 0, buf))
     ExitProcess(19);
+  const char *view = MapViewOfFile(section, 4, 0, 0, 0);
+  if (!view || ((unsigned long long)view & 65535) || !CloseHandle(section))
+    ExitProcess(22);
+  for (DWORD i = 0; i < sizeof(data); ++i)
+    if (view[i] != data[i])
+      ExitProcess(23);
+  if (UnmapViewOfFile(view + 1) || !UnmapViewOfFile(view) || UnmapViewOfFile(view))
+    ExitProcess(24);
 
   char message[] = "WXE_OK pid=0000000000\r\n";
   for (int i = sizeof(message) - 4; pid; --i, pid /= 10)

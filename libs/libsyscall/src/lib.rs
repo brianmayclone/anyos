@@ -79,6 +79,7 @@ pub const SYS_GPU_QUERY_TYPE: u32 = 517;
 pub const SYS_GPU_3D_RESOURCE_CREATE: u32 = 518;
 pub const SYS_GPU_3D_RESOURCE_DESTROY: u32 = 519;
 pub use libgpu_abi::*;
+pub mod encoder;
 
 // AVM (anyOS Virtual Machine), KVM-style ioctl ABI.
 pub const SYS_AVM_IOCTL: u32 = 630;
@@ -974,6 +975,16 @@ macro_rules! serial_println {
 pub fn gpu_compute_caps() -> u32 {
     let caps = syscall1(SYS_GPU_COMPUTE, GPU_COMPUTE_QUERY as u64) as u32;
     if caps == u32::MAX { 0 } else { caps }
+}
+
+/// Run a checked, element-wise integer program on the active compute device.
+pub fn gpu_compute_grid(code: &[u32], groups: u32, data: &mut [u32]) -> bool {
+    let size = core::mem::size_of_val(data);
+    if size > u32::MAX as usize || Grid::parse(code, groups, size).is_none() {
+        return false;
+    }
+    syscall5(SYS_GPU_COMPUTE, GPU_COMPUTE_GRID as u64, code.as_ptr() as u64,
+        code.len() as u64, data.as_mut_ptr() as u64, (groups as u64) << 32 | size as u64) == 0
 }
 
 /// Submit a fragment-compute pass to the current process's isolated context.

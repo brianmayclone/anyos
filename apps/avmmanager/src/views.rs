@@ -692,6 +692,8 @@ pub struct Console {
     pub screen: ui::Canvas,
     pub key_menu: ui::View,
     pub power_menu: ui::View,
+    pub eject_menu: ui::View,
+    pub ejectable: Option<usize>,
     pub close_after_stop: bool,
     pub viewing: bool,
     pub prefer_screen: bool,
@@ -724,6 +726,11 @@ impl Console {
             }
         });
         power_menu.set_context_menu(&menu);
+        let eject_menu = ui::View::new();
+        attach(&p, &eject_menu, CONSOLE_W as i32 - 330, 0, 1, 1);
+        let menu = ui::ContextMenu::new(t("Eject ISO and start from disk"));
+        menu.on_item_click(|_| app().eject_and_start());
+        eject_menu.set_context_menu(&menu);
         use crate::viewport::{HEIGHT, WIDTH};
         let backdrop = ui::View::new();
         backdrop.set_color(0xff000000);
@@ -750,6 +757,8 @@ impl Console {
             screen,
             key_menu,
             power_menu,
+            eject_menu,
+            ejectable: None,
             close_after_stop: false,
             viewing: false,
             prefer_screen: false,

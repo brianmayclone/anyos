@@ -6,7 +6,7 @@ mod sparse;
 use atapi::Atapi;
 use sparse::Backing;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(test, not(target_os = "linux")))]
 use crate::errors::AsldError;
 
 use super::{exit_reason, VmExitInfo};
@@ -126,12 +126,17 @@ impl IdeController {
         Ok(controller)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(test, not(target_os = "linux")))]
     pub fn open_vm_disks(primary: &str, secondary: &str, iso: &str) -> Result<Self, AsldError> {
-        if (!primary.is_empty() && (primary == secondary || primary == iso))
-            || (!secondary.is_empty() && secondary == iso)
-        {
-            return Err(AsldError::InvalidState("a disk can only be attached once"));
+        let paths = [primary, secondary, iso];
+        for (i, path) in paths.iter().enumerate() {
+            if !path.is_empty()
+                && paths[..i]
+                    .iter()
+                    .any(|other| path.eq_ignore_ascii_case(other))
+            {
+                return Err(AsldError::InvalidState("a disk can only be attached once"));
+            }
         }
         let mut controller = Self::disabled();
         let result = (|| {
@@ -143,10 +148,10 @@ impl IdeController {
                 controller.slave_storage = open_file_disk(secondary, true)?;
             }
             if !iso.is_empty() {
-                let media = if iso == "/dev/sdb" {
-                    open_optical_block()?
-                } else {
-                    open_file_disk(iso, false)?
+                let media = match iso {
+                    #[cfg(not(target_os = "linux"))]
+                    "/dev/sdb" => open_optical_block()?,
+                    _ => open_file_disk(iso, false)?,
                 };
                 controller.cd = Atapi::new(media);
                 if controller.cd.media.sectors() % 4 != 0 {
@@ -216,15 +221,7 @@ impl Backing for ImageFile {
         write_disk_file(self.0, offset, data)
     }
     fn flush(&mut self) -> bool {
-        #[cfg(not(target_os = "linux"))]
-        {
-            anyos_std::fs::fsync(self.0 as i32)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            // Host builds cannot access an anyOS file descriptor.
-            false
-        }
+        anyos_std::fs::fsync(self.0 as i32)
     }
 }
 
@@ -260,26 +257,63 @@ fn open_optical_block() -> Result<IdeStorage, AsldError> {
     ))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(test, not(target_os = "linux")))]
 fn open_file_disk(path: &str, writable: bool) -> Result<IdeStorage, AsldError> {
     use anyos_std::fs;
     let error = AsldError::InvalidState("invalid disk image");
     let mut stat = [0; 7];
     if path.len() > 255
         || !path.starts_with('/')
+        || path.as_bytes().contains(&0)
         || path.starts_with("/dev/")
-        || fs::stat(path, &mut stat) != 0
-        || stat[0] != 0
+        || path
+            .split('/')
+            .skip(1)
+            .any(|p| matches!(p, "" | "." | ".."))
     {
         return Err(error);
     }
-    let fd = fs::open(path, if writable { fs::O_WRITE } else { 0 });
-    if fd == 0 || fd == u32::MAX {
+    let result = if writable {
+        fs::lstat(path, &mut stat)
+    } else {
+        fs::stat(path, &mut stat)
+    };
+    if result != 0 || stat[0] != 0 || (writable && stat[2] & 1 != 0) {
         return Err(error);
     }
+    // Two independent extent tables must never publish mappings to the
+    // same physical image. The lock lives until the final descriptor closes.
+    let fd = fs::open(
+        path,
+        if writable {
+            fs::O_WRITE | fs::O_EXLOCK
+        } else {
+            0
+        },
+    );
+    if fd == u32::MAX {
+        return Err(if writable {
+            AsldError::InvalidState("disk is in use or not writable")
+        } else {
+            error
+        });
+    }
     let result = (|| {
+        let mut info = [0; 4];
+        if fs::fstat(fd, &mut info) != 0 || info[0] != 0 {
+            return None;
+        }
         let size = usize::try_from(fs::lseek64(fd, 0, fs::SEEK_END)?).ok()?;
-        let sparse = if path.ends_with(".avmdisk") {
+        // A renamed sparse image must never expose its extent table as
+        // writable guest sectors. Also handle the GUI's uppercase suffix.
+        let sparse_name = path
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("avmdisk"));
+        let mut signature = [0; 8];
+        if writable && !sparse_name && !read_disk_file(fd, 0, &mut signature) {
+            return None;
+        }
+        let sparse = if sparse_name || &signature == sparse::MAGIC {
             Some(sparse::Sparse::open(&mut ImageFile(fd), size)?)
         } else {
             None
@@ -302,20 +336,18 @@ fn open_file_disk(path: &str, writable: bool) -> Result<IdeStorage, AsldError> {
 }
 
 impl IdeController {
-    #[cfg(not(target_os = "linux"))]
     pub(super) fn close(&self) {
         for storage in [&self.storage, &self.slave_storage, &self.cd.media] {
             if let IdeStorage::File { fd, .. } = storage {
                 if !storage.flush() {
                     crate::log::error("ide", "failed to flush disk image before close");
                 }
-                let _ = anyos_std::fs::close(*fd);
+                if anyos_std::fs::close(*fd) != 0 {
+                    crate::log::error("ide", "failed to close disk image");
+                }
             }
         }
     }
-
-    #[cfg(target_os = "linux")]
-    pub(super) fn close(&self) {}
 
     pub(super) fn pending_irqs(&self) -> [Option<u8>; 2] {
         [
@@ -872,7 +904,6 @@ fn read_storage(storage: &mut IdeStorage, offset: usize, end: usize, data: &mut 
     }
 }
 
-#[cfg(not(target_os = "linux"))]
 fn read_disk_file(fd: u32, offset: usize, data: &mut [u8]) -> bool {
     use anyos_std::fs;
     if fs::lseek64(fd, offset as i64, fs::SEEK_SET) != Some(offset as u64) {
@@ -889,12 +920,6 @@ fn read_disk_file(fd: u32, offset: usize, data: &mut [u8]) -> bool {
     true
 }
 
-#[cfg(target_os = "linux")]
-fn read_disk_file(_fd: u32, _offset: usize, _data: &mut [u8]) -> bool {
-    false
-}
-
-#[cfg(not(target_os = "linux"))]
 fn write_disk_file(fd: u32, offset: usize, data: &[u8]) -> bool {
     use anyos_std::fs;
     if fs::lseek64(fd, offset as i64, fs::SEEK_SET) != Some(offset as u64) {
@@ -909,11 +934,6 @@ fn write_disk_file(fd: u32, offset: usize, data: &[u8]) -> bool {
         done += n;
     }
     true
-}
-
-#[cfg(target_os = "linux")]
-fn write_disk_file(_fd: u32, _offset: usize, _data: &[u8]) -> bool {
-    false
 }
 
 fn is_ide_port(port: u16) -> bool {
@@ -1012,6 +1032,91 @@ mod tests {
             Some(SECTOR_SIZE)
         );
         u16::from_le_bytes([data[word * 2], data[word * 2 + 1]])
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn image_lock_is_released_after_close_or_failed_start() {
+        use anyos_std::fs;
+        use std::{env, fs::File, process};
+
+        let path = env::temp_dir().join(format!("avm-lock-{}.img", process::id()));
+        let name = path.to_str().unwrap();
+        File::create_new(&path).unwrap().set_len(4096).unwrap();
+        let start = || IdeController::open_vm_disks(name, "", "");
+        let primary = start().unwrap();
+        assert!(start().is_err());
+        assert_eq!(
+            fs::open(name, fs::O_WRITE | fs::O_EXLOCK | fs::O_TRUNC),
+            u32::MAX
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 4096);
+        primary.close();
+        // A failed secondary open must also release the first image.
+        assert!(IdeController::open_vm_disks(name, "/dev/invalid", "").is_err());
+        let restarted = start().unwrap();
+        restarted.close();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sparse_disk_reopens_after_real_io_above_four_gib() {
+        use std::fs::File;
+        use std::io::Write;
+        use std::os::unix::fs::FileExt;
+        use std::{env, process};
+
+        // Model 4 GiB of already allocated extents using a host sparse hole.
+        // The next physical write and the last guest LBA are both above 4 GiB.
+        const SIZE: u64 = 64 << 30;
+        const PREFIX: u64 = 512 + (SIZE >> 20) * 4;
+        let path = env::temp_dir().join(format!("avm-large-{}.AVMDISK", process::id()));
+        let mut file = File::create_new(&path).unwrap();
+        let mut metadata = vec![0; PREFIX as usize];
+        metadata[..8].copy_from_slice(b"AVMDISK1");
+        metadata[8..16].copy_from_slice(&SIZE.to_le_bytes());
+        for id in 1..=4096u32 {
+            let slot = 512 + (id as usize - 1) * 4;
+            metadata[slot..slot + 4].copy_from_slice(&id.to_le_bytes());
+        }
+        file.write_all(&metadata).unwrap();
+        file.set_len(PREFIX + (4 << 30)).unwrap();
+        drop(file);
+        let start = || IdeController::open_vm_disks(path.to_str().unwrap(), "", "").unwrap();
+        let mut d = start();
+        let sectors = (SIZE / SECTOR_SIZE as u64) as u32;
+        assert_eq!(d.sector_count(), sectors);
+        d.set_position(sectors - 1, 1);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0x30);
+        d.write_data_bytes(&[0xa6; SECTOR_SIZE]);
+        assert_eq!(status(&mut d), STATUS_DRDY);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xe7);
+        assert_eq!(status(&mut d), STATUS_DRDY);
+        d.close();
+
+        let mut boot = start();
+        boot.set_position(sectors - 1, 1);
+        out(&mut boot, PRIMARY_STATUS_COMMAND, 0x20);
+        assert_eq!(status(&mut boot), STATUS_DRDY | STATUS_DRQ);
+        let mut buf = [0; SECTOR_SIZE];
+        boot.data_string_read_into(&pio(true), &mut buf);
+        assert_eq!(buf, [0xa6; SECTOR_SIZE]);
+        boot.close();
+        let file = File::open(&path).unwrap();
+        file.read_exact_at(&mut buf, PREFIX + (4097 << 20) - 512)
+            .unwrap();
+        assert_eq!(buf, [0xa6; SECTOR_SIZE]);
+        file.read_exact_at(&mut buf, PREFIX + (1 << 20) - 512)
+            .unwrap();
+        assert_eq!(buf, [0; SECTOR_SIZE]);
+        let renamed = path.with_extension("img");
+        std::fs::hard_link(&path, &renamed).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let d = IdeController::open_vm_disks(renamed.to_str().unwrap(), "", "").unwrap();
+        assert_eq!(d.sector_count(), sectors);
+        d.close();
+        std::fs::remove_file(renamed).unwrap();
     }
 
     #[test]
@@ -1179,7 +1284,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn backing_errors_preserve_unwritten_lba_and_fail_flush() {
-        // The Linux test build has no anyOS file descriptors.
+        // Use an invalid descriptor to force the host backing's error path.
         let mut d = IdeController::disabled();
         d.storage = IdeStorage::File {
             fd: u32::MAX,

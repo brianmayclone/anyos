@@ -14,6 +14,7 @@ const SCREEN: u32 = 7;
 const KEYS: u32 = 8;
 const STOP: u32 = 9;
 const DONE: u32 = 10;
+const EJECT: u32 = 11;
 
 impl App {
     // Older AnyUI builds and clients out of SHM can still operate through
@@ -99,7 +100,15 @@ impl App {
 
     pub fn console_bar(&self) {
         let Some(session) = self.session.as_ref() else {
-            self.set_commands(&[Action::new(DONE, "arrow-left", t("Done"))]);
+            let done = Action::new(DONE, "arrow-left", t("Done"));
+            if self.console.ejectable.is_some() {
+                self.set_commands(&[
+                    Action::new(EJECT, "player-eject", t("Eject ISO and start from disk")),
+                    done,
+                ]);
+            } else {
+                self.set_commands(&[done]);
+            }
             return;
         };
         let mut actions = Vec::new();
@@ -140,6 +149,7 @@ impl App {
                 self.console.key_menu.open_popup();
             }
             STOP => self.request_stop(false),
+            EJECT => self.console.eject_menu.open_popup(),
             _ => {}
         }
     }

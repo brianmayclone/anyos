@@ -384,6 +384,23 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     }
 
     let result = match nr {
+        // Private anyOS extension for the in-guest Vulkan ICD. Only expose
+        // the bounded, device-independent compute API to Linux callers.
+        0x4159_4750 => match a1 {
+            0 => (handlers::sys_gpu_compute(0, 0, 0, 0, 0) & libgpu_abi::GPU_COMPUTE_GRID) as u64,
+            op if op == libgpu_abi::GPU_COMPUTE_INFO as u64 => {
+                let written = handlers::sys_gpu_compute(op as u32, a2, a3, a4, a5);
+                if written == u32::MAX { linux_err(EINVAL) } else { written as u64 }
+            }
+            op if op == libgpu_abi::GPU_COMPUTE_GRID as u64 => {
+                if handlers::sys_gpu_compute(op as u32, a2, a3, a4, a5) == 0 {
+                    0
+                } else {
+                    linux_err(EIO)
+                }
+            }
+            _ => linux_err(EINVAL),
+        },
         LINUX_SYS_READ => linux_read(a1 as u32, a2, a3),
         LINUX_SYS_WRITE => linux_write(a1 as u32, a2, a3),
         LINUX_SYS_OPEN => linux_open(a1, a2),
@@ -590,10 +607,13 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_CLOCK_GETTIME => linux_clock_gettime(a1, a2),
         LINUX_SYS_CLOCK_GETRES => linux_clock_getres(a1, a2),
         LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4),
-        LINUX_SYS_EXIT => handlers::sys_exit(a1 as u32) as u64,
+        // Linux reports only the low eight bits to wait4. In particular,
+        // exit(-1) must not collide with the native waitpid error sentinel.
+        LINUX_SYS_EXIT => handlers::sys_exit(a1 as u8 as u32) as u64,
         LINUX_SYS_EXIT_GROUP => {
-            crate::task::scheduler::exit_linux_group(a1 as u32);
-            handlers::sys_exit(a1 as u32) as u64
+            let code = a1 as u8 as u32;
+            crate::task::scheduler::exit_linux_group(code);
+            handlers::sys_exit(code) as u64
         }
         LINUX_SYS_TGKILL => linux_tgkill(linux_i32_arg(a1), linux_i32_arg(a2), a3),
         LINUX_SYS_UTIMES => linux_futimesat(LINUX_AT_FDCWD, a1, a2),

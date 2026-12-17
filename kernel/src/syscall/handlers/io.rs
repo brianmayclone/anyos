@@ -102,12 +102,16 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     let Some(buf) = copy_user_bytes(buf_ptr, chunk_len, WRITE_COPY_CHUNK) else {
                         return u32::MAX;
                     };
-                    // Terminal I/O: write to named stdout pipe + serial (if verbose)
+                    // Bidirectional streams without a terminal carry private
+                    // protocol data, including MCP accessibility snapshots.
                     let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
                     if pipe_id != 0 {
                         crate::ipc::pipe::write(pipe_id, &buf);
                     }
-                    if crate::drivers::serial::is_verbose() {
+                    if crate::drivers::serial::is_verbose()
+                        && (pipe_id == 0 || crate::task::scheduler::current_thread_stdin_pipe() == 0
+                            || crate::task::scheduler::current_thread_pty_id() != 0)
+                    {
                         crate::drivers::serial::write_bytes(&buf);
                     }
                     chunk_len as u32
@@ -411,6 +415,12 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
         None => return u32::MAX,
     };
     let cloexec = (flags & 0x10) != 0; // O_CLOEXEC
+    let exclusive = flags & 0x40 != 0; // O_EXLOCK
+    // Acquire the advisory lock before exposing the new descriptor. Never
+    // let a failed lock attempt create or truncate a file during open.
+    if exclusive && flags & (4 | 8) != 0 {
+        return fs_err(crate::fs::vfs::FsError::InvalidPath);
+    }
     let file_flags = crate::fs::file::FileFlags {
         read: true,
         write: (flags & 1) != 0,
@@ -453,6 +463,16 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
         Ok(id) => id,
         Err(e) => return fs_err(e),
     };
+    if exclusive {
+        let mut cookie = 0;
+        match crate::fs::vfs::try_file_lock(global_id, Some(true), &mut cookie) {
+            Ok(true) => {}
+            other => {
+                crate::fs::vfs::decref(global_id);
+                return other.err().map(fs_err).unwrap_or(EAGAIN_SENTINEL);
+            }
+        }
+    }
 
     // Allocate a local FD in the current thread's FD table
     use crate::fs::fd_table::FdKind;

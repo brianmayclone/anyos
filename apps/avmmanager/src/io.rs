@@ -90,14 +90,19 @@ pub fn create_disk(parent: &str, name: &str, gib: u32) -> Result<String, &'stati
     Err("Could not save the disk image.")
 }
 
-fn start_file(vm: &Machine, display_id: u32) -> Result<String, &'static str> {
-    let cfg = format!("{}display_shm={}\n", vm.boot_config()?, display_id);
+pub fn check_media(vm: &Machine) -> Result<(), &'static str> {
     for path in vm.paths() {
         let mut stat = [0; 7];
         if !path.is_empty() && (fs::stat(path, &mut stat) != 0 || stat[0] != 0) {
             return Err("A file is missing. Check the media in Settings.");
         }
     }
+    Ok(())
+}
+
+fn start_file(vm: &Machine, display_id: u32) -> Result<String, &'static str> {
+    let cfg = format!("{}display_shm={}\n", vm.boot_config()?, display_id);
+    check_media(vm)?;
     // /tmp is cleared at boot. Do not mix transient process arguments into
     // persistent VM settings, nor force long user paths through spawn's 256 B ABI.
     let folder = make_private(

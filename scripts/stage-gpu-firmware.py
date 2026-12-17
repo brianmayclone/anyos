@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Stage the tested local GPU firmware in a private anyOS sysroot overlay."""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+FILES = {
+    "amd": [
+        ("amdgpu/psp_13_0_5_toc.bin", 1792,
+         "2dfcc2b4d6b7f072a471da3852164560ae709bb563626997c41ef1ef17588bbe"),
+        ("amdgpu/vcn_3_1_2.bin", 572368,
+         "3d873655b03ebf722d37c831bb718ac325677eab4f2b1783b667d7823c043a8c"),
+    ],
+    "nvidia": [
+        ("nvidia/gb202/gsp/bootloader-570.144.bin", 200812,
+         "d40b48e431d1707dc77af3605db358ed7a32ebfc2830eb74de2eddb4d3025071"),
+        ("nvidia/gb202/gsp/fmc-570.144.bin", 199820,
+         "cb59a35c1d4bd1274d7267fd10243c29f843ff41c851b9cbd59f5af2ddd7fece"),
+        ("nvidia/gb202/gsp/gsp-570.144.bin", 63571696,
+         "a8c3ebeed280323aedb51c061f321e73379cce7a9ae643a33dd03915df027f7f"),
+    ],
+}
+
+
+def verified(source, size, sha):
+    if source.is_file():
+        with source.open("rb") as stream:
+            data = stream.read(size + 1)
+    else:
+        packed = source.with_suffix(".bin.zst")
+        # Read through stdin to handle firmware symlinks shared by GPU families.
+        with packed.open("rb") as stream, subprocess.Popen(
+            ["zstd", "-qd", "-c"], stdin=stream, stdout=subprocess.PIPE
+        ) as process:
+            data = process.stdout.read(size + 1)
+            process.stdout.close()
+            if process.wait():
+                raise ValueError(f"decompression failed for {packed}")
+    if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError(f"unexpected firmware version or damaged file {source}")
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=Path("/lib/firmware"))
+    parser.add_argument("--vendor", choices=[*FILES, "both"], default="both")
+    parser.add_argument("--sysroot", type=Path, required=True, help="private mkimage overlay")
+    args = parser.parse_args()
+    vendors = FILES if args.vendor == "both" else [args.vendor]
+    root = args.sysroot.resolve()
+    root.mkdir(exist_ok=True, parents=True)
+    drivers = root / "System/Drivers"
+    with tempfile.TemporaryDirectory(dir=root) as scratch:
+        pending = []
+        for vendor in vendors:
+            for name, size, sha in FILES[vendor]:
+                target = drivers / name
+                if target.resolve() != target:
+                    raise ValueError(f"unexpected output symlink {target}")
+                if target.exists():
+                    if target.stat().st_size != size or hashlib.sha256(target.read_bytes()).hexdigest() != sha:
+                        raise ValueError(f"refusing to overwrite {target}")
+                    print(f"verified {name}")
+                    continue
+                path = Path(scratch) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(verified(args.source / name, size, sha))
+                pending.append((target, path))
+        for target, path in pending:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("rb") as src, target.open("xb") as dest:
+                shutil.copyfileobj(src, dest, length=1024 * 1024)
+            print(f"staged {target.relative_to(root)}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as exc:
+        raise SystemExit(str(exc))

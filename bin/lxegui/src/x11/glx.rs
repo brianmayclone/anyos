@@ -4,14 +4,14 @@
 //! of legacy indirect GL commands in the anyOS graphics driver.
 use super::{
     drawable::Drawables,
-    protocol::{error, id, put16, put32, reply, word, RESOURCE_MASK},
+    protocol::{error, id, put16, put32, reply, RESOURCE_MASK},
     VISUAL,
 };
 use alloc::{collections::BTreeMap, vec::Vec};
 
 pub(super) const OPCODE: u8 = 150;
-const EVENT: u8 = 90;
-const ERROR: u8 = 160;
+pub(super) const EVENT: u8 = 90;
+pub(super) const ERROR: u8 = 160;
 const BAD_CONTEXT: u8 = ERROR;
 const BAD_DRAWABLE: u8 = ERROR + 2;
 const BAD_FB: u8 = ERROR + 9;
@@ -23,23 +23,6 @@ const RGBA_TYPE: u32 = 0x8014;
 const RENDER_TYPE: u32 = 0x8011;
 const EXTENSIONS:&[u8]=b"GLX_ARB_create_context GLX_ARB_create_context_profile GLX_EXT_create_context_es_profile GLX_EXT_create_context_es2_profile GLX_EXT_visual_info GLX_EXT_visual_rating";
 const MAX_RESOURCES: usize = 256;
-
-pub(super) fn query(seq: u16, b: &[u8]) -> Vec<u8> {
-    if b[0] == 99 && b.len() == 4 {
-        let mut out = reply(seq, 4);
-        out[1] = 1;
-        out[32..36].copy_from_slice(b"\x03GLX");
-        return out;
-    }
-    if b[0] != 98 || b.len() < 8 || b.len() != 8 + (word(b, 4) as usize).div_ceil(4) * 4 {
-        return error(seq, 16, b[0], 0).to_vec();
-    }
-    let mut out = reply(seq, 0);
-    if &b[8..8 + word(b, 4) as usize] == b"GLX" {
-        out[8..12].copy_from_slice(&[1, OPCODE, EVENT, ERROR]);
-    }
-    out
-}
 
 fn string(seq: u16, text: &[u8]) -> Vec<u8> {
     let mut out = reply(seq, text.len() + 1);

@@ -28,6 +28,28 @@ pub(crate) fn attach_compute(
     compute::verified(adapter, lease).is_some_and(|engine| gpu.attach_compute(engine))
 }
 
+#[cfg(all(target_arch = "x86_64", not(test)))]
+mod boot;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) use boot::{boot_video, stage_vcn};
+
+/// Bind a provisioned VCN engine separately from compute and scanout.
+/// Each open (including the readiness probe) gets a fresh ring lease.
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) fn attach_video<O, F>(
+    pci: &PciDevice,
+    max: libgpu_abi::encode::Shape,
+    mut acquire: F,
+) -> bool
+where
+    O: super::video::vcn_queue::Owner + 'static,
+    F: FnMut() -> Option<O> + Send + 'static,
+{
+    super::video::attach_vcn(pci, max, move || {
+        acquire().map(super::video::vcn_queue::Mapped::queue)
+    })
+}
+
 pub fn init_and_register(pci: &PciDevice) -> bool {
     pci.vendor_id == 0x1002
         && super::firmware::register_2d(

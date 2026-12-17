@@ -8,10 +8,11 @@
 //! private helpers directly.
 
 use super::{
-    align_up, current_process_pd, dos_path_to_native, map_fd_handle, read_user_cstr_owned,
-    read_user_u16, read_user_u64, read_user_utf16_z, stack_arg, write_u16_raw, write_u32_raw,
-    write_u64_raw, write_user_u32, INVALID_HANDLE_VALUE, MAX_WXE_STRING, PAGE_SIZE,
-    STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, WXE_DRIVE_C_ROOT, WXE_PROCESSES,
+    align_up, current_process_pd, dos_path_to_native, is_syscall_error, map_fd_handle,
+    read_user_cstr_owned, read_user_u16, read_user_u64, read_user_utf16_z, stack_arg,
+    write_u16_raw, write_u32_raw, write_u64_raw, write_user_u32, INVALID_HANDLE_VALUE,
+    MAX_NT_IO_COPY, MAX_WXE_STRING, PAGE_SIZE, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+    STD_OUTPUT_HANDLE, WXE_DRIVE_C_ROOT, WXE_PROCESSES, WXE_TEB_BASE,
 };
 use crate::syscall::SyscallRegs;
 use alloc::string::String;
@@ -219,9 +220,15 @@ pub(super) fn wxe_get_env_var_w(name_ptr: u64, buf_ptr: u64, size_chars: u64) ->
         return 0;
     };
     let Some(value) = crate::task::env::get(pd, &name) else {
+        // GLib distinguishes an unset variable from an empty string via
+        // GetLastError, even when both cases return zero.
+        write_user_u32(super::current_process_teb_base() + 0x68, 203); // ERROR_ENVVAR_NOT_FOUND
         return 0;
     };
     let needed = value.encode_utf16().count();
+    if needed == 0 {
+        write_user_u32(super::current_process_teb_base() + 0x68, 0);
+    }
     if buf_ptr == 0 || (size_chars as usize) <= needed {
         // Caller is probing for the required size (including NUL).
         return (needed + 1) as u64;
@@ -247,22 +254,94 @@ pub(super) fn wxe_set_env_var_w(name_ptr: u64, value_ptr: u64) -> u64 {
     1
 }
 
-/// GetModuleFileNameW: report the main image DOS path for the NULL/main module.
-pub(super) fn wxe_get_module_filename_w(_module: u64, buf_ptr: u64, size_chars: u64) -> u64 {
-    let image_path = {
+/// GetModuleFileNameA/W. MinGW libraries locate their data relative to
+/// their own DLL. A null handle designates the executable.
+pub(super) fn module_filename(module: u64, buf: u64, size: usize, wide: bool) -> u64 {
+    if buf == 0 || size == 0 {
+        return 0;
+    }
+    let Some(pd) = current_process_pd() else {
+        return 0;
+    };
+    let path = {
+        let table = WXE_PROCESSES.lock();
+        let Some(proc) = table.iter().find(|p| p.pd == pd) else {
+            return 0;
+        };
+        if module == 0 || module == proc.main_image_base {
+            proc.image_path.clone()
+        } else if let Some(dll) = proc.modules.iter().find(|m| m.base == module) {
+            dll.path.clone()
+        } else {
+            return 0;
+        }
+    };
+    let units: Vec<u16> = path.encode_utf16().collect();
+    let (mut bytes, width) = if wide {
+        (
+            units
+                .iter()
+                .flat_map(|u| u.to_le_bytes())
+                .collect::<Vec<_>>(),
+            2,
+        )
+    } else {
+        let Some((bytes, _)) = super::codepage::encode(0, &units, false, b'?') else {
+            return 0;
+        };
+        (bytes, 1)
+    };
+    let len = bytes.len() / width;
+    bytes.truncate((size - 1) * width);
+    bytes.resize(bytes.len() + width, 0);
+    if !crate::syscall::handlers::helpers::copy_to_user_bytes(buf, &bytes, bytes.len()) {
+        return 0;
+    }
+    len.min(size) as u64
+}
+
+/// CommandLineToArgvW returns one LocalFree-able allocation containing
+/// both the pointer array and the writable UTF-16 strings.
+pub(super) fn command_line_argv(ptr: u64, argc: u64) -> u64 {
+    let Some(command) = read_user_utf16_z(ptr, MAX_WXE_STRING) else {
+        return 0;
+    };
+    let mut args = crate::task::loader::split_windows_command_line(&command);
+    if command.is_empty() {
         let Some(pd) = current_process_pd() else {
             return 0;
         };
         let table = WXE_PROCESSES.lock();
-        match table.iter().find(|p| p.pd == pd) {
-            Some(proc) => proc.image_path.clone(),
-            None => return 0,
+        let Some(proc) = table.iter().find(|p| p.pd == pd) else {
+            return 0;
+        };
+        args.push(proc.image_path.clone());
+    } else if command.starts_with([' ', '\t']) {
+        args.insert(0, String::new());
+    }
+    let mut bytes = alloc::vec![0u8; (args.len() + 1) * 8];
+    for (i, arg) in args.iter().enumerate() {
+        let offset = bytes.len() as u64;
+        bytes[8 * i..8 * i + 8].copy_from_slice(&offset.to_le_bytes());
+        for unit in arg.encode_utf16().chain(core::iter::once(0)) {
+            bytes.extend_from_slice(&unit.to_le_bytes());
         }
-    };
-    if buf_ptr == 0 || size_chars == 0 {
+    }
+    let base = wxe_heap_alloc(bytes.len() as u64);
+    if base == 0 {
         return 0;
     }
-    write_user_wide(buf_ptr, &image_path, size_chars as usize) as u64
+    for offset in bytes.chunks_exact_mut(8).take(args.len()) {
+        let addr = base + u64::from_le_bytes((&*offset).try_into().unwrap());
+        offset.copy_from_slice(&addr.to_le_bytes());
+    }
+    if !crate::syscall::handlers::helpers::copy_to_user_bytes(base, &bytes, bytes.len())
+        || !write_user_u32(argc, args.len() as u32)
+    {
+        wxe_heap_free(base);
+        return 0;
+    }
+    base
 }
 
 /// ExpandEnvironmentStringsW: expand `%VAR%` references using the process env.
@@ -380,12 +459,13 @@ pub(super) fn wxe_memcmp(a: u64, b: u64, n: u64) -> u64 {
     0
 }
 
-/// _get_osfhandle: map CRT fd 0/1/2 to the std console handles.
+/// The three streams have pseudo-handles. Regular files share the OS descriptor.
 pub(super) fn wxe_osf_handle(fd: u64) -> u64 {
-    match fd {
+    match fd as u32 {
         0 => STD_INPUT_HANDLE,
         1 => STD_OUTPUT_HANDLE,
         2 => STD_ERROR_HANDLE,
+        n if super::files::regular_file(n).is_some() => n as u64,
         _ => INVALID_HANDLE_VALUE,
     }
 }
@@ -719,4 +799,40 @@ fn native_to_dos_path(native: &str) -> String {
         }
         out
     }
+}
+
+// __iob_func() returns an array of the legacy x64 MSVCRT FILE structures.
+fn output_stream(stream: u64) -> Option<u32> {
+    match stream.checked_sub(WXE_TEB_BASE + 0x7080)? {
+        48 => Some(1),
+        96 => Some(2),
+        _ => None,
+    }
+}
+
+pub(super) fn fwrite(ptr: u64, size: u64, count: u64, stream: u64) -> u64 {
+    let Some(fd) = output_stream(stream) else {
+        return 0;
+    };
+    let Some(bytes) = size
+        .checked_mul(count)
+        .filter(|n| (1..=MAX_NT_IO_COPY as u64).contains(n))
+    else {
+        return 0;
+    };
+    let n = crate::syscall::handlers::sys_write(fd, ptr, bytes as u32);
+    if is_syscall_error(n) {
+        0
+    } else {
+        n as u64 / size
+    }
+}
+
+pub(super) fn fputc(byte: u8, stream: u64) -> u64 {
+    if let Some(fd) = output_stream(stream) {
+        if crate::syscall::handlers::write_fd_kernel(fd, &[byte]) == 1 {
+            return byte as u64;
+        }
+    }
+    u32::MAX as u64
 }

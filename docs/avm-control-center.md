@@ -116,6 +116,22 @@ uses 42 fewer while preserving its 822 × 451 guest viewport.
   virtual machine** while a guest is running. This stops the worker and
   can interrupt disk writes. Escape dismisses the menu.
 
+### Media checks and concurrent access
+
+The manager checks configured media before starting a VM. If another
+instance changes the library, reopen the manager before saving the
+profile. The ATA backend requests an exclusive, nonblocking lock on a
+writable disk image. A second writer must wait for the first instance
+to close it. Failed startup also releases the lock. The sparse image
+regression test writes above 4 GiB, reopens the disk and verifies the data.
+
+[ATA tests](../system/daemons/asld/src/vm/ide.rs) cover write caching
+and flushes. [The file system tests](../kernel/src/fs/exfat/overwrite.rs)
+check the bounds for overwrites within existing files. Set
+`AVM_LOCK_TEST=1` when building the [fixtures](../tests/compat/avm/fixtures.sh)
+and pass `--locks` to the [guest test](../tests/compat/avm/check.py) to
+exercise competing opens.
+
 ## Reproducing the checks
 
 Run the model tests from the project root without booting anyOS.

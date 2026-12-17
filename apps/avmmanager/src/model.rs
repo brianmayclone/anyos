@@ -101,6 +101,20 @@ impl Machine {
         [&self.medium, &self.initrd, &self.disk, &self.disk2]
     }
 
+    pub fn can_eject_and_boot(&self) -> bool {
+        self.source != Source::Kernel && !self.medium.is_empty() && !self.disk.is_empty()
+    }
+
+    /// Disconnect only the virtual DVD. No guest or host file is changed.
+    pub fn eject_and_boot(&mut self) -> bool {
+        if !self.can_eject_and_boot() {
+            return false;
+        }
+        self.medium.clear();
+        self.iso_first = false;
+        true
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.name.trim().is_empty() || self.name.len() > 64 || !clean(&self.name) {
             return Err("Choose a shorter machine name.");

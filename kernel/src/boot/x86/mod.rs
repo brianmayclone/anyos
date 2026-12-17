@@ -19,7 +19,7 @@ pub(super) fn kernel_main(boot_info_addr: u64) -> ! {
     platform::run_unit_tests();
     let acpi_info = platform::init_platform(boot_info);
     platform::init_virtualization();
-    platform::init_early_drivers(boot_info);
+    platform::init_early_drivers(boot_info, acpi_info.as_ref());
     platform::init_scheduler();
     platform::enable_interrupts_and_bind(acpi_info.is_some());
     platform::run_integration_tests();

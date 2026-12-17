@@ -3,6 +3,19 @@
 //! because the anyOS DLL table and compositor are absent on the host.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+#[path = "../libs/stdlib/src/json.rs"]
+mod json;
+mod process {
+    pub fn getuid() -> u16 { 7 }
+    pub fn desktop_session() -> Option<u32> { Some(65543) }
+}
+mod hashmap {
+    pub use std::collections::HashMap;
+}
+#[path = "ai/semantic.rs"]
+mod semantic_tests;
+use semantic_tests::{state, AnyuiState};
 #[path = "../libs/libanyui/src/dpi.rs"]
 mod dpi;
 #[path = "../libs/libanyui/src/controls/button.rs"]
@@ -10,7 +23,9 @@ mod button;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]
 mod checkbox;
 #[path = "../libs/libanyui/src/controls/chrome.rs"]
-mod chrome;
+pub mod chrome;
+#[path = "../libs/libanyui/src/controls/textfield.rs"]
+pub mod textfield;
 #[path = "../libs/librender/src/color.rs"]
 mod color;
 #[path = "../libs/libanyui/src/control.rs"]
@@ -40,6 +55,7 @@ mod syscall {
     }
 }
 mod controls {
+    pub use crate::{chrome, textfield};
     pub mod expander {
         pub const HEADER_HEIGHT: u32 = 30;
     }
@@ -51,6 +67,14 @@ mod controls {
         pub fn scroll_offsets(_: &[Box<dyn Control>], _: u32) -> (i32, i32) {
             unreachable!()
         }
+    }
+}
+mod compositor {
+    pub fn clipboard_get() -> Option<Vec<u8>> {
+        unreachable!()
+    }
+    pub fn clipboard_set(_: &[u8]) {
+        unreachable!()
     }
 }
 #[path = "../libs/libanyui/src/controls/radio_group.rs"]
@@ -118,6 +142,15 @@ mod draw {
     }
     pub fn draw_text_ex(_: &Surface, x: i32, y: i32, _: u32, _: &[u8], font_id: u16, size: u16) {
         CAPTION.set((x, y, font_id, size));
+    }
+    pub fn text_width_n_at(_: &[u8], n: usize, _: u16) -> u32 {
+        n as u32 * 8
+    }
+    pub fn text_hit_test(_: &[u8], _: i32, _: u16) -> usize {
+        unreachable!()
+    }
+    pub fn draw_text_sized(_: &Surface, _: i32, _: i32, _: u32, _: &[u8], _: u16) {
+        unreachable!()
     }
 }
 use control::{Control, ControlBase, TextControlBase};

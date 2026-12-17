@@ -83,6 +83,10 @@ def exercise(args):
             out = g.command(f"{app} selftest", 30)
             check(b"ai: PASS native GGUF 24-token reference, profile, MCP stdio" in out, app)
             check(b"PCI 1b36:0005" in out, "missing unmatched device")
+        out = g.command("ai selftest --desktop", 35)
+        check(b"ai: PASS desktop MCP rejected stale targets" in out, "stale target accepted")
+        check(b"ai: PASS desktop MCP Calculator 7 + 5 = 12" in out, "wrong Calculator result")
+        check(b'"jsonrpc":' not in out, "desktop MCP traffic exposed on serial")
         for cmd, expected in [("ai bench", b"outside in the p\n"),
                               ("ai bench /q.gguf", b"outside in the sunshine. One day,\n")]:
             if "gguf" in cmd and not args.q8:

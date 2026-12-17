@@ -21,6 +21,7 @@ pub trait Engine: Send {
     fn adapter(&self) -> Adapter;
     fn caps(&self) -> u32;
     fn upload(&mut self, data: &[u8]) -> Option<Box<dyn Resident>>;
+    fn grid(&mut self, _job: libgpu_abi::Grid<'_>, _data: &mut [u8]) -> bool { false }
 }
 
 /// Opaque, immutable device allocation. The driver releases the allocation in
@@ -66,6 +67,12 @@ impl Queue {
 
     pub fn caps(&self) -> u32 {
         self.engine.as_ref().map_or(0, |e| e.caps() & NATIVE_OPS)
+    }
+
+    pub fn grid(&mut self, job: libgpu_abi::Grid<'_>, data: &mut [u8]) -> bool {
+        data.len() == job.bytes()
+            && self.caps() & libgpu_abi::GPU_COMPUTE_GRID != 0
+            && self.engine.as_mut().is_some_and(|e| e.grid(job, data))
     }
 
     pub fn info(&self) -> ComputeInfo {

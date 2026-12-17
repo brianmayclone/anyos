@@ -7,13 +7,50 @@ use crate::syscall::handlers::{self, helpers};
 const MAX_CONVERSION: usize = 1 << 20;
 const FIND_HANDLE: u64 = 0x1_0000_0000;
 
+pub(super) const CRT_OPEN_HANDLE: u32 = 0x0241;
+const CRT_CLOSE: u32 = 0x0242;
+pub(super) const CRT_FSTAT64: u32 = 0x0243;
+
+pub(super) fn regular_file(fd: u32) -> Option<u32> {
+    match crate::task::scheduler::current_fd_get(fd)?.kind {
+        crate::fs::fd_table::FdKind::File { global_id } => Some(global_id),
+        _ => None,
+    }
+}
+
+/// _open_osfhandle transfers ownership to a CRT descriptor. WXE can use
+/// the same slot for both interfaces since an OS handle is already an fd.
+pub(super) fn crt_descriptor(op: u32, arg: u64, out: u64) -> Option<u64> {
+    let fd = if op == CRT_OPEN_HANDLE {
+        map_fd_handle(arg)?
+    } else {
+        arg as u32
+    };
+    let id = regular_file(fd)?;
+    match op {
+        CRT_OPEN_HANDLE => Some(fd as u64),
+        CRT_CLOSE => Some(handlers::sys_close(fd) as u64),
+        CRT_FSTAT64 => {
+            let (kind, size, _, modified) = crate::fs::vfs::fstat(id).ok()?;
+            if kind != crate::fs::file::FileType::Regular {
+                return None;
+            }
+            let flags = crate::fs::vfs::get_fd_flags(id).ok()?;
+            let mut stat = [0u8; 56]; // x64 struct _stat64
+            let mode = 0x8000u16 | (flags.read as u16) << 8 | (flags.write as u16) << 7;
+            stat[6..8].copy_from_slice(&mode.to_le_bytes());
+            stat[8..10].copy_from_slice(&1u16.to_le_bytes());
+            stat[24..32].copy_from_slice(&size.to_le_bytes());
+            stat[40..48].copy_from_slice(&(modified as u64).to_le_bytes());
+            helpers::copy_to_user_bytes(out, &stat, stat.len()).then_some(0)
+        }
+        _ => None,
+    }
+}
+
 fn file_position(handle: u64) -> Option<(u32, u64, u64)> {
     let fd = map_fd_handle(handle)?;
-    let crate::fs::fd_table::FdKind::File { global_id } =
-        crate::task::scheduler::current_fd_get(fd)?.kind
-    else {
-        return None;
-    };
+    let global_id = regular_file(fd)?;
     let (_, size, pos, _) = crate::fs::vfs::fstat(global_id).ok()?;
     Some((fd, size, pos))
 }
@@ -206,4 +243,130 @@ pub(super) fn convert(regs: &SyscallRegs, to_wide: bool) -> Option<u64> {
         return None;
     }
     Some(count as u64)
+}
+
+// MSVCRT's _[w]finddata64_t has a different layout from WIN32_FIND_DATA.
+// Its end-of-search status is -1, whereas FindNextFile returns FALSE.
+pub(super) const CRT_FIND_FIRST: u32 = 0x0268;
+const CRT_FIND_FIRST_W: u32 = 0x0269;
+const CRT_FIND_NEXT_W: u32 = 0x026b;
+pub(super) const CRT_FIND_CLOSE: u32 = 0x026c;
+const CRT_HANDLE: u64 = 0x3_0000_0000;
+pub(super) type CrtSearch = alloc::vec::IntoIter<crate::fs::file::DirEntry>;
+
+fn matches_name(pattern: &str, name: &str) -> bool {
+    if pattern == "*.*" || pattern == "*" {
+        return true;
+    }
+    let (mut pat, mut text) = (pattern, name);
+    let mut star = None;
+    while !text.is_empty() {
+        let c = text.chars().next().unwrap();
+        match pat.chars().next() {
+            Some('*') => {
+                pat = &pat[1..];
+                star = Some((pat, text));
+            }
+            Some(p) if p == '?' || c.eq_ignore_ascii_case(&p) => {
+                text = &text[c.len_utf8()..];
+                pat = &pat[p.len_utf8()..];
+            }
+            _ => {
+                let Some((rest, matched)) = star else {
+                    return false;
+                };
+                let Some(first) = matched.chars().next() else {
+                    return false;
+                };
+                text = &matched[first.len_utf8()..];
+                pat = rest;
+                star = Some((pat, text));
+            }
+        }
+    }
+    pat.trim_matches('*').is_empty()
+}
+
+fn write_crt_entry(entry: &crate::fs::file::DirEntry, out: u64, wide: bool) -> Option<()> {
+    let mut buf = [0u8; 560];
+    if entry.file_type == crate::fs::file::FileType::Directory {
+        buf[0] = FILE_ATTRIBUTE_DIRECTORY as u8;
+    }
+    if entry.mode & 0o222 == 0 {
+        buf[0] |= FILE_ATTRIBUTE_READONLY as u8;
+    }
+    buf[8..32].fill(0xff); // directory entries do not carry timestamps
+    buf[32..40].copy_from_slice(&entry.size.to_le_bytes());
+    let size = if wide {
+        for (pair, unit) in buf[40..558]
+            .chunks_exact_mut(2)
+            .zip(entry.name.encode_utf16())
+        {
+            pair.copy_from_slice(&unit.to_le_bytes());
+        }
+        560
+    } else {
+        let len = entry.name.len().min(259);
+        buf[40..40 + len].copy_from_slice(&entry.name.as_bytes()[..len]);
+        304
+    };
+    helpers::copy_to_user_bytes(out, &buf[..size], size).then_some(())
+}
+
+pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
+    let pd = current_process_pd()?;
+    let wide = matches!(op, CRT_FIND_FIRST_W | CRT_FIND_NEXT_W);
+    if op == CRT_FIND_FIRST || op == CRT_FIND_FIRST_W {
+        let path = dos_path_to_native(&read_wxe_string(arg, wide)?)?;
+        let (dir, pattern) = path.rsplit_once('/')?;
+        let dir = if dir.is_empty() { "/" } else { dir };
+        let (uid, gid, mode) = crate::fs::vfs::get_permissions(dir).ok()?;
+        if !crate::fs::permissions::check_permission(
+            uid,
+            gid,
+            mode,
+            crate::fs::permissions::PERM_READ,
+        ) {
+            return None;
+        }
+        let mut entries = crate::fs::vfs::read_dir(dir).ok()?;
+        entries.retain(|entry| matches_name(pattern, &entry.name));
+        if entries.len() > 4096 {
+            return None;
+        }
+        entries.shrink_to_fit();
+        let mut search = entries.into_iter();
+        write_crt_entry(&search.next()?, out, wide)?;
+        let mut table = WXE_PROCESSES.lock();
+        let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.crt_searches;
+        let i = slots
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(slots.len());
+        if i >= 32 {
+            return None;
+        }
+        if i == slots.len() {
+            slots.push(None);
+        }
+        slots[i] = Some(search);
+        return Some(CRT_HANDLE + i as u64);
+    }
+    let i = arg.checked_sub(CRT_HANDLE)? as usize;
+    let mut table = WXE_PROCESSES.lock();
+    let slot = table
+        .iter_mut()
+        .find(|p| p.pd == pd)?
+        .crt_searches
+        .get_mut(i)?;
+    if op == CRT_FIND_CLOSE {
+        let search = slot.take()?;
+        drop(table);
+        drop(search);
+    } else {
+        let entry = slot.as_mut()?.next()?;
+        drop(table);
+        write_crt_entry(&entry, out, wide)?;
+    }
+    Some(0)
 }

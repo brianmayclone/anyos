@@ -211,6 +211,12 @@ pub fn random(buf: &mut [u8]) -> u32 {
     syscall2(SYS_RANDOM, buf.as_mut_ptr() as u64, len as u64)
 }
 
+/// Obtain at most 256 bytes without the legacy timer fallback.
+pub fn random_strong(buf: &mut [u8]) -> bool {
+    !buf.is_empty() && buf.len() <= 256
+        && syscall2(SYS_RANDOM_STRONG, buf.as_mut_ptr() as u64, buf.len() as u64) as usize == buf.len()
+}
+
 /// Enable or disable verbose serial output (driver/subsystem messages).
 /// When disabled (default), only core kernel messages appear on the serial console.
 /// When enabled, all driver and subsystem messages are also shown.

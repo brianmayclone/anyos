@@ -120,13 +120,21 @@ impl EmulatedQueue {
             let kd = word(8);
             let base = self.state.program.load(Ordering::Relaxed);
             let end = base + self.state.size.load(Ordering::Relaxed);
-            assert!(kd == base || kd == base + 64);
-            let stride = if kd == base {
-                width * 4
+            let grid_offset = include_bytes!("../../drivers/gpu/amd/gemv.gfx1100")
+                .len()
+                .next_multiple_of(256);
+            if kd == base + grid_offset {
+                assert_eq!(args[0], (done + 512) as u64);
+                assert!(rows <= 131072);
             } else {
-                width / 32 * 34
-            };
-            assert_eq!(stride * rows, self.state.weights.load(Ordering::Relaxed));
+                assert!(kd == base || kd == base + 64);
+                let stride = if kd == base {
+                    width * 4
+                } else {
+                    width / 32 * 34
+                };
+                assert_eq!(stride * rows, self.state.weights.load(Ordering::Relaxed));
+            }
             let addr = kd + read_volatile((kd + 16) as *const u64) as usize;
             assert!(addr >= base + 128 && addr < end && addr % 256 == 0);
             let rc = run_asm(
@@ -239,12 +247,77 @@ fn timeout_never_advertises_compute() {
 
 #[cfg(remu)]
 #[test]
-fn gfx1100_driver_runs_both_kernels_and_retires_stalled_queue() {
+fn gfx1100_driver_runs_compute_kernels_and_retires_stalled_queue() {
     display(|gpu| {
         let state = Arc::new(State::default());
         assert!(amd::attach_compute(gpu, EmulatedQueue::new(&state)));
-        assert_eq!(gpu.compute_caps(), 3);
-        assert_eq!(state.submitted.load(Ordering::Relaxed), 2);
+        assert_eq!(gpu.compute_caps(), 3 | libgpu_abi::GPU_COMPUTE_GRID);
+        assert_eq!(state.submitted.load(Ordering::Relaxed), 3);
+        use libgpu_abi::grid::*;
+        let code = [
+            MAGIC,
+            37,
+            4,
+            LITERAL,
+            33,
+            MUL | (1 << 8) | (2 << 16),
+            0,
+            XOR | (3 << 8),
+            0,
+        ];
+        let job = libgpu_abi::Grid::parse(&code, 3, 444).unwrap();
+        let mut data = [0u8; 444];
+        for (i, dst) in data.chunks_exact_mut(4).enumerate() {
+            dst.copy_from_slice(&(i as u32 + 17).to_le_bytes());
+        }
+        assert!(!gpu.compute_grid(job, &mut data[..440]));
+        assert!(gpu.compute_grid(job, &mut data));
+        for (i, v) in data.chunks_exact(4).enumerate() {
+            assert_eq!(v, (((i as u32 + 17) * 33) ^ i as u32).to_le_bytes());
+        }
+        // Match linux_grid.comp and cross the staging boundary. The last
+        // partial wave must keep its global ID after workspace reuse.
+        let code = [
+            MAGIC,
+            17,
+            13,
+            LITERAL,
+            123,
+            ADD | (1 << 8) | (2 << 16),
+            0,
+            LITERAL,
+            2,
+            SHL | (4 << 16),
+            0,
+            XOR | (3 << 8) | (5 << 16),
+            0,
+            LITERAL,
+            1,
+            SHR | (6 << 8) | (7 << 16),
+            0,
+            LITERAL,
+            0x80000000,
+            OR | (8 << 8) | (9 << 16),
+            0,
+            LITERAL,
+            15,
+            AND | (11 << 16),
+            0,
+            SUB | (10 << 8) | (12 << 16),
+            0,
+        ];
+        let count = 17 * 7711;
+        let mut data = vec![0u8; count * 4];
+        let job = Grid::parse(&code, 7711, data.len()).unwrap();
+        for (i, dst) in data.chunks_exact_mut(4).enumerate() {
+            dst.copy_from_slice(&(i as u32 + 17).to_le_bytes());
+        }
+        assert!(gpu.compute_grid(job, &mut data));
+        for (i, v) in data.chunks_exact(4).enumerate() {
+            let i = i as u32;
+            let t = (i + 17 + 123) ^ (i << 2);
+            assert_eq!(v, (((t >> 1) | 0x80000000) - (i & 15)).to_le_bytes());
+        }
         let mut checked = 0;
         for (op, rows, cols, repeat) in [
             (1, 35, 67, 2),
@@ -305,9 +378,9 @@ fn gfx1100_driver_runs_both_kernels_and_retires_stalled_queue() {
             }
             assert!(gpu.destroy_3d_resource(handle));
         }
-        assert_eq!(state.submitted.load(Ordering::Relaxed), 76);
+        assert_eq!(state.submitted.load(Ordering::Relaxed), 80);
         assert_eq!(checked, 8948);
-        println!("gfx1100 Remu executed 76 AQL dispatches and matched {checked} output values");
+        println!("gfx1100 Remu executed 80 AQL dispatches, checked {} grid and {checked} projection values", count + 111);
     });
 }
 

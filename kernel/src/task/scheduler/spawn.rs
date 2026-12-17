@@ -96,6 +96,22 @@ pub fn create_thread_in_current_process(
     name: &str,
     priority: u8,
 ) -> u32 {
+    let tid = prepare_thread_in_current_process(entry_rip, user_rsp, user_lr, name, priority);
+    if tid != 0 {
+        super::wake_thread(tid);
+    }
+    tid
+}
+
+/// Leave the child blocked so the caller can publish ABI-specific state
+/// such as the Windows TEB and thread handle before its first instruction.
+pub(crate) fn prepare_thread_in_current_process(
+    entry_rip: u64,
+    user_rsp: u64,
+    user_lr: u64,
+    name: &str,
+    priority: u8,
+) -> u32 {
     let (
         pd,
         brk,
@@ -203,7 +219,6 @@ pub fn create_thread_in_current_process(
         super::kill_thread(tid);
         return 0;
     }
-    super::wake_thread(tid);
     tid
 }
 

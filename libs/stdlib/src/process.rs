@@ -506,6 +506,27 @@ pub fn getuid() -> u16 {
     syscall0(SYS_GETUID) as u16
 }
 
+/// Active compositor session (generation and UID), or None at the login screen.
+pub fn desktop_session() -> Option<u32> {
+    let id = syscall1(SYS_DESKTOP_SESSION, 0) as u32;
+    (id != u32::MAX && id >> 16 != 0).then_some(id)
+}
+
+/// Publish or revoke the foreground identity. Only the compositor may do this.
+pub fn publish_desktop_session(active: bool) {
+    syscall1(SYS_DESKTOP_SESSION, if active { 1 } else { 2 });
+}
+
+/// Generation of the most recently composited frame. Wraps naturally.
+pub fn desktop_frame() -> u32 {
+    syscall1(SYS_DESKTOP_SESSION, 3)
+}
+
+/// Mark the submitted frame visible to screen capture clients.
+pub fn publish_desktop_frame() {
+    syscall1(SYS_DESKTOP_SESSION, 4);
+}
+
 /// Return the calling thread's group ID.
 pub fn getgid() -> u16 {
     syscall0(SYS_GETGID) as u16
@@ -524,7 +545,11 @@ pub fn authenticate(username: &str, password: &str) -> bool {
     pbuf[..plen].copy_from_slice(&password.as_bytes()[..plen]);
     pbuf[plen] = 0;
 
-    syscall2(SYS_AUTHENTICATE, ubuf.as_ptr() as u64, pbuf.as_ptr() as u64) == 0
+    let ok = syscall2(SYS_AUTHENTICATE, ubuf.as_ptr() as u64, pbuf.as_ptr() as u64) == 0;
+    for byte in &mut pbuf {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    ok
 }
 
 /// Get username for a given uid. Returns the number of bytes written, or u32::MAX.

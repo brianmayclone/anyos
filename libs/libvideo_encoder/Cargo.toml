@@ -1,0 +1,11 @@
+[package]
+name = "libvideo_encoder"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+libgpu_abi = { path = "../libgpu_abi" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+libsyscall = { path = "../libsyscall" }

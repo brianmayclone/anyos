@@ -116,13 +116,39 @@ Microsoft DLLs.
 The kernel WXE loader maps these generated DLLs from the WXE `System32`
 directory, resolves named and ordinal imports, follows PE forwarder exports such
 as `kernel32.WriteFile -> kernelbase.WriteFile`, patches the process IAT, then
-protects sections according to their PE flags. TLS callbacks and GUI subsystem
-entry remain gated.
+protects sections according to their PE flags. For other DLLs the loader
+also searches the executable directory. It rejects preferred-base collisions.
+Each PE image gets independent static TLS storage on the initial thread.
+The startup sequence runs dependency callbacks and DLL process attach
+functions in user mode before the executable entry point.
+
+`LoadLibraryA/W` can attach plugins whose dependencies are already resident.
+These calls use the process module table and a user-mode initialization
+function. Runtime-loaded DLLs stay mapped until process exit. Relocation of
+conflicting images remains open.
+
+`CreateThread` and `_beginthreadex` use the anyOS scheduler. Each worker
+gets a TEB in GS, a guarded stack, its own static TLS templates and a
+separate value for every allocated Win32 TLS index. Workers can start
+suspended. The user-mode entry code invokes TLS and DLL callbacks before
+the thread function and runs detach callbacks on normal return. Explicit
+`ExitThread`, loading new TLS modules while other workers run, and the full
+Windows synchronization API still need work.
+
+`CreateFileMappingA/W` supports unnamed, read-only sections on regular files.
+The kernel loads up to 128 MiB into a snapshot using the shared frame
+allocator. `MapViewOfFile` accepts `FILE_MAP_READ` at 64 KiB offsets.
+Views retain these frames independently of the file and section handles
+until `UnmapViewOfFile` or process exit. Changes to the file after the
+snapshot are invisible. Named, writable and executable sections are
+unsupported. The CRT descriptor bridge includes `_open_osfhandle`,
+`_get_osfhandle`, `_fstat64` and `_close` for the regular files GLib opens.
 
 ## `ntdll.dll`
 
-`ntdll.dll` is the only DLL that enters the kernel directly. Its syscall stubs
-use the Windows x64 convention:
+`ntdll.dll` exposes the NT services. Some generated Win32 and CRT exports
+also call private WXE helpers directly. Their stubs use the Windows x64
+convention.
 
 ```asm
 mov r10, rcx

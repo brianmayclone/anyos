@@ -128,6 +128,15 @@ int main(int argc, char **argv) {
         return 70 + EXEC;
     if (argc > 1 && !strcmp(argv[1], "extra"))
         return extra(argv[0]);
+    // A negative libc exit code must reach waitpid as an eight-bit
+    // status, even though anyOS uses UINT32_MAX to signal wait failure.
+    pid_t negative = fork();
+    if (negative == 0)
+        _exit(-1);
+    int negative_status;
+    if (negative < 0 || waitpid(negative, &negative_status, 0) != negative ||
+        !WIFEXITED(negative_status) || WEXITSTATUS(negative_status) != 255)
+        return 6;
     for (int i = 0; i < 64; ++i) {
         pid_t child = fork();
         if (child < 0)

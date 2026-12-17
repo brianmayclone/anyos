@@ -99,7 +99,7 @@ pub(super) fn init_virtualization() {
     arch::x86::virt::per_cpu_init();
 }
 
-pub(super) fn init_early_drivers(boot_info: &BootInfo) {
+pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::acpi::AcpiInfo>) {
     drivers::rtc::init();
     drivers::storage::ata::init();
     drivers::storage::atapi::init();
@@ -123,7 +123,8 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo) {
     // Try E1000 legacy init (pre-PCI-probe path).
     // net::init() is called later, after PCI probe, so it picks up
     // whichever NIC was registered (E1000, VirtIO Net, etc.).
-    let _ = drivers::network::e1000::init();
+    let request = arch::x86::vtd::e1000_request(boot_info, acpi);
+    let _ = drivers::network::e1000::init(request);
     drivers::boot_console::tick_spinner();
 }
 

@@ -41,7 +41,7 @@ api-ms-win-core-namedpipe-l1-1-0.dll
 ";
 
 const DLL_ROUTES: &str = "\
-# WXE DLL route manifest v1
+# WXE DLL route manifest v3
 # format: dll!export=route
 ole32.dll!CoCreateInstance=crt:leaf
 ole32.dll!CreateStreamOnHGlobal=crt:leaf
@@ -91,8 +91,11 @@ advapi32.dll!RegQueryValueExW=win32:registry:unsupported
 advapi32.dll!RegSetValueExW=win32:registry:unsupported
 advapi32.dll!RegCloseKey=win32:registry:unsupported
 ucrtbase.dll!_wcsdup=crt:leaf
+ucrtbase.dll!_beginthreadex=win32:thread:create
+ucrtbase.dll!_endthreadex=win32:thread:exit
 ucrtbase.dll!wcscat=crt:leaf
 ucrtbase.dll!strlen=crt:leaf
+ucrtbase.dll!strncpy=crt:leaf
 ucrtbase.dll!strncmp=crt:leaf
 ucrtbase.dll!wcslen=crt:leaf
 ucrtbase.dll!wcscpy=crt:leaf
@@ -101,8 +104,33 @@ ucrtbase.dll!wcschr=crt:leaf
 ucrtbase.dll!wcscmp=crt:leaf
 ucrtbase.dll!_wtof=crt:leaf
 msvcrt.dll!_wcsdup=crt:leaf
+msvcrt.dll!_beginthreadex=win32:thread:create
+msvcrt.dll!_endthreadex=win32:thread:exit
 msvcrt.dll!wcscat=crt:leaf
 msvcrt.dll!strlen=crt:leaf
+msvcrt.dll!strchr=crt:leaf
+msvcrt.dll!strrchr=crt:leaf
+msvcrt.dll!strcmp=crt:leaf
+msvcrt.dll!strcpy=crt:leaf
+msvcrt.dll!strncpy=crt:leaf
+msvcrt.dll!strcat=crt:leaf
+msvcrt.dll!_strdup=crt:leaf
+msvcrt.dll!strstr=crt:leaf
+msvcrt.dll!_stricmp=crt:leaf
+msvcrt.dll!_get_osfhandle=win32:osf-handle
+msvcrt.dll!_open_osfhandle=crt:open-handle
+msvcrt.dll!_close=crt:close
+msvcrt.dll!_fstat64=crt:fstat64
+msvcrt.dll!_findfirst64=crt:find-first
+msvcrt.dll!_wfindfirst64=crt:find-first-w
+msvcrt.dll!_findnext64=crt:find-next
+msvcrt.dll!_wfindnext64=crt:find-next-w
+msvcrt.dll!_findclose=crt:find-close
+msvcrt.dll!fputc=crt:fputc
+msvcrt.dll!fputs=crt:leaf
+msvcrt.dll!fwrite=crt:fwrite
+msvcrt.dll!_getpid=win32:id:process
+msvcrt.dll!abort=crt:leaf
 msvcrt.dll!strncmp=crt:leaf
 msvcrt.dll!wcslen=crt:leaf
 msvcrt.dll!wcscpy=crt:leaf
@@ -123,12 +151,26 @@ msvcrt.dll!calloc=ucrt:calloc
 msvcrt.dll!free=ucrt:free
 msvcrt.dll!realloc=ucrt:realloc
 msvcrt.dll!exit=ucrt:exit
+msvcrt.dll!__getmainargs=crt:getmainargs
 msvcrt.dll!__wgetmainargs=crt:wgetmainargs
 msvcrt.dll!_errno=ucrt:errno-ptr
 msvcrt.dll!_initterm=ucrt:initterm
 msvcrt.dll!__iob_func=ucrt:iob
 msvcrt.dll!localeconv=crt:localeconv
 ucrtbase.dll!__p___argc=ucrt:argc-ptr
+ucrtbase.dll!__p__commode=ucrt:commode
+ucrtbase.dll!__p__fmode=ucrt:fmode
+ucrtbase.dll!_set_fmode=crt:leaf
+ucrtbase.dll!_set_app_type=crt:leaf
+ucrtbase.dll!_query_app_type=crt:leaf
+ucrtbase.dll!__acrt_iob_func=crt:leaf
+ucrtbase.dll!fputc=crt:fputc
+ucrtbase.dll!fputs=crt:leaf
+ucrtbase.dll!fwrite=crt:fwrite
+ucrtbase.dll!_get_osfhandle=win32:osf-handle
+ucrtbase.dll!_open_osfhandle=crt:open-handle
+ucrtbase.dll!_close=crt:close
+ucrtbase.dll!_fstat64=crt:fstat64
 ucrtbase.dll!__p___argv=ucrt:argv-ptr
 ucrtbase.dll!__p___wargv=ucrt:wargv-ptr
 ucrtbase.dll!_errno=ucrt:errno-ptr
@@ -146,6 +188,8 @@ ucrtbase.dll!memcpy=ucrt:memcpy
 ucrtbase.dll!memmove=ucrt:memmove
 ucrtbase.dll!memset=ucrt:memset
 ucrtbase.dll!memcmp=ucrt:memcmp
+shell32.dll!CommandLineToArgvW=win32:argv-w
+kernel32.dll!LocalFree=win32:local-free
 kernel32.dll!GetStartupInfoA=win32:startup-info-w
 kernel32.dll!GetStartupInfoW=win32:startup-info-w
 kernelbase.dll!ExitProcess=win32:process:exit
@@ -158,6 +202,31 @@ kernelbase.dll!FreeEnvironmentStringsW=win32:env:free
 kernelbase.dll!GetCurrentProcess=win32:pseudo:process
 kernelbase.dll!GetCurrentThread=win32:pseudo:thread
 kernelbase.dll!GetCurrentProcessId=win32:id:process
+kernelbase.dll!CreateThread=win32:thread:create
+kernelbase.dll!ExitThread=win32:thread:exit
+kernelbase.dll!ResumeThread=win32:thread:resume
+kernelbase.dll!InitializeSRWLock=crt:leaf
+kernelbase.dll!AcquireSRWLockExclusive=crt:leaf
+kernelbase.dll!AcquireSRWLockShared=crt:leaf
+kernelbase.dll!TryAcquireSRWLockExclusive=crt:leaf
+kernelbase.dll!TryAcquireSRWLockShared=crt:leaf
+kernelbase.dll!ReleaseSRWLockExclusive=crt:leaf
+kernelbase.dll!ReleaseSRWLockShared=crt:leaf
+kernelbase.dll!InitializeCriticalSection=crt:leaf
+kernelbase.dll!InitializeCriticalSectionAndSpinCount=crt:leaf
+kernelbase.dll!EnterCriticalSection=crt:leaf
+kernelbase.dll!TryEnterCriticalSection=crt:leaf
+kernelbase.dll!LeaveCriticalSection=crt:leaf
+kernelbase.dll!SleepConditionVariableSRW=crt:leaf
+kernelbase.dll!SleepConditionVariableCS=crt:leaf
+kernelbase.dll!InitializeCriticalSectionEx=win32:cs:init-ex
+kernelbase.dll!DeleteCriticalSection=win32:cs:delete
+kernelbase.dll!InitializeConditionVariable=win32:cv:init
+kernelbase.dll!WakeConditionVariable=win32:cv:wake
+kernelbase.dll!WakeAllConditionVariable=win32:cv:broadcast
+kernelbase.dll!GetThreadPriority=win32:thread:get-priority
+kernelbase.dll!SetThreadPriority=win32:thread:set-priority
+kernelbase.dll!GetExitCodeThread=win32:thread:status
 kernelbase.dll!GetCurrentThreadId=win32:id:thread
 kernelbase.dll!GetModuleHandleA=win32:module:handle-a
 kernelbase.dll!GetModuleHandleW=win32:module:handle-w
@@ -176,6 +245,10 @@ kernelbase.dll!GetFileType=win32:file:type
 kernelbase.dll!GetFileAttributesA=win32:file:attributes-a
 kernelbase.dll!GetFileAttributesW=win32:file:attributes-w
 kernelbase.dll!GetFileSize=win32:file:size
+kernelbase.dll!CreateFileMappingA=win32:file:section
+kernelbase.dll!CreateFileMappingW=win32:file:section
+kernelbase.dll!MapViewOfFile=win32:file:map
+kernelbase.dll!UnmapViewOfFile=win32:file:unmap
 kernelbase.dll!SetEndOfFile=win32:file:end
 kernelbase.dll!FindFirstFileW=win32:file:find-first-w
 kernelbase.dll!FindClose=win32:file:find-close
@@ -200,16 +273,31 @@ kernelbase.dll!HeapReAlloc=win32:heap:realloc
 kernelbase.dll!GetProcessHeap=win32:heap:process
 kernelbase.dll!GetLastError=win32:last-error:get
 kernelbase.dll!SetLastError=win32:last-error:set
+kernelbase.dll!GetSystemInfo=win32:system:info
+kernelbase.dll!GetNativeSystemInfo=win32:system:info
+kernelbase.dll!CreateEventA=win32:event:create
+kernelbase.dll!CreateEventW=win32:event:create
+kernelbase.dll!SetEvent=win32:event:set
+kernelbase.dll!ResetEvent=win32:event:reset
+kernelbase.dll!DuplicateHandle=win32:handle:duplicate
+kernelbase.dll!WaitForSingleObject=win32:handle:wait
 kernelbase.dll!TlsAlloc=win32:tls:alloc
 kernelbase.dll!TlsFree=win32:tls:free
 kernelbase.dll!TlsGetValue=win32:tls:get
 kernelbase.dll!TlsSetValue=win32:tls:set
+kernelbase.dll!GetConsoleCP=win32:console:output-cp
+kernelbase.dll!GetConsoleOutputCP=win32:console:output-cp
+kernelbase.dll!GetACP=win32:acp
+kernelbase.dll!GetOEMCP=win32:acp
 kernelbase.dll!GetConsoleMode=win32:console:get-mode
 kernelbase.dll!SetConsoleMode=win32:console:set-mode
 kernelbase.dll!ReadConsoleA=win32:console:read-a
 kernelbase.dll!ReadConsoleW=win32:console:read-w
 kernelbase.dll!WriteConsoleA=win32:console:write-a
 kernelbase.dll!WriteConsoleW=win32:console:write-w
+kernel32.dll!GetEnvironmentVariableW=win32:env:get-w
+kernel32.dll!SetEnvironmentVariableW=win32:env:set-w
+kernel32.dll!GetModuleFileNameA=win32:module:filename-a
 kernel32.dll!GetModuleFileNameW=win32:module:filename-w
 kernel32.dll!GetPrivateProfileIntW=forward:wxegdi.dll!GetPrivateProfileIntW
 msvcrt.dll!wcsrchr=forward:wxegdi.dll!wcsrchr
@@ -225,6 +313,31 @@ kernel32.dll!FreeEnvironmentStringsA=forward:kernelbase.dll!FreeEnvironmentStrin
 kernel32.dll!FreeEnvironmentStringsW=forward:kernelbase.dll!FreeEnvironmentStringsW
 kernel32.dll!GetCurrentProcess=forward:kernelbase.dll!GetCurrentProcess
 kernel32.dll!GetCurrentThread=forward:kernelbase.dll!GetCurrentThread
+kernel32.dll!CreateThread=forward:kernelbase.dll!CreateThread
+kernel32.dll!ExitThread=forward:kernelbase.dll!ExitThread
+kernel32.dll!ResumeThread=forward:kernelbase.dll!ResumeThread
+kernel32.dll!InitializeSRWLock=forward:kernelbase.dll!InitializeSRWLock
+kernel32.dll!AcquireSRWLockExclusive=forward:kernelbase.dll!AcquireSRWLockExclusive
+kernel32.dll!AcquireSRWLockShared=forward:kernelbase.dll!AcquireSRWLockShared
+kernel32.dll!TryAcquireSRWLockExclusive=forward:kernelbase.dll!TryAcquireSRWLockExclusive
+kernel32.dll!TryAcquireSRWLockShared=forward:kernelbase.dll!TryAcquireSRWLockShared
+kernel32.dll!ReleaseSRWLockExclusive=forward:kernelbase.dll!ReleaseSRWLockExclusive
+kernel32.dll!ReleaseSRWLockShared=forward:kernelbase.dll!ReleaseSRWLockShared
+kernel32.dll!InitializeCriticalSection=forward:kernelbase.dll!InitializeCriticalSection
+kernel32.dll!InitializeCriticalSectionAndSpinCount=forward:kernelbase.dll!InitializeCriticalSectionAndSpinCount
+kernel32.dll!EnterCriticalSection=forward:kernelbase.dll!EnterCriticalSection
+kernel32.dll!TryEnterCriticalSection=forward:kernelbase.dll!TryEnterCriticalSection
+kernel32.dll!LeaveCriticalSection=forward:kernelbase.dll!LeaveCriticalSection
+kernel32.dll!SleepConditionVariableSRW=forward:kernelbase.dll!SleepConditionVariableSRW
+kernel32.dll!SleepConditionVariableCS=forward:kernelbase.dll!SleepConditionVariableCS
+kernel32.dll!InitializeCriticalSectionEx=forward:kernelbase.dll!InitializeCriticalSectionEx
+kernel32.dll!DeleteCriticalSection=forward:kernelbase.dll!DeleteCriticalSection
+kernel32.dll!InitializeConditionVariable=forward:kernelbase.dll!InitializeConditionVariable
+kernel32.dll!WakeConditionVariable=forward:kernelbase.dll!WakeConditionVariable
+kernel32.dll!WakeAllConditionVariable=forward:kernelbase.dll!WakeAllConditionVariable
+kernel32.dll!GetThreadPriority=forward:kernelbase.dll!GetThreadPriority
+kernel32.dll!SetThreadPriority=forward:kernelbase.dll!SetThreadPriority
+kernel32.dll!GetExitCodeThread=forward:kernelbase.dll!GetExitCodeThread
 kernel32.dll!GetCurrentProcessId=forward:kernelbase.dll!GetCurrentProcessId
 kernel32.dll!GetCurrentThreadId=forward:kernelbase.dll!GetCurrentThreadId
 kernel32.dll!GetModuleHandleA=forward:kernelbase.dll!GetModuleHandleA
@@ -244,6 +357,10 @@ kernel32.dll!GetFileType=forward:kernelbase.dll!GetFileType
 kernel32.dll!GetFileAttributesA=forward:kernelbase.dll!GetFileAttributesA
 kernel32.dll!GetFileAttributesW=forward:kernelbase.dll!GetFileAttributesW
 kernel32.dll!GetFileSize=forward:kernelbase.dll!GetFileSize
+kernel32.dll!CreateFileMappingA=forward:kernelbase.dll!CreateFileMappingA
+kernel32.dll!CreateFileMappingW=forward:kernelbase.dll!CreateFileMappingW
+kernel32.dll!MapViewOfFile=forward:kernelbase.dll!MapViewOfFile
+kernel32.dll!UnmapViewOfFile=forward:kernelbase.dll!UnmapViewOfFile
 kernel32.dll!SetEndOfFile=forward:kernelbase.dll!SetEndOfFile
 kernel32.dll!FindFirstFileW=forward:kernelbase.dll!FindFirstFileW
 kernel32.dll!FindClose=forward:kernelbase.dll!FindClose
@@ -259,6 +376,7 @@ kernel32.dll!QueryPerformanceFrequency=forward:kernelbase.dll!QueryPerformanceFr
 kernel32.dll!GetSystemTimeAsFileTime=forward:kernelbase.dll!GetSystemTimeAsFileTime
 kernel32.dll!VirtualAlloc=forward:kernelbase.dll!VirtualAlloc
 kernel32.dll!VirtualFree=forward:kernelbase.dll!VirtualFree
+kernel32.dll!VirtualQuery=win32:memory:query
 kernel32.dll!VirtualProtect=forward:kernelbase.dll!VirtualProtect
 kernel32.dll!HeapCreate=forward:kernelbase.dll!HeapCreate
 kernel32.dll!HeapDestroy=forward:kernelbase.dll!HeapDestroy
@@ -268,10 +386,22 @@ kernel32.dll!HeapReAlloc=forward:kernelbase.dll!HeapReAlloc
 kernel32.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 kernel32.dll!GetLastError=forward:kernelbase.dll!GetLastError
 kernel32.dll!SetLastError=forward:kernelbase.dll!SetLastError
+kernel32.dll!GetSystemInfo=forward:kernelbase.dll!GetSystemInfo
+kernel32.dll!GetNativeSystemInfo=forward:kernelbase.dll!GetNativeSystemInfo
+kernel32.dll!CreateEventA=forward:kernelbase.dll!CreateEventA
+kernel32.dll!CreateEventW=forward:kernelbase.dll!CreateEventW
+kernel32.dll!SetEvent=forward:kernelbase.dll!SetEvent
+kernel32.dll!ResetEvent=forward:kernelbase.dll!ResetEvent
+kernel32.dll!DuplicateHandle=forward:kernelbase.dll!DuplicateHandle
+kernel32.dll!WaitForSingleObject=forward:kernelbase.dll!WaitForSingleObject
 kernel32.dll!TlsAlloc=forward:kernelbase.dll!TlsAlloc
 kernel32.dll!TlsFree=forward:kernelbase.dll!TlsFree
 kernel32.dll!TlsGetValue=forward:kernelbase.dll!TlsGetValue
 kernel32.dll!TlsSetValue=forward:kernelbase.dll!TlsSetValue
+kernel32.dll!GetConsoleCP=forward:kernelbase.dll!GetConsoleCP
+kernel32.dll!GetConsoleOutputCP=forward:kernelbase.dll!GetConsoleOutputCP
+kernel32.dll!GetACP=forward:kernelbase.dll!GetACP
+kernel32.dll!GetOEMCP=forward:kernelbase.dll!GetOEMCP
 kernel32.dll!GetConsoleMode=forward:kernelbase.dll!GetConsoleMode
 kernel32.dll!SetConsoleMode=forward:kernelbase.dll!SetConsoleMode
 kernel32.dll!ReadConsoleA=forward:kernelbase.dll!ReadConsoleA
@@ -316,6 +446,11 @@ user32.dll!MessageBoxA=anyui:dialog:message-box-a
 user32.dll!MessageBoxW=anyui:dialog:message-box-w
 user32.dll!MessageBoxIndirectW=anyui:dialog:message-box-indirect-w
 user32.dll!GetDesktopWindow=wxe-ui:pseudo:desktop-window
+user32.dll!EnumDisplayMonitors=forward:wxegdi.dll!EnumDisplayMonitors
+user32.dll!GetMonitorInfoA=forward:wxegdi.dll!GetMonitorInfoA
+user32.dll!GetMonitorInfoW=forward:wxegdi.dll!GetMonitorInfoW
+user32.dll!MonitorFromPoint=forward:wxegdi.dll!MonitorFromPoint
+user32.dll!MonitorFromWindow=forward:wxegdi.dll!MonitorFromWindow
 user32.dll!InvalidateRect=anyui:window:invalidate
 user32.dll!GetKeyState=anyui:window:key-state
 user32.dll!GetCursorPos=anyui:window:cursor-pos
@@ -357,6 +492,8 @@ user32.dll!SetProcessDPIAware=anyui:profile:set-dpi-aware
 user32.dll!SetProcessDpiAwarenessContext=anyui:profile:set-dpi-context
 user32.dll!IsProcessDPIAware=anyui:profile:is-dpi-aware
 gdi32.dll!GetDeviceCaps=forward:wxegdi.dll!GetDeviceCaps
+gdi32.dll!CreateDCA=forward:wxegdi.dll!CreateDCA
+gdi32.dll!CreateDCW=forward:wxegdi.dll!CreateDCW
 gdi32.dll!WxeGetDisplayCaps=anyui:profile:display-caps
 user32.dll!RegisterClassA=wxe-ui:class:register-a
 user32.dll!RegisterClassW=wxe-ui:class:register-w
@@ -505,8 +642,8 @@ const NT_SERVICES: &str = "\
 0x0100,WxeGetModuleHandleA,private-win32-helper
 0x0101,WxeGetModuleHandleW,private-win32-helper
 0x0102,WxeGetProcAddress,private-win32-helper
-0x0103,WxeLoadLibraryA,private-win32-helper-loaded-modules-only
-0x0104,WxeLoadLibraryW,private-win32-helper-loaded-modules-only
+0x0103,WxeLoadLibraryA,private-win32-helper
+0x0104,WxeLoadLibraryW,private-win32-helper
 0x0105,WxeCreateFileA,private-win32-helper
 0x0106,WxeCreateFileW,private-win32-helper
 0x0107,WxeGetFileAttributesA,private-win32-helper
@@ -540,6 +677,22 @@ const BASE_DLLS: &[&str] = &[
     "comdlg32.dll",
 ];
 
+/// Starting a second program must leave installed DLLs alone. Check the
+/// complete generated set so an interrupted first installation can resume.
+pub fn runtime_ready(config: &WxeConfig) -> bool {
+    fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
+        && crate::cmdroutes::cmd_dlls()
+            .chain(BASE_DLLS.iter().copied())
+            .all(|dll| {
+                let mut st = [0; 7];
+                fs::stat(&installed_dll_path(config, dll), &mut st) == 0
+                    && st[0] == 0
+                    && st[1] >= 512
+            })
+        && path_exists(&join(&config.drive_c, "Users/Default"))
+        && path_exists(&join(&config.drive_c, "Windows/Temp"))
+}
+
 pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
     let mut ok = true;
     for dir in [
@@ -571,9 +724,6 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
         ok = false;
     }
 
-    if fs::write_bytes(&dll_routes_path(config), DLL_ROUTES.as_bytes()).is_err() {
-        ok = false;
-    }
     if fs::write_bytes(&ui_routes_path(config), UI_ROUTES.as_bytes()).is_err() {
         ok = false;
     }
@@ -606,7 +756,8 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
         ok = false;
     }
 
-    ok
+    // Only publish the new runtime version after every generated DLL succeeded.
+    ok && fs::write_bytes(&dll_routes_path(config), DLL_ROUTES.as_bytes()).is_ok()
 }
 
 pub fn path_exists(path: &str) -> bool {

@@ -12,6 +12,7 @@ pub(crate) fn perform_logout(
     dock_spawned: &mut bool,
     service_tids: &mut Vec<u32>,
 ) {
+    process::publish_desktop_session(false);
     println!("compositor: logout requested — terminating user processes...");
 
     let mut tids_to_kill: Vec<u32>;

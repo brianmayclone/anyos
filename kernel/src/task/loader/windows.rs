@@ -1,6 +1,7 @@
 use super::*;
 
 mod args;
+pub(crate) use args::split as split_command_line;
 
 #[cfg(target_arch = "x86_64")]
 mod tls;
@@ -29,7 +30,7 @@ const IMAGE_ORDINAL_FLAG64: u64 = 0x8000_0000_0000_0000;
 
 const MAX_PE_SECTIONS: usize = 96;
 const MAX_PE_IMAGE_SIZE: u64 = 512 * 1024 * 1024;
-const MAX_WXE_DLLS: usize = 64;
+const MAX_WXE_DLLS: usize = crate::syscall::windows::MAX_WXE_MODULES_PER_PROCESS - 2;
 const MAX_IMPORT_DESCRIPTORS: usize = 256;
 const MAX_IMPORTS_PER_DLL: usize = 4096;
 const MAX_EXPORTS_PER_DLL: usize = 8192;
@@ -70,6 +71,7 @@ const WXE_IMPORT_STUB_ADDR: u64 = WXE_PROCESS_BLOCK_BASE + WXE_PROCESS_BLOCK_SIZ
 
 #[derive(Clone, Copy)]
 struct PeImageInfo {
+    is_dll: bool,
     entry_rva: u32,
     image_base: u64,
     size_of_image: u32,
@@ -93,18 +95,19 @@ struct PeSection {
 }
 
 struct WxeLoadedModule {
+    path: String,
     name: String,
-    data: Vec<u8>,
+    data: alloc::sync::Arc<Vec<u8>>,
     info: PeImageInfo,
 }
 
 struct WxeLoadContext {
+    app_dir: String,
+    // Postorder, so dependencies receive PROCESS_ATTACH before their importers.
+    init_order: Vec<usize>,
+    depth: usize,
     modules: Vec<WxeLoadedModule>,
     user_pages: u32,
-    /// Address of a shared `xor eax,eax; ret` stub. Imports that cannot be
-    /// resolved (missing DLL, missing export) are pointed here so the image
-    /// still loads; each one is logged so the missing surface is visible.
-    unresolved_stub: u64,
 }
 
 struct WxeRuntimePointers {
@@ -173,6 +176,9 @@ fn load_and_run_with_args_x86_64(
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
+    let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
+    let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
+    crate::memory::vma::init_process(pd_phys, mmap_start);
     let result = match load_pe_image_into_pd(&data, pd_phys, &info, path, name, args) {
         Ok(result) => result,
         Err(err) => {
@@ -183,7 +189,11 @@ fn load_and_run_with_args_x86_64(
         }
     };
 
-    let tid = crate::task::scheduler::spawn_blocked(user_thread_trampoline, 100, name);
+    let tid = crate::task::scheduler::spawn_blocked(
+        user_thread_trampoline,
+        crate::syscall::windows::NORMAL_PRIORITY,
+        name,
+    );
     if tid == 0 {
         crate::syscall::windows::cleanup_process(pd_phys.as_u64());
         crate::memory::vma::destroy_process(pd_phys);
@@ -197,10 +207,7 @@ fn load_and_run_with_args_x86_64(
     copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x40, &id);
     copy_to_user_pd(pd_phys, WXE_TEB_BASE + 0x48, &id);
 
-    let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
-    let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
-    crate::memory::vma::init_process(pd_phys, mmap_start);
     crate::task::scheduler::set_thread_user_info(tid, pd_phys, result.brk);
     crate::task::scheduler::set_thread_abi(tid, crate::task::abi::AbiPersonality::WindowsX86_64);
     // Windows x64 code reaches the TEB/PEB through GS (`gs:[0x30]`, `gs:[0x60]`),
@@ -267,6 +274,7 @@ fn load_pe_image_into_pd(
         .ok_or("wxe: image size overflow")?;
     let image_pages = align_up(image_size, PAGE_SIZE) / PAGE_SIZE;
 
+    reserve_image(pd_phys, image_start, image_pages)?;
     let image_mapped = virtual_mem::map_pages_range_in_pd(
         pd_phys,
         VirtAddr::new(image_start),
@@ -301,14 +309,29 @@ fn load_pe_image_into_pd(
     let stub_pages = install_import_stub_page(pd_phys)?;
 
     let mut imports = WxeLoadContext {
+        app_dir: path
+            .rsplit_once('/')
+            .map_or(String::new(), |(dir, _)| dir.into()),
+        init_order: Vec::new(),
+        depth: 0,
         modules: Vec::new(),
         user_pages: stub_pages,
-        unresolved_stub: WXE_IMPORT_STUB_ADDR,
     };
-    if info.import_rva != 0 && info.import_size != 0 {
-        resolve_imports_for_image(pd_phys, data, info, info.image_base, &mut imports, "main")?;
+    // Windows maps ntdll even when only GetModuleHandle / GetProcAddress
+    // are used to access it. Never take the process runtime from the app.
+    if crate::fs::vfs::get_permissions(&wxe_system32_path("ntdll.dll")).is_ok() {
+        ensure_wxe_module_loaded(&mut imports, pd_phys, "ntdll.dll")?;
     }
-    // The WXE loader resolves LoadLibrary against the startup module list.
+    if info.import_rva != 0 && info.import_size != 0 {
+        resolve_imports_for_image(
+            pd_phys,
+            data,
+            info,
+            info.image_base,
+            Some(&mut imports),
+            "main",
+        )?;
+    }
     // The RichEdit class implementation itself lives in the native UI host.
     if find_loaded_module(&imports, "user32.dll").is_some() {
         let _ = ensure_wxe_module_loaded(&mut imports, pd_phys, "riched20.dll");
@@ -338,7 +361,10 @@ fn load_pe_image_into_pd(
         .image_base
         .checked_add(info.entry_rva as u64)
         .ok_or("wxe: entry address overflow")?;
-    let (entry, tls_pages) = tls::install(pd_phys, data, info, entry)?;
+    let (entry, tls_pages) = tls::install(pd_phys, data, info, entry, &imports)?;
+    for module in &imports.modules {
+        protect_pe_image(pd_phys, &module.data, &module.info)?;
+    }
     protect_mapped_page_range(pd_phys, WXE_IMPORT_STUB_ADDR, 1, PAGE_USER)?;
     protect_mapped_page_range(
         pd_phys,
@@ -426,6 +452,9 @@ fn install_wxe_process_block(
     // MinGW also imports writable MSVCRT variables directly through the IAT.
     put_block_u64(&mut block, WXE_CRT_DATA, WXE_WENVP_ADDR);
     put_block_u64(&mut block, WXE_CRT_DATA + 8, WXE_CMDLINE_W_ADDR);
+    put_block_u64(&mut block, WXE_CRT_DATA + 24, WXE_ENVP_ADDR);
+    put_block_u64(&mut block, WXE_CRT_DATA + 32, WXE_CMDLINE_A_ADDR);
+    put_block_u32(&mut block, WXE_CRT_DATA + 40, 1); // MB_CUR_MAX in the C locale
     // C-locale lconv with '.' decimal separator and empty monetary fields.
     let locale = WXE_CRT_SCRATCH_BASE + 0x680;
     put_block_u8(&mut block, locale + 0x70, b'.');
@@ -472,15 +501,18 @@ fn install_wxe_process_block(
     modules.push(crate::syscall::windows::WxeProcessModuleInit {
         name: String::from(name),
         base: info.image_base,
+        size: info.size_of_image,
     });
     modules.push(crate::syscall::windows::WxeProcessModuleInit {
         name: windows_basename(&image_path),
         base: info.image_base,
+        size: info.size_of_image,
     });
     for module in &imports.modules {
         modules.push(crate::syscall::windows::WxeProcessModuleInit {
-            name: module.name.clone(),
+            name: native_to_windows_image_path(&module.path),
             base: module.info.image_base,
+            size: module.info.size_of_image,
         });
     }
 
@@ -494,6 +526,7 @@ fn install_wxe_process_block(
         environment_a: WXE_ENV_A_ADDR,
         environment_w: WXE_ENV_W_ADDR,
         image_path: image_path.clone(),
+        app_dir: imports.app_dir.clone(),
         modules,
     });
 
@@ -806,6 +839,24 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
 }
 
 #[cfg(target_arch = "x86_64")]
+fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static str> {
+    use crate::memory::{user_vmap, vma};
+    // The PE loader installs pages directly. Reserve any part of the image
+    // that intersects an mmap arena before a heap or stack can use it.
+    let end = start + pages * PAGE_SIZE;
+    for (lo, hi) in [
+        (user_vmap::MMAP_BASE, user_vmap::MMAP_LIMIT),
+        (user_vmap::MMAP64_BASE, vma::MMAP64_LIMIT),
+    ] {
+        let (a, b) = (start.max(lo), end.min(hi));
+        if a < b && !vma::alloc_fixed_region64(pd, a, b - a) {
+            return Err("wxe: PE image collides with reserved memory");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
 fn map_pe_module_into_pd(
     data: &[u8],
     pd_phys: PhysAddr,
@@ -818,13 +869,24 @@ fn map_pe_module_into_pd(
         .ok_or("wxe: DLL image size overflow")?;
     let image_pages = align_up(image_size, PAGE_SIZE) / PAGE_SIZE;
 
+    // WXE currently maps DLLs at their preferred base. Never replace pages
+    // owned by the main program or by a dependency with a conflicting base.
+    if (0..image_pages)
+        .any(|i| virtual_mem::is_mapped_in_pd(pd_phys, VirtAddr::new(image_start + i * PAGE_SIZE)))
+    {
+        return Err("wxe: DLL preferred base is occupied");
+    }
+    reserve_image(pd_phys, image_start, image_pages)?;
     let mapped = virtual_mem::map_pages_range_in_pd(
         pd_phys,
         VirtAddr::new(image_start),
         image_pages,
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
-    )?;
+    ).map_err(|err| {
+        crate::memory::vma::free_region64(pd_phys, image_start, image_pages * PAGE_SIZE);
+        err
+    })?;
 
     let header_len = core::cmp::min(info.size_of_headers as usize, data.len());
     if header_len > 0 {
@@ -837,6 +899,46 @@ fn map_pe_module_into_pd(
     }
 
     Ok(mapped)
+}
+
+/// Map one additional DLL in the caller's address space. All callbacks
+/// run after SYSCALL returns to the generated LoadLibrary wrapper.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn load_plugin(
+    path: &str,
+    index: usize,
+) -> Result<(crate::syscall::windows::WxeProcessModuleInit, u64), &'static str> {
+    let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
+    let (uid, gid, mode) =
+        crate::fs::vfs::get_permissions(path).map_err(|_| "wxe: plugin missing")?;
+    if !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ)
+    {
+        return Err("wxe: plugin permission denied");
+    }
+    let data = crate::fs::vfs::read_file_to_vec(path).map_err(|_| "wxe: cannot read plugin")?;
+    let info = inspect_pe64(&data)?;
+    let base = info.image_base;
+    if !info.is_dll || base % PAGE_SIZE != 0 {
+        return Err("wxe: invalid plugin image");
+    }
+    let pages = map_pe_module_into_pd(&data, pd, &info)?;
+    let result = (|| {
+        resolve_imports_for_image(pd, &data, &info, base, None, path)?;
+        protect_pe_image(pd, &data, &info)?;
+        tls::plugin(pd, &data, &info, index)
+    })();
+    let (entry, extra) = result.map_err(|err| {
+        crate::syscall::handlers::discard_process_pages(base, base + pages as u64 * PAGE_SIZE);
+        crate::memory::vma::free_region64(pd, base, pages as u64 * PAGE_SIZE);
+        err
+    })?;
+    crate::task::scheduler::adjust_current_user_pages((pages + extra) as i32);
+    let module = crate::syscall::windows::WxeProcessModuleInit {
+        name: native_to_windows_image_path(path),
+        base,
+        size: info.size_of_image,
+    };
+    Ok((module, entry))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -865,13 +967,18 @@ fn protect_pe_image(
     Ok(())
 }
 
+enum ImportSource<'a> {
+    Startup(&'a mut WxeLoadContext, usize),
+    Resident(u64),
+}
+
 #[cfg(target_arch = "x86_64")]
 fn resolve_imports_for_image(
     pd_phys: PhysAddr,
     data: &[u8],
     info: &PeImageInfo,
     image_base: u64,
-    ctx: &mut WxeLoadContext,
+    mut ctx: Option<&mut WxeLoadContext>,
     image_name: &str,
 ) -> Result<(), &'static str> {
     if info.import_rva == 0 || info.import_size == 0 {
@@ -900,20 +1007,29 @@ fn resolve_imports_for_image(
         }
 
         let dll_name = read_cstr_rva(data, info, name_rva, 260)?;
-        // A missing or unloadable DLL is not fatal: point every import from it at
-        // the shared stub so the image still loads. The actual surface is logged.
-        let module_idx = match ensure_wxe_module_loaded(ctx, pd_phys, &dll_name) {
-            Ok(idx) => Some(idx),
-            Err(err) => {
-                crate::serial_verbose_println!(
-                    "wxe loader: '{}' import DLL '{}' unavailable ({}); stubbing its imports",
-                    image_name,
-                    dll_name,
-                    err
-                );
-                None
+        // Keep the existing fallback for missing APIs. A malformed image
+        // or failed mapping must abort the load, including its importers.
+        let source = if let Some(loader) = ctx.as_deref_mut() {
+            match ensure_wxe_module_loaded(loader, pd_phys, &dll_name) {
+                Ok(idx) => Some(ImportSource::Startup(loader, idx)),
+                Err("wxe: imported DLL missing") => {
+                    crate::serial_verbose_println!(
+                        "wxe loader: '{}' import DLL '{}' unavailable, stubbing its imports",
+                        image_name,
+                        dll_name
+                    );
+                    None
+                }
+                Err(err) => return Err(err),
             }
+        } else {
+            // A plugin can import the executable and all DLLs already in
+            // this process. Do not retain their original file buffers.
+            let base = crate::syscall::windows::lookup_current_module_base(&dll_name)
+                .ok_or("wxe: plugin dependency is not loaded")?;
+            Some(ImportSource::Resident(base))
         };
+        let mut source = source;
         let lookup_rva = if original_first_thunk != 0 {
             original_first_thunk
         } else {
@@ -931,40 +1047,58 @@ fn resolve_imports_for_image(
                 break;
             }
 
-            let resolved = match module_idx {
-                Some(idx) => {
-                    if thunk & IMAGE_ORDINAL_FLAG64 != 0 {
-                        let ordinal = (thunk & 0xFFFF) as u16;
-                        resolve_export_by_ordinal(ctx, pd_phys, idx, ordinal, 0).map_err(|e| {
-                            crate::serial_verbose_println!(
-                                "wxe loader: unresolved import {}!#{} ({}) -> stub",
-                                dll_name,
-                                ordinal,
-                                e
-                            );
-                        })
-                    } else {
-                        let import_name_rva = (thunk as u32)
-                            .checked_add(2)
-                            .ok_or("wxe: import name RVA overflow")?;
-                        let import_name = read_cstr_rva(data, info, import_name_rva, 512)?;
-                        resolve_export_by_name(ctx, pd_phys, idx, &import_name, 0).map_err(|e| {
-                            crate::serial_verbose_println!(
-                                "wxe loader: unresolved import {}!{} ({}) -> stub",
-                                dll_name,
-                                import_name,
-                                e
-                            );
-                        })
-                    }
-                }
-                None => Err(()),
+            let target = if let Some(source) = source.as_mut() {
+                let (symbol, addr) = if thunk & IMAGE_ORDINAL_FLAG64 != 0 {
+                    let ordinal = thunk as u16;
+                    let addr = match source {
+                        ImportSource::Startup(loader, idx) => {
+                            resolve_export_by_ordinal(loader, pd_phys, *idx, ordinal, 0).ok()
+                        }
+                        ImportSource::Resident(base) => {
+                            crate::syscall::windows::resolve_user_export_by_ordinal(
+                                *base, ordinal, 0,
+                            )
+                        }
+                    };
+                    (alloc::format!("#{}", ordinal), addr)
+                } else {
+                    let name_rva = u32::try_from(thunk)
+                        .ok()
+                        .and_then(|v| v.checked_add(2))
+                        .ok_or("wxe: import name RVA overflow")?;
+                    let symbol = read_cstr_rva(data, info, name_rva, 512)?;
+                    let addr = match source {
+                        ImportSource::Startup(loader, idx) => {
+                            resolve_export_by_name(loader, pd_phys, *idx, &symbol, 0).ok()
+                        }
+                        ImportSource::Resident(base) => {
+                            crt_variable(&dll_name, &symbol).or_else(|| {
+                                crate::syscall::windows::resolve_user_export_by_name(
+                                    *base, &symbol, 0,
+                                )
+                            })
+                        }
+                    };
+                    (symbol, addr)
+                };
+                addr.unwrap_or_else(|| {
+                    crate::serial_verbose_println!(
+                        "wxe loader: unresolved import {}!{} -> stub",
+                        dll_name,
+                        symbol
+                    );
+                    WXE_IMPORT_STUB_ADDR
+                })
+            } else {
+                WXE_IMPORT_STUB_ADDR
             };
-            let target = resolved.unwrap_or(ctx.unresolved_stub);
 
             let iat_rva = first_thunk
                 .checked_add((thunk_idx * 8) as u32)
                 .ok_or("wxe: IAT RVA overflow")?;
+            if iat_rva as u64 + 8 > info.size_of_image as u64 {
+                return Err("wxe: IAT outside image");
+            }
             let iat_addr = image_base
                 .checked_add(iat_rva as u64)
                 .ok_or("wxe: IAT address overflow")?;
@@ -993,35 +1127,68 @@ fn ensure_wxe_module_loaded(
         return Err("wxe: too many imported DLLs");
     }
 
-    let path = wxe_system32_path(&name);
-    let data = crate::fs::vfs::read_file_to_vec(&path).map_err(|_| "wxe: imported DLL missing")?;
-    let info = inspect_pe64(&data)?;
-    if info.tls_rva != 0 && info.tls_size != 0 {
-        return Err("wxe: DLL TLS callbacks are not implemented yet");
+    if ctx.depth >= 32 {
+        return Err("wxe: DLL dependency chain too deep");
     }
 
+    // Generated WXE libraries retain priority. Resolve other DLLs beside
+    // the executable, including imports of imports. Never search the cwd.
+    let system = wxe_system32_path(&name);
+    let (path, data) = match crate::fs::vfs::read_file_to_vec(&system) {
+        Ok(data) => (system, data),
+        Err(_) => {
+            if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
+                return Err("wxe: imported DLL missing");
+            }
+            let local = alloc::format!("{}/{}", ctx.app_dir, name);
+            let (uid, gid, mode) =
+                crate::fs::vfs::get_permissions(&local).map_err(|_| "wxe: imported DLL missing")?;
+            if !crate::fs::permissions::check_permission(
+                uid,
+                gid,
+                mode,
+                crate::fs::permissions::PERM_READ,
+            ) {
+                return Err("wxe: application DLL permission denied");
+            }
+            let data = crate::fs::vfs::read_file_to_vec(&local)
+                .map_err(|_| "wxe: imported DLL missing")?;
+            (local, data)
+        }
+    };
+    let data = alloc::sync::Arc::new(data);
+    let info = inspect_pe64(&data)?;
+    if !info.is_dll {
+        return Err("wxe: expected IMAGE_FILE_DLL");
+    }
     let mapped_pages = map_pe_module_into_pd(&data, pd_phys, &info)?;
     ctx.user_pages = ctx.user_pages.saturating_add(mapped_pages);
 
     let idx = ctx.modules.len();
-    ctx.modules.push(WxeLoadedModule { name, data, info });
+    ctx.modules.push(WxeLoadedModule {
+        path,
+        name,
+        data,
+        info,
+    });
 
     let module_info = ctx.modules[idx].info;
     if module_info.import_rva != 0 && module_info.import_size != 0 {
         let module_data = ctx.modules[idx].data.clone();
         let module_name = ctx.modules[idx].name.clone();
-        resolve_imports_for_image(
+        ctx.depth += 1;
+        let result = resolve_imports_for_image(
             pd_phys,
             &module_data,
             &module_info,
             module_info.image_base,
-            ctx,
+            Some(ctx),
             &module_name,
-        )?;
+        );
+        ctx.depth -= 1;
+        result?;
     }
-
-    let module_data = ctx.modules[idx].data.clone();
-    protect_pe_image(pd_phys, &module_data, &module_info)?;
+    ctx.init_order.push(idx);
 
     crate::serial_verbose_println!(
         "wxe loader: mapped DLL '{}' base={:#x} pages={}",
@@ -1038,6 +1205,27 @@ fn find_loaded_module(ctx: &WxeLoadContext, name: &str) -> Option<usize> {
         .position(|module| module.name.eq_ignore_ascii_case(name))
 }
 
+fn crt_variable(dll: &str, name: &str) -> Option<u64> {
+    // Data imports are per-process writable storage, never code addresses.
+    if dll.eq_ignore_ascii_case("msvcrt.dll") {
+        match name {
+            "__argc" => return Some(WXE_ARGC_ADDR),
+            "__argv" => return Some(WXE_ARGV_PTR_ADDR),
+            "__wargv" => return Some(WXE_WARGV_PTR_ADDR),
+            "_iob" => return Some(WXE_CRT_SCRATCH_BASE + 0x80),
+            "__mb_cur_max" => return Some(WXE_CRT_DATA + 40),
+            "__winitenv" => return Some(WXE_CRT_DATA),
+            "_wcmdln" => return Some(WXE_CRT_DATA + 8),
+            "_fmode" => return Some(WXE_CRT_DATA + 16),
+            "_commode" => return Some(WXE_CRT_DATA + 20),
+            "__initenv" => return Some(WXE_CRT_DATA + 24),
+            "_acmdln" => return Some(WXE_CRT_DATA + 32),
+            _ => {}
+        }
+    }
+    None
+}
+
 #[cfg(target_arch = "x86_64")]
 fn resolve_export_by_name(
     ctx: &mut WxeLoadContext,
@@ -1046,15 +1234,8 @@ fn resolve_export_by_name(
     name: &str,
     depth: u32,
 ) -> Result<u64, &'static str> {
-    // Data imports are per-process writable storage, never code addresses.
-    if ctx.modules[module_idx].name.eq_ignore_ascii_case("msvcrt.dll") {
-        match name {
-            "__winitenv" => return Ok(WXE_CRT_DATA),
-            "_wcmdln" => return Ok(WXE_CRT_DATA + 8),
-            "_fmode" => return Ok(WXE_CRT_DATA + 16),
-            "_commode" => return Ok(WXE_CRT_DATA + 20),
-            _ => {}
-        }
+    if let Some(addr) = crt_variable(&ctx.modules[module_idx].name, name) {
+        return Ok(addr);
     }
     if depth > MAX_FORWARDER_DEPTH {
         return Err("wxe: export forwarder depth exceeded");
@@ -1078,21 +1259,33 @@ fn resolve_export_by_name(
         }
 
         let mut found = None;
-        for idx in 0..number_of_names {
+        // PE name pointers are lexically sorted. GTK imports thousands of
+        // names, making a linear scan for each thunk prohibitively slow.
+        let (mut lo, mut hi) = (0, number_of_names);
+        while lo < hi {
+            let idx = (lo + hi) / 2;
             let name_ptr_off = rva_to_file_offset(
                 &module.data,
                 &module.info,
-                address_of_names + (idx * 4) as u32,
+                address_of_names
+                    .checked_add((idx * 4) as u32)
+                    .ok_or("wxe: export name overflow")?,
                 4,
             )
             .ok_or("wxe: export name table OOB")?;
             let export_name_rva = read_u32(&module.data, name_ptr_off)?;
             let export_name = read_cstr_rva(&module.data, &module.info, export_name_rva, 512)?;
-            if export_name == name {
+            if export_name.as_str() < name {
+                lo = idx + 1;
+            } else if export_name.as_str() > name {
+                hi = idx;
+            } else {
                 let ord_off = rva_to_file_offset(
                     &module.data,
                     &module.info,
-                    address_of_ordinals + (idx * 2) as u32,
+                    address_of_ordinals
+                        .checked_add((idx * 2) as u32)
+                        .ok_or("wxe: export ordinal overflow")?,
                     2,
                 )
                 .ok_or("wxe: export ordinal table OOB")?;
@@ -1231,18 +1424,7 @@ fn wxe_system32_path(name: &str) -> String {
 }
 
 fn normalize_dll_name(name: &str) -> String {
-    let trimmed = name
-        .rsplit(|c| c == '\\' || c == '/')
-        .next()
-        .unwrap_or(name);
-    let mut out = String::new();
-    for byte in trimmed.bytes() {
-        out.push(byte.to_ascii_lowercase() as char);
-    }
-    if !out.ends_with(".dll") {
-        out.push_str(".dll");
-    }
-    out
+    crate::syscall::windows::normalize_module_name(name)
 }
 
 fn rva_to_file_offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Option<usize> {
@@ -1390,7 +1572,24 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
         return Err("wxe: section table out of bounds");
     }
 
+    if size_of_headers > size_of_image {
+        return Err("wxe: headers exceed image");
+    }
+    for i in 0..section_count as usize {
+        let section = parse_section(data, sections_offset + i * 40)?;
+        if section.raw_size != 0
+            && section.raw_ptr as u64 + section.raw_size as u64 > data.len() as u64
+        {
+            return Err("wxe: section outside file");
+        }
+        if section.virtual_address as u64 + section.virtual_size.max(section.raw_size) as u64
+            > size_of_image as u64
+        {
+            return Err("wxe: section outside image");
+        }
+    }
     Ok(PeImageInfo {
+        is_dll: read_u16(data, coff + 18)? & 0x2000 != 0,
         entry_rva: read_u32(data, opt + 16)?,
         image_base,
         size_of_image,
@@ -1416,7 +1615,7 @@ fn validate_user_image_range(image_base: u64, size_of_image: u64) -> Result<(), 
     let image_end = image_base
         .checked_add(size_of_image)
         .ok_or("wxe: image address overflow")?;
-    if image_end >= USER_STACK_TOP {
+    if image_end >= WXE_PROCESS_BLOCK_BASE {
         return Err("wxe: PE image overlaps reserved user address space");
     }
     Ok(())

@@ -367,6 +367,7 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/liblxecore/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libvideo/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libvideo_encoder/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwebview/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libjs/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libanyui_client/src/*.rs"
@@ -392,6 +393,9 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libwxeui/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/daemons/*/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/system/daemons/rdpd/tls.c"
+  "${CMAKE_SOURCE_DIR}/third_party/bearssl/inc/*.h"
+  "${CMAKE_SOURCE_DIR}/third_party/bearssl/src/*.c"
   "${CMAKE_SOURCE_DIR}/system/compositor/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/utilities/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/src/*.rs"
@@ -405,6 +409,7 @@ file(GLOB _WS_TOMLS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/liblxecore/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libhttp_client/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libvideo/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libvideo_encoder/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libwebview/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libjs/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libanyui_client/Cargo.toml"
@@ -1043,6 +1048,7 @@ add_rust_user_program(ac)
 add_rust_user_program(file)
 add_rust_user_program(httpd)
 add_rust_user_program(vncd)
+add_rust_user_program(rdpd)
 add_rust_user_program(vdagent)
 add_rust_user_program(vmd)
 add_rust_user_program(vmctl)

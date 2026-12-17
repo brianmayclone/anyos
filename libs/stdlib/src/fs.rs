@@ -11,6 +11,9 @@ pub const O_APPEND: u32 = 2;
 pub const O_CREATE: u32 = 4;
 pub const O_TRUNC: u32 = 8;
 pub const O_SYNC: u32 = 0x20;
+/// Request an exclusive, nonblocking advisory lock on an existing file.
+/// Released on last close. Cannot be combined with O_CREATE or O_TRUNC.
+pub const O_EXLOCK: u32 = 0x40;
 
 /// Translate kernel error codes to u32::MAX for backward compatibility.
 /// Kernel returns (-errno) as u32 on error (top bit set). Convert to u32::MAX

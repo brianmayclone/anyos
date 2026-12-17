@@ -1,7 +1,7 @@
 //! Structured logging API for anyOS user programs.
 //!
 //! Messages are sent to the central `logd` daemon via the "log" named pipe.
-//! The pipe is opened lazily on first use and cached for the process lifetime.
+//! The pipe is opened lazily and reconnected if logd replaces the endpoint.
 //!
 //! Wire format: `LEVEL|source|message\n`
 //!
@@ -14,7 +14,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-/// Pipe ID cache. 0 = not yet opened, u32::MAX = open failed.
+/// Cache only live pipe IDs. A logger can start after its clients.
 static LOG_PIPE: AtomicU32 = AtomicU32::new(0);
 
 /// Log severity levels matching logd protocol.
@@ -28,11 +28,10 @@ pub const LEVEL_DEBUG: &str = "DEBUG";
 fn get_pipe() -> u32 {
     let cached = LOG_PIPE.load(Ordering::Relaxed);
     if cached != 0 {
-        return if cached == u32::MAX { 0 } else { cached };
+        return cached;
     }
     let id = crate::ipc::pipe_open("log");
-    if id == 0 {
-        LOG_PIPE.store(u32::MAX, Ordering::Relaxed);
+    if id == 0 || id == u32::MAX {
         0
     } else {
         LOG_PIPE.store(id, Ordering::Relaxed);
@@ -124,7 +123,15 @@ pub fn log_msg(level: &str, args: core::fmt::Arguments) {
         pos += 1;
     }
 
-    crate::ipc::pipe_write(pipe, &buf[..pos]);
+    if crate::ipc::pipe_write(pipe, &buf[..pos]) == u32::MAX {
+        // The old pipe disappeared. Only an absent endpoint warrants
+        // retrying this atomic record. A full pipe returns zero.
+        let _ = LOG_PIPE.compare_exchange(pipe, 0, Ordering::Relaxed, Ordering::Relaxed);
+        let fresh = get_pipe();
+        if fresh != 0 && fresh != pipe {
+            let _ = crate::ipc::pipe_write(fresh, &buf[..pos]);
+        }
+    }
 }
 
 /// Log an informational message to the system log.

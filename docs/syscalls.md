@@ -97,6 +97,48 @@ Used by 32-bit compatibility mode (libc, TCC-compiled programs).
 | 107 | `ftruncate` | fd, length | 0 or error | Truncate open file to given length |
 | 108 | `isatty` | fd | 1 or 0 | Returns 1 for stdin/stdout/stderr, 0 for files |
 
+## Desktop and native video
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 211 | `random_strong` | destination, bytes | bytes copied or 0 | At most 256 bytes. Requires a complete read from a hardware or VirtIO random source. |
+| 522 | `gpu_video` | op, index or handle, x, y, flags | operation result or 0xffffffff | x86-64 native H.264. Only query is available without display permission. |
+| 708 | `desktop_session` | op | token, frame serial or 0 | Query active session (0) or frame serial (3). Only the compositor may publish login (1), logout (2) or a frame (4). |
+
+The desktop token combines generation in the high half and UID in the low
+half. Zero means no session. The frame serial grants no capture permission.
+[Remote Desktop](rdp.md) checks both account policy and the current token.
+
+The [video ABI](../libs/libgpu_abi/src/encode.rs) has four operations.
+The [Rust client](../libs/libsyscall/src/encoder.rs) closes streams on drop.
+Handles are scoped to one address space and expire at process exit.
+
+| Op | Second argument | x | y | flags | Result |
+|---|---|---|---|---|---|
+| 0 query | adapter index | output pointer | 32 | version 1 | descriptor length |
+| 0 query | `0xffffffff` | output pointer | 8 | version 1 | RAM test status length, only after `gpu=stage` |
+| 1 open | descriptor location | width | height | version 1 | stream handle |
+| 2 submit | stream handle | packed XRGB pointer | Annex B output pointer | capacity in high 32 bits and force-IDR bit 0 | packet bytes |
+| 3 close | stream handle | 0 | 0 | 0 | 0 |
+
+Use macroblock-aligned dimensions and the exact capacity returned by
+`Shape::max_packet`. Each stream uses private kernel buffers. Only a
+successful device probe can expose hardware capability bits. The final
+descriptor word records chip verification (bit 0) and firmware format
+validation (bit 1) independently of the active capabilities.
+The [firmware RAM test](gpu-initialisierung.md) returns two little-endian
+32-bit status words, AMD first and NVIDIA second. Both use the same
+status layout as the adapter descriptor.
+
+| Bits | Meaning in ascending bit order |
+|---|---|
+| 0–2 | chip verified, firmware format checked, buffers staged |
+| 3–6 | PSP responded, VCN CPU ready, FSP responded, GSP ready |
+| 7–9 | timeout, validation or device error, resources quarantined |
+| 10–13 | firmware missing, allocation failed, device in use or ambiguous, unsupported state |
+| 14–15 | initialization requested, MMIO unavailable |
+| 16–31 | reserved, must be zero |
+
 ## Filesystem Operations
 
 | # | Name | Args | Return | Description |

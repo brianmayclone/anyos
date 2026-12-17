@@ -48,11 +48,19 @@ pub mod drivers {
         pub trait Driver {}
     }
     pub mod pci {
+        pub fn devices() -> Vec<PciDevice> {
+            let mut list = vec![crate::CARD];
+            if crate::MULTI_GPU.get() {
+                list.push(crate::SECONDARY);
+            }
+            list
+        }
         pub fn pci_config_read32(_: u8, _: u8, _: u8, _: u8) -> u32 {
             panic!("Unexpected PCI access")
         }
         #[derive(Clone, Copy)]
         pub struct PciDevice {
+            pub class_code: u8,
             pub bus: u8,
             pub device: u8,
             pub function: u8,
@@ -65,6 +73,7 @@ pub mod drivers {
     pub mod framebuffer {
         #[derive(Clone, Copy)]
         pub struct FramebufferInfo {
+            pub gop_owner: Option<(u8, u8, u8)>,
             pub addr: u64,
             pub width: u32,
             pub height: u32,
@@ -119,11 +128,13 @@ trait GpuDriver {
     fn dma_surface_upload(&mut self, id: u32, data: &[u8], w: u32, h: u32) -> bool;
     fn dma_texel_bytes(&mut self, id: u32) -> Option<usize>;
     fn compute_gemv(&mut self, job: Gemv, x: &[u8], y: &mut [u8]) -> bool;
+    fn compute_grid(&mut self, job: Grid<'_>, data: &mut [u8]) -> bool;
     fn destroy_3d_resource(&mut self, id: u32) -> bool;
     fn release_3d_context(&mut self, owner: u64);
 }
 
 thread_local! {
+    static MULTI_GPU: Cell<bool> = const { Cell::new(false) };
     static BOOT_FB: Cell<Option<&'static FramebufferInfo>> = const { Cell::new(None) };
     static ACTIVE: RefCell<Option<Box<dyn GpuDriver>>> = const { RefCell::new(None) };
 }
@@ -140,6 +151,7 @@ fn create_hal_driver(_: &str) -> Option<Box<dyn drivers::hal::Driver>> {
 }
 
 const CARD: PciDevice = PciDevice {
+    class_code: 3,
     bus: 7,
     device: 3,
     function: 1,
@@ -149,6 +161,7 @@ const CARD: PciDevice = PciDevice {
     bars: [0; 6],
 };
 const SCREEN: FramebufferInfo = FramebufferInfo {
+    gop_owner: None,
     addr: 0x13_4f00_0000,
     width: 1919,
     height: 1081,
@@ -244,6 +257,28 @@ const NV: PciDevice = PciDevice {
     device_id: 0x2684,
     ..CARD
 };
+
+const SECONDARY: PciDevice = PciDevice { bus: 12, ..NV };
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn only_the_gop_owner_can_claim_a_multi_gpu_screen() {
+    static GOP: FramebufferInfo = FramebufferInfo {
+        gop_owner: Some((12, 3, 1)),
+        ..SCREEN
+    };
+    MULTI_GPU.set(true);
+    BOOT_FB.set(Some(&SCREEN));
+    assert!(!amd::init_and_register(&CARD));
+    assert!(!nvidia::init_and_register(&SECONDARY));
+    BOOT_FB.set(Some(&GOP));
+    assert!(!amd::init_and_register(&CARD));
+    assert!(!nvidia::init_and_register(&NV));
+    assert!(nvidia::init_and_register(&SECONDARY));
+    ACTIVE.with_borrow(|gpu| {
+        assert_eq!(gpu.as_ref().unwrap().compute_info().location, 0x0601030c);
+    });
+}
 
 #[test]
 fn discovery_reports_scanout_only_and_does_not_replace_an_existing_display() {

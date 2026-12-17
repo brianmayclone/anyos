@@ -2389,6 +2389,7 @@ pub fn run_once() -> u32 {
     }
 
     // ── Phase 2.9: Accessibility pipe — poll & inject ──────────────
+    let mut semantic_requests = alloc::vec::Vec::new();
     {
         let st = crate::state();
         let mut acc_events: alloc::vec::Vec<(crate::control::ControlId, u32)> =
@@ -2396,7 +2397,9 @@ pub fn run_once() -> u32 {
         // Temporarily take `acc` out of `st` to satisfy the borrow checker:
         // poll_and_handle needs &mut AccState (from st.acc) AND &mut AnyuiState.
         if let Some(mut acc) = st.acc.take() {
-            crate::accessibility::poll_and_handle(&mut acc, st, &mut acc_events);
+            crate::accessibility::poll_and_handle(
+                &mut acc, st, &mut acc_events, &mut semantic_requests,
+            );
             st.acc = Some(acc);
         }
         // Fire each queued event (CLICK, SUBMIT, …) through the normal callback path.
@@ -2445,6 +2448,12 @@ pub fn run_once() -> u32 {
             None => {}
         }
         (pcb.cb)(pcb.id, pcb.event_type, pcb.userdata);
+    }
+
+    // Resolve each semantic action against the live tree. Its callback may
+    // rebuild the controls or open a modal before the next request.
+    for request in semantic_requests {
+        crate::accessibility::semantic::dispatch(&request);
     }
 
     // Tear down a finished drag session now that DROP / DRAG_END callbacks

@@ -2,32 +2,7 @@
 
 /// Fill `buf` with the best entropy the kernel can provide.
 pub fn fill_random(buf: &mut [u8]) {
-    let mut filled = 0usize;
-
-    #[cfg(target_arch = "x86_64")]
-    {
-        filled = crate::drivers::virtio::rng::fill_random(buf);
-    }
-
-    if filled < buf.len() && has_hw_rng() {
-        while filled + 8 <= buf.len() {
-            if let Some(val) = hw_random_u64() {
-                buf[filled..filled + 8].copy_from_slice(&val.to_ne_bytes());
-                filled += 8;
-            } else {
-                break;
-            }
-        }
-        if filled < buf.len() {
-            if let Some(val) = hw_random_u64() {
-                let bytes = val.to_ne_bytes();
-                let remaining = buf.len() - filled;
-                buf[filled..filled + remaining].copy_from_slice(&bytes[..remaining]);
-                filled = buf.len();
-            }
-        }
-    }
-
+    let mut filled = fill_from_rng(buf);
     if filled < buf.len() {
         let mut state = counter_entropy();
         state ^= crate::arch::hal::timer_current_ticks() as u64;
@@ -40,6 +15,29 @@ pub fn fill_random(buf: &mut [u8]) {
             filled += chunk;
         }
     }
+}
+
+/// Return the number of bytes sourced from a hardware or paravirtual RNG.
+/// Key generation must fail closed if this is less than the requested size.
+pub fn fill_from_rng(buf: &mut [u8]) -> usize {
+    let mut filled = 0usize;
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        filled = crate::drivers::virtio::rng::fill_random(buf);
+    }
+
+    if filled < buf.len() && has_hw_rng() {
+        for chunk in buf[filled..].chunks_mut(8) {
+            let Some(word) = (0..10).find_map(|_| hw_random_u64()) else {
+                break;
+            };
+            chunk.copy_from_slice(&word.to_ne_bytes()[..chunk.len()]);
+            filled += chunk.len();
+        }
+    }
+
+    filled
 }
 
 #[inline]

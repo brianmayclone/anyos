@@ -39,6 +39,7 @@ corevm/vmmanager/windows
 corevm/vmmanager/Test2
 x
 .codex
+/.codex-attachments/
 *.log
 *.cache
 *.bak

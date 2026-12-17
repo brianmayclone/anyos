@@ -1,0 +1,119 @@
+//! Validate the thread and reply channel of a ConfD client.
+//! The existing byte-stream protocol carries a caller-supplied TID. A kernel
+//! thread lookup verifies liveness and UID, but is not a pipe peer credential.
+//! Host tests: rustc --edition 2021 --test system/daemons/confd/src/identity.rs
+
+pub const THREAD_ENTRY_SIZE: usize = 80;
+pub const MAX_THREADS: usize = 256;
+
+/// SYS_SYSINFO(1) reports user page count at offset 32 and UID at offset 56.
+/// Never infer a UID from a partial snapshot, a kernel worker or a dead thread.
+pub fn live_uid(snapshot: &[u8], count: u32, tid: u32) -> Option<u16> {
+    if tid == 0 || tid == u32::MAX || count as usize > MAX_THREADS {
+        return None;
+    }
+    let entries = snapshot.get(..count as usize * THREAD_ENTRY_SIZE)?;
+    let mut uid = None;
+    for row in entries.chunks_exact(THREAD_ENTRY_SIZE) {
+        if row[..4] != tid.to_le_bytes() {
+            continue;
+        }
+        if uid.is_some() || row[5] > 2 || row[32..36] == [0; 4] {
+            return None;
+        }
+        uid = Some(u16::from_le_bytes([row[56], row[57]]));
+    }
+    uid
+}
+
+/// libconf uses confd-<tid>-<sequence>. The original wire format used
+/// confd-<tid>, implicitly when the second tab was absent.
+pub fn valid_reply_name(tid: u32, name: &str) -> bool {
+    if name.is_empty() {
+        return true;
+    }
+    let Some(rest) = name.strip_prefix("confd-") else {
+        return false;
+    };
+    let (id, seq) = rest.split_once('-').unwrap_or((rest, "0"));
+    [id, seq]
+        .iter()
+        .all(|n| n.len() <= 10 && n.bytes().all(|b| b.is_ascii_digit()))
+        && id.parse::<u32>() == Ok(tid)
+        && seq.parse::<u32>().is_ok()
+}
+
+pub fn matches_registration(
+    registered_uid: u16,
+    registered_pipe: u32,
+    uid: Option<u16>,
+    pipe: u32,
+) -> bool {
+    pipe != 0 && pipe != u32::MAX && registered_pipe == pipe && uid == Some(registered_uid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn thread(id: u32, uid: u16) -> [u8; THREAD_ENTRY_SIZE] {
+        let mut row = [0; THREAD_ENTRY_SIZE];
+        row[..4].copy_from_slice(&id.to_le_bytes());
+        row[5] = 2;
+        row[32] = 1;
+        row[56..58].copy_from_slice(&uid.to_le_bytes());
+        row
+    }
+
+    #[test]
+    fn only_a_known_active_client_can_be_root() {
+        let mut row = thread(82, 0);
+        assert_eq!(live_uid(&row, 1, 82), Some(0));
+        assert_eq!(live_uid(&row, 1, 83), None);
+        assert_eq!(live_uid(&row, 1, 0), None);
+        for state in [3, 4, u8::MAX] {
+            row[5] = state;
+            assert_eq!(live_uid(&row, 1, 82), None);
+        }
+        row[5] = 1;
+        row[32] = 0;
+        assert_eq!(live_uid(&row, 1, 82), None);
+    }
+
+    #[test]
+    fn incomplete_or_ambiguous_snapshot_is_rejected() {
+        let row = thread(27, 1000);
+        assert_eq!(live_uid(&row, 1, 27), Some(1000));
+        assert_eq!(live_uid(&row, 0, 27), None);
+        assert_eq!(live_uid(&row, 2, 27), None);
+        assert_eq!(live_uid(&row, u32::MAX, 27), None);
+        assert_eq!(live_uid(&[row, thread(27, 0)].concat(), 2, 27), None);
+    }
+
+    #[test]
+    fn both_live_uid_and_reply_pipe_must_match_hello() {
+        assert!(matches_registration(0, 12, Some(0), 12));
+        assert!(matches_registration(10, 12, Some(10), 12));
+        assert!(!matches_registration(0, 12, None, 12));
+        assert!(!matches_registration(0, 12, Some(10), 12));
+        assert!(!matches_registration(10, 12, Some(0), 12));
+        for pipe in [0, u32::MAX, 13] {
+            assert!(!matches_registration(0, 12, Some(0), pipe));
+        }
+    }
+
+    #[test]
+    fn current_and_legacy_reply_names() {
+        for name in ["", "confd-7", "confd-7-1234"] {
+            assert!(valid_reply_name(7, name));
+        }
+        for name in [
+            "other",
+            "confd-77-1",
+            "confd-7-",
+            "confd-7-xyz",
+            "confd-7-1-2",
+        ] {
+            assert!(!valid_reply_name(7, name));
+        }
+    }
+}

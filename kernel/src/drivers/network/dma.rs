@@ -1,6 +1,7 @@
 //! Coherent x86 Ethernet DMA rings with one page per packet. Devices use
-//! physical addresses. CPUs must always use the kernel physmap, including
-//! in an IRQ arriving under an LXE/WXE address space with no identity map.
+//! physical addresses unless an IOVA window is installed. CPUs always use
+//! the kernel physmap, including in an IRQ arriving under an LXE/WXE
+//! address space with no identity map.
 
 use crate::memory::{
     address::{PhysAddr, VirtAddr},
@@ -16,9 +17,8 @@ struct Page {
 }
 
 impl Page {
-    fn allocate() -> Option<Self> {
-        // These controllers have 64-bit descriptor and ring addresses.
-        let dma = physical::alloc_frame_with(FrameAllocPolicy::Any)?;
+    fn allocate(policy: FrameAllocPolicy) -> Option<Self> {
+        let dma = physical::alloc_frame_with(policy)?;
         let Some(ptr) = physmap::phys_to_virt(dma) else {
             physical::free_frame(dma);
             return None;
@@ -45,32 +45,51 @@ pub(super) struct Ring<D, const N: usize> {
     descriptors: Page,
     buffers: Vec<Page>,
     descriptor: PhantomData<D>,
+    iova: Option<u64>,
 }
 
 impl<D, const N: usize> Ring<D, N> {
     pub fn allocate() -> Option<Self> {
+        Self::allocate_with(FrameAllocPolicy::Any)
+    }
+
+    pub fn allocate_with(policy: FrameAllocPolicy) -> Option<Self> {
         const {
             assert!(N != 0 && core::mem::size_of::<D>() * N <= FRAME_SIZE);
         }
-        let descriptors = Page::allocate()?;
+        let descriptors = Page::allocate(policy)?;
         let mut buffers = Vec::new();
         buffers.try_reserve_exact(N).ok()?;
         for _ in 0..N {
-            buffers.push(Page::allocate()?);
+            buffers.push(Page::allocate(policy)?);
         }
         Some(Self {
             descriptors,
             buffers,
             descriptor: PhantomData,
+            iova: None,
         })
     }
 
     pub fn dma_base(&self) -> u64 {
-        self.descriptors.dma.as_u64()
+        self.iova.unwrap_or(self.descriptors.dma.as_u64())
     }
 
     pub fn buffer_address(&self, index: usize) -> u64 {
-        self.buffers[index].dma.as_u64()
+        match self.iova {
+            Some(base) => base + ((index + 1) * FRAME_SIZE) as u64,
+            None => self.buffers[index].dma.as_u64(),
+        }
+    }
+
+    /// Install only after the hardware has acknowledged an ordered mapping
+    /// of the descriptor page followed by each packet page.
+    pub fn set_iova(&mut self, base: u64) {
+        self.iova = Some(base);
+    }
+
+    pub fn buffer_ptr(&self, index: usize) -> *mut u8 {
+        self.buffers[index].cpu.as_u64() as *mut u8
     }
 
     pub fn descriptor(&self, index: usize) -> *mut D {

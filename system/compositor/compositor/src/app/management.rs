@@ -380,6 +380,9 @@ pub(crate) fn management_loop(
 
                     let uid = process::getuid();
                     load_profile(uid);
+                    if uid as u32 == exit_uid {
+                        process::publish_desktop_session(true);
+                    }
                     if let Some(username) = username {
                         anyos_std::env::set("USER", username);
                         let mut buf = [0; 128];

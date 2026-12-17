@@ -243,7 +243,7 @@ fn release_process_pages(start: u64, end: u64) {
 }
 
 /// Also used by failed mmap operations, before accounting was published.
-fn discard_process_pages(start: u64, end: u64) -> i32 {
+pub(crate) fn discard_process_pages(start: u64, end: u64) -> i32 {
     use crate::memory::{address::VirtAddr, virtual_mem as vm, FRAME_SIZE};
     use crate::task::scheduler;
 
@@ -542,6 +542,11 @@ pub fn sys_mmap(size: u32) -> u32 {
 /// u64 throughout (libsyscall::mmap and stdlib::process::mmap).
 pub fn sys_mmap_u64(size: u64) -> u64 {
     sys_mmap_impl(size, true, 0)
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn map_thread_storage(size: u64) -> u64 {
+    sys_mmap_impl(size, true, crate::memory::virtual_mem::page_nx_flag())
 }
 
 /// sys_munmap_u64 - Unmap pages mapped via sys_mmap_u64 (high-VA region).

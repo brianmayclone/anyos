@@ -326,6 +326,11 @@ fn resident_matrices_ring_wrap_and_ownership() {
     assert_eq!(queue.caps(), 0);
     assert!(queue.attach(compute::verified(ADAPTER, Model::make(state.clone())).unwrap()));
     assert_eq!(queue.info().caps, 3);
+    // Verified GEMV support alone cannot opt a queue into integer dispatch.
+    let mut data = [0x5a; 256];
+    let job = Grid::parse(&grid::PROBE, 2, data.len()).unwrap();
+    assert!(!queue.grid(job, &mut data));
+    assert_eq!(data, [0x5a; 256]);
     for (op, cols, rows) in [
         (1, 1, 1),
         (1, 31, 5),

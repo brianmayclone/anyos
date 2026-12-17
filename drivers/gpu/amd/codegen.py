@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Regenerate trusted GEMV programs with LLVM. No device or ROCm runtime required."""
+"""Regenerate trusted GEMV and grid programs with LLVM. No device or ROCm runtime required."""
 import argparse
+from itertools import product
 from pathlib import Path
 import struct
 import subprocess
@@ -9,11 +10,11 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 
 
-def compile_program(work, arch):
-    obj = work / "gemv.o"
-    co = work / "gemv.co"
+def compile_program(work, arch, unit):
+    obj = work / (unit + ".o")
+    co = work / (unit + ".co")
     subprocess.run(["clang", "-target", "amdgcn-amd-amdhsa", "-mcpu=" + arch, "-O2",
-                    "-nogpulib", "-x", "cl", "-c", HERE / "gemv.cl", "-o", obj], check=True)
+                    "-nogpulib", "-x", "cl", "-c", HERE / (unit + ".cl"), "-o", obj], check=True)
     subprocess.run(["ld.lld", "-shared", obj, "-o", co], check=True)
 
     # Keep the linked relative entry addresses intact. Load .rodata and
@@ -36,19 +37,28 @@ def compile_program(work, arch):
     base, descriptors = by_name[".rodata"]
     text_va, text = by_name[".text"]
     gap = text_va - base
-    if len(descriptors) != 128 or not 256 <= gap <= 16384 or gap % 256:
+    kernels = ("gemv_f32", "gemv_q8") if unit == "gemv" else ("grid_u32",)
+    if len(descriptors) != len(kernels) * 64 or not 256 <= gap <= 16384:
         raise ValueError("unexpected kernel descriptor layout")
     symbols = subprocess.check_output(["llvm-nm", "--defined-only", co], text=True)
     symbols = {parts[2]: int(parts[0], 16) for parts in map(str.split, symbols.splitlines())
                if len(parts) == 3}
-    for i, name in enumerate(("gemv_f32", "gemv_q8")):
+    for i, name in enumerate(kernels):
         kd = i * 64
         group, private, args, _, entry = struct.unpack_from("<IIIIq", descriptors, kd)
         if ((group, private, args) != (0, 0, 32) or symbols[name+".kd"] != base + kd
                 or symbols[name] != base + kd + entry or symbols[name] % 256
                 or not text_va <= symbols[name] < text_va + len(text)):
             raise ValueError("unexpected AMDHSA ABI for " + name)
-    return descriptors + bytes(gap - len(descriptors)) + text
+    # AMDHSA .rodata is only 64-byte aligned. Align the executable code
+    # to 256 bytes on upload and fix the descriptor-relative displacements.
+    padding = (-gap) % 256
+    descriptors = bytearray(descriptors)
+    for i in range(len(kernels)):
+        off = i * 64 + 16
+        entry, = struct.unpack_from("<q", descriptors, off)
+        struct.pack_into("<q", descriptors, off, entry + padding)
+    return descriptors + bytes(gap + padding - len(descriptors)) + text
 
 
 def main():
@@ -56,15 +66,15 @@ def main():
     parser.add_argument("--check", action="store_true", help="compare without writing")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        for arch in ("gfx1036", "gfx1100"):
-            binary = compile_program(Path(work), arch)
-            dst = HERE / ("gemv." + arch)
+        for name, arch in product(("gemv", "grid"), ("gfx1036", "gfx1100")):
+            binary = compile_program(Path(work), arch, name)
+            dst = HERE / (name + "." + arch)
             if args.check:
                 if dst.read_bytes() != binary:
                     raise SystemExit(f"{arch} program differs, check LLVM versions")
             else:
                 dst.write_bytes(binary)
-            print(arch, len(binary), "bytes")
+            print(name, arch, len(binary), "bytes")
 
 
 if __name__ == "__main__":

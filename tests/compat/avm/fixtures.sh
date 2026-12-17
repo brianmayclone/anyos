@@ -27,6 +27,12 @@ disk2=/secondary.avmdisk
 EOF
 done
 echo 'iso=/avm.iso' >>"$out/iso.vm"
+if [[ ${AVM_LOCK_TEST:-0} == 1 ]]; then
+  repo=$(realpath "$src/../../..")
+  clang -O2 -ffreestanding -fno-stack-protector -fno-pie -mno-red-zone -I "$repo/include" \
+    -c "$src/lock.c" -o "$temp/lock.o"
+  ld.lld -T "$repo/libs/stdlib/link.ld" --oformat=binary "$temp/lock.o" -o "$out/avmlock"
+fi
 if [[ -n ${2:-} ]]; then
   cp "$2" "$out/vmlinuz"
   mkdir -p "$temp/ramdisk/dev"

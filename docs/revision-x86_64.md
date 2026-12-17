@@ -8,6 +8,19 @@ verwendeten QEMU. Das Testsystem hat 32 Hardware-Threads. Ergebnisse mit
 Die [Anleitung zu Assistant, MCP und Inferenz](ai-inferenz.md) enthält
 die neuen Gasttests und den CPU-Vergleich mit llama.cpp.
 
+## Ergänzung vom 17. Dezember 2026
+
+| Bereich | Ergebnis und Grenze |
+|---|---|
+| [LXE](lxe/cli.md) | GIMP 2.10.34 öffnete ein Testbild, zeichnete eine Linie und stellte die ursprünglichen Pixel per Rückgängig wieder her. Der Offline-Neustart gelang. |
+| [WXE](wxe/cli.md) | Die Windows-Version von GIMP meldete ihre Version. Die Oberfläche benötigt noch DirectWrite. Die Tests für DLLs, TLS, Threads, Ereignisse und Dateiabbildungen decken jeweils einzelne Win32-Funktionen ab. |
+| Geekbench 7.1.2 | LXE erreichte 2.618 Punkte mit einem Kern und 7.166 mit mehreren Kernen. Der Lauf verwendete vier fest zugeordnete vCPUs und 6 GiB RAM. Der Gast meldete damals einen Kern mit vier Threads. Die spätere Topologiekorrektur ist in diesen Werten noch nicht enthalten. WXE scheiterte beim Start der C++-Laufzeit. Es gibt keinen abgeschlossenen GPU-Wert. |
+| [Vulkan](lxe/vulkan.md) | Die CPU-Ausgabe zeigte den animierten Würfel. Im separaten Compute-Test mit aufgewärmtem VirGL-Kontext und sieben Serien von je 64 Aufrufen sank der Median für Berechnung und Rücklesen von 4.096 Werten von 812,5 auf 140,625 µs. Das Ergebnis gilt für diesen Mikrobenchmark. |
+| [RDP](rdp.md) | Bei 40 Eingaben über lokales FreeRDP mit 1024 × 768 Pixeln betrug die Zeit bis zum sichtbaren Zeichen im Median 3,33 ms für Bitmaps und 8,92 ms für Software-AVC420. Das 95. Perzentil lag bei 4,40 und 10,10 ms. Netzlaufzeit außerhalb des Hosts ist nicht enthalten. |
+| [Agenten](ai-inferenz.md#fenster-über-system-mcp-bedienen) | System-MCP wies veraltete Ziele ab und bediente den Taschenrechner anhand der Steuerelemente. Der [Dienstmanager](services.md) startete den Logger nach Ausfall neu und respektierte einen manuellen Stopp. |
+| [GPU-Start](gpu-initialisierung.md) | RAM-Test, fehlende und beschädigte Firmware, normaler Start und beide Herstelleroptionen ohne passende GPU erreichten den Desktop. Ein weiterer Test prüfte zwei PCI-Grafikfunktionen. Der Start mit physischen GPUs bleibt offen. |
+| Plattform | [Intel VT-d](intel-vtd.md) lässt sich für einen E1000-Controller getrennt einschalten. [AVM](avm-control-center.md#media-checks-and-concurrent-access) prüft Medien vor dem Start und sperrt beschreibbare Disk-Images gegen weitere Schreiber. |
+
 ## Bauen und starten
 
 Die [Testanleitung](../tests/compat/README.md) beschreibt die Abhängigkeiten,

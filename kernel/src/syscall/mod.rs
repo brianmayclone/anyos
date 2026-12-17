@@ -158,6 +158,10 @@ pub(crate) fn dispatch_inner(
     // These 5 syscalls account for ~80% of all calls. Skipping the capability
     // lookup and match-table indirection saves 2-3 branch mispredictions.
     match syscall_num {
+        // The adapter list, like SYS_GPU_INFO, is read-only. Creating
+        // sessions and submitting frames still require CAP_DISPLAY.
+        SYS_GPU_VIDEO if arg1 == libgpu_abi::encode::QUERY as u64 =>
+            return handlers::sys_gpu_video(0, arg2, arg3, arg4, arg5),
         SYS_UPTIME_MS => return handlers::sys_uptime_ms(),
         SYS_YIELD => return handlers::sys_yield(),
         SYS_WRITE => return handlers::sys_write(arg1 as u32, arg2, arg3 as u32),
@@ -326,6 +330,7 @@ pub(crate) fn dispatch_inner(
         SYS_REGISTER_DISPLAY_OWNER => handlers::sys_register_display_owner(),
         SYS_DISPLAY_GET_ROTATION => handlers::sys_display_get_rotation(arg1 as u32),
         SYS_DISPLAY_MODES => handlers::sys_display_modes(arg1 as u32, arg2, arg3 as u32),
+        SYS_DESKTOP_SESSION => handlers::sys_desktop_session(arg1 as u32),
 
         // Audio
         SYS_AUDIO_WRITE => handlers::sys_audio_write(arg1, arg2 as u32),
@@ -374,6 +379,7 @@ pub(crate) fn dispatch_inner(
 
         // Random number generation
         SYS_RANDOM => handlers::sys_random(arg1, arg2 as u32),
+        SYS_RANDOM_STRONG => handlers::sys_random_impl(arg1, arg2 as u32, true),
 
         // Capabilities query
         SYS_GET_CAPABILITIES => handlers::sys_get_capabilities(),
@@ -474,6 +480,7 @@ pub(crate) fn dispatch_inner(
         ),
         SYS_GPU_3D_RESOURCE_CREATE_EXT => handlers::sys_gpu_3d_resource_create_ext(arg1, arg2),
         SYS_GPU_3D_RESOURCE_DESTROY => handlers::sys_gpu_3d_resource_destroy(arg1 as u32),
+        SYS_GPU_VIDEO => handlers::sys_gpu_video(arg1 as u32, arg2, arg3, arg4, arg5),
         SYS_GPU_COMPUTE => handlers::sys_gpu_compute(arg1 as u32, arg2, arg3, arg4, arg5),
 
         // Hostname

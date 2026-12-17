@@ -1,11 +1,10 @@
-//! Static thread-local storage for the initial thread of a PE32+ executable.
-//! DLLs with TLS require their own index and thread notifications, so the
-//! DLL loader still rejects those images explicitly.
+//! Initial-thread PE32+ TLS and process attach calls. Keep the TLS vector
+//! separate from CRT argument storage, including when the EXE has no TLS.
 use super::*;
+use crate::syscall::windows::{register_module, ThreadModule};
 
-const SLOT_ARRAY: u64 = WXE_CRT_SCRATCH_BASE + 0x800;
-const TEMPLATE: u64 = WXE_IMPORT_STUB_ADDR + PAGE_SIZE;
-const STARTUP: u64 = WXE_IMPORT_STUB_ADDR + 64;
+const SLOT_ARRAY: u64 = WXE_IMPORT_STUB_ADDR + PAGE_SIZE;
+const TEMPLATE: u64 = SLOT_ARRAY + PAGE_SIZE;
 
 fn section_contains(data: &[u8], info: &PeImageInfo, rva: u32, len: u32, flags: u32) -> bool {
     (0..info.section_count as usize).any(|i| {
@@ -20,17 +19,103 @@ fn section_contains(data: &[u8], info: &PeImageInfo, rva: u32, len: u32, flags: 
     })
 }
 
-/// The import page and image are still writable here. Both are protected
-/// before publishing the entry point to the scheduler.
+/// Initialize every TLS slot before invoking any callback. Generate the
+/// startup code on separate pages and seal them before switching to ring 3.
 pub(super) fn install(
     pd: PhysAddr,
     data: &[u8],
     info: &PeImageInfo,
     entry: u64,
+    imports: &WxeLoadContext,
 ) -> Result<(u64, u32), &'static str> {
-    if info.tls_rva == 0 && info.tls_size == 0 {
-        return Ok((entry, 0));
+    let mut startup = alloc::vec![0x48, 0x83, 0xec, 0x28]; // Win64 shadow space and alignment
+                                                           // Reserve the vector even for an EXE without TLS. LoadLibrary may
+                                                           // attach a plugin with static TLS later.
+    let mut pages = allocate(pd, SLOT_ARRAY, 1)?;
+    copy_to_user_pd(pd, WXE_TEB_BASE + 0x58, &SLOT_ARRAY.to_le_bytes());
+    let mut slots = 0;
+    let mut next = TEMPLATE;
+    for (bytes, image, dll) in imports
+        .init_order
+        .iter()
+        .map(|&idx| {
+            let module = &imports.modules[idx];
+            (module.data.as_slice(), &module.info, true)
+        })
+        .chain(core::iter::once((data, info, false)))
+    {
+        let mut module = ThreadModule::new(image.image_base);
+        if image.tls_rva != 0 || image.tls_size != 0 {
+            let count = install_slot(pd, bytes, image, slots, next, &mut startup, &mut module)?;
+            pages += count;
+            next += count as u64 * PAGE_SIZE;
+            slots += 1;
+        }
+        if dll && image.entry_rva != 0 {
+            if !section_contains(bytes, image, image.entry_rva, 1, IMAGE_SCN_MEM_EXECUTE) {
+                return Err("wxe: invalid DLL entry point");
+            }
+            module.calls.push(image.image_base + image.entry_rva as u64);
+            attach(
+                &mut startup,
+                image.image_base,
+                image.image_base + image.entry_rva as u64,
+            );
+            // A false DllMain return aborts startup with STATUS_DLL_INIT_FAILED.
+            startup.extend_from_slice(&[
+                0x85, 0xc0, 0x75, 0x11, // test eax,eax; jnz next
+                0x45, 0x31, 0xd2, 0xba, 0x42, 0x01, 0x00, 0xc0, // handle=0, status
+                0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0x0f, 0x0b, // NtTerminateProcess; ud2
+            ]);
+        }
+        register_module(pd.as_u64(), module);
     }
+    if startup.len() == 4 {
+        return Ok((entry, pages));
+    }
+    startup.extend_from_slice(&[0x48, 0x83, 0xc4, 0x28, 0x48, 0xb8]);
+    startup.extend_from_slice(&entry.to_le_bytes());
+    startup.extend_from_slice(&[0xff, 0xe0]);
+    let count = (startup.len() as u64).div_ceil(PAGE_SIZE);
+    pages += allocate(pd, next, count)?;
+    copy_to_user_pd(pd, next, &startup);
+    protect_mapped_page_range(pd, next, count, PAGE_USER)?;
+    crate::serial_verbose_println!(
+        "wxe loader: static TLS slots={} startup bytes={}",
+        slots,
+        startup.len()
+    );
+    Ok((next, pages))
+}
+
+fn allocate(pd: PhysAddr, base: u64, pages: u64) -> Result<u32, &'static str> {
+    virtual_mem::map_pages_range_in_pd(
+        pd,
+        VirtAddr::new(base),
+        pages,
+        PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
+        true,
+    )
+}
+
+// Win64 (module, DLL_PROCESS_ATTACH, NULL). All calls run in user mode.
+fn attach(startup: &mut Vec<u8>, module: u64, target: u64) {
+    startup.extend_from_slice(&[0x48, 0xb9]);
+    startup.extend_from_slice(&module.to_le_bytes());
+    startup.extend_from_slice(&[0xba, 1, 0, 0, 0, 0x45, 0x31, 0xc0, 0x48, 0xb8]);
+    startup.extend_from_slice(&target.to_le_bytes());
+    startup.extend_from_slice(&[0xff, 0xd0]);
+}
+
+fn install_slot(
+    pd: PhysAddr,
+    data: &[u8],
+    info: &PeImageInfo,
+    slot: u32,
+    template: u64,
+    startup: &mut Vec<u8>,
+    module: &mut ThreadModule,
+) -> Result<u32, &'static str> {
     let invalid = "wxe: invalid PE64 TLS directory";
     if info.tls_rva == 0 || info.tls_size < 40 {
         return Err(invalid);
@@ -56,23 +141,22 @@ pub(super) fn install(
     if !section_contains(data, info, rva(index, 4)?, 4, IMAGE_SCN_MEM_WRITE) {
         return Err("wxe: TLS index outside writable section");
     }
-    let pages = virtual_mem::map_pages_range_in_pd(
-        pd,
-        VirtAddr::new(TEMPLATE),
-        size.max(1).div_ceil(PAGE_SIZE),
-        PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
-        true,
-    )?;
+    if slot as u64 >= PAGE_SIZE / 8 {
+        return Err("wxe: too many static TLS slots");
+    }
+    let pages = allocate(pd, template, size.max(1).div_ceil(PAGE_SIZE))?;
+    module.slot = slot;
+    module.size = size.max(1);
     if length != 0 {
         let off =
             rva_to_file_offset(data, info, rva(start, length)?, length as usize).ok_or(invalid)?;
-        copy_to_user_pd(pd, TEMPLATE, &data[off..off + length as usize]);
+        copy_to_user_pd(pd, template, &data[off..off + length as usize]);
+        module
+            .initial
+            .extend_from_slice(&data[off..off + length as usize]);
     }
-    copy_to_user_pd(pd, index, &0u32.to_le_bytes());
-    copy_to_user_pd(pd, SLOT_ARRAY, &TEMPLATE.to_le_bytes());
-    copy_to_user_pd(pd, WXE_TEB_BASE + 0x58, &SLOT_ARRAY.to_le_bytes());
-
-    let mut startup = alloc::vec![0x48, 0x83, 0xec, 0x28]; // Win64 shadow space and alignment
+    copy_to_user_pd(pd, index, &slot.to_le_bytes());
+    copy_to_user_pd(pd, SLOT_ARRAY + slot as u64 * 8, &template.to_le_bytes());
     let mut count = 0;
     while list != 0 {
         let offset = rva_to_file_offset(data, info, rva(list, 8)?, 8).ok_or(invalid)?;
@@ -84,22 +168,88 @@ pub(super) fn install(
         {
             return Err("wxe: invalid TLS callback list");
         }
-        // Run each callback in ring 3 with (module, DLL_PROCESS_ATTACH, NULL).
-        startup.extend_from_slice(&[0x48, 0xb9]);
-        startup.extend_from_slice(&info.image_base.to_le_bytes());
-        startup.extend_from_slice(&[0xba, 1, 0, 0, 0, 0x45, 0x31, 0xc0, 0x48, 0xb8]);
-        startup.extend_from_slice(&callback.to_le_bytes());
-        startup.extend_from_slice(&[0xff, 0xd0]);
+        module.calls.push(callback);
+        attach(startup, info.image_base, callback);
         list += 8;
         count += 1;
     }
-    if count == 0 {
-        return Ok((entry, pages));
+    Ok(pages)
+}
+
+// The high half of the 512-entry vector is reserved for dynamically
+// loaded modules. Leave room for a 1 MiB TLS template and a code page.
+const PLUGIN_TEMPLATE: u64 = WXE_PROCESS_BLOCK_BASE + 0x1000_0000;
+const PLUGIN_STRIDE: u64 = 0x20_0000;
+
+pub(super) fn plugin(
+    pd: PhysAddr,
+    data: &[u8],
+    info: &PeImageInfo,
+    index: usize,
+) -> Result<(u64, u32), &'static str> {
+    let slot = 256 + index;
+    let template = PLUGIN_TEMPLATE + index as u64 * PLUGIN_STRIDE;
+    let end = template + 0x10_0000 + PAGE_SIZE;
+    if slot >= 512
+        || !crate::syscall::handlers::helpers::is_user_range_writable(
+            SLOT_ARRAY + slot as u64 * 8,
+            8,
+        )
+        || (template..end)
+            .step_by(PAGE_SIZE as usize)
+            .any(|addr| virtual_mem::is_mapped_in_pd(pd, VirtAddr::new(addr)))
+    {
+        return Err("wxe: plugin TLS area unavailable");
     }
-    startup.extend_from_slice(&[0x48, 0x83, 0xc4, 0x28, 0x48, 0xb8]);
-    startup.extend_from_slice(&entry.to_le_bytes());
-    startup.extend_from_slice(&[0xff, 0xe0]);
-    copy_to_user_pd(pd, STARTUP, &startup);
-    crate::serial_verbose_println!("wxe loader: static TLS bytes={} callbacks={}", size, count);
-    Ok((STARTUP, pages))
+    let mut module = ThreadModule::new(info.image_base);
+    let result = (|| {
+        let mut code = alloc::vec![0x48, 0x83, 0xec, 0x28];
+        let mut pages = 0;
+        if info.tls_rva != 0 || info.tls_size != 0 {
+            pages += install_slot(
+                pd,
+                data,
+                info,
+                slot as u32,
+                template,
+                &mut code,
+                &mut module,
+            )?;
+        }
+        let base = info.image_base;
+        if info.entry_rva != 0 {
+            if !section_contains(data, info, info.entry_rva, 1, IMAGE_SCN_MEM_EXECUTE) {
+                return Err("wxe: invalid plugin entry");
+            }
+            module.calls.push(base + info.entry_rva as u64);
+            attach(&mut code, base, base + info.entry_rva as u64);
+            // On failure notify WXE and return NULL to the caller.
+            code.extend_from_slice(&[0x85, 0xc0, 0x75, 0x16, 0x49, 0xba]);
+            code.extend_from_slice(&base.to_le_bytes());
+            code.extend_from_slice(&[
+                0xb8, 0x79, 0x02, 0, 0, 0x0f, 0x05, 0x48, 0x83, 0xc4, 0x28, 0xc3,
+            ]);
+        }
+        if code.len() == 4 {
+            return Ok((0, pages));
+        }
+        code.extend_from_slice(&[0x48, 0x83, 0xc4, 0x28, 0x48, 0xb8]);
+        code.extend_from_slice(&base.to_le_bytes());
+        code.push(0xc3);
+        if code.len() > PAGE_SIZE as usize {
+            return Err("wxe: plugin initialization too large");
+        }
+        let entry = template + 0x10_0000;
+        pages += allocate(pd, entry, 1)?;
+        copy_to_user_pd(pd, entry, &code);
+        protect_mapped_page_range(pd, entry, 1, PAGE_USER)?;
+        Ok((entry, pages))
+    })();
+    if result.is_err() {
+        crate::syscall::handlers::discard_process_pages(template, end);
+        copy_to_user_pd(pd, SLOT_ARRAY + slot as u64 * 8, &[0; 8]);
+    } else {
+        register_module(pd.as_u64(), module);
+    }
+    result
 }

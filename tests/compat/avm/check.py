@@ -20,6 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser, "build/diagnose/avm-smoke")
     parser.add_argument("--linux", action="store_true", help="also use the direct Linux fixture")
+    parser.add_argument("--locks", action="store_true", help="use fixtures built with AVM_LOCK_TEST=1")
     args = parser.parse_args()
     args.output = Path(args.output)
     with desktop(args, snapshot=True, network=False) as (guest, _):
@@ -36,6 +37,13 @@ def main():
                 expect(guest, b"AVM RESTART")
                 expect(guest, b"AVM DISK PASS")
                 guest.wait(rb"\[avm\] destroy_vm [^\n]*result=ok", 20)
+            time.sleep(.5)
+        if args.locks:
+            guest.enter("/avmlock")
+            result = guest.wait(rb"AVM LOCK (?:PASS|FAIL)", 30)
+            if b"AVM LOCK PASS" not in result:
+                raise AssertionError(result[-800:])
+            print("AVM LOCK PASS", flush=True)
             time.sleep(.5)
         if args.linux:
             guest.enter("avm boot --config /linux.vm")

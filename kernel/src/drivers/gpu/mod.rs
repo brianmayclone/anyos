@@ -7,6 +7,8 @@
 mod contexts;
 mod firmware;
 pub(crate) mod native;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod video;
 pub mod amd_fb;
 pub mod bochs_vga;
 pub(crate) mod damage;
@@ -54,6 +56,7 @@ pub fn release_process(owner: u64) {
     }
     #[cfg(target_arch = "x86_64")]
     {
+        video::release(owner);
         let retired = READBACKS.lock().take(owner);
         drop(retired);
     }
@@ -216,6 +219,13 @@ pub trait GpuDriver: Send {
         fb_phys as u64
     }
 
+    /// Linear read-only CPU mapping valid under the GPU lock, including
+    /// when a user page table is active. Low identity addresses alone
+    /// are insufficient. MMIO-backed drivers can use the page fallback.
+    fn capture_mapping(&self) -> Option<*const u8> {
+        None
+    }
+
     /// Per-page physical addresses of the active primary framebuffer,
     /// in scanline order. Length == ceil(height * pitch / FRAME_SIZE).
     /// Default returns a single-entry list synthesised from `get_mode`
@@ -368,6 +378,11 @@ pub trait GpuDriver: Send {
     }
 
     fn compute_fragment(&mut self, _words: &[u32]) -> bool { false }
+
+    /// One validated invocation per word. Return only after readback.
+    fn compute_grid(&mut self, _grid: libgpu_abi::Grid<'_>, _data: &mut [u8]) -> bool {
+        false
+    }
 
     fn dma_texel_bytes(&mut self, _sid: u32) -> Option<usize> { Some(4) }
 

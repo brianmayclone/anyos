@@ -1,0 +1,58 @@
+# Remotedesktop in anyOS
+
+## Verbindung herstellen
+
+1. Lokal als Administrator die **Einstellungen** öffnen und **Remotedesktop (RDP)** wählen. Die Seite ist auch über `Settings --rdp` erreichbar.
+2. Den TCP-Port auswählen, die gewünschten lokalen Konten ankreuzen, den Fernzugriff einschalten und **Übernehmen** wählen. Voreingestellt sind Port 3389 und ausgeschalteter Zugriff. Nur UID 0 kann die Freigabe ändern.
+3. Am Rechner muss bereits das freigegebene Konto angemeldet sein. Für den Fernzugriff ist ein nicht leeres lokales Kennwort erforderlich. Der entfernte Benutzer sieht denselben Hauptbildschirm wie die Person am Rechner.
+4. Den SHA-256-Fingerabdruck aus den Einstellungen am Client vergleichen. Der Dienst erzeugt einen neuen Schlüssel im Arbeitsspeicher, wenn er den Listener öffnet. Nach Neustart oder einer Änderung der Freigabe den neuen Wert vor der Anmeldung prüfen.
+
+Mit `svc status rdpd` lässt sich der Zustand prüfen. `ready` bedeutet, dass der Dienst die Einstellungen überwacht. Erst `listening` signalisiert einen offenen Port. Bei `disabled` bleibt der Zugang geschlossen.
+
+Ein FreeRDP-3-Aufruf für ein Testnetz kann so aussehen. Die Werte in spitzen Klammern ersetzen. Den Fingerabdruck ohne Trennzeichen angeben. Der Client fragt das Kennwort ab.
+
+```sh
+xfreerdp /v:<Rechner>:3389 /u:<Konto> /sec:tls /cert:fingerprint:sha256:<64-Hexzeichen> -clipboard
+```
+
+Der Dienst verlangt TLS 1.2 und lässt immer nur eine Verbindung zu. Er verwendet [BearSSL](https://bearssl.org/api1.html), den anyOS-Netzwerkstack und die lokale Kontoverwaltung. Die Freigabe ist an UID, Kontonamen und die Generation der lokalen Sitzung gebunden. Nach Abmeldung, einem Wechsel der Freigabe oder einer Änderung der Bildschirmgröße ist eine neue Verbindung erforderlich. Leere Listen, unvollständige Einträge und fehlende Hardware- oder VirtIO-Zufallsquellen lassen keine Verbindung zu.
+
+**Einsatzgrenze**  Für ein isoliertes Testnetz vorgesehen. Es fehlen insbesondere NLA/CredSSP, dauerhaft verwaltete Zertifikate, eine vollständige Absenderbindung der lokalen Verwaltungs-IPC und ein Test mit dem originalen Windows-Client. Die Anmeldung erfolgt über den verschlüsselten RDP-Client-Info-Austausch. Keine unabhängigen Benutzersitzungen, keine Laufwerks-, Zwischenablage- oder Audio-Umleitung. Eine öffentliche Freigabe ins Internet ist damit nicht erprobt.
+
+## Bild und Eingabe
+
+Der [Server](../system/daemons/rdpd/src/main.rs) implementiert den [RDP-Verbindungsablauf](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/023f1e69-cfe8-4ee6-9ee0-7e759fb4e4ee). Der Compositor meldet neue Frames nach der Ausgabe. Bei unverändertem Bild entfällt die laufende Vollbildkopie. Alle 500 ms gibt es eine Kontrollaufnahme für direkte Ausgaben und Modusänderungen. Die Maus- und Tastaturereignisse erreichen den nativen Compositor.
+
+- **Bitmap** überträgt Änderungen verlustfrei. Der Server vergleicht 32 × 32 Pixel große Kacheln, vereinigt benachbarte Änderungen und komprimiert 24 oder 32 Bit pro Pixel. Das ist der Standard ohne verfügbaren Hardware-Encoder.
+- **AVC420** benötigt einen lokalen Encoder und die [Grafikfunktionen des Clients](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/9cc3cf56-148d-44bf-9dea-5f5e6970c00f). Der Server verwendet DRDYNVC und [RDPGFX mit H.264](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/fb919fce-cc97-4d2b-8cf5-a737a00ef1a6). Die Farbumwandlung folgt [BT.709 mit vollem Wertebereich](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/954d7546-6873-4466-95c8-20a7569c43e5). Hat der Client keinen passenden Decoder, bleibt Bitmap aktiv. Ob der Client Hardware zum Dekodieren einsetzt, entscheidet der Client.
+- **Software-H.264** ist ein separat zuschaltbarer Versuchsmodus. Für FreeRDP ist dafür `/gfx:AVC420` erforderlich. Der portable Encoder verwendet unkomprimierte Makroblöcke für geänderte Bildbereiche und überspringt unveränderte Blöcke in Folgebildern. Bewegung kann die Datenrate stark erhöhen. Für Text und Bedienung empfiehlt sich zunächst der Bitmap-Modus.
+
+## Native Treiber
+
+[Die Encoder-Dokumentation](rdp-hardware.md) beschreibt den GSP-RM-Transport, die Pakettests und die Messwerte für NVENC.
+
+`gpuinfo --video` listet PCI-Grafikgeräte und die gemeldeten H.264-Fähigkeiten auf. Ein bekanntes Paketformat alleine setzt das Feld `hardware-avc420` nicht. [Der Videodienst im Kernel](../kernel/src/drivers/gpu/video.rs) verlangt eine eigene Gerätewarteschlange und prüft zunächst den Rückgabestrom eines Startbildes und eines Folgeframes. Diese Prüfung erkennt die notwendigen NAL-Typen. Eine unabhängige Dekodierung und ein Vergleich der Pixel bleiben Teil des Hardwaretests.
+
+Der [native Bootpfad](gpu-initialisierung.md) prüft den Gerätebesitzer und die Firmware. `chip-verified` bestätigt Chip oder VCN-Instanz. `firmware-checked` meldet die Dateiprüfung, `staged` die vorbereiteten Speicherbereiche. Für eine Sitzung müssen anschließend noch die Videoprozessoren starten und die isolierten Warteschlangen laufen.
+
+- [AMD VCN 3.1.2](../tests/graphics/amd_vcn.md) liest die IP-Tabelle, wertet ATOM und ACPI VFCT aus und prüft das SMU-Protokoll. Erst nach den Speicher- und Besitzprüfungen kommt der PSP-Ring für die Authentifizierung infrage.
+- Bei NVIDIA vergleicht der Kernel die [Chipkennung aus PMC_BOOT_0](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c) mit der PCI-ID. Der Kernel prüft die [GB202-Dateien für GSP-RM 570.144](../tests/graphics/nvidia.md). Der [native Encoder](../drivers/gpu/nvidia/encode.rs) erzeugt Bildbefehle für AD102. Für GB202 ist die Kanalauswahl implementiert, der Bildauftrag bleibt gesperrt. [C56F](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/common/sdk/nvidia/inc/class/clc56f.h) und [CA6F](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/common/sdk/nvidia/inc/class/clca6f.h) unterscheiden sich auch beim Auslesen des Warteschlangenstands.
+- Die [Tests der Kernel-Warteschlangen](../tests/graphics/video_queues.rs) verwenden lokalen Arbeitsspeicher. Sie prüfen unter anderem die Reihenfolge der Schreibvorgänge, den gemeinsamen GSP-Zugriff, abgelaufene Wartezeiten und das Sperren defekter Warteschlangen.
+
+## Reproduzieren
+
+Der Integrationstest verlangt eine vorbereitete anyOS-Testplatte mit 4096 MiB, root-Testanmeldung, Xvfb, Pillow, libXtst und FreeRDP 3. Er kopiert die Platte in ein privates Verzeichnis, richtet in einem flüchtigen Snapshot ein zufälliges Testkennwort ein und öffnet die Portweiterleitung nur auf dem lokalen Loopback-Interface. Das Ausgangsimage bleibt unverändert. Die Anmeldedaten gehen über stdin an den Client. Der Test vergleicht den Zertifikatsfingerabdruck, misst 40 Tastendrücke mit wechselnden Abständen und beendet die Freigabe mit der Maus in den Einstellungen.
+
+```sh
+xvfb-run -a -s '-screen 0 1024x768x24' python3 tests/compat/rdp_desktop.py \
+    --image build/anyos.img --output build/rdp-check
+xvfb-run -a -s '-screen 0 1024x768x24' python3 tests/compat/rdp_desktop.py \
+    --image build/anyos.img --output build/rdp-avc --avc
+sh libs/libvideo_encoder/check.sh
+rustc --edition 2021 --test tests/graphics/video_queues.rs -o build/video-queues
+build/video-queues
+rustc --edition 2021 --test system/daemons/rdpd/src/desktop/tests.rs -o build/desktop-tests
+build/desktop-tests
+```
+
+Die Messung beginnt am Eingabeereignis des X11-Testclients und endet beim ersten erkannten Zeichen im Client-Fenster. Sie umfasst den lokalen Transport und den Gast, aber keinen physischen Monitor. Eine andere Netzwerkstrecke, höhere Auflösungen und ein anderer Decoder können die Zahlen verändern.

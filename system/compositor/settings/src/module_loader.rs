@@ -21,6 +21,7 @@ pub fn builtin_pages() -> Vec<PageEntry> {
         (Update, "Update", "refresh", "", "upgrade version software aktualisieren"),
         (Display, "Display", "device-desktop", "Desktop", "resolution screen monitor scale dpi wallpaper color theme dark light schrift hintergrund auflösung skalierung bildschirm"),
         (Dock, "Dock", "layout-bottombar", "Desktop", "position zoom auto hide icons ausblenden symbole"),
+        (Rdp, "Remote Desktop (RDP)", "screen-share", "Desktop", "rdp remote desktop remote access screen sharing fernzugriff fernsteuerung bildschirmfreigabe port 3389 tls"),
         (Apps, "Apps", "apps", "Desktop", "applications permissions programmes anwendungen berechtigungen"),
         (Devices, "Devices", "devices", "Hardware", "drivers hardware usb pci graphics treiber geräte"),
         (Network, "Network", "world", "Hardware", "internet ethernet ip dhcp dns netzwerk"),

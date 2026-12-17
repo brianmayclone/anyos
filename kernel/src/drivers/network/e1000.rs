@@ -5,9 +5,11 @@
 //! and MAC address reading from EEPROM/RAL registers.
 //! Supports: 82540EM (8086:100E, QEMU) and 82545EM (8086:100F, VMware).
 
+use super::dma::Ring;
+use crate::arch::x86::vtd::{self, Access};
 use crate::drivers::pci::PciDevice;
 use crate::memory::address::{PhysAddr, VirtAddr};
-use crate::memory::{physical, physmap, virtual_mem, FRAME_SIZE};
+use crate::memory::{physical::FrameAllocPolicy, virtual_mem, FRAME_SIZE};
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -91,7 +93,7 @@ const RX_BUFFER_SIZE: usize = 2048;
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct RxDescriptor {
-    buffer_addr: u64, // Physical address of receive buffer
+    buffer_addr: u64, // DMA address of receive buffer
     length: u16,      // Length of received data
     checksum: u16,    // Packet checksum
     status: u8,       // Status bits
@@ -102,7 +104,7 @@ struct RxDescriptor {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TxDescriptor {
-    buffer_addr: u64, // Physical address of transmit buffer
+    buffer_addr: u64, // DMA address of transmit buffer
     length: u16,      // Data length
     cso: u8,          // Checksum offset
     cmd: u8,          // Command field
@@ -122,20 +124,14 @@ pub type MacBytes = [u8; 6];
 const E1000_MMIO_VIRT: u64 = 0xFFFF_FFFF_D000_0000;
 
 struct E1000 {
+    bdf: (u8, u8, u8),
     mmio_base: u64, // Virtual address of MMIO region
     mac: [u8; 6],
 
-    // RX ring
-    rx_descs_phys: u32, // Physical address of RX descriptor ring (32-bit DMA)
-    rx_descs_virt: u64, // Virtual address of RX descriptor ring
-    rx_bufs_phys: [u32; NUM_RX_DESC], // Physical addr of each RX buffer (32-bit DMA)
+    // These pages stay pinned, including when a link is disabled.
+    rx: Ring<RxDescriptor, NUM_RX_DESC>,
     rx_tail: u16,
-
-    // TX ring
-    tx_descs_phys: u32, // Physical address of TX descriptor ring (32-bit DMA)
-    tx_descs_virt: u64, // Virtual address of TX descriptor ring
-    tx_bufs_phys: [u32; NUM_TX_DESC], // Physical addr of each TX buffer (32-bit DMA)
-    tx_bufs_virt: [u64; NUM_TX_DESC], // Virtual addr of each TX buffer (for memcpy)
+    tx: Ring<TxDescriptor, NUM_TX_DESC>,
     tx_tail: u16,
 
     // Received packets queue
@@ -174,7 +170,10 @@ unsafe fn mmio_write(base: u64, reg: u32, value: u32) {
 // ──────────────────────────────────────────────
 
 /// Initialize the E1000 NIC. Call after PCI scan, heap init, and virtual memory init.
-pub fn init() -> bool {
+pub(crate) fn init(request: vtd::Request) -> bool {
+    if E1000_STATE.lock().is_some() {
+        return true;
+    }
     // Find the E1000 on the PCI bus:
     //   82540EM (8086:100E) — QEMU default
     //   82545EM (8086:100F) — VMware Workstation default
@@ -183,6 +182,9 @@ pub fn init() -> bool {
     {
         Some(dev) => dev,
         None => {
+            if request.is_some() {
+                crate::serial_println!("[vt-d] no E1000 requester, remapping inactive");
+            }
             crate::serial_verbose_println!("  E1000: device not found on PCI bus");
             return false;
         }
@@ -195,8 +197,18 @@ pub fn init() -> bool {
         pci_dev.function
     );
 
-    // Enable bus mastering for DMA
-    crate::drivers::pci::enable_bus_master(&pci_dev);
+    let controller = if let Some(unit) = request {
+        match vtd::Controller::prepare(unit, &pci_dev) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                crate::serial_println!("[vt-d] E1000 refused: {}", e);
+                return false;
+            }
+        }
+    } else {
+        crate::drivers::pci::enable_bus_master(&pci_dev);
+        None
+    };
 
     // Get BAR0 (MMIO base physical address)
     let bar0 = pci_dev.bars[0] & 0xFFFFFFF0;
@@ -212,7 +224,7 @@ pub fn init() -> bool {
     for i in 0..mmio_pages {
         let phys = PhysAddr::new(bar0 as u64 + (i as u64) * FRAME_SIZE as u64);
         let virt = VirtAddr::new(mmio_virt + (i as u64) * FRAME_SIZE as u64);
-        virtual_mem::map_page(virt, phys, 0x03); // Present + Writable, no cache
+        virtual_mem::map_page(virt, phys, 0x13); // Present + Writable + PCD
     }
 
     // Get IRQ line from PCI config
@@ -273,66 +285,62 @@ pub fn init() -> bool {
         mmio_read(mmio_virt, REG_ICR); // Clear pending
     }
 
-    // --- Allocate RX descriptor ring and buffers ---
-    // We need physically contiguous memory for the descriptor ring.
-    // Each RxDescriptor is 16 bytes. 32 descriptors = 512 bytes = fits in one page.
-    let rx_desc_frame = physical::alloc_frame().expect("E1000: failed to alloc RX desc ring");
-    let rx_descs_phys = rx_desc_frame.as_u32();
-    let rx_descs_virt =
-        physmap::phys_to_virt_or_identity(PhysAddr::new(rx_desc_frame.as_u64())) as u64;
+    // Keep the 32-bit DMA contract but avoid spending 514 low frames
+    // when the remapper can map high RAM into the NIC's IOVA window.
+    let policy = if controller.is_some() {
+        FrameAllocPolicy::Any
+    } else {
+        FrameAllocPolicy::LowIdentity
+    };
+    let Some(mut rx) = Ring::<RxDescriptor, NUM_RX_DESC>::allocate_with(policy) else {
+        return false;
+    };
+    let Some(mut tx) = Ring::<TxDescriptor, NUM_TX_DESC>::allocate_with(policy) else {
+        return false;
+    };
 
-    // Zero out the descriptor ring
+    if let Some(controller) = controller {
+        // The NIC reads and updates descriptors, writes incoming packets,
+        // and only reads outgoing packets. Nothing else is mapped.
+        let result = {
+            let pages = core::iter::once((rx.dma_base(), Access::ReadWrite))
+                .chain((0..NUM_RX_DESC).map(|i| (rx.buffer_address(i), Access::Write)))
+                .chain(core::iter::once((tx.dma_base(), Access::ReadWrite)))
+                .chain((0..NUM_TX_DESC).map(|i| (tx.buffer_address(i), Access::Read)));
+            unsafe { controller.activate(pages) }
+        };
+        let base = match result {
+            Ok(base) => base,
+            Err(vtd::ActivationError::BeforePublish(e)) => {
+                crate::serial_println!("[vt-d] E1000 refused: {}", e);
+                return false;
+            }
+            Err(vtd::ActivationError::AfterPublish(e)) => {
+                // A remapper that timed out may still reach these frames.
+                // Keep bus mastering disabled and quarantine both rings.
+                core::mem::forget((rx, tx));
+                crate::serial_println!("[vt-d] E1000 refused: {}", e);
+                return false;
+            }
+        };
+        rx.set_iova(base);
+        tx.set_iova(base + ((1 + NUM_RX_DESC) * FRAME_SIZE) as u64);
+    }
+
     unsafe {
-        core::ptr::write_bytes(rx_descs_virt as *mut u8, 0, FRAME_SIZE);
-    }
-
-    // Allocate RX buffers (one 4K page per buffer, each buffer is 2048 bytes)
-    let mut rx_bufs_phys = [0u32; NUM_RX_DESC];
-    for i in 0..NUM_RX_DESC {
-        let buf_frame = physical::alloc_frame().expect("E1000: failed to alloc RX buffer");
-        rx_bufs_phys[i] = buf_frame.as_u32();
-        let buf_virt = physmap::phys_to_virt_or_identity(PhysAddr::new(buf_frame.as_u64()));
-        // Zero the buffer
-        unsafe {
-            core::ptr::write_bytes(buf_virt, 0, FRAME_SIZE);
+        for i in 0..NUM_RX_DESC {
+            (*rx.descriptor(i)).buffer_addr = rx.buffer_address(i);
         }
-        // Write descriptor
-        unsafe {
-            let desc_ptr = (rx_descs_virt as *mut RxDescriptor).add(i);
-            (*desc_ptr).buffer_addr = buf_frame.as_u64();
-            (*desc_ptr).status = 0;
+        for i in 0..NUM_TX_DESC {
+            (*tx.descriptor(i)).buffer_addr = tx.buffer_address(i);
+            (*tx.descriptor(i)).status = TDESC_STA_DD;
         }
     }
-
-    // --- Allocate TX descriptor ring and buffers ---
-    let tx_desc_frame = physical::alloc_frame().expect("E1000: failed to alloc TX desc ring");
-    let tx_descs_phys = tx_desc_frame.as_u32();
-    let tx_descs_virt =
-        physmap::phys_to_virt_or_identity(PhysAddr::new(tx_desc_frame.as_u64())) as u64;
-
-    unsafe {
-        core::ptr::write_bytes(tx_descs_virt as *mut u8, 0, FRAME_SIZE);
-    }
-
-    let mut tx_bufs_phys = [0u32; NUM_TX_DESC];
-    let mut tx_bufs_virt = [0u64; NUM_TX_DESC];
-    for i in 0..NUM_TX_DESC {
-        let buf_frame = physical::alloc_frame().expect("E1000: failed to alloc TX buffer");
-        tx_bufs_phys[i] = buf_frame.as_u32();
-        tx_bufs_virt[i] =
-            physmap::phys_to_virt_or_identity(PhysAddr::new(buf_frame.as_u64())) as u64;
-        unsafe {
-            core::ptr::write_bytes(tx_bufs_virt[i] as *mut u8, 0, FRAME_SIZE);
-            let desc_ptr = (tx_descs_virt as *mut TxDescriptor).add(i);
-            (*desc_ptr).buffer_addr = buf_frame.as_u64();
-            (*desc_ptr).status = TDESC_STA_DD; // Mark as done (available for use)
-            (*desc_ptr).cmd = 0;
-        }
-    }
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 
     // --- Program RX ring registers ---
     unsafe {
-        mmio_write(mmio_virt, REG_RDBAL, rx_descs_phys);
+        mmio_write(mmio_virt, REG_RDBAL, rx.dma_base() as u32);
         mmio_write(mmio_virt, REG_RDBAH, 0);
         mmio_write(
             mmio_virt,
@@ -345,7 +353,7 @@ pub fn init() -> bool {
 
     // --- Program TX ring registers ---
     unsafe {
-        mmio_write(mmio_virt, REG_TDBAL, tx_descs_phys);
+        mmio_write(mmio_virt, REG_TDBAL, tx.dma_base() as u32);
         mmio_write(mmio_virt, REG_TDBAH, 0);
         mmio_write(
             mmio_virt,
@@ -360,6 +368,11 @@ pub fn init() -> bool {
     unsafe {
         // Standard values: IPGT=10, IPGR1=8, IPGR2=6
         mmio_write(mmio_virt, REG_TIPG, 10 | (8 << 10) | (6 << 20));
+    }
+
+    if request.is_some() {
+        // Publish the translated ring bases before granting DMA.
+        crate::drivers::pci::enable_bus_master(&pci_dev);
     }
 
     // --- Enable RX ---
@@ -394,16 +407,12 @@ pub fn init() -> bool {
 
     // Store driver state
     let e1000 = E1000 {
+        bdf: (pci_dev.bus, pci_dev.device, pci_dev.function),
         mmio_base: mmio_virt,
         mac,
-        rx_descs_phys: rx_descs_phys,
-        rx_descs_virt: rx_descs_virt,
-        rx_bufs_phys,
+        rx,
         rx_tail: (NUM_RX_DESC - 1) as u16,
-        tx_descs_phys: tx_descs_phys,
-        tx_descs_virt: tx_descs_virt,
-        tx_bufs_phys,
-        tx_bufs_virt,
+        tx,
         tx_tail: 0,
         rx_queue: VecDeque::new(),
         irq,
@@ -457,7 +466,7 @@ pub fn transmit(data: &[u8]) -> bool {
     };
 
     let idx = e1000.tx_tail as usize;
-    let desc_ptr = (e1000.tx_descs_virt as *mut TxDescriptor).wrapping_add(idx);
+    let desc_ptr = e1000.tx.descriptor(idx);
 
     // Check if descriptor is available (DD bit set means hardware is done with it)
     let status = unsafe { core::ptr::read_volatile(&(*desc_ptr).status) };
@@ -467,7 +476,7 @@ pub fn transmit(data: &[u8]) -> bool {
     }
 
     // Copy data to TX buffer
-    let buf_virt = e1000.tx_bufs_virt[idx] as *mut u8;
+    let buf_virt = e1000.tx.buffer_ptr(idx);
     unsafe {
         core::ptr::copy_nonoverlapping(data.as_ptr(), buf_virt, data.len());
     }
@@ -516,7 +525,7 @@ pub fn transmit_batch(frames: &[&[u8]]) -> usize {
         }
 
         let idx = e1000.tx_tail as usize;
-        let desc_ptr = (e1000.tx_descs_virt as *mut TxDescriptor).wrapping_add(idx);
+        let desc_ptr = e1000.tx.descriptor(idx);
 
         // Check if descriptor is available
         let status = unsafe { core::ptr::read_volatile(&(*desc_ptr).status) };
@@ -525,7 +534,7 @@ pub fn transmit_batch(frames: &[&[u8]]) -> usize {
         }
 
         // Copy data to TX buffer
-        let buf_virt = e1000.tx_bufs_virt[idx] as *mut u8;
+        let buf_virt = e1000.tx.buffer_ptr(idx);
         unsafe {
             core::ptr::copy_nonoverlapping(frame.as_ptr(), buf_virt, frame.len());
         }
@@ -688,7 +697,7 @@ fn process_rx_ring(e1000: &mut E1000) {
     let mut new_tail = e1000.rx_tail;
     loop {
         let idx = ((new_tail + 1) % NUM_RX_DESC as u16) as usize;
-        let desc_ptr = (e1000.rx_descs_virt as *mut RxDescriptor).wrapping_add(idx);
+        let desc_ptr = e1000.rx.descriptor(idx);
 
         let status = unsafe { core::ptr::read_volatile(&(*desc_ptr).status) };
         if status & RDESC_STA_DD == 0 {
@@ -697,8 +706,7 @@ fn process_rx_ring(e1000: &mut E1000) {
 
         let length = unsafe { core::ptr::read_volatile(&(*desc_ptr).length) } as usize;
         if length > 0 && length <= RX_BUFFER_SIZE && (status & RDESC_STA_EOP != 0) {
-            let buf_phys = e1000.rx_bufs_phys[idx] as u64;
-            let buf_ptr = physmap::phys_to_virt_or_identity(PhysAddr::new(buf_phys)) as *const u8;
+            let buf_ptr = e1000.rx.buffer_ptr(idx);
 
             let mut packet = Vec::with_capacity(length);
             unsafe {
@@ -808,6 +816,9 @@ impl super::NetworkDriver for E1000NetworkDriver {
 }
 
 /// Probe: return a HAL driver wrapper for the E1000 Ethernet controller.
-pub fn probe(_pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
+pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
+    if E1000_STATE.lock().as_ref()?.bdf != (pci.bus, pci.device, pci.function) {
+        return None;
+    }
     super::create_hal_driver("Intel E1000 Ethernet")
 }

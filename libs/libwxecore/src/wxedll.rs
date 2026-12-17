@@ -40,6 +40,7 @@ const WXE_ARGC_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x08;
 const WXE_ARGV_PTR_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x10;
 const WXE_ENVP_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x200;
 const WXE_IOB_ADDR: u64 = WXE_CRT_SCRATCH_BASE + 0x80;
+const WXE_CRT_DATA: u64 = WXE_CRT_SCRATCH_BASE + 0x600;
 
 #[derive(Clone)]
 struct ExportDef {
@@ -151,15 +152,16 @@ fn crt_leaf(name: &str) -> Vec<u8> {
     panic!("missing CRT leaf {}", name);
 }
 
-fn wgetmainargs() -> Vec<u8> {
-    // __wgetmainargs(int *argc, wchar_t ***argv, wchar_t ***envp, ...).
+fn getmainargs(wide: bool) -> Vec<u8> {
+    // __getmainargs / __wgetmainargs return the corresponding CRT string arrays.
+    let (argv, envp) = if wide { (0x18, 4) } else { (0x10, 2) };
     // Keep the writes on the Win64 side of the process boundary.
     let mut code = vec![0x48, 0xb8];
     code.extend_from_slice(&WXE_CRT_SCRATCH_BASE.to_le_bytes());
     code.extend_from_slice(&[
         0x44, 0x8b, 0x48, 0x08, 0x44, 0x89, 0x09, // *argc = argc
-        0x4c, 0x8b, 0x48, 0x18, 0x4c, 0x89, 0x0a, // *argv = wargv
-        0x48, 0x05, 0, 4, 0, 0, 0x49, 0x89, 0x00, // *envp = wenvp
+        0x4c, 0x8b, 0x48, argv, 0x4c, 0x89, 0x0a, // *argv
+        0x48, 0x05, 0, envp, 0, 0, 0x49, 0x89, 0x00, // *envp
         0x31, 0xc0, 0xc3,
     ]);
     code
@@ -193,8 +195,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:module:handle-a" => raw_syscall_stub(0x0100),
         "win32:module:handle-w" => raw_syscall_stub(0x0101),
         "win32:module:proc" => raw_syscall_stub(0x0102),
-        "win32:module:load-a" => raw_syscall_stub(0x0103),
-        "win32:module:load-w" | "win32:module:load-ex-w" => raw_syscall_stub(0x0104),
+        "win32:module:load-a" => load_library_stub(0x0103),
+        "win32:module:load-w" | "win32:module:load-ex-w" => load_library_stub(0x0104),
         "win32:console:std-handle" => sign_extend_ecx_stub(),
         "win32:console:set-std-handle" => return_u32(1),
         "win32:console:get-mode" | "win32:console:set-mode" => return_u32(1),
@@ -207,6 +209,12 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:attributes-a" => raw_syscall_stub(0x0107),
         "win32:file:attributes-w" => raw_syscall_stub(0x0108),
         "win32:file:size" => raw_syscall_stub(0x0260),
+        "win32:file:section" => raw_syscall_stub(0x026d),
+        "win32:file:map" => raw_syscall_stub(0x026e),
+        "win32:file:unmap" => raw_syscall_stub(0x026f),
+        "crt:open-handle" => raw_syscall_stub(0x0241),
+        "crt:close" => raw_syscall_stub(0x0242),
+        "crt:fstat64" => raw_syscall_stub(0x0243),
         "win32:file:end" => raw_syscall_stub(0x0261),
         "win32:file:find-first-w" => raw_syscall_stub(0x0262),
         "win32:file:find-close" => raw_syscall_stub(0x0263),
@@ -226,6 +234,42 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:time:filetime" => system_time_stub(),
         "win32:memory:alloc" => virtual_alloc_stub(),
         "win32:memory:free" => virtual_free_stub(),
+        "win32:event:create" => priv_syscall_stub(0x0270),
+        "win32:event:set" => priv_syscall_stub(0x0271),
+        "win32:event:reset" => priv_syscall_stub(0x0272),
+        "win32:handle:duplicate" => priv_syscall_stub(0x0273),
+        "win32:handle:wait" => priv_syscall_stub(0x0274),
+        "win32:tls:alloc" => priv_syscall_stub(0x0275),
+        "win32:tls:free" => priv_syscall_stub(0x0276),
+        "win32:tls:get" => priv_syscall_stub(0x0277),
+        "win32:tls:set" => priv_syscall_stub(0x0278),
+        "win32:thread:create" => crt_leaf("CreateThread"),
+        "win32:thread:exit" => crt_leaf("ExitThread"),
+        "win32:thread:resume" => priv_syscall_stub(0x027b),
+        "win32:thread:get-priority" => priv_syscall_stub(0x027d),
+        "win32:thread:set-priority" => priv_syscall_stub(0x027e),
+        "win32:cv:init" => crt_leaf("InitializeSRWLock"),
+        "win32:cv:wake" => priv_syscall_stub(0x0282),
+        "win32:cv:broadcast" => priv_syscall_stub(0x0283),
+        "win32:cs:init-ex" => crt_leaf("InitializeCriticalSectionAndSpinCount"),
+        "win32:cs:delete" => crt_leaf("InitializeCriticalSection"),
+        "win32:thread:status" => priv_syscall_stub(0x027c),
+        "win32:argv-w" => priv_syscall_stub(0x0233),
+        "win32:local-free" => {
+            let mut code = Vec::new();
+            append_syscall(&mut code, 0x0201);
+            code.extend_from_slice(&[0x31, 0xc0, 0xc3]); // LocalFree returns NULL on success
+            code
+        }
+        "crt:find-first" => priv_syscall_stub(0x0268),
+        "crt:find-first-w" => priv_syscall_stub(0x0269),
+        "crt:find-next" => priv_syscall_stub(0x026a),
+        "crt:find-next-w" => priv_syscall_stub(0x026b),
+        "crt:find-close" => priv_syscall_stub(0x026c),
+        "crt:fwrite" => priv_syscall_stub(0x0231),
+        "crt:fputc" => priv_syscall_stub(0x0232),
+        "win32:system:info" => priv_syscall_stub(0x0229),
+        "win32:memory:query" => priv_syscall_stub(0x0228),
         "win32:memory:protect" => virtual_protect_stub(),
         "win32:heap:create" | "win32:heap:process" => return_u32(1),
         "win32:heap:destroy" => return_u32(1),
@@ -238,8 +282,9 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         // HeapSize(heap, flags, ptr): ptr=r8.
         "win32:heap:size" => priv_syscall_from_r8(0x0203),
         // CRT heap: malloc(size)/free(ptr)/realloc(ptr,size)/calloc(n,size).
-        "crt:leaf" => crt_leaf(name),
-        "crt:wgetmainargs" => wgetmainargs(),
+        "crt:leaf" | "rtl:version" => crt_leaf(name),
+        "crt:wgetmainargs" => getmainargs(true),
+        "crt:getmainargs" => getmainargs(false),
         "crt:localeconv" => return_u64(WXE_CRT_SCRATCH_BASE + 0x680),
         "ucrt:malloc" => priv_syscall_stub(0x0200),
         "ucrt:free" => priv_syscall_stub(0x0201),
@@ -257,11 +302,14 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "ucrt:wargv-ptr" => return_u64(WXE_CRT_SCRATCH_BASE + 0x18),
         "ucrt:narrow-env-get" => return_u64(WXE_ENVP_ADDR),
         "ucrt:iob" => return_u64(WXE_IOB_ADDR),
+        "ucrt:commode" => return_u64(WXE_CRT_DATA + 20),
+        "ucrt:fmode" => return_u64(WXE_CRT_DATA + 16),
         "ucrt:vswprintf" => priv_syscall_stub(0x0230),
         "ucrt:exit" => exit_process_stub(),
         "win32:env:get-w" => priv_syscall_stub(0x0221),
         "win32:env:set-w" => priv_syscall_stub(0x0222),
         "win32:env:expand-w" => priv_syscall_stub(0x0224),
+        "win32:module:filename-a" => priv_syscall_stub(0x0227),
         "win32:module:filename-w" => priv_syscall_stub(0x0223),
         "win32:console:write-con-w" => priv_syscall_stub(0x0210),
         "win32:console:read-con-w" => priv_syscall_stub(0x0211),
@@ -468,6 +516,24 @@ fn dispatch_message_stub() -> Vec<u8> {
         0x8b, 0x51, 0x08, // mov edx,[rcx+8]
         0x48, 0x8b, 0x09, // mov rcx,[rcx]
         0xff, 0xe0, // jmp rax
+    ]);
+    code
+}
+
+// A newly mapped DLL may need TLS callbacks and DllMain. WXE writes the
+// user-mode initialization entry into a local slot outside the shadow space.
+fn load_library_stub(id: u32) -> Vec<u8> {
+    let mut code = vec![
+        0x48, 0x83, 0xec, 0x38, // sub rsp, 56
+        0x4c, 0x8d, 0x4c, 0x24, 0x20, // lea r9, [rsp + 32]
+        0x49, 0xc7, 0x01, 0, 0, 0, 0, // mov qword [r9], 0
+    ];
+    append_syscall(&mut code, id);
+    code.extend_from_slice(&[
+        0x48, 0x83, 0x7c, 0x24, 0x20, 0, // cmp qword [rsp + 32], 0
+        0x74, 0x04, // je done
+        0xff, 0x54, 0x24, 0x20, // call [rsp + 32]
+        0x48, 0x83, 0xc4, 0x38, 0xc3,
     ]);
     code
 }

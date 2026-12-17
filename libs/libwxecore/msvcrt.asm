@@ -41,6 +41,106 @@ function CreateStreamOnHGlobal
     ret
 endfunction
 
+; CreateThread and _beginthreadex share a six-argument Win64 ABI.
+; The kernel publishes a private stack and TEB before waking the worker.
+function CreateThread
+    test rcx,rcx
+    jnz .unsupported
+    lea r10,[rel .worker]
+    mov eax,0x027a
+    syscall
+    ret
+.unsupported:
+    xor eax,eax
+    ret
+.worker:
+    pop r12                         ; LPTHREAD_START_ROUTINE
+    pop r13                         ; user parameter
+    pop rsi                         ; {module, callback} array
+    pop rdi                         ; count
+    sub rsp,32                      ; shadow space, aligned at call
+    xor ebx,ebx
+.attach:
+    cmp rbx,rdi
+    jae .start
+    mov rcx,[rsi]
+    mov edx,2                       ; DLL_THREAD_ATTACH
+    xor r8d,r8d
+    call [rsi+8]
+    add rsi,16
+    inc rbx
+    jmp .attach
+.start:
+    mov rcx,r13
+    call r12
+    mov r12d,eax
+.detach:
+    test rbx,rbx
+    jz .exit
+    sub rsi,16
+    dec rbx
+    mov rcx,[rsi]
+    mov edx,3                       ; DLL_THREAD_DETACH
+    xor r8d,r8d
+    call [rsi+8]
+    jmp .detach
+.exit:
+    mov edx,r12d
+    xor r10d,r10d
+    mov eax,2                       ; NtTerminateThread
+    syscall
+    ud2
+endfunction
+
+function ExitThread
+    mov edx,ecx
+    xor r10d,r10d
+    mov eax,2
+    syscall
+    ud2
+endfunction
+
+; The UCRT API sets use one process-local data area. Offsets agree
+; with WXE_CRT_DATA and WXE_IOB_ADDR in wxedll.rs.
+function _set_app_type
+    mov rax,0x7ffee000762c
+    mov [rax],ecx
+    ret
+endfunction
+
+function _query_app_type
+    mov rax,0x7ffee000762c
+    mov eax,[rax]
+    ret
+endfunction
+
+function _set_fmode
+    cmp ecx,0x4000                  ; _O_TEXT
+    je .store
+    cmp ecx,0x8000                  ; _O_BINARY
+    je .store
+    cmp ecx,0x10000                 ; _O_WTEXT
+    je .store
+    mov eax,22                      ; EINVAL
+    ret
+.store:
+    mov rax,0x7ffee0007610
+    mov [rax],ecx
+    xor eax,eax
+    ret
+endfunction
+
+function __acrt_iob_func
+    xor eax,eax
+    cmp ecx,2
+    ja .done
+    imul ecx,ecx,48
+    mov rax,0x7ffee0007080
+    add rax,rcx
+.done:
+    ret
+endfunction
+
 function strlen
     xor eax,eax
 .loop:
@@ -581,4 +681,414 @@ function edit_stream
 .done:
     xor eax,eax
     ret
+endfunction
+
+function abort
+    xor r10d,r10d
+    mov edx,3
+    mov eax,1
+    syscall
+    ud2
+endfunction
+
+function strchr
+    mov rax,rcx
+.loop:
+    cmp byte [rax],dl
+    je .done
+    cmp byte [rax],0
+    je .missing
+    inc rax
+    jmp .loop
+.missing:
+    xor eax,eax
+.done:
+    ret
+endfunction
+
+function strrchr
+    xor eax,eax
+.loop:
+    cmp byte [rcx],dl
+    cmove rax,rcx
+    cmp byte [rcx],0
+    je .done
+    inc rcx
+    jmp .loop
+.done:
+    ret
+endfunction
+
+function strcmp
+.loop:
+    movzx eax,byte [rcx]
+    movzx r8d,byte [rdx]
+    sub eax,r8d
+    jnz .done
+    test r8d,r8d
+    jz .done
+    inc rcx
+    inc rdx
+    jmp .loop
+.done:
+    ret
+endfunction
+
+function strcpy
+    mov rax,rcx
+.loop:
+    mov r8b,[rdx]
+    mov [rcx],r8b
+    inc rdx
+    inc rcx
+    test r8b,r8b
+    jnz .loop
+    ret
+endfunction
+
+function strncpy
+    mov rax,rcx
+    test r8,r8
+    jz .done
+.loop:
+    mov r9b,[rdx]
+    mov [rcx],r9b
+    inc rcx
+    test r9b,r9b
+    jz .pad
+    inc rdx
+.pad:
+    dec r8
+    jnz .loop
+.done:
+    ret
+endfunction
+
+function strcat
+    mov rax,rcx
+.find:
+    cmp byte [rcx],0
+    je .copy
+    inc rcx
+    jmp .find
+.copy:
+    mov r8b,[rdx]
+    mov [rcx],r8b
+    inc rdx
+    inc rcx
+    test r8b,r8b
+    jnz .copy
+    ret
+endfunction
+
+function _strdup
+    test rcx,rcx
+    jz .null
+    mov [rsp+8],rcx
+    xor r10d,r10d
+.count:
+    inc r10
+    cmp byte [rcx+r10-1],0
+    jne .count
+    mov eax,0x200
+    syscall
+    test rax,rax
+    jz .null
+    mov rcx,[rsp+8]
+    xor edx,edx
+.copy:
+    mov r8b,[rcx+rdx]
+    mov [rax+rdx],r8b
+    inc rdx
+    test r8b,r8b
+    jnz .copy
+    ret
+.null:
+    xor eax,eax
+    ret
+endfunction
+
+function fputs
+    mov r9,rdx
+    mov r10,rcx
+    mov edx,1
+    xor r8d,r8d
+.count:
+    cmp byte [rcx+r8],0
+    je .write
+    inc r8
+    jmp .count
+.write:
+    mov [rsp+8],r8
+    mov eax,0x231 ; fwrite(ptr, 1, count, stream)
+    syscall
+    cmp rax,[rsp+8]
+    sbb eax,eax
+    ret
+endfunction
+
+; Match the win10_19041 profile advertised in the PEB.
+function RtlGetVersion
+    test rcx,rcx
+    jz .bad
+    cmp dword [rcx],276
+    je .basic
+    cmp dword [rcx],284
+    jne .bad
+    mov dword [rcx+276],0
+    mov dword [rcx+280],0x10000 ; VER_NT_WORKSTATION
+.basic:
+    mov dword [rcx+4],10
+    mov dword [rcx+8],0
+    mov dword [rcx+12],19041
+    mov dword [rcx+16],2
+    mov word [rcx+20],0
+    xor eax,eax
+    ret
+.bad:
+    mov eax,0xc000000d
+    ret
+endfunction
+
+function strstr
+    mov rax,rcx
+.try:
+    xor r8d,r8d
+.match:
+    mov r9b,[rdx+r8]
+    test r9b,r9b
+    jz .done
+    cmp byte [rax+r8],0
+    je .missing
+    cmp [rax+r8],r9b
+    jne .next
+    inc r8
+    jmp .match
+.next:
+    inc rax
+    jmp .try
+.missing:
+    xor eax,eax
+.done:
+    ret
+endfunction
+
+; The default MSVCRT C locale folds ASCII only.
+function _stricmp
+.loop:
+    movzx eax,byte [rcx]
+    movzx r8d,byte [rdx]
+    lea r9d,[rax-'A']
+    cmp r9d,'Z'-'A'
+    ja .second
+    add eax,32
+.second:
+    lea r9d,[r8-'A']
+    cmp r9d,'Z'-'A'
+    ja .compare
+    add r8d,32
+.compare:
+    sub eax,r8d
+    jnz .done
+    test r8d,r8d
+    jz .done
+    inc rcx
+    inc rdx
+    jmp .loop
+.done:
+    ret
+endfunction
+
+; SRW locks use a single aligned word. -1 denotes a writer and a
+; nonnegative value is the reader count. On contention sleep in anyOS.
+%macro wait_lock 0
+    push rcx
+    push qword -10000
+    mov rdx,rsp
+    xor r10d,r10d
+    mov eax,6                       ; NtDelayExecution, 1 ms
+    syscall
+    add rsp,8
+    pop rcx
+%endmacro
+
+%macro srw_acquire 2
+%%retry:
+%if %1
+    mov rax,[rcx]
+    test rax,rax
+    js %%busy
+    lea rdx,[rax+1]
+%else
+    xor eax,eax
+    mov rdx,-1
+%endif
+    lock cmpxchg [rcx],rdx
+    je %%done
+%%busy:
+%if %2
+    xor eax,eax
+    ret
+%else
+    wait_lock
+    jmp %%retry
+%endif
+%%done:
+    mov eax,1
+%endmacro
+
+function InitializeSRWLock
+    mov qword [rcx],0
+    ret
+endfunction
+function AcquireSRWLockExclusive
+    srw_acquire 0,0
+    ret
+endfunction
+function AcquireSRWLockShared
+    srw_acquire 1,0
+    ret
+endfunction
+function TryAcquireSRWLockExclusive
+    srw_acquire 0,1
+    ret
+endfunction
+function TryAcquireSRWLockShared
+    srw_acquire 1,1
+    ret
+endfunction
+function ReleaseSRWLockExclusive
+    mov qword [rcx],0
+    ret
+endfunction
+function ReleaseSRWLockShared
+    lock dec qword [rcx]
+    ret
+endfunction
+
+; Win64 RTL_CRITICAL_SECTION. The owner is the Win32 thread ID in the
+; TEB. The owner word is published atomically before recursion can start.
+function InitializeCriticalSection
+    xor edx,edx
+    mov qword [rcx],0
+    mov dword [rcx+8],-1
+    mov dword [rcx+12],0
+    mov [rcx+16],rdx
+    mov [rcx+24],rdx
+    mov [rcx+32],rdx
+    ret
+endfunction
+function InitializeCriticalSectionAndSpinCount
+    mov qword [rcx],0
+    mov dword [rcx+8],-1
+    mov dword [rcx+12],0
+    mov qword [rcx+16],0
+    mov qword [rcx+24],0
+    mov edx,edx
+    mov [rcx+32],rdx
+    mov eax,1
+    ret
+endfunction
+
+%macro enter_cs 1
+%%again:
+    mov rdx,[gs:0x48]
+    xor eax,eax
+    lock cmpxchg [rcx+16],rdx
+    je %%owned
+    cmp rax,rdx
+    je %%owned
+%if %1
+    xor eax,eax
+    ret
+%else
+    wait_lock
+    jmp %%again
+%endif
+%%owned:
+    inc dword [rcx+8]
+    inc dword [rcx+12]
+    mov eax,1
+%endmacro
+
+%macro leave_cs 0
+    dec dword [rcx+8]
+    dec dword [rcx+12]
+    jnz %%done
+    mov qword [rcx+16],0
+%%done:
+%endmacro
+
+function EnterCriticalSection
+    enter_cs 0
+    ret
+endfunction
+function TryEnterCriticalSection
+    enter_cs 1
+    ret
+endfunction
+function LeaveCriticalSection
+    leave_cs
+    ret
+endfunction
+
+; Enqueue while still holding the lock, then drop it, wait and reacquire.
+; The waiter belongs to the calling thread, even when another wakes it
+; before the second syscall.
+%macro sleep_cv 1
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    mov rsi,rcx
+    mov rdi,rdx
+    mov ebx,r8d
+    mov r12d,r9d
+    mov r10,rcx
+    mov eax,0x0280
+    syscall
+    test eax,eax
+    jz %%return
+%if %1
+    mov rcx,rdi
+    leave_cs
+%else
+    test r12b,1
+    jnz %%read
+    mov qword [rdi],0
+    jmp %%wait
+%%read:
+    lock dec qword [rdi]
+%endif
+%%wait:
+    mov r10,rsi
+    mov edx,ebx
+    mov eax,0x0281
+    syscall
+    mov ebx,eax
+    mov rcx,rdi
+%if %1
+    enter_cs 0
+%else
+    test r12b,1
+    jnz %%shared
+    srw_acquire 0,0
+    jmp %%result
+%%shared:
+    srw_acquire 1,0
+%endif
+%%result:
+    mov eax,ebx
+%%return:
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+%endmacro
+function SleepConditionVariableSRW
+    sleep_cv 0
+endfunction
+function SleepConditionVariableCS
+    sleep_cv 1
 endfunction

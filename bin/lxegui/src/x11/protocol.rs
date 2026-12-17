@@ -10,6 +10,162 @@ use alloc::{
 /// Only route requests whose first argument names the target window or
 /// drawable. Never treat a graphics context or an atom as a window.
 pub(super) const RESOURCE_MASK: u32 = 0x1f_ffff;
+pub(super) const PRESENT: u8 = 151;
+pub(super) const XFIXES: u8 = 152;
+const SELECTION_NOTIFY: u8 = 92;
+const BAD_REGION: u8 = 180;
+
+pub(super) fn query_extension(seq: u16, b: &[u8]) -> Vec<u8> {
+    use super::glx;
+    if b[0] == 99 && b.len() == 4 {
+        let mut out = reply(seq, 19);
+        out[1] = 3;
+        out[32..51].copy_from_slice(b"\x03GLX\x07Present\x06XFIXES");
+        return out;
+    }
+    if b[0] != 98 || b.len() < 8 || b.len() != 8 + (word(b, 4) as usize).div_ceil(4) * 4 {
+        return error(seq, 16, b[0], 0).to_vec();
+    }
+    let mut out = reply(seq, 0);
+    match &b[8..8 + word(b, 4) as usize] {
+        b"GLX" => out[8..12].copy_from_slice(&[1, glx::OPCODE, glx::EVENT, glx::ERROR]),
+        b"Present" => out[8..12].copy_from_slice(&[1, PRESENT, 0, 0]),
+        b"XFIXES" => out[8..12].copy_from_slice(&[1, XFIXES, SELECTION_NOTIFY, BAD_REGION]),
+        _ => {}
+    }
+    out
+}
+
+/// GTK monitors selections as soon as the server advertises XFixes.
+#[derive(Default)]
+pub(super) struct SelectionEvents(BTreeMap<(u32, u32), u32>);
+
+impl SelectionEvents {
+    pub fn select(&mut self, seq: u16, b: &[u8], valid_window: bool) -> Vec<u8> {
+        let fail = |code, value| {
+            let mut out = error(seq, code, XFIXES, value);
+            put16(&mut out, 8, 2);
+            out.to_vec()
+        };
+        if b.len() != 16 {
+            return fail(16, 0);
+        }
+        let key = (id(b, 4), id(b, 8));
+        let mask = id(b, 12);
+        if !valid_window {
+            return fail(3, key.0);
+        }
+        if key.1 == 0 {
+            return fail(5, 0);
+        }
+        if mask & !7 != 0 {
+            return fail(2, mask);
+        }
+        if mask == 0 {
+            self.0.remove(&key);
+        } else if self.0.len() < 512 || self.0.contains_key(&key) {
+            self.0.insert(key, mask);
+        } else {
+            return fail(11, 0);
+        }
+        Vec::new()
+    }
+
+    pub fn retire(&mut self, valid: impl Fn(u32) -> bool) {
+        self.0.retain(|&(window, _), _| valid(window));
+    }
+
+    pub fn notify(&self, seq: u16, atom: u32, owner: u32, time: u32, kind: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (&(window, selection), &mask) in &self.0 {
+            if selection != atom || mask & (1 << kind) == 0 {
+                continue;
+            }
+            let mut event = [0; 32];
+            event[0] = SELECTION_NOTIFY;
+            event[1] = kind;
+            put16(&mut event, 2, seq);
+            put32(&mut event, 4, window);
+            put32(&mut event, 8, owner);
+            put32(&mut event, 12, atom);
+            put32(&mut event, 16, time);
+            put32(&mut event, 20, time);
+            out.extend_from_slice(&event);
+        }
+        out
+    }
+}
+
+/// Mesa allocates an XFixes damage region for each software swapchain image.
+/// Bound the number and size of regions owned by one X11 connection.
+#[derive(Default)]
+pub(super) struct Regions(BTreeMap<u32, Vec<u8>>);
+
+impl Regions {
+    pub fn request(&mut self, seq: u16, b: &[u8], base: u32) -> Vec<u8> {
+        let fail = |code, value| {
+            let mut e = error(seq, code, XFIXES, value);
+            put16(&mut e, 8, b[1] as u16);
+            e.to_vec()
+        };
+        if b.len() < 8 {
+            return fail(16, 0);
+        }
+        let region = id(b, 4);
+        match b[1] {
+            0 if b.len() == 12 => {
+                let mut out = reply(seq, 0);
+                put32(&mut out, 8, region.min(2)); // QueryVersion
+                out
+            }
+            5 | 11 if b.len() % 8 == 0 => {
+                if b[1] == 5 {
+                    if region & !RESOURCE_MASK != base || self.0.contains_key(&region) {
+                        return fail(14, region);
+                    }
+                    if self.0.len() >= 512 {
+                        return fail(11, region);
+                    }
+                } else if !self.0.contains_key(&region) {
+                    return fail(BAD_REGION, region);
+                }
+                if b.len() - 8 > 8192 {
+                    return fail(11, region);
+                }
+                self.0.insert(region, b[8..].to_vec());
+                Vec::new()
+            }
+            10 if b.len() == 8 => {
+                if self.0.remove(&region).is_none() {
+                    return fail(BAD_REGION, region);
+                }
+                Vec::new()
+            }
+            19 if b.len() == 8 => {
+                let Some(rects) = self.0.get(&region) else { return fail(BAD_REGION, region) };
+                let mut out = reply(seq, rects.len());
+                let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+                for r in rects.chunks_exact(8) {
+                    let (x, y) = (coord(r, 0), coord(r, 2));
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x + word(r, 4) as i32);
+                    y1 = y1.max(y + word(r, 6) as i32);
+                }
+                if !rects.is_empty() {
+                    put16(&mut out, 8, x0 as u16);
+                    put16(&mut out, 10, y0 as u16);
+                    put16(&mut out, 12, (x1 - x0).min(65535) as u16);
+                    put16(&mut out, 14, (y1 - y0).min(65535) as u16);
+                    out[32..].copy_from_slice(rects);
+                }
+                out
+            }
+            0 | 5 | 10 | 11 | 19 => fail(16, 0),
+            _ => fail(1, 0),
+        }
+    }
+}
 
 pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
     if request.len() < 8 || !matches!(request[0], 3 | 10 | 14 | 15 | 25 | 38 | 70 | 72 | 73) {
@@ -21,7 +177,7 @@ pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
 
 pub(super) fn valid_allocation(request: &[u8], base: u32) -> bool {
     request.len() < 8
-        || !matches!(request[0], 1 | 45 | 53 | 55 | 94)
+        || !matches!(request[0], 1 | 45 | 53 | 55 | 93 | 94)
         || id(request, 4) & !RESOURCE_MASK == base
 }
 
@@ -528,6 +684,10 @@ impl State {
                 Ok(None)
             }
             46 if b.len() == 8 && self.cursor_fonts.remove(&id(b, 4)) => Ok(None),
+            93 if b.len() == 32 && self.glyph_cursors.len() < 1024 => {
+                self.glyph_cursors.insert(id(b, 4));
+                Ok(None)
+            }
             94 if b.len() == 32
                 && self.cursor_fonts.contains(&id(b, 8))
                 && (id(b, 12) == 0 || self.cursor_fonts.contains(&id(b, 12))) =>

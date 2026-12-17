@@ -18,7 +18,16 @@ int HeapFree(Handle heap, unsigned flags, void *p) {
   return 1;
 }
 Handle GetDC(Handle id) { return (!id || id == 42) ? 42 : 0; }
-int WxeGetDisplayCaps(int index) { return index == 88 ? 144 : 0; }
+int WxeGetDisplayCaps(int index) {
+  return index == 88 ? 144 : index == 8 ? 1024 : index == 10 ? 768 : 0;
+}
+static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param) {
+  assert(!dc && id == 1 && param == 47 && rect->right == 1024 && rect->bottom == 99);
+  struct { MonitorInfo info; char device[32]; } out = { .info.size = sizeof(out) };
+  assert(GetMonitorInfoA(id, &out.info) && out.info.monitor.bottom == 768);
+  assert(!strcmp(out.device, "\\\\.\\DISPLAY1") && out.info.flags == 1);
+  return 1;
+}
 int GetClientRect(Handle id, Rect *out) {
   assert(id == 42);
   *out = (Rect){0, 0, 6, 4};
@@ -36,6 +45,17 @@ int SetDIBitsToDevice(Handle id, int x, int y, unsigned w, unsigned h, int sx,
 }
 
 int main(void) {
+  Rect clip = {12, 0, 2000, 99};
+  assert(EnumDisplayMonitors(0, &clip, check_monitor, 47));
+  assert(!MonitorFromPoint((Point){-1, 200}, 0));
+  assert(MonitorFromPoint((Point){1023, 767}, 0) == 1);
+  assert(MonitorFromWindow(42, 0) == 1);
+  const uint16_t monitor[] = {'D','I','S','P','L','A','Y',0};
+  Handle screen = CreateDCA("display", NULL, NULL, NULL);
+  Handle other = CreateDCW(monitor, NULL, NULL, NULL);
+  assert(screen && other && screen != other && GetDeviceCaps(screen, 88) == 144);
+  assert(DeleteDC(screen) && DeleteDC(other) && !GetDeviceCaps(screen, 88));
+  assert(!CreateDCA("printer", NULL, NULL, NULL));
   Paint ps;
   Handle window = BeginPaint(42, &ps);
   assert(window == 42 && ps.dc == 42 && ps.rect.bottom == 4);

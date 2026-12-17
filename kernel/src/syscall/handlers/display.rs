@@ -13,6 +13,48 @@ use super::{is_compositor, is_display_owner, COMPOSITOR_PD, COMPOSITOR_TID, DISP
 
 use core::sync::atomic::Ordering;
 
+/// Only the compositor can publish the foreground user. The high half is
+/// a generation so even a logout followed by login as the same user
+/// invalidates existing remote connections. Zero means no desktop.
+pub fn sys_desktop_session(op: u32) -> u32 {
+    use core::sync::atomic::AtomicU32;
+    use crate::task::scheduler;
+    static SESSION: AtomicU32 = AtomicU32::new(0);
+    static GENERATION: AtomicU32 = AtomicU32::new(0);
+    static FRAME: AtomicU32 = AtomicU32::new(0);
+    // A counter is enough for consumers to skip duplicate captures.
+    // It never grants access to the framebuffer.
+    if op == 3 {
+        return FRAME.load(Ordering::Acquire);
+    }
+    if op != 0 && !is_compositor() {
+        return 0;
+    }
+    match op {
+        0 => {
+            let id = SESSION.load(Ordering::Acquire);
+            if id == 0 { return 0; }
+            let owner = COMPOSITOR_TID.load(Ordering::Acquire);
+            match scheduler::thread_page_directory(owner) {
+                Some(pd) if pd.as_u64() == COMPOSITOR_PD.load(Ordering::Acquire) => id,
+                _ => 0,
+            }
+        }
+        1 => {
+            let generation = GENERATION.fetch_add(1, Ordering::Relaxed) % 65534 + 1;
+            let id = generation << 16 | scheduler::current_thread_uid() as u32;
+            SESSION.store(id, Ordering::Release);
+            id
+        }
+        2 => {
+            SESSION.store(0, Ordering::Release);
+            0
+        }
+        4 => FRAME.fetch_add(1, Ordering::Release).wrapping_add(1),
+        _ => 0,
+    }
+}
+
 // =========================================================================
 // Screen info / Resolution
 // =========================================================================
@@ -1051,106 +1093,88 @@ pub fn sys_boot_ready() -> u32 {
     0
 }
 
-/// SYS_CAPTURE_SCREEN: Capture the current framebuffer contents to a user buffer.
-/// arg1 = buf_ptr (pointer to u32 ARGB pixels)
-/// arg2 = buf_size (buffer size in bytes)
-/// arg3 = info_ptr (pointer to write [width: u32, height: u32])
-/// Returns: 0 on success, 1 = no GPU, 2 = buffer too small.
-#[cfg(target_arch = "x86_64")]
+/// SYS_CAPTURE_SCREEN returns tightly packed 32-bit pixels on both
+/// architectures. Probing with a short buffer still returns the mode.
+/// The third info field describes the hardware pitch, not the output.
 pub fn sys_capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> u32 {
-    let (width, height, pitch, _fb_phys) = match crate::drivers::gpu::with_gpu(|g| g.get_mode()) {
-        Some(m) => m,
-        None => return 1,
-    };
-    let pages_vec: alloc::vec::Vec<u64> =
-        match crate::drivers::gpu::with_gpu(|g| g.framebuffer_pages()) {
-            Some(v) => v,
-            None => return 1,
-        };
+    #[cfg(target_arch = "x86_64")]
+    let mode = crate::drivers::gpu::with_gpu(|g| g.get_mode());
 
-    // Always write dimensions + pitch to info struct (even if buffer too small),
-    // so callers can probe the resolution without a full-size buffer.
-    // info layout: [width: u32, height: u32, pitch: u32]
+    #[cfg(target_arch = "aarch64")]
+    let mode = crate::drivers::framebuffer::info().filter(|fb| fb.bpp == 32)
+        .map(|fb| (fb.width, fb.height, fb.pitch, 0u32));
+
+    let Some((width, height, pitch, _)) = mode else { return 1 };
     if info_ptr != 0 {
         let mut out = [0u8; 12];
         out[0..4].copy_from_slice(&width.to_le_bytes());
         out[4..8].copy_from_slice(&height.to_le_bytes());
         out[8..12].copy_from_slice(&pitch.to_le_bytes());
-        if !copy_to_user_bytes(info_ptr, &out, 12) {
-            return 1;
-        }
+        if !copy_to_user_bytes(info_ptr, &out, 12) { return 1; }
     }
-
-    let needed = width * height * 4;
-    if buf_size < needed {
+    let row = width as u64 * 4;
+    if row == 0 || row > pitch as u64 || height == 0 { return 1; }
+    let needed = row * height as u64;
+    if needed > buf_size as u64 || !super::helpers::is_user_range_writable(buf_ptr, needed) {
         return 2;
     }
-
-    // Map framebuffer physical pages into the current process at 0x30000000
-    // (read-only user access: PAGE_PRESENT | PAGE_USER). Re-map every time:
-    // the active framebuffer may have changed from contiguous to scatter-gather.
-    let fb_map_base: u64 = 0x3000_0000;
-    let fb_total_bytes = height as usize * pitch as usize;
-    let fb_pages = (fb_total_bytes + 0xFFF) / 0x1000;
-    if fb_pages > pages_vec.len() {
-        return 1;
-    }
-
-    for i in 0..fb_pages {
-        let phys = crate::memory::address::PhysAddr::new(pages_vec[i]);
-        let virt = crate::memory::address::VirtAddr::new(fb_map_base + (i * 0x1000) as u64);
-        crate::memory::virtual_mem::map_page(virt, phys, 0x05);
-    }
-
-    // Validate the user destination is fully mapped before writing into it.
-    if !is_user_range_accessible(buf_ptr, needed as u64) {
-        return 2;
-    }
-
-    // Copy pixels row by row (pitch may differ from width*4)
-    unsafe {
-        let src = fb_map_base as *const u8;
+    let copy = |base: *const u8| {
         let dst = buf_ptr as *mut u8;
-        for y in 0..height as usize {
-            let src_row = src.add(y * pitch as usize);
-            let dst_row = dst.add(y * width as usize * 4);
-            core::ptr::copy_nonoverlapping(src_row, dst_row, width as usize * 4);
+        // The driver provides a linear source for this mode, the caller
+        // supplies a validated, writable destination with no row padding.
+        unsafe {
+            if pitch as u64 == row {
+                core::ptr::copy_nonoverlapping(base, dst, needed as usize);
+            } else {
+                for y in 0..height as usize {
+                    core::ptr::copy_nonoverlapping(base.add(y * pitch as usize),
+                        dst.add(y * row as usize), row as usize);
+                }
+            }
         }
-    }
-
-    0
-}
-
-#[cfg(target_arch = "aarch64")]
-pub fn sys_capture_screen(buf_ptr: u64, buf_size: u32, info_ptr: u64) -> u32 {
-    let Some(fb) = crate::drivers::framebuffer::info() else {
-        return 1;
+        0
     };
 
-    let bytes = (fb.pitch as usize) * (fb.height as usize);
-    if (buf_size as usize) < bytes {
-        return 2;
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::memory::{address::{PhysAddr, VirtAddr}, virtual_mem};
+        crate::drivers::gpu::with_gpu(|g| {
+            // Pin the active mode across the copy. A modeset could have
+            // replaced its backing since the user buffer was checked.
+            if Some(g.get_mode()) != mode { return 1; }
+            if let Some(base) = g.capture_mapping() {
+                return copy(base);
+            }
+            // Legacy VRAM can be outside the kernel RAM map. Keep the
+            // temporary mapping supervisor-only and remove it on every exit.
+            let pages = g.framebuffer_pages();
+            let count = (height as usize * pitch as usize).div_ceil(4096);
+            if pages.len() < count { return 1; }
+            let address = |i: usize| VirtAddr::new(0x3000_0000 + (i * 4096) as u64);
+            let mut mapped = 0;
+            for &page in &pages[..count] {
+                let v = address(mapped);
+                if virtual_mem::virt_to_phys(v).is_some()
+                    || !virtual_mem::map_page(v, PhysAddr::new(page), 1) {
+                    break;
+                }
+                mapped += 1;
+            }
+            let result = if mapped == count {
+                copy(address(0).as_u64() as *const u8)
+            } else { 1 };
+            for i in 0..mapped { virtual_mem::unmap_page(address(i)); }
+            result
+        }).unwrap_or(1)
     }
-
-    if info_ptr != 0 {
-        let mut out = [0u8; 8];
-        out[0..4].copy_from_slice(&fb.width.to_le_bytes());
-        out[4..8].copy_from_slice(&fb.height.to_le_bytes());
-        if !copy_to_user_bytes(info_ptr, &out, 8) {
-            return 1;
+    #[cfg(target_arch = "aarch64")]
+    {
+        match crate::drivers::framebuffer::info() {
+            Some(fb) if fb.addr != 0 && fb.bpp == 32 &&
+                (fb.width, fb.height, fb.pitch) == (width, height, pitch) => copy(fb.addr as *const u8),
+            _ => 1,
         }
     }
-
-    if buf_ptr != 0 {
-        if !is_user_range_accessible(buf_ptr, bytes as u64) {
-            return 2;
-        }
-        unsafe {
-            core::ptr::copy_nonoverlapping(fb.addr as *const u8, buf_ptr as *mut u8, bytes);
-        }
-    }
-
-    0
 }
 
 // =========================================================================
@@ -1637,6 +1661,27 @@ pub fn sys_gpu_compute(op: u32, handle: u64, x: u64, out: u64, shape: u64) -> u3
     let caps = with_gpu(|g| g.compute_caps()).unwrap_or(0);
     if op == GPU_COMPUTE_QUERY { return caps; }
     if op & caps == 0 { return u32::MAX; }
+    if op == GPU_COMPUTE_GRID {
+        if x > grid::MAX_WORDS as u64 { return u32::MAX; }
+        let Some(bytes) = copy_user_bytes(handle, x as usize * 4, grid::MAX_WORDS * 4)
+        else { return u32::MAX; };
+        let mut code = [0u32; grid::MAX_WORDS];
+        for (word, src) in code.iter_mut().zip(bytes.chunks_exact(4)) {
+            *word = u32::from_le_bytes(src.try_into().unwrap());
+        }
+        let Some(job) = Grid::parse(&code[..x as usize], (shape >> 32) as u32, shape as u32 as usize)
+        else { return u32::MAX; };
+        let mut data = alloc::vec::Vec::new();
+        if !super::helpers::is_user_range_writable(out, job.bytes() as u64)
+            || data.try_reserve_exact(job.bytes()).is_err() { return u32::MAX; }
+        // Snapshot only the active prefix. No userspace pointer reaches the driver.
+        unsafe {
+            core::ptr::copy_nonoverlapping(out as *const u8, data.as_mut_ptr(), job.bytes());
+            data.set_len(job.bytes());
+        }
+        return if with_gpu(|g| g.compute_grid(job, &mut data)) == Some(true)
+            && copy_to_user_bytes(out, &data, grid::MAX_BYTES) { 0 } else { u32::MAX };
+    }
     if op == GPU_COMPUTE_FRAGMENT {
         if x > u32::MAX as u64 { return u32::MAX; }
         return submit_stream(handle, x as u32, true);
@@ -2397,4 +2442,56 @@ pub fn sys_display_poll_event(format: u32) -> u32 {
 #[cfg(target_arch = "aarch64")]
 pub fn sys_display_poll_event(_format: u32) -> u32 {
     0
+}
+
+/// 522: enumerate video engines and own a fixed-size H.264 stream.
+/// A user process submits only a complete padded XRGB frame. Native
+/// addresses, firmware descriptors and fence memory stay in the driver.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_gpu_video(op: u32, arg: u64, x: u64, y: u64, flags: u64) -> u32 {
+    use crate::drivers::gpu::video;
+    use libgpu_abi::{encode::*, video::VERSION};
+    let owner = crate::memory::virtual_mem::current_cr3() & !0xfff;
+    if owner == 0 || arg > u32::MAX as u64 { return u32::MAX; }
+    let id = arg as u32;
+    match op {
+        #[cfg(not(test))]
+        QUERY if id == STAGE_REPORT && flags == VERSION as u64 && y == STAGE_BYTES as u64 => {
+            let Some([amd, nv]) = video::probe::staged() else { return u32::MAX };
+            let mut buf = [0; STAGE_BYTES];
+            buf[..4].copy_from_slice(&amd.to_le_bytes());
+            buf[4..].copy_from_slice(&nv.to_le_bytes());
+            if copy_to_user_bytes(x, &buf, buf.len()) { STAGE_BYTES as u32 } else { u32::MAX }
+        }
+        QUERY if flags == VERSION as u64 && y == INFO_BYTES as u64 => {
+            let Some(info) = video::adapter(id) else { return u32::MAX };
+            if super::helpers::is_user_range_writable(x, y)
+                && copy_to_user_bytes(x, &info.bytes(), INFO_BYTES) {
+                INFO_BYTES as u32
+            } else { u32::MAX }
+        }
+        OPEN if flags == VERSION as u64 && x <= 4096 && y <= 4096 => {
+            Shape::new(x as u32, y as u32)
+                .and_then(|shape| video::open(owner, id, shape)).unwrap_or(u32::MAX)
+        }
+        SUBMIT if flags as u32 <= 1 => {
+            let capacity = (flags >> 32) as usize;
+            video::submit(owner, id, capacity, flags as u32 == 1, |pixels| {
+                let bytes = core::mem::size_of_val(pixels);
+                if !is_user_range_accessible(x, bytes as u64)
+                    || !super::helpers::is_user_range_writable(y, capacity as u64) { return false; }
+                unsafe {
+                    core::ptr::copy_nonoverlapping(x as *const u8, pixels.as_mut_ptr().cast(), bytes);
+                }
+                true
+            }, |packet| copy_to_user_bytes(y, packet, capacity)).unwrap_or(u32::MAX)
+        }
+        CLOSE if x == 0 && y == 0 && flags == 0 && video::close(owner, id) => 0,
+        _ => u32::MAX,
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn sys_gpu_video(_: u32, _: u64, _: u64, _: u64, _: u64) -> u32 {
+    u32::MAX
 }

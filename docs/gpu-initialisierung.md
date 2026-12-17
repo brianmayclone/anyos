@@ -1,0 +1,109 @@
+# GPU-Initialisierung unter anyOS auf x86-64
+
+Mit **Esc** während des UEFI-Starts lässt sich für einen Start ein
+Gerätetest auswählen. Zum Prüfen des Abbilds zuerst **7** wählen und in
+anyOS `gpuinfo --video` ausführen. Die Optionen **8** und **9** greifen
+auf Geräteregister zu. Sie sind experimentell und für einen separaten
+Testrechner mit gesichertem Datenbestand vorgesehen. Zum normalen Start
+beim nächsten Einschalten die Standardauswahl verwenden.
+
+| Auswahl | Parameter | Umfang |
+|---|---|---|
+| 1 oder 2 | ohne `gpu=` | Firmware-Bildschirm übernehmen, unterstützte PCI-Geräte und lokale Firmware prüfen |
+| 7 | `gpu=stage` | AMD und NVIDIA nacheinander in privatem RAM vorbereiten, Speicher freigeben, keine GPU-Aufträge |
+| 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos |
+| 9 | `gpu=nvidia` | GB202, PCI `10de:2b85`. Chip und FSP prüfen, verfügbaren Speicher auslesen und GSP-Startdaten vorbereiten |
+
+[![UEFI-Menü mit den drei GPU-Tests](../assets/screenshots/anyos-gpu-boot.png)](../assets/screenshots/anyos-gpu-boot.png)
+
+## Testabbild erstellen
+
+Die fünf Firmwaredateien stammen aus einem lokalen Firmwarebaum.
+[Das Kopierskript](../scripts/stage-gpu-firmware.py) akzeptiert unverpackte
+Dateien und mit Zstandard komprimierte Varianten. Größe und SHA-256 müssen
+zur unterstützten Version passen. Das CMake-Ziel legt eine eigene Kopie
+im Build-Verzeichnis an. Das reguläre Systemabbild bleibt unverändert.
+
+```sh
+cmake -S . -B build -G Ninja -DANYOS_GPU_FIRMWARE_DIR=/lib/firmware -DANYOS_GPU_VENDOR=both
+cmake --build build --target uefi-gpu-image -j4
+```
+
+Das Ergebnis liegt unter `build/gpu-init/anyos-gpu-test.img`. Der Wert
+`amd` oder `nvidia` beschränkt den Kopiervorgang auf eine Familie.
+Im RAM-Test meldet die jeweils andere Familie dann fehlende Dateien.
+Das Standard-Repository enthält keine dieser Firmwaredateien.
+
+| Hersteller | Unterverzeichnis in `/System/Drivers` | Dateien |
+|---|---|---|
+| AMD | `amdgpu` | `psp_13_0_5_toc.bin`, `vcn_3_1_2.bin` |
+| NVIDIA | `nvidia/gb202/gsp` | `bootloader-570.144.bin`, `fmc-570.144.bin`, `gsp-570.144.bin` |
+
+## Was die Ausgabe bedeutet
+
+Bei erfolgreichem RAM-Test erscheint für beide Familien
+`firmware-checked=true staged=true checks=00000006`. Hinter
+`GPU-STAGE` bestätigt `released=true` im seriellen Protokoll die Freigabe
+der reservierten Seiten. Fehlende Dateien ergeben `00000400`. Eine
+abweichende SHA-256-Prüfsumme ergibt `00000100`. Die Kernelschnittstelle
+liefert [getrennte Statusbits](syscalls.md#desktop-and-native-video) für die einzelnen
+Schritte. Erst eine erfolgreiche Kodierung eines Schlüsselbilds und
+eines Folgeframes erlaubt `hardware-avc420=true`.
+
+Der [Bootloader](../bootloader/uefi/src/main.rs) ermittelt die PCI-Adresse
+des aktiven Bildschirms über den Gerätepfad und
+[EFI_PCI_IO_PROTOCOL.GetLocation](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/PciIo.h).
+Bei mehreren Bildkarten ohne eindeutige Zuordnung bleibt der allgemeine
+Firmware-Bildschirm erhalten. Der [Kernel](../kernel/src/drivers/gpu/video/probe.rs)
+prüft die aktuelle PCI-Konfiguration, den Energiezustand, die MMIO-Grenzen
+und Überschneidungen mit RAM und Bildspeicher. Die aktive Auswahl verlangt
+genau einen Treffer. Eine doppelte oder unbekannte `gpu=`-Option
+deaktiviert den Test.
+
+### AMD
+
+Die [VFCT-Auswertung](../kernel/src/drivers/gpu/video/vfct.rs) prüft
+ACPI-Prüfsumme, Länge und die PCI-Funktion der einzelnen
+[VBIOS-Einträge](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/include/atombios.h).
+Der Treiber vergleicht vorhandene ATOM-Kopien und die Angaben beider
+Speichercontroller. Für den PSP benötigt er 20 MiB in vollständig
+reserviertem UMA-Speicher außerhalb der Anzeige. Bei einem unklaren
+Abschluss bleibt dieser Bereich gesperrt. [Die AMD-Dokumentation](../tests/graphics/amd_vcn.md)
+beschreibt SMU 13.0.5, den PSP-Ring, die VCN-Authentifizierung und die
+drei vorbereiteten Video-Warteschlangen. Für den Betrieb stehen noch
+die koordinierte Stromfreigabe, Interrupt-Zustellung, isolierte
+GPU-Adressräume und der VCPU-Start aus.
+
+### NVIDIA
+
+Der [GB202-Treiber](../tests/graphics/nvidia.md) prüft den sicheren
+FSP-Start und die Belegung von GSP und WPR2. Er fragt bei freiem
+Kommunikationskanal die Taktfähigkeit ab. Die Frequenz bleibt unverändert.
+Er erstellt die Speicherlisten und bei bestätigtem Bildschirmbesitzer
+die beiden ersten GSP-RM-Nachrichten. Die Übergabe an den GSP bleibt
+gesperrt, bis der Treiber DMA-Adressen und geschützte VRAM-Bereiche
+eindeutig zuweisen kann. Für NVENC fehlt außerdem das CFB7-Bildformat.
+
+## Reproduzieren
+
+```sh
+rustc +stable --edition 2021 --test tests/graphics/gpu_boot.rs -o build/gpu-init/check
+build/gpu-init/check >build/gpu-init/check.log 2>&1
+python3 tests/graphics/gpu_boot.py --fresh --mode stage \
+  --image build/gpu-init/anyos-gpu-test.img --output build/gpu-init/verify \
+  >build/gpu-init/verify.log 2>&1
+```
+
+Der zweite Test braucht KVM, OVMF und eine Testinstallation mit direkter
+Anmeldung. Er verwendet ein temporäres Laufwerk über dem unveränderten
+Abbild. Mit `--mode amd` und `--mode nvidia` prüft er, ob der Kernel
+Standard-VGA korrekt ablehnt. Für eine bereits eingerichtete Testplatte
+entfällt `--fresh`. Die Varianten `--expect missing` und `--expect damaged`
+erwarten ein entsprechend vorbereitetes Abbild.
+
+Alle sechs Startfälle erreichten den Desktop. In einem weiteren Lauf mit
+zwei VGA-Funktionen stimmte die GOP-Zuordnung mit dem PCI-Scan überein.
+Für die echte AMD-ACPI-Tabelle bestand der Parser-Test mit simulierten
+Controller-Adressen. Beide physischen GPUs benötigen noch den aktiven
+Test unter anyOS. [Die RDP-Messwerte](rdp-hardware.md) sind getrennt
+von diesen Initialisierungstests zu bewerten.

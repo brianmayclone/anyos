@@ -74,6 +74,42 @@ packages are installed separately. Linux sandbox support remains incomplete.
 These are separate guest captures of the [same editor](examples/compat/mosaic/).
 The compatibility tests draw on the canvas, save the image and check the result.
 
+## Applications, remote access and automation
+
+| GIMP 2.10.34 · LXE | Vulkan cube · LXE |
+|:---:|:---:|
+| [![A brush stroke in GIMP on anyOS](assets/screenshots/anyos-gimp-lxe.png)](assets/screenshots/anyos-gimp-lxe.png) | [![LunarG cube rendered in an LXE window](assets/screenshots/anyos-vulkan-lxe.png)](assets/screenshots/anyos-vulkan-lxe.png) |
+
+Run `lxe gimp` to install and launch GIMP. The [image test](tests/compat/gimp.py)
+opens a checkerboard, paints a line and checks that Undo restores the original
+pixels. [WXE](docs/wxe/cli.md) can report the Windows GIMP version. The editor
+still stops during DirectWrite initialization. The first run of
+[`lxe vulkan --cube`](docs/lxe/vulkan.md) installs the Debian runtime. The cube
+uses Mesa's CPU renderer. The separate experimental compute driver translates
+a subset of SPIR-V and checks the results on readback.
+
+| UEFI diagnostics | System MCP · Calculator and GPU checks |
+|:---:|:---:|
+| [![GPU firmware and device tests in the UEFI menu](assets/screenshots/anyos-gpu-boot.png)](docs/gpu-initialisierung.md) | [![Terminal showing firmware staging and a semantic Calculator test](assets/screenshots/anyos-desktop-mcp.png)](assets/screenshots/anyos-desktop-mcp.png) |
+
+- **Desktop automation** is opt-in. The [System MCP tools](docs/ai-inferenz.md#fenster-über-system-mcp-bedienen)
+  identify controls by window, role and name. `ai selftest --desktop` rejects
+  stale targets and verifies that Calculator displays 12 after entering 7 + 5.
+- **[Remote Desktop](docs/rdp.md)** shares the active session with an allowed
+  local user. Enable it in Settings for an isolated test network. FreeRDP
+  passed bitmap and optional software AVC420 tests. NLA is still pending.
+- **[Service recovery](docs/services.md)** restarts the system logger after a
+  failure, limits retries and respects an explicit stop.
+- **[Native GPU initialization](docs/gpu-initialisierung.md)** targets AMD
+  Granite Ridge and NVIDIA GB202. The UEFI image can verify both firmware
+  bundles in RAM. The physical adapters still need boot and video queue tests.
+  [Hardware encoding](docs/rdp-hardware.md) stays disabled until a live queue
+  passes the kernel's frame checks.
+
+See the [x86-64 results](docs/revision-x86_64.md) for benchmark conditions,
+[desktop roadmap](docs/roadmaps/desktop.md) for remaining gaps and
+[VT-d notes](docs/intel-vtd.md) for the optional E1000 DMA isolation test.
+
 ## Anywhere Virtual Machine
 
 [![AVM profiles in the anyOS control center](docs/avm/library.png)](docs/avm-control-center.md)

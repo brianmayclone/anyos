@@ -42,6 +42,10 @@
 //! Fields are separated by a single tab `\t`; `<text>` is the last field and
 //! may contain spaces.  A tab inside text is escaped as `\t` (two chars).
 
+// UI1 uses one dedicated reply pipe per atomic request. Defer these
+// requests until earlier pointer and keyboard callbacks have completed.
+pub(crate) mod semantic;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -109,6 +113,8 @@ pub fn req_pipe_name(pid: u32) -> String {
 pub struct AccState {
     pub req_pipe_id: u32, // created at init, app reads commands from here
     pub rsp_pipe_id: u32, // 0 = no session open
+    partial: Vec<u8>,
+    oversized: bool,
 }
 
 impl AccState {
@@ -118,6 +124,8 @@ impl AccState {
         AccState {
             req_pipe_id: id,
             rsp_pipe_id: 0,
+            partial: Vec::new(),
+            oversized: false,
         }
     }
 }
@@ -132,6 +140,7 @@ pub fn poll_and_handle(
     acc: &mut AccState,
     st: &mut crate::AnyuiState,
     pending_events: &mut Vec<(ControlId, u32)>,
+    requests: &mut Vec<String>,
 ) {
     if acc.req_pipe_id == 0 {
         return;
@@ -147,6 +156,8 @@ pub fn poll_and_handle(
         let pid = libsyscall::get_tid();
         let name = req_pipe_name(pid);
         acc.req_pipe_id = ipc::pipe_create(&name);
+        acc.partial.clear();
+        acc.oversized = false;
         if acc.rsp_pipe_id != 0 {
             ipc::pipe_close(acc.rsp_pipe_id);
             acc.rsp_pipe_id = 0;
@@ -157,22 +168,30 @@ pub fn poll_and_handle(
         return;
     }
 
-    let data = &raw[..n as usize];
-
-    // The pipe may contain multiple newline-terminated commands.
-    let mut start = 0usize;
-    for i in 0..n as usize {
-        if data[i] == b'\n' {
-            let line = core::str::from_utf8(&data[start..i])
-                .unwrap_or("")
-                .trim_end_matches('\r');
-            if !line.is_empty() {
+    // A read can end in the middle of a line or a UTF-8 code point.
+    // Drop an oversized frame through LF, never interpret its suffix.
+    for &byte in &raw[..n as usize] {
+        if byte != b'\n' {
+            if acc.partial.len() < raw.len() {
+                acc.partial.push(byte);
+            } else {
+                acc.oversized = true;
+            }
+            continue;
+        }
+        let bytes = core::mem::take(&mut acc.partial);
+        if core::mem::take(&mut acc.oversized) {
+            continue;
+        }
+        if let Ok(line) = core::str::from_utf8(&bytes) {
+            let line = line.trim_end_matches('\r');
+            if let Some(request) = line.strip_prefix("UI1\t") {
+                requests.push(String::from(request));
+            } else if !line.is_empty() {
                 handle_line(acc, st, line, pending_events);
             }
-            start = i + 1;
         }
     }
-    // Partial line at end — ignore (next frame will get more)
 }
 
 fn handle_line(
@@ -470,6 +489,12 @@ fn get_text_by_id(
     id: ControlId,
 ) -> Option<String> {
     let idx = control::find_idx(controls, id)?;
+    // Keep TREE, PROPS, GET_TEXT and FIND_TEXT consistent with UI1.
+    if control::cast_ref::<crate::controls::textfield::TextField>(&controls[idx], ControlKind::TextField)
+        .is_some_and(|field| field.password_mode)
+    {
+        return None;
+    }
     let tb = controls[idx].text_base()?;
     Some(String::from_utf8_lossy(&tb.text).into_owned())
 }
