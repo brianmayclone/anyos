@@ -15,6 +15,38 @@ IMPORT uintptr_t CreateFileW(const Unit *, unsigned, unsigned, void *, unsigned,
                              unsigned, uintptr_t);
 IMPORT int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(uintptr_t);
+IMPORT void SetLastError(unsigned);
+IMPORT uintptr_t LoadLibraryA(const char *);
+
+// Use the WXE loader including its TLS and DllMain callbacks. Do not treat
+// unsupported data-file or resource mappings as executable code.
+EXPORT uintptr_t LoadLibraryExA(const char *name, uintptr_t file, unsigned flags) {
+  enum { SEARCH_SYSTEM32 = 0x800, SEARCH_DEFAULT_DIRS = 0x1000 };
+  if (!name || !*name || file || (flags & ~(SEARCH_SYSTEM32 | SEARCH_DEFAULT_DIRS))) {
+    SetLastError(87);
+    return 0;
+  }
+  if (flags != SEARCH_SYSTEM32)
+    return LoadLibraryA(name);
+  char path[260];
+  static const char prefix[] = "C:\\Windows\\System32\\";
+  size_t i = 0;
+  for (; i < sizeof prefix - 1; i++)
+    path[i] = prefix[i];
+  for (; *name; name++) {
+    if (*name == '/' || *name == '\\' || *name == ':') {
+      SetLastError(87);
+      return 0;
+    }
+    if (i == sizeof path - 1) {
+      SetLastError(206);
+      return 0;
+    }
+    path[i++] = *name;
+  }
+  path[i] = 0;
+  return LoadLibraryA(path);
+}
 EXPORT const Unit *wcsrchr(const Unit *s, Unit c) {
   const Unit *last = NULL;
   if (s)

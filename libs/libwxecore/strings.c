@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+// Win64 string and CRT startup helpers. All pointers refer to PE user memory.
+#include <stdint.h>
+#include <stddef.h>
+
+#define EXPORT __declspec(dllexport)
+#define IMPORT __declspec(dllimport)
+typedef uint16_t Unit;
+IMPORT void SetLastError(unsigned);
+IMPORT Unit *GetCommandLineW(void);
+IMPORT unsigned char *GetCommandLineA(void);
+IMPORT int *_errno(void);
+
+static Unit uppercase(Unit c) {
+    if (c < 128)
+        return c >= 'a' && c <= 'z' ? c - 32 : c;
+    static const struct { Unit from, to; } table[] = {
+#include "uppercase.inc"
+    };
+    size_t lo = 0, hi = sizeof table / sizeof *table;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (table[mid].from < c)
+            lo = mid + 1;
+        else if (table[mid].from > c)
+            hi = mid;
+        else
+            return table[mid].to;
+    }
+    return c;
+}
+
+enum { LESS = 1, EQUAL = 2, GREATER = 3 };
+enum { INVALID_PARAMETER = 87, INVALID_FLAGS = 1004 };
+
+// Negative counts use the terminating NUL. For counted strings an embedded
+// NUL is data and a zero count must not access the buffer at all.
+static int compare(const Unit *a, int na, const Unit *b, int nb, int fold, int linguistic) {
+    if (!a || !b) {
+        SetLastError(INVALID_PARAMETER);
+        return 0;
+    }
+    int secondary = EQUAL;
+    for (;;) {
+        int enda = !na || (na < 0 && !*a);
+        int endb = !nb || (nb < 0 && !*b);
+        if (enda || endb)
+            return enda == endb ? secondary : enda ? LESS : GREATER;
+        Unit x = *a++, y = *b++;
+        if (na > 0) na--;
+        if (nb > 0) nb--;
+        if (x == y) continue;
+        Unit ax = fold || linguistic ? uppercase(x) : x;
+        Unit by = fold || linguistic ? uppercase(y) : y;
+        if (ax != by)
+            return ax < by ? LESS : GREATER;
+        // Case is a tie-breaker after the primary comparison. Lowercase
+        // precedes uppercase in the default locale.
+        if (!fold && secondary == EQUAL)
+            secondary = x == ax ? GREATER : y == by ? LESS : x < y ? LESS : GREATER;
+    }
+}
+
+EXPORT int CompareStringOrdinal(const Unit *a, int na, const Unit *b, int nb, int fold) {
+    if (na < -1 || nb < -1 || (unsigned)fold > 1) {
+        SetLastError(INVALID_PARAMETER);
+        return 0;
+    }
+    return compare(a, na, b, nb, fold, 0);
+}
+
+// WXE currently exposes one locale. Support its default and invariant
+// comparisons and reject unsupported collation options explicitly.
+EXPORT int CompareStringEx(const Unit *locale, unsigned flags, const Unit *a, int na,
+                           const Unit *b, int nb, const void *version,
+                           const void *reserved, intptr_t param) {
+    enum { IGNORE_CASE = 1, STRING_SORT = 0x1000 };
+    if (version || reserved || param ||
+        (locale && *locale && CompareStringOrdinal(locale, -1, L"en-US", -1, 1) != EQUAL &&
+         CompareStringOrdinal(locale, -1, L"!x-sys-default-locale", -1, 1) != EQUAL)) {
+        SetLastError(INVALID_PARAMETER);
+        return 0;
+    }
+    if (flags & ~(IGNORE_CASE | STRING_SORT)) {
+        SetLastError(INVALID_FLAGS);
+        return 0;
+    }
+    return compare(a, na, b, nb, flags & IGNORE_CASE, 1);
+}
+
+EXPORT int wcsncpy_s(Unit *out, size_t cap, const Unit *src, size_t count) {
+    if (!out && !cap && !count)
+        return 0;
+    if (!out || !cap)
+        return *_errno() = 22;
+    if (!src && count) {
+        out[0] = 0;
+        return *_errno() = 22;
+    }
+    size_t i = 0;
+    while (i < count && src[i]) {
+        if (i == cap - 1) {
+            if (count == SIZE_MAX) { // _TRUNCATE
+                out[i] = 0;
+                return 80; // STRUNCATE
+            }
+            out[0] = 0;
+            return *_errno() = 34; // ERANGE
+        }
+        out[i] = src[i];
+        i++;
+    }
+    out[i] = 0;
+    return 0;
+}
+
+// Both long and int are 32-bit on Win64. Accumulate unsigned so INT_MIN
+// and overlong decimal inputs don't overflow a signed intermediate.
+EXPORT int _wtol(const Unit *s) {
+    if (!s) {
+        *_errno() = 22;
+        return 0;
+    }
+    while (*s == ' ' || (*s >= '\t' && *s <= '\r')) s++;
+    int negative = *s == '-';
+    if (negative || *s == '+') s++;
+    unsigned limit = (unsigned)INT32_MAX + negative;
+    unsigned value = 0;
+    while (*s >= '0' && *s <= '9') {
+        unsigned digit = *s++ - '0';
+        if (value > (limit - digit) / 10) {
+            *_errno() = 34;
+            return negative ? INT32_MIN : INT32_MAX;
+        }
+        value = value * 10 + digit;
+    }
+    if (value > INT32_MAX) return INT32_MIN;
+    return negative ? -(int)value : (int)value;
+}
+
+// WinMain receives the original argument text after the executable name.
+// Retain the caller's quoting and whitespace inside the argument tail.
+#define WINMAIN_TAIL(name, unit, get) \
+    EXPORT unit *name(void) { \
+        unit *p = get(); \
+        int quoted = 0; \
+        while (*p && (quoted || *p > ' ')) { \
+            if (*p == '"') quoted = !quoted; \
+            p++; \
+        } \
+        while (*p && *p <= ' ') p++; \
+        return p; \
+    }
+WINMAIN_TAIL(_get_narrow_winmain_command_line, unsigned char, GetCommandLineA)
+WINMAIN_TAIL(_get_wide_winmain_command_line, Unit, GetCommandLineW)

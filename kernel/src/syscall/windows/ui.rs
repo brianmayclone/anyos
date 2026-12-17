@@ -9,6 +9,7 @@ use libwxeui::*;
 
 mod filename;
 mod file_dialog;
+mod formats;
 
 #[derive(Default, Copy, Clone)]
 pub(super) struct WindowState {
@@ -804,6 +805,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return 0;
     };
     let Some(mut s) = state(pd, |s| *s) else { return 0 };
+    if matches!(nr, REGISTER_CLIPBOARD_FORMAT_W | CLIPBOARD_FORMAT_NAME_W) {
+        return formats::dispatch(nr, regs);
+    }
     if !s.manifest_checked {
         // Inspect PE resources outside the WXE process table lock.
         let policy = resources::system_dpi_aware().map(|aware| {

@@ -10,7 +10,7 @@ if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; the
 fi
 mkdir -p build/ci-tests dist
 for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update}.rs \
-            tests/compat/{linux_maps,store,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_relocations}.rs \
+            tests/compat/{linux_maps,store,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations}.rs \
             tests/drivers/{notebook,intel_wlan}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/avm/src/profile.rs kernel/src/fs/exfat/overwrite.rs \
             libs/libgpu_abi/src/lib.rs; do

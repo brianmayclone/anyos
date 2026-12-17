@@ -1,6 +1,7 @@
 // Freestanding PE32+ test for anyOS WXE. No Windows SDK or runtime required.
 // The host test checks the final marker, process ID and exit code.
 typedef unsigned int DWORD;
+typedef unsigned short Unit;
 typedef void *HANDLE;
 #define IMPORT __declspec(dllimport)
 
@@ -17,6 +18,20 @@ IMPORT DWORD GetCurrentProcessId(void);
 IMPORT DWORD GetCurrentThreadId(void);
 IMPORT void SetLastError(DWORD);
 IMPORT DWORD GetLastError(void);
+IMPORT int CompareStringEx(const Unit *, DWORD, const Unit *, int, const Unit *, int,
+                           const void *, const void *, long long);
+IMPORT int CompareStringOrdinal(const Unit *, int, const Unit *, int, int);
+IMPORT int wcsncpy_s(Unit *, unsigned long long, const Unit *, unsigned long long);
+IMPORT const Unit *_get_wide_winmain_command_line(void);
+IMPORT const char *_get_narrow_winmain_command_line(void);
+IMPORT const Unit **_get_initial_wide_environment(void);
+IMPORT int *_errno(void);
+IMPORT int _wtol(const Unit *);
+IMPORT HANDLE LoadLibraryExA(const char *, HANDLE, DWORD);
+IMPORT DWORD RegisterClipboardFormatW(const Unit *);
+IMPORT int GetClipboardFormatNameW(DWORD, Unit *, int);
+IMPORT int InitOnceBeginInitialize(HANDLE *, DWORD, int *, HANDLE *);
+IMPORT int InitOnceComplete(HANDLE *, DWORD, HANDLE);
 IMPORT HANDLE GetProcessHeap(void);
 IMPORT void *HeapAlloc(HANDLE, DWORD, unsigned long long);
 IMPORT int HeapFree(HANDLE, DWORD, void *);
@@ -32,6 +47,57 @@ void mainCRTStartup(void) {
   SetLastError(1234);
   if (GetLastError() != 1234)
     ExitProcess(11);
+  if (CompareStringOrdinal(L"Äpfel", -1, L"äPFEL", 5, 1) != 2 ||
+      CompareStringOrdinal(L"x\0a", 3, L"x\0b", 3, 0) != 1 ||
+      CompareStringOrdinal(L"Z", 1, L"a", 1, 0) != 1 ||
+      CompareStringOrdinal(L"", 0, L"", -1, 0) != 2)
+    ExitProcess(25);
+  if (CompareStringEx(L"", 1, L"Native", -1, L"NATIVE!", 6, 0, 0, 0) != 2 ||
+      CompareStringEx(0, 0, L"Z", 1, L"a", 1, 0, 0, 0) != 3 ||
+      CompareStringEx(0, 0x80000000, L"a", 1, L"a", 1, 0, 0, 0) ||
+      GetLastError() != 1004)
+    ExitProcess(26);
+  Unit wide[4];
+  if (wcsncpy_s(wide, 4, L"abcdef", 2) || wide[0] != 'a' || wide[1] != 'b' || wide[2] ||
+      wcsncpy_s(wide, 4, L"abcdef", -1) != 80 || wide[2] != 'c' || wide[3] ||
+      wcsncpy_s(wide, 4, L"abcd", 4) != 34 || wide[0])
+    ExitProcess(27);
+  const Unit *wargs = _get_wide_winmain_command_line();
+  const char *args = _get_narrow_winmain_command_line();
+  if (!wargs || !args || *wargs || *args)
+    ExitProcess(28);
+  const Unit **env = _get_initial_wide_environment();
+  if (!env || !*env || !**env || _wtol(L"\t -42suffix") != -42 ||
+      _wtol(L"2147483648") != 2147483647 || *_errno() != 34 ||
+      _wtol(L"-2147483648") != (-2147483647 - 1))
+    ExitProcess(29);
+  if (!LoadLibraryExA("kernel32.dll", 0, 0x800) ||
+      LoadLibraryExA("plugin.dll", 0, 2) || GetLastError() != 87 ||
+      LoadLibraryExA("plugin.dll", 0, 0x800))
+    ExitProcess(30);
+  DWORD fmt = RegisterClipboardFormatW(L"AnyOS");
+  if (fmt < 0xc000 || fmt > 0xffff || RegisterClipboardFormatW(L"anyos") != fmt ||
+      GetClipboardFormatNameW(fmt, wide, 4) != 3 || wide[0] != 'A' || wide[3] ||
+      GetClipboardFormatNameW(1, wide, 4) || RegisterClipboardFormatW(L"") ||
+      GetLastError() != 87)
+    ExitProcess(31);
+  HANDLE once = 0, context = 0;
+  int pending;
+  if (InitOnceBeginInitialize(&once, 1, &pending, 0) || !pending ||
+      !InitOnceBeginInitialize(&once, 0, &pending, 0) || !pending ||
+      InitOnceComplete(&once, 0, (HANDLE)3) || GetLastError() != 87 ||
+      !InitOnceComplete(&once, 4, 0) ||
+      !InitOnceBeginInitialize(&once, 0, &pending, 0) || !pending ||
+      !InitOnceComplete(&once, 0, &count) ||
+      !InitOnceBeginInitialize(&once, 1, &pending, &context) || pending ||
+      context != &count || InitOnceComplete(&once, 0, 0))
+    ExitProcess(32);
+  HANDLE parallel = 0;
+  if (!InitOnceBeginInitialize(&parallel, 2, &pending, 0) || !pending ||
+      InitOnceBeginInitialize(&parallel, 0, &pending, 0) ||
+      InitOnceComplete(&parallel, 0, 0) || !InitOnceComplete(&parallel, 2, &count) ||
+      InitOnceComplete(&parallel, 2, 0))
+    ExitProcess(33);
 
   HANDLE heap = GetProcessHeap();
   char *buf = HeapAlloc(heap, 0, 64);

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Win64 one-time initialization in the PE process. The low two bits hold
+// the state. Completion publishes the aligned context in the same word.
+#include <stdint.h>
+#define EXPORT __declspec(dllexport)
+__declspec(dllimport) void SetLastError(unsigned);
+__declspec(dllimport) void Sleep(unsigned);
+enum { CHECK_ONLY = 1, ASYNC = 2, FAILED = 4 };
+enum { IDLE, BUSY, READY, PARALLEL };
+
+static int fail(unsigned error) {
+    SetLastError(error);
+    return 0;
+}
+
+EXPORT int InitOnceBeginInitialize(uintptr_t *once, unsigned flags,
+                                   int *pending, uintptr_t *context) {
+    if (!once || (uintptr_t)once % sizeof *once || !pending ||
+        (flags && flags != CHECK_ONLY && flags != ASYNC))
+        return fail(87);
+    for (;;) {
+        uintptr_t state = __atomic_load_n(once, __ATOMIC_ACQUIRE);
+        if ((state & 3) == READY) {
+            *pending = 0;
+            if (context) *context = state & ~(uintptr_t)3;
+            return 1;
+        }
+        *pending = 1;
+        if (flags == CHECK_ONLY) return fail(31);
+        if (state == IDLE) {
+            if (__atomic_compare_exchange_n(once, &state, flags == ASYNC ? PARALLEL : BUSY,
+                                            0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                return 1;
+            continue;
+        }
+        if (state == PARALLEL && flags == ASYNC) return 1;
+        if (state != BUSY || flags == ASYNC) return fail(87);
+        // The synchronous owner will publish a result or reset the word
+        // for retry. Yield the CPU while another thread owns initialization.
+        Sleep(1);
+    }
+}
+
+EXPORT int InitOnceComplete(uintptr_t *once, unsigned flags, uintptr_t context) {
+    if (!once || (uintptr_t)once % sizeof *once || (context & 3) ||
+        (flags && flags != ASYNC && flags != FAILED) || (flags == FAILED && context))
+        return fail(87);
+    uintptr_t expected = flags == ASYNC ? PARALLEL : BUSY;
+    uintptr_t value = flags == FAILED ? IDLE : (context | READY);
+    if (!__atomic_compare_exchange_n(once, &expected, value, 0,
+                                     __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+        return fail(31);
+    return 1;
+}

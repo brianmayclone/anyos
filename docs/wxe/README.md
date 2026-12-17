@@ -20,6 +20,9 @@ A normal image can also run `wxe shell` and use the default drive directory
 `/System/var/wxe/drive_c`. Supply your own compatible x64 PE application.
 The [desktop runner](../../tests/compat/windows_apps.md) describes the
 separate test inputs for Wine Notepad, Wine WordPad and a calculator.
+The [Microsoft Office installer diagnostic](office.md) covers the PE32
+bootstrapper and separate x64 Click-to-Run components. Office installation
+is currently blocked.
 
 ## Current scope
 

@@ -35,6 +35,20 @@ fn build_graphics() {
         format!("static const unsigned char glyphs[] = {{{bytes}}};"),
     )
     .unwrap();
+    // Ordinal comparisons map one UTF-16 code unit at a time. Never expand
+    // a character into multiple units or consult the build host's locale.
+    let mut uppercase = String::new();
+    for code in 128..=u16::MAX as u32 {
+        let Some(ch) = char::from_u32(code) else {
+            continue;
+        };
+        let mut mapped = ch.to_uppercase();
+        let upper = mapped.next().unwrap();
+        if upper != ch && upper.len_utf16() == 1 && mapped.next().is_none() {
+            uppercase.push_str(&format!("{{{code},{}}},\n", upper as u32));
+        }
+    }
+    std::fs::write(dir.join("uppercase.inc"), uppercase).unwrap();
     let mut link = Command::new(&linker);
     link.current_dir(&dir).args([
         "/dll",
@@ -48,10 +62,11 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle",
+            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle SetLastError GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
+        ("ucrtbase", "_errno"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");
@@ -73,7 +88,7 @@ fn build_graphics() {
         assert!(status.success(), "creating {lib}");
         link.arg(lib);
     }
-    for source in ["gdi", "profile", "secur32", "locale"] {
+    for source in ["gdi", "profile", "strings", "once", "secur32", "locale"] {
         let file = format!("{source}.c");
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");
