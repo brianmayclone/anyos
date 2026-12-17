@@ -3,18 +3,25 @@
 // destructor releases the process-wide claim if a worker exits unbalanced.
 #include <stddef.h>
 #include <stdint.h>
+#ifdef _M_IX86
+#include "win32/runtime.h"
+#define API __stdcall
+#define IMPORT
+#else
+#define API
 #define IMPORT __declspec(dllimport)
-#define EXPORT __declspec(dllexport)
-IMPORT uint32_t FlsAlloc(void (*)(void *));
-IMPORT int FlsFree(uint32_t);
-IMPORT void *FlsGetValue(uint32_t);
-IMPORT int FlsSetValue(uint32_t, void *);
+#define WIN(name, bytes) __declspec(dllexport)
+#endif
+IMPORT uint32_t API FlsAlloc(void (API *)(void *));
+IMPORT int API FlsFree(uint32_t);
+IMPORT void *API FlsGetValue(uint32_t);
+IMPORT int API FlsSetValue(uint32_t, void *);
 
 enum { STA = 0, MTA = 1, MAIN_STA = 3, REF = 4 };
 static uint32_t slot = UINT32_MAX;
 static unsigned main_sta, mta_threads;
 
-static void release(void *state) {
+static void API release(void *state) {
     switch ((uintptr_t)state & 3) {
     case MTA:
         __atomic_fetch_sub(&mta_threads, 1, __ATOMIC_SEQ_CST);
@@ -39,7 +46,7 @@ static uint32_t apartment_slot(void) {
     return index;
 }
 
-EXPORT uint32_t CoInitializeEx(void *reserved, uint32_t mode) {
+uint32_t WIN(CoInitializeEx, 8) CoInitializeEx(void *reserved, uint32_t mode) {
     const uint32_t oom = 0x8007000e;
     if (reserved || (mode & ~14u))
         return 0x80070057; // E_INVALIDARG
@@ -66,9 +73,9 @@ EXPORT uint32_t CoInitializeEx(void *reserved, uint32_t mode) {
     return oom;
 }
 
-EXPORT uint32_t CoInitialize(void *reserved) { return CoInitializeEx(reserved, 2); }
+uint32_t WIN(CoInitialize, 4) CoInitialize(void *reserved) { return CoInitializeEx(reserved, 2); }
 
-EXPORT void CoUninitialize(void) {
+void WIN(CoUninitialize, 0) CoUninitialize(void) {
     uint32_t index = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
     if (index == UINT32_MAX)
         return;
@@ -82,7 +89,7 @@ EXPORT void CoUninitialize(void) {
     }
 }
 
-EXPORT uint32_t CoGetApartmentType(int *type, int *qualifier) {
+uint32_t WIN(CoGetApartmentType, 8) CoGetApartmentType(int *type, int *qualifier) {
     if (!type || !qualifier)
         return 0x80070057;
     uint32_t index = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);

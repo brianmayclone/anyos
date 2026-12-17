@@ -66,7 +66,7 @@ static int error(u32 code) {
 // A message and a store can refer to the same immutable certificate set.
 // Handles are process-local IDs, never pointers supplied by the caller.
 typedef struct {
-    u32 refs, message, store;
+    u32 refs, message, store, ready;
     SignedData parsed;
     u8 *bytes;
 } Object;
@@ -95,6 +95,7 @@ static int publish(Object *obj, u32 *store, u32 *message) {
         obj->message = message ? token : 0;
         obj->store = store ? token | 64u : 0;
         obj->refs = !!message + !!store;
+        obj->ready = obj->bytes ? 1 : 0;
         objects[i] = obj;
         unlock();
         if (store)
@@ -257,4 +258,397 @@ int WIN(CryptQueryObject, 44) CryptQueryObject(u32 object_type, const void *inpu
     if (format)
         *format = BINARY;
     return 1;
+}
+
+// CryptMsgGetParam returns a single caller-owned allocation. Compute the
+// size first and place pointers inside that allocation only on a second
+// pass. The parsed DER belongs to an immutable, retained message.
+typedef struct {
+    u8 *base;
+    u32 used;
+} Buffer;
+static void *reserve(Buffer *b, u32 size) {
+    u32 pos = (b->used + 3u) & ~3u;
+    b->used = pos + size;
+    return b->base ? b->base + pos : NULL;
+}
+
+static void put_blob(Buffer *b, Blob *out, Bytes bytes, int reverse) {
+    u8 *p = bytes.n ? reserve(b, bytes.n) : NULL;
+    if (out) {
+        out->count = bytes.n;
+        out->data = p;
+        for (u32 i = 0; i < bytes.n; i++)
+            p[i] = bytes.p[reverse ? bytes.n - i - 1 : i];
+    }
+}
+
+static u32 number(char *out, u32 n) {
+    u32 i = n >= 10 ? number(out, n / 10) : 0;
+    out[i] = '0' + n % 10;
+    return i + 1;
+}
+
+// Each OID has at most 128 encoded bytes. A single byte can expand to
+// at most three decimal digits and a separator.
+static char *put_oid(Buffer *b, Bytes id) {
+    char text[520];
+    u32 n = 0, v = 0;
+    for (u32 i = 0; i < id.n; i++) {
+        v = (v << 7) | (id.p[i] & 127);
+        if (id.p[i] & 128)
+            continue;
+        if (!n) {
+            unsigned first = v < 80 ? v / 40 : 2;
+            text[n++] = '0' + first;
+            v -= first * 40;
+        }
+        text[n++] = '.';
+        n += number(text + n, v);
+        v = 0;
+    }
+    text[n++] = 0;
+    char *result = reserve(b, n);
+    if (result)
+        memcpy(result, text, n);
+    return result;
+}
+
+static void put_algorithm(Buffer *b, Algorithm *out, Bytes fields) {
+    Bytes id;
+    oid(&fields, &id);
+    char *name = put_oid(b, id);
+    if (out)
+        out->id = name;
+    put_blob(b, out ? &out->parameters : NULL, fields, 0);
+}
+
+static u32 count_fields(Bytes fields) {
+    u32 count = 0;
+    while (fields.n && der(&fields, fields.p[0], NULL, NULL))
+        count++;
+    return count;
+}
+
+static void put_attributes(Buffer *b, Attributes *out, Bytes fields) {
+    u32 count = count_fields(fields);
+    Attribute *list = count ? reserve(b, count * sizeof *list) : NULL;
+    if (out) {
+        out->count = count;
+        out->list = list;
+    }
+    for (u32 i = 0; i < count; i++) {
+        Bytes id, values;
+        attribute(&fields, &id, &values);
+        char *name = put_oid(b, id);
+        u32 items = count_fields(values);
+        Blob *array = reserve(b, items * sizeof *array);
+        if (list)
+            list[i] = (Attribute){name, items, array};
+        for (u32 j = 0; j < items; j++) {
+            Bytes value;
+            der(&values, values.p[0], NULL, &value);
+            put_blob(b, array ? &array[j] : NULL, value, 0);
+        }
+    }
+}
+
+static void put_signer(Buffer *b, Signer *s) {
+    SignerInfo *out = reserve(b, sizeof *out);
+    if (out)
+        out->version = s->version;
+    put_blob(b, out ? &out->issuer : NULL, s->issuer, 0);
+    put_blob(b, out ? &out->serial : NULL, s->serial, 1);
+    put_algorithm(b, out ? &out->digest : NULL, s->digest);
+    put_algorithm(b, out ? &out->encryption : NULL, s->encryption);
+    put_blob(b, out ? &out->hash : NULL, s->hash, 0);
+    put_attributes(b, out ? &out->authenticated : NULL, s->attributes);
+    put_attributes(b, out ? &out->unauthenticated : NULL, s->unauthenticated);
+}
+
+static u32 parameter(const SignedData *info, u32 param, u32 index, Buffer *out) {
+    Bytes src = {0};
+    u32 scalar;
+    switch (param) {
+    case 1:
+        scalar = 2;
+        break; // CMSG_SIGNED
+    case 5:
+        scalar = info->signer_count;
+        break;
+    case 11:
+        scalar = info->certificate_count;
+        break;
+    case 30:
+        scalar = 1;
+        break; // SignedData v1
+    case 29:
+        src = info->encoded;
+        break;
+    case 12: {
+        if (index >= info->certificate_count)
+            return BAD_INDEX;
+        Bytes certs = info->certificates;
+        for (u32 i = 0; i <= index; i++)
+            der(&certs, 0x30, NULL, &src);
+        break;
+    }
+    case 6:
+    case 8:
+    case 9:
+    case 10:
+    case 28: {
+        if (index >= info->signer_count)
+            return BAD_INDEX;
+        Bytes signers = info->signers;
+        for (u32 i = 0; i <= index; i++)
+            der(&signers, 0x30, NULL, &src);
+        if (param == 28)
+            break;
+        Signer signer;
+        if (!signer_info(&src, &signer))
+            return BAD_MSG;
+        if (param == 6)
+            put_signer(out, &signer);
+        else if (param == 8)
+            put_algorithm(out, reserve(out, sizeof(Algorithm)), signer.digest);
+        else
+            put_attributes(out, reserve(out, sizeof(Attributes)),
+                           param == 9 ? signer.attributes : signer.unauthenticated);
+        return 0;
+    }
+    default:
+        return BAD_TYPE;
+    }
+    if (!src.p)
+        src = (Bytes){(const u8 *)&scalar, sizeof scalar};
+    u8 *target = reserve(out, src.n);
+    if (target)
+        memcpy(target, src.p, src.n);
+    return 0;
+}
+
+int WIN(CryptMsgGetParam, 20) CryptMsgGetParam(u32 handle, u32 param, u32 index, void *buffer, u32 *size) {
+    if (!size)
+        return error(BAD_ARGUMENT);
+    Object *obj = acquire(handle, 0, 0);
+    if (!obj)
+        return error(INVALID_HANDLE);
+    Buffer probe = {NULL, 0};
+    u32 code = __atomic_load_n(&obj->ready, __ATOMIC_ACQUIRE) == 1
+                   ? parameter(&obj->parsed, param, index, &probe)
+                   : BAD_MSG;
+    if (!code) {
+        if (buffer) {
+            if (*size < probe.used)
+                code = MORE_DATA;
+            else {
+                Buffer output = {buffer, 0};
+                code = parameter(&obj->parsed, param, index, &output);
+            }
+        }
+        *size = probe.used;
+    }
+    drop(obj);
+    return code ? error(code) : 1;
+}
+
+// Nested Authenticode signatures contain complete PKCS#7 messages. Only
+// non-streamed, signed content is accepted by this decoder.
+u32 WIN(CryptMsgOpenToDecode, 24)
+    CryptMsgOpenToDecode(u32 encoding, u32 flags, u32 type, u32 provider, void *recipient, void *stream) {
+    if (!(encoding & 0x10000) || (type && type != 2))
+        return error(BAD_ARGUMENT);
+    if (flags || provider || recipient || stream)
+        return error(50);
+    Object *obj = malloc(sizeof *obj);
+    if (!obj)
+        return error(NO_MEMORY);
+    obj->bytes = NULL;
+    u32 handle;
+    return publish(obj, NULL, &handle) ? handle : 0;
+}
+
+int WIN(CryptMsgUpdate, 16) CryptMsgUpdate(u32 handle, const u8 *data, u32 length, int final) {
+    if (!final)
+        return error(50);
+    if (!data || !length || length > ENCODED_LIMIT)
+        return error(BAD_ARGUMENT);
+    Object *obj = acquire(handle, 0, 0);
+    if (!obj)
+        return error(INVALID_HANDLE);
+    u32 state = 0;
+    int ok = 0;
+    if (!__atomic_compare_exchange_n(&obj->ready, &state, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+        error(BAD_MSG);
+    else {
+        SignedData info;
+        if (!signed_data((Bytes){data, length}, 0, &info))
+            error(BAD_MSG);
+        else
+            ok = save(obj, &info, 0);
+        __atomic_store_n(&obj->ready, ok ? 1 : 0, __ATOMIC_RELEASE);
+    }
+    drop(obj);
+    return ok;
+}
+
+extern int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+
+typedef struct {
+    u16 *dst;
+    u32 cap, count;
+} Text;
+
+static void append(Text *t, u16 c) {
+    if (t->dst && t->count < t->cap)
+        t->dst[t->count] = c;
+    t->count++;
+}
+static void ascii(Text *t, const char *s) {
+    while (*s)
+        append(t, *s++);
+}
+
+static const char *x500_key(Bytes id) {
+    static const u8 mail[] = {42, 134, 72, 134, 247, 13, 1, 9, 1};
+    static const u8 dc[] = {9, 146, 38, 137, 147, 242, 44, 100, 1, 25};
+    if (equals_oid(id, mail, sizeof mail))
+        return "E";
+    if (equals_oid(id, dc, sizeof dc))
+        return "DC";
+    if (id.n != 3 || id.p[0] != 85 || id.p[1] != 4)
+        return NULL;
+    switch (id.p[2]) {
+    case 3:
+        return "CN";
+    case 4:
+        return "SN";
+    case 5:
+        return "SERIALNUMBER";
+    case 6:
+        return "C";
+    case 7:
+        return "L";
+    case 8:
+        return "S";
+    case 9:
+        return "STREET";
+    case 10:
+        return "O";
+    case 11:
+        return "OU";
+    case 12:
+        return "T";
+    case 42:
+        return "G";
+    default:
+        return NULL;
+    }
+}
+
+static int rdn_value(Text *out, u32 flags, u8 tag, Bytes value) {
+    if (!value.n || value.n > 65536)
+        return 0;
+    u16 *text = malloc(value.n * 2);
+    if (!text)
+        return 0;
+    unsigned n = 0;
+    if (tag == 0x1e && !(value.n & 1)) {
+        for (u32 i = 0; i < value.n; i += 2)
+            text[n++] = ((u16)value.p[i] << 8) | value.p[i + 1];
+    } else if (tag == 0x13 || tag == 0x16 || tag == 0x0c || tag == 0x12) {
+        n = MultiByteToWideChar(65001, 8, (const char *)value.p, value.n, text, value.n);
+    }
+    if (!n) {
+        free(text);
+        return 0;
+    }
+    int quote = text[0] <= 32 || text[n - 1] <= 32;
+    for (unsigned i = 0; i < n; i++) {
+        if (!text[i]) {
+            free(text);
+            return 0;
+        }
+        const char *special = ",+=\"\r\n<>#;";
+        while (*special)
+            if (text[i] == *special++)
+                quote = 1;
+    }
+    if (flags & 0x10000000u)
+        quote = 0;
+    if (quote)
+        append(out, '"');
+    for (unsigned i = 0; i < n; i++) {
+        if (quote && text[i] == '"')
+            append(out, '"');
+        append(out, text[i]);
+    }
+    if (quote)
+        append(out, '"');
+    free(text);
+    return 1;
+}
+
+static int rdn(Text *out, u32 flags, Bytes set) {
+    if (!set.n)
+        return 0;
+    while (set.n) {
+        Bytes pair, id, value;
+        if (!der(&set, 0x30, &pair, NULL) || !oid(&pair, &id) || !pair.n)
+            return 0;
+        u8 tag = *pair.p;
+        if (!der(&pair, tag, &value, NULL) || pair.n)
+            return 0;
+        u32 mode = flags & 255;
+        if (mode != 1) {
+            const char *key = mode == 3 ? x500_key(id) : NULL;
+            if (key)
+                ascii(out, key);
+            else {
+                if (mode == 3)
+                    ascii(out, "OID.");
+                u8 dotted[520];
+                Buffer b = {dotted, 0};
+                ascii(out, put_oid(&b, id));
+            }
+            append(out, '=');
+        }
+        if (!rdn_value(out, flags, tag, value))
+            return 0;
+        if (set.n)
+            ascii(out, flags & 0x20000000u ? " " : " + ");
+    }
+    return 1;
+}
+
+u32 WIN(CertNameToStrW, 20)
+    CertNameToStrW(u32 encoding, const Blob *name, u32 flags, u16 *buffer, u32 capacity) {
+    if (!(encoding & 1) || !name || !name->data || name->count > 65536 || (flags & 255) < 1 ||
+        (flags & 255) > 3 || (flags & ~0x7a0000ffu))
+        return error(BAD_ARGUMENT);
+    Bytes fields = {name->data, name->count}, list, sets[128];
+    if (!der(&fields, 0x30, &list, NULL) || fields.n)
+        return error(BAD_MSG);
+    unsigned count = 0;
+    while (list.n) {
+        if (count == 128 || !der(&list, 0x31, &sets[count++], NULL))
+            return error(BAD_MSG);
+    }
+    Text text = {buffer, capacity, 0};
+    for (unsigned i = 0; i < count; i++) {
+        if (i)
+            ascii(&text, flags & 0x08000000u ? "\r\n" : flags & 0x40000000u ? "; " : ", ");
+        if (!rdn(&text, flags, sets[flags & 0x02000000u ? count - 1 - i : i])) {
+            if (buffer && capacity)
+                buffer[0] = 0;
+            return error(BAD_MSG);
+        }
+    }
+    append(&text, 0);
+    if (buffer && capacity && text.count > capacity) {
+        buffer[capacity - 1] = 0;
+        return capacity;
+    }
+    return text.count;
 }

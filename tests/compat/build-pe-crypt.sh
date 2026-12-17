@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+out=${1:-checkcrypt.exe}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+make_imports() {
+    local dll=$1
+    shift
+    {
+        printf 'LIBRARY %s.dll\nEXPORTS\n' "$dll"
+        printf ' %s\n' "$@"
+    } > "$tmp/$dll.def"
+    llvm-dlltool -m i386 -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
+}
+make_imports kernel32 GetLastError@0 GetFileAttributesW@4 GetProcessHeap@0 HeapAlloc@12 HeapFree@12
+make_imports ole32 CoInitializeEx@8 CoGetApartmentType@8 CoUninitialize@0
+make_imports crypt32 CryptQueryObject@44 CertCloseStore@8 CryptMsgClose@4 CryptMsgGetParam@20 \
+    CryptMsgOpenToDecode@24 CryptMsgUpdate@16 CertNameToStrW@20
+clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
+    -Wall -Wextra -Werror -c "$(dirname "$0")/windows_crypt.c" -o "$tmp/probe.obj"
+lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \
+    "$tmp/probe.obj" "$tmp/kernel32.lib" "$tmp/ole32.lib" "$tmp/crypt32.lib"

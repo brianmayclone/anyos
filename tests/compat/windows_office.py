@@ -53,6 +53,11 @@ def stage(args, work):
         def run(*cmd):
             subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
 
+        if args.crypto_probe:
+            probe = Path(__file__).with_name("build-pe-crypt.sh")
+            run("bash", probe, office / "checkcrypt.exe")
+            commands.insert(0, "checkcrypt.exe")
+
         shutil.copyfile(args.odt, office / "odt.exe")
         verify(office / "odt.exe", "odt")
         run("cabextract", "-F", "setup.exe", "-d", office, office / "odt.exe")
@@ -105,6 +110,8 @@ def main():
     parser.add_argument("--odt", type=Path, required=True, help="Microsoft ODT 16.0.20527.20150")
     parser.add_argument("--setup64", type=Path, help="Office/Setup64.exe from 16.0.17928.20148")
     parser.add_argument("--i640", type=Path, help="Office/Data/16.0.17928.20148/i640.cab")
+    parser.add_argument("--crypto-probe", action="store_true",
+                        help="Check PE32 COM and embedded signature metadata before the installers")
     parser.add_argument("--output", type=Path, required=True, help="new directory for diagnostic logs")
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--qemu", default="qemu-system-x86_64")
