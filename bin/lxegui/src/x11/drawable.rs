@@ -1,7 +1,7 @@
 //! CPU backing stores for one top-level X11 window, its children and pixmaps.
 //! Children are composited only when presenting, so moving a child does not
 //! destroy the pixels in its parent.
-use super::protocol::{coord, id, word};
+use super::protocol::{coord, id, word, DEFAULT_COLORMAP};
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -178,6 +178,7 @@ pub(super) struct Surface {
     pub events: u32,
     pub mapped: bool,
     pub override_redirect: bool,
+    pub colormap: u32,
 }
 
 impl Surface {
@@ -438,7 +439,21 @@ impl Drawables {
 
     pub fn attributes(&mut self, xid: u32, mask: u32, data: &[u8]) -> Result<()> {
         let tile = self.background(mask, data, self.available())?;
+        if let Some(map) = value(mask, data, 1 << 13)? {
+            let map = self.colormap(self.get(xid)?.parent, map);
+            self.get_mut(xid)?.colormap = map;
+        }
         self.get_mut(xid)?.attributes(mask, data, tile)
+    }
+
+    fn colormap(&self, parent: u32, requested: u32) -> u32 {
+        if requested != 0 {
+            requested
+        } else {
+            self.surfaces
+                .get(&parent)
+                .map_or(DEFAULT_COLORMAP, |s| s.colormap)
+        }
     }
 
     pub fn create(&mut self, b: &[u8]) -> Result<()> {
@@ -479,8 +494,11 @@ impl Drawables {
             events: 0,
             mapped: false,
             override_redirect: false,
+            colormap: 0,
         };
         if !pixmap {
+            let requested = value(id(b, 28), &b[32..], 1 << 13)?.unwrap_or(0);
+            s.colormap = self.colormap(parent, requested);
             let tile = self.background(id(b, 28), &b[32..], available - count)?;
             s.attributes(id(b, 28), &b[32..], tile)?;
             if parent == 1 {
@@ -571,6 +589,46 @@ impl Drawables {
         let top = self.get(s.parent)?;
         Ok((top.x + s.x, top.y + s.y))
     }
+    /// X11 WarpPointer uses a source rectangle as a condition, and a
+    /// destination of None makes the signed offsets relative to the pointer.
+    pub fn warp_pointer(
+        &self,
+        b: &[u8],
+        pointer: (i32, i32),
+        screen: (u32, u32),
+    ) -> core::result::Result<Option<(i32, i32)>, u32> {
+        let (src, dst) = (id(b, 4), id(b, 8));
+        let (x, y) = if dst == 0 {
+            pointer
+        } else {
+            self.origin(dst).map_err(|_| dst)?
+        };
+        if src != 0 {
+            let (sx, sy) = self.origin(src).map_err(|_| src)?;
+            let (w, h) = if src == 1 {
+                (screen.0 as i32, screen.1 as i32)
+            } else {
+                if super::protocol::map_state(self, src) != 2 {
+                    return Ok(None);
+                }
+                let s = self.get(src).map_err(|_| src)?;
+                (s.w as i32, s.h as i32)
+            };
+            let inside = |v, limit, start, size: u16| {
+                (0..limit).contains(&v) && v >= start && (size == 0 || v < start + i32::from(size))
+            };
+            if !inside(pointer.0 - sx, w, coord(b, 12), word(b, 16))
+                || !inside(pointer.1 - sy, h, coord(b, 14), word(b, 18))
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some((
+            (x + coord(b, 20)).clamp(0, screen.0.saturating_sub(1) as i32),
+            (y + coord(b, 22)).clamp(0, screen.1.saturating_sub(1) as i32),
+        )))
+    }
+
     pub fn translate(&self, from: u32, to: u32, x: i32, y: i32) -> Result<(u32, i32, i32)> {
         let (sx, sy) = self.origin(from)?;
         let (dx, dy) = self.origin(to)?;

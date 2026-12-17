@@ -157,6 +157,30 @@ recovery and responsiveness. The host test separately exercises 4,096
 requests, arrivals during draining, and a delayed page-table switch on
 64 simulated CPUs. Neither test measures the total memory reclaimed.
 
+## Blender
+
+Der Test benötigt das UEFI-Build, KVM, Pillow und ein frisches
+Ausgabeverzeichnis. Beim ersten Start lädt LXE die Debian-Pakete und
+rendert den Startwürfel mit Cycles auf der CPU. Nach dem Herunterfahren
+prüft der Test die Projektdatei und die Schattierung der drei sichtbaren
+Würfelflächen im PNG.
+
+```bash
+python3 tests/compat/blender.py --output build/check-blender
+```
+
+Nach einem Neustart ohne Internet öffnet der Test das Projekt. Er prüft
+die OpenGL-Ausgabe von Blender, skaliert den Würfel mit `S`, `2`, `Enter`
+und speichert mit `Strg+S`. Bildvergleiche prüfen die Skalierung, den
+Zoom per Mausrad und das Drehen der Ansicht mit der mittleren Maustaste.
+Anschließend lädt Blender die Datei noch einmal im Hintergrund und prüft
+den Faktor 2 auf allen drei Achsen.
+
+Mit `--image build/check-blender/guest.img` und einem neuen
+Ausgabeverzeichnis lässt sich die Offline-Prüfung in einem Snapshot
+wiederholen. Dafür muss das Abbild das Testprojekt und `/opt/scene.py`
+aus der Erstinstallation enthalten.
+
 ## LibreOffice
 
 Der LXE-Test verwendet das gebaute anyOS-Image und Pillow. Beim ersten

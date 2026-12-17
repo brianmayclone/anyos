@@ -76,6 +76,18 @@ The compatibility tests draw on the canvas, save the image and check the result.
 
 ## Applications, remote access and automation
 
+| Blender 3.4.1 · LXE | Cycles · CPU render |
+|:---:|:---:|
+| [![Blender viewport after scaling the cube and orbiting the view on anyOS](assets/screenshots/anyos-blender-lxe.png)](assets/screenshots/anyos-blender-lxe.png) | [![Blue anyOS key rendered in Blender on LXE](assets/screenshots/anyos-blender-cycles.png)](examples/compat/blender/keycaps.py) |
+
+Run [`lxe blender`](docs/lxe/cli.md#blender) to install and launch Blender.
+The [desktop test](tests/compat/blender.py) renders the startup scene with
+Cycles, reboots offline, scales the cube and checks the saved project in a
+new Blender process. The viewport uses Mesa llvmpipe with OpenGL 4.5.
+Both the viewport and the [keyboard render](assets/screenshots/anyos-blender-cycles.png)
+ran on the guest CPU. [Blender for WXE](https://github.com/brianmayclone/anyos/issues/10)
+is tracked separately.
+
 | LibreOffice Writer · LXE | LibreOffice Calc · LXE |
 |:---:|:---:|
 | [![Writer with a saved OpenDocument file](assets/screenshots/anyos-writer-lxe.png)](assets/screenshots/anyos-writer-lxe.png) | [![Calc displaying 42 from the formula A1 plus A2](assets/screenshots/anyos-calc-lxe.png)](assets/screenshots/anyos-calc-lxe.png) |

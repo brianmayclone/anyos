@@ -25,8 +25,14 @@ def pointer(guest, qmp_path, delay=.13):
 
             def mouse(*points):
                 for point in points:
-                    if isinstance(point, str):
-                        events = [{"type": "btn", "data": {"button": "left", "down": point == "down"}}]
+                    if point in ("wheel-up", "wheel-down"):
+                        events = [{"type": "btn", "data": {"button": point, "down": held}}
+                                  for held in (True, False)]
+                    elif isinstance(point, str):
+                        button, _, action = point.rpartition("-")
+                        check(action in ("down", "up"), "invalid pointer action")
+                        events = [{"type": "btn", "data": {"button": button or "left",
+                                                          "down": action == "down"}}]
                     else:
                         events = [{"type": "abs", "data": {"axis": axis,
                                   "value": round((v + .5) * 32767 / size)}}

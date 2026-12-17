@@ -95,15 +95,121 @@ fn malformed_property_lengths_are_rejected_without_state_change() {
     assert_eq!(s.title(7), Some(&b"ok"[..]));
 }
 #[test]
+fn warp_pointer_checks_source_translates_children_and_clips_to_screen() {
+    let mut tree = Drawables::default();
+    let mut top = window(4, 1, 120, 100);
+    put16(&mut top, 12, 20);
+    put16(&mut top, 14, 30);
+    tree.create(&top).unwrap();
+    tree.get_mut(4).unwrap().mapped = true;
+    let mut child = window(5, 4, 50, 25);
+    put16(&mut child, 12, 8);
+    tree.create(&child).unwrap();
+    let mut warp = req(41, 0, 24);
+    put32(&mut warp, 4, 4);
+    put32(&mut warp, 8, 5);
+    put16(&mut warp, 12, 10);
+    put16(&mut warp, 16, 20);
+    put16(&mut warp, 20, 7);
+    put16(&mut warp, 22, 6);
+    let screen = (640, 480);
+    assert_eq!(tree.warp_pointer(&warp, (29, 42), screen), Ok(None));
+    assert_eq!(tree.warp_pointer(&warp, (50, 42), screen), Ok(None));
+    assert_eq!(
+        tree.warp_pointer(&warp, (30, 42), screen),
+        Ok(Some((35, 36)))
+    );
+    put32(&mut warp, 4, 0);
+    put32(&mut warp, 8, 0);
+    put16(&mut warp, 22, (-30i16) as u16);
+    assert_eq!(
+        tree.warp_pointer(&warp, (636, 5), screen),
+        Ok(Some((639, 0)))
+    );
+    put32(&mut warp, 8, 123);
+    assert_eq!(tree.warp_pointer(&warp, (0, 0), screen), Err(123));
+}
+
+#[test]
+fn query_keymap_tracks_keycodes_modifiers_and_focus_loss() {
+    let mut state = State::default();
+    let query = req(44, 0, 4);
+    assert_eq!(protocol::modifier_mask(37), 4);
+    assert_eq!(protocol::modifier_mask(39), 0);
+    state.key_event(37, true);
+    state.key_event(50, true);
+    state.key_event(39, true);
+    let map = reply(&mut state, &query);
+    assert_eq!(map.len(), 40);
+    assert_eq!(id(&map, 4), 2);
+    assert_eq!(map[8 + 4], 0b1010_0000); // S and Control_L
+    assert_eq!(map[8 + 6], 4); // Shift_L
+    state.key_event(39, false);
+    state.key_event(50, false);
+    state.key_event(37, false);
+    assert_eq!(&reply(&mut state, &query)[8..], &[0; 32]);
+    state.key_event(119, true);
+    state.clear_keys();
+    assert_eq!(&reply(&mut state, &query)[8..], &[0; 32]);
+}
+
+#[test]
+fn truecolor_colormaps_follow_window_attributes_and_resource_lifetime() {
+    let mut state = State::default();
+    let mut create = req(78, 0, 16);
+    let xid = 0x200007;
+    put32(&mut create, 4, xid);
+    put32(&mut create, 8, 1);
+    put32(&mut create, 12, VISUAL);
+    assert!(!protocol::valid_allocation(&create, 0x400000));
+    assert!(state.handle(42, &create).unwrap().is_none());
+    assert_eq!(
+        state.handle(42, &create).unwrap().unwrap(),
+        protocol::error(42, 14, 78, xid)
+    );
+    let mut tree = Drawables::default();
+    let mut top = window(4, 1, 5, 5);
+    put32(&mut top, 28, 1 << 13);
+    top.extend_from_slice(&xid.to_le_bytes());
+    put16(&mut top, 2, 9);
+    tree.create(&top).unwrap();
+    tree.create(&window(5, 4, 3, 3)).unwrap();
+    assert_eq!(tree.get(5).unwrap().colormap, xid);
+    tree.attributes(5, 1 << 13, &2u32.to_le_bytes()).unwrap();
+    assert_eq!(tree.get(5).unwrap().colormap, 2);
+    tree.attributes(5, 1 << 13, &0u32.to_le_bytes()).unwrap();
+    assert_eq!(tree.get(5).unwrap().colormap, xid);
+
+    let mut list = req(83, 0, 8);
+    put32(&mut list, 4, 1);
+    assert_eq!(id(&reply(&mut state, &list), 32), 2);
+    let mut change = req(81, 0, 8);
+    put32(&mut change, 4, xid);
+    assert!(state.handle(42, &change).unwrap().is_none());
+    assert_eq!(id(&reply(&mut state, &list), 32), xid);
+    change[0] = 79;
+    assert!(state.handle(42, &change).unwrap().is_none());
+    assert_eq!(id(&reply(&mut state, &list), 32), 2);
+    assert_eq!(
+        state.handle(42, &change).unwrap().unwrap(),
+        protocol::error(42, 12, 79, xid)
+    );
+    create[1] = 1;
+    assert_eq!(state.handle(42, &create).unwrap().unwrap()[1], 8);
+}
+
+#[test]
 fn truecolor_and_keyboard_mapping() {
     let mut s = State::default();
     let mut b = req(84, 0, 16);
+    put32(&mut b, 4, 2);
     put16(&mut b, 8, 0xdead);
     put16(&mut b, 10, 0x55ff);
     put16(&mut b, 12, 0x8800);
     let color = reply(&mut s, &b);
     assert_eq!(id(&color, 16), 0xde5588);
     let mut query = req(91, 0, 12);
+    put32(&mut query, 4, 2);
     put32(&mut query, 8, id(&color, 16));
     assert_eq!(&reply(&mut s, &query)[32..38], &color[8..14]);
     let mut k = req(101, 0, 8);

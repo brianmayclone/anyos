@@ -15,6 +15,7 @@ lxe run [--user] <linux-elf64> [args...]
 lxe gui [--user] [--indirect] <absolute-linux-path> [args...]
 lxe gui [--user] --virgl <absolute-linux-path> [args...]
 lxe gimp [--setup | --version | /absolute/path/to/image]
+lxe blender [--setup | --version | --background | --virgl] [Blender arguments]
 lxe libreoffice [--setup | --version | --writer | --calc | --draw | --impress | /document]
 lxe vulkan [--setup | --cube | --compute [/path/to/program args...]]
 lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]
@@ -60,6 +61,44 @@ All three commands work independently. Use `--setup` to refresh the caches
 after an interrupted setup. File names refer to the Linux base. For example,
 `/opt/red.ppm` corresponds to `/System/var/lxe/rootfs/opt/red.ppm` with the
 default configuration. The CLI currently splits arguments at whitespace.
+
+### Blender
+
+Run `lxe blender` in the anyOS terminal. The first launch installs Debian
+Bookworm Blender, its data files, Python, NumPy, Mesa and fonts. A clean
+test downloaded 278.6 MiB across 373 packages. Allow extra space for the
+unpacked files, package cache and projects. The launcher can also prepare
+the system without opening a window.
+
+```sh
+lxe blender --setup
+lxe blender --version
+lxe blender
+lxe blender /home/lxe-0/cube.blend
+lxe blender -b /home/lxe-0/cube.blend -f 1
+```
+
+Use the Linux path to an existing project. The example uses the test
+account's home. Each anyOS user has a separate `/home/lxe-<uid>`. Keep
+filenames free of spaces and the command line under 255 bytes. Blender
+processes arguments in order. Place the project before the frame number.
+`--background` and `-b` run without opening an X11 display. A prepared
+installation can run offline.
+
+The [desktop test](../../tests/compat/blender.py) ran Blender 3.4.1 on
+standard VGA with Mesa 22.3.6, OpenGL 4.5 core and llvmpipe. Cycles
+rendered the startup scene on the guest CPU. The optional
+[`--virgl` path](glx.md) is experimental and unverified with Blender.
+GPU rendering in Cycles and audio playback remain untested.
+
+To reproduce the [keyboard render](../../assets/screenshots/anyos-blender-cycles.png),
+place [keycaps.py](../../examples/compat/blender/keycaps.py) at
+`/System/var/lxe/rootfs/opt/keycaps.py` on anyOS. Run the following in
+Terminal. Blender writes `keycaps.png` in the Linux user's home directory.
+
+```sh
+lxe blender -b --factory-startup --python-exit-code 1 --python /opt/keycaps.py
+```
 
 ### LibreOffice
 

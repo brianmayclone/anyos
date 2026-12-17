@@ -43,6 +43,8 @@ macro_rules! log_fatal {
     };
 }
 
+#[path = "blender.rs"]
+mod blender;
 #[path = "office.rs"]
 mod office;
 #[path = "vulkan.rs"]
@@ -72,6 +74,11 @@ pub fn run_cli(raw: &str) {
         Some("run") => run(&mut config, &argv[1..]),
         Some("gui") => {
             if !gui(&config, &argv[1..]) {
+                process::exit(1);
+            }
+        }
+        Some("blender") => {
+            if !blender::run(&mut config, &argv[1..], verbose) {
                 process::exit(1);
             }
         }
@@ -121,6 +128,7 @@ fn usage() {
     println!("      --user runs as a non-root Linux user with a separate home");
     println!("      --indirect requests driver-backed legacy GLX for compatible Mesa clients");
     println!("      --virgl requests experimental Mesa virpipe on VirGL");
+    println!("  lxe blender [--setup | --version | --background | --virgl] [Blender arguments]");
     println!("  lxe libreoffice [--setup | --version | --writer | --calc | --draw | --impress | /document]");
     println!("  lxe vulkan [--setup | --cube | --compute [/program args...]]");
     println!("  lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]    (Geekbench 7 in /opt/geekbench)");

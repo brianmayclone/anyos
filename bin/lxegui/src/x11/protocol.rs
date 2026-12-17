@@ -10,6 +10,7 @@ use alloc::{
 /// Only route requests whose first argument names the target window or
 /// drawable. Never treat a graphics context or an atom as a window.
 pub(super) const RESOURCE_MASK: u32 = 0x1f_ffff;
+pub(super) const DEFAULT_COLORMAP: u32 = 2;
 pub(super) const PRESENT: u8 = 151;
 pub(super) const XFIXES: u8 = 152;
 const SELECTION_NOTIFY: u8 = 92;
@@ -182,7 +183,7 @@ pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
 
 pub(super) fn valid_allocation(request: &[u8], base: u32) -> bool {
     request.len() < 8
-        || !matches!(request[0], 1 | 45 | 53 | 55 | 93 | 94)
+        || !matches!(request[0], 1 | 45 | 53 | 55 | 78 | 80 | 93 | 94)
         || id(request, 4) & !RESOURCE_MASK == base
 }
 
@@ -440,11 +441,36 @@ pub(super) struct State {
     atoms: Vec<Vec<u8>>,
     cursor_fonts: BTreeSet<u32>,
     glyph_cursors: BTreeSet<u32>,
+    colormaps: BTreeSet<u32>,
+    installed: Option<u32>,
+    keys: [u8; 32],
     properties: BTreeMap<(u32, u32), Property>,
     settings_serial: u32,
 }
 
 impl State {
+    pub(super) fn key_event(&mut self, code: u8, down: bool) {
+        let byte = &mut self.keys[usize::from(code / 8)];
+        let bit = 1 << (code % 8);
+        if down {
+            *byte |= bit;
+        } else {
+            *byte &= !bit;
+        }
+    }
+
+    pub(super) fn clear_keys(&mut self) {
+        self.keys.fill(0);
+    }
+
+    pub(super) fn installed_colormap(&self) -> u32 {
+        self.installed.unwrap_or(DEFAULT_COLORMAP)
+    }
+
+    pub(super) fn has_colormap(&self, xid: u32) -> bool {
+        xid == DEFAULT_COLORMAP || self.colormaps.contains(&xid)
+    }
+
     fn intern(&mut self, name: &[u8]) -> u32 {
         self.atom(name).unwrap_or_else(|| {
             let next = (PREDEFINED.len() + self.atoms.len()) as u32;
@@ -684,6 +710,11 @@ impl State {
                 }
                 Ok(Some(out))
             }
+            44 if b.len() == 4 => {
+                let mut out = reply(seq, 8);
+                out[8..40].copy_from_slice(&self.keys);
+                Ok(Some(out))
+            }
             // The desktop supplies its native pointer. Retain the X11 cursor
             // resources for their full lifetime even when shape selection is
             // unavailable on the host window.
@@ -710,6 +741,49 @@ impl State {
                 Ok(None)
             }
             95 if b.len() == 8 && self.glyph_cursors.remove(&id(b, 4)) => Ok(None),
+            // All colormaps on our TrueColor visual share immutable RGB
+            // ramps. Track their XIDs and the single installed map separately.
+            78 if b.len() == 16 && (b[1] != 0 || id(b, 12) != super::VISUAL) => {
+                let code = if b[1] > 1 { 2 } else { 8 };
+                Ok(Some(error(seq, code, b[0], b[1] as u32).to_vec()))
+            }
+            80 if b.len() == 12 && !self.has_colormap(id(b, 8)) => {
+                Ok(Some(error(seq, 12, b[0], id(b, 8)).to_vec()))
+            }
+            78 | 80 if b.len() == if b[0] == 78 { 16 } else { 12 } => {
+                let xid = id(b, 4);
+                if xid <= super::VISUAL || self.has_colormap(xid) {
+                    return Ok(Some(error(seq, 14, b[0], xid).to_vec()));
+                }
+                if self.colormaps.len() >= 1024 {
+                    return Ok(Some(error(seq, 11, b[0], xid).to_vec()));
+                }
+                self.colormaps.insert(xid);
+                Ok(None)
+            }
+            79 | 81 | 82 | 84 | 88 | 91 if b.len() >= 8 && !self.has_colormap(id(b, 4)) => {
+                Ok(Some(error(seq, 12, b[0], id(b, 4)).to_vec()))
+            }
+            79 | 82 if b.len() == 8 => {
+                let xid = id(b, 4);
+                if b[0] == 79 {
+                    self.colormaps.remove(&xid);
+                }
+                if self.installed == Some(xid) {
+                    self.installed = None;
+                }
+                Ok(None)
+            }
+            81 if b.len() == 8 => {
+                self.installed = Some(id(b, 4));
+                Ok(None)
+            }
+            83 if b.len() == 8 => {
+                let mut out = reply(seq, 4);
+                put16(&mut out, 8, 1);
+                put32(&mut out, 32, self.installed_colormap());
+                Ok(Some(out))
+            }
             84 if b.len() == 16 => {
                 let mut out = reply(seq, 0);
                 let mut pixel = 0u32;
@@ -786,6 +860,15 @@ pub(super) fn ascii_key(ch: u32) -> Option<(u8, bool)> {
     None
 }
 
+pub(super) fn modifier_mask(code: u8) -> u16 {
+    match code {
+        50 | 62 => 1,
+        37 | 105 => 4,
+        64 | 108 => 8,
+        _ => 0,
+    }
+}
+
 fn keysyms(code: usize) -> (u32, u32) {
     for &(base, lo, hi) in ASCII_KEYS {
         if (base..base + lo.len()).contains(&code) {
@@ -803,6 +886,9 @@ fn keysyms(code: usize) -> (u32, u32) {
         64 => 0xffe9,
         65 => 32,
         66 => 0xffe5,
+        67..=76 => 0xffbe + (code as u32 - 67),
+        95 => 0xffc8,
+        96 => 0xffc9,
         105 => 0xffe4,
         108 => 0xffea,
         110 => 0xff50,

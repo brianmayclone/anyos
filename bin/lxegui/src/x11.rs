@@ -16,7 +16,7 @@ mod glx;
 mod indirect;
 mod present;
 mod protocol;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use drawable::{value, Drawables, GraphicsContext};
 use protocol::{coord, id, put16, put32, word, State};
 
@@ -147,6 +147,15 @@ fn keycode(key: &ui::KeyEvent) -> Option<u8> {
         ui::KEY_END => Some(115),
         ui::KEY_DOWN => Some(116),
         ui::KEY_PAGE_DOWN => Some(117),
+        ui::KEY_F1..=ui::KEY_F10 => Some(67 + (key.keycode - ui::KEY_F1) as u8),
+        ui::KEY_F11 => Some(95),
+        ui::KEY_F12 => Some(96),
+        // anyUI passes the physical scan code for modifier-only events.
+        // Blender tracks these transitions separately from the event mask.
+        0x1d if key.char_code == 0 => Some(37),
+        0x2a if key.char_code == 0 => Some(50),
+        0x36 if key.char_code == 0 => Some(62),
+        0x38 if key.char_code == 0 => Some(64),
         _ if key.char_code == 32 => Some(65),
         _ => None,
     }
@@ -175,6 +184,9 @@ struct Display {
     do_not_propagate: BTreeMap<u32, u32>,
     focus: Option<(u32, u8)>,
     pointer: (i32, i32, u16),
+    // WarpPointer stays inside this private display. While grabbed, apply
+    // physical motion deltas to the warped position until the grab ends.
+    pointer_offset: (i32, i32),
     // Active grabs remain local to the application's private display.
     pointer_grab: Option<(u32, u16, bool)>,
     keyboard_grab: Option<(u32, bool)>,
@@ -273,22 +285,55 @@ impl Display {
                     .map(|code| (code, key.modifiers & 1 != 0))
                     .or_else(|| protocol::ascii_key(key.char_code));
                 if let Some((code, shift)) = mapped {
-                    let state = u32::from(shift) | ((key.modifiers & 6) << 1);
-                    events.borrow_mut().push((kind, code, 0, 0, state as u16));
+                    let state = u16::from(shift) | ((key.modifiers as u16 & 6) << 1);
+                    let mask = protocol::modifier_mask(code);
+                    // The X11 event describes state before this transition.
+                    let before = if kind == 2 {
+                        state & !mask
+                    } else {
+                        state | mask
+                    };
+                    events.borrow_mut().push((kind, code, 0, 0, before));
                 }
             }
         };
         win.on_key_down(keys(inputs.clone(), 2));
         win.on_key_up(keys(inputs.clone(), 3));
-        let button = |events: Events, kind| {
-            move |x, y, b| {
-                events
-                    .borrow_mut()
-                    .push((kind, if b == 2 { 3 } else { 1 }, x, y, 0));
+        // anyUI sends a wheel callback immediately followed by a legacy
+        // mouse-down at the scroll position. Convert the pair only once.
+        // Release callbacks have a cleared button mask, so retain the press.
+        let wheel = Rc::new(Cell::new(0));
+        let scroll = wheel.clone();
+        canvas.on_wheel(move |delta| scroll.set(delta));
+        let pressed = Rc::new(Cell::new(0));
+        let down = pressed.clone();
+        let events = inputs.clone();
+        canvas.on_mouse_down(move |x, y, buttons| {
+            let mut queue = events.borrow_mut();
+            let delta = wheel.replace(0);
+            if delta != 0 {
+                let button = if delta > 0 { 4 } else { 5 };
+                for _ in 0..delta.unsigned_abs().min(32) {
+                    queue.push((4, button, x, y, 0));
+                    queue.push((5, button, x, y, 0));
+                }
+            } else {
+                let button = match buttons {
+                    4 => 2,
+                    2 => 3,
+                    _ => 1,
+                };
+                down.set(button);
+                queue.push((4, button, x, y, 0));
             }
-        };
-        canvas.on_mouse_down(button(inputs.clone(), 4));
-        canvas.on_mouse_up(button(inputs.clone(), 5));
+        });
+        let events = inputs.clone();
+        canvas.on_mouse_up(move |x, y, _| {
+            let button = pressed.replace(0);
+            if button != 0 {
+                events.borrow_mut().push((5, button, x, y, 0));
+            }
+        });
         canvas.set_interactive(true);
         let events = inputs.clone();
         canvas.on_mouse_move(move |x, y| events.borrow_mut().push((6, 0, x, y, 0)));
@@ -297,6 +342,8 @@ impl Display {
         let events = inputs.clone();
         if !surface.override_redirect {
             win.on_focus(move |_| events.borrow_mut().push((1, 0, 0, 0, 0)));
+            let events = inputs.clone();
+            win.on_blur(move |_| events.borrow_mut().push((1, 1, 0, 0, 0)));
         }
         self.views.insert(
             xid,
@@ -344,7 +391,11 @@ impl Display {
             let top = xid;
             for (kind, detail, x, y, state) in view.inputs.borrow_mut().drain(..) {
                 if kind == 1 {
-                    Self::set_focus(&self.tree, &mut self.focus, fd, top, 1)?;
+                    if detail == 0 {
+                        Self::set_focus(&self.tree, &mut self.focus, fd, top, 1)?;
+                    } else {
+                        self.state.clear_keys();
+                    }
                     continue;
                 }
                 if kind == 0 {
@@ -364,8 +415,14 @@ impl Display {
                     }
                     continue;
                 }
-                let x = dpi::edge(x, self.desktop.scale);
-                let y = dpi::edge(y, self.desktop.scale);
+                let (x, y) = if kind < 4 {
+                    (self.pointer.0 - main.x, self.pointer.1 - main.y)
+                } else {
+                    (
+                        dpi::edge(x, self.desktop.scale) + self.pointer_offset.0,
+                        dpi::edge(y, self.desktop.scale) + self.pointer_offset.1,
+                    )
+                };
                 // X11 reports the button state immediately before this event.
                 let state = state | self.pointer.2;
                 let mask = if kind == 6 {
@@ -379,6 +436,7 @@ impl Display {
                     1 << (kind - 2)
                 };
                 if kind < 4 {
+                    self.state.key_event(detail, kind == 2);
                     if let Some((xid, false)) = self.keyboard_grab {
                         input(fd, xid, kind, detail, x, y, state);
                         continue;
@@ -479,6 +537,7 @@ impl Display {
     fn release_grabs(&mut self, xid: u32) {
         if xid == self.tree.top || self.pointer_grab.is_some_and(|g| g.0 == xid) {
             self.pointer_grab = None;
+            self.pointer_offset = (0, 0);
         }
         if xid == self.tree.top || self.keyboard_grab.is_some_and(|g| g.0 == xid) {
             self.keyboard_grab = None;
@@ -637,7 +696,7 @@ impl Display {
         if b.len() >= 8
             && matches!(
                 b[0],
-                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 64..=67 | 69 | 70 | 72
+                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 64..=67 | 69 | 70 | 72 | 83
             )
         {
             let xid = id(b, 4);
@@ -652,6 +711,17 @@ impl Display {
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), code, b[0], xid),
                 );
             }
+        }
+        let cmap = match b[0] {
+            1 if b.len() >= 32 => value(id(b, 28), &b[32..], 1 << 13)?,
+            2 if b.len() >= 12 => value(id(b, 8), &b[12..], 1 << 13)?,
+            _ => None,
+        };
+        if let Some(xid) = cmap.filter(|&xid| xid != 0 && !self.state.has_colormap(xid)) {
+            return send(
+                fd,
+                &protocol::error(SEQUENCE.load(Ordering::Relaxed), 12, b[0], xid),
+            );
         }
         match b[0] {
             1 if b.len() >= 32 => {
@@ -721,14 +791,14 @@ impl Display {
                 put16(&mut out, 12, 1);
                 out[15] = 1;
                 put32(&mut out, 16, u32::MAX);
-                out[25] = 1;
                 out[26] = 2;
-                put32(&mut out, 28, 2);
+                let mut cmap = protocol::DEFAULT_COLORMAP;
                 if id(b, 4) == ROOT {
                     put32(&mut out, 32, self.root_events);
                     put32(&mut out, 36, self.root_events);
                 } else {
                     let s = self.tree.get(id(b, 4))?;
+                    cmap = s.colormap;
                     out[26] = protocol::map_state(&self.tree, id(b, 4));
                     out[27] = s.override_redirect as u8;
                     put32(&mut out, 32, s.events);
@@ -737,6 +807,8 @@ impl Display {
                         put16(&mut out, 40, mask as u16);
                     }
                 }
+                out[25] = (self.state.installed_colormap() == cmap) as u8;
+                put32(&mut out, 28, cmap);
                 send(fd, &out)?;
             }
             14 if b.len() == 8 => {
@@ -851,9 +923,24 @@ impl Display {
                 }
                 self.dirty = true;
             }
-            16..=21 | 45 | 46 | 93..=95 | 84 | 88 | 91 | 97 | 101 | 119 => {
+            78 if b.len() == 16
+                && id(b, 8) != ROOT
+                && !self.tree.get(id(b, 8)).is_ok_and(|s| s.parent != 0) =>
+            {
+                send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), 3, 78, id(b, 8)),
+                )?;
+            }
+            16..=21 | 44..=46 | 78..=84 | 88 | 91 | 93..=95 | 97 | 101 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
+                } else if b[0] == 79 && id(b, 4) != protocol::DEFAULT_COLORMAP {
+                    for surface in self.tree.surfaces.values_mut() {
+                        if surface.colormap == id(b, 4) {
+                            surface.colormap = 0;
+                        }
+                    }
                 }
                 if matches!(b[0], 18 | 19) {
                     let win = id(b, 4);
@@ -922,7 +1009,10 @@ impl Display {
                 }
                 send(fd, &reply)?;
             }
-            27 if b.len() == 8 => self.pointer_grab = None,
+            27 if b.len() == 8 => {
+                self.pointer_grab = None;
+                self.pointer_offset = (0, 0);
+            }
             30 if b.len() == 16 => {
                 if let Some((_, mask, _)) = &mut self.pointer_grab {
                     *mask = word(b, 12);
@@ -955,6 +1045,44 @@ impl Display {
                 put16(&mut out, 12, x as u16);
                 put16(&mut out, 14, y as u16);
                 send(fd, &out)?;
+            }
+            41 if b.len() == 24 => {
+                let (old_x, old_y, buttons) = self.pointer;
+                let (x, y) = match self
+                    .tree
+                    .warp_pointer(b, (old_x, old_y), self.desktop.screen)
+                {
+                    Err(win) => {
+                        return send(
+                            fd,
+                            &protocol::error(SEQUENCE.load(Ordering::Relaxed), 3, 41, win),
+                        )
+                    }
+                    Ok(None) => return Ok(()),
+                    Ok(Some(pos)) if pos == (old_x, old_y) => return Ok(()),
+                    Ok(Some(pos)) => pos,
+                };
+                if self.pointer_grab.is_some() {
+                    self.pointer_offset.0 += x - old_x;
+                    self.pointer_offset.1 += y - old_y;
+                }
+                self.pointer = (x, y, buttons);
+                let (top, _, _) = self.tree.translate(ROOT, ROOT, x, y)?;
+                let motion = (1 << 6)
+                    | if buttons != 0 {
+                        buttons as u32 | (1 << 13)
+                    } else {
+                        0
+                    };
+                let target = match self.pointer_grab {
+                    Some((win, events, false)) if events as u32 & motion != 0 => win,
+                    Some((_, _, false)) => return Ok(()),
+                    _ if self.tree.get(top).is_ok_and(|s| s.events & motion != 0) => top,
+                    Some((win, events, _)) if events as u32 & motion != 0 => win,
+                    _ => return Ok(()),
+                };
+                let (_, local_x, local_y) = self.tree.translate(ROOT, target, x, y)?;
+                input(fd, target, 6, 0, local_x, local_y, buttons);
             }
             117 if b.len() == 4 => {
                 // Three physical buttons and vertical wheel directions.

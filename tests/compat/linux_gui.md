@@ -74,9 +74,14 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
 Screenshots and serial output appear in the chosen output directory.
 The X11 implementation handles up to eight loopback connections for
 a launch. Each connection owns a separate window tree, sequence numbers,
-atoms and resources. Each tree supports one visible TrueColor top-level
-window, additional hidden leaders, direct children, pixmap backgrounds,
+atoms and resources. Each tree supports multiple TrueColor top-level
+windows, hidden leaders, direct children, pixmap backgrounds,
 window properties, focus changes, pointer and keyboard events.
+TrueColor colormaps share immutable RGB ramps. Windows inherit their
+parent's map unless the client explicitly selects another one.
+QueryKeymap reports down keys. WarpPointer moves the pointer inside the
+private X display and keeps subsequent grabbed motion relative to that
+position. It leaves the global anyOS pointer alone.
 ConfigureWindow can resize native windows and canvases. Resizing preserves
 overlapping rows and fills new areas with the window background.
 Unknown windows and unsupported core opcodes return protocol errors.
