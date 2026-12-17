@@ -588,6 +588,9 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-string-l1-1-0.dll") ||
+         equals(name, "api-ms-win-appmodel-runtime-l1-1-0.dll") ||
+         equals(name, "api-ms-win-appmodel-runtime-l1-1-1.dll") ||
+         equals(name, "api-ms-win-appmodel-runtime-l1-1-2.dll") ||
          equals(name, "combase.dll") ||
          equals(name, "urlmon.dll") || equals(name, "wininet.dll") ||
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||

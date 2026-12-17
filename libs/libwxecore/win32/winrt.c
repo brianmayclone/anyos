@@ -12,8 +12,7 @@ u32 __stdcall CoGetApartmentType(int *, int *);
 enum {
     POINTER = 0x80004003,
     INVALID = 0x80070057,
-    NO_MEMORY = 0x8007000e,
-    CLASS_NOT_REGISTERED = 0x80040154
+    NO_MEMORY = 0x8007000e
 };
 
 // A caller can supply a fast-pass header directly. Its two reserved
@@ -144,9 +143,11 @@ u32 WIN(RoInitialize, 4) RoInitialize(u32 mode) {
 }
 void WIN(RoUninitialize, 0) RoUninitialize(void) { CoUninitialize(); }
 
-// WXE has no registered Windows Runtime classes yet. A COM ProgID is
-// not an activation factory and must not be used as a fallback here.
-static u32 activation(const String *id, void **out) {
+u32 wxe_package_activation(const u16 *, u32, const void *, void **);
+
+// Only built-in Windows Runtime classes can be activated. A COM ProgID
+// is not an activation factory.
+static u32 activation(const String *id, const void *iid, void **out) {
     if (!out)
         return POINTER;
     *out = NULL;
@@ -154,11 +155,11 @@ static u32 activation(const String *id, void **out) {
     if (!length(id) || WindowsStringHasEmbeddedNull(id, &embedded) || embedded)
         return INVALID;
     u32 status = CoGetApartmentType(&type, &qualifier);
-    return status ? status : CLASS_NOT_REGISTERED;
+    return status ? status : wxe_package_activation(id->data, id->length, iid, out);
 }
 u32 WIN(RoGetActivationFactory, 12) RoGetActivationFactory(const String *id, const void *iid, void **out) {
-    return iid ? activation(id, out) : POINTER;
+    return iid ? activation(id, iid, out) : POINTER;
 }
 u32 WIN(RoActivateInstance, 8) RoActivateInstance(const String *id, void **out) {
-    return activation(id, out);
+    return activation(id, NULL, out);
 }

@@ -464,6 +464,7 @@ static int resource_objects(void) {
 API u32 RoInitialize(u32);
 API void RoUninitialize(void);
 API u32 RoActivateInstance(u32, u32 *);
+API u32 RoGetActivationFactory(u32, const void *, u32 *);
 API u32 WindowsCreateString(const uint16_t *, u32, u32 *);
 API u32 WindowsCreateStringReference(const uint16_t *, u32, u32 *, u32 *);
 API u32 WindowsDeleteString(u32);
@@ -473,6 +474,87 @@ API u32 WindowsStringHasEmbeddedNull(u32, int *);
 API u32 WindowsConcatString(u32, u32, u32 *);
 API u32 WindowsCompareStringOrdinal(u32, u32, int *);
 API u32 WindowsGetStringLen(u32);
+
+typedef int(__stdcall *PackageNames)(const uint16_t *, u32 *, uint16_t **, u32 *, uint16_t *);
+typedef int(__stdcall *PackageIdentity)(u32 *, uint16_t *);
+typedef u32(__stdcall *ObjectMethod)(u32, void *);
+typedef u32(__stdcall *FindFamily)(u32, u32, u32 *);
+typedef u32(__stdcall *ReleaseObject)(u32);
+#define PKG_CALL(obj, slot, kind) ((kind)(*(u32 **)(obj))[slot])
+static int package_manager(const uint16_t *family, const uint16_t *full, u32 units) {
+    static const u32 factory_iid[4] = {0x35, 0, 0xc0, 0x46000000};
+    u32 cls, filter, factory, manager, list, iter, pkg, id, result, length;
+    if (RoInitialize(1) ||
+        WindowsCreateString(L"Windows.Management.Deployment.PackageManager", 44, &cls) ||
+        WindowsCreateString(family, 24, &filter) ||
+        RoGetActivationFactory(cls, factory_iid, &factory) ||
+        PKG_CALL(factory, 6, ObjectMethod)(factory, &manager) ||
+        PKG_CALL(manager, 19, FindFamily)(manager, filter, &list) ||
+        PKG_CALL(list, 6, ObjectMethod)(list, &iter))
+        return 0;
+    // Both the iterator and the returned package must own the snapshot.
+    PKG_CALL(list, 2, ReleaseObject)(list);
+    unsigned char has[2] = {0, 92};
+    if (PKG_CALL(iter, 7, ObjectMethod)(iter, has) || !has[0] || has[1] != 92 ||
+        PKG_CALL(iter, 6, ObjectMethod)(iter, &pkg) ||
+        PKG_CALL(iter, 8, ObjectMethod)(iter, has) || has[0] || has[1] != 92 ||
+        PKG_CALL(iter, 6, ObjectMethod)(iter, &result) != 0x8000000b || result)
+        return 0;
+    PKG_CALL(iter, 2, ReleaseObject)(iter);
+    if (PKG_CALL(pkg, 6, ObjectMethod)(pkg, &id))
+        return 0;
+    PKG_CALL(pkg, 2, ReleaseObject)(pkg);
+    uint16_t version[4];
+    if (PKG_CALL(id, 7, ObjectMethod)(id, version) || version[0] != 1 || version[3] != 4 ||
+        PKG_CALL(id, 12, ObjectMethod)(id, &result))
+        return 0;
+    PKG_CALL(id, 2, ReleaseObject)(id);
+    const uint16_t *text = WindowsGetStringRawBuffer(result, &length);
+    if (length + 1 != units)
+        return 0;
+    for (u32 j = 0; j < units; j++)
+        if (text[j] != full[j])
+            return 0;
+    PKG_CALL(manager, 2, ReleaseObject)(manager);
+    PKG_CALL(factory, 2, ReleaseObject)(factory);
+    WindowsDeleteString(result);
+    WindowsDeleteString(filter);
+    WindowsDeleteString(cls);
+    RoUninitialize();
+    return 1;
+}
+#undef PKG_CALL
+static int package_test(void) {
+    u32 base = LoadLibraryExA("api-ms-win-appmodel-runtime-l1-1-2", 0, 0x800);
+    PackageNames list = GetProcAddress(base, "GetPackagesByPackageFamily");
+    PackageIdentity current = GetProcAddress(base, "GetCurrentPackageFullName");
+    const uint16_t family[] = L"WXE.Sample_abcdefghjkmnp";
+    const uint16_t full[] = L"WXE.SAMPLE_1.2.3.4_X86__ABCDEFGHJKMNP";
+    u32 n = 0, bytes = 0, key;
+    if (!base || !list || !current || current(&n, 0) != 15700 || n ||
+        list(L"bad", &n, 0, &bytes, 0) != 87 ||
+        list(L"WXE.Missing_abcdefghjkmnp", &n, 0, &bytes, 0) || n || bytes)
+        return 0;
+    if (RegCreateKeyExW(0x80000001u,
+            L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            L"AppModel\\Repository\\Packages\\WXE.Sample_1.2.3.4_x86__abcdefghjkmnp",
+            0, 0, 0, 7, 0, &key, 0) || RegCloseKey(key))
+        return 0;
+    if (list(family, &n, 0, &bytes, 0) != 122 || n != 1 || bytes != sizeof full / 2)
+        return 0;
+    uint16_t buffer[64], *name = 0;
+    buffer[0] = 123;
+    buffer[bytes] = 77;
+    --bytes;
+    if (list(family, &n, &name, &bytes, buffer) != 122 || name || buffer[0] != 123 ||
+        bytes != sizeof full / 2 || list(family, &n, &name, &bytes, buffer) ||
+        n != 1 || bytes != sizeof full / 2 || name != buffer || buffer[bytes] != 77)
+        return 0;
+    for (u32 j = 0; j < bytes; j++)
+        if (buffer[j] != full[j])
+            return 0;
+    return package_manager(family, full, bytes);
+}
 
 static int winrt_test(void) {
     u32 header[5], ref, copy, owned, full, again, n, object = 123;
@@ -1597,6 +1679,8 @@ int mainCRTStartup(void) {
     _clearfp();
     if (_clearfp() || !timer_test())
         return 76;
+    if (!package_test())
+        return 185;
     if (!error_info_test())
         return 184;
     if (!thread_test() || !crt_thread_test())

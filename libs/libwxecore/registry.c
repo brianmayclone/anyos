@@ -361,6 +361,8 @@ _Static_assert(sizeof(FindData) == 592, "WIN32_FIND_DATAW");
 
 typedef struct {
     unsigned subkeys, longest_key, values, longest_value, largest_size;
+    int (*visit)(void *, const Unit *, unsigned);
+    void *context;
 } Inventory;
 
 typedef struct {
@@ -405,7 +407,7 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick) {
     if (*s++ != (directory ? 'K' : 'V'))
         return 0;
     int selected = pick && pick->directory == directory &&
-                   pick->index == (directory ? inv->subkeys : inv->values);
+                   (inv->visit || pick->index == (directory ? inv->subkeys : inv->values));
     unsigned units = 0;
     while (*s) {
         Unit c = *s++;
@@ -432,6 +434,8 @@ static int add_entry(Inventory *inv, const FindData *entry, Selection *pick) {
     if (selected) {
         pick->name[units] = 0;
         pick->units = units;
+        if (inv->visit)
+            return units ? inv->visit(inv->context, pick->name, units) : CORRUPT;
         pick->found = 1;
     }
     if (directory) {
@@ -485,6 +489,26 @@ static int inventory(const Key *key, Inventory *inv, Selection *pick) {
     return err;
 }
 
+// Internal inventory consumers can enumerate a user key in one pass. Each
+// RegEnumKeyExW(index) otherwise starts a new scan of the same directory.
+int wxe_user_subkeys(const Unit *path, int (*visit)(void *, const Unit *, unsigned), void *context) {
+    Handle h;
+    int err = open_key(USER, path, ACCESS_ENUMERATE, 0, &h, NULL);
+    if (err)
+        return err;
+    Key key;
+    err = resolve(h, &key, ACCESS_ENUMERATE);
+    RegCloseKey(h);
+    if (err)
+        return err;
+    Inventory inv = {.visit = visit, .context = context};
+    Selection pick;
+    pick.directory = 1;
+    pick.found = 0;
+    pick.index = 0;
+    return inventory(&key, &inv, &pick);
+}
+
 long API(RegQueryInfoKeyW, 48)
     RegQueryInfoKeyW(Handle h, Unit *cls, unsigned *class_units, unsigned *reserved,
                      unsigned *subkeys, unsigned *max_key, unsigned *max_class, unsigned *values,
@@ -503,7 +527,7 @@ long API(RegQueryInfoKeyW, 48)
     unsigned metadata[9]; // WIN32_FILE_ATTRIBUTE_DATA
     if (last_write && !GetFileAttributesExW(key.path, 0, metadata))
         return MISSING;
-    Inventory inv = {0, 0, 0, 0, 0};
+    Inventory inv = {0};
     if (subkeys || max_key || values || max_name || max_size) {
         err = inventory(&key, &inv, NULL);
         if (err)
@@ -574,7 +598,7 @@ static int select_name(Handle h, Selection *pick, unsigned *length, Key *key) {
         return err;
     if (!(key->access & need))
         return DENIED;
-    Inventory inv = {0, 0, 0, 0, 0};
+    Inventory inv = {0};
     pick->found = 0;
     err = inventory(key, &inv, pick);
     if (err)

@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: MIT
+// Read-only AppModel inventory. Merely copying an executable into a
+// directory does not register it or give the running process an identity.
+#include "runtime.h"
+void *malloc(size_t);
+void free(void *);
+extern u16 wxe_uppercase(u16);
+extern int wxe_user_subkeys(const u16 *, int (*)(void *, const u16 *, unsigned), void *);
+enum { INVALID = 87, SMALL = 122, NO_PACKAGE = 15700 };
+static const u16 repository[] =
+    L"Software\\Classes\\Local "
+    L"Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
+
+typedef struct Match {
+    struct Match *next;
+    u32 length, split;
+    u16 name[];
+} Match;
+typedef struct {
+    const u16 *family;
+    u32 split, count, units;
+    Match *head;
+    const u16 *full;
+} Search;
+
+static int name_char(u16 c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+}
+static u32 family_split(const u16 *family) {
+    if (!family)
+        return 0;
+    u32 split = 0;
+    while (split < 50 && name_char(family[split]))
+        split++;
+    if (split < 3 || family[split] != '_')
+        return 0;
+    for (u32 j = 1; j <= 13; j++) {
+        u16 c = family[split + j];
+        if (!name_char(c) || c == '-' || c == '.')
+            return 0;
+    }
+    return family[split + 14] ? 0 : split;
+}
+static int equal_part(const u16 *a, const u16 *b, u32 n) {
+    for (u32 i = 0; i < n; ++i)
+        if (wxe_uppercase(a[i]) != wxe_uppercase(b[i]))
+            return 0;
+    return 1;
+}
+static u32 matches(const Search *search, const u16 *full, u32 n) {
+    // Name_Version_Architecture_ResourceId_PublisherId. Registry names
+    // are folded to uppercase. Match both identity fields, never a prefix.
+    u32 pos = 0;
+    while (pos < n && name_char(full[pos]))
+        ++pos;
+    if (pos < 3 || pos > 50 || n <= pos + 14 || n > 127 || full[pos] != '_')
+        return 0;
+    u32 split = pos;
+    if (search->family && (pos != search->split || !equal_part(full, search->family, pos + 1) ||
+                           !equal_part(full + n - 14, search->family + pos, 14)))
+        return 0;
+    for (u32 j = n - 13; j < n; j++)
+        if (!name_char(full[j]) || full[j] == '-' || full[j] == '.')
+            return 0;
+    ++pos;
+    for (u32 part = 0; part < 4; part++) {
+        u32 value = 0, start = pos;
+        while (pos < n && full[pos] >= '0' && full[pos] <= '9') {
+            value = value * 10 + full[pos++] - '0';
+            if (value > 65535 || pos - start > 5)
+                return 0;
+        }
+        if (pos == start || pos >= n || full[pos++] != (part == 3 ? '_' : '.'))
+            return 0;
+    }
+    u32 arch = pos;
+    while (pos < n && name_char(full[pos]))
+        ++pos;
+    if (pos == arch || pos >= n || full[pos++] != '_')
+        return 0;
+    u32 resource = pos;
+    while (pos < n && (name_char(full[pos]) || full[pos] == '~'))
+        ++pos;
+    return pos == n - 14 && pos - resource <= 30 ? split : 0;
+}
+static int collect(void *context, const u16 *name, u32 n) {
+    Search *s = context;
+    if (s->full && (n != s->split || !equal_part(name, s->full, n)))
+        return 0;
+    u32 split = matches(s, name, n);
+    if (!split)
+        return 0;
+    if (s->count >= 4096)
+        return 8;
+    Match *m = malloc(sizeof *m + 2 * (n + 1));
+    if (!m)
+        return 8;
+    m->length = n + 1;
+    m->split = split;
+    __builtin_memcpy(m->name, name, 2 * m->length);
+    m->next = s->head;
+    s->head = m;
+    ++s->count;
+    s->units += m->length;
+    return 0;
+}
+int WIN(GetPackagesByPackageFamily, 20)
+    GetPackagesByPackageFamily(const u16 *family, u32 *count, u16 **names, u32 *units, u16 *buffer) {
+    Search s = {.family = family, .split = family_split(family)};
+    if (!s.split || !count || !units || (*count && !names) || (*units && !buffer))
+        return INVALID;
+    int err = wxe_user_subkeys(repository, collect, &s);
+    if (err == 2)
+        err = 0; // no packages registered by this user
+    if (!err) {
+        if (*count < s.count || *units < s.units)
+            err = SMALL;
+        *count = s.count;
+        *units = s.units;
+    }
+    while (s.head) {
+        Match *m = s.head;
+        s.head = m->next;
+        if (!err) {
+            *names++ = buffer;
+            __builtin_memcpy(buffer, m->name, m->length * 2);
+            buffer += m->length;
+        }
+        free(m);
+    }
+    return err;
+}
+int WIN(GetCurrentPackageFamilyName, 8) GetCurrentPackageFamilyName(u32 *len, u16 *name) {
+    return !len || (*len && !name) ? INVALID : NO_PACKAGE;
+}
+int WIN(GetCurrentPackageFullName, 8) GetCurrentPackageFullName(u32 *len, u16 *name) {
+    return !len || (*len && !name) ? INVALID : NO_PACKAGE;
+}
+int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u32 *len, u16 *name) {
+    return !len || (*len && !name) ? INVALID : NO_PACKAGE;
+}
+
+// Windows.Management.Deployment.PackageManager. This projection exposes
+// read-only snapshots, with one cursor per iterator. No deployment method
+// may report success until there is an actual MSIX deployment engine.
+u32 __stdcall WindowsCreateString(const u16 *, u32, void **);
+const u16 *__stdcall WindowsGetStringRawBuffer(const void *, u32 *);
+void *__stdcall CoTaskMemAlloc(u32);
+enum {
+    POINTER = 0x80004003,
+    BAD_ARG = 0x80070057,
+    NO_INTERFACE = 0x80004002,
+    NOT_IMPL = 0x80004001,
+    NOMEM = 0x8007000e,
+    BOUNDS = 0x8000000b,
+    DENIED = 0x80070005,
+    UNREGISTERED = 0x80040154
+};
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, UNKNOWN, INSPECTABLE };
+typedef struct {
+    u32 a;
+    u16 b, c;
+    u8 d[8];
+} Guid;
+// Windows metadata identities, including IIterable<Package> and IIterator<Package>.
+static const Guid iid[] = {
+    {0x35, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
+    {0x9a7d4b65, 0x5e8f, 0x4fc7, {0xa2, 0xe5, 0x7f, 0x69, 0x25, 0xcb, 0x8b, 0x53}},
+    {0x69ad6aa7, 0x0c49, 0x5f27, {0xa5, 0xeb, 0xef, 0x4d, 0x59, 0x46, 0x7b, 0x6d}},
+    {0x0217f069, 0x025c, 0x5ee6, {0xa8, 0x7f, 0xe7, 0x82, 0xe3, 0xb6, 0x23, 0xae}},
+    {0x163c792f, 0xbd75, 0x413c, {0xbf, 0x23, 0xb1, 0xfe, 0x7b, 0x95, 0xd8, 0x25}},
+    {0x1adb665e, 0x37c7, 0x4790, {0x99, 0x80, 0xdd, 0x7a, 0xe7, 0x4e, 0x8b, 0xb2}},
+    {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
+    {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
+};
+static const u16 class_name[] = L"Windows.Management.Deployment.PackageManager";
+typedef struct Object Object;
+struct Object {
+    void *const *table;
+    u32 refs, kind;
+    Object *snapshot;
+    Match *item;
+};
+static void *const *methods(u32 kind);
+static void free_matches(Match *head) {
+    while (head) {
+        Match *next = head->next;
+        free(head);
+        head = next;
+    }
+}
+static u32 __stdcall retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
+static u32 __stdcall release(Object *o) {
+    u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+    if (!refs) {
+        if (o->kind == SEQUENCE)
+            free_matches(o->item);
+        if (o->snapshot)
+            release(o->snapshot);
+        free(o);
+    }
+    return refs;
+}
+static u32 make(u32 kind, Object *snapshot, Match *item, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    Object *o = malloc(sizeof *o);
+    if (!o)
+        return NOMEM;
+    if (snapshot)
+        retain(snapshot);
+    *o = (Object){methods(kind), 1, kind, snapshot, item};
+    *out = o;
+    return 0;
+}
+static int same_guid(const void *p, u32 kind) {
+    const u8 *bytes = p, *expected = (const u8 *)&iid[kind];
+    for (unsigned j = 0; j < sizeof(Guid); j++)
+        if (bytes[j] != expected[j])
+            return 0;
+    return 1;
+}
+static int supports(u32 kind, const void *which) {
+    return same_guid(which, UNKNOWN) || same_guid(which, INSPECTABLE) || same_guid(which, kind);
+}
+static u32 __stdcall query(Object *o, const void *which, void **out) {
+    if (!out || !which)
+        return POINTER;
+    *out = NULL;
+    if (!supports(o->kind, which))
+        return NO_INTERFACE;
+    retain(o);
+    *out = o;
+    return 0;
+}
+static u32 __stdcall interfaces(Object *o, u32 *count, Guid **out) {
+    if (!count || !out)
+        return POINTER;
+    *count = 0;
+    *out = CoTaskMemAlloc(sizeof(Guid));
+    if (!*out)
+        return NOMEM;
+    **out = iid[o->kind];
+    *count = 1;
+    return 0;
+}
+static u32 __stdcall classname(Object *o, void **out) {
+    if (!out)
+        return POINTER;
+    const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
+                   : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
+                   : o->kind <= MANAGER  ? class_name
+                                         : L"";
+    u32 n = 0;
+    while (s[n])
+        n++;
+    return WindowsCreateString(s, n, out);
+}
+static u32 __stdcall trust(Object *o, u32 *out) {
+    (void)o;
+    if (!out)
+        return POINTER;
+    *out = 0;
+    return 0;
+}
+u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length != sizeof class_name / 2 - 1)
+        return UNREGISTERED;
+    for (u32 j = 0; j < length; j++)
+        if (name[j] != class_name[j])
+            return UNREGISTERED;
+    if (which && !supports(FACTORY, which))
+        return NO_INTERFACE;
+    return make(which ? FACTORY : MANAGER, NULL, NULL, out);
+}
+static u32 __stdcall activate(Object *factory, void **out) {
+    (void)factory;
+    return make(MANAGER, NULL, NULL, out);
+}
+static u32 find(void *user, void *filter, int full, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    u32 n;
+    WindowsGetStringRawBuffer(user, &n);
+    if (n)
+        return DENIED;
+    Search s = {0};
+    if (filter) {
+        const u16 *name = WindowsGetStringRawBuffer(filter, &n);
+        if (full) {
+            if (!matches(&s, name, n))
+                return BAD_ARG;
+            s.full = name;
+            s.split = n;
+        } else {
+            if (n > 64 || !(s.split = family_split(name)) || n != s.split + 14)
+                return BAD_ARG;
+            s.family = name;
+        }
+    }
+    int err = wxe_user_subkeys(repository, collect, &s);
+    if (err && err != 2) {
+        free_matches(s.head);
+        return 0x80070000u | (err & 0xffff);
+    }
+    if (full && !s.head)
+        return 0;
+    void *snapshot;
+    u32 hr = make(SEQUENCE, NULL, s.head, &snapshot);
+    if (hr) {
+        free_matches(s.head);
+        return hr;
+    }
+    if (!full) {
+        *out = snapshot;
+        return 0;
+    }
+    hr = make(PACKAGE, snapshot, s.head, out);
+    release(snapshot);
+    return hr;
+}
+static u32 __stdcall all(Object *o, void **out) {
+    (void)o;
+    return find(NULL, NULL, 0, out);
+}
+static u32 __stdcall by_user(Object *o, void *user, void **out) {
+    (void)o;
+    return find(user, NULL, 0, out);
+}
+static u32 __stdcall by_family(Object *o, void *family, void **out) {
+    (void)o;
+    return family ? find(NULL, family, 0, out) : BAD_ARG;
+}
+static u32 __stdcall by_user_family(Object *o, void *user, void *family, void **out) {
+    (void)o;
+    return family ? find(user, family, 0, out) : BAD_ARG;
+}
+static u32 __stdcall by_name(Object *o, void *name, void **out) {
+    (void)o;
+    return name ? find(NULL, name, 1, out) : BAD_ARG;
+}
+static u32 __stdcall by_user_name(Object *o, void *user, void *name, void **out) {
+    (void)o;
+    return name ? find(user, name, 1, out) : BAD_ARG;
+}
+static u32 __stdcall first(Object *o, void **out) { return make(ITERATOR, o, o->item, out); }
+static u32 __stdcall current(Object *o, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    return o->item ? make(PACKAGE, o->snapshot, o->item, out) : BOUNDS;
+}
+static u32 __stdcall has_current(Object *o, u8 *out) {
+    if (!out)
+        return POINTER;
+    *out = o->item != NULL;
+    return 0;
+}
+static u32 __stdcall advance(Object *o, u8 *out) {
+    if (!out)
+        return POINTER;
+    if (o->item)
+        o->item = o->item->next;
+    return has_current(o, out);
+}
+static u32 __stdcall many(Object *o, u32 cap, void **items, u32 *done) {
+    if (!done || (cap && !items))
+        return POINTER;
+    *done = 0;
+    while (o->item && *done < cap) {
+        u32 hr = current(o, &items[*done]);
+        if (hr)
+            return hr;
+        o->item = o->item->next;
+        (*done)++;
+    }
+    return 0;
+}
+static u32 __stdcall identity(Object *o, void **out) { return make(IDENTITY, o->snapshot, o->item, out); }
+static u32 __stdcall id_name(Object *o, void **out) {
+    return WindowsCreateString(o->item->name, o->item->split, out);
+}
+static u32 __stdcall id_full(Object *o, void **out) {
+    return WindowsCreateString(o->item->name, o->item->length - 1, out);
+}
+static u32 __stdcall id_publisher(Object *o, void **out) {
+    return WindowsCreateString(o->item->name + o->item->length - 14, 13, out);
+}
+static u32 __stdcall id_family(Object *o, void **out) {
+    Match *m = o->item;
+    u16 family[65];
+    __builtin_memcpy(family, m->name, 2 * m->split);
+    __builtin_memcpy(family + m->split, m->name + m->length - 15, 30);
+    return WindowsCreateString(family, m->split + 14, out);
+}
+static u32 __stdcall id_version(Object *o, u16 *out) {
+    if (!out)
+        return POINTER;
+    const u16 *s = o->item->name + o->item->split + 1;
+    for (u32 j = 0; j < 4; j++) {
+        u32 v = 0;
+        while (*s >= '0' && *s <= '9')
+            v = v * 10 + *s++ - '0';
+        out[j] = v;
+        s++;
+    }
+    return 0;
+}
+static const u16 *field(Match *m, u32 index) {
+    const u16 *p = m->name;
+    while (index)
+        if (*p++ == '_')
+            --index;
+    return p;
+}
+static u32 __stdcall id_arch(Object *o, u32 *out) {
+    if (!out)
+        return POINTER;
+    const u16 *p = field(o->item, 2);
+    u32 n = field(o->item, 3) - p - 1;
+    *out = n == 3 && equal_part(p, L"X86", 3)       ? 0
+           : n == 3 && equal_part(p, L"ARM", 3)     ? 5
+           : n == 3 && equal_part(p, L"X64", 3)     ? 9
+           : n == 7 && equal_part(p, L"NEUTRAL", 7) ? 11
+           : n == 5 && equal_part(p, L"ARM64", 5)   ? 12
+                                                    : 0xffff;
+    return 0;
+}
+static u32 __stdcall id_resource(Object *o, void **out) {
+    const u16 *p = field(o->item, 3);
+    return WindowsCreateString(p, field(o->item, 4) - p - 1, out);
+}
+// Keep the exact PE32 callee stack cleanup for unsupported methods.
+static u32 __stdcall unavailable(Object *o, void **out) {
+    (void)o;
+    if (out)
+        *out = NULL;
+    return NOT_IMPL;
+}
+static u32 __stdcall unknown_flag(Object *o, u8 *out) {
+    (void)o;
+    if (out)
+        *out = 0;
+    return NOT_IMPL;
+}
+static u32 __stdcall unsupported3(Object *o, void *a, void **out) {
+    (void)a;
+    return unavailable(o, out);
+}
+static u32 __stdcall unsupported4(Object *o, void *a, void *b, void **out) {
+    (void)b;
+    return unsupported3(o, a, out);
+}
+static u32 __stdcall unsupported5(Object *o, void *a, void *b, u32 c, void **out) {
+    (void)c;
+    return unsupported4(o, a, b, out);
+}
+static u32 __stdcall set_state(Object *o, void *name, u32 state) {
+    (void)o;
+    (void)name;
+    (void)state;
+    return NOT_IMPL;
+}
+static void *const *methods(u32 kind) {
+#define INSPECT query, retain, release, interfaces, classname, trust
+    static void *const factory[] = {INSPECT, activate};
+    static void *const manager[] = {INSPECT,        unsupported5, unsupported5, unsupported3, unsupported4,
+                                    unsupported5,   all,          by_user,      unsupported4, unsupported5,
+                                    unsupported3,   set_state,    by_name,      unsupported4, by_family,
+                                    by_user_family, by_user_name};
+    static void *const sequence[] = {INSPECT, first};
+    static void *const iterator[] = {INSPECT, current, has_current, advance, many};
+    static void *const package[] = {INSPECT, identity, unavailable, unknown_flag, unavailable};
+    static void *const id[] = {INSPECT,     id_name,      id_version, id_arch,  id_resource,
+                               unavailable, id_publisher, id_full,    id_family};
+    static void *const *const tables[] = {factory, manager, sequence, iterator, package, id};
+#undef INSPECT
+    return tables[kind];
+}

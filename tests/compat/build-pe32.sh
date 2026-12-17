@@ -149,6 +149,7 @@ EXPORTS
  RoInitialize@4
  RoUninitialize@0
  RoActivateInstance@8
+ RoGetActivationFactory@12
  WindowsCreateString@12
  WindowsCreateStringReference@16
  WindowsDeleteString@4

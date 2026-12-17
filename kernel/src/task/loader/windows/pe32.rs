@@ -156,6 +156,7 @@ fn link(
                 | "ws2_32.dll"
                 | "user32.dll"
         ) || dll.starts_with("api-ms-win-core-")
+            || dll.starts_with("api-ms-win-appmodel-runtime-")
             || dll.starts_with("api-ms-win-crt-");
         let lookup = if original != 0 { original } else { iat };
         let mut terminated = false;
