@@ -55,6 +55,7 @@ mod memory {
     pub const FRAME_SIZE: usize = 4096;
     pub mod physical {
         use super::super::*;
+        #[derive(Copy, Clone)]
         pub enum FrameAllocPolicy {
             Any,
         }

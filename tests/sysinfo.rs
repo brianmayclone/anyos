@@ -5,12 +5,14 @@
 extern crate alloc;
 extern crate self as anyos_std;
 use std::cell::{Cell, RefCell};
-use std::{format, string::String, vec::Vec};
+use std::{format, string::String, vec, vec::Vec};
 
 #[path = "../libs/stdlib/src/raw.rs"]
 mod abi;
 #[path = "../apps/installer/src/helpers.rs"]
 mod installer;
+#[path = "../apps/installer/src/target.rs"]
+mod target;
 #[path = "../bin/neofetch/src/main.rs"]
 mod neofetch;
 #[path = "../libs/stdlib/src/sys.rs"]
@@ -26,6 +28,7 @@ thread_local! {
     static OUTPUT: RefCell<String> = RefCell::default();
     static CPUS: Cell<u32> = const { Cell::new(4) };
     static HARDWARE: Cell<(u32, u32)> = const { Cell::new((0, 96)) };
+    static MOUNTS: Cell<Option<&'static [u8]>> = const { Cell::new(None) };
 }
 
 mod raw {
@@ -44,12 +47,23 @@ mod raw {
         u32::MAX
     }
 
-    pub fn syscall2(n: u32, _: u64, _: u64) -> u32 {
-        panic!("unexpected syscall {n}")
+    pub fn syscall2(n: u32, ptr: u64, size: u64) -> u32 {
+        assert_eq!(n, SYS_DISK_LIST);
+        assert_eq!(size, 256 * 64);
+        let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, size as usize) };
+        // A blank disk and two sibling partitions of a different disk.
+        for (row, id) in buf.chunks_exact_mut(64).zip([[0, 0, 255], [6, 3, 0], [7, 3, 1]]) {
+            row[..3].copy_from_slice(&id);
+            row[16..24].copy_from_slice(&8_388_608u64.to_le_bytes());
+        }
+        3
     }
 
-    pub fn syscall5(n: u32, _: u64, _: u64, _: u64, _: u64, _: u64) -> u32 {
-        panic!("unexpected syscall {n}")
+    pub fn syscall5(n: u32, device: u64, lba: u64, count: u64, ptr: u64, size: u64) -> u32 {
+        assert_eq!(n, SYS_DISK_READ);
+        assert_eq!((device, lba, count, size), (0, 0, 1, 512));
+        unsafe { (ptr as *mut u8).write_bytes(0, 512) };
+        1
     }
 
     pub fn syscall3(n: u32, cmd: u64, ptr: u64, size: u64) -> u32 {
@@ -164,8 +178,33 @@ fn installer_checks_the_complete_hardware_record() {
     }
 }
 
-// Dependencies of the CLI, installer helpers and std::thread, unused except for output/args.
+#[test]
+fn installer_excludes_mounted_disks_and_rejects_incomplete_mount_lists() {
+    // A pseudo-mount with dev_id=0 does not make the first disk busy.
+    // A single real mount excludes both partitions of its parent disk.
+    MOUNTS.set(Some(b"/dev\tdevfs\t0\n/\tcorefs\t6\n"));
+    let targets = installer::detect_disks();
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].device_id, 0);
+    assert_eq!(target::default_target(&targets), Some(0));
+    for incomplete in [None, Some(&[b'x'; 4096][..]), Some(&[0xff][..])] {
+        MOUNTS.set(incomplete);
+        assert!(installer::detect_disks().is_empty());
+    }
+}
+
+// Dependencies of the CLI, installer helpers and std::thread.
 mod fs {
+    pub fn list_mounts(buf: &mut [u8]) -> u32 {
+        let Some(mounts) = super::MOUNTS.get() else {
+            return u32::MAX;
+        };
+        let n = mounts.len().min(buf.len() - 1);
+        buf[..n].copy_from_slice(&mounts[..n]);
+        buf[n] = 0;
+        n as u32
+    }
+
     pub fn prepare_path(_: &str, _: &mut [u8]) {
         unreachable!()
     }
@@ -237,18 +276,5 @@ mod process {
         pub fn spawn_with_stack(_: fn(), _: usize, _: &str) -> Result<Self, ()> {
             unreachable!()
         }
-    }
-}
-mod state {
-    pub struct DiskEntry {
-        pub device_id: u8,
-        pub disk_id: u8,
-        pub partition_index: Option<u8>,
-        pub size_sectors: u64,
-        pub partition_count: u32,
-        pub label: String,
-        pub part_type_id: u8,
-        pub existing_os: Option<String>,
-        pub upgrade_candidate: bool,
     }
 }
