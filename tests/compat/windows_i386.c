@@ -927,6 +927,29 @@ CRT int _gmtime64_s(int *, const int64_t *);
 CRT double strtod(const char *, char **);
 CRT int rand_s(u32 *);
 int _fltused = 0;
+static int crt_math_test(void) {
+    typedef double (__vectorcall *Binary)(double, double);
+    typedef double (__vectorcall *Unary)(double);
+    u32 crt = GetModuleHandleA("ucrtbase.dll");
+    Binary power = GetProcAddress(crt, "_libm_sse2_pow_precise");
+    Unary ln = GetProcAddress(crt, "_libm_sse2_log_precise");
+    Unary lg = GetProcAddress(crt, "_libm_sse2_log10_precise");
+    Unary exponential = GetProcAddress(crt, "_libm_sse2_exp_precise");
+    u32 before, after;
+    if (!power || !ln || !lg || !exponential || _controlfp_s(&before, 0, 0))
+        return 0;
+    for (int i = 0; i < 16; ++i) {
+        double x = exponential(ln(3.0));
+        if (x < 2.99999999999999 || x > 3.00000000000001 || x != x || lg(1000) != 3 ||
+            power(9, 0.5) != 3 || power(-2, -3) != -0.125 || power(10, i) <= 0 ||
+            power(-2, 4) != 16 || power(0, 0) != 1)
+            return 0;
+    }
+    *_errno() = 0;
+    double invalid = power(-4, 0.5);
+    return invalid != invalid && *_errno() == 33 && !_controlfp_s(&after, 0, 0) && before == after;
+}
+
 static int crt_convert_test(void) {
     u32 random[5] = {0, 0, 0, 0, 123};
     if (rand_s(0) != 22 || *_errno() != 22)
@@ -1720,6 +1743,8 @@ int mainCRTStartup(void) {
         return 77;
     if (!crt_convert_test())
         return 190;
+    if (!crt_math_test())
+        return 191;
     if (!window_test())
         return 78;
     if (!status_test())

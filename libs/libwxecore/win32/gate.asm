@@ -85,3 +85,35 @@ extern %2
 %endmacro
 capture _RaiseException@16, _dispatch_raised
 capture _RtlUnwind@16, _dispatch_unwind
+
+; MSVC's scalar SSE2 calls pass doubles in XMM0 and XMM1, with the
+; result in XMM0. The regular i386 cdecl exports return through ST(0).
+%macro sse2_math 1
+extern _%1
+global __libm_sse2_%1_precise
+__libm_sse2_%1_precise:
+    pushad
+    sub esp, 128
+    movsd [esp], xmm0
+    movsd [esp+8], xmm1
+%assign i 1
+%rep 7
+    movdqu [esp+16*i], xmm%+i
+%assign i i+1
+%endrep
+    call _%1
+    fstp qword [esp]
+    movsd xmm0, [esp]
+%assign i 1
+%rep 7
+    movdqu xmm%+i, [esp+16*i]
+%assign i i+1
+%endrep
+    add esp, 128
+    popad
+    ret
+%endmacro
+sse2_math pow
+sse2_math exp
+sse2_math log
+sse2_math log10

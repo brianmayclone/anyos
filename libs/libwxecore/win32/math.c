@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+// PE32 CRT elementary functions. Keep the product y*log2(x) in extended
+// precision through range reduction. This avoids overflow in the product
+// and keeps results near powers of two accurate for large exponents.
+#include "runtime.h"
+extern int *_errno(void);
+
+typedef union { double x; uint64_t bits; } Real;
+#define SIGN (UINT64_C(1) << 63)
+#define INF UINT64_C(0x7ff0000000000000)
+
+static double range(double value) {
+    *_errno() = 34;
+    return value;
+}
+static double domain(void) {
+    *_errno() = 33;
+    return __builtin_nan("");
+}
+
+// Split the binary exponent into an integer scale and a fractional
+// argument to F2XM1 in [-1,1]. Preserve the caller's x87 control word.
+static double exponential(double x, double y, int natural) {
+    u16 saved;
+    double out;
+    __asm__ volatile("fnstcw %0" : "=m"(saved));
+    u16 extended = saved | 0x300;
+    __asm__ volatile("fldcw %1; fldl %2; testl %4,%4; jz 1f;"
+                     "fldl2e; fmulp; jmp 2f;"
+                     "1: fldl %3; fyl2x;"
+                     "2: fld %%st(0); frndint; fxch %%st(1); fsub %%st(1),%%st(0);"
+                     "f2xm1; fld1; faddp; fscale; fstp %%st(1); fstpl %0; fldcw %5"
+                     : "=m"(out)
+                     : "m"(extended), "m"(y), "m"(x), "r"(natural), "m"(saved)
+                     : "cc", "st", "st(1)", "st(2)");
+    if (out == 0 || out == __builtin_inf())
+        return range(out);
+    return out;
+}
+
+CRT double exp(double x) {
+    if (x != x || x == __builtin_inf())
+        return x;
+    if (x == -__builtin_inf())
+        return 0;
+    return exponential(0, x, 1);
+}
+
+CRT double pow(double x, double y) {
+    if (y == 0 || x == 1)
+        return 1;
+    if (x != x || y != y)
+        return x + y;
+    Real base = {.x = x}, exponent = {.x = y};
+    int negative = (base.bits & SIGN) != 0;
+    base.bits &= ~SIGN;
+    exponent.bits &= ~SIGN;
+    if (exponent.bits == INF) {
+        if (base.x == 1)
+            return 1;
+        return (base.x > 1) == (y > 0) ? __builtin_inf() : 0;
+    }
+    // A negative base needs an integral exponent. Its lowest integer bit
+    // also determines the sign of results for signed zeros and infinities.
+    int odd = 0;
+    if (negative) {
+        int e = (int)(exponent.bits >> 52) - 1023;
+        if (e <= 52) {
+            uint64_t bit = UINT64_C(1) << (52 - (e < 0 ? 0 : e));
+            if (e < 0 || (exponent.bits & (bit - 1))) {
+                if (base.bits && base.bits != INF)
+                    return domain();
+            } else {
+                odd = e == 0 || (exponent.bits & bit) != 0;
+            }
+        }
+    }
+    double v;
+    if (!base.bits)
+        v = y > 0 ? 0 : range(__builtin_inf());
+    else if (base.bits == INF)
+        v = y > 0 ? __builtin_inf() : 0;
+    else if (y == 1)
+        v = base.x;
+    else
+        v = exponential(base.x, y, 0);
+    return odd ? -v : v;
+}
+
+static double logarithm(double x, int decimal) {
+    if (x < 0)
+        return domain();
+    if (x == 0)
+        return range(-__builtin_inf());
+    double out;
+    if (decimal)
+        __asm__ volatile("fldlg2; fldl %1; fyl2x; fstpl %0" : "=m"(out) : "m"(x) : "st", "st(1)");
+    else
+        __asm__ volatile("fldln2; fldl %1; fyl2x; fstpl %0" : "=m"(out) : "m"(x) : "st", "st(1)");
+    return out;
+}
+CRT double log(double x) { return logarithm(x, 0); }
+CRT double log10(double x) { return logarithm(x, 1); }
