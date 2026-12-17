@@ -2207,10 +2207,13 @@ impl Desktop {
                 self.focus_window_no_render(id);
             }
         }
-        println!(
-            "compositor: create_window tid={} win={} size={}x{} flags={:#x} shm={}",
+        // Emit each window event in one write. Formatting directly to stdout
+        // allows concurrent kernel traces to split a field between writes.
+        let event = alloc::format!(
+            "compositor: create_window tid={} win={} size={}x{} flags={:#x} shm={}\n",
             app_tid, id, content_w, content_h, flags, shm_id
         );
+        anyos_std::fs::write(1, event.as_bytes());
 
         id
     }
@@ -2321,13 +2324,14 @@ impl Desktop {
 
         if was_hidden {
             self.open_layer(win_idx);
-            println!(
-                "compositor: first_present tid={} win={} size={}x{}",
+            let event = alloc::format!(
+                "compositor: first_present tid={} win={} size={}x{}\n",
                 self.windows[win_idx].owner_tid,
                 window_id,
                 self.windows[win_idx].content_width,
                 self.windows[win_idx].content_height
             );
+            anyos_std::fs::write(1, event.as_bytes());
         }
 
         if let Some(pixels) = self.compositor.layer_pixels(layer_id) {
