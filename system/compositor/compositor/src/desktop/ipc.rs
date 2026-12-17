@@ -49,6 +49,7 @@ impl Desktop {
                     EVENT_STATUS_ICON_CLICK => proto::EVT_STATUS_ICON_CLICK,
                     EVENT_MOUSE_MOVE => proto::EVT_MOUSE_MOVE,
                     EVENT_FOCUS_LOST => proto::EVT_FOCUS_LOST,
+                    EVENT_FOCUS_GAINED => proto::EVT_FOCUS_GAINED,
                     EVENT_FULLSCREEN_ENTER => proto::EVT_FULLSCREEN_ENTER,
                     EVENT_FULLSCREEN_EXIT => proto::EVT_FULLSCREEN_EXIT,
                     EVENT_DRAG_ENTER => proto::EVT_DRAG_ENTER,

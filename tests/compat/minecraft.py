@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 from linux_gui import boot, parser, stage
@@ -29,6 +30,7 @@ def prepare(opt, openal=False):
         ("linux_interfaces.c", "ifaces", []),
         ("linux_uevents.c", "uevents", ["-l:libudev.so.1"]),
         ("linux_fbmap.c", "fbmap", []),
+        ("linux_glfw_input.c", "controls", ["-lglfw", "-lm"]),
         ("java_graphics.c", "libgraphics.so", ["-fPIC", "-shared", "-lglfw", "-lGL"]),
     ]:
         subprocess.run(["cc", "-O2", HERE / source, *flags, "-o", opt / output], check=True)
@@ -36,6 +38,42 @@ def prepare(opt, openal=False):
     if openal:
         subprocess.run(["cc", "-O2", HERE / "linux_openal.c", "-lopenal", "-lm",
                         "-o", opt / "openal"], check=True)
+
+
+def verify_controls(args, disk):
+    """Exercise GLFW input on the standard 1024 x 768 desktop without a game."""
+    from qmp_mouse import pointer
+
+    controls = copy(args)
+    controls.host_gpu = None
+    controls.output = args.output / "controls"
+    controls.output.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as work:
+        qmp = str(Path(work) / "qmp")
+        with boot(controls, disk, qmp=qmp) as guest:
+            guest.enter("lxe gui --user /opt/controls")
+            guest.wait(b"GLFW_CONTROLS_READY", 30)
+            with pointer(guest, qmp) as mouse:
+                # Move past both edges of the centered window and back.
+                mouse((510, 385), (530, 398), (470, 370), (555, 420),
+                      (782, 585), (890, 678), (536, 390))
+                guest.key("w")
+                mouse("left-down", "left-up", "right-down", "right-up")
+                # Open Run while W is still held. GLFW must release it on blur.
+                guest.send("sendkey w-alt-r 270")
+                guest.wait(b"GLFW_FOCUS_OUT", 10)
+                time.sleep(1)
+                guest.key("esc")
+                time.sleep(.5)
+                # Click below Run's bounds if its close animation is pending.
+                mouse((515, 480), "left-down", "left-up")
+                guest.wait(b"GLFW_FOCUS_IN", 10)
+                mouse((530, 394), (470, 373), (566, 398))
+                guest.key("w")
+            result = guest.wait(guest.done, 25)
+            check(b"LXE_GLFW_CONTROLS_OK" in result,
+                  "GLFW input, cursor capture or focus recovery failed")
+    print("PASS GLFW movement, buttons, disabled cursor, held-key release and refocus")
 
 
 def verify_openal(args, disk):
@@ -150,6 +188,8 @@ def main():
                      help="attach and detach a USB mouse during the libudev test")
     cli.add_argument("--openal", action="store_true",
                      help="verify OpenAL Soft in a separate offline audio test")
+    cli.add_argument("--controls", action="store_true",
+                     help="verify GLFW controls in a separate offline guest")
     cli.add_argument("--interactive", action="store_true",
                      help="open a private GTK desktop snapshot for a manual play test")
     cli.add_argument("--software", action="store_true",
@@ -160,7 +200,7 @@ def main():
     if args.interactive:
         if not (args.image or args.launcher_deb):
             cli.error("--interactive requires an installed --image or --launcher-deb")
-        if args.openal or args.usb_hotplug or args.host_gpu:
+        if args.openal or args.controls or args.usb_hotplug or args.host_gpu:
             cli.error("Use --interactive separately from the automated checks")
     elif args.software:
         cli.error("--software applies to the interactive desktop")
@@ -198,6 +238,8 @@ def main():
         return interactive(args, disk)
     if args.openal:
         verify_openal(args, disk)
+    if args.controls:
+        verify_controls(args, disk)
     with boot(args, disk, online=bool(args.launcher_deb)) as guest:
         if args.usb_hotplug:
             verify_hotplug(guest)

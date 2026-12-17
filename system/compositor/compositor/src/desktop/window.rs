@@ -361,6 +361,7 @@ pub const EVENT_DRAG_FEEDBACK: u32 = 18;
 pub const EVENT_DRAG_END: u32 = 19;
 pub const EVENT_WINDOW_MOVED: u32 = 20;
 pub const EVENT_TITLE_ACTION: u32 = 21;
+pub const EVENT_FOCUS_GAINED: u32 = 22;
 
 // ── Hit Test ───────────────────────────────────────────────────────────────
 
@@ -1012,6 +1013,17 @@ impl Desktop {
         }
     }
 
+    fn mark_window_focused(&mut self, idx: usize) {
+        let id = self.windows[idx].id;
+        self.windows[idx].focused = true;
+        if self.focused_window != Some(id) {
+            self.focused_window = Some(id);
+            // The shell notification goes to a different channel. Preserve
+            // ordering with key and pointer events on this window's queue.
+            self.push_event(id, [EVENT_FOCUS_GAINED, 0, 0, 0, 0]);
+        }
+    }
+
     /// Focus a window (bring to front and set focused style).
     /// If the target window has a modal child, redirect focus to the modal instead.
     pub fn focus_window(&mut self, id: u32) {
@@ -1050,8 +1062,7 @@ impl Desktop {
         }
 
         if let Some(idx) = self.windows.iter().position(|w| w.id == target_id) {
-            self.windows[idx].focused = true;
-            self.focused_window = Some(target_id);
+            self.mark_window_focused(idx);
             let owner_tid = self.windows[idx].owner_tid;
             let layer_id = self.windows[idx].layer_id;
             self.compositor.set_focused_layer(Some(layer_id));
@@ -1104,8 +1115,7 @@ impl Desktop {
         }
 
         if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
-            self.windows[idx].focused = true;
-            self.focused_window = Some(id);
+            self.mark_window_focused(idx);
             let owner_tid = self.windows[idx].owner_tid;
             let layer_id = self.windows[idx].layer_id;
             self.compositor.set_focused_layer(Some(layer_id));

@@ -341,6 +341,9 @@ pub const EVT_FRAME_ACK: u32 = 0x300B;
 /// Sent when a window loses focus (another window was clicked or desktop background).
 pub const EVT_FOCUS_LOST: u32 = 0x300C;
 
+/// Focus gained: [EVT, window_id, 0, 0, 0]. Only sent on a focus transition.
+pub const EVT_FOCUS_GAINED: u32 = 0x3013;
+
 /// Fullscreen entered (via hotkey): [EVT, window_id, (width << 16) | height, stride, fb_ptr_or_0]
 /// Sent when the compositor activates fullscreen via Alt+Enter (user-initiated).
 /// Same payload as RESP_FULLSCREEN_ENTERED.

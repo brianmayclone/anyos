@@ -926,6 +926,33 @@ fn xft_and_gdk_follow_the_same_fractional_resolution() {
 }
 
 #[test]
+fn transparent_cursor_copies_one_bit_mask_and_dies_at_free_cursor() {
+    let mut tree = Drawables::default();
+    let mut state = State::default();
+    let mut pix = req(53, 1, 16);
+    put32(&mut pix, 4, 6);
+    put32(&mut pix, 8, 1);
+    put16(&mut pix, 12, 9);
+    put16(&mut pix, 14, 2);
+    tree.create(&pix).unwrap();
+    let mask = tree.get_mut(6).unwrap();
+    mask.pixels.fill(0xff000000);
+    state.create_cursor(42, Some(mask)).unwrap();
+    mask.pixels[17] |= 1;
+    state.create_cursor(43, Some(mask)).unwrap();
+    state.create_cursor(44, None).unwrap();
+    tree.remove(6);
+    assert!(state.cursor_hidden(42));
+    assert!(!state.cursor_hidden(43));
+    assert!(!state.cursor_hidden(44));
+    assert!(!state.cursor_hidden(0));
+    let mut free = req(95, 0, 8);
+    put32(&mut free, 4, 42);
+    state.handle(1, &free).unwrap();
+    assert!(!state.cursor_hidden(42));
+}
+
+#[test]
 fn monochrome_mask_roundtrips_with_row_padding_and_plane_mask() {
     let mut tree = Drawables::default();
     let mut pix = req(53, 1, 16);

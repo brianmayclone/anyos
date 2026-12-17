@@ -169,6 +169,15 @@ struct View {
     window: ui::Window,
     canvas: ui::Canvas,
     inputs: Events,
+    locked: Rc<Cell<bool>>,
+}
+
+impl View {
+    fn set_pointer_lock(&self, locked: bool) {
+        if self.locked.replace(locked) != locked {
+            self.window.set_cursor_visible(!locked);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -305,9 +314,26 @@ impl Display {
         // anyUI sends a wheel callback immediately followed by a legacy
         // mouse-down at the scroll position. Convert the pair only once.
         // Release callbacks have a cleared button mask, so retain the press.
+        let locked = Rc::new(Cell::new(false));
+        let captured = locked.clone();
         let wheel = Rc::new(Cell::new(0));
         let scroll = wheel.clone();
-        canvas.on_wheel(move |delta| scroll.set(delta));
+        let events = inputs.clone();
+        let scroll_events = |queue: &mut Vec<_>, delta: i32, x, y| {
+            let button = if delta > 0 { 4 } else { 5 };
+            for _ in 0..delta.unsigned_abs().min(32) {
+                queue.push((4, button, x, y, 0));
+                queue.push((5, button, x, y, 0));
+            }
+        };
+        canvas.on_wheel(move |delta| {
+            if captured.get() {
+                // Captured wheels have no following mouse-down callback.
+                scroll_events(&mut events.borrow_mut(), delta, 0, 0);
+            } else {
+                scroll.set(delta);
+            }
+        });
         let pressed = Rc::new(Cell::new(0));
         let down = pressed.clone();
         let events = inputs.clone();
@@ -315,11 +341,7 @@ impl Display {
             let mut queue = events.borrow_mut();
             let delta = wheel.replace(0);
             if delta != 0 {
-                let button = if delta > 0 { 4 } else { 5 };
-                for _ in 0..delta.unsigned_abs().min(32) {
-                    queue.push((4, button, x, y, 0));
-                    queue.push((5, button, x, y, 0));
-                }
+                scroll_events(&mut queue, delta, x, y);
             } else {
                 let button = match buttons {
                     4 => 2,
@@ -331,8 +353,16 @@ impl Display {
             }
         });
         let events = inputs.clone();
-        canvas.on_mouse_up(move |x, y, _| {
-            let button = pressed.replace(0);
+        let up = pressed.clone();
+        let captured = locked.clone();
+        canvas.on_mouse_up(move |x, y, buttons| {
+            let previous = up.replace(0);
+            let button = match (captured.get(), buttons) {
+                (true, 1) => 1,
+                (true, 4) => 2,
+                (true, 2) => 3,
+                _ => previous,
+            };
             if button != 0 {
                 events.borrow_mut().push((5, button, x, y, 0));
             }
@@ -341,12 +371,17 @@ impl Display {
         let events = inputs.clone();
         canvas.on_mouse_move(move |x, y| events.borrow_mut().push((6, 0, x, y, 0)));
         let events = inputs.clone();
+        canvas.on_mouse_delta(move |dx, dy| events.borrow_mut().push((6, 0, dx, dy, 0)));
+        let events = inputs.clone();
         win.on_close_request(move |_| events.borrow_mut().push((0, 0, 0, 0, 0)));
         let events = inputs.clone();
         if !surface.override_redirect {
             win.on_focus(move |_| events.borrow_mut().push((1, 0, 0, 0, 0)));
             let events = inputs.clone();
-            win.on_blur(move |_| events.borrow_mut().push((1, 1, 0, 0, 0)));
+            win.on_blur(move |_| {
+                pressed.set(0);
+                events.borrow_mut().push((1, 1, 0, 0, 0));
+            });
         }
         self.views.insert(
             xid,
@@ -354,6 +389,7 @@ impl Display {
                 window: win,
                 canvas,
                 inputs,
+                locked,
             },
         );
         if !surface.override_redirect {
@@ -408,7 +444,26 @@ impl Display {
                     if detail == 0 {
                         Self::set_focus(&self.tree, &mut self.focus, fd, top, 1)?;
                     } else {
-                        self.state.clear_keys();
+                        view.set_pointer_lock(false);
+                        // Desktop focus may move to another process without
+                        // any X11 request. Notify the focused client so GLFW
+                        // releases pressed keys and suspends disabled-cursor
+                        // mode. Ignore late blur events from another view.
+                        let belongs = |xid| {
+                            xid == top || self.tree.get(xid).is_ok_and(|s| s.parent == top)
+                        };
+                        if self.focus.is_some_and(|(xid, _)| belongs(xid)) {
+                            self.state.clear_keys();
+                            self.pointer.2 = 0;
+                            if self.pointer_grab.is_some_and(|(xid, _, _)| belongs(xid)) {
+                                self.pointer_grab = None;
+                                self.pointer_offset = (0, 0);
+                            }
+                            if self.keyboard_grab.is_some_and(|(xid, _)| belongs(xid)) {
+                                self.keyboard_grab = None;
+                            }
+                            Self::set_focus(&self.tree, &mut self.focus, fd, ROOT, 0)?;
+                        }
                     }
                     continue;
                 }
@@ -429,7 +484,14 @@ impl Display {
                     }
                     continue;
                 }
-                let (x, y) = if kind < 4 {
+                let (x, y) = if kind == 6 && view.locked.get() {
+                    // Locked motion already arrives in physical pixels.
+                    // Recenter warps change only the private X11 position.
+                    (
+                        (self.pointer.0 - main.x).saturating_add(x).clamp(-32768, 32767),
+                        (self.pointer.1 - main.y).saturating_add(y).clamp(-32768, 32767),
+                    )
+                } else if kind < 4 || view.locked.get() {
                     (self.pointer.0 - main.x, self.pointer.1 - main.y)
                 } else {
                     (
@@ -541,6 +603,7 @@ impl Display {
 
     fn close_view(&mut self, xid: u32) {
         if let Some(view) = self.views.remove(&xid) {
+            view.set_pointer_lock(false);
             view.window.destroy();
             if let Some(&next) = self.views.keys().next_back() {
                 self.tree.select_top(next);
@@ -550,12 +613,20 @@ impl Display {
 
     fn release_grabs(&mut self, xid: u32) {
         if xid == self.tree.top || self.pointer_grab.is_some_and(|g| g.0 == xid) {
-            self.pointer_grab = None;
-            self.pointer_offset = (0, 0);
+            self.release_pointer();
         }
         if xid == self.tree.top || self.keyboard_grab.is_some_and(|g| g.0 == xid) {
             self.keyboard_grab = None;
         }
+    }
+
+    fn release_pointer(&mut self) {
+        if let Some((xid, _, _)) = self.pointer_grab.take() {
+            if let Some(view) = self.views.get(&xid) {
+                view.set_pointer_lock(false);
+            }
+        }
+        self.pointer_offset = (0, 0);
     }
 
     fn expose(&self, fd: u32, xid: u32) -> Result<()> {
@@ -961,7 +1032,10 @@ impl Display {
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), 3, 78, id(b, 8)),
                 )?;
             }
-            16..=21 | 44..=46 | 78..=84 | 88 | 91 | 93..=95 | 97 | 101 | 119 => {
+            93 if b.len() == 32 => {
+                self.state.create_cursor(id(b, 4), self.tree.get(id(b, 12)).ok())?;
+            }
+            16..=21 | 44..=46 | 78..=84 | 88 | 91 | 94..=95 | 97 | 101 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                 } else if b[0] == 79 && id(b, 4) != protocol::DEFAULT_COLORMAP {
@@ -1039,16 +1113,21 @@ impl Display {
                 if target != ROOT && protocol::map_state(&self.tree, target) != 2 {
                     reply[1] = 3; // GrabNotViewable
                 } else if b[0] == 26 {
+                    // Lock only a confined, explicitly invisible pointer.
+                    // Ordinary menus and drag grabs keep the desktop cursor.
+                    self.release_pointer();
+                    if id(b, 12) == target && self.state.cursor_hidden(id(b, 16)) {
+                        if let Some(view) = self.views.get(&target) {
+                            view.set_pointer_lock(true);
+                        }
+                    }
                     self.pointer_grab = Some((target, word(b, 8), b[1] != 0));
                 } else {
                     self.keyboard_grab = Some((target, b[1] != 0));
                 }
                 send(fd, &reply)?;
             }
-            27 if b.len() == 8 => {
-                self.pointer_grab = None;
-                self.pointer_offset = (0, 0);
-            }
+            27 if b.len() == 8 => self.release_pointer(),
             30 if b.len() == 16 => {
                 if let Some((_, mask, _)) = &mut self.pointer_grab {
                     *mask = word(b, 12);
@@ -1087,7 +1166,9 @@ impl Display {
                     Ok(Some(pos)) if pos == (old_x, old_y) => return Ok(()),
                     Ok(Some(pos)) => pos,
                 };
-                if self.pointer_grab.is_some() {
+                if self.pointer_grab.is_some_and(|(xid, _, _)| {
+                    !self.views.get(&xid).is_some_and(|view| view.locked.get())
+                }) {
                     self.pointer_offset.0 += x - old_x;
                     self.pointer_offset.1 += y - old_y;
                 }

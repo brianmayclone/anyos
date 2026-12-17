@@ -538,7 +538,8 @@ pub(super) fn screen_mm(pixels: u32, dpi: u32) -> u32 {
 pub(super) struct State {
     atoms: Rc<RefCell<Vec<Vec<u8>>>>,
     cursor_fonts: BTreeSet<u32>,
-    glyph_cursors: BTreeSet<u32>,
+    // CreateCursor copies its mask. Clients may free the pixmap at once.
+    cursor_hidden: BTreeMap<u32, bool>,
     colormaps: BTreeSet<u32>,
     installed: Option<u32>,
     keys: [u8; 32],
@@ -565,6 +566,26 @@ impl State {
 
     pub(super) fn clear_keys(&mut self) {
         self.keys.fill(0);
+    }
+
+    pub(super) fn create_cursor(
+        &mut self,
+        xid: u32,
+        mask: Option<&super::drawable::Surface>,
+    ) -> Result<()> {
+        if self.cursor_hidden.len() >= 1024 {
+            return Err("too many cursors");
+        }
+        // A missing mask means every pixel is opaque.
+        let hidden = mask.is_some_and(|s| {
+            s.parent == 0 && s.depth == 1 && s.pixels.iter().all(|pixel| pixel & 1 == 0)
+        });
+        self.cursor_hidden.insert(xid, hidden);
+        Ok(())
+    }
+
+    pub(super) fn cursor_hidden(&self, xid: u32) -> bool {
+        xid != 0 && self.cursor_hidden.get(&xid) == Some(&true)
     }
 
     pub(super) fn installed_colormap(&self) -> u32 {
@@ -865,21 +886,14 @@ impl State {
                 Ok(None)
             }
             46 if b.len() == 8 && self.cursor_fonts.remove(&id(b, 4)) => Ok(None),
-            93 if b.len() == 32 && self.glyph_cursors.len() < 1024 => {
-                self.glyph_cursors.insert(id(b, 4));
-                Ok(None)
-            }
             94 if b.len() == 32
                 && self.cursor_fonts.contains(&id(b, 8))
                 && (id(b, 12) == 0 || self.cursor_fonts.contains(&id(b, 12))) =>
             {
-                if self.glyph_cursors.len() >= 1024 {
-                    return Err("too many glyph cursors");
-                }
-                self.glyph_cursors.insert(id(b, 4));
+                self.create_cursor(id(b, 4), None)?;
                 Ok(None)
             }
-            95 if b.len() == 8 && self.glyph_cursors.remove(&id(b, 4)) => Ok(None),
+            95 if b.len() == 8 && self.cursor_hidden.remove(&id(b, 4)).is_some() => Ok(None),
             // All colormaps on our TrueColor visual share immutable RGB
             // ramps. Track their XIDs and the single installed map separately.
             78 if b.len() == 16 && (b[1] != 0 || id(b, 12) != super::VISUAL) => {

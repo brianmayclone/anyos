@@ -153,6 +153,7 @@ pub const POINTER_LOCKED: u32 = 1 << 31;
 
 pub const EVT_FRAME_ACK: u32 = 0x300B;
 pub const EVT_FOCUS_LOST: u32 = 0x300C;
+pub const EVT_FOCUS_GAINED: u32 = 0x3013;
 pub const EVT_STATUS_ICON_CLICK: u32 = 0x3009;
 pub const EVT_MENU_ITEM: u32 = 0x3008;
 pub const EVT_FULLSCREEN_ENTER: u32 = 0x300D;

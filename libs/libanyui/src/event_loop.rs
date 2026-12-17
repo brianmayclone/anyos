@@ -549,6 +549,12 @@ pub fn run_once() -> u32 {
             }
 
             match ev[0] {
+                compositor::EVT_FOCUS_GAINED => {
+                    fire_event_callback(&st.controls, win_id, control::EVENT_FOCUS, &mut pending_cbs);
+                }
+                compositor::EVT_FOCUS_LOST => {
+                    fire_event_callback(&st.controls, win_id, control::EVENT_BLUR, &mut pending_cbs);
+                }
                 compositor::EVT_WINDOW_CLOSE => {
                     // A client handling close requests may need its complete
                     // control tree while asking whether to save changes.
