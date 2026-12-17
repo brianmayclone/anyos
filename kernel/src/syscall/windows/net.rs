@@ -18,7 +18,7 @@ pub(super) fn start_http(input: u32, output: u32) -> u64 {
     let Some(files) = crate::task::scheduler::InheritedFiles::pipe_pair(input, output) else {
         return 0;
     };
-    crate::task::loader::load_with_files("/System/bin/wxe", "wxe", "--http-pipe", files)
+    crate::task::loader::load_with_files("/System/bin/wxe", "wxe", "wxe --http-pipe", files)
         .unwrap_or(0) as u64
 }
 
