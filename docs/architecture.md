@@ -250,6 +250,16 @@ The ARM64 port boots to kernel_main with working MMU, GICv3 interrupts, Generic 
 - Per-CPU idle threads, one scheduler lock with `try_lock()` contention handling
 - POSIX process model: `fork`, `exec`, `waitpid`, `pipe`, `dup2`, `signals`
 
+Each CPU's run queue counts ready entries in 1,024 buckets indexed by the
+low ten bits of the thread ID. A zero count lets a wakeup skip searching
+the queues for a duplicate. A nonzero count still requires an exact ID
+match, so collisions cannot remove a different thread. Reprioritization,
+dequeue and subtree exit all update the counts under the scheduler lock.
+The table costs 4 KiB per configured CPU slot. The
+[run queue tests](../tests/run_queue.rs) check FIFO ordering against a
+reference model and include an optional timing test with dense, scattered
+and deliberately colliding IDs.
+
 Native and Linux syscall returns skip the scheduler lock when the calling
 thread's signal queue is known to be empty. This cache stores full thread
 IDs. A collision falls back to a locked lookup. Signal senders must call
