@@ -13,6 +13,8 @@ IMPORT int WinHttpQueryDataAvailable(uintptr_t, unsigned *);
 IMPORT int WinHttpReadData(uintptr_t, void *, unsigned, unsigned *);
 IMPORT int WinHttpCloseHandle(uintptr_t);
 
+#include "windows_wininet.h"
+
 static unsigned test_winhttp(void) {
     uintptr_t session = WinHttpOpen(L"Win64 test", 1, NULL, NULL, 0);
     uintptr_t connection = WinHttpConnect(session, L"127.0.0.1", 80, 0);
@@ -46,5 +48,5 @@ static unsigned test_winhttp(void) {
     if (total != length || !WinHttpCloseHandle(req) || WinHttpCloseHandle(req) ||
         !WinHttpCloseHandle(connection) || !WinHttpCloseHandle(session))
         return 232;
-    return 0;
+    return wininet_test();
 }

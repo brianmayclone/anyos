@@ -43,9 +43,14 @@ does not establish that the XML was processed. A failed dynamic lookup
 can be optional, and the cause of the abort in setup is still unknown.
 The [URLMON subset](https://github.com/brianmayclone/anyos/issues/82)
 classifies HTTP and HTTPS as Internet or restricted, never locally trusted.
-It refuses unsupported policy actions. The PE32 WinINet test opens a
-direct local connection and verifies the actual HTTP status, headers
-and response body. It does not test the Office CDN or proxy login.
+It refuses unsupported policy actions. The PE32 and PE32+ WinINet tests
+open a direct local connection and verify the actual HTTP status, headers
+and response body. The [status callback tests #135](https://github.com/brianmayclone/anyos/issues/135)
+check inheritance, replacement, cancellation during handle creation and
+full-width request contexts. Synchronous notifications cover handle
+creation and closing, starting a send, waiting for a response and
+receiving headers. DNS events, exact wire-byte send counts, asynchronous
+completion, Office CDN access and proxy login remain unverified.
 
 The three x64 probes launched each component from the same cabinet
 individually. They do not verify deployment, service installation,

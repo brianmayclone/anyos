@@ -109,7 +109,7 @@ enum { SESSION = 1, CONNECTION, REQUEST, SLOTS = 128, MAX_HEADERS = 65536 };
 typedef struct {
     Handle id, parent, rx;
     u32 kind, flags, access, timeouts[4], mask, disabled, secure_protocols;
-    Notify notify;
+    Notify notify, internet_notify;
     uintptr_t context;
     unsigned short port;
     int busy, closed, sent, received, eof;
@@ -123,11 +123,31 @@ static void enter(void) {
         Sleep(0);
 }
 static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
+// WinINet statuses are numbers, independent of the WinHTTP callback mask.
+// The request stays busy while calling out, so a close defers destruction
+// until finish(). Do not hold the table lock across application code.
+enum { INET_SENDING = 30, INET_RECEIVING = 40, INET_RECEIVED = 41,
+       INET_CREATED = 60, INET_CLOSING = 70 };
+static int progress(Http *p, u32 status, void *data, u32 bytes) {
+    if (!p->internet_notify || !p->context)
+        return 1;
+    u32 saved = GetLastError();
+    p->internet_notify(status == INET_CREATED ? p->parent : p->id, p->context, status, data, bytes);
+    SetLastError(saved);
+    enter();
+    int alive = !p->closed;
+    leave();
+    return alive;
+}
 static void dispose(Http *p) {
     if (p->rx)
         CloseHandle(p->rx);
     if (p->notify && (p->mask & 0x800))
         p->notify(p->id, p->context, 0x800, NULL, 0);
+    if (p->id && p->internet_notify && p->context) {
+        Handle id = p->id;
+        progress(p, INET_CLOSING, &id, sizeof id);
+    }
     free(p->agent);
     free(p->host);
     free(p->method);
@@ -232,6 +252,7 @@ static Http *create(u32 kind, Http *parent) {
         p->access = parent->access;
         p->flags = parent->flags;
         p->notify = parent->notify;
+        p->internet_notify = parent->internet_notify;
         p->mask = parent->mask;
         p->context = parent->context;
         p->disabled = parent->disabled;
@@ -581,6 +602,8 @@ int WIN(WinHttpSendRequest, 28) WinHttpSendRequest(Handle h, const u16 *headers,
     int e = headers && n ? add(p, headers, n) : 0;
     if (ctx)
         p->context = ctx;
+    if (!e && !progress(p, INET_SENDING, NULL, 0))
+        e = 12017; // ERROR_INTERNET_OPERATION_CANCELLED
     if (!e)
         e = start(p, body, size);
     if (e)
@@ -595,6 +618,8 @@ int WIN(WinHttpReceiveResponse, 8) WinHttpReceiveResponse(Handle h, void *reserv
         return 0;
     if (!p->sent || p->received || !p->rx)
         return finish(p, 12019);
+    if (!progress(p, INET_RECEIVING, NULL, 0))
+        return finish(p, 12017);
     u32 error = 0, n = 0;
     if (!read_all(p->rx, &error, 4) || error)
         return finish(p, error ? error : 12030);
@@ -610,6 +635,8 @@ int WIN(WinHttpReceiveResponse, 8) WinHttpReceiveResponse(Handle h, void *reserv
     raw[n] = 0;
     p->response = raw;
     p->received = 1;
+    if (!progress(p, INET_RECEIVED, &n, sizeof n))
+        return finish(p, 12017);
     return complete(p, 0x20000, NULL, 0);
 }
 static u32 available(Http *p) {
@@ -856,13 +883,33 @@ Handle WIN(InternetOpenW, 20)
     return WinHttpOpen(agent, access, proxy, bypass, 0);
 }
 int WIN(InternetCloseHandle, 4) InternetCloseHandle(Handle h) { return WinHttpCloseHandle(h); }
-static Handle set_context(Handle h, uintptr_t context) {
-    if (h && context && !WinHttpSetOption(h, 45, &context, sizeof context)) {
-        u32 err = GetLastError();
-        WinHttpCloseHandle(h);
-        return fail(err);
+WIN(InternetSetStatusCallbackW, 8)
+Notify InternetSetStatusCallbackW(Handle h, Notify proc) {
+    if (proc == (Notify)UINTPTR_MAX) {
+        fail(87);
+        return (Notify)UINTPTR_MAX;
     }
-    return h;
+    Http *p = get(h, 0);
+    if (!p)
+        return (Notify)UINTPTR_MAX;
+    Notify old = p->internet_notify;
+    p->internet_notify = proc;
+    finish(p, 0);
+    return old;
+}
+WIN(InternetSetStatusCallbackA, 8)
+Notify InternetSetStatusCallbackA(Handle h, Notify proc) {
+    // All supported progress notifications carry binary data or no data.
+    return InternetSetStatusCallbackW(h, proc);
+}
+static Handle set_context(Handle h, uintptr_t context) {
+    Http *p = get(h, 0);
+    if (!p)
+        return 0;
+    p->context = context;
+    Handle id = h;
+    int alive = progress(p, INET_CREATED, &id, sizeof id);
+    return finish(p, alive ? 0 : 12017) ? h : 0;
 }
 // The shared worker accepts ASCII wire values, including IDNA A-labels.
 static u16 *widen_ascii(const char *data, u32 *n, u32 limit) {

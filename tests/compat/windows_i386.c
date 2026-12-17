@@ -1052,51 +1052,7 @@ API int WinHttpQueryHeaders(u32, u32, const uint16_t *, void *, u32 *, u32 *);
 API int WinHttpQueryDataAvailable(u32, u32 *);
 API int WinHttpReadData(u32, void *, u32, u32 *);
 API int WinHttpCloseHandle(u32);
-API u32 InternetOpenW(const uint16_t *, u32, void *, void *, u32);
-API u32 InternetConnectA(u32, const char *, uint16_t, const char *, const char *, u32, u32, u32);
-API u32 HttpOpenRequestA(u32, const char *, const char *, const char *, const char *, const char *const *,
-                         u32, u32);
-API int HttpAddRequestHeadersA(u32, const char *, u32, u32);
-API int HttpSendRequestW(u32, const uint16_t *, u32, const void *, u32);
-API int HttpQueryInfoA(u32, u32, void *, u32 *, u32 *);
-API int InternetReadFile(u32, void *, u32, u32 *);
-API int InternetCloseHandle(u32);
-API int InternetQueryOptionW(u32, u32, void *, u32 *);
-static int wininet_test(void) {
-    u32 opts[6] = {1, 0, 0, 2, 7, 0};
-    u32 list[] = {20, 0, 2, 0, (u32)opts};
-    u32 n = 20;
-    if (!InternetQueryOptionW(0, 75, list, &n) || opts[1] != 1 || opts[4] != 0 ||
-        InternetOpenW(L"test", 3, 0, 0, 0) || GetLastError() != 50)
-        return 81;
-    u32 h = InternetOpenW(L"WXE test", 1, 0, 0, 0);
-    u32 c = InternetConnectA(h, "127.0.0.1", 80, 0, 0, 3, 0, 25);
-    const char *accept[] = {"text/html", 0};
-    u32 r = HttpOpenRequestA(c, "GET", "/wxe-test-absent.html", 0, 0, accept, 0x84000000, 26);
-    u32 v = 0;
-    n = 4;
-    if (!h || !c || !r || !InternetQueryOptionW(r, 9, &v, &n) || v != 13 ||
-        !InternetQueryOptionW(r, 45, &v, &n) || v != 26 ||
-        !HttpAddRequestHeadersA(r, "X-Client: WXE", ~0u, 0x20000000) || !HttpSendRequestW(r, 0, 0, 0, 0))
-        return 82;
-    if (!HttpQueryInfoA(r, 0x20000013, &v, &n, 0) || v != 404)
-        return 83;
-    char data[256];
-    n = 0;
-    if (HttpQueryInfoA(r, 1, 0, &n, 0) || GetLastError() != 122 || n < 5 || n > sizeof(data) ||
-        !HttpQueryInfoA(r, 1, data, &n, 0) || data[0] != 't' || data[n])
-        return 84;
-    u32 total = 0;
-    do {
-        if (!InternetReadFile(r, data, sizeof data, &n) || (!total && (!n || data[0] != '<')))
-            return 85;
-        total += n;
-    } while (n && total <= 4096);
-    if (!total || total > 4096 || !InternetCloseHandle(r) || !InternetCloseHandle(c) ||
-        !InternetCloseHandle(h) || InternetCloseHandle(h))
-        return 86;
-    return 0;
-}
+#include "windows_wininet.h"
 static int http_test(void) {
     u32 session = WinHttpOpen(L"WXE probe", 1, 0, 0, 0);
     if (!session || !WinHttpSetTimeouts(session, 1000, 3000, 5000, 8000))
