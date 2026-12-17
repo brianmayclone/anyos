@@ -364,55 +364,33 @@ fn sort_matches_for_phase(
     });
 }
 
-fn ensure_pseudo_style<'a>(
-    slot: &'a mut Option<ComputedStyle>,
-    base: &ComputedStyle,
-) -> &'a mut ComputedStyle {
-    if slot.is_none() {
-        let mut ps = base.clone();
-        ps.content = None;
-        ps.content_url = None;
-        ps.background_color = 0;
-        ps.border_width = 0;
-        ps.padding_top = 0;
-        ps.padding_right = 0;
-        ps.padding_bottom = 0;
-        ps.padding_left = 0;
-        ps.margin_top = 0;
-        ps.margin_right = 0;
-        ps.margin_bottom = 0;
-        ps.margin_left = 0;
-        ps.width = None;
-        ps.height = None;
-        ps.display = Display::Inline;
-        *slot = Some(ps);
-    }
-    slot.as_mut().unwrap()
-}
-
 fn resolve_pseudo_matches(
     base: &ComputedStyle,
     matches: &mut Vec<RuleMatch>,
     all_rules: &[(&Rule, usize)],
     layer_count: usize,
+    root_fs: i32,
 ) -> Option<alloc::sync::Arc<ComputedStyle>> {
-    let mut slot = None;
-    let ps = ensure_pseudo_style(&mut slot, base);
+    // A pseudo-element is a child. Cloning the originating element also
+    // copied its positioning, insets, transforms and percentage sizes.
+    let mut ps = default_style();
+    ps.display = Display::Inline;
+    inherit_unset(&mut ps, base, 0);
     for important in [false, true] {
         sort_matches_for_phase(matches, all_rules, important, layer_count);
         for &(_, idx) in matches.iter() {
             for decl in all_rules[idx].0.declarations.iter() {
                 if decl.important == important {
-                    apply_declaration(ps, decl, Some(base), base.font_size, 16);
+                    apply_declaration(&mut ps, decl, Some(base), base.font_size, root_fs);
                 }
             }
         }
     }
-    let mut style = slot.filter(|s| s.content.is_some())?;
-    if style.line_height == 0 {
-        style.line_height = (style.font_size * 6 + 2) / 5;
+    if ps.display == Display::None || ps.content.is_none() {
+        return None;
     }
-    Some(alloc::sync::Arc::new(style))
+    resolve_line_height(&mut ps);
+    Some(alloc::sync::Arc::new(ps))
 }
 
 fn apply_decl_with_vars(

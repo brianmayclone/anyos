@@ -129,7 +129,10 @@ fn resolve_styles_prepared_impl(
     );
 
     let mut styles: Vec<ComputedStyle> = Vec::with_capacity(count);
-    let root_font_size: i32 = 16;
+    // The font-size declaration on the root uses the initial font size.
+    // Descendants resolve rem against the cascaded size of that element.
+    let root = dom.find_html();
+    let mut root_font_size: i32 = 16;
 
     let all_rules = prepared.as_rule_refs();
     let selector_context =
@@ -487,13 +490,11 @@ fn resolve_styles_prepared_impl(
             }
         }
 
-        // Phase 6: Resolve auto line_height.
-        // Important: an explicitly specified `line-height: 0` is valid CSS and
-        // must not be treated as "unset/auto".
-        if set_flags & SET_LINE_HEIGHT == 0 && style.line_height == 0 {
-            style.line_height = (style.font_size * 6 + 2) / 5;
-        }
+        resolve_line_height(&mut style);
 
+        if Some(id) == root {
+            root_font_size = style.font_size;
+        }
         set_flags_by_node.push(set_flags);
         styles.push(style);
 
@@ -521,15 +522,6 @@ fn resolve_styles_prepared_impl(
         // Script-created nodes can precede their parents in arena order.
         // Initial budgeted styles also have an unresolved tail.
         inherit_unset_in_dom_order(dom, &mut styles, &set_flags_by_node);
-    } else {
-        // Every parent was already final when Phase 4 ran. Only automatic
-        // line heights still need the child's final font size. Keep this
-        // step after the cascade so relative lengths see the same inputs.
-        for (id, style) in styles.iter_mut().enumerate() {
-            if set_flags_by_node[id] & SET_LINE_HEIGHT == 0 && dom.nodes[id].parent.is_some() {
-                style.line_height = (style.font_size * 6 + 2) / 5;
-            }
-        }
     }
 
     crate::debug_surf!("[style] resolve_styles done: {} styles", styles.len());
@@ -593,12 +585,20 @@ fn resolve_styles_prepared_impl(
             }
             if before_content {
                 pseudo.before[id] = resolve_pseudo_matches(
-                    &styles[id], &mut matches, &all_rules, prepared.layer_count,
+                    &styles[id],
+                    &mut matches,
+                    &all_rules,
+                    prepared.layer_count,
+                    root_font_size,
                 );
             }
             if after_content {
                 pseudo.after[id] = resolve_pseudo_matches(
-                    &styles[id], &mut after_matches, &all_rules, prepared.layer_count,
+                    &styles[id],
+                    &mut after_matches,
+                    &all_rules,
+                    prepared.layer_count,
+                    root_font_size,
                 );
             }
         }

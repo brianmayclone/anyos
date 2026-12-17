@@ -17,6 +17,7 @@ pub(super) fn default_style() -> ComputedStyle {
         text_align: TextAlignVal::Left,
         text_decoration: TextDeco::None,
         line_height: 0,
+        line_height_factor: Some(120),
         margin_top: 0,
         margin_right: 0,
         margin_bottom: 0,

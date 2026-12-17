@@ -278,7 +278,7 @@ pub(super) fn measure_max_content(
             return 0;
         }
         let measured = super::trim_leading_ascii_ws(text);
-        if measured.trim().is_empty() {
+        if measured.is_empty() {
             return 0;
         }
         let fs = st.font_size.max(1);
@@ -366,6 +366,10 @@ pub(super) fn measure_max_content(
     // Inline formatting context → max-content is the unwrapped line width.
     if !is_flex && children_form_inline_run(dom, styles, children) {
         let mut total = 0i32;
+        // The text measurement drops the spaces at either end of a
+        // text node. One such space survives between inline siblings.
+        // Hold it until the next in-flow contribution is known.
+        let mut pending_space = None;
         for &cid in children {
             let cst = &styles[cid];
             if cst.display == Display::None {
@@ -374,14 +378,44 @@ pub(super) fn measure_max_content(
             if matches!(cst.position, Position::Absolute | Position::Fixed) {
                 continue;
             }
-            if let crate::dom::NodeType::Text(ref text) = dom.nodes[cid].node_type {
-                if text.trim().is_empty() {
+            let mut trailing = false;
+            if let NodeType::Text(text) = &dom.nodes[cid].node_type {
+                if text
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|&b| super::is_ascii_ws(b))
+                {
+                    pending_space.get_or_insert(cid);
+                }
+                if text.bytes().all(super::is_ascii_ws) {
                     continue;
                 }
+                trailing = text
+                    .as_bytes()
+                    .last()
+                    .is_some_and(|&b| super::is_ascii_ws(b));
             }
-            total += measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
+            let contribution = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
                 + cst.margin_left
                 + cst.margin_right;
+            if contribution > 0 && total > 0 {
+                if let Some(id) = pending_space.take() {
+                    let space = &styles[id];
+                    let bold = super::is_bold(space);
+                    let italic = super::is_italic(space);
+                    let font = space
+                        .font_family
+                        .as_ref()
+                        .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+                        .unwrap_or(0);
+                    total += super::measure_text(" ", space.font_size.max(1), font, bold, italic).0
+                        + space.word_spacing;
+                }
+            }
+            total += contribution;
+            if contribution > 0 {
+                pending_space = trailing.then_some(cid);
+            }
         }
         return clamp_intrinsic_outer_width(st, total + pad_border, pad_border, viewport_w);
     }

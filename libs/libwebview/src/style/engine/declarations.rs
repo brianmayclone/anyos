@@ -263,21 +263,30 @@ pub fn apply_declaration(
             _ => {}
         },
         Property::LineHeight => {
-            // line-height: <number> means multiple of font_size (not pixels).
-            if let CssValue::Number(v) = decl.value {
-                // v is fixed-point * 100, e.g. "1.5" -> 150
-                style.line_height = (style.font_size * v) / 100;
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.line_height = px;
-            } else if let CssValue::Keyword(ref kw) = decl.value {
-                if kw == "normal" {
-                    style.line_height = (style.font_size * 6 + 2) / 5;
+            match &decl.value {
+                CssValue::Number(v) if *v >= 0 => style.line_height_factor = Some(*v),
+                CssValue::Percentage(v) if *v >= 0 => {
+                    style.line_height_factor = None;
+                    style.line_height = ((style.font_size as i64 * *v as i64 + 5000) / 10000)
+                        .min(i32::MAX as i64) as i32;
                 }
-            } else if matches!(decl.value, CssValue::Inherit) {
-                if let Some(parent) = parent_style {
-                    style.line_height = parent.line_height;
+                CssValue::Keyword(kw) if kw == "normal" => style.line_height_factor = Some(120),
+                CssValue::Inherit => {
+                    if let Some(parent) = parent_style {
+                        style.line_height_factor = parent.line_height_factor;
+                        style.line_height = parent.line_height;
+                    }
+                }
+                _ => {
+                    if let Some(px) = resolve_length(&decl.value, style.font_size, root_fs) {
+                        if px >= 0 {
+                            style.line_height_factor = None;
+                            style.line_height = px;
+                        }
+                    }
                 }
             }
+            resolve_line_height(style);
         }
         Property::Width => {
             // Clear all width variants first.

@@ -1,3 +1,10 @@
+fn resolve_line_height(style: &mut ComputedStyle) {
+    if let Some(scale) = style.line_height_factor {
+        style.line_height =
+            ((style.font_size as i64 * scale as i64 + 50) / 100).clamp(0, i32::MAX as i64) as i32;
+    }
+}
+
 // Inheritance (only unset inheritable properties)
 // ---------------------------------------------------------------------------
 
@@ -27,6 +34,7 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
         child.text_align = parent.text_align;
     }
     if set & SET_LINE_HEIGHT == 0 {
+        child.line_height_factor = parent.line_height_factor;
         child.line_height = parent.line_height;
     }
     if set & SET_WHITE_SPACE == 0 {
@@ -88,9 +96,7 @@ fn inherit_unset_in_dom_order(dom: &Dom, styles: &mut [ComputedStyle], set_flags
             };
             let flags = set_flags.get(node_id).copied().unwrap_or(0);
             inherit_unset(child, parent, flags);
-            if flags & SET_LINE_HEIGHT == 0 {
-                child.line_height = (child.font_size * 6 + 2) / 5;
-            }
+            resolve_line_height(child);
         }
         for &child_id in &dom.nodes[node_id].children {
             walk(dom, styles, set_flags, child_id);

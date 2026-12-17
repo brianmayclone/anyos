@@ -28,16 +28,17 @@ fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i32) -> Opti
 }
 
 fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &[ComputedStyle]) {
-    let parent_tracks_inline_positions = parent
+    let display = parent
         .node_id
         .and_then(|id| styles.get(id))
-        .map(|style| {
-            matches!(
-                style.display,
-                Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-            )
-        })
-        .unwrap_or(false);
+        .map(|s| s.display);
+    // A grid item is sized against its tracks. Fixed tracks may overflow
+    // a scroll container, and their children must keep the track width.
+    if matches!(display, Some(Display::Grid | Display::InlineGrid)) {
+        return;
+    }
+    let parent_tracks_inline_positions =
+        matches!(display, Some(Display::Flex | Display::InlineFlex));
     let horizontal_border = if parent.border_left_width != 0 || parent.border_right_width != 0 {
         parent.border_left_width + parent.border_right_width
     } else {
@@ -1206,12 +1207,12 @@ pub(super) fn build_block_internal(
     let before_is_block = node_id < pseudo.before.len()
         && pseudo.before[node_id]
             .as_ref()
-            .map(|ps| is_block_pseudo(ps))
+            .map(|ps| is_block_pseudo(ps) && !is_positioned_pseudo(ps))
             .unwrap_or(false);
     let after_is_block = node_id < pseudo.after.len()
         && pseudo.after[node_id]
             .as_ref()
-            .map(|ps| is_block_pseudo(ps))
+            .map(|ps| is_block_pseudo(ps) && !is_positioned_pseudo(ps))
             .unwrap_or(false);
 
     let content_h = if matches!(style.display, Display::Flex | Display::InlineFlex) {
@@ -1719,19 +1720,24 @@ fn apply_block_align_content(bx: &mut LayoutBox, style: &ComputedStyle, vertical
 // Pseudo-element helpers
 // ---------------------------------------------------------------------------
 
+pub(super) fn is_positioned_pseudo(ps: &ComputedStyle) -> bool {
+    matches!(ps.position, Position::Absolute | Position::Fixed)
+}
+
 /// Returns true if the pseudo-element's display property is block-level.
 /// Inline pseudo-elements are injected into the inline flow by layout_children/layout_inline_content.
-fn is_block_pseudo(ps: &ComputedStyle) -> bool {
-    matches!(
-        ps.display,
-        Display::Block
-            | Display::FlowRoot
-            | Display::InlineBlock
-            | Display::Flex
-            | Display::InlineFlex
-            | Display::Grid
-            | Display::InlineGrid
-    )
+pub(super) fn is_block_pseudo(ps: &ComputedStyle) -> bool {
+    is_positioned_pseudo(ps)
+        || matches!(
+            ps.display,
+            Display::Block
+                | Display::FlowRoot
+                | Display::InlineBlock
+                | Display::Flex
+                | Display::InlineFlex
+                | Display::Grid
+                | Display::InlineGrid
+        )
 }
 
 /// Build a LayoutBox for a `::before` or `::after` pseudo-element.
@@ -1753,16 +1759,7 @@ pub(super) fn build_pseudo_element_box(
 ) -> Option<LayoutBox> {
     let content_text = ps.content.as_deref().unwrap_or("");
     let has_text = !content_text.is_empty();
-    let is_block = matches!(
-        ps.display,
-        Display::Block
-            | Display::FlowRoot
-            | Display::InlineBlock
-            | Display::Flex
-            | Display::InlineFlex
-            | Display::Grid
-            | Display::InlineGrid
-    );
+    let is_block = is_block_pseudo(ps);
 
     // URL content: render as image box
     if let Some(ref url) = ps.content_url {
@@ -1909,9 +1906,14 @@ pub(super) fn build_pseudo_element_box(
             let (tw, th) = super::measure_text(content_text, fs, tb.custom_font_id, bold, italic);
             tb.width = tw.min(inner_for_text);
             tb.height = th.max(fs + 2);
-            pb.height = pb
-                .height
-                .max(tb.y + tb.height + pb.padding.bottom + pb.border_bottom_width);
+            if ps.height.is_none() {
+                pb.height = pb
+                    .height
+                    .max(tb.y + tb.height + pb.padding.bottom + pb.border_bottom_width);
+            }
+            if is_positioned_pseudo(ps) && ps.width.is_none() && ps.width_pct.is_none() {
+                pb.width = tb.width + pad_h;
+            }
             pb.children.push(tb);
         }
 

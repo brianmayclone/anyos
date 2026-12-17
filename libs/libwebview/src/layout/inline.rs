@@ -596,7 +596,10 @@ pub fn layout_inline_content_with_pseudo(
         // Collapsed whitespace must not generate visible advance at the start
         // of a line. This keeps line layout aligned with CSS whitespace
         // collapsing and prevents shrink-to-fit width mismatches.
-        if is_collapsible_space && line.children.is_empty() {
+        if is_collapsible_space
+            && (line.children.is_empty()
+                || line.children.last().and_then(|b| b.text.as_deref()) == Some(" "))
+        {
             continue;
         }
 
@@ -2702,14 +2705,8 @@ fn emit_word_fragments(
     out: &mut Vec<InlineFragment>,
     text_measure_cache: &mut TextMeasureCache,
 ) {
-    let normalized_text;
-    let text = if contains_html_space(text) {
-        normalized_text = normalize_html_spaces(text);
-        normalized_text.as_str()
-    } else {
-        text
-    };
-
+    // Split only at collapsible spaces, as in measure_collapsed_text_width.
+    // In particular, keep NBSP and narrow NBSP inside the measured word.
     if text.is_empty() {
         return;
     }
@@ -2744,7 +2741,7 @@ fn emit_word_fragments(
             space_box.link_url = link.clone();
             space_box.text_decoration = deco;
             out.push(InlineFragment {
-                width: sw,
+                width: sw + word_spacing,
                 height: 0, // No height: whitespace-only nodes must not set line height
                 layout_box: space_box,
                 breaks_after: false,
@@ -2768,7 +2765,7 @@ fn emit_word_fragments(
         space_box.link_url = link.clone();
         space_box.text_decoration = deco;
         out.push(InlineFragment {
-            width: sw,
+            width: sw + word_spacing,
             height: sh,
             layout_box: space_box,
             breaks_after: false,
@@ -2822,27 +2819,6 @@ fn emit_word_fragments(
             });
         }
     }
-}
-
-fn contains_html_space(text: &str) -> bool {
-    text.chars().any(|ch| {
-        matches!(
-            ch,
-            '\u{00A0}' | '\u{2002}' | '\u{2003}' | '\u{2009}' | '\u{202F}' | '\u{2060}'
-        )
-    })
-}
-
-fn normalize_html_spaces(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '\u{00A0}' | '\u{2002}' | '\u{2003}' | '\u{2009}' | '\u{202F}' => out.push(' '),
-            '\u{2060}' => {}
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn trim_trailing_collapsible_spaces(line: &mut LayoutBox) {

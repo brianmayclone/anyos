@@ -440,3 +440,120 @@ fn grouped_css_tokens_preserve_boundaries_and_raw_values() {
     );
     assert_eq!(rect(&view, "card"), (0, 0, 33, 27));
 }
+
+#[test]
+fn rem_uses_the_cascaded_root_size_including_generated_content() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>html { font-size:62.5% } body { margin:0; font-size:1.4rem }
+        article { width:15.6rem; padding-left:2rem }
+        article::before { content:""; display:block; height:2rem }
+        </style><body><article id="link"><div id="child" style="height:1rem"></div></article></body>"#,
+    );
+    assert_eq!(rect(&view, "link"), (0, 0, 176, 30));
+    assert_eq!(rect(&view, "child"), (20, 20, 156, 10));
+    let body = view.dom().unwrap().find_body().unwrap();
+    assert_eq!(view.resolved_style_ref(body).unwrap().font_size, 14);
+}
+
+#[test]
+fn inherited_line_height_keeps_lengths_and_scales_unitless_numbers() {
+    for count in [0, 2200] {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js(&format!(
+            r#"<style>body{{margin:0}}section{{font-size:20px}}div{{font-size:12px}}</style>
+            <body><section style="line-height:39px"><div id="px">label</div></section>
+            <section style="line-height:1.5"><div id="ratio">label</div></section>
+            <section style="line-height:150%"><div id="percent">label</div></section>
+            <section style="line-height:0"><div id="zero">label</div></section>{}</body>"#,
+            "<div></div>".repeat(count)
+        ));
+        assert_eq!(rect(&view, "px").3, 39);
+        assert_eq!(rect(&view, "ratio").3, 18);
+        assert_eq!(rect(&view, "percent").3, 30);
+        assert_eq!(rect(&view, "zero").3, 0);
+    }
+}
+
+#[test]
+fn shrink_to_fit_accounts_for_collapsed_spaces_between_inline_siblings() {
+    let mut view = WebView::new_headless(480, 200);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}small{display:inline-block;font-size:16px;line-height:20px}</style>
+        <body><small id="a">1234 <span>5678</span></small>
+        <small id="b"><span>1234</span>  <span>5678</span></small>
+        <small id="c">1234 <span> 5678</span></small></body>"#,
+    );
+    for id in ["a", "b", "c"] {
+        let (_, _, w, h) = rect(&view, id);
+        assert_eq!((w, h), (72, 20), "{id}");
+    }
+}
+
+#[test]
+fn fixed_and_absolute_sizes_are_clamped_before_centering() {
+    let mut view = WebView::new_headless(1000, 600);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}#bar{position:fixed;left:0;right:0;top:20%;margin:auto;
+           width:90%;max-width:640px;height:100%;max-height:52px}
+           #panel{position:absolute;left:0;right:0;margin:auto;top:0;padding:5px;
+           width:calc(80% - 20px);height:calc(50% - 10px)}</style>
+           <body><div id="bar"></div><div id="panel"></div></body>"#,
+    );
+    assert_eq!(rect(&view, "bar"), (180, 120, 640, 52));
+    assert_eq!(rect(&view, "panel"), (105, 0, 790, 300));
+}
+
+#[test]
+fn positioned_generated_content_paints_once_without_advancing_flow() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}body::after{content:"badge";position:absolute;left:4px;top:3px}
+        section{position:relative;margin-left:10px;height:40px}
+        section::before{content:"tag";position:absolute;right:5px;top:8px;width:50px}
+        section::after{content:"hidden";display:none}</style><body>
+        <div></div>
+        <section id="strip">label</section>
+        <main id="next"></main>
+        </body>"#,
+    );
+    assert_eq!(rect(&view, "strip"), (10, 0, 630, 40));
+    assert_eq!(rect(&view, "next").1, 40);
+    let root = view.layout_root_ref().unwrap();
+    let (x, y, ..) = text_rect(root, "badge").unwrap();
+    assert_eq!((x, y), (4, 3));
+    let (x, y, ..) = text_rect(root, "tag").unwrap();
+    assert_eq!((x, y), (585, 8));
+    assert!(text_rect(root, "hidden").is_none());
+    assert_eq!(root.children.iter().filter(|b| b.is_out_of_flow).count(), 1);
+}
+
+#[test]
+fn nonbreaking_spaces_survive_line_breaking_and_intrinsic_measurement() {
+    let mut view = WebView::new_headless(480, 200);
+    view.set_html_no_js(
+        "<style>body{margin:0}div{width:32px;line-height:20px}</style>
+         <body><div id='a'>12&nbsp;345</div><div id='b'>12\u{202f}345</div></body>",
+    );
+    for id in ["a", "b"] {
+        assert_eq!(rect(&view, id).3, 20, "{id}");
+    }
+    let root = view.layout_root_ref().unwrap();
+    assert!(text_rect(root, "12\u{a0}345").is_some());
+    assert!(text_rect(root, "12\u{202f}345").is_some());
+}
+
+#[test]
+fn grid_column_flow_fills_the_explicit_rows_and_keeps_overflowing_tracks() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:grid;grid-auto-flow:column;width:100px;
+        overflow-x:scroll;grid-auto-columns:150px;gap:10px;grid-template-rows:20px 20px}</style>
+        <body><section><div id="a"></div><div id="b"></div>
+        <div id="c"></div><div id="d"></div></section></body>"#,
+    );
+    assert_eq!(rect(&view, "a"), (0, 0, 150, 20));
+    assert_eq!(rect(&view, "b"), (0, 30, 150, 20));
+    assert_eq!(rect(&view, "c"), (160, 0, 150, 20));
+    assert_eq!(rect(&view, "d"), (160, 30, 150, 20));
+}

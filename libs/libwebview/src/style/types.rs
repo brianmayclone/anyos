@@ -582,6 +582,9 @@ pub struct ComputedStyle {
     pub text_align: TextAlignVal,
     pub text_decoration: TextDeco,
     pub line_height: i32,
+    /// Unitless line-height (hundredths) inherits as a factor. Lengths
+    /// and percentages inherit the computed pixel value instead.
+    pub line_height_factor: Option<i32>,
     pub margin_top: i32,
     pub margin_right: i32,
     pub margin_bottom: i32,

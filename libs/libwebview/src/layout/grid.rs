@@ -11,7 +11,7 @@
 //! - Named `GridLine::Named` resolved to 1-based indices via `resolve_named_area`
 //! - `grid-template` shorthand: simple (rows / cols) and interleaved (areas + row sizes / cols)
 //! - Explicit item placement with `grid-column-start/end` and `grid-row-start/end`
-//! - Auto-placement (row-major scanning, left-to-right, top-to-bottom) (§8)
+//! - Auto-placement in row or column order (§8)
 //! - `column-gap` / `row-gap` between tracks
 //! - `justify-items` / `align-items` within each cell
 //!
@@ -216,20 +216,23 @@ pub fn layout_grid(
         .max(areas_max_row.saturating_sub(1));
 
     // ── 5. Auto-place all items ──────────────────────────────────────────
-    auto_place(
-        &mut items,
-        explicit_cols,
-        if uses_subgrid_cols {
-            Some(explicit_cols)
-        } else {
-            None
-        },
-        if uses_subgrid_rows {
-            Some(explicit_rows)
-        } else {
-            None
-        },
-    );
+    // Column flow is the same occupancy scan with the axes exchanged.
+    // Transpose only placement. The width/height phases use physical axes.
+    let max_cols = uses_subgrid_cols.then_some(explicit_cols);
+    let max_rows = uses_subgrid_rows.then_some(explicit_rows);
+    if parent_style.grid_auto_flow_column {
+        for item in &mut items {
+            core::mem::swap(&mut item.col_start, &mut item.row_start);
+            core::mem::swap(&mut item.col_end, &mut item.row_end);
+        }
+        auto_place(&mut items, explicit_rows, explicit_cols, max_rows, max_cols);
+        for item in &mut items {
+            core::mem::swap(&mut item.placed_col, &mut item.placed_row);
+            core::mem::swap(&mut item.span_cols, &mut item.span_rows);
+        }
+    } else {
+        auto_place(&mut items, explicit_cols, explicit_rows, max_cols, max_rows);
+    }
 
     // Total column count needed (explicit + implicit).
     let total_cols = if uses_subgrid_cols {
@@ -384,20 +387,8 @@ pub fn layout_grid(
         // Nothing to do; keep the historical behavior for the default.
     }
 
-    let row_offsets: Vec<i32> = {
-        let mut offsets = Vec::with_capacity(total_rows);
-        let mut y = content_y_offset;
-        for r in 0..total_rows {
-            offsets.push(y);
-            y += row_heights[r]
-                + if r + 1 < total_rows {
-                    row_gap + extra_row_gap
-                } else {
-                    0
-                };
-        }
-        offsets
-    };
+    let col_offsets = track_offsets(&col_widths, content_x_offset, col_gap + extra_col_gap);
+    let row_offsets = track_offsets(&row_heights, content_y_offset, row_gap + extra_row_gap);
     // Recompute total height from row_offsets.
     let cursor_y = if !row_offsets.is_empty() {
         let last_row = total_rows - 1;
@@ -407,8 +398,7 @@ pub fn layout_grid(
     };
 
     for item in &mut items {
-        let x =
-            content_x_offset + col_offset(&col_widths, item.placed_col, col_gap + extra_col_gap);
+        let x = col_offsets[item.placed_col];
         let y = row_offsets[item.placed_row];
         let cell_w = span_width(
             &col_widths,
@@ -425,10 +415,41 @@ pub fn layout_grid(
 
         if let Some(mut bx) = item.layout.take() {
             let item_w = bx.width;
-            let item_h = bx.height;
             let item_style = &styles[item.node_id];
             let effective_justify = item_style.justify_self.unwrap_or(justify_items);
             let effective_align = item_style.align_self.unwrap_or(container_align);
+
+            // An auto-sized track may itself depend on this item's content.
+            // Stretch to definite row sizes only, without feeding a provisional
+            // intrinsic height back into spanning items.
+            let fixed_rows = (item.placed_row..item.placed_row + item.span_rows).all(|r| {
+                matches!(
+                    row_templates.get(r).unwrap_or(auto_row),
+                    GridTrackSize::Px(_)
+                )
+            });
+            if fixed_rows
+                && effective_align == AlignItems::Stretch
+                && item_style.height.is_none()
+                && item_style.height_pct.is_none()
+                && item_style.height_calc.is_none()
+                && item_style.aspect_ratio <= 0
+                && !item_style.margin_top_auto
+                && !item_style.margin_bottom_auto
+            {
+                let edges = bx.padding.top
+                    + bx.padding.bottom
+                    + bx.border_top_width
+                    + bx.border_bottom_width;
+                bx.height = super::constrained_outer_size(
+                    item_style,
+                    false,
+                    cell_h,
+                    edges,
+                    cell_h - bx.margin.top - bx.margin.bottom,
+                );
+            }
+            let item_h = bx.height;
 
             // Horizontal alignment (justify-self falling back to justify-items).
             let x_offset = item_axis_offset_with_auto_margins(
@@ -807,8 +828,9 @@ fn resolve_named_area(
 }
 
 fn auto_place(
-    items: &mut Vec<GridItem>,
+    items: &mut [GridItem],
     explicit_cols: usize,
+    explicit_rows: usize,
     max_cols: Option<usize>,
     max_rows: Option<usize>,
 ) {
@@ -819,7 +841,7 @@ fn auto_place(
     // Pre-pass: resolve items with fully explicit positions.
     for item in items.iter_mut() {
         let (col_start, span_cols) = resolve_span(&item.col_start, &item.col_end, explicit_cols);
-        let (row_start, span_rows) = resolve_span(&item.row_start, &item.row_end, explicit_cols);
+        let (row_start, span_rows) = resolve_span(&item.row_start, &item.row_end, explicit_rows);
         item.span_cols = clamp_span(span_cols.max(1), max_cols);
         item.span_rows = clamp_span(span_rows.max(1), max_rows);
 
@@ -896,10 +918,11 @@ fn ensure_rows(occupied: &mut Vec<Vec<bool>>, row: usize, cols: usize) {
     while occupied.len() <= row {
         occupied.push(vec![false; cols]);
     }
-    // Widen existing rows if the grid grew.
-    for r in occupied.iter_mut() {
-        while r.len() < cols {
-            r.push(false);
+    // Most auto-placements only append a row. Scanning every previous
+    // row for every card makes a long list quadratic.
+    if occupied.first().is_some_and(|first| first.len() < cols) {
+        for r in occupied.iter_mut() {
+            r.resize(cols, false);
         }
     }
 }
@@ -1255,13 +1278,14 @@ fn resolve_row_heights(
 // Geometry helpers
 // ────────────────────────────────────────────────────────────
 
-/// X offset of column `col` (0-based) within the grid.
-fn col_offset(col_widths: &[i32], col: usize, col_gap: i32) -> i32 {
-    let mut x = 0i32;
-    for i in 0..col {
-        x += col_widths.get(i).copied().unwrap_or(0) + col_gap;
+/// Prefix sums keep cell placement linear even in long, single-row grids.
+fn track_offsets(tracks: &[i32], mut start: i32, gap: i32) -> Vec<i32> {
+    let mut offsets = Vec::with_capacity(tracks.len());
+    for &track in tracks {
+        offsets.push(start);
+        start = start.saturating_add(track).saturating_add(gap);
     }
-    x
+    offsets
 }
 
 /// Combined pixel width of `span` columns starting at `col`.

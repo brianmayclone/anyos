@@ -93,3 +93,66 @@ Previously, attribute tests inside functional selectors were ignored, so
 a dark theme applied without its enabling attribute. Mean channel error
 on that page fell from 230.703 to 0.567. The set-wide median channel
 error fell from 5.203 to 4.982. The geometry counts did not change.
+
+## Layout follow-up on 2026-12-17
+
+A fresh capture of the same list yielded 41 HTML documents and 99 of
+136 linked stylesheets. Six requests returned HTTP 403, one HTTP 417,
+one response was incomplete and one failed validation. One of the 41
+captures was flagged as a possible block page. Compare this run against
+its own baseline at `0830b1aa3`. Both versions used the same saved bytes,
+viewport and offline references.
+
+Chrome exposed 216 visible IDs across the 41 documents. Both builds
+returned rectangles for 193 of them. The number within four pixels in
+x, y, width and height rose from 45 to 75. Five pages account for the change.
+
+| Site | Visible IDs | Baseline within 4 px | Updated within 4 px |
+|---|---:|---:|---:|
+| Bing | 21 | 4 | 6 |
+| Wikipedia | 16 | 0 | 12 |
+| LinkedIn | 2 | 0 | 1 |
+| ESPN | 10 | 0 | 3 |
+| Walmart | 17 | 1 | 13 |
+
+On Wikipedia the root font size is 10 px, so a 15.6rem navigation box
+is 156 px wide. Surf previously used 249 px. On Bing the 975 px search
+form moved from x = 0 to x = 195 after size constraints were applied
+before distributing auto margins. On ESPN an absolutely positioned
+pseudo-element had added 19 px to normal flow. Walmart's first three
+cards now follow the grid's column flow with 434 px tracks at x = 24,
+474 and 924. The regression tests in
+[`layout_metrics_tests.rs`](../../libs/libwebview/src/layout_metrics_tests.rs)
+use small synthetic documents and run without a network connection.
+
+Median RGB channel error against Chrome 155.0.8059.79 dropped from 5.015
+to 3.980 on the 0–255 scale. At the reported precision, 15 pages improved,
+seven got worse and 19 stayed level. The biggest regression was Zoom
+(68.616 to 78.802), where the hero section still starts 77 px above the
+reference position. The changed text flow moved the slider farther from
+its reference position. Seven Chrome frames were solid. Surf produced ten
+solid frames before and nine after, including three for which Chrome
+rendered a nonuniform image (WhatsApp, Gemini and Pinterest).
+
+The first two timing pairs used `--repeat 3` on one pinned Linux CPU and
+reversed the build order for pair B. Each figure summarizes the 41
+per-document medians. Even the unchanged parser varied between runs.
+The extra paired run therefore interleaved the builds **per document**.
+For each available rank in list order, run `--rank N --repeat 1` for
+baseline, update, update, baseline and repeat that sequence three times.
+Take the median of the six samples per build for that rank. Each build's
+pixel hashes matched its original replay throughout.
+
+| Initial frame | Baseline median | Updated median | Baseline p95 | Updated p95 |
+|---|---:|---:|---:|---:|
+| Pair A | 20.956 ms | 13.602 ms | 111.487 ms | 92.727 ms |
+| Pair B | 21.362 ms | 14.861 ms | 123.283 ms | 112.129 ms |
+| Interleaved | 14.866 ms | 13.740 ms | 80.079 ms | 80.271 ms |
+
+In the interleaved comparison 19 of 41 documents rendered faster. The
+layout median changed from 1.654 to 1.661 ms and paint from 1.343 to
+1.365 ms. The set-wide initial frame median improved, while the p95
+remained similar. This sample gives no evidence of a consistent speedup
+across pages. Remaining gaps include margin collapse at the body,
+intrinsic flex heights, grid items spanning content-sized rows and the
+geometry of native form controls.

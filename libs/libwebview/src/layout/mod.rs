@@ -1623,7 +1623,14 @@ pub fn layout_with_budget(
 
     root.height = (height + root.padding.top + root.padding.bottom).max(body_definite_h);
 
-    resolve_absolute_alignment(&mut root, styles, viewport_width, viewport_height);
+    resolve_absolute_alignment(
+        &mut root,
+        styles,
+        pseudo,
+        images,
+        viewport_width,
+        viewport_height,
+    );
 
     // Post-pass: compute subtree_bottom for tile rasterizer culling.
     compute_subtree_bottom(&mut root);
@@ -1676,6 +1683,8 @@ fn resolve_inline_alignment(
 fn resolve_absolute_alignment(
     root: &mut LayoutBox,
     styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    images: &ImageCache,
     viewport_w: i32,
     viewport_h: i32,
 ) {
@@ -1697,13 +1706,102 @@ fn resolve_absolute_alignment(
         (0, 0, viewport_w.max(0), viewport_h.max(0))
     };
     resolve_absolute_alignment_rec(
-        root, styles, 0, 0, cb_x, cb_y, cb_w, cb_h, viewport_w, viewport_h,
+        root, styles, pseudo, images, 0, 0, cb_x, cb_y, cb_w, cb_h, viewport_w, viewport_h,
     );
+}
+
+/// Re-evaluate the size against the final containing block. CSS percentages
+/// and calc() are measured in content or border units according to box-sizing,
+/// but the alignment pass and margins always work with the border rectangle.
+fn constrained_outer_size(
+    style: &ComputedStyle,
+    horizontal: bool,
+    containing: i32,
+    edges: i32,
+    measured: i32,
+) -> i32 {
+    let (pct, calc, min, min_calc, max, max_calc) = if horizontal {
+        (
+            style.width_pct,
+            style.width_calc,
+            style.min_width,
+            style.min_width_calc,
+            style.max_width,
+            style.max_width_calc,
+        )
+    } else {
+        (
+            style.height_pct,
+            style.height_calc,
+            style.min_height,
+            style.min_height_calc,
+            style.max_height,
+            style.max_height_calc,
+        )
+    };
+    let outer = |px: i32| {
+        if style.box_sizing == BoxSizing::BorderBox {
+            px.max(edges)
+        } else {
+            px.max(0).saturating_add(edges)
+        }
+    };
+    let percentage = |p: i32| (containing as i64 * p as i64 / 10000) as i32;
+    let limit = |v: i32| {
+        if v < 0 {
+            percentage(v.saturating_neg())
+        } else {
+            v
+        }
+    };
+    let calc_px = |(px, p): (i32, i32)| (px / 100).saturating_add(percentage(p));
+    let mut size = if containing > 0 {
+        calc.map(calc_px)
+            .or_else(|| pct.map(percentage))
+            .map(outer)
+            .unwrap_or(measured)
+    } else {
+        measured
+    };
+    if let Some(maximum) = max_calc.map(calc_px).or_else(|| max.map(limit)) {
+        size = size.min(outer(maximum));
+    }
+    size.max(outer(min_calc.map(calc_px).unwrap_or_else(|| limit(min))))
+}
+
+/// Generate out-of-flow content once, after normal layout. This also handles
+/// block containers with no inline run and the body, which has no build_block().
+fn insert_positioned_pseudo<'a>(
+    bx: &mut LayoutBox,
+    style: Option<&'a ComputedStyle>,
+    before: bool,
+    images: &ImageCache,
+    cb_width: i32,
+    viewport_w: i32,
+) -> Option<&'a ComputedStyle> {
+    let style = style.filter(|s| block::is_positioned_pseudo(s))?;
+    let fixed = style.position == Position::Fixed;
+    let width = if fixed { viewport_w } else { cb_width };
+    let mut generated = block::build_pseudo_element_box(style, width, images, viewport_w)?;
+    generated.is_positioned = true;
+    generated.is_out_of_flow = true;
+    generated.is_fixed = fixed;
+    generated.static_position_x = Some(bx.border_left_width + bx.padding.left);
+    generated.static_position_y = Some(if before {
+        bx.border_top_width + bx.padding.top
+    } else {
+        bx.height - bx.border_bottom_width - bx.padding.bottom
+    });
+    let index = if before { 0 } else { bx.children.len() };
+    bx.children.insert(index, generated);
+    Some(style)
 }
 
 fn resolve_absolute_alignment_rec(
     bx: &mut LayoutBox,
     styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    images: &ImageCache,
     abs_x: i32,
     abs_y: i32,
     cb_abs_x: i32,
@@ -1733,7 +1831,28 @@ fn resolve_absolute_alignment_rec(
     let parent_border_abs_y = abs_y;
     let parent_border_w = bx.width;
     let parent_border_h = bx.height;
-    for child in &mut bx.children {
+    let mut before = None;
+    let mut after = None;
+    if let Some(id) = bx.node_id {
+        before = insert_positioned_pseudo(
+            bx,
+            pseudo.before.get(id).and_then(|s| s.as_deref()),
+            true,
+            images,
+            next_cb_w,
+            viewport_w,
+        );
+        after = insert_positioned_pseudo(
+            bx,
+            pseudo.after.get(id).and_then(|s| s.as_deref()),
+            false,
+            images,
+            next_cb_w,
+            viewport_w,
+        );
+    }
+    let child_count = bx.children.len();
+    for (index, child) in bx.children.iter_mut().enumerate() {
         let mut child_abs_x = if child.is_fixed {
             child.x
         } else {
@@ -1758,8 +1877,16 @@ fn resolve_absolute_alignment_rec(
             .unwrap_or(bx.border_width.max(0) * 2);
 
         if child.is_out_of_flow {
-            if let Some(node_id) = child.node_id {
-                let style = &styles[node_id];
+            // Generated boxes do not own a DOM node and occupy the two
+            // outside positions in the child list.
+            let generated = if index == 0 && before.is_some() {
+                before
+            } else if index + 1 == child_count {
+                after
+            } else {
+                None
+            };
+            if let Some(style) = child.node_id.map(|id| &styles[id]).or(generated) {
                 if style.position == Position::Absolute || style.position == Position::Fixed {
                     let is_fixed = style.position == Position::Fixed;
                     let justify = if style.justify_self_is_normal {
@@ -1793,13 +1920,26 @@ fn resolve_absolute_alignment_rec(
                                         cb_size: i32,
                                         static_start_abs: i32,
                                         static_size: i32,
-                                        allow_stretch: bool|
+                                        allow_stretch: bool,
+                                        horizontal: bool,
+                                        edges: i32|
                      -> i32 {
+                        if auto_margin_start {
+                            *margin_start = 0;
+                        }
+                        if auto_margin_end {
+                            *margin_end = 0;
+                        }
+                        let available = (cb_size - start - end).max(0);
+                        if !start_auto
+                            && !end_auto
+                            && allow_stretch
+                            && normal_start_align == AlignItems::Stretch
+                        {
+                            *size = (available - *margin_start - *margin_end).max(0);
+                        }
+                        *size = constrained_outer_size(style, horizontal, cb_size, edges, *size);
                         if !start_auto && !end_auto {
-                            let available = (cb_size - start - end).max(0);
-                            if allow_stretch && normal_start_align == AlignItems::Stretch {
-                                *size = (available - *margin_start - *margin_end).max(0);
-                            }
                             let remaining =
                                 (available - *size - *margin_start - *margin_end).max(0);
                             if auto_margin_start && auto_margin_end {
@@ -1850,16 +1990,6 @@ fn resolve_absolute_alignment_rec(
                     );
 
                     let mut width = child.width;
-                    if let Some(pct) = style.width_pct {
-                        if horizontal_cb_size > 0 {
-                            width = ((horizontal_cb_size as i64 * pct as i64) / 10000) as i32;
-                        }
-                    } else if let Some((px100, pct100)) = style.width_calc {
-                        width = ((px100 as i64
-                            + (horizontal_cb_size as i64 * pct100 as i64 / 10000))
-                            / 100)
-                            .max(0) as i32;
-                    }
                     let mut ml = child.margin.left;
                     let mut mr = child.margin.right;
                     let desired_abs_x = resolve_axis(
@@ -1880,22 +2010,17 @@ fn resolve_absolute_alignment_rec(
                         style.width.is_none()
                             && style.width_pct.is_none()
                             && style.width_calc.is_none(),
+                        true,
+                        child.padding.left
+                            + child.padding.right
+                            + child.border_left_width
+                            + child.border_right_width,
                     );
                     child.width = width;
                     child.margin.left = ml;
                     child.margin.right = mr;
 
                     let mut height = child.height;
-                    if let Some(pct) = style.height_pct {
-                        if vertical_cb_size > 0 {
-                            height = ((vertical_cb_size as i64 * pct as i64) / 10000) as i32;
-                        }
-                    } else if let Some((px100, pct100)) = style.height_calc {
-                        height = ((px100 as i64
-                            + (vertical_cb_size as i64 * pct100 as i64 / 10000))
-                            / 100)
-                            .max(0) as i32;
-                    }
                     let mut mt = child.margin.top;
                     let mut mb = child.margin.bottom;
                     let desired_abs_y = resolve_axis(
@@ -1916,6 +2041,11 @@ fn resolve_absolute_alignment_rec(
                         style.height.is_none()
                             && style.height_pct.is_none()
                             && style.height_calc.is_none(),
+                        false,
+                        child.padding.top
+                            + child.padding.bottom
+                            + child.border_top_width
+                            + child.border_bottom_width,
                     );
                     child.height = height;
                     child.margin.top = mt;
@@ -1941,6 +2071,8 @@ fn resolve_absolute_alignment_rec(
         resolve_absolute_alignment_rec(
             child,
             styles,
+            pseudo,
+            images,
             child_abs_x,
             child_abs_y,
             next_cb_abs_x,
@@ -2527,34 +2659,16 @@ pub(super) fn layout_children_ex_with_budget(
                 });
 
             let before_inline_ps = if is_first_run && _parent_node < pseudo.before.len() {
-                pseudo.before[_parent_node].as_deref().filter(|ps| {
-                    !matches!(
-                        ps.display,
-                        Display::Block
-                            | Display::FlowRoot
-                            | Display::InlineBlock
-                            | Display::Flex
-                            | Display::InlineFlex
-                            | Display::Grid
-                            | Display::InlineGrid
-                    )
-                })
+                pseudo.before[_parent_node]
+                    .as_deref()
+                    .filter(|ps| !block::is_block_pseudo(ps))
             } else {
                 None
             };
             let after_inline_ps = if is_last_run && _parent_node < pseudo.after.len() {
-                pseudo.after[_parent_node].as_deref().filter(|ps| {
-                    !matches!(
-                        ps.display,
-                        Display::Block
-                            | Display::FlowRoot
-                            | Display::InlineBlock
-                            | Display::Flex
-                            | Display::InlineFlex
-                            | Display::Grid
-                            | Display::InlineGrid
-                    )
-                })
+                pseudo.after[_parent_node]
+                    .as_deref()
+                    .filter(|ps| !block::is_block_pseudo(ps))
             } else {
                 None
             };
@@ -2787,6 +2901,7 @@ pub(super) fn layout_children_ex_with_budget(
     let after_clear = if _parent_node < pseudo.after.len() {
         pseudo.after[_parent_node]
             .as_ref()
+            .filter(|ps| !block::is_positioned_pseudo(ps))
             .map(|ps| ps.clear)
             .unwrap_or(ClearVal::None)
     } else {
