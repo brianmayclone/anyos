@@ -490,13 +490,46 @@ static int window_test(void) {
            !UnregisterClassW(L"WXE32Test", loaded) && GetLastError() == 1411 &&
            RegisterClassExW(wc) == atom && UnregisterClassW((const uint16_t *)atom, loaded);
 }
+API void GetLocalTime(uint16_t *);
+API void GetSystemTime(uint16_t *);
+API u32 GetTimeZoneInformation(int *);
+API int SystemTimeToFileTime(const uint16_t *, int64_t *);
+API int FileTimeToSystemTime(const int64_t *, uint16_t *);
+API int TzSpecificLocalTimeToSystemTime(const int *, const uint16_t *, uint16_t *);
+API int SystemTimeToTzSpecificLocalTime(const int *, const uint16_t *, uint16_t *);
+API int QueryUnbiasedInterruptTime(uint64_t *);
+static int calendar_test(void) {
+    uint16_t date[8] = {1970, 1, 0, 1}, out[8];
+    int64_t ticks;
+    uint64_t uptime;
+    int zone[43];
+    if (!SystemTimeToFileTime(date, &ticks) || ticks != 116444736000000000LL ||
+        !FileTimeToSystemTime(&ticks, out) || out[2] != 4 || GetTimeZoneInformation(zone) || zone[0])
+        return 0;
+    date[0] = 1900;
+    date[1] = 2;
+    date[3] = 29;
+    if (SystemTimeToFileTime(date, &ticks) || GetLastError() != 87)
+        return 0;
+    date[0] = 2000;
+    date[4] = 23;
+    date[7] = 999;
+    zone[0] = 90;
+    if (!TzSpecificLocalTimeToSystemTime(zone, date, out) || out[1] != 3 || out[3] != 1 || out[4] ||
+        out[5] != 30 || out[7] != 999 || !SystemTimeToTzSpecificLocalTime(zone, out, date) || date[3] != 29 ||
+        date[4] != 23 || date[7] != 999)
+        return 0;
+    GetLocalTime(date);
+    GetSystemTime(out);
+    return date[0] >= 1970 && out[0] >= 1970 && QueryUnbiasedInterruptTime(&uptime) && uptime;
+}
 static int status_test(void) {
     uint16_t buf[260];
     u32 power[3], sid[4], n = 0, h;
     uint64_t now = 0;
     int member;
     GetSystemTimePreciseAsFileTime(&now);
-    return now && GetSystemPowerStatus(power) && (power[0] & 255) == 255 &&
+    return now && calendar_test() && GetSystemPowerStatus(power) && (power[0] & 255) == 255 &&
            K32GetModuleFileNameExW(~0u, 0, buf, 260) > 0 && !SHGetFolderPathW(0, 35, 0, 0, buf) &&
            buf[0] == 'C' && buf[3] == 'P' && !OpenThreadToken(~1u, 8, 0, &h) && GetLastError() == 1008 &&
            RevertToSelf() && !CreateWellKnownSid(26, 0, 0, &n) && GetLastError() == 122 && n == 16 &&

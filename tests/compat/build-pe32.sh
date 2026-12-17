@@ -97,6 +97,14 @@ EXPORTS
  GetSystemTimePreciseAsFileTime@4
  GetLocaleInfoEx@16
  GetUserGeoID@4
+ GetLocalTime@4
+ GetSystemTime@4
+ GetTimeZoneInformation@4
+ SystemTimeToFileTime@8
+ FileTimeToSystemTime@8
+ TzSpecificLocalTimeToSystemTime@12
+ SystemTimeToTzSpecificLocalTime@12
+ QueryUnbiasedInterruptTime@4
  IsValidLocale@8
  ResolveLocaleName@12
  EnumSystemLocalesW@8

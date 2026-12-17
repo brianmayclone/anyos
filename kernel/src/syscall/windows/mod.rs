@@ -645,10 +645,9 @@ fn nt_delay_execution(_alertable: u64, delay_interval_ptr: u64) -> u32 {
 }
 
 fn nt_query_system_time(system_time_ptr: u64) -> u32 {
-    let unix_secs = crate::time::wall_clock_unix_secs();
-    let filetime = unix_secs
-        .saturating_add(UNIX_TO_WINDOWS_EPOCH_SECS)
-        .saturating_mul(WINDOWS_TICK_HZ);
+    let filetime = crate::time::wall_clock_unix_ms()
+        .saturating_add(UNIX_TO_WINDOWS_EPOCH_SECS * 1000)
+        .saturating_mul(WINDOWS_TICK_HZ / 1000);
     if write_user_u64(system_time_ptr, filetime) {
         STATUS_SUCCESS
     } else {
