@@ -35,10 +35,22 @@ process uses the x86 compatibility code selector, a low address space and
 Linux INT 0x80 system calls. The socket probe passes a 32-bit argument
 array to `socketcall`, sends through one end of an AF_UNIX stream pair
 and reads the other end with the direct i386 `recvfrom` syscall.
-Calls with i386-specific message headers are still unsupported.
-The current subset leaves unsupported calls
-at `ENOSYS`. A successful libc probe alone does not establish support for
-threaded games, a graphical Steam session or 32-bit graphics libraries.
+With `--glibc`, the i386 and x86-64 probes compare filesystem geometry
+and check `sendmsg`, `recvmsg`, descriptor passing, credentials and partial
+`sendmmsg` batches. They also exercise the IPv4 UDP error queue with a
+local MTU error and check `pselect6` descriptor limits and signal masks.
+The i386 test covers both time32 and time64.
+
+The separate [Steam test](https://github.com/brianmayclone/anyos/issues/81)
+used an unprivileged 32-bit Valve updater from the Debian package. It
+opened an X11 window offline. In the online guest, DHCP supplied the DNS
+server, glibc resolved the update host and Steam fetched its manifest and
+downloaded all 504,927 KB over HTTPS for manifest 1792618285. Extraction
+initially stopped at a relative symbolic link. After LXE added i386
+`symlink` and `symlinkat`, the updater reused its cached download,
+extracted 13,352 files and displayed “Installing update…”.
+This test does not cover sign-in, game rendering, sound or input. Reading a local Steam Snap is a separate
+[package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).
 
 ## Firefox ESR and Thunderbird
 

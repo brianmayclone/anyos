@@ -83,6 +83,33 @@ def stage(args, work):
     return disk, commands
 
 
+def process_result(output, timed_out):
+    """Keep failures in workers visible even if the primary thread returned zero."""
+    started = re.search(rb"wxe run: process \d+ exited with (\d+)", output)
+    if not started and not timed_out:
+        return None
+    status = int(started[1]) if started else None
+    result = "timeout after 60s" if timed_out else f"Windows exit {status}"
+    missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
+    exception = re.search(rb"WXE32: unhandled exception (0x[0-9a-fA-F]{8})", output)
+    crash = re.search(rb"--- Thread Crash Report ---", output)
+    failure = missing or exception or crash
+    if missing:
+        result += f"  missing {missing[1].decode('ascii')}"
+    if exception:
+        result += f"  unhandled {exception[1].decode('ascii')}"
+    if crash:
+        result += "  guest thread crashed"
+    if (timed_out or status or failure) and not missing:
+        # Optional probes can continue on another thread after an exception.
+        # Only report the preceding lookup, without attributing causality.
+        before = output[:failure.start()] if failure else output
+        lookups = re.findall(rb"WXE32: unresolved (?:module |ordinal )?([a-zA-Z0-9._!@-]{1,144})", before)
+        if lookups:
+            result += f"  last preceding unresolved lookup {lookups[-1].decode('ascii')}"
+    return result, not timed_out and status == 0 and not failure
+
+
 def diagnose(guest, target):
     guest.enter("wxe run odt/" + target)
     timed_out = False
@@ -97,20 +124,11 @@ def diagnose(guest, target):
             log.seek(guest.offset)
             output = log.read()
     time.sleep(.65)
-    started = re.search(rb"wxe run: process \d+ exited with (\d+)", output)
-    if started or timed_out:
-        status = int(started[1]) if started else None
-        missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
-        detail = f"  missing {missing[1].decode('ascii')}" if missing else ""
-        # GetProcAddress can legitimately fail for optional APIs. Report
-        # only the last miss and keep it distinct from a fatal import.
-        if (timed_out or status) and not missing:
-            lookups = re.findall(rb"WXE32: unresolved (?:module |ordinal )?([a-zA-Z0-9._!@-]{1,144})", output)
-            if lookups:
-                detail = f"  last unresolved lookup {lookups[-1].decode('ascii')}"
-        result = "timeout after 60s" if timed_out else f"Windows exit {status}"
-        print(f"{target}  {result}{detail}", flush=True)
-        return not timed_out and status == 0
+    outcome = process_result(output, timed_out)
+    if outcome is not None:
+        result, success = outcome
+        print(f"{target}  {result}", flush=True)
+        return success
     check(re.search(rb"code=[1-9]\d* $", output), f"{target} missing PE result or launcher failure")
     if b"unsupported PE32 i386" in output:
         print(f"{target}  blocked by PE32 i386", flush=True)
