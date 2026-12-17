@@ -146,6 +146,7 @@ static void test_apartments(void) {
 void test_runtime(void) {
     test_apartments();
     test_dispatch();
+    test_calendar();
     test_messages();
     test_process();
     test_tokens();

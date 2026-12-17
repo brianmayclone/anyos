@@ -62,6 +62,16 @@ EXPORTS
  IdnToUnicode
  GetTickCount
  GetTickCount64
+ SystemTimeToFileTime
+ FileTimeToSystemTime
+ GetSystemTime
+ GetLocalTime
+ GetTimeZoneInformation
+ TzSpecificLocalTimeToSystemTime
+ SystemTimeToTzSpecificLocalTime
+ FileTimeToLocalFileTime
+ LocalFileTimeToFileTime
+ QueryUnbiasedInterruptTime
  ExpandEnvironmentStringsW
  CompareStringEx
  CompareStringOrdinal

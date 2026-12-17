@@ -146,3 +146,35 @@ static void test_messages(void) {
         !CloseHandle(thread) || !CloseHandle(handles[0]) || !CloseHandle(handles[1]))
         ExitProcess(195);
 }
+
+IMPORT void GetLocalTime(Unit *);
+IMPORT void GetSystemTime(Unit *);
+IMPORT int FileTimeToSystemTime(const int64_t *, Unit *);
+IMPORT int SystemTimeToFileTime(const Unit *, int64_t *);
+IMPORT unsigned GetTimeZoneInformation(int *);
+IMPORT int SystemTimeToTzSpecificLocalTime(const int *, const Unit *, Unit *);
+IMPORT int TzSpecificLocalTimeToSystemTime(const int *, const Unit *, Unit *);
+IMPORT int QueryUnbiasedInterruptTime(uint64_t *);
+
+static void test_calendar(void) {
+    Unit time[8], back[8], leap[8] = {2000, 2, 0, 29, 1, 41, 12, 150};
+    int zone[43];
+    int64_t ft = 0;
+    uint64_t ticks;
+    if (!FileTimeToSystemTime(&ft, time) || time[0] != 1601 || time[1] != 1 || time[2] != 1 ||
+        time[3] != 1 || !SystemTimeToFileTime(leap, &ft) ||
+        !FileTimeToSystemTime(&ft, time) || time[2] != 2 || time[3] != 29 || time[7] != 150)
+        ExitProcess(211);
+    leap[0] = 1900;
+    if (SystemTimeToFileTime(leap, &ft) || GetLastError() != 87 ||
+        GetTimeZoneInformation(zone) || zone[0] || !QueryUnbiasedInterruptTime(&ticks) || !ticks)
+        ExitProcess(212);
+    zone[0] = 120;
+    if (!SystemTimeToTzSpecificLocalTime(zone, time, back) || back[3] != 28 || back[4] != 23 ||
+        !TzSpecificLocalTimeToSystemTime(zone, back, time) || time[3] != 29 || time[4] != 1)
+        ExitProcess(213);
+    GetLocalTime(time);
+    GetSystemTime(back);
+    if (!SystemTimeToFileTime(time, &ft) || !SystemTimeToFileTime(back, &ft))
+        ExitProcess(214);
+}
