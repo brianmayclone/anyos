@@ -296,3 +296,44 @@ EXPORT unsigned GetTickCount(void) { return (unsigned)GetTickCount64(); }
 
 #include "keyboard.h"
 #include "shell_folders.h"
+
+// Reuse the WXE shell view so KERNEL32 and SHELL32 always report the
+// same system directories. On a size query the terminating NUL counts.
+static unsigned directory_path(unsigned id, void *out, unsigned cap, int wide) {
+  const Unit *path = folder_path(id);
+  unsigned length = 0;
+  while (path[length])
+    ++length;
+  if (cap <= length)
+    return length + 1;
+  if (!out) {
+    SetLastError(87);
+    return 0;
+  }
+  for (unsigned i = 0; i <= length; ++i) {
+    if (wide)
+      ((Unit *)out)[i] = path[i];
+    else
+      ((char *)out)[i] = (char)path[i];
+  }
+  return length;
+}
+
+EXPORT unsigned GetSystemDirectoryW(Unit *out, unsigned cap) {
+  return directory_path(37, out, cap, 1);
+}
+EXPORT unsigned GetSystemDirectoryA(char *out, unsigned cap) {
+  return directory_path(37, out, cap, 0);
+}
+EXPORT unsigned GetWindowsDirectoryW(Unit *out, unsigned cap) {
+  return directory_path(36, out, cap, 1);
+}
+EXPORT unsigned GetWindowsDirectoryA(char *out, unsigned cap) {
+  return directory_path(36, out, cap, 0);
+}
+EXPORT unsigned GetSystemWow64DirectoryW(Unit *out, unsigned cap) {
+  return directory_path(41, out, cap, 1);
+}
+EXPORT unsigned GetSystemWow64DirectoryA(char *out, unsigned cap) {
+  return directory_path(41, out, cap, 0);
+}

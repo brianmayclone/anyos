@@ -52,6 +52,11 @@ EXPORTS
  HeapFree
  GetModuleFileNameA
  GetModuleFileNameW
+ GetSystemDirectoryA
+ GetSystemDirectoryW
+ GetWindowsDirectoryA
+ GetSystemWindowsDirectoryA
+ GetSystemWow64DirectoryA
  GetModuleHandleA
  K32GetModuleFileNameExA
  K32GetModuleFileNameExW

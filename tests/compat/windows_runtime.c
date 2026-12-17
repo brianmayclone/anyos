@@ -11,6 +11,11 @@ IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+IMPORT unsigned GetSystemDirectoryA(char *, unsigned);
+IMPORT unsigned GetSystemDirectoryW(Unit *, unsigned);
+IMPORT unsigned GetWindowsDirectoryA(char *, unsigned);
+IMPORT unsigned GetSystemWindowsDirectoryA(char *, unsigned);
+IMPORT unsigned GetSystemWow64DirectoryA(char *, unsigned);
 IMPORT unsigned SHGetFolderPathW(uintptr_t, unsigned, uintptr_t, unsigned, Unit *);
 IMPORT unsigned SHGetFolderPathA(uintptr_t, unsigned, uintptr_t, unsigned, char *);
 IMPORT int SHGetSpecialFolderPathW(uintptr_t, Unit *, unsigned, int);
@@ -52,6 +57,19 @@ static int equal(const char *a, const char *b) {
 static void test_shell_paths(void) {
     Unit wide[260];
     char path[260];
+    wide[0] = 123;
+    if (GetSystemDirectoryW(NULL, 0) != 20 || GetSystemDirectoryW(wide, 19) != 20 ||
+        wide[0] != 123 || GetSystemDirectoryW(wide, 20) != 19 || wide[19] ||
+        GetSystemDirectoryA(path, 20) != 19 || !equal(path, "C:\\Windows\\System32"))
+        ExitProcess(187);
+    for (unsigned i = 0; i < 20; ++i)
+        if ((unsigned char)path[i] != wide[i])
+            ExitProcess(187);
+    if (GetWindowsDirectoryA(path, 260) != 10 || !equal(path, "C:\\Windows") ||
+        GetSystemWindowsDirectoryA(path, 260) != 10 || !equal(path, "C:\\Windows") ||
+        GetSystemWow64DirectoryA(path, 260) != 19 || !equal(path, "C:\\Windows\\SysWOW64") ||
+        GetSystemDirectoryW(NULL, 20) || GetLastError() != 87)
+        ExitProcess(188);
     if (SHGetFolderPathA(0, 37, 0, 0, path) || !equal(path, "C:\\Windows\\System32") ||
         SHGetFolderPathA(0, 41, 0, 0, path) || !equal(path, "C:\\Windows\\SysWOW64") ||
         SHGetFolderPathA(0, 38, 0, 0, path) || !equal(path, "C:\\Program Files") ||
