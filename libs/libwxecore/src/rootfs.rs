@@ -308,6 +308,10 @@ ucrtbase.dll!memchr=crt:leaf
 ole32.dll!CoTaskMemFree=ucrt:free
 ole32.dll!CoTaskMemAlloc=ucrt:malloc
 shell32.dll!SHGetKnownFolderPath=forward:wxegdi.dll!SHGetKnownFolderPath
+shell32.dll!SHGetFolderPathA=forward:wxegdi.dll!SHGetFolderPathA
+shell32.dll!SHGetFolderPathW=forward:wxegdi.dll!SHGetFolderPathW
+shell32.dll!SHGetSpecialFolderPathA=forward:wxegdi.dll!SHGetSpecialFolderPathA
+shell32.dll!SHGetSpecialFolderPathW=forward:wxegdi.dll!SHGetSpecialFolderPathW
 shell32.dll!CommandLineToArgvW=win32:argv-w
 kernel32.dll!RtlLookupFunctionEntry=forward:wxegdi.dll!RtlLookupFunctionEntry
 kernel32.dll!RtlVirtualUnwind=forward:wxegdi.dll!RtlVirtualUnwind
@@ -951,6 +955,8 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
                     && st[0] == 0
                     && st[1] >= 512
             })
+        && path_exists(&join(&config.drive_c, "Program Files/Common Files"))
+        && path_exists(&join(&config.drive_c, "Program Files (x86)/Common Files"))
         && path_exists(&join(&config.drive_c, "Users/Default"))
         && path_exists(&join(&config.drive_c, "Windows/Temp"))
 }
@@ -983,7 +989,9 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
         join(&config.drive_c, "Users/Default/Desktop"),
         join(&config.drive_c, "Users/Default/Documents"),
         join(&config.drive_c, "Program Files"),
-        join(&config.drive_c, "ProgramData"),
+        join(&config.drive_c, "Program Files/Common Files"),
+        join(&config.drive_c, "Program Files (x86)"),
+        join(&config.drive_c, "Program Files (x86)/Common Files"),
     ] {
         if !ensure_dir(&dir) {
             ok = false;

@@ -11,6 +11,10 @@ IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+IMPORT unsigned SHGetFolderPathW(uintptr_t, unsigned, uintptr_t, unsigned, Unit *);
+IMPORT unsigned SHGetFolderPathA(uintptr_t, unsigned, uintptr_t, unsigned, char *);
+IMPORT int SHGetSpecialFolderPathW(uintptr_t, Unit *, unsigned, int);
+IMPORT int SHGetSpecialFolderPathA(uintptr_t, char *, unsigned, int);
 IMPORT uintptr_t CreateEventExW(const void *, const Unit *, unsigned, unsigned);
 IMPORT int ResetEvent(uintptr_t);
 IMPORT int SetEvent(uintptr_t);
@@ -42,6 +46,27 @@ static int equal(const char *a, const char *b) {
     if (!a || !b) return 0;
     while (*a && *a == *b) { a++; b++; }
     return *a == *b;
+}
+
+static void test_shell_paths(void) {
+    Unit wide[260];
+    char path[260];
+    if (SHGetFolderPathA(0, 37, 0, 0, path) || !equal(path, "C:\\Windows\\System32") ||
+        SHGetFolderPathA(0, 41, 0, 0, path) || !equal(path, "C:\\Windows\\SysWOW64") ||
+        SHGetFolderPathA(0, 38, 0, 0, path) || !equal(path, "C:\\Program Files") ||
+        SHGetFolderPathA(0, 42, 0, 0, path) || !equal(path, "C:\\Program Files (x86)") ||
+        SHGetFolderPathA(0, 43, 0, 0, path) || !equal(path, "C:\\Program Files\\Common Files") ||
+        !SHGetSpecialFolderPathA(0, path, 44, 0) || !equal(path, "C:\\Program Files (x86)\\Common Files"))
+        ExitProcess(177);
+    if (!SHGetSpecialFolderPathW(0, wide, 23, 1) ||
+        SHGetFolderPathA(0, 23, UINTPTR_MAX, 1, path) ||
+        !equal(path, "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"))
+        ExitProcess(178);
+    if (SHGetFolderPathW(0, 35, 0xffffffff, 0, wide) != 0x80070057 || wide[0] ||
+        SHGetFolderPathW(0, 35, 0, 2, wide) != 0x80070057 || wide[0] ||
+        SHGetFolderPathA(0, 0xff, 0, 0, path) != 0x80070057 || path[0] ||
+        SHGetFolderPathA(0, 0xc023, 0, 0, path) != 0x80070057 || path[0])
+        ExitProcess(179);
 }
 
 static unsigned apartment_worker(void *arg) {
@@ -88,6 +113,7 @@ static void test_apartments(void) {
 void test_runtime(void) {
     test_apartments();
     test_dispatch();
+    test_shell_paths();
     int inventory = test_inventory();
     if (inventory) ExitProcess(inventory);
     uintptr_t layout[2] = {0, 123};

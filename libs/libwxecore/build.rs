@@ -6,6 +6,7 @@ mod win32;
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=keyboard.h");
+    println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-env-changed=NASM");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("msvcrt.bin");
     let status = Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))

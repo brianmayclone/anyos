@@ -282,3 +282,4 @@ EXPORT uint64_t GetTickCount64(void) {
 EXPORT unsigned GetTickCount(void) { return (unsigned)GetTickCount64(); }
 
 #include "keyboard.h"
+#include "shell_folders.h"
