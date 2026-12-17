@@ -142,6 +142,13 @@ Add `--openal` for the separate audio test. The host needs OpenAL development
 files and the [anyOS ALSA plug-in](cli.md) must be present in the image.
 Only the offline audio test captures the generated playback.
 
+Add `--controls` to check input in a separate GLFW window. The probe holds W,
+uses both mouse buttons and captures relative movement across the window edge
+with `GLFW_CURSOR_DISABLED`. Alt+R opens the anyOS Runner. The test checks
+that GLFW releases W when focus leaves the window, then accepts keyboard
+and mouse input again after focus returns. This covers input delivery
+independently of the game.
+
 The test installs Debian dependencies and runs signal, interface, libudev
 and Java checks. An fbdev probe checks that unmapping other memory retains
 the current framebuffer. The optional `--usb-hotplug` flag adds an xHCI controller
