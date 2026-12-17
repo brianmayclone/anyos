@@ -49,7 +49,7 @@ def stage(args, work):
     office = profile / "odt"
     for folder in (drive, profile, office):
         check(folder.resolve() == folder, "unexpected link in private sysroot")
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
         (folder / "odt.xml").write_text(CONFIG)
     commands = ["odt.exe", "setup.exe /configure odt.xml"]
     with (args.output / "stage.log").open("w") as log:
@@ -85,21 +85,32 @@ def stage(args, work):
 
 def diagnose(guest, target):
     guest.enter("wxe run odt/" + target)
-    output = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), 60)
+    timed_out = False
+    try:
+        output = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), 60)
+    except TimeoutError:
+        # A modal prompt or worker wait must not prevent testing the
+        # remaining executables. Never send input to a possible EULA.
+        timed_out = True
+        guest.screenshot("timeout")
+        with guest.log.open("rb") as log:
+            log.seek(guest.offset)
+            output = log.read()
     time.sleep(.65)
     started = re.search(rb"wxe run: process \d+ exited with (\d+)", output)
-    if started:
-        status = int(started[1])
+    if started or timed_out:
+        status = int(started[1]) if started else None
         missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
         detail = f"  missing {missing[1].decode('ascii')}" if missing else ""
         # GetProcAddress can legitimately fail for optional APIs. Report
         # only the last miss and keep it distinct from a fatal import.
-        if status and not missing:
+        if (timed_out or status) and not missing:
             lookups = re.findall(rb"WXE32: unresolved ([a-zA-Z0-9._@-]{1,144})", output)
             if lookups:
                 detail = f"  last unresolved lookup {lookups[-1].decode('ascii')}"
-        print(f"{target}  Windows exit {status}{detail}", flush=True)
-        return status == 0
+        result = "timeout after 60s" if timed_out else f"Windows exit {status}"
+        print(f"{target}  {result}{detail}", flush=True)
+        return not timed_out and status == 0
     check(re.search(rb"code=[1-9]\d* $", output), f"{target} missing PE result or launcher failure")
     if b"unsupported PE32 i386" in output:
         print(f"{target}  blocked by PE32 i386", flush=True)
@@ -126,9 +137,17 @@ def main():
     args.output.mkdir(mode=0o700, parents=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
         disk, commands = stage(args, Path(tmp))
-        with boot(args, disk, online=False, fresh=True) as guest:
-            guest.command("wxe setup")
-            results = [diagnose(guest, target) for target in commands]
+        # Use a fresh snapshot for each executable. An exit can leave a
+        # Click-to-Run child running or files in the virtual registry.
+        results = []
+        for target in commands:
+            folder = args.output / Path(target.split()[0]).stem
+            folder.mkdir(mode=0o700)
+            run_args = argparse.Namespace(**vars(args))
+            run_args.output = folder
+            with boot(run_args, disk, online=False, fresh=True) as guest:
+                guest.command("wxe setup")
+                results.append(diagnose(guest, target))
     print("Installer diagnostics only. Word and Excel were not verified.")
     return 0 if all(results) else 1
 

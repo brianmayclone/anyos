@@ -722,3 +722,112 @@ long API(RegGetValueW, 28) RegGetValueW(Handle h, const Unit *path, const Unit *
             ((uint8_t *)data)[i] = 0;
     return err;
 }
+
+// ANSI callers share the exact same registry. Convert counted string data
+// (including embedded terminators in REG_MULTI_SZ), never DWORDs or blobs.
+OS int MultiByteToWideChar(unsigned, unsigned, const char *, int, Unit *, int);
+OS int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int, const char *, int *);
+OS Handle GetProcessHeap(void);
+OS void *HeapAlloc(Handle, unsigned, size_t);
+OS int HeapFree(Handle, unsigned, void *);
+
+static int from_ansi(const char *text, Unit *out) {
+    return !text || MultiByteToWideChar(0, 0, text, -1, out, MAX_PATH_UNITS);
+}
+
+static long query_ansi(Handle key, const Unit *path, const Unit *name, unsigned flags,
+                       unsigned *type, void *data, unsigned *bytes, int get) {
+    if (data && !bytes)
+        return INVALID;
+    unsigned kind = 0, size = 0, cap = data ? *bytes : 0;
+    long err = get ? RegGetValueW(key, path, name, flags & ~0x20000000u, &kind, NULL, &size)
+                   : RegQueryValueExW(key, name, NULL, &kind, NULL, &size);
+    if (err)
+        return err;
+    if (size > LIMIT)
+        return MORE;
+    if (type)
+        *type = kind;
+    if (!bytes)
+        return 0;
+    Unit *buffer = HeapAlloc(GetProcessHeap(), 8, size + 4);
+    if (!buffer)
+        return 8;
+    unsigned actual = kind;
+    err = get ? RegGetValueW(key, path, name, flags & ~0x20000000u, &actual, buffer, &size)
+              : RegQueryValueExW(key, name, NULL, &actual, buffer, &size);
+    if (!err && actual != kind)
+        err = MORE;
+    if (!err && (kind == 1 || kind == 2 || kind == 7)) {
+        if (size & 1)
+            err = CORRUPT;
+        else {
+            unsigned count = size / 2;
+            if (get && (!count || buffer[count - 1]))
+                buffer[count++] = 0;
+            if (get && kind == 7 && (count < 2 || buffer[count - 2]))
+                buffer[count++] = 0;
+            int n = count ? WideCharToMultiByte(0, 0, buffer, count, NULL, 0, NULL, NULL) : 0;
+            *bytes = n;
+            if (count && !n)
+                err = CORRUPT;
+            else if (data && cap < (unsigned)n)
+                err = MORE;
+            else if (data && n && !WideCharToMultiByte(0, 0, buffer, count, data, n, NULL, NULL))
+                err = CORRUPT;
+        }
+    } else if (!err) {
+        *bytes = size;
+        if (data && cap < size)
+            err = MORE;
+        else if (data && size)
+            copy(data, buffer, size);
+    }
+    HeapFree(GetProcessHeap(), 0, buffer);
+    return err;
+}
+
+long API(RegGetValueA, 28) RegGetValueA(Handle h, const char *path, const char *name, unsigned flags,
+                                        unsigned *type, void *data, unsigned *bytes) {
+    Unit key[MAX_PATH_UNITS], label[MAX_PATH_UNITS];
+    unsigned cap = data && bytes ? *bytes : 0;
+    long err = !from_ansi(path, key) || !from_ansi(name, label)
+                   ? TOO_LONG
+                   : query_ansi(h, path ? key : NULL, name ? label : NULL, flags, type, data, bytes, 1);
+    if (err && (flags & 0x20000000))
+        for (unsigned i = 0; i < cap; i++)
+            ((uint8_t *)data)[i] = 0;
+    return err;
+}
+long API(RegQueryValueExA, 24) RegQueryValueExA(Handle h, const char *name, unsigned *reserved,
+                                                unsigned *type, void *data, unsigned *bytes) {
+    Unit label[MAX_PATH_UNITS];
+    if (reserved)
+        return INVALID;
+    return from_ansi(name, label)
+               ? query_ansi(h, NULL, name ? label : NULL, 0, type, data, bytes, 0) : TOO_LONG;
+}
+long API(RegDeleteValueA, 8) RegDeleteValueA(Handle h, const char *name) {
+    Unit label[MAX_PATH_UNITS];
+    return from_ansi(name, label) ? RegDeleteValueW(h, name ? label : NULL) : TOO_LONG;
+}
+long API(RegEnumValueA, 32)
+    RegEnumValueA(Handle h, unsigned index, char *name, unsigned *units, unsigned *reserved,
+                  unsigned *type, void *data, unsigned *bytes) {
+    if (!name || !units || reserved || (data && !bytes))
+        return INVALID;
+    Unit label[MAX_PATH_UNITS];
+    unsigned count = MAX_PATH_UNITS;
+    long err = RegEnumValueW(h, index, label, &count, NULL, NULL, NULL, NULL);
+    if (err)
+        return err;
+    int n = WideCharToMultiByte(0, 0, label, count + 1, NULL, 0, NULL, NULL);
+    if (!n)
+        return CORRUPT;
+    if ((unsigned)n > *units)
+        return MORE;
+    if (!WideCharToMultiByte(0, 0, label, count + 1, name, n, NULL, NULL))
+        return CORRUPT;
+    *units = n - 1;
+    return query_ansi(h, NULL, label, 0, type, data, bytes, 0);
+}

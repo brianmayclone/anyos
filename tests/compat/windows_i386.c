@@ -119,6 +119,10 @@ API long RegCreateKeyExW(u32, const uint16_t *, u32, void *, u32, u32, void *, u
 API long RegSetValueExW(u32, const uint16_t *, u32, u32, const void *, u32);
 API long RegQueryValueExW(u32, const uint16_t *, u32 *, u32 *, void *, u32 *);
 API long RegGetValueW(u32, const uint16_t *, const uint16_t *, u32, u32 *, void *, u32 *);
+API long RegGetValueA(u32, const char *, const char *, u32, u32 *, void *, u32 *);
+API long RegQueryValueExA(u32, const char *, u32 *, u32 *, void *, u32 *);
+API long RegDeleteValueA(u32, const char *);
+API long RegEnumValueA(u32, u32, char *, u32 *, u32 *, u32 *, void *, u32 *);
 API long RegOpenKeyExW(u32, const uint16_t *, u32, u32, u32 *);
 API long RegCloseKey(u32);
 API long RegDeleteValueW(u32, const uint16_t *);
@@ -129,6 +133,17 @@ static int registry_prepare(void) {
         (disposition != 1 && disposition != 2))
         return 60;
     if (RegSetValueExW(key, L"Number", 0, 4, &data, 4))
+        return 61;
+    unsigned char ansi[5] = {99};
+    u32 count = 1;
+    if (RegSetValueExW(key, L"Preis", 0, 1, L"3€", 6) ||
+        RegGetValueA(key, 0, "preis", 0x20000002, &t, ansi, &count) != 234 || ansi[0] || count != 5 ||
+        RegQueryValueExA(key, "PREIS", 0, &t, ansi, &count) || ansi[0] != '3' || ansi[1] != 0xe2 ||
+        ansi[2] != 0x82 || ansi[3] != 0xac || ansi[4] || RegDeleteValueA(key, "Preis"))
+        return 61;
+    char name[64];
+    count = sizeof(name);
+    if (RegEnumValueA(key, 0, name, &count, 0, &t, 0, 0) || !count || name[count])
         return 61;
     if (RegQueryValueExW(key, L"number", 0, &t, &v, &n) != 234 || n != 4 || t != 4 || v)
         return 62;
