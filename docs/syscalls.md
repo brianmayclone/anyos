@@ -222,6 +222,16 @@ status layout as the adapter descriptor.
 | 49 | `pipe_open` | name_ptr | pipe_id or 0 | Open existing pipe by name |
 | 180 | `pipe_list` | buf_ptr, buf_size | pipe_count | List open pipes. Each entry: 80 bytes [id, buffered_bytes, name] |
 
+Named pipes hold up to 256 KiB. Each native `pipe_read` or `pipe_write`
+transfers at most 64 KiB. An atomic write that would exceed the available
+space returns zero and leaves the FIFO intact. For a valid nonempty buffer
+both calls return `u32::MAX` if the pipe no longer exists.
+
+The kernel stages short messages of up to 256 bytes on the stack. Polling an
+empty pipe needs no heap allocation, even with a large destination. For a
+larger read, the kernel releases the lock before allocating and rechecks the
+pipe by ID. Another reader may have drained the pipe in the meantime.
+
 ## Shared Memory
 
 | # | Name | Args | Return | Description |

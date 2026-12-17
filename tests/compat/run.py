@@ -50,7 +50,7 @@ def _build_disk(root, disk, build, pressure, self_host):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     if pressure:
         repo = HERE.parents[1]
-        for name in ("swap", "shm", "serial", "event"):
+        for name in ("swap", "shm", "serial", "event", "pipe"):
             subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
                             "-mno-red-zone", "-I", repo / "include", "-c", HERE / f"native-{name}.c",
                             "-o", work / "native.o"], check=True)
@@ -357,6 +357,10 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     output = guest.command("eventtest")
                     timing = re.search(rb"NATIVE_EVENT_OK poll=(\d+) queued=(\d+) ping=(\d+)", output)
                     check(timing, "native event send, wait and wake")
+                    print(timing[0].decode(), flush=True)
+                    output = guest.command("pipetest")
+                    timing = re.search(rb"NATIVE_PIPE_OK (\d+) (\d+) (\d+) (\d+)", output)
+                    check(timing, "native named pipe boundaries, FIFO and atomic writes")
                     print(timing[0].decode(), flush=True)
                     output = guest.command("serialtest")
                     elapsed = re.search(rb"SERTX_OK elapsed_ms=(\d+)", output)

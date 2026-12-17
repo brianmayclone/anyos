@@ -12,6 +12,10 @@ use core::sync::atomic::Ordering;
 // Pipes (SYS_PIPE_*)
 // =========================================================================
 
+// Most polling reads are empty and most UI commands are short. Keep the
+// common transfer on the kernel stack regardless of the user's buffer size.
+const PIPE_INLINE: usize = 256;
+
 /// sys_pipe_create - Create a new named pipe. arg1=name_ptr (null-terminated).
 /// Returns pipe_id (always > 0).
 pub fn sys_pipe_create(name_ptr: u64) -> u32 {
@@ -28,24 +32,26 @@ pub fn sys_pipe_read(pipe_id: u32, buf_ptr: u64, len: u32) -> u32 {
     if buf_ptr == 0 || len == 0 || !is_valid_user_ptr(buf_ptr as u64, len as u64) {
         return 0;
     }
-    // Read into a kernel buffer first, then copy out via the mapping-validated
-    // helper so an unmapped user page cannot fault the kernel.
     let cap = (len as usize).min(64 * 1024);
-    let mut kbuf = alloc::vec![0u8; cap];
-    // pipe::read returns u32::MAX if the pipe was not found, or the byte count
-    // (0 when empty). Propagate u32::MAX unchanged, like the previous code did.
-    let ret = crate::ipc::pipe::read(pipe_id, &mut kbuf);
-    if ret == u32::MAX {
-        return u32::MAX;
+    let mut inline = [0; PIPE_INLINE];
+    let mut large;
+    let (ret, bytes) = match crate::ipc::pipe::read_if_fits(pipe_id, &mut inline, cap) {
+        Some(n) => (n, &inline[..]),
+        None => {
+            // No data was consumed. Another reader may win the race or the
+            // pipe may close, so use the result of the retry even if empty.
+            large = alloc::vec![0u8; cap];
+            (crate::ipc::pipe::read(pipe_id, &mut large), &large[..])
+        }
+    };
+    if ret == u32::MAX || ret == 0 {
+        return ret;
     }
-    let n = ret as usize;
-    if n == 0 {
+    // Validate the actual output range after releasing the pipe lock.
+    if !copy_to_user_bytes(buf_ptr, &bytes[..ret as usize], cap) {
         return 0;
     }
-    if !copy_to_user_bytes(buf_ptr, &kbuf[..n], n) {
-        return 0;
-    }
-    n as u32
+    ret
 }
 
 /// sys_pipe_close - Destroy a pipe and free its buffer.
@@ -59,9 +65,18 @@ pub fn sys_pipe_write(pipe_id: u32, buf_ptr: u64, len: u32) -> u32 {
     if buf_ptr == 0 || len == 0 || !is_valid_user_ptr(buf_ptr as u64, len as u64) {
         return 0;
     }
-    // Copy the user data into a kernel buffer via the mapping-validated helper
-    // first, so an unmapped user page cannot fault the kernel on read.
     let cap = (len as usize).min(64 * 1024);
+    if cap <= PIPE_INLINE {
+        if !super::helpers::is_user_range_accessible(buf_ptr, cap as u64) {
+            return 0;
+        }
+        let mut inline = [0u8; PIPE_INLINE];
+        // Copy the entire checked range before acquiring the pipe lock.
+        unsafe {
+            core::ptr::copy_nonoverlapping(buf_ptr as *const u8, inline.as_mut_ptr(), cap);
+        }
+        return crate::ipc::pipe::write(pipe_id, &inline[..cap]);
+    }
     let Some(kbuf) = copy_user_bytes(buf_ptr, cap, cap) else {
         return 0;
     };

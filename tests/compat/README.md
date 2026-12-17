@@ -87,11 +87,19 @@ python3 tests/compat/run.py --swap-recovery
 ```
 
 Dieser eigenständige Offline-Test verwendet 768 MiB RAM. Er prüft zusätzlich
-native Speicherzugriffe, geteilte Speicherbereiche und 1.024 serielle
+native Speicherzugriffe, geteilte Speicherbereiche, benannte Pipes und 1.024 serielle
 Datensätze aus vier Prozessen. QEMUs blkdebug meldet beim Neustart je einen
 temporären Lese- und Schreibfehler im privaten Swap-Bereich der Testplatte.
 Geprüft werden Fehlerbehandlung und Wiederanlauf. Das ist keine Aussage über
 das Verhalten physischer Controller bei einem dauerhaften Defekt.
+
+Der Test [native-pipe.c](native-pipe.c) prüft seitenübergreifende Nachrichten,
+die Grenzen des Zwischenpuffers, atomare Schreibvorgänge bei vollem Ringpuffer
+und geschlossene Pipes. Die vier Werte hinter `NATIVE_PIPE_OK` sind
+TSC-Takte je leerer Abfrage mit 4.096 bzw. 16.385 Byte Platz und je
+Schreib-/Lesepaar mit 32 Byte bzw. 64 KiB Nutzdaten. Zeitwerte lassen
+sich bei gleicher VM-Konfiguration vergleichen. Die Funktionsprüfung
+verwendet keine Zeitschwellen.
 
 ## Das UEFI-Image innerhalb von LXE bauen
 

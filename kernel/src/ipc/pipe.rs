@@ -114,13 +114,25 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
 /// Read available data from a pipe. Returns bytes read, or u32::MAX if pipe not found.
 /// Non-blocking: returns 0 if the pipe is empty.
 pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {
-    if buf.is_empty() {
-        return 0;
+    // The full destination is available here, so a retry is never needed.
+    read_if_fits(pipe_id, buf, buf.len()).unwrap_or(u32::MAX)
+}
+
+/// Read up to `limit` bytes if the whole result fits `scratch`. None means
+/// the caller needs a larger buffer. In that case leave the FIFO untouched,
+/// so the caller can allocate outside the pipe lock and retry a normal read.
+pub(crate) fn read_if_fits(pipe_id: u32, scratch: &mut [u8], limit: usize) -> Option<u32> {
+    if limit == 0 {
+        return Some(0);
     }
 
     let mut pipes = PIPES.lock();
     if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
-        let n = pipe.buffer.len().min(buf.len());
+        let n = pipe.buffer.len().min(limit);
+        if n == 0 {
+            return Some(0);
+        }
+        let buf = scratch.get_mut(..n)?;
         let (front, back) = pipe.buffer.as_slices();
         let from_front = n.min(front.len());
         buf[..from_front].copy_from_slice(&front[..from_front]);
@@ -129,9 +141,9 @@ pub fn read(pipe_id: u32, buf: &mut [u8]) -> u32 {
             buf[from_front..n].copy_from_slice(&back[..from_back]);
         }
         pipe.buffer.drain(..n);
-        n as u32
+        Some(n as u32)
     } else {
-        u32::MAX
+        Some(u32::MAX)
     }
 }
 
