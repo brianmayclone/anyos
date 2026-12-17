@@ -67,7 +67,7 @@ pub(super) fn linux_stat(path_ptr: u64, stat_ptr: u64, nofollow: bool) -> u64 {
     if linux_fb_is_path(&abs) {
         return linux_fb_stat(stat_ptr);
     }
-    if let Some((file, pid)) = linux_proc_node(&abs) {
+    if let Some((file, pid)) = linux_proc_stat_node(&abs, nofollow) {
         return linux_write_proc_stat(stat_ptr, file, pid);
     }
     let path = linux_translate_path(&abs);
@@ -94,13 +94,13 @@ pub(super) fn linux_newfstatat(dirfd: i32, path_ptr: u64, stat_ptr: u64, flags: 
         if linux_fb_is_path(&abs) {
             return linux_fb_stat(stat_ptr);
         }
-        if let Some((file, pid)) = linux_proc_node(&abs) {
+        if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
             return linux_write_proc_stat(stat_ptr, file, pid);
         }
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         match result {
             Ok(abs) => {
-                if let Some((file, pid)) = linux_proc_node(&abs) {
+                if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
                     return linux_write_proc_stat(stat_ptr, file, pid);
                 }
                 return linux_err(ENOENT);
@@ -547,13 +547,13 @@ pub(super) fn linux_statx(
         if linux_fb_is_path(&abs) {
             return linux_fb_statx(statx_ptr);
         }
-        if let Some((file, pid)) = linux_proc_node(&abs) {
+        if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
             return linux_write_proc_statx(statx_ptr, file, pid);
         }
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         match result {
             Ok(abs) => {
-                if let Some((file, pid)) = linux_proc_node(&abs) {
+                if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
                     return linux_write_proc_statx(statx_ptr, file, pid);
                 }
                 return linux_err(ENOENT);

@@ -6,6 +6,11 @@ extern int close(int);
 extern __PTRDIFF_TYPE__ read(int, void *, __SIZE_TYPE__);
 extern unsigned long getauxval(unsigned long);
 extern int strcmp(const char *, const char *);
+extern char *realpath(const char *, char *);
+extern __PTRDIFF_TYPE__ readlink(const char *, char *, __SIZE_TYPE__);
+extern __PTRDIFF_TYPE__ readlinkat(int, const char *, char *, __SIZE_TYPE__);
+extern int *__errno_location(void);
+extern long syscall(long, ...);
 extern int getpid(void);
 extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern int fork(void);
@@ -16,9 +21,35 @@ extern void exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
 static const char exe[] = "/opt/aux32";
+enum { statx_nr = 383 };
 #else
 static const char exe[] = "/opt/aux64";
+enum { statx_nr = 332 };
 #endif
+
+static int check_self(void) {
+    char expected[48], path[4096];
+    int n = snprintf(expected, sizeof expected, "%d", getpid());
+    if (readlink("/proc/self", path, sizeof path) != n)
+        return 13;
+    path[n] = 0;
+    if (strcmp(path, expected))
+        return 14;
+    int dir = open("/proc", 0x10000);
+    if (dir < 0 || readlinkat(dir, "self", path, 1) != 1 || path[0] != expected[0])
+        return 15;
+    unsigned short metadata[128] = {0};
+    if (syscall(statx_nr, dir, "self", 0x100, 0x7ff, metadata) ||
+        (metadata[14] & 0170000) != 0120000 ||
+        syscall(statx_nr, dir, "self", 0, 0x7ff, metadata) ||
+        (metadata[14] & 0170000) != 0040000 || close(dir))
+        return 16;
+    if (readlink("/proc/self/auxv", path, sizeof path) >= 0 || *__errno_location() != 22)
+        return 17;
+    if (!realpath("/proc/self/exe", path) || strcmp(path, exe))
+        return 18;
+    return 0;
+}
 
 static int inspect(const char *path, const char *execfn) {
     int fd = open(path, 0);
@@ -57,7 +88,10 @@ static int inspect(const char *path, const char *execfn) {
 static int check(char *arg) {
     int second = !strcmp(arg, "alternate");
     *arg = 'X'; // neither argv[0] nor its buffer should supply AT_EXECFN
-    int rc = inspect("/proc/self/auxv", second ? "/proc/self/exe" : exe);
+    int rc = check_self();
+    if (rc)
+        return rc;
+    rc = inspect("/proc/self/auxv", second ? "/proc/self/exe" : exe);
     if (rc)
         return rc;
     if (second) {

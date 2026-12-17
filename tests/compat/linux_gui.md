@@ -70,8 +70,13 @@ and completed the second update to `steam_client_steamrt64` version
 launcher then rejected the new executable because it had mode 0644.
 The [file creation fix](https://github.com/brianmayclone/anyos/issues/117)
 preserves requested permissions for new files and leaves existing files
-unchanged.
-This test does not cover sign-in, game rendering, sound or input. Reading a local Steam Snap is a separate
+unchanged. A subsequent launch reached file verification, `steamsysinfo`
+and `steamwebhelper.sh`. With i386 Mesa installed, the client progressed
+from visual selection to [GLX context creation #137](https://github.com/brianmayclone/anyos/issues/137).
+The Steam runtime helper also requires
+[executable path resolution #136](https://github.com/brianmayclone/anyos/issues/136).
+Sign-in, game rendering, sound and input remain unverified.
+Reading a local Steam Snap is a separate
 [package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).
 
 ## Firefox ESR and Thunderbird

@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 const PROCFS_DEV: u64 = 0x1cf;
 const LINUX_PROC_AUXV: u16 = 129;
+const LINUX_PROC_SELF_LINK: u16 = 130;
 const PROCFS_INO_BASE: u64 = 0x7000;
 const DT_REG: u8 = 8;
 const DT_DIR: u8 = 4;
@@ -195,6 +196,20 @@ pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
     }
 }
 
+// Most operations follow /proc/self to the process directory. Keep the
+// symlink itself visible to lstat and statx(AT_SYMLINK_NOFOLLOW).
+pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u32)> {
+    if nofollow && path == "/proc/self" {
+        return Some((LINUX_PROC_SELF_LINK, 0));
+    }
+    linux_proc_node(path)
+}
+
+fn self_link_target() -> String {
+    use crate::task::scheduler;
+    format!("{}", scheduler::linux_pid_visible(scheduler::linux_process_id()))
+}
+
 pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<String, i32>> {
     if dirfd == LINUX_AT_FDCWD || raw_path.starts_with('/') {
         return None;
@@ -260,6 +275,9 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
+    if file == LINUX_PROC_SELF_LINK {
+        return self_link_target().len() as u64;
+    }
     if matches!(file, LINUX_PROC_MAPS | LINUX_PROC_AUXV) {
         return 0;
     }
@@ -280,6 +298,9 @@ pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
 
 pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     let (file, pid) = linux_proc_node(path)?;
+    if file == LINUX_PROC_SELF_DIR {
+        return Some(Ok(self_link_target()));
+    }
     if file == LINUX_PROC_NS_PID {
         return Some(Ok(format!("pid:[{}]", proc_inode(file, pid))));
     }
@@ -293,7 +314,10 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     if file == LINUX_PROC_PID_FD_ENTRY {
         return Some(linux_proc_fd_link_target(pid).ok_or(ENOENT));
     }
-    None
+    // realpath calls readlink for every path component. A known procfs
+    // node that is not a link must return EINVAL, not fall through to a
+    // usually nonexistent file in the underlying root filesystem.
+    Some(Err(EINVAL))
 }
 
 pub(super) fn linux_proc_content(file: u16, pid: u32) -> Vec<u8> {
@@ -381,7 +405,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE);
+    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK);
     write_linux_stat(
         stat_ptr,
         PROCFS_DEV,
@@ -428,7 +452,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
-    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE);
+    let is_link = matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE | LINUX_PROC_SELF_LINK);
     write_linux_statx(
         statx_ptr,
         PROCFS_DEV,
@@ -650,8 +674,8 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             push_dirent(
                 &mut entries,
                 "self",
-                proc_inode(LINUX_PROC_SELF_DIR, 0),
-                DT_DIR,
+                proc_inode(LINUX_PROC_SELF_LINK, 0),
+                DT_LNK,
             );
             push_dirent(
                 &mut entries,
