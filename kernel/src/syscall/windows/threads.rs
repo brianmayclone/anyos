@@ -1,4 +1,4 @@
-//! Win64 worker threads run in the calling process's page directory.
+//! Win32 and Win64 worker threads run in the calling process's page directory.
 //! The generated CreateThread code invokes the callbacks in user mode.
 use super::*;
 use crate::syscall::handlers::{self, helpers};
@@ -88,11 +88,70 @@ pub(super) fn current() -> Option<Arc<Worker>> {
 struct Storage {
     start: u64,
     size: u64,
+    compat: bool,
 }
 
 impl Storage {
     fn release(&self) {
-        handlers::sys_munmap_u64(self.start, self.size);
+        if self.compat {
+            handlers::sys_munmap(self.start as u32, self.size as u32);
+        } else {
+            handlers::sys_munmap_u64(self.start, self.size);
+        }
+    }
+
+    // Only the TEB, TLS vector, template copies and stack are per-thread.
+    // The PE32 runtime reads module callbacks and process arguments via
+    // the original process block. It executes callbacks entirely in ring 3.
+    fn initialize32(
+        &self,
+        modules: &[Arc<ThreadModule>],
+        stack: u64,
+        entry: u64,
+        arg: u64,
+    ) -> Option<u64> {
+        let teb = self.start;
+        let top = teb.checked_add(self.size)?;
+        let lower = top - stack;
+        let peb = current_process_peb_base();
+        let pid = read_user_u32(current_process_teb_base() + 0x20)?;
+        let vector = teb + PAGE_SIZE;
+        let mut next = vector + PAGE_SIZE;
+        for m in modules {
+            if m.size == 0 {
+                continue;
+            }
+            if m.slot >= 1024 || next.checked_add(m.size)? > lower - PAGE_SIZE
+                || !write_user_u32(vector + 4 * m.slot as u64, u32::try_from(next).ok()?)
+                || (!m.initial.is_empty()
+                    && !helpers::copy_to_user_bytes(next, &m.initial, m.initial.len()))
+            {
+                return None;
+            }
+            next += align_up(m.size, 16);
+        }
+        let created = (crate::time::wall_clock_unix_ms() + 11_644_473_600_000) * 10_000;
+        for (off, value) in [
+            (0, u32::MAX as u64),
+            (4, top),
+            (8, lower),
+            (0x18, teb),
+            (0x20, pid as u64),
+            (0x2c, vector),
+            (0x30, peb),
+            (0x800, entry),
+            (0x804, arg),
+        ] {
+            if !write_user_u32(teb + off, u32::try_from(value).ok()?) {
+                return None;
+            }
+        }
+        if !write_user_u64(teb + 0x808, created) {
+            return None;
+        }
+        let removed = handlers::discard_process_pages(lower - PAGE_SIZE, lower);
+        scheduler::adjust_current_user_pages(-removed);
+        Some(top - 4)
     }
 
     fn initialize(
@@ -182,12 +241,18 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
         data += align_up(m.size, 16) + m.calls.len() as u64 * 16;
     }
     let size = align_up(data, PAGE_SIZE) + stack;
-    let start = handlers::map_thread_storage(size);
+    let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    let start = handlers::map_thread_storage(size, !compat);
     if start == u64::MAX || start == 0 {
         return None;
     }
-    let storage = Storage { start, size };
-    let Some(rsp) = storage.initialize(&modules, stack, regs.r8, regs.r9) else {
+    let storage = Storage { start, size, compat };
+    let rsp = if compat {
+        storage.initialize32(&modules, stack, regs.r8, regs.r9)
+    } else {
+        storage.initialize(&modules, stack, regs.r8, regs.r9)
+    };
+    let Some(rsp) = rsp else {
         storage.release();
         return None;
     };
@@ -202,7 +267,13 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
         storage.release();
         return None;
     }
-    scheduler::set_thread_windows_gs_base(tid, start);
+    let wrote_tid = if compat {
+        scheduler::set_thread_linux_fs_base(tid, start);
+        write_user_u32(start + 0x24, tid)
+    } else {
+        scheduler::set_thread_windows_gs_base(tid, start);
+        write_user_u64(start + 0x48, tid as u64)
+    };
     let suspended = flags & CREATE_SUSPENDED != 0;
     let worker = Arc::new(Worker {
         tid,
@@ -212,7 +283,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
     });
     let handle = handles::open(handles::Object::Worker(worker.clone()));
     if handle == 0
-        || !write_user_u64(start + 0x48, tid as u64)
+        || !wrote_tid
         || (id_out != 0 && !write_user_u32(id_out, tid))
     {
         handles::close(handle);

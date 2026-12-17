@@ -548,8 +548,8 @@ pub fn sys_mmap_u64(size: u64) -> u64 {
 }
 
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn map_thread_storage(size: u64) -> u64 {
-    sys_mmap_impl(size, true, crate::memory::virtual_mem::page_nx_flag())
+pub(crate) fn map_thread_storage(size: u64, high: bool) -> u64 {
+    sys_mmap_impl(size, high, crate::memory::virtual_mem::page_nx_flag())
 }
 
 /// sys_munmap_u64 - Unmap pages mapped via sys_mmap_u64 (high-VA region).

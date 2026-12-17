@@ -191,6 +191,7 @@ CRT int __initialize_lconv_for_unsigned_char(void);
 static volatile u32 index = 0xffffffff;
 static const u32 value = 0x3278;
 static u32 loaded;
+static volatile u32 thread_detach, thread_cleanup;
 static u32 *tls(void) {
     u32 **slots;
     __asm__ volatile("movl %%fs:0x2c,%0" : "=r"(slots));
@@ -198,6 +199,10 @@ static u32 *tls(void) {
 }
 static void __stdcall attach(u32 base, u32 why, void *reserved) {
     (void)reserved;
+    if (why == 2 && base == loaded && !tls()[1] && tls()[0] == value)
+        tls()[1] = 91;
+    if (why == 3 && base == loaded && tls()[1] == 92)
+        thread_detach++;
     if (why == 1 && index == 0 && tls()[0] == value && !tls()[1]) {
         loaded = base;
         tls()[1] = 77;
@@ -317,6 +322,59 @@ API void GetSystemInfo(u32 *);
 API int GetLocaleInfoEx(const uint16_t *, u32, uint16_t *, int);
 __declspec(dllimport) int __cdecl strncat_s(char *, u32, const char *, u32);
 
+API u32 CreateThread(void *, u32, u32(__stdcall *)(void *), void *, u32, u32 *);
+API u32 ResumeThread(u32);
+API int GetExitCodeThread(u32, u32 *);
+API u32 FlsAlloc(void(__stdcall *)(void *));
+API void *FlsGetValue(u32);
+API int FlsSetValue(u32, void *);
+API int FlsFree(u32);
+API u32 CreateWaitableTimerW(void *, int, const uint16_t *);
+API int SetWaitableTimerEx(u32, const int64_t *, int, void *, void *, void *, u32);
+API int CancelWaitableTimer(u32);
+CRT u32 _clearfp(void);
+static void __stdcall cleanup(void *arg) {
+    if ((u32)arg == 73)
+        thread_cleanup++;
+}
+static u32 __stdcall thread_main(void *arg) {
+    u32 *state = arg;
+    if (tls()[1] != 91 || GetCurrentProcessId() != state[0] || GetCurrentThreadId() != state[1] ||
+        (u32)GetCommandLineA() != state[2] || TlsGetValue(state[3]) || FlsGetValue(state[4]) ||
+        !TlsSetValue(state[3], arg) || !FlsSetValue(state[4], (void *)73) ||
+        !PostQueuedCompletionStatus(state[5], 9, GetCurrentThreadId(), 0))
+        return 3;
+    SetLastError(445);
+    tls()[1] = 92;
+    return GetLastError() == 445 ? 97 : 4;
+}
+static int thread_test(void) {
+    u32 state[6] = {GetCurrentProcessId(),  0,
+                    (u32)GetCommandLineA(), TlsAlloc(),
+                    FlsAlloc(cleanup),      CreateIoCompletionPort(~0u, 0, 0, 0)};
+    if (!state[5] || !TlsSetValue(state[3], state) || !FlsSetValue(state[4], state))
+        return 0;
+    u32 h = CreateThread(0, 0, thread_main, state, 4, &state[1]), code, bytes, key, over;
+    if (!h || !state[1] || !GetExitCodeThread(h, &code) || code != 259 || WaitForSingleObject(h, 0) != 258)
+        return 0;
+    SetLastError(135);
+    if (ResumeThread(h) != 1 || !GetQueuedCompletionStatus(state[5], &bytes, &key, &over, 3000) ||
+        bytes != 9 || key != state[1] || over || WaitForSingleObject(h, 3000) || GetLastError() != 135 ||
+        !GetExitCodeThread(h, &code) || code != 97 || thread_cleanup != 1 || thread_detach != 1 ||
+        tls()[1] != 77 || TlsGetValue(state[3]) != state || FlsGetValue(state[4]) != state)
+        return 0;
+    return CloseHandle(h) && CloseHandle(state[5]) && TlsFree(state[3]) && FlsFree(state[4]);
+}
+static int timer_test(void) {
+    int64_t due = -20000, expired = 0;
+    u32 h = CreateWaitableTimerW(0, 0, 0);
+    if (!h || WaitForSingleObject(h, 0) != 258 || !SetWaitableTimerEx(h, &due, 0, 0, 0, 0, 0) ||
+        WaitForSingleObject(h, 1000) || WaitForSingleObject(h, 0) != 258 || !CloseHandle(h))
+        return 0;
+    h = CreateWaitableTimerW(0, 1, 0);
+    return h && SetWaitableTimerEx(h, &expired, 100, 0, 0, 0, 0) && CancelWaitableTimer(h) &&
+           !WaitForSingleObject(h, 0) && !WaitForSingleObject(h, 0) && CloseHandle(h);
+}
 static int profile_test(void) {
     u32 p, sys, info[9] = {0}, value = 0;
     uint16_t buf[8];
@@ -610,6 +668,11 @@ int mainCRTStartup(void) {
         return 72;
     if (!winsock_test())
         return 36;
+    _clearfp();
+    if (_clearfp() || !timer_test())
+        return 76;
+    if (!thread_test())
+        return 77;
     if (!profile_test())
         return 74;
     if (!sync_test())

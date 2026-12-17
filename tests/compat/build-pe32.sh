@@ -64,6 +64,16 @@ EXPORTS
  WaitForSingleObject@8
  WaitForMultipleObjects@16
  CreateEventExW@16
+ CreateThread@24
+ ResumeThread@4
+ GetExitCodeThread@8
+ FlsAlloc@4
+ FlsFree@4
+ FlsGetValue@4
+ FlsSetValue@8
+ CreateWaitableTimerW@12
+ SetWaitableTimerEx@28
+ CancelWaitableTimer@4
  SetEvent@4
  ResetEvent@4
  CreateMutexW@12
@@ -141,6 +151,7 @@ EXPORTS
  __stdio_common_vsnprintf_s
  __stdio_common_vswprintf_s
  strncat_s
+ _clearfp
  _controlfp_s
  __initialize_lconv_for_unsigned_char
 DEF

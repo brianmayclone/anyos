@@ -2,6 +2,7 @@
 //! the IAT, TEB and TLS vector, are 32-bit. The runtime lives below the low mmap
 //! arena and uses the ordinary WXE service interface.
 use super::*;
+use crate::syscall::windows::{register_module, ThreadModule};
 use crate::syscall::windows::{register_process, WxeProcessInit, WxeProcessModuleInit};
 use alloc::collections::BTreeMap;
 
@@ -225,6 +226,7 @@ fn install_tls(
     data: &[u8],
     info: &PeImageInfo,
     block: &mut [u8],
+    module: &mut ThreadModule,
 ) -> Result<u32, &'static str> {
     word(block, 0x2c, TEB + 0x8000);
     if info.tls_rva == 0 && info.tls_size == 0 {
@@ -244,9 +246,13 @@ fn install_tls(
         return Err(BAD_TLS);
     }
     let mapped = allocate(pd, TLS, align_up(size.max(1) as u64, PAGE_SIZE) / PAGE_SIZE)?;
+    module.size = size.max(1) as u64;
     if len != 0 {
         let off = offset(data, info, va_rva(start)?, len as usize)?;
-        copy_to_user_pd(pd, TLS, &data[off..off + len as usize]);
+        module
+            .initial
+            .extend_from_slice(&data[off..off + len as usize]);
+        copy_to_user_pd(pd, TLS, &module.initial);
     }
     copy_to_user_pd(pd, info.image_base + idx as u64, &0u32.to_le_bytes());
     word(block, 0x8000, TLS);
@@ -356,7 +362,8 @@ pub(super) fn load(
     pages += allocate(pd, TEB, BLOCK as u64 / PAGE_SIZE)?;
     let mut block = alloc::vec![0u8;BLOCK];
     link(pd, &data, &info, &mut block, &exports(&runtime, &rt)?)?;
-    pages += install_tls(pd, &data, &info, &mut block)?;
+    let mut module = ThreadModule::new(info.image_base);
+    pages += install_tls(pd, &data, &info, &mut block, &mut module)?;
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
     let mut env = default_environment_entries();
@@ -449,6 +456,7 @@ pub(super) fn load(
             },
         ],
     });
+    register_module(pd.as_u64(), module);
     for entry in &env {
         if let Some((key, value)) = entry.split_once('=') {
             crate::task::env::set(pd.as_u64(), key, value);

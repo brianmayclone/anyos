@@ -130,7 +130,10 @@ int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(u32 h, u32 *out) {
     *out = c->done ? c->code : 259;
     return 1;
 }
+extern u32 wait_timer(u32, u32);
 u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
+    if ((h >> 24) == 0x54)
+        return wait_timer(h, ms);
     if ((h >> 24) == 0x52) {
         u32 r = wxe_call(0x274, h, ms, 0, 0);
         if (r == UINT32_MAX)
@@ -154,7 +157,10 @@ u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
 }
 extern int close_token(u32 handle);
 extern int close_port(u32);
+extern int close_timer(u32);
 int WIN(CloseHandle, 4) CloseHandle(u32 h) {
+    if ((h >> 24) == 0x54)
+        return close_timer(h);
     if ((h >> 24) == 0x53)
         return close_port(h);
     if ((h >> 24) == 0x52) {

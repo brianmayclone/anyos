@@ -2,6 +2,9 @@
 // Bootstrap for x86 applications running directly in IA-32e compatibility mode.
 #include "runtime.h"
 extern void Wxe32Missing(void);
+// The primary control block immediately precedes the PEB. Worker
+// threads have a private TEB but share this block for process data.
+static u32 process_block(void) { return DWORD(teb() + 0x30) - 0x1000; }
 static u32 image(void) { return DWORD(DWORD(teb() + 0x30) + 8); }
 
 void WIN(SetLastError, 4) SetLastError(u32 e) { DWORD(teb() + 0x34) = e; }
@@ -10,8 +13,8 @@ u32 WIN(GetCurrentThreadId, 0) GetCurrentThreadId(void) { return DWORD(teb() + 0
 u32 WIN(GetCurrentProcessId, 0) GetCurrentProcessId(void) { return DWORD(teb() + 0x20); }
 u32 WIN(GetCurrentProcess, 0) GetCurrentProcess(void) { return UINT32_MAX; }
 u32 WIN(GetCurrentThread, 0) GetCurrentThread(void) { return UINT32_MAX - 1; }
-u8 *WIN(GetCommandLineA, 0) GetCommandLineA(void) { return PTR(teb() + 0x3000); }
-u16 *WIN(GetCommandLineW, 0) GetCommandLineW(void) { return PTR(teb() + 0x3800); }
+u8 *WIN(GetCommandLineA, 0) GetCommandLineA(void) { return PTR(process_block() + 0x3000); }
+u16 *WIN(GetCommandLineW, 0) GetCommandLineW(void) { return PTR(process_block() + 0x3800); }
 u32 WIN(GetModuleFileNameA, 12) GetModuleFileNameA(u32 mod, char *out, u32 n) {
     return wxe_call(0x227, mod, U(out), n, 0);
 }
@@ -20,7 +23,7 @@ u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
 }
 u32 WIN(GetStdHandle, 4) GetStdHandle(int id) {
     if (id >= -12 && id <= -10)
-        return DWORD(teb() + 0x2018 + (-10 - id) * 4);
+        return DWORD(process_block() + 0x2018 + (-10 - id) * 4);
     SetLastError(87);
     return UINT32_MAX;
 }
@@ -117,7 +120,7 @@ __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
 __declspec(noreturn) void missing_import(void) {
     u32 index = (U(__builtin_return_address(0)) - U(Wxe32Missing)) / 5 - 1;
     if (index < 4096) {
-        u32 slot = teb() + 0x10000 + index * 8;
+        u32 slot = process_block() + 0x10000 + index * 8;
         char text[576];
         const char *parts[] = {"WXE32: missing ", PTR(DWORD(slot)), "!",
                                DWORD(slot + 4) ? PTR(DWORD(slot + 4)) : "<ordinal>", "\n"};
@@ -182,7 +185,7 @@ int WIN(HeapFree, 12) HeapFree(u32 heap, u32 flags, void *p) {
 }
 
 __declspec(noreturn) void Wxe32Entry(void) {
-    Callback *list = PTR(teb() + 0x9000);
+    Callback *list = PTR(process_block() + 0x9000);
     for (unsigned i = 0; i < 64 && list[i]; i++)
         list[i](PTR(image()), 1, NULL);
     int(__cdecl * start)(void) = PTR(DWORD(teb() + 0x800));
@@ -243,51 +246,158 @@ u32 WIN(EncodePointer, 4) EncodePointer(u32 p) {
 }
 u32 WIN(DecodePointer, 4) DecodePointer(u32 p) { return EncodePointer(p); }
 
-// All supported PE32 processes currently have one thread and one fiber.
+// One fiber per thread. Allocation and cleanup registrations are
+// process-wide, while each TEB has its own values. Epochs invalidate
+// stale values after a slot is freed and reallocated on another thread.
 typedef void(__stdcall *Cleanup)(void *);
-static struct {
-    int used;
+typedef struct {
+    u32 epoch;
     Cleanup cleanup;
-    void *value;
-} fls[128];
-u32 WIN(FlsAlloc, 4) FlsAlloc(Cleanup cb) {
-    for (u32 i = 1; i < 128; i++)
-        if (!fls[i].used) {
-            fls[i].used = 1;
-            fls[i].cleanup = cb;
-            fls[i].value = NULL;
-            return i;
-        }
+} Slot;
+static Slot fls[128], tls_slots[64];
+static u32 storage_lock;
+static void lock_slots(void) {
+    while (__atomic_exchange_n(&storage_lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+static void unlock_slots(void) { __atomic_store_n(&storage_lock, 0, __ATOMIC_RELEASE); }
+static u32 alloc_slot(Slot *slots, u32 first, u32 limit, Cleanup cb) {
+    lock_slots();
+    for (u32 i = first; i < limit; i++) {
+        if (slots[i].epoch & 1)
+            continue;
+        slots[i].cleanup = cb;
+        slots[i].epoch++;
+        unlock_slots();
+        return i;
+    }
+    unlock_slots();
     SetLastError(8);
     return UINT32_MAX;
 }
-int WIN(FlsSetValue, 8) FlsSetValue(u32 index, void *v) {
-    if (index >= 128 || !fls[index].used) {
-        SetLastError(87);
-        return 0;
-    }
-    fls[index].value = v;
-    return 1;
-}
-void *WIN(FlsGetValue, 4) FlsGetValue(u32 index) {
-    if (index >= 128 || !fls[index].used) {
+static u32 *slot_value(Slot *slots, u32 i) {
+    int fiber = slots == fls;
+    if (i >= (fiber ? 128u : 64u) || !(slots[i].epoch & 1)) {
         SetLastError(87);
         return NULL;
     }
-    SetLastError(0);
-    return fls[index].value;
+    u32 *version = PTR(teb() + (fiber ? 0x400 : 0x900) + 4 * i);
+    u32 *value = PTR(teb() + (fiber ? 0x200 : 0xe10) + 4 * i);
+    if (*version != slots[i].epoch) {
+        *value = 0;
+        *version = slots[i].epoch;
+    }
+    return value;
 }
-int WIN(FlsFree, 4) FlsFree(u32 index) {
-    if (index >= 128 || !fls[index].used) {
+static int set_slot(Slot *slots, u32 i, void *v) {
+    lock_slots();
+    u32 *p = slot_value(slots, i);
+    if (p)
+        *p = U(v);
+    unlock_slots();
+    return p != NULL;
+}
+static void *get_slot(Slot *slots, u32 i) {
+    lock_slots();
+    u32 *p = slot_value(slots, i);
+    void *result = p ? PTR(*p) : NULL;
+    if (p)
+        SetLastError(0);
+    unlock_slots();
+    return result;
+}
+static int free_slot(Slot *slots, u32 i) {
+    lock_slots();
+    u32 *p = slot_value(slots, i);
+    if (!p) {
+        unlock_slots();
+        return 0;
+    }
+    void *v = PTR(*p);
+    *p = 0;
+    Cleanup cleanup = slots[i].cleanup;
+    slots[i].epoch++;
+    unlock_slots();
+    if (v && cleanup)
+        cleanup(v);
+    return 1;
+}
+u32 WIN(FlsAlloc, 4) FlsAlloc(Cleanup cb) { return alloc_slot(fls, 1, 128, cb); }
+int WIN(FlsSetValue, 8) FlsSetValue(u32 index, void *v) { return set_slot(fls, index, v); }
+void *WIN(FlsGetValue, 4) FlsGetValue(u32 index) { return get_slot(fls, index); }
+int WIN(FlsFree, 4) FlsFree(u32 index) { return free_slot(fls, index); }
+u32 WIN(TlsAlloc, 0) TlsAlloc(void) { return alloc_slot(tls_slots, 0, 64, NULL); }
+int WIN(TlsSetValue, 8) TlsSetValue(u32 index, void *v) { return set_slot(tls_slots, index, v); }
+void *WIN(TlsGetValue, 4) TlsGetValue(u32 index) { return get_slot(tls_slots, index); }
+int WIN(TlsFree, 4) TlsFree(u32 index) { return free_slot(tls_slots, index); }
+
+static void notify_thread(u32 reason) {
+    Callback *list = PTR(process_block() + 0x9000);
+    for (unsigned i = 0; i < 64 && list[i]; i++)
+        list[i](PTR(image()), reason, NULL);
+}
+__declspec(noreturn) void WIN(ExitThread, 4) ExitThread(u32 status) {
+    if (teb() == process_block())
+        ExitProcess(status);
+    if (!DWORD(teb() + 0x814)) {
+        DWORD(teb() + 0x814) = 1;
+        for (u32 i = 1; i < 128; i++) {
+            lock_slots();
+            u32 *p = (fls[i].epoch & 1) ? slot_value(fls, i) : NULL;
+            void *v = p ? PTR(*p) : NULL;
+            Cleanup cb = fls[i].cleanup;
+            if (p)
+                *p = 0;
+            unlock_slots();
+            if (cb && v)
+                cb(v);
+        }
+        notify_thread(3);
+    }
+    wxe_call(2, 0, status, 0, 0);
+    __builtin_trap();
+}
+typedef u32(__stdcall *ThreadProc)(void *);
+static __declspec(noreturn) void worker_entry(void) {
+    ThreadProc proc = PTR(DWORD(teb() + 0x800));
+    void *arg = PTR(DWORD(teb() + 0x804));
+    notify_thread(2);
+    ExitThread(proc(arg));
+}
+u32 WIN(CreateThread, 24)
+    CreateThread(const u32 *attrs, u32 stack, ThreadProc proc, void *arg, u32 flags, u32 *tid) {
+    if (!proc || (flags & ~0x10004u)) {
         SetLastError(87);
         return 0;
     }
-    void *value = fls[index].value;
-    Cleanup cleanup = fls[index].cleanup;
-    fls[index].used = 0;
-    if (value && cleanup)
-        cleanup(value);
-    return 1;
+    if (attrs && (*attrs != 12 || attrs[1] || attrs[2])) {
+        SetLastError(50);
+        return 0;
+    }
+    u32 handle = wxe_call8(0x27a, U(worker_entry), stack, U(proc), U(arg), flags & 4, U(tid), 0, 0);
+    if (!handle)
+        SetLastError(8);
+    return handle;
+}
+u32 WIN(ResumeThread, 4) ResumeThread(u32 h) {
+    u32 result = wxe_call(0x27b, h, 0, 0, 0);
+    if (result == UINT32_MAX)
+        SetLastError(6);
+    return result;
+}
+int WIN(GetExitCodeThread, 8) GetExitCodeThread(u32 h, u32 *out) {
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    if (h == GetCurrentThread()) {
+        *out = 259;
+        return 1;
+    }
+    if (wxe_call(0x27c, h, U(out), 0, 0))
+        return 1;
+    SetLastError(6);
+    return 0;
 }
 
 typedef void(__cdecl *Init)(void);
@@ -297,7 +407,8 @@ typedef struct {
 } ExitTable;
 static ExitTable process_exit;
 static Callback tls_exit;
-static int app_type, file_mode, new_mode, commit_mode, crt_errno;
+static int app_type, file_mode, new_mode, commit_mode;
+#define crt_errno (*(int *)PTR(teb() + 0x810))
 CRT int *_errno(void) { return &crt_errno; }
 CRT void _set_app_type(int type) { app_type = type; }
 CRT int _query_app_type(void) { return app_type; }
@@ -656,47 +767,6 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
     return NULL;
 }
 
-// Dynamic TLS slots are separate from the loader's static TLS vector.
-// Store the first 64 slots at TEB.TlsSlots for code that reads them directly.
-static uint64_t tls_used;
-u32 WIN(TlsAlloc, 0) TlsAlloc(void) {
-    for (u32 slot = 0; slot < 64; ++slot) {
-        uint64_t bit = UINT64_C(1) << slot;
-        if (!(tls_used & bit)) {
-            tls_used |= bit;
-            DWORD(teb() + 0xe10 + 4 * slot) = 0;
-            return slot;
-        }
-    }
-    SetLastError(8);
-    return UINT32_MAX;
-}
-static int tls_valid(u32 slot) {
-    if (slot < 64 && (tls_used & (UINT64_C(1) << slot)))
-        return 1;
-    SetLastError(87);
-    return 0;
-}
-int WIN(TlsFree, 4) TlsFree(u32 slot) {
-    if (!tls_valid(slot))
-        return 0;
-    tls_used &= ~(UINT64_C(1) << slot);
-    DWORD(teb() + 0xe10 + 4 * slot) = 0;
-    return 1;
-}
-void *WIN(TlsGetValue, 4) TlsGetValue(u32 slot) {
-    if (!tls_valid(slot))
-        return NULL;
-    SetLastError(0);
-    return PTR(DWORD(teb() + 0xe10 + 4 * slot));
-}
-int WIN(TlsSetValue, 8) TlsSetValue(u32 slot, void *v) {
-    if (!tls_valid(slot))
-        return 0;
-    DWORD(teb() + 0xe10 + 4 * slot) = U(v);
-    return 1;
-}
-
 // The loader splits the command line once and constructs both sets of
 // null-terminated vectors. Keep the CRT's mutable view separate.
 static int argc;
@@ -712,17 +782,17 @@ static int configure_argv(int mode, int wide) {
         return 0;
     if (mode != 1)
         return crt_errno = mode == 2 ? 40 : 22;
-    argc = DWORD(teb() + 0xb000);
+    argc = DWORD(process_block() + 0xb000);
     if (wide)
-        wargv = PTR(DWORD(teb() + 0xb008));
+        wargv = PTR(DWORD(process_block() + 0xb008));
     else
-        argv = PTR(DWORD(teb() + 0xb004));
+        argv = PTR(DWORD(process_block() + 0xb004));
     return 0;
 }
 CRT int _configure_narrow_argv(int mode) { return configure_argv(mode, 0); }
 CRT int _configure_wide_argv(int mode) { return configure_argv(mode, 1); }
-CRT char **_get_initial_narrow_environment(void) { return PTR(DWORD(teb() + 0xb00c)); }
-CRT u16 **_get_initial_wide_environment(void) { return PTR(DWORD(teb() + 0xb010)); }
+CRT char **_get_initial_narrow_environment(void) { return PTR(DWORD(process_block() + 0xb00c)); }
+CRT u16 **_get_initial_wide_environment(void) { return PTR(DWORD(process_block() + 0xb010)); }
 CRT int _initialize_narrow_environment(void) {
     envp = _get_initial_narrow_environment();
     return 0;
@@ -817,7 +887,7 @@ CRT int _controlfp_s(u32 *out, u32 value, u32 mask) {
 
 // Give the caller an independent snapshot, including the final empty string.
 static void *copy_environment(u32 offset, unsigned width) {
-    u8 *src = PTR(teb() + offset);
+    u8 *src = PTR(process_block() + offset);
     int last_empty = 0;
     for (unsigned n = width; n <= 4096; n += width) {
         if (src[n - width] || (width == 2 && src[n - 1])) {
@@ -869,7 +939,7 @@ static int times(u32 handle, u32 expected, uint64_t *created, uint64_t *ended, u
         SetLastError(998);
         return 0;
     }
-    *created = *(uint64_t *)PTR(teb() + 0x808);
+    *created = *(uint64_t *)PTR((handle == GetCurrentProcess() ? process_block() : teb()) + 0x808);
     *ended = 0;
     return 1;
 }
@@ -1545,3 +1615,26 @@ int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *all
     *active = info[4];
     return 1;
 }
+
+// Snapshot both status words before clearing sticky exception flags.
+// Keep rounding, precision, exception masks and denormal modes unchanged.
+static u32 fp_status(int clear) {
+    static const u32 em[6] = {0x10, 0x80000, 8, 4, 2, 1};
+    u16 sw;
+    u32 mx;
+    __asm__ volatile("fnstsw %0" : "=am"(sw));
+    __asm__ volatile("stmxcsr %0" : "=m"(mx));
+    u32 status = 0;
+    for (unsigned i = 0; i < 6; i++)
+        if ((sw | mx) & (1u << i))
+            status |= em[i];
+    if (sw & 64)
+        status |= (sw & 512) ? 0x20000 : 0x40000;
+    if (clear) {
+        mx &= ~63u;
+        __asm__ volatile("fnclex; ldmxcsr %0" ::"m"(mx));
+    }
+    return status;
+}
+CRT u32 _clearfp(void) { return fp_status(1); }
+CRT u32 _statusfp(void) { return fp_status(0); }

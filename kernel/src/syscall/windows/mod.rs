@@ -1351,7 +1351,13 @@ fn last_error_address() -> u64 {
 fn current_process_teb_base() -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
-        let teb = crate::task::scheduler::current_thread_windows_gs_base();
+        let teb = if crate::task::scheduler::current_thread_abi()
+            == crate::task::abi::AbiPersonality::WindowsI386
+        {
+            crate::task::scheduler::current_thread_linux_fs_base()
+        } else {
+            crate::task::scheduler::current_thread_windows_gs_base()
+        };
         if teb != 0 {
             return teb;
         }
