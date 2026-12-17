@@ -125,6 +125,7 @@ fn build_graphics() {
         "process",
         "completion",
         "messages",
+        "token",
         "nls",
         "timer",
         "slist",
@@ -142,7 +143,7 @@ fn build_graphics() {
         "msi",
     ] {
         let file = match source {
-            "completion" | "timer" | "messages" | "nls" => format!("win32/{source}.c"),
+            "completion" | "timer" | "messages" | "token" | "nls" => format!("win32/{source}.c"),
             _ => format!("{source}.c"),
         };
         let obj = format!("{source}.obj");

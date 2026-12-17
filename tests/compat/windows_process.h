@@ -75,3 +75,52 @@ static void test_process(void) {
         DecodePointer(EncodePointer(UINTPTR_MAX)) != UINTPTR_MAX)
         ExitProcess(185);
 }
+
+IMPORT int OpenProcessToken(uintptr_t, unsigned, uintptr_t *);
+IMPORT int OpenThreadToken(uintptr_t, unsigned, int, uintptr_t *);
+IMPORT int GetTokenInformation(uintptr_t, unsigned, void *, unsigned, unsigned *);
+IMPORT int DuplicateToken(uintptr_t, unsigned, uintptr_t *);
+IMPORT int CheckTokenMembership(uintptr_t, const void *, int *);
+IMPORT unsigned GetLengthSid(const void *);
+IMPORT int IsValidSid(const void *);
+
+static void test_tokens(void) {
+    uintptr_t token, duplicate;
+    unsigned needed;
+    union {
+        uintptr_t pointers[16];
+        unsigned dwords[32];
+    } info;
+    unsigned *d = info.dwords;
+    // The WXE principal can be queried but cannot be changed through these handles.
+    if (OpenProcessToken(0xffffffff, 8, &token) || token || GetLastError() != 6 ||
+        OpenProcessToken(UINTPTR_MAX, 0x20, &token) || token || GetLastError() != 5 ||
+        OpenThreadToken(UINTPTR_MAX - 1, 8, 1, &token) || token || GetLastError() != 1008 ||
+        !OpenProcessToken(UINTPTR_MAX, 10, &token) || !token)
+        ExitProcess(203);
+    d[0] = 1234;
+    if (GetTokenInformation(token, 1, &info, 31, &needed) || needed != 32 ||
+        GetLastError() != 122 || d[0] != 1234 || !GetTokenInformation(token, 1, &info, 32, &needed) ||
+        info.pointers[0] != (uintptr_t)(d + 4) || d[2] || !IsValidSid(d + 4) ||
+        GetLengthSid(d + 4) != 16 || d[6] != 1)
+        ExitProcess(204);
+    unsigned uid = d[7];
+    if (GetTokenInformation(UINTPTR_MAX - 3, 25, NULL, 0, &needed) || needed != 28 ||
+        GetLastError() != 122 || !GetTokenInformation(token, 25, &info, 28, &needed) ||
+        info.pointers[0] != (uintptr_t)(d + 4) || d[2] != 0x60 ||
+        GetLengthSid(d + 4) != 12 || d[5] != 16u << 24 || d[6] != (uid ? 0x2000u : 0x3000u))
+        ExitProcess(205);
+    if (!GetTokenInformation(token, 2, &info, sizeof info, &needed) ||
+        d[0] != (uid ? 2u : 3u) || needed != 4 + d[0] * 32 ||
+        info.pointers[1] != (uintptr_t)(d + 2 + 4 * d[0]) ||
+        info.pointers[2 * d[0] - 1] != (uintptr_t)((uint8_t *)d + needed - 12))
+        ExitProcess(206);
+    int member;
+    void *everyone = (uint8_t *)d + needed - 12;
+    if (DuplicateToken(token, 2, &duplicate) || GetLastError() != 1346 ||
+        !DuplicateToken(token, 1, &duplicate) || !CloseHandle(token) ||
+        !CheckTokenMembership(duplicate, everyone, &member) || !member ||
+        GetTokenInformation(token, 8, d, 4, &needed) || GetLastError() != 6 ||
+        !GetTokenInformation(duplicate, 8, d, 4, &needed) || d[0] != 2 || !CloseHandle(duplicate))
+        ExitProcess(207);
+}

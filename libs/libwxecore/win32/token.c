@@ -1,67 +1,108 @@
 // SPDX-License-Identifier: MIT
 // A query-only view of the current anyOS process identity. Token handles
 // never grant a permission, and cannot be used to impersonate anyone.
-#include "runtime.h"
+#include "dispatcher.h"
+#ifdef _M_IX86
 extern void *malloc(size_t);
 extern void free(void *);
-enum { BASE = 0x5a000000, MAX_TOKENS = 32 };
-static struct {
-    u32 handle, principal, rights, type;
-} tokens[MAX_TOKENS];
-static u32 generation;
+#define sid_alloc malloc
+#define sid_free free
+static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0); }
+#else
+typedef uint8_t u8;
+DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
+DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
+DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
+static void *sid_alloc(size_t bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
+static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
+#endif
+
+typedef struct {
+    u32 *sid;
+    u32 attributes;
+} SidAttributes;
+typedef struct {
+    uintptr_t handle;
+    u32 principal, rights, type;
+} Token;
+
+enum { MAX_TOKENS = 32 };
+static Token tokens[MAX_TOKENS];
+static u32 generation, lock;
+static void enter(void) {
+    while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
+
+// Copy the token while it is live. A concurrent CloseHandle can then
+// release the slot without altering the identity seen by this caller.
+static int lookup(uintptr_t handle, Token *out) {
+    enter();
+    *out = tokens[handle % MAX_TOKENS];
+    leave();
+    return handle && out->handle == handle;
+}
 static int error(u32 code) {
     SetLastError(code);
     return 0;
 }
 
-static int allocate(u32 identity, u32 rights, u32 type, u32 *out) {
+static int allocate(u32 identity, u32 rights, u32 type, uintptr_t *out) {
+    enter();
     for (unsigned i = 0; i < MAX_TOKENS; i++) {
-        u32 handle = BASE + (generation++ & 0xffffff);
+        uintptr_t handle = DISPATCH_TOKEN | (generation++ & DISPATCH_ID_MASK);
         unsigned idx = handle % MAX_TOKENS;
         if (tokens[idx].handle)
             continue;
         tokens[idx].principal = identity;
         tokens[idx].rights = rights;
         tokens[idx].type = type;
-        *out = tokens[idx].handle = handle;
+        tokens[idx].handle = handle;
+        leave();
+        *out = handle;
         return 1;
     }
+    leave();
     return error(4);
 }
-int WIN(OpenProcessToken, 12) OpenProcessToken(u32 process, u32 rights, u32 *out) {
+int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, uintptr_t *out) {
     if (!out)
         return error(87);
     *out = 0;
-    if (process != UINT32_MAX)
+    if (process != UINTPTR_MAX)
         return error(6);
     if (!(rights & 10) || (rights & ~0x2000au))
         return error(5);
     u32 identity;
-    if (!wxe_call(0x2aa, U(&identity), 0, 0, 0))
+    if (!WxeCurrentPrincipal(&identity))
         return error(5);
     return allocate(identity, rights, 1, out);
 }
 // SecurityIdentification duplicates can be used to query membership.
 // They have no authority to become a thread's effective identity.
-int WIN(DuplicateToken, 12) DuplicateToken(u32 handle, u32 level, u32 *out) {
+int WIN(DuplicateToken, 12) DuplicateToken(uintptr_t handle, u32 level, uintptr_t *out) {
     if (!out || level > 3)
         return error(87);
     *out = 0;
-    unsigned idx = handle % MAX_TOKENS;
-    if (!handle || tokens[idx].handle != handle)
+    Token token;
+    if (!lookup(handle, &token))
         return error(6);
-    if (!(tokens[idx].rights & 2))
+    if (!(token.rights & 2))
         return error(5);
     if (level != 1)
         return error(1346);
-    return allocate(tokens[idx].principal, 8, 2, out);
+    return allocate(token.principal, 8, 2, out);
 }
-int close_token(u32 handle) {
+int close_token(uintptr_t handle) {
     unsigned idx = handle % MAX_TOKENS;
-    if (tokens[idx].handle != handle)
-        return error(6);
-    tokens[idx].handle = 0;
-    return 1;
+    enter();
+    int valid = handle && tokens[idx].handle == handle;
+    if (valid)
+        tokens[idx].handle = 0;
+    leave();
+    return valid ? 1 : error(6);
 }
 
 static void sid(u32 *out, u8 authority, u32 kind, u32 number) {
@@ -70,40 +111,42 @@ static void sid(u32 *out, u8 authority, u32 kind, u32 number) {
     out[2] = kind;
     out[3] = number;
 }
-int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, u32 cap, u32 *length) {
+int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 *out, u32 cap, u32 *length) {
     if (!length)
         return error(87);
     u32 value, type;
-    if (h == (u32)-4 || h == (u32)-6) {
+    if (h == (uintptr_t)-4 || h == (uintptr_t)-6) {
         // Process and effective-token pseudo-handles are query-only.
         // WXE has no impersonating thread tokens.
-        if (!wxe_call(0x2aa, U(&value), 0, 0, 0))
+        if (!WxeCurrentPrincipal(&value))
             return error(5);
         type = 1;
     } else {
-        unsigned idx = h % MAX_TOKENS;
-        if (!h || tokens[idx].handle != h)
+        Token token;
+        if (!lookup(h, &token))
             return error(6);
-        if (!(tokens[idx].rights & 8))
+        if (!(token.rights & 8))
             return error(5);
-        value = tokens[idx].principal;
-        type = tokens[idx].type;
+        value = token.principal;
+        type = token.type;
     }
     u32 uid = value & 65535, gid = value >> 16;
     u32 groups = uid == 0 ? 3 : 2;
     switch (kind) {
     case 1:
-        *length = 24;
+        *length = sizeof(SidAttributes) + 16;
         break; // TOKEN_USER
     case 2:
-        *length = 24 * groups; // header + user groups + shorter Everyone SID
+        // Group count aligned to the first pointer, then SID_AND_ATTRIBUTES
+        // records, then 16 bytes per SID except Everyone (12 bytes).
+        *length = sizeof(uintptr_t) + groups * (sizeof(SidAttributes) + 16) - 4;
         break;
     case 4:
     case 5:
-        *length = 20;
+        *length = sizeof(uintptr_t) + 16;
         break;
     case 25: // TokenIntegrityLevel, label followed by S-1-16-RID
-        *length = 20;
+        *length = sizeof(SidAttributes) + 12;
         break;
     case 9:
         if (type != 2)
@@ -122,39 +165,40 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, 
     }
     if (!out || cap < *length)
         return error(122);
+    // Zero ABI padding as well as all returned fields.
+    for (u32 i = 0; i < *length / sizeof(*out); ++i)
+        out[i] = 0;
+    SidAttributes *entry = (SidAttributes *)out;
+    u32 *single = (u32 *)(entry + 1);
     switch (kind) {
     case 1:
-        out[0] = U(out + 2);
-        out[1] = 0;
-        sid(out + 2, 22, 1, uid);
+        entry->sid = single;
+        sid(single, 22, 1, uid);
         break;
     case 2: {
         out[0] = groups;
-        u32 *ids = out + 1 + 2 * groups;
-        out[1] = U(ids);
-        out[2] = 7;
+        SidAttributes *records = (SidAttributes *)((uintptr_t *)out + 1);
+        u32 *ids = (u32 *)(records + groups);
+        records[0] = (SidAttributes){ids, 7};
         sid(ids, 22, 2, gid);
         if (!uid) {
-            out[3] = U(ids + 4);
-            out[4] = 7;
+            records[1] = (SidAttributes){ids + 4, 7};
             sid(ids + 4, 5, 32, 544);
         }
         u32 *everyone = ids + 4 * (groups - 1);
-        out[2 * groups - 1] = U(everyone);
-        out[2 * groups] = 7;
+        records[groups - 1] = (SidAttributes){everyone, 7};
         everyone[0] = 0x101;
         everyone[1] = 1u << 24;
         everyone[2] = 0;
         break;
     }
     case 4:
-        out[0] = U(out + 1);
-        sid(out + 1, 22, 1, uid);
+    case 5: {
+        u32 *id = (u32 *)((uintptr_t *)out + 1);
+        *(uintptr_t *)out = (uintptr_t)id;
+        sid(id, 22, kind == 4 ? 1 : 2, kind == 4 ? uid : gid);
         break;
-    case 5:
-        out[0] = U(out + 1);
-        sid(out + 1, 22, 2, gid);
-        break;
+    }
     case 8:
         out[0] = type;
         break;
@@ -165,11 +209,11 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, 
     case 25:
         // Report the level of the existing principal. Never claim the
         // Windows service identity or change any underlying permissions.
-        out[0] = U(out + 2);
-        out[1] = 0x60; // SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED
-        out[2] = 0x101;
-        out[3] = 16u << 24;
-        out[4] = uid == 0 ? 0x3000 : 0x2000;
+        entry->sid = single;
+        entry->attributes = 0x60; // SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED
+        single[0] = 0x101;
+        single[1] = 16u << 24;
+        single[2] = uid == 0 ? 0x3000 : 0x2000;
         break;
     case 20:
         out[0] = uid == 0;
@@ -186,7 +230,7 @@ int WIN(AllocateAndInitializeSid, 44)
     if (!result || !authority || count > 8)
         return error(87);
     const u32 subs[] = {a, b, c, d, e, f, g, h};
-    u8 *s = malloc(8 + 4 * count);
+    u8 *s = sid_alloc(8 + 4 * count);
     if (!s)
         return error(8);
     s[0] = 1;
@@ -206,36 +250,36 @@ int WIN(EqualSid, 8) EqualSid(const u8 *a, const u8 *b) {
             return 0;
     return 1;
 }
-void *WIN(FreeSid, 4) FreeSid(void *s) {
+WIN(FreeSid, 4) void *FreeSid(void *s) {
     if (s)
-        free(s);
+        sid_free(s);
     return NULL;
 }
 
 // There is no impersonation token on an anyOS worker. All authority
 // remains with the process principal, including after RevertToSelf.
-int WIN(OpenThreadToken, 16) OpenThreadToken(u32 thread, u32 access, int self, u32 *out) {
+int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int self, uintptr_t *out) {
     (void)access;
     (void)self;
     if (!out)
         return error(87);
     *out = 0;
-    return error(thread == UINT32_MAX - 1 ? 1008 : 6);
+    return error(thread == UINTPTR_MAX - 1 ? 1008 : 6);
 }
 int WIN(RevertToSelf, 0) RevertToSelf(void) {
     u32 identity;
-    return wxe_call(0x2aa, U(&identity), 0, 0, 0) ? 1 : error(5);
+    return WxeCurrentPrincipal(&identity) ? 1 : error(5);
 }
 int WIN(IsValidSid, 4) IsValidSid(const u8 *s) { return s && s[0] == 1 && s[1] <= 15; }
 u32 WIN(GetLengthSid, 4) GetLengthSid(const u8 *s) { return IsValidSid(s) ? 8 + 4 * s[1] : error(1337); }
-u8 *WIN(GetSidSubAuthorityCount, 4) GetSidSubAuthorityCount(u8 *s) {
+WIN(GetSidSubAuthorityCount, 4) u8 *GetSidSubAuthorityCount(u8 *s) {
     if (!IsValidSid(s)) {
         error(1337);
         return NULL;
     }
     return s + 1;
 }
-u32 *WIN(GetSidSubAuthority, 8) GetSidSubAuthority(u8 *s, u32 index) {
+WIN(GetSidSubAuthority, 8) u32 *GetSidSubAuthority(u8 *s, u32 index) {
     if (!IsValidSid(s) || index >= s[1]) {
         error(87);
         return NULL;
@@ -284,7 +328,7 @@ int WIN(CreateWellKnownSid, 16) CreateWellKnownSid(u32 kind, const u8 *domain, u
     return CopySid(available, (u8 *)out, (const u8 *)tmp);
 }
 
-int WIN(CheckTokenMembership, 12) CheckTokenMembership(u32 h, const u8 *group, int *member) {
+int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *group, int *member) {
     if (!member)
         return error(87);
     *member = 0;
@@ -292,15 +336,15 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(u32 h, const u8 *group, i
         return error(1337);
     u32 identity;
     if (!h) {
-        if (!wxe_call(0x2aa, U(&identity), 0, 0, 0))
+        if (!WxeCurrentPrincipal(&identity))
             return error(5);
     } else {
-        unsigned idx = h % MAX_TOKENS;
-        if (tokens[idx].handle != h)
+        Token token;
+        if (!lookup(h, &token))
             return error(6);
-        if (tokens[idx].type != 2 || !(tokens[idx].rights & 8))
+        if (token.type != 2 || !(token.rights & 8))
             return error(1349);
-        identity = tokens[idx].principal;
+        identity = token.principal;
     }
     u32 tmp[4];
     sid(tmp, 22, 2, identity >> 16);
@@ -319,4 +363,6 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(u32 h, const u8 *group, i
     return 1;
 }
 
+#ifdef _M_IX86
 #include "../identity.h"
+#endif

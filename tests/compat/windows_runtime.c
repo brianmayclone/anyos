@@ -138,6 +138,7 @@ void test_runtime(void) {
     test_dispatch();
     test_messages();
     test_process();
+    test_tokens();
     test_locale();
     test_shell_paths();
     int inventory = test_inventory();

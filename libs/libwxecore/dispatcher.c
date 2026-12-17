@@ -6,6 +6,8 @@
 
 EXPORT int WxeDispatchClose(DispatchHandle h) {
     switch (h & ~DISPATCH_ID_MASK) {
+    case DISPATCH_TOKEN:
+        return close_token(h);
     case DISPATCH_TIMER:
         return close_timer(h);
     case DISPATCH_PORT:
