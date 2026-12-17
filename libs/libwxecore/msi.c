@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: MIT
+// Read-only WXE Installer inventory. Each API takes a bounded snapshot of
+// the installed component index. A file's mere presence never registers it.
+#include <stddef.h>
+#include <stdint.h>
+typedef uint16_t Unit;
+#define IMPORT __declspec(dllimport)
+IMPORT uintptr_t GetProcessHeap(void);
+IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
+IMPORT int HeapFree(uintptr_t, unsigned, void *);
+IMPORT uintptr_t CreateFileW(const Unit *, unsigned, unsigned, void *, unsigned, unsigned,
+                             uintptr_t);
+IMPORT int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
+IMPORT int GetFileSizeEx(uintptr_t, uint64_t *);
+IMPORT unsigned GetFileAttributesW(const Unit *);
+IMPORT int CloseHandle(uintptr_t);
+IMPORT unsigned GetLastError(void);
+
+enum {
+    MISSING_FILE = 2,
+    NO_MEMORY = 8,
+    NOT_SUPPORTED = 50,
+    INVALID = 87,
+    MORE_DATA = 234,
+    NO_MORE = 259,
+    UNKNOWN_COMPONENT = 1607,
+    BAD_CONFIG = 1610,
+    INDEX_ABSENT = 1611,
+    LIMIT = 1024 * 1024,
+    STATE_BAD_CONFIG = -6,
+    STATE_MORE = -3,
+    STATE_INVALID = -2,
+    STATE_UNKNOWN = -1,
+    STATE_ABSENT = 2,
+    STATE_LOCAL = 3
+};
+static const Unit path[] = L"C:\\Windows\\Installer\\wxe-components.tsv";
+
+// Each UTF-16LE row is sorted by product code. The optional qualifier
+// fields distinguish the published group from the component key GUID.
+struct Row {
+    const Unit *product, *component, *key, *group, *qualifier, *data;
+};
+struct Index {
+    Unit *text;
+    struct Row *rows;
+    unsigned count;
+};
+
+static Unit upper(Unit c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+static int compare(const Unit *a, const Unit *b) {
+    while (*a && upper(*a) == upper(*b)) {
+        a++;
+        b++;
+    }
+    return (int)upper(*a) - (int)upper(*b);
+}
+static int guid(const Unit *s) {
+    if (!s || *s != '{')
+        return 0;
+    for (unsigned i = 1; i < 37; i++) {
+        Unit c = upper(s[i]);
+        if (i == 9 || i == 14 || i == 19 || i == 24) {
+            if (c != '-')
+                return 0;
+        } else if (!(c >= '0' && c <= '9') && !(c >= 'A' && c <= 'F'))
+            return 0;
+    }
+    return s[37] == '}' && !s[38];
+}
+static int key_path(const Unit *s) {
+    if (upper(s[0]) != 'C' || s[1] != ':' || s[2] != '\\')
+        return 0;
+    for (s += 3;;) {
+        const Unit *part = s;
+        while (*s && *s != '\\') {
+            if (*s == '/' || *s == ':' || *s == '*' || *s == '?')
+                return 0;
+            s++;
+        }
+        if (s == part || s[-1] == '.' || s[-1] == ' ')
+            return 0;
+        if (!*s)
+            return 1;
+        s++;
+    }
+}
+static void release(struct Index *index) {
+    if (index->text)
+        HeapFree(GetProcessHeap(), 0, index->text);
+    if (index->rows)
+        HeapFree(GetProcessHeap(), 0, index->rows);
+}
+
+static unsigned parse(struct Index *index, unsigned units) {
+    Unit *text = index->text;
+    if (!units || text[0] != 0xfeff)
+        return BAD_CONFIG;
+    if (units == 1)
+        return 0;
+    // Keep an extra unit for a missing final newline.
+    if (text[units - 1] != '\n')
+        text[units++] = '\n';
+    unsigned rows = 0;
+    for (unsigned i = 1; i < units; i++)
+        if (text[i] == '\n')
+            rows++;
+    if (rows > 4096)
+        return BAD_CONFIG;
+    index->rows = HeapAlloc(GetProcessHeap(), 0, rows * sizeof(struct Row));
+    if (!index->rows)
+        return NO_MEMORY;
+
+    Unit *field[6] = {text + 1};
+    unsigned column = 0;
+    for (unsigned i = 1; i < units; i++) {
+        Unit c = text[i];
+        if (c == '\r' && i + 1 < units && text[i + 1] == '\n') {
+            text[i] = 0;
+            continue;
+        }
+        if (c != '\t' && c != '\n') {
+            if (c < 32)
+                return BAD_CONFIG;
+            continue;
+        }
+        text[i] = 0;
+        if (c == '\t') {
+            if (++column >= 6)
+                return BAD_CONFIG;
+            field[column] = text + i + 1;
+            continue;
+        }
+        if (column != 5 || !guid(field[0]) || !guid(field[1]) || !key_path(field[2]) ||
+            (*field[3] ? (!guid(field[3]) || !*field[4]) : (*field[4] || *field[5])))
+            return BAD_CONFIG;
+        if (index->count && compare(index->rows[index->count - 1].product, field[0]) > 0)
+            return BAD_CONFIG;
+        struct Row *row = &index->rows[index->count++];
+        row->product = field[0];
+        row->component = field[1];
+        row->key = field[2];
+        row->group = field[3];
+        row->qualifier = field[4];
+        row->data = field[5];
+        column = 0;
+        field[0] = text + i + 1;
+    }
+    return 0;
+}
+
+static unsigned load(struct Index *index) {
+    index->text = NULL;
+    index->rows = NULL;
+    index->count = 0;
+    uintptr_t f = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (f == UINTPTR_MAX) {
+        unsigned error = GetLastError();
+        if (error == MISSING_FILE || error == 3)
+            return 0;
+        return error ? error : BAD_CONFIG;
+    }
+    unsigned status = BAD_CONFIG;
+    uint64_t size;
+    if (!GetFileSizeEx(f, &size) || size > LIMIT || (size & 1))
+        goto done;
+    index->text = HeapAlloc(GetProcessHeap(), 0, (size_t)size + 2);
+    if (!index->text) {
+        status = NO_MEMORY;
+        goto done;
+    }
+    unsigned pos = 0;
+    while (pos < size) {
+        unsigned got;
+        if (!ReadFile(f, (uint8_t *)index->text + pos, (unsigned)size - pos, &got, NULL) || !got ||
+            got > size - pos)
+            goto done;
+        pos += got;
+    }
+    status = parse(index, pos / 2);
+done:
+    CloseHandle(f);
+    if (status)
+        release(index);
+    return status;
+}
+
+// Counts are UTF-16 units. The input capacity includes the terminator,
+// whereas both the probe and the final length exclude it.
+static int copy(const Unit *s, Unit *out, unsigned *size) {
+    if (!size)
+        return 1;
+    unsigned length = 0;
+    while (s[length])
+        length++;
+    unsigned cap = out ? *size : 0;
+    *size = length;
+    if (!out)
+        return 1;
+    if (length >= cap)
+        return 0;
+    for (unsigned i = 0; i <= length; i++)
+        out[i] = s[i];
+    return 1;
+}
+
+unsigned MsiEnumProductsW(unsigned n, Unit *product) {
+    if (!product)
+        return INVALID;
+    struct Index index;
+    unsigned status = load(&index);
+    if (status)
+        return status;
+    status = NO_MORE;
+    for (unsigned i = 0; i < index.count; i++) {
+        const Unit *code = index.rows[i].product;
+        if (i && !compare(code, index.rows[i - 1].product))
+            continue;
+        if (!n--) {
+            for (unsigned j = 0; j < 39; j++)
+                product[j] = upper(code[j]);
+            status = 0;
+            break;
+        }
+    }
+    release(&index);
+    return status;
+}
+
+unsigned MsiEnumComponentQualifiersW(const Unit *group, unsigned n, Unit *qualifier, unsigned *size,
+                                     Unit *data, unsigned *data_size) {
+    if (!guid(group) || !size || (data && !data_size))
+        return INVALID;
+    struct Index index;
+    unsigned status = load(&index);
+    if (status)
+        return status;
+    status = UNKNOWN_COMPONENT;
+    for (unsigned i = 0; i < index.count; i++) {
+        struct Row *row = &index.rows[i];
+        if (compare(row->group, group))
+            continue;
+        status = NO_MORE;
+        if (!n--) {
+            int ok = copy(row->qualifier, qualifier, size);
+            if (!copy(row->data, data, data_size))
+                ok = 0;
+            status = ok ? 0 : MORE_DATA;
+            break;
+        }
+    }
+    release(&index);
+    return status;
+}
+
+int MsiGetComponentPathW(const Unit *product, const Unit *component, Unit *out, unsigned *size) {
+    if (!guid(product) || !guid(component) || (out && !size))
+        return STATE_INVALID;
+    struct Index index;
+    if (load(&index))
+        return STATE_BAD_CONFIG;
+    int state = STATE_UNKNOWN;
+    for (unsigned i = 0; i < index.count; i++) {
+        struct Row *row = &index.rows[i];
+        if (compare(row->product, product) || compare(row->component, component))
+            continue;
+        state = GetFileAttributesW(row->key) == UINT32_MAX ? STATE_ABSENT : STATE_LOCAL;
+        if (!copy(row->key, out, size))
+            state = STATE_MORE;
+        break;
+    }
+    release(&index);
+    return state;
+}
+
+unsigned MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qualifier, int mode,
+                                         const Unit *product, unsigned reserved1,
+                                         unsigned reserved2, Unit *out, unsigned *size) {
+    if (!guid(group) || !qualifier || (product && !guid(product)) || reserved1 || reserved2 ||
+        (out && !size))
+        return INVALID;
+    // Only query modes are supported. Provisioning and repair require an
+    // installation engine and must never be reported as completed here.
+    if (mode != -1 && mode != -2 && mode != -3)
+        return NOT_SUPPORTED;
+    struct Index index;
+    unsigned status = load(&index);
+    if (status)
+        return status;
+    status = UNKNOWN_COMPONENT;
+    for (unsigned i = 0; i < index.count; i++) {
+        struct Row *row = &index.rows[i];
+        if (compare(row->group, group))
+            continue;
+        status = INDEX_ABSENT;
+        if (compare(row->qualifier, qualifier) || (product && compare(row->product, product)))
+            continue;
+        if (mode == -1 && GetFileAttributesW(row->key) == UINT32_MAX)
+            status = MISSING_FILE;
+        else
+            status = copy(row->key, out, size) ? 0 : MORE_DATA;
+        break;
+    }
+    release(&index);
+    return status;
+}

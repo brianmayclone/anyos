@@ -1,0 +1,6 @@
+LIBRARY msi.dll
+EXPORTS
+    MsiEnumComponentQualifiersW @39
+    MsiEnumProductsW @45
+    MsiGetComponentPathW @173
+    MsiProvideQualifiedComponentExW @203

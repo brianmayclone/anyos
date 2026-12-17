@@ -30,6 +30,8 @@ gdiplus.dll
 uxtheme.dll
 imm32.dll
 winspool.drv
+ws2_32.dll
+msi.dll
 api-ms-win-core-file-l1-1-0.dll
 api-ms-win-core-processthreads-l1-1-0.dll
 api-ms-win-core-memory-l1-1-0.dll
@@ -845,6 +847,7 @@ const BASE_DLLS: &[&str] = &[
     "imm32.dll",
     "winspool.drv",
     "ws2_32.dll",
+    "msi.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the
@@ -883,6 +886,7 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
         join(&config.drive_c, "Windows"),
         join(&config.drive_c, "Windows/System32"),
         join(&config.drive_c, "Windows/SysWOW64"),
+        join(&config.drive_c, "Windows/Installer"),
         join(&config.drive_c, "Windows/Temp"),
         join(&config.drive_c, "Users"),
         join(&config.drive_c, "Users/Default"),
@@ -988,6 +992,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/secur32.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
+        } else if *dll == "msi.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll")).to_vec()
         } else {
             crate::wxedll::build_profile_dll(dll, &[DLL_ROUTES, UI_ROUTES], seed)
         };

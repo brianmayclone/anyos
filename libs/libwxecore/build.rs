@@ -66,7 +66,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle SetLastError GetLastError FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),
@@ -103,6 +103,7 @@ fn build_graphics() {
         "secur32",
         "locale",
         "ws2_32",
+        "msi",
     ] {
         let file = format!("{source}.c");
         let obj = format!("{source}.obj");
@@ -130,6 +131,7 @@ fn build_graphics() {
             "secur32" => "/base:0x231000000",
             "locale" => "/base:0x232000000",
             "ws2_32" => "/base:0x233000000",
+            "msi" => "/base:0x234000000",
             _ => {
                 link.arg(obj);
                 continue;
@@ -146,7 +148,7 @@ fn build_graphics() {
             &format!("/out:{source}.dll"),
             &obj,
         ]);
-        if source == "ws2_32" {
+        if matches!(source, "ws2_32" | "msi") {
             println!("cargo:rerun-if-changed={source}.def");
             let def = std::fs::canonicalize(format!("{source}.def")).unwrap();
             dll.arg(format!("/def:{}", def.display()))
