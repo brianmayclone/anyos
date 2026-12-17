@@ -21,13 +21,19 @@ enum { STA = 0, MTA = 1, MAIN_STA = 3, REF = 4 };
 static uint32_t slot = UINT32_MAX;
 static unsigned main_sta, mta_threads;
 
+void wxe_com_leave(int mta);
+
 static void API release(void *state) {
     switch ((uintptr_t)state & 3) {
     case MTA:
-        __atomic_fetch_sub(&mta_threads, 1, __ATOMIC_SEQ_CST);
+        if (__atomic_fetch_sub(&mta_threads, 1, __ATOMIC_SEQ_CST) == 1)
+            wxe_com_leave(1);
         break;
     case MAIN_STA:
         __atomic_store_n(&main_sta, 0, __ATOMIC_SEQ_CST);
+        // fall through
+    case STA:
+        wxe_com_leave(0);
         break;
     }
 }

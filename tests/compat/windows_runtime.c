@@ -1,6 +1,7 @@
 // Win64 startup, bounded writes and MSVC type metadata in a real WXE PE.
 #include <stddef.h>
 #include <stdint.h>
+#include "windows_com.h"
 #define IMPORT __declspec(dllimport)
 typedef uint16_t Unit;
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -47,6 +48,11 @@ static unsigned apartment_worker(void *arg) {
         CoInitialize(NULL) || CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier ||
         CoInitializeEx(NULL, 0) != 0x80010106)
         return 1;
+    void *object = NULL;
+    if (CoInitializeSecurity(NULL, -1, NULL, NULL, 0, 3, NULL, 0, NULL) != 0x80010119 ||
+        CoCreateInstance(test_class, NULL, 1, test_iid, &object) != 0x8001010e || object ||
+        CoRevokeClassObject(active_class) != 0x8001010e)
+        return 2;
     // Let the thread's FLS destructor release the main STA claim.
     return 0;
 }
@@ -60,6 +66,8 @@ static void test_apartments(void) {
         CoInitializeEx(NULL, 0) || CoInitializeEx(NULL, 4) != 1 ||
         CoInitialize(NULL) != 0x80010106)
         ExitProcess(83);
+    int com = test_com();
+    if (com) ExitProcess(com);
     CoUninitialize();
     unsigned id, code;
     uintptr_t thread = CreateThread(NULL, 0, apartment_worker, NULL, 0, &id);
@@ -68,7 +76,7 @@ static void test_apartments(void) {
         type != 1 || qualifier)
         ExitProcess(84);
     CoUninitialize();
-    if (CoGetApartmentType(&type, &qualifier) != 0x800401f0 || CoInitialize(NULL) ||
+    if (refs != 1 || CoGetApartmentType(&type, &qualifier) != 0x800401f0 || CoInitialize(NULL) ||
         CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier)
         ExitProcess(85);
     CoUninitialize();

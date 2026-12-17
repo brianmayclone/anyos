@@ -2,6 +2,7 @@
 // This fixture queries original images on disk. It makes no trust decision.
 #include <stdint.h>
 #include <stddef.h>
+#include "windows_com.h"
 typedef uint32_t U;
 typedef uint16_t W;
 typedef unsigned char Byte;
@@ -108,8 +109,13 @@ int mainCRTStartup(void) {
         CoInitializeEx(NULL, 2) != 1 || CoInitializeEx(NULL, 0) != 0x80010106 ||
         CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier)
         return 117;
+    int com = test_com();
+    if (com)
+        return com;
     CoUninitialize();
     CoUninitialize();
+    if (refs != 1)
+        return 128;
     if (CoGetApartmentType(&type, &qualifier) != 0x800401f0)
         return 118;
     U msg = 1;

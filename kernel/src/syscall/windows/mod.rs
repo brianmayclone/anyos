@@ -277,6 +277,13 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02ab => return crate::task::scheduler::current_thread_uid() as u64,
         0x02a1 => return net::lookup(a1, a2, a3),
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
+        // The WXE caller's effective anyOS principal, in one PE32-sized
+        // word. Keep the success bit separate, since uid/gid zero is valid.
+        0x02aa => {
+            let uid = super::handlers::sys_getuid();
+            let gid = super::handlers::sys_getgid();
+            return write_user_u32(a1, uid | (gid << 16)) as u64;
+        }
         0x02a6 if super::syscall_capability_allowed(super::SYS_PIPE_BYTES_AVAILABLE) => {
             return files::peek_pipe(a1, a2, a3 as u32).unwrap_or(u32::MAX) as u64;
         }

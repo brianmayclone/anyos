@@ -14,7 +14,9 @@ make_imports() {
     llvm-dlltool -m i386 -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 }
 make_imports kernel32 GetLastError@0 GetFileAttributesW@4 GetProcessHeap@0 HeapAlloc@12 HeapFree@12
-make_imports ole32 CoInitializeEx@8 CoGetApartmentType@8 CoUninitialize@0
+make_imports ole32 CoInitializeEx@8 CoGetApartmentType@8 CoUninitialize@0 \
+    CoInitializeSecurity@36 CoQueryAuthenticationServices@8 CoRegisterClassObject@20 \
+    CoRevokeClassObject@4 CoGetClassObject@20 CoCreateInstance@20
 make_imports crypt32 CryptQueryObject@44 CertCloseStore@8 CryptMsgClose@4 CryptMsgGetParam@20 \
     CryptMsgOpenToDecode@24 CryptMsgUpdate@16 CertNameToStrW@20
 clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
