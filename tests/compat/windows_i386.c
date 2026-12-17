@@ -346,11 +346,47 @@ const struct {
 } _tls_used = {&value, &value + 1, &index, callbacks, sizeof(u32), 0};
 
 API u32 CreateSolidBrush(u32);
+API u32 CreateFontA(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const char *);
+API u32 CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const uint16_t *);
+API u32 CreateFontIndirectW(const void *);
+API u32 CreateFontIndirectA(const void *);
 API int GetObjectA(u32, int, void *);
 API int GetObjectW(u32, int, void *);
 API int DeleteObject(u32);
 API u32 FormatMessageW(u32, const void *, u32, u32, void *, u32, const u32 *);
+static int font_objects(void) {
+    u32 wide[24] = {0}, ansi[16] = {0};
+    u32 h = CreateFontW(-17, 8, 900, 450, 700, 1, 0, 1, 128, 4, 5, 6, 34, L"A\x65e5");
+    wide[23] = ansi[15] = 123;
+    if (!h || GetObjectW(h, 0, 0) != 92 || GetObjectA(h, 0, 0) != 60 ||
+        GetObjectW(h, 91, wide) || GetLastError() != 122 || wide[0] ||
+        GetObjectW(h, sizeof(wide), wide) != 92 || (int)wide[0] != -17 || wide[1] != 8 ||
+        wide[2] != 900 || wide[3] != 450 || wide[4] != 700 || wide[5] != 0x80010001 ||
+        wide[6] != 0x22060504 || wide[7] != 0x65e50041 || wide[8] || wide[23] != 123 ||
+        !DeleteObject(h))
+        return 0;
+    u32 copy = CreateFontIndirectW(wide);
+    wide[7] = 0;
+    if (!copy || h == copy || DeleteObject(h) || GetObjectW(h, 92, wide) ||
+        GetObjectW(copy, 92, wide) != 92 || wide[7] != 0x65e50041 || !DeleteObject(copy))
+        return 0;
+    h = CreateFontA(12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, "A\xe2\x82\xac");
+    if (!h || GetObjectA(h, sizeof(ansi), ansi) != 60 || ansi[7] != 0xac82e241 || ansi[15] != 123 ||
+        !DeleteObject(h))
+        return 0;
+    h = CreateFontIndirectA(ansi);
+    if (!h || GetObjectW(h, 92, wide) != 92 || wide[7] != 0x20ac0041 || !DeleteObject(h))
+        return 0;
+    h = CreateFontW(12, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, L"012345678901234567890123456789\x20ac");
+    if (!h || GetObjectA(h, 60, ansi) != 60 || ansi[14] != 0x3938 || !DeleteObject(h))
+        return 0;
+    h = CreateFontW(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, L"012345678901234567890123456789012");
+    return h && GetObjectW(h, 92, wide) == 92 && wide[22] == '0' && DeleteObject(h) &&
+           !CreateFontIndirectW(0) && GetLastError() == 87;
+}
 static int resource_objects(void) {
+    if (!font_objects())
+        return 0;
     u32 brush = CreateSolidBrush(0xa04523), object[4] = {1, 0, 1, 0x1234};
     if (!brush || GetObjectA(brush, 0, 0) != 12 || GetObjectW(brush, 11, object) ||
         GetLastError() != 122 || GetObjectW(brush, 12, object) != 12 || object[0] ||
@@ -458,6 +494,17 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
         if (!label)
             return 0;
         if (lp == 123) {
+            u32 font = CreateFontW(-13, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            SendMessageW(label, 0x30, font, 1);
+            if (!font || (u32)SendMessageW(label, 0x31, 0, 0) != font || DeleteObject(font)) {
+                EndDialog(h, 48);
+                return 0;
+            }
+            SendMessageW(label, 0x30, 0, 1);
+            if (SendMessageW(label, 0x31, 0, 0) || !DeleteObject(font)) {
+                EndDialog(h, 48);
+                return 0;
+            }
             u32 arrow = LoadCursorW(0, (const uint16_t *)32512);
             u32 icon = LoadIconW(loaded, L"PNGICON");
             if (!arrow || SetCursor(0) != arrow || GetCursor() || SetCursor(arrow) ||
