@@ -66,6 +66,10 @@ API int DestroyIcon(u32);
 API int GetSystemMetrics(int);
 API u32 GetWindowLongW(u32, int);
 API u32 GetWindowLongA(u32, int);
+API int IsDialogMessageW(u32, const u32 *);
+API int IsDialogMessageA(u32, const u32 *);
+API u32 GetNextDlgTabItem(u32, u32, int);
+API u32 SetFocus(u32);
 API u32 SetWindowLongW(u32, int, u32);
 API u32 SetWindowLongA(u32, int, u32);
 API int InvalidateRect(u32, const int *, int);
@@ -560,6 +564,7 @@ static int paint_test(u32 h) {
         return 0;
     return 1;
 }
+static u32 default_commands;
 static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     if (msg == 15) {
         if (!paint_count && !paint_client(h)) {
@@ -596,6 +601,13 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
             }
             uint16_t buf[48];
             u32 check = GetDlgItem(h, 11);
+            u32 cancel = GetDlgItem(h, 2), tab[7] = {check, 0x100, 9};
+            if (!check || !cancel || GetNextDlgTabItem(h, check, 0) != cancel ||
+                GetNextDlgTabItem(h, check, 1) != cancel || GetNextDlgTabItem(h, cancel, 0) != check ||
+                !IsDialogMessageW(h, tab) || SetFocus(check) != cancel) {
+                EndDialog(h, 48);
+                return 0;
+            }
             if (!check || !BringWindowToTop(h) || !BringWindowToTop(label) ||
                 BringWindowToTop(0xdeadbeef) || GetLastError() != 1400 ||
                 !SetForegroundWindow(h) || SetForegroundWindow(label) || GetLastError() != 1400 ||
@@ -606,6 +618,7 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
                 !SetDlgItemTextW(h, 10, L"Press Escape to close.") || GetDlgItemTextW(h, 10, buf, 48) != 22 ||
                 buf[0] != 'P' || buf[21] != '.' || !IsWindowEnabled(check) || EnableWindow(check, 0) ||
                 IsWindowEnabled(check) || !(GetWindowLongW(check, -16) & 0x08000000) ||
+                GetNextDlgTabItem(h, cancel, 0) != cancel ||
                 !EnableWindow(check, 1) || !CheckDlgButton(h, 11, 1) || IsDlgButtonChecked(h, 11) != 1 ||
                 SendDlgItemMessageW(h, 12, 0x402, 65, 0) || SendDlgItemMessageW(h, 12, 0x402, 75, 0) != 65) {
                 EndDialog(h, 48);
@@ -618,6 +631,8 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     }
     if (msg == 0x111 && wp == 2)
         return EndDialog(h, 34);
+    if (msg == 0x111 && wp == 1 && lp && lp == GetDlgItem(h, 1))
+        return ++default_commands;
     if (msg == 2)
         ++destroy_count;
     return 0;
@@ -629,7 +644,11 @@ static int template_test(void) {
     if (result != 34 || init_count != 1 || destroy_count != 1)
         return result == 48 ? 48 : 50;
     u32 second = CreateDialogParamW(loaded, (const uint16_t *)102, 0, on_dialog, 456);
-    if (!second || init_count != 2 || !DestroyWindow(second) || destroy_count != 2)
+    u32 button = GetDlgItem(second, 1), enter[7] = {second, 0x100, 13};
+    if (!second || !button || init_count != 2 || EnableWindow(button, 0) ||
+        !IsDialogMessageA(second, enter) || default_commands || !EnableWindow(button, 1) ||
+        !IsDialogMessageW(second, enter) || default_commands != 1 || !DestroyWindow(second) ||
+        destroy_count != 2 || IsDialogMessageW(second, enter))
         return 51;
     return 34;
 }
@@ -796,7 +815,7 @@ API int CreateWellKnownSid(u32, const void *, void *, u32 *);
 API int CheckTokenMembership(u32, const void *, int *);
 API int RevertToSelf(void);
 API int OpenThreadToken(u32, u32, int, u32 *);
-static u32 messages;
+static u32 messages, dispatched;
 static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x81 && l && *(u32 *)l == 199 && ((u32 *)l)[3] == ~2u && !GetWindowLongW(h, -21) &&
         !SetWindowLongW(h, -21, 0xa1234567) && !SetWindowLongW(h, 0, 0xabcde123) &&
@@ -804,6 +823,8 @@ static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
         messages |= 1;
     if (msg == 1)
         messages |= 2;
+    if (msg == 0x401)
+        ++dispatched;
     if (msg == 0x400)
         return w + l;
     if (msg == 2)
@@ -1006,6 +1027,10 @@ static int window_test(void) {
         return 0;
     u32 h = CreateWindowExW(0x80, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
     u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
+    u32 delivery[7] = {peer, 0x401}, quit[7] = {h, 0x12};
+    if (IsDialogMessageW(h, 0) || IsDialogMessageW(h, quit) || IsDialogMessageW(h, delivery) ||
+        dispatched || !IsDialogMessageW(peer, delivery) || dispatched != 1)
+        return 0;
     if (!peer || GetWindowLongW(peer, 0) || SetWindowLongA(peer, 0, 0x90000007) ||
         GetWindowLongW(peer, 0) != 0x90000007 || GetWindowLongW(h, 0) != 0xabcde123 ||
         SetWindowLongA(h, 5, 0x44332211) || GetWindowLongW(h, 4) != 0x33221100 ||

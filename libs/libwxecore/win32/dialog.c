@@ -22,6 +22,7 @@ typedef struct {
     u32 hwnd, done;
     int result;
     DialogProc proc;
+    u32 default_id, focus;
 } Session;
 
 extern void *malloc(size_t);
@@ -272,7 +273,12 @@ u32 WIN(GetDlgItemTextW, 16) GetDlgItemTextW(u32 hwnd, int id, u16 *s, int cap) 
 int WIN(EnableWindow, 8) EnableWindow(u32 hwnd, int value) { return wxe_call(0x147, hwnd, value, 0, 0); }
 int WIN(IsWindowEnabled, 4) IsWindowEnabled(u32 hwnd) { return wxe_call(0x148, hwnd, 0, 0, 0); }
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) { return wxe_call(0x117, hwnd, show, 0, 0); }
-u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) { return wxe_call(0x126, hwnd, 0, 0, 0); }
+u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
+    u32 old = wxe_call(0x126, hwnd, 0, 0, 0);
+    if (active && wxe_dialog_target(active->hwnd, hwnd))
+        active->focus = hwnd;
+    return old;
+}
 int WIN(BringWindowToTop, 4) BringWindowToTop(u32 hwnd) {
     if (hwnd && wxe_call(0x151, hwnd, 0, 0, 0))
         return 1;
@@ -327,6 +333,66 @@ int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
 }
 
 int __stdcall GetMessageW(u32 *, u32, u32, u32);
+int __stdcall TranslateMessage(const u32 *);
+int __stdcall DispatchMessageW(const u32 *);
+
+static int dialog_key(u32 window, const u32 *msg) {
+    if (msg[1] != 0x100)
+        return 0;
+    u32 key = msg[2], target = msg[0];
+    if (key != 9 && key != 13 && key != 27)
+        return 0;
+    Session *s = active && active->hwnd == window ? active : NULL;
+    if (s && target == window && s->focus && wxe_dialog_target(window, s->focus))
+        target = s->focus;
+    DialogProc proc = window_proc(target);
+    int code = proc && proc != forward ? proc(target, 0x87, key, U(msg)) : 0; // WM_GETDLGCODE
+    if ((code & 4) || (key == 9 && (code & 2)))
+        return 0; // DLGC_WANTALLKEYS / DLGC_WANTTAB
+    if (key == 9) {
+        u32 next = GetNextDlgTabItem(window, target, wxe_call(0x13b, 0x10, 0, 0, 0) & 0x8000);
+        if (!next)
+            return 0;
+        SetFocus(next);
+        return 1;
+    }
+    u32 id = 2; // IDCANCEL
+    if (key == 13) {
+        id = s ? s->default_id : 0;
+        if (!s) {
+            u32 def = SendMessageW(window, 0x400, 0, 0); // DM_GETDEFID
+            if ((def >> 16) == 0x534b)
+                id = def & 0xffff;
+        }
+        if (!id)
+            id = 1;
+    }
+    u32 button = GetDlgItem(window, id);
+    if (button && !IsWindowEnabled(button))
+        return 1;
+    if (!button && !s)
+        return 0;
+    int handled = s ? forward(window, 0x111, id, button) : SendMessageW(window, 0x111, id, button);
+    if (!handled && s && active == s && !s->done && s != &modeless && (id == 1 || id == 2))
+        EndDialog(window, id);
+    return 1;
+}
+
+int WIN(IsDialogMessageW, 8) IsDialogMessageW(u32 window, const u32 *msg) {
+    if (!msg || msg[1] == 0x12 || !wxe_dialog_target(window, msg[0]))
+        return 0;
+    if (dialog_key(window, msg))
+        return 1;
+    if (!window_proc(msg[0]))
+        return 0;
+    TranslateMessage(msg);
+    DispatchMessageW(msg);
+    return 1;
+}
+int WIN(IsDialogMessageA, 8) IsDialogMessageA(u32 window, const u32 *msg) {
+    return IsDialogMessageW(window, msg);
+}
+
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
     // Default dialog units approximate the average advance and line height
     // of an 8pt system font. Scale once at the process's effective DPI.
@@ -367,6 +433,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         if ((i->style & 15) == 1 && (i->class_name[0] == 'B' || i->class_name[0] == 'b'))
             def = i->id;
     }
+    s->default_id = def;
     active = s;
     if (forward(window, 0x110, focus, param) && focus && !s->done)
         SetFocus(focus);
@@ -379,13 +446,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         if (rc <= 0)
             return rc < 0 ? -1 : 2;
         u32 event = (u32)msg[1], w = (u32)msg[2], l = (u32)msg[3];
-        if (event == 0x100 && (w == 0x1b || w == 13)) {
-            event = 0x111;
-            w = w == 0x1b ? 2 : (def ? def : 1);
-            l = GetDlgItem(window, w);
-            if ((l && !IsWindowEnabled(l)) || (!l && w != 2))
-                continue;
-        }
+        if (dialog_key(window, msg))
+            continue;
         int handled = forward(window, event, w, l);
         if (!handled && !s->done) {
             if (event == 0x10) {
@@ -439,7 +501,7 @@ static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc
         return -1;
     }
     Session local, *session = blocking ? &local : &modeless;
-    *session = (Session){0, 0, -1, proc};
+    *session = (Session){.result = -1, .proc = proc};
     int result = modal(t, session, instance, param);
     if (blocking || result == -1 || session->done)
         close_session(session);

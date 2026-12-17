@@ -89,6 +89,41 @@ static Owner *find_window(u32 h) {
             return &owners[i];
     return NULL;
 }
+
+// Native controls receive their input from the owning anyUI window.
+// Snapshot HWNDs before asking the UI host about visibility or focus.
+int wxe_dialog_target(u32 dialog, u32 target) {
+    enter();
+    Owner *root = find_window(dialog);
+    Owner *child = find_window(target);
+    int valid = root && root->tid == me() && child && child->root == dialog;
+    leave();
+    return valid;
+}
+
+u32 WIN(GetNextDlgTabItem, 12) GetNextDlgTabItem(u32 dialog, u32 current, int back) {
+    u32 tabs[WINDOWS], n = 0;
+    enter();
+    Owner *root = find_window(dialog);
+    Owner *start = find_window(current);
+    if (!root || root->tid != me() || (current && (!start || start->root != dialog))) {
+        leave();
+        return fail(1400);
+    }
+    int index = start && start != root ? (int)(start - owners) : (back ? 0 : WINDOWS - 1);
+    for (int step = 0; step < WINDOWS; ++step) {
+        index = (index + (back ? WINDOWS - 1 : 1)) % WINDOWS;
+        const Owner *o = &owners[index];
+        if (o->h && o->root == dialog && o != root && (o->info.style & 0x10000))
+            tabs[n++] = o->h;
+    }
+    leave();
+    for (u32 i = 0; i < n; ++i)
+        if (wxe_call(0x130, tabs[i], 0, 0, 0) && wxe_call(0x148, tabs[i], 0, 0, 0))
+            return tabs[i];
+    return 0;
+}
+
 int bind_window(u32 h, WindowInfo info) {
     if (!ensure_queue())
         return 0;
