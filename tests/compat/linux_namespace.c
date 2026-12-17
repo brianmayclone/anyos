@@ -46,6 +46,15 @@ static int mount_child(void *arg) {
     CHECK(mount("/proc", b->target, NULL, MS_BIND, NULL) == -1 && errno == EPERM);
     CHECK(mount(b->source, b->target, NULL, MS_BIND | MS_RDONLY, NULL) == -1);
     CHECK(mount(b->source, b->target, NULL, MS_BIND, NULL) == 0);
+    CHECK(mount(NULL, b->source, NULL, MS_SLAVE, NULL) == -1 && errno == EINVAL);
+    CHECK(mount(NULL, "/nonexistent-mount", NULL, MS_SLAVE, NULL) == -1 && errno == ENOENT);
+    CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_SHARED, NULL) == -1 && errno == EINVAL);
+    CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_BIND, NULL) == -1 && errno == EINVAL);
+    CHECK(mount(NULL, "/", NULL, MS_SHARED, NULL) == -1 && errno == EOPNOTSUPP);
+    CHECK(mount(NULL, "/", NULL, MS_UNBINDABLE, NULL) == -1 && errno == EOPNOTSUPP);
+    CHECK(mount(NULL, b->target, NULL, MS_PRIVATE | MS_SILENT, NULL) == 0);
+    CHECK(mount(NULL, b->target, NULL, MS_SLAVE, NULL) == 0);
+    CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) == 0);
     CHECK(rmdir(b->target) == -1 && errno == EBUSY);
     CHECK(rename(b->target, b->alias) == -1 && errno == EBUSY);
     CHECK(stat(b->original, &s) == 0);
@@ -62,11 +71,13 @@ static int mount_child(void *arg) {
     snprintf(expected, sizeof expected, " %u:%u %s %s ",
              major(s.st_dev), minor(s.st_dev), b->source, b->target);
     CHECK(strstr(info, expected));
+    CHECK(!strstr(info, " shared:") && !strstr(info, " master:"));
     int status;
     pid_t pid = fork();
     if (!pid) {
         if (unshare(CLONE_NEWNS) || stat("/proc/self/ns/mnt", &s) ||
             s.st_ino == first || stat(b->bound, &s) || s.st_ino != ino ||
+            mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) ||
             umount2(b->target, MNT_DETACH) || !stat(b->bound, &s))
             _exit(1);
         _exit(0);
@@ -77,7 +88,8 @@ static int mount_child(void *arg) {
     if (!pid) {
         struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
         struct __user_cap_data_struct cap[2] = {};
-        if (syscall(SYS_capset, &h, cap) || !umount2(b->target, 0) || errno != EPERM)
+        if (syscall(SYS_capset, &h, cap) || !umount2(b->target, 0) || errno != EPERM ||
+            !mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) || errno != EPERM)
             _exit(1);
         _exit(0);
     }
@@ -100,6 +112,7 @@ static int isolated_mounts(void) {
     CHECK(stat("/proc/self/ns/mnt", &s) == 0);
     b.initial = s.st_ino;
     CHECK(unshare(CLONE_NEWNS) == -1 && errno == EPERM);
+    CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) == -1 && errno == EPERM);
     char base[] = "/tmp/mounts-XXXXXX";
     CHECK(mkdtemp(base));
     snprintf(b.source, sizeof b.source, "%s/source", base);

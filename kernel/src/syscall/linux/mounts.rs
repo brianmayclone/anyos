@@ -8,6 +8,13 @@ use crate::task::{
 use alloc::{format, sync::Arc};
 
 const MS_BIND: u64 = 4096;
+const MS_REC: u64 = 1 << 14;
+const MS_SILENT: u64 = 1 << 15;
+const MS_UNBINDABLE: u64 = 1 << 17;
+const MS_PRIVATE: u64 = 1 << 18;
+const MS_SLAVE: u64 = 1 << 19;
+const MS_SHARED: u64 = 1 << 20;
+const PROPAGATION: u64 = MS_UNBINDABLE | MS_PRIVATE | MS_SLAVE | MS_SHARED;
 const MNT_DETACH: u64 = 2;
 const MAX_BINDS: usize = 64;
 
@@ -95,9 +102,39 @@ fn overlap(a: &str, b: &str) -> bool {
     linux_path_under_rootfs(a, b) || linux_path_under_rootfs(b, a)
 }
 
-fn bind(source: u64, target: u64, flags: u64) -> Result<(), i32> {
+fn propagation(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
+    let mode = flags & PROPAGATION;
+    if mode.count_ones() != 1 || flags & !(PROPAGATION | MS_REC | MS_SILENT) != 0 {
+        return Err(EINVAL);
+    }
+    if !matches!(mode, MS_PRIVATE | MS_SLAVE) {
+        return Err(EOPNOTSUPP);
+    }
+    let raw = handlers::helpers::read_user_str_safe(target).ok_or(EFAULT)?;
+    if raw.is_empty() {
+        return Err(ENOENT);
+    }
+    let path = linux_absolute_path(raw);
+    let mounted = path == "/"
+        || path == "/proc"
+        || ns.bindings.lock().iter().any(|entry| *entry.target == path);
+    if !mounted {
+        require_directory(&path)?;
+        return Err(EINVAL);
+    }
+    // mount(2): MS_SLAVE only demotes shared mounts. LXE's isolated tree
+    // has no peers or master for the root, procfs or any child bind.
+    // Every descendant is already private, including for MS_REC. Keep
+    // this invariant explicit until shared groups are implemented.
+    Ok(())
+}
+
+fn apply(source: u64, target: u64, flags: u64) -> Result<(), i32> {
     let ns = writable()?;
-    // No implicit widening: recursive mounts, remounts, propagation and
+    if flags & PROPAGATION != 0 {
+        return propagation(&ns, target, flags);
+    }
+    // No implicit widening: recursive mounts, remounts and
     // read-only requests require their own semantics.
     if flags != MS_BIND {
         return Err(EOPNOTSUPP);
@@ -126,7 +163,7 @@ fn bind(source: u64, target: u64, flags: u64) -> Result<(), i32> {
 }
 
 pub(super) fn mount(source: u64, target: u64, flags: u64) -> u64 {
-    bind(source, target, flags).map_or_else(linux_err, |_| 0)
+    apply(source, target, flags).map_or_else(linux_err, |_| 0)
 }
 
 pub(super) fn umount(target: u64, flags: u64) -> u64 {
