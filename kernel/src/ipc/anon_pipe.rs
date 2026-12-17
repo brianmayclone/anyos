@@ -551,6 +551,11 @@ pub fn bytes_available(pipe_id: u32) -> u32 {
         .map_or(0, |p| p.buffer.len() as u32)
 }
 
+/// Maximum payload bytes in a single pipe or socket queue.
+pub(crate) fn capacity(pipe_id: u32) -> Option<u32> {
+    find_pipe(&mut PIPES.lock(), pipe_id).map(|p| p.capacity as u32)
+}
+
 /// Data available (including empty packets), EOF, write generation.
 pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
     find_pipe(&mut PIPES.lock(), pipe_id).map_or((false, true, 0), |pipe| {

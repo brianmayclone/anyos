@@ -1,4 +1,4 @@
-//! Lifetime of pre-sized LXE /dev/shm files after unlink. The open file
+//! Lifetime of LXE /dev/shm files after unlink. The open file
 //! descriptions own one reference to the shared frames. Each VMA owns
 //! separate page references, including after fork and the last close.
 use super::*;
@@ -65,7 +65,7 @@ impl Object {
     }
 }
 
-/// Operate only on already-sized files with an open, readable handle.
+/// Keep even an empty object alive. POSIX clients may unlink before ftruncate.
 /// Record the exact descriptions *before* removing the name. A later
 /// recreation of the path must not attach to an older object's pages.
 pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
@@ -82,7 +82,7 @@ pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
                 f.lock_cookie = NEXT_COOKIE.fetch_add(1, Ordering::Relaxed);
             }
             cookies.push(f.lock_cookie);
-            if f.flags.read && f.size > source.map_or(0, |(_, size)| size) {
+            if f.flags.read && source.is_none_or(|(_, size)| f.size > size) {
                 source = Some((f.fd, f.size));
             }
         }
@@ -110,6 +110,56 @@ pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
     })();
     decref(id);
     result
+}
+
+/// Size a previously empty, unlinked object. No pages can be mapped yet.
+/// Publish all frames together, including to independently opened readers.
+/// Names can be reused after unlink, so only compare object identities.
+pub(super) fn set_initial_size(slot: u32, old: &Arc<Object>, size: u64) -> Result<(), FsError> {
+    if size == old.size {
+        return Ok(());
+    }
+    if old.size != 0 {
+        return Err(FsError::NotSupported);
+    }
+    if size > MAX_SHM_BYTES {
+        return Err(FsError::NoSpace);
+    }
+    let count = (size as usize).div_ceil(PAGE);
+    let mut frames = Vec::new();
+    frames
+        .try_reserve_exact(count)
+        .map_err(|_| FsError::NoSpace)?;
+    LIVE.fetch_add(1, Ordering::Release);
+    let mut object = Object { frames, size };
+    for _ in 0..count {
+        let frame = physical::alloc_frame().ok_or(FsError::NoSpace)?;
+        object.frames.push(frame);
+        let ptr = physmap::phys_to_virt(frame).ok_or(FsError::IoError)?;
+        // The frame is private until all descriptors switch below.
+        unsafe {
+            core::ptr::write_bytes(ptr, 0, PAGE);
+        }
+    }
+    let object = Arc::new(object);
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    let matches = |f: &OpenFile| f.shm.as_ref().is_some_and(|o| Arc::ptr_eq(o, old));
+    let current = state
+        .open_files
+        .get(slot as usize)
+        .and_then(Option::as_ref)
+        .ok_or(FsError::BadFd)?;
+    if !matches(current) || !current.flags.write {
+        return Err(FsError::BadFd);
+    }
+    for f in state.open_files.iter_mut().flatten() {
+        if matches(f) {
+            f.shm = Some(object.clone());
+            f.size = size;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn get(id: u32) -> Option<(Arc<Object>, FileFlags)> {

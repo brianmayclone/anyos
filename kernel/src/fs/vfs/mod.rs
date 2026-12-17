@@ -6182,7 +6182,7 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
     #[cfg(target_arch = "x86_64")]
     if let Some((obj, flags)) = shm::get(slot_id) {
         if !flags.write { return Err(FsError::PermissionDenied); }
-        return if new_size == obj.size { Ok(()) } else { Err(FsError::NotSupported) };
+        return shm::set_initial_size(slot_id, &obj, new_size);
     }
     // Flush EVERY open writer for this path (not just this fd) before touching
     // the chain, so no stale append buffer later writes into freed clusters.

@@ -36,6 +36,8 @@ struct LinuxElf64Info {
     interp_path: Option<alloc::string::String>,
     interp_base: u64,
     is_dyn: bool,
+    // PT_LOAD address, size, offset and Linux PROT_* bits.
+    segments: Vec<(u64, u64, u64, u8)>,
 }
 
 fn inspect_linux_elf64(file: &LinuxImage) -> Result<LinuxElf64Info, &'static str> {
@@ -67,6 +69,7 @@ fn inspect_linux_elf64(file: &LinuxImage) -> Result<LinuxElf64Info, &'static str
 
     let mut phdr_addr = 0u64;
     let mut interp_path = None;
+    let mut segments = Vec::new();
     for i in 0..ph_num {
         let ph_offset = i * ph_size;
         let phdr = unsafe { &*(table.as_ptr().add(ph_offset) as *const Elf64Phdr) };
@@ -75,6 +78,11 @@ fn inspect_linux_elf64(file: &LinuxImage) -> Result<LinuxElf64Info, &'static str
         let p_vaddr = phdr.p_vaddr;
         let p_filesz = phdr.p_filesz;
 
+        if p_type == PT_LOAD && phdr.p_memsz != 0 {
+            let f = phdr.p_flags as u8;
+            let prot = (f & 4) >> 2 | f & 2 | (f & 1) << 2;
+            segments.push((p_vaddr, phdr.p_memsz, p_offset & !4095, prot));
+        }
         if p_type == PT_PHDR {
             phdr_addr = p_vaddr;
         } else if p_type == PT_INTERP {
@@ -99,6 +107,7 @@ fn inspect_linux_elf64(file: &LinuxImage) -> Result<LinuxElf64Info, &'static str
     }
 
     Ok(LinuxElf64Info {
+        segments,
         entry,
         phdr_addr,
         phent: ph_size as u64,
@@ -451,7 +460,23 @@ fn map_linux_sigreturn_trampoline(
     install_sigreturn_trampoline(pd_phys)
 }
 
+fn describe_segments(
+    maps: &mut crate::memory::vma::linux_maps::Maps,
+    elf: &LinuxElf64Info,
+    bias: u64,
+    path: &str,
+) {
+    let path: alloc::sync::Arc<str> = alloc::sync::Arc::from(path);
+    for &(addr, len, offset, prot) in &elf.segments {
+        if let Some(start) = addr.checked_add(bias) {
+            maps.insert(start, len, prot, false, offset, Some(path.clone()));
+        }
+    }
+}
+
 fn load_linux_image_into_pd(
+    maps: &mut crate::memory::vma::linux_maps::Maps,
+    exe: &str,
     image: &LinuxImage,
     pd_phys: crate::memory::address::PhysAddr,
     linux_rootfs: &str,
@@ -497,6 +522,15 @@ fn load_linux_image_into_pd(
         0
     };
     let elf_result = load_elf64_from(data, Some(image), pd_phys, min_user_vaddr, main_load_bias)?;
+    describe_segments(maps, &linux_elf, main_load_bias, exe);
+    maps.insert(
+        stack_bottom,
+        aslr_stack_top - stack_bottom,
+        3,
+        false,
+        0,
+        Some(alloc::sync::Arc::from("[stack]")),
+    );
     let mut entry_point = elf_result.entry;
     let brk = elf_result.brk;
     total_user_pages += elf_result.pages_mapped + stack_mapped;
@@ -533,7 +567,19 @@ fn load_linux_image_into_pd(
         } else {
             0
         };
-        let interp_result = load_elf64_from(interp_data.prefix(), Some(&interp_data), pd_phys, min_user_vaddr, interp_load_bias)?;
+        let interp_result = load_elf64_from(
+            interp_data.prefix(),
+            Some(&interp_data),
+            pd_phys,
+            min_user_vaddr,
+            interp_load_bias,
+        )?;
+        describe_segments(
+            maps,
+            &interp_info,
+            interp_load_bias,
+            lxe_rootfs_relative(linux_rootfs, &resolved_interp),
+        );
         entry_point = interp_result.entry;
         linux_elf.interp_base = interp_load_bias;
         total_user_pages += interp_result.pages_mapped;
@@ -654,7 +700,16 @@ fn load_and_run_with_args_x86_64(
     let argv0 = path.strip_prefix(&linux_rootfs).filter(|p| p.starts_with('/')).unwrap_or(path);
     let argv = build_spawn_argv(argv0, args);
     let envp = default_envp();
-    let result = match load_linux_image_into_pd(&data, pd_phys, &linux_rootfs, &argv, &envp) {
+    let mut maps = crate::memory::vma::linux_maps::Maps::default();
+    let result = match load_linux_image_into_pd(
+        &mut maps,
+        argv0,
+        &data,
+        pd_phys,
+        &linux_rootfs,
+        &argv,
+        &envp,
+    ) {
         Ok(result) => result,
         Err(err) => {
             virtual_mem::destroy_user_page_directory(pd_phys);
@@ -673,6 +728,7 @@ fn load_and_run_with_args_x86_64(
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
     crate::memory::vma::init_process(pd_phys, mmap_start);
+    crate::memory::vma::edit_maps(pd_phys, |dest| *dest = maps);
     crate::task::scheduler::set_thread_user_info(tid, pd_phys, result.brk);
     crate::task::scheduler::set_thread_abi(tid, crate::task::abi::AbiPersonality::LinuxX86_64);
     crate::task::scheduler::set_thread_linux_rootfs(tid, &linux_rootfs);
@@ -770,7 +826,17 @@ pub fn exec_current_linux_process(
     };
 
     let linux_rootfs = LXE_ROOTFS;
-    let result = match load_linux_image_into_pd(&data, new_pd, linux_rootfs, &argv, &envp) {
+    let mut maps = crate::memory::vma::linux_maps::Maps::default();
+    let path = lxe_rootfs_relative(linux_rootfs, &load_path);
+    let result = match load_linux_image_into_pd(
+        &mut maps,
+        path,
+        &data,
+        new_pd,
+        linux_rootfs,
+        &argv,
+        &envp,
+    ) {
         Ok(result) => result,
         Err(err) => {
             crate::memory::vma::destroy_process(new_pd);
@@ -794,6 +860,7 @@ pub fn exec_current_linux_process(
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * 4096);
     crate::memory::vma::init_process(new_pd, mmap_start);
+    crate::memory::vma::edit_maps(new_pd, |dest| *dest = maps);
     close_current_cloexec_fds();
 
     crate::task::scheduler::current_signal_reset_caught_for_exec();

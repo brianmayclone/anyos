@@ -356,6 +356,7 @@ pub(crate) fn resolve_install_plan(
             "base-files",
             "libc-bin",
             "coreutils",
+            "sed",
             "dash",
             "bash",
             "fontconfig",

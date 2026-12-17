@@ -8,12 +8,65 @@ const MREMAP_COPY_CHUNK: usize = 64 * 1024;
 pub(super) fn linux_brk(new_brk: u64) -> u64 {
     // The absolute request, including the read of the previous break, is
     // serialized with native sbrk for this address space.
+    let previous = crate::task::scheduler::current_thread_brk();
     let updated = handlers::sys_linux_brk_u64(new_brk);
+    if updated != previous {
+        let base = crate::task::scheduler::current_thread_brk_start();
+        if let (Some(lo), Some(hi), Some(old), Some(pd)) = (
+            align_page_up(base),
+            align_page_up(updated),
+            align_page_up(previous),
+            crate::task::scheduler::current_thread_page_directory(),
+        ) {
+            crate::memory::vma::edit_maps(pd, |maps| {
+                if old > hi {
+                    maps.remove(hi.max(lo), old);
+                }
+                if hi > lo {
+                    maps.insert(
+                        lo,
+                        hi - lo,
+                        3,
+                        false,
+                        0,
+                        Some(alloc::sync::Arc::from("[heap]")),
+                    );
+                }
+            });
+        }
+    }
     crate::serial_verbose_println!("lxe linux brk: requested={:#x} -> {:#x}", new_brk, updated);
     updated
 }
 
 pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset: u64) -> u64 {
+    let result = map_linux_region(addr, len, prot, flags, fd, offset);
+    if !linux_is_err(result) {
+        let anonymous = flags & LINUX_MAP_ANONYMOUS != 0;
+        let name = if anonymous {
+            None
+        } else {
+            linux_fd_path(fd)
+                .ok()
+                .map(|p| alloc::sync::Arc::from(linux_strip_rootfs(&p)))
+        };
+        if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+            crate::memory::vma::edit_maps(pd, |maps| {
+                maps.insert(
+                    result,
+                    len,
+                    prot as u8,
+                    flags & 3 == LINUX_MAP_SHARED,
+                    if anonymous { 0 } else { offset },
+                    name,
+                );
+            });
+        }
+    }
+    result
+}
+
+fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset: u64) -> u64 {
     if len == 0 {
         crate::serial_verbose_println!(
             "lxe linux mmap: reject zero len addr={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x}",
@@ -419,6 +472,11 @@ pub(super) fn linux_mremap(
     // and drop the entry, losing write-back for the moved mapping.
     super::shared_mmap::mremap_update(old_addr, target, new_aligned);
 
+    if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+        crate::memory::vma::edit_maps(pd, |maps| {
+            maps.remap(old_addr, old_aligned, target, new_aligned)
+        });
+    }
     let ret = linux_munmap(old_addr, old_aligned);
     if linux_is_err(ret) {
         let _ = linux_munmap(target, new_aligned);
@@ -487,6 +545,9 @@ pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
     #[cfg(target_arch = "x86_64")]
     if !crate::memory::virtual_mem::protect_user_pages(addr, end, prot) {
         return linux_err(EACCES);
+    }
+    if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+        crate::memory::vma::edit_maps(pd, |maps| maps.protect(addr, end, prot as u8));
     }
     0
 }

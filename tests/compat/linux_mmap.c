@@ -36,6 +36,27 @@ static int growing_file(void) {
     return 0;
 }
 
+static int size_after_unlink(void) {
+    char name[] = "/dev/shm/ipc-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0);
+    int ro = open(name, O_RDONLY);
+    CHECK(ro >= 0 && unlink(name) == 0);
+    int other = open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+    CHECK(other >= 0 && write(other, "X", 1) == 1);
+    CHECK(ftruncate(fd, 8192) == 0);
+    unsigned char *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(p != MAP_FAILED && p[0] == 0 && p[8191] == 0);
+    p[8191] = 'Z';
+    char v;
+    CHECK(pread(ro, &v, 1, 8191) == 1 && v == 'Z');
+    CHECK(pread(other, &v, 1, 0) == 1 && v == 'X');
+    CHECK(close(fd) == 0 && close(ro) == 0 && close(other) == 0);
+    CHECK(p[8191] == 'Z' && munmap(p, 8192) == 0 && unlink(name) == 0);
+    puts("SHM RESIZE AFTER UNLINK PASS");
+    return 0;
+}
+
 static int unlinked_shm(void) {
     char name[] = "/dev/shm/shared-XXXXXX";
     int fd = mkstemp(name);
@@ -125,6 +146,7 @@ int main(int argc, char **argv) {
         CHECK(ret == -1 && errno == EINVAL);
     }
     CHECK(growing_file() == 0);
+    CHECK(size_after_unlink() == 0);
     CHECK(unlinked_shm() == 0);
     puts("LXE_MMAP_OK");
     return 0;

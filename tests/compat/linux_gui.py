@@ -38,7 +38,7 @@ def stage(args, prepare=None):
     opt = root / "System/var/lxe/rootfs/opt"
     pictures(opt)
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
-                          ("linux_opath", "opath")]:
+                          ("linux_opath", "opath"), ("linux_proc_maps", "maptest")]:
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
                        check=True)
     subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
@@ -212,6 +212,7 @@ def main():
     if not args.image:
         with boot(args, disk, install=True) as guest:
             check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
+            check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             guest.bootstrap()
             guest.command("lxe apt install -y " + " ".join(apps), 900)
             guest.command("lxe ldconfig")

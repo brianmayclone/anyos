@@ -396,6 +396,17 @@ static int edge_notifications(void) {
         } else {
             int type = kind == 1 ? SOCK_STREAM : SOCK_SEQPACKET;
             CHECK(socketpair(AF_UNIX, type | SOCK_NONBLOCK, 0, fds) == 0);
+            int snd = 0, rcv = 0;
+            socklen_t len = sizeof(snd);
+            CHECK(getsockopt(fds[1], SOL_SOCKET, SO_SNDBUF, &snd, &len) == 0);
+            CHECK(len == sizeof(snd) && snd > 0);
+            CHECK(getsockopt(fds[0], SOL_SOCKET, SO_RCVBUF, &rcv, &len) == 0);
+            CHECK(len == sizeof(rcv) && rcv > 0);
+            unsigned char shortval[4] = {0, 1, 2, 3};
+            len = 1;
+            CHECK(getsockopt(fds[1], SOL_SOCKET, SO_SNDBUF, shortval, &len) == 0);
+            CHECK(len == 1 && shortval[0] == (unsigned char)snd);
+            CHECK(shortval[1] == 1 && shortval[2] == 2 && shortval[3] == 3);
         }
         struct epoll_event event = {.events = EPOLLIN | EPOLLET};
         CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, fds[0], &event) == 0);

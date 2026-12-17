@@ -28,6 +28,8 @@ const IPPROTO_UDP: u64 = 17;
 
 const SOL_SOCKET: u64 = 1;
 const SO_ERROR: u64 = 4;
+const SO_SNDBUF: u64 = 7;
+const SO_RCVBUF: u64 = 8;
 const SO_PASSCRED: u64 = 16;
 const SO_RCVTIMEO: u64 = 20;
 const SO_SNDTIMEO: u64 = 21;
@@ -1082,18 +1084,48 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
-    if optval == 0 || optlen == 0 || !handlers::helpers::is_user_range_accessible(optlen, 4) {
+    if optlen == 0 || !handlers::helpers::is_user_range_writable(optlen, 4) {
         return linux_err(EFAULT);
     }
-    if level == SOL_SOCKET && optname == SO_PASSCRED {
-        if unsafe { core::ptr::read_unaligned(optlen as *const u32) } < 4 { return linux_err(EINVAL); }
-        let Some(socket) = socket_entry(socket_id) else { return linux_err(EBADF) };
-        let value = (socket.passcred as u32).to_ne_bytes();
-        if !handlers::helpers::copy_to_user_bytes(optval, &value, 4) { return linux_err(EFAULT); }
-        unsafe { write_u32(optlen, 0, 4); }
-        return 0;
+    let len = unsafe { core::ptr::read_unaligned(optlen as *const i32) };
+    if len < 0 {
+        return linux_err(EINVAL);
     }
-    if level == SOL_SOCKET && optname == SO_ERROR {
+    let len = len.min(4) as u32;
+    if len > 0 && !handlers::helpers::is_user_range_writable(optval, len as u64) {
+        return linux_err(EFAULT);
+    }
+    let Some(socket) = socket_entry(socket_id) else {
+        return linux_err(EBADF);
+    };
+    let value = if level == SOL_SOCKET && optname == SO_PASSCRED {
+        socket.passcred as u32
+    } else if level == SOL_SOCKET && matches!(optname, SO_SNDBUF | SO_RCVBUF) {
+        // IPC libraries use SO_SNDBUF to split writes. Report queue capacity,
+        // which stays fixed while the amount of free space fluctuates.
+        let send = optname == SO_SNDBUF;
+        match socket.state {
+            LinuxSocketState::UnixPair { rx, tx, .. } => {
+                let Some(bytes) = anon_pipe::capacity(if send { tx } else { rx }) else {
+                    return linux_err(EBADF);
+                };
+                bytes
+            }
+            _ if matches!(
+                socket.kind,
+                LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream
+            ) =>
+            {
+                use crate::net::tcp::tcb;
+                if send {
+                    tcb::MAX_SEND_BUF as u32
+                } else {
+                    tcb::RECV_BUF_SIZE as u32
+                }
+            }
+            _ => return linux_err(92), // ENOPROTOOPT
+        }
+    } else if level == SOL_SOCKET && optname == SO_ERROR {
         let mut so_error = 0i32;
         match refresh_tcp_connect(socket_id) {
             Ok(_) => {}
@@ -1110,15 +1142,15 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             so_error = errno;
             let _ = socket_set_state(socket_id, LinuxSocketState::New);
         }
-        unsafe {
-            write_u32(optval, 0, so_error as u32);
-            write_u32(optlen, 0, 4);
-        }
-        return 0;
-    }
-    unsafe {
-        write_u32(optval, 0, 0);
-        write_u32(optlen, 0, 4);
+        so_error as u32
+    } else {
+        0
+    };
+    if (len > 0
+        && !handlers::helpers::copy_to_user_bytes(optval, &value.to_ne_bytes()[..len as usize], 4))
+        || !handlers::helpers::copy_to_user_bytes(optlen, &len.to_ne_bytes(), 4)
+    {
+        return linux_err(EFAULT);
     }
     0
 }

@@ -220,6 +220,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_SELF_DIR => Some(String::from("/proc/self")),
         LINUX_PROC_PID_DIR => Some(format!("/proc/{}", pid)),
         LINUX_PROC_TASK => Some(format!("/proc/{}/task", pid)),
+        LINUX_PROC_MAPS => Some(format!("/proc/{}/maps", pid)),
         LINUX_PROC_PID_NS => Some(format!("/proc/{}/ns", pid)),
         LINUX_PROC_PID_FD_DIR => {
             if pid == crate::task::scheduler::current_tid() {
@@ -257,6 +258,9 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
+    if file == LINUX_PROC_MAPS {
+        return 0;
+    }
     if file == LINUX_PROC_PID_EXE {
         return crate::task::scheduler::thread_linux_exe(pid).map_or(0, |p| p.len() as u64);
     }
@@ -334,6 +338,7 @@ fuseblk\n"
         LINUX_PROC_CPUINFO => linux_proc_cpuinfo().into_bytes(),
         LINUX_PROC_LOADAVG => linux_proc_loadavg().into_bytes(),
         LINUX_PROC_VERSION => b"Linux version 6.1.0-anyos (lxe)\n".to_vec(),
+        LINUX_PROC_MAPS => linux_proc_maps(pid),
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
         LINUX_PROC_FIPS_ENABLED => b"0\n".to_vec(),
         _ => Vec::new(),
@@ -588,6 +593,7 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "cmdline" => Some((LINUX_PROC_PID_CMDLINE, pid)),
         "comm" => Some((LINUX_PROC_PID_COMM, pid)),
         "statm" => Some((LINUX_PROC_PID_STATM, pid)),
+        "maps" if same_address_space(pid) => Some((LINUX_PROC_MAPS, pid)),
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
         "ns/pid" if pid == crate::task::scheduler::current_tid() => {
@@ -792,6 +798,14 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 proc_inode(LINUX_PROC_PID_STATM, target_pid),
                 DT_REG,
             );
+            if same_address_space(target_pid) {
+                push_dirent(
+                    &mut entries,
+                    "maps",
+                    proc_inode(LINUX_PROC_MAPS, target_pid),
+                    DT_REG,
+                );
+            }
             push_dirent(
                 &mut entries,
                 "fd",
@@ -1269,4 +1283,59 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => Some(String::from("/dev/fb0")),
         crate::fs::fd_table::FdKind::None => None,
     }
+}
+
+fn same_address_space(pid: u32) -> bool {
+    use crate::task::scheduler;
+    scheduler::current_thread_page_directory()
+        .is_some_and(|pd| scheduler::thread_page_directory(pid) == Some(pd))
+}
+
+fn linux_proc_maps(pid: u32) -> Vec<u8> {
+    use crate::task::scheduler;
+    let Some(pd) = scheduler::current_thread_page_directory() else {
+        return Vec::new();
+    };
+    if scheduler::thread_page_directory(pid) != Some(pd) {
+        return Vec::new();
+    }
+    let mut snapshot = crate::memory::vma::linux_maps::Maps::default();
+    crate::memory::vma::edit_maps(pd, |maps| snapshot = maps.clone());
+    let mut out = String::new();
+    let root = current_linux_rootfs();
+    for m in snapshot.0 {
+        let path = m.name.as_deref().unwrap_or("");
+        let (dev, ino) = if path.starts_with('/') {
+            linux_stat_identity(&format!("{root}{path}"))
+        } else {
+            (0, 0)
+        };
+        let perm = |mask, c| if m.prot & mask != 0 { c } else { '-' };
+        let _ = write!(
+            out,
+            "{:08x}-{:08x} {}{}{}{} {:08x} {:02x}:{:02x} {}",
+            m.start,
+            m.end,
+            perm(1, 'r'),
+            perm(2, 'w'),
+            perm(4, 'x'),
+            if m.shared { 's' } else { 'p' },
+            m.offset,
+            dev >> 8,
+            dev & 255,
+            ino
+        );
+        if !path.is_empty() {
+            out.push(' ');
+            for c in path.chars() {
+                if c == '\n' {
+                    out.push_str("\\012");
+                } else {
+                    out.push(c);
+                }
+            }
+        }
+        out.push('\n');
+    }
+    out.into_bytes()
 }

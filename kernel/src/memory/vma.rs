@@ -12,6 +12,15 @@ use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
 pub(crate) mod shared_files;
+pub(crate) mod linux_maps;
+
+/// Work on this address space's diagnostic intervals only. Do not query
+/// the scheduler or VFS or write to user buffers while holding this lock.
+pub(crate) fn edit_maps(pd: PhysAddr, edit: impl FnOnce(&mut linux_maps::Maps)) {
+    if let Some(proc) = VMA_REGISTRY.lock().iter_mut().find(|p| p.pd == pd) {
+        edit(&mut proc.maps);
+    }
+}
 
 /// End (exclusive) of the native 64-bit high mmap region.
 pub(crate) const MMAP64_LIMIT: u64 = 0x0000_4000_0000_0000;
@@ -99,6 +108,7 @@ struct ProcessVmas {
     pd: PhysAddr,
     /// All mmap regions, sorted by start address.
     vmas: Ranges,
+    maps: linux_maps::Maps,
     files: Vec<shared_files::Mapping>,
     /// Hint for next allocation search (replaces the old mmap_next bump pointer).
     mmap_hint: u64,
@@ -131,6 +141,7 @@ pub fn init_process(pd: PhysAddr, mmap_hint: u64) {
     reg.push(ProcessVmas {
         pd,
         vmas: Ranges::default(),
+        maps: linux_maps::Maps::default(),
         files: Vec::new(),
         mmap_hint: mmap_hint.max(MMAP_BASE),
         mmap64_hint: MMAP64_BASE,
@@ -232,6 +243,7 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
         return;
     };
     proc.vmas.remove(addr, free_end);
+    proc.maps.remove(addr, free_end);
     shared_files::remove(&mut proc.files, addr, free_end);
     #[cfg(target_arch = "x86_64")]
     proc.swap.discard(addr, free_end);
@@ -252,6 +264,11 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
     let child = ProcessVmas {
         pd: dst_pd,
         vmas: cloned_vmas,
+        maps: reg
+            .iter()
+            .find(|p| p.pd == src_pd)
+            .map(|p| p.maps.clone())
+            .unwrap_or_default(),
         files,
         mmap_hint: hint,
         mmap64_hint: hint64,
