@@ -37,6 +37,9 @@ IMPORT int GetKeyboardLayoutList(int, uintptr_t *);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
+IMPORT unsigned StringFromCLSID(const uint8_t *, Unit **);
+IMPORT unsigned StringFromIID(const uint8_t *, Unit **);
+IMPORT void CoTaskMemFree(void *);
 IMPORT int tolower(int);
 IMPORT int strncpy_s(char *, size_t, const char *, size_t);
 IMPORT int _ui64toa_s(uint64_t, char *, size_t, int);
@@ -221,6 +224,16 @@ void test_runtime(void) {
         ExitProcess(66);
     for (unsigned i = 0; i < 39; i++)
         if (guid[i] != expected[i]) ExitProcess(67);
+    Unit *class_text = guid, *iid_text = guid;
+    if (StringFromCLSID(NULL, &class_text) != 0x80070057 || class_text ||
+        StringFromIID(sample, NULL) != 0x80070057 ||
+        StringFromCLSID(sample, &class_text) || !class_text ||
+        StringFromIID(sample, &iid_text) || !iid_text || class_text == iid_text)
+        ExitProcess(196);
+    for (unsigned i = 0; i < 39; ++i)
+        if (class_text[i] != expected[i] || iid_text[i] != expected[i]) ExitProcess(197);
+    CoTaskMemFree(class_text);
+    CoTaskMemFree(iid_text);
     uint8_t id[16];
     unsigned status = CoCreateGuid(id);
     // Machines without a strong random source must fail explicitly.
