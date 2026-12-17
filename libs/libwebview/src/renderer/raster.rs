@@ -308,10 +308,19 @@ fn rasterize_draw_cmd_basic(
         DrawKind::RadialGradient {
             center_x,
             center_y,
+            radii_pct,
             stops,
         } => {
             fill_radial_gradient_buf(
-                buf, stride, buf_h, clip.0, clip.1, clip.2, clip.3, *center_x, *center_y, stops,
+                buf,
+                stride,
+                buf_h,
+                [draw_x, draw_y, cmd.src_w, cmd.src_h],
+                clip,
+                *center_x,
+                *center_y,
+                *radii_pct,
+                stops,
             );
         }
         DrawKind::ConicGradient {
@@ -781,6 +790,7 @@ fn sample_mask_alpha(images: &ImageCache, mask: &MaskLayer, doc_x: i32, doc_y: i
         BackgroundImageVal::RadialGradient {
             center_x,
             center_y,
+            radii_pct,
             stops,
         } => {
             let (mx, my, mw, mh) = resolve_mask_image_rect(mask, None);
@@ -794,7 +804,9 @@ fn sample_mask_alpha(images: &ImageCache, mask: &MaskLayer, doc_x: i32, doc_y: i
             }
             let tiled_x = wrap_repeat(rel_x, mw);
             let tiled_y = wrap_repeat(rel_y, mh);
-            let t = radial_gradient_position(*center_x, *center_y, tiled_x, tiled_y, mw, mh);
+            let t = radial_gradient_position(
+                *center_x, *center_y, *radii_pct, tiled_x, tiled_y, mw, mh,
+            );
             (interpolate_gradient_color(stops, t) >> 24) & 0xFF
         }
         BackgroundImageVal::ConicGradient {
@@ -1230,33 +1242,78 @@ fn fill_linear_gradient_buf(
     );
 }
 
+fn ellipse_component_sq(delta: i64, radius: i64) -> i64 {
+    let normalized = delta.abs().min(radius) * 10000 / radius;
+    normalized * normalized
+}
+
+fn ellipse_position(x_sq: i64, y_sq: i64) -> i32 {
+    isqrt_i64(x_sq + y_sq).min(10000) as i32
+}
+
 fn fill_radial_gradient_buf(
     buf: *mut u32,
     stride: u32,
     buf_h: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
+    [x, y, w, h]: [i32; 4],
+    (clip_x, clip_y, clip_w, clip_h): (i32, i32, i32, i32),
     center_x: i32,
     center_y: i32,
+    radii_pct: Option<[i32; 2]>,
     stops: &[crate::style::GradientStop],
 ) {
     if w <= 0 || h <= 0 || buf.is_null() || stops.len() < 2 {
         return;
     }
-    let s = stride as i32;
-    let bh = buf_h as i32;
-    let x0 = x.max(0);
-    let y0 = y.max(0);
-    let x1 = (x + w).min(s);
-    let y1 = (y + h).min(bh);
+    // Project in the original CSS image rectangle even when painting a
+    // clipped layer or one tile of a much larger element.
+    let x0 = x.max(clip_x).max(0);
+    let y0 = y.max(clip_y).max(0);
+    let x1 = x
+        .saturating_add(w)
+        .min(clip_x.saturating_add(clip_w))
+        .min(stride as i32);
+    let y1 = y
+        .saturating_add(h)
+        .min(clip_y.saturating_add(clip_h))
+        .min(buf_h as i32);
     if x0 >= x1 || y0 >= y1 {
         return;
     }
 
     let cx = x + ((w as i64 * center_x as i64) / 10000) as i32;
     let cy = y + ((h as i64 * center_y as i64) / 10000) as i32;
+    if let Some([rx, ry]) = radii_pct {
+        let rx = (w as i64 * rx as i64 / 10000).max(1);
+        let ry = (h as i64 * ry as i64 / 10000).max(1);
+        // The ramp covers every possible fixed-point position, including
+        // hard stops. Only build it when many pixels will reuse each entry.
+        let large = (x1 - x0) as i64 * (y1 - y0) as i64 >= 65536;
+        let ramp: Vec<u32> = if large {
+            (0..=10000)
+                .map(|t| interpolate_gradient_color(stops, t))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let columns: Vec<i64> = (x0..x1)
+            .map(|px| ellipse_component_sq(px as i64 - cx as i64, rx))
+            .collect();
+        for py in y0..y1 {
+            let row = unsafe { buf.add(py as usize * stride as usize + x0 as usize) };
+            let y_sq = ellipse_component_sq(py as i64 - cy as i64, ry);
+            for (i, &x_sq) in columns.iter().enumerate() {
+                let t = ellipse_position(x_sq, y_sq);
+                let color = if large {
+                    ramp[t as usize]
+                } else {
+                    interpolate_gradient_color(stops, t)
+                };
+                unsafe { blend_pixel(row.add(i), color) };
+            }
+        }
+        return;
+    }
     let corners = [
         ((x - cx) as i64, (y - cy) as i64),
         ((x + w - cx) as i64, (y - cy) as i64),
@@ -1398,6 +1455,7 @@ fn atan2_deg_approx(y: i32, x: i32) -> i32 {
 fn radial_gradient_position(
     center_x: i32,
     center_y: i32,
+    radii_pct: Option<[i32; 2]>,
     rel_x: i32,
     rel_y: i32,
     w: i32,
@@ -1405,6 +1463,18 @@ fn radial_gradient_position(
 ) -> i32 {
     let cx = ((w as i64 * center_x as i64) / 10000) as i32;
     let cy = ((h as i64 * center_y as i64) / 10000) as i32;
+    if let Some([rx, ry]) = radii_pct {
+        return ellipse_position(
+            ellipse_component_sq(
+                rel_x as i64 - cx as i64,
+                (w as i64 * rx as i64 / 10000).max(1),
+            ),
+            ellipse_component_sq(
+                rel_y as i64 - cy as i64,
+                (h as i64 * ry as i64 / 10000).max(1),
+            ),
+        );
+    }
     let corners = [
         (-cx as i64, -cy as i64),
         ((w - cx) as i64, -cy as i64),

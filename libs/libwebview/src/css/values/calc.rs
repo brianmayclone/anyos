@@ -1,7 +1,30 @@
 fn parse_calc_value(s: &str) -> CssValue {
     let s = s.trim();
     let lower = s.to_ascii_lowercase();
-    let inner = if lower.starts_with("calc(") {
+    if uses_viewport_units(&lower) {
+        return CssValue::ViewportMath(lower);
+    }
+    eval_calc_value(s, (0, 0))
+}
+
+fn uses_viewport_units(lower: &str) -> bool {
+    lower.contains("vw") || lower.contains("vh") || lower.contains("vmin") || lower.contains("vmax")
+}
+
+pub(crate) fn resolve_viewport_math(s: &str, viewport: (i32, i32)) -> CssValue {
+    if s.starts_with("min(") {
+        eval_min_max_clamp(s, CssMathFunc::Min, viewport)
+    } else if s.starts_with("max(") {
+        eval_min_max_clamp(s, CssMathFunc::Max, viewport)
+    } else if s.starts_with("clamp(") {
+        eval_min_max_clamp(s, CssMathFunc::Clamp, viewport)
+    } else {
+        eval_calc_value(s, viewport)
+    }
+}
+
+fn eval_calc_value(s: &str, viewport: (i32, i32)) -> CssValue {
+    let inner = if s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("calc(")) {
         let without_prefix = &s[5..];
         without_prefix
             .strip_suffix(')')
@@ -11,7 +34,7 @@ fn parse_calc_value(s: &str) -> CssValue {
         s
     };
 
-    let (px, pct) = eval_calc_components(inner);
+    let (px, pct) = eval_calc_components(inner, viewport);
     if pct == 0 {
         CssValue::Length(px, Unit::Px)
     } else if px == 0 {
@@ -41,7 +64,7 @@ fn calc_mul_div(a: i32, b: i32, div: i32) -> i32 {
     clamp_calc_i64((a as i64) * (b as i64) / (div as i64))
 }
 
-fn eval_calc_components(s: &str) -> (i32, i32) {
+fn eval_calc_components(s: &str, viewport: (i32, i32)) -> (i32, i32) {
     let s = s.trim();
     let bytes = s.as_bytes();
 
@@ -65,8 +88,8 @@ fn eval_calc_components(s: &str) -> (i32, i32) {
         }
     }
     if let Some(pos) = split_i {
-        let (lpx, lpct) = eval_calc_components(&s[..pos]);
-        let (rpx, rpct) = eval_calc_components(&s[pos + 1..]);
+        let (lpx, lpct) = eval_calc_components(&s[..pos], viewport);
+        let (rpx, rpct) = eval_calc_components(&s[pos + 1..], viewport);
         return if split_op == b'+' {
             (calc_add(lpx, rpx), calc_add(lpct, rpct))
         } else {
@@ -88,8 +111,8 @@ fn eval_calc_components(s: &str) -> (i32, i32) {
         }
     }
     if let Some(pos) = split_i {
-        let (lpx, lpct) = eval_calc_components(&s[..pos]);
-        let (rpx, rpct) = eval_calc_components(&s[pos + 1..]);
+        let (lpx, lpct) = eval_calc_components(&s[..pos], viewport);
+        let (rpx, rpct) = eval_calc_components(&s[pos + 1..], viewport);
         if split_op == b'*' {
             if lpct == 0 && rpct == 0 {
                 return (calc_mul_div(lpx, rpx, 100), 0);
@@ -114,7 +137,7 @@ fn eval_calc_components(s: &str) -> (i32, i32) {
         }
     }
 
-    parse_calc_operand(s)
+    parse_calc_operand(s, viewport)
 }
 
 fn calc_is_binary_add_sub(bytes: &[u8], op_index: usize) -> bool {
@@ -181,7 +204,7 @@ fn split_calc_expr(s: &str) -> Option<(&str, u8, &str)> {
     None
 }
 
-fn parse_calc_operand(s: &str) -> (i32, i32) {
+fn parse_calc_operand(s: &str, viewport: (i32, i32)) -> (i32, i32) {
     let s = s.trim();
     let lower = s.to_ascii_lowercase();
     let lower = lower.trim();
@@ -192,7 +215,7 @@ fn parse_calc_operand(s: &str) -> (i32, i32) {
         } else {
             &lower[1..lower.len() - 1]
         };
-        return eval_calc_components(inner);
+        return eval_calc_components(inner, viewport);
     }
     if lower.starts_with("min(") || lower.starts_with("max(") || lower.starts_with("clamp(") {
         let func = if lower.starts_with("clamp(") {
@@ -202,7 +225,7 @@ fn parse_calc_operand(s: &str) -> (i32, i32) {
         } else {
             CssMathFunc::Max
         };
-        match eval_min_max_clamp(lower, func) {
+        match eval_min_max_clamp(lower, func, viewport) {
             CssValue::Length(v, Unit::Px) => return (v, 0),
             CssValue::Percentage(p) => return (0, p),
             CssValue::Calc(px, pct) => return (px, pct),
@@ -231,14 +254,17 @@ fn parse_calc_operand(s: &str) -> (i32, i32) {
         || lower.ends_with("vmin")
         || lower.ends_with("vmax")
     {
-        let suffix_len = if lower.ends_with("vmin") || lower.ends_with("vmax") {
-            4
+        let (suffix_len, basis) = if lower.ends_with("vmin") {
+            (4, viewport.0.min(viewport.1))
+        } else if lower.ends_with("vmax") {
+            (4, viewport.0.max(viewport.1))
+        } else if lower.ends_with("vw") {
+            (2, viewport.0)
         } else {
-            2
+            (2, viewport.1)
         };
-        let num = &lower[..lower.len() - suffix_len];
-        let val = parse_fixed_100(num);
-        (0, val)
+        let val = parse_fixed_100(&lower[..lower.len() - suffix_len]);
+        (calc_mul_div(val, basis, 100), 0)
     } else {
         let val = parse_fixed_100(s);
         (val, 0)

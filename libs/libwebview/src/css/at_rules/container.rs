@@ -137,6 +137,7 @@ fn parse_container_block(
                     if let Some(ref query) = container_query {
                         apply_container_query_to_media_rule(&mut mr, query);
                     }
+                    mr.insert_at = out_rules.len();
                     out_media_rules.push(mr);
                 }
             } else if kw_lower == "supports" {
@@ -154,8 +155,7 @@ fn parse_container_block(
                             apply_container_query_to_media_rule(media_rule, query);
                         }
                     }
-                    out_rules.extend(sr.rules);
-                    out_media_rules.extend(sr.media_rules);
+                    append_conditional_rules(out_rules, out_media_rules, sr);
                 }
             } else if kw_lower == "container" {
                 let nested_query = parse_container_query_prelude(p);

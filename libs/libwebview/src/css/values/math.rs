@@ -6,7 +6,10 @@ enum CssMathFunc {
 
 fn parse_min_max_clamp_value(s: &str, func: CssMathFunc) -> CssValue {
     let lower = s.to_ascii_lowercase();
-    eval_min_max_clamp(&lower, func)
+    if uses_viewport_units(&lower) {
+        return CssValue::ViewportMath(lower);
+    }
+    eval_min_max_clamp(&lower, func, (0, 0))
 }
 
 fn split_top_level_commas(s: &str) -> Vec<&str> {
@@ -33,14 +36,18 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
     parts
 }
 
-fn eval_min_max_clamp(s: &str, func: CssMathFunc) -> CssValue {
+fn eval_min_max_clamp(s: &str, func: CssMathFunc, viewport: (i32, i32)) -> CssValue {
     let paren_start = match s.find('(') {
         Some(i) => i,
         None => return CssValue::None,
     };
-    let inner = s[paren_start + 1..].trim_end_matches(')').trim();
+    let inner = &s[paren_start + 1..];
+    let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
     let args: Vec<&str> = split_top_level_commas(inner);
-    let vals: Vec<(i32, i32)> = args.iter().map(|a| eval_calc_components(a)).collect();
+    let vals: Vec<(i32, i32)> = args
+        .iter()
+        .map(|a| eval_calc_components(a, viewport))
+        .collect();
 
     match func {
         CssMathFunc::Min => {

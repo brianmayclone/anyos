@@ -156,3 +156,43 @@ remained similar. This sample gives no evidence of a consistent speedup
 across pages. Remaining gaps include margin collapse at the body,
 intrinsic flex heights, grid items spanning content-sized rows and the
 geometry of native form controls.
+
+## Focused regression check on 2026-12-17
+
+The largest visual regression in the previous run was on Zoom. We captured
+eight pages again and replayed each saved document against the same offline
+Chrome reference, using `04f131917` as the baseline. Select this subset with
+`--rank 9 --rank 10 --rank 11 --rank 42 --rank 44 --rank 46 --rank 54 --rank 56`.
+The table gives mean absolute RGB channel error on a 0–255 scale.
+
+| Site | Baseline | Updated |
+|---|---:|---:|
+| Bing | 2.189 | 2.189 |
+| Reddit | 2.381 | 2.381 |
+| Wikipedia | 7.488 | 7.224 |
+| Walmart | 52.373 | 41.319 |
+| Samsung | 6.544 | 6.446 |
+| Globo | 23.673 | 23.491 |
+| Zoom | 78.803 | 9.740 |
+| Spotify | 2.796 | 2.802 |
+
+Both runs found 72 of 75 visible IDs. The number within 4 px increased
+from 33 to 34 as Samsung's header gained the default body margin. Reddit
+had no visible IDs to compare. On Zoom, collapsing the negative top
+margin with the body moved the hero from y = −77 to the reference y = 0.
+Resolving viewport units inside CSS math and keeping media queries in
+source order changed the slider from y = 595 with zero height to y = 523
+with the correct height of 359 px. Chrome places it at y = 532. Surf now
+paints the elliptical gradient across tile boundaries and approximates
+each color hint with two linear segments. The remaining 9 px offset and
+the navigation layout still need work. These selected static frames
+cannot establish accuracy across the full list or on interactive pages.
+
+On the Zoom capture we compared three release builds on one pinned Linux
+CPU. Each cycle ran baseline, corrected layout and gradient, then corrected
+with cached colors and horizontal distances. We reversed that sequence
+and repeated the paired cycle three times, giving six samples per build.
+Median paint times were 12.229, 19.989 and 6.163 ms respectively. The
+baseline skipped the gradient. Both corrected versions produced identical
+pixel hashes and ID rectangles on all eight captures. These timings only
+describe the CPU paint path on this host for this one document.

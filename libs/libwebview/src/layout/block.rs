@@ -1298,58 +1298,7 @@ pub(super) fn build_block_internal(
             layout_budget_bottom,
         );
 
-        // ── Parent-child top margin collapse (CSS §8.3.1) ──────────────────────
-        // If this block has no border-top and no padding-top and is not a BFC
-        // (overflow: visible), its first in-flow child's top margin "escapes"
-        // upward and collapses with the parent's own margin-top.
-        // We implement this by:
-        //   1. Finding the first non-OOF child's top margin (= its y offset from 0).
-        //   2. Collapsing it into bx.margin.top.
-        //   3. Shifting all children y by -first_margin so the first child is flush.
-        // CSS §10.6.7: A block that establishes a new BFC does NOT collapse
-        // margins with its children. BFC is established by:
-        // - overflow != visible (CSS2 §9.4.1)
-        // - display: flow-root / inline-block / flex / inline-flex / grid / inline-grid
-        // - floated elements (float != none)
-        // - absolutely/fixed positioned elements
-        let is_bfc = !matches!(style.overflow_x, OverflowVal::Visible)
-            || !matches!(style.overflow_y, OverflowVal::Visible)
-            || matches!(
-                style.display,
-                Display::InlineBlock
-                    | Display::FlowRoot
-                    | Display::Flex
-                    | Display::InlineFlex
-                    | Display::Grid
-                    | Display::InlineGrid
-            )
-            || style.float != crate::style::FloatVal::None
-            || matches!(style.position, Position::Absolute | Position::Fixed)
-            || (!style.align_content_is_normal
-                && !matches!(
-                    style.display,
-                    Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                ));
         let mut ch = ch;
-        if !is_bfc && bx.border_width == 0 && bx.padding.top == 0 && style.border_top.width == 0 {
-            // Find first in-flow child — its y == its margin.top (since cursor_y was 0).
-            if let Some(first_child) = bx.children.iter().find(|c| !c.is_out_of_flow) {
-                let first_margin = first_child.y; // y == 0 + margin.top at layout start
-                if first_margin > 0 {
-                    // Collapse: add first child's margin into parent's own margin.
-                    if first_margin > bx.margin.top {
-                        bx.margin.top = first_margin;
-                    }
-                    // Shift all children up by first_margin so child starts at y=0.
-                    for child in &mut bx.children {
-                        child.y -= first_margin;
-                    }
-                    // Reduce the content height accordingly.
-                    ch -= first_margin;
-                }
-            }
-        }
-
         // ── Parent-last-child bottom margin collapse (CSS §8.3.1) ──────────────
         // With auto height, no bottom border/padding and no BFC, the bottom
         // margin of the last in-flow child escapes the parent: it collapses
@@ -1360,7 +1309,7 @@ pub(super) fn build_block_internal(
             && style.height_pct.is_none()
             && style.height_calc.is_none()
             && forced_outer_height.is_none();
-        if !is_bfc
+        if !super::establishes_block_formatting_context(style)
             && height_is_auto
             && bx.border_width == 0
             && bx.padding.bottom == 0

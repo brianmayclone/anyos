@@ -145,32 +145,33 @@ impl PreparedStylesheets {
         }
 
         let mut rules: Vec<(Rule, usize)> = Vec::new();
-        let mut order = 0usize;
+        let mut append = |rule: &Rule| {
+            let mut prepared_rule = rule.clone();
+            prepared_rule.layer_index = prepared_rule.layer_name.as_ref().and_then(|name| {
+                global_layer_order
+                    .iter()
+                    .position(|existing| existing == name)
+            });
+            rules.push((prepared_rule, rules.len()));
+        };
+        // Apply matching media blocks where they occurred. Appending them
+        // after the sheet would override later rules of equal specificity.
         for sheet in stylesheets {
-            for rule in &sheet.rules {
-                let mut prepared_rule = rule.clone();
-                prepared_rule.layer_index = prepared_rule.layer_name.as_ref().and_then(|name| {
-                    global_layer_order
-                        .iter()
-                        .position(|existing| existing == name)
-                });
-                rules.push((prepared_rule, order));
-                order += 1;
-            }
+            let mut cursor = 0;
             for mr in &sheet.media_rules {
+                let at = mr.insert_at.clamp(cursor, sheet.rules.len());
+                for rule in &sheet.rules[cursor..at] {
+                    append(rule);
+                }
+                cursor = at;
                 if crate::css::evaluate_media_query(&mr.query, viewport_width, viewport_height) {
                     for rule in &mr.rules {
-                        let mut prepared_rule = rule.clone();
-                        prepared_rule.layer_index =
-                            prepared_rule.layer_name.as_ref().and_then(|name| {
-                                global_layer_order
-                                    .iter()
-                                    .position(|existing| existing == name)
-                            });
-                        rules.push((prepared_rule, order));
-                        order += 1;
+                        append(rule);
                     }
                 }
+            }
+            for rule in &sheet.rules[cursor..] {
+                append(rule);
             }
         }
         let refs: Vec<(&Rule, usize)> = rules.iter().map(|(rule, order)| (rule, *order)).collect();
@@ -262,12 +263,14 @@ impl RuleIndex {
                     phases,
                 });
                 if let Some(leaf) = leaf_simple(selector) {
+                    // Class and ID values are case-sensitive. Only HTML
+                    // attribute names use the folded-key lookup.
                     if let Some(id) = &leaf.id {
-                        push_keyed(&mut idx.by_id, id, key);
+                        idx.by_id.entry(id.clone()).or_default().push(key);
                         continue;
                     }
                     if let Some(class) = leaf.classes.first() {
-                        push_keyed(&mut idx.by_class, class, key);
+                        idx.by_class.entry(class.clone()).or_default().push(key);
                         continue;
                     }
                     if let Some(attr) = leaf.attrs.first() {
@@ -298,12 +301,12 @@ impl RuleIndex {
         }
         for attr in attrs {
             if attr.name.eq_ignore_ascii_case("id") {
-                if let Some(indices) = keyed_bucket(&self.by_id, &attr.value) {
+                if let Some(indices) = self.by_id.get(&attr.value) {
                     append(indices);
                 }
             } else if attr.name.eq_ignore_ascii_case("class") {
                 for class in attr.value.split_ascii_whitespace() {
-                    if let Some(indices) = keyed_bucket(&self.by_class, class) {
+                    if let Some(indices) = self.by_class.get(class) {
                         append(indices);
                     }
                 }

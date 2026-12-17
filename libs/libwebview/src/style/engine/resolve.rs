@@ -1068,7 +1068,7 @@ fn store_custom_prop(cp: &mut Vec<(String, String)>, name: &str, val: &str) {
 
 fn custom_property_value_to_string(value: &CssValue) -> Option<String> {
     match value {
-        CssValue::Keyword(s) => Some(s.clone()),
+        CssValue::Keyword(s) | CssValue::ViewportMath(s) => Some(s.clone()),
         CssValue::Color(c) => {
             let a = (c >> 24) & 0xff;
             let r = (c >> 16) & 0xff;

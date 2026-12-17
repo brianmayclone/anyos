@@ -348,6 +348,7 @@ impl DisplayList {
             BackgroundImageVal::RadialGradient {
                 center_x,
                 center_y,
+                radii_pct,
                 stops,
             } => {
                 if stops.len() < 2 {
@@ -361,6 +362,7 @@ impl DisplayList {
                     DrawKind::RadialGradient {
                         center_x: *center_x,
                         center_y: *center_y,
+                        radii_pct: *radii_pct,
                         stops: stops.clone(),
                     },
                 );

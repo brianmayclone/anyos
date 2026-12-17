@@ -40,6 +40,8 @@ pub struct KeyframeStop {
 
 #[derive(Clone)]
 pub struct MediaRule {
+    /// Number of ordinary rules preceding this block in the same sheet.
+    pub insert_at: usize,
     pub query: MediaQuery,
     pub rules: Vec<Rule>,
 }
@@ -397,6 +399,8 @@ pub enum CssValue {
     Inherit,
     Var(String, Option<Box<CssValue>>),
     Calc(i32, i32),
+    /// Resolve against the live viewport during the cascade, including on resize.
+    ViewportMath(String),
     CurrentColor,
 }
 

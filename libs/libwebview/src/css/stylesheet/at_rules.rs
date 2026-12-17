@@ -24,13 +24,14 @@ fn lower_at_rule_ast(
         }
         "media" => {
             if let Some(block) = &node.block {
-                if let Some(mr) = lower_media_at_rule(
+                if let Some(mut mr) = lower_media_at_rule(
                     node,
                     block,
                     layer_stack.last().map(|s| s.as_str()),
                     layer_order,
                     anon_layer_counter,
                 ) {
+                    mr.insert_at = rules.len();
                     media_rules.push(mr);
                 }
             }
@@ -44,8 +45,7 @@ fn lower_at_rule_ast(
                     layer_order,
                     anon_layer_counter,
                 ) {
-                    rules.extend(sr.rules);
-                    media_rules.extend(sr.media_rules);
+                    append_conditional_rules(rules, media_rules, sr);
                 }
             }
         }
@@ -58,8 +58,7 @@ fn lower_at_rule_ast(
                     layer_order,
                     anon_layer_counter,
                 ) {
-                    rules.extend(cr.rules);
-                    media_rules.extend(cr.media_rules);
+                    append_conditional_rules(rules, media_rules, cr);
                 }
             }
         }
@@ -103,6 +102,18 @@ fn lower_at_rule_ast(
     }
 }
 
+fn append_conditional_rules(
+    rules: &mut Vec<Rule>,
+    media_rules: &mut Vec<MediaRule>,
+    mut block: SupportsResult,
+) {
+    for media in &mut block.media_rules {
+        media.insert_at += rules.len();
+    }
+    rules.extend(block.rules);
+    media_rules.extend(block.media_rules);
+}
+
 fn lower_media_at_rule(
     node: &CssAtRuleNode,
     block: &CssBlockNode,
@@ -133,7 +144,11 @@ fn lower_media_at_rule(
         &mut font_faces,
     );
 
-    Some(MediaRule { query, rules })
+    Some(MediaRule {
+        insert_at: 0,
+        query,
+        rules,
+    })
 }
 
 fn lower_supports_at_rule(

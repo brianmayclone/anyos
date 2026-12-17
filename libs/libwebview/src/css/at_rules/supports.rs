@@ -52,12 +52,13 @@ fn parse_supports_rule(
                 String::from(core::str::from_utf8(&buf[..len]).unwrap_or(""))
             };
             if kw_lower == "media" {
-                if let Some(mr) = parse_media_rule(
+                if let Some(mut mr) = parse_media_rule(
                     p,
                     layer_stack.last().map(|s| s.as_str()),
                     layer_order,
                     anon_layer_counter,
                 ) {
+                    mr.insert_at = inner_rules.len();
                     inner_media.push(mr);
                 }
             } else if kw_lower == "supports" {
@@ -67,12 +68,7 @@ fn parse_supports_rule(
                     layer_order,
                     anon_layer_counter,
                 ) {
-                    for rule in sr.rules {
-                        inner_rules.push(rule);
-                    }
-                    for mr in sr.media_rules {
-                        inner_media.push(mr);
-                    }
+                    append_conditional_rules(&mut inner_rules, &mut inner_media, sr);
                 }
             } else if kw_lower == "container" {
                 let container_query = parse_container_query_prelude(p);

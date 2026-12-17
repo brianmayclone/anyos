@@ -215,19 +215,47 @@ fn parse_radial_gradient(inner: &str) -> Option<BackgroundImageVal> {
 
     let mut center_x = 5000;
     let mut center_y = 5000;
+    let mut radii_pct = None;
     let mut start_idx = 0;
     let first = parts[0].trim();
     if !looks_like_color_stop(first) {
-        if let Some((cx, cy)) = parse_radial_position(first) {
+        let size = first
+            .split_once(" at ")
+            .map(|(size, _)| size)
+            .unwrap_or(first);
+        let mut lengths = size.split_whitespace().filter(|&token| token != "ellipse");
+        if let (Some(x), Some(y), None) = (lengths.next(), lengths.next(), lengths.next()) {
+            let rx = parse_gradient_position(x);
+            let ry = parse_gradient_position(y);
+            if rx > 0 && ry > 0 {
+                radii_pct = Some([rx, ry]);
+            }
+        }
+        let position = first
+            .split_once(" at ")
+            .map(|(_, pos)| pos)
+            .unwrap_or_else(|| first.strip_prefix("at ").unwrap_or("center"));
+        if let Some((cx, cy)) = parse_radial_position(position) {
             center_x = cx;
             center_y = cy;
         }
         start_idx = 1;
     }
 
-    let mut stops = Vec::new();
+    let mut stops: Vec<GradientStop> = Vec::new();
+    let mut hint = None;
     for part in parts.iter().skip(start_idx) {
         let part = part.trim();
+        // A percentage on its own describes the midpoint of the two
+        // adjacent colors. Approximate the curve by two linear segments.
+        let midpoint = parse_gradient_position(part);
+        if midpoint >= 0 {
+            if stops.is_empty() || hint.is_some() {
+                return None;
+            }
+            hint = Some(midpoint);
+            continue;
+        }
         let (color_str, position_str) = split_gradient_stop(part);
         let color = crate::css::try_parse_color_pub(color_str)
             .or_else(|| crate::css::named_color_pub(&color_str.to_ascii_lowercase()))?;
@@ -236,12 +264,24 @@ fn parse_radial_gradient(inner: &str) -> Option<BackgroundImageVal> {
         } else {
             -1
         };
+        if let Some(position) = hint.take() {
+            let prev = stops.last()?.color;
+            let mixed = (prev & color) + (((prev ^ color) & 0xfefefefe) >> 1);
+            stops.push(GradientStop {
+                color: mixed,
+                position,
+            });
+        }
         stops.push(GradientStop { color, position });
+    }
+    if hint.is_some() || stops.len() < 2 {
+        return None;
     }
     distribute_gradient_positions(&mut stops);
     Some(BackgroundImageVal::RadialGradient {
         center_x,
         center_y,
+        radii_pct,
         stops,
     })
 }
@@ -337,62 +377,29 @@ fn parse_radial_position(s: &str) -> Option<(i32, i32)> {
 
     let mut cx = 5000;
     let mut cy = 5000;
-    let mut saw_pos = false;
+    let mut x_set = false;
     for token in after_at.split_whitespace() {
         match token {
-            "left" => {
-                cx = 0;
-                saw_pos = true;
+            "left" | "right" => {
+                cx = if token == "left" { 0 } else { 10000 };
+                x_set = true;
             }
-            "right" => {
-                cx = 10000;
-                saw_pos = true;
-            }
-            "top" => {
-                cy = 0;
-                saw_pos = true;
-            }
-            "bottom" => {
-                cy = 10000;
-                saw_pos = true;
-            }
-            "center" => saw_pos = true,
-            _ if token.ends_with('%') => {
-                let pct = parse_i32_prefix(&token[..token.len().saturating_sub(1)]).unwrap_or(50);
-                if cx == 5000 {
-                    cx = (pct * 100).clamp(0, 10000);
+            "top" => cy = 0,
+            "bottom" => cy = 10000,
+            "center" => x_set = true,
+            _ if token.ends_with('%') || token == "0" => {
+                let pct = parse_gradient_position(token).clamp(0, 10000);
+                if x_set {
+                    cy = pct;
                 } else {
-                    cy = (pct * 100).clamp(0, 10000);
+                    cx = pct;
+                    x_set = true;
                 }
-                saw_pos = true;
             }
             _ => {}
         }
     }
-    if saw_pos {
-        Some((cx, cy))
-    } else {
-        Some((5000, 5000))
-    }
-}
-
-fn parse_i32_prefix(s: &str) -> Option<i32> {
-    let mut sign = 1;
-    let mut value = 0i32;
-    let mut saw_digit = false;
-    for (idx, ch) in s.trim().chars().enumerate() {
-        if idx == 0 && ch == '-' {
-            sign = -1;
-            continue;
-        }
-        if let Some(digit) = ch.to_digit(10) {
-            saw_digit = true;
-            value = value.saturating_mul(10).saturating_add(digit as i32);
-        } else {
-            break;
-        }
-    }
-    saw_digit.then_some(value.saturating_mul(sign))
+    Some((cx, cy))
 }
 
 fn distribute_gradient_positions(stops: &mut [GradientStop]) {

@@ -44,6 +44,9 @@ pub struct LayoutBox {
     pub width: i32,
     pub height: i32,
     pub margin: Edges,
+    // Preserve the most negative contribution when the top margin
+    // collapses through several ancestors. The net value alone loses it.
+    collapsed_top_negative: i32,
     pub padding: Edges,
     pub border_width: i32,
     pub children: Vec<LayoutBox>,
@@ -404,6 +407,7 @@ impl LayoutBox {
             width: 0,
             height: 0,
             margin: Edges::default(),
+            collapsed_top_negative: 0,
             padding: Edges::default(),
             border_width: 0,
             children: Vec::new(),
@@ -1483,14 +1487,6 @@ pub fn layout_with_budget(
     let mut root = LayoutBox::new(Some(body_id), BoxType::Block);
     root.is_positioned = style.position != Position::Static;
     root.pointer_events_none = matches!(style.pointer_events, crate::style::PointerEventsVal::None);
-    // Body width: explicit width if set, else viewport width.
-    root.width = if let Some(w) = style.width {
-        w
-    } else if let Some(pct) = style.width_pct {
-        (viewport_width as i64 * pct as i64 / 10000) as i32
-    } else {
-        viewport_width
-    };
     let body_bg_color = if style.background_color_is_current {
         style.color
     } else {
@@ -1538,18 +1534,41 @@ pub fn layout_with_budget(
     root.accent_color = style.accent_color;
     root.uses_dark_color_scheme = style.color_scheme == crate::style::ColorSchemeVal::Dark;
     root.appearance_none = style.appearance == crate::style::AppearanceVal::None;
+    let padding = |px: i32, pct: Option<i32>| {
+        pct.map(|v| (viewport_width as i64 * v as i64 / 10000) as i32)
+            .unwrap_or(px)
+    };
     root.padding = edges_from(
-        style.padding_top,
-        style.padding_right,
-        style.padding_bottom,
-        style.padding_left,
+        padding(style.padding_top, style.padding_top_pct),
+        padding(style.padding_right, style.padding_right_pct),
+        padding(style.padding_bottom, style.padding_bottom_pct),
+        padding(style.padding_left, style.padding_left_pct),
     );
     let (margin_top, margin_right, margin_bottom, margin_left) =
-        crate::style::resolve_margins(style, viewport_width);
+        resolve_margins(style, viewport_width);
     root.margin = edges_from(margin_top, margin_right, margin_bottom, margin_left);
 
-    let content_width =
-        root.width - root.padding.left - root.padding.right - root.margin.left - root.margin.right;
+    // The tree starts at body. Its border box can be narrower than the
+    // viewport even though the canvas background covers the entire page.
+    let edges = root.padding.left + root.padding.right;
+    let available = viewport_width - margin_left - margin_right;
+    let measured = match style.width {
+        Some(w) if style.box_sizing == BoxSizing::ContentBox => w + edges,
+        Some(w) => w,
+        None => available,
+    };
+    root.width = constrained_outer_size(style, true, viewport_width, edges, measured);
+    let remaining = (available - root.width).max(0);
+    if style.margin_left_auto && style.margin_right_auto {
+        root.margin.left = remaining / 2;
+        root.margin.right = remaining - root.margin.left;
+    } else if style.margin_left_auto {
+        root.margin.left = remaining;
+    } else if style.margin_right_auto {
+        root.margin.right = remaining;
+    }
+    root.x = root.margin.left;
+    let content_width = (root.width - edges).max(0);
 
     let body_definite_h = if let Some(h) = style.height {
         h.max(0)
@@ -1616,12 +1635,23 @@ pub fn layout_with_budget(
             viewport_width,
             viewport_height,
             body_definite_h,
-            0,
+            margin_top,
             layout_budget_bottom,
         )
     };
 
-    root.height = (height + root.padding.top + root.padding.bottom).max(body_definite_h);
+    // A block flow cursor already includes the top padding. The first
+    // in-flow child may have collapsed its margin into the body.
+    root.y = root.margin.top;
+    let top = if matches!(
+        style.display,
+        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+    ) {
+        root.padding.top
+    } else {
+        0
+    };
+    root.height = (height + top + root.padding.bottom).max(body_definite_h);
 
     resolve_absolute_alignment(
         &mut root,
@@ -1688,25 +1718,11 @@ fn resolve_absolute_alignment(
     viewport_w: i32,
     viewport_h: i32,
 ) {
-    let root_style = root.node_id.and_then(|node_id| styles.get(node_id));
-    let root_establishes_abs_cb = root_style
-        .map(|style| style.position != Position::Static)
-        .unwrap_or(false);
-
-    // The layout tree root is the <body> box, but the initial containing block
-    // for abspos descendants without a positioned ancestor is still the viewport.
-    let (cb_x, cb_y, cb_w, cb_h) = if root_establishes_abs_cb {
-        (
-            root.border_width + root.padding.left,
-            root.border_width + root.padding.top,
-            (root.width - root.padding.left - root.padding.right - root.border_width * 2).max(0),
-            (root.height - root.padding.top - root.padding.bottom - root.border_width * 2).max(0),
-        )
-    } else {
-        (0, 0, viewport_w.max(0), viewport_h.max(0))
-    };
+    // The initial containing block is the viewport. The recursive pass
+    // replaces it with the padding box of each positioned ancestor.
     resolve_absolute_alignment_rec(
-        root, styles, pseudo, images, 0, 0, cb_x, cb_y, cb_w, cb_h, viewport_w, viewport_h,
+        root, styles, pseudo, images, root.x, root.y, 0, 0, viewport_w, viewport_h, viewport_w,
+        viewport_h,
     );
 }
 
@@ -2162,6 +2178,37 @@ pub(super) fn layout_children(
     )
 }
 
+fn establishes_block_formatting_context(style: &ComputedStyle) -> bool {
+    style.overflow_x != OverflowVal::Visible
+        || style.overflow_y != OverflowVal::Visible
+        || matches!(
+            style.display,
+            Display::InlineBlock
+                | Display::FlowRoot
+                | Display::Flex
+                | Display::InlineFlex
+                | Display::Grid
+                | Display::InlineGrid
+        )
+        || style.float != FloatVal::None
+        || matches!(style.position, Position::Absolute | Position::Fixed)
+        || !style.align_content_is_normal
+}
+
+/// CSS 2.1 §8.3.1 combines the largest positive and most negative
+/// contributions. Keep both when a margin continues through a parent.
+fn adjoining_margins(
+    previous: i32,
+    previous_negative: i32,
+    next: i32,
+    next_negative: i32,
+) -> (i32, i32) {
+    let a = previous_negative.min(previous);
+    let b = next_negative.min(next);
+    let negative = a.min(b);
+    ((previous - a).max(next - b) + negative, negative)
+}
+
 /// Like `layout_children` but also accepts optional pre-built block pseudo-element boxes
 /// (from the parent's `::before` / `::after`) that must be placed INSIDE the flow.
 pub(super) fn layout_children_ex_with_budget(
@@ -2198,6 +2245,14 @@ pub(super) fn layout_children_ex_with_budget(
     let mut cursor_y: i32 = bw + parent.padding.top;
     let mut prev_margin_bottom: i32 = 0;
     let mut float_ctx = FloatContext::new(flow_width);
+    let parent_is_bfc = establishes_block_formatting_context(&styles[_parent_node]);
+    let mut can_collapse_top = !parent_is_bfc
+        && bw == 0
+        && parent.padding.top == 0
+        && styles[_parent_node].border_top.width == 0
+        && parent.children.is_empty()
+        && before_block.is_none()
+        && parent.node_id == Some(_parent_node);
 
     // Place ::before block pseudo-element at the start of the flow.
     if let Some(mut b) = before_block {
@@ -2270,6 +2325,7 @@ pub(super) fn layout_children_ex_with_budget(
                 layout_budget_bottom,
             );
             cursor_y += h;
+            can_collapse_top &= h == 0;
             i += 1;
             continue;
         }
@@ -2279,16 +2335,8 @@ pub(super) fn layout_children_ex_with_budget(
             let li = float_ctx.left_intrusion_at(cursor_y, 1);
             let ri = float_ctx.right_intrusion_at(cursor_y, 1);
             let static_width = (flow_width - li - ri).max(0);
-            let collapsed = if prev_margin_bottom > style.margin_top {
-                prev_margin_bottom
-            } else {
-                style.margin_top
-            };
-            let static_y = if cursor_y == bw + parent.padding.top {
-                cursor_y + style.margin_top
-            } else {
-                cursor_y + collapsed - prev_margin_bottom
-            };
+            let (collapsed, _) = adjoining_margins(prev_margin_bottom, 0, style.margin_top, 0);
+            let static_y = cursor_y + collapsed - prev_margin_bottom;
             let static_x = bw + parent.padding.left + li;
             deferred_abs.push((cid, static_x, static_y, static_width, 0));
             i += 1;
@@ -2300,6 +2348,7 @@ pub(super) fn layout_children_ex_with_budget(
             let clear_to = float_ctx.clear_y(style.clear);
             if clear_to > cursor_y {
                 cursor_y = clear_to;
+                can_collapse_top = false;
             }
         }
 
@@ -2435,16 +2484,8 @@ pub(super) fn layout_children_ex_with_budget(
                 table::layout_table(dom, styles, pseudo, cid, child_avail, images, viewport_w)
             } else {
                 let child_margin_top = child_style.margin_top;
-                let collapsed = if prev_margin_bottom > child_margin_top {
-                    prev_margin_bottom
-                } else {
-                    child_margin_top
-                };
-                let child_y = if cursor_y == bw + parent.padding.top {
-                    cursor_y + child_margin_top
-                } else {
-                    cursor_y + collapsed - prev_margin_bottom
-                };
+                let (collapsed, _) = adjoining_margins(prev_margin_bottom, 0, child_margin_top, 0);
+                let child_y = cursor_y + collapsed - prev_margin_bottom;
                 let ordinal = if dom.tag(cid) == Some(Tag::Li)
                     && core::ptr::eq(child_ids, dom.get(_parent_node).children.as_slice())
                 {
@@ -2477,14 +2518,37 @@ pub(super) fn layout_children_ex_with_budget(
                 )
             };
 
-            let collapsed = if prev_margin_bottom > child_box.margin.top {
-                prev_margin_bottom
+            // Collapse before placement, using margins rather than the
+            // visual y coordinate. Relative positioning and transforms
+            // must not change the position of following siblings.
+            let placed_y = if can_collapse_top {
+                (parent.margin.top, parent.collapsed_top_negative) = adjoining_margins(
+                    parent.margin.top,
+                    parent.collapsed_top_negative,
+                    child_box.margin.top,
+                    child_box.collapsed_top_negative,
+                );
+                // Empty wrappers (including those containing only fixed
+                // descendants) leave the first margin adjoining the parent.
+                can_collapse_top = child_box.height == 0
+                    && child_box.margin.bottom == 0
+                    && child_box.padding.top == 0
+                    && child_box.padding.bottom == 0
+                    && child_box.border_top_width == 0
+                    && child_box.border_bottom_width == 0
+                    && !establishes_block_formatting_context(child_style)
+                    && child_box
+                        .children
+                        .iter()
+                        .all(|c| c.is_out_of_flow || c.height == 0);
+                cursor_y
             } else {
-                child_box.margin.top
-            };
-            let placed_y = if cursor_y == bw + parent.padding.top {
-                cursor_y + child_box.margin.top
-            } else {
+                let (collapsed, _) = adjoining_margins(
+                    prev_margin_bottom,
+                    0,
+                    child_box.margin.top,
+                    child_box.collapsed_top_negative,
+                );
                 cursor_y + collapsed - prev_margin_bottom
             };
 
@@ -2706,6 +2770,7 @@ pub(super) fn layout_children_ex_with_budget(
                 placed.y = cursor_y;
                 cursor_y += h;
             }
+            can_collapse_top &= line_boxes.is_empty();
             if parent.children.is_empty() {
                 parent.children = line_boxes;
             } else {
@@ -2927,37 +2992,6 @@ pub(super) fn layout_children_ex_with_budget(
     // BFC (Block Formatting Context) containment (CSS2 §9.4.1, CSS Display §3):
     // Elements that establish a new BFC must contain their own floated children.
     // If any floats extend below cursor_y, expand cursor_y to cover them.
-    let parent_is_bfc = if _parent_node < styles.len() {
-        let s = &styles[_parent_node];
-        // overflow: hidden/scroll/auto establishes a BFC.
-        let has_overflow_bfc = !matches!(s.overflow_x, OverflowVal::Visible)
-            || !matches!(s.overflow_y, OverflowVal::Visible);
-        // display: flow-root / inline-block / flex / inline-flex / grid / inline-grid.
-        let has_display_bfc = matches!(
-            s.display,
-            Display::FlowRoot
-                | Display::InlineBlock
-                | Display::Flex
-                | Display::InlineFlex
-                | Display::Grid
-                | Display::InlineGrid
-        );
-        // Floated or absolutely positioned elements also establish a BFC.
-        let has_float_bfc = s.float != crate::style::FloatVal::None;
-        let has_pos_bfc = matches!(
-            s.position,
-            crate::style::Position::Absolute | crate::style::Position::Fixed
-        );
-        let has_align_content_bfc = !s.align_content_is_normal
-            && !matches!(
-                s.display,
-                Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-            );
-        has_overflow_bfc || has_display_bfc || has_float_bfc || has_pos_bfc || has_align_content_bfc
-    } else {
-        false
-    };
-
     if parent_is_bfc && !float_ctx.floats.is_empty() {
         let float_bottom = float_ctx
             .floats

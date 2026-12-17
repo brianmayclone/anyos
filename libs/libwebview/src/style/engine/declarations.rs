@@ -70,6 +70,17 @@ pub fn apply_declaration(
     parent_fs: i32,
     root_fs: i32,
 ) {
+    let resolved;
+    let decl = if let CssValue::ViewportMath(raw) = &decl.value {
+        resolved = Declaration {
+            property: decl.property.clone(),
+            value: crate::css::resolve_viewport_math(raw, super::lengths::viewport()),
+            important: decl.important,
+        };
+        &resolved
+    } else {
+        decl
+    };
     match decl.property {
         Property::Display => {
             if matches!(decl.value, CssValue::Inherit) {
@@ -480,9 +491,13 @@ pub fn apply_declaration(
         // Margin properties — track `auto` for centering.
         Property::Margin => {
             if matches!(decl.value, CssValue::Auto) {
+                style.margin_top = 0;
                 style.margin_top_auto = true;
+                style.margin_left = 0;
                 style.margin_left_auto = true;
+                style.margin_bottom = 0;
                 style.margin_bottom_auto = true;
+                style.margin_right = 0;
                 style.margin_right_auto = true;
                 style.margin_top_calc = Option::None;
                 style.margin_right_calc = Option::None;
@@ -519,6 +534,7 @@ pub fn apply_declaration(
         }
         Property::MarginTop => {
             if matches!(decl.value, CssValue::Auto) {
+                style.margin_top = 0;
                 style.margin_top_auto = true;
                 style.margin_top_calc = Option::None;
             } else if let CssValue::Calc(px, pct) = decl.value {
@@ -533,6 +549,7 @@ pub fn apply_declaration(
         }
         Property::MarginRight => {
             if matches!(decl.value, CssValue::Auto) {
+                style.margin_right = 0;
                 style.margin_right_auto = true;
                 style.margin_right_calc = Option::None;
             } else if let CssValue::Calc(px, pct) = decl.value {
@@ -547,6 +564,7 @@ pub fn apply_declaration(
         }
         Property::MarginBottom => {
             if matches!(decl.value, CssValue::Auto) {
+                style.margin_bottom = 0;
                 style.margin_bottom_auto = true;
                 style.margin_bottom_calc = Option::None;
             } else if let CssValue::Calc(px, pct) = decl.value {
@@ -561,6 +579,7 @@ pub fn apply_declaration(
         }
         Property::MarginLeft => {
             if matches!(decl.value, CssValue::Auto) {
+                style.margin_left = 0;
                 style.margin_left_auto = true;
                 style.margin_left_calc = Option::None;
             } else if let CssValue::Calc(px, pct) = decl.value {

@@ -122,5 +122,9 @@ fn parse_media_rule(
         }
     }
 
-    Some(MediaRule { query, rules: inner_rules })
+    Some(MediaRule {
+        insert_at: 0,
+        query,
+        rules: inner_rules,
+    })
 }

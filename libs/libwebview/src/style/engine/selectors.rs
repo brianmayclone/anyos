@@ -245,7 +245,7 @@ fn simple_matches(
     if let Some(ref sel_id) = sel.id {
         let node_id_attr = attrs.iter().find(|a| eq_ignore_ascii_case(&a.name, "id"));
         match node_id_attr {
-            Some(a) if eq_ignore_ascii_case(&a.value, sel_id) => {}
+            Some(a) if &a.value == sel_id => {}
             _ => return false,
         }
     }
@@ -260,7 +260,7 @@ fn simple_matches(
             Option::None => return false,
         };
         for sc in &sel.classes {
-            if !has_class(class_str, sc) {
+            if !class_str.split_ascii_whitespace().any(|token| token == sc) {
                 return false;
             }
         }

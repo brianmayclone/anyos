@@ -521,6 +521,8 @@ pub enum BackgroundImageVal {
     RadialGradient {
         center_x: i32,
         center_y: i32,
+        /// Explicit ellipse radii in hundredths of the corresponding percentage.
+        radii_pct: Option<[i32; 2]>,
         stops: Vec<GradientStop>,
     },
     ConicGradient {

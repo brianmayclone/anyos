@@ -557,3 +557,129 @@ fn grid_column_flow_fills_the_explicit_rows_and_keeps_overflowing_tracks() {
     assert_eq!(rect(&view, "c"), (160, 0, 150, 20));
     assert_eq!(rect(&view, "d"), (160, 30, 150, 20));
 }
+
+#[test]
+fn negative_top_margin_collapses_through_empty_fixed_header_wrapper() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:77px 0 0}
+        header{position:fixed;top:0;left:0;width:100%;height:77px}
+        section{margin-top:-77px;height:120px}footer{height:20px}</style>
+        <body id="body"><div><header id="bar"></header></div><main id="main">
+        <section id="hero"></section><footer id="footer"></footer></main></body>"#,
+    );
+    assert_eq!(rect(&view, "body"), (0, 0, 640, 140));
+    assert_eq!(rect(&view, "bar"), (0, 0, 640, 77));
+    assert_eq!(rect(&view, "main"), (0, 0, 640, 140));
+    assert_eq!(rect(&view, "hero"), (0, 0, 640, 120));
+    assert_eq!(rect(&view, "footer"), (0, 120, 640, 20));
+}
+
+#[test]
+fn adjoining_margins_keep_both_extremes_and_ignore_relative_offsets() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:20px 10px 0}main{margin-top:15px}
+        section{position:relative;top:3px;margin-top:-8px;margin-bottom:12px;height:40px}
+        article{height:30px;margin-top:-6px;margin-bottom:-10px}
+        footer{margin-top:-4px;height:20px}</style>
+        <body><main id="main"><section id="first"></section>
+        <article id="second"></article><footer id="last"></footer></main></body>"#,
+    );
+    assert_eq!(rect(&view, "main"), (10, 12, 620, 86));
+    assert_eq!(rect(&view, "first"), (10, 15, 620, 40));
+    assert_eq!(rect(&view, "second"), (10, 58, 620, 30));
+    assert_eq!(rect(&view, "last"), (10, 78, 620, 20));
+}
+
+#[test]
+fn body_padding_and_auto_margins_preserve_the_initial_containing_block() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{max-width:320px;margin:12px auto;padding:10px}
+        section{height:30px;margin-top:8px;background:#ff0000}
+        article{position:absolute;left:2px;top:4px;width:7px;height:7px;background:#00ff00}</style>
+        <body id="body"><section id="child"></section><article id="overlay"></article></body>"#,
+    );
+    assert_eq!(rect(&view, "body"), (150, 12, 340, 58));
+    assert_eq!(rect(&view, "child"), (160, 30, 320, 30));
+    assert_eq!(rect(&view, "overlay"), (2, 4, 7, 7));
+    let mut pixels = vec![0; 640 * 480];
+    view.snapshot_viewport_pixels(&mut pixels, 640, 480, 0);
+    assert_eq!(pixels[30 * 640 + 160], 0xffff0000);
+    assert_eq!(pixels[4 * 640 + 2], 0xff00ff00);
+}
+
+#[test]
+fn default_body_margin_and_flow_root_bound_child_margins() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>main{display:flow-root}article{height:12px;margin-top:24px}</style>
+        <body><main id="main"><article id="child"></article></main></body>"#,
+    );
+    assert_eq!(rect(&view, "main"), (8, 8, 624, 36));
+    assert_eq!(rect(&view, "child"), (8, 32, 624, 12));
+}
+
+#[test]
+fn elliptical_gradient_keeps_its_center_and_hint_across_clipped_tiles() {
+    let mut view = WebView::new_headless(200, 400);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}main{overflow:hidden;height:390px}
+        div{height:512px;background:radial-gradient(ellipse 50% 100% at 50% 100%,#fff,25%,#000)}
+        </style><body><main><div></div></main></body>"#,
+    );
+    let mut pixels = vec![0; 200 * 400];
+    view.snapshot_viewport_pixels(&mut pixels, 200, 400, 0);
+    // The midpoint is 128 px above the bottom of the full 512 px box.
+    assert_eq!(pixels[384 * 200 + 100], 0xff7f7f7f);
+    assert_eq!(pixels[384 * 200], 0xff000000);
+    assert_eq!(pixels[100], 0xff000000);
+    assert_eq!(pixels[396 * 200 + 100], 0xffffffff);
+}
+
+#[test]
+fn viewport_math_in_custom_properties_tracks_resize_independently_of_parent_size() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}main{width:200px;--card:calc((100vw - 40px) / 3)}
+        #row{min-height:calc(var(--card) * 4 / 3);width:calc(50% + 10vw)}
+        #box{height:clamp(20px,10vh,60px);width:calc(10vmin + 10vmax)}</style>
+        <body><main><div id="row"></div><div id="box"></div></main></body>"#,
+    );
+    assert_eq!(rect(&view, "row"), (0, 0, 164, 266));
+    assert_eq!(rect(&view, "box"), (0, 266, 112, 48));
+    view.resize(760, 300);
+    assert_eq!(rect(&view, "row"), (0, 0, 176, 320));
+    assert_eq!(rect(&view, "box"), (0, 320, 106, 30));
+}
+
+#[test]
+fn matching_media_blocks_keep_their_source_order_after_resize() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}.panel{padding:10px;height:20px}
+        @media(min-width:500px){.panel{padding:50px;height:40px}}
+        .panel{padding:0}
+        @media(min-width:500px){.panel{padding-top:5px}}
+        @media(min-width:500px){.panel{padding-top:3px}}
+        </style><body><div class="panel" id="panel"></div></body>"#,
+    );
+    assert_eq!(rect(&view, "panel"), (0, 0, 640, 43));
+    view.resize(360, 480);
+    assert_eq!(rect(&view, "panel"), (0, 0, 360, 20));
+}
+
+#[test]
+fn class_and_id_case_are_preserved_in_leaf_and_ancestor_selectors() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}.card_Xa{height:20px}.card_XA{height:80px}
+        #Item{width:120px}#item{width:30px}
+        .Grid #Item{margin-left:10px}.grid #Item{margin-left:50px}
+        #Wrap .card_Xa{margin-top:5px}#wrap .card_Xa{margin-top:30px}
+        </style><body><main id="Wrap" class="Grid">
+        <div class="card_Xa" id="Item"></div></main></body>"#,
+    );
+    assert_eq!(rect(&view, "Item"), (10, 5, 120, 20));
+}
