@@ -27,7 +27,7 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 
 [Anthropic includes Debian 12](https://support.claude.com/en/articles/10065433-install-claude-desktop) in its supported Linux versions. [OpenAI lists Debian 13](https://help.openai.com/en/articles/6825453-chatgpt-release-notes) for the Linux preview. LXE currently uses Debian 12. Neither vendor lists anyOS as a supported platform.
 
-Both local package installations passed on disposable anyOS guests. The tests verified each desktop ID, launcher and app icon from the stopped image. ChatGPT's 1024-pixel pixmap was scaled to a 128-pixel icon. With the vendor package and its staging copy on disk, a 4 GiB test image ran out of space before ChatGPT extraction. The test now provisions 6 GiB. The guest also fetched the complete Claude package over HTTPS and verified its SHA-256.
+Both local package installations passed on disposable anyOS guests. The tests verified each desktop ID, launcher and app icon from the stopped image. ChatGPT's 1024-pixel pixmap was scaled to a 128-pixel icon. With the vendor package and its staging copy on disk, a 4 GiB test image ran out of space before ChatGPT extraction. The test now provisions 6 GiB. Fresh guests also fetched both complete vendor packages over HTTPS and verified their SHA-256 digests.
 
 Both apps are marked **Tested, limited**. Claude exited before opening a window. ChatGPT started its own Linux executable, but the offline test did not observe a window during its startup interval. No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
 

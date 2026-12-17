@@ -74,14 +74,31 @@ def install(guest):
     guest.command("sync")
 
 
+def wait_for_waveform(guest):
+    # The welcome dialog can close before the importer has drawn the track.
+    # Check the sample fill inside the track area before sending playback.
+    path = guest.log.with_suffix(".ppm")
+    try:
+        for _ in range(90):
+            guest.send(f'screendump "{path}"')
+            frame = path.read_bytes().split(b"\n", 3)[-1]
+            if frame[180*1024*3:330*1024*3].count(bytes((100, 100, 220))) > 10000:
+                guest.screenshot("waveform")
+                return
+            time.sleep(.25)
+        guest.screenshot("import-failed")
+        raise TimeoutError("no audio waveform after import")
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def exercise(guest, qmp):
     guest.enter("lxe gui audacity /opt/tone.wav")
     guest.wait(rb"first_present tid=\d+ win=\d+ size=506x434", 180)
     time.sleep(4)
     with pointer(guest, qmp) as click:
         click((718, 605), "down", "up")
-        time.sleep(2)
-        guest.screenshot("waveform")
+        wait_for_waveform(guest)
         guest.key("spc")
         time.sleep(7)
         # 1024x768: place the cursor at the two second mark, then cut
@@ -90,6 +107,7 @@ def exercise(guest, qmp):
         guest.key("shift-home")
         time.sleep(.6)
         guest.key("ctrl-k")
+        time.sleep(1)
         guest.screenshot("cut")
         guest.key("ctrl-shift-e")
         time.sleep(4)
@@ -106,6 +124,8 @@ def exercise(guest, qmp):
     check(b"[ERROR]" not in result, "editor failed to exit")
     if re.search(rb"Signal:\s+139", guest.log.read_bytes()):
         print("Warning: plug-in helper fault reported, check the guest log", flush=True)
+    # Wait for the shell to regain keyboard focus after the GUI process exits.
+    time.sleep(1)
     guest.command("sync")
 
 

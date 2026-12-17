@@ -44,7 +44,7 @@ jobs:
           if [[ ! -s "$source_list" ]]; then source_list=/etc/apt/sources.list; fi
           apt_opts=(-o "Dir::Etc::sourcelist=$source_list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
           sudo apt-get "${apt_opts[@]}" update -q
-          sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev
+          sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev acpica-tools
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component llvm-tools-preview
       - name: Test, build and package
         run: bash scripts/ci-x86.sh
