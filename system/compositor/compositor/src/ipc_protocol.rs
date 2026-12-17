@@ -6,6 +6,10 @@
 
 // ── App → Compositor Commands ────────────────────────────────────────────────
 
+#[path = "../../../../libs/libcompositor/src/title_actions.rs"]
+#[allow(dead_code)]
+pub(crate) mod title_actions;
+
 /// Create a window: [CMD, app_tid, (width << 16) | height, (x << 16) | y, (shm_id << 16) | flags]
 /// Width/height and x/y are packed as u16 pairs.
 /// x = 0xFFFF (CW_USEDEFAULT) → compositor auto-places via cascading algorithm.

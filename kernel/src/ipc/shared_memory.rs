@@ -177,6 +177,23 @@ pub fn create_kernel(size: usize) -> Option<u32> {
 /// on failure. If the region is already mapped in this address space, returns the
 /// existing mapping address.
 pub fn map_into_current(region_id: u32) -> u64 {
+    map_region(region_id, None)
+}
+
+/// A temporary IPC reader must never accidentally borrow and then unmap an
+/// existing mapping (e.g. a window surface). Validate all three properties
+/// under the same lock used to install the new mapping.
+pub fn map_transfer(region_id: u32, owner_tid: u32, bytes: usize) -> u64 {
+    if owner_tid == 0 || bytes == 0 {
+        return 0;
+    }
+    let Some(end) = bytes.checked_add(FRAME_SIZE - 1) else {
+        return 0;
+    };
+    map_region(region_id, Some((owner_tid, end / FRAME_SIZE * FRAME_SIZE)))
+}
+
+fn map_region(region_id: u32, transfer: Option<(u32, usize)>) -> u64 {
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
         return 0;
     };
@@ -187,9 +204,18 @@ pub fn map_into_current(region_id: u32) -> u64 {
         None => return 0,
     };
 
+    if transfer.is_some_and(|(owner, size)| {
+        regions[idx].owner_tid != owner || regions[idx].size != size
+    }) {
+        return 0;
+    }
     // Return existing mapping if already mapped in this address space
     if let Some(mapping) = regions[idx].mappings.iter().find(|m| m.pd == pd) {
-        return if mapping.retiring { 0 } else { mapping.vaddr };
+        return if transfer.is_some() || mapping.retiring {
+            0
+        } else {
+            mapping.vaddr
+        };
     }
 
     // Find a free virtual address for this mapping

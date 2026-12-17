@@ -30,6 +30,7 @@ const DOUBLE_CLICK_MS: u32 = 400;
 const FRAME_ACK_TIMEOUT_MS: u32 = 100;
 
 enum InputSample {
+    TitleAction(u32, u32),
     Key([u32; 3]),
     Pointer(i32, i32, u32),
     Wheel(i32),
@@ -2080,6 +2081,20 @@ pub fn run_once() -> u32 {
                     st.needs_layout = true;
                 }
 
+                crate::title_actions::EVT_TITLE_ACTION => {
+                    if let Some(slot) = control::find_idx(&st.controls, win_id)
+                        .and_then(|i| st.controls[i].get_event_callback(control::EVENT_TITLE_ACTION))
+                    {
+                        pending_cbs.push(PendingCallback {
+                            id: win_id,
+                            event_type: control::EVENT_TITLE_ACTION,
+                            sample: Some(InputSample::TitleAction(ev[2], ev[3])),
+                            cb: slot.cb,
+                            userdata: slot.userdata,
+                        });
+                    }
+                }
+
                 compositor::EVT_WINDOW_MOVED => {
                     // Compositor moved the window's frame (drag-end, "move
                     // to other monitor" menubar button, maximize/restore,
@@ -2395,6 +2410,16 @@ pub fn run_once() -> u32 {
         // A batch can include down, several deltas and up. Restore the
         // sample for each callback without holding a borrow across the FFI.
         match pcb.sample {
+            Some(InputSample::TitleAction(action, generation)) => {
+                // A previous callback in this same batch may have replaced
+                // the entire bar (or closed the window).
+                let st = crate::state();
+                let Some(i) = st.windows.iter().position(|w| *w == pcb.id) else { continue };
+                if st.comp_windows[i].title_bar.generation == generation {
+                    (pcb.cb)(pcb.id, action, pcb.userdata);
+                }
+                continue;
+            }
             Some(InputSample::Key([key, ch, mods])) => {
                 let st = crate::state();
                 st.last_keycode = key;
@@ -2414,7 +2439,7 @@ pub fn run_once() -> u32 {
                         canvas.mouse_button = button;
                     }
                     InputSample::Wheel(dz) => canvas.last_wheel_dz = dz,
-                    InputSample::Key(_) => unreachable!(),
+                    InputSample::Key(_) | InputSample::TitleAction(..) => unreachable!(),
                 }
             }
             None => {}

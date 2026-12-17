@@ -8,7 +8,7 @@ use core::cell::Cell;
 use libanyui_client::{self as ui, theme::colors};
 
 pub const W: u32 = 696;
-pub const H: u32 = 446;
+pub const H: u32 = 398;
 pub const L: i32 = 201;
 pub const R: i32 = 676;
 
@@ -44,12 +44,27 @@ impl Geometry {
             self.origin = Self::logical(observed);
             self.observed = observed;
         }
-        let (sw, sh) = ui::screen_size();
+        // Locate the current output using the same physical title midpoint
+        // as the compositor, even after a "move to monitor" command.
+        let scale = ui::theme::get_scale_factor().clamp(100, 300) as i32;
+        let cx = (self.origin.0 + old_w as i32 / 2) * scale / 100;
+        let cy = (self.origin.1 + 14) * scale / 100;
+        let (left, top, sw, sh) = match ui::Screen::at(cx, cy) {
+            Some(m) if !m.primary => {
+                let (x, y) = Self::logical((m.virtual_x, m.virtual_y));
+                let (w, h) = Self::logical((m.width as i32, m.height as i32));
+                (x, y, w as u32, h as u32)
+            }
+            _ => {
+                let (x, y, w, h) = ui::work_area();
+                (x as i32, y as i32, w, h)
+            }
+        };
         let x = self.origin.0 + (old_w as i32 - w as i32) / 2;
         let y = self.origin.1 + (old_h as i32 - h as i32) / 2;
         self.origin = (
-            x.clamp(0, sw.saturating_sub(w) as i32),
-            y.clamp(24, (sh.saturating_sub(h + 28) as i32).max(24)),
+            x.clamp(left, left + sw.saturating_sub(w) as i32),
+            y.clamp(top, top + sh.saturating_sub(h + 28) as i32),
         );
         win.resize(w, h);
         win.move_to(self.origin.0, self.origin.1);
@@ -302,13 +317,12 @@ pub fn title_text(label: ui::Label, text: &str, size: u32) {
 }
 
 const ROW_H: u32 = 90;
-const HEADER: u32 = 52;
 pub const LIST_W: u32 = 554;
 
 pub fn list_height(count: usize) -> u32 {
     // All pages have the same size, including a partial last page.
     let rows = if count == 0 { 3 } else { count.min(3) };
-    HEADER + ROW_H * rows as u32 + 44
+    ROW_H * rows as u32
 }
 
 struct Row {
@@ -326,14 +340,7 @@ struct Row {
 impl Row {
     fn new(parent: &ui::View, i: usize) -> Self {
         let c = ui::View::new();
-        attach(
-            parent,
-            &c,
-            0,
-            (HEADER + ROW_H * i as u32) as i32,
-            LIST_W,
-            ROW_H,
-        );
+        attach(parent, &c, 0, (ROW_H * i as u32) as i32, LIST_W, ROW_H);
         if i > 0 {
             line(&c, 20, 0, LIST_W - 40);
         }
@@ -412,63 +419,14 @@ impl Row {
 
 pub struct Library {
     pub root: ui::View,
-    title: ui::Label,
     rows: [Row; 3],
-    add: ui::PlainButton,
-    back: ui::PlainButton,
-    footer: ui::View,
-    prev: ui::PlainButton,
-    next: ui::PlainButton,
-    page: ui::Label,
-    pub backend: ui::Label,
-    test: ui::PlainButton,
 }
 
 impl Library {
     pub fn new(win: &ui::Window) -> Self {
-        let p = panel(win);
-        let title = label(&p, 20, 14, 365, "", 18, colors().text);
-        let add = plain(&p, 384, 11, 154, t("New machine"), || app().library(true));
-        paint(Paint::Symbol(add, "plus", 17));
-        let back = plain(&p, 438, 11, 100, t("Cancel"), || app().library(false));
-        line(&p, 0, 51, LIST_W);
-        let rows = core::array::from_fn(|i| Row::new(&p, i));
-        let footer = ui::View::new();
-        attach(&p, &footer, 0, 0, LIST_W, 44);
-        line(&footer, 0, 0, LIST_W);
-        let backend = label(
-            &footer,
-            20,
-            14,
-            202,
-            t("Checking hardware…"),
-            12,
-            colors().text_secondary,
-        );
-        let test = tool(&footer, 496, 5, "cpu", t("Test hardware"), || {
-            app().launch(Task::Test, None)
-        });
-        let prev = tool(&footer, 203, 5, "chevron-left", t("Previous"), || {
-            app().page(false)
-        });
-        let next = tool(&footer, 315, 5, "chevron-right", t("Next"), || {
-            app().page(true)
-        });
-        let page = label(&footer, 243, 14, 68, "", 12, colors().text_secondary);
-        page.set_text_align(1);
-        Self {
-            root: p,
-            title,
-            rows,
-            add,
-            back,
-            footer,
-            backend,
-            test,
-            next,
-            prev,
-            page,
-        }
+        let root = panel(win);
+        let rows = core::array::from_fn(|i| Row::new(&root, i));
+        Self { root, rows }
     }
 
     pub fn update(
@@ -479,15 +437,6 @@ impl Library {
         available: bool,
         ready: bool,
     ) {
-        self.title.set_text(t(if choosing {
-            "Create a virtual machine"
-        } else {
-            "Virtual machines"
-        }));
-        self.add.set_visible(!choosing);
-        self.add
-            .set_enabled(available && vms.len() < crate::model::MAX_MACHINES);
-        self.back.set_visible(choosing && !vms.is_empty());
         for (i, row) in self.rows.iter().enumerate() {
             if choosing {
                 row.draw(crate::CHOICES[i], None, available);
@@ -497,25 +446,11 @@ impl Library {
                 row.root.set_visible(false);
             }
         }
-        let pages = vms.len().div_ceil(3);
-        let pager = !choosing && pages > 1;
-        self.prev.set_visible(pager);
-        self.next.set_visible(pager);
-        self.prev.set_enabled(offset > 0);
-        self.next.set_enabled(offset + 3 < vms.len());
-        self.page.set_visible(pager);
-        self.page
-            .set_text(&anyos_std::format!("{} / {}", offset / 3 + 1, pages));
-        self.test.set_enabled(ready);
-    }
-    pub fn layout(&self, height: u32) {
-        self.footer.set_position(0, height as i32 - 44);
     }
 }
 
 pub struct SourcePage {
     pub root: ui::View,
-    pub title: ui::Label,
     pub art: ui::ImageView,
     pub platform: ui::Label,
     pub note: ui::Label,
@@ -533,30 +468,26 @@ pub struct SourcePage {
     pub remove: ui::PlainButton,
 }
 
-fn form(p: &ui::View, title: &str, step: &str) -> (ui::Label, ui::ImageView, ui::Label, ui::Label) {
-    let heading = label(p, 20, 13, 410, title, 18, colors().text);
-    let st = label(p, 446, 16, 230, step, 12, colors().text_secondary);
-    st.set_text_align(2);
-    line(p, 0, 55, W);
-    let art = image(p, 20, 78);
-    let platform = label(p, 20, 161, 165, "", 16, colors().text);
-    let note = label(p, 20, 188, 165, "", 12, colors().text_secondary);
-    line(p, 0, 389, W);
-    (heading, art, platform, note)
+fn form(p: &ui::View) -> (ui::ImageView, ui::Label, ui::Label) {
+    let art = image(p, 20, 30);
+    let platform = label(p, 20, 113, 165, "", 16, colors().text);
+    let note = label(p, 20, 140, 165, "", 12, colors().text_secondary);
+    line(p, 0, 341, W);
+    (art, platform, note)
 }
 
 impl SourcePage {
     pub fn new(win: &ui::Window) -> Self {
         let p = panel(win);
-        let (title, art, platform, note) = form(&p, "", t("1 of 2  ·  Boot media"));
-        label(&p, L, 64, 475, t("Name"), 13, colors().text);
-        let name = field(&p, L, 91, 475, "", 64);
-        let media_label = label(&p, L, 134, 475, "", 13, colors().text);
-        let medium = field(&p, L, 161, 375, "", 255);
-        choose(&p, 161, |path| app().set_medium(path));
-        let download = plain(&p, L, 209, 250, "", || app().download_page());
+        let (art, platform, note) = form(&p);
+        label(&p, L, 16, 475, t("Name"), 13, colors().text);
+        let name = field(&p, L, 43, 475, "", 64);
+        let media_label = label(&p, L, 86, 475, "", 13, colors().text);
+        let medium = field(&p, L, 113, 375, "", 255);
+        choose(&p, 113, |path| app().set_medium(path));
+        let download = plain(&p, L, 161, 250, "", || app().download_page());
         paint(Paint::Symbol(download, "download", 17));
-        let eject = plain(&p, L + 323, 209, 152, t("Eject ISO"), || {
+        let eject = plain(&p, L + 323, 161, 152, t("Eject ISO"), || {
             app().set_medium("")
         });
         medium.on_text_changed(move |_| {
@@ -565,7 +496,7 @@ impl SourcePage {
         let hint = label(
             &p,
             L,
-            250,
+            202,
             475,
             t("To start from an existing disk, leave the ISO field empty."),
             13,
@@ -574,31 +505,30 @@ impl SourcePage {
         let initrd_label = label(
             &p,
             L,
-            204,
+            156,
             475,
             t("Initial RAM disk (optional)"),
             13,
             colors().text,
         );
-        let initrd = field(&p, L, 231, 375, "initrd", 255);
-        let initrd_button = choose(&p, 231, move |path| initrd.set_text(path));
+        let initrd = field(&p, L, 183, 375, "initrd", 255);
+        let initrd_button = choose(&p, 183, move |path| initrd.set_text(path));
         let append_label = label(
             &p,
             L,
-            274,
+            226,
             475,
             t("Additional kernel arguments"),
             13,
             colors().text,
         );
-        let append = field(&p, L, 301, 475, "", 192);
-        let remove = plain(&p, 10, 402, 122, t("Remove…"), || app().confirm_remove());
+        let append = field(&p, L, 253, 475, "", 192);
+        let remove = plain(&p, 10, 354, 122, t("Remove…"), || app().confirm_remove());
         paint(Paint::DangerText(*remove));
-        plain(&p, 444, 402, 106, t("Cancel"), || app().library(false));
-        btn(&p, 562, 402, 114, t("Continue"), true, || app().hardware());
+        plain(&p, 444, 354, 106, t("Cancel"), || app().library(false));
+        btn(&p, 562, 354, 114, t("Continue"), true, || app().hardware());
         Self {
             root: p,
-            title,
             art,
             platform,
             note,
@@ -635,14 +565,14 @@ pub struct Hardware {
 impl Hardware {
     pub fn new(win: &ui::Window) -> Self {
         let p = panel(win);
-        let (_, art, platform, note) = form(&p, t("Hardware"), t("2 of 2  ·  Resources"));
-        label(&p, L, 64, 260, t("Memory (MiB)"), 13, colors().text);
+        let (art, platform, note) = form(&p);
+        label(&p, L, 16, 260, t("Memory (MiB)"), 13, colors().text);
         let ram = ui::SegmentedControl::new(&crate::model::ram_choices());
-        attach(&p, &ram, L, 91, 364, 30);
-        label(&p, 576, 64, 100, t("Processors"), 13, colors().text);
-        let cpus = field(&p, 576, 91, 100, "1–16", 2);
+        attach(&p, &ram, L, 43, 364, 30);
+        label(&p, 576, 16, 100, t("Processors"), 13, colors().text);
+        let cpus = field(&p, 576, 43, 100, "1–16", 2);
         let disks = core::array::from_fn(|i| {
-            let y = 134 + i as i32 * 70;
+            let y = 86 + i as i32 * 70;
             label(
                 &p,
                 L,
@@ -661,21 +591,21 @@ impl Hardware {
             plain(&p, 508, y + 27, 68, t("New…"), move || app().disk(i));
             f
         });
-        let order_label = label(&p, L, 274, 475, t("Start first from"), 13, colors().text);
+        let order_label = label(&p, L, 226, 475, t("Start first from"), 13, colors().text);
         let order = ui::SegmentedControl::new(t("ISO image|System disk"));
-        attach(&p, &order, L, 301, 340, 30);
+        attach(&p, &order, L, 253, 340, 30);
         let direct = label(
             &p,
             L,
-            296,
+            248,
             475,
             t("Direct boot from the Linux kernel"),
             13,
             colors().text_secondary,
         );
-        plain(&p, 10, 402, 98, t("Back"), || app().source_page());
-        plain(&p, 444, 402, 106, t("Cancel"), || app().library(false));
-        let save = btn(&p, 562, 402, 114, t("Save"), true, || app().save());
+        plain(&p, 10, 354, 98, t("Back"), || app().source_page());
+        plain(&p, 444, 354, 106, t("Cancel"), || app().library(false));
+        let save = btn(&p, 562, 354, 114, t("Save"), true, || app().save());
         Self {
             root: p,
             art,
@@ -702,16 +632,14 @@ pub struct Disk {
 impl Disk {
     pub fn new(win: &ui::Window) -> Self {
         let p = panel(win);
-        label(&p, 20, 13, 630, t("New virtual disk"), 18, colors().text);
-        line(&p, 0, 55, W);
         let icon = ui::ImageView::new(70, 70);
         paint(Paint::Disk(icon));
-        attach(&p, &icon, 65, 87, 70, 70);
-        label(&p, L, 64, 475, t("Disk name"), 13, colors().text);
-        let name = field(&p, L, 91, 475, "", 64);
-        label(&p, L, 134, 475, t("Save in"), 13, colors().text);
-        let folder = field(&p, L, 161, 375, "", 200);
-        plain(&p, R - 94, 161, 94, t("Browse…"), move || {
+        attach(&p, &icon, 65, 39, 70, 70);
+        label(&p, L, 16, 475, t("Disk name"), 13, colors().text);
+        let name = field(&p, L, 43, 475, "", 64);
+        label(&p, L, 86, 475, t("Save in"), 13, colors().text);
+        let folder = field(&p, L, 113, 375, "", 200);
+        plain(&p, R - 94, 113, 94, t("Browse…"), move || {
             if let Some(path) = ui::FileDialog::open_folder() {
                 if path.len() <= 200 {
                     folder.set_text(&path);
@@ -720,13 +648,13 @@ impl Disk {
                 }
             }
         });
-        label(&p, L, 204, 475, t("Capacity (GiB)"), 13, colors().text);
+        label(&p, L, 156, 475, t("Capacity (GiB)"), 13, colors().text);
         let size = ui::SegmentedControl::new("4|8|16|32|64|128");
-        attach(&p, &size, L, 231, 475, 30);
+        attach(&p, &size, L, 183, 475, 30);
         label(
             &p,
             L,
-            275,
+            227,
             475,
             t("The file grows as the guest writes data."),
             13,
@@ -735,15 +663,15 @@ impl Disk {
         label(
             &p,
             L,
-            300,
+            252,
             475,
             t("Canceling setup later will keep this disk."),
             13,
             colors().text_secondary,
         );
-        line(&p, 0, 389, W);
-        plain(&p, 422, 402, 106, t("Cancel"), || app().hardware());
-        btn(&p, 536, 402, 140, t("Create disk"), true, || {
+        line(&p, 0, 341, W);
+        plain(&p, 422, 354, 106, t("Cancel"), || app().hardware());
+        btn(&p, 536, 354, 140, t("Create disk"), true, || {
             app().new_disk()
         });
         Self {
@@ -756,69 +684,73 @@ impl Disk {
 }
 
 pub const CONSOLE_W: u32 = crate::viewport::WIDTH;
-pub const CONSOLE_BAR: i32 = 42;
-pub const CONSOLE_H: u32 = crate::viewport::HEIGHT + CONSOLE_BAR as u32;
+pub const CONSOLE_H: u32 = crate::viewport::HEIGHT;
 pub struct Console {
     pub root: ui::View,
     pub status: ui::Label,
     backdrop: ui::View,
     pub screen: ui::Canvas,
-    pub switch: ui::View,
-    serial: ui::PlainButton,
-    display: ui::PlainButton,
-    cad: ui::PlainButton,
+    pub key_menu: ui::View,
+    pub power_menu: ui::View,
+    pub close_after_stop: bool,
     pub viewing: bool,
     pub prefer_screen: bool,
     pub output: ui::TextArea,
     pub input: ui::TextField,
     send: ui::PlainButton,
-    pub action: ui::PlainButton,
 }
 
 impl Console {
     pub fn new(win: &ui::Window) -> Self {
         let p = panel(win);
-        let switch = ui::View::new();
-        attach(&p, &switch, 8, 4, 38, 34);
-        let serial = tool(&switch, 0, 0, "terminal", t("Serial console"), || {
-            app().console_tab(false)
+        // A keyboard glyph opens an explicit choice. It must never
+        // send a reset sequence merely because the user explored the bar.
+        let key_menu = ui::View::new();
+        attach(&p, &key_menu, CONSOLE_W as i32 - 200, 0, 1, 1);
+        let menu = ui::ContextMenu::new(t("Ctrl + Alt + Del"));
+        menu.on_item_click(|_| app().secure_attention());
+        key_menu.set_context_menu(&menu);
+        let power_menu = ui::View::new();
+        attach(&p, &power_menu, CONSOLE_W as i32 - 222, 0, 1, 1);
+        let menu = ui::ContextMenu::new(t("Turn off virtual machine"));
+        menu.on_item_click(|_| {
+            let state = app();
+            if state
+                .session
+                .as_ref()
+                .is_some_and(|s| s.task == Task::Guest)
+            {
+                state.end(state.console.close_after_stop);
+            }
         });
-        let display = tool(&switch, 0, 0, "device-desktop", t("Screen"), || {
-            app().console_tab(true)
-        });
-        let cad = plain(&p, 52, 6, 148, t("Ctrl + Alt + Del"), || {
-            app().secure_attention()
-        });
+        power_menu.set_context_menu(&menu);
         use crate::viewport::{HEIGHT, WIDTH};
         let backdrop = ui::View::new();
         backdrop.set_color(0xff000000);
-        attach(&p, &backdrop, 0, CONSOLE_BAR, WIDTH, HEIGHT);
+        attach(&p, &backdrop, 0, 0, WIDTH, HEIGHT);
         let screen = ui::Canvas::new(WIDTH, HEIGHT);
         attach(&backdrop, &screen, 0, 0, WIDTH, HEIGHT);
         crate::input::register(win, screen);
-        let status = label(&p, 56, 13, 625, "", 13, colors().text_secondary);
+        let status = label(&p, 16, 10, 790, "", 13, colors().text_secondary);
         let output = ui::TextArea::new();
         output.set_read_only(true);
         output.set_font(2);
         output.set_font_size(13);
-        attach(&p, &output, 14, 42, 794, 393);
-        let input = field(&p, 14, 448, 686, t("Type a command"), 232);
+        attach(&p, &output, 14, 38, 794, 355);
+        let input = field(&p, 14, 406, 686, t("Type a command"), 232);
         input.on_submit(|_| app().send());
-        let send = plain(&p, 710, 448, 98, t("Send"), || app().send());
-        let action = plain(&p, 718, 6, 94, t("Stop"), || app().end(false));
+        let send = plain(&p, 710, 406, 98, t("Send"), || app().send());
         Self {
             root: p,
             status,
             output,
             input,
             send,
-            action,
             backdrop,
             screen,
-            switch,
-            serial,
-            display,
-            cad,
+            key_menu,
+            power_menu,
+            close_after_stop: false,
             viewing: false,
             prefer_screen: false,
         }
@@ -827,14 +759,11 @@ impl Console {
     pub fn view(&mut self, display: bool, running: bool) {
         self.viewing = display;
         self.output.set_visible(!display);
-        self.output.set_size(794, if running { 393 } else { 437 });
+        self.output.set_size(794, if running { 355 } else { 399 });
         self.status.set_visible(!display);
         self.input.set_visible(!display && running);
         self.send.set_visible(!display && running);
         self.backdrop.set_visible(display);
-        self.cad.set_visible(display && running);
-        self.serial.set_visible(display);
-        self.display.set_visible(!display);
         if display {
             self.screen.focus();
         }

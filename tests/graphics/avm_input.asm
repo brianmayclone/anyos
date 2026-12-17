@@ -34,6 +34,19 @@ poll_input:
     test al, 0x20
     jnz mouse
     in al, 0x60
+    ; Observe the full make and break sequence sent by AVM's keyboard menu.
+    mov bx, [cad_pos]
+    cmp al, [cad_keys + bx]
+    jne .reset
+    inc bx
+    mov [cad_pos], bx
+    cmp bx, 8
+    jb poll_input
+    mov si, cadlabel
+    mov di, 1280
+    call show
+.reset:
+    mov word [cad_pos], 0
     cmp al, 0x0f             ; Tab make code
     je .tab
     cmp al, 0x39             ; Space must not activate AVM's Stop button
@@ -117,6 +130,9 @@ digit:
     stosw
     ret
 
+cad_pos: dw 0
+cad_keys: db 0x1d,0x38,0xe0,0x53,0xe0,0xd3,0xb8,0x9d
+cadlabel: db 'AVM CAD pass',10,0
 ready: db 'AVM input ready',10,0
 keylabel: db 'AVM key pass',10,0
 tablabel: db 'AVM tab pass',10,0

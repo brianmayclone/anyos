@@ -31,6 +31,10 @@
 
 extern crate alloc;
 
+#[path = "../../libcompositor/src/title_actions.rs"]
+mod title_actions;
+mod title_bar;
+
 /// Debug logging macro — writes to serial via SYS_WRITE(fd=1).
 #[macro_export]
 macro_rules! log {
@@ -90,6 +94,7 @@ use control::{Callback, Control, ControlId, ControlKind, DockStyle, Orientation}
 /// allocation and back-buffer sizing). `logical_width`/`logical_height` are
 /// what the application (control tree) sees — they equal `physical / scale`.
 pub(crate) struct CompWindow {
+    pub title_bar: title_bar::TitleBar,
     pub window_id: u32,
     pub shm_id: u32,
     pub surface: *mut u32,
@@ -716,6 +721,7 @@ pub extern "C" fn anyui_create_window(
     let (initial_frame_x, initial_frame_y) =
         compositor::get_window_position(st.channel_id, st.sub_id, window_id);
     st.comp_windows.push(CompWindow {
+        title_bar: title_bar::TitleBar::default(),
         window_id,
         shm_id,
         surface,
@@ -3534,8 +3540,8 @@ pub extern "C" fn anyui_open_popup(id: ControlId) {
             owner_autocomplete: None,
             owner_text_edit: None,
         });
-        let tid = libsyscall::get_tid();
-        compositor::focus_by_tid(st.channel_id, tid);
+        // The popup already owns focus after create_window. Focusing the
+        // main window here would immediately dismiss it via EVT_FOCUS_LOST.
     }
 }
 

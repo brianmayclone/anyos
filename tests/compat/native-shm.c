@@ -36,6 +36,18 @@ static __attribute__((noreturn)) void worker(void) {
 
 static int exercise(void) {
   parent_id = call(SYS_SHM_CREATE, 8192, 0, 0);
+  // A transfer is a temporary mapping. Wrong creator, wrong page count,
+  // or an existing mapping in this address space must all be rejected.
+  uint32_t self = call(SYS_GETPID, 0, 0, 0);
+  if (call(SYS_SHM_MAP_TRANSFER, parent_id, self + 1, 8192) ||
+      call(SYS_SHM_MAP_TRANSFER, parent_id, self, 4096) ||
+      call(SYS_SHM_MAP_TRANSFER, parent_id, self, 8193) ||
+      call(SYS_SHM_MAP_TRANSFER, parent_id, self, 0))
+    return 11;
+  parent = (uint32_t *)call(SYS_SHM_MAP_TRANSFER, parent_id, self, 4097);
+  if (!parent || call(SYS_SHM_MAP_TRANSFER, parent_id, self, 8192) ||
+      map(parent_id) != parent || call(SYS_SHM_UNMAP, parent_id, 0, 0))
+    return 12;
   parent = map(parent_id);
   if (!parent)
     return 1;

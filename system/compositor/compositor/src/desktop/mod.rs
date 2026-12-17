@@ -1,5 +1,7 @@
 //! Desktop manager — coordinates window management, menubar, wallpaper, cursor, and input.
 
+mod actions;
+mod title_layout;
 pub mod cursors;
 pub mod drag;
 pub mod drawing;
@@ -168,6 +170,9 @@ pub struct Desktop {
     transition: Option<transitions::Transition>,
 
     // Button hover/press animation
+    // (window, command). Replacing a bar cancels its pending press.
+    action_hover: Option<(u32, u32)>,
+    action_press: Option<(u32, u32)>,
     pub(crate) btn_hover: Option<(u32, u8)>,
     pub(crate) btn_pressed: Option<(u32, u8)>,
     pub(crate) btn_anims: anyos_std::anim::AnimSet,
@@ -310,6 +315,8 @@ impl Desktop {
             global_drag: None,
             menu_bar: MenuBar::new(),
             menubar_visible: true,
+            action_hover: None,
+            action_press: None,
             btn_hover: None,
             btn_pressed: None,
             frame_budget: motion::FrameBudget::default(),

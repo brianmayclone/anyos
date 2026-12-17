@@ -8,6 +8,7 @@ use anyos_std::process;
 
 use crate::compositor::{corners, Rect};
 
+use super::{actions::Button, title_layout::Strip};
 use super::drawing::*;
 use super::theme::*;
 use super::Desktop;
@@ -330,16 +331,9 @@ fn title_display_len(title: &str, max_width: u32) -> usize {
         return 0;
     }
     let target = max_width - ew;
-    // Walk backwards through chars to find the longest prefix that fits
-    let mut best = 0usize;
-    for (i, _) in title.char_indices() {
-        let (w, _) = anyos_std::ui::window::font_measure(FONT_ID, fs, &title[..i]);
-        if w > target {
-            break;
-        }
-        best = i;
-    }
-    best
+    super::title_layout::fitting_prefix(title, |prefix| {
+        anyos_std::ui::window::font_measure(FONT_ID, fs, prefix).0 <= target
+    })
 }
 
 // ── Event Types ────────────────────────────────────────────────────────────
@@ -366,6 +360,7 @@ pub const EVENT_DROP: u32 = 17;
 pub const EVENT_DRAG_FEEDBACK: u32 = 18;
 pub const EVENT_DRAG_END: u32 = 19;
 pub const EVENT_WINDOW_MOVED: u32 = 20;
+pub const EVENT_TITLE_ACTION: u32 = 21;
 
 // ── Hit Test ───────────────────────────────────────────────────────────────
 
@@ -377,6 +372,7 @@ pub enum HitTest {
     MinButton,
     MaxButton,
     ShortcutButton,
+    TitleAction(u32),
     /// Click on the "send window to monitor N" button (multi-monitor).
     /// Payload is the target output id; the compositor calls
     /// `move_window_to_output(window, output_id)` on click.
@@ -435,6 +431,8 @@ pub struct WindowInfo {
     pub layer_id: u32,
     pub title: String,
     pub(super) pending_title: Vec<u8>,
+    pub(super) commands: Vec<Button>,
+    pub(super) command_generation: u32,
     /// Defer until first present, after the client has registered its
     /// window and is ready to handle a normal resize event.
     startup_resize: Option<(u32, u32)>,
@@ -481,6 +479,24 @@ pub struct WindowInfo {
 }
 
 impl WindowInfo {
+    fn caption_start(&self) -> i32 {
+        let controls = if self.shortcut_slot > 0 {
+            shortcut_btn_right()
+        } else {
+            title_buttons_right()
+        };
+        controls + title_padding()
+    }
+
+    pub(super) fn command_strip(&self, monitors: usize) -> Strip {
+        let end = if monitors == 0 {
+            self.content_width as i32 - title_padding()
+        } else {
+            monitor_btn_x_at(self.content_width, monitors as u32 - 1) - monitor_btn_gap()
+        };
+        Strip::new(self.caption_start(), end, scale_i32(32), self.commands.len())
+    }
+
     pub fn is_borderless(&self) -> bool {
         self.flags & WIN_FLAG_BORDERLESS != 0
     }
@@ -749,6 +765,8 @@ impl Desktop {
             id,
             layer_id,
             pending_title: Vec::new(),
+            commands: Vec::new(),
+            command_generation: 0,
             startup_resize: None,
             title: String::from(title),
             x,
@@ -858,6 +876,7 @@ impl Desktop {
         if self.fullscreen_window == Some(id) {
             self.exit_fullscreen();
         }
+        self.cancel_title_action(id);
         self.release_fkey_slot(id);
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
@@ -1162,20 +1181,8 @@ impl Desktop {
 
         let layer_id = self.windows[win_idx].layer_id;
         let cw = self.windows[win_idx].content_width;
-        let _ch = self.windows[win_idx].content_height;
         let borderless = self.windows[win_idx].is_borderless();
-        let focused = self.windows[win_idx].focused;
         let full_h = self.windows[win_idx].full_height();
-        let shortcut_slot = self.windows[win_idx].shortcut_slot;
-        // Pre-compute the list of "send to monitor" target output ids.
-        // Done before layer_pixels() borrows self.compositor mutably.
-        let other_outputs: alloc::vec::Vec<u8> = self.other_outputs_for_window(window_id);
-        // Stack-copy title to avoid heap allocation (title.clone())
-        let mut title_buf = [0u8; 256];
-        let title_len = self.windows[win_idx].title.len().min(256);
-        title_buf[..title_len]
-            .copy_from_slice(&self.windows[win_idx].title.as_bytes()[..title_len]);
-        let title_str = core::str::from_utf8(&title_buf[..title_len]).unwrap_or("");
 
         // Borderless IPC windows: no chrome — restore SHM content directly.
         if borderless && self.windows[win_idx].owner_tid != 0 {
@@ -1194,123 +1201,10 @@ impl Desktop {
                 }
             } else {
                 paint_window_body(pixels, stride, full_h);
-
-                let (tb_top, tb_bot) = if focused {
-                    (
-                        color_titlebar_focused_top(),
-                        color_titlebar_focused_bottom(),
-                    )
-                } else {
-                    (
-                        color_titlebar_unfocused_top(),
-                        color_titlebar_unfocused_bottom(),
-                    )
-                };
-                let tb_h = title_bar_height();
-                paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot);
-
-                let border_y = tb_h - 1;
-                for x in 0..cw {
-                    let idx = (border_y * stride + x) as usize;
-                    if idx < pixels.len() {
-                        pixels[idx] = color_window_border();
-                    }
-                }
-
-                // Traffic light buttons with animated hover/press blend
-                let now = anyos_std::sys::uptime();
-                let btn_hidden = hidden_title_buttons(self.windows[win_idx].flags);
-                let base_colors: [u32; 3] = if focused {
-                    [COLOR_CLOSE_BTN, COLOR_MIN_BTN, COLOR_MAX_BTN]
-                } else {
-                    [
-                        color_btn_unfocused(),
-                        color_btn_unfocused(),
-                        color_btn_unfocused(),
-                    ]
-                };
-                let btn_sz = title_btn_size();
-                let btn_sp = title_btn_spacing();
-                let btn_y_pos = title_btn_y();
-                let btn_left = crate::desktop::theme::scale_i32(8);
-                for (i, &base) in base_colors.iter().enumerate() {
-                    if btn_hidden[i] {
-                        continue;
-                    }
-                    let aid = button_anim_id(window_id, i as u8);
-                    let color = if let Some(t) = self.btn_anims.value(aid, now) {
-                        let target = if self.btn_pressed == Some((window_id, i as u8)) {
-                            button_press_color(i as u8)
-                        } else {
-                            button_hover_color(i as u8)
-                        };
-                        anyos_std::anim::color_blend(base, target, t as u32)
-                    } else {
-                        base
-                    };
-                    let left = btn_left + i as i32 * btn_sp as i32;
-                    fill_disc(pixels, stride, full_h, left, btn_y_pos as i32, btn_sz, color);
-                }
-
-                // Shortcut button (F1..F12 badge)
-                render_shortcut_btn(pixels, stride, full_h, shortcut_slot, focused);
-
-                // Per-output "send to monitor" buttons on the right.
-                // Drawn right-to-left so output id order reads naturally.
-                for (slot, &target_id) in other_outputs.iter().enumerate() {
-                    let bx = monitor_btn_x_at(cw, slot as u32);
-                    render_monitor_btn(pixels, stride, full_h, bx, target_id, focused);
-                }
-
-                // Available width for title: between buttons (left) and window edge (right), with padding
-                let left_bound = if shortcut_slot > 0 {
-                    shortcut_btn_right() + title_padding()
-                } else {
-                    title_buttons_right() + title_padding()
-                };
-                let max_title_w = if (cw as i32) > left_bound + title_padding() {
-                    (cw as i32 - left_bound - title_padding()) as u32
-                } else {
-                    0
-                };
-
-                let trunc_len = title_display_len(title_str, max_title_w);
-                let mut display_buf = [0u8; 260];
-                let display_str = if trunc_len < title_str.len() && trunc_len > 0 {
-                    let total = trunc_len + 3;
-                    display_buf[..trunc_len].copy_from_slice(&title_str.as_bytes()[..trunc_len]);
-                    display_buf[trunc_len..trunc_len + 3].copy_from_slice(b"...");
-                    core::str::from_utf8(&display_buf[..total]).unwrap_or(title_str)
-                } else if trunc_len == 0 {
-                    ""
-                } else {
-                    title_str
-                };
-
-                if !display_str.is_empty() {
-                    let fs = scaled_font_size();
-                    let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, fs, display_str);
-                    // Center within available area (right of buttons)
-                    let center_area = cw as i32;
-                    let mut tx = (center_area - tw as i32) / 2;
-                    // Ensure title doesn't overlap buttons
-                    if tx < left_bound {
-                        tx = left_bound;
-                    }
-                    let ty = ((tb_h as i32 - th as i32) / 2).max(0);
-                    anyos_std::ui::window::font_render_buf(
-                        FONT_ID,
-                        fs,
-                        pixels,
-                        stride,
-                        full_h,
-                        tx,
-                        ty,
-                        color_titlebar_text(),
-                        display_str,
-                    );
-                }
             }
+        }
+        if !borderless {
+            self.render_titlebar(window_id);
         }
 
         self.compositor.mark_layer_dirty(layer_id);
@@ -1333,12 +1227,8 @@ impl Desktop {
         let full_h = self.windows[win_idx].full_height();
         let shortcut_slot = self.windows[win_idx].shortcut_slot;
         let other_outputs: alloc::vec::Vec<u8> = self.other_outputs_for_window(window_id);
-        // Stack-copy title to avoid heap allocation (title.clone())
-        let mut title_buf = [0u8; 256];
-        let title_len = self.windows[win_idx].title.len().min(256);
-        title_buf[..title_len]
-            .copy_from_slice(&self.windows[win_idx].title.as_bytes()[..title_len]);
-        let title_str = core::str::from_utf8(&title_buf[..title_len]).unwrap_or("");
+        let left_bound = self.windows[win_idx].caption_start();
+        let strip = self.windows[win_idx].command_strip(other_outputs.len());
 
         if self.windows[win_idx].is_borderless() {
             return;
@@ -1413,16 +1303,24 @@ impl Desktop {
                 render_monitor_btn(pixels, stride, full_h, bx, target_id, focused);
             }
 
-            let left_bound = if shortcut_slot > 0 {
-                shortcut_btn_right() + title_padding()
-            } else {
-                title_buttons_right() + title_padding()
-            };
-            let max_title_w = if (cw as i32) > left_bound + title_padding() {
-                (cw as i32 - left_bound - title_padding()) as u32
-            } else {
+            let win = &mut self.windows[win_idx];
+            let gap = if win.commands.is_empty() && other_outputs.is_empty() {
                 0
+            } else {
+                title_padding()
             };
+            let mut title_str = &win.title[..win.title.floor_char_boundary(256)];
+            for (slot, button) in win.commands.iter_mut().enumerate().skip(strip.first) {
+                let target = Some((window_id, button.action.id));
+                let hover = self.action_hover == target;
+                button.paint(
+                    pixels, stride, &strip, slot, focused, hover, self.action_press == target,
+                );
+                if hover && !button.action.hint().is_empty() {
+                    title_str = button.action.hint();
+                }
+            }
+            let max_title_w = (strip.left - gap - left_bound).max(0) as u32;
 
             let trunc_len = title_display_len(title_str, max_title_w);
             let mut display_buf = [0u8; 260];
@@ -1440,11 +1338,7 @@ impl Desktop {
             if !display_str.is_empty() {
                 let fs = scaled_font_size();
                 let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, fs, display_str);
-                let center_area = cw as i32;
-                let mut tx = (center_area - tw as i32) / 2;
-                if tx < left_bound {
-                    tx = left_bound;
-                }
+                let tx = strip.caption_x(left_bound, cw as i32, tw as i32, gap);
                 let ty = ((tb_h as i32 - th as i32) / 2).max(0);
                 anyos_std::ui::window::font_render_buf(
                     FONT_ID,
@@ -1460,7 +1354,8 @@ impl Desktop {
             }
         }
 
-        self.compositor.mark_layer_dirty(layer_id);
+        let win = &self.windows[win_idx];
+        self.compositor.add_layer_damage(layer_id, Rect::new(win.x, win.y, cw, title_bar_height()));
     }
 
     /// Toggle window maximize/restore.
@@ -2090,6 +1985,8 @@ impl Desktop {
             id,
             layer_id,
             pending_title: Vec::new(),
+            commands: Vec::new(),
+            command_generation: 0,
             startup_resize,
             title: String::from("Window"),
             x,
@@ -2170,6 +2067,8 @@ impl Desktop {
             id,
             layer_id,
             pending_title: Vec::new(),
+            commands: Vec::new(),
+            command_generation: 0,
             startup_resize: None,
             title: String::from("Window"),
             x,
@@ -2260,6 +2159,8 @@ impl Desktop {
             id,
             layer_id,
             pending_title: Vec::new(),
+            commands: Vec::new(),
+            command_generation: 0,
             startup_resize,
             title: String::from("Window"),
             x,
@@ -2821,7 +2722,7 @@ impl Desktop {
                 }
                 if let Some(win) = self.windows.iter().find(|w| w.id == wid) {
                     slot_has_window[slot] = true;
-                    let tlen = win.title.len().min(63);
+                    let tlen = win.title.floor_char_boundary(63);
                     slot_titles[slot][..tlen].copy_from_slice(&win.title.as_bytes()[..tlen]);
                     slot_title_lens[slot] = tlen;
                     if !win.shm_ptr.is_null() && win.shm_width > 0 && win.shm_height > 0 {
@@ -3192,6 +3093,7 @@ pub fn pre_render_chrome_ex(
         0
     };
 
+    let title = &title[..title.floor_char_boundary(256)];
     let trunc_len = title_display_len(title, max_title_w);
     let mut display_buf = [0u8; 260];
     let display_str = if trunc_len < title.len() && trunc_len > 0 {

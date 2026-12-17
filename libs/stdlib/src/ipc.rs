@@ -171,6 +171,15 @@ pub fn shm_map(shm_id: u32) -> u32 {
     syscall1(SYS_SHM_MAP, shm_id as u64)
 }
 
+/// Map an IPC payload only if its creator and page-rounded capacity match
+/// and this process has no mapping yet. Each success requires one unmap.
+pub fn shm_map_transfer(shm_id: u32, owner_tid: u32, bytes: u32) -> u32 {
+    match syscall3(SYS_SHM_MAP_TRANSFER, shm_id as u64, owner_tid as u64, bytes as u64) {
+        u32::MAX => 0,
+        addr => addr,
+    }
+}
+
 /// Unmap a shared memory region. Returns 0 on success.
 pub fn shm_unmap(shm_id: u32) -> u32 {
     syscall1(SYS_SHM_UNMAP, shm_id as u64)

@@ -315,6 +315,11 @@ pub fn sys_shm_map(shm_id: u32) -> u32 {
     crate::ipc::shared_memory::map_into_current(shm_id) as u32
 }
 
+/// Map a fresh, size-checked IPC transfer from the expected creator.
+pub fn sys_shm_map_transfer(shm_id: u32, owner_tid: u32, bytes: u32) -> u32 {
+    crate::ipc::shared_memory::map_transfer(shm_id, owner_tid, bytes as usize) as u32
+}
+
 /// Unmap a shared memory region from the caller's address space.
 /// ebx=shm_id. Returns 0 on success, u32::MAX on failure.
 pub fn sys_shm_unmap(shm_id: u32) -> u32 {

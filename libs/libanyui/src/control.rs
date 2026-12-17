@@ -64,8 +64,10 @@ pub const EVENT_MOUSE_DELTA: u32 = 27;
 /// Sent to windows after the compositor publishes the new shared palette.
 pub const EVENT_THEME_CHANGED: u32 = 28;
 
+pub const EVENT_TITLE_ACTION: u32 = 29;
+
 /// One-based event IDs map to zero-based slots.
-const NUM_CALLBACK_SLOTS: usize = EVENT_MOUSE_DELTA as usize;
+const NUM_CALLBACK_SLOTS: usize = EVENT_TITLE_ACTION as usize;
 
 // ── Key codes (must match compositor's encode_scancode output) ───────
 

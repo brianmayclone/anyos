@@ -87,9 +87,7 @@ impl Display {
         // On small displays a nearest-neighbour blit can drop whole strokes
         // from the installer text. Filter down to device pixels exactly once.
         let device_w = dpi::span(x, viewport.width, scale).1.max(1);
-        let device_h = dpi::span(y + crate::views::CONSOLE_BAR, viewport.height, scale)
-            .1
-            .max(1);
+        let device_h = dpi::span(y, viewport.height, scale).1.max(1);
         let (bw, bh) = if device_w < w || device_h < h {
             (device_w, device_h)
         } else {

@@ -388,6 +388,8 @@ Window::new_with_flags(title: &str, x: i32, y: i32, w: u32, h: u32, flags: u32) 
 // x, y = -1 for auto-placement
 
 fn set_title(&self, title: &str)         // Change window title after creation
+fn set_title_actions(&self, actions: &[TitleAction]) -> bool
+fn on_title_action(&self, f: impl FnMut(u32) + 'static)
 fn destroy(&self)
 fn resize(&self, w: u32, h: u32)        // Programmatically resize (SHM buffer + control)
 fn move_to(&self, x: i32, y: i32)       // Move window to new screen position
@@ -411,6 +413,43 @@ open window, including inactive ones. Use `on_theme_changed` for colors the app
 has assigned explicitly and for images rasterized from the previous palette.
 Read `ui::theme::colors()` inside the callback. Default control colors refresh
 automatically. Keep current input, focus and progress when recoloring.
+
+#### Title bar actions
+
+A decorated window can publish up to eight commands in its native title
+bar. The compositor draws the system icons at the current display scale.
+It handles focus, hover, press, theme changes and dragging outside the
+buttons. No client toolbar or reserved content height is needed.
+
+```rust
+use libanyui_client::TitleAction;
+
+win.on_title_action(|id| match id {
+    1 => open_settings(),
+    2 => new_document(),
+    _ => {}
+});
+let ok = win.set_title_actions(&[
+    TitleAction::new(1, "settings", "Settings").enabled(can_edit),
+    TitleAction::new(2, "plus", "New document"),
+]);
+```
+
+* Use unique nonzero IDs. The callback receives the ID on primary button
+  release over the same enabled command. Replacing the list cancels a
+  pending click. Pass an empty slice to clear all actions.
+* Use outline icon names up to 40 ASCII letters, digits or hyphens.
+  Localize hints in the application. Each hint has room for 80 UTF-8 bytes
+  and replaces the caption during hover. Missing icons use a help glyph.
+* Commands appear in array order, immediately left of the monitor buttons.
+  Each takes 32 logical pixels. Put essential commands last. A narrow
+  window hides leading commands to preserve a draggable area. Provide
+  keyboard or menu access to important actions.
+* A false return indicates invalid input, an unavailable DLL export or
+  local allocation failure. A true return indicates submission. The
+  compositor applies the update asynchronously. Borderless windows have
+  no title bar. See [AVM](../../apps/avmmanager/src/header.rs) for a
+  desktop menu fallback.
 
 ### View
 

@@ -937,6 +937,7 @@
   "Next": "Weiter",
   "Screen": "Bildschirm",
   "Test hardware": "Hardware testen",
+  "Turn off virtual machine": "Virtuelle Maschine ausschalten",
   "Testing the processor…": "Prozessor wird geprüft…",
   "The file grows as the guest writes data.": "Die Datei wächst, wenn der Gast Daten schreibt.",
   "The machine stopped with an error.": "Die Maschine wurde wegen eines Fehlers angehalten.",

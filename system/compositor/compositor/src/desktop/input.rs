@@ -91,26 +91,20 @@ impl Desktop {
             if hit == HitTest::None {
                 continue;
             }
-            // Multi-monitor: when the hit lands on the title bar, see if
-            // the cursor is over one of the right-side "send to monitor"
-            // buttons and upgrade the HitTest accordingly. Done here
-            // (Desktop level) rather than inside WindowInfo::hit_test
-            // because the per-window button layout depends on
-            // self.compositor.outputs which WindowInfo can't see.
-            if hit == HitTest::TitleBar && self.compositor.outputs.len() >= 2 {
-                let wx = mx - win.x;
-                let wy = my - win.y;
-                let by = super::window::monitor_btn_y();
-                let bw = super::window::monitor_btn_w() as i32;
-                let bh = super::window::monitor_btn_h() as i32;
-                if wy >= by && wy < by + bh {
-                    let other_ids = self.other_outputs_for_window(win.id);
-                    for (slot, &target_id) in other_ids.iter().enumerate() {
-                        let bx = super::window::monitor_btn_x_at(win.content_width, slot as u32);
-                        if wx >= bx && wx < bx + bw {
-                            return Some((win.id, HitTest::MonitorButton(target_id)));
+            if hit == HitTest::TitleBar && (!win.commands.is_empty() || self.compositor.outputs.len() >= 2) {
+                let x = mx - win.x;
+                let y = my - win.y;
+                let outputs = self.other_outputs_for_window(win.id);
+                if (monitor_btn_y()..monitor_btn_y() + monitor_btn_h() as i32).contains(&y) {
+                    for (slot, &target) in outputs.iter().enumerate() {
+                        let bx = monitor_btn_x_at(win.content_width, slot as u32);
+                        if (bx..bx + monitor_btn_w() as i32).contains(&x) {
+                            return Some((win.id, HitTest::MonitorButton(target)));
                         }
                     }
+                }
+                if let Some(slot) = win.command_strip(outputs.len()).hit(x) {
+                    return Some((win.id, HitTest::TitleAction(win.commands[slot].action.id)));
                 }
             }
             return Some((win.id, hit));
@@ -135,6 +129,29 @@ impl Desktop {
                     !w.is_always_on_top() && w.modal_owner == 0
                 })
             })
+    }
+
+    pub(super) fn cancel_title_action(&mut self, win: u32) {
+        if self.action_hover.is_some_and(|(id, _)| id == win) {
+            self.action_hover = None;
+        }
+        if self.action_press.is_some_and(|(id, _)| id == win) {
+            // Still swallow the matching release, even if the command has gone.
+            self.action_press = Some((win, 0));
+        }
+    }
+
+    fn hover_action(&mut self, hit: Option<(u32, HitTest)>) {
+        let next = match hit {
+            Some((win, HitTest::TitleAction(command))) => Some((win, command)),
+            _ => None,
+        };
+        let old = core::mem::replace(&mut self.action_hover, next);
+        if old == next { return; }
+        if let Some((id, _)) = old { self.render_titlebar(id); }
+        if let Some((id, _)) = next {
+            if old.map(|t| t.0) != Some(id) { self.render_titlebar(id); }
+        }
     }
 
     /// Process a batch of raw input events. Returns true if a compose is needed.
@@ -503,6 +520,7 @@ impl Desktop {
             let mx = self.mouse_x;
             let my = self.mouse_y;
             let hit = self.topmost_window_hit(mx, my, false);
+            self.hover_action(hit);
             // Honour an app-requested cursor override while the pointer is
             // still on the focused window's content area. This lets an app
             // keep e.g. the Move cursor during its own drag operation
@@ -1000,6 +1018,13 @@ impl Desktop {
                             self.toggle_maximize(win_id);
                         }
                     }
+                    HitTest::TitleAction(command) => {
+                        if previous_buttons == 0 && buttons == 1 {
+                            self.action_press = Some((win_id, command));
+                            self.hover_action(Some((win_id, hit_test)));
+                            self.render_titlebar(win_id);
+                        }
+                    }
                     HitTest::ShortcutButton => {
                         self.toggle_shortcut_overlay();
                     }
@@ -1081,6 +1106,24 @@ impl Desktop {
                 return;
             }
             self.mouse_buttons = buttons;
+
+            if released_buttons & 1 != 0 {
+                if let Some((id, action)) = self.action_press.take() {
+                    let hit = self.topmost_window_hit(self.mouse_x, self.mouse_y, false);
+                    self.render_titlebar(id);
+                    if action != 0 && hit == Some((id, HitTest::TitleAction(action)))
+                        && self.focused_window == Some(id)
+                        && !self.windows.iter().any(|w| w.modal_owner == id)
+                    {
+                        if let Some(win) = self.windows.iter().find(|w| w.id == id) {
+                            if win.commands.iter().any(|b| b.action.id == action && b.action.is_enabled()) {
+                                self.push_event(id, [EVENT_TITLE_ACTION, action, win.command_generation, 0, 0]);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
 
             if let Some((wid, btn)) = self.btn_pressed.take() {
                 if self.has_gpu_accel {

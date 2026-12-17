@@ -83,6 +83,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_GPU_HAS_HW_CURSOR, "gpu_has_hw_cursor"),
     (SYS_SHM_CREATE, "shm_create"),
     (SYS_SHM_SIZE, "shm_size"),
+    (SYS_SHM_MAP_TRANSFER, "shm_map_transfer"),
     (SYS_SHM_MAP, "shm_map"),
     (SYS_SHM_UNMAP, "shm_unmap"),
     (SYS_SHM_DESTROY, "shm_destroy"),

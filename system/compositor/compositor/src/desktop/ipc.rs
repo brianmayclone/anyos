@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use crate::compositor::Rect;
 use crate::ipc_protocol as proto;
+use proto::title_actions::{ActionPage, CMD_SET_TITLE_ACTIONS, EVT_TITLE_ACTION};
 use crate::menu::MenuBarDef;
 
 use super::window::*;
@@ -56,6 +57,7 @@ impl Desktop {
                     EVENT_DROP => proto::EVT_DROP,
                     EVENT_DRAG_FEEDBACK => proto::EVT_DRAG_FEEDBACK,
                     EVENT_DRAG_END => proto::EVT_DRAG_END,
+                    EVENT_TITLE_ACTION => EVT_TITLE_ACTION,
                     EVENT_WINDOW_MOVED => proto::EVT_WINDOW_MOVED,
                     _ => continue,
                 };
@@ -185,6 +187,26 @@ impl Desktop {
                 self.present_ipc_window(window_id, dirty_rect);
                 None
             }
+            CMD_SET_TITLE_ACTIONS => {
+                let [_, id, tid, shm, generation] = *cmd;
+                if !self.owns_window(tid, id) {
+                    return None;
+                }
+                let size = core::mem::size_of::<ActionPage>() as u32;
+                let addr = anyos_std::ipc::shm_map_transfer(shm, tid, size);
+                if addr == 0 {
+                    return None;
+                }
+                let actions = unsafe { &*(addr as *const ActionPage) }.snapshot(generation);
+                anyos_std::ipc::shm_unmap(shm);
+                let actions = actions?;
+                self.cancel_title_action(id);
+                let win = self.windows.iter_mut().find(|w| w.id == id)?;
+                win.commands = actions.into_iter().map(super::actions::Button::new).collect();
+                win.command_generation = generation;
+                self.render_titlebar(id);
+                None
+            }
             proto::CMD_TITLE_PART => {
                 let window_id = cmd[1];
                 let len = (cmd[2] >> 16) as usize;
@@ -208,7 +230,7 @@ impl Desktop {
                     if let Ok(title) = core::str::from_utf8(&win.pending_title) {
                         if win.title != title {
                             win.title = String::from(title);
-                            self.render_window(window_id);
+                            self.render_titlebar(window_id);
                         }
                     }
                 }
@@ -226,7 +248,7 @@ impl Desktop {
                             return None;
                         }
                         self.windows[idx].title = String::from(title);
-                        self.render_window(window_id);
+                        self.render_titlebar(window_id);
                     }
                 }
                 None

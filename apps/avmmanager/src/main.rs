@@ -6,6 +6,7 @@ anyos_std::entry!(main);
 
 mod display;
 mod download;
+mod header;
 mod input;
 mod io;
 mod model;
@@ -14,7 +15,7 @@ mod views;
 
 use anyos_std::{format, i18n::t, Vec};
 use io::{Session, Task};
-use libanyui_client::{self as ui, theme::colors};
+use libanyui_client::{self as ui, theme::colors, Widget};
 use model::{Machine, Source};
 use views::*;
 
@@ -39,6 +40,9 @@ struct App {
     offset: usize,
     drive: usize,
     online: bool,
+    active: core::cell::Cell<u32>,
+    menu_fallback: core::cell::Cell<Option<u32>>,
+    backend: &'static str,
     available: bool,
     timer: u32,
     session: Option<Session>,
@@ -86,6 +90,9 @@ fn main() {
         offset: 0,
         drive: 0,
         online: false,
+        active: core::cell::Cell::new(0),
+        menu_fallback: core::cell::Cell::new(None),
+        backend: "Checking hardware…",
         timer: 0,
         session: None,
     };
@@ -93,15 +100,14 @@ fn main() {
         STATE = Some(state);
     }
     bind_theme(&win);
-    win.on_close_request(|_| app().end(true));
+    win.on_title_action(|id| app().command(id));
+    win.on_close_request(|_| app().request_stop(true));
     app().library(false);
     if anyos_std::process::get_capabilities() & (1 << 15) != 0 {
         app().launch(Task::Probe, None);
     } else {
-        app()
-            .lib
-            .backend
-            .set_text(t("Virtualization permission denied"));
+        app().backend = "Virtualization permission denied";
+        app().library(false);
     }
     anyos_std::println!("avmmanager: ui ready, {} saved", app().vms.len());
     ui::run();
@@ -120,9 +126,8 @@ impl App {
     }
 
     fn show(&self, target: ui::View) {
-        use ui::Widget;
+        self.active.set(target.id());
         let (w, h) = if target.id() == self.lib.root.id() {
-            self.lib.layout(self.library_height());
             (LIST_W, self.library_height())
         } else if target.id() == self.console.root.id() {
             (CONSOLE_W, CONSOLE_H)
@@ -131,8 +136,30 @@ impl App {
         } else {
             (W, H)
         };
-        if target.id() != self.console.root.id() {
-            self.win.set_title("Anywhere Virtual Machine");
+        if target.id() == self.lib.root.id() {
+            self.library_bar();
+        } else if target.id() != self.console.root.id() {
+            self.set_commands(&[]);
+            let title = if target.id() == self.media.root.id() || target.id() == self.hw.root.id() {
+                let name = t(if self.index.is_some() {
+                    "Machine settings"
+                } else {
+                    "New machine"
+                });
+                let step = t(if target.id() == self.media.root.id() {
+                    "1 of 2  ·  Boot media"
+                } else {
+                    "2 of 2  ·  Resources"
+                });
+                format!("{}   ·   {}", name, step)
+            } else if target.id() == self.disk.root.id() {
+                t("New virtual disk").into()
+            } else if target.id() == self.fetch.root.id() {
+                t("Download installation media").into()
+            } else {
+                t("Remove…").into()
+            };
+            self.win.set_title(&title);
         }
         self.fit_window(target, w, h);
         for p in [
@@ -159,8 +186,7 @@ impl App {
         if self.win.get_size().0 == LIST_W {
             let h = self.library_height() + 32;
             self.fit_window(self.lib.root, LIST_W, h);
-            self.lib.layout(h);
-            self.error_label.set_position(20, h as i32 - 76);
+            self.error_label.set_position(20, h as i32 - 30);
         }
         self.error_label.set_text(t(msg));
         self.error_label.set_visible(true);
@@ -172,6 +198,8 @@ impl App {
         self.show(self.lib.root);
         if !self.available {
             self.error("Could not load your library. Reopen AVM to try again.");
+        } else if !self.online && self.backend != "Checking hardware…" {
+            self.error(self.backend);
         }
     }
 
@@ -219,11 +247,6 @@ impl App {
         let direct = self.kind == Source::Kernel;
         let media = &self.media;
         artwork(&media.art, self.kind);
-        media.title.set_text(t(if index.is_some() {
-            "Machine settings"
-        } else {
-            "Choose boot media"
-        }));
         media.platform.set_text(t(vm.source.label()));
         media.note.set_text(t(if direct {
             "Direct boot · x86-64"
@@ -406,17 +429,18 @@ impl App {
                     }));
                     self.console.output.set_text("");
                     self.console.input.set_text("");
-                    self.console.switch.set_visible(false);
                     self.console.prefer_screen = vm.is_some_and(|v| v.source != Source::Kernel);
                     self.console.view(false, vm.is_some());
-                    self.console.action.set_text(t("Stop"));
-                    self.console.action.set_enabled(vm.is_some());
                 }
                 self.watch(session);
+                if task != Task::Probe {
+                    self.console_bar();
+                }
             }
             Err(e) => {
                 if task == Task::Probe {
-                    self.lib.backend.set_text(t(e));
+                    self.backend = e;
+                    self.library(false);
                 } else {
                     self.error(e);
                 }
@@ -433,6 +457,7 @@ impl App {
     fn console_tab(&mut self, screen: bool) {
         self.release_input();
         self.console.view(screen, self.session.is_some());
+        self.console_bar();
     }
 
     fn poll(&mut self) {
@@ -440,6 +465,7 @@ impl App {
             return;
         };
         let (changed, exit) = s.poll();
+        let mut refresh_bar = false;
         if let Some(display) = s.display.as_mut() {
             let first = !display.ready();
             if first || self.console.viewing {
@@ -447,7 +473,7 @@ impl App {
             }
             if first && display.ready() {
                 anyos_std::println!("avmmanager: guest display ready");
-                self.console.switch.set_visible(true);
+                refresh_bar = true;
                 if self.console.prefer_screen {
                     self.console.view(true, true);
                 }
@@ -465,6 +491,9 @@ impl App {
             }
         }
         let Some(code) = exit else {
+            if refresh_bar {
+                self.console_bar();
+            }
             return;
         };
         ui::kill_timer(self.timer);
@@ -487,17 +516,18 @@ impl App {
                 None
             };
             self.online = code == 0 && backend.is_some();
-            self.lib.backend.set_text(if self.online {
+            self.backend = if self.online {
                 backend.unwrap()
             } else {
-                t("Hardware unavailable")
-            });
-            self.choose_page(self.choosing);
+                "Hardware unavailable"
+            };
+            if self.active.get() == self.lib.root.id() {
+                self.library(self.choosing);
+            }
             return;
         }
         self.console.view(false, false);
-        self.console.action.set_enabled(true);
-        self.console.action.set_text(t("Done"));
+        self.console_bar();
         self.console.status.set_text(t(if code != 0 {
             "The machine stopped with an error."
         } else if s.task == Task::Test && s.log.contains("AVM TEST PASS") {
@@ -523,7 +553,7 @@ impl App {
         if let Some(s) = self.session.as_mut() {
             s.close_after = close;
             if s.task == Task::Guest && s.stop() {
-                self.console.action.set_enabled(false);
+                self.console_bar();
                 self.console.status.set_text(t("Stopping…"));
             }
         } else if close {

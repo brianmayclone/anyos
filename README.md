@@ -80,20 +80,23 @@ The compatibility tests draw on the canvas, save the image and check the result.
 
 The [AVM control center](docs/avm-control-center.md) is in the development
 build following [0.4.1426](https://github.com/brianmayclone/anyos/releases/tag/v0.4.1426).
-Click a machine’s preview or name to start it. The gear opens its settings.
+Use **+** in the window title bar to add a machine. Click a preview or
+name to start it. The gear opens its settings. While a guest is running,
+its title bar holds the console switch, keyboard menu and power control.
+The guest display fills the client area.
 In the [new machine assistant](docs/avm/assistant.png), choose
 **Linux → Download Ubuntu Desktop**, download the Windows Server 2022
 evaluation ISO or browse for a local ISO. The wizard lets you select a save
 location, set RAM and processor count and attach up to two virtual disks.
 Use a separate volume for the installers on a default 4 GiB system image.
 
-| Ubuntu Desktop · GNOME live session | Windows Server · Setup |
+| Ubuntu Desktop · Setup | Windows Server · Setup |
 |:---:|:---:|
-| [![Ubuntu Desktop running in AVM](docs/avm/ubuntu-desktop.png)](docs/avm/ubuntu-desktop.png) | [![German Windows Setup in AVM](docs/avm/windows-setup.png)](docs/avm/windows-setup.png) |
+| [![Ubuntu language selection in AVM](docs/avm/ubuntu-setup.png)](docs/avm/ubuntu-setup.png) | [![German Windows Setup in AVM](docs/avm/windows-setup.png)](docs/avm/windows-setup.png) |
 
 Both installer images were downloaded and verified in anyOS. On nested
-AMD-V, Ubuntu Desktop 26.04.1 LTS reached GNOME and the
-[Ubuntu installer in German](docs/avm/ubuntu-setup.png). Windows Server
+AMD-V, Ubuntu Desktop 26.04.1 LTS reached the
+[GNOME live session](docs/avm/ubuntu-desktop.png) and the installer. Windows Server
 2022 Evaluation reached the license dialog. Complete installations of
 these operating systems are still unverified. A separate test ISO wrote
 to two virtual disks and restarted from the first disk.

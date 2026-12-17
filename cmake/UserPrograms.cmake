@@ -355,6 +355,8 @@ file(GLOB_RECURSE _GPU_API CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libgpu/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libsyscall/src/*.rs"
 )
+# Shared by the compositor, anyUI client and anyUI shared library via #[path].
+set(_TITLE_ACTIONS "${CMAKE_SOURCE_DIR}/libs/libcompositor/src/title_actions.rs")
 file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/apps/*/src/*.rs"
@@ -424,7 +426,7 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/build.rs"
 )
 
-list(APPEND _WS_RS ${_GPU_API} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
+list(APPEND _WS_RS ${_GPU_API} ${_TITLE_ACTIONS} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
 set(WORKSPACE_STAMP "${USER_TARGET_DIR}/.workspace-stamp")
 
 # Optional features for workspace build
@@ -711,6 +713,7 @@ function(add_shared_lib NAME SRC_DIR)
     DEPENDS
       ${SRC_DIR}/Cargo.toml
       ${_SL_RS}
+      ${ARGN}
       ${USER_TARGET_JSON}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building shared library: ${NAME} (Cargo)"
@@ -821,7 +824,7 @@ endfunction()
 add_gpu_driver(svga3d ${CMAKE_SOURCE_DIR}/drivers/gpu/svga3d)
 add_gpu_driver(virgl ${CMAKE_SOURCE_DIR}/drivers/gpu/virgl)
 
-add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui)
+add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_TITLE_ACTIONS})
 add_shared_lib(libfont ${CMAKE_SOURCE_DIR}/libs/libfont)
 add_shared_lib(libdb ${CMAKE_SOURCE_DIR}/libs/libdb)
 add_shared_lib_from_manifest(

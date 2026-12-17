@@ -68,6 +68,10 @@ pub fn shm_map(_shm_id: u32) -> u32 {
     0
 }
 
+pub fn shm_map_transfer(_id: u32, _owner_tid: u32, _bytes: u32) -> u32 {
+    0
+}
+
 pub fn shm_unmap(_shm_id: u32) -> u32 {
     0
 }

@@ -99,7 +99,7 @@ def transfer(args, image, kind, checkpoint=None):
         name, size, _, _ = IMAGES[kind]
         download_form(guest, mouse.drag, name)
         guest.screenshot("ready")
-        mouse.drag(774, 604)
+        mouse.drag(774, 580)
         if checkpoint == "resume":
             result = guest.wait(rb"AVMFETCH VERIFY \d+", 30)
             assert int(result.rsplit(b" ", 1)[1]) >= 64 << 20
@@ -119,7 +119,7 @@ def transfer(args, image, kind, checkpoint=None):
                 guest.send("stop")
                 return
             if checkpoint == "resume" and done >= 76 << 20:
-                mouse.drag(637, 604)
+                mouse.drag(637, 580)
                 result = guest.wait(rb"avmmanager: Fetch exited 1", 60)
                 assert b"Download cancelled." in result
                 time.sleep(.8)

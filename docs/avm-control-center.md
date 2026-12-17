@@ -12,9 +12,10 @@ the guest device model and the display protocol.
 
 ## First launch
 
-Allow **Hardware virtualization**. The processor icon at the bottom right
-runs **Test hardware**. In a virtual
-anyOS installation, the outer hypervisor needs to expose AMD-V or VT-x.
+Allow **Hardware virtualization**. Hover over the processor in the title
+bar to see the detected backend. Click it to run **Test hardware**. Return
+with the arrow, Enter or Escape after the test. In a virtual anyOS
+installation, the outer hypervisor needs to expose AMD-V or VT-x.
 Permissions can be changed in Settings under Apps. Reopen AVM after changing
 them.
 
@@ -79,11 +80,18 @@ avmfetch linux --resume /Volumes/disk1/ubuntu.iso
 
 ![Three example profiles in the AVM library](avm/library.png)
 
-AVM opens the assistant when the library is empty. Otherwise, choose
-**+ New machine** to add another profile. The window fits one to three rows.
-For larger libraries, use the arrows in the bottom bar. The gear opens the
-profile’s settings, including **Remove**. Each row shows the saved memory
-and CPU allocation. The thumbnails identify the profile type.
+AVM opens the assistant when the library is empty. To add another machine,
+use **+** in the title bar or press **Ctrl+N** in the library. Press Escape
+or use the back arrow to leave the picker. The library shows up to three
+profiles at a time. Use the title bar arrows or Page Up and Page Down to
+change pages. The gear beside a machine opens its settings, including
+**Remove**. Click its preview, name or play icon to start it.
+
+The [native title bar](libanyui/anyui-api.md#title-bar-actions) shows a
+short description when you point to an icon. Drag the title to move the
+window. Release an icon outside its bounds to cancel the click. The library
+uses 96 fewer logical pixels vertically, setup uses 48 fewer and the console
+uses 42 fewer while preserving its 822 × 451 guest viewport.
 
 * The per-user ConfD entry `apps/avm/library` stores up to 32 machine
   profiles. Removing a machine keeps its files. Creating a disk writes
@@ -95,16 +103,18 @@ and CPU allocation. The thumbnails identify the profile type.
   `.avmdisk`, `.img` and `.raw` disks may be modified by the guest.
 * One worker can run at a time in each window. The application sends
   `avm boot --config` a temporary UTF-8 snapshot. The display is shared
-  memory owned by the application. The terminal icon switches to serial
-  output and the monitor icon returns to the guest screen. Direct Linux
-  boot initially shows serial output. **Ctrl + Alt + Del** sends that
+  memory owned by the application. Use the terminal and monitor icons in
+  the title bar to switch between serial output and the guest screen.
+  Direct Linux boot initially shows serial output. On the guest screen,
+  open the keyboard menu and choose **Ctrl + Alt + Del** to send the
   key combination to the guest. The display preserves the guest aspect
   ratio and filters small text when shrinking the guest image to the
   physical display size. PS/2 mouse input is relative. The guest may
   apply its own pointer acceleration.
-* **Stop** requests worker shutdown over its input pipe and waits for exit.
-  This can interrupt guest writes. Shut down the guest through its own
-  operating system whenever possible.
+* Shut down the guest through its own operating system whenever possible.
+  The power icon and the close button both ask you to confirm **Turn off
+  virtual machine** while a guest is running. This stops the worker and
+  can interrupt disk writes. Escape dismisses the menu.
 
 ## Reproducing the checks
 
@@ -204,6 +214,8 @@ with `nasm -f bin tests/graphics/avm_input.asm -o key.img`. Include
 `python3 tests/graphics/avm.py --input`. The test confirms the A key,
 Tab and Shift+Tab followed by Space, left button press and release,
 and the total PS/2 movement after a motion longer than a single packet
-can encode. With `--media`, the test also creates a fourth profile, pages
+can encode. It switches to serial output and back, verifies that opening
+the keyboard menu sends no key sequence and checks all eight PS/2 bytes
+of Ctrl+Alt+Del after selection. With `--media`, the test also creates a fourth profile, pages
 through the library, removes the temporary profile and presses Enter
 again to check that the hidden confirmation cannot run twice.

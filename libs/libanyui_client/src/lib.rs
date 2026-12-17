@@ -7,6 +7,11 @@
 
 extern crate alloc;
 
+#[allow(dead_code)]
+#[path = "../../libcompositor/src/title_actions.rs"]
+mod title_actions;
+pub use title_actions::TitleAction;
+
 // Keep native layouts, input conversion and device-pixel canvases on the
 // same rounding rules as the renderer, including at fractional scales.
 #[path = "../../libanyui/src/dpi.rs"]

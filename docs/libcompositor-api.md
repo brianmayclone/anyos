@@ -109,7 +109,26 @@ Poll for window-specific events. Returns 1 if an event was written to buf (5 u32
 
 ### `set_title(channel_id, window_id, title_ptr, title_len)`
 
-Set the window title bar text (max 12 ASCII characters — longer titles are truncated).
+Set the window title bar text. Titles of up to 12 bytes use a single
+command. The library sends longer UTF-8 titles in chunks, up to 256 bytes.
+
+### Native title bar commands
+
+AnyUI exposes [title bar actions](libanyui/anyui-api.md#title-bar-actions).
+The [shared definition](../libs/libcompositor/src/title_actions.rs) contains
+the record layout, maximum command count and generation checks.
+
+| Message | Words after the opcode |
+|---|---|
+| `CMD_SET_TITLE_ACTIONS` (0x1039) | window ID, owner TID, shared memory ID, generation |
+| `EVT_TITLE_ACTION` (0x3012) | window ID, action ID, generation, reserved |
+
+AnyUI owns one reusable page per window that uses actions. It publishes the
+generation after the records. The compositor checks the window owner, maps
+the transfer, takes a bounded snapshot and unmaps it before rendering.
+A replacement invalidates an outstanding press. AnyUI checks the generation
+again before invoking a queued callback. The compositor caches the icon
+coverage for the current scale and repaints the title strip on hover.
 
 ### `screen_size(out_w, out_h)`
 
@@ -315,7 +334,7 @@ High-level wrapper for windowed applications:
 - `present(win)` — Submit full frame
 - `present_rect(win, x, y, w, h)` — Submit dirty rectangle only (optimization)
 - `poll_event(win) -> Option<Event>`
-- `set_title(win, title)` — Max 12 ASCII characters
+- `set_title(win, title)` — Up to 256 UTF-8 bytes
 - `destroy_window(win)`
 - `resize_window(win, new_w, new_h) -> bool` — Resize window and reallocate SHM
 - `move_window(win, x, y)` — Move window to screen position

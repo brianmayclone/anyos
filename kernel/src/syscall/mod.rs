@@ -334,6 +334,7 @@ pub(crate) fn dispatch_inner(
         // Shared memory
         SYS_SHM_CREATE => handlers::sys_shm_create(arg1 as u32),
         SYS_SHM_SIZE => handlers::sys_shm_size(arg1 as u32),
+        SYS_SHM_MAP_TRANSFER => handlers::sys_shm_map_transfer(arg1 as u32, arg2 as u32, arg3 as u32),
         SYS_SHM_MAP => handlers::sys_shm_map(arg1 as u32),
         SYS_SHM_UNMAP => handlers::sys_shm_unmap(arg1 as u32),
         SYS_SHM_DESTROY => handlers::sys_shm_destroy(arg1 as u32),

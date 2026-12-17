@@ -90,23 +90,13 @@ pub struct Download {
 impl Download {
     pub fn new(win: &ui::Window) -> Self {
         let p = panel(win);
-        label(
-            &p,
-            20,
-            13,
-            650,
-            t("Download installation media"),
-            18,
-            colors().text,
-        );
-        line(&p, 0, 55, W);
-        let art = image(&p, 20, 78);
-        let title = label(&p, L, 68, 475, "", 16, colors().text);
-        let space = label(&p, L, 99, 475, "", 13, colors().text_secondary);
-        label(&p, L, 134, 475, t("Save in"), 14, colors().text);
-        let folder = field(&p, L, 161, 375, "/Volumes/disk1", 225);
+        let art = image(&p, 20, 30);
+        let title = label(&p, L, 20, 475, "", 16, colors().text);
+        let space = label(&p, L, 51, 475, "", 13, colors().text_secondary);
+        label(&p, L, 86, 475, t("Save in"), 14, colors().text);
+        let folder = field(&p, L, 113, 375, "/Volumes/disk1", 225);
         folder.on_text_changed(|_| app().check_destination());
-        let choose = plain(&p, R - 94, 161, 94, t("Browse…"), || {
+        let choose = plain(&p, R - 94, 113, 94, t("Browse…"), || {
             if let Some(path) = ui::FileDialog::open_folder() {
                 if path.len() > 225 {
                     return app().error("This path is too long.");
@@ -115,17 +105,17 @@ impl Download {
                 app().check_destination();
             }
         });
-        label(&p, L, 204, 475, t("File name"), 14, colors().text);
-        let name = field(&p, L, 231, 475, "", 230);
+        label(&p, L, 156, 475, t("File name"), 14, colors().text);
+        let name = field(&p, L, 183, 475, "", 230);
         name.on_text_changed(|_| app().check_destination());
         let bar = ui::ProgressBar::new(0);
-        attach(&p, &bar, L, 285, 475, 8);
-        let status = label(&p, L, 308, 475, "", 13, colors().text_secondary);
-        line(&p, 0, 389, W);
-        let cancel = plain(&p, 422, 402, 106, t("Back"), || {
+        attach(&p, &bar, L, 237, 475, 8);
+        let status = label(&p, L, 260, 475, "", 13, colors().text_secondary);
+        line(&p, 0, 341, W);
+        let cancel = plain(&p, 422, 354, 106, t("Back"), || {
             app().cancel_download(false)
         });
-        let start = btn(&p, 536, 402, 140, t("Download"), true, || {
+        let start = btn(&p, 536, 354, 140, t("Download"), true, || {
             app().start_download()
         });
         Self {

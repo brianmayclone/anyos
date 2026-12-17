@@ -123,6 +123,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         // per-process size limits enforced in the SHM subsystem)
         | syscall::SYS_SHM_CREATE
         | syscall::SYS_SHM_MAP
+        | syscall::SYS_SHM_MAP_TRANSFER
         | syscall::SYS_SHM_UNMAP
         | syscall::SYS_SHM_DESTROY
         // Crash info — always allowed

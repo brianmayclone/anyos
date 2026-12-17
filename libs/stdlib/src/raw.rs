@@ -148,6 +148,7 @@ pub(crate) const SYS_GPU_HAS_HW_CURSOR: u32 = 138;
 // Shared memory
 pub(crate) const SYS_SHM_CREATE: u32 = 140;
 pub(crate) const SYS_SHM_SIZE: u32 = 237;
+pub(crate) const SYS_SHM_MAP_TRANSFER: u32 = 238;
 pub(crate) const SYS_SHM_MAP: u32 = 141;
 pub(crate) const SYS_SHM_UNMAP: u32 = 142;
 pub(crate) const SYS_SHM_DESTROY: u32 = 143;

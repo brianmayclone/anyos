@@ -59,6 +59,20 @@ impl Window {
         (lib().set_title)(self.container.ctrl.id, title.as_ptr(), title.len() as u32);
     }
 
+    /// Replace the native right-hand title bar commands, left to right.
+    /// Up to eight distinct nonzero command IDs. An empty slice clears the bar.
+    pub fn set_title_actions(&self, actions: &[crate::TitleAction]) -> bool {
+        crate::title_actions::valid(actions) && lib().set_title_actions.is_some_and(|set| {
+            set(self.container.ctrl.id, actions.as_ptr(), actions.len() as u32) != 0
+        })
+    }
+
+    /// Called on release over the same enabled command. Receives its stable ID.
+    pub fn on_title_action(&self, mut f: impl FnMut(u32) + 'static) {
+        let (thunk, ud) = events::register(move |_, action| f(action));
+        (lib().on_event_fn)(self.container.ctrl.id, crate::EVENT_TITLE_ACTION, thunk, ud);
+    }
+
     pub fn destroy(&self) {
         (lib().destroy_window)(self.container.ctrl.id);
     }

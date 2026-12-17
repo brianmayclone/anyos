@@ -113,6 +113,7 @@ pub const EVENT_DRAG_END: u32 = 25;
 pub const EVENT_CLOSE_REQUEST: u32 = 26;
 pub const EVENT_MOUSE_DELTA: u32 = 27;
 pub const EVENT_THEME_CHANGED: u32 = 28;
+const EVENT_TITLE_ACTION: u32 = 29;
 
 /// Callback type: extern "C" fn(control_id: u32, event_type: u32, userdata: u64)
 pub type Callback = extern "C" fn(u32, u32, u64);
@@ -372,6 +373,7 @@ struct AnyuiLib {
     pub(crate) set_scale_factor: extern "C" fn(u32),
     pub(crate) get_scale_factor: extern "C" fn() -> u32,
     // Window title
+    set_title_actions: Option<extern "C" fn(u32, *const TitleAction, u32) -> u32>,
     set_title: extern "C" fn(u32, *const u8, u32),
     // Key event info
     get_key_info: extern "C" fn(*mut u32, *mut u32, *mut u32),
@@ -720,6 +722,7 @@ pub fn init() -> bool {
             set_scale_factor: resolve(&handle, "anyui_set_scale_factor"),
             get_scale_factor: resolve(&handle, "anyui_get_scale_factor"),
             // Window title
+            set_title_actions: resolve_optional(&handle, "anyui_set_title_actions"),
             set_title: resolve(&handle, "anyui_set_title"),
             // Key event info
             get_key_info: resolve(&handle, "anyui_get_key_info"),
