@@ -1565,9 +1565,6 @@ pub(super) fn serve(
                         }
                         clients.remove(0);
                         if clients.is_empty() {
-                            if let Some(server) = mesa.as_mut() {
-                                server.display_closed();
-                            }
                             next = 1;
                             break;
                         }

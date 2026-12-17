@@ -172,3 +172,42 @@ fn inline_upload_checks_sizes_and_propagates_submission_errors() {
     }
     assert!(upload_region(2, 0, [0; 3], [1, 1], 4, 4, &[0; 4], |_| false).is_err());
 }
+
+#[test]
+fn simultaneous_streams_get_distinct_scoped_gl_contexts() {
+    let (mut a, mut b) = (Default::default(), Default::default());
+    let mut first = [65565, 1, 65564, 1, 65538, 7];
+    let mut second = first;
+    scope_contexts(&mut first, 1, &mut a).unwrap();
+    scope_contexts(&mut second, 2, &mut b).unwrap();
+    assert_ne!(first[1], second[1]);
+    assert_eq!(first[3], first[1]);
+    assert_eq!(second[3], second[1]);
+    assert_eq!(first[5], 7);
+    assert!(scope_contexts(&mut [65564, first[1]], 2, &mut b).is_err());
+    scope_contexts(&mut [65566, 1], 1, &mut a).unwrap();
+    assert!(scope_contexts(&mut [65564, 1], 1, &mut a).is_err());
+    scope_contexts(&mut [65564, 1], 2, &mut b).unwrap();
+}
+
+#[test]
+fn invalid_vtest_context_batches_leave_the_live_set_intact() {
+    let mut ids = Default::default();
+    for mut malformed in [
+        vec![65565],
+        vec![65565, 0],
+        vec![65565, 1 << 24],
+        vec![65565, 1, 65565, 1],
+        vec![65565, 1, 65564, 2],
+        vec![65565, 1, 65538, 3],
+        vec![65565, 1, 65564, 1, 65566, 1, 65538, 3],
+    ] {
+        assert!(scope_contexts(&mut malformed, 1, &mut ids).is_err());
+        assert!(ids.is_empty());
+    }
+    for i in 1..=64 {
+        scope_contexts(&mut [65565, i], 1, &mut ids).unwrap();
+    }
+    assert!(scope_contexts(&mut [65565, 65], 1, &mut ids).is_err());
+    assert_eq!(ids.len(), 64);
+}

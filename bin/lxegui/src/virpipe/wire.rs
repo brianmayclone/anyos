@@ -188,3 +188,52 @@ pub fn upload_region(
     }
     Ok(())
 }
+
+/// Mesa selects its subcontext at the start of each command buffer. IDs
+/// restart at 1 per process. Reserve a byte for the nonzero stream slot.
+/// Keep changes local until every packet in the batch has been validated.
+pub fn scope_contexts(
+    mut words: &mut [u32],
+    slot: u8,
+    live: &mut alloc::collections::BTreeSet<u32>,
+) -> Result<()> {
+    let mut changes = None;
+    let mut selected = None;
+    while let Some(&header) = words.first() {
+        let count = (header >> 16) as usize;
+        if count >= words.len() {
+            return Err("short VirGL packet");
+        }
+        let (packet, rest) = words.split_at_mut(count + 1);
+        let op = header & 255;
+        if matches!(op, 28..=30) {
+            if slot == 0 || count != 1 || packet[1] == 0 || packet[1] >= 1 << 24 {
+                return Err("invalid VirGL subcontext");
+            }
+            let id = (slot as u32) << 24 | packet[1];
+            match op {
+                28 if changes.as_ref().unwrap_or(live).contains(&id) => selected = Some(id),
+                29 => {
+                    let ids = changes.get_or_insert_with(|| live.clone());
+                    if ids.len() >= 64 || !ids.insert(id) {
+                        return Err("invalid VirGL subcontext creation");
+                    }
+                }
+                30 if changes.get_or_insert_with(|| live.clone()).remove(&id) => {
+                    if selected == Some(id) {
+                        selected = None;
+                    }
+                }
+                _ => return Err("unknown VirGL subcontext"),
+            }
+            packet[1] = id;
+        } else if selected.is_none() {
+            return Err("missing VirGL subcontext selection");
+        }
+        words = rest;
+    }
+    if let Some(ids) = changes {
+        *live = ids;
+    }
+    Ok(())
+}
