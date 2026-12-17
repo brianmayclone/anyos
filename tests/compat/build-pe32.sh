@@ -192,7 +192,23 @@ printf 'LIBRARY Normaliz.dll\nEXPORTS\n IdnToAscii@20\n IdnToUnicode@20\n' > "$w
 llvm-dlltool -m i386 -k -d "$work/idn.def" -l "$work/idn.lib"
 printf 'LIBRARY Secur32.dll\nEXPORTS\n GetUserNameExW@12\n' > "$work/names.def"
 llvm-dlltool -m i386 -k -d "$work/names.def" -l "$work/names.lib"
-printf 'LIBRARY WinHTTP.dll\nEXPORTS\n WinHttpGetIEProxyConfigForCurrentUser@4\n' > "$work/http.def"
+cat > "$work/http.def" <<'DEF'
+LIBRARY WinHTTP.dll
+EXPORTS
+ WinHttpGetIEProxyConfigForCurrentUser@4
+ WinHttpOpen@20
+ WinHttpConnect@16
+ WinHttpOpenRequest@28
+ WinHttpSetTimeouts@20
+ WinHttpQueryOption@16
+ WinHttpAddRequestHeaders@16
+ WinHttpSendRequest@28
+ WinHttpReceiveResponse@8
+ WinHttpQueryHeaders@24
+ WinHttpQueryDataAvailable@8
+ WinHttpReadData@16
+ WinHttpCloseHandle@4
+DEF
 llvm-dlltool -m i386 -k -d "$work/http.def" -l "$work/http.lib"
 cat > "$work/ucrtbase.def" <<'DEF'
 LIBRARY ucrtbase.dll

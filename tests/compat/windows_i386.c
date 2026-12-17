@@ -478,6 +478,60 @@ static int text_equal(const uint16_t *a, const uint16_t *b) {
     }
     return *a == *b;
 }
+API u32 WinHttpOpen(const uint16_t *, u32, const uint16_t *, const uint16_t *, u32);
+API u32 WinHttpConnect(u32, const uint16_t *, uint16_t, u32);
+API u32 WinHttpOpenRequest(u32, const uint16_t *, const uint16_t *, const uint16_t *, const uint16_t *,
+                           const uint16_t **, u32);
+API int WinHttpSetTimeouts(u32, int, int, int, int);
+API int WinHttpQueryOption(u32, u32, void *, u32 *);
+API int WinHttpAddRequestHeaders(u32, const uint16_t *, u32, u32);
+API int WinHttpSendRequest(u32, const uint16_t *, u32, const void *, u32, u32, u32);
+API int WinHttpReceiveResponse(u32, void *);
+API int WinHttpQueryHeaders(u32, u32, const uint16_t *, void *, u32 *, u32 *);
+API int WinHttpQueryDataAvailable(u32, u32 *);
+API int WinHttpReadData(u32, void *, u32, u32 *);
+API int WinHttpCloseHandle(u32);
+static int http_test(void) {
+    u32 session = WinHttpOpen(L"WXE probe", 1, 0, 0, 0);
+    if (!session || !WinHttpSetTimeouts(session, 1000, 3000, 5000, 8000))
+        return 71;
+    u32 connection = WinHttpConnect(session, L"127.0.0.1", 80, 0);
+    u32 request = WinHttpOpenRequest(connection, 0, L"/wxe-probe-absent.html", 0, 0, 0, 0);
+    u32 n = 4, value;
+    if (!request || !WinHttpQueryOption(request, 6, &value, &n) || value != 8000 ||
+        WinHttpReceiveResponse(request, 0) || GetLastError() != 12019 ||
+        !WinHttpAddRequestHeaders(request, L"X-Wxe-Probe: 1", ~0u, 0x20000000))
+        return 72;
+    if (!WinHttpSendRequest(request, 0, 0, 0, 0, 0, 0))
+        return 73;
+    if (!WinHttpReceiveResponse(request, 0))
+        return GetLastError();
+    if (!WinHttpQueryHeaders(request, 0x20000013, 0, &value, &n, 0) || value != 404)
+        return 74;
+    if (!WinHttpQueryHeaders(request, 0x20000005, 0, &value, &n, 0) || !value || value > 4096)
+        return 75;
+    n = 0;
+    uint16_t type[128];
+    if (WinHttpQueryHeaders(request, 1, 0, 0, &n, 0) || GetLastError() != 122 || n < 10 || n > sizeof(type) ||
+        !WinHttpQueryHeaders(request, 65535, L"content-TYPE", type, &n, 0) || type[0] != 't')
+        return 76;
+    u32 total = 0;
+    for (;;) {
+        char data[17];
+        if (!WinHttpQueryDataAvailable(request, &n))
+            return 77;
+        if (!n)
+            break;
+        if (!WinHttpReadData(request, data, sizeof data, &n) || !n || (!total && data[0] != '<') ||
+            total + n > value)
+            return 78;
+        total += n;
+    }
+    if (total != value || !WinHttpCloseHandle(request) || WinHttpCloseHandle(request) ||
+        !WinHttpCloseHandle(connection) || !WinHttpCloseHandle(session))
+        return 79;
+    return 0;
+}
 static int name_test(void) {
     uint16_t a[520], b[520];
     u32 n = 520, h, proxy[4];
@@ -796,6 +850,8 @@ int mainCRTStartup(void) {
             return 42;
         if (av[1][0] == 'v')
             return registry_reply() ? 67 : 68;
+        if (av[1][0] == 'h')
+            return http_test();
         if (av[1][0] == 't')
             return template_test();
         if (av[1][0] == 'd')
