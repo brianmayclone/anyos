@@ -266,6 +266,12 @@ mod tests {
                 "AuDaCiTy",
                 "audacity-data",
                 "Google-Chrome",
+                "Firefox",
+                "firefox-esr:amd64",
+                "org.mozilla.firefox.desktop",
+                "Thunderbird",
+                "thunderbird.desktop",
+                "org.mozilla.Thunderbird",
                 "chrome",
                 "Geekbench7",
                 "Mosaic Studio",
@@ -289,6 +295,8 @@ mod tests {
                 "gimp",
                 "audacity",
                 "libreoffice-writer",
+                "thunderbird",
+                "firefox-esr",
                 "blender"
             ]
             .contains(&entry.id.as_str())));

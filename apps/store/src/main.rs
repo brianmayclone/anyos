@@ -38,8 +38,8 @@ const PICKS: &[&str] = &[
     "Surf",
     "Minesweeper",
     "Minecraft Launcher",
-    "Blender",
-    "feh",
+    "Firefox ESR",
+    "Thunderbird",
     "Paint",
 ];
 

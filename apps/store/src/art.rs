@@ -132,6 +132,7 @@ impl Artwork {
         let (name, color) = match pkg.linux.as_ref().map(|e| e.id.as_str()) {
             Some("blender") => ("brand-blender", 0xffff9623),
             Some("google-chrome-stable") => ("brand-chrome", 0xff43acff),
+            Some("firefox-esr") => ("brand-firefox", 0xffff7139),
             Some("minecraft-launcher") => ("brand-minecraft", 0xff70bc50),
             Some("chatgpt") => ("brand-openai", ui::theme::colors().text),
             Some("claude-desktop") => ("asterisk", 0xffd97953),

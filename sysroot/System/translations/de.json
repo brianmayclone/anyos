@@ -1041,6 +1041,8 @@
   "LXE downloads the official Linux package and verifies it before installation.": "LXE lädt das offizielle Linux-Paket und prüft es vor der Installation.",
   "OpenAI desktop app. Installation tested. No window observed in the startup test.": "Desktop-App von OpenAI. Installation getestet. Beim Starttest erschien kein Fenster.",
   "Anthropic desktop app. Installation tested. Exits before opening a window.": "Desktop-App von Anthropic. Installation getestet. Die App beendet sich, bevor ein Fenster erscheint.",
+  "Local pages and keyboard input tested. Firefox reports reduced protection.": "Lokale Seiten und Tastatureingaben getestet. Firefox meldet eingeschränkten Schutz.",
+  "Account setup opens. Sending and receiving mail are untested.": "Die Kontoeinrichtung öffnet sich. Senden und Empfangen von E-Mails sind ungetestet.",
   "Choose the original amd64 .deb. Tested on local pages.": "Originalpaket im .deb-Format für amd64. Mit lokalen Seiten getestet.",
   "Vulkan device information and rotating cube demo.": "Vulkan-Geräteinformationen und Demo mit rotierendem Würfel.",
   "CLI benchmark. CPU tested. GPU support varies.": "Benchmark fürs Terminal. CPU-Test geprüft. GPU-Unterstützung je nach Gerät.",
