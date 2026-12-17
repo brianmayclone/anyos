@@ -235,7 +235,30 @@ pub(crate) fn load_and_run_with_args_x86_64(
         scheduler::set_thread_abi(tid, AbiPersonality::WindowsX86_64);
         scheduler::set_thread_windows_gs_base(tid, WXE_TEB_BASE);
     }
-    crate::task::scheduler::set_thread_cwd(tid, "/System/var/wxe/drive_c");
+    // A native WXE launch may come from outside the DOS namespace.
+    // In that case use the executable directory on C: when available.
+    // A Windows child inherits the caller's directory even when loading
+    // its image from a different folder.
+    let mut cwd_bytes = [0u8; 512];
+    let length = scheduler::current_thread_cwd(&mut cwd_bytes);
+    let inherited_cwd = core::str::from_utf8(&cwd_bytes[..length]).unwrap_or("");
+    let on_c_drive = |dir: &str| {
+        dir.strip_prefix(WXE_DRIVE_C_ROOT)
+            .map_or(false, |rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let windows_parent = matches!(
+        scheduler::current_thread_abi(),
+        AbiPersonality::WindowsX86_64 | AbiPersonality::WindowsI386
+    );
+    let cwd = if !inherited_cwd.is_empty() && (windows_parent || on_c_drive(inherited_cwd)) {
+        inherited_cwd
+    } else {
+        path.rsplit_once('/')
+            .map(|(dir, _)| dir)
+            .filter(|dir| dir.len() < 512 && on_c_drive(dir))
+            .unwrap_or(WXE_DRIVE_C_ROOT)
+    };
+    scheduler::set_thread_cwd(tid, cwd);
     if result.user_pages > 0 {
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);
     }
