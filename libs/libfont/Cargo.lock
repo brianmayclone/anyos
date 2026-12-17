@@ -11,9 +11,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libgpu_abi"
+version = "0.1.0"
+
+[[package]]
 name = "libheap"
 version = "0.1.0"
 
 [[package]]
 name = "libsyscall"
 version = "0.1.0"
+dependencies = [
+ "libgpu_abi",
+]
