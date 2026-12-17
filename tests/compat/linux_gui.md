@@ -100,7 +100,11 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   [the XCB presenter test](linux_x11_bulk.c). The build host needs XCB
   headers and libxcb. The guest uses Debian's libxcb from the viewers'
   dependencies. The primary connection creates a 960 × 640 window and
-  receives keyboard input. A second connection sends a synthetic
+  receives keyboard input. Two connections exchange UTF-8 text via the
+  X11 CLIPBOARD selection. The test checks the transfer, SelectionClear
+  on an ownership change, and SelectionNotify with no property after
+  destroying the new owner window. The selection is local to this X server.
+  The second connection then sends a synthetic
   ClientMessage and unmaps the window twice. The owner checks the
   payload, receiving sequence and a single UnmapNotify, remaps the
   window and checks MapNotify. The second connection then

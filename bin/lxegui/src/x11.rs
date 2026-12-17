@@ -201,7 +201,6 @@ struct Display {
     // Active grabs remain local to the application's private display.
     pointer_grab: Option<(u32, u16, bool)>,
     keyboard_grab: Option<(u32, bool)>,
-    selections: BTreeMap<u32, u32>,
     selection_events: protocol::SelectionEvents,
     gc: BTreeMap<u32, GraphicsContext>,
     pixels: Vec<u32>,
@@ -212,6 +211,22 @@ struct Display {
 }
 
 impl Display {
+    fn deliver_selection(&self, fd: u32, seq: u16, event: &protocol::SelectionEvent) -> Result<()> {
+        match *event {
+            protocol::SelectionEvent::Core(client, mut packet) if client == self.base => {
+                put16(&mut packet, 2, seq);
+                send(fd, &packet)
+            }
+            protocol::SelectionEvent::Changed { atom, owner, changed, kind } => {
+                let events = self.selection_events.notify(
+                    seq, atom, owner, sys::uptime_ms(), changed, kind,
+                );
+                send(fd, &events)
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn update_desktop(&mut self, fd: u32, desktop: Desktop) -> Result<()> {
         let old = self.desktop;
         if old == desktop {
@@ -963,13 +978,6 @@ impl Display {
                 let tree = &self.tree;
                 let valid = |win| win == ROOT || tree.surfaces.contains_key(&win);
                 self.selection_events.retire(valid);
-                let seq = SEQUENCE.load(Ordering::Relaxed);
-                for (&atom, &owner) in &self.selections {
-                    if !valid(owner) {
-                        send(fd, &self.selection_events.notify(seq, atom, 0, sys::uptime_ms(), 1))?;
-                    }
-                }
-                self.selections.retain(|_, owner| valid(*owner));
                 self.present_events.retire(&self.tree);
                 self.do_not_propagate
                     .retain(|id, _| self.tree.surfaces.contains_key(id));
@@ -1075,37 +1083,6 @@ impl Display {
                         view.window.set_title(&String::from_utf8_lossy(title));
                     }
                 }
-            }
-            22 if b.len() == 16 => {
-                let (owner, atom) = (id(b, 4), id(b, 8));
-                if owner == 0 {
-                    self.selections.remove(&atom);
-                } else if owner != ROOT && self.tree.get(owner).is_err() {
-                    return send(
-                        fd,
-                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 3, 22, owner),
-                    );
-                } else if self.selections.len() < 512 || self.selections.contains_key(&atom) {
-                    self.selections.insert(atom, owner);
-                } else {
-                    return send(
-                        fd,
-                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 11, 22, 0),
-                    );
-                }
-                let seq = SEQUENCE.load(Ordering::Relaxed);
-                send(fd, &self.selection_events.notify(seq, atom, owner, sys::uptime_ms(), 0))?;
-            }
-            23 if b.len() == 8 => {
-                let mut out = packet(1);
-                let atom = id(b, 4);
-                let owner = if self.state.settings_selection(atom) {
-                    ROOT
-                } else {
-                    self.selections.get(&atom).copied().unwrap_or(0)
-                };
-                put32(&mut out, 8, owner);
-                send(fd, &out)?;
             }
             26 | 31 if b.len() == if b[0] == 26 { 24 } else { 16 } => {
                 let target = id(b, 4);
@@ -1437,12 +1414,21 @@ impl Connection {
         }
     }
 
+    fn deliver_selection(&self, event: &protocol::SelectionEvent) {
+        if self.ready {
+            // A disappearing listener must not disconnect the requesting client.
+            // Its socket is retired by the regular server poll.
+            let _ = self.display.deliver_selection(self.socket.0, self.sequence, event);
+        }
+    }
+
     fn pump(
         &mut self,
         buf: &mut [u8],
         available: usize,
         before: &mut [Connection],
         after: &mut [Connection],
+        selections: &mut protocol::Selections,
     ) -> Result<()> {
         let fd = self.socket.0;
         let queue = &mut self.queue;
@@ -1481,7 +1467,20 @@ impl Connection {
             } else {
                 let request = &b[offset..size];
                 let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-                if request[0] == protocol::BIG_REQUESTS {
+                let mut events = Vec::new();
+                if matches!(request[0], 22..=24) {
+                    let valid = |win| {
+                        let base = win & !protocol::RESOURCE_MASK;
+                        let is_window = |d: &Display| {
+                            d.base == base && d.tree.get(win).is_ok_and(|s| s.parent != 0)
+                        };
+                        win == ROOT || is_window(&self.display)
+                            || before.iter().chain(after.iter()).any(|c| c.ready && is_window(&c.display))
+                    };
+                    events = selections.request(
+                        self.base, &self.display.state, sys::uptime_ms(), request, valid,
+                    );
+                } else if request[0] == protocol::BIG_REQUESTS {
                     if request.len() == 4 && request[1] == 0 {
                         self.big_requests = true;
                         let mut reply = protocol::reply(sequence, 0);
@@ -1545,6 +1544,18 @@ impl Connection {
                     }
                 } else {
                     self.display.request(fd, request, None, (fd, sequence))?;
+                    if request[0] == 4 {
+                        events = selections.retire(1, |_, win| {
+                            win & !protocol::RESOURCE_MASK == self.base
+                                && !self.display.tree.surfaces.contains_key(&win)
+                        });
+                    }
+                }
+                for event in events {
+                    self.display.deliver_selection(fd, sequence, &event)?;
+                    for peer in before.iter().chain(after.iter()) {
+                        peer.deliver_selection(&event);
+                    }
                 }
             }
             used += size;
@@ -1562,6 +1573,7 @@ pub(super) fn serve(
     child: &mut super::Client,
 ) -> Result<()> {
     let mut clients = alloc::vec![Connection::new(primary, 0x200000)];
+    let mut selections = protocol::Selections::default();
     let mut next = 2u32;
     let mut buf = alloc::vec![0u8; 65536];
     let mut last_frame = sys::uptime_ms();
@@ -1621,7 +1633,7 @@ pub(super) fn serve(
                 Err("no window mapped")
             } else if available > 0 {
                 pending = true;
-                client.pump(&mut buf, available as usize, before, after)
+                client.pump(&mut buf, available as usize, before, after, &mut selections)
             } else {
                 Ok(())
             };
@@ -1633,6 +1645,13 @@ pub(super) fn serve(
                 Ok(())
             });
             if let Err(message) = result {
+                for event in selections.retire(2, |owner, win| {
+                    owner == client.base || win & !protocol::RESOURCE_MASK == client.base
+                }) {
+                    for peer in before.iter().chain(after.iter()) {
+                        peer.deliver_selection(&event);
+                    }
+                }
                 if option_env!("LXE_X11_TRACE").is_some() {
                     anyos_std::println!("lxe gui: connection {} closed ({})", index, message);
                 }
@@ -1647,6 +1666,7 @@ pub(super) fn serve(
                     {
                         clients.remove(0);
                         if clients.is_empty() {
+                            selections = protocol::Selections::default();
                             clients
                                 .push(Connection::new(super::accept(&listener, child)?, 0x200000));
                             break;
@@ -1666,6 +1686,7 @@ pub(super) fn serve(
                         }
                         clients.remove(0);
                         if clients.is_empty() {
+                            selections = protocol::Selections::default();
                             next = 1;
                             break;
                         }

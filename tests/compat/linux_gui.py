@@ -183,6 +183,8 @@ def verify_bulk(guest):
         await_picture(guest, f"bulk-{frame}", color, bulk=True)
         guest.key("spc")
     log = guest.wait(guest.done, 30)
+    check(b"LXE_X11_SELECTIONS_OK" in log, "X11 clipboard transfer or ownership failed")
+    check(b"LXE_X11_EVENTS_OK" in log, "X11 event routing failed")
     check(b"LXE_X11_BULK_OK" in log and b"TCP: send timeout" not in log,
           "X11 loopback presenter did not finish")
     print("PASS two X11 connections, 3 x 2,457,600 bytes, red -> blue -> red")

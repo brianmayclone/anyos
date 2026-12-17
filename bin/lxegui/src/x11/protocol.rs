@@ -73,6 +73,129 @@ pub(super) fn request_frame(bytes: &mut [u8], big: bool) -> Result<Option<(usize
     Ok(Some((n, 4)))
 }
 
+/// One table per private X server. The owner is the client that issued
+/// SetSelectionOwner, which need not have created the named window.
+#[derive(Default)]
+pub(super) struct Selections(BTreeMap<u32, Selection>);
+
+#[derive(Clone, Copy)]
+struct Selection {
+    client: u32,
+    window: u32,
+    changed: u32,
+}
+
+pub(super) enum SelectionEvent {
+    // The sequence field is filled at delivery, on the receiving connection.
+    Core(u32, [u8; 32]),
+    Changed { atom: u32, owner: u32, changed: u32, kind: u8 },
+}
+
+impl Selections {
+    pub fn request(
+        &mut self,
+        client: u32,
+        state: &State,
+        now: u32,
+        b: &[u8],
+        valid_window: impl Fn(u32) -> bool,
+    ) -> Vec<SelectionEvent> {
+        use SelectionEvent::{Changed, Core};
+        let fail = |code, value| vec![Core(client, error(0, code, b[0], value))];
+        let len = match b[0] {
+            22 => 16,
+            23 => 8,
+            24 => 24,
+            _ => return fail(1, 0),
+        };
+        if b.len() != len {
+            return fail(16, 0);
+        }
+        let win = id(b, 4);
+        if b[0] != 23 && !(b[0] == 22 && win == 0) && !valid_window(win) {
+            return fail(3, win);
+        }
+        let atom = if b[0] == 23 { win } else { id(b, 8) };
+        let valid_atom = |a| a != 0 && (a as usize) < PREDEFINED.len() + state.atoms.borrow().len();
+        if !valid_atom(atom) {
+            return fail(5, atom);
+        }
+        let previous = self.0.get(&atom).copied();
+        let owner = previous.filter(|s| s.window != 0);
+        let mut event = [0; 32];
+        match b[0] {
+            22 => {
+                let time = id(b, 12);
+                let changed = if time == 0 { now } else { time };
+                // X timestamps wrap every 2^32 milliseconds.
+                if (now.wrapping_sub(changed) as i32) < 0
+                    || previous.is_some_and(|s| (changed.wrapping_sub(s.changed) as i32) < 0)
+                {
+                    return Vec::new();
+                }
+                if previous.is_none() && self.0.len() >= 512 {
+                    return fail(11, 0);
+                }
+                self.0.insert(atom, Selection { client, window: win, changed });
+                let mut out = Vec::new();
+                if let Some(old) = owner.filter(|s| s.client != client || win == 0) {
+                    event[0] = 29; // SelectionClear
+                    put32(&mut event, 4, changed);
+                    put32(&mut event, 8, old.window);
+                    put32(&mut event, 12, atom);
+                    out.push(Core(old.client, event));
+                }
+                out.push(Changed { atom, owner: win, changed, kind: 0 });
+                out
+            }
+            23 => {
+                event[0] = 1;
+                let window = if state.settings_selection(atom) {
+                    ROOT
+                } else {
+                    owner.map_or(0, |s| s.window)
+                };
+                put32(&mut event, 8, window);
+                vec![Core(client, event)]
+            }
+            _ => {
+                let (target, property) = (id(b, 12), id(b, 16));
+                if !valid_atom(target) {
+                    return fail(5, target);
+                }
+                if property != 0 && !valid_atom(property) {
+                    return fail(5, property);
+                }
+                // ConvertSelection passes the timestamp through unchanged.
+                // The client supplies the data via ChangeProperty + SendEvent.
+                put32(&mut event, 4, id(b, 20));
+                if let Some(s) = owner {
+                    event[0] = 30; // SelectionRequest
+                    put32(&mut event, 8, s.window);
+                    event[12..28].copy_from_slice(&b[4..20]);
+                    vec![Core(s.client, event)]
+                } else {
+                    event[0] = 31; // SelectionNotify with property None
+                    event[8..20].copy_from_slice(&b[4..16]);
+                    vec![Core(client, event)]
+                }
+            }
+        }
+    }
+
+    /// Losing a window or client clears ownership but not the timestamp.
+    pub fn retire(&mut self, kind: u8, gone: impl Fn(u32, u32) -> bool) -> Vec<SelectionEvent> {
+        let mut out = Vec::new();
+        for (&atom, s) in &mut self.0 {
+            if s.window != 0 && gone(s.client, s.window) {
+                s.window = 0;
+                out.push(SelectionEvent::Changed { atom, owner: 0, changed: s.changed, kind });
+            }
+        }
+        out
+    }
+}
+
 /// GTK monitors selections as soon as the server advertises XFixes.
 #[derive(Default)]
 pub(super) struct SelectionEvents(BTreeMap<(u32, u32), u32>);
@@ -112,7 +235,7 @@ impl SelectionEvents {
         self.0.retain(|&(window, _), _| valid(window));
     }
 
-    pub fn notify(&self, seq: u16, atom: u32, owner: u32, time: u32, kind: u8) -> Vec<u8> {
+    pub fn notify(&self, seq: u16, atom: u32, owner: u32, time: u32, changed: u32, kind: u8) -> Vec<u8> {
         let mut out = Vec::new();
         for (&(window, selection), &mask) in &self.0 {
             if selection != atom || mask & (1 << kind) == 0 {
@@ -126,7 +249,7 @@ impl SelectionEvents {
             put32(&mut event, 8, owner);
             put32(&mut event, 12, atom);
             put32(&mut event, 16, time);
-            put32(&mut event, 20, time);
+            put32(&mut event, 20, changed);
             out.extend_from_slice(&event);
         }
         out

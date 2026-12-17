@@ -555,6 +555,70 @@ const VISUAL: u32 = 3;
 mod glx;
 
 #[test]
+fn selection_owner_is_the_claiming_client_and_stale_changes_are_ignored() {
+    use protocol::SelectionEvent::{Changed, Core};
+    let mut selections = protocol::Selections::default();
+    let state = State::default();
+    let mut set = req(22, 0, 16);
+    put32(&mut set, 4, 0x400001);
+    put32(&mut set, 8, 1); // PRIMARY
+    let now = u32::MAX - 10;
+    let valid = |win| win == 0x400001 || win == 0x400002;
+    assert!(matches!(
+        selections.request(7, &state, now, &set, valid).as_slice(),
+        [Changed { owner: 0x400001, changed, .. }] if *changed == now
+    ));
+    for when in [now - 1, 21] {
+        put32(&mut set, 12, when);
+        assert!(selections.request(8, &state, 20, &set, valid).is_empty());
+    }
+    let mut convert = req(24, 0, 24);
+    put32(&mut convert, 4, 0x400002);
+    put32(&mut convert, 8, 1);
+    put32(&mut convert, 12, 31); // STRING, property None
+    put32(&mut convert, 20, 13);
+    let request = selections.request(8, &state, 20, &convert, valid);
+    let [Core(7, packet)] = request.as_slice() else { panic!() };
+    assert_eq!(packet[0], 30);
+    assert_eq!(id(packet, 4), 13);
+    assert_eq!(id(packet, 8), 0x400001);
+    assert_eq!(&packet[12..28], &convert[4..20]);
+    put32(&mut set, 12, 10);
+    let events = selections.request(8, &state, 20, &set, valid);
+    assert!(matches!(events.as_slice(), [Core(7, e), Changed { changed: 10, .. }]
+                     if e[0] == 29 && id(e, 8) == 0x400001));
+    let removed = selections.retire(2, |client, _| client == 8);
+    assert!(matches!(removed.as_slice(), [Changed { owner: 0, changed: 10, kind: 2, .. }]));
+    put32(&mut set, 12, 9);
+    assert!(selections.request(7, &state, 20, &set, valid).is_empty());
+    let no_owner = selections.request(7, &state, 20, &convert, valid);
+    assert!(matches!(no_owner.as_slice(), [Core(7, e)]
+                     if e[0] == 31 && id(e, 20) == 0 && id(e, 4) == 13));
+}
+
+#[test]
+fn bad_selection_requests_return_errors_to_the_requester() {
+    use protocol::SelectionEvent::Core;
+    let state = State::default();
+    let mut selections = protocol::Selections::default();
+    let mut convert = req(24, 0, 24);
+    let mut invalid = |b: &[u8], code: u8, value: u32| {
+        let out = selections.request(4, &state, 55, b, |win| win == 5);
+        assert!(matches!(out.as_slice(), [Core(4, e)]
+                         if *e == protocol::error(0, code, b[0], value)));
+    };
+    invalid(&convert[..8], 16, 0);
+    invalid(&convert, 3, 0);
+    put32(&mut convert, 4, 5);
+    invalid(&convert, 5, 0);
+    put32(&mut convert, 8, 1);
+    invalid(&convert, 5, 0);
+    put32(&mut convert, 12, 31);
+    put32(&mut convert, 16, u32::MAX);
+    invalid(&convert, 5, u32::MAX);
+}
+
+#[test]
 fn xfixes_selection_subscription_and_owner_changes() {
     let mut events = protocol::SelectionEvents::default();
     let mut request = req(protocol::XFIXES, 2, 16);
@@ -563,16 +627,16 @@ fn xfixes_selection_subscription_and_owner_changes() {
     put32(&mut request, 12, 3);
     assert_eq!(events.select(2, &request, false)[1], 3);
     assert!(events.select(3, &request, true).is_empty());
-    assert!(events.notify(4, 23, 1, 100, 0).is_empty());
-    let packet = events.notify(5, 22, 18, 110, 0);
+    assert!(events.notify(4, 23, 1, 100, 110, 0).is_empty());
+    let packet = events.notify(5, 22, 18, 110, 110, 0);
     assert_eq!(&packet[..4], &[92, 0, 5, 0]);
     assert_eq!((id(&packet, 4), id(&packet, 8), id(&packet, 12)), (17, 18, 22));
     assert_eq!((id(&packet, 16), id(&packet, 20)), (110, 110));
-    assert_eq!(events.notify(6, 22, 0, 120, 1)[1], 1);
-    assert!(events.notify(7, 22, 0, 130, 2).is_empty());
+    assert_eq!(events.notify(6, 22, 0, 120, 110, 1)[1], 1);
+    assert!(events.notify(7, 22, 0, 130, 110, 2).is_empty());
     put32(&mut request, 12, 0);
     assert!(events.select(8, &request, true).is_empty());
-    assert!(events.notify(9, 22, 0, 140, 0).is_empty());
+    assert!(events.notify(9, 22, 0, 140, 110, 0).is_empty());
 }
 
 #[test]
