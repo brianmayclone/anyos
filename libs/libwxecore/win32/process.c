@@ -146,7 +146,10 @@ u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
         Sleep(1);
     }
 }
+extern int close_token(u32 handle);
 int WIN(CloseHandle, 4) CloseHandle(u32 h) {
+    if ((h >> 24) == 0x5a)
+        return close_token(h);
     if (h < HANDLES) {
         if (wxe_call(3, h, 0, 0, 0) == 0)
             return 1;

@@ -4,7 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef uint16_t Unit;
+#ifdef _M_IX86
+#define IMPORT __stdcall
+#define API __stdcall
+#else
 #define IMPORT __declspec(dllimport)
+#define API
+#endif
 IMPORT uintptr_t GetProcessHeap(void);
 IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
 IMPORT int HeapFree(uintptr_t, unsigned, void *);
@@ -204,7 +210,7 @@ static int copy(const Unit *s, Unit *out, unsigned *size) {
     return 1;
 }
 
-unsigned MsiEnumProductsW(unsigned n, Unit *product) {
+unsigned API MsiEnumProductsW(unsigned n, Unit *product) {
     if (!product)
         return INVALID;
     struct Index index;
@@ -227,7 +233,7 @@ unsigned MsiEnumProductsW(unsigned n, Unit *product) {
     return status;
 }
 
-unsigned MsiEnumComponentQualifiersW(const Unit *group, unsigned n, Unit *qualifier, unsigned *size,
+unsigned API MsiEnumComponentQualifiersW(const Unit *group, unsigned n, Unit *qualifier, unsigned *size,
                                      Unit *data, unsigned *data_size) {
     if (!guid(group) || !size || (data && !data_size))
         return INVALID;
@@ -253,7 +259,7 @@ unsigned MsiEnumComponentQualifiersW(const Unit *group, unsigned n, Unit *qualif
     return status;
 }
 
-int MsiGetComponentPathW(const Unit *product, const Unit *component, Unit *out, unsigned *size) {
+int API MsiGetComponentPathW(const Unit *product, const Unit *component, Unit *out, unsigned *size) {
     if (!guid(product) || !guid(component) || (out && !size))
         return STATE_INVALID;
     struct Index index;
@@ -273,7 +279,7 @@ int MsiGetComponentPathW(const Unit *product, const Unit *component, Unit *out, 
     return state;
 }
 
-unsigned MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qualifier, int mode,
+unsigned API MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qualifier, int mode,
                                          const Unit *product, unsigned reserved1,
                                          unsigned reserved2, Unit *out, unsigned *size) {
     if (!guid(group) || !qualifier || (product && !guid(product)) || reserved1 || reserved2 ||

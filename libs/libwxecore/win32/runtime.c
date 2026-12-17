@@ -486,13 +486,26 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         if (app == image())
             return app;
     }
+    if (i > 0 && i < sizeof(name) - 4) {
+        unsigned suffix = 0;
+        for (unsigned j = 0; j < i; j++)
+            if (name[j] == '.')
+                suffix = 1;
+        if (!suffix) {
+            name[i++] = '.';
+            name[i++] = 'd';
+            name[i++] = 'l';
+            name[i++] = 'l';
+            name[i] = 0;
+        }
+    }
     // The core API set is provided by the single in-process PE32 runtime.
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
-         equals(name, "ole32.dll") || equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") ||
-         equals(name, "advapi32.dll") || equals(name, "gdi32.dll") || equals(name, "user32.dll") ||
-         equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") ||
-         equals(name, "wxe32.dll")))
+         equals(name, "ole32.dll") || equals(name, "msi.dll") || equals(name, "cabinet.dll") ||
+         equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
+         equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
+         equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
     if ((search & 0x200) && prefer_system)
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
@@ -554,7 +567,25 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     u32 search = flags ? flags : directories;
     if (search & 0x1000)
         search |= 0xe00;
-    return lookup(s, wide, search, image_policy & 4);
+    u32 loaded = lookup(s, wide, search, image_policy & 4);
+    if (!loaded) {
+        // Only report simple module names. Never print paths or arguments.
+        char line[164] = "WXE32: unresolved module ";
+        unsigned n = sizeof("WXE32: unresolved module ") - 1;
+        for (unsigned i = 0; i < 128; i++) {
+            u32 ch = wide ? ((const u16 *)s)[i] : ((const u8 *)s)[i];
+            if (!ch) {
+                line[n++] = '\n';
+                print(line);
+                break;
+            }
+            if ((ch - '0' > 9) && ((ch | 32) - 'a' > 25) && ch != '-' && ch != '.' && ch != '_')
+                break;
+            line[n++] = ch;
+        }
+        SetLastError(126);
+    }
+    return loaded;
 }
 u32 WIN(LoadLibraryExW, 12) LoadLibraryExW(const u16 *s, u32 file, u32 flags) {
     return load(s, 1, file, flags);
@@ -577,7 +608,15 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         return NULL;
     }
     if (base == U(&__ImageBase) && U(name) <= 65535 && U(name) != 111 && U(name) != 112 && U(name) != 115 &&
-        U(name) != 116) {
+        U(name) != 116 && U(name) != 20 && U(name) != 22 && U(name) != 23 && U(name) != 39 && U(name) != 45 &&
+        U(name) != 173 && U(name) != 203) {
+        char msg[] = "WXE32: unresolved ordinal 00000\n";
+        u32 value = U(name);
+        for (unsigned i = 0; i < 5; i++) {
+            msg[sizeof msg - 3 - i] = '0' + value % 10;
+            value /= 10;
+        }
+        print(msg);
         SetLastError(127);
         return NULL;
     }
@@ -1423,3 +1462,67 @@ CRT int iswalpha(u16 ch) { return isalpha(ch); }
 CRT int iswalnum(u16 ch) { return isalnum(ch); }
 CRT int iswdigit(u16 ch) { return isdigit(ch); }
 CRT int iswxdigit(u16 ch) { return isxdigit(ch); }
+
+static int delimiter(u16 ch, const u16 *set) {
+    while (*set)
+        if (*set++ == ch)
+            return 1;
+    return 0;
+}
+CRT u16 *wcstok_s(u16 *text, const u16 *sep, u16 **cursor) {
+    if (!sep || !cursor || (!text && !*cursor)) {
+        crt_errno = 22;
+        return NULL;
+    }
+    if (!text)
+        text = *cursor;
+    while (*text && delimiter(*text, sep))
+        text++;
+    u16 *first = text;
+    while (*text && !delimiter(*text, sep))
+        text++;
+    if (*text)
+        *text++ = 0;
+    *cursor = text;
+    return *first ? first : NULL;
+}
+CRT int wcsncmp(const u16 *a, const u16 *b, size_t n) {
+    while (n && *a && *a == *b) {
+        a++;
+        b++;
+        n--;
+    }
+    return n ? (int)*a - (int)*b : 0;
+}
+CRT int strncmp(const char *a, const char *b, size_t n) {
+    while (n && *a && *a == *b) {
+        a++;
+        b++;
+        n--;
+    }
+    return n ? (int)(u8)*a - (int)(u8)*b : 0;
+}
+int WIN(lstrcmpW, 8) lstrcmpW(const u16 *a, const u16 *b) { return wcsncmp(a, b, UINT32_MAX); }
+CRT u16 *_wcsdup(const u16 *s) {
+    if (!s)
+        return NULL;
+    unsigned n = 0;
+    while (s[n])
+        n++;
+    u16 *copy = malloc((n + 1) * 2);
+    if (copy)
+        memcpy(copy, s, (n + 1) * 2);
+    return copy;
+}
+CRT int wmemcpy_s(u16 *dst, size_t cap, const u16 *src, size_t count) {
+    if (!count)
+        return 0;
+    if (!dst || cap > UINT32_MAX / 2)
+        return crt_errno = 22;
+    if (!src || cap < count) {
+        memset(dst, 0, 2 * cap);
+        return crt_errno = src ? 34 : 22;
+    }
+    memcpy(dst, src, 2 * count);
+    return 0;
+}

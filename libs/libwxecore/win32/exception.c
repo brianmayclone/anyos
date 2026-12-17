@@ -30,13 +30,7 @@ static void report(u32 code) {
         text[sizeof text - 3 - i] = "0123456789ABCDEF"[(code >> (i * 4)) & 15];
     OutputDebugStringA(text);
 }
-void dispatch_raised(Saved *s) {
-    Record r = {s->code, s->options & 1, 0, s->ret, 0, {0}};
-    if (s->args) {
-        r.count = s->count > 15 ? 15 : s->count;
-        for (u32 i = 0; i < r.count; i++)
-            r.args[i] = s->args[i];
-    }
+static Context capture(const Saved *s) {
     Context c = {0};
     c.flags = 0x10007;
     c.edi = s->edi;
@@ -58,6 +52,17 @@ void dispatch_raised(Saved *s) {
     SEG(gs);
 #undef SEG
 
+    return c;
+}
+
+void dispatch_raised(Saved *s) {
+    Record r = {s->code, s->options & 1, 0, s->ret, 0, {0}};
+    if (s->args) {
+        r.count = s->count > 15 ? 15 : s->count;
+        for (u32 i = 0; i < r.count; i++)
+            r.args[i] = s->args[i];
+    }
+    Context c = capture(s);
     u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4);
     int resume = 0;
     // FS:[0] points to the most recently installed registration. Each
@@ -112,4 +117,52 @@ CRT int _seh_filter_exe(u32 code, void *info) {
     (void)code;
     (void)info;
     return 0; // EXCEPTION_CONTINUE_SEARCH
+}
+
+// RtlUnwind receives four DWORD arguments in the same stack slots as
+// RaiseException. Unlink each visited registration after its handler has
+// run. A target frame stays installed for the language-specific catch.
+void dispatch_unwind(Saved *s) {
+    Frame *target = PTR(s->code);
+    u32 ip = s->options, value = U(s->args);
+    Record local = {0xc0000027, 0, 0, s->ret, 0, {0}};
+    Record *record = s->count ? PTR(s->count) : &local;
+    Context c = capture(s);
+    c.eax = value;
+    record->flags |= 2;
+    if (!target)
+        record->flags |= 4;
+    u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4);
+    Frame *frame = PTR(DWORD(teb()));
+    while (frame != target && U(frame) != UINT32_MAX) {
+        if (U(frame) < low || high < 8 || U(frame) > high - 8 || (U(frame) & 3) || !frame->handler ||
+            (target && U(frame) > U(target))) {
+            report(0xc0000029);
+            ExitProcess(0xc0000029);
+        }
+        low = U(frame + 1);
+        Frame *outer = frame->outer, *dispatcher = NULL;
+        int disposition = frame->handler(record, frame, &c, &dispatcher);
+        if (disposition == 3 && dispatcher && U(dispatcher) >= low && U(dispatcher) <= high - 8 &&
+            !(U(dispatcher) & 3)) {
+            outer = dispatcher->outer;
+            low = U(dispatcher + 1);
+        } else if (disposition != 1) {
+            report(0xc0000026);
+            ExitProcess(0xc0000026);
+        }
+        frame = outer;
+        DWORD(teb()) = U(frame);
+    }
+    if (!target) {
+        report(record->code);
+        ExitProcess(record->code);
+    }
+    if (frame != target) {
+        report(0xc0000029);
+        ExitProcess(0xc0000029);
+    }
+    s->eax = value;
+    if (ip)
+        s->ret = ip;
 }

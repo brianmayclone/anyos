@@ -418,3 +418,113 @@ int WIN(SystemParametersInfoA, 16) SystemParametersInfoA(u32 action, u32 size, u
         out[85] = buf[125];
     return 1;
 }
+
+// WXE's system locale is en-US. Input layouts are selected independently
+// by the anyOS keyboard service.
+u16 WIN(GetSystemDefaultLangID, 0) GetSystemDefaultLangID(void) { return 0x409; }
+u16 WIN(GetUserDefaultLangID, 0) GetUserDefaultLangID(void) { return 0x409; }
+u16 WIN(GetSystemDefaultUILanguage, 0) GetSystemDefaultUILanguage(void) { return 0x409; }
+u16 WIN(GetUserDefaultUILanguage, 0) GetUserDefaultUILanguage(void) { return 0x409; }
+u32 WIN(GetUserDefaultLCID, 0) GetUserDefaultLCID(void) { return 0x409; }
+u32 WIN(GetSystemDefaultLCID, 0) GetSystemDefaultLCID(void) { return 0x409; }
+
+static const struct {
+    u16 id;
+    const u16 *name;
+} locales[] = {{0x7f, L""},       {0x409, L"en-US"}, {0x809, L"en-GB"}, {0xc09, L"en-AU"}, {0x1009, L"en-CA"},
+               {0x407, L"de-DE"}, {0x807, L"de-CH"}, {0xc07, L"de-AT"}, {0x40c, L"fr-FR"}, {0xc0c, L"fr-CA"},
+               {0x410, L"it-IT"}, {0xc0a, L"es-ES"}, {0x80a, L"es-MX"}, {0x413, L"nl-NL"}, {0x415, L"pl-PL"},
+               {0x416, L"pt-BR"}, {0x816, L"pt-PT"}, {0x419, L"ru-RU"}, {0x411, L"ja-JP"}, {0x412, L"ko-KR"},
+               {0x804, L"zh-CN"}, {0x404, L"zh-TW"}, {0x41d, L"sv-SE"}, {0x406, L"da-DK"}, {0x41f, L"tr-TR"}};
+static int locale_copy(const u16 *name, int n, u16 *out, int cap) {
+    if (cap < 0 || (cap && !out)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!cap)
+        return n + 1;
+    if (cap <= n) {
+        SetLastError(122);
+        return 0;
+    }
+    for (int i = 0; i < n; i++)
+        out[i] = name[i];
+    out[n] = 0;
+    return n + 1;
+}
+int WIN(LCIDToLocaleName, 16) LCIDToLocaleName(u32 id, u16 *out, int cap, u32 flags) {
+    if (flags & ~0x08000000u) {
+        SetLastError(1004);
+        return 0;
+    }
+    if (id == 0x400 || id == 0x800 || id == 0)
+        id = 0x409;
+    for (unsigned i = 0; i < sizeof locales / sizeof locales[0]; i++) {
+        if (id == locales[i].id)
+            return locale_copy(locales[i].name, id == 0x7f ? 0 : 5, out, cap);
+        if (id < 0x400 && id == (locales[i].id & 0x3ff))
+            return locale_copy(locales[i].name, flags ? 2 : 5, out, cap);
+    }
+    SetLastError(87);
+    return 0;
+}
+u32 WIN(LocaleNameToLCID, 8) LocaleNameToLCID(const u16 *name, u32 flags) {
+    if (flags & ~0x08000000u) {
+        SetLastError(1004);
+        return 0;
+    }
+    if (!name)
+        return 0x409;
+    for (unsigned i = 0; i < sizeof locales / sizeof locales[0]; i++) {
+        const u16 *a = locales[i].name;
+        int n = 0;
+        while (
+            name[n] && a[n] &&
+            (a[n] == name[n] || ((a[n] | 32) >= 'a' && (a[n] | 32) <= 'z' && (a[n] | 32) == (name[n] | 32))))
+            n++;
+        if (!name[n] && (!a[n] || (n == 2 && a[n] == '-')))
+            return n == 2 && flags ? locales[i].id & 0x3ff : locales[i].id;
+    }
+    SetLastError(87);
+    return 0;
+}
+int WIN(GetSystemDefaultLocaleName, 8) GetSystemDefaultLocaleName(u16 *out, int n) {
+    return LCIDToLocaleName(0x800, out, n, 0);
+}
+int WIN(GetUserDefaultLocaleName, 8) GetUserDefaultLocaleName(u16 *out, int n) {
+    return LCIDToLocaleName(0x400, out, n, 0);
+}
+u32 WIN(GetThreadLocale, 0) GetThreadLocale(void) { return 0x409; }
+static int preferred(u32 flags, u32 *count, u16 *out, u32 *size) {
+    if (!count || !size || (!out && *size)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (flags && flags != 4 && flags != 8) {
+        SetLastError(1004);
+        return 0;
+    }
+    const u16 *s = flags == 4 ? L"0409\0" : L"en-US\0";
+    u32 need = flags == 4 ? 6 : 7, cap = *size;
+    *count = 1;
+    *size = need;
+    if (!out)
+        return 1;
+    if (cap < need) {
+        SetLastError(122);
+        return 0;
+    }
+    for (u32 i = 0; i < need; i++)
+        out[i] = s[i];
+    return 1;
+}
+int WIN(GetSystemPreferredUILanguages, 16)
+    GetSystemPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
+    return preferred(flags, count, out, size);
+}
+int WIN(GetUserPreferredUILanguages, 16)
+    GetUserPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
+    return preferred(flags, count, out, size);
+}
+
+#include "../keyboard.h"

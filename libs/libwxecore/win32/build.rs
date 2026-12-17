@@ -12,6 +12,27 @@ pub fn build() {
             .args(["-f", "win32", "win32/gate.asm", "-o"])
             .arg(dir.join("gate32.obj")),
     );
+    let zlib = "../../third_party/libgit2/deps/zlib";
+    println!("cargo:rerun-if-changed={zlib}");
+    for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32"] {
+        run(
+            Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+                .args([
+                    "--target=i686-pc-windows-msvc",
+                    "-Os",
+                    "-ffreestanding",
+                    "-fno-builtin",
+                    "-fno-stack-protector",
+                    "-DZ_SOLO",
+                    "-DNO_GZIP",
+                    "-DNO_DIVIDE",
+                    "-c",
+                ])
+                .arg(format!("{zlib}/{unit}.c"))
+                .arg("-o")
+                .arg(dir.join(format!("{unit}32.obj"))),
+        );
+    }
     for unit in [
         "runtime",
         "exception",
@@ -19,6 +40,10 @@ pub fn build() {
         "process",
         "sync",
         "events",
+        "token",
+        "msi",
+        "cabinet",
+        "find",
         "format",
         "dialog",
         "crypt",
@@ -47,7 +72,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "apartment" | "once" | "strings" | "registry" | "ws2_32"
+                        "com" | "apartment" | "once" | "strings" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -75,10 +100,27 @@ pub fn build() {
                 "runtime32.obj",
                 "exception32.obj",
                 "/export:RaiseException=_RaiseException@16",
+                "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
                 "process32.obj",
                 "sync32.obj",
                 "events32.obj",
+                "token32.obj",
+                "msi32.obj",
+                "/export:MsiEnumComponentQualifiersW=_MsiEnumComponentQualifiersW@24,@39",
+                "/export:MsiEnumProductsW=_MsiEnumProductsW@8,@45",
+                "/export:MsiGetComponentPathW=_MsiGetComponentPathW@16,@173",
+                "/export:MsiProvideQualifiedComponentExW=_MsiProvideQualifiedComponentExW@32,@203",
+                "cabinet32.obj",
+                "inflate32.obj",
+                "inftrees32.obj",
+                "inffast32.obj",
+                "zutil32.obj",
+                "adler3232.obj",
+                "/export:FDICreate,@20",
+                "/export:FDICopy,@22",
+                "/export:FDIDestroy,@23",
+                "find32.obj",
                 "format32.obj",
                 "dialog32.obj",
                 "crypt32.obj",

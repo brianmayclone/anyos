@@ -32,6 +32,14 @@ EXPORTS
  SetHandleInformation@12
  GetHandleInformation@8
  RaiseException@16
+ RtlUnwind@16
+ InitializeSListHead@4
+ InterlockedPushEntrySList@8
+ InterlockedPopEntrySList@4
+ InterlockedFlushSList@4
+ QueryDepthSList@4
+ LCIDToLocaleName@16
+ LocaleNameToLCID@8
  LoadLibraryExA@12
  SetDefaultDllDirectories@4
  SetProcessMitigationPolicy@12
@@ -78,6 +86,11 @@ EXPORTS
  EventSetInformation@20
  EventEnabled@12
  EventWrite@20
+ OpenProcessToken@12
+ GetTokenInformation@20
+ AllocateAndInitializeSid@44
+ EqualSid@8
+ FreeSid@4
  RegOpenKeyExW@20
  RegCreateKeyExW@36
  RegQueryValueExW@24
@@ -89,6 +102,9 @@ DEF
 llvm-dlltool -m i386 -k -d "$work/events.def" -l "$work/events.lib"
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CoCreateGuid@4\n CoTaskMemAlloc@4\n CoTaskMemFree@4\n StringFromGUID2@12\n' > "$work/ole.def"
 llvm-dlltool -m i386 -k -d "$work/ole.def" -l "$work/ole.lib"
+python3 "$(dirname "$0")/windows_cabinet.py" > "$work/cabinet.inc"
+printf 'LIBRARY CABINET.dll\nEXPORTS\n FDICreate @20 NONAME\n FDICopy @22 NONAME\n FDIDestroy @23 NONAME\n' > "$work/cabinet.def"
+llvm-dlltool -m i386 -d "$work/cabinet.def" -l "$work/cabinet.lib"
 cat > "$work/ws.def" <<'DEF'
 LIBRARY WS2_32.dll
 EXPORTS
@@ -114,11 +130,11 @@ EXPORTS
 DEF
 llvm-dlltool -m i386 -d "$work/ucrtbase.def" -l "$work/ucrtbase.lib"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
-clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
+clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll

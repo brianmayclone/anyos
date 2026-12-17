@@ -58,6 +58,9 @@ API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
 API void WSASetLastError(int);
 API int WSAGetLastError(void);
+API u32 RtlUnwind(void *, void *, void *, u32);
+API int LCIDToLocaleName(u32, uint16_t *, int, u32);
+API u32 LocaleNameToLCID(const uint16_t *, u32);
 API void RaiseException(u32, u32, u32, const u32 *);
 API u32 LoadLibraryExA(const char *, u32, u32);
 API int SetDefaultDllDirectories(u32);
@@ -99,6 +102,7 @@ static int registry_reply(void) {
 API u32 GetProcessHeap(void);
 API void *HeapAlloc(u32, u32, u32);
 API int HeapFree(u32, u32, void *);
+#include "windows_cabinet.h"
 API char *GetCommandLineA(void);
 API u32 GetModuleHandleA(const char *);
 API void *GetProcAddress(u32, const char *);
@@ -256,6 +260,25 @@ static int __cdecl handle_raise(const u32 *r, void *frame, const u32 *context, v
         dispatch_count++;
     return 0;
 }
+static int __cdecl cleanup_frame(const u32 *r, void *frame, const u32 *context, void *dispatcher) {
+    (void)frame;
+    (void)dispatcher;
+    if (r[0] == 0xc0000027 && (r[1] & 2) && context[44] == 42)
+        dispatch_count++;
+    return 1;
+}
+static int unwind_test(void) {
+    void *reg[4], *top;
+    __asm__ volatile("movl %%fs:0,%0" : "=r"(reg[2]));
+    reg[0] = &reg[2];
+    reg[1] = cleanup_frame;
+    reg[3] = handle_raise;
+    __asm__ volatile("movl %0,%%fs:0" ::"r"(reg) : "memory");
+    u32 value = RtlUnwind(&reg[2], 0, 0, 42);
+    __asm__ volatile("movl %%fs:0,%0" : "=r"(top)::"memory");
+    __asm__ volatile("movl %0,%%fs:0" ::"r"(reg[2]) : "memory");
+    return top == &reg[2] && value == 42 && dispatch_count == 2;
+}
 static int exception_test(void) {
     void *reg[2];
     const u32 args[] = {123, 456};
@@ -265,6 +288,38 @@ static int exception_test(void) {
     RaiseException(0xe0001234, 0, 2, args);
     __asm__ volatile("movl %0,%%fs:0" ::"r"(reg[0]) : "memory");
     return dispatch_count == 1;
+}
+API void InitializeSListHead(uint64_t *);
+API void *InterlockedPushEntrySList(uint64_t *, void *);
+API void *InterlockedPopEntrySList(uint64_t *);
+API void *InterlockedFlushSList(uint64_t *);
+API uint16_t QueryDepthSList(uint64_t *);
+API int OpenProcessToken(u32, u32, u32 *);
+API int GetTokenInformation(u32, u32, void *, u32, u32 *);
+API int AllocateAndInitializeSid(const void *, unsigned char, u32, u32, u32, u32, u32, u32, u32, u32,
+                                 void **);
+API int EqualSid(const void *, const void *);
+API void *FreeSid(void *);
+static int token_test(void) {
+    u32 h, n = 0, buf[16];
+    if (OpenProcessToken(~0u, 0x28, &h) || GetLastError() != 5 || !OpenProcessToken(~0u, 8, &h) ||
+        GetTokenInformation(h, 1, 0, 0, &n) || GetLastError() != 122 || n != 24 ||
+        !GetTokenInformation(h, 1, buf, n, &n) || buf[0] != (u32)(buf + 2))
+        return 0;
+    const unsigned char auth[] = {0, 0, 0, 0, 0, 22};
+    void *s = 0;
+    if (!AllocateAndInitializeSid(auth, 2, 1, buf[5], 0, 0, 0, 0, 0, 0, &s) || !EqualSid(s, buf + 2) ||
+        FreeSid(s) || !GetTokenInformation(h, 2, buf, sizeof buf, &n) || (buf[0] != 1 && buf[0] != 2) ||
+        !CloseHandle(h) || GetTokenInformation(h, 1, buf, sizeof buf, &n) || GetLastError() != 6)
+        return 0;
+    return 1;
+}
+static int list_test(void) {
+    uint64_t head, a = 0, b = 0;
+    InitializeSListHead(&head);
+    return !InterlockedPushEntrySList(&head, &a) && InterlockedPushEntrySList(&head, &b) == &a &&
+           QueryDepthSList(&head) == 2 && InterlockedPopEntrySList(&head) == &b &&
+           InterlockedFlushSList(&head) == &a && !QueryDepthSList(&head) && !InterlockedPopEntrySList(&head);
 }
 static int file_test(void) {
     uint16_t dir[260], a[260], b[260];
@@ -489,8 +544,19 @@ int mainCRTStartup(void) {
         return 31;
     if (!exception_test())
         return 35;
+    if (!unwind_test())
+        return 71;
+    uint16_t locale[6];
+    if (LCIDToLocaleName(0x407, locale, 6, 0) != 6 || locale[0] != 'd' ||
+        LocaleNameToLCID(locale, 0) != 0x407 || LCIDToLocaleName(0x409, locale, 5, 0) ||
+        GetLastError() != 122)
+        return 72;
     if (!winsock_test())
         return 36;
+    if (!token_test() || !list_test())
+        return 73;
+    if (!cabinet_test())
+        return 70;
     if (!resource_test())
         return 69;
     if (!format_test())

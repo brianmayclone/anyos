@@ -137,6 +137,8 @@ fn link(
                 | "advapi32.dll"
                 | "ole32.dll"
                 | "crypt32.dll"
+                | "cabinet.dll"
+                | "msi.dll"
                 | "gdi32.dll"
                 | "ws2_32.dll"
                 | "user32.dll"
@@ -164,6 +166,23 @@ fn link(
                     .get(&text)
                     .filter(|_| core && !text.starts_with("Wxe32"))
                     .copied()
+            } else if dll == "msi.dll" {
+                match raw & 0x7fff_ffff {
+                    39 => exports.get("MsiEnumComponentQualifiersW"),
+                    45 => exports.get("MsiEnumProductsW"),
+                    173 => exports.get("MsiGetComponentPathW"),
+                    203 => exports.get("MsiProvideQualifiedComponentExW"),
+                    _ => None,
+                }
+                .copied()
+            } else if dll == "cabinet.dll" {
+                match raw & 0x7fff_ffff {
+                    20 => exports.get("FDICreate"),
+                    22 => exports.get("FDICopy"),
+                    23 => exports.get("FDIDestroy"),
+                    _ => None,
+                }
+                .copied()
             } else if dll == "ws2_32.dll" {
                 match raw & 0x7fff_ffff {
                     111 => exports.get("WSAGetLastError"),

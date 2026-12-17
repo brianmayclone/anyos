@@ -69,15 +69,19 @@ _Wxe32Missing:
 
 ; Capture the caller before a compiler can reuse any registers. The C
 ; dispatcher describes the state after the stdcall has returned.
-global _RaiseException@16
-extern _dispatch_raised
-_RaiseException@16:
+%macro capture 2
+global %1
+extern %2
+%1:
     pushfd
     pushad
     cld
     push esp
-    call _dispatch_raised
+    call %2
     add esp, 4
     popad
     popfd
     ret 16
+%endmacro
+capture _RaiseException@16, _dispatch_raised
+capture _RtlUnwind@16, _dispatch_unwind
