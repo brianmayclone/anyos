@@ -370,8 +370,8 @@ lxe gui thunderbird
 
 Both Debian packages reported version **140.12.0esr** on LXE x86-64.
 Firefox rendered local pages and responded to JavaScript keyboard events.
-It displayed a warning about reduced protection. Some runs also exposed
-[child process faults](https://github.com/brianmayclone/anyos/issues/32).
+Two cold starts passed after reducing the memory used by LXE worker
+threads. Firefox still [warns of reduced protection](https://github.com/brianmayclone/anyos/issues/32).
 Keep tests offline with disposable profiles.
 Thunderbird opened the account setup form, accepted a sample name and
 exited cleanly. The test stopped before configuring an account. Sending,

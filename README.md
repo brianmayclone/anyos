@@ -43,6 +43,11 @@ preview a change before saving it. The desktop was tested up to
 cover the compositor and window controls. Linux X11 and DPI-aware
 Windows test programs also rendered at native pixel density.
 
+The [Dock](tests/compat/linux_gui.md#dock-icons) keeps wide and tall artwork
+centered at its original proportions, including during magnification.
+LXE applications show their Finder bundle icons. Standalone X11 clients
+can publish an icon and update it while running.
+
 | Forger on a shared GeForce RTX 5090 | Assistant running Qwen locally |
 |:---:|:---:|
 | [![Forger with reflected scenery and water on the anyOS desktop](assets/screenshots/anyos-forger.png)](assets/screenshots/anyos-forger.png) | [![Assistant answering a question using a local GGUF model](assets/screenshots/anyos-assistant.png)](assets/screenshots/anyos-assistant.png) |
@@ -74,9 +79,9 @@ packages are installed separately. Linux sandbox support remains incomplete.
 [Firefox ESR and Thunderbird](docs/lxe/cli.md#firefox-esr-and-thunderbird)
 install through the App Store or LXE's Debian package manager. In offline
 tests Firefox ran JavaScript, followed a link, filtered the chart and scrolled.
-Firefox warns of reduced protection and [process stability is under
-review](https://github.com/brianmayclone/anyos/issues/32). Thunderbird opened
-account setup, accepted keyboard input and quit cleanly. Mail delivery remains untested.
+Firefox [warns of reduced protection](https://github.com/brianmayclone/anyos/issues/32).
+Thunderbird opened account setup, accepted keyboard input and quit cleanly.
+Mail delivery remains untested.
 
 | Mosaic Studio · Linux x86-64 | Mosaic Studio · Windows x64 |
 |:---:|:---:|
@@ -100,6 +105,11 @@ Linux amd64 `.deb` to install it. See the [local browsing tests](docs/lxe/cli.md
 their original Linux packages and appear in Finder. Both entries carry
 the **Tested, limited** badge. Installation passed in anyOS guests.
 Neither client has reached a verified sign-in window yet.
+
+The [Minecraft Launcher](docs/lxe/minecraft.md) updated over HTTPS and
+displayed the sign-in screen with software rendering and VirGL. Keyboard
+navigation worked. The launcher warned about older Linux distributions.
+Sign-in and gameplay remain [open](https://github.com/brianmayclone/anyos/issues/13).
 
 | Finder · Debian apps | Audacity 3.2.4 · LXE |
 |:---:|:---:|

@@ -1053,6 +1053,6 @@
   "Rust package manager. Command-line smoke test.": "Rust-Paketverwaltung. Grundfunktionen im Terminal getestet.",
   "Image viewer with keyboard navigation.": "Bildbetrachter mit Tastatursteuerung.",
   "X11 image viewer.": "Bildbetrachter für X11.",
-  "Original Linux launcher. Update and sign-in under review.": "Original-Launcher für Linux. Update und Anmeldung werden noch geprüft.",
+  "Launcher update and sign-in screen tested. Gameplay unverified.": "Launcher-Update und Anmeldebildschirm getestet. Spielbetrieb ungeprüft.",
   "Java runtime. Command-line smoke test.": "Java-Laufzeit. Grundfunktionen im Terminal getestet."
 }
