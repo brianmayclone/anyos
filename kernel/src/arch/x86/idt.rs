@@ -452,6 +452,7 @@ extern "C" {
     fn isr29();
     fn isr30();
     fn isr31();
+    fn isr128();
 
     fn irq0();
     fn irq1();
@@ -610,8 +611,8 @@ pub fn init() {
     set_gate(86, irq54, KERNEL_CODE_SEG, GATE_INTERRUPT);
     set_gate(87, irq55, KERNEL_CODE_SEG, GATE_INTERRUPT);
 
-    // INT 0x80 vector is intentionally left unset — 64-bit user space uses
-    // the SYSCALL fast path (kernel/asm/x86/syscall_fast.asm).
+    // Keep IF clear until the common stub has switched GS and saved registers.
+    set_gate(128, isr128, KERNEL_CODE_SEG, GATE_INTERRUPT | 0x60);
 
     // Load IDT
     unsafe {
@@ -1156,6 +1157,11 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 core::arch::asm!("cli; hlt");
             }
         }
+    }
+
+    if frame.int_no == 128 {
+        crate::syscall::linux::i386::interrupt(frame);
+        return;
     }
 
     // Garbled frame detection: CS must be a valid segment selector.

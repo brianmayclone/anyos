@@ -16,7 +16,7 @@ pub fn set_thread_priority(tid: u32, priority: u8) {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
         if let Some(idx) = sched.find_idx(tid) {
-            if sched.threads[idx].abi == crate::task::abi::AbiPersonality::LinuxX86_64
+            if sched.threads[idx].abi.is_linux()
                 && priority > crate::task::abi::LINUX_MAX_USER_PRIORITY
             {
                 priority = crate::task::abi::LINUX_MAX_USER_PRIORITY;

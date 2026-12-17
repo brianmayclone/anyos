@@ -247,3 +247,38 @@ pub fn init() {
         );
     }
 }
+
+/// i386 TLS uses a stable selector on every CPU. Only an i386 thread needs
+/// a private GDTR. The hardware task register retains its cached TSS.
+pub const TLS_INDEX: u32 = GDT_ENTRIES as u32;
+
+static USER_TLS_ACTIVE: [core::sync::atomic::AtomicBool; MAX_CPUS] =
+    [const { core::sync::atomic::AtomicBool::new(false) }; MAX_CPUS];
+
+pub unsafe fn install_user_tls(cpu: usize, base: u32) {
+    USER_TLS_ACTIVE[cpu].store(true, core::sync::atomic::Ordering::Relaxed);
+    // Each CPU writes only its own table, with local interrupts disabled.
+    static mut LOCAL: [[GdtEntry; GDT_ENTRIES + 1]; MAX_CPUS] =
+        [[GdtEntry { limit_low: 0, base_low: 0, base_mid: 0, access: 0,
+            flags_limit_high: 0, base_high: 0 }; GDT_ENTRIES + 1]; MAX_CPUS];
+    let entries = core::ptr::addr_of_mut!(LOCAL[cpu]).cast::<GdtEntry>();
+    if (*entries.add(1)).access == 0 {
+        let common = core::ptr::addr_of!(GDT).cast::<GdtEntry>();
+        core::ptr::copy_nonoverlapping(common, entries, 6);
+        let tss = 6 + 2 * cpu;
+        core::ptr::copy_nonoverlapping(common.add(tss), entries.add(tss), 2);
+    }
+    entries.add(GDT_ENTRIES).write(make_entry(base, 0xfffff, 0xf3, 0xc));
+    let desc = GdtDescriptor {
+        size: ((GDT_ENTRIES + 1) * size_of::<GdtEntry>() - 1) as u16,
+        offset: entries as u64,
+    };
+    asm!("lgdt [{}]", in(reg) &desc, options(nostack, preserves_flags));
+}
+
+pub unsafe fn restore_kernel_gdt(cpu: usize) {
+    use core::sync::atomic::Ordering;
+    if !USER_TLS_ACTIVE[cpu].load(Ordering::Relaxed) { return; }
+    USER_TLS_ACTIVE[cpu].store(false, Ordering::Relaxed);
+    asm!("lgdt [{}]", in(reg) &raw const GDT_DESC, options(nostack, preserves_flags));
+}

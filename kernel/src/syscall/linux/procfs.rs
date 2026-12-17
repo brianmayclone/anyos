@@ -374,7 +374,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
     if file == LINUX_DEV_URANDOM {
         write_linux_stat(stat_ptr, 1, 9, 2, 0, 0, 0, 0o444, 0);
-        unsafe { write_u64(stat_ptr, 40, 0x109); }
+        unsafe { write_u64(stat_ptr, if compat32() { 32 } else { 40 }, 0x109); }
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
@@ -404,7 +404,13 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
     );
     if file == LINUX_PROC_TASK {
         let nlink = 2 + crate::task::scheduler::linux_task_ids(pid).len();
-        unsafe { write_u64(stat_ptr, 16, nlink as _); }
+        unsafe {
+            if compat32() {
+                write_u32(stat_ptr, 20, nlink as _);
+            } else {
+                write_u64(stat_ptr, 16, nlink as _);
+            }
+        }
     }
     0
 }

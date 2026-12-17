@@ -249,7 +249,7 @@ static PER_CPU_LAST_SYSCALL_ABI: [AtomicU32; MAX_CPUS] = {
 };
 
 /// ABI personality of the thread currently running on each CPU, stored as an
-/// `AbiPersonality::event_tag()` (0=AnyOs, 1=LinuxX86_64, 2=WindowsX86_64, 3=WindowsI386).
+/// `AbiPersonality::event_tag()` (0=AnyOs, 1=LinuxX86_64, 2=WindowsX86_64, 3=WindowsI386, 4=LinuxI386).
 ///
 /// Lock-free mirror of the running thread's `abi`, updated by
 /// `update_per_cpu_name` at every context switch — the abi is a *required*
@@ -824,7 +824,7 @@ pub(super) fn store_per_cpu_linux_rootfs(
     if cpu_id >= MAX_CPUS {
         return;
     }
-    let len = if matches!(abi, crate::task::abi::AbiPersonality::LinuxX86_64) {
+    let len = if abi.is_linux() {
         let n = rootfs.iter().position(|&b| b == 0).unwrap_or(512);
         unsafe {
             let dst = core::ptr::addr_of_mut!(PER_CPU_LINUX_ROOTFS[cpu_id]);
@@ -3107,15 +3107,16 @@ fn schedule_inner(source: ScheduleSource) {
     // must not reacquire that lock twice while running with interrupts off
     // and a context that assembly has not saved yet.
     #[cfg(target_arch = "x86_64")]
-    let (fs_base, gs_base, compat_fs) = if switch_info.is_some() {
+    let (fs_base, gs_base, compat_fs, i386_tls) = if switch_info.is_some() {
         let sched = guard.as_ref().unwrap();
-        sched.current_idx(cpu_id).map_or((0, 0, false), |idx| {
+        sched.current_idx(cpu_id).map_or((0, 0, false, false), |idx| {
             let thread = &sched.threads[idx];
-            (thread.linux_fs_base, thread.windows_gs_base,
-             thread.abi == crate::task::abi::AbiPersonality::WindowsI386)
+            (thread.linux_fs_base, thread.user_gs_base,
+             thread.abi == crate::task::abi::AbiPersonality::WindowsI386,
+             thread.abi == crate::task::abi::AbiPersonality::LinuxI386)
         })
     } else {
-        (0, 0, false)
+        (0, 0, false, false)
     };
 
     // Release lock WITHOUT restoring IF — keeps interrupts disabled through context_switch
@@ -3193,11 +3194,14 @@ fn schedule_inner(source: ScheduleSource) {
             if compat_fs {
                 core::arch::asm!("mov fs, ax", in("ax") 0x23u16, options(nostack, preserves_flags));
             }
+            if i386_tls {
+                crate::arch::x86::gdt::install_user_tls(cpu_id, gs_base as u32);
+            } else {
+                crate::arch::x86::gdt::restore_kernel_gdt(cpu_id);
+            }
             crate::arch::x86::power::wrmsr(0xC000_0100, fs_base);
-            // Restore the incoming thread's user GS base into KERNEL_GS_BASE so the
-            // ring-3 return `swapgs` loads the right TEB for wxe (Windows) threads.
-            // For non-Windows threads this is 0, matching the legacy behavior where
-            // every user thread runs in ring 3 with GS.base = 0.
+            // The ring-3 return SWAPGS restores the incoming thread's TEB
+            // or i386 TLS from KERNEL_GS_BASE.
             crate::arch::x86::power::wrmsr(0xC000_0102, gs_base);
         }
 

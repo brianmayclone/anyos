@@ -713,13 +713,14 @@ pub(super) fn linux_iov_io(fd: u32, iov_ptr: u64, iovcnt: u64, write: bool) -> u
     if iov_ptr == 0 || iovcnt > IOV_MAX {
         return linux_err(EINVAL);
     }
-    let Some(iov_bytes) = iovcnt.checked_mul(16) else {
+    let compat = compat32();
+    let Some(iov_bytes) = iovcnt.checked_mul(if compat { 8 } else { 16 }) else {
         return linux_err(EINVAL);
     };
     if !handlers::helpers::is_user_range_accessible(iov_ptr, iov_bytes) {
         return linux_err(EFAULT);
     }
-    if write {
+    if write && !compat {
         if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
             if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
                 let ret = linux_writev_file(global_id, iov_ptr, iovcnt);
@@ -730,8 +731,12 @@ pub(super) fn linux_iov_io(fd: u32, iov_ptr: u64, iovcnt: u64, write: bool) -> u
     }
     let mut total = 0u64;
     for i in 0..iovcnt {
-        let base = unsafe { read_u64(iov_ptr, i * 16) };
-        let len = unsafe { read_u64(iov_ptr, i * 16 + 8) };
+        let (base, len) = if compat {
+            let pair = unsafe { read_u64(iov_ptr, i * 8) };
+            (pair as u32 as u64, pair >> 32)
+        } else {
+            unsafe { (read_u64(iov_ptr, i * 16), read_u64(iov_ptr, i * 16 + 8)) }
+        };
         if len == 0 {
             continue;
         }

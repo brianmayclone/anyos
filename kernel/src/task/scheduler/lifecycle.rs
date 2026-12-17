@@ -422,7 +422,7 @@ pub fn exit_current(mut code: u32) {
         // worker. exit_group has already stopped siblings when requested.
         let exiting = &sched.threads[idx];
         let leader = if exiting.pd_shared
-            && exiting.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+            && exiting.abi.is_linux()
         {
             exiting.page_directory.and_then(|pd| {
                 sched.threads.iter().find(|t| {
@@ -451,11 +451,11 @@ pub fn exit_current(mut code: u32) {
             // exit. Adopt distinct child processes under the nearest live
             // Linux parent. The outer LXE supervisor remains the lifetime
             // boundary, and explicit termination still follows the cascade.
-            if exiting.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+            if exiting.abi.is_linux()
                 && !exiting.linux_identity.is_init(current_tid)
                 && sched.find_idx(parent_tid).is_some_and(|p| {
                     let adopter = &sched.threads[p];
-                    adopter.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+                    adopter.abi.is_linux()
                         && adopter.state != ThreadState::Terminated
                         && !adopter.linux_retire_requested
                 })
@@ -463,7 +463,7 @@ pub fn exit_current(mut code: u32) {
                 let old_pd = exiting.page_directory;
                 for child in &mut sched.threads {
                     if child.parent_tid == current_tid && child.page_directory != old_pd
-                        && child.abi == crate::task::abi::AbiPersonality::LinuxX86_64
+                        && child.abi.is_linux()
                         && !child.pd_shared && child.state != ThreadState::Terminated
                     {
                         child.parent_tid = parent_tid;

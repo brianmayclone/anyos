@@ -15,6 +15,7 @@ use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 
 mod anyos;
+mod elf;
 mod image;
 mod linux;
 mod windows;
@@ -547,31 +548,24 @@ fn load_elf64(
     min_user_vaddr: u64,
     load_bias: u64,
 ) -> Result<ElfLoadResult, &'static str> {
-    load_elf64_from(data, None, pd_phys, min_user_vaddr, load_bias)
+    load_elf_from(data, None, pd_phys, min_user_vaddr, load_bias)
 }
 
-fn load_elf64_from(
+fn load_elf_from(
     data: &[u8],
     image: Option<&LinuxImage>,
     pd_phys: crate::memory::address::PhysAddr,
     min_user_vaddr: u64,
     load_bias: u64,
 ) -> Result<ElfLoadResult, &'static str> {
-    if data.len() < 64 {
-        return Err("ELF64 file too small");
+    let layout = elf::Layout::parse(data)?;
+    if layout.i386 && image.is_none() {
+        return Err("ELF32 requires the Linux ABI");
     }
-
-    let hdr = unsafe { &*(data.as_ptr() as *const Elf64Header) };
-
-    let entry = hdr.e_entry;
-    let ph_off = hdr.e_phoff as usize;
-    let ph_size = hdr.e_phentsize as usize;
-    let ph_num = hdr.e_phnum as usize;
-
-    if ph_size < core::mem::size_of::<Elf64Phdr>() {
-        return Err("Invalid ELF64 program header table");
-    }
-    let table_size = ph_size.checked_mul(ph_num).ok_or("ELF64 table overflow")?;
+    let entry = layout.entry;
+    let ph_off = layout.offset;
+    let ph_num = layout.count;
+    let table_size = layout.table_size();
     let table = match image {
         Some(file) => file.program_headers(ph_off, table_size)?,
         None => data.get(ph_off..).and_then(|bytes| bytes.get(..table_size))
@@ -579,11 +573,20 @@ fn load_elf64_from(
     };
     let file_size = image.map_or(data.len() as u64, |file| file.size);
     let mut max_vaddr_end: u64 = 0;
+    let limit = if layout.i386 {
+        // Keep executable, heap, mmap arena, interpreter and stack disjoint.
+        if load_bias == linux::I386_INTERP_BASE {
+            linux::I386_INTERP_BASE + 0x0800_0000
+        } else {
+            crate::memory::user_vmap::HEAP_LIMIT
+        }
+    } else {
+        0x0000_8000_0000_0000
+    };
     let mut total_pages: u32 = 0;
 
     // Iterate program headers and load PT_LOAD segments
-    for i in 0..ph_num {
-        let phdr = unsafe { &*(table.as_ptr().add(i * ph_size) as *const Elf64Phdr) };
+    for phdr in layout.segments(table) {
 
         if phdr.p_type != PT_LOAD {
             continue;
@@ -629,7 +632,7 @@ fn load_elf64_from(
             None => return Err("ELF64 segment vaddr+memsz overflow"),
         };
         let page_end = seg_total & !0xFFF;
-        if page_end > 0x0000_8000_0000_0000 {
+        if page_end > limit {
             return Err("ELF64 segment extends beyond user space");
         }
         let num_pages = (page_end - page_start) / PAGE_SIZE;
@@ -690,8 +693,7 @@ fn load_elf64_from(
     } else {
         alloc::vec::Vec::new()
     };
-    for i in 0..ph_num {
-        let ph = unsafe { &*(table.as_ptr().add(i * ph_size) as *const Elf64Phdr) };
+    for ph in layout.segments(table) {
         if ph.p_type != PT_LOAD || ph.p_memsz == 0 {
             continue;
         }
@@ -721,9 +723,7 @@ fn load_elf64_from(
     {
         let mut last_page = None;
         let mut last_flags = 0;
-        for i in 0..ph_num {
-            let at = i * ph_size;
-            let phdr = unsafe { &*(table.as_ptr().add(at) as *const Elf64Phdr) };
+        for phdr in layout.segments(table) {
             if phdr.p_type != PT_LOAD || phdr.p_memsz == 0 { continue; }
             let start = phdr.p_vaddr + load_bias;
             let end = (start + phdr.p_memsz + PAGE_SIZE - 1) & !0xFFF;
@@ -748,7 +748,7 @@ fn load_elf64_from(
     let entry = entry
         .checked_add(load_bias)
         .ok_or("ELF64 entry point load bias overflow")?;
-    if entry < min_user_vaddr || entry >= 0x0000_8000_0000_0000 {
+    if entry < min_user_vaddr || entry >= limit {
         return Err("ELF64 entry point outside valid user address range");
     }
     if !virtual_mem::is_mapped_in_pd(pd_phys, VirtAddr::new(entry & !0xFFF)) {
@@ -961,7 +961,7 @@ fn load_and_run_with_args_abi_stdio(
     stdio: SpawnStdio,
     files: Option<crate::task::scheduler::InheritedFiles>,
 ) -> Result<u32, &'static str> {
-    if abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
+    if abi.is_linux() {
         return linux::load_and_run_with_args_stdio(path, name, args, stdio);
     }
 
@@ -1388,18 +1388,15 @@ pub extern "C" fn thread_create_trampoline() {
 
 /// Transition to Ring 3 (user mode).
 ///
-/// On x86_64: use CS=0x1B for WXE32 or 0x2B for native 64-bit, SS=0x23.
+/// On x86_64: use CS=0x1B for i386 processes or 0x2B for native 64-bit, SS=0x23.
 /// On AArch64: sets ELR_EL1/SP_EL0/SPSR_EL1 and issues `eret` to EL0.
 #[cfg(target_arch = "x86_64")]
 unsafe fn jump_to_user_mode(entry: u64, user_stack: u64) -> ! {
     crate::arch::x86::syscall_msr::ensure_gs_is_kernel_for_ring3();
     crate::arch::x86::syscall_msr::debug_assert_gs_is_kernel();
-    // wxe (Windows) threads run in ring 3 with GS.base = TEB so that `gs:[...]`
-    // accesses (TEB/PEB/stack-cookie) resolve. Non-Windows threads report 0 here,
-    // which keeps the legacy "GS.base = 0 in ring 3" behavior unchanged.
-    let user_gs_base = crate::task::scheduler::current_thread_windows_gs_base();
-    let compat = crate::task::scheduler::current_thread_abi()
-        == crate::task::abi::AbiPersonality::WindowsI386;
+    // GS.base holds the Windows TEB or Linux i386 TLS, otherwise zero.
+    let user_gs_base = crate::task::scheduler::current_thread_user_gs_base();
+    let compat = crate::task::scheduler::current_thread_abi().is_i386();
     let fs_base = if compat { crate::task::scheduler::current_thread_linux_fs_base() } else { 0 };
     // Use explicit R14/R15 to avoid `mov ax, 0x23` clobbering an in(reg) operand
     // (MEMORY.md: hardcoded AX in asm! corrupts any in(reg) that the compiler

@@ -56,7 +56,7 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
     };
     if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
         thread.abi = abi;
-        if abi == AbiPersonality::LinuxX86_64
+        if abi.is_linux()
             && thread.priority > crate::task::abi::LINUX_MAX_USER_PRIORITY
         {
             crate::serial_verbose_println!(
@@ -227,26 +227,29 @@ pub fn current_thread_linux_fs_base() -> u64 {
     0
 }
 
-/// Set a thread's Windows x86_64 user GS base (TEB) used by wxe processes.
-pub fn set_thread_windows_gs_base(tid: u32, gs_base: u64) {
+// Keep the Windows-facing names for WXE callers.
+pub use current_thread_user_gs_base as current_thread_windows_gs_base;
+pub use set_thread_user_gs_base as set_thread_windows_gs_base;
+
+/// The user GS base holds a Windows TEB or an i386 Linux TLS block.
+pub fn set_thread_user_gs_base(tid: u32, gs_base: u64) {
     let mut guard = SCHEDULER.lock();
     let sched = match guard.as_mut() {
         Some(s) => s,
         None => return,
     };
     if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
-        thread.windows_gs_base = gs_base;
+        thread.user_gs_base = gs_base;
     }
 }
 
-/// Read the current scheduler-selected thread's Windows GS base (TEB).
-/// Returns 0 for non-Windows threads.
-pub fn current_thread_windows_gs_base() -> u64 {
+/// Read the user GS base of the running thread.
+pub fn current_thread_user_gs_base() -> u64 {
     let guard = SCHEDULER.lock();
     let cpu_id = get_cpu_id();
     if let Some(sched) = guard.as_ref() {
         if let Some(idx) = sched.current_idx(cpu_id) {
-            return sched.threads[idx].windows_gs_base;
+            return sched.threads[idx].user_gs_base;
         }
     }
     0

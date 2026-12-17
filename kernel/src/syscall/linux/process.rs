@@ -668,12 +668,17 @@ fn read_exec_string_array(ptr: u64, max_entries: usize) -> Result<Vec<String>, i
     }
     let mut out = Vec::<String>::new();
     let mut total = 0usize;
+    let width = if compat32() { 4 } else { 8 };
     for i in 0..max_entries {
-        let slot = ptr.checked_add((i as u64) * 8).ok_or(EFAULT)?;
-        if !handlers::helpers::is_user_range_accessible(slot, 8) {
+        let slot = ptr.checked_add((i as u64) * width).ok_or(EFAULT)?;
+        if !handlers::helpers::is_user_range_accessible(slot, width) {
             return Err(EFAULT);
         }
-        let string_ptr = unsafe { read_u64(slot, 0) };
+        let string_ptr = if width == 4 {
+            unsafe { (slot as *const u32).read_unaligned() as u64 }
+        } else {
+            unsafe { read_u64(slot, 0) }
+        };
         if string_ptr == 0 {
             return Ok(out);
         }
@@ -1338,16 +1343,22 @@ pub(super) fn linux_rt_sigprocmask(how: u64, set: u64, oldset: u64, sigsetsize: 
 pub(super) fn linux_gettimeofday(tv_ptr: u64, tz_ptr: u64) -> u64 {
     if tv_ptr != 0 {
         let ms = crate::time::wall_clock_unix_ms();
-        if !handlers::helpers::is_user_range_accessible(tv_ptr, 16) {
+        let time32 = compat32();
+        if !handlers::helpers::is_user_range_writable(tv_ptr, if time32 { 8 } else { 16 }) {
             return linux_err(EFAULT);
         }
         unsafe {
-            write_u64(tv_ptr, 0, ms / 1000);
-            write_u64(tv_ptr, 8, (ms % 1000) * 1000);
+            if time32 {
+                write_u32(tv_ptr, 0, (ms / 1000) as u32);
+                write_u32(tv_ptr, 4, ((ms % 1000) * 1000) as u32);
+            } else {
+                write_u64(tv_ptr, 0, ms / 1000);
+                write_u64(tv_ptr, 8, (ms % 1000) * 1000);
+            }
         }
     }
     if tz_ptr != 0 {
-        if !handlers::helpers::is_user_range_accessible(tz_ptr, 8) {
+        if !handlers::helpers::is_user_range_writable(tz_ptr, 8) {
             return linux_err(EFAULT);
         }
         unsafe {
@@ -1360,17 +1371,22 @@ pub(super) fn linux_gettimeofday(tv_ptr: u64, tz_ptr: u64) -> u64 {
 pub(super) fn linux_time(time_ptr: u64) -> u64 {
     let sec = linux_now_seconds();
     if time_ptr != 0 {
-        if !handlers::helpers::is_user_range_accessible(time_ptr, 8) {
+        let time32 = compat32();
+        if !handlers::helpers::is_user_range_writable(time_ptr, if time32 { 4 } else { 8 }) {
             return linux_err(EFAULT);
         }
         unsafe {
-            write_u64(time_ptr, 0, sec);
+            if time32 {
+                write_u32(time_ptr, 0, sec as u32);
+            } else {
+                write_u64(time_ptr, 0, sec);
+            }
         }
     }
     sec
 }
 
-pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64) -> u64 {
+pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64, time32: bool) -> u64 {
     const CLOCK_REALTIME: u64 = 0;
     const CLOCK_MONOTONIC: u64 = 1;
     const CLOCK_MONOTONIC_RAW: u64 = 4;
@@ -1378,7 +1394,7 @@ pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64) -> u64 {
     const CLOCK_MONOTONIC_COARSE: u64 = 6;
     const CLOCK_BOOTTIME: u64 = 7;
 
-    if ts_ptr == 0 || !handlers::helpers::is_user_range_accessible(ts_ptr, 16) {
+    if ts_ptr == 0 || !handlers::helpers::is_user_range_writable(ts_ptr, if time32 { 8 } else { 16 }) {
         return linux_err(EFAULT);
     }
     let (sec, nsec) = match clock_id {
@@ -1398,13 +1414,18 @@ pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64) -> u64 {
         _ => return linux_err(EINVAL),
     };
     unsafe {
-        write_u64(ts_ptr, 0, sec);
-        write_u64(ts_ptr, 8, nsec);
+        if time32 {
+            write_u32(ts_ptr, 0, sec as u32);
+            write_u32(ts_ptr, 4, nsec as u32);
+        } else {
+            write_u64(ts_ptr, 0, sec);
+            write_u64(ts_ptr, 8, nsec);
+        }
     }
     0
 }
 
-pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64) -> u64 {
+pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64, time32: bool) -> u64 {
     const CLOCK_REALTIME: u64 = 0;
     const CLOCK_MONOTONIC: u64 = 1;
     const CLOCK_PROCESS_CPUTIME_ID: u64 = 2;
@@ -1426,7 +1447,7 @@ pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64) -> u64 {
         _ => return linux_err(EINVAL),
     }
     if ts_ptr != 0 {
-        if !handlers::helpers::is_user_range_accessible(ts_ptr, 16) {
+        if !handlers::helpers::is_user_range_writable(ts_ptr, if time32 { 8 } else { 16 }) {
             return linux_err(EFAULT);
         }
         let nsec = if clock_id == CLOCK_REALTIME_COARSE || clock_id == CLOCK_MONOTONIC_COARSE {
@@ -1435,8 +1456,13 @@ pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64) -> u64 {
             1_000_000_000 / crate::arch::hal::timer_frequency_hz().max(1)
         };
         unsafe {
-            write_u64(ts_ptr, 0, 0);
-            write_u64(ts_ptr, 8, nsec.max(1));
+            if time32 {
+                write_u32(ts_ptr, 0, 0);
+                write_u32(ts_ptr, 4, nsec.max(1) as u32);
+            } else {
+                write_u64(ts_ptr, 0, 0);
+                write_u64(ts_ptr, 8, nsec.max(1));
+            }
         }
     }
     0
@@ -1744,6 +1770,14 @@ pub(super) fn linux_prctl(option: u64, arg2: u64) -> u64 {
     }
 }
 
+pub(super) fn resource_limits(resource: u64) -> (u64, u64) {
+    match resource {
+        3 => (8 * 1024 * 1024, 8 * 1024 * 1024), // RLIMIT_STACK
+        7 => (64, 64),                           // RLIMIT_NOFILE
+        _ => (u64::MAX, u64::MAX),
+    }
+}
+
 pub(super) fn linux_prlimit64(_pid: i32, resource: u64, _new_limit: u64, old_limit: u64) -> u64 {
     if old_limit == 0 {
         return 0;
@@ -1751,11 +1785,7 @@ pub(super) fn linux_prlimit64(_pid: i32, resource: u64, _new_limit: u64, old_lim
     if !handlers::helpers::is_user_range_writable(old_limit, 16) {
         return linux_err(EFAULT);
     }
-    let (cur, max) = match resource {
-        3 => (8 * 1024 * 1024, 8 * 1024 * 1024), // RLIMIT_STACK
-        7 => (64, 64),                           // RLIMIT_NOFILE
-        _ => (u64::MAX, u64::MAX),
-    };
+    let (cur, max) = resource_limits(resource);
     unsafe {
         write_u64(old_limit, 0, cur);
         write_u64(old_limit, 8, max);
@@ -1858,15 +1888,18 @@ fn futex_wake_masked(uaddr: u64, max_waiters: u32, mask: u32, private: bool) -> 
     tids.len() as u32
 }
 
-fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool) -> Result<Option<u32>, i32> {
+fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, time32: bool) -> Result<Option<u32>, i32> {
     if timeout_ptr == 0 {
         return Ok(None);
     }
-    if !handlers::helpers::is_user_range_accessible(timeout_ptr, 16) {
+    if !handlers::helpers::is_user_range_accessible(timeout_ptr, if time32 { 8 } else { 16 }) {
         return Err(EFAULT);
     }
-    let sec = unsafe { core::ptr::read_unaligned(timeout_ptr as *const i64) };
-    let nsec = unsafe { core::ptr::read_unaligned((timeout_ptr + 8) as *const i64) };
+    let [sec, nsec] = if time32 {
+        unsafe { (timeout_ptr as *const [i32; 2]).read_unaligned().map(i64::from) }
+    } else {
+        unsafe { (timeout_ptr as *const [i64; 2]).read_unaligned() }
+    };
     if sec < 0 || !(0..1_000_000_000).contains(&nsec) {
         return Err(EINVAL);
     }
@@ -1891,7 +1924,7 @@ fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool) -> Result<Op
     Ok(Some(now.wrapping_add(ticks.min(i32::MAX as u128) as u32)))
 }
 
-fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64, op: u64, mask: u32) -> u64 {
+fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64, op: u64, mask: u32, time32: bool) -> u64 {
     let expected = expected as u32;
     match futex_read_u32(uaddr) {
         Ok(value) if value == expected => {}
@@ -1901,7 +1934,7 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64, op: u64, mask: 
 
     let key = futex_key(uaddr, op & 128 != 0);
     let absolute = op & FUTEX_CMD_MASK == FUTEX_WAIT_BITSET;
-    let deadline = match futex_deadline(timeout_ptr, absolute, op & 256 != 0) {
+    let deadline = match futex_deadline(timeout_ptr, absolute, op & 256 != 0, time32) {
         Ok(deadline) => deadline,
         Err(errno) => return linux_err(errno),
     };
@@ -2067,6 +2100,7 @@ pub(super) fn linux_futex(
     timeout_ptr: u64,
     uaddr2: u64,
     val3: u64,
+    time32: bool,
 ) -> u64 {
     let cmd = op & FUTEX_CMD_MASK;
     let private = op & 128 != 0;
@@ -2078,7 +2112,7 @@ pub(super) fn linux_futex(
         return linux_err(ENOSYS);
     }
     match cmd {
-        FUTEX_WAIT | FUTEX_WAIT_BITSET => linux_futex_wait(uaddr, val, timeout_ptr, op, mask),
+        FUTEX_WAIT | FUTEX_WAIT_BITSET => linux_futex_wait(uaddr, val, timeout_ptr, op, mask, time32),
         FUTEX_WAKE | FUTEX_WAKE_BITSET => futex_wake_masked(uaddr, val as u32, mask, private) as u64,
         // For REQUEUE ops the 4th argument is val2 (max requeue count), not
         // a timeout pointer.

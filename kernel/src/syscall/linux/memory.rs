@@ -40,6 +40,9 @@ pub(super) fn linux_brk(new_brk: u64) -> u64 {
 }
 
 pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset: u64) -> u64 {
+    if compat32() && (len > 0xffff_f000 || (flags & LINUX_MAP_FIXED != 0 && addr + len > 1 << 32)) {
+        return linux_err(ENOMEM);
+    }
     let result = map_linux_region(addr, len, prot, flags, fd, offset);
     if !linux_is_err(result) {
         let anonymous = flags & LINUX_MAP_ANONYMOUS != 0;
@@ -185,7 +188,9 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         let large_anon = anonymous && len >= 16 * 1024 * 1024;
         // Demand faults currently allocate private pages. Resident shared
         // pages let fork inherit even those the parent hasn't touched yet.
-        if shared {
+        if compat32() {
+            handlers::mmap_compat(len, shared)
+        } else if shared {
             handlers::mmap_shared(len)
         } else if anonymous && (no_access || large_anon) {
             handlers::sys_mmap_reserve_u64(len)
@@ -216,7 +221,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
 
     if !anonymous {
         if let Err(errno) = linux_fill_mapping_from_fd(fd, mapped, len, offset) {
-            let _ = handlers::sys_munmap_u64(mapped, len);
+            let _ = linux_munmap(mapped, len);
             crate::serial_verbose_println!(
                 "lxe linux mmap: fill failed mapped={:#x} len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x} errno={}",
                 mapped,
@@ -270,7 +275,7 @@ pub(super) fn linux_munmap(addr: u64, len: u64) -> u64 {
     } else {
         handlers::sys_munmap_u64(addr, len)
     };
-    if ret == u64::MAX {
+    if ret as u32 == u32::MAX {
         linux_err(EINVAL)
     } else {
         0
@@ -746,7 +751,12 @@ fn map_shm_object(
         if !vma::alloc_fixed_region64(pd, addr, size) { return linux_err(ENOMEM); }
         addr
     } else {
-        let Some(base) = vma::alloc_region64(pd, size) else { return linux_err(ENOMEM) };
+        let region = if compat32() {
+            vma::alloc_region(pd, size as u32).map(u64::from)
+        } else {
+            vma::alloc_region64(pd, size)
+        };
+        let Some(base) = region else { return linux_err(ENOMEM) };
         base
     };
     let mut flags = 0x04 | virtual_mem::PTE_SHARED;
@@ -817,7 +827,7 @@ fn ranges_overlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
     a_start < b_end && b_start < a_end
 }
 
-fn linux_is_err(ret: u64) -> bool {
+pub(super) fn linux_is_err(ret: u64) -> bool {
     (ret as i64) < 0
 }
 

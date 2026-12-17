@@ -171,7 +171,7 @@ fn usage() {
     println!("  lxe desktop-install <claude-desktop | chatgpt> [verified.deb]");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
-    println!("  lxe [--verbose] run [--user] <linux-elf64> [args...]");
+    println!("  lxe [--verbose] run [--user] <linux-elf> [args...]");
     println!("  lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]");
     println!("  lxe gui [--user] --virgl <absolute-linux-path> [args...]");
     println!("      --user runs as a non-root Linux user with a separate home");
@@ -508,7 +508,7 @@ fn status(config: &LxeConfig) {
 
 fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
     if args.is_empty() {
-        log_error!("lxe run: missing Linux ELF64 path");
+        log_error!("lxe run: missing Linux ELF path");
         return None;
     }
 

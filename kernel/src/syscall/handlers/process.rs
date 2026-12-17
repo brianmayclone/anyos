@@ -625,6 +625,15 @@ pub(crate) fn mmap_shared(size: u64) -> u64 {
     sys_mmap_impl(size, true, extra_flags)
 }
 
+/// Low-address mapping for i386 clients, with the same shared-page rules.
+pub(crate) fn mmap_compat(size: u64, shared: bool) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    let extra_flags = if shared { crate::memory::virtual_mem::PTE_SHARED } else { 0 };
+    #[cfg(not(target_arch = "x86_64"))]
+    let extra_flags = 0;
+    sys_mmap_impl(size, false, extra_flags)
+}
+
 fn sys_mmap_impl(size: u64, high: bool, extra_flags: u64) -> u64 {
     use crate::memory::address::VirtAddr;
     use crate::memory::physical;

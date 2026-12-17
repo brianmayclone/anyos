@@ -1,6 +1,6 @@
 //! An open executable is pinned by its VFS handle, not a file-sized Vec.
 //! Header parsing, the shebang check and all PT_LOAD reads use this handle.
-use super::{elf_class, is_elf, Elf64Header, Elf64Phdr, ELFCLASS64};
+use super::{elf, is_elf};
 use crate::fs::{file::FileFlags, vfs};
 use alloc::vec::Vec;
 
@@ -30,26 +30,12 @@ impl LinuxImage {
         file.size = vfs::fstat(fd).map_err(|_| "Failed to stat program file")?.1;
         let mut prefix = buffer(file.size.min(4096) as usize)?;
         file.read_exact(0, &mut prefix)?;
-        if prefix.len() >= core::mem::size_of::<Elf64Header>()
-            && is_elf(&prefix)
-            && elf_class(&prefix) == ELFCLASS64
-        {
-            // This packed header has no alignment requirement. ELF fields are
-            // integers, validated before they are used for allocation or I/O.
-            let hdr = unsafe { &*prefix.as_ptr().cast::<Elf64Header>() };
-            let off = hdr.e_phoff;
-            let stride = hdr.e_phentsize as usize;
-            let count = hdr.e_phnum as usize;
-            let len = stride.checked_mul(count).ok_or("ELF64 table overflow")?;
-            // Linux's ELF loader also bounds the program header table to 64 KiB.
-            if stride < core::mem::size_of::<Elf64Phdr>()
-                || len == 0
-                || len > 65536
-                || off
-                    .checked_add(len as u64)
-                    .is_none_or(|end| end > file.size)
-            {
-                return Err("Invalid ELF64 program header table");
+        if is_elf(&prefix) {
+            let layout = elf::Layout::parse(&prefix)?;
+            let off = layout.offset as u64;
+            let len = layout.table_size();
+            if off.checked_add(len as u64).is_none_or(|end| end > file.size) {
+                return Err("Invalid ELF program header table");
             }
             if off + len as u64 > prefix.len() as u64 {
                 let mut table = buffer(len)?;

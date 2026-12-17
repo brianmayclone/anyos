@@ -1,7 +1,4 @@
-//! System call interface — single-path SYSCALL dispatch for 64-bit user processes.
-//!
-//! All user space is 64-bit; the legacy INT 0x80 path was removed together
-//! with 32-bit user-space support.
+//! System calls from 64-bit SYSCALL and the Linux i386 INT 0x80 gate.
 //!
 //! **SYSCALL path** (`syscall_dispatch_64`):
 //!   Convention: RAX=num, RBX=arg1, R10=arg2 (RCX clobbered by SYSCALL),
@@ -699,9 +696,6 @@ pub(crate) fn dispatch_inner(
 // =========================================================================
 // 64-bit dispatch — called from syscall_fast.asm (SYSCALL instruction)
 // =========================================================================
-// The legacy INT 0x80 / syscall_dispatch_32 path was removed when 32-bit
-// user space was dropped. The signal-return trampoline now uses SYSCALL
-// too (see kernel/src/task/loader.rs).
 
 /// Called from `syscall_fast.asm` for native 64-bit processes.
 ///
@@ -734,6 +728,10 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
         let abi = crate::task::scheduler::current_thread_abi();
+        if abi == crate::task::abi::AbiPersonality::LinuxI386 {
+            // A far transfer to user code64 must not enter native dispatch.
+            return (-38i64) as u64; // ENOSYS
+        }
         if abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
             let result = linux::dispatch(regs);
             return handlers::deliver_pending_signal_linux64(regs, result);

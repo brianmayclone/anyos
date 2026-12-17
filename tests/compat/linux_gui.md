@@ -6,6 +6,36 @@ private 4 GiB images. The first boot downloads Debian packages. Verification
 boots that image with QEMU snapshots and restricted networking. No host X
 server, host browser profile or graphical host program is involved.
 
+## Linux i386 compatibility mode
+
+The offline i386 test needs NASM and GNU ld with the `elf_i386` emulation.
+It assembles a small Linux executable and launches it directly and through
+the 64-bit unprivileged user launcher. Both runs check the initial argument
+and environment vectors, auxiliary vector, stack alignment, an unsupported
+system call, anonymous mmap2, munmap, epoll, time32, futex, write and
+exit status 37. The test also checks that unsupported ioctl, fcntl
+and IPC_STAT structures leave a canary untouched.
+
+```sh
+python3 tests/compat/linux_i386.py --output build/lxe-i386
+```
+
+For the dynamic test, extract Debian Bookworm's `libc6:i386` into a local
+scratch directory. Supply the directory containing `ld-linux.so.2` and
+`libc.so.6`. The test uses a C compiler supporting `-m32`, links a PIE
+against that libc and checks TLS, scheduling and heap allocation.
+
+```sh
+python3 tests/compat/linux_i386.py --output build/lxe-i386-glibc \
+    --glibc /path/to/extracted/lib/i386-linux-gnu
+```
+
+The kernel loads both ELF classes through its segment mapper. The i386
+process uses the x86 compatibility code selector, a low address space and
+Linux INT 0x80 system calls. The current subset leaves unsupported calls
+at `ENOSYS`. A successful libc probe alone does not establish support for
+threaded games, a graphical Steam session or 32-bit graphics libraries.
+
 ## Firefox ESR and Thunderbird
 
 ```sh

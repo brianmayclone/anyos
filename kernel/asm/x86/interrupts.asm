@@ -141,6 +141,7 @@ ISR_NOERRCODE 28    ; Reserved
 ISR_NOERRCODE 29    ; Reserved
 ISR_NOERRCODE 30    ; Reserved
 ISR_NOERRCODE 31    ; Reserved
+ISR_NOERRCODE 128   ; Linux i386 int 0x80
 
 ; =============================================================================
 ; IRQ stubs - Hardware Interrupts (INT 32-55)
@@ -249,6 +250,7 @@ isr_common_stub:
     mov es, ax
 
     ; Pass pointer to InterruptFrame as first arg (System V ABI: RDI)
+    cld                           ; System V code requires DF clear, IRET restores user flags
     mov rdi, rsp
     call isr_handler
 

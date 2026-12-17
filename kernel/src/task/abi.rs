@@ -2,7 +2,7 @@
 //!
 //! The syscall entry code is shared, but processes can opt into a different
 //! userspace ABI. Native anyOS programs keep the existing syscall numbering and
-//! register convention; lxe processes use the Linux x86_64 syscall ABI; wxe
+//! register convention; LXE uses the Linux x86_64 or i386 syscall ABI; wxe
 //! processes use the Windows x86_64 NT syscall ABI profile exposed by WXE's
 //! own `ntdll.dll`.
 
@@ -15,15 +15,26 @@ pub enum AbiPersonality {
     WindowsX86_64,
     /// i386 Windows application, using WXE services via an in-process 64-bit gate.
     WindowsI386,
+    /// Linux i386 process using the legacy int 0x80 calling convention.
+    LinuxI386,
 }
 
 impl AbiPersonality {
+    pub const fn is_linux(self) -> bool {
+        matches!(self, Self::LinuxX86_64 | Self::LinuxI386)
+    }
+
+    pub const fn is_i386(self) -> bool {
+        matches!(self, Self::LinuxI386 | Self::WindowsI386)
+    }
+
     pub const fn event_tag(self) -> u32 {
         match self {
             AbiPersonality::AnyOs => 0,
             AbiPersonality::LinuxX86_64 => 1,
             AbiPersonality::WindowsX86_64 => 2,
             AbiPersonality::WindowsI386 => 3,
+            AbiPersonality::LinuxI386 => 4,
         }
     }
 
@@ -35,6 +46,7 @@ impl AbiPersonality {
             1 => AbiPersonality::LinuxX86_64,
             2 => AbiPersonality::WindowsX86_64,
             3 => AbiPersonality::WindowsI386,
+            4 => AbiPersonality::LinuxI386,
             _ => AbiPersonality::AnyOs,
         }
     }

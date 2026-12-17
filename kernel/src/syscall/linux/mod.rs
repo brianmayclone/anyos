@@ -12,6 +12,8 @@ mod event;
 mod fb;
 mod fs;
 mod io;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod i386;
 mod ipc;
 mod memory;
 mod namespace;
@@ -630,7 +632,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SETRLIMIT => linux_setrlimit(a1, a2),
         LINUX_SYS_GETTID => crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64,
         LINUX_SYS_TIME => linux_time(a1),
-        LINUX_SYS_FUTEX => linux_futex(a1, a2, a3, a4, a5, a6),
+        LINUX_SYS_FUTEX => linux_futex(a1, a2, a3, a4, a5, a6, false),
         LINUX_SYS_SCHED_SETAFFINITY => linux_sched_setaffinity(linux_i32_arg(a1), a2, a3),
         LINUX_SYS_GETCPU => linux_getcpu(a1, a2),
         LINUX_SYS_SCHED_GETAFFINITY => linux_sched_getaffinity(linux_i32_arg(a1), a2, a3),
@@ -638,8 +640,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_GETDENTS64 => linux_getdents64(a1 as u32, a2, a3),
         LINUX_SYS_SET_TID_ADDRESS => linux_set_tid_address(a1),
         LINUX_SYS_FADVISE64 => 0,
-        LINUX_SYS_CLOCK_GETTIME => linux_clock_gettime(a1, a2),
-        LINUX_SYS_CLOCK_GETRES => linux_clock_getres(a1, a2),
+        LINUX_SYS_CLOCK_GETTIME => linux_clock_gettime(a1, a2, false),
+        LINUX_SYS_CLOCK_GETRES => linux_clock_getres(a1, a2, false),
         LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4),
         // Linux reports only the low eight bits to wait4. In particular,
         // exit(-1) must not collide with the native waitpid error sentinel.

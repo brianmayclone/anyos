@@ -13,7 +13,7 @@ lxe init
 lxe repair
 lxe apps
 lxe gui <program> [args...]
-lxe run [--user] <linux-elf64> [args...]
+lxe run [--user] <linux-elf> [args...]
 lxe gui [--user] [--indirect | --software] <absolute-linux-path> [args...]
 lxe gui [--user] --virgl <absolute-linux-path> [args...]
 lxe gimp [--setup | --version | /absolute/path/to/image]
@@ -317,7 +317,7 @@ to "repair" it.
 
 ## `lxe run`
 
-Starts a Linux ELF64 binary through `SYS_LXE_SPAWN`.
+Starts an x86-64 or i386 Linux ELF binary through `SYS_LXE_SPAWN`.
 
 ```sh
 lxe run /usr/bin/passwd root
@@ -330,7 +330,7 @@ are passed through unchanged.
 
 Before spawning, the CLI diagnoses the ELF header:
 
-- validates ELF64.
+- validates the x86-64 ELF64 or i386 ELF32 header.
 - warns for `ET_DYN` / PIE.
 - prints `PT_INTERP` and resolved interpreter path.
 - reports missing interpreter paths.

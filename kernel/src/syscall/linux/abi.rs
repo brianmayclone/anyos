@@ -7,6 +7,14 @@ pub(super) fn write_linux_uts_field(base: u64, index: u64, value: &[u8]) {
     }
 }
 
+pub(super) fn compat32() -> bool {
+    crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::LinuxI386
+}
+
+pub(super) fn stat_size() -> u64 {
+    if compat32() { 96 } else { 144 }
+}
+
 pub(super) fn write_linux_stat(
     stat_ptr: u64,
     dev: u64,
@@ -28,6 +36,25 @@ pub(super) fn write_linux_stat(
     };
     let full_mode = file_type_bits | (mode & 0o7777);
     unsafe {
+        // i386 stat64 uses 4-byte alignment and keeps a legacy low inode
+        // before st_mode in addition to the complete 64-bit inode at the end.
+        if compat32() {
+            core::ptr::write_bytes(stat_ptr as *mut u8, 0, 96);
+            write_u64(stat_ptr, 0, dev);
+            write_u32(stat_ptr, 12, ino.max(1) as u32);
+            write_u32(stat_ptr, 16, full_mode);
+            write_u32(stat_ptr, 20, 1);
+            write_u32(stat_ptr, 24, uid);
+            write_u32(stat_ptr, 28, gid);
+            write_u64(stat_ptr, 44, size);
+            write_u32(stat_ptr, 52, 4096);
+            write_u64(stat_ptr, 56, size.div_ceil(512));
+            for offset in [64, 72, 80] {
+                write_u32(stat_ptr, offset, mtime);
+            }
+            write_u64(stat_ptr, 88, ino.max(1));
+            return;
+        }
         core::ptr::write_bytes(stat_ptr as *mut u8, 0, 144);
         write_u64(stat_ptr, 0, dev);
         write_u64(stat_ptr, 8, ino.max(1));
@@ -126,19 +153,19 @@ pub(super) fn anyos_file_type(file_type: crate::fs::file::FileType) -> u32 {
 }
 
 pub(super) unsafe fn write_u32(base: u64, offset: u64, value: u32) {
-    *((base + offset) as *mut u32) = value;
+    ((base + offset) as *mut u32).write_unaligned(value);
 }
 
 pub(super) unsafe fn write_u16(base: u64, offset: u64, value: u16) {
-    *((base + offset) as *mut u16) = value;
+    ((base + offset) as *mut u16).write_unaligned(value);
 }
 
 pub(super) unsafe fn write_u64(base: u64, offset: u64, value: u64) {
-    *((base + offset) as *mut u64) = value;
+    ((base + offset) as *mut u64).write_unaligned(value);
 }
 
 pub(super) unsafe fn read_u64(base: u64, offset: u64) -> u64 {
-    *((base + offset) as *const u64)
+    ((base + offset) as *const u64).read_unaligned()
 }
 
 pub(super) fn linux_dir_type(entry: &crate::fs::file::DirEntry) -> u8 {

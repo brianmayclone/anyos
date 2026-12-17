@@ -28,7 +28,12 @@ const LXE_ROOTFS: &str = "/System/var/lxe/rootfs";
 const LINUX_MAIN_DYN_BASE: u64 = 0x0000_5555_0000_0000;
 const LINUX_INTERP_BASE: u64 = 0x0000_7000_0000_0000;
 
-struct LinuxElf64Info {
+const I386_MAIN_DYN_BASE: u64 = 0x5655_0000;
+pub(super) const I386_INTERP_BASE: u64 = 0xe000_0000;
+const I386_STACK_TOP: u64 = 0xffff_f000;
+
+struct LinuxElfInfo {
+    i386: bool,
     entry: u64,
     phdr_addr: u64,
     phent: u64,
@@ -40,39 +45,15 @@ struct LinuxElf64Info {
     segments: Vec<(u64, u64, u64, u8)>,
 }
 
-fn inspect_linux_elf64(file: &LinuxImage) -> Result<LinuxElf64Info, &'static str> {
-    let data = file.prefix();
-    if data.len() < core::mem::size_of::<Elf64Header>() {
-        return Err("ELF64 file too small");
-    }
-    if !is_elf(data) || elf_class(data) != ELFCLASS64 {
-        return Err("lxe: expected ELF64 binary");
-    }
-
-    let hdr = unsafe { &*(data.as_ptr() as *const Elf64Header) };
-    let entry = hdr.e_entry;
-    let e_type = hdr.e_type;
-    let ph_off = hdr.e_phoff as usize;
-    let ph_size = hdr.e_phentsize as usize;
-    let ph_num = hdr.e_phnum as usize;
-
-    if ph_size < core::mem::size_of::<Elf64Phdr>() {
-        return Err("lxe: ELF64 program header entry too small");
-    }
-    if ph_num == 0 {
-        return Err("lxe: ELF64 has no program headers");
-    }
-    let ph_table_size = ph_size
-        .checked_mul(ph_num)
-        .ok_or("lxe: ELF64 program header table overflow")?;
-    let table = file.program_headers(ph_off, ph_table_size)?;
+fn inspect_linux_elf(file: &LinuxImage) -> Result<LinuxElfInfo, &'static str> {
+    let layout = elf::Layout::parse(file.prefix())?;
+    let ph_off = layout.offset;
+    let table = file.program_headers(ph_off, layout.table_size())?;
 
     let mut phdr_addr = 0u64;
     let mut interp_path = None;
     let mut segments = Vec::new();
-    for i in 0..ph_num {
-        let ph_offset = i * ph_size;
-        let phdr = unsafe { &*(table.as_ptr().add(ph_offset) as *const Elf64Phdr) };
+    for phdr in layout.segments(table) {
         let p_type = phdr.p_type;
         let p_offset = phdr.p_offset;
         let p_vaddr = phdr.p_vaddr;
@@ -106,15 +87,16 @@ fn inspect_linux_elf64(file: &LinuxImage) -> Result<LinuxElf64Info, &'static str
         }
     }
 
-    Ok(LinuxElf64Info {
+    Ok(LinuxElfInfo {
         segments,
-        entry,
+        entry: layout.entry,
+        i386: layout.i386,
         phdr_addr,
-        phent: ph_size as u64,
-        phnum: ph_num as u64,
+        phent: layout.stride as u64,
+        phnum: layout.count as u64,
         interp_path,
         interp_base: 0,
-        is_dyn: e_type == ET_DYN,
+        is_dyn: layout.kind == ET_DYN,
     })
 }
 
@@ -284,17 +266,13 @@ fn copy_to_user_pd(pd_phys: crate::memory::address::PhysAddr, dst: u64, src: &[u
     }
 }
 
-fn push_linux_u64(buf: &mut alloc::vec::Vec<u8>, value: u64) {
-    buf.extend_from_slice(&value.to_ne_bytes());
-}
-
 fn write_linux_initial_stack_vectors(
     pd_phys: crate::memory::address::PhysAddr,
     stack_top: u64,
     stack_bottom: u64,
     argv: &[alloc::string::String],
     envp: &[alloc::string::String],
-    elf: &LinuxElf64Info,
+    elf: &LinuxElfInfo,
 ) -> Result<u64, &'static str> {
     if argv.is_empty() {
         return Err("lxe: empty argv");
@@ -352,7 +330,7 @@ fn write_linux_initial_stack_vectors(
     }
     argv_ptrs.reverse();
 
-    let platform = b"x86_64\0";
+    let platform: &[u8] = if elf.i386 { b"i686\0" } else { b"x86_64\0" };
     sp = sp
         .checked_sub(platform.len() as u64)
         .ok_or("lxe: initial stack underflow")?;
@@ -405,37 +383,27 @@ fn write_linux_initial_stack_vectors(
     auxv.push((AT_EXECFN, argv_ptrs[0]));
     auxv.push((AT_NULL, 0));
 
-    let vector_bytes = 8 + (argv_ptrs.len() + 1) * 8 + (env_ptrs.len() + 1) * 8 + auxv.len() * 16;
-    if sp
-        .checked_sub(vector_bytes as u64)
-        .ok_or("lxe: initial stack underflow")?
-        & 0xF
-        != 0
-    {
-        sp = sp
-            .checked_sub(8)
-            .ok_or("lxe: initial stack alignment underflow")?;
-    }
-    sp = sp
-        .checked_sub(vector_bytes as u64)
-        .ok_or("lxe: initial stack underflow")?;
+    let width = if elf.i386 { 4 } else { 8 };
+    let vector_bytes = (argv_ptrs.len() + env_ptrs.len() + 3 + auxv.len() * 2) * width;
+    sp = sp.checked_sub(vector_bytes as u64).ok_or("lxe: initial stack underflow")? & !15;
     if sp < stack_bottom {
         return Err("lxe: initial stack exceeds mapped stack");
     }
 
-    let mut vectors = alloc::vec::Vec::<u8>::new();
-    push_linux_u64(&mut vectors, argv_ptrs.len() as u64);
+    let mut vectors = Vec::with_capacity(vector_bytes);
+    let mut push_word = |value: u64| vectors.extend_from_slice(&value.to_le_bytes()[..width]);
+    push_word(argv_ptrs.len() as u64);
     for ptr in argv_ptrs {
-        push_linux_u64(&mut vectors, ptr);
+        push_word(ptr);
     }
-    push_linux_u64(&mut vectors, 0);
+    push_word(0);
     for ptr in env_ptrs {
-        push_linux_u64(&mut vectors, ptr);
+        push_word(ptr);
     }
-    push_linux_u64(&mut vectors, 0);
+    push_word(0);
     for (key, value) in auxv {
-        push_linux_u64(&mut vectors, key);
-        push_linux_u64(&mut vectors, value);
+        push_word(key);
+        push_word(value);
     }
 
     for (addr, bytes) in &payload_chunks {
@@ -462,7 +430,7 @@ fn map_linux_sigreturn_trampoline(
 
 fn describe_segments(
     maps: &mut crate::memory::vma::linux_maps::Maps,
-    elf: &LinuxElf64Info,
+    elf: &LinuxElfInfo,
     bias: u64,
     path: &str,
 ) {
@@ -488,25 +456,14 @@ fn load_linux_image_into_pd(
         return Err("lxe: program file is empty");
     }
 
-    let mut total_user_pages = map_linux_sigreturn_trampoline(pd_phys)?;
-
+    let mut linux_elf = inspect_linux_elf(image)?;
+    let compat = linux_elf.i386;
+    let mut total_user_pages = if compat { 0 } else { map_linux_sigreturn_trampoline(pd_phys)? };
     let stack_aslr_offset = random_page_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
-    let aslr_stack_top = USER_STACK_TOP - stack_aslr_offset;
+    let aslr_stack_top = (if compat { I386_STACK_TOP } else { USER_STACK_TOP }) - stack_aslr_offset;
     let stack_bottom = aslr_stack_top - USER_STACK_PAGES * PAGE_SIZE;
     let stack_flags = PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag();
 
-    let class = elf_class(data);
-    if class != ELFCLASS64 {
-        if class == ELFCLASS32 {
-            return Err("lxe: ELF32 Linux binaries are not supported");
-        }
-        if is_elf(data) {
-            return Err("lxe: unknown Linux ELF class");
-        }
-        return Err("lxe: only ELF64 Linux binaries are supported");
-    }
-
-    let mut linux_elf = inspect_linux_elf64(image)?;
     let stack_mapped = virtual_mem::map_pages_range_in_pd(
         pd_phys,
         VirtAddr::new(stack_bottom),
@@ -517,11 +474,11 @@ fn load_linux_image_into_pd(
 
     let min_user_vaddr = 0x0001_0000;
     let main_load_bias = if linux_elf.is_dyn {
-        LINUX_MAIN_DYN_BASE
+        if compat { I386_MAIN_DYN_BASE } else { LINUX_MAIN_DYN_BASE }
     } else {
         0
     };
-    let elf_result = load_elf64_from(data, Some(image), pd_phys, min_user_vaddr, main_load_bias)?;
+    let elf_result = load_elf_from(data, Some(image), pd_phys, min_user_vaddr, main_load_bias)?;
     describe_segments(maps, &linux_elf, main_load_bias, exe);
     maps.insert(
         stack_bottom,
@@ -558,16 +515,19 @@ fn load_linux_image_into_pd(
             }
         };
         let interp_data = LinuxImage::open(&resolved_interp)?;
-        let interp_info = inspect_linux_elf64(&interp_data)?;
+        let interp_info = inspect_linux_elf(&interp_data)?;
+        if interp_info.i386 != compat || (compat && !interp_info.is_dyn) {
+            return Err("lxe: incompatible ELF interpreter");
+        }
         if interp_info.interp_path.is_some() {
             return Err("lxe: nested PT_INTERP is not supported");
         }
         let interp_load_bias = if interp_info.is_dyn {
-            LINUX_INTERP_BASE
+            if compat { I386_INTERP_BASE } else { LINUX_INTERP_BASE }
         } else {
             0
         };
-        let interp_result = load_elf64_from(
+        let interp_result = load_elf_from(
             interp_data.prefix(),
             Some(&interp_data),
             pd_phys,
@@ -700,6 +660,11 @@ fn load_and_run_with_args_x86_64(
     let argv0 = path.strip_prefix(&linux_rootfs).filter(|p| p.starts_with('/')).unwrap_or(path);
     let argv = build_spawn_argv(argv0, args);
     let envp = default_envp();
+    let abi = if elf_class(data.prefix()) == ELFCLASS32 {
+        crate::task::abi::AbiPersonality::LinuxI386
+    } else {
+        crate::task::abi::AbiPersonality::LinuxX86_64
+    };
     let mut maps = crate::memory::vma::linux_maps::Maps::default();
     let result = match load_linux_image_into_pd(
         &mut maps,
@@ -730,7 +695,7 @@ fn load_and_run_with_args_x86_64(
     crate::memory::vma::init_process(pd_phys, mmap_start);
     crate::memory::vma::edit_maps(pd_phys, |dest| *dest = maps);
     crate::task::scheduler::set_thread_user_info(tid, pd_phys, result.brk);
-    crate::task::scheduler::set_thread_abi(tid, crate::task::abi::AbiPersonality::LinuxX86_64);
+    crate::task::scheduler::set_thread_abi(tid, abi);
     crate::task::scheduler::set_thread_linux_rootfs(tid, &linux_rootfs);
     let exe = load_path.strip_prefix(&linux_rootfs).unwrap_or(&load_path);
     crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
@@ -764,7 +729,7 @@ fn load_and_run_with_args_x86_64(
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
 
-    let fmt = if is_elf(data.prefix()) { "elf64" } else { "flat" };
+    let fmt = if abi.is_i386() { "elf32" } else { "elf64" };
     crate::serial_verbose_println!(
         "spawn: '{}' -> T{} ({}, {} pages, entry={:#x})",
         path,
@@ -826,6 +791,11 @@ pub fn exec_current_linux_process(
     };
 
     let linux_rootfs = LXE_ROOTFS;
+    let abi = if elf_class(data.prefix()) == ELFCLASS32 {
+        crate::task::abi::AbiPersonality::LinuxI386
+    } else {
+        crate::task::abi::AbiPersonality::LinuxX86_64
+    };
     let mut maps = crate::memory::vma::linux_maps::Maps::default();
     let path = lxe_rootfs_relative(linux_rootfs, &load_path);
     let result = match load_linux_image_into_pd(
@@ -864,11 +834,12 @@ pub fn exec_current_linux_process(
     close_current_cloexec_fds();
 
     crate::task::scheduler::current_signal_reset_caught_for_exec();
-    crate::task::scheduler::set_thread_abi(tid, crate::task::abi::AbiPersonality::LinuxX86_64);
+    crate::task::scheduler::set_thread_abi(tid, abi);
     crate::task::scheduler::set_thread_linux_rootfs(tid, linux_rootfs);
     let exe = load_path.strip_prefix(linux_rootfs).unwrap_or(&load_path);
     crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
     crate::task::scheduler::set_thread_linux_fs_base(tid, 0);
+    crate::task::scheduler::set_thread_user_gs_base(tid, 0);
     let exec_name = load_path
         .rfind('/')
         .map(|pos| &load_path[pos + 1..])
@@ -899,6 +870,7 @@ pub fn exec_current_linux_process(
         {
             core::arch::asm!("mov cr3, {}", in(reg) new_cr3, options(nostack));
             crate::arch::x86::power::wrmsr(0xC000_0100, 0);
+            crate::arch::x86::gdt::restore_kernel_gdt(crate::arch::x86::smp::current_cpu_id() as usize);
         }
         #[cfg(target_arch = "aarch64")]
         {

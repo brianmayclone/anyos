@@ -11,7 +11,8 @@ pub struct PackageInfo {
     pub pre_depends: String,
 }
 
-pub struct Elf64Diag {
+pub struct ElfDiag {
+    pub i386: bool,
     pub entry: u64,
     pub is_dyn: bool,
     pub interp_path: Option<String>,
