@@ -343,6 +343,51 @@ static int resource_objects(void) {
     return FormatMessageW(0x800, (void *)loaded, 42, 0, line, 48, 0) == 3 &&
            line[0] == 'A' && line[1] == 'B' && line[2] == 'C' && !line[3];
 }
+API u32 RoInitialize(u32);
+API void RoUninitialize(void);
+API u32 RoActivateInstance(u32, u32 *);
+API u32 WindowsCreateString(const uint16_t *, u32, u32 *);
+API u32 WindowsCreateStringReference(const uint16_t *, u32, u32 *, u32 *);
+API u32 WindowsDeleteString(u32);
+API u32 WindowsDuplicateString(u32, u32 *);
+API const uint16_t *WindowsGetStringRawBuffer(u32, u32 *);
+API u32 WindowsStringHasEmbeddedNull(u32, int *);
+API u32 WindowsConcatString(u32, u32, u32 *);
+API u32 WindowsCompareStringOrdinal(u32, u32, int *);
+API u32 WindowsGetStringLen(u32);
+
+static int winrt_test(void) {
+    u32 header[5], ref, copy, owned, full, again, n, object = 123;
+    uint16_t raw[4] = {'x', 0, 'y', 0};
+    int embedded, order;
+    u32 base = LoadLibraryExA("api-ms-win-core-winrt-l1-1-0.dll", 0, 0x800);
+    u32 strings = LoadLibraryExA("api-ms-win-core-winrt-string-l1-1-0", 0, 0x800);
+    if (!base || !strings || !GetProcAddress(base, "RoInitialize") ||
+        !GetProcAddress(strings, "WindowsGetStringRawBuffer") || RoInitialize(1) ||
+        RoInitialize(1) != 1 || RoInitialize(0) != 0x80010106)
+        return 0;
+    RoUninitialize();
+    if (WindowsCreateString(0, 0, &owned) || owned || *WindowsGetStringRawBuffer(0, &n) || n ||
+        WindowsCreateStringReference(raw, 2, header, &ref) != 0x80070057 ||
+        WindowsCreateStringReference(raw, 3, header, &ref) || WindowsGetStringRawBuffer(ref, &n) != raw ||
+        n != 3 || WindowsStringHasEmbeddedNull(ref, &embedded) || !embedded ||
+        WindowsDuplicateString(ref, &copy) || WindowsDeleteString(ref))
+        return 0;
+    raw[0] = 'z';
+    if (WindowsCreateString(L"Test.Class", 10, &owned) || WindowsDuplicateString(owned, &again) ||
+        WindowsDeleteString(owned) || WindowsGetStringLen(again) != 10 ||
+        RoActivateInstance(again, &object) != 0x80040154 || object ||
+        WindowsConcatString(copy, again, &full) || WindowsCompareStringOrdinal(full, copy, &order) ||
+        order != 1 || WindowsDeleteString(again) || WindowsDeleteString(copy))
+        return 0;
+    const uint16_t *joined = WindowsGetStringRawBuffer(full, &n);
+    if (n != 13 || joined[0] != 'x' || joined[1] || joined[2] != 'y' || joined[3] != 'T' ||
+        joined[13] || WindowsDeleteString(full))
+        return 0;
+    RoUninitialize();
+    return 1;
+}
+
 static int test_random(void) {
     typedef unsigned char(__stdcall *Random)(void *, u32);
     u32 prov = LoadLibraryExA("api-ms-win-security-systemfunctions-l1-1-0", 0, 0x800);
@@ -1218,6 +1263,8 @@ int mainCRTStartup(void) {
         return 70;
     if (!resource_objects())
         return 97;
+    if (!winrt_test())
+        return 98;
     if (!test_random())
         return 96;
     if (!resource_test())

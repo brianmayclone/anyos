@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+// Windows Runtime base ABI for PE32. The COM apartment and all string
+// ownership stay in the Windows process.
+#include "runtime.h"
+
+void *malloc(size_t);
+void free(void *);
+u32 __stdcall CoInitializeEx(void *, u32);
+void __stdcall CoUninitialize(void);
+u32 __stdcall CoGetApartmentType(int *, int *);
+
+enum {
+    POINTER = 0x80004003,
+    INVALID = 0x80070057,
+    NO_MEMORY = 0x8007000e,
+    CLASS_NOT_REGISTERED = 0x80040154
+};
+
+// A fast-pass reference lives inside the caller's HSTRING_HEADER.
+// A zero reference count denotes borrowed storage. Owned strings are
+// immutable and include their trailing NUL in the same allocation.
+typedef struct {
+    u32 count;
+    u32 length;
+    const u16 *data;
+} String;
+_Static_assert(sizeof(String) <= 20, "PE32 HSTRING_HEADER capacity");
+
+static u32 length(const String *s) { return s ? s->length : 0; }
+static const u16 *data(const String *s) { return s ? s->data : L""; }
+
+static u32 join(const u16 *a, u32 na, const u16 *b, u32 nb, String **out) {
+    if (!out)
+        return INVALID;
+    *out = NULL;
+    if ((na && !a) || (nb && !b))
+        return POINTER;
+    if (!na && !nb)
+        return 0;
+    u32 max = (UINT32_MAX - sizeof(String)) / 2 - 1;
+    if (na > max || nb > max - na)
+        return NO_MEMORY;
+    u32 n = na + nb;
+    String *s = malloc(sizeof *s + 2 * (n + 1));
+    if (!s)
+        return NO_MEMORY;
+    u16 *dst = (u16 *)(s + 1);
+    if (na)
+        __builtin_memcpy(dst, a, na * 2);
+    if (nb)
+        __builtin_memcpy(dst + na, b, nb * 2);
+    dst[n] = 0;
+    *s = (String){1, n, dst};
+    *out = s;
+    return 0;
+}
+
+u32 WIN(WindowsCreateString, 12) WindowsCreateString(const u16 *p, u32 n, String **out) {
+    return join(p, n, NULL, 0, out);
+}
+u32 WIN(WindowsCreateStringReference, 16)
+    WindowsCreateStringReference(const u16 *p, u32 n, String *header, String **out) {
+    if (!header || !out)
+        return INVALID;
+    *out = NULL;
+    if (!p)
+        return n ? POINTER : 0;
+    if (n > (UINT32_MAX - U(p)) / 2 || p[n])
+        return INVALID;
+    if (n) {
+        *header = (String){0, n, p};
+        *out = header;
+    }
+    return 0;
+}
+u32 WIN(WindowsDeleteString, 4) WindowsDeleteString(String *s) {
+    if (s && __atomic_load_n(&s->count, __ATOMIC_RELAXED) &&
+        !__atomic_sub_fetch(&s->count, 1, __ATOMIC_ACQ_REL))
+        free(s);
+    return 0;
+}
+u32 WIN(WindowsDuplicateString, 8) WindowsDuplicateString(String *s, String **out) {
+    if (!out)
+        return INVALID;
+    if (s) {
+        u32 count = __atomic_load_n(&s->count, __ATOMIC_RELAXED);
+        if (!count)
+            return WindowsCreateString(s->data, s->length, out);
+        do {
+            if (count == UINT32_MAX)
+                return NO_MEMORY;
+        } while (!__atomic_compare_exchange_n(&s->count, &count, count + 1, 0, __ATOMIC_RELAXED,
+                                              __ATOMIC_RELAXED));
+    }
+    *out = s;
+    return 0;
+}
+u32 WIN(WindowsConcatString, 12) WindowsConcatString(String *a, String *b, String **out) {
+    return join(data(a), length(a), data(b), length(b), out);
+}
+u32 WIN(WindowsGetStringLen, 4) WindowsGetStringLen(const String *s) { return length(s); }
+const u16 *WIN(WindowsGetStringRawBuffer, 8) WindowsGetStringRawBuffer(const String *s, u32 *n) {
+    if (n)
+        *n = length(s);
+    return data(s);
+}
+int WIN(WindowsIsStringEmpty, 4) WindowsIsStringEmpty(const String *s) { return !length(s); }
+u32 WIN(WindowsStringHasEmbeddedNull, 8) WindowsStringHasEmbeddedNull(const String *s, int *out) {
+    if (!out)
+        return INVALID;
+    *out = 0;
+    for (u32 j = 0; j < length(s); ++j)
+        if (!s->data[j]) {
+            *out = 1;
+            break;
+        }
+    return 0;
+}
+u32 WIN(WindowsCompareStringOrdinal, 12)
+    WindowsCompareStringOrdinal(const String *a, const String *b, int *out) {
+    if (!out)
+        return INVALID;
+    u32 na = length(a), nb = length(b);
+    for (u32 j = 0; j < na && j < nb; ++j) {
+        if (a->data[j] != b->data[j]) {
+            *out = a->data[j] < b->data[j] ? -1 : 1;
+            return 0;
+        }
+    }
+    *out = (na > nb) - (na < nb);
+    return 0;
+}
+
+u32 WIN(RoInitialize, 4) RoInitialize(u32 mode) {
+    if (mode > 1)
+        return INVALID;
+    return CoInitializeEx(NULL, mode ? 0 : 2);
+}
+void WIN(RoUninitialize, 0) RoUninitialize(void) { CoUninitialize(); }
+
+// WXE has no registered Windows Runtime classes yet. A COM ProgID is
+// not an activation factory and must not be used as a fallback here.
+static u32 activation(const String *id, void **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    int type, qualifier, embedded;
+    if (!length(id) || WindowsStringHasEmbeddedNull(id, &embedded) || embedded)
+        return INVALID;
+    u32 status = CoGetApartmentType(&type, &qualifier);
+    return status ? status : CLASS_NOT_REGISTERED;
+}
+u32 WIN(RoGetActivationFactory, 12) RoGetActivationFactory(const String *id, const void *iid, void **out) {
+    return iid ? activation(id, out) : POINTER;
+}
+u32 WIN(RoActivateInstance, 8) RoActivateInstance(const String *id, void **out) {
+    return activation(id, out);
+}

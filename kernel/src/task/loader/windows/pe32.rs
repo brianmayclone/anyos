@@ -137,6 +137,7 @@ fn link(
                 | "shell32.dll"
                 | "advapi32.dll"
                 | "ole32.dll"
+                | "combase.dll"
                 | "crypt32.dll"
                 | "cabinet.dll"
                 | "msi.dll"

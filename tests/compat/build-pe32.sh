@@ -131,6 +131,23 @@ printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW@20\n CommandLineToArgvW@
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
 printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n CreateSolidBrush@4\n GetObjectA@12\n GetObjectW@12\n DeleteObject@4\n' > "$work/gdi.def"
 llvm-dlltool -m i386 -k -d "$work/gdi.def" -l "$work/gdi.lib"
+cat > "$work/combase.def" <<'DEF'
+LIBRARY combase.dll
+EXPORTS
+ RoInitialize@4
+ RoUninitialize@0
+ RoActivateInstance@8
+ WindowsCreateString@12
+ WindowsCreateStringReference@16
+ WindowsDeleteString@4
+ WindowsDuplicateString@8
+ WindowsGetStringRawBuffer@8
+ WindowsStringHasEmbeddedNull@8
+ WindowsConcatString@12
+ WindowsCompareStringOrdinal@12
+ WindowsGetStringLen@4
+DEF
+llvm-dlltool -m i386 -k -d "$work/combase.def" -l "$work/combase.lib"
 cat > "$work/gdiplus.def" <<'DEF'
 LIBRARY gdiplus.dll
 EXPORTS
@@ -251,7 +268,7 @@ clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-prot
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/combase.lib" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll
