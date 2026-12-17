@@ -48,11 +48,11 @@ def main():
             result = guest.command("lxe run " + mode + "/opt/elf32 test", expected_status=37)
             check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")
         print("PASS ELF32 launch, execve, clock_nanosleep, fork, clone, TIDs, inherited sockets and wait")
-        if args.glibc:
         for program, marker in (("pp64", b"LXE_PPOLL_AMD64_OK"), ("pp32", b"LXE_PPOLL_I386_OK")):
             check(marker in guest.command("lxe run --user /opt/" + program),
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
+        if args.glibc:
             for program in ("modes32", "modes64"):
                 check(b"LXE_MODES_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " creation, umask, mode or rename failed")
