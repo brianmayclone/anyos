@@ -32,7 +32,7 @@ wxe path: C:\Users\Default\test.txt -> /System/var/wxe/drive_c/Users/Default/tes
 
 `wxe inspect <path>` should run entirely in native anyOS userland and print:
 
-- PE kind: `PE32+`, machine, subsystem
+- PE kind: `PE32` or `PE32+`, machine, subsystem
 - entry point and image base
 - section table with flags
 - data-directory presence:

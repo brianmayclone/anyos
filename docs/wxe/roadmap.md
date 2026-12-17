@@ -246,7 +246,7 @@ GUI applications are still rejected in this tier.
 ## Non-Goals for First Acceptance
 
 - Running GUI subsystem applications.
-- Running 32-bit Windows PE32 applications.
+- Full Win32 coverage beyond the [experimental PE32 runtime](pe32.md).
 - Loading Microsoft system DLLs.
 - Supporting kernel drivers.
 - Implementing services, COM, MSI installers or full registry semantics.

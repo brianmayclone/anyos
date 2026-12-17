@@ -1,10 +1,9 @@
 # Microsoft Office on WXE
 
-**Installation is blocked.** The current WXE runtime can inspect PE32
-images and execute selected x64 PE32+ programs. Microsoft ships 32-bit
-bootstrap programs even for the 64-bit Office suite. Selecting
-`OfficeClientEdition="64"` changes the requested application architecture.
-WXE must still start the installer before it can read that setting.
+**Office installation remains blocked.** All three original i386 bootstrap
+programs now run code in [WXE compatibility mode](pe32.md). Selecting
+`OfficeClientEdition="64"` in the configuration changes the requested
+application architecture. The installer itself still needs Win32 support.
 
 ## What ran in anyOS
 
@@ -15,12 +14,17 @@ with external networking disabled. Each test used the built-in WXE loader.
 
 | Component | PE architecture | Result |
 | --- | --- | --- |
-| ODT self-extractor | i386 | WXE rejected launch with status 1 |
-| Extracted ODT `setup.exe /configure odt.xml` | i386 | Rejected before configuration with status 1 |
-| Retail `Office/Setup64.exe` | i386 | Rejected before startup with status 1 |
+| ODT self-extractor | i386 | Relaunched a second PE32 process. Last failed lookup was `DialogBoxParamW`. Both processes exited with `0xffffffff` |
+| Extracted ODT `setup.exe /configure odt.xml` | i386 | Reached missing `KERNEL32!RaiseException` and exited with 127 |
+| Retail `Office/Setup64.exe` | i386 | Reached missing `ADVAPI32!EventRegister` and exited with 127 |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | Passed the earlier RTTI failure. Reached unresolved `_CxxThrowException` and faulted at RVA `0x1984f2` with exit 139 |
 | `OfficeClickToRun.exe` | AMD64 | Passed static TLS initialization. Delay-loading `WS2_32.dll` failed, followed by unresolved `RaiseException` and exit 139 |
 | `IntegratedOffice.exe` | AMD64 | Reached missing `msi.dll`, then unresolved `RaiseException` and exit 139 |
+
+These are separate diagnostic runs. The self-extractor did not complete.
+The runner staged the extracted setup using cabextract. The setup probe
+does not establish that the XML was processed. A failed dynamic lookup
+can be optional, and the cause of the exception in setup is still unknown.
 
 The three x64 probes launched each component from the same cabinet
 individually. They do not verify deployment, service installation,
@@ -33,6 +37,9 @@ Track [Office installation #38](https://github.com/brianmayclone/anyos/issues/38
 [MSI queries #44](https://github.com/brianmayclone/anyos/issues/44),
 [Winsock #46](https://github.com/brianmayclone/anyos/issues/46) and
 [Win64 exception handling #47](https://github.com/brianmayclone/anyos/issues/47).
+The PE32 follow-ups cover [dialog resources #48](https://github.com/brianmayclone/anyos/issues/48),
+[Win32 exceptions #49](https://github.com/brianmayclone/anyos/issues/49) and
+[event providers #50](https://github.com/brianmayclone/anyos/issues/50).
 
 ## Reproduce the offline check
 
@@ -64,10 +71,10 @@ stream. It reports launcher errors and Windows process exit codes
 separately, and exits nonzero when a check fails. The current result is 1.
 Only private staging and serial logs remain in the output directory.
 
-## Native runtime coverage
+## Native Win64 runtime coverage
 
 The standard `hello.exe` probe exercises these functions without Microsoft
-software, including failure paths. They are shared by all WXE applications.
+software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i386 runtime separately.
 
 - UTF-16 ordinal comparisons support counted strings and single-unit
   uppercase mapping. `CompareStringEx` supports a limited default,

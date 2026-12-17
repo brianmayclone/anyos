@@ -5,16 +5,16 @@ for `wxe`.
 
 ## ABI Personality
 
-anyOS threads already carry an ABI personality for native anyOS and LXE. WXE
-adds a third value:
+The thread ABI selects the loader and syscall dispatch path.
 
 | Personality | Meaning |
 | --- | --- |
 | `AnyOs` | Native anyOS syscall ABI and loader behavior. |
 | `LinuxX86_64` | Linux x86_64 syscall ABI, Linux path translation and Linux ELF64 startup. |
 | `WindowsX86_64` | Windows x86_64 NT syscall ABI, Windows path translation, PE32+ startup and WXE DLL environment. |
+| `WindowsI386` | [PE32 compatibility mode](pe32.md) with a 32-bit TEB, stack and runtime on x86-64. |
 
-`SYS_WXE_SPAWN` creates a process with `WindowsX86_64` personality. Fork-style
+`SYS_WXE_SPAWN` selects the Windows personality from the PE header. Fork-style
 inheritance is not a Windows primitive and must not reuse LXE `fork` semantics.
 Later WXE process creation should be modeled through Windows process APIs
 (`CreateProcessW`/`NtCreateUserProcess`) and use a fresh PE loader path.
@@ -30,7 +30,7 @@ x86_64 `SYSCALL` still enters the common kernel syscall path. In
 
 - `AnyOs` goes to the normal anyOS syscall table.
 - `LinuxX86_64` goes to `kernel/src/syscall/linux/`.
-- `WindowsX86_64` goes to `kernel/src/syscall/windows/`.
+- `WindowsX86_64` and `WindowsI386` go to `kernel/src/syscall/windows/`.
 
 The WXE syscall ABI is the Windows x64 `ntdll` convention:
 
@@ -148,7 +148,7 @@ Tier 0 should cover PE loader startup and small console CRT programs:
 Each handler returns Windows `NTSTATUS` values. User-mode WXE DLLs are
 responsible for mapping NTSTATUS to Win32 `GetLastError()` codes.
 
-## PE32+ Loading
+## PE Loading
 
 The WXE loader lives in `kernel/src/task/loader/windows.rs`.
 
@@ -156,18 +156,19 @@ Supported first-slice inputs:
 
 - PE32+ x86_64 executable images (`Machine = AMD64`, optional header magic
   `0x20b`).
-- Console subsystem binaries.
+- PE32 i386 executables with optional header magic `0x10b` and a compatible
+  load address or HIGHLOW relocations.
+- Console and GUI subsystem headers. Each API still needs runtime support.
 - Images with normal section tables, import tables, base relocations and
   optional TLS callbacks.
 - ASLR-capable and fixed-image binaries where the preferred base is available.
 
 Rejected first-slice inputs:
 
-- PE32 32-bit images.
+- DLLs as process entry points.
 - ARM/ARM64 Windows images.
 - Kernel drivers.
-- GUI subsystem images.
-- Images requiring unsupported import DLLs or exports.
+- Images with inconsistent machine and optional header types.
 
 The loader must:
 

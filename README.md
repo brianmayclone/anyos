@@ -148,9 +148,9 @@ Impress also opened. On [WXE](docs/wxe/cli.md#libreoffice), the Windows x64
 build reports its version. [Windows desktop support is in progress](https://github.com/brianmayclone/anyos/issues/7).
 
 [Microsoft Office installation on WXE](docs/wxe/office.md) is blocked.
-The deployment tool and the tested 64-bit Office media use 32-bit startup
-programs. WXE can identify these executables. Running them requires
-[PE32 support](https://github.com/brianmayclone/anyos/issues/41).
+The deployment tool, extracted setup and retail installer now execute
+32-bit code through [WXE on x86-64](docs/wxe/pe32.md). Further Windows
+APIs and services are required before Office can be installed.
 
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |
 |:---:|:---:|
@@ -284,7 +284,7 @@ for workloads and limitations.
 | Graphics | [VirGL](tests/graphics/virgl.md) can share a host GPU. [Forger](tests/graphics/forger.md) runs in a window and fullscreen. The [path tracing preview](tests/graphics/paths.md) uses shaders or the CPU. Dedicated ray-tracing cores remain unused. Direct [AMD](tests/graphics/amd.md) and [NVIDIA](tests/graphics/nvidia.md) support is experimental. |
 | Browser | [Surf](docs/surf.md) scored **1.24 ± 0.061** in the latest complete Speedometer 3.1 run under concurrent load. Earlier runs reached **1.45 ± 0.098** and **1.57 ± 0.082** on four vCPUs with standard VGA. The maximized window shows the gauge. Complex layouts and JavaScript performance remain active work. |
 | Linux | [LXE](docs/lxe/README.md) bootstraps Debian and runs selected command-line and [X11 applications](tests/compat/linux_gui.md). Smoke tests cover Node.js, gh, rustc and Cargo. Chrome passed repeated local tests on four vCPUs. [WebGL 2](docs/lxe/glx.md) passed on VirGL. Chrome blocks WebGL on llvmpipe. |
-| Windows | [WXE](docs/wxe/README.md) runs selected PE32+ programs. [Desktop tests](tests/compat/windows_apps.md) cover Wine builds of Notepad and WordPad and a calculator example. Compatibility with arbitrary Windows applications is limited. |
+| Windows | [WXE](docs/wxe/README.md) runs selected PE32+ and experimental PE32 programs. [Desktop tests](tests/compat/windows_apps.md) cover Wine builds of Notepad and WordPad and a calculator example. Compatibility with arbitrary Windows applications is limited. |
 | Local inference | [libinfer](libs/libinfer/README.md) runs supported Llama and Qwen2 GGUF models. In the [Qwen2.5-Coder 1.5B guest test](docs/ai-inferenz.md), three warm 24-token answers took 2.10 s on a shared RTX 5090 with CPU assistance and 8.13 s on the CPU alone. Cold starts vary by prompt. |
 | Media | [External codecs](docs/video-codecs.md) provide user-space decoding. See [playback tests](tests/graphics/video.md) for codec and performance limits. |
 | Notebooks | The [notebook hardware guide](docs/notebook-hardware.md) covers firmware display handoff, Ethernet, USB and PS/2 input, and the remaining work on internal touchpads and Wi-Fi. |

@@ -29,7 +29,7 @@ wxe import-ms <source>
 The [staging helper](../../scripts/stage-compat-apps.py) extracts the vendor
 packages into a private image tree. You can also copy an installed Windows
 x64 application directory to the mapped C drive. Keep all subdirectories
-together. The x86 bootstrap installers cannot run as PE32+ applications.
+together. The [PE32 runtime](pe32.md) can start selected x86 installers.
 
 | Application | Directory on C | Current coverage |
 | --- | --- | --- |
@@ -84,8 +84,9 @@ creates a missing user registry in the WXE Default profile on first use.
 `wxe run` returns status 1 if it cannot prepare WXE, read the file, validate
 the image or start the process. A successful launch returns status 0 and
 prints the Windows process exit code separately. Check that code when
-verifying an installer. A PE32 i386 bootstrapper requires a 32-bit Windows
-runtime even when the application it installs targets x64.
+verifying an installer. For PE32 programs, WXE installs its own runtime in
+`C:\Windows\SysWOW64`. A `WXE32: missing` diagnostic identifies the first
+unresolved import called by the program. The process then exits with 127.
 
 ## Config
 

@@ -30,7 +30,9 @@ python3 tests/compat/run.py --tools
 Der Standardlauf prüft den Aufbau eines Debian-Rootfs mit LXE, Bibliothekscache,
 Shell, Entpacken, C-Compiler, Ereignisse, Prozessende, konkurrierende
 Seitenfehler, Auslagern, Copy-on-Write und Dateikohärenz. WXE startet
-eigenständige PE-Prozesse und öffnet native Dialoge. Der XCB-Test prüft
+eigenständige PE-Prozesse und öffnet native Dialoge. Der
+[PE32-Test](../../docs/wxe/pe32.md) prüft den 32-Bit-Modus einschließlich
+TLS, Stack, Argumenten und den Wechsel zurück zu 64-Bit-Programmen. Der XCB-Test prüft
 Tastatur und Neuzeichnen. Die Linux- und Windows-Ausgaben von
 [Mosaic](../../examples/compat/mosaic/) zeichnen ein Fenster und speichern
 ein Bild. Zusätzliche Tests mit externen Anwendungen stehen in

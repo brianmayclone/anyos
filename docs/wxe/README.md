@@ -17,7 +17,7 @@ wxe run /system/bin/mosaic.exe
 ```
 
 A normal image can also run `wxe shell` and use the default drive directory
-`/System/var/wxe/drive_c`. Supply your own compatible x64 PE application.
+`/System/var/wxe/drive_c`. Supply your own compatible PE application.
 The [desktop runner](../../tests/compat/windows_apps.md) describes the
 separate test inputs for Wine Notepad, Wine WordPad and a calculator.
 The [Microsoft Office installer diagnostic](office.md) covers the PE32
@@ -33,8 +33,8 @@ selected GUI programs to the anyOS desktop. See the [editor example](../../examp
 for a small reproducible workload. Exact support depends on the imports,
 messages and drawing operations used by each program.
 
-32-bit binaries, Windows kernel drivers and full COM desktop integration
-are outside this scope. Check the serial log for loader, import, NT and
+[PE32 support](pe32.md) is experimental and covers a smaller set of APIs.
+Windows kernel drivers and full COM desktop integration remain out of scope. Check the serial log for loader, import, NT and
 handle errors when testing a new program. The design documents below also
 cover planned components.
 
