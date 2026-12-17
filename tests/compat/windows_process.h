@@ -1,4 +1,5 @@
 // Win64 process information and pointer encoding in the native guest.
+IMPORT int ProcessIdToSessionId(unsigned, unsigned *);
 IMPORT unsigned GetModuleFileNameW(uintptr_t, Unit *, unsigned);
 IMPORT uintptr_t GetModuleHandleA(const char *);
 IMPORT unsigned K32GetModuleFileNameExA(uintptr_t, uintptr_t, char *, unsigned);
@@ -38,6 +39,12 @@ static unsigned pointer_worker(void *arg) {
 
 static void test_process(void) {
     test_identity();
+    unsigned pid = GetCurrentProcessId(), session = UINT32_MAX;
+    if (!ProcessIdToSessionId(pid, &session) || session == UINT32_MAX ||
+        ProcessIdToSessionId(pid + 1, &session) || GetLastError() != 5 ||
+        ProcessIdToSessionId(0, &session) || GetLastError() != 87 ||
+        ProcessIdToSessionId(pid, NULL) || GetLastError() != 87)
+        ExitProcess(210);
     uintptr_t self = GetCurrentProcess(), allowed, active, info[6];
     Unit path[260], wide[260];
     char ansi[260];

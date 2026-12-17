@@ -583,6 +583,7 @@ kernel32.dll!GetThreadPriority=forward:kernelbase.dll!GetThreadPriority
 kernel32.dll!SetThreadPriority=forward:kernelbase.dll!SetThreadPriority
 kernel32.dll!GetExitCodeThread=forward:kernelbase.dll!GetExitCodeThread
 kernel32.dll!GetCurrentProcessId=forward:kernelbase.dll!GetCurrentProcessId
+kernel32.dll!ProcessIdToSessionId=forward:wxegdi.dll!ProcessIdToSessionId
 kernel32.dll!GetCurrentThreadId=forward:kernelbase.dll!GetCurrentThreadId
 kernel32.dll!GetCurrentDirectoryW=forward:kernelbase.dll!GetCurrentDirectoryW
 kernel32.dll!SetCurrentDirectoryW=forward:kernelbase.dll!SetCurrentDirectoryW

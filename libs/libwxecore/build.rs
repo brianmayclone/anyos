@@ -78,7 +78,7 @@ fn build_graphics() {
             "GetModuleHandleExA GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetSystemInfo MultiByteToWideChar GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateEventW SetEvent ResetEvent WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect RegisterWindowMessageW WxeWindowOwner WxeTryMessage WxePostQuit"),
-        ("ntdll", "RtlGetVersion"),
+        ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("ole32", "CoCreateGuid"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
         ("ucrtbase", "_errno"),

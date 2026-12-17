@@ -17,6 +17,7 @@ EXPORTS
  UnmapViewOfFile
  CloseHandle
  GetCurrentProcessId
+ ProcessIdToSessionId
  GetComputerNameW
  GetCurrentThreadId
  CreateThread
