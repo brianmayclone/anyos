@@ -77,11 +77,11 @@ pub struct Download {
     title: ui::Label,
     folder: ui::TextField,
     name: ui::TextField,
-    choose: ui::Button,
+    choose: ui::PlainButton,
     space: ui::Label,
     bar: ui::ProgressBar,
     status: ui::Label,
-    cancel: ui::Button,
+    cancel: ui::PlainButton,
     start: ui::Button,
     path: String,
     resume: bool,
@@ -92,21 +92,21 @@ impl Download {
         let p = panel(win);
         label(
             &p,
-            28,
-            22,
-            765,
+            20,
+            13,
+            650,
             t("Download installation media"),
-            23,
+            18,
             colors().text,
         );
-        line(&p, 28, 77, 790);
-        let art = image(&p, 28, 111);
-        let title = label(&p, L, 99, 530, "", 19, colors().text);
-        let space = label(&p, L, 138, 530, "", 14, colors().text_secondary);
-        label(&p, L, 174, 530, t("Save in"), 14, colors().text);
-        let folder = field(&p, L, 203, 409, "/Volumes/disk1", 225);
+        line(&p, 0, 55, W);
+        let art = image(&p, 20, 78);
+        let title = label(&p, L, 68, 475, "", 16, colors().text);
+        let space = label(&p, L, 99, 475, "", 13, colors().text_secondary);
+        label(&p, L, 134, 475, t("Save in"), 14, colors().text);
+        let folder = field(&p, L, 161, 375, "/Volumes/disk1", 225);
         folder.on_text_changed(|_| app().check_destination());
-        let choose = btn(&p, R - 110, 203, 110, t("Browse…"), false, || {
+        let choose = plain(&p, R - 94, 161, 94, t("Browse…"), || {
             if let Some(path) = ui::FileDialog::open_folder() {
                 if path.len() > 225 {
                     return app().error("This path is too long.");
@@ -115,17 +115,17 @@ impl Download {
                 app().check_destination();
             }
         });
-        label(&p, L, 252, 530, t("File name"), 14, colors().text);
-        let name = field(&p, L, 281, 532, "", 230);
+        label(&p, L, 204, 475, t("File name"), 14, colors().text);
+        let name = field(&p, L, 231, 475, "", 230);
         name.on_text_changed(|_| app().check_destination());
         let bar = ui::ProgressBar::new(0);
-        attach(&p, &bar, L, 342, 532, 12);
-        let status = label(&p, L, 366, 530, "", 13, colors().text_secondary);
-        line(&p, 28, 443, 790);
-        let cancel = btn(&p, 520, 464, 132, t("Back"), false, || {
+        attach(&p, &bar, L, 285, 475, 8);
+        let status = label(&p, L, 308, 475, "", 13, colors().text_secondary);
+        line(&p, 0, 389, W);
+        let cancel = plain(&p, 422, 402, 106, t("Back"), || {
             app().cancel_download(false)
         });
-        let start = btn(&p, 664, 464, 154, t("Download"), true, || {
+        let start = btn(&p, 536, 402, 140, t("Download"), true, || {
             app().start_download()
         });
         Self {
@@ -325,7 +325,7 @@ impl App {
             && s.log.lines().any(|l| l.starts_with("AVMFETCH DONE"))
             && fs::stat(&self.fetch.path, &mut [0; 7]) == 0
         {
-            self.media.medium.set_text(&self.fetch.path);
+            self.set_medium(&self.fetch.path);
             self.hw.order.set_state(0);
             self.source_page();
         } else if s.stopping {

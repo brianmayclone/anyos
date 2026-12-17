@@ -17,7 +17,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compat.desktop import desktop, options
 from compat.run import check
-from graphics.avm import open_app, write
+from graphics.avm import choose_preset, open_app, write
 from storage.avm_media import IMAGES, verify
 
 
@@ -43,25 +43,33 @@ def pixels(frame, box, color):
 
 
 def ubuntu_language_page(frame):
-    # Require the light installer panel, Ubuntu logo and language list.
-    # The orange Plymouth logo alone also appears early during boot.
-    return (pixels(frame, (211, 212, 812, 663), (255, 255, 255)) > 240000
-            and pixels(frame, (270, 390, 420, 480), (233, 84, 32)) > 500
-            and pixels(frame, (470, 315, 792, 565), (232, 232, 232)) > 400)
+    # Identify the installer panel and Ubuntu logo, then check for text on
+    # multiple separated language rows. With area filtering there is no
+    # single stable gray value for a fractional border or glyph edge.
+    if (pixels(frame, (211, 206, 812, 657), (255, 255, 255)) <= 240000
+            or pixels(frame, (270, 384, 420, 474), (233, 84, 32)) <= 500):
+        return False
+
+    def has_text(top):
+        row = frame.crop((492, top, 620, top + 28))
+        return sum(n for n, (r, g, b) in row.getcolors(row.width * row.height)
+                   if r == g == b and r < 190) >= 24
+
+    return sum(has_text(top) for top in range(321, 545, 28)) >= 5
 
 
 def ubuntu_live_login(frame):
     # GDM sometimes shows a focused "Live session user" instead of
     # logging in automatically. Match the user tile and the Ubuntu logo.
-    return (pixels(frame, (409, 384, 615, 432), (60, 56, 55)) > 7000
-            and pixels(frame, (409, 384, 615, 432), (191, 125, 102)) > 350
-            and pixels(frame, (450, 606, 565, 654), (233, 84, 32)) > 500)
+    return (pixels(frame, (409, 378, 615, 426), (60, 56, 55)) > 7000
+            and pixels(frame, (409, 378, 615, 426), (191, 125, 102)) > 350
+            and pixels(frame, (450, 600, 565, 648), (233, 84, 32)) > 500)
 
 
 def ubuntu(guest, graphical):
     # The first entry in Ubuntu Desktop 26.04.1 is selected by default.
     wait_frame(guest, "grub", lambda f: pixels(
-        f, (170, 281, 856, 300), (170, 170, 170)) > 8000, 25)
+        f, (170, 275, 856, 294), (170, 170, 170)) > 8000, 25)
     if graphical:
         guest.key("ret")
         selected_user = False
@@ -105,10 +113,11 @@ def windows(guest):
     # Require the language selectors in addition to the background to
     # distinguish the first interactive Setup page from the boot splash.
     def language_page(frame):
-        box = (350, 420, 672, 477)
-        return (pixels(frame, (215, 220, 810, 655), (0, 25, 64)) > 210000
-                and pixels(frame, box, (255, 255, 255)) > 3000
-                and pixels(frame, box, (0, 120, 215)) > 900)
+        # Sample each field separately, away from antialiased borders.
+        return (pixels(frame, (215, 214, 810, 649), (0, 25, 64)) > 210000
+                and pixels(frame, (462, 413, 655, 432), (0, 120, 215)) > 800
+                and pixels(frame, (462, 435, 655, 451), (255, 255, 255)) > 1200
+                and pixels(frame, (462, 454, 655, 472), (255, 255, 255)) > 1200)
 
     wait_frame(guest, "windows-language", language_page, 210)
     print("PASS Windows Server 2022 Evaluation reached the language page")
@@ -123,20 +132,20 @@ def run(args):
                  extra_devices=["ide-hd,drive=data,bus=ahci0.1"]) as (guest, mouse):
         check(b"/Volumes/disk1 type exfat" in guest.command("mount"), "volume missing")
         open_app(guest)
-        mouse.drag(230 if args.linux else 510, 515)
-        mouse.drag(447, 369)
+        choose_preset(mouse.drag, kind)
+        mouse.drag(447, 363)
         write(guest, "/Volumes/disk1/" + IMAGES[kind][0])
         guest.screenshot("medium")
-        mouse.drag(837, 626)
-        mouse.drag(746, 356)
-        mouse.drag(837, 622)
-        mouse.drag(438, 517)
+        mouse.drag(783, 604)
+        mouse.drag(705, 363)
+        mouse.drag(772, 604)
+        mouse.drag(438, 504)
         guest.screenshot("hardware")
-        mouse.drag(839, 622)
+        mouse.drag(783, 604)
         guest.wait(rb"avmmanager: library saved, 1 machines", 15)
         time.sleep(.8)
         guest.screenshot("library")
-        mouse.drag(310, 518)
+        mouse.drag(310, 414)
         cpus = b"2" if args.linux else b"1"
         guest.wait(rb"AVM START  cpus=" + cpus + rb" memory=2048 MiB boot=iso", 35)
         guest.wait(rb"Booting from DVD/CD", 90)
@@ -144,7 +153,7 @@ def run(args):
             ubuntu(guest, args.desktop)
         else:
             windows(guest)
-        mouse.drag(832, 178)
+        mouse.drag(864, 185)
         guest.wait(rb"avmmanager: Guest exited 0", 25)
 
 

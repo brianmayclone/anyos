@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libimage_client = { path = "../../libs/libimage_client" }
 libavm = { path = "../../libs/libavm" }
 anyos_std = { path = "../../libs/stdlib" }
 dynlink = { path = "../../libs/dynlink" }

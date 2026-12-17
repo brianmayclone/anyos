@@ -391,6 +391,7 @@ dependencies = [
  "libanyui_client",
  "libavm",
  "libconf_schema",
+ "libimage_client",
 ]
 
 [[package]]

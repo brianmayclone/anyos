@@ -21,6 +21,8 @@ use views::*;
 const CHOICES: [Source; 3] = [Source::Linux, Source::Windows, Source::Kernel];
 
 struct App {
+    win: ui::Window,
+    geometry: core::cell::Cell<Geometry>,
     lib: Library,
     media: SourcePage,
     hw: Hardware,
@@ -53,17 +55,20 @@ fn main() {
         return;
     }
     anyos_std::i18n::init();
+    let list = io::load();
+    let height = list_height(list.as_ref().map_or(0, Vec::len));
     let win = ui::Window::new_with_flags(
         "Anywhere Virtual Machine",
         -1,
         -1,
-        W,
-        H,
+        LIST_W,
+        height,
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
-    let list = io::load();
     let (confirm, confirm_name) = removal(&win);
     let state = App {
+        win,
+        geometry: core::cell::Cell::new(Geometry::new(win)),
         lib: Library::new(&win),
         media: SourcePage::new(&win),
         hw: Hardware::new(&win),
@@ -72,7 +77,7 @@ fn main() {
         fetch: download::Download::new(&win),
         confirm,
         confirm_name,
-        error_label: label(&win, 28, 410, 790, "", 13, colors().destructive),
+        error_label: label(&win, 20, 356, W - 40, "", 13, colors().destructive),
         available: list.is_some(),
         vms: list.unwrap_or_default(),
         choosing: false,
@@ -103,8 +108,33 @@ fn main() {
 }
 
 impl App {
+    fn fit_window(&self, target: ui::View, w: u32, h: u32) {
+        let mut geometry = self.geometry.get();
+        geometry.resize(self.win, w, h);
+        self.geometry.set(geometry);
+        target.set_size(w, h);
+    }
+
+    fn library_height(&self) -> u32 {
+        list_height(if self.choosing { 0 } else { self.vms.len() })
+    }
+
     fn show(&self, target: ui::View) {
         use ui::Widget;
+        let (w, h) = if target.id() == self.lib.root.id() {
+            self.lib.layout(self.library_height());
+            (LIST_W, self.library_height())
+        } else if target.id() == self.console.root.id() {
+            (CONSOLE_W, CONSOLE_H)
+        } else if target.id() == self.confirm.id() {
+            (CONFIRM_W, CONFIRM_H)
+        } else {
+            (W, H)
+        };
+        if target.id() != self.console.root.id() {
+            self.win.set_title("Anywhere Virtual Machine");
+        }
+        self.fit_window(target, w, h);
         for p in [
             self.lib.root,
             self.media.root,
@@ -116,16 +146,28 @@ impl App {
         ] {
             p.set_visible(p.id() == target.id());
         }
+        // The panel is a neutral focus target. Hidden actions must not
+        // receive another Enter after a successful save or removal.
+        target.focus();
+        self.error_label.set_position(20, h as i32 - 90);
+        self.error_label.set_size(w - 40, 25);
         self.error_label.set_text("");
         self.error_label.set_visible(false);
     }
 
     fn error(&self, msg: &'static str) {
+        if self.win.get_size().0 == LIST_W {
+            let h = self.library_height() + 32;
+            self.fit_window(self.lib.root, LIST_W, h);
+            self.lib.layout(h);
+            self.error_label.set_position(20, h as i32 - 76);
+        }
         self.error_label.set_text(t(msg));
         self.error_label.set_visible(true);
     }
 
     fn library(&mut self, choose: bool) {
+        self.index = None;
         self.choose_page(choose);
         self.show(self.lib.root);
         if !self.available {
@@ -135,61 +177,15 @@ impl App {
 
     fn choose_page(&mut self, choose: bool) {
         self.choosing = choose || self.vms.is_empty();
-        // The soft card shadows extend past the controls themselves. Damage
-        // the page when changing the number or placement of visible cards.
-        self.lib
-            .root
-            .set_state((self.offset as u32) << 1 | u32::from(self.choosing));
-        let pages = self.vms.len().div_ceil(3);
-        self.offset = self.offset.min(pages.saturating_sub(1) * 3);
-        self.lib.title.set_text(t(if self.choosing {
-            "Create a virtual machine"
-        } else {
-            "Virtual machines"
-        }));
-        self.lib.subtitle.set_text(t(if self.choosing {
-            "Download an installer or choose your own files."
-        } else {
-            "Choose a machine to start or change its settings."
-        }));
-        self.lib.add.set_visible(!self.choosing);
-        self.lib
-            .add
-            .set_enabled(self.available && self.vms.len() < model::MAX_MACHINES);
-        self.lib
-            .back
-            .set_visible(self.choosing && !self.vms.is_empty());
-        for (i, tile) in self.lib.tiles.iter().enumerate() {
-            if self.choosing {
-                tile.draw(CHOICES[i], None, "");
-                tile.action.set_enabled(self.available);
-            } else if let Some(vm) = self.vms.get(self.offset + i) {
-                let status = if !self.online {
-                    "Hardware unavailable"
-                } else if vm.source == Source::Kernel {
-                    "Stopped"
-                } else {
-                    "Experimental boot"
-                };
-                tile.draw(vm.source, Some(vm), t(status));
-                tile.action
-                    .set_enabled(self.online && self.session.is_none());
-            } else {
-                tile.card.set_visible(false);
-            }
-        }
-        let pager = !self.choosing && pages > 1;
-        self.lib.prev.set_visible(pager);
-        self.lib.next.set_visible(pager);
-        self.lib.prev.set_enabled(self.offset > 0);
-        self.lib.next.set_enabled(self.offset + 3 < self.vms.len());
-        self.lib.page.set_visible(pager);
-        self.lib
-            .page
-            .set_text(&format!("{} / {}", self.offset / 3 + 1, pages));
-        self.lib
-            .test
-            .set_enabled(self.online && self.session.is_none());
+        let last = self.vms.len().saturating_sub(1) / 3 * 3;
+        self.offset = self.offset.min(last);
+        self.lib.update(
+            &self.vms,
+            self.choosing,
+            self.offset,
+            self.available,
+            self.online && self.session.is_none(),
+        );
     }
 
     fn page(&mut self, next: bool) {
@@ -245,7 +241,7 @@ impl App {
         } else {
             t("Choose a local ISO or download one")
         });
-        media.medium.set_text(&vm.medium);
+        self.set_medium(&vm.medium);
         media.initrd.set_text(&vm.initrd);
         media.initrd.set_visible(direct);
         media.initrd_label.set_visible(direct);
@@ -259,7 +255,6 @@ impl App {
         } else {
             "Download Ubuntu Desktop…"
         }));
-        media.eject.set_visible(!direct);
         media.hint.set_visible(!direct);
         media.remove.set_visible(index.is_some());
         let h = &self.hw;
@@ -276,6 +271,14 @@ impl App {
         h.save
             .set_text(t(if index.is_some() { "Save" } else { "Create" }));
         self.source_page();
+    }
+
+    // Setting a text field from code does not emit a text-change event.
+    fn set_medium(&self, path: &str) {
+        self.media.medium.set_text(path);
+        self.media
+            .eject
+            .set_visible(self.kind != Source::Kernel && !path.is_empty());
     }
 
     fn source_page(&self) {
@@ -303,7 +306,7 @@ impl App {
             self.hw.order.set_state(1);
         }
         self.show(self.hw.root);
-        title_text(self.hw.platform, &name, 18);
+        title_text(self.hw.platform, &name, 16);
         self.hw.note.set_text(t("Guests can write to disk images."));
     }
 
@@ -372,7 +375,7 @@ impl App {
 
     fn confirm_remove(&self) {
         if let Some(i) = self.index {
-            title_text(self.confirm_name, &self.vms[i].name, 23);
+            title_text(self.confirm_name, &self.vms[i].name, 18);
             self.show(self.confirm);
         }
     }
@@ -395,7 +398,7 @@ impl App {
                 if task != Task::Probe {
                     self.show(self.console.root);
                     let title = vm.map_or(t("Hardware test"), |v| &v.name);
-                    title_text(self.console.title, title, 20);
+                    self.win.set_title(title);
                     self.console.status.set_text(t(if vm.is_some() {
                         "Starting virtual machine…"
                     } else {

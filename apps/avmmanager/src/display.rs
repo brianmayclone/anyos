@@ -4,7 +4,7 @@
 use crate::viewport::{Viewport, MAX_HEIGHT, MAX_WIDTH};
 use anyos_std::{ipc, Vec};
 use core::sync::atomic::{fence, AtomicU32, Ordering};
-use libanyui_client::Canvas;
+use libanyui_client::{dpi, theme, Canvas};
 
 const SIZE: u32 = 16 + 4 * MAX_WIDTH * MAX_HEIGHT;
 
@@ -12,6 +12,7 @@ pub struct Display {
     pub id: u32,
     base: *const u32,
     last: u32,
+    scale: u32,
     pixels: Vec<u32>,
     pub viewport: Option<Viewport>,
     pub pointer: Option<(i32, i32)>,
@@ -39,6 +40,7 @@ impl Display {
             id,
             base,
             last: 0,
+            scale: 0,
             pixels: Vec::new(),
             viewport: None,
             pointer: None,
@@ -57,7 +59,8 @@ impl Display {
         // while the producer might be writing again.
         let seq = unsafe { &*(self.base as *const AtomicU32) };
         let frame = seq.load(Ordering::Acquire);
-        if frame == 0 || frame == self.last || frame & 1 != 0 {
+        let scale = theme::get_scale_factor();
+        if frame == 0 || (frame == self.last && scale == self.scale) || frame & 1 != 0 {
             return;
         }
         let (w, h) = unsafe {
@@ -79,19 +82,29 @@ impl Display {
         if seq.load(Ordering::Relaxed) != frame {
             return;
         }
-        if self.viewport != Some(viewport) {
-            // Preserve the full source image. anyUI samples it directly
-            // into physical pixels, including after a desktop DPI change.
-            if !canvas.set_pixel_size(w, h) {
+        let (x, y) = viewport.origin();
+        // Match anyUI's physical edge rounding at fractional scale factors.
+        // On small displays a nearest-neighbour blit can drop whole strokes
+        // from the installer text. Filter down to device pixels exactly once.
+        let device_w = dpi::span(x, viewport.width, scale).1.max(1);
+        let device_h = dpi::span(y + crate::views::CONSOLE_BAR, viewport.height, scale)
+            .1
+            .max(1);
+        let (bw, bh) = if device_w < w || device_h < h {
+            (device_w, device_h)
+        } else {
+            (w, h)
+        };
+        if self.viewport != Some(viewport) || self.scale != scale {
+            if !canvas.set_pixel_size(bw, bh) {
                 return;
             }
-            let (x, y) = viewport.origin();
             canvas.set_position(x, y);
             canvas.set_size(viewport.width, viewport.height);
             self.viewport = Some(viewport);
             self.pointer = None;
         }
-        if canvas.get_stride() != w || canvas.get_height() != h {
+        if canvas.get_stride() != bw || canvas.get_height() != bh {
             return;
         }
         let dest = canvas.get_buffer();
@@ -99,12 +112,24 @@ impl Display {
             return;
         }
         // No UI calls between reading the backing pointer and copying.
-        unsafe {
-            core::ptr::copy_nonoverlapping(self.pixels.as_ptr(), dest, count);
+        let dest = unsafe { core::slice::from_raw_parts_mut(dest, (bw * bh) as usize) };
+        if (bw, bh) == (w, h) {
+            dest.copy_from_slice(&self.pixels);
+        } else if !libimage_client::scale_image(
+            &self.pixels,
+            w,
+            h,
+            dest,
+            bw,
+            bh,
+            libimage_client::MODE_SCALE,
+        ) {
+            return;
         }
         // A state change invalidates this canvas without blanking it first.
         canvas.set_state(frame);
         self.last = frame;
+        self.scale = scale;
     }
 }
 

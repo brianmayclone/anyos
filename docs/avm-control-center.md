@@ -12,7 +12,8 @@ the guest device model and the display protocol.
 
 ## First launch
 
-Allow **Hardware virtualization** and choose **Test hardware**. In a virtual
+Allow **Hardware virtualization**. The processor icon at the bottom right
+runs **Test hardware**. In a virtual
 anyOS installation, the outer hypervisor needs to expose AMD-V or VT-x.
 Permissions can be changed in Settings under Apps. Reopen AVM after changing
 them.
@@ -29,8 +30,9 @@ them.
 3. Choose **New** beside System disk for an installation target. Optionally
    attach a second disk. Select ISO first for an installer or live system.
    Leave the ISO field empty to start from a bootable disk.
-4. Save the profile, then choose **Start**. After installation shut the guest
-   down, open **Settings**, eject the ISO and start from the system disk.
+4. Save the profile, then click its preview, name or play icon to start.
+   After installation, shut down the guest, open the gear beside its name,
+   eject the ISO and start from the system disk.
    Media changes take effect at the next boot.
 
 ## Installation downloads
@@ -77,6 +79,12 @@ avmfetch linux --resume /Volumes/disk1/ubuntu.iso
 
 ![Three example profiles in the AVM library](avm/library.png)
 
+AVM opens the assistant when the library is empty. Otherwise, choose
+**+ New machine** to add another profile. The window fits one to three rows.
+For larger libraries, use the arrows in the bottom bar. The gear opens the
+profile’s settings, including **Remove**. Each row shows the saved memory
+and CPU allocation. The thumbnails identify the profile type.
+
 * The per-user ConfD entry `apps/avm/library` stores up to 32 machine
   profiles. Removing a machine keeps its files. Creating a disk writes
   the new file immediately even if setup is subsequently cancelled.
@@ -87,11 +95,13 @@ avmfetch linux --resume /Volumes/disk1/ubuntu.iso
   `.avmdisk`, `.img` and `.raw` disks may be modified by the guest.
 * One worker can run at a time in each window. The application sends
   `avm boot --config` a temporary UTF-8 snapshot. The display is shared
-  memory owned by the application. When a frame arrives, **Screen**
-  and **Serial** switch between video with PS/2 input and the serial
-  console. Direct Linux boot initially shows serial output. The display
-  preserves the guest aspect ratio at the desktop scale. Mouse input is
-  relative. The guest operating system may apply its own acceleration.
+  memory owned by the application. The terminal icon switches to serial
+  output and the monitor icon returns to the guest screen. Direct Linux
+  boot initially shows serial output. **Ctrl + Alt + Del** sends that
+  key combination to the guest. The display preserves the guest aspect
+  ratio and filters small text when shrinking the guest image to the
+  physical display size. PS/2 mouse input is relative. The guest may
+  apply its own pointer acceleration.
 * **Stop** requests worker shutdown over its input pipe and waits for exit.
   This can interrupt guest writes. Shut down the guest through its own
   operating system whenever possible.
@@ -193,5 +203,7 @@ with `nasm -f bin tests/graphics/avm_input.asm -o key.img`. Include
 `/key.img` in the disposable test image, then run
 `python3 tests/graphics/avm.py --input`. The test confirms the A key,
 Tab and Shift+Tab followed by Space, left button press and release,
-and the total PS/2 movement after a motion
-longer than a single packet can encode.
+and the total PS/2 movement after a motion longer than a single packet
+can encode. With `--media`, the test also creates a fourth profile, pages
+through the library, removes the temporary profile and presses Enter
+again to check that the hidden confirmation cannot run twice.

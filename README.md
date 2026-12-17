@@ -76,11 +76,13 @@ The compatibility tests draw on the canvas, save the image and check the result.
 
 ## Anywhere Virtual Machine
 
-[![AVM assistant for Ubuntu Desktop, Windows or a local Linux kernel](docs/avm/assistant.png)](docs/avm-control-center.md)
+[![AVM profiles in the anyOS control center](docs/avm/library.png)](docs/avm-control-center.md)
 
 The [AVM control center](docs/avm-control-center.md) is in the development
 build following [0.4.1426](https://github.com/brianmayclone/anyos/releases/tag/v0.4.1426).
-Choose **Linux → Download Ubuntu Desktop**, download the Windows Server 2022
+Click a machine’s preview or name to start it. The gear opens its settings.
+In the [new machine assistant](docs/avm/assistant.png), choose
+**Linux → Download Ubuntu Desktop**, download the Windows Server 2022
 evaluation ISO or browse for a local ISO. The wizard lets you select a save
 location, set RAM and processor count and attach up to two virtual disks.
 Use a separate volume for the installers on a default 4 GiB system image.
