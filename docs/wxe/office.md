@@ -19,7 +19,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Retail `Office/Setup64.exe` | i386 | Reached missing `ADVAPI32!EventRegister` and exited with 127 |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
-| `IntegratedOffice.exe` | AMD64 | Queried the local MSI inventory and active keyboard layout. Reached unresolved completion port, timer and list operations, then faulted at RVA `0x1ba11` with exit 139 |
+| `IntegratedOffice.exe` | AMD64 | Queried MSI, shell folders, process paths and the local identity, registered USER messages and reached the native message wait. Exited with code 3 |
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. The setup probe
@@ -38,7 +38,17 @@ anonymous event creation with wait and modify access. [COM activation #56](https
 is restricted to a registered class factory in the same process, apartment
 and native anyOS user and group. WXE has no SSPI packages and refuses
 external COM or RPC requests. [Remote COM security #52](https://github.com/brianmayclone/anyos/issues/52)
-remains open. The integration helper also needs [worker synchronization #55](https://github.com/brianmayclone/anyos/issues/55).
+remains open.
+
+The AMD64 integration helper previously faulted at RVA `0x1ba11` on
+two different threads. Repeating the run from the WXE DOS profile first
+isolated missing [current-process path queries #64](https://github.com/brianmayclone/anyos/issues/64).
+A later worker needed [system directory queries #63](https://github.com/brianmayclone/anyos/issues/63).
+With those paths, [local account queries #67](https://github.com/brianmayclone/anyos/issues/67)
+and [message waits #68](https://github.com/brianmayclone/anyos/issues/68),
+the helper exited with code 3 in two runs. This exit does not identify a
+specific Windows error. Missing locale, version and token queries remain
+under investigation.
 
 Track [Office installation #38](https://github.com/brianmayclone/anyos/issues/38),
 [native PE32 execution #41](https://github.com/brianmayclone/anyos/issues/41),
@@ -93,7 +103,17 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   lookup. Unsupported data-file and resource mappings fail explicitly.
 - `InitOnceBeginInitialize` and `InitOnceComplete` share atomic process
   state, permit retries after failure and publish an aligned context.
-- Registered clipboard format names are scoped by anyOS UID until reboot.
+- [Application completion queues and waitable timers #55](https://github.com/brianmayclone/anyos/issues/55)
+  share code with PE32. The guest tests FIFO delivery, full-width keys,
+  worker wakeups, manual and automatic reset, periodic timers, cancellation
+  and synchronized list operations. Overlapped file transfers, concurrency
+  throttling, named timers and APC callbacks remain unsupported.
+- The guest exercises message-only windows, cross-thread posting, filtered
+  peeks, callbacks and timeouts. Wait-any supports native handles and
+  pending messages. Atomic multi-object wait-all and alertable waits are
+  unsupported.
+- [Registered window messages #65](https://github.com/brianmayclone/anyos/issues/65)
+  and clipboard format names are scoped by anyOS UID until reboot.
   The catalog stores up to 512 names per user and 4096 overall. Each name
   is limited to 255 UTF-16 units. Clipboard data transfer remains separate.
 - The Win64 profile answers `IsWow64Process` for the current process
