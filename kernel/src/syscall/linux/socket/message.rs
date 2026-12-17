@@ -123,8 +123,12 @@ impl Message {
     }
 
     pub fn write_cmsg(&self, out: &mut [u8], kind: u32, size: usize) {
+        self.write_cmsg_level(out, SOL_SOCKET as u32, kind, size)
+    }
+
+    pub fn write_cmsg_level(&self, out: &mut [u8], level: u32, kind: u32, size: usize) {
         out[..self.word].copy_from_slice(&size.to_ne_bytes()[..self.word]);
-        out[self.word..self.word + 4].copy_from_slice(&(SOL_SOCKET as u32).to_ne_bytes());
+        out[self.word..self.word + 4].copy_from_slice(&level.to_ne_bytes());
         out[self.word + 4..self.word + 8].copy_from_slice(&kind.to_ne_bytes());
     }
 }

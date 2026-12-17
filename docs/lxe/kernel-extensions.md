@@ -194,6 +194,11 @@ glibc binaries. It includes:
   and selected read-only netlink operations. `SO_SNDBUF` and `SO_RCVBUF`
   report actual queue capacities for connected Unix pairs and the TCP
   buffer limits for TCP sockets. A short output buffer limits the copy.
+- Both Linux ABIs support `sendmmsg` batches, including the i386
+  `socketcall` form used by some resolvers. IPv4 UDP payloads above
+  1472 bytes fail with `EMSGSIZE`. With `IP_RECVERR` enabled, up to four
+  local MTU errors per socket are available through `MSG_ERRQUEUE` and
+  signal `POLLERR`. The queue does not yet include remote ICMP errors.
 
 See the [Linux guest probes](../../tests/compat/linux_namespace.c) for
 tested socket, thread and process behavior. Individual syscall options

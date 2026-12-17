@@ -44,8 +44,8 @@ fn unpack_socketcall(call: u64, ptr: u64) -> Result<(u32, [u64; 6]), u64> {
         16 => (370, 3),
         17 => (372, 3),
         18 => (364, 4),
-        // mmsghdr still requires i386 layout conversion.
-        19 | 20 => return Err(linux_err(ENOSYS)),
+        19 => return Err(linux_err(ENOSYS)), // recvmmsg
+        20 => (345, 4),
         _ => return Err(linux_err(EINVAL)),
     };
     let len = words * 4;
@@ -174,6 +174,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         330 => LINUX_SYS_DUP3,
         331 => LINUX_SYS_PIPE2,
         340 => LINUX_SYS_PRLIMIT64,
+        345 => LINUX_SYS_SENDMMSG,
         353 => LINUX_SYS_RENAMEAT2,
         355 => LINUX_SYS_GETRANDOM,
         359 => LINUX_SYS_SOCKET,
@@ -182,6 +183,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         362 => LINUX_SYS_CONNECT,
         363 => LINUX_SYS_LISTEN,
         364 if d == 0 => LINUX_SYS_ACCEPT,
+        365 if b == 0 && c == 11 => LINUX_SYS_GETSOCKOPT, // IP_RECVERR (int)
+        366 if b == 0 && c == 11 => LINUX_SYS_SETSOCKOPT,
         365 if b == 1 && matches!(c, 4 | 7 | 8 | 16) => LINUX_SYS_GETSOCKOPT,
         366 if b == 1 && c == 16 => LINUX_SYS_SETSOCKOPT,
         365 | 366 => return linux_err(92), // ENOPROTOOPT

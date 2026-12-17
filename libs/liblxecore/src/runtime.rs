@@ -1,5 +1,10 @@
 use crate::config::LxeConfig;
 
+/// DHCP may complete or renew after lxed initially prepared the root.
+pub fn refresh_resolver(config: &LxeConfig) {
+    crate::rootfs::resolver::refresh(&config.rootfs);
+}
+
 pub fn prepare_rootfs(config: &LxeConfig) {
     crate::rootfs::ensure_rootfs_layout(config);
     crate::rootfs::repair_rootfs_runtime(&config.rootfs);

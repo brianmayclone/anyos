@@ -1,6 +1,7 @@
 use super::*;
 pub(super) mod unix;
 mod message;
+mod ipv4_errors;
 mod rights;
 use message::Message;
 mod route;
@@ -128,6 +129,7 @@ struct LinuxSocketEntry {
     in_use: bool,
     refs: u16,
     passcred: bool,
+    errors: ipv4_errors::Queue,
     kind: LinuxSocketKind,
     protocol: u16,
     state: LinuxSocketState,
@@ -138,6 +140,7 @@ impl LinuxSocketEntry {
         in_use: false,
         refs: 0,
         passcred: false,
+        errors: ipv4_errors::Queue::EMPTY,
         kind: LinuxSocketKind::Empty,
         protocol: 0,
         state: LinuxSocketState::Empty,
@@ -565,6 +568,18 @@ pub(super) fn linux_accept(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64 {
     accepted_fd as u64
 }
 
+fn udp4_destination(id: u32, name: u64, namelen: u64) -> Result<(Ipv4Addr, u16), i32> {
+    if name != 0 {
+        return read_sockaddr_in(name, namelen);
+    }
+    match socket_entry(id).ok_or(EBADF)?.state {
+        LinuxSocketState::Udp { remote_ip, remote_port, connected: true, .. } => {
+            Ok((Ipv4Addr(remote_ip), remote_port))
+        }
+        _ => Err(ENOTCONN),
+    }
+}
+
 pub(super) fn linux_sendto(
     fd: u32,
     buf_ptr: u64,
@@ -589,31 +604,23 @@ pub(super) fn linux_sendto(
             socket_write(fd, buf_ptr, len)
         }
         LinuxSocketState::Udp { .. } | LinuxSocketState::New => {
-            let (remote_ip, remote_port) = if addr_ptr != 0 {
-                match read_sockaddr_in(addr_ptr, addr_len) {
-                    Ok(addr) => addr,
-                    Err(errno) => return linux_err(errno),
-                }
-            } else {
-                match entry.state {
-                    LinuxSocketState::Udp {
-                        remote_ip,
-                        remote_port,
-                        connected: true,
-                        ..
-                    } => (Ipv4Addr(remote_ip), remote_port),
-                    _ => return linux_err(ENOTCONN),
-                }
+            let (remote_ip, remote_port) = match udp4_destination(socket_id, addr_ptr, addr_len) {
+                Ok(addr) => addr,
+                Err(errno) => return linux_err(errno),
             };
             if !udp_has_route(remote_ip) {
                 return linux_err(ENETUNREACH);
+            }
+            if len > ipv4_errors::MAX_PAYLOAD as u64 {
+                return ipv4_errors::too_large(socket_id, remote_ip, remote_port);
             }
             let local_port = match ensure_udp_bound(socket_id) {
                 Ok(port) => port,
                 Err(errno) => return linux_err(errno),
             };
-            let copy_len = (len as usize).min(1472);
-            let data = match handlers::helpers::copy_user_bytes(buf_ptr, copy_len, 1472) {
+            let data = match handlers::helpers::copy_user_bytes(
+                buf_ptr, len as usize, ipv4_errors::MAX_PAYLOAD,
+            ) {
                 Some(data) => data,
                 None => return linux_err(EFAULT),
             };
@@ -682,6 +689,9 @@ pub(super) fn linux_recvfrom(
         Some(entry) => entry,
         None => return linux_err(EBADF),
     };
+    if flags & ipv4_errors::MSG_ERRQUEUE != 0 && entry.kind == LinuxSocketKind::InetDatagram {
+        return ipv4_errors::receive(socket_id, addr_ptr, addrlen_ptr, None).unwrap_or_else(linux_err);
+    }
     match entry.state {
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => {
             uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None)
@@ -778,31 +788,30 @@ pub(super) fn linux_sendmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
 }
 
 pub(super) fn linux_sendmmsg(fd: u32, msgvec_ptr: u64, vlen: u64, flags: u64) -> u64 {
-    const MMSGHDR_SIZE: u64 = 64;
-    const MMSGHDR_LEN_OFFSET: u64 = 56;
-
-    if vlen == 0 {
-        return 0;
-    }
-    if vlen > 1024 {
-        return linux_err(EINVAL);
-    }
-    let Some(msgvec_bytes) = vlen.checked_mul(MMSGHDR_SIZE) else {
-        return linux_err(EINVAL);
-    };
-    if msgvec_ptr == 0 || !handlers::helpers::is_user_range_accessible(msgvec_ptr, msgvec_bytes) {
-        return linux_err(EFAULT);
-    }
-
+    // glibc batches the A and AAAA queries with sendmmsg. The header has
+    // seven machine words, then a u32 result padded to word alignment.
+    let compat = compat32();
+    let word = if compat { 4 } else { 8 };
+    let stride = word * 8;
     let mut sent = 0u64;
-    for idx in 0..vlen {
-        let msg_ptr = msgvec_ptr + idx * MMSGHDR_SIZE;
-        let ret = linux_sendmsg(fd, msg_ptr, flags);
+    for idx in 0..vlen.min(1024) {
+        let Some(msg) = msgvec_ptr.checked_add(idx * stride) else {
+            return if sent == 0 { linux_err(EFAULT) } else { sent };
+        };
+        let Some(len_ptr) = msg.checked_add(7 * word) else {
+            return if sent == 0 { linux_err(EFAULT) } else { sent };
+        };
+        if (compat && len_ptr > (1u64 << 32) - 4)
+            || !handlers::helpers::is_user_range_writable(len_ptr, 4)
+        {
+            return if sent == 0 { linux_err(EFAULT) } else { sent };
+        }
+        let ret = linux_sendmsg(fd, msg, flags);
         if (ret as i64) < 0 {
             return if sent == 0 { ret } else { sent };
         }
-        unsafe {
-            write_u32(msg_ptr, MMSGHDR_LEN_OFFSET, ret.min(u32::MAX as u64) as u32);
+        if !handlers::helpers::copy_to_user_bytes(len_ptr, &(ret as u32).to_le_bytes(), 4) {
+            return if sent == 0 { linux_err(EFAULT) } else { sent };
         }
         sent += 1;
     }
@@ -814,14 +823,17 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
         Ok(v) => v,
         Err(errno) => return linux_err(errno),
     };
-    if msg.count == 0 {
-        return 0;
-    }
     let id = match fd_socket_id(fd) {
         Ok(id) => id,
         Err(errno) => return linux_err(errno),
     };
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF); };
+    if flags & ipv4_errors::MSG_ERRQUEUE != 0 && entry.kind == LinuxSocketKind::InetDatagram {
+        return ipv4_errors::receive(id, msg.name, msg.namelen_ptr(), Some(&msg)).unwrap_or_else(linux_err);
+    }
+    if msg.count == 0 {
+        return 0;
+    }
     if let LinuxSocketState::UnixPair { rx, .. } = entry.state {
         return rights::receive(fd, rx, &msg, flags, entry.passcred).unwrap_or_else(linux_err);
     }
@@ -1084,6 +1096,9 @@ pub(super) fn linux_setsockopt(
     optlen: u64,
 ) -> u64 {
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) };
+    if level == 0 && optname == ipv4_errors::IP_RECVERR {
+        return ipv4_errors::configure(id, optval, optlen).unwrap_or_else(linux_err);
+    }
     if level == SOL_SOCKET && optname == SO_PASSCRED {
         if optlen < 4 { return linux_err(EINVAL); }
         let Some(data) = handlers::helpers::copy_user_bytes(optval, 4, 4) else { return linux_err(EFAULT) };
@@ -1125,7 +1140,12 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let Some(socket) = socket_entry(socket_id) else {
         return linux_err(EBADF);
     };
-    let value = if level == SOL_SOCKET && optname == SO_PASSCRED {
+    let value = if level == 0 && optname == ipv4_errors::IP_RECVERR {
+        if socket.kind != LinuxSocketKind::InetDatagram {
+            return linux_err(92); // ENOPROTOOPT
+        }
+        socket.errors.enabled as u32
+    } else if level == SOL_SOCKET && optname == SO_PASSCRED {
         socket.passcred as u32
     } else if level == SOL_SOCKET && matches!(optname, SO_SNDBUF | SO_RCVBUF) {
         // IPC libraries use SO_SNDBUF to split writes. Report queue capacity,
@@ -1352,12 +1372,12 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
     const POLLERR: i16 = 0x0008;
     const POLLHUP: i16 = 0x0010;
 
-    let state = match socket_entry(socket_id) {
-        Some(entry) => entry.state,
+    let entry = match socket_entry(socket_id) {
+        Some(entry) => entry,
         None => return (POLLERR, 0, 0),
     };
 
-    let ready = match state {
+    let ready = match entry.state {
         LinuxSocketState::Route(r) => events & if r.readable() { POLLIN | POLLOUT } else { POLLOUT },
         LinuxSocketState::UnixBound { token } if unix::ready(token) => events & POLLIN,
         LinuxSocketState::UnixPair { rx, tx, .. } => {
@@ -1396,7 +1416,7 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
             revents
         }
         LinuxSocketState::Udp { local_port, .. } | LinuxSocketState::UdpV6 { local_port, .. } => {
-            let mut revents = 0;
+            let mut revents = if entry.errors.pending() { POLLERR } else { 0 };
             if events & POLLOUT != 0 {
                 revents |= POLLOUT;
             }
@@ -1463,6 +1483,7 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
                 in_use: true,
                 refs: 1,
                 passcred: false,
+                errors: ipv4_errors::Queue::EMPTY,
                 kind,
                 protocol,
                 state: match kind {
@@ -1958,10 +1979,18 @@ fn socket_send_iov(fd: u32, msg: &Message, flags: u64) -> u64 {
             continue;
         }
         if is_udp {
-            if datagram.len().saturating_add(len as usize) > 1472 {
-                return linux_err(EINVAL);
+            if datagram.len().saturating_add(len as usize) > ipv4_errors::MAX_PAYLOAD {
+                if socket_kind != LinuxSocketKind::InetDatagram {
+                    return linux_err(90); // EMSGSIZE
+                }
+                let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) };
+                let (ip, port) = match udp4_destination(id, name, namelen) {
+                    Ok(addr) => addr,
+                    Err(errno) => return linux_err(errno),
+                };
+                return ipv4_errors::too_large(id, ip, port);
             }
-            let chunk = match handlers::helpers::copy_user_bytes(base, len as usize, 1472) {
+            let chunk = match handlers::helpers::copy_user_bytes(base, len as usize, ipv4_errors::MAX_PAYLOAD) {
                 Some(chunk) => chunk,
                 None => return linux_err(EFAULT),
             };
@@ -2010,21 +2039,9 @@ fn socket_send_iov(fd: u32, msg: &Message, flags: u64) -> u64 {
             };
             crate::net::udp::send_v6(remote_ip, local_port, remote_port, &datagram)
         } else {
-            let (remote_ip, remote_port) = if name != 0 {
-                match read_sockaddr_in(name, namelen) {
-                    Ok(addr) => addr,
-                    Err(errno) => return linux_err(errno),
-                }
-            } else {
-                match entry.state {
-                    LinuxSocketState::Udp {
-                        remote_ip,
-                        remote_port,
-                        connected: true,
-                        ..
-                    } => (Ipv4Addr(remote_ip), remote_port),
-                    _ => return linux_err(ENOTCONN),
-                }
+            let (remote_ip, remote_port) = match udp4_destination(socket_id, name, namelen) {
+                Ok(addr) => addr,
+                Err(errno) => return linux_err(errno),
             };
             if !udp_has_route(remote_ip) {
                 return linux_err(ENETUNREACH);

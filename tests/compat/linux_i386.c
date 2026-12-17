@@ -14,10 +14,15 @@ extern int statvfs64(const char *, struct statvfs64 *);
 extern int fstatvfs64(int, struct statvfs64 *);
 extern int open(const char *, int, ...);
 extern int close(int);
+extern int read(int, void *, unsigned);
 extern int printf(const char *, ...);
 extern long syscall(long, ...);
+extern int socket(int, int, int);
 extern int socketpair(int, int, int, int *);
 extern int setsockopt(int, int, int, const void *, unsigned);
+extern int getsockopt(int, int, int, void *, unsigned *);
+extern int *__errno_location(void);
+#define errno (*__errno_location())
 struct iovec { void *base; unsigned len; };
 struct msghdr {
     void *name;
@@ -29,8 +34,13 @@ struct msghdr {
     int flags;
 };
 _Static_assert(sizeof(struct msghdr) == 28, "i386 struct msghdr");
+struct mmsghdr { struct msghdr msg_hdr; unsigned msg_len; };
+_Static_assert(sizeof(struct mmsghdr) == 32, "i386 struct mmsghdr");
+extern int sendmsg(int, const struct msghdr *, int);
+extern int recvmsg(int, struct msghdr *, int);
 #else
-#define _LARGEFILE64_SOURCE
+#define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/statvfs.h>
@@ -38,6 +48,53 @@ _Static_assert(sizeof(struct msghdr) == 28, "i386 struct msghdr");
 #include <sys/uio.h>
 #include <unistd.h>
 #endif
+
+// Exercise the resolver's socket option without a network or DNS service.
+// The LXE IPv4 MTU is 1500. A UDP datagram cannot be sent in pieces.
+static int check_udp_errors(void) {
+    enum { ip_recverr = 11, msg_errqueue = 0x2000, msg_ctrunc = 8 };
+    int fd = socket(2, 2, 0), enabled = 1, state = -1;
+    unsigned len = sizeof state;
+    if (fd < 0 || setsockopt(fd, 0, ip_recverr, &enabled, sizeof enabled) ||
+        getsockopt(fd, 0, ip_recverr, &state, &len) || len != 4 || state != 1)
+        return 40;
+    unsigned char peer[16] = {2, 0, 0x23, 0x45, 127, 0, 0, 1};
+    char payload[1472] = {0};
+    struct iovec pieces[] = {{payload, sizeof payload}, {"!", 1}};
+    struct msghdr tx = {peer, sizeof peer, pieces, 2, 0, 0, 0};
+    if (sendmsg(fd, &tx, 0) != -1 || errno != 90 || sendmsg(fd, &tx, 0) != -1 || errno != 90)
+        return 41;
+    struct {
+        unsigned long length;
+        int level, type, error;
+        unsigned char origin, kind, code, padding;
+        unsigned info, data;
+        unsigned char offender[16];
+    } ctrl = {0};
+    unsigned char addr[16] = {0};
+    struct msghdr rx = {addr, sizeof addr, 0, 0, &ctrl, sizeof ctrl, 0};
+    if (recvmsg(fd, &rx, msg_errqueue) || ctrl.length != sizeof ctrl ||
+        ctrl.level || ctrl.type != ip_recverr || ctrl.error != 90 ||
+        ctrl.origin != 1 || ctrl.info != 1500 || addr[3] != 0x45 || addr[4] != 127)
+        return 42;
+    struct msghdr truncated = {0};
+    if (recvmsg(fd, &truncated, msg_errqueue))
+        return 43;
+#ifdef __i386__
+    int flags = truncated.flags;
+#else
+    int flags = truncated.msg_flags;
+#endif
+    if (flags != (msg_errqueue | msg_ctrunc) ||
+        recvmsg(fd, &rx, msg_errqueue) != -1 || errno != 11)
+        return 44;
+    enabled = 0;
+    if (sendmsg(fd, &tx, 0) != -1 || errno != 90 ||
+        setsockopt(fd, 0, ip_recverr, &enabled, sizeof enabled) ||
+        recvmsg(fd, &rx, msg_errqueue) != -1 || errno != 11 || close(fd))
+        return 45;
+    return 0;
+}
 
 // A single fd and SCM_CREDENTIALS have different cmsg sizes and
 // alignment on the two ABIs. Exercise both i386 entry points explicitly.
@@ -47,6 +104,25 @@ static int check_messages(int multiplexed) {
     if (socketpair(unix_domain, seqpacket, 0, pair) ||
         setsockopt(pair[1], socket_level, passcred, &yes, sizeof yes))
         return 30;
+    // Two packets followed by an invalid vector must return a partial
+    // batch, write only the two lengths, and keep packet boundaries.
+    struct iovec parts[] = {{"AB", 2}, {"C", 1}};
+    struct mmsghdr batch[] = {
+        {{0, 0, parts, 1, 0, 0, 0}, 0},
+        {{0, 0, parts + 1, 1, 0, 0, 0}, 0},
+        {{0, 0, 0, 1, 0, 0, 0}, 0xabcdef01},
+    };
+#ifdef __i386__
+    unsigned batch_args[] = {pair[0], (unsigned)batch, 3, 0};
+    long count = multiplexed ? syscall(102, 20, batch_args) : syscall(345, pair[0], batch, 3, 0);
+#else
+    long count = sendmmsg(pair[0], batch, 3, 0);
+#endif
+    char bytes[3];
+    if (count != 2 || batch[0].msg_len != 2 || batch[1].msg_len != 1 ||
+        batch[2].msg_len != 0xabcdef01 || read(pair[1], bytes, 3) != 2 ||
+        bytes[0] != 'A' || bytes[1] != 'B' || read(pair[1], bytes, 3) != 1 || bytes[0] != 'C')
+        return 36;
     int file = open("/opt/elf32", 0);
     if (file < 0)
         return 31;
@@ -101,6 +177,9 @@ static int check_messages(int multiplexed) {
 }
 
 static int check_capacity(void) {
+    int udp = check_udp_errors();
+    if (udp)
+        return udp;
     struct statvfs64 path, handle, proc;
     if (statvfs64("/opt/elf32", &path) || !path.f_blocks || !path.f_bsize ||
         !path.f_frsize || path.f_bfree > path.f_blocks || path.f_bavail > path.f_bfree ||
