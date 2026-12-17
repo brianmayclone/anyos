@@ -67,6 +67,8 @@ pub struct Layer {
     pub opaque: bool,
     pub visible: bool,
     pub has_shadow: bool,
+    /// The compositor masks all four corners of decorated windows.
+    pub(crate) rounded_frame: bool,
     pub dirty: bool,
     /// Blur the back buffer behind this layer before compositing.
     pub blur_behind: bool,
@@ -130,6 +132,28 @@ impl Layer {
 
     pub fn bounds(&self) -> Rect {
         Rect::new(self.x, self.y, self.width, self.height)
+    }
+
+    /// Skip only the fully covered part of a row. At the rounded edges the
+    /// antialiased window pixels will blend over the shadow on both paths.
+    /// A borderless layer can have transparent content anywhere, so it
+    /// retains a rectangular cutout even when it requests a shadow.
+    #[inline]
+    pub(crate) fn shadow_inset(&self, row: u32) -> u32 {
+        if !self.rounded_frame || row >= self.height {
+            return 0;
+        }
+        let r = super::corners::radius().min(self.width / 2).min(self.height / 2);
+        let y = row.min(self.height - 1 - row);
+        if y >= r {
+            return 0;
+        }
+        let dy = r - y;
+        let mut x = 0;
+        while (r - x) * (r - x) + dy * dy > r * r {
+            x += 1;
+        }
+        x
     }
 
     /// Bounds including shadow (spread on all sides + vertical offset).

@@ -109,6 +109,7 @@ fn assert_frame(fb: &[u32], c: &mut Compositor) {
         target.id = l.id;
         target.visible = l.visible;
         target.has_shadow = l.has_shadow;
+        target.rounded_frame = l.rounded_frame;
         target.blur_behind = l.blur_behind;
         target.blur_radius = l.blur_radius;
     }
@@ -422,5 +423,28 @@ fn title_buttons_have_exact_diameter_symmetric_poles_and_no_duplicate_blending()
         }
         let area = std::f64::consts::PI * (diameter as f64 / 2.0).powi(2);
         assert!((sum as f64 / 128.0 - area).abs() < 1.0);
+    }
+}
+
+#[test]
+fn shadow_continues_through_transparent_corners_without_darkening_the_interior() {
+    for rounded in [false, true] {
+        let (fb, mut c) = scene();
+        c.layers[0].pixels.fill(0xffffffff);
+        // Transparent content exposes both the shadow and its cutout.
+        let id = paint(&mut c, 30, 20, 64, 54, 0, true, 0);
+        c.get_layer_mut(id).unwrap().rounded_frame = rounded;
+        c.focused_layer_id = Some(id);
+        c.damage_all();
+        assert_frame(&fb, &mut c);
+        let pixel = |x: usize, y: usize| c.back_buffer[y * WIDTH as usize + x];
+        for y in [20, 73] {
+            for x in [30, 93] {
+                assert_eq!(pixel(x, y) != 0xffffffff, rounded, "corner at ({x},{y})");
+            }
+            assert_eq!(pixel(62, y), 0xffffffff);
+        }
+        assert_eq!(pixel(30, 47), 0xffffffff);
+        assert_ne!(pixel(29, 47), 0xffffffff);
     }
 }

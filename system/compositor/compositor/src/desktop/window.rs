@@ -740,6 +740,7 @@ impl Desktop {
 
         if !borderless || force_shadow {
             if let Some(layer) = self.compositor.get_layer_mut(layer_id) {
+                layer.rounded_frame = !borderless;
                 layer.has_shadow = true;
             }
         }
@@ -1218,12 +1219,7 @@ impl Desktop {
 
                 // Traffic light buttons with animated hover/press blend
                 let now = anyos_std::sys::uptime();
-                let win_flags = self.windows[win_idx].flags;
-                let btn_hidden = [
-                    win_flags & WIN_FLAG_NO_CLOSE != 0,
-                    win_flags & WIN_FLAG_NO_MINIMIZE != 0,
-                    win_flags & WIN_FLAG_NO_MAXIMIZE != 0,
-                ];
+                let btn_hidden = hidden_title_buttons(self.windows[win_idx].flags);
                 let base_colors: [u32; 3] = if focused {
                     [COLOR_CLOSE_BTN, COLOR_MIN_BTN, COLOR_MAX_BTN]
                 } else {
@@ -1375,6 +1371,7 @@ impl Desktop {
 
             // Traffic light buttons
             let now = anyos_std::sys::uptime();
+            let btn_hidden = hidden_title_buttons(self.windows[win_idx].flags);
             let base_colors: [u32; 3] = if focused {
                 [COLOR_CLOSE_BTN, COLOR_MIN_BTN, COLOR_MAX_BTN]
             } else {
@@ -1389,6 +1386,9 @@ impl Desktop {
             let btn_y_pos = title_btn_y();
             let btn_left = crate::desktop::theme::scale_i32(8);
             for (i, &base) in base_colors.iter().enumerate() {
+                if btn_hidden[i] {
+                    continue;
+                }
                 let aid = button_anim_id(window_id, i as u8);
                 let color = if let Some(t) = self.btn_anims.value(aid, now) {
                     let target = if self.btn_pressed == Some((window_id, i as u8)) {
@@ -2074,6 +2074,7 @@ impl Desktop {
         let force_shadow = flags & WIN_FLAG_SHADOW != 0;
         if !borderless || force_shadow {
             if let Some(layer) = self.compositor.get_layer_mut(layer_id) {
+                layer.rounded_frame = !borderless;
                 layer.has_shadow = true;
             }
         }
@@ -2245,6 +2246,7 @@ impl Desktop {
             layer.visible = false;
 
             if !borderless || force_shadow {
+                layer.rounded_frame = !borderless;
                 layer.has_shadow = true;
             }
 
@@ -3114,6 +3116,15 @@ fn paint_window_body(pixels: &mut [u32], width: u32, height: u32) {
     corners::bottom(pixels, width, height, corners::radius(), Rect::new(0, 0, width, height));
 }
 
+// Keep the initial frame and title-only repaints consistent with hit testing.
+fn hidden_title_buttons(flags: u32) -> [bool; 3] {
+    [
+        flags & WIN_FLAG_NO_CLOSE != 0,
+        flags & WIN_FLAG_NO_MINIMIZE != 0,
+        flags & WIN_FLAG_NO_MAXIMIZE != 0,
+    ]
+}
+
 /// Pre-render window chrome (title bar, buttons, body) into a pixel buffer.
 pub fn pre_render_chrome(pixels: &mut [u32], stride: u32, full_h: u32, title: &str, focused: bool) {
     pre_render_chrome_ex(pixels, stride, full_h, title, focused, 0);
@@ -3151,11 +3162,7 @@ pub fn pre_render_chrome_ex(
         }
     }
 
-    let btn_hidden = [
-        flags & WIN_FLAG_NO_CLOSE != 0,
-        flags & WIN_FLAG_NO_MINIMIZE != 0,
-        flags & WIN_FLAG_NO_MAXIMIZE != 0,
-    ];
+    let btn_hidden = hidden_title_buttons(flags);
     let base_colors: [u32; 3] = if focused {
         [COLOR_CLOSE_BTN, COLOR_MIN_BTN, COLOR_MAX_BTN]
     } else {

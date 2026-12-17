@@ -225,8 +225,9 @@ impl Scene {
         let x = (layer.x - b.x) as usize;
         let y = (layer.y - b.y) as usize;
         for row in y..y + layer.height as usize {
+            let inset = layer.shadow_inset((row - y) as u32) as usize;
             let start = row * stride + x;
-            image.get_mut(start..start + layer.width as usize)?.fill(0);
+            image.get_mut(start + inset..start + layer.width as usize - inset)?.fill(0);
         }
         self.texture(source, b, b, &image)
     }

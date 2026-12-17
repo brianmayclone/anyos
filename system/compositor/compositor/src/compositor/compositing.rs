@@ -587,7 +587,8 @@ impl Compositor {
                 let in_window_y = py >= win_abs_y0 && py < win_abs_y1;
 
                 if in_window_y {
-                    let left_end = win_abs_x0.min(ol_x1);
+                    let inset = self.layers[layer_idx].shadow_inset((py - win_abs_y0) as u32) as i32;
+                    let left_end = (win_abs_x0 + inset).min(ol_x1);
                     if ol_x0 < left_end {
                         Self::shadow_span(
                             bb,
@@ -601,7 +602,7 @@ impl Compositor {
                             left_end,
                         );
                     }
-                    let right_start = win_abs_x1.max(ol_x0);
+                    let right_start = (win_abs_x1 - inset).max(ol_x0);
                     if right_start < ol_x1 {
                         Self::shadow_span(
                             bb,
