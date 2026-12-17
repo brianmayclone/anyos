@@ -12,9 +12,32 @@ IMPORT int LCMapStringEx(const Unit *, unsigned, const Unit *, int, Unit *, int,
 IMPORT int IdnToAscii(unsigned, const Unit *, int, Unit *, int);
 IMPORT int IdnToUnicode(unsigned, const Unit *, int, Unit *, int);
 
+IMPORT int GetUserGeoID(unsigned);
+IMPORT int IsValidLocale(unsigned, unsigned);
+IMPORT int ResolveLocaleName(const Unit *, Unit *, int);
+IMPORT int EnumSystemLocalesW(int (*)(Unit *), unsigned);
+IMPORT int EnumSystemLocalesEx(int (*)(Unit *, unsigned, intptr_t), unsigned, intptr_t, void *);
+
+static unsigned locale_calls;
+static int first_locale(Unit *name) {
+    if (*name && !name[8]) ++locale_calls;
+    return 0;
+}
+static int count_locale(Unit *name, unsigned flags, intptr_t param) {
+    unsigned *count = (unsigned *)param;
+    if (*name && !name[2] && (flags & 16)) ++*count;
+    return *count < 3;
+}
+
 static void test_locale(void) {
     Unit units[40], decoded[40];
-    unsigned count, size = 0, number;
+    unsigned count = 0, size = 0, number;
+    if (GetUserGeoID(99) != -1 || GetLastError() != 87 || !IsValidLocale(0x407, 1) ||
+        ResolveLocaleName(L"de", units, 6) != 6 || LocaleNameToLCID(units, 0) != 0x407 ||
+        !EnumSystemLocalesW(first_locale, 2) || locale_calls != 1 ||
+        EnumSystemLocalesW(first_locale, 3) || GetLastError() != 1004 ||
+        !EnumSystemLocalesEx(count_locale, 16, (intptr_t)&count, NULL) || count != 3)
+        ExitProcess(208);
     if (GetUserDefaultLocaleName(units, 6) != 6 || LocaleNameToLCID(units, 0) != 0x409 ||
         LCIDToLocaleName(0x407, units, 6, 0) != 6 || LocaleNameToLCID(units, 0) != 0x407 ||
         !GetUserPreferredUILanguages(8, &count, NULL, &size) || count != 1 || size != 7 ||

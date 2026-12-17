@@ -11,6 +11,8 @@ IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+IMPORT uintptr_t FindFirstFileExW(const Unit *, unsigned, void *, unsigned, const void *, unsigned);
+IMPORT int FindClose(uintptr_t);
 IMPORT unsigned GetSystemDirectoryA(char *, unsigned);
 IMPORT unsigned GetSystemDirectoryW(Unit *, unsigned);
 IMPORT unsigned GetWindowsDirectoryA(char *, unsigned);
@@ -60,6 +62,14 @@ static int equal(const char *a, const char *b) {
 
 static void test_shell_paths(void) {
     Unit wide[260];
+    unsigned record[148];
+    const Unit *kernel = L"C:\\Windows\\System32\\kernel32.dll";
+    uintptr_t search = FindFirstFileExW(kernel, 1, record, 0, NULL, 2);
+    if (search == UINTPTR_MAX || search <= UINT32_MAX || (record[0] & 16) ||
+        !record[8] || !FindClose(search) ||
+        FindFirstFileExW(kernel, 2, record, 0, NULL, 0) != UINTPTR_MAX || GetLastError() != 87 ||
+        FindFirstFileExW(kernel, 0, record, 2, NULL, 0) != UINTPTR_MAX || GetLastError() != 50)
+        ExitProcess(209);
     char path[260];
     wide[0] = 123;
     if (GetSystemDirectoryW(NULL, 0) != 20 || GetSystemDirectoryW(wide, 19) != 20 ||

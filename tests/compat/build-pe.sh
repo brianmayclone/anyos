@@ -49,6 +49,13 @@ EXPORTS
  GetUserPreferredUILanguages
  GetStringTypeW
  GetLocaleInfoEx
+ GetUserGeoID
+ IsValidLocale
+ ResolveLocaleName
+ EnumSystemLocalesW
+ EnumSystemLocalesEx
+ FindFirstFileExW
+ FindClose
  LCMapStringEx
  IdnToAscii
  IdnToUnicode
