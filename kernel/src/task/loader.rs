@@ -396,7 +396,7 @@ pub extern "C" fn fork_child_trampoline() {
     {
         if regs.child_tidptr != 0 {
             unsafe {
-                *(regs.child_tidptr as *mut u32) = scheduler::linux_pid_visible(tid);
+                (regs.child_tidptr as *mut u32).write_unaligned(scheduler::linux_pid_visible(tid));
             }
         }
 
@@ -431,6 +431,13 @@ pub extern "C" fn fork_child_trampoline() {
 unsafe fn fork_return_to_user(regs: *const ForkChildRegs) -> ! {
     crate::arch::x86::syscall_msr::ensure_gs_is_kernel_for_ring3();
     crate::arch::x86::syscall_msr::debug_assert_gs_is_kernel();
+    // The scheduler already installed this child's per-CPU i386 descriptor.
+    // Load it only after saving the kernel GS base for the next SWAPGS.
+    let gs = if (*regs).cs == 0x1b && crate::task::scheduler::current_thread_user_gs_base() != 0 {
+        (crate::arch::x86::gdt::TLS_INDEX << 3 | 3) as u16
+    } else {
+        0x23
+    };
     core::arch::asm!(
         "cli",
         // Set data segments for user mode. Do not load GS yet: in long mode
@@ -452,8 +459,7 @@ unsafe fn fork_return_to_user(regs: *const ForkChildRegs) -> ! {
         "push qword ptr [r15 + 112]",   // RIP
         // Preserve PERCPU invariant across ring 3 transition.
         crate::prepare_gs_for_ring3_asm!(),
-        "mov ax, 0x23",
-        "mov gs, ax",
+        "mov gs, r14w",
         // Linux TLS lives behind FS.base. Loading the FS selector above may
         // reset the hidden base on some CPUs, so restore the inherited value
         // explicitly before returning to userspace.
@@ -480,6 +486,7 @@ unsafe fn fork_return_to_user(regs: *const ForkChildRegs) -> ! {
         "mov r15, [r15 + 104]",
         "xor eax, eax",             // RAX = 0 (fork child return value)
         "iretq",
+        in("r14") gs,
         in("r15") regs,
         options(noreturn)
     );

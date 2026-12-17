@@ -229,11 +229,13 @@ pub(crate) fn prepare_thread_in_current_process(
 #[cfg(target_arch = "x86_64")]
 pub fn create_linux_clone_thread(
     regs: crate::task::loader::ForkChildRegs,
+    user_gs_base: u64,
     clear_child_tid: u64,
     share_files: bool,
 ) -> u32 {
     let (
         pd,
+        parent_abi,
         brk,
         brk_start,
         parent_pri,
@@ -278,7 +280,7 @@ pub fn create_linux_clone_thread(
             None => return 0,
         };
         let thread = &sched.threads[idx];
-        if thread.linux_retire_requested || thread.abi != crate::task::abi::AbiPersonality::LinuxX86_64 {
+        if thread.linux_retire_requested || !thread.abi.is_linux() {
             return 0;
         }
         let pd = match thread.page_directory {
@@ -292,6 +294,7 @@ pub fn create_linux_clone_thread(
         };
         (
             pd,
+            thread.abi,
             thread.brk,
             thread.brk_start,
             thread.priority,
@@ -344,7 +347,7 @@ pub fn create_linux_clone_thread(
     thread.is_user = true;
     thread.brk = brk;
     thread.brk_start = brk_start;
-    thread.abi = crate::task::abi::AbiPersonality::LinuxX86_64;
+    thread.abi = parent_abi;
     thread.pd_shared = true;
     thread.cwd = parent_cwd;
     thread.linux_rootfs = parent_rootfs;
@@ -373,6 +376,7 @@ pub fn create_linux_clone_thread(
     thread.args = parent_args;
     thread.fpu_state.data = parent_fpu_data;
     thread.linux_fs_base = regs.fs_base;
+    thread.user_gs_base = user_gs_base;
     thread.pending_fork = Some(regs);
     thread.linux_clear_child_tid = clear_child_tid;
 

@@ -92,6 +92,25 @@ _start:
     jnz .bad
     cmp dword [esp+8], 0x12345678
     jne .bad
+    ; clock_nanosleep(time32) must ignore the following canary. Reject
+    ; malformed durations before they reach the scheduler.
+    mov dword [esp], 0
+    mov dword [esp+4], 1000000000
+    mov edx, esp
+    xor ecx, ecx
+    xor esi, esi
+    mov eax, 267
+    int 0x80
+    cmp eax, -22
+    jne .bad
+    mov dword [esp+4], 2000000
+    mov eax, 267
+    int 0x80
+    test eax, eax
+    jnz .bad
+    cmp dword [esp+8], 0x12345678
+    jne .bad
+    mov ecx, esp
     mov eax, 266                    ; clock_getres
     int 0x80
     test eax, eax
@@ -191,6 +210,41 @@ _start:
     jne .bad
     cmp dword [esp+24], 'LXE_'
     jne .bad
+    ; Fork inherits the descriptor table and resumes after INT 0x80.
+    mov eax, 2
+    int 0x80
+    test eax, eax
+    js .bad
+    jnz .fork_parent
+    cmp ebx, [esp+20]
+    jne .bad
+    mov ebx, [esp+16]
+    mov ecx, msg
+    mov edx, 4
+    mov eax, 4
+    int 0x80
+    cmp eax, 4
+    jne .bad
+    mov ebx, 41
+    jmp .exit
+.fork_parent:
+    mov ebx, eax
+    lea ecx, [esp+24]
+    xor edx, edx
+    mov eax, 7                       ; waitpid
+    int 0x80
+    cmp eax, ebx
+    jne .bad
+    cmp dword [esp+24], 41 << 8
+    jne .bad
+    mov ebx, [esp+20]
+    mov edx, 4
+    mov eax, 3                       ; read from inherited socketpair
+    int 0x80
+    cmp eax, 4
+    jne .bad
+    cmp dword [esp+24], 'LXE_'
+    jne .bad
     mov eax, 6
     int 0x80
     test eax, eax
@@ -201,6 +255,86 @@ _start:
     test eax, eax
     jnz .bad
     add esp, 32
+    ; glibc fork uses i386 clone with ESI=tls and EDI=child_tidptr.
+    ; The TID stores must reach different address spaces.
+    sub esp, 240
+    mov dword [esp], 0
+    mov dword [esp+4], 0
+    mov ebx, 0x01300011              ; PARENT_SETTID | CHILD_SETTID | CHILD_CLEARTID | SIGCHLD
+    xor ecx, ecx
+    mov edx, esp
+    mov esi, 0x1234abcd
+    mov edi, msg                    ; read-only destination must be rejected
+    mov ebp, 0x3c3c4d4d
+    mov eax, 120
+    int 0x80
+    cmp eax, -14
+    jne .bad
+    lea edi, [esp+4]
+    mov eax, 120
+    int 0x80
+    test eax, eax
+    js .bad
+    jnz .clone_parent
+    cmp ebx, 0x01300011
+    jne .bad
+    test ecx, ecx
+    jnz .bad
+    cmp edx, esp
+    jne .bad
+    cmp esi, 0x1234abcd
+    jne .bad
+    lea eax, [esp+4]
+    cmp edi, eax
+    jne .bad
+    cmp ebp, 0x3c3c4d4d
+    jne .bad
+    cmp dword [esp], 0
+    jne .bad
+    mov eax, 224                    ; gettid
+    int 0x80
+    cmp [esp+4], eax
+    jne .bad
+    mov ebx, 42
+    jmp .exit
+.clone_parent:
+    cmp [esp], eax
+    jne .bad
+    cmp dword [esp+4], 0
+    jne .bad
+    mov dword [esp+216], 0x65432101 ; canary after 72-byte i386 rusage
+    mov ebx, 1                      ; P_PID
+    mov ecx, eax
+    lea edx, [esp+16]
+    mov esi, 0x01000004             ; WNOWAIT | WEXITED
+    lea edi, [esp+144]
+    mov eax, 284                    ; waitid
+    int 0x80
+    test eax, eax
+    jnz .bad
+    cmp dword [esp+16], 17          ; SIGCHLD
+    jne .bad
+    cmp [esp+28], ecx               ; si_pid
+    jne .bad
+    cmp dword [esp+36], 42          ; si_status
+    jne .bad
+    mov ebx, ecx
+    lea ecx, [esp+8]
+    xor edx, edx
+    mov esi, edi
+    mov eax, 114                    ; wait4 reaps the observed child
+    int 0x80
+    cmp eax, ebx
+    jne .bad
+    cmp dword [esp+8], 42 << 8
+    jne .bad
+    cmp dword [esp+216], 0x65432101
+    jne .bad
+    mov eax, 7
+    int 0x80
+    cmp eax, -10                    ; ECHILD
+    jne .bad
+    add esp, 240
     mov eax, 4                      ; write
     mov ebx, 1
     mov ecx, msg

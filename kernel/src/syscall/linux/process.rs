@@ -171,6 +171,24 @@ pub(super) fn linux_clone(
     if signal != 0 && signal != SIGCHLD {
         return linux_err(EINVAL);
     }
+    // Only independent SIGCHLD children or real thread-group members.
+    // Do not feed compat TLS descriptors into the x86-64 vfork path.
+    let i386 = regs.cs == 0x1b;
+    if i386 {
+        let process_flags = CSIGNAL | CLONE_PARENT_SETTID | CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID;
+        if !(signal == SIGCHLD && flags & !process_flags == 0)
+            && !(signal == 0 && flags & CLONE_THREAD != 0)
+        {
+            return linux_err(ENOSYS);
+        }
+        if child_stack > u32::MAX as u64
+            || (flags & CLONE_PARENT_SETTID != 0 && parent_tidptr > (1u64 << 32) - 4)
+            || (flags & (CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID) != 0
+                && child_tidptr > (1u64 << 32) - 4)
+        {
+            return linux_err(EFAULT);
+        }
+    }
 
     // glibc posix_spawn supplies its own child stack to clone3/clone.
     // Use the same isolated address space as LXE vfork. In particular
@@ -235,12 +253,12 @@ pub(super) fn linux_clone(
         }
         if (flags & CLONE_PARENT_SETTID) != 0
             && (parent_tidptr == 0
-                || !handlers::helpers::is_user_range_accessible(parent_tidptr, 4))
+                || !handlers::helpers::is_user_range_writable(parent_tidptr, 4))
         {
             return linux_err(EFAULT);
         }
         let child_set_tidptr = if (flags & CLONE_CHILD_SETTID) != 0 {
-            if child_tidptr == 0 || !handlers::helpers::is_user_range_accessible(child_tidptr, 4) {
+            if child_tidptr == 0 || !handlers::helpers::is_user_range_writable(child_tidptr, 4) {
                 return linux_err(EFAULT);
             }
             child_tidptr
@@ -248,7 +266,7 @@ pub(super) fn linux_clone(
             0
         };
         let clear_child_tidptr = if (flags & CLONE_CHILD_CLEARTID) != 0 {
-            if child_tidptr == 0 || !handlers::helpers::is_user_range_accessible(child_tidptr, 4) {
+            if child_tidptr == 0 || !handlers::helpers::is_user_range_writable(child_tidptr, 4) {
                 return linux_err(EFAULT);
             }
             child_tidptr
@@ -256,10 +274,21 @@ pub(super) fn linux_clone(
             0
         };
 
-        let fs_base = if (flags & CLONE_SETTLS) != 0 {
+        let fs_base = if !i386 && (flags & CLONE_SETTLS) != 0 {
             tls
         } else {
             crate::task::scheduler::current_thread_linux_fs_base()
+        };
+        #[cfg(target_arch = "x86_64")]
+        let gs_base = if i386 && flags & CLONE_SETTLS != 0 {
+            match super::i386::tls_base(tls, false) {
+                Ok(base) => u64::from(base),
+                Err(errno) => return linux_err(errno),
+            }
+        } else if i386 {
+            crate::task::scheduler::current_thread_user_gs_base()
+        } else {
+            0
         };
         let child_regs = crate::task::loader::ForkChildRegs {
             rbx: regs.rbx,
@@ -286,6 +315,7 @@ pub(super) fn linux_clone(
         };
         let child_tid = crate::task::scheduler::create_linux_clone_thread(
             child_regs,
+            gs_base,
             clear_child_tidptr,
             flags & CLONE_FILES != 0,
         );
@@ -322,26 +352,19 @@ pub(super) fn linux_clone(
     }
 
     if (flags & CLONE_PARENT_SETTID) != 0
-        && (parent_tidptr == 0 || !handlers::helpers::is_user_range_accessible(parent_tidptr, 4))
+        && (parent_tidptr == 0 || !handlers::helpers::is_user_range_writable(parent_tidptr, 4))
     {
         return linux_err(EFAULT);
     }
-    let child_tidptr = if (flags & CLONE_CHILD_SETTID) != 0 {
-        if child_tidptr == 0 || !handlers::helpers::is_user_range_accessible(child_tidptr, 4) {
-            return linux_err(EFAULT);
-        }
-        child_tidptr
-    } else {
-        0
-    };
-    let clear_child_tidptr = if (flags & CLONE_CHILD_CLEARTID) != 0 {
-        if child_tidptr == 0 || !handlers::helpers::is_user_range_accessible(child_tidptr, 4) {
-            return linux_err(EFAULT);
-        }
-        child_tidptr
-    } else {
-        0
-    };
+    if flags & (CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID) != 0
+        && (child_tidptr == 0 || !handlers::helpers::is_user_range_writable(child_tidptr, 4))
+    {
+        return linux_err(EFAULT);
+    }
+    // CLEARTID is independent of SETTID. Keep the original argument until
+    // both requests have been decoded.
+    let clear_child_tidptr = if flags & CLONE_CHILD_CLEARTID != 0 { child_tidptr } else { 0 };
+    let child_tidptr = if flags & CLONE_CHILD_SETTID != 0 { child_tidptr } else { 0 };
 
     #[cfg(target_arch = "x86_64")]
     let child_tid = {
@@ -699,11 +722,13 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
     const WEXITED: u64 = 4;
     const WNOHANG: u64 = 1;
     const WNOWAIT: u64 = 0x0100_0000;
+    let compat = compat32();
+    let usage_size = if compat { 72 } else { 144 };
     if opts & WEXITED == 0 || opts & !(WEXITED | WNOHANG | WNOWAIT) != 0 {
         return linux_err(EINVAL);
     }
     if !handlers::helpers::is_user_range_writable(ptr, 128)
-        || (usage != 0 && !handlers::helpers::is_user_range_writable(usage, 144))
+        || (usage != 0 && !handlers::helpers::is_user_range_writable(usage, usage_size))
     {
         return linux_err(EFAULT);
     }
@@ -723,7 +748,9 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
         LinuxChildStatus::Missing => return linux_err(ECHILD),
         LinuxChildStatus::Running => {}
         LinuxChildStatus::Exited { pid, uid, code } => {
-            for (off, field) in [(0, 17u32), (8, 1), (16, pid), (20, uid), (24, code & 0xff)] {
+            // The i386 siginfo union starts immediately after si_code.
+            let base = if compat { 12 } else { 16 };
+            for (off, field) in [(0, 17u32), (8, 1), (base, pid), (base + 4, uid), (base + 8, code & 0xff)] {
                 info[off..off + 4].copy_from_slice(&field.to_le_bytes());
             }
             if !keep {
@@ -732,7 +759,7 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
         }
     }
     if !handlers::helpers::copy_to_user_bytes(ptr, &info, 128)
-        || (usage != 0 && !handlers::helpers::copy_to_user_bytes(usage, &[0; 144], 144))
+        || (usage != 0 && !handlers::helpers::copy_to_user_bytes(usage, &[0; 144][..usage_size as usize], 144))
     {
         return linux_err(EFAULT);
     }
@@ -1469,10 +1496,12 @@ pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64, time32: bool) -> u6
 }
 
 pub(super) fn linux_nanosleep(req_ptr: u64, rem_ptr: u64) -> u64 {
-    linux_sleep_timespec(req_ptr, rem_ptr, false, 0)
+    linux_clock_nanosleep(0, 0, req_ptr, rem_ptr, false)
 }
 
-pub(super) fn linux_clock_nanosleep(clock_id: u64, flags: u64, req_ptr: u64, rem_ptr: u64) -> u64 {
+pub(super) fn linux_clock_nanosleep(
+    clock_id: u64, flags: u64, req_ptr: u64, _rem_ptr: u64, time32: bool,
+) -> u64 {
     const CLOCK_REALTIME: u64 = 0;
     const CLOCK_MONOTONIC: u64 = 1;
     const CLOCK_MONOTONIC_RAW: u64 = 4;
@@ -1486,19 +1515,11 @@ pub(super) fn linux_clock_nanosleep(clock_id: u64, flags: u64, req_ptr: u64, rem
         _ => return linux_err(EINVAL),
     }
 
-    linux_sleep_timespec(req_ptr, rem_ptr, (flags & TIMER_ABSTIME) != 0, clock_id)
-}
-
-fn linux_sleep_timespec(req_ptr: u64, _rem_ptr: u64, absolute: bool, clock_id: u64) -> u64 {
-    if req_ptr == 0 || !handlers::helpers::is_user_range_accessible(req_ptr, 16) {
-        return linux_err(EFAULT);
-    }
-
-    let sec = unsafe { read_u64(req_ptr, 0) as i64 };
-    let nsec = unsafe { read_u64(req_ptr, 8) as i64 };
-    if sec < 0 || !(0..1_000_000_000).contains(&nsec) {
-        return linux_err(EINVAL);
-    }
+    let absolute = flags & TIMER_ABSTIME != 0;
+    let [sec, nsec] = match read_timespec(req_ptr, time32) {
+        Ok(duration) => duration,
+        Err(errno) => return linux_err(errno),
+    };
 
     let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
     let now_ticks = crate::arch::hal::timer_current_ticks();
@@ -1507,7 +1528,7 @@ fn linux_sleep_timespec(req_ptr: u64, _rem_ptr: u64, absolute: bool, clock_id: u
             .saturating_mul(1_000_000_000)
             .saturating_add(nsec as u128);
         let now_ns = if clock_id == 0 {
-            (linux_now_seconds() as u128).saturating_mul(1_000_000_000)
+            (crate::time::wall_clock_unix_ms() as u128).saturating_mul(1_000_000)
         } else {
             (now_ticks as u128).saturating_mul(1_000_000_000) / hz
         };
@@ -1888,11 +1909,8 @@ fn futex_wake_masked(uaddr: u64, max_waiters: u32, mask: u32, private: bool) -> 
     tids.len() as u32
 }
 
-fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, time32: bool) -> Result<Option<u32>, i32> {
-    if timeout_ptr == 0 {
-        return Ok(None);
-    }
-    if !handlers::helpers::is_user_range_accessible(timeout_ptr, if time32 { 8 } else { 16 }) {
+fn read_timespec(timeout_ptr: u64, time32: bool) -> Result<[i64; 2], i32> {
+    if timeout_ptr == 0 || !handlers::helpers::is_user_range_accessible(timeout_ptr, if time32 { 8 } else { 16 }) {
         return Err(EFAULT);
     }
     let [sec, nsec] = if time32 {
@@ -1903,6 +1921,14 @@ fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, time32: bool
     if sec < 0 || !(0..1_000_000_000).contains(&nsec) {
         return Err(EINVAL);
     }
+    Ok([sec, nsec])
+}
+
+fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, time32: bool) -> Result<Option<u32>, i32> {
+    if timeout_ptr == 0 {
+        return Ok(None);
+    }
+    let [sec, nsec] = read_timespec(timeout_ptr, time32)?;
 
     let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
     let ns = (sec as u128)

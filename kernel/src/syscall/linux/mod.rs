@@ -642,7 +642,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_FADVISE64 => 0,
         LINUX_SYS_CLOCK_GETTIME => linux_clock_gettime(a1, a2, false),
         LINUX_SYS_CLOCK_GETRES => linux_clock_getres(a1, a2, false),
-        LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4),
+        LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4, false),
         // Linux reports only the low eight bits to wait4. In particular,
         // exit(-1) must not collide with the native waitpid error sentinel.
         LINUX_SYS_EXIT => {

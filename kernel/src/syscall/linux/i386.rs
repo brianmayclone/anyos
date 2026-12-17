@@ -50,7 +50,8 @@ fn unpack_socketcall(call: u64, ptr: u64) -> Result<(u32, [u64; 6]), u64> {
     if ptr + len > 1u64 << 32 {
         return Err(linux_err(EFAULT));
     }
-    let input = handlers::helpers::copy_user_bytes(ptr, len as usize, 24).ok_or(linux_err(EFAULT))?;
+    let input =
+        handlers::helpers::copy_user_bytes(ptr, len as usize, 24).ok_or(linux_err(EFAULT))?;
     let mut args = [0; 6];
     for (arg, word) in args.iter_mut().zip(input.chunks_exact(4)) {
         *arg = u32::from_le_bytes([word[0], word[1], word[2], word[3]]) as u64;
@@ -73,10 +74,12 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
     let [a, b, c, d, e, f] = args;
     let nr = match number {
         1 => LINUX_SYS_EXIT,
+        2 => LINUX_SYS_FORK,
         3 => LINUX_SYS_READ,
         4 => LINUX_SYS_WRITE,
         5 => LINUX_SYS_OPEN,
         6 => LINUX_SYS_CLOSE,
+        7 => return waitpid(a as i32, b, c, 0),
         10 => LINUX_SYS_UNLINK,
         11 => LINUX_SYS_EXECVE,
         12 => LINUX_SYS_CHDIR,
@@ -109,8 +112,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         85 => LINUX_SYS_READLINK,
         91 => LINUX_SYS_MUNMAP,
         94 => LINUX_SYS_FCHMOD,
+        114 => return waitpid(a as i32, b, c, d),
         117 => return ipc(a, b, c, d, e, f),
         118 => LINUX_SYS_FSYNC,
+        120 => LINUX_SYS_CLONE,
         122 => LINUX_SYS_UNAME,
         125 => LINUX_SYS_MPROTECT,
         140 => return llseek(a as u32, b << 32 | c, d, e),
@@ -119,6 +124,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         146 => LINUX_SYS_WRITEV,
         148 => LINUX_SYS_FDATASYNC,
         158 => LINUX_SYS_SCHED_YIELD,
+        162 => return linux_clock_nanosleep(0, 0, a, b, true),
         168 => LINUX_SYS_POLL,
         172 => LINUX_SYS_PRCTL,
         175 => LINUX_SYS_RT_SIGPROCMASK,
@@ -145,7 +151,9 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         258 => LINUX_SYS_SET_TID_ADDRESS,
         265 => return linux_clock_gettime(a, b, true),
         266 => return linux_clock_getres(a, b, true),
+        267 => return linux_clock_nanosleep(a, b, c, d, true),
         270 => LINUX_SYS_TGKILL,
+        284 => LINUX_SYS_WAITID,
         295 => LINUX_SYS_OPENAT,
         296 => LINUX_SYS_MKDIRAT,
         300 => LINUX_SYS_NEWFSTATAT,
@@ -187,8 +195,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         398 => LINUX_SYS_SHMDT,
         403 => LINUX_SYS_CLOCK_GETTIME,
         406 => LINUX_SYS_CLOCK_GETRES,
+        407 => LINUX_SYS_CLOCK_NANOSLEEP,
         420 => return linux_semop(a, b, c, d),
         422 => LINUX_SYS_FUTEX,
+        435 => LINUX_SYS_CLONE3,
         439 => LINUX_SYS_FACCESSAT2,
         n => {
             crate::serial_verbose_println!("lxe i386: unsupported syscall {}", n);
@@ -197,27 +207,92 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
     };
     let mut regs = SyscallRegs {
         rax: nr,
-        rdi: a,
-        rsi: b,
-        rdx: c,
-        r10: d,
-        r8: e,
-        r9: f,
+        rdi: frame.rdi,
+        rsi: frame.rsi,
+        rdx: frame.rdx,
+        r10: frame.r10,
+        r8: frame.r8,
+        r9: frame.r9,
         rip: frame.rip,
         rsp: frame.rsp,
         cs: frame.cs,
         ss: frame.ss,
         rflags: frame.rflags,
-        r15: 0,
-        r14: 0,
-        r13: 0,
-        r12: 0,
-        r11: 0,
-        rbp: 0,
-        rcx: 0,
-        rbx: 0,
+        r15: frame.r15,
+        r14: frame.r14,
+        r13: frame.r13,
+        r12: frame.r12,
+        r11: frame.r11,
+        rbp: frame.rbp,
+        rcx: frame.rcx,
+        rbx: frame.rbx,
     };
+    // Fork resumes immediately after INT 0x80 with all registers except
+    // EAX unchanged. Never save the x86-64 argument shuffle in the child.
+    // On i386 clone takes TLS in ESI and the child TID pointer in EDI.
+    match nr {
+        LINUX_SYS_FORK => return linux_fork(&regs),
+        LINUX_SYS_CLONE => return linux_clone(&regs, a, b, c, e, d),
+        LINUX_SYS_CLONE3 => return linux_clone3(&regs, a, b),
+        _ => {}
+    }
+    [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9] = args;
     dispatch(&mut regs)
+}
+
+// waitpid and wait4 share the same child selection and reaping rules.
+// The i386 rusage has 18 four-byte fields. As with waitid, accounting
+// fields unavailable from the scheduler remain zero.
+fn waitpid(pid: i32, status: u64, options: u64, usage: u64) -> u64 {
+    use scheduler::LinuxChildStatus;
+    const WNOHANG: u64 = 1;
+    if options & !WNOHANG != 0 {
+        return linux_err(EINVAL);
+    }
+    if (status != 0 && !handlers::helpers::is_user_range_writable(status, 4))
+        || (usage != 0 && !handlers::helpers::is_user_range_writable(usage, 72))
+    {
+        return linux_err(EFAULT);
+    }
+    let target = match pid {
+        -1 => None,
+        1.. => match scheduler::linux_pid_native(pid as u32) {
+            Some(tid) => Some(tid),
+            None => return linux_err(ECHILD),
+        },
+        _ => return linux_err(EINVAL),
+    };
+    match scheduler::linux_wait_child(target, options & WNOHANG != 0, false) {
+        LinuxChildStatus::Missing => linux_err(ECHILD),
+        LinuxChildStatus::Running => 0,
+        LinuxChildStatus::Exited { pid, code, .. } => {
+            if status != 0 {
+                unsafe { write_u32(status, 0, (code & 0xff) << 8) };
+            }
+            if usage != 0 {
+                unsafe { core::ptr::write_bytes(usage as *mut u8, 0, 72) };
+            }
+            scheduler::current_signal_clear_pending(crate::ipc::signal::SIGCHLD);
+            pid as u64
+        }
+    }
+}
+
+// A pthread passes the parent's allocated slot in its user_desc. Only
+// set_thread_area may allocate the slot and write its index back.
+pub(super) fn tls_base(ptr: u64, allocate: bool) -> Result<u32, i32> {
+    use crate::arch::x86::gdt;
+    if ptr > (1u64 << 32) - 16 || !handlers::helpers::is_user_range_accessible(ptr, 16) {
+        return Err(EFAULT);
+    }
+    let [index, base, limit, flags] = unsafe { (ptr as *const [u32; 4]).read_unaligned() };
+    if (index != gdt::TLS_INDEX && !(allocate && index == u32::MAX))
+        || limit != 0xfffff
+        || flags & 0x3f != 0x11
+    {
+        return Err(EINVAL);
+    }
+    Ok(base)
 }
 
 fn set_thread_area(ptr: u64) -> u64 {
@@ -228,10 +303,10 @@ fn set_thread_area(ptr: u64) -> u64 {
     if !handlers::helpers::is_user_range_writable(ptr, 16) {
         return linux_err(EFAULT);
     }
-    let [index, base, limit, flags] = unsafe { (ptr as *const [u32; 4]).read_unaligned() };
-    if (index != u32::MAX && index != gdt::TLS_INDEX) || limit != 0xfffff || flags & 0x3f != 0x11 {
-        return linux_err(EINVAL);
-    }
+    let base = match tls_base(ptr, true) {
+        Ok(base) => base,
+        Err(errno) => return linux_err(errno),
+    };
     unsafe {
         write_u32(ptr, 0, gdt::TLS_INDEX);
     }

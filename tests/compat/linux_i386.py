@@ -36,12 +36,12 @@ def main():
     with boot(args, disk, fresh=not args.image) as guest:
         for mode in ("", "--user "):
             result = guest.command("lxe run " + mode + "/opt/elf32 test", expected_status=37)
-            check(b"LXE_I386_OK" in result, "i386 startup vectors, mmap or write failed")
-        print("PASS initial ELF32 launch and 64-bit execve into i386")
+            check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")
+        print("PASS ELF32 launch, execve, clock_nanosleep, fork, clone, TIDs, inherited sockets and wait")
         if args.glibc:
             result = guest.command("lxe run --user /opt/pie32")
-            check(b"LXE_I386_LIBC_OK" in result, "i386 dynamic linking or TLS failed")
-            print("PASS i386 PT_INTERP, glibc, TLS and heap")
+            check(b"LXE_I386_LIBC_OK" in result, "i386 dynamic linking, fork, pthread or TLS failed")
+            print("PASS i386 PT_INTERP, glibc fork, pthread_create/join, shared heap and private TLS")
 
 
 if __name__ == "__main__":

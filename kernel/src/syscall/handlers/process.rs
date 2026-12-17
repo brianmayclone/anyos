@@ -25,9 +25,9 @@ pub fn sys_exit(status: u32) -> u32 {
     crate::debug_println!("sys_exit({}) TID={}", status, tid);
 
     let clear_child_tid = crate::task::scheduler::current_thread_linux_clear_child_tid();
-    if clear_child_tid != 0 && is_user_range_accessible(clear_child_tid, 4) {
+    if clear_child_tid != 0 && super::helpers::is_user_range_writable(clear_child_tid, 4) {
         unsafe {
-            *(clear_child_tid as *mut u32) = 0;
+            (clear_child_tid as *mut u32).write_unaligned(0);
         }
         crate::syscall::linux::futex_wake_addr(clear_child_tid, 1);
     }
@@ -1179,7 +1179,7 @@ pub(crate) fn sys_fork_scoped(
     let parent_tid = scheduler::current_tid();
 
     // 2. Clone user address space
-    let child_pd = match if snap.abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
+    let child_pd = match if snap.abi.is_linux() {
         virtual_mem::clone_user_page_directory_no_low_identity(snap.pd)
     } else {
         virtual_mem::clone_user_page_directory(snap.pd)
@@ -1204,7 +1204,7 @@ pub(crate) fn sys_fork_scoped(
     let parent_name = core::str::from_utf8(&snap.name[..name_len]).unwrap_or("?");
 
     // 4. Spawn child thread in Blocked state (prevents SMP race)
-    let child_priority = if snap.abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
+    let child_priority = if snap.abi.is_linux() {
         snap.priority.min(crate::task::abi::LINUX_MAX_USER_PRIORITY)
     } else {
         snap.priority
@@ -1267,8 +1267,11 @@ pub(crate) fn sys_fork_scoped(
         Some(snap.linux_fs_gid),
     );
     scheduler::set_thread_abi(child_tid, snap.abi);
-    if snap.abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
+    if snap.abi.is_linux() {
         scheduler::set_thread_linux_fs_base(child_tid, child_tls.unwrap_or(snap.linux_fs_base));
+        if snap.abi == crate::task::abi::AbiPersonality::LinuxI386 {
+            scheduler::set_thread_user_gs_base(child_tid, snap.user_gs_base);
+        }
         scheduler::set_thread_linux_clear_child_tid(child_tid, clear_child_tidptr);
         scheduler::set_linux_identity(child_tid, identity.unwrap_or_else(|| snap.linux_identity.forked()));
     }
@@ -1334,8 +1337,10 @@ pub(crate) fn sys_fork_scoped(
     // 6. Clone environment
     env::clone_env(snap.pd.0, child_pd.0);
 
-    // 7. Map DLLs into child address space (RO pages shared)
-    dll::map_all_dlls_into(child_pd);
+    // 7. Native DLL addresses can overlap Linux guest mappings.
+    if !snap.abi.is_linux() {
+        dll::map_all_dlls_into(child_pd);
+    }
 
     // 8. Build ForkChildRegs from parent's register frame
     let child_regs = ForkChildRegs {
