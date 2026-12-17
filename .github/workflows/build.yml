@@ -38,8 +38,13 @@ jobs:
           persist-credentials: false
       - name: Install host tools
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev
+          # Only Ubuntu supplies build dependencies. Ignore unrelated vendor
+          # feeds preconfigured on the hosted runner for these two commands.
+          source_list=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$source_list" ]]; then source_list=/etc/apt/sources.list; fi
+          apt_opts=(-o "Dir::Etc::sourcelist=$source_list" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" update -q
+          sudo apt-get "${apt_opts[@]}" install -y cmake ninja-build nasm clang lld llvm zstd xorriso python3-pil exfatprogs libasound2-dev
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --component llvm-tools-preview
       - name: Test, build and package
         run: bash scripts/ci-x86.sh
