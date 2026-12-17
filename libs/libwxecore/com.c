@@ -127,6 +127,14 @@ typedef struct {
 static Registration classes[MAX_CLASSES];
 static uint32_t sequence;
 
+#ifdef _M_IX86
+// The built-in factory is linked only into the PE32 runtime. Applications
+// may still override the ProgID or register their own apartment-local class.
+static const Guid dom_document = {{0x90, 0xbf, 0x33, 0x29, 0x36, 0x7b, 0xd2, 0x11,
+                                   0xb2, 0x0e, 0, 0xc0, 0x4f, 0x98, 0x3e, 0x60}};
+uint32_t wxe_xml_factory(const uint8_t *, void **);
+#endif
+
 static int equal_id(const Guid *a, const Guid *b) {
     for (unsigned i = 0; i < 16; ++i)
         if (a->bytes[i] != b->bytes[i])
@@ -274,6 +282,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (match)
         ++match->readers;
     leave();
+#ifdef _M_IX86
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &dom_document))
+        return wxe_xml_factory(iid->bytes, out);
+#endif
     if (!match)
         return hr;
     Object *object = match->object;
@@ -394,6 +406,18 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
         text[38] = 0;
         return parse_class(text, out);
     }
+#ifdef _M_IX86
+    static const char xml[] = "microsoft.xmldom";
+    if (n == sizeof(xml) - 1) {
+        for (unsigned i = 0; i < n; ++i) {
+            uint16_t c = path[PREFIX + i];
+            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != xml[i])
+                return CLASS_NOT_REG;
+        }
+        *out = dom_document;
+        return 0;
+    }
+#endif
     // There is no OLE 1 registration service in WXE.
     return CLASS_NOT_REG;
 }

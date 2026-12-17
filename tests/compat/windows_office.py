@@ -60,6 +60,10 @@ def stage(args, work):
             probe = Path(__file__).with_name("build-pe-crypt.sh")
             run("bash", probe, office / "checkcrypt.exe")
             commands.insert(0, "checkcrypt.exe")
+        if args.xml_probe:
+            probe = Path(__file__).with_name("build-pe-xml.sh")
+            run("bash", probe, office / "xml.exe")
+            commands.insert(0, "xml.exe")
 
         shutil.copyfile(args.odt, office / "odt.exe")
         verify(office / "odt.exe", "odt")
@@ -144,6 +148,8 @@ def main():
     parser.add_argument("--i640", type=Path, help="Office/Data/16.0.17928.20148/i640.cab")
     parser.add_argument("--crypto-probe", action="store_true",
                         help="Check PE32 COM, registry, file versions and embedded signature metadata first")
+    parser.add_argument("--xml-probe", action="store_true",
+                        help="Check PE32 XMLDOM activation, local file loading and queries first")
     parser.add_argument("--output", type=Path, required=True, help="new directory for diagnostic logs")
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--qemu", default="qemu-system-x86_64")

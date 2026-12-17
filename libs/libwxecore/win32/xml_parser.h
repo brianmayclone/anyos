@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "runtime.h"
+
+enum {
+    XML_ELEMENT = 1, XML_ATTRIBUTE = 2, XML_TEXT = 3, XML_CDATA = 4,
+    XML_PI = 7, XML_COMMENT = 8, XML_DOCUMENT = 9,
+    XML_BYTE_LIMIT = 1024 * 1024, XML_NODE_LIMIT = 16384, XML_DEPTH_LIMIT = 128
+};
+
+typedef struct {
+    const u16 *p;
+    u32 len;
+} XmlSlice;
+
+// In preorder, [index, end) is the node's subtree. Attributes follow
+// their owner, separate from the child/sibling chain. Index zero is the
+// document and the sentinel for absent nodes.
+typedef struct {
+    u32 type, parent, first, last, prev, next, attributes, end;
+    XmlSlice name, value, raw;
+} XmlNode;
+
+typedef struct {
+    u32 refs, root, count;
+    XmlNode *nodes;
+    u16 *source, *decoded;
+} XmlTree;
+
+typedef struct {
+    u32 code, line, column, offset;
+    const u16 *reason;
+} XmlError;
+
+int xml_equal(XmlSlice a, XmlSlice b);
+int xml_name_start(u16 c);
+int xml_name_char(u16 c);
+void xml_release(XmlTree *tree);
+XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error);
+XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error);

@@ -106,6 +106,37 @@ Optional lookups after an exception no longer obscure the last preceding
 lookup. The current result is 1.
 Only private staging and serial logs remain in the output directory.
 
+## Local XML documents in PE32
+
+[XMLDOM #62](https://github.com/brianmayclone/anyos/issues/62) adds an
+in-process `Microsoft.XMLDOM` class to the i386 runtime. Registered ProgIDs
+and class factories retain priority. After COM initialization, a client
+can use `CLSIDFromProgID` and `CoCreateInstance` to obtain
+`IXMLDOMDocument` or `IDispatch`. This is a read-only, synchronous subset
+of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-versions/ms751206(v=vs.85)).
+
+- `load` accepts a local file path in a BSTR variant. Files may use
+  UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
+  UTF-16 BSTR. Each input is limited to 1 MiB. The parser allows up to
+  128 nested elements, 128 attributes per element and 16,384 total nodes.
+- The reader rejects URLs, UNC paths and DTDs. It decodes the five XML
+  predefined entities and numeric character references. It never follows
+  processing instructions. Asynchronous loading, validation and external
+  resolution requests cannot be enabled.
+- The DOM supports element, text, attribute and collection access, plus
+  simple paths, leading descendant searches, wildcards, attribute tests
+  and `text()`. Unsupported XPath syntax fails. Parse errors clear the
+  current document while retained nodes keep their original data.
+  Mutation, namespace resolution and XSL transformations are unsupported.
+
+The optional `python3 tests/compat/run.py --xml-probe` check runs
+`wxe run /system/bin/xml.exe` without Office media. It expects exit 0.
+The [probe source](../../tests/compat/windows_xml.c) uses public COM and
+OLE Automation imports and exercises both vtable and late-bound calls.
+To run it before the original installers, pass `--xml-probe` to
+`windows_office.py`. A successful probe alone cannot establish that an
+installer read its configuration or completed deployment.
+
 ## Native Win64 runtime coverage
 
 The standard `hello.exe` probe exercises these functions without Microsoft

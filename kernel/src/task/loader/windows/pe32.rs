@@ -137,6 +137,7 @@ fn link(
                 | "shell32.dll"
                 | "advapi32.dll"
                 | "ole32.dll"
+                | "oleaut32.dll"
                 | "combase.dll"
                 | "crypt32.dll"
                 | "cabinet.dll"
@@ -178,6 +179,18 @@ fn link(
                     .get(&text)
                     .filter(|_| core && !text.starts_with("Wxe32"))
                     .copied()
+            } else if dll == "oleaut32.dll" {
+                match raw & 0x7fff_ffff {
+                    2 => exports.get("SysAllocString"),
+                    4 => exports.get("SysAllocStringLen"),
+                    6 => exports.get("SysFreeString"),
+                    7 => exports.get("SysStringLen"),
+                    8 => exports.get("VariantInit"),
+                    9 => exports.get("VariantClear"),
+                    149 => exports.get("SysStringByteLen"),
+                    _ => None,
+                }
+                .copied()
             } else if dll == "msi.dll" {
                 match raw & 0x7fff_ffff {
                     39 => exports.get("MsiEnumComponentQualifiersW"),

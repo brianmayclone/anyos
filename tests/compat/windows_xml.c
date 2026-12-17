@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT
+// Test the public, early and late bound MSXML ABI without importing any
+// internal parser types. Each nonzero exit code identifies a failed check.
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uint32_t U;
+typedef uint16_t W;
+typedef int16_t Bool;
+typedef struct Dom Dom;
+struct Dom {
+    const void *const *vt;
+};
+typedef struct {
+    W type, reserved[3];
+    union {
+        uint64_t bits;
+        W *s;
+        Bool b;
+        Dom *object;
+    };
+} Value;
+typedef struct {
+    Value *args;
+    int *named;
+    U count, names;
+} Params;
+
+#define IMPORT __declspec(dllimport)
+IMPORT U __stdcall CLSIDFromProgID(const W *, void *);
+IMPORT U __stdcall CoInitializeEx(void *, U);
+IMPORT void __stdcall CoUninitialize(void);
+IMPORT U __stdcall CoGetClassObject(const void *, U, void *, const void *, void **);
+IMPORT U __stdcall CoCreateInstance(const void *, void *, U, const void *, void **);
+IMPORT W *__stdcall SysAllocString(const W *);
+IMPORT W *__stdcall SysAllocStringLen(const W *, U);
+IMPORT void __stdcall SysFreeString(W *);
+IMPORT U __stdcall SysStringLen(const W *);
+IMPORT U __stdcall SysStringByteLen(const W *);
+IMPORT void __stdcall VariantInit(Value *);
+IMPORT U __stdcall VariantClear(Value *);
+IMPORT U __stdcall GetTempPathW(U, W *);
+IMPORT U __stdcall GetTempFileNameW(const W *, const W *, U, W *);
+IMPORT U __stdcall CreateFileW(const W *, U, U, const U *, U, U, U);
+IMPORT int __stdcall WriteFile(U, const void *, U, U *, void *);
+IMPORT int __stdcall CloseHandle(U);
+IMPORT int __stdcall DeleteFileW(const W *);
+
+#define SLOT(o, i, ...) ((U(__stdcall *)(Dom *, ##__VA_ARGS__))((o)->vt[(i)]))
+static U release(Dom *o) { return SLOT(o, 2)(o); }
+static U child(Dom *o, U slot, Dom **out) { return SLOT(o, slot, Dom **)(o, out); }
+static int equal(const W *s, const W *expected) {
+    U n = 0;
+    while (expected[n] && s && expected[n] == s[n])
+        ++n;
+    return s && !expected[n] && n == SysStringLen(s) && !s[n];
+}
+static int string_is(Dom *o, U slot, const W *expected) {
+    W *s = NULL;
+    U hr = SLOT(o, slot, W **)(o, &s);
+    int ok = !hr && equal(s, expected);
+    SysFreeString(s);
+    return ok;
+}
+static U lookup(Dom *o, U slot, const W *name, Dom **out) {
+    W *key = SysAllocString(name);
+    U hr = SLOT(o, slot, const W *, Dom **)(o, key, out);
+    SysFreeString(key);
+    return hr;
+}
+static int parse_is(Dom *o, const W *doc, int success) {
+    W *s = SysAllocString(doc);
+    Bool ok = 123;
+    U hr = SLOT(o, 65, W *, Bool *)(o, s, &ok);
+    SysFreeString(s);
+    return hr == (U)!success && ok == (success ? -1 : 0);
+}
+static int load_is(Dom *o, const W *path, int success) {
+    Value source = {.type = 8, .s = SysAllocString(path)};
+    Bool ok = 123;
+    U hr = SLOT(o, 58, Value, Bool *)(o, source, &ok);
+    VariantClear(&source);
+    return hr == (U)!success && ok == (success ? -1 : 0);
+}
+static int file_test(Dom *o, const void *data, U n, const W *expected) {
+    W dir[260], path[260];
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"XML", 0, path))
+        return 0;
+    U f = CreateFileW(path, 0x40000000, 0, NULL, 3, 0, 0), done;
+    int ok = f != UINT32_MAX && WriteFile(f, data, n, &done, NULL) && done == n;
+    if (f != UINT32_MAX)
+        CloseHandle(f);
+    if (ok)
+        ok = load_is(o, path, expected != NULL) && (!expected || string_is(o, 26, expected));
+    return DeleteFileW(path) && ok && load_is(o, path, 0);
+}
+static U automation(Dom *o, const W *name, int expected, W flags, Value *arg, Value *result) {
+    const U iid[4] = {0};
+    int id, put = -3;
+    Params args = {arg, flags == 4 ? &put : NULL, arg != NULL, flags == 4};
+    U hr = SLOT(o, 5, const U *, const W **, U, U, int *)(o, iid, &name, 1, 0, &id);
+    if (hr || id != expected)
+        return hr ? hr : UINT32_MAX;
+    return SLOT(o, 6, int, const U *, U, W, Params *, Value *, void *, U *)(
+        o, id, iid, 0, flags, &args, result, NULL, NULL);
+}
+
+static int depth_test(Dom *o, U depth, int success) {
+    W *s = SysAllocStringLen(NULL, depth * 7);
+    if (!s)
+        return 0;
+    for (U i = 0; i < depth; ++i) {
+        for (U j = 0; j < 3; ++j)
+            s[i * 3 + j] = L"<a>"[j];
+        for (U j = 0; j < 4; ++j)
+            s[depth * 3 + i * 4 + j] = L"</a>"[j];
+    }
+    int ok = parse_is(o, s, success);
+    SysFreeString(s);
+    return ok;
+}
+
+static int exercise(Dom *o) {
+    static const W config[] = L"<?xml version='1.0' encoding='utf-8'?>\r\n"
+        L"<Setup language='de'><!--message--><Item name='A&amp;B'>one</Item>"
+        L"<Item name='second'><Label>two&#x20;<![CDATA[<3]]>&#33;</Label></Item></Setup>";
+    Dom *root, *list, *entry, *attr, *map;
+    if (SLOT(o, 63, Bool)(o, 0) || SLOT(o, 68, Bool)(o, 0) || SLOT(o, 70, Bool)(o, 0) ||
+        SLOT(o, 70, Bool)(o, -1) != 0x80004001 || !parse_is(o, config, 1))
+        return 11;
+    U ready;
+    if (SLOT(o, 59, U *)(o, &ready) || ready != 4 || child(o, 45, &root) ||
+        !string_is(root, 43, L"Setup") || !string_is(root, 26, L"onetwo <3!"))
+        return 12;
+    if (child(root, 17, &map) || lookup(map, 7, L"language", &attr) || !string_is(attr, 26, L"de"))
+        return 13;
+    release(attr);
+    release(map);
+    U count;
+    if (lookup(root, 50, L"Item", &list) || SLOT(list, 8, U *)(list, &count) || count != 2 ||
+        child(list, 9, &entry) || !string_is(entry, 26, L"one"))
+        return 14;
+    Value val;
+    VariantInit(&val);
+    W *key = SysAllocString(L"name");
+    if (SLOT(entry, 44, W *, Value *)(entry, key, &val) || val.type != 8 || !equal(val.s, L"A&B") ||
+        VariantClear(&val) || val.type || SLOT(entry, 45, W *, Value)(entry, key, val) != 0x80004001)
+        return 15;
+    SysFreeString(key);
+    release(entry);
+    if (lookup(o, 37, L"/Setup/Item[@name='second']/Label", &entry) ||
+        !string_is(entry, 26, L"two <3!") || lookup(entry, 37, L"missing", &attr) != 1 || attr)
+        return 16;
+    release(entry);
+    if (lookup(o, 37, L"//Item/@name", &attr) || !string_is(attr, 7, L"name") ||
+        !string_is(attr, 26, L"A&B"))
+        return 17;
+    release(attr);
+    if (!parse_is(o, L"<bad>\n</wrong>", 0) || child(o, 45, &entry) != 1 || entry)
+        return 18;
+    Dom *error;
+    U code, line;
+    if (child(o, 60, &error) || SLOT(error, 7, U *)(error, &code) || !code ||
+        SLOT(error, 11, U *)(error, &line) || line != 2)
+        return 19;
+    release(error);
+    // Retained objects still own their original data after a failed reload.
+    if (!string_is(root, 7, L"Setup") || child(list, 9, &entry) || !string_is(entry, 26, L"two <3!"))
+        return 20;
+    release(entry);
+    release(list);
+    release(root);
+
+    static const W *const bad[] = {
+        L"", L"<a>", L"<a/><b/>", L"<a x='1' x='2'/>", L"<a>&unknown;</a>", L"<a>&#0;</a>",
+        L"<a>&#x110000;</a>", L"<a>&#xD800;</a>", L"<a x='<'/>", L"<a><!--x--y--></a>",
+        L"<!DOCTYPE a SYSTEM 'https://invalid.invalid/a'><a/>",
+        L"<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///local'>]><a>&x;</a>"
+    };
+    for (U i = 0; i < sizeof(bad) / sizeof(*bad); ++i)
+        if (!parse_is(o, bad[i], 0))
+            return 21;
+    if (!load_is(o, L"https://invalid.invalid/data.xml", 0) || !load_is(o, L"\\\\host\\data.xml", 0) ||
+        !load_is(o, L"file:///local", 0))
+        return 22;
+    W *embedded = SysAllocStringLen(L"<a/>\0x", 6);
+    Bool ok;
+    if (!embedded || SysStringLen(embedded) != 6 || SysStringByteLen(embedded) != 12 ||
+        SLOT(o, 65, W *, Bool *)(o, embedded, &ok) != 1 || ok)
+        return 23;
+    SysFreeString(embedded);
+    static const char utf8[] = "\xef\xbb\xbf<t>caf\xc3\xa9 &#x1f642;</t>";
+    static const W utf16[] = L"\ufeff<t>Gr\u00fc\u00dfe</t>";
+    static const unsigned char be[] = {254,255,0,'<',0,'x',0,'>',0,'1',0,'<',0,'/',0,'x',0,'>'};
+    if (!file_test(o, utf8, sizeof(utf8) - 1, L"caf\u00e9 \U0001f642") ||
+        !file_test(o, utf16, sizeof(utf16) - 2, L"Gr\u00fc\u00dfe") ||
+        !file_test(o, be, sizeof(be), L"1") || !file_test(o, "<t>\xc0\x80</t>", 9, NULL))
+        return 24;
+    Value arg = {.type = 11, .b = 0};
+    if (automation(o, L"Async", 61, 4, &arg, NULL))
+        return 25;
+    arg = (Value){.type = 8, .s = SysAllocString(L"<hello>World</hello>")};
+    if (automation(o, L"loadXML", 63, 1, &arg, &val) || val.type != 11 || val.b != -1)
+        return 26;
+    VariantClear(&arg);
+    if (automation(o, L"documentElement", 40, 2, NULL, &val) || val.type != 9 || !val.object ||
+        automation(val.object, L"text", 24, 2, NULL, &arg) || arg.type != 8 || !equal(arg.s, L"World"))
+        return 27;
+    if (VariantClear(&arg) || VariantClear(&val))
+        return 28;
+    if (!depth_test(o, 128, 1) || lookup(o, 36, L"//a", &list) ||
+        SLOT(list, 8, U *)(list, &count) || count != 128 || !depth_test(o, 129, 0))
+        return 29;
+    if (SLOT(list, 7, U, Dom **)(list, 127, &entry) || !string_is(entry, 34, L"<a></a>"))
+        return 30;
+    release(entry);
+    release(list);
+    return 0;
+}
+
+int mainCRTStartup(void) {
+    static const U doc[4] = {0x2933bf81, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    static const U factory[4] = {1, 0, 0xc0, 0x46000000};
+    U cls[4];
+    void *obj = NULL;
+    if (CLSIDFromProgID(L"Microsoft.XMLDOM", cls) || cls[0] != 0x2933bf90 ||
+        cls[1] != doc[1] || cls[2] != doc[2] || cls[3] != doc[3])
+        return 1;
+    if (CoCreateInstance(cls, NULL, 1, doc, &obj) != 0x800401f0 || obj || CoInitializeEx(NULL, 2))
+        return 2;
+    if (CoGetClassObject(cls, 1, NULL, factory, &obj) || !obj)
+        return 3;
+    release(obj);
+    if (CoCreateInstance(cls, NULL, 1, factory, &obj) != 0x80004002 || obj ||
+        CoCreateInstance(cls, cls, 1, doc, &obj) != 0x80040110 || obj ||
+        CoCreateInstance(cls, NULL, 1, doc, &obj) || !obj)
+        return 4;
+    int result = exercise(obj);
+    if (release(obj) && !result)
+        result = 5;
+    CoUninitialize();
+    return result;
+}

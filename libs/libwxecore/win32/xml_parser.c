@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: MIT
+// Bounded, non-recursive XML reader. The parser sees only a memory span,
+// with no callback for fetching a DTD, external entity or stylesheet.
+#include "xml_parser.h"
+
+extern void *malloc(size_t);
+extern void *realloc(void *, size_t);
+extern void free(void *);
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+
+enum { STRING, UTF8, UTF16LE, UTF16BE, NO_MEMORY = 0x8007000e, BAD_XML = 0x80004005 };
+typedef struct {
+    XmlTree *tree;
+    const u16 *p;
+    u16 *output;
+    u32 capacity, parent, depth, encoding;
+    XmlError *error;
+} Parser;
+
+void xml_release(XmlTree *tree) {
+    if (tree && !__atomic_sub_fetch(&tree->refs, 1, __ATOMIC_ACQ_REL)) {
+        free(tree->nodes);
+        free(tree->source);
+        free(tree->decoded);
+        free(tree);
+    }
+}
+
+int xml_equal(XmlSlice a, XmlSlice b) {
+    if (a.len != b.len)
+        return 0;
+    for (u32 i = 0; i < a.len; ++i)
+        if (a.p[i] != b.p[i])
+            return 0;
+    return 1;
+}
+
+// XML 1.0 NameStartChar and NameChar in the BMP.
+int xml_name_start(u16 c) {
+    return c == ':' || c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= 0xc0 && c <= 0xd6) || (c >= 0xd8 && c <= 0xf6) || (c >= 0xf8 && c <= 0x2ff) ||
+           (c >= 0x370 && c <= 0x37d) || (c >= 0x37f && c <= 0x1fff) ||
+           c == 0x200c || c == 0x200d || (c >= 0x2070 && c <= 0x218f) ||
+           (c >= 0x2c00 && c <= 0x2fef) || (c >= 0x3001 && c <= 0xd7ff) ||
+           (c >= 0xf900 && c <= 0xfdcf) || (c >= 0xfdf0 && c <= 0xfffd);
+}
+int xml_name_char(u16 c) {
+    return xml_name_start(c) || c == '-' || c == '.' || (c >= '0' && c <= '9') ||
+           c == 0xb7 || (c >= 0x300 && c <= 0x36f) || c == 0x203f || c == 0x2040;
+}
+static int space(u16 c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+static int legal(u32 c) {
+    return c == 9 || c == 10 || c == 13 || (c >= 32 && c <= 0xd7ff) ||
+           (c >= 0xe000 && c <= 0xfffd) || (c >= 0x10000 && c <= 0x10ffff);
+}
+
+static int fail(Parser *s, const u16 *reason) {
+    if (s->error->code)
+        return 0;
+    *s->error = (XmlError){BAD_XML, 1, 1, s->p - s->tree->source, reason};
+    for (const u16 *p = s->tree->source; p < s->p; ++p) {
+        if (*p == '\n') {
+            s->error->line++;
+            s->error->column = 1;
+        } else
+            s->error->column++;
+    }
+    return 0;
+}
+static int skip_space(Parser *s) {
+    const u16 *begin = s->p;
+    while (space(*s->p))
+        ++s->p;
+    return s->p != begin;
+}
+static int take(Parser *s, const char *literal) {
+    const u16 *p = s->p;
+    while (*literal)
+        if (*p++ != *literal++)
+            return 0;
+    s->p = p;
+    return 1;
+}
+static XmlSlice name(Parser *s) {
+    const u16 *begin = s->p;
+    if (xml_name_start(*begin))
+        while (xml_name_char(*s->p))
+            ++s->p;
+    return (XmlSlice){begin, s->p - begin};
+}
+
+static u32 add(Parser *s, u32 type, XmlSlice label, XmlSlice value, const u16 *start) {
+    XmlTree *tree = s->tree;
+    if (tree->count == XML_NODE_LIMIT)
+        return fail(s, L"XML node limit exceeded");
+    if (tree->count == s->capacity) {
+        s->capacity = s->capacity ? s->capacity * 2 : 32;
+        XmlNode *nodes = realloc(tree->nodes, sizeof(*nodes) * s->capacity);
+        if (!nodes) {
+            s->error->code = NO_MEMORY;
+            return 0;
+        }
+        tree->nodes = nodes;
+    }
+    u32 i = tree->count++;
+    XmlNode *n = tree->nodes + i;
+    *n = (XmlNode){.type = type, .parent = s->parent, .end = i + 1,
+                   .name = label, .value = value, .raw = {start, s->p - start}};
+    if (type != XML_DOCUMENT) {
+        XmlNode *parent = tree->nodes + s->parent;
+        if (type == XML_ATTRIBUTE)
+            parent->attributes++;
+        else {
+            n->prev = parent->last;
+            if (n->prev)
+                tree->nodes[n->prev].next = i;
+            else
+                parent->first = i;
+            parent->last = i;
+        }
+    }
+    return i;
+}
+
+static int entity(Parser *s) {
+    u32 c = 0;
+    if (take(s, "amp;")) c = '&';
+    else if (take(s, "lt;")) c = '<';
+    else if (take(s, "gt;")) c = '>';
+    else if (take(s, "quot;")) c = '"';
+    else if (take(s, "apos;")) c = '\'';
+    else if (take(s, "#")) {
+        u32 base = take(s, "x") ? 16 : 10;
+        while (*s->p != ';') {
+            u16 ch = *s->p;
+            u32 v = ch >= '0' && ch <= '9' ? ch - '0' :
+                    ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 :
+                    ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : 16;
+            if (v >= base || (c = base * c + v) > 0x10ffff)
+                return fail(s, L"Invalid character reference");
+            ++s->p;
+        }
+        ++s->p;
+        if (!legal(c))
+            return fail(s, L"Illegal XML character");
+    } else
+        return fail(s, L"Undefined XML entity");
+    if (c >= 0x10000) {
+        c -= 0x10000;
+        *s->output++ = 0xd800 + (c >> 10);
+        c = 0xdc00 + (c & 1023);
+    }
+    *s->output++ = c;
+    return 1;
+}
+
+static int read_value(Parser *s, u16 stop, XmlSlice *value) {
+    const u16 *begin = s->output;
+    while (*s->p && *s->p != stop) {
+        u16 c = *s->p++;
+        if (c == '<' || (stop == '<' && c == ']' && s->p[0] == ']' && s->p[1] == '>'))
+            return fail(s, L"Invalid XML character data");
+        if (c == '&') {
+            if (!entity(s))
+                return 0;
+        } else
+            *s->output++ = stop != '<' && space(c) ? ' ' : c;
+    }
+    *value = (XmlSlice){begin, s->output - begin};
+    return 1;
+}
+
+static int attribute(Parser *s) {
+    XmlNode *element = s->tree->nodes + s->parent;
+    if (element->attributes >= 128)
+        return fail(s, L"Too many attributes");
+    XmlSlice label = name(s), value;
+    for (u32 i = 1; i <= element->attributes; ++i)
+        if (xml_equal(label, element[i].name))
+            return fail(s, L"Duplicate XML attribute");
+    skip_space(s);
+    if (!label.len || !take(s, "="))
+        return fail(s, L"Expected an XML attribute");
+    skip_space(s);
+    u16 quote = *s->p;
+    if (quote != '"' && quote != '\'')
+        return fail(s, L"Expected a quoted attribute value");
+    ++s->p;
+    if (!read_value(s, quote, &value) || !*s->p)
+        return fail(s, L"Unterminated XML attribute");
+    ++s->p;
+    return add(s, XML_ATTRIBUTE, label, value, label.p) != 0;
+}
+
+static int begin_element(Parser *s, const u16 *start) {
+    XmlSlice tag = name(s);
+    if (!tag.len || (!s->parent && s->tree->root))
+        return fail(s, L"Expected one document element");
+    if (++s->depth > XML_DEPTH_LIMIT)
+        return fail(s, L"XML nesting limit exceeded");
+    u32 index = add(s, XML_ELEMENT, tag, (XmlSlice){0}, start);
+    if (!index)
+        return 0;
+    if (!s->parent)
+        s->tree->root = index;
+    s->parent = index;
+    for (;;) {
+        int separated = skip_space(s);
+        if (take(s, ">"))
+            return 1;
+        if (take(s, "/>")) {
+            XmlNode *node = s->tree->nodes + index;
+            node->end = s->tree->count;
+            node->raw.len = s->p - start;
+            s->parent = node->parent;
+            --s->depth;
+            return 1;
+        }
+        if (!separated || !attribute(s))
+            return fail(s, L"Expected a space before an attribute");
+    }
+}
+
+static int declaration_value(Parser *s, const char *key, const char *val, int fold) {
+    Parser match = *s;
+    if (!take(&match, key))
+        return 0;
+    skip_space(&match);
+    if (!take(&match, "="))
+        return 0;
+    skip_space(&match);
+    u16 quote = *match.p;
+    if (quote != '\'' && quote != '"')
+        return 0;
+    ++match.p;
+    while (*val) {
+        u16 c = *match.p++;
+        if (fold && c >= 'A' && c <= 'Z')
+            c += 32;
+        if (c != *val++)
+            return 0;
+    }
+    if (*match.p != quote)
+        return 0;
+    s->p = match.p + 1;
+    return 1;
+}
+
+static int declaration(Parser *s) {
+    if (!declaration_value(s, "version", "1.0", 0))
+        return 0;
+    if (skip_space(s)) {
+        if (*s->p == 'e') {
+            if (!((s->encoding == STRING || s->encoding == UTF8) &&
+                  declaration_value(s, "encoding", "utf-8", 1)) &&
+                !(s->encoding != UTF8 && declaration_value(s, "encoding", "utf-16", 1)) &&
+                !(s->encoding == UTF16LE && declaration_value(s, "encoding", "utf-16le", 1)) &&
+                !(s->encoding == UTF16BE && declaration_value(s, "encoding", "utf-16be", 1)))
+                return 0;
+            if (!skip_space(s))
+                return take(s, "?>");
+        }
+        if (declaration_value(s, "standalone", "yes", 0) || declaration_value(s, "standalone", "no", 0))
+            skip_space(s);
+    }
+    return take(s, "?>");
+}
+
+static int special(Parser *s, u32 type, const u16 *start) {
+    XmlSlice label = {0};
+    const char *end = type == XML_PI ? "?>" : type == XML_CDATA ? "]]>" : "--";
+    if (type == XML_PI) {
+        label = name(s);
+        if (!label.len || (!skip_space(s) && *s->p != '?'))
+            return fail(s, L"Invalid processing instruction");
+    }
+    const u16 *data = s->p;
+    if (label.len == 3 && (label.p[0] | 32) == 'x' && (label.p[1] | 32) == 'm' &&
+        (label.p[2] | 32) == 'l') {
+        if (start != s->tree->source || !xml_equal(label, (XmlSlice){L"xml",3}) || !declaration(s))
+            return fail(s, L"Invalid XML declaration or encoding");
+    } else {
+        while (!take(s, end)) {
+            if (!*s->p)
+                return fail(s, L"Unterminated XML section");
+            ++s->p;
+        }
+        if (type == XML_COMMENT && !take(s, ">"))
+            return fail(s, L"Invalid XML comment");
+    }
+    return add(s, type, label, (XmlSlice){data, s->p - data - (type == XML_PI ? 2 : 3)}, start) != 0;
+}
+
+static int parse(Parser *s, int preserve) {
+    add(s, XML_DOCUMENT, (XmlSlice){0}, (XmlSlice){0}, s->p);
+    if (s->error->code)
+        return 0;
+    while (*s->p) {
+        const u16 *start = s->p;
+        if (!take(s, "<")) {
+            if ((!preserve || !s->parent) && skip_space(s) && (!*s->p || *s->p == '<'))
+                continue;
+            if (!s->parent)
+                return fail(s, L"Character data outside the document element");
+            s->p = start;
+            XmlSlice value;
+            if (!read_value(s, '<', &value) || !add(s, XML_TEXT, (XmlSlice){0}, value, start))
+                return 0;
+        } else if (take(s, "/")) {
+            XmlNode *n = s->tree->nodes + s->parent;
+            if (!s->parent || !xml_equal(n->name, name(s)))
+                return fail(s, L"Mismatched XML end tag");
+            skip_space(s);
+            if (!take(s, ">"))
+                return fail(s, L"Invalid XML end tag");
+            n->raw.len = s->p - n->raw.p;
+            n->end = s->tree->count;
+            s->parent = n->parent;
+            --s->depth;
+        } else if (take(s, "?")) {
+            if (!special(s, XML_PI, start))
+                return 0;
+        } else if (take(s, "!")) {
+            if (take(s, "--")) {
+                if (!special(s, XML_COMMENT, start))
+                    return 0;
+            } else if (s->parent && take(s, "[CDATA[")) {
+                if (!special(s, XML_CDATA, start))
+                    return 0;
+            } else
+                return fail(s, L"DTD and markup declarations are disabled");
+        } else if (!begin_element(s, start))
+            return 0;
+    }
+    if (s->parent || !s->tree->root)
+        return fail(s, L"Incomplete XML document");
+    s->tree->nodes[0].end = s->tree->count;
+    s->tree->nodes[0].raw.len = s->p - s->tree->source;
+    return 1;
+}
+
+// Take ownership of a buffer with space for one trailing zero. Validate all
+// UTF-16 first so a zero in a counted BSTR cannot hide a second document.
+static XmlTree *read_tree(u16 *source, u32 length, int encoding, int preserve, XmlError *error) {
+    XmlTree *tree = malloc(sizeof(*tree));
+    if (!tree) {
+        free(source);
+        error->code = NO_MEMORY;
+        return NULL;
+    }
+    *tree = (XmlTree){.refs = 1, .source = source, .decoded = malloc((length + 1) * 2)};
+    *error = (XmlError){0};
+    Parser s = {.tree = tree, .p = source, .output = tree->decoded, .encoding = encoding, .error = error};
+    if (!tree->decoded) {
+        error->code = NO_MEMORY;
+        xml_release(tree);
+        return NULL;
+    }
+    u32 n = 0;
+    for (u32 i = length && source[0] == 0xfeff; i < length; ++i) {
+        u16 c = source[i];
+        if (c == '\r') {
+            if (i + 1 < length && source[i + 1] == '\n')
+                ++i;
+            c = '\n';
+        }
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < length &&
+            source[i + 1] >= 0xdc00 && source[i + 1] <= 0xdfff) {
+            source[n++] = c;
+            c = source[++i];
+        } else if (!legal(c)) {
+            s.p = source + n;
+            fail(&s, L"Illegal XML character");
+            xml_release(tree);
+            return NULL;
+        }
+        source[n++] = c;
+    }
+    source[n] = 0;
+    if (!parse(&s, preserve)) {
+        xml_release(tree);
+        return NULL;
+    }
+    return tree;
+}
+
+XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error) {
+    if (!s || units > XML_BYTE_LIMIT / 2) {
+        *error = (XmlError){.code = BAD_XML, .reason = L"Missing or oversized XML string"};
+        return NULL;
+    }
+    u16 *copy = malloc(2 * (units + 1));
+    if (!copy) {
+        error->code = NO_MEMORY;
+        return NULL;
+    }
+    for (u32 i = 0; i < units; ++i)
+        copy[i] = s[i];
+    return read_tree(copy, units, STRING, preserve, error);
+}
+
+XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error) {
+    *error = (XmlError){.code = BAD_XML, .reason = L"Invalid XML file encoding or length"};
+    if (!bytes || !n || n > XML_BYTE_LIMIT)
+        return NULL;
+    int encoding = UTF8;
+    if (n >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe)
+        encoding = UTF16LE;
+    if (n >= 2 && bytes[0] == 0xfe && bytes[1] == 0xff)
+        encoding = UTF16BE;
+    if (encoding != UTF8 && (n & 1))
+        return NULL;
+    u32 length = encoding == UTF8 ? n : n / 2;
+    u16 *source = malloc(2 * (length + 1));
+    if (!source) {
+        error->code = NO_MEMORY;
+        return NULL;
+    }
+    if (encoding == UTF8) {
+        int units = MultiByteToWideChar(65001, 8, (const char *)bytes, n, source, n);
+        if (units <= 0) {
+            free(source);
+            return NULL;
+        }
+        length = units;
+    } else {
+        u32 little = encoding == UTF16LE;
+        for (u32 i = 0; i < length; ++i)
+            source[i] = bytes[2 * i + !little] | bytes[2 * i + little] << 8;
+    }
+    return read_tree(source, length, encoding, preserve, error);
+}

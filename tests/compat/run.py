@@ -31,15 +31,17 @@ def stage_image(output, builder, *args):
     return final
 
 
-def make_disk(build, work, pressure=False, self_host=None):
-    return stage_image(work, _build_disk, build, pressure, self_host)
+def make_disk(build, work, pressure=False, self_host=None, xml_probe=False):
+    return stage_image(work, _build_disk, build, pressure, self_host, xml_probe)
 
 
-def _build_disk(root, disk, build, pressure, self_host):
+def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     work = disk.parent
     shutil.copytree(build / "sysroot", root, symlinks=True)
     subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
     subprocess.run([HERE / "build-pe32.sh", root / "System/bin/i386.exe"], check=True)
+    if xml_probe:
+        subprocess.run([HERE / "build-pe-xml.sh", root / "System/bin/xml.exe"], check=True)
     opt = root / "System/var/lxe/rootfs/opt"
     opt.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
@@ -432,6 +434,11 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     check(b"PRESSURE_OK" in out, "LXE pressure")
                 elif not reboot:
                     check(b"generated WXE PE DLL" in guest.command("wxe init"), "wxe init")
+                    if args.xml_probe:
+                        xml = guest.command("wxe run /system/bin/xml.exe")
+                        check(re.search(rb"wxe run: process \d+ exited with 0\b", xml),
+                              "PE32 XMLDOM activation, local file loading or DOM query failed")
+                        print("WXE32_XML_OK", flush=True)
                     check(guest.windows() != guest.windows(), "Windows PIDs did not change")
                     guest.bootstrap()
                 else:
@@ -522,6 +529,7 @@ if __name__ == "__main__":
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--tcg", action="store_true", help="run without KVM")
     parser.add_argument("--tools", action="store_true", help="also install and run Node.js, gh, rustc and cargo")
+    parser.add_argument("--xml-probe", action="store_true", help="also run the offline PE32 XMLDOM test")
     parser.add_argument("--pressure", action="store_true",
                         help="offline 768 MiB guest for native and Linux paging, CoW and event tests")
     parser.add_argument("--swap-recovery", action="store_true",
@@ -532,12 +540,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.swap_recovery:
         args.pressure = True
-    if args.pressure and (args.tools or args.self_host):
+    if args.pressure and (args.tools or args.self_host or args.xml_probe):
         parser.error("--pressure requires a separate small guest")
     args.build = args.build.resolve()
     work = Path(tempfile.mkdtemp(dir=args.build, prefix="compat-"))
     print(work, flush=True)
-    disk = make_disk(args.build, work, args.pressure, args.self_host)
+    disk = make_disk(args.build, work, args.pressure, args.self_host, args.xml_probe)
     try:
         errors = boot(args, disk, False)
         if args.swap_recovery:
