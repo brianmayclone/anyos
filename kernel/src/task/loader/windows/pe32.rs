@@ -141,6 +141,7 @@ fn link(
                 | "cabinet.dll"
                 | "msi.dll"
                 | "gdi32.dll"
+                | "gdiplus.dll"
                 | "comctl32.dll"
                 | "version.dll"
                 | "imm32.dll"

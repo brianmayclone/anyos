@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: MIT
+// GDI+ flat API. Each startup owns a distinct token. Objects remain
+// available until explicitly disposed, independently of other callers.
+#include "runtime.h"
+void *malloc(size_t);
+void free(void *);
+
+enum { OK, FAILURE, INVALID, NO_MEMORY, BUSY, UNSUPPORTED = 6, VERSION = 17, UNINITIALIZED };
+static u32 sessions[32], serial;
+
+static int active(void) {
+    for (unsigned i = 0; i < 32; i++)
+        if (__atomic_load_n(sessions + i, __ATOMIC_ACQUIRE))
+            return 1;
+    return 0;
+}
+int WIN(GdiplusStartup, 12) GdiplusStartup(u32 *out, const u32 *input, u32 *hooks) {
+    if (!input || !out)
+        return INVALID;
+    *out = 0;
+    if (*input != 1 && *input != 2)
+        return VERSION;
+    if (input[2])
+        return hooks ? UNSUPPORTED : INVALID;
+    if (hooks)
+        hooks[0] = hooks[1] = 0;
+    for (unsigned i = 0; i < 32; i++) {
+        u32 old = 0;
+        u32 token = 0x56000000 | ((__atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED) & 0x7ffff) << 5) | i;
+        if (__atomic_compare_exchange_n(&sessions[i], &old, token, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+            *out = token;
+            return OK;
+        }
+    }
+    return NO_MEMORY;
+}
+void WIN(GdiplusShutdown, 4) GdiplusShutdown(u32 token) {
+    __atomic_compare_exchange_n(&sessions[token & 31], &token, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+WIN(GdipAlloc, 4) void *GdipAlloc(u32 bytes) { return malloc(bytes); }
+void WIN(GdipFree, 4) GdipFree(void *p) {
+    if (p)
+        free(p);
+}
+
+typedef struct {
+    u32 argb;
+} Brush;
+int WIN(GdipCreateSolidFill, 8) GdipCreateSolidFill(u32 color, Brush **out) {
+    if (!active())
+        return UNINITIALIZED;
+    if (!out)
+        return INVALID;
+    *out = malloc(sizeof(Brush));
+    if (!*out)
+        return NO_MEMORY;
+    (*out)->argb = color;
+    return OK;
+}
+int WIN(GdipCloneBrush, 8) GdipCloneBrush(const Brush *brush, Brush **out) {
+    return brush ? GdipCreateSolidFill(brush->argb, out) : INVALID;
+}
+int WIN(GdipDeleteBrush, 4) GdipDeleteBrush(Brush *brush) {
+    if (!brush)
+        return INVALID;
+    free(brush);
+    return OK;
+}
+
+typedef struct {
+    int width, height, pitch;
+    u32 *pixels;
+    int owns, busy;
+} Bitmap;
+typedef struct {
+    Bitmap *target;
+    u32 dc;
+} Graphics;
+enum { ARGB32 = 0x26200a, MAX_SIDE = 8192 };
+
+int WIN(GdipCreateBitmapFromScan0, 24)
+    GdipCreateBitmapFromScan0(int w, int h, int stride, int format, u32 *bits, Bitmap **out) {
+    if (!active())
+        return UNINITIALIZED;
+    if (!out || w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE || w * h > 16777216)
+        return INVALID;
+    *out = NULL;
+    if (format != ARGB32)
+        return UNSUPPORTED;
+    if (bits && ((stride & 3) || (stride > -4 * w && stride < 4 * w) || stride > INT32_MAX / h ||
+                 stride < -(INT32_MAX / h)))
+        return INVALID;
+    Bitmap *b = malloc(sizeof *b);
+    if (!b)
+        return NO_MEMORY;
+    *b = (Bitmap){w, h, bits ? stride / 4 : w, bits ? bits : malloc(4 * w * h), !bits, 0};
+    if (!b->pixels) {
+        free(b);
+        return NO_MEMORY;
+    }
+    *out = b;
+    return OK;
+}
+static u32 *pixel(const Bitmap *b, int x, int y) { return b->pixels + y * b->pitch + x; }
+int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
+    if (!b)
+        return INVALID;
+    int status = GdipCreateBitmapFromScan0(b->width, b->height, 0, ARGB32, NULL, out);
+    if (!status)
+        for (int y = 0; y < b->height; y++)
+            __builtin_memcpy(pixel(*out, 0, y), pixel(b, 0, y), b->width * 4);
+    return status;
+}
+int WIN(GdipGetImageWidth, 8) GdipGetImageWidth(const Bitmap *b, u32 *out) {
+    if (!b || !out)
+        return INVALID;
+    *out = b->width;
+    return OK;
+}
+int WIN(GdipGetImageHeight, 8) GdipGetImageHeight(const Bitmap *b, u32 *out) {
+    if (!b || !out)
+        return INVALID;
+    *out = b->height;
+    return OK;
+}
+int WIN(GdipBitmapGetPixel, 16) GdipBitmapGetPixel(const Bitmap *b, int x, int y, u32 *out) {
+    if (!b || !out || x < 0 || y < 0 || x >= b->width || y >= b->height)
+        return INVALID;
+    *out = *pixel(b, x, y);
+    return OK;
+}
+int WIN(GdipDisposeImage, 4) GdipDisposeImage(Bitmap *b) {
+    if (!b)
+        return INVALID;
+    if (b->busy)
+        return BUSY;
+    if (b->owns)
+        free(b->pixels);
+    free(b);
+    return OK;
+}
+int WIN(GdipGetImageGraphicsContext, 8) GdipGetImageGraphicsContext(Bitmap *b, Graphics **out) {
+    if (!b || !out)
+        return INVALID;
+    if (b->busy)
+        return BUSY;
+    *out = malloc(sizeof(Graphics));
+    if (!*out)
+        return NO_MEMORY;
+    **out = (Graphics){b, 0};
+    b->busy = 1;
+    return OK;
+}
+int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
+    if (!g)
+        return INVALID;
+    g->target->busy = 0;
+    if (g->dc)
+        GdipDisposeImage(g->target);
+    free(g);
+    return OK;
+}
+static u32 over(u32 fg, u32 bg) {
+    u32 alpha = fg >> 24;
+    if (!alpha)
+        return bg;
+    if (alpha == 255 || !(bg >> 24))
+        return fg;
+    u32 a = 255 * alpha, b = (bg >> 24) * (255 - alpha);
+    u32 result = ((a + b + 127) / 255) << 24;
+    for (unsigned i = 0; i < 24; i += 8)
+        result |= ((((fg >> i) & 255) * a + ((bg >> i) & 255) * b + (a + b) / 2) / (a + b)) << i;
+    return result;
+}
+static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, int h) {
+    if (!g || w < 0 || h < 0 || w > 65535 || h > 65535)
+        return INVALID;
+    Bitmap *dst = g->target;
+    if (src == dst)
+        return BUSY;
+    if (!w || !h || x >= dst->width || y >= dst->height || x <= -w || y <= -h)
+        return OK;
+    for (int j = y < 0 ? -y : 0; j < h && y + j < dst->height; j++) {
+        int sy = src ? j * src->height / h : 0;
+        for (int i = x < 0 ? -x : 0; i < w && x + i < dst->width; i++) {
+            u32 *out = pixel(dst, x + i, y + j);
+            u32 fg = src ? *pixel(src, i * src->width / w, sy) : color;
+            *out = over(fg, *out);
+        }
+    }
+    return OK;
+}
+int WIN(GdipDrawImageRectI, 24) GdipDrawImageRectI(Graphics *g, const Bitmap *b, int x, int y, int w, int h) {
+    return b ? draw(g, b, 0, x, y, w, h) : INVALID;
+}
+int WIN(GdipFillRectangleI, 24) GdipFillRectangleI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
+    return b ? draw(g, NULL, b->argb, x, y, w, h) : INVALID;
+}

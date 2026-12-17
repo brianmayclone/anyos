@@ -129,6 +129,23 @@ printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW@20\n CommandLineToArgvW@
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
 printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n' > "$work/gdi.def"
 llvm-dlltool -m i386 -k -d "$work/gdi.def" -l "$work/gdi.lib"
+cat > "$work/gdiplus.def" <<'DEF'
+LIBRARY gdiplus.dll
+EXPORTS
+ GdiplusStartup@12
+ GdiplusShutdown@4
+ GdipCreateBitmapFromScan0@24
+ GdipCreateSolidFill@8
+ GdipDeleteBrush@4
+ GdipGetImageGraphicsContext@8
+ GdipFillRectangleI@24
+ GdipBitmapGetPixel@16
+ GdipCloneImage@8
+ GdipDrawImageRectI@24
+ GdipDisposeImage@4
+ GdipDeleteGraphics@4
+DEF
+llvm-dlltool -m i386 -k -d "$work/gdiplus.def" -l "$work/gdiplus.lib"
 cat > "$work/events.def" <<'DEF'
 LIBRARY ADVAPI32.dll
 EXPORTS
@@ -201,7 +218,7 @@ clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-prot
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll

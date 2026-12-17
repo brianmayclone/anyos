@@ -40,7 +40,40 @@ API void CoTaskMemFree(void *);
 API int StringFromGUID2(const void *, uint16_t *, int);
 API u32 StringFromCLSID(const void *, uint16_t **);
 API u32 StringFromIID(const void *, uint16_t **);
+API int GdiplusStartup(u32 *, u32 *, void *);
+API void GdiplusShutdown(u32);
+API int GdipCreateBitmapFromScan0(int, int, int, int, u32 *, u32 *);
+API int GdipCreateSolidFill(u32, u32 *);
+API int GdipDeleteBrush(u32);
+API int GdipGetImageGraphicsContext(u32, u32 *);
+API int GdipFillRectangleI(u32, u32, int, int, int, int);
+API int GdipBitmapGetPixel(u32, int, int, u32 *);
+API int GdipCloneImage(u32, u32 *);
+API int GdipDrawImageRectI(u32, u32, int, int, int, int);
+API int GdipDisposeImage(u32);
+API int GdipDeleteGraphics(u32);
+static int graphics_test(void) {
+    u32 t, other, in[4] = {1}, brush, image, copy, context, argb;
+    u32 pixels[4] = {0, 0, 0xff0000ff, 0};
+    if (GdipCreateSolidFill(0, &brush) != 18 || GdiplusStartup(&t, in, 0) || GdiplusStartup(&other, in, 0) ||
+        !t || !other || t == other)
+        return 0;
+    GdiplusShutdown(other);
+    if (GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, pixels, &image) ||
+        GdipGetImageGraphicsContext(image, &context) || GdipCreateSolidFill(0x80ff0000, &brush) ||
+        GdipFillRectangleI(context, brush, -1, 0, 2, 2) || pixels[0] != 0x80ff0000 || pixels[1] ||
+        pixels[2] != 0xff80007f || pixels[3] || GdipCloneImage(image, &copy) ||
+        GdipDrawImageRectI(context, copy, 1, 0, 2, 2) || pixels[3] != pixels[2] ||
+        GdipBitmapGetPixel(copy, 1, 1, &argb) || argb || GdipDisposeImage(image) != 4 ||
+        GdipDeleteGraphics(context) || GdipDeleteBrush(brush) || GdipDisposeImage(copy) ||
+        GdipDisposeImage(image))
+        return 0;
+    GdiplusShutdown(t);
+    return GdipCreateSolidFill(0, &brush) == 18;
+}
 static int resource_test(void) {
+    if (!graphics_test())
+        return 0;
     u32 item = FindResourceW(0, L"PROBE", (const uint16_t *)10);
     if (!item || FindResourceA(0, "PROBE", "#10") != item || SizeofResource(0, item) != 4 ||
         FindResourceA(0, "UNKNOWN", "#10") || SizeofResource(0, 0xdeadbeef))
@@ -634,9 +667,8 @@ static int file_test(void) {
     uint16_t dir[260], a[260], b[260];
     uint16_t *parts[2] = {0, b};
     const uint16_t *name = L"C:\\folder\\..\\x.txt";
-    if (GetFullPathNameW(name, 0, 0, parts) != 9 || parts[0] ||
-        GetFullPathNameW(name, 260, a, parts) != 8 || parts[0] != a + 3 || parts[1] != b ||
-        !text_equal(a, L"C:\\x.txt"))
+    if (GetFullPathNameW(name, 0, 0, parts) != 9 || parts[0] || GetFullPathNameW(name, 260, a, parts) != 8 ||
+        parts[0] != a + 3 || parts[1] != b || !text_equal(a, L"C:\\x.txt"))
         return 54;
     uint64_t avail, total, free_bytes, len;
     if (!GetTempPathW(260, dir) || !GetDiskFreeSpaceExW(dir, &avail, &total, &free_bytes) || !total ||
