@@ -304,3 +304,75 @@ CRT double round(double x) {
         return whole - 1;
     return whole;
 }
+
+// MulDiv rounds halves away from zero. Divide the unsigned magnitude so
+// INT_MIN inputs are valid and check the high word before DIV can fault.
+static u32 magnitude(int x) { return x < 0 ? 0u - (u32)x : (u32)x; }
+int WIN(MulDiv, 12) MulDiv(int a, int b, int divisor) {
+    u32 d = magnitude(divisor);
+    uint64_t n = (uint64_t)magnitude(a) * magnitude(b) + d / 2;
+    if ((u32)(n >> 32) >= d)
+        return -1;
+    u32 q, r;
+    __asm__ volatile("divl %4" : "=a"(q), "=d"(r) : "a"((u32)n), "d"((u32)(n >> 32)), "rm"(d) : "cc");
+    int neg = (a < 0) ^ (b < 0) ^ (divisor < 0);
+    if (q > 0x7fffffffu + (unsigned)neg)
+        return -1;
+    return (int)(neg ? 0u - q : q);
+}
+
+u32 __stdcall GetDpiForSystem(void);
+int __stdcall GetSystemMetrics(int);
+static void ui_font(u32 *out) {
+    static const u16 family[] = L"Segoe UI";
+    for (unsigned i = 0; i < 23; i++)
+        out[i] = 0;
+    out[0] = -MulDiv(9, GetDpiForSystem(), 72);
+    out[4] = 400;
+    ((u8 *)out)[23] = 1;
+    for (unsigned i = 0; i < sizeof family / 2; i++)
+        ((u16 *)(out + 7))[i] = family[i];
+}
+int WIN(SystemParametersInfoW, 16) SystemParametersInfoW(u32 action, u32 size, u32 *out, u32 flags) {
+    (void)flags;
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    switch (action) {
+    case 0x1f: // SPI_GETICONTITLELOGFONT
+        if (size < 92)
+            break;
+        ui_font(out);
+        return 1;
+    case 0x29: // SPI_GETNONCLIENTMETRICS
+        if ((size != 500 && size != 504) || *out != size)
+            break;
+        out[1] = GetSystemMetrics(5);
+        out[2] = GetSystemMetrics(2);
+        out[3] = GetSystemMetrics(3);
+        out[4] = GetSystemMetrics(30);
+        out[5] = GetSystemMetrics(4);
+        ui_font(out + 6);
+        out[29] = GetSystemMetrics(49);
+        out[30] = GetSystemMetrics(50);
+        ui_font(out + 31);
+        out[54] = out[55] = GetSystemMetrics(15);
+        ui_font(out + 56);
+        ui_font(out + 79);
+        ui_font(out + 102);
+        if (size == 504)
+            out[125] = 0;
+        return 1;
+    case 0x30: // SPI_GETWORKAREA, primary WXE display
+        out[0] = out[1] = 0;
+        out[2] = GetSystemMetrics(0);
+        out[3] = GetSystemMetrics(1);
+        return out[2] && out[3];
+    default:
+        SetLastError(50);
+        return 0;
+    }
+    SetLastError(87);
+    return 0;
+}

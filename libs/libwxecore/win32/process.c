@@ -144,6 +144,12 @@ u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
     }
 }
 int WIN(CloseHandle, 4) CloseHandle(u32 h) {
+    if (h < HANDLES) {
+        if (wxe_call(3, h, 0, 0, 0) == 0)
+            return 1;
+        SetLastError(6);
+        return 0;
+    }
     Child *c = lookup(h);
     if (!c)
         return 0;
@@ -151,4 +157,14 @@ int WIN(CloseHandle, 4) CloseHandle(u32 h) {
     if (!c->open && !c->done)
         wxe_call(0x2a0, c->tid, 0, 1, 0);
     return 1;
+}
+
+// The WXE loader starts each process in NORMAL_PRIORITY_CLASS. Scheduler
+// priority changes to individual threads are relative to that base.
+u32 WIN(GetPriorityClass, 4) GetPriorityClass(u32 handle) {
+    if (handle != UINT32_MAX && ((handle & 1) || !lookup(handle))) {
+        SetLastError(6);
+        return 0;
+    }
+    return 0x20;
 }

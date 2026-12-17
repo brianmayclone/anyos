@@ -13,6 +13,16 @@ EXPORTS
  GetLastError@0
  GetStdHandle@4
  WriteFile@20
+ ReadFile@20
+ GetFileType@4
+ CreatePipe@16
+ SetHandleInformation@12
+ GetHandleInformation@8
+ RaiseException@16
+ LoadLibraryExA@12
+ SetDefaultDllDirectories@4
+ SetProcessMitigationPolicy@12
+ GetProcessMitigationPolicy@16
  GetProcessHeap@0
  HeapAlloc@12
  HeapFree@12
@@ -38,11 +48,34 @@ EXPORTS
  MultiByteToWideChar@24
  WideCharToMultiByte@32
  LocalFree@4
+ MulDiv@12
+ SetEnvironmentVariableW@8
 DEF
-printf 'LIBRARY USER32.dll\nEXPORTS\n MessageBoxW@16\n' > "$work/gui.def"
+printf 'LIBRARY USER32.dll\nEXPORTS\n MessageBoxW@16\n GetDC@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
+printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n' > "$work/gdi.def"
+llvm-dlltool -m i386 -k -d "$work/gdi.def" -l "$work/gdi.lib"
+cat > "$work/events.def" <<'DEF'
+LIBRARY ADVAPI32.dll
+EXPORTS
+ EventRegister@16
+ EventUnregister@8
+ EventSetInformation@20
+ EventEnabled@12
+ EventWrite@20
+DEF
+llvm-dlltool -m i386 -k -d "$work/events.def" -l "$work/events.lib"
+cat > "$work/ws.def" <<'DEF'
+LIBRARY WS2_32.dll
+EXPORTS
+ WSAStartup@8 @115 NONAME
+ WSACleanup@0 @116 NONAME
+ WSASetLastError@4
+ WSAGetLastError@0
+DEF
+llvm-dlltool -m i386 -k -d "$work/ws.def" -l "$work/ws.lib"
 cat > "$work/ucrtbase.def" <<'DEF'
 LIBRARY ucrtbase.dll
 EXPORTS
@@ -59,7 +92,7 @@ llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
 clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll

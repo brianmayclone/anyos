@@ -31,12 +31,78 @@ int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *writ
     }
     return wxe_call(0x212, fd, U(s), n, U(written));
 }
-int WIN(WriteFile, 20) WriteFile(u32 fd, const void *s, u32 n, u32 *written, void *overlap) {
-    if (overlap || fd > 2) {
+// NT I/O services use the 64-bit IO_STATUS_BLOCK even when the caller
+// enters through the i386 gate. Synchronous Win32 counts are DWORDs.
+static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, void *overlap) {
+    if (done)
+        *done = 0;
+    if (overlap || !done || (!buf && len)) {
+        SetLastError(overlap ? 50 : 87);
+        return 0;
+    }
+    uint64_t io[2] = {0};
+    u32 status = wxe_call8(service, fd, 0, 0, 0, U(io), U(buf), len, 0);
+    if (status) {
+        SetLastError(status == 0xc000000d ? 87 : 6);
+        return 0;
+    }
+    if (service == 4 && len && !io[1] && wxe_call(0x290, fd, 0, 0, 0) == 3) {
+        SetLastError(109);
+        return 0;
+    }
+    *done = (u32)io[1];
+    return 1;
+}
+int WIN(WriteFile, 20) WriteFile(u32 fd, const void *buf, u32 len, u32 *done, void *overlap) {
+    return transfer(5, fd, buf, len, done, overlap);
+}
+int WIN(ReadFile, 20) ReadFile(u32 fd, void *buf, u32 len, u32 *done, void *overlap) {
+    return transfer(4, fd, buf, len, done, overlap);
+}
+int WIN(CreatePipe, 16) CreatePipe(u32 *read, u32 *write, const u32 *attrs, u32 hint) {
+    (void)hint; // Anonymous pipes have a kernel-managed capacity.
+    if (!read || !write || read == write || (attrs && attrs[0] < 12)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (attrs && attrs[1]) {
         SetLastError(50);
         return 0;
     }
-    return WriteConsoleA(fd, s, n, written, NULL);
+    u32 fds[2];
+    if (wxe_call(0x2a3, U(fds), attrs && attrs[2] ? 0 : 0x10, 0, 0)) {
+        SetLastError(8);
+        return 0;
+    }
+    *read = fds[0];
+    *write = fds[1];
+    return 1;
+}
+int WIN(GetHandleInformation, 8) GetHandleInformation(u32 h, u32 *flags) {
+    if (!flags) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 value = wxe_call(0x2a4, h, 1, 0, 0);
+    if (value > 1) {
+        SetLastError(6);
+        return 0;
+    }
+    *flags = value ^ 1;
+    return 1;
+}
+int WIN(SetHandleInformation, 12) SetHandleInformation(u32 h, u32 mask, u32 flags) {
+    if (mask & ~1u) {
+        SetLastError(50);
+        return 0;
+    }
+    if (!mask)
+        return GetHandleInformation(h, &flags);
+    if (wxe_call(0x2a4, h, 2, (flags & 1) ^ 1, 0)) {
+        SetLastError(6);
+        return 0;
+    }
+    return 1;
 }
 static void print(const char *s) {
     u32 n = 0;
@@ -398,7 +464,7 @@ static int equals(const char *a, const char *b) {
     }
     return *a == *b;
 }
-static u32 module(const void *raw, int wide) {
+static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
         return image();
     char name[256];
@@ -414,24 +480,80 @@ static u32 module(const void *raw, int wide) {
         name[i] = (char)(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
     }
     name[i] = 0;
+    u32 app = 0;
+    if ((search & 0x200) && !prefer_system) {
+        app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
+        if (app == image())
+            return app;
+    }
     // The core API set is provided by the single in-process PE32 runtime.
-    if (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
-        equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") ||
-        equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))
+    if ((search & 0x800) &&
+        (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
+         equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") || equals(name, "gdi32.dll") ||
+         equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") ||
+         equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
-    u32 base = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
-    if (!base)
-        SetLastError(126);
-    return base;
+    if ((search & 0x200) && prefer_system)
+        app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
+    if (app == image())
+        return app;
+    SetLastError(126);
+    return 0;
 }
-u32 WIN(GetModuleHandleA, 4) GetModuleHandleA(const char *s) { return module(s, 0); }
-u32 WIN(GetModuleHandleW, 4) GetModuleHandleW(const u16 *s) { return module(s, 1); }
+u32 WIN(GetModuleHandleA, 4) GetModuleHandleA(const char *s) { return lookup(s, 0, 0xa00, 1); }
+u32 WIN(GetModuleHandleW, 4) GetModuleHandleW(const u16 *s) { return lookup(s, 1, 0xa00, 1); }
+// Only already mapped system DLLs and the process image are currently
+// eligible. Keep the two search categories separate when policy narrows
+// the set, and prefer the system provider before any application alias.
+static u32 directories = 0x1000, image_policy;
+int WIN(SetDefaultDllDirectories, 4) SetDefaultDllDirectories(u32 flags) {
+    if (!flags || (flags & ~0x1e00u)) {
+        SetLastError(87);
+        return 0;
+    }
+    directories = flags;
+    return 1;
+}
+int WIN(SetProcessMitigationPolicy, 12) SetProcessMitigationPolicy(u32 kind, const u32 *policy, u32 bytes) {
+    if (!policy || bytes != 4) {
+        SetLastError(87);
+        return 0;
+    }
+    // ProcessImageLoadPolicy, PreferSystem32Images. Do not claim support
+    // for other protections, signature verification or low-integrity labels.
+    if (kind != 10 || (*policy & ~4u)) {
+        SetLastError(50);
+        return 0;
+    }
+    if (image_policy & ~*policy) {
+        SetLastError(5);
+        return 0;
+    }
+    image_policy |= *policy;
+    return 1;
+}
+int WIN(GetProcessMitigationPolicy, 16)
+    GetProcessMitigationPolicy(u32 process, u32 kind, u32 *policy, u32 bytes) {
+    if (process != UINT32_MAX || !policy || bytes != 4) {
+        SetLastError(87);
+        return 0;
+    }
+    if (kind != 10) {
+        SetLastError(50);
+        return 0;
+    }
+    *policy = image_policy;
+    return 1;
+}
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
     if (!s || file || (flags & ~0x1f00u)) {
         SetLastError(87);
         return 0;
     }
-    return module(s, wide);
+    u32 search = flags ? flags : directories;
+    if (search & 0x1000)
+        search |= 0xe00;
+    return lookup(s, wide, search, image_policy & 4);
 }
 u32 WIN(LoadLibraryExW, 12) LoadLibraryExW(const u16 *s, u32 file, u32 flags) {
     return load(s, 1, file, flags);
@@ -451,6 +573,11 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
     if (base != U(&__ImageBase) && base != image()) {
         SetLastError(6);
+        return NULL;
+    }
+    if (base == U(&__ImageBase) && U(name) <= 65535 && U(name) != 111 && U(name) != 112 && U(name) != 115 &&
+        U(name) != 116) {
+        SetLastError(127);
         return NULL;
     }
     u32 header = base + DWORD(base + 0x3c);
@@ -938,4 +1065,152 @@ int WIN(SetWindowTextW, 8) SetWindowTextW(u32 win, const u16 *text) {
 }
 int WIN(SetWindowTextA, 8) SetWindowTextA(u32 win, const char *text) {
     return wxe_call(0x121, win, U(text), 0, 0);
+}
+
+int WIN(SetProcessDPIAware, 0) SetProcessDPIAware(void) { return wxe_call(0x141, 0, 0, 0, 0); }
+int WIN(IsProcessDPIAware, 0) IsProcessDPIAware(void) { return wxe_call(0x143, 0, 0, 0, 0); }
+u32 WIN(GetDpiForSystem, 0) GetDpiForSystem(void) { return wxe_call(0x13e, 0, 0, 0, 0); }
+u32 WIN(GetDpiForWindow, 4) GetDpiForWindow(u32 window) { return wxe_call(0x13f, window, 0, 0, 0); }
+int WIN(GetSystemMetrics, 4) GetSystemMetrics(int index) { return wxe_call(0x11a, index, 0, 0, 0); }
+int WIN(GetSystemMetricsForDpi, 8) GetSystemMetricsForDpi(int index, u32 dpi) {
+    return wxe_call(0x140, index, dpi, 0, 0);
+}
+int WIN(SetEnvironmentVariableW, 8) SetEnvironmentVariableW(const u16 *key, const u16 *value) {
+    return wxe_call(0x222, U(key), U(value), 0, 0);
+}
+u32 WIN(GetCurrentDirectoryW, 8) GetCurrentDirectoryW(u32 cap, u16 *out) {
+    return wxe_call(0x225, cap, U(out), 0, 0);
+}
+int WIN(SetCurrentDirectoryW, 4) SetCurrentDirectoryW(const u16 *path) {
+    return wxe_call(0x226, U(path), 0, 0, 0);
+}
+u32 WIN(GetTempPathW, 8) GetTempPathW(u32 cap, u16 *out) { return wxe_call(0x298, cap, U(out), 0, 0); }
+
+// The anyUI bridge owns the display context. A PE32 HDC refers to a slot
+// rather than the underlying surface ID, which can be shared across calls.
+static struct {
+    u32 surface, owner;
+} contexts[32];
+enum { DC_BASE = 0x5d000000 };
+u32 WIN(GetDC, 4) GetDC(u32 owner) {
+    u32 surface = wxe_call(0x118, owner, 0, 0, 0);
+    if (!surface) {
+        SetLastError(1400);
+        return 0;
+    }
+    for (unsigned i = 0; i < 32; i++)
+        if (!contexts[i].surface) {
+            contexts[i].surface = surface;
+            contexts[i].owner = owner;
+            return DC_BASE + i;
+        }
+    SetLastError(8);
+    return 0;
+}
+int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
+    u32 index = handle - DC_BASE;
+    if (index >= 32 || !contexts[index].surface || contexts[index].owner != owner) {
+        SetLastError(6);
+        return 0;
+    }
+    contexts[index].surface = 0;
+    return 1;
+}
+int WIN(GetDeviceCaps, 8) GetDeviceCaps(u32 handle, int cap) {
+    u32 index = handle - DC_BASE;
+    if (index >= 32 || !contexts[index].surface) {
+        SetLastError(6);
+        return 0;
+    }
+    return wxe_call(0x144, cap, 0, 0, 0);
+}
+int WIN(LoadStringW, 16) LoadStringW(u32 module, u32 id, u16 *out, int cap) {
+    if (!out || cap < 0) {
+        SetLastError(87);
+        return 0;
+    }
+    if (cap)
+        return wxe_call(0x11f, module, id, U(out), cap);
+    uint64_t address = 0;
+    int count = wxe_call(0x11f, module, id, U(&address), 0);
+    if (address <= UINT32_MAX && address)
+        DWORD(U(out)) = (u32)address;
+    return count;
+}
+
+u32 WIN(HeapSize, 12) HeapSize(u32 heap, u32 flags, void *p) {
+    if (heap != GetProcessHeap() || (flags & ~1u) || !p) {
+        SetLastError(87);
+        return UINT32_MAX;
+    }
+    size_t size = _msize(p);
+    if (!size) {
+        SetLastError(87);
+        return UINT32_MAX;
+    }
+    return size;
+}
+void *WIN(HeapReAlloc, 16) HeapReAlloc(u32 heap, u32 flags, void *p, u32 n) {
+    if (heap != GetProcessHeap() || !p || (flags & ~25u)) {
+        SetLastError(87);
+        return NULL;
+    }
+    u32 old = HeapSize(heap, 0, p);
+    if (old == UINT32_MAX)
+        return NULL;
+    if (flags & 16)
+        return n == old ? p : NULL;
+    // The WXE reallocator allocates cleared pages, then copies the prefix.
+    return realloc(p, n);
+}
+void *WIN(LocalAlloc, 8) LocalAlloc(u32 flags, u32 n) {
+    if (flags & ~0x40u) {
+        SetLastError(50);
+        return NULL;
+    }
+    return malloc(n);
+}
+
+u32 WIN(GetTempPath2W, 8) GetTempPath2W(u32 cap, u16 *out) { return GetTempPathW(cap, out); }
+int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
+    (void)buffer;
+    // WXE starts unpackaged desktop executables.
+    return len ? 15700 : 87;
+}
+int __stdcall WxeLookupAddress(const char *node, u32 family, u8 *out) {
+    return wxe_call(0x2a1, U(node), family, U(out), 0);
+}
+// Separate mode words for the input buffer and console output streams.
+// The terminal consumes VT output directly.
+static u32 modes[3] = {7, 3, 3};
+int WIN(SetConsoleMode, 8) SetConsoleMode(u32 handle, u32 mode) {
+    if (handle > 2 || GetFileType(handle) != 2) {
+        SetLastError(6);
+        return 0;
+    }
+    if ((mode & ~(handle ? 0x1fu : 0x3ffu)) || (!handle && (mode & 4) && !(mode & 2))) {
+        SetLastError(87);
+        return 0;
+    }
+    modes[handle] = mode;
+    return 1;
+}
+int WIN(GetConsoleMode, 8) GetConsoleMode(u32 handle, u32 *mode) {
+    if (!mode) {
+        SetLastError(87);
+        return 0;
+    }
+    if (handle > 2 || GetFileType(handle) != 2) {
+        SetLastError(6);
+        return 0;
+    }
+    *mode = modes[handle];
+    return 1;
+}
+int WIN(WriteConsoleW, 20) WriteConsoleW(u32 handle, const u16 *s, u32 n, u32 *written, void *reserved) {
+    if (reserved) {
+        SetLastError(87);
+        return 0;
+    }
+    return wxe_call(0x210, handle, U(s), n, U(written));
 }

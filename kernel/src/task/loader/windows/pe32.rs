@@ -134,6 +134,9 @@ fn link(
                 | "msvcrt.dll"
                 | "vcruntime140.dll"
                 | "shell32.dll"
+                | "advapi32.dll"
+                | "gdi32.dll"
+                | "ws2_32.dll"
                 | "user32.dll"
         ) || dll.starts_with("api-ms-win-core-")
             || dll.starts_with("api-ms-win-crt-");
@@ -159,6 +162,15 @@ fn link(
                     .get(&text)
                     .filter(|_| core && !text.starts_with("Wxe32"))
                     .copied()
+            } else if dll == "ws2_32.dll" {
+                match raw & 0x7fff_ffff {
+                    111 => exports.get("WSAGetLastError"),
+                    112 => exports.get("WSASetLastError"),
+                    115 => exports.get("WSAStartup"),
+                    116 => exports.get("WSACleanup"),
+                    _ => None,
+                }
+                .copied()
             } else {
                 None
             };

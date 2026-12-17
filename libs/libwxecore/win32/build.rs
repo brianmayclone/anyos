@@ -12,7 +12,16 @@ pub fn build() {
             .args(["-f", "win32", "win32/gate.asm", "-o"])
             .arg(dir.join("gate32.obj")),
     );
-    for unit in ["runtime", "profile", "process", "sync", "strings"] {
+    for unit in [
+        "runtime",
+        "exception",
+        "profile",
+        "process",
+        "sync",
+        "events",
+        "strings",
+        "ws2_32",
+    ] {
         run(
             Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
                 .args([
@@ -28,8 +37,8 @@ pub fn build() {
                 ])
                 .arg("-I")
                 .arg(&dir)
-                .arg(if unit == "strings" {
-                    String::from("strings.c")
+                .arg(if matches!(unit, "strings" | "ws2_32") {
+                    format!("{unit}.c")
                 } else {
                     format!("win32/{unit}.c")
                 })
@@ -52,9 +61,20 @@ pub fn build() {
                 "/out:wxe32.dll",
                 "/timestamp:0",
                 "runtime32.obj",
+                "exception32.obj",
+                "/export:RaiseException=_RaiseException@16",
                 "profile32.obj",
                 "process32.obj",
                 "sync32.obj",
+                "events32.obj",
+                "ws2_3232.obj",
+                "/export:WSAGetLastError=_WSAGetLastError@0,@111",
+                "/export:WSASetLastError=_WSASetLastError@4,@112",
+                "/export:WSAStartup=_WSAStartup@8,@115",
+                "/export:WSACleanup=_WSACleanup@0,@116",
+                "/export:InetNtopW=_InetNtopW@16",
+                "/export:GetAddrInfoW=_GetAddrInfoW@16",
+                "/export:FreeAddrInfoW=_FreeAddrInfoW@4",
                 "strings32.obj",
                 "gate32.obj",
             ]),

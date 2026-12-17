@@ -57,3 +57,18 @@ _Wxe32Missing:
 %rep 4096
     call _missing_import
 %endrep
+
+; Capture the caller before a compiler can reuse any registers. The C
+; dispatcher describes the state after the stdcall has returned.
+global _RaiseException@16
+extern _dispatch_raised
+_RaiseException@16:
+    pushfd
+    pushad
+    cld
+    push esp
+    call _dispatch_raised
+    add esp, 4
+    popad
+    popfd
+    ret 16
