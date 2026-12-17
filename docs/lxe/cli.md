@@ -23,9 +23,29 @@ lxe vulkan [--setup | --cube | --compute [/path/to/program args...]]
 lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]
 lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]
 lxe pkg install <file.deb>
+lxe snap info <file.snap>
 lxe desktop-install <claude-desktop|chatgpt> [local.deb]
 lxe apt install <package> [package...]
 ```
+
+## Inspect a local Snap
+
+Run `lxe snap info /Users/Default/Downloads/example.snap` with an anyOS
+path. It prints the unverified `meta/snap.yaml` in the archive. Check
+the declared architecture, base, confinement, apps and plugs there.
+This works without a Debian installation. No Linux process runs.
+
+The read-only [SquashFS](https://docs.kernel.org/filesystems/squashfs.html)
+reader follows directory records to a regular file. It accepts version 4.0
+with XZ, LZO, zlib or raw blocks, including shared fragments. It rejects links
+and limits the manifest to 256 KiB. A read does not authenticate a publisher.
+
+Installing and launching a [Snap](https://snapcraft.io/docs/reference/development/yaml-schemas/the-snap-format/)
+is still [in progress](https://github.com/brianmayclone/anyos/issues/80).
+Store assertion checks, read-only revision mounts, bases, interface
+connections and [application confinement](https://documentation.ubuntu.com/security/security-features/privilege-restriction/snap-confinement/)
+are separate requirements. LXE does not register inspected packages in
+Applications or run their commands.
 
 ## `lxe status`
 

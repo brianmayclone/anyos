@@ -16,6 +16,10 @@ pub fn zlib_compress(data: &[u8]) -> Vec<u8> {
 
 /// Decompress zlib-wrapped DEFLATE data.
 pub fn zlib_decompress(data: &[u8]) -> Option<Vec<u8>> {
+    zlib_decompress_with_limit(data, usize::MAX)
+}
+
+pub fn zlib_decompress_with_limit(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     if data.len() < 6 {
         return None;
     }
@@ -24,7 +28,7 @@ pub fn zlib_decompress(data: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let compressed = &data[2..data.len() - 4];
-    let output = inflate::inflate(compressed)?;
+    let output = inflate::inflate_with_limit(compressed, limit)?;
     let expected = u32::from_be_bytes([
         data[data.len() - 4],
         data[data.len() - 3],

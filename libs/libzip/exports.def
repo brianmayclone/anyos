@@ -43,3 +43,5 @@ EXPORTS
     libzip_tar_add_file
     libzip_tar_add_dir
     libzip_tar_write_to_file
+    libzip_xz_decompress_bounded
+    libzip_zlib_decompress_bounded

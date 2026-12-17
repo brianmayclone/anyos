@@ -531,6 +531,23 @@ fn copy_optional_to_out(data: Option<Vec<u8>>, out_buf: *mut u8, out_buf_len: u3
     }
 }
 
+// Unlike the size-query ABI, these reject oversized streams during decoding.
+#[no_mangle]
+pub extern "C" fn libzip_xz_decompress_bounded(
+    data: *const u8, len: u32, out: *mut u8, limit: u32,
+) -> u32 {
+    let input = unsafe { core::slice::from_raw_parts(data, len as usize) };
+    copy_optional_to_out(xz::xz_decompress_with_limit(input, limit as usize), out, limit)
+}
+
+#[no_mangle]
+pub extern "C" fn libzip_zlib_decompress_bounded(
+    data: *const u8, len: u32, out: *mut u8, limit: u32,
+) -> u32 {
+    let input = unsafe { core::slice::from_raw_parts(data, len as usize) };
+    copy_optional_to_out(zlib::zlib_decompress_with_limit(input, limit as usize), out, limit)
+}
+
 // ── Gzip C ABI Exports ─────────────────────────────────────────────────────
 
 #[no_mangle]

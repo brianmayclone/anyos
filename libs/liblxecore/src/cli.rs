@@ -145,6 +145,12 @@ pub fn run_cli(raw: &str) {
         Some("chrome") => chrome(&config, &argv[1..]),
         Some("shell") => shell(&mut config, &argv[1..]),
         Some("pkg") => pkg(&mut config, &argv[1..], verbose),
+        Some("snap") => {
+            if let Err(message) = snap_info(&argv[1..]) {
+                log_error!("lxe snap: {}", message);
+                process::exit(1);
+            }
+        }
         Some("apt") => apt(&mut config, &argv[1..], verbose),
         Some("ldconfig") => ldconfig(&mut config),
         Some(cmd) => {
@@ -179,8 +185,50 @@ fn usage() {
     println!("  lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]");
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
+    println!("  lxe snap info <file.snap>  (read an unverified local manifest)");
     println!("  lxe [--verbose] apt install <package> [package...]");
     println!("  lxe [--verbose] ldconfig    (regenerate /etc/ld.so.cache)");
+}
+
+/// Inspect the installed-format metadata without starting a Linux process,
+/// unpacking the archive or treating its contents as a trusted Store assertion.
+fn snap_info(args: &[&str]) -> Result<(), &'static str> {
+    let ["info", path] = args else {
+        return Err("usage: lxe snap info <file.snap>");
+    };
+    if !libzip_client::init() {
+        return Err("could not load libzip");
+    }
+    let file = fs::File::open(path).map_err(|_| "could not open package")?;
+    let fd = file.fd();
+    let size = fs::lseek64(fd, 0, fs::SEEK_END).ok_or("could not determine package size")?;
+    let read = |pos: u64, buf: &mut [u8]| {
+        if fs::lseek64(fd, pos as i64, fs::SEEK_SET) != Some(pos) {
+            return false;
+        }
+        let mut done = 0;
+        while done < buf.len() {
+            let count = fs::read(fd, &mut buf[done..]) as usize;
+            if count == 0 || count > buf.len() - done {
+                return false;
+            }
+            done += count;
+        }
+        true
+    };
+    let data = libzip_client::squashfs::read_file(read, size, "meta/snap.yaml", 256 * 1024)?;
+    let text = core::str::from_utf8(&data).map_err(|_| "manifest is not UTF-8")?;
+    if text.trim().is_empty() || text.chars().any(|ch| {
+        (ch.is_control() && !matches!(ch, '\n' | '\t')) ||
+            matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    }) {
+        return Err("empty manifest or unsafe terminal characters");
+    }
+    println!("Local meta/snap.yaml (unverified, read only)");
+    for line in text.lines() {
+        println!("  {}", line);
+    }
+    Ok(())
 }
 
 fn user_launcher_installed(config: &LxeConfig) -> bool {

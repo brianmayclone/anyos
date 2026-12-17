@@ -40,12 +40,19 @@ pub fn is_xz(data: &[u8]) -> bool {
 }
 
 pub fn xz_decompress(data: &[u8]) -> Option<Vec<u8>> {
+    xz_decompress_with_limit(data, usize::MAX)
+}
+
+/// Bound the accumulated stream output before expanding each LZMA2 chunk.
+pub fn xz_decompress_with_limit(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     let mut dec = XzDecoder::new(data)?;
+    dec.limit = limit;
     dec.decode()
 }
 
 struct XzDecoder<'a> {
     data: &'a [u8],
+    limit: usize,
     pos: usize,
     check_type: u8,
     out: Vec<u8>,
@@ -100,6 +107,7 @@ impl<'a> XzDecoder<'a> {
             pos: 12,
             check_type,
             out: Vec::new(),
+            limit: usize::MAX,
             records: Vec::new(),
         })
     }
@@ -136,6 +144,7 @@ impl<'a> XzDecoder<'a> {
             &self.data[self.pos..stream_payload_end],
             block.compressed_size.map(|v| v as usize),
             block.uncompressed_size.map(|v| v as usize),
+            self.limit,
             &mut self.out,
         )
         .map(|consumed| {
@@ -340,6 +349,7 @@ fn lzma2_decode(
     data: &[u8],
     compressed_limit: Option<usize>,
     uncompressed_size: Option<usize>,
+    limit: usize,
     out: &mut Vec<u8>,
 ) -> Option<usize> {
     let mut pos = 0usize;
@@ -370,7 +380,7 @@ fn lzma2_decode(
             }
             let size = (((data[pos] as usize) << 8) | data[pos + 1] as usize) + 1;
             pos += 2;
-            if pos.checked_add(size)? > end {
+            if pos.checked_add(size)? > end || out.len().checked_add(size)? > limit {
                 return None;
             }
             out.extend_from_slice(&data[pos..pos + size]);
@@ -385,6 +395,9 @@ fn lzma2_decode(
             | ((data[pos] as usize) << 8)
             | data[pos + 1] as usize)
             + 1;
+        if out.len().checked_add(unpack_size)? > limit {
+            return None;
+        }
         pos += 2;
         let pack_size = (((data[pos] as usize) << 8) | data[pos + 1] as usize) + 1;
         pos += 2;

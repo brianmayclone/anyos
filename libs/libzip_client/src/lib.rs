@@ -4,7 +4,7 @@
 //! (`ZipReader`, `ZipWriter`) for archive operations.
 //!
 //! # Usage
-//! ```rust
+//! ```no_run
 //! libzip_client::init();
 //! let reader = libzip_client::ZipReader::open("/path/to/file.zip").unwrap();
 //! for i in 0..reader.entry_count() {
@@ -16,6 +16,7 @@
 #![no_std]
 
 extern crate alloc;
+pub mod squashfs;
 #[cfg(feature = "host")]
 extern crate std;
 
@@ -135,6 +136,14 @@ mod host {
 
     pub fn unxz(data: &[u8]) -> Option<Vec<u8>> {
         libzip::xz::xz_decompress(data)
+    }
+
+    pub fn unxz_bounded(data: &[u8], limit: usize) -> Option<Vec<u8>> {
+        libzip::xz::xz_decompress_with_limit(data, limit)
+    }
+
+    pub fn inflate_bounded(data: &[u8], limit: usize) -> Option<Vec<u8>> {
+        libzip::zlib::zlib_decompress_with_limit(data, limit)
     }
 
     pub fn xz_decompress_file(_in_path: &str, _out_path: &str) -> bool {
@@ -301,6 +310,8 @@ mod imp {
             libzip_tar_add_file(handle: u32, name: *const u8, name_len: u32, data: *const u8, data_len: u32) -> u32,
             libzip_tar_add_dir(handle: u32, name: *const u8, name_len: u32) -> u32,
             libzip_tar_write_to_file(handle: u32, path: *const u8, path_len: u32, compress: u32) -> u32,
+            libzip_xz_decompress_bounded(data: *const u8, len: u32, out: *mut u8, limit: u32) -> u32,
+            libzip_zlib_decompress_bounded(data: *const u8, len: u32, out: *mut u8, limit: u32) -> u32,
         }
     }
 
@@ -464,6 +475,32 @@ mod imp {
             out_path.as_ptr(),
             out_path.len() as u32,
         )
+    }
+
+    fn decode_bounded(
+        data: &[u8],
+        limit: usize,
+        decode: extern "C" fn(*const u8, u32, *mut u8, u32) -> u32,
+    ) -> Option<Vec<u8>> {
+        let len = u32::try_from(data.len()).ok()?;
+        if limit >= u32::MAX as usize {
+            return None;
+        }
+        let mut out = vec![0; limit];
+        let count = decode(data.as_ptr(), len, out.as_mut_ptr(), limit as u32) as usize;
+        if count > limit {
+            return None;
+        }
+        out.truncate(count);
+        Some(out)
+    }
+
+    pub fn unxz_bounded(data: &[u8], limit: usize) -> Option<Vec<u8>> {
+        decode_bounded(data, limit, lib().libzip_xz_decompress_bounded)
+    }
+
+    pub fn inflate_bounded(data: &[u8], limit: usize) -> Option<Vec<u8>> {
+        decode_bounded(data, limit, lib().libzip_zlib_decompress_bounded)
     }
 
     fn transform_bytes(
