@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real Linux i386 ELF images in an offline anyOS snapshot."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -14,6 +15,8 @@ def prepare(root, opt, glibc):
     subprocess.run(["ld", "-melf_i386", "-nostdlib", obj, "-o", opt / "elf32"], check=True)
     if not glibc:
         return
+    subprocess.run(["cc", "-static", "-O2", HERE / "linux_i386.c", "-o", opt / "space64"],
+                   check=True)
     lib = opt.parent / "lib"
     multiarch = lib / "i386-linux-gnu"
     multiarch.mkdir(parents=True, exist_ok=True)
@@ -39,8 +42,14 @@ def main():
             check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")
         print("PASS ELF32 launch, execve, clock_nanosleep, fork, clone, TIDs, inherited sockets and wait")
         if args.glibc:
+            baseline = guest.command("lxe run --user /opt/space64")
             result = guest.command("lxe run --user /opt/pie32")
             check(b"LXE_I386_LIBC_OK" in result, "i386 dynamic linking, fork, pthread or TLS failed")
+            pattern = rb"LXE_SPACE_OK (\d+) (\d+) (\d+)"
+            native, compat = re.search(pattern, baseline), re.search(pattern, result)
+            check(native and compat and native.groups()[:2] == compat.groups()[:2],
+                  "statvfs64 geometry differs between x86-64 and i386")
+            print("PASS glibc statvfs64 and fstatvfs64 on both Linux ABIs")
             print("PASS i386 PT_INTERP, glibc fork, pthread_create/join, shared heap and private TLS")
 
 

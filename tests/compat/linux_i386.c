@@ -1,5 +1,52 @@
 // SPDX-License-Identifier: MIT
 // Link directly to an i386 libc without requiring multilib development headers.
+#ifdef __i386__
+// Bookworm i386 large-file ABI. The companion amd64 probe below uses
+// the system headers so both programs exercise glibc's public interface.
+struct statvfs64 {
+    unsigned long f_bsize, f_frsize;
+    unsigned long long f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_favail;
+    unsigned long f_fsid, unused, f_flag, f_namemax;
+    int spare[6];
+};
+_Static_assert(sizeof(struct statvfs64) == 96, "i386 struct statvfs64");
+extern int statvfs64(const char *, struct statvfs64 *);
+extern int fstatvfs64(int, struct statvfs64 *);
+extern int open(const char *, int, ...);
+extern int close(int);
+extern int printf(const char *, ...);
+#else
+#define _LARGEFILE64_SOURCE
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+#endif
+
+static int check_capacity(void) {
+    struct statvfs64 path, handle, proc;
+    if (statvfs64("/opt/elf32", &path) || !path.f_blocks || !path.f_bsize ||
+        !path.f_frsize || path.f_bfree > path.f_blocks || path.f_bavail > path.f_bfree ||
+        path.f_namemax != 255)
+        return 20;
+    int fd = open("/opt/elf32", 0);
+    if (fd < 0 || fstatvfs64(fd, &handle) || close(fd) ||
+        handle.f_blocks != path.f_blocks || handle.f_frsize != path.f_frsize ||
+        handle.f_fsid != path.f_fsid || handle.f_bavail > handle.f_blocks)
+        return 21;
+    if (statvfs64("/proc/self/status", &proc) || proc.f_blocks ||
+        !statvfs64("/opt/nonexistent-capacity-directory", &proc))
+        return 22;
+    printf("LXE_SPACE_OK %lu %llu %llu\n", path.f_frsize,
+           (unsigned long long)path.f_blocks, (unsigned long long)path.f_bavail);
+    return 0;
+}
+
+#ifndef __i386__
+int main(void) {
+    return check_capacity();
+}
+#else
 extern int puts(const char *);
 extern int getpid(void);
 extern int getppid(void);
@@ -30,6 +77,9 @@ static void *worker(void *data) {
 }
 
 __attribute__((force_align_arg_pointer)) void _start(void) {
+    int capacity = check_capacity();
+    if (capacity)
+        exit(capacity);
     if (marker != 37 || getpid() < 1)
         exit(11);
     volatile unsigned char *p = malloc(32768);
@@ -68,3 +118,4 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     puts("LXE_I386_LIBC_OK");
     exit(0);
 }
+#endif

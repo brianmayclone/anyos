@@ -540,27 +540,6 @@ pub(super) fn linux_getdents_proc(
     written as u64
 }
 
-pub(super) fn linux_write_proc_statfs(buf_ptr: u64) -> u64 {
-    if !super::handlers::helpers::is_user_range_accessible(buf_ptr, 120) {
-        return linux_err(EFAULT);
-    }
-    unsafe {
-        core::ptr::write_bytes(buf_ptr as *mut u8, 0, 120);
-        write_u64(buf_ptr, 0, 0x9fa0);
-        write_u64(buf_ptr, 8, 4096);
-        write_u64(buf_ptr, 16, 0);
-        write_u64(buf_ptr, 24, 0);
-        write_u64(buf_ptr, 32, 0);
-        write_u64(buf_ptr, 40, 1024 * 1024);
-        write_u64(buf_ptr, 48, 1024 * 1024);
-        // Linux x86_64 statfs: f_fsid at 56, f_namelen at 64,
-        // f_frsize at 72 and f_flags at 80.
-        write_u64(buf_ptr, 64, 255);
-        write_u64(buf_ptr, 72, 4096);
-    }
-    0
-}
-
 fn trim_proc_path(path: &str) -> &str {
     if path.len() > 1 {
         path.trim_end_matches('/')

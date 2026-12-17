@@ -1784,11 +1784,12 @@ pub(super) fn linux_statfs(path_ptr: u64, buf_ptr: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = linux_absolute_path(&raw_path);
-    if linux_proc_node(&abs).is_some() {
-        return linux_write_proc_statfs(buf_ptr);
+    let abs = linux_absolute_path(raw_path);
+    if let Some((file, _)) = linux_proc_node(&abs) {
+        return virtual_statfs(file, buf_ptr);
     }
-    let path = match linux_translate_user_path(path_ptr) {
+    let translated = linux_translate_absolute_path(&abs);
+    let path = match linux_resolve_translated_path(&translated, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1796,46 +1797,76 @@ pub(super) fn linux_statfs(path_ptr: u64, buf_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_fstatfs(fd: u32, buf_ptr: u64) -> u64 {
-    if buf_ptr == 0 {
-        return linux_err(EFAULT);
-    }
-    if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
-        if let crate::fs::fd_table::FdKind::LinuxProc { .. } = entry.kind {
-            return linux_write_proc_statfs(buf_ptr);
-        }
-    }
-    let path = match linux_fd_path(fd) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
+    use crate::fs::fd_table::FdKind;
+    let path = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
+        Some(FdKind::LinuxProc { file, .. }) => return virtual_statfs(file, buf_ptr),
+        Some(FdKind::LinuxPath { id }) => opath::path(id).ok_or(EBADF),
+        Some(FdKind::File { global_id }) => crate::fs::vfs::get_fd_path(global_id).map_err(fs_errno),
+        _ => return linux_err(EBADF),
     };
-    linux_statfs_translated(&path, buf_ptr)
+    match path {
+        Ok(path) => linux_statfs_translated(&path, buf_ptr),
+        Err(errno) => linux_err(errno),
+    }
 }
 
-pub(super) fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
-    if !super::handlers::helpers::is_user_range_accessible(buf_ptr, 120) {
+fn virtual_statfs(file: u16, ptr: u64) -> u64 {
+    let device = file & !(PROC_WRITABLE | PROC_WRITEONLY) == LINUX_DEV_URANDOM;
+    write_statfs(ptr, if device { 0x0102_1994 } else { 0x9fa0 }, 0, 0, 0)
+}
+
+fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
+    // VFS statfs accepts a mount point, not an arbitrary pathname. Match
+    // complete components so a nested volume never reports root capacity.
+    let mount = crate::fs::vfs::list_mounts().into_iter()
+        .filter(|(root, _, _)| root == "/" || linux_path_under_rootfs(root, path))
+        .max_by_key(|(root, _, _)| root.len());
+    let Some((root, name, device)) = mount else {
+        return linux_err(ENODEV);
+    };
+    if name == "devfs" {
+        return write_statfs(buf_ptr, 0x0102_1994, device, 0, 0);
+    }
+    let Some(stats) = crate::fs::vfs::statfs(&root) else {
+        return linux_err(EOPNOTSUPP);
+    };
+    let magic = match name {
+        "exfat" => 0x2011_bab0,
+        "fat16" => 0x4d44,
+        "iso9660" => 0x9660,
+        "ntfs" => 0x5346_544e,
+        "fuse" => 0x6573_5546,
+        _ => 0, // No matching Linux magic, e.g. native CoreFS.
+    };
+    write_statfs(buf_ptr, magic, device, stats.total_bytes, stats.free_bytes)
+}
+
+pub(super) const I386_STATFS64_SIZE: u64 = 84;
+
+// i386 statfs64 uses 32-bit words surrounding five unpadded u64 counts.
+// fsid is eight bytes on both ABIs. The VFS has no inode counts to report.
+fn write_statfs(ptr: u64, magic: u32, device: u32, total: u64, free: u64) -> u64 {
+    const BLOCK: u64 = 4096;
+    let compat = compat32();
+    let size = if compat { I386_STATFS64_SIZE } else { 120 };
+    if ptr == 0 || !handlers::helpers::is_user_range_writable(ptr, size) {
         return linux_err(EFAULT);
     }
-    let st = crate::fs::vfs::statfs(path)
-        .or_else(|| crate::fs::vfs::statfs("/"))
-        .unwrap_or(crate::fs::vfs::StatFs {
-            total_bytes: 64 * 1024 * 1024,
-            used_bytes: 0,
-            free_bytes: 64 * 1024 * 1024,
-        });
-    let block_size = 4096u64;
+    let width = if compat { 4 } else { 8 };
+    let counts = width * 2;
+    let fsid = counts + 5 * 8;
     unsafe {
-        core::ptr::write_bytes(buf_ptr as *mut u8, 0, 120);
-        write_u64(buf_ptr, 0, 0xEF53);
-        write_u64(buf_ptr, 8, block_size);
-        write_u64(buf_ptr, 16, st.total_bytes / block_size);
-        write_u64(buf_ptr, 24, st.free_bytes / block_size);
-        write_u64(buf_ptr, 32, st.free_bytes / block_size);
-        write_u64(buf_ptr, 40, 1024 * 1024);
-        write_u64(buf_ptr, 48, 1024 * 1024);
-        // Linux x86_64 statfs: f_fsid at 56, f_namelen at 64,
-        // f_frsize at 72 and f_flags at 80.
-        write_u64(buf_ptr, 64, 255);
-        write_u64(buf_ptr, 72, block_size);
+        core::ptr::write_bytes(ptr as *mut u8, 0, size as usize);
+        // All word values fit in their low 32 bits on little-endian x86.
+        write_u32(ptr, 0, magic);
+        write_u32(ptr, width, BLOCK as u32);
+        write_u64(ptr, counts, total / BLOCK);
+        write_u64(ptr, counts + 8, free / BLOCK);
+        write_u64(ptr, counts + 16, free / BLOCK);
+        write_u32(ptr, fsid, device);
+        write_u32(ptr, fsid + 8, 255);
+        write_u32(ptr, fsid + 8 + width, BLOCK as u32);
+        write_u32(ptr, fsid + 8 + width * 2, 0x20); // ST_VALID
     }
     0
 }

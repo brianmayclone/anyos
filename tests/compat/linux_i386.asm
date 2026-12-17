@@ -335,6 +335,37 @@ _start:
     cmp eax, -10                    ; ECHILD
     jne .bad
     add esp, 240
+    ; statfs64 has an explicit size and no trailing eight-byte padding.
+    sub esp, 96
+    mov dword [esp+84], 0x24681357
+    mov ebx, proc_path
+    mov ecx, 88
+    mov edx, esp
+    mov eax, 268
+    int 0x80
+    cmp eax, -22
+    jne .bad
+    mov ecx, 84
+    mov eax, 268
+    int 0x80
+    test eax, eax
+    jnz .bad
+    cmp dword [esp], 0x9fa0          ; PROC_SUPER_MAGIC
+    jne .bad
+    cmp dword [esp+4], 4096
+    jne .bad
+    cmp dword [esp+56], 255
+    jne .bad
+    cmp dword [esp+60], 4096
+    jne .bad
+    cmp dword [esp+84], 0x24681357
+    jne .bad
+    mov ebx, -1
+    mov eax, 269
+    int 0x80
+    cmp eax, -9                      ; EBADF
+    jne .bad
+    add esp, 96
     mov eax, 4                      ; write
     mov ebx, 1
     mov ecx, msg
@@ -353,3 +384,4 @@ _start:
 section .rodata
 msg: db "LXE_I386_OK", 10
 len equ $-msg
+proc_path: db "/proc/self/status", 0
