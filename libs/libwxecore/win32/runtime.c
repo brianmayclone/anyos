@@ -370,6 +370,15 @@ static Callback tls_exit;
 static int app_type, file_mode, new_mode, commit_mode;
 #define crt_errno (*(int *)PTR(teb() + 0x810))
 CRT int *_errno(void) { return &crt_errno; }
+// worker_entry already initializes the thread-local CRT state and runs
+// detach callbacks on return. The caller retains the join handle.
+CRT uintptr_t _beginthreadex(const u32 *attrs, u32 stack, ThreadProc proc, void *arg, u32 flags, u32 *tid) {
+    u32 handle = CreateThread(attrs, stack, proc, arg, flags, tid);
+    if (!handle)
+        crt_errno = GetLastError() == 8 ? 11 : 22;
+    return handle;
+}
+CRT __declspec(noreturn) void _endthreadex(u32 status) { ExitThread(status); }
 CRT void _set_app_type(int type) { app_type = type; }
 CRT int _query_app_type(void) { return app_type; }
 CRT int _set_fmode(int mode) {
@@ -575,6 +584,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
          equals(name, "ole32.dll") || equals(name, "msi.dll") || equals(name, "cabinet.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
+         equals(name, "urlmon.dll") || equals(name, "wininet.dll") ||
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
          equals(name, "gdiplus.dll") ||

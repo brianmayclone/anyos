@@ -134,6 +134,7 @@ fn build_graphics() {
         "children",
         "http",
         "adapter",
+        "urls",
         "timer",
         "slist",
         "gdi",
@@ -151,7 +152,7 @@ fn build_graphics() {
     ] {
         let file = match source {
             "completion" | "timer" | "messages" | "token" | "nls" | "find" | "calendar" | "version"
-            | "pipes" | "children" | "http" | "adapter" => {
+            | "pipes" | "children" | "http" | "adapter" | "urls" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

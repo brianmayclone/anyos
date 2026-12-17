@@ -399,6 +399,28 @@ API u32 CreateWaitableTimerW(void *, int, const uint16_t *);
 API int SetWaitableTimerEx(u32, const int64_t *, int, void *, void *, void *, u32);
 API int CancelWaitableTimer(u32);
 CRT u32 _clearfp(void);
+CRT int64_t _time64(int64_t *);
+CRT int *_errno(void);
+CRT u32 _beginthreadex(const u32 *, u32, u32(__stdcall *)(void *), void *, u32, u32 *);
+CRT void _endthreadex(u32);
+static u32 __stdcall crt_worker(void *arg) {
+    if (*_errno() || GetCurrentThreadId() != *(u32 *)arg)
+        return 1;
+    *_errno() = 309;
+    _endthreadex(98);
+    return 2;
+}
+static int crt_thread_test(void) {
+    int64_t now = 0;
+    if (_time64(&now) != now || now <= 0 || _time64(0) < now)
+        return 0;
+    if (_beginthreadex(0, 0, 0, 0, 0, 0) || *_errno() != 22)
+        return 0;
+    u32 tid = 0, code = 0;
+    u32 h = _beginthreadex(0, 0, crt_worker, &tid, 4, &tid);
+    return h && tid && ResumeThread(h) == 1 && !WaitForSingleObject(h, 3000) &&
+           GetExitCodeThread(h, &code) && code == 98 && *_errno() == 22 && CloseHandle(h);
+}
 static void __stdcall cleanup(void *arg) {
     if ((u32)arg == 73)
         thread_cleanup++;
@@ -512,6 +534,51 @@ API int WinHttpQueryHeaders(u32, u32, const uint16_t *, void *, u32 *, u32 *);
 API int WinHttpQueryDataAvailable(u32, u32 *);
 API int WinHttpReadData(u32, void *, u32, u32 *);
 API int WinHttpCloseHandle(u32);
+API u32 InternetOpenW(const uint16_t *, u32, void *, void *, u32);
+API u32 InternetConnectA(u32, const char *, uint16_t, const char *, const char *, u32, u32, u32);
+API u32 HttpOpenRequestA(u32, const char *, const char *, const char *, const char *, const char *const *,
+                         u32, u32);
+API int HttpAddRequestHeadersA(u32, const char *, u32, u32);
+API int HttpSendRequestW(u32, const uint16_t *, u32, const void *, u32);
+API int HttpQueryInfoA(u32, u32, void *, u32 *, u32 *);
+API int InternetReadFile(u32, void *, u32, u32 *);
+API int InternetCloseHandle(u32);
+API int InternetQueryOptionW(u32, u32, void *, u32 *);
+static int wininet_test(void) {
+    u32 opts[6] = {1, 0, 0, 2, 7, 0};
+    u32 list[] = {20, 0, 2, 0, (u32)opts};
+    u32 n = 20;
+    if (!InternetQueryOptionW(0, 75, list, &n) || opts[1] != 1 || opts[4] != 0 ||
+        InternetOpenW(L"test", 3, 0, 0, 0) || GetLastError() != 50)
+        return 81;
+    u32 h = InternetOpenW(L"WXE test", 1, 0, 0, 0);
+    u32 c = InternetConnectA(h, "127.0.0.1", 80, 0, 0, 3, 0, 25);
+    const char *accept[] = {"text/html", 0};
+    u32 r = HttpOpenRequestA(c, "GET", "/wxe-test-absent.html", 0, 0, accept, 0x84000000, 26);
+    u32 v = 0;
+    n = 4;
+    if (!h || !c || !r || !InternetQueryOptionW(r, 9, &v, &n) || v != 13 ||
+        !InternetQueryOptionW(r, 45, &v, &n) || v != 26 ||
+        !HttpAddRequestHeadersA(r, "X-Client: WXE", ~0u, 0x20000000) || !HttpSendRequestW(r, 0, 0, 0, 0))
+        return 82;
+    if (!HttpQueryInfoA(r, 0x20000013, &v, &n, 0) || v != 404)
+        return 83;
+    char data[256];
+    n = 0;
+    if (HttpQueryInfoA(r, 1, 0, &n, 0) || GetLastError() != 122 || n < 5 || n > sizeof(data) ||
+        !HttpQueryInfoA(r, 1, data, &n, 0) || data[0] != 't' || data[n])
+        return 84;
+    u32 total = 0;
+    do {
+        if (!InternetReadFile(r, data, sizeof data, &n) || (!total && (!n || data[0] != '<')))
+            return 85;
+        total += n;
+    } while (n && total <= 4096);
+    if (!total || total > 4096 || !InternetCloseHandle(r) || !InternetCloseHandle(c) ||
+        !InternetCloseHandle(h) || InternetCloseHandle(h))
+        return 86;
+    return 0;
+}
 static int http_test(void) {
     u32 session = WinHttpOpen(L"WXE probe", 1, 0, 0, 0);
     if (!session || !WinHttpSetTimeouts(session, 1000, 3000, 5000, 8000))
@@ -551,7 +618,44 @@ static int http_test(void) {
     if (total != value || !WinHttpCloseHandle(request) || WinHttpCloseHandle(request) ||
         !WinHttpCloseHandle(connection) || !WinHttpCloseHandle(session))
         return 79;
-    return 0;
+    return wininet_test();
+}
+API int InternetCrackUrlA(const char *, u32, u32, void *);
+API int InternetCrackUrlW(const uint16_t *, u32, u32, void *);
+API u32 CoInternetCreateSecurityManager(void *, void **, u32);
+static int url_test(void) {
+    // The PE32 layout has a two-byte port at offset 24 and 4-byte pointers.
+    const char input[] = "HtTpS://example.org:8443/path?q=1#f";
+    u32 parts[15] = {60, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1};
+    if (!InternetCrackUrlA(input, sizeof(input) - 1, 0, parts) || parts[3] != 4 ||
+        parts[4] != (u32)(input + 8) || parts[5] != 11 || parts[6] != 8443 ||
+        parts[11] != (u32)(input + 24) || parts[12] != 5 || parts[13] != (u32)(input + 29) || parts[14] != 6)
+        return 0;
+    uint16_t host[32] = {9};
+    u32 output[15] = {60, 0, 0, 0, (u32)host, 3};
+    if (InternetCrackUrlW(L"http://example.org/test", 0, 0, output) || GetLastError() != 122 ||
+        output[5] != 12 || host[0] != 9 || !InternetCrackUrlW(L"http://example.org/test", 0, 0, output) ||
+        !text_equal(host, L"example.org") || output[5] != 11 || output[6] != 80 ||
+        InternetCrackUrlW(L"http://host:65536/", 0, 0, output) || GetLastError() != 12005)
+        return 0;
+    void *obj = 0;
+    if (CoInternetCreateSecurityManager(0, &obj, 0) || !obj)
+        return 0;
+    void **v = *(void ***)obj;
+    u32(__stdcall * zone)(void *, const uint16_t *, u32 *, u32) = v[5];
+    u32(__stdcall * query)(void *, const u32 *, void **) = v[0];
+    u32(__stdcall * release)(void *) = v[2];
+    u32(__stdcall * policy)(void *, const uint16_t *, u32, u32 *, u32, void *, u32, u32, u32) = v[7];
+    u32 unknown[] = {0, 0, 0xc0, 0x46000000}, result = 0;
+    void *same = 0;
+    if (query(obj, unknown, &same) || same != obj || release(same) != 1 ||
+        zone(obj, L"https://example.org", &result, 0) || result != 3 ||
+        zone(obj, L"https://example.org", &result, 0x100) || result != 4 ||
+        !zone(obj, L"file:///tmp/test", &result, 0) || result != 4 ||
+        policy(obj, L"https://example.org", 0x1200, &result, 4, 0, 0, 0, 0) != 1 || result != 3 ||
+        release(obj) != 0)
+        return 0;
+    return 1;
 }
 static int name_test(void) {
     uint16_t a[520], b[520];
@@ -1007,12 +1111,14 @@ int mainCRTStartup(void) {
     _clearfp();
     if (_clearfp() || !timer_test())
         return 76;
-    if (!thread_test())
+    if (!thread_test() || !crt_thread_test())
         return 77;
     if (!window_test())
         return 78;
     if (!status_test())
         return 79;
+    if (!url_test())
+        return 101;
     if (!name_test())
         return 80;
     if (!profile_test())

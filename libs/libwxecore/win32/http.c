@@ -776,3 +776,214 @@ int WIN(WinHttpQueryHeaders, 24)
         (*index)++;
     return finish(p, err);
 }
+
+// Synchronous WinINet uses the existing HTTP objects and native worker. Only
+// support direct or current-profile connections. Keep WinINet's option IDs,
+// context values, handle types and character counts at the ABI boundary.
+typedef struct {
+    u32 option;
+    union {
+        u32 flags;
+        u16 *text;
+        u32 file_time[2];
+    } value;
+} ConnectionOption;
+typedef struct {
+    u32 size;
+    const u16 *name;
+    u32 count, error;
+    ConnectionOption *options;
+} ConnectionList;
+_Static_assert(sizeof(ConnectionOption) == (sizeof(void *) == 4 ? 12 : 16), "INTERNET_PER_CONN_OPTION");
+_Static_assert(sizeof(ConnectionList) == (sizeof(void *) == 4 ? 20 : 32), "INTERNET_PER_CONN_OPTION_LIST");
+
+static int connection_options(ConnectionList *list, u32 *size) {
+    if (!list || *size < sizeof *list) {
+        *size = sizeof *list;
+        return fail(122);
+    }
+    if (list->size != sizeof *list || !list->count || list->count > 32 || !list->options)
+        return fail(87);
+    if (list->name)
+        return fail(50);
+    u32 seen = 0;
+    for (u32 i = 0; i < list->count; i++) {
+        u32 id = list->options[i].option;
+        if (((id < 1 || id > 4) && id != 10) || (seen & (1u << id))) {
+            list->error = i;
+            return fail(87);
+        }
+        seen |= 1u << id;
+    }
+    Config cfg = {0};
+    if (!WinHttpGetIEProxyConfigForCurrentUser(&cfg) && GetLastError() != 2)
+        return 0;
+    u32 flags = (cfg.proxy ? 2 : 0) | (cfg.url ? 4 : 0) | (cfg.detect ? 8 : 0);
+    for (u32 i = 0; i < list->count; i++) {
+        ConnectionOption *item = list->options + i;
+        if (item->option == 1 || item->option == 10) {
+            item->value.flags = flags ? flags : 1;
+        } else {
+            // The caller owns these strings and releases them with GlobalFree.
+            u16 **value = item->option == 2 ? &cfg.proxy : item->option == 3 ? &cfg.bypass : &cfg.url;
+            item->value.text = *value;
+            *value = NULL;
+        }
+    }
+    free(cfg.url);
+    free(cfg.proxy);
+    free(cfg.bypass);
+    *size = sizeof *list;
+    return 1;
+}
+
+int WIN(InternetQueryOptionW, 16) InternetQueryOptionW(Handle h, u32 id, void *data, u32 *size) {
+    if (!size)
+        return fail(87);
+    if (!h && id == 75)
+        return connection_options(data, size);
+    if (id == 9) {
+        Http *p = get(h, 0);
+        if (!p)
+            return 0;
+        u32 type = p->kind == SESSION ? 1 : p->kind == CONNECTION ? 4 : 13;
+        return finish(p, copy_out(&type, 4, data, size));
+    }
+    if (id == 2 || id == 5 || id == 6 || id == 21 || id == 41 || id == 45)
+        return WinHttpQueryOption(h, id == 2 ? 3 : id, data, size);
+    return fail(12009);
+}
+Handle WIN(InternetOpenW, 20)
+    InternetOpenW(const u16 *agent, u32 access, const u16 *proxy, const u16 *bypass, u32 flags) {
+    if ((access != 0 && access != 1) || flags)
+        return fail(50);
+    return WinHttpOpen(agent, access, proxy, bypass, 0);
+}
+int WIN(InternetCloseHandle, 4) InternetCloseHandle(Handle h) { return WinHttpCloseHandle(h); }
+static Handle set_context(Handle h, uintptr_t context) {
+    if (h && context && !WinHttpSetOption(h, 45, &context, sizeof context)) {
+        u32 err = GetLastError();
+        WinHttpCloseHandle(h);
+        return fail(err);
+    }
+    return h;
+}
+// The shared worker accepts ASCII wire values, including IDNA A-labels.
+static u16 *widen_ascii(const char *data, u32 *n, u32 limit) {
+    if (!data)
+        return NULL;
+    if (*n == UINT32_MAX) {
+        *n = 0;
+        while (*n < limit && data[*n])
+            (*n)++;
+    }
+    if (*n >= limit)
+        return NULL;
+    u16 *s = malloc((1 + *n) * 2);
+    if (!s)
+        return NULL;
+    for (u32 i = 0; i < *n; i++) {
+        if (!data[i] || (unsigned char)data[i] > 127) {
+            free(s);
+            return NULL;
+        }
+        s[i] = (unsigned char)data[i];
+    }
+    s[*n] = 0;
+    return s;
+}
+Handle WIN(InternetConnectA, 32)
+    InternetConnectA(Handle h, const char *host, u16 port, const char *user, const char *password,
+                     u32 service, u32 flags, uintptr_t context) {
+    if (user || password || service != 3 || flags)
+        return fail(50);
+    u32 n = UINT32_MAX;
+    u16 *w = widen_ascii(host, &n, 254);
+    if (!w)
+        return fail(87);
+    Handle connection = WinHttpConnect(h, w, port, 0);
+    u32 err = GetLastError();
+    free(w);
+    return connection ? set_context(connection, context) : fail(err);
+}
+Handle WIN(HttpOpenRequestA, 32)
+    HttpOpenRequestA(Handle h, const char *verb, const char *path, const char *version, const char *referer,
+                     const char *const *accept, u32 flags, uintptr_t context) {
+    // No implicit cookies, automatic authentication, UI, redirects or cache.
+    // In particular, never accept flags that disable certificate checks.
+    if (flags &
+        ~(0x80000000u | 0x04000000u | 0x00800000u | 0x00200000u | 0x80000u | 0x40000u | 0x200u | 0x100u))
+        return fail(50);
+    const char *input[4] = {verb, path, version, referer};
+    u16 *s[37];
+    u32 err = 0, count = 0;
+    for (u32 i = 0; i < 36; i++) {
+        const char *v = i < 4 ? input[i] : accept ? accept[i - 4] : NULL;
+        if (!v && i >= 4)
+            break;
+        u32 n = UINT32_MAX;
+        s[i] = NULL;
+        if (v && !(s[i] = widen_ascii(v, &n, i < 4 ? 16385 : 4097))) {
+            err = 87;
+            break;
+        }
+        count++;
+        if (i == 35 && accept[32])
+            err = 87;
+    }
+    s[count] = NULL;
+    Handle r = 0;
+    if (!err) {
+        r = WinHttpOpenRequest(h, s[0], s[1], s[2], s[3], (const u16 *const *)(s + 4), flags & 0x800100);
+        if (!r)
+            err = GetLastError();
+    }
+    for (u32 i = 0; i < count; i++)
+        if (s[i])
+            free(s[i]);
+    return r ? set_context(r, context) : fail(err);
+}
+int WIN(HttpAddRequestHeadersA, 16) HttpAddRequestHeadersA(Handle h, const char *headers, u32 n, u32 flags) {
+    u16 *text = widen_ascii(headers, &n, MAX_HEADERS + 1);
+    if (!text)
+        return fail(87);
+    int ok = WinHttpAddRequestHeaders(h, text, n, flags);
+    u32 err = GetLastError();
+    free(text);
+    return ok ? 1 : fail(err);
+}
+int WIN(HttpSendRequestW, 20)
+    HttpSendRequestW(Handle h, const u16 *headers, u32 n, const void *body, u32 size) {
+    if (n == UINT32_MAX)
+        return fail(87);
+    return WinHttpSendRequest(h, headers, n, body, size, size, 0) && WinHttpReceiveResponse(h, NULL);
+}
+int WIN(InternetReadFile, 16) InternetReadFile(Handle h, void *data, u32 cap, u32 *done) {
+    if (!done)
+        return fail(87);
+    *done = 0;
+    return WinHttpReadData(h, data, cap, done);
+}
+int WIN(HttpQueryInfoA, 20) HttpQueryInfoA(Handle h, u32 code, void *out, u32 *size, u32 *index) {
+    if (!size)
+        return fail(87);
+    if ((code & 65535) == 65535)
+        return fail(50);
+    if (code & 0x20000000)
+        return WinHttpQueryHeaders(h, code, NULL, out, size, index);
+    u32 capacity = *size < MAX_HEADERS + 1 ? *size : MAX_HEADERS + 1;
+    u32 bytes = capacity * 2;
+    u16 *buffer = out && capacity ? malloc(bytes) : NULL;
+    if (out && capacity && !buffer)
+        return fail(8);
+    int ok = WinHttpQueryHeaders(h, code, NULL, buffer, &bytes, index);
+    u32 err = GetLastError();
+    if (ok) {
+        for (u32 i = 0; i <= bytes / 2; i++)
+            ((unsigned char *)out)[i] = (unsigned char)buffer[i];
+    }
+    if (ok || err == 122)
+        *size = bytes / 2;
+    free(buffer);
+    return ok ? 1 : fail(err);
+}

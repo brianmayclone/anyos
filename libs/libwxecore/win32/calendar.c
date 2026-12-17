@@ -57,6 +57,20 @@ static uint64_t split(uint64_t n, u32 divisor, u32 *remainder) {
     return n / divisor;
 #endif
 }
+
+#ifdef _M_IX86
+CRT int64_t _time64(int64_t *out) {
+    int64_t ticks;
+    u32 remainder;
+    GetSystemTimeAsFileTime(&ticks);
+    int64_t seconds = ticks < 116444736000000000LL
+                          ? -1
+                          : (int64_t)split((uint64_t)(ticks - 116444736000000000LL), 10000000, &remainder);
+    if (out)
+        *out = seconds;
+    return seconds;
+}
+#endif
 int WIN(FileTimeToSystemTime, 8) FileTimeToSystemTime(const int64_t *file, Calendar *out) {
     if (!file || !out || *file < 0)
         return invalid();

@@ -36,6 +36,8 @@ normaliz.dll
 version.dll
 winhttp.dll
 iphlpapi.dll
+urlmon.dll
+wininet.dll
 api-ms-win-core-file-l1-1-0.dll
 api-ms-win-core-processthreads-l1-1-0.dll
 api-ms-win-core-memory-l1-1-0.dll
@@ -454,6 +456,18 @@ kernel32.dll!WxePipe=win32:pipe:create
 kernel32.dll!WxeHttpStart=win32:http:start
 kernel32.dll!WxeNetworkInfo=win32:net:info
 iphlpapi.dll!GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
+urlmon.dll!CoInternetCreateSecurityManager=forward:wxegdi.dll!CoInternetCreateSecurityManager
+wininet.dll!InternetQueryOptionW=forward:wxegdi.dll!InternetQueryOptionW
+wininet.dll!InternetOpenW=forward:wxegdi.dll!InternetOpenW
+wininet.dll!InternetCloseHandle=forward:wxegdi.dll!InternetCloseHandle
+wininet.dll!InternetConnectA=forward:wxegdi.dll!InternetConnectA
+wininet.dll!HttpOpenRequestA=forward:wxegdi.dll!HttpOpenRequestA
+wininet.dll!HttpAddRequestHeadersA=forward:wxegdi.dll!HttpAddRequestHeadersA
+wininet.dll!HttpSendRequestW=forward:wxegdi.dll!HttpSendRequestW
+wininet.dll!InternetReadFile=forward:wxegdi.dll!InternetReadFile
+wininet.dll!HttpQueryInfoA=forward:wxegdi.dll!HttpQueryInfoA
+wininet.dll!InternetCrackUrlA=forward:wxegdi.dll!InternetCrackUrlA
+wininet.dll!InternetCrackUrlW=forward:wxegdi.dll!InternetCrackUrlW
 winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser=forward:wxegdi.dll!WinHttpGetIEProxyConfigForCurrentUser
 kernel32.dll!GlobalFree=forward:wxegdi.dll!GlobalFree
 winhttp.dll!WinHttpCloseHandle=forward:wxegdi.dll!WinHttpCloseHandle
@@ -1087,6 +1101,8 @@ const BASE_DLLS: &[&str] = &[
     "version.dll",
     "winhttp.dll",
     "iphlpapi.dll",
+    "urlmon.dll",
+    "wininet.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

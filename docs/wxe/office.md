@@ -15,8 +15,8 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Component | PE architecture | Result |
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
-| Extracted ODT `setup.exe /configure odt.xml` | i386 | Started workers, failed to load `urlmon.dll`, raised `0xc06d007e` and exited with 3 |
-| Retail `Office/Setup64.exe` | i386 | Started workers and remained in the guest after 60 seconds. The log included unresolved `LoadIconW` and `WININET.dll` lookups |
+| Extracted ODT `setup.exe /configure odt.xml` | i386 | Progressed past URLMON and the CRT worker imports. The last run logged `abort` and returned 3 |
+| Retail `Office/Setup64.exe` | i386 | Remained active after the 60-second suite timeout. A subsequent 35-second probe with WinINet logged an unresolved `LoadIconW` and exception `0xc06d007f` |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
 | `IntegratedOffice.exe` | AMD64 | Launched the adjacent `OfficeC2RClient.exe`. In a follow-up run the parent returned 3 and the client continued independently until its C++ exception |
@@ -24,7 +24,12 @@ with external networking disabled. Each test used the built-in WXE loader.
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. The setup probe
 does not establish that the XML was processed. A failed dynamic lookup
-can be optional, and the cause of the exception in setup is still unknown.
+can be optional, and the cause of the abort in setup is still unknown.
+The [URLMON subset](https://github.com/brianmayclone/anyos/issues/82)
+classifies HTTP and HTTPS as Internet or restricted, never locally trusted.
+It refuses unsupported policy actions. The PE32 WinINet test opens a
+direct local connection and verifies the actual HTTP status, headers
+and response body. It does not test the Office CDN or proxy login.
 
 The three x64 probes launched each component from the same cabinet
 individually. They do not verify deployment, service installation,

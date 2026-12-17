@@ -199,6 +199,10 @@ printf 'LIBRARY Secur32.dll\nEXPORTS\n GetUserNameExW@12\n' > "$work/names.def"
 llvm-dlltool -m i386 -k -d "$work/names.def" -l "$work/names.lib"
 printf 'LIBRARY iphlpapi.dll\nEXPORTS\n GetAdaptersInfo@8\n' > "$work/iphelper.def"
 llvm-dlltool -m i386 -k -d "$work/iphelper.def" -l "$work/iphelper.lib"
+printf 'LIBRARY wininet.dll\nEXPORTS\n InternetQueryOptionW@16\n InternetOpenW@20\n InternetCloseHandle@4\n InternetConnectA@32\n HttpOpenRequestA@32\n HttpAddRequestHeadersA@16\n HttpSendRequestW@20\n InternetReadFile@16\n HttpQueryInfoA@20\n InternetCrackUrlA@16\n InternetCrackUrlW@16\n' > "$work/wininet.def"
+llvm-dlltool -m i386 -k -d "$work/wininet.def" -l "$work/wininet.lib"
+printf 'LIBRARY urlmon.dll\nEXPORTS\n CoInternetCreateSecurityManager@12\n' > "$work/urlmon.def"
+llvm-dlltool -m i386 -k -d "$work/urlmon.def" -l "$work/urlmon.lib"
 cat > "$work/http.def" <<'DEF'
 LIBRARY WinHTTP.dll
 EXPORTS
@@ -220,6 +224,10 @@ llvm-dlltool -m i386 -k -d "$work/http.def" -l "$work/http.lib"
 cat > "$work/ucrtbase.def" <<'DEF'
 LIBRARY ucrtbase.dll
 EXPORTS
+ _time64
+ _beginthreadex
+ _endthreadex
+ _errno
  _configure_narrow_argv
  _configure_wide_argv
  __p___argc
@@ -241,7 +249,7 @@ clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-prot
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/iphelper.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll

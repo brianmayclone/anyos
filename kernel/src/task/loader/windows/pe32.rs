@@ -148,6 +148,8 @@ fn link(
                 | "secur32.dll"
                 | "winhttp.dll"
                 | "iphlpapi.dll"
+                | "urlmon.dll"
+                | "wininet.dll"
                 | "normaliz.dll"
                 | "ws2_32.dll"
                 | "user32.dll"
