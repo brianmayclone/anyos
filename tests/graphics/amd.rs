@@ -1,4 +1,4 @@
-//! Exercise the AMD and NVIDIA probes without any I/O ports, PCI configuration
+//! Exercise the AMD, Intel and NVIDIA probes without any I/O ports, PCI configuration
 //! writes or GPU registers. The only input is the firmware framebuffer.
 extern crate alloc;
 use std::cell::{Cell, RefCell};
@@ -419,3 +419,35 @@ fn native_queue_enforces_device_owner_limits_and_lifetime() {
 
 #[path = "amd_aql.rs"]
 mod aql;
+
+#[path = "../../kernel/src/drivers/gpu/intel_fb.rs"]
+#[allow(dead_code)]
+mod intel;
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn intel_preserves_the_panel_owner_and_padded_high_aperture() {
+    const INTEL: PciDevice = PciDevice {
+        vendor_id: 0x8086,
+        ..CARD
+    };
+    static GOP: FramebufferInfo = FramebufferInfo {
+        gop_owner: Some((7, 3, 1)),
+        ..SCREEN
+    };
+    MULTI_GPU.set(true);
+    BOOT_FB.set(Some(&SCREEN));
+    assert!(!intel::init_and_register(&INTEL));
+    BOOT_FB.set(Some(&GOP));
+    assert!(!intel::init_and_register(&CARD));
+    assert!(!intel::init_and_register(&PciDevice { bus: 12, ..INTEL }));
+    assert!(intel::init_and_register(&INTEL));
+    ACTIVE.with_borrow_mut(|g| {
+        let d = g.as_mut().unwrap();
+        assert_eq!(d.driver_type_name(), "intel");
+        assert!(d.live_scanout());
+        assert_eq!(d.framebuffer_kernel_addr(), SCREEN.addr);
+        assert_eq!(d.get_mode(), (1919, 1081, 7680, 0));
+        assert_eq!(d.set_mode(1024, 768, 32), None);
+    });
+}

@@ -1,10 +1,13 @@
-//! Polled xHCI root-port driver for control and bulk transfers.
+//! Polled xHCI root-port driver for control, bulk and interrupt IN transfers.
 //!
-//! The single controller serializes one command or transfer at a time.
+//! The single controller serializes commands and synchronous transfers.
 //! Each slot and endpoint keeps its own DMA context and producer cycle across
 //! requests. Slot IDs are assigned by hardware, USB addresses by the USB core.
 //! Class probes and removals run outside the controller lock. No streams,
-//! downstream hub routing, interrupt endpoints or isochronous transfers.
+//! downstream hub routing or isochronous transfers.
+
+mod poll;
+use poll::Receive;
 
 use super::*;
 use crate::arch::x86::pit::{delay_ms, get_ticks};
@@ -203,6 +206,8 @@ struct Ring {
     page: Page,
     enqueue: usize,
     cycle: u32,
+    rx_page: Option<Page>,
+    receive: Receive,
 }
 
 impl Ring {
@@ -211,6 +216,8 @@ impl Ring {
             page: Page::new()?,
             enqueue: 0,
             cycle: 1,
+            rx_page: None,
+            receive: Receive::Idle,
         })
     }
 
@@ -356,6 +363,24 @@ impl XhciController {
             RT_ERDP0,
             (self.event.0 + self.evt_dequeue as u64 * 16) | 8,
         );
+        // This is the single event consumer, including during synchronous
+        // bulk/control waits and port polling. Match all three identifiers.
+        if (event.ctrl >> 10) & 63 == TRB_TRANSFER_EVENT {
+            let id = (event.ctrl >> 24) as u8;
+            let dci = ((event.ctrl >> 16) & 31) as usize;
+            if let Some(ep) = self
+                .slots
+                .iter_mut()
+                .find(|s| s.id == id)
+                .and_then(|slot| slot.endpoints[dci].as_mut())
+            {
+                ep.receive.complete(
+                    event.param,
+                    (event.status & 0x00ff_ffff) as usize,
+                    matches!((event.status >> 24) as u8, CC_SUCCESS | CC_SHORT_PACKET),
+                );
+            }
+        }
         Some(event)
     }
 
@@ -430,6 +455,9 @@ impl XhciController {
         let ring = slot.endpoints[dci]
             .as_mut()
             .ok_or("xHCI: endpoint not configured")?;
+        if ring.rx_page.is_some() {
+            return Err("xHCI: endpoint in use by polling driver");
+        }
         let base = ring.page.0;
         let first = ring.enqueue;
         ring.submit(td);
@@ -558,7 +586,7 @@ impl XhciController {
             .put32(p + 16, if dci == 1 { 8 } else { mps as u32 });
     }
 
-    fn configure_bulk(
+    fn configure_endpoints(
         &mut self,
         idx: usize,
         psi: u32,
@@ -568,10 +596,11 @@ impl XhciController {
         let mut flags = 0u32;
         let mut highest = 1;
         for ep in interfaces.iter().flat_map(|i| &i.endpoints) {
-            if ep.attributes & 3 != 2 {
+            let interrupt = ep.attributes & 3 == 3 && ep.address & 0x80 != 0;
+            if ep.attributes & 3 != 2 && !interrupt {
                 continue;
             }
-            let dci = bulk_dci(ep.address)?;
+            let dci = endpoint_dci(ep.address)?;
             let mps = ep.max_packet_size & 0x7ff;
             if mps == 0 || mps > 1024 {
                 return Err("xHCI: invalid bulk packet size");
@@ -579,8 +608,28 @@ impl XhciController {
             if flags & (1 << dci) != 0 {
                 continue;
             }
-            self.slots[idx].endpoints[dci] = Some(Ring::new()?);
-            self.endpoint_input(idx, dci, if dci & 1 == 1 { 6 } else { 2 }, mps);
+            if interrupt {
+                let Some(interval) = poll::interval(psi >= PSI_HIGH, ep.interval) else {
+                    continue;
+                };
+                // One transaction per service interval for low-bandwidth
+                // input. Composite devices may have unrelated high-bandwidth
+                // endpoints. Do not configure those with incorrect parameters.
+                if ep.max_packet_size & !0x7ff != 0
+                    || (psi == PSI_LOW && mps > 8)
+                    || (psi == PSI_FULL && mps > 64)
+                {
+                    continue;
+                }
+                self.slots[idx].endpoints[dci] = Some(Ring::new()?);
+                self.endpoint_input(idx, dci, 7, mps);
+                let offset = (dci + 1) * self.ctx_size;
+                self.input.put32(offset, interval << 16);
+                self.input.put32(offset + 16, (mps as u32) * 0x10001);
+            } else {
+                self.slots[idx].endpoints[dci] = Some(Ring::new()?);
+                self.endpoint_input(idx, dci, if dci & 1 == 1 { 6 } else { 2 }, mps);
+            }
             flags |= 1 << dci;
             highest = highest.max(dci);
         }
@@ -651,7 +700,7 @@ impl XhciController {
         let value = head[5] as u16;
         let config_raw = self.descriptor(idx, DESC_CONFIG, total)?.to_vec();
         let interfaces = parse_config(&config_raw);
-        self.configure_bulk(idx, psi, &interfaces)?;
+        self.configure_endpoints(idx, psi, &interfaces)?;
         self.control(
             idx,
             &SetupPacket {
@@ -701,11 +750,65 @@ impl XhciController {
     }
 }
 
-fn bulk_dci(address: u8) -> ResultHC<usize> {
+fn endpoint_dci(address: u8) -> ResultHC<usize> {
     if address & 15 == 0 || address & 0x70 != 0 {
         return Err("xHCI: invalid endpoint address");
     }
     Ok(((address & 15) * 2 + (address >> 7)) as usize)
+}
+
+/// Arm one IN TD, then return immediately on each poll until its completion.
+/// No DMA ever targets a caller's stack. Disable Slot retires the endpoint's
+/// private page and ring together, even across disconnect during a NAK.
+pub(super) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> {
+    let dci = endpoint_dci(endpoint)?;
+    if dci & 1 == 0 || buf.is_empty() || buf.len() > 4096 {
+        return Err("xHCI: invalid input request");
+    }
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
+    if ctrl.halted {
+        return Err("xHCI: halted");
+    }
+    for _ in 0..RING_SIZE {
+        if ctrl.next_event().is_none() {
+            break;
+        }
+    }
+    let idx = ctrl.slot(dev)?;
+    let id = ctrl.slots[idx].id;
+    let ring = ctrl.slots[idx].endpoints[dci]
+        .as_mut()
+        .ok_or("xHCI: no endpoint")?;
+    if ring.rx_page.is_none() {
+        ring.rx_page = Some(Page::new()?);
+    }
+    let page = ring.rx_page.as_ref().unwrap();
+    let n = match ring.receive {
+        Receive::Idle => 0,
+        Receive::Waiting { .. } => return Ok(0),
+        Receive::Failed => return Err("xHCI: input transfer failed"),
+        Receive::Ready(n) => {
+            if n > buf.len() {
+                return Err("xHCI: short input buffer");
+            }
+            unsafe {
+                core::ptr::copy_nonoverlapping(page.ptr(), buf.as_mut_ptr(), n);
+            }
+            n
+        }
+    };
+    let at = ring.submit(&[Trb {
+        param: page.0,
+        status: buf.len() as u32,
+        ctrl: TRB_NORMAL << 10 | TRB_ISP | TRB_IOC,
+    }]);
+    ring.receive = Receive::Waiting {
+        trb: at,
+        bytes: buf.len(),
+    };
+    ctrl.doorbell(id, dci as u32);
+    Ok(n)
 }
 
 /// xHCI tracks data toggles in its endpoint contexts. A bulk request
@@ -719,7 +822,7 @@ pub fn bulk_transfer(
     data_phys: u64,
     len: usize,
 ) -> ResultHC<usize> {
-    let dci = bulk_dci(endpoint)?;
+    let dci = endpoint_dci(endpoint)?;
     if len == 0 {
         return Ok(0);
     }

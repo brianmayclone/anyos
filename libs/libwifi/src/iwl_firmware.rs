@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MIT
+//! Structural preflight of the Intel dual-CPU TLV files distributed with anyOS.
+//! This is neither an authenticity check nor a PCI/revision match. A radio
+//! backend must verify those before programming any addresses from a file.
+
+pub const FILES: [(&str, u32); 4] = [
+    ("iwlwifi-9260-th-b0-jf-b0-46.ucode", 46),
+    ("iwlwifi-cc-a0-77.ucode", 77),
+    ("iwlwifi-so-a0-gf-a0-77.ucode", 77),
+    ("iwlwifi-ty-a0-gf-a0-77.ucode", 77),
+];
+
+#[derive(Debug, PartialEq)]
+pub struct Image {
+    pub api: u32,
+    pub cpu_sections: [usize; 2],
+    pub paging_sections: usize,
+}
+
+fn word(buf: &[u8]) -> u32 {
+    u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]])
+}
+
+/// Check the fixed header and each padded record, including unknown TLVs.
+/// The section offset values 0xffffcccc and 0xaaaabbbb separate the two
+/// CPUs and runtime paging data from each other.
+pub fn inspect(buf: &[u8], api: u32) -> Result<Image, &'static str> {
+    let (header, mut records) = buf.split_at_checked(88).ok_or("short header")?;
+    if &header[..8] != b"\0\0\0\0IWL\n" {
+        return Err("wrong TLV magic");
+    }
+    if word(&header[72..]) != api {
+        return Err("unexpected API");
+    }
+    let mut image = Image {
+        api,
+        cpu_sections: [0; 2],
+        paging_sections: 0,
+    };
+    let mut cpus = false;
+    let mut version = false;
+    let mut part = 0;
+    while !records.is_empty() {
+        let (prefix, rest) = records.split_at_checked(8).ok_or("short TLV header")?;
+        let n = word(&prefix[4..]) as usize;
+        let padded = n.checked_add(3).ok_or("size overflow")? & !3;
+        let (payload, tail) = rest.split_at_checked(padded).ok_or("short TLV payload")?;
+        records = tail;
+        match word(prefix) {
+            36 => {
+                if version || n != 12 || word(payload) != api {
+                    return Err("bad firmware version");
+                }
+                version = true;
+            }
+            27 => {
+                if cpus || n != 4 || word(payload) != 2 {
+                    return Err("expected two CPUs");
+                }
+                cpus = true;
+            }
+            19 => {
+                if n <= 4 {
+                    return Err("empty runtime section");
+                }
+                match word(payload) {
+                    0xffffcccc if n == 8 && part == 0 => part = 1,
+                    0xaaaabbbb if n == 8 && part == 1 => part = 2,
+                    // Some API 46 files terminate the paging table this way.
+                    0xffffcccc if n == 8 && part == 2 => part = 3,
+                    0xffffcccc | 0xaaaabbbb => return Err("bad section separator"),
+                    offset => {
+                        offset
+                            .checked_add((n - 4) as u32)
+                            .ok_or("address overflow")?;
+                        match part {
+                            0 | 1 => image.cpu_sections[part] += 1,
+                            2 => image.paging_sections += 1,
+                            _ => return Err("data past end of paging table"),
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !cpus || !version || image.cpu_sections.contains(&0) {
+        return Err("missing CPU image or metadata");
+    }
+    Ok(image)
+}

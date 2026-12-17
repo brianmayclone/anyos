@@ -245,6 +245,7 @@ for workloads and limitations.
 | Windows | [WXE](docs/wxe/README.md) runs selected PE32+ programs. [Desktop tests](tests/compat/windows_apps.md) cover Wine builds of Notepad and WordPad and a calculator example. Compatibility with arbitrary Windows applications is limited. |
 | Local inference | [libinfer](libs/libinfer/README.md) runs supported Llama and Qwen2 GGUF models. In the [Qwen2.5-Coder 1.5B guest test](docs/ai-inferenz.md), three warm 24-token answers took 2.10 s on a shared RTX 5090 with CPU assistance and 8.13 s on the CPU alone. Cold starts vary by prompt. |
 | Media | [External codecs](docs/video-codecs.md) provide user-space decoding. See [playback tests](tests/graphics/video.md) for codec and performance limits. |
+| Notebooks | The [notebook hardware guide](docs/notebook-hardware.md) covers firmware display handoff, Ethernet, USB and PS/2 input, and the remaining work on internal touchpads and Wi-Fi. |
 | Drivers | [External PCI drivers](docs/externe-treiber.md) carry their own match rules. The [example module](examples/drivers/pci_identity/README.md) builds on the host and under LXE. Many drivers still live in the kernel. |
 
 ## Developer guides

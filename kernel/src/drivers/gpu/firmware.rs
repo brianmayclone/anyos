@@ -1,4 +1,4 @@
-//! GOP/VBE 32-bit firmware scanout shared by AMD and NVIDIA display functions.
+//! GOP/VBE 32-bit firmware scanout shared by AMD, Intel and NVIDIA display functions.
 //! The CPU aperture can be above 4 GiB, shared memory, or offset from a BAR.
 //! The display engine's device address cannot replace this physical address.
 //! Compute requires a distinct, verified engine for this exact PCI function.

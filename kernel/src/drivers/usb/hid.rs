@@ -1,16 +1,5 @@
-//! USB HID (Human Interface Device) class driver.
-//!
-//! Supports boot protocol keyboards (protocol=1), mice (protocol=2), and
-//! tablets/absolute pointers (protocol=0, e.g. QEMU usb-tablet).
-//!
-//! Data is read via **interrupt IN transfers** on the device's interrupt endpoint,
-//! matching how real USB HID hardware and QEMU deliver input data.
-//! (GET_REPORT control transfers are not used — QEMU does not update them.)
-//!
-//! Boot protocol keyboard report: 8 bytes [modifier, reserved, key1..key6]
-//! Boot protocol mouse report: 3-4 bytes [buttons, dx, dy, (dz)]
-//! Tablet report (QEMU): 6 bytes [buttons, x_lo, x_hi, y_lo, y_hi, scroll]
-
+//! USB HID boot keyboards and mice plus descriptor-based pointers.
+//! Interrupt IN supplies reports. Only transfer sizes may be logged.
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
@@ -22,10 +11,58 @@ use alloc::vec::Vec;
 enum HidType {
     Keyboard, // boot protocol=1, 8-byte reports
     Mouse,    // boot protocol=2, 3-4 byte relative reports
-    Tablet,   // protocol=0 (QEMU usb-tablet), 6-byte absolute reports
+    Pointer,  // report protocol mouse, tablet or touchpad
+}
+
+use crate::drivers::input::pointer::{Pointer, Kind};
+
+fn report_pointer(dev: &UsbDevice, iface: &UsbInterface) -> Option<Pointer> {
+    let mut raw = dev.config_raw.as_slice();
+    let mut selected = false;
+    while !raw.is_empty() {
+        let n = usize::from(raw[0]);
+        if n < 2 {
+            return None;
+        }
+        let d = raw.get(..n)?;
+        if d[1] == 4 {
+            selected = n >= 9 && d[2] == iface.number && d[3] == 0;
+        }
+        if selected && d[1] == 0x21 && n >= 9 && d[5] > 0 && d[6] == 0x22 {
+            let len = u16::from_le_bytes([d[7], d[8]]);
+            if !(1..=4096).contains(&len) {
+                return None;
+            }
+            let setup = SetupPacket {
+                bm_request_type: 0x81,
+                b_request: 6,
+                w_value: 0x2200,
+                w_index: iface.number.into(),
+                w_length: len,
+            };
+            let desc = super::hid_control_transfer(
+                dev.address,
+                dev.controller,
+                dev.speed,
+                dev.max_packet_size,
+                &setup,
+                true,
+                len,
+            )
+            .ok()?;
+            if desc.len() != len as usize {
+                return None;
+            }
+            return Pointer::parse(&desc);
+        }
+        raw = &raw[n..];
+    }
+    None
 }
 
 struct HidDevice {
+    pointer: Option<Pointer>,
+    buttons: u8,
     address: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -54,11 +91,24 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
     };
 
+    if iface.alternate != 0 || !matches!(int_ep.max_packet_size, 1..=1024) {
+        return;
+    }
+    let mut pointer = None;
     // Determine device type
     let hid_type = match (iface.subclass, iface.protocol) {
         (1, 1) => HidType::Keyboard,
         (1, 2) => HidType::Mouse,
-        (_, 0) => HidType::Tablet, // usb-tablet: subclass=0, protocol=0
+        (0, 0) => {
+            let Some(layout) = report_pointer(dev, iface) else {
+                return;
+            };
+            if layout.bytes() > usize::from(int_ep.max_packet_size) {
+                return;
+            }
+            pointer = Some(layout);
+            HidType::Pointer
+        }
         _ => {
             crate::serial_verbose_println!(
                 "  USB HID: unknown sub={} proto={}, skipping",
@@ -72,11 +122,11 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     let type_name = match hid_type {
         HidType::Keyboard => "Keyboard",
         HidType::Mouse => "Mouse",
-        HidType::Tablet => "Tablet",
+        HidType::Pointer => "Pointer",
     };
 
     // Set boot protocol for boot-interface devices (keyboard/mouse)
-    if iface.subclass == 1 {
+    if matches!(hid_type, HidType::Keyboard | HidType::Mouse) {
         let set_protocol = SetupPacket {
             bm_request_type: 0x21,
             b_request: 0x0B, // SET_PROTOCOL
@@ -114,6 +164,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     );
 
     let hid_dev = HidDevice {
+        pointer,
+        buttons: 0,
         address: dev.address,
         controller: dev.controller,
         speed: dev.speed,
@@ -132,6 +184,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         int_ep.address,
         dev.controller,
     );
+}
+
+pub(super) fn disconnect(dev: &UsbDevice) {
+    HID_DEVICES
+        .lock()
+        .retain(|d| d.controller != dev.controller || d.address != dev.address);
 }
 
 /// Per-device debug counters (first N events logged).
@@ -174,7 +232,7 @@ static POLL_DEBUG: Spinlock<[PollDebug; 4]> = Spinlock::new([
 pub fn poll_all() {
     let mut devs = HID_DEVICES.lock();
     for (idx, dev) in devs.iter_mut().enumerate() {
-        let mut buf = [0u8; 16];
+        let mut buf = [0u8; 1024];
         let max = (dev.int_max_packet as usize).min(buf.len());
 
         match super::interrupt_in_transfer(
@@ -186,18 +244,17 @@ pub fn poll_all() {
             &mut dev.data_toggle,
             &mut buf[..max],
         ) {
-            Ok(n) if n >= 3 => {
+            Ok(n) if n > 0 && n <= max => {
                 // Debug: log first successful data for each device
                 if idx < 4 {
                     let mut dbg = POLL_DEBUG.lock();
                     dbg[idx].ok_count += 1;
                     if dbg[idx].ok_count <= 2 {
                         crate::serial_println!(
-                            "[USB-HID] dev {} ({:?}) data: n={} {:02x?}",
+                            "[USB-HID] dev {} ({:?}) data: n={}",
                             dev.address,
                             dev.hid_type,
                             n,
-                            &buf[..n.min(8)]
                         );
                     }
                 }
@@ -208,10 +265,43 @@ pub fn poll_all() {
                         parse_keyboard_report(&report, &mut dev.prev_keys);
                     }
                     HidType::Mouse => {
-                        parse_mouse_report(&buf[..n], n);
+                        if n >= 3 {
+                            let dz = if n >= 4 { -(buf[3] as i8 as i32) } else { 0 };
+                            crate::drivers::input::mouse::inject_relative(
+                                buf[1] as i8 as i32,
+                                buf[2] as i8 as i32,
+                                dz,
+                                buf[0],
+                                &mut dev.buttons,
+                            );
+                        }
                     }
-                    HidType::Tablet if n >= 5 => {
-                        parse_tablet_report(&buf[..n], n);
+                    HidType::Pointer => {
+                        let Some(p) = dev.pointer.as_mut() else {
+                            continue;
+                        };
+                        let screen = crate::drivers::input::vmmouse::get_screen_size_pub();
+                        let Some((x, y, dz, buttons)) = p.decode(&buf[..n], screen) else {
+                            continue;
+                        };
+                        use crate::drivers::input::mouse;
+                        if p.kind == Kind::Tablet {
+                            mouse::inject_absolute(
+                                x,
+                                y,
+                                mouse::MouseButtons {
+                                    left: buttons & 1 != 0,
+                                    right: buttons & 2 != 0,
+                                    middle: buttons & 4 != 0,
+                                },
+                            );
+                            dev.buttons = buttons;
+                            if dz != 0 {
+                                mouse::inject_relative(0, 0, dz, buttons, &mut dev.buttons);
+                            }
+                        } else {
+                            mouse::inject_relative(x, y, dz, buttons, &mut dev.buttons);
+                        }
                     }
                     _ => {}
                 }
@@ -462,163 +552,4 @@ fn parse_keyboard_report(report: &[u8; 8], prev_keys: &mut [u8; 6]) {
     }
 
     prev_keys.copy_from_slice(keys);
-}
-
-/// Track previous USB mouse button state for press/release detection.
-static USB_MOUSE_BUTTONS: crate::sync::spinlock::Spinlock<u8> =
-    crate::sync::spinlock::Spinlock::new(0);
-
-/// Parse a boot mouse report (3-4 bytes) and inject movement/button events
-/// directly into the mouse event buffer, bypassing the PS/2 state machine.
-///
-/// Previous approach of injecting PS/2 bytes via `handle_byte()` broke when the
-/// PS/2 mouse init detected IntelliMouse (4-byte packets): USB reports inject
-/// 3 bytes, the state machine expects 4, causing packet misalignment.
-fn parse_mouse_report(report: &[u8], len: usize) {
-    use crate::drivers::input::mouse::{MouseButtons, MouseEvent, MouseEventType, MOUSE_BUFFER};
-
-    if len < 3 {
-        return;
-    }
-
-    let buttons_raw = report[0];
-    let dx = report[1] as i8 as i32;
-    // USB HID Y is inverted relative to screen coordinates
-    let dy = -(report[2] as i8 as i32);
-    let dz = if len >= 4 {
-        -(report[3] as i8 as i32)
-    } else {
-        0
-    };
-
-    let new_buttons = MouseButtons {
-        left: buttons_raw & 0x01 != 0,
-        right: buttons_raw & 0x02 != 0,
-        middle: buttons_raw & 0x04 != 0,
-    };
-
-    // Detect button state changes
-    let mut prev = USB_MOUSE_BUTTONS.lock();
-    let old = *prev;
-    *prev = buttons_raw & 0x07;
-    drop(prev);
-
-    let buttons_changed = (buttons_raw & 0x07) != old;
-
-    // Skip completely empty reports (no movement, no button change, no scroll)
-    if dx == 0 && dy == 0 && dz == 0 && !buttons_changed {
-        return;
-    }
-
-    // Boot splash: update HW cursor directly (lag-free)
-    crate::drivers::gpu::splash_cursor_move(dx, dy);
-
-    // Determine event type and push directly into the mouse buffer
-    if dz != 0 {
-        let mut buf = MOUSE_BUFFER.lock();
-        if buf.len() < 256 {
-            buf.push_back(MouseEvent {
-                dx,
-                dy,
-                dz,
-                buttons: new_buttons,
-                event_type: MouseEventType::Scroll,
-                output_id: super::super::input::mouse::OUTPUT_AGNOSTIC,
-            });
-        }
-    }
-
-    if buttons_changed {
-        let is_down = (buttons_raw & 0x07) & !(old) != 0;
-        let mut buf = MOUSE_BUFFER.lock();
-        if buf.len() < 256 {
-            buf.push_back(MouseEvent {
-                dx,
-                dy,
-                dz: 0,
-                buttons: new_buttons,
-                event_type: if is_down {
-                    MouseEventType::ButtonDown
-                } else {
-                    MouseEventType::ButtonUp
-                },
-                output_id: super::super::input::mouse::OUTPUT_AGNOSTIC,
-            });
-        }
-    } else if dx != 0 || dy != 0 {
-        let mut buf = MOUSE_BUFFER.lock();
-        if buf.len() < 256 {
-            buf.push_back(MouseEvent {
-                dx,
-                dy,
-                dz: 0,
-                buttons: new_buttons,
-                event_type: MouseEventType::Move,
-                output_id: super::super::input::mouse::OUTPUT_AGNOSTIC,
-            });
-        }
-    }
-
-    crate::syscall::handlers::wake_compositor_if_blocked();
-}
-
-/// Track previous tablet button state.
-static USB_TABLET_BUTTONS: Spinlock<u8> = Spinlock::new(0);
-
-/// Parse a QEMU usb-tablet report (absolute positioning).
-/// Format: [buttons, x_lo, x_hi, y_lo, y_hi, (scroll)]
-/// X/Y range: 0..32767 (0x7FFF), scaled to screen pixels.
-fn parse_tablet_report(report: &[u8], len: usize) {
-    use crate::drivers::input::mouse::{MouseButtons, MouseEvent, MouseEventType, MOUSE_BUFFER};
-
-    if len < 5 {
-        return;
-    }
-
-    let buttons_raw = report[0];
-    let raw_x = u16::from_le_bytes([report[1], report[2]]);
-    let raw_y = u16::from_le_bytes([report[3], report[4]]);
-    let dz = if len >= 6 {
-        -(report[5] as i8 as i32)
-    } else {
-        0
-    };
-
-    let new_buttons = MouseButtons {
-        left: buttons_raw & 0x01 != 0,
-        right: buttons_raw & 0x02 != 0,
-        middle: buttons_raw & 0x04 != 0,
-    };
-
-    // Scale from 0..32767 to screen pixel coordinates
-    let (screen_w, screen_h) = crate::drivers::input::vmmouse::get_screen_size_pub();
-    let x = ((raw_x as u64 * screen_w as u64) / 32767) as i32;
-    let y = ((raw_y as u64 * screen_h as u64) / 32767) as i32;
-
-    // Track button changes
-    let mut prev = USB_TABLET_BUTTONS.lock();
-    let old = *prev;
-    *prev = buttons_raw & 0x07;
-    drop(prev);
-    let buttons_changed = (buttons_raw & 0x07) != old;
-
-    // Scroll events
-    if dz != 0 {
-        let mut buf = MOUSE_BUFFER.lock();
-        if buf.len() < 256 {
-            buf.push_back(MouseEvent {
-                dx: x,
-                dy: y,
-                dz,
-                buttons: new_buttons,
-                event_type: MouseEventType::Scroll,
-                output_id: super::super::input::mouse::OUTPUT_AGNOSTIC,
-            });
-        }
-    }
-
-    // Inject absolute position + button events
-    crate::drivers::input::mouse::inject_absolute(x, y, new_buttons);
-
-    crate::syscall::handlers::wake_compositor_if_blocked();
 }

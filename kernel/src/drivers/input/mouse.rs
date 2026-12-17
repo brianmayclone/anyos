@@ -57,7 +57,7 @@ static MOUSE_STATE: Spinlock<MouseState> = Spinlock::new(MouseState {
         right: false,
         middle: false,
     },
-    has_scroll: false,
+    device_id: 0,
     pending_release: None,
 });
 
@@ -65,7 +65,7 @@ struct MouseState {
     cycle: u8,
     bytes: [u8; 4],
     buttons: MouseButtons,
-    has_scroll: bool,
+    device_id: u8,
     /// Pending release de-bounce. When a packet reports a transition
     /// down -> up for a button, we record the previous (down) state
     /// here and delay applying the release by one packet. If the next
@@ -116,6 +116,9 @@ fn mouse_read() -> u8 {
 
 /// Initialize PS/2 mouse with IntelliMouse scroll wheel support
 pub fn init() {
+    if unsafe { inb(0x64) } == 0xff {
+        return;
+    }
     // Enable auxiliary mouse device
     mouse_wait_input();
     unsafe {
@@ -155,10 +158,10 @@ pub fn init() {
     mouse_write(0xF2);
     mouse_read(); // ACK
     let device_id = mouse_read();
-    let has_scroll = device_id == 0x03;
+    let has_scroll = matches!(device_id, 3 | 4);
 
     if has_scroll {
-        MOUSE_STATE.lock().has_scroll = true;
+        MOUSE_STATE.lock().device_id = device_id;
     }
 
     // Enable data reporting
@@ -197,7 +200,11 @@ pub fn init() {
 /// Called from IRQ12 handler
 pub fn handle_byte(byte: u8) {
     let mut state = MOUSE_STATE.lock();
-    let packet_size: u8 = if state.has_scroll { 4 } else { 3 };
+    let packet_size: u8 = if matches!(state.device_id, 3 | 4) {
+        4
+    } else {
+        3
+    };
 
     match state.cycle {
         0 => {
@@ -225,7 +232,7 @@ pub fn handle_byte(byte: u8) {
             state.bytes[3] = byte;
             state.cycle = 0;
             // Byte 3 is scroll wheel delta (signed)
-            let dz = byte as i8 as i32;
+            let dz = super::pointer::ps2_wheel(state.device_id, byte);
             process_packet(&mut state, dz);
         }
         _ => {
@@ -485,4 +492,72 @@ pub fn irq_handler(_irq: u8) {
     }
     let byte = unsafe { crate::arch::x86::port::inb(0x60) };
     handle_byte(byte);
+}
+
+/// Report-protocol devices keep independent button histories.
+pub(crate) fn inject_relative(dx: i32, dy: i32, dz: i32, buttons_raw: u8, previous: &mut u8) {
+    let new_buttons = MouseButtons {
+        left: buttons_raw & 0x01 != 0,
+        right: buttons_raw & 0x02 != 0,
+        middle: buttons_raw & 0x04 != 0,
+    };
+
+    let old = core::mem::replace(previous, buttons_raw & 7);
+    let buttons_changed = (buttons_raw & 0x07) != old;
+
+    // Skip completely empty reports (no movement, no button change, no scroll)
+    if dx == 0 && dy == 0 && dz == 0 && !buttons_changed {
+        return;
+    }
+
+    // Boot splash: update HW cursor directly (lag-free)
+    crate::drivers::gpu::splash_cursor_move(dx, dy);
+
+    // Determine event type and push directly into the mouse buffer
+    if dz != 0 {
+        let mut buf = MOUSE_BUFFER.lock();
+        if buf.len() < 256 {
+            buf.push_back(MouseEvent {
+                dx: 0,
+                dy: 0,
+                dz,
+                buttons: new_buttons,
+                event_type: MouseEventType::Scroll,
+                output_id: OUTPUT_AGNOSTIC,
+            });
+        }
+    }
+
+    if buttons_changed {
+        let is_down = (buttons_raw & 0x07) & !(old) != 0;
+        let mut buf = MOUSE_BUFFER.lock();
+        if buf.len() < 256 {
+            buf.push_back(MouseEvent {
+                dx,
+                dy,
+                dz: 0,
+                buttons: new_buttons,
+                event_type: if is_down {
+                    MouseEventType::ButtonDown
+                } else {
+                    MouseEventType::ButtonUp
+                },
+                output_id: OUTPUT_AGNOSTIC,
+            });
+        }
+    } else if dx != 0 || dy != 0 {
+        let mut buf = MOUSE_BUFFER.lock();
+        if buf.len() < 256 {
+            buf.push_back(MouseEvent {
+                dx,
+                dy,
+                dz: 0,
+                buttons: new_buttons,
+                event_type: MouseEventType::Move,
+                output_id: OUTPUT_AGNOSTIC,
+            });
+        }
+    }
+
+    crate::syscall::handlers::wake_compositor_if_blocked();
 }

@@ -67,43 +67,15 @@ pub fn i2c_read_block(dev: &I2cDevice, reg: u8, buf: &mut [u8]) -> Option<usize>
 /// Used by I2C-HID to send a register address and read the response.
 /// Returns true on success.
 pub fn write_then_read(addr: u8, tx: &[u8], rx: &mut [u8]) -> bool {
-    // Use the SMBus block read with the first tx byte as the command
-    if tx.is_empty() {
-        return false;
-    }
-    if tx.len() == 1 {
-        // Simple register read
-        if let Some(n) = smbus::read_block(addr, tx[0], rx) {
-            return n > 0;
-        }
-        return false;
-    }
-    // For 2-byte register addresses (I2C-HID), use the first byte as command
-    // and read block data. This is an approximation — full I2C would need
-    // a repeated-start transaction which requires direct controller access.
-    if let Some(n) = smbus::read_block(addr, tx[0], rx) {
-        return n > 0;
-    }
-    false
+    // A block read can carry only a single-byte command. Do not truncate
+    // HID's 16-bit addresses or treat a partial block as a full descriptor.
+    tx.len() == 1 && !rx.is_empty() && smbus::read_block(addr, tx[0], rx) == Some(rx.len())
 }
 
-/// Write raw bytes to an I²C device.
+/// SMBus supports a byte-data write, which is exactly two bytes. Never
+/// split a HID command across separate STOP conditions.
 pub fn write(addr: u8, data: &[u8]) -> bool {
-    if data.is_empty() {
-        return false;
-    }
-    if data.len() == 2 {
-        return smbus::write_byte(addr, data[0], data[1]);
-    }
-    // For longer writes, write byte-by-byte (limited by SMBus)
-    for chunk in data.chunks(2) {
-        if chunk.len() == 2 {
-            if !smbus::write_byte(addr, chunk[0], chunk[1]) {
-                return false;
-            }
-        }
-    }
-    true
+    data.len() == 2 && smbus::write_byte(addr, data[0], data[1])
 }
 
 // ── Device Detection ─────────────────────────────────────────────────────────

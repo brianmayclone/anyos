@@ -16,6 +16,9 @@ fn main() -> u32 {
         return if raw.contains("--help") { 0 } else { 1 };
     }
 
+    if args.positional[0] == "firmware" {
+        return cmd_firmware();
+    }
     if args.positional[0] == "selftest" {
         for case in libwifi::selftest::CASES {
             if let Err(stage) = libwifi::selftest::run(case) {
@@ -52,6 +55,7 @@ fn print_usage() {
     sys::con_write("usage: wifi <command> [args]\n");
     sys::con_write("\n");
     sys::con_write("commands:\n");
+    sys::con_write("  firmware          Inspect installed Intel firmware files offline\n");
     sys::con_write("  selftest          Offline WPA, WPA2, WPA3 and PMF checks\n");
     sys::con_write("  scan              Scan for available networks\n");
     sys::con_write("  status            Show current connection status\n");
@@ -203,4 +207,46 @@ fn cmd_disconnect() -> u32 {
     net::wifi_disconnect();
     sys::con_write("Disconnected.\n");
     0
+}
+
+fn read_firmware(path: &str, api: u32) -> Result<libwifi::iwl_firmware::Image, &'static str> {
+    use anyos_std::fs::{File, Read};
+    let mut file = File::open(path).map_err(|_| "missing or unreadable")?;
+    let len = file.metadata().map_err(|_| "stat failed")?[1] as usize;
+    if !(88..=4 * 1024 * 1024).contains(&len) {
+        return Err("invalid size");
+    }
+    let mut buf = anyos_std::Vec::new();
+    buf.resize(len, 0u8);
+    let mut pos = 0;
+    while pos < len {
+        let n = file.read(&mut buf[pos..]).map_err(|_| "read failed")?;
+        if n == 0 {
+            return Err("short read");
+        }
+        pos += n;
+    }
+    libwifi::iwl_firmware::inspect(&buf, api)
+}
+
+fn cmd_firmware() -> u32 {
+    let mut status = 0;
+    sys::con_write("Intel firmware structure only. Radio and signatures unchecked.\n");
+    for (name, api) in libwifi::iwl_firmware::FILES {
+        match read_firmware(&format!("/System/Drivers/wifi/{}", name), api) {
+            Ok(img) => anyos_std::println!(
+                "{} API {} CPU sections {}/{} paging {}",
+                name,
+                api,
+                img.cpu_sections[0],
+                img.cpu_sections[1],
+                img.paging_sections
+            ),
+            Err(err) => {
+                anyos_std::println!("{}: {}", name, err);
+                status = 1;
+            }
+        }
+    }
+    status
 }

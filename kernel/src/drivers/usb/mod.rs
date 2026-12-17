@@ -60,6 +60,7 @@ pub struct UsbDevice {
 
 #[derive(Debug, Clone)]
 pub struct UsbInterface {
+    pub alternate: u8,
     pub number: u8,
     pub class: u8,
     pub subclass: u8,
@@ -149,6 +150,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
     {
         let dev = devs.remove(pos);
         drop(devs);
+        hid::disconnect(&dev);
         crate::drivers::bluetooth::usb_transport::disconnect(&dev);
         crate::serial_verbose_println!(
             "  USB: removed device {} (port {}, {:04x}:{:04x})",
@@ -262,8 +264,8 @@ pub fn interrupt_in_transfer(
         ControllerType::Uhci => {
             uhci::interrupt_in_transfer(dev_addr, speed, endpoint, max_packet, toggle, buf)
         }
-        // EHCI/xHCI: fall back to no-data for now (not yet implemented)
-        _ => Ok(0),
+        ControllerType::Xhci => xhci::poll_in(dev_addr, endpoint, buf),
+        ControllerType::Ehci => Ok(0),
     }
 }
 
@@ -404,6 +406,7 @@ pub fn parse_config(data: &[u8]) -> Vec<UsbInterface> {
             // Interface descriptor (type 4)
             4 if len >= 9 => {
                 let iface = UsbInterface {
+                    alternate: data[offset + 3],
                     number: data[offset + 2],
                     class: data[offset + 5],
                     subclass: data[offset + 6],

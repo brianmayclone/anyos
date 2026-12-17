@@ -5,6 +5,7 @@
 #[cfg(feature = "station")]
 pub use wpa_core;
 
+pub mod iwl_firmware;
 mod security;
 pub use security::{Beacon, WifiSecurity};
 
