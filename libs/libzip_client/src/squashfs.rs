@@ -1,4 +1,4 @@
-//! Read individual regular files from SquashFS 4.0, using positional reads.
+//! Read regular files and directory entries from SquashFS 4.0 by position.
 //! No path traversal through links, extraction, mounting or code execution.
 //! Format reference: https://docs.kernel.org/filesystems/squashfs.html
 
@@ -41,11 +41,58 @@ struct Image<F> {
 /// Read a relative path into memory, up to limit bytes. The callback must fill
 /// the entire slice from the given position, returning false on a short read.
 pub fn read_file(
-    mut read: impl FnMut(u64, &mut [u8]) -> bool,
+    read: impl FnMut(u64, &mut [u8]) -> bool,
     size: u64,
     path: &str,
     limit: usize,
 ) -> Result<Vec<u8>> {
+    let (mut image, inode) = lookup(read, size, path)?;
+    image.file(inode, limit)
+}
+
+/// Directory records describe the link itself, never its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Directory,
+    File,
+    Link,
+    Special,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: Vec<u8>,
+    pub kind: Kind,
+}
+
+/// List one directory. An empty path denotes the root. Reject an oversized
+/// listing instead of silently returning a truncated set of package files.
+pub fn read_dir(
+    read: impl FnMut(u64, &mut [u8]) -> bool,
+    size: u64,
+    path: &str,
+    limit: usize,
+) -> Result<Vec<Entry>> {
+    let (mut image, inode) = lookup(read, size, path)?;
+    let mut entries = Vec::new();
+    image.visit(inode, |name, kind| {
+        if entries.len() >= limit {
+            return Err("too many SquashFS directory entries");
+        }
+        entries.push(Entry {
+            name: name.to_vec(),
+            kind,
+        });
+        Ok(false)
+    })?;
+    Ok(entries)
+}
+
+fn lookup<F: FnMut(u64, &mut [u8]) -> bool>(
+    mut read: F,
+    size: u64,
+    path: &str,
+) -> Result<(Image<F>, u64)> {
     let mut sb = [0; 96];
     if size < 96 || !read(0, &mut sb) || &sb[..4] != b"hsqs" || dword(&sb, 28)? != 4 {
         return Err("expected SquashFS 4.0");
@@ -76,14 +123,19 @@ pub fn read_file(
         metadata_budget: 1024,
     };
     let mut inode = qword(&sb, 32)?;
+    if path.is_empty() {
+        return Ok((image, inode));
+    }
     for (depth, part) in path.split('/').enumerate() {
         if depth >= 32 || part.len() > 256 || matches!(part, "" | "." | "..") || part.contains('\0')
         {
             return Err("invalid SquashFS path");
         }
-        inode = image.child(inode, part.as_bytes())?;
+        inode = image
+            .visit(inode, |name, _| Ok(name == part.as_bytes()))?
+            .ok_or(MISSING)?;
     }
-    image.file(inode, limit)
+    Ok((image, inode))
 }
 
 impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
@@ -149,7 +201,11 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
         self.metadata(start, (inode & 65535) as usize, length, self.directories)
     }
 
-    fn child(&mut self, parent: u64, name: &[u8]) -> Result<u64> {
+    fn visit(
+        &mut self,
+        parent: u64,
+        mut select: impl FnMut(&[u8], Kind) -> Result<bool>,
+    ) -> Result<Option<u64>> {
         let node = self.inode(parent, 32)?;
         let (start, offset, length) = match word(&node, 0)? {
             1 => (dword(&node, 16)?, word(&node, 26)?, word(&node, 24)? as u32),
@@ -174,18 +230,34 @@ impl<F: FnMut(u64, &mut [u8]) -> bool> Image<F> {
             at += 12;
             for _ in 0..=count {
                 let offset = word(&entries, at)? as u64;
+                let kind = match word(&entries, at + 4)? {
+                    1 | 8 => Kind::Directory,
+                    2 | 9 => Kind::File,
+                    3 | 10 => Kind::Link,
+                    4..=7 | 11..=14 => Kind::Special,
+                    _ => return Err(INVALID),
+                };
                 let n = word(&entries, at + 6)? as usize + 1;
                 at += 8;
                 if n > 256 {
                     return Err(INVALID);
                 }
-                if entries.get(at..at + n).ok_or(INVALID)? == name {
-                    return Ok((block << 16) | offset);
+                let name = entries.get(at..at + n).ok_or(INVALID)?;
+                if offset >= META as u64
+                    || name == b"."
+                    || name == b".."
+                    || name.contains(&b'/')
+                    || name.contains(&0)
+                {
+                    return Err(INVALID);
+                }
+                if select(name, kind)? {
+                    return Ok(Some((block << 16) | offset));
                 }
                 at += n;
             }
         }
-        Err(MISSING)
+        Ok(None)
     }
 
     fn data(&mut self, pos: u64, desc: u32) -> Result<Vec<u8>> {

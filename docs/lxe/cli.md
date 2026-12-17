@@ -24,6 +24,7 @@ lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CU
 lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]
 lxe pkg install <file.deb>
 lxe snap info <file.snap>
+lxe snap ls <file.snap> [directory]
 lxe desktop-install <claude-desktop|chatgpt> [local.deb]
 lxe apt install <package> [package...]
 ```
@@ -34,6 +35,12 @@ Run `lxe snap info /Users/Default/Downloads/example.snap` with an anyOS
 path. It prints the unverified `meta/snap.yaml` in the archive. Check
 the declared architecture, base, confinement, apps and plugs there.
 This works without a Debian installation. No Linux process runs.
+
+Use `lxe snap ls /Users/Default/Downloads/example.snap` to list the
+package root. Append `meta/gui` to inspect its desktop entries and
+icons. A single listing accepts up to 4096 entries. It identifies links
+without following them, escapes non-ASCII and control bytes, and rejects
+absolute paths and dot components.
 
 The read-only [SquashFS](https://docs.kernel.org/filesystems/squashfs.html)
 reader follows directory records to a regular file. It accepts version 4.0

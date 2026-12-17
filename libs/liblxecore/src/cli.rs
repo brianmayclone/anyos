@@ -146,7 +146,7 @@ pub fn run_cli(raw: &str) {
         Some("shell") => shell(&mut config, &argv[1..]),
         Some("pkg") => pkg(&mut config, &argv[1..], verbose),
         Some("snap") => {
-            if let Err(message) = snap_info(&argv[1..]) {
+            if let Err(message) = inspect_snap(&argv[1..]) {
                 log_error!("lxe snap: {}", message);
                 process::exit(1);
             }
@@ -186,15 +186,20 @@ fn usage() {
     println!("  lxe [--verbose] shell [bash-args...]");
     println!("  lxe [--verbose] pkg install <file.deb>");
     println!("  lxe snap info <file.snap>  (read an unverified local manifest)");
+    println!("  lxe snap ls <file.snap> [directory]  (list without following links)");
     println!("  lxe [--verbose] apt install <package> [package...]");
     println!("  lxe [--verbose] ldconfig    (regenerate /etc/ld.so.cache)");
 }
 
 /// Inspect the installed-format metadata without starting a Linux process,
 /// unpacking the archive or treating its contents as a trusted Store assertion.
-fn snap_info(args: &[&str]) -> Result<(), &'static str> {
-    let ["info", path] = args else {
-        return Err("usage: lxe snap info <file.snap>");
+fn inspect_snap(args: &[&str]) -> Result<(), &'static str> {
+    use libzip_client::squashfs::{self, Kind};
+    let (path, directory) = match args {
+        ["info", path] => (path, None),
+        ["ls", path] => (path, Some("")),
+        ["ls", path, directory] => (path, Some(*directory)),
+        _ => return Err("usage: lxe snap info <file.snap> | lxe snap ls <file.snap> [directory]"),
     };
     if !libzip_client::init() {
         return Err("could not load libzip");
@@ -216,7 +221,25 @@ fn snap_info(args: &[&str]) -> Result<(), &'static str> {
         }
         true
     };
-    let data = libzip_client::squashfs::read_file(read, size, "meta/snap.yaml", 256 * 1024)?;
+    if let Some(directory) = directory {
+        let entries = squashfs::read_dir(read, size, directory, 4096)?;
+        println!("Local SquashFS directory (unverified, read only)");
+        for entry in entries {
+            let kind = match entry.kind {
+                Kind::Directory => "dir",
+                Kind::File => "file",
+                Kind::Link => "link",
+                Kind::Special => "special",
+            };
+            // Preserve arbitrary Unix bytes, including terminal escapes,
+            // without treating them as control sequences or new lines.
+            let name: String = entry.name.iter().flat_map(|&b| core::ascii::escape_default(b))
+                .map(char::from).collect();
+            println!("  {}  {}", kind, name);
+        }
+        return Ok(());
+    }
+    let data = squashfs::read_file(read, size, "meta/snap.yaml", 256 * 1024)?;
     let text = core::str::from_utf8(&data).map_err(|_| "manifest is not UTF-8")?;
     if text.trim().is_empty() || text.chars().any(|ch| {
         (ch.is_control() && !matches!(ch, '\n' | '\t')) ||

@@ -1,6 +1,6 @@
 #![cfg(feature = "host")]
 
-use libzip_client::squashfs::read_file;
+use libzip_client::squashfs::{read_dir, read_file, Entry, Kind};
 use std::fs;
 use std::process::Command;
 
@@ -46,6 +46,52 @@ fn fixture() -> Vec<u8> {
     image[190] = 3;
     image[192..].copy_from_slice(b"test");
     image
+}
+
+fn list(image: &[u8], path: &str, limit: usize) -> Result<Vec<Entry>, &'static str> {
+    read_dir(
+        |pos, buf| {
+            let Some(src) = image.get(pos as usize..).and_then(|b| b.get(..buf.len())) else {
+                return false;
+            };
+            buf.copy_from_slice(src);
+            true
+        },
+        image.len() as u64,
+        path,
+        limit,
+    )
+}
+
+#[test]
+fn directory_bounds_and_names() {
+    let image = fixture();
+    assert_eq!(
+        list(&image, "", 1).unwrap(),
+        [Entry {
+            name: b"test".to_vec(),
+            kind: Kind::File
+        }]
+    );
+    assert!(list(&image, "", 0).is_err());
+    for path in ["test", "test/", ".", "..", "/", "/test"] {
+        assert!(list(&image, path, 1).is_err());
+    }
+    for (offset, value) in [
+        (185, 32),
+        (188, 0),
+        (188, 15),
+        (190, 9),
+        (193, 0),
+        (194, b'/'),
+    ] {
+        let mut bad = image.clone();
+        bad[offset] = value;
+        assert!(list(&bad, "", 8).is_err(), "offset {offset}");
+    }
+    let mut raw = image;
+    raw[192..].copy_from_slice(b"\xff\x1b[0");
+    assert_eq!(list(&raw, "", 1).unwrap()[0].name, b"\xff\x1b[0");
 }
 
 #[test]
@@ -142,6 +188,20 @@ fn independent_writer() {
                 String::from_utf8_lossy(&result.stderr)
             );
             let image = fs::read(path).unwrap();
+            let children = list(&image, "", 512).unwrap();
+            assert!(children
+                .iter()
+                .any(|e| e.name == b"meta" && e.kind == Kind::Directory));
+            assert!(children
+                .iter()
+                .any(|e| e.name == b"index-entry-0499" && e.kind == Kind::File));
+            #[cfg(unix)]
+            assert!(children
+                .iter()
+                .any(|e| e.name == b"link" && e.kind == Kind::Link));
+            assert!(list(&image, "link", 1).is_err());
+            assert!(list(&image, "", 499).is_err());
+            assert_eq!(list(&image, "meta", 1).unwrap()[0].name, b"snap.yaml");
             assert_eq!(
                 read(&image, name, content.len()).unwrap(),
                 content.as_bytes()
