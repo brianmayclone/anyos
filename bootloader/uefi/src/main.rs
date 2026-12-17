@@ -19,6 +19,9 @@
 
 extern crate alloc;
 
+#[path = "../../../kernel/src/boot_info/smbios.rs"]
+mod smbios;
+
 use core::{arch::asm, fmt::Write, time::Duration};
 use uefi::boot::{self, AllocateType, MemoryType};
 use uefi::mem::memory_map::{MemoryAttribute, MemoryMap};
@@ -145,7 +148,10 @@ struct BootInfo {
     edid_valid: u8,
     gop_pci: [u8; 3],
     framebuffer_addr64: u64,
+    installed_memory_kib: u64,
 }
+
+const _: () = assert!(core::mem::offset_of!(BootInfo, installed_memory_kib) == 248);
 
 struct KernelImage {
     phys_start: u64,
@@ -371,6 +377,7 @@ fn main() -> Status {
     }
 
     // -- Step 3: Fill BootInfo (before ExitBootServices) ----------------------
+    let installed_memory_kib = find_installed_memory();
     let boot_info = unsafe { &mut *(BOOT_INFO_ADDR as *mut BootInfo) };
     boot_info.magic = BOOT_INFO_MAGIC;
     boot_info.memory_map_addr = MEMORY_MAP_ADDR as u32;
@@ -382,7 +389,8 @@ fn main() -> Status {
     boot_info.framebuffer_bpp = fb_bpp;
     boot_info.boot_drive = 0;
     boot_info.boot_mode = 1; // UEFI
-    boot_info._padding = 0;
+    boot_info._padding = smbios::MEMORY_TAG;
+    boot_info.installed_memory_kib = installed_memory_kib.unwrap_or(0);
     boot_info.kernel_phys_start = kernel.phys_start as u32;
     boot_info.kernel_phys_end = kernel.phys_start as u32 + kernel.size as u32;
     boot_info.rsdp_addr = rsdp_addr;
@@ -1261,6 +1269,45 @@ const ACPI_GUID: uefi::Guid = uefi::Guid::parse_or_panic("eb9d2d30-2d88-11d3-9a1
 
 /// ACPI 2.0+ RSDP GUID: 8868e871-e4f1-11d3-bc22-0080c73c8881
 const ACPI2_GUID: uefi::Guid = uefi::Guid::parse_or_panic("8868e871-e4f1-11d3-bc22-0080c73c8881");
+
+/// Parse while the firmware still owns the tables. No pointer to boot
+/// services memory survives ExitBootServices.
+fn find_installed_memory() -> Option<u64> {
+    use uefi::table::cfg::ConfigTableEntry as Table;
+
+    let map = boot::memory_map(MemoryType::LOADER_DATA).ok()?;
+    let read = |address: u64, length: usize| {
+        let end = address.checked_add(length as u64)?;
+        if address < 4096 || end > 1 << 47 {
+            return None;
+        }
+        let readable = map.entries().any(|d| {
+            matches!(d.ty, MemoryType::BOOT_SERVICES_DATA | MemoryType::RUNTIME_SERVICES_DATA
+                | MemoryType::ACPI_RECLAIM | MemoryType::ACPI_NON_VOLATILE)
+                && !d.att.contains(MemoryAttribute::READ_PROTECT)
+                && d.phys_start <= address
+                && d.page_count.checked_mul(4096).and_then(|n| d.phys_start.checked_add(n))
+                    .is_some_and(|limit| end <= limit)
+        });
+        if !readable {
+            return None;
+        }
+        // SAFETY: the entire span is inside one firmware data descriptor
+        // in the x64 UEFI identity map. Reject MMIO, gaps and loader pages.
+        Some(unsafe { core::slice::from_raw_parts(address as *const u8, length) })
+    };
+    system::with_config_table(|tables| {
+        for (guid, len) in [(Table::SMBIOS3_GUID, smbios::HEADER_V3), (Table::SMBIOS_GUID, smbios::HEADER_V2)] {
+            if let Some(entry) = tables.iter().find(|t| t.guid == guid) {
+                if let Some(kib) = read(entry.address as u64, len)
+                    .and_then(|h| smbios::installed_kib(h, &read)) {
+                    return Some(kib);
+                }
+            }
+        }
+        None
+    })
+}
 
 /// Find the ACPI RSDP from UEFI configuration tables.
 /// Returns the physical address of the RSDP, or 0 if not found.

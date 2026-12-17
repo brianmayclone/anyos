@@ -37,6 +37,12 @@ pub(super) fn read_boot_info(boot_info_addr: u64) -> &'static BootInfo {
         kernel_phys_end
     );
 
+    unsafe {
+        boot_info::capture_installed_memory(boot_info_addr);
+    }
+    if let Some(kib) = boot_info::installed_memory_kib() {
+        serial_println!("SMBIOS: installed system memory {} KiB", kib);
+    }
     parse_boot_params(boot_info);
     store_bootloader_edid(boot_info);
     boot_info

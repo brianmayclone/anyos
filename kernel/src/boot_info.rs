@@ -4,6 +4,64 @@
 //! physical address range populated by the bootloader before entering
 //! protected mode.
 
+#[cfg(target_arch = "x86_64")]
+#[path = "boot_info/smbios.rs"]
+mod smbios;
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[path = "boot_info/tests.rs"]
+mod tests;
+
+use core::sync::atomic::{AtomicU64, Ordering};
+static INSTALLED_KIB: AtomicU64 = AtomicU64::new(0);
+
+/// Firmware-reported capacity of installed system memory, independent of
+/// reserved pages, the allocator's current limit and free memory.
+pub fn installed_memory_kib() -> Option<u64> {
+    let value = INSTALLED_KIB.load(Ordering::Relaxed);
+    (value != 0).then_some(value)
+}
+
+/// # Safety
+/// Called on the bootstrap CPU with the loader's mapped handoff block.
+/// Only tagged UEFI loaders append the eight-byte capacity to the 248-byte
+/// legacy prefix. Older loaders leave byte 31 clear. The BIOS path runs
+/// while the low identity map still covers stage 2's E820 page and BIOS ROM.
+#[cfg(target_arch = "x86_64")]
+pub(crate) unsafe fn capture_installed_memory(address: u64) {
+    let info = &*(address as *const BootInfo);
+    let value = match (info.validate(), info.boot_mode, info._padding) {
+        (true, 1, smbios::MEMORY_TAG) => {
+            let kib = ((address as *const BootInfo).add(1) as *const u64).read_unaligned();
+            (kib <= smbios::MAX_CAPACITY_KIB).then_some(kib)
+        }
+        (true, 0, 0) => {
+            // Stage 2 owns the E820 page at 0x1000. Require an explicit
+            // firmware reservation before entering the legacy scan window.
+            let count = info.memory_map_count as usize;
+            if info.memory_map_addr == 0x1000
+                && (1..=4096 / core::mem::size_of::<E820Entry>()).contains(&count)
+                && info.memory_map().iter().any(|e| {
+                    e.entry_type == E820_TYPE_RESERVED
+                        && e.base_addr <= smbios::ROM_START
+                        && e.base_addr
+                            .checked_add(e.length)
+                            .is_some_and(|end| end >= 0x100000)
+                })
+            {
+                smbios::legacy_rom(core::slice::from_raw_parts(
+                    smbios::ROM_START as *const u8,
+                    0x10000,
+                ))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    INSTALLED_KIB.store(value.unwrap_or(0), Ordering::Relaxed);
+}
+
 /// Information block passed from the stage 2 bootloader at a known physical address.
 ///
 /// All fields are populated before the jump to `kernel_main`. The struct
