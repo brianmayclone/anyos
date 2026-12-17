@@ -20,7 +20,8 @@ make_imports ole32 CLSIDFromString@8 CLSIDFromProgID@8 CoInitializeEx@8 CoGetApa
 make_imports advapi32 RegOpenKeyExW@20 RegCreateKeyExW@36 RegSetValueExW@24 \
     RegDeleteValueW@8 RegCloseKey@4 RegQueryInfoKeyW@48 RegEnumValueW@32 RegEnumKeyExW@32
 make_imports version GetFileVersionInfoSizeA@8 GetFileVersionInfoSizeW@8 GetFileVersionInfoA@16 \
-    GetFileVersionInfoW@16 VerQueryValueA@16 VerQueryValueW@16
+    GetFileVersionInfoW@16 VerQueryValueA@16 VerQueryValueW@16 GetFileVersionInfoSizeExW@12 \
+    GetFileVersionInfoSizeExA@12 GetFileVersionInfoExW@20 GetFileVersionInfoExA@20
 make_imports crypt32 CryptQueryObject@44 CertCloseStore@8 CryptMsgClose@4 CryptMsgGetParam@20 \
     CryptMsgOpenToDecode@24 CryptMsgUpdate@16 CertNameToStrW@20
 clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \

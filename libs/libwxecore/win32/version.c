@@ -284,6 +284,23 @@ int WIN(GetFileVersionInfoA, 16) GetFileVersionInfoA(const char *path, u32 ignor
     return tmp ? finish(tmp, GetFileVersionInfoW(tmp, ignored, cap, out)) : 0;
 }
 
+// WXE reads embedded versions. With no MUI satellite, localized and
+// neutral queries both use the image resource. Prefetch is advisory.
+u32 WIN(GetFileVersionInfoSizeExW, 12) GetFileVersionInfoSizeExW(u32 flags, const u16 *path, u32 *handle) {
+    return flags & ~7u ? fail(INVALID) : GetFileVersionInfoSizeW(path, handle);
+}
+u32 WIN(GetFileVersionInfoSizeExA, 12) GetFileVersionInfoSizeExA(u32 flags, const char *path, u32 *handle) {
+    return flags & ~7u ? fail(INVALID) : GetFileVersionInfoSizeA(path, handle);
+}
+int WIN(GetFileVersionInfoExW, 20)
+    GetFileVersionInfoExW(u32 flags, const u16 *path, u32 handle, u32 cap, void *out) {
+    return flags & ~7u ? fail(INVALID) : GetFileVersionInfoW(path, handle, cap, out);
+}
+int WIN(GetFileVersionInfoExA, 20)
+    GetFileVersionInfoExA(u32 flags, const char *path, u32 handle, u32 cap, void *out) {
+    return flags & ~7u ? fail(INVALID) : GetFileVersionInfoA(path, handle, cap, out);
+}
+
 static int query(const u8 *data, const u16 *path, void **out, u32 *n, int ansi) {
     if (out)
         *out = NULL;

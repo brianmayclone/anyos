@@ -106,6 +106,10 @@ static int check_signed(const W *path) {
 
 API U GetFileVersionInfoSizeW(const W *, U *);
 API U GetFileVersionInfoSizeA(const char *, U *);
+API U GetFileVersionInfoSizeExW(U, const W *, U *);
+API U GetFileVersionInfoSizeExA(U, const char *, U *);
+API int GetFileVersionInfoExW(U, const W *, U, U, void *);
+API int GetFileVersionInfoExA(U, const char *, U, U, void *);
 API int GetFileVersionInfoW(const W *, U, U, void *);
 API int GetFileVersionInfoA(const char *, U, U, void *);
 API int VerQueryValueW(const void *, const W *, void **, U *);
@@ -114,7 +118,9 @@ API int VerQueryValueA(const void *, const char *, void **, U *);
 static int check_version(const W *path, const char *ansi, unsigned build, unsigned revision,
                          const char *expected) {
     U handle = 123, size = GetFileVersionInfoSizeA(ansi, &handle);
-    if (!size || handle || size != GetFileVersionInfoSizeW(path, NULL))
+    if (!size || handle || size != GetFileVersionInfoSizeW(path, NULL) ||
+        size != GetFileVersionInfoSizeExW(2, path, NULL) || size != GetFileVersionInfoSizeExA(1, ansi, NULL) ||
+        GetFileVersionInfoSizeExA(8, ansi, NULL) || GetLastError() != 87)
         return 151;
     U heap = GetProcessHeap();
     Byte *data = HeapAlloc(heap, 0, size + 1);
@@ -123,7 +129,8 @@ static int check_version(const W *path, const char *ansi, unsigned build, unsign
     data[size] = 77;
     data[size - 1] = 99;
     if (GetFileVersionInfoA(ansi, 0, size - 1, data) || GetLastError() != 122 ||
-        data[size - 1] != 99 || !GetFileVersionInfoW(path, 0, size, data))
+        data[size - 1] != 99 || !GetFileVersionInfoW(path, 0, size, data) ||
+        !GetFileVersionInfoExA(1, ansi, 0, size, data) || !GetFileVersionInfoExW(2, path, 0, size, data))
         return 153;
     U n = 0;
     void *out = NULL;
