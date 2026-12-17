@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+// Shared PE32/PE32+ ABI for process-local dispatcher objects.
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uintptr_t DispatchHandle;
+#ifdef _M_IX86
+#include "runtime.h"
+#define DISPATCH_PORT  ((DispatchHandle)0x53000000)
+#define DISPATCH_TIMER ((DispatchHandle)0x54000000)
+#define DISPATCH_IMPORT
+#define dispatch_close CloseHandle
+#define dispatch_wait WaitForSingleObject
+#else
+typedef uint32_t u32;
+typedef uint16_t u16;
+#define WIN(name, bytes) __declspec(dllexport)
+#define DISPATCH_IMPORT __declspec(dllimport)
+// Keep the low 24 bits for slot and generation on both architectures.
+// Win64 kernel objects, file searches and CRT handles have their own tags.
+#define DISPATCH_PORT  ((DispatchHandle)0x5300000000)
+#define DISPATCH_TIMER ((DispatchHandle)0x5400000000)
+#define dispatch_close WxeCloseHandle
+#define dispatch_wait WxeWaitForSingleObject
+DISPATCH_IMPORT void SetLastError(u32);
+DISPATCH_IMPORT void Sleep(u32);
+u32 GetTickCount(void);
+#endif
+#define DISPATCH_ID_MASK ((DispatchHandle)0xffffff)
+DISPATCH_IMPORT u32 __stdcall dispatch_wait(DispatchHandle, u32);
+DISPATCH_IMPORT int __stdcall dispatch_close(DispatchHandle);
+int close_port(DispatchHandle);
+int close_timer(DispatchHandle);
+u32 wait_timer(DispatchHandle, u32);

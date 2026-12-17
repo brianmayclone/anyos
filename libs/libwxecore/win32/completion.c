@@ -2,26 +2,36 @@
 // Process-local Win32 completion ports for application-posted packets.
 // WXE only exposes synchronous files here. A file association therefore
 // fails explicitly until overlapped transfers can report their completion.
-#include "runtime.h"
+#include "dispatcher.h"
 
+#ifdef _M_IX86
 void *malloc(size_t);
 void free(void *);
-u32 __stdcall CreateEventW(const u32 *, int, int, const u16 *);
-int __stdcall SetEvent(u32);
-int __stdcall ResetEvent(u32);
-u32 __stdcall WaitForSingleObject(u32, u32);
-int __stdcall CloseHandle(u32);
+#define packet_alloc malloc
+#define packet_free free
+#else
+DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
+DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
+static void *packet_alloc(size_t bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
+static void packet_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
+#endif
+DISPATCH_IMPORT DispatchHandle __stdcall CreateEventW(const u32 *, int, int, const u16 *);
+DISPATCH_IMPORT int __stdcall SetEvent(DispatchHandle);
+DISPATCH_IMPORT int __stdcall ResetEvent(DispatchHandle);
 
 typedef struct Packet {
-    u32 bytes, key, overlapped;
+    u32 bytes;
+    uintptr_t key, overlapped;
     struct Packet *next;
 } Packet;
 typedef struct {
-    u32 handle, ready, waiters;
+    DispatchHandle handle, ready;
+    u32 waiters;
     Packet *head, *tail;
 } Port;
 
-enum { BASE = 0x53000000, COUNT = 64 };
+enum { COUNT = 64 };
 static Port ports[COUNT];
 static u32 generation, lock;
 static void enter(void) {
@@ -34,19 +44,20 @@ static int fail(u32 e) {
     return 0;
 }
 
-u32 WIN(CreateIoCompletionPort, 16) CreateIoCompletionPort(u32 file, u32 existing, u32 key, u32 concurrency) {
+DispatchHandle WIN(CreateIoCompletionPort, 16)
+    CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t key, u32 concurrency) {
     (void)key;
     (void)concurrency; // This implementation does not throttle worker threads.
-    if (file != UINT32_MAX)
+    if (file != UINTPTR_MAX)
         return fail(50);
     if (existing)
         return fail(87);
-    u32 ready = CreateEventW(NULL, 1, 0, NULL);
+    DispatchHandle ready = CreateEventW(NULL, 1, 0, NULL);
     if (!ready)
         return 0;
     enter();
     for (unsigned i = 0; i < COUNT; i++) {
-        u32 handle = BASE + (generation++ & 0xffffff);
+        DispatchHandle handle = DISPATCH_PORT | (generation++ & DISPATCH_ID_MASK);
         Port *p = &ports[handle % COUNT];
         if (p->ready)
             continue;
@@ -55,12 +66,12 @@ u32 WIN(CreateIoCompletionPort, 16) CreateIoCompletionPort(u32 file, u32 existin
         return handle;
     }
     leave();
-    CloseHandle(ready);
+    dispatch_close(ready);
     return fail(4);
 }
 int WIN(PostQueuedCompletionStatus, 16)
-    PostQueuedCompletionStatus(u32 h, u32 bytes, u32 key, u32 overlapped) {
-    Packet *packet = malloc(sizeof *packet);
+    PostQueuedCompletionStatus(DispatchHandle h, u32 bytes, uintptr_t key, uintptr_t overlapped) {
+    Packet *packet = packet_alloc(sizeof *packet);
     if (!packet)
         return fail(8);
     *packet = (Packet){bytes, key, overlapped, NULL};
@@ -68,13 +79,13 @@ int WIN(PostQueuedCompletionStatus, 16)
     enter();
     if (!h || p->handle != h) {
         leave();
-        free(packet);
+        packet_free(packet);
         return fail(6);
     }
     if (!p->head) {
         if (!SetEvent(p->ready)) {
             leave();
-            free(packet);
+            packet_free(packet);
             return 0;
         }
         p->head = packet;
@@ -87,7 +98,7 @@ int WIN(PostQueuedCompletionStatus, 16)
 
 // The event is held until the last waiter has observed closure, even
 // when another thread reuses the same slot immediately afterwards.
-int close_port(u32 h) {
+int close_port(DispatchHandle h) {
     enter();
     Port *p = &ports[h % COUNT];
     if (!h || p->handle != h) {
@@ -100,20 +111,20 @@ int close_port(u32 h) {
     if (p->waiters)
         SetEvent(p->ready);
     else {
-        CloseHandle(p->ready);
+        dispatch_close(p->ready);
         p->ready = 0;
     }
     leave();
     while (packet) {
         Packet *next = packet->next;
-        free(packet);
+        packet_free(packet);
         packet = next;
     }
     return 1;
 }
 
 int WIN(GetQueuedCompletionStatus, 20)
-    GetQueuedCompletionStatus(u32 h, u32 *bytes, u32 *key, u32 *overlapped, u32 ms) {
+    GetQueuedCompletionStatus(DispatchHandle h, u32 *bytes, uintptr_t *key, uintptr_t *overlapped, u32 ms) {
     if (!overlapped || !bytes || !key)
         return fail(87);
     *overlapped = 0;
@@ -131,14 +142,14 @@ int WIN(GetQueuedCompletionStatus, 20)
             return fail(258);
         }
         p->waiters++;
-        u32 event = p->ready;
+        DispatchHandle event = p->ready;
         leave();
-        u32 result = WaitForSingleObject(event, ms == UINT32_MAX ? ms : ms - elapsed);
+        u32 result = dispatch_wait(event, ms == UINT32_MAX ? ms : ms - elapsed);
         enter();
         p->waiters--;
         if (!p->handle) {
             if (!p->waiters) {
-                CloseHandle(event);
+                dispatch_close(event);
                 p->ready = 0;
             }
             leave();
@@ -159,6 +170,6 @@ int WIN(GetQueuedCompletionStatus, 20)
     *bytes = packet->bytes;
     *key = packet->key;
     *overlapped = packet->overlapped;
-    free(packet);
+    packet_free(packet);
     return 1;
 }

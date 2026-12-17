@@ -41,6 +41,7 @@ EXPORTS
  IsWow64Process
  GetVersionExW
  GetTickCount
+ GetTickCount64
  ExpandEnvironmentStringsW
  CompareStringEx
  CompareStringOrdinal
@@ -58,6 +59,20 @@ EXPORTS
  SetEvent
  ResetEvent
  WaitForSingleObject
+ WaitForSingleObjectEx
+ CreateIoCompletionPort
+ PostQueuedCompletionStatus
+ GetQueuedCompletionStatus
+ CreateWaitableTimerA
+ CreateWaitableTimerW
+ SetWaitableTimer
+ SetWaitableTimerEx
+ CancelWaitableTimer
+ InitializeSListHead
+ QueryDepthSList
+ InterlockedPushEntrySList
+ InterlockedPopEntrySList
+ InterlockedFlushSList
  DuplicateHandle
  FlsAlloc
  FlsSetValue

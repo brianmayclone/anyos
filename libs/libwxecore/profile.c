@@ -273,11 +273,12 @@ EXPORT uint32_t SHGetKnownFolderPath(const uint8_t *id, uint32_t flags,
   return 0x80070002u;
 }
 
-// WXE exposes a 1 kHz monotonic performance counter backed by sys_uptime_ms.
-EXPORT unsigned GetTickCount(void) {
+// WXE exposes a 1 kHz monotonic performance counter.
+EXPORT uint64_t GetTickCount64(void) {
   uint64_t ticks = 0;
   QueryPerformanceCounter(&ticks);
-  return (unsigned)ticks;
+  return ticks;
 }
+EXPORT unsigned GetTickCount(void) { return (unsigned)GetTickCount64(); }
 
 #include "keyboard.h"

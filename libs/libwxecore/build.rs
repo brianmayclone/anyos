@@ -67,7 +67,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "GetModuleHandleExA GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateEventW SetEvent ResetEvent WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),
@@ -112,6 +112,10 @@ fn build_graphics() {
     ]);
     for source in [
         "exception",
+        "dispatcher",
+        "completion",
+        "timer",
+        "slist",
         "gdi",
         "profile",
         "strings",
@@ -125,7 +129,10 @@ fn build_graphics() {
         "ws2_32",
         "msi",
     ] {
-        let file = format!("{source}.c");
+        let file = match source {
+            "completion" | "timer" => format!("win32/{source}.c"),
+            _ => format!("{source}.c"),
+        };
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))

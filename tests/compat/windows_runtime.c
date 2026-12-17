@@ -36,6 +36,8 @@ IMPORT const char *__std_type_info_name(void *, void *);
 IMPORT int __std_type_info_compare(const void *, const void *);
 IMPORT void __std_type_info_destroy_list(void *);
 
+#include "windows_dispatch.h"
+
 static int equal(const char *a, const char *b) {
     if (!a || !b) return 0;
     while (*a && *a == *b) { a++; b++; }
@@ -85,6 +87,7 @@ static void test_apartments(void) {
 
 void test_runtime(void) {
     test_apartments();
+    test_dispatch();
     int inventory = test_inventory();
     if (inventory) ExitProcess(inventory);
     uintptr_t layout[2] = {0, 123};

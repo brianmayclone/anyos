@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Waitable timers are local dispatcher objects. No helper thread is
 // necessary: sample the relevant anyOS clock when observing the signal.
-#include "runtime.h"
+#include "dispatcher.h"
 extern uint64_t __stdcall GetTickCount64(void);
-extern void __stdcall GetSystemTimeAsFileTime(int64_t *);
-enum { BASE = 0x54000000, COUNT = 64 };
+DISPATCH_IMPORT void __stdcall GetSystemTimeAsFileTime(int64_t *);
+enum { COUNT = 64 };
 typedef struct {
-    u32 handle;
+    DispatchHandle handle;
     int manual, signaled, armed, absolute;
     uint64_t deadline, interval;
 } Timer;
@@ -22,12 +22,18 @@ static int fail(u32 code) {
     return 0;
 }
 
-static u32 create(const u32 *attrs, int manual, const void *name) {
-    if (name || (attrs && (*attrs != 12 || attrs[1] || attrs[2])))
+typedef struct {
+    u32 length;
+    void *descriptor;
+    int inherit;
+} SecurityAttributes;
+
+static DispatchHandle create(const SecurityAttributes *attrs, int manual, const void *name) {
+    if (name || (attrs && (attrs->length != sizeof(*attrs) || attrs->descriptor || attrs->inherit)))
         return fail(50);
     enter();
     for (unsigned i = 0; i < COUNT; i++) {
-        u32 handle = BASE + (generation++ & 0xffffff);
+        DispatchHandle handle = DISPATCH_TIMER | (generation++ & DISPATCH_ID_MASK);
         Timer *t = &timers[handle % COUNT];
         if (t->handle)
             continue;
@@ -38,15 +44,18 @@ static u32 create(const u32 *attrs, int manual, const void *name) {
     leave();
     return fail(4);
 }
-u32 WIN(CreateWaitableTimerW, 12) CreateWaitableTimerW(const u32 *attrs, int manual, const u16 *name) {
+DispatchHandle WIN(CreateWaitableTimerW, 12)
+    CreateWaitableTimerW(const SecurityAttributes *attrs, int manual, const u16 *name) {
     return create(attrs, manual, name);
 }
-u32 WIN(CreateWaitableTimerA, 12) CreateWaitableTimerA(const u32 *attrs, int manual, const char *name) {
+DispatchHandle WIN(CreateWaitableTimerA, 12)
+    CreateWaitableTimerA(const SecurityAttributes *attrs, int manual, const char *name) {
     return create(attrs, manual, name);
 }
 
-int WIN(SetWaitableTimerEx, 28) SetWaitableTimerEx(u32 h, const int64_t *due, int period, void *callback,
-                                                   void *arg, void *wake, u32 delay) {
+int WIN(SetWaitableTimerEx, 28)
+    SetWaitableTimerEx(DispatchHandle h, const int64_t *due, int period, void *callback,
+                       void *arg, void *wake, u32 delay) {
     (void)arg;
     (void)delay; // A coalescing tolerance allows firing at the exact deadline.
     if (!due || period < 0)
@@ -69,7 +78,7 @@ int WIN(SetWaitableTimerEx, 28) SetWaitableTimerEx(u32 h, const int64_t *due, in
     return 1;
 }
 int WIN(SetWaitableTimer, 24)
-    SetWaitableTimer(u32 h, const int64_t *due, int period, void *callback, void *arg, int resume) {
+    SetWaitableTimer(DispatchHandle h, const int64_t *due, int period, void *callback, void *arg, int resume) {
     if (resume)
         return fail(50);
     return SetWaitableTimerEx(h, due, period, callback, arg, NULL, 0);
@@ -104,7 +113,7 @@ static void refresh(Timer *t) {
     }
     t->deadline = now + (t->interval - delta);
 }
-int WIN(CancelWaitableTimer, 4) CancelWaitableTimer(u32 h) {
+int WIN(CancelWaitableTimer, 4) CancelWaitableTimer(DispatchHandle h) {
     Timer *t = &timers[h % COUNT];
     enter();
     if (!h || t->handle != h) {
@@ -116,7 +125,7 @@ int WIN(CancelWaitableTimer, 4) CancelWaitableTimer(u32 h) {
     leave();
     return 1;
 }
-int close_timer(u32 h) {
+int close_timer(DispatchHandle h) {
     Timer *t = &timers[h % COUNT];
     enter();
     if (!h || t->handle != h) {
@@ -127,7 +136,7 @@ int close_timer(u32 h) {
     leave();
     return 1;
 }
-u32 wait_timer(u32 h, u32 ms) {
+u32 wait_timer(DispatchHandle h, u32 ms) {
     Timer *t = &timers[h % COUNT];
     u32 start = GetTickCount();
     for (;;) {
