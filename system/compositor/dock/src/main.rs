@@ -859,8 +859,8 @@ fn update_context_menu() {
                     } else {
                         MENU_PINNED_STOPPED
                     }
-                } else if item.bin_path == "/System/bin/lxegui" {
-                    // A standalone X11 client has no relaunchable bundle.
+                } else if matches!(item.bin_path.as_str(), "/System/bin/lxegui" | "/System/bin/wxeui") {
+                    // A bridge without a launcher cannot relaunch the client.
                     MENU_UNPINNABLE_RUNNING
                 } else {
                     MENU_TRANSIENT_RUNNING
@@ -1211,7 +1211,10 @@ fn track_window(app_tid: u32, animate: bool) {
         a.settings.magnification,
     );
 
-    let bin_path = if let Some(path) = bundle {
+    let bin_path = if name == "wxeui" {
+        name = String::from("WXE");
+        String::from("/System/bin/wxeui")
+    } else if let Some(path) = bundle {
         name = anyos_std::icons::app_bundle_name(&path);
         path
     } else if let Some(launch) = launch {

@@ -3,6 +3,9 @@
 #![no_std]
 #![no_main]
 
+mod artwork;
+#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
+mod dock_icon;
 mod controls;
 mod window;
 use anyos_std::process;
@@ -31,6 +34,7 @@ fn main() {
         return;
     };
     if anyui::init() && show_dialog(flags, caption, text, None) {
+        let _icon = artwork::fallback();
         anyui::run();
     }
     process::exit(RESULT.load(Ordering::Relaxed));

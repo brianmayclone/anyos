@@ -52,6 +52,36 @@ API int GdipCloneImage(u32, u32 *);
 API int GdipDrawImageRectI(u32, u32, int, int, int, int);
 API int GdipDisposeImage(u32);
 API int GdipDeleteGraphics(u32);
+API u32 GetModuleHandleA(const char *);
+API int SendMessageW(u32, u32, u32, u32);
+API u32 LoadCursorW(u32, const uint16_t *);
+API u32 SetCursor(u32);
+API u32 GetCursor(void);
+API u32 LoadIconW(u32, const uint16_t *);
+API u32 LoadIconA(u32, const char *);
+API u32 LoadImageW(u32, const uint16_t *, u32, int, int, u32);
+API u32 CopyIcon(u32);
+API int DestroyIcon(u32);
+API int GetSystemMetrics(int);
+API int GdipCreateBitmapFromHICON(u32, u32 *);
+static int icon_test(void) {
+    u32 module = GetModuleHandleA(0), icon = LoadIconW(module, L"APPICON");
+    if (!icon || LoadIconA(module, "APPICON") != icon || LoadIconW(module, L"ABSENT") ||
+        LoadIconW(module, (const uint16_t *)303) || LoadIconW(module, (const uint16_t *)304) ||
+        LoadImageW(module, L"APPICON", 1, -1, 1, 0))
+        return 0;
+    u32 copy = CopyIcon(icon), image, argb;
+    int x = GetSystemMetrics(11) - 1, y = GetSystemMetrics(12) - 1;
+    if (!copy || copy == icon || GdipCreateBitmapFromHICON(copy, &image) || !DestroyIcon(copy) ||
+        CopyIcon(copy) || DestroyIcon(copy) || GdipBitmapGetPixel(image, 0, 0, &argb) ||
+        argb != 0x80403020 || GdipBitmapGetPixel(image, x, y, &argb) || argb != 0xff123456 ||
+        GdipBitmapGetPixel(image, x + 1, y, &argb) != 2 || GdipDisposeImage(image))
+        return 0;
+    u32 small = LoadImageW(module, L"APPICON", 1, 1, 1, 0);
+    return small && small != icon && !GdipCreateBitmapFromHICON(small, &image) &&
+           DestroyIcon(small) && !GdipBitmapGetPixel(image, 0, 0, &argb) && argb == 0x00123456 &&
+           !GdipDisposeImage(image) && DestroyIcon(icon) && LoadIconW(module, L"APPICON") == icon;
+}
 static int graphics_test(void) {
     u32 t, other, in[4] = {1}, brush, image, copy, context, argb;
     u32 pixels[4] = {0, 0, 0xff0000ff, 0};
@@ -59,6 +89,8 @@ static int graphics_test(void) {
         !t || !other || t == other)
         return 0;
     GdiplusShutdown(other);
+    if (!icon_test())
+        return 0;
     if (GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, pixels, &image) ||
         GdipGetImageGraphicsContext(image, &context) || GdipCreateSolidFill(0x80ff0000, &brush) ||
         GdipFillRectangleI(context, brush, -1, 0, 2, 2) || pixels[0] != 0x80ff0000 || pixels[1] ||
@@ -169,7 +201,6 @@ API void *HeapAlloc(u32, u32, u32);
 API int HeapFree(u32, u32, void *);
 #include "windows_cabinet.h"
 API char *GetCommandLineA(void);
-API u32 GetModuleHandleA(const char *);
 API void *GetProcAddress(u32, const char *);
 API int IsWow64Process(u32, int *);
 API int IsProcessorFeaturePresent(u32);
@@ -282,6 +313,23 @@ const struct {
     u32 zero_fill, flags;
 } _tls_used = {&value, &value + 1, &index, callbacks, sizeof(u32), 0};
 
+static int test_random(void) {
+    typedef unsigned char(__stdcall *Random)(void *, u32);
+    u32 prov = LoadLibraryExA("api-ms-win-security-systemfunctions-l1-1-0", 0, 0x800);
+    Random fill = GetProcAddress(GetModuleHandleA("advapi32.dll"), "SystemFunction036");
+    unsigned char data[515], seen = 0;
+    for (unsigned j = 1; j <= 513; ++j)
+        ((volatile unsigned char *)data)[j] = 0;
+    data[0] = 17;
+    data[514] = 91;
+    if (!fill || !prov || GetProcAddress(prov, "SystemFunction036") != fill || !fill(0, 0) ||
+        fill(0, 3) || fill((void *)0xfffffff0, 64) || !fill(data + 1, 513) ||
+        data[0] != 17 || data[514] != 91)
+        return 0;
+    for (unsigned j = 1; j <= 513; ++j)
+        seen |= data[j];
+    return !!seen;
+}
 static unsigned init_count, destroy_count;
 static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     if (msg == 0x110) {
@@ -289,6 +337,16 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
         if (!label)
             return 0;
         if (lp == 123) {
+            u32 arrow = LoadCursorW(0, (const uint16_t *)32512);
+            u32 icon = LoadIconW(loaded, L"APPICON");
+            if (!arrow || SetCursor(0) != arrow || GetCursor() || SetCursor(arrow) ||
+                GetCursor() != arrow || !icon || SendMessageW(h, 0x80, 1, icon) ||
+                (u32)SendMessageW(h, 0x7f, 1, 0) != icon ||
+                (u32)SendMessageW(h, 0x80, 1, 0) != icon ||
+                SendMessageW(h, 0x80, 1, icon)) {
+                EndDialog(h, 48);
+                return 0;
+            }
             uint16_t buf[48];
             u32 check = GetDlgItem(h, 11);
             if (!check || !SetDlgItemTextW(h, 10, L"Press Escape to close.") ||
@@ -476,7 +534,6 @@ API int LCMapStringEx(const uint16_t *, u32, const uint16_t *, int, uint16_t *, 
 API uint16_t RegisterClassExW(const u32 *);
 API u32 CreateWindowExW(u32, u32, const uint16_t *, u32, int, int, int, int, u32, u32, u32, u32);
 API int DefWindowProcW(u32, u32, u32, u32);
-API int SendMessageW(u32, u32, u32, u32);
 API u32 SHGetFolderPathW(u32, u32, u32, u32, uint16_t *);
 API u32 K32GetModuleFileNameExW(u32, u32, uint16_t *, u32);
 API int GetSystemPowerStatus(u32 *);
@@ -1129,6 +1186,8 @@ int mainCRTStartup(void) {
         return 73;
     if (!cabinet_test())
         return 70;
+    if (!test_random())
+        return 96;
     if (!resource_test())
         return 69;
     if (!format_test())

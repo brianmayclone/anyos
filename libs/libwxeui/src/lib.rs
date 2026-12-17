@@ -66,7 +66,10 @@ pub const UNREGISTER_A: u32 = 0x014a;
 pub const UNREGISTER_W: u32 = 0x014b;
 pub const TRY_MESSAGE: u32 = 0x014c;
 pub const WINDOW_OWNER: u32 = 0x014d;
-pub const LAST_SERVICE: u32 = WINDOW_OWNER;
+pub const WINDOW_ICON: u32 = 0x014e;
+pub const WINDOW_CLASS_ATOM: u32 = 0x014f;
+pub const WINDOW_CURSOR: u32 = 0x0150;
+pub const LAST_SERVICE: u32 = WINDOW_CURSOR;
 pub mod display;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
@@ -125,10 +128,14 @@ impl Command {
     }
 
     pub fn set_text(&self, text: &str) -> bool {
+        self.set_bytes(text.as_bytes())
+    }
+
+    pub fn set_bytes(&self, text: &[u8]) -> bool {
         if text.len() > TEXT_CAP {
             return false;
         }
-        for (b, value) in self.text.iter().zip(text.bytes()) {
+        for (b, value) in self.text.iter().zip(text.iter().copied()) {
             b.store(value, Ordering::Relaxed);
         }
         self.len.store(text.len() as u32, Ordering::Relaxed);
@@ -136,6 +143,10 @@ impl Command {
     }
 
     pub fn read_text<'a>(&self, buf: &'a mut [u8]) -> Option<&'a str> {
+        core::str::from_utf8(self.read_bytes(buf)?).ok()
+    }
+
+    pub fn read_bytes<'a>(&self, buf: &'a mut [u8]) -> Option<&'a [u8]> {
         let n = self.len.load(Ordering::Relaxed) as usize;
         if n > self.text.len() || n > buf.len() {
             return None;
@@ -143,7 +154,7 @@ impl Command {
         for (b, value) in buf[..n].iter_mut().zip(&self.text) {
             *b = value.load(Ordering::Relaxed);
         }
-        core::str::from_utf8(&buf[..n]).ok()
+        Some(&buf[..n])
     }
 }
 

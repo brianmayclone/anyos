@@ -106,8 +106,12 @@ fn class_info(pd: u64, key: u64, wide: bool, remove: bool) -> Result<(u64, u64),
 /// One owning thread, one outstanding request. Bound the wait and never
 /// reuse a timed-out request while the host may still be reading it.
 fn request(surface: &Surface, target: u32, op: u32, args: &[u32], text: &str) -> Option<u32> {
+    request_bytes(surface, target, op, args, text.as_bytes())
+}
+
+fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[u8]) -> Option<u32> {
     let cmd = &surface.command;
-    if cmd.op.load(Ordering::Acquire) != 0 || !cmd.set_text(text) {
+    if cmd.op.load(Ordering::Acquire) != 0 || !cmd.set_bytes(data) {
         return None;
     }
     cmd.target.store(target, Ordering::Relaxed);
@@ -347,6 +351,19 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
     let send =
         |op, args: &[u32], text: &str| request(surface, target, op, args, text).map(u64::from);
     match nr {
+        WINDOW_CLASS_ATOM if target == s.shm => Some(s.class_atom),
+        WINDOW_ICON if target == s.shm => {
+            if a == 0 && b == 0 && c == 0 {
+                return send(nr, &[0, 0], "");
+            }
+            // Only transfer a complete, bounded ARGB surface. The HICON
+            // itself is meaningful solely inside the caller's PE runtime.
+            if !(1..=128).contains(&a) || !(1..=128).contains(&b) {
+                return None;
+            }
+            let pixels = helpers::copy_user_bytes(c, (a * b * 4) as usize, TEXT_CAP)?;
+            request_bytes(surface, target, nr, &[a as u32, b as u32], &pixels).map(u64::from)
+        }
         GET_RECT | GET_WINDOW_RECT => {
             let [x, y, w, h] = if target == s.shm {
                 [0, 0, s.width, s.height]
@@ -968,6 +985,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     let surface = unsafe { &*(s.address as *const Surface) };
     match nr {
+        WINDOW_CURSOR if arg <= 1 => {
+            request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
+        }
         INVALIDATE if arg == s.shm as u64 => {
             if regs.rdx != 0 && !helpers::is_user_range_accessible(regs.rdx, 16) {
                 return 0;

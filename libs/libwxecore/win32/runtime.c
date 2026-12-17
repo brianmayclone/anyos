@@ -584,6 +584,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
          equals(name, "ole32.dll") || equals(name, "msi.dll") || equals(name, "cabinet.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
+         equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
          equals(name, "urlmon.dll") || equals(name, "wininet.dll") ||
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
@@ -1430,6 +1431,20 @@ void *WIN(LockResource, 4) LockResource(void *address) {
             return address;
     SetLastError(6);
     return NULL;
+}
+
+u8 WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
+    u32 start = U(buffer);
+    if (size && (!start || size - 1 > UINT32_MAX - start))
+        return 0;
+    while (size) {
+        u32 n = size > 256 ? 256 : size;
+        if (wxe_call(0x2af, start, n, 0, 0) != n)
+            return 0;
+        start += n;
+        size -= n;
+    }
+    return 1;
 }
 
 u32 WIN(CoCreateGuid, 4) CoCreateGuid(void *guid) { return wxe_call(0x29d, U(guid), 0, 0, 0); }

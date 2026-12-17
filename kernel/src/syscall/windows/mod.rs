@@ -351,6 +351,11 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 22 // EINVAL
             };
         }
+        // WXE callers handle partial requests in the user runtime. Use
+        // the same bounded, hardware-backed path as SYS_RANDOM_STRONG.
+        0x02af if super::syscall_capability_allowed(super::SYS_RANDOM_STRONG) => {
+            return super::handlers::sys_random_impl(a1, a2 as u32, true) as u64;
+        }
         0x029d => {
             // CoCreateGuid returns an HRESULT. Use only a hardware-backed
             // entropy source for a version 4 GUID. Data3 is little-endian.

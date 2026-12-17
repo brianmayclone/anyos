@@ -22,3 +22,35 @@ PROBE RCDATA
 BEGIN
     0x1234, 0x5678
 END
+
+// Two distinct sizes with packed RT_GROUP_ICON entries. The smaller
+// resource has a legacy AND mask. The larger one uses straight alpha.
+APPICON 14
+BEGIN
+    0, 1, 2,
+    0x0101, 0, 1, 24, 48L, 301,
+    0x0202, 0, 1, 32, 64L, 302
+END
+301 3
+BEGIN
+    40L, 1L, 2L, 1, 24, 0L, 0L, 0L, 0L, 0L, 0L,
+    0x00123456L, 0x00000080L
+END
+302 3
+BEGIN
+    40L, 2L, 4L, 1, 32, 0L, 0L, 0L, 0L, 0L, 0L,
+    0xff00ff00L, 0xff123456L, 0x80403020L, 0xff0080ffL,
+    0x000000c0L, 0x000000c0L
+END
+303 14
+BEGIN
+    0, 1, 2, 0x0202, 0, 1, 32, 64L, 302
+END
+304 14
+BEGIN
+    0, 1, 1, 0x0202, 0, 1, 32, 40L, 305
+END
+305 3
+BEGIN
+    40L, 2L, 4L, 1, 32, 0L, 0L, 0L, 0L, 0L, 0L
+END

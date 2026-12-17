@@ -229,6 +229,38 @@ class Guest:
         self.send(f'screendump "{path}" -f png')
         check(path.is_file(), f"missing screenshot {path}")
 
+    def check_windows_dock(self, custom):
+        # Stock desktop at 100%. The number of other running apps may
+        # vary, so locate the tile by its interior and allow the bounce
+        # animation to finish. Do not depend on the icon's absolute slot.
+        path = self.log.with_name("windows-dock.ppm")
+        try:
+            for _ in range(12):
+                self.send(f'screendump "{path}"')
+                header, _, pixels = path.read_bytes().partition(b"\n255\n")
+                check(header == b"P6\n1024 768" and len(pixels) == 1024 * 768 * 3,
+                      "unexpected WXE Dock framebuffer")
+
+                def rgb(x, y):
+                    start = 3 * (1024 * y + x)
+                    return pixels[start:start + 3]
+
+                for x in range(12, 1012):
+                    if custom:
+                        if (rgb(x + 10, 715) == b"\x00\x80\xff" and
+                                rgb(x - 10, 736) == b"\x00\xff\x00" and
+                                rgb(x + 10, 736) == b"\x12\x34\x56"):
+                            return
+                    elif (all(rgb(x + dx, y) == b"\xff\xff\xff"
+                              for dx in (-10, 10) for y in (715, 736)) and
+                          rgb(x, 725)[2] > 220 and rgb(x, 725)[0] < 40 and
+                          rgb(x, 706)[1] > rgb(x, 745)[1] + 30):
+                        return
+                time.sleep(.2)
+            raise AssertionError("missing PE icon" if custom else "missing WXE Dock tile")
+        finally:
+            path.unlink(missing_ok=True)
+
     def gui(self):
         print("WXE MessageBoxW / MessageBoxA", flush=True)
         self.enter("wxe run /system/bin/dialog.exe")
@@ -243,6 +275,7 @@ class Guest:
         self.enter("wxe run /system/bin/i386.exe dialog")
         self.wait(rb"first_present tid=\d+ win=\d+ size=432x126")
         self.screenshot("windows-i386")
+        self.check_windows_dock(custom=False)
         self.key("esc")
         check(re.search(rb"wxe run: process \d+ exited with 33", self.wait(self.done)),
               "incorrect PE32 dialog result")
@@ -251,6 +284,7 @@ class Guest:
         self.enter("wxe run /system/bin/i386.exe template")
         self.wait(rb"first_present tid=\d+ win=\d+ size=456x176")
         self.screenshot("windows-i386-template")
+        self.check_windows_dock(custom=True)
         self.key("esc")
         out = self.wait(self.done)
         check(re.search(rb"first_present tid=\d+ win=\d+ size=360x124", out)

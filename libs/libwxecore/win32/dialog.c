@@ -141,6 +141,9 @@ extern void unbind_window(u32 h);
 static Session *active;
 static Session modeless;
 static u32 class_atom;
+static u32 class_icons[128];
+extern void bind_class_icon(u32 window, u32 icon);
+extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
 static const u16 name[] = L"WXE32Dialog";
 static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
     return active && active->hwnd == hwnd ? active->proc(hwnd, message, w, l) : 0;
@@ -164,6 +167,8 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     u32 atom = wxe_call(wide ? 0x11b : 0x110, U(native), 0, 0, 0);
     if (!atom)
         SetLastError(1410);
+    if (atom - 0xc000 < 128)
+        class_icons[atom - 0xc000] = wc[5] ? wc[5] : (extended ? wc[10] : 0);
     return atom;
 }
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const u32 *wc) { return register_class(wc, 1, 1); }
@@ -188,6 +193,9 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
         wxe_call(0x119, h, 0, 0, 0);
         return 0;
     }
+    u32 index = wxe_call(0x14f, h, 0, 0, 0) - 0xc000;
+    if (index < 128)
+        bind_class_icon(h, class_icons[index]);
     u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], (u32)native[3],
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
@@ -213,8 +221,8 @@ u32 WIN(CreateWindowExA, 48) CreateWindowExA(u32 ex, u32 cls, u32 title, u32 sty
 }
 int __stdcall DestroyWindow(u32);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
-    (void)w;
-    (void)l;
+    if (msg == 0x7f || msg == 0x80)
+        return icon_message(h, msg, w, l);
     if (msg == 0x10)
         DestroyWindow(h);
     if (msg == 0x81 || msg == 0x84)
@@ -328,6 +336,8 @@ static u32 font_message(u32 hwnd, u32 msg, u32 h) {
     return 0;
 }
 int WIN(SendMessageW, 16) SendMessageW(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if ((msg == 0x7f || msg == 0x80) && active && active->hwnd == hwnd)
+        return icon_message(hwnd, msg, w, l);
     if (msg == 0x30 || msg == 0x31)
         return font_message(hwnd, msg, w);
     if (active && active->hwnd == hwnd && msg >= 0x400)
@@ -385,6 +395,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     s->hwnd = window;
     if (!bind_window(window))
         return -1;
+    bind_class_icon(window, 0);
     u32 focus = 0, def = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];

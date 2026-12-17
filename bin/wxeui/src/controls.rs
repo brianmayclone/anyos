@@ -40,6 +40,7 @@ pub struct Controls {
     next: u32,
     focus: u32,
     buf: Vec<u8>,
+    icon: Option<crate::dock_icon::Published>,
 }
 
 impl Controls {
@@ -52,6 +53,7 @@ impl Controls {
             next: 0x10000,
             focus: 0,
             buf: vec![0; TEXT_CAP],
+            icon: crate::artwork::fallback(),
         }
     }
 
@@ -133,6 +135,20 @@ impl Controls {
         let scale = self.scale;
         let pos = |v: u32| dpi::logical_edge((v as i32).clamp(-4096, 4096), scale);
         let size = |v: u32| dpi::logical_size(v.min(4096), scale).max(u32::from(v != 0));
+        if op == WINDOW_CURSOR && target == self.parent && a <= 1 {
+            win.set_cursor_visible(a != 0);
+            return Some(1);
+        }
+        if op == WINDOW_ICON && target == self.parent {
+            let bytes = cmd.read_bytes(&mut self.buf)?;
+            let next = if a == 0 && b == 0 && bytes.is_empty() {
+                crate::artwork::fallback()?
+            } else {
+                crate::dock_icon::publish(a, b, bytes)?
+            };
+            self.icon = Some(next);
+            return Some(1);
+        }
         if op == GET_DLG_ITEM {
             return self
                 .children

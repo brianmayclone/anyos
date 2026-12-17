@@ -111,6 +111,14 @@ int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
             __builtin_memcpy(pixel(*out, 0, y), pixel(b, 0, y), b->width * 4);
     return status;
 }
+// A converted HICON owns its pixels independently of the source handle.
+int gdip_copy_argb(u32 *pixels, int width, int height, void **out) {
+    Bitmap view = {width, height, width, pixels, 0, 0};
+    Bitmap *copy = NULL;
+    int status = GdipCloneImage(&view, &copy);
+    *out = copy;
+    return status;
+}
 int WIN(GdipGetImageWidth, 8) GdipGetImageWidth(const Bitmap *b, u32 *out) {
     if (!b || !out)
         return INVALID;

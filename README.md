@@ -47,6 +47,9 @@ The [Dock](tests/compat/linux_gui.md#dock-icons) keeps wide and tall artwork
 centered at its original proportions, including during magnification.
 LXE applications show their Finder bundle icons. Standalone X11 clients
 can publish an icon and update it while running.
+Windows programs hosted by [WXE](docs/wxe/pe32.md) have a separate
+[blue Dock tile](assets/screenshots/anyos-wxe-dock.png). PE32 programs
+can replace it with an embedded application icon.
 
 | Forger on a shared GeForce RTX 5090 | Assistant running Qwen locally |
 |:---:|:---:|

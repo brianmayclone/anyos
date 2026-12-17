@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: MIT
+// USER32 application icons. Resource directories are packed little-endian,
+// including DWORDs at odd multiples of two. Decode in the PE process.
+#include "runtime.h"
+
+void *malloc(size_t);
+void free(void *);
+int __stdcall GetSystemMetrics(int);
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+int gdip_copy_argb(u32 *pixels, int width, int height, void **out);
+
+static u32 word(const u8 *p) { return p[0] | p[1] << 8; }
+static u32 dword(const u8 *p) { return word(p) | word(p + 2) << 16; }
+
+typedef struct {
+    u32 width, height, refs;
+    u32 pixels[];
+} Icon;
+typedef struct {
+    u32 handle, group;
+    Icon *image;
+} Slot;
+static Slot slots[128];
+static u32 sequence;
+static u8 busy;
+static void lock(void) {
+    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+}
+static void unlock(void) { __atomic_clear(&busy, __ATOMIC_RELEASE); }
+
+static void release(Icon *i) {
+    if (!__atomic_sub_fetch(&i->refs, 1, __ATOMIC_ACQ_REL))
+        free(i);
+}
+static Icon *acquire(u32 h) {
+    Slot *s = &slots[h & 127];
+    lock();
+    Icon *i = h && s->handle == h ? s->image : NULL;
+    if (i)
+        __atomic_add_fetch(&i->refs, 1, __ATOMIC_RELAXED);
+    unlock();
+    if (!i)
+        SetLastError(1402);
+    return i;
+}
+
+// The mapped group address identifies both the module and its resource.
+// Only metadata changes under the lock. Allocations and GDI+ run outside.
+static u32 shared(u32 group, u32 w, u32 h) {
+    for (unsigned j = 0; j < 128; j++) {
+        Slot *s = slots + j;
+        if (s->group == group && s->image->width == w && s->image->height == h)
+            return s->handle;
+    }
+    return 0;
+}
+static u32 publish(Icon *i, u32 group) {
+    lock();
+    u32 h = group ? shared(group, i->width, i->height) : 0;
+    for (unsigned j = 0; !h && j < 128; j++) {
+        if (slots[j].handle)
+            continue;
+        h = 0x59000000 | ((++sequence & 0x1ffff) << 7) | j;
+        slots[j] = (Slot){h, group, i};
+        i = NULL;
+    }
+    unlock();
+    if (i)
+        release(i);
+    if (!h)
+        SetLastError(8);
+    return h;
+}
+
+u32 WIN(CopyIcon, 4) CopyIcon(u32 h) {
+    Icon *i = acquire(h);
+    return i ? publish(i, 0) : 0;
+}
+int WIN(DestroyIcon, 4) DestroyIcon(u32 h) {
+    Slot *s = &slots[h & 127];
+    lock();
+    if (!h || s->handle != h) {
+        unlock();
+        SetLastError(1402);
+        return 0;
+    }
+    Icon *i = s->group ? NULL : s->image;
+    if (i)
+        *s = (Slot){0};
+    unlock();
+    if (i)
+        release(i);
+    return 1;
+}
+
+// BITMAPINFOHEADER with a bottom-up color bitmap followed by the AND
+// bitmap. A nonzero alpha plane takes precedence over the legacy mask.
+static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
+    if (n < 40 || dword(p) != 40 || dword(p + 4) != sw || dword(p + 8) != sh * 2 || word(p + 12) != 1 ||
+        dword(p + 16) || dword(p + 32))
+        goto invalid;
+    u32 bits = word(p + 14);
+    if (bits != 24 && bits != 32)
+        goto invalid;
+    // The directory bounds sw and sh to [1, 256].
+    u32 stride = ((sw * bits + 31) / 32) * 4, mask_stride = ((sw + 31) / 32) * 4;
+    if (40 + stride * sh > n)
+        goto invalid;
+    const u8 *bottom = p + 40, *mask = bottom + stride * sh;
+    u32 alpha = 0;
+    if (bits == 32)
+        for (u32 j = 3; j < stride * sh; j += 4)
+            alpha |= bottom[j];
+    if (!alpha && 40 + (stride + mask_stride) * sh > n)
+        goto invalid;
+    Icon *i = malloc(sizeof(Icon) + 4 * w * h);
+    if (!i) {
+        SetLastError(8);
+        return NULL;
+    }
+    i->width = w;
+    i->height = h;
+    i->refs = 1;
+    for (u32 y = 0; y < h; y++) {
+        u32 row = sh - 1 - y * sh / h;
+        for (u32 x = 0; x < w; x++) {
+            u32 col = x * sw / w;
+            const u8 *src = bottom + row * stride + col * (bits / 8);
+            u32 a = alpha ? src[3] : (mask[row * mask_stride + col / 8] & (128 >> (col % 8)) ? 0 : 255);
+            i->pixels[y * w + x] = a << 24 | src[2] << 16 | word(src);
+        }
+    }
+    return i;
+invalid:
+    SetLastError(13);
+    return NULL;
+}
+static u32 load(u32 module, const u16 *key, u32 w, u32 h, u32 flags) {
+    if (!module || (flags & ~0x8040u)) {
+        SetLastError(50);
+        return 0;
+    }
+    if (!key || w > 256 || h > 256) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 n = 0, group = wxe_call(0x2a2, module, 14, U(key), U(&n));
+    if (!group || n < 6 || n > UINT32_MAX - group) {
+        SetLastError(1814);
+        return 0;
+    }
+    const u8 *g = PTR(group);
+    u32 count = word(g + 4);
+    if (dword(g) != 0x10000 || !count || count > (n - 6) / 14) {
+        SetLastError(13);
+        return 0;
+    }
+    if (!w)
+        w = flags & 64 ? GetSystemMetrics(11) : (g[6] ? g[6] : 256);
+    if (!h)
+        h = flags & 64 ? GetSystemMetrics(12) : (g[7] ? g[7] : 256);
+    if (!w || !h || w > 256 || h > 256) {
+        SetLastError(87);
+        return 0;
+    }
+    if (flags & 0x8000) {
+        lock();
+        u32 previous = shared(group, w, h);
+        unlock();
+        if (previous)
+            return previous;
+    }
+    const u8 *best = NULL;
+    u32 score = UINT32_MAX, sw = 0, sh = 0;
+    for (u32 k = 0; k < count; k++) {
+        const u8 *e = g + 6 + 14 * k;
+        u32 x = e[0] ? e[0] : 256, y = e[1] ? e[1] : 256;
+        u32 depth = word(e + 6);
+        if (!word(e + 12) || (depth && depth != 24 && depth != 32))
+            continue;
+        u32 diff = (x > w ? x - w : w - x) + (y > h ? y - h : h - y);
+        u32 rank = (x < w || y < h ? 1024 : 0) + diff * 2 + (depth != 32);
+        if (rank < score) {
+            score = rank;
+            best = e;
+            sw = x;
+            sh = y;
+        }
+    }
+    if (!best) {
+        SetLastError(50);
+        return 0;
+    }
+    u32 data = wxe_call(0x2a2, module, 3, word(best + 12), U(&n));
+    if (!data || n > UINT32_MAX - data || n != dword(best + 8)) {
+        SetLastError(13);
+        return 0;
+    }
+    Icon *i = decode(PTR(data), n, w, h, sw, sh);
+    return i ? publish(i, (flags & 0x8000) ? group : 0) : 0;
+}
+u32 WIN(LoadImageW, 24) LoadImageW(u32 module, const u16 *name, u32 kind, int w, int h, u32 flags) {
+    if (kind != 1) {
+        SetLastError(50);
+        return 0;
+    }
+    return load(module, name, w, h, flags);
+}
+u32 WIN(LoadImageA, 24) LoadImageA(u32 module, const char *name, u32 kind, int w, int h, u32 flags) {
+    u16 label[256];
+    if (U(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256))
+        return 0;
+    return LoadImageW(module, U(name) > 65535 ? label : PTR(name), kind, w, h, flags);
+}
+u32 WIN(LoadIconW, 8) LoadIconW(u32 module, const u16 *key) { return load(module, key, 0, 0, 0x8040); }
+u32 WIN(LoadIconA, 8) LoadIconA(u32 module, const char *key) {
+    return LoadImageA(module, key, 1, 0, 0, 0x8040);
+}
+
+int WIN(GdipCreateBitmapFromHICON, 8) GdipCreateBitmapFromHICON(u32 handle, void **out) {
+    if (!out)
+        return 2;
+    *out = NULL;
+    Icon *i = acquire(handle);
+    if (!i)
+        return 2;
+    int status = gdip_copy_argb(i->pixels, i->width, i->height, out);
+    release(i);
+    return status;
+}
+
+// WXE currently has a single native top-level surface per PE process.
+// Message-only helpers and native children cannot replace its artwork.
+static u32 owner, class_icon, window_icons[2];
+static int display_icon(u32 window, u32 handle) {
+    if (!handle)
+        return wxe_call(0x14e, window, 0, 0, 0);
+    Icon *i = acquire(handle);
+    if (!i)
+        return 0;
+    u32 w = i->width, h = i->height;
+    u32 *pixels = i->pixels;
+    if (w > 128 || h > 128) {
+        u32 edge = w > h ? w : h;
+        w = (w * 128 + edge - 1) / edge;
+        h = (h * 128 + edge - 1) / edge;
+        pixels = malloc(w * h * 4);
+        if (!pixels) {
+            release(i);
+            SetLastError(8);
+            return 0;
+        }
+        for (u32 y = 0; y < h; y++)
+            for (u32 x = 0; x < w; x++)
+                pixels[y * w + x] = i->pixels[(y * i->height / h) * i->width + x * i->width / w];
+    }
+    int ok = wxe_call(0x14e, window, w, h, U(pixels));
+    if (pixels != i->pixels)
+        free(pixels);
+    release(i);
+    return ok;
+}
+void bind_class_icon(u32 window, u32 icon) {
+    owner = window;
+    window_icons[0] = window_icons[1] = 0;
+    class_icon = icon && display_icon(window, icon) ? icon : 0;
+}
+int icon_message(u32 window, u32 message, u32 kind, u32 handle) {
+    if (!window || window != owner)
+        return 0;
+    if (kind == 2 && message == 0x7f)
+        kind = 0;
+    if (kind > 1)
+        return 0;
+    u32 previous = window_icons[kind];
+    if (message == 0x80) {
+        u32 big = kind ? handle : window_icons[1];
+        u32 small = kind ? window_icons[0] : handle;
+        if (handle) {
+            Icon *check = acquire(handle);
+            if (!check)
+                return 0;
+            release(check);
+        }
+        if (!display_icon(window, big ? big : (small ? small : class_icon)))
+            return 0;
+        window_icons[kind] = handle;
+    }
+    return previous;
+}
+
+// The native compositor's arrow is a shared system cursor. A NULL
+// SetCursor request hides it. Unavailable shapes fail explicitly.
+enum { ARROW = 0x5a007f00 };
+static u32 cursor = ARROW;
+u32 WIN(LoadCursorW, 8) LoadCursorW(u32 module, const u16 *key) {
+    if (!module && U(key) == 32512)
+        return ARROW;
+    SetLastError(1814);
+    return 0;
+}
+u32 WIN(LoadCursorA, 8) LoadCursorA(u32 module, const char *key) {
+    return LoadCursorW(module, (const u16 *)key);
+}
+u32 WIN(GetCursor, 0) GetCursor(void) { return cursor; }
+u32 WIN(SetCursor, 4) SetCursor(u32 handle) {
+    if (handle && handle != ARROW) {
+        SetLastError(1403);
+        return 0;
+    }
+    if (!wxe_call(0x150, !!handle, 0, 0, 0))
+        return 0;
+    u32 previous = cursor;
+    cursor = handle;
+    return previous;
+}
