@@ -347,6 +347,39 @@ The experimental `--virgl` option requests Mesa virpipe on VirGL.
 It cannot be combined with `--indirect` and requires a compatible
 graphics driver. `lxe chrome --virgl` also uses the non-root launcher.
 
+## Firefox ESR and Thunderbird
+
+Find **Firefox ESR** and **Thunderbird** in the App Store or run
+these commands from the anyOS terminal after setting up LXE.
+
+```sh
+lxe apt install -y firefox-esr
+lxe apt install -y thunderbird
+```
+
+Both use Debian's normal desktop entries. Their launchers and icons
+appear directly in **Applications**. For a local Firefox test, copy a
+trusted HTML file to `/System/var/lxe/rootfs/opt/page.html` on anyOS.
+The terminal equivalents for opening that file and starting Thunderbird
+are shown below.
+
+```sh
+lxe gui firefox-esr /opt/page.html
+lxe gui thunderbird
+```
+
+Both Debian packages reported version **140.12.0esr** on LXE x86-64.
+Firefox rendered local pages and responded to JavaScript keyboard events.
+It displayed a warning about reduced protection. Some runs also exposed
+[child process faults](https://github.com/brianmayclone/anyos/issues/32).
+Keep tests offline with disposable profiles.
+Thunderbird opened the account setup form, accepted a sample name and
+exited cleanly. The test stopped before configuring an account. Sending,
+receiving and storing messages remain unverified.
+
+See the [guest test](../../tests/compat/linux_gui.md#firefox-esr-and-thunderbird)
+for the exact checks and artifacts.
+
 ## Starting an installed Google Chrome
 
 Use an isolated x86-64 guest for local files. The [Chrome guest

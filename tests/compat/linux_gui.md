@@ -6,6 +6,31 @@ private 4 GiB images. The first boot downloads Debian packages. Verification
 boots that image with QEMU snapshots and restricted networking. No host X
 server, host browser profile or graphical host program is involved.
 
+## Firefox ESR and Thunderbird
+
+```sh
+python3 tests/compat/mozilla.py --output /tmp/anyos-mozilla
+```
+
+The test uses the standard LXE package manager, runs both original
+executables with `--version` as an unprivileged user, then checks each
+Finder bundle for its desktop ID, launcher and icon. Use `--install-only`
+to stop there. To repeat only the offline checks, pass
+`--image /tmp/anyos-mozilla/guest.img` and a fresh output directory.
+
+Each application boots in its own snapshot. Firefox opens a local HTML
+page, changes its color on Space and follows a link to a local chart.
+The test types a filter and scrolls to the summary. Thunderbird opens
+the initial setup form. The test checks its illustration, types a sample
+name, checks that the field changed, then quits without adding an account.
+The `firefox/` and `thunderbird/` output directories contain screenshots
+and serial logs. The pixel checks expect the default 1024 × 768 desktop.
+
+The kernel regressions in `linux_gui.py` cover Linux process maps,
+shared memory resized after unlink, socket buffer sizes and inspecting
+a child exit status before reaping it. They apply
+to all LXE applications. No Mozilla-specific syscall path is required.
+
 ## Debian X11 clients
 
 From the repository root, run

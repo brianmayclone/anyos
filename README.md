@@ -67,6 +67,17 @@ packages are installed separately. Linux sandbox support remains incomplete.
 |:---:|:---:|
 | [![Chrome WebGL 2 triangle and pixel readback](assets/screenshots/anyos-chrome-webgl2.png)](assets/screenshots/anyos-chrome-webgl2.png) | [![GLX triangle rendered by the anyOS graphics driver](assets/screenshots/anyos-glx-gpu.png)](docs/lxe/glx.md) |
 
+| Firefox ESR · Local chart | Thunderbird · Account setup |
+|:---:|:---:|
+| [![Firefox showing a filtered chart in LXE](assets/screenshots/anyos-firefox-lxe.png)](assets/screenshots/anyos-firefox-lxe.png) | [![Thunderbird accepting a sample name in LXE](assets/screenshots/anyos-thunderbird-lxe.png)](assets/screenshots/anyos-thunderbird-lxe.png) |
+
+[Firefox ESR and Thunderbird](docs/lxe/cli.md#firefox-esr-and-thunderbird)
+install through the App Store or LXE's Debian package manager. In offline
+tests Firefox ran JavaScript, followed a link, filtered the chart and scrolled.
+Firefox warns of reduced protection and [process stability is under
+review](https://github.com/brianmayclone/anyos/issues/32). Thunderbird opened
+account setup, accepted keyboard input and quit cleanly. Mail delivery remains untested.
+
 | Mosaic Studio · Linux x86-64 | Mosaic Studio · Windows x64 |
 |:---:|:---:|
 | [![Linux build of Mosaic Studio displaying a pixel-art sunset via LXE](assets/screenshots/anyos-mosaic-linux.png)](assets/screenshots/anyos-mosaic-linux.png) | [![Windows build of Mosaic Studio displaying the same canvas via WXE](assets/screenshots/anyos-mosaic-windows.png)](assets/screenshots/anyos-mosaic-windows.png) |

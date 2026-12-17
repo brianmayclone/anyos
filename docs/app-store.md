@@ -37,6 +37,14 @@ The installer uses `lxe apt install -y` for ordinary Debian packages. The
 package must exist in the configured repository. LXE package removal and
 upgrades are outside the current Store controls.
 
+[Firefox ESR and Thunderbird](lxe/cli.md#firefox-esr-and-thunderbird)
+appear on the second Discover page. Both use the standard Debian installer.
+Search for `firefox`, `firefox-esr` or `thunderbird` to see the tested
+entries and their limitations. After installation, Finder and the Store
+use the icons from the Debian packages.
+
+![Discover after both Mozilla apps have been installed](../assets/screenshots/anyos-store-mozilla.png)
+
 Some apps use a dedicated installation path. GIMP, Blender, LibreOffice and
 Vulkan Tools use LXE's setup routines. Chrome and Minecraft Launcher require
 the original Linux x64 `.deb` selected from a local path without spaces.
