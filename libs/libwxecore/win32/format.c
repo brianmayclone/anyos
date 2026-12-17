@@ -297,3 +297,44 @@ CRT int __stdio_common_vsnwprintf_s(uint64_t opts, u16 *dst, u32 cap, u32 limit,
     (void)locale;
     return format(opts, dst, cap, limit, fmt, args, 1, 1);
 }
+
+// Secure CRT integer conversions use a sign only for signed decimal.
+// In other bases the bit width is that of the source type.
+static int int_string(uint64_t value, int negative, void *out, u32 cap, int radix, int wide) {
+    if (!out || !cap)
+        return *_errno() = 22;
+    Buffer b = {out, cap, 0, wide};
+    put(&b, 0, 0);
+    if (radix < 2 || radix > 36)
+        return *_errno() = 22;
+    char digits[65];
+    u32 n = 0;
+    do {
+        digits[n++] = "0123456789abcdefghijklmnopqrstuvwxyz"[quotient(&value, radix)];
+    } while (value);
+    if (negative)
+        digits[n++] = '-';
+    if (n >= cap)
+        return *_errno() = 34;
+    for (u32 i = 0; i < n; i++)
+        put(&b, i, digits[n - 1 - i]);
+    put(&b, n, 0);
+    return 0;
+}
+CRT int _itow_s(int n, u16 *out, u32 cap, int base) {
+    int neg = n < 0 && base == 10;
+    return int_string(neg ? 0u - (u32)n : (u32)n, neg, out, cap, base, 1);
+}
+CRT int _ltow_s(int n, u16 *out, u32 cap, int base) { return _itow_s(n, out, cap, base); }
+CRT int _ultow_s(u32 n, u16 *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 1); }
+CRT int _i64tow_s(int64_t n, u16 *out, u32 cap, int base) {
+    int neg = n < 0 && base == 10;
+    return int_string(neg ? 0 - (uint64_t)n : (uint64_t)n, neg, out, cap, base, 1);
+}
+CRT int _ui64tow_s(uint64_t n, u16 *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 1); }
+CRT int _itoa_s(int n, char *out, u32 cap, int base) {
+    int neg = n < 0 && base == 10;
+    return int_string(neg ? 0u - (u32)n : (u32)n, neg, out, cap, base, 0);
+}
+CRT int _ultoa_s(u32 n, char *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 0); }
+CRT int _ui64toa_s(uint64_t n, char *out, u32 cap, int base) { return int_string(n, 0, out, cap, base, 0); }

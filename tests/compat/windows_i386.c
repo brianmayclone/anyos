@@ -406,6 +406,52 @@ static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
         messages |= 8;
     return DefWindowProcW(h, msg, w, l);
 }
+API int PeekMessageW(u32 *, u32, u32, u32, u32);
+API int GetMessageW(u32 *, u32, u32, u32);
+API int DispatchMessageW(u32 *);
+API u32 MsgWaitForMultipleObjectsEx(u32, const u32 *, u32, u32, u32);
+API int PostMessageW(u32, u32, u32, u32);
+API int IdnToAscii(u32, const uint16_t *, int, uint16_t *, int);
+API int IdnToUnicode(u32, const uint16_t *, int, uint16_t *, int);
+API int GetComputerNameW(uint16_t *, u32 *);
+API int GetUserNameW(uint16_t *, u32 *);
+API unsigned char GetUserNameExW(u32, uint16_t *, u32 *);
+API int GetModuleHandleExW(u32, const void *, u32 *);
+API int WinHttpGetIEProxyConfigForCurrentUser(void *);
+CRT int _itow_s(int, uint16_t *, u32, int);
+CRT int _ui64tow_s(uint64_t, uint16_t *, u32, int);
+
+static int text_equal(const uint16_t *a, const uint16_t *b) {
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+static int name_test(void) {
+    uint16_t a[520], b[520];
+    u32 n = 520, h, proxy[4];
+    if (!GetComputerNameW(a, &n) || !n || a[n])
+        return 0;
+    n = 520;
+    if (!GetUserNameW(a, &n) || n < 2 || a[n - 1])
+        return 0;
+    n = 0;
+    if (GetUserNameExW(2, 0, &n) || GetLastError() != 234 || !n || n > 520 || !GetUserNameExW(2, a, &n) ||
+        a[n] || !GetModuleHandleExW(6, window_proc, &h) || h != loaded)
+        return 0;
+    if (WinHttpGetIEProxyConfigForCurrentUser(proxy) || GetLastError() != 2)
+        return 0;
+    if (SHGetFolderPathW(0, 38, 0, 0, a) || !text_equal(a, L"C:\\Program Files (x86)") ||
+        SHGetFolderPathW(0, 37, 0, 0, a) || !text_equal(a, L"C:\\Windows\\SysWOW64"))
+        return 0;
+    return !_itow_s((int)0x80000000, a, 12, 10) && text_equal(a, L"-2147483648") &&
+           !_ui64tow_s(UINT64_MAX, a, 21, 10) && text_equal(a, L"18446744073709551615") &&
+           _ui64tow_s(UINT64_MAX, a, 20, 10) == 34 && !*a &&
+           IdnToAscii(2, L"bücher.example", -1, a, 520) == 22 && text_equal(a, L"xn--bcher-kva.example") &&
+           IdnToUnicode(2, a, -1, b, 520) == 15 && text_equal(b, L"bücher.example") &&
+           !IdnToAscii(2, L"a..b", -1, a, 520) && GetLastError() == 123;
+}
 static int window_test(void) {
     u32 msg = RegisterWindowMessageW(L"WxeProbeEvent");
     if (msg < 0xc000 || msg > 0xffff || RegisterWindowMessageA("WxeProbeEvent") != msg ||
@@ -416,6 +462,13 @@ static int window_test(void) {
     if (!atom || RegisterClassExW(wc) || GetLastError() != 1410)
         return 0;
     u32 h = CreateWindowExW(0, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
+    u32 pending[7];
+    if (!h || !PostMessageW(h, 0x400, 7, 10) || MsgWaitForMultipleObjectsEx(0, 0, 0, 8, 0) ||
+        !PeekMessageW(pending, h, 0, 0, 0) || pending[1] != 0x400 ||
+        MsgWaitForMultipleObjectsEx(0, 0, 0, 8, 0) != 258 || MsgWaitForMultipleObjectsEx(0, 0, 0, 8, 4) ||
+        GetMessageW(pending, h, 0, 0) != 1 || DispatchMessageW(pending) != 17 ||
+        PeekMessageW(pending, h, 0, 0, 1))
+        return 0;
     return h && messages == 3 && SendMessageW(h, 0x400, 3, 7) == 10 &&
            !UnregisterClassW((const uint16_t *)atom, loaded) && GetLastError() == 1412 && DestroyWindow(h) &&
            messages == 15 && UnregisterClassW(L"WXE32Test", loaded) &&
@@ -742,6 +795,8 @@ int mainCRTStartup(void) {
         return 78;
     if (!status_test())
         return 79;
+    if (!name_test())
+        return 80;
     if (!profile_test())
         return 74;
     if (!sync_test())

@@ -283,6 +283,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             let gid = super::handlers::sys_getgid();
             return write_user_u32(a1, uid | (gid << 16)) as u64;
         }
+        // Return only the effective principal's local name, never a
+        // caller-selected account. Win32 spelling and sizing stay in WXE.
+        0x02ab => return super::handlers::sys_getusername(
+            super::handlers::sys_getuid(), a1, a2 as u32,
+        ) as u64,
+        0x02ac => return super::handlers::sys_get_hostname(a1, a2 as u32) as u64,
         0x02a6 if super::syscall_capability_allowed(super::SYS_PIPE_BYTES_AVAILABLE) => {
             return files::peek_pipe(a1, a2, a3 as u32).unwrap_or(u32::MAX) as u64;
         }

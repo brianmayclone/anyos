@@ -688,7 +688,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     Some(region as u64)
 }
 
-fn get_message(pd: u64, s: WindowState, ptr: u64) -> u64 {
+fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
     let (message, w, l) = loop {
         if let Some(code) = s.quit {
             break (0x12, code, 0);
@@ -754,6 +754,9 @@ fn get_message(pd: u64, s: WindowState, ptr: u64) -> u64 {
         if s.repaint {
             state(pd, |s| s.repaint = false);
             break (WM_PAINT, 0, 0);
+        }
+        if !blocking {
+            return 2; // No native event available.
         }
         crate::syscall::handlers::sys_sleep(5);
     };
@@ -838,6 +841,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(mut s) = state(pd, |s| *s) else { return 0 };
     if matches!(nr, REGISTER_CLIPBOARD_FORMAT_W | CLIPBOARD_FORMAT_NAME_W) {
         return formats::dispatch(nr, regs);
+    }
+    if nr == TRY_MESSAGE {
+        if s.host == 0 || s.owner != scheduler::current_tid() || s.quit.is_some() {
+            return 2;
+        }
+        return get_message(pd, s, regs.r10, false);
     }
     if !s.manifest_checked {
         // Inspect PE resources outside the WXE process table lock.
@@ -939,7 +948,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return 0;
     }
     if nr == GET_MESSAGE {
-        return get_message(pd, s, arg);
+        return get_message(pd, s, arg, true);
     }
     if s.quit.is_some() || !helpers::is_user_range_accessible(s.address, PIXELS as u64) {
         return 0;

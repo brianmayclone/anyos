@@ -136,6 +136,8 @@ static int parse(Reader r, Template *t) {
     return !r.bad;
 }
 
+extern int bind_window(u32 h);
+extern void unbind_window(u32 h);
 static Session *active;
 static Session modeless;
 static u32 class_atom;
@@ -182,11 +184,16 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     if (!proc)
         return h; // native child control
+    if (!bind_window(h)) {
+        wxe_call(0x119, h, 0, 0, 0);
+        return 0;
+    }
     u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], (u32)native[3],
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
     int accepted = proc(h, 0x81, 0, U(info));
     if (!accepted || proc(h, 1, 0, U(info)) == -1) {
+        unbind_window(h);
         if (wxe_call(0x119, h, 0, 0, 0)) {
             if (accepted)
                 proc(h, 2, 0, 0);
@@ -217,7 +224,7 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
 int WIN(DefWindowProcA, 16) DefWindowProcA(u32 h, u32 msg, u32 w, u32 l) {
     return DefWindowProcW(h, msg, w, l);
 }
-void WIN(PostQuitMessage, 4) PostQuitMessage(int code) { wxe_call(0x116, code, 0, 0, 0); }
+
 u32 WIN(GetDlgItem, 8) GetDlgItem(u32 hwnd, int id) { return wxe_call(0x127, hwnd, id, 0, 0); }
 int WIN(SetDlgItemTextW, 12) SetDlgItemTextW(u32 hwnd, int id, const u16 *s) {
     u32 child = GetDlgItem(hwnd, id);
@@ -376,6 +383,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!window)
         return -1;
     s->hwnd = window;
+    if (!bind_window(window))
+        return -1;
     u32 focus = 0, def = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
@@ -434,6 +443,7 @@ static void close_session(Session *s) {
     if (s->hwnd) {
         for (unsigned i = 0; i < 128; i++)
             selected[i].hwnd = selected[i].font = 0;
+        unbind_window(s->hwnd);
         wxe_call(0x119, s->hwnd, 0, 0, 0);
         wxe_call(0x116, 0, 0, 0, 0);
         s->hwnd = 0;
@@ -497,24 +507,11 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
         DialogProc proc = PTR(result);
         proc(hwnd, 2, 0, 0);
         proc(hwnd, 0x82, 0, 0);
+        unbind_window(hwnd);
     }
     return result != 0;
 }
-int WIN(GetMessageW, 16) GetMessageW(u32 *out, u32 hwnd, u32 low, u32 high) {
-    if (!out || low || high || (hwnd && (!active || active->hwnd != hwnd))) {
-        SetLastError(87);
-        return -1;
-    }
-    uint64_t msg[6];
-    int status = wxe_call(0x113, U(msg), 0, 0, 0);
-    if (status >= 0) {
-        for (int i = 0; i < 4; i++)
-            out[i] = (u32)msg[i];
-        out[4] = GetTickCount();
-        out[5] = out[6] = 0;
-    }
-    return status;
-}
+int __stdcall GetMessageW(u32 *, u32, u32, u32);
 int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     if (!msg)
         return 0;

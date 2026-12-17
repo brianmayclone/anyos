@@ -87,6 +87,8 @@ EXPORTS
  GetSystemInfo@4
  K32GetModuleFileNameExW@16
  GetSystemPowerStatus@4
+ GetModuleHandleExW@12
+ GetComputerNameW@8
  GetSystemTimePreciseAsFileTime@4
  GetLocaleInfoEx@16
  GetStringTypeW@16
@@ -101,7 +103,7 @@ EXPORTS
  MulDiv@12
  SetEnvironmentVariableW@8
 DEF
-printf 'LIBRARY USER32.dll\nEXPORTS\n RegisterWindowMessageW@4\n RegisterWindowMessageA@4\n UnregisterClassW@8\n RegisterClassExW@4\n CreateWindowExW@48\n DefWindowProcW@16\n SendMessageW@16\n MessageBoxW@16\n DialogBoxParamW@20\n CreateDialogParamW@20\n DestroyWindow@4\n EndDialog@8\n GetDlgItem@8\n SetDlgItemTextW@12\n GetDlgItemTextW@16\n EnableWindow@8\n IsWindowEnabled@4\n CheckDlgButton@12\n IsDlgButtonChecked@8\n SendDlgItemMessageW@20\n GetDC@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
+printf 'LIBRARY USER32.dll\nEXPORTS\n RegisterWindowMessageW@4\n RegisterWindowMessageA@4\n UnregisterClassW@8\n PeekMessageW@20\n PostMessageW@16\n MsgWaitForMultipleObjectsEx@20\n GetMessageW@16\n DispatchMessageW@4\n RegisterClassExW@4\n CreateWindowExW@48\n DefWindowProcW@16\n SendMessageW@16\n MessageBoxW@16\n DialogBoxParamW@20\n CreateDialogParamW@20\n DestroyWindow@4\n EndDialog@8\n GetDlgItem@8\n SetDlgItemTextW@12\n GetDlgItemTextW@16\n EnableWindow@8\n IsWindowEnabled@4\n CheckDlgButton@12\n IsDlgButtonChecked@8\n SendDlgItemMessageW@20\n GetDC@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW@20\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
@@ -115,6 +117,7 @@ EXPORTS
  EventSetInformation@20
  EventEnabled@12
  EventWrite@20
+ GetUserNameW@8
  OpenProcessToken@12
  DuplicateToken@12
  CreateWellKnownSid@16
@@ -148,6 +151,12 @@ EXPORTS
  WSAGetLastError@0
 DEF
 llvm-dlltool -m i386 -k -d "$work/ws.def" -l "$work/ws.lib"
+printf 'LIBRARY Normaliz.dll\nEXPORTS\n IdnToAscii@20\n IdnToUnicode@20\n' > "$work/idn.def"
+llvm-dlltool -m i386 -k -d "$work/idn.def" -l "$work/idn.lib"
+printf 'LIBRARY Secur32.dll\nEXPORTS\n GetUserNameExW@12\n' > "$work/names.def"
+llvm-dlltool -m i386 -k -d "$work/names.def" -l "$work/names.lib"
+printf 'LIBRARY WinHTTP.dll\nEXPORTS\n WinHttpGetIEProxyConfigForCurrentUser@4\n' > "$work/http.def"
+llvm-dlltool -m i386 -k -d "$work/http.def" -l "$work/http.lib"
 cat > "$work/ucrtbase.def" <<'DEF'
 LIBRARY ucrtbase.dll
 EXPORTS
@@ -161,6 +170,8 @@ EXPORTS
  __stdio_common_vswprintf_s
  strncat_s
  _clearfp
+ _itow_s
+ _ui64tow_s
  _controlfp_s
  __initialize_lconv_for_unsigned_char
 DEF
@@ -170,7 +181,7 @@ clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-prot
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll

@@ -354,6 +354,8 @@ __declspec(noreturn) void WIN(ExitThread, 4) ExitThread(u32 status) {
         }
         notify_thread(3);
     }
+    extern void release_queue(void);
+    release_queue();
     wxe_call(2, 0, status, 0, 0);
     __builtin_trap();
 }
@@ -615,6 +617,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
          equals(name, "ole32.dll") || equals(name, "msi.dll") || equals(name, "cabinet.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
+         equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
@@ -1677,3 +1680,30 @@ int WIN(QueryFullProcessImageNameW, 16)
     *cap = n;
     return 1;
 }
+
+static int module_ex(u32 flags, const void *name, u32 *module, int wide) {
+    if (!module || (flags & ~7u) || (flags & 3u) == 3u) {
+        SetLastError(87);
+        return 0;
+    }
+    *module = 0;
+    if (flags & 4) {
+        u32 region[7];
+        if (!VirtualQuery(name, region, sizeof region) || region[6] != 0x1000000) {
+            SetLastError(126);
+            return 0;
+        }
+        *module = region[1];
+    } else
+        *module = lookup(name, wide, 0xa00, 1);
+    // Both the executable and the built-in system runtime are pinned
+    // for the process lifetime, including on an unchanged-refcount lookup.
+    return *module != 0;
+}
+int WIN(GetModuleHandleExW, 12) GetModuleHandleExW(u32 flags, const u16 *name, u32 *module) {
+    return module_ex(flags, name, module, 1);
+}
+int WIN(GetModuleHandleExA, 12) GetModuleHandleExA(u32 flags, const char *name, u32 *module) {
+    return module_ex(flags, name, module, 0);
+}
+CRT __declspec(noreturn) void terminate(void) { abort(); }

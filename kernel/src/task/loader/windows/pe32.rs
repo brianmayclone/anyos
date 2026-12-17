@@ -144,6 +144,9 @@ fn link(
                 | "comctl32.dll"
                 | "version.dll"
                 | "imm32.dll"
+                | "secur32.dll"
+                | "winhttp.dll"
+                | "normaliz.dll"
                 | "ws2_32.dll"
                 | "user32.dll"
         ) || dll.starts_with("api-ms-win-core-")
