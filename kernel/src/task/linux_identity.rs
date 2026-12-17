@@ -6,7 +6,9 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 const MAPPED_UID: u32 = 1;
 const MAPPED_GID: u32 = 2;
 const DENY_GROUPS: u32 = 4;
-const OVERFLOW: u16 = 65534;
+/// UID/GID presented for unmapped namespace credentials, also exposed in
+/// procfs so applications can distinguish them from mapped identities.
+pub(crate) const OVERFLOW: u16 = 65534;
 pub const CAP_SETGID: u64 = 1 << 6;
 pub const CAP_SETUID: u64 = 1 << 7;
 // Only applies to creation of nested namespaces, never to native privileges.

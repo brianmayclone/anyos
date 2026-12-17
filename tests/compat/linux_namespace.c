@@ -42,6 +42,19 @@ static int child(void *p) {
     struct stat s;
     CHECK(stat("/proc/self/ns/user", &s) == 0 && s.st_ino != *(ino_t *)p);
     CHECK(getuid() == 65534 && getgid() == 65534);
+    int kernel = open("/proc/sys/kernel", O_RDONLY | O_DIRECTORY);
+    CHECK(kernel >= 0);
+    for (int i = 0; i < 2; i++) {
+        const char *name = i ? "overflowgid" : "overflowuid";
+        char actual[24], expected[24];
+        int n = snprintf(expected, sizeof expected, "%u\n", i ? getgid() : getuid());
+        int fd = openat(kernel, name, O_RDONLY);
+        CHECK(fd >= 0 && read(fd, actual, 1) == 1);
+        CHECK(read(fd, actual + 1, sizeof actual - 1) == n - 1);
+        CHECK(!memcmp(actual, expected, n) && read(fd, actual, 1) == 0);
+        CHECK(close(fd) == 0 && openat(kernel, name, O_WRONLY) == -1 && errno == EACCES);
+    }
+    CHECK(close(kernel) == 0);
     CHECK(write_file("/proc/self/gid_map", "1000 1000 1\n") == -1 && errno == EPERM);
     CHECK(write_file("/proc/self/setgroups", "deny") == 4);
     CHECK(write_file("/proc/self/gid_map", "1000 1000 1\n") == 12);

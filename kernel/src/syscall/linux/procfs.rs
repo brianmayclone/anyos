@@ -7,6 +7,9 @@ use alloc::vec::Vec;
 const PROCFS_DEV: u64 = 0x1cf;
 const LINUX_PROC_AUXV: u16 = 129;
 const LINUX_PROC_SELF_LINK: u16 = 130;
+const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
+const LINUX_PROC_OVERFLOWUID: u16 = 132;
+const LINUX_PROC_OVERFLOWGID: u16 = 133;
 const PROCFS_INO_BASE: u64 = 0x7000;
 const DT_REG: u8 = 8;
 const DT_DIR: u8 = 4;
@@ -178,6 +181,9 @@ pub(super) fn linux_proc_node(path: &str) -> Option<(u16, u32)> {
         "loadavg" => Some((LINUX_PROC_LOADAVG, 0)),
         "version" => Some((LINUX_PROC_VERSION, 0)),
         "sys" => Some((LINUX_PROC_SYS_DIR, 0)),
+        "sys/kernel" => Some((LINUX_PROC_SYS_KERNEL_DIR, 0)),
+        "sys/kernel/overflowuid" => Some((LINUX_PROC_OVERFLOWUID, 0)),
+        "sys/kernel/overflowgid" => Some((LINUX_PROC_OVERFLOWGID, 0)),
         "sys/fs/inotify/max_user_watches" => Some((LINUX_PROC_WATCHES, 0)),
         "sys/crypto" => Some((LINUX_PROC_SYS_CRYPTO_DIR, 0)),
         "sys/crypto/fips_enabled" => Some((LINUX_PROC_FIPS_ENABLED, 0)),
@@ -247,6 +253,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
             }
         }
         LINUX_PROC_SYS_DIR => Some(String::from("/proc/sys")),
+        LINUX_PROC_SYS_KERNEL_DIR => Some(String::from("/proc/sys/kernel")),
         LINUX_PROC_SYS_CRYPTO_DIR => Some(String::from("/proc/sys/crypto")),
         LINUX_PROC_PID_FD_ENTRY => {
             let (target_pid, fd) = unpack_proc_fd(pid);
@@ -270,6 +277,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
             | LINUX_PROC_PID_NS
             | LINUX_PROC_PID_FD_DIR
             | LINUX_PROC_SYS_DIR
+            | LINUX_PROC_SYS_KERNEL_DIR
             | LINUX_PROC_SYS_CRYPTO_DIR
     )
 }
@@ -368,6 +376,9 @@ fuseblk\n"
         LINUX_PROC_AUXV => linux_proc_auxv(pid),
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
         LINUX_PROC_FIPS_ENABLED => b"0\n".to_vec(),
+        LINUX_PROC_OVERFLOWUID | LINUX_PROC_OVERFLOWGID => {
+            format!("{}\n", crate::task::linux_identity::OVERFLOW).into_bytes()
+        }
         _ => Vec::new(),
     }
 }
@@ -745,10 +756,20 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
         LINUX_PROC_SYS_DIR => {
             push_dirent(
                 &mut entries,
+                "kernel",
+                proc_inode(LINUX_PROC_SYS_KERNEL_DIR, 0),
+                DT_DIR,
+            );
+            push_dirent(
+                &mut entries,
                 "crypto",
                 proc_inode(LINUX_PROC_SYS_CRYPTO_DIR, 0),
                 DT_DIR,
             );
+        }
+        LINUX_PROC_SYS_KERNEL_DIR => {
+            push_dirent(&mut entries, "overflowuid", proc_inode(LINUX_PROC_OVERFLOWUID, 0), DT_REG);
+            push_dirent(&mut entries, "overflowgid", proc_inode(LINUX_PROC_OVERFLOWGID, 0), DT_REG);
         }
         LINUX_PROC_SYS_CRYPTO_DIR => {
             push_dirent(
