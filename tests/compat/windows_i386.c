@@ -300,6 +300,61 @@ API int AllocateAndInitializeSid(const void *, unsigned char, u32, u32, u32, u32
                                  void **);
 API int EqualSid(const void *, const void *);
 API void *FreeSid(void *);
+API int DuplicateToken(u32, u32, u32 *);
+API u32 CreateEventExW(void *, const uint16_t *, u32, u32);
+API int SetEvent(u32);
+API int ResetEvent(u32);
+API u32 WaitForMultipleObjects(u32, u32 *, int, u32);
+API u32 CreateMutexW(void *, int, const uint16_t *);
+API int ReleaseMutex(u32);
+API u32 CreateSemaphoreW(void *, int, int, const uint16_t *);
+API int ReleaseSemaphore(u32, int, int *);
+API u32 CreateIoCompletionPort(u32, u32, u32, u32);
+API int PostQueuedCompletionStatus(u32, u32, u32, u32);
+API int GetQueuedCompletionStatus(u32, u32 *, u32 *, u32 *, u32);
+API int GetProcessAffinityMask(u32, u32 *, u32 *);
+API void GetSystemInfo(u32 *);
+API int GetLocaleInfoEx(const uint16_t *, u32, uint16_t *, int);
+__declspec(dllimport) int __cdecl strncat_s(char *, u32, const char *, u32);
+
+static int profile_test(void) {
+    u32 p, sys, info[9] = {0}, value = 0;
+    uint16_t buf[8];
+    GetSystemInfo(info);
+    char str[6] = "12";
+    return GetProcessAffinityMask(~0u, &p, &sys) && p && p == sys && sys == info[4] &&
+           GetLocaleInfoEx(0, 0x5c, 0, 0) == 6 && GetLocaleInfoEx(L"en-US", 0x5c, buf, 6) == 6 &&
+           buf[3] == 'U' && GetLocaleInfoEx(L"de-DE", 0x20000001, (uint16_t *)&value, 2) == 2 &&
+           value == 0x407 && !GetLocaleInfoEx(0, 0x5c, buf, 5) && GetLastError() == 122 &&
+           strncat_s(str, sizeof str, "3456", ~0u) == 80 && str[4] == '5' && !str[5] &&
+           strncat_s(str, sizeof str, "6", 1) == 34 && !*str;
+}
+static int sync_test(void) {
+    u32 a = CreateEventExW(0, 0, 1, 0x1f0003), b = CreateEventExW(0, 0, 2, 0x100002);
+    u32 items[2] = {a, b};
+    if (!a || !b || a == b || WaitForMultipleObjects(2, items, 0, 0) != 1 ||
+        WaitForSingleObject(b, 0) != 258 || !SetEvent(a) || WaitForSingleObject(a, 0) ||
+        WaitForSingleObject(a, 0) || !ResetEvent(a) || WaitForSingleObject(a, 0) != 258 || !CloseHandle(a) ||
+        SetEvent(a) || !CloseHandle(b))
+        return 0;
+    a = CreateMutexW(0, 1, L"Local\\WxeI386");
+    b = CreateMutexW(0, 0, L"Local\\WxeI386");
+    if (!a || !b || GetLastError() != 183 || WaitForSingleObject(b, 0) || !ReleaseMutex(b) ||
+        !ReleaseMutex(a) || ReleaseMutex(a) || !CloseHandle(b) || !CloseHandle(a))
+        return 0;
+    int prev = -1;
+    a = CreateSemaphoreW(0, 0, 1, 0);
+    if (!a || WaitForSingleObject(a, 0) != 258 || !ReleaseSemaphore(a, 1, &prev) || prev ||
+        ReleaseSemaphore(a, 1, &prev) || WaitForSingleObject(a, 0) || !CloseHandle(a))
+        return 0;
+    u32 bytes, key, over = 19;
+    a = CreateIoCompletionPort(~0u, 0, 0, 0);
+    return a && !GetQueuedCompletionStatus(a, &bytes, &key, &over, 0) && GetLastError() == 258 && !over &&
+           PostQueuedCompletionStatus(a, 9, 15, 0x1234) && PostQueuedCompletionStatus(a, 0, 4, 0) &&
+           GetQueuedCompletionStatus(a, &bytes, &key, &over, 1) && bytes == 9 && key == 15 &&
+           over == 0x1234 && GetQueuedCompletionStatus(a, &bytes, &key, &over, 0) && !bytes && key == 4 &&
+           !over && CloseHandle(a) && !PostQueuedCompletionStatus(a, 1, 2, 3) && GetLastError() == 6;
+}
 static int token_test(void) {
     u32 h, n = 0, buf[16];
     if (OpenProcessToken(~0u, 0x28, &h) || GetLastError() != 5 || !OpenProcessToken(~0u, 8, &h) ||
@@ -312,7 +367,9 @@ static int token_test(void) {
         FreeSid(s) || !GetTokenInformation(h, 2, buf, sizeof buf, &n) || (buf[0] != 1 && buf[0] != 2) ||
         !CloseHandle(h) || GetTokenInformation(h, 1, buf, sizeof buf, &n) || GetLastError() != 6)
         return 0;
-    return 1;
+    u32 dup;
+    return OpenProcessToken(~0u, 0x2000a, &h) && !DuplicateToken(h, 2, &dup) && DuplicateToken(h, 1, &dup) &&
+           CloseHandle(h) && GetTokenInformation(dup, 8, buf, 4, &n) && buf[0] == 2 && CloseHandle(dup);
 }
 static int list_test(void) {
     uint64_t head, a = 0, b = 0;
@@ -553,6 +610,10 @@ int mainCRTStartup(void) {
         return 72;
     if (!winsock_test())
         return 36;
+    if (!profile_test())
+        return 74;
+    if (!sync_test())
+        return 75;
     if (!token_test() || !list_test())
         return 73;
     if (!cabinet_test())

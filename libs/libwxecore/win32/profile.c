@@ -528,3 +528,210 @@ int WIN(GetUserPreferredUILanguages, 16)
 }
 
 #include "../keyboard.h"
+
+int WIN(IsValidLocaleName, 4) IsValidLocaleName(const u16 *name) { return LocaleNameToLCID(name, 0) != 0; }
+
+// A locale name is independent of the keyboard layout and the process ACP.
+// Only advertise regional formatting data for profiles we actually supply.
+static int locale_info(u32 id, u32 type, u16 *out, int cap) {
+    u16 name[6], number[12];
+    if (cap < 0 || (cap && !out)) {
+        SetLastError(87);
+        return 0;
+    }
+    const u32 field = type & 0xffff;
+    const int numeric = !!(type & 0x20000000);
+    if (type & 0x1fff0000)
+        goto invalid;
+    if (id == 0 || id == 0x400 || id == 0x800)
+        id = 0x409;
+    int n = LCIDToLocaleName(id, name, 6, 0x08000000);
+    if (!n)
+        return 0;
+    const u16 *text = NULL;
+    int value = -1;
+    switch (field) {
+    case 1:
+    case 9:
+        value = id;
+        break;
+    case 0x5c:
+        text = name;
+        break;
+    case 0x59:
+    case 0x6d:
+        if (n == 1)
+            text = field == 0x59 ? L"iv" : L"";
+        else {
+            name[field == 0x6d && n == 3 ? 0 : 2] = 0;
+            text = name;
+        }
+        break;
+    case 0x5a:
+        text = n == 1 ? L"IV" : n == 3 ? L"" : name + 3;
+        break;
+    case 0x71:
+        value = n == 3;
+        break;
+    default:
+        if (id != 0x409 && id != 9 && id != 0x7f)
+            goto invalid;
+        switch (field) {
+        case 0xb:
+            value = 437;
+            break;
+        case 0x1004:
+            value = 1252;
+            break;
+        case 0x1011:
+            value = 10000;
+            break;
+        case 0xc:
+        case 0xf:
+        case 0x17:
+            text = L",";
+            break;
+        case 0xe:
+        case 0x16:
+            text = L".";
+            break;
+        case 0x10:
+        case 0x18:
+            text = L"3;0";
+            break;
+        case 0x11:
+        case 0x19:
+        case 0x1a:
+            value = 2;
+            break;
+        case 0x12:
+        case 0x1010:
+            value = 1;
+            break;
+        case 0x13:
+            text = L"0123456789";
+            break;
+        case 0x1d:
+            text = L"/";
+            break;
+        case 0x1e:
+            text = L":";
+            break;
+        case 0x28:
+            text = L"AM";
+            break;
+        case 0x29:
+            text = L"PM";
+            break;
+        case 0x50:
+            text = L"";
+            break;
+        case 0x51:
+            text = L"-";
+            break;
+        default:
+            if (id == 0x7f)
+                goto invalid;
+            switch (field) {
+            case 2:
+            case 0x72:
+            case 0x73:
+                text = n == 3 ? L"English" : L"English (United States)";
+                break;
+            case 3:
+                text = L"ENU";
+                break;
+            case 4:
+            case 0x6f:
+            case 0x1001:
+                text = L"English";
+                break;
+            case 5:
+            case 10:
+            case 13:
+            case 0x1c:
+            case 0x54:
+            case 0x56:
+                value = 1;
+                break;
+            case 6:
+            case 8:
+            case 0x1002:
+                text = L"United States";
+                break;
+            case 7:
+            case 0x68:
+                text = L"USA";
+                break;
+            case 0x67:
+                text = L"eng";
+                break;
+            case 0x14:
+                text = L"$";
+                break;
+            case 0x15:
+                text = L"USD";
+                break;
+            case 0x1b:
+            case 0x21:
+            case 0x23:
+            case 0x55:
+            case 0x57:
+            case 0x100d:
+                value = 0;
+                break;
+            case 0x1f:
+                text = L"M/d/yyyy";
+                break;
+            case 0x20:
+                text = L"dddd, MMMM d, yyyy";
+                break;
+            case 0x1003:
+                text = L"h:mm:ss tt";
+                break;
+            case 0x100c:
+                value = 6;
+                break;
+            default:
+                goto invalid;
+            }
+        }
+    }
+    if (numeric) {
+        if (value < 0)
+            goto invalid;
+        if (!cap)
+            return 2;
+        if (cap < 2) {
+            SetLastError(122);
+            return 0;
+        }
+        out[0] = value;
+        out[1] = (u32)value >> 16;
+        return 2;
+    }
+    if (value >= 0) {
+        u16 *p = number + 11;
+        *p = 0;
+        int base = (field == 1 || field == 9) ? 16 : 10;
+        do {
+            *--p = L"0123456789abcdef"[value % base];
+            value /= base;
+        } while (value || (base == 16 && p > number + 7));
+        text = p;
+    }
+    int len = 0;
+    while (text[len])
+        len++;
+    return locale_copy(text, len, out, cap);
+invalid:
+    SetLastError(1004);
+    return 0;
+}
+int WIN(GetLocaleInfoEx, 16) GetLocaleInfoEx(const u16 *name, u32 type, u16 *out, int cap) {
+    u32 id = LocaleNameToLCID(name, 0x08000000);
+    return id ? locale_info(id, type, out, cap) : 0;
+}
+int WIN(GetLocaleInfoW, 16) GetLocaleInfoW(u32 id, u32 type, u16 *out, int cap) {
+    return locale_info(id, type, out, cap);
+}

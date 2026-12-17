@@ -504,8 +504,9 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
          equals(name, "ole32.dll") || equals(name, "msi.dll") || equals(name, "cabinet.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
-         equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") ||
-         equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
+         equals(name, "version.dll") || equals(name, "comctl32.dll") || equals(name, "gdi32.dll") ||
+         equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") ||
+         equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
     if ((search & 0x200) && prefer_system)
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
@@ -1525,4 +1526,22 @@ CRT int wmemcpy_s(u16 *dst, size_t cap, const u16 *src, size_t count) {
     }
     memcpy(dst, src, 2 * count);
     return 0;
+}
+
+// WXE currently has no per-process affinity restriction. Read the active
+// CPU mask from the same anyOS snapshot as SYSTEM_INFO.
+int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *allowed, u32 *active) {
+    if (process != UINT32_MAX || !allowed || !active) {
+        SetLastError(process != UINT32_MAX ? 6 : 87);
+        return 0;
+    }
+    u32 info[9] = {0};
+    system_info(info, 0);
+    if (!info[4]) {
+        SetLastError(31);
+        return 0;
+    }
+    *allowed = info[4];
+    *active = info[4];
+    return 1;
 }

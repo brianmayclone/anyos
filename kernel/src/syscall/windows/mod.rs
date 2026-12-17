@@ -1751,6 +1751,7 @@ fn map_fd_handle(handle: u64) -> Option<u32> {
         STD_INPUT_HANDLE => Some(0),
         STD_OUTPUT_HANDLE => Some(1),
         STD_ERROR_HANDLE => Some(2),
+        h if h.wrapping_sub(handles::BASE32) < handles::MAX_SLOTS as u64 => None,
         h if h <= u32::MAX as u64 => Some(h as u32),
         _ => None,
     }

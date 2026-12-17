@@ -14,7 +14,19 @@ pub(super) const TLS_GET: u32 = 0x0277;
 pub(super) const TLS_SET: u32 = 0x0278;
 
 // Keep handles distinct from file descriptors and pseudo-handles.
-const BASE: u64 = 0x2_0000_0000;
+// Win32 and Win64 share the same slots. The PE32 gate returns only EAX,
+// so a Win64 base would truncate slot zero to NULL and alias other FDs.
+pub(super) const BASE32: u64 = 0x5200_0000;
+pub(super) const MAX_SLOTS: usize = 4096;
+fn base() -> u64 {
+    if crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386
+    {
+        BASE32
+    } else {
+        0x2_0000_0000
+    }
+}
 const TIMEOUT: u64 = 258;
 const FAILED: u64 = u32::MAX as u64;
 
@@ -65,16 +77,18 @@ fn with_handles<T>(f: impl FnOnce(&mut Handles) -> Option<T>) -> Option<T> {
 }
 
 pub(super) fn open(obj: Object) -> u64 {
-    with_handles(|h| insert(&mut h.slots, obj, 4096)).map_or(0, |i| BASE + i as u64)
+    let tag = base();
+    with_handles(|h| insert(&mut h.slots, obj, MAX_SLOTS)).map_or(0, |i| tag + i as u64)
 }
 
 pub(super) fn lookup(handle: u64) -> Option<Object> {
-    let idx = handle.checked_sub(BASE)? as usize;
+    let idx = handle.checked_sub(base())? as usize;
     with_handles(|h| h.slots.get(idx)?.clone())
 }
 
 pub(super) fn close(handle: u64) -> bool {
-    with_handles(|h| h.slots.get_mut(handle.checked_sub(BASE)? as usize)?.take()).is_some()
+    let tag = base();
+    with_handles(|h| h.slots.get_mut(handle.checked_sub(tag)? as usize)?.take()).is_some()
 }
 
 pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u64) -> u64 {

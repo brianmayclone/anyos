@@ -6,7 +6,7 @@ extern void *malloc(size_t);
 extern void free(void *);
 enum { BASE = 0x5a000000, MAX_TOKENS = 32 };
 static struct {
-    u32 handle, principal;
+    u32 handle, principal, rights, type;
 } tokens[MAX_TOKENS];
 static u32 generation;
 static int error(u32 code) {
@@ -14,27 +14,47 @@ static int error(u32 code) {
     return 0;
 }
 
-int WIN(OpenProcessToken, 12) OpenProcessToken(u32 process, u32 rights, u32 *out) {
-    if (!out)
-        return error(87);
-    *out = 0;
-    if (process != UINT32_MAX)
-        return error(6);
-    if (!(rights & 8) || (rights & ~0x20008u))
-        return error(5);
-    u32 identity;
-    if (!wxe_call(0x2aa, U(&identity), 0, 0, 0))
-        return error(5);
+static int allocate(u32 identity, u32 rights, u32 type, u32 *out) {
     for (unsigned i = 0; i < MAX_TOKENS; i++) {
         u32 handle = BASE + (generation++ & 0xffffff);
         unsigned idx = handle % MAX_TOKENS;
         if (tokens[idx].handle)
             continue;
         tokens[idx].principal = identity;
+        tokens[idx].rights = rights;
+        tokens[idx].type = type;
         *out = tokens[idx].handle = handle;
         return 1;
     }
     return error(4);
+}
+int WIN(OpenProcessToken, 12) OpenProcessToken(u32 process, u32 rights, u32 *out) {
+    if (!out)
+        return error(87);
+    *out = 0;
+    if (process != UINT32_MAX)
+        return error(6);
+    if (!(rights & 10) || (rights & ~0x2000au))
+        return error(5);
+    u32 identity;
+    if (!wxe_call(0x2aa, U(&identity), 0, 0, 0))
+        return error(5);
+    return allocate(identity, rights, 1, out);
+}
+// SecurityIdentification duplicates can be used to query membership.
+// They have no authority to become a thread's effective identity.
+int WIN(DuplicateToken, 12) DuplicateToken(u32 handle, u32 level, u32 *out) {
+    if (!out || level > 3)
+        return error(87);
+    *out = 0;
+    unsigned idx = handle % MAX_TOKENS;
+    if (!handle || tokens[idx].handle != handle)
+        return error(6);
+    if (!(tokens[idx].rights & 2))
+        return error(5);
+    if (level != 1)
+        return error(1346);
+    return allocate(tokens[idx].principal, 8, 2, out);
 }
 int close_token(u32 handle) {
     unsigned idx = handle % MAX_TOKENS;
@@ -54,6 +74,8 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, 
     unsigned idx = h % MAX_TOKENS;
     if (!h || tokens[idx].handle != h)
         return error(6);
+    if (!(tokens[idx].rights & 8))
+        return error(5);
     if (!length)
         return error(87);
     u32 value = tokens[idx].principal, uid = value & 65535, gid = value >> 16;
@@ -68,6 +90,11 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, 
     case 4:
     case 5:
         *length = 20;
+        break;
+    case 9:
+        if (tokens[idx].type != 2)
+            return error(87);
+        *length = 4;
         break;
     case 3:
     case 8:
@@ -109,9 +136,12 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, 
         sid(out + 1, 22, 2, gid);
         break;
     case 8:
+        out[0] = tokens[idx].type;
+        break;
+    case 9:
     case 18:
         out[0] = 1;
-        break; // primary token, no linked token
+        break; // SecurityIdentification or TokenElevationTypeDefault
     case 20:
         out[0] = uid == 0;
         break;

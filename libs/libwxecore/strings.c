@@ -180,6 +180,33 @@ EXPORT int strncpy_s(char *out, size_t cap, const char *src, size_t count) {
     return copy_bounded(out, cap, src, count, 0);
 }
 
+// A failed append clears the entire destination (unless _TRUNCATE
+// explicitly requests a prefix), not just the suffix passed to copy_bounded.
+static int append_bounded(void *out, size_t cap, const void *src, size_t count, int wide) {
+    if (!out && !cap && !count)
+        return 0;
+    if (!out || !cap)
+        return *_errno() = 22;
+    size_t i = 0;
+    while (i < cap && (wide ? ((const Unit *)out)[i] : ((const char *)out)[i])) i++;
+    int result = 22;
+    if (i < cap) {
+        void *suffix = wide ? (void *)((Unit *)out + i) : (void *)((char *)out + i);
+        result = copy_bounded(suffix, cap - i, src, count, wide);
+        if (!result || result == 80) return result;
+    }
+    if (wide) *(Unit *)out = 0;
+    else *(char *)out = 0;
+    return *_errno() = result;
+}
+
+EXPORT int strncat_s(char *out, size_t cap, const char *src, size_t count) {
+    return append_bounded(out, cap, src, count, 0);
+}
+EXPORT int wcsncat_s(Unit *out, size_t cap, const Unit *src, size_t count) {
+    return append_bounded(out, cap, src, count, 1);
+}
+
 // Both long and int are 32-bit on Win64. Accumulate unsigned so INT_MIN
 // and overlong decimal inputs don't overflow a signed intermediate.
 EXPORT int _wtol(const Unit *s) {
@@ -248,6 +275,12 @@ EXPORT int _strnicmp(const char *a, const char *b, size_t count) {
 }
 EXPORT int _stricmp(const char *a, const char *b) {
     return _strnicmp(a, b, SIZE_MAX);
+}
+EXPORT int strcat_s(char *out, size_t cap, const char *src) {
+    return append_bounded(out, cap, src, SIZE_MAX-1, 0);
+}
+EXPORT int wcscat_s(Unit *out, size_t cap, const Unit *src) {
+    return append_bounded(out, cap, src, SIZE_MAX-1, 1);
 }
 EXPORT int strcpy_s(char *out, size_t cap, const char *src) {
     return copy_bounded(out, cap, src, SIZE_MAX-1, 0);

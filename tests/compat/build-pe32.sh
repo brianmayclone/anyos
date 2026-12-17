@@ -62,6 +62,20 @@ EXPORTS
  VerifyVersionInfoW@16
  CreateProcessW@40
  WaitForSingleObject@8
+ WaitForMultipleObjects@16
+ CreateEventExW@16
+ SetEvent@4
+ ResetEvent@4
+ CreateMutexW@12
+ ReleaseMutex@4
+ CreateSemaphoreW@16
+ ReleaseSemaphore@12
+ CreateIoCompletionPort@16
+ GetQueuedCompletionStatus@20
+ PostQueuedCompletionStatus@16
+ GetProcessAffinityMask@12
+ GetSystemInfo@4
+ GetLocaleInfoEx@16
  GetExitCodeProcess@8
  CloseHandle@4
  GetThreadTimes@20
@@ -87,6 +101,7 @@ EXPORTS
  EventEnabled@12
  EventWrite@20
  OpenProcessToken@12
+ DuplicateToken@12
  GetTokenInformation@20
  AllocateAndInitializeSid@44
  EqualSid@8
@@ -125,6 +140,7 @@ EXPORTS
  __stdio_common_vsprintf_s
  __stdio_common_vsnprintf_s
  __stdio_common_vswprintf_s
+ strncat_s
  _controlfp_s
  __initialize_lconv_for_unsigned_char
 DEF

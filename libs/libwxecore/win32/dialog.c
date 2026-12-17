@@ -452,3 +452,19 @@ int WIN(GetMessageA, 16) GetMessageA(u32 *out, u32 hwnd, u32 low, u32 high) {
     return GetMessageW(out, hwnd, low, high);
 }
 int WIN(DispatchMessageA, 4) DispatchMessageA(const u32 *msg) { return DispatchMessageW(msg); }
+
+// WXE's UI bridge pre-registers the progress, bar and extended combo
+// classes at startup. InitCommonControls requests the legacy set without
+// a result. The Ex variant must report unsupported class groups.
+void WIN(InitCommonControls, 0) InitCommonControls(void) {}
+int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
+    if (!request || request[0] != 8) {
+        SetLastError(87);
+        return 0;
+    }
+    if (request[1] & ~(4u | 32u | 512u | 1024u | 16384u)) {
+        SetLastError(50);
+        return 0;
+    }
+    return 1;
+}

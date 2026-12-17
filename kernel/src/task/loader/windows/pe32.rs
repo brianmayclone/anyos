@@ -140,6 +140,8 @@ fn link(
                 | "cabinet.dll"
                 | "msi.dll"
                 | "gdi32.dll"
+                | "comctl32.dll"
+                | "version.dll"
                 | "ws2_32.dll"
                 | "user32.dll"
         ) || dll.starts_with("api-ms-win-core-")
