@@ -172,6 +172,13 @@ void test_runtime(void) {
         ExpandEnvironmentStringsW(L"%SystemRoot%", root, 16) != 11) ExitProcess(82);
     for (unsigned i = 0; i < 11; i++)
         if (root[i] != L"C:\\Windows"[i]) ExitProcess(82);
+    Unit folders[96];
+    static const Unit expected_folders[] = L"C:\\Program Files;C:\\Program Files (x86);C:\\Program Files\\Common Files";
+    if (ExpandEnvironmentStringsW(L"%programfiles%;%ProgramFiles(x86)%;%CommonProgramW6432%",
+                                  folders, 96) != sizeof(expected_folders) / sizeof(*expected_folders))
+        ExitProcess(82);
+    for (unsigned i = 0; i < sizeof(expected_folders) / sizeof(*expected_folders); ++i)
+        if (folders[i] != expected_folders[i]) ExitProcess(82);
     uintptr_t event = CreateEventExW(NULL, NULL, 3, 0x1f0003);
     if (!event || WaitForSingleObject(event, 0) || WaitForSingleObject(event, 0) ||
         !ResetEvent(event) || WaitForSingleObject(event, 0) != 258 || !CloseHandle(event))

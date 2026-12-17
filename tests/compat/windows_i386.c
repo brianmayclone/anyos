@@ -246,6 +246,9 @@ API void *TlsGetValue(u32);
 API int TlsSetValue(u32, void *);
 API int TlsFree(u32);
 API uint16_t *GetEnvironmentStringsW(void);
+API u32 GetEnvironmentVariableW(const uint16_t *, uint16_t *, u32);
+API int SetEnvironmentVariableW(const uint16_t *, const uint16_t *);
+API u32 ExpandEnvironmentStringsW(const uint16_t *, uint16_t *, u32);
 API int FreeEnvironmentStringsW(uint16_t *);
 API uint64_t VerSetConditionMask(uint64_t, u32, unsigned char);
 API int VerifyVersionInfoW(const u32 *, u32, uint64_t);
@@ -1119,6 +1122,19 @@ static int __stdcall count_locales(uint16_t *name, u32 flags, intptr_t param) {
     return *count < 3;
 }
 static int profile_test(void) {
+    uint16_t path[96];
+    if (GetEnvironmentVariableW(L"programfiles", path, 96) != 22 ||
+        !text_equal(path, L"C:\\Program Files (x86)") ||
+        ExpandEnvironmentStringsW(L"%ProgramW6432%\\bin", path, 96) != 21 ||
+        !text_equal(path, L"C:\\Program Files\\bin") ||
+        !ExpandEnvironmentStringsW(L"%commonprogramfiles%", path, 96) ||
+        !text_equal(path, L"C:\\Program Files (x86)\\Common Files") ||
+        !SetEnvironmentVariableW(L"WxeCase", L"A") || !SetEnvironmentVariableW(L"WXECASE", L"Z") ||
+        GetEnvironmentVariableW(L"wxecase", path, 96) != 1 || !text_equal(path, L"Z") ||
+        !SetEnvironmentVariableW(L"wxecase", 0) || GetEnvironmentVariableW(L"WxeCase", path, 96) ||
+        GetLastError() != 203 || ExpandEnvironmentStringsW(L"%WxeCase%", path, 96) != 10 ||
+        !text_equal(path, L"%WxeCase%"))
+        return 0;
     uint64_t kib = ~0ULL;
     if (GetPhysicallyInstalledSystemMemory(0) || GetLastError() != 87)
         return 0;

@@ -231,7 +231,9 @@ pub(super) fn wxe_get_env_var_w(name_ptr: u64, buf_ptr: u64, size_chars: u64) ->
     let Some(pd) = current_process_pd() else {
         return 0;
     };
-    let Some(value) = crate::task::env::get(pd, &name) else {
+    // Only the Windows environment store folds ASCII case. The PEB and
+    // CRT vectors retain the spelling supplied at process creation.
+    let Some(value) = crate::task::env::get(pd, &name.to_ascii_uppercase()) else {
         // GLib distinguishes an unset variable from an empty string via
         // GetLastError, even when both cases return zero.
         write_user_u32(super::last_error_address(), 203); // ERROR_ENVVAR_NOT_FOUND
@@ -257,6 +259,7 @@ pub(super) fn wxe_set_env_var_w(name_ptr: u64, value_ptr: u64) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
+    let name = name.to_ascii_uppercase();
     if value_ptr == 0 {
         crate::task::env::unset(pd, &name);
     } else {
@@ -374,7 +377,7 @@ pub(super) fn wxe_expand_env_w(src_ptr: u64, dst_ptr: u64, size_chars: u64) -> u
                 let name: String = chars[i + 1..i + 1 + end].iter().collect();
                 if name.is_empty() {
                     out.push('%');
-                } else if let Some(val) = crate::task::env::get(pd, &name) {
+                } else if let Some(val) = crate::task::env::get(pd, &name.to_ascii_uppercase()) {
                     out.push_str(&val);
                 } else {
                     out.push('%');

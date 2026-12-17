@@ -73,6 +73,9 @@ EXPORTS
  TlsSetValue@8
  TlsFree@4
  GetEnvironmentStringsW@0
+ GetEnvironmentVariableW@12
+ SetEnvironmentVariableW@8
+ ExpandEnvironmentStringsW@12
  FreeEnvironmentStringsW@4
  VerSetConditionMask@16
  VerifyVersionInfoW@16

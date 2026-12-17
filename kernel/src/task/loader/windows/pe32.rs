@@ -388,9 +388,7 @@ pub(super) fn load(
     pages += install_tls(pd, &data, &info, &mut block, &mut module)?;
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
-    let mut env = default_environment_entries();
-    env.push("PROCESSOR_ARCHITECTURE=x86".into());
-    env.push("PROCESSOR_ARCHITEW6432=AMD64".into());
+    let env = default_environment_entries(true);
     crt_vectors(&mut block, &image, args, &env)?;
     if command.len() >= WXE_MAX_STRING_BYTES
         || command.encode_utf16().count() * 2 >= WXE_MAX_STRING_BYTES
@@ -482,7 +480,7 @@ pub(super) fn load(
     register_module(pd.as_u64(), module);
     for entry in &env {
         if let Some((key, value)) = entry.split_once('=') {
-            crate::task::env::set(pd.as_u64(), key, value);
+            crate::task::env::set(pd.as_u64(), &key.to_ascii_uppercase(), value);
         }
     }
     crate::serial_verbose_println!(

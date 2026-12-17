@@ -477,7 +477,7 @@ fn install_wxe_process_block(
         WXE_MAX_STRING_BYTES,
     )?;
 
-    let env_entries = default_environment_entries();
+    let env_entries = default_environment_entries(false);
     write_env_a(&mut block, WXE_ENV_A_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
     write_env_w(&mut block, WXE_ENV_W_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
     // UCRT exposes char **envp, distinct from the Win32 flat environment
@@ -584,7 +584,7 @@ fn install_wxe_process_block(
     let pd_u64 = pd_phys.as_u64();
     for entry in &env_entries {
         if let Some((key, value)) = entry.split_once('=') {
-            crate::task::env::set(pd_u64, key, value);
+            crate::task::env::set(pd_u64, &key.to_ascii_uppercase(), value);
         }
     }
 
@@ -769,7 +769,7 @@ fn write_env_w(
     Ok(())
 }
 
-fn default_environment_entries() -> Vec<String> {
+fn default_environment_entries(wow64: bool) -> Vec<String> {
     let mut entries = Vec::new();
     entries.push(String::from("COMSPEC=C:\\Windows\\System32\\cmd.exe"));
     entries.push(String::from("SystemDrive=C:"));
@@ -779,6 +779,22 @@ fn default_environment_entries() -> Vec<String> {
     entries.push(String::from("APPDATA=C:\\Users\\Default\\AppData\\Roaming"));
     entries.push(String::from("LOCALAPPDATA=C:\\Users\\Default\\AppData\\Local"));
     entries.push(String::from("PROGRAMDATA=C:\\ProgramData"));
+    // Both architectures see the explicit 32-bit and 64-bit directories.
+    // The unqualified names refer to the current process architecture.
+    entries.push(String::from("ProgramW6432=C:\\Program Files"));
+    entries.push(String::from("CommonProgramW6432=C:\\Program Files\\Common Files"));
+    entries.push(String::from("ProgramFiles(x86)=C:\\Program Files (x86)"));
+    entries.push(String::from("CommonProgramFiles(x86)=C:\\Program Files (x86)\\Common Files"));
+    if wow64 {
+        entries.push(String::from("ProgramFiles=C:\\Program Files (x86)"));
+        entries.push(String::from("CommonProgramFiles=C:\\Program Files (x86)\\Common Files"));
+        entries.push(String::from("PROCESSOR_ARCHITECTURE=x86"));
+        entries.push(String::from("PROCESSOR_ARCHITEW6432=AMD64"));
+    } else {
+        entries.push(String::from("ProgramFiles=C:\\Program Files"));
+        entries.push(String::from("CommonProgramFiles=C:\\Program Files\\Common Files"));
+        entries.push(String::from("PROCESSOR_ARCHITECTURE=AMD64"));
+    }
     entries.push(String::from("TEMP=C:\\Windows\\Temp"));
     entries.push(String::from("TMP=C:\\Windows\\Temp"));
     entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD"));
