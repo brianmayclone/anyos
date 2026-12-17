@@ -22,6 +22,9 @@ pub fn run(args: &str) {
     let lw = dpi::logical_size(width, scale).max(1);
     let lh = dpi::logical_size(height, scale).max(1);
     let title = fields.next().unwrap_or("Windows");
+    // Publish the fallback before the compositor announces the new window.
+    // A bootstrap window can close before the next Dock refresh.
+    let mut controls = crate::controls::Controls::new(shm, title, scale);
     let win = ui::Window::new_with_flags(
         title,
         -1,
@@ -99,7 +102,6 @@ pub fn run(args: &str) {
         surface.push(WM_CLOSE, 0, 0);
     });
     let mut pixels = anyos_std::vec![0u32;(width*height) as usize];
-    let mut controls = crate::controls::Controls::new(shm, title, scale);
     let timer = ui::set_timer(10, move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();

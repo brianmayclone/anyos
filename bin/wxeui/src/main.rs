@@ -33,9 +33,11 @@ fn main() {
     let Some((caption, text)) = args.next().and_then(|s| s.split_at_checked(len)) else {
         return;
     };
-    if anyui::init() && show_dialog(flags, caption, text, None) {
+    if anyui::init() {
         let _icon = artwork::fallback();
-        anyui::run();
+        if show_dialog(flags, caption, text, None) {
+            anyui::run();
+        }
     }
     process::exit(RESULT.load(Ordering::Relaxed));
 }
