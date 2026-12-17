@@ -21,6 +21,7 @@ def prepare(root, opt, glibc):
     shutil.copyfile(glibc / "ld-linux.so.2", lib / "ld-linux.so.2")
     shutil.copyfile(glibc / "libc.so.6", multiarch / "libc.so.6")
     for source, native, compat in (("linux_i386.c", "space64", "pie32"),
+                                   ("linux_modes.c", "modes64", "modes32"),
                                    ("linux_pselect.c", "ps64", "ps32")):
         subprocess.run(["cc", "-static", "-O2", HERE / source, "-o", opt / native], check=True)
         subprocess.run(["cc", "-m32", "-fPIE", "-ffreestanding", "-fno-stack-protector",
@@ -43,6 +44,10 @@ def main():
             check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")
         print("PASS ELF32 launch, execve, clock_nanosleep, fork, clone, TIDs, inherited sockets and wait")
         if args.glibc:
+            for program in ("modes32", "modes64"):
+                check(b"LXE_MODES_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " creation, umask, mode or rename failed")
+            print("PASS i386 and x86-64 creation modes, umask, fchmodat and rename")
             for program, marker in (("ps64", b"LXE_PSELECT_AMD64_OK"),
                                     ("ps32", b"LXE_PSELECT_I386_OK")):
                 check(marker in guest.command("lxe run --user /opt/" + program),

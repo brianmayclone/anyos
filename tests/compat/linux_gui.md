@@ -41,6 +41,13 @@ and check `sendmsg`, `recvmsg`, descriptor passing, credentials and partial
 local MTU error and check `pselect6` descriptor limits and signal masks.
 The i386 test covers both time32 and time64.
 
+The same run executes `/opt/modes32` and `/opt/modes64`. Both check
+`open` with `O_CREAT`, `creat`, `chmod`, `fchmod`, `fchmodat`, `statx`,
+rename and the effect of `umask` across pthread creation and fork.
+An independent exFAT reboot test preserved the six-byte payload, UID
+1000, mode 0755 and execute access. CoreFS, FUSE and SMB have only
+been checked at build time for this change.
+
 The separate [Steam test](https://github.com/brianmayclone/anyos/issues/81)
 used an unprivileged 32-bit Valve updater from the Debian package. It
 opened an X11 window offline. In the online guest, DHCP supplied the DNS
@@ -50,7 +57,12 @@ initially stopped at a relative symbolic link. After LXE added i386
 `symlink` and `symlinkat`, the updater reused its cached download,
 extracted 13,352 files and completed the first update on an 8 GiB
 guest volume. The updated build restarted, verified the local files
-and began fetching `steam_client_steamrt64` version 1797451042.
+and completed the second update to `steam_client_steamrt64` version
+1797451042. Both stages requested a restart with code 42. The original
+launcher then rejected the new executable because it had mode 0644.
+The [file creation fix](https://github.com/brianmayclone/anyos/issues/117)
+preserves requested permissions for new files and leaves existing files
+unchanged.
 This test does not cover sign-in, game rendering, sound or input. Reading a local Steam Snap is a separate
 [package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).
 

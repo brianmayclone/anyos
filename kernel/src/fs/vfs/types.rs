@@ -82,6 +82,16 @@ pub trait Filesystem: Send + Sync {
     /// Create a new file or directory under the given parent inode.
     /// Returns the new child's inode.
     fn create(&self, parent_inode: u32, name: &str, file_type: FileType) -> Result<u32, FsError>;
+    /// Create with an initial local mode, under the same lock as insertion.
+    /// Native callers use None to keep the driver's usual default.
+    fn create_with_mode(
+        &self, parent: u32, name: &str, kind: FileType, mode: Option<u16>,
+    ) -> Result<u32, FsError> {
+        if mode.is_some() {
+            return Err(FsError::NotSupported);
+        }
+        self.create(parent, name, kind)
+    }
     /// Delete a file or directory by name under the given parent inode.
     fn delete(&self, parent_inode: u32, name: &str) -> Result<(), FsError>;
 

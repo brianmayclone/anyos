@@ -950,6 +950,7 @@ static SWAP_RESERVATION: AtomicU32 = AtomicU32::new(0);
 
 struct DetachedOpenResult {
     swap_reservation: u32,
+    mode: u16,
     times: FileTimes,
     path: String,
     file_type: FileType,
@@ -1122,7 +1123,7 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
     Ok(None)
 }
 
-fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsError> {
+fn execute_detached_open(plan: DetachedOpen, mode: Option<u16>) -> Result<DetachedOpenResult, FsError> {
     match plan.backend {
         DetachedOpenBackend::CoreFs(driver) => {
             let q = if plan.lookup_path.is_empty() {
@@ -1130,11 +1131,11 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
             } else {
                 plan.lookup_path.as_str()
             };
-            let (inode, file_type, size) = match Filesystem::lookup(driver.as_ref(), q) {
+            let (inode, file_type, size, stored_mode) = match driver.lookup_with_mode(q) {
                 Ok(r) => {
                     if plan.flags.truncate && plan.flags.write {
                         driver.truncate_file(r.0, 0)?;
-                        (r.0, r.1, 0)
+                        (r.0, r.1, 0, r.3)
                     } else {
                         r
                     }
@@ -1146,18 +1147,20 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                     if parent_type != FileType::Directory {
                         return Err(FsError::NotADirectory);
                     }
-                    let new_inode = Filesystem::create(
+                    let new_inode = Filesystem::create_with_mode(
                         driver.as_ref(),
                         parent_inode,
                         &name,
                         FileType::Regular,
+                        mode,
                     )?;
-                    (new_inode, FileType::Regular, 0)
+                    (new_inode, FileType::Regular, 0, mode.unwrap_or(0xF11))
                 }
                 Err(e) => return Err(e),
             };
 
             Ok(DetachedOpenResult {
+                mode: stored_mode,
                 swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
                 times: FileTimes::default(),
                 path: plan.path,
@@ -1177,12 +1180,12 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                 plan.lookup_path.as_str()
             };
             let lookup_result = if plan.flags.write || plan.flags.create || plan.flags.truncate {
-                exfat.lookup_with_times(q)
+                exfat.lookup_with_metadata(q)
             } else {
-                resolve_exfat_path(&exfat, q, true).map(|r| (r.inode, r.file_type, r.size, r.times))
+                resolve_exfat_path(&exfat, q, true).map(|r| (r.inode, r.file_type, r.size, r.times, r.mode))
             };
-            let (inode, file_type, size, parent_cluster, times) = match lookup_result {
-                Ok((inode, file_type, size, times)) => {
+            let (inode, file_type, size, parent_cluster, times, stored_mode) = match lookup_result {
+                Ok((inode, file_type, size, times, stored_mode)) => {
                     if plan.flags.write && !plan.flags.truncate
                         && exfat.is_unwritten(crate::fs::exfat::decode_inode(inode).0)
                     {
@@ -1198,7 +1201,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                         };
                         let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
                         exfat.truncate_file(pc, filename)?;
-                        (0u32, file_type, 0u64, pc, FileTimes::default())
+                        (0u32, file_type, 0u64, pc, FileTimes::default(), stored_mode)
                     } else {
                         let parent_cluster = if plan.flags.write {
                             let (parent_path, _) = split_parent_name(q)?;
@@ -1215,7 +1218,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                         } else {
                             0
                         };
-                        (inode, file_type, size, parent_cluster, times)
+                        (inode, file_type, size, parent_cluster, times, stored_mode)
                     }
                 }
                 Err(FsError::NotFound) if plan.flags.create => {
@@ -1230,13 +1233,14 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                         return Err(FsError::NotADirectory);
                     }
                     let pc = crate::fs::exfat::decode_inode(pr_inode).0;
-                    exfat.create_file(pc, filename)?;
-                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
+                    exfat.create_file_with_mode(pc, filename, mode)?;
+                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default(), mode.unwrap_or(0xFFF))
                 }
                 Err(e) => return Err(e),
             };
 
             Ok(DetachedOpenResult {
+                mode: stored_mode,
                 swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
                 path: plan.path,
                 file_type,
@@ -1274,6 +1278,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
         path_retired: false,
+        mode: result.mode,
         times: result.times,
         fd: slot_id,
         path: result.path,
@@ -1681,7 +1686,7 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
     Ok(None)
 }
 
-fn execute_detached_mkdir(plan: DetachedMkdir) -> Result<(), FsError> {
+fn execute_detached_mkdir(plan: DetachedMkdir, mode: Option<u16>) -> Result<(), FsError> {
     match plan.backend {
         DetachedMkdirBackend::CoreFs(driver) => {
             let (parent_inode, parent_type, _) =
@@ -1689,11 +1694,12 @@ fn execute_detached_mkdir(plan: DetachedMkdir) -> Result<(), FsError> {
             if parent_type != FileType::Directory {
                 return Err(FsError::NotADirectory);
             }
-            Filesystem::create(
+            Filesystem::create_with_mode(
                 driver.as_ref(),
                 parent_inode,
                 &plan.name,
                 FileType::Directory,
+                mode,
             )?;
             Ok(())
         }
@@ -1703,11 +1709,12 @@ fn execute_detached_mkdir(plan: DetachedMkdir) -> Result<(), FsError> {
             if parent_type != FileType::Directory {
                 return Err(FsError::NotADirectory);
             }
-            Filesystem::create(
+            Filesystem::create_with_mode(
                 driver.as_ref(),
                 parent_inode,
                 &plan.name,
                 FileType::Directory,
+                mode,
             )?;
             Ok(())
         }
@@ -2468,12 +2475,20 @@ pub fn has_overlay() -> bool {
 
 /// Open a file by path with the given flags. Returns a file descriptor on success.
 pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
+    open_with_mode(path, flags, None)
+}
+
+/// Use the requested mode only in the filesystem's create branch. An
+/// O_CREAT open of an existing entry must leave its permissions untouched.
+pub(crate) fn open_with_mode(
+    path: &str, flags: FileFlags, mode: Option<u16>,
+) -> Result<FileDescriptor, FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_open(path, flags)? {
-        let result = execute_detached_open(plan)?;
+        let result = execute_detached_open(plan, mode)?;
         return insert_detached_open(result);
     }
 
@@ -2499,6 +2514,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 
         let file = OpenFile {
             path_retired: false,
+            mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
@@ -2537,6 +2553,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
                         path_retired: false,
+                        mode: 0,
                         times: FileTimes::default(),
                         fd: slot_id,
                         path: String::from(path),
@@ -2576,6 +2593,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
                         path_retired: false,
+                        mode: 0,
                         times: FileTimes::default(),
                         fd: slot_id,
                         path: String::from(path),
@@ -2613,7 +2631,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     .ok_or(FsError::IoError)?;
                 let mut exfat = exfat.lock_inner();
                 let lookup_result = if flags.write || flags.create || flags.truncate {
-                    exfat.lookup_with_times(relative_path)
+                    exfat.lookup_with_metadata(relative_path).map(|(i, k, n, t, _)| (i, k, n, t))
                 } else {
                     resolve_exfat_path(&exfat, relative_path, true)
                         .map(|r| (r.inode, r.file_type, r.size, r.times))
@@ -2646,7 +2664,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                             return Err(FsError::NotADirectory);
                         }
                         let pc = crate::fs::exfat::decode_inode(pr_inode).0;
-                        exfat.create_file(pc, filename)?;
+                        exfat.create_file_with_mode(pc, filename, mode)?;
                         (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                     }
                     Err(e) => return Err(e),
@@ -2656,6 +2674,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
                     path_retired: false,
+                    mode: 0,
                     times,
                     fd: slot_id,
                     path: String::from(path),
@@ -2713,7 +2732,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                             return Err(FsError::NotADirectory);
                         }
                         let new_inode =
-                            Filesystem::create(driver, parent_inode, name, FileType::Regular)?;
+                            Filesystem::create_with_mode(driver, parent_inode, name, FileType::Regular, mode)?;
                         (new_inode, FileType::Regular, 0)
                     }
                     Err(e) => return Err(e),
@@ -2722,6 +2741,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
                     path_retired: false,
+                    mode: 0,
                     times: FileTimes::default(),
                     fd: slot_id,
                     path: String::from(path),
@@ -2751,7 +2771,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let mount_path_owned = String::from(mount_path);
                 let rel_owned = String::from(relative_path);
                 let path_owned = String::from(path);
-                return fuse_open_entry(state, &mount_path_owned, &rel_owned, flags, &path_owned);
+                return fuse_open_entry(state, &mount_path_owned, &rel_owned, flags, &path_owned, mode);
             }
             FsType::Smb => {
                 let mount_path_owned = String::from(mount_path);
@@ -2782,6 +2802,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let file = OpenFile {
                     path_retired: false,
+                    mode: 0,
                     times: FileTimes::default(),
                     fd: slot_id,
                     path: String::from(path),
@@ -2848,7 +2869,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         return Err(FsError::NotADirectory);
                     }
                     let pc = crate::fs::exfat::decode_inode(pr.inode).0;
-                    exfat.create_file(pc, filename)?;
+                    exfat.create_file_with_mode(pc, filename, mode)?;
                     (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
                 Err(e) => return Err(e),
@@ -2859,6 +2880,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
             path_retired: false,
+            mode: 0,
             times,
             fd: slot_id,
             path: String::from(path),
@@ -2929,6 +2951,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 
         let file = OpenFile {
             path_retired: false,
+            mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
@@ -2968,6 +2991,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
             path_retired: false,
+            mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
@@ -3018,7 +3042,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 if parent_type != FileType::Directory {
                     return Err(FsError::NotADirectory);
                 }
-                let new_inode = Filesystem::create(driver, parent_inode, name, FileType::Regular)?;
+                let new_inode = Filesystem::create_with_mode(driver, parent_inode, name, FileType::Regular, mode)?;
                 (new_inode, FileType::Regular, 0)
             }
             Err(e) => return Err(e),
@@ -3027,6 +3051,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
             path_retired: false,
+            mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
@@ -3080,6 +3105,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
             path_retired: false,
+            mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
@@ -3116,6 +3142,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
             path_retired: false,
+            mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
@@ -5540,6 +5567,10 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
 
 /// Create a directory at the given path.
 pub fn mkdir(path: &str) -> Result<(), FsError> {
+    mkdir_with_mode(path, None)
+}
+
+pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsError> {
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -5547,7 +5578,7 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
         return Err(FsError::PermissionDenied);
     }
     if let Some(plan) = prepare_detached_mkdir(path)? {
-        return execute_detached_mkdir(plan);
+        return execute_detached_mkdir(plan, mode);
     }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -5577,7 +5608,7 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
             if parent_type != FileType::Directory {
                 return Err(FsError::NotADirectory);
             }
-            Filesystem::create(driver, parent_inode, name, FileType::Directory)?;
+            Filesystem::create_with_mode(driver, parent_inode, name, FileType::Directory, mode)?;
             return Ok(());
         }
         if mnt_fs_type == FsType::Fuse {
@@ -5592,7 +5623,7 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
             let req = fuse_proto::Request::Mkdir {
                 parent: parent_u64,
                 name: String::from(name),
-                mode: 0o755,
+                mode: mode.and_then(crate::fs::permissions::posix::decode).unwrap_or(0o755) as u32,
             };
             let _ = crate::fs::fuse::fuse_call(&session, &req).map_err(fuse_err)?;
             return Ok(());
@@ -5612,7 +5643,7 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
                 return Err(FsError::NotADirectory);
             }
             let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
-            exfat.create_dir(pc, dirname)?;
+            exfat.create_dir_with_mode(pc, dirname, mode)?;
             return Ok(());
         }
         return Err(FsError::PermissionDenied); // read-only mount points
@@ -5638,7 +5669,7 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
     if parent_type != FileType::Directory {
         return Err(FsError::NotADirectory);
     }
-    driver.create(parent_inode, dirname, FileType::Directory)?;
+    driver.create_with_mode(parent_inode, dirname, FileType::Directory, mode)?;
     Ok(())
 }
 
@@ -5821,7 +5852,10 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
                     is_symlink: attr.kind == 3,
                     uid: attr.uid as u16,
                     gid: attr.gid as u16,
-                    mode: (attr.mode & 0xFFF) as u16,
+                    mode: crate::fs::permissions::posix::encode(
+                        attr.mode as u16,
+                        crate::fs::fuse::attr_kind_to_file_type(attr.kind) == FileType::Directory,
+                    ),
                     times: (attr.mtime_secs as u32).into(),
                 });
             }
@@ -5916,10 +5950,10 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
 /// Get file info by slot_id (global open_files index).
 /// Returns (file_type, size, position, mtime).
 pub fn fstat(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, u32), FsError> {
-    fstat_with_times(slot_id).map(|(ty, size, pos, times)| (ty, size, pos, times.mtime))
+    fstat_with_metadata(slot_id).map(|(ty, size, pos, times, _)| (ty, size, pos, times.mtime))
 }
 
-pub(crate) fn fstat_with_times(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, FileTimes), FsError> {
+pub(crate) fn fstat_with_metadata(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, FileTimes, u16), FsError> {
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
@@ -5937,7 +5971,7 @@ pub(crate) fn fstat_with_times(slot_id: FileDescriptor) -> Result<(FileType, u64
     // mtime here: apt/dpkg call fstat constantly, and the old path-based mtime
     // lookup held the global VFS lock during disk I/O. Path stat/lstat still
     // returns filesystem mtimes; fstat reports the cheap open-file snapshot.
-    Ok((ft, sz, pos, file.times))
+    Ok((ft, sz, pos, file.times, file.mode))
 }
 
 /// Get the path associated with an open file descriptor.
@@ -7243,6 +7277,11 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
 
 /// Obtain an attached exFAT path for a metadata-only descriptor operation.
 pub(crate) fn path_for_times(fd: FileDescriptor, directory: bool) -> Result<String, FsError> {
+    path_for_metadata(fd, directory, true)
+}
+
+/// Never apply descriptor operations to a replacement at a retired path.
+pub(crate) fn path_for_metadata(fd: FileDescriptor, directory: bool, exfat_only: bool) -> Result<String, FsError> {
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
     let file = state.open_files.get(fd as usize).and_then(Option::as_ref).ok_or(FsError::BadFd)?;
@@ -7252,7 +7291,7 @@ pub(crate) fn path_for_times(fd: FileDescriptor, directory: bool) -> Result<Stri
     if directory && file.file_type != FileType::Directory {
         return Err(FsError::NotADirectory);
     }
-    if !matches!(file.fs_id, 3 | 6) {
+    if exfat_only && !matches!(file.fs_id, 3 | 6) {
         return Err(FsError::NotSupported);
     }
     Ok(file.path.clone())
@@ -7293,6 +7332,19 @@ pub(crate) fn set_times(
 
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
+    set_stored_mode(path, mode)?;
+    let mut vfs = vfs_lock();
+    if let Some(state) = vfs.as_mut() {
+        for file in state.open_files.iter_mut().flatten() {
+            if !file.path_retired && file.path == path {
+                file.mode = mode;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7324,13 +7376,16 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
             let req = fuse_proto::Request::Setattr {
                 ino: ino_u64,
                 attr: fuse_proto::PartialAttr {
-                    mode: Some(mode as u32),
+                    mode: Some(crate::fs::permissions::posix::decode(mode).unwrap_or(mode) as u32),
                     ..Default::default()
                 },
             };
             let _ = crate::fs::fuse::fuse_call(&session, &req).map_err(fuse_err)?;
             return Ok(());
         }
+        // SMB and other mounts without chmod own their permissions. Never
+        // forward the local mode to a same-named entry on the root volume.
+        return Err(FsError::NotSupported);
     }
 
     // --- Generic root-FS dispatch (Phase 6 Step 6). ---
@@ -7667,6 +7722,7 @@ fn fuse_open_entry(
     rel_path: &str,
     flags: FileFlags,
     full_path: &str,
+    mode: Option<u16>,
 ) -> Result<FileDescriptor, FsError> {
     let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
     let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -7693,7 +7749,7 @@ fn fuse_open_entry(
             let req = fuse_proto::Request::Create {
                 parent: parent_u64,
                 name: String::from(name),
-                mode: 0o644,
+                mode: mode.and_then(crate::fs::permissions::posix::decode).unwrap_or(0o644) as u32,
                 flags: 0,
             };
             let reply = crate::fs::fuse::fuse_call(&session, &req).map_err(fuse_err)?;
@@ -7713,6 +7769,10 @@ fn fuse_open_entry(
     let position = if flags.append { attr.size } else { 0 };
     let file = OpenFile {
         path_retired: false,
+        mode: crate::fs::permissions::posix::encode(
+            attr.mode as u16,
+            crate::fs::fuse::attr_kind_to_file_type(attr.kind) == FileType::Directory,
+        ),
         times: FileTimes::default(),
         fd: slot_id,
         path: String::from(full_path),

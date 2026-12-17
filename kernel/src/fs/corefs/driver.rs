@@ -1154,6 +1154,26 @@ fn join_path(parent: &str, name: &str) -> String {
 // Filesystem trait implementation
 // ---------------------------------------------------------------------------
 
+impl CoreFsDriver {
+    pub(crate) fn lookup_with_mode(&self, path: &str) -> Result<(u32, FileType, u64, u16), FsError> {
+        if path.is_empty() {
+            return Err(FsError::InvalidPath);
+        }
+        let mut inner = self.inner.lock();
+        inner.refresh_indexes_for_tests();
+        let i = inner.inode_by_path(path).ok_or_else(|| {
+            crate::serial_println!("[corefs] lookup NotFound path='{}'", path);
+            FsError::NotFound
+        })?;
+        Ok((
+            CoreFsDriver::inode_u32_from_id(i.id),
+            kind_to_file_type(i.kind),
+            i.size as u64,
+            i.metadata.mode as u16,
+        ))
+    }
+}
+
 impl Filesystem for CoreFsDriver {
     fn read(&self, inode: u32, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         let mut inner = self.inner.lock();
@@ -1223,20 +1243,7 @@ impl Filesystem for CoreFsDriver {
     }
 
     fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        if path.is_empty() {
-            return Err(FsError::InvalidPath);
-        }
-        let mut inner = self.inner.lock();
-        inner.refresh_indexes_for_tests();
-        let i = inner.inode_by_path(path).ok_or_else(|| {
-            crate::serial_println!("[corefs] lookup NotFound path='{}'", path);
-            FsError::NotFound
-        })?;
-        Ok((
-            CoreFsDriver::inode_u32_from_id(i.id),
-            kind_to_file_type(i.kind),
-            i.size as u64,
-        ))
+        self.lookup_with_mode(path).map(|(inode, kind, size, _)| (inode, kind, size))
     }
 
     fn readdir(&self, inode: u32) -> Result<Vec<DirEntry>, FsError> {
@@ -1298,6 +1305,12 @@ impl Filesystem for CoreFsDriver {
     }
 
     fn create(&self, parent_inode: u32, name: &str, file_type: FileType) -> Result<u32, FsError> {
+        self.create_with_mode(parent_inode, name, file_type, None)
+    }
+
+    fn create_with_mode(
+        &self, parent_inode: u32, name: &str, file_type: FileType, mode: Option<u16>,
+    ) -> Result<u32, FsError> {
         if name.is_empty() || name.contains('/') {
             return Err(FsError::InvalidPath);
         }
@@ -1351,7 +1364,7 @@ impl Filesystem for CoreFsDriver {
         // anyOS permission encoding (see kernel/src/fs/permissions.rs):
         // owner=RMDC, group=R, other=R — owner has full control, everyone
         // else can only read (and, for directories, traverse).
-        md.mode = 0xF11;
+        md.mode = mode.unwrap_or(0xF11) as u32;
         let inode = Inode::new_at(id, kind, new_path, md, Timestamp::EPOCH);
         inner.state.active_inodes.push(inode);
         inner.register_last_inode(Some(parent_id));

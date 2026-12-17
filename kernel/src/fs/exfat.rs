@@ -2266,13 +2266,13 @@ impl ExFatFs {
     /// Returns `(encoded_inode, file_type, size)` where encoded_inode has
     /// the contiguous bit set if the file uses NoFatChain.
     pub fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        self.lookup_with_times(path).map(|(inode, kind, size, _)| (inode, kind, size))
+        self.lookup_with_metadata(path).map(|(inode, kind, size, _, _)| (inode, kind, size))
     }
 
-    pub(crate) fn lookup_with_times(&self, path: &str) -> Result<(u32, FileType, u64, FileTimes), FsError> {
+    pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<(u32, FileType, u64, FileTimes, u16), FsError> {
         let path = path.trim_start_matches('/');
         if path.is_empty() {
-            return Ok((self.root_cluster, FileType::Directory, 0, FileTimes::default()));
+            return Ok((self.root_cluster, FileType::Directory, 0, FileTimes::default(), 0xFFF));
         }
 
         let components: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -2303,7 +2303,7 @@ impl ExFatFs {
                             FileType::Regular
                         };
                         let inode = encode_inode(found.first_cluster, found.contiguous);
-                        return Ok((inode, ft, found.data_length, found.times));
+                        return Ok((inode, ft, found.data_length, found.times, found.mode));
                     } else if !is_dir {
                         return Err(FsError::NotADirectory);
                     } else {
@@ -3225,8 +3225,17 @@ impl ExFatFs {
         data_length: u64,
         contiguous: bool,
     ) -> Result<(), FsError> {
+        self.create_entry_with_mode(
+            parent_cluster, name, is_dir, first_cluster, data_length, contiguous, None,
+        )
+    }
+
+    fn create_entry_with_mode(
+        &mut self, parent_cluster: u32, name: &str, is_dir: bool, first_cluster: u32,
+        data_length: u64, contiguous: bool, mode: Option<u16>,
+    ) -> Result<(), FsError> {
         let attr = if is_dir { ATTR_DIRECTORY } else { ATTR_ARCHIVE };
-        // New entries inherit current thread's uid/gid with full-access mode
+        let mode = mode.unwrap_or(crate::fs::permissions::DEFAULT_MODE);
         let uid = crate::task::scheduler::current_thread_uid();
         let gid = crate::task::scheduler::current_thread_gid();
         let entry_set = Self::build_entry_set(
@@ -3237,7 +3246,7 @@ impl ExFatFs {
             contiguous,
             uid,
             gid,
-            0xFFF,
+            mode,
         );
         if entry_set.is_empty() {
             return Err(FsError::InvalidPath);
@@ -3252,7 +3261,7 @@ impl ExFatFs {
             secondary_count: entry_set[1],
             uid,
             gid,
-            mode: 0xFFF,
+            mode,
             times: timestamps::read(&entry_set),
         };
         self.insert_entry_set(parent_cluster, name, &entry_set, entry)
@@ -3359,15 +3368,27 @@ impl ExFatFs {
         self.create_entry(parent_cluster, name, false, 0, 0, false)
     }
 
+    pub(crate) fn create_file_with_mode(
+        &mut self, parent_cluster: u32, name: &str, mode: Option<u16>,
+    ) -> Result<(), FsError> {
+        self.create_entry_with_mode(parent_cluster, name, false, 0, 0, false, mode)
+    }
+
     /// Create a new subdirectory. Returns the new cluster.
     pub fn create_dir(&mut self, parent_cluster: u32, name: &str) -> Result<u32, FsError> {
+        self.create_dir_with_mode(parent_cluster, name, None)
+    }
+
+    pub(crate) fn create_dir_with_mode(
+        &mut self, parent_cluster: u32, name: &str, mode: Option<u16>,
+    ) -> Result<u32, FsError> {
         let cluster = self.alloc_cluster()?;
         let cs = self.cluster_size() as usize;
         let zeros = vec![0u8; cs];
         // Even an empty directory owns one full cluster. A zero DataLength
         // coupled with an allocated first cluster is invalid on exFAT.
         if let Err(err) = self.write_cluster(cluster, &zeros).and_then(|_| {
-            self.create_entry(parent_cluster, name, true, cluster, cs as u64, false)
+            self.create_entry_with_mode(parent_cluster, name, true, cluster, cs as u64, false, mode)
         }) {
             let _ = self.free_chain(cluster, false, cs as u64);
             return Err(err);
@@ -3959,12 +3980,18 @@ impl Filesystem for ExFatFsDriver {
         name: &str,
         file_type: FileType,
     ) -> Result<u32, VfsFsError> {
+        self.create_with_mode(parent_inode, name, file_type, None)
+    }
+
+    fn create_with_mode(
+        &self, parent_inode: u32, name: &str, file_type: FileType, mode: Option<u16>,
+    ) -> Result<u32, VfsFsError> {
         let (parent_cluster, _) = decode_inode(parent_inode);
         let mut fs = self.inner.lock();
         match file_type {
-            FileType::Directory => fs.create_dir(parent_cluster, name),
+            FileType::Directory => fs.create_dir_with_mode(parent_cluster, name, mode),
             _ => {
-                fs.create_file(parent_cluster, name)?;
+                fs.create_file_with_mode(parent_cluster, name, mode)?;
                 // create_file returns (), re-lookup the new child's inode.
                 let (child_inode, _, _, _, _, _, _, _) = fs.lookup_in_dir(parent_cluster, name)?;
                 Ok(child_inode)

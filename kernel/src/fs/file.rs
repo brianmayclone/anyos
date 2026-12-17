@@ -71,6 +71,8 @@ pub struct OpenFile {
     /// Timestamps captured at open without another path walk, or zero when
     /// the backend has no timestamp in its lookup result.
     pub times: crate::fs::timestamps::FileTimes,
+    /// Snapshot of the local mode for fstat, updated on chmod.
+    pub(crate) mode: u16,
     /// An unlink or replacing rename retired this path. Metadata operations
     /// on the old descriptor must never target a newly created namesake.
     pub(crate) path_retired: bool,

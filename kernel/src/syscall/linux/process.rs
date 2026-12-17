@@ -318,6 +318,7 @@ pub(super) fn linux_clone(
             gs_base,
             clear_child_tidptr,
             flags & CLONE_FILES != 0,
+            flags & CLONE_FS != 0,
         );
         if child_tid == 0 {
             return linux_err(ENOMEM);

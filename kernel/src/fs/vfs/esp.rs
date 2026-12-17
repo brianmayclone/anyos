@@ -78,6 +78,7 @@ pub(super) fn open(
     let (inode, file_type, size) = driver.lock().open(rel, flags)?;
     insert_detached_open(DetachedOpenResult {
         swap_reservation: 0,
+        mode: if file_type == FileType::Directory { 0o755 } else { 0o644 },
         times: Default::default(),
         path: path.into(),
         file_type,

@@ -4,6 +4,9 @@
 //! - Bits 0-3:  Others  (Read=1, Modify=2, Delete=4, Create=8)
 //! - Bits 4-7:  Group   (Read=1, Modify=2, Delete=4, Create=8)
 //! - Bits 8-11: Owner   (Read=1, Modify=2, Delete=4, Create=8)
+//! - Bits 12-15: optional POSIX metadata, ignored for native checks
+
+pub(crate) mod posix;
 
 pub const PERM_READ: u16 = 1;
 pub const PERM_MODIFY: u16 = 2;

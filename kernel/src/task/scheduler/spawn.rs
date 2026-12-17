@@ -232,6 +232,7 @@ pub fn create_linux_clone_thread(
     user_gs_base: u64,
     clear_child_tid: u64,
     share_files: bool,
+    share_fs: bool,
 ) -> u32 {
     let (
         pd,
@@ -304,7 +305,7 @@ pub fn create_linux_clone_thread(
             thread.capabilities,
             thread.uid,
             thread.gid,
-            thread.linux_identity.clone(),
+            if share_fs { thread.linux_identity.clone() } else { thread.linux_identity.forked() },
             thread.linux_real_uid,
             thread.linux_saved_uid,
             thread.linux_fs_uid,

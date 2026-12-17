@@ -1,6 +1,20 @@
 use super::*;
+use crate::fs::permissions::posix;
 
-pub(super) fn linux_open(path_ptr: u64, linux_flags: u64) -> u64 {
+pub(super) fn linux_umask(mask: u64) -> u64 {
+    use crate::task::scheduler;
+    let mut identity = scheduler::current_linux_identity();
+    let previous = identity.set_umask(mask as u16);
+    scheduler::set_linux_identity(scheduler::current_tid(), identity);
+    previous as u64
+}
+
+fn creation_mode(mode: u64, directory: bool) -> u16 {
+    let mask = crate::task::scheduler::current_linux_identity().umask();
+    posix::encode(mode as u16 & !mask, directory)
+}
+
+pub(super) fn linux_open(path_ptr: u64, linux_flags: u64, mode: u64) -> u64 {
     let raw_path = match super::handlers::helpers::read_user_str_safe(path_ptr) {
         Some(path) => path,
         None => return linux_err(EFAULT),
@@ -8,10 +22,10 @@ pub(super) fn linux_open(path_ptr: u64, linux_flags: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    linux_open_linux_path(raw_path, linux_flags)
+    linux_open_linux_path(raw_path, linux_flags, mode)
 }
 
-pub(super) fn linux_openat(dirfd: i32, path_ptr: u64, linux_flags: u64) -> u64 {
+pub(super) fn linux_openat(dirfd: i32, path_ptr: u64, linux_flags: u64, mode: u64) -> u64 {
     let raw_path = match super::handlers::helpers::read_user_str_safe(path_ptr) {
         Some(path) => path,
         None => return linux_err(EFAULT),
@@ -20,11 +34,11 @@ pub(super) fn linux_openat(dirfd: i32, path_ptr: u64, linux_flags: u64) -> u64 {
         return linux_err(ENOENT);
     }
     if dirfd == LINUX_AT_FDCWD || raw_path.starts_with('/') {
-        return linux_open_linux_path(raw_path, linux_flags);
+        return linux_open_linux_path(raw_path, linux_flags, mode);
     }
     if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         return match result {
-            Ok(abs) => linux_open_linux_path(&abs, linux_flags),
+            Ok(abs) => linux_open_linux_path(&abs, linux_flags, mode),
             Err(errno) => linux_err(errno),
         };
     }
@@ -32,7 +46,7 @@ pub(super) fn linux_openat(dirfd: i32, path_ptr: u64, linux_flags: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    linux_open_translated(&path, linux_flags, raw_path)
+    linux_open_translated(&path, linux_flags, raw_path, mode)
 }
 
 pub(super) fn linux_stat(path_ptr: u64, stat_ptr: u64, nofollow: bool) -> u64 {
@@ -129,7 +143,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
     linux_access_translated(&resolved, mode, true)
 }
 
-pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64) -> u64 {
+fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = linux_absolute_path(path);
     if abs == "/dev/tty" {
         let pty_id = crate::task::scheduler::current_thread_pty_id();
@@ -157,10 +171,10 @@ pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64) -> u64 {
         return linux_open_proc_file(&abs, proc_file, pid, linux_flags);
     }
     let translated = linux_translate_absolute_path(&abs);
-    linux_open_translated(&translated, linux_flags, &abs)
+    linux_open_translated(&translated, linux_flags, &abs, mode)
 }
 
-pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str) -> u64 {
+fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u64) -> u64 {
     const LINUX_O_DIRECTORY: u64 = 0o200000;
     const LINUX_O_EXCL: u64 = 0o200;
     const LINUX_O_NOFOLLOW: u64 = 0o400000;
@@ -228,7 +242,8 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
 
     let created = inotify::active() && file_flags.create
         && matches!(crate::fs::vfs::lstat(&resolved_path), Err(crate::fs::vfs::FsError::NotFound));
-    let global_id = match crate::fs::vfs::open(&resolved_path, file_flags) {
+    let mode = file_flags.create.then(|| creation_mode(mode, false));
+    let global_id = match crate::fs::vfs::open_with_mode(&resolved_path, file_flags, mode) {
         Ok(id) => id,
         Err(e) => {
             let errno = fs_errno(e);
@@ -268,6 +283,9 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
 }
 
 pub(super) fn linux_visible_mode(anyos_type: u32, mode: u32) -> u32 {
+    if let Some(bits) = posix::decode(mode as u16) {
+        return bits as u32;
+    }
     if mode == 0 || mode == 0xFFF {
         return match anyos_type {
             1 => 0o755,
@@ -438,8 +456,8 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
-            FdKind::File { global_id } => match crate::fs::vfs::fstat_with_times(global_id) {
-                Ok((file_type, size, _position, times)) => {
+            FdKind::File { global_id } => match crate::fs::vfs::fstat_with_metadata(global_id) {
+                Ok((file_type, size, _position, times, mode)) => {
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_stat(
@@ -450,7 +468,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                         size as u64,
                         handlers::sys_getuid(),
                         handlers::sys_getgid(),
-                        linux_visible_mode(anyos_file_type(file_type), 0),
+                        linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
                     0
@@ -555,8 +573,8 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
-            FdKind::File { global_id } => match crate::fs::vfs::fstat_with_times(global_id) {
-                Ok((file_type, size, _position, times)) => {
+            FdKind::File { global_id } => match crate::fs::vfs::fstat_with_metadata(global_id) {
+                Ok((file_type, size, _position, times, mode)) => {
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_statx(
@@ -567,7 +585,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                         size as u64,
                         handlers::sys_getuid(),
                         handlers::sys_getgid(),
-                        linux_visible_mode(anyos_file_type(file_type), 0),
+                        linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
                     0
@@ -1053,13 +1071,9 @@ pub(super) fn linux_mkdir(path_ptr: u64, mode: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::mkdir(&path) {
+    match crate::fs::vfs::mkdir_with_mode(&path, Some(creation_mode(mode, true))) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&path);
-            let uid = handlers::sys_getuid() as u16;
-            let gid = handlers::sys_getgid() as u16;
-            let _ = crate::fs::vfs::set_owner(&path, uid, gid);
-            let _ = crate::fs::vfs::set_mode(&path, (mode & 0o777) as u16);
             0
         }
         Err(e) => linux_fs_err(e),
@@ -1071,13 +1085,9 @@ pub(super) fn linux_mkdirat(dirfd: i32, path_ptr: u64, mode: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::mkdir(&path) {
+    match crate::fs::vfs::mkdir_with_mode(&path, Some(creation_mode(mode, true))) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&path);
-            let uid = handlers::sys_getuid() as u16;
-            let gid = handlers::sys_getgid() as u16;
-            let _ = crate::fs::vfs::set_owner(&path, uid, gid);
-            let _ = crate::fs::vfs::set_mode(&path, (mode & 0o777) as u16);
             0
         }
         Err(e) => linux_fs_err(e),
@@ -1197,9 +1207,9 @@ fn linux_is_protected_rootfs_path(path: &str) -> bool {
     )
 }
 
-pub(super) fn linux_creat(path_ptr: u64) -> u64 {
+pub(super) fn linux_creat(path_ptr: u64, mode: u64) -> u64 {
     const O_CREAT_WRONLY_TRUNC: u64 = 0x40 | 0x01 | 0x200;
-    linux_open(path_ptr, O_CREAT_WRONLY_TRUNC)
+    linux_open(path_ptr, O_CREAT_WRONLY_TRUNC, mode)
 }
 
 pub(super) fn linux_truncate(path_ptr: u64, len: u64) -> u64 {
@@ -1297,26 +1307,46 @@ pub(super) fn linux_fallocate(fd: u32, mode: u64, offset: u64, len: u64) -> u64 
     }
 }
 
-pub(super) fn linux_chmod(path_ptr: u64, mode: u64) -> u64 {
-    let path = match linux_translate_user_path(path_ptr) {
+fn linux_change_mode(path: &str, mode: u64) -> u64 {
+    let path = match linux_resolve_translated_path(path, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::set_mode(&path, mode as u16) {
+    let st = match crate::fs::vfs::stat(&path) {
+        Ok(st) => st,
+        Err(e) => return linux_fs_err(e),
+    };
+    let uid = crate::task::scheduler::current_thread_uid();
+    if uid != 0 && uid != st.uid {
+        return linux_err(EPERM);
+    }
+    let directory = st.file_type == crate::fs::file::FileType::Directory;
+    match crate::fs::vfs::set_mode(&path, posix::encode(mode as u16, directory)) {
         Ok(()) => 0,
         Err(e) => linux_fs_err(e),
     }
 }
 
-pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
-    let path = match linux_fd_path(fd) {
+pub(super) fn linux_chmod(path_ptr: u64, mode: u64) -> u64 {
+    let path = match linux_translate_user_path(path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::set_mode(&path, mode as u16) {
-        Ok(()) => 0,
-        Err(e) => linux_fs_err(e),
-    }
+    linux_change_mode(&path, mode)
+}
+
+pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
+    let Some(entry) = crate::task::scheduler::current_fd_get(fd) else {
+        return linux_err(EBADF);
+    };
+    let crate::fs::fd_table::FdKind::File { global_id } = entry.kind else {
+        return linux_err(EBADF);
+    };
+    let path = match crate::fs::vfs::path_for_metadata(global_id, false, false) {
+        Ok(path) => path,
+        Err(e) => return linux_fs_err(e),
+    };
+    linux_change_mode(&path, mode)
 }
 
 pub(super) fn linux_fchmodat(dirfd: i32, path_ptr: u64, mode: u64, _flags: u64) -> u64 {
@@ -1324,10 +1354,7 @@ pub(super) fn linux_fchmodat(dirfd: i32, path_ptr: u64, mode: u64, _flags: u64) 
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::set_mode(&path, mode as u16) {
-        Ok(()) => 0,
-        Err(e) => linux_fs_err(e),
-    }
+    linux_change_mode(&path, mode)
 }
 
 pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32) -> u64 {

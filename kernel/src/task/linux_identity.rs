@@ -1,7 +1,7 @@
 //! LXE-local credential scope. The native UID, GID and capabilities remain
 //! authoritative outside this scope. Only single-ID self mappings are allowed.
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 const MAPPED_UID: u32 = 1;
 const MAPPED_GID: u32 = 2;
@@ -121,6 +121,9 @@ impl PidNamespace {
 /// mutate the namespace or grant a sibling the rights it already dropped.
 #[derive(Clone, Debug)]
 pub struct LinuxIdentity {
+    // Linux threads share the creation mask. A separate fork takes a
+    // snapshot, while exec keeps the process's current value.
+    umask: Option<Arc<AtomicU16>>,
     pub scope: Option<Arc<UserNamespace>>,
     pub pids: Option<Arc<PidNamespace>>,
     pub root: Option<Arc<FsRoot>>,
@@ -134,6 +137,7 @@ pub struct LinuxIdentity {
 impl LinuxIdentity {
     pub const fn initial() -> Self {
         Self {
+            umask: None,
             scope: None,
             pids: None,
             root: None,
@@ -143,6 +147,19 @@ impl LinuxIdentity {
             dumpable: true,
             groups_empty: false,
         }
+    }
+
+    pub fn init_umask(&mut self) {
+        self.umask.get_or_insert_with(|| Arc::new(AtomicU16::new(0o022)));
+    }
+
+    pub fn umask(&self) -> u16 {
+        self.umask.as_ref().map_or(0o022, |mask| mask.load(Ordering::Relaxed))
+    }
+
+    pub fn set_umask(&mut self, mask: u16) -> u16 {
+        self.umask.get_or_insert_with(|| Arc::new(AtomicU16::new(0o022)))
+            .swap(mask & 0o777, Ordering::Relaxed)
     }
 
     pub fn nest(&self, uid: u16, gid: u16) -> Option<Self> {
@@ -168,6 +185,7 @@ impl LinuxIdentity {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .ok()?;
         Some(Self {
+            umask: Some(Arc::new(AtomicU16::new(self.umask()))),
             pids: self.pids.clone(),
             root: Some(FsRoot::new(self.sealed())),
             scope: Some(Arc::new(UserNamespace {
@@ -193,6 +211,7 @@ impl LinuxIdentity {
 
     pub fn forked(&self) -> Self {
         let mut copy = self.clone();
+        copy.umask = Some(Arc::new(AtomicU16::new(self.umask())));
         if self.root.is_some() {
             copy.root = Some(FsRoot::new(self.sealed()));
         }
