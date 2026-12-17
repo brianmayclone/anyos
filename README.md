@@ -76,6 +76,16 @@ The compatibility tests draw on the canvas, save the image and check the result.
 
 ## Applications, remote access and automation
 
+| LibreOffice Writer · LXE | LibreOffice Calc · LXE |
+|:---:|:---:|
+| [![Writer with a saved OpenDocument file](assets/screenshots/anyos-writer-lxe.png)](assets/screenshots/anyos-writer-lxe.png) | [![Calc displaying 42 from the formula A1 plus A2](assets/screenshots/anyos-calc-lxe.png)](assets/screenshots/anyos-calc-lxe.png) |
+
+Run [`lxe libreoffice`](docs/lxe/cli.md#libreoffice) to install and open Writer.
+Use `lxe libreoffice --calc` for a spreadsheet. On anyOS, Writer saved and
+reopened an ODT file and Calc evaluated `=A1+A2` with 12 and 30. Draw and
+Impress also opened. On [WXE](docs/wxe/cli.md#libreoffice), the Windows x64
+build reports its version. [Windows desktop support is in progress](https://github.com/brianmayclone/anyos/issues/7).
+
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |
 |:---:|:---:|
 | [![A brush stroke in GIMP on anyOS](assets/screenshots/anyos-gimp-lxe.png)](assets/screenshots/anyos-gimp-lxe.png) | [![LunarG cube rendered in an LXE window](assets/screenshots/anyos-vulkan-lxe.png)](assets/screenshots/anyos-vulkan-lxe.png) |

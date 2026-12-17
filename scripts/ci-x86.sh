@@ -10,7 +10,7 @@ if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; the
 fi
 mkdir -p build/ci-tests dist
 for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update}.rs \
-            tests/compat/{virpipe,x11_protocol,linux_glx_transform}.rs \
+            tests/compat/{virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_relocations}.rs \
             tests/intel_vtd.rs tests/graphics/{gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/avm/src/profile.rs kernel/src/fs/exfat/overwrite.rs \
             libs/libgpu_abi/src/lib.rs; do
@@ -18,6 +18,9 @@ for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,an
     rustc --edition 2021 -Awarnings --test -O "$file" -o "$binary"
     "$binary"
 done
+nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
+cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt
+build/ci-tests/windows_crt
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p asld --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 cmake -S . -B build -G Ninja -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"

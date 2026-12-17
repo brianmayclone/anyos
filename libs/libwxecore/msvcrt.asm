@@ -41,6 +41,46 @@ function CreateStreamOnHGlobal
     ret
 endfunction
 
+; Run one FLS destructor at a time with the normal Win64 shadow area.
+; The kernel only supplies the address and argument to the calling thread.
+function FlsFree
+    push rbx
+    sub rsp,48
+    mov ebx,ecx
+.next:
+    mov r10d,ebx
+    lea rdx,[rsp+32]
+    mov eax,0x0287
+    syscall
+    cmp eax,2
+    jne .done
+    mov rcx,[rsp+40]
+    call [rsp+32]
+    jmp .next
+.done:
+    add rsp,48
+    pop rbx
+    ret
+endfunction
+
+%macro release_fiber 0
+    sub rsp,64
+    mov dword [rsp+48],0
+%%next:
+    mov r10d,[rsp+48]
+    lea rdx,[rsp+32]
+    mov eax,0x0288
+    syscall
+    test eax,eax
+    jz %%done
+    mov [rsp+48],eax
+    mov rcx,[rsp+40]
+    call [rsp+32]
+    jmp %%next
+%%done:
+    add rsp,64
+%endmacro
+
 ; CreateThread and _beginthreadex share a six-argument Win64 ABI.
 ; The kernel publishes a private stack and TEB before waking the worker.
 function CreateThread
@@ -74,6 +114,7 @@ function CreateThread
     mov rcx,r13
     call r12
     mov r12d,eax
+    release_fiber
 .detach:
     test rbx,rbx
     jz .exit
@@ -93,7 +134,9 @@ function CreateThread
 endfunction
 
 function ExitThread
-    mov edx,ecx
+    push rcx
+    release_fiber
+    pop rdx
     xor r10d,r10d
     mov eax,2
     syscall
@@ -691,6 +734,39 @@ function abort
     ud2
 endfunction
 
+; Round upward independently of the caller's rounding mode.
+function ceilf
+    movss [rsp+8],xmm0
+    fnstcw [rsp+12]
+    movzx eax,word [rsp+12]
+    and ax,0xf3ff
+    or ax,0x0800
+    mov [rsp+14],ax
+    fld dword [rsp+8]
+    fldcw [rsp+14]
+    frndint
+    fldcw [rsp+12]
+    fstp dword [rsp+8]
+    movss xmm0,[rsp+8]
+    ret
+endfunction
+
+function memchr
+    test r8,r8
+    jz .missing
+    mov rax,rcx
+.loop:
+    cmp byte [rax],dl
+    je .done
+    inc rax
+    dec r8
+    jnz .loop
+.missing:
+    xor eax,eax
+.done:
+    ret
+endfunction
+
 function strchr
     mov rax,rcx
 .loop:
@@ -1091,4 +1167,126 @@ function SleepConditionVariableSRW
 endfunction
 function SleepConditionVariableCS
     sleep_cv 1
+endfunction
+
+; The software GDI profile has no COM graphics factories. Always clear
+; the output interface before reporting E_NOTIMPL to the caller.
+function D2D1CreateFactory
+    test r9,r9
+    jz .done
+    mov qword [r9],0
+.done:
+    mov eax,0x80004001
+    ret
+endfunction
+
+function DWriteCreateFactory
+    test r8,r8
+    jz .done
+    mov qword [r8],0
+.done:
+    mov eax,0x80004001
+    ret
+endfunction
+
+; Win64 passes D2D1_POINT_2F packed in RDX. Use the x87 trigonometric
+; instructions to rotate around the supplied center, in degrees.
+function D2D1MakeRotateMatrix
+    movss [rsp+8],xmm0
+    mov dword [rsp+12],180
+    fld dword [rsp+8]
+    fldpi
+    fmulp
+    fidiv dword [rsp+12]
+    fsincos
+    fstp dword [r8]
+    fstp dword [r8+4]
+    movss xmm0,[r8]
+    movss [r8+12],xmm0
+    mov eax,[r8+4]
+    xor eax,0x80000000
+    mov [r8+8],eax
+    movq xmm0,rdx
+    movaps xmm1,xmm0
+    shufps xmm1,xmm1,0
+    movaps xmm2,xmm0
+    shufps xmm2,xmm2,0x55
+    movq xmm3,[r8]
+    movq xmm4,[r8+8]
+    mulps xmm1,xmm3
+    mulps xmm2,xmm4
+    subps xmm0,xmm1
+    subps xmm0,xmm2
+    movq [r8+16],xmm0
+    ret
+endfunction
+
+function GdiplusStartup
+    test rcx,rcx
+    jz .done
+    mov qword [rcx],0
+.done:
+    mov eax,6                       ; NotImplemented
+    ret
+endfunction
+
+function EnumPrintersW
+    mov rax,[rsp+48]
+    mov r10,[rsp+56]
+    test rax,rax
+    jz .invalid
+    test r10,r10
+    jz .invalid
+    mov dword [rax],0
+    mov dword [r10],0
+    mov eax,1
+    ret
+.invalid:
+    mov dword [gs:0x68],87
+    xor eax,eax
+    ret
+endfunction
+
+function GetDefaultPrinterW
+    mov dword [gs:0x68],2
+    xor eax,eax
+    ret
+endfunction
+
+; Keep these in sync with kernel/src/syscall/windows/codepage.rs.
+function IsValidCodePage
+    cmp ecx,1252
+    je .yes
+    cmp ecx,65001
+    sete al
+    movzx eax,al
+    ret
+.yes:
+    mov eax,1
+    ret
+endfunction
+
+function GetCPInfo
+    test rdx,rdx
+    jz .bad
+    mov eax,1
+    test ecx,ecx
+    jz .write
+    cmp ecx,3
+    je .write
+    cmp ecx,1252
+    je .write
+    cmp ecx,65001
+    jne .bad
+    mov eax,4
+.write:
+    mov [rdx],eax
+    mov dword [rdx+4],63            ; '?' and zero padding
+    mov qword [rdx+8],0
+    mov dword [rdx+16],0
+    mov eax,1
+    ret
+.bad:
+    xor eax,eax
+    ret
 endfunction

@@ -145,3 +145,56 @@ EXPORT unsigned GetPrivateProfileIntW(const Unit *section, const Unit *key,
   CloseHandle(f);
   return fallback;
 }
+
+// WXE provisions these folders in its private drive C. Use the same heap
+// for the UTF-16 result and CoTaskMemFree. Unknown IDs must fail with a
+// null result so the caller can try its documented fallback.
+IMPORT uintptr_t GetProcessHeap(void);
+IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
+
+EXPORT uint32_t SHGetKnownFolderPath(const uint8_t *id, uint32_t flags,
+                                     uintptr_t token, Unit **out) {
+  static const struct {
+    uint8_t guid[16];
+    const char *path;
+  } folders[] = {
+      {{0xdb, 0x85, 0xb6, 0x3e, 0xf9, 0x65, 0xf6, 0x4c, 0xa0, 0x3a, 0xe3, 0xef, 0x65, 0x72, 0x9f, 0x3d},
+       "C:\\Users\\Default\\AppData\\Roaming"},
+      {{0x85, 0x27, 0xb3, 0xf1, 0xba, 0x6f, 0xcf, 0x4f, 0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91},
+       "C:\\Users\\Default\\AppData\\Local"},
+      {{0xa4, 0xa1, 0x20, 0xa5, 0x80, 0x17, 0xf6, 0x4f, 0xbd, 0x18, 0x16, 0x73, 0x43, 0xc5, 0xaf, 0x16},
+       "C:\\Users\\Default\\AppData\\LocalLow"},
+      {{0x8f, 0x85, 0x6c, 0x5e, 0x22, 0x0e, 0x60, 0x47, 0x9a, 0xfe, 0xea, 0x33, 0x17, 0xb6, 0x71, 0x73},
+       "C:\\Users\\Default"},
+      {{0x82, 0x5d, 0xab, 0x62, 0xc1, 0xfd, 0xc3, 0x4d, 0xa9, 0xdd, 0x07, 0x0d, 0x1d, 0x49, 0x5d, 0x97},
+       "C:\\ProgramData"},
+      {{0x3a, 0xcc, 0xbf, 0xb4, 0x2c, 0xdb, 0x4c, 0x42, 0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41},
+       "C:\\Users\\Default\\Desktop"},
+      {{0xd0, 0x9a, 0xd3, 0xfd, 0x8f, 0x23, 0xaf, 0x46, 0xad, 0xb4, 0x6c, 0x85, 0x48, 0x03, 0x69, 0xc7},
+       "C:\\Users\\Default\\Documents"},
+  };
+  if (!out)
+    return 0x80070057u;
+  *out = NULL;
+  if (!id || (token && token != UINTPTR_MAX) || (flags & ~0xcc00u))
+    return 0x80070057u;
+  for (size_t i = 0; i < sizeof(folders) / sizeof(folders[0]); ++i) {
+    size_t j = 0;
+    while (j < 16 && id[j] == folders[i].guid[j])
+      ++j;
+    if (j != 16)
+      continue;
+    const char *path = folders[i].path;
+    size_t len = 0;
+    while (path[len])
+      ++len;
+    Unit *copy = HeapAlloc(GetProcessHeap(), 0, (len + 1) * sizeof(Unit));
+    if (!copy)
+      return 0x8007000eu;
+    for (j = 0; j <= len; ++j)
+      copy[j] = (uint8_t)path[j];
+    *out = copy;
+    return 0;
+  }
+  return 0x80070002u;
+}

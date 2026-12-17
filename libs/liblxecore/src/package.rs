@@ -657,6 +657,18 @@ fn resolve_dependency_group(
     plan: &mut Vec<PackageInfo>,
     progress: &mut InstallProgress,
 ) -> bool {
+    // Keep an existing alternative. For example, installing Writer after
+    // the graphical core must not pull in the conflicting core-nogui.
+    if alternatives.len() > 1
+        && alternatives.iter().any(|name| {
+            let pkg = preferred_package(name).unwrap_or(name);
+            plan_contains(plan, pkg)
+                || dependency_pending(pkg, pending)
+                || is_installed(config, pkg, rootfs)
+        })
+    {
+        return true;
+    }
     for dep in alternatives {
         if resolve_package_plan_inner(config, lookup, dep, rootfs, depth, pending, plan, progress) {
             return true;

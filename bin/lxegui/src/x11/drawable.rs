@@ -46,6 +46,7 @@ pub(super) struct GraphicsContext {
     pub color: u32,
     background: u32,
     pub exposures: bool,
+    winding: bool,
     origin: (i32, i32),
     clips: Option<Vec<Rect>>,
 }
@@ -56,6 +57,7 @@ impl Default for GraphicsContext {
             color: 0xff000000,
             background: 1,
             exposures: true,
+            winding: false,
             origin: (0, 0),
             clips: None,
         }
@@ -69,6 +71,9 @@ impl GraphicsContext {
         }
         if let Some(bg) = value(mask, values, 8)? {
             self.background = bg;
+        }
+        if let Some(rule) = value(mask, values, 1 << 9)? {
+            self.winding = rule != 0;
         }
         if let Some(exposures) = value(mask, values, 1 << 16)? {
             self.exposures = exposures != 0;
@@ -91,6 +96,9 @@ impl GraphicsContext {
         }
         if mask & 8 != 0 {
             self.background = other.background;
+        }
+        if mask & (1 << 9) != 0 {
+            self.winding = other.winding;
         }
         if mask & (1 << 16) != 0 {
             self.exposures = other.exposures;
@@ -169,6 +177,7 @@ pub(super) struct Surface {
     tile: Option<Tile>,
     pub events: u32,
     pub mapped: bool,
+    pub override_redirect: bool,
 }
 
 impl Surface {
@@ -178,6 +187,9 @@ impl Surface {
         }
         if let Some(bg) = value(mask, data, 2)? {
             self.bg = bg | 0xff000000;
+        }
+        if let Some(flag) = value(mask, data, 1 << 9)? {
+            self.override_redirect = flag != 0;
         }
         if let Some(events) = value(mask, data, 1 << 11)? {
             self.events = events;
@@ -213,8 +225,21 @@ impl Surface {
     }
     /// Zero-width solid PolySegment (including the last pixel).
     pub fn segment(&mut self, seg: &[u8], gc: &GraphicsContext) {
-        let (mut x, mut y) = (coord(seg, 0), coord(seg, 2));
-        let (tx, ty) = (coord(seg, 4), coord(seg, 6));
+        self.line(
+            (coord(seg, 0), coord(seg, 2)),
+            (coord(seg, 4), coord(seg, 6)),
+            gc,
+        );
+    }
+
+    fn line(&mut self, (mut x, mut y): (i32, i32), (tx, ty): (i32, i32), gc: &GraphicsContext) {
+        if x.max(tx) < 0
+            || y.max(ty) < 0
+            || x.min(tx) >= self.w as i32
+            || y.min(ty) >= self.h as i32
+        {
+            return;
+        }
         let (dx, dy) = ((tx - x).abs(), -(ty - y).abs());
         let (sx, sy) = ((tx - x).signum(), (ty - y).signum());
         let mut err = dx + dy;
@@ -235,6 +260,93 @@ impl Surface {
             if twice <= dx {
                 err += dx;
                 y += sy;
+            }
+        }
+    }
+
+    pub fn geometry(&mut self, b: &[u8], gc: &GraphicsContext) -> Result<()> {
+        if b.len() < 12 {
+            return Err("short geometry request");
+        }
+        let (start, mode) = match b[0] {
+            64 | 65 => (12, b[1]),
+            67 if (b.len() - 12) % 8 == 0 => {
+                for r in b[12..].chunks_exact(8) {
+                    let (x, y) = (coord(r, 0), coord(r, 2));
+                    let right = x + i32::from(word(r, 4));
+                    let bottom = y + i32::from(word(r, 6));
+                    self.line((x, y), (right, y), gc);
+                    self.line((right, y), (right, bottom), gc);
+                    self.line((right, bottom), (x, bottom), gc);
+                    self.line((x, bottom), (x, y), gc);
+                }
+                return Ok(());
+            }
+            69 if b.len() >= 16 && b[12] <= 2 => (16, b[13]),
+            _ => return Err("invalid geometry request"),
+        };
+        if mode > 1 || (b.len() - start) % 4 != 0 {
+            return Err("invalid coordinate mode or point count");
+        }
+        let mut previous = (0, 0);
+        let mut points = Vec::new();
+        for (i, p) in b[start..].chunks_exact(4).enumerate() {
+            let mut point = (coord(p, 0), coord(p, 2));
+            if mode == 1 {
+                // CoordModePrevious accumulates signed 16-bit coordinates.
+                point.0 = (point.0 + previous.0) as i16 as i32;
+                point.1 = (point.1 + previous.1) as i16 as i32;
+            }
+            match b[0] {
+                64 => self.line(point, point, gc),
+                65 if i != 0 => self.line(previous, point, gc),
+                69 => points.push(point),
+                _ => {}
+            }
+            previous = point;
+        }
+        if points.len() >= 3 {
+            self.fill_polygon(&points, gc);
+        }
+        Ok(())
+    }
+
+    // Scan-convert non-horizontal edges. Include the top endpoint only,
+    // so two adjacent edges sharing an endpoint cross a scanline once.
+    fn fill_polygon(&mut self, points: &[(i32, i32)], gc: &GraphicsContext) {
+        let first = points.iter().map(|p| p.1).min().unwrap().max(0);
+        let end = points.iter().map(|p| p.1).max().unwrap().min(self.h as i32);
+        let mut edges = Vec::new();
+        for y in first..end {
+            edges.clear();
+            let mut prev = points[points.len() - 1];
+            for &p in points {
+                let (lo, hi) = if prev.1 < p.1 { (prev, p) } else { (p, prev) };
+                if lo.1 <= y && y < hi.1 {
+                    let dy = i64::from(hi.1 - lo.1);
+                    let dx = i64::from(hi.0 - lo.0) * i64::from(y - lo.1);
+                    let x = lo.0 - (-dx).div_euclid(dy) as i32;
+                    edges.push((x, if prev.1 < p.1 { 1 } else { -1 }));
+                }
+                prev = p;
+            }
+            edges.sort_unstable();
+            let mut left = 0;
+            let mut winding = 0i32;
+            for &(x, step) in &edges {
+                if winding == 0 {
+                    left = x;
+                }
+                winding = if gc.winding {
+                    winding + step
+                } else {
+                    winding ^ 1
+                };
+                if winding == 0 && x > left {
+                    gc.clipped(Rect::new(left, y, (x - left) as u16, 1), |r| {
+                        self.rect(r.x, y, (r.right - r.x) as u16, 1, gc.color);
+                    });
+                }
             }
         }
     }
@@ -302,7 +414,8 @@ impl Drawables {
             .values()
             .map(|s| s.pixels.len() + s.tile.as_ref().map_or(0, |t| t.pixels.len()))
             .sum::<usize>();
-        (16 * 1024 * 1024usize).saturating_sub(used)
+        // Two full 4096-square pixmaps plus a desktop and smaller widgets.
+        (40 * 1024 * 1024usize).saturating_sub(used)
     }
 
     // Snapshot when bound. X11 retains a window's background after FreePixmap.
@@ -365,6 +478,7 @@ impl Drawables {
             tile: None,
             events: 0,
             mapped: false,
+            override_redirect: false,
         };
         if !pixmap {
             let tile = self.background(id(b, 28), &b[32..], available - count)?;
@@ -574,7 +688,20 @@ impl Drawables {
                 for row in r.y..r.bottom {
                     let from = (row + dy) as usize * stride + (r.x + dx) as usize;
                     let to = row as usize * dest.w as usize + r.x as usize;
-                    dest.pixels[to..to + width].copy_from_slice(&pixels[from..from + width]);
+                    let out = &mut dest.pixels[to..to + width];
+                    let input = &pixels[from..from + width];
+                    if b[0] == 63 {
+                        let plane = id(b, 28);
+                        for (dst, src) in out.iter_mut().zip(input) {
+                            *dst = if src & plane != 0 {
+                                gc.color
+                            } else {
+                                0xff000000 | gc.background
+                            };
+                        }
+                    } else {
+                        out.copy_from_slice(input);
+                    }
                 }
             });
         };

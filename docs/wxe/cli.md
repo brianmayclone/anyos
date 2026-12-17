@@ -16,6 +16,7 @@ wxe repair
 wxe bootstrap-ms --accept-microsoft-licenses
 wxe run <windows-pe> [args...]
 wxe gimp [--version]
+wxe libreoffice [--version | --writer | --calc | --draw | --impress]
 wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
 wxe shell [--builtin]
 wxe inspect <windows-pe>
@@ -37,6 +38,33 @@ together. The x86 bootstrap installers cannot run as PE32+ applications.
 
 `wxe geekbench --cpu` requests a CPU run. The free edition can publish
 results and system information to Geekbench Browser automatically.
+
+### LibreOffice
+
+The Windows x64 build runs its original `program/soffice.bin`. The console
+test prints `LibreOffice 26.8.3.1` and exits with status 0. The desktop
+path is experimental. See [issue #7](https://github.com/brianmayclone/anyos/issues/7)
+for the latest launch result. Use [LXE](../lxe/cli.md#libreoffice) for the
+tested Writer and Calc workflows.
+
+Stage a private installation with `msiextract` from msitools and
+`cabextract`. The optional `--vc-redist` argument accepts a locally supplied
+[Microsoft x64 redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+Use a package you are licensed to use. The script checks the exact installer
+hashes before extraction and selects the English (US) and German registry
+resources. Place the resulting overlay into the private image before boot.
+
+```sh
+python3 scripts/stage-compat-apps.py --sysroot build/private-office \
+  --vc-redist /path/to/vc_redist.x64.exe libreoffice-windows
+```
+
+Alternatively, copy an installed Windows tree into `C:\LibreOffice` or
+`C:\Program Files\LibreOffice` on WXE's drive C. Keep `program` and `share`
+together. Install the matching x64 `msvcp140`, `msvcp140_1`, `msvcp140_2`
+and `vcruntime140_1` DLLs beside `soffice.bin` or in System32.
+Run `wxe libreoffice --version` to check the installation. The launcher
+creates a missing user registry in the WXE Default profile on first use.
 
 ### Command reference
 

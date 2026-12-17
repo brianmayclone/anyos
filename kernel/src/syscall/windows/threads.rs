@@ -6,6 +6,23 @@ use crate::task::scheduler;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+pub(super) const DISABLE_THREAD_CALLS: u32 = 0x028d;
+
+// Suppress future attach/detach notifications for this DLL. Modules with
+// static TLS still need their per-thread template and are ineligible.
+pub(super) fn disable_thread_calls(base: u64) -> u64 {
+    let Some(pd) = current_process_pd() else { return 0 };
+    let mut processes = WXE_PROCESSES.lock();
+    let Some(process) = processes.iter_mut().find(|p| p.pd == pd) else { return 0 };
+    if base == process.main_image_base || !process.modules.iter().any(|m| m.base == base)
+        || process.workers.modules.iter().any(|m| m.base == base && m.size != 0)
+    {
+        return 0;
+    }
+    process.workers.modules.retain(|m| m.base != base);
+    1
+}
+
 pub(super) const CREATE: u32 = 0x027a;
 pub(super) const RESUME: u32 = 0x027b;
 pub(super) const EXIT_CODE: u32 = 0x027c;

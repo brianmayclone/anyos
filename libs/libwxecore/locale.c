@@ -1,0 +1,124 @@
+// Process-local UCRT locale API for WXE. Keep category selection in one
+// atomic bitmask, so switching LC_ALL publishes all five changes together.
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef WXE_HOST_TEST
+#define EXPORT
+#define setlocale test_setlocale
+#define localeconv test_localeconv
+#else
+#define EXPORT __declspec(dllexport)
+#endif
+typedef uint16_t Unit;
+static unsigned categories;
+enum { COLLATE = 1, CTYPE, MONETARY, NUMERIC, TIME };
+static const Unit english[] = {'e','n','-','U','S',0};
+static const Unit c_name[] = {'C',0};
+static const Unit utf8_name[] = {'e','n','_','U','S','.','U','T','F','-','8',0};
+static const Unit *names[6];
+
+static int enabled(int category) {
+    return (__atomic_load_n(&categories, __ATOMIC_ACQUIRE) & (1u << category)) != 0;
+}
+
+static int matches(const Unit *s, const char *name) {
+    while (*s && *name) {
+        unsigned c = *s++;
+        if (c >= 'A' && c <= 'Z') c += 32;
+        if (c != (unsigned char)*name++) return 0;
+    }
+    return !*s && !*name;
+}
+
+EXPORT const Unit *_wsetlocale(unsigned category, const Unit *name) {
+    if (category > TIME) return NULL;
+    if (name) {
+        unsigned mask = category ? 1u << category : 0x3e;
+        if (matches(name, "c") || !*name) {
+            __atomic_fetch_and(&categories, ~mask, __ATOMIC_ACQ_REL);
+        } else if (matches(name, "en_us.utf-8") || matches(name, "en-us.utf-8") ||
+                   matches(name, "en_us.utf8") || matches(name, ".utf8") ||
+                   matches(name, ".utf-8") || matches(name, "c.utf-8")) {
+            __atomic_fetch_or(&categories, mask, __ATOMIC_ACQ_REL);
+        } else {
+            return NULL;
+        }
+    }
+    return enabled(category ? category : CTYPE) ? utf8_name : c_name;
+}
+
+EXPORT const char *setlocale(unsigned category, const char *name) {
+    Unit tmp[32];
+    if (name) {
+        size_t i = 0;
+        while (name[i]) {
+            if (i + 1 == sizeof tmp / sizeof *tmp) return NULL;
+            tmp[i] = (unsigned char)name[i];
+            i++;
+        }
+        tmp[i] = 0;
+    }
+    const Unit *result = _wsetlocale(category, name ? tmp : NULL);
+    return result ? (result == utf8_name ? "en_US.UTF-8" : "C") : NULL;
+}
+
+EXPORT const Unit **___lc_locale_name_func(void) {
+    for (unsigned i = COLLATE; i <= TIME; ++i)
+        __atomic_store_n(&names[i], enabled(i) ? english : NULL, __ATOMIC_RELEASE);
+    return names;
+}
+EXPORT unsigned ___lc_codepage_func(void) { return enabled(CTYPE) ? 65001 : 0; }
+EXPORT unsigned ___lc_collate_cp_func(void) { return enabled(COLLATE) ? 65001 : 0; }
+EXPORT int ___mb_cur_max_func(void) { return enabled(CTYPE) ? 4 : 1; }
+
+// UCRT bit flags. Index -1 denotes EOF. Non-ASCII UTF-8 bytes are not
+// complete characters and cannot be classified in isolation.
+EXPORT const uint16_t *__pctype_func(void) {
+    static uint16_t table[257];
+    static unsigned ready;
+    unsigned expected = 0;
+    if (__atomic_compare_exchange_n(&ready, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
+        for (unsigned c = 0; c < 128; c++) {
+            unsigned flags = 0;
+            if (c < 32 || c == 127) flags = 32;
+            else if (c >= 'A' && c <= 'Z') flags = 0x101;
+            else if (c >= 'a' && c <= 'z') flags = 0x102;
+            else if (c >= '0' && c <= '9') flags = 4;
+            else if (c > 32) flags = 16;
+            if (c == 32 || (c >= 9 && c <= 13)) flags |= 8;
+            if (c == 32) flags |= 64;
+            if ((flags & 4) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')) flags |= 128;
+            table[c + 1] = (uint16_t)flags;
+        }
+        __atomic_store_n(&ready, 2, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&ready, __ATOMIC_ACQUIRE) != 2) {}
+    return table + 1;
+}
+
+// Win64 lconv includes a second set of wide text fields.
+struct conventions {
+    const char *decimal, *thousands, *group, *iso, *currency, *money_decimal,
+               *money_thousands, *money_group, *positive, *negative;
+    unsigned char digits[8];
+    const Unit *wdecimal, *wthousands, *wiso, *wcurrency, *wmoney_decimal,
+               *wmoney_thousands, *wpositive, *wnegative;
+};
+EXPORT const struct conventions *localeconv(void) {
+    static const Unit dot[] = {'.',0}, comma[] = {',',0}, empty[] = {0};
+    static const Unit dollar[] = {'$',0}, usd[] = {'U','S','D',' ',0}, minus[] = {'-',0};
+    static const struct conventions data[4] = {
+#define C_NUM ".", "", ""
+#define US_NUM ".", ",", "\3"
+#define C_MONEY "", "", "", "", "", "", "", {127,127,127,127,127,127,127,127}
+#define US_MONEY "USD ", "$", ".", ",", "\3", "", "-", {2,2,1,0,1,0,1,1}
+#define WC_MONEY empty, empty, empty, empty, empty, empty
+#define WUS_MONEY usd, dollar, dot, comma, empty, minus
+        {C_NUM, C_MONEY, dot, empty, WC_MONEY},
+        {US_NUM, C_MONEY, dot, comma, WC_MONEY},
+        {C_NUM, US_MONEY, dot, empty, WUS_MONEY},
+        {US_NUM, US_MONEY, dot, comma, WUS_MONEY},
+    };
+    return data + enabled(NUMERIC) + 2 * enabled(MONETARY);
+}

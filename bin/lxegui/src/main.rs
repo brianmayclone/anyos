@@ -29,13 +29,20 @@ impl Drop for Socket {
     }
 }
 
-fn accept(listener: &Socket, client: u32) -> Result<Socket, &'static str> {
+struct Client {
+    tid: u32,
+    exit: Option<u32>,
+}
+
+fn accept(listener: &Socket, client: &mut Client) -> Result<Socket, &'static str> {
     let start = sys::uptime_ms();
     while sys::uptime_ms().wrapping_sub(start) < 30_000 {
         if let Some(socket) = listener.accept_local() {
             return Ok(socket);
         }
-        if process::try_waitpid(client) != process::STILL_RUNNING {
+        let code = process::try_waitpid(client.tid);
+        if code != process::STILL_RUNNING {
+            client.exit = Some(code);
             return Err("client exited before connecting");
         }
         process::sleep(10);
@@ -73,17 +80,26 @@ fn launch(args: &str) -> Result<(), &'static str> {
         return Err("cannot launch /usr/bin/env, run lxe init first");
     }
     let _ = daemon::track_process(tid);
-    let result = accept(&listener, tid).and_then(|socket| x11::serve(listener, socket, mesa));
-    let code = if result.is_err() && process::try_waitpid(tid) != process::STILL_RUNNING {
-        u32::MAX
-    } else {
+    let mut client = Client { tid, exit: None };
+    let result = accept(&listener, &mut client)
+        .and_then(|socket| x11::serve(listener, socket, mesa, &mut client));
+    let code = client.exit.unwrap_or_else(|| {
         if result.is_err() {
+            let code = process::try_waitpid(tid);
+            if code != process::STILL_RUNNING {
+                return code;
+            }
             process::kill(tid);
         }
         process::waitpid(tid)
-    };
+    });
     daemon::untrack_process(tid);
     lease.release();
+    // A toolkit can request a restart before mapping any window.
+    // Preserve the child's actual status for its launcher.
+    if code != 0 && code != u32::MAX {
+        process::exit(code);
+    }
     result?;
     if code != 0 {
         anyos_std::println!("lxe gui: Linux client exited with {}", code);

@@ -20,7 +20,10 @@ fn pair(hi: u64, lo: u64) -> u64 {
 }
 
 pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
-    if regs.r8 as u32 != 2 || stack_arg(regs, 6)? != 0 {
+    // An explicit SEC_COMMIT is equivalent to the default for an
+    // ordinary file. Keep all other protection and section flags strict.
+    const SEC_COMMIT: u32 = 0x0800_0000;
+    if (regs.r8 as u32 & !SEC_COMMIT) != 2 || stack_arg(regs, 6)? != 0 {
         return None;
     }
     let limit = pair(regs.r9, stack_arg(regs, 5)?);

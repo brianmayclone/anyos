@@ -109,18 +109,29 @@ pub(super) fn set_end(handle: u64) -> Option<u64> {
 
 /// Exact-name FindFirstFileW. Use independent search handles, so FindClose
 /// can never close an unrelated file descriptor in the process.
-pub(super) fn find_first(ptr: u64, out: u64) -> Option<u64> {
-    let name = read_wxe_string(ptr, true)?;
-    if name.contains(['*', '?']) {
+pub(super) fn file_type(handle: u64) -> Option<u64> {
+    use crate::fs::fd_table::FdKind;
+    Some(match crate::task::scheduler::current_fd_get(map_fd_handle(handle)?)?.kind {
+        FdKind::File { .. } => 1,
+        FdKind::Tty | FdKind::PtySlave { .. } => 2,
+        FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => 3,
+        _ => 0,
+    })
+}
+
+pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Option<u64> {
+    if level != 0 {
         return None;
     }
-    let native = dos_path_to_native(&name)?;
-    let stat = crate::fs::vfs::stat(&native).ok()?;
-    let title = native.rsplit('/').next()?;
-    if title.encode_utf16().count() >= 260 {
-        return None;
-    }
-    let mut data = [0u8; 592]; // WIN32_FIND_DATAW
+    let path = dos_path_to_native(&read_wxe_string(ptr, true)?)?;
+    let stat = crate::fs::vfs::stat(&path).ok()?;
+    let data = attributes(&stat);
+    Some(helpers::copy_to_user_bytes(out, &data, data.len()) as u64)
+}
+
+// WIN32_FILE_ATTRIBUTE_DATA is also the prefix of WIN32_FIND_DATAW.
+fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
+    let mut data = [0; 36];
     let mut attrs = if stat.file_type == crate::fs::file::FileType::Directory {
         FILE_ATTRIBUTE_DIRECTORY
     } else {
@@ -136,29 +147,127 @@ pub(super) fn find_first(ptr: u64, out: u64) -> Option<u64> {
     }
     data[28..32].copy_from_slice(&((stat.size >> 32) as u32).to_le_bytes());
     data[32..36].copy_from_slice(&(stat.size as u32).to_le_bytes());
+    data
+}
+
+pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
+    let id = regular_file(map_fd_handle(handle)?)?;
+    let (kind, size, _, modified) = crate::fs::vfs::fstat(id).ok()?;
+    let mut data = [0u8; 52]; // BY_HANDLE_FILE_INFORMATION
+    let attr = if kind == crate::fs::file::FileType::Directory {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        FILE_ATTRIBUTE_NORMAL
+    };
+    data[..4].copy_from_slice(&attr.to_le_bytes());
+    if modified != 0 {
+        let ticks = (modified as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ;
+        data[20..28].copy_from_slice(&ticks.to_le_bytes());
+    }
+    data[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
+    data[36..40].copy_from_slice(&(size as u32).to_le_bytes());
+    data[40..44].copy_from_slice(&1u32.to_le_bytes());
+    Some(helpers::copy_to_user_bytes(out, &data, data.len()) as u64)
+}
+
+fn search_entries(path: &str) -> Option<CrtSearch> {
+    let (dir, pattern) = path.rsplit_once('/')?;
+    let dir = if dir.is_empty() { "/" } else { dir };
+    let (uid, gid, mode) = crate::fs::vfs::get_permissions(dir).ok()?;
+    if !crate::fs::permissions::check_permission(
+        uid,
+        gid,
+        mode,
+        crate::fs::permissions::PERM_READ,
+    ) {
+        return None;
+    }
+    let mut entries = crate::fs::vfs::read_dir(dir).ok()?;
+    entries.retain(|entry| matches_name(pattern, &entry.name));
+    if entries.len() > 4096 {
+        return None;
+    }
+    entries.shrink_to_fit();
+    Some(entries.into_iter())
+}
+
+fn write_find_data(attrs: &[u8; 36], title: &str, out: u64) -> Option<()> {
+    if title.encode_utf16().count() >= 260 {
+        return None;
+    }
+    let mut data = [0u8; 592]; // WIN32_FIND_DATAW
+    data[..36].copy_from_slice(attrs);
     for (dst, src) in data[44..564].chunks_exact_mut(2).zip(title.encode_utf16()) {
         dst.copy_from_slice(&src.to_le_bytes());
     }
-    if !helpers::copy_to_user_bytes(out, &data, data.len()) {
+    helpers::copy_to_user_bytes(out, &data, data.len()).then_some(())
+}
+
+fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
+    let mut attrs = [0u8; 36];
+    let mut flags = if entry.file_type == crate::fs::file::FileType::Directory {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        FILE_ATTRIBUTE_NORMAL
+    };
+    if entry.mode & 0o222 == 0 {
+        flags |= FILE_ATTRIBUTE_READONLY;
+    }
+    attrs[..4].copy_from_slice(&flags.to_le_bytes());
+    attrs[28..32].copy_from_slice(&((entry.size >> 32) as u32).to_le_bytes());
+    attrs[32..36].copy_from_slice(&(entry.size as u32).to_le_bytes());
+    write_find_data(&attrs, &entry.name, out)
+}
+
+pub(super) fn find_first(ptr: u64, out: u64) -> Option<u64> {
+    let pd = current_process_pd()?;
+    let native = dos_path_to_native(&read_wxe_string(ptr, true)?)?;
+    let search = if native.contains(['*', '?']) {
+        let mut search = search_entries(&native)?;
+        write_find_entry(&search.next()?, out)?;
+        search
+    } else {
+        let stat = crate::fs::vfs::stat(&native).ok()?;
+        write_find_data(&attributes(&stat), native.rsplit('/').next()?, out)?;
+        Vec::new().into_iter()
+    };
+    let mut table = WXE_PROCESSES.lock();
+    let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.find_slots;
+    let index = slots.iter().position(Option::is_none).unwrap_or(slots.len());
+    if index >= 64 {
         return None;
     }
+    if index == slots.len() {
+        slots.push(None);
+    }
+    slots[index] = Some(search);
+    Some(FIND_HANDLE + index as u64)
+}
+
+pub(super) fn find_next(handle: u64, out: u64) -> Option<u64> {
+    let index = usize::try_from(handle.checked_sub(FIND_HANDLE)?).ok()?;
     let pd = current_process_pd()?;
     let mut table = WXE_PROCESSES.lock();
     let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.find_slots;
-    let bit = slots.trailing_ones();
-    *slots |= 1u64.checked_shl(bit)?;
-    Some(FIND_HANDLE + bit as u64)
+    let entry = slots.get_mut(index)?.as_mut()?.next();
+    drop(table);
+    let Some(entry) = entry else {
+        write_user_u32(current_process_teb_base() + 0x68, 18); // ERROR_NO_MORE_FILES
+        return Some(0);
+    };
+    write_find_entry(&entry, out)?;
+    Some(1)
 }
 
 pub(super) fn find_close(handle: u64) -> Option<u64> {
-    let bit = u32::try_from(handle.checked_sub(FIND_HANDLE)?).ok()?;
-    let mask = 1u64.checked_shl(bit)?;
+    let index = usize::try_from(handle.checked_sub(FIND_HANDLE)?).ok()?;
     let pd = current_process_pd()?;
     let mut table = WXE_PROCESSES.lock();
     let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.find_slots;
-    let valid = *slots & mask != 0;
-    *slots &= !mask;
-    Some(valid as u64)
+    let search = slots.get_mut(index)?.take()?;
+    drop(table);
+    drop(search);
+    Some(1)
 }
 
 pub(super) fn is_unicode(ptr: u64, len: u32, tests: u64) -> Option<u64> {
@@ -318,24 +427,7 @@ pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
     let wide = matches!(op, CRT_FIND_FIRST_W | CRT_FIND_NEXT_W);
     if op == CRT_FIND_FIRST || op == CRT_FIND_FIRST_W {
         let path = dos_path_to_native(&read_wxe_string(arg, wide)?)?;
-        let (dir, pattern) = path.rsplit_once('/')?;
-        let dir = if dir.is_empty() { "/" } else { dir };
-        let (uid, gid, mode) = crate::fs::vfs::get_permissions(dir).ok()?;
-        if !crate::fs::permissions::check_permission(
-            uid,
-            gid,
-            mode,
-            crate::fs::permissions::PERM_READ,
-        ) {
-            return None;
-        }
-        let mut entries = crate::fs::vfs::read_dir(dir).ok()?;
-        entries.retain(|entry| matches_name(pattern, &entry.name));
-        if entries.len() > 4096 {
-            return None;
-        }
-        entries.shrink_to_fit();
-        let mut search = entries.into_iter();
+        let mut search = search_entries(&path)?;
         write_crt_entry(&search.next()?, out, wide)?;
         let mut table = WXE_PROCESSES.lock();
         let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.crt_searches;
@@ -369,4 +461,132 @@ pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
         write_crt_entry(&entry, out, wide)?;
     }
     Some(0)
+}
+
+fn edit_path(name: &str, create: bool) -> Result<String, u32> {
+    use crate::fs::permissions::{check_permission, PERM_CREATE, PERM_DELETE};
+    let native = dos_path_to_native(name).ok_or(123u32)?;
+    let (parent, _) = native.rsplit_once('/').ok_or(3u32)?;
+    if parent != WXE_DRIVE_C_ROOT && !parent.starts_with("/System/var/wxe/drive_c/") {
+        return Err(5);
+    }
+    let (uid, gid, mode) = crate::fs::vfs::get_permissions(parent).map_err(|_| 3u32)?;
+    if !check_permission(uid, gid, mode, if create { PERM_CREATE } else { PERM_DELETE }) {
+        return Err(5);
+    }
+    Ok(native)
+}
+
+pub(super) fn create_directory(ptr: u64) -> Result<u64, u32> {
+    use crate::fs::vfs::{self, FsError};
+    let name = read_wxe_string(ptr, true).ok_or(87u32)?;
+    let path = edit_path(&name, true)?;
+    match vfs::mkdir(&path) {
+        Ok(()) => Ok(1),
+        Err(FsError::AlreadyExists) => Err(183),
+        Err(FsError::NotFound | FsError::NotADirectory) => Err(3),
+        Err(FsError::NoSpace) => Err(112),
+        Err(_) => Err(5),
+    }
+}
+
+pub(super) fn temp_path(capacity: u32, out: u64) -> Result<u64, u32> {
+    // Same directory as the process TEMP and TMP environment variables.
+    let path = "C:\\Windows\\Temp\\";
+    if capacity as usize <= path.len() {
+        return Ok(path.len() as u64 + 1);
+    }
+    if crt::write_user_wide(out, path, capacity as usize) != path.len() {
+        return Err(87);
+    }
+    Ok(path.len() as u64)
+}
+
+pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<u64, u32> {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let dir = read_wxe_string(dir, true).ok_or(87u32)?;
+    let dir = dir.trim_end_matches(['/', '\\']);
+    let prefix = read_wxe_string(prefix, true).ok_or(87u32)?;
+    let prefix: String = prefix.chars().take(3).collect();
+    if prefix.contains(['/', '\\', ':']) || dir.is_empty() {
+        return Err(123);
+    }
+    for _ in 0..256 {
+        let n = if unique == 0 { NEXT.fetch_add(1, Ordering::Relaxed) & 0xffff } else { unique };
+        if n == 0 {
+            continue;
+        }
+        let path = alloc::format!("{}\\{}{:04X}.tmp", dir, prefix, n & 0xffff);
+        let len = path.encode_utf16().count();
+        if len >= 260 || !helpers::is_user_range_writable(out, 2 * (len as u64 + 1)) {
+            return Err(87);
+        }
+        // A caller-supplied number requests only a name. With zero, create
+        // and close a new file without truncating an existing entry.
+        if unique == 0 {
+            edit_path(&path, true)?;
+            match open_wxe_file_handle(&path, GENERIC_WRITE, CREATE_NEW) {
+                Ok(fd) => { handlers::sys_close(fd as u32); }
+                Err(STATUS_OBJECT_NAME_COLLISION) => continue,
+                Err(STATUS_OBJECT_NAME_NOT_FOUND) => return Err(3),
+                Err(_) => return Err(5),
+            }
+        }
+        if crt::write_user_wide(out, &path, 260) != len {
+            return Err(87);
+        }
+        return Ok(n as u64);
+    }
+    Err(80)
+}
+
+fn file_error(error: crate::fs::vfs::FsError) -> u32 {
+    use crate::fs::vfs::FsError;
+    match error {
+        FsError::NotFound => 2,
+        FsError::AlreadyExists => 183,
+        FsError::DirectoryNotEmpty => 145,
+        FsError::NoSpace => 112,
+        _ => 5,
+    }
+}
+
+fn existing_file(ptr: u64) -> Result<String, u32> {
+    let path = edit_path(&read_wxe_string(ptr, true).ok_or(87u32)?, false)?;
+    let st = crate::fs::vfs::stat(&path).map_err(file_error)?;
+    if st.file_type != crate::fs::file::FileType::Regular || st.is_symlink || st.mode & 0o222 == 0 {
+        return Err(5);
+    }
+    Ok(path)
+}
+
+pub(super) fn delete_file(ptr: u64) -> Result<u64, u32> {
+    let path = existing_file(ptr)?;
+    crate::fs::vfs::delete(&path).map_err(file_error)?;
+    Ok(1)
+}
+
+/// ReplaceFileW without a backup. Keep both regular files intact until
+/// the filesystem performs its rename. Never delete the destination first.
+pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Result<u64, u32> {
+    if backup != 0 || flags & !7 != 0 {
+        return Err(50);
+    }
+    let old = existing_file(dst)?;
+    let new = existing_file(src)?;
+    edit_path(&old, true)?;
+    if old.eq_ignore_ascii_case(&new) {
+        return Err(87);
+    }
+    // REPLACEFILE_WRITE_THROUGH requests durable replacement data.
+    if flags & 1 != 0 {
+        let fd = crate::fs::vfs::open(&new, crate::fs::file::FileFlags::READ_ONLY)
+            .map_err(file_error)?;
+        let result = crate::fs::vfs::fsync(fd);
+        crate::fs::vfs::decref(fd);
+        result.map_err(file_error)?;
+    }
+    crate::fs::vfs::rename(&new, &old).map_err(file_error)?;
+    Ok(1)
 }

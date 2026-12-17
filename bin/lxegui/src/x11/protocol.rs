@@ -168,7 +168,12 @@ impl Regions {
 }
 
 pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
-    if request.len() < 8 || !matches!(request[0], 3 | 10 | 14 | 15 | 25 | 38 | 70 | 72 | 73) {
+    if request.len() < 8
+        || !matches!(
+            request[0],
+            3 | 10 | 14 | 15 | 25 | 38 | 64..=67 | 69 | 70 | 72 | 73
+        )
+    {
         return None;
     }
     let base = id(request, 4) & !RESOURCE_MASK;
@@ -217,9 +222,7 @@ const FOCUS_CHANGE: u32 = 1 << 21;
 pub(super) fn map_state(tree: &super::drawable::Drawables, xid: u32) -> u8 {
     match tree.get(xid) {
         Ok(s) if s.mapped && s.parent != 0 => {
-            if xid == tree.top
-                || (s.parent == tree.top && tree.get(tree.top).is_ok_and(|t| t.mapped))
-            {
+            if s.parent == ROOT || tree.get(s.parent).is_ok_and(|t| t.mapped) {
                 2
             } else {
                 1
@@ -545,6 +548,14 @@ impl State {
         })
     }
 
+    pub(super) fn delete_protocol(&self, window: u32) -> Option<(u32, u32)> {
+        let protocols = self.atom(b"WM_PROTOCOLS")?;
+        let delete = self.atom(b"WM_DELETE_WINDOW")?;
+        let list = self.properties.get(&(window, protocols))?;
+        (list.format == 32 && list.bytes.chunks_exact(4).any(|p| id(p, 0) == delete))
+            .then_some((protocols, delete))
+    }
+
     pub(super) fn title(&self, window: u32) -> Option<&[u8]> {
         let name = self
             .atom(b"_NET_WM_NAME")
@@ -754,13 +765,29 @@ impl State {
     }
 }
 
+const ASCII_KEYS: &[(usize, &[u8], &[u8])] = &[
+    (10, b"1234567890-=", b"!@#$%^&*()_+"),
+    (24, b"qwertyuiop[]", b"QWERTYUIOP{}"),
+    (38, b"asdfghjkl;'`", b"ASDFGHJKL:\"~"),
+    (51, b"\\zxcvbnm,./", b"|ZXCVBNM<>?"),
+];
+
+// anyUI supplies the character after applying the desktop layout. Translate
+// it back through the same keymap returned by GetKeyboardMapping.
+pub(super) fn ascii_key(ch: u32) -> Option<(u8, bool)> {
+    let ch = u8::try_from(ch).ok()?;
+    for &(base, plain, shifted) in ASCII_KEYS {
+        for (keys, shift) in [(plain, false), (shifted, true)] {
+            if let Some(i) = keys.iter().position(|&v| v == ch) {
+                return Some(((base + i) as u8, shift));
+            }
+        }
+    }
+    None
+}
+
 fn keysyms(code: usize) -> (u32, u32) {
-    for (base, lo, hi) in [
-        (10, &b"1234567890"[..], &b"!@#$%^&*()"[..]),
-        (24, b"qwertyuiop", b"QWERTYUIOP"),
-        (38, b"asdfghjkl", b"ASDFGHJKL"),
-        (52, b"zxcvbnm", b"ZXCVBNM"),
-    ] {
+    for &(base, lo, hi) in ASCII_KEYS {
         if (base..base + lo.len()).contains(&code) {
             return (lo[code - base] as u32, hi[code - base] as u32);
         }

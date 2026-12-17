@@ -12,6 +12,13 @@ WIN64 uint32_t test_RtlGetVersion(uint32_t *);
 WIN64 char *test_strcpy(char *, const char *);
 WIN64 char *test_strncpy(char *, const char *, size_t);
 WIN64 char *test_strcat(char *, const char *);
+WIN64 float test_ceilf(float);
+#define WXE_HOST_TEST
+#include "../../libs/libwxecore/locale.c"
+WIN64 void test_D2D1MakeRotateMatrix(float, uint64_t, float *);
+WIN64 int test_D2D1CreateFactory(int, const void *, const void *, void **);
+WIN64 int test_DWriteCreateFactory(int, const void *, void **);
+WIN64 void *test_memchr(const void *, int, size_t);
 WIN64 char *test_strchr(const char *, int);
 WIN64 char *test_strrchr(const char *, int);
 WIN64 int test_strcmp(const char *, const char *);
@@ -37,6 +44,34 @@ static WIN64 int font(const uint8_t *info, const int *metrics, unsigned type, ui
 }
 
 int main(void) {
+    assert(test_ceilf(-1.5f) == -1 && test_ceilf(1.1f) == 2 && test_ceilf(42) == 42);
+    const uint16_t *classes = __pctype_func();
+    assert(!classes[-1] && classes['a'] == 0x182 && classes['Z'] == 0x101);
+    assert((classes['0'] & 4) && (classes[' '] & 8) && !classes[255]);
+    assert(!___lc_locale_name_func()[5]);
+    assert(test_setlocale(0, "C")[0] == 'C' && !test_setlocale(6, ""));
+    assert(test_wcscmp(_wsetlocale(0, NULL), u"C") == 0);
+    assert(!_wsetlocale(0, u"unsupported"));
+    assert(test_setlocale(0, "en_US.UTF-8"));
+    assert(___lc_codepage_func() == 65001 && ___mb_cur_max_func() == 4);
+    assert(test_wcscmp(___lc_locale_name_func()[2], u"en-US") == 0);
+    assert(test_localeconv()->thousands[0] == ',' && test_localeconv()->currency[0] == '$');
+    assert(_wsetlocale(4, u"C") && !test_localeconv()->thousands[0]);
+    assert(test_localeconv()->currency[0] == '$' && ___lc_collate_cp_func() == 65001);
+    assert(test_setlocale(0, "C") && ___mb_cur_max_func() == 1 && !___lc_locale_name_func()[2]);
+    float m[6];
+    test_D2D1MakeRotateMatrix(90, 0x4040000040000000ULL, m); // center (2, 3)
+    assert(m[0] > -1e-5f && m[0] < 1e-5f && m[1] == 1 && m[2] == -1);
+    assert(m[4] == 5 && m[5] == 1);
+    void *factory = m;
+    assert(test_D2D1CreateFactory(0, NULL, NULL, &factory) < 0 && !factory);
+    factory = m;
+    assert(test_DWriteCreateFactory(0, NULL, &factory) < 0 && !factory);
+    const unsigned char bytes[] = {17, 0, 255, 17};
+    assert(!test_memchr(NULL, 17, 0));
+    assert(!test_memchr(bytes, 255, 2));
+    assert(test_memchr(bytes, -1, 4) == bytes + 2);
+    assert(test_memchr(bytes, 17, 4) == bytes);
     W s[16] = u"abcdefghijk";
     assert(test_wcslen(u"\U0001f602") == 2);
     assert(test_wcscmp(u"日", u"abc") > 0);

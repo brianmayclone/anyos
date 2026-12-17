@@ -46,6 +46,14 @@ EXPORTS
  ResetEvent
  WaitForSingleObject
  DuplicateHandle
+ FlsAlloc
+ FlsSetValue
+ FlsGetValue
+ FlsFree
+ CreateMutexW
+ ReleaseMutex
+ CreateSemaphoreW
+ ReleaseSemaphore
  TlsAlloc
  TlsSetValue
  TlsGetValue

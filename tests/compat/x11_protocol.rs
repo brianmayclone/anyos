@@ -769,3 +769,95 @@ fn gtk_clip_origin_copy_and_overlapping_scroll() {
     tree.copy_area(&scroll, &copy).unwrap();
     assert_eq!(tree.get(4).unwrap().pixels, [1, 1, 2, 3, 5, 6].map(|x| x | 0xff000000));
 }
+
+#[test]
+fn ascii_roundtrips_through_the_advertised_keymap() {
+    let mut s = State::default();
+    let mut keys = req(101, 0, 8);
+    keys[4] = 8;
+    keys[5] = 112;
+    let map = reply(&mut s, &keys);
+    for ch in b'!'..=b'~' {
+        let (key, shift) = protocol::ascii_key(ch as u32).unwrap();
+        let pos = 32 + 8 * (key as usize - 8) + 4 * usize::from(shift);
+        assert_eq!(id(&map, pos), ch as u32);
+    }
+    assert!(protocol::ascii_key(0x20ac).is_none());
+}
+
+#[test]
+fn modal_and_document_keep_their_own_map_state() {
+    let mut tree = Drawables::default();
+    for (xid, parent) in [(4, 1), (5, 4), (6, 1), (7, 6)] {
+        tree.create(&window(xid, parent, 4, 4)).unwrap();
+        tree.get_mut(xid).unwrap().mapped = true;
+    }
+    tree.select_top(6);
+    for id in 4..=7 {
+        assert_eq!(protocol::map_state(&tree, id), 2);
+    }
+    tree.remove(6);
+    assert_eq!(tree.top, 4);
+    assert_eq!(tree.children, [5]);
+    assert!(tree.get(7).is_err());
+}
+
+#[test]
+fn relative_lines_and_open_polygon_obey_clipping() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 5, 4)).unwrap();
+    let s = tree.get_mut(4).unwrap();
+    let mut gc = GraphicsContext::default();
+    gc.color = 7;
+    let mut line = req(65, 1, 24);
+    line[12..].copy_from_slice(&[1, 0, 2, 0, 2, 0, 0, 0, 0, 0, 255, 255]);
+    s.geometry(&line, &gc).unwrap();
+    assert_eq!(s.pixels.iter().filter(|&&c| c == 7).count(), 4);
+    assert_eq!(s.pixels[8], 7);
+    let mut clip = req(59, 0, 20);
+    clip[12..].copy_from_slice(&[2, 0, 1, 0, 3, 0, 2, 0]);
+    gc.set_clip(&clip).unwrap();
+    let mut poly = req(69, 0, 32);
+    poly[16..].copy_from_slice(&[1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 3, 0, 1, 0, 3, 0]);
+    gc.color = 9;
+    s.geometry(&poly, &gc).unwrap();
+    let filled: Vec<_> = (0..20).filter(|&i| s.pixels[i] == 9).collect();
+    assert_eq!(filled, [7, 8, 12, 13]);
+    poly[13] = 2;
+    assert!(s.geometry(&poly, &gc).is_err());
+}
+
+#[test]
+fn copy_plane_expands_the_selected_bit_to_gc_colors() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 3, 1)).unwrap();
+    tree.create(&window(5, 1, 3, 1)).unwrap();
+    tree.get_mut(4).unwrap().pixels.copy_from_slice(&[4, 5, 2]);
+    let mut gc = GraphicsContext::default();
+    gc.change(12, &[7, 0, 0, 0, 9, 0, 0, 0]).unwrap();
+    let mut copy = req(63, 0, 32);
+    put32(&mut copy, 4, 4);
+    put32(&mut copy, 8, 5);
+    put16(&mut copy, 24, 3);
+    put16(&mut copy, 26, 1);
+    put32(&mut copy, 28, 4);
+    tree.copy_area(&copy, &gc).unwrap();
+    assert_eq!(
+        tree.get(5).unwrap().pixels,
+        [0xff000007, 0xff000007, 0xff000009]
+    );
+}
+
+#[test]
+fn popup_override_redirect_survives_event_mask_changes() {
+    let mut tree = Drawables::default();
+    let mut popup = window(4, 1, 120, 26);
+    put32(&mut popup, 28, 1 << 9);
+    popup.extend_from_slice(&1u32.to_le_bytes());
+    tree.create(&popup).unwrap();
+    assert!(tree.get(4).unwrap().override_redirect);
+    tree.attributes(4, 1 << 11, &1u32.to_le_bytes()).unwrap();
+    assert!(tree.get(4).unwrap().override_redirect);
+    tree.attributes(4, 1 << 9, &0u32.to_le_bytes()).unwrap();
+    assert!(!tree.get(4).unwrap().override_redirect);
+}

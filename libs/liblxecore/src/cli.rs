@@ -43,6 +43,8 @@ macro_rules! log_fatal {
     };
 }
 
+#[path = "office.rs"]
+mod office;
 #[path = "vulkan.rs"]
 mod vulkan;
 
@@ -70,6 +72,11 @@ pub fn run_cli(raw: &str) {
         Some("run") => run(&mut config, &argv[1..]),
         Some("gui") => {
             if !gui(&config, &argv[1..]) {
+                process::exit(1);
+            }
+        }
+        Some("libreoffice") => {
+            if !office::run(&mut config, &argv[1..], verbose) {
                 process::exit(1);
             }
         }
@@ -114,6 +121,7 @@ fn usage() {
     println!("      --user runs as a non-root Linux user with a separate home");
     println!("      --indirect requests driver-backed legacy GLX for compatible Mesa clients");
     println!("      --virgl requests experimental Mesa virpipe on VirGL");
+    println!("  lxe libreoffice [--setup | --version | --writer | --calc | --draw | --impress | /document]");
     println!("  lxe vulkan [--setup | --cube | --compute [/program args...]]");
     println!("  lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]    (Geekbench 7 in /opt/geekbench)");
     println!("  lxe gimp [--setup | --version | /path/to/image]    (auto-install on first use)");
@@ -132,7 +140,18 @@ fn user_launcher_installed(config: &LxeConfig) -> bool {
     true
 }
 
-fn gui(config: &LxeConfig, mut args: &[&str]) -> bool {
+fn gui(config: &LxeConfig, args: &[&str]) -> bool {
+    match gui_status(config, args) {
+        Some(0) => true,
+        Some(code) => {
+            log_error!("lxe gui: application exited with {}", code);
+            false
+        }
+        None => false,
+    }
+}
+
+fn gui_status(config: &LxeConfig, mut args: &[&str]) -> Option<u32> {
     let mut user = false;
     let mut mode = "";
     while let Some((option, rest)) = args.split_first() {
@@ -145,7 +164,7 @@ fn gui(config: &LxeConfig, mut args: &[&str]) -> bool {
     }
     if !args.first().is_some_and(|path| path.starts_with('/')) {
         log_error!("lxe gui: expected an absolute Linux executable path");
-        return false;
+        return None;
     }
     let mut command = String::from("lxegui ");
     if !mode.is_empty() {
@@ -154,7 +173,7 @@ fn gui(config: &LxeConfig, mut args: &[&str]) -> bool {
     }
     if user {
         if !user_launcher_installed(config) {
-            return false;
+            return None;
         }
         command.push_str(USER_LAUNCHER);
         command.push(' ');
@@ -163,14 +182,14 @@ fn gui(config: &LxeConfig, mut args: &[&str]) -> bool {
     // lxegui independently checks the expanded /usr/bin/env command.
     if command.len() > 255 {
         log_error!("lxe gui: argument list too long");
-        return false;
+        return None;
     }
     let child = process::spawn("/System/bin/lxegui", &command);
-    if child == u32::MAX || process::waitpid(child) != 0 {
+    if child == u32::MAX {
         log_error!("lxe gui: application failed");
-        return false;
+        return None;
     }
-    true
+    Some(process::waitpid(child))
 }
 
 // LXE extracts Debian archives without running maintainer scripts. Generate the

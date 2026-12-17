@@ -1,6 +1,7 @@
 use super::*;
 
 mod args;
+mod reloc;
 pub(crate) use args::split as split_command_line;
 
 #[cfg(target_arch = "x86_64")]
@@ -25,6 +26,7 @@ const IMAGE_SCN_MEM_WRITE: u32 = 0x8000_0000;
 
 const IMAGE_DIRECTORY_ENTRY_EXPORT: usize = 0;
 const IMAGE_DIRECTORY_ENTRY_IMPORT: usize = 1;
+const IMAGE_DIRECTORY_ENTRY_BASERELOC: usize = 5;
 const IMAGE_DIRECTORY_ENTRY_TLS: usize = 9;
 const IMAGE_ORDINAL_FLAG64: u64 = 0x8000_0000_0000_0000;
 
@@ -33,7 +35,7 @@ const MAX_PE_IMAGE_SIZE: u64 = 512 * 1024 * 1024;
 const MAX_WXE_DLLS: usize = crate::syscall::windows::MAX_WXE_MODULES_PER_PROCESS - 2;
 const MAX_IMPORT_DESCRIPTORS: usize = 256;
 const MAX_IMPORTS_PER_DLL: usize = 4096;
-const MAX_EXPORTS_PER_DLL: usize = 8192;
+const MAX_EXPORTS_PER_DLL: usize = crate::syscall::windows::MAX_WXE_EXPORTS;
 const MAX_FORWARDER_DEPTH: u32 = 8;
 const WXE_SYSTEM32: &str = "/System/var/wxe/drive_c/Windows/System32";
 const WXE_DRIVE_C_ROOT: &str = "/System/var/wxe/drive_c";
@@ -82,6 +84,9 @@ struct PeImageInfo {
     export_size: u32,
     import_rva: u32,
     import_size: u32,
+    dynamic_data: bool,
+    reloc_rva: u32,
+    reloc_size: u32,
     tls_rva: u32,
     tls_size: u32,
 }
@@ -715,6 +720,9 @@ fn default_environment_entries() -> Vec<String> {
     entries.push(String::from("SystemRoot=C:\\Windows"));
     entries.push(String::from("WINDIR=C:\\Windows"));
     entries.push(String::from("USERPROFILE=C:\\Users\\Default"));
+    entries.push(String::from("APPDATA=C:\\Users\\Default\\AppData\\Roaming"));
+    entries.push(String::from("LOCALAPPDATA=C:\\Users\\Default\\AppData\\Local"));
+    entries.push(String::from("PROGRAMDATA=C:\\ProgramData"));
     entries.push(String::from("TEMP=C:\\Windows\\Temp"));
     entries.push(String::from("TMP=C:\\Windows\\Temp"));
     entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD"));
@@ -858,25 +866,55 @@ fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static st
 
 #[cfg(target_arch = "x86_64")]
 fn map_pe_module_into_pd(
-    data: &[u8],
+    data: &mut [u8],
     pd_phys: PhysAddr,
-    info: &PeImageInfo,
+    info: &mut PeImageInfo,
 ) -> Result<u32, &'static str> {
-    let image_start = align_down(info.image_base, PAGE_SIZE);
-    let image_delta = info.image_base - image_start;
-    let image_size = image_delta
-        .checked_add(info.size_of_image as u64)
-        .ok_or("wxe: DLL image size overflow")?;
-    let image_pages = align_up(image_size, PAGE_SIZE) / PAGE_SIZE;
-
-    // WXE currently maps DLLs at their preferred base. Never replace pages
-    // owned by the main program or by a dependency with a conflicting base.
-    if (0..image_pages)
-        .any(|i| virtual_mem::is_mapped_in_pd(pd_phys, VirtAddr::new(image_start + i * PAGE_SIZE)))
-    {
-        return Err("wxe: DLL preferred base is occupied");
+    use crate::memory::vma;
+    let mut image_start = align_down(info.image_base, PAGE_SIZE);
+    let mut size = align_up(info.image_base - image_start + info.size_of_image as u64, PAGE_SIZE);
+    let occupied = |start, size| {
+        (0..size / PAGE_SIZE).any(|i| {
+            virtual_mem::is_mapped_in_pd(pd_phys, VirtAddr::new(start + i * PAGE_SIZE))
+        })
+    };
+    // Two MSVC-built DLLs commonly have the same default ImageBase.
+    // Check both committed pages and reserved, uncommitted ranges.
+    if occupied(image_start, size) || reserve_image(pd_phys, image_start, size / PAGE_SIZE).is_err() {
+        if !info.dynamic_data && (info.reloc_rva == 0 || info.reloc_size == 0) {
+            return Err("wxe: fixed DLL base is occupied");
+        }
+        let dir = rva_to_file_offset(data, info, info.reloc_rva, info.reloc_size as usize)
+            .ok_or("wxe: invalid base relocation directory")?;
+        const GRANULARITY: u64 = 65536;
+        size = align_up(info.size_of_image as u64, PAGE_SIZE);
+        let full = size + GRANULARITY - PAGE_SIZE;
+        let region = vma::alloc_region64(pd_phys, full).ok_or("wxe: no space for DLL")?;
+        image_start = align_up(region, GRANULARITY);
+        if occupied(image_start, size) {
+            vma::free_region64(pd_phys, region, full);
+            return Err("wxe: DLL mapping overlaps committed memory");
+        }
+        let header_end = (info.size_of_headers as usize)
+            .max(info.sections_offset + info.section_count as usize * 40);
+        let result = if info.dynamic_data { Ok(()) } else { reloc::apply(
+            data,
+            dir..dir + info.reloc_size as usize,
+            image_start.wrapping_sub(info.image_base),
+            info.size_of_image,
+            |bytes, rva, len| {
+                rva_to_file_offset(bytes, info, rva, len).filter(|&off| off >= header_end)
+            },
+        ) };
+        if let Err(error) = result {
+            vma::free_region64(pd_phys, region, full);
+            return Err(error);
+        }
+        vma::free_region64(pd_phys, region, image_start - region);
+        vma::free_region64(pd_phys, image_start + size, region + full - image_start - size);
+        info.image_base = image_start;
     }
-    reserve_image(pd_phys, image_start, image_pages)?;
+    let image_pages = size / PAGE_SIZE;
     let mapped = virtual_mem::map_pages_range_in_pd(
         pd_phys,
         VirtAddr::new(image_start),
@@ -915,13 +953,13 @@ pub(crate) fn load_plugin(
     {
         return Err("wxe: plugin permission denied");
     }
-    let data = crate::fs::vfs::read_file_to_vec(path).map_err(|_| "wxe: cannot read plugin")?;
-    let info = inspect_pe64(&data)?;
-    let base = info.image_base;
-    if !info.is_dll || base % PAGE_SIZE != 0 {
+    let mut data = crate::fs::vfs::read_file_to_vec(path).map_err(|_| "wxe: cannot read plugin")?;
+    let mut info = inspect_pe64(&data)?;
+    if !info.is_dll || info.image_base % PAGE_SIZE != 0 {
         return Err("wxe: invalid plugin image");
     }
-    let pages = map_pe_module_into_pd(&data, pd, &info)?;
+    let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
+    let base = info.image_base;
     let result = (|| {
         resolve_imports_for_image(pd, &data, &info, base, None, path)?;
         protect_pe_image(pd, &data, &info)?;
@@ -965,6 +1003,45 @@ fn protect_pe_image(
         protect_section(pd_phys, info.image_base, &section)?;
     }
     Ok(())
+}
+
+/// Resolve an import of a dynamically loaded plugin from the generated
+/// System32 libraries. Stateful dependencies require the normal attach path.
+#[cfg(target_arch = "x86_64")]
+fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
+    let name = normalize_dll_name(dll);
+    if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)) {
+        return None;
+    }
+    let path = wxe_system32_path(&name);
+    let (uid, gid, mode) = crate::fs::vfs::get_permissions(&path).ok()?;
+    if !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ) {
+        return None;
+    }
+    let mut data = crate::fs::vfs::read_file_to_vec(&path).ok()?;
+    let mut info = inspect_pe64(&data).ok()?;
+    if !info.is_dll || info.entry_rva != 0 || info.tls_rva != 0 || info.tls_size != 0
+        || info.import_rva != 0 || info.import_size != 0 || info.image_base % PAGE_SIZE != 0
+    {
+        return None;
+    }
+    let pages = map_pe_module_into_pd(&mut data, pd, &mut info).ok()?;
+    let base = info.image_base;
+    let module = crate::syscall::windows::WxeProcessModuleInit {
+        name: native_to_windows_image_path(&path),
+        base,
+        size: info.size_of_image,
+    };
+    if protect_pe_image(pd, &data, &info).is_err()
+        || crate::syscall::windows::register_leaf_module(module).is_none()
+    {
+        let bytes = pages as u64 * PAGE_SIZE;
+        crate::syscall::handlers::discard_process_pages(base, base + bytes);
+        crate::memory::vma::free_region64(pd, base, bytes);
+        return crate::syscall::windows::lookup_current_module_base(&name);
+    }
+    crate::task::scheduler::adjust_current_user_pages(pages as i32);
+    Some(base)
 }
 
 enum ImportSource<'a> {
@@ -1026,7 +1103,11 @@ fn resolve_imports_for_image(
             // A plugin can import the executable and all DLLs already in
             // this process. Do not retain their original file buffers.
             let base = crate::syscall::windows::lookup_current_module_base(&dll_name)
-                .ok_or("wxe: plugin dependency is not loaded")?;
+                .or_else(|| load_system_leaf(pd_phys, &dll_name))
+                .ok_or_else(|| {
+                    crate::serial_verbose_println!("wxe loader: missing plugin dependency {}", dll_name);
+                    "wxe: plugin dependency is not loaded"
+                })?;
             Some(ImportSource::Resident(base))
         };
         let mut source = source;
@@ -1156,12 +1237,13 @@ fn ensure_wxe_module_loaded(
             (local, data)
         }
     };
-    let data = alloc::sync::Arc::new(data);
-    let info = inspect_pe64(&data)?;
+    let mut data = data;
+    let mut info = inspect_pe64(&data)?;
     if !info.is_dll {
         return Err("wxe: expected IMAGE_FILE_DLL");
     }
-    let mapped_pages = map_pe_module_into_pd(&data, pd_phys, &info)?;
+    let mapped_pages = map_pe_module_into_pd(&mut data, pd_phys, &mut info)?;
+    let data = alloc::sync::Arc::new(data);
     ctx.user_pages = ctx.user_pages.saturating_add(mapped_pages);
 
     let idx = ctx.modules.len();
@@ -1552,6 +1634,13 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
         number_of_rva_and_sizes,
         IMAGE_DIRECTORY_ENTRY_IMPORT,
     )?;
+    let (reloc_rva, reloc_size) = if number_of_rva_and_sizes > 5 && optional_size >= 112 + 6 * 8
+        && read_u16(data, coff + 18)? & 1 == 0
+    {
+        read_data_dir(data, data_dirs, number_of_rva_and_sizes, IMAGE_DIRECTORY_ENTRY_BASERELOC)?
+    } else {
+        (0, 0)
+    };
     let (tls_rva, tls_size) = read_data_dir(
         data,
         data_dirs,
@@ -1600,6 +1689,15 @@ fn inspect_pe64(data: &[u8]) -> Result<PeImageInfo, &'static str> {
         export_size,
         import_rva,
         import_size,
+        // Pure data DLLs (e.g. ICU dictionaries) can be position
+        // independent and have no fixups despite supporting rebasing.
+        dynamic_data: read_u16(data, opt + 70)? & 0x40 != 0
+            && read_u16(data, coff + 18)? & 1 == 0
+            && read_u32(data, opt + 4)? == 0
+            && read_u32(data, opt + 16)? == 0
+            && import_rva == 0 && tls_rva == 0 && reloc_rva == 0 && reloc_size == 0,
+        reloc_rva,
+        reloc_size,
         tls_rva,
         tls_size,
     })

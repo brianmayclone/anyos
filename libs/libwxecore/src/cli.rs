@@ -46,6 +46,11 @@ pub fn run_cli(raw: &str) {
         Some("bootstrap-ms") => bootstrap_ms(&config, &argv[1..]),
         Some("inspect") => inspect(&config, &argv[1..]),
         Some("run") => run(&config, &argv[1..]),
+        Some("libreoffice") => {
+            if !libreoffice(&config, &argv[1..]) {
+                process::exit(1);
+            }
+        }
         Some("geekbench") => {
             if !geekbench(&config, &argv[1..]) {
                 process::exit(1);
@@ -72,6 +77,7 @@ fn usage() {
     println!("Usage:");
     println!("  wxe status");
     println!("  wxe setup    (offline, also automatic on first launch)");
+    println!("  wxe libreoffice [--version | --writer | --calc | --impress | --draw]    (experimental x64)");
     println!("  wxe init [--bootstrap-ms --accept-microsoft-licenses]");
     println!("  wxe repair");
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
@@ -228,6 +234,67 @@ fn geekbench(config: &WxeConfig, args: &[&str]) -> bool {
         "wxe geekbench: copy the installed x64 folder to {}/Geekbench, including geekbench7.exe.",
         config.drive_c
     );
+    false
+}
+
+fn libreoffice(config: &WxeConfig, args: &[&str]) -> bool {
+    let mode = match args {
+        [] => "--writer",
+        [arg @ ("--writer" | "--calc" | "--impress" | "--draw" | "--version")] => *arg,
+        _ => {
+            log_error!("Usage: wxe libreoffice [--version | --writer | --calc | --impress | --draw]");
+            return false;
+        }
+    };
+    if !ensure_runtime(config) {
+        return false;
+    }
+    for folder in ["Program Files/LibreOffice/program", "LibreOffice/program"] {
+        let directory = join_native(&config.drive_c, folder);
+        // The Windows launchers normally start this executable after
+        // checking for another instance. Let WXE wait for the real process.
+        let path = join_native(&directory, "soffice.bin");
+        if !crate::rootfs::path_exists(&path) {
+            continue;
+        }
+        for name in ["sal3.dll", "mergedlo.dll", "fundamental.ini", "bootstrap.ini", "soffice.ini"] {
+            if !crate::rootfs::path_exists(&join_native(&directory, name)) {
+                log_error!("wxe libreoffice: incomplete installation, missing {}", name);
+                return false;
+            }
+        }
+        for name in ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140_1.dll"] {
+            if !crate::rootfs::path_exists(&join_native(&directory, name))
+                && !crate::rootfs::path_exists(&join_native(&config.system32(), name))
+            {
+                log_error!("wxe libreoffice: missing x64 runtime {} in {} or System32", name, directory);
+                return false;
+            }
+        }
+        // A missing user registry triggers a C++ exception during the UNO
+        // bootstrap. Provision an empty registry for new profiles only.
+        let mut profile = join_native(&config.drive_c, "Users/Default/AppData/Roaming");
+        for component in ["LibreOffice", "4", "user"] {
+            profile = join_native(&profile, component);
+            if !crate::rootfs::ensure_dir(&profile) {
+                log_error!("wxe libreoffice: cannot create {}", profile);
+                return false;
+            }
+        }
+        let registry = join_native(&profile, "registrymodifications.xcu");
+        let empty = br#"<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry"/>"#;
+        if !crate::rootfs::path_exists(&registry) && fs::write_bytes(&registry, empty).is_err() {
+            log_error!("wxe libreoffice: cannot create user registry");
+            return false;
+        }
+        return if mode == "--version" {
+            launch(&path, &[mode]) == Some(0)
+        } else {
+            launch(&path, &["--nologo", "--norestore", mode]) == Some(0)
+        };
+    }
+    log_error!("wxe libreoffice: copy the Windows x64 installation to {}/LibreOffice", config.drive_c);
     false
 }
 

@@ -1,7 +1,7 @@
 //! Process-local handles used during Win32 runtime initialization.
 use super::*;
-use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, Ordering};
+use alloc::sync::{Arc, Weak};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 pub(super) const CREATE_EVENT: u32 = 0x0270;
 pub(super) const SET_EVENT: u32 = 0x0271;
@@ -26,6 +26,11 @@ pub(super) enum Object {
     Worker(Arc<threads::Worker>),
     InitialThread(u32),
     Process,
+    Mutex(Arc<AtomicU64>),
+    Semaphore {
+        count: Arc<AtomicU32>,
+        max: u32,
+    },
     Event {
         manual: bool,
         signal: Arc<AtomicBool>,
@@ -38,6 +43,7 @@ pub(super) struct Handles {
     waiters: Vec<Waiter>,
     // Win32 TlsAlloc indices are independent of the loader's static PE TLS.
     tls: Vec<Option<Vec<(u32, u64)>>>,
+    fls: Vec<Option<FiberSlot>>,
 }
 
 fn insert<T>(slots: &mut Vec<Option<T>>, value: T, limit: usize) -> Option<usize> {
@@ -124,6 +130,109 @@ pub(super) fn set_event(handle: u64, state: bool) -> u64 {
     1
 }
 
+// A mutex holds its owner TID in the high word and recursion depth
+// in the low word. Duplicated handles refer to the same atomic state.
+pub(super) const CREATE_MUTEX: u32 = 0x0289;
+pub(super) const RELEASE_MUTEX: u32 = 0x028a;
+pub(super) const CREATE_SEMAPHORE: u32 = 0x028b;
+pub(super) const RELEASE_SEMAPHORE: u32 = 0x028c;
+
+// A named mutex lives until the last process closes its handle. Scope
+// the namespace by the anyOS user and keep only weak references here.
+struct NamedMutex {
+    uid: u16,
+    name: String,
+    state: Weak<AtomicU64>,
+}
+static MUTEXES: Spinlock<Vec<NamedMutex>> = Spinlock::new(Vec::new());
+
+pub(super) fn create_mutex(initial: u64, ptr: u64, wide: bool) -> u64 {
+    let state = if initial as u32 == 0 {
+        0
+    } else {
+        (u64::from(crate::task::scheduler::current_tid()) << 32) | 1
+    };
+    if ptr == 0 {
+        return open(Object::Mutex(Arc::new(AtomicU64::new(state))));
+    }
+    let Some(name) = read_wxe_string(ptr, wide) else {
+        return 0;
+    };
+    if name.is_empty() || name.encode_utf16().count() > 260 {
+        write_user_u32(current_process_teb_base() + 0x68, 123);
+        return 0;
+    }
+    let uid = crate::task::scheduler::current_thread_uid();
+    let mut names = MUTEXES.lock();
+    names.retain(|entry| entry.state.strong_count() != 0);
+    let existing = names
+        .iter()
+        .find(|m| m.uid == uid && m.name == name)
+        .and_then(|m| m.state.upgrade());
+    let (mutex, error) = if let Some(existing) = existing {
+        (existing, 183) // ERROR_ALREADY_EXISTS
+    } else {
+        if names.len() >= 4096 {
+            return 0;
+        }
+        let mutex = Arc::new(AtomicU64::new(state));
+        names.push(NamedMutex {
+            uid,
+            name,
+            state: Arc::downgrade(&mutex),
+        });
+        (mutex, 0)
+    };
+    drop(names);
+    let handle = open(Object::Mutex(mutex));
+    write_user_u32(
+        current_process_teb_base() + 0x68,
+        if handle == 0 { 8 } else { error },
+    );
+    handle
+}
+
+pub(super) fn release_mutex(handle: u64) -> u64 {
+    let Some(Object::Mutex(state)) = lookup(handle) else {
+        return 0;
+    };
+    let tid = crate::task::scheduler::current_tid();
+    state
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            if v == 0 || (v >> 32) as u32 != tid {
+                None
+            } else {
+                Some(if v as u32 == 1 { 0 } else { v - 1 })
+            }
+        })
+        .is_ok() as u64
+}
+
+pub(super) fn create_semaphore(initial: i32, maximum: i32, name: u64) -> u64 {
+    if name != 0 || initial < 0 || maximum <= 0 || initial > maximum {
+        return 0;
+    }
+    open(Object::Semaphore {
+        count: Arc::new(AtomicU32::new(initial as u32)),
+        max: maximum as u32,
+    })
+}
+
+pub(super) fn release_semaphore(handle: u64, amount: i32, previous: u64) -> u64 {
+    if amount <= 0 {
+        return 0;
+    }
+    let Some(Object::Semaphore { count, max }) = lookup(handle) else {
+        return 0;
+    };
+    let Ok(old) = count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+        n.checked_add(amount as u32).filter(|&v| v <= max)
+    }) else {
+        return 0;
+    };
+    (previous == 0 || write_user_u32(previous, old)) as u64
+}
+
 pub(super) fn wait(handle: u64, ms: u32) -> u64 {
     use crate::syscall::handlers::{sys_sleep, sys_uptime_ms};
     let Some(object) = lookup(handle) else {
@@ -138,6 +247,37 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         #[cfg(target_arch = "x86_64")]
         if let Object::Worker(worker) = &object {
             if !crate::task::scheduler::thread_exists(worker.tid) {
+                return 0;
+            }
+        }
+        if let Object::Mutex(state) = &object {
+            let tid = crate::task::scheduler::current_tid();
+            let held = (u64::from(tid) << 32) | 1;
+            let old = state.load(Ordering::Acquire);
+            let owner = (old >> 32) as u32;
+            let abandoned =
+                old != 0 && owner != tid && !crate::task::scheduler::thread_exists(owner);
+            let next = if old == 0 || abandoned {
+                Some(held)
+            } else if owner == tid && old as u32 != u32::MAX {
+                Some(old + 1)
+            } else {
+                None
+            };
+            if let Some(next) = next {
+                if state
+                    .compare_exchange(old, next, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    return if abandoned { 0x80 } else { 0 };
+                }
+            }
+        }
+        if let Object::Semaphore { count, .. } = &object {
+            if count
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_sub(1))
+                .is_ok()
+            {
                 return 0;
             }
         }
@@ -193,9 +333,108 @@ pub(super) fn tls(op: u32, index: u32, value: u64) -> u64 {
     result.unwrap_or(if op == TLS_ALLOC { FAILED } else { 0 })
 }
 
+// Each WXE thread currently has one default fiber. FLS uses a separate
+// index space and runs destructors in the PE process, never under a lock.
+pub(super) const FLS_ALLOC: u32 = 0x0284;
+pub(super) const FLS_GET: u32 = 0x0285;
+pub(super) const FLS_SET: u32 = 0x0286;
+pub(super) const FLS_FREE: u32 = 0x0287;
+pub(super) const FLS_EXIT: u32 = 0x0288;
+
+struct FiberSlot {
+    destructor: u64,
+    values: Vec<(u32, u64)>,
+    releasing: Option<u32>,
+}
+
+pub(super) fn fls(op: u32, arg: u64, value: u64) -> u64 {
+    let tid = crate::task::scheduler::current_tid();
+    let mut callback = None;
+    let index = arg as u32 as usize;
+    let result = with_handles(|h| {
+        if op == FLS_ALLOC {
+            let slot = FiberSlot {
+                destructor: arg,
+                values: Vec::new(),
+                releasing: None,
+            };
+            return insert(&mut h.fls, slot, 4080).map(|i| i as u64);
+        }
+        if op == FLS_EXIT {
+            for (i, slot) in h.fls.iter_mut().enumerate().skip(index) {
+                let Some(slot) = slot else { continue };
+                if slot.releasing.is_some() {
+                    continue;
+                }
+                if let Some(pos) = slot.values.iter().position(|v| v.0 == tid) {
+                    let (_, data) = slot.values.swap_remove(pos);
+                    if slot.destructor != 0 {
+                        callback = Some((slot.destructor, data));
+                        return Some(i as u64 + 1);
+                    }
+                }
+            }
+            return Some(0);
+        }
+        let entry = h.fls.get_mut(index)?;
+        let slot = entry.as_mut()?;
+        if op == FLS_FREE {
+            if slot.releasing.is_some_and(|owner| owner != tid) {
+                return None;
+            }
+            if slot.destructor != 0 {
+                if let Some((_, data)) = slot.values.pop() {
+                    slot.releasing = Some(tid);
+                    callback = Some((slot.destructor, data));
+                    return Some(2);
+                }
+            }
+            *entry = None;
+            return Some(1);
+        }
+        if slot.releasing.is_some() {
+            return None;
+        }
+        match op {
+            FLS_GET => Some(slot.values.iter().find(|p| p.0 == tid).map_or(0, |p| p.1)),
+            FLS_SET => {
+                slot.values.retain(|p| p.0 != tid);
+                if value != 0 {
+                    slot.values.push((tid, value));
+                }
+                Some(1)
+            }
+            _ => None,
+        }
+    });
+    if let Some((function, data)) = callback {
+        let Some(next) = value.checked_add(8) else {
+            return 0;
+        };
+        if !write_user_u64(value, function) || !write_user_u64(next, data) {
+            return 0;
+        }
+    }
+    if op == FLS_GET || result.is_none() {
+        write_user_u32(
+            current_process_teb_base() + 0x68,
+            if result.is_some() { 0 } else { 87 },
+        );
+    }
+    result.unwrap_or(if op == FLS_ALLOC { FAILED } else { 0 })
+}
+
 #[cfg(target_arch = "x86_64")]
 pub(super) fn remove_tls(tid: u32) {
     with_handles(|h| {
+        for slot in &mut h.fls {
+            if let Some(s) = slot {
+                s.values.retain(|p| p.0 != tid);
+                if s.releasing == Some(tid) {
+                    *slot = None;
+                }
+            }
+        }
         for values in h.tls.iter_mut().flatten() {
             values.retain(|p| p.0 != tid);
         }

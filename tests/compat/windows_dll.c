@@ -17,6 +17,14 @@ IMPORT int CloseHandle(Handle);
 IMPORT Handle GetProcessHeap(void);
 IMPORT void *HeapAlloc(Handle, U32, unsigned long long);
 IMPORT int HeapFree(Handle, U32, void *);
+IMPORT U32 FlsAlloc(void (*)(void *));
+IMPORT int FlsSetValue(U32, void *);
+IMPORT void *FlsGetValue(U32);
+IMPORT int FlsFree(U32);
+IMPORT Handle CreateMutexW(void *, int, const unsigned short *);
+IMPORT int ReleaseMutex(Handle);
+IMPORT Handle CreateSemaphoreW(void *, int, int, void *);
+IMPORT int ReleaseSemaphore(Handle, int, int *);
 IMPORT U32 TlsAlloc(void);
 IMPORT void *TlsGetValue(U32);
 IMPORT int TlsSetValue(U32, void *);
@@ -84,6 +92,29 @@ static volatile int detached;
 static int (*plugin_ready)(void);
 static unsigned long long lock, changed, section[5];
 static volatile int signaled;
+static U32 fiber;
+static volatile int destructors;
+static void dispose(void *value) {
+    if (value == &slot) destructors |= 1;
+    if (value == &stage) destructors |= 2;
+}
+
+static void sync_objects(void) {
+    const unsigned short name[] = {'w', 'x', 'e', 't', 'e', 's', 't', 0};
+    Handle m1 = CreateMutexW(0, 1, name);
+    Handle m2 = CreateMutexW(0, 0, name);
+    if (!m1 || !m2 || GetLastError() != 183 || WaitForSingleObject(m2, 0)
+        || !ReleaseMutex(m1) || !ReleaseMutex(m2) || ReleaseMutex(m1)
+        || !CloseHandle(m1) || !CloseHandle(m2))
+        ExitProcess(30);
+    Handle sem = CreateSemaphoreW(0, 0, 2, 0);
+    int previous = -1;
+    if (!sem || WaitForSingleObject(sem, 0) != 258
+        || !ReleaseSemaphore(sem, 2, &previous) || previous || ReleaseSemaphore(sem, 1, 0)
+        || WaitForSingleObject(sem, 0) || WaitForSingleObject(sem, 0)
+        || WaitForSingleObject(sem, 0) != 258 || !CloseHandle(sem))
+        ExitProcess(31);
+}
 
 static U32 worker(void *arg) {
     if (TryEnterCriticalSection(section))
@@ -100,6 +131,8 @@ static U32 worker(void *arg) {
         return 22;
     if (data()[1] != 25 || !dll_ready() || !plugin_ready())
         return 23;
+    if (FlsGetValue(fiber) || !FlsSetValue(fiber, &stage) || FlsGetValue(fiber) != &stage)
+        return 32;
     data()[1] = 66;
     return 57;
 }
@@ -133,6 +166,10 @@ void mainCRTStartup(void) {
     plugin_ready = (int (*)(void))GetProcAddress(plugin, "dll_ready");
     if (!plugin_ready || !plugin_ready() || !dll_ready() || data()[1] != 24)
         ExitProcess(15);
+    sync_objects();
+    fiber = FlsAlloc(dispose);
+    if (fiber == ~0u || !FlsSetValue(fiber, &slot))
+        ExitProcess(33);
     dynamic_slot = TlsAlloc();
     pid = GetCurrentProcessId();
     if (dynamic_slot == ~0u || !TlsSetValue(dynamic_slot, &slot))
@@ -167,6 +204,8 @@ void mainCRTStartup(void) {
         ExitProcess(code);
     if (!detached || data()[1] != 24 || TlsGetValue(dynamic_slot) != &slot || !TlsFree(dynamic_slot))
         ExitProcess(19);
+    if (destructors != 2 || FlsGetValue(fiber) != &slot || !FlsFree(fiber) || destructors != 3)
+        ExitProcess(34);
     ExitProcess(43);
 }
 #endif

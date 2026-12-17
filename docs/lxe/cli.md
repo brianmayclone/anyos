@@ -15,6 +15,7 @@ lxe run [--user] <linux-elf64> [args...]
 lxe gui [--user] [--indirect] <absolute-linux-path> [args...]
 lxe gui [--user] --virgl <absolute-linux-path> [args...]
 lxe gimp [--setup | --version | /absolute/path/to/image]
+lxe libreoffice [--setup | --version | --writer | --calc | --draw | --impress | /document]
 lxe vulkan [--setup | --cube | --compute [/path/to/program args...]]
 lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]
 lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]
@@ -59,6 +60,31 @@ All three commands work independently. Use `--setup` to refresh the caches
 after an interrupted setup. File names refer to the Linux base. For example,
 `/opt/red.ppm` corresponds to `/System/var/lxe/rootfs/opt/red.ppm` with the
 default configuration. The CLI currently splits arguments at whitespace.
+
+### LibreOffice
+
+Run `lxe libreoffice` to install the Debian Bookworm packages and start
+Writer. The first run needs network access. The launcher installs fonts,
+copies missing Debian registry defaults and leaves existing files in place.
+It starts the office process through `lxe-user` with a profile under
+`/home/lxe-<uid>/.config/libreoffice/4`. Creating a profile may cause one
+automatic restart. Later launches work offline.
+
+```sh
+lxe libreoffice --setup
+lxe libreoffice --version
+lxe libreoffice --writer
+lxe libreoffice --calc
+lxe libreoffice --draw
+lxe libreoffice --impress
+```
+
+Use `--setup` to install without opening a window or to retry an interrupted
+installation. Open a file by passing an absolute Linux path without spaces.
+For example, the UID 0 test account can reopen its saved document with
+`lxe libreoffice /home/lxe-0/roundtrip.odt`. Writer and Calc have
+[desktop tests](../../tests/compat/libreoffice.py). Draw and Impress have
+startup coverage only.
 
 ### Vulkan
 

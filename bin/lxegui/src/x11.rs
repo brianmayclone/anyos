@@ -1,4 +1,4 @@
-//! Bounded, little-endian core X11 subset for single-window clients.
+//! Bounded, little-endian core X11 subset for desktop clients.
 //! The connection is consumed as a byte stream, never as TCP packets.
 use super::Socket;
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
@@ -148,24 +148,17 @@ fn keycode(key: &ui::KeyEvent) -> Option<u8> {
         ui::KEY_DOWN => Some(116),
         ui::KEY_PAGE_DOWN => Some(117),
         _ if key.char_code == 32 => Some(65),
-        _ => {
-            let ch = u8::try_from(key.char_code).ok()?.to_ascii_lowercase();
-            for (base, keys) in [
-                (10, &b"1234567890"[..]),
-                (24, b"qwertyuiop"),
-                (38, b"asdfghjkl"),
-                (52, b"zxcvbnm"),
-            ] {
-                if let Some(i) = keys.iter().position(|v| *v == ch) {
-                    return Some(base + i as u8);
-                }
-            }
-            None
-        }
+        _ => None,
     }
 }
 
 type Events = Rc<RefCell<Vec<(u8, u8, i32, i32, u16)>>>;
+
+struct View {
+    window: ui::Window,
+    canvas: ui::Canvas,
+    inputs: Events,
+}
 
 #[derive(Default)]
 struct Display {
@@ -176,8 +169,7 @@ struct Display {
     regions: protocol::Regions,
     renderer: Option<indirect::Renderer>,
     desktop: Desktop,
-    inputs: Events,
-    title: String,
+    views: BTreeMap<u32, View>,
     state: State,
     root_events: u32,
     do_not_propagate: BTreeMap<u32, u32>,
@@ -189,12 +181,10 @@ struct Display {
     selections: BTreeMap<u32, u32>,
     selection_events: protocol::SelectionEvents,
     gc: BTreeMap<u32, GraphicsContext>,
-    canvas: Option<ui::Canvas>,
     pixels: Vec<u32>,
     dirty: bool,
     destroyed: Option<u32>,
     opened: bool,
-    window: Option<ui::Window>,
 }
 
 impl Display {
@@ -207,9 +197,9 @@ impl Display {
         self.state.set_desktop(desktop.screen, desktop.area);
         if old.scale != desktop.scale {
             self.state.set_dpi(desktop.dpi());
-            if self.window.is_some() {
-                let s = self.tree.get(self.tree.top)?;
-                self.resize_window(s.w as u32, s.h as u32)?;
+            for xid in self.views.keys().copied().collect::<Vec<_>>() {
+                let s = self.tree.get(xid)?;
+                self.resize_window(xid, s.w as u32, s.h as u32)?;
             }
         }
         if old.scale != 0 && self.root_events & (1 << 22) != 0 {
@@ -233,8 +223,13 @@ impl Display {
         Ok(())
     }
 
-    fn resize_window(&mut self, w: u32, h: u32) -> Result<()> {
-        if let (Some(win), Some(canvas)) = (&self.window, &self.canvas) {
+    fn resize_window(&mut self, xid: u32, w: u32, h: u32) -> Result<()> {
+        if let Some(View {
+            window: win,
+            canvas,
+            ..
+        }) = self.views.get(&xid)
+        {
             let (lw, lh) = self.desktop.logical(w, h);
             if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
                 return Err("device pixel canvas unavailable");
@@ -249,18 +244,21 @@ impl Display {
     fn open(&mut self) -> Result<()> {
         let surface = self.tree.get(self.tree.top)?;
         let (w, h) = (surface.w as u32, surface.h as u32);
-        if self.window.is_some() {
-            return Err("unsupported window dimensions or second window");
-        }
+        let xid = self.tree.top;
+        let inputs = Events::default();
+        let title = String::from_utf8_lossy(self.state.title(xid).unwrap_or(b"Linux"));
         let (lw, lh) = self.desktop.logical(w, h);
-        let win = ui::Window::new_with_flags(
-            &self.title,
-            -1,
-            -1,
-            lw,
-            lh,
-            ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
-        );
+        let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
+        // Override-redirect windows include tooltips and completion lists.
+        // Mapping one must not take the keyboard away from the editor.
+        let (x, y) = if surface.override_redirect {
+            flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NO_ACTIVATE;
+            let position = |v: i32| dpi::logical_size(v.max(0) as u32, self.desktop.scale) as i32;
+            (position(surface.x), position(surface.y))
+        } else {
+            (-1, -1)
+        };
+        let win = ui::Window::new_with_flags(&title, x, y, lw, lh, flags);
         let canvas = ui::Canvas::new(lw, lh);
         if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
             win.destroy();
@@ -271,14 +269,17 @@ impl Display {
         win.add(&canvas);
         let keys = |events: Events, kind| {
             move |key: &ui::KeyEvent| {
-                if let Some(code) = keycode(key) {
-                    let state = (key.modifiers & 1) | ((key.modifiers & 6) << 1);
+                let mapped = keycode(key)
+                    .map(|code| (code, key.modifiers & 1 != 0))
+                    .or_else(|| protocol::ascii_key(key.char_code));
+                if let Some((code, shift)) = mapped {
+                    let state = u32::from(shift) | ((key.modifiers & 6) << 1);
                     events.borrow_mut().push((kind, code, 0, 0, state as u16));
                 }
             }
         };
-        win.on_key_down(keys(self.inputs.clone(), 2));
-        win.on_key_up(keys(self.inputs.clone(), 3));
+        win.on_key_down(keys(inputs.clone(), 2));
+        win.on_key_up(keys(inputs.clone(), 3));
         let button = |events: Events, kind| {
             move |x, y, b| {
                 events
@@ -286,113 +287,193 @@ impl Display {
                     .push((kind, if b == 2 { 3 } else { 1 }, x, y, 0));
             }
         };
-        canvas.on_mouse_down(button(self.inputs.clone(), 4));
-        canvas.on_mouse_up(button(self.inputs.clone(), 5));
+        canvas.on_mouse_down(button(inputs.clone(), 4));
+        canvas.on_mouse_up(button(inputs.clone(), 5));
         canvas.set_interactive(true);
-        let events = self.inputs.clone();
+        let events = inputs.clone();
         canvas.on_mouse_move(move |x, y| events.borrow_mut().push((6, 0, x, y, 0)));
-        win.on_close(|_| ui::quit());
-        self.canvas = Some(canvas);
-        self.window = Some(win);
+        let events = inputs.clone();
+        win.on_close_request(move |_| events.borrow_mut().push((0, 0, 0, 0, 0)));
+        let events = inputs.clone();
+        if !surface.override_redirect {
+            win.on_focus(move |_| events.borrow_mut().push((1, 0, 0, 0, 0)));
+        }
+        self.views.insert(
+            xid,
+            View {
+                window: win,
+                canvas,
+                inputs,
+            },
+        );
+        self.destroyed = None;
         self.opened = true;
         Ok(())
     }
 
-    fn send_events(&mut self, fd: u32) -> Result<()> {
-        let top = self.tree.top;
-        let main = self.tree.get(top)?;
-        for (kind, detail, x, y, state) in self.inputs.borrow_mut().drain(..) {
-            let x = dpi::edge(x, self.desktop.scale);
-            let y = dpi::edge(y, self.desktop.scale);
-            // X11 reports the button state immediately before this event.
-            let state = state | self.pointer.2;
-            let mask = if kind == 6 {
-                (1 << 6) | if state & 0x1f00 != 0 { (state as u32 & 0x1f00) | (1 << 13) } else { 0 }
-            } else {
-                1 << (kind - 2)
-            };
-            if kind < 4 {
-                if let Some((xid, false)) = self.keyboard_grab {
-                    input(fd, xid, kind, detail, x, y, state);
-                    continue;
-                }
-                if let Some((xid, _)) = self.focus {
-                    if xid == 0 {
-                        continue;
-                    }
-                    if xid > ROOT
-                        && xid != top
-                        && self
-                            .tree
-                            .get(xid)
-                            .is_ok_and(|s| s.mapped && s.events & mask != 0)
-                    {
-                        input(fd, xid, kind, detail, x, y, state);
-                        continue;
-                    }
-                }
-            }
-            if kind >= 4 {
-                let button = if detail > 0 && detail <= 5 {
-                    1 << (7 + detail)
-                } else {
-                    0
-                };
-                self.pointer = (
-                    main.x + x,
-                    main.y + y,
-                    match kind {
-                        4 => self.pointer.2 | button,
-                        5 => self.pointer.2 & !button,
-                        _ => self.pointer.2,
-                    },
-                );
-                if let Some((xid, selected, false)) = self.pointer_grab {
-                    if selected as u32 & mask != 0 {
-                        if let Ok((_, local_x, local_y)) = self.tree.translate(top, xid, x, y) {
-                            input(fd, xid, kind, detail, local_x, local_y, state);
-                        }
-                    }
-                    continue;
-                }
-                if let Some((id, s)) = self
-                    .tree
-                    .children
-                    .iter()
-                    .rev()
-                    .filter_map(|&id| Some((id, self.tree.surfaces.get(&id)?)))
-                    .find(|(_, s)| {
-                        s.mapped
-                            && x >= s.x
-                            && y >= s.y
-                            && x < s.x + s.w as i32
-                            && y < s.y + s.h as i32
-                    })
-                {
-                    if s.events & mask != 0 {
-                        input(fd, id, kind, detail, x - s.x, y - s.y, state);
-                        continue;
-                    }
-                }
-            }
-            if main.events & mask != 0 {
-                input(fd, top, kind, detail, x, y, state);
-            } else {
-                // With owner_events set, fall back to the grab window if the
-                // client would not ordinarily receive this event.
-                let grab = if kind < 4 {
-                    self.keyboard_grab.map(|g| g.0)
-                } else {
-                    self.pointer_grab.filter(|g| g.1 as u32 & mask != 0).map(|g| g.0)
-                };
-                if let Some(xid) = grab {
-                    if let Ok((_, x, y)) = self.tree.translate(top, xid, x, y) {
-                        input(fd, xid, kind, detail, x, y, state);
-                    }
+    fn set_focus(
+        tree: &Drawables,
+        focus: &mut Option<(u32, u8)>,
+        fd: u32,
+        target: u32,
+        revert: u8,
+    ) -> Result<()> {
+        let previous = focus.map_or(ROOT, |f| f.0);
+        *focus = Some((target, revert));
+        if previous != target {
+            for (xid, kind) in [(previous, 10), (target, 9)] {
+                if tree.get(xid).is_ok_and(|s| s.events & (1 << 21) != 0) {
+                    let mut event = packet(kind);
+                    event[1] = 3;
+                    put32(&mut event, 4, xid);
+                    send(fd, &event)?;
                 }
             }
         }
         Ok(())
+    }
+
+    fn send_events(&mut self, fd: u32) -> Result<()> {
+        let selected = self.tree.top;
+        for (&xid, view) in &self.views {
+            if view.inputs.borrow().is_empty() {
+                continue;
+            }
+            self.tree.select_top(xid);
+            let main = self.tree.get(xid)?;
+            let top = xid;
+            for (kind, detail, x, y, state) in view.inputs.borrow_mut().drain(..) {
+                if kind == 1 {
+                    Self::set_focus(&self.tree, &mut self.focus, fd, top, 1)?;
+                    continue;
+                }
+                if kind == 0 {
+                    if let Some((protocols, delete)) = self.state.delete_protocol(top) {
+                        let mut event = packet(33);
+                        event[1] = 32;
+                        put32(&mut event, 4, top);
+                        put32(&mut event, 8, protocols);
+                        put32(&mut event, 12, delete);
+                        put32(&mut event, 16, sys::uptime_ms());
+                        send(fd, &event)?;
+                    } else if self.views.len() > 1 {
+                        input(fd, top, 2, 9, 0, 0, 0);
+                        input(fd, top, 3, 9, 0, 0, 0);
+                    } else {
+                        ui::quit();
+                    }
+                    continue;
+                }
+                let x = dpi::edge(x, self.desktop.scale);
+                let y = dpi::edge(y, self.desktop.scale);
+                // X11 reports the button state immediately before this event.
+                let state = state | self.pointer.2;
+                let mask = if kind == 6 {
+                    (1 << 6)
+                        | if state & 0x1f00 != 0 {
+                            (state as u32 & 0x1f00) | (1 << 13)
+                        } else {
+                            0
+                        }
+                } else {
+                    1 << (kind - 2)
+                };
+                if kind < 4 {
+                    if let Some((xid, false)) = self.keyboard_grab {
+                        input(fd, xid, kind, detail, x, y, state);
+                        continue;
+                    }
+                    if let Some((xid, _)) = self.focus {
+                        if xid == 0 {
+                            continue;
+                        }
+                        if xid > ROOT
+                            && xid != top
+                            && !self.views.contains_key(&xid)
+                            && self
+                                .tree
+                                .get(xid)
+                                .is_ok_and(|s| s.mapped && s.events & mask != 0)
+                        {
+                            input(fd, xid, kind, detail, x, y, state);
+                            continue;
+                        }
+                    }
+                }
+                if kind >= 4 {
+                    let button = if detail > 0 && detail <= 5 {
+                        1 << (7 + detail)
+                    } else {
+                        0
+                    };
+                    self.pointer = (
+                        main.x + x,
+                        main.y + y,
+                        match kind {
+                            4 => self.pointer.2 | button,
+                            5 => self.pointer.2 & !button,
+                            _ => self.pointer.2,
+                        },
+                    );
+                    if let Some((xid, selected, false)) = self.pointer_grab {
+                        if selected as u32 & mask != 0 {
+                            if let Ok((_, local_x, local_y)) = self.tree.translate(top, xid, x, y) {
+                                input(fd, xid, kind, detail, local_x, local_y, state);
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some((id, s)) = self
+                        .tree
+                        .children
+                        .iter()
+                        .rev()
+                        .filter_map(|&id| Some((id, self.tree.surfaces.get(&id)?)))
+                        .find(|(_, s)| {
+                            s.mapped
+                                && x >= s.x
+                                && y >= s.y
+                                && x < s.x + s.w as i32
+                                && y < s.y + s.h as i32
+                        })
+                    {
+                        if s.events & mask != 0 {
+                            input(fd, id, kind, detail, x - s.x, y - s.y, state);
+                            continue;
+                        }
+                    }
+                }
+                if main.events & mask != 0 {
+                    input(fd, top, kind, detail, x, y, state);
+                } else {
+                    // With owner_events set, fall back to the grab window if the
+                    // client would not ordinarily receive this event.
+                    let grab = if kind < 4 {
+                        self.keyboard_grab.map(|g| g.0)
+                    } else {
+                        self.pointer_grab
+                            .filter(|g| g.1 as u32 & mask != 0)
+                            .map(|g| g.0)
+                    };
+                    if let Some(xid) = grab {
+                        if let Ok((_, x, y)) = self.tree.translate(top, xid, x, y) {
+                            input(fd, xid, kind, detail, x, y, state);
+                        }
+                    }
+                }
+            }
+        }
+        self.tree.select_top(selected);
+        Ok(())
+    }
+
+    fn close_view(&mut self, xid: u32) {
+        if let Some(view) = self.views.remove(&xid) {
+            view.window.destroy();
+            if let Some(&next) = self.views.keys().next_back() {
+                self.tree.select_top(next);
+            }
+        }
     }
 
     fn release_grabs(&mut self, xid: u32) {
@@ -406,7 +487,12 @@ impl Display {
 
     fn expose(&self, fd: u32, xid: u32) -> Result<()> {
         let s = self.tree.get(xid)?;
-        if s.events & (1 << 15) != 0 && s.mapped && self.window.is_some() {
+        if s.events & (1 << 15) != 0
+            && s.mapped
+            && self
+                .views
+                .contains_key(&if s.parent == ROOT { xid } else { s.parent })
+        {
             let mut expose = packet(12);
             put32(&mut expose, 4, xid);
             put16(&mut expose, 12, s.w);
@@ -416,13 +502,8 @@ impl Display {
         Ok(())
     }
     fn map(&mut self, fd: u32, xid: u32) -> Result<()> {
-        if self.window.is_none() && self.tree.roots.contains(&xid) {
+        if self.tree.roots.contains(&xid) {
             self.tree.select_top(xid);
-            self.title = self
-                .state
-                .title(xid)
-                .map(|t| String::from_utf8_lossy(t).into_owned())
-                .unwrap_or_else(|| String::from("Linux"));
         }
         let s = self.tree.get_mut(xid)?;
         if s.mapped {
@@ -432,9 +513,11 @@ impl Display {
             return Err("cannot map pixmap");
         }
         s.mapped = true;
+        let activate = !s.override_redirect;
         s.clear(0, 0, s.w, s.h);
         if s.events & (1 << 17) != 0 {
             let mut event = packet(19);
+            event[12] = s.override_redirect as u8;
             put32(&mut event, 4, xid);
             put32(&mut event, 8, xid);
             send(fd, &event)?;
@@ -442,6 +525,9 @@ impl Display {
         self.dirty = true;
         if xid == self.tree.top {
             self.open()?;
+            if activate {
+                Self::set_focus(&self.tree, &mut self.focus, fd, xid, 1)?;
+            }
             for &child in &self.tree.children {
                 self.expose(fd, child)?;
             }
@@ -449,14 +535,18 @@ impl Display {
         self.expose(fd, xid)
     }
     fn present(&mut self) {
-        if self.dirty {
-            if let Some(canvas) = &self.canvas {
-                if let Some(pixels) = self.tree.compose(&mut self.pixels) {
-                    canvas.copy_pixels_from(pixels);
-                }
-                self.dirty = false;
+        if !self.dirty {
+            return;
+        }
+        let selected = self.tree.top;
+        for (&xid, view) in &self.views {
+            self.tree.select_top(xid);
+            if let Some(pixels) = self.tree.compose(&mut self.pixels) {
+                view.canvas.copy_pixels_from(pixels);
             }
         }
+        self.tree.select_top(selected);
+        self.dirty = false;
     }
 
     fn pointer_window(&self) -> u32 {
@@ -496,13 +586,7 @@ impl Display {
                     Err(code) => return error(code, xid),
                 };
                 self.release_grabs(xid);
-                if xid == self.tree.top {
-                    self.inputs.borrow_mut().clear();
-                    self.canvas = None;
-                    if let Some(window) = self.window.take() {
-                        window.destroy();
-                    }
-                }
+                self.close_view(xid);
                 self.dirty = true;
                 for event in events {
                     send(recipient, &event)?;
@@ -553,12 +637,16 @@ impl Display {
         if b.len() >= 8
             && matches!(
                 b[0],
-                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 70 | 72
+                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 64..=67 | 69 | 70 | 72
             )
         {
             let xid = id(b, 4);
             if xid != ROOT && self.tree.get(xid).is_err() {
-                let code = if matches!(b[0], 14 | 70 | 72) { 9 } else { 3 };
+                let code = if matches!(b[0], 14 | 64..=67 | 69 | 70 | 72) {
+                    9
+                } else {
+                    3
+                };
                 return send(
                     fd,
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), code, b[0], xid),
@@ -571,11 +659,32 @@ impl Display {
                 if let Some(mask) = value(id(b, 28), &b[32..], 1 << 12)? {
                     self.do_not_propagate.insert(id(b, 4), mask);
                 }
-                if self.tree.top == id(b, 4) {
-                    self.title = String::from("Linux");
+            }
+            53 if b.len() == 16 && matches!(b[1], 1 | 24) => {
+                if let Err(message) = self.tree.create(b) {
+                    if option_env!("LXE_X11_TRACE").is_some() {
+                        anyos_std::println!(
+                            "lxe gui: {} pixmap={} w={} h={} count={}",
+                            message,
+                            id(b, 4),
+                            word(b, 12),
+                            word(b, 14),
+                            self.tree.surfaces.len()
+                        );
+                    }
+                    let code = if word(b, 12) == 0 || word(b, 14) == 0 {
+                        2
+                    } else if self.tree.get(id(b, 4)).is_ok() {
+                        14
+                    } else {
+                        11
+                    };
+                    send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), code, 53, id(b, 4)),
+                    )?;
                 }
             }
-            53 if b.len() == 16 && matches!(b[1], 1 | 24) => self.tree.create(b)?,
             53 if b.len() == 16 => {
                 // A client may probe additional depths with its own X error
                 // handler. BadValue is recoverable on this same connection.
@@ -621,6 +730,7 @@ impl Display {
                 } else {
                     let s = self.tree.get(id(b, 4))?;
                     out[26] = protocol::map_state(&self.tree, id(b, 4));
+                    out[27] = s.override_redirect as u8;
                     put32(&mut out, 32, s.events);
                     put32(&mut out, 36, if requester.is_none() { s.events } else { 0 });
                     if let Some(&mask) = self.do_not_propagate.get(&id(b, 4)) {
@@ -669,9 +779,10 @@ impl Display {
             }
             4 if b.len() == 8 => {
                 self.release_grabs(id(b, 4));
-                if id(b, 4) == self.tree.top && self.opened {
+                let last = self.views.contains_key(&id(b, 4)) && self.views.len() == 1;
+                self.close_view(id(b, 4));
+                if last {
                     self.destroyed = Some(sys::uptime_ms());
-                    return Ok(());
                 }
                 if self.focus.is_some_and(|(xid, _)| xid == id(b, 4)) {
                     self.focus = None;
@@ -716,9 +827,7 @@ impl Display {
                             &protocol::error(SEQUENCE.load(Ordering::Relaxed), 2, 12, xid),
                         );
                     }
-                    if xid == self.tree.top {
-                        self.resize_window(w, h)?;
-                    }
+                    self.resize_window(xid, w, h)?;
                 }
                 let s = self.tree.get_mut(xid)?;
                 s.x = x;
@@ -762,12 +871,11 @@ impl Display {
                         send(fd, &event)?;
                     }
                 }
-                if b[0] == 18 && id(b, 4) == self.tree.top {
-                    if let Some(title) = self.state.title(self.tree.top) {
-                        self.title = String::from_utf8_lossy(title).into_owned();
-                        if let Some(win) = &self.window {
-                            win.set_title(&self.title);
-                        }
+                if b[0] == 18 {
+                    let xid = id(b, 4);
+                    if let (Some(view), Some(title)) = (self.views.get(&xid), self.state.title(xid))
+                    {
+                        view.window.set_title(&String::from_utf8_lossy(title));
                     }
                 }
             }
@@ -857,7 +965,6 @@ impl Display {
             }
             42 if b.len() == 12 => {
                 let target = id(b, 4);
-                let previous = self.focus.map_or(ROOT, |f| f.0);
                 let error = if b[1] > 2 {
                     2
                 } else if target > ROOT && self.tree.get(target).is_err() {
@@ -873,17 +980,7 @@ impl Display {
                         &protocol::error(SEQUENCE.load(Ordering::Relaxed), error, 42, target),
                     );
                 }
-                self.focus = Some((target, b[1]));
-                if previous != target {
-                    for (xid, kind) in [(previous, 10), (target, 9)] {
-                        if self.tree.get(xid).is_ok_and(|s| s.events & (1 << 21) != 0) {
-                            let mut event = packet(kind);
-                            event[1] = 3;
-                            put32(&mut event, 4, xid);
-                            send(fd, &event)?;
-                        }
-                    }
-                }
+                Self::set_focus(&self.tree, &mut self.focus, fd, target, b[1])?;
             }
             43 => {
                 let mut reply = packet(1);
@@ -949,14 +1046,31 @@ impl Display {
                 let gc = self.gc.get_mut(&id(b, 4)).ok_or("missing graphics context")?;
                 gc.set_clip(b)?;
             }
-            62 if b.len() == 28 => {
+            62..=63 if b.len() == if b[0] == 62 { 28 } else { 32 } => {
+                for off in [4, 8] {
+                    if self.tree.get(id(b, off)).is_err() {
+                        return send(
+                            fd,
+                            &protocol::error(SEQUENCE.load(Ordering::Relaxed), 9, b[0], id(b, off)),
+                        );
+                    }
+                }
+                if b[0] == 63
+                    && (!id(b, 28).is_power_of_two()
+                        || id(b, 28).trailing_zeros() >= self.tree.get(id(b, 4))?.depth as u32)
+                {
+                    return send(
+                        fd,
+                        &protocol::error(SEQUENCE.load(Ordering::Relaxed), 2, b[0], id(b, 28)),
+                    );
+                }
                 let gc = self.gc.get(&id(b, 12)).ok_or("missing graphics context")?;
                 self.tree.copy_area(b, gc)?;
                 self.dirty = true;
                 if gc.exposures {
                     let mut event = packet(14); // NoExpose
                     put32(&mut event, 4, id(b, 8));
-                    event[10] = 62;
+                    event[10] = b[0];
                     send(fd, &event)?;
                 }
             }
@@ -982,19 +1096,28 @@ impl Display {
                     self.expose(fd, id(b, 4))?;
                 }
             }
-            66 if b.len() >= 12 && (b.len() - 12) % 8 == 0 => {
-                let gc = self.gc.get(&id(b, 8)).ok_or("missing graphics context")?;
-                let dest = self.tree.get_mut(id(b, 4))?;
-                for seg in b[12..].chunks_exact(8) {
-                    dest.segment(seg, gc);
-                }
-                self.dirty = true;
-            }
-            70 | 72 if b.len() >= 12 && !requester.unwrap_or(self).gc.contains_key(&id(b, 8)) => {
+            64..=67 | 69 | 70 | 72
+                if b.len() >= 12 && !requester.unwrap_or(self).gc.contains_key(&id(b, 8)) =>
+            {
                 return send(
                     fd,
                     &protocol::error(SEQUENCE.load(Ordering::Relaxed), 13, b[0], id(b, 8)),
                 );
+            }
+            64..=67 | 69 if b.len() >= 12 => {
+                let gc = requester
+                    .map_or(&self.gc, |other| &other.gc)
+                    .get(&id(b, 8))
+                    .ok_or("missing graphics context")?;
+                let dest = self.tree.get_mut(id(b, 4))?;
+                if b[0] == 66 && (b.len() - 12) % 8 == 0 {
+                    for seg in b[12..].chunks_exact(8) {
+                        dest.segment(seg, gc);
+                    }
+                } else {
+                    dest.geometry(b, gc)?;
+                }
+                self.dirty = true;
             }
             73 => self.tree.get_image(
                 SEQUENCE.load(Ordering::Relaxed),
@@ -1017,8 +1140,12 @@ impl Display {
             }
             76 if b.len() >= 16 && id(b, 4) == self.tree.top && self.tree.children.is_empty() => {
                 self.present();
-                let canvas = self.canvas.as_ref().ok_or("window not mapped")?;
-                let color = self.gc.get(&id(b, 8)).ok_or("missing graphics context")?.color;
+                let canvas = &self.views.get(&id(b, 4)).ok_or("window not mapped")?.canvas;
+                let color = self
+                    .gc
+                    .get(&id(b, 8))
+                    .ok_or("missing graphics context")?
+                    .color;
                 let text = b.get(16..16 + b[1] as usize).ok_or("short ImageText8")?;
                 canvas.draw_text(
                     coord(b, 12),
@@ -1141,7 +1268,7 @@ impl Connection {
                             peer.display.request(fd, request, Some(&self.display))?;
                         }
                     } else {
-                        let code = if matches!(request[0], 14 | 70 | 72 | 73) {
+                        let code = if matches!(request[0], 14 | 64..=67 | 69 | 70 | 72 | 73) {
                             9
                         } else {
                             3
@@ -1163,13 +1290,19 @@ impl Connection {
     }
 }
 
-pub(super) fn serve(listener: Socket, primary: Socket, mut mesa: Option<crate::virpipe::Server>) -> Result<()> {
+pub(super) fn serve(
+    listener: Socket,
+    primary: Socket,
+    mut mesa: Option<crate::virpipe::Server>,
+    child: &mut super::Client,
+) -> Result<()> {
     let mut clients = alloc::vec![Connection::new(primary, 0x200000)];
     let mut next = 2u32;
     let mut buf = alloc::vec![0u8; 65536];
     let mut last_frame = sys::uptime_ms();
     let mut last_traffic = last_frame;
     let mut last_desktop = last_frame;
+    let started = last_frame;
     loop {
         if clients.len() < 8 {
             if let Some(socket) = listener.accept_local() {
@@ -1221,12 +1354,43 @@ pub(super) fn serve(listener: Socket, primary: Socket, mut mesa: Option<crate::v
                 Ok(())
             });
             if let Err(message) = result {
+                if option_env!("LXE_X11_TRACE").is_some() {
+                    anyos_std::println!("lxe gui: connection {} closed ({})", index, message);
+                }
                 if index == 0 {
+                    // Some toolkits open a temporary display to probe the
+                    // desktop, then reconnect after choosing a backend.
+                    if gone
+                        && client.ready
+                        && !client.display.opened
+                        && client.queue.is_empty()
+                        && now.wrapping_sub(started) < 30_000
+                    {
+                        clients.remove(0);
+                        if clients.is_empty() {
+                            clients
+                                .push(Connection::new(super::accept(&listener, child)?, 0x200000));
+                            break;
+                        }
+                        continue;
+                    }
                     // XCB may disconnect with DestroyWindow still buffered.
                     // Closing a mapped display also destroys its resources.
                     // Keep the actual client exit code through launch's
                     // waitpid and reject a truncated final request.
                     let closed = gone && client.display.opened && client.queue.is_empty();
+                    // A toolkit may still be flushing its helper display.
+                    // Keep servicing those requests until XCloseDisplay.
+                    if closed && !after.is_empty() {
+                        clients.remove(0);
+                        if let Some(active) = clients.iter().position(|c| !c.display.views.is_empty()) {
+                            clients.swap(0, active);
+                        } else {
+                            clients[0].display.opened = true;
+                            clients[0].display.destroyed = Some(now);
+                        }
+                        continue;
+                    }
                     return if done || closed { Ok(()) } else { Err(message) };
                 }
                 if option_env!("LXE_X11_TRACE").is_some() {
@@ -1237,7 +1401,7 @@ pub(super) fn serve(listener: Socket, primary: Socket, mut mesa: Option<crate::v
             }
             index += 1;
         }
-        let visible = clients.iter().any(|c| c.display.window.is_some());
+        let visible = clients.iter().any(|c| !c.display.views.is_empty());
         if visible && (!pending || now.wrapping_sub(last_frame) >= 16) {
             for client in &mut clients {
                 client.display.present();
@@ -1246,7 +1410,7 @@ pub(super) fn serve(listener: Socket, primary: Socket, mut mesa: Option<crate::v
                 return Ok(());
             }
             for client in &mut clients {
-                if client.display.window.is_some() {
+                if !client.display.views.is_empty() {
                     SEQUENCE.store(client.sequence, Ordering::Relaxed);
                     client.display.send_events(client.socket.0)?;
                 }

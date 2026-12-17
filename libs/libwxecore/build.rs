@@ -73,7 +73,7 @@ fn build_graphics() {
         assert!(status.success(), "creating {lib}");
         link.arg(lib);
     }
-    for source in ["gdi", "profile"] {
+    for source in ["gdi", "profile", "secur32", "locale"] {
         let file = format!("{source}.c");
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");
@@ -96,7 +96,30 @@ fn build_graphics() {
             .status()
             .expect("WXE requires clang");
         assert!(status.success(), "compiling {file}");
-        link.arg(obj);
+        if matches!(source, "secur32" | "locale") {
+            let base = if source == "locale" {
+                "/base:0x232000000"
+            } else {
+                "/base:0x231000000"
+            };
+            let status = Command::new(&linker)
+                .current_dir(&dir)
+                .args([
+                    "/dll",
+                    "/noentry",
+                    "/nodefaultlib",
+                    "/machine:x64",
+                    "/timestamp:0",
+                    base,
+                    &format!("/out:{source}.dll"),
+                    &obj,
+                ])
+                .status()
+                .expect("linking WXE runtime library");
+            assert!(status.success(), "linking WXE runtime library");
+        } else {
+            link.arg(obj);
+        }
     }
     assert!(link.status().expect("linking wxegdi.dll").success());
 }

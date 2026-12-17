@@ -502,6 +502,61 @@ impl WindowState {
     }
 }
 
+// A message-only window has a WNDPROC and an HWND but no backing pixels.
+// Keep these independent of the visible window and its compositor host.
+const HELPER_BASE: u64 = 0x7ffe0000;
+const HELPER_LIMIT: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(super) struct HelperWindow {
+    procedure: u64,
+    owner: u32,
+    creation: [u64; 10],
+}
+
+fn create_helper(pd: u64, procedure: u64, creation: [u64; 10]) -> Option<u64> {
+    let owner = scheduler::current_tid();
+    let mut table = WXE_PROCESSES.lock();
+    let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.helper_windows;
+    let index = slots.iter().position(Option::is_none).unwrap_or(slots.len());
+    if index >= HELPER_LIMIT {
+        return None;
+    }
+    if index == slots.len() {
+        slots.push(None);
+    }
+    slots[index] = Some(HelperWindow { procedure, owner, creation });
+    Some(HELPER_BASE + index as u64)
+}
+
+fn copy_creation(creation: [u64; 10], ptr: u64) -> bool {
+    let mut data = [0; 80];
+    for (chunk, field) in data.chunks_exact_mut(8).zip(creation) {
+        chunk.copy_from_slice(&field.to_le_bytes());
+    }
+    helpers::copy_to_user_bytes(ptr, &data, 80)
+}
+
+fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
+    let index = usize::try_from(handle.checked_sub(HELPER_BASE)?).ok()?;
+    let owner = scheduler::current_tid();
+    let mut table = WXE_PROCESSES.lock();
+    let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.helper_windows;
+    let slot = slots.get_mut(index)?;
+    let window = (*slot)?;
+    if window.owner != owner {
+        return None;
+    }
+    if nr == DESTROY {
+        *slot = None;
+    }
+    drop(table);
+    if nr == CREATE_PROC && !copy_creation(window.creation, ptr) {
+        return None;
+    }
+    Some(window.procedure)
+}
+
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
     let procedure = lookup(pd, regs.rdx, wide)?;
     let width = stack_arg(regs, 7)? as u32;
@@ -524,7 +579,6 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
             height = height.min(h.saturating_sub(144 * display.scale / 100).max(1));
         }
     }
-    let size = surface_size(width, height)?;
     // CREATESTRUCTA/W has identical layout, with cy, cx, y, x in that order.
     let pair = |lo: u64, hi: u64| (lo as u32 as u64) | (hi << 32);
     let creation = [
@@ -539,6 +593,15 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         regs.rdx,
         regs.r10 as u32 as u64,
     ];
+    let message_only = creation[3] == (-3i64) as u64; // HWND_MESSAGE
+    let hidden_popup = width == 0 && height == 0 && regs.r9 & 0x90000000 == 0x80000000;
+    if message_only || hidden_popup {
+        return create_helper(pd, procedure, creation);
+    }
+    if s.host != 0 {
+        return None;
+    }
+    let size = surface_size(width, height)?;
     let title = if regs.r8 == 0 {
         String::from("Windows")
     } else {
@@ -819,7 +882,13 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, REGISTER | REGISTER_W) {
         return register(pd, arg, nr == REGISTER_W).unwrap_or(0);
     }
-    if matches!(nr, CREATE_A | CREATE_W) && s.host == 0 {
+    if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE) {
+        let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
+        if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
+            return helper_proc(pd, handle, nr, regs.rdx).unwrap_or(0);
+        }
+    }
+    if matches!(nr, CREATE_A | CREATE_W) && (s.host == 0 || regs.r9 & 0x40000000 == 0) {
         return create(pd, regs, nr == CREATE_W, s).unwrap_or(0);
     }
     if s.host == 0 || s.owner != scheduler::current_tid() {
@@ -889,11 +958,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             .unwrap_or(0) as u64
         }
         CREATE_PROC if arg == s.shm as u64 => {
-            let mut data = [0; 80];
-            for (chunk, field) in data.chunks_exact_mut(8).zip(s.creation) {
-                chunk.copy_from_slice(&field.to_le_bytes());
-            }
-            if helpers::copy_to_user_bytes(regs.rdx, &data, 80) {
+            if copy_creation(s.creation, regs.rdx) {
                 s.procedure
             } else {
                 0

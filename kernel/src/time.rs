@@ -45,6 +45,11 @@ fn ymd_hms_to_unix(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8) ->
 /// Auf x86_64: einmaliger RTC-Read beim ersten Aufruf, danach PIT-relativ.
 /// Auf anderen Architekturen: Epoch (0), bis ein Plattform-RTC-Pfad existiert.
 pub fn wall_clock_unix_secs() -> u64 {
+    wall_clock_unix_ms() / 1000
+}
+
+/// UTC in milliseconds, using the same RTC sample as wall_clock_unix_secs.
+pub fn wall_clock_unix_ms() -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
         let ms_now = crate::arch::x86::pit::real_ms_since_boot();
@@ -56,11 +61,11 @@ pub fn wall_clock_unix_secs() -> u64 {
             BOOT_UNIX_SECS.store(unix, Ordering::Relaxed);
             BOOT_OFFSET_MS.store(ms_now, Ordering::Relaxed);
             INITIALISED.store(true, Ordering::Release);
-            return unix;
+            return unix * 1000;
         }
         let base = BOOT_UNIX_SECS.load(Ordering::Relaxed);
         let off = BOOT_OFFSET_MS.load(Ordering::Relaxed);
-        base + ms_now.saturating_sub(off) / 1000
+        base * 1000 + ms_now.saturating_sub(off)
     }
     #[cfg(not(target_arch = "x86_64"))]
     {

@@ -128,6 +128,12 @@ fn resolve_dependency_group(
     visiting: &mut BTreeSet<String>,
     depth: u8,
 ) -> Result<(), String> {
+    if alternatives.iter().any(|name| {
+        let dep = preferred_package(name).unwrap_or(name);
+        resolved.contains(dep) || visiting.contains(dep)
+    }) {
+        return Ok(());
+    }
     for dep in alternatives {
         let dep = preferred_package(dep).unwrap_or(dep);
         if find_package(config, index, dep).is_none() {

@@ -157,6 +157,28 @@ recovery and responsiveness. The host test separately exercises 4,096
 requests, arrivals during draining, and a delayed page-table switch on
 64 simulated CPUs. Neither test measures the total memory reclaimed.
 
+## LibreOffice
+
+Der LXE-Test verwendet das gebaute anyOS-Image und Pillow. Beim ersten
+Start installiert er die Debian-Pakete und speichert in Writer ein neues
+ODT-Dokument. Nach einem Neustart ohne Netzwerk vergleicht er den
+gerenderten Text, prüft in Calc die Formel `=A1+A2` gegen eine Zelle mit
+dem Wert 42 und speichert die Tabelle als ODS.
+
+```bash
+python3 tests/compat/libreoffice.py --output build/check-libreoffice
+```
+
+Mit `--image` nimmt der Test eine bereits eingerichtete Testplatte und
+arbeitet in einem temporären Snapshot. In diesem Modus wird Writer in
+derselben Sitzung neu gestartet. Die Dateinamen `roundtrip.odt` und
+`formula.ods` müssen im Testprofil frei sein.
+
+Für den [Windows-Test](../../docs/wxe/cli.md#libreoffice) muss das originale
+Programm seine Versionszeile ausgeben und mit Code 0 enden. Der Start der
+grafischen Oberfläche wird getrennt in [#7](https://github.com/brianmayclone/anyos/issues/7)
+verfolgt.
+
 ## GIMP und Geekbench
 
 Nach einem aktuellen Image-Build startet der GIMP-Test mit einer leeren

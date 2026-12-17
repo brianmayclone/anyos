@@ -381,6 +381,31 @@ pub(super) fn wxe_expand_env_w(src_ptr: u64, dst_ptr: u64, size_chars: u64) -> u
     needed as u64
 }
 
+pub(super) fn path_name(path: u64, size: u32, buf: u64, part: u64, existing: bool) -> Option<u64> {
+    let path = read_user_utf16_z(path, MAX_WXE_STRING)?;
+    let native = dos_path_to_native(&path)?;
+    if existing {
+        crate::fs::vfs::stat(&native).ok()?;
+    }
+    let dos = native_to_dos_path(&native);
+    let len = dos.encode_utf16().count();
+    if size as usize <= len {
+        return Some(len as u64 + 1);
+    }
+    if write_user_wide(buf, &dos, size as usize) != len {
+        return None;
+    }
+    if part != 0 {
+        let suffix = dos.rsplit('\\').next()?;
+        let offset = len - suffix.encode_utf16().count();
+        let start = if suffix.is_empty() { 0 } else { buf.checked_add(2 * offset as u64)? };
+        if !super::write_user_u64(part, start) {
+            return None;
+        }
+    }
+    Some(len as u64)
+}
+
 /// GetCurrentDirectoryW: report the current directory as a DOS path.
 pub(super) fn wxe_get_current_dir_w(size_chars: u64, buf_ptr: u64) -> u64 {
     let mut cwd_buf = [0u8; 512];
@@ -488,7 +513,7 @@ pub(super) fn wxe_vswprintf(
     let Some(fmt) = read_user_utf16_z(format, 8192) else {
         return u64::MAX;
     };
-    let formatted = wxe_format_wide(&fmt, valist);
+    let formatted = format_crt(&fmt, valist, true);
     let wide: Vec<u16> = formatted.encode_utf16().collect();
     let total = wide.len();
     let cap = count as usize;
@@ -514,9 +539,18 @@ pub(super) fn wxe_vswprintf(
     }
 }
 
-/// Tiny printf-style formatter for the wide CRT path. Reads varargs as 8-byte
+/// __stdio_common_vfprintf(options, stream, format, locale, args).
+pub(super) fn vfprintf(regs: &SyscallRegs, stream: u64, format: u64) -> Option<u64> {
+    let fd = output_stream(stream)?;
+    let fmt = read_user_cstr_owned(format, 65536)?;
+    let text = format_crt(&fmt, stack_arg(regs, 5)?, false);
+    let len = crate::syscall::handlers::write_fd_kernel(fd, text.as_bytes());
+    (len as usize == text.len()).then_some(len as u64)
+}
+
+/// Tiny printf-style formatter for the CRT. Reads varargs as 8-byte
 /// slots from `valist`. Handles the conversions cmd.exe actually emits.
-pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
+fn format_crt(fmt: &str, valist: u64, wide: bool) -> String {
     let chars: Vec<char> = fmt.chars().collect();
     let mut out = String::new();
     let mut i = 0usize;
@@ -592,10 +626,11 @@ pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
         }
         // length modifiers (Win64: 'l' is 32-bit, 'll'/'I64'/'z' are 64-bit)
         let mut len64 = false;
-        let mut narrow = false;
+        let mut narrow = !wide;
         loop {
             match chars.get(i) {
                 Some('l') => {
+                    narrow = false;
                     if chars.get(i + 1) == Some(&'l') {
                         len64 = true;
                         i += 2;
@@ -610,7 +645,10 @@ pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
                         i += 1;
                     }
                 }
-                Some('w') => i += 1,
+                Some('w') => {
+                    narrow = false;
+                    i += 1;
+                },
                 Some('I') => {
                     if chars.get(i + 1) == Some(&'6') && chars.get(i + 2) == Some(&'4') {
                         len64 = true;
@@ -708,7 +746,11 @@ pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
             }
             'S' => {
                 let ptr = next(&mut argi);
-                let s = read_user_cstr_owned(ptr, 65536).unwrap_or_default();
+                let s = if wide {
+                    read_user_cstr_owned(ptr, 65536).unwrap_or_default()
+                } else {
+                    read_user_utf16_z(ptr, 65536).unwrap_or_default()
+                };
                 field = match prec {
                     Some(p) => s.chars().take(p).collect(),
                     None => s,
@@ -755,7 +797,7 @@ pub(super) fn wxe_format_wide(fmt: &str, valist: u64) -> String {
 
 /// Write a NUL-terminated UTF-16 string into a user buffer of `max_units` wide
 /// characters. Returns the number of units written excluding the terminator.
-fn write_user_wide(ptr: u64, value: &str, max_units: usize) -> usize {
+pub(super) fn write_user_wide(ptr: u64, value: &str, max_units: usize) -> usize {
     if ptr == 0 || max_units == 0 {
         return 0;
     }

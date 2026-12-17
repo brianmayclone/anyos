@@ -374,6 +374,7 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/build.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/msvcrt.asm"
+  "${CMAKE_SOURCE_DIR}/libs/libwxecore/*.c"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libai/src/*.rs"
