@@ -96,6 +96,11 @@ EXPORTS
  GetComputerNameW@8
  GetSystemTimePreciseAsFileTime@4
  GetLocaleInfoEx@16
+ GetUserGeoID@4
+ IsValidLocale@8
+ ResolveLocaleName@12
+ EnumSystemLocalesW@8
+ EnumSystemLocalesEx@16
  GetStringTypeW@16
  LCMapStringEx@36
  GetExitCodeProcess@8

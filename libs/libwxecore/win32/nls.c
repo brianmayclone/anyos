@@ -212,6 +212,87 @@ int WIN(GetUserPreferredUILanguages, 16)
 
 int WIN(IsValidLocaleName, 4) IsValidLocaleName(const u16 *name) { return LocaleNameToLCID(name, 0) != 0; }
 
+long __stdcall RegGetValueW(uintptr_t, const u16 *, const u16 *, u32, u32 *, void *, u32 *);
+int WIN(GetUserGeoID, 4) GetUserGeoID(u32 kind) {
+    // Language, keyboard and geographic preference are independent. In
+    // particular, en-US as the UI default says nothing about the user.
+    if (kind != 16 && kind != 14) {
+        SetLastError(87);
+        return -1;
+    }
+    u16 text[12] = {0};
+    u32 bytes = sizeof text;
+    if (RegGetValueW(0x80000001u, L"Control Panel\\International\\Geo",
+                     kind == 16 ? L"Nation" : L"Region", 2, NULL, text, &bytes))
+        return -1;
+    u32 id = 0;
+    for (unsigned i = 0; i < sizeof text / sizeof *text; i++) {
+        if (!text[i])
+            return id ? (int)id : -1;
+        if (text[i] < '0' || text[i] > '9' || id > (INT32_MAX - (u32)(text[i] - '0')) / 10)
+            return -1;
+        id = id * 10 + text[i] - '0';
+    }
+    return -1;
+}
+
+int WIN(IsValidLocale, 8) IsValidLocale(u32 id, u32 flags) {
+    if ((flags != 1 && flags != 2) || id <= 0x400 || id == 0x800)
+        return 0;
+    return LCIDToLocaleName(id, NULL, 0, 0) != 0;
+}
+int WIN(ResolveLocaleName, 12) ResolveLocaleName(const u16 *name, u16 *out, int cap) {
+    u32 id = LocaleNameToLCID(name, 0);
+    return id ? LCIDToLocaleName(id, out, cap, 0) : 0;
+}
+
+typedef int(__stdcall *LocaleCallback)(u16 *);
+typedef int(__stdcall *LocaleCallbackEx)(u16 *, u32, intptr_t);
+int WIN(EnumSystemLocalesW, 8) EnumSystemLocalesW(LocaleCallback callback, u32 flags) {
+    if (!callback || (flags & ~7u) || (flags & 3) == 3) {
+        SetLastError(callback ? 1004 : 87);
+        return 0;
+    }
+    if (flags == 4)
+        return 1; // No alternate sorts.
+    for (unsigned i = 1; i < sizeof locales / sizeof locales[0]; i++) {
+        u16 text[9] = {0};
+        for (unsigned j = 0; j < 8; j++)
+            text[7 - j] = "0123456789abcdef"[(locales[i].id >> (4 * j)) & 15];
+        if (!callback(text))
+            break;
+    }
+    return 1;
+}
+int WIN(EnumSystemLocalesEx, 16)
+    EnumSystemLocalesEx(LocaleCallbackEx callback, u32 flags, intptr_t param, void *reserved) {
+    if (!callback || reserved || (flags & ~63u)) {
+        SetLastError(flags & ~63u ? 1004 : 87);
+        return 0;
+    }
+    if ((flags & 15) && !(flags & 1))
+        return 1; // The locale table has only standard Windows locales.
+    for (unsigned i = 1; i < sizeof locales / sizeof locales[0]; i++) {
+        u16 name[6];
+        if (!(flags & 48) || (flags & 16)) {
+            unsigned j = 1;
+            while (j < i && (locales[j].id & 0x3ff) != (locales[i].id & 0x3ff))
+                j++;
+            if (j == i) {
+                locale_copy(locales[i].name, 2, name, 6);
+                if (!callback(name, 1 | 16, param))
+                    return 1;
+            }
+        }
+        if (!(flags & 48) || (flags & 32)) {
+            locale_copy(locales[i].name, 5, name, 6);
+            if (!callback(name, 1 | 32, param))
+                break;
+        }
+    }
+    return 1;
+}
+
 // A locale name is independent of the keyboard layout and the process ACP.
 // Only advertise regional formatting data for profiles we actually supply.
 static int locale_info(u32 id, u32 type, u16 *out, int cap) {

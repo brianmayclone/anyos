@@ -503,9 +503,30 @@ static int status_test(void) {
            CreateWellKnownSid(26, 0, sid, &n) && sid[2] == 32 && sid[3] == 544 &&
            CreateWellKnownSid(1, 0, sid, &n) && n == 12 && CheckTokenMembership(0, sid, &member) && member;
 }
+API int GetUserGeoID(u32);
+API int IsValidLocale(u32, u32);
+API int ResolveLocaleName(const uint16_t *, uint16_t *, int);
+API int EnumSystemLocalesW(int(__stdcall *)(uint16_t *), u32);
+API int EnumSystemLocalesEx(int(__stdcall *)(uint16_t *, u32, intptr_t), u32, intptr_t, void *);
+static unsigned locale_count;
+static int __stdcall first_locale(uint16_t *id) {
+    locale_count += text_equal(id, L"00000409") ? 1 : 100;
+    return 0;
+}
+static int __stdcall count_locales(uint16_t *name, u32 flags, intptr_t param) {
+    unsigned *count = (unsigned *)param;
+    *count += flags == 0x11 && name[0] && name[1] && !name[2] ? 1 : 100;
+    return *count < 3;
+}
 static int profile_test(void) {
     u32 p, sys, info[9] = {0}, value = 0;
     uint16_t buf[8];
+    unsigned count = 0;
+    if (GetUserGeoID(99) != -1 || GetLastError() != 87 || !IsValidLocale(0x407, 1) ||
+        IsValidLocale(0xffff, 2) || ResolveLocaleName(L"de", buf, 8) != 6 || !text_equal(buf, L"de-DE") ||
+        !EnumSystemLocalesW(first_locale, 2) || locale_count != 1 || EnumSystemLocalesW(first_locale, 3) ||
+        GetLastError() != 1004 || !EnumSystemLocalesEx(count_locales, 16, (intptr_t)&count, 0) || count != 3)
+        return 0;
     GetSystemInfo(info);
     char str[6] = "12";
     if (!GetStringTypeW(1, L"A3 ß", -1, buf) || !(buf[0] & 1) || !(buf[1] & 4) || !(buf[2] & 8) ||
