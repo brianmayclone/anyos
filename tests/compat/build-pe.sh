@@ -51,6 +51,16 @@ EXPORTS
  HeapAlloc
  HeapFree
  GetModuleFileNameA
+ GetModuleFileNameW
+ GetModuleHandleA
+ K32GetModuleFileNameExA
+ K32GetModuleFileNameExW
+ QueryFullProcessImageNameA
+ QueryFullProcessImageNameW
+ GetProcessAffinityMask
+ GetSystemInfo
+ EncodePointer
+ DecodePointer
  LoadLibraryA
  LoadLibraryExA
  GetProcAddress

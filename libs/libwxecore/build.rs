@@ -68,10 +68,11 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetModuleHandleExA GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateEventW SetEvent ResetEvent WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "GetModuleHandleExA GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetSystemInfo GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateEventW SetEvent ResetEvent WxeCloseHandle WxeWaitForSingleObject WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),
+        ("ole32", "CoCreateGuid"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
         ("ucrtbase", "_errno"),
     ] {
@@ -114,6 +115,7 @@ fn build_graphics() {
     for source in [
         "exception",
         "dispatcher",
+        "process",
         "completion",
         "timer",
         "slist",

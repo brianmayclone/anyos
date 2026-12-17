@@ -41,6 +41,7 @@ IMPORT int __std_type_info_compare(const void *, const void *);
 IMPORT void __std_type_info_destroy_list(void *);
 
 #include "windows_dispatch.h"
+#include "windows_process.h"
 
 static int equal(const char *a, const char *b) {
     if (!a || !b) return 0;
@@ -113,6 +114,7 @@ static void test_apartments(void) {
 void test_runtime(void) {
     test_apartments();
     test_dispatch();
+    test_process();
     test_shell_paths();
     int inventory = test_inventory();
     if (inventory) ExitProcess(inventory);
