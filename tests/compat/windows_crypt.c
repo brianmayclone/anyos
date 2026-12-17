@@ -104,7 +104,75 @@ static int check_signed(const W *path) {
     return HeapFree(heap, 0, bytes.data) ? 0 : 116;
 }
 
+API U GetFileVersionInfoSizeW(const W *, U *);
+API U GetFileVersionInfoSizeA(const char *, U *);
+API int GetFileVersionInfoW(const W *, U, U, void *);
+API int GetFileVersionInfoA(const char *, U, U, void *);
+API int VerQueryValueW(const void *, const W *, void **, U *);
+API int VerQueryValueA(const void *, const char *, void **, U *);
+
+static int check_version(const W *path, const char *ansi, unsigned build, unsigned revision,
+                         const char *expected) {
+    U handle = 123, size = GetFileVersionInfoSizeA(ansi, &handle);
+    if (!size || handle || size != GetFileVersionInfoSizeW(path, NULL))
+        return 151;
+    U heap = GetProcessHeap();
+    Byte *data = HeapAlloc(heap, 0, size + 1);
+    if (!data)
+        return 152;
+    data[size] = 77;
+    data[size - 1] = 99;
+    if (GetFileVersionInfoA(ansi, 0, size - 1, data) || GetLastError() != 122 ||
+        data[size - 1] != 99 || !GetFileVersionInfoW(path, 0, size, data))
+        return 153;
+    U n = 0;
+    void *out = NULL;
+    if (!VerQueryValueA(data, "\\", &out, &n) || n != 52)
+        return 154;
+    U *fixed = out;
+    if (fixed[0] != 0xfeef04bd || fixed[2] != 0x00100000 || fixed[3] != ((build << 16) | revision))
+        return 155;
+    if (!VerQueryValueW(data, L"\\VarFileInfo\\Translation", &out, &n) || n != 4 ||
+        *(U *)out != 0x04e40000 || !GetFileVersionInfoA(ansi, 0, size, data))
+        return 156;
+    if (!VerQueryValueA(data, "\\stringfileinfo\\000004e4\\fileversion", &out, &n) || n != 17)
+        return 157;
+    const char *text = out;
+    if (!VerQueryValueW(data, L"\\StringFileInfo\\000004E4\\FileVersion", &out, &n) || n != 17)
+        return 158;
+    for (U i = 0; i < n; ++i)
+        if (text[i] != expected[i] || ((W *)out)[i] != (W)expected[i])
+            return 159;
+    if (VerQueryValueW(data, L"\\VarFileInfo\\Absent", &out, &n) || out || n)
+        return 160;
+    data[0] = 6;
+    data[1] = 0;
+    if (VerQueryValueA(data, "\\", &out, &n) || n || out || data[size] != 77)
+        return 161;
+    return HeapFree(heap, 0, data) ? 0 : 162;
+}
+
+static int check_versions(void) {
+    if (GetFileVersionInfoSizeW(L"/system/bin/odt/checkcrypt.exe", NULL))
+        return 150;
+    int err = check_version(L"/system/bin/odt/odt.exe", "/system/bin/odt/odt.exe",
+                            20527, 20150, "16.0.20527.20150");
+    if (!err)
+        err = check_version(L"/system/bin/odt/setup.exe", "/system/bin/odt/setup.exe",
+                            20527, 20150, "16.0.20527.20150");
+    if (!err && GetFileAttributesW(L"/system/bin/odt/setup64.exe") != UINT32_MAX)
+        err = check_version(L"/system/bin/odt/setup64.exe", "/system/bin/odt/setup64.exe",
+                            17928, 20148, "16.0.17928.20148");
+    if (!err && GetFileAttributesW(L"/system/bin/odt/c2r/officeclicktorun.exe") != UINT32_MAX)
+        err = check_version(L"/system/bin/odt/c2r/officeclicktorun.exe",
+                            "/system/bin/odt/c2r/officeclicktorun.exe", 17928, 20148, "16.0.17928.20148");
+    return err;
+}
+
 int mainCRTStartup(void) {
+    int version = check_versions();
+    if (version)
+        return version;
     int type, qualifier;
     if (CoGetApartmentType(&type, &qualifier) != 0x800401f0 || CoInitializeEx(NULL, 2) ||
         CoInitializeEx(NULL, 2) != 1 || CoInitializeEx(NULL, 0) != 0x80010106 ||
