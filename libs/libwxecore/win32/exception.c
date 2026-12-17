@@ -17,6 +17,10 @@ struct Frame {
     Handler handler;
 };
 typedef struct {
+    Frame registration;
+    Frame *protected_frame;
+} HandlerScope;
+typedef struct {
     u32 edi, esi, ebp, esp, ebx, edx, ecx, eax, flags, ret, code, options, count;
     const u32 *args;
 } Saved;
@@ -55,6 +59,32 @@ static Context capture(const Saved *s) {
     return c;
 }
 
+// A language handler may unwind to its own frame, restore the previous
+// head of the chain and raise another exception from the catch block.
+// The saved head must be a dispatcher registration, distinct from the
+// target. Otherwise reconnecting the two creates a self-referencing list.
+static int __cdecl nested_exception(Record *record, Frame *frame, Context *context, void *dispatcher) {
+    (void)context;
+    if (record->flags & (2 | 4)) // unwinding or exiting
+        return 1;
+    *(Frame **)dispatcher = ((HandlerScope *)frame)->protected_frame;
+    return 2; // ExceptionNestedException
+}
+
+static __declspec(noinline) int invoke_handler(Record *record, Frame *frame, Context *context,
+                                             Frame **dispatcher) {
+    HandlerScope scope = {{PTR(DWORD(teb())), nested_exception}, frame};
+    __asm__ volatile("movl %0,%%fs:0" : : "r"(&scope) : "memory");
+    int result = frame->handler(record, frame, context, dispatcher);
+    // RtlUnwind may already have removed this registration. Never
+    // restore the old head over a live unwind target.
+    Frame *head;
+    __asm__ volatile("movl %%fs:0,%0" : "=r"(head) : : "memory");
+    if (head == &scope.registration)
+        __asm__ volatile("movl %0,%%fs:0" : : "r"(scope.registration.outer) : "memory");
+    return result;
+}
+
 void dispatch_raised(Saved *s) {
     Record r = {s->code, s->options & 1, 0, s->ret, 0, {0}};
     if (s->args) {
@@ -65,6 +95,7 @@ void dispatch_raised(Saved *s) {
     Context c = capture(s);
     u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4);
     int resume = 0;
+    Frame *nested = NULL;
     // FS:[0] points to the most recently installed registration. Each
     // older record must reside above it on this thread's downward stack.
     for (Frame *frame = PTR(DWORD(teb())); U(frame) != UINT32_MAX;) {
@@ -74,12 +105,21 @@ void dispatch_raised(Saved *s) {
         }
         low = U(frame + 1);
         Frame *outer = frame->outer, *dispatcher = NULL;
-        int disposition = frame->handler(&r, frame, &c, &dispatcher);
+        int disposition = invoke_handler(&r, frame, &c, &dispatcher);
+        if (frame == nested) {
+            r.flags &= ~0x10u;
+            nested = NULL;
+        }
         if (disposition == 0) {
             resume = 1;
             break;
         }
-        if (disposition != 1) {
+        if (disposition == 2 && U(dispatcher) >= low && U(dispatcher) <= high - 8 &&
+            !(U(dispatcher) & 3)) {
+            r.flags |= 0x10; // EXCEPTION_NESTED_CALL
+            if (U(dispatcher) > U(nested))
+                nested = dispatcher;
+        } else if (disposition != 1) {
             report(0xc0000026);
             ExitProcess(0xc0000026);
         }

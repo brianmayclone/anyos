@@ -683,6 +683,54 @@ static int unwind_test(void) {
     __asm__ volatile("movl %0,%%fs:0" ::"r"(reg[2]) : "memory");
     return top == &reg[2] && value == 42 && dispatch_count == 2;
 }
+static volatile u32 nested_steps;
+static int __cdecl nested_raise(const u32 *r, void *frame, const u32 *context, void *dispatcher) {
+    (void)context;
+    (void)dispatcher;
+    if (r[1] & 2)
+        return 1;
+    if (r[0] == 0xe0001236) {
+        if (r[1] & 0x10)
+            nested_steps |= 2;
+        return 1;
+    }
+    if (r[0] == 0xe0001235) {
+        void **saved, *target;
+        __asm__ volatile("movl %%fs:0,%0" : "=r"(saved) : : "memory");
+        if (saved == frame || saved[0] != frame)
+            return 0;
+        if (RtlUnwind(frame, 0, 0, 91) != 91)
+            return 0;
+        __asm__ volatile("movl %%fs:0,%0" : "=r"(target) : : "memory");
+        if (target != frame)
+            return 0;
+        nested_steps |= 1;
+        saved[0] = target;
+        __asm__ volatile("movl %0,%%fs:0" : : "r"(saved) : "memory");
+        RaiseException(0xe0001236, 0, 0, 0);
+    }
+    return 0;
+}
+static int __cdecl nested_outer(const u32 *r, void *frame, const u32 *context, void *dispatcher) {
+    (void)frame;
+    (void)context;
+    (void)dispatcher;
+    if (r[0] == 0xe0001236 && !r[1])
+        nested_steps |= 4;
+    return 0;
+}
+static int nested_test(void) {
+    void *reg[4], *top;
+    __asm__ volatile("movl %%fs:0,%0" : "=r"(reg[2]));
+    reg[0] = &reg[2];
+    reg[1] = nested_raise;
+    reg[3] = nested_outer;
+    __asm__ volatile("movl %0,%%fs:0" : : "r"(reg) : "memory");
+    RaiseException(0xe0001235, 0, 0, 0);
+    __asm__ volatile("movl %%fs:0,%0" : "=r"(top) : : "memory");
+    __asm__ volatile("movl %0,%%fs:0" : : "r"(reg[2]) : "memory");
+    return top == reg && reg[0] == &reg[2] && nested_steps == 7;
+}
 static int exception_test(void) {
     void *reg[2];
     const u32 args[] = {123, 456};
@@ -1485,7 +1533,7 @@ int mainCRTStartup(void) {
         return 31;
     if (!exception_test())
         return 35;
-    if (!unwind_test())
+    if (!unwind_test() || !nested_test())
         return 71;
     uint16_t locale[6];
     if (LCIDToLocaleName(0x407, locale, 6, 0) != 6 || locale[0] != 'd' ||
