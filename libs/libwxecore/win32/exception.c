@@ -105,3 +105,11 @@ void dispatch_raised(Saved *s) {
     s->flags = c.eflags;
     s->ret = c.eip;
 }
+
+// No CRT signal handler is installed in this runtime. Leave the exception
+// available to outer SEH frames and the application's unhandled filter.
+CRT int _seh_filter_exe(u32 code, void *info) {
+    (void)code;
+    (void)info;
+    return 0; // EXCEPTION_CONTINUE_SEARCH
+}

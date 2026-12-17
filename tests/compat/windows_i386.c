@@ -13,6 +13,7 @@ API u32 GetStdHandle(int);
 API int WriteFile(u32, const void *, u32, u32 *, void *);
 API int ReadFile(u32, void *, u32, u32 *, void *);
 API u32 GetFileType(u32);
+API int PeekNamedPipe(u32, void *, u32, u32 *, u32 *, u32 *);
 API int CreatePipe(u32 *, u32 *, const u32 *, u32);
 API int SetHandleInformation(u32, u32, u32);
 API int GetHandleInformation(u32, u32 *);
@@ -208,6 +209,15 @@ int mainCRTStartup(void) {
     char **av = *__p___argv();
     uint16_t **wv = *__p___wargv();
     if (*__p___argc() == 2 && av && av[1]) {
+        if (av[1][0] == 'p') {
+            u32 n = 0;
+            if (GetFileType(1) != 3 || GetFileType(2) != 3 || GetFileType(3) != 0)
+                return 44;
+            return WriteFile(GetStdHandle(-11), "out", 3, &n, 0) && n == 3 &&
+                           WriteFile(GetStdHandle(-12), "err", 3, &n, 0) && n == 3
+                       ? 43
+                       : 45;
+        }
         if (av[1][0] == 'c')
             return 42;
         if (av[1][0] == 'd')
@@ -277,6 +287,28 @@ int mainCRTStartup(void) {
     if (WaitForSingleObject(pi[1], 5000) || !GetExitCodeProcess(pi[0], &status) || status != 64 ||
         !CloseHandle(pi[0]) || !CloseHandle(pi[1]) || teb[9] != GetCurrentThreadId())
         return 26;
+    u32 rd, wr, attr[] = {12, 0, 1}, got = 0;
+    char data[8];
+    if (!CreatePipe(&rd, &wr, attr, 0) || !SetHandleInformation(rd, 1, 0))
+        return 38;
+    si[11] = 0x100;
+    si[15] = si[16] = wr;
+    line[n - 1] = 'p';
+    if (CreateProcessW(L"missing-test-child.exe", line, 0, 0, 1, 0, 0, 0, si, pi))
+        return 39;
+    if (!CreateProcessW(0, line, 0, 0, 1, 0x08000020, 0, 0, si, pi) || !CloseHandle(wr))
+        return 40;
+    if (WaitForSingleObject(pi[0], 5000) || !GetExitCodeProcess(pi[0], &status) || status != 43 ||
+        !CloseHandle(pi[0]) || !CloseHandle(pi[1]))
+        return status > 43 && status < 46 ? status : 41;
+    u32 avail = 0, left = 1;
+    if (!PeekNamedPipe(rd, data, 2, &got, &avail, &left) || got != 2 || avail != 6 || left ||
+        data[0] != 'o' || data[1] != 'u' || !PeekNamedPipe(rd, 0, 0, 0, &avail, 0) || avail != 6)
+        return 47;
+    if (!ReadFile(rd, data, 8, &got, 0) || got != 6 || data[0] != 'o' || data[3] != 'e' ||
+        ReadFile(rd, data, 8, &got, 0) || GetLastError() != 109 || PeekNamedPipe(rd, 0, 0, 0, 0, 0) ||
+        GetLastError() != 109 || !CloseHandle(rd))
+        return 46;
     if (!SetProcessDPIAware() || !IsProcessDPIAware())
         return 28;
     u32 dc = GetDC(0);

@@ -19,6 +19,7 @@ pub fn build() {
         "process",
         "sync",
         "events",
+        "once",
         "strings",
         "ws2_32",
     ] {
@@ -37,7 +38,7 @@ pub fn build() {
                 ])
                 .arg("-I")
                 .arg(&dir)
-                .arg(if matches!(unit, "strings" | "ws2_32") {
+                .arg(if matches!(unit, "once" | "strings" | "ws2_32") {
                     format!("{unit}.c")
                 } else {
                     format!("win32/{unit}.c")
@@ -67,6 +68,9 @@ pub fn build() {
                 "process32.obj",
                 "sync32.obj",
                 "events32.obj",
+                "once32.obj",
+                "/export:InitOnceBeginInitialize=_InitOnceBeginInitialize@16",
+                "/export:InitOnceComplete=_InitOnceComplete@12",
                 "ws2_3232.obj",
                 "/export:WSAGetLastError=_WSAGetLastError@0,@111",
                 "/export:WSASetLastError=_WSASetLastError@4,@112",

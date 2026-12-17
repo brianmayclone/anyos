@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Win64 one-time initialization in the PE process. The low two bits hold
+// Windows one-time initialization in the PE process. The low two bits hold
 // the state. Completion publishes the aligned context in the same word.
 #include <stdint.h>
+#ifdef _M_IX86
+#include "win32/runtime.h"
+#define EXPORT __stdcall
+#else
 #define EXPORT __declspec(dllexport)
 __declspec(dllimport) void SetLastError(unsigned);
 __declspec(dllimport) void Sleep(unsigned);
+#endif
 enum { CHECK_ONLY = 1, ASYNC = 2, FAILED = 4 };
 enum { IDLE, BUSY, READY, PARALLEL };
 

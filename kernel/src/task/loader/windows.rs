@@ -144,15 +144,16 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None)
 }
 
 #[cfg(target_arch = "x86_64")]
-fn load_and_run_with_args_x86_64(
+pub(crate) fn load_and_run_with_args_x86_64(
     path: &str,
     name: &str,
     args: &str,
     stdio: super::SpawnStdio,
+    inherited: Option<crate::task::scheduler::InheritedFiles>,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -276,6 +277,9 @@ fn load_and_run_with_args_x86_64(
     );
 
     super::apply_spawn_stdio(tid, stdio);
+    if let Some(files) = inherited {
+        files.install(tid);
+    }
     crate::task::scheduler::wake_thread(tid);
     Ok(tid)
 }

@@ -551,6 +551,22 @@ pub fn bytes_available(pipe_id: u32) -> u32 {
         .map_or(0, |p| p.buffer.len() as u32)
 }
 
+/// Snapshot a byte pipe without draining it or waking readers and writers.
+/// Count and EOF refer to the same queue state as the copied prefix.
+pub(crate) fn peek(pipe_id: u32, prefix: &mut [u8]) -> Option<(usize, bool)> {
+    let mut guard = PIPES.lock();
+    let pipe = find_pipe(&mut guard, pipe_id)?;
+    if pipe.stream || pipe.packets.is_some() {
+        return None;
+    }
+    let (a, b) = pipe.buffer.as_slices();
+    let first = prefix.len().min(a.len());
+    let last = (prefix.len() - first).min(b.len());
+    prefix[..first].copy_from_slice(&a[..first]);
+    prefix[first..first + last].copy_from_slice(&b[..last]);
+    Some((pipe.buffer.len(), pipe.write_refs == 0))
+}
+
 /// Maximum payload bytes in a single pipe or socket queue.
 pub(crate) fn capacity(pipe_id: u32) -> Option<u32> {
     find_pipe(&mut PIPES.lock(), pipe_id).map(|p| p.capacity as u32)

@@ -20,6 +20,8 @@ mod linux;
 mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::load_plugin as load_windows_plugin;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
 pub(crate) use windows::split_command_line as split_windows_command_line;
 
 pub use anyos::exec_current_process;

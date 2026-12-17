@@ -1214,3 +1214,25 @@ int WIN(WriteConsoleW, 20) WriteConsoleW(u32 handle, const u16 *s, u32 n, u32 *w
     }
     return wxe_call(0x210, handle, U(s), n, U(written));
 }
+
+// WXE currently creates byte-mode pipes, so bytes left in the current
+// message is always zero. The available count includes the copied prefix.
+int WIN(PeekNamedPipe, 24)
+    PeekNamedPipe(u32 handle, void *buf, u32 capacity, u32 *copied, u32 *available, u32 *left) {
+    if (copied)
+        *copied = 0;
+    if (available)
+        *available = 0;
+    if (left)
+        *left = 0;
+    u32 count = wxe_call(0x2a6, handle, U(buf), buf ? capacity : 0, 0);
+    if ((int)count < 0) {
+        SetLastError(count == UINT32_MAX - 1 ? 109 : 6);
+        return 0;
+    }
+    if (available)
+        *available = count;
+    if (copied && buf)
+        *copied = count < capacity ? count : capacity;
+    return 1;
+}

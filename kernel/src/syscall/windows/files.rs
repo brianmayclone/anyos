@@ -590,3 +590,25 @@ pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Resul
     crate::fs::vfs::rename(&new, &old).map_err(file_error)?;
     Ok(1)
 }
+
+/// Same EOF and invalid-descriptor sentinels as sys_pipe_bytes_available.
+/// Never fault on guest memory under the IPC lock.
+pub(super) fn peek_pipe(handle: u64, dst: u64, size: u32) -> Option<u32> {
+    use crate::{fs::fd_table::FdKind, ipc::anon_pipe, task::scheduler};
+    let fd = map_fd_handle(handle)?;
+    if dst == 0 || size == 0 {
+        return Some(crate::syscall::handlers::sys_pipe_bytes_available(fd));
+    }
+    let FdKind::PipeRead { pipe_id } = scheduler::current_fd_get(fd)?.kind else {
+        return None;
+    };
+    let limit = size.min(anon_pipe::capacity(pipe_id)?) as usize;
+    let mut data = alloc::vec![0; limit];
+    let (count, closed) = anon_pipe::peek(pipe_id, &mut data)?;
+    if count == 0 {
+        return Some(if closed { u32::MAX - 1 } else { 0 });
+    }
+    let n = limit.min(count);
+    crate::syscall::handlers::helpers::copy_to_user_bytes(dst, &data[..n], n)
+        .then_some(count as u32)
+}

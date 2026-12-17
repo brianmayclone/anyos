@@ -426,3 +426,48 @@ fn incref_fd_table(table: &FdTable) {
         }
     }
 }
+
+/// A snapshot for a new process. Standard streams may alias each other
+/// or another inherited descriptor. Every destination owns one reference.
+/// If loading fails before the blocked child is published, Drop releases it.
+pub(crate) struct InheritedFiles(Option<alloc::boxed::Box<FdTable>>);
+
+impl InheritedFiles {
+    pub(crate) fn capture(streams: [u32; 3]) -> Option<Self> {
+        let mut files = alloc::boxed::Box::new(FdTable::new());
+        super::with_current_fd_table(|source| {
+            for (dst, src) in streams.into_iter().enumerate() {
+                let entry = *source.get(src)?;
+                if entry.flags.cloexec {
+                    return None;
+                }
+                files.entries[dst] = entry;
+            }
+            for (dst, src) in files.entries.iter_mut().zip(&source.entries).skip(3) {
+                if !src.flags.cloexec {
+                    *dst = *src;
+                }
+            }
+            Some(())
+        })??;
+        incref_fd_table(&files);
+        Some(Self(Some(files)))
+    }
+
+    /// The new blocked thread initially has only its terminal slots.
+    pub(crate) fn install(mut self, tid: u32) {
+        if let Some(files) = self.0.take() {
+            super::set_thread_fd_table(tid, *files);
+        }
+    }
+}
+
+impl Drop for InheritedFiles {
+    fn drop(&mut self) {
+        if let Some(files) = &self.0 {
+            for entry in files.iter_open() {
+                super::lifecycle::release_fd_kind(&entry.kind);
+            }
+        }
+    }
+}

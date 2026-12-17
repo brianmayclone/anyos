@@ -25,9 +25,10 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         SetLastError(87);
         return 0;
     }
-    // A caller asking for explicit security, environment or handle inheritance
-    // must not receive a process with different settings.
-    if (pa || ta || inherit || flags || env || cwd || startup[11]) {
+    // WXE starts console children without allocating a new console and
+    // uses NORMAL_PRIORITY_CLASS. STARTF_USESTDHANDLES selects a remap.
+    if (pa || ta || (flags & ~0x08000020u) || env || cwd || (startup[11] & ~0x100u) ||
+        (startup[11] && !inherit)) {
         SetLastError(50);
         return 0;
     }
@@ -81,7 +82,9 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         SetLastError(4);
         return 0;
     }
-    u32 tid = wxe_call(0x29f, U(app), U(tail), wide, 0);
+    const u32 standard[3] = {0, 1, 2};
+    const u32 *streams = startup[11] ? startup + 14 : standard;
+    u32 tid = wxe_call(0x29f, U(app), U(tail), wide, inherit ? U(streams) : 0);
     if (!tid) {
         SetLastError(2);
         return 0;
@@ -167,4 +170,11 @@ u32 WIN(GetPriorityClass, 4) GetPriorityClass(u32 handle) {
         return 0;
     }
     return 0x20;
+}
+
+// WXE32 has no queued user APCs yet. Both alertable and non-alertable
+// waits observe the same owned child and deadline.
+u32 WIN(WaitForSingleObjectEx, 12) WaitForSingleObjectEx(u32 h, u32 ms, int alertable) {
+    (void)alertable;
+    return WaitForSingleObject(h, ms);
 }

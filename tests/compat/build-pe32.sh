@@ -16,6 +16,7 @@ EXPORTS
  ReadFile@20
  GetFileType@4
  CreatePipe@16
+ PeekNamedPipe@24
  SetHandleInformation@12
  GetHandleInformation@8
  RaiseException@16
