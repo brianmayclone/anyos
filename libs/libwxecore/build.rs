@@ -142,6 +142,7 @@ fn build_graphics() {
         "gdi",
         "profile",
         "strings",
+        "services",
         "registry",
         "once",
         "typeinfo",

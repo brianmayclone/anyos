@@ -16,15 +16,19 @@ enum {
     CLASS_NOT_REGISTERED = 0x80040154
 };
 
-// A fast-pass reference lives inside the caller's HSTRING_HEADER.
-// A zero reference count denotes borrowed storage. Owned strings are
-// immutable and include their trailing NUL in the same allocation.
+// A caller can supply a fast-pass header directly. Its two reserved
+// words are opaque. Keep the reference count outside the public header.
+enum { BORROWED = 1 };
 typedef struct {
-    u32 count;
-    u32 length;
+    u32 flags, length, reserved[2];
     const u16 *data;
 } String;
-_Static_assert(sizeof(String) <= 20, "PE32 HSTRING_HEADER capacity");
+typedef struct {
+    String header;
+    u32 count;
+    u16 text[];
+} Owned;
+_Static_assert(sizeof(String) == 20 && offsetof(String, data) == 16, "PE32 HSTRING_HEADER layout");
 
 static u32 length(const String *s) { return s ? s->length : 0; }
 static const u16 *data(const String *s) { return s ? s->data : L""; }
@@ -37,21 +41,22 @@ static u32 join(const u16 *a, u32 na, const u16 *b, u32 nb, String **out) {
         return POINTER;
     if (!na && !nb)
         return 0;
-    u32 max = (UINT32_MAX - sizeof(String)) / 2 - 1;
+    u32 max = (UINT32_MAX - sizeof(Owned)) / 2 - 1;
     if (na > max || nb > max - na)
         return NO_MEMORY;
     u32 n = na + nb;
-    String *s = malloc(sizeof *s + 2 * (n + 1));
+    Owned *s = malloc(sizeof *s + 2 * (n + 1));
     if (!s)
         return NO_MEMORY;
-    u16 *dst = (u16 *)(s + 1);
+    u16 *dst = s->text;
     if (na)
         __builtin_memcpy(dst, a, na * 2);
     if (nb)
         __builtin_memcpy(dst + na, b, nb * 2);
     dst[n] = 0;
-    *s = (String){1, n, dst};
-    *out = s;
+    s->header = (String){0, n, {0, 0}, dst};
+    s->count = 1;
+    *out = &s->header;
     return 0;
 }
 
@@ -68,14 +73,14 @@ u32 WIN(WindowsCreateStringReference, 16)
     if (n > (UINT32_MAX - U(p)) / 2 || p[n])
         return INVALID;
     if (n) {
-        *header = (String){0, n, p};
+        *header = (String){BORROWED, n, {0, 0}, p};
         *out = header;
     }
     return 0;
 }
 u32 WIN(WindowsDeleteString, 4) WindowsDeleteString(String *s) {
-    if (s && __atomic_load_n(&s->count, __ATOMIC_RELAXED) &&
-        !__atomic_sub_fetch(&s->count, 1, __ATOMIC_ACQ_REL))
+    if (s && !(s->flags & BORROWED) &&
+        !__atomic_sub_fetch(&((Owned *)s)->count, 1, __ATOMIC_ACQ_REL))
         free(s);
     return 0;
 }
@@ -83,13 +88,14 @@ u32 WIN(WindowsDuplicateString, 8) WindowsDuplicateString(String *s, String **ou
     if (!out)
         return INVALID;
     if (s) {
-        u32 count = __atomic_load_n(&s->count, __ATOMIC_RELAXED);
-        if (!count)
+        if (s->flags & BORROWED)
             return WindowsCreateString(s->data, s->length, out);
+        Owned *owned = (Owned *)s;
+        u32 count = __atomic_load_n(&owned->count, __ATOMIC_RELAXED);
         do {
             if (count == UINT32_MAX)
                 return NO_MEMORY;
-        } while (!__atomic_compare_exchange_n(&s->count, &count, count + 1, 0, __ATOMIC_RELAXED,
+        } while (!__atomic_compare_exchange_n(&owned->count, &count, count + 1, 0, __ATOMIC_RELAXED,
                                               __ATOMIC_RELAXED));
     }
     *out = s;

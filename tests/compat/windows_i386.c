@@ -195,6 +195,7 @@ API long RegDeleteValueA(u32, const char *);
 API long RegEnumValueA(u32, u32, char *, u32 *, u32 *, u32 *, void *, u32 *);
 API long RegOpenKeyExW(u32, const uint16_t *, u32, u32, u32 *);
 API long RegCloseKey(u32);
+#include "windows_services.h"
 API long RegDeleteValueW(u32, const uint16_t *);
 static const uint16_t *regpath = L"software\\wxe test\\mixedabi";
 static int registry_prepare(void) {
@@ -487,7 +488,8 @@ static int winrt_test(void) {
     if (WindowsCreateString(0, 0, &owned) || owned || *WindowsGetStringRawBuffer(0, &n) || n ||
         WindowsCreateStringReference(raw, 2, header, &ref) != 0x80070057 ||
         WindowsCreateStringReference(raw, 3, header, &ref) || WindowsGetStringRawBuffer(ref, &n) != raw ||
-        n != 3 || WindowsStringHasEmbeddedNull(ref, &embedded) || !embedded ||
+        n != 3 || header[0] != 1 || header[1] != 3 || header[4] != (u32)raw ||
+        WindowsStringHasEmbeddedNull(ref, &embedded) || !embedded ||
         WindowsDuplicateString(ref, &copy) || WindowsDeleteString(ref))
         return 0;
     raw[0] = 'z';
@@ -500,6 +502,16 @@ static int winrt_test(void) {
     const uint16_t *joined = WindowsGetStringRawBuffer(full, &n);
     if (n != 13 || joined[0] != 'x' || joined[1] || joined[2] != 'y' || joined[3] != 'T' ||
         joined[13] || WindowsDeleteString(full))
+        return 0;
+    // A fast-pass class name can be built directly by the caller.
+    const uint16_t *name = L"Test.Class";
+    u32 borrowed[5] = {1, 10, 13, 37, (u32)name};
+    object = 123;
+    if (WindowsGetStringRawBuffer((u32)borrowed, &n) != name || n != 10 ||
+        RoActivateInstance((u32)borrowed, &object) != 0x80040154 || object ||
+        WindowsDuplicateString((u32)borrowed, &copy) || copy == (u32)borrowed ||
+        WindowsDeleteString((u32)borrowed) || borrowed[0] != 1 || borrowed[2] != 13 ||
+        WindowsGetStringRawBuffer(copy, &n) == name || n != 10 || WindowsDeleteString(copy))
         return 0;
     RoUninitialize();
     return 1;
@@ -1487,6 +1499,9 @@ int mainCRTStartup(void) {
     uint16_t **v = CommandLineToArgvW(line, &count);
     if (!v || count != 2 || !v[1] || v[1][0] != 'c' || v[2] || LocalFree(v))
         return 24;
+    int sc_error = test_services();
+    if (sc_error)
+        return sc_error;
     int reg_error = registry_prepare();
     if (reg_error)
         return reg_error;

@@ -200,6 +200,12 @@ EXPORTS
  AllocateAndInitializeSid@44
  EqualSid@8
  FreeSid@4
+ OpenSCManagerW@12
+ OpenServiceW@12
+ CloseServiceHandle@4
+ QueryServiceStatus@8
+ QueryServiceStatusEx@20
+ QueryServiceConfigW@16
  RegOpenKeyExW@20
  RegCreateKeyExW@36
  RegQueryValueExW@24

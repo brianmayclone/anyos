@@ -11,6 +11,7 @@ IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+#include "windows_services.h"
 IMPORT uintptr_t FindFirstFileExW(const Unit *, unsigned, void *, unsigned, const void *, unsigned);
 IMPORT int FindClose(uintptr_t);
 IMPORT unsigned GetSystemDirectoryA(char *, unsigned);
@@ -157,6 +158,8 @@ void test_runtime(void) {
     test_tokens();
     test_locale();
     test_shell_paths();
+    int sc_error = test_services();
+    if (sc_error) ExitProcess(sc_error);
     int inventory = test_inventory();
     if (inventory) ExitProcess(inventory);
     uintptr_t layout[2] = {0, 123};

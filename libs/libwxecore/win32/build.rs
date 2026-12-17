@@ -71,6 +71,7 @@ pub fn build() {
         "xml_parser",
         "xml_dom",
         "strings",
+        "services",
         "registry",
         "ws2_32",
     ] {
@@ -92,7 +93,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "apartment" | "once" | "strings" | "registry" | "msi" | "ws2_32"
+                        "com" | "apartment" | "once" | "strings" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -186,6 +187,7 @@ pub fn build() {
                 "xml_parser32.obj",
                 "xml_dom32.obj",
                 "strings32.obj",
+                "services32.obj",
                 "registry32.obj",
                 "gate32.obj",
             ]),

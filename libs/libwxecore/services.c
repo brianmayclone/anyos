@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: MIT
+// Read-only service database for WXE. Both PE architectures see the same
+// machine-wide registry view. No native anyOS service can be controlled.
+#include "win32/dispatcher.h"
+typedef uintptr_t Handle;
+#ifdef _M_IX86
+static int principal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0) == 1; }
+#else
+DISPATCH_IMPORT int WxeCurrentPrincipal(u32 *);
+#define principal WxeCurrentPrincipal
+#endif
+extern u16 wxe_uppercase(u16);
+long __stdcall RegOpenKeyExW(Handle, const u16 *, u32, u32, Handle *);
+long __stdcall RegQueryValueExW(Handle, const u16 *, u32 *, u32 *, void *, u32 *);
+long __stdcall RegCloseKey(Handle);
+
+enum {
+    DENIED = 5,
+    BAD_HANDLE = 6,
+    BAD_DATA = 13,
+    UNSUPPORTED = 50,
+    INVALID = 87,
+    SMALL = 122,
+    BAD_NAME = 123,
+    BAD_LEVEL = 124,
+    NO_DATABASE = 1065,
+    NO_SERVICE = 1060,
+    QUERY_CONFIG = 1,
+    QUERY_STATUS = 4,
+    MANAGER = 1,
+    SERVICE = 2,
+    SLOTS = 64,
+    MAX_NAME = 256,
+};
+static const u16 prefix[] = L"SYSTEM\\CurrentControlSet\\Services\\";
+typedef struct {
+    Handle id;
+    u32 kind, access;
+    u16 name[MAX_NAME + 1];
+} Entry;
+static Entry entries[SLOTS];
+static u32 generation, lock;
+static void enter(void) {
+    while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
+static int fail(u32 error) {
+    SetLastError(error);
+    return 0;
+}
+static Handle publish(u32 kind, u32 access, const u16 *name) {
+    enter();
+    for (unsigned i = 0; i < SLOTS; i++) {
+        Handle h = 0x5f000000u | (generation++ & 0xffffff);
+        Entry *e = &entries[h % SLOTS];
+        if (e->id)
+            continue;
+        e->id = h;
+        e->kind = kind;
+        e->access = access;
+        unsigned n = 0;
+        if (name)
+            while (n < MAX_NAME && name[n]) {
+                e->name[n] = name[n];
+                n++;
+            }
+        e->name[n] = 0;
+        leave();
+        return h;
+    }
+    leave();
+    return fail(4);
+}
+static int lookup(Handle h, u32 kind, u32 rights, u16 *name) {
+    enter();
+    Entry *e = &entries[h % SLOTS];
+    u32 err = !h || e->id != h || e->kind != kind ? BAD_HANDLE : (e->access & rights) != rights ? DENIED : 0;
+    if (!err && name)
+        for (unsigned i = 0; (name[i] = e->name[i]); i++) {
+        }
+    leave();
+    return err ? fail(err) : 1;
+}
+int WIN(CloseServiceHandle, 4) CloseServiceHandle(Handle h) {
+    enter();
+    Entry *e = &entries[h % SLOTS];
+    int ok = h && e->id == h;
+    if (ok)
+        e->id = 0;
+    leave();
+    return ok ? 1 : fail(BAD_HANDLE);
+}
+static int equal(const u16 *a, const u16 *b) {
+    while (*a && wxe_uppercase(*a) == wxe_uppercase(*b)) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+static int access_mask(u32 kind, u32 *mask) {
+    u32 identity;
+    if (!principal(&identity))
+        return fail(DENIED);
+    u32 all = kind == MANAGER ? 0xf003f : 0xf01ff;
+    u32 read = kind == MANAGER ? 0x20014 : 0x2008d;
+    u32 allowed = (identity & 0xffff) ? read | (kind == MANAGER ? 1u : 0u) : all;
+    u32 requested = *mask;
+    u32 rights = requested & ~(0xf0000000u | 0x02000000u);
+    if (requested & 0x02000000)
+        rights |= allowed;
+    if (requested & 0x10000000)
+        rights |= all;
+    if (requested & 0x20000000)
+        rights |= kind == MANAGER ? 0x20009 : 0x20170;
+    if (requested & 0x40000000)
+        rights |= kind == MANAGER ? 0x20022 : 0x20002;
+    if (requested & 0x80000000)
+        rights |= read;
+    if (rights & ~allowed)
+        return fail(DENIED);
+    *mask = rights;
+    return 1;
+}
+Handle WIN(OpenSCManagerW, 12) OpenSCManagerW(const u16 *machine, const u16 *db, u32 access) {
+    if (machine && *machine && !equal(machine, L".") && !equal(machine, L"localhost"))
+        return fail(UNSUPPORTED);
+    if (db && !equal(db, L"ServicesActive"))
+        return fail(NO_DATABASE);
+    if (!access_mask(MANAGER, &access))
+        return 0;
+    return publish(MANAGER, access | 1, NULL);
+}
+static int service_key(const u16 *name, Handle *key) {
+    u16 path[sizeof prefix / 2 + MAX_NAME];
+    unsigned n = 0;
+    for (; prefix[n]; n++)
+        path[n] = prefix[n];
+    if (!name || !*name)
+        return fail(BAD_NAME);
+    for (unsigned i = 0; name[i]; i++) {
+        if (i == MAX_NAME || name[i] == '\\' || name[i] == '/')
+            return fail(BAD_NAME);
+        path[n++] = name[i];
+    }
+    path[n] = 0;
+    long err = RegOpenKeyExW(0x80000002u, path, 0, 0x101, key);
+    return err ? fail(err == 2 ? NO_SERVICE : (u32)err) : 1;
+}
+static int number(Handle key, const u16 *name, u32 *out) {
+    u32 kind, bytes = 4;
+    long err = RegQueryValueExW(key, name, NULL, &kind, out, &bytes);
+    if (err || kind != 4 || bytes != 4)
+        return fail(err == 2 ? NO_SERVICE : BAD_DATA);
+    return 1;
+}
+Handle WIN(OpenServiceW, 12) OpenServiceW(Handle manager, const u16 *name, u32 access) {
+    Handle key;
+    u32 type;
+    if (!lookup(manager, MANAGER, 1, NULL) || !service_key(name, &key))
+        return 0;
+    int ok = number(key, L"Type", &type);
+    RegCloseKey(key);
+    if (!ok || !access_mask(SERVICE, &access))
+        return 0;
+    return publish(SERVICE, access, name);
+}
+// WXE cannot launch services yet. A registered executable remains stopped
+// with no PID. Do not infer a running service from the presence of a key.
+static int status(Handle h, u32 *out, u32 bytes, u32 *needed, u32 count) {
+    u16 name[MAX_NAME + 1];
+    if (!lookup(h, SERVICE, QUERY_STATUS, name))
+        return 0;
+    if (!needed)
+        return fail(INVALID);
+    if (bytes < count * 4) {
+        *needed = count * 4;
+        return fail(SMALL);
+    }
+    if (!out)
+        return fail(INVALID);
+    Handle key;
+    if (!service_key(name, &key))
+        return 0;
+    u32 type;
+    int ok = number(key, L"Type", &type);
+    RegCloseKey(key);
+    if (!ok)
+        return 0;
+    out[0] = type;
+    out[1] = 1; // SERVICE_STOPPED
+    for (unsigned i = 2; i < count; i++)
+        out[i] = 0;
+    return 1;
+}
+int WIN(QueryServiceStatusEx, 20)
+    QueryServiceStatusEx(Handle h, u32 level, u32 *out, u32 bytes, u32 *needed) {
+    return level ? fail(BAD_LEVEL) : status(h, out, bytes, needed, 9);
+}
+int WIN(QueryServiceStatus, 8) QueryServiceStatus(Handle h, u32 *out) {
+    u32 needed;
+    return status(h, out, 28, &needed, 7);
+}
+
+DISPATCH_IMPORT Handle __stdcall GetProcessHeap(void);
+DISPATCH_IMPORT void *__stdcall HeapAlloc(Handle, u32, size_t);
+DISPATCH_IMPORT int __stdcall HeapFree(Handle, u32, void *);
+typedef struct {
+    u32 type, start, error;
+    u16 *binary, *group;
+    u32 tag;
+    u16 *dependencies, *account, *display;
+} Config;
+_Static_assert(sizeof(Config) == (sizeof(Handle) == 4 ? 36 : 64), "QUERY_SERVICE_CONFIGW");
+enum { MAX_CONFIG = 8192 };
+
+// Stage the complete reply before writing the caller's buffer. Offsets in
+// the temporary allocation are rebased only after the size check succeeds.
+static int config_text(Handle key, const u16 *label, u16 *storage, u32 *used, u16 **out, int multi) {
+    u32 kind, bytes = MAX_CONFIG - *used;
+    u16 *text = storage + *used / 2;
+    long err = RegQueryValueExW(key, label, NULL, &kind, text, &bytes);
+    if (err == 2) {
+        *out = NULL;
+        return 1;
+    }
+    if (err || (bytes & 1) || bytes < (multi ? 4u : 2u) || (multi ? kind != 7 : kind != 1 && kind != 2) ||
+        text[bytes / 2 - 1] || (multi && text[bytes / 2 - 2]))
+        return fail(BAD_DATA);
+    *out = text;
+    *used += bytes;
+    return 1;
+}
+static u16 *rebase(u16 *field, Config *src, Config *dst) {
+    return field ? (u16 *)((unsigned char *)dst + ((unsigned char *)field - (unsigned char *)src)) : NULL;
+}
+static int read_config(Handle key, Config *tmp, Config *out, u32 bytes, u32 *needed) {
+    u32 used = sizeof(Config);
+    u16 *storage = (u16 *)tmp;
+    if (!number(key, L"Type", &tmp->type) || !number(key, L"Start", &tmp->start) ||
+        !number(key, L"ErrorControl", &tmp->error) ||
+        !config_text(key, L"ImagePath", storage, &used, &tmp->binary, 0) ||
+        !config_text(key, L"Group", storage, &used, &tmp->group, 0) ||
+        !config_text(key, L"DependOnService", storage, &used, &tmp->dependencies, 1) ||
+        !config_text(key, L"ObjectName", storage, &used, &tmp->account, 0) ||
+        !config_text(key, L"DisplayName", storage, &used, &tmp->display, 0))
+        return 0;
+    u32 kind, n = 4;
+    long err = RegQueryValueExW(key, L"Tag", NULL, &kind, &tmp->tag, &n);
+    if (err != 2 && (err || kind != 4 || n != 4))
+        return fail(BAD_DATA);
+    if (bytes < used) {
+        *needed = used;
+        return fail(SMALL);
+    }
+    if (!out)
+        return fail(INVALID);
+    tmp->binary = rebase(tmp->binary, tmp, out);
+    tmp->group = rebase(tmp->group, tmp, out);
+    tmp->dependencies = rebase(tmp->dependencies, tmp, out);
+    tmp->account = rebase(tmp->account, tmp, out);
+    tmp->display = rebase(tmp->display, tmp, out);
+    __builtin_memcpy(out, tmp, used);
+    return 1;
+}
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+int WIN(QueryServiceConfigW, 16) QueryServiceConfigW(Handle h, Config *out, u32 bytes, u32 *needed) {
+    u16 name[MAX_NAME + 1];
+    if (!lookup(h, SERVICE, QUERY_CONFIG, name))
+        return 0;
+    if (!needed)
+        return fail(INVALID);
+    Handle key;
+    if (!service_key(name, &key))
+        return 0;
+    Handle heap = GetProcessHeap();
+    Config *tmp = HeapAlloc(heap, 8, MAX_CONFIG);
+    int ok = tmp && read_config(key, tmp, out, bytes, needed);
+    u32 err = tmp ? GetLastError() : 8;
+    if (tmp)
+        HeapFree(heap, 0, tmp);
+    RegCloseKey(key);
+    return ok ? 1 : fail(err);
+}
