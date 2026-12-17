@@ -73,8 +73,14 @@ preserves requested permissions for new files and leaves existing files
 unchanged. A subsequent launch reached file verification, `steamsysinfo`
 and `steamwebhelper.sh`. With i386 Mesa installed, the client progressed
 from visual selection to [GLX context creation #137](https://github.com/brianmayclone/anyos/issues/137).
-The Steam runtime helper also requires
-[executable path resolution #136](https://github.com/brianmayclone/anyos/issues/136).
+Separate 32-bit and 64-bit GLX probes exercised the anyOS software renderer.
+After [executable path resolution #136](https://github.com/brianmayclone/anyos/issues/136),
+the unprivileged launcher and the original `steam-runtime-check-requirements`
+both reached Bubblewrap. The latest guest passed user and mount namespace
+creation, the `MS_SLAVE` request and [signalfd #143](https://github.com/brianmayclone/anyos/issues/143).
+Both paths stopped at [mounting tmpfs #146](https://github.com/brianmayclone/anyos/issues/146)
+with `EOPNOTSUPP`. The standalone checker returned 71. The launcher
+also reported a missing `/dev/fd/62` and an unavailable runtime logger.
 Sign-in, game rendering, sound and input remain unverified.
 Reading a local Steam Snap is a separate
 [package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).

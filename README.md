@@ -136,9 +136,10 @@ message and its OK button. In an online guest, the updater fetched
 Valve’s HTTPS manifest, downloaded all 504,927 KB, extracted 13,352
 files and installed the update. The second update also completed. The
 client started `steamsysinfo`, `steamwebhelper.sh` and the Steam runtime
-checks. [Mount namespaces](https://github.com/brianmayclone/anyos/issues/140)
-and [graphics context creation](https://github.com/brianmayclone/anyos/issues/137)
-are under test. Sign-in and gameplay remain unverified.
+checks. The runtime now passes the [mount namespace](https://github.com/brianmayclone/anyos/issues/140)
+and [signal descriptor](https://github.com/brianmayclone/anyos/issues/143)
+steps. Bubblewrap stops when it tries to [mount tmpfs](https://github.com/brianmayclone/anyos/issues/146).
+Sign-in and gameplay remain unverified.
 
 [![Valve's updater downloading Steam packages in an LXE window](assets/screenshots/anyos-steam-lxe.png)](tests/compat/linux_gui.md#linux-i386-compatibility-mode)
 
