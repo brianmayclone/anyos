@@ -206,6 +206,8 @@ int main(void) {
 #else
 extern int puts(const char *);
 extern int getpid(void);
+extern int snprintf(char *, unsigned, const char *, ...);
+extern int memcmp(const void *, const void *, unsigned);
 extern int getppid(void);
 extern int fork(void);
 extern int waitpid(int, int *, int);
@@ -219,6 +221,33 @@ extern int pthread_create(pthread_t *, const void *, void *(*)(void *), void *);
 extern int pthread_join(pthread_t, void **);
 
 static __thread volatile int marker = 37;
+
+// Exercise the direct symlink and the directory-relative symlinkat ABI.
+// The target string must survive unchanged and resolve from the link's
+// directory even when the caller's working directory differs.
+static int check_links(void) {
+    char name[48], path[64], bytes[32];
+    static const char target[] = "../opt/elf32";
+    snprintf(name, sizeof name, "lxe-elf-link-%d", getpid());
+    snprintf(path, sizeof path, "/tmp/%s", name);
+    int dir = open("/tmp", 0x10000); // O_DIRECTORY
+    if (dir < 0)
+        return 50;
+    for (int relative = 0; relative < 2; ++relative) {
+        long rc = relative ? syscall(304, target, dir, name) : syscall(83, target, path);
+        if (rc)
+            return 51 + relative;
+        long len = syscall(305, dir, name, bytes, sizeof bytes);
+        if (len != sizeof target - 1 || memcmp(bytes, target, len))
+            return 53;
+        int file = open(path, 0);
+        if (file < 0 || read(file, bytes, 4) != 4 || memcmp(bytes, "\177ELF", 4) || close(file))
+            return 54;
+        if (syscall(301, dir, name, 0))
+            return 55;
+    }
+    return close(dir) ? 56 : 0;
+}
 
 static void *worker(void *data) {
     volatile unsigned char *p = data;
@@ -234,6 +263,9 @@ static void *worker(void *data) {
 }
 
 __attribute__((force_align_arg_pointer)) void _start(void) {
+    int links = check_links();
+    if (links)
+        exit(links);
     for (int multiplexed = 0; multiplexed < 2; ++multiplexed) {
         int messages = check_messages(multiplexed);
         if (messages)

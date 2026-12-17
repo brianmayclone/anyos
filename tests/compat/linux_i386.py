@@ -58,6 +58,7 @@ def main():
             print("PASS sendmmsg partial batches, sendmsg/recvmsg vectors, SCM_RIGHTS and SCM_CREDENTIALS on both ABIs")
             print("PASS IPv4 IP_RECVERR and local MTU errors via MSG_ERRQUEUE on both ABIs")
             print("PASS glibc statvfs64 and fstatvfs64 on both Linux ABIs")
+            print("PASS i386 symlink, symlinkat, readlinkat and relative target resolution")
             print("PASS i386 PT_INTERP, glibc fork, pthread_create/join, shared heap and private TLS")
 
 
