@@ -19,6 +19,10 @@ int __stdcall GetVersionExW(unsigned *);
 extern Unit wxe_uppercase(Unit);
 OS unsigned GetLastError(void);
 OS unsigned GetFileAttributesW(const Unit *);
+OS int GetFileAttributesExW(const Unit *, unsigned, void *);
+OS Handle FindFirstFileW(const Unit *, void *);
+OS int FindNextFileW(Handle, void *);
+OS int FindClose(Handle);
 OS int CreateDirectoryW(const Unit *, const void *);
 OS Handle CreateFileW(const Unit *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
 OS int ReadFile(Handle, void *, unsigned, unsigned *, void *);
@@ -41,6 +45,7 @@ enum {
     ACCESS_QUERY = 1,
     ACCESS_SET = 2,
     ACCESS_CREATE = 4,
+    ACCESS_ENUMERATE = 8,
     VIEW_64 = 0x100,
     VIEW_32 = 0x200,
     BASE = 0x53000000,
@@ -233,7 +238,7 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
         name = L"";
     if (create && !(key.access & ACCESS_CREATE))
         return DENIED;
-    if (!root_id(h) && (access & 7 & ~key.access))
+    if (!root_id(h) && (access & 15 & ~key.access))
         return DENIED;
     if (access & 0x300) {
         if (*key.path && key.view != (access & 0x300))
@@ -346,6 +351,189 @@ static int resolve(Handle h, Key *key, unsigned need) {
     RegCloseKey(opened);
     return err;
 }
+
+// WIN32_FIND_DATAW has no pointer-sized fields.
+typedef struct {
+    unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
+    Unit name[260], alternate[14];
+} FindData;
+_Static_assert(sizeof(FindData) == 592, "WIN32_FIND_DATAW");
+
+typedef struct {
+    unsigned subkeys, longest_key, values, longest_value, largest_size;
+} Inventory;
+
+typedef struct {
+    unsigned index, units;
+    int directory, found;
+    Unit name[260];
+} Selection;
+
+static void add_value(Inventory *inv, unsigned units, unsigned bytes) {
+    ++inv->values;
+    if (units > inv->longest_value)
+        inv->longest_value = units;
+    if (bytes > inv->largest_size)
+        inv->largest_size = bytes;
+}
+
+static int system_inventory(Inventory *inv, Selection *pick) {
+    static const Unit *const names[] = {L"CurrentMajorVersionNumber", L"CurrentMinorVersionNumber",
+                                       L"CurrentBuild", L"CurrentBuildNumber"};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        unsigned n = 0, bytes = 0;
+        int err = version_value(names[i], NULL, NULL, &bytes);
+        if (err)
+            return err;
+        while (names[i][n])
+            ++n;
+        if (pick && !pick->directory && pick->index == i) {
+            copy(pick->name, names[i], (n + 1) * 2);
+            pick->units = n;
+            pick->found = 1;
+        }
+        add_value(inv, n, bytes);
+    }
+    return 0;
+}
+
+// Decode the length in UTF-16 code units. Escaped punctuation and each
+// surrogate occupy five filesystem characters but one registry unit.
+static int add_entry(Inventory *inv, const FindData *entry, Selection *pick) {
+    int directory = (entry->attributes & 16) != 0;
+    const Unit *s = entry->name;
+    if (*s++ != (directory ? 'K' : 'V'))
+        return 0;
+    int selected = pick && pick->directory == directory &&
+                   pick->index == (directory ? inv->subkeys : inv->values);
+    unsigned units = 0;
+    while (*s) {
+        Unit c = *s++;
+        if (c == '~') {
+            c = 0;
+            for (unsigned i = 0; i < 4; ++i) {
+                Unit digit = *s++;
+                if (digit >= 'A' && digit <= 'F')
+                    digit = digit - 'A' + 10;
+                else if (digit >= '0' && digit <= '9')
+                    digit -= '0';
+                else
+                    return CORRUPT;
+                c = (c << 4) | digit;
+            }
+            if (!c || (directory && c == '\\'))
+                return CORRUPT;
+        } else if (!(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_' && c != '-')
+            return CORRUPT;
+        if (selected)
+            pick->name[units] = c;
+        ++units;
+    }
+    if (selected) {
+        pick->name[units] = 0;
+        pick->units = units;
+        pick->found = 1;
+    }
+    if (directory) {
+        if (!units)
+            return CORRUPT;
+        ++inv->subkeys;
+        if (units > inv->longest_key)
+            inv->longest_key = units;
+    } else {
+        // Every stored value starts with a DWORD containing its type.
+        if (entry->high || entry->low < 4 || entry->low > LIMIT + 4)
+            return CORRUPT;
+        add_value(inv, units, entry->low - 4);
+    }
+    return 0;
+}
+
+static int inventory(const Key *key, Inventory *inv, Selection *pick) {
+    if (key->system)
+        return system_inventory(inv, pick);
+    Unit pattern[MAX_PATH_UNITS + 2];
+    unsigned n = 0;
+    while (key->path[n]) {
+        pattern[n] = key->path[n];
+        ++n;
+    }
+    pattern[n++] = '\\';
+    pattern[n++] = '*';
+    pattern[n] = 0;
+    FindData data;
+    Handle search = FindFirstFileW(pattern, &data);
+    if (search == (Handle)-1) {
+        unsigned err = GetLastError();
+        // Empty keys, including never-written root keys, have no matches.
+        return err == MISSING ? 0 : (err ? (int)err : DENIED);
+    }
+    int err;
+    for (;;) {
+        err = add_entry(inv, &data, pick);
+        if (err || (pick && pick->found))
+            break;
+        if (!FindNextFileW(search, &data)) {
+            unsigned last = GetLastError();
+            if (last != 18) // ERROR_NO_MORE_FILES
+                err = last ? (int)last : DENIED;
+            break;
+        }
+    }
+    if (!FindClose(search) && !err)
+        return INVALID_HANDLE;
+    return err;
+}
+
+long API(RegQueryInfoKeyW, 48)
+    RegQueryInfoKeyW(Handle h, Unit *cls, unsigned *class_units, unsigned *reserved,
+                     unsigned *subkeys, unsigned *max_key, unsigned *max_class, unsigned *values,
+                     unsigned *max_name, unsigned *max_size, unsigned *security, unsigned *last_write) {
+    if (reserved || (cls && !class_units))
+        return INVALID;
+    Key key;
+    int err = resolve(h, &key, ACCESS_QUERY);
+    if (err)
+        return err;
+    if (!(key.access & ACCESS_QUERY))
+        return DENIED;
+    // The WXE registry does not expose a Windows security descriptor.
+    if (security || (last_write && key.system))
+        return UNSUPPORTED;
+    unsigned metadata[9]; // WIN32_FILE_ATTRIBUTE_DATA
+    if (last_write && !GetFileAttributesExW(key.path, 0, metadata))
+        return MISSING;
+    Inventory inv = {0, 0, 0, 0, 0};
+    if (subkeys || max_key || values || max_name || max_size) {
+        err = inventory(&key, &inv, NULL);
+        if (err)
+            return err;
+    }
+    // RegCreateKeyExW only accepts keys without a class.
+    int short_class = cls && !*class_units;
+    if (class_units)
+        *class_units = 0;
+    if (cls && !short_class)
+        *cls = 0;
+    if (subkeys)
+        *subkeys = inv.subkeys;
+    if (max_key)
+        *max_key = inv.longest_key;
+    if (max_class)
+        *max_class = 0;
+    if (values)
+        *values = inv.values;
+    if (max_name)
+        *max_name = inv.longest_value;
+    if (max_size)
+        *max_size = inv.largest_size;
+    if (last_write) {
+        last_write[0] = metadata[5];
+        last_write[1] = metadata[6];
+    }
+    return short_class ? MORE : 0;
+}
+
 long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsigned *reserved,
                                                 unsigned *type, void *data, unsigned *bytes) {
     if (reserved || (data && !bytes))
@@ -377,6 +565,79 @@ long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsi
     }
     CloseHandle(file);
     return err;
+}
+
+static int select_name(Handle h, Selection *pick, unsigned *length, Key *key) {
+    unsigned need = pick->directory ? ACCESS_ENUMERATE : ACCESS_QUERY;
+    int err = resolve(h, key, need);
+    if (err)
+        return err;
+    if (!(key->access & need))
+        return DENIED;
+    Inventory inv = {0, 0, 0, 0, 0};
+    pick->found = 0;
+    err = inventory(key, &inv, pick);
+    if (err)
+        return err;
+    if (!pick->found)
+        return 259; // ERROR_NO_MORE_ITEMS
+    if (*length <= pick->units)
+        return MORE;
+    *length = pick->units;
+    return 0;
+}
+
+long API(RegEnumValueW, 32)
+    RegEnumValueW(Handle h, unsigned index, Unit *name, unsigned *units, unsigned *reserved,
+                  unsigned *type, void *data, unsigned *bytes) {
+    if (!name || !units || reserved || (data && !bytes))
+        return INVALID;
+    Key key;
+    Selection pick;
+    pick.directory = 0;
+    pick.index = index;
+    int err = select_name(h, &pick, units, &key);
+    if (err)
+        return err;
+    err = RegQueryValueExW(h, pick.name, NULL, type, data, bytes);
+    if (!err || err == MORE)
+        copy(name, pick.name, 2 * (pick.units + 1));
+    return err;
+}
+
+long API(RegEnumKeyExW, 32)
+    RegEnumKeyExW(Handle h, unsigned index, Unit *name, unsigned *units, unsigned *reserved,
+                  Unit *cls, unsigned *class_units, unsigned *last_write) {
+    if (!name || !units || reserved || (cls && !class_units))
+        return INVALID;
+    Key key;
+    Selection pick;
+    pick.directory = 1;
+    pick.index = index;
+    int err = select_name(h, &pick, units, &key);
+    if (err)
+        return err;
+    int short_class = cls && !*class_units;
+    if (class_units)
+        *class_units = 0;
+    if (short_class)
+        return MORE;
+    if (last_write) {
+        const Unit *entry = pick.name;
+        unsigned n = 0, metadata[9];
+        while (key.path[n])
+            ++n;
+        if ((err = component(key.path, &n, &entry, 0)))
+            return err;
+        if (!GetFileAttributesExW(key.path, 0, metadata))
+            return MISSING;
+        last_write[0] = metadata[5];
+        last_write[1] = metadata[6];
+    }
+    if (cls)
+        *cls = 0;
+    copy(name, pick.name, 2 * (pick.units + 1));
+    return 0;
 }
 
 long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned reserved, unsigned kind,

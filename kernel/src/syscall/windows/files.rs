@@ -5,7 +5,18 @@ use super::*;
 use crate::syscall::handlers::{self, helpers};
 
 const MAX_CONVERSION: usize = 1 << 20;
-const FIND_HANDLE: u64 = 0x1_0000_0000;
+
+// Search handles are independent of file descriptors. Never truncate the
+// Win64 tag to zero through the i386 gate.
+fn find_handle_base() -> u64 {
+    if crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386
+    {
+        0x5700_0000
+    } else {
+        0x1_0000_0000
+    }
+}
 
 pub(super) const CRT_OPEN_HANDLE: u32 = 0x0241;
 const CRT_CLOSE: u32 = 0x0242;
@@ -107,8 +118,6 @@ pub(super) fn set_end(handle: u64) -> Option<u64> {
     Some((handlers::sys_ftruncate(fd, u32::try_from(pos).ok()?) == 0) as u64)
 }
 
-/// Exact-name FindFirstFileW. Use independent search handles, so FindClose
-/// can never close an unrelated file descriptor in the process.
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
     Some(match crate::task::scheduler::current_fd_get(map_fd_handle(handle)?)?.kind {
@@ -170,25 +179,25 @@ pub(super) fn handle_info(handle: u64, out: u64) -> Option<u64> {
     Some(helpers::copy_to_user_bytes(out, &data, data.len()) as u64)
 }
 
-fn search_entries(path: &str) -> Option<CrtSearch> {
-    let (dir, pattern) = path.rsplit_once('/')?;
+fn search_entries(path: &str) -> Result<CrtSearch, u32> {
+    let (dir, pattern) = path.rsplit_once('/').ok_or(123u32)?;
     let dir = if dir.is_empty() { "/" } else { dir };
-    let (uid, gid, mode) = crate::fs::vfs::get_permissions(dir).ok()?;
+    let (uid, gid, mode) = crate::fs::vfs::get_permissions(dir).map_err(file_error)?;
     if !crate::fs::permissions::check_permission(
         uid,
         gid,
         mode,
         crate::fs::permissions::PERM_READ,
     ) {
-        return None;
+        return Err(5);
     }
-    let mut entries = crate::fs::vfs::read_dir(dir).ok()?;
+    let mut entries = crate::fs::vfs::read_dir(dir).map_err(file_error)?;
     entries.retain(|entry| matches_name(pattern, &entry.name));
     if entries.len() > 4096 {
-        return None;
+        return Err(8);
     }
     entries.shrink_to_fit();
-    Some(entries.into_iter())
+    Ok(entries.into_iter())
 }
 
 fn write_find_data(attrs: &[u8; 36], title: &str, out: u64) -> Option<()> {
@@ -219,33 +228,35 @@ fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
     write_find_data(&attrs, &entry.name, out)
 }
 
-pub(super) fn find_first(ptr: u64, out: u64) -> Option<u64> {
-    let pd = current_process_pd()?;
-    let native = dos_path_to_native(&read_wxe_string(ptr, true)?)?;
+pub(super) fn find_first(ptr: u64, out: u64) -> Result<u64, u32> {
+    let pd = current_process_pd().ok_or(6u32)?;
+    let native = dos_path_to_native(&read_wxe_string(ptr, true).ok_or(87u32)?).ok_or(123u32)?;
     let search = if native.contains(['*', '?']) {
         let mut search = search_entries(&native)?;
-        write_find_entry(&search.next()?, out)?;
+        write_find_entry(&search.next().ok_or(2u32)?, out).ok_or(87u32)?;
         search
     } else {
-        let stat = crate::fs::vfs::stat(&native).ok()?;
-        write_find_data(&attributes(&stat), native.rsplit('/').next()?, out)?;
+        let stat = crate::fs::vfs::stat(&native).map_err(file_error)?;
+        let title = native.rsplit('/').next().ok_or(123u32)?;
+        write_find_data(&attributes(&stat), title, out).ok_or(87u32)?;
         Vec::new().into_iter()
     };
+    let base = find_handle_base();
     let mut table = WXE_PROCESSES.lock();
-    let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.find_slots;
+    let slots = &mut table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?.find_slots;
     let index = slots.iter().position(Option::is_none).unwrap_or(slots.len());
     if index >= 64 {
-        return None;
+        return Err(4);
     }
     if index == slots.len() {
         slots.push(None);
     }
     slots[index] = Some(search);
-    Some(FIND_HANDLE + index as u64)
+    Ok(base + index as u64)
 }
 
 pub(super) fn find_next(handle: u64, out: u64) -> Option<u64> {
-    let index = usize::try_from(handle.checked_sub(FIND_HANDLE)?).ok()?;
+    let index = usize::try_from(handle.checked_sub(find_handle_base())?).ok()?;
     let pd = current_process_pd()?;
     let mut table = WXE_PROCESSES.lock();
     let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.find_slots;
@@ -260,7 +271,7 @@ pub(super) fn find_next(handle: u64, out: u64) -> Option<u64> {
 }
 
 pub(super) fn find_close(handle: u64) -> Option<u64> {
-    let index = usize::try_from(handle.checked_sub(FIND_HANDLE)?).ok()?;
+    let index = usize::try_from(handle.checked_sub(find_handle_base())?).ok()?;
     let pd = current_process_pd()?;
     let mut table = WXE_PROCESSES.lock();
     let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.find_slots;
@@ -427,7 +438,7 @@ pub(super) fn crt_find(op: u32, arg: u64, out: u64) -> Option<u64> {
     let wide = matches!(op, CRT_FIND_FIRST_W | CRT_FIND_NEXT_W);
     if op == CRT_FIND_FIRST || op == CRT_FIND_FIRST_W {
         let path = dos_path_to_native(&read_wxe_string(arg, wide)?)?;
-        let mut search = search_entries(&path)?;
+        let mut search = search_entries(&path).ok()?;
         write_crt_entry(&search.next()?, out, wide)?;
         let mut table = WXE_PROCESSES.lock();
         let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.crt_searches;

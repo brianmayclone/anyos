@@ -18,7 +18,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Reached missing `KERNEL32!RaiseException` and exited with 127 |
 | Retail `Office/Setup64.exe` | i386 | Reached missing `ADVAPI32!EventRegister` and exited with 127 |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | Passed the earlier RTTI failure. Reached unresolved `_CxxThrowException` and faulted at RVA `0x1984f2` with exit 139 |
-| `OfficeClickToRun.exe` | AMD64 | Loaded Winsock, created an event and initialized a COM apartment. The next delay-load lookup was `CoInitializeSecurity`, followed by unresolved `RaiseException` and exit 139 |
+| `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Reached unresolved `_CxxThrowException` and faulted at RVA `0x46f85e` with exit 139 |
 | `IntegratedOffice.exe` | AMD64 | Queried the local MSI inventory and active keyboard layout. Reached unresolved completion port, timer and list operations, then faulted at RVA `0x1ba11` with exit 139 |
 
 These are separate diagnostic runs. The self-extractor did not complete.
@@ -34,9 +34,11 @@ exception remains undetermined.
 
 The Win64 runtime now provides [read-only MSI queries](installer.md),
 Winsock startup and address resolution, COM apartment lifetime and
-anonymous event creation with wait and modify access. The service still
-needs [COM security #52](https://github.com/brianmayclone/anyos/issues/52).
-The integration helper also needs [worker synchronization #55](https://github.com/brianmayclone/anyos/issues/55).
+anonymous event creation with wait and modify access. [COM activation #56](https://github.com/brianmayclone/anyos/issues/56)
+is restricted to a registered class factory in the same process, apartment
+and native anyOS user and group. WXE has no SSPI packages and refuses
+external COM or RPC requests. [Remote COM security #52](https://github.com/brianmayclone/anyos/issues/52)
+remains open. The integration helper also needs [worker synchronization #55](https://github.com/brianmayclone/anyos/issues/55).
 
 Track [Office installation #38](https://github.com/brianmayclone/anyos/issues/38),
 [native PE32 execution #41](https://github.com/brianmayclone/anyos/issues/41),
@@ -95,9 +97,17 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   The catalog stores up to 512 names per user and 4096 overall. Each name
   is limited to 255 UTF-16 units. Clipboard data transfer remains separate.
 - The Win64 profile answers `IsWow64Process` for the current process
-  pseudo-handle. `GetVersionExW` and the read-only `RegGetValueW` view of
-  the HKLM CurrentVersion major, minor and build values use `RtlGetVersion`.
-  Application registry keys remain unavailable.
+  pseudo-handle. `GetVersionExW` and the read-only HKLM CurrentVersion
+  major, minor and build values use `RtlGetVersion`.
+- Both runtimes share [file-backed registry keys and typed values #57](https://github.com/brianmayclone/anyos/issues/57).
+  `RegQueryInfoKeyW` counts subkeys and values and reports maximum lengths
+  in UTF-16 units and value data in bytes. `RegEnumKeyExW` and
+  `RegEnumValueW` enumerate stored names in normalized uppercase, including
+  the unnamed default value. Directory scans are bounded to 4096 entries.
+  Windows security descriptors and custom key classes remain unsupported.
+- The Win64 probe and optional PE32 `--crypto-probe` exercise COM activation,
+  repeated security initialization, unavailable authentication packages,
+  registry inventories, buffer limits, access rights and end of enumeration.
 - `CoCreateGuid` requires a hardware or paravirtual random source.
   `StringFromGUID2` checks the UTF-16 output capacity before writing.
 - MSVC type metadata supports primitive types and qualified class, struct,

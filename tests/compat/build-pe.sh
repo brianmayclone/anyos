@@ -78,7 +78,7 @@ printf 'LIBRARY ucrtbase.dll\nEXPORTS\n _get_wide_winmain_command_line\n _get_na
 printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_s\n strnlen\n tolower\n' > "$tmp/string.def"
 printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n' > "$tmp/convert.def"
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoGetApartmentType\n CoInitializeSecurity\n CoQueryAuthenticationServices\n CoRegisterClassObject\n CoRevokeClassObject\n CoGetClassObject\n CoCreateInstance\n StringFromGUID2\n' > "$tmp/ole32.def"
-printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n' > "$tmp/advapi32.def"
+printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n RegOpenKeyExW\n RegCreateKeyExW\n RegSetValueExW\n RegDeleteValueW\n RegCloseKey\n RegQueryInfoKeyW\n RegEnumValueW\n RegEnumKeyExW\n' > "$tmp/advapi32.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __std_type_info_name\n __std_type_info_compare\n __std_type_info_destroy_list\n' > "$tmp/rt.def"
 printf 'LIBRARY USER32.dll\nEXPORTS\n GetKeyboardLayout\n GetKeyboardLayoutList\n MessageBoxA\n MessageBoxW\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
 for dll in ucrt string user32 convert ole32 advapi32 rt; do

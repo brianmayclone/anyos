@@ -389,15 +389,18 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         files::CRT_FIND_FIRST..=files::CRT_FIND_CLOSE => {
             return files::crt_find(nr, a1, a2).unwrap_or(INVALID_HANDLE_VALUE);
         }
-        WXE_PRIV_FIND_FIRST_W => return files::find_first(a1, a2).unwrap_or_else(|| {
-            write_user_u32(last_error_address(), 2); // ERROR_FILE_NOT_FOUND
+        WXE_PRIV_FIND_FIRST_W => return files::find_first(a1, a2).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
             INVALID_HANDLE_VALUE
         }),
         0x0295 => return files::find_next(a1, a2).unwrap_or_else(|| {
             write_user_u32(last_error_address(), 6); // ERROR_INVALID_HANDLE
             0
         }),
-        WXE_PRIV_FIND_CLOSE => return files::find_close(a1).unwrap_or(0),
+        WXE_PRIV_FIND_CLOSE => return files::find_close(a1).unwrap_or_else(|| {
+            write_user_u32(last_error_address(), 6); // ERROR_INVALID_HANDLE
+            0
+        }),
         WXE_PRIV_MULTIBYTE_TO_WIDE => return files::convert(regs, true).unwrap_or(0),
         WXE_PRIV_WIDE_TO_MULTIBYTE => return files::convert(regs, false).unwrap_or(0),
         WXE_PRIV_IS_TEXT_UNICODE => return files::is_unicode(a1, a2 as u32, a3).unwrap_or(0),

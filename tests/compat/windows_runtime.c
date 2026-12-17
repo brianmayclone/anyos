@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "windows_com.h"
+#include "windows_registry.h"
 #define IMPORT __declspec(dllimport)
 typedef uint16_t Unit;
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -84,6 +85,8 @@ static void test_apartments(void) {
 
 void test_runtime(void) {
     test_apartments();
+    int inventory = test_inventory();
+    if (inventory) ExitProcess(inventory);
     uintptr_t layout[2] = {0, 123};
     if (GetKeyboardLayoutList(0, NULL) != 1 || GetKeyboardLayoutList(2, layout) != 1 ||
         !layout[0] || layout[1] != 123 || GetKeyboardLayout(0) != layout[0] ||

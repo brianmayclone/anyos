@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "windows_com.h"
+#include "windows_registry.h"
 typedef uint32_t U;
 typedef uint16_t W;
 typedef unsigned char Byte;
@@ -118,6 +119,9 @@ int mainCRTStartup(void) {
         return 128;
     if (CoGetApartmentType(&type, &qualifier) != 0x800401f0)
         return 118;
+    int inventory = test_inventory();
+    if (inventory)
+        return inventory;
     U msg = 1;
     if (CryptQueryObject(1, L"/system/bin/odt/checkcrypt.exe", 1 << 10, 2, 0, NULL, NULL, NULL, NULL, &msg,
                          NULL) ||
