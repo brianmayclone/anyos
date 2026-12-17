@@ -1,4 +1,4 @@
-//! Named and numeric PE resources in a mapped PE32+ module. All offsets are read
+//! Named and numeric PE resources in a mapped PE32 or PE32+ module. All offsets are read
 //! from guest memory and bounded by both the directory and SizeOfImage.
 use super::*;
 
@@ -72,13 +72,20 @@ fn resource(base: u64, kind: u32, name: u32, named: Option<&str>) -> Option<(u64
     }
     let pe = base + read_user_u32(base + 60)? as u64;
     let opt = pe + 24;
-    if read_user_u32(pe)? != 0x4550 || read_user_u16(opt)? != 0x20b || read_user_u32(opt + 108)? < 3
+    let directories = match read_user_u16(opt)? {
+        0x10b => 96,
+        0x20b => 112,
+        _ => return None,
+    };
+    if read_user_u32(pe)? != 0x4550
+        || u64::from(read_user_u16(pe + 20)?) < directories + 24
+        || read_user_u32(opt + directories - 4)? < 3
     {
         return None;
     }
     let image_size = read_user_u32(opt + 56)? as u64;
-    let rva = read_user_u32(opt + 128)? as u64;
-    let size = read_user_u32(opt + 132)? as u64;
+    let rva = read_user_u32(opt + directories + 16)? as u64;
+    let size = read_user_u32(opt + directories + 20)? as u64;
     if rva == 0 || rva + size > image_size {
         return None;
     }
@@ -105,6 +112,21 @@ fn resource(base: u64, kind: u32, name: u32, named: Option<&str>) -> Option<(u64
         return None;
     }
     Some((base + addr, len))
+}
+
+/// Expose a bounded view of a resource in the calling process's mapped
+/// module. Template decoding and callbacks stay in the PE runtime.
+pub(super) fn find(base: u64, kind: u32, key: u64, size: u64) -> Option<u64> {
+    let name = if key > 65535 {
+        Some(read_user_utf16_z(key, 256)?)
+    } else {
+        None
+    };
+    let (ptr, len) = resource(base, kind, key as u32, name.as_deref())?;
+    if len == 0 || !write_user_u32(size, len as u32) {
+        return None;
+    }
+    Some(ptr)
 }
 
 /// RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID. Probe only the

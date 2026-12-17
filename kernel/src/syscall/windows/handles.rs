@@ -159,7 +159,7 @@ pub(super) fn create_mutex(initial: u64, ptr: u64, wide: bool) -> u64 {
         return 0;
     };
     if name.is_empty() || name.encode_utf16().count() > 260 {
-        write_user_u32(current_process_teb_base() + 0x68, 123);
+        write_user_u32(last_error_address(), 123);
         return 0;
     }
     let uid = crate::task::scheduler::current_thread_uid();
@@ -186,7 +186,7 @@ pub(super) fn create_mutex(initial: u64, ptr: u64, wide: bool) -> u64 {
     drop(names);
     let handle = open(Object::Mutex(mutex));
     write_user_u32(
-        current_process_teb_base() + 0x68,
+        last_error_address(),
         if handle == 0 { 8 } else { error },
     );
     handle
@@ -326,7 +326,7 @@ pub(super) fn tls(op: u32, index: u32, value: u64) -> u64 {
     });
     if op == TLS_GET || result.is_none() {
         write_user_u32(
-            current_process_teb_base() + 0x68,
+            last_error_address(),
             if result.is_some() { 0 } else { 87 },
         );
     }
@@ -417,7 +417,7 @@ pub(super) fn fls(op: u32, arg: u64, value: u64) -> u64 {
     }
     if op == FLS_GET || result.is_none() {
         write_user_u32(
-            current_process_teb_base() + 0x68,
+            last_error_address(),
             if result.is_some() { 0 } else { 87 },
         );
     }

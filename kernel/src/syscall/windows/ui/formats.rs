@@ -69,7 +69,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         get_name(uid, regs.r10 as u32, regs.rdx, regs.r8 as i32)
     };
     result.unwrap_or_else(|error| {
-        write_user_u32(current_process_teb_base() + 0x68, error);
+        write_user_u32(last_error_address(), error);
         0
     }) as u64
 }

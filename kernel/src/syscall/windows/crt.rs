@@ -234,12 +234,12 @@ pub(super) fn wxe_get_env_var_w(name_ptr: u64, buf_ptr: u64, size_chars: u64) ->
     let Some(value) = crate::task::env::get(pd, &name) else {
         // GLib distinguishes an unset variable from an empty string via
         // GetLastError, even when both cases return zero.
-        write_user_u32(super::current_process_teb_base() + 0x68, 203); // ERROR_ENVVAR_NOT_FOUND
+        write_user_u32(super::last_error_address(), 203); // ERROR_ENVVAR_NOT_FOUND
         return 0;
     };
     let needed = value.encode_utf16().count();
     if needed == 0 {
-        write_user_u32(super::current_process_teb_base() + 0x68, 0);
+        write_user_u32(super::last_error_address(), 0);
     }
     if buf_ptr == 0 || (size_chars as usize) <= needed {
         // Caller is probing for the required size (including NUL).

@@ -275,6 +275,15 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     match nr {
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
         0x02a1 => return net::lookup(a1, a2, a3),
+        0x02a2 => return resources::find(a1, a2 as u32, a3, a4).unwrap_or(0),
+        // The WXE runtime owns Windows handle semantics. Reuse the native
+        // pipe and descriptor table, including their close-on-exec flags.
+        0x02a3 if super::syscall_capability_allowed(super::SYS_PIPE2) => {
+            return super::handlers::sys_pipe2(a1, a2 as u32 & 0x10) as u64;
+        }
+        0x02a4 if matches!(a2, 1 | 2) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
+            return super::handlers::sys_fcntl(a1 as u32, a2 as u32, a3 as u32) as u64;
+        }
         WXE_PRIV_GET_MODULE_HANDLE_EX_A | WXE_PRIV_GET_MODULE_HANDLE_EX_W => {
             return module_handle_ex(a1 as u32, a2, a3, nr == WXE_PRIV_GET_MODULE_HANDLE_EX_W);
         }
@@ -341,7 +350,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 _ => files::replace_file(a1, a2, a3, a4 as u32),
             };
             return result.unwrap_or_else(|error| {
-                write_user_u32(current_process_teb_base() + 0x68, error);
+                write_user_u32(last_error_address(), error);
                 0
             });
         }
@@ -368,11 +377,11 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return files::crt_find(nr, a1, a2).unwrap_or(INVALID_HANDLE_VALUE);
         }
         WXE_PRIV_FIND_FIRST_W => return files::find_first(a1, a2).unwrap_or_else(|| {
-            write_user_u32(current_process_teb_base() + 0x68, 2); // ERROR_FILE_NOT_FOUND
+            write_user_u32(last_error_address(), 2); // ERROR_FILE_NOT_FOUND
             INVALID_HANDLE_VALUE
         }),
         0x0295 => return files::find_next(a1, a2).unwrap_or_else(|| {
-            write_user_u32(current_process_teb_base() + 0x68, 6); // ERROR_INVALID_HANDLE
+            write_user_u32(last_error_address(), 6); // ERROR_INVALID_HANDLE
             0
         }),
         WXE_PRIV_FIND_CLOSE => return files::find_close(a1).unwrap_or(0),
@@ -871,7 +880,7 @@ fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
             return base;
         }
     }
-    write_user_u32(current_process_teb_base() + 0x68, 126); // ERROR_MOD_NOT_FOUND
+    write_user_u32(last_error_address(), 126); // ERROR_MOD_NOT_FOUND
     0
 }
 
@@ -940,7 +949,7 @@ fn plugin_failure(base: u64) -> u64 {
             proc.workers.modules.retain(|m| m.base != base);
         }
     }
-    write_user_u32(current_process_teb_base() + 0x68, 1114); // ERROR_DLL_INIT_FAILED
+    write_user_u32(last_error_address(), 1114); // ERROR_DLL_INIT_FAILED
     0
 }
 
@@ -979,7 +988,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
                 STATUS_NO_MEMORY => 8,
                 _ => 5,
             };
-            write_user_u32(current_process_teb_base() + 0x68, error);
+            write_user_u32(last_error_address(), error);
             INVALID_HANDLE_VALUE
         }
     }
@@ -1315,6 +1324,12 @@ fn current_process_peb_base() -> u64 {
         .find(|proc| proc.pd == pd)
         .map(|proc| proc.peb_base)
         .unwrap_or(WXE_PEB_BASE)
+}
+
+fn last_error_address() -> u64 {
+    let i386 = crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386;
+    current_process_teb_base() + if i386 { 0x34 } else { 0x68 }
 }
 
 fn current_process_teb_base() -> u64 {

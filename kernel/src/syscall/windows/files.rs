@@ -252,7 +252,7 @@ pub(super) fn find_next(handle: u64, out: u64) -> Option<u64> {
     let entry = slots.get_mut(index)?.as_mut()?.next();
     drop(table);
     let Some(entry) = entry else {
-        write_user_u32(current_process_teb_base() + 0x68, 18); // ERROR_NO_MORE_FILES
+        write_user_u32(last_error_address(), 18); // ERROR_NO_MORE_FILES
         return Some(0);
     };
     write_find_entry(&entry, out)?;
