@@ -27,7 +27,7 @@ extern u32 wxe_call12(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32
 
 // USER32 metadata shares the lifetime of the owning thread's message queue.
 typedef struct {
-    u32 proc, instance, parent, id, style, extended, dialog_proc;
+    u32 proc, instance, parent, id, style, extended, dialog_proc, extra_size;
 } WindowInfo;
 int bind_window(u32 h, WindowInfo info);
 void unbind_window(u32 h);

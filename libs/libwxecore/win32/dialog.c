@@ -141,6 +141,13 @@ static Session *active;
 static Session modeless;
 static u32 class_atom;
 static u32 class_icons[128];
+static u32 class_extra[128];
+static u32 class_lock;
+static void lock_classes(void) {
+    while (__atomic_exchange_n(&class_lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+static void unlock_classes(void) { __atomic_store_n(&class_lock, 0, __ATOMIC_RELEASE); }
 extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
 static const u16 name[] = L"WXE32Dialog";
@@ -155,7 +162,7 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
         return 0;
     }
     wc += extended;
-    if (!wc[1] || !wc[9]) {
+    if (!wc[1] || !wc[9] || wc[3] > 65535) {
         SetLastError(87);
         return 0;
     }
@@ -163,11 +170,17 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     native[0] = sizeof native | ((uint64_t)wc[0] << 32);
     native[1] = wc[1];
     native[8] = wc[9];
+    // A concurrent CreateWindow by name can see the new atom as soon
+    // as the service returns. Publish all its local metadata together.
+    lock_classes();
     u32 atom = wxe_call(wide ? 0x11b : 0x110, U(native), 0, 0, 0);
     if (!atom)
         SetLastError(1410);
-    if (atom - 0xc000 < 128)
+    if (atom - 0xc000 < 128) {
         class_icons[atom - 0xc000] = wc[5] ? wc[5] : (extended ? wc[10] : 0);
+        class_extra[atom - 0xc000] = wc[3];
+    }
+    unlock_classes();
     return atom;
 }
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const u32 *wc) { return register_class(wc, 1, 1); }
@@ -186,7 +199,15 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     }
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
-    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0};
+    u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
+    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0};
+    u32 icon = 0;
+    if (index < 128) {
+        lock_classes();
+        binding.extra_size = class_extra[index];
+        icon = class_icons[index];
+        unlock_classes();
+    }
     if (!bind_window(h, binding)) {
         wxe_call(0x119, h, 0, 0, 0);
         return 0;
@@ -198,9 +219,8 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             wxe_call(0x117, h, 0, 0, 0);
         return h; // native child control
     }
-    u32 index = wxe_call(0x14f, h, 0, 0, 0) - 0xc000;
-    if (index < 128)
-        bind_class_icon(h, class_icons[index]);
+    if (index < 128 && wxe_call(0x14f, h, 0, 0, 0))
+        bind_class_icon(h, icon);
     u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], (u32)native[3],
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
@@ -330,7 +350,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!window)
         return -1;
     s->hwnd = window;
-    WindowInfo binding = {U(forward), instance, 0, 0, f->style, f->extended, U(s->proc)};
+    WindowInfo binding = {U(forward), instance, 0, 0, f->style, f->extended, U(s->proc), 0};
     if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);

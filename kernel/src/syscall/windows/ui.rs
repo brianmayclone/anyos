@@ -594,6 +594,11 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
     if window.owner != owner {
         return None;
     }
+    if nr == WINDOW_CLASS_ATOM {
+        // The default query is also used to detect a drawable surface.
+        // Only include message-only and hidden helpers on explicit request.
+        return (ptr == 1).then_some(window.class_atom);
+    }
     if nr == DESTROY {
         *slot = None;
     }
@@ -967,7 +972,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, REGISTER | REGISTER_W) {
         return register(pd, arg, nr == REGISTER_W).unwrap_or(0);
     }
-    if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE) {
+    if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM) {
         let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
         if (HELPER_BASE..HELPER_BASE + HELPER_LIMIT as u64).contains(&handle) {
             return helper_proc(pd, handle, nr, regs.rdx).unwrap_or(0);

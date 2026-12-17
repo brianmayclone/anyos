@@ -23,9 +23,12 @@ typedef struct {
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
 #ifdef _M_IX86
+extern void *calloc(size_t, size_t);
+extern void free(void *);
 typedef struct {
     u32 h, tid, root, user, dialog_user, dialog_result;
     WindowInfo info;
+    u8 *extra;
 } Owner;
 static Owner owners[WINDOWS];
 static u32 me(void) { return DWORD(teb() + 0x24); }
@@ -89,15 +92,21 @@ static Owner *find_window(u32 h) {
 int bind_window(u32 h, WindowInfo info) {
     if (!ensure_queue())
         return 0;
+    u8 *extra = info.extra_size ? calloc(info.extra_size, 1) : NULL;
+    if (info.extra_size && !extra)
+        return fail(8);
     enter();
     Owner *parent = info.style & 0x40000000 ? find_window(info.parent) : NULL;
     for (unsigned i = 0; i < WINDOWS; i++)
         if (!owners[i].h) {
-            owners[i] = (Owner){.h = h, .tid = me(), .root = parent ? parent->root : h, .info = info};
+            owners[i] = (Owner){.h = h, .tid = me(), .root = parent ? parent->root : h,
+                                .info = info, .extra = extra};
             leave();
             return 1;
         }
     leave();
+    if (extra)
+        free(extra);
     return fail(8);
 }
 
@@ -121,6 +130,20 @@ static u32 window_long(u32 h, int index, int write, u32 value) {
         return fail(1400); // ERROR_INVALID_WINDOW_HANDLE
     }
     WindowInfo *info = &owner->info;
+    if (index >= 0 && !info->dialog_proc) {
+        // cbWndExtra uses byte offsets, including unaligned LONGs. Keep
+        // the copy under the same lock as destruction and other writers.
+        if ((u32)index + sizeof(u32) > info->extra_size) {
+            leave();
+            return fail(1413);
+        }
+        u32 old;
+        __builtin_memcpy(&old, owner->extra + index, sizeof(old));
+        if (write)
+            __builtin_memcpy(owner->extra + index, &value, sizeof(value));
+        leave();
+        return old;
+    }
     u32 *field = NULL;
     switch (index) {
     case GWL_USERDATA:
@@ -195,14 +218,19 @@ static void discard(u32 tid, uintptr_t h) {
     count = keep;
 }
 #ifdef _M_IX86
+static void release_owner(Owner *owner) {
+    wxe_release_window_dc(owner->h);
+    if (owner->extra)
+        free(owner->extra);
+    *owner = (Owner){0};
+}
 void unbind_window(u32 h) {
     enter();
     for (unsigned i = 0; i < WINDOWS; i++)
         if (owners[i].tid == me() && (owners[i].root == h || owners[i].h == h ||
                                       ((owners[i].info.style & 0x40000000) && owners[i].info.parent == h))) {
-            wxe_release_window_dc(owners[i].h);
             discard(me(), owners[i].h);
-            owners[i] = (Owner){0};
+            release_owner(&owners[i]);
         }
     leave();
 }
@@ -211,7 +239,7 @@ void release_queue(void) {
     enter();
     for (unsigned i = 0; i < WINDOWS; i++)
         if (owners[i].tid == tid)
-            owners[i] = (Owner){0};
+            release_owner(&owners[i]);
 #else
 static void release_queue(void *token) {
     u32 tid = (u32)(uintptr_t)token;

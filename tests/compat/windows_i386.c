@@ -799,7 +799,8 @@ API int OpenThreadToken(u32, u32, int, u32 *);
 static u32 messages;
 static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x81 && l && *(u32 *)l == 199 && ((u32 *)l)[3] == ~2u && !GetWindowLongW(h, -21) &&
-        !SetWindowLongW(h, -21, 0xa1234567))
+        !SetWindowLongW(h, -21, 0xa1234567) && !SetWindowLongW(h, 0, 0xabcde123) &&
+        GetWindowLongA(h, 0) == 0xabcde123)
         messages |= 1;
     if (msg == 1)
         messages |= 2;
@@ -807,7 +808,7 @@ static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
         return w + l;
     if (msg == 2)
         messages |= 4;
-    if (msg == 0x82 && GetWindowLongA(h, -21) == 199)
+    if (msg == 0x82 && GetWindowLongA(h, -21) == 199 && GetWindowLongA(h, 0) == 0xabcde123)
         messages |= 8;
     return DefWindowProcW(h, msg, w, l);
 }
@@ -996,11 +997,21 @@ static int window_test(void) {
     if (msg < 0xc000 || msg > 0xffff || RegisterWindowMessageA("WxeProbeEvent") != msg ||
         RegisterWindowMessageA("WxeAnotherEvent") == msg)
         return 0;
-    u32 wc[12] = {48, 0, (u32)window_proc, 0, 0, loaded, 0, 0, 0, 0, (u32)L"WXE32Test", 0};
+    u32 wc[12] = {48, 0, (u32)window_proc, 0, ~0u, loaded, 0, 0, 0, 0, (u32)L"WXE32Test", 0};
+    if (RegisterClassExW(wc) || GetLastError() != 87)
+        return 0;
+    wc[4] = 9;
     u32 atom = RegisterClassExW(wc);
     if (!atom || RegisterClassExW(wc) || GetLastError() != 1410)
         return 0;
     u32 h = CreateWindowExW(0x80, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
+    u32 peer = CreateWindowExW(0, wc[10], L"peer", 0, 0, 0, 0, 0, ~2u, 0, loaded, 0);
+    if (!peer || GetWindowLongW(peer, 0) || SetWindowLongA(peer, 0, 0x90000007) ||
+        GetWindowLongW(peer, 0) != 0x90000007 || GetWindowLongW(h, 0) != 0xabcde123 ||
+        SetWindowLongA(h, 5, 0x44332211) || GetWindowLongW(h, 4) != 0x33221100 ||
+        SetWindowLongW(h, 6, 9) || GetLastError() != 1413 || GetWindowLongA(h, 5) != 0x44332211 ||
+        GetWindowLongW(h, 0x7fffffff) || GetLastError() != 1413 || !DestroyWindow(peer))
+        return 0;
     u32 pending[7];
     if (!h || GetWindowLongW(h, -4) != (u32)window_proc || GetWindowLongA(h, -6) != loaded ||
         GetWindowLongW(h, -8) != ~2u || GetWindowLongA(h, -20) != 0x80 ||
@@ -1014,7 +1025,7 @@ static int window_test(void) {
         GetMessageW(pending, h, 0, 0) != 1 || DispatchMessageW(pending) != 17 ||
         PeekMessageW(pending, h, 0, 0, 1))
         return 0;
-    return h && messages == 3 && SendMessageW(h, 0x400, 3, 7) == 10 &&
+    return h && messages == 7 && SendMessageW(h, 0x400, 3, 7) == 10 &&
            !UnregisterClassW((const uint16_t *)atom, loaded) && GetLastError() == 1412 && DestroyWindow(h) &&
            messages == 15 && !GetWindowLongW(h, -21) && GetLastError() == 1400 &&
            UnregisterClassW(L"WXE32Test", loaded) && !UnregisterClassW(L"WXE32Test", loaded) &&
