@@ -274,6 +274,10 @@ cat > "$work/ucrtbase.def" <<'DEF'
 LIBRARY ucrtbase.dll
 EXPORTS
  _time64
+ _localtime64_s
+ _gmtime64_s
+ strtod
+ rand_s
  _beginthreadex
  _endthreadex
  _errno

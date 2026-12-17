@@ -94,6 +94,34 @@ int WIN(FileTimeToSystemTime, 8) FileTimeToSystemTime(const int64_t *file, Calen
                       ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000};
     return 1;
 }
+#ifdef _M_IX86
+extern int *_errno(void);
+typedef struct {
+    int sec, min, hour, mday, mon, year, wday, yday, isdst;
+} CrtTime;
+
+CRT int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
+    if (!out)
+        return *_errno() = 22;
+    if (!seconds || *seconds < 0 || *seconds > 32535215999LL) {
+        *out = (CrtTime){-1, -1, -1, -1, -1, -1, -1, -1, -1};
+        return *_errno() = 22;
+    }
+    int64_t ticks = (*seconds + 11644473600LL) * 10000000;
+    Calendar t;
+    FileTimeToSystemTime(&ticks, &t);
+    int yday = t.day - 1;
+    for (u32 m = 1; m < t.month; ++m)
+        yday += length(t.year, m);
+    *out = (CrtTime){t.second, t.minute, t.hour, t.day, t.month - 1, t.year - 1900, t.weekday, yday, 0};
+    return 0;
+}
+CRT int _localtime64_s(CrtTime *out, const int64_t *seconds) {
+    // Same UTC zone as GetLocalTime and GetTimeZoneInformation below.
+    return _gmtime64_s(out, seconds);
+}
+#endif
+
 void WIN(GetSystemTime, 4) GetSystemTime(Calendar *out) {
     int64_t ticks = 0;
     GetSystemTimeAsFileTime(&ticks);

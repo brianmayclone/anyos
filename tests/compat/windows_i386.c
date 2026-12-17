@@ -922,6 +922,52 @@ API int CancelWaitableTimer(u32);
 CRT u32 _clearfp(void);
 CRT int64_t _time64(int64_t *);
 CRT int *_errno(void);
+CRT int _localtime64_s(int *, const int64_t *);
+CRT int _gmtime64_s(int *, const int64_t *);
+CRT double strtod(const char *, char **);
+CRT int rand_s(u32 *);
+int _fltused = 0;
+static int crt_convert_test(void) {
+    u32 random[5] = {0, 0, 0, 0, 123};
+    if (rand_s(0) != 22 || *_errno() != 22)
+        return 0;
+    for (int i = 0; i < 4; ++i)
+        if (rand_s(&random[i]))
+            return 0;
+    if (!(random[0] | random[1] | random[2] | random[3]) || random[4] != 123)
+        return 0;
+    int tm[9];
+    int64_t now = 951827696; // Tuesday 2000-02-29 12:34:56 UTC
+    if (_localtime64_s(tm, &now) || tm[0] != 56 || tm[1] != 34 || tm[2] != 12 || tm[3] != 29 ||
+        tm[4] != 1 || tm[5] != 100 || tm[6] != 2 || tm[7] != 59 || tm[8])
+        return 0;
+    now = 32535215999LL;
+    if (_gmtime64_s(tm, &now) || tm[3] != 31 || tm[4] != 11 || tm[5] != 1100 || tm[7] != 364)
+        return 0;
+    ++now;
+    *_errno() = 0;
+    if (_localtime64_s(tm, &now) != 22 || *_errno() != 22)
+        return 0;
+    for (int i = 0; i < 9; ++i)
+        if (tm[i] != -1)
+            return 0;
+    char *end;
+    const char *empty = "  +.";
+    *_errno() = 0;
+    if (strtod(empty, &end) != 0 || end != empty || strtod("\t-12.5E+2!", &end) != -1250 || *end != '!' ||
+        strtod("0x1.8p-1", &end) != 0.75 || *end || strtod("7e-", &end) != 7 || *end != 'e' ||
+        strtod("1.00000000000000011102230246251565404236316680908203125", 0) != 1 || *_errno())
+        return 0;
+    union { double x; uint64_t bits; } value;
+    value.x = strtod("-0", 0);
+    if (value.bits != 0x8000000000000000ULL)
+        return 0;
+    value.x = strtod("1e9999999999", 0);
+    if (value.bits != 0x7ff0000000000000ULL || *_errno() != 34)
+        return 0;
+    value.x = strtod("4.9406564584124654e-324", 0);
+    return value.bits == 1;
+}
 CRT u32 _beginthreadex(const u32 *, u32, u32(__stdcall *)(void *), void *, u32, u32 *);
 CRT void _endthreadex(u32);
 static u32 __stdcall crt_worker(void *arg) {
@@ -1672,6 +1718,8 @@ int mainCRTStartup(void) {
         return 184;
     if (!thread_test() || !crt_thread_test())
         return 77;
+    if (!crt_convert_test())
+        return 190;
     if (!window_test())
         return 78;
     if (!status_test())
