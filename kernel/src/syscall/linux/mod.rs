@@ -479,7 +479,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_PIPE => linux_pipe2(a1, 0),
         LINUX_SYS_PIPE2 => linux_pipe2(a1, a2),
         LINUX_SYS_SELECT => linux_select(a1, a2, a3, a4, a5),
-        LINUX_SYS_PSELECT6 => linux_pselect6(a1, a2, a3, a4, a5, a6),
+        LINUX_SYS_PSELECT6 => linux_pselect6(a1, a2, a3, a4, a5, a6, false),
         LINUX_SYS_MSYNC => linux_msync(a1, a2, a3),
         LINUX_SYS_MINCORE => linux_mincore(a1, a2, a3),
         LINUX_SYS_DUP => linux_dup(a1),

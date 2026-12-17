@@ -15,18 +15,19 @@ def prepare(root, opt, glibc):
     subprocess.run(["ld", "-melf_i386", "-nostdlib", obj, "-o", opt / "elf32"], check=True)
     if not glibc:
         return
-    subprocess.run(["cc", "-static", "-O2", HERE / "linux_i386.c", "-o", opt / "space64"],
-                   check=True)
     lib = opt.parent / "lib"
     multiarch = lib / "i386-linux-gnu"
     multiarch.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(glibc / "ld-linux.so.2", lib / "ld-linux.so.2")
     shutil.copyfile(glibc / "libc.so.6", multiarch / "libc.so.6")
-    subprocess.run(["cc", "-m32", "-fPIE", "-ffreestanding", "-fno-stack-protector",
-                    "-c", HERE / "linux_i386.c", "-o", obj], check=True)
-    subprocess.run(["ld", "-melf_i386", "-pie", "-rpath-link", glibc,
-                    "--dynamic-linker", "/lib/ld-linux.so.2", "-o", opt / "pie32",
-                    obj, glibc / "libc.so.6"], check=True)
+    for source, native, compat in (("linux_i386.c", "space64", "pie32"),
+                                   ("linux_pselect.c", "ps64", "ps32")):
+        subprocess.run(["cc", "-static", "-O2", HERE / source, "-o", opt / native], check=True)
+        subprocess.run(["cc", "-m32", "-fPIE", "-ffreestanding", "-fno-stack-protector",
+                        "-c", HERE / source, "-o", obj], check=True)
+        subprocess.run(["ld", "-melf_i386", "-pie", "-rpath-link", glibc,
+                        "--dynamic-linker", "/lib/ld-linux.so.2", "-o", opt / compat,
+                        obj, glibc / "libc.so.6"], check=True)
 
 
 def main():
@@ -42,6 +43,11 @@ def main():
             check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")
         print("PASS ELF32 launch, execve, clock_nanosleep, fork, clone, TIDs, inherited sockets and wait")
         if args.glibc:
+            for program, marker in (("ps64", b"LXE_PSELECT_AMD64_OK"),
+                                    ("ps32", b"LXE_PSELECT_I386_OK")):
+                check(marker in guest.command("lxe run --user /opt/" + program),
+                      "pselect6 readiness, timeout or mask probe failed")
+            print("PASS pselect6 x86-64, i386 time32/time64, fd_set bounds and signal masks")
             baseline = guest.command("lxe run --user /opt/space64")
             result = guest.command("lxe run --user /opt/pie32")
             check(b"LXE_I386_LIBC_OK" in result, "i386 dynamic linking, fork, pthread or TLS failed")

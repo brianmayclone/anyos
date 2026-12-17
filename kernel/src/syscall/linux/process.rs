@@ -1002,7 +1002,9 @@ pub(super) fn masked_wait(mask: u64, len: u64, wait: impl FnOnce() -> u64) -> u6
     let new = linux_signal_mask(u64::from_le_bytes(bytes[..8].try_into().unwrap()));
     let old = scheduler::current_signal_set_blocked(new);
     let result = wait();
-    if result == linux_err(EINTR) {
+    // Only the x86-64 signal return path consumes a deferred mask. INT 0x80
+    // must restore it here even when a pending signal interrupts the wait.
+    if result == linux_err(EINTR) && !compat32() {
         scheduler::restore_mask_after_linux_wait(old);
     } else {
         scheduler::current_signal_set_blocked(old);
@@ -1909,14 +1911,19 @@ fn futex_wake_masked(uaddr: u64, max_waiters: u32, mask: u32, private: bool) -> 
     tids.len() as u32
 }
 
-fn read_timespec(timeout_ptr: u64, time32: bool) -> Result<[i64; 2], i32> {
-    if timeout_ptr == 0 || !handlers::helpers::is_user_range_accessible(timeout_ptr, if time32 { 8 } else { 16 }) {
+pub(super) fn read_timespec(timeout_ptr: u64, time32: bool) -> Result<[i64; 2], i32> {
+    let len = if time32 { 8 } else { 16 };
+    if timeout_ptr == 0 || (compat32() && timeout_ptr > (1u64 << 32) - len)
+        || !handlers::helpers::is_user_range_accessible(timeout_ptr, len)
+    {
         return Err(EFAULT);
     }
     let [sec, nsec] = if time32 {
         unsafe { (timeout_ptr as *const [i32; 2]).read_unaligned().map(i64::from) }
     } else {
-        unsafe { (timeout_ptr as *const [i64; 2]).read_unaligned() }
+        let [sec, nsec] = unsafe { (timeout_ptr as *const [i64; 2]).read_unaligned() };
+        // i386 time64 uses a 64-bit time_t, a 32-bit long and a padding word.
+        [sec, if compat32() { nsec as i32 as i64 } else { nsec }]
     };
     if sec < 0 || !(0..1_000_000_000).contains(&nsec) {
         return Err(EINVAL);

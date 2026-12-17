@@ -884,26 +884,63 @@ pub(super) fn linux_pselect6(
     exceptfds: u64,
     timeout: u64,
     sigmask_data: u64,
+    time32: bool,
 ) -> u64 {
-    if timeout != 0 && !handlers::helpers::is_user_range_accessible(timeout, 16) {
-        return linux_err(EFAULT);
-    }
-    if sigmask_data != 0 {
-        if !handlers::helpers::is_user_range_accessible(sigmask_data, 16) {
+    // pselect6_time64 changes only the timespec. Pointers, size_t and
+    // fd_set words still have the width of the calling process.
+    let compat = compat32();
+    let (mask, size) = if sigmask_data == 0 {
+        (0, 0)
+    } else {
+        let bytes = if compat { 8 } else { 16 };
+        if (compat && sigmask_data > (1u64 << 32) - bytes)
+            || !handlers::helpers::is_user_range_accessible(sigmask_data, bytes)
+        {
             return linux_err(EFAULT);
         }
-        let sigmask = unsafe { read_u64(sigmask_data, 0) };
-        let sigsetsize = unsafe { read_u64(sigmask_data, 8) };
-        return masked_wait(sigmask, sigsetsize, || {
-            linux_pselect(nfds, readfds, writefds, exceptfds, timeout)
-        });
+        let first = unsafe { read_u64(sigmask_data, 0) };
+        if compat {
+            (first as u32 as u64, first >> 32)
+        } else {
+            (first, unsafe { read_u64(sigmask_data, 8) })
+        }
+    };
+    if compat && mask > (1u64 << 32) - 8 {
+        return linux_err(EFAULT);
     }
+    let duration = if timeout == 0 {
+        None
+    } else {
+        match read_timespec(timeout, time32) {
+            Ok([s, ns]) => Some(s as u128 * 1_000_000_000 + ns as u128),
+            Err(errno) => return linux_err(errno),
+        }
+    };
+    let limit = duration.map(|ns| ms_to_ticks(ns.div_ceil(1_000_000).min(u64::MAX as u128) as u64));
+    let start = crate::arch::hal::timer_current_ticks();
+    let result = masked_wait(mask, size, || {
+        select_wait(nfds, readfds, writefds, exceptfds, Ok(limit))
+    });
 
-    linux_pselect(nfds, readfds, writefds, exceptfds, timeout)
-}
-
-fn linux_pselect(nfds: u64, readfds: u64, writefds: u64, exceptfds: u64, timeout: u64) -> u64 {
-    select_wait(nfds, readfds, writefds, exceptfds, select_timespec_ticks(timeout))
+    // Raw Linux pselect6 writes back the remaining time. glibc's pselect
+    // wrapper supplies a private copy. A read-only timeout is also legal.
+    if let Some(ns) = duration.filter(|_| (result as i64) >= 0 || result == linux_err(EINTR)) {
+        let elapsed = crate::arch::hal::timer_current_ticks().wrapping_sub(start);
+        let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
+        let left = if result == 0 { 0 } else {
+            ns.saturating_sub(elapsed as u128 * 1_000_000_000 / hz)
+        };
+        let sec = (left / 1_000_000_000) as u64;
+        let nsec = (left % 1_000_000_000) as u64;
+        if time32 {
+            let pair = sec | nsec << 32;
+            let _ = handlers::helpers::copy_to_user_bytes(timeout, &pair.to_le_bytes(), 8);
+        } else {
+            let pair = sec as u128 | (nsec as u128) << 64;
+            let _ = handlers::helpers::copy_to_user_bytes(timeout, &pair.to_le_bytes(), 16);
+        }
+    }
+    result
 }
 
 fn select_wait(
@@ -920,17 +957,21 @@ fn select_wait(
         Ok(limit) => limit,
         Err(errno) => return linux_err(errno),
     };
-    let bytes = (nfds.div_ceil(64) * 8) as usize;
+    let word = if compat32() { 4 } else { 8 };
+    let bytes = (nfds.div_ceil(word * 8) * word) as usize;
     let sets = [readfds, writefds, exceptfds];
     let mut input = [[0u8; 128]; 3];
     for (i, &ptr) in sets.iter().enumerate() {
         if ptr == 0 || bytes == 0 {
             continue;
         }
-        let Some(data) = handlers::helpers::copy_user_bytes(ptr, bytes, 128) else {
+        if (word == 4 && ptr > (1u64 << 32) - bytes as u64)
+            || !handlers::helpers::is_user_range_accessible(ptr, bytes as u64)
+        {
             return linux_err(EFAULT);
-        };
-        input[i][..bytes].copy_from_slice(&data);
+        }
+        // nfds <= 1024 bounds every copy to the 128-byte local fd_set.
+        unsafe { core::ptr::copy_nonoverlapping(ptr as *const u8, input[i].as_mut_ptr(), bytes) };
     }
 
     // Do not touch the user's sets on EINTR. CMake's SIGCHLD handler writes
@@ -953,7 +994,7 @@ fn select_wait(
             if requested == 0 {
                 continue;
             }
-            let revents = linux_fd_poll_revents_for_fd(fd as u32, requested, false);
+            let revents = linux_fd_poll_revents_for_fd(fd as u32, requested);
             if revents & 0x20 != 0 {
                 return linux_err(EBADF);
             }
@@ -976,7 +1017,7 @@ fn select_wait(
             }
             return ready;
         }
-        if crate::task::scheduler::current_has_pending_signal() {
+        if crate::task::scheduler::current_signal_interrupts_io() {
             return linux_err(EINTR);
         }
         crate::net::wait_for_poll_progress();
@@ -1031,7 +1072,7 @@ fn linux_poll_once(fds_ptr: u64, nfds: u64) -> u64 {
         let events = unsafe { *((base + 4) as *const i16) };
         let mut revents = 0i16;
         if fd >= 0 {
-            revents = linux_fd_poll_revents_for_fd(fd as u32, events, true);
+            revents = linux_fd_poll_revents_for_fd(fd as u32, events);
             if revents != 0 {
                 ready += 1;
             }
@@ -1043,18 +1084,14 @@ fn linux_poll_once(fds_ptr: u64, nfds: u64) -> u64 {
     ready
 }
 
-fn linux_fd_poll_revents_for_fd(fd: u32, events: i16, report_nval: bool) -> i16 {
+fn linux_fd_poll_revents_for_fd(fd: u32, events: i16) -> i16 {
     const POLLNVAL: i16 = 0x0020;
 
     if let Some(entry) = crate::task::scheduler::current_fd_get(fd) {
         return linux_fd_poll_revents(entry.kind, events);
     }
 
-    if report_nval {
-        POLLNVAL
-    } else {
-        0
-    }
+    POLLNVAL
 }
 
 pub(super) fn linux_fd_poll_revents(kind: crate::fs::fd_table::FdKind, events: i16) -> i16 {
