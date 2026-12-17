@@ -127,3 +127,4 @@ EXPORTS
     gl_shadow_get_unit
     gl_shadow_get_texture
     gl_shadow_get_map_size
+    gl_init_software

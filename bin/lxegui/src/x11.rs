@@ -16,6 +16,8 @@ mod dock_icon;
 mod drawable;
 mod glx;
 mod indirect;
+#[path = "x11/indirect/software.rs"]
+mod software;
 mod present;
 mod protocol;
 use core::cell::{Cell, RefCell};
@@ -1237,7 +1239,7 @@ impl Display {
                     ctx.request(seq, b, &self.glx, &mut self.tree, &mut self.dirty)
                 } else {
                     let out = self.glx.handle(seq, self.base, b, &mut self.tree, || {
-                        self.renderer = indirect::Renderer::open();
+                        self.renderer = indirect::Renderer::open(software::open);
                         self.renderer.is_some()
                     });
                     if self.glx.indirect.is_none() {

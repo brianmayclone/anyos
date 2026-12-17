@@ -5,7 +5,7 @@
 extern crate alloc;
 extern crate self as anyos_std;
 extern crate self as libgpu;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 pub use std::println;
 
 #[path = "../../bin/lxegui/src/x11/drawable.rs"]
@@ -22,6 +22,8 @@ const VISUAL: u32 = 3;
 thread_local! {
     static UPLOADS:RefCell<Vec<[f32;16]>>=const{RefCell::new(Vec::new())};
     static ELEMENTS:RefCell<Vec<u16>>=const{RefCell::new(Vec::new())};
+    static DEVICE_READY: Cell<bool> = const { Cell::new(true) };
+    static DEINITIALIZED: Cell<bool> = const { Cell::new(false) };
 }
 
 struct DrvAttrib {
@@ -62,7 +64,7 @@ impl Adapter {
     fn graphics(&self) -> Option<GpuDrv> {
         Some(GpuDrv {
             drv_init: |_, _| 1,
-            drv_deinit: || {},
+            drv_deinit: || DEINITIALIZED.set(true),
             drv_create_shader: |_, _, _, _| 1,
             drv_link_program: |_, _, _| 1,
             drv_use_program: |_| {},
@@ -79,7 +81,12 @@ impl Adapter {
             drv_readback: Some(|dst, len| {
                 assert_eq!(len, 64);
                 // Emulate the 4x4 color probe at context creation.
-                unsafe { std::slice::from_raw_parts_mut(dst.cast::<u32>(), 16) }.fill(0xffff0000);
+                let color = if DEVICE_READY.get() {
+                    0xffff0000
+                } else {
+                    0xff0000ff
+                };
+                unsafe { std::slice::from_raw_parts_mut(dst.cast::<u32>(), 16) }.fill(color);
                 0
             }),
             drv_set_viewport: |_, _, _, _| {},
@@ -93,6 +100,57 @@ impl Adapter {
             drv_finish: || {},
         })
     }
+}
+
+// The secondary backend must pass the same readback proof as the first.
+struct Alternate(bool);
+impl indirect::Device for Alternate {
+    fn resize(&self, _: u32, _: u32) -> bool {
+        unreachable!()
+    }
+    fn viewport(&self, _: u32, _: u32, _: u32, _: u32) {
+        unreachable!()
+    }
+    fn depth(&self, _: bool) {
+        unreachable!()
+    }
+    fn sync(&self, _: bool) {
+        unreachable!()
+    }
+    fn draw(
+        &self,
+        _: u32,
+        _: Option<[f32; 16]>,
+        _: &[[f32; 8]],
+        _: Option<&[u16]>,
+    ) -> Result<(), u32> {
+        unreachable!()
+    }
+    fn clear(&self, mask: u32, color: [f32; 4]) {
+        assert_eq!((mask, color), (0x4000, [1., 0., 0., 1.]));
+    }
+    fn readback(&self, pixels: &mut [u32]) -> bool {
+        pixels.fill(0xffff0000);
+        if !self.0 {
+            pixels[15] = 0;
+        }
+        true
+    }
+}
+
+#[test]
+fn failed_device_released_before_probing_the_fallback() {
+    DEVICE_READY.set(false);
+    for ready in [false, true] {
+        DEINITIALIZED.set(false);
+        let renderer = indirect::Renderer::open(|| {
+            assert!(DEINITIALIZED.get());
+            Some((Box::new(Alternate(ready)), "secondary".into()))
+        });
+        assert_eq!(renderer.is_some(), ready);
+    }
+    assert!(indirect::Renderer::open(|| None).is_none());
+    DEVICE_READY.set(true);
 }
 
 struct Connection {
@@ -115,7 +173,7 @@ impl Connection {
         let mut glx = glx::Glx::default();
         glx.indirect = Some(0x200002);
         let mut c = Self {
-            renderer: indirect::Renderer::open().unwrap(),
+            renderer: indirect::Renderer::open(|| panic!("device passed the probe")).unwrap(),
             glx,
             tree,
         };

@@ -178,6 +178,11 @@ pub struct GlContext {
 impl GlContext {
     /// Create a new context with default OpenGL ES 2.0 state.
     pub fn new(width: u32, height: u32) -> Self {
+        Self::with_framebuffer(SwFramebuffer::new(width, height))
+    }
+
+    pub(crate) fn with_framebuffer(default_fb: SwFramebuffer) -> Self {
+        let (width, height) = (default_fb.width, default_fb.height);
         Self {
             viewport_x: 0,
             viewport_y: 0,
@@ -230,7 +235,7 @@ impl GlContext {
             textures: TextureStore::new(),
             shaders: ShaderStore::new(),
 
-            default_fb: SwFramebuffer::new(width, height),
+            default_fb,
             fbo_color_tex: Vec::new(),
             fbos: Vec::new(),
             next_fbo_id: 1,

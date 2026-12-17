@@ -104,6 +104,8 @@ struct LibGl {
     _handle: DlHandle,
     // anyOS extensions
     init: extern "C" fn(u32, u32),
+    init_software: Option<extern "C" fn(u32, u32) -> u32>,
+    deinit: extern "C" fn(),
     resize: extern "C" fn(u32, u32),
     swap_buffers: extern "C" fn() -> *const u32,
     get_backbuffer: extern "C" fn() -> *const u32,
@@ -272,6 +274,8 @@ pub fn init() -> bool {
     unsafe {
         let lib = LibGl {
             init: resolve(&handle, "gl_init"),
+            init_software: dl_sym(&handle, "gl_init_software").map(|p| core::mem::transmute(p)),
+            deinit: resolve(&handle, "gl_deinit"),
             resize: resolve(&handle, "gl_resize"),
             swap_buffers: resolve(&handle, "gl_swap_buffers"),
             get_backbuffer: resolve(&handle, "gl_get_backbuffer"),
@@ -411,6 +415,19 @@ pub fn init() -> bool {
 /// Initialize the GL context with framebuffer dimensions.
 pub fn gl_init(width: u32, height: u32) {
     (lib().init)(width, height);
+}
+
+/// Open the software rasterizer only if the process has no active context.
+pub fn gl_init_software(width: u32, height: u32) -> bool {
+    if unsafe { LIB.is_none() } && !init() {
+        return false;
+    }
+    lib().init_software.is_some_and(|open| open(width, height) != 0)
+}
+
+/// Release the current context and its resources, retaining the library.
+pub fn gl_deinit() {
+    (lib().deinit)();
 }
 
 /// Resize the GL framebuffer (preserves shaders, buffers, textures).

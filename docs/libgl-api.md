@@ -3,7 +3,7 @@
 The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics engine with a built-in GLSL ES 1.00 shader compiler, software rasterizer, and hardware-accelerated GPU backends via loadable `.drv` drivers. When a compatible GPU is detected (VMware SVGA II or VirtIO GPU with virgl), libgl loads the appropriate userspace driver for hardware-accelerated 3D. Otherwise, it falls back to the built-in software rasterizer, producing an ARGB framebuffer that can be displayed on any anyOS surface (e.g. anyui Canvas).
 
 **Format:** ELF64 shared object (.so), loaded via `dl_open("/Libraries/libgl.so")`
-**Exports:** 120
+**Exports:** 128
 **Client crate:** `libgl_client` (uses `dynlink::dl_open` / `dl_sym`)
 **API level:** OpenGL ES 2.0 (Phase 1 subset)
 **Shader execution:** JIT-compiled x86_64 SSE (primary) with IR interpreter fallback
@@ -183,7 +183,7 @@ fn main() {
 
 ```
 libs/libgl/src/
-  lib.rs                 C ABI exports (120), allocator, global context
+  lib.rs                 C ABI exports, allocator, global context
   types.rs               GL type aliases and constants
   state.rs               GlContext state machine
   buffer.rs              VBO/EBO storage
@@ -388,17 +388,25 @@ All implemented without libm (no_std compatible):
 
 ## Client API (libgl_client)
 
-The `libgl_client` crate provides ergonomic Rust wrappers around the 120 C ABI exports. All functions are free-standing (no receiver) and operate on the global GL context.
+The `libgl_client` crate provides Rust wrappers around the C ABI. Functions operate on a single process-local GL context.
 
 ### Initialization
 
 ```rust
-/// Load libgl.so and resolve all 120 function pointers.
+/// Load libgl.so and resolve the client function pointers.
 /// Returns false if loading fails.
 pub fn init() -> bool;
 
 /// Initialize the GL context with framebuffer dimensions.
 pub fn gl_init(width: u32, height: u32);
+
+/// Load libgl if needed and open the CPU rasterizer without probing hardware.
+/// Returns false when a context already exists, allocation fails, the CPU
+/// lacks required SIMD features or an older library lacks this entry point.
+pub fn gl_init_software(width: u32, height: u32) -> bool;
+
+/// Release the current context and any workers. The library stays loaded.
+pub fn gl_deinit();
 
 /// Resize the GL framebuffer (preserves shaders, buffers, textures).
 pub fn gl_resize(width: u32, height: u32);
@@ -656,13 +664,14 @@ pub fn physics_body_count() -> u32;
 
 ## C ABI Exports
 
-All 120 exported functions use `extern "C"` with `#[no_mangle]`. Strings are null-terminated C strings. Object handles (shaders, programs, buffers, textures) are 1-based unsigned integers; 0 indicates "none" or failure.
+The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_mangle]`. Strings are null-terminated C strings. Object handles (shaders, programs, buffers, textures) are 1-based unsigned integers. Zero indicates an absent object or failure.
 
-### anyOS Extensions (5)
+### anyOS Extensions (6)
 
 | Export | Signature | Description |
 |--------|-----------|-------------|
 | `gl_init` | `(u32 width, u32 height)` | Initialize GL context with framebuffer dimensions; loads HW driver if available |
+| `gl_init_software` | `(u32 width, u32 height) -> u32` | Open the CPU renderer only if no context is active. Returns 1 on success, 0 on failure |
 | `gl_deinit` | `()` | Shut down libgl, unload hardware driver, free resources |
 | `gl_resize` | `(u32 width, u32 height)` | Resize GL framebuffer without destroying shaders, buffers, or textures |
 | `gl_swap_buffers` | `() -> *const u32` | Return pointer to ARGB color buffer (runs FXAA if enabled, HW readback if active) |

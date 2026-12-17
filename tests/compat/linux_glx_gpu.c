@@ -140,12 +140,15 @@ static void check_es_profile(Display *dpy, Window window, GLXContext old) {
     puts("GLXGPU ES profile PASS");
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
+    int cpu = argc == 2 && !strcmp(argv[1], "--cpu");
+    require(argc == 1 || cpu, "expected --cpu or no arguments");
     const char *indirect = getenv("LIBGL_ALWAYS_INDIRECT");
     const char *driver = getenv("GALLIUM_DRIVER");
     int direct = driver && !strcmp(driver, "virpipe");
-    require(direct || (indirect && !strcmp(indirect, "1")), "launch via lxe gui --indirect or --virgl");
+    require((direct && !cpu) || (indirect && !strcmp(indirect, "1")),
+            "launch via lxe gui --indirect or --virgl");
     Display *dpy = XOpenDisplay(NULL);
     require(dpy != NULL, "XOpenDisplay");
     XSetErrorHandler(xerror);
@@ -179,7 +182,8 @@ int main(void) {
         printf("GLXGPU GL version=%s\n", glGetString(GL_VERSION));
         require(strstr(renderer, "virgl") && !strstr(renderer, "llvmpipe"), "Mesa VirGL renderer");
     } else {
-        require(!strcmp(vendor, "anyOS") && strstr(renderer, "anyOS virgl"), "renderer");
+        const char *expected = cpu ? "anyOS libgl software indirect GLX" : "anyOS virgl indirect GLX";
+        require(!strcmp(vendor, "anyOS") && !strcmp(renderer, expected), "renderer");
     }
     for (int i = 0; i < 2; ++i) {
         frame(dpy, window, i);
@@ -209,6 +213,19 @@ int main(void) {
     if (direct) check_es_profile(dpy, window, context);
     require(glXMakeCurrent(dpy, None, NULL), "release context");
     glXDestroyContext(dpy, context);
+    if (cpu) {
+        // Releasing and recreating a context on the same display must also
+        // release the process-local rasterizer and restore its default MVP.
+        context = glXCreateContext(dpy, visual, NULL, False);
+        require(context != NULL && glXMakeCurrent(dpy, window, context), "recreate context");
+        glViewport(112, 0, 224, 128);
+        draw(1);
+        pixel(224, 48, 85, 85, 85);
+        pixel(224, 192, 153, 54, 24);
+        require(glXMakeCurrent(dpy, None, NULL), "release recreated context");
+        glXDestroyContext(dpy, context);
+        puts("GLXGPU software context recreation PASS");
+    }
     XDestroyWindow(dpy, window);
     if (wa.colormap) XFreeColormap(dpy, wa.colormap);
     XFree(visual);

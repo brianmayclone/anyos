@@ -8,7 +8,7 @@ It does not tell you which processor rendered the scene.
 | Launch | GL command execution | How the window reaches anyOS |
 |---|---|---|
 | `lxe gui /path/to/client` | Automatic Mesa selection in the Linux process | X11 PutImage and the native compositor |
-| `lxe gui --indirect /path/to/client` | LXE translates a subset of legacy GLX Render commands into the anyOS graphics driver | Driver readback to the X11 window and the native compositor |
+| `lxe gui --indirect /path/to/client` | LXE sends a legacy GLX subset to an isolated anyOS graphics driver or the native libgl software rasterizer | Buffer readback to the X11 window and the native compositor |
 | `lxe gui --virgl /path/to/client` | Mesa virpipe in the Linux process sends Gallium commands to a native VirGL context | DMA readback, X11 PutImage and the native compositor |
 
 The default checks for a native isolated VirGL context, a usable capset,
@@ -24,6 +24,33 @@ Use absolute **Linux** paths for programs outside the usual binary directories. 
 `LIBGL_ALWAYS_INDIRECT=1` for the launched application only. A program
 that ignores this Mesa setting can still choose a different backend.
 The command does not change installed drivers or system-wide settings.
+
+### Indirect rendering without a hardware context
+
+When a client asks for indirect GLX, LXE first tries the isolated graphics
+driver. If initialization or the 4 × 4 pixel test fails, LXE releases that
+device before opening [libgl](../../libs/libgl/src/lib.rs) in CPU mode.
+The software path compiles its own fixed shaders, draws to a private color
+and depth buffer and passes the same pixel test before accepting the
+context. It reports `anyOS libgl software indirect GLX` as its renderer.
+This path needs the Linux client GLX libraries and works independently
+of a Linux DRI module. It provides the same limited command set as the
+hardware path. Applications requiring newer OpenGL still need direct Mesa.
+
+To check the fallback on a standard VGA guest, install Pillow on the
+build host and use a disk staged with the current `linux_glx_gpu.c`.
+
+```sh
+python3 tests/compat/linux_glx.py --cpu-fallback --output build/lxe-glx-cpu
+```
+
+Both i386 and x86-64 Mesa clients passed in fresh 768 MiB VGA guests
+using the local client libraries. The test checked the renderer name,
+two desktop captures, transformed geometry, the front buffer after
+120 swaps and an offset viewport after destroying and recreating the
+context. A separate i386 application with no Linux DRI module also
+reached the CPU path automatically and verified matching front and
+back pixels. These results cover the GLX probes only.
 
 ### Direct Mesa rendering
 
@@ -118,9 +145,10 @@ cat "$d/transform.log"
   drawable IDs per connection, and supports offscreen pbuffers.
   The X11 root publishes the desktop geometry separately from
   [the usable work area](https://specifications.freedesktop.org/wm/latest/ar01s03.html).
-* [Indirect rendering](../../bin/lxegui/src/x11/indirect.rs) requires an
-  isolated graphics context, shader creation and a successful color probe.
-  The implementation supports one current indirect context, colored
+* [Indirect rendering](../../bin/lxegui/src/x11/indirect.rs) requires
+  shader creation and a successful color probe. The software renderer
+  permits one active context per launcher process. The implementation
+  supports one current indirect context per X11 connection, colored
   triangles, strips, fans and quads, clear, viewport, a subset of
   depth state, RGBA8 reads and swaps. Each complete quad becomes two
   indexed triangles. The GL version string identifies an experimental

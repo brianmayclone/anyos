@@ -2,6 +2,7 @@
 """Check Linux GLX discovery, context, readback and swap on the anyOS desktop."""
 import re
 import subprocess
+import sys
 import time
 
 from linux_gui import BLUE, HERE, RED, boot, check, parser, stage
@@ -63,12 +64,21 @@ def main():
     cli.description = __doc__
     modes = cli.add_mutually_exclusive_group()
     modes.add_argument("--indirect", action="store_true", help="request an indirect GLX context")
+    modes.add_argument("--cpu-fallback", action="store_true",
+                       help="verify indirect GLX with the native anyOS software renderer on VGA")
     modes.add_argument("--pbuffer", action="store_true", help="also check a 64 x 48 pbuffer")
     args = cli.parse_args()
+    if args.cpu_fallback and args.host_gpu:
+        cli.error("--cpu-fallback requires standard VGA")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     disk = args.image or setup(args)
     with boot(args, disk) as guest:
+        if args.cpu_fallback:
+            sys.path.insert(0, str(HERE.parent))
+            from graphics.shared_gpu import glx
+            glx(guest, None, cpu=True)
+            return
         verify(guest, " --indirect" if args.indirect else " --pbuffer" if args.pbuffer else "")
 
 

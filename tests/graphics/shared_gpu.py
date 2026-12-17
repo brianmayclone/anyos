@@ -196,12 +196,26 @@ def glx_window(image, background):
     return x, y
 
 
-def glx(guest, ram, direct=False):
+def glx(guest, ram, direct=False, *, cpu=False):
     """Run the Mesa client staged at /opt/glxgpu in the LXE rootfs."""
-    framebuffer = scanout(guest, ram)
+    if cpu:
+        from PIL import Image
+        check(not direct and ram is None, "CPU fallback requires standard VGA")
+
+        def framebuffer():
+            path = guest.log.with_name("glx-scanout.ppm")
+            try:
+                guest.send(f'screendump "{path}"')
+                with Image.open(path) as image:
+                    return image.convert("RGB")
+            finally:
+                path.unlink(missing_ok=True)
+    else:
+        framebuffer = scanout(guest, ram)
     start = guest.offset
-    prefix = "virpipe" if direct else "glx"
-    guest.enter("lxe gui --virgl /opt/glxgpu" if direct else "lxe gui --indirect /opt/glxgpu")
+    prefix = "virpipe" if direct else "glx-cpu" if cpu else "glx"
+    command = "lxe gui --virgl /opt/glxgpu" if direct else "lxe gui --indirect /opt/glxgpu"
+    guest.enter(command + (" --cpu" if cpu else ""))
     done = guest.done.replace(b"code=0 ", rb"code=\d+ ")
     failure = rb"GLXGPU_ERROR|EXCEPTION:|Thread Crash Report|KERNEL PANIC|" + done
     for i, background in enumerate(((18, 46, 87), (153, 54, 24))):
@@ -223,7 +237,7 @@ def glx(guest, ram, direct=False):
             image.save(guest.log.parent / f"{prefix}-{i}-failed.png")
             raise TimeoutError(f"GLX frame {i} missing from the desktop, see {guest.log}")
         guest.key("spc")
-    status = guest.wait(done, 30)
+    status = guest.wait(done, 60 if cpu else 30)
     log = guest.log.read_bytes()[start:guest.offset]
     launch = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)
     check(status.endswith(b"code=0 ") and launch and
@@ -232,12 +246,17 @@ def glx(guest, ram, direct=False):
           f"GLX client or launcher failed, see {guest.log}")
     pattern = (rb"GLXGPU direct vendor=[^\r\n]+ renderer=virgl[^\r\n]*" if direct else
                rb"GLXGPU indirect vendor=anyOS renderer=[^\r\n]*anyOS virgl[^\r\n]*")
+    if cpu:
+        pattern = rb"GLXGPU indirect vendor=anyOS renderer=anyOS libgl software indirect GLX"
     renderer = re.search(pattern, log)
-    check(renderer, "wrong or missing VirGL renderer")
+    check(renderer, "wrong or missing GLX renderer")
     check(b"GLXGPU transformed triangle and quad PASS" in log,
           "missing GLX transform check, restage /opt/glxgpu from tests/compat/linux_glx_gpu.c")
     if direct:
         check(b"GLXGPU ES profile PASS" in log, "GLX ES profile readback missing")
+    if cpu:
+        check(b"GLXGPU software context recreation PASS" in log,
+              "software context recreation or viewport check missing")
     timing = re.search(rb"GLXGPU swaps=120 elapsed_ms=\d+", log)
     check(timing, "incomplete GLX swap sequence")
     print(renderer[0].decode(errors="replace"))

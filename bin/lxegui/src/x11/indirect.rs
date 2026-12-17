@@ -7,7 +7,6 @@ use super::{
     protocol::{error, id, put16, put32, reply, word},
 };
 use alloc::vec::Vec;
-use libgpu::{Adapter, DrvAttrib, GpuDrv};
 
 #[path = "indirect/transform.rs"]
 mod transform;
@@ -15,25 +14,10 @@ use transform::{state_reply, Matrices};
 
 // OpenGL stores the four columns of P * MV consecutively. Keep the W
 // coordinate for clipping and perspective-correct color interpolation.
-const VS: &[u8] = b"VERT
-DCL IN[0..1]
-DCL OUT[0], POSITION
-DCL OUT[1], GENERIC[0]
-DCL CONST[0][0..3]
-DCL TEMP[0]
-MUL TEMP[0], CONST[0][0], IN[0].xxxx
-MAD TEMP[0], CONST[0][1], IN[0].yyyy, TEMP[0]
-MAD TEMP[0], CONST[0][2], IN[0].zzzz, TEMP[0]
-MAD OUT[0], CONST[0][3], IN[0].wwww, TEMP[0]
-MOV OUT[1], IN[1]
-END
-";
-const FS: &[u8] = b"FRAG
-DCL IN[0], GENERIC[0], PERSPECTIVE
-DCL OUT[0], COLOR
-MOV OUT[0], IN[0]
-END
-";
+#[path = "indirect/backend.rs"]
+mod backend;
+pub(super) use backend::{Device, Driver};
+
 const TAG: u32 = 1;
 const BACK: u32 = 0x405;
 const FRONT: u32 = 0x404;
@@ -51,7 +35,7 @@ pub(super) fn handles(op: u8) -> bool {
 }
 
 pub(super) struct Renderer {
-    device: GpuDrv,
+    device: alloc::boxed::Box<dyn Device>,
     name: alloc::string::String,
     drawable: u32,
     w: u32,
@@ -69,25 +53,15 @@ pub(super) struct Renderer {
     valid: bool,
 }
 
-impl Drop for Renderer {
-    fn drop(&mut self) {
-        (self.device.drv_deinit)();
-    }
-}
-
 impl Renderer {
-    pub fn open() -> Option<Self> {
-        let adapter = Adapter::detect();
-        if !adapter.isolated {
-            return None;
-        }
-        let gpu = adapter.graphics()?;
-        if (gpu.drv_init)(4, 4) == 0 {
-            return None;
-        }
+    pub fn open(fallback: impl FnOnce() -> Option<Driver>) -> Option<Self> {
+        // Only publish contexts from devices that can actually return pixels.
+        let (device, name) = backend::hardware()
+            .filter(backend::probe)
+            .or_else(|| fallback().filter(backend::probe))?;
         let r = Self {
-            device: gpu,
-            name: alloc::format!("anyOS {} indirect GLX", adapter.name()),
+            device,
+            name,
             drawable: 0,
             w: 4,
             h: 4,
@@ -103,26 +77,6 @@ impl Renderer {
             pixels: Vec::new(),
             valid: false,
         };
-        let g = &r.device;
-        let vs = (g.drv_create_shader)(0, 0, VS.as_ptr(), VS.len() as u32);
-        let fs = (g.drv_create_shader)(1, 0, FS.as_ptr(), FS.len() as u32);
-        if vs == 0 || fs == 0 {
-            return None;
-        }
-        let program = (g.drv_link_program)(vs, fs, 0);
-        if program == 0 {
-            return None;
-        }
-        (g.drv_use_program)(program);
-        (g.drv_set_depth_test)(0, 0x201);
-        (g.drv_set_blend)(0, 1, 0);
-        (g.drv_clear)(0x4000, 1., 0., 0., 1., 1.);
-        let mut probe = [0u32; 16];
-        if g.drv_readback?(probe.as_mut_ptr().cast(), 64) != 0
-            || probe.iter().any(|&v| v != 0xffff0000)
-        {
-            return None;
-        }
         anyos_std::println!("lxe GLX: {} ready", r.name);
         Some(r)
     }
@@ -132,7 +86,7 @@ impl Renderer {
             return false;
         }
         if (w, h) != (self.w, self.h) {
-            if !self.device.drv_resize.is_some_and(|f| f(w, h) != 0) {
+            if !self.device.resize(w, h) {
                 return false;
             }
             self.w = w;
@@ -145,10 +99,7 @@ impl Renderer {
     fn readback(&mut self) -> bool {
         if !self.valid {
             self.pixels.resize((self.w * self.h) as usize, 0);
-            self.valid = self
-                .device
-                .drv_readback
-                .is_some_and(|f| f(self.pixels.as_mut_ptr().cast(), self.w * self.h * 4) == 0);
+            self.valid = self.device.readback(&mut self.pixels);
         }
         self.valid
     }
@@ -157,40 +108,9 @@ impl Renderer {
         if count < if mode == GL_QUADS { 4 } else { 3 } {
             return Ok(());
         }
-        if let Some(matrix) = self.matrices.uniform()? {
-            (self.device.drv_set_uniform_mat4)(0, matrix.as_ptr());
-        }
-        let attrs = [0, 1].map(|i| DrvAttrib {
-            location: i,
-            components: 4,
-            attr_type: 0x1406,
-            offset: i * 16,
-            normalized: 0,
-        });
-        if mode == GL_QUADS {
-            // Complete quads only. Reuse the index prefix across batches.
-            let indices = quad_indices(&mut self.quad_indices, count);
-            (self.device.drv_draw_elements)(
-                GL_TRIANGLES,
-                indices.len() as u32,
-                0x1403, // GL_UNSIGNED_SHORT
-                indices.as_ptr().cast(),
-                self.vertices.as_ptr().cast(),
-                32,
-                attrs.as_ptr(),
-                2,
-            );
-        } else {
-            (self.device.drv_draw_arrays)(
-                mode,
-                0,
-                self.vertices.len() as u32,
-                self.vertices.as_ptr().cast(),
-                32,
-                attrs.as_ptr(),
-                2,
-            );
-        }
+        let matrix = self.matrices.uniform()?;
+        let indices = (mode == GL_QUADS).then(|| quad_indices(&mut self.quad_indices, count));
+        self.device.draw(mode, matrix, &self.vertices, indices)?;
         self.valid = false;
         Ok(())
     }
@@ -274,13 +194,10 @@ impl Renderer {
                 if mask & !0x4500 != 0 {
                     return Err(GL_INVALID_VALUE);
                 }
-                let [r, g, blue, a] = self.clear;
-                (self.device.drv_clear)(mask, r, g, blue, a, 1.);
+                self.device.clear(mask, self.clear);
                 self.valid = false;
             }
-            (138 | 139, 4) if id(b, 0) == 0xb71 => {
-                (self.device.drv_set_depth_test)(u32::from(op == 139), 0x201)
-            }
+            (138 | 139, 4) if id(b, 0) == 0xb71 => self.device.depth(op == 139),
             (171, 4) if matches!(id(b, 0), BACK | FRONT) => self.read_buffer = id(b, 0),
             (191, 16) => {
                 let (x, y, w, h) = (id(b, 0), id(b, 4), id(b, 8), id(b, 12));
@@ -288,7 +205,7 @@ impl Renderer {
                     return Err(GL_INVALID_VALUE);
                 }
                 self.viewport = [x, y, w, h];
-                (self.device.drv_set_viewport)(x, self.h - y - h, w, h);
+                self.device.viewport(x, self.h - y - h, w, h);
             }
             (175..=190, _) => self.matrices.command(op, b)?,
             (126, 4) if id(b, 0) == BACK => {}
@@ -373,7 +290,7 @@ impl Renderer {
             self.drawable = target;
             self.valid = false;
             self.viewport = [0, 0, self.w, self.h];
-            (self.device.drv_set_viewport)(0, 0, self.w, self.h);
+            self.device.viewport(0, 0, self.w, self.h);
             put32(&mut out, 8, TAG);
             return Some(out);
         }
@@ -407,9 +324,7 @@ impl Renderer {
                 if self.valid {
                     core::mem::swap(&mut self.pixels, &mut s.pixels);
                     self.valid = false;
-                } else if !self.device.drv_readback.is_some_and(|read| {
-                    read(s.pixels.as_mut_ptr().cast(), (s.pixels.len() * 4) as u32) == 0
-                }) {
+                } else if !self.device.readback(&mut s.pixels) {
                     return fail(11, xid);
                 }
                 // The X visual is opaque even for an RGBA back buffer.
@@ -420,11 +335,11 @@ impl Renderer {
                 None
             }
             (8 | 9 | 142, 8) => {
-                (self.device.drv_flush)();
+                self.device.sync(false);
                 None
             }
             (108, 8) => {
-                (self.device.drv_finish)();
+                self.device.sync(true);
                 Some(reply(seq, 0))
             }
             (111, 36) => self

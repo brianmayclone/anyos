@@ -111,9 +111,9 @@ fn flush_pending_sw_draws() {
 /// Check that the CPU supports the SIMD instruction sets we compiled for.
 ///
 /// Verifies SSE3, SSSE3, SSE4.1, SSE4.2 via CPUID leaf 1 ECX bits.
-/// Prints a diagnostic to serial and terminates if any are missing.
+/// Prints a diagnostic to serial if any are missing.
 /// Only relevant on x86_64 — ARM64 has mandatory NEON.
-fn check_cpu_features() {
+fn check_cpu_features() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         use core::arch::x86_64::__cpuid;
@@ -127,15 +127,16 @@ fn check_cpu_features() {
         let sse42  = ecx & (1 << 20) != 0;
 
         if !sse3 || !ssse3 || !sse41 || !sse42 {
-            serial_println!("[libgl] FATAL: CPU missing required SIMD features:");
+            serial_println!("[libgl] CPU missing required SIMD features:");
             if !sse3  { serial_println!("[libgl]   - SSE3 not supported"); }
             if !ssse3 { serial_println!("[libgl]   - SSSE3 not supported"); }
             if !sse41 { serial_println!("[libgl]   - SSE4.1 not supported"); }
             if !sse42 { serial_println!("[libgl]   - SSE4.2 not supported"); }
             serial_println!("[libgl] Hint: use QEMU flag -cpu qemu64,+sse3,+ssse3,+sse4.1,+sse4.2");
-            syscall::exit(1);
+            return false;
         }
     }
+    true
 }
 
 /// Initialize the GL context with the given framebuffer dimensions.
@@ -144,7 +145,7 @@ fn check_cpu_features() {
 /// Falls back to the software rasterizer if no driver is available.
 #[no_mangle]
 pub extern "C" fn gl_init(width: u32, height: u32) {
-    check_cpu_features();
+    if !check_cpu_features() { syscall::exit(1); }
     if unsafe { CTX.is_some() } { gl_deinit(); }
     unsafe { PRESENTABLE = width > 0 && height > 0; }
 
@@ -157,6 +158,22 @@ pub extern "C" fn gl_init(width: u32, height: u32) {
     unsafe { USE_HW_BACKEND = hw_loaded; }
 
     serial_println!("[libgl] gl_init done ({}x{}, hw={})", width, height, hw_loaded);
+}
+
+/// Open the process-local rasterizer without loading a graphics driver.
+/// Refuse to replace another user's active context. A failed initialization
+/// leaves no partially allocated framebuffer behind.
+#[no_mangle]
+pub extern "C" fn gl_init_software(width: u32, height: u32) -> u32 {
+    if unsafe { CTX.is_some() } || !check_cpu_features() { return 0; }
+    let mut fb = framebuffer::SwFramebuffer::new(0, 0);
+    if !fb.resize(width, height) { return 0; }
+    unsafe {
+        CTX = Some(GlContext::with_framebuffer(fb));
+        PRESENTABLE = true;
+        USE_HW_BACKEND = false;
+    }
+    1
 }
 
 /// Shut down libgl — unloads hardware driver and frees resources.

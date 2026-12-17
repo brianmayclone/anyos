@@ -8,4 +8,5 @@ anyos_std = { path = "../../libs/stdlib" }
 libanyui_client = { path = "../../libs/libanyui_client" }
 liblxecore = { path = "../../libs/liblxecore" }
 libgpu = { path = "../../libs/libgpu" }
+libgl_client = { path = "../../libs/libgl_client" }
 libsyscall = { path = "../../libs/libsyscall" }
