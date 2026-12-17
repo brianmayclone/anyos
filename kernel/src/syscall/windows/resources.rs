@@ -91,7 +91,12 @@ fn resource(base: u64, kind: u32, name: u32, named: Option<&str>) -> Option<(u64
     }
     let root = base + rva;
     let mut off = 0;
-    for (id, label) in [(kind, None), (name, named)] {
+    let named_kind = if kind > 65535 {
+        Some(read_user_utf16_z(kind as u64, 256)?)
+    } else {
+        None
+    };
+    for (id, label) in [(kind, named_kind.as_deref()), (name, named)] {
         let child = if let Some(label) = label {
             named_entry(root, size, off, label)?
         } else {

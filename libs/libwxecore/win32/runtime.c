@@ -1275,3 +1275,151 @@ u32 WIN(GetFileSize, 8) GetFileSize(u32 h, u32 *hi) { return wxe_call(0x260, h, 
 u32 WIN(SetFilePointer, 16) SetFilePointer(u32 h, int offset, int *hi, u32 method) {
     return wxe_call(0x267, h, offset, U(hi), method);
 }
+
+// Each HRSRC belongs to one mapped PE. Its data pointer remains valid for
+// that module's lifetime. Never interpret caller-provided handles as RVAs.
+typedef struct {
+    u32 module, address, length;
+} Resource;
+static Resource resources[512];
+
+static Resource *resource(u32 base, Resource *r) {
+    if (!base)
+        base = image();
+    if (U(r) < U(resources) || U(r) >= U(resources + 512) || (U(r) - U(resources)) % sizeof *r ||
+        !r->address || base != r->module) {
+        SetLastError(6);
+        return NULL;
+    }
+    return r;
+}
+static u32 identifier(const u16 *s) {
+    if (U(s) <= 65535 || *s != '#')
+        return U(s);
+    unsigned n = 0;
+    for (++s; *s; s++) {
+        if (*s < '0' || *s > '9')
+            return UINT32_MAX;
+        n = n * 10 + *s - '0';
+        if (n > 65535)
+            return UINT32_MAX;
+    }
+    return n;
+}
+Resource *WIN(FindResourceW, 12) FindResourceW(u32 module, const u16 *name, const u16 *type) {
+    if (!module)
+        module = image();
+    u32 len = 0, kind = identifier(type), key = identifier(name);
+    if (key == UINT32_MAX || kind == UINT32_MAX) {
+        SetLastError(87);
+        return NULL;
+    }
+    u32 address = wxe_call(0x2a2, module, kind, key, U(&len));
+    if (!address || !len || address > UINT32_MAX - len) {
+        SetLastError(1814);
+        return NULL;
+    }
+    for (unsigned i = 0; i < 512; i++) {
+        Resource *r = &resources[i];
+        if (!r->address)
+            *r = (Resource){module, address, len};
+        if (r->address == address && r->module == module && r->length == len)
+            return r;
+    }
+    SetLastError(8);
+    return NULL;
+}
+extern int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+Resource *WIN(FindResourceA, 12) FindResourceA(u32 module, const char *name, const char *type) {
+    u16 label[256], kind[256];
+    if (U(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256))
+        return NULL;
+    if (U(type) > 65535 && !MultiByteToWideChar(0, 0, type, -1, kind, 256))
+        return NULL;
+    return FindResourceW(module, U(name) > 65535 ? label : PTR(name), U(type) > 65535 ? kind : PTR(type));
+}
+u32 WIN(SizeofResource, 8) SizeofResource(u32 module, Resource *r) {
+    return resource(module, r) ? r->length : 0;
+}
+void *WIN(LoadResource, 8) LoadResource(u32 module, Resource *r) {
+    return resource(module, r) ? PTR(r->address) : NULL;
+}
+void *WIN(LockResource, 4) LockResource(void *address) {
+    for (unsigned i = 0; i < 512 && resources[i].address; i++)
+        if (resources[i].address == U(address))
+            return address;
+    SetLastError(6);
+    return NULL;
+}
+
+u32 WIN(CoCreateGuid, 4) CoCreateGuid(void *guid) { return wxe_call(0x29d, U(guid), 0, 0, 0); }
+void *WIN(CoTaskMemAlloc, 4) CoTaskMemAlloc(u32 n) { return malloc(n ? n : 1); }
+void WIN(CoTaskMemFree, 4) CoTaskMemFree(void *p) {
+    if (p)
+        free(p);
+}
+void *WIN(CoTaskMemRealloc, 8) CoTaskMemRealloc(void *p, u32 n) {
+    if (!p)
+        return CoTaskMemAlloc(n);
+    if (!n) {
+        free(p);
+        return NULL;
+    }
+    return realloc(p, n);
+}
+
+// On i386 a SLIST_HEADER is one naturally aligned 64-bit CAS word,
+// consisting of Next, Depth and a sequence number to distinguish reuse.
+u32 *WIN(InterlockedPushEntrySList, 8) InterlockedPushEntrySList(uint64_t *head, u32 *entry) {
+    uint64_t old = __atomic_load_n(head, __ATOMIC_ACQUIRE);
+    for (;;) {
+        *entry = (u32)old;
+        uint64_t next = ((old + ((uint64_t)1 << 48)) & 0xffff000000000000ull) |
+                        ((old + ((uint64_t)1 << 32)) & 0x0000ffff00000000ull) | U(entry);
+        if (__atomic_compare_exchange_n(head, &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return PTR(old);
+    }
+}
+u32 *WIN(InterlockedPopEntrySList, 4) InterlockedPopEntrySList(uint64_t *head) {
+    uint64_t old = __atomic_load_n(head, __ATOMIC_ACQUIRE);
+    while ((u32)old) {
+        uint64_t next = (old & 0xffff000000000000ull) |
+                        ((old - ((uint64_t)1 << 32)) & 0x0000ffff00000000ull) | DWORD(old);
+        if (__atomic_compare_exchange_n(head, &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return PTR(old);
+    }
+    return NULL;
+}
+u32 *WIN(InterlockedFlushSList, 4) InterlockedFlushSList(uint64_t *head) {
+    uint64_t old = __atomic_load_n(head, __ATOMIC_ACQUIRE);
+    while ((u32)old) {
+        uint64_t next = old & 0xffff000000000000ull;
+        if (__atomic_compare_exchange_n(head, &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return PTR(old);
+    }
+    return NULL;
+}
+u16 WIN(QueryDepthSList, 4) QueryDepthSList(const uint64_t *head) {
+    return (u16)(__atomic_load_n(head, __ATOMIC_ACQUIRE) >> 32);
+}
+
+// The C locale uses the ASCII classification ranges. Preserve EOF.
+CRT int islower(int ch) { return (unsigned)ch - 'a' < 26; }
+CRT int isupper(int ch) { return (unsigned)ch - 'A' < 26; }
+CRT int tolower(int ch) { return isupper(ch) ? ch + 32 : ch; }
+CRT int toupper(int ch) { return islower(ch) ? ch - 32 : ch; }
+CRT int isalpha(int ch) { return islower(ch) || isupper(ch); }
+CRT int isdigit(int ch) { return (unsigned)ch - '0' < 10; }
+CRT int isalnum(int ch) { return isalpha(ch) || isdigit(ch); }
+CRT int isxdigit(int ch) { return isdigit(ch) || (unsigned)tolower(ch) - 'a' < 6; }
+CRT int isspace(int ch) { return ch == ' ' || (unsigned)ch - 9 < 5; }
+CRT int isprint(int ch) { return (unsigned)ch - 32 < 95; }
+CRT int iscntrl(int ch) { return (unsigned)ch < 32 || ch == 127; }
+CRT int ispunct(int ch) { return isprint(ch) && !isalnum(ch) && ch != ' '; }
+CRT u16 towlower(u16 ch) { return (u16)tolower(ch); }
+CRT u16 towupper(u16 ch) { return (u16)toupper(ch); }
+CRT int iswspace(u16 ch) { return isspace(ch); }
+CRT int iswalpha(u16 ch) { return isalpha(ch); }
+CRT int iswalnum(u16 ch) { return isalnum(ch); }
+CRT int iswdigit(u16 ch) { return isdigit(ch); }
+CRT int iswxdigit(u16 ch) { return isxdigit(ch); }

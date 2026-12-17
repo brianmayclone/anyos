@@ -23,6 +23,31 @@ __declspec(dllimport) int __stdio_common_vsnprintf_s(uint64_t, char *, u32, u32,
                                                      const u32 *);
 __declspec(dllimport) int __stdio_common_vswprintf_s(uint64_t, uint16_t *, u32, const uint16_t *, void *,
                                                      const u32 *);
+API u32 FindResourceW(u32, const uint16_t *, const uint16_t *);
+API u32 FindResourceA(u32, const char *, const char *);
+API u32 SizeofResource(u32, u32);
+API u32 LoadResource(u32, u32);
+API const uint16_t *LockResource(u32);
+API u32 CoCreateGuid(void *);
+API void *CoTaskMemAlloc(u32);
+API void CoTaskMemFree(void *);
+API int StringFromGUID2(const void *, uint16_t *, int);
+static int resource_test(void) {
+    u32 item = FindResourceW(0, L"PROBE", (const uint16_t *)10);
+    if (!item || FindResourceA(0, "PROBE", "#10") != item || SizeofResource(0, item) != 4 ||
+        FindResourceA(0, "UNKNOWN", "#10") || SizeofResource(0, 0xdeadbeef))
+        return 0;
+    const uint16_t *data = LockResource(LoadResource(0, item));
+    if (!data || data[0] != 0x1234 || data[1] != 0x5678)
+        return 0;
+    unsigned char *guid = CoTaskMemAlloc(16);
+    uint16_t text[39];
+    if (!guid || CoCreateGuid(guid) || (guid[7] >> 4) != 4 || (guid[8] >> 6) != 2 ||
+        StringFromGUID2(guid, text, 39) != 39 || text[0] != '{' || text[37] != '}' || text[38])
+        return 0;
+    CoTaskMemFree(guid);
+    return 1;
+}
 API int ReadFile(u32, void *, u32, u32 *, void *);
 API u32 GetFileType(u32);
 API int PeekNamedPipe(u32, void *, u32, u32 *, u32 *, u32 *);
@@ -466,6 +491,8 @@ int mainCRTStartup(void) {
         return 35;
     if (!winsock_test())
         return 36;
+    if (!resource_test())
+        return 69;
     if (!format_test())
         return 57;
     int file_error = file_test();

@@ -14,6 +14,11 @@ EXPORTS
  GetStdHandle@4
  WriteFile@20
  ReadFile@20
+ FindResourceW@12
+ FindResourceA@12
+ SizeofResource@8
+ LoadResource@8
+ LockResource@4
  GetDiskFreeSpaceExW@16
  GetTempPathW@8
  GetTempFileNameW@16
@@ -82,6 +87,8 @@ EXPORTS
  RegDeleteValueW@8
 DEF
 llvm-dlltool -m i386 -k -d "$work/events.def" -l "$work/events.lib"
+printf 'LIBRARY OLE32.dll\nEXPORTS\n CoCreateGuid@4\n CoTaskMemAlloc@4\n CoTaskMemFree@4\n StringFromGUID2@12\n' > "$work/ole.def"
+llvm-dlltool -m i386 -k -d "$work/ole.def" -l "$work/ole.lib"
 cat > "$work/ws.def" <<'DEF'
 LIBRARY WS2_32.dll
 EXPORTS
@@ -111,7 +118,7 @@ clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll
