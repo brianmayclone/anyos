@@ -13,6 +13,11 @@ def prepare(root, opt, glibc):
     obj = root.parent / "i386.o"
     subprocess.run(["nasm", "-f", "elf32", HERE / "linux_i386.asm", "-o", obj], check=True)
     subprocess.run(["ld", "-melf_i386", "-nostdlib", obj, "-o", opt / "elf32"], check=True)
+    for bits in (32, 64):
+        subprocess.run(["cc", f"-m{bits}", "-O2", "-ffreestanding", "-fno-stack-protector",
+                        "-fno-pie", "-no-pie", "-fomit-frame-pointer", "-mstackrealign",
+                        "-nostdlib", "-static", HERE / "linux_ppoll.c", "-o", opt / f"pp{bits}"],
+                       check=True)
     if not glibc:
         return
     lib = opt.parent / "lib"
@@ -44,6 +49,10 @@ def main():
             check(b"LXE_I386_OK" in result, "i386 startup, syscall or child-process probe failed")
         print("PASS ELF32 launch, execve, clock_nanosleep, fork, clone, TIDs, inherited sockets and wait")
         if args.glibc:
+        for program, marker in (("pp64", b"LXE_PPOLL_AMD64_OK"), ("pp32", b"LXE_PPOLL_I386_OK")):
+            check(marker in guest.command("lxe run --user /opt/" + program),
+                  program + " ppoll readiness, timeout or mask probe failed")
+        print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
             for program in ("modes32", "modes64"):
                 check(b"LXE_MODES_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " creation, umask, mode or rename failed")

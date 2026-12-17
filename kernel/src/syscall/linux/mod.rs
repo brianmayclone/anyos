@@ -453,8 +453,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_EVENTFD => event::create(Some(a1 as u32), 0),
         LINUX_SYS_EVENTFD2 => event::create(Some(a1 as u32), a2 as u32),
         LINUX_SYS_EPOLL_CREATE1 => event::create(None, a1 as u32),
-        LINUX_SYS_POLL => linux_poll(a1, a2, a3),
-        LINUX_SYS_PPOLL => linux_ppoll(a1, a2, a3, a4, a5),
+        LINUX_SYS_POLL => linux_poll(a1, a2 as u32, a3),
+        LINUX_SYS_PPOLL => linux_ppoll(a1, a2 as u32, a3, a4, a5, compat32() && a6 != 0),
         LINUX_SYS_LSEEK => linux_lseek(a1 as u32, a2, a3),
         LINUX_SYS_BRK => linux_brk(a1),
         // The Linux mmap fd is an int. Callers need not clear the high half

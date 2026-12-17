@@ -174,6 +174,12 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         306 => LINUX_SYS_FCHMODAT,
         307 => LINUX_SYS_FACCESSAT,
         308 => return linux_pselect6(a, b, c, d, e, f, true),
+        // pollfd and the kernel sigset are fixed-width. Carry the timespec
+        // layout in the unused last argument through the namespace checks.
+        309 | 414 => {
+            args[5] = u64::from(number == 309);
+            LINUX_SYS_PPOLL
+        }
         319 => LINUX_SYS_EPOLL_PWAIT,
         // Preserve the time layout in the unused fifth argument. Both forms
         // must pass the same namespace restrictions as native utimensat.

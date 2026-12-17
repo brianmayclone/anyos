@@ -20,6 +20,14 @@ and IPC_STAT structures leave a canary untouched.
 python3 tests/compat/linux_i386.py --output build/lxe-i386
 ```
 
+The same command builds [linux_ppoll.c](linux_ppoll.c) with `cc -m32`
+and `cc -m64`. Both probes use raw Linux system calls without libc.
+They check `ppoll` on x86-64 and both i386 time layouts, including
+timeout writeback, temporary signal masks, invalid arguments and pipe
+readiness after closing either end. The x86-64 probe also verifies that
+a queued SIGUSR1 interrupts the wait and the old mask is restored after
+the handler returns.
+
 For the dynamic test, extract Debian Bookworm's `libc6:i386` into a local
 scratch directory. Supply the directory containing `ld-linux.so.2` and
 `libc.so.6`. The test uses a C compiler supporting `-m32`, links a PIE

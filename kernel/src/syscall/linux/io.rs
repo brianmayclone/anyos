@@ -905,9 +905,20 @@ pub(super) fn linux_pselect6(
             (first, unsafe { read_u64(sigmask_data, 8) })
         }
     };
-    if compat && mask > (1u64 << 32) - 8 {
-        return linux_err(EFAULT);
-    }
+    masked_timespec_wait(timeout, time32, mask, size, |limit| {
+        select_wait(nfds, readfds, writefds, exceptfds, Ok(limit))
+    })
+}
+
+// Raw pselect6 and ppoll share timeout semantics, including the remaining
+// time on interruption. Only the time fields change for i386 time64.
+fn masked_timespec_wait(
+    timeout: u64,
+    time32: bool,
+    mask: u64,
+    size: u64,
+    wait: impl FnOnce(Option<u32>) -> u64,
+) -> u64 {
     let duration = if timeout == 0 {
         None
     } else {
@@ -918,13 +929,13 @@ pub(super) fn linux_pselect6(
     };
     let limit = duration.map(|ns| ms_to_ticks(ns.div_ceil(1_000_000).min(u64::MAX as u128) as u64));
     let start = crate::arch::hal::timer_current_ticks();
-    let result = masked_wait(mask, size, || {
-        select_wait(nfds, readfds, writefds, exceptfds, Ok(limit))
-    });
+    let result = masked_wait(mask, size, || wait(limit));
 
-    // Raw Linux pselect6 writes back the remaining time. glibc's pselect
-    // wrapper supplies a private copy. A read-only timeout is also legal.
-    if let Some(ns) = duration.filter(|_| (result as i64) >= 0 || result == linux_err(EINTR)) {
+    // The libc wrappers supply a private copy. A read-only timeout is
+    // legal too. Avoid a page-table walk for zero-time readiness probes.
+    if let Some(ns) =
+        duration.filter(|&ns| ns != 0 && ((result as i64) >= 0 || result == linux_err(EINTR)))
+    {
         let elapsed = crate::arch::hal::timer_current_ticks().wrapping_sub(start);
         let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
         let left = if result == 0 { 0 } else {
@@ -1024,64 +1035,100 @@ fn select_wait(
     }
 }
 
-pub(super) fn linux_ppoll(fds: u64, nfds: u64, ts: u64, mask: u64, mask_size: u64) -> u64 {
-    let ticks = match select_timespec_ticks(ts) {
-        Ok(ticks) => ticks,
-        Err(errno) => return linux_err(errno),
-    };
-    masked_wait(mask, mask_size, || poll_with_deadline(fds, nfds, ticks))
+pub(super) fn linux_ppoll(
+    fds: u64,
+    nfds: u32,
+    ts: u64,
+    mask: u64,
+    mask_size: u64,
+    time32: bool,
+) -> u64 {
+    masked_timespec_wait(ts, time32, mask, mask_size, |ticks| {
+        poll_with_deadline(fds, nfds, ticks)
+    })
 }
 
-pub(super) fn linux_poll(fds_ptr: u64, nfds: u64, timeout: u64) -> u64 {
+pub(super) fn linux_poll(fds_ptr: u64, nfds: u32, timeout: u64) -> u64 {
     let ms = timeout as i32;
     poll_with_deadline(fds_ptr, nfds, (ms >= 0).then(|| ms_to_ticks(ms as u64)))
 }
 
-fn poll_with_deadline(fds_ptr: u64, nfds: u64, timeout_ticks: Option<u32>) -> u64 {
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u64 {
     if nfds > 1024 {
         return linux_err(EINVAL);
     }
-    if nfds != 0 && !handlers::helpers::is_user_range_accessible(fds_ptr, nfds * 8) {
+    let bytes = u64::from(nfds) * core::mem::size_of::<PollFd>() as u64;
+    if nfds != 0
+        && ((compat32() && fds_ptr > (1u64 << 32) - bytes)
+            || !handlers::helpers::is_user_range_accessible(fds_ptr, bytes))
+    {
         return linux_err(EFAULT);
     }
-    let start = crate::arch::hal::timer_current_ticks();
-    loop {
-        crate::net::poll();
-        let ready = linux_poll_once(fds_ptr, nfds);
-        if ready != 0 || timeout_ticks == Some(0) {
-            return ready;
+    // Snapshot fd/events once, before sleeping. Keep the common case on
+    // the stack and avoid touching user memory on every scheduler tick.
+    let count = nfds as usize;
+    let mut local = [PollFd::default(); 16];
+    let mut heap = Vec::new();
+    let entries = if count <= local.len() {
+        &mut local[..count]
+    } else {
+        if heap.try_reserve_exact(count).is_err() {
+            return linux_err(ENOMEM);
         }
-        if let Some(limit) = timeout_ticks {
-            let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= limit {
-                return 0;
-            }
-        }
-        if crate::task::scheduler::current_has_pending_signal() {
-            return linux_err(EINTR);
-        }
-        crate::net::wait_for_poll_progress();
+        heap.resize(count, PollFd::default());
+        heap.as_mut_slice()
+    };
+    for (i, entry) in entries.iter_mut().enumerate() {
+        *entry = unsafe { (fds_ptr as *const PollFd).add(i).read_unaligned() };
     }
-}
-
-fn linux_poll_once(fds_ptr: u64, nfds: u64) -> u64 {
-    let mut ready = 0u64;
-    for i in 0..nfds {
-        let base = fds_ptr + i * 8;
-        let fd = unsafe { *((base) as *const i32) };
-        let events = unsafe { *((base + 4) as *const i16) };
-        let mut revents = 0i16;
-        if fd >= 0 {
-            revents = linux_fd_poll_revents_for_fd(fd as u32, events);
-            if revents != 0 {
+    let start = crate::arch::hal::timer_current_ticks();
+    let result = loop {
+        if !entries.is_empty() {
+            crate::net::poll();
+        }
+        let mut ready = 0;
+        for entry in entries.iter_mut() {
+            entry.revents = if entry.fd < 0 {
+                0
+            } else {
+                linux_fd_poll_revents_for_fd(entry.fd as u32, entry.events)
+            };
+            if entry.revents != 0 {
                 ready += 1;
             }
         }
+        if ready != 0
+            || timeout_ticks.is_some_and(|limit| {
+                crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= limit
+            })
+        {
+            break ready;
+        }
+        if crate::task::scheduler::current_signal_interrupts_io() {
+            break linux_err(EINTR);
+        }
+        crate::net::wait_for_poll_progress();
+    };
+    // Only revents is an output. Recheck permissions after a blocking wait
+    // and accept unaligned pollfd arrays on both Linux x86 ABIs.
+    if nfds != 0 && !handlers::helpers::is_user_range_writable(fds_ptr, bytes) {
+        return linux_err(EFAULT);
+    }
+    for (i, entry) in entries.iter().enumerate() {
         unsafe {
-            *((base + 6) as *mut i16) = revents;
+            let dst = (fds_ptr as *mut PollFd).add(i);
+            core::ptr::addr_of_mut!((*dst).revents).write_unaligned(entry.revents);
         }
     }
-    ready
+    result
 }
 
 fn linux_fd_poll_revents_for_fd(fd: u32, events: i16) -> i16 {
@@ -1114,15 +1161,18 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
         crate::fs::fd_table::FdKind::LinuxEvent { id } => event::poll(id, events),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
             let (available, eof, writes) = crate::ipc::anon_pipe::read_status(pipe_id);
-            let mut revents = if available || eof { events & POLLIN } else { 0 };
-            if !available && eof {
+            let mut revents = if available { events & POLLIN } else { 0 };
+            if eof {
                 revents |= POLLHUP;
             }
             return (revents, writes as u64, 0);
         }
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             let (room, broken, reads) = crate::ipc::anon_pipe::write_status(pipe_id);
-            let revents = if broken { POLLERR } else if room { events & POLLOUT } else { 0 };
+            let mut revents = if room { events & POLLOUT } else { 0 };
+            if broken {
+                revents |= POLLERR;
+            }
             return (revents, 0, reads);
         }
         crate::fs::fd_table::FdKind::PtySlave { pty_id } => {

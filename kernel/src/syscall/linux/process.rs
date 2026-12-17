@@ -997,10 +997,14 @@ pub(super) fn masked_wait(mask: u64, len: u64, wait: impl FnOnce() -> u64) -> u6
     if len != 8 {
         return linux_err(EINVAL);
     }
-    let Some(bytes) = handlers::helpers::copy_user_bytes(mask, 8, 8) else {
+    // Both ABIs use an 8-byte kernel sigset. Read it once without a heap
+    // allocation, even if the caller supplied an unaligned address.
+    if (compat32() && mask > (1u64 << 32) - len)
+        || !handlers::helpers::is_user_range_accessible(mask, len)
+    {
         return linux_err(EFAULT);
-    };
-    let new = linux_signal_mask(u64::from_le_bytes(bytes[..8].try_into().unwrap()));
+    }
+    let new = linux_signal_mask(unsafe { read_u64(mask, 0) });
     let old = scheduler::current_signal_set_blocked(new);
     let result = wait();
     // Only the x86-64 signal return path consumes a deferred mask. INT 0x80
