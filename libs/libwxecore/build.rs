@@ -65,6 +65,7 @@ fn build_graphics() {
             "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle SetLastError GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
+        ("ntdll", "RtlGetVersion"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
         ("ucrtbase", "_errno"),
     ] {
@@ -88,7 +89,7 @@ fn build_graphics() {
         assert!(status.success(), "creating {lib}");
         link.arg(lib);
     }
-    for source in ["gdi", "profile", "strings", "once", "secur32", "locale"] {
+    for source in ["gdi", "profile", "strings", "once", "typeinfo", "secur32", "locale"] {
         let file = format!("{source}.c");
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");

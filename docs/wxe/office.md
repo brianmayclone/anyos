@@ -18,16 +18,21 @@ with external networking disabled. Each test used the built-in WXE loader.
 | ODT self-extractor | i386 | WXE rejected launch with status 1 |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Rejected before configuration with status 1 |
 | Retail `Office/Setup64.exe` | i386 | Rejected before startup with status 1 |
-| `OfficeC2RClient.exe` from `i640.cab` | AMD64 | Reached clipboard format registration, then faulted during startup with exit 139 |
-| `OfficeClickToRun.exe` and `IntegratedOffice.exe` from the same cabinet | AMD64 | Entered user code and exited with 139 |
+| `OfficeC2RClient.exe` from `i640.cab` | AMD64 | Passed the earlier RTTI failure. Reached unresolved `_CxxThrowException` and faulted at RVA `0x1984f2` with exit 139 |
+| `OfficeClickToRun.exe` | AMD64 | Passed static TLS initialization. Delay-loading `WS2_32.dll` failed, followed by unresolved `RaiseException` and exit 139 |
+| `IntegratedOffice.exe` | AMD64 | Reached missing `msi.dll`, then unresolved `RaiseException` and exit 139 |
 
-The last three checks launched the components individually to find runtime
-gaps. They do not verify deployment, service installation, activation, Word
-or Excel. On the client path the last unresolved import observed before
-the fault was `VCRUNTIME140.dll!__std_type_info_name`. COM, Windows
-resources and other CRT calls were also unresolved. Track this work in
-[Office installation #38](https://github.com/brianmayclone/anyos/issues/38)
-and [native PE32 execution #41](https://github.com/brianmayclone/anyos/issues/41).
+The three x64 probes launched each component from the same cabinet
+individually. They do not verify deployment, service installation,
+activation, Word or Excel. The client also calls unresolved resource,
+formatting and CRT functions before the throw. The original cause of that
+exception remains undetermined.
+
+Track [Office installation #38](https://github.com/brianmayclone/anyos/issues/38),
+[native PE32 execution #41](https://github.com/brianmayclone/anyos/issues/41),
+[MSI queries #44](https://github.com/brianmayclone/anyos/issues/44),
+[Winsock #46](https://github.com/brianmayclone/anyos/issues/46) and
+[Win64 exception handling #47](https://github.com/brianmayclone/anyos/issues/47).
 
 ## Reproduce the offline check
 
@@ -76,3 +81,18 @@ software, including failure paths. They are shared by all WXE applications.
 - Registered clipboard format names are scoped by anyOS UID until reboot.
   The catalog stores up to 512 names per user and 4096 overall. Each name
   is limited to 255 UTF-16 units. Clipboard data transfer remains separate.
+- The Win64 profile answers `IsWow64Process` for the current process
+  pseudo-handle. `GetVersionExW` and the read-only `RegGetValueW` view of
+  the HKLM CurrentVersion major, minor and build values use `RtlGetVersion`.
+  Application registry keys remain unavailable.
+- `CoCreateGuid` requires a hardware or paravirtual random source.
+  `StringFromGUID2` checks the UTF-16 output capacity before writing.
+- MSVC type metadata supports primitive types and qualified class, struct,
+  union and enum names. Templates and unsupported encodings retain their
+  decorated spelling. Byte case conversion uses the C locale.
+
+The separate `tls.exe` fixture checks the [static TLS slot fix #45](https://github.com/brianmayclone/anyos/issues/45).
+Optimized Win64 executables can read vector slot zero directly. WXE now
+reserves it for the executable when needed and still runs DLL initialization
+first. The fixture checks the initial thread, a worker and a dynamic plugin.
+It exited with 60 before the fix and the expected 43 afterwards.

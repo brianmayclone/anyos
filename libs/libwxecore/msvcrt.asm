@@ -949,6 +949,27 @@ function strstr
     ret
 endfunction
 
+; Byte functions in the C locale leave EOF and non-ASCII bytes alone.
+function tolower
+    lea eax,[rcx+32]
+    sub ecx,'A'
+    cmp ecx,26
+    jb .done
+    lea eax,[rcx+'A']
+.done:
+    ret
+endfunction
+
+function toupper
+    lea eax,[rcx-32]
+    sub ecx,'a'
+    cmp ecx,26
+    jb .done
+    lea eax,[rcx+'a']
+.done:
+    ret
+endfunction
+
 ; The default MSVCRT C locale folds ASCII only.
 function _stricmp
 .loop:

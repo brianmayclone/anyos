@@ -36,6 +36,7 @@ IMPORT HANDLE GetProcessHeap(void);
 IMPORT void *HeapAlloc(HANDLE, DWORD, unsigned long long);
 IMPORT int HeapFree(HANDLE, DWORD, void *);
 IMPORT __declspec(noreturn) void ExitProcess(DWORD);
+void test_runtime(void);
 
 void mainCRTStartup(void) {
   const char path[] = "C:\\compat.txt";
@@ -44,6 +45,7 @@ void mainCRTStartup(void) {
   DWORD pid = GetCurrentProcessId();
   if (pid <= 1 || pid != GetCurrentThreadId())
     ExitProcess(10);
+  test_runtime();
   SetLastError(1234);
   if (GetLastError() != 1234)
     ExitProcess(11);

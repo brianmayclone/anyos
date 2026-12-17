@@ -1,0 +1,96 @@
+// Win64 startup, bounded writes and MSVC type metadata in a real WXE PE.
+#include <stddef.h>
+#include <stdint.h>
+#define IMPORT __declspec(dllimport)
+typedef uint16_t Unit;
+IMPORT __declspec(noreturn) void ExitProcess(unsigned);
+IMPORT uintptr_t GetCurrentProcess(void);
+IMPORT int IsWow64Process(uintptr_t, int *);
+IMPORT int GetVersionExW(unsigned *);
+IMPORT unsigned GetLastError(void);
+IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
+IMPORT long CoCreateGuid(uint8_t *);
+IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
+IMPORT int tolower(int);
+IMPORT int strncpy_s(char *, size_t, const char *, size_t);
+IMPORT int _ui64toa_s(uint64_t, char *, size_t, int);
+IMPORT size_t strnlen(const char *, size_t);
+IMPORT const char *__std_type_info_name(void *, void *);
+IMPORT int __std_type_info_compare(const void *, const void *);
+IMPORT void __std_type_info_destroy_list(void *);
+
+static int equal(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+void test_runtime(void) {
+    // The vtable is outside the data argument passed to VCRUNTIME.
+    static struct {
+        const char *cached;
+        char raw[32];
+    } a = {0, ".?AVTest@runtime@wxe@@"}, b = {0, ".?AVTest@runtime@wxe@@"},
+      number = {0, ".H"}, other = {0, ".?AV?$Box@H@@"};
+    static uintptr_t list[2];
+    const char *name = __std_type_info_name(&a, list);
+    if (!equal(name, "class wxe::runtime::Test") || !list[0] || a.cached != name ||
+        name != __std_type_info_name(&a, list) || __std_type_info_compare(&a, &b) ||
+        !__std_type_info_compare(&a, &number) ||
+        !equal(__std_type_info_name(&number, list), "int") ||
+        !equal(__std_type_info_name(&other, list), other.raw))
+        ExitProcess(61);
+    __std_type_info_destroy_list(list);
+    if (list[0]) ExitProcess(62);
+
+    char text[24];
+    if (tolower('Q') != 'q' || tolower(-1) != -1 ||
+        strncpy_s(text, 4, "abcdef", -1) != 80 || !equal(text, "abc") ||
+        strnlen(text, 2) != 2 || strncpy_s(text, 4, "abcd", 4) != 34 || *text ||
+        _ui64toa_s(UINT64_MAX, text, sizeof text, 16) || !equal(text, "ffffffffffffffff") ||
+        _ui64toa_s(255, text, 2, 16) != 34 || *text)
+        ExitProcess(63);
+
+    int wow = 1;
+    unsigned version[71];
+    version[0] = 4;
+    if (GetVersionExW(version) || GetLastError() != 87 ||
+        IsWow64Process(GetCurrentProcess(), 0) || GetLastError() != 87)
+        ExitProcess(64);
+    version[0] = sizeof version;
+    if (!IsWow64Process(GetCurrentProcess(), &wow) || wow ||
+        IsWow64Process(0, &wow) || GetLastError() != 6 || !GetVersionExW(version))
+        ExitProcess(64);
+    uintptr_t machine = (uintptr_t)(int32_t)0x80000002;
+    const Unit *key = L"Software\\Microsoft\\Windows NT\\CurrentVersion";
+    unsigned size = 0, type = 0, value = 0;
+    if (RegGetValueW(machine, key, L"CurrentMajorVersionNumber", 16, &type, 0, &size) ||
+        type != 4 || size != 4 ||
+        RegGetValueW(machine, key, L"CurrentMajorVersionNumber", 16, 0, &value, &size) ||
+        value != version[1] ||
+        RegGetValueW(machine, key, L"CurrentBuild", 0x20000002, &type, &value, &size) != 234 ||
+        type != 1 || size <= 4 || value ||
+        RegGetValueW(machine, key, L"CurrentBuild", 16, 0, 0, 0) != 1630 ||
+        RegGetValueW(machine, key, L"NoSuchValue", 0, 0, 0, 0) != 2 ||
+        RegGetValueW(machine, key, L"CurrentBuild", 0x30000, 0, 0, 0) != 87 ||
+        RegGetValueW(machine, key, L"CurrentBuild", 0, 0, &value, 0) != 87 ||
+        RegGetValueW(0, key, L"CurrentBuild", 0, 0, 0, 0) != 6)
+        ExitProcess(65);
+
+    Unit guid[39];
+    static const uint8_t sample[] = {0x78,0x56,0x34,0x12,0xbc,0x9a,0xf0,0xde,1,2,3,4,5,6,7,8};
+    const Unit *expected = L"{12345678-9ABC-DEF0-0102-030405060708}";
+    guid[0] = 1234;
+    if (StringFromGUID2(sample, guid, 38) || guid[0] != 1234 ||
+        StringFromGUID2(sample, guid, 39) != 39)
+        ExitProcess(66);
+    for (unsigned i = 0; i < 39; i++)
+        if (guid[i] != expected[i]) ExitProcess(67);
+    uint8_t id[16];
+    unsigned status = CoCreateGuid(id);
+    // Machines without a strong random source must fail explicitly.
+    if (status != 0x8007001f && (status || (id[7] >> 4) != 4 || (id[8] >> 6) != 2))
+        ExitProcess(68);
+    if (status == 0 && (unsigned)CoCreateGuid(0) != 0x80004003)
+        ExitProcess(69);
+}

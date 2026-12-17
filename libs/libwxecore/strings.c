@@ -88,30 +88,84 @@ EXPORT int CompareStringEx(const Unit *locale, unsigned flags, const Unit *a, in
     return compare(a, na, b, nb, flags & IGNORE_CASE, 1);
 }
 
-EXPORT int wcsncpy_s(Unit *out, size_t cap, const Unit *src, size_t count) {
+EXPORT int StringFromGUID2(const uint8_t *guid, Unit *out, int capacity) {
+    if (!guid || !out || capacity < 39)
+        return 0;
+    static const char hex[] = "0123456789ABCDEF";
+    static const uint8_t order[] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    *out++ = '{';
+    for (unsigned i = 0; i < 16; i++) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) *out++ = '-';
+        uint8_t b = guid[order[i]];
+        *out++ = hex[b >> 4];
+        *out++ = hex[b & 15];
+    }
+    *out++ = '}';
+    *out = 0;
+    return 39;
+}
+
+EXPORT size_t strnlen(const char *s, size_t max) {
+    size_t i = 0;
+    while (i < max && s[i]) i++;
+    return i;
+}
+
+EXPORT int _ui64toa_s(uint64_t value, char *out, size_t cap, int radix) {
+    if (!out || !cap)
+        return *_errno() = 22;
+    out[0] = 0;
+    if (radix < 2 || radix > 36)
+        return *_errno() = 22;
+    char tmp[64];
+    size_t n = 0;
+    do {
+        tmp[n++] = "0123456789abcdefghijklmnopqrstuvwxyz"[value % radix];
+        value /= radix;
+    } while (value);
+    if (n >= cap)
+        return *_errno() = 34;
+    for (size_t i = 0; i < n; i++) out[i] = tmp[n - 1 - i];
+    out[n] = 0;
+    return 0;
+}
+
+// Count elements, including when a caller supplies a byte rather than
+// a wide string. Preserve the final slot for the required NUL.
+static int copy_bounded(void *out, size_t cap, const void *src, size_t count, int wide) {
     if (!out && !cap && !count)
         return 0;
     if (!out || !cap)
         return *_errno() = 22;
     if (!src && count) {
-        out[0] = 0;
+        if (wide) *(Unit *)out = 0;
+        else *(char *)out = 0;
         return *_errno() = 22;
     }
     size_t i = 0;
-    while (i < count && src[i]) {
+    while (i < count && (wide ? ((const Unit *)src)[i] : ((const char *)src)[i])) {
         if (i == cap - 1) {
-            if (count == SIZE_MAX) { // _TRUNCATE
-                out[i] = 0;
-                return 80; // STRUNCATE
-            }
-            out[0] = 0;
+            size_t end = count == SIZE_MAX ? i : 0;
+            if (wide) ((Unit *)out)[end] = 0;
+            else ((char *)out)[end] = 0;
+            if (count == SIZE_MAX) return 80; // STRUNCATE
             return *_errno() = 34; // ERANGE
         }
-        out[i] = src[i];
+        if (wide) ((Unit *)out)[i] = ((const Unit *)src)[i];
+        else ((char *)out)[i] = ((const char *)src)[i];
         i++;
     }
-    out[i] = 0;
+    if (wide) ((Unit *)out)[i] = 0;
+    else ((char *)out)[i] = 0;
     return 0;
+}
+
+EXPORT int wcsncpy_s(Unit *out, size_t cap, const Unit *src, size_t count) {
+    return copy_bounded(out, cap, src, count, 1);
+}
+
+EXPORT int strncpy_s(char *out, size_t cap, const char *src, size_t count) {
+    return copy_bounded(out, cap, src, count, 0);
 }
 
 // Both long and int are 32-bit on Win64. Accumulate unsigned so INT_MIN

@@ -17,6 +17,26 @@ IMPORT int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(uintptr_t);
 IMPORT void SetLastError(unsigned);
 IMPORT uintptr_t LoadLibraryA(const char *);
+IMPORT int RtlGetVersion(unsigned *);
+
+// Keep the Win32 profile consistent with the NT version and the PEB.
+EXPORT int GetVersionExW(unsigned *info) {
+  if (RtlGetVersion(info) == 0)
+    return 1;
+  SetLastError(87);
+  return 0;
+}
+
+// This module is emitted for AMD64 images only. WXE has no API to query
+// the architecture of another process, so accept only GetCurrentProcess().
+EXPORT int IsWow64Process(uintptr_t process, int *wow64) {
+  if (process != UINTPTR_MAX || !wow64) {
+    SetLastError(process != UINTPTR_MAX ? 6 : 87);
+    return 0;
+  }
+  *wow64 = 0;
+  return 1;
+}
 
 // Use the WXE loader including its TLS and DllMain callbacks. Do not treat
 // unsupported data-file or resource mappings as executable code.
@@ -88,6 +108,79 @@ EXPORT int _wcsicmp(const Unit *a, const Unit *b) {
     b++;
   }
   return (int)lower(*a) - (int)lower(*b);
+}
+
+// Read-only HKLM view of the existing WXE version profile. There is no
+// persistent application hive yet. Never leave outputs uninitialized on
+// success or report a missing installation key as present.
+EXPORT long RegGetValueW(uintptr_t key, const Unit *path, const Unit *name,
+                         unsigned flags, unsigned *type, void *data, unsigned *bytes) {
+  enum { RT_SZ = 2, RT_DWORD = 16, VIEW64 = 0x10000, VIEW32 = 0x20000,
+         NOEXPAND = 0x10000000, ZERO_ON_FAILURE = 0x20000000 };
+  unsigned capacity = data && bytes ? *bytes : 0;
+  unsigned version[71];
+  unsigned number;
+  Unit digits[11];
+  const void *value = NULL;
+  unsigned required = 0, kind = 0;
+  long error = 2; // ERROR_FILE_NOT_FOUND
+  if ((data && !bytes) || (flags & ~(0xffff | VIEW64 | VIEW32 | NOEXPAND | ZERO_ON_FAILURE)) ||
+      ((flags & VIEW64) && (flags & VIEW32))) {
+    error = 87;
+    goto failed;
+  }
+  if (key != (uintptr_t)(int32_t)0x80000002 && key != 0x80000002u) {
+    if ((uint32_t)key < 0x80000000u || (uint32_t)key > 0x80000006u)
+      error = 6; // ERROR_INVALID_HANDLE
+    goto failed;
+  }
+  if (!name || !path ||
+      _wcsicmp(path, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"))
+    goto failed;
+  version[0] = sizeof version;
+  if (!GetVersionExW(version)) {
+    error = 87;
+    goto failed;
+  }
+  if (!_wcsicmp(name, L"CurrentMajorVersionNumber") ||
+      !_wcsicmp(name, L"CurrentMinorVersionNumber")) {
+    number = version[!_wcsicmp(name, L"CurrentMajorVersionNumber") ? 1 : 2];
+    value = &number;
+    required = sizeof number;
+    kind = 4; // REG_DWORD
+  } else if (!_wcsicmp(name, L"CurrentBuild") || !_wcsicmp(name, L"CurrentBuildNumber")) {
+    unsigned n = version[3], i = 10;
+    digits[i] = 0;
+    do {
+      digits[--i] = '0' + n % 10;
+      n /= 10;
+    } while (n);
+    value = digits + i;
+    required = (11 - i) * sizeof(Unit);
+    kind = 1; // REG_SZ
+  } else {
+    goto failed;
+  }
+  if ((flags & 0xffff) && !(flags & (kind == 1 ? RT_SZ : RT_DWORD))) {
+    error = 1630; // ERROR_UNSUPPORTED_TYPE
+    goto failed;
+  }
+  if (type) *type = kind;
+  if (bytes) *bytes = required;
+  if (data) {
+    if (capacity < required) {
+      error = 234; // ERROR_MORE_DATA
+      goto failed;
+    }
+    for (unsigned i = 0; i != required; i++)
+      ((uint8_t *)data)[i] = ((const uint8_t *)value)[i];
+  }
+  return 0;
+failed:
+  if (flags & ZERO_ON_FAILURE)
+    for (unsigned i = 0; i != capacity; i++)
+      ((uint8_t *)data)[i] = 0;
+  return error;
 }
 static int matches(const uint8_t *s, const uint8_t *end, const Unit *key) {
   while (s < end && (*s == ' ' || *s == '\t'))

@@ -296,6 +296,21 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 22 // EINVAL
             };
         }
+        0x029d => {
+            // CoCreateGuid returns an HRESULT. Use only a hardware-backed
+            // entropy source for a version 4 GUID. Data3 is little-endian.
+            let mut guid = [0u8; 16];
+            if crate::crypto::random::fill_from_rng(&mut guid) != guid.len() {
+                return 0x8007_001f; // HRESULT_FROM_WIN32(ERROR_GEN_FAILURE)
+            }
+            guid[7] = (guid[7] & 0x0f) | 0x40;
+            guid[8] = (guid[8] & 0x3f) | 0x80;
+            return if crate::syscall::handlers::helpers::copy_to_user_bytes(a1, &guid, 16) {
+                0
+            } else {
+                0x8000_4003 // E_POINTER
+            };
+        }
         0x0297..=0x029b => {
             let result = match nr {
                 0x0297 => files::create_directory(a1),

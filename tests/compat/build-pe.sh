@@ -35,6 +35,9 @@ EXPORTS
  WakeConditionVariable
  GetLastError
  SetLastError
+ GetCurrentProcess
+ IsWow64Process
+ GetVersionExW
  CompareStringEx
  CompareStringOrdinal
  InitOnceBeginInitialize
@@ -67,14 +70,20 @@ EXPORTS
 DEF
 llvm-dlltool -m i386:x86-64 -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
 printf 'LIBRARY ucrtbase.dll\nEXPORTS\n _get_wide_winmain_command_line\n _get_narrow_winmain_command_line\n _wtol\n _errno\n _get_initial_wide_environment\n' > "$tmp/ucrt.def"
-printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n' > "$tmp/string.def"
+printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_s\n strnlen\n tolower\n' > "$tmp/string.def"
+printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n' > "$tmp/convert.def"
+printf 'LIBRARY OLE32.dll\nEXPORTS\n CoCreateGuid\n StringFromGUID2\n' > "$tmp/ole32.def"
+printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n' > "$tmp/advapi32.def"
+printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __std_type_info_name\n __std_type_info_compare\n __std_type_info_destroy_list\n' > "$tmp/rt.def"
 printf 'LIBRARY USER32.dll\nEXPORTS\n MessageBoxA\n MessageBoxW\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
-for dll in ucrt string user32; do
+for dll in ucrt string user32 convert ole32 advapi32 rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_runtime.c" -o "$tmp/runtime.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out" "$tmp/hello.obj" \
-    "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib"
+    "$tmp/runtime.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
+    "$tmp/convert.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/rt.lib"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/dialog.c" -o "$tmp/dialog.obj"
 lld-link /entry:mainCRTStartup /subsystem:windows /nodefaultlib /out:"$(dirname "$out")/dialog.exe" "$tmp/dialog.obj" "$tmp/kernel32.lib" "$tmp/user32.lib"
 

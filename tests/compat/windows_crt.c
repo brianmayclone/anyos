@@ -8,6 +8,8 @@ typedef char16_t W;
 #define WIN64 __attribute__((ms_abi))
 WIN64 char *test_strstr(const char *, const char *);
 WIN64 int test__stricmp(const char *, const char *);
+WIN64 int test_tolower(int);
+WIN64 int test_toupper(int);
 WIN64 uint32_t test_RtlGetVersion(uint32_t *);
 WIN64 char *test_strcpy(char *, const char *);
 WIN64 char *test_strncpy(char *, const char *, size_t);
@@ -44,6 +46,10 @@ static WIN64 int font(const uint8_t *info, const int *metrics, unsigned type, ui
 }
 
 int main(void) {
+    for (int c = -1; c < 256; c++) {
+        assert(test_tolower(c) == (c >= 'A' && c <= 'Z' ? c + 32 : c));
+        assert(test_toupper(c) == (c >= 'a' && c <= 'z' ? c - 32 : c));
+    }
     assert(test_ceilf(-1.5f) == -1 && test_ceilf(1.1f) == 2 && test_ceilf(42) == 42);
     const uint16_t *classes = __pctype_func();
     assert(!classes[-1] && classes['a'] == 0x182 && classes['Z'] == 0x101);
