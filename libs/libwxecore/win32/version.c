@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Read-only PE version resource queries. All version blocks are stored as
 // little-endian UTF-16, including data returned via the ANSI entry points.
-#include "runtime.h"
+#include "dispatcher.h"
 
-extern u32 __stdcall GetProcessHeap(void);
-extern void *__stdcall HeapAlloc(u32, u32, u32);
-extern int __stdcall HeapFree(u32, u32, void *);
-extern u32 __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, u32);
-extern int __stdcall CloseHandle(u32);
-extern int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
-extern int __stdcall GetFileSizeEx(u32, int64_t *);
-extern int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-extern int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-extern u32 __stdcall GetLastError(void);
-extern u32 __stdcall SetFilePointer(u32, int, int *, u32);
+#ifndef _M_IX86
+typedef uint8_t u8;
+#endif
+DISPATCH_IMPORT uintptr_t __stdcall GetProcessHeap(void);
+DISPATCH_IMPORT void *__stdcall HeapAlloc(uintptr_t, u32, size_t);
+DISPATCH_IMPORT int __stdcall HeapFree(uintptr_t, u32, void *);
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
+DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT u32 __stdcall SetFilePointer(uintptr_t, int, int *, u32);
 extern u16 wxe_uppercase(u16);
 
 enum {
@@ -22,7 +25,8 @@ enum {
     RT_VERSION = 16, FIXED_BYTES = 52
 };
 typedef struct {
-    u32 handle, bytes, sections, count, root, size;
+    uintptr_t handle;
+    u32 bytes, sections, count, root, size;
 } Image;
 typedef struct {
     const u8 *ptr;
@@ -193,7 +197,7 @@ static int load(const u16 *path, u8 *dest, u32 cap, u32 *needed) {
         return fail(INVALID);
     Image img;
     img.handle = CreateFileW(path, 0x80000000u, 7, NULL, 3, 0, 0);
-    if (img.handle == UINT32_MAX)
+    if (img.handle == UINTPTR_MAX)
         return 0;
     int err = headers(&img);
     u32 file, bytes;
