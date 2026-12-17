@@ -21,6 +21,10 @@ const PRIMARY_DRIVE_HEAD: u16 = 0x1f6;
 const PRIMARY_STATUS_COMMAND: u16 = 0x1f7;
 const PRIMARY_ALT_STATUS_CONTROL: u16 = 0x3f6;
 const SECTOR_SIZE: usize = 512;
+const MAX_MULTIPLE: u8 = 16;
+const ERROR_ABRT: u8 = 0x04;
+const ERROR_IDNF: u8 = 0x10;
+const ERROR_UNC: u8 = 0x40;
 const STATUS_ERR: u8 = 0x01;
 const STATUS_DRQ: u8 = 0x08;
 const STATUS_DRDY: u8 = 0x40;
@@ -50,6 +54,9 @@ pub(super) struct IdeController {
     control: u8,
     irq: bool,
     error: u8,
+    features: u8,
+    multiple: [u8; 2],
+    write_cache: [bool; 2],
     sector_count: u8,
     lba_low: u8,
     lba_mid: u8,
@@ -58,7 +65,7 @@ pub(super) struct IdeController {
     status: u8,
     data: Vec<u8>,
     data_offset: usize,
-    sector_transfer: bool,
+    block_sectors: u8,
     write_target: Option<WriteTarget>,
 }
 
@@ -83,6 +90,9 @@ impl IdeController {
             control: 0,
             irq: false,
             error: 0,
+            features: 0,
+            multiple: [MAX_MULTIPLE; 2],
+            write_cache: [true; 2],
             sector_count: 0,
             lba_low: 0,
             lba_mid: 0,
@@ -91,7 +101,7 @@ impl IdeController {
             status: 0,
             data: Vec::new(),
             data_offset: 0,
-            sector_transfer: false,
+            block_sectors: 0,
             write_target: None,
         }
     }
@@ -164,6 +174,28 @@ impl IdeController {
 }
 
 impl IdeStorage {
+    fn writable(&self) -> bool {
+        matches!(self, Self::Memory(_) | Self::File { writable: true, .. })
+    }
+
+    fn flush(&self) -> bool {
+        match self {
+            Self::File {
+                fd,
+                writable: true,
+                sparse,
+                ..
+            } => {
+                let mut file = ImageFile(*fd);
+                match sparse {
+                    Some(map) => map.flush(&mut file),
+                    None => file.flush(),
+                }
+            }
+            _ => true,
+        }
+    }
+
     fn sectors(&self) -> u32 {
         match self {
             Self::Memory(bytes) => (bytes.len() / SECTOR_SIZE) as u32,
@@ -190,7 +222,8 @@ impl Backing for ImageFile {
         }
         #[cfg(target_os = "linux")]
         {
-            true
+            // Host builds cannot access an anyOS file descriptor.
+            false
         }
     }
 }
@@ -273,6 +306,9 @@ impl IdeController {
     pub(super) fn close(&self) {
         for storage in [&self.storage, &self.slave_storage, &self.cd.media] {
             if let IdeStorage::File { fd, .. } = storage {
+                if !storage.flush() {
+                    crate::log::error("ide", "failed to flush disk image before close");
+                }
                 let _ = anyos_std::fs::close(*fd);
             }
         }
@@ -351,7 +387,7 @@ impl IdeController {
 
         let value = (exit.io_data & 0xff) as u8;
         match exit.io_port {
-            PRIMARY_ERROR_FEATURES => {}
+            PRIMARY_ERROR_FEATURES => self.features = value,
             PRIMARY_SECTOR_COUNT => self.sector_count = value,
             PRIMARY_LBA_LOW => self.lba_low = value,
             PRIMARY_LBA_MID => self.lba_mid = value,
@@ -382,6 +418,7 @@ impl IdeController {
                     self.lba_high = 0;
                     self.drive_head = 0xa0;
                     self.error = 1;
+                    self.features = 0;
                     self.write_target = None;
                     self.data.clear();
                     self.data_offset = 0;
@@ -415,7 +452,7 @@ impl IdeController {
             let count = n.min(self.data.len().saturating_sub(self.data_offset));
             buffer[..count].copy_from_slice(&self.data[self.data_offset..self.data_offset + count]);
             buffer[count..n].fill(0);
-            self.advance_data(count);
+            self.advance_read(count);
         } else {
             buffer[..n].fill(0);
         }
@@ -504,68 +541,77 @@ impl IdeController {
         }
     }
 
-    fn read_sectors(&mut self) {
+    fn start_transfer(&mut self, write: bool) {
         let lba = self.selected_lba();
         let count = self.selected_sector_count();
-        let byte_count = (count as usize).saturating_mul(SECTOR_SIZE);
-        let offset = (lba as usize).saturating_mul(SECTOR_SIZE);
-        let end = offset.saturating_add(byte_count);
-        if !self.has_disk() || end > (self.sector_count() as usize * SECTOR_SIZE) {
-            self.set_error(0x04);
+        if self.block_sectors == 0 || (write && !self.selected_storage().writable()) {
+            self.set_error(ERROR_ABRT);
+            return;
+        }
+        if lba
+            .checked_add(count)
+            .is_none_or(|end| end > self.sector_count())
+        {
+            self.set_error(ERROR_IDNF);
             return;
         }
 
-        self.data.resize(byte_count, 0);
-        let ok = if self.selected_slave() {
-            read_storage(&mut self.slave_storage, offset, end, &mut self.data)
+        if write {
+            self.prepare_write_block(WriteTarget {
+                slave: self.selected_slave(),
+                lba,
+                count,
+            });
         } else {
-            read_storage(&mut self.storage, offset, end, &mut self.data)
-        };
-        if ok {
-            self.data_offset = 0;
-            self.error = 0;
-            self.status = STATUS_DRDY | STATUS_DRQ;
-        } else {
-            self.set_error(0x04);
+            // Prefetch a full command in one operation, independently of
+            // the number of PIO interrupts the guest has requested.
+            let offset = lba as usize * SECTOR_SIZE;
+            let bytes = count as usize * SECTOR_SIZE;
+            self.data.resize(bytes, 0);
+            let storage = if self.selected_slave() {
+                &mut self.slave_storage
+            } else {
+                &mut self.storage
+            };
+            if !read_storage(storage, offset, offset + bytes, &mut self.data) {
+                self.set_error(ERROR_UNC);
+                return;
+            }
         }
-    }
-
-    fn prepare_write_sectors(&mut self) {
-        let lba = self.selected_lba();
-        let count = self.selected_sector_count();
-        let byte_count = (count as usize).saturating_mul(SECTOR_SIZE);
-        let offset = (lba as usize).saturating_mul(SECTOR_SIZE);
-        let end = offset.saturating_add(byte_count);
-        if !self.has_disk() || end > (self.sector_count() as usize * SECTOR_SIZE) {
-            self.set_error(0x04);
-            return;
-        }
-        self.data.clear();
-        self.data.resize(byte_count, 0);
         self.data_offset = 0;
-        self.write_target = Some(WriteTarget {
-            slave: self.selected_slave(),
-            lba,
-            count,
-        });
         self.error = 0;
         self.status = STATUS_DRDY | STATUS_DRQ;
     }
 
+    fn prepare_write_block(&mut self, target: WriteTarget) {
+        let sectors = target.count.min(u32::from(self.block_sectors));
+        self.data.resize(sectors as usize * SECTOR_SIZE, 0);
+        self.data_offset = 0;
+        self.write_target = Some(target);
+    }
+
     fn identify(&mut self) {
         if !self.has_disk() {
-            self.set_error(0x04);
+            self.set_error(ERROR_ABRT);
             return;
         }
 
         self.data.clear();
         self.data.resize(SECTOR_SIZE, 0);
         write_ide_word(&mut self.data, 0, 0x0040);
-        write_ide_ascii(&mut self.data, 10, 10, "ANYOS0000000000000000");
+        let device = self.selected_slave() as usize;
+        let serial = ["ANYOS000000000000000", "ANYOS000000000000001"][device];
+        write_ide_ascii(&mut self.data, 10, 10, serial);
         write_ide_ascii(&mut self.data, 23, 4, "1.0");
         write_ide_ascii(&mut self.data, 27, 20, "anyOS AVM ATA disk");
+        write_ide_word(&mut self.data, 47, 0x8000 | u16::from(MAX_MULTIPLE));
         write_ide_word(&mut self.data, 49, 1 << 9);
         write_ide_word(&mut self.data, 53, 1);
+        write_ide_word(
+            &mut self.data,
+            59,
+            0x0100 | u16::from(self.multiple[device]),
+        );
         let sectors = self.sector_count();
         // Legacy INT 13h probes use the translated geometry from IDENTIFY.
         // The LBA capacity below remains exact for non-cylinder-aligned images.
@@ -586,46 +632,62 @@ impl IdeController {
         write_ide_word(&mut self.data, 60, (sectors & 0xffff) as u16);
         write_ide_word(&mut self.data, 61, (sectors >> 16) as u16);
         write_ide_word(&mut self.data, 80, 0x007e);
+        if self.selected_storage().writable() {
+            write_ide_word(&mut self.data, 82, 1 << 5);
+            write_ide_word(&mut self.data, 85, u16::from(self.write_cache[device]) << 5);
+        }
         // This controller implements LBA28 PIO, not a 48-bit task file.
         write_ide_word(&mut self.data, 83, (1 << 14) | (1 << 12));
         write_ide_word(&mut self.data, 86, 1 << 12);
+        write_ide_word(&mut self.data, 87, 1 << 14);
         self.data_offset = 0;
         self.error = 0;
         self.status = STATUS_DRDY | STATUS_DRQ;
     }
 
-    // READ/WRITE SECTORS uses one PIO block per sector. An IRQ-driven
-    // guest reads the task file between blocks, even when the host batches IO.
-    fn advance_data(&mut self, n: usize) {
+    fn set_position(&mut self, next: u32, remaining: u32) {
+        self.sector_count = remaining as u8;
+        if self.drive_head & 0x40 != 0 {
+            self.lba_low = next as u8;
+            self.lba_mid = (next >> 8) as u8;
+            self.lba_high = (next >> 16) as u8;
+            self.drive_head = (self.drive_head & 0xf0) | ((next >> 24) as u8 & 15);
+        } else {
+            self.lba_low = (next % 63 + 1) as u8;
+            self.drive_head = (self.drive_head & 0xf0) | ((next / 63) as u8 & 15);
+            [self.lba_mid, self.lba_high] = ((next / (63 * 16)) as u16).to_le_bytes();
+        }
+    }
+
+    fn advance_read(&mut self, n: usize) {
         if n == 0 {
             return;
         }
-        let before = self.data_offset / SECTOR_SIZE;
+        let before = self.data_offset;
         self.data_offset += n;
-        let sectors = self.data_offset / SECTOR_SIZE - before;
-        if self.sector_transfer && sectors != 0 {
-            self.sector_count = self.sector_count.wrapping_sub(sectors as u8);
-            let next = self.selected_lba().wrapping_add(sectors as u32);
-            if self.drive_head & 0x40 != 0 {
-                self.lba_low = next as u8;
-                self.lba_mid = (next >> 8) as u8;
-                self.lba_high = (next >> 16) as u8;
-                self.drive_head = (self.drive_head & 0xf0) | ((next >> 24) as u8 & 15);
+        let done = self.data_offset == self.data.len();
+        if self.block_sectors != 0 {
+            // A guest DRQ block may span multiple host REP INSW exits.
+            // Report the next LBA and IRQ only at a guest block boundary.
+            // SET MULTIPLE MODE accepts only powers of two.
+            let mask = !(usize::from(self.block_sectors) * SECTOR_SIZE - 1);
+            let start = before & mask;
+            let end = if done {
+                self.data.len()
             } else {
-                self.lba_low = (next % 63 + 1) as u8;
-                self.drive_head = (self.drive_head & 0xf0) | ((next / 63) as u8 & 15);
-                [self.lba_mid, self.lba_high] = ((next / (63 * 16)) as u16).to_le_bytes();
+                self.data_offset & mask
+            };
+            if end > start {
+                let sectors = ((end - start) / SECTOR_SIZE) as u32;
+                let remaining = ((self.data.len() - end) / SECTOR_SIZE) as u32;
+                self.set_position(self.selected_lba().wrapping_add(sectors), remaining);
+                self.irq = !done;
             }
-            self.irq = self.data_offset < self.data.len();
         }
-        if self.data_offset >= self.data.len() {
-            if self.write_target.is_some() {
-                self.commit_write();
-                return;
-            }
+        if done {
             self.data.clear();
             self.data_offset = 0;
-            self.status = if self.has_disk() { STATUS_DRDY } else { 0 };
+            self.status = STATUS_DRDY;
         }
     }
 
@@ -635,7 +697,7 @@ impl IdeController {
         }
         let value =
             u16::from_le_bytes([self.data[self.data_offset], self.data[self.data_offset + 1]]);
-        self.advance_data(2);
+        self.advance_read(2);
         value
     }
 
@@ -651,91 +713,116 @@ impl IdeController {
         }
     }
 
-    fn write_data_bytes(&mut self, bytes: &[u8]) {
-        if self.write_target.is_none() || self.data_offset >= self.data.len() {
-            self.set_error(0x04);
+    fn write_data_bytes(&mut self, mut bytes: &[u8]) {
+        if self.write_target.is_none() {
+            // Ignore extra data after a failed transfer without hiding its error.
+            if self.status & STATUS_ERR == 0 {
+                self.set_error(ERROR_ABRT);
+            }
             return;
         }
-        let count = bytes.len().min(self.data.len() - self.data_offset);
-        self.data[self.data_offset..self.data_offset + count].copy_from_slice(&bytes[..count]);
-        self.advance_data(count);
+        while !bytes.is_empty() && self.write_target.is_some() {
+            let count = bytes.len().min(self.data.len() - self.data_offset);
+            self.data[self.data_offset..self.data_offset + count].copy_from_slice(&bytes[..count]);
+            self.data_offset += count;
+            bytes = &bytes[count..];
+            if self.data_offset == self.data.len() {
+                self.commit_write_block();
+            }
+        }
     }
 
-    fn commit_write(&mut self) {
-        let Some(target) = self.write_target.take() else {
+    fn commit_write_block(&mut self) {
+        let Some(mut target) = self.write_target.take() else {
             return;
         };
         let offset = target.lba as usize * SECTOR_SIZE;
-        let expected = target.count as usize * SECTOR_SIZE;
-        let data = self.data.as_slice();
-        let ok = if data.len() == expected {
-            let storage = if target.slave {
-                &mut self.slave_storage
-            } else {
-                &mut self.storage
-            };
-            match storage {
-                IdeStorage::Memory(bytes) => {
-                    let end = offset.saturating_add(data.len());
-                    if end <= bytes.len() {
-                        bytes[offset..end].copy_from_slice(data);
-                        true
-                    } else {
-                        false
-                    }
-                }
-                IdeStorage::File {
-                    fd,
-                    writable,
-                    sparse,
-                    ..
-                } => {
-                    *writable
-                        && if let Some(map) = sparse {
-                            map.write(&mut ImageFile(*fd), offset, data)
-                        } else {
-                            write_disk_file(*fd, offset, data)
-                        }
-                }
-                _ => false,
-            }
+        let storage = if target.slave {
+            &mut self.slave_storage
         } else {
-            false
+            &mut self.storage
         };
-        self.data.clear();
-        self.data_offset = 0;
+        let data = self.data.as_slice();
+        let ok = match storage {
+            IdeStorage::Memory(bytes) => {
+                bytes[offset..offset + data.len()].copy_from_slice(data);
+                true
+            }
+            IdeStorage::File {
+                fd,
+                writable: true,
+                sparse,
+                ..
+            } => {
+                if let Some(map) = sparse {
+                    map.write(&mut ImageFile(*fd), offset, data)
+                } else {
+                    write_disk_file(*fd, offset, data)
+                }
+            }
+            _ => false,
+        };
+        // Do not advance the task file or acknowledge the next block until the
+        // backing accepted this one. SRST may discard only an unfinished block.
         self.irq = true;
-        if ok {
-            self.error = 0;
-            self.status = if self.has_disk() { STATUS_DRDY } else { 0 };
+        if !ok || (!self.write_cache[target.slave as usize] && !storage.flush()) {
+            self.set_error(ERROR_ABRT);
+            return;
+        }
+        let written = (data.len() / SECTOR_SIZE) as u32;
+        target.lba += written;
+        target.count -= written;
+        self.set_position(target.lba, target.count);
+        if target.count == 0 {
+            self.data.clear();
+            self.data_offset = 0;
+            self.status = STATUS_DRDY;
         } else {
-            self.set_error(0x04);
+            self.prepare_write_block(target);
         }
     }
 
     fn execute_command(&mut self, command: u8) {
-        self.sector_transfer = matches!(command, 0x20 | 0x30);
+        let device = self.selected_slave() as usize;
+        self.block_sectors = match command {
+            0x20 | 0x30 => 1,
+            0xc4 | 0xc5 => self.multiple[device],
+            _ => 0,
+        };
         match command {
-            0x20 => self.read_sectors(),
-            0x30 => self.prepare_write_sectors(),
-            0x90 | 0x91 | 0xef | 0xe7 => {
-                if command == 0xe7 {
-                    if let IdeStorage::File {
-                        fd, writable: true, ..
-                    } = self.selected_storage()
-                    {
-                        if !ImageFile(*fd).flush() {
-                            self.set_error(4);
-                            return;
-                        }
-                    }
+            0x20 | 0xc4 => return self.start_transfer(false),
+            0x30 | 0xc5 => return self.start_transfer(true),
+            0x90 | 0x91 => {}
+            0xc6 => {
+                let count = self.sector_count;
+                if count > MAX_MULTIPLE || (count != 0 && !count.is_power_of_two()) {
+                    self.multiple[device] = 0;
+                    return self.set_error(ERROR_ABRT);
                 }
-                self.error = 0;
-                self.status = if self.has_disk() { STATUS_DRDY } else { 0 };
+                self.multiple[device] = count;
             }
-            0xec => self.identify(),
-            _ => self.set_error(0x04),
+            0xe7 => {
+                if !self.selected_storage().flush() {
+                    return self.set_error(ERROR_ABRT);
+                }
+            }
+            0xec => return self.identify(),
+            0xef => match self.features {
+                // PIO default, PIO default without IORDY, or modes 0-4.
+                0x03 if matches!(self.sector_count, 0 | 1 | 0x08..=0x0c) => {}
+                0x02 | 0x82 if self.selected_storage().writable() => {
+                    let enable = self.features == 0x02;
+                    if !enable && !self.selected_storage().flush() {
+                        return self.set_error(ERROR_ABRT);
+                    }
+                    self.write_cache[device] = enable;
+                }
+                _ => return self.set_error(ERROR_ABRT),
+            },
+            _ => return self.set_error(ERROR_ABRT),
         }
+        self.error = 0;
+        self.status = STATUS_DRDY;
     }
 
     fn set_error(&mut self, error: u8) {
@@ -872,10 +959,266 @@ fn write_ide_ascii(buffer: &mut [u8], word_index: usize, word_count: usize, text
 #[cfg(test)]
 mod tests {
     use super::{
-        IdeController, IdeStorage, PRIMARY_DATA, PRIMARY_LBA_LOW, PRIMARY_SECTOR_COUNT,
-        PRIMARY_STATUS_COMMAND, SECTOR_SIZE, STATUS_DRDY, STATUS_DRQ,
+        IdeController, IdeStorage, PRIMARY_ALT_STATUS_CONTROL, PRIMARY_DATA, PRIMARY_DRIVE_HEAD,
+        PRIMARY_ERROR_FEATURES, PRIMARY_LBA_LOW, PRIMARY_SECTOR_COUNT, PRIMARY_STATUS_COMMAND,
+        SECTOR_SIZE, STATUS_DRDY, STATUS_DRQ, STATUS_ERR,
     };
     use crate::vm::{exit_reason, VmExitInfo};
+
+    fn out(d: &mut IdeController, port: u16, value: u8) {
+        d.io_action(&VmExitInfo {
+            reason: exit_reason::IO_INSTRUCTION,
+            io_port: port,
+            access_size: 1,
+            io_data: value.into(),
+            ..Default::default()
+        })
+        .unwrap();
+    }
+
+    fn status(d: &mut IdeController) -> u8 {
+        read_register(d, PRIMARY_STATUS_COMMAND)
+    }
+
+    fn read_register(d: &mut IdeController, port: u16) -> u8 {
+        d.io_action(&VmExitInfo {
+            reason: exit_reason::IO_INSTRUCTION,
+            io_port: port,
+            access_size: 1,
+            is_read: 1,
+            ..Default::default()
+        })
+        .unwrap()
+        .read_value
+        .unwrap() as u8
+    }
+
+    fn pio(read: bool) -> VmExitInfo {
+        VmExitInfo {
+            reason: exit_reason::IO_INSTRUCTION,
+            io_port: PRIMARY_DATA,
+            access_size: 2,
+            is_read: read.into(),
+            ..Default::default()
+        }
+    }
+
+    fn identify_word(d: &mut IdeController, word: usize) -> u16 {
+        out(d, PRIMARY_STATUS_COMMAND, 0xec);
+        assert_eq!(status(d), STATUS_DRDY | STATUS_DRQ);
+        let mut data = [0; SECTOR_SIZE];
+        assert_eq!(
+            d.data_string_read_into(&pio(true), &mut data),
+            Some(SECTOR_SIZE)
+        );
+        u16::from_le_bytes([data[word * 2], data[word * 2 + 1]])
+    }
+
+    #[test]
+    fn multiple_blocks_survive_split_rep_io_and_short_tail() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; 20 * SECTOR_SIZE]);
+        assert_eq!(identify_word(&mut d, 47), 0x8010);
+        assert_eq!(identify_word(&mut d, 59), 0x0110);
+        // A 16-sector DRQ block spans two of AVM's 4 KiB string-I/O exits.
+        // The last block has only three sectors.
+        let data = [(4096, 0x11), (4096, 0x22), (3 * SECTOR_SIZE, 0x33)];
+        for (command, read) in [(0xc5, false), (0xc4, true)] {
+            out(&mut d, PRIMARY_LBA_LOW, 1);
+            out(&mut d, PRIMARY_SECTOR_COUNT, 19);
+            out(&mut d, PRIMARY_STATUS_COMMAND, command);
+            assert_eq!(d.pending_irq(), read.then_some(14));
+            assert_eq!(status(&mut d), STATUS_DRDY | STATUS_DRQ);
+            for (i, (size, byte)) in data.into_iter().enumerate() {
+                if read {
+                    let mut buf = alloc::vec![0; size];
+                    assert_eq!(d.data_string_read_into(&pio(true), &mut buf), Some(size));
+                    assert!(buf.iter().all(|b| *b == byte));
+                } else {
+                    let buf = alloc::vec![byte; size];
+                    assert_eq!(d.data_string_write_from(&pio(false), &buf), Some(size));
+                }
+                match i {
+                    0 => assert_eq!(d.pending_irq(), None),
+                    1 => {
+                        assert_eq!(d.pending_irq(), Some(14));
+                        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_DRQ);
+                        assert_eq!((d.sector_count, d.lba_low), (3, 17));
+                    }
+                    _ => {
+                        assert_eq!(d.pending_irq(), (!read).then_some(14));
+                        assert_eq!(status(&mut d), STATUS_DRDY);
+                        assert_eq!((d.sector_count, d.lba_low), (0, 20));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multiple_mode_reduces_interrupts_and_respects_nien() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; 256 * SECTOR_SIZE]);
+        let mut data = [0; SECTOR_SIZE];
+        for (command, read, expected) in [
+            (0x30, false, 256),
+            (0x20, true, 256),
+            (0xc5, false, 16),
+            (0xc4, true, 16),
+        ] {
+            out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 2);
+            out(&mut d, PRIMARY_LBA_LOW, 0);
+            out(&mut d, super::PRIMARY_LBA_MID, 0);
+            out(&mut d, PRIMARY_SECTOR_COUNT, 0);
+            out(&mut d, PRIMARY_STATUS_COMMAND, command);
+            assert_eq!(d.pending_irq(), None);
+            assert_eq!(
+                read_register(&mut d, PRIMARY_ALT_STATUS_CONTROL),
+                STATUS_DRDY | STATUS_DRQ
+            );
+            out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 0);
+            let mut irqs = 0;
+            for _ in 0..256 {
+                if read {
+                    if d.pending_irq().is_some() {
+                        irqs += 1;
+                        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_DRQ);
+                    }
+                    d.data_string_read_into(&pio(true), &mut data);
+                } else {
+                    d.data_string_write_from(&pio(false), &data);
+                    if d.pending_irq().is_some() {
+                        irqs += 1;
+                        status(&mut d);
+                    }
+                }
+            }
+            assert_eq!(
+                (irqs, d.pending_irq(), d.status),
+                (expected, None, STATUS_DRDY)
+            );
+        }
+    }
+
+    #[test]
+    fn set_multiple_mode_is_per_device_and_zero_count_transfers_256_sectors() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; 256 * SECTOR_SIZE]);
+        d.slave_storage = IdeStorage::Memory(alloc::vec![0; SECTOR_SIZE]);
+        out(&mut d, PRIMARY_SECTOR_COUNT, 4);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xc6);
+        assert_eq!(status(&mut d), STATUS_DRDY);
+        assert_eq!(identify_word(&mut d, 59), 0x0104);
+        out(&mut d, PRIMARY_DRIVE_HEAD, 0xf0);
+        assert_eq!(identify_word(&mut d, 59), 0x0110);
+        for count in [0, 3, 32] {
+            out(&mut d, PRIMARY_SECTOR_COUNT, count);
+            out(&mut d, PRIMARY_STATUS_COMMAND, 0xc6);
+            assert_eq!(
+                status(&mut d),
+                if count == 0 {
+                    STATUS_DRDY
+                } else {
+                    STATUS_DRDY | STATUS_ERR
+                }
+            );
+            assert_eq!(identify_word(&mut d, 59), 0x0100);
+            out(&mut d, PRIMARY_SECTOR_COUNT, 1);
+            out(&mut d, PRIMARY_STATUS_COMMAND, 0xc4);
+            assert_eq!((status(&mut d), d.error), (STATUS_DRDY | STATUS_ERR, 4));
+        }
+        out(&mut d, PRIMARY_DRIVE_HEAD, 0xe0);
+        out(&mut d, PRIMARY_SECTOR_COUNT, 0);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xc4);
+        for block in 0..64 {
+            assert_eq!(d.pending_irq(), Some(14));
+            assert_eq!(status(&mut d), STATUS_DRDY | STATUS_DRQ);
+            assert_eq!(d.selected_lba(), block * 4);
+            d.data_string_read_into(&pio(true), &mut [0; 4 * SECTOR_SIZE]);
+        }
+        assert_eq!((status(&mut d), d.pending_irq()), (STATUS_DRDY, None));
+        assert_eq!((d.sector_count, d.selected_lba()), (0, 256));
+    }
+
+    #[test]
+    fn reset_keeps_committed_sectors_and_discards_partial_data() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; 2 * SECTOR_SIZE]);
+        out(&mut d, PRIMARY_SECTOR_COUNT, 2);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0x30);
+        d.write_data_bytes(&[0x11; SECTOR_SIZE]);
+        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_DRQ);
+        d.write_data_bytes(&[0x22; SECTOR_SIZE / 2]);
+        out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 4);
+        out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 0);
+        assert_eq!((status(&mut d), d.pending_irq()), (STATUS_DRDY, None));
+        let IdeStorage::Memory(bytes) = &d.storage else {
+            unreachable!()
+        };
+        assert_eq!(&bytes[..SECTOR_SIZE], &[0x11; SECTOR_SIZE]);
+        assert_eq!(&bytes[SECTOR_SIZE..], &[0; SECTOR_SIZE]);
+    }
+
+    #[test]
+    fn task_file_reports_address_errors_and_read_only_media_before_drq() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; 2 * SECTOR_SIZE]);
+        out(&mut d, PRIMARY_LBA_LOW, 1);
+        out(&mut d, PRIMARY_SECTOR_COUNT, 2);
+        for command in [0x20, 0x30, 0xc4, 0xc5] {
+            out(&mut d, PRIMARY_STATUS_COMMAND, command);
+            assert_eq!((status(&mut d), d.error), (STATUS_DRDY | STATUS_ERR, 0x10));
+        }
+        d.storage = IdeStorage::File {
+            fd: 1,
+            sectors: 4,
+            writable: false,
+            sparse: None,
+        };
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0x30);
+        assert_eq!(d.pending_irq(), Some(14));
+        assert_eq!((status(&mut d), d.error), (STATUS_DRDY | STATUS_ERR, 4));
+        assert_eq!((d.sector_count, d.lba_low), (2, 1));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn backing_errors_preserve_unwritten_lba_and_fail_flush() {
+        // The Linux test build has no anyOS file descriptors.
+        let mut d = IdeController::disabled();
+        d.storage = IdeStorage::File {
+            fd: u32::MAX,
+            sectors: 4,
+            writable: true,
+            sparse: None,
+        };
+        out(&mut d, PRIMARY_LBA_LOW, 1);
+        out(&mut d, PRIMARY_SECTOR_COUNT, 2);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0x30);
+        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_DRQ);
+        d.write_data_bytes(&[1; SECTOR_SIZE]);
+        assert_eq!(d.pending_irq(), Some(14));
+        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_ERR);
+        assert_eq!((d.sector_count, d.lba_low), (2, 1));
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0x20);
+        assert_eq!((status(&mut d), d.error), (STATUS_DRDY | STATUS_ERR, 0x40));
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xe7);
+        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_ERR);
+        out(&mut d, PRIMARY_ERROR_FEATURES, 0x82);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xef);
+        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_ERR);
+        assert_ne!(identify_word(&mut d, 85) & (1 << 5), 0);
+    }
+
+    #[test]
+    fn write_cache_can_be_flushed_disabled_and_enabled() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; SECTOR_SIZE]);
+        assert_ne!(identify_word(&mut d, 82) & (1 << 5), 0);
+        assert_ne!(identify_word(&mut d, 85) & (1 << 5), 0);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xe7);
+        assert_eq!(status(&mut d), STATUS_DRDY);
+        for feature in [0x82, 0x02] {
+            out(&mut d, PRIMARY_ERROR_FEATURES, feature);
+            out(&mut d, PRIMARY_STATUS_COMMAND, 0xef);
+            assert_eq!(status(&mut d), STATUS_DRDY);
+            assert_eq!(identify_word(&mut d, 85) & (1 << 5) != 0, feature == 0x02);
+        }
+    }
 
     #[test]
     fn identifies_and_reads_boot_sector() {

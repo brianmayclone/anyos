@@ -79,6 +79,13 @@ impl Sparse {
     fn offset(&self, id: u32) -> usize {
         self.data_start + (id as usize - 1) * EXTENT
     }
+
+    pub(super) fn flush(&self, file: &mut impl Backing) -> bool {
+        // Still drain previous writes, but a successful sync cannot repair
+        // a failed extent publication.
+        file.flush() && !self.failed
+    }
+
     fn allocate(&mut self, file: &mut impl Backing, i: usize, start: usize, src: &[u8]) -> bool {
         if !self.initialized {
             if !file.write_at(HEADER, &vec![0; self.data_start - HEADER]) {
@@ -207,6 +214,8 @@ mod tests {
         file.1 = true;
         assert!(!disk.write(&mut file, 0, &[1; 512]));
         assert_eq!(&file.0[512..516], &[0; 4]);
+        file.1 = false;
+        assert!(!disk.flush(&mut file));
         assert!(!disk.write(&mut file, 512, &[1; 512]));
     }
 }

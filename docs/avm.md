@@ -59,6 +59,12 @@ Use a raw disk image or a dynamically growing AVMDISK1 image created by the
 graphical front end. Keep the two disks distinct and never share a writable
 image between running machines. The guest can repartition an entire image.
 
+The ATA controller supports single-sector PIO and READ/WRITE MULTIPLE.
+Each drive accepts a block size of up to 16 sectors. In the 128 KiB
+controller test this reduces data interrupts from 256 to 16. The test
+counts interrupts only. Guest flush requests synchronize the backing
+file, and a reset discards only the unfinished transfer block.
+
 Installer resets through the chipset, fast reset port or i8042 close the
 disks, tear down the current VM and start a fresh one. When a system disk
 exists, the next boot prefers that disk while the ISO stays attached. Set
