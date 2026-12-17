@@ -166,7 +166,9 @@ pub(super) fn linux_fb_mmap(_addr: u64, len: u64, prot: u64, flags: u64, offset:
 }
 
 pub(super) fn linux_fb_munmap(addr: u64, len: u64) -> bool {
-    let Some(info) = ensure_fb() else {
+    // Every Linux munmap reaches this check, including anonymous regions.
+    // Only consult the existing mapping. Unmap must never allocate a display.
+    let Some(info) = *LINUX_FB.lock() else {
         return false;
     };
     crate::ipc::shared_memory::unmap_from_current_by_addr(info.shm_id, addr, len)
@@ -237,7 +239,9 @@ fn ensure_fb() -> Option<LinuxFbInfo> {
             && info.height == height
             && info.stride == stride
             && info.size == size
-            && crate::ipc::shared_memory::region_size(info.shm_id) == size as usize
+            // The fbdev ABI reports pixels only. Shared memory holds full pages.
+            && crate::ipc::shared_memory::region_size(info.shm_id)
+                == (size as usize).next_multiple_of(crate::memory::FRAME_SIZE)
         {
             return Some(info);
         }

@@ -27,6 +27,7 @@ def prepare(opt):
         ("linux_sigfault.c", "sigfault", ["-static"]),
         ("linux_interfaces.c", "ifaces", []),
         ("linux_uevents.c", "uevents", ["-l:libudev.so.1"]),
+        ("linux_fbmap.c", "fbmap", []),
         ("java_graphics.c", "libgraphics.so", ["-fPIC", "-shared", "-lglfw", "-lGL"]),
     ]:
         subprocess.run(["cc", "-O2", HERE / source, *flags, "-o", opt / output], check=True)
@@ -52,6 +53,7 @@ def verify(guest):
         ("/opt/sigfault", b"LXE_SIGFAULT_OK"),
         ("/opt/ifaces", b"LXE_INTERFACES_OK"),
         ("/opt/uevents", b"LXE_UEVENT_OK"),
+        ("/opt/fbmap", b"LXE_FBMAP_OK"),
         ("/usr/bin/java -version", b"OpenJDK 64-Bit Server VM"),
     ]:
         out = guest.command("lxe run --user " + path)
@@ -63,7 +65,7 @@ def verify(guest):
     for line in out.splitlines():
         if line.startswith((b"Java GL ", b"GLFW vulkan")):
             print(line.decode("utf-8", "replace"))
-    print("PASS synchronous Linux faults, network interfaces, libudev, Java and GLFW")
+    print("PASS synchronous Linux faults, network interfaces, libudev, fbdev, Java and GLFW")
 
 
 def verify_launcher(guest):
@@ -83,7 +85,12 @@ def verify_launcher(guest):
         time.sleep(90)
     finally:
         guest.screenshot("launcher")
-    print("Inspect the launcher screenshot separately. Sign-in is manual.")
+    # Move focus only. Never activate a link or submit account information.
+    guest.key("shift-tab")
+    time.sleep(2)
+    guest.screenshot("launcher-keyboard")
+    guest.key("tab")
+    print("Inspect the launcher and keyboard focus screenshots. Sign-in is manual.")
 
 
 def main():
