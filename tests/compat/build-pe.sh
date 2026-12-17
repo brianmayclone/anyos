@@ -58,8 +58,6 @@ EXPORTS
  FindFirstFileExW
  FindClose
  LCMapStringEx
- IdnToAscii
- IdnToUnicode
  GetTickCount
  GetTickCount64
  SystemTimeToFileTime
@@ -139,11 +137,12 @@ printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_
 printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n' > "$tmp/convert.def"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW\n SHGetFolderPathA\n SHGetSpecialFolderPathW\n SHGetSpecialFolderPathA\n' > "$tmp/shell32.def"
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CLSIDFromString\n CLSIDFromProgID\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoGetApartmentType\n CoInitializeSecurity\n CoQueryAuthenticationServices\n CoRegisterClassObject\n CoRevokeClassObject\n CoGetClassObject\n CoCreateInstance\n StringFromGUID2\n StringFromCLSID\n StringFromIID\n CoTaskMemFree\n' > "$tmp/ole32.def"
+printf 'LIBRARY NORMALIZ.dll\nEXPORTS\n IdnToAscii\n IdnToUnicode\n' > "$tmp/normaliz.def"
 printf 'LIBRARY SECUR32.dll\nEXPORTS\n GetUserNameExW\n' > "$tmp/secur32.def"
 printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n OpenProcessToken\n OpenThreadToken\n GetTokenInformation\n DuplicateToken\n CheckTokenMembership\n GetLengthSid\n IsValidSid\n GetUserNameW\n RegGetValueW\n RegOpenKeyExW\n RegCreateKeyExW\n RegSetValueExW\n RegDeleteValueW\n RegCloseKey\n RegQueryInfoKeyW\n RegEnumValueW\n RegEnumKeyExW\n' > "$tmp/advapi32.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __std_type_info_name\n __std_type_info_compare\n __std_type_info_destroy_list\n' > "$tmp/rt.def"
 printf 'LIBRARY USER32.dll\nEXPORTS\n GetWindowThreadProcessId\n RegisterClassExW\n CreateWindowExW\n DestroyWindow\n PostThreadMessageW\n PostMessageW\n PeekMessageW\n GetMessageW\n DispatchMessageW\n MsgWaitForMultipleObjectsEx\n MsgWaitForMultipleObjects\n GetKeyboardLayout\n GetKeyboardLayoutList\n MessageBoxA\n MessageBoxW\n RegisterWindowMessageA\n RegisterWindowMessageW\n RegisterClipboardFormatA\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
-for dll in ucrt string user32 convert shell32 ole32 advapi32 secur32 rt; do
+for dll in ucrt string user32 convert shell32 ole32 advapi32 secur32 normaliz rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
@@ -152,7 +151,7 @@ clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/windows_msi.c" -o "$tmp/msi.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out" "$tmp/hello.obj" \
     "$tmp/runtime.obj" "$tmp/winsock.obj" "$tmp/msi.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
-    "$tmp/convert.lib" "$tmp/shell32.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/secur32.lib" "$tmp/rt.lib"
+    "$tmp/convert.lib" "$tmp/shell32.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/secur32.lib" "$tmp/normaliz.lib" "$tmp/rt.lib"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/dialog.c" -o "$tmp/dialog.obj"
 lld-link /entry:mainCRTStartup /subsystem:windows /nodefaultlib /out:"$(dirname "$out")/dialog.exe" "$tmp/dialog.obj" "$tmp/kernel32.lib" "$tmp/user32.lib"
 

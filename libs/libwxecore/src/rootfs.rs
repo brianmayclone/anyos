@@ -32,6 +32,7 @@ imm32.dll
 winspool.drv
 ws2_32.dll
 msi.dll
+normaliz.dll
 api-ms-win-core-file-l1-1-0.dll
 api-ms-win-core-processthreads-l1-1-0.dll
 api-ms-win-core-memory-l1-1-0.dll
@@ -379,6 +380,8 @@ kernel32.dll!LCMapStringEx=forward:wxegdi.dll!LCMapStringEx
 kernel32.dll!LCMapStringW=forward:wxegdi.dll!LCMapStringW
 kernel32.dll!IdnToAscii=forward:wxegdi.dll!IdnToAscii
 kernel32.dll!IdnToUnicode=forward:wxegdi.dll!IdnToUnicode
+normaliz.dll!IdnToAscii=forward:wxegdi.dll!IdnToAscii
+normaliz.dll!IdnToUnicode=forward:wxegdi.dll!IdnToUnicode
 kernelbase.dll!GetCurrentThread=win32:pseudo:thread
 kernelbase.dll!GetCurrentProcessId=win32:id:process
 kernelbase.dll!DisableThreadLibraryCalls=win32:thread:disable-calls
@@ -1029,6 +1032,7 @@ const BASE_DLLS: &[&str] = &[
     "winspool.drv",
     "ws2_32.dll",
     "msi.dll",
+    "normaliz.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the
