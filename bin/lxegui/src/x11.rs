@@ -811,12 +811,12 @@ impl Display {
         if b.len() >= 8
             && matches!(
                 b[0],
-                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 64..=67 | 69 | 70 | 72 | 83
+                2 | 3 | 4 | 8 | 9 | 10 | 12 | 14 | 15 | 18..=21 | 38 | 64..=67 | 69 | 70 | 72 | 74..=77 | 83
             )
         {
             let xid = id(b, 4);
             if xid != ROOT && self.tree.get(xid).is_err() {
-                let code = if matches!(b[0], 14 | 64..=67 | 69 | 70 | 72) {
+                let code = if matches!(b[0], 14 | 64..=67 | 69 | 70 | 72 | 74..=77) {
                     9
                 } else {
                     3
@@ -1043,7 +1043,19 @@ impl Display {
             93 if b.len() == 32 => {
                 self.state.create_cursor(id(b, 4), self.tree.get(id(b, 12)).ok())?;
             }
-            16..=21 | 44..=46 | 78..=84 | 88 | 91 | 94..=95 | 97 | 101 | 119 => {
+            46..=48 if b.len() < 8 || (b[0] == 46 && b.len() != 8) => {
+                send(fd, &protocol::error(SEQUENCE.load(Ordering::Relaxed), 16, b[0], 0))?;
+            }
+            47 | 48 => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                let font = id(b, 4);
+                if self.gc.contains_key(&font) || self.state.text_fonts.contains(&font) {
+                    send(fd, &protocol::fonts::query(seq, b))?;
+                } else {
+                    send(fd, &protocol::error(seq, 7, b[0], font))?;
+                }
+            }
+            16..=21 | 44..=46 | 49 | 78..=84 | 88 | 91 | 94..=95 | 97 | 101 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                 } else if b[0] == 79 && id(b, 4) != protocol::DEFAULT_COLORMAP {
@@ -1349,24 +1361,30 @@ impl Display {
                 }
                 self.dirty = true;
             }
-            76 if b.len() >= 16 && id(b, 4) == self.tree.top && self.tree.children.is_empty() => {
-                self.present();
-                let canvas = &self.views.get(&id(b, 4)).ok_or("window not mapped")?.canvas;
-                let color = self
-                    .gc
-                    .get(&id(b, 8))
-                    .ok_or("missing graphics context")?
-                    .color;
-                let text = b.get(16..16 + b[1] as usize).ok_or("short ImageText8")?;
-                canvas.draw_text(
-                    coord(b, 12),
-                    coord(b, 14) - 14,
-                    color,
-                    0,
-                    14,
-                    &String::from_utf8_lossy(text),
-                );
-                canvas.copy_pixels_to(&mut self.tree.get_mut(id(b, 4))?.pixels);
+            74..=77 => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                if b.len() < 16 {
+                    return send(fd, &protocol::error(seq, 16, b[0], 0));
+                }
+                let context = id(b, 8);
+                let gc = requester.map_or(&self.gc, |other| &other.gc);
+                let Some(gc) = gc.get(&context) else {
+                    return send(fd, &protocol::error(seq, 13, b[0], context));
+                };
+                let fonts = &requester.map_or(&self.state, |other| &other.state).text_fonts;
+                let Ok(dest) = self.tree.get_mut(id(b, 4)) else {
+                    return send(fd, &protocol::error(seq, 9, b[0], id(b, 4)));
+                };
+                let result = gc.text(dest, b, |font| fonts.contains(&font), |ch, cell| {
+                    let mut bytes = [0u8; 4];
+                    anyos_std::ui::window::font_render_buf(
+                        0, 13, cell, 8, 16, 0, 0, 0xffff_ffff, ch.encode_utf8(&mut bytes),
+                    );
+                });
+                if let Err((code, value)) = result {
+                    return send(fd, &protocol::error(seq, code, b[0], value));
+                }
+                self.dirty = true;
             }
             127 => {}
             op => {
@@ -1532,7 +1550,7 @@ impl Connection {
                             )?;
                         }
                     } else {
-                        let code = if matches!(request[0], 14 | 64..=67 | 69 | 70 | 72 | 73) {
+                        let code = if matches!(request[0], 14 | 64..=67 | 69 | 70 | 72..=77) {
                             9
                         } else {
                             3

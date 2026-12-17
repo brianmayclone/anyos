@@ -1,7 +1,7 @@
 //! CPU backing stores for one top-level X11 window, its children and pixmaps.
 //! Children are composited only when presenting, so moving a child does not
 //! destroy the pixels in its parent.
-use super::protocol::{coord, id, word, DEFAULT_COLORMAP};
+use super::protocol::{coord, fonts, id, word, DEFAULT_COLORMAP};
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -144,6 +144,50 @@ impl GraphicsContext {
                 paint(r);
             }
         }
+    }
+
+    /// Draw on the backing store, including child windows and pixmaps.
+    /// ImageText fills the background, PolyText preserves it.
+    pub fn text(
+        &self,
+        dest: &mut Surface,
+        b: &[u8],
+        valid_font: impl Fn(u32) -> bool,
+        mut render: impl FnMut(char, &mut [u32]),
+    ) -> core::result::Result<(), (u8, u32)> {
+        use fonts::{ASCII, ASCENT, HEIGHT, WIDTH};
+        let top = coord(b, 14) - ASCENT;
+        let bounds = Rect::new(0, 0, dest.w, dest.h);
+        let mut cell = [0u32; (WIDTH * HEIGHT) as usize];
+        fonts::text(b, valid_font, |x, ch| {
+            let Some(area) = Rect::new(x, top, WIDTH as u16, HEIGHT as u16).intersect(bounds) else {
+                return;
+            };
+            let ascii = (' '..='~').contains(&ch);
+            if !ascii {
+                cell.fill(0);
+                render(ch, &mut cell);
+            }
+            self.clipped(area, |r| {
+                for py in r.y..r.bottom {
+                    let row = (py - top) as usize;
+                    for px in r.x..r.right {
+                        let col = (px - x) as usize;
+                        let ink = if ascii {
+                            ASCII[(ch as usize - 32) * HEIGHT as usize + row] & (0x80 >> col) != 0
+                        } else {
+                            cell[row * WIDTH as usize + col] & 0x00ff_ffff != 0
+                        };
+                        let at = py as usize * dest.w as usize + px as usize;
+                        if ink {
+                            dest.pixels[at] = self.color;
+                        } else if b[0] >= 76 {
+                            dest.pixels[at] = self.background | 0xff00_0000;
+                        }
+                    }
+                }
+            });
+        })
     }
 
     pub fn fill(&self, dest: &mut Surface, rect: &[u8]) {

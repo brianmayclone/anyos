@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Wire primitives and bounded state for one little-endian X11 connection.
+#[path = "fonts.rs"]
+pub(crate) mod fonts;
 use core::cell::RefCell;
 use alloc::{
     rc::Rc,
@@ -331,7 +333,7 @@ pub(super) fn drawable_owner(request: &[u8]) -> Option<u32> {
     if request.len() < 8
         || !matches!(
             request[0],
-            3 | 10 | 14 | 15 | 18..=21 | 25 | 38 | 64..=67 | 69 | 70 | 72 | 73
+            3 | 10 | 14 | 15 | 18..=21 | 25 | 38 | 64..=67 | 69 | 70 | 72..=77
         )
     {
         return None;
@@ -661,6 +663,7 @@ pub(super) fn screen_mm(pixels: u32, dpi: u32) -> u32 {
 pub(super) struct State {
     atoms: Rc<RefCell<Vec<Vec<u8>>>>,
     cursor_fonts: BTreeSet<u32>,
+    pub(super) text_fonts: BTreeSet<u32>,
     // CreateCursor copies its mask. Clients may free the pixmap at once.
     cursor_hidden: BTreeMap<u32, bool>,
     colormaps: BTreeSet<u32>,
@@ -1001,14 +1004,37 @@ impl State {
             // The desktop supplies its native pointer. Retain the X11 cursor
             // resources for their full lifetime even when shape selection is
             // unavailable on the host window.
-            45 if b.len() >= 12 && b.get(12..12 + word(b, 8) as usize) == Some(b"cursor") => {
-                if self.cursor_fonts.len() >= 64 {
-                    return Err("too many cursor fonts");
+            45 => {
+                if b.len() < 12 || b.len() != 12 + (word(b, 8) as usize).next_multiple_of(4) {
+                    return Ok(Some(error(seq, 16, 45, 0).to_vec()));
                 }
-                self.cursor_fonts.insert(id(b, 4));
+                let font = id(b, 4);
+                let pattern = &b[12..12 + word(b, 8) as usize];
+                if self.cursor_fonts.contains(&font) || self.text_fonts.contains(&font) {
+                    return Ok(Some(error(seq, 14, 45, font).to_vec()));
+                }
+                let (fonts, limit) = if pattern == b"cursor" {
+                    (&mut self.cursor_fonts, 64)
+                } else if fonts::known(pattern) {
+                    (&mut self.text_fonts, 256)
+                } else {
+                    return Ok(Some(error(seq, 15, 45, 0).to_vec()));
+                };
+                if fonts.len() >= limit {
+                    return Ok(Some(error(seq, 11, 45, font).to_vec()));
+                }
+                fonts.insert(font);
                 Ok(None)
             }
-            46 if b.len() == 8 && self.cursor_fonts.remove(&id(b, 4)) => Ok(None),
+            46 if b.len() == 8 => {
+                let font = id(b, 4);
+                if self.cursor_fonts.remove(&font) || self.text_fonts.remove(&font) {
+                    Ok(None)
+                } else {
+                    Ok(Some(error(seq, 7, 46, font).to_vec()))
+                }
+            }
+            49 => Ok(Some(fonts::list(seq, b))),
             94 if b.len() == 32
                 && self.cursor_fonts.contains(&id(b, 8))
                 && (id(b, 12) == 0 || self.cursor_fonts.contains(&id(b, 12))) =>

@@ -1209,3 +1209,101 @@ fn dock_icon_selects_largest_bounded_argb_frame() {
     assert_eq!(install(&[4, 4, pixel], 6), None);
     assert_eq!(install(&[u32::MAX, 2, pixel], 6), None);
 }
+
+#[test]
+fn core_fonts_are_bounded_and_queryable() {
+    let mut state = State::default();
+    let mut list = req(49, 0, 12);
+    put16(&mut list, 4, 1);
+    put16(&mut list, 6, 4);
+    list[8..].copy_from_slice(b"F?X*");
+    let names = reply(&mut state, &list);
+    assert_eq!(word(&names, 8), 1);
+    assert_eq!(&names[32..38], b"\x05fixed");
+    put16(&mut list, 4, 0);
+    assert_eq!(word(&reply(&mut state, &list), 8), 0);
+    put16(&mut list, 4, 20);
+    list[8..].copy_from_slice(b"nope");
+    assert_eq!(word(&reply(&mut state, &list), 8), 0);
+    put16(&mut list, 6, 5);
+    assert_eq!(state.handle(42, &list).unwrap().unwrap()[1], 16);
+
+    let mut open = req(45, 0, 17);
+    put32(&mut open, 4, 8);
+    put16(&mut open, 8, 5);
+    open[12..17].copy_from_slice(b"fixed");
+    assert!(state.handle(42, &open).unwrap().is_none());
+    assert!(state.text_fonts.contains(&8));
+    assert_eq!(state.handle(42, &open).unwrap().unwrap()[1], 14);
+    put32(&mut open, 4, 9);
+    open[12..17].copy_from_slice(b"nope!");
+    assert_eq!(state.handle(42, &open).unwrap().unwrap()[1], 15);
+    let query = protocol::fonts::query(42, &req(47, 0, 8));
+    assert_eq!(query.len(), 60);
+    assert_eq!(word(&query, 12), 8);
+    assert_eq!(word(&query, 28), 8);
+    assert_eq!(word(&query, 52) + word(&query, 54), 16);
+    let extents = protocol::fonts::query(42, &req(48, 1, 14));
+    assert_eq!(id(&extents, 16), 24);
+    let mut close = req(46, 0, 8);
+    put32(&mut close, 4, 8);
+    assert!(state.handle(42, &close).unwrap().is_none());
+    assert!(!state.text_fonts.contains(&8));
+    assert_eq!(state.handle(42, &close).unwrap().unwrap()[1], 7);
+}
+
+#[test]
+fn polytext16_decodes_char2b_signed_deltas_and_font_shifts() {
+    let mut text = req(75, 0, 31);
+    put32(&mut text, 4, 0x200004);
+    put16(&mut text, 12, 4);
+    text[16..31].copy_from_slice(&[2, 0xfe, 0, 65, 3, 0xa9, 255, 0, 0x20, 0, 8, 1, 4, 0, 66]);
+    let mut chars = Vec::new();
+    protocol::fonts::text(&text, |font| font == 0x200008, |x, ch| chars.push((x, ch))).unwrap();
+    assert_eq!(chars, [(2, 'A'), (10, 'Ω'), (22, 'B')]);
+    assert_eq!(protocol::drawable_owner(&text), Some(0x200000));
+    assert_eq!(protocol::fonts::text(&text, |_| false, |_, _| {}), Err((7, 0x200008)));
+    text[16] = 100;
+    assert_eq!(protocol::fonts::text(&text, |_| true, |_, _| {}), Err((16, 0)));
+}
+
+#[test]
+fn core_text_uses_drawable_pixels_with_clipping_and_background() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 32, 16)).unwrap();
+    tree.create(&window(5, 4, 32, 16)).unwrap();
+    let dest = tree.get_mut(5).unwrap();
+    dest.pixels.fill(0xff123456);
+    let mut gc = GraphicsContext::default();
+    let mut clip = req(59, 0, 20);
+    put16(&mut clip, 12, 8);
+    put16(&mut clip, 16, 8);
+    put16(&mut clip, 18, 16);
+    gc.set_clip(&clip).unwrap();
+    let mut text = req(75, 0, 24);
+    put16(&mut text, 14, 13);
+    text[16..].copy_from_slice(&[3, 0, 0, 65, 0, 66, 0, 67]);
+    gc.text(dest, &text, |_| true, |_, _| panic!()).unwrap();
+    assert!(dest.pixels.contains(&gc.color));
+    for (i, &pixel) in dest.pixels.iter().enumerate() {
+        if !(8..16).contains(&(i % 32)) {
+            assert_eq!(pixel, 0xff123456);
+        }
+    }
+    let mut image = req(76, 1, 17);
+    put16(&mut image, 12, 8);
+    put16(&mut image, 14, 13);
+    image[16] = b' ';
+    gc.text(dest, &image, |_| true, |_, _| panic!()).unwrap();
+    assert!(!dest.pixels.contains(&gc.color));
+    assert_eq!(dest.pixels[8], 0xff000001);
+    let mut wide = req(77, 1, 18);
+    put16(&mut wide, 12, 8);
+    put16(&mut wide, 14, 13);
+    wide[16..18].copy_from_slice(&[0x03, 0xa9]);
+    gc.text(dest, &wide, |_| true, |ch, cell| {
+        assert_eq!(ch, 'Ω');
+        cell[0] = 0xffffffff;
+    }).unwrap();
+    assert_eq!(dest.pixels[8], gc.color);
+}

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+//! X11 core fonts. The fixed face uses the same metrics and glyphs as the
+//! native 8x16 terminal. The toolkit supplies non-ASCII glyphs in that cell.
+use super::{error, put16, put32, reply, word};
+use alloc::vec::Vec;
+
+pub const WIDTH: i32 = 8;
+pub const ASCENT: i32 = 13;
+pub const DESCENT: i32 = 3;
+pub const HEIGHT: i32 = ASCENT + DESCENT;
+pub const ASCII: &[u8] = include_bytes!("../../../../libs/stdlib/src/ui/font_8x16.bin");
+
+const NAMES: &[&[u8]] = &[
+    b"fixed",
+    b"8x16",
+    b"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso10646-1",
+    b"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1",
+];
+
+// '*' spans arbitrary bytes, '?' spans one. Never recurse on a client pattern.
+fn matches(pattern: &[u8], name: &[u8]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut star = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                p += 1;
+                star = Some((p, n));
+            }
+            Some(c) if *c == b'?' || c.eq_ignore_ascii_case(&name[n]) => {
+                p += 1;
+                n += 1;
+            }
+            _ => match star {
+                Some((resume, previous)) => {
+                    p = resume;
+                    n = previous + 1;
+                    star = Some((p, n));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|c| *c == b'*')
+}
+
+pub fn known(pattern: &[u8]) -> bool {
+    NAMES.iter().any(|name| matches(pattern, name))
+}
+
+pub fn list(seq: u16, b: &[u8]) -> Vec<u8> {
+    if b.len() < 8 || b.len() != 8 + (word(b, 6) as usize).next_multiple_of(4) {
+        return error(seq, 16, 49, 0).to_vec();
+    }
+    let pattern = &b[8..8 + word(b, 6) as usize];
+    let mut names = Vec::new();
+    let mut count = 0;
+    for name in NAMES {
+        if count == word(b, 4) {
+            break;
+        }
+        if matches(pattern, name) {
+            names.push(name.len() as u8);
+            names.extend_from_slice(name);
+            count += 1;
+        }
+    }
+    let mut out = reply(seq, names.len());
+    put16(&mut out, 8, count);
+    out[32..32 + names.len()].copy_from_slice(&names);
+    out
+}
+
+pub fn query(seq: u16, b: &[u8]) -> Vec<u8> {
+    if b[0] == 47 && b.len() == 8 {
+        // Equal minimum/maximum bounds and no per-character table describe
+        // a fixed-advance font. Xlib derives XTextWidth directly from these.
+        let mut out = reply(seq, 28);
+        for at in [8, 24] {
+            put16(&mut out, at + 2, WIDTH as u16);
+            put16(&mut out, at + 4, WIDTH as u16);
+            put16(&mut out, at + 6, ASCENT as u16);
+            put16(&mut out, at + 8, DESCENT as u16);
+        }
+        put16(&mut out, 42, 255);
+        put16(&mut out, 44, b'?' as u16);
+        out[50] = 255;
+        out[51] = 1;
+        put16(&mut out, 52, ASCENT as u16);
+        put16(&mut out, 54, DESCENT as u16);
+        out
+    } else if b[0] == 48 && b[1] <= 1 && b.len() >= 8 + b[1] as usize * 2 {
+        let n = (b.len() - 8) / 2 - b[1] as usize;
+        let mut out = reply(seq, 0);
+        for at in [8, 12] {
+            put16(&mut out, at, ASCENT as u16);
+            put16(&mut out, at + 2, DESCENT as u16);
+        }
+        put32(&mut out, 16, n as u32 * WIDTH as u32);
+        put32(&mut out, 24, n as u32 * WIDTH as u32);
+        out
+    } else {
+        error(seq, 16, b[0], 0).to_vec()
+    }
+}
+
+/// Decode ImageText or a sequence of PolyText items. CHAR2B and the
+/// embedded font IDs are big-endian even on a little-endian connection.
+pub fn text(
+    b: &[u8],
+    valid_font: impl Fn(u32) -> bool,
+    mut glyph: impl FnMut(i32, char),
+) -> Result<(), (u8, u32)> {
+    let bad_length = (16, 0);
+    let mut data = b.get(16..).ok_or(bad_length)?;
+    let stride = if b[0] & 1 == 0 { 1 } else { 2 };
+    let image = b[0] >= 76;
+    if image && data.len() != (b[1] as usize * stride).next_multiple_of(4) {
+        return Err(bad_length);
+    }
+    let mut x = super::coord(b, 12);
+    // A final pad of up to three bytes cannot contain a CHAR2B item.
+    while image || data.len() > stride + 1 {
+        let count = if image {
+            b[1] as usize
+        } else if data[0] == 255 {
+            let bytes = data.get(1..5).ok_or(bad_length)?;
+            let id = u32::from_be_bytes(bytes.try_into().unwrap());
+            if !valid_font(id) {
+                return Err((7, id)); // BadFont
+            }
+            data = &data[5..];
+            continue;
+        } else {
+            let count = data[0] as usize;
+            x += data[1] as i8 as i32;
+            data = &data[2..];
+            count
+        };
+        let bytes = data.get(..count * stride).ok_or(bad_length)?;
+        for unit in bytes.chunks_exact(stride) {
+            let code = if stride == 1 {
+                unit[0] as u16
+            } else {
+                u16::from_be_bytes([unit[0], unit[1]])
+            };
+            glyph(
+                x,
+                char::from_u32(code as u32).unwrap_or(char::REPLACEMENT_CHARACTER),
+            );
+            x += WIDTH;
+        }
+        data = &data[bytes.len()..];
+        if image {
+            break;
+        }
+    }
+    Ok(())
+}
