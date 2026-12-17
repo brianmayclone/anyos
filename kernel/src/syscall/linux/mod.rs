@@ -17,6 +17,7 @@ mod io;
 pub(crate) mod i386;
 mod ipc;
 mod memory;
+mod mounts;
 mod namespace;
 mod path;
 mod opath;
@@ -228,6 +229,8 @@ const LINUX_SYS_SETPRIORITY: u64 = 141;
 const LINUX_SYS_SYNC: u64 = 162;
 const LINUX_SYS_PRCTL: u64 = 157;
 const LINUX_SYS_CHROOT: u64 = 161;
+const LINUX_SYS_MOUNT: u64 = 165;
+const LINUX_SYS_UMOUNT2: u64 = 166;
 const LINUX_SYS_ARCH_PRCTL: u64 = 158;
 const LINUX_SYS_SETRLIMIT: u64 = 160;
 const LINUX_SYS_SWAPON: u64 = 167;
@@ -528,6 +531,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_CLONE => linux_clone(regs, a1, a2, a3, a4, a5),
         LINUX_SYS_UNSHARE => namespace::unshare(a1),
         LINUX_SYS_CHROOT => namespace::chroot(a1),
+        LINUX_SYS_MOUNT => mounts::mount(a1, a2, a4),
+        LINUX_SYS_UMOUNT2 => mounts::umount(a1, a2),
         LINUX_SYS_CLONE3 => linux_clone3(regs, a1, a2),
         LINUX_SYS_FORK => linux_fork(regs),
         LINUX_SYS_VFORK => linux_vfork(regs),
@@ -839,6 +844,8 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_STATX => "statx",
         LINUX_SYS_UNSHARE => "unshare",
         LINUX_SYS_CHROOT => "chroot",
+        LINUX_SYS_MOUNT => "mount",
+        LINUX_SYS_UMOUNT2 => "umount2",
         LINUX_SYS_CLONE3 => "clone3",
         _ => "unknown-linux",
     }

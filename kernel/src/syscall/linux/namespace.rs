@@ -6,6 +6,7 @@ use crate::task::{
     scheduler,
 };
 use alloc::format;
+pub const CLONE_NEWNS: u64 = 0x0002_0000;
 pub const CLONE_NEWUSER: u64 = 0x1000_0000;
 pub const CLONE_NEWPID: u64 = 0x2000_0000;
 const VERSION3: u32 = 0x2008_0522;
@@ -28,13 +29,20 @@ pub(super) fn unshare(flags: u64) -> u64 {
     if flags == 0 {
         return 0;
     }
-    if flags != CLONE_NEWUSER || scheduler::has_live_pd_siblings() {
+    if flags & !(CLONE_NEWUSER | CLONE_NEWNS) != 0 || scheduler::has_live_pd_siblings() {
         return linux_err(EINVAL);
     }
-    let identity = match child_identity() {
-        Ok(identity) => identity,
-        Err(errno) => return linux_err(errno),
+    let mut identity = if flags & CLONE_NEWUSER != 0 {
+        match child_identity() {
+            Ok(identity) => identity,
+            Err(errno) => return linux_err(errno),
+        }
+    } else {
+        scheduler::current_linux_identity().forked()
     };
+    if flags & CLONE_NEWNS != 0 && !identity.copy_mounts() {
+        return linux_err(EPERM);
+    }
     scheduler::set_linux_identity(scheduler::current_tid(), identity);
     0
 }

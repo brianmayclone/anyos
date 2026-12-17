@@ -819,6 +819,9 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if mounts::busy(&old_path) || mounts::busy(&new_path) {
+        return linux_err(EBUSY);
+    }
     let ret = match crate::fs::vfs::rename(&old_path, &new_path) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&old_path);
@@ -874,6 +877,9 @@ fn linux_renameat_impl(
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if mounts::busy(&old_path) || mounts::busy(&new_path) {
+        return linux_err(EBUSY);
+    }
     if (flags & RENAME_NOREPLACE) != 0
         && (crate::fs::vfs::stat(&new_path).is_ok() || crate::fs::vfs::lstat(&new_path).is_ok())
     {
@@ -1124,6 +1130,9 @@ pub(super) fn linux_unlinkat(dirfd: i32, path_ptr: u64, flags: u64) -> u64 {
 }
 
 pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
+    if mounts::busy(path) {
+        return linux_err(EBUSY);
+    }
     if !remove_dir {
         if let Some(result) = socket::unix::unlink(path) { return result; }
     }

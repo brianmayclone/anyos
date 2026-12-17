@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <sys/epoll.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,6 +29,101 @@
     dprintf(2, "NAMESPACE FAIL line=%d errno=%d\n", __LINE__, errno); return 1; \
 } } while (0)
 static unsigned char stack[65536] __attribute__((aligned(16)));
+
+struct binding {
+    ino_t initial;
+    char source[80], target[80], alias[80], original[96], bound[96], link[96];
+};
+
+static int mount_child(void *arg) {
+    struct binding *b = arg;
+    struct stat s;
+    CHECK(stat("/proc/self/ns/mnt", &s) == 0 && s.st_ino != b->initial);
+    ino_t first = s.st_ino;
+    char link[64] = {0};
+    CHECK(readlink("/proc/self/ns/mnt", link, sizeof(link) - 1) > 5);
+    CHECK(!strncmp(link, "mnt:[", 5) && strtoul(link + 5, NULL, 10) == first);
+    CHECK(mount("/proc", b->target, NULL, MS_BIND, NULL) == -1 && errno == EPERM);
+    CHECK(mount(b->source, b->target, NULL, MS_BIND | MS_RDONLY, NULL) == -1);
+    CHECK(mount(b->source, b->target, NULL, MS_BIND, NULL) == 0);
+    CHECK(rmdir(b->target) == -1 && errno == EBUSY);
+    CHECK(rename(b->target, b->alias) == -1 && errno == EBUSY);
+    CHECK(stat(b->original, &s) == 0);
+    ino_t ino = s.st_ino;
+    CHECK(stat(b->bound, &s) == 0 && s.st_ino == ino);
+    CHECK(stat(b->link, &s) == 0 && s.st_ino == ino);
+    int dir = open(b->target, O_DIRECTORY | O_RDONLY);
+    CHECK(dir >= 0 && fstatat(dir, "marker", &s, 0) == 0 && s.st_ino == ino);
+    CHECK(close(dir) == 0);
+    int fd = open("/proc/self/mountinfo", O_RDONLY);
+    char info[2048] = {0};
+    CHECK(fd >= 0 && read(fd, info, sizeof(info)-1) > 0 && close(fd) == 0);
+    char expected[256];
+    snprintf(expected, sizeof expected, " %u:%u %s %s ",
+             major(s.st_dev), minor(s.st_dev), b->source, b->target);
+    CHECK(strstr(info, expected));
+    int status;
+    pid_t pid = fork();
+    if (!pid) {
+        if (unshare(CLONE_NEWNS) || stat("/proc/self/ns/mnt", &s) ||
+            s.st_ino == first || stat(b->bound, &s) || s.st_ino != ino ||
+            umount2(b->target, MNT_DETACH) || !stat(b->bound, &s))
+            _exit(1);
+        _exit(0);
+    }
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(stat(b->bound, &s) == 0 && s.st_ino == ino);
+    pid = fork();
+    if (!pid) {
+        struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+        struct __user_cap_data_struct cap[2] = {};
+        if (syscall(SYS_capset, &h, cap) || !umount2(b->target, 0) || errno != EPERM)
+            _exit(1);
+        _exit(0);
+    }
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(stat(b->bound, &s) == 0 && s.st_ino == ino);
+    pid = fork();
+    if (!pid)
+        _exit(umount2(b->target, 0) ? 1 : 0);
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(stat(b->bound, &s) == -1 && errno == ENOENT);
+    // A final binding remains active when the child exits. The parent
+    // must continue to see the original target.
+    CHECK(mount(b->source, b->target, NULL, MS_BIND, NULL) == 0);
+    return 0;
+}
+
+static int isolated_mounts(void) {
+    struct stat s;
+    struct binding b;
+    CHECK(stat("/proc/self/ns/mnt", &s) == 0);
+    b.initial = s.st_ino;
+    CHECK(unshare(CLONE_NEWNS) == -1 && errno == EPERM);
+    char base[] = "/tmp/mounts-XXXXXX";
+    CHECK(mkdtemp(base));
+    snprintf(b.source, sizeof b.source, "%s/source", base);
+    snprintf(b.target, sizeof b.target, "%s/target", base);
+    snprintf(b.alias, sizeof b.alias, "%s/alias", base);
+    snprintf(b.original, sizeof b.original, "%s/marker", b.source);
+    snprintf(b.bound, sizeof b.bound, "%s/marker", b.target);
+    snprintf(b.link, sizeof b.link, "%s/link", base);
+    CHECK(!mkdir(b.source, 0700) && !mkdir(b.target, 0700));
+    CHECK(!symlink(b.bound, b.link));
+    CHECK(!close(open(b.original, O_CREAT | O_EXCL | O_RDWR, 0600)));
+    CHECK(mount(b.source, b.target, NULL, MS_BIND, NULL) == -1 && errno == EPERM);
+    CHECK(stat(b.bound, &s) == -1 && errno == ENOENT);
+    int status;
+    pid_t pid = clone(mount_child, stack + sizeof(stack), CLONE_NEWUSER | CLONE_NEWNS | SIGCHLD, &b);
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(stat("/proc/self/ns/mnt", &s) == 0 && s.st_ino == b.initial);
+    CHECK(stat(b.bound, &s) == -1 && errno == ENOENT);
+    CHECK(stat(b.link, &s) == -1 && errno == ENOENT);
+    CHECK(!unlink(b.original) && !unlink(b.link));
+    CHECK(!rmdir(b.source) && !rmdir(b.target) && !rmdir(base));
+    puts("PRIVATE MOUNTS PASS");
+    return 0;
+}
 
 static int write_file(const char *path, const char *s) {
     int fd = open(path, O_WRONLY);
@@ -529,6 +626,7 @@ int main(void) {
     CHECK(getgroups(0, NULL) == 0 && setgroups(0, NULL) == -1 && errno == EPERM);
     CHECK(stat("/proc/self/ns/user", &before) == 0);
     CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0) == 0);
+    CHECK(isolated_mounts() == 0);
     pid_t pid = clone(child, stack + sizeof(stack), CLONE_NEWUSER | SIGCHLD, &before.st_ino);
     CHECK(pid > 0);
     int status;

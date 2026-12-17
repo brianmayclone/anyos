@@ -156,14 +156,15 @@ pub(super) fn linux_clone(
     const NAMESPACE_FLAGS: u64 = 0x0002_0000 | 0x7e00_0000;
     let new_user = flags & namespace::CLONE_NEWUSER != 0;
     let new_pid = flags & namespace::CLONE_NEWPID != 0;
-    const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID;
+    let new_mounts = flags & namespace::CLONE_NEWNS != 0;
+    const IMPLEMENTED_NS: u64 = namespace::CLONE_NEWUSER | namespace::CLONE_NEWPID | namespace::CLONE_NEWNS;
     #[cfg(not(target_arch = "x86_64"))]
-    if new_user || new_pid { return linux_err(EINVAL); }
+    if new_user || new_pid || new_mounts { return linux_err(EINVAL); }
     if flags & (NAMESPACE_FLAGS & !IMPLEMENTED_NS) != 0 {
         crate::serial_verbose_println!("lxe linux clone: unsupported namespaces flags={:#x}", flags);
         return linux_err(EINVAL);
     }
-    if (new_user || new_pid) && flags & !(IMPLEMENTED_NS | CSIGNAL | CLONE_CHILD_SETTID
+    if (new_user || new_pid || new_mounts) && flags & !(IMPLEMENTED_NS | CSIGNAL | CLONE_CHILD_SETTID
         | CLONE_CHILD_CLEARTID | CLONE_PARENT_SETTID) != 0 {
         return linux_err(EINVAL);
     }
@@ -369,7 +370,7 @@ pub(super) fn linux_clone(
 
     #[cfg(target_arch = "x86_64")]
     let child_tid = {
-        let identity = if new_user || new_pid {
+        let identity = if new_user || new_pid || new_mounts {
             let mut id = if new_user {
                 match namespace::child_identity() {
                     Ok(id) => id,
@@ -377,6 +378,7 @@ pub(super) fn linux_clone(
                 }
             } else { crate::task::scheduler::current_linux_identity().forked() };
             if new_pid && !id.nest_pids() { return linux_err(EPERM); }
+            if new_mounts && !id.copy_mounts() { return linux_err(EPERM); }
             Some(id)
         } else { None };
         handlers::sys_fork_scoped(&child_regs, child_tidptr, clear_child_tidptr, identity, None)

@@ -52,6 +52,40 @@ impl Drop for FsRoot {
 }
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
+/// Private LXE directory bindings. Both paths are relative to the Linux
+/// root, never native VFS mount points. Normal fork shares the table.
+#[derive(Clone)]
+pub(crate) struct DirectoryBind {
+    pub source: Arc<str>,
+    pub target: Arc<str>,
+}
+
+static PRIVATE_MOUNTS: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) struct MountNamespace {
+    pub id: u32,
+    pub owner: u32,
+    pub bindings: crate::sync::spinlock::Spinlock<alloc::vec::Vec<DirectoryBind>>,
+}
+
+impl core::fmt::Debug for MountNamespace {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("MountNamespace").field("id", &self.id).finish()
+    }
+}
+
+impl MountNamespace {
+    pub fn active() -> bool {
+        PRIVATE_MOUNTS.load(Ordering::Acquire) != 0
+    }
+}
+
+impl Drop for MountNamespace {
+    fn drop(&mut self) {
+        PRIVATE_MOUNTS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// One-shot map state shared by all descendants in a user namespace.
 #[derive(Debug)]
 pub struct UserNamespace {
@@ -128,6 +162,7 @@ pub struct LinuxIdentity {
     umask: Option<Arc<AtomicU16>>,
     pub scope: Option<Arc<UserNamespace>>,
     pub pids: Option<Arc<PidNamespace>>,
+    pub(crate) mounts: Option<Arc<MountNamespace>>,
     pub root: Option<Arc<FsRoot>>,
     pub effective: u64,
     pub permitted: u64,
@@ -142,6 +177,7 @@ impl LinuxIdentity {
             umask: None,
             scope: None,
             pids: None,
+            mounts: None,
             root: None,
             effective: 0,
             permitted: 0,
@@ -189,6 +225,7 @@ impl LinuxIdentity {
         Some(Self {
             umask: Some(Arc::new(AtomicU16::new(self.umask()))),
             pids: self.pids.clone(),
+            mounts: self.mounts.clone(),
             root: Some(FsRoot::new(self.sealed())),
             scope: Some(Arc::new(UserNamespace {
                 id,
@@ -229,6 +266,24 @@ impl LinuxIdentity {
             init: AtomicU32::new(0),
             parent: self.pids.take(),
             depth,
+        }));
+        true
+    }
+
+    pub fn copy_mounts(&mut self) -> bool {
+        let Some(owner) = self.scope.as_ref().map(|ns| ns.id) else { return false };
+        if self.effective & CAP_SYS_ADMIN == 0 || self.sealed() {
+            return false;
+        }
+        let Ok(id) = NEXT_ID.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) else {
+            return false;
+        };
+        let bindings = self.mounts.as_ref().map(|ns| ns.bindings.lock().clone()).unwrap_or_default();
+        PRIVATE_MOUNTS.fetch_add(1, Ordering::AcqRel);
+        self.mounts = Some(Arc::new(MountNamespace {
+            id,
+            owner,
+            bindings: crate::sync::spinlock::Spinlock::new(bindings),
         }));
         true
     }

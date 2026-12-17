@@ -10,6 +10,7 @@ const LINUX_PROC_SELF_LINK: u16 = 130;
 const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
 const LINUX_PROC_OVERFLOWUID: u16 = 132;
 const LINUX_PROC_OVERFLOWGID: u16 = 133;
+const LINUX_PROC_NS_MNT: u16 = 134;
 const PROCFS_INO_BASE: u64 = 0x7000;
 const DT_REG: u8 = 8;
 const DT_DIR: u8 = 4;
@@ -311,6 +312,9 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     }
     if file == LINUX_PROC_NS_PID {
         return Some(Ok(format!("pid:[{}]", proc_inode(file, pid))));
+    }
+    if file == LINUX_PROC_NS_MNT {
+        return Some(Ok(format!("mnt:[{}]", proc_inode(file, pid))));
     }
     if file == LINUX_PROC_NS_USER {
         return Some(Ok(format!("user:[{}]", proc_inode(file, pid))));
@@ -624,6 +628,9 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "auxv" if same_address_space(pid) => Some((LINUX_PROC_AUXV, pid)),
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
+        "ns/mnt" if pid == crate::task::scheduler::current_tid() => {
+            Some((LINUX_PROC_NS_MNT, mounts::current().map_or(0, |ns| ns.id)))
+        }
         "ns/pid" if pid == crate::task::scheduler::current_tid() => {
             let id = crate::task::scheduler::current_linux_identity();
             Some((LINUX_PROC_NS_PID, id.pids.as_deref().map_or(0, |p| p.init_tid())))
@@ -785,6 +792,8 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
             }
         }
         LINUX_PROC_PID_NS if pid == crate::task::scheduler::current_tid() => {
+            let mnt = mounts::current().map_or(0, |ns| ns.id);
+            push_dirent(&mut entries, "mnt", proc_inode(LINUX_PROC_NS_MNT, mnt), DT_LNK);
             let id = crate::task::scheduler::current_linux_identity().scope.as_ref().map_or(0, |s| s.id);
             push_dirent(&mut entries, "user", proc_inode(LINUX_PROC_NS_USER, id), DT_LNK);
             let ns = crate::task::scheduler::current_linux_identity();
@@ -1127,7 +1136,36 @@ fn linux_proc_loadavg() -> String {
     )
 }
 
+fn private_mounts(info: bool) -> Option<String> {
+    let ns = mounts::current()?;
+    let entries = ns.bindings.lock().clone();
+    let (dev, _) = linux_stat_identity(&current_linux_rootfs());
+    let mut out = String::new();
+    if info {
+        let _ = writeln!(out, "1 0 {}:{} / / rw,relatime - rootfs /dev/root rw", dev >> 8, dev & 0xff);
+        out.push_str("2 1 0:2 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n");
+    } else {
+        out.push_str("/dev/root / rootfs rw,relatime 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n");
+    }
+    for (i, bind) in entries.iter().enumerate() {
+        let target = bind.target.replace(' ', "\\040");
+        if info {
+            let source = bind.source.replace(' ', "\\040");
+            let _ = writeln!(
+                out, "{} 1 {}:{} {} {} rw,relatime - rootfs /dev/root rw",
+                i + 3, dev >> 8, dev & 0xff, source, target,
+            );
+        } else {
+            let _ = writeln!(out, "/dev/root {} rootfs rw,relatime 0 0", target);
+        }
+    }
+    Some(out)
+}
+
 fn linux_proc_mounts() -> String {
+    if let Some(snapshot) = private_mounts(false) {
+        return snapshot;
+    }
     let mut out = String::new();
     let mounts = crate::fs::vfs::list_mounts();
     if mounts.is_empty() {
@@ -1156,6 +1194,9 @@ fn linux_proc_mounts() -> String {
 }
 
 fn linux_proc_mountinfo() -> String {
+    if let Some(snapshot) = private_mounts(true) {
+        return snapshot;
+    }
     let mut out = String::new();
     let mounts = crate::fs::vfs::list_mounts();
     let mut id = 1u32;

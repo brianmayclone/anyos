@@ -42,6 +42,15 @@ pub(super) fn linux_translate_at_path(dirfd: i32, path_ptr: u64) -> Result<Strin
         Some(crate::fs::fd_table::FdKind::LinuxPath { id }) => opath::directory(id)?,
         _ => linux_fd_path(dirfd as u32)?,
     };
+    if mounts::current().is_some() {
+        let root = current_linux_rootfs();
+        if !linux_path_under_rootfs(&root, &base) {
+            return Err(EACCES);
+        }
+        let relative = linux_rootfs_relative(&root, &base);
+        let absolute = crate::fs::path::normalize(&alloc::format!("/{}/{}", relative, path));
+        return Ok(linux_translate_absolute_path(&absolute));
+    }
     Ok(crate::fs::path::normalize(&alloc::format!(
         "{}/{}", base, path
     )))
@@ -61,6 +70,8 @@ pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
     let rootfs = current_linux_rootfs();
     if abs == "/" {
         rootfs
+    } else if let Some(bound) = mounts::translate(abs) {
+        alloc::format!("{}{}", rootfs, bound)
     } else {
         alloc::format!("{}{}", rootfs, abs)
     }
@@ -110,6 +121,13 @@ pub(super) fn linux_resolve_translated_path(
     let normalized = crate::fs::path::normalize(path);
     if !linux_path_under_rootfs(&rootfs, &normalized) {
         return Ok(normalized);
+    }
+    // Namespace-local bindings must not share a resolved symlink result
+    // with an unrelated task or leave stale results across unmount.
+    if mounts::current().is_some() {
+        return linux_resolve_translated_path_inner(
+            &rootfs, &normalized, follow_last, allow_missing_final, 0,
+        );
     }
     if let Some(result) =
         linux_resolve_cache_get(&rootfs, &normalized, follow_last, allow_missing_final)
@@ -268,8 +286,17 @@ pub(super) fn linux_resolve_translated_path_inner(
             Ok(st) if st.is_symlink && (!is_last || follow_last) => {
                 let target = crate::fs::vfs::readlink(&candidate).map_err(fs_errno)?;
                 let parent = linux_parent_path(&candidate);
-                let next =
-                    linux_resolve_link_target(rootfs, &parent, &target, &components[idx + 1..]);
+                let next = if mounts::current().is_some() {
+                    let local = linux_strip_rootfs(&parent);
+                    let dest = linux_resolve_link_target("/", &local, &target, &components[idx + 1..]);
+                    let translated = linux_translate_absolute_path(&dest);
+                    if !linux_path_under_rootfs(rootfs, &translated) {
+                        return Err(EACCES);
+                    }
+                    translated
+                } else {
+                    linux_resolve_link_target(rootfs, &parent, &target, &components[idx + 1..])
+                };
                 return linux_resolve_translated_path_inner(
                     rootfs,
                     &next,
