@@ -1088,3 +1088,33 @@ fn popup_override_redirect_survives_event_mask_changes() {
     tree.attributes(4, 1 << 9, &0u32.to_le_bytes()).unwrap();
     assert!(!tree.get(4).unwrap().override_redirect);
 }
+
+#[test]
+fn dock_icon_selects_largest_bounded_argb_frame() {
+    let mut state = State::default();
+    let atom = intern(&mut state, b"_NET_WM_ICON", false);
+    let mut install = |frames: &[u32], kind: u32| {
+        let bytes: Vec<u8> = frames.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let mut request = property(0, &bytes);
+        put32(&mut request, 8, atom);
+        put32(&mut request, 12, kind);
+        request[16] = 32;
+        put32(&mut request, 20, frames.len() as u32);
+        state.handle(2, &request).unwrap();
+        state
+            .window_icon(7, 3)
+            .map(|(w, h, data)| (w, h, data.to_vec()))
+    };
+    let pixel = 0xff225588;
+    let frames = [
+        1, 1, pixel, 3, 1, pixel, 0x800000ff, 0, 4, 1, pixel, pixel, pixel, pixel,
+    ];
+    let (w, h, pixels) = install(&frames, 6).unwrap();
+    assert_eq!((w, h), (3, 1));
+    assert_eq!(id(&pixels, 4), 0x800000ff);
+    assert_eq!(install(&frames, 31), None);
+    assert_eq!(install(&[1, 1, 0x00ffffff], 6), None);
+    assert_eq!(install(&[1, 0], 6), None);
+    assert_eq!(install(&[4, 4, pixel], 6), None);
+    assert_eq!(install(&[u32::MAX, 2, pixel], 6), None);
+}

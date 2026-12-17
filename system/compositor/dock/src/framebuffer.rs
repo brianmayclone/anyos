@@ -140,7 +140,13 @@ impl Framebuffer {
     pub fn blit_icon(&mut self, icon: &Icon, x: i32, y: i32, size: u32, ghost: bool) {
         let (x, w) = dpi::span(x, size, self.scale);
         let (y, h) = dpi::span(y, size, self.scale);
-        if icon.width == 0 || icon.height == 0 || w == 0 || h == 0 { return; }
+        let (iw, ih) = crate::artwork::fit(icon.width, icon.height, w.min(h));
+        if iw == 0 || ih == 0 {
+            return;
+        }
+        let x = x + ((w - iw) / 2) as i32;
+        let y = y + ((h - ih) / 2) as i32;
+        let (w, h) = (iw, ih);
         let x0 = (-x).max(0) as u32;
         let x1 = w.min((self.stride as i32 - x).max(0) as u32);
         let y0 = (-y).max(0) as u32;

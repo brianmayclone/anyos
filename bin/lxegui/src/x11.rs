@@ -11,6 +11,8 @@ const ROOT: u32 = 1;
 const VISUAL: u32 = 3;
 static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 
+#[path = "../../../system/compositor/shared/src/dock_icon.rs"]
+mod dock_icon;
 mod drawable;
 mod glx;
 mod indirect;
@@ -197,6 +199,7 @@ struct Display {
     dirty: bool,
     destroyed: Option<u32>,
     opened: bool,
+    dock_artwork: Option<dock_icon::Published>,
 }
 
 impl Display {
@@ -353,9 +356,20 @@ impl Display {
                 inputs,
             },
         );
+        if !surface.override_redirect {
+            self.publish_icon(xid);
+        }
         self.destroyed = None;
         self.opened = true;
         Ok(())
+    }
+
+    fn publish_icon(&mut self, xid: u32) {
+        if let Some((w, h, pixels)) = self.state.window_icon(xid, dock_icon::MAX_EDGE) {
+            if let Some(lease) = dock_icon::publish(w, h, pixels) {
+                self.dock_artwork = Some(lease);
+            }
+        }
     }
 
     fn set_focus(
@@ -976,6 +990,12 @@ impl Display {
                 }
                 if b[0] == 18 {
                     let xid = id(b, 4);
+                    if self.views.contains_key(&xid)
+                        && self.state.atom(b"_NET_WM_ICON") == Some(id(b, 8))
+                        && !self.tree.get(xid)?.override_redirect
+                    {
+                        self.publish_icon(xid);
+                    }
                     if let (Some(view), Some(title)) = (self.views.get(&xid), self.state.title(xid))
                     {
                         view.window.set_title(&String::from_utf8_lossy(title));

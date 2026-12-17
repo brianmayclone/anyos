@@ -32,6 +32,23 @@ shared memory resized after unlink, socket buffer sizes and inspecting
 a child exit status before reaping it. They apply
 to all LXE applications. No Mozilla-specific syscall path is required.
 
+## Dock icons
+
+The Dock uses the installed bundle icon for LXE applications. For a
+client without packaged artwork, the X11 bridge can supply an ARGB
+icon from `_NET_WM_ICON`. The client may update it while running.
+For the regression test, install the host XCB development headers and run
+
+```sh
+python3 tests/compat/linux_dock.py --output /tmp/anyos-dock
+```
+
+The unbundled X11 client sends a wide icon and then a tall one, both
+with asymmetric transparent borders. The test measures position and
+aspect ratio in the guest framebuffer at rest and under magnification.
+Use `--image /tmp/anyos-dock/guest.img` with a fresh output directory to
+repeat verification offline.
+
 ## Debian X11 clients
 
 From the repository root, run

@@ -698,6 +698,37 @@ impl State {
         (name.format == 8).then(|| &name.bytes[..name.bytes.len().min(255)])
     }
 
+    /// _NET_WM_ICON is a sequence of CARDINAL width, height and ARGB
+    /// words. Keep the highest-resolution usable entry without copying
+    /// the property. Clients can supply several sizes in any order.
+    pub(super) fn window_icon(&self, window: u32, limit: u32) -> Option<(u32, u32, &[u8])> {
+        let atom = self.atom(b"_NET_WM_ICON")?;
+        let prop = self.properties.get(&(window, atom))?;
+        if prop.kind != 6 || prop.format != 32 {
+            return None;
+        }
+        let mut bytes = prop.bytes.as_slice();
+        let mut best = None;
+        let mut area = 0;
+        while !bytes.is_empty() {
+            let header = bytes.get(..8)?;
+            let (w, h) = (id(header, 0), id(header, 4));
+            let size = w.checked_mul(h)?;
+            if size == 0 {
+                return None;
+            }
+            let end = 8usize.checked_add((size as usize).checked_mul(4)?)?;
+            let pixels = bytes.get(8..end)?;
+            if w <= limit && h <= limit && size > area && pixels.chunks_exact(4).any(|p| p[3] != 0)
+            {
+                best = Some((w, h, pixels));
+                area = size;
+            }
+            bytes = &bytes[end..];
+        }
+        best
+    }
+
     fn change(&mut self, b: &[u8]) -> Result<()> {
         let key = (id(b, 4), id(b, 8));
         let kind = id(b, 12);

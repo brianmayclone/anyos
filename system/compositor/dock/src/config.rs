@@ -239,16 +239,18 @@ fn decode_icon_at_size(data: &[u8], target_size: u32) -> Option<Icon> {
         return None;
     }
 
-    let dst_count = (target_size * target_size) as usize;
-    let mut dst_pixels = vec![0u32; dst_count];
+    scale_icon(&pixels, src_w, src_h, target_size)
+}
 
-    // Trim transparent borders and scale content to fill target_size.
-    libimage_client::trim_and_scale(
-        &pixels, src_w, src_h,
-        &mut dst_pixels, target_size, target_size,
-    );
-
-    Some(Icon { width: target_size, height: target_size, pixels: dst_pixels })
+pub fn scale_icon(pixels: &[u32], src_w: u32, src_h: u32, target: u32) -> Option<Icon> {
+    let (w, h) = crate::artwork::content_size(pixels, src_w, src_h)?;
+    let (width, height) = crate::artwork::fit(w, h, target);
+    let mut dst = vec![0; width as usize * height as usize];
+    libimage_client::trim_and_scale(pixels, src_w, src_h, &mut dst, width, height).then_some(Icon {
+        width,
+        height,
+        pixels: dst,
+    })
 }
 
 /// Load and decode an ICO icon at the given target size.

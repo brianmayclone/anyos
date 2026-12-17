@@ -11,9 +11,13 @@ use libanyui_client as anyui;
 
 anyos_std::entry!(main);
 
+mod artwork;
 mod config;
+#[path = "../../shared/src/dock_icon.rs"]
+mod dock_icon;
 mod events;
 mod framebuffer;
+mod identity;
 mod motion;
 mod raster;
 mod render;
@@ -37,8 +41,8 @@ use types::{DockItem, STILL_RUNNING};
 const MENU_PINNED_RUNNING: &str = "Show Window|Hide|-|Quit|-|Remove from Dock";
 const MENU_PINNED_STOPPED: &str = "Open|-|Remove from Dock";
 const MENU_TRANSIENT_RUNNING: &str = "Show Window|Hide|-|Quit|-|Keep in Dock";
-// Finder: always pinned, cannot be removed
-const MENU_FINDER_RUNNING: &str = "Show Window|Hide|-|Quit";
+// Finder and standalone X11 clients have no pin toggle.
+const MENU_UNPINNABLE_RUNNING: &str = "Show Window|Hide|-|Quit";
 const MENU_FINDER_STOPPED: &str = "Open";
 const MENU_EMPTY: &str = " ";
 
@@ -106,6 +110,7 @@ struct DockApp {
     // IPC channel for reload notifications
     dock_chan: u32,
     dock_sub: u32,
+    live_icons: Vec<[u32; 5]>,
     compositor_chan: u32,
     compositor_reply_chan: u32,
     compositor_sub: u32,
@@ -292,39 +297,14 @@ fn dock_item_matches_process_name(item: &DockItem, name: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn thread_name_for_tid(tid: u32) -> Option<String> {
-    let cached = {
-        let a = app();
-        a.tid_names
+fn window_owner(tid: u32) -> Option<(String, Option<identity::LinuxLaunch>)> {
+    events::window_owner(tid).or_else(|| {
+        app()
+            .tid_names
             .iter()
             .find(|(t, _)| *t == tid)
-            .map(|(_, n)| n.clone())
-    };
-    let queried = events::query_thread_name(tid);
-
-    let name = match (cached, queried) {
-        (Some(cached), Some(queried)) => {
-            if queried.len() > cached.len() {
-                queried
-            } else {
-                cached
-            }
-        }
-        (Some(cached), None) => cached,
-        (None, Some(queried)) => queried,
-        (None, None) => return None,
-    };
-
-    let a = app();
-    if let Some((_, cached_name)) = a.tid_names.iter_mut().find(|(t, _)| *t == tid) {
-        if cached_name.as_str() != name.as_str() {
-            *cached_name = name.clone();
-        }
-    } else {
-        a.tid_names.push((tid, name.clone()));
-    }
-
-    Some(name)
+            .map(|(_, n)| (n.clone(), None))
+    })
 }
 
 fn update_auto_hide_hot_from_cursor() {
@@ -526,6 +506,7 @@ fn main() {
             drag_active: false,
             dock_chan,
             dock_sub,
+            live_icons: Vec::new(),
             compositor_chan: compositor_cmd_chan,
             compositor_reply_chan,
             compositor_sub,
@@ -867,9 +848,20 @@ fn update_context_menu() {
             if let Some(item) = a.items.get(idx) {
                 a.ctx_menu_idx = Some(idx);
                 if is_finder(item) {
-                    if item.running { MENU_FINDER_RUNNING } else { MENU_FINDER_STOPPED }
+                    if item.running {
+                        MENU_UNPINNABLE_RUNNING
+                    } else {
+                        MENU_FINDER_STOPPED
+                    }
                 } else if item.pinned {
-                    if item.running { MENU_PINNED_RUNNING } else { MENU_PINNED_STOPPED }
+                    if item.running {
+                        MENU_PINNED_RUNNING
+                    } else {
+                        MENU_PINNED_STOPPED
+                    }
+                } else if item.bin_path == "/System/bin/lxegui" {
+                    // A standalone X11 client has no relaunchable bundle.
+                    MENU_UNPINNABLE_RUNNING
                 } else {
                     MENU_TRANSIENT_RUNNING
                 }
@@ -1065,7 +1057,7 @@ fn handle_context_menu_click(index: u32) {
             5 => action_pin(item_idx),
             _ => {}
         }
-    } else if core::ptr::eq(menu_text, MENU_FINDER_RUNNING) {
+    } else if core::ptr::eq(menu_text, MENU_UNPINNABLE_RUNNING) {
         // "Show Window|Hide|-|Quit"
         match index {
             0 => action_focus(item_idx),
@@ -1176,40 +1168,60 @@ fn finalize_drag(mouse_x: i32, mouse_y: i32) {
 
 /// Handle window opened event — add transient dock item for windowed apps.
 fn handle_window_opened(app_tid: u32) {
-    // Already tracked (pinned or previously added)?
+    track_window(app_tid, true);
+}
+
+fn track_window(app_tid: u32, animate: bool) {
     if app().items.iter().any(|it| it.tid == app_tid) {
         return;
     }
-
-    // Prefer the sysinfo name: EVT_PROCESS_SPAWNED only carries 12 bytes.
-    let name = match thread_name_for_tid(app_tid) {
-        Some(n) => n,
-        None => return,
+    let Some((mut name, launch)) = window_owner(app_tid) else {
+        return;
     };
-
-    if should_hide_from_dock(name.as_str()) {
+    if should_hide_from_dock(&name) {
         return;
     }
+    let bundle = launch.as_ref().and_then(events::linux_bundle);
 
-    // WINDOW_OPENED can arrive before PROCESS_SPAWNED. Reuse an
-    // idle pinned item just as reconciliation does, avoiding a second
-    // icon and a redundant load of both icon resolutions.
+    // PROCESS_SPAWNED can bind a pinned item to the launcher before
+    // the bridge maps its window. Transfer focus and lifecycle to the
+    // compositor's actual owner TID, retaining the pinned bundle path.
     let a = app();
     if let Some(item) = a.items.iter_mut().find(|item| {
-        item.pinned && item.tid == 0 && dock_item_matches_process_name(item, &name)
+        if !item.pinned {
+            return false;
+        }
+        if let Some(launch) = &launch {
+            (item.tid == 0 || item.tid == launch.launcher)
+                && bundle.as_ref() == Some(&item.bin_path)
+        } else {
+            item.tid == 0 && dock_item_matches_process_name(item, &name)
+        }
     }) {
         item.tid = app_tid;
         item.running = true;
         a.needs_redraw = true;
+        apply_live_icon(a, app_tid);
         return;
     }
 
-    let (icon_size, mag_size, magnification) = {
-        let a = app();
-        (a.settings.icon_size, a.settings.mag_size, a.settings.magnification)
-    };
+    let (icon_size, mag_size, magnification) = (
+        a.settings.icon_size,
+        a.settings.mag_size,
+        a.settings.magnification,
+    );
 
-    let bin_path = resolve_app_path_for_process_name(&name);
+    let bin_path = if let Some(path) = bundle {
+        name = anyos_std::icons::app_bundle_name(&path);
+        path
+    } else if let Some(launch) = launch {
+        if !launch.program.is_empty() {
+            name = launch.program;
+        }
+        String::from("/System/bin/lxegui")
+    } else {
+        resolve_app_path_for_process_name(&name)
+    };
     let icon_path = anyos_std::icons::app_icon_path(&bin_path);
     let icon = load_ico_icon(&icon_path, icon_size);
     let icon_hires = if magnification {
@@ -1218,7 +1230,6 @@ fn handle_window_opened(app_tid: u32) {
         None
     };
 
-    let a = app();
     a.items.push(DockItem {
         name,
         bin_path,
@@ -1228,7 +1239,8 @@ fn handle_window_opened(app_tid: u32) {
         tid: app_tid,
         pinned: false,
     });
-    if a.has_gpu {
+    apply_live_icon(a, app_tid);
+    if animate && a.has_gpu {
         let idx = a.items.len() - 1;
         a.bounce_items.push((idx, anyos_std::sys::uptime()));
     }
@@ -1260,6 +1272,47 @@ fn handle_window_closed(app_tid: u32) {
     }
 }
 
+/// Keep the latest owner-bound transfer descriptor, never a borrowed
+/// pointer. Icon and window notifications arrive on separate channels.
+fn apply_live_icon(a: &mut DockApp, tid: u32) {
+    let Some(event) = a.live_icons.iter().find(|e| e[1] == tid).copied() else {
+        return;
+    };
+    let Some(item) = a.items.iter_mut().find(|item| item.tid == tid) else {
+        return;
+    };
+    // A package-provided icon is stable across dialogs and splash windows.
+    if anyos_std::icons::app_icon_path(&item.bin_path) != anyos_std::icons::DEFAULT_APP_ICON {
+        return;
+    }
+    let Some(pixels) = dock_icon::receive(event) else {
+        return;
+    };
+    let scale = a.scale_factor;
+    let render = |size| {
+        config::scale_icon(
+            &pixels,
+            event[3],
+            event[4],
+            anyui::dpi::scale_size(size, scale),
+        )
+    };
+    if let Some(icon) = render(a.settings.icon_size) {
+        item.icon = Some(icon);
+        if a.settings.magnification {
+            item.icon_hires = render(a.settings.mag_size);
+        }
+        a.needs_redraw = true;
+    }
+}
+
+fn reload_live_icons(a: &mut DockApp) {
+    for index in 0..a.live_icons.len() {
+        let tid = a.live_icons[index][1];
+        apply_live_icon(a, tid);
+    }
+}
+
 /// Poll the dock IPC channel for reload notifications.
 fn poll_dock_channel() {
     let a = app();
@@ -1274,6 +1327,15 @@ fn poll_dock_channel() {
         match buf[0] {
             1 => items_changed = true,
             2 => settings_changed = true,
+            dock_icon::SET_ICON if buf[1] != 0 => {
+                let tid = buf[1];
+                a.live_icons.retain(|e| e[1] != tid);
+                if a.live_icons.len() == 64 {
+                    a.live_icons.remove(0);
+                }
+                a.live_icons.push(buf);
+                apply_live_icon(a, tid);
+            }
             _ => {}
         }
     }
@@ -1351,6 +1413,10 @@ fn reload_settings() {
         load_icons_hires(&mut a.items, mag_size);
     }
 
+    if size_changed || mag_size_changed || mag_changed {
+        reload_live_icons(a);
+    }
+
     // Reposition/resize window if geometry changed
     if size_changed || position_changed || mag_changed || mag_size_changed {
         a.win_x = i32::MIN;
@@ -1399,6 +1465,7 @@ fn refresh_display_geometry() {
         if a.settings.magnification {
             load_icons_hires(&mut a.items, a.settings.mag_size);
         }
+        reload_live_icons(a);
     }
     let (x, y, w, h) = dock_window_rect_for_progress(geometry(), screen_w, screen_h, a.slide_progress);
     a.win.resize(w, h);
@@ -1485,6 +1552,7 @@ fn process_system_events() {
                 }
 
                 a.tid_names.retain(|(t, _)| *t != exited_tid);
+                a.live_icons.retain(|e| e[1] != exited_tid);
             }
             // The event dimensions are physical. Query logical dimensions
             // just as we do at startup, including the current DPI factor.
@@ -1504,67 +1572,9 @@ fn reconcile_window_list() {
         return;
     }
 
-    let a = app();
-
-    // 1. Add missing apps — TIDs in the compositor window list that aren't tracked in dock
+    // Use the same identity resolution for recovery and live events.
     for &tid in actual_tids {
-        // Skip if already tracked
-        if a.items.iter().any(|it| it.tid == tid) {
-            continue;
-        }
-
-        let name = match thread_name_for_tid(tid) {
-            Some(n) => n,
-            None => continue,
-        };
-
-        if should_hide_from_dock(name.as_str()) {
-            continue;
-        }
-
-        // Check if there's a pinned item with matching name that we should associate
-        let a = app();
-        let mut matched_pinned = false;
-        for item in a.items.iter_mut() {
-            if item.pinned && item.tid == 0 {
-                if dock_item_matches_process_name(item, name.as_str()) {
-                    item.tid = tid;
-                    item.running = true;
-                    a.needs_redraw = true;
-                    matched_pinned = true;
-                    break;
-                }
-            }
-        }
-        if matched_pinned {
-            continue;
-        }
-
-        // Add as transient item (same logic as handle_window_opened)
-        let icon_size = a.settings.icon_size;
-        let mag_size = a.settings.mag_size;
-        let magnification = a.settings.magnification;
-
-        let bin_path = resolve_app_path_for_process_name(&name);
-        let icon_path = anyos_std::icons::app_icon_path(&bin_path);
-        let icon = load_ico_icon(&icon_path, icon_size);
-        let icon_hires = if magnification {
-            load_ico_icon(&icon_path, mag_size)
-        } else {
-            None
-        };
-
-        let a = app();
-        a.items.push(DockItem {
-            name,
-            bin_path,
-            icon,
-            icon_hires,
-            running: true,
-            tid,
-            pinned: false,
-        });
-        a.needs_redraw = true;
+        track_window(tid, false);
     }
 
     // 2. Remove stale transient items — TIDs in dock but NOT in compositor window list
