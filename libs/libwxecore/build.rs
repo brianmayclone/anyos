@@ -5,6 +5,7 @@ mod win32;
 
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
+    println!("cargo:rerun-if-changed=keyboard.h");
     println!("cargo:rerun-if-env-changed=NASM");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("msvcrt.bin");
     let status = Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
@@ -66,7 +67,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "GetModuleHandleExA GetStdHandle ExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),
@@ -93,7 +94,24 @@ fn build_graphics() {
         assert!(status.success(), "creating {lib}");
         link.arg(lib);
     }
+    println!("cargo:rerun-if-changed=exception64.asm");
+    println!("cargo:rerun-if-changed=unwind64.h");
+    println!("cargo:rerun-if-changed=cxxframe.h");
+    let gate = dir.join("exception64.obj");
+    let status = Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
+        .args(["-f", "win64", "exception64.asm", "-o"])
+        .arg(&gate)
+        .status()
+        .expect("assembling the Win64 exception entry requires NASM");
+    assert!(status.success(), "assembling the WXE exception entry");
+    link.arg(gate).args([
+        "/export:RtlCaptureContext",
+        "/export:RtlRaiseException",
+        "/export:RaiseException",
+        "/export:_CxxThrowException",
+    ]);
     for source in [
+        "exception",
         "gdi",
         "profile",
         "strings",

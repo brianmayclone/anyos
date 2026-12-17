@@ -187,6 +187,14 @@ class Guest:
         check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
         dll = self.command("wxe run /system/bin/tls.exe")
         check(re.search(rb"wxe run: process \d+ exited with 43", dll), "DLL/TLS/event test failed")
+        for arg, expected in (("", 57), ("unhandled", 0xE0123456),
+                              ("noncontinuable", 0xC0000025), ("cpp", 0xE06D7363)):
+            eh = self.command(("wxe run /system/bin/exceptions.exe " + arg).rstrip())
+            result = re.search(rb"wxe run: process \d+ exited with (\d+)", eh)
+            check(result and int(result[1]) == expected, f"Win64 exception test {arg!r} failed")
+            if expected != 57:
+                check(f"WXE64: unhandled exception {expected:#x}".encode() in eh,
+                      f"missing Win64 exception status for {arg}")
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
         check(b"WXE32_I386_OK" in pe32 and re.search(rb"wxe run: process \d+ exited with 32", pe32),
               "PE32 compatibility mode, TLS or runtime test failed")

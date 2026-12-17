@@ -17,8 +17,8 @@ with external networking disabled. Each test used the built-in WXE loader.
 | ODT self-extractor | i386 | Relaunched a second PE32 process. Last failed lookup was `DialogBoxParamW`. Both processes exited with `0xffffffff` |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Reached missing `KERNEL32!RaiseException` and exited with 127 |
 | Retail `Office/Setup64.exe` | i386 | Reached missing `ADVAPI32!EventRegister` and exited with 127 |
-| `OfficeC2RClient.exe` from `i640.cab` | AMD64 | Passed the earlier RTTI failure. Reached unresolved `_CxxThrowException` and faulted at RVA `0x1984f2` with exit 139 |
-| `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Reached unresolved `_CxxThrowException` and faulted at RVA `0x46f85e` with exit 139 |
+| `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
+| `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
 | `IntegratedOffice.exe` | AMD64 | Queried the local MSI inventory and active keyboard layout. Reached unresolved completion port, timer and list operations, then faulted at RVA `0x1ba11` with exit 139 |
 
 These are separate diagnostic runs. The self-extractor did not complete.
@@ -113,6 +113,17 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
 - MSVC type metadata supports primitive types and qualified class, struct,
   union and enum names. Templates and unsupported encodings retain their
   decorated spelling. Byte case conversion uses the C locale.
+
+The `exceptions.exe` fixture exercises AMD64 context capture, function
+lookup, virtual unwinding and compiler-generated `__try`, `__finally` and
+`__except` scopes. Its C++ test checks typed scalar catches, cleanup and
+a direct rethrow. Separate runs verify that unhandled software exceptions
+keep their code and that resuming a noncontinuable exception fails.
+WXE currently handles version 1 PE unwind records and direct imports of
+the C language handler or MSVC FH3 for simple values. Unknown handlers,
+compressed FH4 tables, complex C++ object matching, arbitrary rethrows,
+machine frames and hardware fault translation remain outside this subset.
+The original Office exception may still require an unsupported handler.
 
 The separate `tls.exe` fixture checks the [static TLS slot fix #45](https://github.com/brianmayclone/anyos/issues/45).
 Optimized Win64 executables can read vector slot zero directly. WXE now

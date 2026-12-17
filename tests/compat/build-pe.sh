@@ -104,3 +104,14 @@ lld-link /dll /nodefaultlib /entry:dllmain /base:0x290000000 /out:"$dir/plugin.d
 "${compile[@]}" -o "$tmp/client.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/tls.exe" \
     "$tmp/client.obj" "$tmp/adjacent.lib" "$tmp/kernel32.lib"
+
+printf 'LIBRARY KERNEL32.dll\nEXPORTS\n GetCommandLineA\n RaiseException\n SetUnhandledExceptionFilter\n RtlCaptureContext\n RtlPcToFileHeader\n RtlLookupFunctionEntry\n RtlVirtualUnwind\n' > "$tmp/seh.def"
+printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __C_specific_handler\n __CxxFrameHandler3\n _CxxThrowException\n __uncaught_exceptions\n __current_exception\n __current_exception_context\n' > "$tmp/eh.def"
+for dll in seh eh; do
+    llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
+done
+ehflags=(--target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -fexceptions -funwind-tables)
+clang "${ehflags[@]}" -c "$(dirname "$0")/windows_exception.c" -o "$tmp/seh.obj"
+clang++ "${ehflags[@]}" -fno-rtti -c "$(dirname "$0")/windows_throw.cpp" -o "$tmp/throw.obj"
+lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/exceptions.exe" \
+    "$tmp/seh.obj" "$tmp/throw.obj" "$tmp/seh.lib" "$tmp/eh.lib" "$tmp/kernel32.lib"

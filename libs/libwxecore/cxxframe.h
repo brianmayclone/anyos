@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+// MSVC x64 FH3 uses image-relative references. Restrict catches to simple
+// values with no copy constructor, adjustment, or destruction requirement.
+// An unsupported language frame must never look like an accepted catch.
+#pragma once
+
+typedef struct {
+    U32 magic, states, cleanup, tries, try_map, entries, ip_map, helper, types, flags;
+} FuncInfo;
+typedef struct { U32 ip; int state; } StateEntry;
+typedef struct { int next; U32 action; } UnwindStep;
+typedef struct { int low, high, last; U32 count, handlers; } TryBlock;
+typedef struct { U32 flags, type; int dest; U32 handler; int parent; } CatchBlock;
+typedef struct { U32 flags, destroy, forward, types; } ThrowInfo;
+typedef struct { U32 flags, type; int offset, vbptr, vbtable; U32 size, copy; } Catchable;
+
+static int same_type(const Image *lhs, U32 left, const Image *rhs, U32 right) {
+    // TypeDescriptor contains a vtable and a cached name before the
+    // null-terminated decorated name. Identical types can live in two DLLs.
+    for (U64 i = 16; i < 1040; ++i) {
+        const Byte *a = span(lhs, left + i, 1);
+        const Byte *b = span(rhs, right + i, 1);
+        if (!a || !b || *a != *b)
+            return 0;
+        if (!*a)
+            return i > 16;
+    }
+    return 0;
+}
+
+static int match_object(Record *record, Frame *f, const CatchBlock *block) {
+    Image thrown;
+    if (record->count != 4 || record->params[0] != 0x19930520 || !record->params[1] ||
+        !image_at(record->params[2], &thrown) || record->params[3] != (U64)thrown.base)
+        return -1;
+    const ThrowInfo *info = span(&thrown, record->params[2] - record->params[3], sizeof(*info));
+    if (!info || info->destroy || info->forward || !info->types)
+        return -1;
+    const U32 *types = span(&thrown, info->types, 8);
+    if (!types || types[0] != 1)
+        return -1;
+    const Catchable *object = span(&thrown, types[1], sizeof(*object));
+    if (!object || object->flags != 1 || object->copy || object->offset ||
+        object->vbptr != -1 || !object->size || object->size > 16 ||
+        !in_stack(user_stack(), record->params[1], object->size))
+        return -1;
+    if (!block->type)
+        return block->dest ? -1 : 1;
+    if (!same_type(&f->image, block->type, &thrown, object->type))
+        return 0;
+    if (block->flags & ~3u)
+        return -1;
+    if (block->dest) {
+        U64 dest = f->land.frame + (int64_t)block->dest;
+        if (block->dest < 0 || !in_stack(user_stack(), dest, object->size))
+            return -1;
+        f->catch_dest = (void *)dest;
+        f->catch_size = object->size;
+    }
+    return 1;
+}
+
+static int handle_cpp(Record *record, Dispatch *d) {
+    Frame *f = d->frame;
+    const Image *img = &f->image;
+    const Byte *where = span(img, (U64)d->data - d->image_base, 4);
+    if (!where)
+        return 0;
+    const FuncInfo *fi = span(img, read32(where), sizeof(*fi));
+    if (!fi || (fi->magic & 0x1fffffffu) != 0x19930522 || fi->types || fi->flags > 1 ||
+        fi->states > 65536 || fi->entries > 65536 || fi->tries > 4096)
+        return 0;
+    if (record->code != CXX)
+        return fi->flags == 1;
+    const StateEntry *ips = span(img, fi->ip_map, fi->entries * sizeof(*ips));
+    if (!ips)
+        return 0;
+    U64 pc = d->control_pc - d->image_base;
+    int state = -1;
+    for (unsigned i = 0; i < fi->entries && ips[i].ip <= pc; ++i)
+        state = ips[i].state;
+    if (state < 0)
+        return 1;
+    if ((U32)state >= fi->states)
+        return 0;
+    if (record->flags & 2) {
+        const UnwindStep *steps = span(img, fi->cleanup, fi->states * sizeof(*steps));
+        if (!steps || !fi->cleanup)
+            return 0;
+        int stop = f->catching ? f->stop_state : -1;
+        while (state > stop) {
+            UnwindStep step = steps[state];
+            if (step.next >= state || step.next < -1)
+                return 0;
+            if (step.action) {
+                void *fn = span(img, step.action, 1);
+                if (!fn)
+                    return 0;
+                ((void (*)(void *, U64))fn)(NULL, f->land.frame);
+            }
+            state = step.next;
+        }
+        return 1;
+    }
+    const TryBlock *tries = span(img, fi->try_map, fi->tries * sizeof(*tries));
+    if (!tries && fi->tries)
+        return 0;
+    for (unsigned i = 0; i < fi->tries; ++i) {
+        const TryBlock *t = &tries[i];
+        if (state < t->low || state > t->high)
+            continue;
+        const CatchBlock *catches = span(img, t->handlers, (U64)t->count * sizeof(*catches));
+        if (!catches || t->count > 4096 || t->low < 0)
+            return 0;
+        for (unsigned j = 0; j < t->count; ++j) {
+            const CatchBlock *block = &catches[j];
+            int match = match_object(record, f, block);
+            if (match < 0)
+                return 0;
+            if (!match)
+                continue;
+            d->accepted = (U64)span(img, block->handler, 1);
+            if (!block->handler || !d->accepted)
+                return 0;
+            f->catching = 1;
+            f->stop_state = t->low - 1;
+            const UnwindStep *steps = span(img, fi->cleanup, fi->states * sizeof(*steps));
+            f->can_rethrow = fi->tries == 1 && fi->states == 2 && t->low == 0 &&
+                             t->high == 0 && t->last == 1 && steps &&
+                             steps[1].next == -1 && !steps[1].action;
+            return 1;
+        }
+    }
+    return 1;
+}
+
+EXPORT int __CxxFrameHandler3(Record *record, U64 frame, Context *ctx, Dispatch *d) {
+    (void)ctx;
+    if (d && d == thread_state()->active)
+        d->invalid = frame != d->establisher || !handle_cpp(record, d);
+    return 1;
+}
+
+// A direct throw; inside a simple catch resumes the original search.
+// Only allow it in the catch funclet itself when there are no intervening
+// cleanup actions. Never jump past a nested call or object destructor.
+typedef struct CatchTransfer {
+    Context resume;
+    Frame *frame;
+    U64 handler;
+    volatile int requested;
+} CatchTransfer;
+
+void RtlCaptureContext(Context *) __attribute__((returns_twice));
+
+static void resume_search(Context *ctx) {
+    CatchTransfer *pending = thread_state()->rethrow;
+    if (!pending || !pending->frame->can_rethrow)
+        fatal(CXX);
+    Image *img = &pending->frame->image;
+    Function *funclet = lookup(img, pending->handler);
+    if (!funclet || lookup(img, ctx->rip) != funclet)
+        fatal(CXX);
+    pending->requested = 1;
+    duplicate(ctx, &pending->resume, sizeof(*ctx));
+}
+
+static __declspec(noinline) U64 run_catch(ThreadState *thread, Frame *f, Record *record, U64 target) {
+    if (f->catch_dest)
+        duplicate(f->catch_dest, (const void *)record->params[1], f->catch_size);
+    CatchTransfer transfer;
+    CatchTransfer *previous = thread->rethrow;
+    transfer.frame = f;
+    transfer.handler = target;
+    transfer.requested = 0;
+    thread->rethrow = &transfer;
+    --thread->processing;
+    RtlCaptureContext(&transfer.resume);
+    U64 resume = transfer.requested ? 0 : ((U64 (*)(void *, U64))target)(NULL, f->land.frame);
+    ++thread->processing;
+    thread->rethrow = previous;
+    if (transfer.requested)
+        return 0;
+    if (!span(&f->image, resume - (U64)f->image.base, 1))
+        fatal(record->code);
+    return resume;
+}
