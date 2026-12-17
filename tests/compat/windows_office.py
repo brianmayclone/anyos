@@ -105,7 +105,7 @@ def diagnose(guest, target):
         # GetProcAddress can legitimately fail for optional APIs. Report
         # only the last miss and keep it distinct from a fatal import.
         if (timed_out or status) and not missing:
-            lookups = re.findall(rb"WXE32: unresolved ([a-zA-Z0-9._@-]{1,144})", output)
+            lookups = re.findall(rb"WXE32: unresolved (?:module |ordinal )?([a-zA-Z0-9._!@-]{1,144})", output)
             if lookups:
                 detail = f"  last unresolved lookup {lookups[-1].decode('ascii')}"
         result = "timeout after 60s" if timed_out else f"Windows exit {status}"

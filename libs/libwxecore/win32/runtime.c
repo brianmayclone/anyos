@@ -676,6 +676,10 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     SetLastError(6);
     return 0;
 }
+__declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThread(u32 base, u32 status) {
+    FreeLibrary(base);
+    ExitThread(status);
+}
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
     if (base != U(&__ImageBase) && base != image()) {
         SetLastError(6);

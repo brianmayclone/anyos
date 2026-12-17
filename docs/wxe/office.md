@@ -14,12 +14,12 @@ with external networking disabled. Each test used the built-in WXE loader.
 
 | Component | PE architecture | Result |
 | --- | --- | --- |
-| ODT self-extractor | i386 | Relaunched a second PE32 process. Last failed lookup was `DialogBoxParamW`. Both processes exited with `0xffffffff` |
-| Extracted ODT `setup.exe /configure odt.xml` | i386 | Reached missing `KERNEL32!RaiseException` and exited with 127 |
-| Retail `Office/Setup64.exe` | i386 | Reached missing `ADVAPI32!EventRegister` and exited with 127 |
+| ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
+| Extracted ODT `setup.exe /configure odt.xml` | i386 | Started workers, failed to load `urlmon.dll`, raised `0xc06d007e` and exited with 3 |
+| Retail `Office/Setup64.exe` | i386 | Started workers and remained in the guest after 60 seconds. The log included unresolved `LoadIconW` and `WININET.dll` lookups |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
-| `IntegratedOffice.exe` | AMD64 | Read the executable version and launched the original adjacent OfficeC2RClient.exe through WXE. The parent then exited with code 3 |
+| `IntegratedOffice.exe` | AMD64 | Launched the adjacent `OfficeC2RClient.exe`. In a follow-up run the parent returned 3 and the client continued independently until its C++ exception |
 
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. The setup probe
@@ -30,7 +30,9 @@ The three x64 probes launched each component from the same cabinet
 individually. They do not verify deployment, service installation,
 activation, Word or Excel. The client also calls unresolved resource,
 formatting and CRT functions before the throw. The original cause of that
-exception remains undetermined.
+exception remains undetermined. The full offline suite also ran the optional
+signed-file query against the original deployment tool and returned 0.
+This tests reading a signature, without establishing publisher trust.
 
 The Win64 runtime now provides [read-only MSI queries](installer.md),
 Winsock startup and address resolution, COM apartment lifetime and
@@ -53,6 +55,9 @@ and [native child processes #73](https://github.com/brianmayclone/anyos/issues/7
 it reached the adjacent client by its relative name. WXE started the client
 in a separate address space. The helper exited with code 3 during client
 initialization. That code alone does not establish a specific Windows error.
+The separate [child lifetime test #74](https://github.com/brianmayclone/anyos/issues/74)
+checks that an ordinary parent exit leaves the child running. The next
+networking work includes [WinINet #75](https://github.com/brianmayclone/anyos/issues/75).
 
 Track [Office installation #38](https://github.com/brianmayclone/anyos/issues/38),
 [native PE32 execution #41](https://github.com/brianmayclone/anyos/issues/41),

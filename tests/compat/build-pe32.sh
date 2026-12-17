@@ -47,6 +47,7 @@ EXPORTS
  LCIDToLocaleName@16
  LocaleNameToLCID@8
  LoadLibraryExA@12
+ FreeLibraryAndExitThread@8
  SetDefaultDllDirectories@4
  SetProcessMitigationPolicy@12
  GetProcessMitigationPolicy@16

@@ -112,6 +112,7 @@ API int LCIDToLocaleName(u32, uint16_t *, int, u32);
 API u32 LocaleNameToLCID(const uint16_t *, u32);
 API void RaiseException(u32, u32, u32, const u32 *);
 API u32 LoadLibraryExA(const char *, u32, u32);
+API void FreeLibraryAndExitThread(u32, u32);
 API int SetDefaultDllDirectories(u32);
 API int SetProcessMitigationPolicy(u32, const u32 *, u32);
 API int GetProcessMitigationPolicy(u32, u32, u32 *, u32);
@@ -411,7 +412,12 @@ static u32 __stdcall thread_main(void *arg) {
         return 3;
     SetLastError(445);
     tls()[1] = 92;
-    return GetLastError() == 445 ? 97 : 4;
+    if (GetLastError() != 445)
+        return 4;
+    u32 module = LoadLibraryExA("kernel32.dll", 0, 0x800);
+    if (module)
+        FreeLibraryAndExitThread(module, 97);
+    return 5;
 }
 static int thread_test(void) {
     u32 state[6] = {GetCurrentProcessId(),  0,
