@@ -375,11 +375,76 @@ static int timer_test(void) {
     return h && SetWaitableTimerEx(h, &expired, 100, 0, 0, 0, 0) && CancelWaitableTimer(h) &&
            !WaitForSingleObject(h, 0) && !WaitForSingleObject(h, 0) && CloseHandle(h);
 }
+API u32 RegisterWindowMessageW(const uint16_t *);
+API u32 RegisterWindowMessageA(const char *);
+API int UnregisterClassW(const uint16_t *, u32);
+API int GetStringTypeW(u32, const uint16_t *, int, uint16_t *);
+API int LCMapStringEx(const uint16_t *, u32, const uint16_t *, int, uint16_t *, int, void *, void *, u32);
+API uint16_t RegisterClassExW(const u32 *);
+API u32 CreateWindowExW(u32, u32, const uint16_t *, u32, int, int, int, int, u32, u32, u32, u32);
+API int DefWindowProcW(u32, u32, u32, u32);
+API int SendMessageW(u32, u32, u32, u32);
+API u32 SHGetFolderPathW(u32, u32, u32, u32, uint16_t *);
+API u32 K32GetModuleFileNameExW(u32, u32, uint16_t *, u32);
+API int GetSystemPowerStatus(u32 *);
+API void GetSystemTimePreciseAsFileTime(uint64_t *);
+API int CreateWellKnownSid(u32, const void *, void *, u32 *);
+API int CheckTokenMembership(u32, const void *, int *);
+API int RevertToSelf(void);
+API int OpenThreadToken(u32, u32, int, u32 *);
+static u32 messages;
+static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
+    if (msg == 0x81 && l && *(u32 *)l == 199 && ((u32 *)l)[3] == ~2u)
+        messages |= 1;
+    if (msg == 1)
+        messages |= 2;
+    if (msg == 0x400)
+        return w + l;
+    if (msg == 2)
+        messages |= 4;
+    if (msg == 0x82)
+        messages |= 8;
+    return DefWindowProcW(h, msg, w, l);
+}
+static int window_test(void) {
+    u32 msg = RegisterWindowMessageW(L"WxeProbeEvent");
+    if (msg < 0xc000 || msg > 0xffff || RegisterWindowMessageA("WxeProbeEvent") != msg ||
+        RegisterWindowMessageA("WxeAnotherEvent") == msg)
+        return 0;
+    u32 wc[12] = {48, 0, (u32)window_proc, 0, 0, loaded, 0, 0, 0, 0, (u32)L"WXE32Test", 0};
+    u32 atom = RegisterClassExW(wc);
+    if (!atom || RegisterClassExW(wc) || GetLastError() != 1410)
+        return 0;
+    u32 h = CreateWindowExW(0, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
+    return h && messages == 3 && SendMessageW(h, 0x400, 3, 7) == 10 &&
+           !UnregisterClassW((const uint16_t *)atom, loaded) && GetLastError() == 1412 && DestroyWindow(h) &&
+           messages == 15 && UnregisterClassW(L"WXE32Test", loaded) &&
+           !UnregisterClassW(L"WXE32Test", loaded) && GetLastError() == 1411 &&
+           RegisterClassExW(wc) == atom && UnregisterClassW((const uint16_t *)atom, loaded);
+}
+static int status_test(void) {
+    uint16_t buf[260];
+    u32 power[3], sid[4], n = 0, h;
+    uint64_t now = 0;
+    int member;
+    GetSystemTimePreciseAsFileTime(&now);
+    return now && GetSystemPowerStatus(power) && (power[0] & 255) == 255 &&
+           K32GetModuleFileNameExW(~0u, 0, buf, 260) > 0 && !SHGetFolderPathW(0, 35, 0, 0, buf) &&
+           buf[0] == 'C' && buf[3] == 'P' && !OpenThreadToken(~1u, 8, 0, &h) && GetLastError() == 1008 &&
+           RevertToSelf() && !CreateWellKnownSid(26, 0, 0, &n) && GetLastError() == 122 && n == 16 &&
+           CreateWellKnownSid(26, 0, sid, &n) && sid[2] == 32 && sid[3] == 544 &&
+           CreateWellKnownSid(1, 0, sid, &n) && n == 12 && CheckTokenMembership(0, sid, &member) && member;
+}
 static int profile_test(void) {
     u32 p, sys, info[9] = {0}, value = 0;
     uint16_t buf[8];
     GetSystemInfo(info);
     char str[6] = "12";
+    if (!GetStringTypeW(1, L"A3 ß", -1, buf) || !(buf[0] & 1) || !(buf[1] & 4) || !(buf[2] & 8) ||
+        !(buf[3] & 2) || !(buf[4] & 32) ||
+        LCMapStringEx(L"de-DE", 0x200, L"fünf", -1, buf, 8, 0, 0, 0) != 5 || buf[0] != 'F' ||
+        buf[1] != 0xdc || buf[4] || LCMapStringEx(0, 0x100, buf, 4, buf, 3, 0, 0, 0) || GetLastError() != 122)
+        return 0;
     return GetProcessAffinityMask(~0u, &p, &sys) && p && p == sys && sys == info[4] &&
            GetLocaleInfoEx(0, 0x5c, 0, 0) == 6 && GetLocaleInfoEx(L"en-US", 0x5c, buf, 6) == 6 &&
            buf[3] == 'U' && GetLocaleInfoEx(L"de-DE", 0x20000001, (uint16_t *)&value, 2) == 2 &&
@@ -673,6 +738,10 @@ int mainCRTStartup(void) {
         return 76;
     if (!thread_test())
         return 77;
+    if (!window_test())
+        return 78;
+    if (!status_test())
+        return 79;
     if (!profile_test())
         return 74;
     if (!sync_test())

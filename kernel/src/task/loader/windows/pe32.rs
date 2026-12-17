@@ -143,6 +143,7 @@ fn link(
                 | "gdi32.dll"
                 | "comctl32.dll"
                 | "version.dll"
+                | "imm32.dll"
                 | "ws2_32.dll"
                 | "user32.dll"
         ) || dll.starts_with("api-ms-win-core-")

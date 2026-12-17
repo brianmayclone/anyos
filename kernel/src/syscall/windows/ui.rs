@@ -13,6 +13,7 @@ mod formats;
 
 #[derive(Default, Copy, Clone)]
 pub(super) struct WindowState {
+    class_atom: u64,
     procedure: u64,
     creation: [u64; 10],
     host: u32,
@@ -55,28 +56,51 @@ fn register(pd: u64, arg: u64, wide: bool) -> Option<u64> {
     }
     let mut table = WXE_PROCESSES.lock();
     let classes = &mut table.iter_mut().find(|p| p.pd == pd)?.classes;
-    if classes.len() >= 128 || classes.iter().any(|c| c.name.eq_ignore_ascii_case(&name)) {
+    if classes.iter().any(|c| c.name.eq_ignore_ascii_case(&name)) {
+        return None;
+    }
+    if let Some(index) = classes.iter().position(|c| c.procedure == 0) {
+        classes[index] = Class { name, procedure };
+        return Some(0xc000 + index as u64);
+    }
+    if classes.len() >= 128 {
         return None;
     }
     classes.push(Class { name, procedure });
     Some(0xc000 + classes.len() as u64 - 1)
 }
 
-fn lookup(pd: u64, key: u64, wide: bool) -> Option<u64> {
+// Keep atoms stable when a different class is removed. Resolve the name
+// before locking the process table, then check live owners while locked.
+fn class_info(pd: u64, key: u64, wide: bool, remove: bool) -> Result<(u64, u64), u32> {
     let name = if key > 0xffff {
-        Some(read_wxe_string(key, wide)?)
+        Some(read_wxe_string(key, wide).ok_or(87u32)?)
     } else {
         None
     };
-    let table = WXE_PROCESSES.lock();
-    let classes = &table.iter().find(|p| p.pd == pd)?.classes;
-    let class = match name {
-        Some(name) => classes
-            .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(&name))?,
-        None => classes.get(key.checked_sub(0xc000)? as usize)?,
+    let mut table = WXE_PROCESSES.lock();
+    let process = table.iter_mut().find(|p| p.pd == pd).ok_or(6u32)?;
+    let index = match name {
+        Some(name) => process.classes.iter()
+            .position(|c| c.name.eq_ignore_ascii_case(&name)).ok_or(1411u32)?,
+        None => key.checked_sub(0xc000).ok_or(1411u32)? as usize,
     };
-    Some(class.procedure)
+    let class = process.classes.get_mut(index).ok_or(1411u32)?;
+    if class.procedure == 0 {
+        return Err(1411);
+    }
+    let atom = 0xc000 + index as u64;
+    let procedure = class.procedure;
+    if remove {
+        if (process.ui.class_atom == atom && !process.ui.close_sent && process.ui.quit.is_none())
+            || process.helper_windows.iter().flatten().any(|h| h.class_atom == atom)
+        {
+            return Err(1412); // ERROR_CLASS_HAS_WINDOWS
+        }
+        class.name.clear();
+        class.procedure = 0;
+    }
+    Ok((atom, procedure))
 }
 
 /// One owning thread, one outstanding request. Bound the wait and never
@@ -512,12 +536,13 @@ const HELPER_LIMIT: usize = 64;
 
 #[derive(Clone, Copy)]
 pub(super) struct HelperWindow {
+    class_atom: u64,
     procedure: u64,
     owner: u32,
     creation: [u64; 10],
 }
 
-fn create_helper(pd: u64, procedure: u64, creation: [u64; 10]) -> Option<u64> {
+fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10]) -> Option<u64> {
     let owner = scheduler::current_tid();
     let mut table = WXE_PROCESSES.lock();
     let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.helper_windows;
@@ -528,7 +553,7 @@ fn create_helper(pd: u64, procedure: u64, creation: [u64; 10]) -> Option<u64> {
     if index == slots.len() {
         slots.push(None);
     }
-    slots[index] = Some(HelperWindow { procedure, owner, creation });
+    slots[index] = Some(HelperWindow { class_atom, procedure, owner, creation });
     Some(HELPER_BASE + index as u64)
 }
 
@@ -561,7 +586,7 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
 }
 
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
-    let procedure = lookup(pd, regs.rdx, wide)?;
+    let (class_atom, procedure) = class_info(pd, regs.rdx, wide, false).ok()?;
     let width = stack_arg(regs, 7)? as u32;
     let height = stack_arg(regs, 8)? as u32;
     let (mut width, mut height) = if width == 0x80000000 {
@@ -596,10 +621,13 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         regs.rdx,
         regs.r10 as u32 as u64,
     ];
-    let message_only = creation[3] == (-3i64) as u64; // HWND_MESSAGE
+    // HWND_MESSAGE crosses the PE32 gate as a zero-extended DWORD.
+    let message_only = creation[3] == (-3i64) as u64
+        || (creation[3] == (-3i32) as u32 as u64
+            && scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386);
     let hidden_popup = width == 0 && height == 0 && regs.r9 & 0x90000000 == 0x80000000;
     if message_only || hidden_popup {
-        return create_helper(pd, procedure, creation);
+        return create_helper(pd, class_atom, procedure, creation);
     }
     if s.host != 0 && s.quit.is_none() {
         return None;
@@ -636,6 +664,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     };
     state(pd, |s| {
         *s = WindowState {
+            class_atom,
             procedure,
             creation,
             host,
@@ -884,6 +913,15 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == LOAD_STRING_W {
         return resources::load_string_w(arg, regs.rdx as u32, regs.r8, regs.r9 as i32)
             .unwrap_or(0);
+    }
+    if matches!(nr, UNREGISTER_A | UNREGISTER_W) {
+        return match class_info(pd, arg, nr == UNREGISTER_W, true) {
+            Ok(_) => 1,
+            Err(error) => {
+                write_user_u32(last_error_address(), error);
+                0
+            }
+        };
     }
     if matches!(nr, REGISTER | REGISTER_W) {
         return register(pd, arg, nr == REGISTER_W).unwrap_or(0);

@@ -143,6 +143,81 @@ static const u16 name[] = L"WXE32Dialog";
 static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
     return active && active->hwnd == hwnd ? active->proc(hwnd, message, w, l) : 0;
 }
+// Marshal WNDCLASS[A/W] and WNDCLASSEX[A/W] into the existing WXE
+// class service. The procedure always runs on the PE32 owner's stack.
+static u16 register_class(const u32 *wc, int extended, int wide) {
+    if (!wc || (extended && wc[0] != 48)) {
+        SetLastError(87);
+        return 0;
+    }
+    wc += extended;
+    if (!wc[1] || !wc[9]) {
+        SetLastError(87);
+        return 0;
+    }
+    uint64_t native[10] = {0};
+    native[0] = sizeof native | ((uint64_t)wc[0] << 32);
+    native[1] = wc[1];
+    native[8] = wc[9];
+    u32 atom = wxe_call(wide ? 0x11b : 0x110, U(native), 0, 0, 0);
+    if (!atom)
+        SetLastError(1410);
+    return atom;
+}
+u16 WIN(RegisterClassExW, 4) RegisterClassExW(const u32 *wc) { return register_class(wc, 1, 1); }
+u16 WIN(RegisterClassExA, 4) RegisterClassExA(const u32 *wc) { return register_class(wc, 1, 0); }
+u16 WIN(RegisterClassW, 4) RegisterClassW(const u32 *wc) { return register_class(wc, 0, 1); }
+u16 WIN(RegisterClassA, 4) RegisterClassA(const u32 *wc) { return register_class(wc, 0, 0); }
+
+static DialogProc window_proc(u32 h) { return PTR(wxe_call(0x12d, h, 0, 0, 0)); }
+static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
+                         u32 parent, u32 menu, u32 instance, u32 arg) {
+    u32 h =
+        wxe_call12(wide ? 0x112 : 0x111, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
+    if (!h) {
+        SetLastError(1407);
+        return 0;
+    }
+    uint64_t native[10];
+    DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
+    if (!proc)
+        return h; // native child control
+    u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], (u32)native[3],
+                    (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
+                    (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
+    int accepted = proc(h, 0x81, 0, U(info));
+    if (!accepted || proc(h, 1, 0, U(info)) == -1) {
+        if (wxe_call(0x119, h, 0, 0, 0)) {
+            if (accepted)
+                proc(h, 2, 0, 0);
+            proc(h, 0x82, 0, 0);
+        }
+        return 0;
+    }
+    return h;
+}
+u32 WIN(CreateWindowExW, 48) CreateWindowExW(u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx,
+                                             u32 cy, u32 parent, u32 menu, u32 instance, u32 arg) {
+    return create_window(1, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
+}
+u32 WIN(CreateWindowExA, 48) CreateWindowExA(u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx,
+                                             u32 cy, u32 parent, u32 menu, u32 instance, u32 arg) {
+    return create_window(0, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
+}
+int __stdcall DestroyWindow(u32);
+int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
+    (void)w;
+    (void)l;
+    if (msg == 0x10)
+        DestroyWindow(h);
+    if (msg == 0x81 || msg == 0x84)
+        return 1; // WM_NCCREATE, HTCLIENT
+    return 0;
+}
+int WIN(DefWindowProcA, 16) DefWindowProcA(u32 h, u32 msg, u32 w, u32 l) {
+    return DefWindowProcW(h, msg, w, l);
+}
+void WIN(PostQuitMessage, 4) PostQuitMessage(int code) { wxe_call(0x116, code, 0, 0, 0); }
 u32 WIN(GetDlgItem, 8) GetDlgItem(u32 hwnd, int id) { return wxe_call(0x127, hwnd, id, 0, 0); }
 int WIN(SetDlgItemTextW, 12) SetDlgItemTextW(u32 hwnd, int id, const u16 *s) {
     u32 child = GetDlgItem(hwnd, id);
@@ -250,6 +325,9 @@ int WIN(SendMessageW, 16) SendMessageW(u32 hwnd, u32 msg, u32 w, u32 l) {
         return font_message(hwnd, msg, w);
     if (active && active->hwnd == hwnd && msg >= 0x400)
         return forward(hwnd, msg, w, l);
+    DialogProc proc = window_proc(hwnd);
+    if (proc && proc != forward)
+        return proc(hwnd, msg, w, l);
     return wxe_call(0x12a, hwnd, msg, w, l);
 }
 int WIN(SendDlgItemMessageW, 20) SendDlgItemMessageW(u32 hwnd, int id, u32 msg, u32 w, u32 l) {
@@ -414,7 +492,13 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     }
     if (active && active->hwnd == hwnd)
         return 0;
-    return wxe_call(0x119, hwnd, 0, 0, 0) != 0;
+    u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
+    if (result > 65535) {
+        DialogProc proc = PTR(result);
+        proc(hwnd, 2, 0, 0);
+        proc(hwnd, 0x82, 0, 0);
+    }
+    return result != 0;
 }
 int WIN(GetMessageW, 16) GetMessageW(u32 *out, u32 hwnd, u32 low, u32 high) {
     if (!out || low || high || (hwnd && (!active || active->hwnd != hwnd))) {
@@ -434,7 +518,8 @@ int WIN(GetMessageW, 16) GetMessageW(u32 *out, u32 hwnd, u32 low, u32 high) {
 int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     if (!msg)
         return 0;
-    return forward(msg[0], msg[1], msg[2], msg[3]);
+    DialogProc proc = window_proc(msg[0]);
+    return proc ? proc(msg[0], msg[1], msg[2], msg[3]) : 0;
 }
 int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
     if (!msg || msg[1] != 0x100)
@@ -467,4 +552,41 @@ int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
         return 0;
     }
     return 1;
+}
+
+// Both registrations use the session's USER atom table. WXE already
+// provides per-user name interning, including stable IDs across processes.
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+u32 WIN(RegisterWindowMessageW, 4) RegisterWindowMessageW(const u16 *name) {
+    return wxe_call(0x145, U(name), 0, 0, 0);
+}
+u32 WIN(RegisterWindowMessageA, 4) RegisterWindowMessageA(const char *name) {
+    u16 text[256];
+    return MultiByteToWideChar(0, 0, name, -1, text, 256) ? RegisterWindowMessageW(text) : 0;
+}
+u32 WIN(RegisterClipboardFormatW, 4) RegisterClipboardFormatW(const u16 *name) {
+    return RegisterWindowMessageW(name);
+}
+u32 WIN(RegisterClipboardFormatA, 4) RegisterClipboardFormatA(const char *name) {
+    return RegisterWindowMessageA(name);
+}
+int WIN(GetClipboardFormatNameW, 12) GetClipboardFormatNameW(u32 id, u16 *out, int n) {
+    return wxe_call(0x146, id, U(out), n, 0);
+}
+
+// No input-method contexts are provisioned by WXE yet. Disabling them
+// is idempotent for the current thread and for this process. Do not
+// allow requests targeting an arbitrary anyOS thread.
+int WIN(ImmDisableIME, 4) ImmDisableIME(u32 thread) {
+    if (thread && thread != UINT32_MAX && thread != DWORD(teb() + 0x24)) {
+        SetLastError(87);
+        return 0;
+    }
+    return 1;
+}
+int WIN(UnregisterClassW, 8) UnregisterClassW(const u16 *key, u32 instance) {
+    return wxe_call(0x14b, U(key), instance, 0, 0);
+}
+int WIN(UnregisterClassA, 8) UnregisterClassA(const char *key, u32 instance) {
+    return wxe_call(0x14a, U(key), instance, 0, 0);
 }

@@ -12,6 +12,9 @@ pub fn build() {
             .args(["-f", "win32", "win32/gate.asm", "-o"])
             .arg(dir.join("gate32.obj")),
     );
+    run(Command::new("python3")
+        .arg("win32/nls.py")
+        .arg(dir.join("nls.inc")));
     let zlib = "../../third_party/libgit2/deps/zlib";
     println!("cargo:rerun-if-changed={zlib}");
     for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32"] {
@@ -37,6 +40,7 @@ pub fn build() {
         "runtime",
         "exception",
         "profile",
+        "nls",
         "process",
         "completion",
         "timer",
@@ -105,6 +109,7 @@ pub fn build() {
                 "/export:RaiseException=_RaiseException@16",
                 "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
+                "nls32.obj",
                 "process32.obj",
                 "completion32.obj",
                 "timer32.obj",

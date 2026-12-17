@@ -85,7 +85,12 @@ EXPORTS
  PostQueuedCompletionStatus@16
  GetProcessAffinityMask@12
  GetSystemInfo@4
+ K32GetModuleFileNameExW@16
+ GetSystemPowerStatus@4
+ GetSystemTimePreciseAsFileTime@4
  GetLocaleInfoEx@16
+ GetStringTypeW@16
+ LCMapStringEx@36
  GetExitCodeProcess@8
  CloseHandle@4
  GetThreadTimes@20
@@ -96,9 +101,9 @@ EXPORTS
  MulDiv@12
  SetEnvironmentVariableW@8
 DEF
-printf 'LIBRARY USER32.dll\nEXPORTS\n MessageBoxW@16\n DialogBoxParamW@20\n CreateDialogParamW@20\n DestroyWindow@4\n EndDialog@8\n GetDlgItem@8\n SetDlgItemTextW@12\n GetDlgItemTextW@16\n EnableWindow@8\n IsWindowEnabled@4\n CheckDlgButton@12\n IsDlgButtonChecked@8\n SendDlgItemMessageW@20\n GetDC@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
+printf 'LIBRARY USER32.dll\nEXPORTS\n RegisterWindowMessageW@4\n RegisterWindowMessageA@4\n UnregisterClassW@8\n RegisterClassExW@4\n CreateWindowExW@48\n DefWindowProcW@16\n SendMessageW@16\n MessageBoxW@16\n DialogBoxParamW@20\n CreateDialogParamW@20\n DestroyWindow@4\n EndDialog@8\n GetDlgItem@8\n SetDlgItemTextW@12\n GetDlgItemTextW@16\n EnableWindow@8\n IsWindowEnabled@4\n CheckDlgButton@12\n IsDlgButtonChecked@8\n SendDlgItemMessageW@20\n GetDC@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
-printf 'LIBRARY SHELL32.dll\nEXPORTS\n CommandLineToArgvW@8\n' > "$work/shell.def"
+printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW@20\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
 printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n' > "$work/gdi.def"
 llvm-dlltool -m i386 -k -d "$work/gdi.def" -l "$work/gdi.lib"
@@ -112,6 +117,10 @@ EXPORTS
  EventWrite@20
  OpenProcessToken@12
  DuplicateToken@12
+ CreateWellKnownSid@16
+ CheckTokenMembership@12
+ RevertToSelf@0
+ OpenThreadToken@16
  GetTokenInformation@20
  AllocateAndInitializeSid@44
  EqualSid@8
