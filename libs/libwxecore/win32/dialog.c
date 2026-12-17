@@ -137,8 +137,6 @@ static int parse(Reader r, Template *t) {
     return !r.bad;
 }
 
-extern int bind_window(u32 h);
-extern void unbind_window(u32 h);
 static Session *active;
 static Session modeless;
 static u32 class_atom;
@@ -188,11 +186,17 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     }
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
-    if (!proc)
-        return h; // native child control
-    if (!bind_window(h)) {
+    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0};
+    if (!bind_window(h, binding)) {
         wxe_call(0x119, h, 0, 0, 0);
         return 0;
+    }
+    if (!proc) {
+        if (style & 0x08000000)
+            wxe_call(0x147, h, 0, 0, 0);
+        if (!(style & 0x10000000))
+            wxe_call(0x117, h, 0, 0, 0);
+        return h; // native child control
     }
     u32 index = wxe_call(0x14f, h, 0, 0, 0) - 0xc000;
     if (index < 128)
@@ -202,12 +206,12 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
     int accepted = proc(h, 0x81, 0, U(info));
     if (!accepted || proc(h, 1, 0, U(info)) == -1) {
-        unbind_window(h);
         if (wxe_call(0x119, h, 0, 0, 0)) {
             if (accepted)
                 proc(h, 2, 0, 0);
             proc(h, 0x82, 0, 0);
         }
+        unbind_window(h);
         return 0;
     }
     return h;
@@ -446,6 +450,7 @@ int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
     return 1;
 }
 
+int __stdcall GetMessageW(u32 *, u32, u32, u32);
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
     // Default dialog units approximate the average advance and line height
     // of an 8pt system font. Scale once at the process's effective DPI.
@@ -469,23 +474,18 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!window)
         return -1;
     s->hwnd = window;
-    if (!bind_window(window))
+    WindowInfo binding = {U(forward), instance, 0, 0, f->style, f->extended, U(s->proc)};
+    if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);
     u32 focus = 0, def = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
-        u32 child = wxe_call12(0x112, i->extended, U(i->class_name), U(i->title), i->style | 0x40000000,
-                               MulDiv(i->x, unit, 8), MulDiv(i->y, unit, 8), MulDiv(i->w, unit, 8),
-                               MulDiv(i->h, unit, 8), window, i->id, instance, 0);
-        if (!child) {
-            SetLastError(1407);
+        u32 child = create_window(1, i->extended, U(i->class_name), U(i->title), i->style | 0x40000000,
+                                  MulDiv(i->x, unit, 8), MulDiv(i->y, unit, 8), MulDiv(i->w, unit, 8),
+                                  MulDiv(i->h, unit, 8), window, i->id, instance, 0);
+        if (!child)
             return -1;
-        }
-        if (i->style & 0x08000000)
-            EnableWindow(child, 0);
-        if (!(i->style & 0x10000000))
-            ShowWindow(child, 0);
         if ((i->style & 0x18010000) == 0x10010000 && !focus)
             focus = child;
         if ((i->style & 15) == 1 && (i->class_name[0] == 'B' || i->class_name[0] == 'b'))
@@ -497,8 +497,9 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (s == &modeless)
         return (int)window;
     while (!s->done) {
-        uint64_t msg[6];
-        int rc = wxe_call(0x113, U(msg), 0, 0, 0);
+        // UpdateWindow may already have staged input in the thread queue.
+        u32 msg[7];
+        int rc = GetMessageW(msg, window, 0, 0);
         if (rc <= 0)
             return rc < 0 ? -1 : 2;
         u32 event = (u32)msg[1], w = (u32)msg[2], l = (u32)msg[3];
@@ -594,11 +595,11 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
         DialogProc proc = PTR(result);
         proc(hwnd, 2, 0, 0);
         proc(hwnd, 0x82, 0, 0);
-        unbind_window(hwnd);
     }
+    if (result)
+        unbind_window(hwnd);
     return result != 0;
 }
-int __stdcall GetMessageW(u32 *, u32, u32, u32);
 int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     if (!msg)
         return 0;

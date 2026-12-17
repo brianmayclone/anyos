@@ -261,12 +261,13 @@ class Guest:
         finally:
             path.unlink(missing_ok=True)
 
-    def gui(self):
+    def windows_dialogs(self):
         print("WXE MessageBoxW / MessageBoxA", flush=True)
         self.enter("wxe run /system/bin/dialog.exe")
         for key in ["ret", "esc"]:
             self.wait(rb"first_present tid=\d+ win=\d+ size=432x126")
             self.screenshot("windows-" + key)
+            self.check_windows_dock(custom=False)
             self.key(key)
         check(re.search(rb"wxe run: process \d+ exited with 42", self.wait(self.done)),
               "incorrect Windows button IDs")
@@ -290,6 +291,9 @@ class Guest:
         check(re.search(rb"first_present tid=\d+ win=\d+ size=360x124", out)
               and re.search(rb"wxe run: process \d+ exited with 34", out),
               "incorrect standard or extended PE32 dialog result")
+
+    def gui(self):
+        self.windows_dialogs()
         time.sleep(.75)
         print("LXE XCB", flush=True)
         self.enter("lxe gui /opt/x11")

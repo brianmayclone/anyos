@@ -63,6 +63,14 @@ API u32 LoadImageW(u32, const uint16_t *, u32, int, int, u32);
 API u32 CopyIcon(u32);
 API int DestroyIcon(u32);
 API int GetSystemMetrics(int);
+API u32 GetWindowLongW(u32, int);
+API u32 GetWindowLongA(u32, int);
+API u32 SetWindowLongW(u32, int, u32);
+API u32 SetWindowLongA(u32, int, u32);
+API int InvalidateRect(u32, const int *, int);
+API int UpdateWindow(u32);
+API int PeekMessageW(u32 *, u32, u32, u32, u32);
+API int PostMessageW(u32, u32, u32, u32);
 API int GdipCreateBitmapFromHICON(u32, u32 *);
 static int icon_test(void) {
     u32 module = GetModuleHandleA(0), icon = LoadIconW(module, L"APPICON");
@@ -405,8 +413,22 @@ static int test_random(void) {
         seen |= data[j];
     return !!seen;
 }
-static unsigned init_count, destroy_count;
+static unsigned init_count, destroy_count, paint_count;
+static int paint_test(u32 h) {
+    int empty[4] = {5, 6, 5, 8}, area[4] = {1, 2, 5, 6};
+    u32 msg[7];
+    if (!PostMessageW(h, 15, 123, 456) || !PostMessageW(h, 0x100, 'A', 1) || !UpdateWindow(h) ||
+        paint_count != 1 || !UpdateWindow(h) || paint_count != 1 || !PeekMessageW(msg, h, 15, 15, 1) ||
+        msg[2] != 123 || msg[3] != 456 || !PeekMessageW(msg, h, 0x100, 0x100, 1) || msg[2] != 'A' ||
+        !InvalidateRect(h, empty, 0) || !UpdateWindow(h) || paint_count != 1 || !InvalidateRect(h, area, 0) ||
+        !InvalidateRect(h, 0, 0) || !PeekMessageW(msg, h, 15, 15, 0) || !UpdateWindow(h) ||
+        paint_count != 2 || !UpdateWindow(h) || paint_count != 2 || PeekMessageW(msg, h, 15, 15, 1))
+        return 0;
+    return 1;
+}
 static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    if (msg == 15)
+        ++paint_count;
     if (msg == 0x110) {
         u32 label = GetDlgItem(h, 10);
         if (!label)
@@ -424,9 +446,13 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
             }
             uint16_t buf[48];
             u32 check = GetDlgItem(h, 11);
-            if (!check || !SetDlgItemTextW(h, 10, L"Press Escape to close.") ||
-                GetDlgItemTextW(h, 10, buf, 48) != 22 || buf[0] != 'P' || buf[21] != '.' ||
-                !IsWindowEnabled(check) || EnableWindow(check, 0) || IsWindowEnabled(check) ||
+            if (!check || !paint_test(h) || GetWindowLongW(h, 4) != (u32)on_dialog ||
+                SetWindowLongA(h, 8, 567) || GetWindowLongW(h, 8) != 567 || GetWindowLongA(h, -21) ||
+                GetWindowLongW(label, -12) != 10 || GetWindowLongA(label, -8) != h ||
+                (GetWindowLongW(check, -16) & 0x58000000) != 0x50000000 ||
+                !SetDlgItemTextW(h, 10, L"Press Escape to close.") || GetDlgItemTextW(h, 10, buf, 48) != 22 ||
+                buf[0] != 'P' || buf[21] != '.' || !IsWindowEnabled(check) || EnableWindow(check, 0) ||
+                IsWindowEnabled(check) || !(GetWindowLongW(check, -16) & 0x08000000) ||
                 !EnableWindow(check, 1) || !CheckDlgButton(h, 11, 1) || IsDlgButtonChecked(h, 11) != 1 ||
                 SendDlgItemMessageW(h, 12, 0x402, 65, 0) || SendDlgItemMessageW(h, 12, 0x402, 75, 0) != 65) {
                 EndDialog(h, 48);
@@ -619,7 +645,8 @@ API int RevertToSelf(void);
 API int OpenThreadToken(u32, u32, int, u32 *);
 static u32 messages;
 static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
-    if (msg == 0x81 && l && *(u32 *)l == 199 && ((u32 *)l)[3] == ~2u)
+    if (msg == 0x81 && l && *(u32 *)l == 199 && ((u32 *)l)[3] == ~2u && !GetWindowLongW(h, -21) &&
+        !SetWindowLongW(h, -21, 0xa1234567))
         messages |= 1;
     if (msg == 1)
         messages |= 2;
@@ -627,15 +654,13 @@ static int __stdcall window_proc(u32 h, u32 msg, u32 w, u32 l) {
         return w + l;
     if (msg == 2)
         messages |= 4;
-    if (msg == 0x82)
+    if (msg == 0x82 && GetWindowLongA(h, -21) == 199)
         messages |= 8;
     return DefWindowProcW(h, msg, w, l);
 }
-API int PeekMessageW(u32 *, u32, u32, u32, u32);
 API int GetMessageW(u32 *, u32, u32, u32);
 API int DispatchMessageW(u32 *);
 API u32 MsgWaitForMultipleObjectsEx(u32, const u32 *, u32, u32, u32);
-API int PostMessageW(u32, u32, u32, u32);
 API int IdnToAscii(u32, const uint16_t *, int, uint16_t *, int);
 API int IdnToUnicode(u32, const uint16_t *, int, uint16_t *, int);
 API int GetComputerNameW(uint16_t *, u32 *);
@@ -822,8 +847,14 @@ static int window_test(void) {
     u32 atom = RegisterClassExW(wc);
     if (!atom || RegisterClassExW(wc) || GetLastError() != 1410)
         return 0;
-    u32 h = CreateWindowExW(0, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
+    u32 h = CreateWindowExW(0x80, atom, L"worker", 0, 0, 0, 0, 0, ~2u, 0, loaded, 199);
     u32 pending[7];
+    if (!h || GetWindowLongW(h, -4) != (u32)window_proc || GetWindowLongA(h, -6) != loaded ||
+        GetWindowLongW(h, -8) != ~2u || GetWindowLongA(h, -20) != 0x80 ||
+        GetWindowLongA(h, -21) != 0xa1234567 || SetWindowLongA(h, -21, 199) != 0xa1234567 ||
+        GetWindowLongW(h, -21) != 199 || GetWindowLongW(h, 8) || GetLastError() != 1413 ||
+        SetWindowLongW(h, -16, 1) || GetLastError() != 50 || GetWindowLongW(h, -16))
+        return 0;
     if (!h || !PostMessageW(h, 0x400, 7, 10) || MsgWaitForMultipleObjectsEx(0, 0, 0, 8, 0) ||
         !PeekMessageW(pending, h, 0, 0, 0) || pending[1] != 0x400 ||
         MsgWaitForMultipleObjectsEx(0, 0, 0, 8, 0) != 258 || MsgWaitForMultipleObjectsEx(0, 0, 0, 8, 4) ||
@@ -832,9 +863,10 @@ static int window_test(void) {
         return 0;
     return h && messages == 3 && SendMessageW(h, 0x400, 3, 7) == 10 &&
            !UnregisterClassW((const uint16_t *)atom, loaded) && GetLastError() == 1412 && DestroyWindow(h) &&
-           messages == 15 && UnregisterClassW(L"WXE32Test", loaded) &&
-           !UnregisterClassW(L"WXE32Test", loaded) && GetLastError() == 1411 &&
-           RegisterClassExW(wc) == atom && UnregisterClassW((const uint16_t *)atom, loaded);
+           messages == 15 && !GetWindowLongW(h, -21) && GetLastError() == 1400 &&
+           UnregisterClassW(L"WXE32Test", loaded) && !UnregisterClassW(L"WXE32Test", loaded) &&
+           GetLastError() == 1411 && RegisterClassExW(wc) == atom &&
+           UnregisterClassW((const uint16_t *)atom, loaded);
 }
 API void GetLocalTime(uint16_t *);
 API void GetSystemTime(uint16_t *);

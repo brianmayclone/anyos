@@ -4,7 +4,7 @@
 // the kernel boundary when another thread posts a message.
 #include "dispatcher.h"
 
-enum { THREADS = 128, WINDOWS = 128, LIMIT = 512 };
+enum { THREADS = 128, WINDOWS = 256, LIMIT = 512 };
 typedef struct {
     uintptr_t h;
     u32 msg;
@@ -24,7 +24,8 @@ static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
 #ifdef _M_IX86
 typedef struct {
-    u32 h, tid;
+    u32 h, tid, root, user, dialog_user, dialog_result;
+    WindowInfo info;
 } Owner;
 static Owner owners[WINDOWS];
 static u32 me(void) { return DWORD(teb() + 0x24); }
@@ -79,18 +80,111 @@ static int ensure_queue(void) {
     return free_slot >= 0 ? 1 : fail(8);
 }
 #ifdef _M_IX86
-int bind_window(u32 h) {
+static Owner *find_window(u32 h) {
+    for (unsigned i = 0; h && i < WINDOWS; ++i)
+        if (owners[i].h == h)
+            return &owners[i];
+    return NULL;
+}
+int bind_window(u32 h, WindowInfo info) {
     if (!ensure_queue())
         return 0;
     enter();
+    Owner *parent = info.style & 0x40000000 ? find_window(info.parent) : NULL;
     for (unsigned i = 0; i < WINDOWS; i++)
         if (!owners[i].h) {
-            owners[i] = (Owner){h, me()};
+            owners[i] = (Owner){.h = h, .tid = me(), .root = parent ? parent->root : h, .info = info};
             leave();
             return 1;
         }
     leave();
     return fail(8);
+}
+
+enum {
+    GWL_USERDATA = -21,
+    GWL_EXSTYLE = -20,
+    GWL_STYLE = -16,
+    GWL_ID = -12,
+    GWL_HWNDPARENT = -8,
+    GWL_HINSTANCE = -6,
+    GWL_WNDPROC = -4,
+    DWL_MSGRESULT = 0,
+    DWL_DLGPROC = 4,
+    DWL_USER = 8
+};
+static u32 window_long(u32 h, int index, int write, u32 value) {
+    enter();
+    Owner *owner = find_window(h);
+    if (!owner) {
+        leave();
+        return fail(1400); // ERROR_INVALID_WINDOW_HANDLE
+    }
+    WindowInfo *info = &owner->info;
+    u32 *field = NULL;
+    switch (index) {
+    case GWL_USERDATA:
+        field = &owner->user;
+        break;
+    case GWL_EXSTYLE:
+        field = &info->extended;
+        break;
+    case GWL_STYLE:
+        field = &info->style;
+        break;
+    case GWL_ID:
+        field = &info->id;
+        break;
+    case GWL_HWNDPARENT:
+        field = &info->parent;
+        break;
+    case GWL_HINSTANCE:
+        field = &info->instance;
+        break;
+    case GWL_WNDPROC:
+        if (info->proc)
+            field = &info->proc;
+        break;
+    case DWL_MSGRESULT:
+        if (info->dialog_proc)
+            field = &owner->dialog_result;
+        break;
+    case DWL_DLGPROC:
+        if (info->dialog_proc)
+            field = &info->dialog_proc;
+        break;
+    case DWL_USER:
+        if (info->dialog_proc)
+            field = &owner->dialog_user;
+        break;
+    }
+    if (!field || (write && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
+        leave();
+        return fail(field ? 50 : 1413); // unsupported mutation or invalid index
+    }
+    u32 old = *field;
+    if (write)
+        *field = value;
+    int query_child = index == GWL_STYLE && !info->proc && owner->tid == me();
+    leave();
+    // The host can also change the visibility of controls in a rebar.
+    // Never hold the queue lock across a synchronous host request.
+    if (query_child) {
+        old &= ~0x18000000u;
+        if (wxe_call(0x130, h, 0, 0, 0))
+            old |= 0x10000000;
+        if (!wxe_call(0x148, h, 0, 0, 0))
+            old |= 0x08000000;
+    }
+    return old;
+}
+u32 WIN(GetWindowLongW, 8) GetWindowLongW(u32 h, int index) { return window_long(h, index, 0, 0); }
+u32 WIN(GetWindowLongA, 8) GetWindowLongA(u32 h, int index) { return window_long(h, index, 0, 0); }
+u32 WIN(SetWindowLongW, 12) SetWindowLongW(u32 h, int index, u32 value) {
+    return window_long(h, index, 1, value);
+}
+u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
+    return window_long(h, index, 1, value);
 }
 #endif
 static void discard(u32 tid, uintptr_t h) {
@@ -104,9 +198,11 @@ static void discard(u32 tid, uintptr_t h) {
 void unbind_window(u32 h) {
     enter();
     for (unsigned i = 0; i < WINDOWS; i++)
-        if (owners[i].h == h && owners[i].tid == me())
+        if (owners[i].tid == me() && (owners[i].root == h || owners[i].h == h ||
+                                      ((owners[i].info.style & 0x40000000) && owners[i].info.parent == h))) {
+            discard(me(), owners[i].h);
             owners[i] = (Owner){0};
-    discard(me(), h);
+        }
     leave();
 }
 void release_queue(void) {
@@ -131,12 +227,8 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *
         return fail(1400);
 #ifdef _M_IX86
     enter();
-    u32 tid = 0;
-    for (unsigned i = 0; i < WINDOWS; i++)
-        if (owners[i].h == h) {
-            tid = owners[i].tid;
-            break;
-        }
+    Owner *owner = find_window(h);
+    u32 tid = owner ? owner->tid : 0;
     leave();
 #else
     u32 tid = WxeWindowOwner(h);
@@ -193,11 +285,12 @@ void WIN(PostQuitMessage, 4) PostQuitMessage(int code) {
 
 // Stage one native event. Peek without removal and filtered waits must
 // preserve the event until it matches an actual dequeue.
-static void poll_native(void) {
+enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
+static int poll_native(uintptr_t painting) {
     enter();
     if (count + reserved == LIMIT) {
         leave();
-        return;
+        return POLL_ERROR;
     }
     // Reserve capacity across the native dequeue. A simultaneous post
     // must not displace a key or button event already removed from anyUI.
@@ -213,9 +306,13 @@ static void poll_native(void) {
     --reserved;
     if (status < 0 || status == 2) {
         leave();
-        return;
+        return status < 0 ? POLL_ERROR : POLL_IDLE;
     }
     u32 msg = event[1];
+    if (painting && event[0] == painting && msg == 15) {
+        leave();
+        return POLL_PAINT;
+    }
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
                    : msg >= 0x100 && msg <= 0x109 ? 1
@@ -226,7 +323,73 @@ static void poll_native(void) {
                                .data = {.h = event[0], .msg = msg, .w = event[2], .l = event[3],
                                         .ticks = GetTickCount()}};
     leave();
+    return msg == 0x12 ? POLL_IDLE : POLL_STAGED;
 }
+
+static void remove_event(u32 i) {
+    --count;
+    for (u32 j = i; j < count; ++j)
+        queue[j] = queue[j + 1];
+}
+
+#ifdef _M_IX86
+// Only consume native QS_PAINT events. A posted WM_PAINT, a pending
+// WM_QUIT and all input must remain available to the message loop.
+static int native_paint(u32 h, int remove) {
+    u32 tid = me();
+    enter();
+    for (u32 i = 0; i < count; ++i) {
+        Message *m = queue + i;
+        if (m->tid == tid && m->data.h == h && m->category == 32 && m->data.msg == 15) {
+            if (remove)
+                remove_event(i);
+            leave();
+            return 1;
+        }
+    }
+    leave();
+    return 0;
+}
+
+int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
+    if (!h || GetWindowThreadProcessId(h, NULL) != me())
+        return fail(1400);
+    // The WXE canvas currently repaints the whole surface. Avoid waking
+    // the UI for empty rectangles or updates outside the client area.
+    if (rect) {
+        int bounds[4];
+        if (!wxe_call(0x11d, h, U(bounds), 0, 0))
+            return fail(1400);
+        if (rect[0] >= rect[2] || rect[1] >= rect[3] || rect[2] <= 0 || rect[3] <= 0 ||
+            rect[0] >= bounds[2] || rect[1] >= bounds[3])
+            return 1;
+    }
+    return native_paint(h, 0) || wxe_call(0x13a, h, U(rect), erase, 0);
+}
+
+int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
+    if (!h || GetWindowThreadProcessId(h, NULL) != me())
+        return fail(1400);
+    typedef int(__stdcall * WindowProc)(u32, u32, u32, u32);
+    WindowProc proc = PTR(wxe_call(0x12d, h, 0, 0, 0));
+    if (!proc)
+        return fail(50); // native child controls paint in the anyUI host
+    if (!wxe_call(0x14f, h, 0, 0, 0))
+        return 1; // message-only window, no surface
+    // Stage earlier native events in order. Bound the work even under
+    // continuous mouse motion and never call client code with the lock held.
+    if (!native_paint(h, 1)) {
+        int status = POLL_STAGED;
+        for (unsigned i = 0; i < LIMIT && status == POLL_STAGED; ++i)
+            status = poll_native(h);
+        if (status != POLL_PAINT)
+            return status == POLL_IDLE ? 1 : fail(1816);
+    }
+    proc(h, 15, 0, 0);
+    return 1;
+}
+#endif
+
 static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask, int waiting) {
     u32 tid = me();
     enter();
@@ -251,11 +414,8 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
         }
         *out = m->data;
         m->seen = 1;
-        if (flags & 1) {
-            --count;
-            for (u32 j = i; j < count; j++)
-                queue[j] = queue[j + 1];
-        }
+        if (flags & 1)
+            remove_event(i);
         leave();
         return 1;
     }
@@ -269,7 +429,7 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         return 0;
     if (find(out, h, low, high, flags, flags >> 16, 0))
         return 1;
-    poll_native();
+    poll_native(0);
     return find(out, h, low, high, flags, flags >> 16, 0);
 }
 int WIN(PeekMessageA, 20) PeekMessageA(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
@@ -307,7 +467,7 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
                 return status;
         }
         if (mask) {
-            poll_native();
+            poll_native(0);
             if (find(NULL, 0, 0, 0, flags, mask, 1))
                 return n;
         }

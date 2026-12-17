@@ -16,7 +16,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
 | Extracted ODT `setup.exe /configure odt.xml` | i386 | Progressed past URLMON and the CRT worker imports. The last run logged `abort` and returned 3 |
-| Retail `Office/Setup64.exe` | i386 | The Windows Runtime core and string API sets resolved. The last unresolved lookup was `GetWindowLongW`, followed by `0xc06d007f`. The parent timed out after 47 seconds |
+| Retail `Office/Setup64.exe` | i386 | The bootstrap resolved the WinRT API sets, `GetWindowLongW` and `UpdateWindow`. It started the WXE window host, then reported a missing `ole32.dll!CreateStreamOnHGlobal` import. The parent timed out after 52 seconds |
 | `OfficeC2RClient.exe` from `i640.cab` | AMD64 | The C++ throw at RVA `0x1984f2` reached the application exception filter. Terminated with `0xe06d7363` |
 | `OfficeClickToRun.exe` | AMD64 | Initialized Winsock and process-local COM security, then queried and enumerated registry values. Its C++ throw at RVA `0x46f85e` reached the application exception filter and terminated with `0xe06d7363` |
 | `IntegratedOffice.exe` | AMD64 | Launched the adjacent `OfficeC2RClient.exe`. In a follow-up run the parent returned 3 and the client continued independently until its C++ exception |
