@@ -125,6 +125,13 @@ plays a two-tone WAV through the anyOS AC’97 driver, captures both tones,
 cuts the first one and checks the exported audio independently.
 [Known limitations](docs/lxe/cli.md#audacity) include capture and plug-in teardown.
 
+LXE can also [start i386 Linux programs](tests/compat/linux_gui.md#linux-i386-compatibility-mode).
+The guest tests cover static executables and the Debian 32-bit dynamic
+linker. The [Steam bootstrap](https://github.com/brianmayclone/anyos/issues/81)
+reached the updater but exited before opening a window. Games remain
+untested. [Local Snap inspection](docs/lxe/cli.md#inspect-a-local-snap)
+reads package metadata without installing the application.
+
 | Blender 3.4.1 · LXE | Cycles · CPU render |
 |:---:|:---:|
 | [![Blender viewport after scaling the cube and orbiting the view on anyOS](assets/screenshots/anyos-blender-lxe.png)](assets/screenshots/anyos-blender-lxe.png) | [![Blue anyOS key rendered in Blender on LXE](assets/screenshots/anyos-blender-cycles.png)](examples/compat/blender/keycaps.py) |

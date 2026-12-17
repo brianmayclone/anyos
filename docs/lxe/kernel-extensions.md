@@ -11,8 +11,9 @@ anyOS threads carry an ABI personality. The relevant values are:
 | --- | --- |
 | `AnyOs` | Native anyOS syscall ABI and loader behavior. |
 | `LinuxX86_64` | Linux x86_64 syscall ABI, Linux path translation and Linux ELF64 startup. |
+| `LinuxI386` | Compatibility mode on x86-64 with Linux ELF32 startup and INT 0x80 dispatch. |
 
-`SYS_LXE_SPAWN` creates a process with `LinuxX86_64` personality. Forked
+`SYS_LXE_SPAWN` selects the Linux personality from the executable. Forked
 Linux children inherit the active Linux base path, FS base, mmap state and pipe
 state through the scheduler fork snapshot.
 
@@ -258,20 +259,19 @@ Special path handling currently includes:
 - `AT_FDCWD`, `AT_EMPTY_PATH`, `AT_SYMLINK_NOFOLLOW` and `AT_REMOVEDIR` are
   handled where needed by the implemented `*at` syscalls.
 
-## ELF64 Loading
+## ELF Loading
 
 The Linux loader path is implemented in `kernel/src/task/loader.rs`.
 
 Supported inputs:
 
-- ELF64 only.
-- Linux x86_64 static or dynamic binaries.
+- Linux x86-64 ELF64 and i386 ELF32 static or dynamic binaries.
 - `ET_EXEC` and `ET_DYN`/PIE.
 - `PT_INTERP` with a single dynamic loader.
 
 Rejected inputs:
 
-- ELF32 binaries.
+- A mismatched interpreter architecture or a fixed-address i386 interpreter.
 - Nested interpreters.
 - Invalid or out-of-bounds program headers.
 - Segments outside canonical low-half user space.
@@ -282,8 +282,10 @@ Dynamic objects are mapped with fixed load biases:
 
 | Object | Base |
 | --- | --- |
-| main `ET_DYN` binary | `0x0000_5555_0000_0000` |
-| dynamic interpreter | `0x0000_7000_0000_0000` |
+| x86-64 main `ET_DYN` binary | `0x0000_5555_0000_0000` |
+| x86-64 dynamic interpreter | `0x0000_7000_0000_0000` |
+| i386 main `ET_DYN` binary | `0x5655_0000` |
+| i386 dynamic interpreter | `0xe000_0000` |
 
 This gives glibc and the main executable separate, predictable regions while
 the rest of the kernel gradually grows Linux-like address-space behavior.
@@ -298,7 +300,7 @@ The Linux initial stack contains:
 - `auxv[]`
 - strings
 - 16 bytes for `AT_RANDOM`
-- `AT_PLATFORM = "x86_64"`
+- `AT_PLATFORM = "x86_64"` or `"i686"`, with the corresponding pointer width
 
 Current default environment:
 

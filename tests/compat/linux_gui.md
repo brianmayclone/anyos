@@ -32,7 +32,11 @@ python3 tests/compat/linux_i386.py --output build/lxe-i386-glibc \
 
 The kernel loads both ELF classes through its segment mapper. The i386
 process uses the x86 compatibility code selector, a low address space and
-Linux INT 0x80 system calls. The current subset leaves unsupported calls
+Linux INT 0x80 system calls. The socket probe passes a 32-bit argument
+array to `socketcall`, sends through one end of an AF_UNIX stream pair
+and reads the other end with the direct i386 `recvfrom` syscall.
+Calls with i386-specific message headers are still unsupported.
+The current subset leaves unsupported calls
 at `ENOSYS`. A successful libc probe alone does not establish support for
 threaded games, a graphical Steam session or 32-bit graphics libraries.
 

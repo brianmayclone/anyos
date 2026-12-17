@@ -149,6 +149,58 @@ _start:
     cmp dword [esp], 0x76543210
     jne .bad
     add esp, 16
+    ; socketcall passes 32-bit words. Mix the legacy and direct i386
+    ; interfaces on one real AF_UNIX pair and check both ends.
+    sub esp, 32
+    mov ebx, 8                      ; SYS_SOCKETPAIR
+    mov ecx, -4                     ; argument array crosses 4 GiB
+    mov eax, 102
+    int 0x80
+    cmp eax, -14
+    jne .bad
+    mov dword [esp], 1              ; AF_UNIX
+    mov dword [esp+4], 1            ; SOCK_STREAM
+    mov dword [esp+8], 0
+    lea eax, [esp+16]
+    mov [esp+12], eax
+    mov ecx, esp
+    mov eax, 102
+    int 0x80
+    test eax, eax
+    jnz .bad
+    mov eax, [esp+16]
+    mov [esp], eax
+    mov dword [esp+4], msg
+    mov dword [esp+8], 4
+    mov dword [esp+12], 0
+    mov ebx, 9                      ; SYS_SEND
+    mov ecx, esp
+    mov eax, 102
+    int 0x80
+    cmp eax, 4
+    jne .bad
+    mov ebx, [esp+20]
+    lea ecx, [esp+24]
+    mov edx, 4
+    mov esi, 0x40                   ; MSG_DONTWAIT
+    xor edi, edi
+    xor ebp, ebp
+    mov eax, 371                    ; recvfrom
+    int 0x80
+    cmp eax, 4
+    jne .bad
+    cmp dword [esp+24], 'LXE_'
+    jne .bad
+    mov eax, 6
+    int 0x80
+    test eax, eax
+    jnz .bad
+    mov ebx, [esp+16]
+    mov eax, 6
+    int 0x80
+    test eax, eax
+    jnz .bad
+    add esp, 32
     mov eax, 4                      ; write
     mov ebx, 1
     mov ecx, msg

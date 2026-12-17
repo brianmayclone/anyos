@@ -21,12 +21,57 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     unsafe { core::arch::asm!("cli", options(nostack)) };
 }
 
+// i386 socketcall packs arguments into an array of 32-bit words. Copy only
+// the words the selected operation needs. send/recv are the corresponding
+// six-argument operations with no address, accept is accept4 with flags 0.
+fn unpack_socketcall(call: u64, ptr: u64) -> Result<(u32, [u64; 6]), u64> {
+    let (nr, words) = match call {
+        1 => (359, 3),
+        2 => (361, 3),
+        3 => (362, 3),
+        4 => (363, 2),
+        5 => (364, 3),
+        6 => (367, 3),
+        7 => (368, 3),
+        8 => (360, 4),
+        9 => (369, 4),
+        10 => (371, 4),
+        11 => (369, 6),
+        12 => (371, 6),
+        13 => (373, 2),
+        14 => (366, 5),
+        15 => (365, 5),
+        18 => (364, 4),
+        // msghdr, mmsghdr and ancillary data need i386 layout conversion.
+        16 | 17 | 19 | 20 => return Err(linux_err(ENOSYS)),
+        _ => return Err(linux_err(EINVAL)),
+    };
+    let len = words * 4;
+    if ptr + len > 1u64 << 32 {
+        return Err(linux_err(EFAULT));
+    }
+    let input = handlers::helpers::copy_user_bytes(ptr, len as usize, 24).ok_or(linux_err(EFAULT))?;
+    let mut args = [0; 6];
+    for (arg, word) in args.iter_mut().zip(input.chunks_exact(4)) {
+        *arg = u32::from_le_bytes([word[0], word[1], word[2], word[3]]) as u64;
+    }
+    Ok((nr, args))
+}
+
 fn dispatch32(frame: &InterruptFrame) -> u64 {
-    let [a, b, c, d, e, f] = [
+    let mut args = [
         frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp,
     ]
     .map(|r| r as u32 as u64);
-    let nr = match frame.rax as u32 {
+    let mut number = frame.rax as u32;
+    if number == 102 {
+        (number, args) = match unpack_socketcall(args[0], args[1]) {
+            Ok(pair) => pair,
+            Err(error) => return error,
+        };
+    }
+    let [a, b, c, d, e, f] = args;
+    let nr = match number {
         1 => LINUX_SYS_EXIT,
         3 => LINUX_SYS_READ,
         4 => LINUX_SYS_WRITE,
@@ -36,6 +81,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         11 => LINUX_SYS_EXECVE,
         12 => LINUX_SYS_CHDIR,
         13 => LINUX_SYS_TIME,
+        15 => LINUX_SYS_CHMOD,
         20 => LINUX_SYS_GETPID,
         33 => LINUX_SYS_ACCESS,
         38 => LINUX_SYS_RENAME,
@@ -62,6 +108,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         78 => LINUX_SYS_GETTIMEOFDAY,
         85 => LINUX_SYS_READLINK,
         91 => LINUX_SYS_MUNMAP,
+        94 => LINUX_SYS_FCHMOD,
         117 => return ipc(a, b, c, d, e, f),
         118 => LINUX_SYS_FSYNC,
         122 => LINUX_SYS_UNAME,
@@ -115,6 +162,20 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         340 => LINUX_SYS_PRLIMIT64,
         353 => LINUX_SYS_RENAMEAT2,
         355 => LINUX_SYS_GETRANDOM,
+        359 => LINUX_SYS_SOCKET,
+        360 => LINUX_SYS_SOCKETPAIR,
+        361 => LINUX_SYS_BIND,
+        362 => LINUX_SYS_CONNECT,
+        363 => LINUX_SYS_LISTEN,
+        364 if d == 0 => LINUX_SYS_ACCEPT,
+        365 if b == 1 && matches!(c, 4 | 7 | 8 | 16) => LINUX_SYS_GETSOCKOPT,
+        366 if b == 1 && c == 16 => LINUX_SYS_SETSOCKOPT,
+        365 | 366 => return linux_err(92), // ENOPROTOOPT
+        367 => LINUX_SYS_GETSOCKNAME,
+        368 => LINUX_SYS_GETPEERNAME,
+        369 => LINUX_SYS_SENDTO,
+        371 => LINUX_SYS_RECVFROM,
+        373 => LINUX_SYS_SHUTDOWN,
         383 => LINUX_SYS_STATX,
         393 => LINUX_SYS_SEMGET,
         // Only IPC_RMID, GETVAL and SETVAL are scalar. IPC_STAT requires

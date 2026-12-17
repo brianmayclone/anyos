@@ -1,8 +1,7 @@
 # lxe Documentation
 
-`lxe` is the Linux Experience Extension for anyOS. It is the direct
-Linux ELF64 compatibility path and runs selected Linux x86_64 binaries on the
-anyOS kernel without starting a Linux VM.
+`lxe` is the Linux Experience Extension for anyOS. It runs selected Linux
+x86-64 and i386 binaries on the anyOS kernel without starting a Linux VM.
 
 ASL remains the VM-first Linux environment for full distributions, kernel
 modules, systemd-heavy workloads and high compatibility. `lxe` is an
@@ -49,7 +48,7 @@ no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.m
 ## Documents
 
 - [Kernel Extensions](kernel-extensions.md)
-  describes the kernel-side ABI personality, Linux syscall dispatch, ELF64
+  describes the kernel-side ABI personality, Linux syscall dispatch, ELF
   loader, memory layout, Linux base path translation and current compatibility
   boundaries.
 - [CLI and Linux Base](cli.md)
@@ -66,9 +65,10 @@ no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.m
 
 ## Current Scope
 
-The current implementation targets Linux x86_64 ELF64 binaries. The main
-supported path is one Debian 12 Bookworm amd64 Linux base bootstrapped from
-`deb.debian.org`:
+The main supported path is one Debian 12 Bookworm amd64 Linux base
+bootstrapped from `deb.debian.org`. The [i386 tests](../../tests/compat/linux_gui.md#linux-i386-compatibility-mode)
+stage the 32-bit interpreter and libraries separately. A default installation
+does not yet resolve Debian multiarch packages automatically.
 
 ```sh
 lxe init
@@ -95,7 +95,7 @@ needs them and when the anyOS behavior can be made explicit.
 | CLI model types | `libs/liblxecore/src/model.rs` |
 | Linux syscall dispatch | `kernel/src/syscall/linux/` |
 | lxe spawn syscall | `kernel/src/syscall/handlers/process.rs` |
-| ELF64 loader / Linux initial stack | `kernel/src/task/loader.rs` |
+| ELF32 and ELF64 headers / Linux initial stack | `kernel/src/task/loader/elf.rs`, `kernel/src/task/loader/linux.rs` |
 | ABI personality | `kernel/src/task/abi.rs`, scheduler thread state |
 | VMA / mmap allocation | `kernel/src/memory/vma.rs`, `kernel/src/memory/user_vmap.rs` |
 
