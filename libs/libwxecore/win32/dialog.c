@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: MIT
+// Decode mapped DLGTEMPLATE / DLGTEMPLATEEX resources in the PE process.
+// The native host owns widgets. Dialog callbacks run on the Windows stack.
+#include "runtime.h"
+
+typedef int(__stdcall *DialogProc)(u32, u32, u32, u32);
+typedef struct {
+    const u8 *p;
+    u32 remaining;
+    int bad;
+} Reader;
+typedef struct {
+    const u16 *class_name, *title;
+    u32 style, extended, id;
+    int x, y, w, h;
+} Item;
+typedef struct {
+    Item frame, items[128];
+    u32 count, font;
+} Template;
+typedef struct {
+    u32 hwnd, done;
+    int result;
+    DialogProc proc;
+} Session;
+
+extern void *malloc(size_t);
+extern void free(void *);
+u32 __stdcall GetDpiForSystem(void);
+int __stdcall SetWindowTextW(u32, const u16 *);
+int __stdcall MulDiv(int, int, int);
+
+static void skip(Reader *r, u32 n) {
+    if (r->bad || n > r->remaining) {
+        r->bad = 1;
+        return;
+    }
+    r->p += n;
+    r->remaining -= n;
+}
+static u16 word(Reader *r) {
+    const u8 *p = r->p;
+    skip(r, 2);
+    return r->bad ? 0 : p[0] | (p[1] << 8);
+}
+static u32 dword(Reader *r) {
+    u32 lo = word(r);
+    return lo | ((u32)word(r) << 16);
+}
+static const u16 *field(Reader *r) {
+    const u16 *start = (const u16 *)r->p;
+    u16 first = word(r);
+    if (first == 0xffff)
+        return PTR(word(r));
+    if (first)
+        while (word(r)) {
+        }
+    return start;
+}
+static void geometry(Reader *r, Item *i) {
+    i->x = (int16_t)word(r);
+    i->y = (int16_t)word(r);
+    i->w = (int16_t)word(r);
+    i->h = (int16_t)word(r);
+    if (i->w < 0 || i->h < 0)
+        r->bad = 1;
+}
+static int parse(Reader r, Template *t) {
+    if (r.remaining < 18 || (U(r.p) & 1))
+        return 0;
+    static const u16 *const classes[] = {L"Button",  L"Edit",      L"Static",
+                                         L"ListBox", L"ScrollBar", L"ComboBox"};
+    Item *f = &t->frame;
+    u32 first = dword(&r);
+    int ex = first == 0xffff0001;
+    if (ex) {
+        skip(&r, 4); // help ID
+        f->extended = dword(&r);
+        f->style = dword(&r);
+    } else {
+        f->style = first;
+        f->extended = dword(&r);
+    }
+    t->count = word(&r);
+    if (t->count > 128)
+        return 0;
+    geometry(&r, f);
+    const u16 *menu = field(&r);
+    f->class_name = field(&r);
+    f->title = field(&r);
+    // Custom window classes and menus need their own dispatch.
+    if (r.bad || U(menu) <= 65535 || *menu || U(f->class_name) <= 65535 || *f->class_name ||
+        U(f->title) <= 65535)
+        return 0;
+    t->font = 8;
+    if (f->style & 0x40) {
+        t->font = word(&r);
+        if (ex)
+            skip(&r, 4); // weight, italic, charset
+        field(&r);
+    }
+    if (t->font < 1 || t->font > 96 || !f->w || !f->h)
+        return 0;
+    for (u32 j = 0; j < t->count; j++) {
+        Item *i = &t->items[j];
+        skip(&r, (-U(r.p)) & 3);
+        if (ex) {
+            skip(&r, 4);
+            i->extended = dword(&r);
+            i->style = dword(&r);
+        } else {
+            i->style = dword(&r);
+            i->extended = dword(&r);
+        }
+        geometry(&r, i);
+        i->id = ex ? dword(&r) : word(&r);
+        i->class_name = field(&r);
+        if (U(i->class_name) <= 65535) {
+            unsigned k = U(i->class_name) - 0x80;
+            if (k >= 6)
+                return 0;
+            i->class_name = classes[k];
+        }
+        i->title = field(&r);
+        if (U(i->title) <= 65535)
+            return 0; // icon/bitmap resource
+        u32 extra = word(&r);
+        if (extra) {
+            if (!ex && extra < 2)
+                return 0;
+            skip(&r, ex ? extra : extra - 2);
+        }
+        if (r.bad)
+            return 0;
+    }
+    return !r.bad;
+}
+
+static Session *active;
+static Session modeless;
+static u32 class_atom;
+static const u16 name[] = L"WXE32Dialog";
+static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
+    return active && active->hwnd == hwnd ? active->proc(hwnd, message, w, l) : 0;
+}
+u32 WIN(GetDlgItem, 8) GetDlgItem(u32 hwnd, int id) { return wxe_call(0x127, hwnd, id, 0, 0); }
+int WIN(SetDlgItemTextW, 12) SetDlgItemTextW(u32 hwnd, int id, const u16 *s) {
+    u32 child = GetDlgItem(hwnd, id);
+    return child && SetWindowTextW(child, s);
+}
+int WIN(GetWindowTextW, 12) GetWindowTextW(u32 hwnd, u16 *s, int cap) {
+    return cap > 0 ? (int)wxe_call(0x122, hwnd, U(s), cap, 0) : 0;
+}
+u32 WIN(GetDlgItemTextW, 16) GetDlgItemTextW(u32 hwnd, int id, u16 *s, int cap) {
+    return GetWindowTextW(GetDlgItem(hwnd, id), s, cap);
+}
+int WIN(EnableWindow, 8) EnableWindow(u32 hwnd, int value) { return wxe_call(0x147, hwnd, value, 0, 0); }
+int WIN(IsWindowEnabled, 4) IsWindowEnabled(u32 hwnd) { return wxe_call(0x148, hwnd, 0, 0, 0); }
+int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) { return wxe_call(0x117, hwnd, show, 0, 0); }
+u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) { return wxe_call(0x126, hwnd, 0, 0, 0); }
+u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
+int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return wxe_call(0x11d, hwnd, U(rect), 0, 0); }
+int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return wxe_call(0x11e, hwnd, U(rect), 0, 0); }
+int WIN(SendMessageW, 16) SendMessageW(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if (active && active->hwnd == hwnd && msg >= 0x400)
+        return forward(hwnd, msg, w, l);
+    return wxe_call(0x12a, hwnd, msg, w, l);
+}
+int WIN(SendDlgItemMessageW, 20) SendDlgItemMessageW(u32 hwnd, int id, u32 msg, u32 w, u32 l) {
+    return SendMessageW(GetDlgItem(hwnd, id), msg, w, l);
+}
+u32 WIN(IsDlgButtonChecked, 8) IsDlgButtonChecked(u32 hwnd, int id) {
+    return SendDlgItemMessageW(hwnd, id, 0xf0, 0, 0);
+}
+int WIN(CheckDlgButton, 12) CheckDlgButton(u32 hwnd, int id, u32 state) {
+    u32 child = GetDlgItem(hwnd, id);
+    if (!child || state > 2)
+        return 0;
+    SendMessageW(child, 0xf1, state, 0);
+    return IsDlgButtonChecked(hwnd, id) == state;
+}
+int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
+    if (!active || active->hwnd != hwnd || active->done) {
+        SetLastError(1400);
+        return 0;
+    }
+    active->result = result;
+    active->done = 1;
+    return 1;
+}
+
+static int modal(Template *t, Session *s, u32 instance, u32 param) {
+    // Default dialog units approximate the average advance and line height
+    // of an 8pt system font. Scale once at the process's effective DPI.
+    int dpi = GetDpiForSystem();
+    int unit = MulDiv(t->font * 2, dpi ? dpi : 96, 96);
+    Item *f = &t->frame;
+    int width = MulDiv(f->w, unit, 8), height = MulDiv(f->h, unit, 8);
+    if (width < 1 || height < 1 || width > 4096 || height > 4096)
+        return -1;
+    if (!class_atom) {
+        uint64_t wc[10] = {0};
+        wc[0] = sizeof wc;
+        wc[1] = U(forward);
+        wc[8] = U(name);
+        class_atom = wxe_call(0x11b, U(wc), 0, 0, 0);
+        if (!class_atom)
+            return -1;
+    }
+    u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, 0x80000000, 0x80000000,
+                            width, height, 0, 0, instance, 0);
+    if (!window)
+        return -1;
+    s->hwnd = window;
+    u32 focus = 0, def = 0;
+    for (u32 j = 0; j < t->count; j++) {
+        Item *i = &t->items[j];
+        u32 child = wxe_call12(0x112, i->extended, U(i->class_name), U(i->title), i->style | 0x40000000,
+                               MulDiv(i->x, unit, 8), MulDiv(i->y, unit, 8), MulDiv(i->w, unit, 8),
+                               MulDiv(i->h, unit, 8), window, i->id, instance, 0);
+        if (!child) {
+            SetLastError(1407);
+            return -1;
+        }
+        if (i->style & 0x08000000)
+            EnableWindow(child, 0);
+        if (!(i->style & 0x10000000))
+            ShowWindow(child, 0);
+        if ((i->style & 0x18010000) == 0x10010000 && !focus)
+            focus = child;
+        if ((i->style & 15) == 1 && (i->class_name[0] == 'B' || i->class_name[0] == 'b'))
+            def = i->id;
+    }
+    active = s;
+    if (forward(window, 0x110, focus, param) && focus && !s->done)
+        SetFocus(focus);
+    if (s == &modeless)
+        return (int)window;
+    while (!s->done) {
+        uint64_t msg[6];
+        int rc = wxe_call(0x113, U(msg), 0, 0, 0);
+        if (rc <= 0)
+            return rc < 0 ? -1 : 2;
+        u32 event = (u32)msg[1], w = (u32)msg[2], l = (u32)msg[3];
+        if (event == 0x100 && (w == 0x1b || w == 13)) {
+            event = 0x111;
+            w = w == 0x1b ? 2 : (def ? def : 1);
+            l = GetDlgItem(window, w);
+            if ((l && !IsWindowEnabled(l)) || (!l && w != 2))
+                continue;
+        }
+        int handled = forward(window, event, w, l);
+        if (!handled && !s->done) {
+            if (event == 0x10) {
+                if (!forward(window, 0x111, 2, GetDlgItem(window, 2)) && !s->done)
+                    EndDialog(window, 2);
+            } else if (event == 0x111 && (w == 1 || w == 2))
+                EndDialog(window, w);
+        }
+    }
+    return s->result;
+}
+
+static void close_session(Session *s) {
+    if (active == s) {
+        forward(s->hwnd, 2, 0, 0);
+        forward(s->hwnd, 0x82, 0, 0);
+        active = NULL;
+    }
+    if (s->hwnd) {
+        wxe_call(0x119, s->hwnd, 0, 0, 0);
+        wxe_call(0x116, 0, 0, 0, 0);
+        s->hwnd = 0;
+    }
+}
+
+static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc, u32 param, int blocking) {
+    if (!key || !proc) {
+        SetLastError(87);
+        return -1;
+    }
+    if (active || parent) {
+        SetLastError(50);
+        return -1;
+    }
+    u32 len = 0;
+    u32 ptr = wxe_call(0x2a2, instance, 5, U(key), U(&len));
+    if (!ptr || len > 1024 * 1024 || len > UINT32_MAX - ptr) {
+        SetLastError(1814);
+        return -1;
+    }
+    Template *t = malloc(sizeof *t);
+    if (!t) {
+        SetLastError(8);
+        return -1;
+    }
+    Reader r = {PTR(ptr), len, 0};
+    if (!parse(r, t)) {
+        free(t);
+        SetLastError(13);
+        return -1;
+    }
+    Session local, *session = blocking ? &local : &modeless;
+    *session = (Session){0, 0, -1, proc};
+    int result = modal(t, session, instance, param);
+    if (blocking || result == -1 || session->done)
+        close_session(session);
+    free(t);
+    return result;
+}
+
+int WIN(DialogBoxParamW, 20)
+    DialogBoxParamW(u32 instance, const u16 *key, u32 parent, DialogProc proc, u32 param) {
+    return open_dialog(instance, key, parent, proc, param, 1);
+}
+u32 WIN(CreateDialogParamW, 20)
+    CreateDialogParamW(u32 instance, const u16 *key, u32 parent, DialogProc proc, u32 param) {
+    int result = open_dialog(instance, key, parent, proc, param, 0);
+    return result == -1 ? 0 : modeless.hwnd;
+}
+int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
+    if (active == &modeless && modeless.hwnd == hwnd && !modeless.done) {
+        modeless.done = 1;
+        close_session(&modeless);
+        return 1;
+    }
+    if (active && active->hwnd == hwnd)
+        return 0;
+    return wxe_call(0x119, hwnd, 0, 0, 0) != 0;
+}
+int WIN(GetMessageW, 16) GetMessageW(u32 *out, u32 hwnd, u32 low, u32 high) {
+    if (!out || low || high || (hwnd && (!active || active->hwnd != hwnd))) {
+        SetLastError(87);
+        return -1;
+    }
+    uint64_t msg[6];
+    int status = wxe_call(0x113, U(msg), 0, 0, 0);
+    if (status >= 0) {
+        for (int i = 0; i < 4; i++)
+            out[i] = (u32)msg[i];
+        out[4] = GetTickCount();
+        out[5] = out[6] = 0;
+    }
+    return status;
+}
+int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
+    if (!msg)
+        return 0;
+    return forward(msg[0], msg[1], msg[2], msg[3]);
+}
+int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
+    if (!msg || msg[1] != 0x100)
+        return 0;
+    uint64_t wide[6] = {msg[0], msg[1], msg[2], msg[3], 0, 0};
+    return wxe_call(0x12e, U(wide), 0, 0, 0);
+}

@@ -10,6 +10,9 @@ _wxe_call:
 global _wxe_call8
 _wxe_call8:
     jmp 0x2b:long_mode8
+global _wxe_call12
+_wxe_call12:
+    jmp 0x2b:long_mode12
 bits 64
 long_mode:
     mov esp, esp
@@ -21,24 +24,30 @@ long_mode:
     syscall
     jmp back
 
-; Place DWORD arguments 5..8 above the return slot and shadow space at
+; Place DWORD arguments 5 and up above the return slot and shadow space at
 ; the same offsets used by x64 WXE stack_arg(). Do not read past argc.
-long_mode8:
+%macro stack_call 1
+long_mode%1:
+%assign bytes 40+8*(%1-4)
     mov esp, esp
     mov eax, [rsp + 4]
     mov r10d, [rsp + 8]
     mov edx, [rsp + 12]
     mov r8d, [rsp + 16]
     mov r9d, [rsp + 20]
-    sub rsp, 72
+    sub rsp, bytes
 %assign i 0
-%rep 4
-    mov ecx, [rsp + 72 + 24 + 4*i]
+%rep %1-4
+    mov ecx, [rsp + bytes + 24 + 4*i]
     mov [rsp + 40 + 8*i], rcx
 %assign i i+1
 %endrep
     syscall
-    add rsp, 72
+    add rsp, bytes
+    jmp back
+%endmacro
+stack_call 8
+stack_call 12
 back:
     push 0x1b
     lea rcx, [rel compat]

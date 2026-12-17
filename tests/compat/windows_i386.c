@@ -53,6 +53,19 @@ API int MultiByteToWideChar(u32, u32, const char *, int, uint16_t *, int);
 API int WideCharToMultiByte(u32, u32, const uint16_t *, int, char *, int, const char *, int *);
 API void *LocalFree(void *);
 API uint16_t **CommandLineToArgvW(const uint16_t *, int *);
+typedef int(__stdcall *DialogProc)(u32, u32, u32, u32);
+API int DialogBoxParamW(u32, const uint16_t *, u32, DialogProc, u32);
+API u32 CreateDialogParamW(u32, const uint16_t *, u32, DialogProc, u32);
+API int DestroyWindow(u32);
+API int EndDialog(u32, int);
+API u32 GetDlgItem(u32, int);
+API int SetDlgItemTextW(u32, int, const uint16_t *);
+API int GetDlgItemTextW(u32, int, uint16_t *, int);
+API int EnableWindow(u32, int);
+API int IsWindowEnabled(u32);
+API int CheckDlgButton(u32, int, u32);
+API u32 IsDlgButtonChecked(u32, int);
+API int SendDlgItemMessageW(u32, int, u32, u32, u32);
 API int MessageBoxW(void *, const uint16_t *, const uint16_t *, u32);
 API int MulDiv(int, int, int);
 API u32 GetDC(u32);
@@ -125,6 +138,45 @@ const struct {
     u32 zero_fill, flags;
 } _tls_used = {&value, &value + 1, &index, callbacks, sizeof(u32), 0};
 
+static unsigned init_count, destroy_count;
+static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
+    if (msg == 0x110) {
+        u32 label = GetDlgItem(h, 10);
+        if (!label)
+            return 0;
+        if (lp == 123) {
+            uint16_t buf[48];
+            u32 check = GetDlgItem(h, 11);
+            if (!check || !SetDlgItemTextW(h, 10, L"Press Escape to close.") ||
+                GetDlgItemTextW(h, 10, buf, 48) != 22 || buf[0] != 'P' || buf[21] != '.' ||
+                !IsWindowEnabled(check) || EnableWindow(check, 0) || IsWindowEnabled(check) ||
+                !EnableWindow(check, 1) || !CheckDlgButton(h, 11, 1) || IsDlgButtonChecked(h, 11) != 1 ||
+                SendDlgItemMessageW(h, 12, 0x402, 65, 0) || SendDlgItemMessageW(h, 12, 0x402, 75, 0) != 65) {
+                EndDialog(h, 48);
+                return 0;
+            }
+        } else if (lp != 456)
+            return 0;
+        ++init_count;
+        return 1;
+    }
+    if (msg == 0x111 && wp == 2)
+        return EndDialog(h, 34);
+    if (msg == 2)
+        ++destroy_count;
+    return 0;
+}
+static int template_test(void) {
+    if (DialogBoxParamW(loaded, (const uint16_t *)999, 0, on_dialog, 0) != -1 || GetLastError() != 1814)
+        return 49;
+    int result = DialogBoxParamW(loaded, (const uint16_t *)101, 0, on_dialog, 123);
+    if (result != 34 || init_count != 1 || destroy_count != 1)
+        return result == 48 ? 48 : 50;
+    u32 second = CreateDialogParamW(loaded, (const uint16_t *)102, 0, on_dialog, 456);
+    if (!second || init_count != 2 || !DestroyWindow(second) || destroy_count != 2)
+        return 51;
+    return 34;
+}
 static volatile u32 dispatch_count;
 static int __cdecl handle_raise(const u32 *r, void *frame, const u32 *context, void *dispatcher) {
     (void)frame;
@@ -220,6 +272,8 @@ int mainCRTStartup(void) {
         }
         if (av[1][0] == 'c')
             return 42;
+        if (av[1][0] == 't')
+            return template_test();
         if (av[1][0] == 'd')
             return MessageBoxW(0, L"Cancel this operation with Escape.", L"Windows - WXE (i386)", 1) == 2
                        ? 33

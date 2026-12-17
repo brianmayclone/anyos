@@ -27,6 +27,9 @@ struct Child {
     modified: Rc<Cell<bool>>,
     incomplete: bool,
     visible: bool,
+    enabled: bool,
+    read_only: bool,
+    progress: (i32, i32, i32),
 }
 
 pub struct Controls {
@@ -157,6 +160,7 @@ impl Controls {
             self.next = self.next.checked_add(1)?;
             let mut edit = None;
             let modified = Rc::new(Cell::new(false));
+            let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
             let ctrl = match kind {
                 REBAR => **ui::View::new(),
                 COMBO => {
@@ -169,6 +173,7 @@ impl Controls {
                     let area = ui::TextArea::new();
                     area.set_max_length(TEXT_CAP as u32 - 1);
                     area.set_text(text);
+                    area.set_read_only(read_only);
                     let dirty = modified.clone();
                     area.on_text_changed(move |_| dirty.set(true));
                     edit = Some(area);
@@ -181,6 +186,12 @@ impl Controls {
                         label.set_text_align(style);
                     }
                     *label
+                }
+                PROGRESS => *ui::ProgressBar::new(0),
+                BUTTON if (a >> 16) & 15 == 3 => {
+                    let check = ui::Checkbox::new(text);
+                    check.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
+                    *check
                 }
                 BUTTON => {
                     let button = ui::Button::new(text);
@@ -221,6 +232,9 @@ impl Controls {
                 modified,
                 incomplete: false,
                 visible: true,
+                enabled: true,
+                read_only,
+                progress: (0, 100, 0),
             });
             return Some(hwnd);
         }
@@ -302,7 +316,7 @@ impl Controls {
                 ctrl.set_text(text);
                 child.modified.set(false);
                 if child.incomplete {
-                    child.edit?.set_read_only(false);
+                    child.edit?.set_read_only(child.read_only);
                     child.incomplete = false;
                     self.update_title(win, surface);
                 }
@@ -314,6 +328,49 @@ impl Controls {
             GET_PARENT => return Some(child.parent),
             CONTROL_KIND => return Some(child.kind),
             IS_VISIBLE => return Some(child.visible as u32),
+            IS_ENABLED => return Some(child.enabled as u32),
+            ENABLE_WINDOW => {
+                let was_disabled = !child.enabled;
+                child.enabled = a != 0;
+                ctrl.set_enabled(child.enabled);
+                return Some(was_disabled as u32);
+            }
+            SEND_W if child.kind == BUTTON => match a {
+                0xf0 => return Some(ctrl.get_state()),
+                0xf1 if b < 3 => {
+                    ctrl.set_state(b);
+                    return Some(0);
+                }
+                _ => return None,
+            },
+            SEND_W if child.kind == PROGRESS => {
+                let (low, high, pos) = &mut child.progress;
+                let old = match a {
+                    0x401 | 0x409 => {
+                        let range = (*low as u16 as u32) | ((*high as u32) << 16);
+                        let (lo, hi) = if a == 0x401 {
+                            (c as i16 as i32, (c >> 16) as i16 as i32)
+                        } else {
+                            (b as i32, c as i32)
+                        };
+                        if hi <= lo { return None; }
+                        *low = lo;
+                        *high = hi;
+                        range
+                    }
+                    0x402 => core::mem::replace(pos, b as i32) as u32,
+                    0x403 => {
+                        let old = *pos;
+                        *pos = old.saturating_add(b as i32);
+                        old as u32
+                    }
+                    _ => return None,
+                };
+                *pos = (*pos).clamp(*low, *high);
+                let ratio = (*pos as i64 - *low as i64) * 100 / (*high as i64 - *low as i64);
+                ctrl.set_state(ratio as u32);
+                return Some(old);
+            }
             REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx),
             COMBO_INSERT => {
                 let combo = child.combo?;

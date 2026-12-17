@@ -23,3 +23,4 @@ static inline u32 teb(void) {
 void __stdcall Sleep(u32);
 u32 __stdcall GetTickCount(void);
 extern u32 wxe_call8(u32, u32, u32, u32, u32, u32, u32, u32, u32);
+extern u32 wxe_call12(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);

@@ -175,6 +175,7 @@ fn control(surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
         "static" => STATIC,
         "button" => BUTTON,
         "msctls_statusbar32" => STATUS,
+        "msctls_progress32" => PROGRESS,
         _ => return None,
     };
     let text = if regs.r8 == 0 {
@@ -341,8 +342,8 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             Some(helpers::copy_to_user_bytes(a, &rect, 16) as u64)
         }
-        SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | WINDOW_DPI => send(nr, &[], ""),
-        SHOW | GET_DLG_ITEM => send(nr, &[a as u32], ""),
+        SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | IS_ENABLED | WINDOW_DPI => send(nr, &[], ""),
+        SHOW | GET_DLG_ITEM | ENABLE_WINDOW => send(nr, &[a as u32], ""),
         SET_POS => send(
             nr,
             &[
@@ -476,6 +477,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 helpers::copy_to_user_bytes(c.checked_add(4)?, &format, 88).then_some(mask as u64)
             }
             // Only transfer integer parameters for the supported messages.
+            0xf0 | 0xf1 | 0x401 | 0x402 | 0x403 | 0x409 |
             0x410 | 0x41b | 0x423 | 0x406 | 0x407 | 0x14b | 0xb1 | 0xb8 | 0xb9 | 0xbb | 0xc1
             | 0xc9 => send(SEND_W, &[a as u32, b as u32, c as u32], ""),
             _ => None,
@@ -599,7 +601,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     if message_only || hidden_popup {
         return create_helper(pd, procedure, creation);
     }
-    if s.host != 0 {
+    if s.host != 0 && s.quit.is_none() {
         return None;
     }
     let size = surface_size(width, height)?;

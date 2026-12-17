@@ -216,6 +216,16 @@ class Guest:
         check(re.search(rb"wxe run: process \d+ exited with 33", self.wait(self.done)),
               "incorrect PE32 dialog result")
         time.sleep(.75)
+        print("WXE i386 dialog resources and controls", flush=True)
+        self.enter("wxe run /system/bin/i386.exe template")
+        self.wait(rb"first_present tid=\d+ win=\d+ size=456x176")
+        self.screenshot("windows-i386-template")
+        self.key("esc")
+        out = self.wait(self.done)
+        check(re.search(rb"first_present tid=\d+ win=\d+ size=360x124", out)
+              and re.search(rb"wxe run: process \d+ exited with 34", out),
+              "incorrect standard or extended PE32 dialog result")
+        time.sleep(.75)
         print("LXE XCB", flush=True)
         self.enter("lxe gui /opt/x11")
         self.wait(rb"first_present tid=\d+ win=\d+ size=432x232")

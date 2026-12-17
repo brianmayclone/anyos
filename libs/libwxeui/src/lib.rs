@@ -59,7 +59,9 @@ pub const IS_DPI_AWARE: u32 = 0x0143;
 pub const DISPLAY_CAPS: u32 = 0x0144;
 pub const REGISTER_CLIPBOARD_FORMAT_W: u32 = 0x0145;
 pub const CLIPBOARD_FORMAT_NAME_W: u32 = 0x0146;
-pub const LAST_SERVICE: u32 = CLIPBOARD_FORMAT_NAME_W;
+pub const ENABLE_WINDOW: u32 = 0x0147;
+pub const IS_ENABLED: u32 = 0x0148;
+pub const LAST_SERVICE: u32 = IS_ENABLED;
 pub mod display;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
@@ -89,6 +91,7 @@ pub const STATUS: u32 = 4;
 pub const REBAR: u32 = 5;
 pub const COMBO: u32 = 6;
 pub const RICHEDIT: u32 = 7;
+pub const PROGRESS: u32 = 8;
 pub const TEXT_CAP: usize = 64 * 1024;
 pub const PIXELS: usize = 4096 + TEXT_CAP;
 

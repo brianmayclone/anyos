@@ -52,7 +52,7 @@ EXPORTS
  MulDiv@12
  SetEnvironmentVariableW@8
 DEF
-printf 'LIBRARY USER32.dll\nEXPORTS\n MessageBoxW@16\n GetDC@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
+printf 'LIBRARY USER32.dll\nEXPORTS\n MessageBoxW@16\n DialogBoxParamW@20\n CreateDialogParamW@20\n DestroyWindow@4\n EndDialog@8\n GetDlgItem@8\n SetDlgItemTextW@12\n GetDlgItemTextW@16\n EnableWindow@8\n IsWindowEnabled@4\n CheckDlgButton@12\n IsDlgButtonChecked@8\n SendDlgItemMessageW@20\n GetDC@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
@@ -92,8 +92,9 @@ llvm-dlltool -m i386 -d "$work/ucrtbase.def" -l "$work/ucrtbase.lib"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
 clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
+llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/events.lib" "$work/ws.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll
