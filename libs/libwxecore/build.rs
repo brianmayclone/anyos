@@ -66,7 +66,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "WriteFile CreateDirectoryW MoveFileExW DeleteFileW GetTempFileNameW HeapAlloc HeapFree GetProcessHeap GetFileAttributesW GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId WxeKeyboardLayout WxeCurrentPrincipal FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),
@@ -97,9 +97,11 @@ fn build_graphics() {
         "gdi",
         "profile",
         "strings",
+        "registry",
         "once",
         "typeinfo",
         "apartment",
+        "com",
         "secur32",
         "locale",
         "ws2_32",

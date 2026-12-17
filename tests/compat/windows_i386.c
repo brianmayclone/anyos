@@ -38,6 +38,39 @@ API u32 LoadLibraryExA(const char *, u32, u32);
 API int SetDefaultDllDirectories(u32);
 API int SetProcessMitigationPolicy(u32, const u32 *, u32);
 API int GetProcessMitigationPolicy(u32, u32, u32 *, u32);
+API long RegCreateKeyExW(u32, const uint16_t *, u32, void *, u32, u32, void *, u32 *, u32 *);
+API long RegSetValueExW(u32, const uint16_t *, u32, u32, const void *, u32);
+API long RegQueryValueExW(u32, const uint16_t *, u32 *, u32 *, void *, u32 *);
+API long RegGetValueW(u32, const uint16_t *, const uint16_t *, u32, u32 *, void *, u32 *);
+API long RegOpenKeyExW(u32, const uint16_t *, u32, u32, u32 *);
+API long RegCloseKey(u32);
+API long RegDeleteValueW(u32, const uint16_t *);
+static const uint16_t *regpath = L"software\\wxe test\\mixedabi";
+static int registry_prepare(void) {
+    u32 key, disposition = 0, n = 2, v = 0, t = 0, data = 0x10203040;
+    if (RegCreateKeyExW(0x80000001, regpath, 0, 0, 0, 7, 0, &key, &disposition) ||
+        (disposition != 1 && disposition != 2))
+        return 60;
+    if (RegSetValueExW(key, L"Number", 0, 4, &data, 4))
+        return 61;
+    if (RegQueryValueExW(key, L"number", 0, &t, &v, &n) != 234 || n != 4 || t != 4 || v)
+        return 62;
+    if (RegQueryValueExW(key, L"Number", 0, 0, &v, &n) || v != data || RegCloseKey(key) ||
+        RegCloseKey(key) != 6)
+        return 63;
+    if (RegOpenKeyExW(0x80000001, regpath, 0, 1, &key) || RegSetValueExW(key, 0, 0, 4, &data, 4) != 5 ||
+        RegDeleteValueW(key, L"Number") != 5 || RegCloseKey(key))
+        return 64;
+    if (RegOpenKeyExW(0x80000001, L"Missing\\Key", 0, 1, &key) != 2)
+        return 65;
+    return 0;
+}
+static int registry_reply(void) {
+    uint16_t text[3];
+    u32 bytes = sizeof(text);
+    return !RegGetValueW(0x80000001, regpath, L"REPLY", 2, 0, text, &bytes) && bytes == 6 && text[0] == 'O' &&
+           text[1] == 'K' && !text[2];
+}
 API u32 GetProcessHeap(void);
 API void *HeapAlloc(u32, u32, u32);
 API int HeapFree(u32, u32, void *);
@@ -320,6 +353,8 @@ int mainCRTStartup(void) {
         }
         if (av[1][0] == 'c')
             return 42;
+        if (av[1][0] == 'v')
+            return registry_reply() ? 67 : 68;
         if (av[1][0] == 't')
             return template_test();
         if (av[1][0] == 'd')
@@ -383,12 +418,17 @@ int mainCRTStartup(void) {
     uint16_t **v = CommandLineToArgvW(line, &count);
     if (!v || count != 2 || !v[1] || v[1][0] != 'c' || v[2] || LocalFree(v))
         return 24;
+    int reg_error = registry_prepare();
+    if (reg_error)
+        return reg_error;
     if (!MultiByteToWideChar(65001, 0, "/system/bin/child64.exe", -1, wide, 50) ||
         !CreateProcessW(0, wide, 0, 0, 0, 0, 0, 0, si, pi))
         return 25;
     if (WaitForSingleObject(pi[1], 5000) || !GetExitCodeProcess(pi[0], &status) || status != 64 ||
         !CloseHandle(pi[0]) || !CloseHandle(pi[1]) || teb[9] != GetCurrentThreadId())
         return 26;
+    if (!registry_reply())
+        return 66;
     u32 rd, wr, attr[] = {12, 0, 1}, got = 0;
     char data[8];
     if (!CreatePipe(&rd, &wr, attr, 0) || !SetHandleInformation(rd, 1, 0))

@@ -24,7 +24,9 @@ pub fn build() {
         "crypt",
         "once",
         "apartment",
+        "com",
         "strings",
+        "registry",
         "ws2_32",
     ] {
         run(
@@ -43,7 +45,10 @@ pub fn build() {
                 .arg("-I")
                 .arg(&dir)
                 .arg(
-                    if matches!(unit, "apartment" | "once" | "strings" | "ws2_32") {
+                    if matches!(
+                        unit,
+                        "com" | "apartment" | "once" | "strings" | "registry" | "ws2_32"
+                    ) {
                         format!("{unit}.c")
                     } else {
                         format!("win32/{unit}.c")
@@ -89,7 +94,9 @@ pub fn build() {
                 "/export:GetAddrInfoW=_GetAddrInfoW@16",
                 "/export:FreeAddrInfoW=_FreeAddrInfoW@4",
                 "apartment32.obj",
+                "com32.obj",
                 "strings32.obj",
+                "registry32.obj",
                 "gate32.obj",
             ]),
     );

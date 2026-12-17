@@ -73,6 +73,13 @@ EXPORTS
  EventSetInformation@20
  EventEnabled@12
  EventWrite@20
+ RegOpenKeyExW@20
+ RegCreateKeyExW@36
+ RegQueryValueExW@24
+ RegGetValueW@28
+ RegSetValueExW@24
+ RegCloseKey@4
+ RegDeleteValueW@8
 DEF
 llvm-dlltool -m i386 -k -d "$work/events.def" -l "$work/events.lib"
 cat > "$work/ws.def" <<'DEF'
@@ -113,8 +120,10 @@ EXPORTS
  GetCurrentProcessId
  IsWow64Process
 DEF
+printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n RegOpenKeyExW\n RegSetValueExW\n RegCloseKey\n' > "$work/adv64.def"
+llvm-dlltool -m i386:x86-64 -d "$work/adv64.def" -l "$work/adv64.lib"
 llvm-dlltool -m i386:x86-64 -d "$work/kernel64.def" -l "$work/kernel64.lib"
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_child64.c" -o "$work/child.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console \
-    /out:"$(dirname "$out")/child64.exe" "$work/child.obj" "$work/kernel64.lib"
+    /out:"$(dirname "$out")/child64.exe" "$work/child.obj" "$work/kernel64.lib" "$work/adv64.lib"

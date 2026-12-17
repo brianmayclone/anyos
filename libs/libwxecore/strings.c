@@ -20,7 +20,7 @@ IMPORT unsigned char *GetCommandLineA(void);
 IMPORT int *_errno(void);
 #endif
 
-static Unit uppercase(Unit c) {
+Unit wxe_uppercase(Unit c) {
     if (c < 128)
         return c >= 'a' && c <= 'z' ? c - 32 : c;
     static const struct { Unit from, to; } table[] = {
@@ -59,8 +59,8 @@ static int compare(const Unit *a, int na, const Unit *b, int nb, int fold, int l
         if (na > 0) na--;
         if (nb > 0) nb--;
         if (x == y) continue;
-        Unit ax = fold || linguistic ? uppercase(x) : x;
-        Unit by = fold || linguistic ? uppercase(y) : y;
+        Unit ax = fold || linguistic ? wxe_uppercase(x) : x;
+        Unit by = fold || linguistic ? wxe_uppercase(y) : y;
         if (ax != by)
             return ax < by ? LESS : GREATER;
         // Case is a tie-breaker after the primary comparison. Lowercase
@@ -229,7 +229,7 @@ EXPORT size_t wcsnlen(const Unit *s, size_t max) {
 }
 EXPORT int _wcsnicmp(const Unit *a, const Unit *b, size_t count) {
     while (count--) {
-        Unit x = uppercase(*a++), y = uppercase(*b++);
+        Unit x = wxe_uppercase(*a++), y = wxe_uppercase(*b++);
         if (x != y || !x) return (int)x - y;
     }
     return 0;

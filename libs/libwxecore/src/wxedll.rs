@@ -176,10 +176,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
     }
 
     let code = match route {
-        // LSTATUS APIs must report ERROR_CALL_NOT_IMPLEMENTED while there
-        // is no registry backend. The generic null fallback means success.
         "win32:unsupported" => return_u32(0x80004001),
-        "win32:registry:unsupported" => return_u32(120),
+        "win32:file:move-ex" => priv_syscall_stub(0x02a8),
         "win32:process:exit" => exit_process_stub(),
         "win32:pseudo:process" => return_i64(-1),
         "win32:pseudo:thread" => return_i64(-2),
@@ -310,6 +308,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:guid:create" => priv_syscall_stub(0x029d),
         "win32:net:lookup" => priv_syscall_stub(0x02a1),
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
+        "win32:security:principal" => priv_syscall_stub(0x02aa),
         "crt:localeconv" => return_u64(WXE_CRT_SCRATCH_BASE + 0x680),
         "ucrt:malloc" => priv_syscall_stub(0x0200),
         "ucrt:free" => priv_syscall_stub(0x0201),

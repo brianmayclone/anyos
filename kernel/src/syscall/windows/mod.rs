@@ -274,7 +274,6 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
 
     match nr {
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
-        0x02ab => return crate::task::scheduler::current_thread_uid() as u64,
         0x02a1 => return net::lookup(a1, a2, a3),
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
         // The WXE caller's effective anyOS principal, in one PE32-sized

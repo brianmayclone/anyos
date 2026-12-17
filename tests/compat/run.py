@@ -345,6 +345,9 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     check(guest.windows() != guest.windows(), "Windows PIDs did not change")
                     guest.bootstrap()
                 else:
+                    persisted = guest.command("wxe run /system/bin/i386.exe verify")
+                    check(re.search(rb"wxe run: process \d+ exited with 67", persisted),
+                          "registry did not persist across reboot")
                     guest.windows()
                 if not args.pressure:
                     out = guest.command("lxe run /sbin/ldconfig -p")
