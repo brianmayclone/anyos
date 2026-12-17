@@ -415,6 +415,7 @@ fn incref_fd_table(table: &FdTable) {
             FdKind::File { global_id } => crate::fs::vfs::incref(global_id),
             FdKind::PipeRead { pipe_id } => crate::ipc::anon_pipe::incref_read(pipe_id),
             FdKind::PipeWrite { pipe_id } => crate::ipc::anon_pipe::incref_write(pipe_id),
+            FdKind::LinuxPath { id } => crate::syscall::linux::path_incref(id),
             FdKind::LinuxEvent { id } => crate::syscall::linux::event_incref(id),
             FdKind::LinuxSocket { socket_id } => crate::syscall::linux::socket_incref(socket_id),
             FdKind::Tty

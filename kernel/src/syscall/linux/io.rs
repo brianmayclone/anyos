@@ -183,6 +183,7 @@ fn linux_fcntl_getfl(fd: u32) -> u64 {
 
     let mut flags = if entry.flags.nonblock { O_NONBLOCK } else { 0 };
     flags |= match entry.kind {
+        crate::fs::fd_table::FdKind::LinuxPath { id } => return opath::flags(id),
         crate::fs::fd_table::FdKind::File { global_id } => {
             match crate::fs::vfs::get_fd_flags(global_id) {
                 Ok(file_flags) => {
@@ -251,6 +252,7 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return linux_err(EBADF);
     };
     match entry.kind {
+        crate::fs::fd_table::FdKind::LinuxPath { .. } => return linux_err(EBADF),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
             return socket::pair_read(pipe_id, buf_ptr, len, entry.flags.nonblock);
         }
@@ -286,6 +288,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     let Some(entry) = crate::task::scheduler::current_fd_get(fd) else {
         return linux_err(EBADF);
     };
+    if let crate::fs::fd_table::FdKind::LinuxPath { .. } = entry.kind { return linux_err(EBADF); }
     if let crate::fs::fd_table::FdKind::LinuxProc { file, pid, .. } = entry.kind {
         if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
         return namespace::write_map(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid, buf_ptr, len);
@@ -389,7 +392,7 @@ pub(super) fn linux_lseek(fd: u32, offset: u64, whence: u64) -> u64 {
             | crate::fs::fd_table::FdKind::PtySlave { .. }
             | crate::fs::fd_table::FdKind::LinuxEvent { .. }
             | crate::fs::fd_table::FdKind::LinuxSocket { .. } => return linux_err(ESPIPE),
-            crate::fs::fd_table::FdKind::None => return linux_err(EBADF),
+            crate::fs::fd_table::FdKind::LinuxPath { .. } | crate::fs::fd_table::FdKind::None => return linux_err(EBADF),
         }
     } else {
         return linux_err(EBADF);
@@ -1065,6 +1068,7 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             return socket::socket_readiness(socket_id, events);
         }
+        crate::fs::fd_table::FdKind::LinuxPath { .. } => 0x20, // POLLNVAL
         crate::fs::fd_table::FdKind::LinuxEvent { id } => event::poll(id, events),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
             let (available, eof, writes) = crate::ipc::anon_pipe::read_status(pipe_id);

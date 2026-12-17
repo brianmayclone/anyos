@@ -167,6 +167,9 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
     const LINUX_O_NONBLOCK: u64 = 0o4000;
     const LINUX_O_TMPFILE: u64 = 0o20000000 | LINUX_O_DIRECTORY;
 
+    if linux_flags & opath::O_PATH != 0 {
+        return opath::open(path, linux_flags).map_or_else(linux_err, u64::from);
+    }
     if (linux_flags & LINUX_O_TMPFILE) == LINUX_O_TMPFILE {
         return linux_err(EOPNOTSUPP);
     }
@@ -264,7 +267,7 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
     local_fd as u64
 }
 
-fn linux_visible_mode(anyos_type: u32, mode: u32) -> u32 {
+pub(super) fn linux_visible_mode(anyos_type: u32, mode: u32) -> u32 {
     if mode == 0 || mode == 0xFFF {
         return match anyos_type {
             1 => 0o755,
@@ -339,7 +342,7 @@ fn linux_sync_fd(fd: u32, flush_hardware: bool) -> u64 {
             | FdKind::LinuxSocket { .. }
             | FdKind::LinuxProc { .. }
             | FdKind::LinuxFramebuffer { .. } => 0,
-            FdKind::None => linux_err(EBADF),
+            FdKind::None | FdKind::LinuxPath { .. } => linux_err(EBADF),
         },
         None => linux_err(EBADF),
     }
@@ -470,6 +473,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                 write_linux_stat(stat_ptr, 0, 2, 5, 0, 0, 0, 0o666, 0);
                 0
             }
+            FdKind::LinuxPath { id } => opath::stat(id, stat_ptr, false),
             FdKind::LinuxProc { file, pid, .. } => linux_write_proc_stat(stat_ptr, file, pid),
             FdKind::LinuxFramebuffer { .. } => linux_fb_stat(stat_ptr),
             FdKind::None => linux_err(EBADF),
@@ -586,6 +590,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 write_linux_statx(statx_ptr, 0, 2, 5, 0, 0, 0, 0o666, 0);
                 0
             }
+            FdKind::LinuxPath { id } => opath::stat(id, statx_ptr, true),
             FdKind::LinuxProc { file, pid, .. } => linux_write_proc_statx(statx_ptr, file, pid),
             FdKind::LinuxFramebuffer { .. } => linux_fb_statx(statx_ptr),
             FdKind::None => linux_err(EBADF),
@@ -739,7 +744,7 @@ pub(super) fn linux_readlinkat(dirfd: i32, path_ptr: u64, buf_ptr: u64, buf_size
         None => return linux_err(EFAULT),
     };
     if raw_path.is_empty() {
-        return linux_err(ENOENT);
+        return opath::readlink(dirfd as u32, buf_ptr, buf_size);
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
         let abs = linux_absolute_path(&raw_path);
@@ -776,7 +781,7 @@ pub(super) fn linux_readlink_translated(path: &str, buf_ptr: u64, buf_size: u64)
     }
 }
 
-fn linux_copy_readlink_target(target: &str, buf_ptr: u64, buf_size: u64) -> u64 {
+pub(super) fn linux_copy_readlink_target(target: &str, buf_ptr: u64, buf_size: u64) -> u64 {
     let bytes = target.as_bytes();
     let to_copy = bytes.len().min(buf_size as usize);
     if !super::handlers::helpers::copy_to_user_bytes(buf_ptr, &bytes[..to_copy], to_copy) {

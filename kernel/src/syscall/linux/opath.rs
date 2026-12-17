@@ -1,0 +1,158 @@
+//! Metadata-only Linux descriptors. Keep the final symlink itself alive across
+//! unlink and dup without opening its target or granting a data descriptor.
+use super::*;
+use crate::{fs::fd_table::FdKind, sync::spinlock::Spinlock, task::scheduler};
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+pub(super) const O_PATH: u64 = 0o10000000;
+const O_DIRECTORY: u64 = 0o200000;
+const O_NOFOLLOW: u64 = 0o400000;
+
+struct Entry {
+    id: u32,
+    refs: usize,
+    file: Arc<PathFile>,
+}
+
+struct PathFile {
+    path: String,
+    flags: u64,
+    stat: crate::fs::vfs::StatResult,
+    target: Option<String>,
+    identity: (u64, u64),
+}
+
+static NEXT: AtomicU32 = AtomicU32::new(1);
+static FILES: Spinlock<Vec<Entry>> = Spinlock::new(Vec::new());
+
+fn get(id: u32) -> Option<Arc<PathFile>> {
+    FILES
+        .lock()
+        .iter()
+        .find(|f| f.id == id)
+        .map(|f| f.file.clone())
+}
+
+pub(crate) fn path_incref(id: u32) {
+    if let Some(f) = FILES.lock().iter_mut().find(|f| f.id == id) {
+        f.refs += 1;
+    }
+}
+
+pub(crate) fn path_decref(id: u32) {
+    let mut files = FILES.lock();
+    if let Some(i) = files.iter().position(|f| f.id == id) {
+        files[i].refs -= 1;
+        if files[i].refs == 0 {
+            files.swap_remove(i);
+        }
+    }
+}
+
+pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
+    let path = linux_resolve_translated_path(path, flags & O_NOFOLLOW == 0, false)?;
+    let stat = crate::fs::vfs::lstat(&path).map_err(fs_errno)?;
+    if flags & O_DIRECTORY != 0
+        && (stat.is_symlink || stat.file_type != crate::fs::file::FileType::Directory)
+    {
+        return Err(ENOTDIR);
+    }
+    let target = if stat.is_symlink {
+        let target = crate::fs::vfs::readlink(&path).map_err(fs_errno)?;
+        Some(linux_strip_rootfs(&target))
+    } else {
+        None
+    };
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let file = Arc::new(PathFile {
+        identity: linux_stat_identity(&path),
+        path,
+        stat,
+        target,
+        flags: flags & (O_PATH | O_DIRECTORY | O_NOFOLLOW),
+    });
+    {
+        let mut files = FILES.lock();
+        if files.len() >= 4096 || files.iter().any(|f| f.id == id) {
+            return Err(23);
+        } // ENFILE
+        files.push(Entry { id, refs: 1, file });
+    }
+    let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxPath { id }) else {
+        path_decref(id);
+        return Err(24); // EMFILE
+    };
+    if flags & 0o2000000 != 0 {
+        scheduler::current_fd_set_cloexec(fd, true);
+    }
+    Ok(fd)
+}
+
+pub(super) fn flags(id: u32) -> u64 {
+    get(id).map_or_else(|| linux_err(EBADF), |f| f.flags)
+}
+
+pub(super) fn path(id: u32) -> Option<String> {
+    get(id).map(|f| f.path.clone())
+}
+
+pub(super) fn directory(id: u32) -> Result<String, i32> {
+    let f = get(id).ok_or(EBADF)?;
+    if f.stat.is_symlink || f.stat.file_type != crate::fs::file::FileType::Directory {
+        return Err(ENOTDIR);
+    }
+    Ok(f.path.clone())
+}
+
+pub(super) fn readlink(fd: u32, buf: u64, size: u64) -> u64 {
+    let Some(entry) = scheduler::current_fd_get(fd) else {
+        return linux_err(EBADF);
+    };
+    let FdKind::LinuxPath { id } = entry.kind else {
+        return linux_err(ENOENT);
+    };
+    let Some(f) = get(id) else {
+        return linux_err(EBADF);
+    };
+    match &f.target {
+        Some(target) => fs::linux_copy_readlink_target(target, buf, size),
+        None => linux_err(ENOENT),
+    }
+}
+
+pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
+    let Some(file) = get(id) else {
+        return linux_err(EBADF);
+    };
+    let (dev, ino) = file.identity;
+    let st = &file.stat;
+    let ty = if st.is_symlink {
+        3
+    } else {
+        anyos_file_type(st.file_type)
+    };
+    let uid = if st.uid == 0 {
+        handlers::sys_getuid()
+    } else {
+        st.uid as u32
+    };
+    let size = file.target.as_ref().map_or(st.size, |s| s.len() as u64);
+    let write = if extended {
+        write_linux_statx
+    } else {
+        write_linux_stat
+    };
+    write(
+        ptr,
+        dev,
+        ino,
+        ty,
+        size,
+        uid,
+        st.gid as u32,
+        fs::linux_visible_mode(ty, st.mode as u32),
+        st.mtime,
+    );
+    0
+}

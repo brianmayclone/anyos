@@ -38,7 +38,10 @@ pub(super) fn linux_translate_at_path(dirfd: i32, path_ptr: u64) -> Result<Strin
     if path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
         return Ok(linux_translate_path(path));
     }
-    let base = linux_fd_path(dirfd as u32)?;
+    let base = match crate::task::scheduler::current_fd_get(dirfd as u32).map(|e| e.kind) {
+        Some(crate::fs::fd_table::FdKind::LinuxPath { id }) => opath::directory(id)?,
+        _ => linux_fd_path(dirfd as u32)?,
+    };
     Ok(crate::fs::path::normalize(&alloc::format!(
         "{}/{}", base, path
     )))

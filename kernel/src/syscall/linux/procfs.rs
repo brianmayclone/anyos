@@ -1209,6 +1209,9 @@ fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             crate::ipc::anon_pipe::incref_write(pipe_id)
         }
+        crate::fs::fd_table::FdKind::LinuxPath { id } => {
+            crate::syscall::linux::path_incref(id)
+        }
         crate::fs::fd_table::FdKind::LinuxEvent { id } => {
             crate::syscall::linux::event_incref(id)
         }
@@ -1227,6 +1230,9 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
         }
         crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => {
             crate::ipc::anon_pipe::decref_write(pipe_id)
+        }
+        crate::fs::fd_table::FdKind::LinuxPath { id } => {
+            crate::syscall::linux::path_decref(id)
         }
         crate::fs::fd_table::FdKind::LinuxEvent { id } => {
             crate::syscall::linux::event_decref(id)
@@ -1258,6 +1264,7 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             Some(format!("socket:[{}]", socket_id))
         }
+        crate::fs::fd_table::FdKind::LinuxPath { id } => opath::path(id).map(|p| linux_strip_rootfs(&p)),
         crate::fs::fd_table::FdKind::LinuxEvent { id } => Some(String::from(event::name(id))),
         crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => Some(String::from("/dev/fb0")),
         crate::fs::fd_table::FdKind::None => None,

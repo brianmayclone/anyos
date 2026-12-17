@@ -16,6 +16,8 @@ mod ipc;
 mod memory;
 mod namespace;
 mod path;
+mod opath;
+pub(crate) use opath::{path_incref, path_decref};
 mod process;
 mod procfs;
 mod shared_mmap;

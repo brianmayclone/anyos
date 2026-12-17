@@ -37,7 +37,8 @@ def stage(args, prepare=None):
     shutil.copytree(build / "sysroot", root, symlinks=True)
     opt = root / "System/var/lxe/rootfs/opt"
     pictures(opt)
-    for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns")]:
+    for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
+                          ("linux_opath", "opath")]:
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
                        check=True)
     subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
@@ -53,7 +54,8 @@ def stage(args, prepare=None):
         subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
                         build / "bootx64.efi", "--kernel", args.kernel or
                         build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-                        "--output", disk, "--image-size", "4096", "--sysroot", root],
+                        "--output", disk, "--image-size", str(getattr(args, "image_size", 4096)),
+                        "--sysroot", root],
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     shutil.rmtree(root)
     return disk
@@ -209,6 +211,7 @@ def main():
     disk = args.image or stage(args)
     if not args.image:
         with boot(args, disk, install=True) as guest:
+            check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
             guest.bootstrap()
             guest.command("lxe apt install -y " + " ".join(apps), 900)
             guest.command("lxe ldconfig")
