@@ -199,6 +199,51 @@ fn truecolor_colormaps_follow_window_attributes_and_resource_lifetime() {
 }
 
 #[test]
+fn named_colors_return_exact_and_truecolor_values() {
+    let mut state = State::default();
+    let color = |opcode: u8, name: &[u8]| {
+        let mut b = req(opcode, 0, 12 + name.len());
+        put32(&mut b, 4, 2);
+        put16(&mut b, 8, name.len() as u16);
+        b[12..12 + name.len()].copy_from_slice(name);
+        b
+    };
+    for (name, pixel) in [
+        ("green", 0x00ff00),
+        ("Light Slate Grey", 0x778899),
+        ("ALICEBLUE", 0xf0f8ff),
+        ("gray50", 0x7f7f7f),
+        ("grey100", 0xffffff),
+        ("Red3", 0xcd0000),
+        ("#ae4", 0xa0e040),
+        ("rgb:a/ee/4", 0xaaee44),
+    ] {
+        let alloc = reply(&mut state, &color(85, name.as_bytes()));
+        assert_eq!(id(&alloc, 8), pixel, "{name}");
+        let lookup = reply(&mut state, &color(92, name.as_bytes()));
+        assert_eq!(&alloc[12..24], &lookup[8..20]);
+        for (i, shift) in [16, 8, 0].into_iter().enumerate() {
+            assert_eq!(word(&alloc, 18 + 2 * i), ((pixel >> shift) & 255) as u16 * 257);
+        }
+    }
+    let lookup = reply(&mut state, &color(92, b"rgb:1234/5678/9abc"));
+    assert_eq!(word(&lookup, 8), 0x1234);
+    assert_eq!(word(&lookup, 14), 0x1212);
+    for op in [85, 92] {
+        for name in ["", "gray101", "red5", "w\0hite", "rgb:fffff/1/1", "#rs3", "no color"] {
+            let err = state.handle(42, &color(op, name.as_bytes())).unwrap().unwrap();
+            assert_eq!(err, protocol::error(42, 15, op, 0));
+        }
+        let mut b = color(op, b"black");
+        put32(&mut b, 4, 99);
+        assert_eq!(state.handle(42, &b).unwrap().unwrap(), protocol::error(42, 12, op, 99));
+        put16(&mut b, 8, 0xffff);
+        assert_eq!(state.handle(42, &b).unwrap().unwrap(), protocol::error(42, 16, op, 0));
+        assert_eq!(state.handle(42, &req(op, 0, 4)).unwrap().unwrap(), protocol::error(42, 16, op, 0));
+    }
+}
+
+#[test]
 fn truecolor_and_keyboard_mapping() {
     let mut s = State::default();
     let mut b = req(84, 0, 16);

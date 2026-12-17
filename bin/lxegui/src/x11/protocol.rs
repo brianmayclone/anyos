@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Wire primitives and bounded state for one little-endian X11 connection.
+#[path = "colors.rs"]
+mod colors;
 #[path = "fonts.rs"]
 pub(crate) mod fonts;
 use core::cell::RefCell;
@@ -1063,7 +1065,10 @@ impl State {
                 self.colormaps.insert(xid);
                 Ok(None)
             }
-            79 | 81 | 82 | 84 | 88 | 91 if b.len() >= 8 && !self.has_colormap(id(b, 4)) => {
+            85 | 92 if b.len() < 12 || b.len() != 12 + (word(b, 8) as usize).next_multiple_of(4) => {
+                Ok(Some(error(seq, 16, b[0], 0).to_vec()))
+            }
+            79 | 81 | 82 | 84 | 85 | 88 | 91 | 92 if b.len() >= 8 && !self.has_colormap(id(b, 4)) => {
                 Ok(Some(error(seq, 12, b[0], id(b, 4)).to_vec()))
             }
             79 | 82 if b.len() == 8 => {
@@ -1095,6 +1100,26 @@ impl State {
                     pixel = (pixel << 8) | channel as u32;
                 }
                 put32(&mut out, 16, pixel);
+                Ok(Some(out))
+            }
+            // AllocNamedColor and LookupColor report both exact values and
+            // the 8-bit TrueColor visual. Only the former returns a pixel.
+            85 | 92 => {
+                let Some(rgb) = colors::resolve(&b[12..12 + word(b, 8) as usize]) else {
+                    return Ok(Some(error(seq, 15, b[0], 0).to_vec()));
+                };
+                let mut out = reply(seq, 0);
+                let start = if b[0] == 85 { 12 } else { 8 };
+                let mut pixel = 0u32;
+                for (i, exact) in rgb.into_iter().enumerate() {
+                    let channel = exact >> 8;
+                    put16(&mut out, start + 2 * i, exact);
+                    put16(&mut out, start + 6 + 2 * i, channel * 257);
+                    pixel = (pixel << 8) | channel as u32;
+                }
+                if b[0] == 85 {
+                    put32(&mut out, 8, pixel);
+                }
                 Ok(Some(out))
             }
             // TrueColor visuals have immutable, shared color ramps.

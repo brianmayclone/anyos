@@ -1055,7 +1055,7 @@ impl Display {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49 | 78..=84 | 88 | 91 | 94..=95 | 97 | 101 | 119 => {
+            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=95 | 97 | 101 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                 } else if b[0] == 79 && id(b, 4) != protocol::DEFAULT_COLORMAP {
