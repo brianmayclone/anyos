@@ -15,6 +15,8 @@ pub mod boot_console;
 pub mod framebuffer;
 #[cfg(target_arch = "x86_64")]
 pub mod gpu;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod firmware;
 pub mod hal;
 pub mod input;
 /// Re-export input layout module so syscall handlers can use `crate::drivers::layout`.

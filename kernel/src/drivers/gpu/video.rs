@@ -12,7 +12,7 @@ pub(crate) mod boot_layout;
 #[cfg(not(test))]
 pub(crate) mod dma;
 #[cfg(not(test))]
-pub(crate) mod file;
+pub(crate) use crate::drivers::firmware as file;
 #[path = "../../../../drivers/gpu/nvidia/encode.rs"]
 pub(crate) mod nvenc;
 pub(crate) mod nvenc_queue;

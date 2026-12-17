@@ -3,9 +3,12 @@
 //! This is neither an authenticity check nor a PCI/revision match. A radio
 //! backend must verify those before programming any addresses from a file.
 
+pub const AC9260: (&str, u32) = ("iwlwifi-9260-th-b0-jf-b0-46.ucode", 46);
+pub const AX200: (&str, u32) = ("iwlwifi-cc-a0-77.ucode", 77);
+
 pub const FILES: [(&str, u32); 4] = [
-    ("iwlwifi-9260-th-b0-jf-b0-46.ucode", 46),
-    ("iwlwifi-cc-a0-77.ucode", 77),
+    AC9260,
+    AX200,
     ("iwlwifi-so-a0-gf-a0-77.ucode", 77),
     ("iwlwifi-ty-a0-gf-a0-77.ucode", 77),
 ];
@@ -15,6 +18,7 @@ pub struct Image {
     pub api: u32,
     pub cpu_sections: [usize; 2],
     pub paging_sections: usize,
+    pub paging_size: Option<u32>,
 }
 
 fn word(buf: &[u8]) -> u32 {
@@ -25,6 +29,24 @@ fn word(buf: &[u8]) -> u32 {
 /// The section offset values 0xffffcccc and 0xaaaabbbb separate the two
 /// CPUs and runtime paging data from each other.
 pub fn inspect(buf: &[u8], api: u32) -> Result<Image, &'static str> {
+    inspect_sections(buf, api, |_, _, _| Ok(()))
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Part {
+    Cpu1,
+    Cpu2,
+    Paging,
+}
+
+/// Visit only the bounded payload of each runtime section, excluding
+/// separators, addresses and padding. Accumulate metadata locally and
+/// discard it on error. Never perform hardware I/O from the callback.
+pub fn inspect_sections(
+    buf: &[u8],
+    api: u32,
+    mut on_section: impl FnMut(Part, u32, &[u8]) -> Result<(), &'static str>,
+) -> Result<Image, &'static str> {
     let (header, mut records) = buf.split_at_checked(88).ok_or("short header")?;
     if &header[..8] != b"\0\0\0\0IWL\n" {
         return Err("wrong TLV magic");
@@ -36,6 +58,7 @@ pub fn inspect(buf: &[u8], api: u32) -> Result<Image, &'static str> {
         api,
         cpu_sections: [0; 2],
         paging_sections: 0,
+        paging_size: None,
     };
     let mut cpus = false;
     let mut version = false;
@@ -47,6 +70,11 @@ pub fn inspect(buf: &[u8], api: u32) -> Result<Image, &'static str> {
         let (payload, tail) = rest.split_at_checked(padded).ok_or("short TLV payload")?;
         records = tail;
         match word(prefix) {
+            32 => {
+                if n != 4 || image.paging_size.replace(word(payload)).is_some() {
+                    return Err("bad paging record");
+                }
+            }
             36 => {
                 if version || n != 12 || word(payload) != api {
                     return Err("bad firmware version");
@@ -78,6 +106,8 @@ pub fn inspect(buf: &[u8], api: u32) -> Result<Image, &'static str> {
                             2 => image.paging_sections += 1,
                             _ => return Err("data past end of paging table"),
                         }
+                        let region = [Part::Cpu1, Part::Cpu2, Part::Paging][part];
+                        on_section(region, offset, &payload[4..n])?;
                     }
                 }
             }

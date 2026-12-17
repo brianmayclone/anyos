@@ -40,6 +40,8 @@ pub(super) fn init_storage_and_userspace(
 
     #[cfg(not(test))]
     drivers::gpu::video::probe::init(boot_info, acpi_info.as_mut().and_then(|a| a.vfct.take()));
+    #[cfg(not(test))]
+    drivers::network::iwl_wifi::inspect_installed();
     drivers::kdrv::probe_external_drivers();
     task::users::init();
     net::load_config_files();
