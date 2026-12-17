@@ -30,6 +30,12 @@ fn build_graphics() {
     println!("cargo:rerun-if-env-changed=CLANG");
     let font = "../../kernel/src/graphics/font_8x16.bin";
     println!("cargo:rerun-if-changed={font}");
+    let nls = Command::new("python3")
+        .arg("win32/nls.py")
+        .arg(dir.join("nls.inc"))
+        .status()
+        .expect("generating shared Unicode properties");
+    assert!(nls.success(), "WXE Unicode property generator failed");
     let glyphs = std::fs::read(font).expect("reading the anyOS bitmap font");
     assert_eq!(glyphs.len(), 95 * 16);
     let bytes = glyphs
@@ -119,6 +125,7 @@ fn build_graphics() {
         "process",
         "completion",
         "messages",
+        "nls",
         "timer",
         "slist",
         "gdi",
@@ -135,7 +142,7 @@ fn build_graphics() {
         "msi",
     ] {
         let file = match source {
-            "completion" | "timer" | "messages" => format!("win32/{source}.c"),
+            "completion" | "timer" | "messages" | "nls" => format!("win32/{source}.c"),
             _ => format!("{source}.c"),
         };
         let obj = format!("{source}.obj");

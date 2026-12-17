@@ -12,9 +12,6 @@ pub fn build() {
             .args(["-f", "win32", "win32/gate.asm", "-o"])
             .arg(dir.join("gate32.obj")),
     );
-    run(Command::new("python3")
-        .arg("win32/nls.py")
-        .arg(dir.join("nls.inc")));
     let zlib = "../../third_party/libgit2/deps/zlib";
     println!("cargo:rerun-if-changed={zlib}");
     for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32"] {

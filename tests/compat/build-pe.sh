@@ -41,6 +41,17 @@ EXPORTS
  GetCurrentProcess
  IsWow64Process
  GetVersionExW
+ VerSetConditionMask
+ VerifyVersionInfoW
+ GetUserDefaultLocaleName
+ LocaleNameToLCID
+ LCIDToLocaleName
+ GetUserPreferredUILanguages
+ GetStringTypeW
+ GetLocaleInfoEx
+ LCMapStringEx
+ IdnToAscii
+ IdnToUnicode
  GetTickCount
  GetTickCount64
  ExpandEnvironmentStringsW

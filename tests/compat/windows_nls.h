@@ -1,0 +1,45 @@
+// Verify the same locale and version data exposed on both Windows ABIs.
+IMPORT uint64_t VerSetConditionMask(uint64_t, unsigned, unsigned char);
+IMPORT int VerifyVersionInfoW(const unsigned *, unsigned, uint64_t);
+IMPORT int GetUserDefaultLocaleName(Unit *, int);
+IMPORT unsigned LocaleNameToLCID(const Unit *, unsigned);
+IMPORT int LCIDToLocaleName(unsigned, Unit *, int, unsigned);
+IMPORT int GetUserPreferredUILanguages(unsigned, unsigned *, Unit *, unsigned *);
+IMPORT int GetStringTypeW(unsigned, const Unit *, int, Unit *);
+IMPORT int GetLocaleInfoEx(const Unit *, unsigned, Unit *, int);
+IMPORT int LCMapStringEx(const Unit *, unsigned, const Unit *, int, Unit *, int,
+                         const void *, void *, intptr_t);
+IMPORT int IdnToAscii(unsigned, const Unit *, int, Unit *, int);
+IMPORT int IdnToUnicode(unsigned, const Unit *, int, Unit *, int);
+
+static void test_locale(void) {
+    Unit units[40], decoded[40];
+    unsigned count, size = 0, number;
+    if (GetUserDefaultLocaleName(units, 6) != 6 || LocaleNameToLCID(units, 0) != 0x409 ||
+        LCIDToLocaleName(0x407, units, 6, 0) != 6 || LocaleNameToLCID(units, 0) != 0x407 ||
+        !GetUserPreferredUILanguages(8, &count, NULL, &size) || count != 1 || size != 7 ||
+        !GetUserPreferredUILanguages(8, &count, units, &size) || units[5] || units[6] ||
+        GetLocaleInfoEx(L"de-DE", 0x20000001, (Unit *)&number, 2) != 2 || number != 0x407)
+        ExitProcess(198);
+    if (!GetStringTypeW(1, L"A3 ß", -1, units) || !(units[0] & 1) || !(units[1] & 4) ||
+        !(units[2] & 8) || !(units[3] & 2) ||
+        GetStringTypeW(2, L"A", 1, units) || GetLastError() != 1004 ||
+        LCMapStringEx(L"tr-TR", 0x01000200, L"i", 1, units, 1, NULL, NULL, 0) != 1 ||
+        units[0] != 0x130 || LCMapStringEx(NULL, 0x100, L"AB", 2, units, 1, NULL, NULL, 0) ||
+        GetLastError() != 122)
+        ExitProcess(199);
+    if (IdnToAscii(2, L"bücher.example", -1, units, 40) != 22 ||
+        IdnToUnicode(2, units, -1, decoded, 40) != 15 || decoded[1] != 0xfc ||
+        IdnToAscii(2, L"a..b", -1, units, 40) || GetLastError() != 123)
+        ExitProcess(200);
+
+    unsigned ver[71];
+    ver[0] = sizeof ver;
+    uint64_t mask = VerSetConditionMask(VerSetConditionMask(0, 2, 3), 1, 3);
+    if (!GetVersionExW(ver) || !VerifyVersionInfoW(ver, 3, mask))
+        ExitProcess(201);
+    ++ver[1];
+    if (VerifyVersionInfoW(ver, 3, mask) || GetLastError() != 1150 ||
+        VerifyVersionInfoW(ver, 3, 0) || GetLastError() != 87)
+        ExitProcess(202);
+}
