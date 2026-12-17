@@ -66,9 +66,9 @@ installation, run the following command.
 python3 tests/compat/minecraft.py --interactive --image /tmp/lxe-play/guest.img
 ~~~
 
-The interactive VM uses VirGL and
-PipeWire by default. For standard VGA use `--software`. If needed, select
-`--audio-backend pa`, `alsa` or `sdl`. The interactive desktop disables
+The interactive VM uses VirGL and SDL audio by default. For standard VGA
+use `--software`. If needed, select `--audio-backend pipewire`, `pa` or
+`alsa`. The interactive desktop disables
 the test monitor and serial output and takes no screenshots or audio
 recordings. **Closing this VM discards all changes made in the session**,
 including account state, downloads and saved worlds.

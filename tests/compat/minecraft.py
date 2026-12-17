@@ -155,7 +155,7 @@ def main():
     cli.add_argument("--software", action="store_true",
                      help="use standard VGA for the interactive desktop")
     cli.add_argument("--audio-backend", choices=("pipewire", "pa", "alsa", "sdl"),
-                     default="pipewire", help="host playback backend for the interactive desktop")
+                     default="sdl", help="host playback backend for the interactive desktop")
     args = cli.parse_args()
     if args.interactive:
         if not (args.image or args.launcher_deb):
