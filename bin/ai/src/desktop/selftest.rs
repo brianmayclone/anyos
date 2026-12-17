@@ -93,6 +93,29 @@ pub fn run() -> Result<()> {
         }
         process::sleep(50);
     };
+    // Global discovery must include the same live target even if other apps
+    // have stopped processing their UI queues. Do not log other window titles.
+    let start = sys::uptime_ms();
+    let all = call(&mut client, "ui_windows", Value::new_object())?;
+    let elapsed = sys::uptime_ms().wrapping_sub(start);
+    let found = all["windows"].as_array().is_some_and(|windows| {
+        windows.iter().any(|w| {
+            w["pid"].as_u64() == Some(pid as u64)
+                && w["window"].as_u64() == Some(window as u64)
+                && w["title"].as_str() == Some("Calculator")
+        })
+    });
+    println!(
+        "ai: desktop MCP discovery {} ms unavailable={} found={}",
+        elapsed,
+        all["unavailable"]
+            .as_u64()
+            .ok_or("Missing unavailable count")?,
+        found
+    );
+    if !found {
+        return Err("Calculator missing from global window list");
+    }
     let inspect = |client: &mut Client| {
         call(
             client,

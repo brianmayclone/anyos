@@ -163,39 +163,49 @@ fn windows(token: u32, v: &Value) -> Result<String> {
     let mut unavailable = 0;
     let mut size = 0;
     let start = sys::uptime_ms();
-    for (pid, request) in targets(requested)? {
-        if sys::uptime_ms().wrapping_sub(start) > 4000 {
-            unavailable += 1;
-            continue;
-        }
-        let data = match exchange(
-            token,
-            pid,
-            request,
-            "windows",
-            if requested != 0 { 1500 } else { 350 },
-        ) {
-            Ok(data) => data,
-            Err(e) if requested != 0 => return Err(e),
-            Err(_) => {
+    // Send a bounded group of read-only probes before waiting on any of
+    // them. Every timeout runs from dispatch, so a group of stalled apps
+    // spends one timeout, not one per app. Consume replies in target order.
+    let targets = targets(requested)?;
+    let mut buf = vec![0; MAX_RESPONSE + 1];
+    let mut pending = Vec::with_capacity(8);
+    let timeout = if requested != 0 { 1500 } else { 350 };
+    for batch in targets.chunks(8) {
+        for &(pid, pipe) in batch {
+            if sys::uptime_ms().wrapping_sub(start) >= 4000 {
                 unavailable += 1;
                 continue;
             }
-        };
-        for win in data.as_array().ok_or("Malformed window list")? {
-            let item = object([
-                ("pid", int(pid as i64)),
-                ("window", int(id(win, "window", false)? as i64)),
-                (
-                    "title",
-                    string(win["title"].as_str().ok_or("Missing window title")?),
-                ),
-            ]);
-            size += item.to_json_string().len() + 1;
-            if size > 20000 {
-                return Err("Too many windows. Restrict discovery with pid");
+            match send(token, pid, pipe, "windows") {
+                Ok(reply) => pending.push((pid, reply)),
+                Err(e) if requested != 0 => return Err(e),
+                Err(_) => unavailable += 1,
             }
-            list.push(item);
+        }
+        for (pid, reply) in pending.drain(..) {
+            let data = match reply.receive(token, timeout, &mut buf) {
+                Ok(data) => data,
+                Err(e) if requested != 0 => return Err(e),
+                Err(_) => {
+                    unavailable += 1;
+                    continue;
+                }
+            };
+            for win in data.as_array().ok_or("Malformed window list")? {
+                let item = object([
+                    ("pid", int(pid as i64)),
+                    ("window", int(id(win, "window", false)? as i64)),
+                    (
+                        "title",
+                        string(win["title"].as_str().ok_or("Missing window title")?),
+                    ),
+                ]);
+                size += item.to_json_string().len() + 1;
+                if size > 20000 {
+                    return Err("Too many windows. Restrict discovery with pid");
+                }
+                list.push(item);
+            }
         }
     }
     if active_session()? != token {
@@ -250,14 +260,23 @@ fn target(pid: u32) -> Result<u32> {
         .ok_or("Application not accessible")
 }
 
-struct Reply(u32);
+const MAX_RESPONSE: usize = 16384;
+
+struct Reply {
+    pipe: u32,
+    start: u32,
+}
 impl Drop for Reply {
     fn drop(&mut self) {
-        ipc::pipe_close(self.0);
+        ipc::pipe_close(self.pipe);
     }
 }
 
 fn exchange(token: u32, pid: u32, pipe: u32, body: &str, timeout: u32) -> Result<Value> {
+    send(token, pid, pipe, body)?.receive(token, timeout, &mut vec![0; MAX_RESPONSE + 1])
+}
+
+fn send(token: u32, pid: u32, pipe: u32, body: &str) -> Result<Reply> {
     if active_session()? != token {
         return Err("Desktop session changed");
     }
@@ -270,7 +289,10 @@ fn exchange(token: u32, pid: u32, pipe: u32, body: &str, timeout: u32) -> Result
     if id == 0 || id == u32::MAX {
         return Err("Cannot create reply pipe");
     }
-    let reply = Reply(id);
+    let reply = Reply {
+        pipe: id,
+        start: sys::uptime_ms(),
+    };
     let command = format!("UI1\t{name}\t{token}\t{body}\n");
     if command.len() > 4096 || ipc::pipe_write(pipe, command.as_bytes()) as usize != command.len() {
         return Err("Application unavailable or busy");
@@ -279,36 +301,40 @@ fn exchange(token: u32, pid: u32, pipe: u32, body: &str, timeout: u32) -> Result
     // channel. Use the same empty wake event as anyUI's marshal queue.
     let channel = ipc::evt_chan_create(&format!("compositor.reply.{pid}"));
     ipc::evt_chan_emit(channel, &[0; 5]);
-    let start = sys::uptime_ms();
-    let mut buf = vec![0; 16384 + 1];
-    loop {
-        let n = ipc::pipe_read(reply.0, &mut buf) as usize;
-        if n != 0 {
-            if active_session()? != token {
-                return Err("Desktop session changed");
+    Ok(reply)
+}
+
+impl Reply {
+    fn receive(self, token: u32, timeout: u32, buf: &mut [u8]) -> Result<Value> {
+        loop {
+            let n = ipc::pipe_read(self.pipe, buf) as usize;
+            if n != 0 {
+                if active_session()? != token {
+                    return Err("Desktop session changed");
+                }
+                let line = buf
+                    .get(..n)
+                    .and_then(|bytes| core::str::from_utf8(bytes).ok())
+                    .and_then(|s| s.strip_suffix('\n'))
+                    .ok_or("Incomplete accessibility response")?;
+                if let Some(reason) = line.strip_prefix("ERR\t") {
+                    return Err(match reason {
+                        "session" => "Desktop session changed",
+                        "window" => "Unknown or stale window",
+                        "target" => "Control missing or changed",
+                        "ambiguous" => "Ambiguous control. Inspect and supply id",
+                        "blocked" => "Disabled, modal-blocked or unsupported control action",
+                        "limit" => "Accessibility length limit exceeded",
+                        _ => "Invalid desktop request",
+                    });
+                }
+                return libmcp::parse(line).ok_or("Invalid accessibility response");
             }
-            let line = buf
-                .get(..n)
-                .and_then(|bytes| core::str::from_utf8(bytes).ok())
-                .and_then(|s| s.strip_suffix('\n'))
-                .ok_or("Incomplete accessibility response")?;
-            if let Some(reason) = line.strip_prefix("ERR\t") {
-                return Err(match reason {
-                    "session" => "Desktop session changed",
-                    "window" => "Unknown or stale window",
-                    "target" => "Control missing or changed",
-                    "ambiguous" => "Ambiguous control. Inspect and supply id",
-                    "blocked" => "Disabled, modal-blocked or unsupported control action",
-                    "limit" => "Accessibility length limit exceeded",
-                    _ => "Invalid desktop request",
-                });
+            if sys::uptime_ms().wrapping_sub(self.start) >= timeout {
+                return Err("Accessibility timeout. Inspect before retrying");
             }
-            return libmcp::parse(line).ok_or("Invalid accessibility response");
+            process::sleep(5);
         }
-        if sys::uptime_ms().wrapping_sub(start) >= timeout {
-            return Err("Accessibility timeout. Inspect before retrying");
-        }
-        process::sleep(5);
     }
 }
 

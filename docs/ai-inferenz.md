@@ -187,6 +187,13 @@ Zusätzlich zu `system_info` und `unmatched_pci` gibt es drei Werkzeuge.
 | `ui_inspect` | `{"pid":53,"window":9}` | Die Elemente unter `controls` enthalten Rolle, Namen, ID, Eltern-ID, Zustand und erlaubte Aktionen. Bei `next_after` dessen Wert als `after` für die nächste Seite übergeben. |
 | `ui_invoke` | `{"pid":53,"window":9,"id":12,"role":"Button","name":"7","action":"click"}` | Bestätigung nach dem Aufruf des Ereignishandlers mit `applied`, `id` und `window_open`. |
 
+Ohne `pid` fragt `ui_windows` bis zu acht Anwendungen gleichzeitig ab.
+Die Wartezeit von 350 ms je Anwendung beginnt beim Versand. Nach vier
+Sekunden startet der Server keine weiteren Abfragen und zählt ausgelassene
+Anwendungen ebenfalls unter `unavailable`. Ein fehlendes Fenster kann also
+noch geöffnet sein. Für eine bekannte `pid` wartet der Server bis zu
+1500 ms auf die Antwort und meldet Fehler direkt.
+
 Die IDs im Beispiel sind Platzhalter. Ein Agent liest zuerst die
 Fensterliste und dann die Elemente des gewünschten Fensters. Die
 Werkzeuge liefern JSON als Text unter `content[0].text`. Fenstertexte
@@ -280,7 +287,8 @@ python3 tests/ai/run.py --installed --output build/diagnose/ai-desktop
 Die ersten beiden Aufrufe enthalten den [Desktop-Selbsttest](../bin/ai/src/desktop/selftest.rs).
 Er lässt sich in einer angemeldeten anyOS-Sitzung einzeln mit
 `ai selftest --desktop` starten. Der Test öffnet über Sessionhost eine
-eigene Calculator-Instanz und prüft zunächst, dass eine falsche Fenster-ID
+eigene Calculator-Instanz und prüft, ob die gezielte und die allgemeine
+Fenstersuche dieselbe Instanz liefern. Danach prüft er, dass eine falsche Fenster-ID
 und ein geänderter Tastenname die Anzeige unverändert lassen. Anschließend
 betätigt er über MCP die Tasten `7`, `+`, `5` und `=` und liest die
 Anzeige aus. Erwartet werden beide Meldungen.
@@ -289,6 +297,11 @@ Anzeige aus. Erwartet werden beide Meldungen.
 ai: PASS desktop MCP rejected stale targets
 ai: PASS desktop MCP Calculator 7 + 5 = 12
 ```
+
+Im temporären Testabbild wiederholt [uistall](../tests/ai/discovery.c)
+den Ablauf mit zwölf nicht antwortenden Anwendungen. Alle zwölf müssen
+eine Anfrage erhalten. Der Rechner muss innerhalb von vier Sekunden in
+der allgemeinen Fensterliste erscheinen und bedienbar bleiben.
 
 Die [Host-Tests](../tests/ai/semantic.rs) prüfen zusätzlich mehrdeutige
 Namen, modale Fenster, Passwortfelder, Sitzungswechsel, UID-Filter,

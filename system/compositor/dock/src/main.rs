@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -23,6 +24,7 @@ mod raster;
 mod render;
 mod settings;
 mod theme;
+mod tracking;
 mod types;
 
 use config::{
@@ -34,6 +36,7 @@ use framebuffer::Framebuffer;
 use render::{dock_hit_test, render_dock, DragInfo, RenderState};
 use settings::{DockSettings, POS_BOTTOM, POS_LEFT};
 use theme::{geometry, set_geometry, DockGeometry, EDGE_GAP};
+use tracking::Target;
 use types::{DockItem, STILL_RUNNING};
 
 /// Context menu item layouts per dock item state.
@@ -94,7 +97,7 @@ struct DockApp {
     fb: Framebuffer,
     sys_sub: u32,
     has_gpu: bool,
-    tid_names: Vec<(u32, String)>,
+    tid_names: BTreeMap<u32, String>,
     needs_redraw: bool,
     last_theme: bool,
     // Context menu
@@ -274,36 +277,16 @@ fn point_in_rect(px: i32, py: i32, rx: i32, ry: i32, rw: u32, rh: u32) -> bool {
 }
 
 fn resolve_app_path_for_process_name(name: &str) -> String {
+    if name == "wxeui" {
+        return String::from("/System/bin/wxeui");
+    }
     anyos_std::icons::find_app_bundle_by_name(name)
         .unwrap_or_else(|| alloc::format!("/System/bin/{}", name))
 }
 
-fn dock_item_matches_process_name(item: &DockItem, name: &str) -> bool {
-    let raw_basename = item.bin_path.rsplit('/').next().unwrap_or("");
-    let basename = raw_basename.strip_suffix(".app").unwrap_or(raw_basename);
-    if basename.eq_ignore_ascii_case(name) {
-        return true;
-    }
-
-    if item.bin_path.ends_with(".app") {
-        let display_name = anyos_std::icons::app_bundle_name(&item.bin_path);
-        if display_name.as_str().eq_ignore_ascii_case(name) {
-            return true;
-        }
-    }
-
-    anyos_std::icons::find_app_bundle_by_name(name)
-        .map(|bundle| bundle == item.bin_path)
-        .unwrap_or(false)
-}
-
 fn window_owner(tid: u32) -> Option<(String, Option<identity::LinuxLaunch>)> {
     events::window_owner(tid).or_else(|| {
-        app()
-            .tid_names
-            .iter()
-            .find(|(t, _)| *t == tid)
-            .map(|(_, n)| (n.clone(), None))
+        app().tid_names.get(&tid).map(|name| (name.clone(), None))
     })
 }
 
@@ -493,7 +476,7 @@ fn main() {
             fb,
             sys_sub,
             has_gpu,
-            tid_names: Vec::new(),
+            tid_names: BTreeMap::new(),
             needs_redraw: true,
             last_theme: theme::is_light(),
             ctx_menu_id,
@@ -624,8 +607,8 @@ fn main() {
         if a.drag_active {
             finalize_drag(x, y);
         } else if a.drag_mouse_down {
-            // Was a click (no drag movement)
-            handle_dock_click(a.drag_start_x, a.drag_start_y);
+            // Window churn can change icon geometry between down and up.
+            activate_dock_item(a.drag_idx);
         }
         a.drag_mouse_down = false;
         a.drag_active = false;
@@ -660,9 +643,7 @@ fn main() {
     });
 
     // Window list reconciliation: safety net for missed events
-    anyui::on_window_list(|_count| {
-        reconcile_window_list();
-    });
+    anyui::on_window_list(reconcile_window_list);
 
     // Start with idle timer — switches to fast (16ms) when animations/drag are active
     app().timer_id = anyui::set_timer(TIMER_IDLE_MS, || {
@@ -781,7 +762,7 @@ fn tick() {
     process_system_events();
     poll_dock_channel();
 
-    // Periodically request window list from compositor (every ~3 seconds)
+    // Request the compositor window list once per second.
     // This is a safety net: if EVT_WINDOW_OPENED/CLOSED events were missed
     // (e.g., race at startup, queue overflow), this reconciles the dock state.
     {
@@ -978,50 +959,6 @@ fn activate_dock_item(idx: usize) {
     }
 }
 
-/// Handle a click on a dock item — launch or focus the app.
-fn handle_dock_click(lx: i32, ly: i32) {
-    let a = app();
-    let mouse_along = match geometry().position {
-        POS_BOTTOM => lx,
-        _ => ly,
-    };
-    let idx = match dock_hit_test(
-        lx, ly, a.screen_width, a.screen_height,
-        &a.items, &a.settings, mouse_along, a.mag_progress,
-    ) {
-        Some(i) => i,
-        None => return,
-    };
-    let item = match a.items.get_mut(idx) {
-        Some(i) => i,
-        None => return,
-    };
-
-    if item.tid != 0 {
-        let status = process::try_waitpid(item.tid);
-        if status == STILL_RUNNING {
-            // App running — focus its window via compositor IPC
-            let cmd: [u32; 5] = [0x100A, item.tid, 0, 0, 0]; // CMD_FOCUS_BY_TID
-            anyos_std::ipc::evt_chan_emit(anyui::get_compositor_channel(), &cmd);
-            return;
-        }
-        // App exited — reset and re-launch below
-        item.running = false;
-        item.tid = 0;
-    }
-
-    let tid = process::launch_app(&item.bin_path, "");
-    if tid != 0 && tid != u32::MAX {
-        item.tid = tid;
-        item.running = true;
-        if a.has_gpu {
-            a.bounce_items.push((idx, anyos_std::sys::uptime()));
-            ensure_fast_timer();
-        }
-        a.needs_redraw = true;
-    }
-}
-
 /// Handle context menu item click.
 fn handle_context_menu_click(index: u32) {
     let a = app();
@@ -1139,7 +1076,7 @@ fn action_unpin(idx: usize) {
             item.pinned = false;
         } else {
             // Not running — remove immediately
-            a.items.remove(idx);
+            remove_item(a, idx);
         }
         a.needs_redraw = true;
     }
@@ -1181,29 +1118,45 @@ fn track_window(app_tid: u32, animate: bool) {
     if should_hide_from_dock(&name) {
         return;
     }
-    let bundle = launch.as_ref().and_then(events::linux_bundle);
-
-    // PROCESS_SPAWNED can bind a pinned item to the launcher before
-    // the bridge maps its window. Transfer focus and lifecycle to the
-    // compositor's actual owner TID, retaining the pinned bundle path.
     let a = app();
-    if let Some(item) = a.items.iter_mut().find(|item| {
-        if !item.pinned {
-            return false;
-        }
-        if let Some(launch) = &launch {
-            (item.tid == 0 || item.tid == launch.launcher)
+    let target = if let Some(launch) = launch {
+        // A Dock launch initially tracks the launcher. Transfer focus and
+        // lifecycle to the compositor's actual window owner.
+        let bundle = events::linux_bundle(&launch);
+        if let Some(index) = a.items.iter().position(|item| {
+            item.pinned
+                && (item.tid == 0 || item.tid == launch.launcher)
                 && bundle.as_ref() == Some(&item.bin_path)
+        }) {
+            Target::Pinned(index)
+        } else if let Some(path) = bundle {
+            name = anyos_std::icons::app_bundle_name(&path);
+            Target::Transient(path)
         } else {
-            item.tid == 0 && dock_item_matches_process_name(item, &name)
+            if !launch.program.is_empty() {
+                name = launch.program;
+            }
+            Target::Transient(String::from("/System/bin/lxegui"))
         }
-    }) {
-        item.tid = app_tid;
-        item.running = true;
-        a.needs_redraw = true;
-        apply_live_icon(a, app_tid);
-        return;
-    }
+    } else {
+        tracking::native_target(
+            &a.items,
+            &name,
+            resolve_app_path_for_process_name,
+            anyos_std::icons::app_bundle_name,
+        )
+    };
+    let bin_path = match target {
+        Target::Pinned(index) => {
+            let item = &mut a.items[index];
+            item.tid = app_tid;
+            item.running = true;
+            a.needs_redraw = true;
+            apply_live_icon(a, app_tid);
+            return;
+        }
+        Target::Transient(path) => path,
+    };
 
     let (icon_size, mag_size, magnification) = (
         a.settings.icon_size,
@@ -1211,20 +1164,9 @@ fn track_window(app_tid: u32, animate: bool) {
         a.settings.magnification,
     );
 
-    let bin_path = if name == "wxeui" {
+    if bin_path == "/System/bin/wxeui" {
         name = String::from("WXE");
-        String::from("/System/bin/wxeui")
-    } else if let Some(path) = bundle {
-        name = anyos_std::icons::app_bundle_name(&path);
-        path
-    } else if let Some(launch) = launch {
-        if !launch.program.is_empty() {
-            name = launch.program;
-        }
-        String::from("/System/bin/lxegui")
-    } else {
-        resolve_app_path_for_process_name(&name)
-    };
+    }
     let icon_path = anyos_std::icons::app_icon_path(&bin_path);
     let icon = load_ico_icon(&icon_path, icon_size);
     let icon_hires = if magnification {
@@ -1250,27 +1192,51 @@ fn track_window(app_tid: u32, animate: bool) {
     a.needs_redraw = true;
 }
 
-/// Handle window closed event — remove transient dock item when last window closes.
-fn handle_window_closed(app_tid: u32) {
-    let a = app();
-
-    // Mark pinned items as not running
-    for item in a.items.iter_mut() {
-        if item.tid == app_tid && item.pinned {
-            item.running = false;
-            item.tid = 0;
-            a.needs_redraw = true;
+/// Keep keyboard, pointer, menu and animation indices tied to their owner.
+fn remove_item(a: &mut DockApp, index: usize) {
+    a.items.remove(index);
+    let adjust = |i| tracking::after_removal(i, index);
+    a.hovered_idx = a.hovered_idx.and_then(adjust);
+    a.ctx_menu_idx = a.ctx_menu_idx.and_then(adjust);
+    a.bounce_items.retain_mut(|(i, _)| {
+        let Some(next) = adjust(*i) else { return false; };
+        *i = next;
+        true
+    });
+    if a.kb_focus {
+        if let Some(next) = adjust(a.kb_selected) {
+            a.kb_selected = next;
+        } else {
+            a.kb_focus = false;
         }
     }
-
-    // Remove transient items
-    let mut i = 0;
-    while i < a.items.len() {
-        if a.items[i].tid == app_tid && !a.items[i].pinned {
-            a.items.remove(i);
-            a.needs_redraw = true;
+    if a.drag_mouse_down {
+        if let Some(next) = adjust(a.drag_idx) {
+            a.drag_idx = next;
         } else {
-            i += 1;
+            a.drag_mouse_down = false;
+            a.drag_active = false;
+        }
+    }
+    a.needs_redraw = true;
+}
+
+fn retire_item(a: &mut DockApp, index: usize) {
+    if a.items[index].pinned {
+        a.items[index].running = false;
+        a.items[index].tid = 0;
+        a.needs_redraw = true;
+    } else {
+        remove_item(a, index);
+    }
+}
+
+/// Remove a transient item when its owner's last window closes.
+fn handle_window_closed(app_tid: u32) {
+    let a = app();
+    for index in (0..a.items.len()).rev() {
+        if a.items[index].tid == app_tid {
+            retire_item(a, index);
         }
     }
 }
@@ -1501,60 +1467,19 @@ fn process_system_events() {
                 // EVT_PROCESS_SPAWNED
                 let spawned_tid = sys_buf[1];
                 let name = unpack_event_name(sys_buf[2], sys_buf[3], sys_buf[4]);
-                if name.is_empty() { continue; }
-
-                let a = app();
-
-                // Cache TID→name for later lookup
-                if !a.tid_names.iter().any(|(t, _)| *t == spawned_tid) {
-                    a.tid_names.push((spawned_tid, name.clone()));
+                // A background task can share a name with a GUI app, and
+                // this event truncates names at 12 bytes. Keep it only as a
+                // fallback for sysinfo. Resolve bundles on real windows.
+                if !name.is_empty() {
+                    app().tid_names.insert(spawned_tid, name);
                 }
-
-                if should_hide_from_dock(name.as_str()) {
-                    continue;
-                }
-
-                // Match pinned items by bundle/display/executable name.
-                for item in a.items.iter_mut() {
-                    if item.pinned && item.tid == 0 {
-                        if dock_item_matches_process_name(item, name.as_str()) {
-                            item.tid = spawned_tid;
-                            item.running = true;
-                            a.needs_redraw = true;
-                            break;
-                        }
-                    }
-                }
-
-                // Transient items are added via on_window_opened callback,
-                // so only programs with actual windows appear in the dock.
             }
             0x0021 => {
                 // EVT_PROCESS_EXITED
                 let exited_tid = sys_buf[1];
+                handle_window_closed(exited_tid);
                 let a = app();
-
-                // Mark pinned items as not running
-                for item in a.items.iter_mut() {
-                    if item.tid == exited_tid && item.pinned {
-                        item.running = false;
-                        item.tid = 0;
-                        a.needs_redraw = true;
-                    }
-                }
-
-                // Remove transient items
-                let mut i = 0;
-                while i < a.items.len() {
-                    if a.items[i].tid == exited_tid && !a.items[i].pinned {
-                        a.items.remove(i);
-                        a.needs_redraw = true;
-                    } else {
-                        i += 1;
-                    }
-                }
-
-                a.tid_names.retain(|(t, _)| *t != exited_tid);
+                a.tid_names.remove(&exited_tid);
                 a.live_icons.retain(|e| e[1] != exited_tid);
             }
             // The event dimensions are physical. Query logical dimensions
@@ -1565,46 +1490,21 @@ fn process_system_events() {
     }
 }
 
-/// Reconcile dock items against the actual compositor window list.
-/// Called when the on_window_list callback fires with the authoritative TID list.
-///
-/// This is the safety net: it adds missing apps and removes stale ones.
-fn reconcile_window_list() {
+/// Reconcile only complete responses. Retire old owners first so an
+/// immediate restart can reuse the same pinned slot even after lost events.
+fn reconcile_window_list(count: u32) {
     let actual_tids = anyui::get_window_list_buffer();
-    if actual_tids.is_empty() {
+    let Some(owners) = tracking::complete_list(actual_tids, count) else {
         return;
+    };
+    let a = app();
+    for index in (0..a.items.len()).rev() {
+        let item = &a.items[index];
+        if item.tid != 0 && item.running && !owners.contains(&item.tid) {
+            retire_item(a, index);
+        }
     }
-
-    // Use the same identity resolution for recovery and live events.
     for &tid in actual_tids {
         track_window(tid, false);
-    }
-
-    // 2. Remove stale transient items — TIDs in dock but NOT in compositor window list
-    let a = app();
-    let mut i = 0;
-    while i < a.items.len() {
-        let item = &a.items[i];
-        if item.tid != 0 && item.running {
-            let in_compositor = actual_tids.iter().any(|&t| t == item.tid);
-            if !in_compositor {
-                if item.pinned {
-                    // Pinned: mark as not running but keep in dock
-                    a.items[i].running = false;
-                    a.items[i].tid = 0;
-                    a.needs_redraw = true;
-                    i += 1;
-                } else {
-                    // Transient: remove entirely
-                    a.items.remove(i);
-                    a.needs_redraw = true;
-                    // Don't increment i — next item shifted into this position
-                }
-            } else {
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
     }
 }

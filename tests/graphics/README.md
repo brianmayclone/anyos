@@ -45,10 +45,15 @@ rustc --edition 2021 -O --test tests/graphics/render_alpha.rs -o build/render_al
 build/render_alpha
 python3 tests/graphics/terminal_tabs.py
 python3 tests/graphics/window_chrome.py
+python3 tests/graphics/dock_switch.py
 ```
 
-The last check searches for Settings, opens the Dock page through both
+`window_chrome.py` searches for Settings, opens the Dock page through both
 navigation paths and checks that the previous page was fully erased.
+`dock_switch.py` uses the clean development profile with the first-run
+invitation. It alternates between the pinned Terminal and a transient
+Calculator, checks the active title bars and launch counts, then compares
+the Dock pixels before launch and after Calculator closes.
 
 ## GPU contexts, readback and fullscreen
 

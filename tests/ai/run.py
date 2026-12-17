@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ def image(args, work):
     build = REPO / "build"
     root = work / "root"
     shutil.copytree(build / "sysroot", root, symlinks=True)
-    for name, output in [("fixture", "aimock"), ("xstate", "ymmtest")]:
+    for name, output in [("fixture", "aimock"), ("xstate", "ymmtest"), ("discovery", "uistall")]:
         obj = work / f"{name}.o"
         subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
                         "-mno-red-zone", "-I", REPO / "include", "-c", HERE / f"{name}.c",
@@ -83,10 +84,16 @@ def exercise(args):
             out = g.command(f"{app} selftest", 30)
             check(b"ai: PASS native GGUF 24-token reference, profile, MCP stdio" in out, app)
             check(b"PCI 1b36:0005" in out, "missing unmatched device")
-        out = g.command("ai selftest --desktop", 35)
-        check(b"ai: PASS desktop MCP rejected stale targets" in out, "stale target accepted")
-        check(b"ai: PASS desktop MCP Calculator 7 + 5 = 12" in out, "wrong Calculator result")
-        check(b'"jsonrpc":' not in out, "desktop MCP traffic exposed on serial")
+        for cmd in ("ai selftest --desktop", "uistall"):
+            out = g.command(cmd, 35)
+            discovery = re.search(rb"desktop MCP discovery (\d+) ms unavailable=(\d+) found=true", out)
+            check(discovery, "Calculator missing from global window list")
+            if cmd == "uistall":
+                check(int(discovery[2]) >= 12, "missing stalled test queues")
+                check(int(discovery[1]) < 4000, "window discovery exhausted its budget")
+            check(b"ai: PASS desktop MCP rejected stale targets" in out, "stale target accepted")
+            check(b"ai: PASS desktop MCP Calculator 7 + 5 = 12" in out, "wrong Calculator result")
+            check(b'"jsonrpc":' not in out, "desktop MCP traffic exposed on serial")
         for cmd, expected in [("ai bench", b"outside in the p\n"),
                               ("ai bench /q.gguf", b"outside in the sunshine. One day,\n")]:
             if "gguf" in cmd and not args.q8:

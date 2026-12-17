@@ -14,3 +14,7 @@ mod update;
 mod artwork;
 #[path = "../system/compositor/dock/src/identity.rs"]
 mod identity;
+#[path = "../system/compositor/dock/src/types.rs"]
+mod types;
+#[path = "../system/compositor/dock/src/tracking.rs"]
+mod tracking;
