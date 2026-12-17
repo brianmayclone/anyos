@@ -612,15 +612,7 @@ pub fn run_once() -> u32 {
                         st.hovered = new_hover;
 
                         // --- Tooltip management ---
-                        // Hide tooltip when hover changes
-                        if let Some(tip_id) = st.active_tooltip {
-                            if let Some(ti) = control::find_idx(&st.controls, tip_id) {
-                                if st.controls[ti].base().visible {
-                                    st.controls[ti].base_mut().visible = false;
-                                    st.controls[ti].base_mut().mark_dirty();
-                                }
-                            }
-                        }
+                        dismiss_tooltip(st);
                         // Schedule tooltip after delay if newly hovered control has tooltip_text
                         if let Some(new_id) = new_hover {
                             let has_tip = control::find_idx(&st.controls, new_id)
@@ -717,6 +709,7 @@ pub fn run_once() -> u32 {
                 }
 
                 compositor::EVT_MOUSE_DOWN => {
+                    dismiss_tooltip(st);
                     // arg1=local_x, arg2=local_y (physical), arg3=buttons|modifiers<<8.
                     // Convert to logical pixels for the control tree.
                     let mx = crate::theme::unscale_pointer(ev[2] as i32);
@@ -1480,6 +1473,7 @@ pub fn run_once() -> u32 {
                 }
 
                 compositor::EVT_KEY_DOWN => {
+                    dismiss_tooltip(st);
                     // arg1=scancode, arg2=char_code, arg3=modifiers
                     let keycode = ev[2];
                     if keycode == control::KEY_ESCAPE
@@ -1524,7 +1518,7 @@ pub fn run_once() -> u32 {
                     // the editor behind it retains its focus and selection.
                     // Route input only to descendants of the event's window.
                     let focused = st.focused.filter(|&id| {
-                        find_top_window(&st.controls, id) == Some(win_id)
+                        accepts_input(&st.controls, win_id, id)
                     });
                     if let Some(focus_id) = focused {
                         if let Some(idx) = control::find_idx(&st.controls, focus_id) {
@@ -1904,7 +1898,7 @@ pub fn run_once() -> u32 {
                     if let Some(id) = st.focused {
                         if control::find_idx(&st.controls, id).is_some_and(|idx|
                             st.controls[idx].kind() == ControlKind::Canvas)
-                            && find_top_window(&st.controls, id) == Some(win_id)
+                            && accepts_input(&st.controls, win_id, id)
                         {
                             fire_key_callback(&st.controls, id, control::EVENT_KEY_UP, key, &mut pending_cbs);
                         }
@@ -2806,6 +2800,23 @@ fn fire_key_callback(
     }
 }
 
+/// A stored focus or pointer capture can outlive the panel that owned it.
+/// Walk the same enabled, visible path for keyboard, Tab and captured input.
+fn accepts_input(controls: &[Box<dyn Control>], window: ControlId, mut id: ControlId) -> bool {
+    for _ in 0..controls.len() {
+        let Some(i) = control::find_idx(controls, id) else { break };
+        let current = &controls[i];
+        if !current.visible() || current.base().disabled {
+            return false;
+        }
+        if current.id() == window {
+            return true;
+        }
+        id = current.parent_id();
+    }
+    false
+}
+
 /// Captured input is scoped to the focused window. It bypasses hover,
 /// hit-testing and wheel-to-click emulation, also outside the window.
 fn captured_pointer(
@@ -2819,18 +2830,7 @@ fn captured_pointer(
         {
             return false;
         }
-        let mut current = c.as_ref();
-        for _ in 0..controls.len() {
-            if !current.base().visible || current.base().disabled {
-                return false;
-            }
-            if current.id() == window {
-                return true;
-            }
-            let Some(i) = control::find_idx(controls, current.parent_id()) else { break };
-            current = controls[i].as_ref();
-        }
-        false
+        accepts_input(controls, window, c.id())
     })?;
     let (event_type, sample) = match ev[0] {
         compositor::EVT_MOUSE_MOVE => (control::EVENT_MOUSE_DELTA,
@@ -3155,30 +3155,7 @@ fn cycle_focus(
     // Collect all focusable controls that belong to this window (with insertion index for stable sort)
     let mut focusable: Vec<(ControlId, usize)> = Vec::new();
     for (ins_idx, c) in st.controls.iter().enumerate() {
-        if !c.accepts_focus() || c.id() == win_id || !c.base().visible {
-            continue;
-        }
-        // Check that this control belongs to the window
-        let mut cur = c.parent_id();
-        let belongs = loop {
-            if cur == win_id {
-                break true;
-            }
-            if cur == 0 {
-                break false;
-            }
-            match control::find_idx(&st.controls, cur) {
-                Some(idx) => {
-                    // Skip controls whose parent is invisible
-                    if !st.controls[idx].base().visible {
-                        break false;
-                    }
-                    cur = st.controls[idx].parent_id();
-                }
-                None => break false,
-            }
-        };
-        if belongs {
+        if c.accepts_focus() && c.id() != win_id && accepts_input(&st.controls, win_id, c.id()) {
             focusable.push((c.id(), ins_idx));
         }
     }
@@ -3241,6 +3218,18 @@ fn is_point_in_control(controls: &[Box<dyn Control>], id: ControlId, px: i32, py
     }
 }
 
+// A click or shortcut can hide a panel or replace the window surface
+// without another pointer move. Never carry its tooltip to the next page.
+fn dismiss_tooltip(st: &mut crate::AnyuiState) {
+    st.tooltip_pending_id = None;
+    if let Some(i) = st.active_tooltip.and_then(|id| control::find_idx(&st.controls, id)) {
+        if st.controls[i].visible() {
+            st.controls[i].set_visible(false);
+            st.controls[i].base_mut().mark_dirty();
+        }
+    }
+}
+
 /// Show the tooltip for the given control (called after hover delay).
 pub(crate) fn show_tooltip(st: &mut crate::AnyuiState, ctrl_id: ControlId) {
     let idx2 = match control::find_idx(&st.controls, ctrl_id) {
@@ -3251,12 +3240,11 @@ pub(crate) fn show_tooltip(st: &mut crate::AnyuiState, ctrl_id: ControlId) {
         return;
     }
     let text = st.controls[idx2].base().tooltip_text.clone();
-    let win_id = st.controls[idx2].base().parent;
+    let Some(win_id) = find_top_window(&st.controls, ctrl_id) else { return };
+    let Some(wi) = control::find_idx(&st.controls, win_id) else { return };
+    let (win_w, win_h) = st.controls[wi].size();
     let (ax, ay) = control::abs_position(&st.controls, ctrl_id);
     let ctrl_h = st.controls[idx2].base().h;
-    // Estimate tooltip width: ~8px per char + 16px padding
-    let tip_w = (text.len() as u32 * 8 + 16).max(40);
-
     // Lazily create the tooltip or reuse existing one
     let tip_id = if let Some(tid) = st.active_tooltip {
         tid
@@ -3275,19 +3263,25 @@ pub(crate) fn show_tooltip(st: &mut crate::AnyuiState, ctrl_id: ControlId) {
         );
         st.controls.push(ctrl);
         // Add tooltip as child of the top-level window
-        let top_win = find_top_window(&st.controls, ctrl_id).unwrap_or(win_id);
-        if let Some(p) = st.controls.iter_mut().find(|c| c.id() == top_win) {
-            p.add_child(tid);
-        }
+        st.controls[wi].add_child(tid);
         st.active_tooltip = Some(tid);
         tid
     };
 
     if let Some(ti) = control::find_idx(&st.controls, tip_id) {
-        // Update text
-        if let Some(tb) = st.controls[ti].text_base_mut() {
-            tb.text = text;
+        let old_win = st.controls[ti].base().parent;
+        if old_win != win_id {
+            if let Some(old) = control::find_idx(&st.controls, old_win) {
+                st.controls[old].remove_child(tip_id);
+            }
+            st.controls[wi].add_child(tip_id);
+            st.controls[ti].base_mut().parent = win_id;
         }
+        let Some(tb) = st.controls[ti].text_base_mut() else { return };
+        let font = crate::draw::scale_font(tb.text_style.font_size);
+        let width = crate::draw::text_size_at(&text, font).0;
+        let tip_w = (crate::theme::unscale_u32(width) + 18).max(40).min(win_w.saturating_sub(8));
+        tb.text = text;
         // Position near mouse cursor for large controls (Canvas, etc.) so the
         // tooltip stays visible and close to the point of interest.  For small
         // controls (e.g. buttons) fall back to just below the widget.
@@ -3295,6 +3289,14 @@ pub(crate) fn show_tooltip(st: &mut crate::AnyuiState, ctrl_id: ControlId) {
             (st.last_mouse_x + 16, st.last_mouse_y + 16)
         } else {
             (ax, ay + ctrl_h as i32 + 4)
+        };
+        // Keep right-aligned tools and bottom bars readable at any DPI.
+        let tx = tx.clamp(4, win_w.saturating_sub(tip_w + 4).max(4) as i32);
+        let ty = if ty + 32 > win_h as i32 {
+            let top = if ctrl_h > 50 { st.last_mouse_y } else { ay };
+            (top - 32).max(4)
+        } else {
+            ty
         };
         st.controls[ti].set_position(tx, ty);
         st.controls[ti].base_mut().w = tip_w;
