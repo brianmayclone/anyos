@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from run import Guest, check
+from run import Guest, check, stage_image
 
 HERE = Path(__file__).resolve().parent
 RED = bytes.fromhex("e11525")
@@ -30,10 +30,11 @@ def pictures(opt):
 
 
 def stage(args, prepare=None):
+    return stage_image(args.output, _build_disk, args, prepare)
+
+
+def _build_disk(root, disk, args, prepare):
     build = args.build.resolve()
-    root = args.output / "sysroot"
-    disk = args.output / "guest.img"
-    check(not disk.exists(), "Use a fresh output directory for installation")
     shutil.copytree(build / "sysroot", root, symlinks=True)
     opt = root / "System/var/lxe/rootfs/opt"
     pictures(opt)
@@ -57,8 +58,6 @@ def stage(args, prepare=None):
                         "--output", disk, "--image-size", str(getattr(args, "image_size", 4096)),
                         "--sysroot", root],
                        stdout=log, stderr=subprocess.STDOUT, check=True)
-    shutil.rmtree(root)
-    return disk
 
 
 class SharedGuest(Guest):

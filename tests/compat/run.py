@@ -18,8 +18,25 @@ import time
 HERE = Path(__file__).resolve().parent
 
 
+def stage_image(output, builder, *args):
+    """Only publish a complete image. Keep the staging area on the same filesystem."""
+    final = output / "guest.img"
+    check(not final.exists() and not final.is_symlink(), "Use a fresh output directory for installation")
+    with tempfile.TemporaryDirectory(dir=output, prefix=".image-") as tmp:
+        work = Path(tmp)
+        disk = work / "guest.img"
+        builder(work / "sysroot", disk, *args)
+        # A concurrent installer must not replace another caller's disk.
+        final.hardlink_to(disk)
+    return final
+
+
 def make_disk(build, work, pressure=False, self_host=None):
-    root = work / "sysroot"
+    return stage_image(work, _build_disk, build, pressure, self_host)
+
+
+def _build_disk(root, disk, build, pressure, self_host):
+    work = disk.parent
     shutil.copytree(build / "sysroot", root, symlinks=True)
     subprocess.run([HERE / "build-pe.sh", root / "System/bin/hello.exe"], check=True)
     subprocess.run([HERE / "build-pe32.sh", root / "System/bin/i386.exe"], check=True)
@@ -44,16 +61,13 @@ def make_disk(build, work, pressure=False, self_host=None):
     subprocess.run([HERE.parents[1] / "examples/compat/mosaic/build.sh", work / "mosaic"], check=True)
     shutil.copyfile(work / "mosaic/mosaic.exe", root / "System/bin/mosaic.exe")
     shutil.copyfile(work / "mosaic/mosaic", opt / "mosaic")
-    disk = work / "guest.img"
-    with (work / "mkimage.log").open("w") as log:
+    with (work.parent / "mkimage.log").open("w") as log:
         subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
                         build / "bootx64.efi", "--kernel",
                         build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
                         "--output", disk, "--image-size", "12288" if self_host else "4096",
                         "--sysroot", root],
                        stdout=log, check=True)
-    shutil.rmtree(root)
-    return disk
 
 
 def check(condition, message):
@@ -433,13 +447,13 @@ def verify_built_image(args, disk):
     from selfhost.extract import extract
     result = disk.parent / "selfhost-uefi.img"
     source = "/System/var/lxe/rootfs/opt/selfhost/build/anyos-uefi.img"
-    size = extract(disk, source, result)
-    print(f"Extracted {size} bytes to {result}", flush=True)
     try:
+        size = extract(disk, source, result)
+        print(f"Extracted {size} bytes to {result}", flush=True)
         return boot(args, result, False, built_image=True)
     finally:
         if not args.keep_image:
-            result.unlink()
+            result.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
