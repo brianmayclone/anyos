@@ -69,7 +69,9 @@ static void print(const char *s) {
         n++;
     WriteConsoleA(2, s, n, NULL, NULL);
 }
+void release_children(void);
 __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
+    release_children();
     wxe_call(1, 0, code, 0, 0);
     __builtin_trap();
 }

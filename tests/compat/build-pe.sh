@@ -24,6 +24,9 @@ EXPORTS
  UnmapViewOfFile
  CloseHandle
  GetCurrentProcessId
+ GetCurrentDirectoryW
+ SetCurrentDirectoryW
+ Sleep
  ProcessIdToSessionId
  GetComputerNameW
  GetCurrentThreadId
@@ -186,3 +189,7 @@ clang "${ehflags[@]}" -c "$(dirname "$0")/windows_exception.c" -o "$tmp/seh.obj"
 clang++ "${ehflags[@]}" -fno-rtti -c "$(dirname "$0")/windows_throw.cpp" -o "$tmp/throw.obj"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/exceptions.exe" \
     "$tmp/seh.obj" "$tmp/throw.obj" "$tmp/seh.lib" "$tmp/eh.lib" "$tmp/kernel32.lib"
+clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c \
+    "$(dirname "$0")/windows_lifetime.c" -o "$tmp/lifetime.obj"
+lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/lifetime.exe" \
+    "$tmp/lifetime.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib"

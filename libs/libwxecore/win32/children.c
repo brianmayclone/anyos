@@ -254,3 +254,27 @@ u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) {
     }
     return 0x20;
 }
+
+// ExitProcess closes the caller's remaining handles. Release owned child
+// processes through the same nonblocking operation as the final CloseHandle.
+// No shared-address-space worker is represented here. Explicit termination
+// by the anyOS supervisor continues to use the kernel's cascade path.
+void release_children(void) {
+    enter();
+    for (unsigned i = 0; i < COUNT; ++i) {
+        Child *c = &children[i];
+        if ((c->open & 3) && !c->done) {
+            WxePollChild(c->tid, NULL, 1);
+            c->open = 0;
+        }
+    }
+    leave();
+}
+
+#ifndef _M_IX86
+DISPATCH_IMPORT __declspec(noreturn) void WxeExitProcess(u32);
+__declspec(dllexport) __declspec(noreturn) void WxeDispatchExit(u32 code) {
+    release_children();
+    WxeExitProcess(code);
+}
+#endif

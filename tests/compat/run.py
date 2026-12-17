@@ -204,6 +204,9 @@ class Guest:
             http = self.command(f"wxe run /system/bin/{executable}.exe http")
             check(re.search(rb"wxe run: process \d+ exited with 0\b", http),
                   f"{executable} WinHTTP loopback exchange failed")
+        lifetime = self.command("wxe run /system/bin/lifetime.exe")
+        check(re.search(rb"wxe run: process \d+ exited with 63\b", lifetime),
+              "Win64 child lifetime or inherited directory test failed")
         return int(marker[1])
 
     def screenshot(self, name):
