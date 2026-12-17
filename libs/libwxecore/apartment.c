@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT
+// Per-thread COM apartment lifetime. WXE has one fiber per thread. An FLS
+// destructor releases the process-wide claim if a worker exits unbalanced.
+#include <stddef.h>
+#include <stdint.h>
+#define IMPORT __declspec(dllimport)
+#define EXPORT __declspec(dllexport)
+IMPORT uint32_t FlsAlloc(void (*)(void *));
+IMPORT int FlsFree(uint32_t);
+IMPORT void *FlsGetValue(uint32_t);
+IMPORT int FlsSetValue(uint32_t, void *);
+
+enum { STA = 0, MTA = 1, MAIN_STA = 3, REF = 4 };
+static uint32_t slot = UINT32_MAX;
+static unsigned main_sta, mta_threads;
+
+static void release(void *state) {
+    switch ((uintptr_t)state & 3) {
+    case MTA:
+        __atomic_fetch_sub(&mta_threads, 1, __ATOMIC_SEQ_CST);
+        break;
+    case MAIN_STA:
+        __atomic_store_n(&main_sta, 0, __ATOMIC_SEQ_CST);
+        break;
+    }
+}
+
+static uint32_t apartment_slot(void) {
+    uint32_t index = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
+    if (index != UINT32_MAX)
+        return index;
+    uint32_t candidate = FlsAlloc(release);
+    if (candidate == UINT32_MAX)
+        return candidate;
+    if (__atomic_compare_exchange_n(&slot, &index, candidate, 0, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_ACQUIRE))
+        return candidate;
+    FlsFree(candidate);
+    return index;
+}
+
+EXPORT uint32_t CoInitializeEx(void *reserved, uint32_t mode) {
+    const uint32_t oom = 0x8007000e;
+    if (reserved || (mode & ~14u))
+        return 0x80070057; // E_INVALIDARG
+    uint32_t index = apartment_slot();
+    if (index == UINT32_MAX)
+        return oom;
+    uintptr_t state = (uintptr_t)FlsGetValue(index);
+    unsigned type = mode & 2 ? STA : MTA;
+    if (state) {
+        if (((state & 3) == MTA) != (type == MTA))
+            return 0x80010106; // RPC_E_CHANGED_MODE
+        if (state > UINTPTR_MAX - REF || !FlsSetValue(index, (void *)(state + REF)))
+            return oom;
+        return 1; // S_FALSE, balanced by a separate CoUninitialize.
+    }
+    if (type == MTA)
+        __atomic_fetch_add(&mta_threads, 1, __ATOMIC_SEQ_CST);
+    else if (!__atomic_exchange_n(&main_sta, 1, __ATOMIC_SEQ_CST))
+        type = MAIN_STA;
+    state = type | REF;
+    if (FlsSetValue(index, (void *)state))
+        return 0;
+    release((void *)state);
+    return oom;
+}
+
+EXPORT uint32_t CoInitialize(void *reserved) { return CoInitializeEx(reserved, 2); }
+
+EXPORT void CoUninitialize(void) {
+    uint32_t index = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
+    if (index == UINT32_MAX)
+        return;
+    uintptr_t state = (uintptr_t)FlsGetValue(index);
+    if (!state)
+        return;
+    if (state >= 2 * REF) {
+        FlsSetValue(index, (void *)(state - REF));
+    } else if (FlsSetValue(index, NULL)) {
+        release((void *)state);
+    }
+}
+
+EXPORT uint32_t CoGetApartmentType(int *type, int *qualifier) {
+    if (!type || !qualifier)
+        return 0x80070057;
+    uint32_t index = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
+    uintptr_t state = index != UINT32_MAX ? (uintptr_t)FlsGetValue(index) : 0;
+    if (state) {
+        *type = state & 3;
+        *qualifier = 0;
+    } else if (__atomic_load_n(&mta_threads, __ATOMIC_SEQ_CST)) {
+        *type = MTA;
+        *qualifier = 1; // APTTYPEQUALIFIER_IMPLICIT_MTA
+    } else {
+        return 0x800401f0; // CO_E_NOTINITIALIZED
+    }
+    return 0;
+}

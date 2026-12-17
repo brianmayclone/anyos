@@ -14,6 +14,13 @@ IMPORT int ResetEvent(uintptr_t);
 IMPORT int SetEvent(uintptr_t);
 IMPORT unsigned WaitForSingleObject(uintptr_t, unsigned);
 IMPORT int CloseHandle(uintptr_t);
+IMPORT uintptr_t CreateThread(void *, size_t, unsigned (*)(void *), void *, unsigned, unsigned *);
+IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
+IMPORT unsigned CoInitializeEx(void *, unsigned);
+IMPORT unsigned CoInitialize(void *);
+IMPORT unsigned CoGetApartmentType(int *, int *);
+IMPORT void CoUninitialize(void);
+IMPORT unsigned GetTickCount(void);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
@@ -31,7 +38,42 @@ static int equal(const char *a, const char *b) {
     return *a == *b;
 }
 
+static unsigned apartment_worker(void *arg) {
+    (void)arg;
+    int type, qualifier;
+    if (CoGetApartmentType(&type, &qualifier) || type != 1 || qualifier != 1 ||
+        CoInitialize(NULL) || CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier ||
+        CoInitializeEx(NULL, 0) != 0x80010106)
+        return 1;
+    // Let the thread's FLS destructor release the main STA claim.
+    return 0;
+}
+
+static void test_apartments(void) {
+    unsigned tick = GetTickCount();
+    int type, qualifier;
+    if (!tick || CoGetApartmentType(&type, &qualifier) != 0x800401f0 ||
+        CoGetApartmentType(&type, NULL) != 0x80070057 ||
+        CoInitializeEx(NULL, 1) != 0x80070057 || CoInitialize((void *)1) != 0x80070057 ||
+        CoInitializeEx(NULL, 0) || CoInitializeEx(NULL, 4) != 1 ||
+        CoInitialize(NULL) != 0x80010106)
+        ExitProcess(83);
+    CoUninitialize();
+    unsigned id, code;
+    uintptr_t thread = CreateThread(NULL, 0, apartment_worker, NULL, 0, &id);
+    if (!thread || WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) ||
+        code || !CloseHandle(thread) || CoGetApartmentType(&type, &qualifier) ||
+        type != 1 || qualifier)
+        ExitProcess(84);
+    CoUninitialize();
+    if (CoGetApartmentType(&type, &qualifier) != 0x800401f0 || CoInitialize(NULL) ||
+        CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier)
+        ExitProcess(85);
+    CoUninitialize();
+}
+
 void test_runtime(void) {
+    test_apartments();
     Unit root[16];
     root[0] = 123;
     if (ExpandEnvironmentStringsW(L"%SystemRoot%", NULL, 0) != 11 ||

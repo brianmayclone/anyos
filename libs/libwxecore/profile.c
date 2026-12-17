@@ -18,6 +18,7 @@ IMPORT int CloseHandle(uintptr_t);
 IMPORT void SetLastError(unsigned);
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT int RtlGetVersion(unsigned *);
+IMPORT int QueryPerformanceCounter(uint64_t *);
 IMPORT uintptr_t CreateEventW(const void *, int, int, const Unit *);
 
 // WXE anonymous events support waiting and changing the signal state.
@@ -342,4 +343,11 @@ EXPORT uint32_t SHGetKnownFolderPath(const uint8_t *id, uint32_t flags,
     return 0;
   }
   return 0x80070002u;
+}
+
+// WXE exposes a 1 kHz monotonic performance counter backed by sys_uptime_ms.
+EXPORT unsigned GetTickCount(void) {
+  uint64_t ticks = 0;
+  QueryPerformanceCounter(&ticks);
+  return (unsigned)ticks;
 }

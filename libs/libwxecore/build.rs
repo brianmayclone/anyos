@@ -66,7 +66,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle SetLastError GetLastError CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
+            "HeapAlloc HeapFree GetProcessHeap CreateFileW ReadFile CloseHandle SetLastError GetLastError FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter CreateEventW WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA Sleep",
         ),
         ("user32", "GetDC GetClientRect"),
         ("ntdll", "RtlGetVersion"),
@@ -94,7 +94,15 @@ fn build_graphics() {
         link.arg(lib);
     }
     for source in [
-        "gdi", "profile", "strings", "once", "typeinfo", "secur32", "locale", "ws2_32",
+        "gdi",
+        "profile",
+        "strings",
+        "once",
+        "typeinfo",
+        "apartment",
+        "secur32",
+        "locale",
+        "ws2_32",
     ] {
         let file = format!("{source}.c");
         let obj = format!("{source}.obj");
