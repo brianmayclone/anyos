@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: MIT
+// GDI objects for the PE32 single-window UI thread.
+#include "runtime.h"
+
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+
+// Each GetDC has independent selection and colour state. A serial in the
+// handle prevents a released context from referring to the next occupant.
+enum { DC_BASE = 0x5d000000, STOCK = 0x5c000000 };
+typedef struct {
+    u32 handle, owner, surface, font, brush, pen;
+    u32 text, background, dc_brush, dc_pen;
+    int opaque, painting;
+} Context;
+static Context contexts[32];
+static u32 dc_serial;
+
+static Context *context(u32 dc) {
+    Context *d = contexts + (dc & 31);
+    if (!dc || d->handle != dc) {
+        SetLastError(6);
+        return NULL;
+    }
+    return d;
+}
+u32 WIN(GetDC, 4) GetDC(u32 owner) {
+    u32 surface = wxe_call(0x118, owner, 0, 0, 0);
+    if (!surface) {
+        SetLastError(1400);
+        return 0;
+    }
+    for (unsigned i = 0; i < 32; i++) {
+        if (contexts[i].handle)
+            continue;
+        u32 handle = DC_BASE | ((++dc_serial & 0x7ffff) << 5) | i;
+        contexts[i] = (Context){.handle = handle,
+                                .owner = owner,
+                                .surface = surface,
+                                .font = STOCK + 13,
+                                .brush = STOCK,
+                                .pen = STOCK + 7,
+                                .background = 0xffffff,
+                                .dc_brush = 0xffffff,
+                                .opaque = 2};
+        return handle;
+    }
+    SetLastError(8);
+    return 0;
+}
+int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
+    Context *d = context(handle);
+    if (!d || d->owner != owner || d->painting) {
+        SetLastError(6);
+        return 0;
+    }
+    *d = (Context){0};
+    return 1;
+}
+int WIN(GetDeviceCaps, 8) GetDeviceCaps(u32 handle, int cap) {
+    return context(handle) ? wxe_call(0x144, cap, 0, 0, 0) : 0;
+}
+u32 WIN(GetStockObject, 4) GetStockObject(unsigned i) { return i <= 19 && i != 9 && i != 15 ? STOCK + i : 0; }
+static int stock_font(u32 h) { return h >= STOCK + 10 && h <= STOCK + 17 && h != STOCK + 15; }
+static int stock_brush(u32 h) { return h - STOCK <= 5 || h == STOCK + 18; }
+static int in_use(u32 h) {
+    for (unsigned i = 0; i < 32; ++i) {
+        Context *d = contexts + i;
+        if (d->handle && (d->font == h || d->brush == h || d->pen == h))
+            return 1;
+    }
+    return 0;
+}
+
+// Logical fonts are PE-local objects. The host gets a bounded pixel
+// height, never a LOGFONT pointer or an arbitrary widget ID.
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+enum { FONT_BASE = 0x5e000000 };
+typedef struct {
+    int height, width, escapement, orientation, weight;
+    u8 italic, underline, strikeout, charset, output, clip, quality, pitch;
+} FontAttributes;
+typedef struct {
+    FontAttributes attr;
+    u16 face[32];
+} LogicalFont;
+_Static_assert(sizeof(FontAttributes) == 28 && sizeof(LogicalFont) == 92, "LOGFONTW layout");
+static LogicalFont fonts[64];
+static u32 font_ids[64], font_counter;
+static struct {
+    u32 hwnd, font;
+} selected[128];
+static const LogicalFont *font_object(u32 h) {
+    static const LogicalFont fallback = {.attr = {.height = 16, .width = 8, .weight = 400},
+                                         .face = L"System"};
+    if (stock_font(h))
+        return &fallback;
+    unsigned i = h & 63;
+    if ((h >> 24) != (FONT_BASE >> 24) || __atomic_load_n(font_ids + i, __ATOMIC_ACQUIRE) != h)
+        return NULL;
+    return &fonts[i];
+}
+// WXE's PE32 ANSI code page is UTF-8. Never leave a partial scalar at
+// the end of the fixed-size byte field, even when the source has no NUL.
+static int bounded_face(const char *text, int len) {
+    if (len < 31)
+        return len;
+    int start = 30;
+    while (start && (text[start] & 0xc0) == 0x80)
+        start--;
+    u8 c = text[start];
+    int width = c < 0xc0 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+    return start + width > 31 ? start : 31;
+}
+static u32 create_font(const FontAttributes *attr, const void *face, int wide) {
+    LogicalFont value = {.attr = *attr};
+    // LF_FACESIZE includes the terminator. Only convert at an ANSI boundary.
+    if (face) {
+        if (wide) {
+            const u16 *name = face;
+            for (int j = 0; j < 31 && name[j]; j++)
+                value.face[j] = name[j];
+            if ((value.face[30] & 0xfc00) == 0xd800)
+                value.face[30] = 0;
+        } else {
+            const char *name = face;
+            int len = 0;
+            while (len < 31 && name[len])
+                len++;
+            len = bounded_face(name, len);
+            if (len && !MultiByteToWideChar(0, 0, name, len, value.face, 31))
+                return 0;
+        }
+    }
+    for (unsigned i = 0; i < 64; i++) {
+        u32 empty = 0;
+        if (!__atomic_compare_exchange_n(font_ids + i, &empty, UINT32_MAX, 0, __ATOMIC_ACQUIRE,
+                                         __ATOMIC_RELAXED))
+            continue;
+        u32 serial = __atomic_add_fetch(&font_counter, 1, __ATOMIC_RELAXED);
+        u32 id = FONT_BASE | ((serial & 0x3ffff) << 6) | i;
+        fonts[i] = value;
+        __atomic_store_n(font_ids + i, id, __ATOMIC_RELEASE);
+        return id;
+    }
+    SetLastError(8);
+    return 0;
+}
+static u32 indirect_font(const void *font, int wide) {
+    if (!font) {
+        SetLastError(87);
+        return 0;
+    }
+    FontAttributes attr;
+    __builtin_memcpy(&attr, font, sizeof(attr));
+    return create_font(&attr, (const u8 *)font + sizeof(attr), wide);
+}
+u32 WIN(CreateFontIndirectA, 4) CreateFontIndirectA(const void *font) { return indirect_font(font, 0); }
+u32 WIN(CreateFontIndirectW, 4) CreateFontIndirectW(const void *font) { return indirect_font(font, 1); }
+u32 WIN(CreateFontW, 56)
+    CreateFontW(int height, int width, int escapement, int orientation, int weight, u32 italic, u32 underline,
+                u32 strikeout, u32 charset, u32 output, u32 clip, u32 quality, u32 pitch, const u16 *face) {
+    FontAttributes attr = {height,    width,   escapement, orientation, weight,  italic, underline,
+                           strikeout, charset, output,     clip,        quality, pitch};
+    return create_font(&attr, face, 1);
+}
+u32 WIN(CreateFontA, 56)
+    CreateFontA(int height, int width, int escapement, int orientation, int weight, u32 italic, u32 underline,
+                u32 strikeout, u32 charset, u32 output, u32 clip, u32 quality, u32 pitch, const char *face) {
+    FontAttributes attr = {height,    width,   escapement, orientation, weight,  italic, underline,
+                           strikeout, charset, output,     clip,        quality, pitch};
+    return create_font(&attr, face, 0);
+}
+// A LOGBRUSH contains three DWORDs on PE32. Keep its original COLORREF
+// (including palette selectors) until a DC resolves it to a display color.
+enum { BRUSH_BASE = 0x5b000000 };
+static u32 brushes[128], brush_ids[128], brush_counter;
+static int brush(u32 h) {
+    return (h >> 24) == (BRUSH_BASE >> 24) && __atomic_load_n(brush_ids + (h & 127), __ATOMIC_ACQUIRE) == h;
+}
+u32 WIN(CreateSolidBrush, 4) CreateSolidBrush(u32 color) {
+    for (unsigned j = 0; j < 128; j++) {
+        u32 empty = 0;
+        if (!__atomic_compare_exchange_n(&brush_ids[j], &empty, UINT32_MAX, 0, __ATOMIC_ACQUIRE,
+                                         __ATOMIC_RELAXED))
+            continue;
+        u32 serial = __atomic_add_fetch(&brush_counter, 1, __ATOMIC_RELAXED);
+        u32 id = BRUSH_BASE | ((serial & 0x1ffff) << 7) | j;
+        __atomic_store_n(brushes + j, color, __ATOMIC_RELAXED);
+        __atomic_store_n(brush_ids + j, id, __ATOMIC_RELEASE);
+        return id;
+    }
+    SetLastError(8);
+    return 0;
+}
+static int get_brush(u32 h, int size, u8 *out) {
+    if (!stock_brush(h) && !brush(h)) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out)
+        return 12;
+    if (size < 12) {
+        SetLastError(122);
+        return 0;
+    }
+    static const u32 shades[] = {0xffffff, 0xc0c0c0, 0x808080, 0x404040, 0, 0};
+    u32 color = stock_brush(h) ? (h == STOCK + 18 ? 0xffffff : shades[h - STOCK])
+                               : __atomic_load_n(brushes + (h & 127), __ATOMIC_RELAXED);
+    u32 value[3] = {h == STOCK + 5, color, 0};
+    if (!stock_brush(h) && !brush(h)) {
+        SetLastError(6);
+        return 0;
+    }
+    __builtin_memcpy(out, value, sizeof value);
+    return 12;
+}
+static int get_object(u32 h, int size, u8 *out, int wide) {
+    if (stock_brush(h) || (h >> 24) == (BRUSH_BASE >> 24))
+        return get_brush(h, size, out);
+    const LogicalFont *font = font_object(h);
+    if (!font) {
+        SetLastError(6);
+        return 0;
+    }
+    int bytes = wide ? sizeof(*font) : sizeof(font->attr) + 32;
+    if (!out)
+        return bytes;
+    if (size < bytes) {
+        SetLastError(122);
+        return 0;
+    }
+    if (wide) {
+        __builtin_memcpy(out, font, sizeof(*font));
+    } else {
+        char name[3 * 32];
+        int n = WideCharToMultiByte(0, 0, font->face, -1, name, sizeof(name), NULL, NULL);
+        if (!n)
+            return 0;
+        __builtin_memcpy(out, &font->attr, sizeof(font->attr));
+        __builtin_memset(out + sizeof(font->attr), 0, 32);
+        __builtin_memcpy(out + sizeof(font->attr), name, bounded_face(name, n - 1));
+    }
+    return bytes;
+}
+int WIN(GetObjectW, 12) GetObjectW(u32 h, int size, u8 *out) { return get_object(h, size, out, 1); }
+int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) { return get_object(h, size, out, 0); }
+int WIN(DeleteObject, 4) DeleteObject(u32 h) {
+    if (h - STOCK < 20 || in_use(h))
+        return 0;
+    if ((h >> 24) == (BRUSH_BASE >> 24)) {
+        if (__atomic_compare_exchange_n(brush_ids + (h & 127), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+            return 1;
+        SetLastError(6);
+        return 0;
+    }
+    if (!font_object(h)) {
+        SetLastError(6);
+        return 0;
+    }
+    for (unsigned i = 0; i < 128; i++)
+        if (selected[i].font == h)
+            return 0;
+    return __atomic_compare_exchange_n(font_ids + (h & 63), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
+    unsigned slot = 128;
+    for (unsigned i = 0; i < 128; i++) {
+        if (selected[i].hwnd == hwnd) {
+            slot = i;
+            break;
+        }
+        if (!selected[i].hwnd && slot == 128)
+            slot = i;
+    }
+    if (!hwnd || slot == 128)
+        return 0;
+    if (msg == 0x31)
+        return selected[slot].font;
+    int height = 13;
+    if (h) {
+        const LogicalFont *font = font_object(h);
+        if (!font)
+            return 0;
+        int n = font->attr.height;
+        if (n < -256 || n > 256)
+            return 0;
+        if (n)
+            height = n < 0 ? -n : n;
+    }
+    if (wxe_call(0x149, hwnd, height, 0, 0)) {
+        selected[slot].hwnd = h ? hwnd : 0;
+        selected[slot].font = h;
+    }
+    return 0;
+}
+void wxe_release_window_dc(u32 hwnd) {
+    for (unsigned i = 0; i < 128; i++)
+        if (selected[i].hwnd == hwnd)
+            selected[i].hwnd = selected[i].font = 0;
+    for (unsigned i = 0; i < 32; i++)
+        if (contexts[i].surface == hwnd)
+            contexts[i] = (Context){0};
+}
+
+u32 WIN(SelectObject, 8) SelectObject(u32 handle, u32 h) {
+    Context *d = context(handle);
+    if (!d)
+        return 0;
+    u32 *slot;
+    if (font_object(h))
+        slot = &d->font;
+    else if (stock_brush(h) || brush(h))
+        slot = &d->brush;
+    else if (h - (STOCK + 6) <= 2 || h == STOCK + 19)
+        slot = &d->pen;
+    else {
+        SetLastError(6);
+        return 0;
+    }
+    u32 old = *slot;
+    *slot = h;
+    return old;
+}
+u32 WIN(GetCurrentObject, 8) GetCurrentObject(u32 handle, u32 type) {
+    Context *d = context(handle);
+    if (!d)
+        return 0;
+    return type == 1 ? d->pen : type == 2 ? d->brush : type == 6 ? d->font : 0;
+}
+
+static u32 change_color(u32 *slot, u32 color) {
+    u32 old = *slot;
+    *slot = color;
+    return old;
+}
+u32 WIN(SetTextColor, 8) SetTextColor(u32 dc, u32 color) {
+    Context *d = context(dc);
+    return d ? change_color(&d->text, color) : UINT32_MAX;
+}
+u32 WIN(SetBkColor, 8) SetBkColor(u32 dc, u32 color) {
+    Context *d = context(dc);
+    return d ? change_color(&d->background, color) : UINT32_MAX;
+}
+u32 WIN(SetDCBrushColor, 8) SetDCBrushColor(u32 dc, u32 color) {
+    Context *d = context(dc);
+    return d ? change_color(&d->dc_brush, color) : UINT32_MAX;
+}
+u32 WIN(SetDCPenColor, 8) SetDCPenColor(u32 dc, u32 color) {
+    Context *d = context(dc);
+    return d ? change_color(&d->dc_pen, color) : UINT32_MAX;
+}
+int WIN(SetBkMode, 8) SetBkMode(u32 dc, int mode) {
+    Context *d = context(dc);
+    if (!d || (mode != 1 && mode != 2))
+        return 0;
+    int previous = d->opaque;
+    d->opaque = mode;
+    return previous;
+}
+
+// The same 8x16 anyOS monospace fallback used by the Win64 GDI renderer.
+// Logical sizes scale the cell. Keep measurement independent of any window.
+typedef struct {
+    int height, ascent, descent, internal, external, average, maximum, weight, overhang, aspect_x, aspect_y;
+    u16 first, last, fallback, space;
+    u8 italic, underlined, struck, family, charset, pad[3];
+} TextMetrics;
+_Static_assert(sizeof(TextMetrics) == 60, "TEXTMETRICW layout");
+static int metrics(u32 dc, TextMetrics *m) {
+    Context *d = context(dc);
+    if (!d)
+        return 0;
+    const LogicalFont *f = font_object(d->font);
+    if (!f)
+        return 0;
+    FontAttributes a = f->attr;
+    if (a.height < -256 || a.height > 256 || a.width < 0 || a.width > 256) {
+        SetLastError(50);
+        return 0;
+    }
+    int h = a.height < 0 ? -a.height : a.height ? a.height : 16;
+    int w = a.width ? a.width : (h + 1) / 2;
+    int descent = (h * 3 + 8) / 16;
+    *m = (TextMetrics){.height = h,
+                       .ascent = h - descent,
+                       .descent = descent,
+                       .average = w,
+                       .maximum = w,
+                       .weight = a.weight ? a.weight : 400,
+                       .aspect_x = 1,
+                       .aspect_y = 1,
+                       .first = ' ',
+                       .last = '~',
+                       .fallback = '?',
+                       .space = ' ',
+                       .italic = a.italic,
+                       .underlined = a.underline,
+                       .struck = a.strikeout,
+                       .family = 0x30,
+                       .charset = a.charset};
+    return 1;
+}
+int WIN(GetTextMetricsW, 8) GetTextMetricsW(u32 dc, TextMetrics *out) {
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    return metrics(dc, out);
+}
+int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, int n, int *out) {
+    if (!s || !out || n < 0 || n > 65535) {
+        SetLastError(87);
+        return 0;
+    }
+    TextMetrics m;
+    if (!metrics(dc, &m))
+        return 0;
+    out[0] = n * m.average;
+    out[1] = m.height;
+    return 1;
+}

@@ -137,7 +137,7 @@ printf 'LIBRARY USER32.dll\nEXPORTS\n LoadCursorW@8\n SetCursor@4\n GetCursor@0\
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW@20\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
-printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n CreateFontW@56\n CreateFontA@56\n CreateFontIndirectW@4\n CreateFontIndirectA@4\n CreateSolidBrush@4\n GetObjectA@12\n GetObjectW@12\n DeleteObject@4\n' > "$work/gdi.def"
+printf 'LIBRARY GDI32.dll\nEXPORTS\n GetDeviceCaps@8\n GetStockObject@4\n SelectObject@8\n GetCurrentObject@8\n SetTextColor@8\n SetBkColor@8\n SetDCBrushColor@8\n SetDCPenColor@8\n GetTextMetricsW@8\n GetTextExtentPoint32W@16\n CreateFontW@56\n CreateFontA@56\n CreateFontIndirectW@4\n CreateFontIndirectA@4\n CreateSolidBrush@4\n GetObjectA@12\n GetObjectW@12\n DeleteObject@4\n' > "$work/gdi.def"
 llvm-dlltool -m i386 -k -d "$work/gdi.def" -l "$work/gdi.lib"
 cat > "$work/combase.def" <<'DEF'
 LIBRARY combase.dll

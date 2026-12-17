@@ -354,6 +354,40 @@ API int GetObjectA(u32, int, void *);
 API int GetObjectW(u32, int, void *);
 API int DeleteObject(u32);
 API u32 FormatMessageW(u32, const void *, u32, u32, void *, u32, const u32 *);
+API u32 GetStockObject(u32);
+API u32 SelectObject(u32, u32);
+API u32 GetCurrentObject(u32, u32);
+API u32 SetTextColor(u32, u32);
+API u32 SetBkColor(u32, u32);
+API u32 SetDCPenColor(u32, u32);
+API u32 SetDCBrushColor(u32, u32);
+API int GetTextMetricsW(u32, void *);
+API int GetTextExtentPoint32W(u32, const uint16_t *, int, int *);
+static int dc_objects(void) {
+    u32 a = GetDC(0), b = GetDC(0);
+    u32 font = CreateFontW(-20, 9, 0, 0, 700, 1, 0, 0, 1, 0, 0, 0, 0, L"Mono");
+    u32 old = SelectObject(a, font), brush = CreateSolidBrush(0xff0011);
+    u32 metric[16] = {0};
+    metric[15] = 123;
+    int size[2] = {0};
+    if (!a || !b || a == b || !font || !old || !brush || old != GetStockObject(13) ||
+        GetCurrentObject(b, 6) != old || GetCurrentObject(a, 6) != font || DeleteObject(font) ||
+        SelectObject(a, brush) != GetStockObject(0) || DeleteObject(brush) || !GetTextMetricsW(a, metric) ||
+        metric[15] != 123 || metric[0] != 20 || metric[1] + metric[2] != 20 || metric[5] != 9 ||
+        metric[7] != 700 || !GetTextExtentPoint32W(a, L"abc", 3, size) || size[0] != 27 || size[1] != 20 ||
+        !GetTextExtentPoint32W(b, L"abc", 3, size) || size[0] != 24 || size[1] != 16 ||
+        GetTextExtentPoint32W(a, 0, 1, size) || GetTextMetricsW(a, 0) || SetTextColor(a, 0x1234) ||
+        SetTextColor(a, 0) != 0x1234 || SetTextColor(b, 1) || SetBkColor(a, 0) != 0xffffff ||
+        SetDCBrushColor(a, 1) != 0xffffff || SetDCPenColor(a, 1))
+        return 0;
+    if (SelectObject(a, old) != font || !DeleteObject(font) || SelectObject(b, font) || !ReleaseDC(0, a) ||
+        !DeleteObject(brush) || !ReleaseDC(0, b))
+        return 0;
+    b = GetDC(0);
+    return b && b != a && !ReleaseDC(0, a) && !GetTextMetricsW(a, metric) &&
+           SelectObject(b, GetStockObject(18)) == GetStockObject(0) && GetObjectW(old, 0, 0) == 92 &&
+           GetObjectA(GetStockObject(0), 0, 0) == 12 && ReleaseDC(0, b);
+}
 static int font_objects(void) {
     u32 wide[24] = {0}, ansi[16] = {0};
     u32 h = CreateFontW(-17, 8, 900, 450, 700, 1, 0, 1, 128, 4, 5, 6, 34, L"A\x65e5");
@@ -385,7 +419,7 @@ static int font_objects(void) {
            !CreateFontIndirectW(0) && GetLastError() == 87;
 }
 static int resource_objects(void) {
-    if (!font_objects())
+    if (!font_objects() || !dc_objects())
         return 0;
     u32 brush = CreateSolidBrush(0xa04523), object[4] = {1, 0, 1, 0x1234};
     if (!brush || GetObjectA(brush, 0, 0) != 12 || GetObjectW(brush, 11, object) ||

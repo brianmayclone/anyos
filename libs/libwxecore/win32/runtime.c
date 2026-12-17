@@ -1193,44 +1193,6 @@ int WIN(SetCurrentDirectoryW, 4) SetCurrentDirectoryW(const u16 *path) {
 }
 u32 WIN(GetTempPathW, 8) GetTempPathW(u32 cap, u16 *out) { return wxe_call(0x298, cap, U(out), 0, 0); }
 
-// The anyUI bridge owns the display context. A PE32 HDC refers to a slot
-// rather than the underlying surface ID, which can be shared across calls.
-static struct {
-    u32 surface, owner;
-} contexts[32];
-enum { DC_BASE = 0x5d000000 };
-u32 WIN(GetDC, 4) GetDC(u32 owner) {
-    u32 surface = wxe_call(0x118, owner, 0, 0, 0);
-    if (!surface) {
-        SetLastError(1400);
-        return 0;
-    }
-    for (unsigned i = 0; i < 32; i++)
-        if (!contexts[i].surface) {
-            contexts[i].surface = surface;
-            contexts[i].owner = owner;
-            return DC_BASE + i;
-        }
-    SetLastError(8);
-    return 0;
-}
-int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
-    u32 index = handle - DC_BASE;
-    if (index >= 32 || !contexts[index].surface || contexts[index].owner != owner) {
-        SetLastError(6);
-        return 0;
-    }
-    contexts[index].surface = 0;
-    return 1;
-}
-int WIN(GetDeviceCaps, 8) GetDeviceCaps(u32 handle, int cap) {
-    u32 index = handle - DC_BASE;
-    if (index >= 32 || !contexts[index].surface) {
-        SetLastError(6);
-        return 0;
-    }
-    return wxe_call(0x144, cap, 0, 0, 0);
-}
 int WIN(LoadStringW, 16) LoadStringW(u32 module, u32 id, u16 *out, int cap) {
     if (!out || cap < 0) {
         SetLastError(87);

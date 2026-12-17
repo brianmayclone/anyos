@@ -200,6 +200,7 @@ void unbind_window(u32 h) {
     for (unsigned i = 0; i < WINDOWS; i++)
         if (owners[i].tid == me() && (owners[i].root == h || owners[i].h == h ||
                                       ((owners[i].info.style & 0x40000000) && owners[i].info.parent == h))) {
+            wxe_release_window_dc(owners[i].h);
             discard(me(), owners[i].h);
             owners[i] = (Owner){0};
         }
