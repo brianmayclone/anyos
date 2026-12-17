@@ -28,6 +28,9 @@ IMPORT const Unit **_get_initial_wide_environment(void);
 IMPORT int *_errno(void);
 IMPORT int _wtol(const Unit *);
 IMPORT HANDLE LoadLibraryExA(const char *, HANDLE, DWORD);
+IMPORT DWORD RegisterWindowMessageW(const Unit *);
+IMPORT DWORD RegisterWindowMessageA(const char *);
+IMPORT DWORD RegisterClipboardFormatA(const char *);
 IMPORT DWORD RegisterClipboardFormatW(const Unit *);
 IMPORT int GetClipboardFormatNameW(DWORD, Unit *, int);
 IMPORT int InitOnceBeginInitialize(HANDLE *, DWORD, int *, HANDLE *);
@@ -87,6 +90,14 @@ void mainCRTStartup(void) {
       GetClipboardFormatNameW(1, wide, 4) || RegisterClipboardFormatW(L"") ||
       GetLastError() != 87)
     ExitProcess(31);
+  DWORD message_id = RegisterWindowMessageW(L"AnyOS.TestMessage");
+  DWORD other_id = RegisterWindowMessageA("AnyOS.OtherMessage");
+  if (message_id < 0xc000 || message_id > 0xffff || other_id < 0xc000 ||
+      other_id > 0xffff || other_id == message_id ||
+      RegisterWindowMessageA("anyos.testmessage") != message_id ||
+      RegisterClipboardFormatA("anyos") != fmt || RegisterWindowMessageW(L"") ||
+      GetLastError() != 87 || RegisterWindowMessageA(0) || GetLastError() != 87)
+    ExitProcess(186);
   HANDLE once = 0, context = 0;
   int pending;
   if (InitOnceBeginInitialize(&once, 1, &pending, 0) || !pending ||

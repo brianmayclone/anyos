@@ -696,7 +696,10 @@ const UI_ROUTES: &str = "\
 # WXE UI route manifest v1
 # format: dll!export=route
 user32.dll!MessageBoxA=anyui:dialog:message-box-a
+user32.dll!RegisterWindowMessageW=wxe-ui:clipboard:register-w
+user32.dll!RegisterWindowMessageA=forward:wxegdi.dll!RegisterWindowMessageA
 user32.dll!RegisterClipboardFormatW=wxe-ui:clipboard:register-w
+user32.dll!RegisterClipboardFormatA=forward:wxegdi.dll!RegisterWindowMessageA
 user32.dll!GetClipboardFormatNameW=wxe-ui:clipboard:name-w
 user32.dll!MessageBoxW=anyui:dialog:message-box-w
 user32.dll!MessageBoxIndirectW=anyui:dialog:message-box-indirect-w

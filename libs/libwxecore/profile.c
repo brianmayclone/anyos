@@ -21,6 +21,19 @@ IMPORT int RtlGetVersion(unsigned *);
 IMPORT int QueryPerformanceCounter(uint64_t *);
 IMPORT uintptr_t CreateEventW(const void *, int, int, const Unit *);
 
+// Registered window messages and clipboard formats share anyOS USER
+// atoms. Decode ANSI names before interning them in the kernel.
+IMPORT unsigned RegisterWindowMessageW(const Unit *);
+IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, Unit *, int);
+EXPORT unsigned RegisterWindowMessageA(const char *name) {
+  Unit text[256];
+  if (!name || !MultiByteToWideChar(0, 0, name, -1, text, 256)) {
+    SetLastError(87);
+    return 0;
+  }
+  return RegisterWindowMessageW(text);
+}
+
 // WXE anonymous events support waiting and changing the signal state.
 // Do not grant a handle with broader permissions than the caller requested.
 EXPORT uintptr_t CreateEventExW(const void *attrs, const Unit *name,

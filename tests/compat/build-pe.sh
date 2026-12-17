@@ -106,7 +106,7 @@ printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW\n SHGetFolderPathA\n SHG
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CLSIDFromString\n CLSIDFromProgID\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoGetApartmentType\n CoInitializeSecurity\n CoQueryAuthenticationServices\n CoRegisterClassObject\n CoRevokeClassObject\n CoGetClassObject\n CoCreateInstance\n StringFromGUID2\n' > "$tmp/ole32.def"
 printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n RegOpenKeyExW\n RegCreateKeyExW\n RegSetValueExW\n RegDeleteValueW\n RegCloseKey\n RegQueryInfoKeyW\n RegEnumValueW\n RegEnumKeyExW\n' > "$tmp/advapi32.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __std_type_info_name\n __std_type_info_compare\n __std_type_info_destroy_list\n' > "$tmp/rt.def"
-printf 'LIBRARY USER32.dll\nEXPORTS\n GetKeyboardLayout\n GetKeyboardLayoutList\n MessageBoxA\n MessageBoxW\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
+printf 'LIBRARY USER32.dll\nEXPORTS\n GetKeyboardLayout\n GetKeyboardLayoutList\n MessageBoxA\n MessageBoxW\n RegisterWindowMessageA\n RegisterWindowMessageW\n RegisterClipboardFormatA\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
 for dll in ucrt string user32 convert shell32 ole32 advapi32 rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
