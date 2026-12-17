@@ -14,13 +14,18 @@ pub(crate) struct Mapping {
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Maps(pub Vec<Mapping>);
+pub(crate) struct Maps {
+    pub regions: Vec<Mapping>,
+    /// Original ELF auxiliary vector in the process ABI. Share immutable
+    /// bytes across fork, replace with the rest of the address space on exec.
+    pub auxv: Option<Arc<[u8]>>,
+}
 
 impl Maps {
     /// Resolve a virtual address to a file offset without touching user memory.
     pub fn file_at(&self, addr: u64) -> Option<(&str, u64)> {
-        let i = self.0.partition_point(|m| m.end <= addr);
-        let m = self.0.get(i)?;
+        let i = self.regions.partition_point(|m| m.end <= addr);
+        let m = self.regions.get(i)?;
         let name = m.name.as_deref()?.strip_prefix('/')?.rsplit('/').next()?;
         let offset = m.offset.checked_add(addr.checked_sub(m.start)?)?;
         Some((name, offset))
@@ -29,15 +34,15 @@ impl Maps {
     // Split only at the two affected edges. A suffix of a mapped file
     // starts at the corresponding offset in that file.
     fn split(&mut self, addr: u64) -> usize {
-        let i = self.0.partition_point(|x| x.end <= addr);
-        if i < self.0.len() && self.0[i].start < addr {
-            let mut right = self.0[i].clone();
-            self.0[i].end = addr;
+        let i = self.regions.partition_point(|x| x.end <= addr);
+        if i < self.regions.len() && self.regions[i].start < addr {
+            let mut right = self.regions[i].clone();
+            self.regions[i].end = addr;
             if right.name.as_deref().is_some_and(|s| s.starts_with('/')) {
                 right.offset = right.offset.saturating_add(addr - right.start);
             }
             right.start = addr;
-            self.0.insert(i + 1, right);
+            self.regions.insert(i + 1, right);
             return i + 1;
         }
         i
@@ -49,21 +54,21 @@ impl Maps {
         }
         let first = self.split(start);
         let last = self.split(end);
-        self.0.drain(first..last);
+        self.regions.drain(first..last);
     }
 
     fn coalesce(&mut self, start: usize, end: u64) {
         let mut i = start.max(1);
-        while i < self.0.len() && self.0[i].start <= end {
-            let (a, b) = (&self.0[i - 1], &self.0[i]);
+        while i < self.regions.len() && self.regions[i].start <= end {
+            let (a, b) = (&self.regions[i - 1], &self.regions[i]);
             if a.end == b.start
                 && a.prot == b.prot
                 && a.shared == b.shared
                 && a.name == b.name
                 && (a.name.is_none() || a.offset.checked_add(a.end - a.start) == Some(b.offset))
             {
-                self.0[i - 1].end = b.end;
-                self.0.remove(i);
+                self.regions[i - 1].end = b.end;
+                self.regions.remove(i);
             } else {
                 i += 1;
             }
@@ -91,8 +96,8 @@ impl Maps {
         }
         let start = start & !4095;
         self.remove(start, end);
-        let idx = self.0.partition_point(|x| x.end <= start);
-        self.0.insert(
+        let idx = self.regions.partition_point(|x| x.end <= start);
+        self.regions.insert(
             idx,
             Mapping {
                 start,
@@ -112,7 +117,7 @@ impl Maps {
         }
         let i = self.split(start);
         let j = self.split(end);
-        for m in &mut self.0[i..j] {
+        for m in &mut self.regions[i..j] {
             m.prot = prot;
         }
         self.coalesce(i, end);
@@ -121,7 +126,7 @@ impl Maps {
     pub fn remap(&mut self, old: u64, size: u64, new: u64, len: u64) {
         let i = self.split(old);
         let j = self.split(old + size);
-        let old_maps = self.0[i..j].to_vec();
+        let old_maps = self.regions[i..j].to_vec();
         for m in old_maps {
             let end = if m.end == old + size {
                 len
@@ -151,20 +156,20 @@ mod tests {
         maps.protect(8192, 12288, 1);
         assert_eq!(maps.file_at(4095), None);
         assert_eq!(maps.file_at(8195), Some(("a", 12291)));
-        assert_eq!(maps.0[1].offset, 12288);
-        assert_eq!(maps.0[2].offset, 16384);
+        assert_eq!(maps.regions[1].offset, 12288);
+        assert_eq!(maps.regions[2].offset, 16384);
         maps.protect(8192, 12288, 5);
-        assert_eq!(maps.0.len(), 1);
+        assert_eq!(maps.regions.len(), 1);
         maps.remove(8192, 12288);
         assert_eq!(maps.file_at(8192), None);
         assert_eq!(maps.file_at(12288), Some(("a", 16384)));
-        assert_eq!(maps.0[1].offset, 16384);
+        assert_eq!(maps.regions[1].offset, 16384);
         maps.insert(8192, 4096, 3, true, 0, None);
         maps.remap(12288, 8192, 32768, 16384);
         maps.remove(12288, 20480);
-        assert_eq!(maps.0.len(), 3);
-        assert!(maps.0[1].shared);
-        assert_eq!((maps.0[2].offset, maps.0[2].end), (16384, 49152));
+        assert_eq!(maps.regions.len(), 3);
+        assert!(maps.regions[1].shared);
+        assert_eq!((maps.regions[2].offset, maps.regions[2].end), (16384, 49152));
     }
     #[test]
     fn adjacent_anonymous_maps_are_compact() {
@@ -172,11 +177,11 @@ mod tests {
         for i in 1..10000 {
             maps.insert(i * 4096, 4096, 3, false, 0, None);
         }
-        assert_eq!(maps.0.len(), 1);
+        assert_eq!(maps.regions.len(), 1);
         maps.protect(4096 * 2, 4096 * 3, 0);
         let mut child = maps.clone();
         child.remove(4096, 4096 * 4);
-        assert_eq!(child.0.len(), 1);
-        assert_eq!(maps.0.len(), 3);
+        assert_eq!(child.regions.len(), 1);
+        assert_eq!(maps.regions.len(), 3);
     }
 }

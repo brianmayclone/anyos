@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 const PROCFS_DEV: u64 = 0x1cf;
+const LINUX_PROC_AUXV: u16 = 129;
 const PROCFS_INO_BASE: u64 = 0x7000;
 const DT_REG: u8 = 8;
 const DT_DIR: u8 = 4;
@@ -221,6 +222,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_PID_DIR => Some(format!("/proc/{}", pid)),
         LINUX_PROC_TASK => Some(format!("/proc/{}/task", pid)),
         LINUX_PROC_MAPS => Some(format!("/proc/{}/maps", pid)),
+        LINUX_PROC_AUXV => Some(format!("/proc/{}/auxv", pid)),
         LINUX_PROC_PID_NS => Some(format!("/proc/{}/ns", pid)),
         LINUX_PROC_PID_FD_DIR => {
             if pid == crate::task::scheduler::current_tid() {
@@ -258,7 +260,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
 }
 
 pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
-    if file == LINUX_PROC_MAPS {
+    if matches!(file, LINUX_PROC_MAPS | LINUX_PROC_AUXV) {
         return 0;
     }
     if file == LINUX_PROC_PID_EXE {
@@ -339,6 +341,7 @@ fuseblk\n"
         LINUX_PROC_LOADAVG => linux_proc_loadavg().into_bytes(),
         LINUX_PROC_VERSION => b"Linux version 6.1.0-anyos (lxe)\n".to_vec(),
         LINUX_PROC_MAPS => linux_proc_maps(pid),
+        LINUX_PROC_AUXV => linux_proc_auxv(pid),
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
         LINUX_PROC_FIPS_ENABLED => b"0\n".to_vec(),
         _ => Vec::new(),
@@ -397,6 +400,8 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
             0o555
         } else if is_link {
             0o777
+        } else if file == LINUX_PROC_AUXV {
+            0o400
         } else {
             0o444
         },
@@ -442,6 +447,8 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
             0o555
         } else if is_link {
             0o777
+        } else if file == LINUX_PROC_AUXV {
+            0o400
         } else {
             0o444
         },
@@ -579,6 +586,7 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "comm" => Some((LINUX_PROC_PID_COMM, pid)),
         "statm" => Some((LINUX_PROC_PID_STATM, pid)),
         "maps" if same_address_space(pid) => Some((LINUX_PROC_MAPS, pid)),
+        "auxv" if same_address_space(pid) => Some((LINUX_PROC_AUXV, pid)),
         "task" => Some((LINUX_PROC_TASK, pid)),
         "ns" => Some((LINUX_PROC_PID_NS, pid)),
         "ns/pid" if pid == crate::task::scheduler::current_tid() => {
@@ -784,6 +792,12 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 DT_REG,
             );
             if same_address_space(target_pid) {
+                push_dirent(
+                    &mut entries,
+                    "auxv",
+                    proc_inode(LINUX_PROC_AUXV, target_pid),
+                    DT_REG,
+                );
                 push_dirent(
                     &mut entries,
                     "maps",
@@ -1276,6 +1290,20 @@ fn same_address_space(pid: u32) -> bool {
         .is_some_and(|pd| scheduler::thread_page_directory(pid) == Some(pd))
 }
 
+fn linux_proc_auxv(pid: u32) -> Vec<u8> {
+    // Recheck on every read. A descriptor can be passed or inherited, and
+    // the vector contains addresses that must not cross address spaces.
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+        return Vec::new();
+    };
+    if crate::task::scheduler::thread_page_directory(pid) != Some(pd) {
+        return Vec::new();
+    }
+    let mut snapshot = None;
+    crate::memory::vma::edit_maps(pd, |maps| snapshot = maps.auxv.clone());
+    snapshot.map_or_else(Vec::new, |bytes| bytes.to_vec())
+}
+
 fn linux_proc_maps(pid: u32) -> Vec<u8> {
     use crate::task::scheduler;
     let Some(pd) = scheduler::current_thread_page_directory() else {
@@ -1288,7 +1316,7 @@ fn linux_proc_maps(pid: u32) -> Vec<u8> {
     crate::memory::vma::edit_maps(pd, |maps| snapshot = maps.clone());
     let mut out = String::new();
     let root = current_linux_rootfs();
-    for m in snapshot.0 {
+    for m in snapshot.regions {
         let path = m.name.as_deref().unwrap_or("");
         let (dev, ino) = if path.starts_with('/') {
             linux_stat_identity(&format!("{root}{path}"))

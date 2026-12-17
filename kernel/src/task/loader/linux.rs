@@ -273,7 +273,8 @@ fn write_linux_initial_stack_vectors(
     argv: &[alloc::string::String],
     envp: &[alloc::string::String],
     elf: &LinuxElfInfo,
-) -> Result<u64, &'static str> {
+    exe: &str,
+) -> Result<(u64, alloc::sync::Arc<[u8]>), &'static str> {
     if argv.is_empty() {
         return Err("lxe: empty argv");
     }
@@ -289,7 +290,7 @@ fn write_linux_initial_stack_vectors(
         return Err("lxe: too many envp entries");
     }
 
-    let mut string_bytes = 0usize;
+    let mut string_bytes = exe.len() + 1;
     for s in argv.iter().chain(envp.iter()) {
         string_bytes = string_bytes
             .checked_add(s.len() + 1)
@@ -303,6 +304,14 @@ fn write_linux_initial_stack_vectors(
     let mut payload_chunks = alloc::vec::Vec::<(u64, alloc::vec::Vec<u8>)>::new();
     let mut argv_ptrs = alloc::vec::Vec::<u64>::new();
     let mut env_ptrs = alloc::vec::Vec::<u64>::new();
+
+    // AT_EXECFN names the executable, independent of the user-supplied
+    // argv[0]. A caller may use an alias or overwrite argv in place.
+    sp = sp.checked_sub((exe.len() + 1) as u64).ok_or("lxe: initial stack underflow")?;
+    let execfn_ptr = sp;
+    let mut execfn = exe.as_bytes().to_vec();
+    execfn.push(0);
+    payload_chunks.push((sp, execfn));
 
     for s in envp.iter().rev() {
         let bytes = s.as_bytes();
@@ -380,7 +389,7 @@ fn write_linux_initial_stack_vectors(
     auxv.push((AT_SECURE, u64::from(uid != euid || gid != egid)));
     auxv.push((AT_PLATFORM, platform_ptr));
     auxv.push((AT_RANDOM, random_ptr));
-    auxv.push((AT_EXECFN, argv_ptrs[0]));
+    auxv.push((AT_EXECFN, execfn_ptr));
     auxv.push((AT_NULL, 0));
 
     let width = if elf.i386 { 4 } else { 8 };
@@ -401,6 +410,7 @@ fn write_linux_initial_stack_vectors(
         push_word(ptr);
     }
     push_word(0);
+    let auxv_start = vector_bytes - auxv.len() * 2 * width;
     for (key, value) in auxv {
         push_word(key);
         push_word(value);
@@ -419,7 +429,7 @@ fn write_linux_initial_stack_vectors(
         copy_to_user_pd(pd_phys, addr, &bytes);
     }
     copy_to_user_pd(pd_phys, sp, &vectors);
-    Ok(sp)
+    Ok((sp, alloc::sync::Arc::from(&vectors[auxv_start..])))
 }
 
 fn map_linux_sigreturn_trampoline(
@@ -445,6 +455,7 @@ fn describe_segments(
 fn load_linux_image_into_pd(
     maps: &mut crate::memory::vma::linux_maps::Maps,
     exe: &str,
+    execfn: &str,
     image: &LinuxImage,
     pd_phys: crate::memory::address::PhysAddr,
     linux_rootfs: &str,
@@ -552,14 +563,16 @@ fn load_linux_image_into_pd(
         );
     }
 
-    let stack_top = write_linux_initial_stack_vectors(
+    let (stack_top, auxv) = write_linux_initial_stack_vectors(
         pd_phys,
         aslr_stack_top,
         stack_bottom,
         argv,
         envp,
         &linux_elf,
+        execfn,
     )?;
+    maps.auxv = Some(auxv);
 
     Ok(LoadResult {
         entry: entry_point,
@@ -669,6 +682,7 @@ fn load_and_run_with_args_x86_64(
     let result = match load_linux_image_into_pd(
         &mut maps,
         argv0,
+        argv0,
         &data,
         pd_phys,
         &linux_rootfs,
@@ -775,6 +789,7 @@ fn close_current_cloexec_fds() {
 /// A thread overtaken by exit_group or another exec exits at syscall return.
 pub fn exec_current_linux_process(
     load_path: alloc::string::String,
+    execfn: alloc::string::String,
     data: LinuxImage,
     argv: Vec<alloc::string::String>,
     envp: Vec<alloc::string::String>,
@@ -801,6 +816,7 @@ pub fn exec_current_linux_process(
     let result = match load_linux_image_into_pd(
         &mut maps,
         path,
+        &execfn,
         &data,
         new_pd,
         linux_rootfs,
@@ -819,6 +835,7 @@ pub fn exec_current_linux_process(
     // switching address spaces or every compiler invocation pins its ELF.
     drop(data);
     drop(envp);
+    drop(execfn);
     // Only the winner may close shared FDs, reset handlers, or retire the
     // old address space. The losing image has never run on another CPU.
     if !crate::task::scheduler::terminate_exec_siblings(tid, old_pd) {

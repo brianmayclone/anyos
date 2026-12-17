@@ -507,7 +507,10 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
         None => return linux_err(EFAULT),
     };
 
-    let mut linux_path = linux_absolute_path(filename);
+    // Keep the caller's filename for AT_EXECFN, even if a symlink, shebang
+    // or /proc/self/exe causes a different path to be loaded.
+    let filename = alloc::string::String::from(filename);
+    let mut linux_path = linux_absolute_path(&filename);
     // procfs is virtual. A self-exec (also following fork from a pthread)
     // has to follow the executable recorded by the ELF loader. argv[0] is
     // controlled by the caller and may refer to a completely different file.
@@ -561,7 +564,7 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
     // Successful exec replaces this stack. Transfer ownership of the exact
     // image whose shebang was checked and release all other scratch buffers.
     drop(exec_linux_path);
-    let err = crate::task::loader::exec_current_linux_process(exec_resolved, data, argv, envp);
+    let err = crate::task::loader::exec_current_linux_process(exec_resolved, filename, data, argv, envp);
     crate::serial_verbose_println!("lxe linux execve: failed: {}", err);
     linux_err(exec_loader_errno(err))
 }

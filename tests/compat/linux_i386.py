@@ -26,6 +26,7 @@ def prepare(root, opt, glibc):
     shutil.copyfile(glibc / "ld-linux.so.2", lib / "ld-linux.so.2")
     shutil.copyfile(glibc / "libc.so.6", multiarch / "libc.so.6")
     for source, native, compat in (("linux_i386.c", "space64", "pie32"),
+                                   ("linux_auxv.c", "aux64", "aux32"),
                                    ("linux_modes.c", "modes64", "modes32"),
                                    ("linux_pselect.c", "ps64", "ps32")):
         subprocess.run(["cc", "-static", "-O2", HERE / source, "-o", opt / native], check=True)
@@ -53,6 +54,10 @@ def main():
                   program + " ppoll readiness, timeout or mask probe failed")
         print("PASS raw ppoll x86-64, i386 time32/time64, pipe readiness, timeouts and signal masks")
         if args.glibc:
+            for program in ("aux32", "aux64"):
+                check(b"LXE_AUXV_OK" in guest.command("lxe run --user /opt/" + program),
+                      program + " auxiliary vector, fork or exec identity failed")
+            print("PASS i386 and x86-64 ELF auxiliary vectors, fork isolation and exec filename")
             for program in ("modes32", "modes64"):
                 check(b"LXE_MODES_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " creation, umask, mode or rename failed")
