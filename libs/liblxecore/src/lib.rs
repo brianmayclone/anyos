@@ -4,6 +4,8 @@ extern crate alloc;
 
 mod index;
 #[cfg(any(not(feature = "host"), test))]
+mod vendor;
+#[cfg(any(not(feature = "host"), test))]
 mod desktop_entry;
 #[cfg(not(feature = "host"))]
 mod desktop;

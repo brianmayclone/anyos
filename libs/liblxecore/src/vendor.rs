@@ -1,0 +1,180 @@
+//! Reviewed third-party APT snapshots for the LXE desktop installer.
+//! See docs/lxe/vendor-desktops.md for sources and the update procedure.
+use alloc::{format, string::String, vec::Vec};
+
+pub(crate) struct Package {
+    pub name: &'static str,
+    pub version: &'static str,
+    repository: &'static str,
+    pub size: u32,
+    pub installed_kib: u64,
+    checksum: &'static str,
+    pub desktop: &'static str,
+    pub executable: &'static str,
+    pub launcher: &'static str,
+    pub dependencies: &'static str,
+}
+
+const PACKAGES: &[Package] = &[
+    Package {
+        name: "claude-desktop",
+        version: "19.28495.1",
+        repository: "https://downloads.claude.ai/claude-desktop/apt/stable",
+        size: 200155364,
+        installed_kib: 695323,
+        checksum: "ee0369ee509df6869a6181ea3cf25d0815a8fb802899ab5951b262e468f5b011",
+        desktop: "com.anthropic.Claude.desktop",
+        executable: "claude-desktop",
+        launcher: "claude-desktop",
+        dependencies: "libgtk-3-0 libnotify4 libnss3 xdg-utils libatspi2.0-0 libdrm2 libgbm1 \
+            libxcb-dri3-0 libsecret-1-0 libglib2.0-bin libc6 libxtst6 libuuid1 libpipewire-0.3-0 \
+            xdg-desktop-portal xdg-desktop-portal-gtk libasound2 libx11-xcb1",
+    },
+    Package {
+        name: "chatgpt",
+        version: "26.1212.42035",
+        repository: "https://persistent.oaistatic.com/codex-app-prod/linux/deb",
+        size: 534551950,
+        installed_kib: 1611163,
+        checksum: "fd244a5d0ca4da1b451b78ef310871e44960d15e5c05b4ba12a6adfc081c964f",
+        desktop: "chatgpt.desktop",
+        executable: "ChatGPT",
+        launcher: "codex-launcher",
+        dependencies: "libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libc6 libcairo2 \
+            libcups2 libdbus-1-3 libexpat1 libgbm1 libgcc-s1 libgdk-pixbuf-2.0-0 libgl1 \
+            libglib2.0-0 libglib2.0-bin libgtk-3-0 libnotify4 libnspr4 libnss3 libpango-1.0-0 \
+            libssl3 libstdc++6 libtss2-esys-3.0.2-0 libtss2-mu0 libtss2-tcti-device0 libudev1 \
+            libusb-1.0-0 libx11-6 libx11-xcb1 libxcb-dri3-0 libxcb1 libxcomposite1 libxdamage1 \
+            libxext6 libxfixes3 libxkbcommon0 libxrandr2 mesa-vulkan-drivers xdg-utils",
+    },
+];
+
+pub(crate) fn lookup(name: &str) -> Option<&'static Package> {
+    PACKAGES.iter().find(|p| p.name == name)
+}
+
+impl Package {
+    pub fn url(&self) -> String {
+        format!(
+            "{}/pool/main/{}/{}/{}_{}_amd64.deb",
+            self.repository,
+            &self.name[..1],
+            self.name,
+            self.name,
+            self.version
+        )
+    }
+
+    pub fn packages(&self) -> Vec<String> {
+        self.dependencies
+            .split_ascii_whitespace()
+            .chain(["ca-certificates", "dpkg", "tar", "xz-utils"])
+            .map(String::from)
+            .collect()
+    }
+
+    pub fn verify(&self, bytes: u64, hash: &[u8; 32]) -> bool {
+        bytes == self.size as u64
+            && self.checksum.len() == 64
+            && self.checksum.is_ascii()
+            && hash
+                .iter()
+                .enumerate()
+                .all(|(i, b)| u8::from_str_radix(&self.checksum[i * 2..i * 2 + 2], 16) == Ok(*b))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "host")]
+    #[test]
+    #[ignore = "requires official .deb files in LXE_VENDOR_DIR and dpkg-deb"]
+    fn vendor_archives_match() {
+        use libtls::crypto::sha256::Sha256;
+        use std::{fs::File, io::Read, path::PathBuf, process::Command};
+
+        let dir = PathBuf::from(std::env::var_os("LXE_VENDOR_DIR").expect("LXE_VENDOR_DIR"));
+        for app in PACKAGES {
+            let path = dir.join(format!("{}.deb", app.name));
+            let mut input = File::open(&path).unwrap();
+            let mut digest = Sha256::new();
+            let mut block = vec![0; 128 * 1024];
+            let mut size = 0;
+            loop {
+                let n = input.read(&mut block).unwrap();
+                if n == 0 {
+                    break;
+                }
+                size += n as u64;
+                digest.update(&block[..n]);
+            }
+            assert!(app.verify(size, &digest.finalize()));
+            let inspect = |mode: &str| {
+                let out = Command::new("dpkg-deb")
+                    .arg(mode)
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success());
+                String::from_utf8(out.stdout).unwrap()
+            };
+            let control = inspect("--field");
+            let field = |key| control.lines().find_map(|s| s.strip_prefix(key)).unwrap();
+            assert_eq!(field("Package: "), app.name);
+            assert_eq!(field("Version: "), app.version);
+            assert_eq!(field("Architecture: "), "amd64");
+            assert_eq!(field("Installed-Size: "), app.installed_kib.to_string());
+            let packages = app.packages();
+            for group in field("Depends: ").split(',') {
+                assert!(
+                    group.split('|').any(|dep| {
+                        let name = dep.split_ascii_whitespace().next().unwrap();
+                        packages.iter().any(|pkg| pkg == name)
+                    }),
+                    "missing dependency {group}"
+                );
+            }
+            let files = inspect("--contents");
+            for expected in [
+                format!("usr/share/applications/{}", app.desktop),
+                format!("usr/share/pixmaps/{}.png", app.name),
+                format!("usr/lib/{}/{}", app.name, app.executable),
+                format!("usr/lib/{}/{}", app.name, app.launcher),
+                format!("usr/lib/{}/resources/app.asar", app.name),
+                format!("usr/bin/{0} -> ../lib/{0}/{1}", app.name, app.launcher),
+            ] {
+                let suffix = format!(" ./{expected}");
+                assert!(
+                    files.lines().any(|row| row.ends_with(&suffix)),
+                    "{expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_reviewed_amd64_packages() {
+        for p in PACKAGES {
+            assert!(p.url().starts_with("https://"));
+            assert!(p
+                .url()
+                .ends_with(&format!("{}_{}_amd64.deb", p.name, p.version)));
+            assert!(p.installed_kib * 1024 > p.size as u64);
+            assert!(p.desktop.ends_with(".desktop"));
+            assert!(!p.executable.contains('/'));
+            assert!(p
+                .packages()
+                .iter()
+                .all(|name| !name.starts_with('-') && !name.contains('/')));
+            let hash = core::array::from_fn(|i| {
+                u8::from_str_radix(&p.checksum[2 * i..2 * i + 2], 16).unwrap()
+            });
+            assert!(p.verify(p.size as u64, &hash));
+            assert!(!p.verify(p.size as u64 - 1, &hash));
+            assert!(!p.verify(p.size as u64, &[0; 32]));
+        }
+        assert!(lookup("https://example.invalid/app.deb").is_none());
+    }
+}

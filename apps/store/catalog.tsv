@@ -15,5 +15,5 @@ tested	feh	feh	graphics	Image viewer with keyboard navigation.	feh-viewer
 tested	xloadimage	xloadimage	graphics	X11 image viewer.	xview,xsetbg
 limited	minecraft-launcher	Minecraft Launcher	games	Original Linux launcher. Update and sign-in under review.	minecraft,minecraft-java,minecraft-java-edition,com.mojang.Minecraft,Minecraft.deb
 limited	default-jre	OpenJDK 17	dev	Java runtime. Command-line smoke test.	java,openjdk-17-jre,openjdk17,default-jre-headless,openjdk-17-jre-headless
-experimental	chatgpt	ChatGPT	office	Desktop client from OpenAI. Sign-in requires an account.	chatgpt-desktop,openai-chatgpt
-experimental	claude-desktop	Claude	office	Desktop client from Anthropic. Sign-in requires an account.	claude,anthropic-claude,com.anthropic.Claude
+limited	chatgpt	ChatGPT	office	OpenAI desktop app. Installation tested. No window observed in the startup test.	chatgpt-desktop,openai-chatgpt
+limited	claude-desktop	Claude	office	Anthropic desktop app. Installation tested. Exits before opening a window.	claude,anthropic-claude,com.anthropic.Claude

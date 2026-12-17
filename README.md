@@ -83,6 +83,11 @@ desktop apps. Browse categories, search by name or start with a featured
 app. The store asks before setting up LXE and marks untested Debian entries
 as **Experimental**. The catalog syncs from GitHub and also works offline.
 
+[Claude Desktop and ChatGPT](docs/lxe/vendor-desktops.md) install from
+their original Linux packages and appear in Finder. Both entries carry
+the **Tested, limited** badge. Installation passed in anyOS guests.
+Neither client has reached a verified sign-in window yet.
+
 | Finder · Debian apps | Audacity 3.2.4 · LXE |
 |:---:|:---:|
 | [![Audacity and Blender next to Calculator in Finder](assets/screenshots/anyos-lxe-applications.png)](docs/lxe/cli.md#desktop-applications-in-finder) | [![Four-second test recording in Audacity on anyOS](assets/screenshots/anyos-audacity-lxe.png)](tests/compat/audacity.py) |

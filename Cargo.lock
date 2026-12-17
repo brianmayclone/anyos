@@ -1788,8 +1788,10 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libhttp_client",
+ "libimage_client",
  "libsvg_client",
  "libsyscall",
+ "libtls",
  "libzip_client",
 ]
 

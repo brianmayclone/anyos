@@ -23,6 +23,7 @@ lxe vulkan [--setup | --cube | --compute [/path/to/program args...]]
 lxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu [Vulkan|OpenCL|CUDA]]
 lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]
 lxe pkg install <file.deb>
+lxe desktop-install <claude-desktop|chatgpt> [local.deb]
 lxe apt install <package> [package...]
 ```
 
@@ -79,6 +80,12 @@ and looks up the current command on every launch.
   not run arbitrary Debian maintainer scripts. Some packages need additional
   configuration. A visible icon establishes that the package is installed.
   Consult the Store for the tested functionality of each app.
+
+### Claude Desktop and ChatGPT
+
+Run `lxe desktop-install claude-desktop` or `lxe desktop-install chatgpt`.
+LXE checks the package hash and registers the application in Finder.
+See [tested versions, disk requirements and launch limitations](vendor-desktops.md).
 
 ### Audacity
 

@@ -41,7 +41,8 @@ Some apps use a dedicated installation path. GIMP, Blender, LibreOffice and
 Vulkan Tools use LXE's setup routines. Chrome and Minecraft Launcher require
 the original Linux x64 `.deb` selected from a local path without spaces.
 Mosaic Studio takes the Linux x86-64 executable built from the project
-example. ChatGPT and Claude use `lxe desktop-install`. Geekbench downloads
+example. [ChatGPT and Claude](lxe/vendor-desktops.md) use the built-in
+`lxe desktop-install` command. Geekbench downloads
 the pinned Linux x64 archive and verifies its SHA-256 before extraction.
 Installation runs no benchmarks. Running a benchmark separately can upload
 results and system information to the vendor.

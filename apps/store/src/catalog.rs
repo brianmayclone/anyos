@@ -353,6 +353,7 @@ mod tests {
         ] {
             let app = apps.iter().find(|app| app.matches(query)).unwrap();
             assert_eq!(app.command(), Some(format!("lxe desktop-install {id}")));
+            assert_eq!(app.coverage, Coverage::Limited);
             assert!(debian(&apps, query).is_empty());
         }
     }
@@ -368,9 +369,7 @@ mod tests {
         }
         for entry in tested(None) {
             assert!(!entry.coverage.label().is_empty() && !entry.category.is_empty());
-            if entry.coverage == Coverage::Experimental {
-                assert!(matches!(entry.id.as_str(), "chatgpt" | "claude-desktop"));
-            }
+            assert_ne!(entry.coverage, Coverage::Experimental);
         }
     }
 

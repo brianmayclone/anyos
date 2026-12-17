@@ -2035,7 +2035,7 @@ fn append_manifest_path(manifest: &mut String, rel: &str) {
     manifest.push('\n');
 }
 
-fn mark_installed(
+pub(crate) fn mark_installed(
     config: &LxeConfig,
     info: &PackageInfo,
     rootfs: &str,
@@ -2490,7 +2490,7 @@ fn compressed_file_crc32(path: &str) -> Option<u32> {
     Some(!crc)
 }
 
-fn download_url(config: &LxeConfig, url: &str, dest: &str, progress: &mut InstallProgress) -> bool {
+pub(crate) fn download_url(config: &LxeConfig, url: &str, dest: &str, progress: &mut InstallProgress) -> bool {
     if download_url_with_libhttp(config, url, dest, progress) {
         return true;
     }

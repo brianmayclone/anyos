@@ -43,6 +43,8 @@ macro_rules! log_fatal {
     };
 }
 
+#[path = "vendor_install.rs"]
+mod vendor_install;
 #[path = "blender.rs"]
 mod blender;
 #[path = "office.rs"]
@@ -83,6 +85,12 @@ pub fn run_cli(raw: &str) {
                 process::exit(1);
             }
             log_ok!("Applications refreshed");
+        }
+        Some("desktop-install") => {
+            if let Err(message) = vendor_install::install(&mut config, &argv[1..], verbose) {
+                log_error!("lxe desktop-install: {}", message);
+                process::exit(1);
+            }
         }
         Some("desktop-run") => {
             let Some(entry) = argv
@@ -149,6 +157,7 @@ fn usage() {
     println!("  lxe [--verbose] setup    (unattended Debian installation)");
     println!("  lxe [--verbose] init    (also configure the Linux root password)");
     println!("  lxe [--verbose] repair");
+    println!("  lxe desktop-install <claude-desktop | chatgpt> [verified.deb]");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
     println!("  lxe [--verbose] run [--user] <linux-elf64> [args...]");

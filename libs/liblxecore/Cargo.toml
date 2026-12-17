@@ -7,13 +7,15 @@ edition = "2021"
 anyos_std = { path = "../stdlib" }
 libconf_schema = { path = "../libconf_schema" }
 libhttp_client = { path = "../libhttp_client" }
+libimage_client = { path = "../libimage_client" }
 libzip_client = { path = "../libzip_client" }
+libtls = { path = "../libtls" }
 libsyscall = { path = "../libsyscall" }
 libsvg_client = { path = "../libsvg_client" }
 
 [features]
 default = []
-host = ["anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libzip_client/host"]
+host = ["anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libzip_client/host", "libtls/host"]
 
 [lib]
 name = "liblxecore"

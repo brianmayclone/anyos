@@ -54,12 +54,43 @@ pub(crate) fn lookup(config: &LxeConfig, id: &str) -> Option<Entry> {
     (app.argv.join(" ").len() <= 200).then_some(app)
 }
 
+// Some desktops ship only a high-resolution pixmap. ICO directories encode
+// at most 256 pixels per dimension. Bound both decode buffers independently.
+fn large_png_icon(data: &[u8]) -> Option<Vec<u8>> {
+    use libimage_client as image;
+    let info = image::probe(data)?;
+    let width = info.width;
+    if info.format != image::FMT_PNG
+        || !(257..=1024).contains(&width)
+        || info.height != width
+        || info.scratch_needed > 6 * 1024 * 1024
+    {
+        return None;
+    }
+    let mut source = alloc::vec![0; (width * width) as usize];
+    let mut scratch = alloc::vec![0; info.scratch_needed as usize];
+    image::decode(data, &mut source, &mut scratch).ok()?;
+    let mut pixels = alloc::vec![0; 128 * 128];
+    if !image::scale_image(
+        &source,
+        width,
+        width,
+        &mut pixels,
+        128,
+        128,
+        image::MODE_SCALE,
+    ) {
+        return None;
+    }
+    entry::argb_icon(&pixels, 128)
+}
+
 fn icon(root: &str, name: &str) -> Option<Vec<u8>> {
     let read = |path: &str| {
         let path = guest_file(root, path, 512 * 1024)?;
         let data = fs::read_to_vec(&path).ok()?;
         if !path.ends_with(".svg") {
-            return entry::png_icon(&data);
+            return entry::png_icon(&data).or_else(|| large_png_icon(&data));
         }
         if !libsvg_client::init() {
             return None;
@@ -77,7 +108,7 @@ fn icon(root: &str, name: &str) -> Option<Vec<u8>> {
         return read(name);
     }
     let stem = name.strip_suffix(".png").unwrap_or(name);
-    for size in [128, 64, 48, 256, 96, 32, 24, 16] {
+    for size in [128, 64, 48, 256, 96, 32, 24, 16, 512, 1024] {
         let path = format!("/usr/share/icons/hicolor/{size}x{size}/apps/{stem}.png");
         if let Some(data) = read(&path) {
             return Some(data);

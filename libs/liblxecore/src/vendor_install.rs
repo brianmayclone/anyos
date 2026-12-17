@@ -1,0 +1,164 @@
+//! Install reviewed, large desktop packages without keeping their tarball,
+//! decompressed contents and additional copies in the native process heap.
+use super::{apt_install, daemon, ensure_rootfs_layout, run_linux_process};
+use crate::{
+    config::LxeConfig,
+    desktop,
+    model::PackageInfo,
+    package::{self, InstallProgress},
+    rootfs::{
+        copy_file, file_size, linux_path_in_rootfs, path_exists_no_follow, symlink_points_to,
+    },
+    vendor::{self, Package},
+};
+use alloc::{format, string::String};
+use anyos_std::{
+    fs::{self, Read},
+    println, process,
+};
+use libtls::crypto::sha256::Sha256;
+
+type Result<T> = core::result::Result<T, &'static str>;
+
+struct Staged(String);
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::unlink(&self.0);
+    }
+}
+
+fn verify(app: &Package, path: &str) -> Result<()> {
+    let bad = "unexpected package size or SHA-256 digest";
+    if file_size(path) != app.size {
+        return Err(bad);
+    }
+    let mut input = fs::File::open(path).map_err(|_| "could not open package")?;
+    let mut block = alloc::vec![0;128*1024];
+    let mut digest = Sha256::new();
+    let mut total = 0u64;
+    loop {
+        let n = input
+            .read(&mut block)
+            .map_err(|_| "could not read package")?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > app.size as u64 {
+            return Err(bad);
+        }
+        digest.update(&block[..n]);
+    }
+    if !app.verify(total, &digest.finalize()) {
+        return Err(bad);
+    }
+    Ok(())
+}
+
+pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
+    let usage = "expected <claude-desktop | chatgpt> [local.deb]";
+    let (name, source) = match args {
+        [name] => (*name, None),
+        [name, path] if path.len() < 240 => (*name, Some(*path)),
+        _ => return Err(usage),
+    };
+    let app = vendor::lookup(name).ok_or(usage)?;
+    if config.apt_arch != "amd64" {
+        return Err("only x86-64 packages are available");
+    }
+    let _lease = daemon::acquire_write(config, "desktop-install").map_err(|_| "Linux base busy")?;
+    ensure_rootfs_layout(config);
+    let id = process::getpid();
+    // Never pass a caller-controlled filename to a Linux command. Use the
+    // same private copy for verification and extraction under the write lease.
+    let guest = format!("/.lxe-desktop-{id}.deb");
+    let path = linux_path_in_rootfs(&config.rootfs, &guest);
+    if path.len() > 230 || path_exists_no_follow(&path) {
+        return Err("invalid or occupied staging path");
+    }
+    let staged = Staged(path);
+    let url = app.url();
+    println!(
+        "lxe: preparing {} {} ({} bytes)",
+        name, app.version, app.size
+    );
+    if let Some(local) = source {
+        if file_size(local) != app.size || !copy_file(local, &staged.0) {
+            return Err("could not stage the selected file, check its version and size");
+        }
+    } else {
+        let mut progress = InstallProgress::new(verbose, 1, "package");
+        if !package::download_url(config, &url, &staged.0, &mut progress) {
+            return Err("official download failed, a matching local .deb can also be supplied");
+        }
+        progress.finish();
+    }
+    verify(app, &staged.0)?;
+    println!("lxe: verified SHA-256 for {}", name);
+    if !apt_install(config, &app.packages(), true, verbose) {
+        return Err("required Debian packages are missing");
+    }
+    if fs::statfs("/").is_some_and(|disk| disk.free_bytes < app.installed_kib * 1024) {
+        return Err("insufficient free space for desktop files");
+    }
+    let link = linux_path_in_rootfs(&config.rootfs, &format!("/usr/bin/{name}"));
+    let target = format!("../lib/{name}/{}", app.launcher);
+    if path_exists_no_follow(&link) && !symlink_points_to(&link, &target) {
+        return Err("desktop command is already occupied");
+    }
+    // dpkg-deb streams the vendor archive to tar. Extract only its payload,
+    // leaving vendor maintainer scripts and APT source setup untouched.
+    let unpack = linux_path_in_rootfs(&config.rootfs, "/usr/bin/dpkg-deb");
+    if run_linux_process(
+        config,
+        "lxe desktop-install",
+        &unpack,
+        &format!("-x {guest} /"),
+    ) != Some(0)
+    {
+        return Err("dpkg-deb extraction failed");
+    }
+    drop(staged);
+    let mut manifest = String::new();
+    for rel in [
+        format!("usr/lib/{name}/{}", app.executable),
+        format!("usr/lib/{name}/resources/app.asar"),
+        format!("usr/share/applications/{}", app.desktop),
+        format!("usr/share/pixmaps/{name}.png"),
+    ] {
+        if file_size(&format!("{}/{rel}", config.rootfs)) == 0 {
+            println!("lxe: missing {}", rel);
+            return Err("incomplete desktop payload");
+        }
+        manifest.push_str(&format!("Path: {rel}\n"));
+    }
+    if !symlink_points_to(&link, &target) {
+        return Err("unexpected desktop command link");
+    }
+    if desktop::lookup(config, app.desktop).is_none() {
+        return Err("desktop command is unavailable");
+    }
+    if !desktop::sync(config, true) {
+        return Err("could not publish desktop application");
+    }
+    let info = PackageInfo {
+        package: name.into(),
+        version: app.version.into(),
+        filename: url,
+        size: app.size as usize,
+        md5: String::new(),
+        depends: app
+            .dependencies
+            .split_ascii_whitespace()
+            .collect::<alloc::vec::Vec<_>>()
+            .join(", "),
+        pre_depends: String::new(),
+    };
+    package::mark_installed(config, &info, &config.rootfs, 4, &manifest);
+    if !package::package_installed(config, name, &config.rootfs) {
+        return Err("could not record installation");
+    }
+    fs::sync();
+    println!("lxe: desktop package {} {} ready", name, app.version);
+    Ok(())
+}
