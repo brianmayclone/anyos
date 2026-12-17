@@ -1,16 +1,15 @@
 # Minecraft Java Edition on LXE
 
-**Tested with limitations on x86-64.** The Debian Bookworm guest starts OpenJDK
+**The launcher works on x86-64. Gameplay is unverified.** The Debian Bookworm guest starts OpenJDK
 17.0.19 and the official Minecraft Launcher 2.1.3 bootstrap. The bootstrap
 downloaded the launcher over HTTPS and started its updated executable.
 The executable fetched the browser runtime and created its local profile.
 The updated launcher (3.46.10-2.6.12, Chromium Embedded Framework 127)
 rendered its sign-in screen on the anyOS desktop with both llvmpipe and
 VirGL. Tab and Shift+Tab moved focus between the language selector and
-account controls. The launcher displayed a warning about support for older
-Linux distributions. Account authentication, the game runtime, audio and
-gameplay still need verification.
-Use a licensed account only through the official launcher.
+account controls. Enter on Sign In opened Microsoft's email or phone
+prompt. Testing stopped before any account information was entered. The
+launcher displayed a warning about support for older Linux distributions.
 Track [launcher progress](https://github.com/brianmayclone/anyos/issues/13)
 and [GLFW window setup](https://github.com/brianmayclone/anyos/issues/18).
 
@@ -37,6 +36,42 @@ connected and allow space for the launcher's own runtime and game files.
 If you installed an earlier set of prerequisites, run
 `lxe apt install -y libopengl0`. The updated launcher needs Debian's
 `libOpenGL.so.0` in addition to the GLX implementation.
+
+## Try a world manually
+
+The [official Java Edition demo](https://help.minecraft.net/hc/en-us/articles/4408948974989-Minecraft-Java-Edition-Demo-)
+requires a Microsoft account. Players who do not own the game can try
+single-player Survival for about 100 minutes after signing in.
+
+Open Minecraft Launcher in Applications, select **Sign In** and complete
+the Microsoft prompt yourself. Choose Java Edition and start the demo or
+the full game. Check that the world loads, the mouse turns the camera,
+movement and jumping respond, and block sounds play. Save and reopen the
+world in the same session. For [issue #13](https://github.com/brianmayclone/anyos/issues/13),
+record only the game version, renderer, performance observations and the
+technical outcome. Keep account information and logs private.
+
+For a disposable desktop on a Linux host with KVM and QEMU's GTK frontend,
+use a fresh output directory and a local copy of the official Debian package.
+
+~~~sh
+python3 tests/compat/minecraft.py --interactive --output /tmp/lxe-play \
+    --launcher-deb /path/to/Minecraft.deb
+~~~
+
+The first run installs the package on a 12 GiB virtual disk. To reuse that
+installation, run the following command.
+
+~~~sh
+python3 tests/compat/minecraft.py --interactive --image /tmp/lxe-play/guest.img
+~~~
+
+The interactive VM uses VirGL and
+PipeWire by default. For standard VGA use `--software`. If needed, select
+`--audio-backend pa`, `alsa` or `sdl`. The interactive desktop disables
+the test monitor and serial output and takes no screenshots or audio
+recordings. **Closing this VM discards all changes made in the session**,
+including account state, downloads and saved worlds.
 
 ## Runtime details
 
@@ -84,6 +119,14 @@ succeeds on a software Vulkan implementation.
 These tests cover the JVM graphics path. Actual Minecraft frame rates
 and native NVIDIA initialization on physical hardware remain unverified.
 
+## Audio verification
+
+The Debian OpenAL Soft 1.19.1 library played two generated tones through the
+default ALSA output. An offline anyOS guest test measured 440.0 Hz and
+660.0 Hz in separate one-second intervals at the AC’97 output. This checks
+the audio path independently of Minecraft. In-game sound and physical
+speaker output remain unverified.
+
 ## Reproduce
 
 On a Linux host with a built anyOS image, KVM, a C compiler, libudev.so.1
@@ -92,6 +135,10 @@ and development files for OpenGL and GLFW, use a fresh output directory.
 ~~~sh
 python3 tests/compat/minecraft.py --output /tmp/lxe-java --usb-hotplug
 ~~~
+
+Add `--openal` for the separate audio test. The host needs OpenAL development
+files and the [anyOS ALSA plug-in](cli.md) must be present in the image.
+Only the offline audio test captures the generated playback.
 
 The test installs Debian dependencies and runs signal, interface, libudev
 and Java checks. An fbdev probe checks that unmapping other memory retains

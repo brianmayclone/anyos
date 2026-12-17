@@ -4,6 +4,7 @@
 The optional, user-supplied official launcher runs only in the disposable
 guest. This test never supplies account details or signs in.
 """
+from copy import copy
 from pathlib import Path
 import re
 import shutil
@@ -22,7 +23,7 @@ PACKAGES = (
 )
 
 
-def prepare(opt):
+def prepare(opt, openal=False):
     for source, output, flags in [
         ("linux_sigfault.c", "sigfault", ["-static"]),
         ("linux_interfaces.c", "ifaces", []),
@@ -32,6 +33,53 @@ def prepare(opt):
     ]:
         subprocess.run(["cc", "-O2", HERE / source, *flags, "-o", opt / output], check=True)
     shutil.copyfile(HERE / "virtualmachine.java", opt / "virtualmachine.java")
+    if openal:
+        subprocess.run(["cc", "-O2", HERE / "linux_openal.c", "-lopenal", "-lm",
+                        "-o", opt / "openal"], check=True)
+
+
+def verify_openal(args, disk):
+    """Keep the AC'97 capture in a dedicated, offline guest before any launcher use."""
+    from audacity import RATE, frequency, read_pcm
+
+    audio = copy(args)
+    audio.host_gpu = None
+    audio.output = args.output / "openal"
+    audio.output.mkdir(exist_ok=True)
+    audio.audio_capture = audio.output / "playback.wav"
+    with boot(audio, disk) as guest:
+        result = guest.command("lxe run --user /opt/openal")
+        check(b"OpenAL renderer: OpenAL Soft" in result and b"LXE_OPENAL_OK" in result,
+              "OpenAL Soft did not complete playback")
+        time.sleep(1)
+    samples = read_pcm(audio.audio_capture, 2)
+    start = next((i for i, sample in enumerate(samples) if abs(sample) > 500), None)
+    check(start is not None, "silent OpenAL output")
+    for offset, hz in ((RATE // 4, 440), (7 * RATE // 4, 660)):
+        pos = start + offset
+        frequency(samples[pos:pos + RATE], hz)
+    print("PASS OpenAL Soft through the default audio device and AC'97")
+
+
+def interactive(args, disk):
+    """Give the local user a disposable desktop with no test monitor or recording."""
+    check(disk.is_file(), "Missing anyOS test image")
+    gpu = "VGA" if args.software else "virtio-vga-gl"
+    display = "gtk,gl=off" if args.software else "gtk,gl=on"
+    image = str(disk.resolve()).replace(",", ",,")
+    firmware = str(Path(args.ovmf).resolve()).replace(",", ",,")
+    print("Open Minecraft Launcher in Applications. Closing the VM discards all "
+          "session changes, including downloaded files and saved worlds.", flush=True)
+    subprocess.run([
+        args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "6144",
+        "-display", display, "-vga", "none", "-device", f"{gpu},xres=1440,yres=900",
+        "-drive", f"if=pflash,readonly=on,format=raw,file={firmware}",
+        "-drive", f"if=none,id=os,format=raw,file={image},snapshot=on",
+        "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
+        "-audiodev", f"{args.audio_backend},id=pcm,in.voices=0,out.frequency=48000",
+        "-device", "AC97,audiodev=pcm", "-nic", "user,model=virtio-net-pci",
+        "-serial", "none", "-monitor", "none", "-parallel", "none", "-no-reboot",
+    ], check=True)
 
 
 def verify_hotplug(guest):
@@ -94,21 +142,45 @@ def verify_launcher(guest):
 
 
 def main():
-    cli = parser()
+    cli = parser(output_required=False)
     cli.description = __doc__
     cli.add_argument("--launcher-deb", type=Path,
                      help="local official Minecraft.deb, enables online bootstrap observation")
     cli.add_argument("--usb-hotplug", action="store_true",
                      help="attach and detach a USB mouse during the libudev test")
+    cli.add_argument("--openal", action="store_true",
+                     help="verify OpenAL Soft in a separate offline audio test")
+    cli.add_argument("--interactive", action="store_true",
+                     help="open a private GTK desktop snapshot for a manual play test")
+    cli.add_argument("--software", action="store_true",
+                     help="use standard VGA for the interactive desktop")
+    cli.add_argument("--audio-backend", choices=("pipewire", "pa", "alsa", "sdl"),
+                     default="pipewire", help="host playback backend for the interactive desktop")
     args = cli.parse_args()
+    if args.interactive:
+        if not (args.image or args.launcher_deb):
+            cli.error("--interactive requires an installed --image or --launcher-deb")
+        if args.openal or args.usb_hotplug or args.host_gpu:
+            cli.error("Use --interactive separately from the automated checks")
+    elif args.software:
+        cli.error("--software applies to the interactive desktop")
+    if args.image and args.launcher_deb:
+        cli.error("Use a fresh image for launcher installation")
+    if args.interactive and args.image:
+        return interactive(args, args.image)
+    if not args.output:
+        cli.error("--output is required for installation and automated checks")
     args.output = args.output.resolve()
-    args.output.mkdir(parents=True, exist_ok=True)
-    check(not (args.image and args.launcher_deb), "Use a fresh image for launcher installation")
+    args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     if args.image:
         disk = args.image
     else:
+        if args.launcher_deb:
+            args.image_size = 12288
+
         def install_files(root, opt):
-            prepare(opt)
+            if not args.interactive:
+                prepare(opt, args.openal)
             if args.launcher_deb:
                 shutil.copyfile(args.launcher_deb, root / "launcher.deb")
 
@@ -116,11 +188,16 @@ def main():
         with boot(args, disk, install=True) as guest:
             for packages in PACKAGES:
                 guest.command("lxe apt install -y " + packages, 1500)
+            if args.openal:
+                guest.command("lxe apt install -y libopenal1", 1500)
             if args.launcher_deb:
                 out = guest.command("lxe pkg install /launcher.deb")
                 check(b"lxe pkg: installed" in out, "Launcher package installation failed")
-            guest.enter("sync")
-            time.sleep(3)
+            guest.command("sync")
+    if args.interactive:
+        return interactive(args, disk)
+    if args.openal:
+        verify_openal(args, disk)
     with boot(args, disk, online=bool(args.launcher_deb)) as guest:
         if args.usb_hotplug:
             verify_hotplug(guest)

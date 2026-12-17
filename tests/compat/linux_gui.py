@@ -188,7 +188,7 @@ def verify_bulk(guest):
     print("PASS two X11 connections, 3 x 2,457,600 bytes, red -> blue -> red")
 
 
-def parser():
+def parser(*, output_required=True):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--host-gpu", help="opt in to shared EGL on a specific render node for verification")
     cli.add_argument("--qemu", default="qemu-system-x86_64")
@@ -196,7 +196,7 @@ def parser():
     cli.add_argument("--build", type=Path, default=Path("build"))
     cli.add_argument("--kernel", type=Path)
     cli.add_argument("--image", type=Path, help="already installed test disk, read-only snapshot")
-    cli.add_argument("--output", required=True, type=Path)
+    cli.add_argument("--output", required=output_required, type=Path)
     return cli
 
 
