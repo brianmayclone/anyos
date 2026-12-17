@@ -33,7 +33,9 @@ pub(super) fn install(
                                                            // attach a plugin with static TLS later.
     let mut pages = allocate(pd, SLOT_ARRAY, 1)?;
     copy_to_user_pd(pd, WXE_TEB_BASE + 0x58, &SLOT_ARRAY.to_le_bytes());
-    let mut slots = 0;
+    // MSVC may address the executable's TLS through vector[0] directly.
+    // Reserve its index independently of the DLL-first callback order.
+    let mut slots = u32::from(info.tls_rva != 0 || info.tls_size != 0);
     let mut next = TEMPLATE;
     for (bytes, image, dll) in imports
         .init_order
@@ -46,10 +48,16 @@ pub(super) fn install(
     {
         let mut module = ThreadModule::new(image.image_base);
         if image.tls_rva != 0 || image.tls_size != 0 {
-            let count = install_slot(pd, bytes, image, slots, next, &mut startup, &mut module)?;
+            let slot = if dll {
+                let index = slots;
+                slots += 1;
+                index
+            } else {
+                0
+            };
+            let count = install_slot(pd, bytes, image, slot, next, &mut startup, &mut module)?;
             pages += count;
             next += count as u64 * PAGE_SIZE;
-            slots += 1;
         }
         if dll && image.entry_rva != 0 {
             if !section_contains(bytes, image, image.entry_rva, 1, IMAGE_SCN_MEM_EXECUTE) {

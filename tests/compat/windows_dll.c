@@ -67,7 +67,13 @@ const struct {
 static U32 *data(void) {
     U32 **slots;
     __asm__("movq %%gs:0x58, %0" : "=r"(slots));
+#ifdef LIBRARY
     return slots[slot];
+#else
+    // Optimized Win64 executables may address the first slot directly,
+    // including before main and from a newly created worker thread.
+    return slots[0];
+#endif
 }
 
 #ifdef LIBRARY
@@ -212,6 +218,8 @@ void mainCRTStartup(void) {
 
 static void attach(Handle module, U32 reason, void *reserved) {
 #ifndef LIBRARY
+    if (slot != 0)
+        ExitProcess(60);
     if (reason == 3 && data()[1] == 66)
         detached = 1;
 #endif
