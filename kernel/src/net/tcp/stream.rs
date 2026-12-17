@@ -11,6 +11,8 @@ use crate::arch::hal::timer_current_ticks;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Options {
     pub no_delay: bool,
+    pub keepalive: bool,
+    pub user_timeout_ms: u32,
 }
 
 #[derive(Default)]
@@ -22,6 +24,11 @@ pub(crate) struct Stream {
     pub closing: bool,
     active: bool,
     short_end: Option<u32>,
+    last_input: u32,
+    last_progress: u32,
+    last_probe: u32,
+    probes: u32,
+    timeout_pending: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,6 +68,9 @@ pub(crate) fn configure(id: u32, key: u64, options: Options) -> bool {
     };
     if key == 0 || (t.stream.key != 0 && t.stream.key != key) {
         return false;
+    }
+    if t.stream.key == 0 || !t.stream.options.keepalive && options.keepalive {
+        peer_activity(t, timer_current_ticks());
     }
     t.owner_tid = 0;
     t.stream.key = key;
@@ -102,6 +112,8 @@ pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<u
                 t.send_buf.try_reserve(n).map_err(|_| SendError::NoMemory)?;
                 if t.send_buf.is_empty() {
                     t.last_send_tick = timer_current_ticks();
+                    t.stream.last_progress = t.last_send_tick;
+                    t.stream.probes = 0;
                 }
                 t.send_buf.extend(&data[..n]);
             }
@@ -148,6 +160,8 @@ pub(super) fn acknowledge(t: &mut Tcb, ack: u32, now: u32) {
     if delta == 0 || delta > in_flight(t) {
         return;
     }
+    t.stream.last_progress = now;
+    peer_activity(t, now);
     t.snd_una = ack;
     t.send_buf.drain(..delta.min(t.send_buf.len()));
     if t.stream
@@ -267,5 +281,147 @@ pub(crate) fn pump(id: u32, key: u64) {
             drop(connections);
             !send_segment(src, lp, dst, rp, seq, ack, flags, win, &bytes[..n])
         };
+    }
+}
+
+/// Elapsed time in the monotonic timer domain. Avoid rounding a positive
+/// millisecond deadline down to zero on a slow platform.
+fn elapsed_ms(now: u32, since: u32, hz: u64) -> u64 {
+    now.wrapping_sub(since) as u64 * 1000 / hz.max(1)
+}
+
+/// Last valid peer activity for idle probes. This is intentionally separate
+/// from the send deadline: repeated zero-window ACKs are not data progress.
+pub(super) fn peer_activity(t: &mut Tcb, now: u32) {
+    t.stream.last_input = now;
+    t.stream.probes = 0;
+}
+
+const KEEP_IDLE_MS: u64 = 7_200_000;
+const KEEP_INTERVAL_MS: u64 = 75_000;
+const KEEP_COUNT: u32 = 9;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Maintenance {
+    None,
+    Probe,
+    Expire,
+}
+
+pub(super) fn maintenance(t: &Tcb, now: u32, hz: u64) -> Maintenance {
+    if t.stream.key == 0 || !connected(t) || t.stream.active {
+        return Maintenance::None;
+    }
+    let deadline = t.stream.options.user_timeout_ms as u64;
+    if !t.send_buf.is_empty() {
+        let age = elapsed_ms(now, t.stream.last_progress, hz);
+        if deadline != 0 && age >= deadline {
+            return Maintenance::Expire;
+        }
+        // Once normal retransmission attempts are exhausted, a buffered
+        // socket must report failure rather than retain an undrainable queue.
+        if deadline == 0
+            && t.retransmit_count >= MAX_RETRANSMITS
+            && now.wrapping_sub(t.last_send_tick) >= RETRANSMIT_TICKS << MAX_RETRANSMITS.min(5)
+        {
+            return Maintenance::Expire;
+        }
+        return Maintenance::None;
+    }
+    if !t.stream.options.keepalive || t.stream.closing || t.state != TcpState::Established {
+        return Maintenance::None;
+    }
+    let idle = elapsed_ms(now, t.stream.last_input, hz);
+    if t.stream.probes == 0 {
+        return if idle >= KEEP_IDLE_MS {
+            Maintenance::Probe
+        } else {
+            Maintenance::None
+        };
+    }
+    if elapsed_ms(now, t.stream.last_probe, hz) < KEEP_INTERVAL_MS {
+        return Maintenance::None;
+    }
+    // USER_TIMEOUT overrides the normal keepalive retry limit, but does
+    // not start keepalive early on an otherwise healthy idle connection.
+    if (deadline != 0 && idle >= deadline) || (deadline == 0 && t.stream.probes >= KEEP_COUNT) {
+        Maintenance::Expire
+    } else {
+        Maintenance::Probe
+    }
+}
+
+pub(crate) fn timed_out(id: u32, key: u64, take_error: bool) -> bool {
+    let mut connections = TCP_CONNECTIONS.lock();
+    let Some(t) = connections
+        .as_mut()
+        .and_then(|v| v.get_mut(id as usize))
+        .and_then(Option::as_mut)
+        .filter(|t| t.stream.key == key)
+    else {
+        return false;
+    };
+    if take_error {
+        core::mem::take(&mut t.stream.timeout_pending)
+    } else {
+        t.stream.timeout_pending
+    }
+}
+
+/// Timer work, revalidated while holding the connection lock. A received
+/// packet or a descriptor teardown may have raced the timer snapshot.
+pub(super) fn tick(id: u32, key: u64) {
+    let mut connections = TCP_CONNECTIONS.lock();
+    let Some(table) = connections.as_mut() else {
+        return;
+    };
+    let Some(t) = table
+        .get_mut(id as usize)
+        .and_then(Option::as_mut)
+        .filter(|t| t.stream.key == key)
+    else {
+        return;
+    };
+    let now = timer_current_ticks();
+    let action = maintenance(t, now, crate::arch::hal::timer_frequency_hz());
+    let (seq, flags, wake) = match action {
+        Maintenance::None => {
+            drop(connections);
+            pump(id, key);
+            return;
+        }
+        Maintenance::Probe => {
+            t.stream.probes = t.stream.probes.saturating_add(1);
+            t.stream.last_probe = now;
+            (t.snd_una.wrapping_sub(1), ACK, 0)
+        }
+        Maintenance::Expire => {
+            t.stream.timeout_pending = true;
+            t.reset_received = true;
+            t.state = TcpState::Closed;
+            t.pending_ack = false;
+            t.release_buffers();
+            (t.snd_nxt, RST | ACK, core::mem::take(&mut t.waiting_tid))
+        }
+    };
+    let (lp, rp, ack, win) = (
+        t.local_port,
+        t.remote_port,
+        t.rcv_nxt,
+        t.advertised_window(),
+    );
+    let (src, dst) = (t.local_ip, t.remote_ip);
+    let v6 = t.is_ipv6.then_some((t.local_ip6, t.remote_ip6));
+    if action == Maintenance::Expire {
+        super::util::remove_slot_hash(table, id as usize);
+    }
+    drop(connections);
+    if wake != 0 {
+        crate::task::scheduler::try_wake_thread(wake);
+    }
+    if let Some((src, dst)) = v6 {
+        send_segment_v6(src, lp, dst, rp, seq, ack, flags, win, &[]);
+    } else {
+        send_segment(src, lp, dst, rp, seq, ack, flags, win, &[]);
     }
 }

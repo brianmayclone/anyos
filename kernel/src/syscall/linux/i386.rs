@@ -204,10 +204,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         364 if d == 0 => LINUX_SYS_ACCEPT,
         365 if b == 0 && c == 11 => LINUX_SYS_GETSOCKOPT, // IP_RECVERR (int)
         366 if b == 0 && c == 11 => LINUX_SYS_SETSOCKOPT,
-        365 if b == 6 && c == 1 => LINUX_SYS_GETSOCKOPT, // TCP_NODELAY
-        366 if b == 6 && c == 1 => LINUX_SYS_SETSOCKOPT,
-        365 if b == 1 && matches!(c, 4 | 7 | 8 | 16) => LINUX_SYS_GETSOCKOPT,
-        366 if b == 1 && c == 16 => LINUX_SYS_SETSOCKOPT,
+        365 if b == 6 && matches!(c, 1 | 18) => LINUX_SYS_GETSOCKOPT, // NODELAY, USER_TIMEOUT
+        366 if b == 6 && matches!(c, 1 | 18) => LINUX_SYS_SETSOCKOPT,
+        365 if b == 1 && matches!(c, 4 | 7 | 8 | 9 | 16) => LINUX_SYS_GETSOCKOPT,
+        366 if b == 1 && matches!(c, 9 | 16) => LINUX_SYS_SETSOCKOPT,
         365 | 366 => return linux_err(92), // ENOPROTOOPT
         367 => LINUX_SYS_GETSOCKNAME,
         368 => LINUX_SYS_GETPEERNAME,

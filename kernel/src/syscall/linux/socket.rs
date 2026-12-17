@@ -30,6 +30,8 @@ const SOCK_CLOEXEC: u64 = 0x80000;
 
 const IPPROTO_TCP: u64 = 6;
 const TCP_NODELAY: u64 = 1;
+const TCP_USER_TIMEOUT: u64 = 18;
+const SO_KEEPALIVE: u64 = 9;
 const ENOPROTOOPT: i32 = 92;
 static NEXT_STREAM_KEY: AtomicU64 = AtomicU64::new(1);
 const IPPROTO_UDP: u64 = 17;
@@ -147,7 +149,7 @@ impl LinuxSocketEntry {
         refs: 0,
         passcred: false,
         stream_key: 0,
-        tcp_options: stream::Options { no_delay: false },
+        tcp_options: stream::Options { no_delay: false, keepalive: false, user_timeout_ms: 0 },
         errors: ipv4_errors::Queue::EMPTY,
         kind: LinuxSocketKind::Empty,
         protocol: 0,
@@ -1100,8 +1102,10 @@ fn option_socket(fd: u32) -> Result<u32, i32> {
     fd_socket_id(fd).map_err(|e| if e == ENOTCONN { 88 } else { e }) // ENOTSOCK
 }
 
-fn set_tcp_option(id: u32, opt: u64, ptr: u64, len: u64) -> Result<u64, i32> {
-    if opt != TCP_NODELAY { return Err(ENOPROTOOPT); }
+fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u64, i32> {
+    if !matches!((level, opt), (IPPROTO_TCP, TCP_NODELAY | TCP_USER_TIMEOUT) | (SOL_SOCKET, SO_KEEPALIVE)) {
+        return Err(ENOPROTOOPT);
+    }
     if (len as i32) < 4 { return Err(EINVAL); }
     let bytes = handlers::helpers::copy_user_bytes(ptr, 4, 4).ok_or(EFAULT)?;
     let value = i32::from_ne_bytes(bytes.try_into().unwrap());
@@ -1112,7 +1116,12 @@ fn set_tcp_option(id: u32, opt: u64, ptr: u64, len: u64) -> Result<u64, i32> {
         return Err(ENOPROTOOPT);
     }
     let mut options = socket.tcp_options;
-    options.no_delay = value != 0;
+    match (level, opt) {
+        (IPPROTO_TCP, TCP_NODELAY) => options.no_delay = value != 0,
+        (IPPROTO_TCP, TCP_USER_TIMEOUT) if value >= 0 => options.user_timeout_ms = value as u32,
+        (SOL_SOCKET, SO_KEEPALIVE) => options.keepalive = value != 0,
+        _ => return Err(EINVAL),
+    }
     let key = socket.stream_key;
     let active = match socket.state {
         LinuxSocketState::TcpConnected { tcp_id, .. } | LinuxSocketState::TcpConnecting { tcp_id, .. }
@@ -1124,7 +1133,7 @@ fn set_tcp_option(id: u32, opt: u64, ptr: u64, len: u64) -> Result<u64, i32> {
     };
     socket.tcp_options = options;
     drop(table);
-    if options.no_delay {
+    if opt == TCP_NODELAY && options.no_delay {
         if let Some(tcp_id) = active { stream::pump(tcp_id, key); }
     }
     Ok(0)
@@ -1141,8 +1150,8 @@ pub(super) fn linux_setsockopt(
         Ok(id) => id,
         Err(e) => return linux_err(e),
     };
-    if level == IPPROTO_TCP {
-        return set_tcp_option(id, optname, optval, optlen).unwrap_or_else(linux_err);
+    if level == IPPROTO_TCP || (level == SOL_SOCKET && optname == SO_KEEPALIVE) {
+        return set_tcp_option(id, level, optname, optval, optlen).unwrap_or_else(linux_err);
     }
     if level == 0 && optname == ipv4_errors::IP_RECVERR {
         return ipv4_errors::configure(id, optval, optlen).unwrap_or_else(linux_err);
@@ -1188,11 +1197,16 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let Some(socket) = socket_entry(socket_id) else {
         return linux_err(EBADF);
     };
-    let value = if level == IPPROTO_TCP {
-        if optname != TCP_NODELAY || !matches!(socket.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) {
+    let value = if level == IPPROTO_TCP || (level == SOL_SOCKET && optname == SO_KEEPALIVE) {
+        if !matches!(socket.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) {
             return linux_err(ENOPROTOOPT);
         }
-        socket.tcp_options.no_delay as u32
+        match (level, optname) {
+            (IPPROTO_TCP, TCP_NODELAY) => socket.tcp_options.no_delay as u32,
+            (IPPROTO_TCP, TCP_USER_TIMEOUT) => socket.tcp_options.user_timeout_ms,
+            (SOL_SOCKET, SO_KEEPALIVE) => socket.tcp_options.keepalive as u32,
+            _ => return linux_err(ENOPROTOOPT),
+        }
     } else if level == 0 && optname == ipv4_errors::IP_RECVERR {
         if socket.kind != LinuxSocketKind::InetDatagram {
             return linux_err(92); // ENOPROTOOPT
@@ -1226,7 +1240,11 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             _ => return linux_err(92), // ENOPROTOOPT
         }
     } else if level == SOL_SOCKET && optname == SO_ERROR {
-        let mut so_error = 0i32;
+        let mut so_error = match socket.state {
+            LinuxSocketState::TcpConnected { tcp_id, .. } | LinuxSocketState::TcpConnectedV6 { tcp_id, .. }
+                if stream::timed_out(tcp_id, socket.stream_key, true) => ETIMEDOUT,
+            _ => 0,
+        };
         match refresh_tcp_connect(socket_id) {
             Ok(_) => {}
             Err(errno) => {
@@ -1290,6 +1308,9 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
             if nonblock {
                 match crate::net::tcp::recv_available(tcp_id) {
+                    u32::MAX if stream::timed_out(tcp_id, entry.stream_key, true) => {
+                        return linux_err(ETIMEDOUT);
+                    }
                     u32::MAX => return linux_err(EAGAIN),
                     n if n == u32::MAX - 1 => return 0,
                     0 => return linux_err(EAGAIN),
@@ -1303,6 +1324,7 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
                 3 * crate::arch::hal::timer_frequency_hz() as u32
             };
             match crate::net::tcp::recv(tcp_id, &mut buf[..recv_len], timeout) {
+                u32::MAX if stream::timed_out(tcp_id, entry.stream_key, true) => linux_err(ETIMEDOUT),
                 u32::MAX => linux_err(EAGAIN),
                 n => {
                     if n != 0
@@ -1372,6 +1394,9 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
                     Ok(n) => n,
                     Err(_) if total > 0 => break,
                     Err(stream::SendError::WouldBlock) => return linux_err(EAGAIN),
+                    Err(stream::SendError::Closed) if stream::timed_out(tcp_id, entry.stream_key, true) => {
+                        return linux_err(ETIMEDOUT);
+                    }
                     Err(stream::SendError::Closed) => return linux_err(32), // EPIPE
                     Err(stream::SendError::NoMemory) => return linux_err(ENOMEM),
                 };
@@ -1470,6 +1495,7 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
             }
             if events & POLLIN != 0 {
                 match crate::net::tcp::recv_available(tcp_id) {
+                    u32::MAX => revents |= POLLERR | POLLHUP,
                     n if n == u32::MAX - 1 => revents |= POLLIN | POLLHUP,
                     n if n > 0 && n != u32::MAX => revents |= POLLIN,
                     _ => {}

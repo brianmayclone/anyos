@@ -49,7 +49,7 @@ def main():
             with desktop(args, memory_mib=1024, snapshot=False) as (guest, _):
                 for bits in (64, 32):
                     result = guest.command(f"lxe run /opt/tcp{bits}", timeout=24)
-                    for marker in (b"TCP_IPV4_OK", b"TCP_IPV6_OK"):
+                    for marker in (b"TCP_IPV4_OK", b"TCP_IPV6_OK", b"TCP_USER_TIMEOUT_OK"):
                         check(marker in result, f"missing {marker!r} in {guest.log}")
                     print(f"PASS {bits}-bit TCP socket options and stream delivery", flush=True)
                 errors = guest_diagnostics(guest.log.read_bytes())

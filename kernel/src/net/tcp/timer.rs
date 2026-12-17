@@ -19,6 +19,7 @@ pub fn check_retransmissions() {
 
     // Pump at most one bounded burst per connection. ACKs normally drive
     // this path. The timer also handles a reopened or stalled zero window.
+    let hz = crate::arch::hal::timer_frequency_hz();
     let mut streams = [(0u32, 0u64); MAX_CONNECTIONS];
     let mut count = 0;
 
@@ -40,7 +41,9 @@ pub fn check_retransmissions() {
         };
         for i in 0..table.len() {
             if let Some(tcb) = table[i].as_mut() {
-                if super::stream::ready(tcb, now) {
+                if super::stream::ready(tcb, now)
+                    || super::stream::maintenance(tcb, now, hz) != super::stream::Maintenance::None
+                {
                     streams[count] = (i as u32, tcb.stream.key);
                     count += 1;
                 }
@@ -95,7 +98,7 @@ pub fn check_retransmissions() {
     }
 
     for &(id, key) in &streams[..count] {
-        super::stream::pump(id, key);
+        super::stream::tick(id, key);
     }
 
     // ── Pass 2: retransmissions and cleanup ──
@@ -116,8 +119,10 @@ pub fn check_retransmissions() {
             should_cleanup = tcb.state == TcpState::TimeWait
                 && now.wrapping_sub(tcb.time_wait_start) >= TIME_WAIT_TICKS;
 
-            // Closed cleanup
+            // A stream still belongs to a descriptor. Retain its status
+            // until close so SO_ERROR cannot see a recycled connection.
             if tcb.state == TcpState::Closed {
+                if tcb.stream.key != 0 { continue; }
                 remove_slot_hash(table, i);
                 table[i] = None;
                 continue;
@@ -137,7 +142,7 @@ pub fn check_retransmissions() {
             should_retransmit = !tcb.send_buf.is_empty()
                 && super::stream::in_flight(tcb) > 0
                 && now.wrapping_sub(tcb.last_send_tick) >= rto
-                && tcb.retransmit_count < MAX_RETRANSMITS
+                && (tcb.retransmit_count < MAX_RETRANSMITS || tcb.stream.options.user_timeout_ms != 0)
                 && matches!(tcb.state, TcpState::Established | TcpState::CloseWait);
 
             // SYN / SYN-ACK retransmit

@@ -1,10 +1,10 @@
 /* Direct Linux socket calls, with no libc in the guest. The process status
  * reports the line of the failed assertion. */
 #ifdef __i386__
-enum { EXIT=1, WRITE=4, READ=3, DUP=41, CLOSE=6, SOCKET=359, BIND=361, CONNECT=362,
+enum { POLL=168, EXIT=1, WRITE=4, READ=3, DUP=41, CLOSE=6, SOCKET=359, BIND=361, CONNECT=362,
        LISTEN=363, ACCEPT=364, GET=365, SET=366, NAME=367, SHUTDOWN=373 };
 #else
-enum { EXIT=60, WRITE=1, READ=0, DUP=32, CLOSE=3, SOCKET=41, BIND=49, CONNECT=42,
+enum { POLL=7, EXIT=60, WRITE=1, READ=0, DUP=32, CLOSE=3, SOCKET=41, BIND=49, CONNECT=42,
        LISTEN=50, ACCEPT=43, GET=55, SET=54, NAME=51, SHUTDOWN=48 };
 #endif
 
@@ -30,16 +30,29 @@ static int query(long fd, int expected) {
     return OPTION(GET,fd,&value,&size)==0 && value==expected && size==4;
 }
 
+static int set(long fd,int level,int opt,int value) {
+    return call(SET,fd,level,opt,(long)&value,4);
+}
+static int get(long fd,int level,int opt) {
+    int value=-1, size=4;
+    return call(GET,fd,level,opt,(long)&value,(long)&size)==0 && size==4 ? value : -1;
+}
 static unsigned char sent[4097], received[4097];
 static int probe(int family) {
     int value=1, size=4;
     long udp=RUN(SOCKET,family,2,0,0);
     CHECK(udp >= 0);
     CHECK(OPTION(SET,udp,&value,4)==-92);
+    CHECK(set(udp,6,18,1)==-92);
     CHECK(OPTION(GET,udp,&value,&size)==-92);
     CHECK(RUN(CLOSE,udp,0,0,0)==0);
     long client=RUN(SOCKET,family,1,6,0);
     CHECK(client>=0 && query(client,0));
+    CHECK(get(client,1,9)==0 && get(client,6,18)==0);
+    CHECK(set(client,6,18,-1)==-22);
+    CHECK(call(SET,client,1,9,1,4)==-14);
+    CHECK(call(SET,client,6,18,(long)&value,2)==-22);
+    CHECK(set(client,6,18,1500)==0 && set(client,1,9,7)==0);
     CHECK(OPTION(SET,-1,&value,4)==-9);
     CHECK(OPTION(SET,client,&value,2)==-22);
     CHECK(OPTION(SET,client,&value,-1)==-22);
@@ -52,6 +65,7 @@ static int probe(int family) {
     CHECK(OPTION(GET,client,0,&size)==0 && size==0);
     long alias=RUN(DUP,client,0,0,0);
     CHECK(alias >= 0);
+    CHECK(get(alias,6,18)==1500 && get(alias,1,9)==1);
     value=9;
     CHECK(OPTION(SET,alias,&value,4)==0 && query(client,1));
     value=0x11223344; size=1;
@@ -77,11 +91,17 @@ static int probe(int family) {
     CHECK(RUN(BIND,server,address,len,0)==0);
     value=1;
     CHECK(OPTION(SET,server,&value,4)==0);
+    CHECK(set(server,1,9,1)==0 && set(server,6,18,3750)==0);
     CHECK(RUN(LISTEN,server,3,0,0)==0);
     CHECK(RUN(NAME,server,address,&len,0)==0);
     CHECK(RUN(CONNECT,client,address,len,0)==0 && query(client,1));
     long peer=RUN(ACCEPT,server,0,0,0);
     CHECK(peer>=0 && query(peer,1));
+    CHECK(get(peer,1,9)==1 && get(peer,6,18)==3750);
+    CHECK(get(client,6,18)==1500 && get(client,1,9)==1);
+    CHECK(set(peer,1,9,0)==0 && set(peer,6,18,0)==0);
+    CHECK(get(peer,1,9)==0 && get(peer,6,18)==0);
+    CHECK(get(server,1,9)==1 && get(server,6,18)==3750);
     value=0;
     CHECK(OPTION(SET,server,&value,4)==0 && query(peer,1));
     CHECK(OPTION(SET,client,&value,4)==0 && query(client,0));
@@ -107,12 +127,49 @@ static int probe(int family) {
     CHECK(RUN(CLOSE,server,0,0,0)==0);
     return 0;
 }
+/* Let a real loopback peer advertise a zero receive window. The kernel
+ * retains the unsent tail until the user timeout expires. */
+static unsigned char block[65536];
+static int stalled_peer(void) {
+    long server=RUN(SOCKET,2,1,0,0);
+    long client=RUN(SOCKET,2,1,0,0);
+    unsigned char address[16]={2,0,0,0,127,0,0,1};
+    int len=sizeof(address);
+    CHECK(server>=0 && client>=0);
+    CHECK(RUN(BIND,server,address,len,0)==0);
+    CHECK(RUN(LISTEN,server,1,0,0)==0);
+    CHECK(RUN(NAME,server,address,&len,0)==0);
+    CHECK(RUN(CONNECT,client,address,len,0)==0);
+    long peer=RUN(ACCEPT,server,0,0,0);
+    CHECK(peer>=0);
+    CHECK(set(client,6,18,200)==0);
+    int window=get(peer,1,8);
+    CHECK(window>0 && window<=16*1024*1024);
+    for (int i=0;i<=window;i+=sizeof(block)) {
+        CHECK(RUN(WRITE,client,block,sizeof(block),0)==sizeof(block));
+    }
+    struct { int fd; short events, revents; } watch={client,1,0};
+    CHECK(get(client,1,4)==0);
+    CHECK(RUN(POLL,&watch,1,50,0)==0);
+    CHECK(RUN(POLL,&watch,1,1800,0)==1 && (watch.revents & 8));
+    CHECK(get(client,1,4)==110);
+    CHECK(get(client,1,4)==0);
+    CHECK(RUN(WRITE,client,"x",1,0)==-32);
+    CHECK(RUN(CLOSE,client,0,0,0)==0);
+    CHECK(RUN(CLOSE,peer,0,0,0)==0);
+    CHECK(RUN(CLOSE,server,0,0,0)==0);
+    return 0;
+}
 void _start(void) {
     int status=probe(2);
     if (!status) {
         SAY("TCP_IPV4_OK\n");
         status=probe(10);
         if (!status) SAY("TCP_IPV6_OK\n");
+    }
+    if (!status) {
+        status=stalled_peer();
+        if (!status) SAY("TCP_USER_TIMEOUT_OK\n");
     }
     RUN(EXIT,status,0,0,0);
     __builtin_unreachable();

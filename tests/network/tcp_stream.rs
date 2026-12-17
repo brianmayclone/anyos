@@ -19,10 +19,23 @@ use tcb::*;
 static CLOCK: AtomicU32 = AtomicU32::new(0);
 mod arch {
     pub mod hal {
+        pub fn timer_frequency_hz() -> u64 {
+            1000
+        }
         pub fn timer_current_ticks() -> u32 {
             crate::CLOCK.load(crate::Ordering::Relaxed)
         }
     }
+}
+mod task {
+    pub mod scheduler {
+        pub fn try_wake_thread(_: u32) -> bool {
+            true
+        }
+    }
+}
+mod util {
+    pub fn remove_slot_hash(_: &[Option<crate::Tcb>], _: usize) {}
 }
 mod net {
     pub use crate::{checksum, types};
@@ -131,7 +144,14 @@ fn nagle_coalesces_until_ack_and_nodelay_flushes_now() {
     assert_eq!(sent()[1], b"bc");
     put(b"d");
     assert_eq!(sent().len(), 2);
-    assert!(stream::configure(0, 42, stream::Options { no_delay: true }));
+    assert!(stream::configure(
+        0,
+        42,
+        stream::Options {
+            no_delay: true,
+            ..Default::default()
+        }
+    ));
     stream::pump(0, 42);
     put(b"e");
     assert_eq!(sent()[2..], [b"d", b"e"]);
@@ -165,7 +185,14 @@ fn full_mss_passes_and_partial_ack_keeps_untransmitted_tail() {
 #[test]
 fn zero_window_probe_and_reopening_respect_flow_control() {
     let _g = setup(0);
-    assert!(stream::configure(0, 42, stream::Options { no_delay: true }));
+    assert!(stream::configure(
+        0,
+        42,
+        stream::Options {
+            no_delay: true,
+            ..Default::default()
+        }
+    ));
     put(b"abcd");
     assert!(sent().is_empty());
     CLOCK.store(RETRANSMIT_TICKS, Ordering::Relaxed);
@@ -240,4 +267,128 @@ fn ipv6_payload_mtu_and_wrapped_deque_are_preserved() {
         .iter()
         .all(|(ipv6, _, _, data)| *ipv6 && data.len() <= 1440));
     assert_eq!(sent().concat(), [&[0x55], bytes.as_slice()].concat());
+}
+
+fn tick(time: u32) {
+    CLOCK.store(time, Ordering::Relaxed);
+    stream::tick(0, 42);
+}
+
+#[test]
+fn keepalive_interval_activity_and_expiry() {
+    let _g = setup(4096);
+    let options = stream::Options {
+        keepalive: true,
+        ..Default::default()
+    };
+    assert!(stream::configure(0, 42, options));
+    tick(7_199_999);
+    assert!(sent().is_empty());
+    tick(7_200_000);
+    assert_eq!(WIRE.lock().unwrap()[0], (false, u32::MAX, ACK, vec![]));
+    tick(7_274_999);
+    assert_eq!(sent().len(), 1);
+    tick(7_275_000);
+    assert_eq!(sent().len(), 2);
+    mutate(|t| stream::peer_activity(t, 7_275_000));
+    tick(7_350_000);
+    assert_eq!(sent().len(), 2);
+    for n in 0..9 {
+        tick(14_475_000 + 75_000 * n);
+    }
+    assert_eq!(sent().len(), 11);
+    assert!(!stream::timed_out(0, 42, false));
+    tick(14_475_000 + 75_000 * 9);
+    assert!(stream::timed_out(0, 42, false));
+    assert_eq!(WIRE.lock().unwrap().last().unwrap().2, RST | ACK);
+}
+
+#[test]
+fn timeout_counts_outstanding_progress_not_idle_time_or_duplicate_acks() {
+    let _g = setup(0);
+    let options = stream::Options {
+        user_timeout_ms: 100,
+        ..Default::default()
+    };
+    assert!(stream::configure(0, 42, options));
+    tick(5000);
+    assert!(!stream::timed_out(0, 42, false));
+    put(b"held");
+    tick(5099);
+    mutate(|t| stream::peer_activity(t, 5099));
+    assert!(!stream::timed_out(0, 42, false));
+    tick(5100);
+    assert!(stream::timed_out(0, 42, false));
+    assert!(stream::timed_out(0, 42, true));
+    assert!(!stream::timed_out(0, 42, true));
+    mutate(|t| {
+        assert_eq!(t.state, TcpState::Closed);
+        assert!(t.send_buf.is_empty())
+    });
+}
+
+#[test]
+fn partial_ack_restarts_deadline_across_tick_rollover() {
+    let _g = setup(100);
+    tick(u32::MAX - 100);
+    assert!(stream::configure(
+        0,
+        42,
+        stream::Options {
+            user_timeout_ms: 200,
+            ..Default::default()
+        }
+    ));
+    put(b"abcd");
+    tick(10);
+    ack(2);
+    tick(209);
+    assert!(!stream::timed_out(0, 42, false));
+    tick(210);
+    assert!(stream::timed_out(0, 42, false));
+}
+
+#[test]
+fn keepalive_disabled_and_user_timeout_never_probe_healthy_idle_socket() {
+    let _g = setup(100);
+    assert!(stream::configure(
+        0,
+        42,
+        stream::Options {
+            keepalive: true,
+            user_timeout_ms: 50,
+            ..Default::default()
+        }
+    ));
+    tick(5_000_000);
+    assert!(sent().is_empty());
+    assert!(stream::configure(0, 42, Default::default()));
+    tick(30_000_000);
+    assert!(sent().is_empty());
+    assert!(!stream::timed_out(0, 42, false));
+}
+
+#[test]
+fn burst_coalescing_and_nodelay_preserve_the_same_stream() {
+    for no_delay in [false, true] {
+        let _guard = setup(4096);
+        assert!(stream::configure(
+            0,
+            42,
+            stream::Options {
+                no_delay,
+                ..Default::default()
+            }
+        ));
+        let bytes: Vec<u8> = (0..512).map(|i| i as u8).collect();
+        for byte in &bytes {
+            put(core::slice::from_ref(byte));
+        }
+        assert_eq!(sent().len(), if no_delay { 512 } else { 1 });
+        ack(1);
+        assert_eq!(sent().len(), if no_delay { 512 } else { 2 });
+        assert_eq!(sent().concat(), bytes);
+        ack(512);
+        mutate(|t| assert!(t.send_buf.is_empty()));
+    }
 }

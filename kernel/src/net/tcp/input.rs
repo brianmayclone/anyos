@@ -44,7 +44,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                         if tcb.local_port == seg.dst_port
                             && tcb.remote_port == seg.src_port
                             && tcb.remote_ip == seg.src_ip
-                            && tcb.state != TcpState::Listen
+                            && !matches!(tcb.state, TcpState::Listen | TcpState::Closed)
                         {
                             Some(hi)
                         } else {
@@ -67,7 +67,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                     tcb.local_port == seg.dst_port
                         && tcb.remote_port == seg.src_port
                         && tcb.remote_ip == seg.src_ip
-                        && tcb.state != TcpState::Listen
+                        && !matches!(tcb.state, TcpState::Listen | TcpState::Closed)
                 } else {
                     false
                 }
@@ -436,6 +436,9 @@ fn handle_syn_sent(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
 fn handle_data_ack(tcb: &mut Tcb, seg: &TcpSegment) {
     // ── Process ACK ──
     if seg.flags & ACK != 0 {
+        if seg.seq == tcb.rcv_nxt && seg.ack == tcb.snd_una {
+            super::stream::peer_activity(tcb, crate::arch::hal::timer_current_ticks());
+        }
         if is_seq_gt(seg.ack, tcb.snd_una) && is_seq_lte(seg.ack, tcb.snd_nxt) {
             super::stream::acknowledge(tcb, seg.ack, crate::arch::hal::timer_current_ticks());
             tcb.snd_wnd = (seg.window as u32) << tcb.snd_wnd_shift;
@@ -464,6 +467,12 @@ fn handle_data_ack(tcb: &mut Tcb, seg: &TcpSegment) {
 
 /// Handle data/ACK/FIN in ESTABLISHED state with fast retransmit.
 fn handle_established(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
+    // The traditional TCP keepalive probe carries no bytes and uses
+    // RCV.NXT - 1. Reply with our current ACK without advancing the stream.
+    if seg.flags == ACK && seg.payload.is_empty() && seg.seq == tcb.rcv_nxt.wrapping_sub(1) {
+        super::stream::peer_activity(tcb, crate::arch::hal::timer_current_ticks());
+        return Some(ack_current(tcb));
+    }
     handle_data_ack(tcb, seg);
     // ── Accept data ──
     let data_ack = accept_data_deferred(tcb, seg);
@@ -614,7 +623,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
                     && tcb.local_port == seg.dst_port
                     && tcb.remote_port == seg.src_port
                     && tcb.remote_ip6 == src_ip6
-                    && tcb.state != TcpState::Listen
+                    && !matches!(tcb.state, TcpState::Listen | TcpState::Closed)
             } else {
                 false
             }
