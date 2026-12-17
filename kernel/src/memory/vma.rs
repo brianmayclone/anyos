@@ -22,6 +22,21 @@ pub(crate) fn edit_maps(pd: PhysAddr, edit: impl FnOnce(&mut linux_maps::Maps)) 
     }
 }
 
+/// Best-effort crash annotation. Never wait for a lock, allocate, follow
+/// user pointers, or log a full file path from a fault handler.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn fault_location(addr: u64, buf: &mut [u8]) -> Option<(&str, u64)> {
+    let pd = PhysAddr::new(crate::memory::virtual_mem::current_cr3() & !4095);
+    let registry = VMA_REGISTRY.try_lock()?;
+    let proc = registry.iter().find(|p| p.pd == pd)?;
+    let (name, offset) = proc.maps.file_at(addr)?;
+    let n = name.len().min(buf.len());
+    for (dst, src) in buf.iter_mut().zip(name.bytes()) {
+        *dst = if src.is_ascii_graphic() { src } else { b'?' };
+    }
+    Some((core::str::from_utf8(&buf[..n]).ok()?, offset))
+}
+
 /// End (exclusive) of the native 64-bit high mmap region.
 pub(crate) const MMAP64_LIMIT: u64 = 0x0000_4000_0000_0000;
 

@@ -841,6 +841,9 @@ fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
         }
         crate::serial_println!("  Signal: {} ({})", signal, signal_name(signal));
         crate::serial_println!("  RIP:    {:#018x}", frame.rip);
+        if let Some((file, offset)) = crate::memory::vma::fault_location(frame.rip, &mut [0; 96]) {
+            crate::serial_println!("  Image:  {} (file offset {:#x})", file, offset);
+        }
         crate::serial_println!("  RSP:    {:#018x}  RBP: {:#018x}", frame.rsp, frame.rbp);
         crate::serial_println!("  RAX:    {:#018x}  RBX: {:#018x}", frame.rax, frame.rbx);
         crate::serial_println!("  RCX:    {:#018x}  RDX: {:#018x}", frame.rcx, frame.rdx);

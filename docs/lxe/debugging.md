@@ -31,6 +31,16 @@ dynamic loader and runtime libraries.
 
 Kernel Linux-ABI diagnostics are printed on the serial console.
 
+### Locating a fault in an LXE executable
+
+On x86-64, a user crash report can include an `Image` line below `RIP`.
+It identifies the executable or shared library by basename and gives the
+file offset for that instruction. Use the same binary version and its ELF
+program headers to translate the file offset to a link-time virtual address
+before looking up source lines. The diagnostic uses the mapping metadata
+behind `/proc/self/maps`. It skips anonymous code and skips the lookup if
+the registry lock is busy.
+
 ### Unsupported Syscall
 
 ```text

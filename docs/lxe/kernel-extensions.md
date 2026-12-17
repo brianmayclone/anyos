@@ -39,7 +39,24 @@ per address space. A process that modified a mapping should use `msync`
 before a forced exit. Moving a mapping through the copying `mremap` path
 does not preserve shared backing.
 
+Open LXE `/dev/shm` objects survive unlink. An application can create
+an empty object, unlink its name, size it once with `ftruncate` and map
+the resulting zero-filled frames. A new file at the old path has a
+separate identity. Resizing an already populated unlinked object remains
+unsupported.
+
+The Linux mapping registry keeps ELF load segments, the stack, the heap,
+file offsets and mapping protections for `/proc/self/maps`. It follows
+fork, protection changes, remapping and partial unmaps. A caller can
+read maps only for a thread sharing its address space.
+
 ## Linux thread teardown and demand faults
+
+`waitid` accepts `P_PID` or `P_ALL` with `WEXITED`. A monitoring thread
+can inspect a sibling thread's child with `WNOWAIT` and leave the status
+for a later `waitpid` or `waitid`. With `WNOHANG`, a live child yields
+a zeroed result. The guest regression checks both cases and verifies
+that a consumed status cannot be claimed again.
 
 `exit_group` and `execve` choose a single owner for teardown under the
 scheduler lock. A sibling finishes pending kernel work, including any
@@ -166,14 +183,14 @@ glibc binaries. It includes:
   `time`, `sysinfo`, `uname`, `getrandom`, `getrlimit`, `setrlimit`,
   `prlimit64`, `fcntl`, `ioctl`, `poll`, `nanosleep`.
 - Pipes and fd duplication: `pipe`, `pipe2`, `dup`, `dup2`, `dup3`.
-- Network probes: `socket` returns `-EAFNOSUPPORT` for now so glibc/NSS probes
-  for services such as `nscd` fail cleanly and fall back to local files.
-  The common AF_UNIX stream probe is intentionally quiet.
+- Socket support includes Unix streams, local sequenced packets, TCP, UDP
+  and selected read-only netlink operations. `SO_SNDBUF` and `SO_RCVBUF`
+  report actual queue capacities for connected Unix pairs and the TCP
+  buffer limits for TCP sockets. A short output buffer limits the copy.
 
-Many of these are pragmatic shims, not full Linux implementations. For
-example, `mprotect` currently validates enough for loader flows, `futex` only
-implements the minimal single-thread startup behavior, and `ioctl` only covers
-terminal requests required by early userland.
+See the [Linux guest probes](../../tests/compat/linux_namespace.c) for
+tested socket, thread and process behavior. Individual syscall options
+can still be missing.
 
 ## Errno Mapping
 
@@ -366,7 +383,8 @@ Current known limitations:
 - No complete `/proc`, `/sys` or `/dev`.
 - No full signal model.
 - No full pthread/futex implementation.
-- No `clone`-based threading support for general Linux programs yet.
+- Supported `clone` flags cover common pthread operations. Some Linux
+  namespace and process-management combinations remain unsupported.
 - No maintainer script execution for Debian packages.
 - `ioctl`, `termios`, `mprotect`, `futex`, `prctl` and capability syscalls are
   partial shims.

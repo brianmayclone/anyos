@@ -17,6 +17,15 @@ pub(crate) struct Mapping {
 pub(crate) struct Maps(pub Vec<Mapping>);
 
 impl Maps {
+    /// Resolve a virtual address to a file offset without touching user memory.
+    pub fn file_at(&self, addr: u64) -> Option<(&str, u64)> {
+        let i = self.0.partition_point(|m| m.end <= addr);
+        let m = self.0.get(i)?;
+        let name = m.name.as_deref()?.strip_prefix('/')?.rsplit('/').next()?;
+        let offset = m.offset.checked_add(addr.checked_sub(m.start)?)?;
+        Some((name, offset))
+    }
+
     // Split only at the two affected edges. A suffix of a mapped file
     // starts at the corresponding offset in that file.
     fn split(&mut self, addr: u64) -> usize {
@@ -140,11 +149,15 @@ mod tests {
         let mut maps = Maps::default();
         maps.insert(4096, 4 * 4096, 5, false, 8192, Some(Arc::from("/a")));
         maps.protect(8192, 12288, 1);
+        assert_eq!(maps.file_at(4095), None);
+        assert_eq!(maps.file_at(8195), Some(("a", 12291)));
         assert_eq!(maps.0[1].offset, 12288);
         assert_eq!(maps.0[2].offset, 16384);
         maps.protect(8192, 12288, 5);
         assert_eq!(maps.0.len(), 1);
         maps.remove(8192, 12288);
+        assert_eq!(maps.file_at(8192), None);
+        assert_eq!(maps.file_at(12288), Some(("a", 16384)));
         assert_eq!(maps.0[1].offset, 16384);
         maps.insert(8192, 4096, 3, true, 0, None);
         maps.remap(12288, 8192, 32768, 16384);
