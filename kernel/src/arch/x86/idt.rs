@@ -974,26 +974,17 @@ fn try_kill_faulting_thread(signal: u32, frame: &InterruptFrame) -> bool {
                 }
             }
         }
-        // User-space stack trace (walk RBP chain)
+        // The compositor report and serial trace must describe the same
+        // snapshot, including the 4-byte frame records of compat tasks.
+        let (frames, count) = crate::task::crash_info::store_crash(tid, signal, frame);
         crate::serial_println!("  Stack trace:");
-        let mut bp = frame.rbp;
-        let mut depth = 0;
-        while bp > 0x1000 && bp < 0x0000_8000_0000_0000 && bp & 7 == 0 && depth < 16 {
-            let ret_addr = unsafe { *((bp + 8) as *const u64) };
-            if ret_addr == 0 || ret_addr >= 0x0000_8000_0000_0000 {
-                break;
-            }
-            crate::serial_println!("    #{}: {:#018x}", depth, ret_addr);
-            bp = unsafe { *(bp as *const u64) };
-            depth += 1;
+        for (depth, address) in frames[..count as usize].iter().enumerate() {
+            crate::serial_println!("    #{}: {:#018x}", depth, address);
         }
-        if depth == 0 {
+        if count == 0 {
             crate::serial_println!("    (no valid frames — RBP={:#018x})", frame.rbp);
         }
         crate::serial_println!("--- End Crash Report ---");
-
-        // Store crash report for retrieval by compositor crash dialog
-        crate::task::crash_info::store_crash(tid, signal, frame);
 
         // Force-release any kernel locks held by THIS CPU. A fault during a
         // syscall or demand-page handler can leave locks permanently held,

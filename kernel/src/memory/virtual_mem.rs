@@ -915,6 +915,47 @@ pub fn is_page_mapped(virt: VirtAddr) -> bool {
     }
 }
 
+/// Best-effort read of an aligned frame-pointer record during fault
+/// reporting. Never wait for a lock held by the faulting CPU or resolve a
+/// demand page. Read the two words separately in case they straddle pages.
+pub(crate) fn try_read_user_frame(bp: u64, width: u64) -> Option<(u64, u64)> {
+    if !matches!(width, 4 | 8) || bp % width != 0 || bp > (1u64 << 47) - 2 * width {
+        return None;
+    }
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    if PAGE_TABLE_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        crate::arch::hal::restore_interrupt_state(saved);
+        return None;
+    }
+    let read = |addr: u64| -> Option<u64> {
+        let va = VirtAddr::new(addr);
+        let mut entry = current_cr3();
+        let indices = [va.pml4_index(), va.pdpt_index(), va.pd_index(), va.pt_index()];
+        for (level, index) in indices.into_iter().enumerate() {
+            let table = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK))?;
+            // SAFETY: the active page tables are stable under PAGE_TABLE_LOCK.
+            entry = unsafe { (table as *const u64).add(index).read_volatile() };
+            if entry & (PAGE_USER | PAGE_PRESENT) != PAGE_USER | PAGE_PRESENT
+                || (level < 3 && entry & PAGE_HUGE != 0)
+            {
+                return None;
+            }
+        }
+        if entry & PTE_BORROWED != 0 {
+            return None;
+        }
+        let ptr = physmap::phys_to_virt(PhysAddr::new((entry & ADDR_MASK) | (addr & 4095)))?;
+        // SAFETY: aligned, inside one resident user page, outside device mappings.
+        Some(unsafe {
+            if width == 4 { (ptr as *const u32).read_volatile() as u64 }
+            else { (ptr as *const u64).read_volatile() }
+        })
+    };
+    let pair = read(bp).zip(read(bp + width));
+    unlock_page_table_mutation(saved);
+    pair
+}
+
 /// Read the raw PTE value for a virtual address.
 /// Returns 0 if any level of the page table hierarchy is not present.
 pub fn read_pte(virt: VirtAddr) -> u64 {

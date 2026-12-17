@@ -6,6 +6,9 @@
 
 use crate::sync::spinlock::Spinlock;
 
+#[cfg(target_arch = "x86_64")]
+mod frames;
+
 /// Maximum number of crash reports retained (ring buffer).
 const MAX_REPORTS: usize = 8;
 
@@ -96,7 +99,7 @@ static NEXT_IDX: Spinlock<usize> = Spinlock::new(0);
 /// Called from `try_kill_faulting_thread()` in idt.rs. Uses lock-free thread name
 /// query to avoid deadlock (scheduler lock may be held during a page fault).
 #[cfg(target_arch = "x86_64")]
-pub fn store_crash(tid: u32, signal: u32, frame: &crate::arch::x86::idt::InterruptFrame) {
+pub fn store_crash(tid: u32, signal: u32, frame: &crate::arch::x86::idt::InterruptFrame) -> ([u64; 16], u32) {
     // Get thread name via lock-free path (safe during fault handling)
     let name = crate::task::scheduler::debug_current_thread_name();
 
@@ -111,19 +114,9 @@ pub fn store_crash(tid: u32, signal: u32, frame: &crate::arch::x86::idt::Interru
         0
     };
 
-    // Walk RBP chain for stack trace
-    let mut stack_frames = [0u64; 16];
-    let mut num_frames = 0u32;
-    let mut bp = frame.rbp;
-    while bp > 0x1000 && bp < 0x0000_8000_0000_0000 && bp & 7 == 0 && num_frames < 16 {
-        let ret_addr = unsafe { *((bp + 8) as *const u64) };
-        if ret_addr == 0 || ret_addr >= 0x0000_8000_0000_0000 {
-            break;
-        }
-        stack_frames[num_frames as usize] = ret_addr;
-        bp = unsafe { *(bp as *const u64) };
-        num_frames += 1;
-    }
+    let (stack_frames, num_frames) = frames::walk(
+        frame.cs, frame.rbp, crate::memory::virtual_mem::try_read_user_frame,
+    );
 
     let report = CrashReport {
         tid,
@@ -161,6 +154,7 @@ pub fn store_crash(tid: u32, signal: u32, frame: &crate::arch::x86::idt::Interru
     let mut reports = CRASH_REPORTS.lock();
     reports[*idx] = report;
     *idx = (*idx + 1) % MAX_REPORTS;
+    (stack_frames, num_frames)
 }
 
 /// Retrieve and consume the crash report for a given TID.
