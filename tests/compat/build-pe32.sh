@@ -77,6 +77,7 @@ EXPORTS
  SetEvent@4
  ResetEvent@4
  CreateMutexW@12
+ CreateMutexExW@16
  ReleaseMutex@4
  CreateSemaphoreW@16
  ReleaseSemaphore@12

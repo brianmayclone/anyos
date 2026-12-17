@@ -310,6 +310,7 @@ API u32 CreateEventExW(void *, const uint16_t *, u32, u32);
 API int SetEvent(u32);
 API int ResetEvent(u32);
 API u32 WaitForMultipleObjects(u32, u32 *, int, u32);
+API u32 CreateMutexExW(void *, const uint16_t *, u32, u32);
 API u32 CreateMutexW(void *, int, const uint16_t *);
 API int ReleaseMutex(u32);
 API u32 CreateSemaphoreW(void *, int, int, const uint16_t *);
@@ -514,7 +515,7 @@ static int sync_test(void) {
         SetEvent(a) || !CloseHandle(b))
         return 0;
     a = CreateMutexW(0, 1, L"Local\\WxeI386");
-    b = CreateMutexW(0, 0, L"Local\\WxeI386");
+    b = CreateMutexExW(0, L"Local\\WxeI386", 0, 0x100000);
     if (!a || !b || GetLastError() != 183 || WaitForSingleObject(b, 0) || !ReleaseMutex(b) ||
         !ReleaseMutex(a) || ReleaseMutex(a) || !CloseHandle(b) || !CloseHandle(a))
         return 0;
@@ -532,7 +533,12 @@ static int sync_test(void) {
            !over && CloseHandle(a) && !PostQueuedCompletionStatus(a, 1, 2, 3) && GetLastError() == 6;
 }
 static int token_test(void) {
-    u32 h, n = 0, buf[16];
+    u32 h, n = 0, buf[20];
+    if (GetTokenInformation((u32)-4, 25, 0, 0, &n) || GetLastError() != 122 || n != 20 ||
+        !GetTokenInformation((u32)-4, 25, buf, n, &n) || buf[0] != (u32)(buf + 2) || buf[1] != 0x60 ||
+        buf[2] != 0x101 || buf[3] != 0x10000000 || (buf[4] != 0x2000 && buf[4] != 0x3000) ||
+        !GetTokenInformation((u32)-6, 29, buf, 4, &n) || n != 4 || buf[0])
+        return 0;
     if (OpenProcessToken(~0u, 0x28, &h) || GetLastError() != 5 || !OpenProcessToken(~0u, 8, &h) ||
         GetTokenInformation(h, 1, 0, 0, &n) || GetLastError() != 122 || n != 24 ||
         !GetTokenInformation(h, 1, buf, n, &n) || buf[0] != (u32)(buf + 2))
@@ -540,7 +546,7 @@ static int token_test(void) {
     const unsigned char auth[] = {0, 0, 0, 0, 0, 22};
     void *s = 0;
     if (!AllocateAndInitializeSid(auth, 2, 1, buf[5], 0, 0, 0, 0, 0, 0, &s) || !EqualSid(s, buf + 2) ||
-        FreeSid(s) || !GetTokenInformation(h, 2, buf, sizeof buf, &n) || (buf[0] != 1 && buf[0] != 2) ||
+        FreeSid(s) || !GetTokenInformation(h, 2, buf, sizeof buf, &n) || (buf[0] != 2 && buf[0] != 3) ||
         !CloseHandle(h) || GetTokenInformation(h, 1, buf, sizeof buf, &n) || GetLastError() != 6)
         return 0;
     u32 dup;

@@ -71,28 +71,42 @@ static void sid(u32 *out, u8 authority, u32 kind, u32 number) {
     out[3] = number;
 }
 int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, u32 cap, u32 *length) {
-    unsigned idx = h % MAX_TOKENS;
-    if (!h || tokens[idx].handle != h)
-        return error(6);
-    if (!(tokens[idx].rights & 8))
-        return error(5);
     if (!length)
         return error(87);
-    u32 value = tokens[idx].principal, uid = value & 65535, gid = value >> 16;
-    u32 groups = uid == 0 ? 2 : 1;
+    u32 value, type;
+    if (h == (u32)-4 || h == (u32)-6) {
+        // Process and effective-token pseudo-handles are query-only.
+        // WXE has no impersonating thread tokens.
+        if (!wxe_call(0x2aa, U(&value), 0, 0, 0))
+            return error(5);
+        type = 1;
+    } else {
+        unsigned idx = h % MAX_TOKENS;
+        if (!h || tokens[idx].handle != h)
+            return error(6);
+        if (!(tokens[idx].rights & 8))
+            return error(5);
+        value = tokens[idx].principal;
+        type = tokens[idx].type;
+    }
+    u32 uid = value & 65535, gid = value >> 16;
+    u32 groups = uid == 0 ? 3 : 2;
     switch (kind) {
     case 1:
         *length = 24;
         break; // TOKEN_USER
     case 2:
-        *length = 4 + 24 * groups;
+        *length = 24 * groups; // header + user groups + shorter Everyone SID
         break;
     case 4:
     case 5:
         *length = 20;
         break;
+    case 25: // TokenIntegrityLevel, label followed by S-1-16-RID
+        *length = 20;
+        break;
     case 9:
-        if (tokens[idx].type != 2)
+        if (type != 2)
             return error(87);
         *length = 4;
         break;
@@ -125,6 +139,12 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, 
             out[4] = 7;
             sid(ids + 4, 5, 32, 544);
         }
+        u32 *everyone = ids + 4 * (groups - 1);
+        out[2 * groups - 1] = U(everyone);
+        out[2 * groups] = 7;
+        everyone[0] = 0x101;
+        everyone[1] = 1u << 24;
+        everyone[2] = 0;
         break;
     }
     case 4:
@@ -136,12 +156,21 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(u32 h, u32 kind, u32 *out, 
         sid(out + 1, 22, 2, gid);
         break;
     case 8:
-        out[0] = tokens[idx].type;
+        out[0] = type;
         break;
     case 9:
     case 18:
         out[0] = 1;
         break; // SecurityIdentification or TokenElevationTypeDefault
+    case 25:
+        // Report the level of the existing principal. Never claim the
+        // Windows service identity or change any underlying permissions.
+        out[0] = U(out + 2);
+        out[1] = 0x60; // SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED
+        out[2] = 0x101;
+        out[3] = 16u << 24;
+        out[4] = uid == 0 ? 0x3000 : 0x2000;
+        break;
     case 20:
         out[0] = uid == 0;
         break;

@@ -148,9 +148,11 @@ Impress also opened. On [WXE](docs/wxe/cli.md#libreoffice), the Windows x64
 build reports its version. [Windows desktop support is in progress](https://github.com/brianmayclone/anyos/issues/7).
 
 [Microsoft Office installation on WXE](docs/wxe/office.md) is blocked.
-The deployment tool, extracted setup and retail installer now execute
-32-bit code through [WXE on x86-64](docs/wxe/pe32.md). Further Windows
-APIs and services are required before Office can be installed.
+The original deployment and retail installers start Windows worker
+threads through [WXE on x86-64](docs/wxe/pe32.md). The compatibility
+tests cover thread-local storage, window messages, timers and shared
+registry data across 32-bit and 64-bit processes. Word and Excel have
+yet to launch.
 
 | GIMP 2.10.34 · LXE | Vulkan cube · LXE |
 |:---:|:---:|

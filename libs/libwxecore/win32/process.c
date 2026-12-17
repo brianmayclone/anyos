@@ -235,7 +235,9 @@ int WIN(ResetEvent, 4) ResetEvent(u32 h) { return wxe_call(0x272, h, 0, 0, 0) ? 
 static u32 mutex(const u32 *attrs, const void *name, u32 flags, u32 access, int wide) {
     if ((flags & ~1u) || (access & ~0x1f0001u))
         return fail(87);
-    if (!local_access(attrs) || (access & 0x100001) != 0x100001)
+    // MUTEX_MODIFY_STATE is reserved. SYNCHRONIZE suffices to acquire
+    // ownership. ReleaseMutex still checks the owner in the kernel.
+    if (!local_access(attrs) || !(access & 0x100000))
         return fail(50);
     u32 h = wxe_call(wide ? 0x29c : 0x289, 0, flags, U(name), 0);
     return !h && !name ? fail(8) : h;
