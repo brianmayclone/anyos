@@ -72,6 +72,30 @@ API int UpdateWindow(u32);
 API int PeekMessageW(u32 *, u32, u32, u32, u32);
 API int PostMessageW(u32, u32, u32, u32);
 API int GdipCreateBitmapFromHICON(u32, u32 *);
+#include "windows_stream.h"
+API int GdipLoadImageFromStream(MemoryStream *, u32 *);
+API int GdipCreateBitmapFromStream(MemoryStream *, u32 *);
+static int png_test(void) {
+    u32 item = FindResourceW(0, (const uint16_t *)306, (const uint16_t *)3);
+    u32 n = SizeofResource(0, item), image, argb;
+    const void *png = LockResource(LoadResource(0, item));
+    MemoryStream *stream;
+    uint64_t pos;
+    if (!png || !n || CreateStreamOnHGlobal(0, 1, &stream) || stream->v->write(stream, png, n, 0) ||
+        GdipLoadImageFromStream(stream, &image) || stream->v->seek(stream, 0, 1, &pos) || pos != n ||
+        GdipBitmapGetPixel(image, 0, 0, &argb) || argb != 0x80403020 ||
+        GdipBitmapGetPixel(image, 1, 1, &argb) || argb != 0xff123456 || GdipDisposeImage(image))
+        return 0;
+    // Break the IHDR CRC, then truncate the stream.
+    if (stream->v->seek(stream, 29, 0, 0) || stream->v->write(stream, "oops", 4, 0) ||
+        GdipCreateBitmapFromStream(stream, &image) != 13 || image || stream->v->set_size(stream, 7) ||
+        GdipLoadImageFromStream(stream, &image) != 13 || image || stream->v->release(stream))
+        return 0;
+    u32 icon = LoadImageW(GetModuleHandleA(0), L"PNGICON", 1, 32, 32, 0);
+    return icon && !GdipCreateBitmapFromHICON(icon, &image) && DestroyIcon(icon) &&
+           !GdipBitmapGetPixel(image, 0, 0, &argb) && argb == 0x80403020 &&
+           !GdipBitmapGetPixel(image, 31, 31, &argb) && argb == 0xff123456 && !GdipDisposeImage(image);
+}
 static int icon_test(void) {
     u32 module = GetModuleHandleA(0), icon = LoadIconW(module, L"APPICON");
     if (!icon || LoadIconA(module, "APPICON") != icon || LoadIconW(module, L"ABSENT") ||
@@ -97,7 +121,7 @@ static int graphics_test(void) {
         !t || !other || t == other)
         return 0;
     GdiplusShutdown(other);
-    if (!icon_test())
+    if (!icon_test() || !png_test())
         return 0;
     if (GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, pixels, &image) ||
         GdipGetImageGraphicsContext(image, &context) || GdipCreateSolidFill(0x80ff0000, &brush) ||
@@ -435,7 +459,7 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
             return 0;
         if (lp == 123) {
             u32 arrow = LoadCursorW(0, (const uint16_t *)32512);
-            u32 icon = LoadIconW(loaded, L"APPICON");
+            u32 icon = LoadIconW(loaded, L"PNGICON");
             if (!arrow || SetCursor(0) != arrow || GetCursor() || SetCursor(arrow) ||
                 GetCursor() != arrow || !icon || SendMessageW(h, 0x80, 1, icon) ||
                 (u32)SendMessageW(h, 0x7f, 1, 0) != icon ||
@@ -1295,6 +1319,9 @@ int mainCRTStartup(void) {
         return 70;
     if (!resource_objects())
         return 97;
+    int stream_error = test_memory_stream();
+    if (stream_error)
+        return stream_error;
     if (!winrt_test())
         return 98;
     if (!test_random())

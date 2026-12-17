@@ -28,6 +28,8 @@ static int fail(u32 code) {
 static int read_value(const u16 *name, u32 type, void *out, u32 *size) {
     return RegGetValueW(0x80000001u, settings, name, type, NULL, out, size);
 }
+void *__stdcall GlobalAlloc(u32, size_t);
+void *__stdcall GlobalFree(void *);
 static int read_string(const u16 *name, u16 **out, int *present) {
     u32 n = 0;
     int err = read_value(name, 2, NULL, &n);
@@ -40,12 +42,12 @@ static int read_string(const u16 *name, u16 **out, int *present) {
     *present = 1;
     if (!n)
         return 0;
-    u16 *p = malloc(n + 2);
+    u16 *p = GlobalAlloc(0, n + 2);
     if (!p)
         return 8;
     err = read_value(name, 2, p, &n);
     if (err || (n & 1) || !*p) {
-        free(p);
+        GlobalFree(p);
         return err ? err : ((n & 1) ? 13 : 0);
     }
     p[n / 2] = 0;
@@ -81,20 +83,14 @@ int WIN(WinHttpGetIEProxyConfigForCurrentUser, 4) WinHttpGetIEProxyConfigForCurr
     if (!err && enabled)
         err = read_string(L"ProxyOverride", &config.bypass, &present);
     if (err || !present) {
-        free(config.url);
-        free(config.proxy);
-        free(config.bypass);
+        GlobalFree(config.url);
+        GlobalFree(config.proxy);
+        GlobalFree(config.bypass);
         return fail(err ? err : 2);
     }
     *out = config;
     return 1;
 }
-WIN(GlobalFree, 4) void *GlobalFree(void *p) {
-    if (p)
-        free(p);
-    return NULL;
-}
-
 // A handle identifies an object and its generation. Only one operation
 // may mutate an object at a time. Never hold the slot lock across I/O.
 int __stdcall CreatePipe(Handle *, Handle *, const void *, u32);
@@ -516,9 +512,9 @@ static int start(Http *p, const void *data, u32 count) {
         Config cfg;
         if (WinHttpGetIEProxyConfigForCurrentUser(&cfg)) {
             int need = cfg.detect || cfg.url || cfg.proxy;
-            free(cfg.url);
-            free(cfg.proxy);
-            free(cfg.bypass);
+            GlobalFree(cfg.url);
+            GlobalFree(cfg.proxy);
+            GlobalFree(cfg.bypass);
             if (need)
                 return 50;
         } else if (GetLastError() != 2)
@@ -830,9 +826,9 @@ static int connection_options(ConnectionList *list, u32 *size) {
             *value = NULL;
         }
     }
-    free(cfg.url);
-    free(cfg.proxy);
-    free(cfg.bypass);
+    GlobalFree(cfg.url);
+    GlobalFree(cfg.proxy);
+    GlobalFree(cfg.bypass);
     *size = sizeof *list;
     return 1;
 }

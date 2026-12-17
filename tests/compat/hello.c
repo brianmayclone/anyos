@@ -46,6 +46,7 @@ void test_msi(void);
 #include <stdint.h>
 #include <stddef.h>
 #include "windows_winhttp.h"
+#include "windows_stream.h"
 
 void mainCRTStartup(void) {
   const Unit *mode = _get_wide_winmain_command_line();
@@ -57,6 +58,9 @@ void mainCRTStartup(void) {
   DWORD pid = GetCurrentProcessId();
   if (pid <= 1 || pid != GetCurrentThreadId())
     ExitProcess(10);
+  int stream_error = test_memory_stream();
+  if (stream_error)
+    ExitProcess(stream_error);
   test_runtime();
   test_winsock();
   test_msi();

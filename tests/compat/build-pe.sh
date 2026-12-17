@@ -6,6 +6,14 @@ trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/kernel32.def" <<'DEF'
 LIBRARY KERNEL32.dll
 EXPORTS
+ GlobalAlloc
+ GlobalFree
+ GlobalReAlloc
+ GlobalSize
+ GlobalLock
+ GlobalUnlock
+ GlobalHandle
+ GlobalFlags
  GetStdHandle
  WriteFile
  ReadFile
@@ -146,7 +154,7 @@ printf 'LIBRARY ucrtbase.dll\nEXPORTS\n _get_wide_winmain_command_line\n _get_na
 printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_s\n strnlen\n tolower\n' > "$tmp/string.def"
 printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n' > "$tmp/convert.def"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n SHGetFolderPathW\n SHGetFolderPathA\n SHGetSpecialFolderPathW\n SHGetSpecialFolderPathA\n' > "$tmp/shell32.def"
-printf 'LIBRARY OLE32.dll\nEXPORTS\n CLSIDFromString\n CLSIDFromProgID\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoGetApartmentType\n CoInitializeSecurity\n CoQueryAuthenticationServices\n CoRegisterClassObject\n CoRevokeClassObject\n CoGetClassObject\n CoCreateInstance\n StringFromGUID2\n StringFromCLSID\n StringFromIID\n CoTaskMemFree\n' > "$tmp/ole32.def"
+printf 'LIBRARY OLE32.dll\nEXPORTS\n CreateStreamOnHGlobal\n GetHGlobalFromStream\n CLSIDFromString\n CLSIDFromProgID\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoGetApartmentType\n CoInitializeSecurity\n CoQueryAuthenticationServices\n CoRegisterClassObject\n CoRevokeClassObject\n CoGetClassObject\n CoCreateInstance\n StringFromGUID2\n StringFromCLSID\n StringFromIID\n CoTaskMemFree\n' > "$tmp/ole32.def"
 printf 'LIBRARY NORMALIZ.dll\nEXPORTS\n IdnToAscii\n IdnToUnicode\n' > "$tmp/normaliz.def"
 printf 'LIBRARY VERSION.dll\nEXPORTS\n GetFileVersionInfoSizeExW\n GetFileVersionInfoExW\n VerQueryValueW\n VerQueryValueA\n' > "$tmp/version.def"
 printf 'LIBRARY WINHTTP.dll\nEXPORTS\n WinHttpOpen\n WinHttpConnect\n WinHttpOpenRequest\n WinHttpSetOption\n WinHttpQueryOption\n WinHttpSendRequest\n WinHttpReceiveResponse\n WinHttpQueryHeaders\n WinHttpQueryDataAvailable\n WinHttpReadData\n WinHttpCloseHandle\n' > "$tmp/winhttp.def"

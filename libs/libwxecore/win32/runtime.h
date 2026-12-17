@@ -31,3 +31,6 @@ typedef struct {
 } WindowInfo;
 int bind_window(u32 h, WindowInfo info);
 void unbind_window(u32 h);
+
+int wxe_read_image(void *stream, u8 **bytes, u32 *size);
+int wxe_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **pixels);

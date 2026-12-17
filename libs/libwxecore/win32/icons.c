@@ -97,6 +97,29 @@ int WIN(DestroyIcon, 4) DestroyIcon(u32 h) {
 // BITMAPINFOHEADER with a bottom-up color bitmap followed by the AND
 // bitmap. A nonzero alpha plane takes precedence over the legacy mask.
 static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
+    if (n >= 8 && dword(p) == 0x474e5089) {
+        u32 pw, ph, *pixels;
+        if (wxe_png(p, n, 256, &pw, &ph, &pixels))
+            goto invalid;
+        if (pw != sw || ph != sh) {
+            free(pixels);
+            goto invalid;
+        }
+        Icon *icon = malloc(sizeof *icon + 4 * w * h);
+        if (!icon) {
+            free(pixels);
+            SetLastError(8);
+            return NULL;
+        }
+        icon->width = w;
+        icon->height = h;
+        icon->refs = 1;
+        for (u32 y = 0; y < h; ++y)
+            for (u32 x = 0; x < w; ++x)
+                icon->pixels[y * w + x] = pixels[(y * ph / h) * pw + x * pw / w];
+        free(pixels);
+        return icon;
+    }
     if (n < 40 || dword(p) != 40 || dword(p + 4) != sw || dword(p + 8) != sh * 2 || word(p + 12) != 1 ||
         dword(p + 16) || dword(p + 32))
         goto invalid;

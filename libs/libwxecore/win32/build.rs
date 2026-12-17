@@ -14,7 +14,7 @@ pub fn build() {
     );
     let zlib = "../../third_party/libgit2/deps/zlib";
     println!("cargo:rerun-if-changed={zlib}");
-    for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32"] {
+    for unit in ["inflate", "inftrees", "inffast", "zutil", "adler32", "crc32"] {
         run(
             Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
                 .args([
@@ -45,6 +45,7 @@ pub fn build() {
         "timer",
         "calendar",
         "gdiplus",
+        "png",
         "icons",
         "winrt",
         "version",
@@ -58,6 +59,7 @@ pub fn build() {
         "dialog",
         "messages",
         "http",
+        "stream",
         "adapter",
         "urls",
         "crypt",
@@ -124,6 +126,7 @@ pub fn build() {
                 "timer32.obj",
                 "calendar32.obj",
                 "gdiplus32.obj",
+                "png32.obj",
                 "icons32.obj",
                 "winrt32.obj",
                 "version32.obj",
@@ -141,6 +144,7 @@ pub fn build() {
                 "inffast32.obj",
                 "zutil32.obj",
                 "adler3232.obj",
+                "crc3232.obj",
                 "/export:FDICreate,@20",
                 "/export:FDICopy,@22",
                 "/export:FDIDestroy,@23",
@@ -149,6 +153,7 @@ pub fn build() {
                 "dialog32.obj",
                 "messages32.obj",
                 "http32.obj",
+                "stream32.obj",
                 "adapter32.obj",
                 "urls32.obj",
                 "crypt32.obj",

@@ -78,6 +78,34 @@ typedef struct {
 } Graphics;
 enum { ARGB32 = 0x26200a, MAX_SIDE = 8192 };
 
+int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap **out) {
+    if (!out)
+        return INVALID;
+    *out = NULL;
+    if (!active())
+        return UNINITIALIZED;
+    u8 *bytes;
+    u32 size, width, height, *pixels;
+    int status = wxe_read_image(stream, &bytes, &size);
+    if (status)
+        return status;
+    status = wxe_png(bytes, size, MAX_SIDE, &width, &height, &pixels);
+    free(bytes);
+    if (status)
+        return status;
+    Bitmap *b = malloc(sizeof *b);
+    if (!b) {
+        free(pixels);
+        return NO_MEMORY;
+    }
+    *b = (Bitmap){width, height, width, pixels, 1, 0};
+    *out = b;
+    return OK;
+}
+int WIN(GdipCreateBitmapFromStream, 8) GdipCreateBitmapFromStream(void *stream, Bitmap **out) {
+    return GdipLoadImageFromStream(stream, out);
+}
+
 int WIN(GdipCreateBitmapFromScan0, 24)
     GdipCreateBitmapFromScan0(int w, int h, int stride, int format, u32 *bits, Bitmap **out) {
     if (!active())
