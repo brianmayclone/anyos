@@ -29,15 +29,13 @@ fn collect_program_lines<'a>(text: &'a str, section_name: &str) -> Vec<&'a str> 
 }
 
 pub fn launch_login_services() {
-    register_manifest();
-    let text = match read_string("login/programs_blob") {
-        Some(t) => t,
-        None => return,
-    };
+    // Keep an explicitly empty list. Use the schema default if confd is unavailable.
+    let text = read_string("login/programs_blob")
+        .unwrap_or_else(|| alloc::string::String::from(super::file::DEFAULT_LOGIN_PROGRAMS));
 
     for line in collect_program_lines(&text, "[login]") {
         let tid = process::spawn(line, "");
-        if tid != 0 {
+        if tid != 0 && tid != u32::MAX {
             println!("compositor: [login] launched '{}' (TID={})", line, tid);
         } else {
             println!("compositor: [login] FAILED to launch '{}'", line);

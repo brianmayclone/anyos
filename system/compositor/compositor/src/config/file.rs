@@ -6,7 +6,7 @@ use alloc::string::String;
 
 use libconf_schema::{default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
-const DEFAULT_LOGIN_PROGRAMS: &str = "/System/inputmon\n";
+pub(super) const DEFAULT_LOGIN_PROGRAMS: &str = "/System/inputmon\n";
 pub(super) const DEFAULT_AUTOSTART_PROGRAMS: &str = "/System/notifyd\n/System/netmon\n/System/btmon\n/System/audiomon\n";
 const DEFAULT_SHORTCUTS: &str = "";
 

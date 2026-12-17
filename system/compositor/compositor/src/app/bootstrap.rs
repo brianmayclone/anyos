@@ -116,6 +116,11 @@ pub fn init_exit_code() -> u32 {
     INIT_EXIT_CODE.load(Ordering::Acquire)
 }
 
+pub(super) fn spawn_initial_login() -> u32 {
+    config::launch_login_services();
+    process::spawn("/System/login", "")
+}
+
 pub fn run() {
     println!("compositor: starting userspace compositor...");
     ensure_bootstrap_env();
@@ -340,11 +345,9 @@ pub fn run() {
         desktop.compositor.damage_all();
         release_lock();
         signal_render();
-
-        // Step 4: Start init process (login will be deferred until init completes)
-        config::launch_login_services();
     }
 
+    // Init waits for confd. Read the login program list only after that wait.
     let mut init_pending = false;
     if !setup_mode {
         let init_tid = process::spawn("/System/init", "");
@@ -360,11 +363,11 @@ pub fn run() {
         }
     }
 
-    // Login is NOT spawned yet — will be spawned after init completes (in management_loop)
+    // If init could not start, use the same login path immediately.
     let mut login_tid = if setup_mode || init_pending {
         u32::MAX
     } else {
-        process::spawn("/System/login", "")
+        spawn_initial_login()
     };
     let mut login_pending = login_tid != u32::MAX;
     let mut dock_spawned = setup_mode;

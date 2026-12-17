@@ -307,7 +307,7 @@ pub(crate) fn management_loop(
 
             // Now spawn the login screen
             println!("compositor: spawning login...");
-            let new_login = process::spawn("/System/login", "");
+            let new_login = super::bootstrap::spawn_initial_login();
             if new_login != u32::MAX {
                 *login_tid = new_login;
                 *login_pending = true;
