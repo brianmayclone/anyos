@@ -356,6 +356,16 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02af if super::syscall_capability_allowed(super::SYS_RANDOM_STRONG) => {
             return super::handlers::sys_random_impl(a1, a2 as u32, true) as u64;
         }
+        // Expose the aggregate capacities in KiB, never firmware pointers
+        // or DIMM identifiers. The PE runtime owns Win32 error semantics.
+        0x02b0 if super::syscall_capability_allowed(super::SYS_SYSINFO) => {
+            let installed = crate::boot_info::installed_memory_kib().unwrap_or(0);
+            let managed = crate::memory::physical::total_frames() as u64 * 4;
+            let mut size = [0u8; 16];
+            size[..8].copy_from_slice(&installed.to_le_bytes());
+            size[8..].copy_from_slice(&managed.to_le_bytes());
+            return super::handlers::helpers::copy_to_user_bytes(a1, &size, 16) as u64;
+        }
         0x029d => {
             // CoCreateGuid returns an HRESULT. Use only a hardware-backed
             // entropy source for a version 4 GUID. Data3 is little-endian.

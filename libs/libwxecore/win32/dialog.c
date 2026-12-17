@@ -253,6 +253,21 @@ int WIN(EnableWindow, 8) EnableWindow(u32 hwnd, int value) { return wxe_call(0x1
 int WIN(IsWindowEnabled, 4) IsWindowEnabled(u32 hwnd) { return wxe_call(0x148, hwnd, 0, 0, 0); }
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) { return wxe_call(0x117, hwnd, show, 0, 0); }
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) { return wxe_call(0x126, hwnd, 0, 0, 0); }
+int WIN(BringWindowToTop, 4) BringWindowToTop(u32 hwnd) {
+    if (hwnd && wxe_call(0x151, hwnd, 0, 0, 0))
+        return 1;
+    SetLastError(1400);
+    return 0;
+}
+int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
+    // Only the owning thread can activate its top-level native window.
+    // Child controls have no independent compositor entry.
+    if (!hwnd || !wxe_call(0x14f, hwnd, 0, 0, 0)) {
+        SetLastError(1400);
+        return 0;
+    }
+    return BringWindowToTop(hwnd);
+}
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
 int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return wxe_call(0x11d, hwnd, U(rect), 0, 0); }
 int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return wxe_call(0x11e, hwnd, U(rect), 0, 0); }

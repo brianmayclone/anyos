@@ -187,14 +187,40 @@ int WIN(GdipGetImageGraphicsContext, 8) GdipGetImageGraphicsContext(Bitmap *b, G
     b->busy = 1;
     return OK;
 }
+int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(u32 dc, Graphics **out) {
+    if (!out)
+        return INVALID;
+    *out = NULL;
+    if (!active())
+        return UNINITIALIZED;
+    int width, height;
+    u32 *pixels = wxe_dc_pixels(dc, &width, &height);
+    if (!pixels)
+        return INVALID;
+    Bitmap *view;
+    int status = GdipCreateBitmapFromScan0(width, height, width * 4, ARGB32, pixels, &view);
+    if (status)
+        return status;
+    status = GdipGetImageGraphicsContext(view, out);
+    if (status) {
+        GdipDisposeImage(view);
+        return status;
+    }
+    (*out)->dc = dc;
+    return OK;
+}
 int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
     if (!g)
         return INVALID;
     g->target->busy = 0;
-    if (g->dc)
+    int status = OK;
+    if (g->dc) {
+        if (wxe_dc_valid(g->dc, g->target->pixels) && !GdiFlush())
+            status = FAILURE;
         GdipDisposeImage(g->target);
+    }
     free(g);
-    return OK;
+    return status;
 }
 static u32 over(u32 fg, u32 bg) {
     u32 alpha = fg >> 24;
@@ -212,10 +238,16 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
     if (!g || w < 0 || h < 0 || w > 65535 || h > 65535)
         return INVALID;
     Bitmap *dst = g->target;
+    // A window can have closed since the caller acquired this graphics
+    // object. Its non-owning bitmap view must never outlive a live DC.
+    if (g->dc && !wxe_dc_valid(g->dc, dst->pixels))
+        return INVALID;
     if (src == dst)
         return BUSY;
     if (!w || !h || x >= dst->width || y >= dst->height || x <= -w || y <= -h)
         return OK;
+    if (g->dc)
+        wxe_dc_dirty();
     for (int j = y < 0 ? -y : 0; j < h && y + j < dst->height; j++) {
         int sy = src ? j * src->height / h : 0;
         for (int i = x < 0 ? -x : 0; i < w && x + i < dst->width; i++) {

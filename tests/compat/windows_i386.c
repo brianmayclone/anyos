@@ -43,6 +43,7 @@ API u32 StringFromIID(const void *, uint16_t **);
 API int GdiplusStartup(u32 *, u32 *, void *);
 API void GdiplusShutdown(u32);
 API int GdipCreateBitmapFromScan0(int, int, int, int, u32 *, u32 *);
+API int GdipCreateFromHDC(u32, u32 *);
 API int GdipCreateSolidFill(u32, u32 *);
 API int GdipDeleteBrush(u32);
 API int GdipGetImageGraphicsContext(u32, u32 *);
@@ -271,6 +272,11 @@ API int SendDlgItemMessageW(u32, int, u32, u32, u32);
 API int MessageBoxW(void *, const uint16_t *, const uint16_t *, u32);
 API int MulDiv(int, int, int);
 API u32 GetDC(u32);
+API u32 BeginPaint(u32, u32 *);
+API int EndPaint(u32, const u32 *);
+API int BringWindowToTop(u32);
+API int SetForegroundWindow(u32);
+API int GetPhysicallyInstalledSystemMemory(uint64_t *);
 API int ReleaseDC(u32, u32);
 API int GetDeviceCaps(u32, int);
 API int SetProcessDPIAware(void);
@@ -508,6 +514,23 @@ static int test_random(void) {
     return !!seen;
 }
 static unsigned init_count, destroy_count, paint_count;
+static int paint_client(u32 h) {
+    u32 ps[17] = {0}, token, input[4] = {1}, graphics, brush;
+    ps[16] = 123;
+    u32 dc = BeginPaint(h, ps);
+    if (!dc || ps[0] != dc || ps[2] || ps[3] || ps[4] != 456 || ps[5] != 176 || ps[16] != 123 ||
+        EndPaint(h + 1, ps) || ReleaseDC(h, dc) || GdiplusStartup(&token, input, 0) ||
+        GdipCreateFromHDC(0, &graphics) != 2 || graphics || GdipCreateFromHDC(dc, &graphics) ||
+        GdipCreateSolidFill(0xff146db4, &brush) || GdipFillRectangleI(graphics, brush, 350, 50, 36, 16) ||
+        GdipDeleteBrush(brush) || GdipDeleteGraphics(graphics) ||
+        GdipCreateFromHDC(dc, &graphics) || GdipCreateSolidFill(0xff22c485, &brush) ||
+        GdipFillRectangleI(graphics, brush, 368, 50, 18, 16) || GdipDeleteBrush(brush) ||
+        GdipDeleteGraphics(graphics) || !EndPaint(h, ps) || EndPaint(h, ps) ||
+        GdipCreateFromHDC(dc, &graphics) != 2 || graphics)
+        return 0;
+    GdiplusShutdown(token);
+    return 1;
+}
 static int paint_test(u32 h) {
     int empty[4] = {5, 6, 5, 8}, area[4] = {1, 2, 5, 6};
     u32 msg[7];
@@ -521,8 +544,13 @@ static int paint_test(u32 h) {
     return 1;
 }
 static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
-    if (msg == 15)
+    if (msg == 15) {
+        if (!paint_count && !paint_client(h)) {
+            EndDialog(h, 48);
+            return 0;
+        }
         ++paint_count;
+    }
     if (msg == 0x110) {
         u32 label = GetDlgItem(h, 10);
         if (!label)
@@ -551,7 +579,10 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
             }
             uint16_t buf[48];
             u32 check = GetDlgItem(h, 11);
-            if (!check || !paint_test(h) || GetWindowLongW(h, 4) != (u32)on_dialog ||
+            if (!check || !BringWindowToTop(h) || !BringWindowToTop(label) ||
+                BringWindowToTop(0xdeadbeef) || GetLastError() != 1400 ||
+                !SetForegroundWindow(h) || SetForegroundWindow(label) || GetLastError() != 1400 ||
+                !paint_test(h) || GetWindowLongW(h, 4) != (u32)on_dialog ||
                 SetWindowLongA(h, 8, 567) || GetWindowLongW(h, 8) != 567 || GetWindowLongA(h, -21) ||
                 GetWindowLongW(label, -12) != 10 || GetWindowLongA(label, -8) != h ||
                 (GetWindowLongW(check, -16) & 0x58000000) != 0x50000000 ||
@@ -1035,6 +1066,23 @@ static int __stdcall count_locales(uint16_t *name, u32 flags, intptr_t param) {
     return *count < 3;
 }
 static int profile_test(void) {
+    uint64_t kib = ~0ULL;
+    if (GetPhysicallyInstalledSystemMemory(0) || GetLastError() != 87)
+        return 0;
+    if (GetPhysicallyInstalledSystemMemory(&kib)) {
+        if (kib == ~0ULL || !kib)
+            return 0;
+        char report[] = "WXE32_RAM_KIB=0000000000000000\n";
+        for (int i = 0; i < 16; ++i) {
+            report[sizeof(report) - 3 - i] = "0123456789abcdef"[kib & 15];
+            kib >>= 4;
+        }
+        u32 written;
+        if (!WriteFile(GetStdHandle(-11), report, sizeof(report) - 1, &written, 0) ||
+            written != sizeof(report) - 1)
+            return 0;
+    } else if (GetLastError() != 13 || kib != ~0ULL)
+        return 0;
     u32 p, sys, info[9] = {0}, value = 0;
     uint16_t buf[8];
     unsigned count = 0;

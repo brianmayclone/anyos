@@ -139,6 +139,15 @@ impl Controls {
             win.set_cursor_visible(a != 0);
             return Some(1);
         }
+        if op == BRING_TO_TOP {
+            // A PE can only address this host's window or one of its controls.
+            if target != self.parent {
+                let child = self.children.iter().find(|ch| ch.hwnd == target)?;
+                child.ctrl.bring_to_front();
+            }
+            ui::focus_by_tid(anyos_std::process::getpid());
+            return Some(1);
+        }
         if op == WINDOW_ICON && target == self.parent {
             let bytes = cmd.read_bytes(&mut self.buf)?;
             let next = if a == 0 && b == 0 && bytes.is_empty() {

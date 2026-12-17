@@ -1075,6 +1075,19 @@ static void system_info(u32 *out, int native) {
     out[8] = wide[11];
 }
 void WIN(GetNativeSystemInfo, 4) GetNativeSystemInfo(u32 *out) { system_info(out, 1); }
+int WIN(GetPhysicallyInstalledSystemMemory, 4) GetPhysicallyInstalledSystemMemory(uint64_t *kib) {
+    if (!kib) {
+        SetLastError(87);
+        return 0;
+    }
+    uint64_t memory[2];
+    if (!wxe_call(0x2b0, U(memory), 0, 0, 0) || !memory[0] || memory[0] < memory[1]) {
+        SetLastError(13); // missing or inconsistent firmware data
+        return 0;
+    }
+    *kib = memory[0];
+    return 1;
+}
 void WIN(GetSystemInfo, 4) GetSystemInfo(u32 *out) { system_info(out, 0); }
 static u32 system_dir(void *out, u32 cap, int wide) {
     static const char name[] = "C:\\Windows\\SysWOW64";

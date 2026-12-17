@@ -212,6 +212,11 @@ class Guest:
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
         check(b"WXE32_I386_OK" in pe32 and re.search(rb"wxe run: process \d+ exited with 32", pe32),
               "PE32 compatibility mode, TLS or runtime test failed")
+        with self.log.open("rb") as boot_log:
+            firmware = re.search(rb"SMBIOS: installed system memory (\d+) KiB", boot_log.read(512 * 1024))
+        memory = re.search(rb"WXE32_RAM_KIB=([0-9a-f]{16})", pe32)
+        if firmware:
+            check(memory and int(memory[1], 16) == int(firmware[1]), "PE32 installed RAM differs from SMBIOS")
         # The guest's own httpd serves a known missing path. Check response
         # status, header sizes and body framing without an external endpoint.
         for executable in ("i386", "hello"):
@@ -245,6 +250,14 @@ class Guest:
                     start = 3 * (1024 * y + x)
                     return pixels[start:start + 3]
 
+                if custom:
+                    # The PE32 template paints two adjacent 18x16 swatches
+                    # through separate GDI+ contexts. Check both writes
+                    # survived presentation, independently of dialog position.
+                    row = b"\x14\x6d\xb4" * 18 + b"\x22\xc4\x85" * 18
+                    if pixels.count(row) < 16:
+                        time.sleep(.2)
+                        continue
                 for x in range(12, 1012):
                     if custom:
                         if (rgb(x + 10, 715) == b"\x00\x80\xff" and
@@ -257,6 +270,8 @@ class Guest:
                           rgb(x, 706)[1] > rgb(x, 745)[1] + 30):
                         return
                 time.sleep(.2)
+            if custom and pixels.count(row) < 16:
+                raise AssertionError("missing PE32 GDI+ client pixels")
             raise AssertionError("missing PE icon" if custom else "missing WXE Dock tile")
         finally:
             path.unlink(missing_ok=True)

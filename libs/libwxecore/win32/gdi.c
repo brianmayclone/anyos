@@ -53,8 +53,9 @@ int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
         SetLastError(6);
         return 0;
     }
+    int ok = GdiFlush();
     *d = (Context){0};
-    return 1;
+    return ok;
 }
 int WIN(GetDeviceCaps, 8) GetDeviceCaps(u32 handle, int cap) {
     return context(handle) ? wxe_call(0x144, cap, 0, 0, 0) : 0;
@@ -293,7 +294,97 @@ u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
     }
     return 0;
 }
+// One retained, top-down ARGB client area per WXE window, shared between
+// ordinary GDI and GDI+. Only the checked DIB service sees the final frame.
+void *malloc(size_t);
+void free(void *);
+static struct {
+    u32 window, width, height, *pixels;
+    int dirty;
+} canvas;
+static void discard_canvas(u32 window) {
+    if (canvas.pixels && canvas.window == window) {
+        free(canvas.pixels);
+        __builtin_memset(&canvas, 0, sizeof(canvas));
+    }
+}
+u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
+    Context *d = context(handle);
+    if (!d || d->surface == UINT32_MAX)
+        return NULL;
+    if (!canvas.pixels) {
+        u32 rect[4];
+        if (!wxe_call(0x11d, d->surface, U(rect), 0, 0))
+            return NULL;
+        u32 w = rect[2], h = rect[3];
+        if (!w || !h || w > 8192 || h > 8192 || w * h > 16777216)
+            return NULL;
+        u32 *pixels = malloc(4 * w * h);
+        if (!pixels) {
+            SetLastError(8);
+            return NULL;
+        }
+        // Never publish uninitialized PE heap memory to the window host.
+        for (u32 i = 0; i < w * h; i++)
+            pixels[i] = 0xff202020;
+        canvas.pixels = pixels;
+        canvas.width = w;
+        canvas.height = h;
+        canvas.window = d->surface;
+    }
+    if (d->surface != canvas.window)
+        return NULL;
+    *width = canvas.width;
+    *height = canvas.height;
+    return canvas.pixels;
+}
+int wxe_dc_valid(u32 handle, const u32 *bits) {
+    Context *d = context(handle);
+    return d && bits && bits == canvas.pixels && canvas.window == d->surface;
+}
+void wxe_dc_dirty(void) { canvas.dirty = 1; }
+int WIN(GdiFlush, 0) GdiFlush(void) {
+    if (!canvas.dirty)
+        return 1;
+    u32 w = canvas.width, h = canvas.height;
+    u32 info[10] = {40, w, 0u - h, 0x00200001};
+    if (wxe_call12(0x115, canvas.window, 0, 0, w, h, 0, 0, 0, h, U(canvas.pixels), U(info), 0) != h)
+        return 0;
+    canvas.dirty = 0;
+    return 1;
+}
+
+typedef struct {
+    u32 dc, erase;
+    int rect[4];
+    u32 restore, update;
+    u8 reserved[32];
+} Paint;
+_Static_assert(sizeof(Paint) == 64, "PE32 PAINTSTRUCT");
+u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
+    if (!window || !ps) {
+        SetLastError(87);
+        return 0;
+    }
+    Paint p = {0};
+    if (!wxe_call(0x11d, window, U(p.rect), 0, 0) || !(p.dc = GetDC(window)))
+        return 0;
+    context(p.dc)->painting = 1;
+    *ps = p;
+    return p.dc;
+}
+int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
+    Context *d = ps ? context(ps->dc) : NULL;
+    if (!d || !d->painting || d->owner != window) {
+        SetLastError(6);
+        return 0;
+    }
+    d->painting = 0;
+    return ReleaseDC(window, ps->dc);
+}
+
 void wxe_release_window_dc(u32 hwnd) {
+    discard_canvas(hwnd);
     for (unsigned i = 0; i < 128; i++)
         if (selected[i].hwnd == hwnd)
             selected[i].hwnd = selected[i].font = 0;
