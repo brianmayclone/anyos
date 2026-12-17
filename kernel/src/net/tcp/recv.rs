@@ -3,7 +3,7 @@
 //! Implements `recv()`, `recv_available()`, and `accept_data_deferred()`
 //! with proper OOO segment buffering and delayed ACK support.
 
-use super::send::send_segment;
+use super::send::{send_segment, send_segment_v6};
 use super::tcb::*;
 use super::util::{is_seq_gt, is_seq_gte, is_seq_lte};
 use super::TCP_CONNECTIONS;
@@ -76,7 +76,11 @@ pub(crate) fn accept_data_deferred(tcb: &mut Tcb, seg: &TcpSegment) -> Option<De
         let buf_pressure = tcb.recv_buf.len() > (RECV_BUF_SIZE * 3 / 4);
         let batch_full = tcb.ack_seg_count >= DELAYED_ACK_SEGMENTS;
         // Loopback: always ACK immediately (no timer to flush delayed ACKs)
-        let is_loopback = tcb.remote_ip.0[0] == 127;
+        let is_loopback = if tcb.is_ipv6 {
+            tcb.remote_ip6.is_loopback()
+        } else {
+            tcb.remote_ip.0[0] == 127
+        };
 
         if batch_full || buf_pressure || had_ooo || is_loopback {
             tcb.pending_ack = false;
@@ -331,22 +335,18 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
                     None
                 };
 
-                // Drop lock before sending
+                let v6 = tcb.is_ipv6.then_some((tcb.local_ip6, tcb.remote_ip6));
                 drop(conns);
 
-                // Send window update outside the lock
+                // A window update must travel over the same address family.
                 if let Some(ref wu) = window_update {
-                    send_segment(
-                        wu.local_ip,
-                        wu.local_port,
-                        wu.remote_ip,
-                        wu.remote_port,
-                        wu.seq,
-                        wu.ack_num,
-                        wu.flags,
-                        wu.window,
-                        &[],
-                    );
+                    if let Some((src, dst)) = v6 {
+                        send_segment_v6(src, wu.local_port, dst, wu.remote_port,
+                            wu.seq, wu.ack_num, wu.flags, wu.window, &[]);
+                    } else {
+                        send_segment(wu.local_ip, wu.local_port, wu.remote_ip, wu.remote_port,
+                            wu.seq, wu.ack_num, wu.flags, wu.window, &[]);
+                    }
                 }
 
                 return n as u32;

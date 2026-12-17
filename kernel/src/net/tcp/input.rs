@@ -25,6 +25,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
     // Process segment under lock, collect deferred sends and wake TIDs.
     let mut wake_tid: u32 = 0;
     let mut wake_listener_tid: u32 = 0;
+    let mut pending = None;
     let deferred: Option<DeferredSend> = {
         let mut conns = TCP_CONNECTIONS.lock();
         let table = match conns.as_mut() {
@@ -288,9 +289,7 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
                 }
 
                 TcpState::CloseWait => {
-                    if seg.flags & ACK != 0 {
-                        tcb.snd_una = seg.ack;
-                    }
+                    handle_data_ack(tcb, &seg);
                     None
                 }
 
@@ -335,6 +334,9 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
 
         // Collect waiting_tid — wake after lock drop
         if let Some(tcb) = table[idx].as_mut() {
+            if super::stream::ready(tcb, crate::arch::hal::timer_current_ticks()) {
+                pending = Some((idx as u32, tcb.stream.key));
+            }
             if tcb.waiting_tid != 0 {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
@@ -371,6 +373,9 @@ pub fn handle_tcp(pkt: &crate::net::ipv4::Ipv4Packet<'_>) {
             ds.window,
             &[],
         );
+    }
+    if let Some((id, key)) = pending {
+        super::stream::pump(id, key);
     }
 }
 
@@ -427,30 +432,13 @@ fn handle_syn_sent(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
     }
 }
 
-/// Handle data/ACK/FIN in ESTABLISHED state with fast retransmit.
-fn handle_established(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
+// A peer may half-close while our transmit queue still contains data.
+fn handle_data_ack(tcb: &mut Tcb, seg: &TcpSegment) {
     // ── Process ACK ──
     if seg.flags & ACK != 0 {
         if is_seq_gt(seg.ack, tcb.snd_una) && is_seq_lte(seg.ack, tcb.snd_nxt) {
-            // New ACK — advances snd_una
-            let acked = seg.ack.wrapping_sub(tcb.snd_una) as usize;
-            tcb.snd_una = seg.ack;
+            super::stream::acknowledge(tcb, seg.ack, crate::arch::hal::timer_current_ticks());
             tcb.snd_wnd = (seg.window as u32) << tcb.snd_wnd_shift;
-
-            // Drain acknowledged bytes from send buffer
-            let drain = acked.min(tcb.send_buf.len());
-            if drain > 0 {
-                tcb.send_buf.drain(..drain);
-            }
-
-            // Reset fast retransmit state
-            tcb.dup_ack_count = 0;
-
-            if tcb.snd_una == tcb.snd_nxt {
-                // All data acknowledged
-                tcb.send_buf.clear();
-                tcb.retransmit_count = 0;
-            }
         } else if seg.ack == tcb.snd_una
             && (!seg.payload.is_empty() || (seg.window as u32) << tcb.snd_wnd_shift != tcb.snd_wnd)
         {
@@ -472,7 +460,11 @@ fn handle_established(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
             }
         }
     }
+}
 
+/// Handle data/ACK/FIN in ESTABLISHED state with fast retransmit.
+fn handle_established(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
+    handle_data_ack(tcb, seg);
     // ── Accept data ──
     let data_ack = accept_data_deferred(tcb, seg);
 
@@ -607,6 +599,7 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
 
     let mut wake_tid: u32 = 0;
     let mut wake_listener_tid: u32 = 0;
+    let mut pending = None;
     let deferred_v6: Option<(Ipv6Addr, u16, Ipv6Addr, u16, u32, u32, u8, u16)> = {
         let mut conns = TCP_CONNECTIONS.lock();
         let table = match conns.as_mut() {
@@ -777,6 +770,9 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
 
         // Collect wake TID
         if let Some(tcb) = table[idx].as_mut() {
+            if super::stream::ready(tcb, crate::arch::hal::timer_current_ticks()) {
+                pending = Some((idx as u32, tcb.stream.key));
+            }
             if tcb.waiting_tid != 0 {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
@@ -824,6 +820,9 @@ pub fn handle_tcp_v6(pkt: &crate::net::ipv6::Ipv6Packet<'_>) {
 
     if let Some((lip6, lp, rip6, rp, seq, ack, flags, window)) = deferred_v6 {
         send_segment_v6(lip6, lp, rip6, rp, seq, ack, flags, window, &[]);
+    }
+    if let Some((id, key)) = pending {
+        super::stream::pump(id, key);
     }
 }
 
@@ -873,9 +872,7 @@ fn handle_fin_states(tcb: &mut Tcb, seg: &TcpSegment) -> Option<DeferredSend> {
             }
         }
         TcpState::CloseWait => {
-            if seg.flags & ACK != 0 {
-                tcb.snd_una = seg.ack;
-            }
+            handle_data_ack(tcb, seg);
             None
         }
         TcpState::LastAck => {

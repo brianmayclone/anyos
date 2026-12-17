@@ -19,6 +19,7 @@ pub(crate) mod connect;
 pub(crate) mod input;
 pub(crate) mod recv;
 pub(crate) mod send;
+pub(crate) mod stream;
 pub(crate) mod tcb;
 pub(crate) mod timer;
 pub(crate) mod util;

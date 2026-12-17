@@ -67,7 +67,10 @@ pub fn send_ipv6(dst: Ipv6Addr, next_header: u8, payload: &[u8]) -> bool {
     let cfg = super::config();
 
     // Determine source address
-    let src_ip = if dst.is_link_local() || dst.is_multicast() {
+    let src_ip = if dst.is_loopback() {
+        // ::1 remains reachable without a configured interface.
+        Ipv6Addr::LOOPBACK
+    } else if dst.is_link_local() || dst.is_multicast() {
         cfg.ipv6_link_local
     } else if !cfg.ipv6_addr.is_unspecified() {
         cfg.ipv6_addr

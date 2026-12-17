@@ -578,6 +578,7 @@ pub fn close(socket_id: u32) -> u32 {
 
     // Get info and update state
     enum CloseInfo {
+        Drain(u64),
         V4(Ipv4Addr, u16, Ipv4Addr, u16, u32, u32, u16),
         V6(Ipv6Addr, u16, Ipv6Addr, u16, u32, u32, u16),
     }
@@ -593,6 +594,11 @@ pub fn close(socket_id: u32) -> u32 {
         };
 
         match tcb.state {
+            TcpState::Established | TcpState::CloseWait if tcb.stream.key != 0 => {
+                tcb.stream.closing = true;
+                Some(CloseInfo::Drain(tcb.stream.key))
+            }
+            TcpState::FinWait1 | TcpState::LastAck if tcb.stream.closing => None,
             TcpState::Established | TcpState::CloseWait => {
                 tcb.state = if tcb.state == TcpState::Established {
                     TcpState::FinWait1
@@ -641,6 +647,7 @@ pub fn close(socket_id: u32) -> u32 {
     };
 
     match send_info {
+        Some(CloseInfo::Drain(key)) => super::stream::pump(socket_id, key),
         Some(CloseInfo::V4(lip, lp, rip, rp, seq, ack_num, win)) => {
             send_segment(lip, lp, rip, rp, seq, ack_num, FIN | ACK, win, &[]);
         }

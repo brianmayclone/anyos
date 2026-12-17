@@ -17,6 +17,11 @@ use core::sync::atomic::Ordering;
 pub fn check_retransmissions() {
     let now = crate::arch::hal::timer_current_ticks();
 
+    // Pump at most one bounded burst per connection. ACKs normally drive
+    // this path. The timer also handles a reopened or stalled zero window.
+    let mut streams = [(0u32, 0u64); MAX_CONNECTIONS];
+    let mut count = 0;
+
     // ── Pass 1: flush any delayed ACKs that have been pending too long ──
     let mut delayed_acks: [(Ipv4Addr, u16, Ipv4Addr, u16, u32, u32, u16); 8] =
         [(Ipv4Addr([0; 4]), 0, Ipv4Addr([0; 4]), 0, 0, 0, 0); 8];
@@ -35,6 +40,10 @@ pub fn check_retransmissions() {
         };
         for i in 0..table.len() {
             if let Some(tcb) = table[i].as_mut() {
+                if super::stream::ready(tcb, now) {
+                    streams[count] = (i as u32, tcb.stream.key);
+                    count += 1;
+                }
                 if tcb.pending_ack && now.wrapping_sub(tcb.last_ack_tick) >= DELAYED_ACK_TICKS {
                     let win = tcb.advertised_window();
                     if tcb.is_ipv6 {
@@ -85,7 +94,12 @@ pub fn check_retransmissions() {
         send_segment_v6(lip, lp, rip, rp, seq, ack_num, ACK, win, &[]);
     }
 
+    for &(id, key) in &streams[..count] {
+        super::stream::pump(id, key);
+    }
+
     // ── Pass 2: retransmissions and cleanup ──
+    let now = crate::arch::hal::timer_current_ticks();
     let mut conns = TCP_CONNECTIONS.lock();
     let table = match conns.as_mut() {
         Some(t) => t,
@@ -121,9 +135,10 @@ pub fn check_retransmissions() {
 
             // Data retransmit for Established (from send_buf)
             should_retransmit = !tcb.send_buf.is_empty()
+                && super::stream::in_flight(tcb) > 0
                 && now.wrapping_sub(tcb.last_send_tick) >= rto
                 && tcb.retransmit_count < MAX_RETRANSMITS
-                && tcb.state == TcpState::Established;
+                && matches!(tcb.state, TcpState::Established | TcpState::CloseWait);
 
             // SYN / SYN-ACK retransmit
             should_syn_retransmit = (tcb.state == TcpState::SynReceived
@@ -203,7 +218,10 @@ pub fn check_retransmissions() {
             TCP_RETRANSMITS.fetch_add(1, Ordering::Relaxed);
             tcb.last_send_tick = now;
 
-            let len = tcb.send_buf.len().min(MSS);
+            // Do not transmit a queued Nagle tail as a retransmission.
+            let len = tcb.send_buf.len()
+                .min(super::stream::in_flight(tcb))
+                .min(super::stream::mss(tcb));
             if len == 0 {
                 continue;
             }

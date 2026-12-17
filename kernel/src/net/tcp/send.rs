@@ -249,8 +249,8 @@ pub(crate) fn send_syn_segment_v6(
     segment[15] = (window & 0xFF) as u8;
     segment[20] = 2;
     segment[21] = 4;
-    segment[22] = (MSS >> 8) as u8;
-    segment[23] = (MSS & 0xFF) as u8;
+    segment[22] = (MSS_V6 >> 8) as u8;
+    segment[23] = (MSS_V6 & 0xFF) as u8;
     segment[24] = 1;
     segment[25] = 3;
     segment[26] = 3;

@@ -30,6 +30,7 @@ pub(crate) const RECV_BUF_SIZE: usize = 2 * 1024 * 1024;
 pub(crate) const RECV_BUF_INITIAL_CAP: usize = 64 * 1024;
 /// Maximum segment size (standard Ethernet MTU minus IP+TCP headers).
 pub(crate) const MSS: usize = 1460;
+pub(crate) const MSS_V6: usize = MSS - 20;
 /// Base retransmission timeout in ticks (3 seconds at 100 Hz).
 pub(crate) const RETRANSMIT_TICKS: u32 = 300;
 /// Maximum retransmission attempts before giving up.
@@ -169,7 +170,8 @@ pub(crate) struct Tcb {
     // ── Out-of-order reassembly buffer ──
     pub ooo_buf: Vec<OooSegment>,
 
-    // ── Send buffer (all unACKed data from snd_una to snd_nxt) ──
+    /// Transmitted but unacknowledged bytes, then any queued unsent tail.
+    pub stream: super::stream::Stream,
     pub send_buf: VecDeque<u8>,
 
     // ── Retransmission state ──
@@ -227,6 +229,7 @@ impl Tcb {
             rcv_wnd_shift: 0,
             recv_buf: VecDeque::with_capacity(RECV_BUF_INITIAL_CAP),
             ooo_buf: Vec::new(),
+            stream: Default::default(),
             send_buf: VecDeque::new(),
             retransmit_count: 0,
             last_send_tick: 0,
