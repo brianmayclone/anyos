@@ -135,6 +135,7 @@ fn link(
                 | "vcruntime140.dll"
                 | "shell32.dll"
                 | "advapi32.dll"
+                | "crypt32.dll"
                 | "gdi32.dll"
                 | "ws2_32.dll"
                 | "user32.dll"

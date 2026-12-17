@@ -489,7 +489,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     // The core API set is provided by the single in-process PE32 runtime.
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
-         equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") || equals(name, "gdi32.dll") ||
+         equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") || equals(name, "gdi32.dll") ||
          equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "ucrtbase.dll") ||
          equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
         return U(&__ImageBase);
