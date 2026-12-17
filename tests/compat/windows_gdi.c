@@ -44,7 +44,29 @@ int SetDIBitsToDevice(Handle id, int x, int y, unsigned w, unsigned h, int sx,
   return h;
 }
 
+// Compare the clipped solid-span path with four original Bresenham
+// strokes on both orientations, including wide overlapping corners.
+static void check_borders(void) {
+  Color reference[13 * 9], actual[13 * 9];
+  for (int reversed = 0; reversed < 2; ++reversed) {
+    Image a = {reference, 13, 9, reversed}, b = {actual, 13, 9, reversed};
+    for (int x = -6; x <= 10; x += 2)
+      for (int y = -4; y <= 8; y += 3)
+        for (int width = 1; width <= 12; ++width) {
+          memset(reference, 0, sizeof reference);
+          memset(actual, 0, sizeof actual);
+          Point p[] = {{x,y}, {x+8,y}, {x+8,y+5}, {x,y+5}};
+          fill(&a, x, y, x+9, y+6, 0x112233);
+          for (int i = 0; i < 4; ++i)
+            raster_stroke(&a, p[i], p[(i+1)%4], 0, width, 0x88aa33, 13);
+          raster_rectangle(&b, x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
+          assert(!memcmp(reference, actual, sizeof reference));
+        }
+  }
+}
+
 int main(void) {
+  check_borders();
   Rect clip = {12, 0, 2000, 99};
   assert(EnumDisplayMonitors(0, &clip, check_monitor, 47));
   assert(!MonitorFromPoint((Point){-1, 200}, 0));

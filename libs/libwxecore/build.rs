@@ -6,6 +6,7 @@ mod win32;
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=keyboard.h");
+    println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");

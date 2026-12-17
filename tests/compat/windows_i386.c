@@ -361,6 +361,8 @@ API int GetObjectW(u32, int, void *);
 API int DeleteObject(u32);
 API u32 FormatMessageW(u32, const void *, u32, u32, void *, u32, const u32 *);
 API u32 GetStockObject(u32);
+API u32 CreatePen(int, int, u32);
+API int Rectangle(u32, int, int, int, int);
 API u32 SelectObject(u32, u32);
 API u32 GetCurrentObject(u32, u32);
 API u32 SetTextColor(u32, u32);
@@ -514,6 +516,21 @@ static int test_random(void) {
     return !!seen;
 }
 static unsigned init_count, destroy_count, paint_count;
+static int paint_border(u32 dc) {
+    u32 pen = CreatePen(0, 0, 0x1678ef), info[5] = {0, 1, 1, 0, 123};
+    u32 previous = SelectObject(dc, pen);
+    u32 brush = SelectObject(dc, GetStockObject(5));
+    if (!pen || !previous || !brush || DeleteObject(pen) || GetCurrentObject(dc, 1) != pen ||
+        GetObjectA(pen, 0, 0) != 16 || GetObjectW(pen, 15, info) || GetLastError() != 122 ||
+        GetObjectW(pen, sizeof(info), info) != 16 || info[0] || info[1] || info[2] ||
+        info[3] != 0x1678ef || info[4] != 123 || !Rectangle(dc, 349, 49, 387, 67) ||
+        SelectObject(dc, previous) != pen || !SelectObject(dc, brush) || !DeleteObject(pen))
+        return 0;
+    u32 replacement = CreatePen(1, 3, 0);
+    return replacement && replacement != pen && !SelectObject(dc, pen) && !DeleteObject(pen) &&
+           GetObjectA(replacement, 16, info) == 16 && info[0] == 0 && info[1] == 3 &&
+           DeleteObject(replacement) && !CreatePen(7, 1, 0) && GetLastError() == 87;
+}
 static int paint_client(u32 h) {
     u32 ps[17] = {0}, token, input[4] = {1}, graphics, brush;
     ps[16] = 123;
@@ -525,7 +542,7 @@ static int paint_client(u32 h) {
         GdipDeleteBrush(brush) || GdipDeleteGraphics(graphics) ||
         GdipCreateFromHDC(dc, &graphics) || GdipCreateSolidFill(0xff22c485, &brush) ||
         GdipFillRectangleI(graphics, brush, 368, 50, 18, 16) || GdipDeleteBrush(brush) ||
-        GdipDeleteGraphics(graphics) || !EndPaint(h, ps) || EndPaint(h, ps) ||
+        GdipDeleteGraphics(graphics) || !paint_border(dc) || !EndPaint(h, ps) || EndPaint(h, ps) ||
         GdipCreateFromHDC(dc, &graphics) != 2 || graphics)
         return 0;
     GdiplusShutdown(token);

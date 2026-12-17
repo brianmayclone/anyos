@@ -254,7 +254,9 @@ class Guest:
                     # The PE32 template paints two adjacent 18x16 swatches
                     # through separate GDI+ contexts. Check both writes
                     # survived presentation, independently of dialog position.
-                    row = b"\x14\x6d\xb4" * 18 + b"\x22\xc4\x85" * 18
+                    # The stock hollow brush must preserve both interiors.
+                    pen = b"\xef\x78\x16"
+                    row = pen + b"\x14\x6d\xb4" * 18 + b"\x22\xc4\x85" * 18 + pen
                     if pixels.count(row) < 16:
                         time.sleep(.2)
                         continue

@@ -145,7 +145,9 @@ windows and saving application preferences untested or unsupported.
 
 The following unit test covers clipping, overlapping copies, selected
 object lifetimes, alpha blending, padded 24-bit rows and DIB orientation.
-Use the generated header from your own WXE build.
+It also compares the shared rectangle renderer pixel by pixel against
+four line strokes at 45 positions, 12 pen widths and both row orders.
+The x86-64 CI build runs this test with the generated WXE font header.
 
 ```sh
 inc=$(dirname "$(find build -path '*/libwxecore-*/out/font.h' -print -quit)")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // GDI objects for the PE32 single-window UI thread.
 #include "runtime.h"
+#include "../gdi_raster.h"
 
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
@@ -215,7 +216,58 @@ static int get_brush(u32 h, int size, u8 *out) {
     __builtin_memcpy(out, value, sizeof value);
     return 12;
 }
+// LOGPEN contains a style, a POINT width and a COLORREF on both ABIs.
+typedef struct {
+    int style, width, unused;
+    u32 color;
+} Pen;
+_Static_assert(sizeof(Pen) == 16, "LOGPEN layout");
+enum { PEN_BASE = 0x58000000 };
+static struct {
+    u32 id;
+    Pen value;
+} pens[128];
+static u32 pen_serial;
+static const Pen *pen_object(u32 h) {
+    static const Pen white = {0, 1, 0, 0xffffff}, black = {0, 1, 0, 0}, empty = {5, 1, 0, 0};
+    if (h == STOCK + 6)
+        return &white;
+    if (h == STOCK + 7 || h == STOCK + 19)
+        return &black;
+    if (h == STOCK + 8)
+        return &empty;
+    unsigned i = h & 127;
+    return h && pens[i].id == h ? &pens[i].value : NULL;
+}
+u32 WIN(CreatePen, 12) CreatePen(int style, int width, u32 color) {
+    if (style < 0 || style > 6 || width < 0 || width > 512) {
+        SetLastError(87);
+        return 0;
+    }
+    if (width > 1 && style >= 1 && style <= 4)
+        style = 0;
+    for (unsigned i = 0; i < 128; i++) {
+        if (pens[i].id)
+            continue;
+        pens[i].value = (Pen){style, width, 0, color};
+        return pens[i].id = PEN_BASE | ((++pen_serial & 0x1ffff) << 7) | i;
+    }
+    SetLastError(8);
+    return 0;
+}
+
 static int get_object(u32 h, int size, u8 *out, int wide) {
+    const Pen *pen = pen_object(h);
+    if (pen) {
+        if (!out)
+            return sizeof(*pen);
+        if (size < (int)sizeof(*pen)) {
+            SetLastError(122);
+            return 0;
+        }
+        __builtin_memcpy(out, pen, sizeof(*pen));
+        return sizeof(*pen);
+    }
     if (stock_brush(h) || (h >> 24) == (BRUSH_BASE >> 24))
         return get_brush(h, size, out);
     const LogicalFont *font = font_object(h);
@@ -248,6 +300,10 @@ int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) { return get_object
 int WIN(DeleteObject, 4) DeleteObject(u32 h) {
     if (h - STOCK < 20 || in_use(h))
         return 0;
+    if (pen_object(h)) {
+        pens[h & 127].id = 0;
+        return 1;
+    }
     if ((h >> 24) == (BRUSH_BASE >> 24)) {
         if (__atomic_compare_exchange_n(brush_ids + (h & 127), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
             return 1;
@@ -402,7 +458,7 @@ u32 WIN(SelectObject, 8) SelectObject(u32 handle, u32 h) {
         slot = &d->font;
     else if (stock_brush(h) || brush(h))
         slot = &d->brush;
-    else if (h - (STOCK + 6) <= 2 || h == STOCK + 19)
+    else if (pen_object(h))
         slot = &d->pen;
     else {
         SetLastError(6);
@@ -508,5 +564,45 @@ int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, i
         return 0;
     out[0] = n * m.average;
     out[1] = m.height;
+    return 1;
+}
+
+// The shared rasterizer takes ARGB values. Win32 supplies COLORREFs.
+static u32 opaque_color(u32 value) { return 0xff000000 | swap_rb(value); }
+int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
+    Context *d = context(dc);
+    if (!d || l >= r || t >= b || !limited(l) || !limited(t) || !limited(r) || !limited(b))
+        return 0;
+    const Pen *p = pen_object(d->pen);
+    u32 br[3];
+    if (!p || !get_brush(d->brush, sizeof(br), (u8 *)br))
+        return 0;
+    int w, h;
+    u32 *pixels = wxe_dc_pixels(dc, &w, &h);
+    if (!pixels)
+        return 0;
+    Image im = {pixels, w, h, 0};
+    u32 outline = opaque_color(d->pen == STOCK + 19 ? d->dc_pen : p->color);
+    u32 interior = opaque_color(d->brush == STOCK + 18 ? d->dc_brush : br[1]);
+    int width = max_i(p->width, 1);
+    if (p->style == 6) {
+        // PS_INSIDEFRAME keeps even a wide stroke inside the given bounds.
+        fill(&im, l, t, r, min_i(t + width, b), outline);
+        fill(&im, l, max_i(b - width, t), r, b, outline);
+        fill(&im, l, t + width, min_i(l + width, r), b - width, outline);
+        fill(&im, max_i(r - width, l), t + width, r, b - width, outline);
+        if (!br[0])
+            fill(&im, l + width, t + width, r - width, b - width, interior);
+    } else {
+        if (p->style == 5) {
+            --r;
+            --b;
+        } else if (p->style && d->opaque == 2) {
+            raster_rectangle(&im, l, t, r, b, !br[0], interior, 0, 1, opaque_color(d->background), 13);
+            br[0] = 1;
+        }
+        raster_rectangle(&im, l, t, r, b, !br[0], interior, p->style, width, outline, 13);
+    }
+    wxe_dc_dirty();
     return 1;
 }

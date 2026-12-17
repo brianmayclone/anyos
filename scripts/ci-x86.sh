@@ -30,6 +30,10 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p asld --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 cmake -S . -B build -G Ninja -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
+font_header=$(find build/user-target -path '*/libwxecore-*/out/font.h' -print -quit)
+test -s "$font_header"
+cc -fwrapv -O2 -Wall -Wextra -I"$(dirname "$font_header")" tests/compat/windows_gdi.c -o build/ci-tests/windows_gdi
+build/ci-tests/windows_gdi
 xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests/boot.log
 grep -q 'El Torito boot img' build/ci-tests/boot.log
 rm -f build/ci-tests/krnl64

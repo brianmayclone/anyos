@@ -13,14 +13,8 @@
 #define EXPORT
 #define IMPORT
 #endif
-typedef uint32_t Color;
+#include "gdi_raster.h"
 typedef uintptr_t Handle;
-typedef struct {
-  int x, y;
-} Point;
-typedef struct {
-  int left, top, right, bottom;
-} Rect;
 typedef struct {
   Handle dc;
   int erase;
@@ -61,10 +55,6 @@ enum {
   MAX_PIXELS = 64 * 1024 * 1024
 };
 typedef struct {
-  Color *bits;
-  int w, h, bottom_up;
-} Image;
-typedef struct {
   unsigned kind, refs;
   Handle id;
   Color color;
@@ -84,13 +74,6 @@ static Context contexts[DCS], display;
 static Object backing;
 static unsigned generation, pixels;
 static int dirty;
-
-static Color swap_rb(Color v) {
-  return ((v & 255) << 16) | (v & 0xFF00) | ((v >> 16) & 255);
-}
-static int min_i(int a, int b) { return a < b ? a : b; }
-static int max_i(int a, int b) { return a > b ? a : b; }
-static int limited(int x) { return x >= -65536 && x <= 65536; }
 
 static Object *object(Handle id) {
   Object *p = &objects[id % OBJECTS];
@@ -187,9 +170,6 @@ static Image *image(Context *d) {
     return image(context(GetDC(0)));
   Image *im = &d->selected[BITMAP]->image;
   return im->bits ? im : NULL;
-}
-static Color *row(const Image *im, int y) {
-  return im->bits + (im->bottom_up ? im->h - y - 1 : y) * im->w;
 }
 static void changed(Context *d) {
   if (d && (d == &display || d->screen))
@@ -547,17 +527,6 @@ EXPORT Handle CreatePen(int style, int width, Color value) {
   o->style = style;
   return o->id;
 }
-static void fill(Image *im, int l, int t, int r, int b, Color color) {
-  l = max_i(l, 0);
-  t = max_i(t, 0);
-  r = min_i(r, im->w);
-  b = min_i(b, im->h);
-  for (int y = t; y < b; y++) {
-    Color *line = row(im, y);
-    for (int x = l; x < r; x++)
-      line[x] = color;
-  }
-}
 EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   Image *im = image(d);
@@ -620,41 +589,6 @@ EXPORT int MoveToEx(Handle id, int x, int y, Point *prev) {
   d->pos = (Point){x, y};
   return 1;
 }
-static void stroke(Context *d, Image *im, Point a, Point b) {
-  Object *pen = d->selected[PEN];
-  if (pen->style == 5)
-    return;
-  const int sx = a.x < b.x ? 1 : -1, sy = a.y < b.y ? 1 : -1;
-  const int dx = (b.x - a.x) * sx, dy = (a.y - b.y) * sy;
-  int error = dx + dy;
-  const unsigned pattern[] = {255, 0x3f, 0x55, 0x17, 0x57};
-  unsigned i = 0;
-  while (a.x != b.x || a.y != b.y) {
-    if (pattern[pen->style] & (1u << (i++ & 7))) {
-      int l = a.x - pen->width / 2, t = a.y - pen->width / 2;
-      for (int y = max_i(t, 0); y < min_i(t + pen->width, im->h); y++) {
-        Color *line = row(im, y);
-        for (int x = max_i(l, 0); x < min_i(l + pen->width, im->w); x++) {
-          if (d->rop == 6)
-            line[x] ^= 0xffffff;
-          else if (d->rop == 7)
-            line[x] ^= pen->color;
-          else
-            line[x] = pen->color;
-        }
-      }
-    }
-    int e = 2 * error;
-    if (e >= dy) {
-      error += dy;
-      a.x += sx;
-    }
-    if (e <= dx) {
-      error += dx;
-      a.y += sy;
-    }
-  }
-}
 EXPORT int LineTo(Handle id, int x, int y) {
   Context *d = context(id);
   Image *im = image(d);
@@ -662,7 +596,8 @@ EXPORT int LineTo(Handle id, int x, int y) {
       !limited(y))
     return 0;
   Point end = {x, y};
-  stroke(d, im, d->pos, end);
+  Object *pen = d->selected[PEN];
+  raster_stroke(im, d->pos, end, pen->style, pen->width, pen->color, d->rop);
   d->pos = end;
   changed(d);
   return 1;
@@ -674,11 +609,9 @@ EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
       !limited(b))
     return 0;
   Object *brush = d->selected[BRUSH];
-  if (brush->style != 5)
-    fill(im, l, t, r, b, brush->color);
-  Point corners[] = {{l, t}, {r - 1, t}, {r - 1, b - 1}, {l, b - 1}};
-  for (int i = 0; i < 4; i++)
-    stroke(d, im, corners[i], corners[(i + 1) % 4]);
+  Object *pen = d->selected[PEN];
+  raster_rectangle(im, l, t, r, b, brush->style != 5, brush->color, pen->style,
+                   pen->width, pen->color, d->rop);
   changed(d);
   return 1;
 }
