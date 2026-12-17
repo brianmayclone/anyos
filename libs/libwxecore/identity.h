@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+// Query only the local machine and the caller's effective anyOS user.
+// Convert UTF-8 once the optional machine prefix is in place.
+#pragma once
+#ifdef _M_IX86
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+static u32 WxeLocalHostName(char *out, u32 cap) { return wxe_call(0x2ac, U(out), cap, 0, 0); }
+static u32 WxeLocalUserName(char *out, u32 cap) { return wxe_call(0x2ab, U(out), cap, 0, 0); }
+#else
+#define WIN(name, bytes) EXPORT
+typedef uint32_t u32;
+typedef uint16_t u16;
+typedef uint8_t u8;
+__declspec(dllimport) int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+__declspec(dllimport) void SetLastError(u32);
+__declspec(dllimport) u32 WxeLocalHostName(char *, u32);
+__declspec(dllimport) u32 WxeLocalUserName(char *, u32);
+#endif
+static int identity_error(u32 code) {
+    SetLastError(code);
+    return 0;
+}
+static int identity_name(u16 *out, u32 *size, int user, int qualified) {
+    if (!size)
+        return identity_error(87);
+    char bytes[514];
+    u32 n = 0;
+    if (!user || qualified) {
+        n = WxeLocalHostName(bytes, 256);
+        if (!n || n > 256)
+            return identity_error(1355);
+        // The local computer component excludes the DNS suffix.
+        for (u32 i = 0; i < n; i++) {
+            if (bytes[i] == '.') {
+                n = i;
+                break;
+            }
+            if (bytes[i] >= 'a' && bytes[i] <= 'z')
+                bytes[i] -= 32;
+        }
+        if (!n)
+            return identity_error(1355);
+        if (qualified)
+            bytes[n++] = '\\';
+    }
+    if (user) {
+        u32 count = WxeLocalUserName(bytes + n, 256);
+        if (!count || count > 256)
+            return identity_error(1332);
+        n += count;
+    }
+    bytes[n] = 0;
+    int units = MultiByteToWideChar(65001, 0, bytes, -1, NULL, 0);
+    if (!units)
+        return 0;
+    if (!out || *size < (u32)units) {
+        *size = units;
+        return identity_error(qualified ? 234 : (user ? 122 : 111));
+    }
+    if (MultiByteToWideChar(65001, 0, bytes, -1, out, units) != units)
+        return 0;
+    *size = units - (!user || qualified);
+    return 1;
+}
+int WIN(GetComputerNameW, 8) GetComputerNameW(u16 *out, u32 *size) { return identity_name(out, size, 0, 0); }
+int WIN(GetUserNameW, 8) GetUserNameW(u16 *out, u32 *size) { return identity_name(out, size, 1, 0); }
+u8 WIN(GetUserNameExW, 12) GetUserNameExW(int format, u16 *out, u32 *size) {
+    // A non-domain account has no principal name or AD attributes.
+    if (format != 2)
+        return identity_error(1332);
+    return identity_name(out, size, 1, 1);
+}
