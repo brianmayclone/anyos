@@ -238,6 +238,49 @@ int mainCRTStartup(void) {
     int result = exercise(obj);
     if (release(obj) && !result)
         result = 5;
+    if (result)
+        return result;
+    // MSXML 6 can be activated by its versioned CLSID directly as a
+    // node. QueryInterface must return a document with the same identity.
+    static const U dom60[4] = {0x88d96a05, 0x11d4f192, 0x40005fa6, 0xe5513296};
+    static const U node[4] = {0x2933bf80, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    if (CLSIDFromProgID(L"MsXml2.DOMDocument.6.0", cls))
+        return 31;
+    for (U i = 0; i < 4; ++i)
+        if (cls[i] != dom60[i])
+            return 32;
+    if (!CLSIDFromProgID(L"Msxml2.DOMDocument.6.01", cls) ||
+        CoCreateInstance(dom60, NULL, 1, node, &obj) || !obj)
+        return 33;
+    Dom *root = obj;
+    void *document = NULL;
+    if (SLOT(root, 0, const U *, void **)(root, doc, &document) || document != obj || !release(root))
+        return 34;
+    static const U doc2[4] = {0x2933bf95, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    Dom *d = document;
+    void *extended = NULL;
+    if (SLOT(d, 0, const U *, void **)(d, doc2, &extended) || extended != document || !release(extended))
+        return 36;
+    W *key = SysAllocString(L"ProhibitDTD");
+    Value flag = {.type = 11, .b = -1}, val = {0};
+    if (!key || SLOT(d, 80, W *, Value)(d, key, flag) ||
+        SLOT(d, 81, W *, Value *)(d, key, &val) || val.type != 11 || val.b != -1)
+        return 37;
+    flag.b = 0;
+    if (SLOT(d, 80, W *, Value)(d, key, flag) != 0x80004001 ||
+        SLOT(d, 81, W *, Value *)(d, key, &val) || val.type != 11 || val.b != -1)
+        return 38;
+    SysFreeString(key);
+    key = SysAllocString(L"SelectionLanguage");
+    Value lang = {.type = 8, .s = SysAllocString(L"XPath")};
+    if (!key || !lang.s || SLOT(d, 80, W *, Value)(d, key, lang) ||
+        SLOT(d, 81, W *, Value *)(d, key, &val) || val.type != 8 || !equal(val.s, L"XPath") ||
+        VariantClear(&val) || VariantClear(&lang))
+        return 39;
+    SysFreeString(key);
+    result = exercise(document);
+    if (release(document) && !result)
+        result = 35;
     CoUninitialize();
     return result;
 }

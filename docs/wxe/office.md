@@ -15,7 +15,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Component | PE architecture | Result |
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
-| Extracted ODT `setup.exe /configure odt.xml` | i386 | Progressed past URLMON and the CRT worker imports. The last run logged `abort` and returned 3 |
+| Extracted ODT `setup.exe /configure odt.xml` | i386 | Loaded the local configuration through MSXML 6. The next missing CRT imports were `strtod` and `_localtime64_s`. The main process returned 127 |
 | Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. The independent child exited with 3 |
 | `InspectorOfficeGadget.exe` from `i320.cab` | i386 managed PE | A separate launch stopped at `mscoree.dll!_CorExeMain` with code 127 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
@@ -49,9 +49,10 @@ status and handle ownership. File associations, elevation, alternate
 verbs, window show hints and URI launch are outside this subset.
 
 These are separate diagnostic runs. The self-extractor did not complete.
-The runner staged the extracted setup using cabextract. The setup probe
-does not establish that the XML was processed. A failed dynamic lookup
-can be optional, and the cause of the abort in setup is still unknown.
+The runner staged the extracted setup using cabextract. A trace of
+`/configure` confirmed a successful local XML load and queries for
+`IXMLDOMElement`. This does not establish that all deployment settings
+were applied. A failed dynamic lookup can be optional.
 The [URLMON subset](https://github.com/brianmayclone/anyos/issues/82)
 classifies HTTP and HTTPS as Internet or restricted, never locally trusted.
 It refuses unsupported policy actions. The PE32 and PE32+ WinINet tests
@@ -167,6 +168,12 @@ can use `CLSIDFromProgID` and `CoCreateInstance` to obtain
 `IXMLDOMDocument` or `IDispatch`. This is a read-only, synchronous subset
 of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-versions/ms751206(v=vs.85)).
 
+- [MSXML 6 activation #145](https://github.com/brianmayclone/anyos/issues/145)
+  accepts `Msxml2.DOMDocument.6.0` or `CLSID_DOMDocument60` directly.
+  A client can request `IXMLDOMNode` and query the same document for
+  `IXMLDOMDocument2`. Its early-bound property methods expose
+  `ProhibitDTD=true` and `SelectionLanguage=XPath`. Attempts to enable DTDs
+  or switch query languages fail. Schema validation remains unsupported.
 - `load` accepts a local file path in a BSTR variant. Files may use
   UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
   UTF-16 BSTR. Each input is limited to 1 MiB. The parser allows up to

@@ -32,7 +32,7 @@ struct Object {
     Bool preserve;
     u32 items[];
 };
-static const void *const document_vt[76], *const element_vt[52], *const attribute_vt[46],
+static const void *const document_vt[82], *const element_vt[52], *const attribute_vt[46],
                   *const node_vt[43], *const list_vt[12], *const map_vt[17],
                   *const error_vt[14], *const factory_vt[5];
 
@@ -77,7 +77,11 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
             if (o->kind <= XML_DOCUMENT)
                 ok |= guid(iid, msxml);
             switch (o->kind) {
-            case XML_DOCUMENT: msxml[0] = 0x81; break;
+            case XML_DOCUMENT:
+                msxml[0] = 0x95; // IXMLDOMDocument2
+                ok |= guid(iid, msxml);
+                msxml[0] = 0x81;
+                break;
             case LIST: msxml[0] = 0x82; break;
             case MAP: msxml[0] = 0x83; break;
             case XML_ATTRIBUTE: msxml[0] = 0x85; break;
@@ -639,6 +643,50 @@ static int same_name(const u16 *s, const char *name) {
             return 0;
     return !*s;
 }
+// Expose the parser's actual fixed policies. Reject settings which would
+// require a DTD reader, remote resolution, or a different query language.
+static int property_name(const u16 *s, const char *name) {
+    if (!s || (SysStringByteLen(s) & 1))
+        return 0;
+    u32 n = 0;
+    while (name[n])
+        ++n;
+    return n == SysStringLen(s) && same_name(s, name);
+}
+static u32 __stdcall set_property(Object *o, const u16 *name, Variant v) {
+    if (o->thread != GetCurrentThreadId())
+        return WRONG_THREAD;
+    if (property_name(name, "prohibitdtd")) {
+        if (v.type != VT_BOOL)
+            return BAD_TYPE;
+        return v.boolean ? 0 : (u32)UNSUPPORTED;
+    }
+    if (property_name(name, "selectionlanguage")) {
+        if (v.type != VT_BSTR)
+            return BAD_TYPE;
+        return property_name(v.string, "xpath") ? 0 : (u32)UNSUPPORTED;
+    }
+    return INVALID;
+}
+static u32 __stdcall get_property(Object *o, const u16 *name, Variant *v) {
+    if (!v)
+        return POINTER;
+    *v = (Variant){0};
+    if (o->thread != GetCurrentThreadId())
+        return WRONG_THREAD;
+    if (property_name(name, "prohibitdtd")) {
+        v->type = VT_BOOL;
+        v->boolean = -1;
+    } else if (property_name(name, "selectionlanguage")) {
+        v->string = SysAllocString(L"XPath");
+        if (!v->string)
+            return OOM;
+        v->type = VT_BSTR;
+    } else {
+        return INVALID;
+    }
+    return 0;
+}
 static u32 __stdcall ids(Object *o, const u8 *iid, const u16 **names, u32 count, u32 lcid, int *out) {
     (void)lcid;
     if (!iid || !names || !out || !count || !names[0])
@@ -763,7 +811,8 @@ static const void *const document_vt[] = {
     /* 43 */ no1, no1, document_element, no1, no2, no1, no2, no2, no2, no3, no2, no2,
     /* 55 */ tags, no7, no2, load, ready_state, parse_error, no1, disabled, put_disabled,
     /* 64 */ no0, load_xml, no4, disabled, put_disabled, disabled, put_disabled,
-    /* 71 */ preserve, put_preserve, no4, no4, no4
+    /* 71 */ preserve, put_preserve, no4, no4, no4,
+    /* 76 */ no1, no1, no4, no1, set_property, get_property
 };
 static const void *const list_vt[] = {DISPATCH, item, length, next, reset, no1};
 static const void *const map_vt[] = {

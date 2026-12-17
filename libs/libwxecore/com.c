@@ -132,6 +132,8 @@ static uint32_t sequence;
 // may still override the ProgID or register their own apartment-local class.
 static const Guid dom_document = {{0x90, 0xbf, 0x33, 0x29, 0x36, 0x7b, 0xd2, 0x11,
                                    0xb2, 0x0e, 0, 0xc0, 0x4f, 0x98, 0x3e, 0x60}};
+static const Guid dom_document60 = {{0x05, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
+                                     0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 uint32_t wxe_xml_factory(const uint8_t *, void **);
 #endif
 
@@ -283,7 +285,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         ++match->readers;
     leave();
 #ifdef _M_IX86
-    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &dom_document))
+    if (!match && hr == (uint32_t)CLASS_NOT_REG &&
+        (equal_id(id, &dom_document) || equal_id(id, &dom_document60)))
         return wxe_xml_factory(iid->bytes, out);
 #endif
     if (!match)
@@ -407,15 +410,22 @@ uint32_t WIN(CLSIDFromProgID, 8) CLSIDFromProgID(const uint16_t *name, Guid *out
         return parse_class(text, out);
     }
 #ifdef _M_IX86
-    static const char xml[] = "microsoft.xmldom";
-    if (n == sizeof(xml) - 1) {
-        for (unsigned i = 0; i < n; ++i) {
+    static const struct {
+        const char *name;
+        const Guid *id;
+    } builtins[] = {{"microsoft.xmldom", &dom_document}, {"msxml2.domdocument.6.0", &dom_document60}};
+    for (unsigned j = 0; j < sizeof builtins / sizeof builtins[0]; ++j) {
+        const char *key = builtins[j].name;
+        unsigned i = 0;
+        for (; i < n && key[i]; ++i) {
             uint16_t c = path[PREFIX + i];
-            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != xml[i])
-                return CLASS_NOT_REG;
+            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != key[i])
+                break;
         }
-        *out = dom_document;
-        return 0;
+        if (i == n && !key[i]) {
+            *out = *builtins[j].id;
+            return 0;
+        }
     }
 #endif
     // There is no OLE 1 registration service in WXE.
