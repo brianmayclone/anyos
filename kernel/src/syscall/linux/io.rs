@@ -1315,6 +1315,7 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             );
             0
         }
+        TIOCGPGRP | TIOCSPGRP if linux_tty_detached() => linux_err(ENOTTY),
         TIOCGPGRP => {
             if !linux_fd_is_tty(fd) {
                 return linux_err(EBADF);

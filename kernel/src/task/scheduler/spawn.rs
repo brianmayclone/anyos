@@ -394,6 +394,7 @@ pub fn create_linux_clone_thread(
                     && t.state != crate::task::thread::ThreadState::Terminated
             }) {
                 thread.parent_tid = parent.tid;
+                thread.linux_job = parent.linux_job;
                 Some(sched.add_thread_blocked(thread))
             } else {
                 None

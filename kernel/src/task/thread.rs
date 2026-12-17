@@ -206,6 +206,16 @@ impl Default for FxState {
     }
 }
 
+/// Native IDs, translated only at the LXE boundary. All threads of a
+/// Linux process carry the same job state under the scheduler lock.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LinuxJob {
+    pub pgid: u32,
+    pub sid: u32,
+    pub detached: bool,
+    pub execed: bool,
+}
+
 /// A kernel or user thread with its own stack, saved context, and process metadata.
 pub struct Thread {
     pub tid: u32,
@@ -311,6 +321,7 @@ pub struct Thread {
     /// Linux real/saved/fs UID. The effective UID is stored in `uid` so native
     /// permission checks continue to use the active Linux credential.
     pub linux_identity: crate::task::linux_identity::LinuxIdentity,
+    pub(crate) linux_job: LinuxJob,
     pub linux_real_uid: u16,
     pub linux_saved_uid: u16,
     pub linux_fs_uid: u16,
@@ -540,6 +551,7 @@ impl Thread {
             uid: 0,
             gid: 0,
             linux_identity: crate::task::linux_identity::LinuxIdentity::initial(),
+            linux_job: LinuxJob::default(),
             linux_real_uid: 0,
             linux_saved_uid: 0,
             linux_fs_uid: 0,

@@ -5,7 +5,7 @@ use super::{get_cpu_id, SCHEDULER};
 use crate::fs::fd_table::FdKind;
 use crate::memory::address::PhysAddr;
 use crate::task::abi::AbiPersonality;
-use crate::task::thread::ThreadState;
+use crate::task::thread::{LinuxJob, ThreadState};
 
 /// Configure a thread as a user process.
 pub fn set_thread_user_info(tid: u32, pd: PhysAddr, brk: u64) {
@@ -54,7 +54,19 @@ pub fn set_thread_abi(tid: u32, abi: AbiPersonality) {
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(idx) = sched.find_idx(tid) {
+        // Fork inherits the parent's session. A native launcher anchors
+        // the initial group, so its Linux child can start a new session.
+        if abi.is_linux() && sched.threads[idx].linux_job.pgid == 0 {
+            let parent = sched.threads[idx].parent_tid;
+            let leader = if parent == 0 { tid } else { parent };
+            let mut job = sched.find_idx(parent).map(|p| sched.threads[p].linux_job)
+                .filter(|job| job.pgid != 0)
+                .unwrap_or(LinuxJob { pgid: leader, sid: leader, ..LinuxJob::default() });
+            job.execed = false;
+            sched.threads[idx].linux_job = job;
+        }
+        let thread = &mut sched.threads[idx];
         thread.abi = abi;
         if abi.is_linux() {
             thread.linux_identity.init_umask();
@@ -365,6 +377,61 @@ pub fn linux_process_id() -> u32 {
         }
     }
     me.tid
+}
+
+pub(crate) fn linux_job(tid: u32) -> Option<LinuxJob> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let t = &sched.threads[sched.find_idx(tid)?];
+    (t.abi.is_linux() && t.state != ThreadState::Terminated).then_some(t.linux_job)
+}
+
+pub(crate) enum LinuxJobError {
+    Missing,
+    Denied,
+    Executed,
+}
+
+/// None creates a session. Some(group) changes group within the same
+/// session. Check membership and publish to every sibling atomically.
+pub(crate) fn linux_change_job(pid: u32, group: Option<u32>) -> Result<(), LinuxJobError> {
+    use LinuxJobError::*;
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut().ok_or(Missing)?;
+    let me = &sched.threads[sched.current_idx(get_cpu_id()).ok_or(Missing)?];
+    let target = &sched.threads[sched.find_idx(pid).ok_or(Missing)?];
+    if target.pd_shared || !target.abi.is_linux() || target.state == ThreadState::Terminated {
+        return Err(Missing);
+    }
+    let pd = target.page_directory.ok_or(Missing)?;
+    let mut job = target.linux_job;
+    if Some(pd) != me.page_directory {
+        let parent = sched.find_idx(target.parent_tid).ok_or(Missing)?;
+        if group.is_none() || sched.threads[parent].page_directory != me.page_directory {
+            return Err(Missing);
+        }
+        if job.sid != me.linux_job.sid { return Err(Denied); }
+        if job.execed { return Err(Executed); }
+    }
+    let exists = |pgid, sid: Option<u32>| sched.threads.iter().any(|t| {
+        t.state != ThreadState::Terminated && t.linux_job.pgid == pgid
+            && sid.is_none_or(|sid| sid == t.linux_job.sid)
+    });
+    if let Some(pgid) = group {
+        if job.sid == pid || (pgid != pid && !exists(pgid, Some(job.sid))) {
+            return Err(Denied);
+        }
+        job.pgid = pgid;
+    } else {
+        if exists(pid, None) { return Err(Denied); }
+        job.pgid = pid;
+        job.sid = pid;
+        job.detached = true;
+    }
+    for t in sched.threads.iter_mut().filter(|t| t.page_directory == Some(pd)) {
+        t.linux_job = job;
+    }
+    Ok(())
 }
 
 /// Check if any OTHER live thread shares the same page directory.

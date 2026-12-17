@@ -150,6 +150,7 @@ pub fn exec_update_thread(tid: u32, new_pd: PhysAddr, brk: u64, user_pages: u32)
         // replacement image can corrupt four bytes at a stale TLS address.
         thread.linux_clear_child_tid = 0;
         thread.linux_identity.exec();
+        thread.linux_job.execed = true;
         // ASLR: randomize the mmap base within [0x20000000, 0x20000000 + 16 MiB)
         let mmap_rand =
             crate::task::loader::random_page_offset(crate::task::loader::ASLR_MMAP_MAX_PAGES);

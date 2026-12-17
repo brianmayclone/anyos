@@ -146,6 +146,8 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
 fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = linux_absolute_path(path);
     if abs == "/dev/tty" {
+        // Existing TTY descriptors survive setsid, the controlling TTY does not.
+        if linux_tty_detached() { return linux_err(6); } // ENXIO
         let pty_id = crate::task::scheduler::current_thread_pty_id();
         let kind = if pty_id != 0 {
             crate::fs::fd_table::FdKind::PtySlave { pty_id }

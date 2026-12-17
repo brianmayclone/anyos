@@ -945,38 +945,60 @@ pub(super) fn linux_tgkill(_tgid: i32, tid: i32, sig: u64) -> u64 {
     linux_kill(tid as i64, sig)
 }
 
+fn job_pid(pid: i32) -> Option<u32> {
+    use crate::task::scheduler;
+    match pid {
+        0 => Some(scheduler::linux_process_id()),
+        1.. => scheduler::linux_pid_native(pid as u32),
+        _ => None,
+    }
+}
+
+fn job_error(error: crate::task::scheduler::LinuxJobError) -> u64 {
+    use crate::task::scheduler::LinuxJobError::*;
+    linux_err(match error {
+        Missing => ESRCH,
+        Denied => EPERM,
+        Executed => EACCES,
+    })
+}
+
 pub(super) fn linux_setpgid(pid: i32, pgid: i32) -> u64 {
-    if pid < 0 {
-        return linux_err(ESRCH);
-    }
-    if pgid < 0 {
-        return linux_err(EINVAL);
-    }
-    if pid != 0 && !namespace::task_exists(pid as u32) {
-        return linux_err(ESRCH);
-    }
-    0
+    use crate::task::scheduler;
+    if pgid < 0 { return linux_err(EINVAL); }
+    let Some(pid) = job_pid(pid) else { return linux_err(ESRCH) };
+    let pgid = if pgid == 0 {
+        pid
+    } else if let Some(id) = scheduler::linux_pid_native(pgid as u32) {
+        id
+    } else {
+        return linux_err(EPERM);
+    };
+    scheduler::linux_change_job(pid, Some(pgid)).map_or_else(job_error, |_| 0)
 }
 
 pub(super) fn linux_getpgid(pid: i32) -> u64 {
-    if pid < 0 {
-        return linux_err(ESRCH);
-    }
-    if pid == 0 {
-        return crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64;
-    }
-    if !namespace::task_exists(pid as u32) {
-        return linux_err(ESRCH);
-    }
-    pid as u64
+    use crate::task::scheduler;
+    job_pid(pid).and_then(scheduler::linux_job)
+        .map_or_else(|| linux_err(ESRCH), |j| scheduler::linux_pid_visible(j.pgid) as u64)
 }
 
 pub(super) fn linux_setsid() -> u64 {
-    crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64
+    use crate::task::scheduler;
+    let pid = scheduler::linux_process_id();
+    scheduler::linux_change_job(pid, None)
+        .map_or_else(job_error, |_| scheduler::linux_pid_visible(pid) as u64)
 }
 
 pub(super) fn linux_getsid(pid: i32) -> u64 {
-    linux_getpgid(pid)
+    use crate::task::scheduler;
+    job_pid(pid).and_then(scheduler::linux_job)
+        .map_or_else(|| linux_err(ESRCH), |j| scheduler::linux_pid_visible(j.sid) as u64)
+}
+
+pub(super) fn linux_tty_detached() -> bool {
+    use crate::task::scheduler;
+    scheduler::linux_job(scheduler::current_tid()).is_some_and(|job| job.detached)
 }
 
 pub(super) fn linux_rt_sigpending(ptr: u64, len: u64) -> u64 {
