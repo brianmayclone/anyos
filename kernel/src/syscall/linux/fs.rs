@@ -67,7 +67,7 @@ pub(super) fn linux_stat(path_ptr: u64, stat_ptr: u64, nofollow: bool) -> u64 {
     if linux_fb_is_path(&abs) {
         return linux_fb_stat(stat_ptr);
     }
-    if let Some((file, pid)) = linux_proc_node(&abs) {
+    if let Some((file, pid)) = linux_proc_stat_node(&abs, nofollow) {
         return linux_write_proc_stat(stat_ptr, file, pid);
     }
     let path = linux_translate_path(&abs);
@@ -94,13 +94,13 @@ pub(super) fn linux_newfstatat(dirfd: i32, path_ptr: u64, stat_ptr: u64, flags: 
         if linux_fb_is_path(&abs) {
             return linux_fb_stat(stat_ptr);
         }
-        if let Some((file, pid)) = linux_proc_node(&abs) {
+        if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
             return linux_write_proc_stat(stat_ptr, file, pid);
         }
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         match result {
             Ok(abs) => {
-                if let Some((file, pid)) = linux_proc_node(&abs) {
+                if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
                     return linux_write_proc_stat(stat_ptr, file, pid);
                 }
                 return linux_err(ENOENT);
@@ -547,13 +547,13 @@ pub(super) fn linux_statx(
         if linux_fb_is_path(&abs) {
             return linux_fb_statx(statx_ptr);
         }
-        if let Some((file, pid)) = linux_proc_node(&abs) {
+        if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
             return linux_write_proc_statx(statx_ptr, file, pid);
         }
     } else if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         match result {
             Ok(abs) => {
-                if let Some((file, pid)) = linux_proc_node(&abs) {
+                if let Some((file, pid)) = linux_proc_stat_node(&abs, flags & LINUX_AT_SYMLINK_NOFOLLOW != 0) {
                     return linux_write_proc_statx(statx_ptr, file, pid);
                 }
                 return linux_err(ENOENT);
@@ -1216,14 +1216,28 @@ pub(super) fn linux_truncate(path_ptr: u64, len: u64) -> u64 {
     // off_t is signed — reject negative lengths; the VFS path is fully u64
     // now, so no 4 GiB clamp is needed.
     if (len as i64) < 0 {
-        return linux_err(EFBIG);
+        return linux_err(EINVAL);
     }
-    let path = match linux_translate_user_path(path_ptr) {
+    let path = match linux_translate_user_path(path_ptr)
+        .and_then(|path| linux_resolve_translated_path(&path, true, false))
+    {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    let st = match crate::fs::vfs::stat(&path) {
+        Ok(st) => st,
+        Err(e) => return linux_fs_err(e),
+    };
+    if st.file_type == crate::fs::file::FileType::Directory {
+        return linux_err(EISDIR);
+    }
+    let denied = linux_check_access(&st, 2);
+    if denied != 0 { return denied; }
     match crate::fs::vfs::truncate_to(&path, len) {
-        Ok(()) => 0,
+        Ok(()) => {
+            inotify::notify(&path, inotify::MODIFY);
+            0
+        }
         Err(e) => linux_fs_err(e),
     }
 }
@@ -1234,16 +1248,21 @@ pub(super) fn linux_ftruncate(fd: u32, len: u64) -> u64 {
     // off_t is signed — reject negative lengths; the VFS path is fully u64
     // now, so no 4 GiB clamp is needed.
     if (len as i64) < 0 {
-        return linux_err(EFBIG);
+        return linux_err(EINVAL);
     }
     let global_id = match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
             FdKind::File { global_id } => global_id,
-            FdKind::None => return linux_err(EBADF),
+            FdKind::LinuxPath { .. } | FdKind::None => return linux_err(EBADF),
             _ => return linux_err(EINVAL),
         },
         None => return linux_err(EBADF),
     };
+    match crate::fs::vfs::get_fd_flags(global_id) {
+        Ok(flags) if !flags.write => return linux_err(EINVAL),
+        Err(e) => return linux_fs_err(e),
+        _ => {}
+    }
     match crate::fs::vfs::ftruncate_to(global_id, len) {
         Ok(()) => {
             inotify::modified(global_id, 1);

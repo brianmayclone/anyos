@@ -3635,6 +3635,15 @@ impl ExFatFs {
             return Err(FsError::PermissionDenied);
         }
 
+        // Reserve checks happen under the volume lock, before touching the
+        // old FAT chain. A large failed extension must not fill the volume
+        // with partially allocated, unreachable clusters.
+        let cs = self.cluster_size() as u64;
+        let needed = new_size.div_ceil(cs).saturating_sub(old_size.div_ceil(cs));
+        if needed > self.free_clusters as u64 {
+            return Err(FsError::NoSpace);
+        }
+
         if new_size == 0 {
             if start_cluster >= 2 {
                 self.free_chain(start_cluster, was_contiguous, old_size)?;

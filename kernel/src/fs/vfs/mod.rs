@@ -6151,6 +6151,42 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     // reallocated clusters, leaving the file unreadable. Must run before
     // vfs_lock: sync_open_exfat_path acquires the VFS lock internally.
     sync_open_exfat_path(path, false)?;
+    if let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
+        = prepare_detached_stat(path, true)
+    {
+        // Resolve the current directory entry even after rename. Large
+        // zero-fill writes must not hold the global VFS lock.
+        let (inode, times) = {
+            let mut exfat = driver.lock_inner();
+            let (parent_path, filename) = split_parent_name(&relative)?;
+            let parent = resolve_exfat_path(&exfat, parent_path, true)?;
+            if parent.file_type != FileType::Directory {
+                return Err(FsError::NotADirectory);
+            }
+            let pc = crate::fs::exfat::decode_inode(parent.inode).0;
+            exfat.truncate_file_to(pc, filename, new_size)?;
+            let (inode, _, _, _, _, _, _, times) = exfat.lookup_in_dir(pc, filename)?;
+            (inode, times)
+        };
+        // Both path and descriptor forms change every open description,
+        // keeping each file offset unchanged, including beyond a new EOF.
+        let mut vfs = vfs_lock();
+        let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        for file in state.open_files.iter_mut().flatten() {
+            if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.path == path
+                && !file.entry_dirty && file.append_buffer.is_empty()
+            {
+                file.inode = inode;
+                file.size = new_size;
+                file.times = times;
+                file.readahead.reset(file.position);
+                file.seek_cache_offset = 0;
+                file.seek_cache_cluster = 0;
+            }
+        }
+        return Ok(());
+    }
+
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
@@ -6189,22 +6225,6 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
             let _ = crate::fs::fuse::fuse_call(&session, &req).map_err(fuse_err)?;
             return Ok(());
         }
-        if mnt_fs_type == FsType::ExFat {
-            let exfat = state
-                .mounted_exfat
-                .iter_mut()
-                .find(|(p, _)| p == mount_path)
-                .map(|(_, fs)| fs)
-                .ok_or(FsError::IoError)?;
-            let mut exfat = exfat.lock_inner();
-            let (parent_path, filename) = split_parent_name(relative_path)?;
-            let (pr_inode, parent_type, _) = exfat.lookup(parent_path)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            let pc = crate::fs::exfat::decode_inode(pr_inode).0;
-            return exfat.truncate_file_to(pc, filename, new_size);
-        }
         if new_size != 0 {
             return Err(FsError::NotSupported);
         }
@@ -6221,18 +6241,6 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     }
 
     // --- Generic root-FS dispatch (Phase 6 Step 6). ---
-    if state.root_fs_type == Some(FsType::ExFat) {
-        let exfat_drv = state.exfat_fs.as_ref().ok_or(FsError::IoError)?;
-        let mut exfat = exfat_drv.lock_inner();
-        let (parent_path, filename) = split_parent_name(path)?;
-        let parent = resolve_exfat_path(&exfat, parent_path, true)?;
-        if parent.file_type != FileType::Directory {
-            return Err(FsError::NotADirectory);
-        }
-        let pc = crate::fs::exfat::decode_inode(parent.inode).0;
-        return exfat.truncate_file_to(pc, filename, new_size);
-    }
-
     let root = state.root_fs().ok_or(FsError::IoError)?;
     if new_size == 0 {
         return root.truncate_by_path(path);
@@ -6251,82 +6259,6 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
         if !flags.write { return Err(FsError::PermissionDenied); }
         return shm::set_initial_size(slot_id, &obj, new_size);
     }
-    // Flush EVERY open writer for this path (not just this fd) before touching
-    // the chain, so no stale append buffer later writes into freed clusters.
-    // sync_open_exfat_path locks the VFS internally, so fetch the path first.
-    let sync_path = {
-        let vfs = vfs_lock();
-        let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        state
-            .open_files
-            .get(slot_id as usize)
-            .and_then(|e| e.as_ref())
-            .map(|f| f.path.clone())
-            .ok_or(FsError::BadFd)?
-    };
-    sync_open_exfat_path(&sync_path, false)?;
-    let exfat_plan = {
-        let vfs = vfs_lock();
-        let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        let file = state
-            .open_files
-            .get(slot_id as usize)
-            .and_then(|e| e.as_ref())
-            .ok_or(FsError::BadFd)?;
-        if file.file_type == FileType::Directory {
-            return Err(FsError::IsADirectory);
-        }
-        if !file.flags.write {
-            return Err(FsError::BadFd);
-        }
-        let driver = match file.fs_id {
-            3 => state.exfat_fs.as_ref().map(Arc::clone),
-            6 => state.mounted_exfat_handle_for_path(&file.path),
-            _ => None,
-        };
-        driver.map(|driver| {
-            let filename = file.path.rsplit('/').next().unwrap_or("");
-            (
-                driver,
-                file.path.clone(),
-                String::from(filename),
-                file.parent_cluster,
-                file.inode,
-                file.size,
-            )
-        })
-    };
-
-    if let Some((driver, path, filename, parent_cluster, inode, old_size)) = exfat_plan {
-        if filename.is_empty() {
-            return Err(FsError::InvalidPath);
-        }
-        let new_inode = {
-            let mut exfat = driver.lock_inner();
-            exfat.truncate_open_file_to(parent_cluster, &filename, inode, old_size, new_size)?
-        };
-        let mut vfs = vfs_lock();
-        let state = vfs.as_mut().ok_or(FsError::IoError)?;
-        let file = state
-            .open_files
-            .get_mut(slot_id as usize)
-            .and_then(|e| e.as_mut())
-            .ok_or(FsError::BadFd)?;
-        if file.path == path {
-            file.inode = new_inode;
-            file.size = new_size;
-            file.entry_dirty = false;
-            file.readahead.reset(file.position);
-            // Reset the seek cache on EVERY truncate, not only truncate-to-0: a
-            // shrink can flip the inode contiguous->fragmented and invalidate the
-            // cached seek cluster, which would otherwise misdirect later reads.
-            file.seek_cache_offset = 0;
-            file.seek_cache_cluster = 0;
-            publish_exfat_extent(state, slot_id as usize, inode);
-        }
-        return Ok(());
-    }
-
     let (path, fs_id) = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
@@ -6341,10 +6273,14 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
         if !file.flags.write {
             return Err(FsError::BadFd);
         }
+        if file.path_retired { return Err(FsError::NotFound); }
         (file.path.clone(), file.fs_id)
     };
 
     truncate_to(&path, new_size)?;
+    if matches!(fs_id, 3 | 6) {
+        return Ok(()); // Already updated all matching descriptions.
+    }
 
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -6358,7 +6294,7 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
     }
     file.size = new_size;
     file.readahead.reset(file.position);
-    if new_size == 0 && (fs_id == 0 || fs_id == 3 || fs_id == 6) {
+    if new_size == 0 && fs_id == 0 {
         file.inode = 0;
         file.seek_cache_offset = 0;
         file.seek_cache_cluster = 0;

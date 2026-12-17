@@ -116,6 +116,11 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         83 => LINUX_SYS_SYMLINK,
         85 => LINUX_SYS_READLINK,
         91 => LINUX_SYS_MUNMAP,
+        92 | 93 => {
+            // The original ABI takes a signed, 32-bit off_t.
+            args[1] = b as i32 as i64 as u64;
+            if number == 92 { LINUX_SYS_TRUNCATE } else { LINUX_SYS_FTRUNCATE }
+        }
         94 => LINUX_SYS_FCHMOD,
         114 => return waitpid(a as i32, b, c, d),
         117 => return ipc(a, b, c, d, e, f),
@@ -136,6 +141,11 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         183 => LINUX_SYS_GETCWD,
         191 => return getrlimit(a, b),
         192 => return linux_mmap(a, b, c, d, e as u32, f << 12),
+        193 | 194 => {
+            // i386 passes loff_t low word first, with no alignment hole.
+            args[1] = b | (c << 32);
+            if number == 193 { LINUX_SYS_TRUNCATE } else { LINUX_SYS_FTRUNCATE }
+        }
         195 => LINUX_SYS_STAT,
         196 => LINUX_SYS_LSTAT,
         197 => LINUX_SYS_FSTAT,
