@@ -315,8 +315,9 @@ Before spawning, the CLI diagnoses the ELF header:
 - prints `PT_INTERP` and resolved interpreter path.
 - reports missing interpreter paths.
 
-The spawned Linux process inherits Terminal stdin/stdout pipes. `lxe` waits
-for the child and prints a non-zero exit status.
+The spawned Linux process inherits Terminal stdin/stdout pipes. `lxe run`
+waits for the child and returns its exit status to the caller. Invalid
+arguments, failed launches and failed waits return 1.
 
 ## Running Linux applications without root
 

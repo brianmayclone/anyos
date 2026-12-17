@@ -107,7 +107,8 @@ class Guest:
         time.sleep(self.delay)
 
     def enter(self, text):
-        keys = {" ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "y": "z", "z": "y"}
+        keys = {" ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "_": "shift-slash",
+                "+": "bracket_right", "*": "shift-bracket_right", "y": "z", "z": "y"}
         for char in text:
             self.key(keys.get(char, char))
         self.key("ret")
@@ -158,13 +159,25 @@ class Guest:
         self.done = rb"lxe exit: tid=\d+ parent=" + tid + rb" code=0 "
         time.sleep(1)
 
-    def command(self, command, timeout=90):
+    def command(self, command, timeout=90, *, expected_status=0):
         print(command, flush=True)
         self.enter(command)
-        out = self.wait(self.done, timeout)
-        check(b"[FATAL]" not in out and b"[ERROR]" not in out, f"{command} failed")
+        finished = self.done.replace(b"code=0 ", rb"code=(\d+) ")
+        out = self.wait(finished, timeout)
+        status = int(re.search(finished, out)[1])
+        check(status == expected_status,
+              f"{command} returned {status}, expected {expected_status}, see {self.log}")
+        if status == 0:
+            check(b"[FATAL]" not in out and b"[ERROR]" not in out, f"{command} failed, see {self.log}")
         time.sleep(.65)
         return out
+
+    def linux_status(self):
+        out = self.command("lxe run /opt/missing_test+y", expected_status=1)
+        check(b"failed to start" in out and b"missing_test+y" in out, "missing ELF launch")
+        # The exec replacement in exitgroup.c exits with 70 + EXEC.
+        out = self.command("lxe run /opt/exitgroup replaced", expected_status=75)
+        check(b"exited with status 75" in out, "Linux child status")
 
     def windows(self):
         out = self.command("wxe run /system/bin/hello.exe")
@@ -316,6 +329,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     check(b"libs found in cache" in out and b"libc.so.6" in out, "ld.so.cache")
                     out = guest.command("lxe run /bin/bash /opt/check.sh", 300)
                     check(b"LXE_OK" in out and b"exited with status" not in out, "Linux commands")
+                guest.linux_status()
                 check(b"EVENTS_OK" in guest.command("lxe run /opt/events"), "epoll/eventfd")
                 check(b"EXIT_GROUP_OK rounds=64" in guest.command("lxe run /opt/exitgroup", 240),
                       "exit_group with a running sibling")

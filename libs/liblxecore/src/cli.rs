@@ -106,7 +106,12 @@ pub fn run_cli(raw: &str) {
                 process::exit(1);
             }
         }
-        Some("run") => run(&mut config, &argv[1..]),
+        Some("run") => {
+            let status = run(&mut config, &argv[1..]).unwrap_or(1);
+            if status != 0 {
+                process::exit(status);
+            }
+        }
         Some("gui") => {
             if !gui(&config, &argv[1..]) {
                 process::exit(1);
@@ -453,19 +458,19 @@ fn status(config: &LxeConfig) {
     }
 }
 
-fn run(config: &mut LxeConfig, args: &[&str]) {
+fn run(config: &mut LxeConfig, args: &[&str]) -> Option<u32> {
     if args.is_empty() {
         log_error!("lxe run: missing Linux ELF64 path");
-        return;
+        return None;
     }
 
     let (program, params) = if args[0] == "--user" {
         if !args.get(1).is_some_and(|path| path.starts_with('/')) {
             log_error!("lxe run --user: expected an absolute Linux executable path");
-            return;
+            return None;
         }
         if !user_launcher_installed(config) {
-            return;
+            return None;
         }
         (USER_LAUNCHER, &args[1..])
     } else {
@@ -475,13 +480,14 @@ fn run(config: &mut LxeConfig, args: &[&str]) {
         Ok(lease) => lease,
         Err(err) => {
             log_fatal!("lxe run: lxed unavailable: {}", err);
-            return;
+            return None;
         }
     };
     let path = resolve_run_path(&config.rootfs, program);
     let child_args = join_args(params);
-    run_linux_process(config, "lxe run", &path, &child_args);
+    let status = run_linux_process(config, "lxe run", &path, &child_args);
     lease.release();
+    status
 }
 
 fn shell(config: &mut LxeConfig, args: &[&str]) {
