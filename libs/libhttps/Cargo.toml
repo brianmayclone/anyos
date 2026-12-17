@@ -1,0 +1,15 @@
+[package]
+name = "libhttps"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+
+[features]
+host = ["anyos_std/host"]
+
+[build-dependencies]
+webpki-roots = "=1.0.6"

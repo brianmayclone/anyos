@@ -23,9 +23,9 @@ struct session {
 };
 _Static_assert(_Alignof(struct session) <= 8, "session alignment");
 
-size_t ai_tls_size(void) { return sizeof(struct session); }
+size_t https_tls_size(void) { return sizeof(struct session); }
 
-int ai_tls_init(struct session *s, const char *name, const unsigned char *entropy,
+int https_tls_init(struct session *s, const char *name, const unsigned char *entropy,
                 uint32_t days, uint32_t seconds, void *ctx,
                 int (*rd)(void *, unsigned char *, size_t),
                 int (*wr)(void *, const unsigned char *, size_t))
@@ -50,12 +50,12 @@ int ai_tls_init(struct session *s, const char *name, const unsigned char *entrop
     return 1;
 }
 
-int ai_tls_send(struct session *s, const void *buf, size_t len)
+int https_tls_send(struct session *s, const void *buf, size_t len)
 {
     return br_sslio_write_all(&s->stream, buf, len) >= 0 && br_sslio_flush(&s->stream) >= 0;
 }
 
-int ai_tls_read(struct session *s, void *buf, size_t len)
+int https_tls_read(struct session *s, void *buf, size_t len)
 {
     return br_sslio_read(&s->stream, buf, len);
 }

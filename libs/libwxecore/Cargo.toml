@@ -7,13 +7,14 @@ edition = "2021"
 libwxeui = { path = "../libwxeui" }
 anyos_std = { path = "../stdlib" }
 libconf_schema = { path = "../libconf_schema" }
+libhttps = { path = "../libhttps" }
 libhttp_client = { path = "../libhttp_client" }
 libtls = { path = "../libtls" }
 libzip_client = { path = "../libzip_client" }
 
 [features]
 default = []
-host = ["anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libtls/host", "libzip_client/host"]
+host = ["anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libhttps/host", "libtls/host", "libzip_client/host"]
 
 [lib]
 name = "libwxecore"

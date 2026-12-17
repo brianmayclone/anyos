@@ -73,6 +73,7 @@ file(GLOB_RECURSE ANYOS_SELFHOST_ANYRC_SRCS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
   "${CMAKE_SOURCE_DIR}/libs/libinfer/*"
   "${CMAKE_SOURCE_DIR}/libs/libai/*"
+  "${CMAKE_SOURCE_DIR}/libs/libhttps/*"
   "${CMAKE_SOURCE_DIR}/libs/libmcp/*"
   "${CMAKE_SOURCE_DIR}/libs/stdlib/*"
   "${CMAKE_SOURCE_DIR}/libs/libstd/*"
@@ -119,6 +120,10 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libai
     -DDST=${ANYOS_SELFHOST_ROOT}/libs/libai
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libhttps
+    -DDST=${ANYOS_SELFHOST_ROOT}/libs/libhttps
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libmcp
@@ -193,6 +198,7 @@ file(GLOB_RECURSE ANYOS_SOURCE_MIRROR_DEPS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/*"
   "${CMAKE_SOURCE_DIR}/libs/libinfer/*"
   "${CMAKE_SOURCE_DIR}/libs/libai/*"
+  "${CMAKE_SOURCE_DIR}/libs/libhttps/*"
   "${CMAKE_SOURCE_DIR}/libs/libmcp/*"
   "${CMAKE_SOURCE_DIR}/libs/stdlib/*"
   "${CMAKE_SOURCE_DIR}/libs/libstd/Cargo.toml"
@@ -244,6 +250,10 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libai
     -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libai
+    -P ${FILTERED_COPY_SCRIPT}
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_SOURCE_DIR}/libs/libhttps
+    -DDST=${ANYOS_SOURCE_MIRROR_ROOT}/libs/libhttps
     -P ${FILTERED_COPY_SCRIPT}
   COMMAND ${CMAKE_COMMAND}
     -DSRC=${CMAKE_SOURCE_DIR}/libs/libmcp
@@ -381,9 +391,11 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libai/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libhttps/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libai/Cargo.toml"
-  "${CMAKE_SOURCE_DIR}/libs/libai/build.rs"
-  "${CMAKE_SOURCE_DIR}/libs/libai/https.c"
+  "${CMAKE_SOURCE_DIR}/libs/libhttps/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libhttps/build.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libhttps/https.c"
   "${CMAKE_SOURCE_DIR}/libs/libinfer/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libinfer/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libmcp/src/*.rs"

@@ -81,13 +81,13 @@ fn main() {
     }
     run(&mut cc);
     let mut ar = Command::new("ar");
-    ar.current_dir(&out).args(["rcs", "libai_tls.a", "https.o"]);
+    ar.current_dir(&out).args(["rcs", "libhttps_tls.a", "https.o"]);
     for source in files {
         ar.arg(Path::new(source.file_name().unwrap()).with_extension("o"));
     }
     run(&mut ar);
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=ai_tls");
+    println!("cargo:rustc-link-lib=static=https_tls");
     if target == "none" {
         let native = ssl.join("build_x64");
         println!(

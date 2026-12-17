@@ -45,7 +45,7 @@ def stage_sources(base, corefs):
                 # only the demo model, never other local inference weights.
                 files.update(Path(asset) for asset in (
                     "apps/assistant/Info.conf",
-                    "libs/libai/https.c",
+                    "libs/libhttps/https.c",
                     "libs/libwifi/eap_tls.c",
                     "libs/libwifi/LICENSE.wpa_core",
                     "libs/libwifi/PATENTS.wpa_core",

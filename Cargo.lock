@@ -1603,9 +1603,9 @@ name = "libai"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libhttps",
  "libinfer",
  "libmcp",
- "webpki-roots",
  "zeroize",
 ]
 
@@ -1744,6 +1744,15 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+]
+
+[[package]]
+name = "libhttps"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "webpki-roots",
+ "zeroize",
 ]
 
 [[package]]
@@ -1940,6 +1949,7 @@ dependencies = [
  "anyos_std",
  "libconf_schema",
  "libhttp_client",
+ "libhttps",
  "libtls",
  "libwxeui",
  "libzip_client",

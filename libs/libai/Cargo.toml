@@ -7,12 +7,10 @@ license = "MIT"
 [dependencies]
 libinfer = { path = "../libinfer", optional = true }
 anyos_std = { path = "../../libs/stdlib" }
+libhttps = { path = "../libhttps" }
 libmcp = { path = "../libmcp" }
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 
 [features]
 inference = ["dep:libinfer", "libinfer/gpu"]
-host = ["anyos_std/host", "libmcp/host"]
-
-[build-dependencies]
-webpki-roots = "=1.0.6"
+host = ["anyos_std/host", "libmcp/host", "libhttps/host"]
