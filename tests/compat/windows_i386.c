@@ -926,7 +926,39 @@ CRT int _localtime64_s(int *, const int64_t *);
 CRT int _gmtime64_s(int *, const int64_t *);
 CRT double strtod(const char *, char **);
 CRT int rand_s(u32 *);
+CRT long strtol(const char *, char **, int);
+CRT int64_t strtoll(const char *, char **, int);
+CRT uint64_t strtoull(const char *, char **, int);
+CRT long wcstol(const uint16_t *, uint16_t **, int);
+CRT unsigned long wcstoul(const uint16_t *, uint16_t **, int);
+CRT int64_t _wcstoi64(const uint16_t *, uint16_t **, int);
+CRT uint64_t _wcstoui64(const uint16_t *, uint16_t **, int);
+CRT int64_t _wtoi64(const uint16_t *);
 int _fltused = 0;
+static int crt_integer_test(void) {
+    char *end;
+    uint16_t *wide;
+    const char *empty = "  -!";
+    *_errno() = 0;
+    if (strtoll(empty, &end, 0) || end != empty || strtol("0x", &end, 0) || *end != 'x' ||
+        strtoll(" -0X8000000000000000;", &end, 0) != INT64_MIN || *end != ';' ||
+        strtoull("18446744073709551615", &end, 10) != UINT64_MAX || *end ||
+        strtoull("-1", 0, 10) != UINT64_MAX || wcstol(L"0779", &wide, 0) != 63 || *wide != '9' ||
+        wcstoul(L"Zz.", &wide, 36) != 1295 || *wide != '.' || _wtoi64(L"-4294967296") != -4294967296LL ||
+        _wcstoi64(L"7fffffffffffffff", &wide, 16) != INT64_MAX || *wide ||
+        _wcstoui64(L"0xffffffffffffffff", 0, 16) != UINT64_MAX || *_errno())
+        return 0;
+    if (strtoll("9223372036854775808123;", &end, 10) != INT64_MAX || *end != ';' || *_errno() != 34)
+        return 0;
+    *_errno() = 0;
+    if (strtoull("-18446744073709551616", &end, 10) != UINT64_MAX || *end || *_errno() != 34)
+        return 0;
+    *_errno() = 0;
+    if (wcstol(L"-2147483649!", &wide, 10) != INT32_MIN || *wide != '!' || *_errno() != 34)
+        return 0;
+    return !strtol(empty, &end, 37) && end == empty && *_errno() == 22;
+}
+
 static int crt_math_test(void) {
     typedef double (__vectorcall *Binary)(double, double);
     typedef double (__vectorcall *Unary)(double);
@@ -1745,6 +1777,8 @@ int mainCRTStartup(void) {
         return 190;
     if (!crt_math_test())
         return 191;
+    if (!crt_integer_test())
+        return 192;
     if (!window_test())
         return 78;
     if (!status_test())

@@ -277,6 +277,14 @@ EXPORTS
  _localtime64_s
  _gmtime64_s
  strtod
+ strtol
+ strtoll
+ strtoull
+ wcstol
+ wcstoul
+ _wcstoi64
+ _wcstoui64
+ _wtoi64
  rand_s
  _beginthreadex
  _endthreadex

@@ -15,7 +15,7 @@ with external networking disabled. Each test used the built-in WXE loader.
 | Component | PE architecture | Result |
 | --- | --- | --- |
 | ODT self-extractor | i386 | Launched a second PE32 process. The last unresolved lookup was `DeactivateActCtx`. The initial process returned `0xffffffff` |
-| Extracted ODT `setup.exe /configure odt.xml` | i386 | Loaded the configuration through MSXML 6 and passed [CRT conversions #148](https://github.com/brianmayclone/anyos/issues/148) and [the SSE2 power helper #152](https://github.com/brianmayclone/anyos/issues/152). The main process returned 127 at [strtoll #153](https://github.com/brianmayclone/anyos/issues/153) |
+| Extracted ODT `setup.exe /configure odt.xml` | i386 | Loaded the configuration through MSXML 6. Delay-loading [SHLWAPI #154](https://github.com/brianmayclone/anyos/issues/154) raised `0xc06d007e` |
 | Retail disc `Setup.exe /autorun` | i386 | Launched `Office\Setup32.exe` and returned 0. The independent child exited with 3 |
 | `InspectorOfficeGadget.exe` from `i320.cab` | i386 managed PE | A separate launch stopped at `mscoree.dll!_CorExeMain` with code 127 |
 | Retail `Office/Setup64.exe` | i386 | With the x64 bootstrap cabinets staged, setup presented a 352 × 216 window. It passed the profile-root lookup and exited with 3. No installation was confirmed |
@@ -51,7 +51,10 @@ verbs, window show hints and URI launch are outside this subset.
 These are separate diagnostic runs. The self-extractor did not complete.
 The runner staged the extracted setup using cabextract. A trace of
 `/configure` confirmed a successful local XML load and queries for
-`IXMLDOMElement`. This does not establish that all deployment settings
+`IXMLDOMElement`. Further runs passed [CRT conversions #148](https://github.com/brianmayclone/anyos/issues/148),
+[the SSE2 power helper #152](https://github.com/brianmayclone/anyos/issues/152)
+and [strtoll #153](https://github.com/brianmayclone/anyos/issues/153).
+This does not establish that all deployment settings
 were applied. A failed dynamic lookup can be optional.
 The [URLMON subset](https://github.com/brianmayclone/anyos/issues/82)
 classifies HTTP and HTTPS as Internet or restricted, never locally trusted.

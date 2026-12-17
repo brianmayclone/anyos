@@ -42,6 +42,84 @@ static u32 quotient(uint64_t *n, u32 radix) {
     *n = ((uint64_t)(hi / radix) << 32) | q;
     return r;
 }
+
+// Integer input uses the same unit reader and 64/32 divide as formatting.
+// Compute a cutoff once, then keep scanning past overflow for the end pointer.
+static u32 int_digit(u32 ch) {
+    if (ch >= '0' && ch <= '9')
+        return ch - '0';
+    ch |= 32;
+    return ch >= 'a' && ch <= 'z' ? ch - 'a' + 10 : 36;
+}
+static uint64_t parse_integer(const void *src, u32 *end, int base, int wide, int bits, int sign) {
+    *end = 0;
+    if (!src || base < 0 || base == 1 || base > 36) {
+        *_errno() = 22;
+        return 0;
+    }
+    u32 i = 0, c;
+    while ((c = unit(src, wide, i)) == ' ' || (c >= 9 && c <= 13))
+        ++i;
+    int negative = c == '-';
+    if (negative || c == '+')
+        ++i;
+    if ((!base || base == 16) && unit(src, wide, i) == '0' &&
+        (unit(src, wide, i + 1) | 32) == 'x' && int_digit(unit(src, wide, i + 2)) < 16) {
+        i += 2;
+        base = 16;
+    }
+    if (!base)
+        base = unit(src, wide, i) == '0' ? 8 : 10;
+    uint64_t limit = bits == 32 ? UINT32_MAX : UINT64_MAX;
+    if (sign)
+        limit = (limit >> 1) + negative;
+    uint64_t cutoff = limit, value = 0;
+    u32 last = quotient(&cutoff, (u32)base);
+    int overflow = 0;
+    for (; (c = int_digit(unit(src, wide, i))) < (u32)base; ++i) {
+        if (value > cutoff || (value == cutoff && c > last))
+            overflow = 1;
+        if (!overflow)
+            value = value * (u32)base + c;
+        *end = i + 1;
+    }
+    if (overflow) {
+        *_errno() = 34;
+        if (!sign)
+            return limit;
+        value = limit;
+    }
+    return negative ? 0 - value : value;
+}
+
+#define PARSE_INTEGER(name, type, ch, sign)                                             \
+    CRT type name(const ch *s, ch **end, int base) {                                   \
+        u32 count;                                                                       \
+        uint64_t n = parse_integer(s, &count, base, sizeof(ch) == 2, sizeof(type) * 8, sign); \
+        if (end)                                                                         \
+            *end = s ? (ch *)s + count : NULL;                                           \
+        return (type)n;                                                                  \
+    }
+PARSE_INTEGER(strtol, long, char, 1)
+PARSE_INTEGER(strtoul, unsigned long, char, 0)
+PARSE_INTEGER(strtoll, int64_t, char, 1)
+PARSE_INTEGER(strtoull, uint64_t, char, 0)
+PARSE_INTEGER(wcstol, long, u16, 1)
+PARSE_INTEGER(wcstoul, unsigned long, u16, 0)
+PARSE_INTEGER(wcstoll, int64_t, u16, 1)
+PARSE_INTEGER(wcstoull, uint64_t, u16, 0)
+#undef PARSE_INTEGER
+CRT int64_t _strtoi64(const char *s, char **end, int base) { return strtoll(s, end, base); }
+CRT uint64_t _strtoui64(const char *s, char **end, int base) { return strtoull(s, end, base); }
+CRT int64_t _wcstoi64(const u16 *s, u16 **end, int base) { return wcstoll(s, end, base); }
+CRT uint64_t _wcstoui64(const u16 *s, u16 **end, int base) { return wcstoull(s, end, base); }
+CRT int atoi(const char *s) { return strtol(s, NULL, 10); }
+CRT long atol(const char *s) { return strtol(s, NULL, 10); }
+CRT int64_t atoll(const char *s) { return strtoll(s, NULL, 10); }
+CRT int64_t _atoi64(const char *s) { return strtoll(s, NULL, 10); }
+CRT int _wtoi(const u16 *s) { return wcstol(s, NULL, 10); }
+CRT int64_t _wtoi64(const u16 *s) { return wcstoll(s, NULL, 10); }
+
 static int number(const void *fmt, int wide, u32 *at, const u32 **args) {
     int val = 0;
     if (unit(fmt, wide, *at) == '*') {
