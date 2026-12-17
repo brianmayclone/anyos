@@ -428,7 +428,7 @@ impl Filesystem for FatFsDriver {
             uid: 0,
             gid: 0,
             mode: 0o755,
-            mtime,
+            times: mtime.into(),
         })
     }
 

@@ -553,7 +553,7 @@ impl Filesystem for NtfsFsDriver {
             uid: 0,
             gid: 0,
             mode: 0o555, // read + execute, no write — read-only volume
-            mtime: modified,
+            times: modified.into(),
         })
     }
 

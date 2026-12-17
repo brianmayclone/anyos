@@ -273,7 +273,7 @@ pub(super) fn linux_resolve_translated_path_inner(
                 return linux_resolve_translated_path_inner(
                     rootfs,
                     &next,
-                    true,
+                    follow_last,
                     allow_missing_final,
                     depth + 1,
                 );

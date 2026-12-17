@@ -4,6 +4,8 @@
 
 mod overwrite;
 mod swap;
+mod timestamps;
+use crate::fs::timestamps::{FileTimes, TimeUpdate};
 pub(crate) use swap::SwapExtent;
 #[cfg(feature = "kunit")]
 pub(crate) use swap::{test_split_page, test_zero_stream};
@@ -254,40 +256,6 @@ fn align_up_u64(value: u64, align: u64) -> u64 {
 // exFAT timestamp conversion
 // =====================================================================
 
-/// Convert exFAT 32-bit timestamp to Unix timestamp.
-/// Format: [31:25]=year-1980, [24:21]=month, [20:16]=day, [15:11]=hour, [10:5]=minute, [4:0]=2-seconds
-fn exfat_timestamp_to_unix(ts: u32) -> u32 {
-    if ts == 0 {
-        return 0;
-    }
-    let year = 1980 + ((ts >> 25) & 0x7F) as u32;
-    let month = ((ts >> 21) & 0xF) as u32;
-    let day = ((ts >> 16) & 0x1F) as u32;
-    let hour = ((ts >> 11) & 0x1F) as u32;
-    let minute = ((ts >> 5) & 0x3F) as u32;
-    let second = ((ts & 0x1F) * 2) as u32;
-    if month < 1 || month > 12 || day < 1 || day > 31 {
-        return 0;
-    }
-    // Reuse FAT module's helper
-    crate::fs::fat::dos_datetime_to_unix(
-        ((year - 1980) as u16) << 9 | (month as u16) << 5 | day as u16,
-        (hour as u16) << 11 | (minute as u16) << 5 | (second / 2) as u16,
-    )
-}
-
-/// Convert Unix timestamp to exFAT 32-bit timestamp.
-fn unix_to_exfat_timestamp(unix: u32) -> u32 {
-    let (date, time) = crate::fs::fat::unix_to_dos_datetime(unix);
-    let year = ((date >> 9) & 0x7F) as u32;
-    let month = ((date >> 5) & 0xF) as u32;
-    let day = (date & 0x1F) as u32;
-    let hour = ((time >> 11) & 0x1F) as u32;
-    let minute = ((time >> 5) & 0x3F) as u32;
-    let second = (time & 0x1F) as u32;
-    (year << 25) | (month << 21) | (day << 16) | (hour << 11) | (minute << 5) | second
-}
-
 /// Get current RTC time as exFAT 32-bit timestamp.
 #[cfg(target_arch = "x86_64")]
 fn current_exfat_timestamp() -> u32 {
@@ -346,8 +314,7 @@ struct FoundEntry {
     uid: u16,
     gid: u16,
     mode: u16,
-    /// Modification time as Unix timestamp
-    mtime: u32,
+    times: FileTimes,
 }
 
 const DIR_LOOKUP_CACHE_LIMIT: usize = 4096;
@@ -1972,10 +1939,6 @@ impl ExFatFs {
             let entry_mode = u16::from_le_bytes([buf[i + 10], buf[i + 11]]);
             let entry_mode = if entry_mode == 0 { 0xFFF } else { entry_mode };
 
-            // Read LastModifiedTimestamp (bytes 12-15 of 0x85 entry) and convert to Unix
-            let exfat_mtime = u32::from_le_bytes(buf[i + 12..i + 16].try_into().ok()?);
-            let mtime_unix = exfat_timestamp_to_unix(exfat_mtime);
-
             let collected = Self::collect_name(buf, i, secondary_count, name_length);
             if Self::names_equal_utf16(&collected, target_name) {
                 return Some(FoundEntry {
@@ -1989,7 +1952,7 @@ impl ExFatFs {
                     uid: entry_uid,
                     gid: entry_gid,
                     mode: entry_mode,
-                    mtime: mtime_unix,
+                    times: timestamps::read(&buf[i..]),
                 });
             }
 
@@ -2039,10 +2002,6 @@ impl ExFatFs {
             let gid = u16::from_le_bytes([buf[i + 8], buf[i + 9]]);
             let mode = u16::from_le_bytes([buf[i + 10], buf[i + 11]]);
             let mode = if mode == 0 { 0xFFF } else { mode };
-            let exfat_mtime = match buf[i + 12..i + 16].try_into() {
-                Ok(bytes) => u32::from_le_bytes(bytes),
-                Err(_) => break,
-            };
             let collected = Self::collect_name(buf, i, secondary_count, name_length);
             if let Some(name) = Self::utf16_name_to_string(&collected) {
                 complete &= self.dir_cache_insert(
@@ -2059,7 +2018,7 @@ impl ExFatFs {
                         uid,
                         gid,
                         mode,
-                        mtime: exfat_timestamp_to_unix(exfat_mtime),
+                        times: timestamps::read(&buf[i..]),
                     },
                 );
             }
@@ -2264,6 +2223,7 @@ impl ExFatFs {
         // [12..15] = LastModifiedTimestamp (exFAT format)
         let now = current_exfat_timestamp();
         set[12..16].copy_from_slice(&now.to_le_bytes());
+        set[16..20].copy_from_slice(&now.to_le_bytes());
 
         // -- Stream Extension (0xC0) --
         let s = 32;
@@ -2306,13 +2266,13 @@ impl ExFatFs {
     /// Returns `(encoded_inode, file_type, size)` where encoded_inode has
     /// the contiguous bit set if the file uses NoFatChain.
     pub fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        self.lookup_with_mtime(path).map(|(inode, kind, size, _)| (inode, kind, size))
+        self.lookup_with_times(path).map(|(inode, kind, size, _)| (inode, kind, size))
     }
 
-    pub(crate) fn lookup_with_mtime(&self, path: &str) -> Result<(u32, FileType, u64, u32), FsError> {
+    pub(crate) fn lookup_with_times(&self, path: &str) -> Result<(u32, FileType, u64, FileTimes), FsError> {
         let path = path.trim_start_matches('/');
         if path.is_empty() {
-            return Ok((self.root_cluster, FileType::Directory, 0, 0));
+            return Ok((self.root_cluster, FileType::Directory, 0, FileTimes::default()));
         }
 
         let components: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -2343,7 +2303,7 @@ impl ExFatFs {
                             FileType::Regular
                         };
                         let inode = encode_inode(found.first_cluster, found.contiguous);
-                        return Ok((inode, ft, found.data_length, found.mtime));
+                        return Ok((inode, ft, found.data_length, found.times));
                     } else if !is_dir {
                         return Err(FsError::NotADirectory);
                     } else {
@@ -2360,12 +2320,12 @@ impl ExFatFs {
     /// Look up a single name in a directory.
     /// Returns `(encoded_inode, file_type, size, is_symlink)`.
     /// Lookup a name in a directory.
-    /// Returns (inode, file_type, size, is_symlink, uid, gid, mode, mtime_unix).
+    /// Returns (inode, file_type, size, is_symlink, uid, gid, mode, times).
     pub fn lookup_in_dir(
         &self,
         dir_cluster: u32,
         name: &str,
-    ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, u32), FsError> {
+    ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, FileTimes), FsError> {
         if let Some(found) = self.dir_cache_lookup(dir_cluster, name) {
             self.validate_found_entry_cluster(&found, name)?;
             let is_symlink = found.attributes & ATTR_SYMLINK != 0;
@@ -2384,7 +2344,7 @@ impl ExFatFs {
                 found.uid,
                 found.gid,
                 found.mode,
-                found.mtime,
+                found.times,
             ));
         }
 
@@ -2409,7 +2369,7 @@ impl ExFatFs {
                     found.uid,
                     found.gid,
                     found.mode,
-                    found.mtime,
+                    found.times,
                 ))
             }
             None => Err(FsError::NotFound),
@@ -2452,22 +2412,44 @@ impl ExFatFs {
 
     /// Set the mode bits for a path (update bytes 10-11 of the File Directory Entry).
     pub fn set_mode(&mut self, path: &str, mode: u16) -> Result<(), FsError> {
-        self.update_entry_perms(path, None, None, Some(mode))
+        self.patch_metadata(path, |entry, _| {
+            entry[10..12].copy_from_slice(&mode.to_le_bytes());
+            Ok(())
+        }).map(|_| ())
     }
 
-    /// Set the owner (uid, gid) for a path.
     pub fn set_owner(&mut self, path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
-        self.update_entry_perms(path, Some(uid), Some(gid), None)
+        self.patch_metadata(path, |entry, _| {
+            entry[6..8].copy_from_slice(&uid.to_le_bytes());
+            entry[8..10].copy_from_slice(&gid.to_le_bytes());
+            Ok(())
+        }).map(|_| ())
     }
 
-    /// Update uid/gid/mode in the on-disk File Directory Entry.
-    fn update_entry_perms(
+    pub(crate) fn set_times(
         &mut self,
         path: &str,
-        new_uid: Option<u16>,
-        new_gid: Option<u16>,
-        new_mode: Option<u16>,
-    ) -> Result<(), FsError> {
+        change: TimeUpdate,
+        checked_permissions: (u16, u16, u16),
+    ) -> Result<FileTimes, FsError> {
+        self.patch_metadata(path, |entry, found| {
+            // Revalidate the caller's ownership / access check while holding
+            // the volume lock, before touching the directory entry.
+            if checked_permissions != (found.uid, found.gid, found.mode) {
+                return Err(FsError::PermissionDenied);
+            }
+            if !timestamps::apply(entry, change) {
+                return Err(FsError::InvalidPath);
+            }
+            Ok(())
+        })
+    }
+
+    fn patch_metadata(
+        &mut self,
+        path: &str,
+        patch: impl FnOnce(&mut [u8], FoundEntry) -> Result<(), FsError>,
+    ) -> Result<FileTimes, FsError> {
         let path = path.trim_start_matches('/');
         if path.is_empty() {
             return Err(FsError::InvalidPath); // Can't change root
@@ -2489,20 +2471,15 @@ impl ExFatFs {
             }
         };
 
-        self.update_perms_in_dir(parent_cluster, filename, new_uid, new_gid, new_mode)
+        self.patch_metadata_in_dir(decode_inode(parent_cluster).0, filename, patch)
     }
 
-    /// Update uid/gid/mode of an entry identified by `(parent_cluster, name)`
-    /// in-place. `None` fields are left unchanged. Used by chmod/chown and to
-    /// preserve ownership across `rename`.
-    fn update_perms_in_dir(
+    fn patch_metadata_in_dir(
         &mut self,
         parent_cluster: u32,
         filename: &str,
-        new_uid: Option<u16>,
-        new_gid: Option<u16>,
-        new_mode: Option<u16>,
-    ) -> Result<(), FsError> {
+        patch: impl FnOnce(&mut [u8], FoundEntry) -> Result<(), FsError>,
+    ) -> Result<FileTimes, FsError> {
         let cs = self.cluster_size() as usize;
         let mut cur = parent_cluster;
         loop {
@@ -2514,31 +2491,17 @@ impl ExFatFs {
                     return Err(FsError::PermissionDenied);
                 }
                 let i = found.file_entry_offset;
-                // Update uid/gid/mode in-place
-                if let Some(uid) = new_uid {
-                    cbuf[i + 6..i + 8].copy_from_slice(&uid.to_le_bytes());
-                }
-                if let Some(gid) = new_gid {
-                    cbuf[i + 8..i + 10].copy_from_slice(&gid.to_le_bytes());
-                }
-                if let Some(mode) = new_mode {
-                    cbuf[i + 10..i + 12].copy_from_slice(&mode.to_le_bytes());
-                }
+                patch(&mut cbuf[i..i + 32], found)?;
                 // Recompute checksum
                 let total = 1 + found.secondary_count as usize;
                 let checksum = Self::entry_set_checksum(&cbuf[i..i + total * 32], total);
                 cbuf[i + 2..i + 4].copy_from_slice(&checksum.to_le_bytes());
                 // Write back
                 self.write_cluster(cur, &cbuf)?;
-                let updated = FoundEntry {
-                    uid: new_uid.unwrap_or(found.uid),
-                    gid: new_gid.unwrap_or(found.gid),
-                    mode: new_mode.unwrap_or(found.mode),
-                    ..found
-                };
-                self.dir_cache_insert(parent_cluster, filename, updated);
+                let updated = self.find_entry_in_buf(&cbuf[i..], filename).ok_or(FsError::IoError)?;
+                self.dir_cache_insert(parent_cluster, filename, FoundEntry { file_entry_offset: i, ..updated });
                 self.metadata_dirty = true;
-                return Ok(());
+                return Ok(updated.times);
             }
 
             match self.next_cluster(cur) {
@@ -3279,9 +3242,31 @@ impl ExFatFs {
         if entry_set.is_empty() {
             return Err(FsError::InvalidPath);
         }
+        let entry = FoundEntry {
+            unwritten: false,
+            first_cluster,
+            data_length,
+            attributes: attr,
+            contiguous,
+            file_entry_offset: 0,
+            secondary_count: entry_set[1],
+            uid,
+            gid,
+            mode: 0xFFF,
+            times: timestamps::read(&entry_set),
+        };
+        self.insert_entry_set(parent_cluster, name, &entry_set, entry)
+    }
+
+    fn insert_entry_set(
+        &mut self,
+        parent_cluster: u32,
+        name: &str,
+        entry_set: &[u8],
+        entry: FoundEntry,
+    ) -> Result<(), FsError> {
         let num = entry_set.len() / 32;
         let cs = self.cluster_size() as usize;
-        let mtime = exfat_timestamp_to_unix(current_exfat_timestamp());
         self.ensure_dir_indexed(parent_cluster)?;
         let indexed = self.dir_cache_is_indexed(parent_cluster);
         if indexed {
@@ -3300,26 +3285,14 @@ impl ExFatFs {
                 }
 
                 if let Some(off) = Self::find_free_entries(&cbuf, num) {
-                    cbuf[off..off + entry_set.len()].copy_from_slice(&entry_set);
+                    cbuf[off..off + entry_set.len()].copy_from_slice(entry_set);
                     self.write_cluster(cur, &cbuf)?;
                     self.metadata_dirty = true;
                     self.set_dir_insert_hint(parent_cluster, cur);
                     self.dir_cache_insert(
                         parent_cluster,
                         name,
-                        FoundEntry {
-                            unwritten: false,
-                            first_cluster,
-                            data_length,
-                            attributes: attr,
-                            contiguous,
-                            file_entry_offset: off,
-                            secondary_count: (num - 1) as u8,
-                            uid,
-                            gid,
-                            mode: 0xFFF,
-                            mtime,
-                        },
+                        FoundEntry { file_entry_offset: off, ..entry },
                     );
                     return Ok(());
                 }
@@ -3331,26 +3304,10 @@ impl ExFatFs {
                         self.write_fat_entry(cur, new)?;
                         self.metadata_dirty = true;
                         let mut new_buf = vec![0u8; cs];
-                        new_buf[..entry_set.len()].copy_from_slice(&entry_set);
+                        new_buf[..entry_set.len()].copy_from_slice(entry_set);
                         self.write_cluster(new, &new_buf)?;
                         self.set_dir_insert_hint(parent_cluster, new);
-                        self.dir_cache_insert(
-                            parent_cluster,
-                            name,
-                            FoundEntry {
-                                unwritten: false,
-                                first_cluster,
-                                data_length,
-                                attributes: attr,
-                                contiguous,
-                                file_entry_offset: 0,
-                                secondary_count: (num - 1) as u8,
-                                uid,
-                                gid,
-                                mode: 0xFFF,
-                                mtime,
-                            },
-                        );
+                        self.dir_cache_insert(parent_cluster, name, entry);
                         return Ok(());
                     }
                 }
@@ -3372,26 +3329,14 @@ impl ExFatFs {
             self.read_cluster(cur, &mut cbuf)?;
 
             if let Some(off) = Self::find_free_entries(&cbuf, num) {
-                cbuf[off..off + entry_set.len()].copy_from_slice(&entry_set);
+                cbuf[off..off + entry_set.len()].copy_from_slice(entry_set);
                 self.write_cluster(cur, &cbuf)?;
                 self.metadata_dirty = true;
                 self.set_dir_insert_hint(parent_cluster, cur);
                 self.dir_cache_insert(
                     parent_cluster,
                     name,
-                    FoundEntry {
-                        unwritten: false,
-                        first_cluster,
-                        data_length,
-                        attributes: attr,
-                        contiguous,
-                        file_entry_offset: off,
-                        secondary_count: (num - 1) as u8,
-                        uid,
-                        gid,
-                        mode: 0xFFF,
-                        mtime,
-                    },
+                    FoundEntry { file_entry_offset: off, ..entry },
                 );
                 return Ok(());
             }
@@ -3402,26 +3347,10 @@ impl ExFatFs {
         self.write_fat_entry(tail, new)?;
         self.metadata_dirty = true;
         let mut new_buf = vec![0u8; cs];
-        new_buf[..entry_set.len()].copy_from_slice(&entry_set);
+        new_buf[..entry_set.len()].copy_from_slice(entry_set);
         self.write_cluster(new, &new_buf)?;
         self.set_dir_insert_hint(parent_cluster, new);
-        self.dir_cache_insert(
-            parent_cluster,
-            name,
-            FoundEntry {
-                unwritten: false,
-                first_cluster,
-                data_length,
-                attributes: attr,
-                contiguous,
-                file_entry_offset: 0,
-                secondary_count: (num - 1) as u8,
-                uid,
-                gid,
-                mode: 0xFFF,
-                mtime,
-            },
-        );
+        self.dir_cache_insert(parent_cluster, name, entry);
         Ok(())
     }
 
@@ -3468,9 +3397,9 @@ impl ExFatFs {
         }
         let cluster = found.first_cluster;
         let size = found.data_length;
-        let is_dir = (found.attributes & 0x10) != 0;
+        let new_name_utf16 = Self::validate_name_utf16_len(new_name)?;
         let contiguous = found.contiguous;
-        let (src_uid, src_gid, src_mode) = (found.uid, found.gid, found.mode);
+        let src = found.file_entry_offset;
 
         if self.lookup_in_dir(new_parent, new_name).is_ok() {
             self.delete_file(new_parent, new_name)?;
@@ -3515,20 +3444,22 @@ impl ExFatFs {
             contiguous
         };
 
-        // Create new entry pointing to the same cluster chain
-        self.create_entry(new_parent, new_name, is_dir, cluster, size, store_contiguous)?;
-        // Preserve the source's ownership/permissions. create_entry would
-        // otherwise reset them to the calling thread's uid/gid and mode 0xFFF,
-        // which breaks permission-sensitive payloads (e.g. dpkg maintainer
-        // scripts: "update-ca-certificates: Permission denied").
-        self.update_perms_in_dir(
-            new_parent,
-            new_name,
-            Some(src_uid),
-            Some(src_gid),
-            Some(src_mode),
-        )?;
-        Ok(())
+        // Preserve attributes (including symlinks), ownership and all timestamp
+        // bytes in the original write, without a second directory scan or I/O.
+        let mut set = Self::build_entry_set_from_utf16(
+            &new_name_utf16, found.attributes, cluster, size, store_contiguous,
+            found.uid, found.gid, found.mode,
+        );
+        set[6..25].copy_from_slice(&raw[src + 6..src + 25]);
+        let checksum = Self::entry_set_checksum(&set, set.len() / 32);
+        set[2..4].copy_from_slice(&checksum.to_le_bytes());
+        let entry = FoundEntry {
+            contiguous: store_contiguous,
+            file_entry_offset: 0,
+            secondary_count: set[1],
+            ..found
+        };
+        self.insert_entry_set(new_parent, new_name, &set, entry)
     }
 
     /// Delete a file or directory and free its cluster chain.
@@ -3615,6 +3546,10 @@ impl ExFatFs {
                 // Update LastModifiedTimestamp in File Directory Entry
                 let now = current_exfat_timestamp();
                 cbuf[off + 12..off + 16].copy_from_slice(&now.to_le_bytes());
+                cbuf[off + 16..off + 20].copy_from_slice(&now.to_le_bytes());
+                // Never retain an earlier caller-supplied fraction or offset.
+                cbuf[off + 21] = 0;
+                cbuf[off + 23..off + 25].fill(0);
 
                 cbuf[s + 8..s + 16].copy_from_slice(&sz.to_le_bytes()); // ValidDataLength
                 cbuf[s + 20..s + 24].copy_from_slice(&new_cluster.to_le_bytes());
@@ -3644,7 +3579,7 @@ impl ExFatFs {
                         uid: found.uid,
                         gid: found.gid,
                         mode: found.mode,
-                        mtime: exfat_timestamp_to_unix(now),
+                        times: timestamps::read(&cbuf[off..]),
                     },
                 );
                 return Ok(());
@@ -3845,7 +3780,7 @@ impl ExFatFs {
         let num = entry_set.len() / 32;
         let cs = self.cluster_size() as usize;
         let mut cur = parent_cluster;
-        let mtime = exfat_timestamp_to_unix(current_exfat_timestamp());
+        let times = timestamps::read(&entry_set);
 
         loop {
             let mut cbuf = vec![0u8; cs];
@@ -3869,7 +3804,7 @@ impl ExFatFs {
                         uid,
                         gid,
                         mode: 0xFFF,
-                        mtime,
+                        times,
                     },
                 );
                 return Ok(());
@@ -3898,7 +3833,7 @@ impl ExFatFs {
                             uid,
                             gid,
                             mode: 0xFFF,
-                            mtime,
+                            times,
                         },
                     );
                     return Ok(());
@@ -4164,7 +4099,7 @@ impl Filesystem for ExFatFsDriver {
             uid: entry.uid,
             gid: entry.gid,
             mode: entry.mode,
-            mtime: entry.mtime,
+            times: entry.times,
         })
     }
 

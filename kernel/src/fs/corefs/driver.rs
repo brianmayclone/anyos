@@ -1417,7 +1417,7 @@ impl Filesystem for CoreFsDriver {
             mode: i.metadata.mode as u16,
             // CoreFS stores Timestamp fields on the inode —
             // project to Unix seconds for the VFS StatResult.
-            mtime: i.modified_at.as_secs() as u32,
+            times: (i.modified_at.as_secs() as u32).into(),
         })
     }
 

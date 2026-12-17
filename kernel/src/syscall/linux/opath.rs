@@ -13,10 +13,12 @@ struct Entry {
     id: u32,
     refs: usize,
     file: Arc<PathFile>,
+    path: String,
+    linked: bool,
+    times: crate::fs::timestamps::FileTimes,
 }
 
 struct PathFile {
-    path: String,
     flags: u64,
     stat: crate::fs::vfs::StatResult,
     target: Option<String>,
@@ -67,7 +69,6 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let file = Arc::new(PathFile {
         identity: linux_stat_identity(&path),
-        path,
         stat,
         target,
         flags: flags & (O_PATH | O_DIRECTORY | O_NOFOLLOW),
@@ -77,7 +78,14 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
         if files.len() >= 4096 || files.iter().any(|f| f.id == id) {
             return Err(23);
         } // ENFILE
-        files.push(Entry { id, refs: 1, file });
+        files.push(Entry {
+            id,
+            refs: 1,
+            path,
+            linked: true,
+            times: file.stat.times,
+            file,
+        });
     }
     let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxPath { id }) else {
         path_decref(id);
@@ -94,15 +102,60 @@ pub(super) fn flags(id: u32) -> u64 {
 }
 
 pub(super) fn path(id: u32) -> Option<String> {
-    get(id).map(|f| f.path.clone())
+    FILES
+        .lock()
+        .iter()
+        .find(|f| f.id == id)
+        .map(|f| f.path.clone())
 }
 
-pub(super) fn directory(id: u32) -> Result<String, i32> {
-    let f = get(id).ok_or(EBADF)?;
-    if f.stat.is_symlink || f.stat.file_type != crate::fs::file::FileType::Directory {
+pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
+    let files = FILES.lock();
+    let f = files.iter().find(|f| f.id == id).ok_or(EBADF)?;
+    if !f.linked {
+        return Err(ENOENT);
+    }
+    if directory
+        && (f.file.stat.is_symlink || f.file.stat.file_type != crate::fs::file::FileType::Directory)
+    {
         return Err(ENOTDIR);
     }
     Ok(f.path.clone())
+}
+
+pub(super) fn directory(id: u32) -> Result<String, i32> {
+    attached_path(id, true)
+}
+
+pub(super) fn update_times(path: &str, times: crate::fs::timestamps::FileTimes) {
+    for f in FILES.lock().iter_mut() {
+        if f.linked && f.path == path {
+            f.times = times;
+        }
+    }
+}
+
+/// Preserve fstat on detached O_PATH handles. An empty-path update must
+/// never be redirected to a later file at the same name.
+pub(super) fn moved(old: &str, new: Option<&str>) {
+    if new == Some(old) {
+        return;
+    }
+    for f in FILES.lock().iter_mut().filter(|f| f.linked) {
+        if Some(f.path.as_str()) == new {
+            f.linked = false;
+        } else if f.path == old
+            || f.path
+                .strip_prefix(old)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+        {
+            if let Some(target) = new {
+                f.path.replace_range(..old.len(), target);
+            } else {
+                f.linked = false;
+            }
+        }
+    }
 }
 
 pub(super) fn readlink(fd: u32, buf: u64, size: u64) -> u64 {
@@ -122,8 +175,12 @@ pub(super) fn readlink(fd: u32, buf: u64, size: u64) -> u64 {
 }
 
 pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
-    let Some(file) = get(id) else {
-        return linux_err(EBADF);
+    let (file, times) = {
+        let files = FILES.lock();
+        let Some(entry) = files.iter().find(|entry| entry.id == id) else {
+            return linux_err(EBADF);
+        };
+        (entry.file.clone(), entry.times)
     };
     let (dev, ino) = file.identity;
     let st = &file.stat;
@@ -152,7 +209,7 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
         uid,
         st.gid as u32,
         fs::linux_visible_mode(ty, st.mode as u32),
-        st.mtime,
+        times,
     );
     0
 }

@@ -20,6 +20,7 @@ use crate::fs::iso9660::Iso9660Fs;
 use crate::fs::ntfs::{NtfsFs, NtfsFsDriver};
 use crate::fs::overlayfs::OverlayFs;
 use crate::fs::smbfs::SmbFs;
+use crate::fs::timestamps::{FileTimes, TimeUpdate};
 use crate::sync::mutex::{Mutex, MutexGuard};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -423,7 +424,11 @@ fn retarget_open_exfat_paths_after_rename(old_path: &str, new_path: &str) {
         let Some(file) = entry.as_mut() else {
             continue;
         };
-        if file.fs_id != 3 && file.fs_id != 6 {
+        if !matches!(file.fs_id, 3 | 6) || file.path_retired {
+            continue;
+        }
+        if old_path != new_path && file.path == new_path {
+            file.path_retired = true;
             continue;
         }
         if file.path == old_path {
@@ -945,7 +950,7 @@ static SWAP_RESERVATION: AtomicU32 = AtomicU32::new(0);
 
 struct DetachedOpenResult {
     swap_reservation: u32,
-    mtime: u32,
+    times: FileTimes,
     path: String,
     file_type: FileType,
     flags: FileFlags,
@@ -1154,7 +1159,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
 
             Ok(DetachedOpenResult {
                 swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
-                mtime: 0,
+                times: FileTimes::default(),
                 path: plan.path,
                 file_type,
                 flags: plan.flags,
@@ -1172,12 +1177,12 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                 plan.lookup_path.as_str()
             };
             let lookup_result = if plan.flags.write || plan.flags.create || plan.flags.truncate {
-                exfat.lookup_with_mtime(q)
+                exfat.lookup_with_times(q)
             } else {
-                resolve_exfat_path(&exfat, q, true).map(|r| (r.inode, r.file_type, r.size, r.mtime))
+                resolve_exfat_path(&exfat, q, true).map(|r| (r.inode, r.file_type, r.size, r.times))
             };
-            let (inode, file_type, size, parent_cluster, mtime) = match lookup_result {
-                Ok((inode, file_type, size, mtime)) => {
+            let (inode, file_type, size, parent_cluster, times) = match lookup_result {
+                Ok((inode, file_type, size, times)) => {
                     if plan.flags.write && !plan.flags.truncate
                         && exfat.is_unwritten(crate::fs::exfat::decode_inode(inode).0)
                     {
@@ -1193,7 +1198,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                         };
                         let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
                         exfat.truncate_file(pc, filename)?;
-                        (0u32, file_type, 0u64, pc, 0)
+                        (0u32, file_type, 0u64, pc, FileTimes::default())
                     } else {
                         let parent_cluster = if plan.flags.write {
                             let (parent_path, _) = split_parent_name(q)?;
@@ -1210,7 +1215,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                         } else {
                             0
                         };
-                        (inode, file_type, size, parent_cluster, mtime)
+                        (inode, file_type, size, parent_cluster, times)
                     }
                 }
                 Err(FsError::NotFound) if plan.flags.create => {
@@ -1226,7 +1231,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                     }
                     let pc = crate::fs::exfat::decode_inode(pr_inode).0;
                     exfat.create_file(pc, filename)?;
-                    (0u32, FileType::Regular, 0u64, pc, 0)
+                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
                 Err(e) => return Err(e),
             };
@@ -1239,7 +1244,7 @@ fn execute_detached_open(plan: DetachedOpen) -> Result<DetachedOpenResult, FsErr
                 size,
                 fs_id: plan.fs_id,
                 inode,
-                mtime,
+                times,
                 parent_cluster,
             })
         }
@@ -1268,7 +1273,8 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
-        mtime: result.mtime,
+        path_retired: false,
+        times: result.times,
         fd: slot_id,
         path: result.path,
         file_type: result.file_type,
@@ -1721,7 +1727,7 @@ fn execute_detached_stat(plan: &DetachedStat) -> Result<StatResult, FsError> {
                 uid: entry.uid,
                 gid: entry.gid,
                 mode: entry.mode,
-                mtime: entry.mtime,
+                times: entry.times,
             })
         }
     }
@@ -2073,7 +2079,7 @@ pub(crate) struct ResolvedEntry {
     pub(crate) uid: u16,
     pub(crate) gid: u16,
     pub(crate) mode: u16,
-    pub(crate) mtime: u32,
+    pub(crate) times: FileTimes,
 }
 
 /// Initialize the VFS, reserving file descriptors 0-2 for stdin/stdout/stderr.
@@ -2492,7 +2498,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
 
         let file = OpenFile {
-            mtime: 0,
+            path_retired: false,
+            times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
             file_type: FileType::Device,
@@ -2529,7 +2536,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     let size = size as u64;
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
-                        mtime: 0,
+                        path_retired: false,
+                        times: FileTimes::default(),
                         fd: slot_id,
                         path: String::from(path),
                         file_type,
@@ -2567,7 +2575,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     };
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
-                        mtime: 0,
+                        path_retired: false,
+                        times: FileTimes::default(),
                         fd: slot_id,
                         path: String::from(path),
                         file_type,
@@ -2604,19 +2613,19 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     .ok_or(FsError::IoError)?;
                 let mut exfat = exfat.lock_inner();
                 let lookup_result = if flags.write || flags.create || flags.truncate {
-                    exfat.lookup_with_mtime(relative_path)
+                    exfat.lookup_with_times(relative_path)
                 } else {
                     resolve_exfat_path(&exfat, relative_path, true)
-                        .map(|r| (r.inode, r.file_type, r.size, r.mtime))
+                        .map(|r| (r.inode, r.file_type, r.size, r.times))
                 };
-                let (inode, file_type, size, parent_cluster, mtime) = match lookup_result {
-                    Ok((inode, file_type, size, mtime)) => {
+                let (inode, file_type, size, parent_cluster, times) = match lookup_result {
+                    Ok((inode, file_type, size, times)) => {
                         if flags.truncate && flags.write {
                             let (parent_path, filename) = split_parent_name(relative_path)?;
                             let (pr_inode, _, _) = exfat.lookup(parent_path)?;
                             let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
                             exfat.truncate_file(pc, filename)?;
-                            (0u32, file_type, 0u64, pc, 0)
+                            (0u32, file_type, 0u64, pc, FileTimes::default())
                         } else {
                             let pc = if flags.write {
                                 let (parent_path, _) = split_parent_name(relative_path)?;
@@ -2627,7 +2636,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                             } else {
                                 0
                             };
-                            (inode, file_type, size, pc, mtime)
+                            (inode, file_type, size, pc, times)
                         }
                     }
                     Err(FsError::NotFound) if flags.create => {
@@ -2638,7 +2647,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         }
                         let pc = crate::fs::exfat::decode_inode(pr_inode).0;
                         exfat.create_file(pc, filename)?;
-                        (0u32, FileType::Regular, 0u64, pc, 0)
+                        (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                     }
                     Err(e) => return Err(e),
                 };
@@ -2646,7 +2655,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
-                    mtime,
+                    path_retired: false,
+                    times,
                     fd: slot_id,
                     path: String::from(path),
                     file_type,
@@ -2711,7 +2721,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
-                    mtime: 0,
+                    path_retired: false,
+                    times: FileTimes::default(),
                     fd: slot_id,
                     path: String::from(path),
                     file_type,
@@ -2770,7 +2781,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                 };
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let file = OpenFile {
-                    mtime: 0,
+                    path_retired: false,
+                    times: FileTimes::default(),
                     fd: slot_id,
                     path: String::from(path),
                     file_type,
@@ -2803,7 +2815,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 
     // --- exFAT path (primary OS filesystem, with symlink resolution) ---
     if state.exfat_fs.is_some() {
-        let (inode, file_type, size, parent_cluster, mtime) = {
+        let (inode, file_type, size, parent_cluster, times) = {
             let exfat_drv = state.exfat_fs.as_ref().unwrap();
             let mut exfat_guard = exfat_drv.lock_inner();
             let exfat = &mut *exfat_guard;
@@ -2816,7 +2828,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         let pr = resolve_exfat_path(exfat, parent_path, true)?;
                         let (pc, _) = crate::fs::exfat::decode_inode(pr.inode);
                         exfat.truncate_file(pc, filename)?;
-                        (0u32, r.file_type, 0u64, pc, 0)
+                        (0u32, r.file_type, 0u64, pc, FileTimes::default())
                     } else {
                         let parent_cluster = if flags.write {
                             let (parent_path, _) = split_parent_name(path)?;
@@ -2826,7 +2838,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                         } else {
                             0
                         };
-                        (r.inode, r.file_type, r.size, parent_cluster, r.mtime)
+                        (r.inode, r.file_type, r.size, parent_cluster, r.times)
                     }
                 }
                 Err(FsError::NotFound) if flags.create => {
@@ -2837,7 +2849,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
                     }
                     let pc = crate::fs::exfat::decode_inode(pr.inode).0;
                     exfat.create_file(pc, filename)?;
-                    (0u32, FileType::Regular, 0u64, pc, 0)
+                    (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
                 }
                 Err(e) => return Err(e),
             }
@@ -2846,7 +2858,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
-            mtime,
+            path_retired: false,
+            times,
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2915,7 +2928,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let position = if flags.append { size } else { 0 };
 
         let file = OpenFile {
-            mtime: 0,
+            path_retired: false,
+            times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -2953,7 +2967,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         };
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
-            mtime: 0,
+            path_retired: false,
+            times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -3011,7 +3026,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
-            mtime: 0,
+            path_retired: false,
+            times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -3063,7 +3079,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
-            mtime: 0,
+            path_retired: false,
+            times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -3098,7 +3115,8 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
         let size = size as u64;
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
-            mtime: 0,
+            path_retired: false,
+            times: FileTimes::default(),
             fd: slot_id,
             path: String::from(path),
             file_type,
@@ -5284,7 +5302,18 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     }
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_delete(path)? {
-        return execute_detached_delete(plan);
+        let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
+        execute_detached_delete(plan)?;
+        if exfat {
+            if let Some(state) = vfs_lock().as_mut() {
+                for file in state.open_files.iter_mut().flatten() {
+                    if matches!(file.fs_id, 3 | 6) && file.path == path {
+                        file.path_retired = true;
+                    }
+                }
+            }
+        }
+        return Ok(());
     }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -5683,7 +5712,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         uid: 0,
         gid: 0,
         mode: 0xFFF,
-        mtime: 0,
+        times: FileTimes::default(),
     };
 
     // --- DevFs path ---
@@ -5747,7 +5776,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
                     uid: r.uid,
                     gid: r.gid,
                     mode: r.mode,
-                    mtime: r.mtime,
+                    times: r.times,
                 });
             }
             FsType::Smb => {
@@ -5793,7 +5822,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
                     uid: attr.uid as u16,
                     gid: attr.gid as u16,
                     mode: (attr.mode & 0xFFF) as u16,
-                    mtime: attr.mtime_secs as u32,
+                    times: (attr.mtime_secs as u32).into(),
                 });
             }
             _ => return Err(FsError::NotFound),
@@ -5812,7 +5841,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
             uid: r.uid,
             gid: r.gid,
             mode: r.mode,
-            mtime: r.mtime,
+            times: r.times,
         });
     }
     if let Some(ntfs_drv) = state.ntfs_fs.as_ref() {
@@ -5826,7 +5855,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
             uid: 0,
             gid: 0,
             mode: 0o555,
-            mtime: modified,
+            times: modified.into(),
         });
     }
     if let Some(fat_drv) = state.fat_fs.as_ref() {
@@ -5840,7 +5869,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
             uid: 0,
             gid: 0,
             mode: 0xFFF,
-            mtime,
+            times: mtime.into(),
         });
     }
 
@@ -5863,7 +5892,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
             uid: 0,
             gid: 0,
             mode: 0xFFF,
-            mtime: 0,
+            times: FileTimes::default(),
         });
     }
 
@@ -5877,7 +5906,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
             uid: 0,
             gid: 0,
             mode: 0o555,
-            mtime: 0,
+            times: FileTimes::default(),
         });
     }
 
@@ -5887,6 +5916,10 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
 /// Get file info by slot_id (global open_files index).
 /// Returns (file_type, size, position, mtime).
 pub fn fstat(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, u32), FsError> {
+    fstat_with_times(slot_id).map(|(ty, size, pos, times)| (ty, size, pos, times.mtime))
+}
+
+pub(crate) fn fstat_with_times(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, FileTimes), FsError> {
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
@@ -5904,7 +5937,7 @@ pub fn fstat(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, u32), FsErr
     // mtime here: apt/dpkg call fstat constantly, and the old path-based mtime
     // lookup held the global VFS lock during disk I/O. Path stat/lstat still
     // returns filesystem mtimes; fstat reports the cheap open-file snapshot.
-    Ok((ft, sz, pos, file.mtime))
+    Ok((ft, sz, pos, file.times))
 }
 
 /// Get the path associated with an open file descriptor.
@@ -7208,6 +7241,56 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
     Ok((0, 0, 0xFFF))
 }
 
+/// Obtain an attached exFAT path for a metadata-only descriptor operation.
+pub(crate) fn path_for_times(fd: FileDescriptor, directory: bool) -> Result<String, FsError> {
+    let vfs = vfs_lock();
+    let state = vfs.as_ref().ok_or(FsError::IoError)?;
+    let file = state.open_files.get(fd as usize).and_then(Option::as_ref).ok_or(FsError::BadFd)?;
+    if file.path_retired {
+        return Err(FsError::NotFound);
+    }
+    if directory && file.file_type != FileType::Directory {
+        return Err(FsError::NotADirectory);
+    }
+    if !matches!(file.fs_id, 3 | 6) {
+        return Err(FsError::NotSupported);
+    }
+    Ok(file.path.clone())
+}
+
+/// Update the directory entry itself. The caller has already resolved links
+/// in its own namespace. Do not follow a second, native link at the leaf.
+pub(crate) fn set_times(
+    path: &str,
+    change: TimeUpdate,
+    checked_permissions: (u16, u16, u16),
+) -> Result<FileTimes, FsError> {
+    if esp::volume(path).is_some() {
+        return Err(FsError::NotSupported);
+    }
+    let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
+        = prepare_detached_stat(path, false)
+    else {
+        return Err(FsError::NotSupported);
+    };
+    if relative == "/" {
+        return Err(FsError::NotSupported);
+    }
+    // A later close must not overwrite an explicit mtime with the timestamp
+    // of an earlier buffered write. No global VFS lock during disk I/O.
+    sync_open_exfat_path(path, false)?;
+    let times = driver.lock_inner().set_times(&relative, change, checked_permissions)?;
+    let mut vfs = vfs_lock();
+    if let Some(state) = vfs.as_mut() {
+        for file in state.open_files.iter_mut().flatten() {
+            if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.path == path {
+                file.times = times;
+            }
+        }
+    }
+    Ok(times)
+}
+
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     if esp::volume(path).is_some() {
@@ -7629,7 +7712,8 @@ fn fuse_open_entry(
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if flags.append { attr.size } else { 0 };
     let file = OpenFile {
-        mtime: 0,
+        path_retired: false,
+        times: FileTimes::default(),
         fd: slot_id,
         path: String::from(full_path),
         file_type: crate::fs::fuse::attr_kind_to_file_type(attr.kind),

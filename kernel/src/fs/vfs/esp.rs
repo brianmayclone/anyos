@@ -78,7 +78,7 @@ pub(super) fn open(
     let (inode, file_type, size) = driver.lock().open(rel, flags)?;
     insert_detached_open(DetachedOpenResult {
         swap_reservation: 0,
-        mtime: 0,
+        times: Default::default(),
         path: path.into(),
         file_type,
         flags,
@@ -104,7 +104,7 @@ pub(super) fn stat(driver: &Volume, path: &str) -> Result<StatResult, FsError> {
         uid: 0,
         gid: 0,
         mode,
-        mtime,
+        times: mtime.into(),
     })
 }
 

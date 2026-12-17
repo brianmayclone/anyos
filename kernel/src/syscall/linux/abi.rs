@@ -24,8 +24,9 @@ pub(super) fn write_linux_stat(
     uid: u32,
     gid: u32,
     mode: u32,
-    mtime: u32,
+    times: impl Into<crate::fs::timestamps::FileTimes>,
 ) {
+    let crate::fs::timestamps::FileTimes { atime, mtime, mtime_nsec } = times.into();
     let file_type_bits = match anyos_type {
         1 => 0o040000,
         2 => 0o020000,
@@ -49,9 +50,10 @@ pub(super) fn write_linux_stat(
             write_u64(stat_ptr, 44, size);
             write_u32(stat_ptr, 52, 4096);
             write_u64(stat_ptr, 56, size.div_ceil(512));
-            for offset in [64, 72, 80] {
-                write_u32(stat_ptr, offset, mtime);
-            }
+            write_u32(stat_ptr, 64, atime);
+            write_u32(stat_ptr, 72, mtime);
+            write_u32(stat_ptr, 76, mtime_nsec);
+            write_u32(stat_ptr, 80, mtime);
             write_u64(stat_ptr, 88, ino.max(1));
             return;
         }
@@ -66,8 +68,9 @@ pub(super) fn write_linux_stat(
         write_u64(stat_ptr, 48, size);
         write_u64(stat_ptr, 56, 4096);
         write_u64(stat_ptr, 64, (size + 511) / 512);
-        write_u64(stat_ptr, 72, mtime as u64);
+        write_u64(stat_ptr, 72, atime as u64);
         write_u64(stat_ptr, 88, mtime as u64);
+        write_u64(stat_ptr, 96, mtime_nsec as u64);
         write_u64(stat_ptr, 104, mtime as u64);
     }
 }
@@ -81,8 +84,9 @@ pub(super) fn write_linux_statx(
     uid: u32,
     gid: u32,
     mode: u32,
-    mtime: u32,
+    times: impl Into<crate::fs::timestamps::FileTimes>,
 ) {
+    let crate::fs::timestamps::FileTimes { atime, mtime, mtime_nsec } = times.into();
     const STATX_TYPE: u32 = 0x0001;
     const STATX_MODE: u32 = 0x0002;
     const STATX_NLINK: u32 = 0x0004;
@@ -130,9 +134,10 @@ pub(super) fn write_linux_statx(
         write_u64(statx_ptr, 40, size);
         write_u64(statx_ptr, 48, blocks);
         write_u64(statx_ptr, 56, 0);
-        write_linux_statx_timestamp(statx_ptr + 64, mtime);
+        write_linux_statx_timestamp(statx_ptr + 64, atime);
         write_linux_statx_timestamp(statx_ptr + 96, mtime);
         write_linux_statx_timestamp(statx_ptr + 112, mtime);
+        write_u32(statx_ptr, 120, mtime_nsec);
         write_u32(statx_ptr, 136, (dev >> 32) as u32);
         write_u32(statx_ptr, 140, dev as u32);
     }

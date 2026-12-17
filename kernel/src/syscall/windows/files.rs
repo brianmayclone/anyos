@@ -150,8 +150,8 @@ fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
         attrs |= FILE_ATTRIBUTE_READONLY;
     }
     data[0..4].copy_from_slice(&attrs.to_le_bytes());
-    if stat.mtime != 0 {
-        let ticks = (stat.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ;
+    if stat.times.mtime != 0 {
+        let ticks = (stat.times.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ;
         data[20..28].copy_from_slice(&ticks.to_le_bytes());
     }
     data[28..32].copy_from_slice(&((stat.size >> 32) as u32).to_le_bytes());

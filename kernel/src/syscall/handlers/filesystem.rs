@@ -163,7 +163,7 @@ pub fn sys_stat(path_ptr: u64, buf_ptr: u64) -> u32 {
                 out[12..16].copy_from_slice(&file_uid.to_le_bytes());
                 out[16..20].copy_from_slice(&(st.gid as u32).to_le_bytes());
                 out[20..24].copy_from_slice(&(st.mode as u32).to_le_bytes());
-                out[24..28].copy_from_slice(&st.mtime.to_le_bytes());
+                out[24..28].copy_from_slice(&st.times.mtime.to_le_bytes());
                 if !copy_to_user_bytes(buf_ptr, &out, 28) {
                     return fs_err(crate::fs::vfs::FsError::InvalidPath);
                 }
@@ -203,7 +203,7 @@ pub fn sys_lstat(path_ptr: u64, buf_ptr: u64) -> u32 {
                 out[12..16].copy_from_slice(&file_uid.to_le_bytes());
                 out[16..20].copy_from_slice(&(st.gid as u32).to_le_bytes());
                 out[20..24].copy_from_slice(&(st.mode as u32).to_le_bytes());
-                out[24..28].copy_from_slice(&st.mtime.to_le_bytes());
+                out[24..28].copy_from_slice(&st.times.mtime.to_le_bytes());
                 if !copy_to_user_bytes(buf_ptr, &out, 28) {
                     return fs_err(crate::fs::vfs::FsError::InvalidPath);
                 }

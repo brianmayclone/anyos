@@ -103,7 +103,7 @@ pub trait Filesystem: Send + Sync {
             uid: 0,
             gid: 0,
             mode: 0o777,
-            mtime: 0,
+            times: Default::default(),
         })
     }
 
@@ -270,8 +270,8 @@ pub struct StatResult {
     pub uid: u16,
     pub gid: u16,
     pub mode: u16,
-    /// Modification time as Unix timestamp (seconds since 1970-01-01).
-    pub mtime: u32,
+    /// Access and modification times captured with the other metadata.
+    pub times: crate::fs::timestamps::FileTimes,
 }
 
 /// Filesystem statistics for a mount point.

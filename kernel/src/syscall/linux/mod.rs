@@ -11,6 +11,7 @@ mod abi;
 mod event;
 mod fb;
 mod fs;
+mod utime;
 mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
@@ -30,6 +31,7 @@ use abi::*;
 use event::inotify;
 use fb::*;
 use fs::*;
+use utime::*;
 use io::*;
 use ipc::*;
 pub(crate) use ipc::{exec_semaphores, undo_semaphores};
@@ -681,7 +683,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SET_ROBUST_LIST => 0,
         LINUX_SYS_SYNC_FILE_RANGE => linux_sync_file_range(a1 as u32, a2, a3, a4),
         LINUX_SYS_FALLOCATE => linux_fallocate(a1 as u32, a2, a3, a4),
-        LINUX_SYS_UTIMENSAT => linux_utimensat(linux_i32_arg(a1), a2, a3, a4),
+        LINUX_SYS_UTIMENSAT => {
+            linux_utimensat(linux_i32_arg(a1), a2, a3, a4, compat32() && a5 != 0)
+        }
         LINUX_SYS_PRLIMIT64 => linux_prlimit64(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_SYNCFS => linux_syncfs(a1 as u32),
         LINUX_SYS_RENAMEAT2 => {
@@ -823,6 +827,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_CLOCK_GETRES => "clock_getres",
         LINUX_SYS_EXIT_GROUP => "exit_group",
         LINUX_SYS_UTIMES => "utimes",
+        LINUX_SYS_UTIMENSAT => "utimensat",
         LINUX_SYS_OPENAT => "openat",
         LINUX_SYS_FUTIMESAT => "futimesat",
         LINUX_SYS_NEWFSTATAT => "newfstatat",

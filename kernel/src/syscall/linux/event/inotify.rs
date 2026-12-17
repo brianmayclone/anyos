@@ -4,7 +4,9 @@
 use super::*;
 use alloc::collections::VecDeque;
 
+pub(crate) const ACCESS: u32 = 0x01;
 pub(crate) const MODIFY: u32 = 0x02;
+pub(crate) const ATTRIB: u32 = 0x04;
 pub(crate) const CLOSE_WRITE: u32 = 0x08;
 pub(crate) const CLOSE_NOWRITE: u32 = 0x10;
 pub(crate) const OPEN: u32 = 0x20;

@@ -147,7 +147,7 @@ fn resolve_exfat_inner(
             uid: 0,
             gid: 0,
             mode: 0xFFF,
-            mtime: 0,
+            times: Default::default(),
         });
     }
 
@@ -159,13 +159,13 @@ fn resolve_exfat_inner(
 
     for (idx, component) in components.iter().enumerate() {
         let is_last = idx == components.len() - 1;
-        let (inode, file_type, size, is_symlink, uid, gid, mode, mtime) =
+        let (inode, file_type, size, is_symlink, uid, gid, mode, times) =
             exfat.lookup_in_dir(current_cluster, component)?;
 
         if is_symlink && (!is_last || follow_last) {
             let target = exfat.readlink(inode, size)?;
             let next_path = resolve_symlink_target_path(&components, idx, &target);
-            return resolve_exfat_inner(exfat, &next_path, true, depth + 1);
+            return resolve_exfat_inner(exfat, &next_path, follow_last, depth + 1);
         }
 
         if !is_last && file_type != FileType::Directory {
@@ -181,7 +181,7 @@ fn resolve_exfat_inner(
                 uid,
                 gid,
                 mode,
-                mtime,
+                times,
             });
         }
 

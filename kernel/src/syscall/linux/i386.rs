@@ -88,6 +88,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         13 => LINUX_SYS_TIME,
         15 => LINUX_SYS_CHMOD,
         20 => LINUX_SYS_GETPID,
+        30 => LINUX_SYS_UTIME,
         33 => LINUX_SYS_ACCESS,
         38 => LINUX_SYS_RENAME,
         39 => LINUX_SYS_MKDIR,
@@ -159,9 +160,11 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         268 => return linux_statfs(a, c),
         269 => return linux_fstatfs(a as u32, c),
         270 => LINUX_SYS_TGKILL,
+        271 => LINUX_SYS_UTIMES,
         284 => LINUX_SYS_WAITID,
         295 => LINUX_SYS_OPENAT,
         296 => LINUX_SYS_MKDIRAT,
+        299 => LINUX_SYS_FUTIMESAT,
         300 => LINUX_SYS_NEWFSTATAT,
         301 => LINUX_SYS_UNLINKAT,
         302 => LINUX_SYS_RENAMEAT,
@@ -170,6 +173,12 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         307 => LINUX_SYS_FACCESSAT,
         308 => return linux_pselect6(a, b, c, d, e, f, true),
         319 => LINUX_SYS_EPOLL_PWAIT,
+        // Preserve the time layout in the unused fifth argument. Both forms
+        // must pass the same namespace restrictions as native utimensat.
+        320 | 412 => {
+            args[4] = u64::from(number == 320);
+            LINUX_SYS_UTIMENSAT
+        }
         323 => LINUX_SYS_EVENTFD,
         328 => LINUX_SYS_EVENTFD2,
         329 => LINUX_SYS_EPOLL_CREATE1,

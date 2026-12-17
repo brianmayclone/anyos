@@ -421,7 +421,7 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
                 uid,
                 st.gid as u32,
                 linux_visible_mode(type_val, st.mode as u32),
-                st.mtime,
+                st.times,
             );
             0
         }
@@ -438,10 +438,10 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
-            FdKind::File { global_id } => match crate::fs::vfs::fstat(global_id) {
-                Ok((file_type, size, _position, mtime)) => {
+            FdKind::File { global_id } => match crate::fs::vfs::fstat_with_times(global_id) {
+                Ok((file_type, size, _position, times)) => {
                     let (dev, ino) = linux_fd_identity(global_id);
-                    let mtime = linux_fd_metadata_mtime(global_id).unwrap_or(mtime);
+                    let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_stat(
                         stat_ptr,
                         dev,
@@ -451,7 +451,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                         handlers::sys_getuid(),
                         handlers::sys_getgid(),
                         linux_visible_mode(anyos_file_type(file_type), 0),
-                        mtime,
+                        times,
                     );
                     0
                 }
@@ -555,10 +555,10 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
-            FdKind::File { global_id } => match crate::fs::vfs::fstat(global_id) {
-                Ok((file_type, size, _position, mtime)) => {
+            FdKind::File { global_id } => match crate::fs::vfs::fstat_with_times(global_id) {
+                Ok((file_type, size, _position, times)) => {
                     let (dev, ino) = linux_fd_identity(global_id);
-                    let mtime = linux_fd_metadata_mtime(global_id).unwrap_or(mtime);
+                    let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_statx(
                         statx_ptr,
                         dev,
@@ -568,7 +568,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                         handlers::sys_getuid(),
                         handlers::sys_getgid(),
                         linux_visible_mode(anyos_file_type(file_type), 0),
-                        mtime,
+                        times,
                     );
                     0
                 }
@@ -643,7 +643,7 @@ fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool) -> u64 {
                 uid,
                 st.gid as u32,
                 linux_visible_mode(type_val, st.mode as u32),
-                st.mtime,
+                st.times,
             );
             0
         }
@@ -803,6 +803,7 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
+            opath::moved(&old_path, Some(&new_path));
             inotify::rename(&old_path, &new_path);
             0
         }
@@ -862,6 +863,7 @@ fn linux_renameat_impl(
         Ok(()) => {
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
+            opath::moved(&old_path, Some(&new_path));
             inotify::rename(&old_path, &new_path);
             0
         }
@@ -1151,6 +1153,7 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
     let deletion = crate::fs::vfs::delete(path);
     let ret = match deletion {
         Ok(()) => {
+            opath::moved(path, None);
             inotify::notify(path, inotify::DELETE);
             linux_resolve_cache_invalidate_path(path);
             0
@@ -1375,116 +1378,6 @@ pub(super) fn linux_faccessat(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) 
 
 pub(super) fn linux_faccessat2(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64 {
     linux_faccessat_impl(dirfd, path_ptr, mode, flags)
-}
-
-pub(super) fn linux_utime(path_ptr: u64, times_ptr: u64) -> u64 {
-    if times_ptr != 0 && !super::handlers::helpers::is_user_range_accessible(times_ptr, 16) {
-        return linux_err(EFAULT);
-    }
-    let path = match linux_translate_user_path(path_ptr) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
-    };
-    match crate::fs::vfs::stat(&path) {
-        Ok(_) => 0,
-        Err(e) => linux_fs_err(e),
-    }
-}
-
-pub(super) fn linux_futimesat(dirfd: i32, path_ptr: u64, times_ptr: u64) -> u64 {
-    if times_ptr != 0 {
-        if !super::handlers::helpers::is_user_range_accessible(times_ptr, 32) {
-            return linux_err(EFAULT);
-        }
-        for idx in 0..2 {
-            let base = times_ptr + idx * 16;
-            let sec = unsafe { read_u64(base, 0) as i64 };
-            let usec = unsafe { read_u64(base, 8) as i64 };
-            if sec < 0 || !(0..1_000_000).contains(&usec) {
-                return linux_err(EINVAL);
-            }
-        }
-    }
-    if path_ptr == 0 {
-        return match linux_fd_path(dirfd as u32) {
-            Ok(path) => match crate::fs::vfs::stat(&path) {
-                Ok(_) => 0,
-                Err(e) => linux_fs_err(e),
-            },
-            Err(errno) => linux_err(errno),
-        };
-    }
-
-    let path = match linux_translate_at_path(dirfd, path_ptr) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
-    };
-    linux_utime_path(&path, false)
-}
-
-pub(super) fn linux_utimensat(dirfd: i32, path_ptr: u64, times_ptr: u64, flags: u64) -> u64 {
-    const AT_SYMLINK_NOFOLLOW: u64 = LINUX_AT_SYMLINK_NOFOLLOW;
-    const AT_EMPTY_PATH: u64 = LINUX_AT_EMPTY_PATH;
-    const UTIME_NOW: i64 = 1_073_741_823;
-    const UTIME_OMIT: i64 = 1_073_741_822;
-
-    if (flags & !(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0 {
-        return linux_err(EINVAL);
-    }
-    if times_ptr != 0 {
-        if !super::handlers::helpers::is_user_range_accessible(times_ptr, 32) {
-            return linux_err(EFAULT);
-        }
-        for idx in 0..2 {
-            let base = times_ptr + idx * 16;
-            let sec = unsafe { read_u64(base, 0) as i64 };
-            let nsec = unsafe { read_u64(base, 8) as i64 };
-            if sec < 0 && nsec != UTIME_NOW && nsec != UTIME_OMIT {
-                return linux_err(EINVAL);
-            }
-            if !(0..1_000_000_000).contains(&nsec) && nsec != UTIME_NOW && nsec != UTIME_OMIT {
-                return linux_err(EINVAL);
-            }
-        }
-    }
-    if path_ptr == 0 {
-        return match linux_fd_path(dirfd as u32) {
-            Ok(path) => linux_utime_path(&path, false),
-            Err(errno) => linux_err(errno),
-        };
-    }
-
-    let raw_path = match super::handlers::helpers::read_user_str_safe(path_ptr) {
-        Some(path) => path,
-        None => return linux_err(EFAULT),
-    };
-    if raw_path.is_empty() && (flags & AT_EMPTY_PATH) != 0 {
-        return match linux_fd_path(dirfd as u32) {
-            Ok(path) => linux_utime_path(&path, false),
-            Err(errno) => linux_err(errno),
-        };
-    }
-    if raw_path.is_empty() {
-        return linux_err(ENOENT);
-    }
-
-    let path = match linux_translate_at_path(dirfd, path_ptr) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
-    };
-    linux_utime_path(&path, (flags & AT_SYMLINK_NOFOLLOW) != 0)
-}
-
-fn linux_utime_path(path: &str, nofollow: bool) -> u64 {
-    let ret = if nofollow {
-        crate::fs::vfs::lstat(&path)
-    } else {
-        crate::fs::vfs::stat(&path)
-    };
-    match ret {
-        Ok(_) => 0,
-        Err(e) => linux_fs_err(e),
-    }
 }
 
 fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64 {
@@ -1765,12 +1658,12 @@ fn linux_dirent_inode(parent: &str, name: &str) -> u64 {
     linux_path_inode(&full).max(1)
 }
 
-fn linux_fd_metadata_mtime(global_id: u32) -> Option<u32> {
+fn linux_fd_metadata_times(global_id: u32) -> Option<crate::fs::timestamps::FileTimes> {
     let path = crate::fs::vfs::get_fd_path(global_id).ok()?;
     if !trace::path_interesting(&path) {
         return None;
     }
-    crate::fs::vfs::stat(&path).ok().map(|st| st.mtime)
+    crate::fs::vfs::stat(&path).ok().map(|st| st.times)
 }
 
 pub(super) fn linux_statfs(path_ptr: u64, buf_ptr: u64) -> u64 {

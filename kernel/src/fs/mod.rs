@@ -16,4 +16,5 @@ pub mod path;
 pub mod permissions;
 pub mod ramfs;
 pub mod smbfs;
+pub mod timestamps;
 pub mod vfs;

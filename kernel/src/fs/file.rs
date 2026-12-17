@@ -68,9 +68,12 @@ pub struct OpenFile {
     pub flags: FileFlags,
     pub position: u64,
     pub size: u64,
-    /// Timestamp captured at open without another path walk, or zero when
+    /// Timestamps captured at open without another path walk, or zero when
     /// the backend has no timestamp in its lookup result.
-    pub mtime: u32,
+    pub times: crate::fs::timestamps::FileTimes,
+    /// An unlink or replacing rename retired this path. Metadata operations
+    /// on the old descriptor must never target a newly created namesake.
+    pub(crate) path_retired: bool,
     pub fs_id: u32,          // Which filesystem this belongs to
     pub inode: u32,          // Filesystem-specific identifier (start cluster for FAT)
     pub parent_cluster: u32, // Parent directory cluster (0 = root)
