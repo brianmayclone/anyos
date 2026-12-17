@@ -1,4 +1,5 @@
 pub(crate) mod certificates;
+mod machine_id;
 pub(crate) mod resolver;
 use crate::config::LxeConfig;
 use alloc::string::String;
@@ -81,6 +82,7 @@ deb [signed-by={}] {} {}-security {}\n",
     reset_apt_binary_cache_once(rootfs);
     ensure_linux_account_files(rootfs);
     ensure_linux_network_files(rootfs);
+    machine_id::ensure(rootfs);
     ensure_linux_timezone_files(rootfs);
     ensure_linux_terminal_files(rootfs);
     ensure_linux_dpkg_helper_modes(rootfs);
