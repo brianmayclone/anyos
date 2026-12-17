@@ -585,12 +585,20 @@ Defaults:
 | `apt/suite` | `bookworm` |
 | `apt/component` | `main` |
 | `apt/arch` | `amd64` |
-| `apt/index_required_packages_csv` | `apt,base-files,base-passwd,bash,coreutils,dash,debian-archive-keyring,diffutils,gzip,libc-bin,libc6,libgcc-s1,libpam-runtime,libstdc++6,login,ncurses-base,passwd,tar,xz-utils,zlib1g` |
+| `apt/index_required_packages_csv` | `apt,apt-utils,base-files,base-passwd,bash,ca-certificates,coreutils,dash,debian-archive-keyring,diffutils,dialog,findutils,grep,gzip,libc-bin,libc6,libgcc-s1,libpam-runtime,libstdc++6,login,ncurses-base,passwd,sed,tar,xz-utils,zlib1g` |
 | `apt/download_attempts` | `4` |
-| `bootstrap/packages_csv` | `base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,debian-archive-keyring,dash,bash,coreutils,diffutils,gzip,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop,gcc,make` |
+| `apt/download_jobs` | `4` |
+| `bootstrap/packages_csv` | `base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop,gcc,make` |
 | `tools/wget` | `/System/bin/wget` |
 
 All path values are normalized by trimming trailing slashes.
+
+Fresh LXE installations include Debian's `ca-certificates` package. When
+`/etc/ssl/certs/ca-certificates.crt` is missing, LXE builds it from the
+package's Mozilla trust anchors and honors `/etc/ca-certificates.conf` if
+present. An existing bundle is preserved. On an older installation without
+the package, run `lxe apt install ca-certificates`. This leaves custom
+bootstrap lists unchanged.
 
 ## Installed Package Database
 
