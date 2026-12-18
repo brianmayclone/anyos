@@ -17,6 +17,7 @@ struct Entry {
     path: String,
     linked: bool,
     times: crate::fs::timestamps::FileTimes,
+    mode: Option<u16>,
 }
 
 enum PathStat {
@@ -103,6 +104,7 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
             path,
             linked: true,
             times,
+            mode: None,
             file,
         });
     }
@@ -174,6 +176,65 @@ pub(super) fn update_times(path: &str, times: crate::fs::timestamps::FileTimes) 
     }
 }
 
+pub(super) fn update_mode(path: &str, mode: u16) {
+    let identity = linux_stat_identity(path);
+    for entry in FILES.lock().iter_mut() {
+        if entry.linked
+            && entry.file.ram.is_none()
+            && entry.path == path
+            && entry.file.identity == identity
+        {
+            entry.mode = Some(mode);
+        }
+    }
+}
+
+pub(super) fn chmod(id: u32, mode: u64) -> u64 {
+    use crate::fs::vfs;
+    let Some(file) = get(id) else {
+        return linux_err(ENOENT);
+    };
+    if file.target.is_some() {
+        return linux_err(EOPNOTSUPP);
+    }
+    let path = match attached_path(id, false) {
+        Ok(path) if linux_path_under_rootfs(&current_linux_rootfs(), &path) => path,
+        Ok(_) => return linux_err(EACCES),
+        Err(errno) => return linux_err(errno),
+    };
+    if mounts::readonly(&path) {
+        return linux_err(30);
+    }
+    if let Some(pin) = &file.ram {
+        if pin.readonly() {
+            return linux_err(30);
+        }
+        let bits = tmpfs::encode_mode(mode as u16, file.stat.is_dir());
+        return pin.chmod(bits).map_or_else(linux_fs_err, |_| 0);
+    }
+    if let PathStat::Socket(node) = &file.stat {
+        return node.chmod(mode as u32);
+    }
+    // Reserve the current disk name and its ancestors across validation
+    // and mutation. Neither a replaced path nor a symlink is a valid alias.
+    let backing = match mounts::private_mount(&path) {
+        Some(tmpfs::Route::Disk { backing, .. }) => backing,
+        None => path.clone(),
+        _ => return linux_err(ENOENT),
+    };
+    let _guard = match vfs::file_bind::pin(backing) {
+        Ok(pin) => pin,
+        Err(err) => return linux_fs_err(err),
+    };
+    if attached_path(id, false).as_ref() != Ok(&path)
+        || linux_stat_identity(&path) != file.identity
+        || !vfs::lstat(&path).is_ok_and(|st| !st.is_symlink)
+    {
+        return linux_err(ENOENT);
+    }
+    fs::linux_change_mode(&path, mode)
+}
+
 /// Preserve fstat on detached O_PATH handles. An empty-path update must
 /// never be redirected to a later file at the same name.
 pub(super) fn moved(old: &str, new: Option<&str>) {
@@ -218,12 +279,12 @@ pub(super) fn readlink(fd: u32, buf: u64, size: u64) -> u64 {
 }
 
 pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
-    let (file, times) = {
+    let (file, times, mode) = {
         let files = FILES.lock();
         let Some(entry) = files.iter().find(|entry| entry.id == id) else {
             return linux_err(EBADF);
         };
-        (entry.file.clone(), entry.times)
+        (entry.file.clone(), entry.times, entry.mode)
     };
     let (dev, ino) = file.identity;
     let live = file.ram.as_ref().map(|pin| pin.stat());
@@ -266,7 +327,7 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
         size,
         uid,
         st.gid as u32,
-        fs::linux_visible_mode(ty, st.mode as u32),
+        fs::linux_visible_mode(ty, mode.unwrap_or(st.mode) as u32),
         times,
     );
     0

@@ -215,8 +215,22 @@ static int check(void) {
         pthread_join(thread, &result) || result != path || umask(0777) != 0007)
         return 11;
     fd = open(path, 0xc2, 0777);
-    if (fd < 0 || close(fd) || mode_at(dir, name) != 0 || !access(path, 1) || unlink(path))
+    if (fd < 0 || write(fd, "m", 1) != 1 || close(fd) ||
+        mode_at(dir, name) != 0 || !access(path, 1))
         return 12;
+    // O_CREAT honors the caller's mask on creation. A later open cannot
+    // replace mode 000 or truncate the file without write permission.
+    if (open(path, 0) != -1 || *__errno_location() != 13 ||
+        open(path, 0x241, 0600) != -1 || *__errno_location() != 13)
+        return 26;
+    char magic[64], byte;
+    fd = open(path, 0x200000); // O_PATH avoids requesting data access
+    snprintf(magic, sizeof magic, "/proc/self/fd/%d", fd);
+    if (fd < 0 || chmod(magic, 0400) || mode_at(fd, "") != 0400 || close(fd))
+        return 27;
+    fd = open(path, 0);
+    if (fd < 0 || read(fd, &byte, 1) != 1 || byte != 'm' || close(fd) || unlink(path))
+        return 28;
     if (close(dir))
         return 13;
     puts("LXE_MODES_OK");

@@ -60,7 +60,7 @@ use corefs_core::storage::ondisk::volume::read_sb_with_fallbacks;
 use corefs_core::storage::persisted_state::PersistedState;
 
 use crate::fs::file::{DirEntry, FileType};
-use crate::fs::vfs::{Filesystem, FsError, StatFs, StatResult};
+use crate::fs::vfs::{Filesystem, FsError, ResolvedEntry, StatFs, StatResult};
 use crate::sync::mutex::Mutex;
 
 use super::block_device::BlockDeviceAdapter;
@@ -1155,7 +1155,7 @@ fn join_path(parent: &str, name: &str) -> String {
 // ---------------------------------------------------------------------------
 
 impl CoreFsDriver {
-    pub(crate) fn lookup_with_mode(&self, path: &str) -> Result<(u32, FileType, u64, u16), FsError> {
+    pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<ResolvedEntry, FsError> {
         if path.is_empty() {
             return Err(FsError::InvalidPath);
         }
@@ -1165,12 +1165,16 @@ impl CoreFsDriver {
             crate::serial_println!("[corefs] lookup NotFound path='{}'", path);
             FsError::NotFound
         })?;
-        Ok((
-            CoreFsDriver::inode_u32_from_id(i.id),
-            kind_to_file_type(i.kind),
-            i.size as u64,
-            i.metadata.mode as u16,
-        ))
+        Ok(ResolvedEntry {
+            inode: CoreFsDriver::inode_u32_from_id(i.id),
+            file_type: kind_to_file_type(i.kind),
+            size: i.size as u64,
+            is_symlink: matches!(i.kind, InodeKind::Symlink),
+            uid: i.metadata.uid as u16,
+            gid: i.metadata.gid as u16,
+            mode: i.metadata.mode as u16,
+            times: (i.modified_at.as_secs() as u32).into(),
+        })
     }
 }
 
@@ -1243,7 +1247,7 @@ impl Filesystem for CoreFsDriver {
     }
 
     fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        self.lookup_with_mode(path).map(|(inode, kind, size, _)| (inode, kind, size))
+        self.lookup_with_metadata(path).map(|r| (r.inode, r.file_type, r.size))
     }
 
     fn readdir(&self, inode: u32) -> Result<Vec<DirEntry>, FsError> {

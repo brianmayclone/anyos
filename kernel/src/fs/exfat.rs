@@ -13,7 +13,7 @@ pub(crate) use swap::{test_split_page, test_zero_stream};
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::cell::RefCell;
 use crate::fs::file::{DirEntry, FileType};
-use crate::fs::vfs::FsError;
+use crate::fs::vfs::{FsError, ResolvedEntry};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -2266,13 +2266,22 @@ impl ExFatFs {
     /// Returns `(encoded_inode, file_type, size)` where encoded_inode has
     /// the contiguous bit set if the file uses NoFatChain.
     pub fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        self.lookup_with_metadata(path).map(|(inode, kind, size, _, _)| (inode, kind, size))
+        self.lookup_with_metadata(path).map(|r| (r.inode, r.file_type, r.size))
     }
 
-    pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<(u32, FileType, u64, FileTimes, u16), FsError> {
+    pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<ResolvedEntry, FsError> {
         let path = path.trim_start_matches('/');
         if path.is_empty() {
-            return Ok((self.root_cluster, FileType::Directory, 0, FileTimes::default(), 0xFFF));
+            return Ok(ResolvedEntry {
+                inode: self.root_cluster,
+                file_type: FileType::Directory,
+                size: 0,
+                is_symlink: false,
+                uid: 0,
+                gid: 0,
+                mode: 0xFFF,
+                times: FileTimes::default(),
+            });
         }
 
         let components: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -2303,7 +2312,16 @@ impl ExFatFs {
                             FileType::Regular
                         };
                         let inode = encode_inode(found.first_cluster, found.contiguous);
-                        return Ok((inode, ft, found.data_length, found.times, found.mode));
+                        return Ok(ResolvedEntry {
+                            inode,
+                            file_type: ft,
+                            size: found.data_length,
+                            is_symlink: found.attributes & ATTR_SYMLINK != 0,
+                            uid: found.uid,
+                            gid: found.gid,
+                            mode: found.mode,
+                            times: found.times,
+                        });
                     } else if !is_dir {
                         return Err(FsError::NotADirectory);
                     } else {

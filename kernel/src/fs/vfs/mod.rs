@@ -1126,7 +1126,9 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
     Ok(None)
 }
 
-fn execute_detached_open(plan: DetachedOpen, mode: Option<u16>) -> Result<DetachedOpenResult, FsError> {
+fn execute_detached_open(
+    plan: DetachedOpen, mode: Option<u16>, required: u16,
+) -> Result<DetachedOpenResult, FsError> {
     match plan.backend {
         DetachedOpenBackend::CoreFs(driver) => {
             let q = if plan.lookup_path.is_empty() {
@@ -1134,14 +1136,16 @@ fn execute_detached_open(plan: DetachedOpen, mode: Option<u16>) -> Result<Detach
             } else {
                 plan.lookup_path.as_str()
             };
-            let (inode, file_type, size, stored_mode) = match driver.lookup_with_mode(q) {
+            let (inode, file_type, size, stored_mode) = match driver.lookup_with_metadata(q) {
                 Ok(r) => {
-                    if plan.flags.truncate && plan.flags.write {
-                        driver.truncate_file(r.0, 0)?;
-                        (r.0, r.1, 0, r.3)
+                    r.check_open_access(required)?;
+                    let size = if plan.flags.truncate && plan.flags.write {
+                        driver.truncate_file(r.inode, 0)?;
+                        0
                     } else {
-                        r
-                    }
+                        r.size
+                    };
+                    (r.inode, r.file_type, size, r.mode)
                 }
                 Err(FsError::NotFound) if plan.flags.create => {
                     let (parent, name) = split_delete_parent_name(q)?;
@@ -1185,10 +1189,12 @@ fn execute_detached_open(plan: DetachedOpen, mode: Option<u16>) -> Result<Detach
             let lookup_result = if plan.flags.write || plan.flags.create || plan.flags.truncate {
                 exfat.lookup_with_metadata(q)
             } else {
-                resolve_exfat_path(&exfat, q, true).map(|r| (r.inode, r.file_type, r.size, r.times, r.mode))
+                resolve_exfat_path(&exfat, q, true)
             };
             let (inode, file_type, size, parent_cluster, times, stored_mode) = match lookup_result {
-                Ok((inode, file_type, size, times, stored_mode)) => {
+                Ok(r) => {
+                    r.check_open_access(required)?;
+                    let ResolvedEntry { inode, file_type, size, times, mode: stored_mode, .. } = r;
                     if plan.flags.write && !plan.flags.truncate
                         && exfat.is_unwritten(crate::fs::exfat::decode_inode(inode).0)
                     {
@@ -2083,7 +2089,7 @@ pub(crate) struct MountPoint {
     pub(crate) device_id: u32,
 }
 
-/// Result of resolving an exFAT path with symlink handling.
+/// Local filesystem lookup, including ownership from the same directory entry.
 pub(crate) struct ResolvedEntry {
     pub(crate) inode: u32,
     pub(crate) file_type: FileType,
@@ -2093,6 +2099,23 @@ pub(crate) struct ResolvedEntry {
     pub(crate) gid: u16,
     pub(crate) mode: u16,
     pub(crate) times: FileTimes,
+}
+
+impl ResolvedEntry {
+    /// Linux data opens request native read/modify bits. Check the same
+    /// entry that will be opened, before truncating it. Entries predating
+    /// POSIX metadata keep the native filesystem's default behavior.
+    fn check_open_access(&self, required: u16) -> Result<(), FsError> {
+        use crate::fs::permissions::{check_permission, posix};
+        if required != 0
+            && self.file_type == FileType::Regular
+            && posix::decode(self.mode).is_some()
+            && !check_permission(self.uid, self.gid, self.mode, required)
+        {
+            return Err(FsError::PermissionDenied);
+        }
+        Ok(())
+    }
 }
 
 /// Initialize the VFS, reserving file descriptors 0-2 for stdin/stdout/stderr.
@@ -2481,13 +2504,24 @@ pub fn has_overlay() -> bool {
 
 /// Open a file by path with the given flags. Returns a file descriptor on success.
 pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
-    open_with_mode(path, flags, None)
+    open_routed(path, flags, None, 0)
 }
 
 /// Use the requested mode only in the filesystem's create branch. An
 /// O_CREAT open of an existing entry must leave its permissions untouched.
-pub(crate) fn open_with_mode(
+pub(crate) fn open_posix(
     path: &str, flags: FileFlags, mode: Option<u16>,
+) -> Result<FileDescriptor, FsError> {
+    use crate::fs::permissions::{PERM_MODIFY, PERM_READ};
+    let mut required = if flags.read { PERM_READ } else { 0 };
+    if flags.write || flags.truncate {
+        required |= PERM_MODIFY;
+    }
+    open_routed(path, flags, mode, required)
+}
+
+fn open_routed(
+    path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
@@ -2498,7 +2532,7 @@ pub(crate) fn open_with_mode(
     } else {
         route.backing(path)?
     };
-    let slot = open_backing(path, flags, mode)?;
+    let slot = open_backing(path, flags, mode, required)?;
     if let tmpfs::Route::Disk { pin, .. } = route {
         // The global slot is still private until the caller publishes it.
         let mut vfs = vfs_lock();
@@ -2509,13 +2543,15 @@ pub(crate) fn open_with_mode(
     Ok(slot)
 }
 
-fn open_backing(path: &str, flags: FileFlags, mode: Option<u16>) -> Result<FileDescriptor, FsError> {
+fn open_backing(
+    path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
+) -> Result<FileDescriptor, FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_open(path, flags)? {
-        let result = execute_detached_open(plan, mode)?;
+        let result = execute_detached_open(plan, mode, required)?;
         return insert_detached_open(result);
     }
 
@@ -2667,13 +2703,14 @@ fn open_backing(path: &str, flags: FileFlags, mode: Option<u16>) -> Result<FileD
                     .ok_or(FsError::IoError)?;
                 let mut exfat = exfat.lock_inner();
                 let lookup_result = if flags.write || flags.create || flags.truncate {
-                    exfat.lookup_with_metadata(relative_path).map(|(i, k, n, t, _)| (i, k, n, t))
+                    exfat.lookup_with_metadata(relative_path)
                 } else {
                     resolve_exfat_path(&exfat, relative_path, true)
-                        .map(|r| (r.inode, r.file_type, r.size, r.times))
                 };
                 let (inode, file_type, size, parent_cluster, times) = match lookup_result {
-                    Ok((inode, file_type, size, times)) => {
+                    Ok(r) => {
+                        r.check_open_access(required)?;
+                        let ResolvedEntry { inode, file_type, size, times, .. } = r;
                         if flags.truncate && flags.write {
                             let (parent_path, filename) = split_parent_name(relative_path)?;
                             let (pr_inode, _, _) = exfat.lookup(parent_path)?;

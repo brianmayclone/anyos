@@ -107,6 +107,47 @@ static int mount_child(void *arg) {
     return 0;
 }
 
+static int proc_descriptor_modes(void) {
+    char home[] = "/tmp/modes-XXXXXX", path[96], alias[96], fd_path[64], number[24];
+    CHECK(mkdtemp(home));
+    snprintf(path, sizeof(path), "%s/file", home);
+    snprintf(alias, sizeof(alias), "%s/link", home);
+    int data = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+    int meta = open(path, O_PATH | O_NOFOLLOW);
+    int dir = open("/proc/self/fd", O_DIRECTORY | O_RDONLY);
+    CHECK(data >= 0 && meta >= 0 && dir >= 0);
+    struct stat s;
+    CHECK(fchmod(meta, 0600) < 0 && errno == EBADF);
+    snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", meta);
+    CHECK(!chmod(fd_path, 0400) && !stat(path, &s) && (s.st_mode & 0777) == 0400);
+    CHECK(!fstat(meta, &s) && (s.st_mode & 0777) == 0400);
+    CHECK(open(path, O_WRONLY) < 0 && errno == EACCES);
+    CHECK(write(data, "x", 1) == 1);
+    CHECK(open(path, O_WRONLY | O_TRUNC) < 0 && errno == EACCES);
+    CHECK(!stat(path, &s) && s.st_size == 1);
+    CHECK(!chmod(fd_path, 0200));
+    CHECK(open(path, O_RDONLY) < 0 && errno == EACCES);
+    CHECK(open(path, O_RDWR) < 0 && errno == EACCES);
+    snprintf(number, sizeof(number), "%d", meta);
+    CHECK(!fchmodat(dir, number, 0600, 0) && !stat(path, &s) && (s.st_mode & 0777) == 0600);
+    snprintf(fd_path, sizeof(fd_path), "/dev/fd/%d", data);
+    CHECK(!chmod(fd_path, 0640) && !stat(path, &s) && (s.st_mode & 0777) == 0640);
+    CHECK(!symlink("file", alias));
+    int link = open(alias, O_PATH | O_NOFOLLOW);
+    CHECK(link >= 0);
+    snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", link);
+    CHECK(chmod(fd_path, 0777) < 0 && errno == EOPNOTSUPP);
+    CHECK(!stat(path, &s) && (s.st_mode & 0777) == 0640);
+    CHECK(!close(link) && !unlink(alias) && !close(data) && !unlink(path));
+    CHECK(!close(open(path, O_CREAT | O_EXCL | O_RDWR, 0600)));
+    snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", meta);
+    CHECK(chmod(fd_path, 0777) < 0 && errno == ENOENT);
+    CHECK(!stat(path, &s) && (s.st_mode & 0777) == 0600);
+    CHECK(!close(dir) && !close(meta) && !unlink(path) && !rmdir(home));
+    puts("PROC DESCRIPTOR MODES PASS");
+    return 0;
+}
+
 static int tmpfs_child(const char *covered) {
     CHECK(unshare(CLONE_NEWUSER | CLONE_NEWNS) == 0);
     CHECK(mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL) == 0);
@@ -114,6 +155,7 @@ static int tmpfs_child(const char *covered) {
     CHECK(mount("tmpfs", "/tmp", "tmpfs", 0, "bogus=1") < 0 && errno == EINVAL);
     CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_RDONLY, NULL) < 0);
     CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL) == 0);
+    CHECK(!proc_descriptor_modes());
     CHECK(access(covered, F_OK) < 0 && errno == ENOENT);
     CHECK(chdir("/tmp") == 0 && !mkdir("newroot", 0755) && !mkdir("oldroot", 0755));
     CHECK(!mount("newroot", "newroot", NULL, MS_BIND | MS_REC | MS_SILENT | 0xc0ed0000UL, NULL));
@@ -749,6 +791,7 @@ static int pivot_child(const char *covered) {
 }
 
 static int isolated_tmpfs(void) {
+    CHECK(!proc_descriptor_modes());
     char path[] = "/tmp/covered-XXXXXX";
     int fd = mkstemp(path);
     CHECK(fd >= 0 && !close(fd));

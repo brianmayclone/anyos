@@ -270,12 +270,18 @@ pub(in crate::syscall::linux) fn chmod(path: &str, mode: u32) -> Option<u64> {
     if mounts::readonly(path) {
         return Some(linux_err(30));
     }
-    let uid = handlers::sys_getuid();
-    if socket.launcher.is_some() || (uid != 0 && uid != socket.owner) {
-        return Some(linux_err(EPERM));
+    Some(socket.chmod(mode))
+}
+
+impl SocketNode {
+    pub(in crate::syscall::linux) fn chmod(&self, mode: u32) -> u64 {
+        let uid = handlers::sys_getuid();
+        if self.launcher.is_some() || (uid != 0 && uid != self.owner) {
+            return linux_err(EPERM);
+        }
+        self.mode.store(mode & 0o777, Ordering::Release);
+        0
     }
-    socket.mode.store(mode & 0o777, Ordering::Release);
-    Some(0)
 }
 
 pub(in crate::syscall::linux) fn access(path: &str, mode: u32) -> Option<u64> {

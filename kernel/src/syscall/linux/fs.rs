@@ -270,7 +270,7 @@ fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &str, mode: u
     let created = inotify::active() && file_flags.create
         && matches!(crate::fs::vfs::lstat(&resolved_path), Err(crate::fs::vfs::FsError::NotFound));
     let mode = file_flags.create.then(|| creation_mode(mode, false));
-    let global_id = match crate::fs::vfs::open_with_mode(&resolved_path, file_flags, mode) {
+    let global_id = match crate::fs::vfs::open_posix(&resolved_path, file_flags, mode) {
         Ok(id) => id,
         Err(e) => {
             let errno = fs_errno(e);
@@ -1398,7 +1398,7 @@ pub(super) fn linux_fallocate(fd: u32, mode: u64, offset: u64, len: u64) -> u64 
     }
 }
 
-fn linux_change_mode(path: &str, mode: u64) -> u64 {
+pub(super) fn linux_change_mode(path: &str, mode: u64) -> u64 {
     let path = match linux_resolve_translated_path(path, true, false) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
@@ -1421,17 +1421,16 @@ fn linux_change_mode(path: &str, mode: u64) -> u64 {
         posix::encode(mode as u16, directory)
     };
     match crate::fs::vfs::set_mode(&path, encoded) {
-        Ok(()) => 0,
+        Ok(()) => {
+            opath::update_mode(&path, encoded);
+            0
+        }
         Err(e) => linux_fs_err(e),
     }
 }
 
 pub(super) fn linux_chmod(path_ptr: u64, mode: u64) -> u64 {
-    let path = match linux_translate_user_path(path_ptr) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
-    };
-    linux_change_mode(&path, mode)
+    linux_fchmodat(LINUX_AT_FDCWD, path_ptr, mode, 0)
 }
 
 pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
@@ -1441,6 +1440,10 @@ pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
     let crate::fs::fd_table::FdKind::File { global_id } = entry.kind else {
         return linux_err(EBADF);
     };
+    chmod_file(global_id, mode)
+}
+
+pub(super) fn chmod_file(global_id: u32, mode: u64) -> u64 {
     if let Some(file) = tmpfs::get(global_id) {
         if file.node.readonly()
             || crate::fs::vfs::get_fd_path(global_id).is_ok_and(|path| mounts::readonly(&path))
@@ -1458,10 +1461,22 @@ pub(super) fn linux_fchmod(fd: u32, mode: u64) -> u64 {
 }
 
 pub(super) fn linux_fchmodat(dirfd: i32, path_ptr: u64, mode: u64, _flags: u64) -> u64 {
+    let Some(raw) = handlers::helpers::read_user_str_safe(path_ptr) else {
+        return linux_err(EFAULT);
+    };
+    if let Some(result) = linux_proc_at_path(dirfd, raw) {
+        return match result {
+            Ok(path) => procfs::chmod_descriptor(&path, mode).unwrap_or_else(|| linux_err(ENOENT)),
+            Err(errno) => linux_err(errno),
+        };
+    }
     let path = match linux_translate_at_path(dirfd, path_ptr) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Some(result) = procfs::chmod_descriptor(&linux_strip_rootfs(&path), mode) {
+        return result;
+    }
     linux_change_mode(&path, mode)
 }
 

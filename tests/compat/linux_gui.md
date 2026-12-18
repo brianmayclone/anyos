@@ -248,6 +248,15 @@ probes. `--viewer feh` or `--viewer xloadimage` runs one viewer in isolation.
   bind. It verifies the page limit and checks that another namespace
   cannot rename the covered directory until the last mount detaches.
   The RAM file remains readable through its open descriptor.
+  The descriptor mode test follows `/proc/self/fd/N` and `/dev/fd/N`
+  on exFAT and tmpfs. It changes permissions through an `O_PATH`
+  handle, checks that a denied truncate preserves the data and verifies
+  that an existing writer keeps its access. An unmodified Valve
+  `srt-bwrap --file 3 /run/host/payload/list --chmod 0400 /run/host/payload/list`
+  probe read the payload as UID 1000. It could write a sibling file
+  and received `EACCES` when overwriting the protected payload.
+  Direct `fchmod` of an `O_PATH` descriptor returns `EBADF`. A held
+  symlink or deleted name cannot be used to change a replacement.
   Fresh images run the test automatically.
   Pass `--namespace-test` to replay it on an existing image that contains
   `/opt/testns`.

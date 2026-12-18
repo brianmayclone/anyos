@@ -249,6 +249,34 @@ pub(super) fn follow_proc_root(mut path: &str) -> &str {
     path
 }
 
+/// Follow a procfd magic link using the owned description, never its
+/// printable readlink text. O_PATH descriptors still reject direct fchmod.
+pub(super) fn chmod_descriptor(path: &str, mode: u64) -> Option<u64> {
+    use crate::{fs::{fd_table::FdKind, vfs}, task::scheduler};
+    let (LINUX_PROC_PID_FD_ENTRY, packed) = linux_proc_node(path)? else { return None };
+    let (pid, fd) = unpack_proc_fd(packed);
+    if !scheduler::linux_owns_fds(pid) {
+        return Some(linux_err(EACCES));
+    }
+    let Some(entry) = scheduler::thread_fd_get(pid, fd) else {
+        return Some(linux_err(ENOENT));
+    };
+    Some(match entry.kind {
+        FdKind::LinuxPath { id } => opath::chmod(id, mode),
+        FdKind::File { global_id } if vfs::try_incref(global_id) => {
+            let result = if scheduler::thread_fd_get(pid, fd).is_some_and(|e| e.kind == entry.kind) {
+                fs::chmod_file(global_id, mode)
+            } else {
+                linux_err(ENOENT)
+            };
+            vfs::decref(global_id);
+            result
+        }
+        FdKind::File { .. } | FdKind::None => linux_err(ENOENT),
+        _ => linux_err(EOPNOTSUPP),
+    })
+}
+
 /// Resolve an intermediate procfd as a directory, never by interpreting
 /// the printable readlink target. Only our own Linux descriptor table can
 /// supply a directory, and it must still be attached under this LXE root.
