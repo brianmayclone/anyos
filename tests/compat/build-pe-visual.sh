@@ -15,7 +15,7 @@ imports() {
     printf ' %s\n' "$@" >> "$tmp/$dll.def"
     llvm-dlltool "${import_flags[@]}" -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 }
-imports kernel32 ExitProcess GetModuleHandleW GetStdHandle WriteFile Sleep
+imports kernel32 ExitProcess GetModuleHandleW GetStdHandle WriteFile Sleep CreateThread GetCurrentThreadId CloseHandle
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow ShowWindow \
     GetDC ReleaseDC GetDpiForWindow SetProcessDPIAware FillRect DrawTextW \
     SendMessageW PeekMessageW DispatchMessageW GetWindowTextW SetWindowTextW GetFocus

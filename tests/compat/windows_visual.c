@@ -10,6 +10,9 @@ API H GetModuleHandleW(Text);
 API H GetStdHandle(int);
 API int WriteFile(H, const char *, U, U *, void *);
 API void Sleep(U);
+API H CreateThread(void *, H, U (*)(void *), void *, U, U *);
+API U GetCurrentThreadId(void);
+API int CloseHandle(H);
 API uint16_t RegisterClassExW(const H *);
 API H CreateWindowExW(U, Text, Text, U, int, int, int, int, H, H, H, void *);
 API H DefWindowProcW(H, U, H, H);
@@ -107,7 +110,29 @@ static void report(char event) {
 
 static H edit, radio, check, save, second, isolated;
 static U step;
+static U owner_tid, result, callbacks;
+static U notify_owner(void *arg) {
+    H helper = CreateWindowExW(0, L"VisualProbe", L"", 0, 0, 0, 0, 0,
+                               UINTPTR_MAX - 2, 0, instance, 0);
+    if (!helper || arg != &result) ExitProcess(116);
+    H reply = SendMessageW(root, 0x8101, 0x1122334455667788ull, helper);
+    if (!DestroyWindow(helper)) ExitProcess(117);
+    __atomic_store_n(&result, reply == 0x1122334455667789ull ? 1 : 2, __ATOMIC_RELEASE);
+    return 0;
+}
 static H procedure(H hwnd, U message, H w, H l) {
+    if (message == 0x8101) {
+        if (GetCurrentThreadId() != owner_tid || hwnd != root)
+            ExitProcess(112);
+        ++callbacks;
+        // A reciprocal send must be dispatched while the worker is waiting.
+        return SendMessageW(l, 0x8102, w, (H)&result);
+    }
+    if (message == 0x8102) {
+        if (GetCurrentThreadId() == owner_tid || hwnd == root || l != (H)&result)
+            ExitProcess(118);
+        return w + 1;
+    }
     if (message == 0x111 && !(w >> 16)) {
         if (GetFocus() != l)
             ExitProcess(111);
@@ -140,6 +165,18 @@ void mainCRTStartup(void) {
     if (!root)
         ExitProcess(100);
     ShowWindow(root, 5);
+    owner_tid = GetCurrentThreadId();
+    U worker_tid;
+    H worker = CreateThread(0, 0, notify_owner, &result, 0, &worker_tid);
+    if (!worker || worker_tid == owner_tid) ExitProcess(113);
+    for (U i = 0; i < 2000 && !__atomic_load_n(&result, __ATOMIC_ACQUIRE); ++i) {
+        H message[6];
+        // Nonqueued sends are dispatched even during a filtered peek.
+        if (PeekMessageW(message, root, 0x8102, 0x8102, 1)) ExitProcess(114);
+        Sleep(1);
+    }
+    if (__atomic_load_n(&result, __ATOMIC_ACQUIRE) != 1 || callbacks != 1 || !CloseHandle(worker))
+        ExitProcess(115);
     child(L"BUTTON", L"&Öffnen", 0, 24, 34, 128, 1);
     save = child(L"BUTTON", L"Speichern", 1, 176, 34, 128, 2);
     child(L"BUTTON", L"&Deaktiviert", 0x08000000, 328, 34, 128, 3);

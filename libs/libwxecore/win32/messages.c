@@ -338,6 +338,7 @@ void release_queue(void) {
 static void release_queue(void *token) {
     u32 tid = (u32)(uintptr_t)token;
     enter();
+    release_sends(tid);
     raw_release_thread(tid);
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (bindings[i].tid == tid)
@@ -625,6 +626,9 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         return fail(87);
     if (!ensure_queue())
         return 0;
+#ifdef _M_X64
+    while (dispatch_sent()) {}
+#endif
     if (find(out, h, low, high, flags, flags >> 16, 0))
         return 1;
     poll_native(0);
@@ -664,6 +668,10 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             if (status != 258)
                 return status;
         }
+#ifdef _M_X64
+        if ((mask & 0x40) && dispatch_sent()) // QS_SENDMESSAGE
+            return n;
+#endif
         if (mask) {
             poll_native(0);
             if (find(NULL, 0, 0, 0, flags, mask, 1))
