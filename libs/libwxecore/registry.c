@@ -30,6 +30,7 @@ OS int WriteFile(Handle, const void *, unsigned, unsigned *, void *);
 OS int GetFileSizeEx(Handle, uint64_t *);
 OS int CloseHandle(Handle);
 OS int DeleteFileW(const Unit *);
+OS int RemoveDirectoryW(const Unit *);
 OS int MoveFileExW(const Unit *, const Unit *, unsigned);
 OS unsigned GetTempFileNameW(const Unit *, const Unit *, unsigned, Unit *);
 
@@ -765,6 +766,115 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
         DeleteFileW(temp);
     return err;
 }
+// Use only names from the registry inventory. Traversal stays in
+// one bounded key buffer. A temporary child can sit under a disk parent.
+static int remove_contents(Key *key, int tree, int keep, int can_set) {
+    unsigned n = 0;
+    while (key->path[n])
+        ++n;
+    const unsigned start = n;
+    for (;;) {
+        Selection pick;
+        Inventory inv = {0};
+        pick.index = 0;
+        pick.directory = 1;
+        pick.found = 0;
+        int err = inventory(key, &inv, &pick);
+        if (err)
+            return err;
+        if (pick.found) {
+            if (!tree)
+                return DENIED;
+            unsigned marker = n + 1;
+            const Unit *entry = pick.name;
+            if ((err = component(key->path, &n, &entry, 0)))
+                return err;
+            if (pick.shadow) {
+                copy(key->path, ram_root, ROOT_UNITS * sizeof(Unit));
+                key->path[marker] = 'T';
+                key->temporary = 1;
+            }
+            continue;
+        }
+        if (inv.values) {
+            if (!can_set)
+                return DENIED;
+            pick.directory = 0;
+            Inventory values = {0};
+            if ((err = inventory(key, &values, &pick)))
+                return err;
+            if (!pick.found)
+                return MISSING;
+            if ((err = value_path(key, pick.name, ACCESS_SET)))
+                return err;
+            if (!DeleteFileW(key->path))
+                return GetLastError() ? (long)GetLastError() : DENIED;
+            key->path[n] = 0;
+            continue;
+        }
+        if (n == start && keep)
+            return 0;
+        if (!RemoveDirectoryW(key->path)) {
+            unsigned error = GetLastError();
+            return error == 3 ? MISSING : error ? (int)error : DENIED;
+        }
+        if (n == start)
+            return 0;
+        while (n > start && key->path[n] != '\\')
+            --n;
+        if (key->path[n + 1] == 'T') {
+            copy(key->path, disk_root, ROOT_UNITS * sizeof(Unit));
+            key->temporary = 0;
+        }
+        key->path[n] = 0;
+    }
+}
+
+static long delete_subkey(Handle h, const Unit *name, unsigned view, int tree) {
+    if ((!tree && !name) || (name && !*name))
+        return INVALID;
+    Key parent;
+    int err = lookup(h, &parent);
+    if (err)
+        return err;
+    int keep = !name;
+    if (parent.system || (keep && root_id(h)))
+        return DENIED;
+    unsigned required = tree ? (0x10000 | ACCESS_QUERY | ACCESS_ENUMERATE) : ACCESS_CREATE;
+    if ((parent.access & required) != required)
+        return DENIED;
+    unsigned uid;
+    if (!principal(&uid) || (parent.root != USER && uid != 0))
+        return DENIED;
+    if (!keep) {
+        Handle sub;
+        err = open_key(h, name, view, 0, &sub, NULL);
+        if (err)
+            return err;
+        Key target;
+        err = lookup(sub, &target);
+        RegCloseKey(sub);
+        if (err || target.system)
+            return err ? err : DENIED;
+        copy(&parent, &target, sizeof parent);
+    }
+    int can_set = !tree || !keep || (parent.access & ACCESS_SET);
+    parent.access |= ACCESS_SET;
+    return remove_contents(&parent, tree, keep, can_set);
+}
+
+long API(RegDeleteKeyW, 8) RegDeleteKeyW(Handle h, const Unit *name) {
+    return delete_subkey(h, name, 0, 0);
+}
+long API(RegDeleteKeyExW, 16) RegDeleteKeyExW(Handle h, const Unit *name, unsigned view, unsigned reserved) {
+    if (reserved || (view && view != VIEW_32 && view != VIEW_64))
+        return INVALID;
+    return delete_subkey(h, name, view, 0);
+}
+long API(RegDeleteTreeW, 8) RegDeleteTreeW(Handle h, const Unit *name) {
+    return delete_subkey(h, name, 0, 1);
+}
+
 long API(RegDeleteValueW, 8) RegDeleteValueW(Handle h, const Unit *name) {
     Key key;
     int err = resolve(h, &key, ACCESS_SET);

@@ -253,6 +253,9 @@ EXPORTS
  RegSetValueExW@24
  RegCloseKey@4
  RegDeleteValueW@8
+ RegDeleteTreeW@8
+ RegDeleteKeyW@8
+ RegDeleteKeyExW@16
 DEF
 llvm-dlltool -m i386 -k -d "$work/events.def" -l "$work/events.lib"
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CreateStreamOnHGlobal@12\n GetHGlobalFromStream@8\n CoCreateGuid@4\n CoTaskMemAlloc@4\n CoTaskMemFree@4\n StringFromGUID2@12\n StringFromCLSID@8\n StringFromIID@8\n' > "$work/ole.def"

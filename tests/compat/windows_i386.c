@@ -252,6 +252,7 @@ API long RegEnumValueA(u32, u32, char *, u32 *, u32 *, u32 *, void *, u32 *);
 API long RegOpenKeyExW(u32, const uint16_t *, u32, u32, u32 *);
 API long RegCloseKey(u32);
 #include "windows_services.h"
+#include "windows_regdelete.h"
 API long RegDeleteValueW(u32, const uint16_t *);
 static const uint16_t *regpath = L"software\\wxe test\\mixedabi";
 static int registry_prepare(void) {
@@ -1804,6 +1805,8 @@ int mainCRTStartup(void) {
     uint16_t **v = CommandLineToArgvW(line, &count);
     if (!v || count != 2 || !v[1] || v[1][0] != 'c' || v[2] || LocalFree(v))
         return 24;
+    int deletion = test_registry_delete();
+    if (deletion) return deletion;
     int sc_error = test_services();
     if (sc_error)
         return sc_error;

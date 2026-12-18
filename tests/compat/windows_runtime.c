@@ -67,6 +67,7 @@ IMPORT unsigned GetTickCount(void);
 IMPORT uintptr_t GetKeyboardLayout(unsigned);
 IMPORT int GetKeyboardLayoutList(int, uintptr_t *);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
+#include "windows_regdelete.h"
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
 IMPORT unsigned StringFromCLSID(const uint8_t *, Unit **);
@@ -297,6 +298,8 @@ void test_runtime(void) {
     test_locale();
     test_shell_paths();
     if (!known_folder_test()) ExitProcess(187);
+    int deletion = test_registry_delete();
+    if (deletion) ExitProcess(deletion);
     int sc_error = test_services();
     if (sc_error) ExitProcess(sc_error);
     int inventory = test_inventory();

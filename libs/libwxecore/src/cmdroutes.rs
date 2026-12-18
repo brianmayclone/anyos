@@ -17,6 +17,7 @@ use alloc::string::String;
 /// non-zero return / valid pointer) need an entry; everything else falls back
 /// to the loader's logged 0-stub.
 const IMPL: &[(&str, &str)] = &[
+    ("RegDeleteKeyExW", "forward:wxegdi.dll!RegDeleteKeyExW"),
     // ---- ntdll (imported directly by cmd) ----
     ("NtClose", "nt:0x0003"),
     ("NtOpenFile", "nt:0x000f"),
