@@ -1159,6 +1159,7 @@ API int WinHttpQueryDataAvailable(u32, u32 *);
 API int WinHttpReadData(u32, void *, u32, u32 *);
 API int WinHttpCloseHandle(u32);
 #include "windows_wininet.h"
+#include "windows_crack_url.h"
 static int http_test(void) {
     u32 session = WinHttpOpen(L"WXE probe", 1, 0, 0, 0);
     if (!session || !WinHttpSetTimeouts(session, 1000, 3000, 5000, 8000))
@@ -1786,7 +1787,7 @@ int mainCRTStartup(void) {
         return 78;
     if (!status_test())
         return 79;
-    if (!url_test())
+    if (!url_test() || !test_crack_url())
         return 101;
     if (!name_test())
         return 80;

@@ -47,10 +47,13 @@ void test_msi(void);
 #include <stdint.h>
 #include <stddef.h>
 #include "windows_winhttp.h"
+#include "windows_crack_url.h"
 #include "windows_stream.h"
 
 void mainCRTStartup(void) {
   const Unit *mode = _get_wide_winmain_command_line();
+  if (!test_crack_url())
+    ExitProcess(193);
   if (mode && CompareStringOrdinal(mode, -1, L"http", -1, 0) == 2)
     ExitProcess(test_winhttp());
   const char path[] = "C:\\compat.txt";

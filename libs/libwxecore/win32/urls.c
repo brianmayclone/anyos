@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// URL components are offsets into the input. Both WinINet entry points use
+// URL components are offsets into the input. WinINet and WinHTTP use
 // character counts, including for non-NUL-terminated inputs.
 #include "dispatcher.h"
 
@@ -123,9 +123,14 @@ static int split_url(Url *url, Parsed *p) {
     return 0;
 }
 
-static int crack(Url url, u32 flags, Components *out) {
+static int crack(Url url, u32 flags, Components *out, int winhttp) {
+    const u32 reject_userpwd = 0x4000;
     Parsed p = {0};
-    int error = flags ? 50 : !out || out->size != sizeof *out ? 87 : split_url(&url, &p);
+    int error = !out || out->size != sizeof *out ? 87 :
+                (flags & ~(winhttp ? reject_userpwd : 0)) ? 50 : split_url(&url, &p);
+    // Test the presence of the authority separator, including empty userinfo.
+    if (!error && (flags & reject_userpwd) && p.user.at)
+        error = 12005;
     if (error) {
         SetLastError(error);
         return 0;
@@ -153,7 +158,8 @@ static int crack(Url url, u32 flags, Components *out) {
         SetLastError(error);
         return 0;
     }
-    out->kind = p.kind;
+    // WinHTTP numbers HTTP and HTTPS as 1/2, WinINet uses 3/4.
+    out->kind = winhttp ? p.kind - 2 : p.kind;
     out->port = p.port;
     for (u32 i = 0; i < 6; i++) {
         struct Field f = fields[i];
@@ -177,10 +183,13 @@ static int crack(Url url, u32 flags, Components *out) {
 }
 
 int WIN(InternetCrackUrlA, 16) InternetCrackUrlA(const char *input, u32 n, u32 flags, Components *out) {
-    return crack((Url){input, 1, n}, flags, out);
+    return crack((Url){input, 1, n}, flags, out, 0);
 }
 int WIN(InternetCrackUrlW, 16) InternetCrackUrlW(const u16 *input, u32 n, u32 flags, Components *out) {
-    return crack((Url){input, 2, n}, flags, out);
+    return crack((Url){input, 2, n}, flags, out, 0);
+}
+int WIN(WinHttpCrackUrl, 16) WinHttpCrackUrl(const u16 *input, u32 n, u32 flags, Components *out) {
+    return crack((Url){input, 2, n}, flags, out, 1);
 }
 
 // Zone queries stay conservative. WXE has no local/trusted URL mappings

@@ -267,6 +267,7 @@ llvm-dlltool -m i386 -k -d "$work/urlmon.def" -l "$work/urlmon.lib"
 cat > "$work/http.def" <<'DEF'
 LIBRARY WinHTTP.dll
 EXPORTS
+ WinHttpCrackUrl@16
  WinHttpGetIEProxyConfigForCurrentUser@4
  WinHttpOpen@20
  WinHttpConnect@16

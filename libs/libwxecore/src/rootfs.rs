@@ -482,6 +482,7 @@ wininet.dll!HttpQueryInfoA=forward:wxegdi.dll!HttpQueryInfoA
 wininet.dll!InternetCrackUrlA=forward:wxegdi.dll!InternetCrackUrlA
 wininet.dll!InternetCrackUrlW=forward:wxegdi.dll!InternetCrackUrlW
 winhttp.dll!WinHttpGetIEProxyConfigForCurrentUser=forward:wxegdi.dll!WinHttpGetIEProxyConfigForCurrentUser
+winhttp.dll!WinHttpCrackUrl=forward:wxegdi.dll!WinHttpCrackUrl
 kernel32.dll!GlobalAlloc=forward:wxegdi.dll!GlobalAlloc
 kernel32.dll!GlobalFree=forward:wxegdi.dll!GlobalFree
 kernel32.dll!GlobalReAlloc=forward:wxegdi.dll!GlobalReAlloc
