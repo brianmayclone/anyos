@@ -867,6 +867,7 @@ static u32 __stdcall node_value(Object *o, Variant *out) {
     DOM_ACCESS(o);
     return as_variant(o->tree ? o->tree->nodes + o->index : NULL, out);
 }
+
 // Early-bound clients also pass plain NUL-terminated UTF-16 names here.
 // XML names cannot contain NUL. Compare against the parsed name without
 // reading a BSTR length prefix from memory preceding the caller's string.
@@ -1299,6 +1300,34 @@ static u32 __stdcall tags(Object *o, const u16 *path, Object **out) {
 
 #include "xml_schema.h"
 
+// MSXML 6 exposes untyped and XSD values as independent BSTRs. For
+// elements this is their text content, whereas nodeValue stays VT_NULL.
+// Do not treat an explicit Microsoft dt:dt annotation as a string.
+static u32 __stdcall typed_value(Object *o, Variant *out) {
+    if (!out)
+        return POINTER;
+    DOM_ACCESS(o);
+    if (o->tree && (o->kind == XML_ELEMENT || o->kind == XML_TEXT)) {
+        const XmlNode *nodes = o->tree->nodes;
+        u32 i = o->kind == XML_ELEMENT ? o->index : nodes[o->index].parent;
+        for (u32 a = 1; a <= nodes[i].attributes; ++a) {
+            if (expanded_equal(nodes, i + a, XS_LITERAL("dt"),
+                               XS_LITERAL("urn:schemas-microsoft-com:datatypes"))) {
+                VariantInit(out);
+                return UNSUPPORTED;
+            }
+        }
+    }
+    if (o->kind == XML_ELEMENT) {
+        VariantInit(out);
+        u32 hr = text(o, &out->string);
+        if (!hr)
+            out->type = VT_BSTR;
+        return hr;
+    }
+    return as_variant(o->tree ? o->tree->nodes + o->index : NULL, out);
+}
+
 static u32 __stdcall validate_node(Object *doc, Object *source, Object **error) {
     if (!error)
         return POINTER;
@@ -1341,6 +1370,7 @@ static const Member members[] = {
     {"ownerdocument", 18, NODES, GET, 23, 0, VT_DISPATCH},
     {"clonenode", 19, NODES, METHOD, 24, VT_BOOL, VT_DISPATCH},
     {"text", 24, NODES, GET, 26, 0, VT_BSTR},
+    {"nodetypedvalue", 25, NODES, GET, 30, 0, DYNAMIC},
     {"xml", 27, NODES, GET, 34, 0, VT_BSTR},
     {"selectnodes", 29, NODES, METHOD, 36, VT_BSTR, VT_DISPATCH},
     {"selectsinglenode", 30, NODES, METHOD, 37, VT_BSTR, VT_DISPATCH},
@@ -1532,7 +1562,10 @@ static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Vari
         v->object = result;
         return hr;
     }
-    default: return m->in ? get_attribute(o, arg->string, v) : node_value(o, v);
+    default:
+        if (m->in)
+            return get_attribute(o, arg->string, v);
+        return m->slot == 30 ? typed_value(o, v) : node_value(o, v);
     }
 }
 
@@ -1585,7 +1618,7 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
 #define NODE DISPATCH, \
     /*  7 */ node_name, node_value, no4, node_type, parent, children, first_child, last_child, \
     /* 15 */ previous_sibling, next_sibling, attributes, no6, replace_child, remove_child, append_child, has_children, owner, \
-    /* 24 */ clone_node, no1, text, no1, no1, no1, no1, no4, no1, no1, raw_xml, no2, \
+    /* 24 */ clone_node, no1, text, no1, no1, no1, typed_value, no4, no1, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
 
 #include "xml_transform.h"

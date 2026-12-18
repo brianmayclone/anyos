@@ -543,6 +543,11 @@ static int exercise(Dom *o) {
     if (lookup(o, 37, L"//Item[ translate(@name,'AAB&','xyZ') = 'xZ' ]", &entry) ||
         !string_is(entry, 26, L"one"))
         return 54;
+    Value content = {0};
+    if (SLOT(entry, 8, Value *)(entry, &content) != 1 || content.type != 1 ||
+        SLOT(entry, 30, Value *)(entry, &content) || content.type != 8 ||
+        !equal(content.s, L"one") || VariantClear(&content))
+        return 178;
     release(entry);
     if (lookup(o, 37, L"//Item[translate(@missing,'a','b')='']", &entry))
         return 55;
@@ -553,9 +558,18 @@ static int exercise(Dom *o) {
     if (lookup(o, 37, L"//Item/@name", &attr) || !string_is(attr, 7, L"name") ||
         !string_is(attr, 26, L"A&B"))
         return 17;
+    Value typed = {0}, late = {0};
+    if (SLOT(attr, 30, Value *)(attr, NULL) != 0x80004003 ||
+        SLOT(attr, 30, Value *)(attr, &typed) || typed.type != 8 ||
+        automation(attr, L"nodeTypedValue", 25, 2, NULL, &late) || late.type != 8 ||
+        typed.s == late.s || !equal(typed.s, L"A&B") || !equal(late.s, L"A&B"))
+        return 176;
     release(attr);
     if (!parse_is(o, L"<bad>\n</wrong>", 0) || child(o, 45, &entry) != 1 || entry)
         return 18;
+    if (!equal(typed.s, L"A&B") || !equal(late.s, L"A&B") ||
+        VariantClear(&typed) || VariantClear(&late))
+        return 177;
     Dom *error;
     U code, line;
     if (child(o, 60, &error) || SLOT(error, 7, U *)(error, &code) || !code ||
