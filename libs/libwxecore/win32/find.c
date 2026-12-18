@@ -66,11 +66,33 @@ static u32 copy_error(void) {
     return error ? error : 5;
 }
 
-static u32 copy_bytes(uintptr_t in, uintptr_t out, unsigned char *data) {
+typedef u32 (__stdcall *CopyProgress)(int64_t, int64_t, int64_t, int64_t, u32, u32,
+                                      uintptr_t, uintptr_t, void *);
+typedef struct {
+    CopyProgress callback;
+    void *context;
+    const volatile int *cancel;
+} CopyOptions;
+
+static u32 copy_bytes(uintptr_t in, uintptr_t out, unsigned char *data, CopyOptions *options) {
     int64_t remaining;
     if (!GetFileSizeEx(in, &remaining) || remaining < 0)
         return 30; // ERROR_READ_FAULT
-    while (remaining) {
+    const int64_t size = remaining;
+    for (;;) {
+        if (options->cancel && *options->cancel)
+            return 1235; // ERROR_REQUEST_ABORTED
+        if (options->callback) {
+            int64_t copied = size - remaining;
+            u32 action = options->callback(size, copied, size, copied, 1, copied == 0,
+                                           in, out, options->context);
+            if (action == 3)
+                options->callback = NULL; // PROGRESS_QUIET
+            else if (action != 0)
+                return 1235;
+        }
+        if (!remaining)
+            break;
         u32 n = remaining > BLOCK ? BLOCK : (u32)remaining, got;
         if (!ReadFile(in, data, n, &got, NULL) || !got || got > n)
             return 30;
@@ -88,7 +110,7 @@ static u32 copy_bytes(uintptr_t in, uintptr_t out, unsigned char *data) {
 // Keep the destination intact on failure. Stage beside it so the same WXE
 // rename and replacement checks apply even when another caller creates
 // the target between the initial attribute query and the final rename.
-static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffer *buf) {
+static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffer *buf, CopyOptions *options) {
     u16 *part = NULL;
     u32 a = GetFullPathNameW(from, PATH_CAP, buf->src, NULL);
     u32 b = GetFullPathNameW(to, PATH_CAP, buf->dst, &part);
@@ -129,7 +151,7 @@ static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffe
     if (out == UINTPTR_MAX)
         error = copy_error();
     else {
-        error = copy_bytes(in, out, buf->data);
+        error = copy_bytes(in, out, buf->data, options);
         if (!CloseHandle(out) && !error)
             error = 29;
     }
@@ -144,7 +166,7 @@ static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffe
     return error;
 }
 
-int WIN(CopyFileW, 12) CopyFileW(const u16 *from, const u16 *to, int exclusive) {
+static int copy_with_options(const u16 *from, const u16 *to, int exclusive, CopyOptions options) {
     if (!from || !*from || !to || !*to) {
         SetLastError(87);
         return 0;
@@ -155,12 +177,34 @@ int WIN(CopyFileW, 12) CopyFileW(const u16 *from, const u16 *to, int exclusive) 
         SetLastError(8);
         return 0;
     }
-    u32 error = copy_regular(from, to, exclusive, buf);
+    u32 error = copy_regular(from, to, exclusive, buf, &options);
     HeapFree(heap, 0, buf);
     if (error)
         SetLastError(error);
     return !error;
 }
+
+int WIN(CopyFileW, 12) CopyFileW(const u16 *from, const u16 *to, int exclusive) {
+    return copy_with_options(from, to, exclusive, (CopyOptions){0});
+}
+
+#ifndef _M_IX86
+int WIN(CopyFileExW, 24) CopyFileExW(const u16 *from, const u16 *to, CopyProgress callback,
+                                    void *context, const volatile int *cancel, u32 flags) {
+    if (flags & ~1u) {
+        SetLastError(50);
+        return 0;
+    }
+    return copy_with_options(from, to, flags & 1, (CopyOptions){callback, context, cancel});
+}
+
+// The WXE exFAT drive cannot give two names to the same file. Let the
+// caller choose whether an independent copy is an acceptable fallback.
+int WIN(CreateHardLinkW, 12) CreateHardLinkW(const u16 *to, const u16 *from, void *reserved) {
+    SetLastError(!to || !from || !*to || !*from || reserved ? 87 : 50);
+    return 0;
+}
+#endif
 
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesA(const char *);
 // WXE's virtual drive does not maintain a second namespace of 8.3 aliases.

@@ -266,6 +266,20 @@ pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> R
         if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
         return Ok(1);
     }
+    if class == 1 { // FileStandardInfo
+        if bytes < 24 { return Err(24); }
+        let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+        let (size, allocated, directory, retired) =
+            crate::fs::vfs::ofd::exfat_sizes(id).ok_or(50u32)?;
+        let mut data = [0u8; 24];
+        data[..8].copy_from_slice(&allocated.to_le_bytes());
+        data[8..16].copy_from_slice(&size.to_le_bytes());
+        data[16..20].copy_from_slice(&u32::from(!retired).to_le_bytes());
+        data[20] = retired as u8;
+        data[21] = directory as u8;
+        if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
+        return Ok(1);
+    }
     if class != 18 { return Err(87); } // FileIdInfo
     if bytes < 24 { return Err(24); } // ERROR_BAD_LENGTH
     let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
