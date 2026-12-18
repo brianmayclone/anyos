@@ -234,11 +234,11 @@ u32 WIN(BCryptGenRandom, 16) BCryptGenRandom(uintptr_t h, void *out, u32 count, 
     return SystemFunction036(out, count) ? 0 : UNSUCCESSFUL;
 }
 
-#ifndef _M_IX86
 // Verification-only CryptoAPI contexts. Keep CAPI tokens independent of CNG
 // and never open or create a persistent key container.
 enum { RSA_FULL = 1, RSA_AES = 24, ALG_MD5 = 0x8003, ALG_SHA256 = 0x800c };
 static struct { uintptr_t id; u32 type; } providers[32];
+#ifndef _M_IX86
 // MD5 is only available to legacy CryptoAPI callers. Authenticode and
 // catalog verification continue to use their separate SHA-256 paths.
 typedef struct {
@@ -247,6 +247,7 @@ typedef struct {
     union { br_sha256_context sha256; br_md5_context md5; } context;
 } LegacyHash;
 static LegacyHash legacy[64];
+#endif
 
 static int capi_error(u32 code) {
     SetLastError(code);
@@ -266,7 +267,11 @@ CryptAcquireContextW(uintptr_t *out, const u16 *container, const u16 *name, u32 
     lock();
     for (u32 i = 0; i < 32; i++) {
         if (providers[i].id) continue;
+#ifdef _M_IX86
+        uintptr_t h = 0x53400000u | ((++generation & 0x1ffffu) << 5) | i;
+#else
         uintptr_t h = 0x5c10000000ULL | ((uintptr_t)++generation << 5 & 0x0fffffe0u) | i;
+#endif
         providers[i].id = h;
         providers[i].type = type;
         unlock();
@@ -286,6 +291,18 @@ int WIN(CryptReleaseContext, 8) CryptReleaseContext(uintptr_t h, u32 flags) {
     return valid ? 1 : capi_error(6);
 }
 
+#ifdef _M_IX86
+int WIN(CryptGenRandom, 12) CryptGenRandom(uintptr_t h, u32 count, void *out) {
+    lock();
+    int valid = h && providers[h & 31].id == h;
+    unlock();
+    if (!valid)
+        return capi_error(6);
+    if (!out && count)
+        return capi_error(87);
+    return SystemFunction036(out, count) ? 1 : capi_error(31);
+}
+#else
 int WIN(CryptCreateHash, 20)
 CryptCreateHash(uintptr_t h, u32 alg, uintptr_t key, u32 flags, uintptr_t *out) {
     if (!out) return capi_error(87);
