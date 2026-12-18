@@ -44,7 +44,7 @@ use corefs_core::error::CoreFsError;
 use corefs_core::platform::Timestamp;
 use corefs_core::services::journal::JournalRuntimeState;
 use corefs_core::storage::block_device::BlockDevice;
-use corefs_core::storage::block_store::{AllocatorPolicy, BlockStore};
+use corefs_core::storage::block_store::{AllocatorPolicy, BlockStore, FreeExtentRecord};
 use corefs_core::storage::ondisk::journal::Journal;
 use corefs_core::storage::ondisk::journal_capture::JournalCapture;
 use corefs_core::storage::ondisk::journaled::recover_pending_transactions;
@@ -469,12 +469,12 @@ impl CoreFsDriver {
         // synthesieren, damit lookup("/") / readdir funktionieren.
         ensure_root_directory(&mut state);
         let next_id = compute_next_id(&state);
-        let first_data_block = compute_first_data_block(&device, &state)?;
+        let (first_data_block, holes) = allocation_map(&device, &state)?;
         let blocks = BlockStore::from_records_with_allocator_and_start(
             state.block_records.clone(),
             BLOCK_SIZE as usize,
             state.allocator_policy.clone(),
-            state.free_extents.clone(),
+            holes,
             first_data_block,
         );
         let total_blocks = device.capacity() / BLOCK_SIZE;
@@ -581,12 +581,12 @@ impl CoreFsDriver {
         needs_persist |= root_added;
 
         let next_id = compute_next_id(&state);
-        let first_data_block = compute_first_data_block(&device, &state)?;
+        let (first_data_block, holes) = allocation_map(&device, &state)?;
         let blocks = BlockStore::from_records_with_allocator_and_start(
             state.block_records.clone(),
             BLOCK_SIZE as usize,
             state.allocator_policy.clone(),
-            state.free_extents.clone(),
+            holes,
             first_data_block,
         );
         let total_blocks = device.capacity() / BLOCK_SIZE;
@@ -650,12 +650,21 @@ impl CoreFsDriver {
     pub fn flush(&self) -> Result<(), FsError> {
         let mut inner = self.inner.lock();
         if inner.read_only {
-            return Ok(());
+            return if inner.dirty { Err(FsError::IoError) } else { Ok(()) };
         }
         if !inner.dirty {
             return Ok(());
         }
 
+        // A failed journal commit or sync may already have allocated new
+        // metadata. Never reuse the previous allocation map after an error.
+        inner.read_only = true;
+        Self::commit(&mut inner)?;
+        inner.read_only = false;
+        Ok(())
+    }
+
+    fn commit(inner: &mut Inner) -> Result<(), FsError> {
         // Sync metadata from BlockStore into state, then persist.
         // File bytes are already on the device (written by write_at / write_device).
         {
@@ -716,6 +725,17 @@ impl CoreFsDriver {
             inner.removed_inodes.clear();
         }
         inner.device.sync().map_err(|e| corefs_to_fs_error(&e))?;
+        // Metadata and payload allocation share one bitmap. The journal
+        // may have taken blocks at the previous data cursor or in freed
+        // holes. Rebase before admitting another payload allocation.
+        let (first, holes) = allocation_map(&inner.device, &inner.state)?;
+        inner.blocks = BlockStore::from_records_with_allocator_and_start(
+            core::mem::take(&mut inner.state.block_records),
+            BLOCK_SIZE as usize,
+            inner.state.allocator_policy.clone(),
+            holes,
+            first,
+        );
         inner.dirty = false;
         Ok(())
     }
@@ -1044,10 +1064,35 @@ fn highest_allocated_data_block(bytes: &[u8], total_blocks: u64) -> u64 {
     highest
 }
 
-fn compute_first_data_block(
+fn free_ranges(bitmap: &[u8], start: u64, end: u64, hints: &[FreeExtentRecord])
+    -> Result<Vec<FreeExtentRecord>, FsError>
+{
+    let mut available = Vec::new();
+    let mut prev = 0;
+    for hint in hints {
+        let until = hint.device_block.checked_add(hint.allocated_blocks).ok_or(FsError::IoError)?;
+        if hint.device_block < prev { return Err(FsError::IoError); }
+        prev = until;
+        let mut run = None;
+        for b in hint.device_block.max(start)..until.min(end) {
+            let byte = bitmap.get((b / 8) as usize).ok_or(FsError::IoError)?;
+            if byte & (1 << (b % 8)) == 0 {
+                run.get_or_insert(b);
+            } else if let Some(first) = run.take() {
+                available.push(FreeExtentRecord { device_block: first, allocated_blocks: b - first });
+            }
+        }
+        if let Some(first) = run {
+            available.push(FreeExtentRecord { device_block: first, allocated_blocks: until.min(end) - first });
+        }
+    }
+    Ok(available)
+}
+
+fn allocation_map(
     device: &BlockDeviceAdapter,
     state: &PersistedState,
-) -> Result<u64, FsError> {
+) -> Result<(u64, Vec<FreeExtentRecord>), FsError> {
     let sb = read_sb_with_fallbacks(device).map_err(|e| {
         crate::serial_println!("[corefs] read_sb_with_fallbacks failed: {:?}", e);
         corefs_to_fs_error(&e)
@@ -1068,22 +1113,12 @@ fn compute_first_data_block(
     // Use the block-allocation bitmap as the authoritative "what's
     // actually in use" source and return (highest set bit + 1).  That
     // covers data, metadata, and anything else the on-disk allocator
-    // tracked.  Fallback to the data-extent scan if the bitmap cannot
-    // be read for any reason.
-    let bitmap_highest = match device.read_at(
+    // tracked. A data-only fallback risks overwriting inode metadata.
+    let bytes = device.read_at(
         geom.block_bitmap_start * BLOCK_SIZE,
         geom.block_bitmap_blocks * BLOCK_SIZE,
-    ) {
-        Ok(bytes) => highest_allocated_data_block(&bytes, geom.total_blocks),
-        Err(e) => {
-            crate::serial_println!(
-                "[corefs] compute_first_data_block: bitmap read failed ({:?}), \
-                 falling back to data-extent scan",
-                e
-            );
-            0
-        }
-    };
+    ).map_err(|e| corefs_to_fs_error(&e))?;
+    let bitmap_highest = highest_allocated_data_block(&bytes, geom.total_blocks);
 
     let data_extent_highest = state
         .block_records
@@ -1094,16 +1129,19 @@ fn compute_first_data_block(
         .unwrap_or(0);
 
     let result = bitmap_highest.max(data_extent_highest).max(data_start);
-    crate::serial_println!(
-        "[corefs] compute_first_data_block: total_blocks={} data_start={} \
-         bitmap_highest={} data_extent_highest={} -> next_device_block={}",
-        geom.total_blocks,
-        data_start,
-        bitmap_highest,
-        data_extent_highest,
-        result
-    );
-    Ok(result)
+    let mut hints = state.free_extents.clone();
+    hints.sort_unstable_by_key(|e| e.device_block);
+    let holes = free_ranges(&bytes, data_start, result, &hints)?;
+    // BlockStore validates even fragmented records as one linear range
+    // starting at the first extent. Match that check rather than letting
+    // its data-only fallback synthesize holes over filesystem metadata.
+    let mut holes = holes;
+    holes.retain(|hole| !state.block_records.iter().any(|rec| {
+        let start = rec.first_physical_block();
+        let end = start.saturating_add(rec.total_blocks().max(1));
+        start < hole.device_block + hole.allocated_blocks && hole.device_block < end
+    }));
+    Ok((result, holes))
 }
 
 // ---------------------------------------------------------------------------
@@ -1564,7 +1602,7 @@ mod tests {
             label: alloc::string::String::from("corefs"),
             uuid: *b"ANYOSCOREFSTEST1",
             inode_count: 256,
-            journal_blocks: 8,
+            journal_blocks: 128,
         };
         format_device(&mut adapter, &opts).expect("format_device");
         save_state_native(&mut adapter, &empty_persisted_state()).expect("save empty state");
@@ -1777,9 +1815,7 @@ mod tests {
     fn writable_mount_on_formatted_volume_succeeds() {
         let adapter = build_native_adapter(4096);
         let driver = CoreFsDriver::mount_writable(adapter).expect("mount_writable");
-        // Empty volume — no files, no root inode populated yet.
-        let inner = driver.inner.lock();
-        assert!(inner.state.active_inodes.is_empty());
+        assert_eq!(driver.lookup("/").unwrap().1, FileType::Directory);
     }
 
     #[test]
@@ -2261,6 +2297,53 @@ mod tests {
     }
 
     #[test]
+    fn holes_exclude_new_metadata_and_preserve_both_sides() {
+        let hint = FreeExtentRecord { device_block: 1, allocated_blocks: 7 };
+        let holes = free_ranges(&[0b00010000], 2, 7, &[hint]).unwrap();
+        assert_eq!(holes, [
+            FreeExtentRecord { device_block: 2, allocated_blocks: 2 },
+            FreeExtentRecord { device_block: 5, allocated_blocks: 2 },
+        ]);
+    }
+
+    #[test]
+    fn failed_journal_commit_prevents_subsequent_writes() {
+        let driver = CoreFsDriver::mount_writable(build_native_adapter(4096)).unwrap();
+        let root = driver.lookup("/").unwrap().0;
+        for i in 0..140 {
+            driver.create(root, &alloc::format!("f{i}"), FileType::Regular).unwrap();
+        }
+        assert!(driver.flush().is_err());
+        assert!(driver.flush().is_err());
+        assert!(driver.create(root, "blocked", FileType::Regular).is_err());
+    }
+
+    fn remount(driver: CoreFsDriver) -> CoreFsDriver {
+        driver.flush().unwrap();
+        let device = core::mem::replace(&mut driver.inner.lock().device, build_native_adapter(4096));
+        drop(driver);
+        CoreFsDriver::mount_writable(device).unwrap()
+    }
+
+    #[test]
+    fn metadata_does_not_overlap_payload_across_flushes() {
+        let driver = CoreFsDriver::mount_writable(build_native_adapter(4096)).unwrap();
+        let root = driver.lookup("/").unwrap().0;
+        for i in 1..=8 {
+            let f = driver.create(root, &alloc::format!("file{i}"), FileType::Regular).unwrap();
+            driver.write(f, 0, &[i; 4096]).unwrap();
+            driver.flush().unwrap();
+        }
+        let driver = remount(driver);
+        for i in 1..=8 {
+            let f = driver.lookup(&alloc::format!("/file{i}")).unwrap().0;
+            let mut buf = [0; 4096];
+            assert_eq!(driver.read(f, 0, &mut buf).unwrap(), buf.len());
+            assert_eq!(buf, [i; 4096]);
+        }
+    }
+
+    #[test]
     fn write_then_flush_then_remount_roundtrips_data() {
         let adapter = build_native_adapter(4096);
         // Extract the underlying MemSectorIo so we can build a second adapter
@@ -2268,18 +2351,6 @@ mod tests {
         // directly, so we drive this through the same adapter — flush then
         // remount_writable to the same adapter.
         let driver = CoreFsDriver::mount_writable(adapter).expect("mount");
-        {
-            let mut inner = driver.inner.lock();
-            let id = InodeId(inner.next_id);
-            inner.next_id += 1;
-            inner.state.active_inodes.push(Inode::new_at(
-                id,
-                InodeKind::Directory,
-                alloc::string::String::from("/"),
-                FileMetadata::default(),
-                Timestamp::EPOCH,
-            ));
-        }
         let root = driver.lookup("/").unwrap().0;
         let f = driver
             .create(root, "persist.txt", FileType::Regular)
