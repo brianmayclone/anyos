@@ -60,15 +60,6 @@ EXPORT int UnhandledExceptionFilter(Pointers *info) {
     return filter && info && info->record && info->context ? filter(info) : 0;
 }
 
-static __declspec(noreturn) void fatal(U32 status) {
-    char text[] = "WXE64: unhandled exception 0x00000000\n";
-    for (unsigned i = 0; i < 8; ++i)
-        text[sizeof(text) - 3 - i] = "0123456789abcdef"[(status >> (i * 4)) & 15];
-    U32 written;
-    WriteFile(GetStdHandle((U32)-12), text, sizeof(text) - 1, &written, NULL);
-    ExitProcess(status);
-}
-
 static void clear(void *ptr, size_t size) {
     Byte *bytes = ptr;
     for (size_t i = 0; i < size; ++i)
@@ -76,6 +67,81 @@ static void clear(void *ptr, size_t size) {
 }
 
 #include "unwind64.h"
+
+// Accept only complete import names inside the requesting image. Avoid
+// printing paths, arbitrary exception arguments or unterminated strings.
+enum { NAME_LIMIT = 100 };
+static U32 import_name(const Image *img, U64 at, char *out) {
+    U64 off = at - (U64)img->base;
+    if (off >= img->size)
+        return 0;
+    for (U32 i = 0; i <= NAME_LIMIT; ++i) {
+        const Byte *p = span(img, off + i, 1);
+        if (!p)
+            return 0;
+        Byte c = *p;
+        if (!c)
+            return i;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' ||
+              c == '?' || c == '@' || c == '$') || i == NAME_LIMIT)
+            return 0;
+        out[i] = c;
+    }
+    return 0;
+}
+
+static U32 delay_import(U32 status, const Record *record, char *out) {
+    // The MSVC delay helper passes a pointer to a stack-local DelayLoadInfo.
+    U64 info[9];
+    if ((status != 0xc06d007e && status != 0xc06d007f) || !record ||
+        record->count != 1 || !in_stack(user_stack(), record->params[0], sizeof info))
+        return 0;
+    duplicate(info, (const void *)record->params[0], sizeof info);
+    Image img;
+    if ((U32)info[0] != sizeof info || !image_at(info[3], &img))
+        return 0;
+    U32 n = import_name(&img, info[3], out);
+    if (!n || status == 0xc06d007e)
+        return n;
+    out[n++] = '!';
+    if ((U32)info[4]) {
+        U32 len = import_name(&img, info[5], out + n);
+        return len ? n + len : 0;
+    }
+    U32 ordinal = (U32)info[5];
+    if (ordinal > 65535)
+        return 0;
+    out[n++] = '#';
+    U32 first = n;
+    for (U32 d = 10000; d; d /= 10)
+        if (n != first || ordinal >= d || d == 1)
+            out[n++] = '0' + (ordinal / d) % 10;
+    return n;
+}
+
+static __declspec(noreturn) void fatal_record(U32 status, const Record *record) {
+    static const char prefix[] = "WXE64: unhandled exception 0x";
+    static const char delay[] = " delay import ";
+    char text[sizeof prefix + 8 + sizeof delay + 2 * NAME_LIMIT + 2];
+    U32 n = sizeof prefix - 1;
+    duplicate(text, prefix, n);
+    for (unsigned i = 0; i < 8; ++i)
+        text[n++] = "0123456789abcdef"[(status >> (28 - i * 4)) & 15];
+    U32 len = delay_import(status, record, text + n + sizeof delay - 1);
+    if (len) {
+        duplicate(text + n, delay, sizeof delay - 1);
+        n += sizeof delay - 1 + len;
+    }
+    text[n++] = '\n';
+    U32 written;
+    WriteFile(GetStdHandle((U32)-12), text, n, &written, NULL);
+    ExitProcess(status);
+}
+
+static __declspec(noreturn) void fatal(U32 status) {
+    fatal_record(status, NULL);
+}
 
 IMPORT U32 FlsAlloc(void (*)(void *));
 IMPORT int FlsFree(U32);
@@ -534,5 +600,5 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
             return;
         fatal(BAD_RESUME);
     }
-    fatal(status);
+    fatal_record(status, record);
 }

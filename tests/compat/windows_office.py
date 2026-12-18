@@ -210,6 +210,8 @@ def process_result(output, timed_out):
     events = re.compile(
         rb"WXE32: unresolved (?:module |ordinal )?(?P<lookup>[a-zA-Z0-9._!@-]{1,144})"
         rb"|WXE(?P<bits>32|64): unhandled exception (?P<exception>0x[0-9a-fA-F]{8})"
+        rb"(?: delay import (?P<delay>[a-zA-Z0-9._?@$-]{1,100}"
+        rb"(?:!(?:[a-zA-Z0-9._?@$-]{1,100}|#[0-9]{1,5}))?)(?=\r?\n|$))?"
         rb"|(?P<crash>--- Thread Crash Report ---)"
         rb"|(?P<abort>WXE32: abort(?:\r?\n|$))")
     failure = bool(missing)
@@ -224,6 +226,8 @@ def process_result(output, timed_out):
         if event["exception"]:
             arch = "PE32+ " if event["bits"] == b"64" else ""
             result += f"  {arch}unhandled {event['exception'].decode('ascii')}"
+            if event["bits"] == b"64" and event["delay"]:
+                result += f"  delay import {event['delay'].decode('ascii')}"
         elif event["crash"]:
             result += "  guest thread crashed"
         else:

@@ -8,6 +8,18 @@ from windows_office import RETAIL_LAUNCH, diagnose, process_result
 
 
 class InstallerResult(unittest.TestCase):
+    def test_win64_delay_import_is_bound_to_its_own_exception(self):
+        prefix = (b"WXE32: unresolved EarlierLookup\n"
+                  b"WXE64: unhandled exception 0xc06d007f delay import ")
+        for name in (b"test.dll!Func", b"test.dll!#123", b"test.dll"):
+            result, ok = process_result(prefix + name + b"\r\n", True)
+            self.assertFalse(ok)
+            self.assertIn("PE32+ unhandled 0xc06d007f  delay import " + name.decode(), result)
+            self.assertNotIn("EarlierLookup", result)
+        result, ok = process_result(prefix + b"folder/test.dll!Func\n", True)
+        self.assertFalse(ok)
+        self.assertNotIn("folder", result)
+
     def test_detached_retail_child(self):
         guest = Mock(offset=0, done=b"code=0 ")
         first = (b"wxe spawn: '/Users/Default/Office/Setup64.exe' -> T127 (pe32)\n"

@@ -171,6 +171,20 @@ static int run(void) {
     const char *arg = GetCommandLineA();
     while (*arg && *arg != ' ')
         ++arg;
+    if (*arg && (arg[1] == 'd' || arg[1] == 'm' || arg[1] == 'o' ||
+                 arg[1] == 'b' || arg[1] == 'p')) {
+        U64 info[9] = {sizeof info, 0, 0, (U64)"example.dll", 1, (U64)"LoadIt", 0, 0, 127};
+        U64 param = (U64)info;
+        if (arg[1] == 'o') {
+            info[4] = 0;
+            info[5] = 218;
+        } else if (arg[1] == 'b')
+            param = 1;
+        else if (arg[1] == 'p')
+            info[3] = (U64)"folder/example.dll";
+        RaiseException(arg[1] == 'm' ? 0xc06d007e : 0xc06d007f, 0, 1, &param);
+        return 95;
+    }
     if (*arg && arg[1] == 'c') {
         SetUnhandledExceptionFilter(inspect_cpp);
         throw_integer();

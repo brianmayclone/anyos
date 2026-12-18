@@ -211,13 +211,23 @@ class Guest:
         dll = self.command("wxe run /system/bin/tls.exe")
         check(re.search(rb"wxe run: process \d+ exited with 43", dll), "DLL/TLS/event test failed")
         for arg, expected in (("", 57), ("unhandled", 0xE0123456),
-                              ("noncontinuable", 0xC0000025), ("cpp", 0xE06D7363)):
+                              ("noncontinuable", 0xC0000025), ("cpp", 0xE06D7363),
+                              ("delay", 0xC06D007F), ("module", 0xC06D007E),
+                              ("ordinal", 0xC06D007F), ("badptr", 0xC06D007F),
+                              ("path", 0xC06D007F)):
             eh = self.command(("wxe run /system/bin/exceptions.exe " + arg).rstrip())
             result = re.search(rb"wxe run: process \d+ exited with (\d+)", eh)
             check(result and int(result[1]) == expected, f"Win64 exception test {arg!r} failed")
             if expected != 57:
                 check(f"WXE64: unhandled exception {expected:#x}".encode() in eh,
                       f"missing Win64 exception status for {arg}")
+            detail = {"delay": b"example.dll!LoadIt", "module": b"example.dll",
+                      "ordinal": b"example.dll!#218"}.get(arg)
+            if detail:
+                check(b" delay import " + detail + b"\n" in eh.replace(b"\r", b""),
+                      f"missing Win64 delay import for {arg}")
+            else:
+                check(b" delay import " not in eh, f"unexpected Win64 import name for {arg}")
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
         check(b"WXE32_I386_OK" in pe32 and re.search(rb"wxe run: process \d+ exited with 32", pe32),
               "PE32 compatibility mode, TLS or runtime test failed")
