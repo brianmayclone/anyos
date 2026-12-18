@@ -941,6 +941,18 @@ static int from_ansi(const char *text, Unit *out) {
     return !text || MultiByteToWideChar(0, 0, text, -1, out, MAX_PATH_UNITS);
 }
 
+long API(RegOpenKeyExA, 20)
+    RegOpenKeyExA(Handle key, const char *name, unsigned options, unsigned access, Handle *out) {
+    Unit path[MAX_PATH_UNITS];
+    return from_ansi(name, path)
+               ? RegOpenKeyExW(key, name ? path : NULL, options, access, out) : TOO_LONG;
+}
+
+long API(RegOpenKeyA, 12) RegOpenKeyA(Handle key, const char *name, Handle *out) {
+    Unit path[MAX_PATH_UNITS];
+    return from_ansi(name, path) ? RegOpenKeyW(key, name ? path : NULL, out) : TOO_LONG;
+}
+
 static long query_ansi(Handle key, const Unit *path, const Unit *name, unsigned flags,
                        unsigned *type, void *data, unsigned *bytes, int get) {
     if (data && !bytes)

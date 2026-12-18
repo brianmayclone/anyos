@@ -6,6 +6,8 @@
 typedef uintptr_t TestKey;
 #define REGIMPORT __declspec(dllimport) long __stdcall
 REGIMPORT RegGetValueW(TestKey, const uint16_t *, const uint16_t *, unsigned, unsigned *, void *, unsigned *);
+REGIMPORT RegOpenKeyExA(TestKey, const char *, unsigned, unsigned, TestKey *);
+REGIMPORT RegOpenKeyA(TestKey, const char *, TestKey *);
 REGIMPORT RegOpenKeyExW(TestKey, const uint16_t *, unsigned, unsigned, TestKey *);
 REGIMPORT RegCreateKeyExW(TestKey, const uint16_t *, unsigned, uint16_t *, unsigned,
                           unsigned, void *, TestKey *, unsigned *);
@@ -184,6 +186,11 @@ static int test_inventory(void) {
         RegCloseKey(key))
         return 133;
     TestKey machine = (TestKey)(int32_t)0x80000002u;
+    if (RegOpenKeyExA(machine, "Software\\Microsoft\\Windows NT\\CurrentVersion", 0, 1, &key) ||
+        RegCloseKey(key) ||
+        RegOpenKeyA(user, "Software\\Classes\\WXEProbe.Unregistered", &key) != 2 ||
+        RegOpenKeyExA(user, "Software\\Classes\\WXEProbe.Unregistered", 0, 1, &key) != 2)
+        return 135;
     uint16_t builtin[32];
     n = 32;
     if (RegOpenKeyExW(machine, L"Software\\Microsoft\\Windows NT\\CurrentVersion", 0, 1, &key) ||

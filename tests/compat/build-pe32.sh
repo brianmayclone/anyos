@@ -259,6 +259,8 @@ EXPORTS
  QueryServiceStatusEx@20
  QueryServiceConfigW@16
  RegOpenKeyExW@20
+ RegOpenKeyExA@20
+ RegOpenKeyA@12
  RegCreateKeyExW@36
  RegQueryValueExW@24
  RegGetValueW@28
@@ -448,7 +450,7 @@ EXPORTS
  GetCurrentProcessId
  IsWow64Process
 DEF
-printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n RegOpenKeyExW\n RegSetValueExW\n RegCloseKey\n' > "$work/adv64.def"
+printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n RegGetValueW\n RegOpenKeyExW\n RegOpenKeyExA\n RegOpenKeyA\n RegSetValueExW\n RegCloseKey\n' > "$work/adv64.def"
 llvm-dlltool -m i386:x86-64 -d "$work/adv64.def" -l "$work/adv64.lib"
 llvm-dlltool -m i386:x86-64 -d "$work/kernel64.def" -l "$work/kernel64.lib"
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
