@@ -384,10 +384,18 @@ pub fn munmap(addr: u64, size: u32) -> u64 {
     syscall2(SYS_MUNMAP, addr, size as u64)
 }
 
+/// True if a raw syscall return value is an error. The kernel reports errors as
+/// negative errno; depending on the entry path the value arrives either
+/// sign-extended (negative as i64) or zero-extended 32-bit (0xFFFFF001..=0xFFFFFFFF).
+#[inline]
+fn is_err_ret(ret: u64) -> bool {
+    (ret as i64) < 0 || (ret >> 32 == 0 && (ret as u32) >= 0xFFFF_F000)
+}
+
 /// Write bytes to a file descriptor. Returns bytes written, or `u32::MAX` on error.
 pub fn write(fd: u32, buf: &[u8]) -> u32 {
     let ret = syscall3(SYS_WRITE, fd as u64, buf.as_ptr() as u64, buf.len() as u64);
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         u32::MAX
     } else {
         ret as u32
@@ -402,7 +410,7 @@ pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
         buf.as_mut_ptr() as u64,
         buf.len() as u64,
     );
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         u32::MAX
     } else {
         ret as u32
@@ -416,7 +424,7 @@ pub fn open(path: &str, flags: u32) -> u32 {
     buf[..len].copy_from_slice(&path.as_bytes()[..len]);
     buf[len] = 0;
     let ret = syscall3(SYS_OPEN, buf.as_ptr() as u64, flags as u64, 0);
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         u32::MAX
     } else {
         ret as u32
@@ -430,7 +438,7 @@ pub fn open_bytes(path: &[u8]) -> u32 {
     buf[..len].copy_from_slice(&path[..len]);
     buf[len] = 0;
     let ret = syscall3(SYS_OPEN, buf.as_ptr() as u64, 0, 0);
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         u32::MAX
     } else {
         ret as u32
@@ -448,7 +456,7 @@ pub fn close(fd: u32) {
 /// Seek within an open file. Returns new position or `u32::MAX` on error.
 pub fn lseek(fd: u32, offset: i32, whence: u32) -> u32 {
     let ret = syscall3(SYS_LSEEK, fd as u64, offset as i64 as u64, whence as u64);
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         u32::MAX
     } else {
         ret as u32
@@ -459,7 +467,7 @@ pub fn lseek(fd: u32, offset: i32, whence: u32) -> u32 {
 pub fn file_size(fd: u32) -> u32 {
     let mut stat_buf = [0u32; 4];
     let ret = syscall2(SYS_FSTAT, fd as u64, stat_buf.as_mut_ptr() as u64);
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         0
     } else {
         stat_buf[1]
@@ -469,7 +477,7 @@ pub fn file_size(fd: u32) -> u32 {
 /// Get file stats. Returns 0 on success.
 pub fn fstat(fd: u32, stat_buf: &mut [u32; 4]) -> u32 {
     let ret = syscall2(SYS_FSTAT, fd as u64, stat_buf.as_mut_ptr() as u64);
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         u32::MAX
     } else {
         ret as u32
@@ -479,7 +487,7 @@ pub fn fstat(fd: u32, stat_buf: &mut [u32; 4]) -> u32 {
 /// Flush deferred metadata for a specific open file to disk.
 pub fn fsync(fd: u32) -> u32 {
     let ret = syscall1(SYS_FSYNC, fd as u64);
-    if (ret as i64) < 0 {
+    if is_err_ret(ret) {
         u32::MAX
     } else {
         ret as u32
