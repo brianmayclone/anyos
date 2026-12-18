@@ -2,6 +2,10 @@
 // Process, thread and pipe ownership live in children.c and pipes.c.
 #include "dispatcher.h"
 
+u32 WIN(OpenProcess, 12) OpenProcess(u32 rights, int inherit, u32 pid) {
+    return wxe_call(0x2dc, rights, inherit, pid, 0);
+}
+
 u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
     if ((h >> 24) == 0x54)
         return wait_timer(h, ms);

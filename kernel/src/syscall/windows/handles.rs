@@ -46,7 +46,7 @@ pub(super) enum Object {
         #[cfg(target_arch = "x86_64")]
         worker: Option<Arc<threads::Worker>>,
     },
-    Process,
+    Process { access: u32 },
     Mutex {
         state: Arc<AtomicU64>,
         access: u32,
@@ -105,6 +105,48 @@ pub(super) fn close(handle: u64) -> bool {
     with_handles(|h| h.slots.get_mut(handle.checked_sub(tag)? as usize)?.take()).is_some()
 }
 
+pub(super) const OPEN_PROCESS: u32 = 0x02dc;
+pub(super) const GET_PROCESS_ID: u32 = 0x02dd;
+const QUERY: u32 = 0x400;
+const LIMITED_QUERY: u32 = 0x1000;
+
+// Process objects are local to the current WXE process. Do not trust a PID
+// read from a writable TEB or allow requests for another process's rights.
+fn process_id() -> Option<u32> {
+    let pd = current_process_pd()?;
+    WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)?.identity.map(|(pid, _)| pid)
+}
+
+fn process_access(request: u32) -> Option<u32> {
+    if request & !(QUERY | LIMITED_QUERY | SYNCHRONIZE) != 0 {
+        return None;
+    }
+    Some(if request & QUERY != 0 { request | LIMITED_QUERY } else { request })
+}
+
+pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
+    if pid == 0 {
+        return fail(87);
+    }
+    if process_id() != Some(pid) {
+        return fail(5);
+    }
+    if inherit {
+        return fail(50);
+    }
+    let Some(access) = process_access(rights) else { return fail(5) };
+    let handle = open(Object::Process { access });
+    if handle == 0 { fail(4) } else { handle }
+}
+
+pub(super) fn get_process_id(handle: u64) -> u64 {
+    let Some(Object::Process { access }) = lookup(handle) else { return fail(6) };
+    if access & LIMITED_QUERY == 0 {
+        return fail(5);
+    }
+    process_id().map(u64::from).unwrap_or_else(|| fail(6))
+}
+
 pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u64) -> u64 {
     // The PE32 gate zero-extends its 32-bit pseudo-handles.
     let pseudo = |h: u64| match h {
@@ -140,7 +182,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             #[cfg(target_arch = "x86_64")]
             worker: threads::current(),
         },
-        NT_CURRENT_PROCESS => Object::Process,
+        NT_CURRENT_PROCESS => Object::Process { access: QUERY | LIMITED_QUERY | SYNCHRONIZE },
         _ => match lookup(obj) {
             Some(object) => object,
             None => return 0,
@@ -148,6 +190,20 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     };
     if flags & 1 != 0 {
         close(obj);
+    }
+    if let Object::Process { access } = &mut copy {
+        if flags & !3 != 0 || stack_arg(regs, 6) != Some(0) {
+            return fail(50);
+        }
+        if flags & 2 == 0 {
+            let Some(desired) = stack_arg(regs, 5).and_then(|n| process_access(n as u32)) else {
+                return fail(5);
+            };
+            if desired & !*access != 0 {
+                return fail(5);
+            }
+            *access = desired;
+        }
     }
     let restricted = match &mut copy {
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
@@ -480,7 +536,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }
-    if matches!(&object, Object::Thread { access, .. } | Object::Mutex { access, .. }
+    if matches!(&object, Object::Process { access } | Object::Thread { access, .. } | Object::Mutex { access, .. }
         | Object::Semaphore { access, .. } | Object::Event { access, .. }
         if access & SYNCHRONIZE == 0) {
         write_user_u32(last_error_address(), 5);

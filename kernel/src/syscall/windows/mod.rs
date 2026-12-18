@@ -659,6 +659,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         handles::SET_EVENT | handles::RESET_EVENT => {
             return handles::set_event(a1, nr == handles::SET_EVENT)
         }
+        handles::OPEN_PROCESS => return handles::open_process(a1 as u32, a2 != 0, a3 as u32),
+        handles::GET_PROCESS_ID => return handles::get_process_id(a1),
         handles::WAIT => return handles::wait(a1, a2 as u32),
         handles::DUPLICATE => return handles::duplicate(regs, a1, a2, a3, a4),
         handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),

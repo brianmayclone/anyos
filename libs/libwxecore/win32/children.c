@@ -309,7 +309,32 @@ static u32 poll(uintptr_t h, u32 *code) {
         SetLastError(6);
     return state;
 }
+#ifdef _M_IX86
+u32 WIN(GetProcessId, 4) GetProcessId(u32 h) {
+    if (h == UINT32_MAX)
+        return GetCurrentProcessId();
+    if ((h >> 24) == 0x52)
+        return wxe_call(0x2dd, h, 0, 0, 0);
+    if (h & 1) {
+        SetLastError(6);
+        return 0;
+    }
+    enter();
+    Child *child = lookup(h);
+    u32 pid = child ? child->tid : 0;
+    leave();
+    return pid;
+}
+#endif
 int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(uintptr_t h, u32 *out) {
+#ifdef _M_IX86
+    if (out && (h == UINT32_MAX || (h >> 24) == 0x52)) {
+        if (!GetProcessId(h))
+            return 0;
+        *out = 259; // STILL_ACTIVE: a self query is necessarily live.
+        return 1;
+    }
+#endif
     if (!out || (h & 1)) {
         SetLastError(!out ? 87 : 6);
         return 0;
