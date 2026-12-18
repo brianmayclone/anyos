@@ -13,10 +13,14 @@ use alloc::vec::Vec;
 pub struct Extras<'a> {
     /// Written as `Bcc:` header. Only for drafts; sent mail must not carry it.
     pub bcc: &'a [EmailAddress],
+    /// Written as `Reply-To:` header.
+    pub reply_to: &'a [EmailAddress],
     /// 1 = high, 3 = normal (default), 5 = low.
     pub priority: u8,
     /// Ask for a return receipt (`Disposition-Notification-To`).
     pub return_receipt: bool,
+    /// Inline images referenced by `cid:` in the HTML body (`content_id` set).
+    pub inline: &'a [Attachment],
 }
 
 /// Build an RFC 2822 MIME message ready for SMTP DATA.
@@ -84,6 +88,12 @@ pub fn build_message_ex(
         msg.push_str("\r\n");
     }
 
+    if !extra.reply_to.is_empty() {
+        msg.push_str("Reply-To: ");
+        msg.push_str(&format_address_list(extra.reply_to));
+        msg.push_str("\r\n");
+    }
+
     msg.push_str("Subject: ");
     msg.push_str(&super::rfc2047::encode_header(subject));
     msg.push_str("\r\n");
@@ -122,7 +132,6 @@ pub fn build_message_ex(
     msg.push_str("MIME-Version: 1.0\r\n");
     msg.push_str("User-Agent: anyMail/1.0\r\n");
 
-    let has_html = !html_body.is_empty();
     let has_attachments = !attachments.is_empty();
 
     if has_attachments {
@@ -138,66 +147,21 @@ pub fn build_message_ex(
         msg.push_str(&boundary_mixed);
         msg.push_str("\r\n");
 
-        if has_html {
-            // multipart/alternative for text+html
-            let boundary_alt = alloc::format!("anymail-alt-{}", msg_id_counter());
-            msg.push_str("Content-Type: multipart/alternative;\r\n boundary=\"");
-            msg.push_str(&boundary_alt);
-            msg.push_str("\"\r\n\r\n");
-
-            // Plain text part
-            msg.push_str("--");
-            msg.push_str(&boundary_alt);
-            msg.push_str("\r\n");
-            write_text_part(&mut msg, text_body);
-
-            // HTML part
-            msg.push_str("--");
-            msg.push_str(&boundary_alt);
-            msg.push_str("\r\n");
-            write_html_part(&mut msg, html_body);
-
-            msg.push_str("--");
-            msg.push_str(&boundary_alt);
-            msg.push_str("--\r\n");
-        } else {
-            write_text_part(&mut msg, text_body);
-        }
+        write_body(&mut msg, text_body, html_body, extra.inline);
 
         // Attachment parts
         for att in attachments {
             msg.push_str("--");
             msg.push_str(&boundary_mixed);
             msg.push_str("\r\n");
-            write_attachment_part(&mut msg, att);
+            write_attachment_part(&mut msg, att, false);
         }
 
         msg.push_str("--");
         msg.push_str(&boundary_mixed);
         msg.push_str("--\r\n");
-    } else if has_html {
-        // multipart/alternative (text + html, no attachments)
-        let boundary = alloc::format!("anymail-alt-{}", msg_id_counter());
-        msg.push_str("Content-Type: multipart/alternative;\r\n boundary=\"");
-        msg.push_str(&boundary);
-        msg.push_str("\"\r\n\r\n");
-
-        msg.push_str("--");
-        msg.push_str(&boundary);
-        msg.push_str("\r\n");
-        write_text_part(&mut msg, text_body);
-
-        msg.push_str("--");
-        msg.push_str(&boundary);
-        msg.push_str("\r\n");
-        write_html_part(&mut msg, html_body);
-
-        msg.push_str("--");
-        msg.push_str(&boundary);
-        msg.push_str("--\r\n");
     } else {
-        // Simple text/plain message
-        write_text_part(&mut msg, text_body);
+        write_body(&mut msg, text_body, html_body, extra.inline);
     }
 
     msg.into_bytes()
@@ -319,7 +283,54 @@ fn write_html_part(msg: &mut String, html: &str) {
     msg.push_str("\r\n");
 }
 
-fn write_attachment_part(msg: &mut String, att: &Attachment) {
+/// Body entity: text only, text+html alternative, or alternative with the
+/// HTML wrapped in `multipart/related` together with its inline images.
+fn write_body(msg: &mut String, text: &str, html: &str, inline: &[Attachment]) {
+    if html.is_empty() {
+        write_text_part(msg, text);
+        return;
+    }
+    let boundary_alt = alloc::format!("anymail-alt-{}", msg_id_counter());
+    msg.push_str("Content-Type: multipart/alternative;\r\n boundary=\"");
+    msg.push_str(&boundary_alt);
+    msg.push_str("\"\r\n\r\n");
+
+    msg.push_str("--");
+    msg.push_str(&boundary_alt);
+    msg.push_str("\r\n");
+    write_text_part(msg, text);
+
+    msg.push_str("--");
+    msg.push_str(&boundary_alt);
+    msg.push_str("\r\n");
+    if inline.is_empty() {
+        write_html_part(msg, html);
+    } else {
+        let boundary_rel = alloc::format!("anymail-rel-{}", msg_id_counter());
+        msg.push_str("Content-Type: multipart/related; type=\"text/html\";\r\n boundary=\"");
+        msg.push_str(&boundary_rel);
+        msg.push_str("\"\r\n\r\n");
+        msg.push_str("--");
+        msg.push_str(&boundary_rel);
+        msg.push_str("\r\n");
+        write_html_part(msg, html);
+        for img in inline {
+            msg.push_str("--");
+            msg.push_str(&boundary_rel);
+            msg.push_str("\r\n");
+            write_attachment_part(msg, img, true);
+        }
+        msg.push_str("--");
+        msg.push_str(&boundary_rel);
+        msg.push_str("--\r\n");
+    }
+
+    msg.push_str("--");
+    msg.push_str(&boundary_alt);
+    msg.push_str("--\r\n");
+}
+
+fn write_attachment_part(msg: &mut String, att: &Attachment, inline: bool) {
     let ct = if att.content_type.is_empty() {
         "application/octet-stream"
     } else {
@@ -335,7 +346,11 @@ fn write_attachment_part(msg: &mut String, att: &Attachment) {
     msg.push_str(";\r\n name=\"");
     msg.push_str(&ascii_name);
     msg.push_str("\"\r\n");
-    msg.push_str("Content-Disposition: attachment;\r\n filename=\"");
+    msg.push_str(if inline {
+        "Content-Disposition: inline;\r\n filename=\""
+    } else {
+        "Content-Disposition: attachment;\r\n filename=\""
+    });
     msg.push_str(&ascii_name);
     msg.push('"');
     if ascii_name != att.filename {
@@ -343,6 +358,11 @@ fn write_attachment_part(msg: &mut String, att: &Attachment) {
         msg.push_str(&super::rfc2047::encode_param_value(&att.filename));
     }
     msg.push_str("\r\n");
+    if inline && !att.content_id.is_empty() {
+        msg.push_str("Content-ID: <");
+        msg.push_str(att.content_id.trim_matches(|c| c == '<' || c == '>'));
+        msg.push_str(">\r\n");
+    }
     msg.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
 
     // Base64 encode with line wrapping at 76 chars

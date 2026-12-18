@@ -12,8 +12,12 @@ const ANYMAIL_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/accounts_count", 0),
     default_string("config/contacts_json", ""),
     default_bool("config/check_on_startup", true),
+    default_int("config/check_interval_minutes", 5),
     default_string("config/theme", "dark"),
     default_int("config/active_account", 0),
+    default_bool("config/notify_new_mail", true),
+    default_int("config/remote_images", 0),
+    default_string("config/image_senders", ""),
     default_external_ref("state/mail_store_ref", ""),
 ];
 const ANYMAIL_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];

@@ -413,7 +413,7 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
         let mut client = None;
         if account.is_imap() && folder != "Drafts" && folder != "Sent" {
             let connected = crate::connect_imap_client(account).and_then(|mut c| {
-                c.select(&folder).map_err(|e| format!("{:?}", e))?;
+                c.select(&account.remote_folder(&folder)).map_err(|e| format!("{:?}", e))?;
                 Ok(c)
             });
             match connected {
@@ -609,7 +609,29 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
                 }
                 if ok {
                     if let Some(t) = &target {
-                        ok &= c.move_message(it.uid, t).is_ok();
+                        ok &= c.move_message(it.uid, &account.remote_folder(t)).is_ok();
+                    }
+                }
+                if !ok {
+                    rep.errors += 1;
+                    if !entry.redirected.is_empty() {
+                        entries.push(entry);
+                    }
+                    continue;
+                }
+            }
+            if account.is_exchange() && folder != "Drafts" && folder != "Sent" {
+                use crate::protocol::exchange;
+                let mut ok = true;
+                if set_flags & FLAG_SEEN != 0 {
+                    ok &= exchange::apply_flag(account, base_dir, it.uid, true, true).is_ok();
+                }
+                if set_flags & FLAG_FLAGGED != 0 {
+                    ok &= exchange::apply_flag(account, base_dir, it.uid, false, true).is_ok();
+                }
+                if ok {
+                    if let Some(t) = &target {
+                        ok &= exchange::move_message(account, base_dir, it.uid, t).is_ok();
                     }
                 }
                 if !ok {
@@ -707,6 +729,12 @@ fn cross_move(
     src_client: Option<&mut crate::protocol::imap::ImapClient>,
     remote_targets: &mut Vec<(String, crate::protocol::imap::ImapClient)>,
 ) -> Result<(), String> {
+    if target.is_exchange() {
+        return Err(String::from("Moving or copying into Exchange accounts is not supported."));
+    }
+    if src.is_exchange() && remove_source {
+        return Err(String::from("Moving messages out of Exchange accounts is not supported."));
+    }
     let src_path = maildir::message_path(base_dir, &src.id, src_folder, uid);
     let raw = maildir::load_message(&src_path).ok_or_else(|| String::from("The message file is missing."))?;
     let pos = messages
@@ -734,13 +762,13 @@ fn cross_move(
                 fl.push_str(name);
             }
         }
-        if c.append(tfolder, &fl, &raw).is_err() {
+        if c.append(&target.remote_folder(tfolder), &fl, &raw).is_err() {
             // Most likely the folder does not exist.
             if !create {
                 return Err(format!("{} {}", anyos_std::i18n::t("Target folder missing:"), tfolder));
             }
             c.create_folder(tfolder).map_err(|e| format!("{:?}", e))?;
-            c.append(tfolder, &fl, &raw).map_err(|e| format!("{:?}", e))?;
+            c.append(&target.remote_folder(tfolder), &fl, &raw).map_err(|e| format!("{:?}", e))?;
         }
     } else {
         if !local_folder_exists(base_dir, target, tfolder) {
@@ -796,7 +824,7 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
 
     if account.is_imap() && cur != "Drafts" && cur != "Sent" && (moved || e.flags != 0) {
         let mut c = crate::connect_imap_client(account)?;
-        c.select(&cur).map_err(|x| format!("{:?}", x))?;
+        c.select(&account.remote_folder(&cur)).map_err(|x| format!("{:?}", x))?;
         let uids = c.search(&quote_id(&e.message_id)?).map_err(|x| format!("{:?}", x))?;
         let uid = *uids.first().ok_or_else(|| String::from("The message was not found on the server."))?;
         if e.flags & FLAG_SEEN != 0 {
@@ -806,7 +834,7 @@ pub(crate) fn undo(base_dir: &str, accounts: &[Account], e: &log::Entry) -> Resu
             let _ = c.store_flags(uid, "-FLAGS", "\\Flagged");
         }
         if moved {
-            c.move_message(uid, &e.folder).map_err(|x| format!("{:?}", x))?;
+            c.move_message(uid, &account.remote_folder(&e.folder)).map_err(|x| format!("{:?}", x))?;
         }
         c.logout();
     }

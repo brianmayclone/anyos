@@ -35,6 +35,10 @@ pub(crate) enum AccountProvider {
     Fastmail,
     Gmx,
     WebDe,
+    /// Exchange Web Services (Exchange Online or on-premise).
+    ExchangeEws,
+    /// Microsoft 365 over the Graph REST API.
+    MicrosoftGraph,
     Custom,
 }
 
@@ -86,4 +90,10 @@ pub(crate) struct AppState {
     pub(crate) folder_loaded_count: u32,
     pub(crate) has_more_messages: bool,
     pub(crate) loading_more: bool,
+    /// New unseen inbox mail found by the running sync (for the notification).
+    pub(crate) new_mail_count: u32,
+    pub(crate) new_mail_sample: String,
+    pub(crate) new_mail_account: String,
+    /// False until the first sync after startup finished.
+    pub(crate) notify_armed: bool,
 }

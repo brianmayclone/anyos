@@ -279,6 +279,104 @@ pub fn delete_message(path: &str) {
     anyos_std::fs::unlink(path);
 }
 
+/// Result of [`prune_bodies`].
+pub struct PruneReport {
+    pub removed: u32,
+    pub freed_bytes: u64,
+    /// Bytes of cached bodies that remain.
+    pub kept_bytes: u64,
+}
+
+/// Remove cached message bodies (the list entries stay; bodies are fetched
+/// again on demand). Bodies older than `cutoff` (`YYYY-MM-DD`) go first,
+/// then the oldest ones until at most `max_bytes` remain (0 = no limit).
+/// `Drafts` and `Sent` are never touched.
+pub fn prune_bodies(base: &str, account_id: &str, max_bytes: u64, cutoff: Option<&str>) -> PruneReport {
+    let mut rep = PruneReport { removed: 0, freed_bytes: 0, kept_bytes: 0 };
+    let Some(db) = open_db(base, account_id) else { return rep };
+    let Ok(cached) = db.query("SELECT folder, uid FROM msg_body_chunk WHERE chunk_idx = 0") else {
+        return rep;
+    };
+    let mut have: Vec<(String, u32)> = Vec::new();
+    for r in 0..cached.row_count() {
+        have.push((
+            cached.get_text(r, 0).unwrap_or_default(),
+            cached.get_int(r, 1).unwrap_or(0).max(0) as u32,
+        ));
+    }
+    let Ok(heads) = db.query("SELECT folder, uid, size, date FROM msg_head") else {
+        return rep;
+    };
+    // (date, folder, uid, size) of cached bodies
+    let mut list: Vec<(String, String, u32, u64)> = Vec::new();
+    for r in 0..heads.row_count() {
+        let folder = heads.get_text(r, 0).unwrap_or_default();
+        let uid = heads.get_int(r, 1).unwrap_or(0).max(0) as u32;
+        if folder == "Drafts" || folder == "Sent" || !have.iter().any(|(f, u)| *f == folder && *u == uid) {
+            continue;
+        }
+        let size = heads.get_int(r, 2).unwrap_or(0).max(0) as u64;
+        list.push((heads.get_text(r, 3).unwrap_or_default(), folder, uid, size.max(1)));
+    }
+    list.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut total: u64 = list.iter().map(|e| e.3).sum();
+    for (date, folder, uid, size) in &list {
+        let too_old = cutoff.map_or(false, |c| date.as_str() < c);
+        let too_big = max_bytes > 0 && total > max_bytes;
+        if !too_old && !too_big {
+            if max_bytes == 0 {
+                break;
+            }
+            continue;
+        }
+        let _ = db.exec(&alloc::format!(
+            "DELETE FROM msg_body_chunk WHERE folder = {} AND uid = {}",
+            sql_text(folder),
+            uid
+        ));
+        let _ = db.exec(&alloc::format!(
+            "DELETE FROM msg_body WHERE folder = {} AND uid = {}",
+            sql_text(folder),
+            uid
+        ));
+        total = total.saturating_sub(*size);
+        rep.removed += 1;
+        rep.freed_bytes += *size;
+    }
+    if rep.removed > 0 {
+        let _ = db.flush();
+    }
+    rep.kept_bytes = total;
+    rep
+}
+
+/// `date` (`YYYY-MM-DD...`) moved back by `days`; None if unparsable.
+pub fn date_minus_days(date: &str, days: u32) -> Option<String> {
+    let y: i64 = date.get(0..4)?.parse().ok()?;
+    let m: i64 = date.get(5..7)?.parse().ok()?;
+    let d: i64 = date.get(8..10)?.parse().ok()?;
+    // days since civil epoch (Howard Hinnant)
+    let yy = if m <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let z = era * 146097 + doe - 719468 - days as i64;
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut yr = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let dd = doy - (153 * mp + 2) / 5 + 1;
+    let mm = if mp < 10 { mp + 3 } else { mp - 9 };
+    if mm <= 2 {
+        yr += 1;
+    }
+    Some(alloc::format!("{:04}-{:02}-{:02}", yr, mm, dd))
+}
+
 pub fn move_message(base: &str, account_id: &str, from_folder: &str, to_folder: &str, uid: u32) {
     if let Some(db) = open_db(base, account_id) {
         let _ = db.exec(&alloc::format!(

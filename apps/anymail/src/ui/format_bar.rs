@@ -87,6 +87,7 @@ pub(crate) fn build(
     parent_w: u32,
     t: fn(&str) -> &str,
     open_link_dialog: impl Fn() + Clone + 'static,
+    open_find_dialog: impl Fn() + Clone + 'static,
 ) -> Rc<FormatBar> {
     let tc = anyui::theme::colors();
     let view = anyui::Toolbar::new();
@@ -190,12 +191,17 @@ pub(crate) fn build(
         let open = open_link_dialog.clone();
         icon_button(&view, "link", t("Insert link (Ctrl+K)"), c, move |_| open());
     }
+    icon_button(&view, "photo", t("Insert image"), c, move |_| insert_image(editor, t));
     icon_button(&view, "clear-formatting", t("Clear formatting"), c, move |_| {
         editor.clear_formatting();
         editor.focus();
     });
 
     view.add_separator();
+    {
+        let open = open_find_dialog.clone();
+        icon_button(&view, "search", t("Find and replace (Ctrl+F)"), c, move |_| open());
+    }
     icon_button(&view, "arrow-back-up", t("Undo (Ctrl+Z)"), c, move |_| {
         editor.undo();
         editor.focus();
@@ -262,4 +268,118 @@ pub(crate) fn link_dialog(owner: &anyui::Window, editor: anyui::RichTextEditor, 
     });
     win.on_close(|_| {});
     field.focus();
+}
+
+/// Pick an image file and insert it at the caret.
+pub(crate) fn insert_image(editor: anyui::RichTextEditor, t: fn(&str) -> &str) {
+    let path = match anyui::FileDialog::open_file() {
+        Some(p) => p,
+        None => return,
+    };
+    match anyos_std::fs::read_to_vec(&path) {
+        Ok(data) => {
+            if !editor.insert_image(&data) {
+                anyui::MessageBox::show(
+                    anyui::MessageBoxType::Warning,
+                    t("Only PNG, JPEG and GIF images (up to 12 MB) can be inserted."),
+                    Some("OK"),
+                );
+            }
+        }
+        Err(_) => {
+            anyui::MessageBox::show(
+                anyui::MessageBoxType::Alert,
+                &format!("{}: {}", t("Cannot read file"), path),
+                Some("OK"),
+            );
+        }
+    }
+    editor.focus();
+}
+
+fn field_string(f: &anyui::TextField) -> String {
+    let mut buf = [0u8; 1024];
+    let n = f.get_text(&mut buf) as usize;
+    String::from(core::str::from_utf8(&buf[..n.min(buf.len())]).unwrap_or(""))
+}
+
+/// Non-modal find & replace window for `editor`.
+pub(crate) fn find_dialog(editor: anyui::RichTextEditor, t: fn(&str) -> &str) {
+    let colors = anyui::theme::colors();
+    let win = anyui::Window::new(t("Find and Replace"), -1, -1, 500, 214);
+    win.set_color(colors.window_bg);
+
+    let label = |text: &str, y: i32| {
+        let l = anyui::Label::new(&format!("{}:", text));
+        l.set_position(16, y + 4);
+        l.set_size(96, 20);
+        l.set_text_color(colors.text_secondary);
+        win.add(&l);
+    };
+    label(t("Find"), 14);
+    let find = anyui::TextField::new();
+    find.set_position(116, 14);
+    find.set_size(368, 26);
+    win.add(&find);
+    label(t("Replace with"), 48);
+    let with = anyui::TextField::new();
+    with.set_position(116, 48);
+    with.set_size(368, 26);
+    win.add(&with);
+
+    let case = anyui::Checkbox::new(t("Match case"));
+    case.set_position(116, 84);
+    case.set_size(160, 20);
+    win.add(&case);
+    let status = anyui::Label::new("");
+    status.set_position(16, 112);
+    status.set_size(468, 20);
+    status.set_text_color(colors.text_secondary);
+    win.add(&status);
+
+    let prev = style::Pill::new(&win, 16, 140, 110, 32, t("Previous"), style::Kind::Secondary);
+    let next = style::Pill::new(&win, 134, 140, 110, 32, t("Find next"), style::Kind::Primary);
+    let one = style::Pill::new(&win, 252, 140, 110, 32, t("Replace"), style::Kind::Secondary);
+    let all = style::Pill::new(&win, 370, 140, 114, 32, t("Replace all"), style::Kind::Secondary);
+
+    let report = move |needle: &str, found: bool| {
+        if needle.is_empty() {
+            status.set_text("");
+        } else if !found {
+            status.set_text(t("Not found."));
+        } else {
+            let n = editor.count_matches(needle, case.get_state() != 0);
+            status.set_text(&format!("{}: {}", t("Matches"), n));
+        }
+    };
+    let go = move |backwards: bool| {
+        let needle = field_string(&find);
+        let ok = !needle.is_empty() && editor.find(&needle, case.get_state() != 0, backwards);
+        report(&needle, ok);
+    };
+    next.on_click(move |_| go(false));
+    prev.on_click(move |_| go(true));
+    one.on_click(move |_| {
+        let needle = field_string(&find);
+        if needle.is_empty() {
+            return;
+        }
+        let n = editor.replace_current(&needle, &field_string(&with), case.get_state() != 0);
+        if n > 0 {
+            status.set_text(t("Replaced."));
+        } else {
+            go(false);
+        }
+    });
+    all.on_click(move |_| {
+        let needle = field_string(&find);
+        if needle.is_empty() {
+            return;
+        }
+        let n = editor.replace_all(&needle, &field_string(&with), case.get_state() != 0);
+        status.set_text(&format!("{}: {}", t("Replaced"), n));
+    });
+    find.on_submit(move |_| go(false));
+    win.on_close(|_| {});
+    find.focus();
 }

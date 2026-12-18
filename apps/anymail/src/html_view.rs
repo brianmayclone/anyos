@@ -27,6 +27,11 @@ struct HtmlView {
     webview: WebView,
     panel: anyui::View,
     banner: anyui::Button,
+    /// "Always load from this sender" below the banner.
+    banner_always: anyui::Button,
+    always_shown: bool,
+    /// Address of the sender of the shown mail (lower case).
+    sender: String,
     /// Remote image URLs of the current mail that were not loaded yet.
     remote_urls: Vec<String>,
     loaded: bool,
@@ -68,6 +73,12 @@ pub(crate) fn init(panel: &anyui::View, header_h: u32) -> usize {
     banner.on_click(move |_| load_remote_images(id));
     panel.add(&banner);
     banner.set_visible(false);
+    let banner_always = anyui::Button::new("");
+    banner_always.set_dock(anyui::DOCK_TOP);
+    banner_always.set_size(800, BANNER_HEIGHT);
+    banner_always.on_click(move |_| always_load_from_sender(id));
+    panel.add(&banner_always);
+    banner_always.set_visible(false);
 
     let mut webview = WebView::new(800, 350);
     webview.set_link_callback(on_event, id as u64);
@@ -81,6 +92,9 @@ pub(crate) fn init(panel: &anyui::View, header_h: u32) -> usize {
             webview,
             panel: panel.clone(),
             banner,
+            banner_always,
+            always_shown: false,
+            sender: String::new(),
             remote_urls: Vec::new(),
             loaded: false,
             pending_tiles: false,
@@ -113,9 +127,10 @@ pub(crate) fn destroy(id: usize) {
 }
 
 /// Render `html` in the web view and show it.
-pub(crate) fn show(id: usize, html: &str, attachments: &[Attachment]) {
+pub(crate) fn show(id: usize, html: &str, attachments: &[Attachment], sender: &str) {
     let Some(v) = view(id) else { return };
     crate::image_loader::cancel(id as u32);
+    v.sender = ascii_lower(sender.trim());
     set_hover(v, None);
     // New document: drop images and state of the previous message.
     v.webview.navigate_clear();
@@ -157,6 +172,7 @@ pub(crate) fn hide(id: usize) {
     set_hover(v, None);
     v.remote_urls.clear();
     v.banner.set_visible(false);
+    { v.banner_always.set_visible(false); v.always_shown = false; }
     if v.loaded {
         v.loaded = false;
         v.pending_tiles = false;
@@ -181,7 +197,14 @@ pub(crate) fn is_active(id: usize) -> bool {
 
 fn sync_size(v: &mut HtmlView, force: bool) {
     let (w, h) = v.panel.get_size();
-    let banner = if v.remote_urls.is_empty() { 0 } else { BANNER_HEIGHT };
+    let rows = if v.remote_urls.is_empty() {
+        0
+    } else if v.always_shown {
+        2
+    } else {
+        1
+    };
+    let banner = rows * BANNER_HEIGHT;
     let h = h.saturating_sub(v.header_h + banner);
     if w == 0 || h == 0 || (!force && (w, h) == v.last_size) {
         return;
@@ -603,8 +626,22 @@ fn collect_images(v: &mut HtmlView, attachments: &[Attachment]) {
         v.webview.relayout();
     }
 
+    let cfg = &crate::app().config;
+    let known = sender_allowed(&cfg.image_senders, &v.sender);
     if v.remote_urls.is_empty() {
         v.banner.set_visible(false);
+        { v.banner_always.set_visible(false); v.always_shown = false; }
+    } else if known || cfg.remote_images == 1 {
+        // The user allowed these images in advance.
+        let urls = core::mem::take(&mut v.remote_urls);
+        v.banner.set_visible(false);
+        { v.banner_always.set_visible(false); v.always_shown = false; }
+        crate::image_loader::start(v.id as u32, urls);
+    } else if cfg.remote_images == 2 {
+        // Blocked without asking.
+        v.remote_urls.clear();
+        v.banner.set_visible(false);
+        { v.banner_always.set_visible(false); v.always_shown = false; }
     } else {
         let label = format!(
             "{} ({})",
@@ -613,8 +650,39 @@ fn collect_images(v: &mut HtmlView, attachments: &[Attachment]) {
         );
         v.banner.set_text(&label);
         v.banner.set_visible(true);
+        if v.sender.contains('@') {
+            v.banner_always.set_text(&format!(
+                "{} {}",
+                anyos_std::i18n::t("Always load images from"),
+                v.sender
+            ));
+            { v.banner_always.set_visible(true); v.always_shown = true; }
+        } else {
+            { v.banner_always.set_visible(false); v.always_shown = false; }
+        }
     }
     sync_size(v, true);
+}
+
+/// Whether `sender` is on the list of senders whose images are loaded.
+fn sender_allowed(list: &str, sender: &str) -> bool {
+    !sender.is_empty() && list.lines().any(|l| l.trim().eq_ignore_ascii_case(sender))
+}
+
+/// Second banner button: remember the sender and load the images.
+fn always_load_from_sender(id: usize) {
+    let Some(v) = view(id) else { return };
+    if v.sender.contains('@') {
+        let cfg = &mut crate::app().config;
+        if !sender_allowed(&cfg.image_senders, &v.sender) {
+            if !cfg.image_senders.is_empty() && !cfg.image_senders.ends_with('\n') {
+                cfg.image_senders.push('\n');
+            }
+            cfg.image_senders.push_str(&v.sender);
+            cfg.save();
+        }
+    }
+    load_remote_images(id);
 }
 
 /// Banner click: the user agreed to load this message's remote images.
@@ -625,6 +693,7 @@ fn load_remote_images(id: usize) {
     }
     let urls = core::mem::take(&mut v.remote_urls);
     v.banner.set_visible(false);
+    { v.banner_always.set_visible(false); v.always_shown = false; }
     sync_size(v, true);
     crate::image_loader::start(v.id as u32, urls);
 }

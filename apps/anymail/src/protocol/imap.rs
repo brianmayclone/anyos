@@ -613,7 +613,8 @@ fn detect_special_use(name: &str, flags: &[String]) -> SpecialUse {
         match f.as_str() {
             "\\Sent" => return SpecialUse::Sent,
             "\\Drafts" => return SpecialUse::Drafts,
-            "\\Trash" | "\\Junk" => return SpecialUse::Trash,
+            "\\Trash" => return SpecialUse::Trash,
+            "\\Junk" => return SpecialUse::Spam,
             "\\Archive" | "\\All" => return SpecialUse::Archive,
             _ => {}
         }

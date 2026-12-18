@@ -124,7 +124,7 @@ fn fill(html_id: usize, header: &anyui::Label, body: &anyui::TextEditor, full: &
     header.set_text(&header_text(full));
     if !full.html_body.is_empty() {
         body.set_visible(false);
-        html_view::show(html_id, &full.html_body, &full.attachments);
+        html_view::show(html_id, &full.html_body, &full.attachments, &full.summary.from.address);
     } else {
         html_view::hide(html_id);
         body.set_visible(true);

@@ -15,6 +15,10 @@ use crate::storage::schema::schema;
 pub enum IncomingProtocol {
     Imap,
     Pop3,
+    /// Exchange Web Services (SOAP).
+    Ews,
+    /// Microsoft Graph (REST).
+    Graph,
     /// Storage only: never connects anywhere.
     Local,
 }
@@ -54,6 +58,29 @@ pub struct Account {
     pub check_interval_secs: u32,
     pub signature: String,
     pub leave_on_server: bool, // POP3: don't delete after download
+    // Folder assignment (server folder names; empty = standard name or
+    // the folder the server marks with SPECIAL-USE).
+    pub folder_sent: String,
+    pub folder_drafts: String,
+    pub folder_trash: String,
+    pub folder_archive: String,
+    pub folder_junk: String,
+    /// Reply-To address added to every message sent from this account.
+    pub reply_to: String,
+    /// Address that is pre-filled as Bcc in new messages.
+    pub auto_bcc: String,
+    /// Extra sender identities / aliases, one `Name <address>` per line.
+    pub identities: String,
+    /// Replies start below the quoted text instead of above it.
+    pub reply_below: bool,
+    /// Desktop notification for new mail of this account.
+    pub notify: bool,
+    /// Offline: download only message headers; bodies are fetched on demand.
+    pub headers_only: bool,
+    /// Offline: keep at most this many MB of message bodies (0 = unlimited).
+    pub max_local_mb: u32,
+    /// Offline: drop bodies older than this many days (0 = keep all).
+    pub keep_days: u32,
 }
 
 impl Account {
@@ -75,10 +102,113 @@ impl Account {
             smtp_pass: String::new(),
             oauth_provider: String::new(),
             oauth_refresh: String::new(),
-            check_interval_secs: 300,
+            check_interval_secs: 0,
             signature: String::new(),
             leave_on_server: true,
+            folder_sent: String::new(),
+            folder_drafts: String::new(),
+            folder_trash: String::new(),
+            folder_archive: String::new(),
+            folder_junk: String::new(),
+            reply_to: String::new(),
+            auto_bcc: String::new(),
+            identities: String::new(),
+            reply_below: false,
+            notify: true,
+            headers_only: false,
+            max_local_mb: 0,
+            keep_days: 0,
         }
+    }
+
+    /// Server folder for a standard folder (`Sent`, `Drafts`, `Trash`,
+    /// `Archive`, `Spam`). Locally the standard names are always used.
+    pub fn remote_folder(&self, canonical: &str) -> String {
+        let slot = if canonical.eq_ignore_ascii_case("sent") {
+            &self.folder_sent
+        } else if canonical.eq_ignore_ascii_case("drafts") {
+            &self.folder_drafts
+        } else if canonical.eq_ignore_ascii_case("trash") {
+            &self.folder_trash
+        } else if canonical.eq_ignore_ascii_case("archive") {
+            &self.folder_archive
+        } else if canonical.eq_ignore_ascii_case("spam") {
+            &self.folder_junk
+        } else {
+            return String::from(canonical);
+        };
+        if slot.is_empty() { String::from(canonical) } else { slot.clone() }
+    }
+
+    /// Standard folder name for a server folder (inverse of `remote_folder`).
+    pub fn local_folder(&self, remote: &str) -> String {
+        for std_name in ["Sent", "Drafts", "Trash", "Archive", "Spam"] {
+            let r = self.remote_folder(std_name);
+            if r == remote && r != std_name {
+                return String::from(std_name);
+            }
+        }
+        String::from(remote)
+    }
+
+    /// Fill empty folder assignments from the folders the server announced
+    /// (RFC 6154 flags, then well-known names). Returns true if changed.
+    pub fn detect_special_folders(
+        &mut self,
+        folders: &[crate::protocol::imap::ImapFolder],
+    ) -> bool {
+        use crate::protocol::imap::SpecialUse;
+        let mut changed = false;
+        let kinds = [
+            ("Sent", SpecialUse::Sent),
+            ("Drafts", SpecialUse::Drafts),
+            ("Trash", SpecialUse::Trash),
+            ("Archive", SpecialUse::Archive),
+            ("Spam", SpecialUse::Spam),
+        ];
+        for (std_name, kind) in kinds {
+            if !self.remote_folder(std_name).eq_ignore_ascii_case(std_name) {
+                continue; // already assigned
+            }
+            if folders.iter().any(|f| f.name.eq_ignore_ascii_case(std_name)) {
+                continue; // the standard name exists on the server
+            }
+            if let Some(f) = folders.iter().find(|f| f.special_use == kind) {
+                let slot = match std_name {
+                    "Sent" => &mut self.folder_sent,
+                    "Drafts" => &mut self.folder_drafts,
+                    "Trash" => &mut self.folder_trash,
+                    "Archive" => &mut self.folder_archive,
+                    _ => &mut self.folder_junk,
+                };
+                *slot = f.name.clone();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Sender identities: the account itself first, then the aliases.
+    /// Returns `(name, address)` pairs.
+    pub fn sender_identities(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        out.push((self.display_name.clone(), self.email.clone()));
+        for line in self.identities.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let (name, addr) = match (line.rfind('<'), line.rfind('>')) {
+                (Some(l), Some(r)) if l < r => (line[..l].trim().trim_matches('"'), line[l + 1..r].trim()),
+                _ => ("", line),
+            };
+            if !addr.contains('@') || out.iter().any(|(_, a)| a.eq_ignore_ascii_case(addr)) {
+                continue;
+            }
+            let name = if name.is_empty() { self.display_name.as_str() } else { name };
+            out.push((String::from(name), String::from(addr)));
+        }
+        out
     }
 
     /// Generate an account ID from the email address.
@@ -106,6 +236,31 @@ impl Account {
         if self.display_name.is_empty() { &self.email } else { &self.display_name }
     }
 
+    pub fn is_ews(&self) -> bool {
+        self.incoming_protocol == IncomingProtocol::Ews
+    }
+
+    pub fn is_graph(&self) -> bool {
+        self.incoming_protocol == IncomingProtocol::Graph
+    }
+
+    /// Exchange account (EWS or Graph): mail lives on the server and is
+    /// accessed over HTTPS instead of IMAP/SMTP.
+    pub fn is_exchange(&self) -> bool {
+        self.is_ews() || self.is_graph()
+    }
+
+    /// Identifier stored in the configuration.
+    pub fn protocol_id(&self) -> &'static str {
+        match self.incoming_protocol {
+            IncomingProtocol::Imap => "imap",
+            IncomingProtocol::Pop3 => "pop3",
+            IncomingProtocol::Ews => "ews",
+            IncomingProtocol::Graph => "graph",
+            IncomingProtocol::Local => "local",
+        }
+    }
+
     pub fn is_pop3(&self) -> bool {
         self.incoming_protocol == IncomingProtocol::Pop3
     }
@@ -128,7 +283,15 @@ pub struct MailConfig {
     pub accounts: Vec<Account>,
     pub active_account: usize,
     pub check_on_startup: bool,
+    /// Automatic mail check every N minutes; 0 turns it off.
+    pub check_interval_minutes: u32,
     pub theme: String,
+    /// Desktop notification when new mail arrives.
+    pub notify_new_mail: bool,
+    /// Remote images in HTML mail: 0 = ask, 1 = always load, 2 = never.
+    pub remote_images: u32,
+    /// Senders whose remote images are always loaded, one address per line.
+    pub image_senders: String,
 }
 
 impl MailConfig {
@@ -137,7 +300,11 @@ impl MailConfig {
             accounts: Vec::new(),
             active_account: 0,
             check_on_startup: true,
+            check_interval_minutes: 5,
             theme: String::from("dark"),
+            notify_new_mail: true,
+            remote_images: 0,
+            image_senders: String::new(),
         }
     }
 
@@ -191,7 +358,11 @@ impl MailConfig {
     pub fn save(&self) {
         let _ = schema().register();
         let _ = schema().write_bool("config/check_on_startup", self.check_on_startup);
+        let _ = schema().write_i64("config/check_interval_minutes", self.check_interval_minutes as i64);
         let _ = schema().write_string("config/theme", &self.theme);
+        let _ = schema().write_bool("config/notify_new_mail", self.notify_new_mail);
+        let _ = schema().write_i64("config/remote_images", self.remote_images as i64);
+        let _ = schema().write_string("config/image_senders", &self.image_senders);
         let _ = schema().write_i64("config/active_account", self.active_account as i64);
         let _ = schema().write_i64("config/accounts_schema_version", 1);
         let _ = schema().write_i64("config/accounts_count", self.accounts.len() as i64);
@@ -229,6 +400,8 @@ impl MailConfig {
                 let proto = item["incoming_protocol"].as_str().unwrap_or("imap");
                 acc.incoming_protocol = match proto {
                     "pop3" => IncomingProtocol::Pop3,
+                    "ews" => IncomingProtocol::Ews,
+                    "graph" => IncomingProtocol::Graph,
                     "local" => IncomingProtocol::Local,
                     _ => IncomingProtocol::Imap,
                 };
@@ -257,9 +430,22 @@ impl MailConfig {
                 };
 
                 acc.oauth_provider = String::from(item["oauth_provider"].as_str().unwrap_or(""));
-                acc.check_interval_secs = item["check_interval"].as_i64().unwrap_or(300) as u32;
+                acc.check_interval_secs = normalize_interval(item["check_interval"].as_i64().unwrap_or(0));
                 acc.signature = String::from(item["signature"].as_str().unwrap_or(""));
                 acc.leave_on_server = item["leave_on_server"].as_bool().unwrap_or(true);
+                acc.folder_sent = String::from(item["folder_sent"].as_str().unwrap_or(""));
+                acc.folder_drafts = String::from(item["folder_drafts"].as_str().unwrap_or(""));
+                acc.folder_trash = String::from(item["folder_trash"].as_str().unwrap_or(""));
+                acc.folder_archive = String::from(item["folder_archive"].as_str().unwrap_or(""));
+                acc.folder_junk = String::from(item["folder_junk"].as_str().unwrap_or(""));
+                acc.reply_to = String::from(item["reply_to"].as_str().unwrap_or(""));
+                acc.auto_bcc = String::from(item["auto_bcc"].as_str().unwrap_or(""));
+                acc.identities = String::from(item["identities"].as_str().unwrap_or(""));
+                acc.reply_below = item["reply_below"].as_bool().unwrap_or(false);
+                acc.notify = item["notify"].as_bool().unwrap_or(true);
+                acc.headers_only = item["headers_only"].as_bool().unwrap_or(false);
+                acc.max_local_mb = item["max_local_mb"].as_i64().unwrap_or(0).max(0) as u32;
+                acc.keep_days = item["keep_days"].as_i64().unwrap_or(0).max(0) as u32;
 
                 if acc.id.is_empty() {
                     acc.id = Account::generate_id(&acc.email);
@@ -288,7 +474,7 @@ impl MailConfig {
             obj.set("email", acc.email.as_str().into());
             obj.set(
                 "incoming_protocol",
-                (if acc.is_imap() { "imap" } else if acc.is_local() { "local" } else { "pop3" }).into(),
+                acc.protocol_id().into(),
             );
             obj.set("incoming_host", acc.incoming_host.as_str().into());
             obj.set("incoming_port", (acc.incoming_port as i64).into());
@@ -309,6 +495,19 @@ impl MailConfig {
             obj.set("check_interval", (acc.check_interval_secs as i64).into());
             obj.set("signature", acc.signature.as_str().into());
             obj.set("leave_on_server", acc.leave_on_server.into());
+            obj.set("folder_sent", acc.folder_sent.as_str().into());
+            obj.set("folder_drafts", acc.folder_drafts.as_str().into());
+            obj.set("folder_trash", acc.folder_trash.as_str().into());
+            obj.set("folder_archive", acc.folder_archive.as_str().into());
+            obj.set("folder_junk", acc.folder_junk.as_str().into());
+            obj.set("reply_to", acc.reply_to.as_str().into());
+            obj.set("auto_bcc", acc.auto_bcc.as_str().into());
+            obj.set("identities", acc.identities.as_str().into());
+            obj.set("reply_below", acc.reply_below.into());
+            obj.set("notify", acc.notify.into());
+            obj.set("headers_only", acc.headers_only.into());
+            obj.set("max_local_mb", (acc.max_local_mb as i64).into());
+            obj.set("keep_days", (acc.keep_days as i64).into());
             arr.push(obj);
         }
         root.set("accounts", arr);
@@ -330,7 +529,19 @@ fn load_structured_from_confd() -> Option<MailConfig> {
     config.check_on_startup = schema()
         .read_bool("config/check_on_startup")
         .unwrap_or(config.check_on_startup);
+    config.check_interval_minutes = schema()
+        .read_i64("config/check_interval_minutes")
+        .map(|v| v.clamp(0, 1440) as u32)
+        .unwrap_or(config.check_interval_minutes);
     config.theme = schema().read_string("config/theme").unwrap_or(config.theme);
+    config.notify_new_mail = schema()
+        .read_bool("config/notify_new_mail")
+        .unwrap_or(config.notify_new_mail);
+    config.remote_images = schema()
+        .read_i64("config/remote_images")
+        .map(|v| v.clamp(0, 2) as u32)
+        .unwrap_or(0);
+    config.image_senders = schema().read_string("config/image_senders").unwrap_or_default();
 
     let count = schema()
         .read_i64("config/accounts_count")
@@ -359,7 +570,19 @@ fn load_legacy_blob_from_confd() -> Option<MailConfig> {
     config.check_on_startup = schema()
         .read_bool("config/check_on_startup")
         .unwrap_or(config.check_on_startup);
+    config.check_interval_minutes = schema()
+        .read_i64("config/check_interval_minutes")
+        .map(|v| v.clamp(0, 1440) as u32)
+        .unwrap_or(config.check_interval_minutes);
     config.theme = schema().read_string("config/theme").unwrap_or(config.theme);
+    config.notify_new_mail = schema()
+        .read_bool("config/notify_new_mail")
+        .unwrap_or(config.notify_new_mail);
+    config.remote_images = schema()
+        .read_i64("config/remote_images")
+        .map(|v| v.clamp(0, 2) as u32)
+        .unwrap_or(0);
+    config.image_senders = schema().read_string("config/image_senders").unwrap_or_default();
     config.active_account = schema()
         .read_i64("config/active_account")
         .unwrap_or(config.active_account as i64)
@@ -385,6 +608,8 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .unwrap_or_else(|| String::from("imap"));
     acc.incoming_protocol = match proto.as_str() {
         "pop3" => IncomingProtocol::Pop3,
+        "ews" => IncomingProtocol::Ews,
+        "graph" => IncomingProtocol::Graph,
         "local" => IncomingProtocol::Local,
         _ => IncomingProtocol::Imap,
     };
@@ -431,9 +656,40 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .read_string(&join_path(&prefix, "oauth_pass"))
         .unwrap_or_default();
     acc.oauth_refresh = resolve_secret(index, &acc.id, "oauth", &oauth_stored);
-    acc.check_interval_secs = schema()
-        .read_i64(&join_path(&prefix, "check_interval_secs"))
-        .unwrap_or(300)
+    acc.check_interval_secs = normalize_interval(
+        schema()
+            .read_i64(&join_path(&prefix, "check_interval_secs"))
+            .unwrap_or(0),
+    );
+    let read_s = |field: &str| {
+        schema()
+            .read_string(&join_path(&prefix, field))
+            .unwrap_or_default()
+    };
+    acc.folder_sent = read_s("folder_sent");
+    acc.folder_drafts = read_s("folder_drafts");
+    acc.folder_trash = read_s("folder_trash");
+    acc.folder_archive = read_s("folder_archive");
+    acc.folder_junk = read_s("folder_junk");
+    acc.reply_to = read_s("reply_to");
+    acc.auto_bcc = read_s("auto_bcc");
+    acc.identities = read_s("identities");
+    acc.reply_below = schema()
+        .read_bool(&join_path(&prefix, "reply_below"))
+        .unwrap_or(false);
+    acc.notify = schema()
+        .read_bool(&join_path(&prefix, "notify"))
+        .unwrap_or(true);
+    acc.headers_only = schema()
+        .read_bool(&join_path(&prefix, "headers_only"))
+        .unwrap_or(false);
+    acc.max_local_mb = schema()
+        .read_i64(&join_path(&prefix, "max_local_mb"))
+        .unwrap_or(0)
+        .max(0) as u32;
+    acc.keep_days = schema()
+        .read_i64(&join_path(&prefix, "keep_days"))
+        .unwrap_or(0)
         .max(0) as u32;
     acc.signature = schema()
         .read_string(&join_path(&prefix, "signature"))
@@ -467,7 +723,7 @@ fn save_accounts_to_confd(accounts: &[Account]) {
         write_account_field(
             index,
             "incoming_protocol",
-            if account.is_imap() { "imap" } else if account.is_local() { "local" } else { "pop3" },
+            account.protocol_id(),
         );
         write_account_field(index, "incoming_host", &account.incoming_host);
         let _ = schema().write_i64(
@@ -499,6 +755,34 @@ fn save_accounts_to_confd(accounts: &[Account]) {
         let _ = schema().write_bool(
             &join_path(&account_prefix(index), "leave_on_server"),
             account.leave_on_server,
+        );
+        write_account_field(index, "folder_sent", &account.folder_sent);
+        write_account_field(index, "folder_drafts", &account.folder_drafts);
+        write_account_field(index, "folder_trash", &account.folder_trash);
+        write_account_field(index, "folder_archive", &account.folder_archive);
+        write_account_field(index, "folder_junk", &account.folder_junk);
+        write_account_field(index, "reply_to", &account.reply_to);
+        write_account_field(index, "auto_bcc", &account.auto_bcc);
+        write_account_field(index, "identities", &account.identities);
+        let _ = schema().write_bool(
+            &join_path(&account_prefix(index), "reply_below"),
+            account.reply_below,
+        );
+        let _ = schema().write_bool(
+            &join_path(&account_prefix(index), "notify"),
+            account.notify,
+        );
+        let _ = schema().write_bool(
+            &join_path(&account_prefix(index), "headers_only"),
+            account.headers_only,
+        );
+        let _ = schema().write_i64(
+            &join_path(&account_prefix(index), "max_local_mb"),
+            account.max_local_mb as i64,
+        );
+        let _ = schema().write_i64(
+            &join_path(&account_prefix(index), "keep_days"),
+            account.keep_days as i64,
         );
     }
 
@@ -589,6 +873,15 @@ pub fn delete_secrets(account_id: &str) {
         }
     }
 }
+
+/// Per-account interval in seconds; 0 = use the global interval. The old
+/// default of 300 s is treated as "not set".
+fn normalize_interval(v: i64) -> u32 {
+    if v == 300 { 0 } else { v.clamp(0, INTERVAL_NEVER as i64) as u32 }
+}
+
+/// `check_interval_secs` value that turns the automatic check off.
+pub const INTERVAL_NEVER: u32 = 999_999;
 
 fn account_prefix(index: usize) -> String {
     format!("config/accounts/{}", index)

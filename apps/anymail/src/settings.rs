@@ -19,6 +19,9 @@ pub(crate) enum Page {
 
 const SIDE: u32 = 200;
 
+/// Choices of the auto-check combo box, in minutes (0 = never).
+const INTERVALS: [u32; 8] = [0, 1, 2, 5, 10, 15, 30, 60];
+
 fn page_view(win: &anyui::Window) -> anyui::View {
     let v = anyui::View::new();
     v.set_position(SIDE as i32, 0);
@@ -32,6 +35,8 @@ fn account_type(a: &crate::storage::account::Account) -> &'static str {
     let t = anyos_std::i18n::t;
     if a.is_local() {
         t("Local storage")
+    } else if a.is_exchange() {
+        crate::protocol::exchange::label(a)
     } else if a.is_pop3() {
         "POP3"
     } else if a.is_oauth() {
@@ -88,8 +93,10 @@ pub(crate) fn open(start: Page) {
     let b_local = Pill::new(&p_acc, 182, 376, 190, 32, t("New local account..."), Kind::Secondary);
     let b_edit = Pill::new(&p_acc, 380, 376, 100, 32, t("Edit..."), Kind::Secondary);
     let b_rem = Pill::new(&p_acc, 488, 376, 108, 32, t("Remove"), Kind::Danger);
-    style::note(&p_acc, t("A local account only stores mail on this computer. It never connects to a server."), 24, 428, 572);
-    style::note(&p_acc, t("Tip: use a local account as storage that filters can move or copy mail into."), 24, 450, 572);
+    let b_prefs = Pill::new(&p_acc, 24, 416, 240, 32, t("Account preferences..."), Kind::Secondary);
+    style::note(&p_acc, t("Folders, aliases, Reply-To, Bcc, check interval and notifications per account."), 272, 424, 330);
+    style::note(&p_acc, t("A local account only stores mail on this computer. It never connects to a server."), 24, 468, 572);
+    style::note(&p_acc, t("Tip: use a local account as storage that filters can move or copy mail into."), 24, 490, 572);
 
     // ── Filters ───────────────────────────────────────────────────────
     let p_fil = page_view(&win);
@@ -115,13 +122,49 @@ pub(crate) fn open(start: Page) {
     // ── General ───────────────────────────────────────────────────────
     let p_gen = page_view(&win);
     style::title(&p_gen, t("General"), 24, 20, 500);
-    style::card(&p_gen, 24, 60, 572, 70);
+    style::card(&p_gen, 24, 60, 572, 110);
     let chk = anyui::Checkbox::new(t("Check mail on startup"));
     chk.set_position(44, 84);
     chk.set_size(400, 22);
     chk.set_state(crate::app().config.check_on_startup as u32);
     p_gen.add(&chk);
-    let b_contacts = Pill::new(&p_gen, 24, 150, 170, 32, t("Address book..."), Kind::Secondary);
+    let iv_label = anyui::Label::new(&format!("{}:", t("Check for new mail")));
+    iv_label.set_position(44, 124);
+    iv_label.set_size(180, 22);
+    iv_label.set_text_color(colors.text_secondary);
+    p_gen.add(&iv_label);
+    let iv_combo = anyui::ComboBox::new();
+    iv_combo.set_position(230, 120);
+    iv_combo.set_size(220, 26);
+    iv_combo.set_items("Never|Every minute|Every 2 minutes|Every 5 minutes|Every 10 minutes|Every 15 minutes|Every 30 minutes|Every hour");
+    let cur = crate::app().config.check_interval_minutes;
+    let sel = INTERVALS.iter().position(|m| *m == cur).unwrap_or(3);
+    iv_combo.set_selected_index(Some(sel as u32));
+    p_gen.add(&iv_combo);
+
+    // Notifications and privacy
+    style::card(&p_gen, 24, 190, 572, 150);
+    let notify_chk = anyui::Checkbox::new(t("Desktop notification for new mail"));
+    notify_chk.set_position(44, 208);
+    notify_chk.set_size(500, 22);
+    notify_chk.set_state(crate::app().config.notify_new_mail as u32);
+    p_gen.add(&notify_chk);
+    let img_label = anyui::Label::new(&format!("{}:", t("Remote images")));
+    img_label.set_position(44, 248);
+    img_label.set_size(180, 22);
+    img_label.set_text_color(colors.text_secondary);
+    p_gen.add(&img_label);
+    let img_combo = anyui::ComboBox::new();
+    img_combo.set_position(230, 244);
+    img_combo.set_size(220, 26);
+    img_combo.set_items("Ask each time|Always load|Never load");
+    img_combo.set_selected_index(Some(crate::app().config.remote_images.min(2)));
+    p_gen.add(&img_combo);
+    style::note(&p_gen, t("Remote images can tell the sender that you read the mail."), 44, 282, 540);
+    let senders_count = crate::app().config.image_senders.lines().filter(|l| !l.trim().is_empty()).count();
+    let senders_info = style::note(&p_gen, &format!("{}: {}", t("Trusted senders"), senders_count), 44, 306, 380);
+    let b_senders = Pill::new(&p_gen, 436, 300, 148, 30, t("Clear list"), Kind::Secondary);
+    let b_contacts = Pill::new(&p_gen, 24, 360, 170, 32, t("Address book..."), Kind::Secondary);
 
     let pages = [p_acc, p_fil, p_loc, p_gen];
     let show = move |page: usize| {
@@ -189,6 +232,35 @@ pub(crate) fn open(start: Page) {
     b_run.on_click(|_| crate::run_filters_now());
     b_log.on_click(|_| crate::rules::review::open_log());
     b_contacts.on_click(|_| crate::open_contacts());
+    b_prefs.on_click(move |_| {
+        let row = grid.selected_row() as usize;
+        if row < crate::app().config.accounts.len() {
+            crate::account_prefs::open(row);
+        }
+    });
+    notify_chk.on_checked_changed(|e| {
+        let a = crate::app();
+        a.config.notify_new_mail = e.checked;
+        a.config.save();
+    });
+    img_combo.on_selection_changed(|e| {
+        let a = crate::app();
+        a.config.remote_images = e.index.min(2);
+        a.config.save();
+    });
+    b_senders.on_click(move |_| {
+        let a = crate::app();
+        a.config.image_senders.clear();
+        a.config.save();
+        senders_info.set_text(&format!("{}: 0", anyos_std::i18n::t("Trusted senders")));
+    });
+    iv_combo.on_selection_changed(|e| {
+        let a = crate::app();
+        let idx = (e.index as usize).min(INTERVALS.len() - 1);
+        a.config.check_interval_minutes = INTERVALS[idx];
+        a.config.save();
+        crate::restart_check_timer();
+    });
     chk.on_checked_changed(|e| {
         let a = crate::app();
         a.config.check_on_startup = e.checked;

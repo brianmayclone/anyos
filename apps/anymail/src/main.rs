@@ -8,6 +8,8 @@
 #![no_std]
 #![no_main]
 
+mod account_prefs;
+mod autodiscover;
 mod applog;
 mod compose_win;
 mod html_view;
@@ -21,6 +23,7 @@ mod search;
 mod protocol;
 mod rules;
 mod settings;
+mod signatures;
 mod state;
 mod storage;
 mod sync_worker;
@@ -55,7 +58,6 @@ anyos_std::entry!(main);
 // Constants
 // ═══════════════════════════════════════════════════════════════════════════
 
-const CHECK_INTERVAL_MS: u32 = 300_000; // 5 minutes
 const NUM_GRID_COLS: usize = 6;
 
 anyos_std::global_app_state!(AppState);
@@ -107,6 +109,8 @@ fn oauth_provider_for(provider: AccountProvider) -> Option<oauth::Provider> {
     match provider {
         AccountProvider::Gmail => Some(oauth::Provider::Google),
         AccountProvider::Outlook => Some(oauth::Provider::Microsoft),
+        AccountProvider::ExchangeEws => Some(oauth::Provider::MicrosoftEws),
+        AccountProvider::MicrosoftGraph => Some(oauth::Provider::MicrosoftGraph),
         _ => None,
     }
 }
@@ -133,7 +137,7 @@ fn oauth_tick() {
 }
 
 fn provider_items() -> &'static str {
-    "iCloud|Google Gmail|Microsoft Outlook|Yahoo Mail|Fastmail|GMX|WEB.DE|Custom"
+    "iCloud|Google Gmail|Microsoft Outlook|Yahoo Mail|Fastmail|GMX|WEB.DE|Exchange (EWS)|Microsoft Graph|Custom"
 }
 
 fn provider_from_index(index: u32) -> AccountProvider {
@@ -145,6 +149,8 @@ fn provider_from_index(index: u32) -> AccountProvider {
         4 => AccountProvider::Fastmail,
         5 => AccountProvider::Gmx,
         6 => AccountProvider::WebDe,
+        7 => AccountProvider::ExchangeEws,
+        8 => AccountProvider::MicrosoftGraph,
         _ => AccountProvider::Custom,
     }
 }
@@ -158,7 +164,9 @@ fn provider_to_index(provider: AccountProvider) -> u32 {
         AccountProvider::Fastmail => 4,
         AccountProvider::Gmx => 5,
         AccountProvider::WebDe => 6,
-        AccountProvider::Custom => 7,
+        AccountProvider::ExchangeEws => 7,
+        AccountProvider::MicrosoftGraph => 8,
+        AccountProvider::Custom => 9,
     }
 }
 
@@ -229,6 +237,16 @@ fn provider_heading(provider: AccountProvider) -> (&'static str, &'static str, &
             "WEB.DE preset with the expected secure server names.",
             "If login fails, verify whether the account allows external IMAP/SMTP clients.",
         ),
+        AccountProvider::ExchangeEws => (
+            "Exchange (EWS)",
+            "Exchange Online and on-premise Exchange servers via Exchange Web Services.",
+            "On-premise: enter the server name and your password. Exchange Online: use Sign in with Microsoft. NTLM-only servers are not supported.",
+        ),
+        AccountProvider::MicrosoftGraph => (
+            "Microsoft 365 (Graph)",
+            "Microsoft 365 / Exchange Online mailboxes through the Microsoft Graph API.",
+            "Use Sign in with Microsoft. Mail is sent through Graph, no SMTP settings are needed.",
+        ),
         AccountProvider::Custom => (
             "Custom Mail Provider",
             "Enter your provider manually or start with sensible generic defaults.",
@@ -241,12 +259,16 @@ fn protocol_to_index(protocol: IncomingProtocol) -> u32 {
     match protocol {
         IncomingProtocol::Imap | IncomingProtocol::Local => 0,
         IncomingProtocol::Pop3 => 1,
+        IncomingProtocol::Ews => 2,
+        IncomingProtocol::Graph => 3,
     }
 }
 
 fn protocol_from_combo(combo: &anyui::ComboBox) -> IncomingProtocol {
     match combo.selected_index().unwrap_or(0) {
         1 => IncomingProtocol::Pop3,
+        2 => IncomingProtocol::Ews,
+        3 => IncomingProtocol::Graph,
         _ => IncomingProtocol::Imap,
     }
 }
@@ -330,6 +352,16 @@ fn apply_provider_defaults_to_form(
         ),
         AccountProvider::Gmx => ("imap.gmx.net", "mail.gmx.net", IncomingProtocol::Imap),
         AccountProvider::WebDe => ("imap.web.de", "smtp.web.de", IncomingProtocol::Imap),
+        AccountProvider::ExchangeEws => (
+            "outlook.office365.com",
+            "",
+            IncomingProtocol::Ews,
+        ),
+        AccountProvider::MicrosoftGraph => (
+            "graph.microsoft.com",
+            "",
+            IncomingProtocol::Graph,
+        ),
         AccountProvider::Custom => (
             "imap.example.com",
             "smtp.example.com",
@@ -340,6 +372,10 @@ fn apply_provider_defaults_to_form(
     if provider == AccountProvider::Fastmail {
         smtp_port_text = "465";
         smtp_security_mode = Security::Tls;
+    }
+    if matches!(provider, AccountProvider::ExchangeEws | AccountProvider::MicrosoftGraph) {
+        incoming_port_text = "443";
+        incoming_security_mode = Security::Tls;
     }
     if provider == AccountProvider::Custom {
         incoming_port_text = "993";
@@ -513,6 +549,9 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
 
     match account.incoming_protocol {
         IncomingProtocol::Local => return Ok(()),
+        IncomingProtocol::Ews | IncomingProtocol::Graph => {
+            return protocol::exchange::test(account);
+        }
         IncomingProtocol::Imap => {
             let mut client = connect_imap_client(account)?;
             client.logout();
@@ -584,6 +623,50 @@ fn test_account_settings(account: &Account) -> Result<(), String> {
     Ok(())
 }
 
+/// Download a body that is not stored locally (headers-only accounts, or
+/// bodies removed by the storage limit) and keep it for next time.
+fn fetch_body_on_demand(account: &Account, folder: &str, uid: u32) -> Option<Vec<u8>> {
+    if !account.is_imap() {
+        return None;
+    }
+    set_status(anyos_std::i18n::t("Downloading message..."));
+    let mut client = connect_imap_client(account).ok()?;
+    let ok = client.select(&account.remote_folder(folder)).is_ok();
+    let body = if ok { client.fetch_body(uid).ok() } else { None };
+    client.logout();
+    let body = body?;
+    maildir::save_message(&maildir::message_path(&app().base_dir, &account.id, folder, uid), &body);
+    Some(body)
+}
+
+/// Apply the offline limits (size, age) of every IMAP account.
+pub(crate) fn enforce_storage_limits() {
+    let a = app();
+    let today = now_string();
+    for acc in &a.config.accounts {
+        if !acc.is_imap() || (acc.max_local_mb == 0 && acc.keep_days == 0) {
+            continue;
+        }
+        let cutoff = if acc.keep_days > 0 {
+            maildir::date_minus_days(&today, acc.keep_days)
+        } else {
+            None
+        };
+        let rep = maildir::prune_bodies(
+            &a.base_dir,
+            &acc.id,
+            acc.max_local_mb as u64 * 1024 * 1024,
+            cutoff.as_deref(),
+        );
+        if rep.removed > 0 {
+            applog::info(
+                &acc.email,
+                &format!("Storage limit: {} bodies removed ({} KB)", rep.removed, rep.freed_bytes / 1024),
+            );
+        }
+    }
+}
+
 fn remote_imap_apply_flag(
     account: &Account,
     folder: &str,
@@ -592,7 +675,9 @@ fn remote_imap_apply_flag(
     set: bool,
 ) -> Result<(), String> {
     let mut client = connect_imap_client(account)?;
-    client.select(folder).map_err(|e| format!("{:?}", e))?;
+    client
+        .select(&account.remote_folder(folder))
+        .map_err(|e| format!("{:?}", e))?;
     let action = if set { "+FLAGS" } else { "-FLAGS" };
     client
         .store_flags(uid, action, flag)
@@ -608,9 +693,11 @@ fn remote_imap_move(
     to_folder: &str,
 ) -> Result<(), String> {
     let mut client = connect_imap_client(account)?;
-    client.select(from_folder).map_err(|e| format!("{:?}", e))?;
     client
-        .move_message(uid, to_folder)
+        .select(&account.remote_folder(from_folder))
+        .map_err(|e| format!("{:?}", e))?;
+    client
+        .move_message(uid, &account.remote_folder(to_folder))
         .map_err(|e| format!("{:?}", e))?;
     client.logout();
     Ok(())
@@ -619,7 +706,7 @@ fn remote_imap_move(
 fn remote_imap_append(account: &Account, folder: &str, message: &[u8]) -> Result<(), String> {
     let mut client = connect_imap_client(account)?;
     client
-        .append(folder, "\\Seen", message)
+        .append(&account.remote_folder(folder), "\\Seen", message)
         .map_err(|e| format!("{:?}", e))?;
     client.logout();
     Ok(())
@@ -1064,6 +1151,10 @@ fn main() {
             folder_loaded_count: 0,
             has_more_messages: false,
             loading_more: false,
+            new_mail_count: 0,
+            new_mail_sample: String::new(),
+            new_mail_account: String::new(),
+            notify_armed: false,
         });
     }
 
@@ -1313,10 +1404,7 @@ fn main() {
 
     // ── Start periodic mail check timer ──────────────────────────────
     if has_accounts {
-        let timer_id = anyui::set_timer(CHECK_INTERVAL_MS, || {
-            on_get_mail();
-        });
-        app().check_timer_id = timer_id;
+        restart_check_timer();
 
         // Initial check if configured (now non-blocking)
         if app().config.check_on_startup {
@@ -1488,7 +1576,8 @@ fn load_selected_full() -> Option<FullMessage> {
     let msg = a.messages.get(a.selected_msg_idx?)?;
     let account = a.config.accounts.get(a.current_account)?;
     let path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
-    let raw = maildir::load_message(&path)?;
+    let raw = maildir::load_message(&path)
+        .or_else(|| fetch_body_on_demand(account, &a.current_folder, msg.uid))?;
     Some(crate::mail::mime::parse_message(&raw))
 }
 
@@ -1703,12 +1792,14 @@ fn on_message_selected(row: u32) {
     if a.current_account < a.config.accounts.len() {
         let account = &a.config.accounts[a.current_account];
         let msg_path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
-        if let Some(raw) = maildir::load_message(&msg_path) {
+        if let Some(raw) = maildir::load_message(&msg_path)
+            .or_else(|| fetch_body_on_demand(account, &a.current_folder, msg.uid))
+        {
             let full = crate::mail::mime::parse_message(&raw);
             // HTML bodies are rendered with libwebview; plain text uses the editor.
             if !full.html_body.is_empty() {
                 a.preview_body.set_visible(false);
-                html_view::show(0, &full.html_body, &full.attachments);
+                html_view::show(0, &full.html_body, &full.attachments, &full.summary.from.address);
             } else {
                 html_view::hide(0);
                 a.preview_body.set_visible(true);
@@ -1757,6 +1848,8 @@ fn mark_message_seen(idx: usize) {
         if account.is_imap() && a.current_folder != "Sent" && a.current_folder != "Drafts" {
             remote_err =
                 remote_imap_apply_flag(&account, &a.current_folder, uid, "\\Seen", true).err();
+        } else if account.is_exchange() {
+            remote_err = protocol::exchange::apply_flag(&account, &a.base_dir, uid, true, true).err();
         }
     }
 
@@ -1804,6 +1897,8 @@ fn move_selected_message_to(target_folder: &str, extra_flags: u32, status_text: 
         && current_folder != target_folder
     {
         remote_imap_move(&account, &current_folder, uid, target_folder).err()
+    } else if account.is_exchange() && current_folder != target_folder {
+        protocol::exchange::move_message(&account, &a.base_dir, uid, target_folder).err()
     } else {
         None
     };
@@ -1917,6 +2012,10 @@ fn on_mark_junk() {
                             set_status(&format!("Marked junk locally, IMAP pending: {}", err));
                         }
                     }
+                } else if account.is_exchange() && is_junk_now && a.current_folder != "Spam" {
+                    if let Err(err) = protocol::exchange::move_message(&account, &a.base_dir, uid, "Spam") {
+                        set_status(&format!("Marked junk locally, server sync pending: {}", err));
+                    }
                 }
             }
         }
@@ -2005,10 +2104,16 @@ fn mark_message_flag(idx: usize, flag: u32, set: bool) {
                 }
                 _ => None,
             };
+        } else if account.is_exchange() {
+            remote_err = match flag {
+                FLAG_SEEN => protocol::exchange::apply_flag(&account, &a.base_dir, uid, true, set).err(),
+                FLAG_FLAGGED => protocol::exchange::apply_flag(&account, &a.base_dir, uid, false, set).err(),
+                _ => None,
+            };
         }
     }
     if let Some(err) = remote_err {
-        set_status(&format!("Updated locally, IMAP pending: {}", err));
+        set_status(&format!("Updated locally, server sync pending: {}", err));
     }
 }
 
@@ -2022,6 +2127,88 @@ fn spawn_detached(entry: fn(), stack_size: usize, name: &str) {
 // ═══════════════════════════════════════════════════════════════════════════
 // Get Mail (Sync)
 // ═══════════════════════════════════════════════════════════════════════════
+
+/// Granularity of the automatic check: every tick looks which account is due.
+const CHECK_TICK_MS: u32 = 30_000;
+
+/// Effective check interval of an account in minutes (0 = never): its own
+/// setting, or the global one when the account has none.
+pub(crate) fn account_interval_minutes(acc: &Account) -> u32 {
+    if acc.check_interval_secs >= INTERVAL_NEVER {
+        0
+    } else if acc.check_interval_secs > 0 {
+        (acc.check_interval_secs + 59) / 60
+    } else {
+        app().config.check_interval_minutes
+    }
+}
+
+/// Last automatic check per account id (uptime in ms).
+static mut LAST_CHECKS: Vec<(String, u32)> = Vec::new();
+
+fn last_checks() -> &'static mut Vec<(String, u32)> {
+    unsafe { &mut *core::ptr::addr_of_mut!(LAST_CHECKS) }
+}
+
+fn mark_checked(id: &str) {
+    let now = anyos_std::sys::uptime_ms();
+    let v = last_checks();
+    match v.iter_mut().find(|(i, _)| i == id) {
+        Some(e) => e.1 = now,
+        None => v.push((String::from(id), now)),
+    }
+}
+
+/// (Re)start the automatic mail check. Each account follows its own
+/// interval, falling back to `config.check_interval_minutes`.
+pub(crate) fn restart_check_timer() {
+    let a = app();
+    if a.check_timer_id != 0 {
+        anyui::kill_timer(a.check_timer_id);
+        a.check_timer_id = 0;
+    }
+    let now = anyos_std::sys::uptime_ms();
+    for acc in &a.config.accounts {
+        // A changed interval counts from now on.
+        let id = acc.id.clone();
+        match last_checks().iter_mut().find(|(i, _)| *i == id) {
+            Some(e) => e.1 = now,
+            None => last_checks().push((id, now)),
+        }
+    }
+    if a.config.accounts.iter().any(|x| !x.is_local() && account_interval_minutes(x) > 0) {
+        a.check_timer_id = anyui::set_timer(CHECK_TICK_MS, auto_check);
+    }
+}
+
+/// Timer tick: check the account whose interval has run out, unless a sync
+/// is already running (a manual `on_get_mail` would cancel it).
+fn auto_check() {
+    let a = app();
+    if a.config.accounts.is_empty()
+        || sync_worker::sync_state()
+            .worker_active
+            .load(core::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
+    let now = anyos_std::sys::uptime_ms();
+    let due = a.config.accounts.iter().position(|acc| {
+        if acc.is_local() {
+            return false;
+        }
+        let minutes = account_interval_minutes(acc);
+        if minutes == 0 {
+            return false;
+        }
+        let last = last_checks().iter().find(|(i, _)| *i == acc.id).map(|e| e.1).unwrap_or(0);
+        now.wrapping_sub(last) >= minutes.saturating_mul(60_000)
+    });
+    if let Some(idx) = due {
+        mark_checked(&a.config.accounts[idx].id.clone());
+        start_sync(Some(idx));
+    }
+}
 
 fn on_get_mail() {
     let a = app();
@@ -2042,11 +2229,22 @@ fn on_get_mail() {
         return;
     }
 
+    for acc in &a.config.accounts {
+        mark_checked(&acc.id.clone());
+    }
+    start_sync(None);
+}
+
+/// Start the sync worker for one account (`Some`) or all accounts (`None`).
+fn start_sync(target: Option<usize>) {
+    let a = app();
+    let ss = sync_worker::sync_state();
+
     // Prepare sync input
     ss.acquire();
     ss.accounts = a.config.accounts.clone();
     ss.base_dir = a.base_dir.clone();
-    ss.target_account_idx = None; // sync all accounts
+    ss.target_account_idx = target; // None = all accounts
     ss.target_folder = None; // sync default folders
     ss.uid_offset = 0;
     ss.fetch_limit = sync_worker::LAZY_BATCH_SIZE;
@@ -2136,6 +2334,7 @@ fn poll_sync_state() {
 
         let a = app();
         for batch in &batches {
+            note_new_mail(batch);
             // Check if this batch is for the currently viewed folder
             let is_current = a
                 .config
@@ -2144,6 +2343,10 @@ fn poll_sync_state() {
                 .map(|acc| acc.id == batch.account_id && a.current_folder == batch.folder_name)
                 .unwrap_or(false);
 
+            if is_current && batch.reload {
+                load_folder_messages();
+                continue;
+            }
             if is_current {
                 // Append new messages
                 for msg in &batch.messages {
@@ -2208,6 +2411,8 @@ fn poll_sync_state() {
                 }
             }
         }
+        show_new_mail_notification();
+        enforce_storage_limits();
         // Reload current folder from disk (final authoritative state)
         load_folder_messages();
         set_status(&format!(
@@ -2228,6 +2433,66 @@ fn poll_sync_state() {
 
     // 5. Lazy loading: check if user scrolled near end
     check_lazy_load_needed();
+}
+
+/// Count unseen mail that a sync delivered to an inbox.
+fn note_new_mail(batch: &sync_worker::MessageBatch) {
+    let a = app();
+    if batch.reload || a.loading_more || !batch.folder_name.eq_ignore_ascii_case("INBOX") {
+        return;
+    }
+    // Old mail fetched by a first sync is not "new".
+    let today = now_string();
+    let today = &today[..10.min(today.len())];
+    let Some(acc) = a.config.accounts.iter().find(|x| x.id == batch.account_id) else { return };
+    if !a.config.notify_new_mail || !acc.notify {
+        return;
+    }
+    for m in &batch.messages {
+        if m.is_seen() || m.is_junk() || !m.date.starts_with(today) {
+            continue;
+        }
+        if a.new_mail_count == 0 {
+            let who = m.from.display_short();
+            a.new_mail_sample = format!("{}: {}", who, m.subject);
+            a.new_mail_account = acc.label().into();
+        }
+        a.new_mail_count += 1;
+    }
+}
+
+/// Desktop notification after a sync. The first sync after startup only
+/// arms it: mail that piled up while the app was closed is not announced.
+fn show_new_mail_notification() {
+    let a = app();
+    let count = core::mem::take(&mut a.new_mail_count);
+    let sample = core::mem::take(&mut a.new_mail_sample);
+    let account = core::mem::take(&mut a.new_mail_account);
+    if !core::mem::replace(&mut a.notify_armed, true) || count == 0 {
+        return;
+    }
+    let t = anyos_std::i18n::t;
+    let (title, body) = if count == 1 {
+        (format!("{} - {}", t("New mail"), account), sample)
+    } else {
+        (
+            format!("{} - {}", t("New mail"), account),
+            format!("{} {} ({})", count, t("new messages"), sample),
+        )
+    };
+    anyui::show_notification(&clip_bytes(&title, 63), &clip_bytes(&body, 127), None, 6000);
+}
+
+/// Cut `s` to at most `max` bytes on a character boundary.
+fn clip_bytes(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return String::from(s);
+    }
+    let mut end = max;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    String::from(&s[..end])
 }
 
 /// Check if user has scrolled near the bottom and trigger lazy loading.
@@ -2277,6 +2542,13 @@ fn check_lazy_load_needed() {
 fn update_folder_tree(acct_idx: usize, imap_folders: &[ImapFolder]) {
     let a = app();
 
+    // Remember which server folders hold Sent, Trash, ... (kept when set).
+    if let Some(acc) = a.config.accounts.get_mut(acct_idx) {
+        if acc.detect_special_folders(imap_folders) {
+            a.config.save();
+        }
+    }
+
     // Remove old folders for this account
     a.folders.retain(|f| f.account_idx != acct_idx);
 
@@ -2290,7 +2562,15 @@ fn update_folder_tree(acct_idx: usize, imap_folders: &[ImapFolder]) {
     for imap_folder in imap_folders {
         let name_upper = to_upper(&imap_folder.name);
         let is_default = default_names.iter().any(|d| to_upper(d) == name_upper);
-        if !is_default {
+        // Server folders assigned to Sent, Trash, ... show up under the
+        // standard entries instead of as extra folders.
+        let is_assigned = a
+            .config
+            .accounts
+            .get(acct_idx)
+            .map(|acc| acc.local_folder(&imap_folder.name) != imap_folder.name)
+            .unwrap_or(false);
+        if !is_default && !is_assigned {
             // Add as custom folder under the account root
             // Find account root node (first root = index 0, etc.)
             let root_idx = acct_idx as u32; // simplified
@@ -2760,7 +3040,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>) {
     let proto_combo = anyui::ComboBox::new();
     proto_combo.set_position(160, y);
     proto_combo.set_size(220, 26);
-    proto_combo.set_items("IMAP|POP3");
+    proto_combo.set_items("IMAP|POP3|Exchange (EWS)|Microsoft Graph");
     proto_combo.set_selected_index(Some(0));
     page_review.add(&proto_combo);
     y += row_h;
@@ -2859,7 +3139,11 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>) {
 
     let initial_provider = if let Some(idx) = editing_index {
         let a = app();
-        detect_provider(&a.config.accounts[idx].email)
+        match a.config.accounts[idx].incoming_protocol {
+            IncomingProtocol::Ews => AccountProvider::ExchangeEws,
+            IncomingProtocol::Graph => AccountProvider::MicrosoftGraph,
+            _ => detect_provider(&a.config.accounts[idx].email),
+        }
     } else {
         AccountProvider::Gmail
     };
@@ -3035,6 +3319,31 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>) {
                     &smtp_sec,
                     force_defaults,
                 );
+                // Custom provider: ask the domain (autoconfig / ISP database /
+                // common host names) for the real server settings.
+                if provider == AccountProvider::Custom && editing_index.is_none() {
+                    set_status(anyos_std::i18n::t("Looking up server settings..."));
+                    match autodiscover::discover(&email) {
+                        Some(d) => {
+                            proto_combo.set_selected_index(Some(protocol_to_index(d.protocol)));
+                            in_host.set_text(&d.in_host);
+                            in_port.set_text(&format!("{}", d.in_port));
+                            in_sec.set_selected_index(Some(security_to_index(d.in_security)));
+                            smtp_host.set_text(&d.smtp_host);
+                            smtp_port.set_text(&format!("{}", d.smtp_port));
+                            smtp_sec.set_selected_index(Some(security_to_index(d.smtp_security)));
+                            user_field.set_text(&d.in_user);
+                            set_status(&format!(
+                                "{} ({})",
+                                anyos_std::i18n::t("Server settings found"),
+                                d.source
+                            ));
+                        }
+                        None => set_status(anyos_std::i18n::t(
+                            "No server settings found. Please enter them manually.",
+                        )),
+                    }
+                }
                 if get_widget_text(&name_field).is_empty() {
                     let local_part = email.split('@').next().unwrap_or("");
                     if !local_part.is_empty() {

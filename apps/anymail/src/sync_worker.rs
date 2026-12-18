@@ -58,6 +58,8 @@ pub struct MessageBatch {
     pub account_id: String,
     pub folder_name: String,
     pub messages: Vec<MessageSummary>,
+    /// The folder index changed in place (flags, removals): reload it.
+    pub reload: bool,
     /// True if this is the last batch for this folder.
     pub is_final: bool,
     /// Total message count on server for this folder (for lazy loading).
@@ -195,7 +197,13 @@ pub fn sync_worker_entry() {
             "",
             &alloc::format!(
                 "Checking mail ({} {}:{})",
-                if account.is_imap() { "IMAP" } else { "POP3" },
+                if account.is_exchange() {
+                    crate::protocol::exchange::label(account)
+                } else if account.is_imap() {
+                    "IMAP"
+                } else {
+                    "POP3"
+                },
                 account.incoming_host,
                 account.incoming_port
             ),
@@ -212,6 +220,8 @@ pub fn sync_worker_entry() {
             );
         } else if account.is_pop3() {
             sync_pop3_async(account, acct_idx, &base_dir, uid_offset, fetch_limit);
+        } else if account.is_exchange() {
+            sync_exchange_async(account, acct_idx, &base_dir, &target_folder, fetch_limit);
         }
     }
 
@@ -292,7 +302,10 @@ fn sync_imap_async(
         .store(SyncPhase::SyncingFolders as u32, Ordering::Release);
     set_worker_status(&alloc::format!("Syncing folders for {}...", account.email));
 
+    // Standard folders (Sent, Trash, ...) may have other names on this server.
+    let mut detected = account.clone();
     if let Ok(folders) = client.list_folders() {
+        detected.detect_special_folders(&folders);
         // Ensure libdb storage exists for this account.
         let _ = maildir::ensure_dirs(base_dir, &account.id);
 
@@ -310,6 +323,8 @@ fn sync_imap_async(
         return;
     }
 
+    let account = &detected;
+
     // ── Phase 3: Fetch Messages ──────────────────────────────────
     let folders_to_sync: Vec<&str> = match target_folder {
         Some(ref f) => alloc::vec![f.as_str()],
@@ -324,7 +339,7 @@ fn sync_imap_async(
             break;
         }
 
-        let folder_status = match client.select(folder_name) {
+        let folder_status = match client.select(&account.remote_folder(folder_name)) {
             Ok(s) => s,
             Err(e) => {
                 crate::applog::warn(
@@ -411,18 +426,26 @@ fn sync_imap_async(
             match client.fetch_headers(&uid_str) {
                 Ok(summaries) => {
                     for summary in summaries {
-                        // Fetch body and save to disk
-                        if let Ok(body_data) = client.fetch_body(uid) {
-                            let msg_path =
-                                maildir::message_path(base_dir, &account.id, folder_name, uid);
-                            maildir::save_message(&msg_path, &body_data);
-
-                            // Parse for preview
-                            let full = crate::mail::mime::parse_message(&body_data);
+                        // Fetch body and save to disk. In headers-only mode the
+                        // body stays on the server until the message is opened.
+                        let body = if account.headers_only {
+                            Some(Vec::new())
+                        } else {
+                            client.fetch_body(uid).ok()
+                        };
+                        if let Some(body_data) = body {
                             let mut s = summary;
-                            if s.preview.is_empty() && !full.text_body.is_empty() {
-                                let preview: String = full.text_body.chars().take(100).collect();
-                                s.preview = preview;
+                            if !account.headers_only {
+                                let msg_path =
+                                    maildir::message_path(base_dir, &account.id, folder_name, uid);
+                                maildir::save_message(&msg_path, &body_data);
+
+                                // Parse for preview
+                                let full = crate::mail::mime::parse_message(&body_data);
+                                if s.preview.is_empty() && !full.text_body.is_empty() {
+                                    let preview: String = full.text_body.chars().take(100).collect();
+                                    s.preview = preview;
+                                }
                             }
                             s.category = maildir::classify_message(&s, folder_name);
 
@@ -463,6 +486,234 @@ fn sync_imap_async(
     }
 
     client.logout();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Exchange (EWS / Graph) Async Sync
+// ═══════════════════════════════════════════════════════════════════════════
+
+fn sync_exchange_async(
+    account: &Account,
+    acct_idx: usize,
+    base_dir: &str,
+    target_folder: &Option<String>,
+    fetch_limit: u32,
+) {
+    use crate::mail::message::{FLAG_FLAGGED, FLAG_SEEN};
+    use crate::protocol::exchange;
+    use crate::storage::remote_map::MessageMap;
+
+    let ss = sync_state();
+
+    set_worker_status(&alloc::format!("Connecting to {}...", exchange::label(account)));
+    let mut backend = match exchange::connect(account) {
+        Ok(b) => b,
+        Err(e) => {
+            set_worker_error(&alloc::format!("{} sign-in failed: {}", exchange::label(account), e));
+            return;
+        }
+    };
+
+    // ── Folders ──────────────────────────────────────────────────
+    ss.phase
+        .store(SyncPhase::SyncingFolders as u32, Ordering::Release);
+    set_worker_status(&alloc::format!("Syncing folders for {}...", account.email));
+    let remote_folders = match backend.list_folders() {
+        Ok(f) => f,
+        Err(e) => {
+            set_worker_error(&alloc::format!(
+                "{} folder list failed: {}",
+                exchange::label(account),
+                e
+            ));
+            return;
+        }
+    };
+    crate::applog::info("", "Exchange login successful");
+    let _ = maildir::ensure_dirs(base_dir, &account.id);
+    exchange::store_folders(base_dir, &account.id, &remote_folders);
+
+    let ui_folders: Vec<ImapFolder> = remote_folders
+        .iter()
+        .map(|f| ImapFolder {
+            name: f.name.clone(),
+            delimiter: '/',
+            flags: Vec::new(),
+            has_children: f.has_children,
+            special_use: f.special,
+        })
+        .collect();
+    ss.acquire();
+    ss.folder_results.push(FolderSyncResult {
+        account_idx: acct_idx,
+        folders: ui_folders,
+    });
+    ss.release();
+    ss.folders_ready.store(true, Ordering::Release);
+
+    if ss.cancel_requested.load(Ordering::Relaxed) {
+        return;
+    }
+
+    // ── Messages ─────────────────────────────────────────────────
+    let folders_to_sync: Vec<String> = match target_folder {
+        Some(f) => alloc::vec![f.clone()],
+        None => alloc::vec![
+            String::from("INBOX"),
+            String::from("Sent"),
+            String::from("Drafts"),
+            String::from("Archive"),
+        ],
+    };
+
+    ss.phase
+        .store(SyncPhase::FetchingHeaders as u32, Ordering::Release);
+    let mut map = MessageMap::load(base_dir, &account.id);
+
+    for folder_name in &folders_to_sync {
+        if ss.cancel_requested.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some(folder) = remote_folders.iter().find(|f| &f.name == folder_name) else {
+            // e.g. no archive folder on this server
+            continue;
+        };
+
+        let idx_path = maildir::index_path(base_dir, &account.id, folder_name);
+        let mut existing = maildir::load_index(&idx_path);
+
+        // Look at the newest `existing + fetch_limit` entries so that raising the
+        // limit also reaches older messages.
+        let window = existing.len() as u32 + fetch_limit.max(1);
+        let (listing, total) = match backend.list_messages(&folder.id, window) {
+            Ok(r) => r,
+            Err(e) => {
+                crate::applog::warn(
+                    "",
+                    &alloc::format!("Folder {} could not be read: {}", folder_name, e),
+                );
+                continue;
+            }
+        };
+        let total_on_server = total.max(listing.len() as u32);
+
+        // Bring already known messages up to date: read/flagged state set in
+        // other clients and messages that were deleted or moved on the server.
+        // Removals are only safe when the listing covered the whole folder.
+        let complete = (listing.len() as u32) < window;
+        let mut changed = false;
+        let mut gone: Vec<u32> = Vec::new();
+        for m in existing.iter_mut() {
+            let Some(rid) = map.remote_id(m.uid).map(String::from) else { continue };
+            match listing.iter().find(|r| r.id == rid) {
+                Some(r) => {
+                    let mut flags = m.flags;
+                    flags = if r.seen { flags | FLAG_SEEN } else { flags & !FLAG_SEEN };
+                    flags = if r.flagged { flags | FLAG_FLAGGED } else { flags & !FLAG_FLAGGED };
+                    if flags != m.flags {
+                        m.flags = flags;
+                        changed = true;
+                    }
+                }
+                None if complete => gone.push(m.uid),
+                None => {}
+            }
+        }
+        if !gone.is_empty() {
+            for uid in &gone {
+                maildir::delete_message(&maildir::message_path(base_dir, &account.id, folder_name, *uid));
+                map.remove(*uid);
+            }
+            existing.retain(|m| !gone.contains(&m.uid));
+            changed = true;
+        }
+        if changed {
+            maildir::save_index(&idx_path, &existing);
+            map.save();
+            deliver_reload(&account.id, folder_name, total_on_server);
+        }
+
+        // Unknown messages, oldest first so that UIDs grow with the date.
+        let mut unknown: Vec<&crate::protocol::exchange::RemoteMsg> =
+            listing.iter().filter(|m| !map.contains_remote(&m.id)).collect();
+        if fetch_limit > 0 && unknown.len() > fetch_limit as usize {
+            unknown.truncate(fetch_limit as usize);
+        }
+        unknown.reverse();
+
+        if unknown.is_empty() {
+            deliver_message_batch(&account.id, folder_name, &mut Vec::new(), true, total_on_server);
+            continue;
+        }
+
+        let total = unknown.len();
+        set_worker_status(&alloc::format!("Fetching {} messages from {}...", total, folder_name));
+        ss.phase
+            .store(SyncPhase::FetchingBodies as u32, Ordering::Release);
+
+        let mut new_messages = existing.clone();
+        let mut batch = Vec::new();
+
+        for (i, remote) in unknown.iter().enumerate() {
+            if ss.cancel_requested.load(Ordering::Relaxed) {
+                break;
+            }
+            ss.acquire();
+            ss.progress_current = i as u32 + 1;
+            ss.progress_total = total as u32;
+            ss.release();
+
+            let data = match backend.fetch_mime(&remote.id) {
+                Ok(d) if !d.is_empty() => d,
+                Ok(_) => continue,
+                Err(e) => {
+                    crate::applog::warn("", &alloc::format!("Message could not be fetched: {}", e));
+                    continue;
+                }
+            };
+
+            let uid = map.insert(&remote.id);
+            let mut summary = crate::mail::mime::parse_headers_only(&data);
+            summary.uid = uid;
+            summary.size = data.len() as u64;
+            if remote.seen {
+                summary.flags |= FLAG_SEEN;
+            }
+            if remote.flagged {
+                summary.flags |= FLAG_FLAGGED;
+            }
+            if summary.preview.is_empty() {
+                let full = crate::mail::mime::parse_message(&data);
+                if !full.text_body.is_empty() {
+                    summary.preview = full.text_body.chars().take(100).collect();
+                }
+                if !full.attachments.is_empty() {
+                    summary.flags |= crate::mail::message::FLAG_HAS_ATTACHMENT;
+                }
+            }
+            summary.category = maildir::classify_message(&summary, folder_name);
+
+            let msg_path = maildir::message_path(base_dir, &account.id, folder_name, uid);
+            maildir::save_message(&msg_path, &data);
+            crate::app().address_book.learn_from_addresses(&summary.to);
+
+            batch.push(summary.clone());
+            new_messages.push(summary);
+
+            if batch.len() >= DELIVERY_BATCH {
+                deliver_message_batch(&account.id, folder_name, &mut batch, false, total_on_server);
+            }
+            // Persist the id table regularly so an aborted sync loses nothing.
+            if i % 20 == 19 {
+                map.save();
+            }
+        }
+
+        deliver_message_batch(&account.id, folder_name, &mut batch, true, total_on_server);
+        maildir::save_index(&idx_path, &new_messages);
+        map.save();
+    }
+    map.save();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -640,7 +891,24 @@ fn deliver_message_batch(
         account_id: String::from(account_id),
         folder_name: String::from(folder_name),
         messages: core::mem::take(batch),
+        reload: false,
         is_final,
+        total_on_server,
+    });
+    ss.release();
+    ss.messages_ready.store(true, Ordering::Release);
+}
+
+/// Ask the UI to reload a folder whose index was changed in place.
+fn deliver_reload(account_id: &str, folder_name: &str, total_on_server: u32) {
+    let ss = sync_state();
+    ss.acquire();
+    ss.message_batches.push(MessageBatch {
+        account_id: String::from(account_id),
+        folder_name: String::from(folder_name),
+        messages: Vec::new(),
+        reload: true,
+        is_final: true,
         total_on_server,
     });
     ss.release();

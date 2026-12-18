@@ -26,7 +26,12 @@ const EXPIRY_MARGIN_MS: u32 = 60_000;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Provider {
     Google,
+    /// Microsoft 365 / Outlook.com over IMAP + SMTP.
     Microsoft,
+    /// Microsoft 365 over the Graph REST API.
+    MicrosoftGraph,
+    /// Exchange Online over EWS.
+    MicrosoftEws,
 }
 
 impl Provider {
@@ -34,13 +39,22 @@ impl Provider {
         match self {
             Provider::Google => "google",
             Provider::Microsoft => "microsoft",
+            Provider::MicrosoftGraph => "microsoft-graph",
+            Provider::MicrosoftEws => "microsoft-ews",
         }
+    }
+
+    /// Any of the Microsoft identity platform variants.
+    fn is_microsoft(self) -> bool {
+        !matches!(self, Provider::Google)
     }
 
     pub(crate) fn from_id(id: &str) -> Option<Self> {
         match id {
             "google" => Some(Provider::Google),
             "microsoft" => Some(Provider::Microsoft),
+            "microsoft-graph" => Some(Provider::MicrosoftGraph),
+            "microsoft-ews" => Some(Provider::MicrosoftEws),
             _ => None,
         }
     }
@@ -48,16 +62,14 @@ impl Provider {
     fn auth_url(self) -> &'static str {
         match self {
             Provider::Google => "https://accounts.google.com/o/oauth2/v2/auth",
-            Provider::Microsoft => {
-                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
-            }
+            _ => "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         }
     }
 
     fn token_url(self) -> &'static str {
         match self {
             Provider::Google => "https://oauth2.googleapis.com/token",
-            Provider::Microsoft => "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            _ => "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         }
     }
 
@@ -68,6 +80,13 @@ impl Provider {
                 "https://outlook.office.com/IMAP.AccessAsUser.All \
                  https://outlook.office.com/SMTP.Send offline_access"
             }
+            Provider::MicrosoftGraph => {
+                "https://graph.microsoft.com/Mail.ReadWrite \
+                 https://graph.microsoft.com/Mail.Send offline_access"
+            }
+            Provider::MicrosoftEws => {
+                "https://outlook.office365.com/EWS.AccessAsUser.All offline_access"
+            }
         }
     }
 
@@ -75,7 +94,7 @@ impl Provider {
     fn redirect_host(self) -> &'static str {
         match self {
             Provider::Google => "127.0.0.1",
-            Provider::Microsoft => "localhost",
+            _ => "localhost",
         }
     }
 }
@@ -93,7 +112,7 @@ fn config(provider: Provider) -> ClientConfig {
     let text = String::from_utf8_lossy(&bytes);
     let (id_key, secret_key) = match provider {
         Provider::Google => ("google_client_id", "google_client_secret"),
-        Provider::Microsoft => ("microsoft_client_id", "microsoft_client_secret"),
+        _ => ("microsoft_client_id", "microsoft_client_secret"),
     };
     for line in text.lines() {
         let line = line.trim();
@@ -369,7 +388,7 @@ pub(crate) fn access_token(account: &Account) -> Result<String, String> {
     if !cfg.client_secret.is_empty() {
         body.push_str(&format!("&client_secret={}", percent_encode(&cfg.client_secret)));
     }
-    if provider == Provider::Microsoft {
+    if provider.is_microsoft() {
         body.push_str(&format!("&scope={}", percent_encode(provider.scope())));
     }
     let tokens = token_request(provider, &body)?;

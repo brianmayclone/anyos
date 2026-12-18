@@ -5,3 +5,4 @@ pub mod contacts;
 pub mod maildir;
 pub mod schema;
 pub mod local;
+pub mod remote_map;

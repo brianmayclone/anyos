@@ -18,6 +18,7 @@ use crate::mail::compose as mime_compose;
 use crate::mail::message::*;
 use crate::mail::rfc2822::{self, EmailAddress};
 use crate::protocol::smtp::SmtpClient;
+use crate::signatures::{Sig, SigSet};
 use crate::storage::account::Account;
 use crate::storage::maildir;
 use crate::ui::{self, format_bar, style};
@@ -36,6 +37,11 @@ fn t(s: &str) -> &str {
 /// Mutable state shared by the window's callbacks.
 struct State {
     account_idx: usize,
+    /// Sender shown in the From header (account address or an alias).
+    from_name: String,
+    from_email: String,
+    /// Entries of the From list: (account index, name, address).
+    from_entries: Vec<(usize, String, String)>,
     attachments: Vec<Attachment>,
     in_reply_to: String,
     references: String,
@@ -45,7 +51,8 @@ struct State {
     dirty: bool,
     /// Window is closing after a successful send; skip the draft save.
     done: bool,
-    sig_enabled: bool,
+    /// Selected signature: 0 = none, n = n-th signature of the account.
+    sig_choice: usize,
 }
 
 /// Widgets of one compose window (all handles are `Copy`).
@@ -59,6 +66,7 @@ struct Ui {
     editor: anyui::RichTextEditor,
     from_list: anyui::DropDown,
     priority: anyui::DropDown,
+    sig_list: anyui::DropDown,
     receipt: anyui::Checkbox,
     plain_only: anyui::Checkbox,
     attach_list: anyui::ListBox,
@@ -110,14 +118,41 @@ fn label_of(account: &Account) -> String {
     }
 }
 
-/// Apply the account's signature (or none) to the editor.
-fn apply_signature(ui: &Ui, account: &Account, enabled: bool) {
-    if enabled && !account.signature.trim().is_empty() {
-        ui.editor
-            .set_signature(&account.signature, is_html_text(&account.signature));
-    } else {
-        ui.editor.set_signature("", false);
+/// Apply signature number `choice` (0 = none) of the account to the editor.
+fn apply_signature(ui: &Ui, account: &Account, choice: usize) {
+    let set = SigSet::parse(&account.signature, t("Signature"));
+    match choice.checked_sub(1).and_then(|i| set.items.get(i)) {
+        Some(sig) if !SigSet::is_blank(&sig.body) => {
+            ui.editor.set_signature(&sig.body, is_html_text(&sig.body));
+        }
+        _ => ui.editor.set_signature("", false),
     }
+}
+
+/// Refill the signature dropdown for `account` and select `choice`.
+fn refresh_signature_list(ui: &Ui, account: &Account, choice: usize) {
+    let set = SigSet::parse(&account.signature, t("Signature"));
+    ui.sig_list.set_items(&set.dropdown_items(t("(none)")));
+    ui.sig_list.set_selected_index(choice.min(set.items.len()) as u32);
+}
+
+/// The signature manager saved: refresh the dropdown and the message text.
+fn after_signatures_changed(ui: &Ui, state: &Shared, enable: bool) {
+    let idx = state.borrow().account_idx;
+    let a = app();
+    let Some(acc) = a.config.accounts.get(idx) else { return };
+    let set = SigSet::parse(&acc.signature, t("Signature"));
+    let mut choice = state.borrow().sig_choice;
+    if choice > set.items.len() || (enable && choice == 0) {
+        choice = set.default_choice().max(if enable { 1 } else { 0 }).min(set.items.len());
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.sig_choice = choice;
+        st.dirty = true;
+    }
+    refresh_signature_list(ui, acc, choice);
+    apply_signature(ui, acc, choice);
 }
 
 fn refresh_attachments(ui: &Ui, st: &State) {
@@ -198,7 +233,14 @@ fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
     let st = state.borrow();
     let a = app();
     let account = a.config.accounts.get(st.account_idx)?.clone();
-    let from = EmailAddress::with_name(&account.display_name, &account.email);
+    let from = EmailAddress::with_name(&st.from_name, &st.from_email);
+    let reply_to: Vec<EmailAddress> = account
+        .reply_to
+        .split(|c| c == ',' || c == ';')
+        .map(|x| x.trim())
+        .filter(|x| x.contains('@'))
+        .map(EmailAddress::new)
+        .collect();
     let to = address_list(&ui.to);
     let cc = address_list(&ui.cc);
     let bcc = address_list(&ui.bcc);
@@ -220,10 +262,36 @@ fn build(ui: &Ui, state: &Shared, for_draft: bool) -> Option<Built> {
         2 => 5,
         _ => 3,
     };
+    // Images pasted/inserted into the text travel as related parts.
+    let inline: Vec<Attachment> = if html.is_empty() {
+        Vec::new()
+    } else {
+        ui.editor
+            .images()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (cid, mime, data))| {
+                let ext = match mime.as_str() {
+                    "image/png" => "png",
+                    "image/gif" => "gif",
+                    _ => "jpg",
+                };
+                Attachment {
+                    filename: format!("image{}.{}", i + 1, ext),
+                    content_type: mime,
+                    size: data.len() as u64,
+                    data,
+                    content_id: cid,
+                }
+            })
+            .collect()
+    };
     let extra = mime_compose::Extras {
         bcc: if for_draft { &bcc } else { &[] },
+        reply_to: &reply_to,
         priority,
         return_receipt: ui.receipt.get_state() != 0,
+        inline: &inline,
     };
     let data = mime_compose::build_message_ex(
         &from,
@@ -285,6 +353,7 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
     let mut drafts = maildir::load_index(&idx_path);
     let uid = match old_uid {
         Some(u) => u,
+        None if account.is_exchange() => crate::protocol::exchange::alloc_local_uid(&base, &account.id),
         None => drafts.iter().map(|m| m.uid).max().unwrap_or(0) + 1,
     };
 
@@ -315,6 +384,8 @@ fn save_draft(ui: &Ui, state: &Shared, silent: bool) {
     if !silent {
         if account.is_imap() {
             let _ = crate::remote_imap_append(&account, "Drafts", &built.data);
+        } else if account.is_exchange() {
+            let _ = crate::protocol::exchange::save_draft(&account, &built.data);
         }
         set_status(t("Draft saved"));
     }
@@ -390,7 +461,11 @@ fn send(ui: &Ui, state: &Shared) {
         None => return,
     };
 
-    set_status(&format!("Sending via {}:{}...", account.smtp_host, account.smtp_port));
+    if account.is_exchange() {
+        set_status(&format!("Sending via {}...", crate::protocol::exchange::label(&account)));
+    } else {
+        set_status(&format!("Sending via {}:{}...", account.smtp_host, account.smtp_port));
+    }
     let recipients: Vec<&str> = built
         .to
         .iter()
@@ -398,19 +473,42 @@ fn send(ui: &Ui, state: &Shared) {
         .chain(bcc.iter())
         .map(|a| a.address.as_str())
         .collect();
-    if !deliver(&account, &recipients, &built.data) {
+    if account.is_exchange() {
+        // The server derives the recipients from the headers, so Bcc has to be
+        // part of the submitted message (the local Sent copy stays without it).
+        let mut wire: Vec<u8> = Vec::new();
+        if !bcc.is_empty() {
+            let list: Vec<&str> = bcc.iter().map(|a| a.address.as_str()).collect();
+            wire.extend_from_slice(format!("Bcc: {}\r\n", list.join(", ")).as_bytes());
+        }
+        wire.extend_from_slice(&built.data);
+        if let Err(e) = crate::protocol::exchange::send(&account, &wire) {
+            applog::error(&account.email, &format!("Send failed: {}", e));
+            set_status(&format!("{}: {}", t("Send failed"), e));
+            warn(&format!("{}: {}", t("Send failed"), e));
+            return;
+        }
+    } else if !deliver(&account, &recipients, &built.data) {
         return;
     }
     applog::info(
         &account.email,
-        &format!("Message sent to {} recipient(s) via {}", recipients.len(), account.smtp_host),
+        &format!(
+            "Message sent to {} recipient(s) via {}",
+            recipients.len(),
+            if account.is_exchange() { crate::protocol::exchange::label(&account) } else { account.smtp_host.as_str() }
+        ),
     );
 
     // Copy to the Sent folder.
     let base = a.base_dir.clone();
     let sent_idx_path = maildir::index_path(&base, &account.id, "Sent");
     let mut sent_msgs = maildir::load_index(&sent_idx_path);
-    let next_uid = sent_msgs.iter().map(|m| m.uid).max().unwrap_or(0) + 1;
+    let next_uid = if account.is_exchange() {
+        crate::protocol::exchange::alloc_local_uid(&base, &account.id)
+    } else {
+        sent_msgs.iter().map(|m| m.uid).max().unwrap_or(0) + 1
+    };
     let mut summary = MessageSummary::new();
     summary.uid = next_uid;
     summary.from = built.from.clone();
@@ -484,9 +582,17 @@ fn deliver(account: &Account, recipients: &[&str], message: &[u8]) -> bool {
     true
 }
 
-// ── Signature editor ─────────────────────────────────────────────────
+// ── Signature manager ────────────────────────────────────────────────
 
-/// Dialog to edit the signature of `account_idx`; calls `on_saved` after saving.
+struct Work {
+    set: SigSet,
+    sel: usize,
+    /// Suppresses list callbacks while the dialog updates the list itself.
+    busy: bool,
+}
+
+/// Dialog to manage the signatures of `account_idx` (create, rename, edit,
+/// delete, choose the default); calls `on_saved` after saving.
 fn signature_dialog(owner: &anyui::Window, account_idx: usize, on_saved: impl FnMut() + 'static) {
     let a = app();
     let account = match a.config.accounts.get(account_idx) {
@@ -495,64 +601,247 @@ fn signature_dialog(owner: &anyui::Window, account_idx: usize, on_saved: impl Fn
     };
     let colors = tc();
     let win = anyui::Window::new(
-        &format!("{}: {}", t("Signature"), account.email),
+        &format!("{}: {}", t("Signatures"), account.email),
         -1,
         -1,
-        760,
-        420,
+        860,
+        540,
     );
     win.set_color(colors.window_bg);
     win.set_modal(owner);
+
+    let mut set = SigSet::parse(&account.signature, t("Signature"));
+    if set.items.is_empty() {
+        set.items.push(Sig {
+            name: String::from(t("Signature")),
+            body: String::new(),
+        });
+        set.default = Some(0);
+    }
+    let work = Rc::new(RefCell::new(Work { set, sel: 0, busy: false }));
 
     let editor = anyui::RichTextEditor::new();
     editor.set_color(colors.editor_bg);
     editor.set_text_color(colors.text);
     editor.set_dock(anyui::DOCK_FILL);
-    if is_html_text(&account.signature) {
-        editor.set_html(&account.signature);
-    } else {
-        editor.set_plain_text(&account.signature);
-    }
 
     let win_for_link = win.clone();
-    let bar = format_bar::build(editor, 760, t, move || {
-        format_bar::link_dialog(&win_for_link, editor, t);
-    });
+    let win_for_find = win.clone();
+    let bar = format_bar::build(
+        editor,
+        860,
+        t,
+        move || format_bar::link_dialog(&win_for_link, editor, t),
+        move || {
+            let _ = &win_for_find;
+            format_bar::find_dialog(editor, t)
+        },
+    );
     win.add(&bar.view);
 
     let footer = anyui::View::new();
     footer.set_dock(anyui::DOCK_BOTTOM);
-    footer.set_size(760, 48);
+    footer.set_size(860, 48);
     footer.set_color(colors.toolbar_bg);
     win.add(&footer);
-    let cancel = style::Pill::new(&footer, 560, 8, 90, 32, t("Cancel"), style::Kind::Secondary);
-    let save = style::Pill::new(&footer, 660, 8, 90, 32, t("Save"), style::Kind::Primary);
+    let cancel = style::Pill::new(&footer, 660, 8, 90, 32, t("Cancel"), style::Kind::Secondary);
+    let save = style::Pill::new(&footer, 760, 8, 90, 32, t("Save"), style::Kind::Primary);
     let hint = anyui::Label::new(t("Added below the message after a \"-- \" line."));
     hint.set_position(14, 14);
-    hint.set_size(520, 20);
+    hint.set_size(620, 20);
     hint.set_text_color(colors.text_secondary);
     footer.add(&hint);
+
+    // Left: list of signatures.
+    let side = anyui::View::new();
+    side.set_dock(anyui::DOCK_LEFT);
+    side.set_size(210, 100);
+    side.set_color(colors.card_bg);
+    win.add(&side);
+    let list = anyui::ListBox::new("");
+    list.set_position(8, 8);
+    list.set_size(194, 330);
+    side.add(&list);
+    let btn_new = style::Pill::new(&side, 8, 346, 94, 30, t("New"), style::Kind::Secondary);
+    let btn_del = style::Pill::new(&side, 108, 346, 94, 30, t("Delete"), style::Kind::Secondary);
+
+    // Name row.
+    let row = anyui::View::new();
+    row.set_dock(anyui::DOCK_TOP);
+    row.set_size(650, 40);
+    row.set_color(colors.window_bg);
+    win.add(&row);
+    let name_label = anyui::Label::new(&format!("{}:", t("Name")));
+    name_label.set_position(12, 10);
+    name_label.set_size(56, 20);
+    name_label.set_text_color(colors.text_secondary);
+    row.add(&name_label);
+    let name_field = anyui::TextField::new();
+    name_field.set_position(70, 7);
+    name_field.set_size(300, 26);
+    row.add(&name_field);
+    let default_cb = anyui::Checkbox::new(t("Use for new messages"));
+    default_cb.set_position(386, 10);
+    default_cb.set_size(240, 20);
+    row.add(&default_cb);
     win.add(&editor);
+
+    // Write the edited fields back into the selected signature.
+    let commit = move |w: &mut Work| {
+        let sel = w.sel;
+        let make_default = default_cb.get_state() != 0;
+        if let Some(it) = w.set.items.get_mut(sel) {
+            let mut buf = [0u8; 512];
+            let n = name_field.get_text(&mut buf) as usize;
+            it.name = String::from(core::str::from_utf8(&buf[..n.min(buf.len())]).unwrap_or("").trim());
+            it.body = if editor.char_count() == 0 { String::new() } else { editor.html_embedded() };
+        }
+        if make_default {
+            w.set.default = Some(sel);
+        } else if w.set.default == Some(sel) {
+            w.set.default = None;
+        }
+    };
+    let refill = move |w: &mut Work| {
+        w.busy = true;
+        let names: Vec<String> = w
+            .set
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let n = if s.name.trim().is_empty() { "-" } else { s.name.as_str() };
+                let mark = if w.set.default == Some(i) { " *" } else { "" };
+                format!("{}{}", n.replace('|', "/"), mark)
+            })
+            .collect();
+        list.set_items(&names.join("|"));
+        list.set_selected_index(w.sel as u32);
+        w.busy = false;
+    };
+    let load = move |w: &mut Work| {
+        w.busy = true;
+        let sel = w.sel;
+        let is_default = w.set.default == Some(sel);
+        if let Some(it) = w.set.items.get(sel) {
+            name_field.set_text(&it.name);
+            if is_html_text(&it.body) {
+                editor.set_html(&it.body);
+            } else {
+                editor.set_plain_text(&it.body);
+            }
+        }
+        default_cb.set_state(is_default as u32);
+        w.busy = false;
+    };
+    {
+        let mut w = work.borrow_mut();
+        refill(&mut w);
+        load(&mut w);
+    }
+
+    {
+        let work = work.clone();
+        list.on_selection_changed(move |e| {
+            let mut w = work.borrow_mut();
+            if w.busy || e.index as usize >= w.set.items.len() || e.index as usize == w.sel {
+                return;
+            }
+            commit(&mut w);
+            w.sel = e.index as usize;
+            refill(&mut w);
+            load(&mut w);
+        });
+    }
+    {
+        let work = work.clone();
+        btn_new.on_click(move |_| {
+            let mut w = work.borrow_mut();
+            commit(&mut w);
+            let name = format!("{} {}", t("Signature"), w.set.items.len() + 1);
+            w.set.items.push(Sig {
+                name,
+                body: String::new(),
+            });
+            w.sel = w.set.items.len() - 1;
+            refill(&mut w);
+            load(&mut w);
+            name_field.focus();
+        });
+    }
+    {
+        let work = work.clone();
+        btn_del.on_click(move |_| {
+            let mut w = work.borrow_mut();
+            if w.set.items.is_empty() {
+                return;
+            }
+            let sel = w.sel;
+            w.set.items.remove(sel);
+            w.set.default = match w.set.default {
+                Some(d) if d == sel => None,
+                Some(d) if d > sel => Some(d - 1),
+                other => other,
+            };
+            if w.set.items.is_empty() {
+                w.set.items.push(Sig {
+                    name: String::from(t("Signature")),
+                    body: String::new(),
+                });
+            }
+            w.sel = sel.min(w.set.items.len() - 1);
+            refill(&mut w);
+            load(&mut w);
+        });
+    }
 
     let timer = {
         let bar = bar.clone();
         anyui::set_timer(250, move || bar.refresh())
     };
-    let w = win.clone();
-    cancel.on_click(move |_| w.destroy());
-    let w = win.clone();
+    let w_cancel = win.clone();
+    cancel.on_click(move |_| w_cancel.destroy());
+    let w_save = win.clone();
     let mut on_saved = on_saved;
-    save.on_click(move |_| {
-        let a = app();
-        if let Some(acc) = a.config.accounts.get_mut(account_idx) {
-            acc.signature = if editor.char_count() == 0 { String::new() } else { editor.html() };
-            a.config.save();
-        }
-        on_saved();
-        w.destroy();
-    });
+    {
+        let work = work.clone();
+        save.on_click(move |_| {
+            let mut w = work.borrow_mut();
+            commit(&mut w);
+            // Drop untouched blank signatures (keep named ones).
+            let mut set = w.set.clone();
+            let keep: Vec<bool> = set
+                .items
+                .iter()
+                .map(|s| !(SigSet::is_blank(&s.body) && s.name.trim().is_empty()))
+                .collect();
+            let mut idx = 0usize;
+            let old_default = set.default;
+            let mut new_default = None;
+            let mut items = Vec::new();
+            for (i, it) in set.items.drain(..).enumerate() {
+                if keep[i] {
+                    if old_default == Some(i) {
+                        new_default = Some(idx);
+                    }
+                    items.push(it);
+                    idx += 1;
+                }
+            }
+            set.items = items;
+            set.default = new_default;
+            let a = app();
+            if let Some(acc) = a.config.accounts.get_mut(account_idx) {
+                acc.signature = set.serialize();
+                a.config.save();
+            }
+            drop(w);
+            on_saved();
+            w_save.destroy();
+        });
+    }
     win.on_close(move |_| anyui::kill_timer(timer));
-    editor.focus();
+    name_field.focus();
 }
 
 // ── Window ───────────────────────────────────────────────────────────
@@ -569,6 +858,17 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     }
     let account_idx = a.current_account.min(a.config.accounts.len() - 1);
     let account = a.config.accounts[account_idx].clone();
+    // Every account with its aliases is a possible sender.
+    let mut from_entries: Vec<(usize, String, String)> = Vec::new();
+    for (i, acc) in a.config.accounts.iter().enumerate() {
+        for (name, addr) in acc.sender_identities() {
+            from_entries.push((i, name, addr));
+        }
+    }
+    let mut from_sel = from_entries
+        .iter()
+        .position(|e| e.0 == account_idx)
+        .unwrap_or(0);
 
     // Initial content depending on the mode.
     let mut to_str = String::new();
@@ -581,6 +881,9 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     let mut references = String::new();
     let mut attachments: Vec<Attachment> = Vec::new();
     let mut draft_uid: Option<u32> = None;
+    // Inline images of a draft: (content id, file bytes).
+    let mut inline_res: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut reply_below = false;
 
     match mode {
         ComposeMode::New => {
@@ -606,15 +909,35 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             };
             let (to, cc, subj, body, irt, refs) =
                 mime_compose::prepare_reply(&source, mode == ComposeMode::ReplyAll);
+            // Answer from the alias the mail was sent to, if there is one.
+            for rcpt in full.summary.to.iter().chain(full.cc.iter()) {
+                let r = rcpt.address.to_ascii_lowercase();
+                if let Some(p) = from_entries
+                    .iter()
+                    .position(|e| e.0 == account_idx && e.2.to_ascii_lowercase() == r)
+                {
+                    from_sel = p;
+                    break;
+                }
+            }
             // Do not reply to ourselves.
-            let own = account.email.to_ascii_lowercase();
+            let own: Vec<String> = account
+                .sender_identities()
+                .into_iter()
+                .map(|(_, e)| e.to_ascii_lowercase())
+                .collect();
             let others = |l: Vec<EmailAddress>| -> Vec<EmailAddress> {
-                l.into_iter().filter(|x| x.address.to_ascii_lowercase() != own).collect()
+                l.into_iter().filter(|x| !own.contains(&x.address.to_ascii_lowercase())).collect()
             };
             to_str = join_addresses(&to);
             cc_str = join_addresses(&others(cc));
             subject = subj;
             body_plain = body;
+            if account.reply_below {
+                // Start below the quote: quote first, then room to write.
+                body_plain = format!("{}\r\n\r\n", body_plain.trim_start());
+                reply_below = true;
+            }
             in_reply_to = irt;
             references = refs;
         }
@@ -660,11 +983,26 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 .filter(|x| x.content_id.is_empty() && !x.data.is_empty())
                 .cloned()
                 .collect();
+            inline_res = full
+                .attachments
+                .iter()
+                .filter(|x| !x.content_id.is_empty() && !x.data.is_empty())
+                .map(|x| {
+                    (
+                        String::from(x.content_id.trim_matches(|c| c == '<' || c == '>')),
+                        x.data.clone(),
+                    )
+                })
+                .collect();
             // Re-saving replaces this draft instead of adding a copy.
             if a.current_folder == "Drafts" {
                 draft_uid = Some(full.summary.uid);
             }
         }
+    }
+
+    if mode != ComposeMode::Draft && bcc_str.is_empty() {
+        bcc_str = account.auto_bcc.clone();
     }
 
     let colors = tc();
@@ -690,9 +1028,13 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     editor.set_text_color(colors.text);
 
     let win_for_link = win.clone();
-    let bar = format_bar::build(editor, WIN_W, t, move || {
-        format_bar::link_dialog(&win_for_link, editor, t);
-    });
+    let bar = format_bar::build(
+        editor,
+        WIN_W,
+        t,
+        move || format_bar::link_dialog(&win_for_link, editor, t),
+        move || format_bar::find_dialog(editor, t),
+    );
     win.add(&bar.view);
 
     // Header fields.
@@ -710,11 +1052,17 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     };
 
     mk_label(t("From"), 6);
-    let accounts: Vec<String> = a.config.accounts.iter().map(|x| label_of(x).replace('|', " ")).collect();
-    let from_list = anyui::DropDown::new(&accounts.join("|"));
+    let labels: Vec<String> = from_entries
+        .iter()
+        .map(|(_, n, e)| {
+            let l = if n.is_empty() { e.clone() } else { format!("{} <{}>", n, e) };
+            l.replace('|', " ")
+        })
+        .collect();
+    let from_list = anyui::DropDown::new(&labels.join("|"));
     from_list.set_position(76, 4);
     from_list.set_size(field_w, 26);
-    from_list.set_selected_index(account_idx as u32);
+    from_list.set_selected_index(from_sel as u32);
     header.add(&from_list);
 
     let suggestions = crate::build_contact_suggestions(&a.address_book);
@@ -756,6 +1104,15 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     plain_only.set_position(364, 148);
     plain_only.set_size(170, 20);
     header.add(&plain_only);
+    let sig_label = anyui::Label::new(&format!("{}:", t("Signature")));
+    sig_label.set_position(546, 150);
+    sig_label.set_size(70, 20);
+    sig_label.set_text_color(colors.text_secondary);
+    header.add(&sig_label);
+    let sig_list = anyui::DropDown::new(&SigSet::parse(&account.signature, t("Signature")).dropdown_items(t("(none)")));
+    sig_list.set_position(618, 146);
+    sig_list.set_size(WIN_W - 618 - 16, 24);
+    header.add(&sig_list);
     win.add(&header);
 
     // Attachment panel (bottom, shown only with attachments).
@@ -778,16 +1135,22 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     win.add(&editor);
 
     // Content.
+    for (cid, data) in &inline_res {
+        editor.add_resource(cid, data);
+    }
     if !body_html.is_empty() {
         editor.set_html(&body_html);
     } else {
         editor.set_plain_text(&body_plain);
     }
-    let sig_enabled = if mode == ComposeMode::Draft {
-        editor.has_signature()
+    let sig_set = SigSet::parse(&account.signature, t("Signature"));
+    let sig_choice = if mode == ComposeMode::Draft {
+        // A draft keeps the signature text it was saved with.
+        if editor.has_signature() { sig_set.default_choice().max(1).min(sig_set.items.len()) } else { 0 }
     } else {
-        !account.signature.trim().is_empty()
+        sig_set.default_choice()
     };
+    sig_list.set_selected_index(sig_choice as u32);
 
     let ui = Ui {
         win,
@@ -798,6 +1161,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         editor,
         from_list,
         priority,
+        sig_list,
         receipt,
         plain_only,
         attach_list,
@@ -805,19 +1169,30 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         attach_title,
     };
     if mode != ComposeMode::Draft {
-        apply_signature(&ui, &account, sig_enabled);
+        apply_signature(&ui, &account, sig_choice);
     }
-    editor.caret_to_start();
+    if reply_below {
+        editor.caret_to_end();
+    } else {
+        editor.caret_to_start();
+    }
 
+    let (from_name, from_email) = from_entries
+        .get(from_sel)
+        .map(|e| (e.1.clone(), e.2.clone()))
+        .unwrap_or_else(|| (account.display_name.clone(), account.email.clone()));
     let state: Shared = Rc::new(RefCell::new(State {
         account_idx,
+        from_name,
+        from_email,
+        from_entries,
         attachments,
         in_reply_to,
         references,
         draft_uid,
         dirty: false,
         done: false,
-        sig_enabled,
+        sig_choice,
     }));
     refresh_attachments(&ui, &state.borrow());
 
@@ -835,23 +1210,35 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         tb.save_draft.on_click(move |_| save_draft(&ui, &state, false));
     }
     {
+        // Toolbar button: switch the signature off, or on again (default one).
         let state = state.clone();
         btn_sig.on_click(move |_| {
-            let (idx, enabled) = {
-                let mut st = state.borrow_mut();
-                st.sig_enabled = !st.sig_enabled;
-                st.dirty = true;
-                (st.account_idx, st.sig_enabled)
+            let (idx, choice) = {
+                let st = state.borrow();
+                (st.account_idx, st.sig_choice)
             };
             let a = app();
-            if let Some(acc) = a.config.accounts.get(idx) {
-                if enabled && acc.signature.trim().is_empty() {
-                    // Nothing to insert yet: open the editor.
-                    signature_dialog(&ui.win, idx, move || {});
-                } else {
-                    apply_signature(&ui, acc, enabled);
-                }
+            let Some(acc) = a.config.accounts.get(idx) else { return };
+            let set = SigSet::parse(&acc.signature, t("Signature"));
+            let new_choice = if choice != 0 {
+                0
+            } else if set.items.is_empty() {
+                // Nothing to insert yet: open the manager.
+                let state2 = state.clone();
+                signature_dialog(&ui.win, idx, move || {
+                    after_signatures_changed(&ui, &state2, true);
+                });
+                return;
+            } else {
+                set.default_choice().max(1)
+            };
+            {
+                let mut st = state.borrow_mut();
+                st.sig_choice = new_choice;
+                st.dirty = true;
             }
+            ui.sig_list.set_selected_index(new_choice as u32);
+            apply_signature(&ui, acc, new_choice);
         });
     }
     {
@@ -859,17 +1246,26 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         btn_sig_edit.on_click(move |_| {
             let idx = state.borrow().account_idx;
             let state = state.clone();
-            signature_dialog(&ui.win, idx, move || {
-                let (idx, enabled) = {
-                    let mut st = state.borrow_mut();
-                    st.sig_enabled = true;
+            signature_dialog(&ui.win, idx, move || after_signatures_changed(&ui, &state, false));
+        });
+    }
+    {
+        let state = state.clone();
+        sig_list.on_selection_changed(move |e| {
+            let (idx, changed) = {
+                let mut st = state.borrow_mut();
+                let changed = st.sig_choice != e.index as usize;
+                st.sig_choice = e.index as usize;
+                if changed {
                     st.dirty = true;
-                    (st.account_idx, true)
-                };
-                if let Some(acc) = app().config.accounts.get(idx) {
-                    apply_signature(&ui, acc, enabled);
                 }
-            });
+                (st.account_idx, changed)
+            };
+            if changed {
+                if let Some(acc) = app().config.accounts.get(idx) {
+                    apply_signature(&ui, acc, e.index as usize);
+                }
+            }
         });
     }
     {
@@ -889,17 +1285,30 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         let state = state.clone();
         from_list.on_selection_changed(move |e| {
             let a = app();
-            let new_idx = e.index as usize;
+            let (new_idx, same_account, had_sig) = {
+                let mut st = state.borrow_mut();
+                let Some((acct, name, email)) = st.from_entries.get(e.index as usize).cloned() else {
+                    return;
+                };
+                let same = st.account_idx == acct;
+                st.account_idx = acct;
+                st.from_name = name;
+                st.from_email = email;
+                st.dirty = true;
+                (acct, same, st.sig_choice != 0)
+            };
             if new_idx >= a.config.accounts.len() {
                 return;
             }
-            let enabled = {
-                let mut st = state.borrow_mut();
-                st.account_idx = new_idx;
-                st.dirty = true;
-                st.sig_enabled
-            };
-            apply_signature(&ui, &a.config.accounts[new_idx], enabled);
+            // Another alias of the same account keeps the signature as is.
+            if !same_account {
+                let acc = &a.config.accounts[new_idx];
+                let set = SigSet::parse(&acc.signature, t("Signature"));
+                let choice = if had_sig { set.default_choice().max(1).min(set.items.len()) } else { 0 };
+                state.borrow_mut().sig_choice = choice;
+                refresh_signature_list(&ui, acc, choice);
+                apply_signature(&ui, acc, choice);
+            }
         });
     }
     {
@@ -916,6 +1325,8 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
                 send(&ui, &state);
             } else if e.ctrl() && (c == b'k' as u32 || c == b'K' as u32) {
                 format_bar::link_dialog(&ui.win, ui.editor, t);
+            } else if e.ctrl() && (c == b'f' as u32 || c == b'F' as u32 || c == b'h' as u32 || c == b'H' as u32) {
+                format_bar::find_dialog(ui.editor, t);
             }
         });
     }
@@ -945,6 +1356,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
             ui.bcc.set_size(fw, 26);
             ui.subject.set_size(fw, 26);
             ui.attach_list.set_size(w.saturating_sub(150).max(100), 64);
+            ui.sig_list.set_size(w.saturating_sub(618 + 16).max(100), 24);
             let _ = &state;
         });
     }
