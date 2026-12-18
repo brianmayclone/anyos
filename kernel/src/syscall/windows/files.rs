@@ -40,7 +40,7 @@ pub(super) fn crt_descriptor(op: u32, arg: u64, out: u64) -> Option<u64> {
     let id = regular_file(fd)?;
     match op {
         CRT_OPEN_HANDLE => Some(fd as u64),
-        CRT_CLOSE => Some(handlers::sys_close(fd) as u64),
+        CRT_CLOSE => Some(sharing::close(fd) as u64),
         CRT_FSTAT64 => {
             let (kind, size, _, modified) = crate::fs::vfs::fstat(id).ok()?;
             if kind != crate::fs::file::FileType::Regular {
@@ -537,8 +537,8 @@ pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<
         // and close a new file without truncating an existing entry.
         if unique == 0 {
             edit_path(&path, true)?;
-            match open_wxe_file_handle(&path, GENERIC_WRITE, CREATE_NEW) {
-                Ok(fd) => { handlers::sys_close(fd as u32); }
+            match open_wxe_file_handle(&path, GENERIC_WRITE, CREATE_NEW, 0) {
+                Ok(fd) => { sharing::close(fd as u32); }
                 Err(STATUS_OBJECT_NAME_COLLISION) => continue,
                 Err(STATUS_OBJECT_NAME_NOT_FOUND) => return Err(3),
                 Err(_) => return Err(5),
@@ -605,6 +605,7 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
 
 pub(super) fn delete_file(ptr: u64) -> Result<u64, u32> {
     let path = existing_file(ptr)?;
+    let _delete = sharing::Reservation::deletion(&path)?;
     crate::fs::vfs::delete(&path).map_err(file_error)?;
     Ok(1)
 }
@@ -627,6 +628,8 @@ pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
         Err(FsError::NotFound) => {}
         Err(e) => return Err(file_error(e)),
     }
+    let _source = sharing::Reservation::deletion(&old)?;
+    let _target = sharing::Reservation::deletion(&new)?;
     if flags & 8 != 0 {
         sync_path(&old)?;
     }
@@ -654,6 +657,8 @@ pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Resul
     if old.eq_ignore_ascii_case(&new) {
         return Err(87);
     }
+    let _target = sharing::Reservation::deletion(&old)?;
+    let _source = sharing::Reservation::deletion(&new)?;
     // REPLACEFILE_WRITE_THROUGH requests durable replacement data.
     if flags & 1 != 0 {
         sync_path(&new)?;

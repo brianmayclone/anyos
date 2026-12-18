@@ -23,6 +23,7 @@ mod threads;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, ThreadModule, NORMAL_PRIORITY};
 mod resources;
+mod sharing;
 mod ui;
 
 const STATUS_SUCCESS: u32 = 0x0000_0000;
@@ -187,6 +188,7 @@ struct WxeProcessState {
     app_dir: String,
     modules: Vec<WxeProcessModule>,
     ui: ui::Desktop,
+    open_files: Vec<Option<sharing::Open>>,
     classes: Vec<ui::Class>,
     helper_windows: Vec<Option<ui::HelperWindow>>,
     handles: handles::Handles,
@@ -226,6 +228,7 @@ pub fn register_process(init: WxeProcessInit) {
         image_path: init.image_path,
         app_dir: init.app_dir,
         ui: ui::Desktop::default(),
+        open_files: Vec::new(),
         classes: Vec::new(),
         helper_windows: Vec::new(),
         handles: handles::Handles::default(),
@@ -457,7 +460,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_MESSAGE_BOX_A | WXE_PRIV_MESSAGE_BOX_W => {
             return message_box(a1, a2, a3, a4 as u32, nr == WXE_PRIV_MESSAGE_BOX_W);
         }
-        WXE_PRIV_SET_FILE_POINTER => return files::seek(a1, a2, a3, a4, false).unwrap_or(u32::MAX as u64),
+        WXE_PRIV_SET_FILE_POINTER => {
+            return files::seek(a1, a2, a3, a4, false).unwrap_or_else(|| {
+                write_user_u32(last_error_address(), 87);
+                u32::MAX as u64
+            });
+        }
         WXE_PRIV_SET_FILE_POINTER_EX => return files::seek(a1, a2, a3, a4, true).unwrap_or(0),
         WXE_PRIV_HEAP_ALLOC => return crt::wxe_heap_alloc(a1),
         WXE_PRIV_HEAP_FREE => return crt::wxe_heap_free(a1),
@@ -602,7 +610,7 @@ fn nt_close(handle: u64) -> u32 {
     match map_fd_handle(handle) {
         Some(fd) if fd <= 2 => STATUS_SUCCESS,
         Some(fd) => {
-            if crate::syscall::handlers::sys_close(fd) == 0 {
+            if sharing::close(fd) == 0 {
                 STATUS_SUCCESS
             } else {
                 STATUS_INVALID_HANDLE
@@ -1051,12 +1059,14 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     if !(CREATE_NEW..=TRUNCATE_EXISTING).contains(&creation) {
         return INVALID_HANDLE_VALUE;
     }
-    match open_wxe_file_handle(&name, desired_access, creation) {
+    match open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32) {
         Ok(handle) => handle,
         Err(status) => {
             let error = match status {
                 STATUS_OBJECT_NAME_NOT_FOUND => 2,
                 STATUS_OBJECT_NAME_COLLISION => 80,
+                sharing::VIOLATION => 32,
+                STATUS_INVALID_PARAMETER => 87,
                 STATUS_NO_MEMORY => 8,
                 _ => 5,
             };
@@ -1115,11 +1125,12 @@ fn nt_create_file(
             return STATUS_NOT_IMPLEMENTED;
         }
     };
-    nt_open_path(&path, desired_access, creation, file_handle_ptr, io_status)
+    let Some(share) = stack_arg(regs, 7) else { return STATUS_ACCESS_VIOLATION };
+    nt_open_path(&path, desired_access, creation, share as u32, file_handle_ptr, io_status)
 }
 
 fn nt_open_file(
-    _regs: &SyscallRegs,
+    regs: &SyscallRegs,
     file_handle_ptr: u64,
     desired_access: u64,
     object_attributes: u64,
@@ -1129,13 +1140,15 @@ fn nt_open_file(
         write_io_status(io_status, STATUS_OBJECT_NAME_NOT_FOUND, 0);
         return STATUS_OBJECT_NAME_NOT_FOUND;
     };
-    nt_open_path(&path, desired_access, OPEN_EXISTING, file_handle_ptr, io_status)
+    let Some(share) = stack_arg(regs, 5) else { return STATUS_ACCESS_VIOLATION };
+    nt_open_path(&path, desired_access, OPEN_EXISTING, share as u32, file_handle_ptr, io_status)
 }
 
 fn nt_open_path(
     path: &str,
     desired_access: u64,
     creation: u64,
+    share: u32,
     file_handle_ptr: u64,
     io_status: u64,
 ) -> u32 {
@@ -1144,7 +1157,7 @@ fn nt_open_path(
     if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
         return STATUS_ACCESS_VIOLATION;
     }
-    let status = match open_wxe_file_handle(path, desired_access, creation) {
+    let status = match open_wxe_file_handle(path, desired_access, creation, share) {
         Ok(handle) if write_user_u64(file_handle_ptr, handle) => STATUS_SUCCESS,
         Ok(handle) => {
             nt_close(handle);
@@ -1211,7 +1224,7 @@ fn nt_query_information_file(
     STATUS_SUCCESS
 }
 
-fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64) -> Result<u64, u32> {
+fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64, share: u32) -> Result<u64, u32> {
     if is_console_input_name(path) {
         return Ok(STD_INPUT_HANDLE);
     }
@@ -1219,6 +1232,7 @@ fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64) -> Resul
         return Ok(STD_OUTPUT_HANDLE);
     }
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
+    let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
     let wants_write = (desired_access & (GENERIC_WRITE | FILE_WRITE_DATA)) != 0;
     let create = matches!(creation, CREATE_NEW | CREATE_ALWAYS | OPEN_ALWAYS);
     let truncate = matches!(creation, CREATE_ALWAYS | TRUNCATE_EXISTING);
@@ -1247,7 +1261,9 @@ fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64) -> Resul
     })?;
     match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::File { global_id })
     {
-        Some(fd) => Ok(fd as u64),
+        Some(fd) => reservation.attach(fd).inspect_err(|_| {
+            crate::syscall::handlers::sys_close(fd);
+        }),
         None => {
             crate::fs::vfs::decref(global_id);
             Err(STATUS_NO_MEMORY)

@@ -951,6 +951,7 @@ typedef struct {
     int count;
     u32 fd;
     int error;
+    u8 readable, writable, text, append, eof;
     CS lock;
 } Stream;
 static Stream standard[3];
@@ -962,6 +963,8 @@ CRT Stream *__acrt_iob_func(unsigned i) {
     Stream *s = &standard[i];
     if (!s->lock.lock && !s->lock.depth) {
         s->fd = GetStdHandle(-10 - (int)i);
+        s->readable = i == 0;
+        s->writable = i != 0;
         InitializeCriticalSection(&s->lock);
     }
     return s;
@@ -982,21 +985,7 @@ CRT void _unlock_file(Stream *s) { LeaveCriticalSection(&s->lock); }
 CRT int _fileno(Stream *s) { return s ? (int)s->fd : -1; }
 CRT int fflush(Stream *s) { return s && s->error ? -1 : 0; }
 CRT int ferror(Stream *s) { return s ? s->error : 1; }
-CRT size_t fwrite(const void *src, size_t width, size_t count, Stream *s) {
-    if (!width || !count)
-        return 0;
-    if (!src || !s || s == standard || count > UINT32_MAX / width) {
-        crt_errno = 22;
-        return 0;
-    }
-    u32 done = 0;
-    if (!WriteFile(s->fd, src, count * width, &done, NULL)) {
-        s->error = 1;
-        crt_errno = 5;
-        return 0;
-    }
-    return done / width;
-}
+#include "stdio_files.h"
 CRT int fputc(int c, Stream *s) {
     u8 ch = (u8)c;
     return fwrite(&ch, 1, 1, s) == 1 ? ch : -1;

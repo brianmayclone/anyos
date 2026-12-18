@@ -1558,6 +1558,7 @@ static int list_test(void) {
            InterlockedFlushSList(&head) == &a && !QueryDepthSList(&head) && !InterlockedPopEntrySList(&head);
 }
 #include "windows_copyfile.h"
+#include "windows_ucrt_files.h"
 
 static int file_test(void) {
     uint16_t dir[260], a[260], b[260];
@@ -1912,7 +1913,10 @@ int mainCRTStartup(void) {
     int copy_error = test_copy_file();
     if (copy_error)
         return copy_error;
-    int file_error = file_test();
+    int file_error = shared_stream_test();
+    if (file_error)
+        return file_error;
+    file_error = file_test();
     if (file_error)
         return file_error;
     if (!pipe_test())

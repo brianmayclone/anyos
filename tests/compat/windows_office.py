@@ -183,14 +183,17 @@ def process_result(output, timed_out):
     result = "timeout after 60s" if timed_out else f"Windows exit {status}"
     missing = re.search(rb"WXE32: missing ([a-zA-Z0-9._!<>@-]{1,512})", output)
     exception = re.search(rb"WXE32: unhandled exception (0x[0-9a-fA-F]{8})", output)
+    exception64 = re.search(rb"WXE64: unhandled exception (0x[0-9a-fA-F]{8})", output)
     crash = re.search(rb"--- Thread Crash Report ---", output)
     aborted = re.search(rb"WXE32: abort(?:\r?\n|$)", output)
-    failure = min((m for m in (missing, exception, crash, aborted) if m),
+    failure = min((m for m in (missing, exception, exception64, crash, aborted) if m),
                   key=lambda m: m.start(), default=None)
     if missing:
         result += f"  missing {missing[1].decode('ascii')}"
     if exception:
         result += f"  unhandled {exception[1].decode('ascii')}"
+    if exception64:
+        result += f"  PE32+ unhandled {exception64[1].decode('ascii')}"
     if crash:
         result += "  guest thread crashed"
     if aborted:
@@ -202,7 +205,20 @@ def process_result(output, timed_out):
         lookups = re.findall(rb"WXE32: unresolved (?:module |ordinal )?([a-zA-Z0-9._!@-]{1,144})", before)
         if lookups:
             result += f"  last preceding unresolved lookup {lookups[-1].decode('ascii')}"
-    return result, not timed_out and status == 0 and not failure
+    success = not timed_out and status == 0 and not failure
+    # A launcher can exit cleanly while its real bootstrap fails. Match
+    # only children observed in this run and require the complete TID.
+    for child in re.finditer(rb"wxe spawn: '[^'\r\n]*/OfficeClickToRun\.exe' -> T(\d+) \(pe32\+", output, re.I):
+        pattern = rb"lxe exit: tid=" + child[1] + rb" parent=\d+ code=(\d+)\b"
+        ended = re.search(pattern, output[child.end():])
+        if ended:
+            code = int(ended[1])
+            result += f"  OfficeClickToRun.exe exit {code:#x}"
+            success = success and code == 0
+        else:
+            result += "  OfficeClickToRun.exe started, result pending"
+            success = False
+    return result, success
 
 
 def retail_child(output):

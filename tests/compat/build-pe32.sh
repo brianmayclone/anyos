@@ -300,6 +300,20 @@ EXPORTS
  wcsftime
  strtod
  wcstod
+ _wfsopen
+ _wfopen
+ fclose
+ feof
+ ferror
+ clearerr
+ fflush
+ _fileno
+ fseek
+ _fseeki64
+ _ftelli64
+ ftell
+ fread
+ fwrite
  strtol
  strtoll
  strtoull

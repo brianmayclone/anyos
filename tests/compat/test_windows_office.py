@@ -22,6 +22,21 @@ class InstallerResult(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(diagnose(guest, RETAIL_LAUNCH))
 
+    def test_click_to_run_outcome_is_independent_of_setup(self):
+        started = (b"wxe spawn: '/Office/OfficeClickToRun.exe' -> T63 (pe32+, 20 pages)\n"
+                   b"lxe exit: tid=630 parent=42 code=0 waiter=0\n")
+        launcher = b"wxe run: process 42 exited with 0\n"
+        pending, ok = process_result(started + launcher, False)
+        self.assertFalse(ok)
+        self.assertIn("result pending", pending)
+        failure = (b"WXE64: unhandled exception 0xe06d7363\n"
+                   b"lxe exit: tid=63 parent=42 code=3765269347 waiter=0\n")
+        result, ok = process_result(started + failure + launcher, False)
+        self.assertFalse(ok)
+        self.assertIn("PE32+ unhandled 0xe06d7363", result)
+        self.assertIn("OfficeClickToRun.exe exit 0xe06d7363", result)
+        self.assertFalse(process_result(failure + launcher, False)[1])
+
     def test_worker_exception_precedes_other_lookups(self):
         result, ok = process_result(
             b"WXE32: unresolved IsDialogMessageW\n"
