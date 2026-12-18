@@ -3,6 +3,7 @@
 //! re-open a namesake on the covered volume. Both kinds of references keep
 //! the quota alive. No directory entries are added to the global mount table.
 use super::*;
+use crate::ipc::pty::Instance;
 pub(crate) mod squashfs;
 pub(crate) mod sysfs;
 use crate::{fs::permissions::posix, task::scheduler};
@@ -50,6 +51,7 @@ enum Backing {
     SharedMemory,
     SquashFs,
     Sysfs,
+    Devpts(Instance),
 }
 
 pub(crate) struct Quota {
@@ -60,6 +62,7 @@ pub(crate) struct Quota {
     pub strict_atime: bool,
     pub squashfs: bool,
     pub sysfs: bool,
+    pub devpts: Option<Instance>,
     pub devtmpfs: bool,
     shared_memory: bool,
     open: AtomicUsize,
@@ -85,7 +88,7 @@ impl Quota {
     }
 
     pub fn busy(&self) -> bool {
-        self.open.load(Ordering::Acquire) != 0
+        self.open.load(Ordering::Acquire) != 0 || self.devpts.is_some_and(Instance::busy)
     }
 
     pub fn free_pages(&self) -> usize {
@@ -501,6 +504,12 @@ impl Volume {
         Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime, devtmpfs })
     }
 
+    pub(crate) fn devpts(opts: Instance) -> Result<Arc<Self>, FsError> {
+        let volume = Self::allocate(encode_mode(0o755, true), PAGE, 2, true, Backing::Devpts(opts))?;
+        volume.tree.lock().create("/ptmx", FileType::Device, encode_mode(opts.ptmxmode, false), None)?;
+        Ok(volume)
+    }
+
     /// Populate a fresh private /dev. The directory entries describe
     /// existing LXE endpoints. A raw tmpfs open of a device must fail,
     /// never read an empty file or bypass the LXE controller.
@@ -545,7 +554,7 @@ impl Volume {
         let squashfs = matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
         let (max, max_nodes) = match backing {
-            Backing::Private { .. } | Backing::Sysfs => (MAX_BYTES, MAX_NODES),
+            Backing::Private { .. } | Backing::Sysfs | Backing::Devpts(_) => (MAX_BYTES, MAX_NODES),
             Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
             Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
         };
@@ -567,6 +576,10 @@ impl Volume {
             shared_memory,
             squashfs,
             sysfs: matches!(backing, Backing::Sysfs),
+            devpts: match backing {
+                Backing::Devpts(opts) => Some(Instance { dev: 0x4000 + id, ..opts }),
+                _ => None,
+            },
             open: AtomicUsize::new(0),
             pages: AtomicUsize::new(0),
             nodes: AtomicUsize::new(0),
@@ -582,7 +595,7 @@ impl Volume {
             quota: root.quota.clone(),
             writers: Arc::new(AtomicUsize::new(0)),
             file_only: root.kind == FileType::Regular,
-            readonly: root.quota.squashfs || root.quota.sysfs,
+            readonly: root.quota.squashfs || root.quota.sysfs || root.quota.devpts.is_some(),
             loop_lease: None,
             tree: Arc::new(Mutex::new(Tree {
                 entries: alloc::vec![Entry {
@@ -772,6 +785,19 @@ impl Volume {
                 gid: st.gid,
                 mode: st.mode,
             });
+        }
+        if let Some(instance) = self.quota.devpts {
+            for (number, uid, gid) in instance.entries() {
+                out.push(DirEntry {
+                    name: alloc::format!("{}", number),
+                    file_type: FileType::Device,
+                    size: 0,
+                    is_symlink: false,
+                    uid,
+                    gid,
+                    mode: encode_mode(instance.mode, false),
+                });
+            }
         }
         Ok(out)
     }

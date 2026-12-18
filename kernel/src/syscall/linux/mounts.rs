@@ -614,6 +614,64 @@ pub(super) fn pivot_root(new_root: u64, put_old: u64) -> u64 {
     pivot(new_root, put_old).map_or_else(linux_err, |_| 0)
 }
 
+/// A private Unix98 multiplexer within a private in-memory device tree.
+/// The underlying tmpfs remains pinned by its parent mount.
+fn mount_devpts(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Result<(), i32> {
+    use crate::ipc::pty::Instance;
+    let required = MS_NOSUID | MS_NOEXEC;
+    if flags & required != required || flags & !(required | MS_SILENT | MS_RELATIME) != 0 || data == 0 {
+        return Err(EOPNOTSUPP);
+    }
+    if scheduler::current_linux_identity().scope.is_some() || scheduler::current_thread_uid() != 0 {
+        return Err(EPERM);
+    }
+    let mut opts = Instance { ptmxmode: 0, ..Instance::DEFAULT };
+    let mut private = false;
+    for option in handlers::helpers::read_user_str_safe(data).ok_or(EFAULT)?.split(',') {
+        if option == "newinstance" {
+            private = true;
+        } else if let Some(gid) = option.strip_prefix("gid=") {
+            opts.gid = Some(gid.parse().map_err(|_| EINVAL)?);
+        } else {
+            let (key, value) = option.split_once('=').ok_or(EINVAL)?;
+            let mode = u16::from_str_radix(value, 8).map_err(|_| EINVAL)?;
+            if mode & !0o777 != 0 { return Err(EINVAL); }
+            match key {
+                "mode" => opts.mode = mode,
+                "ptmxmode" => opts.ptmxmode = mode,
+                _ => return Err(EOPNOTSUPP),
+            }
+        }
+    }
+    if !private { return Err(EOPNOTSUPP); }
+    let target = mount_path(target)?;
+    if target != "/dev/pts" && ["/dev", "/sys", "/proc"].iter().any(|r| linux_path_under_rootfs(r, &target)) {
+        return Err(EPERM);
+    }
+    require_directory(&target)?;
+    let ram = tmpfs::Volume::devpts(opts).map_err(fs_errno)?;
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
+        || !covering(&table, &target).is_some_and(|parent| {
+            parent.shared == 0 && parent.master == 0 && parent.ram.as_ref().is_some_and(|v| !v.readonly)
+        }) {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from("/"),
+        target: Arc::from(target),
+        flags: required,
+        ram: Some(ram),
+        entry: None,
+    });
+    Ok(())
+}
+
 /// Attach the caller's PID view or the immutable system hardware tree
 /// under a pinned disk root. Never propagate the view into a peer.
 fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs: bool) -> Result<(), i32> {
@@ -1035,6 +1093,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
     }
     if flags & MS_BIND == 0 && fs != 0 {
         let name = handlers::helpers::read_user_str_safe(fs).ok_or(EFAULT)?;
+        if name == "devpts" {
+            return mount_devpts(&ns, target, flags, data);
+        }
         if matches!(name, "proc" | "sysfs") {
             return mount_virtual(&ns, target, flags, data, name == "sysfs");
         }
@@ -1192,6 +1253,12 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
             && b.ram.as_ref().is_some_and(|ram| ram.quota.sysfs))
     {
         String::from("/sys")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/dev/pts")
+        && scheduler::current_linux_identity().scope.is_none()
+        && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev/pts"
+            && b.ram.as_ref().is_some_and(|ram| ram.quota.devpts.is_some()))
+    {
+        String::from("/dev/pts")
     } else if handlers::helpers::read_user_str_safe(target) == Some("/dev")
         && scheduler::current_linux_identity().scope.is_none()
         && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/dev"

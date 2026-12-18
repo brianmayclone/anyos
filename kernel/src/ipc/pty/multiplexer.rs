@@ -9,7 +9,54 @@ const LIMIT: usize = 64;
 const CAPACITY: usize = 16 * 1024;
 const LINE: usize = 4096;
 
+/// Stable filesystem identity and mount defaults. Kernel endpoints keep
+/// their global IDs across detach. Only names are local to the mount.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Instance {
+    pub dev: u32,
+    pub gid: Option<u16>,
+    pub mode: u16,
+    pub ptmxmode: u16,
+}
+
+impl Instance {
+    pub const DEFAULT: Self = Self {
+        dev: 0,
+        gid: None,
+        mode: 0o600,
+        ptmxmode: 0o666,
+    };
+
+    pub fn lookup(self, number: u32) -> Option<u32> {
+        PTYS.lock().iter().find_map(|p| {
+            let state = p.dynamic.as_ref()?;
+            (state.instance.dev == self.dev && state.number == number && state.masters > 0)
+                .then_some(p.id)
+        })
+    }
+
+    pub fn busy(self) -> bool {
+        PTYS.lock().iter().any(|p| {
+            p.dynamic
+                .as_ref()
+                .is_some_and(|s| s.instance.dev == self.dev)
+        })
+    }
+
+    pub fn entries(self) -> Vec<(u32, u16, u16)> {
+        let mut entries = Vec::with_capacity(LIMIT);
+        for state in PTYS.lock().iter().filter_map(|p| p.dynamic.as_ref()) {
+            if state.instance.dev == self.dev && state.masters > 0 {
+                entries.push((state.number, state.uid, state.gid));
+            }
+        }
+        entries
+    }
+}
+
 pub(super) struct State {
+    instance: Instance,
+    number: u32,
     pub(super) output: VecDeque<u8>,
     uid: u16,
     gid: u16,
@@ -38,7 +85,12 @@ pub(crate) enum Error {
 }
 
 impl Endpoint {
-    pub(crate) fn create(uid: u16, gid: u16, access: u8) -> Result<Self, Error> {
+    pub(crate) fn create(
+        instance: Instance,
+        uid: u16,
+        gid: u16,
+        access: u8,
+    ) -> Result<Self, Error> {
         let mut read_buf = VecDeque::new();
         let mut line_buf = Vec::new();
         let mut output = VecDeque::new();
@@ -58,6 +110,19 @@ impl Endpoint {
         let id = NEXT_PTY_ID
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .map_err(|_| Error::Exhausted)?;
+        let number = if instance.dev == 0 {
+            id
+        } else {
+            (0..LIMIT as u32)
+                .find(|n| {
+                    !ptys.iter().any(|p| {
+                        p.dynamic
+                            .as_ref()
+                            .is_some_and(|s| s.instance.dev == instance.dev && s.number == *n)
+                    })
+                })
+                .ok_or(Error::Exhausted)?
+        };
         ptys.try_reserve(1).map_err(|_| Error::Exhausted)?;
         ptys.push(Pty {
             id,
@@ -71,7 +136,9 @@ impl Endpoint {
             dynamic: Some(State {
                 output,
                 uid,
-                gid,
+                gid: instance.gid.unwrap_or(gid),
+                instance,
+                number,
                 masters: 1,
                 slaves: 0,
                 opened: false,
@@ -86,7 +153,7 @@ impl Endpoint {
         })
     }
 
-    pub(crate) fn open(id: u32, uid: u16, access: u8) -> Result<Self, Error> {
+    pub(crate) fn open(id: u32, uid: u16, gid: u16, access: u8) -> Result<Self, Error> {
         let mut ptys = PTYS.lock();
         let state = ptys
             .iter_mut()
@@ -94,7 +161,19 @@ impl Endpoint {
             .and_then(|p| p.dynamic.as_mut())
             .filter(|s| s.masters != 0)
             .ok_or(Error::Missing)?;
-        if state.uid != uid && uid != 0 {
+        let wanted = match access {
+            0 => 4,
+            1 => 2,
+            _ => 6,
+        };
+        let shift = if uid == state.uid {
+            6
+        } else if gid == state.gid {
+            3
+        } else {
+            0
+        };
+        if uid != 0 && (state.instance.mode >> shift) & wanted != wanted {
             return Err(Error::Access);
         }
         if state.locked {
@@ -109,10 +188,15 @@ impl Endpoint {
         })
     }
 
-    pub(crate) fn owner(id: u32, by_path: bool) -> Option<(u16, u16)> {
+    pub(crate) fn owner(id: u32, by_path: bool) -> Option<(u16, u16, Instance, u32)> {
         let ptys = PTYS.lock();
         let state = ptys.iter().find(|p| p.id == id)?.dynamic.as_ref()?;
-        (!by_path || state.masters != 0).then_some((state.uid, state.gid))
+        (!by_path || state.masters != 0).then_some((
+            state.uid,
+            state.gid,
+            state.instance,
+            state.number,
+        ))
     }
 
     pub(crate) fn incref(self) -> bool {

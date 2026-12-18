@@ -61,6 +61,36 @@ struct binding {
     char source[80], target[80], alias[80], original[96], bound[96], link[96];
 };
 
+static int private_pts(void) {
+    const char *opts = "newinstance,ptmxmode=0666,mode=0620,gid=5";
+    int flags = O_RDWR | O_NOCTTY | O_NONBLOCK;
+    CHECK(!mkdir("/tmp/pts-a", 0755) && !mkdir("/tmp/pts-b", 0755));
+    CHECK(mount("devpts", "/tmp/pts-a", "devpts", MS_NOSUID | MS_NOEXEC, "mode=0600") < 0);
+    CHECK(!mount("devpts", "/tmp/pts-a", "devpts", MS_NOSUID | MS_NOEXEC, opts));
+    CHECK(!mount("devpts", "/tmp/pts-b", "devpts", MS_NOSUID | MS_NOEXEC, opts));
+    struct statfs fs;
+    CHECK(!statfs("/tmp/pts-b", &fs) && fs.f_type == 0x1cd1);
+    int a = open("/tmp/pts-a/ptmx", flags), n;
+    CHECK(a >= 0 && !ioctl(a, TIOCGPTN, &n) && n == 0 && !unlockpt(a));
+    CHECK(open("/tmp/pts-b/0", flags) < 0 && errno == ENOENT);
+    int b = open("/tmp/pts-b/ptmx", flags);
+    CHECK(b >= 0 && !ioctl(b, TIOCGPTN, &n) && n == 0 && !unlockpt(b));
+    int x = open("/tmp/pts-a/0", flags), y = open("/tmp/pts-b/0", flags);
+    struct stat ax, by;
+    CHECK(x >= 0 && y >= 0 && !fstat(x, &ax) && !stat("/tmp/pts-b/0", &by));
+    CHECK(ax.st_dev != by.st_dev && ax.st_gid == 5 && (by.st_mode & 0777) == 0620);
+    char buf[4];
+    CHECK(write(a, "A\n", 2) == 2 && read(y, buf, sizeof buf) < 0 && errno == EAGAIN);
+    CHECK(umount("/tmp/pts-a") < 0 && errno == EBUSY);
+    CHECK(!umount2("/tmp/pts-a", MNT_DETACH) && open("/tmp/pts-a/0", flags) < 0);
+    CHECK(read(x, buf, sizeof buf) == 2 && buf[0] == 'A');
+    CHECK(write(b, "B\n", 2) == 2 && read(y, buf, sizeof buf) == 2 && buf[0] == 'B');
+    CHECK(!close(x) && !close(y) && !close(a) && !close(b));
+    CHECK(!umount("/tmp/pts-b") && !rmdir("/tmp/pts-a") && !rmdir("/tmp/pts-b"));
+    puts("PRIVATE DEVPTS PASS");
+    return 0;
+}
+
 static int mount_child(void *arg) {
     struct binding *b = arg;
     char current[38];
@@ -245,6 +275,7 @@ static int tmpfs_child(const char *covered) {
     CHECK(mount("tmpfs", "/tmp", "tmpfs", 0, "bogus=1") < 0 && errno == EINVAL);
     CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_RDONLY, NULL) < 0);
     CHECK(mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL) == 0);
+    CHECK(mount("devpts", "/tmp", "devpts", MS_NOSUID | MS_NOEXEC, "newinstance") < 0 && errno == EPERM);
     CHECK(!proc_descriptor_modes());
     CHECK(access(covered, F_OK) < 0 && errno == ENOENT);
     CHECK(chdir("/tmp") == 0 && !mkdir("newroot", 0755) && !mkdir("oldroot", 0755));
@@ -2571,6 +2602,15 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
     CHECK(!deferred_pids());
     CHECK(!child_streams());
+    pid_t pts = fork();
+    CHECK(pts >= 0);
+    if (!pts) {
+        CHECK(!unshare(CLONE_NEWNS));
+        CHECK(!mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL));
+        _exit(private_pts());
+    }
+    int pts_status;
+    CHECK(waitpid(pts, &pts_status, 0) == pts && !pts_status);
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
     CHECK(!capability_bounds());

@@ -166,7 +166,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = lookup_path!(path);
     if !devices::may_open(&mounts::pseudo(&abs), linux_flags) { return linux_err(EPERM); }
-    if let Some(result) = ptmx::open(&mounts::pseudo(&abs), linux_flags) {
+    if let Some(result) = ptmx::open(&abs, linux_flags) {
         return result;
     }
     if mounts::pseudo(&abs) == "/dev/tty" {
@@ -525,7 +525,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                 }
                 0
             }
-            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, false, stat_ptr, false),
+            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, stat_ptr, false),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 write_linux_stat(stat_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
                 0
@@ -646,7 +646,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 }
                 0
             }
-            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, false, statx_ptr, true),
+            FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, statx_ptr, true),
             FdKind::Tty | FdKind::PtySlave { .. } => {
                 write_linux_statx(statx_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
                 0
@@ -1957,6 +1957,9 @@ fn virtual_statfs(file: u16, id: u32, ptr: u64) -> u64 {
 }
 
 fn ram_statfs(ptr: u64, quota: &tmpfs::Quota, readonly: bool) -> u64 {
+    if quota.devpts.is_some() {
+        return write_statfs_info(ptr, 0x1cd1, quota.dev, 0, 0, None, 2 | 8);
+    }
     if quota.sysfs {
         return write_statfs_info(ptr, 0x6265_6572, quota.dev, 0, 0, None, 1 | 2 | 4 | 8);
     }

@@ -1868,6 +1868,17 @@ fn private_mounts(info: bool) -> Option<String> {
             }
         } else if let Some(ram) = bind.ram.as_ref() {
             let q = &ram.quota;
+            if let Some(pts) = q.devpts {
+                let mut options = format!("rw,mode={:o},ptmxmode={:o}", pts.mode, pts.ptmxmode);
+                if let Some(gid) = pts.gid { let _ = write!(options, ",gid={}", gid); }
+                if info {
+                    let _ = writeln!(out, "{} {} {}:{} / {} rw,nosuid,noexec{} - devpts devpts {}",
+                        id, parent, q.dev >> 8, q.dev & 255, target, shared, options);
+                } else {
+                    let _ = writeln!(out, "devpts {} devpts {},nosuid,noexec 0 0", target, options);
+                }
+                continue;
+            }
             if q.sysfs {
                 if info {
                     let _ = writeln!(out, "{} {} {}:{} / {} ro,nosuid,nodev,noexec{} - sysfs sysfs ro",
@@ -2199,7 +2210,7 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id }
         | crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),
         crate::fs::fd_table::FdKind::UnixPty { end } => {
-            Some(if end.master { String::from("/dev/pts/ptmx") } else { format!("/dev/pts/{}", end.id) })
+            Some(if end.master { String::from("/dev/pts/ptmx") } else { format!("/dev/pts/{}", crate::ipc::pty::Endpoint::owner(end.id, false)?.3) })
         }
         crate::fs::fd_table::FdKind::Tty | crate::fs::fd_table::FdKind::PtySlave { .. } => {
             Some(String::from("/dev/tty"))
