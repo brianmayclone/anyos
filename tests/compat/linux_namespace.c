@@ -6,6 +6,9 @@
 #include <grp.h>
 #include <linux/capability.h>
 #include <linux/futex.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <linux/audit.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
 #include <mqueue.h>
@@ -1505,13 +1508,24 @@ static int named_seqpacket(void) {
     CHECK(wrong >= 0 && connect(wrong, (struct sockaddr *)&address, sizeof(address)) < 0);
     CHECK(errno == EPROTOTYPE && !close(wrong));
     int client = socket(AF_UNIX, SOCK_SEQPACKET, 0);
-    CHECK(client >= 0 && !connect(client, (struct sockaddr *)&address, sizeof(address)));
+    int handle = open(address.sun_path, O_PATH | O_CLOEXEC);
+    CHECK(handle >= 0);
+    struct sockaddr_un pinned = {.sun_family=AF_UNIX};
+    snprintf(pinned.sun_path, sizeof(pinned.sun_path), "/proc/self/fd/%d", handle);
+    CHECK(client >= 0 && !connect(client, (struct sockaddr *)&pinned, sizeof(pinned)));
     int peer = accept4(listener, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
     int kind = 0;
     socklen_t len = sizeof(kind);
     CHECK(peer >= 0 && !getsockopt(peer, SOL_SOCKET, SO_TYPE, &kind, &len));
     CHECK(kind == SOCK_SEQPACKET && (fcntl(peer, F_GETFD) & FD_CLOEXEC));
-    CHECK(!unlink(address.sun_path) && !close(listener) && !rmdir(home));
+    CHECK(!unlink(address.sun_path) && !close(listener));
+    int replacement = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    int probe = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+    CHECK(replacement >= 0 && probe >= 0 && !bind(replacement, (struct sockaddr *)&address, sizeof(address)));
+    CHECK(!listen(replacement, 1));
+    CHECK(connect(probe, (struct sockaddr *)&pinned, sizeof(pinned)) < 0 && errno == ENOENT);
+    CHECK(!close(handle) && !close(probe));
+    CHECK(!unlink(address.sun_path) && !close(replacement) && !rmdir(home));
     CHECK(write(client, "abc", 3) == 3 && write(client, "next", 4) == 4);
     char bytes[8];
     CHECK(read(peer, bytes, 2) == 2 && !memcmp(bytes, "ab", 2));
@@ -2269,6 +2283,29 @@ static int proc_container(void) {
         CHECK(mkdir("sys/fs/cgroup/test", 0755) < 0 && errno == EROFS);
         CHECK(!mkdir("dev", 0755));
         CHECK(!mount("tmpfs", "dev", "tmpfs", MS_NOEXEC | MS_NOSUID, "size=1m,mode=755"));
+        mode_t saved = umask(0);
+        CHECK(!mknod("dev/null", S_IFCHR | 0666, makedev(1,3)));
+        CHECK(!mknod("dev/zero", S_IFCHR | 0644, makedev(1,5)));
+        CHECK(!mknod("dev/entropy", S_IFCHR | 0600, makedev(1,9)));
+        umask(saved);
+        CHECK(mknod("dev/null", S_IFCHR | 0600, makedev(1,3)) < 0 && errno == EEXIST);
+        CHECK(mknod("dev/block", S_IFBLK | 0600, makedev(8,0)) < 0);
+        CHECK(mknod("dev/raw", S_IFCHR | 0600, makedev(1,1)) < 0);
+        struct stat devstat;
+        CHECK(!stat("dev/null", &devstat) && S_ISCHR(devstat.st_mode)
+            && (devstat.st_mode & 0777) == 0666 && devstat.st_rdev == makedev(1,3));
+        struct statx devx;
+        CHECK(!statx(AT_FDCWD, "dev/zero", 0, STATX_BASIC_STATS, &devx)
+            && devx.stx_rdev_major == 1 && devx.stx_rdev_minor == 5);
+        int held_dev = open("dev/null", O_PATH | O_NOFOLLOW);
+        CHECK(held_dev >= 0);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", held_dev);
+        CHECK(!chown(link, 0, 0) && !chmod(link, 0666));
+        CHECK(chown(link, 1, 0) < 0 && errno == EPERM);
+        CHECK(lchown(link, 0, 0) < 0 && !close(held_dev));
+        int entropy = open("dev/entropy", O_RDONLY);
+        char random[16];
+        CHECK(entropy >= 0 && read(entropy, random, sizeof random) == sizeof random && !close(entropy));
         CHECK(!mkdir("dev/shm", 01777) && !mkdir("dev/shm/covered", 0700));
         CHECK(!mount("shm", shm, "tmpfs", flags, "mode=1777,size=8k"));
         char origin[128];
@@ -2294,12 +2331,17 @@ static int proc_container(void) {
         CHECK(!mount("shm", link, "tmpfs", flags, "mode=1777,size=67108864") && !close(target));
         CHECK(access("dev/shm/covered", F_OK) < 0 && errno == ENOENT);
         CHECK(!mkdir("dev/shm/private", 0700) && access("/dev/shm/private", F_OK) < 0);
+        CHECK(mknod("dev/shm/forbidden", S_IFCHR | 0600, makedev(1,3)) < 0 && errno == EPERM);
         CHECK(!mount("tmpfs", "sys/fs/cgroup", "tmpfs", flags, "mode=755"));
         CHECK(!mkdir("sys/fs/cgroup/test", 0755));
         const char *group = "/sys/fs/cgroup/devices/test-bind";
         CHECK(!mkdir(group, 0755));
+        int deny = open("/sys/fs/cgroup/devices/test-bind/devices.deny", O_WRONLY);
+        CHECK(deny >= 0 && write(deny, "c 1:9 rwm", 9) == 9 && !close(deny));
         int tasks = open("/sys/fs/cgroup/devices/test-bind/cgroup.procs", O_WRONLY);
         CHECK(tasks >= 0 && write(tasks, "0", 1) == 1 && !close(tasks));
+        CHECK(open("dev/entropy", O_RDONLY) < 0 && access("dev/entropy", R_OK) < 0);
+        CHECK(mknod("dev/again", S_IFCHR | 0600, makedev(1,9)) < 0 && errno == EPERM);
         CHECK(!mkdir("sys/fs/cgroup/devices", 0755));
         flags |= MS_BIND | MS_REC | MS_RDONLY;
         CHECK(mount("/sys/fs/cgroup/devices", "sys/fs/cgroup/devices", NULL, flags, NULL) < 0 && errno == EPERM);
@@ -2322,6 +2364,13 @@ static int proc_container(void) {
         CHECK(access("proc/secret", F_OK) == -1 && errno == ENOENT);
         int fd = open("proc", O_RDONLY | O_DIRECTORY);
         CHECK(fd >= 0 && !faccessat(fd, "1/status", F_OK, 0));
+        int sysctl = open("proc/sys", O_PATH | O_DIRECTORY);
+        CHECK(sysctl >= 0);
+        snprintf(link, sizeof link, "/proc/self/fd/%d", sysctl);
+        CHECK(!mount(link, link, NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!mount(NULL, link, NULL, MS_BIND | MS_REC | MS_REMOUNT | MS_RDONLY, NULL));
+        CHECK(!close(sysctl));
+        CHECK(open("proc/sys/net/ipv4/ip_forward", O_WRONLY) < 0 && errno == EROFS);
         CHECK(!syscall(SYS_pivot_root, ".", "old") && !chdir("/"));
         CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old"));
         int stat = openat(fd, "self/status", O_RDONLY);
@@ -2329,7 +2378,11 @@ static int proc_container(void) {
         CHECK(!access("/proc/1/status", F_OK));
         struct statfs fs;
         CHECK(!statfs("/sys", &fs) && fs.f_type == 0x62656572 && (fs.f_flags & 15) == 15);
+        CHECK(mount("/dev/null", "/sys/firmware", NULL, MS_BIND, NULL) < 0 && errno == ENOENT);
+        CHECK(mount("/dev/null", "/sys/devices", NULL, MS_BIND, NULL) < 0 && errno == ENOTDIR);
+        CHECK(mount("/dev/null", "/sys/devices/system/cpu/online", NULL, MS_BIND, NULL) < 0 && errno == EPERM);
         CHECK(!access("/sys/devices/system/cpu/online", R_OK));
+        puts("SYSFS BIND TARGET PASS");
         CHECK(!access("/sys/fs/cgroup/test", F_OK));
         CHECK(access("/sys/fs/cgroup/devices/test-bind/cgroup.procs", F_OK) < 0);
         CHECK(access("/sys/fs/cgroup/devices/tasks", W_OK) < 0 && errno == EROFS);
@@ -2339,6 +2392,28 @@ static int proc_container(void) {
         CHECK(mkdir("/sys/fs/cgroup/devices/sub", 0755) < 0 && errno == EROFS);
         puts("READONLY CGROUP BIND PASS");
         puts("PRIVATE CGROUP TMPFS PASS");
+        int nullfd = open("/dev/null", O_RDWR);
+        CHECK(nullfd >= 0 && write(nullfd, "a", 1) == 1 && !read(nullfd, &byte, 1));
+        CHECK(!fstat(nullfd, &devstat) && devstat.st_rdev == makedev(1,3) && !close(nullfd));
+        int zero = open("/dev/zero", O_RDONLY);
+        CHECK(zero >= 0 && !unlink("/dev/zero"));
+        byte = 1;
+        CHECK(read(zero, &byte, 1) == 1 && byte == 0 && !close(zero));
+        struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+        struct __user_cap_data_struct cap[2] = {};
+        CHECK(!syscall(SYS_capget, &h, cap));
+        cap[0].effective &= ~(1U << CAP_MKNOD);
+        CHECK(!syscall(SYS_capset, &h, cap));
+        CHECK(mknod("/dev/again", S_IFCHR | 0600, makedev(1,3)) < 0 && errno == EPERM);
+        puts("PRIVATE CHARACTER DEVICES PASS");
+        CHECK(mount("/proc/bus", "/proc/bus", NULL, MS_BIND | MS_REC, NULL) < 0 && errno == ENOENT);
+        CHECK(access("/proc/sys/net/ipv4/ip_forward", W_OK) < 0 && errno == EROFS);
+        CHECK(!access("/proc/sys/net/ipv4/ip_forward", R_OK));
+        CHECK(!umount2("/proc/sys", MNT_DETACH));
+        CHECK(!mount("/proc/sys", "/proc/sys", NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!mount(NULL, "/proc/sys", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL));
+        CHECK(open("/proc/sys/net/ipv4/ip_forward", O_WRONLY) < 0 && errno == EROFS);
+        puts("READONLY SYSCTL PASS");
         CHECK(!statfs("/dev/shm", &fs) && fs.f_type == 0x01021994);
         CHECK((unsigned long long)fs.f_blocks * fs.f_bsize == 67108864);
         CHECK(!access("/dev/shm/private", F_OK) && !umount("/dev/shm"));
@@ -2374,6 +2449,46 @@ static int proc_container(void) {
     CHECK(!rmdir(path) && !rmdir(dir));
     CHECK(!unlink(source) && !rmdir(shm));
     puts("PRIVATE PROC MOUNT PASS");
+    return 0;
+}
+
+static void *stacked_cwd_worker(void *arg) {
+    char token, cwd[256];
+    if (read(*(int *)arg, &token, 1) != 1 || !getcwd(cwd, sizeof cwd) ||
+        strcmp(cwd, "/") || !access("/tmp", F_OK))
+        return (void *)1;
+    return NULL;
+}
+
+static int threaded_disk_root(void) {
+    char dir[] = "/tmp/pivot-threaded-XXXXXX";
+    CHECK(mkdtemp(dir));
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWNS));
+        CHECK(!mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL));
+        int old = open("/", O_RDONLY | O_DIRECTORY);
+        CHECK(old >= 0 && !mount(dir, dir, NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!chdir(dir));
+        int fds[2];
+        pthread_t thread;
+        CHECK(!pipe(fds) && !pthread_create(&thread, NULL, stacked_cwd_worker, &fds[0]));
+        CHECK(!syscall(SYS_pivot_root, ".", "."));
+        CHECK(!fchdir(old));
+        CHECK(!mount(NULL, ".", NULL, MS_SLAVE | MS_REC, NULL));
+        CHECK(!umount2(".", MNT_DETACH));
+        CHECK(umount2(".", MNT_DETACH) < 0 && errno == EINVAL);
+        CHECK(!chdir("/"));
+        CHECK(fchdir(old) < 0 && !close(old) && access("/tmp", F_OK) < 0);
+        CHECK(write(fds[1], "x", 1) == 1);
+        void *result;
+        CHECK(!pthread_join(thread, &result) && !result);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status && !rmdir(dir));
+    puts("THREADED DISK ROOT PASS");
     return 0;
 }
 
@@ -2722,7 +2837,43 @@ static int deferred_pids(void) {
     return 0;
 }
 
+static int capability_keep(void) {
+    CHECK(!prctl(PR_GET_KEEPCAPS));
+    CHECK(prctl(PR_SET_KEEPCAPS, 2) == -1 && errno == EINVAL);
+    for (int keep = 0; keep < 2; ++keep) {
+        pid_t pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
+            struct __user_cap_data_struct cap[2] = {};
+            CHECK(!syscall(SYS_capget, &h, cap));
+            unsigned allowed = cap[0].permitted;
+            CHECK(allowed & (1U << CAP_SETUID));
+            CHECK(!prctl(PR_SET_KEEPCAPS, keep) && prctl(PR_GET_KEEPCAPS) == keep);
+            CHECK(!setresuid(-1, 1000, -1));
+            CHECK(!syscall(SYS_capget, &h, cap) && !cap[0].effective && cap[0].permitted == allowed);
+            allowed &= ~(1U << CAP_SETGID);
+            cap[0].permitted = allowed;
+            CHECK(!syscall(SYS_capset, &h, cap));
+            CHECK(!setresuid(-1, 0, -1));
+            CHECK(!syscall(SYS_capget, &h, cap) && cap[0].effective == allowed);
+            CHECK(!setuid(1000));
+            CHECK(!syscall(SYS_capget, &h, cap) && !cap[0].effective);
+            CHECK(cap[0].permitted == (keep ? allowed : 0));
+            cap[0].permitted |= 1U << CAP_SETGID;
+            CHECK(syscall(SYS_capset, &h, cap) == -1 && errno == EPERM);
+            CHECK(setuid(0) == -1 && errno == EPERM);
+            _exit(0);
+        }
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+    }
+    puts("CAPABILITY KEEP PASS");
+    return 0;
+}
+
 static int capability_exec(void) {
+    CHECK(!prctl(PR_GET_KEEPCAPS));
     struct __user_cap_header_struct h = { _LINUX_CAPABILITY_VERSION_3, 0 };
     struct __user_cap_data_struct cap[2] = {};
     CHECK(prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN) == 0);
@@ -2765,6 +2916,7 @@ static int capability_bounds(void) {
         CHECK(!prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN));
         CHECK(!prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN));
         CHECK(!syscall(SYS_capget, &h, cap) && (cap[0].effective & (1U << CAP_SYS_ADMIN)));
+        CHECK(!prctl(PR_SET_KEEPCAPS, 1));
         execl("/proc/self/exe", "testns", "cap-exec", NULL);
         _exit(1);
     }
@@ -2775,8 +2927,61 @@ static int capability_bounds(void) {
     return 0;
 }
 
+static int filter_exec(void) {
+    CHECK(prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == 2);
+    CHECK(syscall(SYS_getppid) == -1 && errno == EACCES);
+    CHECK(syscall(SYS_getuid) == -1 && errno == EPERM);
+    return 0;
+}
+
+static int seccomp_filter(void) {
+    int status;
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (!pid) {
+        struct sock_filter code[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 4),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getppid, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_close, 0, 3),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 16),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 777, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        struct sock_fprog prog = { sizeof code / sizeof code[0], code };
+        CHECK(!prctl(PR_GET_SECCOMP, 0, 0, 0, 0));
+        CHECK(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+        code[1].jt = 32;
+        CHECK(syscall(SYS_seccomp, 1, 0, &prog) < 0 && errno == EINVAL);
+        code[1].jt = 1;
+        CHECK(!syscall(SYS_seccomp, 1, 0, &prog));
+        code[4].k = SYS_getuid;
+        code[5].k = SECCOMP_RET_ERRNO | EPERM;
+        CHECK(!prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog));
+        CHECK(!filter_exec());
+        pid = fork();
+        CHECK(pid >= 0);
+        if (!pid) {
+            execl("/proc/self/exe", "testns", "filter-exec", NULL);
+            _exit(1);
+        }
+        CHECK(waitpid(pid, &status, 0) == pid && !status);
+        syscall(SYS_close, 777);
+        _exit(1);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS);
+    CHECK(!prctl(PR_GET_SECCOMP, 0, 0, 0, 0));
+    puts("SECCOMP FILTER PASS");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "ipc-exec")) return check_ipc_exec();
+    if (argc == 2 && !strcmp(argv[1], "filter-exec")) return filter_exec();
     if (argc == 2 && !strcmp(argv[1], "cap-exec")) return capability_exec();
     if (argc == 2 && !strcmp(argv[1], "oom-exec")) return check_score(oom_path, "5\n");
     CHECK(!deferred_pids());
@@ -2793,7 +2998,9 @@ int main(int argc, char **argv) {
     CHECK(waitpid(pts, &pts_status, 0) == pts && !pts_status);
     CHECK(!pipe_owners());
     CHECK(!oom_scores());
+    CHECK(!capability_keep());
     CHECK(!capability_bounds());
+    CHECK(!seccomp_filter());
     CHECK(!object_namespaces());
     CHECK(network_stacks() == 0);
     CHECK(network_mount() == 0);
@@ -2803,6 +3010,7 @@ int main(int argc, char **argv) {
     CHECK(worker_adoption() == 0);
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
+    CHECK(threaded_disk_root() == 0);
     CHECK(!proc_container());
     CHECK(private_worker_mount() == 0);
     struct stat before, after;

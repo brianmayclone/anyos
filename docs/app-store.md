@@ -26,13 +26,15 @@ Linux apps show a status based on checks performed under LXE.
 2. If the Linux environment is missing, choose **Install LXE and app** or
    **Cancel**. The Store verifies readiness again after setup and before
    running the installer. If setup fails, retry from the app details.
-3. Follow the progress bar at the bottom of the window. Percentages apply
-   to the current phase, such as downloading or unpacking packages. When
-   the total is unknown, the Store shows the phase without a percentage.
-4. Once installation finishes, open desktop apps directly from
-   **Applications** in Finder. `lxe apps` refreshes these shortcuts. A
-   package can include several launchers or none. Command-line tools and
-   desktop entries marked `NoDisplay=true` stay out of Finder.
+3. A spinning ring follows the app across lists and detail pages during
+   setup and installation. The bottom bar estimates overall progress. It
+   moves without a percentage while the total is unknown. Choose **Details**
+   to see package output. If setup fails, the Store shows the reason and
+   lets you retry.
+4. Choose **Open** to start a desktop app from its installed bundle. The
+   same shortcuts appear in **Applications** in Finder. `lxe apps` refreshes
+   them. Packages without a unique launcher show **Details**. Command-line
+   tools and entries marked `NoDisplay=true` stay out of Finder.
 
 ![App Store downloading packages for feh at 19 percent](../assets/screenshots/anyos-store-progress.png)
 
@@ -85,18 +87,34 @@ Some registry requests stalled during repeated guest tests.
 ```sh
 lxe run /usr/bin/podman --storage-driver=vfs pull docker.io/library/hello-world
 lxe run /usr/bin/podman --storage-driver=vfs images
+lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm --network none docker.io/library/hello-world
 lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm docker.io/library/hello-world
 ```
 
-LXE now enforces a per-launch [cgroup v1 devices controller](https://github.com/brianmayclone/anyos/issues/384).
+The first run uses private loopback. It printed **Hello from Docker!** and
+exited with code 0 in a fresh anyOS guest using the saved image. The final
+command exercises the default CNI network separately.
+
+LXE enforces per-launch cgroup v1 [devices](https://github.com/brianmayclone/anyos/issues/384)
+and [pids](https://github.com/brianmayclone/anyos/issues/467) policies.
 A separate Podman run with `--network none` creates
 [UTS and IPC namespaces](https://github.com/brianmayclone/anyos/issues/393).
 The runtime mounts private [proc and sysfs views](https://github.com/brianmayclone/anyos/issues/429),
 [devpts](https://github.com/brianmayclone/anyos/issues/430) and
 [POSIX message queues](https://github.com/brianmayclone/anyos/issues/434). After [binding the hosts file](https://github.com/brianmayclone/anyos/issues/441)
 and [shared memory](https://github.com/brianmayclone/anyos/issues/448), crun mounts
-[read-only views of both controllers](https://github.com/brianmayclone/anyos/issues/454).
-Podman exits with 126 when crun tries to [create the null device](https://github.com/brianmayclone/anyos/issues/453).
+[read-only controller views](https://github.com/brianmayclone/anyos/issues/454).
+The runtime creates six [private character devices](https://github.com/brianmayclone/anyos/issues/453)
+and verifies [ownership through open descriptors](https://github.com/brianmayclone/anyos/issues/461).
+It generates a seccomp profile, protects [the sysctl subtree](https://github.com/brianmayclone/anyos/issues/464)
+and switches to the container root. After the [capability transition](https://github.com/brianmayclone/anyos/issues/469),
+Podman [connects to conmon](https://github.com/brianmayclone/anyos/issues/476)
+and starts the image.
+
+Separate [seccomp tests](https://github.com/brianmayclone/anyos/issues/463) verify
+classic BPF filter enforcement on x86-64 and i386. The implemented actions are
+allow, errno, kill thread and kill process. Listener notifications and thread
+synchronization are unsupported.
 
 In a disposable diagnostic run past the version check, Docker enabled
 [IPv4 forwarding](https://github.com/brianmayclone/anyos/issues/402) and
@@ -107,12 +125,18 @@ runc mounted devpts and [tmpfs below sysfs](https://github.com/brianmayclone/any
 The [read-only cgroup bind](https://github.com/brianmayclone/anyos/issues/436) succeeded.
 Docker mounted POSIX message queues and [private shared memory](https://github.com/brianmayclone/anyos/issues/444).
 After [binding the generated configuration files](https://github.com/brianmayclone/anyos/issues/441),
-Docker exited with 125 when runc tried to [create the null device](https://github.com/brianmayclone/anyos/issues/453).
-Neither run reached the greeting.
+runc created the six devices and completed a [multithreaded root switch](https://github.com/brianmayclone/anyos/issues/459).
+After [checking the firmware path](https://github.com/brianmayclone/anyos/issues/468),
+the furthest diagnostic run exited with 125 while runc tried to
+[load the seccomp filter](https://github.com/brianmayclone/anyos/issues/477).
+Some retries encountered an earlier [shim connection failure](https://github.com/brianmayclone/anyos/issues/465).
+Docker Engine has yet to reach the greeting.
 
 The [guest test](../tests/compat/linux_containers.py) installs both packages in a
 fresh anyOS image. Add `--hello-world` to test both engines against Docker Hub.
 The test requires successful pulls and the greeting from each local container.
+To repeat only the successful local Podman run, use `--podman-offline` with
+`--image` pointing to a guest disk containing Podman and the saved image.
 Track progress in [#349](https://github.com/brianmayclone/anyos/issues/349).
 
 
@@ -197,11 +221,16 @@ archive length in `src/art.rs`. The Blender feature uses the project's
 ```sh
 rustc +stable --edition 2021 --test tests/compat/store.rs -o /tmp/store-test
 /tmp/store-test
+python3 tests/compat/store_lxe.py build/anyos-uefi.img
 ```
+
+The online test uses a disposable fresh desktop. It covers denial and retry,
+opening and reopening package details, both administrator approvals and the
+first XZoom window. [Desktop magnification remains open](https://github.com/brianmayclone/anyos/issues/486).
 
 On a clean offline desktop, verify native browsing, search for
 `libreoffice-calc` and check that a tested LibreOffice entry appears.
 Select Blender and cancel the LXE setup prompt. On a networked test image
-with enough disk space, select `feh`, confirm setup and wait for **Installed**.
+with enough disk space, install `feh` and check its **Details** page.
 Its upstream launcher is hidden. To check a visible desktop shortcut, install
 Audacity and open it directly from Applications.

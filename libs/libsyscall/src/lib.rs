@@ -995,6 +995,21 @@ pub fn gpu_compute_grid(code: &[u32], groups: u32, data: &mut [u32]) -> bool {
         code.len() as u64, data.as_mut_ptr() as u64, (groups as u64) << 32 | size as u64) == 0
 }
 
+/// Render the device's compiled Glassy program, using the current scene
+/// and its blurred counterpart. Only a completed readback replaces frost.
+pub fn gpu_compute_glass(adapter: &ComputeInfo, params: &[f32; 12], scene: &[u32], frost: &mut [u32]) -> bool {
+    if adapter.caps & GPU_COMPUTE_GLASS == 0 || adapter.flags & INFO_PCI == 0
+        || adapter.flags & INFO_VIRTUAL != 0 || scene.len() != frost.len() {
+        return false;
+    }
+    let mut words = [0u32; glass::WORDS];
+    words[..4].copy_from_slice(&[glass::VERSION, adapter.pci_id, adapter.location, 0]);
+    words[4..].copy_from_slice(&params.map(f32::to_bits));
+    if glass::Job::parse(&words, scene.len()).is_none() { return false; }
+    syscall5(SYS_GPU_COMPUTE, GPU_COMPUTE_GLASS as u64, words.as_ptr() as u64,
+        scene.as_ptr() as u64, frost.as_mut_ptr() as u64, scene.len() as u64) == 0
+}
+
 /// Submit a fragment-compute pass to the current process's isolated context.
 pub fn gpu_compute_submit(words: &[u32]) -> u32 {
     if !(1..=16_384).contains(&words.len()) { return u32::MAX; }

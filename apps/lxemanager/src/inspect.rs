@@ -22,7 +22,9 @@ pub fn inspect() -> Installation {
         "bin/dash",
         "var/lib/dpkg/status",
     ] {
-        if fs::stat(&format!("{}/{}", cfg.rootfs, path), &mut [0; 7]) == 0 {
+        // lxed creates an empty dpkg status file before the first installation.
+        let mut st = [0; 7];
+        if fs::stat(&format!("{}/{}", cfg.rootfs, path), &mut st) == 0 && st[1] > 0 {
             return Installation::Partial;
         }
     }

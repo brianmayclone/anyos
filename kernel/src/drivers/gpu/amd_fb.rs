@@ -18,7 +18,10 @@ pub(crate) fn attach_compute(
     lease: Box<dyn compute::AqlLease>,
 ) -> bool {
     let info = gpu.compute_info();
-    if gpu.driver_type_name() != "amd" || info.caps != 0 || info.flags & libgpu_abi::INFO_PCI == 0 {
+    if gpu.driver_type_name() != "amd"
+        || info.caps & libgpu_abi::NATIVE_OPS != 0
+        || info.flags & libgpu_abi::INFO_PCI == 0
+    {
         return false;
     }
     let adapter = native::Adapter {
@@ -31,7 +34,30 @@ pub(crate) fn attach_compute(
 #[cfg(all(target_arch = "x86_64", not(test)))]
 mod boot;
 #[cfg(all(target_arch = "x86_64", not(test)))]
-pub(crate) use boot::{boot_video, stage_vcn};
+#[path = "amd_fb/compute.rs"]
+pub(crate) mod granite;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) use boot::{boot_video, load_graphics, stage_vcn, GraphicsAuthority};
+
+/// A dedicated queue keeps graphics and GEMV lifetimes independent.
+/// Probe the exact Glassy shader before publishing its capability.
+pub(crate) fn attach_glass(
+    gpu: &mut dyn super::GpuDriver,
+    lease: Box<dyn compute::AqlLease>,
+) -> bool {
+    let info = gpu.compute_info();
+    if gpu.driver_type_name() != "amd"
+        || info.caps & libgpu_abi::GPU_COMPUTE_GLASS != 0
+        || info.flags & (libgpu_abi::INFO_PCI | libgpu_abi::INFO_VIRTUAL) != libgpu_abi::INFO_PCI
+    {
+        return false;
+    }
+    let adapter = native::Adapter {
+        pci_id: info.pci_id,
+        location: info.location,
+    };
+    compute::glass::verified(adapter, lease).is_some_and(|engine| gpu.attach_glass(engine))
+}
 
 /// Bind a provisioned VCN engine separately from compute and scanout.
 /// Each open (including the readiness probe) gets a fresh ring lease.

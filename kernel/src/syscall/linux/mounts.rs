@@ -165,6 +165,23 @@ fn descriptor_target(fd: u32) -> Result<String, i32> {
                 let source = devices::path(devices::DIR, pid).ok_or(ENOENT)?;
                 return proc_alias(mount, source).ok_or(ENOENT);
             }
+        crate::fs::fd_table::FdKind::LinuxProc {
+            file: LINUX_PROC_SYS_DIR, mount, ..
+        } if mount != 0 => {
+            let ns = current().ok_or(ENOENT)?;
+            let table = ns.bindings.lock();
+            let entry = table.iter().find(|b| b.mount_id == mount && !b.target.starts_with(STACK)
+                && matches!(b.entry, Some(BindEntry::Proc { .. }))).ok_or(ENOENT)?;
+            let name = rebase("/proc/sys", &entry.source, &entry.target);
+            // crun remounts via the descriptor which pinned the covered
+            // directory. Only its own restricted self-bind may cover it.
+            let visible = covering(&table, &name).ok_or(ENOENT)?;
+            if visible.mount_id != mount && !(visible.source.as_ref() == "/proc/sys"
+                && visible.target.as_ref() == name && matches!(visible.entry, Some(BindEntry::Proc { .. }))) {
+                return Err(ENOENT);
+            }
+            return Ok(name);
+        }
         // A procfs O_PATH descriptor belongs to LXE's synthetic
         // proc mount. It has no backing directory in the native VFS.
         crate::fs::fd_table::FdKind::LinuxProc {
@@ -403,6 +420,9 @@ pub(crate) fn private_disk_name(path: String, pin: Option<Arc<()>>) -> Option<St
             Some(path)
         };
     }
+    if local == "/" && pin.is_none() && table.iter().any(|b| b.target.as_ref() == STACK && b.mount_id == 0) {
+        return Some(format!("{root}{STACK}"));
+    }
     for bind in table.iter().filter(|b| {
         b.ram.is_none()
             && !matches!(b.entry, Some(BindEntry::Socket(_)))
@@ -440,9 +460,9 @@ pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
             }
             return Cow::Owned(rebase(path, &bind.target, mqueue::PREFIX));
         }
-        if let Some(BindEntry::Cgroup { group, service, .. }) = &bind.entry {
+        if let Some(BindEntry::Cgroup { group, controller, .. }) = &bind.entry {
             let Some(membership) = identity.devices else { return Cow::Borrowed(""); };
-            let member = if *service { membership.service } else { membership.devices };
+            let member = membership.member(*controller);
             if !member.by_id(group.id).is_some_and(|g| Arc::ptr_eq(&g, group)) {
                 return Cow::Borrowed("");
             }
@@ -453,7 +473,7 @@ pub(super) fn pseudo(path: &str) -> Cow<'_, str> {
             if path.contains('\0') || !pids.as_ref().is_some_and(|p| Arc::ptr_eq(p, owner)) {
                 return Cow::Borrowed("");
             }
-            return Cow::Owned(rebase(path, &bind.target, "/proc"));
+            return Cow::Owned(rebase(path, &bind.target, &bind.source));
         }
     }
     if !pivoted(&table) {
@@ -487,8 +507,44 @@ pub(super) fn disk_flags(native: &str) -> u32 {
 /// The second pivot can stack the previous root on the new one. Keep
 /// the temporary mount tree alive for open directory descriptions without
 /// introducing a user-visible name below the newly installed root.
+/// Stack the implicit disk root beneath a pinned self-bind. The old
+/// attachment is a detach handle only, never a path back to the disk.
+fn stack_disk(ns: &MountNamespace, new: &str) -> Result<(), i32> {
+    let mut table = ns.bindings.lock();
+    if new.len() >= 512 || pivoted(&table) || table.len() >= MAX_BINDS { return Err(EINVAL); }
+    let entry = covering(&table, new).ok_or(EINVAL)?;
+    if entry.target.as_ref() != new || entry.source.as_ref() != new || entry.flags != 0
+        || !propagation::pinned_directory(entry) { return Err(EINVAL); }
+    for b in table.iter() {
+        if b.shared != 0 || (b.master != 0 && !disk_ancestor(b, new)) { return Err(EOPNOTSUPP); }
+        if b.ram.is_none() && !core::ptr::eq(b, entry) && !disk_ancestor(b, new)
+            && !(linux_path_under_rootfs(new, &b.target) && matches!(b.entry,
+                Some(BindEntry::Proc { .. } | BindEntry::Cgroup { .. }
+                    | BindEntry::Mqueue { .. } | BindEntry::PinnedFile { .. })))
+        {
+            return Err(EBUSY);
+        }
+    }
+    let mut next = table.clone();
+    for b in next.iter_mut() {
+        b.target = Arc::from(if linux_path_under_rootfs(new, &b.target) {
+            rebase(&b.target, new, "/")
+        } else {
+            rebase(&b.target, "/", STACK)
+        });
+    }
+    next.push(DirectoryBind {
+        pin: Arc::new(()), mount_id: 0, shared: 0, master: 0,
+        source: Arc::from("/"), target: Arc::from(STACK), flags: 0, ram: None, entry: None,
+    });
+    let switched = scheduler::linux_stack_cwds(ns.id, new, || core::mem::swap(&mut *table, &mut next));
+    drop(table);
+    switched.then_some(()).ok_or(EBUSY)
+}
+
 fn stack_root(ns: &MountNamespace, new: &str) -> Result<(), i32> {
     require_directory(new)?;
+    if !pivoted(&ns.bindings.lock()) { return stack_disk(ns, new); }
     if !scheduler::linux_mount_exclusive(ns.id) {
         return Err(EBUSY);
     }
@@ -796,6 +852,39 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
 
 /// A proc bind references LXE's existing synthetic procfs. It does not
 /// publish native devices or create a global proc mount.
+/// A separate mount for /proc/sys. Never expose a writable interval
+/// while the runtime prepares a subsequent read-only bind remount.
+fn protect_sysctls(ns: &MountNamespace, target: &str, remount: bool) -> Result<(), i32> {
+    let mut table = ns.bindings.lock();
+    let parent = covering(&table, target).ok_or(EPERM)?;
+    let Some(BindEntry::Proc { .. }) = &parent.entry else { return Err(EPERM); };
+    if parent.shared != 0 || parent.master != 0 { return Err(EPERM); }
+    let restrictions = MS_RDONLY | MS_NODEV | MS_NOEXEC | MS_NOSUID;
+    if remount {
+        return (parent.target.as_ref() == target && parent.source.as_ref() == "/proc/sys"
+            && parent.flags == restrictions).then_some(()).ok_or(EINVAL);
+    }
+    if parent.source.as_ref() != "/proc" || target.strip_prefix(parent.target.as_ref()) != Some("/sys")
+        || table.iter().any(|b| linux_path_under_rootfs(target, &b.target)) {
+        return Err(EBUSY);
+    }
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    let entry = parent.entry.clone();
+    table.push(DirectoryBind {
+        pin: Arc::new(()), mount_id: next_mount_id()?, shared: 0, master: 0,
+        source: Arc::from("/proc/sys"), target: Arc::from(target),
+        flags: restrictions, ram: None, entry,
+    });
+    Ok(())
+}
+
+pub(super) fn readonly_sysctls(path: &str) -> bool {
+    let Some(ns) = current() else { return false; };
+    let table = ns.bindings.lock();
+    covering(&table, path).is_some_and(|b| b.source.as_ref() == "/proc/sys"
+        && b.flags & MS_RDONLY != 0 && matches!(b.entry, Some(BindEntry::Proc { .. })))
+}
+
 fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
     if source == "/" || target == "/" || pseudo(source) != "/proc" {
         return Err(EPERM);
@@ -838,7 +927,7 @@ fn quantity(value: &str) -> Result<usize, i32> {
         .filter(|&n| n > 0).ok_or(EINVAL)
 }
 
-fn options(data: u64, flags: u64, devtmpfs: bool) -> Result<Arc<tmpfs::Volume>, i32> {
+fn options(data: u64, flags: u64, devtmpfs: bool, char_devices: bool) -> Result<Arc<tmpfs::Volume>, i32> {
     const MS_STRICTATIME: u64 = 1 << 24;
     if flags & !(MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SILENT | MS_RELATIME | MS_STRICTATIME) != 0 {
         return Err(EOPNOTSUPP);
@@ -884,9 +973,10 @@ fn options(data: u64, flags: u64, devtmpfs: bool) -> Result<Arc<tmpfs::Volume>, 
         tmpfs::encode_mode(mode, true),
         size,
         nodes,
-        flags & MS_NOEXEC != 0,
+        char_devices || flags & MS_NOEXEC != 0,
         flags & MS_STRICTATIME != 0,
         devtmpfs,
+        char_devices,
     )
     .map_err(fs_errno)
 }
@@ -901,6 +991,7 @@ fn mount_ram(
     if let Some(result) = propagation::mount_tmpfs(ns, &target, &path, &volume, source) {
         return result;
     }
+    if volume.quota.char_devices { return Err(EPERM); }
     // A private disk alias is resolved at VFS dispatch after pivot_root.
     // Pin the covered directory before validation, including for mutations
     // through the original tree or an unrelated namespace.
@@ -1026,6 +1117,7 @@ fn bind_subtree(
         return Err(EBUSY);
     }
     let ram = match (&root.ram, ram_file) {
+        (Some(volume), _) if volume.quota.char_devices => return Err(EPERM),
         (Some(root), Some((source, leaf))) if Arc::ptr_eq(root, &source) => Some(leaf),
         (Some(volume), None) if source == root.target.as_ref() && !volume.file_only() => {
             Some(volume.bind_view())
@@ -1074,6 +1166,9 @@ fn bind_subtree(
             .iter()
             .filter(|b| b.target.as_ref() != source && linux_path_under_rootfs(source, &b.target))
         {
+            if b.ram.as_ref().is_some_and(|v| v.quota.char_devices) {
+                return Err(EPERM);
+            }
             if table.len() + copies.len() >= MAX_BINDS {
                 return Err(ENOMEM);
             }
@@ -1200,7 +1295,7 @@ fn bind_ram(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> 
     }
     let native = canonical(source)?;
     let (volume, rel) = tmpfs::volume(&native).ok_or(EINVAL)?;
-    if rel != "/" || volume.file_only() || volume.readonly || !volume.quota.noexec || volume.quota.devtmpfs {
+    if volume.quota.char_devices || rel != "/" || volume.file_only() || volume.readonly || !volume.quota.noexec || volume.quota.devtmpfs {
         return Err(EOPNOTSUPP);
     }
     require_directory(target)?;
@@ -1239,14 +1334,14 @@ fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Resul
     if scheduler::current_linux_identity().scope.is_some() || pseudo(&source) != source {
         return Err(EPERM);
     }
-    let (group, service) = devices::pin(&source).ok_or(EPERM)?;
+    let (group, controller) = devices::pin(&source).ok_or(EPERM)?;
     require_directory(&target)?;
     let covered = tmpfs::node(&canonical(&target)?).ok_or(ENOENT)?;
     let mut table = ns.bindings.lock();
     if table.len() == MAX_BINDS { return Err(ENOMEM); }
     let Some(parent) = covering(&table, &target) else { return Err(EPERM); };
     if parent.shared != 0 || parent.master != 0 || !parent.target.ends_with("/fs/cgroup")
-        || target.strip_prefix(parent.target.as_ref()) != Some(if service { "/systemd" } else { "/devices" })
+        || target.strip_prefix(parent.target.as_ref()) != Some(devices::controller_suffix(controller))
         || !parent.ram.as_ref().is_some_and(|ram| !ram.readonly && ram.quota.noexec)
         || table.iter().any(|b| linux_path_under_rootfs(&target, &b.target))
     {
@@ -1261,7 +1356,7 @@ fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Resul
         target: Arc::from(target),
         flags: MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY,
         ram: None,
-        entry: Some(BindEntry::Cgroup { group, service, covered }),
+        entry: Some(BindEntry::Cgroup { group, controller, covered }),
     });
     Ok(())
 }
@@ -1273,6 +1368,40 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         flags
     };
     let ns = writable()?;
+    let sys_flags = MS_BIND | MS_REC | MS_SILENT | MS_REMOUNT | MS_RDONLY
+        | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME;
+    if flags & MS_BIND != 0 && flags & !sys_flags == 0 {
+        if let Ok(name) = mount_path(target) {
+            // Resolve the target against the exposed immutable sysfs tree
+            // before applying bind policy. OCI runtimes skip missing masks
+            // and distinguish directories from files via ENOTDIR.
+            if flags & MS_REMOUNT == 0 {
+                let path = format!("{}{}", current_linux_rootfs(), name);
+                if let Some((volume, rel)) = tmpfs::volume(&path) {
+                    if volume.quota.sysfs {
+                        let target = volume.node(&rel).map_err(fs_errno)?;
+                        if mount_path(source)? == "/dev/null" {
+                            return Err(if target.stat().file_type == crate::fs::file::FileType::Directory {
+                                ENOTDIR
+                            } else {
+                                EPERM
+                            });
+                        }
+                    }
+                }
+            }
+            let visible = pseudo(&name);
+            if visible == "/proc/sys" {
+                let remount = flags & MS_REMOUNT != 0;
+                if remount && flags & MS_RDONLY == 0 { return Err(EPERM); }
+                if !remount && mount_path(source)? != name { return Err(EPERM); }
+                return protect_sysctls(&ns, &name, remount);
+            }
+            if visible.starts_with("/proc/") && visible_proc_node(&visible).is_none() {
+                return Err(ENOENT);
+            }
+        }
+    }
     if flags & !(MS_REC | MS_SILENT | MS_RELATIME | MS_RDONLY) == (MS_BIND | MS_NOSUID | MS_NODEV | MS_NOEXEC) {
         let path = mount_path(source)?;
         if linux_path_under_rootfs(devices::MOUNT, &path) {
@@ -1321,7 +1450,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                 return Err(EPERM);
             }
             if flags & MS_NODEV != 0 { return Err(EOPNOTSUPP); }
-            let mut volume = options(data, flags | MS_NOEXEC, true)?;
+            let mut volume = options(data, flags | MS_NOEXEC, true, false)?;
             tmpfs::Volume::populate_dev(&mut volume).map_err(fs_errno)?;
             return mount_ram(&ns, String::from("/dev"), volume, "/");
         }
@@ -1356,7 +1485,18 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         if name == "tmpfs" {
             // MS_REC only affects bind/propagation operations. A new tmpfs has no child mounts.
             let flags = flags & !MS_REC;
-            return mount_ram(&ns, bind_path(target)?, options(data, flags, false)?, "/");
+            let target = bind_path(target)?;
+            // Only a private, pre-pivot /dev on a pinned root may opt into
+            // the built-in character endpoints. Never enable raw hardware.
+            let char_devices = flags & (MS_NOSUID | MS_NODEV) == MS_NOSUID
+                && target.ends_with("/dev") && scheduler::current_thread_uid() == 0
+                && scheduler::current_linux_identity().scope.is_none() && {
+                    let table = ns.bindings.lock();
+                    !pivoted(&table) && covering(&table, &target).is_some_and(|parent| {
+                        parent.shared == 0 && parent.master == 0 && propagation::pinned_directory(parent)
+                    })
+                };
+            return mount_ram(&ns, target, options(data, flags, false, char_devices)?, "/");
         }
     }
     if flags & MS_BIND != 0 && flags & !(MS_BIND | MS_REC | MS_SILENT) == 0 {
@@ -1382,6 +1522,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
             if source != target && overlap(&source, &target) { return Err(EINVAL); }
             let path = format!("{}{}", current_linux_rootfs(), source);
             if let Some((ram, rel)) = tmpfs::volume(&path) {
+                if ram.quota.char_devices { return Err(EPERM); }
                 return mount_ram(&ns, target, ram.bind_view(), &rel);
             }
             if source == target && !pivoted(&ns.bindings.lock()) {
@@ -1463,7 +1604,10 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
         return linux_err(EINVAL);
     }
     let cwd = linux_absolute_path(".");
-    let path = if handlers::helpers::read_user_str_safe(target) == Some("/proc")
+    let path = if handlers::helpers::read_user_str_safe(target) == Some("/proc/sys")
+        && readonly_sysctls("/proc/sys") {
+        String::from("/proc/sys")
+    } else if handlers::helpers::read_user_str_safe(target) == Some("/proc")
         && ns.bindings.lock().iter().any(|b| b.target.as_ref() == "/proc"
             && matches!(b.entry, Some(BindEntry::Proc { .. })))
     {
@@ -1499,6 +1643,12 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
             .any(|b| b.target.as_ref() == STACK)
     {
         String::from(STACK)
+    } else if flags == MNT_DETACH && (cwd == STACK || cwd == "/")
+        && handlers::helpers::read_user_str_safe(target) == Some(".")
+        && pivoted(&ns.bindings.lock()) {
+        // A runtime may drain several stacked mounts. The detached
+        // directory is no longer a mount point, and / must stay installed.
+        return linux_err(EINVAL);
     } else {
         match bind_path(target) {
             Ok(path) => path,
@@ -1644,6 +1794,7 @@ fn update_attributes(dir: i32, path: u64, flags: u64, attr: u64, size: u64) -> R
         // Procfs has fixed restrictions. A recursive change on the original
         // disk root would also include its implicit procfs child.
         if procfs
+            || (entry.ram.as_ref().is_some_and(|ram| ram.quota.char_devices) && next & MS_NODEV != 0)
             || (next ^ old) & MS_NOEXEC != 0
             || (recursive && entry.ram.is_none() && entry.source.as_ref() == "/" && next & MS_RDONLY != 0)
         {

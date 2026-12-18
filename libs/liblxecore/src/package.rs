@@ -127,6 +127,7 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
 }
 
 pub(crate) trait InstallProgressObserver {
+    fn on_archives_cached(&mut self, done: usize, total: usize);
     fn on_install_progress(
         &mut self,
         overall_done: u32,
@@ -238,6 +239,13 @@ impl<'a> InstallProgress<'a> {
         self.package_done = self.package_total;
         self.files_written = files_written;
         self.emit(0, 0);
+    }
+
+    fn archives_cached(&mut self, done: usize, total: usize) {
+        report_progress("fetch", done, total);
+        if let Some(observer) = &mut self.observer {
+            observer.on_archives_cached(done, total);
+        }
     }
 
     pub(crate) fn download_progress(&mut self, received: u32, total: u32) {
@@ -457,7 +465,7 @@ pub(crate) fn prefetch_install_plan(
         return true;
     }
 
-    report_progress("fetch", 0, missing.len());
+    progress.archives_cached(0, missing.len());
     let needed = total_package_size(&missing);
     progress.phase(
         "apt fetch",
@@ -475,7 +483,7 @@ pub(crate) fn prefetch_install_plan(
             if !download_verified_package(config, info, &url, &dest, progress) {
                 return false;
             }
-            report_progress("fetch", index + 1, missing.len());
+            progress.archives_cached(index + 1, missing.len());
         }
         return true;
     }
@@ -922,7 +930,7 @@ fn prefetch_packages_with_wget(
             if finish_prefetch_job(&job, status) {
                 fetched_bytes = fetched_bytes.saturating_add(job.info.size);
                 done += 1;
-                report_progress("fetch", done, packages.len());
+                progress.archives_cached(done, packages.len());
                 progress.phase(
                     "apt fetch",
                     &alloc::format!(

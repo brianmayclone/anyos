@@ -909,7 +909,7 @@ pub(crate) fn device_members(id: u32, tasks: bool) -> alloc::vec::Vec<u32> {
     let Some(sched) = guard.as_ref() else { return alloc::vec::Vec::new() };
     sched.threads.iter().enumerate().filter(|(i, t)| {
         t.state != crate::task::thread::ThreadState::Terminated
-            && t.linux_identity.devices.as_ref().is_some_and(|m| m.devices.group.id == id || m.service.group.id == id)
+            && t.linux_identity.devices.as_ref().is_some_and(|m| m.devices.group.id == id || m.service.group.id == id || m.pids.group.id == id)
             && (tasks || leader_tid(sched, *i) == t.tid)
     }).map(|(_, t)| t.tid).collect()
 }
@@ -920,13 +920,13 @@ pub(crate) fn move_device_group(tid: u32, dst: crate::task::device_groups::Membe
     let Some(caller) = sched.current_idx(get_cpu_id()) else { return false };
     let me = &sched.threads[caller];
     if !me.linux_identity.may_admin_mounts(me.uid as u32) || me.linux_identity.scope.is_some()
-        || !me.linux_identity.devices.as_ref().is_some_and(|m| (m.devices.same_tree(&dst) || m.service.same_tree(&dst)) && m.devices.group.root())
+        || !me.linux_identity.devices.as_ref().is_some_and(|m| (m.devices.same_tree(&dst) || m.service.same_tree(&dst) || m.pids.same_tree(&dst)) && m.devices.group.root() && (!m.pids.same_tree(&dst) || m.pids.group.root()))
     {
         return false;
     }
     let Some(i) = sched.find_idx(tid) else { return false };
     let Some(pd) = sched.threads[i].page_directory else { return false };
-    if !sched.threads[i].linux_identity.devices.as_ref().is_some_and(|m| m.devices.same_tree(&dst) || m.service.same_tree(&dst)) {
+    if !sched.threads[i].linux_identity.devices.as_ref().is_some_and(|m| m.devices.same_tree(&dst) || m.service.same_tree(&dst) || m.pids.same_tree(&dst)) {
         return false;
     }
     for t in &mut sched.threads {
@@ -936,6 +936,8 @@ pub(crate) fn move_device_group(tid: u32, dst: crate::task::device_groups::Membe
                 m.devices = dst.clone();
             } else if m.service.same_tree(&dst) {
                 m.service = dst.clone();
+            } else if m.pids.same_tree(&dst) {
+                m.pids = dst.clone();
             }
         }
     }

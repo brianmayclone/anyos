@@ -57,6 +57,24 @@ Used by 32-bit compatibility mode (libc, TCC-compiled programs).
 | 13 | `kill` | tid, sig | 0 or error | Send signal to thread. sig=0 or 9→SIGKILL (force-kill), 20→SIGTSTP (stop), 18→SIGCONT (continue), others→queued for delivery |
 | 29 | `try_waitpid` | tid | code, 0xFFFFFFFD, 0xFFFFFFFE, or 0xFFFFFFFF | Non-blocking: exit code if done, `STOPPED` (0xFFFFFFFD) if stopped by signal, `STILL_RUNNING` (0xFFFFFFFE) if alive, `NOT_FOUND` (0xFFFFFFFF) if invalid |
 | 247 | `getppid` | — | parent_tid | Get parent process/thread ID |
+| 713 | `task_limit` | operation, value | count, limit or status | Query or lower the caller's inherited task budget. |
+
+Operation 0 returns the current ceiling, or `u32::MAX` when unlimited.
+Operations 1 and 2 return the group's live task count and denied creations,
+both zero outside a group. Operation 3 enters a child group with the requested
+positive, strictly lower ceiling. It returns zero on success or `u32::MAX`
+on error. Up to 32 nested native groups are supported. Existing siblings and
+children remain in their original groups. The caller and its future descendants
+count against every ancestor, across native, LXE and WXE process creation.
+Threads consume one slot each. Exec and detaching preserve group membership.
+
+LXE additionally exposes a per-launch cgroup v1 hierarchy at
+`/sys/fs/cgroup/pids`. Non-root groups expose `pids.max`, `pids.current`
+and `pids.events`. Administrators in the controller root can place tasks in
+groups or set limits, including zero and `max`. Both native and LXE ceilings
+apply to new tasks. Lowering a limit leaves existing tasks running.
+These limits govern task creation only. CPU time and memory are separate
+resources.
 
 ## Process Spawning
 

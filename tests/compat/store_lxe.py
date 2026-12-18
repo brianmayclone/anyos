@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Check on-demand setup, approval, details and Store activation on a fresh image.
+
+Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
+image's passwordless test administrator and access to Debian mirrors. This
+checks the correct application's first window, not desktop magnification.
+"""
+import argparse
+import re
+from pathlib import Path
+import tempfile
+import time
+
+from linux_gui import boot
+from qmp_mouse import pointer
+from run import check
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.output is None:
+        args.output = Path(tempfile.mkdtemp(prefix="store-lxe-", dir="build"))
+    else:
+        args.output.mkdir(parents=True)
+    print("Output", args.output, flush=True)
+    with tempfile.TemporaryDirectory() as work:
+        qmp = str(Path(work) / "qmp")
+        with boot(args, args.image, fresh=True, online=True, qmp=qmp, standard_user=True) as guest:
+            with pointer(guest, qmp) as mouse:
+                def click(x, y):
+                    mouse((x, y), "left-down", "left-up")
+                    time.sleep(.5)
+
+                def install():
+                    click(552, 189)
+                    click(329, 470)
+                    guest.wait(rb"spawn: '/System/bin/lxe' -> T")
+                    time.sleep(1)
+
+                check(b"lxemanager: ui ready" not in guest.log.read_bytes(), "automatic prompt")
+                guest.key("alt-r")
+                guest.wait(rb"\bsize=580x64\b")
+                time.sleep(.3)
+                guest.enter("app store")
+                guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
+                time.sleep(1)
+                guest.key("ret")
+                guest.wait(rb"first_present tid=.*size=964x644")
+                time.sleep(1)
+                click(85, 87)
+                for key in ("x", "y", "o", "o", "m"):
+                    guest.key(key)
+                time.sleep(.7)
+                install()
+                guest.key("esc")
+                guest.wait(rb"\[ERROR\] Administrator approval")
+                time.sleep(1)
+                guest.screenshot("denied")
+                guest.key("ret")
+                time.sleep(.8)
+                install()
+                guest.screenshot("runtime-approval")
+                click(620, 505)
+                guest.wait(rb"LXE-PROGRESS fetch ", 180)
+                guest.screenshot("progress")
+                for name in ("details", "reopened"):
+                    click(919, 659)
+                    guest.wait(rb"first_present tid=.*size=640x420")
+                    guest.screenshot(name)
+                    click(766, 593)
+                guest.wait(rb"LXE-PROGRESS finish 0 0", 900)
+                launched = guest.wait(rb"spawn: '/System/bin/lxe' -> T(\d+) ", 180)
+                installer = re.search(rb"-> T(\d+) $", launched)[1]
+                time.sleep(1)
+                guest.screenshot("package-approval")
+                click(620, 505)
+                guest.wait(rb"Setting up xzoom ", 300)
+                guest.wait(rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 180)
+                time.sleep(2)
+                guest.screenshot("installed")
+                click(552, 189)
+                guest.wait(rb"PERM_NEEDED for '/Applications/Screen Magnifier.app'")
+                time.sleep(.8)
+                guest.key("ret")
+                guest.wait(rb"execve: .*linux='/usr/bin/xzoom'")
+                guest.wait(rb"first_present tid=.*size=320x240")
+                guest.screenshot("launched")
+
+
+if __name__ == "__main__":
+    main()

@@ -299,6 +299,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:tls:set" => priv_syscall_stub(0x0278),
         "win32:thread:disable-calls" => priv_syscall_stub(0x028d),
         "win32:thread:create" => crt_leaf("CreateThread"),
+        "win32:module:free" => raw_syscall_stub(0x02fe),
+        "win32:module:free-exit" => crt_leaf("FreeLibraryAndExitThread"),
         "win32:thread:exit" => crt_leaf("ExitThread"),
         "win32:thread:open" => priv_syscall_stub(0x02c5),
         "win32:thread:resume" => priv_syscall_stub(0x027b),

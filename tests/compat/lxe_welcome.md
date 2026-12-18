@@ -1,4 +1,4 @@
-# LXE first-login installation
+# LXE installation on demand
 
 Run `python3 tests/compat/lxe_welcome.py build/anyos-uefi.img` against a newly
 built UEFI image with no saved login, Debian package cache or installed LXE
@@ -7,9 +7,11 @@ the German keyboard layout and access to Debian mirrors. Use `--ovmf` to
 select another firmware file. All guest writes go to a disposable snapshot.
 
 The test selects the stock account with UID 1000 and waits for the compositor
-to report that identity. It clicks **Install LXE** on the first-login offer,
+to report that identity. It checks that no LXE prompt has appeared, opens
+**LXE Manager** from desktop search, clicks **Install LXE**,
 confirms the system action using the disposable image’s default passwordless
-admin account, checks the package output through GCC and Make, clicks **Done**, then opens
+admin account, captures the summary and expanded details, checks the package
+output through GCC and Make, clicks **Done**, then opens
 Terminal and runs `apt --version` and `gcc --version` inside LXE. Keep the
 serial log and screenshots in the local output directory under `build`.
 

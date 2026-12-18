@@ -123,6 +123,12 @@ def owner_draw(guest, qmp):
             mouse((0, 0))
         guest.screenshot(name)
         image = Image.open(guest.log.with_name(f"verify-{name}.png")).convert("RGB")
+        # DT_NOCLIP anchored at (24, 8) with an empty height. Both words
+        # must render, one line each, above the large owner-drawn button.
+        for top in (118, 137):
+            line = image.crop((144, top, 240, top + 19)).convert("L")
+            check(sum(n for n, shade in line.getcolors() if shade < 144) > 25,
+                  f"{abi} zero-height DT_NOCLIP text is missing at {top}")
         # A one-pixel black pen bounds both solid interiors. The large button
         # crosses a transport boundary. Require a contiguous final image.
         for color, w, h in (((252, 184, 64), 14, 14), ((161, 51, 130), 278, 70)):

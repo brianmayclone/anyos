@@ -32,6 +32,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed={bear}/src");
     let mut verification = Vec::new();
     for unit in [
+        "hash/md5", "codec/dec32le", "codec/enc32le",
         "hash/sha2small", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
         "int/i31_decode", "int/i31_decmod", "int/i31_encode", "int/i31_ninv31",

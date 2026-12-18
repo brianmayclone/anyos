@@ -268,10 +268,14 @@ impl Control for TextField {
             palette.focus_ring = b.style.accent;
             palette.focus_glow = crate::theme::with_alpha(b.style.accent, 72);
         }
-        if self.focused && !ctx.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+        // An explicitly transparent field is embedded in a surface drawn
+        // by its parent. The caret and selection still indicate focus.
+        if !b.color_set || custom >> 24 != 0 {
+            if self.focused && !ctx.disabled {
+                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+            }
+            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
 
         // Prefix icon placeholder (scaled)
         let icon_sz = crate::theme::scale(12);

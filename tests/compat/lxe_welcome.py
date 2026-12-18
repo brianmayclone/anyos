@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the actual LXE welcome prompt as a stock unprivileged user.
+"""Exercise the on-demand LXE Manager as a stock unprivileged user.
 
 Pass a fresh anyOS UEFI image. QEMU writes only to a temporary snapshot.
 Requires the 1024x768 desktop, DE keymap and access to Debian mirrors.
@@ -30,18 +30,31 @@ def main():
         qmp = str(Path(work) / "qmp")
         with boot(args, args.image, fresh=True, online=True, qmp=qmp, standard_user=True) as guest:
             with pointer(guest, qmp) as mouse:
-                guest.wait(rb"lxemanager: ui ready \(welcome=true\)")
-                guest.screenshot("offer")
-                mouse((920, 272), "left-down", "left-up")
+                check(b"lxemanager: ui ready" not in guest.log.read_bytes(),
+                      "LXE Manager launched automatically at login")
+                guest.screenshot("desktop")
+                guest.key("alt-r")
+                guest.wait(rb"\bsize=580x64\b")
+                time.sleep(.2)
+                guest.enter("lxe manager")
+                guest.wait(rb"lxemanager: ui ready")
+                time.sleep(.4)
+                guest.screenshot("manager")
+                mouse((634, 453), "left-down", "left-up")
                 time.sleep(2)
                 guest.screenshot("approval")
                 mouse((622, 505), "left-down", "left-up")
+                time.sleep(2)
+                guest.screenshot("progress")
+                mouse((634, 453), "left-down", "left-up")
+                time.sleep(.6)
+                guest.screenshot("details")
                 output = guest.wait(rb"Setting up make \(|\[ERROR\]\s+pkg:", 900)
                 check(b"Setting up gcc-12-base " in output and b"Setting up gcc " in output
                       and b"Setting up make " in output, "incomplete GCC bootstrap")
                 time.sleep(5)
                 guest.screenshot("ready")
-                mouse((920, 272), "left-down", "left-up")
+                mouse((634, 453), "left-down", "left-up")
             time.sleep(1)
             guest.open_terminal()
             check(b"apt " in guest.command("lxe run /usr/bin/apt --version"), "missing apt")

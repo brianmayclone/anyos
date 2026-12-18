@@ -71,6 +71,8 @@ pub struct Layer {
     pub(crate) rounded_frame: bool,
     pub dirty: bool,
     /// Blur the back buffer behind this layer before compositing.
+    #[cfg(not(test))]
+    pub(super) glass: Option<super::glass::Request>,
     pub blur_behind: bool,
     pub blur_radius: u32,
     /// Cached blur-behind output. Reused while lower scene content is unchanged.
@@ -85,6 +87,24 @@ pub struct Layer {
     /// DPI-aware flag: true if the app renders at physical resolution (libanyui windows).
     /// false if the app renders at logical resolution and compositor must upscale.
     pub dpi_aware: bool,
+}
+
+/// Only store an offset per run. A transparent margin can span thousands
+/// of pixels on a large output. Keep one color per pixel and no more.
+pub(super) struct SavedMargins {
+    runs: Vec<core::ops::Range<usize>>,
+    colors: Vec<u32>,
+}
+
+impl SavedMargins {
+    pub(super) fn restore(self, bb: &mut [u32]) {
+        let mut colors = self.colors.as_slice();
+        for run in self.runs {
+            let (src, rest) = colors.split_at(run.len());
+            bb[run].copy_from_slice(src);
+            colors = rest;
+        }
+    }
 }
 
 impl Layer {
@@ -130,30 +150,87 @@ impl Layer {
         true
     }
 
+    pub(super) fn backdrop_radius(&self) -> u32 {
+        #[cfg(not(test))]
+        if self.glass.as_ref().is_some_and(|r| r.active.is_some()) {
+            return 8;
+        }
+        if self.blur_behind { self.blur_radius } else { 0 }
+    }
+
+    pub(super) fn backdrop_bounds(&self) -> Rect {
+        #[cfg(not(test))]
+        if let Some(area) = self.glass.as_ref().and_then(|r| r.active) {
+            return area;
+        }
+        self.bounds()
+    }
+
     pub fn bounds(&self) -> Rect {
         Rect::new(self.x, self.y, self.width, self.height)
     }
 
-    /// Skip only the fully covered part of a row. At the rounded edges the
-    /// antialiased window pixels will blend over the shadow on both paths.
-    /// A borderless layer can have transparent content anywhere, so it
-    /// retains a rectangular cutout even when it requests a shadow.
+    /// Exclude the transparent ends of a row from backdrop effects. Search
+    /// and other frameless clients supply their own radius in the alpha mask.
+    /// Keep the interior intact even when a client has transparent holes.
+    pub(super) fn surface_span(&self, row: u32) -> (u32, u32) {
+        if row >= self.height || self.is_vram || self.opaque {
+            return (0, self.width);
+        }
+        let start = (row * self.width) as usize;
+        let Some(pixels) = self.pixel_slice().get(start..start + self.width as usize) else {
+            return (0, self.width);
+        };
+        let Some(first) = pixels.iter().position(|p| p >> 24 != 0) else {
+            return (0, 0);
+        };
+        let last = pixels.iter().rposition(|p| p >> 24 != 0).unwrap_or(first);
+        (first as u32, last as u32 + 1)
+    }
+
+    /// In-place blur must leave uncovered pixels (including shadows) intact.
+    /// area is in desktop coordinates; offsets refer to the current output.
+    pub(super) fn save_outside(&self, bb: &[u32], stride: u32, area: Rect,
+                               bx: i32, by: i32) -> SavedMargins {
+        let mut saved = SavedMargins { runs: Vec::new(), colors: Vec::new() };
+        for row in 0..area.height {
+            let (l, r) = self.surface_span((area.y - self.y) as u32 + row);
+            let base = (by as usize + row as usize) * stride as usize + bx as usize;
+            let x = (area.x - self.x) as u32;
+            let left = l.saturating_sub(x).min(area.width);
+            let right = r.saturating_sub(x).min(area.width);
+            for margin in [0..left, right..area.width] {
+                if margin.is_empty() {
+                    continue;
+                }
+                let run = base + margin.start as usize..base + margin.end as usize;
+                saved.colors.extend_from_slice(&bb[run.clone()]);
+                saved.runs.push(run);
+            }
+        }
+        saved
+    }
+
+    /// The window can only occlude the shadow within its visible silhouette.
     #[inline]
-    pub(crate) fn shadow_inset(&self, row: u32) -> u32 {
+    pub(crate) fn shadow_span(&self, row: u32) -> (u32, u32) {
         if !self.rounded_frame || row >= self.height {
-            return 0;
+            // An empty row has no contour to follow. Preserve the cutout
+            // of deliberately transparent rectangular windows.
+            let span = self.surface_span(row);
+            return if span.0 == span.1 { (0, self.width) } else { span };
         }
         let r = super::corners::radius().min(self.width / 2).min(self.height / 2);
         let y = row.min(self.height - 1 - row);
         if y >= r {
-            return 0;
+            return (0, self.width);
         }
         let dy = r - y;
         let mut x = 0;
         while (r - x) * (r - x) + dy * dy > r * r {
             x += 1;
         }
-        x
+        (x, self.width - x)
     }
 
     /// Bounds including shadow (spread on all sides + vertical offset).

@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 mod abi;
 mod event;
-mod devices;
+pub(crate) mod devices;
 mod fb;
 mod fifo;
 mod fs;
@@ -35,6 +35,7 @@ mod ptmx;
 mod robust;
 pub(crate) use robust::release_current as release_robust_list;
 mod scheduling;
+pub(crate) mod seccomp;
 mod sigwait;
 mod shared_mmap;
 mod socket;
@@ -278,7 +279,10 @@ const LINUX_SYS_SCHED_SETPARAM: u64 = 142;
 const LINUX_SYS_SCHED_GETPARAM: u64 = 143;
 const LINUX_SYS_SCHED_SETSCHEDULER: u64 = 144;
 const LINUX_SYS_SCHED_GETSCHEDULER: u64 = 145;
+const LINUX_SYS_SCHED_GET_PRIORITY_MAX: u64 = 146;
+const LINUX_SYS_SCHED_GET_PRIORITY_MIN: u64 = 147;
 const LINUX_SYS_SYNC: u64 = 162;
+const LINUX_SYS_SECCOMP: u64 = 317;
 const LINUX_SYS_PRCTL: u64 = 157;
 const LINUX_SYS_CHROOT: u64 = 161;
 const LINUX_SYS_PIVOT_ROOT: u64 = 155;
@@ -425,6 +429,14 @@ fn linux_u32_arg(value: u64) -> u32 {
 }
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
+    let args = [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9];
+    if let Some(result) = seccomp::check(regs.rax as u32, regs.rip, args, false) {
+        return result;
+    }
+    dispatch_checked(regs)
+}
+
+fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
     let nr = regs.rax;
     let rbp_before = regs.rbp;
     let a1 = regs.rdi;
@@ -646,7 +658,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_READLINK => linux_readlink(a1, a2, a3),
         LINUX_SYS_CHMOD => linux_chmod(a1, a2),
         LINUX_SYS_FCHMOD => linux_fchmod(a1 as u32, a2),
-        LINUX_SYS_CHOWN | LINUX_SYS_LCHOWN => linux_chown(a1, linux_u32_arg(a2), linux_u32_arg(a3)),
+        LINUX_SYS_CHOWN | LINUX_SYS_LCHOWN => linux_chown(a1, linux_u32_arg(a2), linux_u32_arg(a3), nr == LINUX_SYS_CHOWN),
         LINUX_SYS_FCHOWN => linux_fchown(a1 as u32, linux_u32_arg(a2), linux_u32_arg(a3)),
         LINUX_SYS_UMASK => linux_umask(a1),
         LINUX_SYS_GETTIMEOFDAY => linux_gettimeofday(a1, a2),
@@ -715,7 +727,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SCHED_GETPARAM => scheduling::get(linux_i32_arg(a1), Some(a2)),
         LINUX_SYS_SCHED_SETSCHEDULER => scheduling::set(linux_i32_arg(a1), Some(linux_i32_arg(a2)), a3),
         LINUX_SYS_SCHED_GETSCHEDULER => scheduling::get(linux_i32_arg(a1), None),
+        LINUX_SYS_SCHED_GET_PRIORITY_MAX => scheduling::priority_bound(linux_i32_arg(a1), true),
+        LINUX_SYS_SCHED_GET_PRIORITY_MIN => scheduling::priority_bound(linux_i32_arg(a1), false),
         LINUX_SYS_SYNC => linux_sync(),
+        LINUX_SYS_SECCOMP => seccomp::syscall(a1, a2, a3),
+        LINUX_SYS_PRCTL if a1 == 21 => seccomp::mode(),
+        LINUX_SYS_PRCTL if a1 == 22 && a2 == 2 => seccomp::syscall(1, 0, a3),
         LINUX_SYS_PRCTL => linux_prctl(a1, a2),
         LINUX_SYS_SETRLIMIT => linux_setrlimit(a1, a2),
         LINUX_SYS_GETTID => crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64,
@@ -919,6 +936,8 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_SCHED_GETPARAM => "sched_getparam",
         LINUX_SYS_SCHED_SETSCHEDULER => "sched_setscheduler",
         LINUX_SYS_SCHED_GETSCHEDULER => "sched_getscheduler",
+        LINUX_SYS_SCHED_GET_PRIORITY_MAX => "sched_get_priority_max",
+        LINUX_SYS_SCHED_GET_PRIORITY_MIN => "sched_get_priority_min",
         LINUX_SYS_GETPPID => "getppid",
         LINUX_SYS_ARCH_PRCTL => "arch_prctl",
         LINUX_SYS_GETTID => "gettid",

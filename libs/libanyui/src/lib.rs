@@ -4173,6 +4173,17 @@ pub extern "C" fn anyui_set_blur_behind(id: ControlId, radius: u32) {
     }
 }
 
+/// Request a glass material for a local rounded rectangle. Compositors
+/// without the feature ignore this command and retain the existing blur.
+#[no_mangle]
+pub extern "C" fn anyui_set_glass(id: ControlId, xy: u32, wh: u32) {
+    let st = state();
+    if let Some(idx) = st.windows.iter().position(|&w| w == id) {
+        let cmd = [0x103B, st.comp_windows[idx].window_id, syscall::get_tid(), xy, wh];
+        syscall::evt_chan_emit(st.channel_id, &cmd);
+    }
+}
+
 // ── Focus management ────────────────────────────────────────────────
 
 /// Programmatically set keyboard focus to a control.

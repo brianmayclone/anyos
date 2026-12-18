@@ -1,5 +1,5 @@
 //! NVCEC0 Compute B, QMD 05.00, NV C96F channel. All GPU addresses are
-//! assigned by the driver. Applications may only provide GEMV dimensions.
+//! assigned by the driver. Programs are fixed at build time.
 use libgpu_abi::Gemv;
 
 pub(super) const PUSH: usize = 0;
@@ -27,7 +27,7 @@ pub struct LocalMemory {
 
 /// All work except immutable weights uses the dedicated coherent workspace.
 /// SEND_PCAS and a single non-extended GPFIFO entry restrict it to low 40 bits.
-pub(super) fn valid_range(va: u64, bytes: usize, bits: u32) -> bool {
+pub(crate) fn valid_range(va: u64, bytes: usize, bits: u32) -> bool {
     va != 0
         && va
             .checked_add(bytes as u64)
@@ -57,7 +57,7 @@ impl LocalMemory {
         self.per_tpc as usize * self.tpcs as usize
     }
 
-    pub(super) fn disjoint(&self, addr: u64, len: usize) -> bool {
+    pub(crate) fn disjoint(&self, addr: u64, len: usize) -> bool {
         [
             (self.base, self.len()),
             (self.local_window, 1 << 32),
@@ -83,6 +83,38 @@ const fn method(offset: u32, length: u32) -> u32 {
 impl Launch {
     /// All ranges and job sizes must already have been validated by the queue.
     pub fn new(va: u64, local: LocalMemory, weights: u64, job: Gemv, seq: u32) -> Self {
+        let mut launch = Self::grid(
+            va,
+            local,
+            seq,
+            (job.rows as u32).div_ceil(4),
+            PROGRAM.len(),
+            18,
+        );
+        let cb = &mut launch.cb;
+        for (i, addr) in [weights, va + X as u64, va + Y as u64]
+            .into_iter()
+            .enumerate()
+        {
+            cb[224 + i * 2] = addr as u32;
+            cb[225 + i * 2] = (addr >> 32) as u32;
+        }
+        cb[230] = job.cols as u32;
+        cb[231] = job.rows as u32;
+        cb[232] = job.op;
+        launch
+    }
+
+    /// The two preassembled programs use 128 threads, no stack or spills,
+    /// one parameter bank at offset 0x380 and a one-dimensional grid.
+    pub(super) fn grid(
+        va: u64,
+        local: LocalMemory,
+        seq: u32,
+        blocks: u32,
+        code_len: usize,
+        registers: u32,
+    ) -> Self {
         let q = va + QMD as u64;
         let cb_addr = va + CB0 as u64;
         let release = va + RELEASE as u64;
@@ -120,12 +152,12 @@ impl Launch {
         d[17] = seq;
         d[19] = 1 << 16; // CWD_MEMBAR_TYPE_L1_SYSMEMBAR
         d[32] = (code >> 4) as u32;
-        d[33] = (code >> 36) as u32 | ((PROGRAM.len() as u32 >> 8) << 21);
+        d[33] = (code >> 36) as u32 | ((code_len as u32 >> 8) << 21);
         d[34] = 128 | (1 << 16); // four warps per CTA
-        d[35] = 1 | (18 << 8) | (1 << 17); // dimension Z, registers, barriers
+        d[35] = 1 | (registers << 8) | (1 << 17); // dimension Z, registers, barriers
         d[36] = (0x400 >> 7) | (9 << 11) | (26 << 17) | (9 << 23); // shared + SM config
         d[37] = (0x240 >> 4) << 16; // high local bytes per thread
-        d[39] = (job.rows as u32).div_ceil(4);
+        d[39] = blocks;
         d[40] = 1;
         d[41] = 1;
         d[42] = (cb_addr >> 6) as u32;
@@ -134,21 +166,11 @@ impl Launch {
         d[59] = (code >> 8) as u32;
         d[60] = (code >> 40) as u32;
 
-        // CUDA 12.8 sm_120 argument bank, EIATTR_PARAM_CBANK offset 0x380.
+        // CUDA sm_120 argument bank, EIATTR_PARAM_CBANK offset 0x380.
         let mut cb = [0; 256];
         cb[189] = (local.shared_window >> 32) as u32;
         cb[191] = (local.local_window >> 32) as u32;
         cb[223] = 0xfffdc0; // initial stack pointer
-        for (i, addr) in [weights, va + X as u64, va + Y as u64]
-            .into_iter()
-            .enumerate()
-        {
-            cb[224 + i * 2] = addr as u32;
-            cb[225 + i * 2] = (addr >> 32) as u32;
-        }
-        cb[230] = job.cols as u32;
-        cb[231] = job.rows as u32;
-        cb[232] = job.op;
         Self {
             push,
             qmd: d,

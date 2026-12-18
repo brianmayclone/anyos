@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate trusted GEMV and grid programs with LLVM. No device or ROCm runtime required."""
+"""Regenerate trusted GEMV, grid and Glassy programs with LLVM. No device or ROCm runtime required."""
 import argparse
 from itertools import product
 from pathlib import Path
@@ -37,7 +37,7 @@ def compile_program(work, arch, unit):
     base, descriptors = by_name[".rodata"]
     text_va, text = by_name[".text"]
     gap = text_va - base
-    kernels = ("gemv_f32", "gemv_q8") if unit == "gemv" else ("grid_u32",)
+    kernels = ("gemv_f32", "gemv_q8") if unit == "gemv" else ("grid_u32",) if unit == "grid" else ("glass_bgra",)
     if len(descriptors) != len(kernels) * 64 or not 256 <= gap <= 16384:
         raise ValueError("unexpected kernel descriptor layout")
     symbols = subprocess.check_output(["llvm-nm", "--defined-only", co], text=True)
@@ -66,7 +66,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="compare without writing")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        for name, arch in product(("gemv", "grid"), ("gfx1036", "gfx1100")):
+        for name, arch in product(("gemv", "grid", "glass"), ("gfx1036", "gfx1100")):
             binary = compile_program(Path(work), arch, name)
             dst = HERE / (name + "." + arch)
             if args.check:

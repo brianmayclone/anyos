@@ -545,6 +545,14 @@ mod rpc {
         BadQueueSeq,
         RmError,
         Unavailable,
+        Private,
+        Boot,
+        BadBoot,
+        SilentBoot,
+        RejectGroup,
+        WrongVa,
+        MapDenied,
+        UnmapDenied,
     }
     struct Memory {
         cpu: Vec<u8>,
@@ -578,7 +586,7 @@ mod rpc {
         if fault == Fault::BrokenHeader {
             set(&mut gpu, 28, 0xfffff000);
         }
-        let m = Memory {
+        let mut m = Memory {
             cpu,
             gpu,
             numbers: Counters {
@@ -590,6 +598,27 @@ mod rpc {
             fault,
             time: 0,
         };
+        if matches!(fault, Fault::Boot | Fault::BadBoot | Fault::SilentBoot) {
+            set(&mut m.cpu, 16, 2);
+            set(&mut m.cpu, 32, 0);
+            set(&mut m.gpu, 16, 0);
+            set(&mut m.gpu, 32, 2);
+            m.numbers = Counters { tx: 2, rx: 0 };
+            m.rx = 0;
+            if fault != Fault::SilentBoot {
+                let mut event = vec![0; PAGE];
+                set(&mut event, 40, 1);
+                set(&mut event, 48, 0x03000000);
+                set(&mut event, 52, 0x43505256);
+                set(&mut event, 56, 32);
+                set(
+                    &mut event,
+                    60,
+                    if fault == Fault::Boot { 0x1001 } else { 103 },
+                );
+                m.reply(event, true);
+            }
+        }
         (Transport::new(m, 0xdead).unwrap(), log)
     }
 
@@ -644,7 +673,12 @@ mod rpc {
         }
         fn release(&mut self, c: Counters) {
             assert_eq!(self.rx, c.rx);
-            assert_eq!(c.tx, self.numbers.tx.wrapping_add(1));
+            if self.fault == Fault::Boot {
+                assert_eq!((c.tx, c.rx), (2, 1));
+                assert_eq!(word(&self.cpu, 32), 1);
+            } else {
+                assert_eq!(c.tx, self.numbers.tx.wrapping_add(1));
+            }
             self.numbers = c;
             self.record("release");
         }
@@ -704,12 +738,138 @@ mod rpc {
             let end = 48 + word(&b, 56) as usize;
             assert!(b[end..].iter().all(|&v| v == 0));
             match word(&b, 60) {
+                76 if word(&b, 88) == 0x20801228 => {
+                    assert_eq!((word(&b, 84), end), (2, 104 + 488));
+                    assert_eq!(word(&b, 104), 4);
+                    for (i, (key, val)) in [(12, 0x0a04), (20, 12), (23, 8), (32, 2)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        assert_eq!(word(&b, 108 + i * 8), key);
+                        set(&mut b, 112 + i * 8, val);
+                    }
+                    self.record("topology");
+                }
                 76 => {
                     assert_eq!((word(&b, 84), word(&b, 88)), (4, 0xc36f0108));
                     assert_eq!(104 + word(&b, 96) as usize, end);
                     assert_eq!(word(&b, 100), 0);
                     b[104..end].fill(0x71);
                     self.record("control");
+                }
+                4 => {
+                    assert_eq!((end, word(&b, 84), word(&b, 92)), (144, 1, 0x3e));
+                    let index = word(&b, 88) - 7;
+                    assert!(index < 5);
+                    let flags = match index {
+                        0 => 0x401000,
+                        2 => 0x81000,
+                        _ => 0x1000,
+                    };
+                    assert_eq!(word(&b, 96), flags);
+                    assert_eq!(word(&b, 112), 4096);
+                    assert_eq!(word(&b, 120), 1);
+                    assert_eq!(word(&b, 128), 1 << 16);
+                    assert_eq!(word(&b, 136), 0x800000 + index);
+                    self.record("memory");
+                }
+                op @ (14 | 15) => {
+                    let index = word(&b, 92) - 7;
+                    assert!(matches!(index, 0 | 3 | 4));
+                    assert_eq!((word(&b, 84), word(&b, 88)), (1, 6));
+                    let address = 0x800000 + index * 4096;
+                    if op == 14 {
+                        assert_eq!(end, 136);
+                        assert_eq!(word(&b, 104), 4096);
+                        assert_eq!(word(&b, 112), if index == 0 { 0x8111 } else { 0x8110 });
+                        assert_eq!(word(&b, 120), address);
+                        if self.fault == Fault::WrongVa {
+                            set(&mut b, 120, address + 4096);
+                        }
+                        if self.fault == Fault::MapDenied {
+                            set(&mut b, 128, 0x61);
+                        }
+                        self.record("map");
+                    } else {
+                        assert_eq!(end, 120);
+                        assert_eq!(word(&b, 104), address);
+                        if self.fault == Fault::UnmapDenied {
+                            set(&mut b, 112, 0x61);
+                        }
+                        self.record("unmap");
+                    }
+                }
+                103 if matches!(
+                    self.fault,
+                    Fault::Private
+                        | Fault::RejectGroup
+                        | Fault::WrongVa
+                        | Fault::MapDenied
+                        | Fault::UnmapDenied
+                ) =>
+                {
+                    let (parent, handle, class) = (word(&b, 84), word(&b, 88), word(&b, 92));
+                    let (label, len) = match (parent, handle, class) {
+                        (0xdead, 0xdead, 0) => {
+                            assert_eq!(word(&b, 112), 0xdead);
+                            assert_eq!(word(&b, 116), u32::MAX);
+                            ("client", 120)
+                        }
+                        (0xdead, 1, 0x80) => {
+                            assert_eq!(word(&b, 116), 0xdead);
+                            ("device", 56)
+                        }
+                        (1, 2, 0x2080) => ("subdevice", 4),
+                        (1, 3, 0x90f1) => {
+                            assert_eq!(word(&b, 112), 0);
+                            ("vaspace", 48)
+                        }
+                        (1, 4, 0xa06c) => {
+                            assert_eq!(word(&b, 120), 3);
+                            if self.fault == Fault::RejectGroup {
+                                set(&mut b, 96, 0x61);
+                            }
+                            ("group", 20)
+                        }
+                        (4, 5, 0x9067) => {
+                            assert_eq!(word(&b, 112), 3);
+                            assert_eq!(word(&b, 116), 1);
+                            ("share", 12)
+                        }
+                        (1, 6, 0x70) => {
+                            assert_eq!(
+                                (word(&b, 120), word(&b, 124), word(&b, 128)),
+                                (u32::MAX, 255, 3)
+                            );
+                            ("virtual", 24)
+                        }
+                        _ => panic!("invalid private RM hierarchy"),
+                    };
+                    assert_eq!(word(&b, 100), len);
+                    assert_eq!(end, 112 + len as usize);
+                    self.record(label);
+                }
+                10 if matches!(
+                    self.fault,
+                    Fault::Private
+                        | Fault::RejectGroup
+                        | Fault::WrongVa
+                        | Fault::MapDenied
+                        | Fault::UnmapDenied
+                ) =>
+                {
+                    assert_eq!(word(&b, 84), 0);
+                    self.record(match word(&b, 88) {
+                        7..=11 => "-memory",
+                        6 => "-virtual",
+                        5 => "-share",
+                        4 => "-group",
+                        3 => "-vaspace",
+                        2 => "-subdevice",
+                        1 => "-device",
+                        0xdead => "-client",
+                        _ => panic!(),
+                    });
                 }
                 103 => {
                     assert_eq!((word(&b, 84), word(&b, 88), word(&b, 92)), (3, 4, 0xc56f));
@@ -737,6 +897,175 @@ mod rpc {
             self.reply(event, true);
             self.reply(b, false);
             Ok(())
+        }
+    }
+
+    #[test]
+    fn waits_for_firmware_event_before_client_creation() {
+        for fault in [Fault::Boot, Fault::BadBoot, Fault::SilentBoot] {
+            let (mut t, log) = ring(fault);
+            let result = t.wait_for_init();
+            if fault == Fault::Boot {
+                assert_eq!(result, Ok(()));
+                assert_eq!(*log.lock().unwrap(), ["acquire", "release"]);
+            } else {
+                assert_eq!(
+                    result,
+                    Err(if fault == Fault::BadBoot {
+                        Error::Device
+                    } else {
+                        Error::Timeout
+                    })
+                );
+                assert_eq!(t.wait_for_init(), Err(Error::Closed));
+                assert_eq!(*log.lock().unwrap(), ["acquire", "quarantine"]);
+            }
+        }
+    }
+
+    #[test]
+    fn private_memory_uses_iovas_and_fixed_gpu_addresses() {
+        use super::nvenc::rpc::{
+            context::{Graphics, Handles},
+            memory::{Mappings, Region},
+        };
+        for fault in [
+            Fault::Private,
+            Fault::MapDenied,
+            Fault::WrongVa,
+            Fault::UnmapDenied,
+        ] {
+            let (t, log) = ring(fault);
+            let mut ctx = Graphics::open(
+                t,
+                Handles {
+                    device: 1,
+                    subdevice: 2,
+                    vaspace: 3,
+                    group: 4,
+                    share: 5,
+                },
+            )
+            .unwrap();
+            assert_eq!(ctx.blackwell_tpcs().unwrap(), 96);
+            let regions = core::array::from_fn(|i| Region {
+                handle: 7 + i as u32,
+                bytes: 4096,
+                io: (0x800000 + i as u64) * 4096,
+                va: matches!(i, 0 | 3 | 4).then_some(0x800000 + i as u64 * 4096),
+                notifier: i == 2,
+                read_only: i == 0,
+            });
+            for bad in [
+                Region {
+                    io: regions[0].io,
+                    ..regions[4]
+                },
+                Region {
+                    va: regions[0].va,
+                    ..regions[4]
+                },
+                Region {
+                    io: 1 << 47,
+                    ..regions[4]
+                },
+                Region {
+                    handle: 4,
+                    ..regions[4]
+                },
+                Region {
+                    va: Some(1 << 40),
+                    ..regions[4]
+                },
+            ] {
+                let mut invalid = regions;
+                invalid[4] = bad;
+                assert_eq!(
+                    unsafe { Mappings::open(&mut ctx, 6, invalid) }.err(),
+                    Some(Error::Invalid)
+                );
+            }
+            // In-memory peer, no address can be published to hardware.
+            let result = unsafe { Mappings::open(&mut ctx, 6, regions) };
+            if fault == Fault::UnmapDenied {
+                assert_eq!(result.unwrap().close(&mut ctx), Err(Error::Device));
+                assert!(ctx.client().is_none());
+                drop(ctx);
+                let log = log.lock().unwrap();
+                assert!(log.contains(&"unmap") && log.iter().all(|s| !s.starts_with('-')));
+                continue;
+            } else if fault == Fault::Private {
+                result.unwrap().close(&mut ctx).unwrap();
+            } else {
+                assert_eq!(result.err(), Some(Error::Device));
+            }
+            drop(ctx);
+            let log = log.lock().unwrap();
+            let count = |name| log.iter().filter(|&&s| s == name).count();
+            assert_eq!(count("virtual"), 1);
+            assert_eq!(count("memory"), if fault == Fault::Private { 5 } else { 1 });
+            assert_eq!(count("map"), if fault == Fault::Private { 3 } else { 1 });
+            assert_eq!(count("unmap"), if fault == Fault::Private { 3 } else { 0 });
+            assert_eq!(
+                count("-memory"),
+                if fault == Fault::WrongVa {
+                    0
+                } else {
+                    count("memory")
+                }
+            );
+            assert_eq!(count("-virtual"), usize::from(fault != Fault::WrongVa));
+            assert_eq!(count("-client"), usize::from(fault != Fault::WrongVa));
+        }
+    }
+
+    #[test]
+    fn private_graphics_client_lifetime() {
+        use super::nvenc::rpc::context::{Graphics, Handles};
+        let ids = Handles {
+            device: 1,
+            subdevice: 2,
+            vaspace: 3,
+            group: 4,
+            share: 5,
+        };
+        let (t, log) = ring(Fault::Private);
+        assert!(Graphics::open(t, Handles { device: 4, ..ids }).is_err());
+        assert!(log.lock().unwrap().is_empty());
+        let (t, log) = ring(Fault::Private);
+        let mut g = Graphics::open(t, ids).unwrap();
+        g.quarantine();
+        assert_eq!(g.close(), Err(Error::Closed));
+        assert!(g.client().is_none());
+        drop(g);
+        assert!(log.lock().unwrap().iter().all(|s| !s.starts_with('-')));
+        for fault in [Fault::Private, Fault::RejectGroup] {
+            let (t, log) = ring(fault);
+            let result = Graphics::open(t, ids);
+            if fault == Fault::Private {
+                let mut g = result.unwrap();
+                assert_eq!(g.handles().group, 4);
+                assert!(!g.unused(2));
+                assert!(g.unused(99));
+                assert!(g.client().is_some());
+                g.close().unwrap();
+                assert!(g.client().is_none());
+            } else {
+                assert_eq!(result.err(), Some(Error::Device));
+            }
+            let trace: Vec<_> = log
+                .lock()
+                .unwrap()
+                .iter()
+                .copied()
+                .filter(|s| !matches!(*s, "acquire" | "event" | "release"))
+                .collect();
+            let mut expected = vec!["client", "device", "subdevice", "vaspace", "group"];
+            if fault == Fault::Private {
+                expected.extend(["share", "-share", "-group"]);
+            }
+            expected.extend(["-vaspace", "-subdevice", "-device", "-client"]);
+            assert_eq!(trace, expected);
         }
     }
 

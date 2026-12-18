@@ -139,6 +139,10 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 |----------|-----------|-------------|
 | `exit` | `fn exit(code: u32) -> !` | Terminate process with exit code. Never returns. |
 | `getpid` | `fn getpid() -> u32` | Get current thread ID. |
+| `restrict_tasks` | `fn restrict_tasks(limit: u32) -> bool` | Enter a stricter task group for this thread and future descendants. Each thread counts as one slot. |
+| `task_limit` | `fn task_limit() -> u32` | Current native group ceiling or `u32::MAX` for unlimited. |
+| `task_count` | `fn task_count() -> u32` | Live tasks in this native group and its descendants. |
+| `task_denials` | `fn task_denials() -> u32` | Creations refused by this native group's ceiling. |
 | `yield_cpu` | `fn yield_cpu()` | Voluntary context switch to scheduler. |
 | `sleep` | `fn sleep(ms: u32)` | Sleep for `ms` milliseconds. |
 | `sbrk` | `fn sbrk(increment: i32) -> usize` | Grow/shrink heap. Returns new program break address. |

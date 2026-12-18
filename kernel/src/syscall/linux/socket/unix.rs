@@ -149,6 +149,15 @@ fn address(p: u64, n: u64, bind: bool) -> Result<(Address<'static>, Vec<u8>), i3
         return Ok((Address::Name(Cow::Owned(name.to_vec()), netns::current_id()), bytes));
     }
     let path = core::str::from_utf8(name.split(|b| *b == 0).next().unwrap()).map_err(|_| EINVAL)?;
+    if !bind {
+        let visible = mounts::pseudo(path);
+        if let Some(number) = visible.strip_prefix("/proc/self/fd/").filter(|n| !n.contains('/')) {
+            let fd = number.parse::<u32>().map_err(|_| ENOENT)?;
+            let entry = scheduler::current_fd_get(fd).ok_or(ENOENT)?;
+            let FdKind::LinuxPath { id } = entry.kind else { return Err(ECONNREFUSED) };
+            return Ok((Address::Mounted(opath::live_socket(id)?), bytes));
+        }
+    }
     let translated = linux_translate_absolute_path(&linux_lookup_path(path)?);
     let absolute = linux_resolve_translated_path(&translated, !bind, true)?;
     if bind && mounts::readonly(&absolute) {

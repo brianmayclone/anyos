@@ -278,8 +278,7 @@ central registry without a risky flag day.
 ## Desktop preferences and login
 
 The compositor records the authenticated account name in the system key
-`system/login/state/last_user` before changing its identity. An empty
-previous value identifies the first successful desktop login. The compositor
+`system/login/state/last_user` before changing its identity. The compositor
 then reads the selected account's preferences through
 `libconf_schema::profile`. The user hive is resolved by ConfD.
 
@@ -289,7 +288,6 @@ then reads the selected account's preferences through
 | `profiles/language` | The compositor sets LANG before launching session applications. |
 | `profiles/accent` | Settings and LibAnyUI look up the accent by style name. |
 | `profiles/wallpaper` | The compositor records the file name only after decoding the image successfully. |
-| `profiles/lxe_welcome` | LXE Manager records the first offer and selection. |
 | `profile/dock_settings/config/*` | Position, size, auto-hide and magnification of the dock. |
 
 An older language.conf, current_style or UID entry in /System/users/wallpapers

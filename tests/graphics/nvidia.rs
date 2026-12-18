@@ -11,8 +11,9 @@ mod native;
 
 #[path = "../../drivers/gpu/nvidia/mod.rs"]
 mod compute;
+use compute::glass::{Glass, GLASS_WORKSPACE_SIZE};
 use compute::{Binding, ChannelLease, LocalMemory, Mapping, WeightLease, WORKSPACE_SIZE};
-use native::{Adapter, Queue};
+use native::{Adapter, GlassEngine, Queue};
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::Arc;
@@ -74,8 +75,11 @@ struct Model {
 
 impl Model {
     fn make(state: Arc<State>) -> Box<Self> {
+        Self::with_size(state, WORKSPACE_SIZE)
+    }
+    fn with_size(state: Arc<State>, bytes: usize) -> Box<Self> {
         let ctrl = Arena::new(0x3000);
-        let work = Arena::new(WORKSPACE_SIZE);
+        let work = Arena::new(bytes);
         let b = Binding {
             adapter: ADAPTER,
             sm_version: 0xa04,
@@ -84,7 +88,7 @@ impl Model {
             work: Mapping {
                 cpu: work.0,
                 va: BASE,
-                len: WORKSPACE_SIZE,
+                len: bytes,
             },
             local: LocalMemory {
                 base: 0xa00000000,
@@ -156,11 +160,71 @@ impl Model {
         assert_eq!(bits(544, 32), i as u64 + 1);
         assert_eq!(bits(1024, 53) << 4, BASE + 4096);
         assert_eq!(bits(1088, 16), 128);
-        assert_eq!(bits(1128, 9), 18);
+
         assert_eq!(bits(1344, 51) << 6, BASE + 1024);
         assert_eq!(bits(1395, 13) << 4, 1024);
         assert_eq!(bits(1856, 4), 9);
         assert_eq!(bits(1888, 49) << 8, BASE + 4096);
+        if self.work.1.size() == GLASS_WORKSPACE_SIZE {
+            assert_eq!(bits(1128, 9), 40);
+            assert_eq!(bits(1077, 9), 14464 >> 8);
+            assert_eq!(
+                self.work.bytes(4096, 14464),
+                include_bytes!("../../drivers/gpu/nvidia/glass.sm120")
+            );
+            let p = |n| self.work.word(1024 + 0x380 + 4usize * n);
+            let scene = 24576;
+            let frost = scene + 4_800_000;
+            let target = frost + 4_800_000;
+            for (j, addr) in [scene, frost, target].into_iter().enumerate() {
+                assert_eq!(
+                    p(j * 2) as u64 | (p(j * 2 + 1) as u64) << 32,
+                    BASE + addr as u64
+                );
+            }
+            let n = (p(6) * p(7)) as usize;
+            assert_eq!(bits(1248, 32), n.div_ceil(128) as u64);
+            assert_eq!(p(8), (p(6) as f32).to_bits());
+            assert_eq!(p(9), (p(7) as f32).to_bits());
+            assert_eq!(self.work.word(2048), !(i + 1));
+            if i == 0 {
+                assert_eq!(n, 1024);
+                assert_eq!(p(16), 0.6f32.to_bits());
+                assert_eq!(self.work.word(scene + 511 * 4), 0xff202020);
+                assert_eq!(self.work.word(scene + 512 * 4), 0xffdddddd);
+                assert_eq!(self.work.word(frost + 512 * 4), 0xff202020);
+            }
+            let mode = self.state.mode.load(SeqCst);
+            if mode == 1 {
+                return;
+            }
+            if mode == 2 {
+                self.work.put(2048, i);
+                return;
+            }
+            // Recorded probe samples only. This exercises the queue and
+            // readback checks, not instruction execution.
+            for j in 0..n {
+                assert_eq!(self.work.word(target + j * 4), 0);
+                if mode == 5 && j == n - 1 {
+                    continue;
+                }
+                let sample = if mode == 3 {
+                    0
+                } else {
+                    match j {
+                        16 => 83,
+                        528 => 132,
+                        1008 => 203,
+                        _ => 42,
+                    }
+                };
+                self.work.put(target + j * 4, 0xff000000 | sample);
+            }
+            self.work.put(2048, i + 1);
+            return;
+        }
+        assert_eq!(bits(1128, 9), 18);
         assert_eq!(
             self.work.bytes(4096, 1408),
             include_bytes!("../../drivers/gpu/nvidia/gemv.sm120")
@@ -257,7 +321,7 @@ unsafe impl ChannelLease for Model {
         self.state.mode.load(SeqCst) == 4
     }
     fn quarantine(&self) {
-        assert!(self.state.pinned.load(SeqCst));
+        assert!(self.work.1.size() == GLASS_WORKSPACE_SIZE || self.state.pinned.load(SeqCst));
         assert!(!self.state.failed.swap(true, SeqCst));
     }
 }
@@ -374,4 +438,235 @@ fn resident_matrices_ring_wrap_and_ownership() {
     }
     queue.release(0x1000);
     assert_eq!(state.posts.load(SeqCst), 18);
+}
+
+#[test]
+fn glass_checks_lease_probe_and_context_loss() {
+    let state = Arc::<State>::default();
+    assert!(Glass::open(ADAPTER, Model::make(state.clone())).is_none());
+    let mut model = Model::with_size(state.clone(), GLASS_WORKSPACE_SIZE);
+    model.b.ring = model.work.0 + GLASS_WORKSPACE_SIZE - 256;
+    assert!(Glass::open(ADAPTER, model).is_none());
+    assert_eq!(state.posts.load(SeqCst), 0);
+    state.mode.store(3, SeqCst);
+    assert!(Glass::open(
+        ADAPTER,
+        Model::with_size(state.clone(), GLASS_WORKSPACE_SIZE)
+    )
+    .is_none());
+    for mode in [1, 2, 4, 5] {
+        let state = Arc::<State>::default();
+        let mut glass = Glass::open(
+            ADAPTER,
+            Model::with_size(state.clone(), GLASS_WORKSPACE_SIZE),
+        )
+        .unwrap();
+        assert!(glass.adapter() == ADAPTER);
+        let params = [33f32, 17., 8., 1., 16., 16., 1., 0., 0.25, 0., 0., 0.].map(f32::to_bits);
+        let scene = [0xff999999; 33 * 17];
+        let mut frost = [0xff111111; 33 * 17];
+        assert!(!glass.render(17, 33, &scene, &mut frost, &params));
+        assert!(!glass.render(33, 17, &scene, &mut frost[1..], &params));
+        assert_eq!(state.posts.load(SeqCst), 1);
+        assert!(glass.render(33, 17, &scene, &mut frost, &params));
+        assert_eq!(frost[560], 0xff00002a);
+        state.mode.store(mode, SeqCst);
+        frost.fill(0xff111111);
+        assert!(!glass.render(33, 17, &scene, &mut frost, &params));
+        assert!(state.failed.load(SeqCst));
+        let posts = state.posts.load(SeqCst);
+        state.mode.store(0, SeqCst);
+        assert!(!glass.render(33, 17, &scene, &mut frost, &params));
+        assert_eq!(state.posts.load(SeqCst), posts);
+        assert_eq!(frost, [0xff111111; 33 * 17]);
+    }
+}
+
+// Compile the production R570 RPC bridge too. Its transport framing has
+// separate transcript coverage in nvidia_encode.rs.
+#[allow(dead_code)]
+#[path = "../../drivers/gpu/nvidia/encode.rs"]
+mod nvenc;
+use nvenc::rpc;
+#[path = "../../drivers/gpu/nvidia/channel.rs"]
+mod channel;
+
+struct Client {
+    log: Arc<std::sync::Mutex<Vec<u32>>>,
+    fail: u32,
+}
+impl channel::Client for Client {
+    fn control(&mut self, object: u32, op: u32, data: &mut [u8]) -> bool {
+        self.log.lock().unwrap().push(op);
+        match op {
+            0x800292 => {
+                assert_eq!((object, data.len()), (1, 404));
+                for (i, c) in [3u32, 0xc661, 0xc96f, 0xcec0].into_iter().enumerate() {
+                    data[4 * i..4 * i + 4].copy_from_slice(&c.to_le_bytes());
+                }
+                if self.fail == 1 {
+                    data[0] = 101;
+                }
+            }
+            0xc36f0108 => {
+                assert_eq!(object, 7);
+                data.copy_from_slice(&TOKEN.to_le_bytes());
+            }
+            0xa06c0101 => {
+                assert_eq!(object, 2);
+                assert!(data == [1, 0] || data == [0, 0]);
+                if data == [0, 0] {
+                    return true;
+                }
+            }
+            _ => panic!("unexpected RM control"),
+        }
+        self.fail != op
+    }
+    fn alloc(&mut self, parent: u32, object: u32, class: u32, data: &mut [u8]) -> bool {
+        self.log.lock().unwrap().push(class);
+        if class == 0xc96f {
+            assert_eq!((parent, object, data.len()), (2, 7, 368));
+            let field = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+            assert_eq!(
+                [
+                    field(0),
+                    field(8),
+                    field(12),
+                    field(16),
+                    field(20),
+                    field(24),
+                    field(28),
+                    field(32),
+                    field(128),
+                    field(136)
+                ],
+                [6, 0, 0xbe, 2, 0x4000c0, 3, 4, 5, 0, 1]
+            );
+        } else {
+            assert_eq!((parent, object, class, data.len()), (7, 8, 0xcec0, 0));
+        }
+        self.fail != class
+    }
+    fn free(&mut self, object: u32) -> bool {
+        self.log.lock().unwrap().push(object);
+        self.fail != object
+    }
+}
+struct Owner(Box<Model>, Client);
+// SAFETY: Model pins its backing allocations and performs no real I/O.
+unsafe impl channel::Owner for Owner {
+    type Rm = Client;
+    fn rm(&mut self) -> &mut Client {
+        &mut self.1
+    }
+    fn mappings(&self) -> (Binding, channel::Objects) {
+        let mut b = self.0.b;
+        b.token = 0; // the token must come from the GSP-RM reply
+        (
+            b,
+            channel::Objects {
+                device: 1,
+                group: 2,
+                context: 3,
+                vaspace: 4,
+                userd: 5,
+                notifier: 6,
+                channel: 7,
+                compute: 8,
+                ring_va: 0xbe00000000,
+                usermode_class: 0xc661,
+            },
+        )
+    }
+    fn micros(&self) -> u64 {
+        self.0.micros()
+    }
+    fn faulted(&self) -> bool {
+        self.0.faulted()
+    }
+    fn quarantine(&self) {
+        self.0.quarantine()
+    }
+}
+
+#[test]
+fn rm_allocation_and_rollback() {
+    for fail in [1, 0xc96f, 0xcec0, 0xc36f0108, 0xa06c0101, 8, 0] {
+        let state = Arc::<State>::default();
+        let log = Arc::<std::sync::Mutex<Vec<u32>>>::default();
+        let owner = Owner(
+            Model::with_size(state.clone(), GLASS_WORKSPACE_SIZE),
+            Client {
+                log: log.clone(),
+                fail,
+            },
+        );
+        let lease = channel::open_glass(ADAPTER, owner);
+        if matches!(fail, 0 | 8) {
+            let engine = Glass::open(ADAPTER, lease.unwrap()).unwrap();
+            let mut queue = Queue::new(ADAPTER);
+            assert!(queue.attach_glass(Box::new(engine)));
+            assert_eq!(queue.caps(), GPU_COMPUTE_GLASS);
+            let job = glass::Job {
+                width: 33,
+                height: 17,
+                pci_id: ADAPTER.pci_id,
+                location: ADAPTER.location,
+                params: [33f32, 17., 8., 0., 16., 16., 1., 0., 0.2, 0., 0., 0.].map(f32::to_bits),
+            };
+            assert!(queue.render_glass(&job, &[0; 561], &mut [0; 561]));
+            drop(queue);
+        } else {
+            assert!(lease.is_none());
+            assert_eq!(state.posts.load(SeqCst), 0);
+        }
+        let expected: &[u32] = match fail {
+            1 => &[0x800292],
+            0xc96f => &[0x800292, 0xc96f],
+            0xcec0 => &[0x800292, 0xc96f, 0xcec0, 7],
+            0xc36f0108 => &[0x800292, 0xc96f, 0xcec0, 0xc36f0108, 8, 7],
+            8 => &[
+                0x800292, 0xc96f, 0xcec0, 0xc36f0108, 0xa06c0101, 0xa06c0101, 8,
+            ],
+            _ => &[
+                0x800292, 0xc96f, 0xcec0, 0xc36f0108, 0xa06c0101, 0xa06c0101, 8, 7,
+            ],
+        };
+        assert_eq!(*log.lock().unwrap(), expected);
+        assert_eq!(state.failed.load(SeqCst), fail == 8);
+    }
+}
+
+#[test]
+fn glass_loss_revokes_only_the_lost_capability() {
+    let gemv = Arc::<State>::default();
+    let state = Arc::<State>::default();
+    let mut queue = Queue::new(ADAPTER);
+    let engine = Glass::open(
+        ADAPTER,
+        Model::with_size(state.clone(), GLASS_WORKSPACE_SIZE),
+    )
+    .unwrap();
+    assert!(queue.attach_glass(Box::new(engine)));
+    assert!(queue.attach(compute::verified(ADAPTER, Model::make(gemv.clone())).unwrap()));
+    let ops = GPU_COMPUTE_GEMV_F32 | GPU_COMPUTE_GEMV_Q8_0;
+    assert_eq!(queue.caps(), ops | GPU_COMPUTE_GLASS);
+    let mut job = glass::Job {
+        width: 33,
+        height: 17,
+        pci_id: ADAPTER.pci_id,
+        location: ADAPTER.location ^ 1,
+        params: [33f32, 17., 8., 0., 16., 16., 1., 0., 0.2, 0., 0., 0.].map(f32::to_bits),
+    };
+    let mut dst = [0xff112233; 561];
+    assert!(!queue.render_glass(&job, &[0; 561], &mut dst));
+    assert_eq!(queue.caps(), ops | GPU_COMPUTE_GLASS);
+    job.location = ADAPTER.location;
+    state.mode.store(5, SeqCst);
+    assert!(!queue.render_glass(&job, &[0; 561], &mut dst));
+    assert_eq!(dst, [0xff112233; 561]);
+    assert_eq!(queue.caps(), ops);
+    assert!(state.failed.load(SeqCst));
+    assert!(!gemv.failed.load(SeqCst));
 }

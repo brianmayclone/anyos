@@ -6,7 +6,7 @@ use anyos_std::icons;
 use anyos_std::{String, Vec};
 
 /// Icon size to load (pixels).
-pub const ICON_SIZE: u32 = 20;
+pub const ICON_SIZE: u32 = 28;
 
 /// Metadata for an installed application bundle.
 pub struct AppEntry {
@@ -14,7 +14,7 @@ pub struct AppEntry {
     pub keywords: String,
     pub path: String,
     /// Decoded ARGB8888 icon pixels (ICON_SIZE x ICON_SIZE), or empty if missing.
-    pub icon: Vec<u32>,
+    pub icon: Option<Vec<u32>>,
 }
 
 /// Scans `/Applications/` for `.app` bundles, returning them sorted by name.
@@ -23,13 +23,12 @@ pub fn scan_apps() -> Vec<AppEntry> {
     for path in icons::collect_app_bundles() {
         let folder_name = path.rsplit('/').next().unwrap_or(path.as_str());
         let (display_name, keywords) = read_app_info(&path, folder_name);
-        let icon = load_icon(&path);
 
         apps.push(AppEntry {
             name: display_name,
             keywords,
             path,
-            icon,
+            icon: None,
         });
     }
     apps.sort_by(|a, b| {
@@ -60,8 +59,12 @@ fn read_app_info(bundle_path: &str, folder_name: &str) -> (String, String) {
         anyos_std::fs::close(fd);
         if let Some(data) = fbuf.get(..n as usize) {
             for line in data.split(|&b| b == b'\n') {
-                let Ok(text) = core::str::from_utf8(line) else { continue };
-                let Some((key, value)) = text.trim().split_once('=') else { continue };
+                let Ok(text) = core::str::from_utf8(line) else {
+                    continue;
+                };
+                let Some((key, value)) = text.trim().split_once('=') else {
+                    continue;
+                };
                 let value = value.trim();
                 match key {
                     "name" if !value.is_empty() => name = String::from(value),
@@ -75,7 +78,7 @@ fn read_app_info(bundle_path: &str, folder_name: &str) -> (String, String) {
 }
 
 /// Load and decode the Icon.ico from an app bundle at ICON_SIZE.
-fn load_icon(bundle_path: &str) -> Vec<u32> {
+pub fn load_icon(bundle_path: &str) -> Vec<u32> {
     let mut ico_path = String::from(bundle_path);
     ico_path.push_str("/Icon.ico");
 

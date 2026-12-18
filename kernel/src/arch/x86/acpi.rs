@@ -55,6 +55,7 @@ pub struct AcpiInfo {
     pub mcfg_segments: Vec<McfgSegment>,
     /// Validated VT-d register location or the reason this DMAR cannot be used.
     pub(crate) dmar: Option<super::vtd::Result<super::vtd::Unit>>,
+    pub(crate) ivrs: Option<super::amdvi::Result<super::amdvi::Scope>>,
     pub(crate) vfct: Vfct,
 }
 
@@ -184,6 +185,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     let mut srat = Vec::new();
     let mut slit = Vec::new();
     let mut dmar = None;
+    let mut ivrs = None;
     let mut vfct = None;
 
     for table_phys in table_addrs {
@@ -200,6 +202,8 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         if !(header_size as usize..=capacity).contains(&(table_len as usize)) {
             if &table_sig == b"DMAR" {
                 dmar = Some(Err("invalid DMAR length"));
+            } else if &table_sig == b"IVRS" {
+                ivrs = Some(Err("invalid IVRS length"));
             } else if &table_sig == b"VFCT" {
                 vfct = Some(Err("invalid VFCT length"));
             }
@@ -236,6 +240,14 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
                 crate::serial_verbose_println!("  ACPI: VFCT found (len={})", table_len);
                 Ok(copy)
             });
+        } else if &table_sig == b"IVRS" {
+            let base = acpi_map(table_phys, table_len) as *const u8;
+            let bytes = unsafe { core::slice::from_raw_parts(base, table_len as usize) };
+            ivrs = Some(if ivrs.is_some() {
+                Err("duplicate IVRS")
+            } else {
+                super::amdvi::parse(bytes)
+            });
         } else if &table_sig == b"DMAR" {
             let base = acpi_map(table_phys, table_len) as *const u8;
             let bytes = unsafe { core::slice::from_raw_parts(base, table_len as usize) };
@@ -266,6 +278,10 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
             crate::serial_verbose_println!("  ACPI: DMAR {:?}", result);
         }
         info.dmar = dmar;
+        if let Some(result) = &ivrs {
+            crate::serial_println!("[amd-vi] IVRS {:?}", result.as_ref().map(|s| s.unit));
+        }
+        info.ivrs = ivrs;
         info.vfct = vfct;
     }
 
@@ -473,6 +489,7 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         isos,
         mcfg_segments: Vec::new(), // Populated by caller from MCFG table
         dmar: None,
+        ivrs: None,
         vfct: None,
     })
 }

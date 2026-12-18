@@ -1,6 +1,13 @@
 //! GB202 R570.144 boot buffers, before any device receives an address.
 //! The caller owns the staged image. Drop reclaims all unpublished buffers,
 //! including on a failed allocation or a file read partway through staging.
+#[path = "stage/address.rs"]
+pub mod address;
+#[path = "stage/boot.rs"]
+pub mod boot;
+#[path = "stage/graphics.rs"]
+pub mod graphics;
+
 use super::{
     gsp::{Bundle, ColdBoot, Error, File, Part, PAGE},
     rpc,
@@ -128,8 +135,7 @@ fn load<P: Memory>(source: &dyn File, section: Part) -> Result<P, Error> {
     Ok(dest)
 }
 
-fn ptes<P: Memory>(m: &mut P, offset: usize) {
-    let base = m.addr();
+fn write_ptes<P: Memory>(m: &mut P, offset: usize, base: u64) {
     let count = m.bytes().len() / PAGE;
     let dst = m.bytes_mut();
     for i in 0..count {
@@ -152,6 +158,7 @@ fn region<P: Memory>(args: &mut [u8], index: usize, name: &[u8], region: &P) {
 /// bytes. Publishing COT requires a separate handoff with device ownership,
 /// mapped DMA, reserved VRAM and a functioning RM initialization path.
 pub struct Stage<P: Memory> {
+    app_version: u32,
     pub image: Vec<P>,
     pub radix: P,
     pub boot: P,
@@ -170,6 +177,7 @@ pub struct Stage<P: Memory> {
 /// PCI segment zero, from the kernel's live config-space view. These are
 /// device aperture bases. The CPU framebuffer address can be offset within
 /// an aperture and must not be substituted for the physical FB BAR here.
+#[derive(Clone, Copy)]
 pub struct BootDevice {
     pub bdf: (u8, u8, u8),
     pub gop_owner: Option<(u8, u8, u8)>,
@@ -305,7 +313,8 @@ impl<P: Memory> Stage<P> {
         )?;
         fmc_hash.verify(&FMC)?;
         let mut shared = run::<P>(SHARED_PAGES)?;
-        ptes(&mut shared, 0);
+        let shared_base = shared.addr();
+        write_ptes(&mut shared, 0, shared_base);
         let status = (QUEUE_PAGES + 1) * PAGE;
         rpc::init_command(&mut shared.bytes_mut()[PAGE..status]).map_err(|_| Error::Descriptor)?;
         // The peer initializes the status queue. Never fabricate its header.
@@ -324,7 +333,7 @@ impl<P: Memory> Stage<P> {
             .zip([b"LOGINIT".as_slice(), b"LOGINTR", b"LOGRM"])
             .enumerate()
         {
-            ptes(log, 8);
+            write_ptes(log, 8, log.addr());
             region(libos.bytes_mut(), i, name, log);
         }
         region(libos.bytes_mut(), 3, b"RMARGS", &rm_args);
@@ -369,6 +378,7 @@ impl<P: Memory> Stage<P> {
             return Err(Error::Range);
         }
         let staged = Self {
+            app_version: bundle.boot.app_version,
             minimum_fb_bytes,
             image,
             radix,

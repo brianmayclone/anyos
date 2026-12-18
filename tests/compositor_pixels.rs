@@ -8,8 +8,9 @@ pub use std::println;
 
 pub mod desktop {
     pub mod theme {
+        thread_local!(pub static SCALE: std::cell::Cell<i32> = const {std::cell::Cell::new(100)});
         pub fn scale_i32(v: i32) -> i32 {
-            v
+            (v * SCALE.get() + 50) / 100
         }
     }
 }
@@ -57,8 +58,8 @@ pub mod display {
     pub fn get_rotation(_: u32) -> u32 {
         0
     }
-    pub fn flush(_: u32, _: u32, _: u32, _: u32, _: u32) {
-        unreachable!()
+    pub fn flush(id: u32, x: u32, y: u32, w: u32, h: u32) {
+        assert_eq!((id, x, y, w, h), (1, 0, 0, super::WIDTH, super::HEIGHT));
     }
 }
 #[path = "../system/compositor/compositor/src/compositor/mod.rs"]
@@ -447,4 +448,116 @@ fn shadow_continues_through_transparent_corners_without_darkening_the_interior()
         assert_eq!(pixel(30, 47), 0xffffffff);
         assert_ne!(pixel(29, 47), 0xffffffff);
     }
+}
+
+#[test]
+fn borderless_corners_keep_the_unblurred_shadow_across_damage() {
+    fn frame(radius: u32) -> Vec<u32> {
+        let (fb, mut c) = scene();
+        let id = paint(&mut c, 30, 20, 64, 54, 0x80555555, true, radius);
+        let layer = c.get_layer_mut(id).unwrap();
+        for row in [0, 53] {
+            let pixels = &mut layer.pixels[row * 64..(row + 1) * 64];
+            pixels[..8].fill(0);
+            pixels[55..].fill(0);
+        }
+        c.damage_all();
+        assert_frame(&fb, &mut c);
+        for (x, y) in [(30, 20), (93, 73), (30, 73), (93, 20)] {
+            c.add_damage(Rect::new(x, y, 2, 1));
+            assert_frame(&fb, &mut c);
+        }
+        c.back_buffer.to_vec()
+    }
+    let plain = frame(0);
+    let blurred = frame(7);
+    for row in [20, 73] {
+        let start = row * WIDTH as usize + 30;
+        assert_eq!(plain[start..start + 8], blurred[start..start + 8]);
+        assert_eq!(plain[start + 55..start + 64], blurred[start + 55..start + 64]);
+        assert_ne!(plain[start + 32], blurred[start + 32]);
+    }
+}
+
+#[test]
+fn secondary_scanout_preserves_rounded_corners() {
+    fn frame(blur: u32, rotation: u8) -> Vec<u32> {
+        let (_primary, mut c) = scene();
+        let mut fb = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+        c.outputs.push(compositor::Output {
+            id: 1,
+            virtual_x: WIDTH as i32,
+            virtual_y: 0,
+            fb_ptr: fb.as_mut_ptr(),
+            fb_width: WIDTH,
+            fb_height: HEIGHT,
+            fb_pitch: PITCH * 4,
+            back_buffer: vec![0; (WIDTH * HEIGHT) as usize],
+            damage: Vec::new(),
+            primary: false,
+            mirror_of: None,
+            scale_percent: 150,
+            rotation,
+        });
+        let id = paint(&mut c, WIDTH as i32 + 30, 20, 64, 54, 0x80555555, true, blur);
+        let layer = c.get_layer_mut(id).unwrap();
+        for row in [0, 53] {
+            let pixels = &mut layer.pixels[row * 64..(row + 1) * 64];
+            pixels[..8].fill(0);
+            pixels[56..].fill(0);
+        }
+        c.render_secondary_outputs(true);
+        assert!(fb.chunks_exact(PITCH as usize).all(|row|
+            row[WIDTH as usize..].iter().all(|&pixel| pixel == SENTINEL)));
+        fb
+    }
+    for rotation in [0, 2] {
+        let plain = frame(0, rotation);
+        let blurred = frame(7, rotation);
+        for y in [20, 73] {
+            let index = |x: u32| if rotation == 0 {
+                (y * PITCH + x) as usize
+            } else {
+                ((HEIGHT - 1 - y) * PITCH + WIDTH - 1 - x) as usize
+            };
+            for x in (30..38).chain(86..94) {
+                assert_ne!(plain[index(x)], SENTINEL);
+                assert_eq!(plain[index(x)], blurred[index(x)]);
+            }
+            assert_ne!(plain[index(62)], blurred[index(62)]);
+        }
+    }
+}
+
+#[test]
+fn decorated_blur_respects_the_scaled_frame_mask() {
+    use compositor::corners::{bottom, radius, title_row};
+    fn frame(blur: u32) -> (Vec<u32>, Vec<u32>) {
+        let (fb, mut c) = scene();
+        let id = paint(&mut c, 30, 20, 64, 54, 0x80555555, true, blur);
+        let layer = c.get_layer_mut(id).unwrap();
+        layer.rounded_frame = true;
+        for row in 0..radius() as usize {
+            title_row(&mut layer.pixels[row * 64..(row + 1) * 64], row as u32, radius(), 0x80555555);
+        }
+        bottom(&mut layer.pixels, 64, 54, radius(), Rect::new(0, 0, 64, 54));
+        let mask = layer.pixels.clone();
+        c.damage_all();
+        assert_frame(&fb, &mut c);
+        (mask, c.back_buffer.to_vec())
+    }
+    for scale in [100, 125, 150, 200, 250] {
+        desktop::theme::SCALE.set(scale);
+        let (mask, plain) = frame(0);
+        let (_, blurred) = frame(7);
+        for (i, &color) in mask.iter().enumerate() {
+            if color == 0 {
+                let j = (20 + i / 64) * WIDTH as usize + 30 + i % 64;
+                assert_eq!(plain[j], blurred[j], "scale {scale}, pixel {i}");
+            }
+        }
+        let middle = 47 * WIDTH as usize + 62;
+        assert_ne!(plain[middle], blurred[middle]);
+    }
+    desktop::theme::SCALE.set(100);
 }

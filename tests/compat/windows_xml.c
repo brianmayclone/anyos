@@ -102,6 +102,43 @@ static int file_test(Dom *o, const void *data, U n, const W *expected) {
         ok = load_is(o, path, expected != NULL) && (!expected || string_is(o, 26, expected));
     return DeleteFileW(path) && ok && load_is(o, path, 0);
 }
+// A wide document stresses both the file and node budgets without deep nesting.
+static int manifest_size_test(Dom *doc) {
+    static const char item[] = "<Item id='abcdefghijklmnopqrstuvwxyz0123456789"
+                               "abcdefghijklmnopqrstuvwxyz0123456789'/>";
+    const U count = 28000, stride = sizeof(item) - 1;
+    const U bytes = count * stride + 23;
+    W *storage = SysAllocStringLen(NULL, (bytes + 1) / 2);
+    if (!storage)
+        return 0;
+    char *buf = (char *)storage;
+    buf[0] = '<'; buf[1] = 'r';
+    for (U i = 2; i < 18; ++i)
+        buf[i] = ' ';
+    buf[18] = '>';
+    for (U i = 0; i < count; ++i)
+        for (U j = 0; j < stride; ++j)
+            buf[19 + i * stride + j] = item[j];
+    for (U j = 0; j < 4; ++j)
+        buf[bytes - 4 + j] = "</r>"[j];
+    // A four-byte UTF-8 character straddles the first conversion boundary.
+    const U boundary = 262144;
+    buf[boundary - 2] = (char)0xf0;
+    buf[boundary - 1] = (char)0x9f;
+    buf[boundary] = (char)0x99;
+    buf[boundary + 1] = (char)0x82;
+    int ok = file_test(doc, buf, bytes, L"");
+    // A valid but excessively wide document must still hit the node limit.
+    buf[2] = '>';
+    for (U i = 0; i < 65536; ++i)
+        for (U j = 0; j < 4; ++j)
+            buf[3 + 4*i + j] = "<x/>"[j];
+    for (U j = 0; j < 4; ++j)
+        buf[3 + 4*65536 + j] = "</r>"[j];
+    ok = ok && file_test(doc, buf, 7 + 4*65536, NULL);
+    SysFreeString(storage);
+    return ok;
+}
 static U automation(Dom *o, const W *name, int expected, W flags, Value *arg, Value *result) {
     const U iid[4] = {0};
     int id, put = -3;
@@ -178,6 +215,76 @@ static int clone_test(Dom *doc) {
     release(shallow);
     if (!string_is(result.object, 34, L"<Entry key='A&gt;B>C'/>") || VariantClear(&result))
         return 50;
+    return 0;
+}
+
+static U replace(Dom *parent, Dom *replacement, Dom *old, Dom **out) {
+    return SLOT(parent, 19, Dom *, Dom *, Dom **)(parent, replacement, old, out);
+}
+
+static int replace_test(Dom *doc) {
+    Dom *copy, *source, *root, *old, *alias, *kept, *incoming, *below, *siblings, *tmp;
+    static const W before[] = L"<r><a/><b>first</b><c attr='keep'/></r>";
+    if (!parse_is(doc, before, 1) || clone(doc, -1, &copy) || clone(doc, 0, &source) ||
+        !parse_is(source, L"<s><x v='&amp;'><y/>second</x><z/></s>", 1) ||
+        child(doc, 45, &root) || child(root, 12, &siblings) ||
+        lookup(doc, 37, L"/r/b", &old) || lookup(root, 37, L"b", &alias) ||
+        child(root, 14, &kept) || lookup(source, 37, L"/s/x", &incoming) ||
+        child(incoming, 13, &below))
+        return 51;
+    if (replace(root, root, old, &tmp) != 0x80070057 || tmp ||
+        replace(doc, incoming, old, NULL) != 0x80070057 ||
+        replace(root, incoming, NULL, NULL) != 0x80070057 ||
+        !string_is(doc, 34, before) || replace(root, incoming, old, &tmp) || tmp != old)
+        return 52;
+    release(tmp);
+    if (!string_is(doc, 34, L"<r><a/><x v='&amp;'><y/>second</x><c attr='keep'/></r>") ||
+        !string_is(root, 26, L"second") || !string_is(copy, 34, before) ||
+        !string_is(source, 34, L"<s><z/></s>") || !string_is(alias, 34, L"<b>first</b>") ||
+        child(alias, 11, &tmp) != 1 || tmp || child(below, 23, &tmp) || tmp != doc)
+        return 53;
+    release(tmp);
+    if (child(kept, 15, &tmp) || !string_is(tmp, 7, L"x"))
+        return 54;
+    release(tmp);
+    if (lookup(doc, 37, L"/r/x/@v", &tmp) || !string_is(tmp, 26, L"&"))
+        return 55;
+    release(tmp);
+    if (replace(root, incoming, incoming, NULL) || replace(root, incoming, kept, NULL) ||
+        !string_is(doc, 34, L"<r><a/><x v='&amp;'><y/>second</x></r>"))
+        return 56;
+    U count;
+    if (SLOT(siblings, 8, U *)(siblings, &count) || count != 2 ||
+        SLOT(siblings, 7, U, Dom **)(siblings, 1, &tmp) || !string_is(tmp, 7, L"x"))
+        return 57;
+    release(tmp);
+    // IDispatch arguments are stored in reverse order. Reinsert the
+    // previously detached child while retaining aliases to both subtrees.
+    const W *name = L"replaceChild";
+    const U iid[4] = {0};
+    int id;
+    Value args[2] = {{.type = 9, .object = incoming}, {.type = 9, .object = old}}, ret;
+    Params params = {args, NULL, 2, 0};
+    if (SLOT(root, 5, const U *, const W **, U, U, int *)(root, iid, &name, 1, 0, &id) || id != 14 ||
+        SLOT(root, 6, int, const U *, U, W, Params *, Value *, void *, U *)(
+            root, id, iid, 0, 1, &params, &ret, NULL, NULL) ||
+        ret.type != 9 || ret.object != incoming || VariantClear(&ret) ||
+        !string_is(doc, 34, L"<r><a/><b>first</b></r>") ||
+        child(alias, 11, &tmp) || !string_is(tmp, 7, L"r"))
+        return 58;
+    release(tmp);
+    if (replace(root, NULL, old, NULL) || !string_is(doc, 34, L"<r><a/></r>") ||
+        !string_is(below, 7, L"y") || !string_is(kept, 34, L"<c attr='keep'/>"))
+        return 59;
+    release(source);
+    release(copy);
+    release(root);
+    release(siblings);
+    release(below);
+    release(incoming);
+    release(old);
+    release(alias);
+    release(kept);
     return 0;
 }
 
@@ -307,7 +414,8 @@ static int exercise(Dom *o) {
         return 30;
     release(entry);
     release(list);
-    return clone_test(o);
+    int cloned = clone_test(o);
+    return cloned ? cloned : replace_test(o);
 }
 
 static int run(void) {
@@ -373,6 +481,34 @@ static int run(void) {
         VariantClear(&val) || VariantClear(&lang))
         return 39;
     SysFreeString(key);
+    key = SysAllocString(L"SelectionNamespaces");
+    const W *ns = L"xmlns:p='urn:app' xmlns:q = 'urn:other'";
+    Value bindings = {.type = 8, .s = SysAllocString(ns)};
+    if (!key || !bindings.s || SLOT(d, 80, W *, Value)(d, key, bindings) ||
+        VariantClear(&bindings) ||
+        !parse_is(d, L"<Package xmlns='urn:app' xmlns:a='urn:other'>"
+                     L"<Item a:id='good'/><Item xmlns='urn:other'/></Package>", 1))
+        return 42;
+    bindings = (Value){.type = 8, .s = SysAllocString(L"xmlns:p='broken")};
+    if (SLOT(d, 80, W *, Value)(d, key, bindings) != 0x80070057 ||
+        VariantClear(&bindings) || SLOT(d, 81, W *, Value *)(d, key, &val) ||
+        val.type != 8 || !equal(val.s, ns) || VariantClear(&val))
+        return 43;
+    Dom *match;
+    if (lookup(d, 37, L"/p:Package/p:Item[@q:id='good']/@q:id", &match) ||
+        !string_is(match, 26, L"good"))
+        return 44;
+    release(match);
+    if (lookup(d, 37, L"//Item", &match) != 1 || lookup(d, 37, L"//q:Item", &match))
+        return 45;
+    release(match);
+    bindings = (Value){.type = 8, .s = SysAllocString(L"")};
+    if (SLOT(d, 80, W *, Value)(d, key, bindings) || VariantClear(&bindings) ||
+        lookup(d, 37, L"//p:Item", &match) != 0x80070057)
+        return 46;
+    SysFreeString(key);
+    if (!manifest_size_test(d))
+        return 47;
     result = exercise(document);
     if (release(document) && !result)
         result = 35;

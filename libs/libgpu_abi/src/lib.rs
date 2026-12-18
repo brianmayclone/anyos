@@ -2,6 +2,9 @@
 //! are needed to validate a request in the kernel.
 #![no_std]
 pub mod grid;
+pub mod glass;
+/// 520(GLASS, header, scene, blurred_inout, pixel_count).
+pub const GPU_COMPUTE_GLASS: u32 = 32;
 pub mod video;
 pub mod encode;
 pub const SYS_GPU_VIDEO: u32 = 522;

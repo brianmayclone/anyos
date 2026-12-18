@@ -46,7 +46,34 @@ static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags,
         r->bottom = r->top + req.extent;
         return req.extent;
     }
-    if (!w || !h || !pixels)
+    if (!pixels)
+        return 0;
+    // DT_NOCLIP uses the rectangle for wrapping and alignment only. A
+    // zero-height rectangle can still anchor several lines of visible ink.
+    // Measure with the original constraints before allocating mask bands.
+    Rect bounds;
+    int dy = 0;
+    if (flags & 0x100) {
+        TextRequest measure = req;
+        measure.flags |= 0x400;
+        if (!request_text(surface, s, n, &measure) || measure.extent > 8192 ||
+            measure.measured > 8192)
+            return 0;
+        bounds = *r;
+        if ((int)measure.measured > w) {
+            int extra = w - (int)measure.measured;
+            bounds.left += flags & 2 ? extra : flags & 1 ? extra / 2 : 0;
+            req.width = w = measure.measured;
+        }
+        if (flags & 0x20) {
+            int extra = h - (int)measure.extent;
+            dy = flags & 8 ? extra : flags & 4 ? extra / 2 : 0;
+            bounds.top += dy;
+        }
+        req.height = h = measure.extent;
+        r = &bounds;
+    }
+    if (!w || !h)
         return 0;
     int rows = min_i(65536 / w, h);
     u8 *mask = malloc(rows * w);
@@ -79,5 +106,5 @@ static int draw_wide(uintptr_t surface, const u16 *s, int n, Rect *r, u32 flags,
             break;
     }
     free(mask);
-    return req.bottom;
+    return max_i(0, (int)req.bottom + dy);
 }

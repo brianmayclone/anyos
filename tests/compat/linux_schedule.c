@@ -12,9 +12,9 @@ extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
-enum { setparam = 154, getparam, setpolicy, getpolicy, gettid_nr = 224, getattr_nr = 352 };
+enum { setparam = 154, getparam, setpolicy, getpolicy, max_nr = 159, min_nr, gettid_nr = 224, getattr_nr = 352 };
 #else
-enum { setparam = 142, getparam, setpolicy, getpolicy, gettid_nr = 186, getattr_nr = 315 };
+enum { setparam = 142, getparam, setpolicy, getpolicy, max_nr, min_nr, gettid_nr = 186, getattr_nr = 315 };
 #endif
 
 enum { OTHER = 0, FIFO = 1, BATCH = 3 };
@@ -48,6 +48,16 @@ static void *worker(void *token) {
 }
 
 static int check(void) {
+    for (int policy = 0; policy <= 7; ++policy) {
+        if (policy == 4)
+            continue;
+        int realtime = policy == FIFO || policy == 2;
+        if (syscall(max_nr, policy) != (realtime ? 99 : 0) ||
+            syscall(min_nr, policy) != realtime)
+            return 31;
+    }
+    if (!FAILS(syscall(max_nr, -1), 22) || !FAILS(syscall(min_nr, 4), 22))
+        return 32;
     int pid = getpid(), zero = 0, one = 1, priority = -1;
     if (syscall(getpolicy, 0) != OTHER || syscall(setpolicy, pid, BATCH, &zero)
         || syscall(getpolicy, pid) != BATCH || syscall(getpolicy, 0) != BATCH)

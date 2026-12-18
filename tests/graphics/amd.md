@@ -154,6 +154,107 @@ bis zum Abbau des Geräts reserviert halten. Die Queue meldet dann keine
 Compute-Funktionen mehr. Bevor der Treiber sie überhaupt freigibt, müssen
 beide Projektionen und ein Test mit 64 Integerwerten exakte Ergebnisse liefern.
 
+## Glassy und GFX 10.3.6
+
+Der Treiber lädt den [Glassy-Shader](../../drivers/gpu/amd/glass.cl) auf
+eine eigene AQL-Queue. Vor der Freigabe prüft er das zurückgelesene
+32 × 32-Bild. Die Hintergrundszene bleibt während des gesamten Auftrags
+als schreibgeschützte Fläche verfügbar. Damit kann die Brechung auch
+über eine Kachelgrenze hinweg auf die richtigen Pixel zugreifen.
+Eine Kachel enthält bis zu 131.056 Pixel und 16 Parameterwörter.
+Der Test mit 513 × 370 Pixeln prüft den Übergang zur zweiten Kachel
+und die letzte unvollständige Wave.
+
+### Firmware und geschützter Start
+
+Für Granite Ridge prüft der Treiber die GC-Registersegmente, SDMA 5.2.6
+und die Zuordnung des GOP-Displays zur PCI-Funktion. Das Profil
+`amd-compute` kopiert das Inhaltsverzeichnis für MP0 13.0.5 und die
+sechs lokalen Firmwarepakete für SDMA, CE, PFP, ME, MEC und RLC
+in ein privates Sysroot. Jede Datei muss zu Größe und SHA-256 des
+getesteten Pakets passen. Firmwaredateien bleiben außerhalb des Repos.
+
+```sh
+python3 scripts/stage-gpu-firmware.py --vendor amd-compute --sysroot build/private-amd
+```
+
+Der [Firmware-Lader](../../drivers/gpu/amd/vcn/gc.rs) zerlegt die
+RLC-Datei gemäß dem [Headerformat 2.2](https://github.com/torvalds/linux/blob/v6.14/drivers/gpu/drm/amd/amdgpu/amdgpu_ucode.h)
+in sechs Teile. Für die verwendete MEC 1 trennt er die Sprungtabelle
+ab. Der [Autoload-Pfad](https://github.com/torvalds/linux/blob/v6.14/drivers/gpu/drm/amd/amdgpu/amdgpu_psp.c)
+erhält ausschließlich den MEC-Befehlsteil. Der RAM-Test `gpu=stage`
+bereitet alle elf Abschnitte mit insgesamt 1.267.456 Byte Nutzdaten vor.
+Zusätzlich initialisiert er den Glassy-Code und 64 ungültige AQL-Pakete
+in einem 6.447.104 Byte großen Puffer. Er veröffentlicht keine
+Geräteadressen. Die optionale Compute-Diagnose läuft unabhängig vom
+Ergebnis der VCN-Prüfung. Bei beschädigter Compute-Firmware meldet
+das Bootprotokoll `AMD AQL: CPU staging unavailable`. Die separaten
+Video-Prüfungen können weiterhin erfolgreich sein.
+
+Nur der exklusive Gerätebesitzer kann den [physischen Ladepfad](../../kernel/src/drivers/gpu/amd_fb/boot.rs)
+aufrufen. Grafik und Video nutzen dieselbe VRAM-Reservierung und denselben
+PSP-Ring. Ein zweiter Start ist während der Reservierung gesperrt. Die
+[GPCOM-Befehle](https://github.com/torvalds/linux/blob/v6.14/drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h)
+laden zuerst die TOC und richten den geschützten Speicherbereich TMR ein.
+Elf `LOAD_IP_FW`-Aufträge folgen. Der Treiber prüft jede Antwort auf
+Status, Befehlskennung, Zieladresse und Überlappungen. Auf
+`AUTOLOAD_RLC` muss eine neue Fertigmeldung des RLC folgen und
+`CP_STAT` muss null sein. Erst dann erhält der Besitzer einen Nachweis
+für die aktuelle PCI-Funktion und Reset-Generation.
+
+Der [Transporttest](amd_vcn/gc.rs) prüft diese 14 Befehle mit lokalen
+Firmwaredateien und simulierten Rückmeldungen. Er verwirft unter anderem
+falsche Zieladressen, alte Fertigmeldungen, beschädigte Dateien und einen
+dauerhaft beschäftigten Befehlsprozessor.
+
+```sh
+rustc --edition 2021 -O --test tests/graphics/amd_vcn.rs -o build/amd-vcn
+zstd -dc /lib/firmware/amdgpu/vcn_3_1_2.bin.zst | build/amd-vcn --include-ignored --test-threads=1
+```
+
+### Gerätebesitz und DMA
+
+Die [Geräteanbindung](../../kernel/src/drivers/gpu/amd_fb/compute.rs)
+vergleicht PCI-ID, Bus, Slot, Funktion, Revision, GOP-Besitz und
+IP-Discovery. Für die GC-Register nutzt sie drei zuvor geprüfte
+MMIO-Seiten in BAR5. Sie verlangt eine bereits authentifizierte,
+laufende MEC, einen aktiven Leistungszustand, konfigurierte SH-Register,
+VM0 und eine funktionierende Fehlerbehandlung per Interrupt. Der
+Gerätebesitzer muss die folgende Schnittstelle bereitstellen.
+
+| Operation | Verantwortung der Geräte-DMA-Domäne |
+| --- | --- |
+| `claim(bytes, 47, 4096)` | Exklusive, zusammenhängende IOVA-Spanne unterhalb von 2⁴⁷ sichern. Die Domäne gehört ausschließlich der geprüften PCI-Funktion. |
+| `map(Run { phys, io, bytes, writable })` | Jeden RAM-Bereich mit den angegebenen Rechten und systemweit kohärenten Zugriffen abbilden. Die Seitengröße beträgt 4 KiB. |
+| `commit(mqd_iova)` | Alle Einträge installieren und den IOTLB-Flush abschließen. Für AMD zusätzlich die MQD-Seite in der privilegierten VM0 bereitstellen. |
+| `faulted()`, `quarantine()` | Hardwarefehler speichern, neue Aufträge sperren und bei unklarem DMA-Zustand alle Ressourcen behalten. |
+| `retire()` | Auch nach Teilfehlern DMA anhalten und alle Geräteabbildungen zurücknehmen. Erst bei bestätigtem Erfolg sind RAM, IOVA und der Slot wieder verfügbar. |
+
+Das gleiche Verfahren zur Reservierung und Abbildung einzelner Bereiche
+benötigt der [NVIDIA-Startpfad](../../drivers/gpu/nvidia/stage/boot.rs).
+CPU-Zeiger, physische RAM-Adressen, IOVA und GPU-VA sind getrennte Größen.
+AMD reserviert zusätzlich einen 64-Bit-Doorbell-Eintrag, den GRBM-Selektor,
+VMID 8, Invalidierungs-Engine 16 und MEC 1, Pipe 1, Queue 0.
+
+### Start der Hardware-Queue
+
+Die [Implementierung](../../drivers/gpu/amd/gfx1036/queue.rs) trennt fünf
+DMA-Bereiche. Ring, Zähler, EOP und Arbeitsfläche sind schreibbar.
+Der Shader ist in GCVM ausführbar, das Szenenbild nur lesbar. Dazwischen
+bleiben zwei Seiten ungemappt. Die MQD-Seite und die vierstufigen
+Seitentabellen liegen außerhalb der Shader-VM. Der Treiber prüft die
+Invalidierungsbestätigung und schreibt die 56 HQD-Register aus dem
+[v10-MQD](https://github.com/torvalds/linux/blob/v6.14/drivers/gpu/drm/amd/include/v10_structs.h).
+Erst danach folgen [Doorbell, EOP-Fetcher und Aktivierung](https://github.com/torvalds/linux/blob/v6.14/drivers/gpu/drm/amd/amdgpu/amdgpu_amdkfd_gfx_v10_3.c).
+Ein erfolgreicher Start liefert ein `AqlLease` für den verpflichtenden
+Glassy-Bildtest. Bei der Freigabe wartet der Treiber auf die letzte
+Speicherreferenz und prüft erneut, ob die Queue noch ihm gehört.
+
+Die [Registertests](amd_gfx1036.rs) simulieren das Gerät. Sie prüfen
+Seitentabellen und DMA-Rechte, belegte und neu zugewiesene Slots,
+veraltete Bestätigungen, fehlende Registerrückmeldungen, das vollständige
+Leeren der Queue und die Quarantäne nach einem Fehler.
+
 ## Vorbereitung von GFX11-Geräten
 
 [gfx11.rs](../../drivers/gpu/amd/gfx11.rs) bereitet Daten für einen
@@ -181,7 +282,7 @@ inaktiven Gerätekontext vor. Freigabe und Hardwarestart bleiben getrennt.
 
 ## Offline-Tests ohne physische GPU
 
-LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die vier Binärdateien.
+LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die sechs Binärdateien.
 `--check` vergleicht den Build bytegenau. Andere LLVM-Versionen können
 abweichende Maschinencodes erzeugen. Das reguläre System benötigt keinen
 OpenCL-Compiler. Alle Tests laufen ohne Zugriff auf Grafikgeräte.
@@ -204,6 +305,8 @@ Binärdateien. Es wird keine Firmware in das anyOS-Abbild kopiert.
 
 ```sh
 export ANYOS_AMD_FIRMWARE="$d"
+export ANYOS_AMD_MEC="$d/gc_10_3_6_mec.bin"
+zstd -qd -c /lib/firmware/amdgpu/gc_10_3_6_mec.bin.zst >"$ANYOS_AMD_MEC"
 for fw in mec me pfp; do
     name="gc_11_0_0_${fw}.bin"
     zstd -qd -c "/lib/firmware/amdgpu/$name.zst" >"$d/$name"
@@ -211,7 +314,7 @@ done
 "$d/amd-isa" --include-ignored --nocapture --test-threads=1
 ```
 
-Alle 15 Tests einschließlich der Firmwareprüfung bestanden. Das [Testgerät](amd_aql.rs)
+Alle 31 Tests einschließlich beider Firmwareprüfungen bestanden. Das [Testgerät](amd_aql.rs)
 bildet nur Speicher, Ringkonsument, Doorbell und Signale in Prozessspeicher
 nach. [Remu](https://github.com/Qazalin/remu) führt die echten GFX1100-
 Instruktionen aus dem vom AQL-Paket adressierten Kernel aus. 80 Aufträge
@@ -224,12 +327,12 @@ diese Generation nicht aus.
 
 ## Grenzen im laufenden System
 
-Die physische AMD-Inbetriebnahme ist offen. Der Gerätemanager muss die
-IP-Blöcke ermitteln, Firmware über den PSP authentifizieren und starten,
-die IOMMU konfigurieren, Seiten reservieren, VMID und TLB verwalten,
-Fehler überwachen und eine Queue aus dem MQD aktivieren. Noch stellt
-kein physischer Treiber ein solches `AqlLease` bereit. Daher verwendet
-anyOS auf physischen AMD-Geräten weiterhin den Firmware-Framebuffer und
-die CPU-Inferenz. Für natives 3D fehlen zusätzliche GFX-Befehle und
+Die physische AMD-Inbetriebnahme ist offen. Der Kernel stellt bislang
+keine isolierte IOMMU-Domäne für diese PCI-Funktion bereit.
+Es fehlen außerdem die Freigabe durch den Besitzer der Stromversorgung
+und Interrupts, die MEC-Inbetriebnahme nach RLC-Autoload, die SH-Konfiguration
+sowie die Bereitstellung von VM0 und Doorbell. Daher ruft die normale
+PCI-Erkennung den physischen Firmware- und Queue-Start noch nicht auf. anyOS verwendet auf dieser Hardware weiter den
+Firmware-Framebuffer und CPU-Inferenz. Für natives 3D fehlen zusätzliche GFX-Befehle und
 Shader-Übersetzung. Die Ergebnisse von VirGL, RV100 und Remu belegen
 weder physische RDNA-Ausführung noch eine bestimmte Inferenzleistung.

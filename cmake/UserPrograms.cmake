@@ -415,6 +415,10 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/system/compositor/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/utilities/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/system/compositor/compositor/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/system/compositor/compositor/src/*.frag"
+  "${CMAKE_SOURCE_DIR}/system/compositor/compositor/shader.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libgl/src/compiler/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libgl/src/types.rs"
 )
 file(GLOB _WS_TOMLS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/Cargo.toml"

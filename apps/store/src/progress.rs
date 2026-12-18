@@ -1,5 +1,4 @@
-//! A single atomic snapshot keeps phase and percentage consistent across
-//! the Store's installer thread and the UI timer. Zero means unknown total.
+//! One monotonic progress estimate per transaction. Zero is indeterminate.
 use core::sync::atomic::{AtomicU32, Ordering};
 
 static CURRENT: AtomicU32 = AtomicU32::new(0);
@@ -17,34 +16,55 @@ pub enum Phase {
     Finish,
 }
 
-pub fn publish(phase: Phase, done: u32, total: u32) {
-    let value = if total == 0 {
-        0
-    } else {
-        1 + (100 * done as u64 / total as u64).min(100) as u32
+// The Store serializes transactions. Only the worker writes the stage
+// after start. Each stage is a complete installer command, never an archive.
+static STEP: AtomicU32 = AtomicU32::new(0);
+static STEPS: AtomicU32 = AtomicU32::new(1);
+
+pub fn begin(steps: u32) {
+    STEP.store(0, Ordering::Relaxed);
+    STEPS.store(steps.max(1), Ordering::Relaxed);
+    CURRENT.store(0, Ordering::Release);
+}
+
+pub fn advance() {
+    STEP.fetch_add(1, Ordering::Relaxed);
+    publish(Phase::Install, 0, 0);
+}
+
+/// Estimated share of each command, based on the package plan. Per-file
+/// downloads from LXE belong inside Fetch and must not reset its progress.
+/// Only verified worker completion is allowed to represent 100%.
+fn estimate(phase: Phase, done: u32, total: u32) -> u32 {
+    let fraction = |weight| {
+        if total == 0 {
+            0
+        } else {
+            (done.min(total) as u64 * weight as u64 / total as u64) as u32
+        }
     };
-    CURRENT.store((phase as u32) << 8 | value, Ordering::Release);
+    match phase {
+        Phase::Fetch | Phase::Download => fraction(50),
+        Phase::Unpack => 50 + fraction(47),
+        Phase::UpdateApps | Phase::Finish => 98,
+        _ => 0,
+    }
+}
+
+pub fn publish(phase: Phase, done: u32, total: u32) {
+    let step = STEP.load(Ordering::Relaxed);
+    let steps = STEPS.load(Ordering::Relaxed);
+    let estimate = (step * 100 + estimate(phase, done, total)) / steps;
+    CURRENT.fetch_max(estimate.min(99), Ordering::Release);
 }
 
 pub fn busy(phase: Phase) {
     publish(phase, 0, 0);
 }
 
-pub fn read() -> (&'static str, Option<u32>) {
-    let word = CURRENT.load(Ordering::Acquire);
-    let phase = word >> 8;
-    let label = match phase {
-        n if n == Phase::Setup as u32 => "Installing LXE",
-        n if n == Phase::Download as u32 => "Downloading",
-        n if n == Phase::Fetch as u32 => "Downloading packages",
-        n if n == Phase::Unpack as u32 => "Unpacking packages",
-        n if n == Phase::Resolve as u32 => "Resolving dependencies",
-        n if n == Phase::UpdateApps as u32 => "Updating Applications",
-        n if n == Phase::Remove as u32 => "Removing",
-        n if n == Phase::Finish as u32 => "Finishing installation",
-        _ => "Installing",
-    };
-    (label, (word & 255).checked_sub(1))
+pub fn read() -> Option<u32> {
+    let value = CURRENT.load(Ordering::Acquire);
+    (value > 0).then_some(value)
 }
 
 pub extern "C" fn download(done: u32, total: u32, _: u64) {
@@ -70,7 +90,9 @@ impl Decoder {
         for &byte in data {
             if byte == b'\n' {
                 if let Some(record) = self.line.get(..self.len).and_then(parse) {
-                    publish(record.0, record.1, record.2);
+                    if record.0 != Phase::Download {
+                        publish(record.0, record.1, record.2);
+                    }
                 }
                 self.len = 0;
             } else if self.len <= self.line.len() {
@@ -105,19 +127,27 @@ fn parse(line: &[u8]) -> Option<(Phase, u32, u32)> {
 mod tests {
     use super::*;
     #[test]
-    fn handles_chunk_boundaries_unknown_lengths_and_large_downloads() {
-        busy(Phase::Setup);
+    fn setup_and_app_have_one_monotonic_progress_bar() {
+        begin(2);
         let mut decoder = Decoder::new();
         decoder.feed(b"normal log\nLXE-PROGRESS fetch 8 ");
-        assert_eq!(read(), ("Installing LXE", None));
+        assert_eq!(read(), None);
         decoder.feed(b"32\r\nLXE-PROGRESS other 0 1\n");
-        assert_eq!(read(), ("Downloading packages", Some(25)));
+        assert_eq!(read(), Some(6));
+        decoder.feed(b"LXE-PROGRESS download 1 1\nLXE-PROGRESS fetch 0 32\n");
+        assert_eq!(read(), Some(6));
         decoder.feed(&[b'x'; 200]);
         decoder.feed(b"LXE-PROGRESS finish 0 0\nLXE-PROGRESS unpack 0 12\n");
-        assert_eq!(read(), ("Unpacking packages", Some(0)));
-        download(u32::MAX, u32::MAX, 0);
-        assert_eq!(read().1, Some(100));
+        assert_eq!(read(), Some(25));
         decoder.feed(b"LXE-PROGRESS finish 0 0\n");
-        assert_eq!(read().1, None);
+        assert_eq!(read(), Some(49));
+        advance();
+        assert_eq!(read(), Some(50));
+        download(u32::MAX, u32::MAX, 0);
+        assert_eq!(read(), Some(75));
+        busy(Phase::Finish);
+        assert_eq!(read(), Some(99));
+        begin(1);
+        assert_eq!(read(), None);
     }
 }

@@ -118,6 +118,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_LISTGROUPS
         | syscall::SYS_GETUSERNAME
         | syscall::SYS_SET_IDENTITY
+        | syscall::SYS_TASK_LIMIT
         | syscall::SYS_GET_CAPABILITIES
         // Shared memory — always allowed (GUI apps need SHM for window surfaces,
         // per-process size limits enforced in the SHM subsystem)

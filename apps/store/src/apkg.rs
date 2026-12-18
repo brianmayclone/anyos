@@ -382,21 +382,16 @@ pub fn discover(
         };
         let name = prop("name=").filter(|s| !s.is_empty()).unwrap_or(stem);
         if let Some(id) = prop("lxe_desktop=").and_then(|s| s.strip_suffix(".desktop")) {
-            bundles.insert(id.into(), path.clone());
-            bundles.insert(name.into(), path.clone());
-            if let Some(pkg) = entries.iter_mut().find(|e| {
-                e.linux.as_ref().is_some_and(|app| {
-                    app.id.eq_ignore_ascii_case(id)
-                        || app.name.eq_ignore_ascii_case(name)
-                        || matches!(
-                            (app.id.as_str(), id),
-                            ("google-chrome-stable", "google-chrome")
-                                | ("libreoffice", "libreoffice-writer")
-                                | ("mosaic", "anyos-mosaic")
-                        )
-                })
-            }) {
-                pkg.bundle = Some(path);
+            // Match on the published desktop ID. Display names can collide
+            // across packages, languages and native applications.
+            if prop("exec=") == Some("Launch")
+                && !id.is_empty()
+                && fs::lstat(&format!("{path}/Launch"), &mut st) == 0
+                && st[0] == 0
+                && st[1] > 0
+                && st[2] & 1 == 0
+            {
+                bundles.insert(id.into(), path);
             }
             continue;
         }

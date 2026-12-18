@@ -123,7 +123,13 @@ impl EmulatedQueue {
             let grid_offset = include_bytes!("../../drivers/gpu/amd/gemv.gfx1100")
                 .len()
                 .next_multiple_of(256);
-            if kd == base + grid_offset {
+            if end - base == include_bytes!("../../drivers/gpu/amd/glass.gfx1100").len() {
+                assert_eq!(kd, base);
+                let header = std::slice::from_raw_parts(args[1] as *const u32, 16);
+                let pixels = (header[12] * header[13]) as usize;
+                assert_eq!(self.state.weights.load(Ordering::Relaxed), pixels * 4);
+                assert!(width + rows <= pixels && rows <= 131072 - 16);
+            } else if kd == base + grid_offset {
                 assert_eq!(args[0], (done + 512) as u64);
                 assert!(rows <= 131072);
             } else {
@@ -611,3 +617,156 @@ fn gfx1100_fill_preserves_padding_and_neighbor_pixels() {
         }
     });
 }
+
+#[test]
+fn glass_rejects_bad_extents_and_quarantines_stalled_queue() {
+    let state = Arc::new(State::default());
+    let mut bad = EmulatedQueue::new(&state);
+    bad.b.gfx = (11, 0, 1);
+    assert!(amd::compute::glass::engine(bad.b.adapter, bad).is_none());
+    assert_eq!(state.program.load(Ordering::Relaxed), 0);
+    for gfx in [(10, 3, 6), (11, 0, 0)] {
+        let state = Arc::new(State::default());
+        let mut lease = EmulatedQueue::new(&state);
+        lease.b.gfx = gfx;
+        let mut glass = amd::compute::glass::engine(lease.b.adapter, lease).unwrap();
+        state.stall.store(true, Ordering::Release);
+        let mut dst = [3; 16];
+        assert!(!glass.render(4, 4, &[1; 15], &mut dst, &[0; 12]));
+        assert!(!glass.render(u32::MAX, 4, &[1; 16], &mut dst, &[0; 12]));
+        assert!(!state.lost.load(Ordering::Acquire));
+        assert!(!glass.render(4, 4, &[1; 16], &mut dst, &[0; 12]));
+        assert!(state.lost.load(Ordering::Acquire));
+        assert_eq!(dst, [3; 16]);
+    }
+}
+
+#[test]
+#[cfg(remu)]
+fn gfx1100_glass_renders_the_compositor_probe() {
+    let state = Arc::new(State::default());
+    let lease = EmulatedQueue::new(&state);
+    let mut glass = amd::compute::glass::engine(lease.b.adapter, lease).unwrap();
+    let mut source = [0xff202020; 1024];
+    source[512..].fill(0xffdddddd);
+    let mut dst = [0xff202020; 1024];
+    let params = [32., 32., 12., 0., 16., 16., 1., 0., 0.6, 0., 0., 0.].map(f32::to_bits);
+    assert!(glass.render(32, 32, &source, &mut dst, &params));
+    let center = dst[16 * 32 + 16] & 255;
+    let upper = dst[16] & 255;
+    let lower = dst[31 * 32 + 16] & 255;
+    println!("Glassy probe {center} {upper} {lower}");
+    for (sample, reference) in [(center, 132), (upper, 83), (lower, 203)] {
+        assert!(sample.abs_diff(reference) <= 1);
+    }
+    assert_eq!(state.submitted.load(Ordering::Acquire), 1);
+}
+
+#[test]
+#[cfg(remu)]
+fn glass_and_compute_queues_can_coexist() {
+    display(|gpu| {
+        let state = Arc::new(State::default());
+        assert!(amd::attach_glass(gpu, EmulatedQueue::new(&state)));
+        assert_eq!(gpu.compute_caps(), libgpu_abi::GPU_COMPUTE_GLASS);
+        let duplicate = Arc::new(State::default());
+        assert!(!amd::attach_glass(gpu, EmulatedQueue::new(&duplicate)));
+        assert_eq!(duplicate.submitted.load(Ordering::Acquire), 0);
+        assert!(amd::attach_compute(
+            gpu,
+            EmulatedQueue::new(&Arc::new(State::default()))
+        ));
+        assert_eq!(
+            gpu.compute_caps(),
+            libgpu_abi::GPU_COMPUTE_GLASS | 3 | libgpu_abi::GPU_COMPUTE_GRID
+        );
+        let info = gpu.compute_info();
+        // Non-multiple of a wave and one partial tile. The flat centre
+        // straddles a packet boundary and must retain the scene color.
+        let mut words = [
+            1,
+            info.pci_id,
+            info.location,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
+        let params = [513., 370., 12., 0., 16., 16., 1., 0., 0.6, 0., 0., 0.].map(f32::to_bits);
+        words[4..].copy_from_slice(&params);
+        let job = libgpu_abi::glass::Job::parse(&words, 513 * 370).unwrap();
+        let mut scene = vec![0xff699ca0; 513 * 370];
+        scene[131056..].fill(0xff597773);
+        let mut frost = scene.clone();
+        assert!(gpu.render_glass(&job, &scene, &mut frost));
+        assert_eq!(state.submitted.load(Ordering::Acquire), 3);
+        assert!(frost.iter().all(|v| v >> 24 == 255));
+        assert_eq!(&frost[131054..131058], &scene[131054..131058]);
+        assert_ne!(frost[0], scene[0]);
+        assert_eq!(frost[128 * 513 + 256], scene[128 * 513 + 256]);
+    });
+}
+
+#[path = "../../kernel/src/crypto/sha256.rs"]
+#[allow(dead_code)]
+mod digest;
+
+#[test]
+fn gfx1036_mec_rejects_bad_layout_and_unrecognized_payload() {
+    use amd::compute::gfx1036::{mec, Error, MEC_BYTES};
+    let mut image = vec![0u8; MEC_BYTES];
+    let reject = |bytes: &[u8]| mec(bytes, digest::sha256_hex).err().unwrap();
+    assert_eq!(reject(&[]), Error::Header);
+    for (i, n) in [
+        MEC_BYTES,
+        44,
+        1,
+        0x3000a,
+        26,
+        MEC_BYTES - 256,
+        256,
+        0,
+        38,
+        0x1052c,
+        224,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        image[4 * i..4 * i + 4].copy_from_slice(&(n as u32).to_le_bytes());
+    }
+    assert_eq!(reject(&image), Error::Version);
+    image[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(reject(&image), Error::JumpTable);
+    image[36..40].copy_from_slice(&1u32.to_le_bytes());
+    assert_eq!(reject(&image), Error::JumpTable);
+}
+
+#[test]
+#[ignore = "reads a local uncompressed AMD GFX1036 MEC file"]
+fn gfx1036_mec_file_integrity() {
+    let path = std::env::var_os("ANYOS_AMD_MEC").expect("path to the firmware file");
+    let bytes = std::fs::read(path).unwrap();
+    let m = amd::compute::gfx1036::mec(&bytes, digest::sha256_hex).unwrap();
+    assert_eq!((m.version, m.feature), (26, 38));
+    assert_eq!(m.instructions.len(), 0x1052c * 4);
+    assert_eq!(m.jump_table.len(), 224 * 4);
+    let mut staged = vec![0xff; m.staging_bytes()];
+    assert!(m.stage(&mut staged[1..]).is_err());
+    m.stage(&mut staged).unwrap();
+    assert_eq!(&staged[..m.instructions.len()], m.instructions);
+    assert!(staged[m.instructions.len()..].iter().all(|&b| b == 0));
+    assert_eq!(m.instructions.len() + m.jump_table.len(), bytes.len() - 256);
+}
+
+#[path = "amd_gfx1036.rs"]
+mod granite;

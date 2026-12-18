@@ -229,6 +229,7 @@
 #define SYS_RANDOM         210
 
 /* ---- Security / Users / Permissions ---- */
+#define SYS_TASK_LIMIT      713
 #define SYS_GET_CAPABILITIES 220
 #define SYS_GETUID           221
 #define SYS_GETGID           222

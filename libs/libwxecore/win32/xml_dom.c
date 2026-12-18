@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Read-only Microsoft.XMLDOM. Loaded nodes and collections keep an
-// immutable tree alive across subsequent calls to load or loadXML.
+// Microsoft.XMLDOM. Immutable preorder snapshots survive document reloads.
+// Mutations publish new snapshots to the affected document's live views.
 #include "automation.h"
 #include "xml_parser.h"
 
@@ -27,9 +27,12 @@ struct Object {
     u32 refs, kind, thread, index;
     XmlTree *tree;
     Object *owner;
+    Object *views, *next_view, **prev_view;
+    int live_children;
     XmlError error;
     u32 ready, count, cursor;
     Bool preserve;
+    u16 *namespaces;
     u32 items[];
 };
 static const void *const document_vt[82], *const element_vt[52], *const attribute_vt[46],
@@ -37,12 +40,32 @@ static const void *const document_vt[82], *const element_vt[52], *const attribut
                   *const error_vt[14], *const factory_vt[5];
 
 static u32 __stdcall add_ref(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
+// The owner is strongly held by its same-apartment node wrappers. The
+// reverse links are weak so the document never retains a deleted node.
+static void attach_view(Object *o, Object *doc) {
+    o->owner = doc;
+    add_ref(doc);
+    o->next_view = doc->views;
+    o->prev_view = &doc->views;
+    if (doc->views)
+        doc->views->prev_view = &o->next_view;
+    doc->views = o;
+}
+static void detach_view(Object *o) {
+    *o->prev_view = o->next_view;
+    if (o->next_view)
+        o->next_view->prev_view = o->prev_view;
+}
+
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs && o->kind != FACTORY) {
+        SysFreeString(o->namespaces);
         xml_release(o->tree);
-        if (o->owner)
+        if (o->owner) {
+            detach_view(o);
             release(o->owner);
+        }
         free(o);
     }
     return refs;
@@ -112,8 +135,7 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     default: o->vt = node_vt; break;
     }
     if (source) {
-        o->owner = source->owner ? source->owner : source;
-        add_ref(o->owner);
+        attach_view(o, source->owner ? source->owner : source);
         o->tree = source->tree;
         if (o->tree)
             __atomic_add_fetch(&o->tree->refs, 1, __ATOMIC_RELAXED);
@@ -323,6 +345,10 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
         // Document trees are immutable. Loading a new document replaces
         // only that object's reference and leaves the clone unaffected.
         copy->preserve = o->preserve;
+        if (o->namespaces && !(copy->namespaces = SysAllocString(o->namespaces))) {
+            release(copy);
+            return OOM;
+        }
         if (deep && o->tree) {
             copy->ready = o->ready;
             copy->tree = o->tree;
@@ -334,11 +360,145 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
             release(copy);
             return OOM;
         }
-        copy->owner = o->owner;
-        add_ref(copy->owner);
+        attach_view(copy, o->owner);
     }
     *out = copy;
     return 0;
+}
+
+static Object *document(Object *o) { return o->owner ? o->owner : o; }
+
+static int child_type(Object *o) {
+    return o && (o->vt == element_vt || o->vt == node_vt) && o->tree && o->index;
+}
+
+static void bind_node(Object *o, XmlTree *tree, u32 index) {
+    __atomic_add_fetch(&tree->refs, 1, __ATOMIC_RELAXED);
+    xml_release(o->tree);
+    o->tree = tree;
+    o->index = index;
+    if (o->kind == MAP) {
+        for (u32 j = 0; j < o->count; ++j)
+            o->items[j] = index + j + 1;
+    } else if (o->live_children) {
+        // Replacement and removal never increase the parent's child count.
+        o->count = 0;
+        for (u32 j = tree->nodes[index].first; j; j = tree->nodes[j].next)
+            o->items[o->count++] = j;
+        if (o->cursor > o->count)
+            o->cursor = o->count;
+    }
+}
+
+// Commit after all allocations succeeded. Document clones may share the
+// original snapshot, but their view lists and subsequent edits are separate.
+// XPath results keep their query snapshot. childNodes and attributes are live.
+static void splice_views(Object *doc, XmlTree *before, u32 at, XmlTree *after,
+                         XmlTree *removed, u32 added) {
+    u32 end = before->nodes[at].end;
+    for (Object *v = doc->views; v; v = v->next_view) {
+        if (v->tree != before || (v->kind == LIST && !v->live_children))
+            continue;
+        u32 i = v->index;
+        if (i >= at && i < end)
+            bind_node(v, removed, 1 + i - at);
+        else
+            bind_node(v, after, i < at ? i : i - (end - at) + added);
+    }
+    if (doc->tree == before)
+        bind_node(doc, after, 0);
+}
+
+static void graft_views(Object *src, XmlTree *part, Object *dest, XmlTree *tree, u32 at) {
+    add_ref(src);
+    Object *next;
+    for (Object *v = src->views; v; v = next) {
+        next = v->next_view;
+        if (v->tree != part || (v->kind == LIST && !v->live_children))
+            continue;
+        if (dest != src) {
+            detach_view(v);
+            attach_view(v, dest);
+            release(src);
+        }
+        bind_node(v, tree, at + v->index - 1);
+    }
+    release(src);
+}
+
+static u32 __stdcall replace_child(Object *o, Object *fresh, Object *old, Object **out) {
+    if (out)
+        *out = NULL;
+    if ((o->kind != XML_ELEMENT && o->kind != XML_DOCUMENT) ||
+        !child_type(old) || (fresh && !child_type(fresh)))
+        return INVALID;
+    if (o->thread != GetCurrentThreadId() || o->thread != old->thread ||
+        (fresh && o->thread != fresh->thread))
+        return WRONG_THREAD;
+    Object *dest = document(o), *src = fresh ? document(fresh) : NULL;
+    XmlTree *base = o->tree, *input = fresh ? fresh->tree : NULL;
+    u32 at = old->index, first = fresh ? fresh->index : 0;
+    if (old->owner != dest || old->tree != base || base->nodes[at].parent != o->index)
+        return INVALID;
+    if (fresh && !o->index && fresh->kind != XML_ELEMENT &&
+        fresh->kind != XML_PI && fresh->kind != XML_COMMENT)
+        return INVALID;
+    int same = input == base && src == dest;
+    if (same && first <= o->index && o->index < input->nodes[first].end)
+        return INVALID;
+    if (same && first == at)
+        goto success;
+
+    XmlTree *source_after = NULL, *moving = NULL, *removed = NULL, *result = NULL;
+    u32 hr = 0;
+    // A clone has a sentinel parent but no document child chain. All other
+    // nodes must first be unlinked, even when moving between two documents.
+    if (input && (input->nodes[first].parent || input->nodes[0].first)) {
+        source_after = xml_splice(input, first, NULL, 0, &hr);
+        if (!source_after)
+            goto done;
+        moving = xml_clone_subtree(input, first, 1);
+        if (!moving) {
+            hr = OOM;
+            goto done;
+        }
+        if (same) {
+            if (first < at)
+                at -= input->nodes[first].end - first;
+            base = source_after;
+        }
+    }
+    result = xml_splice(base, at, input, first, &hr);
+    if (!result)
+        goto done;
+    removed = xml_clone_subtree(base, at, 1);
+    if (!removed) {
+        hr = OOM;
+        goto done;
+    }
+    u32 added = input ? input->nodes[first].end - first : 0;
+    if (source_after)
+        splice_views(src, input, first, source_after, moving, 0);
+    splice_views(dest, base, at, result, removed, added);
+    if (fresh)
+        graft_views(src, moving ? moving : input, dest, result, at);
+done:
+    xml_release(source_after);
+    xml_release(moving);
+    xml_release(removed);
+    xml_release(result);
+    if (hr)
+        return hr;
+success:
+    if (out) {
+        add_ref(old);
+        *out = old;
+    }
+    return 0;
+}
+
+static u32 __stdcall remove_child(Object *o, Object *old, Object **out) {
+    return replace_child(o, NULL, old, out);
 }
 
 #define RELATED(name, field)                                                       \
@@ -413,12 +573,6 @@ static u32 __stdcall node_value(Object *o, Variant *out) {
         return WRONG_THREAD;
     return as_variant(o->tree ? o->tree->nodes + o->index : NULL, out);
 }
-static u32 find_attr(const XmlNode *nodes, u32 element, XmlSlice key) {
-    for (u32 i = 1; i <= nodes[element].attributes; ++i)
-        if (xml_equal(nodes[element + i].name, key))
-            return element + i;
-    return 0;
-}
 // Early-bound clients also pass plain NUL-terminated UTF-16 names here.
 // XML names cannot contain NUL. Compare against the parsed name without
 // reading a BSTR length prefix from memory preceding the caller's string.
@@ -475,6 +629,7 @@ static u32 __stdcall children(Object *o, Object **out) {
     Object *list = *out = make(o, LIST, o->index, count);
     if (!list)
         return OOM;
+    list->live_children = 1;
     for (u32 i = first; i; i = nodes[i].next)
         list->items[list->count++] = i;
     return 0;
@@ -499,7 +654,8 @@ static u32 __stdcall attributes(Object *o, Object **out) {
 // suffices, even with repeated names.
 typedef struct {
     u32 kind;
-    XmlSlice name, attr, value, from, to;
+    XmlSlice name, attr, value, from, to, uri, attr_uri;
+    int literal;
 } Step;
 static XmlSlice path_name(const u16 **cursor) {
     const u16 *s = *cursor;
@@ -533,6 +689,85 @@ static int path_literal(const u16 **cursor, XmlSlice *value) {
     value->len = s - value->p;
     *cursor = s + 1;
     return 1;
+}
+// XPath prefixes belong to the query document. Source elements can use a
+// different prefix or a default namespace, including nested redeclarations.
+static int split_name(XmlSlice *local, XmlSlice *prefix) {
+    *prefix = (XmlSlice){0};
+    u32 split = 0;
+    for (u32 i = 0; i < local->len; ++i) {
+        if (local->p[i] != ':')
+            continue;
+        if (!i || split || i + 1 == local->len || !xml_name_start(local->p[i + 1]))
+            return 0;
+        split = i;
+    }
+    if (split) {
+        *prefix = (XmlSlice){local->p, split};
+        local->p += split + 1;
+        local->len -= split + 1;
+    }
+    return 1;
+}
+static int declarations(const u16 *text, XmlSlice wanted, XmlSlice *uri) {
+    if (!text)
+        return !wanted.len;
+    const u16 *s = text;
+    path_spaces(&s);
+    while (*s) {
+        XmlSlice name = path_name(&s), prefix, value;
+        if (!split_name(&name, &prefix))
+            return 0;
+        if (!prefix.len) {
+            if (!xml_equal(name, (XmlSlice){L"xmlns", 5}))
+                return 0;
+            name.len = 0;
+        } else if (!xml_equal(prefix, (XmlSlice){L"xmlns", 5}))
+            return 0;
+        if (!path_token(&s, '=') || !path_literal(&s, &value) || (name.len && !value.len))
+            return 0;
+        if (wanted.len && xml_equal(name, wanted))
+            *uri = value;
+        const u16 *end = s;
+        path_spaces(&s);
+        if (*s && s == end)
+            return 0;
+    }
+    return s == text + SysStringLen(text) && (!wanted.len || uri->len);
+}
+static int expand_name(XmlSlice *name, XmlSlice *uri, const u16 *bindings) {
+    XmlSlice prefix;
+    if (!split_name(name, &prefix))
+        return 0;
+    if (xml_equal(prefix, (XmlSlice){L"xml",3})) {
+        *uri = (XmlSlice){L"http://www.w3.org/XML/1998/namespace",36};
+        return 1;
+    }
+    return !prefix.len || declarations(bindings, prefix, uri);
+}
+static int expanded_equal(const XmlNode *nodes, u32 i, XmlSlice name, XmlSlice uri) {
+    XmlSlice local = nodes[i].name, prefix;
+    if (!split_name(&local, &prefix) || !xml_equal(local, name))
+        return 0;
+    if (xml_equal(prefix, (XmlSlice){L"xml",3}))
+        return xml_equal(uri, (XmlSlice){L"http://www.w3.org/XML/1998/namespace",36});
+    if (nodes[i].type == XML_ATTRIBUTE) {
+        if (!prefix.len)
+            return !uri.len;
+        i = nodes[i].parent;
+    }
+    for (; i; i = nodes[i].parent) {
+        for (u32 k = 1; k <= nodes[i].attributes; ++k) {
+            XmlSlice key = nodes[i+k].name;
+            if (key.len < 5 || !xml_equal((XmlSlice){key.p,5}, (XmlSlice){L"xmlns",5}))
+                continue;
+            if ((!prefix.len && key.len == 5) ||
+                (prefix.len && key.len > 6 && key.p[5] == ':' &&
+                 xml_equal((XmlSlice){key.p+6,key.len-6}, prefix)))
+                return xml_equal(nodes[i+k].value, uri);
+        }
+    }
+    return !prefix.len && !uri.len;
 }
 static u32 path_char(XmlSlice *s) {
     u32 ch = *s->p++;
@@ -615,10 +850,16 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
         const Step *s = &steps[--count];
         const XmlNode *n = nodes + i;
         if (i <= root || (n->type != s->kind && !(s->kind == XML_TEXT && n->type == XML_CDATA)) ||
-            (s->name.len && !xml_equal(s->name, n->name)))
+            (s->name.len && !(s->literal ? xml_equal(s->name, n->name)
+                                         : expanded_equal(nodes, i, s->name, s->uri))))
             return 0;
         if (s->attr.len) {
-            u32 a = find_attr(nodes, i, s->attr);
+            u32 a = 0;
+            for (u32 k = 1; k <= n->attributes; ++k)
+                if (expanded_equal(nodes, i+k, s->attr, s->attr_uri)) {
+                    a = i+k;
+                    break;
+                }
             if (s->from.p) {
                 // An absent attribute converts to the empty XPath string.
                 if (!translated_equal(a ? nodes[a].value : (XmlSlice){0}, s))
@@ -630,10 +871,7 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
     }
     return deep || i == root;
 }
-static u32 select_path(Object *o, const u16 *path, Object **out, int single, int tag_name) {
-    if (!out)
-        return POINTER;
-    *out = NULL;
+static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Step *steps) {
     if (o->thread != GetCurrentThreadId())
         return WRONG_THREAD;
     u32 units = SysStringLen(path);
@@ -652,10 +890,19 @@ static u32 select_path(Object *o, const u16 *path, Object **out, int single, int
             ++s;
         }
     }
-    Step steps[32] = {0};
+    const u16 *bindings = (o->owner ? o->owner : o)->namespaces;
+
     u32 count = 0;
     for (;;) {
-        if (count == 32 || !path_step(&s, &steps[count++]))
+        if (count == 32)
+            return INVALID;
+        steps[count] = (Step){0};
+        if (!path_step(&s, &steps[count++]))
+            return INVALID;
+        Step *step = &steps[count-1];
+        step->literal = tag_name;
+        if (!tag_name && (!expand_name(&step->name, &step->uri, bindings) ||
+                          !expand_name(&step->attr, &step->attr_uri, bindings)))
             return INVALID;
         if (tag_name && (steps[0].kind != XML_ELEMENT || steps[0].attr.len))
             return INVALID;
@@ -680,6 +927,17 @@ static u32 select_path(Object *o, const u16 *path, Object **out, int single, int
     }
     *out = list;
     return single ? 1 : 0;
+}
+static u32 select_path(Object *o, const u16 *path, Object **out, int single, int tag_name) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    Step *steps = malloc(32 * sizeof(Step));
+    if (!steps)
+        return OOM;
+    u32 result = query_steps(o, path, out, single, tag_name, steps);
+    free(steps);
+    return result;
 }
 static u32 __stdcall select_one(Object *o, const u16 *path, Object **out) {
     return select_path(o, path, out, 1, 0);
@@ -713,6 +971,8 @@ static const Member members[] = {
     {"previoussibling", 10, NODES, GET, 15, 0, VT_DISPATCH},
     {"nextsibling", 11, NODES, GET, 16, 0, VT_DISPATCH},
     {"attributes", 12, NODES, GET, 17, 0, VT_DISPATCH},
+    {"replacechild", 14, NODES, METHOD, 19, VT_DISPATCH, VT_DISPATCH},
+    {"removechild", 15, NODES, METHOD, 20, VT_DISPATCH, VT_DISPATCH},
     {"haschildnodes", 17, NODES, METHOD, 22, 0, VT_BOOL},
     {"ownerdocument", 18, NODES, GET, 23, 0, VT_DISPATCH},
     {"clonenode", 19, NODES, METHOD, 24, VT_BOOL, VT_DISPATCH},
@@ -774,6 +1034,19 @@ static u32 __stdcall set_property(Object *o, const u16 *name, Variant v) {
             return BAD_TYPE;
         return v.boolean ? 0 : (u32)UNSUPPORTED;
     }
+    if (property_name(name, "selectionnamespaces")) {
+        if (v.type != VT_BSTR)
+            return BAD_TYPE;
+        if (SysStringLen(v.string) > 16384 || (SysStringByteLen(v.string) & 1) ||
+            !declarations(v.string, (XmlSlice){0}, NULL))
+            return INVALID;
+        u16 *copy = SysAllocString(v.string ? v.string : L"");
+        if (!copy)
+            return OOM;
+        SysFreeString(o->namespaces);
+        o->namespaces = copy;
+        return 0;
+    }
     if (property_name(name, "selectionlanguage")) {
         if (v.type != VT_BSTR)
             return BAD_TYPE;
@@ -790,6 +1063,11 @@ static u32 __stdcall get_property(Object *o, const u16 *name, Variant *v) {
     if (property_name(name, "prohibitdtd")) {
         v->type = VT_BOOL;
         v->boolean = -1;
+    } else if (property_name(name, "selectionnamespaces")) {
+        v->string = SysAllocString(o->namespaces ? o->namespaces : L"");
+        if (!v->string)
+            return OOM;
+        v->type = VT_BSTR;
     } else if (property_name(name, "selectionlanguage")) {
         v->string = SysAllocString(L"XPath");
         if (!v->string)
@@ -850,7 +1128,12 @@ static u32 invoke_member(Object *o, const Member *m, int put, Variant *arg, Vari
     case VT_DISPATCH: {
         Object *result = NULL;
         u32 hr;
-        if (m->in == VT_I4)
+        if (m->in == VT_DISPATCH) {
+            if (m->slot == 19 && arg[1].type != VT_DISPATCH && arg[1].type != VT_NULL)
+                return BAD_TYPE;
+            Object *fresh = m->slot == 19 && arg[1].type == VT_DISPATCH ? arg[1].object : NULL;
+            hr = replace_child(o, fresh, arg[0].object, &result);
+        } else if (m->in == VT_I4)
             hr = item(o, arg->number, &result);
         else if (m->in == VT_BOOL)
             hr = clone_node(o, arg->boolean, &result);
@@ -879,14 +1162,14 @@ static u32 __stdcall invoke(Object *o, int id, const u8 *iid, u32 lcid, u16 flag
         const Member *m = members + i;
         if (m->id != id || !(m->mask & (1 << o->kind)) || !(m->flags & flags))
             continue;
-        if (params->count != (u32)(put || m->in))
+        if (params->count != (m->slot == 19 ? 2u : (u32)(put || m->in)))
             return 0x8002000e; // DISP_E_BADPARAMCOUNT
         if (params->named_count != (u32)put || (put && (!params->named || *params->named != -3)))
             return 0x80020004; // DISP_E_PARAMNOTFOUND
         Variant v = {0};
         u32 hr = invoke_member(o, m, put, params->args, &v);
         if (hr == (u32)BAD_TYPE && arg_error)
-            *arg_error = 0;
+            *arg_error = m->slot == 19 && params->args[0].type == VT_DISPATCH;
         if (result && !(hr >> 31))
             *result = v;
         else
@@ -911,7 +1194,7 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
 #define DISPATCH UNKNOWN, type_info_count, no3, ids, invoke
 #define NODE DISPATCH, \
     /*  7 */ node_name, node_value, no4, node_type, parent, children, first_child, last_child, \
-    /* 15 */ previous_sibling, next_sibling, attributes, no6, no3, no2, no2, has_children, owner, \
+    /* 15 */ previous_sibling, next_sibling, attributes, no6, replace_child, remove_child, no2, has_children, owner, \
     /* 24 */ clone_node, no1, text, no1, no1, no1, no1, no4, no1, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, no1, no1, no1, no1, no5
 

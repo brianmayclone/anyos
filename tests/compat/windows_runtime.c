@@ -11,6 +11,7 @@ IMPORT int IsWow64Process(uintptr_t, int *);
 IMPORT int GetVersionExW(unsigned *);
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 IMPORT unsigned GetLastError(void);
+IMPORT void SetLastError(unsigned);
 IMPORT unsigned GetErrorInfo(unsigned, void **);
 IMPORT unsigned SetErrorInfo(unsigned, void *);
 IMPORT int SetEnvironmentVariableW(const Unit *, const Unit *);
@@ -265,8 +266,62 @@ static void test_apartments(void) {
 }
 
 #include "windows_threadpool.h"
+static unsigned release_worker(void *arg) {
+    void (*release_exit)(uintptr_t, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "FreeLibraryAndExitThread");
+    if (release_exit) release_exit((uintptr_t)arg, 0x1234);
+    return 0;
+}
+
 void test_runtime(void) {
     if (!test_threadpool()) ExitProcess(585);
+    uintptr_t userenv = LoadLibraryA("userenv.dll");
+    SetLastError(3);
+    if (GetProcAddress(userenv, "MissingProfileExport") || GetLastError() != 127)
+        ExitProcess(588);
+    SetLastError(3);
+    if (GetProcAddress(userenv, (const char *)65535) || GetLastError() != 127)
+        ExitProcess(589);
+    SetLastError(3);
+    if (!GetProcAddress(userenv, "GetProfileType") || GetLastError() != 3)
+        ExitProcess(590);
+    int (*profile_type)(unsigned *) = GetProcAddress(userenv, "GetProfileType");
+    unsigned flags_out = ~0u;
+    if (!userenv || !profile_type || profile_type(NULL) || GetLastError() != 87 ||
+        !profile_type(&flags_out) || flags_out != 0)
+        ExitProcess(586);
+    int (*profile_dir)(uintptr_t, Unit *, unsigned *) = GetProcAddress(userenv, "GetUserProfileDirectoryW");
+    uintptr_t profile_token;
+    Unit user_dir[48];
+    unsigned user_chars = 0;
+    if (!profile_dir || !OpenProcessToken(GetCurrentProcess(), 8, &profile_token) ||
+        profile_dir(profile_token, NULL, &user_chars) || GetLastError() != 122 ||
+        user_chars != 17 || !profile_dir(profile_token, user_dir, &user_chars) ||
+        user_dir[9] != 'D' || user_dir[16] || !CloseHandle(profile_token))
+        ExitProcess(587);
+    int (*release)(uintptr_t) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "FreeLibrary");
+    if (!release || release(userenv + 1) || GetLastError() != 6 ||
+        LoadLibraryA("userenv.dll") != userenv)
+        ExitProcess(596);
+    unsigned release_id, result_code;
+    uintptr_t worker = CreateThread(NULL, 0, release_worker, (void *)userenv, 0, &release_id);
+    if (!worker || WaitForSingleObject(worker, 5000) || !GetExitCodeThread(worker, &result_code)
+        || result_code != 0x1234 || !CloseHandle(worker) || !profile_type(&flags_out) ||
+        !release(userenv))
+        ExitProcess(597);
+    static const struct { const char *contract, *host, *symbol; } contracts[] = {
+        {"api-ms-win-core-fibers-l1-1-1.dll", "kernel32.dll", "FlsAlloc"},
+        {"api-ms-win-core-localization-l1-2-1.dll", "kernel32.dll", "GetLocaleInfoEx"},
+        {"api-ms-win-core-localization-obsolete-l1-2-0.dll", "kernel32.dll", "GetThreadLocale"},
+        {"api-ms-win-appmodel-runtime-l1-1-2.dll", "kernel32.dll", "GetCurrentPackageFullName"},
+        {"api-ms-win-security-systemfunctions-l1-1-0.dll", "advapi32.dll", "SystemFunction036"},
+    };
+    for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
+        uintptr_t api = LoadLibraryA(contracts[i].contract);
+        void *target = GetProcAddress(GetModuleHandleA(contracts[i].host), contracts[i].symbol);
+        if (!api || !target || GetProcAddress(api, contracts[i].symbol) != target || !release(api))
+            ExitProcess(600 + i);
+    }
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
     if (!test_timer_queue()) ExitProcess(198);

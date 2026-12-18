@@ -340,6 +340,7 @@ High-level wrapper for windowed applications:
 - `move_window(win, x, y)` — Move window to screen position
 - `set_menu(win, menu)` — Set menu bar
 - `set_blur_behind(win, radius)` — Frosted-glass effect
+- `set_glass(win, x, y, width, height, radius)` — [Glassy backdrop](glassy.md) for a rounded region
 - `set_wallpaper(path)` — Set desktop wallpaper
 - `show_notification(title, message, icon, timeout_ms)` — Show system notification
 - `dismiss_notification(notification_id)` — Dismiss notification

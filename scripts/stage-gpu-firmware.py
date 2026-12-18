@@ -14,6 +14,22 @@ FILES = {
         ("amdgpu/vcn_3_1_2.bin", 572368,
          "3d873655b03ebf722d37c831bb718ac325677eab4f2b1783b667d7823c043a8c"),
     ],
+    "amd-compute": [
+        ("amdgpu/psp_13_0_5_toc.bin", 1792,
+         "2dfcc2b4d6b7f072a471da3852164560ae709bb563626997c41ef1ef17588bbe"),
+        ("amdgpu/sdma_5_2_6.bin", 34048,
+         "3a163db00eb7e4752be8adbd61cf7dd8f08d924e59a6f798ced7dfcd89f340ed"),
+        ("amdgpu/gc_10_3_6_ce.bin", 263296,
+         "670b41f58a4799997ffc1ecb7b8f8365bd3d995623b445b53bcdcda39fd446fd"),
+        ("amdgpu/gc_10_3_6_pfp.bin", 263424,
+         "3b67cbd55ed7cbd6a3ae2092793337a25b667202a50f8e74faee4b2a46e46fb2"),
+        ("amdgpu/gc_10_3_6_me.bin", 263424,
+         "6e39cdb6f6656525c5aad79b34083f73f21deb0fcce0417fa92e5e51c4df6b13"),
+        ("amdgpu/gc_10_3_6_mec.bin", 268592,
+         "350c480c7b6653b0b5c7b947798095aee81842fe4045df2d8c2d363cad4f441c"),
+        ("amdgpu/gc_10_3_6_rlc.bin", 177104,
+         "acfbac75c0dcfbfe40e222640ef17eb3dc8d206d30bc3863f275f2dd1cb132a5"),
+    ],
     "nvidia": [
         ("nvidia/gb202/gsp/bootloader-570.144.bin", 200812,
          "d40b48e431d1707dc77af3605db358ed7a32ebfc2830eb74de2eddb4d3025071"),
@@ -47,10 +63,11 @@ def verified(source, size, sha):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("/lib/firmware"))
-    parser.add_argument("--vendor", choices=[*FILES, "both"], default="both")
+    parser.add_argument("--vendor", choices=[*FILES, "both"], default="both",
+                        help="both stages both video drivers. AMD compute firmware is opt-in.")
     parser.add_argument("--sysroot", type=Path, required=True, help="private mkimage overlay")
     args = parser.parse_args()
-    vendors = FILES if args.vendor == "both" else [args.vendor]
+    vendors = ["amd", "nvidia"] if args.vendor == "both" else [args.vendor]
     root = args.sysroot.resolve()
     root.mkdir(exist_ok=True, parents=True)
     drivers = root / "System/Drivers"

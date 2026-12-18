@@ -1,3 +1,7 @@
+extern crate alloc;
+mod shader;
+use shader::types;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
@@ -6,6 +10,7 @@ fn main() {
         return;
     }
 
+    shader::compile();
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let project_root = std::path::PathBuf::from(&manifest_dir)
         .parent()

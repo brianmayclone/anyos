@@ -298,6 +298,11 @@ pub const CMD_SET_MENUBAR_VISIBLE: u32 = 0x1036;
 /// A hidden dock releases its reservation by setting the inset to zero.
 pub const CMD_SET_DOCK_AREA: u32 = 0x1038;
 
+/// [cmd, window, owner, x | y<<14 | radius_low<<28, w | h<<14 | radius_high<<28]
+pub const CMD_SET_GLASS: u32 = 0x103B;
+/// [cmd, mode, blur, 0, 0]. u32::MAX leaves a field unchanged.
+pub const CMD_GLASS_POLICY: u32 = 0x103A;
+
 // ── Compositor → App: Notification Events ────────────────────────────────
 
 /// Notification clicked by user: [EVT, notification_id, sender_tid, 0, 0]

@@ -87,7 +87,9 @@ static int rpc_identity(uintptr_t binding) {
     return !LocalFree(copy) && !LocalFree(string);
 }
 
+static volatile unsigned rpc_checks;
 static unsigned __stdcall rpc_check(void *spec, uintptr_t binding) {
+    ++rpc_checks;
     unsigned level, service, authz;
     if (spec != &rpc_spec ||
         RpcBindingInqAuthClientW(binding, NULL, NULL, &level, &service, &authz) ||
@@ -158,8 +160,8 @@ static int test_rpc(void) {
         RpcBindingFromStringBindingW(L"ncalrpc:[WXE_rpc_system]", &higher))
         return 2375;
     if (!RpcServerRegisterAuthInfoW(L"unverified", 9, NULL, NULL) ||
-        RpcServerRegisterAuthInfoW(NULL, 10, NULL, NULL) ||
-        RpcServerRegisterAuthInfoW(L"", 9, NULL, NULL) ||
+        !RpcServerRegisterAuthInfoW(L"unverified", 16, NULL, NULL) ||
+        RpcServerRegisterAuthInfoW(NULL, 16, NULL, NULL) ||
         RpcServerRegisterIf2(&rpc_spec, NULL, NULL, 8 | 32, 1, 16, rpc_check) ||
         RpcMgmtIsServerListening(0) != 1715 || RpcServerListen(1, 1, 1) ||
         RpcMgmtIsServerListening(rpc_binding) || RpcMgmtIsServerListening(0))
@@ -168,11 +170,37 @@ static int test_rpc(void) {
         !rpc_exchange(higher, 0, 5) || RpcBindingFree(&higher) ||
         RpcBindingFree(&denied) || !rpc_exchange(rpc_binding, 0, 5))
         return 2377;
-    if (!RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 10, uuid, 0) ||
+    // A Kerberos-only registration cannot authorize a local WINNT call.
+    if (RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 10, NULL, 0) ||
+        !rpc_exchange(rpc_binding, 0, 5) ||
+        RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 16, NULL, 0) != 1747 ||
+        RpcServerRegisterAuthInfoW(L"", 9, NULL, NULL) ||
+        RpcServerRegisterAuthInfoW(NULL, 10, NULL, NULL) ||
+        RpcServerRegisterAuthInfoW(NULL, 16, NULL, NULL) ||
+        !RpcBindingSetAuthInfoW(rpc_binding, NULL, 6, 10, uuid, 0) ||
         !RpcBindingSetAuthInfoW(rpc_binding, L"unverified", 6, 9, NULL, 0) ||
         RpcBindingSetAuthInfoW(rpc_binding, L"", 6, 9, NULL, 0) ||
         !rpc_exchange(rpc_binding, 2, 1745) || !rpc_exchange(rpc_binding, 0, 0))
         return 2378;
+    typedef unsigned (__stdcall *Register3)(RPC_SERVER_INTERFACE *, const void *, void *,
+                                           unsigned, unsigned, unsigned, RpcCheck, const void *);
+    Register3 register3 = GetProcAddress(GetModuleHandleA("Rpcrt4.dll"), "RpcServerRegisterIf3");
+    unsigned checked = rpc_checks;
+    if (!register3 || !checked || RpcServerUnregisterIf(&rpc_spec, NULL, 1) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(D;;GA;;;WD)", 1, &descriptor, NULL) ||
+        register3(&rpc_spec, NULL, NULL, 8, 1234, ~0u, rpc_check, descriptor) ||
+        LocalFree(descriptor) || !rpc_exchange(rpc_binding, 0, 5) || rpc_checks != checked)
+        return 2380;
+    if (RpcServerUnregisterIf(&rpc_spec, NULL, 1) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;GA;;;WD)", 1, &descriptor, NULL) ||
+        register3(&rpc_spec, NULL, NULL, 8, 1, 16, rpc_check, descriptor) ||
+        LocalFree(descriptor) || !rpc_exchange(rpc_binding, 0, 0) || rpc_checks != checked + 1 ||
+        RpcServerUnregisterIf(&rpc_spec, NULL, 1) ||
+        register3(&rpc_spec, NULL, NULL, 8, 1, 16, rpc_check, NULL) ||
+        !rpc_exchange(rpc_binding, 0, 0) || rpc_checks != checked + 2)
+        return 2381;
     int ndr = test_ndr();
     if (ndr)
         return ndr;

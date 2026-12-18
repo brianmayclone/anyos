@@ -98,7 +98,15 @@ pub(crate) enum Error {
     Unsupported,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Controller {
+    Devices,
+    Systemd,
+    Pids,
+}
+
 pub(crate) struct Group {
+    pub tasks: Arc<super::scheduler::resources::TaskGroup>,
     pub id: u32,
     pub path: String,
     parent: Option<Arc<Group>>,
@@ -153,6 +161,7 @@ impl Member {
         let group = Arc::new(Group {
             id: next_id()?,
             path: String::from("/"),
+            tasks: super::scheduler::resources::TaskGroup::new(None, u32::MAX),
             parent: None,
             policy: Spinlock::new(Policy {
                 default_allow: true,
@@ -222,6 +231,7 @@ impl Member {
         groups.push(Arc::new(Group {
             id: next_id().ok_or(Error::Full)?,
             path: String::from(path),
+            tasks: super::scheduler::resources::TaskGroup::new(Some(parent.tasks.clone()), u32::MAX),
             policy: Spinlock::new(parent.policy()),
             parent: Some(parent),
         }));
@@ -274,12 +284,13 @@ impl Member {
     }
 }
 
-/// Two independent cgroup v1 hierarchies per LXE launch. The named
+/// Independent cgroup v1 hierarchies per LXE launch. The named
 /// hierarchy tracks processes only and never authorizes device operations.
 #[derive(Clone, Debug)]
 pub(crate) struct Membership {
     pub devices: Member,
     pub service: Member,
+    pub pids: Member,
 }
 
 impl Membership {
@@ -287,10 +298,19 @@ impl Membership {
         Some(Self {
             devices: Member::new()?,
             service: Member::new()?,
+            pids: Member::new()?,
         })
     }
 
+    pub fn member(&self, controller: Controller) -> &Member {
+        match controller {
+            Controller::Devices => &self.devices,
+            Controller::Systemd => &self.service,
+            Controller::Pids => &self.pids,
+        }
+    }
+
     pub fn same_tree(&self, other: &Self) -> bool {
-        self.devices.same_tree(&other.devices) && self.service.same_tree(&other.service)
+        self.pids.same_tree(&other.pids) && self.devices.same_tree(&other.devices) && self.service.same_tree(&other.service)
     }
 }

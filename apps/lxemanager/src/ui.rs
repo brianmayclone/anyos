@@ -15,17 +15,15 @@ struct Placement {
 }
 
 impl Placement {
-    fn current(offer: bool) -> Self {
+    fn current() -> Self {
         let (x, y, w, h) = ui::work_area();
         let width = WIN_W.min(w.saturating_sub(12)).max(1);
         let height = WIN_H.min(h.saturating_sub(TITLE_BAR + 12)).max(1);
         let dx = w.saturating_sub(width);
         let dy = h.saturating_sub(height + TITLE_BAR);
-        // Keep the first-launch offer near the top right without taking
-        // keyboard focus from the application the user is already using.
         Self {
-            x: (x + if offer { dx - 18.min(dx / 2) } else { dx / 2 }) as i32,
-            y: (y + if offer { 18.min(dy / 2) } else { dy / 2 }) as i32,
+            x: (x + dx / 2) as i32,
+            y: (y + dy / 2) as i32,
             width,
             height,
         }
@@ -49,12 +47,9 @@ fn button(win: &ui::Window) -> ui::Button {
     b
 }
 
-pub fn build(installation: Installation, offer: bool) {
-    let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
-    if offer {
-        flags |= ui::WIN_FLAG_NO_ACTIVATE | ui::WIN_FLAG_NO_MINIMIZE;
-    }
-    let p = Placement::current(offer);
+pub fn build(installation: Installation) {
+    let flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
+    let p = Placement::current();
     let win = ui::Window::new_with_flags("LXE Manager", p.x, p.y, p.width, p.height, flags);
     let details = ui::ScrollView::new();
     win.add(&details);
@@ -83,9 +78,8 @@ pub fn build(installation: Installation, offer: bool) {
         secondary,
         remove,
         installation,
-        offer,
+        expanded: false,
         mode: ScreenMode::Welcome,
-        status_error: false,
         timer_id: 0,
         last_seq: 0,
         active_operation: Operation::Install,
@@ -99,7 +93,7 @@ pub fn build(installation: Installation, offer: bool) {
         // A scale change can leave the logical client size unchanged while
         // the previous physical origin is now outside the work area.
         let a = app();
-        let p = Placement::current(a.offer);
+        let p = Placement::current();
         a.win.resize(p.width, p.height);
         a.win.move_to(p.x, p.y);
         a.layout();
@@ -127,7 +121,7 @@ pub fn build(installation: Installation, offer: bool) {
         _ => {}
     });
     a.home();
-    anyos_std::println!("lxemanager: ui ready (welcome={})", offer);
+    anyos_std::println!("lxemanager: ui ready");
 }
 
 // Labels render explicit line breaks. Reflow the existing copy on a mode
@@ -183,7 +177,7 @@ impl App {
         // Only the explanatory copy scrolls. A short display must never hide
         // either choice or put it under the Dock.
         let progress = self.mode == ScreenMode::Progress;
-        let bottom = if progress { h as i32 } else { footer_top - 6 };
+        let bottom = footer_top - 6;
         self.details.set_size(w, bottom.max(1) as u32);
         let mut width = w.saturating_sub(2 * pad as u32);
         if compact {
@@ -239,11 +233,13 @@ impl App {
         self.title.set_text_color(tc.text);
         self.body.set_text_color(tc.text);
         self.hint.set_text_color(tc.text_secondary);
-        self.status.set_text_color(if self.status_error {
-            tc.destructive
-        } else {
-            tc.text_secondary
-        });
+        self.status.set_text_color(
+            if self.mode == ScreenMode::Done && WORKER_ERROR.load(Ordering::Acquire) {
+                tc.destructive
+            } else {
+                tc.text_secondary
+            },
+        );
         self.remove.set_text_color(tc.destructive);
         self.primary.set_color(if self.mode == ScreenMode::Confirm {
             tc.destructive
@@ -256,12 +252,12 @@ impl App {
     fn page(&mut self, mode: ScreenMode) {
         self.mode = mode;
         self.details.set_scroll_offsets(0, 0);
-        self.status_error = false;
+        self.expanded = false;
         self.apply_palette();
         let progress = mode == ScreenMode::Progress;
         self.bar.set_visible(progress);
         self.hint.set_visible(!progress);
-        self.primary.set_visible(!progress);
+
         self.secondary
             .set_visible(!progress && mode != ScreenMode::Done);
         self.remove.set_visible(mode == ScreenMode::Manage);
@@ -280,11 +276,7 @@ impl App {
                 self.status
                     .set_text(t("You can also install it later in LXE Manager."));
                 self.primary.set_text(t("Install LXE"));
-                self.secondary.set_text(if self.offer {
-                    t("Not now")
-                } else {
-                    t("Cancel")
-                });
+                self.secondary.set_text(t("Cancel"));
             }
             Installation::Ready => {
                 self.page(ScreenMode::Manage);
@@ -334,36 +326,24 @@ impl App {
         self.layout();
     }
 
-    fn decide(&mut self, choice: &str) -> bool {
-        if self.offer {
-            if !crate::remember(choice) {
-                self.status_error = true;
-                self.status.set_text_color(ui::theme::colors().destructive);
-                self.status
-                    .set_text(t("Couldn’t save your choice. Try again."));
-                self.layout();
-                return false;
-            }
-            self.offer = false;
+    fn close(&mut self) {
+        if self.mode != ScreenMode::Progress {
+            ui::quit();
         }
-        true
     }
 
-    fn close(&mut self) {
-        if self.mode == ScreenMode::Progress {
-            return;
-        }
-        if !self.decide("later") {
-            anyos_std::println!("lxemanager: could not save dismissal");
-        }
-        ui::quit();
-    }
     fn primary(&mut self) {
         match self.mode {
-            ScreenMode::Welcome => {
-                if self.decide("install") {
-                    self.start(Operation::Install);
-                }
+            ScreenMode::Welcome => self.start(Operation::Install),
+            ScreenMode::Progress => {
+                self.expanded = !self.expanded;
+                self.primary.set_text(if self.expanded {
+                    t("Less")
+                } else {
+                    t("Details")
+                });
+                self.last_seq = u32::MAX;
+                self.poll();
             }
             ScreenMode::Manage if self.installation == Installation::Ready => {
                 let path = "/Applications/Management/LXE Shell.app";
@@ -379,7 +359,6 @@ impl App {
             ScreenMode::Manage => self.start(Operation::Install),
             ScreenMode::Confirm => self.start(Operation::Delete),
             ScreenMode::Done => self.close(),
-            _ => {}
         }
     }
     fn secondary(&mut self) {
@@ -400,6 +379,7 @@ impl App {
             Operation::Repair => t("Repairing LXE"),
             Operation::Delete => t("Removing LXE"),
         });
+        self.primary.set_text(t("Details"));
         self.body.set_text(t("Preparing…"));
         self.status
             .set_text(t("You can keep working while this runs."));
@@ -442,25 +422,22 @@ impl App {
             return;
         }
         let pct = PROGRESS_PERCENT.load(Ordering::Acquire).min(100);
-        let phase = PHASE.read();
-        let detail = DETAIL.read();
-        let eta = eta_line();
+        let detail = if self.expanded {
+            let phase = PHASE.read();
+            let detail = DETAIL.read();
+            let eta = eta_line();
+            format!("{phase} {detail}  {eta}")
+        } else {
+            String::from(t("You can keep working while this runs."))
+        };
         if seq != PROGRESS_SEQ.load(Ordering::Acquire) {
             return;
         }
         self.last_seq = seq;
         self.bar.set_state(pct);
-        let width = self.bar.get_size().0;
-        self.body.set_text(&format!(
-            "{}%  ·  {}",
-            pct,
-            fit(&phase, width.saturating_sub(65)).0
-        ));
-        self.status.set_text(if eta.is_empty() {
-            fit(&detail, width).0
-        } else {
-            &eta
-        });
+        self.body.set_text(&format!("{pct}%"));
+        self.status.set_text(detail.trim());
+        self.layout();
     }
 }
 

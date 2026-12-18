@@ -1,6 +1,8 @@
 //! Granite Ridge (GC 10.3.6, MP0 13.0.5, MMHUB 2.4.1).
 //! Address selection is independent of CPU pointers and PCI aperture sizes.
 use super::{firmware, PAGE};
+#[path = "gc.rs"]
+pub mod gc;
 
 pub const TOC_PATH: &str = "/System/Drivers/amdgpu/psp_13_0_5_toc.bin";
 pub const TOC_BYTES: usize = 1792;
@@ -333,7 +335,7 @@ fn send(
     seq: u32,
     prepared: Option<&[u32; 16]>,
 ) -> Result<(), Error> {
-    // Three 64-byte commands fit without wrapping the 4 KiB KM ring.
+    // All startup commands fit without wrapping the 4 KiB KM ring.
     let command = area.mc + COMMAND;
     let fence = area.mc + FENCE;
     let mut frame = [0u32; 16];
@@ -367,6 +369,73 @@ fn send(
     Ok(())
 }
 
+/// Common MP0 13.0.5 preamble. The caller must reserve a fresh arena
+/// and retain it across all timeouts, including an incomplete ring setup.
+pub fn begin(
+    hw: &mut impl Transport,
+    area: Candidate,
+    toc: &[u8],
+    command: &mut [u8],
+    initial: Option<&[u8]>,
+    minimum: u32,
+    state: &mut Progress,
+) -> Result<u32, Error> {
+    if area.mc == 0
+        || area.pa == 0
+        || area.mc % TMR_LIMIT != 0
+        || area.pa % TMR_LIMIT != 0
+        || !area.mc.checked_add(ARENA).is_some_and(|n| n <= 1 << 48)
+        || !area.pa.checked_add(ARENA).is_some_and(|n| n <= 1 << 48)
+        || toc.len() != PAGE
+        || command.len() != PAGE
+        || minimum == 0
+        || initial.is_some_and(|s| s.len() > MIB as usize)
+        || state.ring
+        || state.toc
+        || state.protected
+    {
+        return Err(Error::Address);
+    }
+    command.fill(0);
+    hw.upload(RING, command)?;
+    hw.upload(FENCE, command)?;
+    hw.upload(COMMAND, command)?;
+    hw.upload(TOC, toc)?;
+    if let Some(code) = initial {
+        hw.upload(STAGING, code)?;
+    }
+    hw.create_ring(area.mc + RING)?;
+    state.ring = true;
+    let addr = area.mc + TOC;
+    packet(
+        command,
+        0x20,
+        &[addr as u32, (addr >> 32) as u32, (TOC_BYTES - 256) as u32],
+    );
+    send(hw, area, command, 1, None)?;
+    let tmr_bytes = dw(command, 880);
+    if tmr_bytes < minimum || tmr_bytes % PAGE as u32 != 0 || u64::from(tmr_bytes) > TMR_LIMIT {
+        return Err(Error::Reply);
+    }
+    state.toc = true;
+    // Setup TMR, virt_phy_addr set. No system-RAM DMA addresses.
+    packet(
+        command,
+        5,
+        &[
+            area.mc as u32,
+            (area.mc >> 32) as u32,
+            tmr_bytes,
+            2,
+            area.pa as u32,
+            (area.pa >> 32) as u32,
+        ],
+    );
+    send(hw, area, command, 2, None)?;
+    state.protected = true;
+    Ok(tmr_bytes)
+}
+
 /// Set up a fresh PSP kernel ring, query the signed TOC, allocate the
 /// PSP-requested protected region and authenticate the VCN image.
 /// This function never starts a VCPU or reports a ready encoder.
@@ -383,42 +452,14 @@ pub fn load(
         command,
         runtime,
     } = scratch;
-    if area.mc % TMR_LIMIT != 0
-        || area.pa % TMR_LIMIT != 0
-        || !area.mc.checked_add(ARENA).is_some_and(|n| n <= 1 << 48)
-        || !area.pa.checked_add(ARENA).is_some_and(|n| n <= 1 << 48)
-        || toc.len() != PAGE
-        || command.len() != PAGE
-        || code.len() != image.staging_bytes()
+    if code.len() != image.staging_bytes()
         || code.len() > MIB as usize
         || runtime.len() != firmware::RUNTIME_BYTES
         || code.get(..image.ucode.len()) != Some(image.ucode)
     {
         return Err(Error::Address);
     }
-    command.fill(0);
-    hw.upload(RING, command)?;
-    hw.upload(FENCE, command)?;
-    hw.upload(COMMAND, command)?;
-    hw.upload(TOC, toc)?;
-    hw.upload(STAGING, code)?;
-    hw.create_ring(area.mc + RING)?;
-    state.ring = true;
-    let addr = area.mc + TOC;
-    packet(
-        command,
-        0x20,
-        &[addr as u32, (addr >> 32) as u32, (TOC_BYTES - 256) as u32],
-    );
-    send(hw, area, command, 1, None)?;
-    let tmr_bytes = dw(command, 880);
-    if tmr_bytes < image.cache_bytes
-        || tmr_bytes % PAGE as u32 != 0
-        || u64::from(tmr_bytes) > TMR_LIMIT
-    {
-        return Err(Error::Reply);
-    }
-    state.toc = true;
+    let tmr_bytes = begin(hw, area, toc, command, Some(code), image.cache_bytes, state)?;
     let map = firmware::Mapping {
         staging: area.mc + STAGING,
         command: area.mc + COMMAND,
@@ -427,21 +468,6 @@ pub fn load(
         tmr: area.mc,
         tmr_bytes,
     };
-    // Setup TMR, virt_phy_addr set. No system-RAM DMA addresses.
-    packet(
-        command,
-        5,
-        &[
-            area.mc as u32,
-            (area.mc >> 32) as u32,
-            tmr_bytes,
-            2,
-            area.pa as u32,
-            (area.pa >> 32) as u32,
-        ],
-    );
-    send(hw, area, command, 2, None)?;
-    state.protected = true;
     let device = super::Device {
         device: 0x13c0,
         ip: (3, 1, 2),

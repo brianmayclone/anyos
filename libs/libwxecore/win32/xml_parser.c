@@ -90,6 +90,99 @@ XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep) {
     return copy;
 }
 
+// Replace one contiguous preorder range and its raw XML in a new snapshot.
+// Do not reparse: adjacent text nodes must retain separate identities, and
+// insignificant whitespace and the source encoding declaration must survive.
+// Rebuild links in preorder. Parents always precede their children.
+XmlTree *xml_splice(const XmlTree *tree, u32 at, const XmlTree *from, u32 first, u32 *hr) {
+    *hr = 0x80070057;
+    if (!tree || !at || at >= tree->count || (from && (!first || first >= from->count)))
+        return NULL;
+    const XmlNode *old = tree->nodes + at, *src = from ? from->nodes + first : NULL;
+    u32 drop = old->end - at, add = src ? src->end - first : 0;
+    XmlSlice original = tree->nodes[0].raw, incoming = src ? src->raw : (XmlSlice){0};
+    u32 prefix = old->raw.p - original.p;
+    u32 tail = original.len - prefix - old->raw.len;
+    u32 len = prefix + incoming.len + tail;
+    u32 count = tree->count - drop + add;
+    if (count > XML_NODE_LIMIT || len > XML_BYTE_LIMIT)
+        return NULL;
+    *hr = NO_MEMORY;
+    XmlTree *out = malloc(sizeof *out);
+    if (!out)
+        return NULL;
+    *out = (XmlTree){.refs = 1, .count = count,
+                     .nodes = malloc(count * sizeof(XmlNode)),
+                     .source = malloc((len + 1) * sizeof(u16)),
+                     .decoded = malloc((len + 1) * sizeof(u16))};
+    if (!out->nodes || !out->source || !out->decoded) {
+        xml_release(out);
+        return NULL;
+    }
+    u16 *p = out->source, *decoded = out->decoded;
+    copy_slice(&p, (XmlSlice){original.p, prefix});
+    copy_slice(&p, incoming);
+    copy_slice(&p, (XmlSlice){old->raw.p + old->raw.len, tail});
+    *p = 0;
+
+    u32 ends[XML_DEPTH_LIMIT], depth = 0;
+    for (u32 i = 0; i < count; ++i) {
+        int inserted = i >= at && i < at + add;
+        const XmlNode *n = inserted ? src + (i - at) :
+                           tree->nodes + (i < at ? i : i - add + drop);
+        XmlNode *d = out->nodes + i;
+        *d = *n;
+        if (n->name.len + n->value.len > len - (u32)(decoded - out->decoded))
+            goto invalid;
+        d->name = copy_slice(&decoded, n->name);
+        d->value = copy_slice(&decoded, n->value);
+        d->prev = d->next = d->first = d->last = 0;
+        if (inserted) {
+            d->raw.p = out->source + prefix + (n->raw.p - incoming.p);
+            d->parent = i == at ? old->parent : at + (n->parent - first);
+            d->end = at + (n->end - first);
+        } else {
+            u32 offset = n->raw.p - original.p;
+            if (i >= at)
+                offset = offset - old->raw.len + incoming.len;
+            else if (n->end > at)
+                d->raw.len = n->raw.len - old->raw.len + incoming.len;
+            d->raw.p = out->source + offset;
+            if (n->parent >= old->end)
+                d->parent = n->parent - drop + add;
+            if (n->end >= old->end)
+                d->end = n->end - drop + add;
+        }
+        if (!i || d->type == XML_ATTRIBUTE)
+            continue;
+        if (d->type == XML_ELEMENT) {
+            while (depth && i >= ends[depth - 1])
+                --depth;
+            if (depth == XML_DEPTH_LIMIT)
+                goto invalid;
+            ends[depth++] = d->end;
+            if (!d->parent) {
+                if (out->root)
+                    goto invalid;
+                out->root = i;
+            }
+        }
+        XmlNode *parent = out->nodes + d->parent;
+        d->prev = parent->last;
+        if (d->prev)
+            out->nodes[d->prev].next = i;
+        else
+            parent->first = i;
+        parent->last = i;
+    }
+    *hr = 0;
+    return out;
+invalid:
+    *hr = 0x80070057;
+    xml_release(out);
+    return NULL;
+}
+
 int xml_equal(XmlSlice a, XmlSlice b) {
     if (a.len != b.len)
         return 0;
@@ -481,12 +574,23 @@ XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error) {
         return NULL;
     }
     if (encoding == UTF8) {
-        int units = MultiByteToWideChar(65001, 8, (const char *)bytes, n, source, n);
-        if (units <= 0) {
-            free(source);
-            return NULL;
+        // WXE bounds individual conversions. Keep each complete UTF-8
+        // sequence in one call, including four-byte supplementary characters.
+        length = 0;
+        for (u32 start = 0; start < n;) {
+            u32 end = n - start > 262144 ? start + 262144 : n;
+            while (end < n && end > start && (bytes[end] & 0xc0) == 0x80)
+                --end;
+            int units = end == start ? 0 :
+                MultiByteToWideChar(65001, 8, (const char *)bytes + start,
+                                    end - start, source + length, end - start);
+            if (units <= 0) {
+                free(source);
+                return NULL;
+            }
+            length += units;
+            start = end;
         }
-        length = units;
     } else {
         u32 little = encoding == UTF16LE;
         for (u32 i = 0; i < length; ++i)

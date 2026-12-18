@@ -32,6 +32,65 @@ pub struct Entry {
     aliases: String,
 }
 
+/// An installation follows the package across sorting, search and page
+/// changes. Native packages and Linux packages have separate ID spaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PackageKey {
+    Native(String),
+    Linux(String),
+}
+
+/// Use local package ownership to resolve a desktop entry when its ID
+/// differs from the Debian package. Only consider display metadata when
+/// disambiguating multiple entries owned by the same package.
+pub fn launcher<'a>(
+    id: &str,
+    display: &str,
+    desktop: &'a alloc::collections::BTreeMap<String, String>,
+    manifest: impl FnOnce() -> Option<String>,
+) -> Option<&'a String> {
+    let preferred = match id {
+        "google-chrome-stable" => "google-chrome",
+        "libreoffice" => "libreoffice-writer",
+        "mosaic" => "anyos-mosaic",
+        _ => id,
+    };
+    if let Some(path) = desktop.get(preferred) {
+        return Some(path);
+    }
+    let list = manifest()?;
+    let mut candidates = list.lines().filter_map(|line| {
+        let leaf = line
+            .strip_prefix("/usr/share/applications/")?
+            .strip_suffix(".desktop")?;
+        if leaf.contains('/') {
+            return None;
+        }
+        let key = leaf.strip_prefix("debian-").unwrap_or(leaf);
+        desktop.get(leaf).map(|path| (key, path))
+    });
+    let (key, first) = candidates.next()?;
+    let mut selected = key.eq_ignore_ascii_case(display).then_some(first);
+    let mut multiple = false;
+    for (key, path) in candidates {
+        if path != first {
+            multiple = true;
+        }
+        if key.eq_ignore_ascii_case(display) {
+            if selected.is_some_and(|other| other != path) {
+                return None;
+            }
+            selected = Some(path);
+        }
+    }
+    // Suites without a designated primary application stay on Details.
+    if multiple {
+        selected
+    } else {
+        Some(first)
+    }
+}
+
 pub fn valid_package(id: &str) -> bool {
     (2..=96).contains(&id.len())
         && id.as_bytes()[0].is_ascii_alphanumeric()
@@ -480,5 +539,44 @@ mod tests {
         assert_eq!(gate(false, true), Gate::Failed);
         assert_eq!(gate(true, true), Gate::Install);
         assert_eq!(gate(true, false), Gate::Install);
+    }
+}
+
+#[cfg(test)]
+mod launcher_tests {
+    use super::*;
+    use alloc::collections::BTreeMap;
+
+    #[test]
+    fn prefer_exact_identity_and_reject_ambiguous_suites() {
+        let entries = BTreeMap::from([
+            ("debian-uxterm".into(), "/UXTerm.app".into()),
+            ("debian-xterm".into(), "/XTerm.app".into()),
+            ("writer".into(), "/Writer.app".into()),
+            ("libreoffice-writer".into(), "/Office.app".into()),
+            ("org.example.Paint".into(), "/Drawing.app".into()),
+        ]);
+        assert_eq!(
+            launcher("libreoffice", "libreoffice", &entries, || None),
+            entries.get("libreoffice-writer")
+        );
+        assert_eq!(
+            launcher("draw", "draw", &entries, || Some(
+                "/usr/share/applications/org.example.Paint.desktop".into()
+            )),
+            entries.get("org.example.Paint")
+        );
+        assert!(launcher("suite", "suite", &entries, || Some("/usr/share/applications/writer.desktop\n/usr/share/applications/org.example.Paint.desktop".into())).is_none());
+        assert!(launcher("tools", "tools", &entries, || None).is_none());
+        assert_eq!(
+            launcher("xterm", "UXTerm", &entries, || {
+                Some("/usr/share/applications/debian-xterm.desktop\n/usr/share/applications/debian-uxterm.desktop".into())
+            }),
+            entries.get("debian-uxterm")
+        );
+        assert_ne!(
+            PackageKey::Linux("paint".into()),
+            PackageKey::Native("paint".into())
+        );
     }
 }

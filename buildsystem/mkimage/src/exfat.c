@@ -204,17 +204,16 @@ static uint32_t exfat_alloc_chained(ExFat *fs, uint32_t count)
 
 /* Write data to contiguous clusters starting at first_cluster. */
 static void exfat_write_contiguous(ExFat *fs, uint32_t first_cluster,
-                                   const uint8_t *data, uint32_t len)
+                                   const uint8_t *data, size_t len)
 {
-    uint32_t offset  = 0;
+    size_t offset = 0;
     uint32_t cluster = first_cluster;
 
     while (offset < len) {
-        uint32_t chunk = len - offset;
-        if (chunk > fs->cluster_size)
-            chunk = fs->cluster_size;
+        size_t remaining = len - offset;
+        uint32_t chunk = remaining > fs->cluster_size ? fs->cluster_size : (uint32_t)remaining;
         exfat_write_cluster(fs, cluster, data + offset, chunk);
-        offset += fs->cluster_size;
+        offset += chunk;
         cluster++;
     }
 }
@@ -831,7 +830,7 @@ void exfat_add_file(ExFat *fs, uint32_t parent, const char *name,
             (uint32_t)((size + fs->cluster_size - 1) / fs->cluster_size);
         uint32_t first_cluster = exfat_alloc_contiguous(fs, num_clusters);
 
-        exfat_write_contiguous(fs, first_cluster, data, (uint32_t)size);
+        exfat_write_contiguous(fs, first_cluster, data, size);
 
         exfat_build_entry_set(name, EXFAT_ATTR_ARCHIVE, first_cluster,
                               (uint64_t)size,

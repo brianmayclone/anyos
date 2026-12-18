@@ -72,7 +72,12 @@ pub fn is_light() -> bool {
 
 #[inline(always)]
 pub fn dock_bg() -> u32 {
-    if is_light() { 0xDCF5F7FF } else { 0xCC192139 }
+    match (libanyui_client::theme::glassy_active(), is_light()) {
+        (true, true) => 0x50F5F7FF,
+        (true, false) => 0x48192139,
+        (false, true) => 0xDCF5F7FF,
+        (false, false) => 0xCC192139,
+    }
 }
 
 pub const EDGE_GAP: i32 = 10;

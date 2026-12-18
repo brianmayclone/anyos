@@ -133,6 +133,20 @@ function CreateThread
     ud2
 endfunction
 
+; Execute in kernelbase, outside the module being released.
+function FreeLibraryAndExitThread
+    push rdx
+    mov r10,rcx
+    mov eax,0x02fe
+    syscall
+    release_fiber
+    pop rdx
+    xor r10d,r10d
+    mov eax,2
+    syscall
+    ud2
+endfunction
+
 function ExitThread
     push rcx
     release_fiber

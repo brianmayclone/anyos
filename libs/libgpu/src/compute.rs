@@ -9,6 +9,8 @@ mod fragment;
 
 pub use libsyscall::{encode, encoder, gpu_compute_grid, grid, ComputeInfo, INFO_FIRMWARE_SCANOUT, INFO_PCI};
 
+pub use libsyscall::{glass, gpu_compute_glass, GPU_COMPUTE_GLASS, INFO_VIRTUAL};
+
 /// Element-wise integer dispatch is independent of resident matrix support.
 pub fn grid_available() -> bool {
     libsyscall::gpu_compute_caps() & libsyscall::GPU_COMPUTE_GRID != 0

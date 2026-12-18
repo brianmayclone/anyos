@@ -19,9 +19,10 @@ pub const CAP_SYS_CHROOT: u64 = 1 << 18;
 pub const CAP_SYS_RESOURCE: u64 = 1 << 24;
 pub const CAP_NET_ADMIN: u64 = 1 << 12;
 pub const CAP_SETPCAP: u64 = 1 << 8;
+pub const CAP_MKNOD: u64 = 1 << 27;
 pub const CAP_SETFCAP: u64 = 1 << 31;
 // Only advertise bits checked by LXE. SYS_CHROOT is local to user namespaces.
-const ROOT_CAPS: u64 = CAP_CHOWN | CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN | CAP_SYS_RESOURCE;
+const ROOT_CAPS: u64 = CAP_MKNOD | CAP_CHOWN | CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SETPCAP | CAP_SETFCAP | CAP_NET_ADMIN | CAP_SYS_RESOURCE;
 const LOCAL_CAPS: u64 = CAP_SETGID | CAP_SETUID | CAP_SYS_ADMIN | CAP_SYS_CHROOT;
 const SUPPORTED_CAPS: u64 = ROOT_CAPS | LOCAL_CAPS;
 pub const CAP_LAST: u32 = 63 - SUPPORTED_CAPS.leading_zeros();
@@ -68,7 +69,7 @@ pub(crate) enum BindEntry {
     Mqueue { owner: Arc<crate::syscall::linux::objects::Ipc> },
     Cgroup {
         group: Arc<super::device_groups::Group>,
-        service: bool,
+        controller: super::device_groups::Controller,
         covered: Arc<crate::fs::vfs::tmpfs::Node>,
     },
     Proc {
@@ -244,7 +245,9 @@ pub struct LinuxIdentity {
     pub root_permitted: u64,
     pub effective: u64,
     pub permitted: u64,
+    pub keep_caps: bool,
     pub no_new_privs: bool,
+    pub filters: Option<Arc<crate::syscall::linux::seccomp::Filters>>,
     pub dumpable: bool,
     pub groups_empty: bool,
 }
@@ -268,7 +271,9 @@ impl LinuxIdentity {
             root_permitted: ROOT_CAPS,
             effective: 0,
             permitted: 0,
+            keep_caps: false,
             no_new_privs: false,
+            filters: None,
             dumpable: true,
             groups_empty: false,
         }
@@ -348,7 +353,9 @@ impl LinuxIdentity {
             root_permitted: 0,
             effective: LOCAL_CAPS & self.bounding,
             permitted: LOCAL_CAPS & self.bounding,
+            keep_caps: false,
             no_new_privs: self.no_new_privs,
+            filters: self.filters.clone(),
             dumpable: self.dumpable,
             groups_empty: self.groups_empty,
         })
@@ -452,7 +459,36 @@ impl LinuxIdentity {
         }
     }
 
+    /// Keep a temporary UID switch distinct from relinquishing every root
+    /// identity. A switch back to a saved root UID must respect intervening
+    /// capset drops. Scoped IDs cannot change to a different mapping here.
+    pub fn uid_transition(&mut self, old: [u16; 3], new: [u16; 3]) {
+        if self.scope.is_some() || old == new {
+            return;
+        }
+        if old[1] == 0 && new[1] != 0 {
+            self.effective = 0;
+            self.permitted = self.root_permitted;
+            self.root_effective = 0;
+        }
+        if old.contains(&0) && !new.contains(&0) && !self.keep_caps {
+            self.permitted = 0;
+            self.effective = 0;
+        }
+        if old[1] != 0 && new[1] == 0 {
+            self.root_permitted &= self.permitted;
+            self.root_effective = self.root_permitted;
+            self.effective = 0;
+            self.permitted = 0;
+        }
+        if !new.contains(&0) {
+            self.root_permitted = 0;
+            self.root_effective = 0;
+        }
+    }
+
     pub fn exec(&mut self) {
+        self.keep_caps = false;
         // A bounding-set drop is inherited immediately. Only exec removes
         // the corresponding active authority from an existing root task.
         self.root_permitted &= self.bounding;

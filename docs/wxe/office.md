@@ -11,7 +11,7 @@ into the Office application directory in an isolated anyOS guest.
 | Staging | [CompleteStaging](https://github.com/brianmayclone/anyos/issues/341) succeeded after writable file sections and SHA-256 verification became available |
 | Offline registry | The [registry worker](https://github.com/brianmayclone/anyos/issues/369) merged and staged the registry |
 | File publication | [RepoMan](https://github.com/brianmayclone/anyos/issues/388) completed publication using the copy fallback on exFAT |
-| Configuration | At 66%, the [App-V Integration Manager](https://github.com/brianmayclone/anyos/issues/450) returned `0x80004005` |
+| Configuration | [App-V registration](https://github.com/brianmayclone/anyos/issues/450) passed [RPC initialization](https://github.com/brianmayclone/anyos/issues/474) and loaded the [common AppX manifest](https://github.com/brianmayclone/anyos/issues/487). The merge stops at [replaceChild](https://github.com/brianmayclone/anyos/issues/490) at 66% |
 
 The deployment operation moved from state 2 to state 4. In the application
 directory, 11,068 files matched the size and SHA-256 digest recorded in
@@ -40,6 +40,22 @@ The Win64 service uses the same native font masks and line wrapping as
 Win32. The installer requests 11-pixel Segoe UI text at 100% scaling.
 WXE uses a substitute font when Segoe UI is unavailable.
 
+The [installer notification](https://github.com/brianmayclone/anyos/issues/451)
+now displays its three lines of German text. WXE dispatches synchronous
+messages on the window’s owning thread and honors `DT_NOCLIP` when the
+initial text rectangle has zero height. The auxiliary window stays hidden
+when the installer closes it during error handling.
+
+During configuration, App-V uses a [Win64 thread pool](https://github.com/brianmayclone/anyos/issues/455)
+to run work on anyOS threads. The integration worker reaches AppVCatalog,
+which queries the [local profile](https://github.com/brianmayclone/anyos/issues/462)
+through USERENV. The Win64 compatibility test checks profile type, token
+access and the UTF-16 directory buffer size.
+
+The local RPC server can register multiple authentication services before
+listening. Only WINNT and Negotiate can match a local caller. Registering
+Kerberos alone grants no access. Domain authentication remains unsupported.
+
 The x64 service can unwind nested C++ exceptions, inspect dynamic types,
 extract signed cabinets and verify version 2 catalogs. In the 17928.20148
 Italian test it read the signed OfficeVersion attribute using the
@@ -64,6 +80,19 @@ The runtime supports same-process thread queries and short path requests
 on volumes without 8.3 aliases. The BCrypt implementation covers SHA-256
 and random bytes. Restart Manager enumerates files open by same-user WXE
 processes. MSDelta decompression remains unsupported.
+
+The legacy [CryptoAPI Base provider](https://github.com/brianmayclone/anyos/issues/471)
+supports verification-only contexts and MD5 for compatibility with App-V.
+The package and catalog checks retain their SHA-256 verification paths.
+
+The Win64 loader reports error 127 when a named or ordinal export is
+missing. A [guest probe](https://github.com/brianmayclone/anyos/issues/475)
+compares five API set lookups with their existing WXE implementations.
+A second test loads a DLL twice and calls
+[`FreeLibraryAndExitThread`](https://github.com/brianmayclone/anyos/issues/362)
+on a worker. The remaining reference stays usable. WXE tracks explicit
+references and retains mappings until process teardown. Final DLL detach
+and reclamation during the process lifetime remain open.
 
 Win64 file ranges are shared across WXE opens of the same normalized
 path. The guest probe exercises shared and exclusive ranges, high offsets,
@@ -219,6 +248,12 @@ identity. A guest test starts a PE32 child that binds to a Win64 server
 and exchanges UTF-16 strings, an output integer and a return value.
 A truncated request fails before the manager runs. The test also checks
 denied endpoints, unsupported authentication and shutdown.
+
+For [`RpcServerRegisterIf3`](https://github.com/brianmayclone/anyos/issues/466)
+the kernel captures the interface descriptor during registration and
+checks the caller identity recorded when the message was sent. The
+PE32 and PE32+ tests verify that a denied request never enters the
+callback. They also exercise slot reuse and default registration.
 
 The [NDR32 interpreter](https://github.com/brianmayclone/anyos/issues/238)
 supports explicit primitive bindings and a subset of Oi2 procedure
@@ -397,7 +432,7 @@ Only private staging and serial logs remain in the output directory.
 in-process `Microsoft.XMLDOM` class to the i386 and x64 runtimes. Registered ProgIDs
 and class factories retain priority. After COM initialization, a client
 can use `CLSIDFromProgID` and `CoCreateInstance` to obtain
-`IXMLDOMDocument` or `IDispatch`. This is a read-only, synchronous subset
+`IXMLDOMDocument` or `IDispatch`. This is a synchronous subset
 of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-versions/ms751206(v=vs.85)).
 
 - [MSXML 6 activation #145](https://github.com/brianmayclone/anyos/issues/145)
@@ -408,8 +443,8 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   or switch query languages fail. Schema validation remains unsupported.
 - `load` accepts a local file path in a BSTR variant. Files may use
   UTF-8 or UTF-16 with a byte order mark. `loadXML` accepts a counted
-  UTF-16 BSTR. Each input is limited to 1 MiB. The parser allows up to
-  128 nested elements, 128 attributes per element and 16,384 total nodes.
+  UTF-16 BSTR. Each input is limited to 4 MiB. The parser allows up to
+  128 nested elements, 128 attributes per element and 65,536 total nodes.
 - The reader rejects URLs, UNC paths and DTDs. It decodes the five XML
   predefined entities and numeric character references. It never follows
   processing instructions. Asynchronous loading, validation and external
@@ -420,7 +455,20 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   `translate(@name, 'ABC', 'abc')` with a literal. Unsupported XPath
   syntax fails. Parse errors clear the
   current document while retained nodes keep their original data.
-  Mutation, namespace resolution and XSL transformations are unsupported.
+  XSL transformations remain unsupported.
+- [Child replacement #490](https://github.com/brianmayclone/anyos/issues/490)
+  supports the [MSXML replaceChild method](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ms753687(v=vs.85))
+  and `removeChild` through the vtable and `IDispatch`. An inserted subtree
+  moves from its old parent. The removed subtree remains available through
+  outstanding references. Existing child lists and attribute maps follow
+  changes, while XPath results keep their query snapshot. A failed operation
+  leaves both documents unchanged. The new node must already exist, for
+  example as a deep clone of another element.
+- `SelectionNamespaces` maps XPath prefixes to namespace URIs for each
+  document. For example, with `xmlns:p='urn:app'`, the path
+  `/p:Package/p:Item` also matches elements in a default namespace of
+  `urn:app`. The default namespace does not apply to unprefixed attributes.
+  Invalid declarations leave the previous bindings in place.
 
 The optional `python3 tests/compat/run.py --xml-probe` check runs
 `wxe run /system/bin/xml.exe` without Office media. It expects exit 0.

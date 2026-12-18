@@ -217,6 +217,7 @@ pub(crate) const SYS_RANDOM: u32 = 210;
 pub(crate) const SYS_RANDOM_STRONG: u32 = 211;
 
 // Capabilities query
+pub(crate) const SYS_TASK_LIMIT: u32 = 713;
 pub(crate) const SYS_GET_CAPABILITIES: u32 = 220;
 
 // User/group management

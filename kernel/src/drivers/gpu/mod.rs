@@ -369,6 +369,12 @@ pub trait GpuDriver: Send {
 
     /// The matching vendor driver supplies a verified device queue after
     /// firmware, memory management and context isolation are initialized.
+    fn attach_glass(&mut self, _engine: Box<dyn native::GlassEngine>) -> bool { false }
+
+    fn render_glass(&mut self, _job: &libgpu_abi::glass::Job, _scene: &[u32], _frost: &mut [u32]) -> bool {
+        false
+    }
+
     fn attach_compute(&mut self, _engine: Box<dyn native::Engine>) -> bool { false }
 
     /// The caller has validated vector lengths. Drivers must resolve the

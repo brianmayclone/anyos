@@ -13,7 +13,7 @@ const MAX_TARGET: usize = 4096 * 2160;
 enum Source {
     Pixels(u32),
     Blur(u32),
-    Shadow(u32, bool),
+    Shadow(u32, bool, u64),
 }
 
 struct Texture {
@@ -27,7 +27,7 @@ struct Texture {
 }
 
 pub(super) struct Scene {
-    device: Option<Device2d>,
+    pub(super) device: Option<Device2d>,
     mesh: Option<(u32, Vec<[f32; 4]>)>,
     frame_us: Option<u32>,
     textures: Vec<Texture>,
@@ -105,6 +105,11 @@ impl Scene {
                     return false;
                 }
                 budget = budget.saturating_add(n);
+            }
+            // The lens uses the same device, but requires a complete capture
+            // of lower layers first. Do not bypass its rounded coverage.
+            if layer.glass.as_ref().is_some_and(|r| r.active.is_some()) {
+                return false;
             }
             if layer.blur_behind && layer.blur_radius > 0 {
                 budget = budget.saturating_add(n);
@@ -194,7 +199,13 @@ impl Scene {
 
     fn shadow(&mut self, layer: &mut Layer, focused: bool) -> Option<u32> {
         let b = layer.shadow_bounds();
-        let source = Source::Shadow(layer.id, focused);
+        // Resizing is not the only way a borderless silhouette can change.
+        let mut shape = 0u64;
+        for row in 0..layer.height {
+            let (left, right) = layer.shadow_span(row);
+            shape = shape.wrapping_mul(0x100000001b3) ^ ((left as u64) << 32 | right as u64);
+        }
+        let source = Source::Shadow(layer.id, focused, shape);
         if let Some(t) = self
             .textures
             .iter_mut()
@@ -225,9 +236,9 @@ impl Scene {
         let x = (layer.x - b.x) as usize;
         let y = (layer.y - b.y) as usize;
         for row in y..y + layer.height as usize {
-            let inset = layer.shadow_inset((row - y) as u32) as usize;
+            let (left, right) = layer.shadow_span((row - y) as u32);
             let start = row * stride + x;
-            image.get_mut(start + inset..start + layer.width as usize - inset)?.fill(0);
+            image.get_mut(start + left as usize..start + right as usize)?.fill(0);
         }
         self.texture(source, b, b, &image)
     }
@@ -283,7 +294,7 @@ impl Scene {
             let mesh = self.transformed(layer.id);
             if !mesh
                 && layer.has_shadow
-                && !bounds.fully_contains(&area)
+                && !layer.covers_opaque(&area)
                 && area.intersect(&layer.shadow_bounds()).is_some()
             {
                 let texture = self.shadow(layer, Some(layer.id) == focused)?;
@@ -295,8 +306,25 @@ impl Scene {
             if !mesh && layer.blur_behind && layer.blur_radius > 0 {
                 let c = layer.blur_cache.as_ref()?;
                 let blur = Rect::new(c.x, c.y, c.width, c.height);
-                let texture = self.texture(Source::Blur(layer.id), blur, area, &c.pixels)?;
-                self.strip(area, blur, texture, true, false);
+                let mut masked = Vec::new();
+                for row in 0..c.height {
+                    let (l, r) = layer.surface_span((c.y - bounds.y) as u32 + row);
+                    let x = (c.x - bounds.x) as u32;
+                    let left = l.saturating_sub(x).min(c.width) as usize;
+                    let right = r.saturating_sub(x).min(c.width) as usize;
+                    if left == 0 && right == c.width as usize { continue; }
+                    if masked.is_empty() {
+                        masked.try_reserve_exact(c.pixels.len()).ok()?;
+                        masked.extend_from_slice(&c.pixels);
+                    }
+                    let base = (row * c.width) as usize;
+                    masked.get_mut(base..base + left)?.fill(0);
+                    masked.get_mut(base + right..base + c.width as usize)?.fill(0);
+                }
+                let opaque = masked.is_empty();
+                let pixels = if opaque { &c.pixels } else { &masked };
+                let texture = self.texture(Source::Blur(layer.id), blur, area, pixels)?;
+                self.strip(area, blur, texture, opaque, false);
             }
             let texture = self.texture(
                 Source::Pixels(layer.id),
@@ -415,6 +443,7 @@ impl Compositor {
             .is_none()
         {
             anyos_std::println!("compositor: GPU draw failed, reverting to CPU");
+            self.glass.revoke(&mut self.layers);
             scene.device = None;
             scene.textures.clear();
             scene.mesh = None;

@@ -47,7 +47,7 @@ fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError
 }
 
 enum Backing {
-    Private { strict_atime: bool, devtmpfs: bool },
+    Private { strict_atime: bool, devtmpfs: bool, char_devices: bool },
     SharedMemory,
     SquashFs,
     Sysfs,
@@ -64,6 +64,7 @@ pub(crate) struct Quota {
     pub sysfs: bool,
     pub devpts: Option<Instance>,
     pub devtmpfs: bool,
+    pub char_devices: bool,
     shared_memory: bool,
     open: AtomicUsize,
     pages: AtomicUsize,
@@ -244,6 +245,7 @@ impl Data {
 pub(crate) struct Node {
     pub quota: Arc<Quota>,
     pub ino: u32,
+    rdev: AtomicU32,
     kind: FileType,
     uid: u16,
     gid: u16,
@@ -282,6 +284,7 @@ impl Node {
             uid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_uid() },
             gid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_gid() },
             link: link.map(String::from),
+            rdev: AtomicU32::new(0),
             data: Mutex::new(Data {
                 // Every mappable regular file owns its physical frames from
                 // the first write. MAP_SHARED aliases never need a second
@@ -311,9 +314,19 @@ impl Node {
         (self.quota.dev as u64, self.ino as u64)
     }
 
-    pub(super) fn check(&self, needed: u16) -> Result<(), FsError> {
+    pub(crate) fn rdev(&self) -> u32 {
+        self.rdev.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn check(&self, needed: u16) -> Result<(), FsError> {
         if self.kind == FileType::Device {
-            return Err(FsError::PermissionDenied);
+            let dev = self.rdev();
+            let mask = ((needed & 4) >> 2 | (needed & 2)) as u8;
+            if dev == 0 || !self.quota.char_devices || needed & 1 != 0
+                || !crate::syscall::linux::devices::allowed(false, dev >> 8, dev & 255, mask)
+            {
+                return Err(FsError::PermissionDenied);
+            }
         }
         let uid = scheduler::current_thread_uid();
         let shift = if self.uid == uid {
@@ -333,7 +346,7 @@ impl Node {
 
     fn may_remove(&self, victim: &Node) -> Result<(), FsError> {
         let uid = scheduler::current_thread_uid();
-        if victim.kind == FileType::Device { return Err(FsError::PermissionDenied); }
+        if victim.kind == FileType::Device && victim.rdev() == 0 { return Err(FsError::PermissionDenied); }
         if self.data.lock().mode & STICKY != 0 && uid != 0 && uid != self.uid && uid != victim.uid {
             return Err(FsError::PermissionDenied);
         }
@@ -375,6 +388,7 @@ impl Node {
     }
 
     pub fn truncate(&self, len: u64) -> Result<(), FsError> {
+        if self.kind == FileType::Device { return Err(FsError::InvalidPath); }
         if self.quota.squashfs || self.quota.sysfs {
             return Err(FsError::ReadOnly);
         }
@@ -506,13 +520,13 @@ pub(crate) struct Volume {
 
 impl Volume {
     pub fn new(mode: u16, bytes: usize, nodes: usize, noexec: bool) -> Result<Arc<Self>, FsError> {
-        Self::private(mode, bytes, nodes, noexec, false, false)
+        Self::private(mode, bytes, nodes, noexec, false, false, false)
     }
 
-    pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool, devtmpfs: bool)
+    pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool, devtmpfs: bool, char_devices: bool)
         -> Result<Arc<Self>, FsError>
     {
-        Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime, devtmpfs })
+        Self::allocate(mode, bytes, nodes, noexec, Backing::Private { strict_atime, devtmpfs, char_devices })
     }
 
     pub(crate) fn devpts(opts: Instance) -> Result<Arc<Self>, FsError> {
@@ -543,8 +557,9 @@ impl Volume {
     /// A v1 hierarchy mounts controller filesystems on an actual tmpfs.
     /// No ordinary file may masquerade as an unsupported controller.
     pub(crate) fn cgroup_root() -> Result<Arc<Self>, FsError> {
-        let mut root = Self::new(encode_mode(0o755, true), PAGE, 3, true)?;
+        let mut root = Self::new(encode_mode(0o755, true), PAGE, 4, true)?;
         root.mkdir("/systemd", Some(encode_mode(0o755, true)))?;
+        root.mkdir("/pids", Some(encode_mode(0o755, true)))?;
         root.mkdir("/devices", Some(encode_mode(0o755, true)))?;
         Arc::get_mut(&mut root).ok_or(FsError::Busy)?.readonly = true;
         Ok(root)
@@ -583,6 +598,7 @@ impl Volume {
             max_nodes: nodes,
             noexec,
             strict_atime: matches!(backing, Backing::Private { strict_atime: true, .. }),
+            char_devices: matches!(backing, Backing::Private { char_devices: true, .. }),
             devtmpfs: matches!(backing, Backing::Private { devtmpfs: true, .. }),
             shared_memory,
             squashfs,
@@ -647,6 +663,20 @@ impl Volume {
         self.tree.lock().walk(path)
     }
 
+    pub(crate) fn mknod(&self, relative: &str, path: &str, mode: u16, dev: u32) -> Result<(), FsError> {
+        if self.readonly { return Err(FsError::ReadOnly); }
+        if !self.quota.char_devices { return Err(FsError::PermissionDenied); }
+        self.writers.fetch_add(1, Ordering::AcqRel);
+        let _writer = Writer(self.writers.clone());
+        if !volume(path).is_some_and(|(v, rel)| core::ptr::eq(self, &*v) && rel == relative) {
+            return Err(FsError::Busy);
+        }
+        let mut tree = self.tree.lock();
+        let node = tree.create(relative, FileType::Device, encode_mode(mode, false), None)?;
+        node.rdev.store(dev, Ordering::Release);
+        Ok(())
+    }
+
     pub(super) fn open(
         &self,
         relative: &str,
@@ -682,7 +712,8 @@ impl Volume {
                         (if flags.read { 4 } else { 0 })
                             | (if flags.write || flags.truncate { 2 } else { 0 }),
                     )?;
-                    if flags.truncate {
+                    if n.kind == FileType::Device && n.rdev() >> 8 != 1 { return Err(FsError::PermissionDenied); }
+                    if flags.truncate && n.kind != FileType::Device {
                         n.truncate(0)?;
                     }
                     n
@@ -935,6 +966,13 @@ impl Handle {
         if self.node.kind == FileType::Directory {
             return Err(FsError::IsADirectory);
         }
+        match self.node.rdev() {
+            0 => (),
+            0x103 => return Ok(0),
+            0x105 | 0x107 => { buf.fill(0); return Ok(buf.len()); }
+            0x108 | 0x109 => { crate::random::fill_random(buf); return Ok(buf.len()); }
+            _ => return Err(FsError::PermissionDenied),
+        }
         let mut pos = self.position.lock();
         let mut data = self.node.data.lock();
         let n = data.read(offset.unwrap_or(*pos), buf)?;
@@ -956,6 +994,12 @@ impl Handle {
         }
         let mut pos = self.position.lock();
         let mut data = self.node.data.lock();
+        match self.node.rdev() {
+            0 => (),
+            0x107 => return Err(FsError::NoSpace),
+            0x103 | 0x105 | 0x108 | 0x109 => return Ok(buf.len()),
+            _ => return Err(FsError::PermissionDenied),
+        }
         let start = if self.flags.append {
             data.len
         } else {

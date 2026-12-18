@@ -21,6 +21,10 @@ pub struct RunnerState {
     pub canvas: ui::Canvas,
     pub win: ui::Window,
     pub current_height: u32,
+    pub first: usize,
+    pub end: usize,
+    pub width: u32,
+    pub limit: u32,
     /// True when a searchd query was skipped (rate-limited).
     pub pending_query: bool,
     /// Timestamp of last searchd query (for rate-limiting).
@@ -29,13 +33,24 @@ pub struct RunnerState {
 
 static mut STATE: Option<RunnerState> = None;
 
-pub fn init(apps: Vec<AppEntry>, field_id: u32, canvas: ui::Canvas, win: ui::Window) {
+pub fn init(
+    apps: Vec<AppEntry>,
+    field_id: u32,
+    canvas: ui::Canvas,
+    win: ui::Window,
+    width: u32,
+    limit: u32,
+) {
     unsafe {
         STATE = Some(RunnerState {
             launch: None,
             apps,
             results: Vec::new(),
             selected: 0,
+            first: 0,
+            end: 0,
+            width,
+            limit,
             field_id,
             canvas,
             win,

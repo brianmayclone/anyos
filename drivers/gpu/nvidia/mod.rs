@@ -1,6 +1,7 @@
 //! NV C96F / CEC0 submission for an exclusively leased Blackwell SM 12.0
 //! compute channel. Provisioning (GSP, VM, TSG, context, notifier) belongs
 //! to the device manager, not to the display probe or the calling process.
+pub(crate) mod glass;
 mod launch;
 
 use super::native::{Adapter, Engine, Resident};
@@ -10,12 +11,13 @@ use core::{
     ptr::{copy_nonoverlapping, read_volatile, write_bytes, write_volatile},
     sync::atomic::{fence, AtomicBool, AtomicU32, Ordering},
 };
-use launch::{valid_range, Launch, CB0, CODE, PROGRAM, PUSH, QMD, RELEASE, X, Y};
+pub(super) use launch::valid_range;
+use launch::{Launch, CB0, CODE, PROGRAM, PUSH, QMD, RELEASE, X, Y};
 pub use launch::{LocalMemory, WORKSPACE_SIZE};
 use libgpu_abi::{Gemv, GPU_COMPUTE_GEMV_F32, GPU_COMPUTE_GEMV_Q8_0, MAX_COMPUTE_UPLOAD};
 
 const TIMEOUT_US: u64 = 50_000;
-const GP_PUT: usize = 0x8c;
+pub(super) const GP_PUT: usize = 0x8c;
 const BELL: usize = 0x90;
 
 /// Kernel virtual address and corresponding GPU virtual address. Never a
@@ -51,23 +53,27 @@ fn cpu_range(base: usize, len: usize, align: usize) -> bool {
 
 impl Binding {
     fn valid(&self) -> bool {
+        self.valid_size(WORKSPACE_SIZE)
+    }
+
+    pub(super) fn valid_size(&self, size: usize) -> bool {
         let w = self.work;
         if self.adapter.pci_id as u16 != 0x10de
             || self.sm_version != 0x0a04
             || self.fifo_class != 0xc96f
             || self.compute_class != 0xcec0
-            || w.len < WORKSPACE_SIZE
-            || !cpu_range(w.cpu, WORKSPACE_SIZE, 4096)
+            || w.len < size
+            || !cpu_range(w.cpu, size, 4096)
             || w.va & 4095 != 0
-            || !valid_range(w.va, WORKSPACE_SIZE, 40)
+            || !valid_range(w.va, size, 40)
             || !self.local.valid()
-            || !self.local.disjoint(w.va, WORKSPACE_SIZE)
+            || !self.local.disjoint(w.va, size)
             || !self.entries.is_power_of_two()
             || !(2..=65536).contains(&self.entries)
         {
             return false;
         }
-        let spans = self.cpu_spans();
+        let spans = self.cpu_spans(size);
         spans.iter().enumerate().all(|(i, &(base, len))| {
             cpu_range(base, len, 8)
                 && spans[..i]
@@ -76,9 +82,9 @@ impl Binding {
         })
     }
 
-    fn cpu_spans(&self) -> [(usize, usize); 4] {
+    fn cpu_spans(&self, size: usize) -> [(usize, usize); 4] {
         [
-            (self.work.cpu, WORKSPACE_SIZE),
+            (self.work.cpu, size),
             (self.ring, self.entries as usize * 8),
             (self.userd, GP_PUT + 4),
             (self.usermode, BELL + 4),
@@ -93,7 +99,7 @@ impl Binding {
             && self.local.disjoint(m.va, len)
             && (m.va + len as u64 <= self.work.va || self.work.va + WORKSPACE_SIZE as u64 <= m.va)
             && self
-                .cpu_spans()
+                .cpu_spans(WORKSPACE_SIZE)
                 .into_iter()
                 .all(|(base, n)| m.cpu + len <= base || base + n <= m.cpu)
     }
@@ -197,17 +203,35 @@ impl Queue {
     // Exactly one outstanding descriptor. GP_GET is not exposed by C96F.
     // The semaphore, never the updated GP_PUT, grants workspace reuse.
     fn run(&self, job: Gemv, weights: u64, x: &[u8], y: &mut [u8]) -> bool {
+        if self.lease.faulted() {
+            return self.fail();
+        }
+        let base = self.b.work.cpu;
+        // SAFETY: the checked GEMV dimensions fit the dedicated workspace.
+        unsafe {
+            copy_nonoverlapping(x.as_ptr(), (base + X) as *mut u8, x.len());
+            write_bytes((base + Y) as *mut u8, 0, y.len());
+        }
+        if !self.submit(|seq| Launch::new(self.b.work.va, self.b.local, weights, job, seq)) {
+            return false;
+        }
+        // SAFETY: ordered completion grants exclusive CPU access to Y.
+        unsafe { copy_nonoverlapping((base + Y) as *const u8, y.as_mut_ptr(), y.len()) };
+        true
+    }
+
+    fn submit(&self, build: impl FnOnce(u32) -> Launch) -> bool {
         let b = &self.b;
         if self.lease.faulted() {
             return self.fail();
         }
         let slot = self.seq.load(Ordering::Relaxed) & (b.entries - 1);
         let seq = self.seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-        let launch = Launch::new(b.work.va, b.local, weights, job, seq);
+        let launch = build(seq);
         let base = b.work.cpu;
         let done = (base + RELEASE) as *mut u32;
-        // SAFETY: Binding::valid verifies sizes and alignment. The checked
-        // ABI bounds x/y. The queue lock and lease exclude a second writer.
+        // SAFETY: Binding::valid verifies sizes and alignment. The queue
+        // lock or unique ownership and lease exclude a second writer.
         unsafe {
             copy_nonoverlapping(
                 launch.push.as_ptr(),
@@ -224,8 +248,6 @@ impl Queue {
                 (base + CB0) as *mut u32,
                 launch.cb.len(),
             );
-            copy_nonoverlapping(x.as_ptr(), (base + X) as *mut u8, x.len());
-            write_bytes((base + Y) as *mut u8, 0, y.len());
             write_volatile(done, !seq);
             write_volatile((b.ring as *mut u64).add(slot as usize), launch.entry);
             fence(Ordering::SeqCst);
@@ -244,8 +266,6 @@ impl Queue {
                 if self.lease.faulted() {
                     return self.fail();
                 }
-                // SAFETY: semaphore release is ordered after all stores.
-                unsafe { copy_nonoverlapping((base + Y) as *const u8, y.as_mut_ptr(), y.len()) };
                 return true;
             }
             if poll % 64 == 0

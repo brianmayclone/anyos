@@ -214,6 +214,7 @@ anyui_marshal_set_text
     anyui_create_folder
     anyui_on_submit
     anyui_set_blur_behind
+    anyui_set_glass
     anyui_set_focus
     anyui_set_tab_index
     anyui_screen_size

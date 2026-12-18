@@ -14,6 +14,10 @@ mod rect;
 mod scanout;
 #[cfg(not(test))]
 mod scene;
+#[cfg(not(test))]
+mod glass;
+#[cfg(not(test))]
+mod glassy_policy;
 use scanout::copy_rotated_to_fb;
 pub mod vram_alloc;
 
@@ -125,6 +129,8 @@ unsafe impl Send for Output {}
 
 pub struct Compositor {
     #[cfg(not(test))]
+    pub(crate) glass: glass::Glass,
+    #[cfg(not(test))]
     gpu_scene: scene::Scene,
     /// Framebuffer pointer (MMIO VRAM mapped at 0x20000000)
     pub(crate) fb_ptr: *mut u32,
@@ -212,6 +218,8 @@ impl Compositor {
         let mut primary = Output::primary_view(fb_ptr, logical_w, logical_h, pitch);
         primary.rotation = rotation;
         Compositor {
+            #[cfg(not(test))]
+            glass: glass::Glass::new(),
             #[cfg(not(test))]
             gpu_scene: scene::Scene::new(),
             fb_ptr,
@@ -677,6 +685,7 @@ impl Compositor {
                     } else {
                         0
                     };
+                    let (left, right) = layer.shadow_span((vy - ly) as u32);
                     for vx in ix..ix2 {
                         // Skip pixels inside the actual window position
                         // (will be overwritten by the layer pixels in
@@ -684,7 +693,7 @@ impl Compositor {
                         // — not the offset y; we still want shadow
                         // visible in the strip below the window
                         // because shadow_offset_y > 0.
-                        if vx >= lx && vx < lx + lw && vy >= ly && vy < ly + lh {
+                        if vx >= lx + left as i32 && vx < lx + right as i32 && vy >= ly && vy < ly + lh {
                             continue;
                         }
                         let hdist = if vx < lx {
@@ -761,6 +770,8 @@ impl Compositor {
                     let by = (iy - oy) as i32;
                     let bw = (ix2 - ix) as u32;
                     let bh = (iy2 - iy) as u32;
+                    let saved = layer.save_outside(&self.outputs[oi].back_buffer, ow,
+                        Rect::new(ix, iy, bw, bh), bx, by);
                     blend::blur_back_buffer_region(
                         &mut self.outputs[oi].back_buffer,
                         ow,
@@ -773,6 +784,7 @@ impl Compositor {
                         3,
                         &mut self.blur_temp,
                     );
+                    saved.restore(&mut self.outputs[oi].back_buffer);
                 }
 
                 // Source row of pixels = SHM-backed for shm layers,
@@ -883,6 +895,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -920,6 +934,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -959,6 +975,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -1011,6 +1029,8 @@ impl Compositor {
             has_shadow: false,
             rounded_frame: false,
             dirty: true,
+            #[cfg(not(test))]
+            glass: None,
             blur_behind: false,
             blur_radius: 0,
             blur_cache: None,
@@ -1202,7 +1222,7 @@ impl Compositor {
         }
         self.damage.push(affected);
         for layer in &mut self.layers[first..] {
-            if layer.visible && layer.blur_behind && layer.blur_radius != 0 {
+            if layer.visible && layer.backdrop_radius() != 0 {
                 let bounds = layer.bounds().clip_to_screen(self.fb_width, self.fb_height);
                 if affected.intersect(&bounds).is_some() {
                     layer.blur_cache = None;

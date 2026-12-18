@@ -11,7 +11,7 @@ pub struct UisysExports {
     pub theme: u32,
     /// Font smoothing mode: 0 = none, 1 = greyscale AA, 2 = subpixel LCD.
     pub font_smoothing: u32,
-    /// Shared words at 0x14 (DPI), 0x18 (desktop insets), 0x1C (reserved).
+    /// Shared words at 0x14 (DPI), 0x18 (desktop insets), 0x1C (Glassy probe and active bits).
     pub _reserved: [u32; 3],
 
     // Label (4)

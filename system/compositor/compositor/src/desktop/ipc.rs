@@ -472,6 +472,18 @@ impl Desktop {
                 self.minimize_window(window_id);
                 None
             }
+            proto::CMD_GLASS_POLICY => {
+                self.compositor.request_glass_policy(cmd[1], cmd[2]);
+                None
+            }
+            proto::CMD_SET_GLASS => {
+                if self.owns_window(cmd[2], cmd[1]) {
+                    if let Some(win) = self.windows.iter().find(|win| win.id == cmd[1]) {
+                        self.compositor.request_glass(win.layer_id, cmd[3], cmd[4]);
+                    }
+                }
+                None
+            }
             proto::CMD_SET_BLUR_BEHIND => {
                 let window_id = cmd[1];
                 let owner_tid = cmd[2];
