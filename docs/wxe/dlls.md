@@ -173,6 +173,17 @@ pixel. Standard VGA exercises the software path. Separate AMD and NVIDIA
 host GPU runs via VirGL verified 2048 × 2048 hardware clears in four
 submissions each. Physical boot remains unverified.
 
+## Win64 private security descriptors
+
+WXE can construct an absolute descriptor from SIDs and an ACL, pack it
+into the self-relative format and validate its layout. Offline registry
+keys can inherit their parent’s owner, group and ordinary allow or deny
+entries. The private object API requires parent defaults and caller-managed
+privilege and owner checks. It rejects explicit creator descriptors,
+token-based defaults, object-specific inheritance and auditing ACLs.
+These operations manipulate application data in memory. They do not
+grant access to anyOS kernel objects.
+
 ## Win64 CryptoAPI hashing
 
 `advapi32.dll` supports verification-only RSA_AES provider contexts with

@@ -42,6 +42,10 @@ Unit wxe_uppercase(Unit c) {
     return c;
 }
 
+#ifndef _M_IX86
+EXPORT Unit RtlUpcaseUnicodeChar(Unit c) { return wxe_uppercase(c); }
+#endif
+
 enum { LESS = 1, EQUAL = 2, GREATER = 3 };
 enum { INVALID_PARAMETER = 87, INVALID_FLAGS = 1004 };
 

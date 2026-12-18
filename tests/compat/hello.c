@@ -266,6 +266,8 @@ void mainCRTStartup(void) {
     ExitProcess(92);
 
   HANDLE ntlib = LoadLibraryA("ntdll.dll"), crtlib = LoadLibraryA("msvcrt.dll");
+  unsigned short (*upcase)(unsigned short) = GetProcAddress(ntlib, "RtlUpcaseUnicodeChar");
+  if (!upcase || upcase(0xfc) != 0xdc || upcase(0xd800) != 0xd800) ExitProcess(109);
   DWORD (*begin)(HANDLE *, DWORD, HANDLE *) = GetProcAddress(ntlib, "RtlRunOnceBeginInitialize");
   DWORD (*complete)(HANDLE *, DWORD, HANDLE) = GetProcAddress(ntlib, "RtlRunOnceComplete");
   void (*init_lock)(uintptr_t *) = GetProcAddress(ntlib, "RtlInitializeSRWLock");
@@ -334,6 +336,17 @@ void mainCRTStartup(void) {
   if (!sd_length || !sd_valid || !sd_valid(packed) || !sd_valid(sd)
       || sd_length(packed) != sizeof packed || sd_length(sd) != sizeof sd + 52)
     ExitProcess(105);
+  int (*inherit)(const void *,const void *,DWORD **,const void *,DWORD,int,DWORD,HANDLE,const DWORD *) =
+      GetProcAddress(adv, "CreatePrivateObjectSecurityWithMultipleInheritance");
+  int (*destroy)(DWORD **) = GetProcAddress(adv, "DestroyPrivateObjectSecurity");
+  DWORD *child = NULL, mapping[4] = {123, 456, 789, 1023};
+  packed[13] |= 0x200;
+  packed[14] = 0x80000000u;
+  if (!inherit || !destroy || inherit(packed,0,&child,0,0,0,0x78,0,mapping) || child ||
+      !inherit(packed,0,&child,0,0,1,0x79,0,mapping) || !child ||
+      sd_length(child) != sizeof packed || child[0] != 0x84040001 ||
+      child[13] != 0x141200 || child[14] != 123 || packed[14] != 0x80000000u ||
+      !destroy(&child) || child) ExitProcess(108);
   packed[1] = 3;
   if (sd_valid(packed) || sd_length(packed)) ExitProcess(106);
 
