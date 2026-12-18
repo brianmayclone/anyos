@@ -6,7 +6,10 @@
 //! processes use the Windows x86_64 NT syscall ABI profile exposed by WXE's
 //! own `ntdll.dll`.
 
-pub const LINUX_MAX_USER_PRIORITY: u8 = 100;
+/// FIFO scheduling band shared by normal applications and the workers
+/// completing synchronous requests on their behalf.
+pub const NORMAL_USER_PRIORITY: u8 = 100;
+pub const LINUX_MAX_USER_PRIORITY: u8 = NORMAL_USER_PRIORITY;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiPersonality {

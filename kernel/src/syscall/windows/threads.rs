@@ -29,7 +29,7 @@ pub(super) const RESUME: u32 = 0x027b;
 pub(super) const EXIT_CODE: u32 = 0x027c;
 pub(super) const GET_PRIORITY: u32 = 0x027d;
 pub(super) const SET_PRIORITY: u32 = 0x027e;
-pub(crate) const NORMAL_PRIORITY: u8 = 100;
+pub(crate) const NORMAL_PRIORITY: u8 = crate::task::abi::NORMAL_USER_PRIORITY;
 const CREATE_SUSPENDED: u32 = 4;
 const STILL_ACTIVE: u32 = 259;
 

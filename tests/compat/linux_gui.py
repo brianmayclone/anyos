@@ -83,7 +83,7 @@ class SharedGuest(Guest):
 
 @contextmanager
 def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
-         boot_keys=("v",), fresh=False):
+         boot_keys=("v",), fresh=False, cpus=4):
     log = args.output / ("install.log" if install else "verify.log")
     gpu = getattr(args, "host_gpu", None) if not install else None
     with tempfile.TemporaryDirectory(dir="/dev/shm" if gpu else None) as work, socket.socket(socket.AF_UNIX) as sock:
@@ -99,7 +99,7 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                         "-device", "virtio-vga-gl,xres=1024,yres=768",
                         "-object", f"memory-backend-file,id=ram,size=6144M,mem-path={ram},share=on",
                         "-machine", "memory-backend=ram"]
-        cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "6144",
+        cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", str(cpus), "-m", "6144",
                *graphics, "-no-reboot",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                "-drive", f"if=none,id=os,format=raw,file={disk}",

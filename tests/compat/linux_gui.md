@@ -234,6 +234,25 @@ python3 tests/compat/linux_gui.py --output build/lxe-randr --randr-test
 Reading a local Steam Snap is a separate
 [package inspection test](../../docs/lxe/cli.md#inspect-a-local-snap).
 
+## Cold block reads under CPU load
+
+The [storage scheduling test](https://github.com/brianmayclone/anyos/issues/260)
+boots a fresh 6 GiB anyOS guest with one virtual CPU. An unprivileged LXE
+process maps 64 separate 16 KiB regions of a 16 MiB file and verifies each
+region's first byte. Two children repeatedly query the clock for four
+seconds. Using one CPU makes both children compete with the block worker.
+
+```sh
+python3 tests/compat/linux_storage.py --output build/lxe-storage
+```
+
+In a paired KVM run the longest open, map, read and close sequence took
+4,011 ms with the block worker at priority 96 and 4 ms at priority 100.
+At 100 the worker participates in the same FIFO rotation as the busy
+applications. The test fails at 2,000 ms to catch a worker waiting for
+the load to end. These measurements cover a scheduling delay in this
+guest configuration. Physical disk latency depends on the device.
+
 ## Firefox ESR and Thunderbird
 
 ```sh

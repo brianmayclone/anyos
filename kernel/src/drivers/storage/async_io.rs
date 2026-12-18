@@ -12,7 +12,10 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crate::sync::spinlock::Spinlock;
 
 const WORKER_COUNT: usize = 2;
-const WORKER_PRIORITY: u8 = 96;
+// Disk completions must participate in the same FIFO rotation as busy
+// application threads. A worker below that band can stay runnable but
+// never dispatch on its pinned CPU, indefinitely delaying cold reads.
+const WORKER_PRIORITY: u8 = crate::task::abi::NORMAL_USER_PRIORITY;
 const MAX_PENDING_REQUESTS: usize = 128;
 const MAX_READ_BURST: u8 = 8;
 const MAX_ASYNC_PREFETCH_SECTORS: u32 = 128;
