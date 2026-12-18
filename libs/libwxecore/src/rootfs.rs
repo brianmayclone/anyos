@@ -328,6 +328,7 @@ vcruntime140.dll!__processing_throw=forward:wxegdi.dll!__processing_throw
 vcruntime140.dll!__uncaught_exceptions=forward:wxegdi.dll!__uncaught_exceptions
 vcruntime140.dll!__uncaught_exception=forward:wxegdi.dll!__uncaught_exception
 vcruntime140.dll!_CxxThrowException=forward:wxegdi.dll!_CxxThrowException
+vcruntime140.dll!__RTtypeid=forward:wxegdi.dll!__RTtypeid
 vcruntime140.dll!__RTDynamicCast=forward:wxegdi.dll!__RTDynamicCast
 vcruntime140.dll!__std_exception_copy=forward:wxegdi.dll!__std_exception_copy
 vcruntime140.dll!__std_exception_destroy=forward:wxegdi.dll!__std_exception_destroy

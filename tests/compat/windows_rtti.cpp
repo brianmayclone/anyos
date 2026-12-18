@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Generate MS-ABI RTTI and real __RTDynamicCast calls with clang-cl.
+class type_info;
 namespace std {
+using ::type_info;
 class exception {
     const char *message;
     bool owns;
@@ -9,6 +11,7 @@ public:
     virtual const char *what() const noexcept;
 };
 class bad_cast : public exception {};
+class bad_typeid : public exception {};
 }
 
 struct ExceptionData {
@@ -43,6 +46,16 @@ __declspec(noinline) Base *ambiguous(Other *p) { return dynamic_cast<Base *>(p);
 __declspec(noinline) Left *left(Base *p) { return dynamic_cast<Left *>(p); }
 __declspec(noinline) Both *both(Base *p) { return dynamic_cast<Both *>(p); }
 __declspec(noinline) Leaf &reference(Base &p) { return dynamic_cast<Leaf &>(p); }
+
+__declspec(noinline) const type_info *dynamic_type(Base *p) { return &typeid(*p); }
+__declspec(noinline) int null_type() {
+    try {
+        dynamic_type(nullptr);
+        return 117;
+    } catch (const std::bad_typeid &error) {
+        return error.what() && *error.what() ? 0 : 118;
+    }
+}
 
 static volatile int destroyed;
 struct Marker {
@@ -107,6 +120,10 @@ extern "C" int check_rtti(void) {
     Leaf leaf;
     Hidden private_base;
     Both duplicate;
+    if (dynamic_type(&leaf) != &typeid(Leaf) || dynamic_type(&plain) != &typeid(Base))
+        return 119;
+    if (int status = null_type())
+        return status;
     if (down(nullptr) || down(&plain) || cross(&plain))
         return 101;
     if (down(&leaf) != &leaf || cross(&leaf) != static_cast<Other *>(&leaf))

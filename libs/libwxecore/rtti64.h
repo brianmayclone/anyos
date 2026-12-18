@@ -42,6 +42,16 @@ static const RttiLocator *rtti_locator(U64 object, Image *img) {
     return loc;
 }
 
+__declspec(noreturn) void wxe_throw_bad_typeid(void);
+EXPORT void *__RTtypeid(void *object) {
+    Image image;
+    const RttiLocator *loc = rtti_locator((U64)object, &image);
+    // Only return a TypeDescriptor with a terminated decorated name.
+    if (!loc || !same_type(&image, loc->type, &image, loc->type))
+        wxe_throw_bad_typeid();
+    return image.base + loc->type;
+}
+
 // A cast from a particular base first looks for its enclosing target.
 // Otherwise it may cross to a unique public sibling of the most-derived
 // object. Repeated source types are disambiguated by the actual subobject.
