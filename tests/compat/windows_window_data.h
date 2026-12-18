@@ -73,6 +73,15 @@ static int test_window_text(uintptr_t user, uintptr_t h) {
         (int)data[0] != -16 || data[4] != 400 || data[7] != 0x00650053 || data[23] != 456 ||
         query_a(face, sizeof(data), data) != 60 || data[7] != 0x6f676553 || query_w(0, 0, 0))
         return 0;
+    uintptr_t (*region)(int, int, int, int) = GetProcAddress(gdi, "CreateRectRgn");
+    int (*bounds)(uintptr_t, int *) = GetProcAddress(gdi, "GetRgnBox");
+    int (*point)(uintptr_t, int, int) = GetProcAddress(gdi, "PtInRegion");
+    int extent[4];
+    uintptr_t area_id = region ? region(-4, 2, 8, 20) : 0;
+    if (!area_id || !bounds || !point || bounds(area_id, extent) != 2 || extent[0] != -4 ||
+        extent[3] != 20 || !point(area_id, -4, 2) || point(area_id, 8, 3) ||
+        !destroy(area_id) || bounds(area_id, extent))
+        return 0;
     int tm[15], box[4] = {0, 0, 180, 60};
     int line = draw(dc, L"Hall", -1, box, 0x420);
     int ok = dc && face && old && metrics(dc, tm) && tm[0] == 16 &&

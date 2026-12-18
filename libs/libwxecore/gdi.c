@@ -42,7 +42,7 @@ IMPORT int SetDIBitsToDevice(Handle, int, int, unsigned, unsigned, int, int,
                              unsigned, unsigned, const void *, const Header *,
                              unsigned);
 
-enum { NONE, PEN, BRUSH, BITMAP, FONT };
+enum { NONE, PEN, BRUSH, BITMAP, FONT, REGION };
 enum {
   BLACK_PEN = 7,
   WHITE_BRUSH = 0,
@@ -65,6 +65,7 @@ typedef struct {
   uint8_t output, clip, quality, pitch;
   uint16_t face[32];
   Header dib;
+  Rect bounds;
   Image image;
 } Object;
 typedef struct {
@@ -394,7 +395,7 @@ EXPORT int DeleteObject(Handle id) {
 EXPORT Handle SelectObject(Handle id, Handle obj) {
   Context *d = context(id);
   Object *o = object(obj);
-  if (!o || !d)
+  if (!o || !d || o->kind == REGION)
     return 0;
   Object *old = d->selected[o->kind];
   if (o->kind == BITMAP &&
@@ -843,6 +844,85 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   return 1;
 }
 IMPORT void SetLastError(unsigned);
+
+// HRGNs share the generation and deletion rules of GDI objects. They
+// are not a DC selection slot. Keep empty regions in canonical form.
+static Rect *region(Handle id) {
+  Object *o = object(id);
+  if (!o || o->kind != REGION) {
+    SetLastError(6);
+    return NULL;
+  }
+  return &o->bounds;
+}
+static int region_coord(int64_t v) {
+  return v >= -0x4000000 && v < 0x4000000;
+}
+EXPORT int SetRectRgn(Handle id, int x1, int y1, int x2, int y2) {
+  Rect *r = region(id);
+  if (!r)
+    return 0;
+  if (!region_coord(x1) || !region_coord(x2) || !region_coord(y1) || !region_coord(y2)) {
+    SetLastError(87);
+    return 0;
+  }
+  *r = x1 == x2 || y1 == y2 ? (Rect){0}
+       : (Rect){min_i(x1, x2), min_i(y1, y2), max_i(x1, x2), max_i(y1, y2)};
+  return 1;
+}
+EXPORT Handle CreateRectRgn(int x1, int y1, int x2, int y2) {
+  Object *o = make(REGION);
+  if (!o) {
+    SetLastError(8);
+    return 0;
+  }
+  if (!SetRectRgn(o->id, x1, y1, x2, y2)) {
+    DeleteObject(o->id);
+    return 0;
+  }
+  return o->id;
+}
+EXPORT Handle CreateRectRgnIndirect(const Rect *r) {
+  return r ? CreateRectRgn(r->left, r->top, r->right, r->bottom) : 0;
+}
+EXPORT int GetRgnBox(Handle id, Rect *out) {
+  Rect *r = region(id);
+  if (!r || !out)
+    return 0;
+  *out = *r;
+  return r->left == r->right ? 1 : 2;
+}
+EXPORT int PtInRegion(Handle id, int x, int y) {
+  Rect *r = region(id);
+  return r && r->left <= x && x < r->right && r->top <= y && y < r->bottom;
+}
+EXPORT int RectInRegion(Handle id, const Rect *test) {
+  Rect *r = region(id);
+  return r && test && max_i(r->left, test->left) < min_i(r->right, test->right) &&
+         max_i(r->top, test->top) < min_i(r->bottom, test->bottom);
+}
+EXPORT int EqualRgn(Handle first, Handle second) {
+  Rect *a = region(first), *b = region(second);
+  return a && b && a->left == b->left && a->top == b->top &&
+         a->right == b->right && a->bottom == b->bottom;
+}
+EXPORT int OffsetRgn(Handle id, int dx, int dy) {
+  Rect *r = region(id);
+  if (!r)
+    return 0;
+  if (r->left == r->right)
+    return 1;
+  if (!region_coord((int64_t)r->left + dx) || !region_coord((int64_t)r->right + dx) ||
+      !region_coord((int64_t)r->top + dy) || !region_coord((int64_t)r->bottom + dy)) {
+    SetLastError(87);
+    return 0;
+  }
+  r->left += dx;
+  r->right += dx;
+  r->top += dy;
+  r->bottom += dy;
+  return 2;
+}
 IMPORT int WideCharToMultiByte(unsigned, unsigned, const uint16_t *, int,
                                char *, int, const char *, int *);
 

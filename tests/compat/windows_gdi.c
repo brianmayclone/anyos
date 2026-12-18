@@ -119,6 +119,17 @@ int main(void) {
   assert(!GetDeviceCaps(0, 88) && !GetDeviceCaps(453, 88));
   assert(!CreateCompatibleBitmap(a, -1, 1) &&
          !CreateCompatibleBitmap(b, 1, 8193));
+  Rect bounds;
+  Handle r = CreateRectRgn(8, 3, -2, -4);
+  assert(r && !SelectObject(a, r) && GetRgnBox(r, &bounds) == 2);
+  assert(bounds.left == -2 && bounds.top == -4 && PtInRegion(r, -2, -4) && !PtInRegion(r, 8, 0));
+  Handle other_region = CreateRectRgnIndirect(&bounds);
+  assert(other_region && EqualRgn(r, other_region) && !OffsetRgn(r, INT32_MAX, 0) && EqualRgn(r, other_region));
+  assert(OffsetRgn(r, -10, 0) == 2 && !RectInRegion(r, &bounds) && !EqualRgn(r, other_region));
+  assert(OffsetRgn(r, 1, 0) == 2 && RectInRegion(r, &bounds));
+  assert(SetRectRgn(r, 3, -1, 3, 8) && OffsetRgn(r, 1, 0) == 1 && !RectInRegion(r, &bounds));
+  assert(GetRgnBox(r, &bounds) == 1 && !bounds.left && !bounds.bottom);
+  assert(DeleteObject(other_region) && DeleteObject(r) && !GetRgnBox(r, &bounds));
   Handle small = CreateCompatibleBitmap(window, 3, 2);
   Handle a0 = SelectObject(a, small);
   assert(a0 && !DeleteObject(small) && !SelectObject(b, small));
