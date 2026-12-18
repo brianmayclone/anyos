@@ -149,6 +149,11 @@ impl DisplayList {
                 },
             );
         }
+        // The editable widget owns its live text. A second copy in the
+        // underlying tile shows through transparent fields after editing.
+        if !self.headless {
+            return;
+        }
         // Show placeholder or value text.
         let text = if let Some(ref v) = bx.form_value {
             if !v.is_empty() {

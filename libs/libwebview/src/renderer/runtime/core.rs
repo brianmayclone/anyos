@@ -155,6 +155,7 @@ impl Renderer {
     /// Switch this renderer into headless mode (see `Renderer::headless`).
     pub fn set_headless(&mut self) {
         self.headless = true;
+        self.display_list.headless = true;
     }
 
     fn visible_tile_row_range(scroll_y: i32, viewport_h: u32, doc_h: u32) -> (u32, u32) {
@@ -240,6 +241,7 @@ impl Renderer {
         self.submit_cb_ud = 0;
         self.last_scroll_y = 0;
         self.display_list = DisplayList::new();
+        self.display_list.headless = self.headless;
         self.display_list_complete = true;
         self.display_list_y_range = None;
         self.controls_walk_pending = false;

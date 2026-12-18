@@ -244,3 +244,23 @@ fn parent_first_and_child_first_inheritance_agree() {
     assert_eq!(a[exact].line_height, 0);
     assert_eq!(b[exact].line_height, 0);
 }
+
+#[test]
+fn native_controls_only_draw_editable_text_once() {
+    let mut view = crate::WebView::new_headless(400, 180);
+    view.set_html_no_js(r#"<body>
+        <input type=search placeholder="Enter query" style="appearance:none;background:transparent">
+        <input value="typed value">
+    </body>"#);
+    let mut list = DisplayList::new();
+    for headless in [false, true] {
+        list.headless = headless;
+        list.rebuild(view.layout_root_ref().unwrap(), None);
+        for expected in ["Enter query", "typed value"] {
+            let count = list.cmds.iter().filter(|cmd| {
+                matches!(&cmd.kind, super::DrawKind::Text { text, .. } if text == expected)
+            }).count();
+            assert_eq!(count, headless as usize);
+        }
+    }
+}

@@ -181,6 +181,8 @@ pub(super) enum DrawKind {
 /// then positive z-index stacking contexts).  The resulting command list
 /// is already in back-to-front paint order — no post-hoc sort needed.
 pub(crate) struct DisplayList {
+    /// Headless snapshots have no native controls to supply editable text.
+    pub(super) headless: bool,
     pub(super) cmds: Vec<DrawCmd>,
     /// Per-256px tile-row index into `cmds`.  Indices stay in paint order
     /// because they are appended while scanning `cmds` front-to-back.

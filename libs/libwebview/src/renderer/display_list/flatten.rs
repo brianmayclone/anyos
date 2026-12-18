@@ -3,6 +3,7 @@ impl DisplayList {
 
     pub fn new() -> Self {
         Self {
+            headless: false,
             cmds: Vec::new(),
             tile_cmds: Vec::new(),
             max_h: 0,
