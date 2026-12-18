@@ -199,6 +199,7 @@ printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n strtod
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n strchr\n' > "$tmp/vcrt.def"
 printf 'LIBRARY api-ms-win-crt-stdio-l1-1-0.dll\nEXPORTS\n __acrt_iob_func\n _get_stream_buffer_pointers\n __stdio_common_vswprintf_s\n __stdio_common_vsnwprintf_s\n __stdio_common_vsnprintf_s\n __stdio_common_vswscanf\n __stdio_common_vsscanf\n' > "$tmp/stdio.def"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n ShellExecuteExW\n ShellExecuteExA\n SHGetKnownFolderPath\n SHGetFolderPathW\n SHGetFolderPathA\n SHGetSpecialFolderPathW\n SHGetSpecialFolderPathA\n' > "$tmp/shell32.def"
+printf 'LIBRARY SHLWAPI.dll\nEXPORTS\n SHCreateStreamOnFileEx\n' > "$tmp/shlwapi.def"
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CreateStreamOnHGlobal\n GetHGlobalFromStream\n CLSIDFromString\n CLSIDFromProgID\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoEnableCallCancellation\n CoDisableCallCancellation\n CoCancelCall\n CoGetApartmentType\n GetErrorInfo\n SetErrorInfo\n CoInitializeSecurity\n CoQueryAuthenticationServices\n CoRegisterClassObject\n CoRevokeClassObject\n CoGetClassObject\n CoCreateInstance\n StringFromGUID2\n StringFromCLSID\n StringFromIID\n CoTaskMemFree\n' > "$tmp/ole32.def"
 printf 'LIBRARY NORMALIZ.dll\nEXPORTS\n IdnToAscii\n IdnToUnicode\n' > "$tmp/normaliz.def"
 printf 'LIBRARY VERSION.dll\nEXPORTS\n GetFileVersionInfoSizeExW\n GetFileVersionInfoExW\n VerQueryValueW\n VerQueryValueA\n' > "$tmp/version.def"
@@ -251,7 +252,7 @@ EXPORTS
 DEF
 python3 "$(dirname "$0")/windows_cabinet.py" > "$tmp/cabinet.inc"
 printf 'LIBRARY SETUPAPI.dll\nEXPORTS\n SetupIterateCabinetW\n' > "$tmp/setupapi.def"
-for dll in setupapi rpc locale util_heap util_math util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
+for dll in shlwapi setupapi rpc locale util_heap util_math util_runtime util_time util_utility ucrt string user32 convert vcrt stdio shell32 ole32 advapi32 secur32 normaliz version winhttp wininet rt; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/hello.c" -o "$tmp/hello.obj"
@@ -262,7 +263,7 @@ llvm-rc /fo "$tmp/version.res" "$(dirname "$0")/windows_version.rc"
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$out" "$tmp/version.res" "$tmp/hello.obj" \
     "$tmp/runtime.obj" "$tmp/setupapi.lib" "$tmp/winsock.obj" "$tmp/msi.obj" "$tmp/kernel32.lib" "$tmp/ucrt.lib" "$tmp/string.lib" "$tmp/user32.lib" \
     "$tmp/locale.lib" "$tmp/rpc.lib" "$tmp/util_heap.lib" "$tmp/util_math.lib" "$tmp/util_runtime.lib" "$tmp/util_time.lib" "$tmp/util_utility.lib" \
-    "$tmp/convert.lib" "$tmp/vcrt.lib" "$tmp/stdio.lib" "$tmp/shell32.lib" "$tmp/ole32.lib" "$tmp/advapi32.lib" "$tmp/secur32.lib" "$tmp/normaliz.lib" "$tmp/version.lib" "$tmp/winhttp.lib" "$tmp/wininet.lib" "$tmp/rt.lib"
+    "$tmp/convert.lib" "$tmp/vcrt.lib" "$tmp/stdio.lib" "$tmp/shell32.lib" "$tmp/ole32.lib" "$tmp/shlwapi.lib" "$tmp/advapi32.lib" "$tmp/secur32.lib" "$tmp/normaliz.lib" "$tmp/version.lib" "$tmp/winhttp.lib" "$tmp/wininet.lib" "$tmp/rt.lib"
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -c "$(dirname "$0")/dialog.c" -o "$tmp/dialog.obj"
 lld-link /entry:mainCRTStartup /subsystem:windows /nodefaultlib /out:"$(dirname "$out")/dialog.exe" "$tmp/dialog.obj" "$tmp/kernel32.lib" "$tmp/user32.lib"
 

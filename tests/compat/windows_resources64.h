@@ -50,3 +50,25 @@ static void test_resources64(void) {
         LoadResource(module, h + 1) || SizeofResource(module + 1, h) || LockResource(p + 1))
         ExitProcess(173);
 }
+
+IMPORT unsigned SHCreateStreamOnFileEx(const Unit *, unsigned, unsigned, int, MemoryStream *, MemoryStream **);
+static void test_file_stream(void) {
+    Unit dir[260], path[260];
+    MemoryStream *a, *b;
+    unsigned n;
+    char data[6];
+    StreamStat stat;
+    if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"STM", 0, path) ||
+        SHCreateStreamOnFileEx(path, 0x1012, 0x80, 1, NULL, &a) ||
+        a->v->write(a, "abcdef", 6, &n) || n != 6 || a->v->seek(a, -5, 2, NULL) ||
+        a->v->clone(a, &b) || b->v->read(b, data, 1, &n) || n != 1 || data[0] != 'b' ||
+        a->v->read(a, data, 2, &n) || n != 2 || data[0] != 'b' || data[1] != 'c')
+        ExitProcess(212);
+    if (a->v->release(a) || b->v->set_size(b, 4) || b->v->stat(b, &stat, 1) ||
+        stat.size != 4 || b->v->commit(b, 0) || b->v->release(b))
+        ExitProcess(213);
+    if (SHCreateStreamOnFileEx(path, 0x40, 0, 0, NULL, &a) ||
+        a->v->read(a, data, 6, &n) != 1 || n != 4 || data[3] != 'd' ||
+        !a->v->write(a, "!", 1, &n) || a->v->release(a) || !DeleteFileW(path))
+        ExitProcess(214);
+}

@@ -282,6 +282,7 @@ void test_runtime(void) {
     if (sddl_error)
         ExitProcess(sddl_error);
     test_dispatch();
+    test_file_stream();
     test_locale_lock();
     test_calendar();
     test_messages();

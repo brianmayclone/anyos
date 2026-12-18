@@ -389,6 +389,36 @@ static u32 __stdcall set_size(Stream *s, U64 n) {
     unlock(b);
     return ok ? 0 : MEDIUM_FULL;
 }
+static u32 copy_bytes(Stream *s, Stream *dst, U64 n, U64 *read_count, U64 *written_count) {
+    // Keep foreign callbacks outside the block lock.
+    Byte buf[1024];
+    U64 read = 0, written = 0;
+    while (read < n) {
+        u32 want = n - read > sizeof buf ? sizeof buf : (u32)(n - read);
+        u32 got, put = 0;
+        u32 result = s->methods->read(s, buf, want, &got);
+        if (result > 1)
+            return result;
+        read += got;
+        if (read_count)
+            *read_count = read;
+        if (got) {
+            u32 status = dst->methods->write(dst, buf, got, &put);
+            if (put > got)
+                return WRITE_FAULT;
+            written += put;
+            if (written_count)
+                *written_count = written;
+            if (status)
+                return status;
+            if (put < got)
+                return MEDIUM_FULL;
+        }
+        if (got < want)
+            break;
+    }
+    return 0;
+}
 static u32 __stdcall copy_to(Stream *s, Stream *dst, U64 n, U64 *read_count, U64 *written_count) {
     if (read_count)
         *read_count = 0;
@@ -431,34 +461,7 @@ static u32 __stdcall copy_to(Stream *s, Stream *dst, U64 n, U64 *read_count, U64
         return 0;
     }
     unlock(b);
-    // Keep foreign callbacks outside the block lock.
-    Byte buf[1024];
-    U64 read = 0, written = 0;
-    while (read < n) {
-        u32 want = n - read > sizeof buf ? sizeof buf : (u32)(n - read);
-        u32 got, put = 0;
-        u32 result = read_stream(s, buf, want, &got);
-        if (result > 1)
-            return result;
-        read += got;
-        if (read_count)
-            *read_count = read;
-        if (got) {
-            u32 status = dst->methods->write(dst, buf, got, &put);
-            if (put > got)
-                return WRITE_FAULT;
-            written += put;
-            if (written_count)
-                *written_count = written;
-            if (status)
-                return status;
-            if (put < got)
-                return MEDIUM_FULL;
-        }
-        if (got < want)
-            break;
-    }
-    return 0;
+    return copy_bytes(s, dst, n, read_count, written_count);
 }
 static u32 __stdcall commit(Stream *s, u32 flags) {
     (void)s;
@@ -542,3 +545,204 @@ u32 WIN(GetHGlobalFromStream, 8) GetHGlobalFromStream(Stream *s, void **out) {
     unlock(s->block);
     return 0;
 }
+
+#ifndef _M_IX86
+// A clone shares the native handle and its share reservation. Logical
+// cursors are independent. Serialize seek + I/O, never foreign COM calls.
+DISPATCH_IMPORT Handle CreateFileW(const u16 *, u32, u32, const void *, u32, u32, Handle);
+DISPATCH_IMPORT int CloseHandle(Handle);
+DISPATCH_IMPORT int ReadFile(Handle, void *, u32, u32 *, void *);
+DISPATCH_IMPORT int WriteFile(Handle, const void *, u32, u32 *, void *);
+DISPATCH_IMPORT int GetFileSizeEx(Handle, int64_t *);
+DISPATCH_IMPORT int SetFilePointerEx(Handle, int64_t, U64 *, u32);
+DISPATCH_IMPORT int SetEndOfFile(Handle);
+DISPATCH_IMPORT int FlushFileBuffers(Handle);
+DISPATCH_IMPORT u32 GetLastError(void);
+
+typedef struct {
+    Block shared;
+    u32 mode;
+    size_t name_bytes;
+    u16 name[];
+} Disk;
+static const Methods disk_methods;
+static Disk *disk(Stream *s) { return (Disk *)s->block; }
+static u32 io_error(void) {
+    u32 e = GetLastError();
+    return e ? 0x80070000u | (e & 0xffff) : 0x80004005u;
+}
+static u32 disk_release(Stream *s) {
+    u32 refs = __atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL);
+    if (!refs) {
+        Block *b = s->block;
+        if (!__atomic_sub_fetch(&b->streams, 1, __ATOMIC_ACQ_REL)) {
+            CloseHandle(b->handle);
+            drop(b);
+        }
+        drop(s);
+    }
+    return refs;
+}
+static u32 disk_transfer(Stream *s, void *data, u32 n, u32 *done, int writing) {
+    if (done)
+        *done = 0;
+    if (!data && n)
+        return BAD_POINTER;
+    if ((disk(s)->mode & 3) == (writing ? 0 : 1))
+        return 0x80030005u;
+    Block *b = s->block;
+    lock(b);
+    u32 result = 0, total = 0;
+    if (n && !SetFilePointerEx(b->handle, s->cursor, NULL, 0))
+        result = BAD_FUNCTION;
+    while (!result && total < n) {
+        u32 want = n - total, moved = 0;
+        if (want > 1024 * 1024)
+            want = 1024 * 1024;
+        Byte *ptr = (Byte *)data + total;
+        if (!(writing ? WriteFile(b->handle, ptr, want, &moved, NULL)
+                      : ReadFile(b->handle, ptr, want, &moved, NULL))) {
+            result = io_error();
+            break;
+        }
+        total += moved;
+        s->cursor += moved;
+        if (moved < want)
+            result = writing ? MEDIUM_FULL : 1;
+    }
+    unlock(b);
+    if (done)
+        *done = total;
+    return result;
+}
+static u32 disk_read(Stream *s, void *p, u32 n, u32 *done) { return disk_transfer(s,p,n,done,0); }
+static u32 disk_write(Stream *s, const void *p, u32 n, u32 *done) {
+    return disk_transfer(s,(void *)p,n,done,1);
+}
+static u32 disk_seek(Stream *s, int64_t delta, u32 origin, U64 *pos) {
+    Block *b = s->block;
+    lock(b);
+    int64_t end = 0;
+    if (origin > 2 || (origin == 2 && !GetFileSizeEx(b->handle, &end))) {
+        unlock(b);
+        return BAD_FUNCTION;
+    }
+    U64 base = origin == 2 ? (U64)end : origin == 1 ? s->cursor : 0;
+    U64 next = base + (U64)delta;
+    if (next > INT64_MAX) {
+        unlock(b);
+        return BAD_FUNCTION;
+    }
+    s->cursor = next;
+    if (pos)
+        *pos = next;
+    unlock(b);
+    return 0;
+}
+static u32 disk_resize(Stream *s, U64 size) {
+    if (!(disk(s)->mode & 3))
+        return 0x80030005u;
+    Block *b = s->block;
+    lock(b);
+    int ok = size <= UINT32_MAX && SetFilePointerEx(b->handle,size,NULL,0) && SetEndOfFile(b->handle);
+    unlock(b);
+    return ok ? 0 : MEDIUM_FULL;
+}
+static u32 disk_stat(Stream *s, Stat *out, u32 flags) {
+    if (!out || (flags & ~3u))
+        return INVALID_ARG;
+    int64_t size;
+    Disk *d = disk(s);
+    if (!GetFileSizeEx(d->shared.handle, &size))
+        return io_error();
+    *out = (Stat){.type = 2, .size = size, .mode = d->mode};
+    if (!(flags & 1)) {
+        out->name = allocate(d->name_bytes);
+        if (!out->name)
+            return NO_MEMORY;
+        __builtin_memcpy(out->name, d->name, d->name_bytes);
+    }
+    return 0;
+}
+static u32 disk_copy(Stream *s, Stream *dst, U64 n, U64 *read, U64 *written) {
+    if (read)
+        *read = 0;
+    if (written)
+        *written = 0;
+    if (!dst)
+        return BAD_POINTER;
+    Stat info;
+    U64 pos;
+    if (disk_stat(s,&info,1) || disk_seek(s,0,1,&pos))
+        return BAD_FUNCTION;
+    U64 available = pos < info.size ? info.size - pos : 0;
+    return copy_bytes(s,dst,n < available ? n : available,read,written);
+}
+static u32 disk_commit(Stream *s, u32 flags) {
+    (void)flags;
+    return !(disk(s)->mode & 3) || FlushFileBuffers(s->block->handle) ? 0 : io_error();
+}
+static u32 disk_clone(Stream *s, Stream **out) {
+    if (!out)
+        return BAD_POINTER;
+    *out = allocate(sizeof(Stream));
+    if (!*out)
+        return NO_MEMORY;
+    lock(s->block);
+    **out = (Stream){&disk_methods,s->block,s->cursor,1};
+    __atomic_add_fetch(&s->block->streams,1,__ATOMIC_RELAXED);
+    unlock(s->block);
+    return 0;
+}
+static const Methods disk_methods = {
+    query, add, disk_release, disk_read, disk_write, disk_seek, disk_resize,
+    disk_copy, disk_commit, revert, unsupported_region, unsupported_region, disk_stat, disk_clone};
+
+u32 WIN(SHCreateStreamOnFileEx, 24)
+SHCreateStreamOnFileEx(const u16 *name, u32 mode, u32 attrs, int create, Stream *tmpl, Stream **out) {
+    if (!out)
+        return INVALID_ARG;
+    *out = NULL;
+    if (!name || !*name || tmpl || (mode & 3) == 3 || (mode & ~0x1073u))
+        return INVALID_ARG;
+    u32 share;
+    switch (mode & 0x70) {
+    case 0:
+    case 0x10: share = 0; break;
+    case 0x20: share = 1; break;
+    case 0x30: share = 2; break;
+    case 0x40: share = 3; break;
+    default: return INVALID_ARG;
+    }
+    size_t chars = 0;
+    while (chars < 32768 && name[chars])
+        ++chars;
+    if (chars == 32768)
+        return INVALID_ARG;
+    size_t bytes = (chars+1)*sizeof(u16);
+    Disk *d = allocate(sizeof *d + bytes);
+    Stream *s = allocate(sizeof *s);
+    if (!d || !s) {
+        drop(d);
+        drop(s);
+        return NO_MEMORY;
+    }
+    u32 access = (mode & 3) == 2 ? 0xc0000000 : (mode & 1) ? 0x40000000 : 0x80000000;
+    u32 disposition = (mode & 0x1000) ? 2 : create ? 1 : 3;
+    Handle h = CreateFileW(name,access,share,NULL,disposition,attrs,0);
+    if (h == UINTPTR_MAX) {
+        u32 hr = io_error();
+        drop(s);
+        drop(d);
+        return hr;
+    }
+    d->shared.handle = h;
+    d->shared.streams = 1;
+    d->mode = mode;
+    d->name_bytes = bytes;
+    __builtin_memcpy(d->name,name,bytes);
+    *s = (Stream){&disk_methods,&d->shared,0,1};
+    *out = s;
+    return 0;
+}
+#endif
