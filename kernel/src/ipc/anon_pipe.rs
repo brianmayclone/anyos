@@ -10,7 +10,7 @@
 //! - Never hold the lock during `serial_println!` or `schedule()`.
 
 use crate::sync::spinlock::Spinlock;
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// One direction per endpoint of up to 128 Linux socket pairs, plus
@@ -66,10 +66,18 @@ struct Fifo {
     write_opens: u32,
 }
 
+/// Keep named endpoint metadata out of the hot pipe table. A socket
+/// direction shares its destination address with the listener and keeps
+/// it alive until both ends of this direction have been closed.
+enum Endpoint {
+    Fifo(Fifo),
+    Destination(Arc<[u8]>),
+}
+
 /// A single anonymous pipe.
 struct AnonPipe {
     id: u32,
-    fifo: Option<alloc::boxed::Box<Fifo>>,
+    endpoint: Option<Box<Endpoint>>,
     buffer: VecDeque<u8>,
     capacity: usize,
     // Edge-triggered clients can drain and refill a queue between polls.
@@ -103,22 +111,34 @@ static PIPES: Spinlock<[Option<AnonPipe>; MAX_PIPES]> = Spinlock::new([const { N
 
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
 pub fn create() -> u32 {
-    allocate(false, false, PIPE_BUF_SIZE)
+    allocate(false, false, PIPE_BUF_SIZE, None)
 }
 
 /// Unix stream sockets accept short writes, whereas pipes must preserve
 /// atomic writes of up to PIPE_BUF_SIZE and seqpacket preserves boundaries.
 pub(crate) fn create_socket(packet: bool) -> u32 {
-    allocate(packet, !packet, PIPE_BUF_SIZE)
+    allocate(packet, !packet, PIPE_BUF_SIZE, None)
+}
+
+pub(crate) fn create_addressed_stream(address: Arc<[u8]>) -> u32 {
+    allocate(false, true, PIPE_BUF_SIZE, Some(Box::new(Endpoint::Destination(address))))
+}
+
+pub(crate) fn destination(id: u32) -> Option<Arc<[u8]>> {
+    let mut guard = PIPES.lock();
+    match find_pipe(&mut guard, id)?.endpoint.as_deref()? {
+        Endpoint::Destination(address) => Some(address.clone()),
+        Endpoint::Fifo(_) => None,
+    }
 }
 
 /// A display server can send an entire row burst without a wakeup per
 /// page. Keep stream-rights byte offsets representable as u16.
 pub(crate) fn create_service_stream() -> u32 {
-    allocate(false, true, 60 * 1024)
+    allocate(false, true, 60 * 1024, None)
 }
 
-fn allocate(packet: bool, stream: bool, capacity: usize) -> u32 {
+fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<Endpoint>>) -> u32 {
     // Allocate before taking PIPES. A failed reservation releases the
     // other buffers and follows the same error path as a full table.
     let mut buffer = VecDeque::new();
@@ -145,7 +165,7 @@ fn allocate(packet: bool, stream: bool, capacity: usize) -> u32 {
         if slot.is_none() {
             *slot = Some(AnonPipe {
                 id,
-                fifo: None,
+                endpoint,
                 buffer,
                 capacity,
                 reads: 0,
@@ -187,7 +207,11 @@ pub(crate) fn open_fifo(
     if previous != 0 {
         let mut guard = PIPES.lock();
         if let Some(pipe) = find_pipe(&mut guard, previous) {
-            if let Some(fifo) = pipe.fifo.as_mut().filter(|f| f.info.ino == info.ino) {
+            let fifo = match pipe.endpoint.as_deref_mut() {
+                Some(Endpoint::Fifo(f)) if f.info.ino == info.ino => Some(f),
+                _ => None,
+            };
+            if let Some(fifo) = fifo {
                 if nonblock && !read && pipe.read_refs == 0 {
                     return Err(FifoError::NoReader);
                 }
@@ -223,17 +247,17 @@ pub(crate) fn open_fifo(
     if nonblock && !read {
         return Err(FifoError::NoReader);
     }
-    let fifo = alloc::boxed::Box::new(Fifo {
+    let fifo = Box::new(Endpoint::Fifo(Fifo {
         info,
         read_opens: u32::from(read),
         write_opens: u32::from(write),
-    });
+    }));
     let id = create();
     let mut guard = PIPES.lock();
     let pipe = find_pipe(&mut guard, id).ok_or(FifoError::Full)?;
     pipe.read_refs = u32::from(read);
     pipe.write_refs = u32::from(write);
-    pipe.fifo = Some(fifo);
+    pipe.endpoint = Some(fifo);
     Ok((id, (!nonblock && read != write).then_some(0)))
 }
 
@@ -245,7 +269,7 @@ pub(crate) fn wait_fifo_peer(id: u32, read: bool, epoch: u32) -> bool {
     loop {
         let mut guard = PIPES.lock();
         let Some(pipe) = find_pipe(&mut guard, id) else { return false };
-        let Some(fifo) = pipe.fifo.as_ref() else { return false };
+        let Some(Endpoint::Fifo(fifo)) = pipe.endpoint.as_deref() else { return false };
         let arrived = (if read { fifo.write_opens } else { fifo.read_opens }) != epoch;
         let (waiters, count) = if read {
             (&mut pipe.blocked_readers, &mut pipe.blocked_reader_count)
@@ -265,7 +289,11 @@ pub(crate) fn wait_fifo_peer(id: u32, read: bool, epoch: u32) -> bool {
 }
 
 pub(crate) fn fifo_info(id: u32) -> Option<FifoInfo> {
-    find_pipe(&mut PIPES.lock(), id)?.fifo.as_ref().map(|f| f.info)
+    let mut guard = PIPES.lock();
+    match find_pipe(&mut guard, id)?.endpoint.as_deref()? {
+        Endpoint::Fifo(fifo) => Some(fifo.info),
+        Endpoint::Destination(_) => None,
+    }
 }
 
 pub fn incref_duplex(pipe_id: u32) {
@@ -736,7 +764,7 @@ pub(crate) fn read_status(pipe_id: u32) -> (bool, bool, u32) {
         let data = !pipe.buffer.is_empty() || pipe.packets.as_ref().is_some_and(|q| !q.is_empty());
         // A nonblocking FIFO reader does not report POLLHUP before its
         // first writer has connected. A read still returns EOF.
-        let had_writer = pipe.fifo.as_ref().is_none_or(|f| f.write_opens != 0);
+        let had_writer = !matches!(pipe.endpoint.as_deref(), Some(Endpoint::Fifo(f)) if f.write_opens == 0);
         (data, had_writer && pipe.write_refs == 0, pipe.writes)
     })
 }

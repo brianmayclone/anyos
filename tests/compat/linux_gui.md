@@ -153,6 +153,16 @@ read its [file-backed payload](https://github.com/brianmayclone/anyos/issues/202
 and remount its font cache read-only. Reopening regular `O_PATH` descriptors
 through procfs removed two runtime copy errors.
 
+The Unix socket probes check both `getsockname` and `getpeername`
+for unnamed, pathname and abstract addresses. A bound address stays
+available to connected sockets after unlink and listener shutdown.
+This lets D-Bus negotiate file descriptor passing. In a separate
+unprivileged guest, an unmodified `steam-runtime-launch-client` inside
+`srt-bwrap` reached Valve's launcher service over a bound session bus
+socket. The service returned exit codes 0 and 42. A shell read from
+the forwarded input file and wrote to both forwarded output files.
+Interactive terminal forwarding still needs `/dev/ptmx`.
+
 An unprivileged `pv-adverb` probe inside anyOS propagated exit statuses 0
 and 42. The full launcher reached Valve's 64-bit `steamrt64/steam` inside
 SteamRT3. Its SDL updater opened a window, verified the client and closed

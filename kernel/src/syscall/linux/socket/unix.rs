@@ -94,6 +94,9 @@ pub(crate) struct SocketNode {
 
 struct Binding {
     node: Arc<SocketNode>,
+    /// Linux sockaddr_un as bound by the caller, independent of the
+    /// translated filesystem key and of any later mount alias.
+    name: Arc<[u8]>,
     address: Option<Address<'static>>,
     listener: Option<Peer>,
     backlog: usize,
@@ -130,17 +133,17 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static BINDINGS: Spinlock<Vec<Binding>> = Spinlock::new(Vec::new());
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
-fn address(p: u64, n: u64, bind: bool) -> Result<Address<'static>, i32> {
+fn address(p: u64, n: u64, bind: bool) -> Result<(Address<'static>, Vec<u8>), i32> {
     if !(3..=110).contains(&n) {
         return Err(EINVAL);
     }
-    let bytes = handlers::helpers::copy_user_bytes(p, n as usize, 110).ok_or(EFAULT)?;
+    let mut bytes = handlers::helpers::copy_user_bytes(p, n as usize, 110).ok_or(EFAULT)?;
     if u16::from_ne_bytes([bytes[0], bytes[1]]) as u64 != AF_UNIX {
         return Err(EAFNOSUPPORT);
     }
     let name = &bytes[2..];
     if name[0] == 0 {
-        return Ok(Address::Name(Cow::Owned(name.to_vec()), 0));
+        return Ok((Address::Name(Cow::Owned(name.to_vec()), 0), bytes));
     }
     let path = core::str::from_utf8(name.split(|b| *b == 0).next().unwrap()).map_err(|_| EINVAL)?;
     let translated = linux_translate_path(path);
@@ -154,12 +157,36 @@ fn address(p: u64, n: u64, bind: bool) -> Result<Address<'static>, i32> {
     let key = Address::filesystem(&absolute).ok_or(ENOENT)?;
     if bind {
         linux_resolve_cache_invalidate_path(&absolute);
+        // Pathname sockets return one trailing NUL, even when bind()
+        // supplied a full sun_path. Abstract addresses preserve every byte.
+        bytes.truncate(2 + path.len());
+        bytes.push(0);
     }
     match key {
-        Address::Name(name, dev) => Ok(Address::Name(Cow::Owned(name.into_owned()), dev)),
+        Address::Name(name, dev) => Ok((Address::Name(Cow::Owned(name.into_owned()), dev), bytes)),
         Address::Mounted(_) if bind => Err(98),
-        Address::Mounted(node) => Ok(Address::Mounted(node)),
+        Address::Mounted(node) => Ok((Address::Mounted(node), bytes)),
     }
+}
+
+pub(super) fn socket_name(state: LinuxSocketState, peer: bool, ptr: u64, lenp: u64) -> u64 {
+    let name = match state {
+        LinuxSocketState::UnixPair { rx, tx, .. } => {
+            anon_pipe::destination(if peer { tx } else { rx })
+        }
+        _ if peer => return linux_err(ENOTCONN),
+        LinuxSocketState::UnixBound { token } => {
+            let bindings = BINDINGS.lock();
+            let Some(bound) = bindings.iter().find(|b| b.node.token == token) else {
+                return linux_err(EBADF);
+            };
+            Some(bound.name.clone())
+        }
+        LinuxSocketState::New => None,
+        _ => return linux_err(EBADF),
+    };
+    let unnamed = (AF_UNIX as u16).to_ne_bytes();
+    copy_sockaddr(ptr, lenp, name.as_deref().unwrap_or(&unnamed)).map_or_else(linux_err, |_| 0)
 }
 
 fn install(id: u32, state: LinuxSocketState) -> bool {
@@ -177,7 +204,7 @@ fn install(id: u32, state: LinuxSocketState) -> bool {
 }
 
 pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
-    let address = match address(ptr, len, true) {
+    let (address, name) = match address(ptr, len, true) {
         Ok(value) => value,
         Err(e) => return linux_err(e),
     };
@@ -189,6 +216,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
     } else {
         0o777 & !(scheduler::current_linux_identity().umask() as u32)
     };
+    let name = Arc::from(name);
     let mut bindings = BINDINGS.lock();
     if bindings.iter().any(|b| address.matches(b)) {
         return linux_err(98);
@@ -200,6 +228,7 @@ pub(super) fn bind(id: u32, ptr: u64, len: u64, launcher: Option<u32>) -> u64 {
         return linux_err(EINVAL);
     }
     bindings.push(Binding {
+        name,
         node: Arc::new(SocketNode {
             token,
             owner,
@@ -312,13 +341,13 @@ pub(in crate::syscall::linux) fn metadata(path: &str) -> Option<(u32, u32, u32, 
 }
 
 pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
-    let address = match address(ptr, len, false) {
+    let (address, _) = match address(ptr, len, false) {
         Ok(value) => value,
         Err(e) => return linux_err(e),
     };
     let uid = handlers::sys_getuid();
     let gid = handlers::sys_getgid();
-    let (token, launcher, listener) = {
+    let (token, launcher, listener, name) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings.iter().find(|b| address.matches(b)) else {
             return linux_err(
@@ -338,7 +367,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
         if b.pending.len() >= b.backlog {
             return linux_err(EAGAIN);
         }
-        (b.node.token, b.node.launcher, listener)
+        (b.node.token, b.node.launcher, listener, b.name.clone())
     };
     if let Some(root) = launcher {
         // The Linux user launcher drops its UID before exec. Check its
@@ -366,7 +395,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     } else {
         anon_pipe::create_socket(false)
     };
-    let tx = anon_pipe::create_socket(false);
+    let tx = anon_pipe::create_addressed_stream(name);
     if rx == 0 || tx == 0 {
         for p in [rx, tx] {
             if p != 0 {

@@ -6,6 +6,9 @@ extern int bind(int, const void *, unsigned);
 extern int listen(int, int);
 extern int connect(int, const void *, unsigned);
 extern int getsockname(int, void *, unsigned *);
+extern int getpeername(int, void *, unsigned *);
+extern int unlink(const char *);
+extern int snprintf(char *, __SIZE_TYPE__, const char *, ...);
 extern int close(int);
 extern int fcntl(int, int, ...);
 extern int getsockopt(int, int, int, void *, unsigned *);
@@ -38,6 +41,42 @@ static int credentials(int fd, int pid) {
     c.uid = 42;
     size = 4;
     return !getsockopt(fd, 1, peercred, &c, &size) && size == 4 && c.pid == pid && c.uid == 42;
+}
+
+static int socket_name(int fd, int peer, const unsigned char *expected, unsigned n) {
+    int (*query)(int, void *, unsigned *) = peer ? getpeername : getsockname;
+    unsigned char result[112] = {0, 42};
+    unsigned size = 1;
+    if (query(fd, result, &size) || size != n || result[0] != unix_domain || result[1] != 42)
+        return 0;
+    size = sizeof(result);
+    result[n] = 42;
+    if (query(fd, result, &size) || size != n || result[n] != 42)
+        return 0;
+    for (unsigned i = 0; i < n; ++i)
+        if (result[i] != expected[i])
+            return 0;
+    return 1;
+}
+
+static int path_names(void) {
+    unsigned char address[110] = {unix_domain};
+    char *path = (char *)address + 2;
+    unsigned length = 3 + snprintf(path, 108, "/tmp/lxe-bind-%d", getpid());
+    int server = socket(unix_domain, stream, 0), client = socket(unix_domain, stream, 0);
+    unsigned size = 0;
+    if (server < 0 || client < 0 || !socket_name(server, 0, address, 2)
+        || getpeername(server, 0, &size) != -1 || *__errno_location() != 107
+        || bind(server, address, sizeof(address)) || listen(server, 1)
+        || !socket_name(server, 0, address, length) || connect(client, address, length))
+        return 0;
+    int peer = syscall(accept_nr, server, 0, 0, 0);
+    if (peer < 0 || unlink(path) || close(server)
+        || !socket_name(peer, 0, address, length) || !socket_name(peer, 1, address, 2)
+        || close(peer) || !socket_name(client, 0, address, 2)
+        || !socket_name(client, 1, address, length) || close(client))
+        return 0;
+    return 1;
 }
 
 static int tcp_loopback(unsigned family) {
@@ -73,6 +112,8 @@ static int check(void) {
     // Use an abstract address to avoid external files or a stale endpoint.
     unsigned char address[] = {1, 0, 0, 'l', 'x', 'e', 0, 0, 0, 0};
     for (int i = 0; i < 4; ++i) address[6+i] = (unsigned)pid >> (8*i);
+    if (!socket_name(pair[0], 0, address, 2) || !socket_name(pair[0], 1, address, 2))
+        return 14;
     int server = socket(unix_domain, stream | nonblock, 0);
     if (server < 0 || bind(server, address, sizeof(address)) || listen(server, 4))
         return 2;
@@ -117,11 +158,15 @@ static int check(void) {
 #endif
     if (peer < 0 || fcntl(peer, getfd) != 1 || (fcntl(peer, getfl) & nonblock))
         return 11;
+    if (!socket_name(peer, 0, address, sizeof address) ||
+        !socket_name(client, 1, address, sizeof address))
+        return 15;
     close(peer);
     close(client);
     close(server);
     if (!tcp_loopback(2)) return 12;
     if (!tcp_loopback(10)) return 13;
+    if (!path_names()) return 16;
     puts("LXE_ACCEPT4_OK");
     return 0;
 }

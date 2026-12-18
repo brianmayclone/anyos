@@ -512,26 +512,27 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
     }
 }
 
-/// Copy the truncated address but always return its full length. The
-/// accepted description stays private until both output writes succeed.
+/// Copy the truncated address but always return its full length.
+fn copy_sockaddr(ptr: u64, lenp: u64, address: &[u8]) -> Result<(), i32> {
+    if !handlers::helpers::is_user_range_writable(lenp, 4) {
+        return Err(EFAULT);
+    }
+    let len = unsafe { core::ptr::read_unaligned(lenp as *const i32) };
+    if len < 0 { return Err(EINVAL); }
+    let count = address.len().min(len as usize);
+    if count > 0 && !handlers::helpers::copy_to_user_bytes(ptr, &address[..count], count) {
+        return Err(EFAULT);
+    }
+    if !handlers::helpers::copy_to_user_bytes(lenp, &(address.len() as u32).to_ne_bytes(), 4) {
+        return Err(EFAULT);
+    }
+    Ok(())
+}
+
+/// The accepted description stays private until both output writes succeed.
 fn publish_accepted(socket_id: u32, flags: u64, ptr: u64, lenp: u64, address: &[u8]) -> u64 {
     if ptr != 0 {
-        let copy = || -> Result<(), i32> {
-            if !handlers::helpers::is_user_range_writable(lenp, 4) {
-                return Err(EFAULT);
-            }
-            let len = unsafe { core::ptr::read_unaligned(lenp as *const i32) };
-            if len < 0 { return Err(EINVAL); }
-            let count = address.len().min(len as usize);
-            if count > 0 && !handlers::helpers::copy_to_user_bytes(ptr, &address[..count], count) {
-                return Err(EFAULT);
-            }
-            if !handlers::helpers::copy_to_user_bytes(lenp, &(address.len() as u32).to_ne_bytes(), 4) {
-                return Err(EFAULT);
-            }
-            Ok(())
-        };
-        if let Err(errno) = copy() {
+        if let Err(errno) = copy_sockaddr(ptr, lenp, address) {
             socket_decref(socket_id);
             return linux_err(errno);
         }
@@ -929,6 +930,9 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         Some(entry) => entry,
         None => return linux_err(EBADF),
     };
+    if entry.kind == LinuxSocketKind::UnixStream {
+        return unix::socket_name(entry.state, false, addr_ptr, addrlen_ptr);
+    }
     let port = match entry.state {
         LinuxSocketState::Route(r) => return route::write_addr(addr_ptr, addrlen_ptr, r.port, r.groups),
         LinuxSocketState::TcpBound {
@@ -974,6 +978,9 @@ pub(super) fn linux_getpeername(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         Err(errno) => return linux_err(errno),
     }
     match socket_entry(socket_id).map(|entry| entry.state) {
+        Some(state @ LinuxSocketState::UnixPair { .. }) => {
+            unix::socket_name(state, true, addr_ptr, addrlen_ptr)
+        }
         Some(LinuxSocketState::TcpConnected {
             remote_ip,
             remote_port,
