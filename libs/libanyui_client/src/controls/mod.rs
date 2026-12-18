@@ -40,6 +40,7 @@ mod treeview;
 // ── Container controls (can have children) ──
 mod alert;
 mod antialiasfiltercontainer;
+mod richtexteditor;
 mod card;
 mod contextmenu;
 mod expander;
@@ -93,6 +94,7 @@ pub use spinner::Spinner;
 pub use statusindicator::StatusIndicator;
 pub use stepper::Stepper;
 pub use tag::Tag;
+pub use richtexteditor::{RichTextEditor, RichProp};
 pub use textarea::TextArea;
 pub use texteditor::TextEditor;
 pub use textfield::TextField;

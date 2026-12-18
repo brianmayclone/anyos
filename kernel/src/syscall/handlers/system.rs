@@ -132,7 +132,8 @@ pub fn sys_dmesg(buf_ptr: u64, buf_size: u32) -> u32 {
 
 /// sys_sysinfo - Get system information.
 /// arg1=cmd: 0=memory, 1=threads, 2=cpus, 3=cpu_load, 4=hardware,
-///           5=cpu_power, 6=cpu_frequency, 7=numa, 8=unmatched PCI device types
+///           5=cpu_power, 6=cpu_frequency, 7=numa, 8=unmatched PCI device types,
+///           9=immutable application identity for TID supplied in first 4 buffer bytes
 /// arg2=buf_ptr, arg3=buf_size
 pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
     match cmd {
@@ -226,6 +227,17 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             threads.len() as u32
         }
         2 => crate::arch::hal::cpu_count() as u32,
+        9 => {
+            if buf_ptr == 0 || buf_size < 68 { return u32::MAX; }
+            let Some(request) = copy_user_bytes(buf_ptr, 4, 4) else { return u32::MAX };
+            let tid = u32::from_le_bytes([request[0], request[1], request[2], request[3]]);
+            let Some((app_id, uid)) = crate::task::scheduler::thread_app_identity(tid) else { return u32::MAX };
+            let mut out = [0u8; 68];
+            out[..64].copy_from_slice(&app_id);
+            out[64..66].copy_from_slice(&uid.to_le_bytes());
+            if !copy_to_user_bytes(buf_ptr, &out, out.len()) { return u32::MAX; }
+            0
+        }
         3 => {
             // CPU load (extended):
             //   [0] total_sched_ticks (u32)

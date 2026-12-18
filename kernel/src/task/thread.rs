@@ -315,6 +315,9 @@ pub struct Thread {
     /// Capability bitmask — gates which syscalls this thread may invoke.
     /// Set from Info.conf for .app bundles, inherited (capped) for CLI programs.
     pub capabilities: CapSet,
+    /// Immutable application identity assigned by the executable loader.
+    /// Bundle processes use Info.conf `id`; children inherit it.
+    pub app_id: [u8; 64],
     /// User ID — 0 = root, >=1000 for regular users.
     /// For Linux ABI threads this is the effective UID.
     pub uid: u16,
@@ -560,6 +563,7 @@ impl Thread {
                 c
             },
             capabilities: 0,
+            app_id: [0; 64],
             uid: 0,
             gid: 0,
             linux_identity: crate::task::linux_identity::LinuxIdentity::initial(),

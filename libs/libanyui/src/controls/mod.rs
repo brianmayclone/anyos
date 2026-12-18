@@ -50,6 +50,8 @@ pub mod table_layout;
 pub mod table_view;
 pub mod tag;
 pub mod text_editor;
+pub mod rich_text_doc;
+pub mod rich_text_editor;
 pub mod textarea;
 pub mod textfield;
 pub mod toggle;
@@ -168,6 +170,9 @@ pub fn create_control(
             TextControlBase::new(base).with_text(text),
         )),
         ControlKind::SearchField => Box::new(searchfield::SearchField::new(
+            TextControlBase::new(base).with_text(text),
+        )),
+        ControlKind::RichTextEditor => Box::new(rich_text_editor::RichTextEditor::new(
             TextControlBase::new(base).with_text(text),
         )),
         ControlKind::TextArea => Box::new(textarea::TextArea::new(

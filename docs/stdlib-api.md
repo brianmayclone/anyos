@@ -229,7 +229,7 @@ pub struct Child {
 | `time` | `fn time(buf: &mut [u8; 8]) -> u32` | Get current time. Writes `[year_lo, year_hi, month, day, hour, min, sec, 0]`. |
 | `uptime` | `fn uptime() -> u32` | System uptime in ticks. Divide by `tick_hz()` for seconds. |
 | `tick_hz` | `fn tick_hz() -> u32` | Timer tick frequency (typically 1000 Hz). |
-| `sysinfo` | `fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32` | Command 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. Command 1 returns the total thread count and writes as many 80-byte entries as fit. Command 2 directly returns the online CPU count. Command 4 returns the size of the hardware record written (minimum 96 bytes). On x86, command 7 returns the byte length of a topology record with two little-endian u32 counts (N nodes, online CPUs), N little-endian u64 CPU masks and N × N distance bytes in row-major order. A short buffer returns u32::MAX. |
+| `sysinfo` | `fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32` | Command 0 writes memory data, command 1 writes 80-byte thread entries, command 2 returns the CPU count, command 4 returns hardware information, and command 7 returns NUMA topology on x86. Command 9 resolves immutable application identity: put the TID in bytes 0..4 of a 68-byte buffer; on success bytes 0..64 contain the application ID and bytes 64..66 the UID. |
 | `cpu_count` | `fn cpu_count() -> u32` | Returns the number of online logical CPUs, falling back to one if unavailable. |
 | `swapon` | `fn swapon(path: &str, flags: u32) -> u32` | Enable a regular file as swap backing store. Returns 0 on success. |
 | `swapoff` | `fn swapoff(path: &str) -> u32` | Disable a swap backing file when no swap slots are in use. Returns 0 on success. |

@@ -4782,3 +4782,130 @@ pub extern "C" fn anyui_tabbar_set_tab_icon(
         }
     }
 }
+
+// ── RichTextEditor ───────────────────────────────────────────────────
+
+fn with_rich<R>(
+    id: ControlId,
+    f: impl FnOnce(&mut controls::rich_text_editor::RichTextEditor) -> R,
+) -> Option<R> {
+    let st = state();
+    let ctrl = st.controls.iter_mut().find(|c| c.id() == id)?;
+    let ed = control::cast_mut::<controls::rich_text_editor::RichTextEditor>(
+        ctrl,
+        ControlKind::RichTextEditor,
+    )?;
+    Some(f(ed))
+}
+
+fn copy_out(s: &str, buf: *mut u8, cap: u32) -> u32 {
+    let bytes = s.as_bytes();
+    if !buf.is_null() && cap > 0 {
+        let n = bytes.len().min(cap as usize);
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, n) };
+    }
+    bytes.len() as u32
+}
+
+fn str_in<'a>(ptr: *const u8, len: u32) -> alloc::borrow::Cow<'a, str> {
+    if ptr.is_null() || len == 0 {
+        return alloc::borrow::Cow::Borrowed("");
+    }
+    let s = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    alloc::string::String::from_utf8_lossy(s)
+}
+
+/// Replace the content with plain text (`>` prefixes become quote levels).
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_text(id: ControlId, text: *const u8, len: u32) {
+    let s = str_in(text, len);
+    with_rich(id, |e| e.set_plain(&s));
+}
+
+/// Replace the content with an HTML fragment.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_html(id: ControlId, html: *const u8, len: u32) {
+    let s = str_in(html, len);
+    with_rich(id, |e| e.set_html(&s));
+}
+
+/// Copy the content as an HTML fragment into `buf`; returns the full length.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_html(id: ControlId, buf: *mut u8, cap: u32) -> u32 {
+    with_rich(id, |e| copy_out(&e.to_html(), buf, cap)).unwrap_or(0)
+}
+
+/// Copy the content as plain text (wrapped at `wrap` columns, 0 = no wrap).
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_text(id: ControlId, buf: *mut u8, cap: u32, wrap: u32) -> u32 {
+    with_rich(id, |e| copy_out(&e.to_plain(wrap as usize), buf, cap)).unwrap_or(0)
+}
+
+/// Insert plain text at the caret (replaces the selection).
+#[no_mangle]
+pub extern "C" fn anyui_richtext_insert_text(id: ControlId, text: *const u8, len: u32) {
+    let s = str_in(text, len);
+    with_rich(id, |e| e.insert_text(&s));
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_prop(id: ControlId, prop: u32, value: u32) {
+    with_rich(id, |e| e.set_prop(prop, value));
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_prop(id: ControlId, prop: u32) -> i32 {
+    with_rich(id, |e| e.get_prop(prop)).unwrap_or(0)
+}
+
+/// Set (or with an empty URL remove) the link of the selection.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_link(id: ControlId, url: *const u8, len: u32) {
+    let s = str_in(url, len);
+    with_rich(id, |e| e.set_link(&s));
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_get_link(id: ControlId, buf: *mut u8, cap: u32) -> u32 {
+    with_rich(id, |e| copy_out(&e.link_at_cursor(), buf, cap)).unwrap_or(0)
+}
+
+/// Undo/redo/clear-format/clipboard/select-all and state queries.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_edit(id: ControlId, op: u32) -> i32 {
+    with_rich(id, |e| e.edit_op(op)).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_read_only(id: ControlId, read_only: u32) {
+    with_rich(id, |e| e.read_only = read_only != 0);
+}
+
+/// Move the caret to the start (0) or end (1) of the document.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_move_caret(id: ControlId, to_end: u32) {
+    with_rich(id, |e| {
+        if to_end != 0 {
+            e.set_cursor_to_end()
+        } else {
+            e.set_cursor_to_start()
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_char_count(id: ControlId) -> u32 {
+    with_rich(id, |e| e.char_count() as u32).unwrap_or(0)
+}
+
+/// Replace the signature block ("-- " separator + `sig`); empty removes it.
+#[no_mangle]
+pub extern "C" fn anyui_richtext_set_signature(id: ControlId, sig: *const u8, len: u32, is_html: u32) {
+    let s = str_in(sig, len);
+    with_rich(id, |e| e.set_signature(&s, is_html != 0));
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_richtext_has_signature(id: ControlId) -> u32 {
+    with_rich(id, |e| e.has_signature() as u32).unwrap_or(0)
+}

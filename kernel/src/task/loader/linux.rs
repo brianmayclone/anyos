@@ -766,6 +766,7 @@ fn load_and_run_with_args_x86_64(
         parent_caps | crate::task::capabilities::CAP_AUTO_GRANTED
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
+    crate::task::scheduler::set_thread_app_id(tid, name);
 
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();

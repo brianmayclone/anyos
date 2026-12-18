@@ -143,6 +143,10 @@ impl Control for IconButton {
         let hover = self.motion.hover.value(hovered);
         let press = self.motion.press.value(self.pressed);
         if self.flat {
+            // A custom color on a flat button marks it as active (toggled).
+            if custom != 0 && !disabled {
+                crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, custom);
+            }
             let alpha = (hover * 18 + press * 28) / 255;
             if !disabled && alpha != 0 {
                 crate::draw::fill_rounded_rect(

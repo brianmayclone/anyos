@@ -54,6 +54,7 @@ pub const KIND_LIST_BOX: u32 = 47;
 pub const KIND_COMBO_BOX: u32 = 48;
 pub const KIND_LINK_LABEL: u32 = 49;
 pub const KIND_ANTI_ALIAS_FILTER_CONTAINER: u32 = 50;
+pub const KIND_RICH_TEXT_EDITOR: u32 = 51;
 
 // ── DockStyle constants ─────────────────────────────────────────────
 
@@ -224,6 +225,22 @@ struct AnyuiLib {
     textarea_set_selection: extern "C" fn(u32, u32, u32),
     textarea_get_selection: extern "C" fn(u32, *mut u32, *mut u32) -> u32,
     textarea_set_max_length: extern "C" fn(u32, u32),
+    // RichTextEditor
+    richtext_set_text: extern "C" fn(u32, *const u8, u32),
+    richtext_set_html: extern "C" fn(u32, *const u8, u32),
+    richtext_get_html: extern "C" fn(u32, *mut u8, u32) -> u32,
+    richtext_get_text: extern "C" fn(u32, *mut u8, u32, u32) -> u32,
+    richtext_insert_text: extern "C" fn(u32, *const u8, u32),
+    richtext_set_prop: extern "C" fn(u32, u32, u32),
+    richtext_get_prop: extern "C" fn(u32, u32) -> i32,
+    richtext_set_link: extern "C" fn(u32, *const u8, u32),
+    richtext_get_link: extern "C" fn(u32, *mut u8, u32) -> u32,
+    richtext_edit: extern "C" fn(u32, u32) -> i32,
+    richtext_set_read_only: extern "C" fn(u32, u32),
+    richtext_move_caret: extern "C" fn(u32, u32),
+    richtext_char_count: extern "C" fn(u32) -> u32,
+    richtext_set_signature: extern "C" fn(u32, *const u8, u32, u32),
+    richtext_has_signature: extern "C" fn(u32) -> u32,
     // AutoCompleteTextField
     autocomplete_set_suggestions: extern "C" fn(u32, *const u8, u32),
     // ComboBox
@@ -562,6 +579,21 @@ pub fn init() -> bool {
             textarea_set_selection: resolve(&handle, "anyui_textarea_set_selection"),
             textarea_get_selection: resolve(&handle, "anyui_textarea_get_selection"),
             textarea_set_max_length: resolve(&handle, "anyui_textarea_set_max_length"),
+            richtext_set_text: resolve(&handle, "anyui_richtext_set_text"),
+            richtext_set_html: resolve(&handle, "anyui_richtext_set_html"),
+            richtext_get_html: resolve(&handle, "anyui_richtext_get_html"),
+            richtext_get_text: resolve(&handle, "anyui_richtext_get_text"),
+            richtext_insert_text: resolve(&handle, "anyui_richtext_insert_text"),
+            richtext_set_prop: resolve(&handle, "anyui_richtext_set_prop"),
+            richtext_get_prop: resolve(&handle, "anyui_richtext_get_prop"),
+            richtext_set_link: resolve(&handle, "anyui_richtext_set_link"),
+            richtext_get_link: resolve(&handle, "anyui_richtext_get_link"),
+            richtext_edit: resolve(&handle, "anyui_richtext_edit"),
+            richtext_set_read_only: resolve(&handle, "anyui_richtext_set_read_only"),
+            richtext_move_caret: resolve(&handle, "anyui_richtext_move_caret"),
+            richtext_char_count: resolve(&handle, "anyui_richtext_char_count"),
+            richtext_set_signature: resolve(&handle, "anyui_richtext_set_signature"),
+            richtext_has_signature: resolve(&handle, "anyui_richtext_has_signature"),
             // AutoCompleteTextField
             autocomplete_set_suggestions: resolve(&handle, "anyui_autocomplete_set_suggestions"),
             // ComboBox

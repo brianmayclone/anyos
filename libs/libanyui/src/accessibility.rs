@@ -629,6 +629,7 @@ fn kind_name(k: ControlKind) -> &'static str {
         ControlKind::ComboBox => "ComboBox",
         ControlKind::AutoCompleteTextField => "AutoCompleteTextField",
         ControlKind::AntiAliasFilterContainer => "AntiAliasFilterContainer",
+        ControlKind::RichTextEditor => "RichTextEditor",
         ControlKind::Spinner => "Spinner",
         ControlKind::PlainButton => "PlainButton",
         ControlKind::DateTimePicker => "DateTimePicker",

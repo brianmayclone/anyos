@@ -160,6 +160,26 @@ pub fn set_thread_capabilities(tid: u32, caps: crate::task::capabilities::CapSet
     }
 }
 
+/// Set immutable executable identity immediately after the loader creates a process.
+pub fn set_thread_app_id(tid: u32, app_id: &str) {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+        thread.app_id = [0; 64];
+        let bytes = app_id.as_bytes();
+        let len = bytes.len().min(63);
+        thread.app_id[..len].copy_from_slice(&bytes[..len]);
+    }
+}
+
+/// Return kernel-owned application identity and UID for a live thread.
+pub fn thread_app_identity(tid: u32) -> Option<([u8; 64], u16)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let thread = sched.threads.iter().find(|t| t.tid == tid)?;
+    Some((thread.app_id, thread.uid))
+}
+
 /// Get the user ID of the currently running thread.
 pub fn current_thread_uid() -> u16 {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);

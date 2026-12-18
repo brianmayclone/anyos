@@ -82,6 +82,21 @@ EXPORTS
     anyui_textarea_set_selection
     anyui_textarea_get_selection
     anyui_textarea_set_max_length
+    anyui_richtext_set_text
+    anyui_richtext_set_html
+    anyui_richtext_get_html
+    anyui_richtext_get_text
+    anyui_richtext_insert_text
+    anyui_richtext_set_prop
+    anyui_richtext_get_prop
+    anyui_richtext_set_link
+    anyui_richtext_get_link
+    anyui_richtext_edit
+    anyui_richtext_set_read_only
+    anyui_richtext_move_caret
+    anyui_richtext_char_count
+    anyui_richtext_set_signature
+    anyui_richtext_has_signature
 anyui_autocomplete_set_suggestions
 anyui_combobox_set_items
 anyui_combobox_set_placeholder
