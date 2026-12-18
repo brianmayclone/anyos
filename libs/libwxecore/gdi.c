@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Software GDI for the WXE single-UI-thread profile. Runs entirely inside
+// Software GDI for WXE windows. Runs entirely inside
 // the PE, including access to caller buffers. Only a completed window image
 // is handed to the native host through the existing checked DIB service.
 #include "font.h"
@@ -65,15 +65,22 @@ typedef struct {
   Handle id;
   Object *selected[5];
   Point pos, brush_origin;
-  int bk_mode, rop, stretch, screen;
-  Color text, background;
+  int bk_mode, rop, stretch, screen, window, dirty;
+  Color text, background, dc_brush, dc_pen;
 } Context;
 
 static Object objects[OBJECTS];
-static Context contexts[DCS], display;
-static Object backing;
+static Context contexts[DCS];
+// Native display handles are private to the calling UI thread. Keep each
+// backing image alive independently until its own HWND is destroyed.
+typedef struct {
+  Handle owner;
+  Context dc;
+  Object bitmap;
+} Surface;
+static Surface surfaces[64];
 static unsigned generation, pixels;
-static int dirty;
+
 
 static Object *object(Handle id) {
   Object *p = &objects[id % OBJECTS];
@@ -114,19 +121,25 @@ EXPORT Handle GetStockObject(int index) {
   return o ? o->id : 0;
 }
 static int allocate(Image *im, int w, int h, int bottom_up) {
-  if (w < 1 || h < 1 || w > MAX_EDGE || h > MAX_EDGE ||
-      (unsigned)(w * h) > MAX_PIXELS - pixels)
+  if (w < 1 || h < 1 || w > MAX_EDGE || h > MAX_EDGE)
     return 0;
+  unsigned used = __atomic_load_n(&pixels, __ATOMIC_RELAXED);
+  do {
+    if ((unsigned)(w * h) > MAX_PIXELS - used)
+      return 0;
+  } while (!__atomic_compare_exchange_n(&pixels, &used, used + w * h, 0,
+                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED));
   Color *ptr = HeapAlloc(GetProcessHeap(), 8, (size_t)w * h * 4);
-  if (!ptr)
+  if (!ptr) {
+    __atomic_sub_fetch(&pixels, w * h, __ATOMIC_RELAXED);
     return 0;
-  pixels += w * h;
+  }
   *im = (Image){ptr, w, h, bottom_up};
   return 1;
 }
 static void release(Image *im) {
   if (im->bits) {
-    pixels -= im->w * im->h;
+    __atomic_sub_fetch(&pixels, im->w * im->h, __ATOMIC_RELAXED);
     HeapFree(GetProcessHeap(), 0, im->bits);
     *im = (Image){0};
   }
@@ -134,34 +147,78 @@ static void release(Image *im) {
 static void select_into(Context *d, Object *o) {
   Object **slot = &d->selected[o->kind];
   if (*slot)
-    (*slot)->refs--;
+    __atomic_sub_fetch(&(*slot)->refs, 1, __ATOMIC_RELAXED);
   *slot = o;
-  o->refs++;
+  __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED);
 }
 static void initialize(Context *d, Handle id, Object *bm) {
   *d = (Context){
-      .id = id, .bk_mode = 2, .rop = 13, .stretch = 3, .background = 0xffffff};
+      .id = id, .bk_mode = 2, .rop = 13, .stretch = 3, .background = 0xffffff, .dc_brush = 0xffffff};
   select_into(d, stock(WHITE_BRUSH));
   select_into(d, stock(BLACK_PEN));
   select_into(d, stock(DEFAULT_FONT));
   select_into(d, bm);
 }
+Handle wxe_class_background(Handle);
+IMPORT Color GetSysColor(int);
+static Color canvas_background(Handle id, const Context *d) {
+  Handle h = wxe_class_background(id);
+  if (h && h <= 31)
+    return swap_rb(GetSysColor((int)h - 1));
+  Object *b = object(h);
+  if (!b || b->kind != BRUSH || b->style == 5)
+    return d->background;
+  return b == &objects[18] ? d->dc_brush : b->color;
+}
+static Surface *find_surface(Handle id) {
+  if (id)
+    for (unsigned i = 0; i < 64; ++i)
+      if (__atomic_load_n(&surfaces[i].owner, __ATOMIC_ACQUIRE) == id)
+        return &surfaces[i];
+  return NULL;
+}
+void wxe_gdi_destroy(Handle id) {
+  Surface *slot = find_surface(id);
+  if (!slot)
+    return;
+  for (unsigned i = PEN; i <= FONT; ++i)
+    __atomic_sub_fetch(&slot->dc.selected[i]->refs, 1, __ATOMIC_RELAXED);
+  release(&slot->bitmap.image);
+  __atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
+}
 static Context *context(Handle id) {
   if (!id)
     return NULL;
-  if (id == display.id)
-    return &display;
   Context *d = &contexts[id % DCS];
   if (d->id == id)
     return d;
-  if (display.id || id != GetDC(0))
+  if (id != GetDC(0))
     return NULL;
+  Surface *current = find_surface(id);
+  if (current)
+    return &current->dc;
   Rect r;
-  if (!GetClientRect(id, &r) || !allocate(&backing.image, r.right, r.bottom, 0))
+  if (!GetClientRect(id, &r))
     return NULL;
-  backing.kind = BITMAP;
-  initialize(&display, id, &backing);
-  return &display;
+  for (unsigned i = 0; i < 64; ++i) {
+    Surface *slot = &surfaces[i];
+    Handle empty = 0;
+    if (!__atomic_compare_exchange_n(&slot->owner, &empty, UINTPTR_MAX, 0,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+      continue;
+    if (!allocate(&slot->bitmap.image, r.right, r.bottom, 0)) {
+      __atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
+      return NULL;
+    }
+    slot->bitmap.kind = BITMAP;
+    initialize(&slot->dc, id, &slot->bitmap);
+    slot->dc.window = 1;
+    Color bg = canvas_background(id, &slot->dc);
+    fill(&slot->bitmap.image, 0, 0, r.right, r.bottom, bg);
+    __atomic_store_n(&slot->owner, id, __ATOMIC_RELEASE);
+    return &slot->dc;
+  }
+  return NULL;
 }
 static Image *image(Context *d) {
   if (!d)
@@ -172,8 +229,10 @@ static Image *image(Context *d) {
   return im->bits ? im : NULL;
 }
 static void changed(Context *d) {
-  if (d && (d == &display || d->screen))
-    dirty = 1;
+  if (d && d->screen)
+    d = context(GetDC(0));
+  if (d && d->window)
+    d->dirty = 1;
 }
 // GDI+ uses the same pixels as GDI. A positive DIB height stores rows
 // bottom-up, so pass the logical top row and a signed stride.
@@ -193,15 +252,16 @@ int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
 void wxe_dc_dirty(Handle id) { changed(context(id)); }
 
 EXPORT int GdiFlush(void) {
-  if (!dirty)
+  Surface *slot = find_surface(GetDC(0));
+  if (!slot || !slot->dc.dirty)
     return 1;
-  Image *im = &backing.image;
+  Image *im = &slot->bitmap.image;
   Header info = {
       .size = 40, .width = im->w, .height = -im->h, .planes = 1, .depth = 32};
-  if (SetDIBitsToDevice(display.id, 0, 0, im->w, im->h, 0, 0, 0, im->h,
+  if (SetDIBitsToDevice(slot->dc.id, 0, 0, im->w, im->h, 0, 0, 0, im->h,
                         im->bits, &info, 0) != im->h)
     return 0;
-  dirty = 0;
+  slot->dc.dirty = 0;
   return 1;
 }
 EXPORT Handle BeginPaint(Handle window, Paint *ps) {
@@ -214,7 +274,7 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   return ps->dc = id;
 }
 EXPORT int EndPaint(Handle window, const Paint *ps) {
-  return ps && window && ps->dc == display.id && GetDC(window) == ps->dc &&
+  return ps && window && ps->dc && find_surface(ps->dc) && GetDC(window) == ps->dc &&
          GdiFlush();
 }
 EXPORT int ReleaseDC(Handle window, Handle id) {
@@ -332,10 +392,10 @@ EXPORT Handle CreateDCW(const uint16_t *driver, const uint16_t *device,
 }
 EXPORT int DeleteDC(Handle id) {
   Context *d = context(id);
-  if (!d || d == &display)
+  if (!d || d->window)
     return 0;
   for (unsigned i = PEN; i <= FONT; i++)
-    d->selected[i]->refs--;
+    __atomic_sub_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
   d->id = 0;
   return 1;
 }
@@ -354,7 +414,7 @@ EXPORT Handle SelectObject(Handle id, Handle obj) {
     return 0;
   Object *old = d->selected[o->kind];
   if (o->kind == BITMAP &&
-      (d == &display || d->screen || (o != stock(DEFAULT_BITMAP) && o->refs && o != old)))
+      (d->window || d->screen || (o != stock(DEFAULT_BITMAP) && o->refs && o != old)))
     return 0;
   select_into(d, o);
   return old->id;
@@ -549,6 +609,25 @@ EXPORT Handle CreatePen(int style, int width, Color value) {
   o->style = style;
   return o->id;
 }
+static Color dc_color(Context *d, Object *obj) {
+  return obj == &objects[18] ? d->dc_brush : obj == &objects[19] ? d->dc_pen : obj->color;
+}
+EXPORT Color SetDCBrushColor(Handle id, Color value) {
+  Context *d = context(id);
+  if (!d)
+    return UINT32_MAX;
+  Color before = d->dc_brush;
+  d->dc_brush = swap_rb(value);
+  return swap_rb(before);
+}
+EXPORT Color SetDCPenColor(Handle id, Color value) {
+  Context *d = context(id);
+  if (!d)
+    return UINT32_MAX;
+  Color before = d->dc_pen;
+  d->dc_pen = swap_rb(value);
+  return swap_rb(before);
+}
 EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   Image *im = image(d);
@@ -556,7 +635,7 @@ EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   if (!im || !r || !b || b->kind != BRUSH)
     return 0;
   if (b->style != 5)
-    fill(im, r->left, r->top, r->right, r->bottom, b->color);
+    fill(im, r->left, r->top, r->right, r->bottom, dc_color(d, b));
   changed(d);
   return 1;
 }
@@ -569,10 +648,10 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
     return 0;
   if (b->style == 5)
     return 1;
-  fill(im, r->left, r->top, r->right, r->top + 1, b->color);
-  fill(im, r->left, r->bottom - 1, r->right, r->bottom, b->color);
-  fill(im, r->left, r->top, r->left + 1, r->bottom, b->color);
-  fill(im, r->right - 1, r->top, r->right, r->bottom, b->color);
+  fill(im, r->left, r->top, r->right, r->top + 1, dc_color(d, b));
+  fill(im, r->left, r->bottom - 1, r->right, r->bottom, dc_color(d, b));
+  fill(im, r->left, r->top, r->left + 1, r->bottom, dc_color(d, b));
+  fill(im, r->right - 1, r->top, r->right, r->bottom, dc_color(d, b));
   changed(d);
   return 1;
 }
@@ -619,7 +698,7 @@ EXPORT int LineTo(Handle id, int x, int y) {
     return 0;
   Point end = {x, y};
   Object *pen = d->selected[PEN];
-  raster_stroke(im, d->pos, end, pen->style, pen->width, pen->color, d->rop);
+  raster_stroke(im, d->pos, end, pen->style, pen->width, dc_color(d, pen), d->rop);
   d->pos = end;
   changed(d);
   return 1;
@@ -632,8 +711,8 @@ EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
     return 0;
   Object *brush = d->selected[BRUSH];
   Object *pen = d->selected[PEN];
-  raster_rectangle(im, l, t, r, b, brush->style != 5, brush->color, pen->style,
-                   pen->width, pen->color, d->rop);
+  raster_rectangle(im, l, t, r, b, brush->style != 5, dc_color(d, brush), pen->style,
+                   pen->width, dc_color(d, pen), d->rop);
   changed(d);
   return 1;
 }

@@ -164,6 +164,7 @@ pub fn run(args: &str) {
         }
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {
+            controls.match_label_contrast(&pixels, dimensions.0);
             canvas.copy_pixels_from(&pixels);
         }
     });

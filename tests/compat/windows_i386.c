@@ -193,6 +193,15 @@ static int graphics_test(void) {
         GdipDeleteGraphics(context) || GdipDeleteBrush(brush) || GdipDisposeImage(copy) ||
         GdipDisposeImage(image))
         return 0;
+    u32 rgb = 0x000000ff;
+    if (GdipCreateBitmapFromScan0(1, 1, 4, 0x22009, &rgb, &image) ||
+        GdipCloneImage(image, &copy) || GdipBitmapGetPixel(copy, 0, 0, &argb) ||
+        argb != 0xff0000ff || rgb != 255 || GdipGetImageGraphicsContext(image, &context) ||
+        GdipCreateSolidFill(0x80ff0000, &brush) || GdipFillRectangleI(context, brush, 0, 0, 1, 1) ||
+        GdipBitmapGetPixel(image, 0, 0, &argb) || argb != 0xff80007f ||
+        GdipDeleteGraphics(context) || GdipDeleteBrush(brush) ||
+        GdipDisposeImage(copy) || GdipDisposeImage(image))
+        return 0;
     GdiplusShutdown(t);
     return GdipCreateSolidFill(0, &brush) == 18;
 }

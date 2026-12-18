@@ -32,6 +32,7 @@ struct Child {
     tab_stop: bool,
     read_only: bool,
     progress: (i32, i32, i32),
+    label_color: u32,
 }
 
 pub struct Controls {
@@ -58,6 +59,43 @@ impl Controls {
             buf: vec![0; TEXT_CAP],
             fonts_ready: false,
             icon: crate::artwork::fallback(),
+        }
+    }
+
+    /// Transparent STATIC labels sit directly over the PE's own canvas.
+    /// Keep the native text color unless it would blend into that surface.
+    pub fn match_label_contrast(&mut self, pixels: &[u32], width: u32) {
+        fn brightness(color: u32) -> i32 {
+            let rgb = color as i32;
+            (54 * ((rgb >> 16) & 255) + 183 * ((rgb >> 8) & 255) + 19 * (rgb & 255)) / 256
+        }
+        let native = brightness(ui::theme::colors().text);
+        for ch in &mut self.children {
+            if ch.kind != STATIC || ch.parent != self.parent || !ch.enabled {
+                continue;
+            }
+            let (x, y) = ch.ctrl.get_position();
+            let (w, h) = ch.ctrl.get_size();
+            let x = dpi::edge(x.saturating_add((w / 2) as i32), self.scale);
+            let y = dpi::edge(y.saturating_add((h / 2) as i32), self.scale);
+            if x < 0 || y < 0 || x as u32 >= width {
+                continue;
+            }
+            let Some(&pixel) = pixels.get(y as usize * width as usize + x as usize) else {
+                continue;
+            };
+            let bg = brightness(pixel);
+            let color = if (native - bg).abs() >= 115 {
+                0 // restore the theme default
+            } else if bg >= 128 {
+                0xff161616
+            } else {
+                0xfffafafa
+            };
+            if ch.label_color != color {
+                ch.ctrl.set_text_color(color);
+                ch.label_color = color;
+            }
         }
     }
 
@@ -317,6 +355,7 @@ impl Controls {
                 tab_stop: a & CHILD_TABSTOP != 0,
                 read_only,
                 progress: (0, 100, 0),
+                label_color: 0,
             });
             return Some(hwnd);
         }

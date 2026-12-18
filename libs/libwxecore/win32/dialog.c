@@ -143,6 +143,7 @@ static Session modeless;
 static u32 class_atom;
 static u32 class_icons[128];
 static u32 class_extra[128];
+static u32 class_background[128];
 static u32 class_lock;
 static void lock_classes(void) {
     while (__atomic_exchange_n(&class_lock, 1, __ATOMIC_ACQUIRE))
@@ -181,9 +182,19 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     if (atom - 0xc000 < 128) {
         class_icons[atom - 0xc000] = wc[5] ? wc[5] : (extended ? wc[10] : 0);
         class_extra[atom - 0xc000] = wc[3];
+        class_background[atom - 0xc000] = wc[7];
     }
     unlock_classes();
     return atom;
+}
+u32 wxe_class_background(u32 hwnd) {
+    u32 index = wxe_call(0x14f, hwnd, 1, 0, 0) - 0xc000;
+    if (index >= 128)
+        return 0;
+    lock_classes();
+    u32 background = class_background[index];
+    unlock_classes();
+    return background;
 }
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const u32 *wc) { return register_class(wc, 1, 1); }
 u16 WIN(RegisterClassExA, 4) RegisterClassExA(const u32 *wc) { return register_class(wc, 1, 0); }

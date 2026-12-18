@@ -408,6 +408,19 @@ void wxe_dc_resized(u32 window, u32 w, u32 h) {
     if (canvas.width != w || canvas.height != h)
         discard_canvas(window);
 }
+u32 wxe_class_background(u32 window);
+static u32 canvas_background(Context *d) {
+    u32 h = wxe_class_background(d->surface);
+    u32 color = d->background;
+    if (h && h <= 31)
+        color = GetSysColor(h - 1);
+    else if (stock_brush(h) || brush(h)) {
+        u32 value[3];
+        if (get_brush(h, sizeof value, (u8 *)value) && !value[0])
+            color = h == STOCK + 18 ? d->dc_brush : value[1];
+    }
+    return 0xff000000u | swap_rb(color);
+}
 u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
     Context *d = context(handle);
     if (!d || d->surface == UINT32_MAX)
@@ -425,8 +438,9 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
             return NULL;
         }
         // Never publish uninitialized PE heap memory to the window host.
+        u32 background = canvas_background(d);
         for (u32 i = 0; i < w * h; i++)
-            pixels[i] = 0xff202020;
+            pixels[i] = background;
         canvas.pixels = pixels;
         canvas.width = w;
         canvas.height = h;

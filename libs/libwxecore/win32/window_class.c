@@ -19,7 +19,7 @@ extern Handle wxe_class_proc(Handle, u32, Handle, Handle);
 
 enum { FIRST_ATOM = 0xc000, COUNT = 128 };
 typedef struct {
-    Handle proc, icon;
+    Handle proc, icon, background;
     u32 extra;
 } Class;
 static Class classes[COUNT];
@@ -51,7 +51,7 @@ static u16 register_class(const void *p, int wide, int extended) {
         SetLastError(87);
         return 0;
     }
-    Class item = {wc.proc, wc.icon ? wc.icon : wc.small_icon, (u32)wc.window_extra};
+    Class item = {wc.proc, wc.icon ? wc.icon : wc.small_icon, wc.background, (u32)wc.window_extra};
     wc.proc = (Handle)wxe_class_proc;
     // A window can be created by name on a second thread immediately
     // after registration. Publish its metadata before that thread reads it.
@@ -69,6 +69,16 @@ u16 WIN(RegisterClassA, 4) RegisterClassA(const void *p) { return register_class
 u16 WIN(RegisterClassW, 4) RegisterClassW(const void *p) { return register_class(p, 1, 0); }
 u16 WIN(RegisterClassExA, 4) RegisterClassExA(const void *p) { return register_class(p, 0, 1); }
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const void *p) { return register_class(p, 1, 1); }
+
+Handle wxe_class_background(Handle h) {
+    u32 index = WxeWindowClassAtom(h, 1) - FIRST_ATOM;
+    if (index >= COUNT)
+        return 0;
+    lock();
+    Handle background = classes[index].background;
+    unlock();
+    return background;
+}
 
 Handle wxe_class_info(Handle h, u32 *extra, Handle *icon) {
     // The kernel checks ownership and pins the atom while any window

@@ -25,7 +25,12 @@ int HeapFree(Handle heap, unsigned flags, void *p) {
   free(p);
   return 1;
 }
-Handle GetDC(Handle id) { return (!id || id == 42) ? 42 : 0; }
+static Handle visible = 42;
+Handle wxe_class_background(Handle id) {
+  return id == 43 ? 6 : GetStockObject(4);
+}
+Color GetSysColor(int i) { assert(i == 5); return 0x112233; }
+Handle GetDC(Handle id) { return (!id || id == visible) ? visible : 0; }
 int WxeGetDisplayCaps(int index) {
   return index == 88 ? 144 : index == 8 ? 1024 : index == 10 ? 768 : 0;
 }
@@ -38,7 +43,7 @@ static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param)
   return 1;
 }
 int GetClientRect(Handle id, Rect *out) {
-  assert(id == 42);
+  assert(id == visible);
   *out = (Rect){0, 0, 6, 4};
   return 1;
 }
@@ -140,6 +145,16 @@ int main(void) {
   assert(DeleteObject(small) && DeleteObject(red));
   assert(DeleteDC(a) && DeleteDC(b) && !DeleteDC(a));
   assert(pixels == 24);
-  release(&backing.image);
+  visible = 43;
+  assert(BeginPaint(43, &ps) == 43 && GetPixel(43, 3, 2) == 0x112233);
+  assert(pixels == 48 && !context(42));
+  assert(SetDCBrushColor(43, 0x123456) == 0xffffff);
+  assert(SetDCPenColor(43, 0x334455) == 0);
+  assert(FillRect(43, &(Rect){0, 0, 2, 2}, GetStockObject(18)));
+  assert(GetPixel(43, 0, 0) == 0x123456);
+  wxe_gdi_destroy(43);
+  visible = 42;
+  assert(pixels == 24 && GetPixel(42, 3, 2) == 0xff0000);
+  wxe_gdi_destroy(42);
   assert(!pixels);
 }

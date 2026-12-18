@@ -82,13 +82,13 @@ int WIN(GdipDeleteBrush, 4) GdipDeleteBrush(Brush *brush) {
 typedef struct {
     int width, height, pitch;
     u32 *pixels;
-    int owns, busy;
+    int owns, busy, rgb;
 } Bitmap;
 typedef struct {
     Bitmap *target;
     uintptr_t dc;
 } Graphics;
-enum { ARGB32 = 0x26200a, MAX_SIDE = 8192 };
+enum { RGB32 = 0x22009, ARGB32 = 0x26200a, MAX_SIDE = 8192 };
 
 int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap **out) {
     if (!out)
@@ -110,7 +110,7 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
         free(pixels);
         return NO_MEMORY;
     }
-    *b = (Bitmap){width, height, width, pixels, 1, 0};
+    *b = (Bitmap){width, height, width, pixels, 1, 0, 0};
     *out = b;
     return OK;
 }
@@ -125,7 +125,7 @@ int WIN(GdipCreateBitmapFromScan0, 24)
     if (!out || w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE || w * h > 16777216)
         return INVALID;
     *out = NULL;
-    if (format != ARGB32)
+    if (format != ARGB32 && format != RGB32)
         return UNSUPPORTED;
     if (bits && ((stride & 3) || (stride > -4 * w && stride < 4 * w) || stride > INT32_MAX / h ||
                  stride < -(INT32_MAX / h)))
@@ -133,11 +133,13 @@ int WIN(GdipCreateBitmapFromScan0, 24)
     Bitmap *b = malloc(sizeof *b);
     if (!b)
         return NO_MEMORY;
-    *b = (Bitmap){w, h, bits ? stride / 4 : w, bits ? bits : malloc(4 * w * h), !bits, 0};
+    *b = (Bitmap){w, h, bits ? stride / 4 : w, bits ? bits : malloc(4 * w * h), !bits, 0, format == RGB32};
     if (!b->pixels) {
         free(b);
         return NO_MEMORY;
     }
+    if (!bits)
+        __builtin_memset(b->pixels, 0, 4 * w * h);
     *out = b;
     return OK;
 }
@@ -145,7 +147,7 @@ static u32 *pixel(const Bitmap *b, int x, int y) { return b->pixels + y * b->pit
 int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
     if (!b)
         return INVALID;
-    int status = GdipCreateBitmapFromScan0(b->width, b->height, 0, ARGB32, NULL, out);
+    int status = GdipCreateBitmapFromScan0(b->width, b->height, 0, b->rgb ? RGB32 : ARGB32, NULL, out);
     if (!status)
         for (int y = 0; y < b->height; y++)
             __builtin_memcpy(pixel(*out, 0, y), pixel(b, 0, y), b->width * 4);
@@ -153,7 +155,7 @@ int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
 }
 // A converted HICON owns its pixels independently of the source handle.
 int gdip_copy_argb(u32 *pixels, int width, int height, void **out) {
-    Bitmap view = {width, height, width, pixels, 0, 0};
+    Bitmap view = {width, height, width, pixels, 0, 0, 0};
     Bitmap *copy = NULL;
     int status = GdipCloneImage(&view, &copy);
     *out = copy;
@@ -174,7 +176,7 @@ int WIN(GdipGetImageHeight, 8) GdipGetImageHeight(const Bitmap *b, u32 *out) {
 int WIN(GdipBitmapGetPixel, 16) GdipBitmapGetPixel(const Bitmap *b, int x, int y, u32 *out) {
     if (!b || !out || x < 0 || y < 0 || x >= b->width || y >= b->height)
         return INVALID;
-    *out = *pixel(b, x, y);
+    *out = *pixel(b, x, y) | (b->rgb ? 0xff000000u : 0);
     return OK;
 }
 int WIN(GdipDisposeImage, 4) GdipDisposeImage(Bitmap *b) {
@@ -275,7 +277,11 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
         for (int i = x < 0 ? -x : 0; i < w && x + i < dst->width; i++) {
             u32 *out = pixel(dst, x + i, y + j);
             u32 fg = src ? *pixel(src, i * src->width / w, sy) : color;
-            *out = over(fg, *out);
+            // The high byte of PixelFormat32bppRGB is reserved. Treat
+            // both source and destination as opaque without modifying input.
+            if (src && src->rgb)
+                fg |= 0xff000000u;
+            *out = over(fg, *out | (dst->rgb ? 0xff000000u : 0));
         }
     }
     return OK;
