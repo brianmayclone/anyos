@@ -531,9 +531,8 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                 write_linux_stat(stat_ptr, 0, id as u64, 0, 0, 0, 0, 0o600, 0);
                 0
             }
-            FdKind::LinuxSocket { .. } => {
-                write_linux_stat(stat_ptr, 0, 2, 5, 0, 0, 0, 0o666, 0);
-                0
+            FdKind::LinuxSocket { socket_id } => {
+                socket::inode(socket_id).map_or_else(|| linux_err(EBADF), |ino| socket_stat(stat_ptr, ino, false))
             }
             FdKind::LinuxPath { id } => opath::stat(id, stat_ptr, false),
             FdKind::LinuxProc { file, pid, .. } => linux_write_proc_stat(stat_ptr, file, pid),
@@ -653,9 +652,8 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                 write_linux_statx(statx_ptr, 0, id as u64, 0, 0, 0, 0, 0o600, 0);
                 0
             }
-            FdKind::LinuxSocket { .. } => {
-                write_linux_statx(statx_ptr, 0, 2, 5, 0, 0, 0, 0o666, 0);
-                0
+            FdKind::LinuxSocket { socket_id } => {
+                socket::inode(socket_id).map_or_else(|| linux_err(EBADF), |ino| socket_stat(statx_ptr, ino, true))
             }
             FdKind::LinuxPath { id } => opath::stat(id, statx_ptr, true),
             FdKind::LinuxProc { file, pid, .. } => linux_write_proc_statx(statx_ptr, file, pid),
@@ -780,6 +778,17 @@ pub(super) fn linux_fchdir(fd: u32) -> u64 {
         Ok(_) => mounts::set_cwd(&linux_strip_rootfs(&resolved)),
         Err(e) => linux_fs_err(e),
     }
+}
+
+pub(super) fn socket_stat(ptr: u64, ino: u64, statx: bool) -> u64 {
+    let uid = crate::task::scheduler::current_thread_linux_ids(true).3 as u32;
+    let gid = crate::task::scheduler::current_thread_linux_ids(false).3 as u32;
+    if statx {
+        write_linux_statx(ptr, 0, ino, 5, 0, uid, gid, 0o777, 0);
+    } else {
+        write_linux_stat(ptr, 0, ino, 5, 0, uid, gid, 0o777, 0);
+    }
+    0
 }
 
 pub(super) fn linux_readlink(path_ptr: u64, buf_ptr: u64, buf_size: u64) -> u64 {

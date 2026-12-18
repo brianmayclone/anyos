@@ -1,6 +1,7 @@
 // Isolated Linux credential + /proc smoke test. Never needs a setuid helper.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <linux/capability.h>
@@ -1468,10 +1469,107 @@ static int udp_route(void) {
     return 0;
 }
 
+enum socket_scope { VISIBLE, DROP_UID, NON_DUMPABLE, NEW_USER, NEW_MOUNT };
+
+// Inspect the parent's socket as lsof does. No regular file name, pipe
+// number or open file description may cross the address-space boundary.
+static int inspect_sockets(int mode, int sock, int file, int held, ino_t ino) {
+    char path[80], number[16], target[80], expected[80];
+    snprintf(path, sizeof(path), "/proc/%d/fd", getppid());
+    snprintf(number, sizeof(number), "%d", sock);
+    CHECK(!close(sock));
+    if (mode == DROP_UID) CHECK(!setuid(1000));
+    if (mode == NEW_USER) CHECK(!unshare(CLONE_NEWUSER));
+    if (mode == NEW_MOUNT) CHECK(!unshare(CLONE_NEWNS));
+    int directory = open(path, O_RDONLY | O_DIRECTORY);
+    if (mode != VISIBLE) {
+        CHECK(directory < 0 && (errno == ENOENT || errno == EACCES));
+        CHECK(readlinkat(held, number, target, sizeof(target)) < 0);
+        char data[4096];
+        long n = syscall(SYS_getdents64, held, data, sizeof(data));
+        CHECK(n < 0 && errno == EACCES);
+        return 0;
+    }
+    CHECK(directory >= 0);
+    snprintf(expected, sizeof(expected), "socket:[%llu]", (unsigned long long)ino);
+    long length = readlinkat(directory, number, target, sizeof(target));
+    CHECK(length == (long)strlen(expected) && !memcmp(target, expected, length));
+    struct stat s;
+    CHECK(!fstatat(directory, number, &s, AT_SYMLINK_NOFOLLOW) && S_ISLNK(s.st_mode));
+    CHECK(!fstatat(directory, number, &s, 0) && S_ISSOCK(s.st_mode) && s.st_ino == ino);
+    struct statx sx;
+    CHECK(!statx(directory, number, 0, STATX_BASIC_STATS, &sx));
+    CHECK(S_ISSOCK(sx.stx_mode) && sx.stx_ino == ino);
+    CHECK(openat(directory, number, O_RDONLY) < 0 && errno == EACCES);
+    CHECK(openat(directory, number, O_PATH) < 0 && errno == EACCES);
+    char blocked[16];
+    snprintf(blocked, sizeof(blocked), "%d", file);
+    CHECK(readlinkat(directory, blocked, target, sizeof(target)) < 0);
+    CHECK(fstatat(directory, blocked, &s, 0) < 0 && openat(directory, blocked, O_RDONLY) < 0);
+    DIR *dir = fdopendir(directory);
+    CHECK(dir);
+    int found = 0;
+    for (struct dirent *entry; (entry = readdir(dir)); ) {
+        if (entry->d_name[0] == '.') continue;
+        CHECK(entry->d_type == DT_LNK && strcmp(entry->d_name, blocked));
+        if (!strcmp(entry->d_name, number)) ++found;
+    }
+    CHECK(found == 1 && !closedir(dir));
+    return 0;
+}
+
+static int proc_sockets(int mode) {
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    int file = open("/proc/self/stat", O_RDONLY);
+    int held = open("/proc/self/fd", O_DIRECTORY | O_RDONLY);
+    struct stat s;
+    CHECK(sock >= 0 && file >= 0 && held >= 0 && !fstat(sock, &s) && S_ISSOCK(s.st_mode));
+    if (mode == NON_DUMPABLE) CHECK(!prctl(PR_SET_DUMPABLE, 0, 0, 0, 0));
+    int pid = fork(), status;
+    CHECK(pid >= 0);
+    if (!pid) _exit(inspect_sockets(mode, sock, file, held, s.st_ino));
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    if (mode == NON_DUMPABLE) CHECK(!prctl(PR_SET_DUMPABLE, 1, 0, 0, 0));
+    CHECK(!close(sock) && !close(file) && !close(held));
+    return 0;
+}
+
+static int proc_socket_init(void *arg) {
+    int *fds = arg;
+    char name[16], data[256];
+    snprintf(name, sizeof(name), "%d", fds[1]);
+    CHECK(getpid() == 1 && getppid() == 0);
+    CHECK(readlinkat(fds[0], name, data, sizeof(data)) < 0 && errno == EACCES);
+    CHECK(syscall(SYS_getdents64, fds[0], data, sizeof(data)) < 0 && errno == EACCES);
+    CHECK(!close(fds[0]) && !close(fds[1]));
+    // Its own child can still use /proc/1/fd with *at calls.
+    return proc_sockets(VISIBLE);
+}
+
+static int proc_socket_scopes(void) {
+    CHECK(!proc_sockets(VISIBLE) && !proc_sockets(NON_DUMPABLE) && !proc_sockets(NEW_USER));
+    int pid = fork(), status;
+    CHECK(pid >= 0);
+    if (!pid) {
+        CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWNS));
+        CHECK(!proc_sockets(VISIBLE) && !proc_sockets(NEW_MOUNT));
+        int fds[] = {open("/proc/self/fd", O_DIRECTORY | O_RDONLY), socket(AF_INET, SOCK_STREAM, 0)};
+        CHECK(fds[0] >= 0 && fds[1] >= 0);
+        int init = clone(proc_socket_init, stack + sizeof(stack), CLONE_NEWPID | SIGCHLD, fds);
+        CHECK(init > 1 && waitpid(init, &status, 0) == init && !status);
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid && !status);
+    puts("PROC SOCKET VISIBILITY PASS");
+    return 0;
+}
+
 int main(void) {
     struct stat before, after;
     CHECK(socket_owner() == 0);
+    CHECK(!proc_sockets(DROP_UID));
     CHECK(setgroups(0, NULL) == 0 && setgid(1000) == 0 && setuid(1000) == 0);
+    CHECK(!proc_socket_scopes());
     CHECK(getgroups(0, NULL) == 0 && setgroups(0, NULL) == -1 && errno == EPERM);
     CHECK(stat("/proc/self/ns/user", &before) == 0);
     CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0) == 0);

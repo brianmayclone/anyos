@@ -10,6 +10,7 @@
 
 use super::{get_cpu_id, with_current_fd_table, SCHEDULER};
 use crate::fs::fd_table::{FdEntry, FdKind, FdTable, MAX_FDS};
+use crate::task::thread::{Thread, ThreadState};
 use alloc::vec::Vec;
 
 /// Allocate an FD in the current thread's FD table.
@@ -70,28 +71,89 @@ pub fn current_fd_get(fd: u32) -> Option<FdEntry> {
     with_current_fd_table(|t| t.get(fd).copied()).flatten()
 }
 
-/// Return the open file descriptor numbers for a thread.
-pub fn thread_fd_numbers(tid: u32) -> Vec<u32> {
+/// Read-only socket metadata has a narrower scope than the PID list.
+/// Compare native IDs and namespace objects, never values rendered as the
+/// overflow UID. A fork copies its root seal but keeps the mount namespace.
+fn linux_socket_view(caller: &Thread, target: &Thread) -> bool {
+    if !caller.abi.is_linux() || !target.abi.is_linux()
+        || target.state == ThreadState::Terminated || target.page_directory.is_none()
+    {
+        return false;
+    }
+    if caller.page_directory == target.page_directory {
+        return true;
+    }
+    let (a, b) = (&caller.linux_identity, &target.linux_identity);
+    b.dumpable && b.permitted & !a.effective == 0
+        && [target.uid, target.linux_real_uid, target.linux_saved_uid, target.linux_fs_uid]
+            == [caller.linux_fs_uid; 4]
+        && [target.gid, target.linux_real_gid, target.linux_saved_gid, target.linux_fs_gid]
+            == [caller.linux_fs_gid; 4]
+        && a.scope.as_deref().map(core::ptr::from_ref) == b.scope.as_deref().map(core::ptr::from_ref)
+        && a.pids.as_deref().map(core::ptr::from_ref) == b.pids.as_deref().map(core::ptr::from_ref)
+        && a.mounts.as_deref().map(core::ptr::from_ref) == b.mounts.as_deref().map(core::ptr::from_ref)
+        && a.sealed() == b.sealed() && caller.linux_rootfs == target.linux_rootfs
+}
+
+/// One pass for /proc/net/tcp{,6}. Threads usually share the same table.
+/// No socket lock may be held across this scheduler snapshot.
+pub(crate) fn linux_visible_socket_ids() -> [bool; 256] {
+    let mut ids = [false; 256];
     let guard = SCHEDULER.lock();
-    let Some(sched) = guard.as_ref() else {
-        return Vec::new();
-    };
-    let Some(thread) = sched.threads.iter().find(|thread| thread.tid == tid) else {
-        return Vec::new();
-    };
-    let table = thread.fd_table.lock();
-    table
-        .entries
-        .iter()
-        .enumerate()
-        .filter_map(|(fd, entry)| {
-            if matches!(entry.kind, FdKind::None) {
-                None
-            } else {
-                Some(fd as u32)
+    let Some(sched) = guard.as_ref() else { return ids };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return ids };
+    let mut previous = None;
+    for thread in &sched.threads {
+        let ptr = alloc::sync::Arc::as_ptr(&thread.fd_table);
+        if previous == Some(ptr) || !linux_socket_view(&sched.threads[me], thread) {
+            continue;
+        }
+        previous = Some(ptr);
+        for entry in &thread.fd_table.lock().entries {
+            if let FdKind::LinuxSocket { socket_id } = entry.kind {
+                if let Some(slot) = ids.get_mut(socket_id.wrapping_sub(1) as usize) {
+                    *slot = true;
+                }
             }
-        })
-        .collect()
+        }
+    }
+    ids
+}
+
+/// Keep credential checks and FD selection in the same scheduler snapshot.
+/// This view never gives another address space an open file description.
+fn proc_fds<T>(tid: u32, inspect: impl FnOnce(&FdTable, bool) -> T) -> Option<T> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let caller = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let target = &sched.threads[sched.find_idx(tid)?];
+    if !linux_socket_view(caller, target) { return None; }
+    let table = target.fd_table.lock();
+    Some(inspect(&table, caller.page_directory == target.page_directory))
+}
+
+pub(crate) fn linux_proc_fd_visible(tid: u32, fd: Option<u32>) -> bool {
+    proc_fds(tid, |table, own| fd.is_none_or(|fd| {
+        table.get(fd).is_some_and(|e| own || matches!(e.kind, FdKind::LinuxSocket { .. }))
+    })).unwrap_or(false)
+}
+
+pub(crate) fn linux_proc_socket_id(tid: u32, fd: u32) -> Option<u32> {
+    proc_fds(tid, |table, _| match table.get(fd)?.kind {
+        FdKind::LinuxSocket { socket_id } => Some(socket_id),
+        _ => None,
+    })?
+}
+
+pub(crate) fn linux_proc_fd_numbers(tid: u32) -> Vec<u32> {
+    proc_fds(tid, |table, own| table.entries.iter().enumerate().filter_map(|(fd, entry)| {
+        match entry.kind {
+            FdKind::None => None,
+            FdKind::LinuxSocket { .. } => Some(fd as u32),
+            _ if own => Some(fd as u32),
+            _ => None,
+        }
+    }).collect()).unwrap_or_default()
 }
 
 /// Look up an FD in another thread's FD table.

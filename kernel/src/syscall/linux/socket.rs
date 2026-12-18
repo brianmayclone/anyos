@@ -2,6 +2,7 @@ use super::*;
 pub(super) mod unix;
 mod message;
 mod ipv4_errors;
+pub(super) mod proc_net;
 mod rights;
 use message::Message;
 mod route;
@@ -138,6 +139,7 @@ enum LinuxSocketState {
 struct LinuxSocketEntry {
     in_use: bool,
     refs: u16,
+    owner_uid: u16,
     passcred: bool,
     stream_key: u64,
     tcp_options: stream::Options,
@@ -151,6 +153,7 @@ impl LinuxSocketEntry {
     const EMPTY: Self = Self {
         in_use: false,
         refs: 0,
+        owner_uid: 0,
         passcred: false,
         stream_key: 0,
         tcp_options: stream::Options::DEFAULT,
@@ -1635,12 +1638,14 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
 }
 
 fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: stream::Options) -> Option<u32> {
+    let owner_uid = crate::task::scheduler::current_thread_linux_ids(true).3;
     let mut table = LINUX_SOCKETS.lock();
     for (idx, entry) in table.iter_mut().enumerate() {
         if !entry.in_use {
             *entry = LinuxSocketEntry {
                 in_use: true,
                 refs: 1,
+                owner_uid,
                 passcred: false,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
@@ -1735,6 +1740,12 @@ fn socket_entry(socket_id: u32) -> Option<LinuxSocketEntry> {
     } else {
         None
     }
+}
+
+/// Generation shared by all descriptors of a socket. Unlike a table slot it
+/// cannot accidentally identify a later connection after the last close.
+pub(super) fn inode(socket_id: u32) -> Option<u64> {
+    socket_entry(socket_id).map(|entry| entry.stream_key)
 }
 
 fn socket_set_state(socket_id: u32, state: LinuxSocketState) -> bool {
