@@ -537,6 +537,20 @@ static int equals(const char *a, const char *b) {
     }
     return *a == *b;
 }
+// Fold only the two system directories used by 32-bit Windows callers.
+// An arbitrary absolute path must never resolve by basename alone.
+static unsigned system_prefix(const char *name) {
+    static const char *const prefixes[] = {"c:\\windows\\syswow64\\", "c:\\windows\\system32\\"};
+    for (unsigned j = 0; j < 2; ++j) {
+        const char *prefix = prefixes[j];
+        unsigned i = 0;
+        while (prefix[i] && (name[i] == prefix[i] || (name[i] == '/' && prefix[i] == '\\')))
+            ++i;
+        if (!prefix[i])
+            return i;
+    }
+    return 0;
+}
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
         return image();
@@ -553,6 +567,14 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         name[i] = (char)(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
     }
     name[i] = 0;
+    unsigned prefix = system_prefix(name);
+    if (prefix) {
+        // Keep the system search flag, but never fall back to the main image.
+        search &= 0x800;
+        i -= prefix;
+        for (unsigned j = 0; j <= i; ++j)
+            name[j] = name[j + prefix];
+    }
     u32 app = 0;
     if ((search & 0x200) && !prefer_system) {
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
