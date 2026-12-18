@@ -43,6 +43,12 @@ def main():
         check(b"lxe: desktop package " + args.package.encode() in result,
               "Vendor package installation failed")
         guest.command("lxe apps")
+        if args.package == "code":
+            version = guest.command("lxe run /usr/local/bin/lxe-user /bin/sh /usr/bin/code --version")
+            check(re.search(rb"(?m)^\d+\.\d+\.\d+\r?$", version)
+                  and b"x64" in version and b"not found" not in version,
+                  "Visual Studio Code CLI did not report its x64 version")
+            print("Visual Studio Code CLI PASS", flush=True)
         guest.enter("sync")
         time.sleep(3)
     bundle = "/Applications/" + name + ".app/"
