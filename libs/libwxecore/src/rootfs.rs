@@ -18,6 +18,8 @@ ole32.dll
 oleaut32.dll
 oleacc.dll
 netapi32.dll
+crypt32.dll
+wintrust.dll
 combase.dll
 api-ms-win-core-winrt-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
@@ -1111,6 +1113,18 @@ advapi32.dll!SystemFunction036=forward:wxegdi.dll!SystemFunction036
 kernel32.dll!WxeLocalUserName=win32:security:local-user
 kernel32.dll!WxeLocalHostName=win32:security:local-host
 kernel32.dll!GetComputerNameW=forward:secur32.dll!GetComputerNameW
+crypt32.dll!CryptQueryObject=forward:wxegdi.dll!CryptQueryObject
+crypt32.dll!CertCloseStore=forward:wxegdi.dll!CertCloseStore
+crypt32.dll!CryptMsgClose=forward:wxegdi.dll!CryptMsgClose
+crypt32.dll!CryptMsgGetParam=forward:wxegdi.dll!CryptMsgGetParam
+crypt32.dll!CryptMsgOpenToDecode=forward:wxegdi.dll!CryptMsgOpenToDecode
+crypt32.dll!CryptMsgUpdate=forward:wxegdi.dll!CryptMsgUpdate
+crypt32.dll!CryptDecodeObject=forward:wxegdi.dll!CryptDecodeObject
+crypt32.dll!CertNameToStrW=forward:wxegdi.dll!CertNameToStrW
+crypt32.dll!CertVerifyCertificateChainPolicy=forward:wxegdi.dll!CertVerifyCertificateChainPolicy
+wintrust.dll!WinVerifyTrust=forward:wxegdi.dll!WinVerifyTrust
+wintrust.dll!WTHelperProvDataFromStateData=forward:wxegdi.dll!WTHelperProvDataFromStateData
+wintrust.dll!WTHelperGetProvSignerFromChain=forward:wxegdi.dll!WTHelperGetProvSignerFromChain
 netapi32.dll!NetGetJoinInformation=forward:wxegdi.dll!NetGetJoinInformation
 netapi32.dll!NetApiBufferFree=forward:wxegdi.dll!NetApiBufferFree
 advapi32.dll!GetUserNameW=forward:secur32.dll!GetUserNameW
@@ -1575,6 +1589,8 @@ const BASE_DLLS: &[&str] = &[
     "wininet.dll",
     "oleacc.dll",
     "netapi32.dll",
+    "crypt32.dll",
+    "wintrust.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

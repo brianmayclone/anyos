@@ -7,9 +7,11 @@
 extern void *malloc(size_t);
 extern void free(void *);
 extern void *memcpy(void *, const void *, size_t);
-extern int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
-extern int __stdcall CloseHandle(u32);
-extern u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
+DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 
 enum {
     FILE_OBJECT = 1,
@@ -55,7 +57,7 @@ typedef struct {
     Attributes authenticated, unauthenticated;
 } SignerInfo;
 
-_Static_assert(sizeof(SignerInfo) == 68, "CMSG_SIGNER_INFO32");
+_Static_assert(sizeof(SignerInfo) == 17 * sizeof(void *), "CMSG_SIGNER_INFO");
 
 static int error(u32 code) {
     SetLastError(code);
@@ -85,7 +87,7 @@ static void drop(Object *obj) {
     }
 }
 
-static int publish(Object *obj, u32 *store, u32 *message) {
+static int publish(Object *obj, uintptr_t *store, uintptr_t *message) {
     lock();
     for (u32 i = 0; i < 64; i++) {
         if (objects[i])
@@ -109,7 +111,7 @@ static int publish(Object *obj, u32 *store, u32 *message) {
     return error(NO_MEMORY);
 }
 
-static Object *acquire(u32 handle, int store, int close) {
+static Object *acquire(uintptr_t handle, int store, int close) {
     if (!handle)
         return NULL;
     lock();
@@ -131,7 +133,7 @@ static Object *acquire(u32 handle, int store, int close) {
     return obj;
 }
 
-int WIN(CryptMsgClose, 4) CryptMsgClose(u32 handle) {
+int WIN(CryptMsgClose, 4) CryptMsgClose(uintptr_t handle) {
     Object *obj = acquire(handle, 0, 1);
     if (!obj)
         return error(INVALID_HANDLE);
@@ -139,7 +141,7 @@ int WIN(CryptMsgClose, 4) CryptMsgClose(u32 handle) {
     return 1;
 }
 
-int WIN(CertCloseStore, 8) CertCloseStore(u32 handle, u32 flags) {
+int WIN(CertCloseStore, 8) CertCloseStore(uintptr_t handle, u32 flags) {
     if (flags & ~3u)
         return error(BAD_ARGUMENT);
     Object *obj = acquire(handle, 1, 1);
@@ -152,14 +154,14 @@ int WIN(CertCloseStore, 8) CertCloseStore(u32 handle, u32 flags) {
 // Use WXE's existing Win32 OPEN_EXISTING and synchronous file calls.
 // Parse the file image on disk, never the executable mapped in memory.
 static u32 load_file(const u16 *path, Blob *blob) {
-    u32 fd = wxe_call8(0x106, U(path), 0x80000000u, 1, 0, 3, 0, 0, 0);
-    if (fd == UINT32_MAX) {
+    uintptr_t fd = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (fd == UINTPTR_MAX) {
         u32 code = GetLastError();
         return code ? code : 2;
     }
-    uint64_t size = 0;
+    int64_t size = 0;
     u32 code = 0;
-    if (!wxe_call(0x109, fd, U(&size), 0, 0))
+    if (!GetFileSizeEx(fd, &size) || size < 0)
         code = 30;
     else if (!size)
         code = NO_MATCH;
@@ -203,7 +205,7 @@ static int save(Object *obj, const SignedData *info, int embedded) {
 
 int WIN(CryptQueryObject, 44) CryptQueryObject(u32 object_type, const void *input, u32 requested_content,
                                                u32 requested_format, u32 flags, u32 *encoding, u32 *content,
-                                               u32 *format, u32 *store, u32 *message, const void **context) {
+                                               u32 *format, uintptr_t *store, uintptr_t *message, const void **context) {
     if (store)
         *store = 0;
     if (message)
@@ -267,7 +269,8 @@ typedef struct {
     u32 used;
 } Buffer;
 static void *reserve(Buffer *b, u32 size) {
-    u32 pos = (b->used + 3u) & ~3u;
+    const u32 mask = sizeof(void *) - 1;
+    u32 pos = (b->used + mask) & ~mask;
     b->used = pos + size;
     return b->base ? b->base + pos : NULL;
 }
@@ -371,6 +374,10 @@ typedef struct {
     Blob value;
 } Extension;
 typedef struct {
+    Blob bytes;
+    u32 unused;
+} BitBlob;
+typedef struct {
     u32 version;
     Blob serial;
     Algorithm signature;
@@ -378,12 +385,11 @@ typedef struct {
     WxeFileTime start, end;
     Blob subject;
     Algorithm key;
-    Blob bits;
-    u32 unused, issuer_id[3], subject_id[3];
+    BitBlob bits, issuer_id, subject_id;
     u32 count;
     Extension *extensions;
 } CertInfo;
-_Static_assert(sizeof(CertInfo) == 112, "CERT_INFO32");
+_Static_assert(sizeof(CertInfo) == (sizeof(void *) == 4 ? 112 : 208), "CERT_INFO");
 
 // Marshal only the v3 certificates already checked by the signature
 // verifier. Put every referenced buffer inside the provider allocation.
@@ -405,7 +411,7 @@ static int put_certificate(Buffer *b, WxeCertContext *context, const AuthCertifi
     put_blob(b, info ? &info->issuer : NULL, cert->issuer, 0);
     put_blob(b, info ? &info->subject : NULL, cert->subject, 0);
     put_algorithm(b, info ? &info->key : NULL, alg);
-    put_blob(b, info ? &info->bits : NULL, (Bytes){bits.p + 1, bits.n - 1}, 0);
+    put_blob(b, info ? &info->bits.bytes : NULL, (Bytes){bits.p + 1, bits.n - 1}, 0);
     Bytes extensions = cert->extensions;
     u32 count = count_fields(extensions);
     Extension *list = reserve(b, count * sizeof *list);
@@ -502,7 +508,7 @@ static u32 parameter(const SignedData *info, u32 param, u32 index, Buffer *out) 
     return 0;
 }
 
-int WIN(CryptMsgGetParam, 20) CryptMsgGetParam(u32 handle, u32 param, u32 index, void *buffer, u32 *size) {
+int WIN(CryptMsgGetParam, 20) CryptMsgGetParam(uintptr_t handle, u32 param, u32 index, void *buffer, u32 *size) {
     if (!size)
         return error(BAD_ARGUMENT);
     Object *obj = acquire(handle, 0, 0);
@@ -530,8 +536,8 @@ int WIN(CryptMsgGetParam, 20) CryptMsgGetParam(u32 handle, u32 param, u32 index,
 // Both attached and detached messages carry signer metadata in the first
 // finalized PKCS#7 block. This reader exposes that block only. It does not
 // consume detached content or compute/verify a digest.
-u32 WIN(CryptMsgOpenToDecode, 24)
-    CryptMsgOpenToDecode(u32 encoding, u32 flags, u32 type, u32 provider, void *recipient, void *stream) {
+uintptr_t WIN(CryptMsgOpenToDecode, 24)
+    CryptMsgOpenToDecode(u32 encoding, u32 flags, u32 type, uintptr_t provider, void *recipient, void *stream) {
     if (!(encoding & 0x10000) || (type && type != 2))
         return error(BAD_ARGUMENT);
     if ((flags & ~4u) || provider || recipient || stream) // CMSG_DETACHED_FLAG
@@ -540,11 +546,11 @@ u32 WIN(CryptMsgOpenToDecode, 24)
     if (!obj)
         return error(NO_MEMORY);
     obj->bytes = NULL;
-    u32 handle;
+    uintptr_t handle;
     return publish(obj, NULL, &handle) ? handle : 0;
 }
 
-int WIN(CryptMsgUpdate, 16) CryptMsgUpdate(u32 handle, const u8 *data, u32 length, int final) {
+int WIN(CryptMsgUpdate, 16) CryptMsgUpdate(uintptr_t handle, const u8 *data, u32 length, int final) {
     if (!final)
         return error(50);
     if (!data || !length || length > ENCODED_LIMIT)
@@ -585,7 +591,8 @@ typedef struct {
     u16 *program;
     SpcLink *links[2];
 } SpcOpus;
-_Static_assert(sizeof(SpcOpus) == 12 && sizeof(SpcLink) == 28, "SPC_SP_OPUS_INFO32");
+_Static_assert(sizeof(SpcOpus) == 3 * sizeof(void *) &&
+               sizeof(SpcLink) == (sizeof(void *) == 4 ? 28 : 40), "SPC_SP_OPUS_INFO");
 
 typedef struct {
     Bytes data, class_id;
@@ -672,8 +679,8 @@ static void put_opus(Buffer *b, const SpcValue fields[3]) {
 
 static int opus_type(const char *type) {
     static const char id[] = "1.3.6.1.4.1.311.2.1.12";
-    if (U(type) <= 0xffff)
-        return U(type) == 2007; // SPC_SP_OPUS_INFO_STRUCT
+    if ((uintptr_t)type <= 0xffff)
+        return (uintptr_t)type == 2007; // SPC_SP_OPUS_INFO_STRUCT
     for (u32 i = 0; i < sizeof id; i++)
         if (type[i] != id[i])
             return 0;
@@ -718,7 +725,7 @@ int WIN(CryptDecodeObject, 28)
     return 1;
 }
 
-extern int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 typedef struct {
     u16 *dst;

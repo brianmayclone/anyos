@@ -24,19 +24,7 @@ pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     objects
 }
 
-pub fn build() {
-    println!("cargo:rerun-if-changed=win32");
-    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let run = |cmd: &mut Command| {
-        let status = cmd.status().expect("running the PE32 runtime toolchain");
-        assert!(status.success(), "failed to build WXE32 with {cmd:?}");
-    };
-    run(
-        Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
-            .args(["-f", "win32", "win32/gate.asm", "-o"])
-            .arg(dir.join("gate32.obj")),
-    );
-    let inflate = inflater(&dir, "i686-pc-windows-msvc", "32");
+pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     // Compile the existing BearSSL verification primitives for the PE's
     // own ABI. No host library, TLS transport or private-key operation.
     let bear = "../../third_party/bearssl";
@@ -51,22 +39,42 @@ pub fn build() {
         "int/i31_muladd", "int/i31_bitlen", "int/i31_sub", "int/i31_add",
         "int/i32_div32", "x509/x509_decoder",
     ] {
-        let name = format!("bear_{}32.obj", unit.replace('/', "_"));
-        run(
-            Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
-                .args([
-                    "--target=i686-pc-windows-msvc", "-Os", "-ffreestanding", "-fno-builtin",
-                    "-fno-stack-protector", "-ffunction-sections", "-fdata-sections",
-                    "-idirafter", "../libc64/include", "-c",
-                ])
-                .arg(format!("-I{bear}/inc"))
-                .arg(format!("-I{bear}/src"))
-                .arg(format!("{bear}/src/{unit}.c"))
-                .arg("-o")
-                .arg(dir.join(&name)),
-        );
+        let name = format!("bear_{}{suffix}.obj", unit.replace('/', "_"));
+        let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .args([
+                "-Os", "-ffreestanding", "-fno-builtin",
+                "-fno-stack-protector", "-ffunction-sections", "-fdata-sections",
+                "-idirafter", "../libc64/include", "-c",
+            ])
+            .arg(format!("--target={target}"))
+            .arg(format!("-I{bear}/inc"))
+            .arg(format!("-I{bear}/src"))
+            .arg(format!("{bear}/src/{unit}.c"))
+            .arg("-o")
+            .arg(dir.join(&name))
+            .status()
+            .expect("WXE requires clang");
+        assert!(status.success(), "compiling {unit} for {target}");
         verification.push(name);
     }
+    verification
+}
+
+pub fn build() {
+    println!("cargo:rerun-if-changed=win32");
+    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let run = |cmd: &mut Command| {
+        let status = cmd.status().expect("running the PE32 runtime toolchain");
+        assert!(status.success(), "failed to build WXE32 with {cmd:?}");
+    };
+    run(
+        Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
+            .args(["-f", "win32", "win32/gate.asm", "-o"])
+            .arg(dir.join("gate32.obj")),
+    );
+    let inflate = inflater(&dir, "i686-pc-windows-msvc", "32");
+    let bear = "../../third_party/bearssl";
+    let verification = verification(&dir, "i686-pc-windows-msvc", "32");
     for unit in [
         "runtime",
         "exception",

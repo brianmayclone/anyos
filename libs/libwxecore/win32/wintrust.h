@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "runtime.h"
+#include "dispatcher.h"
+#ifndef _M_IX86
+typedef uint8_t u8;
+#endif
 #include "authenticode.h"
 
 typedef struct {
@@ -9,9 +12,9 @@ typedef struct {
     u32 size;
     const void *info, *store;
 } WxeCertContext;
-_Static_assert(sizeof(WxeCertContext) == 20, "CERT_CONTEXT32");
+_Static_assert(sizeof(WxeCertContext) == 5 * sizeof(void *), "CERT_CONTEXT");
 
-// Two DWORDs retain FILETIME alignment in the 32-bit Windows structures.
+// Two DWORDs retain FILETIME alignment on both Windows ABIs.
 typedef struct {
     u32 low, high;
 } WxeFileTime;

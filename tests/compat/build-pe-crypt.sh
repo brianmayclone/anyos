@@ -13,7 +13,7 @@ make_imports() {
     } > "$tmp/$dll.def"
     llvm-dlltool -m i386 -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 }
-make_imports kernel32 GetLastError@0 GetFileAttributesW@4 GetProcessHeap@0 HeapAlloc@12 HeapFree@12
+make_imports kernel32 ExitProcess@4 GetLastError@0 GetFileAttributesW@4 GetProcessHeap@0 HeapAlloc@12 HeapFree@12
 make_imports ole32 CLSIDFromString@8 CLSIDFromProgID@8 CoInitializeEx@8 CoGetApartmentType@8 CoUninitialize@0 \
     CoInitializeSecurity@36 CoQueryAuthenticationServices@8 CoRegisterClassObject@20 \
     CoRevokeClassObject@4 CoGetClassObject@20 CoCreateInstance@20
@@ -31,3 +31,16 @@ clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \
     "$tmp/probe.obj" "$tmp/kernel32.lib" "$tmp/ole32.lib" "$tmp/crypt32.lib" "$tmp/advapi32.lib" "$tmp/version.lib" \
     "$tmp/wintrust.lib"
+
+if [[ -n ${2:-} ]]; then
+    for dll in kernel32 crypt32 wintrust; do
+        sed -E 's/@[0-9]+$//' "$tmp/$dll.def" > "$tmp/${dll}64.def"
+        llvm-dlltool -m i386:x86-64 -d "$tmp/${dll}64.def" -l "$tmp/${dll}64.lib"
+    done
+    printf 'LIBRARY ucrtbase.dll\nEXPORTS\n memset\n memcpy\n' > "$tmp/crt64.def"
+    llvm-dlltool -m i386:x86-64 -d "$tmp/crt64.def" -l "$tmp/crt64.lib"
+    clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
+        -Wall -Wextra -Werror -c "$(dirname "$0")/windows_crypt.c" -o "$tmp/probe64.obj"
+    lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$2" \
+        "$tmp/probe64.obj" "$tmp/kernel3264.lib" "$tmp/crypt3264.lib" "$tmp/wintrust64.lib" "$tmp/crt64.lib"
+fi

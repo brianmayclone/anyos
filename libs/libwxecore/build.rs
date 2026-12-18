@@ -85,7 +85,7 @@ fn build_graphics() {
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps"),
-        ("ucrtbase", "_errno memcpy memset malloc realloc free"),
+        ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");
@@ -119,6 +119,7 @@ fn build_graphics() {
         .expect("assembling the Win64 exception entry requires NASM");
     assert!(status.success(), "assembling the WXE exception entry");
     link.args(win32::inflater(&dir, "x86_64-pc-windows-msvc", "64"));
+    link.args(win32::verification(&dir, "x86_64-pc-windows-msvc", "64"));
     link.arg(gate).args([
         "/export:RtlCaptureContext",
         "/export:RtlRaiseException",
@@ -140,6 +141,9 @@ fn build_graphics() {
         "heap_size",
         "rpc",
         "ndr",
+        "crypt",
+        "authenticode",
+        "wintrust",
         "nls",
         "find",
         "cabinet",
@@ -187,6 +191,7 @@ fn build_graphics() {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
+            | "crypt" | "authenticode" | "wintrust"
             | "math" | "strtod" | "random" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xml_dom" | "automation" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
@@ -201,6 +206,9 @@ fn build_graphics() {
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-sized-deallocation"][..],
                 "exception" => &["-funwind-tables"],
+                "wintrust" | "authenticode" => &[
+                    "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
+                ],
                 _ => &[],
             })
             .args([

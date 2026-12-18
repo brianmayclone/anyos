@@ -1,8 +1,11 @@
-// Freestanding PE32 signature and trust checks for authorized offline media.
+// Freestanding PE32 and PE32+ signature and trust checks for authorized offline media.
 #include <stdint.h>
 #include <stddef.h>
+#ifdef _M_IX86
 #include "windows_com.h"
 #include "windows_registry.h"
+#endif
+typedef uintptr_t Handle;
 typedef uint32_t U;
 typedef uint16_t W;
 typedef unsigned char Byte;
@@ -31,22 +34,23 @@ typedef struct {
     Attributes authenticated, unauthenticated;
 } Signer;
 #define API __declspec(dllimport) __stdcall
+API void ExitProcess(U);
 API U GetLastError(void);
 API U GetFileAttributesW(const W *);
-API U GetProcessHeap(void);
-API void *HeapAlloc(U, U, U);
-API int HeapFree(U, U, void *);
-API int CryptQueryObject(U, const void *, U, U, U, U *, U *, U *, U *, U *, const void **);
-API int CertCloseStore(U, U);
-API int CryptMsgClose(U);
-API int CryptMsgGetParam(U, U, U, void *, U *);
-API U CryptMsgOpenToDecode(U, U, U, U, void *, void *);
-API int CryptMsgUpdate(U, const Byte *, U, int);
+API Handle GetProcessHeap(void);
+API void *HeapAlloc(Handle, U, size_t);
+API int HeapFree(Handle, U, void *);
+API int CryptQueryObject(U, const void *, U, U, U, U *, U *, U *, Handle *, Handle *, const void **);
+API int CertCloseStore(Handle, U);
+API int CryptMsgClose(Handle);
+API int CryptMsgGetParam(Handle, U, U, void *, U *);
+API Handle CryptMsgOpenToDecode(U, U, U, Handle, void *, void *);
+API int CryptMsgUpdate(Handle, const Byte *, U, int);
 API int CryptDecodeObject(U, const char *, const Byte *, U, U, void *, U *);
-API U WinVerifyTrust(U, const void *, void *);
-API U *WTHelperProvDataFromStateData(U);
+API U WinVerifyTrust(Handle, const void *, void *);
+API U *WTHelperProvDataFromStateData(Handle);
 API U *WTHelperGetProvSignerFromChain(const U *, U, int, U);
-API int CertVerifyCertificateChainPolicy(U, const U *, const U *, U *);
+API int CertVerifyCertificateChainPolicy(uintptr_t, const U *, const U *, U *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
 API U CoInitializeEx(void *, U);
 API U CoGetApartmentType(int *, int *);
@@ -70,7 +74,8 @@ static const char opus_id[] = "1.3.6.1.4.1.311.2.1.12";
 static int test_opus(void) {
     const Byte value[] = {0x30, 22, 0xa0, 6, 0x80, 4, 0, 'W', 0x03, 0xa9,
                           0xa1, 4, 0x80, 2, 'x', ':', 0xa2, 6, 0xa2, 4, 0x81, 2, 'a', 'b'};
-    U storage[40] = {77}, n;
+    uintptr_t storage[40] = {77};
+    U n;
     Opus *out = (Opus *)storage;
     if (!CryptDecodeObject(1, opus_id, value, sizeof value, 0, NULL, &n) ||
         n < sizeof(Opus) + 2 * sizeof(Link) || n > sizeof storage)
@@ -111,9 +116,10 @@ static Attribute *find_attribute(Attributes a, const char *id) {
 // Pinned retail media have a nested signer with a signed serial number.
 // Read the actual product metadata, without invoking the installer.
 static int check_nested(Attributes attrs, const W *expected) {
-    U heap = GetProcessHeap(), size;
+    Handle heap = GetProcessHeap();
+    U size;
     Attribute *a = find_attribute(attrs, "1.3.6.1.4.1.311.2.4.1");
-    U h = CryptMsgOpenToDecode(0x10001, 4, 0, 0, NULL, NULL);
+    Handle h = CryptMsgOpenToDecode(0x10001, 4, 0, 0, NULL, NULL);
     if (!a || !h || !CryptMsgUpdate(h, a->values->data, a->values->bytes, 1) ||
         !CryptMsgGetParam(h, 6, 0, NULL, &size))
         return 144;
@@ -137,6 +143,7 @@ static int check_nested(Attributes attrs, const W *expected) {
     return HeapFree(heap, 0, out) ? 0 : 149;
 }
 
+#ifdef _M_IX86
 static int verified_provider(U *provider, U *data, U *params, U *result) {
     if (!provider || provider[0] != 136 || provider[1] != (U)data || provider[16] != 1 ||
         WTHelperGetProvSignerFromChain(provider, 1, 0, 0) ||
@@ -202,8 +209,13 @@ static int trust_status(const W *path, U expected) {
     return !handle || WinVerifyTrust(0, policy, data) == 0x80070006;
 }
 
+#else
+#include "windows_trust64.h"
+#endif
+
 static int check_signed(const W *path, const W *expected) {
-    U store = 0, msg = 0, content = 0, format = 0, encoding = 0;
+    Handle store = 0, msg = 0;
+    U content = 0, format = 0, encoding = 0;
     const void *context = (void *)1;
     if (!CryptQueryObject(1, path, 1 << 10, 2, 0, &encoding, &content, &format, &store, &msg, &context) ||
         encoding != 0x10001 || content != 10 || format != 1 || context || !msg || !store)
@@ -216,7 +228,7 @@ static int check_signed(const W *path, const W *expected) {
         return 103;
     if (!CryptMsgGetParam(msg, 6, 0, NULL, &n) || n < sizeof(Signer))
         return 104;
-    U heap = GetProcessHeap();
+    Handle heap = GetProcessHeap();
     Signer *info = HeapAlloc(heap, 0, n);
     if (!info)
         return 105;
@@ -251,7 +263,7 @@ static int check_signed(const W *path, const W *expected) {
     if (!bytes.data || !CryptMsgGetParam(msg, 29, 0, bytes.data, &n) || !CryptMsgClose(msg) ||
         CryptMsgClose(msg))
         return 112;
-    U clone = CryptMsgOpenToDecode(encoding, 0, 2, 0, NULL, NULL);
+    Handle clone = CryptMsgOpenToDecode(encoding, 0, 2, 0, NULL, NULL);
     if (!clone || !CryptMsgUpdate(clone, bytes.data, n, 1) || !CryptMsgGetParam(clone, 6, 0, NULL, &length) ||
         !CryptMsgClose(clone))
         return 113;
@@ -263,6 +275,7 @@ static int check_signed(const W *path, const W *expected) {
     return HeapFree(heap, 0, bytes.data) ? 0 : 116;
 }
 
+#ifdef _M_IX86
 API U GetFileVersionInfoSizeW(const W *, U *);
 API U GetFileVersionInfoSizeA(const char *, U *);
 API U GetFileVersionInfoSizeExW(U, const W *, U *);
@@ -281,7 +294,7 @@ static int check_version(const W *path, const char *ansi, unsigned build, unsign
         size != GetFileVersionInfoSizeExW(2, path, NULL) || size != GetFileVersionInfoSizeExA(1, ansi, NULL) ||
         GetFileVersionInfoSizeExA(8, ansi, NULL) || GetLastError() != 87)
         return 151;
-    U heap = GetProcessHeap();
+    Handle heap = GetProcessHeap();
     Byte *data = HeapAlloc(heap, 0, size + 1);
     if (!data)
         return 152;
@@ -343,9 +356,12 @@ static int check_versions(int odt, int retail) {
     return err;
 }
 
-int mainCRTStartup(void) {
+#endif
+
+static int run(void) {
     int retail = GetFileAttributesW(L"C:/Users/Default/Office/Setup32.exe") != UINT32_MAX;
     int odt = !retail || GetFileAttributesW(L"C:/Users/Default/odt/odt.exe") != UINT32_MAX;
+#ifdef _M_IX86
     int version = check_versions(odt, retail);
     if (version)
         return version;
@@ -366,7 +382,8 @@ int mainCRTStartup(void) {
     int inventory = test_inventory();
     if (inventory)
         return inventory;
-    U msg = 1;
+#endif
+    Handle msg = 1;
     if (CryptQueryObject(1, L"C:/Users/Default/odt/checkcrypt.exe", 1 << 10, 2, 0, NULL, NULL, NULL, NULL, &msg,
                          NULL) ||
         msg || GetLastError() != 0x80092009)
@@ -406,3 +423,5 @@ int mainCRTStartup(void) {
         code = check_signed(L"C:/Users/Default/odt/setup64.exe", NULL);
     return code;
 }
+
+void mainCRTStartup(void) { ExitProcess(run()); }

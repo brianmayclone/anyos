@@ -132,8 +132,8 @@ def stage(args, work):
 
         if args.crypto_probe:
             probe = Path(__file__).with_name("build-pe-crypt.sh")
-            run("bash", probe, office / "checkcrypt.exe")
-            commands.insert(0, "checkcrypt.exe")
+            run("bash", probe, office / "checkcrypt.exe", office / "checkcrypt64.exe")
+            commands[:0] = ["checkcrypt.exe", "checkcrypt64.exe"]
         if args.xml_probe:
             probe = Path(__file__).with_name("build-pe-xml.sh")
             run("bash", probe, office / "xml.exe", office / "xml64.exe")
@@ -325,7 +325,7 @@ def main():
     parser.add_argument("--setup64", type=Path, help="Office/Setup64.exe from 16.0.17928.20148")
     parser.add_argument("--i640", type=Path, help="Office/Data/16.0.17928.20148/i640.cab")
     parser.add_argument("--crypto-probe", action="store_true",
-                        help="Check PE32 COM, registry, file versions and embedded signature metadata first")
+                        help="Check PE32 COM, registry and file versions, and both PE signature and chain APIs first")
     parser.add_argument("--trust-root", type=Path,
                         help="Provision pinned Microsoft Root CA 2010 DER in the private retail guest")
     parser.add_argument("--trust-crls", type=Path,

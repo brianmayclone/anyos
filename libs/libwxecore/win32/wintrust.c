@@ -8,10 +8,10 @@ extern int __stdcall SystemTimeToFileTime(const u16 *, int64_t *);
 extern void *memset(void *, int, size_t);
 extern void *memcpy(void *, const void *, size_t);
 
-extern int __stdcall ReadFile(u32, void *, u32, u32 *, void *);
-extern u32 __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, u32);
-extern int __stdcall GetFileSizeEx(u32, int64_t *);
-extern int __stdcall CloseHandle(u32);
+DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
+DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
 extern int memcmp(const void *, const void *, size_t);
 extern void *malloc(size_t);
 extern void free(void *);
@@ -20,40 +20,56 @@ extern void __stdcall GetSystemTime(u16 *);
 typedef struct {
     u32 size;
     const u16 *path;
-    u32 file, subject;
+    uintptr_t file;
+    const void *subject;
 } FileInfo;
 typedef struct {
-    u32 size, policy, sip, ui, revocation, choice;
+    u32 size;
+    const void *policy, *sip;
+    u32 ui, revocation, choice;
     const FileInfo *file;
-    u32 action, state, url, flags, context, settings;
+    u32 action;
+    uintptr_t state;
+    const u16 *url;
+    u32 flags, context;
+    const void *settings;
 } Trust;
-_Static_assert(sizeof(Trust) == 52 && sizeof(FileInfo) == 16, "WINTRUST_DATA32");
+_Static_assert(sizeof(Trust) == (sizeof(void *) == 4 ? 52 : 88), "WINTRUST_DATA");
+_Static_assert(sizeof(FileInfo) == 4 * sizeof(void *), "WINTRUST_FILE_INFO");
 
 static const u32 generic_v2[] = {0x00aac56b, 0x11d0cd44, 0xc000c28c, 0xee95c24f};
 
 typedef struct {
     u32 size;
     const WxeCertContext *cert;
-    u32 errors, info, revocation, issuance, application, message;
+    u32 errors, info;
+    const void *revocation, *issuance, *application;
+    const u16 *message;
 } Element;
 
 typedef struct {
     u32 size, errors, info, count;
     const Element **elements;
-    u32 trust_list, freshness, age;
+    const void *trust_list;
+    u32 freshness, age;
 } Simple;
 
 typedef struct {
     u32 size, errors, info, count;
     const Simple **chains;
-    u32 lower_count, lower, freshness, age, flags, guid[4];
+    u32 lower_count;
+    const void *lower;
+    u32 freshness, age, flags, guid[4];
 } Chain;
 
 typedef struct {
     u32 size;
     const WxeCertContext *cert;
     u32 commercial, trusted_root, self_signed, test, reason, confidence, error;
-    u32 trust_list, list_signer, ctl, ctl_error, cyclic;
+    const void *trust_list;
+    u32 list_signer;
+    const void *ctl;
+    u32 ctl_error, cyclic;
     const Element *element;
 } ProviderCert;
 
@@ -64,25 +80,50 @@ typedef struct {
     const ProviderCert *certs;
     u32 type;
     const void *signer;
-    u32 error, counters, counter_signers;
+    u32 error, counters;
+    const void *counter_signers;
     const Chain *chain;
 } ProviderSigner;
 
 typedef struct {
     u32 size;
     const Trust *data;
-    u32 opened, window;
+    u32 opened;
+    uintptr_t window;
     const u32 *action;
-    u32 provider, error, security, policy, functions, steps, step_errors, stores, store_list;
-    u32 encoding, message, count;
+    uintptr_t provider;
+    u32 error, security, policy;
+    const void *functions;
+    u32 steps;
+    const u32 *step_errors;
+    u32 stores;
+    const void *store_list;
+    u32 encoding;
+    uintptr_t message;
+    u32 count;
     const ProviderSigner *signers;
-    u32 private_count, private_data, choice, sip, usage, recall;
+    u32 private_count;
+    const void *private_data;
+    u32 choice;
+    const void *sip;
+    const char *usage;
+    u32 recall;
     WxeFileTime now;
-    u32 ctl_usage, flags, final_error, request, settings, ui, signature, options;
+    const char *ctl_usage;
+    u32 flags, final_error;
+    const void *request;
+    u32 settings, ui;
+    const void *signature, *options;
 } Provider;
+#ifdef _M_IX86
 _Static_assert(sizeof(Element) == 32 && sizeof(Simple) == 32 && sizeof(Chain) == 56, "CERT_CHAIN_CONTEXT32");
 _Static_assert(sizeof(ProviderCert) == 60 && sizeof(ProviderSigner) == 44 &&
                sizeof(Provider) == 136, "CRYPT_PROVIDER_DATA32");
+#else
+_Static_assert(sizeof(Element) == 56 && sizeof(Simple) == 40 && sizeof(Chain) == 72, "CERT_CHAIN_CONTEXT64");
+_Static_assert(sizeof(ProviderCert) == 88 && sizeof(ProviderSigner) == 64 &&
+               sizeof(Provider) == 240, "CRYPT_PROVIDER_DATA64");
+#endif
 
 // Public views borrow the verification state's lifetime. Retain a digest
 // outside the returned allocation to detect edits to the verified chain.
@@ -101,7 +142,8 @@ typedef struct {
 
 enum { MAX_STATES = 16 };
 typedef struct {
-    u32 handle, size;
+    uintptr_t handle;
+    u32 size;
     View *view;
     u8 digest[32];
 } State;
@@ -180,7 +222,7 @@ static int record(void *context, const AuthCertificate *const chain[3],
     return 1;
 }
 
-static u32 publish(State state, Trust *data, u32 window, AuthTime now) {
+static u32 publish(State state, Trust *data, uintptr_t window, AuthTime now) {
     View *view = state.view;
     if (!view || !wxe_auth_time(now, &view->provider.now)) {
         free(view);
@@ -221,7 +263,9 @@ static u32 release(Trust *data) {
     return 0;
 }
 
-const Provider *WIN(WTHelperProvDataFromStateData, 4) WTHelperProvDataFromStateData(u32 handle) {
+typedef const Provider *ProviderHandle;
+typedef const ProviderSigner *SignerHandle;
+ProviderHandle WIN(WTHelperProvDataFromStateData, 4) WTHelperProvDataFromStateData(uintptr_t handle) {
     lock();
     const State *slot = &states[handle & (MAX_STATES - 1)];
     const Provider *result = slot->view && slot->handle == handle ? &slot->view->provider : NULL;
@@ -229,7 +273,7 @@ const Provider *WIN(WTHelperProvDataFromStateData, 4) WTHelperProvDataFromStateD
     return result;
 }
 
-const ProviderSigner *WIN(WTHelperGetProvSignerFromChain, 16)
+SignerHandle WIN(WTHelperGetProvSignerFromChain, 16)
     WTHelperGetProvSignerFromChain(const Provider *provider, u32 index, int counter, u32 counter_index) {
     if (!provider || index || counter || counter_index)
         return NULL;
@@ -247,14 +291,16 @@ const ProviderSigner *WIN(WTHelperGetProvSignerFromChain, 16)
 }
 
 typedef struct {
-    u32 size, flags, extra;
+    u32 size, flags;
+    const void *extra;
 } Policy;
 typedef struct {
-    u32 size, error, chain, element, extra;
+    u32 size, error, chain, element;
+    void *extra;
 } PolicyResult;
 
 int WIN(CertVerifyCertificateChainPolicy, 16)
-    CertVerifyCertificateChainPolicy(u32 policy, const Chain *chain, const Policy *params, PolicyResult *out) {
+    CertVerifyCertificateChainPolicy(uintptr_t policy, const Chain *chain, const Policy *params, PolicyResult *out) {
     if (!out || out->size != sizeof *out || out->extra || !chain ||
         (params && (params->size != sizeof *params || params->extra))) {
         SetLastError(87);
@@ -296,7 +342,7 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
 static int read_exact(void *file, void *target, u32 n) {
     for (u32 pos = 0; pos < n;) {
         u32 count;
-        if (!ReadFile(U(file), (u8 *)target + pos, n - pos, &count, NULL) || !count || count > n - pos)
+        if (!ReadFile((uintptr_t)file, (u8 *)target + pos, n - pos, &count, NULL) || !count || count > n - pos)
             return 0;
         pos += count;
     }
@@ -305,13 +351,13 @@ static int read_exact(void *file, void *target, u32 n) {
 
 static Bytes load(const u16 *path, u32 max) {
     Bytes result = {0};
-    u32 file = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
-    if (file == UINT32_MAX)
+    uintptr_t file = CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (file == UINTPTR_MAX)
         return result;
     int64_t n;
     if (GetFileSizeEx(file, &n) && n > 0 && n <= max) {
         u8 *bytes = malloc((u32)n);
-        if (bytes && read_exact(PTR(file), bytes, (u32)n))
+        if (bytes && read_exact((void *)file, bytes, (u32)n))
             result = (Bytes){bytes, (u32)n};
         else
             free(bytes);
@@ -335,24 +381,24 @@ static void load_store(AuthStore *store) {
     store->now.clock = t[4] * 10000u + t[5] * 100u + t[6];
 }
 
-u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(u32 window, const void *action, Trust *data) {
+u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action, Trust *data) {
     if (!action || memcmp(action, generic_v2, sizeof generic_v2))
         return 0x800b0002; // TRUST_E_ACTION_UNKNOWN
-    if (!data || (data->size != 48 && data->size != 52))
+    if (!data || (data->size != offsetof(Trust, settings) && data->size != sizeof *data))
         return 0x80070057;
     if (data->action == 2) // WTD_STATEACTION_CLOSE
         return release(data);
     if (data->choice != 1 || data->action > 1 || data->state || data->policy || data->sip ||
         data->revocation > 1 || data->context > 1 || (data->flags & ~0x3040u) ||
-        (data->size == 52 && data->settings))
+        (data->size == sizeof *data && data->settings))
         return AUTH_UNSUPPORTED;
     const FileInfo *info = data->file;
     if (!info || info->size != sizeof *info || !info->path || !*info->path)
         return 0x80070057;
     if (info->file || info->subject)
         return AUTH_UNSUPPORTED;
-    u32 handle = CreateFileW(info->path, 0x80000000u, 1, NULL, 3, 0, 0);
-    if (handle == UINT32_MAX)
+    uintptr_t handle = CreateFileW(info->path, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (handle == UINTPTR_MAX)
         return AUTH_NOT_READABLE;
     int64_t size;
     u32 status = AUTH_NOT_READABLE;
@@ -364,7 +410,7 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(u32 window, const void *action, Trust
             store.record = record;
             store.context = &state;
         }
-        status = auth_file(PTR(handle), read_exact, (u32)size, &store);
+        status = auth_file((void *)handle, read_exact, (u32)size, &store);
         if (!status && store.record)
             status = publish(state, data, window, store.now);
         free((void *)store.root.p);
