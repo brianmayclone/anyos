@@ -40,6 +40,20 @@ pub enum PackageKey {
     Linux(String),
 }
 
+/// A suite occupies one catalog row. An explicit module search should
+/// select the corresponding local application without changing what is installed.
+pub fn office_module(query: &str) -> Option<(&'static str, &'static str)> {
+    let lower = query.trim().to_ascii_lowercase();
+    let key = lower.strip_suffix(":amd64").or_else(|| lower.strip_suffix(":any")).unwrap_or(&lower);
+    match normalized(key).as_str() {
+        "calc" | "scalc" | "libreofficecalc" => Some(("libreoffice-calc", "LibreOffice Calc")),
+        "writer" | "swriter" | "libreofficewriter" => Some(("libreoffice-writer", "LibreOffice Writer")),
+        "impress" | "simpress" | "libreofficeimpress" => Some(("libreoffice-impress", "LibreOffice Impress")),
+        "draw" | "sdraw" | "libreofficedraw" => Some(("libreoffice-draw", "LibreOffice Draw")),
+        _ => None,
+    }
+}
+
 /// Use local package ownership to resolve a desktop entry when its ID
 /// differs from the Debian package. Only consider display metadata when
 /// disambiguating multiple entries owned by the same package.
@@ -546,6 +560,19 @@ mod tests {
 mod launcher_tests {
     use super::*;
     use alloc::collections::BTreeMap;
+
+    #[test]
+    fn explicit_office_modules_do_not_select_the_default_writer() {
+        for query in ["Calc", "LibreOffice Calc", "libreoffice-calc:amd64", "scalc", "LibreOffice-Calc.desktop"] {
+            assert_eq!(office_module(query), Some(("libreoffice-calc", "LibreOffice Calc")));
+        }
+        for query in ["LibreOffice", "office", "calculator", "other-calc", ""] {
+            assert_eq!(office_module(query), None);
+        }
+        assert_eq!(office_module("sdraw").unwrap().0, "libreoffice-draw");
+        assert_eq!(office_module("simpress").unwrap().0, "libreoffice-impress");
+        assert_eq!(office_module("Libre Office Writer").unwrap().0, "libreoffice-writer");
+    }
 
     #[test]
     fn prefer_exact_identity_and_reject_ambiguous_suites() {

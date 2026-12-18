@@ -175,6 +175,17 @@ impl AppState {
 
     fn filter(&mut self) {
         self.packages.truncate(self.base);
+        if let Some(pkg) = self.packages.iter_mut().find(|p| {
+            p.present && p.linux.as_ref().is_some_and(|entry| entry.id == "libreoffice")
+        }) {
+            if let Some((id, label)) = catalog::office_module(&self.search) {
+                pkg.name = label.into();
+                pkg.bundle = self.bundles.get(id).cloned();
+            } else if let Some(entry) = &pkg.linux {
+                pkg.name = entry.name.clone();
+                pkg.bundle = self.launchers.get(&entry.id).cloned().flatten();
+            }
+        }
         if matches!(self.tab, DEBIAN | INSTALLED) || !self.search.is_empty() || self.tab > UPDATES {
             for entry in catalog::search_debian(&self.debian, &self.known, &self.search) {
                 let present =
