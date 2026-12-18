@@ -291,7 +291,7 @@ fn write_linux_initial_stack_vectors(
     envp: &[alloc::string::String],
     elf: &LinuxElfInfo,
     exe: &str,
-) -> Result<(u64, alloc::sync::Arc<[u8]>), &'static str> {
+) -> Result<(u64, alloc::sync::Arc<[u8]>, (u64, usize)), &'static str> {
     if argv.is_empty() {
         return Err("lxe: empty argv");
     }
@@ -343,6 +343,7 @@ fn write_linux_initial_stack_vectors(
     }
     env_ptrs.reverse();
 
+    let args_end = sp;
     for s in argv.iter().rev() {
         let bytes = s.as_bytes();
         sp = sp
@@ -355,6 +356,7 @@ fn write_linux_initial_stack_vectors(
         argv_ptrs.push(sp);
     }
     argv_ptrs.reverse();
+    let args = (sp, (args_end - sp) as usize);
 
     let platform: &[u8] = if elf.i386 { b"i686\0" } else { b"x86_64\0" };
     sp = sp
@@ -446,7 +448,7 @@ fn write_linux_initial_stack_vectors(
         copy_to_user_pd(pd_phys, addr, &bytes);
     }
     copy_to_user_pd(pd_phys, sp, &vectors);
-    Ok((sp, alloc::sync::Arc::from(&vectors[auxv_start..])))
+    Ok((sp, alloc::sync::Arc::from(&vectors[auxv_start..]), args))
 }
 
 fn map_linux_sigreturn_trampoline(
@@ -591,7 +593,7 @@ fn load_linux_image_into_pd(
         );
     }
 
-    let (stack_top, auxv) = write_linux_initial_stack_vectors(
+    let (stack_top, auxv, args) = write_linux_initial_stack_vectors(
         pd_phys,
         aslr_stack_top,
         stack_bottom,
@@ -601,6 +603,11 @@ fn load_linux_image_into_pd(
         execfn,
     )?;
     maps.auxv = Some(auxv);
+    maps.argv = Some(args);
+    #[cfg(target_arch = "x86_64")]
+    {
+        maps.executable = crate::fs::vfs::shm::Executable::from_fd(image.fd);
+    }
 
     Ok(LoadResult {
         entry: entry_point,

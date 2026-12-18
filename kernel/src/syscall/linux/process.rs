@@ -509,6 +509,9 @@ pub(super) fn linux_set_tid_address(tidptr: u64) -> u64 {
     crate::task::scheduler::linux_pid_visible(crate::task::scheduler::current_tid()) as u64
 }
 
+mod execveat;
+pub(super) use execveat::linux_execveat;
+
 pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u64 {
     let filename = match handlers::helpers::read_user_str_safe(filename_ptr) {
         Some(path) if !path.is_empty() => path,
@@ -539,6 +542,18 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
         Err(errno) => return linux_err(errno),
     };
 
+    drop(translated);
+    exec_target(filename, linux_path, resolved, None, argv_ptr, envp_ptr)
+}
+
+fn exec_target(
+    filename: String,
+    linux_path: String,
+    resolved: String,
+    image: Option<crate::task::loader::LinuxImage>,
+    argv_ptr: u64,
+    envp_ptr: u64,
+) -> u64 {
     let argv = match read_exec_string_array(argv_ptr, MAX_EXEC_ARG_ENTRIES) {
         Ok(argv) => argv,
         Err(errno) => return linux_err(errno),
@@ -547,9 +562,8 @@ pub(super) fn linux_execve(filename_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> u
         Ok(envp) => envp,
         Err(errno) => return linux_err(errno),
     };
-    drop(translated);
     let (exec_linux_path, exec_resolved, argv, data) =
-        match resolve_linux_exec_target(linux_path, resolved, argv) {
+        match resolve_linux_exec_target(linux_path, resolved, argv, image) {
             Ok(target) => target,
             Err(errno) => return linux_err(errno),
         };
@@ -590,18 +604,25 @@ fn resolve_linux_exec_target(
     mut linux_path: String,
     mut resolved: String,
     mut argv: Vec<String>,
+    mut image: Option<crate::task::loader::LinuxImage>,
 ) -> Result<(String, String, Vec<String>, crate::task::loader::LinuxImage), i32> {
     if argv.is_empty() {
         argv.push(linux_path.clone());
     }
 
     for _ in 0..4 {
-        if let Some(node) = crate::fs::vfs::tmpfs::node(&resolved) {
-            if node.quota.noexec || linux_check_access(&node.stat(), 1) != 0 {
-                return Err(EACCES);
+        // The first execveat image was authorized and pinned by handle.
+        // Subsequent shebang interpreters follow the normal pathname rules.
+        let data = if let Some(data) = image.take() {
+            data
+        } else {
+            if let Some(node) = crate::fs::vfs::tmpfs::node(&resolved) {
+                if node.quota.noexec || linux_check_access(&node.stat(), 1) != 0 {
+                    return Err(EACCES);
+                }
             }
-        }
-        let data = crate::task::loader::LinuxImage::open(&resolved).map_err(exec_loader_errno)?;
+            crate::task::loader::LinuxImage::open(&resolved).map_err(exec_loader_errno)?
+        };
         let Some((interpreter, interpreter_arg)) = parse_shebang(data.prefix()) else {
             return Ok((linux_path, resolved, argv, data));
         };

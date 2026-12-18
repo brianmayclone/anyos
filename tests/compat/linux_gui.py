@@ -40,7 +40,7 @@ def _build_disk(root, disk, args, prepare):
     pictures(opt)
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
                           ("linux_opath", "opath"), ("linux_proc_maps", "maptest"),
-                          ("linux_proc_exe", "exetest")]:
+                          ("linux_proc_exe", "exetest"), ("linux_execveat", "execat")]:
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
                        check=True)
     subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
@@ -248,6 +248,7 @@ def main():
             check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
             check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             check(b"LXE_PROC_EXE_OK" in guest.command("lxe run /opt/exetest"), "procfs executable test failed")
+            check(b"LXE_EXECVEAT_OK" in guest.command("lxe run /opt/execat"), "descriptor execution failed")
             guest.bootstrap()
             guest.command("lxe apt install -y " + " ".join(apps), 900)
             if args.randr_test:

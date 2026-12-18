@@ -303,6 +303,31 @@ impl Contents {
 
 pub(crate) fn create(name: &str, allow_sealing: bool) -> Result<u32, FsError> {
     let file = Anonymous::new(Object::empty(), Label::Memfd(String::from(name)), allow_sealing);
+    description(file, FileFlags::READ_WRITE, tmpfs::encode_mode(0o777, false))
+}
+
+/// An exec keeps the anonymous inode alive even after the last CLOEXEC
+/// description closes. Each procfs open gets an independent file offset.
+#[derive(Clone)]
+pub(crate) struct Executable {
+    pub file: Arc<Anonymous>,
+    pub mode: u16,
+}
+
+impl Executable {
+    pub fn from_fd(id: u32) -> Option<Self> {
+        let (file, _) = get(id)?;
+        let mode = super::fstat_with_metadata(id).ok()?.4;
+        Some(Self { file, mode })
+    }
+
+    pub fn reopen(&self) -> Result<u32, FsError> {
+        description(self.file.clone(), FileFlags::READ_ONLY, self.mode)
+    }
+}
+
+fn description(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32, FsError> {
+    let size = file.data.lock().object.size;
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
@@ -310,11 +335,11 @@ pub(crate) fn create(name: &str, allow_sealing: bool) -> Result<u32, FsError> {
         fd,
         path: String::new(),
         file_type: FileType::Regular,
-        flags: FileFlags::READ_WRITE,
+        flags,
         position: 0,
-        size: 0,
+        size,
         times: FileTimes::default(),
-        mode: tmpfs::encode_mode(0o777, false),
+        mode,
         mount_pin: None,
         path_retired: true,
         fs_id: u32::MAX,

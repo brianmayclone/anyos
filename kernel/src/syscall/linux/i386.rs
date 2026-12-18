@@ -249,6 +249,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         353 => LINUX_SYS_RENAMEAT2,
         355 => LINUX_SYS_GETRANDOM,
         356 => LINUX_SYS_MEMFD_CREATE,
+        358 => LINUX_SYS_EXECVEAT,
         359 => LINUX_SYS_SOCKET,
         360 => LINUX_SYS_SOCKETPAIR,
         361 => LINUX_SYS_BIND,

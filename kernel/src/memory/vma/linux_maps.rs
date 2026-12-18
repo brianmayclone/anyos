@@ -19,6 +19,12 @@ pub(crate) struct Maps {
     /// Original ELF auxiliary vector in the process ABI. Share immutable
     /// bytes across fork, replace with the rest of the address space on exec.
     pub auxv: Option<Arc<[u8]>>,
+    /// Exact initial stack span for argv, excluding envp and AT_EXECFN.
+    pub argv: Option<(u64, usize)>,
+    /// Anonymous executable inode for procfs. This belongs to the address
+    /// space, independent of CLOEXEC descriptors and thread credentials.
+    #[cfg(target_arch = "x86_64")]
+    pub executable: Option<crate::fs::vfs::shm::Executable>,
 }
 
 impl Maps {

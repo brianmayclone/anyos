@@ -5,7 +5,7 @@ use crate::fs::{file::FileFlags, vfs};
 use alloc::vec::Vec;
 
 pub struct LinuxImage {
-    fd: u32,
+    pub(super) fd: u32,
     pub(super) size: u64,
     prefix: Vec<u8>,
     table: Vec<u8>,
@@ -21,6 +21,12 @@ impl LinuxImage {
     pub fn open(path: &str) -> Result<Self, &'static str> {
         let fd =
             vfs::open(path, FileFlags::READ_ONLY).map_err(|_| "Failed to read program file")?;
+        Self::from_owned_fd(fd)
+    }
+
+    /// Take one already pinned VFS reference, including on failure. All
+    /// reads are positional, so dup'd file descriptions retain their offset.
+    pub(crate) fn from_owned_fd(fd: u32) -> Result<Self, &'static str> {
         let mut file = Self {
             fd,
             size: 0,

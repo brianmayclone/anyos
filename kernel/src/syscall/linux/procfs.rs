@@ -114,6 +114,47 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     fd as u64
 }
 
+#[cfg(target_arch = "x86_64")]
+pub(super) fn anonymous_executable(tid: u32) -> Option<crate::fs::vfs::shm::Executable> {
+    use crate::task::scheduler;
+    if !scheduler::linux_owns_fds(tid) {
+        return None;
+    }
+    let pd = scheduler::current_thread_page_directory()?;
+    let mut image = None;
+    crate::memory::vma::edit_maps(pd, |maps| image = maps.executable.clone());
+    image
+}
+
+#[cfg(target_arch = "x86_64")]
+fn open_anonymous_exe(exe: crate::fs::vfs::shm::Executable, flags: u64) -> u64 {
+    use crate::fs::{fd_table::{FdFlags, FdKind}, vfs};
+    if flags & 0o200000 != 0 {
+        return linux_err(ENOTDIR);
+    }
+    let global_id = match exe.reopen() {
+        Ok(id) => id,
+        Err(errno) => return linux_fs_err(errno),
+    };
+    let bits = FdFlags { cloexec: flags & 0o2000000 != 0, nonblock: flags & 0o4000 != 0 };
+    match crate::task::scheduler::current_fd_alloc_flags(FdKind::File { global_id }, bits) {
+        Some(fd) => fd as u64,
+        None => {
+            vfs::decref(global_id);
+            linux_err(EMFILE)
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn stat_anonymous_exe(exe: crate::fs::vfs::shm::Executable, ptr: u64, extended: bool) -> u64 {
+    let size = exe.file.data.lock().object.size;
+    let write = if extended { write_linux_statx } else { write_linux_stat };
+    write(ptr, crate::fs::vfs::shm::DEVICE as u64, exe.file.ino, 0, size,
+          handlers::sys_getuid(), handlers::sys_getgid(), linux_visible_mode(0, exe.mode as u32), 0);
+    0
+}
+
 /// Use the loader's executable name, never argv[0]. Resolve it through
 /// the caller's LXE root and mount table, just like a self-exec.
 pub(super) fn executable_path(tid: u32) -> Result<String, i32> {
@@ -148,6 +189,10 @@ pub(super) fn linux_open_proc_fd_entry(
                 // Never create, overwrite or truncate through an exe link.
                 if linux_flags & opath::O_PATH == 0 && linux_flags & (3 | 0o100 | 0o1000) != 0 {
                     return Some(linux_err(EACCES));
+                }
+                #[cfg(target_arch = "x86_64")]
+                if let Some(exe) = anonymous_executable(packed) {
+                    return Some(open_anonymous_exe(exe, linux_flags));
                 }
                 return Some(match executable_path(packed) {
                     Ok(path) => linux_open_linux_path(&path, linux_flags, 0),
@@ -763,6 +808,10 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
     }
     if file == LINUX_PROC_PID_EXE_TARGET {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(exe) = anonymous_executable(pid) {
+            return stat_anonymous_exe(exe, stat_ptr, false);
+        }
         return match executable_path(pid) {
             Ok(path) => linux_stat_translated(&linux_translate_absolute_path(&path), stat_ptr, false),
             Err(errno) => linux_err(errno),
@@ -822,6 +871,10 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
     }
     if file == LINUX_PROC_PID_EXE_TARGET {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(exe) = anonymous_executable(pid) {
+            return stat_anonymous_exe(exe, statx_ptr, true);
+        }
         return match executable_path(pid) {
             Ok(path) => linux_statx_translated(&linux_translate_absolute_path(&path), statx_ptr, false),
             Err(errno) => linux_err(errno),
@@ -1349,6 +1402,19 @@ fn linux_proc_pid_status(pid: u32) -> String {
 }
 
 fn linux_proc_pid_cmdline(pid: u32) -> Vec<u8> {
+    // The scheduler display string is truncated and cannot represent empty
+    // arguments. Only dereference argv within the caller's address space.
+    // Read after releasing the VMA lock so copy faults can be serviced.
+    if same_address_space(pid) {
+        if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+            let mut range = None;
+            crate::memory::vma::edit_maps(pd, |maps| range = maps.argv);
+            if let Some((start, len)) = range {
+                return handlers::helpers::copy_user_bytes(start, len, MAX_EXEC_ARG_BYTES)
+                    .unwrap_or_default();
+            }
+        }
+    }
     let Some(thread) = proc_thread(pid) else {
         return Vec::new();
     };

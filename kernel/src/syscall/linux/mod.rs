@@ -319,6 +319,7 @@ const LINUX_SYS_SCHED_GETATTR: u64 = 315;
 const LINUX_SYS_RENAMEAT2: u64 = 316;
 const LINUX_SYS_GETRANDOM: u64 = 318;
 const LINUX_SYS_MEMFD_CREATE: u64 = 319;
+const LINUX_SYS_EXECVEAT: u64 = 322;
 const LINUX_SYS_COPY_FILE_RANGE: u64 = 326;
 const LINUX_SYS_STATX: u64 = 332;
 const LINUX_SYS_RSEQ: u64 = 334;
@@ -575,6 +576,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_FORK => linux_fork(regs),
         LINUX_SYS_VFORK => linux_vfork(regs),
         LINUX_SYS_EXECVE => linux_execve(a1, a2, a3),
+        LINUX_SYS_EXECVEAT => linux_execveat(linux_i32_arg(a1), a2, a3, a4, linux_u32_arg(a5) as u64),
         LINUX_SYS_UNAME => linux_uname(a1),
         LINUX_SYS_WAITID => linux_waitid(a1, a2, a3, a4, a5),
         LINUX_SYS_WAIT4 => linux_wait4(regs.rip, linux_i32_arg(a1) as i64, a2, a3, a4),
@@ -847,6 +849,7 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_FORK => "fork",
         LINUX_SYS_VFORK => "vfork",
         LINUX_SYS_EXECVE => "execve",
+        LINUX_SYS_EXECVEAT => "execveat",
         LINUX_SYS_EXIT => "exit",
         LINUX_SYS_WAITID => "waitid",
         LINUX_SYS_WAIT4 => "wait4",
