@@ -3,6 +3,7 @@
 
 mod cache;
 mod esp;
+pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
 #[cfg(target_arch = "x86_64")]
@@ -1298,6 +1299,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
         append_buffer: Vec::new(),
         advisory_lock: None,
         lock_cookie: 0,
+        ofd_locks: Vec::new(),
         #[cfg(target_arch = "x86_64")]
         shm: None,
         tmpfs: None,
@@ -2540,6 +2542,7 @@ pub(crate) fn open_with_mode(
             append_buffer: Vec::new(),
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -2580,6 +2583,7 @@ pub(crate) fn open_with_mode(
                         append_buffer: Vec::new(),
                         advisory_lock: None,
                         lock_cookie: 0,
+                        ofd_locks: Vec::new(),
                         #[cfg(target_arch = "x86_64")]
                         shm: None,
                         tmpfs: None,
@@ -2621,6 +2625,7 @@ pub(crate) fn open_with_mode(
                         append_buffer: Vec::new(),
                         advisory_lock: None,
                         lock_cookie: 0,
+                        ofd_locks: Vec::new(),
                         #[cfg(target_arch = "x86_64")]
                         shm: None,
                         tmpfs: None,
@@ -2703,6 +2708,7 @@ pub(crate) fn open_with_mode(
                     append_buffer: Vec::new(),
                     advisory_lock: None,
                     lock_cookie: 0,
+                    ofd_locks: Vec::new(),
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
                     tmpfs: None,
@@ -2771,6 +2777,7 @@ pub(crate) fn open_with_mode(
                     append_buffer: Vec::new(),
                     advisory_lock: None,
                     lock_cookie: 0,
+                    ofd_locks: Vec::new(),
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
                     tmpfs: None,
@@ -2833,6 +2840,7 @@ pub(crate) fn open_with_mode(
                     append_buffer: Vec::new(),
                     advisory_lock: None,
                     lock_cookie: 0,
+                    ofd_locks: Vec::new(),
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
                     tmpfs: None,
@@ -2912,6 +2920,7 @@ pub(crate) fn open_with_mode(
             append_buffer: Vec::new(),
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -2984,6 +2993,7 @@ pub(crate) fn open_with_mode(
             append_buffer: Vec::new(),
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3025,6 +3035,7 @@ pub(crate) fn open_with_mode(
             append_buffer: Vec::new(),
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3086,6 +3097,7 @@ pub(crate) fn open_with_mode(
             append_buffer: Vec::new(),
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3141,6 +3153,7 @@ pub(crate) fn open_with_mode(
             append_buffer: Vec::new(),
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3179,6 +3192,7 @@ pub(crate) fn open_with_mode(
             append_buffer: Vec::new(),
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -7835,6 +7849,7 @@ fn fuse_open_entry(
         append_buffer: Vec::new(),
         advisory_lock: None,
         lock_cookie: 0,
+        ofd_locks: Vec::new(),
         #[cfg(target_arch = "x86_64")]
         shm: None,
         tmpfs: None,

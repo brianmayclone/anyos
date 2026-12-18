@@ -139,6 +139,7 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     const F_UNLCK: u16 = 2;
     match cmd {
         F_GETFL => linux_fcntl_getfl(fd),
+        36..=38 => linux_ofd_lock(fd, cmd, arg),
         F_SETFL => {
             if handlers::sys_fcntl(fd, cmd, arg as u32) == u32::MAX {
                 return linux_err(EBADF);
@@ -171,6 +172,101 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
             u32::MAX => linux_err(EBADF),
             ret => anyos_u32_ret(ret),
         },
+    }
+}
+
+fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64) -> u64 {
+    use crate::fs::vfs::{self, ofd::{Lock, Op}};
+    const F_OFD_GETLK: u32 = 36;
+    const F_OFD_SETLKW: u32 = 38;
+    const F_RDLCK: u16 = 0;
+    const F_WRLCK: u16 = 1;
+    const F_UNLCK: u16 = 2;
+    let Some(crate::fs::fd_table::FdKind::File { global_id }) =
+        crate::task::scheduler::current_fd_get(fd).map(|e| e.kind)
+    else {
+        return linux_err(EBADF);
+    };
+    // i386 fcntl64 uses 4-byte alignment for both 64-bit offsets.
+    let (offset, bytes) = if compat32() { (4, 24) } else { (8, 32) };
+    if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, bytes)
+        || (cmd == F_OFD_GETLK && !handlers::helpers::is_user_range_writable(arg, bytes))
+    {
+        return linux_err(EFAULT);
+    }
+    let (kind, whence, delta, len, pid) = unsafe {
+        (
+            (arg as *const u16).read_unaligned(),
+            ((arg + 2) as *const u16).read_unaligned(),
+            read_u64(arg, offset) as i64,
+            read_u64(arg, offset + 8) as i64,
+            ((arg + offset + 16) as *const i32).read_unaligned(),
+        )
+    };
+    if pid != 0 || !matches!(kind, F_RDLCK | F_WRLCK | F_UNLCK) {
+        return linux_err(EINVAL);
+    }
+    let op = match (cmd, kind) {
+        (F_OFD_GETLK, F_UNLCK) => return linux_err(EINVAL),
+        (F_OFD_GETLK, _) => Op::Query,
+        (_, F_UNLCK) => Op::Unlock,
+        _ => Op::Set,
+    };
+    let (_, size, position, _, _) = match vfs::fstat_with_metadata(global_id) {
+        Ok(stat) => stat,
+        Err(_) => return linux_err(EBADF),
+    };
+    let base = match whence {
+        0 => 0,
+        1 => position,
+        2 => size,
+        _ => return linux_err(EINVAL),
+    };
+    let start = base as i128 + delta as i128;
+    let (start, end) = match len.cmp(&0) {
+        core::cmp::Ordering::Less => (start + len as i128, start),
+        core::cmp::Ordering::Equal => (start, vfs::ofd::EOF as i128),
+        core::cmp::Ordering::Greater => (start, start + len as i128),
+    };
+    if start < 0 {
+        return linux_err(EINVAL);
+    }
+    if start >= vfs::ofd::EOF as i128 || end > vfs::ofd::EOF as i128 {
+        return linux_err(75); // EOVERFLOW
+    }
+    let request = Lock { start: start as u64, end: end as u64, exclusive: kind == F_WRLCK };
+    let mut cookie = 0;
+    loop {
+        let conflict = match vfs::ofd::attempt(global_id, op, request, &mut cookie) {
+            Ok(result) => result,
+            Err(vfs::FsError::NoSpace) => return linux_err(37), // ENOLCK
+            Err(e) => return linux_fs_err(e),
+        };
+        if op == Op::Query {
+            unsafe {
+                if let Some(lock) = conflict {
+                    write_u16(arg, 0, if lock.exclusive { F_WRLCK } else { F_RDLCK });
+                    write_u16(arg, 2, 0); // SEEK_SET
+                    write_u64(arg, offset, lock.start);
+                    let len = if lock.end == vfs::ofd::EOF { 0 } else { lock.end - lock.start };
+                    write_u64(arg, offset + 8, len);
+                    write_u32(arg, offset + 16, u32::MAX); // OFD locks have no owner PID
+                } else {
+                    write_u16(arg, 0, F_UNLCK);
+                }
+            }
+            return 0;
+        }
+        if conflict.is_none() {
+            return 0;
+        }
+        if cmd != F_OFD_SETLKW {
+            return linux_err(EAGAIN);
+        }
+        if crate::task::scheduler::current_signal_interrupts_io() {
+            return linux_err(EINTR);
+        }
+        handlers::sys_sleep(2);
     }
 }
 

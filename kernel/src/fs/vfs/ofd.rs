@@ -1,0 +1,160 @@
+//! Open-file-description record locks. Keep them separate from BSD flock.
+//! Closing the last reference retires all of the description's ranges.
+use super::*;
+
+pub(crate) const EOF: u64 = 1 << 63;
+const MAX_LOCKS: usize = 1024;
+
+/// Canonical half-open range [start, end).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Lock {
+    pub start: u64,
+    pub end: u64,
+    pub exclusive: bool,
+}
+
+impl Lock {
+    fn overlaps(self, other: Self) -> bool {
+        self.start < other.end && other.start < self.end
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Op {
+    Query,
+    Set,
+    Unlock,
+}
+
+fn same_file(file: &OpenFile, other: &OpenFile) -> bool {
+    if file.fs_id != other.fs_id {
+        return false;
+    }
+    match (&file.tmpfs, &other.tmpfs) {
+        (Some(a), Some(b)) => return Arc::ptr_eq(&a.node, &b.node),
+        (None, None) => (),
+        _ => return false,
+    }
+    #[cfg(target_arch = "x86_64")]
+    match (&file.shm, &other.shm) {
+        (Some(a), Some(b)) => return Arc::ptr_eq(a, b),
+        (None, None) => (),
+        _ => return false,
+    }
+    // A replacement may reuse the pathname of a still-open, deleted file.
+    if file.path_retired || other.path_retired {
+        return file.path_retired
+            && other.path_retired
+            && file.inode != 0
+            && file.inode == other.inode;
+    }
+    file.path == other.path
+        || matches!(file.fs_id, 3 | 6) && file.path.eq_ignore_ascii_case(&other.path)
+}
+
+// A lock conversion replaces only the covered bytes. Split both edges
+// before coalescing adjacent ranges of equal type. Failure is atomic.
+fn replace(locks: &mut Vec<Lock>, request: Lock, unlock: bool) -> Result<(), FsError> {
+    let mut next = Vec::new();
+    next.try_reserve_exact(locks.len() + 2)
+        .map_err(|_| FsError::NoSpace)?;
+    for &old in locks.iter() {
+        if !request.overlaps(old) {
+            next.push(old);
+            continue;
+        }
+        if old.start < request.start {
+            next.push(Lock {
+                end: request.start,
+                ..old
+            });
+        }
+        if old.end > request.end {
+            next.push(Lock {
+                start: request.end,
+                ..old
+            });
+        }
+    }
+    if !unlock {
+        next.push(request);
+    }
+    next.sort_unstable_by_key(|r| r.start);
+    next.dedup_by(|b, a| {
+        if a.end == b.start && a.exclusive == b.exclusive {
+            a.end = b.end;
+            true
+        } else {
+            false
+        }
+    });
+    if next.len() > MAX_LOCKS {
+        return Err(FsError::NoSpace);
+    }
+    *locks = next;
+    Ok(())
+}
+
+/// Return a conflicting lock if present. The caller waits outside the VFS
+/// lock. The cookie prevents a pending call from locking a reused slot.
+pub(crate) fn attempt(
+    slot: FileDescriptor,
+    op: Op,
+    request: Lock,
+    cookie: &mut u64,
+) -> Result<Option<Lock>, FsError> {
+    let mut vfs = vfs_lock();
+    let files = &mut vfs.as_mut().ok_or(FsError::IoError)?.open_files;
+    let index = slot as usize;
+    let file = files
+        .get(index)
+        .and_then(Option::as_ref)
+        .ok_or(FsError::BadFd)?;
+    if file.refcount == 0 || (*cookie != 0 && *cookie != file.lock_cookie) {
+        return Err(FsError::BadFd);
+    }
+    if op == Op::Set
+        && if request.exclusive {
+            !file.flags.write
+        } else {
+            !file.flags.read
+        }
+    {
+        return Err(FsError::BadFd);
+    }
+    let mut conflict = None;
+    if op != Op::Unlock {
+        for (i, other) in files.iter().enumerate() {
+            let Some(other) = other else { continue };
+            if i == index
+                || other.refcount == 0
+                || other.ofd_locks.is_empty()
+                || !same_file(file, other)
+            {
+                continue;
+            }
+            if let Some(lock) = other
+                .ofd_locks
+                .iter()
+                .find(|lock| (lock.exclusive || request.exclusive) && lock.overlaps(request))
+            {
+                if conflict.is_none_or(|old: Lock| lock.start < old.start) {
+                    conflict = Some(*lock);
+                }
+            }
+        }
+    }
+    if op == Op::Query {
+        return Ok(conflict);
+    }
+    let file = files[index].as_mut().ok_or(FsError::BadFd)?;
+    if conflict.is_some() {
+        if file.lock_cookie == 0 {
+            file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        *cookie = file.lock_cookie;
+    } else {
+        replace(&mut file.ofd_locks, request, op == Op::Unlock)?;
+    }
+    Ok(conflict)
+}

@@ -88,6 +88,8 @@ pub struct OpenFile {
     pub advisory_lock: Option<bool>, // Some(true) = exclusive
     /// Assigned on contention so a waiting caller can detect slot reuse.
     pub lock_cookie: u64,
+    /// OFD byte-range locks follow the open description through dup and fork.
+    pub(crate) ofd_locks: Vec<crate::fs::vfs::ofd::Lock>,
     #[cfg(target_arch = "x86_64")]
     pub(crate) shm: Option<alloc::sync::Arc<crate::fs::vfs::shm::Object>>,
     /// FAT chain seek cache: (byte_offset, cluster) — avoids re-walking

@@ -469,6 +469,7 @@ impl Volume {
             refcount: 1,
             advisory_lock: None,
             lock_cookie: 0,
+            ofd_locks: Vec::new(),
             tmpfs: Some(Arc::new(Handle {
                 node: Pin::new(node),
                 flags,
