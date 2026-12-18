@@ -326,6 +326,7 @@ API void *HeapAlloc(u32, u32, u32);
 API int HeapFree(u32, u32, void *);
 API char *GetCommandLineA(void);
 API void *GetProcAddress(u32, const char *);
+#include "windows_memory_status.h"
 #include "windows_shlwapi.h"
 #include "windows_parameters.h"
 #include "windows_atoms.h"
@@ -1455,7 +1456,7 @@ static int profile_test(void) {
         !text_equal(path, L"%WxeCase%"))
         return 0;
     uint64_t kib = ~0ULL;
-    if (GetPhysicallyInstalledSystemMemory(0) || GetLastError() != 87)
+    if (!test_memory_status(GetModuleHandleA("kernel32.dll")) || GetPhysicallyInstalledSystemMemory(0) || GetLastError() != 87)
         return 0;
     if (GetPhysicallyInstalledSystemMemory(&kib)) {
         if (kib == ~0ULL || !kib)

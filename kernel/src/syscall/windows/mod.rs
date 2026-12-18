@@ -394,10 +394,22 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02b0 if super::syscall_capability_allowed(super::SYS_SYSINFO) => {
             let installed = crate::boot_info::installed_memory_kib().unwrap_or(0);
             let managed = crate::memory::physical::total_frames() as u64 * 4;
-            let mut size = [0u8; 16];
+            let mut size = [0u8; 40];
             size[..8].copy_from_slice(&installed.to_le_bytes());
-            size[8..].copy_from_slice(&managed.to_le_bytes());
-            return super::handlers::helpers::copy_to_user_bytes(a1, &size, 16) as u64;
+            size[8..16].copy_from_slice(&managed.to_le_bytes());
+            // Preserve the original two-field capacity query for old PE runtimes.
+            let len = if a2 == 40 {
+                let free = (crate::memory::physical::free_frames() as u64 * 4).min(managed);
+                let used = crate::task::scheduler::current_address_space_pages() * 4;
+                let load = (managed - free) * 100 / managed.max(1);
+                size[16..24].copy_from_slice(&free.to_le_bytes());
+                size[24..32].copy_from_slice(&used.to_le_bytes());
+                size[32..].copy_from_slice(&load.to_le_bytes());
+                size.len()
+            } else {
+                16
+            };
+            return super::handlers::helpers::copy_to_user_bytes(a1, &size[..len], len) as u64;
         }
         0x029d => {
             // CoCreateGuid returns an HRESULT. Use only a hardware-backed

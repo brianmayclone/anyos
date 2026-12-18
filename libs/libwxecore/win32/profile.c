@@ -201,16 +201,6 @@ void __stdcall GetSystemTimeAsFileTime(int64_t *);
 void WIN(GetSystemTimePreciseAsFileTime, 4) GetSystemTimePreciseAsFileTime(int64_t *time) {
     GetSystemTimeAsFileTime(time);
 }
-int WIN(GetSystemPowerStatus, 4) GetSystemPowerStatus(u32 *out) {
-    if (!out) {
-        SetLastError(87);
-        return 0;
-    }
-    // No battery telemetry or battery-saver policy is available yet.
-    out[0] = 0x00ffffff; // AC, battery flags and percentage unknown
-    out[1] = out[2] = UINT32_MAX;
-    return 1;
-}
 
 #include "../shell_folders.h"
 #include "global_atoms.h"

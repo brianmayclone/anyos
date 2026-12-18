@@ -47,6 +47,7 @@ static uintptr_t data_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) 
     return 0;
 }
 
+#include "windows_memory_status.h"
 static int test_window_text(uintptr_t user, uintptr_t h) {
     uintptr_t gdi = LoadLibraryA("gdi32.dll");
     uintptr_t (*get_dc)(uintptr_t) = GetProcAddress(user, "GetDC");
@@ -101,7 +102,7 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
     if (!allow || allow(0) || GetLastError() != 87 || allow(0xfffffffeu) ||
         !allow(0xffffffffu) || !allow(GetCurrentProcessId()))
         return 0;
-    if (!test_window_text(user, h))
+    if (!test_memory_status(LoadLibraryA("kernel32.dll")) || !test_window_text(user, h))
         return 0;
     unsigned (*color)(int) = GetProcAddress(user, "GetSysColor");
     if (!color || color(5) == color(8) || color(8) != color(18) || color(-1))

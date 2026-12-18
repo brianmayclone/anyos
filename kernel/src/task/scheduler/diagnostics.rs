@@ -4,6 +4,18 @@ use super::{get_cpu_id, SCHEDULER};
 use crate::task::thread::ThreadState;
 use alloc::vec::Vec;
 
+/// Approximate user memory charged to all threads sharing the caller's page table.
+pub(crate) fn current_address_space_pages() -> u64 {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return 0 };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return 0 };
+    let Some(pd) = sched.threads[idx].page_directory else { return 0 };
+    sched.threads.iter()
+        .filter(|t| t.page_directory == Some(pd) && t.state != ThreadState::Terminated)
+        .map(|t| u64::from(t.user_pages))
+        .sum()
+}
+
 /// Count live tasks without building the bounded, name-bearing ps snapshot.
 pub(crate) fn live_task_count() -> usize {
     let guard = SCHEDULER.lock();

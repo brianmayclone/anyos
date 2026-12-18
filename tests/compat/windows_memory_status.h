@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT
+// Both PE architectures must see the same layout and consistent accounting.
+#ifdef _M_IX86
+#define STATUS_CALL __stdcall
+#else
+#define STATUS_CALL
+#endif
+static int test_memory_status(uintptr_t kernel) {
+    int (STATUS_CALL *status)(void *) = GetProcAddress(kernel, "GlobalMemoryStatusEx");
+    int (STATUS_CALL *installed)(uint64_t *) = GetProcAddress(kernel, "GetPhysicallyInstalledSystemMemory");
+    int (STATUS_CALL *power)(unsigned *) = GetProcAddress(kernel, "GetSystemPowerStatus");
+    struct {
+        unsigned length, load;
+        uint64_t total, free, commit, remaining, space, available, extended;
+    } memory;
+    memory.length = 0;
+    uint64_t kib = 0;
+    unsigned battery[3];
+    if (!status || !power || !installed || status(0) || GetLastError() != 87 ||
+        status(&memory) || GetLastError() != 87 || power(0) || GetLastError() != 87 ||
+        installed(0) || GetLastError() != 87 || !power(battery))
+        return 0;
+    memory.length = sizeof memory;
+    if (!status(&memory) || memory.length != 64 || memory.load > 100 || !memory.total ||
+        memory.free > memory.total || memory.remaining > memory.commit || !memory.available ||
+        memory.available >= memory.space || memory.extended)
+        return 0;
+    return installed(&kib) ? kib >= (memory.total >> 10) : GetLastError() == 13;
+}
+#undef STATUS_CALL
