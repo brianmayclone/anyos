@@ -149,7 +149,8 @@ specific operations for each app.
 | [Linux Experience Extension](docs/lxe/README.md) | LXE runs selected Linux x86-64 and i386 programs. Both the Store and LXE Manager recovered from an incomplete Debian package list and installed the base environment. |
 | [LibreOffice](docs/lxe/cli.md#libreoffice) | Writer saved and reopened an ODT document. Calc calculated a formula and saved an ODS spreadsheet. |
 | [Chrome and Firefox](tests/compat/linux_gui.md) | Both browsers ran interactive local pages. Chrome also rendered WebGL 2 with VirGL. Linux sandbox support is incomplete. |
-| [Podman and Docker](https://github.com/brianmayclone/anyos/issues/349) | Install both from the Store. The command-line tools report their versions. Podman downloaded the official `hello-world` image layer but could not unpack it. Running local containers remains unverified. |
+| [Podman](docs/app-store.md#container-tools) | Podman pulled and unpacked the official `hello-world` image. It remained available after reboot. Startup fails while setting up the network namespace and shared memory. |
+| [Docker Engine](docs/app-store.md#container-tools) | Docker starts `containerd`, then stops because it requires Linux ABI 3.10 or newer. Local pulls and runs fail. |
 | [Snap](docs/lxe/cli.md#inspect-a-local-snap) | Inspect a local archive and list its files. Installing and running Snap apps remains unsupported. |
 | [Windows Experience Extension](docs/wxe/README.md) | WXE runs selected 64-bit Windows programs and a limited set of 32-bit apps. [Microsoft Office](docs/wxe/office.md) setup extracts files but installation remains incomplete. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) and [Minecraft Launcher](docs/lxe/minecraft.md) | Steam reaches its loading screen. Minecraft Launcher reaches sign-in. Gameplay remains unverified. |

@@ -70,9 +70,29 @@ results and system information to the vendor.
 ## Container tools
 
 Search for **Podman** or **Docker Engine** to install the Debian packages.
-These are command-line tools. The version checks for `podman`, `docker` and
-`dockerd` passed. See the [container tests](https://github.com/brianmayclone/anyos/issues/349)
-for the current status of image downloads and local execution.
+The command-line tools passed their version checks in LXE. Neither engine
+has successfully run a local container yet.
+
+| Tool | Official `docker.io/library/hello-world:latest` pull | Separate start with `--pull never` |
+|---|---|---|
+| Podman 4.3.1 | Downloaded, unpacked and saved with the VFS storage driver. The image was still listed after reboot. | Exited with 126 during [network namespace and shared memory setup](https://github.com/brianmayclone/anyos/issues/364). |
+| Docker Engine 20.10.24 | Exited with 1. The daemon connected to `containerd` but rejected [LXE's reported Linux ABI 3.2](https://github.com/brianmayclone/anyos/issues/361). Docker requires at least 3.10. | Exited with 125 because the daemon was unavailable. |
+
+To repeat the Podman check in an LXE installation with an empty image store,
+run these commands in the anyOS Terminal. The pull contacts Docker Hub.
+Some registry requests stalled during repeated guest tests.
+
+```sh
+lxe run /usr/bin/podman --storage-driver=vfs pull docker.io/library/hello-world
+lxe run /usr/bin/podman --storage-driver=vfs images
+lxe run /usr/bin/podman --storage-driver=vfs run --pull never --rm docker.io/library/hello-world
+```
+
+The [guest test](../tests/compat/linux_containers.py) installs both packages in a
+fresh anyOS image. Add `--hello-world` to test both engines against Docker Hub.
+The test requires successful pulls and the greeting from each local container.
+Track progress in [#349](https://github.com/brianmayclone/anyos/issues/349).
+
 
 ## Catalog and release images
 

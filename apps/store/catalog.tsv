@@ -19,5 +19,5 @@ limited	minecraft-launcher	Minecraft Launcher	games	Launcher update and sign-in 
 limited	default-jre	OpenJDK 17	dev	Java runtime. Command-line smoke test.	java,openjdk-17-jre,openjdk17,default-jre-headless,openjdk-17-jre-headless
 limited	chatgpt	ChatGPT	office	OpenAI desktop app. Installation tested. No window observed in the startup test.	chatgpt-desktop,openai-chatgpt
 limited	claude-desktop	Claude	office	Anthropic desktop app. Installation tested. Exits before opening a window.	claude,anthropic-claude,com.anthropic.Claude
-limited	podman	Podman	dev	Debian container CLI. Version check passed. Running local containers is unverified.	libpod
-limited	docker.io	Docker Engine	dev	Debian Docker CLI and daemon. Version checks passed. Running local containers is unverified.	docker,dockerd
+limited	podman	Podman	dev	Debian container CLI. VFS image pulls work. Local containers fail during startup.	libpod
+limited	docker.io	Docker Engine	dev	Debian Docker CLI. The daemon requires a newer Linux ABI. Local pulls and runs fail.	docker,dockerd
