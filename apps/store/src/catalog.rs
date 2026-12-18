@@ -367,6 +367,19 @@ mod tests {
     }
 
     #[test]
+    fn container_tools_install_the_debian_packages() {
+        let apps = tested(None);
+        for (query, id) in [("podman", "podman"), ("docker", "docker.io"), ("dockerd", "docker.io")] {
+            let item = apps.iter().find(|app| app.matches(query)).unwrap();
+            assert_eq!(item.id, id);
+            assert_eq!(item.category, "dev");
+            assert_eq!(item.coverage, Coverage::Limited);
+            assert_eq!(item.command(), Some(format!("lxe apt install -y {id}")));
+            assert!(debian(&apps, query).is_empty());
+        }
+    }
+
+    #[test]
     fn bundled_index_is_well_formed() {
         let mut packages = BTreeSet::new();
         for line in DEBIAN.lines() {
