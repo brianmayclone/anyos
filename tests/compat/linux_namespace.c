@@ -1794,6 +1794,41 @@ static int proc_start_time(unsigned long long *start) {
     return 0;
 }
 
+static int fifo_directory(void) {
+    char dir[] = "/tmp/fifo-dir-XXXXXX", old[96], moved[96], path[128];
+    CHECK(mkdtemp(dir));
+    snprintf(old, sizeof old, "%s/bundle", dir);
+    snprintf(moved, sizeof moved, "%s/.bundle", dir);
+    CHECK(!mkdir(old, 0700));
+    snprintf(path, sizeof path, "%s/log", old);
+    CHECK(!mkfifo(path, 0600));
+    int meta = open(path, O_PATH);
+    struct stat s;
+    CHECK(meta >= 0 && !fstat(meta, &s));
+    CHECK(!rename(old, moved));
+    CHECK(access(path, F_OK) == -1 && errno == ENOENT);
+    CHECK(rmdir(moved) == -1 && errno == ENOTEMPTY);
+    DIR *d = opendir(moved);
+    CHECK(d);
+    int seen = 0;
+    for (struct dirent *e; (e = readdir(d)); ) {
+        if (strcmp(e->d_name, "log")) continue;
+        CHECK(e->d_type == DT_FIFO && e->d_ino == s.st_ino);
+        ++seen;
+    }
+    CHECK(seen == 1);
+    int reader = openat(dirfd(d), "log", O_RDONLY | O_NONBLOCK);
+    snprintf(path, sizeof path, "/proc/self/fd/%d", meta);
+    int writer = open(path, O_WRONLY | O_NONBLOCK);
+    char c;
+    CHECK(reader >= 0 && writer >= 0 && write(writer, "x", 1) == 1 && read(reader, &c, 1) == 1 && c == 'x');
+    CHECK(!close(reader) && !close(writer) && !close(meta));
+    CHECK(!unlinkat(dirfd(d), "log", 0) && !closedir(d));
+    CHECK(!rmdir(moved) && !rmdir(dir));
+    puts("FIFO DIRECTORY PASS");
+    return 0;
+}
+
 static int proc_lifetime(void) {
     unsigned long long before = 0, after = 0;
     CHECK(!proc_start_time(&before));
@@ -3244,6 +3279,7 @@ int main(int argc, char **argv) {
     CHECK(disk_root() == 0);
     CHECK(nested_disk_root() == 0);
     CHECK(threaded_disk_root() == 0);
+    CHECK(!fifo_directory());
     CHECK(!proc_lifetime());
     CHECK(!proc_container());
     CHECK(private_worker_mount() == 0);

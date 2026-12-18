@@ -980,9 +980,13 @@ fn linux_renameat_impl(
         Err(errno) => return linux_err(errno),
     };
     if mounts::crosses_mount(&old_path, &new_path) || tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
-    if mounts::busy(&old_path) || mounts::busy(&new_path) || fifo::busy(&old_path) || fifo::busy(&new_path) {
+    if mounts::busy(&old_path) || mounts::busy(&new_path) {
         return linux_err(EBUSY);
     }
+    let change = match fifo::prepare_move(&old_path, &new_path) {
+        Ok(change) => change,
+        Err(errno) => return linux_err(errno),
+    };
     if (flags & RENAME_NOREPLACE) != 0
         && (crate::fs::vfs::stat(&new_path).is_ok() || crate::fs::vfs::lstat(&new_path).is_ok())
     {
@@ -990,6 +994,7 @@ fn linux_renameat_impl(
     }
     let ret = match crate::fs::vfs::rename(&old_path, &new_path) {
         Ok(()) => {
+            change.commit();
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
             opath::moved(&old_path, Some(&new_path));
@@ -1822,19 +1827,20 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     let start = position as usize;
     let mut written = 0usize;
     let mut next_index = start;
-    for (idx, entry) in entries.iter().enumerate().skip(start) {
-        let name = entry.name.as_bytes();
+    let pipes = fifo::children(&path);
+    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes).enumerate().skip(start) {
         let reclen = align_up(19 + name.len() + 1, 8);
         if written + reclen > count as usize {
             break;
         }
-        let ino = linux_dirent_inode(&path, &entry.name);
+        let ino = ino.unwrap_or_else(|| linux_dirent_inode(&path, name));
+        let name = name.as_bytes();
         let base = dirent_ptr + written as u64;
         unsafe {
             write_u64(base, 0, ino);
             write_u64(base, 8, (idx + 1) as u64);
             *((base + 16) as *mut u16) = reclen as u16;
-            *((base + 18) as *mut u8) = linux_dir_type(entry);
+            *((base + 18) as *mut u8) = dtype;
             core::ptr::copy_nonoverlapping(name.as_ptr(), (base + 19) as *mut u8, name.len());
             *((base + 19 + name.len() as u64) as *mut u8) = 0;
             if reclen > 20 + name.len() {
@@ -1892,13 +1898,14 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     let start = position as usize;
     let mut written = 0usize;
     let mut next_index = start;
-    for (idx, entry) in entries.iter().enumerate().skip(start) {
-        let name = entry.name.as_bytes();
+    let pipes = fifo::children(&path);
+    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes).enumerate().skip(start) {
         let reclen = align_up(18 + name.len() + 2, 8);
         if written + reclen > count as usize {
             break;
         }
-        let ino = linux_dirent_inode(&path, &entry.name);
+        let ino = ino.unwrap_or_else(|| linux_dirent_inode(&path, name));
+        let name = name.as_bytes();
         let base = dirent_ptr + written as u64;
         unsafe {
             write_u64(base, 0, ino);
@@ -1906,7 +1913,7 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
             *((base + 16) as *mut u16) = reclen as u16;
             core::ptr::copy_nonoverlapping(name.as_ptr(), (base + 18) as *mut u8, name.len());
             *((base + 18 + name.len() as u64) as *mut u8) = 0;
-            *((base + reclen as u64 - 1) as *mut u8) = linux_dir_type(entry);
+            *((base + reclen as u64 - 1) as *mut u8) = dtype;
             if reclen > 19 + name.len() {
                 core::ptr::write_bytes(
                     (base + 19 + name.len() as u64) as *mut u8,
@@ -1920,6 +1927,14 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     }
     let _ = crate::fs::vfs::lseek(global_id, next_index as i64, 0);
     written as u64
+}
+
+fn directory_entries<'a>(
+    entries: &'a [crate::fs::file::DirEntry],
+    pipes: &'a [(String, u32)],
+) -> impl Iterator<Item = (&'a str, u8, Option<u64>)> {
+    entries.iter().map(|e| (e.name.as_str(), linux_dir_type(e), None))
+        .chain(pipes.iter().map(|(name, ino)| (name.as_str(), 1, Some(*ino as u64)))) // DT_FIFO
 }
 
 fn linux_dirent_inode(parent: &str, name: &str) -> u64 {
