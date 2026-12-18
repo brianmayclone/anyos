@@ -103,6 +103,8 @@ pub(super) fn seek(
     } else {
         (i64::from(read_user_u32(output)?) << 32) | i64::from(distance as u32)
     };
+    let state = sharing::io(fd);
+    let _guard = state.as_ref().map(|s| s.position.lock());
     let pos = crate::fs::vfs::lseek(global_id, distance, whence).ok()?;
     if extended {
         return Some((output == 0 || write_user_u64(output, pos)) as u64);
@@ -537,7 +539,7 @@ pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<
         // and close a new file without truncating an existing entry.
         if unique == 0 {
             edit_path(&path, true)?;
-            match open_wxe_file_handle(&path, GENERIC_WRITE, CREATE_NEW, 0) {
+            match open_wxe_file_handle(&path, GENERIC_WRITE, CREATE_NEW, 0, false) {
                 Ok(fd) => { sharing::close(fd as u32); }
                 Err(STATUS_OBJECT_NAME_COLLISION) => continue,
                 Err(STATUS_OBJECT_NAME_NOT_FOUND) => return Err(3),

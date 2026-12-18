@@ -1,0 +1,194 @@
+//! Win64 disk I/O can finish inline even on FILE_FLAG_OVERLAPPED handles.
+//! Preserve the caller's offset, publish the byte count before status, and
+//! signal the captured event only after both are visible. No APC is queued.
+use super::*;
+use crate::syscall::handlers::{self, helpers};
+use core::sync::atomic::{fence, Ordering};
+
+pub(super) const READ: u32 = 0x02b9;
+pub(super) const WRITE: u32 = 0x02ba;
+pub(super) const RESULT: u32 = 0x02bb;
+const PENDING: u32 = 0x103;
+const END_OF_FILE: u32 = 0xc000_0011;
+const IO_DEVICE_ERROR: u32 = 0xc000_0185;
+
+fn fail(error: u32) -> u64 {
+    write_user_u32(last_error_address(), error);
+    0
+}
+
+fn status_error(status: u32) -> u32 {
+    match status {
+        END_OF_FILE => 38,
+        STATUS_INVALID_HANDLE => 6,
+        STATUS_ACCESS_DENIED => 5,
+        STATUS_INVALID_PARAMETER => 87,
+        STATUS_ACCESS_VIOLATION => 998,
+        PENDING => 996,
+        _ => 1117,
+    }
+}
+
+pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
+    let (buffer, len, count) = (regs.rdx, regs.r8 as u32, regs.r9);
+    if count != 0 && !write_user_u32(count, 0) {
+        return fail(998);
+    }
+    let Some(ov) = stack_arg(regs, 5) else {
+        return fail(998);
+    };
+    let Some(fd) = map_fd_handle(regs.r10) else {
+        return fail(6);
+    };
+    if len > MAX_NT_IO_COPY || (len != 0 && buffer == 0) {
+        return fail(87);
+    }
+    let state = sharing::io(fd);
+    if write && state.as_ref().is_some_and(|s| !s.can_write) {
+        return fail(5);
+    }
+    let perform = || {
+        if write {
+            handlers::sys_write(fd, buffer, len)
+        } else {
+            handlers::sys_read(fd, buffer, len)
+        }
+    };
+    if ov == 0 {
+        if state.as_ref().is_some_and(|s| s.overlapped) {
+            return fail(87);
+        }
+        let _guard = state.as_ref().map(|s| s.position.lock());
+        let n = perform();
+        if is_syscall_error(n) {
+            return fail(6);
+        }
+        return if count == 0 || write_user_u32(count, n) {
+            1
+        } else {
+            fail(998)
+        };
+    }
+    let Some(state) = state else {
+        return fail(if crate::task::scheduler::current_fd_get(fd).is_some() {
+            50
+        } else {
+            6
+        });
+    };
+    if !helpers::is_user_range_writable(ov, 32) {
+        return fail(998);
+    }
+    let (Some(offset), Some(h)) = (read_user_u64(ov + 16), read_user_u64(ov + 24)) else {
+        return fail(998);
+    };
+    let append = write && offset == u64::MAX;
+    if !append && offset > i64::MAX as u64 - len as u64 {
+        return fail(87);
+    }
+    let event = if h == 0 {
+        None
+    } else {
+        match handles::completion_event(h) {
+            Ok(event) => Some(event),
+            Err(error) => return fail(error),
+        }
+    };
+    let _guard = state.position.lock();
+    let Some(id) = files::regular_file(fd) else {
+        return fail(6);
+    };
+    if !sharing::io(fd).is_some_and(|s| alloc::sync::Arc::ptr_eq(&s, &state)) {
+        return fail(6);
+    }
+    use crate::fs::vfs::lseek;
+    let Ok(old) = lseek(id, 0, 1) else {
+        return fail(50);
+    };
+    if let Some(ref signal) = event {
+        signal.store(false, Ordering::Release);
+    }
+    if !write_user_u64(ov + 8, 0) || !write_user_u64(ov, PENDING as u64) {
+        return fail(998);
+    }
+    let seek = if append {
+        lseek(id, 0, 2)
+    } else {
+        lseek(id, offset as i64, 0)
+    };
+    let (mut status, n) = if seek.is_err() {
+        (STATUS_INVALID_PARAMETER, 0)
+    } else {
+        let n = perform();
+        if is_syscall_error(n) {
+            (IO_DEVICE_ERROR, 0)
+        } else if !write && len != 0 && n == 0 && state.overlapped {
+            (END_OF_FILE, 0)
+        } else {
+            (STATUS_SUCCESS, n)
+        }
+    };
+    if state.overlapped && lseek(id, old as i64, 0).is_err() {
+        status = IO_DEVICE_ERROR;
+    }
+    if !write_user_u64(ov + 8, n as u64) || (count != 0 && !write_user_u32(count, n)) {
+        status = STATUS_ACCESS_VIOLATION;
+    }
+    fence(Ordering::Release);
+    if !write_user_u64(ov, status as u64) {
+        status = STATUS_ACCESS_VIOLATION;
+    }
+    if let Some(signal) = event {
+        signal.store(true, Ordering::Release);
+    }
+    if status == STATUS_SUCCESS {
+        1
+    } else {
+        fail(status_error(status))
+    }
+}
+
+pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
+    if map_fd_handle(handle)
+        .and_then(files::regular_file)
+        .is_none()
+    {
+        return fail(6);
+    }
+    if !helpers::is_user_range_accessible(ov, 32) || out == 0 {
+        return fail(87);
+    }
+    let Some(mut status) = read_user_u32(ov) else {
+        return fail(998);
+    };
+    if status == PENDING && wait {
+        let Some(event) = read_user_u64(ov + 24) else {
+            return fail(998);
+        };
+        if event == 0 {
+            return fail(50); // No wait on an unsignalled file object.
+        }
+        if !matches!(handles::lookup(event), Some(handles::Object::Event { .. })) {
+            return fail(6);
+        }
+        if handles::wait(event, u32::MAX) != 0 {
+            return 0;
+        }
+        let Some(completed) = read_user_u32(ov) else {
+            return fail(998);
+        };
+        status = completed;
+    }
+    if status != STATUS_SUCCESS {
+        return fail(status_error(status));
+    }
+    fence(Ordering::Acquire);
+    let Some(n) = read_user_u32(ov + 8) else {
+        return fail(998);
+    };
+    if write_user_u32(out, n) {
+        1
+    } else {
+        fail(998)
+    }
+}

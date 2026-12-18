@@ -50,6 +50,7 @@ pub(super) enum Object {
     Event {
         manual: bool,
         signal: Arc<AtomicBool>,
+        access: u32,
     },
 }
 
@@ -154,12 +155,24 @@ pub(super) fn create_event(manual: u64, initial: u64, name: u64) -> u64 {
     open(Object::Event {
         manual: manual as u32 != 0,
         signal: Arc::new(AtomicBool::new(initial as u32 != 0)),
+        access: 0x1f0003,
     })
 }
 
+pub(super) fn completion_event(handle: u64) -> Result<Arc<AtomicBool>, u32> {
+    let Some(Object::Event { signal, access, .. }) = lookup(handle) else {
+        return Err(6);
+    };
+    if access & 2 == 0 { // EVENT_MODIFY_STATE
+        return Err(5);
+    }
+    Ok(signal)
+}
+
 pub(super) fn set_event(handle: u64, state: bool) -> u64 {
-    let Some(Object::Event { signal, .. }) = lookup(handle) else {
-        return 0;
+    let signal = match completion_event(handle) {
+        Ok(signal) => signal,
+        Err(error) => return fail(error),
     };
     signal.store(state, Ordering::Release);
     1
@@ -404,7 +417,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
                 return 0;
             }
         }
-        if let Object::Event { manual, signal } = &object {
+        if let Object::Event { manual, signal, .. } = &object {
             let signaled = if *manual {
                 signal.load(Ordering::Acquire)
             } else {

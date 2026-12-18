@@ -25,8 +25,10 @@ DISPATCH_IMPORT int WxeReadFile(uintptr_t, void *, u32, u32 *, void *);
 WIN(WxeDispatchRead, 20) int WxeDispatchRead(uintptr_t h, void *data, u32 bytes, u32 *read, void *overlap) {
     if (read)
         *read = 0;
-    if (overlap || (!data && bytes)) {
-        SetLastError(overlap ? 50 : 87);
+    if (overlap)
+        return WxeReadFile(h, data, bytes, read, overlap);
+    if (!data && bytes) {
+        SetLastError(87);
         return 0;
     }
     u32 actual = 0;

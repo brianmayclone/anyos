@@ -56,8 +56,11 @@ static void test_alertable_wait(void) {
             ExitProcess(234);
 }
 
+#include "windows_overlapped.h"
+
 static void test_dispatch(void) {
     test_alertable_wait();
+    test_disk_completion();
     _Alignas(16) uintptr_t head[2], a[2], b[2];
     InitializeSListHead(head);
     if (InterlockedPushEntrySList(head, a) || InterlockedPushEntrySList(head, b) != a ||

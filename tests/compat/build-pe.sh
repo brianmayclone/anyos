@@ -17,6 +17,8 @@ EXPORTS
  GlobalFlags
  GetStdHandle
  WriteFile
+ GetOverlappedResult
+ SetFilePointerEx
  ReadFile
  CreatePipe
  CreateProcessW

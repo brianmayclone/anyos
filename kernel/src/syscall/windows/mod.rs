@@ -16,6 +16,7 @@ mod crt;
 mod files;
 mod handles;
 mod net;
+mod overlapped;
 #[cfg(target_arch = "x86_64")]
 mod sections;
 #[cfg(target_arch = "x86_64")]
@@ -283,6 +284,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
 
     match nr {
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
+        overlapped::READ | overlapped::WRITE => {
+            return overlapped::transfer(regs, nr == overlapped::WRITE);
+        }
+        overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
         0x02a1 => return net::lookup(a1, a2, a3),
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         // Only the read-only native network queries cross this bridge.
@@ -1062,7 +1067,8 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     if !(CREATE_NEW..=TRUNCATE_EXISTING).contains(&creation) {
         return INVALID_HANDLE_VALUE;
     }
-    match open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32) {
+    let overlapped = stack_arg(regs, 6).unwrap_or(0) & 0x4000_0000 != 0;
+    match open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32, overlapped) {
         Ok(handle) => handle,
         Err(status) => {
             let error = match status {
@@ -1160,7 +1166,7 @@ fn nt_open_path(
     if !valid(file_handle_ptr, 8) || !valid(io_status, 16) {
         return STATUS_ACCESS_VIOLATION;
     }
-    let status = match open_wxe_file_handle(path, desired_access, creation, share) {
+    let status = match open_wxe_file_handle(path, desired_access, creation, share, false) {
         Ok(handle) if write_user_u64(file_handle_ptr, handle) => STATUS_SUCCESS,
         Ok(handle) => {
             nt_close(handle);
@@ -1227,7 +1233,9 @@ fn nt_query_information_file(
     STATUS_SUCCESS
 }
 
-fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64, share: u32) -> Result<u64, u32> {
+fn open_wxe_file_handle(
+    path: &str, desired_access: u64, creation: u64, share: u32, overlapped: bool,
+) -> Result<u64, u32> {
     if is_console_input_name(path) {
         return Ok(STD_INPUT_HANDLE);
     }
@@ -1264,7 +1272,7 @@ fn open_wxe_file_handle(path: &str, desired_access: u64, creation: u64, share: u
     })?;
     match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::File { global_id })
     {
-        Some(fd) => reservation.attach(fd).inspect_err(|_| {
+        Some(fd) => reservation.attach(fd, overlapped).inspect_err(|_| {
             crate::syscall::handlers::sys_close(fd);
         }),
         None => {
