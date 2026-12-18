@@ -4,6 +4,10 @@
 #include "dispatcher.h"
 
 #ifdef _M_IX86
+unsigned char WIN(CreateSymbolicLinkW, 12) CreateSymbolicLinkW(const u16 *link, const u16 *target, u32 flags) {
+    return wxe_call(0x02da, U(link), U(target), flags, 0) != 0;
+}
+
 int WIN(SetEndOfFile, 4) SetEndOfFile(u32 handle) { return wxe_call(0x0261, handle, 0, 0, 0); }
 int WIN(FlushFileBuffers, 4) FlushFileBuffers(u32 handle) { return wxe_call(0x02ca, handle, 0, 0, 0); }
 

@@ -177,7 +177,7 @@ fn query_path(ptr: u64, wide: bool) -> Result<String, u32> {
 
 fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
     use crate::fs::vfs::{self, FsError};
-    match vfs::stat(path) {
+    match vfs::lstat(path) {
         Ok(st) => Ok(st),
         Err(FsError::NotFound) => {
             let (parent, _) = path.rsplit_once('/').ok_or(3u32)?;
@@ -244,6 +244,7 @@ fn flags(kind: crate::fs::file::FileType, mode: u16, dos: u8) -> u32 {
 }
 
 fn attribute_flags(stat: &crate::fs::vfs::StatResult) -> u32 {
+    if stat.is_symlink { return 0x400; } // FILE_ATTRIBUTE_REPARSE_POINT
     flags(stat.file_type, stat.mode, stat.dos_attrs)
 }
 
@@ -729,6 +730,67 @@ pub(super) fn inherited_directory_mode(path: &str) -> Result<Option<u16>, crate:
     checked_parent(path, true, false)
 }
 
+/// Create a file link on the mapped local drive. Keep relative targets
+/// relative to the link's directory, independent of the process CWD.
+pub(super) fn symbolic_link(to: u64, from: u64, flags: u32) -> Result<u64, u32> {
+    use crate::fs::{file::FileType, vfs::{self, FsError}};
+    if flags & !3 != 0 { return Err(87); }
+    // The backing link metadata cannot distinguish a dangling directory link.
+    if flags & 1 != 0 { return Err(50); }
+    if !super::super::syscall_capability_allowed(super::super::SYS_SYMLINK) {
+        return Err(5);
+    }
+    let local = |ptr| -> Result<String, u32> {
+        let path = read_wxe_string(ptr, true).filter(|s| !s.is_empty()).ok_or(87u32)?;
+        let name = path.strip_prefix(r"\\?\").unwrap_or(&path);
+        let drive = name.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("C:"));
+        if name.starts_with(r"\\") || name.starts_with('/') || name.starts_with(r"\??\")
+            || (drive && !name[2..].starts_with(['\\', '/']))
+            || (!drive && (name.contains(':') || path != name))
+            || name.ends_with(['\\', '/']) || path.trim() != path
+        {
+            return Err(123);
+        }
+        Ok(path)
+    };
+    let link = edit_path(&local(to)?, true)?;
+    let target = local(from)?;
+    let (parent, _) = link.rsplit_once('/').ok_or(123u32)?;
+    let (stored, resolved) = if target.starts_with('\\') || target.as_bytes().get(1) == Some(&b':') {
+        let path = dos_path_to_native(&target).ok_or(123u32)?;
+        (path.clone(), path)
+    } else {
+        let path = target.replace('\\', "/");
+        let absolute = crate::fs::path::normalize(&alloc::format!("{parent}/{path}"));
+        (path, absolute)
+    };
+    // Disallow redirections through other links, including links in parents.
+    // The target may be absent, but its resolved location must remain local.
+    for path in [parent, resolved.as_str()] {
+        if path != WXE_DRIVE_C_ROOT && !path.starts_with("/System/var/wxe/drive_c/") {
+            return Err(5);
+        }
+        let mut rest = path;
+        loop {
+            match vfs::lstat(rest) {
+                Ok(st) if st.is_symlink => return Err(5),
+                Ok(st) if rest == resolved && st.file_type == FileType::Directory => return Err(267),
+                Ok(_) | Err(FsError::NotFound) => {}
+                Err(e) => return Err(file_error(e)),
+            }
+            if rest == WXE_DRIVE_C_ROOT { break; }
+            rest = rest.rsplit_once('/').ok_or(5u32)?.0;
+        }
+    }
+    if link.eq_ignore_ascii_case(&resolved) { return Err(87); }
+    vfs::create_symlink(&link, &stored).map_err(|e| match e {
+        FsError::NotSupported => 50,
+        FsError::InvalidPath => 123,
+        _ => file_error(e),
+    })?;
+    Ok(1)
+}
+
 pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
     use crate::fs::vfs::{ofd, FsError};
     if reserved != 0 { return Err(87); }
@@ -849,8 +911,13 @@ fn file_error(error: crate::fs::vfs::FsError) -> u32 {
 }
 
 fn existing_file(ptr: u64) -> Result<String, u32> {
+    checked_file(ptr, false)
+}
+
+fn checked_file(ptr: u64, unlink: bool) -> Result<String, u32> {
     let path = edit_path(&read_wxe_string(ptr, true).ok_or(87u32)?, false)?;
-    let st = crate::fs::vfs::stat(&path).map_err(file_error)?;
+    let st = crate::fs::vfs::lstat(&path).map_err(file_error)?;
+    if unlink && st.is_symlink { return Ok(path); }
     if st.file_type != crate::fs::file::FileType::Regular || st.is_symlink || read_only(st.mode) || st.dos_attrs & 1 != 0 {
         return Err(5);
     }
@@ -889,7 +956,7 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
 }
 
 pub(super) fn delete_file(ptr: u64) -> Result<u64, u32> {
-    let path = existing_file(ptr)?;
+    let path = checked_file(ptr, true)?;
     let _delete = sharing::Reservation::deletion(&path)?;
     crate::fs::vfs::delete(&path).map_err(file_error)?;
     Ok(1)

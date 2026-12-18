@@ -498,9 +498,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 0x8000_4003 // E_POINTER
             };
         }
-        0x0297..=0x029b | 0x02a8..=0x02a9 | 0x02b4 | 0x02d0..=0x02d1 | 0x02d3 | 0x02d5..=0x02d6 => {
+        0x0297..=0x029b | 0x02a8..=0x02a9 | 0x02b4 | 0x02d0..=0x02d1 | 0x02d3 | 0x02d5..=0x02d6 | 0x02da => {
             let result = match nr {
                 0x0297 => files::create_directory(a1),
+                0x02da => files::symbolic_link(a1, a2, a3 as u32),
                 0x02d3 => files::hard_link(a1, a2, a3),
                 0x02d5 | 0x02d6 => files::set_attributes(a1, a2 as u32, nr == 0x02d6),
                 0x0298 => files::temp_path(a1 as u32, a2),

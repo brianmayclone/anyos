@@ -88,6 +88,25 @@ done:
     return CloseHandle(h) && ok;
 }
 
+static int test_symbolic_link(const uint16_t *src, const uint16_t *dst, unsigned bytes) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    unsigned char (__stdcall *create)(const uint16_t *, const uint16_t *, unsigned) =
+        GetProcAddress(module, "CreateSymbolicLinkW");
+    unsigned (__stdcall *attrs)(const uint16_t *) = GetProcAddress(module, "GetFileAttributesW");
+    if (!create || !attrs || !DeleteFileW(dst) || create(dst, src, 4) || GetLastError() != 87 ||
+        create(dst, L"C:\\..\\outside", 0) || create(dst, L"\\\\host\\share\\name", 0))
+        return 0;
+    if (!create(dst, src, 0) || create(dst, src, 0) || GetLastError() != 183 ||
+        attrs(dst) != 0x400 || !copy_contents(dst, bytes) || !DeleteFileW(dst) ||
+        !copy_contents(src, bytes))
+        return 0;
+    const uint16_t *base = src;
+    for (const uint16_t *p = src; *p; ++p)
+        if (*p == '\\') base = p + 1;
+    return create(dst, base, 2) && copy_contents(dst, bytes) && DeleteFileW(dst) &&
+           create(dst, L"missing-target.tmp", 0) && attrs(dst) == 0x400 && DeleteFileW(dst);
+}
+
 static int empty_directory(const uint16_t *dir) {
     uintptr_t module = GetModuleHandleA("kernel32.dll");
     uintptr_t (__stdcall *first)(const uint16_t *, void *) = GetProcAddress(module, "FindFirstFileW");
@@ -168,6 +187,9 @@ static int test_copy_file(void) {
         !copy_contents(dst, sizeof payload))
         goto cleanup;
 #endif
+    code = 219;
+    if (!test_symbolic_link(src, dst, sizeof payload))
+        goto cleanup;
     code = 216;
     if (!CopyFileW(src, dst, 0) || !copy_contents(dst, sizeof payload) ||
 #ifndef _M_IX86
