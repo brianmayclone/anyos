@@ -104,6 +104,16 @@ Die Unterschiede in der Systemlast erlauben keine isolierte Aussage zur
 Wirkung der Layoutänderungen. Das [Zwischenziel von 5 bis 7 Punkten](https://github.com/brianmayclone/anyos/issues/517)
 bleibt offen.
 
+Ein ergänzender Host-Test mit dem Preact-Bundle von Speedometer 3.1
+verglich vier Laufpaare in wechselnder Reihenfolge. Nach dem Anlegen von
+100 Aufgaben wurden in einem DOM mit 6.034 Knoten alle 100 Kontrollkästchen
+umgeschaltet. Mit den optimierten Vergleichssprüngen und Nullprüfungen in
+libjs sank der Median der Ereignisverarbeitung einschließlich DOM-Änderungen
+von 1.280 auf 1.185 ms. Die Zahl der Aufrufe der Interpreter-Hauptschleife
+sank im Profil von 54.141.067 auf 48.606.523. Die Hostlast schwankte.
+Dieser Teiltest lässt Layout und Darstellung aus und ergibt keinen
+Speedometer-Punktwert.
+
 Lauf 131 endete mit 200 Frames und 580 vollständigen Aktionspaaren.
 Die Aufnahme `build/videos/speedometer-anyos-131.mp4` dauert 440,167 Sekunden.
 Von 13.205 Ausgabe-Frames wurden bei 90 Abtastzeitpunkten Bilder wiederholt.
