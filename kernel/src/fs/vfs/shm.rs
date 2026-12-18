@@ -332,6 +332,7 @@ fn description(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32,
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     state.open_files[fd as usize] = Some(OpenFile {
+        dos_attrs: 0,
         fd,
         path: String::new(),
         file_type: FileType::Regular,

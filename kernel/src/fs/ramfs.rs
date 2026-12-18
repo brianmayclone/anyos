@@ -239,6 +239,7 @@ impl RamFs {
         for (name, child_idx) in &node.children {
             let child = &self.nodes[*child_idx as usize];
             entries.push(DirEntry {
+                dos_attrs: 0,
                 name: name.clone(),
                 file_type: child.file_type,
                 size: child.data.len() as u64,

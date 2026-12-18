@@ -238,6 +238,8 @@ const ENTRY_FILENAME: u8 = 0xC1;
 const FLAG_CONTIGUOUS: u8 = 0x02;
 
 // File attributes
+// Only bits shared by exFAT and Win32. Never modify structural attributes.
+pub(crate) const DOS_MASK: u8 = 0x27;
 const ATTR_DIRECTORY: u16 = 0x0010;
 const ATTR_ARCHIVE: u16 = 0x0020;
 /// Custom symlink attribute (bit 10, unused by exFAT spec).
@@ -2136,6 +2138,7 @@ impl ExFatFs {
             let mode = if mode == 0 { 0xFFF } else { mode };
 
             entries.push(DirEntry {
+                dos_attrs: attributes as u8 & DOS_MASK,
                 name: name_str,
                 file_type,
                 size: data_length,
@@ -2301,6 +2304,7 @@ impl ExFatFs {
         let path = path.trim_start_matches('/');
         if path.is_empty() {
             return Ok(ResolvedEntry {
+                dos_attrs: 0,
                 inode: self.root_cluster,
                 file_type: FileType::Directory,
                 size: 0,
@@ -2341,6 +2345,7 @@ impl ExFatFs {
                         };
                         let inode = encode_inode(found.first_cluster, found.contiguous);
                         return Ok(ResolvedEntry {
+                            dos_attrs: found.attributes as u8 & DOS_MASK,
                             inode,
                             file_type: ft,
                             size: found.data_length,
@@ -2371,7 +2376,7 @@ impl ExFatFs {
         &self,
         dir_cluster: u32,
         name: &str,
-    ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, FileTimes), FsError> {
+    ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, FileTimes, u8), FsError> {
         if let Some(found) = self.dir_cache_lookup(dir_cluster, name) {
             self.validate_found_entry_cluster(&found, name)?;
             let is_symlink = found.attributes & ATTR_SYMLINK != 0;
@@ -2391,6 +2396,7 @@ impl ExFatFs {
                 found.gid,
                 found.mode,
                 found.times,
+                found.attributes as u8 & DOS_MASK,
             ));
         }
 
@@ -2416,6 +2422,7 @@ impl ExFatFs {
                     found.gid,
                     found.mode,
                     found.times,
+                    found.attributes as u8 & DOS_MASK,
                 ))
             }
             None => Err(FsError::NotFound),
@@ -2468,6 +2475,24 @@ impl ExFatFs {
         self.patch_metadata(path, |entry, _| {
             entry[6..8].copy_from_slice(&uid.to_le_bytes());
             entry[8..10].copy_from_slice(&gid.to_le_bytes());
+            Ok(())
+        }).map(|_| ())
+    }
+
+    pub(crate) fn set_dos_attributes(
+        &mut self,
+        path: &str,
+        attrs: u8,
+        checked: (u16, u16, u16),
+    ) -> Result<(), FsError> {
+        self.patch_metadata(path, |entry, found| {
+            if checked != (found.uid, found.gid, found.mode)
+                || found.attributes & ATTR_SYMLINK != 0
+                || found.unwritten
+            {
+                return Err(FsError::PermissionDenied);
+            }
+            entry[4] = (entry[4] & !DOS_MASK) | (attrs & DOS_MASK);
             Ok(())
         }).map(|_| ())
     }
@@ -4054,7 +4079,7 @@ impl Filesystem for ExFatFsDriver {
             _ => {
                 fs.create_file_with_mode(parent_cluster, name, mode)?;
                 // create_file returns (), re-lookup the new child's inode.
-                let (child_inode, _, _, _, _, _, _, _) = fs.lookup_in_dir(parent_cluster, name)?;
+                let (child_inode, ..) = fs.lookup_in_dir(parent_cluster, name)?;
                 Ok(child_inode)
             }
         }
@@ -4181,6 +4206,7 @@ impl Filesystem for ExFatFsDriver {
         let entry =
             crate::fs::vfs::path::resolve_exfat_path(&fs, path, /* follow_last = */ false)?;
         Ok(StatResult {
+            dos_attrs: entry.dos_attrs,
             file_type: entry.file_type,
             size: entry.size,
             is_symlink: entry.is_symlink,

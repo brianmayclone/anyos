@@ -221,6 +221,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:result" => priv_syscall_stub(0x02bb),
         "win32:file:attributes-a" => raw_syscall_stub(0x0107),
         "win32:file:attributes-w" => raw_syscall_stub(0x0108),
+        "win32:file:set-attributes-a" => priv_syscall_stub(0x02d5),
+        "win32:file:set-attributes-w" => priv_syscall_stub(0x02d6),
         "win32:file:size" => raw_syscall_stub(0x0260),
         "win32:file:section" => raw_syscall_stub(0x026d),
         "win32:file:map" => raw_syscall_stub(0x026e),

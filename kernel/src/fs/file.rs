@@ -62,6 +62,8 @@ impl FileFlags {
 /// An open file description (global, shared via refcount across fork/dup).
 /// The `fd` field is the global slot index in the VFS open_files table.
 pub struct OpenFile {
+    /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
+    pub dos_attrs: u8,
     pub fd: FileDescriptor,
     pub path: String,
     pub file_type: FileType,
@@ -141,6 +143,8 @@ impl ReadAheadState {
 
 #[derive(Debug, Clone)]
 pub struct DirEntry {
+    /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
+    pub dos_attrs: u8,
     pub name: String,
     pub file_type: FileType,
     pub size: u64,

@@ -1328,6 +1328,7 @@ impl CoreFsDriver {
             FsError::NotFound
         })?;
         Ok(ResolvedEntry {
+            dos_attrs: 0,
             inode: CoreFsDriver::inode_u32_from_id(i.id),
             file_type: kind_to_file_type(i.kind),
             size: i.size as u64,
@@ -1456,6 +1457,7 @@ impl Filesystem for CoreFsDriver {
                     continue;
                 }
                 entries.push(DirEntry {
+                    dos_attrs: 0,
                     name: rest.to_string(),
                     file_type: kind_to_file_type(i.kind),
                     size: i.size as u64,
@@ -1591,6 +1593,7 @@ impl Filesystem for CoreFsDriver {
         inner.refresh_indexes_for_tests();
         let i = inner.inode_by_path(path).ok_or(FsError::NotFound)?;
         Ok(StatResult {
+            dos_attrs: 0,
             file_type: kind_to_file_type(i.kind),
             size: i.size as u64,
             is_symlink: matches!(i.kind, InodeKind::Symlink),

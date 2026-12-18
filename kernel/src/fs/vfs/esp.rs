@@ -77,6 +77,7 @@ pub(super) fn open(
 ) -> Result<FileDescriptor, FsError> {
     let (inode, file_type, size) = driver.lock().open(rel, flags)?;
     insert_detached_open(DetachedOpenResult {
+        dos_attrs: 0,
         swap_reservation: 0,
         mode: if file_type == FileType::Directory { 0o755 } else { 0o644 },
         times: Default::default(),
@@ -99,6 +100,7 @@ pub(super) fn stat(driver: &Volume, path: &str) -> Result<StatResult, FsError> {
         0o644
     };
     Ok(StatResult {
+        dos_attrs: 0,
         file_type,
         size: size as u64,
         is_symlink: false,

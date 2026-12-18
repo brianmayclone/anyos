@@ -107,6 +107,7 @@ pub trait Filesystem: Send + Sync {
     fn stat(&self, path: &str) -> Result<StatResult, FsError> {
         let (_inode, file_type, size) = self.lookup(path)?;
         Ok(StatResult {
+            dos_attrs: 0,
             file_type,
             size,
             is_symlink: false,
@@ -280,6 +281,8 @@ pub enum FsError {
 
 /// Stat result with permission info.
 pub struct StatResult {
+    /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
+    pub dos_attrs: u8,
     pub file_type: FileType,
     pub size: u64,
     pub is_symlink: bool,

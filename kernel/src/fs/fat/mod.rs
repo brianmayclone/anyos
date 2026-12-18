@@ -422,6 +422,7 @@ impl Filesystem for FatFsDriver {
         // owner=root.  Symlinks aren't a FAT feature.
         let (_inode, file_type, size, mtime) = fs.stat_path(path)?;
         Ok(StatResult {
+            dos_attrs: 0,
             file_type,
             size: size as u64,
             is_symlink: false,

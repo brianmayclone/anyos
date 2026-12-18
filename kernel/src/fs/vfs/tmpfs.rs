@@ -300,6 +300,7 @@ impl Node {
     pub fn stat(&self) -> StatResult {
         let data = self.data.lock();
         StatResult {
+            dos_attrs: 0,
             file_type: self.kind,
             size: self.link.as_ref().map_or(data.len, String::len) as u64,
             is_symlink: self.link.is_some(),
@@ -737,6 +738,7 @@ impl Volume {
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         let fd = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         state.open_files[fd as usize] = Some(OpenFile {
+            dos_attrs: 0,
             fd,
             path: String::from(path),
             file_type: st.file_type,
@@ -823,6 +825,7 @@ impl Volume {
         for entry in tree.entries.iter().filter(|e| e.parent == parent.ino) {
             let st = entry.node.stat();
             out.push(DirEntry {
+                dos_attrs: 0,
                 name: entry.name.clone(),
                 file_type: st.file_type,
                 size: st.size,
@@ -835,6 +838,7 @@ impl Volume {
         if let Some(instance) = self.quota.devpts {
             for (number, uid, gid) in instance.entries() {
                 out.push(DirEntry {
+                    dos_attrs: 0,
                     name: alloc::format!("{}", number),
                     file_type: FileType::Device,
                     size: 0,

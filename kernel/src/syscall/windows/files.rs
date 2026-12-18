@@ -192,16 +192,42 @@ pub(super) fn attributes_ex(ptr: u64, level: u32, out: u64) -> Result<u64, u32> 
     Ok(1)
 }
 
-fn attribute_flags(stat: &crate::fs::vfs::StatResult) -> u32 {
-    let mut attrs = if stat.file_type == crate::fs::file::FileType::Directory {
-        FILE_ATTRIBUTE_DIRECTORY
-    } else {
-        FILE_ATTRIBUTE_NORMAL
-    };
-    if read_only(stat.mode) {
+pub(super) fn set_attributes(ptr: u64, attrs: u32, wide: bool) -> Result<u64, u32> {
+    use crate::fs::{exfat::DOS_MASK, permissions, vfs};
+    let path = query_path(ptr, wide)?;
+    if !path.starts_with("/System/var/wxe/drive_c/") {
+        return Err(5);
+    }
+    let st = query_stat(&path)?;
+    if st.is_symlink || !permissions::check_permission(st.uid, st.gid, st.mode, permissions::PERM_MODIFY) {
+        return Err(5);
+    }
+    // DIRECTORY is structural. A read/modify/write of a directory's
+    // existing attributes must not turn it into a regular file.
+    if attrs & !(u32::from(DOS_MASK) | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_NORMAL) != 0 {
+        return Err(50);
+    }
+    let selected = attrs as u8 & DOS_MASK;
+    vfs::dos::set_attributes(&path, selected, (st.uid, st.gid, st.mode)).map_err(|err| match err {
+        vfs::FsError::NotSupported => 50,
+        _ => file_error(err),
+    })?;
+    Ok(1)
+}
+
+fn flags(kind: crate::fs::file::FileType, mode: u16, dos: u8) -> u32 {
+    let mut attrs = u32::from(dos);
+    if kind == crate::fs::file::FileType::Directory {
+        attrs |= FILE_ATTRIBUTE_DIRECTORY;
+    }
+    if read_only(mode) {
         attrs |= FILE_ATTRIBUTE_READONLY;
     }
-    attrs
+    if attrs == 0 { FILE_ATTRIBUTE_NORMAL } else { attrs }
+}
+
+fn attribute_flags(stat: &crate::fs::vfs::StatResult) -> u32 {
+    flags(stat.file_type, stat.mode, stat.dos_attrs)
 }
 
 // WIN32_FILE_ATTRIBUTE_DATA is also the prefix of WIN32_FIND_DATAW.
@@ -276,7 +302,7 @@ pub(super) fn set_file_time(handle: u64, created: u64, access: u64, modified: u6
 // FILE_BASIC_INFO and BY_HANDLE_FILE_INFORMATION must refer to the open
 // object even after rename or replacement. Never re-open its old path.
 fn handle_basic(id: u32) -> Option<([u8; 40], u64)> {
-    let (kind, size, _, times, mode) = crate::fs::vfs::fstat_with_metadata(id).ok()?;
+    let (kind, size, _, times, mode, dos) = crate::fs::vfs::fstat_with_dos(id).ok()?;
     let mut basic = [0u8; 40];
     // VFS does not supply independent creation and metadata-change times.
     for (offset, seconds, nanos) in [(8, times.atime, 0), (16, times.mtime, times.mtime_nsec)] {
@@ -286,14 +312,7 @@ fn handle_basic(id: u32) -> Option<([u8; 40], u64)> {
             basic[offset..offset + 8].copy_from_slice(&ticks.to_le_bytes());
         }
     }
-    let mut attrs = if kind == crate::fs::file::FileType::Directory {
-        FILE_ATTRIBUTE_DIRECTORY
-    } else {
-        FILE_ATTRIBUTE_NORMAL
-    };
-    if read_only(mode) {
-        attrs = (attrs & !FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_READONLY;
-    }
+    let attrs = flags(kind, mode, dos);
     basic[32..36].copy_from_slice(&attrs.to_le_bytes());
     Some((basic, size))
 }
@@ -383,6 +402,7 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
         for name in [".", ".."] {
             if matches_name(pattern, name) && !entries.iter().any(|e| e.name == name) {
                 entries.push(crate::fs::file::DirEntry {
+                    dos_attrs: 0,
                     name: String::from(name),
                     file_type: crate::fs::file::FileType::Directory,
                     size: 0,
@@ -414,14 +434,7 @@ fn write_find_data(attrs: &[u8; 36], title: &str, out: u64) -> Option<()> {
 
 fn write_find_entry(entry: &crate::fs::file::DirEntry, out: u64) -> Option<()> {
     let mut attrs = [0u8; 36];
-    let mut flags = if entry.file_type == crate::fs::file::FileType::Directory {
-        FILE_ATTRIBUTE_DIRECTORY
-    } else {
-        FILE_ATTRIBUTE_NORMAL
-    };
-    if read_only(entry.mode) {
-        flags |= FILE_ATTRIBUTE_READONLY;
-    }
+    let flags = flags(entry.file_type, entry.mode, entry.dos_attrs);
     attrs[..4].copy_from_slice(&flags.to_le_bytes());
     attrs[28..32].copy_from_slice(&((entry.size >> 32) as u32).to_le_bytes());
     attrs[32..36].copy_from_slice(&(entry.size as u32).to_le_bytes());
@@ -609,12 +622,7 @@ fn matches_name(pattern: &str, name: &str) -> bool {
 
 fn write_crt_entry(entry: &crate::fs::file::DirEntry, out: u64, wide: bool) -> Option<()> {
     let mut buf = [0u8; 560];
-    if entry.file_type == crate::fs::file::FileType::Directory {
-        buf[0] = FILE_ATTRIBUTE_DIRECTORY as u8;
-    }
-    if read_only(entry.mode) {
-        buf[0] |= FILE_ATTRIBUTE_READONLY as u8;
-    }
+    buf[0] = (flags(entry.file_type, entry.mode, entry.dos_attrs) & !FILE_ATTRIBUTE_NORMAL) as u8;
     buf[8..32].fill(0xff); // directory entries do not carry timestamps
     buf[32..40].copy_from_slice(&entry.size.to_le_bytes());
     let size = if wide {
@@ -788,7 +796,7 @@ fn file_error(error: crate::fs::vfs::FsError) -> u32 {
 fn existing_file(ptr: u64) -> Result<String, u32> {
     let path = edit_path(&read_wxe_string(ptr, true).ok_or(87u32)?, false)?;
     let st = crate::fs::vfs::stat(&path).map_err(file_error)?;
-    if st.file_type != crate::fs::file::FileType::Regular || st.is_symlink || read_only(st.mode) {
+    if st.file_type != crate::fs::file::FileType::Regular || st.is_symlink || read_only(st.mode) || st.dos_attrs & 1 != 0 {
         return Err(5);
     }
     Ok(path)

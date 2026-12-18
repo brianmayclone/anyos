@@ -317,6 +317,7 @@ impl FatFs {
             let file_size =
                 u32::from_le_bytes([buf[i + 28], buf[i + 29], buf[i + 30], buf[i + 31]]);
             entries.push(DirEntry {
+                dos_attrs: 0,
                 name,
                 file_type,
                 size: file_size as u64,

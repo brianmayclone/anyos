@@ -14,6 +14,17 @@ int WIN(FindNextFileW, 8) FindNextFileW(u32 handle, void *data) {
 
 int WIN(FindClose, 4) FindClose(u32 handle) { return wxe_call(0x263, handle, 0, 0, 0); }
 
+int WIN(SetFileAttributesA, 8) SetFileAttributesA(const char *path, u32 attrs) {
+    return wxe_call(0x02d5, U(path), attrs, 0, 0);
+}
+int WIN(SetFileAttributesW, 8) SetFileAttributesW(const u16 *path, u32 attrs) {
+    return wxe_call(0x02d6, U(path), attrs, 0, 0);
+}
+
+int WIN(GetFileInformationByHandle, 8) GetFileInformationByHandle(u32 handle, void *data) {
+    return wxe_call(0x291, handle, U(data), 0, 0);
+}
+
 int WIN(GetFileAttributesExW, 12) GetFileAttributesExW(const u16 *name, u32 level, void *data) {
     return wxe_call(0x292, U(name), level, U(data), 0);
 }

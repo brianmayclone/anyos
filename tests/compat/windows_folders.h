@@ -5,6 +5,46 @@ __declspec(dllimport) unsigned __stdcall SHGetKnownFolderPath(const void *, unsi
 __declspec(dllimport) uintptr_t __stdcall GetModuleHandleA(const char *);
 __declspec(dllimport) void *__stdcall GetProcAddress(uintptr_t, const char *);
 
+static int file_attributes_test(void) {
+    typedef int (__stdcall *Set)(const uint16_t *, unsigned);
+    typedef int (__stdcall *SetA)(const char *, unsigned);
+    typedef unsigned (__stdcall *Get)(const uint16_t *);
+    typedef int (__stdcall *GetEx)(const uint16_t *, unsigned, unsigned *);
+    typedef uintptr_t (__stdcall *Open)(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, uintptr_t);
+    typedef int (__stdcall *Close)(uintptr_t);
+    typedef int (__stdcall *Delete)(const uint16_t *);
+    typedef int (__stdcall *Info)(uintptr_t, unsigned *);
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    Set set = GetProcAddress(module, "SetFileAttributesW");
+    SetA seta = GetProcAddress(module, "SetFileAttributesA");
+    Get get = GetProcAddress(module, "GetFileAttributesW");
+    GetEx getex = GetProcAddress(module, "GetFileAttributesExW");
+    Open open = GetProcAddress(module, "CreateFileW");
+    Close close = GetProcAddress(module, "CloseHandle");
+    Delete del = GetProcAddress(module, "DeleteFileW");
+    Info info = GetProcAddress(module, "GetFileInformationByHandle");
+    if (!set || !seta || !get || !getex || !open || !close || !del || !info)
+        return 0;
+    const uint16_t *file = L"C:\\Windows\\Temp\\wxe-dos-test.tmp";
+    unsigned data[13];
+    if (set(file, 0x80) || GetLastError() != 2)
+        return 0;
+    uintptr_t h = open(file, 0x40000000u, 7, 0, 1, 0, 0);
+    if (h == UINTPTR_MAX || !set(file, 0x27) || get(file) != 0x27 ||
+        !info(h, data) || data[0] != 0x27 || !close(h))
+        return 0;
+    if (!getex(file, 0, data) || data[0] != 0x27 || del(file) ||
+        open(file, 0x40000000u, 7, 0, 3, 0, 0) != UINTPTR_MAX)
+        return 0;
+    if (set(file, 0x800) || GetLastError() != 50 || get(file) != 0x27)
+        return 0;
+    return seta("C:\\Windows\\Temp\\wxe-dos-test.tmp", 0x80) && get(file) == 0x80 && del(file);
+}
+
+#ifdef _M_IX86
+__declspec(dllimport) int __stdcall SHCreateDirectory(uintptr_t, const uint16_t *);
+#endif
+
 static int shell_directory_test(void) {
     typedef int (__stdcall *Create)(uintptr_t, const uint16_t *);
     typedef int (__stdcall *Remove)(const uint16_t *);
@@ -21,12 +61,16 @@ static int shell_directory_test(void) {
     const uint16_t *leaf = L"C:\\Windows\\Temp\\wxe-folder-test\\child";
     if (create(0, leaf))
         return 0;
+#ifdef _M_IX86
+    int exists = SHCreateDirectory(0, leaf); // linked by ordinal 165
+#else
     int exists = create(0, leaf);
+#endif
     return remove(leaf) && remove(L"C:\\Windows\\Temp\\wxe-folder-test") && exists == 183;
 }
 
 static int known_folder_test(void) {
-    if (!shell_directory_test())
+    if (!shell_directory_test() || !file_attributes_test())
         return 0;
     static const uint32_t programs[] = {0x905e63b6, 0x494ec1bf, 0xb7659cb2, 0x1ad2d332};
     static const uint32_t unknown[4] = {0};

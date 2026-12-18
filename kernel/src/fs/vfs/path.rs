@@ -145,6 +145,7 @@ fn resolve_exfat_inner(
     let path = path.trim_start_matches('/');
     if path.is_empty() {
         return Ok(ResolvedEntry {
+            dos_attrs: 0,
             inode: exfat.root_cluster(),
             file_type: FileType::Directory,
             size: 0,
@@ -164,7 +165,7 @@ fn resolve_exfat_inner(
 
     for (idx, component) in components.iter().enumerate() {
         let is_last = idx == components.len() - 1;
-        let (inode, file_type, size, is_symlink, uid, gid, mode, times) =
+        let (inode, file_type, size, is_symlink, uid, gid, mode, times, dos_attrs) =
             exfat.lookup_in_dir(current_cluster, component)?;
 
         if is_symlink && (!is_last || follow_last) {
@@ -182,6 +183,7 @@ fn resolve_exfat_inner(
 
         if is_last {
             return Ok(ResolvedEntry {
+                dos_attrs,
                 inode,
                 file_type,
                 size,

@@ -14,6 +14,7 @@ pub(crate) mod shm;
 pub(crate) mod path;
 mod types;
 pub(crate) mod tmpfs;
+pub(crate) mod dos;
 
 use self::path::{dev_name, find_submount, is_dev_path, resolve_exfat_path, split_parent_name};
 pub use self::types::{Filesystem, FsError, FsType, StatFs, StatResult};
@@ -955,6 +956,8 @@ struct DetachedOpen {
 static SWAP_RESERVATION: AtomicU32 = AtomicU32::new(0);
 
 struct DetachedOpenResult {
+    /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
+    pub(crate) dos_attrs: u8,
     swap_reservation: u32,
     mode: u16,
     times: FileTimes,
@@ -1170,6 +1173,7 @@ fn execute_detached_open(
             };
 
             Ok(DetachedOpenResult {
+                dos_attrs: 0,
                 mode: stored_mode,
                 swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
                 times: FileTimes::default(),
@@ -1194,9 +1198,15 @@ fn execute_detached_open(
             } else {
                 resolve_exfat_path(&exfat, q, true)
             };
+            let dos_attrs = lookup_result.as_ref().map_or(0x20, |entry| entry.dos_attrs);
             let (inode, file_type, size, parent_cluster, times, stored_mode) = match lookup_result {
                 Ok(r) => {
                     r.check_open_access(required)?;
+                    // Check the actual exFAT entry before opening for write
+                    // or truncating it, without a second pathname lookup.
+                    if plan.flags.write && r.dos_attrs & 1 != 0 && dos::windows_caller() {
+                        return Err(FsError::PermissionDenied);
+                    }
                     let ResolvedEntry { inode, file_type, size, times, mode: stored_mode, .. } = r;
                     if plan.flags.write && !plan.flags.truncate
                         && exfat.is_unwritten(crate::fs::exfat::decode_inode(inode).0)
@@ -1252,6 +1262,7 @@ fn execute_detached_open(
             };
 
             Ok(DetachedOpenResult {
+                dos_attrs,
                 mode: stored_mode,
                 swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
                 path: plan.path,
@@ -1289,6 +1300,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
+        dos_attrs: result.dos_attrs,
         mount_pin: None,
         path_retired: false,
         mode: result.mode,
@@ -1743,6 +1755,7 @@ fn execute_detached_stat(plan: &DetachedStat) -> Result<StatResult, FsError> {
             let fs = driver.lock_inner();
             let entry = resolve_exfat_path(&fs, &plan.path, plan.follow_last)?;
             Ok(StatResult {
+                dos_attrs: entry.dos_attrs,
                 file_type: entry.file_type,
                 size: entry.size,
                 is_symlink: entry.is_symlink,
@@ -2094,6 +2107,8 @@ pub(crate) struct MountPoint {
 
 /// Local filesystem lookup, including ownership from the same directory entry.
 pub(crate) struct ResolvedEntry {
+    /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
+    pub(crate) dos_attrs: u8,
     pub(crate) inode: u32,
     pub(crate) file_type: FileType,
     pub(crate) size: u64,
@@ -2583,6 +2598,7 @@ fn open_backing(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
 
         let file = OpenFile {
+            dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
             mode: 0,
@@ -2625,6 +2641,7 @@ fn open_backing(
                     let size = size as u64;
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        dos_attrs: 0,
                         mount_pin: None,
                         path_retired: false,
                         mode: 0,
@@ -2668,6 +2685,7 @@ fn open_backing(
                     };
                     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                     let file = OpenFile {
+                        dos_attrs: 0,
                         mount_pin: None,
                         path_retired: false,
                         mode: 0,
@@ -2753,6 +2771,7 @@ fn open_backing(
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
+                    dos_attrs: 0,
                     mount_pin: None,
                     path_retired: false,
                     mode: 0,
@@ -2823,6 +2842,7 @@ fn open_backing(
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let position = if flags.append { size } else { 0 };
                 let file = OpenFile {
+                    dos_attrs: 0,
                     mount_pin: None,
                     path_retired: false,
                     mode: 0,
@@ -2887,6 +2907,7 @@ fn open_backing(
                 };
                 let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
                 let file = OpenFile {
+                    dos_attrs: 0,
                     mount_pin: None,
                     path_retired: false,
                     mode: 0,
@@ -2972,6 +2993,7 @@ fn open_backing(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
             mode: 0,
@@ -3046,6 +3068,7 @@ fn open_backing(
         let position = if flags.append { size } else { 0 };
 
         let file = OpenFile {
+            dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
             mode: 0,
@@ -3089,6 +3112,7 @@ fn open_backing(
         };
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
             mode: 0,
@@ -3152,6 +3176,7 @@ fn open_backing(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
             mode: 0,
@@ -3209,6 +3234,7 @@ fn open_backing(
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let position = if flags.append { size } else { 0 };
         let file = OpenFile {
+            dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
             mode: 0,
@@ -3249,6 +3275,7 @@ fn open_backing(
         let size = size as u64;
         let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
         let file = OpenFile {
+            dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
             mode: 0,
@@ -5075,6 +5102,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 let name = &mp.path[5..]; // strip "/mnt/"
                 if !name.contains('/') && !name.is_empty() {
                     entries.push(DirEntry {
+                        dos_attrs: 0,
                         name: String::from(name),
                         file_type: FileType::Directory,
                         size: 0,
@@ -5177,6 +5205,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 let mut out = Vec::with_capacity(entries.len());
                 for e in entries {
                     out.push(DirEntry {
+                        dos_attrs: 0,
                         name: e.name,
                         file_type: crate::fs::fuse::attr_kind_to_file_type(e.kind),
                         size: 0,
@@ -5304,6 +5333,7 @@ fn add_virtual_root_entries_snapshot(
 ) {
     if add_boot && !entries.iter().any(|e| e.name == "boot") {
         entries.push(DirEntry {
+            dos_attrs: 0,
             name: String::from("boot"),
             file_type: FileType::Directory,
             size: 0,
@@ -5315,6 +5345,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_dev {
         entries.push(DirEntry {
+            dos_attrs: 0,
             name: String::from("dev"),
             file_type: FileType::Directory,
             size: 0,
@@ -5326,6 +5357,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_mnt {
         entries.push(DirEntry {
+            dos_attrs: 0,
             name: String::from("mnt"),
             file_type: FileType::Directory,
             size: 0,
@@ -5946,6 +5978,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
     let default_stat = |ft, sz, sym| StatResult {
+        dos_attrs: 0,
         file_type: ft,
         size: sz,
         is_symlink: sym,
@@ -6010,6 +6043,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
                 let exfat = exfat.lock_inner();
                 let r = resolve_exfat_path(&exfat, relative_path, follow_last)?;
                 return Ok(StatResult {
+                    dos_attrs: r.dos_attrs,
                     file_type: r.file_type,
                     size: r.size,
                     is_symlink: r.is_symlink,
@@ -6056,6 +6090,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
                 let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
                 let (attr, _, _) = fuse_resolve_path(&session, session_id, relative_path)?;
                 return Ok(StatResult {
+                    dos_attrs: 0,
                     file_type: crate::fs::fuse::attr_kind_to_file_type(attr.kind),
                     size: attr.size,
                     is_symlink: attr.kind == 3,
@@ -6078,6 +6113,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         let exfat = &*exfat_guard;
         let r = resolve_exfat_path(exfat, path, follow_last)?;
         return Ok(StatResult {
+            dos_attrs: r.dos_attrs,
             file_type: r.file_type,
             size: r.size,
             is_symlink: r.is_symlink,
@@ -6092,6 +6128,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         let ntfs = &*ntfs_guard;
         let (file_type, size, _created, modified, _accessed) = ntfs.stat_path(path)?;
         return Ok(StatResult {
+            dos_attrs: 0,
             file_type,
             size,
             is_symlink: false,
@@ -6106,6 +6143,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         let fat = &*fat_guard;
         let (_inode, file_type, size, mtime) = fat.stat_path(path)?;
         return Ok(StatResult {
+            dos_attrs: 0,
             file_type,
             size: size as u64,
             is_symlink: false,
@@ -6129,6 +6167,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         let overlay = state.overlay_fs.as_ref().ok_or(FsError::IoError)?;
         let (file_type, size) = overlay.stat(iso, path)?;
         return Ok(StatResult {
+            dos_attrs: 0,
             file_type,
             size,
             is_symlink: false,
@@ -6143,6 +6182,7 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     if let Some(ref iso) = state.iso9660_fs {
         let (_inode, file_type, size) = iso.lookup(path)?;
         return Ok(StatResult {
+            dos_attrs: 0,
             file_type,
             size: size as u64,
             is_symlink: false,
@@ -6163,7 +6203,14 @@ pub fn fstat(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, u32), FsErr
 }
 
 pub(crate) fn fstat_with_metadata(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, FileTimes, u16), FsError> {
-    if let Some(file) = tmpfs::get(slot_id) { return Ok(file.metadata()); }
+    fstat_with_dos(slot_id).map(|(ty, size, pos, times, mode, _)| (ty, size, pos, times, mode))
+}
+
+pub(crate) fn fstat_with_dos(slot_id: FileDescriptor) -> Result<(FileType, u64, u64, FileTimes, u16, u8), FsError> {
+    if let Some(file) = tmpfs::get(slot_id) {
+        let (ty, size, pos, times, mode) = file.metadata();
+        return Ok((ty, size, pos, times, mode, 0));
+    }
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
@@ -6181,7 +6228,7 @@ pub(crate) fn fstat_with_metadata(slot_id: FileDescriptor) -> Result<(FileType, 
     // mtime here: apt/dpkg call fstat constantly, and the old path-based mtime
     // lookup held the global VFS lock during disk I/O. Path stat/lstat still
     // returns filesystem mtimes; fstat reports the cheap open-file snapshot.
-    Ok((ft, sz, pos, file.times, file.mode))
+    Ok((ft, sz, pos, file.times, file.mode, file.dos_attrs))
 }
 
 /// Get the path associated with an open file descriptor.
@@ -6399,7 +6446,7 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
             }
             let pc = crate::fs::exfat::decode_inode(parent.inode).0;
             exfat.truncate_file_to(pc, filename, new_size)?;
-            let (inode, _, _, _, _, _, _, times) = exfat.lookup_in_dir(pc, filename)?;
+            let (inode, _, _, _, _, _, _, times, _) = exfat.lookup_in_dir(pc, filename)?;
             (inode, times)
         };
         // Both path and descriptor forms change every open description,
@@ -8020,6 +8067,7 @@ fn fuse_open_entry(
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if flags.append { attr.size } else { 0 };
     let file = OpenFile {
+        dos_attrs: 0,
         mount_pin: None,
         path_retired: false,
         mode: crate::fs::permissions::posix::encode(

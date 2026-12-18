@@ -33,6 +33,7 @@ fn descriptor(fd: u32) -> Result<(String, LinuxImage), i32> {
             // Disk descriptor metadata has the same implicit LXE ownership
             // as fstat. In particular root still needs an execute bit.
             let st = vfs::StatResult {
+                dos_attrs: 0,
                 file_type, size, times, mode, is_symlink: false,
                 uid: scheduler::current_thread_uid(),
                 gid: scheduler::current_thread_gid(),

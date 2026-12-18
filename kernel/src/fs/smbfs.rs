@@ -713,6 +713,7 @@ impl SmbFs {
                 };
 
                 entries.push(DirEntry {
+                    dos_attrs: 0,
                     name,
                     file_type,
                     size: end_of_file,
