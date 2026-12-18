@@ -155,7 +155,7 @@ EXPORTS
  ExitProcess
 DEF
 llvm-dlltool -m i386:x86-64 -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
-printf 'LIBRARY ucrtbase.dll\nEXPORTS\n _get_wide_winmain_command_line\n _get_narrow_winmain_command_line\n _wtol\n _errno\n _get_initial_wide_environment\n' > "$tmp/ucrt.def"
+printf 'LIBRARY ucrtbase.dll\nEXPORTS\n wcsftime\n _get_wide_winmain_command_line\n _get_narrow_winmain_command_line\n _wtol\n _errno\n _get_initial_wide_environment\n' > "$tmp/ucrt.def"
 printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_s\n strnlen\n tolower\n' > "$tmp/string.def"
 printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n' > "$tmp/convert.def"
 printf 'LIBRARY SHELL32.dll\nEXPORTS\n ShellExecuteExW\n ShellExecuteExA\n SHGetKnownFolderPath\n SHGetFolderPathW\n SHGetFolderPathA\n SHGetSpecialFolderPathW\n SHGetSpecialFolderPathA\n' > "$tmp/shell32.def"

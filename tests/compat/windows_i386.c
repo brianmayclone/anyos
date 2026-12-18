@@ -878,6 +878,7 @@ API u32 CreateThread(void *, u32, u32(__stdcall *)(void *), void *, u32, u32 *);
 API u32 ResumeThread(u32);
 API int GetExitCodeThread(u32, u32 *);
 #include "windows_nested_worker.h"
+#include "windows_wcsftime.h"
 API u32 FlsAlloc(void(__stdcall *)(void *));
 API void *FlsGetValue(u32);
 API int FlsSetValue(u32, void *);
@@ -1783,6 +1784,8 @@ int mainCRTStartup(void) {
         return 191;
     if (!test_nested_worker())
         return 199;
+    if (!test_wcsftime())
+        return 200;
     if (!test_timer_queue())
         return 198;
     if (!crt_integer_test())

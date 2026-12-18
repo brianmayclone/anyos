@@ -291,6 +291,7 @@ EXPORTS
  _time64
  _localtime64_s
  _gmtime64_s
+ wcsftime
  strtod
  strtol
  strtoll

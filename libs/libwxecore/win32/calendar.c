@@ -94,12 +94,12 @@ int WIN(FileTimeToSystemTime, 8) FileTimeToSystemTime(const int64_t *file, Calen
                       ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000};
     return 1;
 }
-#ifdef _M_IX86
-extern int *_errno(void);
+DISPATCH_IMPORT int *_errno(void);
 typedef struct {
     int sec, min, hour, mday, mon, year, wday, yday, isdst;
 } CrtTime;
 
+#ifdef _M_IX86
 CRT int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
     if (!out)
         return *_errno() = 22;
@@ -174,4 +174,178 @@ int WIN(QueryUnbiasedInterruptTime, 4) QueryUnbiasedInterruptTime(uint64_t *out)
         return invalid();
     *out = GetTickCount64() * 10000;
     return 1;
+}
+
+// C locale, using the same UTC zone as GetTimeZoneInformation above.
+// Always reserve one UTF-16 code unit for the terminator.
+typedef struct {
+    u16 *dst;
+    size_t pos, capacity;
+} TimeText;
+
+static int put_unit(TimeText *text, u16 unit) {
+    if (text->pos >= text->capacity - 1)
+        return 0;
+    text->dst[text->pos++] = unit;
+    return 1;
+}
+
+static int put_number(TimeText *text, unsigned n, unsigned width, u16 padding) {
+    u16 digits[10];
+    unsigned used = 0;
+    do {
+        digits[used++] = '0' + n % 10;
+        n /= 10;
+    } while (n);
+    while (used < width)
+        digits[used++] = padding;
+    while (used)
+        if (!put_unit(text, digits[--used]))
+            return 0;
+    return 1;
+}
+
+// The Thursday of the requested week determines its ISO year.
+static void iso_week(const CrtTime *t, int *year, int *week) {
+    int y = t->year + 1900, thu = t->yday + 3 - (t->wday + 6) % 7;
+    int days = 337 + length(y, 2);
+    if (thu < 0) {
+        --y;
+        thu += 337 + length(y, 2);
+    } else if (thu >= days) {
+        ++y;
+        thu -= days;
+    }
+    *year = y;
+    *week = 1 + thu / 7;
+}
+
+// Composite expansions below are constant and acyclic. A capacity failure
+// returns zero, an invalid directive or field returns -1.
+static int format_time(TimeText *out, const u16 *fmt, const CrtTime *t, int unpadded) {
+    static const char *const days[] = {
+        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char *const months[] = {"January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"};
+    while (*fmt) {
+        u16 c = *fmt++;
+        if (c != '%') {
+            if (!put_unit(out, c))
+                return 0;
+            continue;
+        }
+        int alt = *fmt == '#';
+        if (alt)
+            ++fmt;
+        c = *fmt++;
+        const char *name = NULL;
+        const u16 *sub = NULL;
+        int n = 0, max = 0, min = 0, width = 2, limit = 32;
+        int strip = alt || unpadded;
+        switch (c) {
+        case '%': case 't': case 'n':
+            if (!put_unit(out, c == 'n' ? '\n' : c == 't' ? '\t' : '%'))
+                return 0;
+            continue;
+        case 'a': case 'A':
+            if ((unsigned)t->wday > 6) return -1;
+            name = days[t->wday];
+            if (c == 'a') limit = 3;
+            break;
+        case 'b': case 'B': case 'h':
+            if ((unsigned)t->mon > 11) return -1;
+            name = months[t->mon];
+            if (c != 'B') limit = 3;
+            break;
+        case 'c': case 'x':
+            if (alt)
+                sub = c == 'c' ? L"%A, %B %#d, %Y, %T" : L"%A, %B %#d, %Y";
+            else
+                sub = c == 'c' ? L"%m/%d/%y %T" : L"%m/%d/%y";
+            strip = 0;
+            break;
+        case 'D': sub = L"%m/%d/%y"; break;
+        case 'F': sub = L"%Y-%m-%d"; break;
+        case 'R': sub = L"%H:%M"; break;
+        case 'r': sub = L"%I:%M:%S %p"; break;
+        case 'X': strip = 0; sub = L"%H:%M:%S"; break;
+        case 'T': sub = L"%H:%M:%S"; break;
+        case 'z': name = "+0000"; break;
+        case 'Z': name = "UTC"; break;
+        case 'd': case 'e': n = t->mday; min = 1; max = 31; break;
+        case 'H': n = t->hour; max = 23; break;
+        case 'I': case 'p':
+            if ((unsigned)t->hour > 23) return -1;
+            if (c == 'p')
+                name = t->hour < 12 ? "AM" : "PM";
+            else {
+                n = (t->hour + 11) % 12 + 1;
+                max = 12;
+            }
+            break;
+        case 'M': n = t->min; max = 59; break;
+        case 'S': n = t->sec; max = 59; break;
+        case 'j':
+            if ((unsigned)t->yday > 365) return -1;
+            n = t->yday + 1; max = 366; width = 3;
+            break;
+        case 'm':
+            if ((unsigned)t->mon > 11) return -1;
+            n = t->mon + 1; max = 12;
+            break;
+        case 'u': case 'w':
+            if ((unsigned)t->wday > 6) return -1;
+            n = c == 'u' && !t->wday ? 7 : t->wday;
+            width = 1; max = 7;
+            break;
+        case 'U': case 'W':
+            if ((unsigned)t->wday > 6 || (unsigned)t->yday > 365) return -1;
+            n = (t->yday + 7 - (c == 'U' ? t->wday : (t->wday + 6) % 7)) / 7;
+            max = 53;
+            break;
+        case 'g': case 'G': case 'V': {
+            if ((unsigned)t->wday > 6 || (unsigned)t->yday > 365 || (unsigned)t->year > 8099)
+                return -1;
+            int y, w;
+            iso_week(t, &y, &w);
+            n = c == 'g' ? y % 100 : c == 'G' ? y : w;
+            max = 9999;
+            if (c == 'G') width = 4;
+            if (c != 'V') strip = 0;
+            break;
+        }
+        case 'y': case 'Y': case 'C':
+            if ((unsigned)t->year > 8099) return -1;
+            n = 1900 + t->year;
+            if (c == 'C') n /= 100;
+            if (c == 'y') n %= 100;
+            if (c == 'Y') width = 4;
+            max = 9999;
+            break;
+        default: return -1;
+        }
+        if (name) {
+            for (int i = 0; i < limit && name[i]; ++i)
+                if (!put_unit(out, name[i]))
+                    return 0;
+        } else if (sub) {
+            int ok = format_time(out, sub, t, strip);
+            if (ok != 1) return ok;
+        } else {
+            if (n < min || n > max) return -1;
+            if (!put_number(out, n, strip ? 0 : width, c == 'e' ? ' ' : '0'))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+__declspec(dllexport) size_t wcsftime(u16 *dst, size_t count, const u16 *fmt, const CrtTime *t) {
+    TimeText text = {dst, 0, count};
+    int result = dst && count && fmt && t ? format_time(&text, fmt, t, 0) : -1;
+    if (result < 0)
+        *_errno() = 22;
+    if (dst && count)
+        dst[result == 1 ? text.pos : 0] = 0;
+    return result == 1 ? text.pos : 0;
 }
