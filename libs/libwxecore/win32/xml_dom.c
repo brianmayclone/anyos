@@ -966,11 +966,28 @@ static u32 __stdcall attributes(Object *o, Object **out) {
 // A small, explicit XPath subset for local configuration data. Match
 // backwards along each candidate's parent chain so one preorder traversal
 // suffices, even with repeated names.
+// Parse the expression once per query, not for each candidate node.
+// The pool bounds both the size of the tree and evaluator recursion.
+enum { PRED_ATOM, PRED_OR, PRED_AND, PRED_NOT, PRED_LOCAL_NAME, MAX_PREDS = 64 };
+typedef struct Predicate {
+    u32 op;
+    int unequal;
+    XmlSlice attr, attr_uri, value, from, to;
+    struct Predicate *left, *right;
+} Predicate;
 typedef struct {
     u32 kind;
-    XmlSlice name, attr, value, from, to, uri, attr_uri;
+    XmlSlice name, uri;
+    Predicate *test;
     int literal;
 } Step;
+typedef struct {
+    Step steps[32];
+    Predicate *pool;
+    const u16 *bindings;
+    u32 used;
+    int oom;
+} Query;
 static XmlSlice path_name(const u16 **cursor) {
     const u16 *s = *cursor;
     if (xml_name_start(*s))
@@ -1097,7 +1114,7 @@ static u32 path_char(XmlSlice *s) {
 }
 // XPath translate() uses the first occurrence of each source character.
 // A shorter replacement string deletes characters with no counterpart.
-static int translated_equal(XmlSlice input, const Step *step) {
+static int translated_equal(XmlSlice input, const Predicate *step) {
     XmlSlice expected = step->value;
     while (input.len) {
         u32 ch = path_char(&input);
@@ -1114,7 +1131,120 @@ static int translated_equal(XmlSlice input, const Step *step) {
     }
     return !expected.len;
 }
-static int path_step(const u16 **cursor, Step *step) {
+static Predicate *new_predicate(Query *q, u32 op) {
+    if (q->used == MAX_PREDS)
+        return NULL;
+    if (!q->pool) {
+        q->pool = malloc(MAX_PREDS * sizeof(Predicate));
+        if (!q->pool) {
+            q->oom = 1;
+            return NULL;
+        }
+    }
+    Predicate *p = &q->pool[q->used++];
+    *p = (Predicate){.op = op};
+    return p;
+}
+
+// Attribute existence, string equality and translate() comparisons,
+// with XPath precedence (and binds more tightly than or).
+static Predicate *path_predicate(Query *q, const u16 **cursor, u32 min_op, u32 depth) {
+    if (depth > 16)
+        return NULL;
+    const u16 *s = *cursor;
+    path_spaces(&s);
+    XmlSlice fn = path_name(&s);
+    int negate = xml_equal(fn, (XmlSlice){L"not", 3});
+    Predicate *p;
+    if (negate || (!fn.len && *s == '(')) {
+        if (!path_token(&s, '('))
+            return NULL;
+        p = path_predicate(q, &s, PRED_OR, depth + 1);
+        if (!p || !path_token(&s, ')'))
+            return NULL;
+        if (negate) {
+            Predicate *test = new_predicate(q, PRED_NOT);
+            if (!test)
+                return NULL;
+            test->left = p;
+            p = test;
+        }
+    } else if (xml_equal(fn, (XmlSlice){L"local-name", 10})) {
+        p = new_predicate(q, PRED_LOCAL_NAME);
+        if (!p || !path_token(&s, '(') || !path_token(&s, ')'))
+            return NULL;
+        if (*s == '!' && s[1] == '=') {
+            p->unequal = 1;
+            ++s;
+        }
+        if (!path_token(&s, '=') || !path_literal(&s, &p->value))
+            return NULL;
+    } else {
+        if (fn.len && (!xml_equal(fn, (XmlSlice){L"translate", 9}) || !path_token(&s, '(')))
+            return NULL;
+        if (!path_token(&s, '@') || !(p = new_predicate(q, PRED_ATOM)))
+            return NULL;
+        p->attr = path_name(&s);
+        if (!p->attr.len || !expand_name(&p->attr, &p->attr_uri, q->bindings))
+            return NULL;
+        if (fn.len && (!path_token(&s, ',') || !path_literal(&s, &p->from) ||
+                       !path_token(&s, ',') || !path_literal(&s, &p->to) ||
+                       !path_token(&s, ')')))
+            return NULL;
+        path_spaces(&s);
+        if (*s == '!' && s[1] == '=') {
+            p->unequal = 1;
+            ++s;
+        }
+        if (path_token(&s, '=')) {
+            if (!path_literal(&s, &p->value))
+                return NULL;
+        } else if (fn.len)
+            return NULL;
+    }
+    for (;;) {
+        path_spaces(&s);
+        const u16 *after = s;
+        XmlSlice word = path_name(&after);
+        u32 op = xml_equal(word, (XmlSlice){L"or", 2}) ? PRED_OR :
+                 xml_equal(word, (XmlSlice){L"and", 3}) ? PRED_AND : 0;
+        if (op < min_op)
+            break;
+        Predicate *test = new_predicate(q, op);
+        if (!test || !(test->right = path_predicate(q, &after, op + 1, depth + 1)))
+            return NULL;
+        test->left = p;
+        p = test;
+        s = after;
+    }
+    *cursor = s;
+    return p;
+}
+
+static int predicate_matches(const XmlNode *nodes, u32 i, const Predicate *p) {
+    if (p->op == PRED_LOCAL_NAME) {
+        XmlSlice local = nodes[i].name, prefix;
+        return split_name(&local, &prefix) && (xml_equal(local, p->value) != p->unequal);
+    }
+    if (p->op == PRED_NOT)
+        return !predicate_matches(nodes, i, p->left);
+    if (p->op == PRED_AND)
+        return predicate_matches(nodes, i, p->left) && predicate_matches(nodes, i, p->right);
+    if (p->op == PRED_OR)
+        return predicate_matches(nodes, i, p->left) || predicate_matches(nodes, i, p->right);
+    for (u32 k = 1; k <= nodes[i].attributes; ++k) {
+        if (!expanded_equal(nodes, i+k, p->attr, p->attr_uri))
+            continue;
+        XmlSlice value = nodes[i+k].value;
+        int equal = p->from.p ? translated_equal(value, p) : !p->value.p || xml_equal(p->value, value);
+        return (equal != 0) != p->unequal;
+    }
+    // A missing attribute is an empty node-set (neither equal nor
+    // unequal), but translate() first converts it to the empty string.
+    return p->from.p && (translated_equal((XmlSlice){0}, p) != p->unequal);
+}
+
+static int path_step(const u16 **cursor, Step *step, Query *q) {
     const u16 *s = *cursor;
     step->kind = XML_ELEMENT;
     if (*s == '@') {
@@ -1136,27 +1266,8 @@ static int path_step(const u16 **cursor, Step *step) {
     }
     if (step->kind == XML_ELEMENT && *s == '[') {
         ++s;
-        path_spaces(&s);
-        int translate = *s != '@';
-        if (translate && (!xml_equal(path_name(&s), (XmlSlice){L"translate", 9}) ||
-                          !path_token(&s, '(')))
-            return 0;
-        if (!path_token(&s, '@'))
-            return 0;
-        step->attr = path_name(&s);
-        if (!step->attr.len)
-            return 0;
-        if (translate && (!path_token(&s, ',') || !path_literal(&s, &step->from) ||
-                          !path_token(&s, ',') || !path_literal(&s, &step->to) ||
-                          !path_token(&s, ')')))
-            return 0;
-        if (path_token(&s, '=')) {
-            if (!path_literal(&s, &step->value))
-                return 0;
-        } else if (translate)
-            return 0;
-        path_spaces(&s);
-        if (*s++ != ']')
+        step->test = path_predicate(q, &s, PRED_OR, 0);
+        if (!step->test || *s++ != ']')
             return 0;
     }
     *cursor = s;
@@ -1170,20 +1281,8 @@ static int matches(const XmlNode *nodes, u32 i, u32 root, int deep, const Step *
             (s->name.len && !(s->literal ? xml_equal(s->name, n->name)
                                          : expanded_equal(nodes, i, s->name, s->uri))))
             return 0;
-        if (s->attr.len) {
-            u32 a = 0;
-            for (u32 k = 1; k <= n->attributes; ++k)
-                if (expanded_equal(nodes, i+k, s->attr, s->attr_uri)) {
-                    a = i+k;
-                    break;
-                }
-            if (s->from.p) {
-                // An absent attribute converts to the empty XPath string.
-                if (!translated_equal(a ? nodes[a].value : (XmlSlice){0}, s))
-                    return 0;
-            } else if (!a || (s->value.p && !xml_equal(s->value, nodes[a].value)))
-                return 0;
-        }
+        if (s->test && !predicate_matches(nodes, i, s->test))
+            return 0;
         i = n->parent;
     }
     return deep || i == root;
@@ -1219,7 +1318,8 @@ static u32 context_selection(Object *o, int absolute, int single, Object **out) 
     return 0;
 }
 
-static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Step *steps) {
+static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Query *q) {
+    Step *steps = q->steps;
     DOM_ACCESS(o);
     u32 units = SysStringLen(path);
     if (!units || units > 4096 || (SysStringByteLen(path) & 1))
@@ -1239,21 +1339,20 @@ static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int
             ++s;
         }
     }
-    const u16 *bindings = (o->owner ? o->owner : o)->namespaces;
+    q->bindings = (o->owner ? o->owner : o)->namespaces;
 
     u32 count = 0;
     for (;;) {
         if (count == 32)
             return INVALID;
         steps[count] = (Step){0};
-        if (!path_step(&s, &steps[count++]))
-            return INVALID;
+        if (!path_step(&s, &steps[count++], q))
+            return q->oom ? OOM : INVALID;
         Step *step = &steps[count-1];
         step->literal = tag_name;
-        if (!tag_name && (!expand_name(&step->name, &step->uri, bindings) ||
-                          !expand_name(&step->attr, &step->attr_uri, bindings)))
+        if (!tag_name && !expand_name(&step->name, &step->uri, q->bindings))
             return INVALID;
-        if (tag_name && (steps[0].kind != XML_ELEMENT || steps[0].attr.len))
+        if (tag_name && (steps[0].kind != XML_ELEMENT || steps[0].test))
             return INVALID;
         if (!*s)
             break;
@@ -1281,11 +1380,14 @@ static u32 select_path(Object *o, const u16 *path, Object **out, int single, int
     if (!out)
         return POINTER;
     *out = NULL;
-    Step *steps = malloc(32 * sizeof(Step));
-    if (!steps)
+    Query *q = malloc(sizeof(Query));
+    if (!q)
         return OOM;
-    u32 result = query_steps(o, path, out, single, tag_name, steps);
-    free(steps);
+    q->pool = NULL;
+    q->used = q->oom = 0;
+    u32 result = query_steps(o, path, out, single, tag_name, q);
+    free(q->pool);
+    free(q);
     return result;
 }
 static u32 __stdcall select_one(Object *o, const u16 *path, Object **out) {

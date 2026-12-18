@@ -1285,6 +1285,42 @@ static int run(void) {
     if (lookup(d, 37, L"//Item", &match) != 1 || lookup(d, 37, L"//q:Item", &match))
         return 45;
     release(match);
+    if (lookup(d, 36, L"/p:Package/*[local-name()='Item']", &match))
+        return 187;
+    U local_count;
+    if (SLOT(match, 8, U *)(match, &local_count) || local_count != 2)
+        return 188;
+    release(match);
+    if (lookup(d, 37, L"/p:Package/*[local-name()!='Other' and @q:id]/@q:id", &match) ||
+        !string_is(match, 26, L"good"))
+        return 189;
+    release(match);
+    if (!parse_is(d, L"<Root xmlns='urn:app' xmlns:x='urn:other'>"
+                     L"<Entry enabled='yes' x:id='first'/><Entry enabled='no'/>"
+                     L"<Entry x:id='third'/><Entry enabled=''/></Root>", 1))
+        return 181;
+    U found;
+    if (lookup(d, 36, L"/p:Root/p:Entry[@enabled='yes' or not(@enabled)]", &match) ||
+        SLOT(match, 8, U *)(match, &found) || found != 2)
+        return 182;
+    release(match);
+    if (lookup(d, 36, L"//p:Entry[@enabled='no' or not(@enabled) and @q:id='third']", &match) ||
+        SLOT(match, 8, U *)(match, &found) || found != 2)
+        return 183;
+    release(match);
+    if (lookup(d, 36, L"//p:Entry[(@enabled='yes' or @enabled='no') and not(@q:id)]", &match) ||
+        SLOT(match, 8, U *)(match, &found) || found != 1)
+        return 184;
+    release(match);
+    if (lookup(d, 36, L"//p:Entry[@enabled!='yes']", &match) ||
+        SLOT(match, 8, U *)(match, &found) || found != 2)
+        return 185;
+    release(match);
+    if (lookup(d, 36, L"//p:Entry[@enabled or ]", &match) != 0x80070057 || match ||
+        lookup(d, 37, L"//p:Entry[not(@enabled]", &match) != 0x80070057 || match ||
+        lookup(d, 37, L"//p:Entry[@enabled or @bad:id]", &match) != 0x80070057 || match ||
+        lookup(d, 37, L"//p:Entry[(((((((((((((((((@enabled)))))))))))))))))]", &match) != 0x80070057 || match)
+        return 186;
     bindings = (Value){.type = 8, .s = SysAllocString(L"")};
     if (SLOT(d, 80, W *, Value)(d, key, bindings) || VariantClear(&bindings) ||
         lookup(d, 37, L"//p:Item", &match) != 0x80070057)
