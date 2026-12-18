@@ -37,27 +37,32 @@ pub struct Controls {
     children: Vec<Child>,
     parent: u32,
     title: String,
-    next: u32,
+    control_base: u32,
     focus: u32,
     buf: Vec<u8>,
     icon: Option<crate::dock_icon::Published>,
 }
 
 impl Controls {
-    pub fn new(parent: u32, title: &str, scale: u32) -> Self {
+    pub fn new(parent: u32, title: &str, scale: u32, control_base: u32) -> Self {
         Self {
             scale,
             children: Vec::new(),
             parent,
             title: String::from(title),
-            next: 0x10000,
+            control_base,
             focus: 0,
             buf: vec![0; TEXT_CAP],
             icon: crate::artwork::fallback(),
         }
     }
 
-    pub fn poll(&mut self, win: &ui::Window, surface: &'static Surface) {
+    pub fn poll(
+        &mut self,
+        win: &ui::Window,
+        surface: &'static Surface,
+        position: impl FnOnce([u32; 6]) -> bool,
+    ) {
         let cmd = &surface.command;
         let op = cmd.op.load(Ordering::Acquire);
         if matches!(op, OPEN_FILE_W | SAVE_FILE_W) {
@@ -82,7 +87,11 @@ impl Controls {
             return;
         }
         if op != 0 {
-            let result = self.execute(win, surface, op).unwrap_or(0);
+            let result = if op == SET_POS && cmd.target.load(Ordering::Relaxed) == self.parent {
+                position(cmd.args()) as u32
+            } else {
+                self.execute(win, surface, op).unwrap_or(0)
+            };
             cmd.result.store(result, Ordering::Relaxed);
             cmd.op.store(0, Ordering::Release);
         }
@@ -165,7 +174,7 @@ impl Controls {
                 .find(|ch| ch.parent == target && ch.id == a)
                 .map(|ch| ch.hwnd);
         }
-        if op == CREATE_CONTROL && self.children.len() < 128 {
+        if op == CREATE_CONTROL && self.children.len() < CONTROL_LIMIT as usize {
             let kind = a & 0xffff;
             let parent_view = if target == self.parent {
                 None
@@ -181,8 +190,9 @@ impl Controls {
             };
             let mut combo = None;
             let text = cmd.read_text(&mut self.buf)?;
-            let hwnd = self.next;
-            self.next = self.next.checked_add(1)?;
+            let hwnd = (0..CONTROL_LIMIT)
+                .filter_map(|i| self.control_base.checked_add(i))
+                .find(|h| self.children.iter().all(|child| child.hwnd != *h))?;
             let mut edit = None;
             let modified = Rc::new(Cell::new(false));
             let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
@@ -474,6 +484,9 @@ impl Controls {
                 return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
             }
             DESTROY => {
+                if self.focus == target || self.children.iter().any(|ch| ch.hwnd == self.focus && ch.parent == target) {
+                    self.focus = 0;
+                }
                 ctrl.remove();
                 self.children
                     .retain(|ch| ch.hwnd != target && ch.parent != target);

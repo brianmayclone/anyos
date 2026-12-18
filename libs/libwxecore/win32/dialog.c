@@ -194,10 +194,8 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
                          u32 parent, u32 menu, u32 instance, u32 arg) {
     u32 h =
         wxe_call12(wide ? 0x112 : 0x111, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
-    if (!h) {
-        SetLastError(1407);
+    if (!h)
         return 0;
-    }
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
@@ -295,6 +293,12 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(u32 hwnd) {
     return BringWindowToTop(hwnd);
 }
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) { return wxe_call(0x12c, hwnd, 0, 0, 0); }
+int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
+    return wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
+}
+int WIN(MoveWindow, 24) MoveWindow(u32 hwnd, int x, int y, int w, int h, int repaint) {
+    return wxe_call12(0x129, hwnd, x, y, w, h, repaint, 0, 0, 0, 0, 0, 0);
+}
 int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return wxe_call(0x11d, hwnd, U(rect), 0, 0); }
 int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return wxe_call(0x11e, hwnd, U(rect), 0, 0); }
 int WIN(SendMessageW, 16) SendMessageW(u32 hwnd, u32 msg, u32 w, u32 l) {

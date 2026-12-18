@@ -1327,6 +1327,8 @@ static int name_test(void) {
            IdnToUnicode(2, a, -1, b, 520) == 15 && text_equal(b, L"bücher.example") &&
            !IdnToAscii(2, L"a..b", -1, a, 520) && GetLastError() == 123;
 }
+#include "windows_ui_threads.h"
+
 static int window_test(void) {
     u32 msg = RegisterWindowMessageW(L"WxeProbeEvent");
     if (msg < 0xc000 || msg > 0xffff || RegisterWindowMessageA("WxeProbeEvent") != msg ||
@@ -1703,6 +1705,8 @@ int mainCRTStartup(void) {
             return registry_reply() ? 67 : 68;
         if (av[1][0] == 'h')
             return http_test();
+        if (av[1][0] == 'm')
+            return ui_threads_test();
         if (av[1][0] == 't')
             return template_test();
         if (av[1][0] == 'd')

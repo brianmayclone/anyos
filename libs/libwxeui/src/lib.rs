@@ -6,6 +6,7 @@ use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 pub const REGISTER: u32 = 0x0110;
 pub const CREATE_A: u32 = 0x0111;
+pub const CONTROL_LIMIT: u32 = 128;
 pub const CREATE_W: u32 = 0x0112;
 pub const GET_MESSAGE: u32 = 0x0113;
 pub const PROCEDURE: u32 = 0x0114;
@@ -185,8 +186,18 @@ pub struct Surface {
     /// Scale of Win32 coordinates relative to the AnyUI logical window.
     /// Zero in older hosts, 100 for DPI-virtualized programs.
     pub coordinate_scale: AtomicU32,
+    /// Per-process range allocated by the Windows UI service.
+    pub control_base: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
+
+/// Some clients measure their controls after CreateWindowEx and set a
+/// missing extent later. Reserve space only along an initially empty axis.
+/// The host and the PE service derive this limit independently from launch
+/// dimensions, never from a guest-writable command.
+pub fn window_capacity(w: u32, h: u32) -> Option<usize> {
+    surface_size(if w == 0 { 2048 } else { w }, if h == 0 { 2048 } else { h })
+}
 
 pub fn surface_size(w: u32, h: u32) -> Option<usize> {
     if w == 0 || h == 0 || w > 4096 || h > 4096 {

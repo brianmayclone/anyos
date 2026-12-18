@@ -186,7 +186,7 @@ struct WxeProcessState {
     image_path: String,
     app_dir: String,
     modules: Vec<WxeProcessModule>,
-    ui: ui::WindowState,
+    ui: ui::Desktop,
     classes: Vec<ui::Class>,
     helper_windows: Vec<Option<ui::HelperWindow>>,
     handles: handles::Handles,
@@ -225,7 +225,7 @@ pub fn register_process(init: WxeProcessInit) {
         environment_w: init.environment_w,
         image_path: init.image_path,
         app_dir: init.app_dir,
-        ui: ui::WindowState::default(),
+        ui: ui::Desktop::default(),
         classes: Vec::new(),
         helper_windows: Vec::new(),
         handles: handles::Handles::default(),
@@ -587,7 +587,10 @@ fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
 fn nt_terminate_thread(thread_handle: u64, exit_status: u64) -> u32 {
     if thread_handle == 0 || thread_handle == NT_CURRENT_THREAD {
         #[cfg(target_arch = "x86_64")]
-        threads::finish(exit_status as u32);
+        {
+            ui::finish_thread();
+            threads::finish(exit_status as u32);
+        }
         crate::syscall::handlers::sys_exit(exit_status as u32);
         STATUS_SUCCESS
     } else {

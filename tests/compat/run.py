@@ -217,6 +217,9 @@ class Guest:
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
         check(b"WXE32_I386_OK" in pe32 and re.search(rb"wxe run: process \d+ exited with 32", pe32),
               "PE32 compatibility mode, TLS or runtime test failed")
+        surfaces = self.command("wxe run /system/bin/i386.exe multi")
+        check(re.search(rb"wxe run: process \d+ exited with 79\b", surfaces),
+              "PE32 UI thread isolation, focus, deferred layout or teardown failed")
         with self.log.open("rb") as boot_log:
             firmware = re.search(rb"SMBIOS: installed system memory (\d+) KiB", boot_log.read(512 * 1024))
         memory = re.search(rb"WXE32_RAM_KIB=([0-9a-f]{16})", pe32)

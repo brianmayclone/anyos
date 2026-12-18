@@ -9,7 +9,8 @@ pub fn run(args: &str) {
     let (Some(shm), Some(width), Some(height)) = (number(), number(), number()) else {
         return;
     };
-    if surface_size(width, height).is_none() || !ui::init() {
+    let Some(capacity) = window_capacity(width, height) else { return };
+    if !ui::init() {
         return;
     }
     let addr = ipc::shm_map(shm) as usize;
@@ -24,7 +25,8 @@ pub fn run(args: &str) {
     let title = fields.next().unwrap_or("Windows");
     // Publish the fallback before the compositor announces the new window.
     // A bootstrap window can close before the next Dock refresh.
-    let mut controls = crate::controls::Controls::new(shm, title, scale);
+    let base = surface.control_base.load(Ordering::Acquire);
+    let mut controls = crate::controls::Controls::new(shm, title, scale, base.max(0x10000));
     let win = ui::Window::new_with_flags(
         title,
         -1,
@@ -34,7 +36,7 @@ pub fn run(args: &str) {
         ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
     );
     let canvas = ui::Canvas::new(lw, lh);
-    if scale != 100 && !canvas.set_pixel_size(width, height) {
+    if scale != 100 && !canvas.set_pixel_size(width.max(1), height.max(1)) {
         surface.closed.store(1, Ordering::Release);
         ipc::shm_unmap(shm);
         return;
@@ -101,13 +103,40 @@ pub fn run(args: &str) {
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, 0, 0);
     });
-    let mut pixels = anyos_std::vec![0u32;(width*height) as usize];
+    let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
+    let mut dimensions = (width, height);
     let timer = ui::set_timer(10, move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
             return;
         }
-        controls.poll(&win, surface);
+        controls.poll(&win, surface, |[x, y, w, h, flags, _]| {
+            if flags & 1 == 0 && dimensions != (w, h) {
+                if !surface_size(w.max(1), h.max(1)).is_some_and(|size| size <= capacity) {
+                    return false;
+                }
+                let count = (w * h) as usize;
+                if pixels.try_reserve(count.saturating_sub(pixels.len())).is_err()
+                    || !canvas.set_pixel_size(w.max(1), h.max(1))
+                {
+                    return false;
+                }
+                // Discard any undelivered frame with the old stride.
+                surface.frame_ready.store(0, Ordering::Release);
+                pixels.resize(count, 0);
+                let lw = dpi::logical_size(w, scale).max(1);
+                let lh = dpi::logical_size(h, scale).max(1);
+                win.resize(lw, lh);
+                canvas.set_size(lw, lh);
+                dimensions = (w, h);
+                surface.push(WM_SIZE, 0, w | (h << 16));
+                surface.push(WM_PAINT, 0, 0);
+            }
+            if flags & 2 == 0 {
+                win.move_to(dpi::logical_edge(x as i32, scale), dpi::logical_edge(y as i32, scale));
+            }
+            true
+        });
         if surface.frame_ready.load(Ordering::Acquire) == 0 {
             return;
         }
@@ -116,7 +145,9 @@ pub fn run(args: &str) {
             *p = unsafe { src.add(i).read_volatile() } | 0xff000000;
         }
         surface.frame_ready.store(0, Ordering::Release);
-        canvas.copy_pixels_from(&pixels);
+        if !pixels.is_empty() {
+            canvas.copy_pixels_from(&pixels);
+        }
     });
     surface.push(WM_SIZE, 0, width | (height << 16));
     surface.push(WM_PAINT, 0, 0);

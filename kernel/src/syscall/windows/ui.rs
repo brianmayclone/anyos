@@ -1,4 +1,4 @@
-//! Single-window USER32/GDI32 backend. Native widgets and the compositor
+//! Per-UI-thread USER32/GDI32 backend. Native widgets and the compositor
 //! event loop live in the wxeui process. The PE owns the shared mapping.
 //! Never keep the process-table lock across loader, memory or wait calls.
 use super::*;
@@ -22,10 +22,8 @@ pub(super) struct WindowState {
     address: u64,
     width: u32,
     height: u32,
-    // None until an explicit process policy is chosen. Zero means
-    // DPI-unaware. A system-aware app retains its startup DPI.
+    capacity: usize,
     dpi_policy: Option<u32>,
-    manifest_checked: bool,
     quit: Option<u32>,
     close_sent: bool,
     key: Option<(u32, u32, u32)>,
@@ -36,9 +34,76 @@ pub(super) struct WindowState {
     dialog_error: u32,
 }
 
-fn state<R>(pd: u64, f: impl FnOnce(&mut WindowState) -> R) -> Option<R> {
+// A process shares its class registry and DPI policy. Each UI thread owns
+// its own native event producer, input state and synchronous command slot.
+#[derive(Default)]
+pub(super) struct Desktop {
+    windows: Vec<WindowState>,
+    dpi_policy: Option<u32>,
+    manifest_checked: bool,
+    next_control: u32,
+}
+
+fn desktop<R>(pd: u64, f: impl FnOnce(&mut Desktop) -> R) -> Option<R> {
     let mut table = WXE_PROCESSES.lock();
     Some(f(&mut table.iter_mut().find(|p| p.pd == pd)?.ui))
+}
+
+fn snapshot(pd: u64) -> Option<WindowState> {
+    let owner = scheduler::current_tid();
+    desktop(pd, |d| {
+        d.windows.iter().find(|w| w.owner == owner).copied().unwrap_or(WindowState {
+            dpi_policy: d.dpi_policy,
+            ..WindowState::default()
+        })
+    })
+}
+
+fn state<R>(pd: u64, f: impl FnOnce(&mut WindowState) -> R) -> Option<R> {
+    let owner = scheduler::current_tid();
+    desktop(pd, |d| d.windows.iter_mut().find(|w| w.owner == owner).map(f))?
+}
+
+fn release_surface(s: WindowState) {
+    if s.address == 0 {
+        return;
+    }
+    if helpers::is_user_range_accessible(s.address, PIXELS as u64) {
+        let surface = unsafe { &*(s.address as *const Surface) };
+        surface.closed.store(1, Ordering::Release);
+    }
+    // The host holds a separate mapping. Never wait with the table locked.
+    for _ in 0..20 {
+        if scheduler::try_waitpid(s.host) != u32::MAX - 1 {
+            break;
+        }
+        crate::syscall::handlers::sys_sleep(5);
+    }
+    shm::unmap_from_current(s.shm);
+    shm::destroy(s.shm, s.owner);
+}
+
+fn detach(pd: u64, owner: u32) -> Option<WindowState> {
+    desktop(pd, |d| {
+        let index = d.windows.iter().position(|w| w.owner == owner)?;
+        Some(d.windows.swap_remove(index))
+    })?
+}
+
+pub(super) fn finish_thread() {
+    let Some(pd) = current_process_pd() else { return };
+    let tid = scheduler::current_tid();
+    if let Some(s) = detach(pd, tid) {
+        release_surface(s);
+    }
+    let mut table = WXE_PROCESSES.lock();
+    if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
+        for slot in &mut process.helper_windows {
+            if slot.is_some_and(|h| h.owner == tid) {
+                *slot = None;
+            }
+        }
+    }
 }
 
 /// RegisterClass and RegisterClassEx place lpfnWndProc and lpszClassName at
@@ -92,7 +157,7 @@ fn class_info(pd: u64, key: u64, wide: bool, remove: bool) -> Result<(u64, u64),
     let atom = 0xc000 + index as u64;
     let procedure = class.procedure;
     if remove {
-        if (process.ui.class_atom == atom && !process.ui.close_sent && process.ui.quit.is_none())
+        if process.ui.windows.iter().any(|w| w.class_atom == atom && !w.close_sent && w.quit.is_none())
             || process.helper_windows.iter().flatten().any(|h| h.class_atom == atom)
         {
             return Err(1412); // ERROR_CLASS_HAS_WINDOWS
@@ -132,7 +197,7 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
 /// The request acknowledges creation only. A user can take arbitrarily
 /// long to respond. Keep the process table unlocked throughout both waits.
 pub(super) fn dialog(owner: u64, flags: u32, caption: &str, text: &str) -> Option<u64> {
-    let s = state(current_process_pd()?, |s| *s)?;
+    let s = snapshot(current_process_pd()?)?;
     if s.host == 0
         || s.owner != scheduler::current_tid()
         || owner != s.shm as u64
@@ -387,6 +452,25 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             send(nr, &[], "")
         }
         SHOW | GET_DLG_ITEM | ENABLE_WINDOW | FONT_SIZE => send(nr, &[a as u32], ""),
+        SET_POS | MOVE_WINDOW if target == s.shm => {
+            let (x, y, w, h, flags) = if nr == SET_POS {
+                (b, c, stack_arg(regs, 5)?, stack_arg(regs, 6)?, stack_arg(regs, 7)? as u32)
+            } else {
+                (a, b, c, stack_arg(regs, 5)?, 0)
+            };
+            let (w, h) = if flags & 1 == 0 { (w as u32, h as u32) } else { (s.width, s.height) };
+            if surface_size(w.max(1), h.max(1))? > s.capacity {
+                return None;
+            }
+            if send(SET_POS, &[x as u32, y as u32, w, h, flags], "")? == 0 {
+                return None;
+            }
+            state(current_process_pd()?, |owner| {
+                owner.width = w;
+                owner.height = h;
+            })?;
+            Some(1)
+        }
         SET_POS => send(
             nr,
             &[
@@ -610,7 +694,10 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
 }
 
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
-    let (class_atom, procedure) = class_info(pd, regs.rdx, wide, false).ok()?;
+    let Ok((class_atom, procedure)) = class_info(pd, regs.rdx, wide, false) else {
+        write_user_u32(last_error_address(), 1407); // ERROR_CANNOT_FIND_WND_CLASS
+        return None;
+    };
     let width = stack_arg(regs, 7)? as u32;
     let height = stack_arg(regs, 8)? as u32;
     let (mut width, mut height) = if width == 0x80000000 {
@@ -654,9 +741,20 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         return create_helper(pd, class_atom, procedure, creation);
     }
     if s.host != 0 && s.quit.is_none() {
+        write_user_u32(last_error_address(), 50); // One native root per UI thread.
         return None;
     }
-    let size = surface_size(width, height)?;
+    let size = window_capacity(width, height)?;
+    // Reserve disjoint HWND ranges even when two owners create their first
+    // controls simultaneously. Do not recycle stale child HWNDs on close.
+    let control_base = desktop(pd, |d| {
+        let base = d.next_control.max(0x4000_0000);
+        if base >= HELPER_BASE as u32 {
+            return None;
+        }
+        d.next_control = base + CONTROL_LIMIT;
+        Some(base)
+    })??;
     let title = if regs.r8 == 0 {
         String::from("Windows")
     } else {
@@ -665,7 +763,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let owner = scheduler::current_tid();
     let region = shm::create(size, owner)?;
     let args = alloc::format!("wxeui window {} {} {} {}", region, width, height, title);
-    if args.len() > 255 {
+    if args.len() > 255 || region >= 0x4000_0000 {
         shm::destroy(region, owner);
         return None;
     }
@@ -677,6 +775,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // Publish before the host starts. Keep the existing command line and
     // its full title budget, including when the client uses high DPI.
     let surface = unsafe { &*(address as *const Surface) };
+    surface.control_base.store(control_base, Ordering::Relaxed);
     surface
         .coordinate_scale
         .store(s.metrics((0, 0)).scale, Ordering::Release);
@@ -686,29 +785,29 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         shm::destroy(region, owner);
         return None;
     };
-    state(pd, |s| {
-        *s = WindowState {
-            class_atom,
-            procedure,
-            creation,
-            host,
-            owner,
-            shm: region,
-            address,
-            width,
-            height,
-            dpi_policy: s.dpi_policy,
-            manifest_checked: true,
-            quit: None,
-            close_sent: false,
-            key: None,
-            pending_char: None,
-            repaint: false,
-            modifiers: 0,
-            pointer: None,
-            dialog_error: 0,
+    let mut window = WindowState {
+        class_atom, procedure, creation, host, owner, shm: region,
+        address, width, height, capacity: size, ..WindowState::default()
+    };
+    let installed = desktop(pd, |d| {
+        window.dpi_policy = d.dpi_policy;
+        if let Some(previous) = d.windows.iter_mut().find(|w| w.owner == owner) {
+            if previous.quit.is_none() {
+                return false;
+            }
+            *previous = window;
+        } else {
+            if d.windows.try_reserve(1).is_err() {
+                return false;
+            }
+            d.windows.push(window);
         }
-    })?;
+        true
+    });
+    if installed != Some(true) {
+        release_surface(window);
+        return None;
+    }
     Some(region as u64)
 }
 
@@ -800,6 +899,9 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
 /// SetDIBitsToDevice for an entire BI_RGB 32-bit DIB. The sign of biHeight
 /// distinguishes a top-down DIB from Windows' default bottom-up format.
 fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
+    if s.width == 0 || s.height == 0 || surface_size(s.width, s.height)? > s.capacity {
+        return None;
+    }
     let bits = stack_arg(regs, 10)?;
     let info = helpers::copy_user_bytes(stack_arg(regs, 11)?, 20, 20)?;
     let field = |i: usize| u32::from_le_bytes(info[i..i + 4].try_into().unwrap());
@@ -862,14 +964,16 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
-    let Some(mut s) = state(pd, |s| *s) else { return 0 };
+    let Some(mut s) = snapshot(pd) else { return 0 };
     if matches!(nr, REGISTER_CLIPBOARD_FORMAT_W | CLIPBOARD_FORMAT_NAME_W) {
         return formats::dispatch(nr, regs);
     }
     if nr == WINDOW_OWNER {
         let handle = regs.r10;
-        if s.host != 0 && !s.close_sent && s.quit.is_none() && handle == s.shm as u64 {
-            return s.owner as u64;
+        if handle < HELPER_BASE {
+            return desktop(pd, |d| d.windows.iter()
+                .find(|w| w.shm as u64 == handle && !w.close_sent && w.quit.is_none())
+                .map_or(0, |w| w.owner as u64)).unwrap_or(0);
         }
         // Helper HWNDs are local to the current address space.
         let Some(index) = handle.checked_sub(HELPER_BASE) else { return 0 };
@@ -885,7 +989,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         return get_message(pd, s, regs.r10, false);
     }
-    if !s.manifest_checked {
+    if desktop(pd, |d| !d.manifest_checked) == Some(true) {
         // Inspect PE resources outside the WXE process table lock.
         let policy = resources::system_dpi_aware().map(|aware| {
             if aware {
@@ -894,16 +998,16 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 0
             }
         });
-        let Some(current) = state(pd, |w| {
+        let Some(policy) = desktop(pd, |w| {
             if !w.manifest_checked {
                 w.dpi_policy = policy;
                 w.manifest_checked = true;
             }
-            *w
+            w.dpi_policy
         }) else {
             return 0;
         };
-        s = current;
+        s.dpi_policy = policy;
     }
     let arg = regs.r10;
     if nr == MESSAGE_BOX_INDIRECT_W {
@@ -918,8 +1022,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             (SET_DPI_AWARE, _) | (SET_DPI_CONTEXT, -2) => crate::task::dll::ui_scale_percent(),
             _ => return 0, // Per-monitor awareness requires WM_DPICHANGED.
         };
-        return state(pd, |s| {
-            if s.host != 0 || s.dpi_policy.is_some() {
+        return desktop(pd, |s| {
+            if !s.windows.is_empty() || s.dpi_policy.is_some() {
                 return 0;
             }
             s.dpi_policy = Some(scale);
@@ -978,8 +1082,18 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return helper_proc(pd, handle, nr, regs.rdx).unwrap_or(0);
         }
     }
-    if matches!(nr, CREATE_A | CREATE_W) && (s.host == 0 || regs.r9 & 0x40000000 == 0) {
-        return create(pd, regs, nr == CREATE_W, s).unwrap_or(0);
+    if matches!(nr, CREATE_A | CREATE_W) {
+        if regs.r9 & 0x40000000 == 0 {
+            let previous = read_user_u32(last_error_address()).unwrap_or(0);
+            write_user_u32(last_error_address(), 8);
+            let Some(h) = create(pd, regs, nr == CREATE_W, s) else { return 0 };
+            write_user_u32(last_error_address(), previous);
+            return h;
+        }
+        if s.host == 0 {
+            write_user_u32(last_error_address(), 1400);
+            return 0;
+        }
     }
     if s.host == 0 || s.owner != scheduler::current_tid() {
         return 0;
@@ -1012,7 +1126,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             };
             (down as u64) << 15
         }
-        // The single-window desktop currently has virtual origin (0,0)
+        // Each host currently has virtual origin (0,0)
         // as exposed by GetWindowRect. Report queue-relative coordinates.
         CURSOR_POS => {
             let Some((xy, _)) = s.pointer else { return 0 };
@@ -1031,7 +1145,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         STREAM_IN | STREAM_OUT => stream(surface, nr, regs).unwrap_or(u64::MAX),
         EDIT_LOAD_FAILED => request(surface, arg as u32, nr, &[], "").unwrap_or(0) as u64,
-        CREATE_A | CREATE_W => control(surface, regs, nr == CREATE_W).unwrap_or(0),
+        CREATE_A | CREATE_W => control(surface, regs, nr == CREATE_W).filter(|h| *h != 0)
+            .unwrap_or_else(|| {
+                write_user_u32(last_error_address(), 1407);
+                0
+            }),
         CREATE_STATUS_W if regs.r8 == s.shm as u64 => {
             let text = if regs.rdx == 0 {
                 String::new()
@@ -1059,8 +1177,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         GET_WINDOW if arg == s.shm as u64 => s.procedure,
         SHOW | IS_VISIBLE if arg == s.shm as u64 => 1,
-        // GetDC(NULL) selects the screen. In the single-window backend
-        // the screen and the top-level window share a display context.
+        // GetDC(NULL) shares the calling UI thread’s display context.
         GET_DC if arg == 0 || arg == s.shm as u64 => s.shm as u64,
         WINDOW_DPI if arg == s.shm as u64 => s.metrics((0, 0)).dpi as u64,
         TRANSLATE_ACCEL if arg == s.shm as u64 => {
@@ -1101,23 +1218,24 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         PROCEDURE => s.procedure,
         BLIT if arg == s.shm as u64 => blit(s, regs, surface).unwrap_or(0),
         DESTROY if arg == s.shm as u64 => {
-            surface.closed.store(1, Ordering::Release);
-            state(pd, |s| s.close_sent = true);
+            if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
+                // PE32 posts WM_QUIT in user space. DestroyWindow must not
+                // require an extra PostQuitMessage to open a replacement.
+                if let Some(old) = detach(pd, s.owner) {
+                    release_surface(old);
+                }
+            } else {
+                surface.closed.store(1, Ordering::Release);
+                state(pd, |s| s.close_sent = true);
+            }
             s.procedure
         }
         QUIT => {
-            state(pd, |s| s.quit = Some(arg as u32));
-            surface.closed.store(1, Ordering::Release);
-            // Give the native host time to process the close and release its
-            // canvas. It owns a separate mapping, even if it is unresponsive.
-            for _ in 0..20 {
-                if scheduler::try_waitpid(s.host) != u32::MAX - 1 {
-                    break;
-                }
-                crate::syscall::handlers::sys_sleep(5);
-            }
-            shm::unmap_from_current(s.shm);
-            shm::destroy(s.shm, s.owner);
+            state(pd, |w| {
+                w.quit = Some(arg as u32);
+                w.address = 0;
+            });
+            release_surface(s);
             0
         }
         _ => command(s, surface, nr, regs).unwrap_or(0),
