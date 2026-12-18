@@ -43,6 +43,7 @@ struct _cl_program {
     size_t bytes;
     _Atomic cl_build_status status;
     const char *entry;
+    unsigned stride;
     struct anyos_vk_program compiled;
     uint32_t il[];
 };
@@ -199,6 +200,28 @@ static cl_int set_arg(cl_kernel k, cl_uint index, size_t size, const void *ptr) 
     return CL_SUCCESS;
 }
 
+// Grid v1 uses disjoint uint lanes. Expand the active prefix for narrow
+// kernels, then copy only the low bytes of completed lanes (LXE x86-64).
+// Neighboring byte stores never race on a shared 32-bit read/modify/write.
+static cl_int dispatch_buffer(cl_kernel k, cl_mem m, size_t items) {
+    unsigned stride = k->owner->stride;
+    if (!stride || items > m->size / stride) return CL_INVALID_GLOBAL_WORK_SIZE;
+    unsigned groups = items / k->program.words[1];
+    if (stride == 4)
+        return anyos_vk_dispatch(&k->program, m->data, m->size, groups) ?
+               CL_SUCCESS : CL_OUT_OF_RESOURCES;
+    uint32_t *lanes = calloc(items, sizeof(*lanes));
+    if (!lanes) return CL_OUT_OF_HOST_MEMORY;
+    for (size_t i = 0; i < items; i++)
+        memcpy(&lanes[i], m->data + i * stride, stride);
+    int ok = anyos_vk_dispatch(&k->program, lanes, items * sizeof(*lanes), groups);
+    if (ok)
+        for (size_t i = 0; i < items; i++)
+            memcpy(m->data + i * stride, &lanes[i], stride);
+    free(lanes);
+    return ok ? CL_SUCCESS : CL_OUT_OF_RESOURCES;
+}
+
 static cl_int enqueue(cl_command_queue q, cl_kernel k, cl_uint dim, const size_t *offset,
                       const size_t *global, const size_t *local, cl_uint count,
                       const cl_event *wait, cl_event *out) {
@@ -218,9 +241,7 @@ static cl_int enqueue(cl_command_queue q, cl_kernel k, cl_uint dim, const size_t
     cl_mem m = k->buffer;
     if (!m) rc = CL_INVALID_KERNEL_ARGS;
     else if (m->gl_name && !m->owned) rc = CL_INVALID_OPERATION;
-    else if (*global > m->size / 4) rc = CL_INVALID_GLOBAL_WORK_SIZE;
-    else if (!anyos_vk_dispatch(&k->program, m->data, m->size, *global / width))
-        rc = CL_OUT_OF_RESOURCES;
+    else rc = dispatch_buffer(k, m, *global);
     pthread_mutex_unlock(&q->ctx->lock);
     if (rc && e) release_cl_event(e);
     else if (out) *out = e;

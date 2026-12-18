@@ -15,19 +15,26 @@ if [ "${GRID_GLX:-0}" = 1 ]; then
 fi
 "${CLANG:-clang}" -target spirv64 -cl-std=CL1.2 -O2 -c tests/compat/linux_grid_il.cl -o "$out/kernel.spv"
 spirv-val "$out/kernel.spv"
-python3 - "$out/kernel.spv" >"$out/kernel_il.h" <<'PY'
+for type in uchar ushort; do
+    "${CLANG:-clang}" -target spirv64 -cl-std=CL1.2 -O2 -DELEMENT=$type -c \
+        tests/compat/lxe_cl_narrow.cl -o "$out/$type.spv"
+    spirv-val "$out/$type.spv"
+done
+python3 - "$out" >"$out/kernel_il.h" <<'PY'
 from pathlib import Path
 import sys
-print("static const unsigned char kernel_il[] = {")
-print(",".join(str(b) for b in Path(sys.argv[1]).read_bytes()))
-print("};")
+for name in ("kernel", "uchar", "ushort"):
+    data = (Path(sys.argv[1]) / (name + ".spv")).read_bytes()
+    print("static const unsigned char " + name + "_il[] = {")
+    print(",".join(str(b) for b in data))
+    print("};")
 PY
 "$cc" -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -pthread -Wl,-Bsymbolic,-z,defs \
     -fvisibility=hidden "$src/compute/queue/icd.c" "$src/compute/opencl.c" \
     "$src/vulkan/compute.c" $glflags -o "$out/libanyos_cl.so"
 "$cc" -std=c11 -O2 -Wall -Wextra -Werror -I"$out" -DTEST_GRID_IL \
     tests/compat/linux_opencl.c -lOpenCL -o "$out/loaderprobe"
-"$cc" -std=c11 -O2 -Wall -Wextra -Werror -pthread tests/compat/lxe_cl_objects.c \
+"$cc" -std=c11 -O2 -Wall -Wextra -Werror -pthread -I"$out" -DTEST_GRID_IL tests/compat/lxe_cl_objects.c \
     "$src/compute/opencl.c" "$src/vulkan/compute.c" $glflags -o "$out/check-objects"
 "$out/check-objects"
 if [ -n "$glflags" ]; then

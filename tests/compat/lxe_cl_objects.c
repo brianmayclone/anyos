@@ -42,7 +42,31 @@ static void properties(void) {
 #endif
 }
 
+#ifdef TEST_GRID_IL
+#include "kernel_il.h"
+static void check_narrow(const unsigned char *il, size_t bytes, unsigned stride) {
+    struct anyos_vk_program p;
+    uint32_t *words = malloc(bytes);
+    assert(words);
+    memcpy(words, il, bytes);
+    assert(!anyos_cl_compile(&p, words, bytes, "narrow", 64) && !p.count);
+    assert(anyos_cl_compile_buffer(&p, words, bytes, "narrow", 64) == stride);
+    assert(!anyos_cl_compile_buffer(&p, words, bytes - 4, "narrow", 64) && !p.count);
+    // Narrow right shifts cannot use the unmasked high bits of a lane.
+    size_t i = 5;
+    while (i < bytes / 4 && (words[i] & 65535) != 128) i += words[i] >> 16;
+    assert(i < bytes / 4);
+    words[i] = (words[i] & 0xffff0000u) | 194;
+    assert(!anyos_cl_compile_buffer(&p, words, bytes, "narrow", 64) && !p.count);
+    free(words);
+}
+#endif
+
 int main(void) {
+#ifdef TEST_GRID_IL
+    check_narrow(uchar_il, sizeof(uchar_il), 1);
+    check_narrow(ushort_il, sizeof(ushort_il), 2);
+#endif
     properties();
     cl_context a = lxe_grid_context(), b = lxe_grid_context();
     assert(a && b);

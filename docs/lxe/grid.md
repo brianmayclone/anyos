@@ -82,6 +82,15 @@ local width of 64. The driver accepts the restricted SPIR-V subset through
 profiling or full GL sharing. Applications calling unsupported entry
 points may fail. Keep the driver out of the system-wide vendor directory.
 
+In addition to the CLI's word kernels, the ICD accepts a single
+`__global uchar *` or `__global ushort *` buffer indexed by global ID.
+Each element occupies a separate 32-bit lane during hardware execution.
+The queue stages just the active prefix, then copies the low byte or
+halfword back on success. Narrow arithmetic supports addition,
+subtraction, multiplication, AND, OR and XOR. Arbitrary pointers, mixed
+widths and narrow shifts remain unsupported. This subset does not
+advertise `cl_khr_byte_addressable_store`.
+
 Build on Linux x86-64 with OpenCL headers, the ICD loader development
 package, Clang with a SPIR-V backend, SPIRV-Tools and Python 3.
 
@@ -102,6 +111,8 @@ The loader probe creates a context, queue, program and kernel. It links
 the write, dispatch and read commands with events and checks the result
 against the CPU reference. In the AMD-backed VirGL guest, `clinfo` found
 one virtual GPU and the probe passed all 4,096 words and the guard.
+The same probe also verified two rounds of 4,096 byte and halfword
+updates each, including overflow and three untouched trailing bytes.
 Resolve 21.2.2 selected OpenCL automatically, then failed to initialize
 its DVIP board manager. See [the application report](https://github.com/brianmayclone/anyos/issues/488).
 

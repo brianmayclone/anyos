@@ -74,6 +74,40 @@ static void native_grid(void) {
     puts("LXE_GRID_OK words=4096 guard=ok");
 }
 
+#ifdef TEST_GRID_IL
+static void narrow(cl_context ctx, cl_command_queue q, const void *il, size_t bytes,
+                   size_t stride) {
+    cl_int rc;
+    cl_program p = clCreateProgramWithIL(ctx, il, bytes, &rc);
+    CHECK(rc);
+    CHECK(clBuildProgram(p, 0, NULL, NULL, NULL, NULL));
+    cl_kernel k = clCreateKernel(p, "narrow", &rc);
+    CHECK(rc);
+    unsigned char data[2*N + 3];
+    memset(data, 0xfe, sizeof(data));
+    const size_t size = N * stride + 3, local = LOCAL, global = N;
+    cl_mem m = clCreateBuffer(ctx, CL_MEM_COPY_HOST_PTR, size, data, &rc);
+    CHECK(rc);
+    CHECK(clSetKernelArg(k, 0, sizeof(m), &m));
+    size_t too_many = global + local;
+    if (clEnqueueNDRangeKernel(q, k, 1, NULL, &too_many, &local, 0, NULL, NULL)
+            != CL_INVALID_GLOBAL_WORK_SIZE) exit(1);
+    for (unsigned pass = 1; pass <= 2; pass++) {
+        CHECK(clEnqueueNDRangeKernel(q, k, 1, NULL, &global, &local, 0, NULL, NULL));
+        CHECK(clEnqueueReadBuffer(q, m, CL_TRUE, 0, size, data, 0, NULL, NULL));
+        for (unsigned i = 0; i < N; i++) {
+            uint32_t expected = 0xfefe + pass * i;
+            if (memcmp(data + i * stride, &expected, stride)) exit(1);
+        }
+        for (size_t i = N * stride; i < size; i++) if (data[i] != 0xfe) exit(1);
+    }
+    CHECK(clReleaseMemObject(m));
+    CHECK(clReleaseKernel(k));
+    CHECK(clReleaseProgram(p));
+    printf("LXE_CL_NARROW_OK stride=%zu passes=2 elements=4096 guards=ok\n", stride);
+}
+#endif
+
 static void run(cl_platform_id platform, cl_device_id device) {
     char name[512];
     cl_device_type type;
@@ -157,6 +191,10 @@ static void run(cl_platform_id platform, cl_device_id device) {
     CHECK(clReleaseMemObject(buffer));
     CHECK(clReleaseKernel(kernel));
     CHECK(clReleaseProgram(program));
+#ifdef TEST_GRID_IL
+    narrow(context, queue, uchar_il, sizeof(uchar_il), 1);
+    narrow(context, queue, ushort_il, sizeof(ushort_il), 2);
+#endif
     CHECK(clReleaseCommandQueue(queue));
     CHECK(clReleaseContext(context));
 }

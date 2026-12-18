@@ -61,8 +61,8 @@ static cl_int build(cl_program m, cl_uint count, const cl_device_id *ids, const 
     pthread_mutex_lock(&m->ctx->lock);
     if (m->status != CL_BUILD_SUCCESS) {
         m->entry = entry_name(m);
-        m->status = anyos_cl_compile(&m->compiled, m->il, m->bytes, m->entry, 64) ?
-                    CL_BUILD_SUCCESS : CL_BUILD_ERROR;
+        m->stride = anyos_cl_compile_buffer(&m->compiled, m->il, m->bytes, m->entry, 64);
+        m->status = m->stride ? CL_BUILD_SUCCESS : CL_BUILD_ERROR;
     }
     cl_int rc = m->status == CL_BUILD_SUCCESS ? CL_SUCCESS : CL_BUILD_PROGRAM_FAILURE;
     pthread_mutex_unlock(&m->ctx->lock);
