@@ -33,6 +33,20 @@ pub fn run_cli(raw: &str) {
         crate::http::run();
         return;
     }
+    if raw == "--prepare-system" {
+        // Never consult user-controlled arguments or prompt during boot.
+        // This path cannot launch a PE or download optional components.
+        if process::getuid() != 0 || !anyos_std::authorization::Action::WindowsRuntime.allowed() {
+            process::exit(1);
+        }
+        let stock = WxeConfig::defaults();
+        if !crate::rootfs::runtime_ready(&stock) && !crate::rootfs::ensure_rootfs_layout(&stock) {
+            log_warn!("wxe: automatic setup deferred to first launch");
+            process::exit(1);
+        }
+        log_ok!("wxe: offline runtime ready");
+        return;
+    }
     let config = WxeConfig::load();
     let argv: Vec<&str> = raw.split_ascii_whitespace().collect();
 
@@ -365,6 +379,74 @@ fn gimp(config: &WxeConfig, args: &[&str]) -> bool {
     }
     log_error!("wxe gimp: copy the extracted Windows x64 GIMP folder to {}/GIMP (including bin, lib, etc and share).", config.drive_c);
     false
+}
+
+// A compound document signature alone also matches old Office documents.
+// Read only the header and the first directory entry, even for large packages.
+fn installer_database(fd: u32) -> bool {
+    const PACKAGE: [u8; 16] = [
+        0x84, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+    ];
+    let mut header = [0; 512];
+    if fs::read(fd, &mut header) != 512
+        || header[..8] != [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
+        || header[28..30] != [0xfe, 0xff]
+    {
+        return false;
+    }
+    let shift = match (&header[26..28], &header[30..32]) {
+        ([3, 0], [9, 0]) => 9,
+        ([4, 0], [12, 0]) => 12,
+        _ => return false,
+    };
+    let sector = u32::from_le_bytes([header[48], header[49], header[50], header[51]]);
+    if sector >= 0xffff_fffa {
+        return false;
+    }
+    let offset = (i64::from(sector) + 1) << shift;
+    let mut root = [0; 128];
+    fs::lseek64(fd, offset, fs::SEEK_SET) == Some(offset as u64)
+        && fs::read(fd, &mut root) == 128
+        && root[66] == 5
+        && root[80..96] == PACKAGE
+}
+
+/// Desktop opens are always literal native paths, never CLI subcommands.
+pub fn open_document(path: &str) -> Result<(), &'static str> {
+    if !path.starts_with('/') || path.len() > 255 || path.contains(['"', '\0', '\r', '\n']) {
+        return Err("WXE cannot open this file name.");
+    }
+    let ext = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+    let msi = ext.eq_ignore_ascii_case("msi");
+    if !msi && !ext.eq_ignore_ascii_case("exe") {
+        return Err("WXE opens Windows programs and Windows Installer packages.");
+    }
+    let config = WxeConfig::load();
+    if !ensure_runtime(&config) {
+        return Err("WXE setup failed. Check free space and run wxe repair.");
+    }
+    if !msi {
+        return launch(path, &[]).map(|_| ()).ok_or("WXE could not start this Windows program.");
+    }
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return Err("WXE could not read this Windows Installer package.");
+    }
+    let package = installer_database(fd);
+    fs::close(fd);
+    if !package {
+        return Err("This file is not a Windows Installer database.");
+    }
+    let engine = join_native(&config.system32(), "msiexec.exe");
+    if !crate::rootfs::path_exists(&engine) {
+        return Err("WXE cannot install this MSI yet. Windows Installer is unavailable. Use the vendor's EXE installer if available.");
+    }
+    let quoted = alloc::format!("\"{}\"", path);
+    match launch(&engine, &["/i", &quoted]) {
+        Some(0 | 1641 | 3010) => Ok(()),
+        Some(1602) => Ok(()), // User cancelled.
+        _ => Err("Windows Installer could not install this package."),
+    }
 }
 
 fn run(config: &WxeConfig, args: &[&str]) -> bool {

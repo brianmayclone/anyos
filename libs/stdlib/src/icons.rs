@@ -47,6 +47,8 @@ jpeg|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 bmp|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 gif|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 ico|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
+exe|/System/bin/wxe|/System/media/icons/dll.ico\n\
+msi|/System/bin/wxe|/System/media/icons/dll.ico\n\
 dlib||/System/media/icons/dll.ico\n\
 ttf||/System/media/icons/font.ico\n";
 
@@ -285,7 +287,7 @@ impl MimeDb {
 
     /// Look up a mimetype entry by file extension (e.g. "txt", "png").
     pub fn lookup(&self, ext: &str) -> Option<&MimeEntry> {
-        self.entries.iter().find(|e| e.ext == ext)
+        self.entries.iter().find(|e| e.ext.eq_ignore_ascii_case(ext))
     }
 
     /// Look up the icon path for a file extension.
@@ -301,7 +303,7 @@ impl MimeDb {
     /// User overrides take priority over system defaults.
     pub fn app_for_ext(&self, ext: &str) -> Option<&str> {
         // Check user overrides first
-        if let Some(ovr) = self.overrides.iter().find(|o| o.ext == ext) {
+        if let Some(ovr) = self.overrides.iter().find(|o| o.ext.eq_ignore_ascii_case(ext)) {
             if !ovr.app.is_empty() {
                 return Some(&ovr.app);
             }
@@ -315,7 +317,7 @@ impl MimeDb {
 
     /// Set a user override for an extension. Persists to disk.
     pub fn set_user_default(&mut self, ext: &str, app_path: &str) {
-        if let Some(ovr) = self.overrides.iter_mut().find(|o| o.ext == ext) {
+        if let Some(ovr) = self.overrides.iter_mut().find(|o| o.ext.eq_ignore_ascii_case(ext)) {
             ovr.app = String::from(app_path);
         } else {
             self.overrides.push(MimeOverride {

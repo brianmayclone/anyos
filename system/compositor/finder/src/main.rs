@@ -811,6 +811,13 @@ fn open_entry(idx: usize) {
         if !ext.is_empty() {
             if let Some(app_path) = s.mimetypes.app_for_ext(ext) {
                 let args = anyos_std::format!("\"{}\" {}", app_path, full_path);
+                // spawn_piped has a 256-byte argument buffer. Never silently
+                // launch a different file through a truncated Windows path.
+                if app_path == "/System/bin/wxe" && args.len() > 255 {
+                    ui::MessageBox::show(ui::MessageBoxType::Alert,
+                        "The path is too long for WXE. Move the file to a shorter path.", None);
+                    return;
+                }
                 process::launch_app(app_path, &args);
                 return;
             }

@@ -276,6 +276,16 @@ fn worker_entry() {
     PROGRESS.store(15, Ordering::Release);
     run_service_manager();
 
+    // Warm the stock offline runtime without holding up the login screen.
+    // Custom layouts and failed updates still use the normal launch path.
+    #[cfg(target_arch = "x86_64")]
+    {
+        let tid = process::spawn("/System/bin/wxe", "wxe --prepare-system");
+        if tid == 0 || tid == u32::MAX || !process::detach(tid) {
+            println!("init: WXE preparation deferred to first launch");
+        }
+    }
+
     // Done
     set_status("Ready");
     PROGRESS.store(100, Ordering::Release);

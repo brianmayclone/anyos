@@ -6,24 +6,39 @@ applications on the anyOS kernel without starting a Windows VM.
 
 ## Running a program
 
-Initialize the WXE root and generated DLLs in an anyOS terminal. The
-following command assumes that the compatibility fixtures are installed
-by the [guest suite](../../tests/compat/README.md).
+On x86-64, anyOS prepares the standard WXE drive and bundled libraries
+in the background during startup. This step works offline and does not
+run any user programs. If preparation fails, WXE retries on first launch
+with the usual permission checks.
+
+Double-click an **EXE** in Finder to start it under your own account.
+The full file name is preserved, including spaces. An explicit choice
+in **Open With** takes precedence.
+
+Finder also passes **MSI** files to WXE. WXE checks the compound storage
+header and installer package identifier. When a compatible `msiexec.exe`
+is present in the Windows System32 directory, WXE requests installation
+with `/i`. The standard image [does not yet ship an MSI engine](https://github.com/brianmayclone/anyos/issues/577)
+and displays a notice. Use an EXE installer if the publisher offers one.
+
+To check the runtime and start the [Mosaic example](../../examples/compat/mosaic/)
+from the [guest suite](../../tests/compat/README.md), use a terminal.
 
 ```text
 wxe status
-wxe init
 wxe run /system/bin/mosaic.exe
 ```
+
+The [Finder regression test](../../tests/compat/windows_finder.py) uses a
+fresh offline guest, a locally supplied MSI and the Windows Mosaic build.
 
 A normal image can also run `wxe shell` and use the default drive directory
 `/System/var/wxe/drive_c`. Supply your own compatible PE application.
 The [desktop runner](../../tests/compat/windows_apps.md) describes the
 separate test inputs for Wine Notepad, Wine WordPad and a calculator.
 The [Microsoft Office installer diagnostic](office.md) covers the PE32
-bootstrapper and separate x64 Click-to-Run components. The German x64 deployment extracts
-the application files and completes staging. The service reached 48% before
-an [offline registry worker](https://github.com/brianmayclone/anyos/issues/369) faulted.
+bootstrapper and separate x64 Click-to-Run components. The German x64 deployment
+completed staging and reached 66% during package configuration.
 Installation and application launch remain unverified.
 
 ## Current scope
