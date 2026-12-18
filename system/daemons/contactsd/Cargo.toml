@@ -10,6 +10,7 @@ anyos_std = { path = "../../../libs/stdlib" }
 libvcard = { path = "../../../libs/libvcard" }
 libhttp_client = { path = "../../../libs/libhttp_client" }
 libkeyring = { path = "../../../libs/libkeyring" }
+libsvc = { path = "../../../libs/libsvc" }
 
 [profile.dev]
 panic = "abort"

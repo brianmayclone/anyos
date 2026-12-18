@@ -84,6 +84,14 @@ pub struct Attachment {
 }
 
 /// A fully parsed message with body parts.
+/// Result line of a signature / encryption check. `level`: 0 info, 1 good,
+/// 2 warning, 3 bad.
+#[derive(Clone)]
+pub struct SecurityNote {
+    pub level: u8,
+    pub text: String,
+}
+
 pub struct FullMessage {
     pub summary: MessageSummary,
     pub cc: Vec<EmailAddress>,
@@ -93,6 +101,18 @@ pub struct FullMessage {
     pub html_body: String, // HTML body (may be empty)
     pub attachments: Vec<Attachment>,
     pub raw: Vec<u8>, // Raw RFC 2822 source
+    /// Text of a `text/calendar` part (invitation), empty if none.
+    pub calendar: String,
+    /// `List-Unsubscribe` header (RFC 2369), empty if none.
+    pub list_unsubscribe: String,
+    /// `List-Unsubscribe-Post` header (RFC 8058).
+    pub list_unsubscribe_post: String,
+    /// Headers that mark bulk / automatic mail (no auto reply to those).
+    pub auto_submitted: String,
+    pub precedence: String,
+    pub list_id: String,
+    /// Results of signature checks / decryption (filled by `secure`).
+    pub security: Vec<SecurityNote>,
 }
 
 impl FullMessage {
@@ -106,7 +126,26 @@ impl FullMessage {
             html_body: String::new(),
             attachments: Vec::new(),
             raw: Vec::new(),
+            calendar: String::new(),
+            list_unsubscribe: String::new(),
+            list_unsubscribe_post: String::new(),
+            auto_submitted: String::new(),
+            precedence: String::new(),
+            list_id: String::new(),
+            security: Vec::new(),
         }
+    }
+
+    /// Mail that must not get an automatic answer (lists, bulk, robots).
+    pub fn is_automatic(&self) -> bool {
+        let auto = self.auto_submitted.trim();
+        let prec = self.precedence.trim();
+        (!auto.is_empty() && !auto.eq_ignore_ascii_case("no"))
+            || !self.list_id.trim().is_empty()
+            || !self.list_unsubscribe.trim().is_empty()
+            || prec.eq_ignore_ascii_case("bulk")
+            || prec.eq_ignore_ascii_case("list")
+            || prec.eq_ignore_ascii_case("junk")
     }
 
     /// Get the best body for display (HTML preferred, text as fallback).

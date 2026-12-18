@@ -81,6 +81,8 @@ pub struct Account {
     pub max_local_mb: u32,
     /// Offline: drop bodies older than this many days (0 = keep all).
     pub keep_days: u32,
+    /// Background sync of everything: all folders, headers first, then bodies.
+    pub full_sync: bool,
 }
 
 impl Account {
@@ -118,6 +120,7 @@ impl Account {
             headers_only: false,
             max_local_mb: 0,
             keep_days: 0,
+            full_sync: false,
         }
     }
 
@@ -292,6 +295,8 @@ pub struct MailConfig {
     pub remote_images: u32,
     /// Senders whose remote images are always loaded, one address per line.
     pub image_senders: String,
+    /// Filters that look at the body download missing bodies first.
+    pub filter_fetch_bodies: bool,
 }
 
 impl MailConfig {
@@ -305,6 +310,7 @@ impl MailConfig {
             notify_new_mail: true,
             remote_images: 0,
             image_senders: String::new(),
+            filter_fetch_bodies: true,
         }
     }
 
@@ -363,6 +369,7 @@ impl MailConfig {
         let _ = schema().write_bool("config/notify_new_mail", self.notify_new_mail);
         let _ = schema().write_i64("config/remote_images", self.remote_images as i64);
         let _ = schema().write_string("config/image_senders", &self.image_senders);
+        let _ = schema().write_bool("config/filter_fetch_bodies", self.filter_fetch_bodies);
         let _ = schema().write_i64("config/active_account", self.active_account as i64);
         let _ = schema().write_i64("config/accounts_schema_version", 1);
         let _ = schema().write_i64("config/accounts_count", self.accounts.len() as i64);
@@ -446,6 +453,7 @@ impl MailConfig {
                 acc.headers_only = item["headers_only"].as_bool().unwrap_or(false);
                 acc.max_local_mb = item["max_local_mb"].as_i64().unwrap_or(0).max(0) as u32;
                 acc.keep_days = item["keep_days"].as_i64().unwrap_or(0).max(0) as u32;
+                acc.full_sync = item["full_sync"].as_bool().unwrap_or(false);
 
                 if acc.id.is_empty() {
                     acc.id = Account::generate_id(&acc.email);
@@ -508,6 +516,7 @@ impl MailConfig {
             obj.set("headers_only", acc.headers_only.into());
             obj.set("max_local_mb", (acc.max_local_mb as i64).into());
             obj.set("keep_days", (acc.keep_days as i64).into());
+            obj.set("full_sync", acc.full_sync.into());
             arr.push(obj);
         }
         root.set("accounts", arr);
@@ -542,6 +551,9 @@ fn load_structured_from_confd() -> Option<MailConfig> {
         .map(|v| v.clamp(0, 2) as u32)
         .unwrap_or(0);
     config.image_senders = schema().read_string("config/image_senders").unwrap_or_default();
+    config.filter_fetch_bodies = schema()
+        .read_bool("config/filter_fetch_bodies")
+        .unwrap_or(true);
 
     let count = schema()
         .read_i64("config/accounts_count")
@@ -691,6 +703,9 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .read_i64(&join_path(&prefix, "keep_days"))
         .unwrap_or(0)
         .max(0) as u32;
+    acc.full_sync = schema()
+        .read_bool(&join_path(&prefix, "full_sync"))
+        .unwrap_or(false);
     acc.signature = schema()
         .read_string(&join_path(&prefix, "signature"))
         .unwrap_or_default();
@@ -783,6 +798,10 @@ fn save_accounts_to_confd(accounts: &[Account]) {
         let _ = schema().write_i64(
             &join_path(&account_prefix(index), "keep_days"),
             account.keep_days as i64,
+        );
+        let _ = schema().write_bool(
+            &join_path(&account_prefix(index), "full_sync"),
+            account.full_sync,
         );
     }
 

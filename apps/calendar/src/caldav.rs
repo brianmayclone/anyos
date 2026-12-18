@@ -5,6 +5,8 @@ use alloc::{format, string::String, vec::Vec};
 pub struct Creds<'a> {
     pub user: &'a str,
     pub pass: &'a str,
+    /// OAuth access token; wins over user/password when set.
+    pub bearer: &'a str,
 }
 
 pub struct Found {
@@ -63,7 +65,9 @@ pub fn resolve(base: &str, href: &str) -> String {
 }
 
 fn auth_header(c: &Creds) -> String {
-    if c.user.is_empty() {
+    if !c.bearer.is_empty() {
+        format!("Authorization: Bearer {}\n", c.bearer)
+    } else if c.user.is_empty() {
         String::new()
     } else {
         format!("Authorization: Basic {}\n", base64(format!("{}:{}", c.user, c.pass).as_bytes()))
@@ -76,8 +80,19 @@ pub struct Reply {
     pub etag: String,
 }
 
+/// Join header lines with CRLF and *no* trailing terminator: libhttp appends
+/// its own, and a stray extra line break would end the header section early
+/// and leak "Connection: close" into the request body.
+pub fn header_block(parts: &[&str]) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    for p in parts {
+        lines.extend(p.split('\n').map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty()));
+    }
+    lines.join("\r\n")
+}
+
 fn send(method: &str, url: &str, body: &str, ctype: &str, extra: &str, c: &Creds) -> Result<Reply, String> {
-    let headers = format!("{}{}", auth_header(c), extra);
+    let headers = header_block(&[&auth_header(c), extra]);
     let data = libhttp_client::request_with_headers(url, method, body.as_bytes(), ctype, &headers);
     let status = libhttp_client::last_status();
     let etag = libhttp_client::last_headers()
@@ -265,5 +280,14 @@ mod tests {
         assert_eq!(resolve("https://h.example/dav/cal/", "y.ics"), "https://h.example/dav/cal/y.ics");
         assert_eq!(normalize_url("webcal://a/b.ics"), "https://a/b.ics");
         assert_eq!(parse_color("#FF8800FF"), 0xFFFF8800);
+    }
+
+    #[test]
+    fn header_block_has_no_trailing_break() {
+        let c = Creds { user: "u", pass: "p", bearer: "" };
+        let h = header_block(&[&auth_header(&c), "If-Match: \"x\"\nDepth: 1\n"]);
+        assert_eq!(h, "Authorization: Basic dTpw\r\nIf-Match: \"x\"\r\nDepth: 1");
+        let b = Creds { user: "", pass: "", bearer: "tok" };
+        assert_eq!(header_block(&[&auth_header(&b), ""]), "Authorization: Bearer tok");
     }
 }

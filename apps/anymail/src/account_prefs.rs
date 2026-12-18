@@ -45,10 +45,10 @@ pub(crate) fn open(idx: usize) {
     let a = crate::app();
     let Some(acc) = a.config.accounts.get(idx).cloned() else { return };
 
-    let win = anyui::Window::new(&format!("{} - {}", t("Account preferences"), acc.label()), -1, -1, W, 760);
+    let win = anyui::Window::new(&format!("{} - {}", t("Account preferences"), acc.label()), -1, -1, W, 820);
     win.set_color(colors.window_bg);
     win.set_modal(&a.win);
-    win.set_min_size(W, 760);
+    win.set_min_size(W, 820);
     let p = anyui::View::new();
     p.set_dock(anyui::DOCK_FILL);
     p.set_color(colors.window_bg);
@@ -145,6 +145,14 @@ pub(crate) fn open(idx: usize) {
     h.set_text_color(colors.text);
     p.add(&h);
     y += 26;
+    let full = anyui::Checkbox::new(t("Sync everything in the background"));
+    full.set_position(20, y);
+    full.set_size(W - 40, 22);
+    full.set_state(acc.full_sync as u32);
+    p.add(&full);
+    y += 22;
+    style::note(&p, t("All folders: message headers first, then the contents, newest first."), 40, y, W - 60);
+    y += 28;
     let headers = anyui::Checkbox::new(t("Download only message headers"));
     headers.set_position(20, y);
     headers.set_size(W - 40, 22);
@@ -195,6 +203,7 @@ pub(crate) fn open(idx: usize) {
         acc.reply_below = below.get_state() != 0;
         acc.notify = notify.get_state() != 0;
         acc.headers_only = headers.get_state() != 0;
+        acc.full_sync = full.get_state() != 0;
         acc.max_local_mb = LIMITS_MB[(limit.selected_index().unwrap_or(0) as usize).min(LIMITS_MB.len() - 1)];
         acc.keep_days = KEEP_DAYS[(keep.selected_index().unwrap_or(0) as usize).min(KEEP_DAYS.len() - 1)];
         a.config.save();

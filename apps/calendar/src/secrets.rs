@@ -1,0 +1,30 @@
+//! Passwords and OAuth refresh tokens live in the system keyring (keyringd),
+//! never in `calendar.json`.
+use alloc::{format, string::String, vec::Vec};
+
+fn name(cal_id: u32) -> String {
+    format!("calendar/{}/secret", cal_id)
+}
+
+/// Store the secret of a calendar. An empty secret removes the record.
+/// The value is read back to be sure it really landed in the keyring.
+pub fn store(cal_id: u32, secret: &str) -> bool {
+    let Ok(mut k) = libkeyring::Keyring::connect() else { return false };
+    if secret.is_empty() {
+        return k.delete(&name(cal_id)).is_ok();
+    }
+    k.store(&name(cal_id), secret.as_bytes()).is_ok()
+        && k.load(&name(cal_id)).ok().as_deref() == Some(secret.as_bytes())
+}
+
+pub fn load(cal_id: u32) -> Option<String> {
+    let mut k = libkeyring::Keyring::connect().ok()?;
+    let v: Vec<u8> = k.load(&name(cal_id)).ok()?;
+    String::from_utf8(v).ok()
+}
+
+pub fn delete(cal_id: u32) {
+    if let Ok(mut k) = libkeyring::Keyring::connect() {
+        let _ = k.delete(&name(cal_id));
+    }
+}

@@ -16,6 +16,7 @@ mod sync;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use libsvc::ServiceLifecycle;
 use libvcard::escape::{escape, unescape};
 use libvcard::model::*;
 use libvcard::vcard::{self, Version};
@@ -38,6 +39,10 @@ enum Access {
 fn main() {
     let _ = anyos_std::fs::mkdir(store::ROOT);
     let _ = anyos_std::fs::chmod(store::ROOT, 0o700);
+    let mut lifecycle = ServiceLifecycle::connect("contactsd").ok();
+    if let Some(l) = lifecycle.as_mut() {
+        let _ = l.notify_starting();
+    }
     let pipe = anyos_std::ipc::pipe_create("contactsd");
     if pipe == 0 || pipe == u32::MAX {
         anyos_std::println!("contactsd: cannot create pipe");
@@ -58,6 +63,10 @@ fn main() {
         Err(_) => anyos_std::println!("contactsd: sync thread unavailable"),
     }
     anyos_std::println!("contactsd: ready");
+    if let Some(l) = lifecycle.as_mut() {
+        let _ = l.notify_ready();
+        let _ = l.set_health("ready");
+    }
     let mut pending: Vec<u8> = Vec::new();
     loop {
         let mut buf = [0u8; 4096];

@@ -382,7 +382,7 @@ fn write_attachment_part(msg: &mut String, att: &Attachment, inline: bool) {
 }
 
 /// `Name <addr>` with the display name quoted / RFC 2047 encoded as needed.
-fn header_address(a: &EmailAddress) -> String {
+pub(crate) fn header_address(a: &EmailAddress) -> String {
     if a.name.is_empty() {
         return a.address.clone();
     }
@@ -470,7 +470,7 @@ fn format_quoted_body(from_name: &str, date: &str, body: &str) -> String {
     quoted
 }
 
-fn generate_message_id(from_addr: &str) -> String {
+pub(crate) fn generate_message_id(from_addr: &str) -> String {
     let domain = rfc2822::domain_of(from_addr);
     let counter = msg_id_counter();
     alloc::format!("{}.anymail@{}", counter, domain)
@@ -518,4 +518,41 @@ pub(crate) fn rfc2822_date() -> String {
         min,
         sec
     )
+}
+
+/// A small single-part message (auto replies, calendar answers, unsubscribe
+/// requests). `extra_headers` are complete header lines without line break.
+pub(crate) fn build_simple(
+    from: &EmailAddress,
+    to: &[EmailAddress],
+    subject: &str,
+    extra_headers: &[&str],
+    content_type: &str,
+    body: &str,
+) -> Vec<u8> {
+    let mut msg = String::new();
+    msg.push_str("From: ");
+    msg.push_str(&header_address(from));
+    msg.push_str("\r\nTo: ");
+    msg.push_str(&format_address_list(to));
+    msg.push_str("\r\nSubject: ");
+    msg.push_str(&super::rfc2047::encode_header(subject));
+    msg.push_str("\r\nDate: ");
+    msg.push_str(&rfc2822_date());
+    msg.push_str("\r\nMessage-ID: <");
+    msg.push_str(&generate_message_id(&from.address));
+    msg.push_str(">\r\nMIME-Version: 1.0\r\nUser-Agent: anyMail/1.0\r\n");
+    for h in extra_headers {
+        msg.push_str(h);
+        msg.push_str("\r\n");
+    }
+    msg.push_str("Content-Type: ");
+    msg.push_str(content_type);
+    msg.push_str("\r\nContent-Transfer-Encoding: base64\r\n\r\n");
+    let enc = base64::encode_str(body.as_bytes());
+    for chunk in enc.as_bytes().chunks(76) {
+        msg.push_str(core::str::from_utf8(chunk).unwrap_or(""));
+        msg.push_str("\r\n");
+    }
+    msg.into_bytes()
 }

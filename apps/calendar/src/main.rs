@@ -11,6 +11,8 @@ mod date;
 mod dialogs;
 mod ics;
 mod model;
+mod oauth;
+mod secrets;
 mod sync;
 mod view;
 mod xml;
@@ -18,7 +20,7 @@ mod xml;
 use alloc::{format, string::String, vec::Vec};
 use data::Data;
 use date::*;
-use dialogs::{AccountDlg, Editor};
+use dialogs::{AccountDlg, Editor, Pending, RecurDlg};
 use libanyui_client as ui;
 use model::*;
 use view::{blend, Action, Mode, View};
@@ -46,6 +48,7 @@ pub struct App {
     top: ui::View,
     pub editor: Option<Editor>,
     pub account: Option<AccountDlg>,
+    pub recur: Option<RecurDlg>,
     mini_anchor: i64,
     status_ticks: u32,
     last_auto_sync: u32,
@@ -273,6 +276,11 @@ impl App {
     }
 
     fn tick(&mut self) {
+        match oauth::poll() {
+            oauth::Poll::Done(g) => AccountDlg::signed_in(g),
+            oauth::Poll::Failed(m) => AccountDlg::sign_in_failed(m),
+            _ => {}
+        }
         // Worker results.
         let mut changed = false;
         let mut msg: Option<String> = None;
@@ -364,11 +372,31 @@ impl App {
         match a {
             Action::None => {}
             Action::Redraw => self.redraw(),
-            Action::Edit(i) => {
-                if let Some(e) = self.data.events.get(i) {
-                    let ev = e.clone();
+            Action::Edit(occ) => {
+                if let Some(e) = self.data.events.get(occ.ev) {
+                    let mut ev = e.clone();
+                    let series = ev.rid.is_none() && !ev.rule.is_none();
+                    if series {
+                        // Show the clicked instance, not the first one of the series.
+                        ev.start = occ.start;
+                        ev.end = occ.end;
+                    }
                     self.redraw();
                     Editor::open(ev, false);
+                    if series {
+                        if let Some(ed) = self.editor.as_mut() {
+                            ed.occ = Some((occ.start, occ.end));
+                        }
+                    }
+                }
+            }
+            Action::RecurMove { occ, ds, de } => {
+                self.redraw();
+                if let Some(e) = self.data.events.get(occ.ev) {
+                    RecurDlg::open(
+                        Pending::Drag { uid: e.uid.clone(), occ_start: occ.start, occ_end: occ.end, ds, de },
+                        false,
+                    );
                 }
             }
             Action::Create { start, end, all_day } => {
@@ -376,8 +404,13 @@ impl App {
                 self.new_event(start, end, all_day);
             }
             Action::Changed => {
-                let cal = self.data.events.iter().find(|e| e.dirty).map(|e| e.cal);
-                let touched: Vec<u32> = cal.into_iter().collect();
+                // Every calendar that still owes an upload gets synchronised.
+                let mut touched: Vec<u32> = Vec::new();
+                for e in self.data.events.iter().filter(|e| e.dirty) {
+                    if !touched.contains(&e.cal) {
+                        touched.push(e.cal);
+                    }
+                }
                 self.after_edit(&touched);
             }
             Action::GoDay(day) => {
@@ -467,6 +500,7 @@ fn main() {
             top,
             editor: None,
             account: None,
+            recur: None,
             mini_anchor,
             status_ticks: 0,
             last_auto_sync: anyos_std::sys::uptime_ms(),
@@ -563,6 +597,24 @@ fn main() {
         if e.keycode == ui::KEY_F5 {
             a.sync_all();
             return;
+        }
+        match e.keycode {
+            ui::KEY_PAGE_UP => {
+                a.view.scroll_by(-(a.view.h * 3 / 4));
+                a.redraw();
+                return;
+            }
+            ui::KEY_PAGE_DOWN => {
+                a.view.scroll_by(a.view.h * 3 / 4);
+                a.redraw();
+                return;
+            }
+            ui::KEY_HOME => {
+                a.view.scroll_to_now();
+                a.redraw();
+                return;
+            }
+            _ => {}
         }
         if e.ctrl() {
             match e.keycode {

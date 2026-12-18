@@ -16,6 +16,7 @@ pub(crate) enum Page {
     LocalStorage = 2,
     General = 3,
     Log = 4,
+    Delivery = 5,
 }
 
 const SIDE: u32 = 200;
@@ -165,7 +166,14 @@ pub(crate) fn open(start: Page) {
     let senders_count = crate::app().config.image_senders.lines().filter(|l| !l.trim().is_empty()).count();
     let senders_info = style::note(&p_gen, &format!("{}: {}", t("Trusted senders"), senders_count), 44, 306, 380);
     let b_senders = Pill::new(&p_gen, 436, 300, 148, 30, t("Clear list"), Kind::Secondary);
-    let b_contacts = Pill::new(&p_gen, 24, 360, 170, 32, t("Address book..."), Kind::Secondary);
+    style::card(&p_gen, 24, 356, 572, 84);
+    let fetch_chk = anyui::Checkbox::new(t("Filters download missing message bodies"));
+    fetch_chk.set_position(44, 370);
+    fetch_chk.set_size(540, 22);
+    fetch_chk.set_state(crate::app().config.filter_fetch_bodies as u32);
+    p_gen.add(&fetch_chk);
+    style::note(&p_gen, t("Applies to filters that look into the message text (headers-only accounts, removed bodies)."), 44, 400, 540);
+    let b_contacts = Pill::new(&p_gen, 24, 460, 170, 32, t("Address book..."), Kind::Secondary);
 
     // ── Log ───────────────────────────────────────────────────────────
     let p_log = page_view(&win);
@@ -182,7 +190,33 @@ pub(crate) fn open(start: Page) {
     let b_openlog = Pill::new(&p_log, 24, 230, 190, 32, t("Open log viewer..."), Kind::Primary);
     let b_clearlog = Pill::new(&p_log, 222, 230, 130, 32, t("Clear log"), Kind::Secondary);
 
-    let pages = [p_acc, p_fil, p_loc, p_gen, p_log];
+    // ── Sending and absence ───────────────────────────────────────────
+    let p_del = page_view(&win);
+    style::title(&p_del, t("Sending and absence"), 24, 20, 500);
+    style::card(&p_del, 24, 60, 572, 120);
+    let undo_label = anyui::Label::new(&format!("{}:", t("Undo send")));
+    undo_label.set_position(44, 84);
+    undo_label.set_size(180, 22);
+    undo_label.set_text_color(colors.text_secondary);
+    p_del.add(&undo_label);
+    let undo_combo = anyui::ComboBox::new();
+    undo_combo.set_position(230, 80);
+    undo_combo.set_size(220, 26);
+    undo_combo.set_items("Off|5 seconds|10 seconds|20 seconds|30 seconds");
+    let cur = crate::extras::get().undo_secs;
+    undo_combo.set_selected_index(Some(
+        crate::extras::UNDO_CHOICES.iter().position(|v| *v == cur).unwrap_or(2) as u32,
+    ));
+    p_del.add(&undo_combo);
+    style::note(&p_del, t("A sent message is held back for this time, so you can still take it back."), 44, 118, 540);
+    style::note(&p_del, t("In the compose window, \"Send later\" sends at a time you choose."), 44, 142, 540);
+    style::card(&p_del, 24, 200, 572, 120);
+    let b_pending = Pill::new(&p_del, 44, 220, 280, 32, t("Outbox and snoozed messages..."), Kind::Secondary);
+    let b_vac = Pill::new(&p_del, 44, 260, 280, 32, t("Out of office..."), Kind::Secondary);
+    let b_keys = Pill::new(&p_del, 44, 300, 280, 32, t("Keys and certificates..."), Kind::Secondary);
+    style::note(&p_del, t("Snooze: right-click a message and choose \"Snooze...\"."), 340, 228, 250);
+
+    let pages = [p_acc, p_fil, p_loc, p_gen, p_log, p_del];
     let show = move |page: usize| {
         for (i, p) in pages.iter().enumerate() {
             p.set_visible(i == page);
@@ -201,6 +235,7 @@ pub(crate) fn open(start: Page) {
             ("database", t("Local Storage")),
             ("settings", t("General")),
             ("file-text", t("Log")),
+            ("clock", t("Sending")),
         ],
         {
             let show = show.clone();
@@ -245,6 +280,15 @@ pub(crate) fn open(start: Page) {
             crate::confirm_remove_account();
         }
     });
+    b_pending.on_click(|_| crate::delivery::open_pending());
+    b_keys.on_click(|_| crate::keys_win::open());
+    b_vac.on_click(|_| crate::delivery::open_vacation(crate::app().current_account));
+    undo_combo.on_selection_changed(|e| {
+        let x = crate::extras::get();
+        let idx = (e.index as usize).min(crate::extras::UNDO_CHOICES.len() - 1);
+        x.undo_secs = crate::extras::UNDO_CHOICES[idx];
+        x.save();
+    });
     b_openlog.on_click(|_| crate::ui::logview::open());
     b_clearlog.on_click(|_| crate::applog::clear());
     trace_chk.on_checked_changed(|e| crate::applog::set_trace(e.checked));
@@ -257,6 +301,11 @@ pub(crate) fn open(start: Page) {
         if row < crate::app().config.accounts.len() {
             crate::account_prefs::open(row);
         }
+    });
+    fetch_chk.on_checked_changed(|e| {
+        let a = crate::app();
+        a.config.filter_fetch_bodies = e.checked;
+        a.config.save();
     });
     notify_chk.on_checked_changed(|e| {
         let a = crate::app();

@@ -75,6 +75,8 @@ pub struct Editor {
     notes: ui::TextArea,
     // Last known start, used to keep the duration when the start moves.
     last_start: i64,
+    /// (start, end) of the clicked instance when editing a recurring series.
+    pub occ: Option<(i64, i64)>,
 }
 
 impl Editor {
@@ -191,7 +193,7 @@ impl Editor {
             l.set_text_color(0xFFEA4335);
         }
 
-        let ed = Editor { win, ev, is_new, readonly, title, cal, cal_ids, allday, sdate, stime, edate, etime, rep, ends, ends_label, count, until, rem, loc, notes, last_start: 0 };
+        let ed = Editor { win, ev, is_new, readonly, title, cal, cal_ids, allday, sdate, stime, edate, etime, rep, ends, ends_label, count, until, rem, loc, notes, last_start: 0, occ: None };
         ed.update_visibility();
         a.editor = Some(ed);
         let e = a.editor.as_mut().unwrap();
@@ -271,6 +273,20 @@ impl Editor {
 
     pub fn delete() {
         let a = crate::app();
+        if let Some(e) = a.editor.as_ref() {
+            if let (Some((os, _)), false) = (e.occ, e.is_new) {
+                RecurDlg::open(Pending::Delete { uid: e.ev.uid.clone(), occ_start: os }, true);
+                return;
+            }
+            if let Some(rid) = e.ev.rid {
+                // A moved single instance: drop it and exclude that day from the series.
+                let (uid, cal) = (e.ev.uid.clone(), e.ev.cal);
+                Editor::close();
+                a.data.exclude(&uid, rid);
+                a.after_edit(&[cal]);
+                return;
+            }
+        }
         let Some(e) = a.editor.take() else { return };
         e.win.destroy();
         if let Some(i) = a.data.event_index(&e.ev.uid) {
@@ -291,7 +307,10 @@ impl Editor {
         ev.title = tx(&e.title);
         ev.location = tx(&e.loc);
         ev.notes = tx(&e.notes);
-        let new_cal = e.cal_ids.get(e.cal.selected_index() as usize).copied().unwrap_or(ev.cal);
+        let mut new_cal = e.cal_ids.get(e.cal.selected_index() as usize).copied().unwrap_or(ev.cal);
+        if ev.rid.is_some() {
+            new_cal = ev.cal; // a single moved instance stays with its series
+        }
         let old_cal = ev.cal;
         ev.all_day = e.all_day();
         let sday = get_date(&e.sdate);
@@ -320,7 +339,8 @@ impl Editor {
         let until = if ends == 2 { get_date(&e.until) } else { i64::MAX };
         let new_count = if ends == 1 { count } else { 0 };
         let unchanged = freq == ev.rule.freq && new_count == ev.rule.count && until == ev.rule.until;
-        if freq == Freq::None {
+        let rule_changed = freq != ev.rule.freq || (freq != Freq::None && !unchanged);
+        if freq == Freq::None || ev.rid.is_some() {
             ev.rule = Rule::none();
         } else if !unchanged {
             ev.rule.freq = freq;
@@ -330,6 +350,15 @@ impl Editor {
             if freq != Freq::Weekly {
                 ev.rule.byday = 0;
             }
+        }
+        if let Some((os, oe)) = e.occ {
+            if !e.is_new && new_cal == old_cal && !rule_changed {
+                // Same series, same rule: one instance or all? Ask, keep the editor open.
+                a.editor = Some(e);
+                RecurDlg::open(Pending::Save { ev, occ_start: os, occ_end: oe }, true);
+                return;
+            }
+            ev = series_from_occurrence(&a.data, ev, os, oe);
         }
         let mut touched = alloc::vec![new_cal];
         if new_cal != old_cal && !e.is_new {
@@ -349,6 +378,129 @@ impl Editor {
     }
 }
 
+/// The editor shows one instance of a series; turn its edited start/end back
+/// into the series master by applying the same shift to the master's times.
+fn series_from_occurrence(data: &crate::data::Data, mut ev: Event, occ_start: i64, occ_end: i64) -> Event {
+    if let Some(m) = data.event_index(&ev.uid).map(|i| &data.events[i]) {
+        ev.start = m.start + (ev.start - occ_start);
+        ev.end = m.end + (ev.end - occ_end);
+        ev.exdates = m.exdates.clone();
+        ev.href = m.href.clone();
+        ev.etag = m.etag.clone();
+    }
+    ev
+}
+
+// ── Recurring events: "this event" or "all events" ───────────────────────────
+
+pub enum Pending {
+    /// An instance was dragged by `ds` (start) / `de` (end) minutes.
+    Drag { uid: String, occ_start: i64, occ_end: i64, ds: i64, de: i64 },
+    /// The editor wants to save changes made to one instance.
+    Save { ev: Event, occ_start: i64, occ_end: i64 },
+    Delete { uid: String, occ_start: i64 },
+}
+
+pub struct RecurDlg {
+    win: ui::Window,
+    pending: Option<Pending>,
+}
+
+impl RecurDlg {
+    pub fn open(p: Pending, from_editor: bool) {
+        let a = crate::app();
+        if let Some(old) = a.recur.take() {
+            old.win.destroy();
+        }
+        let (title, text) = match &p {
+            Pending::Drag { .. } => ("Move recurring event", "Move only this event or all events of the series?"),
+            Pending::Save { .. } => ("Edit recurring event", "Apply the changes to this event only or to all events?"),
+            Pending::Delete { .. } => ("Delete recurring event", "Delete only this event or all events of the series?"),
+        };
+        let win = ui::Window::new(title, -1, -1, 420, 150);
+        match a.editor.as_ref() {
+            Some(e) if from_editor => win.set_modal(&e.win),
+            _ => win.set_modal(&a.win),
+        }
+        let l = label(&win, text, 20, 24, 380);
+        l.set_size(380, 40);
+        let this = button(&win, "This event", 20, 90, 110);
+        let all = button(&win, "All events", 140, 90, 110);
+        let cancel = button(&win, "Cancel", 300, 90, 100);
+        this.on_click(|_| RecurDlg::resolve(Some(true)));
+        all.on_click(|_| RecurDlg::resolve(Some(false)));
+        cancel.on_click(|_| RecurDlg::resolve(None));
+        win.on_close(|_| {
+            crate::app().recur = None;
+        });
+        a.recur = Some(RecurDlg { win, pending: Some(p) });
+    }
+
+    /// `Some(true)` = this event only, `Some(false)` = whole series, `None` = cancel.
+    fn resolve(choice: Option<bool>) {
+        let a = crate::app();
+        let Some(mut d) = a.recur.take() else { return };
+        d.win.destroy();
+        let (Some(this), Some(p)) = (choice, d.pending.take()) else { return };
+        let touched;
+        match p {
+            Pending::Drag { uid, occ_start, occ_end, ds, de } => {
+                let Some(mi) = a.data.event_index(&uid) else { return };
+                touched = a.data.events[mi].cal;
+                let all_day = a.data.events[mi].all_day;
+                let min_len = if all_day { MIN_PER_DAY } else { 15 };
+                if this {
+                    let mut ov = make_override(&a.data.events[mi], day_of(occ_start));
+                    ov.start = occ_start + ds;
+                    ov.end = occ_end + de;
+                    if ov.end <= ov.start {
+                        ov.end = ov.start + min_len;
+                    }
+                    a.data.upsert_override(ov);
+                } else {
+                    let mut ev = a.data.events[mi].clone();
+                    ev.start += ds;
+                    ev.end += de;
+                    if ev.end <= ev.start {
+                        ev.end = ev.start + min_len;
+                    }
+                    a.data.upsert(ev);
+                }
+            }
+            Pending::Save { mut ev, occ_start, occ_end } => {
+                touched = ev.cal;
+                if this {
+                    let m = a.data.event_index(&ev.uid).map(|i| a.data.events[i].clone());
+                    ev.rule = Rule::none();
+                    ev.exdates = Vec::new();
+                    ev.rid = Some(day_of(occ_start));
+                    if let Some(m) = m {
+                        // Keep the series' server identity; the override travels in the same resource.
+                        ev.href = m.href;
+                        ev.etag = m.etag;
+                    }
+                    a.data.upsert_override(ev);
+                } else {
+                    let ev = series_from_occurrence(&a.data, ev, occ_start, occ_end);
+                    a.data.upsert(ev);
+                }
+                Editor::close();
+            }
+            Pending::Delete { uid, occ_start } => {
+                let Some(mi) = a.data.event_index(&uid) else { return };
+                touched = a.data.events[mi].cal;
+                if this {
+                    a.data.exclude(&uid, day_of(occ_start));
+                } else {
+                    a.data.delete_event(mi);
+                }
+                Editor::close();
+            }
+        }
+        a.after_edit(&[touched]);
+    }
+}
+
 // ── Account / calendar dialog ────────────────────────────────────────────────
 
 pub struct AccountDlg {
@@ -363,6 +515,11 @@ pub struct AccountDlg {
     swatches: Vec<ui::Label>,
     color: usize,
     ok: ui::Button,
+    lbl_url: ui::Label,
+    lbl_user: ui::Label,
+    lbl_pass: ui::Label,
+    /// (email, refresh token) after a successful Google sign-in.
+    google: Option<(String, String)>,
 }
 
 impl AccountDlg {
@@ -376,12 +533,13 @@ impl AccountDlg {
         win.set_modal(&a.win);
 
         label(&win, "Type", 20, 24, 100);
-        let kind = ui::DropDown::new("CalDAV account (iCloud, Nextcloud, Fastmail…)|Subscribe to ICS / webcal URL|Local calendar");
+        let kind = ui::DropDown::new("CalDAV account (iCloud, Nextcloud, Fastmail…)|Subscribe to ICS / webcal URL|Local calendar|Google Calendar (sign in with Google)");
         kind.set_position(130, 20);
         kind.set_size(350, 28);
         kind.set_selected_index(match existing.as_ref().map(|c| c.kind) {
             Some(Kind::Ics) => 1,
             Some(Kind::Local) => 2,
+            Some(Kind::CalDav) if existing.as_ref().is_some_and(|c| c.oauth) => 3,
             _ => 0,
         });
         kind.set_enabled(existing.is_none());
@@ -389,12 +547,12 @@ impl AccountDlg {
 
         label(&win, "Name", 20, 66, 100);
         let name = field(&win, 130, 62, 350);
-        label(&win, "URL", 20, 106, 100);
+        let lbl_url = label(&win, "URL", 20, 106, 100);
         let url = field(&win, 130, 102, 350);
         url.set_placeholder("https://caldav.example.com/dav/");
-        label(&win, "User", 20, 146, 100);
+        let lbl_user = label(&win, "User", 20, 146, 100);
         let user = field(&win, 130, 142, 350);
-        label(&win, "Password", 20, 186, 100);
+        let lbl_pass = label(&win, "Password", 20, 186, 100);
         let pass = field(&win, 130, 182, 350);
         pass.set_password_mode(true);
 
@@ -433,14 +591,16 @@ impl AccountDlg {
             name.set_text(&c.name);
             url.set_text(&c.url);
             user.set_text(&c.user);
-            pass.set_text(&c.pass);
+            if !c.oauth {
+                pass.set_text(&c.pass);
+            }
             if c.last_sync > 0 {
                 let (y, m, d, hh, mm) = split(c.last_sync);
                 status.set_text(&format!("Last synchronised {:02}.{:02}.{} {:02}:{:02}", d, m, y, hh, mm));
             }
         }
 
-        a.account = Some(AccountDlg { win, edit, kind, name, url, user, pass, status, swatches, color, ok });
+        a.account = Some(AccountDlg { win, edit, kind, name, url, user, pass, status, swatches, color, ok, lbl_url, lbl_user, lbl_pass, google: None });
         let d = a.account.as_mut().unwrap();
         d.apply_kind();
         d.kind.on_selection_changed(|_| {
@@ -475,12 +635,20 @@ impl AccountDlg {
 
     fn apply_kind(&self) {
         let k = self.kind.selected_index();
-        let remote = k == 0;
-        self.url.set_visible(k != 2);
-        self.user.set_visible(k != 2);
-        self.pass.set_visible(k != 2);
+        let remote = k == 0 || k == 3;
+        let (show_url, show_user, show_pass) = (k == 0 || k == 1, k != 2, k == 0 || k == 1);
+        self.url.set_visible(show_url);
+        self.lbl_url.set_visible(show_url);
+        self.user.set_visible(show_user);
+        self.lbl_user.set_visible(show_user);
+        self.pass.set_visible(show_pass);
+        self.lbl_pass.set_visible(show_pass);
+        self.lbl_user.set_text(if k == 3 { "Google account" } else { "User" });
+        if k == 3 {
+            self.user.set_placeholder("you@gmail.com");
+        }
         self.url.set_placeholder(if k == 1 { "webcal://calendar.example.com/feed.ics" } else { "https://caldav.example.com/dav/" });
-        self.ok.set_text(if self.edit.is_some() { "Save" } else if remote { "Connect" } else { "Add" });
+        self.ok.set_text(if self.edit.is_some() { "Save" } else if k == 3 { "Sign in" } else if remote { "Connect" } else { "Add" });
         if self.edit.is_none() && self.name.id() != 0 && k == 2 && tx(&self.name).is_empty() {
             self.name.set_text("New calendar");
         }
@@ -488,6 +656,7 @@ impl AccountDlg {
 
     pub fn close() {
         if let Some(d) = crate::app().account.take() {
+            crate::oauth::cancel_login();
             d.win.destroy();
         }
     }
@@ -511,12 +680,20 @@ impl AccountDlg {
                     c.name = name.trim().into();
                 }
                 c.color = color;
-                if c.kind != Kind::Local {
+                let mut new_pass = None;
+                if c.kind != Kind::Local && !c.oauth {
                     c.url = url;
                     c.user = user;
-                    c.pass = pass;
+                    if pass != c.pass {
+                        new_pass = Some(pass);
+                    }
                 }
                 a.data.changed = true;
+                if let Some(p) = new_pass {
+                    if !a.data.set_secret(id, &p) {
+                        a.set_status("Keyring unavailable – password is kept for this session only");
+                    }
+                }
             }
             AccountDlg::close();
             a.after_edit(&[]);
@@ -524,6 +701,20 @@ impl AccountDlg {
             return;
         }
         match kind {
+            3 => {
+                let email = user.trim();
+                if email.is_empty() || !email.contains('@') {
+                    d.set_status("Enter your Google account (e-mail address).");
+                    return;
+                }
+                match crate::oauth::start_login(email) {
+                    Ok(()) => {
+                        d.set_status("Continue in the browser window and allow calendar access…");
+                        d.ok.set_enabled(false);
+                    }
+                    Err(m) => d.set_status(&m),
+                }
+            }
             0 => {
                 if url.is_empty() {
                     d.set_status("Enter the server URL.");
@@ -531,7 +722,7 @@ impl AccountDlg {
                 }
                 d.set_status("Connecting and looking for calendars…");
                 d.ok.set_enabled(false);
-                crate::sync::submit(crate::sync::Job::Discover { url, user, pass });
+                crate::sync::submit(crate::sync::Job::Discover { url, user, pass, bearer: String::new() });
             }
             1 => {
                 if url.is_empty() {
@@ -543,8 +734,10 @@ impl AccountDlg {
                 c.readonly = true;
                 c.url = crate::caldav::normalize_url(&url);
                 c.user = user;
-                c.pass = pass;
                 let id = a.data.add_calendar(c);
+                if !pass.is_empty() && !a.data.set_secret(id, &pass) {
+                    a.set_status("Keyring unavailable – password is kept for this session only");
+                }
                 AccountDlg::close();
                 a.after_edit(&[]);
                 a.refresh_sidebar();
@@ -569,8 +762,14 @@ impl AccountDlg {
         match res {
             Err(m) => d.set_status(&m),
             Ok(found) => {
-                let (user, pass) = (tx(&d.user), tx(&d.pass));
+                let (mut user, mut pass) = (tx(&d.user), tx(&d.pass));
+                let google = d.google.clone();
+                if let Some((email, refresh)) = &google {
+                    user = email.clone();
+                    pass = refresh.clone();
+                }
                 let mut added = Vec::new();
+                let mut keyring_ok = true;
                 for f in found {
                     if a.data.calendars.iter().any(|c| c.url == f.url) {
                         continue;
@@ -579,8 +778,12 @@ impl AccountDlg {
                     c.kind = Kind::CalDav;
                     c.url = f.url;
                     c.user = user.clone();
-                    c.pass = pass.clone();
-                    added.push(a.data.add_calendar(c));
+                    c.oauth = google.is_some();
+                    let id = a.data.add_calendar(c);
+                    if !pass.is_empty() {
+                        keyring_ok &= a.data.set_secret(id, &pass);
+                    }
+                    added.push(id);
                 }
                 AccountDlg::close();
                 a.after_edit(&[]);
@@ -588,8 +791,25 @@ impl AccountDlg {
                 for id in added {
                     crate::sync::request(&a.data, id);
                 }
-                a.set_status("Synchronising…");
+                a.set_status(if keyring_ok { "Synchronising…" } else { "Keyring unavailable – password is kept for this session only" });
             }
+        }
+    }
+
+    /// Google sign-in finished (called from the timer).
+    pub fn signed_in(g: crate::oauth::Grant) {
+        let a = crate::app();
+        let Some(d) = a.account.as_mut() else { return };
+        d.set_status("Signed in – looking for calendars…");
+        let url = format!("{}{}/user", crate::oauth::CALDAV_ROOT, crate::oauth::percent_encode(&g.email));
+        d.google = Some((g.email, g.refresh));
+        crate::sync::submit(crate::sync::Job::Discover { url, user: String::new(), pass: String::new(), bearer: g.access });
+    }
+
+    pub fn sign_in_failed(msg: String) {
+        if let Some(d) = crate::app().account.as_ref() {
+            d.ok.set_enabled(true);
+            d.set_status(&msg);
         }
     }
 }

@@ -47,3 +47,7 @@ When it finds an old plaintext confd value, it writes the value to the keyring,
 reads it back, and only then replaces the plaintext with `keyring:v1`. New
 credentials fail closed: if `keyringd` is unavailable, no new plaintext value is
 written. JSON exports always omit passwords.
+
+## anyMail mail keys
+
+anyMail stores private mail keys under `mail/<id>` (`mail/sm-<fingerprint>` for S/MIME identities as PEM, `mail/pg-<fingerprint>` for OpenPGP secret keys with their passphrase). The 16 KiB value limit applies, so very large keys (e.g. RSA 4096 with many subkeys) may be refused on import. See `docs/anymail.md`.

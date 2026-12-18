@@ -127,6 +127,11 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
             "in-reply-to" => {
                 msg.summary.in_reply_to = String::from(value.trim());
             }
+            "list-unsubscribe" => msg.list_unsubscribe = String::from(value.trim()),
+            "list-unsubscribe-post" => msg.list_unsubscribe_post = String::from(value.trim()),
+            "auto-submitted" => msg.auto_submitted = String::from(value.trim()),
+            "precedence" => msg.precedence = String::from(value.trim()),
+            "list-id" => msg.list_id = String::from(value.trim()),
             "references" => {
                 msg.summary.references = String::from(value.trim());
             }
@@ -153,7 +158,9 @@ pub fn parse_message(raw: &[u8]) -> FullMessage {
         let decoded_body = decode_body(body_bytes, &transfer_encoding);
         let text = convert_to_utf8(&decoded_body, &content_type.charset);
 
-        if content_type.is_html() {
+        if eq_ci(&content_type.media_type, "text/calendar") {
+            msg.calendar = text;
+        } else if content_type.is_html() {
             msg.html_body = text;
         } else {
             msg.text_body = text;
@@ -437,6 +444,17 @@ fn process_part(part_data: &[u8], msg: &mut FullMessage) {
 
     // Decode body
     let decoded = decode_body(body_bytes, &transfer_encoding);
+
+    // Invitation: keep the text for the Accept / Decline banner. A part with
+    // a file name stays an attachment (.ics) as well.
+    if eq_ci(&content_type.media_type, "text/calendar") {
+        if msg.calendar.is_empty() {
+            msg.calendar = convert_to_utf8(&decoded, &content_type.charset);
+        }
+        if !disposition.is_attachment() && content_type.name.is_empty() {
+            return;
+        }
+    }
 
     // Handle based on type/disposition
     if disposition.is_attachment() || !content_type.name.is_empty() {

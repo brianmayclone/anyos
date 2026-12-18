@@ -158,14 +158,9 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
             }
             (None, 2) => {
                 if let Some(e) = entry(key) {
-                    let copy = crate::mail::mime::parse_message(&e.full.raw);
+                    let copy = crate::secure::parse_message(&e.full.raw);
                     close_key(key);
                     open_window(copy);
-                }
-            }
-            (None, 3) => {
-                if let Some(e) = entry(key) {
-                    crate::save_attachment_dialog(&e.full.attachments);
                 }
             }
             _ => {}
@@ -173,7 +168,6 @@ fn build_content(key: u32, in_tab: bool, width: u32) -> Content {
         x += w as i32 + 8;
     };
     add(t("View Source"), 110, None, 1);
-    add(t("Save Attachment"), 130, None, 3);
     if in_tab {
         add(t("Open in Window"), 130, None, 2);
     }

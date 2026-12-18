@@ -10,12 +10,20 @@ const RECORD_VERSION: u8 = 1;
 const THREAD_SIZE: usize = 80;
 
 fn main() {
+    let mut lifecycle = libsvc::ServiceLifecycle::connect("keyringd").ok();
+    if let Some(l) = lifecycle.as_mut() {
+        let _ = l.notify_starting();
+    }
     let _ = anyos_std::fs::mkdir(ROOT);
     let _ = anyos_std::fs::chmod(ROOT, 0o700);
     let key = match master_key() { Some(k) => k, None => { anyos_std::println!("keyringd: no secure entropy/master key"); return; } };
     let pipe = anyos_std::ipc::pipe_create("keyringd");
     if pipe == 0 || pipe == u32::MAX { return; }
     anyos_std::println!("keyringd: ready");
+    if let Some(l) = lifecycle.as_mut() {
+        let _ = l.notify_ready();
+        let _ = l.set_health("ready");
+    }
     let mut pending = String::new();
     loop {
         let mut buf = [0u8; 1024];

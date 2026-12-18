@@ -412,33 +412,43 @@ impl Control for AutoCompleteTextField {
                 EventResponse::SUBMIT
             }
             KEY_TAB => {
-                // Tab: accept the first matching suggestion
-                let matches = self.filtered_items();
-                if !matches.is_empty() {
-                    // Extract first suggestion (up to first pipe)
-                    let end = matches
-                        .iter()
-                        .position(|&b| b == b'|')
-                        .unwrap_or(matches.len());
-                    let first = &matches[..end];
-                    // Extract label part (after \x1F if present)
-                    let label = if let Some(sep) = first.iter().position(|&b| b == 0x1F) {
-                        &first[sep + 1..]
-                    } else {
-                        first
-                    };
-                    // Replace text with the label
-                    self.text_base.text.clear();
-                    self.text_base.text.extend_from_slice(label);
-                    self.cursor_pos = self.text_base.text.len();
-                    self.sel_anchor = self.cursor_pos;
-                    self.suggest = false;
-                    self.ensure_cursor_visible();
-                    self.text_base.base.mark_dirty();
-                    EventResponse::CHANGED
-                } else {
-                    EventResponse::CONSUMED
+                // Tab completes the token being typed with the first match.
+                // With nothing to complete (empty field, no match, or the
+                // token is already a full suggestion) Tab is left to the
+                // event loop so focus moves on to the next control.
+                if modifiers & MOD_SHIFT != 0 {
+                    return EventResponse::IGNORED;
                 }
+                let matches = self.filtered_items();
+                let end = matches
+                    .iter()
+                    .position(|&b| b == b'|')
+                    .unwrap_or(matches.len());
+                let first = &matches[..end];
+                let label = if let Some(sep) = first.iter().position(|&b| b == 0x1F) {
+                    &first[sep + 1..]
+                } else {
+                    first
+                };
+                let token = Self::last_token(&self.text_base.text);
+                if label.is_empty() || token == label {
+                    self.suggest = false;
+                    self.popup_dismiss = true;
+                    return EventResponse::IGNORED;
+                }
+                // Replace only the last comma-separated token so earlier
+                // recipients survive.
+                let keep = self.text_base.text.len() - token.len();
+                let label = label.to_vec();
+                self.text_base.text.truncate(keep);
+                self.text_base.text.extend_from_slice(&label);
+                self.cursor_pos = self.text_base.text.len();
+                self.sel_anchor = self.cursor_pos;
+                self.suggest = false;
+                self.popup_dismiss = true;
+                self.ensure_cursor_visible();
+                self.text_base.base.mark_dirty();
+                EventResponse::CHANGED
             }
             _ => EventResponse::IGNORED,
         }

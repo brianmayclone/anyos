@@ -28,8 +28,12 @@ pub fn decode_header_bytes(data: &[u8]) -> String {
                 result.push_str(&decoded);
                 i += end;
                 // Skip whitespace between consecutive encoded words
-                while i < data.len() && (data[i] == b' ' || data[i] == b'\t') {
-                    i += 1;
+                let mut next = i;
+                while next < data.len() && (data[next] == b' ' || data[next] == b'\t') {
+                    next += 1;
+                }
+                if data.get(next..next + 2) == Some(b"=?") {
+                    i = next;
                 }
                 continue;
             }

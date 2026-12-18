@@ -173,6 +173,79 @@ pub fn load_index(path: &str) -> Vec<MessageSummary> {
     messages
 }
 
+/// Insert the head and meta rows of one message.
+fn insert_summary(db: &Database, folder: &str, msg: &MessageSummary) {
+    let category = if msg.category.is_empty() {
+        classify_message(msg, folder)
+    } else {
+        truncate_text(&msg.category)
+    };
+    let head_sql = alloc::format!(
+        "INSERT INTO msg_head (folder, uid, message_id, from_name, from_addr, subject, date, size) VALUES ({}, {}, {}, {}, {}, {}, {}, {})",
+        sql_text(folder),
+        msg.uid,
+        sql_text(&msg.message_id),
+        sql_text(&msg.from.name),
+        sql_text(&msg.from.address),
+        sql_text(&msg.subject),
+        sql_text(&msg.date),
+        msg.size as u64
+    );
+    let _ = db.exec(&head_sql);
+
+    let meta_sql = alloc::format!(
+        "INSERT INTO msg_meta (folder, uid, flags, in_reply_to, references_hdr, preview, category, to_list) VALUES ({}, {}, {}, {}, {}, {}, {}, {})",
+        sql_text(folder),
+        msg.uid,
+        msg.flags as u32,
+        sql_text(&msg.in_reply_to),
+        sql_text(&msg.references),
+        sql_text(&msg.preview),
+        sql_text(&category),
+        sql_text(&serialize_addresses(&msg.to))
+    );
+    let _ = db.exec(&meta_sql);
+}
+
+/// Add messages to the index of a folder without rewriting the rest.
+/// The caller makes sure none of the UIDs is stored yet.
+pub fn append_index(path: &str, messages: &[MessageSummary]) {
+    let Some((base, account_id, folder)) = parse_index_path(path) else { return };
+    let Some(db) = open_db(base, account_id) else { return };
+    for msg in messages {
+        insert_summary(&db, folder, msg);
+    }
+    let _ = db.flush();
+}
+
+/// UIDs of a folder whose body is stored locally (sorted).
+pub fn cached_body_uids(base: &str, account_id: &str, folder: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    let Some(db) = open_db(base, account_id) else { return out };
+    let sql = alloc::format!(
+        "SELECT uid FROM msg_body_chunk WHERE folder = {} AND chunk_idx = 0",
+        sql_text(folder)
+    );
+    if let Ok(rows) = db.query(&sql) {
+        for r in 0..rows.row_count() {
+            out.push(rows.get_int(r, 0).unwrap_or(0).max(0) as u32);
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Store the list preview of a message (known once its body was read).
+pub fn update_preview(base: &str, account_id: &str, folder: &str, uid: u32, preview: &str) {
+    let Some(db) = open_db(base, account_id) else { return };
+    let _ = db.exec(&alloc::format!(
+        "UPDATE msg_meta SET preview = {} WHERE folder = {} AND uid = {}",
+        sql_text(preview),
+        sql_text(folder),
+        uid
+    ));
+}
+
 /// Save the message index for a folder.
 pub fn save_index(path: &str, messages: &[MessageSummary]) {
     let Some((base, account_id, folder)) = parse_index_path(path) else {
@@ -192,36 +265,7 @@ pub fn save_index(path: &str, messages: &[MessageSummary]) {
     ));
 
     for msg in messages {
-        let category = if msg.category.is_empty() {
-            classify_message(msg, folder)
-        } else {
-            truncate_text(&msg.category)
-        };
-        let head_sql = alloc::format!(
-            "INSERT INTO msg_head (folder, uid, message_id, from_name, from_addr, subject, date, size) VALUES ({}, {}, {}, {}, {}, {}, {}, {})",
-            sql_text(folder),
-            msg.uid,
-            sql_text(&msg.message_id),
-            sql_text(&msg.from.name),
-            sql_text(&msg.from.address),
-            sql_text(&msg.subject),
-            sql_text(&msg.date),
-            msg.size as u64
-        );
-        let _ = db.exec(&head_sql);
-
-        let meta_sql = alloc::format!(
-            "INSERT INTO msg_meta (folder, uid, flags, in_reply_to, references_hdr, preview, category, to_list) VALUES ({}, {}, {}, {}, {}, {}, {}, {})",
-            sql_text(folder),
-            msg.uid,
-            msg.flags as u32,
-            sql_text(&msg.in_reply_to),
-            sql_text(&msg.references),
-            sql_text(&msg.preview),
-            sql_text(&category),
-            sql_text(&serialize_addresses(&msg.to))
-        );
-        let _ = db.exec(&meta_sql);
+        insert_summary(&db, folder, msg);
     }
     let _ = db.flush();
 }

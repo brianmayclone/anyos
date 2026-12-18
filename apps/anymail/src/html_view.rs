@@ -286,23 +286,57 @@ extern "C" fn on_event(ctrl_id: u32, event_type: u32, userdata: u64) {
     let Some(v) = view(userdata as usize) else { return };
     match event_type {
         anyui::EVENT_MOUSE_MOVE => {
-            let url = v
-                .webview
-                .canvas_viewport_point(ctrl_id)
-                .and_then(|(x, y, s)| v.webview.hit_test_link_viewport(x, y, s))
-                .map(String::from);
-            set_hover(v, url);
+            if let Some((x, y, s)) = v.webview.canvas_viewport_point(ctrl_id) {
+                // Extends a running selection drag.
+                v.webview.handle_mouse_move_at_viewport(x, y, s);
+                if v.webview.has_selection() {
+                    v.pending_tiles = true;
+                }
+                let url = v.webview.hit_test_link_viewport(x, y, s).map(String::from);
+                set_hover(v, url);
+            } else {
+                set_hover(v, None);
+            }
             return;
         }
         anyui::EVENT_MOUSE_LEAVE => {
             set_hover(v, None);
             return;
         }
+        anyui::EVENT_MOUSE_DOWN => {
+            if let Some((x, y, s)) = v.webview.canvas_viewport_point(ctrl_id) {
+                // Focus the canvas so that Ctrl+C / Ctrl+A reach us.
+                anyui::Control::from_id(ctrl_id).focus();
+                v.webview.handle_mouse_button_at_viewport(x, y, s, true);
+                v.pending_tiles = true;
+            }
+            return;
+        }
+        anyui::EVENT_KEY => {
+            let ev = anyui::get_key_info();
+            let code = if ev.char_code != 0 { ev.char_code } else { ev.keycode };
+            let key = char::from_u32(code).unwrap_or_default().to_ascii_uppercase();
+            if ev.ctrl() && !ev.shift() {
+                if key == 'C' {
+                    copy_selection_of(v);
+                } else if key == 'A' {
+                    v.webview.select_all();
+                    v.pending_tiles = true;
+                }
+            }
+            return;
+        }
         _ => {}
     }
     let link = match event_type {
         // Tile canvases report the click position through down/up events.
+        // A release that ends a selection drag is not a click.
         anyui::EVENT_MOUSE_UP => v.webview.canvas_viewport_point(ctrl_id).and_then(|(x, y, s)| {
+            let clicked = v.webview.handle_mouse_button_at_viewport(x, y, s, false);
+            v.pending_tiles = true;
+            if !clicked {
+                return None;
+            }
             let url = String::from(v.webview.hit_test_link_viewport(x, y, s)?);
             let text = anchor_text(v, x, y, s);
             Some((url, text))
@@ -317,6 +351,30 @@ extern "C" fn on_event(ctrl_id: u32, event_type: u32, userdata: u64) {
     if let Some((url, text)) = link {
         open_link(&url, &text);
     }
+}
+
+/// Copy the selected text of a view to the clipboard. Returns false if
+/// nothing is selected.
+fn copy_selection_of(v: &mut HtmlView) -> bool {
+    let Some(text) = v.webview.selected_text().filter(|t| !t.is_empty()) else { return false };
+    anyui::clipboard_set(&text);
+    // The hover text would otherwise restore an outdated status later.
+    v.saved_status = String::from(anyos_std::i18n::t("Selected text copied"));
+    crate::app().status_label.set_text(&v.saved_status);
+    true
+}
+
+/// Copy the selection of whichever message view has one (Ctrl+C on the
+/// window when the focus is not on the message body).
+pub(crate) fn copy_any_selection() -> bool {
+    for id in 0..views().len() {
+        if let Some(v) = view(id) {
+            if v.loaded && v.webview.has_selection() && copy_selection_of(v) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Show the real target of the link under the pointer in the status bar, so

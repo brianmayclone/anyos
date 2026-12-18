@@ -305,8 +305,14 @@ fn sync_imap_async(
 
     // Standard folders (Sent, Trash, ...) may have other names on this server.
     let mut detected = account.clone();
+    let mut server_folders: Vec<String> = Vec::new();
     if let Ok(folders) = client.list_folders() {
         detected.detect_special_folders(&folders);
+        for f in &folders {
+            if !f.flags.iter().any(|x| x.eq_ignore_ascii_case("\\Noselect")) {
+                server_folders.push(detected.local_folder(&f.name));
+            }
+        }
         // Ensure libdb storage exists for this account.
         let _ = maildir::ensure_dirs(base_dir, &account.id);
 
@@ -327,10 +333,25 @@ fn sync_imap_async(
     let account = &detected;
 
     // ── Phase 3: Fetch Messages ──────────────────────────────────
-    let folders_to_sync: Vec<&str> = match target_folder {
-        Some(ref f) => alloc::vec![f.as_str()],
-        None => alloc::vec!["INBOX", "Sent", "Drafts", "Archive"],
+    // Full background sync: every folder of the server, not only the
+    // newest messages of the standard ones.
+    let full_mode = account.full_sync && target_folder.is_none() && uid_offset == 0;
+    let mut folders_to_sync: Vec<String> = match target_folder {
+        Some(ref f) => alloc::vec![f.clone()],
+        None => alloc::vec![
+            String::from("INBOX"),
+            String::from("Sent"),
+            String::from("Drafts"),
+            String::from("Archive"),
+        ],
     };
+    if full_mode {
+        for f in server_folders {
+            if !folders_to_sync.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
+                folders_to_sync.push(f);
+            }
+        }
+    }
 
     ss.phase
         .store(SyncPhase::FetchingHeaders as u32, Ordering::Release);
@@ -355,6 +376,10 @@ fn sync_imap_async(
             "",
             &alloc::format!("{}: server reports {} messages", folder_name, folder_status.exists),
         );
+        if full_mode {
+            full_sync_folder(&mut client, account, base_dir, folder_name, folder_status.exists);
+            continue;
+        }
         // Load existing local index
         let idx_path = maildir::index_path(base_dir, &account.id, folder_name);
         let existing = maildir::load_index(&idx_path);
@@ -523,6 +548,181 @@ fn sync_imap_async(
     }
 
     client.logout();
+}
+
+/// Most messages / bytes per body FETCH in the full sync.
+const BODY_BATCH_MSGS: usize = 20;
+const BODY_BATCH_BYTES: u64 = 4 * 1024 * 1024;
+/// Headers per FETCH in the full sync.
+const FULL_HEADER_CHUNK: usize = 100;
+/// The open folder is reloaded in the UI after this many new headers.
+const FULL_RELOAD_EVERY: usize = 1000;
+
+/// Complete sync of the selected folder: first the headers of every message
+/// that is not stored yet (newest first, so the list fills from the top),
+/// then the bodies (newest first), unless the account is headers-only.
+/// Stopping and restarting continues where it left off.
+fn full_sync_folder(
+    client: &mut ImapClient,
+    account: &Account,
+    base_dir: &str,
+    folder_name: &str,
+    server_total: u32,
+) {
+    let ss = sync_state();
+    let idx_path = maildir::index_path(base_dir, &account.id, folder_name);
+    let mut index = maildir::load_index(&idx_path);
+
+    // ── Headers ──────────────────────────────────────────────────
+    let all_uids = match client.search("ALL") {
+        Ok(u) => u,
+        Err(e) => {
+            crate::applog::warn("", &alloc::format!("{}: SEARCH ALL failed: {}", folder_name, e));
+            return;
+        }
+    };
+    let mut have: Vec<u32> = index.iter().map(|m| m.uid).collect();
+    have.sort_unstable();
+    let mut missing: Vec<u32> = all_uids
+        .iter()
+        .copied()
+        .filter(|u| have.binary_search(u).is_err())
+        .collect();
+    missing.sort_unstable_by(|a, b| b.cmp(a)); // newest first
+    crate::applog::info(
+        "",
+        &alloc::format!("{}: full sync, {} headers missing", folder_name, missing.len()),
+    );
+
+    ss.phase.store(SyncPhase::FetchingHeaders as u32, Ordering::Release);
+    let total = missing.len();
+    let mut done = 0usize;
+    let mut since_reload = 0usize;
+    for chunk in missing.chunks(FULL_HEADER_CHUNK) {
+        if ss.cancel_requested.load(Ordering::Relaxed) {
+            break;
+        }
+        ss.acquire();
+        ss.progress_current = done as u32;
+        ss.progress_total = total as u32;
+        ss.release();
+        set_worker_status(&alloc::format!("{}: headers", folder_name));
+
+        let range = chunk.iter().map(|u| alloc::format!("{}", u)).collect::<Vec<_>>().join(",");
+        let mut summaries = match client.fetch_headers(&range) {
+            Ok(s) => s,
+            Err(e) => {
+                crate::applog::warn("", &alloc::format!("{}: FETCH headers failed: {}", folder_name, e));
+                done += chunk.len();
+                continue;
+            }
+        };
+        summaries.retain(|s| s.uid != 0 && have.binary_search(&s.uid).is_err());
+        for s in summaries.iter_mut() {
+            s.category = maildir::classify_message(s, folder_name);
+        }
+        maildir::append_index(&idx_path, &summaries);
+        for s in &summaries {
+            crate::app().address_book.learn_from_addresses(&s.to);
+        }
+        done += chunk.len();
+        since_reload += summaries.len();
+        index.extend(summaries);
+        if since_reload >= FULL_RELOAD_EVERY {
+            since_reload = 0;
+            deliver_reload(&account.id, folder_name, server_total);
+        }
+    }
+    if since_reload > 0 {
+        deliver_reload(&account.id, folder_name, server_total);
+    }
+    if account.headers_only || ss.cancel_requested.load(Ordering::Relaxed) {
+        return;
+    }
+
+    // ── Bodies ───────────────────────────────────────────────────
+    let cached = maildir::cached_body_uids(base_dir, &account.id, folder_name);
+    let cutoff = if account.keep_days > 0 {
+        maildir::date_minus_days(&crate::now_string(), account.keep_days)
+    } else {
+        None
+    };
+    let limit = account.max_local_mb as u64 * 1024 * 1024;
+    let mut used: u64 = index
+        .iter()
+        .filter(|m| cached.binary_search(&m.uid).is_ok())
+        .map(|m| m.size.max(1))
+        .sum();
+    // Newest first; the storage limit keeps the newest mail.
+    let mut todo: Vec<&MessageSummary> = index
+        .iter()
+        .filter(|m| cached.binary_search(&m.uid).is_err())
+        .filter(|m| cutoff.as_deref().map_or(true, |c| m.date.as_str() >= c))
+        .collect();
+    todo.sort_by(|a, b| b.date.cmp(&a.date).then(b.uid.cmp(&a.uid)));
+
+    ss.phase.store(SyncPhase::FetchingBodies as u32, Ordering::Release);
+    let total = todo.len();
+    let mut i = 0usize;
+    while i < todo.len() {
+        if ss.cancel_requested.load(Ordering::Relaxed) {
+            break;
+        }
+        // One FETCH for several messages: a round trip per message is what
+        // makes this slow. A batch ends at BODY_BATCH_MSGS messages or
+        // BODY_BATCH_BYTES, whichever comes first (a big message goes alone).
+        let mut batch: Vec<&MessageSummary> = Vec::new();
+        let mut bytes = 0u64;
+        while i < todo.len() && batch.len() < BODY_BATCH_MSGS {
+            let m = todo[i];
+            let size = m.size.max(1);
+            if limit > 0 && used + bytes + size > limit {
+                i = todo.len(); // storage limit reached
+                break;
+            }
+            if !batch.is_empty() && bytes + size > BODY_BATCH_BYTES {
+                break;
+            }
+            bytes += size;
+            batch.push(m);
+            i += 1;
+        }
+        if batch.is_empty() {
+            break;
+        }
+        ss.acquire();
+        ss.progress_current = (i - batch.len()) as u32;
+        ss.progress_total = total as u32;
+        ss.release();
+        set_worker_status(&alloc::format!("{}: contents", folder_name));
+
+        let set = batch.iter().map(|m| alloc::format!("{}", m.uid)).collect::<Vec<_>>().join(",");
+        let mut got: Vec<(u32, Vec<u8>)> = match client.fetch_bodies(&set) {
+            Ok(v) => v,
+            Err(e) => {
+                crate::applog::warn("", &alloc::format!("{}: batch FETCH failed ({}), fetching one by one", folder_name, e));
+                let mut v = Vec::new();
+                for m in &batch {
+                    if let Ok(b) = client.fetch_body(m.uid) {
+                        v.push((m.uid, b));
+                    }
+                }
+                v
+            }
+        };
+        for (uid, body) in got.drain(..) {
+            let Some(m) = batch.iter().find(|m| m.uid == uid) else { continue };
+            maildir::save_message(&maildir::message_path(base_dir, &account.id, folder_name, uid), &body);
+            used += m.size.max(1);
+            if m.preview.is_empty() {
+                let full = crate::mail::mime::parse_message(&body);
+                if !full.text_body.is_empty() {
+                    let preview: String = full.text_body.chars().take(100).collect();
+                    maildir::update_preview(base_dir, &account.id, folder_name, uid, &preview);
+                }
+            }
+        }
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

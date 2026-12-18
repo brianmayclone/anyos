@@ -6,9 +6,9 @@
 //! (rendered HTML or selectable text).
 //!
 //! Addresses are links: a click starts a new message to that address
-//! (`mailto`), the context menu copies it. Rendered HTML cannot be selected
-//! with the mouse (libwebview has no text selection), so "Text view" shows the
-//! message as plain text in an editor where selecting and copying work.
+//! (`mailto`), the context menu copies it. Rendered HTML can be selected
+//! with the mouse (drag, double/triple click, Ctrl+A, Ctrl+C); "Text view" shows the
+//! message as plain text in an editor as an alternative.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -19,7 +19,9 @@ use libanyui_client as anyui;
 use libanyui_client::Widget;
 
 use crate::html_view;
+use crate::mail::ical::{self, Answer, Invite};
 use crate::mail::message::{Attachment, FullMessage};
+use crate::unsub::Targets;
 use crate::mail::rfc2822::EmailAddress;
 use crate::ui::style;
 
@@ -51,6 +53,15 @@ struct Pane {
     plain_mode: bool,
     shown: bool,
     att_buttons: bool,
+    /// Calendar invitation of the message (banner with Accept / Decline).
+    invite: Option<Invite>,
+    /// Signature / encryption notes of the message.
+    security: Vec<crate::mail::message::SecurityNote>,
+    /// Newsletter unsubscribe targets.
+    unsub: Targets,
+    from_addr: EmailAddress,
+    to_all: Vec<EmailAddress>,
+    cc_all: Vec<EmailAddress>,
 }
 
 static mut PANES: Vec<Option<Box<Pane>>> = Vec::new();
@@ -132,6 +143,12 @@ pub(crate) fn build() -> (anyui::View, usize) {
         plain_mode: false,
         shown: false,
         att_buttons: false,
+        invite: None,
+        security: Vec::new(),
+        unsub: Targets::default(),
+        from_addr: EmailAddress::new(""),
+        to_all: Vec::new(),
+        cc_all: Vec::new(),
     });
     panes()[id] = Some(p);
     grid.on_submit(move |_| attachment_action(id, AttAction::Open));
@@ -176,6 +193,9 @@ pub(crate) fn show_preview_text(id: usize, from: &EmailAddress, subject: &str, d
     let Some(p) = pane(id) else { return };
     p.raw.clear();
     p.attachments.clear();
+    p.invite = None;
+    p.security.clear();
+    p.unsub = Targets::default();
     p.subject = String::from(subject);
     p.html.clear();
     p.text = String::from(text);
@@ -200,6 +220,12 @@ pub(crate) fn show(id: usize, full: &FullMessage) {
     p.sender = full.summary.from.address.clone();
     p.shown = true;
     p.plain_mode = false;
+    p.security = full.security.clone();
+    p.invite = if full.calendar.is_empty() { None } else { ical::parse(&full.calendar) };
+    p.unsub = crate::unsub::parse(&full.list_unsubscribe, &full.list_unsubscribe_post);
+    p.from_addr = full.summary.from.clone();
+    p.to_all = full.summary.to.clone();
+    p.cc_all = full.cc.clone();
     build_header(
         id,
         &full.summary.from,
@@ -414,7 +440,57 @@ fn build_header(
             x += w as i32 + 8;
             items.extend(pill.ids().into_iter().map(anyui::Control::from_id));
         }
+        if p.unsub.any() {
+            let pill = style::Pill::new(&p.hdr, x, y, 112, 24, t("Unsubscribe"), style::Kind::Secondary);
+            pill.on_click(move |_| header_action(id, 7));
+            items.extend(pill.ids().into_iter().map(anyui::Control::from_id));
+        }
         y += 30;
+        for n in p.security.clone() {
+            let color = match n.level {
+                1 => 0xff34c759,
+                2 => 0xffff9f0a,
+                3 => 0xffff453a,
+                _ => colors.text_secondary,
+            };
+            let mark = match n.level {
+                1 => "\u{2713} ",
+                2 => "\u{26a0} ",
+                3 => "\u{2717} ",
+                _ => "",
+            };
+            let l = style::text(&format!("{}{}", mark, n.text), left, y, avail, 12, color, false);
+            p.hdr.add(&l);
+            items.push(anyui::Control::from_id(l.id()));
+            y += 20;
+        }
+        if let Some(inv) = p.invite.clone() {
+            // Invitation banner with the answer buttons.
+            let title = crate::invite::banner_title(&inv);
+            let l = style::text(&title, left, y, avail, 13, colors.text, true);
+            p.hdr.add(&l);
+            items.push(anyui::Control::from_id(l.id()));
+            y += 20;
+            let mut when = inv.when_text();
+            if !inv.location.is_empty() {
+                when.push_str("  \u{b7}  ");
+                when.push_str(&inv.location);
+            }
+            let wl = style::text(&when, left, y, avail, 12, colors.text_secondary, false);
+            p.hdr.add(&wl);
+            items.push(anyui::Control::from_id(wl.id()));
+            y += 22;
+            if inv.needs_answer() {
+                let mut bx = left;
+                for (caption, act) in [(t("Accept"), 8u8), (t("Tentative"), 9), (t("Decline"), 10)] {
+                    let pill = style::Pill::new(&p.hdr, bx, y, 96, 24, caption, style::Kind::Secondary);
+                    pill.on_click(move |_| header_action(id, act));
+                    bx += 104;
+                    items.extend(pill.ids().into_iter().map(anyui::Control::from_id));
+                }
+                y += 30;
+            }
+        }
     }
     y += 4;
     p.hdr.set_size(width, y as u32);
@@ -435,6 +511,25 @@ fn header_action(id: usize, act: u8) {
         4 => compose_from_pane(id, crate::ComposeMode::ReplyAll),
         5 => compose_from_pane(id, crate::ComposeMode::Forward),
         6 => compose_from_pane(id, crate::ComposeMode::EditAsNew),
+        7 => {
+            if let Some(p) = pane(id) {
+                let idx = crate::invite::account_for(&p.to_all, &p.cc_all);
+                crate::unsub::start(idx, &p.from_addr.to_header_string(), p.unsub.clone());
+            }
+        }
+        8 | 9 | 10 => {
+            if let Some(p) = pane(id) {
+                let how = match act {
+                    8 => Answer::Accept,
+                    9 => Answer::Tentative,
+                    _ => Answer::Decline,
+                };
+                if let Some(inv) = p.invite.clone() {
+                    let idx = crate::invite::account_for(&p.to_all, &p.cc_all);
+                    crate::invite::answer(idx, &inv, &p.from_addr, &p.to_all, how);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -713,6 +808,11 @@ fn attachment_action(id: usize, act: AttAction) {
             });
         }
     }
+}
+
+/// Save the selected attachment of a pane (used by the application menu).
+pub(crate) fn save_selected_attachment(id: usize) {
+    attachment_action(id, AttAction::SaveAs);
 }
 
 /// Several attachments: one save dialog (folder + file name). The folder is

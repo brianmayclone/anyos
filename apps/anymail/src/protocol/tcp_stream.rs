@@ -409,6 +409,34 @@ impl TcpStream {
         Ok(data)
     }
 
+    /// Wait until data can be read (buffered or on the socket). Returns
+    /// `Ok(false)` after `timeout_ms` without data and `Err(Closed)` when the
+    /// peer hung up. Used by IMAP IDLE so a thread can wait without blocking
+    /// in a TLS read.
+    pub fn wait_readable(&self, timeout_ms: u32) -> Result<bool, ConnError> {
+        if self.read_pos < self.read_len {
+            return Ok(true);
+        }
+        let mut waited = 0u32;
+        loop {
+            let avail = net::tcp_recv_available(self.socket_id);
+            if avail == u32::MAX - 1 {
+                return Err(ConnError::Closed);
+            }
+            if avail == u32::MAX {
+                return Err(ConnError::RecvFailed);
+            }
+            if avail > 0 {
+                return Ok(true);
+            }
+            if waited >= timeout_ms {
+                return Ok(false);
+            }
+            anyos_std::process::sleep(100);
+            waited += 100;
+        }
+    }
+
     /// Close the connection.
     pub fn close(&mut self) {
         if let Some(handle) = self.tls_handle.take() {

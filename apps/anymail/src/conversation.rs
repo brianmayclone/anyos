@@ -1,0 +1,278 @@
+// Copyright (c) 2024-2026 Mike Strathmann
+// SPDX-License-Identifier: MIT
+//! Conversation grouping for the message list.
+//!
+//! Messages are linked through `Message-ID`, `In-Reply-To` and `References`
+//! (RFC 5322 §3.6.4). Messages whose headers are missing or point at
+//! messages we do not have are attached to a conversation with the same
+//! normalized subject ("Re:", "Fwd:", ... stripped).
+//!
+//! The module works on plain string slices so that it carries no UI or
+//! storage dependencies and can be unit-tested on the host:
+//! `rustc --test --edition 2021 src/conversation.rs`.
+
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// Header data of one message needed for grouping.
+pub struct Key<'a> {
+    pub message_id: &'a str,
+    pub in_reply_to: &'a str,
+    pub references: &'a str,
+    pub subject: &'a str,
+    /// Sortable date (`YYYY-MM-DD HH:MM:SS`).
+    pub date: &'a str,
+}
+
+/// One row of the grouped list.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct Row {
+    /// Index into the input slice.
+    pub index: usize,
+    /// Nesting level inside the conversation (0 = first message).
+    pub depth: usize,
+    /// Number of messages in the conversation (same for all its rows).
+    pub size: usize,
+}
+
+/// Strip reply/forward prefixes and fold case.
+pub fn normalize_subject(subject: &str) -> String {
+    let mut s = subject.trim();
+    loop {
+        let lower = s.as_bytes();
+        let mut cut = 0;
+        for p in ["re:", "fw:", "fwd:", "aw:", "wg:", "antw:", "sv:"] {
+            if lower.len() >= p.len() && lower[..p.len()].eq_ignore_ascii_case(p.as_bytes()) {
+                cut = p.len();
+                break;
+            }
+        }
+        if cut == 0 {
+            break;
+        }
+        s = s[cut..].trim_start();
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        for l in c.to_lowercase() {
+            out.push(l);
+        }
+    }
+    out
+}
+
+fn find(root: &mut [usize], mut i: usize) -> usize {
+    while root[i] != i {
+        root[i] = root[root[i]];
+        i = root[i];
+    }
+    i
+}
+
+fn union(root: &mut [usize], a: usize, b: usize) {
+    let (ra, rb) = (find(root, a), find(root, b));
+    if ra != rb {
+        root[rb] = ra;
+    }
+}
+
+/// Group `keys` into conversations.
+///
+/// Conversations are ordered newest activity first; inside one conversation
+/// messages are ordered oldest first, each directly below its parent when
+/// the parent is known.
+pub fn group(keys: &[Key]) -> Vec<Row> {
+    let n = keys.len();
+    let mut root: Vec<usize> = (0..n).collect();
+
+    let mut by_id: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, k) in keys.iter().enumerate() {
+        if !k.message_id.is_empty() {
+            by_id.entry(k.message_id).or_insert(i);
+        }
+    }
+
+    // Header links.
+    for (i, k) in keys.iter().enumerate() {
+        if let Some(&p) = by_id.get(k.in_reply_to) {
+            if !k.in_reply_to.is_empty() {
+                union(&mut root, i, p);
+            }
+        }
+        for r in k.references.split_whitespace() {
+            if let Some(&p) = by_id.get(r) {
+                union(&mut root, i, p);
+            }
+        }
+    }
+
+    // Subject fallback only for messages without any resolvable link, so
+    // two unrelated threads with the same subject stay separate.
+    let mut linked = alloc::vec![false; n];
+    for (i, k) in keys.iter().enumerate() {
+        let mut l = by_id.contains_key(k.in_reply_to) && !k.in_reply_to.is_empty();
+        l |= k.references.split_whitespace().any(|r| by_id.contains_key(r));
+        l |= keys.iter().any(|o| {
+            !o.in_reply_to.is_empty() && o.in_reply_to == k.message_id && !k.message_id.is_empty()
+        });
+        linked[i] = l;
+    }
+    let mut by_subject: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, k) in keys.iter().enumerate() {
+        let norm = normalize_subject(k.subject);
+        if norm.is_empty() {
+            continue;
+        }
+        let reply = k.subject.trim().len() != norm.len() || !k.in_reply_to.is_empty();
+        match by_subject.get(&norm) {
+            Some(&j) if !linked[i] && (reply || !linked[j]) => union(&mut root, i, j),
+            Some(_) => {}
+            None => {
+                by_subject.insert(norm, i);
+            }
+        }
+    }
+
+    // Collect members per conversation.
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..n {
+        let r = find(&mut root, i);
+        groups.entry(r).or_default().push(i);
+    }
+
+    let mut convs: Vec<Vec<usize>> = groups.into_values().collect();
+    for c in convs.iter_mut() {
+        c.sort_by(|&a, &b| keys[a].date.cmp(keys[b].date).then(a.cmp(&b)));
+    }
+    convs.sort_by(|a, b| {
+        let na = a.iter().map(|&i| keys[i].date).max().unwrap_or("");
+        let nb = b.iter().map(|&i| keys[i].date).max().unwrap_or("");
+        nb.cmp(na).then(a[0].cmp(&b[0]))
+    });
+
+    let mut rows = Vec::with_capacity(n);
+    for c in &convs {
+        let size = c.len();
+        // children[p] = members whose parent is p (oldest first).
+        let mut parent: Vec<Option<usize>> = alloc::vec![None; size];
+        for (pos, &i) in c.iter().enumerate() {
+            let k = &keys[i];
+            let mut p = None;
+            if !k.in_reply_to.is_empty() {
+                p = c.iter().position(|&j| j != i && keys[j].message_id == k.in_reply_to);
+            }
+            if p.is_none() {
+                // Last known entry in References is the closest ancestor.
+                for r in k.references.split_whitespace().rev() {
+                    if let Some(q) = c.iter().position(|&j| j != i && keys[j].message_id == r) {
+                        p = Some(q);
+                        break;
+                    }
+                }
+            }
+            // A parent may not be newer than its child (guards loops).
+            if let Some(q) = p {
+                if q >= pos {
+                    p = None;
+                }
+            }
+            parent[pos] = p;
+        }
+        let mut emitted = alloc::vec![false; size];
+        for pos in 0..size {
+            if parent[pos].is_none() {
+                emit(c, &parent, pos, 0, size, &mut emitted, &mut rows);
+            }
+        }
+    }
+    rows
+}
+
+fn emit(
+    c: &[usize],
+    parent: &[Option<usize>],
+    pos: usize,
+    depth: usize,
+    size: usize,
+    emitted: &mut [bool],
+    rows: &mut Vec<Row>,
+) {
+    if emitted[pos] {
+        return;
+    }
+    emitted[pos] = true;
+    rows.push(Row { index: c[pos], depth: depth.min(6), size });
+    for child in 0..c.len() {
+        if parent[child] == Some(pos) {
+            emit(c, parent, child, depth + 1, size, emitted, rows);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn k<'a>(id: &'a str, irt: &'a str, refs: &'a str, subj: &'a str, date: &'a str) -> Key<'a> {
+        Key { message_id: id, in_reply_to: irt, references: refs, subject: subj, date }
+    }
+
+    #[test]
+    fn normalizes_prefixes() {
+        assert_eq!(normalize_subject("Re: AW: Fwd: Hello"), "hello");
+        assert_eq!(normalize_subject("  RE:hello "), "hello");
+        assert_eq!(normalize_subject("Result"), "result");
+    }
+
+    #[test]
+    fn groups_by_headers_and_nests() {
+        let keys = [
+            k("<a>", "", "", "Plan", "2026-01-01 10:00:00"),
+            k("<b>", "<a>", "<a>", "Re: Plan", "2026-01-01 11:00:00"),
+            k("<c>", "<b>", "<a> <b>", "Re: Plan", "2026-01-01 12:00:00"),
+            k("<x>", "", "", "Other", "2026-01-02 09:00:00"),
+        ];
+        let rows = group(&keys);
+        // "Other" is newest, so it comes first.
+        assert_eq!(rows[0], Row { index: 3, depth: 0, size: 1 });
+        assert_eq!(rows[1], Row { index: 0, depth: 0, size: 3 });
+        assert_eq!(rows[2], Row { index: 1, depth: 1, size: 3 });
+        assert_eq!(rows[3], Row { index: 2, depth: 2, size: 3 });
+    }
+
+    #[test]
+    fn subject_fallback_joins_orphan_reply() {
+        let keys = [
+            k("<a>", "", "", "Invoice", "2026-01-01 10:00:00"),
+            k("<z>", "", "", "Re: Invoice", "2026-01-03 10:00:00"),
+        ];
+        let rows = group(&keys);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.size == 2));
+    }
+
+    #[test]
+    fn unrelated_same_subject_threads_stay_apart() {
+        let keys = [
+            k("<a>", "", "", "Hi", "2026-01-01 10:00:00"),
+            k("<b>", "<a>", "", "Re: Hi", "2026-01-01 11:00:00"),
+            k("<c>", "", "", "Hi", "2026-01-05 10:00:00"),
+        ];
+        let rows = group(&keys);
+        assert_eq!(rows[0], Row { index: 2, depth: 0, size: 1 });
+        assert_eq!(rows[1].size, 2);
+    }
+
+    #[test]
+    fn cyclic_headers_do_not_loop() {
+        let keys = [
+            k("<a>", "<b>", "", "S", "2026-01-01 10:00:00"),
+            k("<b>", "<a>", "", "S", "2026-01-01 11:00:00"),
+        ];
+        let rows = group(&keys);
+        assert_eq!(rows.len(), 2);
+    }
+}

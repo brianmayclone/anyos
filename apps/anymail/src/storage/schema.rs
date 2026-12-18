@@ -18,6 +18,7 @@ const ANYMAIL_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/notify_new_mail", true),
     default_int("config/remote_images", 0),
     default_string("config/image_senders", ""),
+    default_bool("config/filter_fetch_bodies", true),
     default_external_ref("state/mail_store_ref", ""),
     default_bool("state/test_account_offered", false),
 ];

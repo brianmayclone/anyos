@@ -86,8 +86,22 @@ impl Data {
         id
     }
 
+    /// Set the password / refresh token of a calendar and put it into the
+    /// keyring. Returns false when the keyring is unavailable: the secret then
+    /// only lives in memory until the app exits (never in `calendar.json`).
+    pub fn set_secret(&mut self, id: u32, secret: &str) -> bool {
+        let ok = crate::secrets::store(id, secret);
+        if let Some(c) = self.calendars.iter_mut().find(|c| c.id == id) {
+            c.pass = secret.into();
+            c.legacy_plain = false;
+        }
+        self.changed = true;
+        ok
+    }
+
     pub fn remove_calendar(&mut self, id: u32) {
         self.calendars.retain(|c| c.id != id);
+        crate::secrets::delete(id);
         self.events.retain(|e| e.cal != id);
         self.changed = true;
     }
@@ -130,6 +144,20 @@ impl Data {
         self.changed = true;
     }
 
+    /// Replace one instance of a series by an override and flag the resource for upload.
+    pub fn upsert_override(&mut self, ov: Event) {
+        self.upsert(ov);
+    }
+
+    /// Delete a single instance of a series.
+    pub fn exclude(&mut self, uid: &str, day: i64) {
+        if let Some(m) = exclude_occurrence(&mut self.events, uid, day) {
+            let caldav = self.cal(self.events[m].cal).is_some_and(|c| c.kind == Kind::CalDav);
+            self.events[m].dirty = caldav;
+            self.changed = true;
+        }
+    }
+
     pub fn delete_event(&mut self, idx: usize) {
         if idx >= self.events.len() {
             return;
@@ -166,8 +194,21 @@ impl Data {
             d.zone = root["zone"].as_i64().map(|z| z as usize).unwrap_or(d.zone).min(ZONES.len() - 1);
             if let Some(arr) = root["calendars"].as_array() {
                 for c in arr {
+                    let id = c["id"].as_i64().unwrap_or(0) as u32;
+                    let legacy: String = c["pass"].as_str().unwrap_or("").into();
+                    let mut pass = crate::secrets::load(id).unwrap_or_default();
+                    let mut legacy_plain = false;
+                    if pass.is_empty() && !legacy.is_empty() {
+                        // Migrate a plaintext password from an older version.
+                        pass = legacy;
+                        if crate::secrets::store(id, &pass) {
+                            d.changed = true;
+                        } else {
+                            legacy_plain = true;
+                        }
+                    }
                     d.calendars.push(Calendar {
-                        id: c["id"].as_i64().unwrap_or(0) as u32,
+                        id,
                         name: c["name"].as_str().unwrap_or("").into(),
                         color: c["color"].as_i64().unwrap_or(0xFF4285F4) as u32,
                         visible: c["visible"].as_bool().unwrap_or(true),
@@ -178,7 +219,9 @@ impl Data {
                         },
                         url: c["url"].as_str().unwrap_or("").into(),
                         user: c["user"].as_str().unwrap_or("").into(),
-                        pass: c["pass"].as_str().unwrap_or("").into(),
+                        pass,
+                        oauth: c["oauth"].as_bool().unwrap_or(false),
+                        legacy_plain,
                         readonly: c["readonly"].as_bool().unwrap_or(false),
                         ctag: c["ctag"].as_str().unwrap_or("").into(),
                         last_sync: c["last_sync"].as_i64().unwrap_or(0),
@@ -203,6 +246,7 @@ impl Data {
                     ev.dirty = e["dirty"].as_bool().unwrap_or(false);
                     ev.deleted = e["deleted"].as_bool().unwrap_or(false);
                     ev.rid = e["rid"].as_i64();
+                    ev.tzid = e["tzid"].as_str().unwrap_or("").into();
                     if let Some(x) = e["ex"].as_array() {
                         ev.exdates = x.iter().filter_map(|v| v.as_i64()).collect();
                     }
@@ -251,7 +295,13 @@ impl Data {
             o.set("kind", match c.kind { Kind::Local => "local", Kind::CalDav => "caldav", Kind::Ics => "ics" }.into());
             o.set("url", c.url.as_str().into());
             o.set("user", c.user.as_str().into());
-            o.set("pass", c.pass.as_str().into());
+            if c.legacy_plain {
+                // Only until the keyring accepts it (see `load`).
+                o.set("pass", c.pass.as_str().into());
+            }
+            if c.oauth {
+                o.set("oauth", true.into());
+            }
             o.set("readonly", c.readonly.into());
             o.set("ctag", c.ctag.as_str().into());
             o.set("last_sync", c.last_sync.into());
@@ -280,6 +330,9 @@ impl Data {
             o.set("deleted", e.deleted.into());
             if let Some(r) = e.rid {
                 o.set("rid", r.into());
+            }
+            if !e.tzid.is_empty() {
+                o.set("tzid", e.tzid.as_str().into());
             }
             if !e.exdates.is_empty() {
                 let mut a = Value::new_array();

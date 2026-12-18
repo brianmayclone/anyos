@@ -16,6 +16,7 @@ libdb_client = { path = "../../libs/libdb_client" }
 libjs = { path = "../../libs/libjs" }
 libkeyring = { path = "../../libs/libkeyring" }
 libcontacts = { path = "../../libs/libcontacts" }
+libmailcrypt = { path = "../../libs/libmailcrypt" }
 
 [profile.dev]
 panic = "abort"

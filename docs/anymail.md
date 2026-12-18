@@ -1,0 +1,103 @@
+# anyMail
+
+GUI-Mailclient unter `apps/anymail/`. Dieses Dokument beschreibt die
+Bedienung per Tastatur. Der KI-Zugang steht in [anymail-mcp.md](anymail-mcp.md).
+
+## Tastaturkürzel
+
+Die Kürzel sind in [main.rs](../apps/anymail/src/main.rs) (Hauptfenster),
+[msgview.rs](../apps/anymail/src/msgview.rs) (Nachrichten-Tabs und -Fenster),
+[compose_win.rs](../apps/anymail/src/compose_win.rs) (Verfassen) und
+[format_bar.rs](../apps/anymail/src/ui/format_bar.rs) (Formatierung) umgesetzt.
+Buchstaben wirken unabhängig von Groß- und Kleinschreibung.
+
+### Hauptfenster
+
+| Kürzel | Aktion |
+|---|---|
+| `Strg+N` | Neue Nachricht |
+| `Strg+R` | Antworten |
+| `Strg+Umschalt+R` | Allen antworten |
+| `Strg+F` | Suchfeld fokussieren |
+| `Strg+M` | Neue Mails abrufen |
+| `Strg+U` | Quelltext der gewählten Nachricht öffnen |
+| `Strg+W` | Aktiven Nachrichten-Tab schließen |
+| `Strg+Tab` / `Strg+Umschalt+Tab` | Nächster / vorheriger Tab |
+| `Strg++` / `Strg+=` | Vorschau vergrößern (10 Schritte) |
+| `Strg+-` | Vorschau verkleinern |
+| `Strg+0` | Zoom der Vorschau zurücksetzen |
+| `J` / `↓` | Nächste Nachricht wählen |
+| `K` / `↑` | Vorherige Nachricht wählen |
+| `Enter` | Gewählte Nachricht in einem Tab öffnen |
+| `R` | Antworten |
+| `A` | Archivieren |
+| `S` | Stern setzen (nur wenn noch nicht gesetzt) |
+| `U` | Als ungelesen markieren |
+| `Entf` | Löschen |
+| `F5` | Neue Mails abrufen |
+| `F2` | Kontoeinstellungen öffnen |
+
+Ohne `Strg` gedrückte Buchstaben sind Einzeltasten-Kürzel im Stil von Gmail
+und Thunderbird. `S` setzt nur den Stern und entfernt ihn nicht wieder.
+
+### Nachrichtenfenster
+
+| Kürzel | Aktion |
+|---|---|
+| `Strg+W` | Fenster schließen |
+
+### Verfassen
+
+| Kürzel | Aktion |
+|---|---|
+| `Strg+S` | Entwurf speichern |
+| `Strg+Enter` | Senden |
+| `Strg+K` | Link einfügen |
+| `Strg+F` / `Strg+H` | Suchen und Ersetzen |
+| `Strg+B` | Fett |
+| `Strg+I` | Kursiv |
+| `Strg+U` | Unterstrichen |
+| `Strg+Z` | Rückgängig |
+| `Strg+Y` | Wiederholen |
+
+Die Kürzel `Strg+B`, `Strg+I`, `Strg+U`, `Strg+Z` und `Strg+Y` stehen als
+Tooltips an den Schaltflächen der Formatierungsleiste. Sie werden vom
+Rich-Text-Editor behandelt, nicht vom Fenster.
+
+## Funktionen für Mail-Profis
+
+| Funktion | Bedienung | Code |
+|---|---|---|
+| Kalendereinladung (.ics) | Banner im Kopf der Nachricht mit Annehmen / Vorläufig / Ablehnen; die Antwort geht als iTIP-`REPLY` an den Organisator | `mail/ical.rs`, `invite.rs` |
+| Abmelden bei Newslettern | Schaltfläche „Unsubscribe“ bei Mails mit `List-Unsubscribe`; bevorzugt One-Click-POST (RFC 8058), sonst `mailto:`, sonst Webseite im Browser. Vorher Rückfrage | `unsub.rs` |
+| Senden rückgängig | Einstellungen > Sending: Haltezeit 0–30 s. Nach dem Senden erscheint ein Fenster mit Countdown und „Undo“, das die Mail wieder im Editor öffnet | `outbox.rs` |
+| Später senden | Uhr-Symbol im Verfassen-Fenster: Vorgaben oder freie Uhrzeit. Die Mail liegt bis dahin im Postausgang (`extras.json`, `outbox/`) | `outbox.rs`, `dialogs.rs` |
+| Snooze | Rechtsklick auf eine Nachricht > „Snooze...“. Die Mail wird in der Liste ausgeblendet und kommt zur gewählten Zeit als ungelesen zurück | `snooze.rs` |
+| Abwesenheitsnotiz | Einstellungen > Sending > „Out of office...“: Zeitraum, Betreff, Text je Konto | `vacation.rs`, `delivery.rs` |
+| Postausgang / Snooze-Liste | Einstellungen > Sending > „Outbox and snoozed messages...“ | `delivery.rs` |
+
+Grenzen:
+
+- Abwesenheitsnotiz, Später senden und Snooze laufen **im Client**: anyMail muss
+  zum gewählten Zeitpunkt laufen. Ein serverseitiger Responder (Sieve /
+  Exchange-Regel) ist nicht umgesetzt.
+- Die Abwesenheitsnotiz antwortet pro Absender höchstens einmal pro Woche und
+  nie auf Listen-, Bulk- oder Robot-Mails (`List-Id`, `Precedence`,
+  `Auto-Submitted`, `noreply`) und nur auf Mails, die an das Konto adressiert sind.
+- Einladungen werden beantwortet, aber nicht in die Kalender-App übernommen.
+- PGP und S/MIME sind nicht umgesetzt (kein OpenPGP-/CMS-Stack im System).
+
+## Signierte und verschlüsselte Mails (S/MIME und OpenPGP)
+
+Die Kryptografie liegt in `libs/libmailcrypt` (no_std, nutzt die Primitive aus `libtls`); `apps/anymail/src/secure.rs` verwaltet Schlüssel und verbindet sie mit Anzeige und Verfassen-Fenster, `keys_win.rs` ist die Verwaltung („Einstellungen → Senden → Schlüssel und Zertifikate...“).
+
+| Funktion | Verhalten |
+|---|---|
+| Anzeige | Signaturen werden geprüft, verschlüsselte Mails entschlüsselt (S/MIME `pkcs7-mime`, PGP/MIME, Inline-PGP, auch signiert+verschlüsselt, bis 3 Ebenen). Ergebnis als Zeilen im Kopf der Nachricht (grün / orange / rot). `smime.p7s` und `signature.asc` werden ausgeblendet. Ergebnisse werden pro Sitzung zwischengespeichert |
+| Vertrauen (S/MIME) | Kette muss zu einer importierten, vertrauenswürdigen CA oder einem eigenen Zertifikat führen; sonst Hinweis „nicht vertrauenswürdig“. Zertifikate gültig signierender Absender werden automatisch als Kontakt gemerkt. Absenderadresse muss im Zertifikat stehen |
+| Verfassen | Auswahl „Sicherheit“: S/MIME oder OpenPGP, signieren / verschlüsseln / beides. Empfänger = To + Cc + Bcc + man selbst; fehlt ein Zertifikat/Schlüssel, wird der Versand mit Liste der Adressen abgebrochen. Entwürfe werden nie verschlüsselt |
+| Schlüsselablage | Öffentliches (Kontakt-Zertifikate, PGP-Public-Keys, CAs) in `<Mail-Ordner>/keys/` mit `index.json`. **Private** Schlüssel nur im keyringd unter `mail/<id>`: S/MIME als PEM (Zertifikat, Kette, Schlüssel), PGP als Secret-Key-Blob samt Passphrase (max. 16 KiB) |
+
+Unterstützt: RSA (PKCS#1 v1.5), SHA-1/256/384/512, AES-CBC (CMS), PKCS#12 mit PBES2/AES, OpenPGP-Schlüssel RSA, Ed25519, Curve25519 (Verschlüsselung), ECDSA P-256 (Prüfung), SEIPD v1 mit MDC, AEAD/OCB (GnuPG 2.4), Kompression ZIP/ZLIB (kein BZip2), S2K iterated+salted.
+
+Grenzen: kein 3DES/RC2 und kein altes PKCS#12 (RC2/3DES; mit `openssl pkcs12 -export -keypbe AES-256-CBC -certpbe AES-256-CBC` neu erzeugen), kein OAEP/ECDH in CMS, kein EAX / SEIPD v2, keine Schlüsselerzeugung, keine Clearsign-Signaturen, Bindungssignaturen und Widerrufe von PGP-Schlüsseln werden nicht kryptografisch geprüft, kein Argon2-S2K. Getestet gegen OpenSSL 3.0 und GnuPG 2.4 (Verifizieren, Entschlüsseln und Gegenprobe der eigenen Ausgabe).

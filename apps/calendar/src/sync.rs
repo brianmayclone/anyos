@@ -34,6 +34,8 @@ pub enum Job {
         url: String,
         user: String,
         pass: String,
+        /// Access token for OAuth sign-ins (then `user`/`pass` are unused).
+        bearer: String,
     },
 }
 
@@ -143,11 +145,23 @@ fn worker() {
 
 fn run(job: Job) -> Outcome {
     match job {
-        Job::Discover { url, user, pass } => {
-            Outcome::Discovered(caldav::discover(&url, &Creds { user: &user, pass: &pass }))
+        Job::Discover { url, user, pass, bearer } => {
+            Outcome::Discovered(caldav::discover(&url, &Creds { user: &user, pass: &pass, bearer: &bearer }))
         }
         Job::Sync { cal, tz, pushes, known } => {
-            let c = Creds { user: &cal.user, pass: &cal.pass };
+            let token = if cal.oauth {
+                match crate::oauth::access_token(&cal.user, &cal.pass) {
+                    Ok(t) => t,
+                    Err(m) => return Outcome::Failed { cal: cal.id, message: m },
+                }
+            } else {
+                String::new()
+            };
+            let c = if cal.oauth {
+                Creds { user: "", pass: "", bearer: &token }
+            } else {
+                Creds { user: &cal.user, pass: &cal.pass, bearer: "" }
+            };
             match cal.kind {
                 Kind::Ics => match caldav::fetch_ics(&cal.url, &c) {
                     Ok(text) => {

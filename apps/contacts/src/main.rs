@@ -232,6 +232,36 @@ pub fn toggle_favorite() {
     }
 }
 
+/// Approve an auto-learned contact: drop the "Auto" marker so it becomes a regular contact.
+pub fn approve_selected() {
+    let s = app();
+    if let Some(mut c) = s.detail.clone() {
+        c.groups.retain(|g| !g.eq_ignore_ascii_case("Auto"));
+        if let Some(cl) = s.client.as_mut() {
+            let _ = cl.save(&c);
+        }
+        s.detail = Some(c);
+        s.reload();
+        s.render();
+    }
+}
+
+/// Approve every auto-learned contact at once.
+pub fn approve_all() {
+    let s = app();
+    let ids: Vec<String> = s.all.iter().filter(|c| c.in_group("Auto")).map(|c| c.id.clone()).collect();
+    for id in ids {
+        let Some(cl) = s.client.as_mut() else { break };
+        if let Ok(mut c) = cl.get(&id) {
+            c.groups.retain(|g| !g.eq_ignore_ascii_case("Auto"));
+            let _ = cl.save(&c);
+        }
+    }
+    s.reload();
+    s.detail = s.selected.clone().and_then(|id| s.client.as_mut().and_then(|c| c.get(&id).ok()));
+    s.render();
+}
+
 pub fn delete_selected() {
     let s = app();
     if !s.confirm_delete {

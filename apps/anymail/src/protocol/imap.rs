@@ -63,6 +63,17 @@ pub enum SpecialUse {
     All,
 }
 
+/// What an IDLE wait observed.
+#[derive(Clone, Copy, PartialEq)]
+pub enum IdleEvent {
+    /// Nothing happened within the wait time.
+    Timeout,
+    /// The mailbox grew (`* n EXISTS`).
+    NewMail,
+    /// Flags changed or messages were expunged.
+    Changed,
+}
+
 pub struct FolderStatus {
     pub exists: u32,
     pub recent: u32,
@@ -80,6 +91,7 @@ pub struct ImapClient {
     tag_counter: u32,
     pub capabilities: Vec<String>,
     pub selected_folder: Option<String>,
+    idle_tag: Option<String>,
 }
 
 impl ImapClient {
@@ -89,6 +101,7 @@ impl ImapClient {
             tag_counter: 0,
             capabilities: Vec::new(),
             selected_folder: None,
+            idle_tag: None,
         }
     }
 
@@ -275,7 +288,7 @@ impl ImapClient {
 
     /// Fetch the full body of a message by UID.
     pub fn fetch_body(&mut self, uid: u32) -> Result<Vec<u8>, ImapError> {
-        let cmd = alloc::format!("UID FETCH {} (BODY[])", uid);
+        let cmd = alloc::format!("UID FETCH {} (BODY.PEEK[])", uid);
         let tag = self.next_tag();
         let tag_str = alloc::format!("A{:04}", tag);
 
@@ -319,6 +332,38 @@ impl ImapClient {
         }
 
         Ok(body_data)
+    }
+
+    /// Fetch the full bodies of several messages with one command.
+    /// `uids` is a UID set such as `5,9,12` or `100:120`. Returns the
+    /// `(uid, raw message)` pairs the server delivered, in server order.
+    /// The messages are not marked as read.
+    pub fn fetch_bodies(&mut self, uids: &str) -> Result<Vec<(u32, Vec<u8>)>, ImapError> {
+        let cmd = alloc::format!("UID FETCH {} (UID BODY.PEEK[])", uids);
+        let tag = self.next_tag();
+        let tag_str = alloc::format!("A{:04}", tag);
+        self.send_tagged(&tag_str, &cmd)?;
+
+        let mut out: Vec<(u32, Vec<u8>)> = Vec::new();
+        loop {
+            let line = self.stream_mut()?.recv_line()?;
+            if line.starts_with(&tag_str) {
+                crate::applog::trace(&alloc::format!("IMAP S: {} [{} bodies]", line, out.len()));
+                return Ok(out);
+            }
+            // `* n FETCH (UID u BODY[] {size}` followed by the message.
+            let Some(size) = extract_literal_size(&line) else { continue };
+            let mut uid = extract_fetch_field(&line, "UID").and_then(|u| u.trim().parse::<u32>().ok());
+            let data = self.stream_mut()?.recv_exact(size)?;
+            // Rest of the response line; some servers put the UID here.
+            let tail = self.stream_mut()?.recv_line()?;
+            if uid.is_none() {
+                uid = extract_fetch_field(&tail, "UID").and_then(|u| u.trim().parse::<u32>().ok());
+            }
+            if let Some(u) = uid {
+                out.push((u, data));
+            }
+        }
     }
 
     /// Search for messages matching criteria.
@@ -390,6 +435,135 @@ impl ImapClient {
         self.mark_deleted(uid)?;
         self.expunge()?;
         Ok(())
+    }
+
+    /// Compact UID set ("1,2,3") for batch commands.
+    fn uid_set(uids: &[u32]) -> String {
+        let mut s = String::new();
+        for (i, u) in uids.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            s.push_str(&alloc::format!("{}", u));
+        }
+        s
+    }
+
+    /// STORE flags on many messages with one command.
+    pub fn store_flags_many(
+        &mut self,
+        uids: &[u32],
+        action: &str,
+        flags: &str,
+    ) -> Result<(), ImapError> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        let cmd = alloc::format!("UID STORE {} {} ({})", Self::uid_set(uids), action, flags);
+        let resp = self.command(&cmd)?;
+        if resp.contains("NO") || resp.contains("BAD") {
+            return Err(ImapError::ServerError(resp));
+        }
+        Ok(())
+    }
+
+    /// Move many messages: UID MOVE (RFC 6851) when offered, otherwise
+    /// COPY + \Deleted + EXPUNGE, each as a single batched command.
+    pub fn move_messages(&mut self, uids: &[u32], dest_folder: &str) -> Result<(), ImapError> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        let set = Self::uid_set(uids);
+        if self.capabilities.iter().any(|c| c.eq_ignore_ascii_case("MOVE")) {
+            let cmd = alloc::format!("UID MOVE {} \"{}\"", set, escape_imap(dest_folder));
+            let resp = self.command(&cmd)?;
+            if resp.contains("NO") || resp.contains("BAD") {
+                return Err(ImapError::ServerError(resp));
+            }
+            return Ok(());
+        }
+        let cmd = alloc::format!("UID COPY {} \"{}\"", set, escape_imap(dest_folder));
+        let resp = self.command(&cmd)?;
+        if resp.contains("NO") || resp.contains("BAD") {
+            return Err(ImapError::ServerError(resp));
+        }
+        self.store_flags_many(uids, "+FLAGS", "\\Deleted")?;
+        self.expunge()
+    }
+
+    /// Delete many messages permanently (\Deleted + EXPUNGE).
+    pub fn delete_messages(&mut self, uids: &[u32]) -> Result<(), ImapError> {
+        self.store_flags_many(uids, "+FLAGS", "\\Deleted")?;
+        self.expunge()
+    }
+
+    /// True when the server offers IDLE (RFC 2177).
+    pub fn supports_idle(&self) -> bool {
+        self.capabilities.iter().any(|c| c.eq_ignore_ascii_case("IDLE"))
+    }
+
+    /// Enter IDLE. The server answers with a `+` continuation; untagged
+    /// updates follow until `idle_done`.
+    pub fn idle_begin(&mut self) -> Result<(), ImapError> {
+        let tag = self.next_tag();
+        let tag_str = alloc::format!("A{:04}", tag);
+        self.send_tagged(&tag_str, "IDLE")?;
+        self.idle_tag = Some(tag_str);
+        loop {
+            let line = self.stream_mut()?.recv_line()?;
+            crate::applog::trace(&alloc::format!("IMAP S: {}", line));
+            if line.starts_with('+') {
+                return Ok(());
+            }
+            if self.idle_tag.as_deref().map_or(false, |t| line.starts_with(t)) {
+                self.idle_tag = None;
+                return Err(ImapError::ServerError(line));
+            }
+        }
+    }
+
+    /// Wait up to `timeout_ms` for a server push while idling.
+    pub fn idle_wait(&mut self, timeout_ms: u32) -> Result<IdleEvent, ImapError> {
+        if !self.stream_mut()?.wait_readable(timeout_ms)? {
+            return Ok(IdleEvent::Timeout);
+        }
+        let mut event = IdleEvent::Timeout;
+        // Drain everything that arrived together.
+        loop {
+            let line = self.stream_mut()?.recv_line()?;
+            crate::applog::trace(&alloc::format!("IMAP S: {}", line));
+            if line.starts_with("* BYE") {
+                return Err(ImapError::ServerError(line));
+            }
+            if line.starts_with('*') {
+                let up = line.to_ascii_uppercase();
+                if up.contains(" EXISTS") {
+                    event = IdleEvent::NewMail;
+                } else if event == IdleEvent::Timeout
+                    && (up.contains(" EXPUNGE") || up.contains(" FETCH"))
+                {
+                    event = IdleEvent::Changed;
+                }
+            }
+            if !self.stream_mut()?.wait_readable(0)? {
+                return Ok(event);
+            }
+        }
+    }
+
+    /// Leave IDLE (`DONE`) and consume the tagged completion.
+    pub fn idle_done(&mut self) -> Result<(), ImapError> {
+        let Some(tag) = self.idle_tag.take() else {
+            return Ok(());
+        };
+        self.stream_mut()?.send_line("DONE")?;
+        crate::applog::trace("IMAP C: DONE");
+        loop {
+            let line = self.stream_mut()?.recv_line()?;
+            if line.starts_with(&tag) {
+                return Ok(());
+            }
+        }
     }
 
     /// Expunge deleted messages from the current folder.

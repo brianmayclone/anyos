@@ -22,7 +22,7 @@ use crate::signatures::{Sig, SigSet};
 use crate::storage::account::Account;
 use crate::storage::maildir;
 use crate::ui::{self, format_bar, style};
-use crate::{app, applog, link, oauth, set_status, tc};
+use crate::{app, applog, extras, link, oauth, outbox, secure, set_status, tc};
 
 const WIN_W: u32 = 880;
 const WIN_H: u32 = 740;
@@ -69,6 +69,8 @@ struct Ui {
     sig_list: anyui::DropDown,
     receipt: anyui::Checkbox,
     plain_only: anyui::Checkbox,
+    /// 0 none, 1-3 S/MIME (sign, encrypt, both), 4-6 OpenPGP.
+    security: anyui::DropDown,
     attach_list: anyui::ListBox,
     attach_panel: anyui::View,
     attach_title: anyui::Label,
@@ -452,7 +454,68 @@ fn local_send_dialog(ui: &Ui, state: &Shared) {
     win.on_close(|_| {});
 }
 
+/// The text mentions an attachment but none is attached: ask before sending.
+/// "Attach file" opens the file picker, "Send anyway" sends without one.
+fn missing_attachment_dialog(ui: &Ui, state: &Shared, when: Option<i64>, keyword: &str) {
+    let colors = tc();
+    let ui = *ui;
+    let win = anyui::Window::new(t("Attachment missing?"), -1, -1, 500, 160);
+    win.set_color(colors.window_bg);
+    win.set_modal(&ui.win);
+    let msg = anyui::Label::new(&format!(
+        "{} (\u{201E}{}\u{201C})",
+        t("Your message mentions an attachment, but no file is attached."),
+        keyword
+    ));
+    msg.set_position(16, 16);
+    msg.set_size(468, 60);
+    msg.set_text_color(colors.text);
+    win.add(&msg);
+    let cancel = style::Pill::new(&win, 16, 100, 100, 32, t("Cancel"), style::Kind::Secondary);
+    let anyway = style::Pill::new(&win, 206, 100, 130, 32, t("Send anyway"), style::Kind::Secondary);
+    let attach = style::Pill::new(&win, 346, 100, 138, 32, t("Attach file"), style::Kind::Primary);
+    let w = win.clone();
+    cancel.on_click(move |_| w.destroy());
+    let w = win.clone();
+    let st = state.clone();
+    anyway.on_click(move |_| {
+        w.destroy();
+        send_checked(&ui, &st, when, true);
+    });
+    let w = win.clone();
+    let st = state.clone();
+    attach.on_click(move |_| {
+        w.destroy();
+        add_attachment(&ui, &st);
+    });
+    win.on_close(|_| {});
+}
+
+/// Keyword of an attachment reference in the user's own text, if the
+/// message carries no attachment (files or inline images).
+fn forgotten_attachment(ui: &Ui, state: &Shared) -> Option<&'static str> {
+    if !state.borrow().attachments.is_empty() {
+        return None;
+    }
+    let subject = field_text(&ui.subject);
+    let kw = crate::mail::attach_check::mentioned_attachment(&subject, &ui.editor.plain_text(0))?;
+    if ui.plain_only.get_state() == 0 && !ui.editor.images().is_empty() {
+        return None;
+    }
+    Some(kw)
+}
+
 fn send(ui: &Ui, state: &Shared) {
+    send_at(ui, state, None);
+}
+
+/// Send now (or after the undo delay) or, with `when`, at that moment.
+fn send_at(ui: &Ui, state: &Shared, when: Option<i64>) {
+    send_checked(ui, state, when, false);
+}
+
+/// `attach_confirmed`: the user already chose to send without attachment.
+fn send_checked(ui: &Ui, state: &Shared, when: Option<i64>, attach_confirmed: bool) {
     let (account_idx, total_attach) = {
         let st = state.borrow();
         (
@@ -493,91 +556,104 @@ fn send(ui: &Ui, state: &Shared) {
         warn(t("The attachments exceed the 25 MB limit."));
         return;
     }
-    let built = match build(ui, state, false) {
+    if !attach_confirmed {
+        if let Some(kw) = forgotten_attachment(ui, state) {
+            missing_attachment_dialog(ui, state, when, kw);
+            return;
+        }
+    }
+    let mut built = match build(ui, state, false) {
         Some(b) => b,
         None => return,
     };
-
-    if account.is_exchange() {
-        set_status(&format!("Sending via {}...", crate::protocol::exchange::label(&account)));
-    } else {
-        set_status(&format!("Sending via {}:{}...", account.smtp_host, account.smtp_port));
+    let sel = ui.security.selected_index();
+    if sel > 0 {
+        let (pgp, mode) = match sel {
+            1 => (false, secure::Mode::Sign),
+            2 => (false, secure::Mode::Encrypt),
+            3 => (false, secure::Mode::SignEncrypt),
+            4 => (true, secure::Mode::Sign),
+            5 => (true, secure::Mode::Encrypt),
+            _ => (true, secure::Mode::SignEncrypt),
+        };
+        let all: Vec<String> = built
+            .to
+            .iter()
+            .chain(built.cc.iter())
+            .chain(bcc.iter())
+            .map(|a| a.address.clone())
+            .collect();
+        match secure::protect(core::mem::take(&mut built.data), pgp, mode, &built.from.address, &all) {
+            Ok(d) => built.data = d,
+            Err(e) => {
+                warn(&e);
+                return;
+            }
+        }
     }
-    let recipients: Vec<&str> = built
+
+    let recipients: Vec<String> = built
         .to
         .iter()
         .chain(built.cc.iter())
         .chain(bcc.iter())
-        .map(|a| a.address.as_str())
+        .map(|a| a.address.clone())
         .collect();
-    if account.is_exchange() {
-        // The server derives the recipients from the headers, so Bcc has to be
-        // part of the submitted message (the local Sent copy stays without it).
-        let mut wire: Vec<u8> = Vec::new();
-        if !bcc.is_empty() {
-            let list: Vec<&str> = bcc.iter().map(|a| a.address.as_str()).collect();
-            wire.extend_from_slice(format!("Bcc: {}\r\n", list.join(", ")).as_bytes());
-        }
-        wire.extend_from_slice(&built.data);
-        if let Err(e) = crate::protocol::exchange::send(&account, &wire) {
-            applog::error(&account.email, &format!("Send failed: {}", e));
-            set_status(&format!("{}: {}", t("Send failed"), e));
+    let bcc_list: Vec<String> = bcc.iter().map(|a| a.address.clone()).collect();
+    let has_attach = !state.borrow().attachments.is_empty();
+    let delay = if when.is_some() { 0 } else { extras::get().undo_secs as i64 };
+
+    if when.is_none() && delay == 0 {
+        // Immediate: errors keep the window open.
+        let rcpt: Vec<&str> = recipients.iter().map(|s| s.as_str()).collect();
+        if let Err(e) = outbox::send_now(account_idx, &rcpt, &bcc_list, &built.data, has_attach) {
             warn(&format!("{}: {}", t("Send failed"), e));
             return;
         }
-    } else if !deliver(&account, &recipients, &built.data) {
+        delete_draft(state);
+        state.borrow_mut().done = true;
+        ui.win.destroy();
         return;
     }
-    applog::info(
-        &account.email,
-        &format!(
-            "Message sent to {} recipient(s) via {}",
-            recipients.len(),
-            if account.is_exchange() { crate::protocol::exchange::label(&account) } else { account.smtp_host.as_str() }
-        ),
-    );
 
-    // Copy to the Sent folder.
-    let base = a.base_dir.clone();
-    let sent_idx_path = maildir::index_path(&base, &account.id, "Sent");
-    let mut sent_msgs = maildir::load_index(&sent_idx_path);
-    let next_uid = if account.is_exchange() {
-        crate::protocol::exchange::alloc_local_uid(&base, &account.id)
-    } else {
-        sent_msgs.iter().map(|m| m.uid).max().unwrap_or(0) + 1
+    // Held back: undo delay or chosen send time.
+    let at = when.unwrap_or_else(|| outbox::now() + delay);
+    let to_text = built.to.iter().map(|x| x.address.as_str()).collect::<Vec<_>>().join(", ");
+    let Some(id) = outbox::enqueue(
+        account_idx,
+        at,
+        when.is_some(),
+        recipients,
+        bcc_list,
+        to_text,
+        built.subject.clone(),
+        has_attach,
+        &built.data,
+    ) else {
+        warn(t("The message could not be stored in the outbox."));
+        return;
     };
-    let mut summary = MessageSummary::new();
-    summary.uid = next_uid;
-    summary.from = built.from.clone();
-    summary.to = built.to.clone();
-    summary.subject = built.subject.clone();
-    summary.date = crate::now_string();
-    summary.size = built.data.len() as u64;
-    summary.flags = FLAG_SEEN;
-    if !state.borrow().attachments.is_empty() {
-        summary.flags |= FLAG_HAS_ATTACHMENT;
-    }
-    maildir::save_message(&maildir::message_path(&base, &account.id, "Sent", next_uid), &built.data);
-    sent_msgs.push(summary);
-    maildir::save_index(&sent_idx_path, &sent_msgs);
-
-    let mut status = String::from(t("Message sent successfully"));
-    if account.is_imap() {
-        if let Err(err) = crate::remote_imap_append(&account, "Sent", &built.data) {
-            status = format!("Sent locally, IMAP append pending: {}", err);
-        }
-    }
-
     delete_draft(state);
     state.borrow_mut().done = true;
-    set_status(&status);
-    reload_if_showing(account_idx, "Sent");
     ui.win.destroy();
-    crate::sync_after_send(account_idx);
+    if when.is_some() {
+        set_status(&format!("{} {}", t("Message scheduled for"), outbox::when_text(at)));
+    } else {
+        set_status(t("Message queued."));
+        outbox::show_undo(id, at);
+    }
+}
+
+/// Ask for a send time and queue the message for it.
+fn schedule_dialog(ui: &Ui, state: &Shared) {
+    let (ui, state) = (*ui, state.clone());
+    crate::dialogs::pick_time(t("Send later"), t("Send this message:"), t("Schedule"), move |at| {
+        send_at(&ui, &state, Some(at));
+    });
 }
 
 /// Connect to the SMTP server and hand over the message.
-fn deliver(account: &Account, recipients: &[&str], message: &[u8]) -> bool {
+pub(crate) fn deliver(account: &Account, recipients: &[&str], message: &[u8]) -> bool {
     let mut smtp = SmtpClient::new();
     if let Err(e) = smtp.connect(&account.smtp_host, account.smtp_port, account.smtp_use_tls()) {
         crate::smtp_fail(&account.email, "SMTP connect failed", &e);
@@ -1159,6 +1235,10 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     btn_sig_edit.set_size(34, 34);
     btn_sig_edit.set_system_icon("pencil", IconType::Outline, colors.text, 24);
     btn_sig_edit.set_tooltip(t("Edit signature..."));
+    let btn_later = tb.view.add_icon_button("");
+    btn_later.set_size(34, 34);
+    btn_later.set_system_icon("clock", IconType::Outline, colors.text, 24);
+    btn_later.set_tooltip(t("Send later..."));
 
     // Editor first (the format bar needs its handle); added to the window last.
     let editor = anyui::RichTextEditor::new();
@@ -1179,7 +1259,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     // Header fields.
     let header = anyui::View::new();
     header.set_dock(anyui::DOCK_TOP);
-    header.set_size(WIN_W, 170);
+    header.set_size(WIN_W, 198);
     header.set_color(colors.card_bg);
     let field_w = WIN_W - 76 - 16;
     let mk_label = |text: &str, y: i32| {
@@ -1254,6 +1334,24 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     sig_list.set_position(618, 146);
     sig_list.set_size(WIN_W - 618 - 16, 24);
     header.add(&sig_list);
+    let sec_label = anyui::Label::new(&format!("{}:", t("Security")));
+    sec_label.set_position(12, 178);
+    sec_label.set_size(60, 20);
+    sec_label.set_text_color(colors.text_secondary);
+    header.add(&sec_label);
+    let security = anyui::DropDown::new(&format!(
+        "{}|{}|{}|{}|{}|{}|{}",
+        t("No protection"),
+        t("S/MIME: sign"),
+        t("S/MIME: encrypt"),
+        t("S/MIME: sign and encrypt"),
+        t("OpenPGP: sign"),
+        t("OpenPGP: encrypt"),
+        t("OpenPGP: sign and encrypt")
+    ));
+    security.set_position(76, 174);
+    security.set_size(230, 24);
+    header.add(&security);
     win.add(&header);
 
     // Attachment panel (bottom, shown only with attachments).
@@ -1305,6 +1403,7 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
         sig_list,
         receipt,
         plain_only,
+        security,
         attach_list,
         attach_panel,
         attach_title,
@@ -1340,14 +1439,34 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     // Files can be dropped anywhere in the compose window.  The files
     // payload is NUL-separated and may contain more than one path.
     win.set_drop_target(true);
-    win.set_drop_formats(anyui::dnd_format_mask(anyui::DND_FORMAT_FILES));
+    win.set_drop_formats(
+        anyui::dnd_format_mask(anyui::DND_FORMAT_FILES)
+            | anyui::dnd_format_mask(anyui::DND_FORMAT_URI_LIST),
+    );
     win.on_drag_enter(|_| {
         anyui::drag_accept(anyui::DND_EFFECT_COPY);
     });
     {
         let state = state.clone();
         win.on_drop(move |_| {
-            for path in anyui::drag_get_files() {
+            let (bytes, format) = anyui::drag_get_payload();
+            let paths: Vec<String> = if format == anyui::DND_FORMAT_FILES {
+                bytes
+                    .split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect()
+            } else if format == anyui::DND_FORMAT_URI_LIST {
+                String::from_utf8_lossy(&bytes)
+                    .lines()
+                    .filter(|line| !line.starts_with('#'))
+                    .filter_map(|line| line.trim().strip_prefix("file://"))
+                    .map(String::from)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            for path in paths {
                 add_attachment_path(&ui, &state, &path);
             }
         });
@@ -1365,6 +1484,10 @@ pub(crate) fn open(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option
     {
         let state = state.clone();
         tb.send.on_click(move |_| send(&ui, &state));
+    }
+    {
+        let state = state.clone();
+        btn_later.on_click(move |_| schedule_dialog(&ui, &state));
     }
     {
         let state = state.clone();

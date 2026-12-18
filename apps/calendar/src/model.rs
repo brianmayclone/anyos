@@ -53,6 +53,8 @@ pub struct Event {
     pub exdates: Vec<i64>,
     /// Day number of the replaced occurrence if this is a RECURRENCE-ID override.
     pub rid: Option<i64>,
+    /// IANA zone of DTSTART as found on the server (empty: UTC / app zone). Written back unchanged.
+    pub tzid: String,
     /// Minutes before start for a reminder, or -1.
     pub reminder: i32,
     /// Unknown VEVENT lines (ATTENDEE, VALARM blocks…) preserved on write-back.
@@ -80,6 +82,7 @@ impl Event {
             rule: Rule::none(),
             exdates: Vec::new(),
             rid: None,
+            tzid: String::new(),
             reminder: -1,
             extra: Vec::new(),
             href: String::new(),
@@ -119,7 +122,12 @@ pub struct Calendar {
     pub kind: Kind,
     pub url: String,
     pub user: String,
+    /// Password, or the OAuth refresh token for `oauth` calendars (keyring only).
     pub pass: String,
+    /// Signed in with Google OAuth (Bearer token instead of Basic auth).
+    pub oauth: bool,
+    /// Secret loaded from a legacy plaintext file that could not be moved to the keyring.
+    pub legacy_plain: bool,
     pub readonly: bool,
     pub ctag: String,
     pub last_sync: i64,
@@ -136,6 +144,8 @@ impl Calendar {
             url: String::new(),
             user: String::new(),
             pass: String::new(),
+            oauth: false,
+            legacy_plain: false,
             readonly: false,
             ctag: String::new(),
             last_sync: 0,
@@ -150,6 +160,30 @@ pub struct Occ {
     pub ev: usize,
     pub start: i64,
     pub end: i64,
+}
+
+/// A RECURRENCE-ID override for the instance of `master` on `day`
+/// (same time of day and duration as the series, no rule of its own).
+pub fn make_override(master: &Event, day: i64) -> Event {
+    let mut o = master.clone();
+    o.rule = Rule::none();
+    o.exdates = Vec::new();
+    o.rid = Some(day);
+    o.start = day * MIN_PER_DAY + minute_of_day(master.start);
+    o.end = o.start + master.duration();
+    o.deleted = false;
+    o
+}
+
+/// Remove the instance on `day` from series `uid`: drop its override (if any)
+/// and add an EXDATE to the master. Returns the master's index.
+pub fn exclude_occurrence(events: &mut Vec<Event>, uid: &str, day: i64) -> Option<usize> {
+    events.retain(|e| !(e.uid == uid && e.rid == Some(day)));
+    let m = events.iter().position(|e| e.uid == uid && e.rid.is_none())?;
+    if !events[m].exdates.contains(&day) {
+        events[m].exdates.push(day);
+    }
+    Some(m)
 }
 
 const MAX_ITER: u32 = 20000;
@@ -314,5 +348,27 @@ mod tests {
         let mut o = Vec::new();
         expand(0, &e, days_from_civil(2030, 3, 1), days_from_civil(2030, 3, 8), &[], &mut o);
         assert_eq!(o.len(), 7);
+    }
+    #[test]
+    fn single_occurrence_override_and_exclude() {
+        let m = ev(Freq::Daily, 0);
+        let day = days_from_civil(2026, 12, 15);
+        let mut o = make_override(&m, day);
+        o.start += 300; // moved to 14:00
+        o.end += 300;
+        let mut evs = alloc::vec![m, o];
+        let hidden: Vec<i64> = evs.iter().filter_map(|e| e.rid).collect();
+        let mut out = Vec::new();
+        expand(0, &evs[0], day - 1, day + 2, &hidden, &mut out);
+        assert_eq!(out.len(), 2); // 14th and 16th; the 15th is replaced
+        let mut ov = Vec::new();
+        expand(1, &evs[1], day, day + 1, &[], &mut ov);
+        assert_eq!((ov.len(), minute_of_day(ov[0].start)), (1, 14 * 60));
+        // Deleting that instance drops the override and excludes the day.
+        assert_eq!(exclude_occurrence(&mut evs, "u", day), Some(0));
+        assert_eq!(evs.len(), 1);
+        let mut out = Vec::new();
+        expand(0, &evs[0], day - 1, day + 2, &[], &mut out);
+        assert_eq!(out.len(), 2);
     }
 }

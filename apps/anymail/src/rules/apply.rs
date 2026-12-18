@@ -184,16 +184,36 @@ pub(crate) fn plan(
             .iter()
             .any(|(r, c)| c.needs_message() || r.actions.iter().any(|a| matches!(a, Action::Redirect(_))));
         let messages = maildir::load_index(&maildir::index_path(base_dir, &account.id, folder));
+        // Bodies missing locally (headers-only account, storage limit) are
+        // downloaded over one connection when the setting allows it.
+        let fetch_missing = need_full
+            && account.is_imap()
+            && folder != "Drafts"
+            && crate::app().config.filter_fetch_bodies;
+        let mut fetcher: Option<Option<crate::protocol::imap::ImapClient>> = None;
+        let mut fetched = 0u32;
         for m in &messages {
             if m.is_deleted() || m.is_draft() || excluded.iter().any(|(i, f, u)| *i == *ai && f == folder && *u == m.uid) {
                 continue;
             }
             plan.report.checked += 1;
-            let raw = if need_full {
-                maildir::load_message(&maildir::message_path(base_dir, &account.id, folder, m.uid))
-            } else {
-                None
-            };
+            let path = maildir::message_path(base_dir, &account.id, folder, m.uid);
+            let mut raw = if need_full { maildir::load_message(&path) } else { None };
+            if raw.is_none() && fetch_missing && fetched < MAX_BODY_FETCH {
+                let conn = fetcher.get_or_insert_with(|| {
+                    crate::connect_imap_client(account).ok().and_then(|mut c| {
+                        c.select(&account.remote_folder(folder)).ok()?;
+                        Some(c)
+                    })
+                });
+                if let Some(c) = conn.as_mut() {
+                    fetched += 1;
+                    if let Ok(body) = c.fetch_body(m.uid) {
+                        maildir::save_message(&path, &body);
+                        raw = Some(body);
+                    }
+                }
+            }
             let full = raw.as_ref().map(|r| crate::mail::mime::parse_message(r));
             let facts = facts_for(m, full.as_ref(), raw.as_deref(), &now);
             let (acts, names, create) = actions_for(&active, &facts);
@@ -245,6 +265,9 @@ pub(crate) fn plan(
                     create_folders: create,
                 });
             }
+        }
+        if let Some(Some(mut c)) = fetcher {
+            c.logout();
         }
     }
     plan
@@ -694,6 +717,9 @@ pub(crate) fn execute(base_dir: &str, accounts: &[Account], items: &[PlanItem]) 
 
 /// Set when a filter created a folder, so the UI can rebuild the tree.
 pub(crate) static FOLDERS_DIRTY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Most bodies one filter run downloads per folder (keeps the UI responsive).
+const MAX_BODY_FETCH: u32 = 100;
 
 const BUILTIN_FOLDERS: [&str; 6] = ["INBOX", "Sent", "Drafts", "Archive", "Trash", "Spam"];
 

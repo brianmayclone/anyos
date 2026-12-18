@@ -41,7 +41,9 @@ impl Mode {
 pub enum Action {
     None,
     Redraw,
-    Edit(usize),
+    Edit(Occ),
+    /// A recurring instance was dragged: ask whether it affects one or all events.
+    RecurMove { occ: Occ, ds: i64, de: i64 },
     Create { start: i64, end: i64, all_day: bool },
     /// Event data was modified by a drag.
     Changed,
@@ -348,6 +350,11 @@ impl View {
             Mode::Month => 0,
         };
         self.scroll = self.scroll.clamp(0, max);
+    }
+
+    pub fn scroll_by(&mut self, dy: i32) {
+        self.scroll += dy;
+        self.clamp_scroll();
     }
 
     pub fn wheel(&mut self, dz: i32) {
@@ -879,7 +886,7 @@ impl View {
         match self.mode {
             Mode::Agenda => {
                 if let Some(i) = self.hit_at(x, y) {
-                    return Action::Edit(self.hits[i].occ.ev);
+                    return Action::Edit(self.hits[i].occ);
                 }
                 return Action::None;
             }
@@ -1027,15 +1034,17 @@ impl View {
             Drag::Head { day, .. } => Action::GoDay(day),
             Drag::Event { hit, active, new_start, new_end, .. } => {
                 if !active {
-                    return Action::Edit(hit.occ.ev);
+                    return Action::Edit(hit.occ);
                 }
                 if new_start == hit.occ.start && new_end == hit.occ.end {
                     return Action::Redraw;
                 }
                 let ds = new_start - hit.occ.start;
                 let de = new_end - hit.occ.end;
+                if d.events[hit.occ.ev].rid.is_none() && !d.events[hit.occ.ev].rule.is_none() {
+                    return Action::RecurMove { occ: hit.occ, ds, de };
+                }
                 let mut ev = d.events[hit.occ.ev].clone();
-                // For recurring events the whole series shifts by the same delta.
                 ev.start += ds;
                 ev.end += de;
                 if ev.end <= ev.start {

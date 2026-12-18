@@ -81,7 +81,8 @@ Affected files:
 - Dev tools: cc (TCC), nasm, make, jscript, anyrc (Rust compiler), acargo (Rust build system)
 - VM: vmd (CoreVM daemon), vmctl (AI-friendly CoreVM CLI controller)
 
-### GUI Applications (`apps/`) -- 27 apps
+### GUI Applications (`apps/`) -- 28 apps
+- `calendar/` -- Calendar (Day/Week/Month/Agenda, drag-to-create/move/resize, CalDAV + ICS sync; see `docs/calendar.md`)
 - `anycode/` -- Code editor (VSCode-like, reference anyui app)
 - `anymail/` -- Email client (IMAP/SMTP, address book, autocomplete)
 - `anyzilla/` -- FTP client (FileZilla-like, dual-pane, PASV transfers)

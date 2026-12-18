@@ -179,6 +179,7 @@ dependencies = [
  "libimage_client",
  "libjs",
  "libkeyring",
+ "libmailcrypt",
  "libtls",
  "libwebview",
  "libzip_client",
@@ -555,6 +556,8 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libhttp_client",
+ "libkeyring",
+ "libtls",
 ]
 
 [[package]]
@@ -764,6 +767,7 @@ dependencies = [
  "libconf_schema",
  "libhttp_client",
  "libkeyring",
+ "libsvc",
  "libvcard",
 ]
 
@@ -1658,6 +1662,7 @@ name = "keyringd"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libsvc",
  "libtls",
 ]
 
@@ -1910,6 +1915,13 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "libmailcrypt"
+version = "0.1.0"
+dependencies = [
+ "libtls",
+]
 
 [[package]]
 name = "libmcp"

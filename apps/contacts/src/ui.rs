@@ -247,7 +247,13 @@ fn sidebar(s: &mut AppState, h: u32) {
     y += 36;
     let fav = s.all.iter().filter(|c| c.favorite).count() as u32;
     nav_item(s, y, "star", 0xffffd60a, t("Favorites"), Some(fav), Nav::Favorites);
-    y += 46;
+    y += 36;
+    let auto = s.all.iter().filter(|c| c.in_group("Auto")).count() as u32;
+    if auto > 0 {
+        nav_item(s, y, "user-circle", 0xffff9f0a, t("Auto-learned"), Some(auto), Nav::Group(String::from("Auto")));
+        y += 36;
+    }
+    y += 10;
     let header = text(t("Groups"), 22, y, SIDE - 30, 12, tc.text_secondary, true);
     s.bar.add(&header);
     y += 26;
@@ -285,6 +291,7 @@ fn browse(s: &mut AppState, inner: u32, h: u32) {
     let v = &s.content;
     let title = match &s.nav {
         Nav::Favorites => String::from(t("Favorites")),
+        Nav::Group(g) if g == "Auto" => String::from(t("Auto-learned")),
         Nav::Group(g) => g.clone(),
         _ if !s.search.is_empty() => String::from(t("Search results")),
         _ => String::from(t("All Contacts")),
@@ -296,8 +303,15 @@ fn browse(s: &mut AppState, inner: u32, h: u32) {
     pill(v, LISTW as i32 - 86, 18, 70, t("New"), tc.accent, 0xffffffff, |_| crate::new_contact());
     let mut top = 74;
     if let Nav::Group(g) = &s.nav {
-        group_strip(s, g, 74);
-        top = 112;
+        if g == "Auto" {
+            if !list.is_empty() {
+                pill(v, 22, 70, 160, t("Approve all"), tc.accent, 0xffffffff, |_| crate::approve_all());
+            }
+            top = 112;
+        } else {
+            group_strip(s, g, 74);
+            top = 112;
+        }
     }
     // List
     let list_h = h - top as u32 - 28;
@@ -334,6 +348,11 @@ fn browse(s: &mut AppState, inner: u32, h: u32) {
             let st = glyph("star-filled", 14, 0xffffd60a);
             st.set_position(LISTW as i32 - 36, y + 20);
             sv.add(&st);
+        }
+        if c.in_group("Auto") {
+            let b = glyph("user-circle", 14, 0xffff9f0a);
+            b.set_position(LISTW as i32 - if c.favorite { 56 } else { 36 }, y + 20);
+            sv.add(&b);
         }
         let hit = text("", 10, y + 3, LISTW - 20, 12, tc.text, false);
         hit.set_size(LISTW - 20, 50);
@@ -483,6 +502,19 @@ fn detail(s: &AppState, pane: &ui::ScrollView, c: &Contact, dw: u32) {
     }
     // Group chips
     let mut cx = tx;
+    let is_auto = c.in_group("Auto");
+    if is_auto {
+        let lab = t("Auto-learned");
+        let gw = ui::measure_text(lab, 1, 11).0 + 22;
+        let chip = art::rounded(gw, 22, 11, 0x33ff9f0a);
+        chip.set_position(cx, y + 70);
+        pane.add(&chip);
+        let l = text(lab, cx, y + 71, gw, 11, 0xffff9f0a, true);
+        l.set_text_align(ui::TEXT_ALIGN_CENTER);
+        l.set_size(gw, 20);
+        pane.add(&l);
+        cx += gw as i32 + 6;
+    }
     for g in &c.groups {
         if g == "Auto" {
             continue;
@@ -509,6 +541,12 @@ fn detail(s: &AppState, pane: &ui::ScrollView, c: &Contact, dw: u32) {
     let del = if s.confirm_delete { t("Really delete?") } else { t("Delete") };
     pill(pane, x0 + 228, y, 130, del, if s.confirm_delete { tc.destructive } else { tc.control_hover }, if s.confirm_delete { 0xffffffff } else { tc.destructive }, |_| crate::delete_selected());
     y += 56;
+    if is_auto {
+        pane.add(&text(t("Learned from your mail. Approve it to keep it as a regular contact."), x0 + 4, y, cw, 12, tc.text_secondary, false));
+        y += 22;
+        pill(pane, x0, y, 120, t("Approve"), 0xff30d158, 0xffffffff, |_| crate::approve_selected());
+        y += 46;
+    }
     let label = |l: &str| if l.is_empty() { String::from(t("other")) } else { String::from(t(l)) };
     let phones: Vec<_> = c.phones.iter().map(|p| (label(&p.label), p.value.clone(), true)).collect();
     section(pane, x0, &mut y, cw, t("Phone"), &phones);

@@ -231,6 +231,11 @@ pub fn parse(text: &str, tz: Tz) -> Vec<Event> {
                 "LOCATION" => ev.location = unescape(value),
                 "DESCRIPTION" => ev.notes = unescape(value),
                 "DTSTART" => {
+                    if let Some(z) = param(params, "TZID") {
+                        if !z.eq_ignore_ascii_case("UTC") {
+                            ev.tzid = z.into();
+                        }
+                    }
                     if let Some((m, d)) = to_local(value, params, tz) {
                         start = Some(m);
                         all_day = d;
@@ -325,6 +330,10 @@ pub fn write(events: &[&Event], tz: Tz, tzid: &str, stamp_utc: i64) -> String {
         fold(&mut s, &format!("UID:{}", ev.uid));
         s.push_str(&format!("DTSTAMP:{}\r\n", fmt_ics_datetime(stamp_utc, true)));
         let dt = |min: i64| -> String {
+            if !ev.tzid.is_empty() {
+                // Keep the server's own zone instead of rewriting everything as UTC.
+                return format!(";TZID={}:{}", ev.tzid, fmt_ics_datetime(min, false));
+            }
             match tz {
                 Tz::CentralEurope => format!(";TZID={}:{}", tzid, fmt_ics_datetime(min, false)),
                 _ => format!(":{}", fmt_ics_datetime(tz.to_utc(min), true)),
@@ -341,7 +350,9 @@ pub fn write(events: &[&Event], tz: Tz, tzid: &str, stamp_utc: i64) -> String {
             if ev.all_day {
                 s.push_str(&format!("RECURRENCE-ID;VALUE=DATE:{}\r\n", fmt_ics_date(rid)));
             } else {
-                let t = rid * MIN_PER_DAY + minute_of_day(ev.start);
+                // The original instance time is the master's, not the moved override's.
+                let tod = events.iter().find(|m| m.rid.is_none()).map(|m| minute_of_day(m.start)).unwrap_or(minute_of_day(ev.start));
+                let t = rid * MIN_PER_DAY + tod;
                 s.push_str(&format!("RECURRENCE-ID{}\r\n", dt(t)));
             }
         }
@@ -451,5 +462,29 @@ END:VCALENDAR\r\n";
         let t = "BEGIN:VEVENT\r\nUID:d\r\nDTSTART:20261201T090000\r\nDURATION:PT90M\r\nEND:VEVENT\r\n";
         let e = parse(t, Tz::Utc);
         assert_eq!(e[0].duration(), 90);
+    }
+
+    #[test]
+    fn override_recurrence_id_uses_series_time() {
+        let t = "BEGIN:VEVENT\r\nUID:s\r\nDTSTART:20261214T090000Z\r\nDTEND:20261214T100000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n";
+        let m = parse(t, Tz::Utc).remove(0);
+        let mut o = make_override(&m, days_from_civil(2026, 12, 15));
+        o.start += 300; // moved from 09:00 to 14:00
+        o.end += 300;
+        let w = write(&[&m, &o], Tz::Utc, "UTC", 0);
+        assert!(w.contains("RECURRENCE-ID:20261215T090000Z"), "{}", w);
+        assert!(w.contains("DTSTART:20261215T140000Z"));
+        let back = parse(&w, Tz::Utc);
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[1].rid, Some(days_from_civil(2026, 12, 15)));
+    }
+
+    #[test]
+    fn server_tzid_is_preserved() {
+        let t = "BEGIN:VEVENT\r\nUID:z\r\nDTSTART;TZID=Europe/Zurich:20261216T100000\r\nDTEND;TZID=Europe/Zurich:20261216T113000\r\nEND:VEVENT\r\n";
+        let e = parse(t, Tz::Utc);
+        assert_eq!(e[0].tzid, "Europe/Zurich");
+        let w = write(&[&e[0]], Tz::Utc, "UTC", 0);
+        assert!(w.contains("DTSTART;TZID=Europe/Zurich:20261216T100000"), "{}", w);
     }
 }

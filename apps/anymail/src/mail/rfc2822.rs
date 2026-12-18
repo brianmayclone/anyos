@@ -193,6 +193,50 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// Seconds since 1970 of a `YYYY-MM-DD HH:MM[:SS]` string (zone ignored).
+pub fn epoch_secs(s: &str) -> Option<i64> {
+    let b = s.trim().as_bytes();
+    let num = |from: usize, len: usize| -> Option<i64> {
+        let part = b.get(from..from + len)?;
+        let mut v = 0i64;
+        for c in part {
+            if !c.is_ascii_digit() {
+                return None;
+            }
+            v = v * 10 + (*c - b'0') as i64;
+        }
+        Some(v)
+    };
+    let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
+    let (h, mi) = (num(11, 2)?, num(14, 2)?);
+    let sec = if b.len() >= 19 { num(17, 2).unwrap_or(0) } else { 0 };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec)
+}
+
+/// Inverse of [`epoch_secs`]: `YYYY-MM-DD HH:MM:SS`.
+pub fn from_epoch(e: i64) -> String {
+    let days = e.div_euclid(86400);
+    let rem = e.rem_euclid(86400);
+    let (y, m, d) = civil_from_days(days);
+    alloc::format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        y,
+        m,
+        d,
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// Weekday of an epoch value: 0 = Monday ... 6 = Sunday.
+pub fn weekday(e: i64) -> i64 {
+    (e.div_euclid(86400) + 3).rem_euclid(7)
+}
+
 /// Sort key of a stored date: the moment in UTC as `YYYY-MM-DD HH:MM:SS`.
 /// The stored string (sender's wall clock + zone) is what gets displayed;
 /// ordering must use this key so mails from different zones sort correctly.

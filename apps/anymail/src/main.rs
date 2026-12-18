@@ -10,27 +10,39 @@
 
 mod account_prefs;
 mod inbox_id;
+mod invite;
+mod keys_win;
 mod autodiscover;
 mod applog;
 mod columns;
 mod compose_win;
+mod conversation;
+mod delivery;
+mod dialogs;
+mod extras;
 mod folder_mgmt;
 mod html_view;
+mod idle;
 mod image_loader;
 mod link;
 mod oauth;
+mod outbox;
 mod mail;
 mod layout;
 mod msgview;
 mod search;
+mod secure;
 mod protocol;
 mod rules;
 mod settings;
+mod snooze;
 mod signatures;
 mod state;
 mod storage;
 mod sync_worker;
 mod testaccount;
+mod unsub;
+mod vacation;
 mod ui;
 
 use alloc::rc::Rc;
@@ -706,6 +718,52 @@ fn remote_imap_move(
     Ok(())
 }
 
+fn remote_imap_move_many(
+    account: &Account,
+    from_folder: &str,
+    uids: &[u32],
+    to_folder: &str,
+) -> Result<(), String> {
+    let mut client = connect_imap_client(account)?;
+    client
+        .select(&account.remote_folder(from_folder))
+        .map_err(|e| format!("{:?}", e))?;
+    client
+        .move_messages(uids, &account.remote_folder(to_folder))
+        .map_err(|e| format!("{:?}", e))?;
+    client.logout();
+    Ok(())
+}
+
+fn remote_imap_delete_many(account: &Account, folder: &str, uids: &[u32]) -> Result<(), String> {
+    let mut client = connect_imap_client(account)?;
+    client
+        .select(&account.remote_folder(folder))
+        .map_err(|e| format!("{:?}", e))?;
+    client.delete_messages(uids).map_err(|e| format!("{:?}", e))?;
+    client.logout();
+    Ok(())
+}
+
+fn remote_imap_flag_many(
+    account: &Account,
+    folder: &str,
+    uids: &[u32],
+    flag: &str,
+    set: bool,
+) -> Result<(), String> {
+    let mut client = connect_imap_client(account)?;
+    client
+        .select(&account.remote_folder(folder))
+        .map_err(|e| format!("{:?}", e))?;
+    let action = if set { "+FLAGS" } else { "-FLAGS" };
+    client
+        .store_flags_many(uids, action, flag)
+        .map_err(|e| format!("{:?}", e))?;
+    client.logout();
+    Ok(())
+}
+
 fn remote_imap_append(account: &Account, folder: &str, message: &[u8]) -> Result<(), String> {
     let mut client = connect_imap_client(account)?;
     client
@@ -821,6 +879,8 @@ fn main() {
     let base_dir = storage::maildir::prepare_base_dir(stored_ref.as_deref(), &default_base_dir)
         .unwrap_or_else(|| String::from("/tmp/.anymail"));
     applog::init(&base_dir);
+    extras::init(&base_dir);
+    secure::init(&base_dir);
     let config_path = format!("{}/accounts.json", base_dir);
     let contacts_path = format!("{}/contacts.json", base_dir);
     let _ = storage::schema::schema().write_external_ref("state/mail_store_ref", &base_dir);
@@ -836,7 +896,7 @@ fn main() {
         let Some(index) = config.accounts.iter().position(|a| a.id == id) else { return };
         let path = maildir::message_path(&base_dir, id, "INBOX", uid);
         let Some(raw) = maildir::load_message(&path) else { return };
-        source = Some((index, mail::mime::parse_message(&raw)));
+        source = Some((index, secure::parse_message(&raw)));
     }
     let interactive = requested.is_none() && source.is_none();
     let selected_local = requested
@@ -1103,7 +1163,7 @@ fn main() {
     // ── Context menu for message grid ──────────────────────────────────
     // Index = position in this list (separators count); see `on_context_action`.
     let ctx_items = format!(
-        "{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}|{}|{}|{}|-|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}|{}|{}|{}|-|{}|{}|{}|{}|{}|{}",
         t("Reply"),
         t("Reply All"),
         t("Forward"),
@@ -1121,7 +1181,8 @@ fn main() {
         t("Open in New Window"),
         t("View Source"),
         t("Export Message..."),
-        t("Columns...")
+        t("Columns..."),
+        t("Snooze...")
     );
     let ctx_menu = anyui::ContextMenu::new(&ctx_items);
     msg_grid.set_context_menu(&ctx_menu);
@@ -1205,7 +1266,7 @@ fn main() {
         .item(15, "Open in New Window", 0)
         .item(16, "View Source", 0)
         .item(18, "Export Message...", 0)
-        .item(19, "Save Attachment...", 0)
+        .item(31, "Save Attachment...", 0)
         .item(17, "Close Tab", 0)
         .end_menu()
         .menu("View")
@@ -1253,7 +1314,7 @@ fn main() {
         }
         18 => export_selected_message(),
         19 => open_compose(ComposeMode::EditAsNew),
-        19 => save_selected_attachment(),
+        31 => save_selected_attachment(),
         40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
         44 => open_column_chooser(),
         45 => zoom_preview(10),
@@ -1409,14 +1470,17 @@ fn main() {
 
     // Drag a row onto a folder. The payload contains the account and UID so
     // a stale visual selection cannot move the wrong message.
+    msg_grid.set_selection_mode(anyui::SELECTION_MULTI);
     msg_grid.set_draggable(true);
     msg_grid.on_drag_start(|_| {
         let a = app();
-        let Some(idx) = a.selected_msg_idx else { return };
-        let Some(msg) = a.messages.get(idx) else { return };
-        let mut payload = Vec::with_capacity(8);
+        let indices = selected_indices();
+        if indices.is_empty() { return };
+        let mut payload = Vec::with_capacity(4 + 4 * indices.len());
         payload.extend_from_slice(&(a.current_account as u32).to_le_bytes());
-        payload.extend_from_slice(&msg.uid.to_le_bytes());
+        for &i in &indices {
+            payload.extend_from_slice(&a.messages[i].uid.to_le_bytes());
+        }
         anyui::drag_set_payload(anyui::DND_FORMAT_CUSTOM, &payload, anyui::DND_EFFECT_MOVE);
     });
     folder_tree.set_drop_target(true);
@@ -1424,15 +1488,18 @@ fn main() {
     folder_tree.on_drag_enter(|_| { anyui::drag_accept(anyui::DND_EFFECT_MOVE); });
     folder_tree.on_drop(|_| {
         let (payload, format) = anyui::drag_get_payload();
-        if format != anyui::DND_FORMAT_CUSTOM || payload.len() != 8 { return; }
+        if format != anyui::DND_FORMAT_CUSTOM || payload.len() < 8 || payload.len() % 4 != 0 { return; }
         let account = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-        let uid = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+        let uids: Vec<u32> = payload[4..]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
         let node = app().folder_tree.hovered();
         let target = app().folders.iter().find(|f| f.node_id == node).map(|f| (f.account_idx, f.folder_name.clone()));
         let Some((target_account, folder)) = target else { return };
         if target_account != account || account != app().current_account { return; }
-        let Some(idx) = app().messages.iter().position(|m| m.uid == uid) else { return };
-        app().selected_msg_idx = Some(idx);
+        // The drag started from the grid selection, which is still current.
+        if !uids.iter().all(|u| app().messages.iter().any(|m| m.uid == *u)) { return; }
         move_selected_message_to(&folder, 0, anyos_std::i18n::t("Message moved"));
     });
 
@@ -1443,7 +1510,9 @@ fn main() {
     win.on_key_down(|e| {
         if e.ctrl() {
             let c = e.char_code;
-            if c == b'n' as u32 || c == b'N' as u32 {
+            if (c == b'c' as u32 || c == b'C' as u32) && !e.shift() {
+                html_view::copy_any_selection();
+            } else if c == b'n' as u32 || c == b'N' as u32 {
                 open_compose(ComposeMode::New);
             } else if c == b'r' as u32 || c == b'R' as u32 {
                 if e.shift() {
@@ -1512,6 +1581,10 @@ fn main() {
     anyui::set_timer(500, oauth_tick);
     anyui::set_timer(1000, || columns::tick(&app().base_dir));
     anyui::set_timer(40, search::tick);
+    anyui::set_timer(1000, outbox::tick);
+    anyui::set_timer(3000, vacation::tick);
+    anyui::set_timer(20000, snooze::tick);
+    anyui::set_timer(2000, idle::tick);
 
     // ── Start periodic mail check timer ──────────────────────────────
     if has_accounts && interactive {
@@ -1559,6 +1632,18 @@ fn populate_folder_tree() {
             .add_root(anyos_std::i18n::t("No accounts configured"));
         a.folder_tree.set_node_style(root, 0);
         return;
+    }
+
+    if a.config.accounts.len() > 1 {
+        let unified = a.folder_tree.add_root(anyos_std::i18n::t("Unified Inbox"));
+        ui::style::tree_icon(&a.folder_tree, unified, "inbox", tc().accent);
+        a.folder_tree.set_node_style(unified, 1);
+        a.folders.push(FolderInfo {
+            account_idx: usize::MAX,
+            folder_name: String::from("Unified Inbox"),
+            special_use: SpecialUse::Inbox,
+            node_id: unified,
+        });
     }
 
     for (acct_idx, account) in a.config.accounts.iter().enumerate() {
@@ -1621,6 +1706,10 @@ fn on_folder_selected(node_idx: u32) {
         if fi.node_id == node_idx {
             let acct_idx = fi.account_idx;
             let folder_name = fi.folder_name.clone();
+            if acct_idx == usize::MAX {
+                load_unified_inbox();
+                return;
+            }
             a.current_account = acct_idx;
             a.current_folder = folder_name.clone();
             a.has_more_messages = false;
@@ -1632,6 +1721,37 @@ fn on_folder_selected(node_idx: u32) {
             return;
         }
     }
+}
+
+fn load_unified_inbox() {
+    let a = app();
+    let mut messages = Vec::new();
+    for account in &a.config.accounts {
+        let path = maildir::index_path(&a.base_dir, &account.id, "INBOX");
+        messages.extend(maildir::load_index(&path));
+    }
+    messages.sort_by(|left, right| right.date.cmp(&left.date));
+    a.current_account = usize::MAX;
+    a.current_folder = String::from("Unified Inbox");
+    a.all_messages = messages;
+    a.selected_msg_idx = None;
+    a.current_full_msg = None;
+    ui::msgpane::clear(a.preview_pane);
+    update_category_summary();
+    apply_filters();
+    set_status(&format!("{} - {} {}", anyos_std::i18n::t("Unified Inbox"), a.messages.len(), anyos_std::i18n::t("messages")));
+}
+
+/// Locate the account that owns a summary displayed in the unified inbox.
+fn unified_origin(msg: &MessageSummary) -> Option<(usize, Account)> {
+    let a = app();
+    for (index, account) in a.config.accounts.iter().enumerate() {
+        let path = maildir::index_path(&a.base_dir, &account.id, "INBOX");
+        if maildir::load_index(&path).iter().any(|m| m.uid == msg.uid && m.message_id == msg.message_id) {
+            return Some((index, account.clone()));
+        }
+    }
+    None
 }
 
 fn load_folder_messages() {
@@ -1698,11 +1818,15 @@ enum OpenKind {
 fn load_selected_full() -> Option<FullMessage> {
     let a = app();
     let msg = a.messages.get(a.selected_msg_idx?)?;
-    let account = a.config.accounts.get(a.current_account)?;
-    let path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
+    let (account, folder) = if a.current_account == usize::MAX {
+        (unified_origin(msg)?.1, "INBOX")
+    } else {
+        (a.config.accounts.get(a.current_account)?.clone(), a.current_folder.as_str())
+    };
+    let path = maildir::message_path(&a.base_dir, &account.id, folder, msg.uid);
     let raw = maildir::load_message(&path)
-        .or_else(|| fetch_body_on_demand(account, &a.current_folder, msg.uid))?;
-    Some(crate::mail::mime::parse_message(&raw))
+        .or_else(|| fetch_body_on_demand(&account, folder, msg.uid))?;
+    Some(crate::secure::parse_message(&raw))
 }
 
 /// Open the selected message in a tab, its own window or as raw source. With
@@ -1730,6 +1854,10 @@ fn mailbox_action_blocked() -> bool {
         set_status(anyos_std::i18n::t("Switch to the Mailbox tab first."));
         return true;
     }
+    if app().current_account == usize::MAX {
+        set_status(anyos_std::i18n::t("Open the account Inbox before moving or deleting this message."));
+        return true;
+    }
     false
 }
 
@@ -1749,9 +1877,15 @@ fn apply_filters() {
             a.all_messages.clone()
         };
 
+    let any_snoozed = !extras::get().snoozed.is_empty();
+    let snooze_account = a.config.accounts.get(a.current_account).map(|x| x.id.clone()).unwrap_or_default();
+    let snooze_folder = a.current_folder.clone();
     a.messages = source
         .into_iter()
         .filter(|m| {
+            if any_snoozed && extras::get().is_snoozed(&snooze_account, &snooze_folder, m.uid) {
+                return false;
+            }
             if !query_lower.is_empty() {
                 let from_match = to_lower(m.from.display_short()).contains(&query_lower);
                 let subj_match = to_lower(&m.subject).contains(&query_lower);
@@ -1776,6 +1910,29 @@ fn apply_filters() {
             true
         })
         .collect();
+
+    // Group into conversations: newest conversation first, replies below
+    // their parent message.
+    {
+        let keys: Vec<conversation::Key> = a
+            .messages
+            .iter()
+            .map(|m| conversation::Key {
+                message_id: &m.message_id,
+                in_reply_to: &m.in_reply_to,
+                references: &m.references,
+                subject: &m.subject,
+                date: &m.date,
+            })
+            .collect();
+        let order: Vec<usize> = conversation::group(&keys).iter().map(|r| r.index).collect();
+        drop(keys);
+        let mut slots: Vec<Option<MessageSummary>> = core::mem::take(&mut a.messages)
+            .into_iter()
+            .map(Some)
+            .collect();
+        a.messages = order.into_iter().filter_map(|i| slots[i].take()).collect();
+    }
 
     // Optionally look into the message texts of everything the header
     // search did not match.
@@ -1890,13 +2047,17 @@ fn on_message_selected(row: u32) {
     // Load the full message for the preview pane.
     let pane = a.preview_pane;
     let mut shown = false;
-    if a.current_account < a.config.accounts.len() {
-        let account = &a.config.accounts[a.current_account];
-        let msg_path = maildir::message_path(&a.base_dir, &account.id, &a.current_folder, msg.uid);
+    let origin = if a.current_account == usize::MAX {
+        unified_origin(msg).map(|(_, account)| (account, String::from("INBOX")))
+    } else {
+        a.config.accounts.get(a.current_account).cloned().map(|account| (account, a.current_folder.clone()))
+    };
+    if let Some((account, folder)) = origin {
+        let msg_path = maildir::message_path(&a.base_dir, &account.id, &folder, msg.uid);
         if let Some(raw) = maildir::load_message(&msg_path)
-            .or_else(|| fetch_body_on_demand(account, &a.current_folder, msg.uid))
+            .or_else(|| fetch_body_on_demand(&account, &folder, msg.uid))
         {
-            let full = crate::mail::mime::parse_message(&raw);
+            let full = crate::secure::parse_message(&raw);
             ui::msgpane::show(pane, &full);
             // Stored sizes of older syncs may be 0: use the real one.
             if a.messages[idx].size != raw.len() as u64 && !raw.is_empty() {
@@ -1993,63 +2154,90 @@ fn save_current_index() {
     update_category_summary();
 }
 
+/// Indices (into `messages`) of every selected row. The grid allows
+/// Ctrl/Shift multi-selection; without any marked row the single selection
+/// counts.
+fn selected_indices() -> Vec<usize> {
+    let a = app();
+    let mut out = Vec::new();
+    for row in 0..a.messages.len() {
+        if a.msg_grid.is_row_selected(row as u32) {
+            out.push(row);
+        }
+    }
+    if out.is_empty() {
+        if let Some(idx) = a.selected_msg_idx {
+            if idx < a.messages.len() {
+                out.push(idx);
+            }
+        }
+    }
+    out
+}
+
+/// Status text with the count for bulk actions ("3 messages moved").
+fn bulk_status(base: &str, count: usize) -> String {
+    if count > 1 {
+        format!("{} ({})", base, count)
+    } else {
+        String::from(base)
+    }
+}
+
 fn move_selected_message_to(target_folder: &str, extra_flags: u32, status_text: &str) {
     let a = app();
-    let Some(idx) = a.selected_msg_idx else {
-        return;
-    };
-    if idx >= a.messages.len() || a.current_account >= a.config.accounts.len() {
+    let indices = selected_indices();
+    if indices.is_empty() || a.current_account >= a.config.accounts.len() {
         return;
     }
+    let uids: Vec<u32> = indices.iter().map(|&i| a.messages[i].uid).collect();
 
     let account = a.config.accounts[a.current_account].clone();
     let current_folder = a.current_folder.clone();
-    let uid = a.messages[idx].uid;
     let remote_result = if account.is_imap()
         && current_folder != "Drafts"
         && current_folder != "Sent"
         && current_folder != target_folder
     {
-        remote_imap_move(&account, &current_folder, uid, target_folder).err()
+        remote_imap_move_many(&account, &current_folder, &uids, target_folder).err()
     } else if account.is_exchange() && current_folder != target_folder {
-        protocol::exchange::move_message(&account, &a.base_dir, uid, target_folder).err()
+        let mut err = None;
+        for &uid in &uids {
+            if let Err(e) = protocol::exchange::move_message(&account, &a.base_dir, uid, target_folder) {
+                err = Some(e);
+            }
+        }
+        err
     } else {
         None
     };
 
-    let Some(existing_idx) = a.all_messages.iter().position(|m| m.uid == uid) else {
-        return;
-    };
-
-    let mut moved = a.all_messages[existing_idx].clone();
-    moved.flags |= extra_flags;
-    moved.category = maildir::classify_message(&moved, target_folder);
-
     if current_folder != target_folder {
         let target_path = maildir::index_path(&a.base_dir, &account.id, target_folder);
         let mut target_messages = maildir::load_index(&target_path);
-        target_messages.retain(|m| m.uid != uid);
-        target_messages.push(moved.clone());
+        target_messages.retain(|m| !uids.contains(&m.uid));
+        for &uid in &uids {
+            let Some(src) = a.all_messages.iter().find(|m| m.uid == uid) else { continue };
+            let mut moved = src.clone();
+            moved.flags |= extra_flags;
+            moved.category = maildir::classify_message(&moved, target_folder);
+            target_messages.push(moved);
+            maildir::move_message(&a.base_dir, &account.id, &current_folder, target_folder, uid);
+        }
         maildir::save_index(&target_path, &target_messages);
-        maildir::move_message(
-            &a.base_dir,
-            &account.id,
-            &current_folder,
-            target_folder,
-            uid,
-        );
     }
 
-    a.all_messages.remove(existing_idx);
+    a.all_messages.retain(|m| !uids.contains(&m.uid));
     save_current_index();
     a.selected_msg_idx = None;
     a.current_full_msg = None;
     ui::msgpane::clear(a.preview_pane);
     apply_filters();
+    let text = bulk_status(status_text, uids.len());
     if let Some(err) = remote_result {
-        set_status(&format!("{} ({})", status_text, err));
+        set_status(&format!("{} ({})", text, err));
     } else {
-        set_status(status_text);
+        set_status(&text);
     }
 }
 
@@ -2062,33 +2250,42 @@ fn on_delete() {
         return;
     }
     let a = app();
-    if let Some(idx) = a.selected_msg_idx {
-        if idx < a.messages.len() {
-            let uid = a.messages[idx].uid;
-
-            // If in Trash already, permanently delete
-            if a.current_folder == "Trash" {
-                a.all_messages.retain(|m| m.uid != uid);
-                if a.current_account < a.config.accounts.len() {
-                    let account = &a.config.accounts[a.current_account];
-                    let msg_path = maildir::message_path(&a.base_dir, &account.id, "Trash", uid);
-                    maildir::delete_message(&msg_path);
-                }
-                save_current_index();
-                update_category_summary();
-                a.selected_msg_idx = None;
-                a.current_full_msg = None;
-                ui::msgpane::clear(a.preview_pane);
-                apply_filters();
-                set_status(anyos_std::i18n::t("Message deleted"));
-            } else {
-                move_selected_message_to(
-                    "Trash",
-                    FLAG_DELETED,
-                    anyos_std::i18n::t("Message moved to Trash"),
-                );
+    let indices = selected_indices();
+    if indices.is_empty() {
+        return;
+    }
+    // If in Trash already, permanently delete
+    if a.current_folder == "Trash" {
+        let uids: Vec<u32> = indices.iter().map(|&i| a.messages[i].uid).collect();
+        a.all_messages.retain(|m| !uids.contains(&m.uid));
+        let mut remote_err = None;
+        if a.current_account < a.config.accounts.len() {
+            let account = a.config.accounts[a.current_account].clone();
+            for &uid in &uids {
+                let msg_path = maildir::message_path(&a.base_dir, &account.id, "Trash", uid);
+                maildir::delete_message(&msg_path);
+            }
+            if account.is_imap() {
+                remote_err = remote_imap_delete_many(&account, "Trash", &uids).err();
             }
         }
+        save_current_index();
+        update_category_summary();
+        a.selected_msg_idx = None;
+        a.current_full_msg = None;
+        ui::msgpane::clear(a.preview_pane);
+        apply_filters();
+        let text = bulk_status(anyos_std::i18n::t("Message deleted"), uids.len());
+        match remote_err {
+            Some(err) => set_status(&format!("{} ({})", text, err)),
+            None => set_status(&text),
+        }
+    } else {
+        move_selected_message_to(
+            "Trash",
+            FLAG_DELETED,
+            anyos_std::i18n::t("Message moved to Trash"),
+        );
     }
 }
 
@@ -2097,34 +2294,35 @@ fn on_mark_junk() {
         return;
     }
     let a = app();
-    if let Some(idx) = a.selected_msg_idx {
-        if idx < a.messages.len() {
-            let uid = a.messages[idx].uid;
-            let mut is_junk_now = false;
-            for m in &mut a.all_messages {
-                if m.uid == uid {
-                    m.flags ^= FLAG_JUNK;
-                    is_junk_now = m.is_junk();
-                    m.category = maildir::classify_message(m, &a.current_folder);
-                    break;
-                }
+    let indices = selected_indices();
+    if indices.is_empty() {
+        return;
+    }
+    let uids: Vec<u32> = indices.iter().map(|&i| a.messages[i].uid).collect();
+    let mut junk_uids = Vec::new();
+    for m in &mut a.all_messages {
+        if uids.contains(&m.uid) {
+            m.flags ^= FLAG_JUNK;
+            m.category = maildir::classify_message(m, &a.current_folder);
+            if m.is_junk() {
+                junk_uids.push(m.uid);
             }
-            save_current_index();
-            apply_filters();
-            if a.current_account < a.config.accounts.len() {
-                let account = a.config.accounts[a.current_account].clone();
-                if account.is_imap() {
-                    if is_junk_now && a.current_folder != "Spam" {
-                        if let Err(err) = remote_imap_move(&account, &a.current_folder, uid, "Spam")
-                        {
-                            set_status(&format!("Marked junk locally, IMAP pending: {}", err));
-                        }
-                    }
-                } else if account.is_exchange() && is_junk_now && a.current_folder != "Spam" {
-                    if let Err(err) = protocol::exchange::move_message(&account, &a.base_dir, uid, "Spam") {
-                        set_status(&format!("Marked junk locally, server sync pending: {}", err));
-                    }
-                }
+        }
+    }
+    save_current_index();
+    apply_filters();
+    if junk_uids.is_empty() || a.current_account >= a.config.accounts.len() || a.current_folder == "Spam" {
+        return;
+    }
+    let account = a.config.accounts[a.current_account].clone();
+    if account.is_imap() {
+        if let Err(err) = remote_imap_move_many(&account, &a.current_folder, &junk_uids, "Spam") {
+            set_status(&format!("Marked junk locally, IMAP pending: {}", err));
+        }
+    } else if account.is_exchange() {
+        for &uid in &junk_uids {
+            if let Err(err) = protocol::exchange::move_message(&account, &a.base_dir, uid, "Spam") {
+                set_status(&format!("Marked junk locally, server sync pending: {}", err));
             }
         }
     }
@@ -2148,21 +2346,18 @@ fn on_context_action(index: u32) {
         3 => open_compose(ComposeMode::EditAsNew),
         5 => {
             // Mark as Read
-            if let Some(idx) = app().selected_msg_idx {
-                mark_message_flag(idx, FLAG_SEEN, true);
-            }
+            mark_messages_flag(&selected_indices(), FLAG_SEEN, true);
         }
         6 => {
             // Mark as Unread
-            if let Some(idx) = app().selected_msg_idx {
-                mark_message_flag(idx, FLAG_SEEN, false);
-            }
+            mark_messages_flag(&selected_indices(), FLAG_SEEN, false);
         }
         7 => {
-            // Toggle Star
-            if let Some(idx) = app().selected_msg_idx {
-                let flagged = idx < app().messages.len() && app().messages[idx].is_flagged();
-                mark_message_flag(idx, FLAG_FLAGGED, !flagged);
+            // Toggle Star: all selected get the opposite of the first one
+            let sel = selected_indices();
+            if let Some(&first) = sel.first() {
+                let flagged = app().messages[first].is_flagged();
+                mark_messages_flag(&sel, FLAG_FLAGGED, !flagged);
             }
         }
         8 => on_mark_junk(),
@@ -2175,6 +2370,7 @@ fn on_context_action(index: u32) {
         17 => open_selected(OpenKind::Source),
         18 => export_selected_message(),
         19 => open_column_chooser(),
+        20 => snooze::start(),
         _ => {}
     }
 }
@@ -2208,54 +2404,7 @@ fn export_selected_message() {
 }
 
 fn save_selected_attachment() {
-    let Some(full) = app().current_full_msg.as_ref() else { return };
-    save_attachment_dialog(&full.attachments);
-}
-
-/// Pick one MIME attachment and save its decoded bytes.
-pub(crate) fn save_attachment_dialog(attachments: &[Attachment]) {
-    if attachments.is_empty() {
-        set_status(anyos_std::i18n::t("This message has no attachments."));
-        return;
-    }
-    if attachments.len() == 1 {
-        save_attachment(&attachments[0]);
-        return;
-    }
-
-    let win = anyui::Window::new(anyos_std::i18n::t("Save Attachment"), -1, -1, 520, 300);
-    let mut items = String::new();
-    for (i, attachment) in attachments.iter().enumerate() {
-        if i != 0 { items.push('|'); }
-        items.push_str(&attachment.filename.replace('|', "_"));
-        items.push_str("  (");
-        items.push_str(&crate::mail::rfc2822::format_size(attachment.size));
-        items.push(')');
-    }
-    let list = anyui::ListBox::new(&items);
-    list.set_position(12, 12);
-    list.set_size(496, 220);
-    win.add(&list);
-    let save = anyui::Button::new(anyos_std::i18n::t("Save..."));
-    save.set_position(398, 244);
-    save.set_size(110, 32);
-    win.add(&save);
-    let data = alloc::rc::Rc::new(attachments.to_vec());
-    save.on_click(move |_| {
-        if let Some(attachment) = data.get(list.selected_index() as usize) {
-            save_attachment(attachment);
-        }
-    });
-}
-
-fn save_attachment(attachment: &Attachment) {
-    let name = if attachment.filename.trim().is_empty() { "attachment" } else { &attachment.filename };
-    if let Some(path) = anyui::FileDialog::save_file(name) {
-        match anyos_std::fs::write_bytes(&path, &attachment.data) {
-            Ok(_) => set_status(&format!("{} {}", anyos_std::i18n::t("Attachment saved to"), path)),
-            Err(_) => set_status(anyos_std::i18n::t("Saving attachment failed.")),
-        }
-    }
+    ui::msgpane::save_selected_attachment(app().preview_pane);
 }
 
 /// `<subject>.eml` with characters that are unsafe in file names replaced.
@@ -2272,28 +2421,29 @@ pub(crate) fn export_file_name(subject: &str) -> String {
 }
 
 fn mark_message_flag(idx: usize, flag: u32, set: bool) {
+    mark_messages_flag(&[idx], flag, set);
+}
+
+/// Set or clear a flag on many messages with one IMAP connection.
+fn mark_messages_flag(indices: &[usize], flag: u32, set: bool) {
     let a = app();
-    if idx >= a.messages.len() {
+    let uids: Vec<u32> = indices
+        .iter()
+        .filter_map(|&i| a.messages.get(i).map(|m| m.uid))
+        .collect();
+    if uids.is_empty() {
         return;
     }
-    let uid = a.messages[idx].uid;
     let folder = a.current_folder.clone();
     let mut remote_err = None;
 
-    if set {
-        a.messages[idx].flags |= flag;
-    } else {
-        a.messages[idx].flags &= !flag;
-    }
-
-    for m in &mut a.all_messages {
-        if m.uid == uid {
+    for m in a.messages.iter_mut().chain(a.all_messages.iter_mut()) {
+        if uids.contains(&m.uid) {
             if set {
                 m.flags |= flag;
             } else {
                 m.flags &= !flag;
             }
-            break;
         }
     }
 
@@ -2302,20 +2452,22 @@ fn mark_message_flag(idx: usize, flag: u32, set: bool) {
 
     if a.current_account < a.config.accounts.len() {
         let account = a.config.accounts[a.current_account].clone();
+        let imap_flag = match flag {
+            FLAG_SEEN => Some("\\Seen"),
+            FLAG_FLAGGED => Some("\\Flagged"),
+            _ => None,
+        };
         if account.is_imap() {
-            remote_err = match flag {
-                FLAG_SEEN => remote_imap_apply_flag(&account, &folder, uid, "\\Seen", set).err(),
-                FLAG_FLAGGED => {
-                    remote_imap_apply_flag(&account, &folder, uid, "\\Flagged", set).err()
+            if let Some(f) = imap_flag {
+                remote_err = remote_imap_flag_many(&account, &folder, &uids, f, set).err();
+            }
+        } else if account.is_exchange() && imap_flag.is_some() {
+            for &uid in &uids {
+                let seen = flag == FLAG_SEEN;
+                if let Err(e) = protocol::exchange::apply_flag(&account, &a.base_dir, uid, seen, set) {
+                    remote_err = Some(e);
                 }
-                _ => None,
-            };
-        } else if account.is_exchange() {
-            remote_err = match flag {
-                FLAG_SEEN => protocol::exchange::apply_flag(&account, &a.base_dir, uid, true, set).err(),
-                FLAG_FLAGGED => protocol::exchange::apply_flag(&account, &a.base_dir, uid, false, set).err(),
-                _ => None,
-            };
+            }
         }
     }
     if let Some(err) = remote_err {
@@ -2324,7 +2476,7 @@ fn mark_message_flag(idx: usize, flag: u32, set: bool) {
 }
 
 /// Spawn a detached background thread (don't wait on drop).
-fn spawn_detached(entry: fn(), stack_size: usize, name: &str) {
+pub(crate) fn spawn_detached(entry: fn(), stack_size: usize, name: &str) {
     if let Ok(handle) = anyos_std::process::Thread::spawn_with_stack(entry, stack_size, name) {
         core::mem::forget(handle); // Don't block on drop; worker manages its own lifecycle
     }
@@ -2457,7 +2609,7 @@ pub(crate) fn sync_after_send(account_idx: usize) {
 }
 
 /// Start the sync worker for one account (`Some`) or all accounts (`None`).
-fn start_sync(target: Option<usize>) {
+pub(crate) fn start_sync(target: Option<usize>) {
     let a = app();
     let ss = sync_worker::sync_state();
 
@@ -2674,6 +2826,9 @@ fn poll_sync_state() {
 /// Count unseen mail that a sync delivered to an inbox.
 fn note_new_mail(batch: &sync_worker::MessageBatch) {
     let a = app();
+    if !batch.reload && !a.loading_more {
+        vacation::note_batch(&batch.account_id, &batch.folder_name, &batch.messages);
+    }
     if batch.reload || a.loading_more || !batch.folder_name.eq_ignore_ascii_case("INBOX") {
         return;
     }
