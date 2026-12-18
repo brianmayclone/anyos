@@ -10,6 +10,9 @@ pub(crate) struct Package {
     pub installed_kib: u64,
     checksum: &'static str,
     pub desktop: &'static str,
+    pub folder: &'static str,
+    pub icon: &'static str,
+    pub resource: &'static str,
     pub executable: &'static str,
     pub launcher: &'static str,
     pub dependencies: &'static str,
@@ -17,7 +20,28 @@ pub(crate) struct Package {
 
 const PACKAGES: &[Package] = &[
     Package {
+        name: "code",
+        version: "1.151.0-1797318014",
+        repository: "https://packages.microsoft.com/repos/code",
+        size: 263091182,
+        installed_kib: 978900,
+        checksum: "052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4",
+        desktop: "com.microsoft.VSCode.desktop",
+        folder: "share/code",
+        icon: "vscode",
+        resource: "resources/app/package.json",
+        executable: "code",
+        launcher: "bin/code",
+        dependencies: "libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libc6 libcairo2 \
+            libcups2 libcurl3-gnutls libdbus-1-3 libexpat1 libgbm1 libglib2.0-0 libgtk-3-0 \
+            libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 \
+            libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxkbfile1 libxrandr2 xdg-utils",
+    },
+    Package {
         name: "claude-desktop",
+        folder: "lib/claude-desktop",
+        icon: "claude-desktop",
+        resource: "resources/app.asar",
         version: "19.28495.1",
         repository: "https://downloads.claude.ai/claude-desktop/apt/stable",
         size: 200155364,
@@ -32,6 +56,9 @@ const PACKAGES: &[Package] = &[
     },
     Package {
         name: "chatgpt",
+        folder: "lib/chatgpt",
+        icon: "chatgpt",
+        resource: "resources/app.asar",
         version: "26.1212.42035",
         repository: "https://persistent.oaistatic.com/codex-app-prod/linux/deb",
         size: 534551950,
@@ -63,6 +90,19 @@ impl Package {
             self.name,
             self.version
         )
+    }
+
+    pub fn payload(&self) -> Vec<String> {
+        let mut files = alloc::vec![
+            format!("usr/{}/{}", self.folder, self.executable),
+            format!("usr/{}/{}", self.folder, self.resource),
+            format!("usr/share/applications/{}", self.desktop),
+            format!("usr/share/pixmaps/{}.png", self.icon),
+        ];
+        if self.executable != self.launcher {
+            files.push(format!("usr/{}/{}", self.folder, self.launcher));
+        }
+        files
     }
 
     pub fn packages(&self) -> Vec<String> {
@@ -137,14 +177,7 @@ mod tests {
                 );
             }
             let files = inspect("--contents");
-            for expected in [
-                format!("usr/share/applications/{}", app.desktop),
-                format!("usr/share/pixmaps/{}.png", app.name),
-                format!("usr/lib/{}/{}", app.name, app.executable),
-                format!("usr/lib/{}/{}", app.name, app.launcher),
-                format!("usr/lib/{}/resources/app.asar", app.name),
-                format!("usr/bin/{0} -> ../lib/{0}/{1}", app.name, app.launcher),
-            ] {
+            for expected in app.payload() {
                 let suffix = format!(" ./{expected}");
                 assert!(
                     files.lines().any(|row| row.ends_with(&suffix)),

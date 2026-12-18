@@ -32,6 +32,7 @@ const DEBIAN: usize = 2;
 const INSTALLED: usize = 3;
 const UPDATES: usize = 4;
 const PICKS: &[&str] = &[
+    "Visual Studio Code",
     "GIMP",
     "Google Chrome",
     "LibreOffice",

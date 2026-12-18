@@ -10,6 +10,7 @@ from run import check
 from selfhost.extract import extract
 
 APPS = {
+    "code": ("Visual Studio Code", "com.microsoft.VSCode.desktop"),
     "claude-desktop": ("Claude", "com.anthropic.Claude.desktop"),
     "chatgpt": ("ChatGPT", "chatgpt.desktop"),
 }
@@ -53,7 +54,10 @@ def main():
     print("Finder installation PASS", name, flush=True)
     if args.launch:
         with boot(args, disk) as guest:
-            guest.enter("lxe gui " + args.package)
+            # The Microsoft CLI is a shell wrapper. Exercise the same ELF
+            # executable as the desktop entry without invoking the CLI.
+            command = "--user /usr/share/code/code" if args.package == "code" else args.package
+            guest.enter("lxe gui " + command)
             time.sleep(35)
             guest.screenshot("startup")
             log = guest.log.read_bytes()

@@ -56,7 +56,7 @@ fn verify(app: &Package, path: &str) -> Result<()> {
 }
 
 pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
-    let usage = "expected <claude-desktop | chatgpt> [local.deb]";
+    let usage = "expected <claude-desktop | chatgpt | code> [local.deb]";
     let (name, source) = match args {
         [name] => (*name, None),
         [name, path] if path.len() < 240 => (*name, Some(*path)),
@@ -102,7 +102,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
         return Err("insufficient free space for desktop files");
     }
     let link = linux_path_in_rootfs(&config.rootfs, &format!("/usr/bin/{name}"));
-    let target = format!("../lib/{name}/{}", app.launcher);
+    let target = format!("../{}/{}", app.folder, app.launcher);
     if path_exists_no_follow(&link) && !symlink_points_to(&link, &target) {
         return Err("desktop command is already occupied");
     }
@@ -120,17 +120,17 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     }
     drop(staged);
     let mut manifest = String::new();
-    for rel in [
-        format!("usr/lib/{name}/{}", app.executable),
-        format!("usr/lib/{name}/resources/app.asar"),
-        format!("usr/share/applications/{}", app.desktop),
-        format!("usr/share/pixmaps/{name}.png"),
-    ] {
+    let payload = app.payload();
+    for rel in &payload {
         if file_size(&format!("{}/{rel}", config.rootfs)) == 0 {
             println!("lxe: missing {}", rel);
             return Err("incomplete desktop payload");
         }
         manifest.push_str(&format!("Path: {rel}\n"));
+    }
+    // Some packages normally create the CLI alias in a maintainer script.
+    if !path_exists_no_follow(&link) {
+        let _ = fs::symlink(&target, &link);
     }
     if !symlink_points_to(&link, &target) {
         return Err("unexpected desktop command link");
@@ -154,7 +154,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
             .join(", "),
         pre_depends: String::new(),
     };
-    package::mark_installed(config, &info, &config.rootfs, 4, &manifest);
+    package::mark_installed(config, &info, &config.rootfs, payload.len() as u32, &manifest);
     if !package::package_installed(config, name, &config.rootfs) {
         return Err("could not record installation");
     }

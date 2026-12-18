@@ -243,9 +243,10 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
     let (name, tag, subtitle) = if blender {
         ("Blender", "3D SPOTLIGHT", "Rendered on anyOS")
     } else {
-        ("Paint", "BUILT INTO ANYOS", "Sketch in color")
+        ("Visual Studio Code", "DEVELOPMENT", "Microsoft · LXE")
     };
-    let Some(index) = state.packages.iter().position(|p| p.name == name) else {
+    let id = if blender { "blender" } else { "code" };
+    let Some(index) = state.packages.iter().position(|p| p.linux.as_ref().is_some_and(|e| e.id == id)) else {
         return;
     };
     let pkg = &state.packages[index];
@@ -262,7 +263,8 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
         0xffdeddff,
         true,
     ));
-    view.add(&text(name, x + inset, y + 43, w - 24, 31, 0xffffffff, true));
+    let title = if blender || w >= 460 { name } else { "VS Code" };
+    view.add(&text(title, x + inset, y + 43, w - 24, 31, 0xffffffff, true));
     view.add(&text(
         t(subtitle),
         x + inset,
@@ -403,7 +405,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
                 false,
             );
         } else {
-            feature(state, M as i32, 64, inner, hero_h, true);
+            feature(state, M as i32, 64, inner, hero_h, false);
         }
         top = hero_h + 80;
     }
@@ -588,7 +590,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
     if let Some(entry) = &pkg.linux {
         let note=match entry.id.as_str(){
             "audacity"=>"A plug-in helper can close unexpectedly on exit.",
-            "chatgpt"|"claude-desktop"=>"LXE downloads the official Linux package and verifies it before installation.",
+            "chatgpt"|"claude-desktop"|"code"=>"LXE downloads the official Linux package and verifies it before installation.",
             "geekbench"=>"Downloaded from Primate Labs. Use lxe geekbench in Terminal. Benchmarks may upload system details.",
             "google-chrome-stable"=>"Select your original Linux x64 package. Use Chrome for local files in an isolated environment.",
             "minecraft-launcher"=>"Choose the official Minecraft.deb package. Playing requires an account and a game license.",

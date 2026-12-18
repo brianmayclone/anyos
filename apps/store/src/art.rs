@@ -130,6 +130,7 @@ impl Artwork {
             }
         }
         let (name, color) = match pkg.linux.as_ref().map(|e| e.id.as_str()) {
+            Some("code") => ("brand-vscode", 0xff21abff),
             Some("blender") => ("brand-blender", 0xffff9623),
             Some("google-chrome-stable") => ("brand-chrome", 0xff43acff),
             Some("firefox-esr") => ("brand-firefox", 0xffff7139),
@@ -170,18 +171,9 @@ impl Artwork {
                         .unwrap_or(0xff486ede);
                     blend(shadow, image, (x * 600 / w).saturating_sub(125).min(255))
                 } else {
-                    // Two opposing gradients give the native Paint
-                    // icon enough contrast without adding a separate frame.
-                    let coral = blend(0xff783052, 0xfffc8356, x * 255 / w);
-                    let plum = blend(0xff472b86, 0xffb653bd, x * 255 / w);
-                    blend(
-                        coral,
-                        plum,
-                        (y * 255 / h)
-                            .saturating_add(55)
-                            .saturating_sub(x * 125 / w)
-                            .min(255),
-                    )
+                    let top = blend(0xff10204a, 0xff125284, x * 255 / w);
+                    let bottom = blend(0xff241c4c, 0xff07273a, x * 255 / w);
+                    blend(top, bottom, y * 255 / h)
                 };
                 rgba.push(round(base, x, y, w, h, 16));
             }

@@ -172,7 +172,7 @@ fn usage() {
     println!("  lxe [--verbose] setup    (unattended Debian installation)");
     println!("  lxe [--verbose] init    (also configure the Linux root password)");
     println!("  lxe [--verbose] repair");
-    println!("  lxe desktop-install <claude-desktop | chatgpt> [verified.deb]");
+    println!("  lxe desktop-install <claude-desktop | chatgpt | code> [verified.deb]");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
     println!("  lxe [--verbose] run [--user] <linux-elf> [args...]");

@@ -64,6 +64,7 @@ pub fn launcher<'a>(
     manifest: impl FnOnce() -> Option<String>,
 ) -> Option<&'a String> {
     let preferred = match id {
+        "code" => "com.microsoft.VSCode",
         "google-chrome-stable" => "google-chrome",
         "libreoffice" => "libreoffice-writer",
         "mosaic" => "anyos-mosaic",
@@ -163,7 +164,7 @@ impl Entry {
     pub fn command(&self) -> Option<String> {
         match self.id.as_str() {
             "blender" | "libreoffice" | "gimp" => Some(format!("lxe {} --setup", self.id)),
-            "chatgpt" | "claude-desktop" => Some(format!("lxe desktop-install {}", self.id)),
+            "chatgpt" | "claude-desktop" | "code" => Some(format!("lxe desktop-install {}", self.id)),
             "vulkan-tools" => Some(String::from("lxe vulkan --setup")),
             "google-chrome-stable" | "minecraft-launcher" | "geekbench" | "mosaic" => None,
             id if valid_package(id) => Some(format!("lxe apt install -y {id}")),
@@ -460,6 +461,8 @@ mod tests {
     fn desktop_clients_use_vendor_installers_even_through_aliases() {
         let apps = tested(None);
         for (query, id) in [
+            ("VS Code", "code"),
+            ("com.microsoft.VSCode.desktop", "code"),
             ("ChatGPT", "chatgpt"),
             ("openai-chatgpt", "chatgpt"),
             ("Claude Desktop", "claude-desktop"),
@@ -579,10 +582,15 @@ mod launcher_tests {
         let entries = BTreeMap::from([
             ("debian-uxterm".into(), "/UXTerm.app".into()),
             ("debian-xterm".into(), "/XTerm.app".into()),
+            ("com.microsoft.VSCode".into(), "/Visual Studio Code.app".into()),
             ("writer".into(), "/Writer.app".into()),
             ("libreoffice-writer".into(), "/Office.app".into()),
             ("org.example.Paint".into(), "/Drawing.app".into()),
         ]);
+        assert_eq!(
+            launcher("code", "Visual Studio Code", &entries, || None),
+            entries.get("com.microsoft.VSCode")
+        );
         assert_eq!(
             launcher("libreoffice", "libreoffice", &entries, || None),
             entries.get("libreoffice-writer")
